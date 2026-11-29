@@ -61,7 +61,7 @@ bun x wrangler dev --local --port 8787
 
 ## 首次部署
 
-1. 在 Cloudflare 下分别为 staging 和 production 建 D1。把对应环境的 `TODO-create-with-wrangler` 替换成各自的数据库 ID，保留顶层本地占位。
+1. 在 Cloudflare 下分别为 staging 和 production 建 D1。把对应环境的 `TODO-create-with-wrangler` 替换成各自的数据库 ID，保留顶层本地占位。（2026-11-29 已建：`wechat-cc-account-staging`、`wechat-cc-account`，ID 已写进 `wrangler.toml`；两个环境的 Turnstile 小部件也已建，site key 已写进去，secret 在部署机的钥匙串。）
 2. 在 Google Cloud 注册 Web OAuth 回调。在 Apple Developer 配置 Web Services ID、回调和 App Bundle ID。在配置使用的邮件服务商验证发件身份。SES 的 IAM 凭据只需发信权限。 [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) · [Apple 网页授权](https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server) · [SES SendEmail](https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_SendEmail.html)
 3. 填写各环境变量并为各环境上传独立 secrets。以下以 staging 为例，对表中启用的 secrets 逐项执行上传。
 4. 先在 staging 应用 D1 迁移并部署，确认自定义域名、真实 OAuth 回调、发信和 JWKS。验收后按同样顺序处理 production。

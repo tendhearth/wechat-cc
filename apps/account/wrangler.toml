@@ -66,12 +66,12 @@ crons = ["*/15 * * * *"]
 [[env.staging.d1_databases]]
 binding = "DB"
 database_name = "wechat-cc-account-staging"
-database_id = "TODO-create-with-wrangler"
+database_id = "00cc40de-fe43-4bbd-948d-a2e0c1ea7793"
 migrations_dir = "migrations"
 
 [env.staging.vars]
 ACCOUNT_ORIGIN = "https://account-staging.tendhearth.com"
-TURNSTILE_SITE_KEY = "TODO-turnstile-site-key"
+TURNSTILE_SITE_KEY = "0x4AAAAAAGYNvyt96758mF54"
 TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 JWT_ACTIVE_KID = "v1"
 GOOGLE_CLIENT_ID = ""
@@ -110,12 +110,12 @@ crons = ["*/15 * * * *"]
 [[env.production.d1_databases]]
 binding = "DB"
 database_name = "wechat-cc-account"
-database_id = "TODO-create-with-wrangler"
+database_id = "f7a3bc63-6b9f-41cf-8dd5-3edbc5ef2f5a"
 migrations_dir = "migrations"
 
 [env.production.vars]
 ACCOUNT_ORIGIN = "https://account.tendhearth.com"
-TURNSTILE_SITE_KEY = "TODO-turnstile-site-key"
+TURNSTILE_SITE_KEY = "0x4AAAAAAGYNwK7fB90vCG5s"
 TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 JWT_ACTIVE_KID = "v1"
 GOOGLE_CLIENT_ID = ""
