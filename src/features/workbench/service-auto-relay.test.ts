@@ -1098,6 +1098,8 @@ async function finishParallel(f:ReturnType<typeof parallelFixture>,title:string,
   return group
 }
 
+// 起三组并行、每组真 git worktree + 提交:CI 上 Linux 0.8s、macOS 2.5s、Windows 平时 13s,
+// 合并队列 46236990353 里 Windows 慢机超过文件级的 30s。不是卡住,是 Windows 上的 git 慢,单给这条 90s。
 it('asks for a specific comparison and replays the original choice receipt after focus changes',async()=>{
   const f=parallelFixture()
   const a=await startParallel(f,'未出对照的甲')
@@ -1124,7 +1126,7 @@ it('asks for a specific comparison and replays the original choice receipt after
   expect(f.store.plans.candidates(c.id,1).some(m=>m.chosen)).toBe(false)
   expect(existsSync(join(f.project,'must-not-merge.txt'))).toBe(false)
   expect(f.db.query<{task_id:string|null},[]>('SELECT task_id FROM matter_plan_choice_receipts ORDER BY rowid').all().map(row=>row.task_id)).toEqual([null,b.left.id])
-})
+},90_000)
 
 it.each([false,true])('replays a Git merge with a rolled-back choice after focus changes (second comparison=%s)',async secondComparison=>{
   const f=parallelFixture()
