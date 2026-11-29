@@ -28,7 +28,9 @@ import {TIER_PROFILES} from '../../domain/user-tier'
 // 记录本按 JSON 行进提示词:Windows 路径里的反斜杠会被转义成两个反斜杠,原样找路径在 Windows 上永远找不到(not.toContain 永远假通过)。
 const asJson = (p: string) => JSON.stringify(p).slice(1, -1)
 
-vi.setConfig({testTimeout:30_000})
+// 并行那几条每条都开真 git worktree + 提交,Windows 上 git 慢:合并队列 46236990353、46265342883 两次各有一条刚过 30s。
+// 不是卡住,Windows 整份给 90s;别的平台照旧 30s,真卡住还是会红。
+vi.setConfig({testTimeout:process.platform==='win32'?90_000:30_000})
 const cleanups:Array<()=>Promise<void>>=[]
 afterEach(async()=>{for(const cleanup of cleanups.splice(0))await cleanup()})
 // Windows 上目录里还有别人刚关的句柄时 rename 报 EBUSY/EPERM,稍等就好;别的平台、别的错照抛。
