@@ -1,9 +1,10 @@
 {
   "_comment": "生成物,别手改:改 packages/protocol/src/routes.ts 后跑 bun run gen:routes",
-  "version": 33,
+  "version": 34,
   "tauri": [
     "GET /v1/access/list",
     "GET /v1/account",
+    "GET /v1/account/phone-joins",
     "GET /v1/avatar/info",
     "GET /v1/calendar/status",
     "GET /v1/checkup",
@@ -68,6 +69,7 @@
     "POST /v1/account/login",
     "POST /v1/account/login/cancel",
     "POST /v1/account/logout",
+    "POST /v1/account/phone-joins/resolve",
     "POST /v1/avatar/remove",
     "POST /v1/avatar/set",
     "POST /v1/calendar/enabled",
@@ -152,6 +154,7 @@
   "devProxy": [
     "GET /v1/access/list",
     "GET /v1/account",
+    "GET /v1/account/phone-joins",
     "GET /v1/avatar/info",
     "GET /v1/calendar/status",
     "GET /v1/checkup",
@@ -211,6 +214,7 @@
     "POST /v1/account/login",
     "POST /v1/account/login/cancel",
     "POST /v1/account/logout",
+    "POST /v1/account/phone-joins/resolve",
     "POST /v1/avatar/remove",
     "POST /v1/avatar/set",
     "POST /v1/calendar/enabled",

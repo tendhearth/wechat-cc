@@ -91,7 +91,8 @@ const phonePush = relay ? makePhonePush({
 
 // 在线设备 = 中继隧道上挂着订阅的设备(按设备 id 去重)。隧道没建 ⇒ 空。
 const onlineDevices = () => new Set([...(v2Tunnel?.subscribedDeviceTokens() ?? [])].map(deviceIdOf))
-// 推送本身(在线的跳过、失败只记日志)。这个文件里只有这一处调 fanoutPush;用它的三处:
+// 推送本身(在线的跳过、失败只记日志)。这个文件里只有这一处调 fanoutPush:
+//  - 新手机加入:收到待批准请求时提醒已配对的离线设备;明文只带通用提示和请求 id。
 //  - App 主动通道(companionApp.push):只在 proactive-channel 那一轮收尾时推,那一轮已经过了门(say);
 //  - 工作台通知(phone-notifier)、终端会话(features/terminal/app-push 的 appPush):由状态变化直接触发 ⇒ 先过 pushGate 问门。
 const fanout = (p: import('../../features/phone').PushPayload) =>
@@ -161,13 +162,20 @@ if (phoneOwner) {
   phoneLc.add('media-mirror', () => { ilink.onMediaSent?.(() => {}) })
 }
 // 设置面板:要 phonePush / 主人对话 / 手机对话当值;建好立刻填进 late,前面那几个闭包从此读得到。
+let phoneJoin: import('../../features/phone').PhoneJoin | null = null
 const settingsPanel = wireSettingsPanel({
   opts, stateDir, db, boot, ilink, log, chatPrefs, messagesStore, ownerChatId, mattersService, memoryNightly,
-  phone: { remoteCfg, remoteTunnel, push: phonePush, owner: phoneOwner, chat: phoneChat },
+  phone: { remoteCfg, remoteTunnel, push: phonePush, owner: phoneOwner, chat: phoneChat, joinApprovals: () => phoneJoin?.approvals },
 })
 late.panel = settingsPanel
-const phoneJoin = relay && d.account?.enabled && phoneJoinRelaySupported(relay.daemonUrl, UNDER_TEST_RUNNER)
-  ? makePhoneJoin({ db, account: d.account, identity: relay.identity, devices: settingsPanel.joinCredentials, log })
+phoneJoin = relay && d.account?.enabled && phoneJoinRelaySupported(relay.daemonUrl, UNDER_TEST_RUNNER)
+  ? makePhoneJoin({
+    db, account: d.account, identity: relay.identity, devices: settingsPanel.joinCredentials, log,
+    onChange(requestId) {
+      phoneEvents?.poke(topic => topic === 'phone-joins')
+      if (requestId) fanout({ kind: 'phone_join', title: '连接新手机', body: '有一部新手机等你确认。', requestId })
+    },
+  })
   : null
 
 // 远程中继隧道 daemon leg — dials the relay out (NAT-piercing); phone
@@ -178,6 +186,7 @@ if (relay) {
   // 工作台一变就 poke(回调里只许 poke,见 makePhoneEventsWiring)。推送判定在 phone-notifier.ts。关机时由 phoneLc 退订。
   const topicSeen=makeMatterSeen(db,proposalDeps?.desktop),topicExecutorName=(id:string)=>boot.registry.namesOf(id).name
   const phone = makePhoneEventsWiring({
+    ...(phoneJoin ? { phoneJoins: phoneJoin.approvals.pending } : {}),
     ...(d.roster ? {roster:()=>d.roster!.read('device')} : {}),
     ...(opts.workbench ? { workbench: opts.workbench, changes: opts.workbench.changes } : {}),
     ...(opts.matters ? { matters: opts.matters } : {}),

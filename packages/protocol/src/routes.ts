@@ -455,6 +455,8 @@ const ROUTE_TABLE = {
   'POST /v1/account/login': { module: 'account', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/account/login/cancel': { module: 'account', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/account/logout': { module: 'account', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
+  'GET /v1/account/phone-joins': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
+  'POST /v1/account/phone-joins/resolve': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/account/join': { module: 'account', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'GET /v1/calendar/status': { module: 'calendar', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/calendar/enabled': { module: 'calendar', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
@@ -752,6 +754,7 @@ const ROUTE_TABLE = {
   'POST /v1/workbench/attachment/chunk': { phone: { link: 'none' } },
   'GET /v1/workbench/attachment/upload': { phone: { link: 'none' } },
   // 推送(中继 v2,spec 2026-09-30 §5):登记 APNs / FCM token、发一条测试通知。只认设备令牌。
+  'POST /v1/phone/joins/resolve': { phone: { link: 'none' } },
   'POST /v1/phone/push/register': { phone: { link: 'none' } },
   'POST /v1/phone/push/test': { phone: { link: 'none' } },
 } satisfies Record<RouteKey, RouteSpec>
@@ -781,7 +784,7 @@ export type PanelV1Key = {
  * 手机能订阅的事件主题(phone-events.ts 的 `subscribe`)。`matter/` 以 `/` 结尾是前缀标记:
  * 真正允许的是 `matter/<id>`,见 phone-routes.ts 的 phoneTopicAllowed。
  */
-export const PHONE_TOPIC_NAMES: readonly string[] = ['home', 'approvals', 'agents', 'matter/', 'topics', 'roster']
+export const PHONE_TOPIC_NAMES: readonly string[] = ['home', 'approvals', 'agents', 'matter/', 'topics', 'roster', 'phone-joins']
 
 /** Every declared phone surface, including routes shared with the operator HTTP API. */
 export type PhoneSurfaceRouteKey = PanelRouteKey | { [K in DeclaredRouteKey]: (typeof ROUTE_TABLE)[K] extends {phone:object} ? K : never }[DeclaredRouteKey]

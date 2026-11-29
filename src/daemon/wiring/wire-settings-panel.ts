@@ -44,6 +44,7 @@ export interface WireSettingsPanelDeps {
   memoryNightly: MemoryNightlyRuntime
   /** 手机那一簇建好的几样(没开中继 / 没接 matters ⇒ null)。 */
   phone: {
+    joinApprovals: Parameters<typeof makeSettingsPanel>[0]['phoneJoinApprovals']
     remoteCfg: { remote_tunnel?: boolean; relay_v2_url?: string }
     remoteTunnel: NonNullable<Parameters<typeof makeSettingsPanel>[0]['remoteInfo']> extends () => infer R ? R | null : never
     push: Parameters<typeof makeSettingsPanel>[0]['push'] | null
@@ -64,6 +65,7 @@ return makeSettingsPanel({
   ...(opts.workbench ? { shares: { create: (id: string, name: unknown, mode?: unknown) => opts.workbench!.shareCreate(id, name, mode ?? 'discuss'), say: (token: string, text: unknown) => opts.workbench!.shareSay(token, text), view: (token: string) => opts.workbench!.shareView(token), tokens: () => opts.workbench!.shareTokens(), valid: (token: string) => opts.workbench!.shareTokenValid(token) } } : {}),
   stateDir,
   ownerChatId,
+  phoneJoinApprovals: d.phone.joinApprovals,
   relayV2Configured: () => relayV2Configured(stateDir),
   remoteAtBoot: remoteCfg.remote_tunnel === true && typeof remoteCfg.relay_v2_url === 'string' && remoteCfg.relay_v2_url.trim() !== '',
   // 手机洞察(批准说明 + 进展概括):explainer / summarizer 各建一个实例(内含缓存),不是每请求一建。

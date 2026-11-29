@@ -29,6 +29,7 @@ export type WorkbenchErrorSurface = 'desktop' | 'phone' | 'phoneJoin'
 export const WORKBENCH_ERRORS: Readonly<Record<string, WorkbenchErrorSpec>> = Object.freeze({
   join_unsupported: { phoneJoin: 503 },
   join_unavailable: { phoneJoin: 503 },
+  phone_join_device_only: { phoneJoin: [403, 'device_only'] },
   invalid_join_frame: { phoneJoin: 400 },
   request_conflict: { phoneJoin: 409 },
   request_gone: { phoneJoin: 410 },
@@ -263,7 +264,7 @@ export const WORKBENCH_ERRORS: Readonly<Record<string, WorkbenchErrorSpec>> = Ob
   matter_not_found: {matter: '找不到这件事；请查询主人名下的事项并使用正确编号。', desktop: 404, phone: 404},
   matter_say_unsupported: {phone: 400},
   matter_task_required: {desktop: 400, phone: 400},
-  not_found: {matter: '找不到这件事；请查询主人名下的事项并使用正确编号。', desktop: 404, phone: [404, 'matter_not_found']},
+  not_found: {matter: '找不到这件事；请查询主人名下的事项并使用正确编号。', desktop: 404, phone: [404, 'matter_not_found'], phoneJoin: 404},
   permission_stale: {desktop: 409, phone: 409, wechat: '这条请求已失效或不属于这个任务。请重新查询任务，使用当前请求编号。'},
   question_stale: {desktop: 409, phone: 409, wechat: '这条请求已失效或不属于这个任务。请重新查询任务，使用当前请求编号。'},
   reply_sink_busy: {phone: 409},

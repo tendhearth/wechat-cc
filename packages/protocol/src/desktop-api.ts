@@ -24,6 +24,7 @@ import { TOPIC_BUBBLE_RESPONSES } from './topic-bubbles'
 // bundler; use the default export instead (both forms are equivalent at
 // runtime — this is a build-tool interop quirk, not a zod API difference).
 import z from 'zod'
+import { PhoneJoinsSnapshot, PhoneJoinResolveResponse } from './phone-join'
 import { WIRE_ROUTE_ALIASES } from './wire-compat'
 import {
   PHONE_API_SCHEMAS, PhoneErrorResponse, CliActivityPage, CliPendingPermission, Attachment, CliSessionRow, Connections, EntryModelCatalog, EntryOptions, EntryReceipt, EntryResult, MATTER_ORIGINS, Matter, MatterArtifactChunk, MatterDetail, MatterEvent, MatterPermission, PermissionScript, PermissionScriptChunk,
@@ -2820,6 +2821,9 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/account/login/cancel': AccountActionResponse,
   'POST /v1/account/logout': AccountActionResponse,
   'POST /v1/account/join': AccountActionResponse,
+  'GET /v1/account/phone-joins': PhoneJoinsSnapshot,
+  'POST /v1/account/phone-joins/resolve': PhoneJoinResolveResponse,
+  'POST /v1/phone/joins/resolve': PhoneJoinResolveResponse,
   'GET /v1/calendar/status': CalendarStatusResponse,
   'POST /v1/calendar/enabled': CalendarEnabledResponse,
   'POST /v1/cli/hooks/install': CliHooksResponse,

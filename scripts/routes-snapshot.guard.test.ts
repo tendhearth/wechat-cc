@@ -105,6 +105,7 @@ describe('从路由表推出来的名单与改造前快照逐条一致', () => {
       'GET /v1/settings/recap', 'POST /v1/settings/recap', // 桌面偏好。
       'GET /v1/calendar/status', 'POST /v1/calendar/enabled', // 桌面日历偏好。
       // Tendhearth 账号 B 步:邮箱和设备确认码只给本机 operator,手机和聊天会话都不开放。
+      'GET /v1/account/phone-joins', 'POST /v1/account/phone-joins/resolve', // C1b:核对码与拍板只给本机 operator。
       'GET /v1/account', 'POST /v1/account/login', 'POST /v1/account/login/cancel', 'POST /v1/account/join', 'POST /v1/account/logout',
       'POST /v1/labs', 'GET /v1/places/map', 'POST /v1/places/map/pin', 'POST /v1/places/map/outline', // 桌面导图实验。
       'GET /v1/terminal/search', // 本机终端发言搜索，仅桌面 operator。
@@ -129,7 +130,7 @@ describe('从路由表推出来的名单与改造前快照逐条一致', () => {
     expect(sorted(phoneSide(LINK_ROUTES))).toEqual(snap.LINK_ROUTES)
     // 这两份不是路由:整份比
     expect([...LAN_ONLY_OPS].sort()).toEqual(snap.LAN_ONLY_OPS)
-    expect([...PHONE_TOPICS].sort()).toEqual([...snap.PHONE_TOPICS, 'topics', 'roster'].sort())
+    expect([...PHONE_TOPICS].sort()).toEqual([...snap.PHONE_TOPICS, 'topics', 'roster', 'phone-joins'].sort())
   })
   it('别名的新键:手机令牌经新键够得着的,和别名键一模一样(在不在、link、理由)', () => {
     expect(MERGED_ALIASES.length, '没有已并的行 ⇒ 这一条空转').toBeGreaterThan(0)

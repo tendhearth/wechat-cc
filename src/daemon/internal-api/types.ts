@@ -238,6 +238,7 @@ export interface InternalApiDeps {
    * 拍板之后微信那条提示也随之失效。main.ts 直接接线(不需要 late-bind:
    * PendingPermissions 在 ilink adapter 里,早于 bootstrap)。
    */
+  phoneJoinApprovals?: () => import('../../lib/phone-join-approval').PhoneJoinApprovals | undefined
   permissions?: {
     list(): import('../pending-permissions').PendingPermissionView[]
     resolve(hash: string, decision: import('../../ports/workbench').PermissionDecision, reason?: string): boolean | string

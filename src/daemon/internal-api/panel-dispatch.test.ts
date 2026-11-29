@@ -192,12 +192,13 @@ const P3D_DEVICE = ['GET /v1/activity', 'GET /v1/home', 'GET /v1/jobs', 'GET /v1
   // P3d-3 terminal actions now use the shared internal dispatcher.
   ]
 const P3D_LINK = ['GET /v1/home', 'GET /v1/phone/art/presence']
+const TUNNEL_DEVICE = ['POST /v1/phone/joins/resolve']
 
 describe('面板上的 /v1:没有 phone 块的路由,设备 / 链接令牌走不了', () => {
-  it('交给分发的(带 desktop + phone 块的)/v1 行只有 P3c-1 / P3c-2 / P3c-3 / P3c-4 / P3e 并的那几条;PHONE_ROUTES / LINK_ROUTES 里的 /v1 键就是它们加 P3d 手机独有的', () => {
+  it('交给分发的(带 desktop + phone 块的)/v1 行只有 P3c-1 / P3c-2 / P3c-3 / P3c-4 / P3e 并的那几条;PHONE_ROUTES / LINK_ROUTES 里的 /v1 键还包括手机面板直接处理的路由', () => {
     expect([...PANEL_V1_ROUTES.device].sort()).toEqual([...P3C1_DEVICE, ...P3E_DEVICE, ...T4_DEVICE, ...CHECKUP_DEVICE, ...NOTEBOOK_DEVICE].sort())
     expect([...PANEL_V1_ROUTES.link].sort()).toEqual([...P3C1_LINK, ...P3E_LINK].sort())
-    expect([...PHONE_ROUTES].filter(k => k.includes(' /v1/')).sort()).toEqual([...P3C1_DEVICE, ...P3D_DEVICE, ...P3E_DEVICE, ...T4_DEVICE, ...CHECKUP_DEVICE, ...NOTEBOOK_DEVICE].sort())
+    expect([...PHONE_ROUTES].filter(k => k.includes(' /v1/')).sort()).toEqual([...P3C1_DEVICE, ...P3D_DEVICE, ...P3E_DEVICE, ...T4_DEVICE, ...CHECKUP_DEVICE, ...NOTEBOOK_DEVICE, ...TUNNEL_DEVICE].sort())
     expect([...LINK_ROUTES].filter(k => k.includes(' /v1/')).sort()).toEqual([...P3C1_LINK, ...P3D_LINK, ...P3E_LINK].sort())
     // 链接令牌能写的(LINK_WRITE_OK):/m/api、/set/api 那几条,外加 P3e 的停下(同别名行 POST /m/api/matter/stop 冻结的 write)
     expect(Object.keys(LINK_WRITE_OK).length).toBeGreaterThan(0)
@@ -219,6 +220,11 @@ describe('面板上的 /v1:没有 phone 块的路由,设备 / 链接令牌走不
         if (open && CHECKUP_DEVICE.includes(key)) {
           expect(r.status, key).toBe(503)
           expect(await r.json()).toEqual({ error: 'module_starting', module: 'checkup' })
+          continue
+        }
+        if (tok === device && TUNNEL_DEVICE.includes(key)) {
+          expect(r.status, key).toBe(403)
+          expect(await r.json()).toEqual({ error: 'device_only' })
           continue
         }
         if (open) { expect(r.status, `${tok[0]} ${key}`).not.toBe(403); continue }

@@ -306,7 +306,10 @@ export function makeProtocolClient(opts: ClientOpts): ProtocolClient {
     status('ready')
     if (c.hsTimer) { clearTimeout(c.hsTimer); c.hsTimer = undefined }
     armKeepalive(c)
-    for (const sub of subs.values()) sendSub(c, sub)
+    for (const sub of subs.values()) {
+      if (sub.topic === 'phone-joins') sub.last = undefined
+      sendSub(c, sub)
+    }
     for (const p of [...byRid.values()]) if (!p.sent) sendReq(c, p)
   }
 

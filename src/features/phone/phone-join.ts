@@ -1,13 +1,17 @@
 import {
   b64uEncode, JOIN_LIFETIME_SECONDS, makePhoneJoinChannel, normalizePhoneJoinName,
   phoneJoinRequestHash, PhoneJoinRequest, workbenchErrorHttp, x25519KeyPair, type JoinHello, type PhoneJoinReply,
-  type PhoneJoinStatus, type PhoneJoinToDaemon,
+  type PendingPhoneJoin, type PhoneJoinStatus, type PhoneJoinToDaemon,
 } from '@wechat-cc/protocol'
 import type { Db } from '../../lib/db'
+import type { PhoneJoinApprovals, PhoneJoinDecision } from '../../lib/phone-join-approval'
 import type { JoinedAccount, JoinedBinding } from '../../ports/joined-account'
 import type { DeviceCredentials } from './device-store'
 import type { RelayIdentity } from './relay-identity'
 import { makePhoneJoinTokenVerifier, PhoneJoinTokenError, type PhoneJoinFetch } from './phone-join-jwks'
+
+export type { PendingPhoneJoin } from '@wechat-cc/protocol'
+export type { PhoneJoinApprovals, PhoneJoinDecision } from '../../lib/phone-join-approval'
 
 const CHECK_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
@@ -22,23 +26,6 @@ const FLOW_SECONDS = 660
 const MAX_QUEUE = 8
 const unauthorizedCode = workbenchErrorHttp('phone_join_unauthorized', 'phoneJoin').error
 const expiredCode = workbenchErrorHttp('phone_join_expired', 'phoneJoin').error
-
-export interface PendingPhoneJoin {
-  requestId: string
-  computerId: string
-  phoneName: string
-  code: string
-  createdAt: number
-  expiresAt: number
-}
-
-export type PhoneJoinDecision = { ok: true; state: 'approved' | 'denied'; phoneName: string } |
-  { ok: false; error: 'join_unavailable' | 'not_found' | 'expired' | 'already_resolved' | 'device_limit' | 'device_storage_failed'; state?: PhoneJoinStatus }
-
-export interface PhoneJoinApprovals {
-  pending(): { items: PendingPhoneJoin[] }
-  resolve(requestId: string, decision: 'allow' | 'deny'): Promise<PhoneJoinDecision>
-}
 
 type RequestState = PendingPhoneJoin & {
   binding: JoinedBinding
@@ -69,6 +56,7 @@ export function makePhoneJoin(d: {
   identity: Pick<RelayIdentity, 'id' | 'signPhoneJoinHello'>
   account: JoinedAccount
   devices: Pick<DeviceCredentials, 'reserveJoin' | 'activateJoin' | 'clearPendingJoin'>
+  onChange?: (addedRequestId?: string) => void
   now?: () => number
   fetch?: PhoneJoinFetch
   log?: (tag: string, line: string) => void
@@ -139,12 +127,22 @@ export function makePhoneJoin(d: {
     }
   }
 
+  function pendingView({ requestId, computerId, phoneName, code, createdAt, expiresAt }: PendingPhoneJoin): PendingPhoneJoin {
+    return { requestId, computerId, phoneName, code, createdAt, expiresAt }
+  }
+
+  function changed(addedRequestId?: string) {
+    try { d.onChange?.(addedRequestId) } catch { d.log?.('PHONE_JOIN', 'approval_notification_failed') }
+  }
+
   function finish(request: RequestState, state: PhoneJoinStatus, error?: string) {
+    const wasPending = request.state === 'pending'
     if (request.offer && state !== 'paired') discard(request.requestId)
     request.offer = undefined
     request.state = state
     request.error = error
     report(request)
+    if (wasPending) changed()
   }
 
   function sweep(binding: JoinedBinding | null) {
@@ -225,6 +223,7 @@ export function makePhoneJoin(d: {
       requests.set(requestId, request)
       attach(flow, request)
       report(request)
+      changed(requestId)
     })
   }
 
@@ -305,9 +304,11 @@ export function makePhoneJoin(d: {
     } catch { error = 'device_storage_failed' }
     if (!request.offer) {
       finish(request, 'failed', error)
+      changed()
       return { ok: false, error }
     }
     report(request)
+    changed()
     return { ok: true, state: 'approved', phoneName: request.phoneName }
   }
 
@@ -319,10 +320,11 @@ export function makePhoneJoin(d: {
     pending() {
       sweep(d.account.joinedBinding())
       const items = [...requests.values()].filter(request => request.state === 'pending')
-        .map(({ requestId, computerId, phoneName, code, createdAt, expiresAt }) => ({ requestId, computerId, phoneName, code, createdAt, expiresAt }))
+        .map(pendingView)
       return { items }
     },
-    resolve: (id, decision) => d.account.withJoinedBinding(binding => {
+    resolve: (id, decision, authorized) => d.account.withJoinedBinding(binding => {
+      if (authorized && !authorized()) return { ok: false, error: 'phone_join_device_only' }
       sweep(binding)
       return decide(requests.get(id), decision, binding)
     }),

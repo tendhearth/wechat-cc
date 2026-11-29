@@ -62,6 +62,7 @@ export function internalApiModule(f: Foundation): DaemonModule<InternalApiLifecy
         journal: f.journal,
         // 待决权限的桌面面(spec §6)。和微信「y/n <hash>」共用 ilink 里那一份 PendingPermissions ——
         // 从哪边拍板都算数。拍板本身也是「主人刚跟我说过话」的证据,所以成功时记一笔 contact。
+        phoneJoinApprovals: () => wired()?.phoneJoin?.approvals,
         permissions: {
           list: () => wxPerm.listPendingPermissions(),
           resolve: (h, d, reason) => { const ok = wxPerm.resolvePermission(h, d, reason); if (ok) f.petSignals.noteContact(); return ok },
