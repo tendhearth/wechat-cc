@@ -20,14 +20,21 @@ for (const lang of ['zh', 'en'] as const) {
         const item = { requestId: 'offline-phone-join', phoneName: name, code: 'PAB2CD', expiresAt: now + 570, createdAt: now }
         let pending = true
         const decisions: unknown[] = []
-        await page.route('**/v1/account/phone-joins', route => route.fulfill({ json: { items: pending ? [item] : [] } }))
-        await page.route('**/v1/account/phone-joins/resolve', route => {
-          decisions.push(route.request().postDataJSON())
-          pending = false
-          return route.fulfill({ json: { state: 'approved' } })
+        // 浏览器 shim 下桌面把授权接口包成 POST /__invoke {command:'daemon_request', args:{method,path,body?}},
+        // 应答是 {result: JSON 字符串}(同 presence-topic.ts 里权限卡那一份)。直接打 /v1 的路由在 shim 下不会被走到。
+        await page.route('**/__invoke', route => {
+          const call = route.request().postDataJSON() as { command?: string; args?: { method?: string; path?: string; body?: string } } | null
+          if (call?.command === 'notify_user') return route.fulfill({ json: { result: null } })
+          if (call?.command === 'daemon_request' && call.args?.method === 'GET' && call.args.path === '/v1/account/phone-joins') {
+            return route.fulfill({ json: { result: JSON.stringify({ items: pending ? [item] : [] }) } })
+          }
+          if (call?.command === 'daemon_request' && call.args?.method === 'POST' && call.args.path === '/v1/account/phone-joins/resolve') {
+            decisions.push(JSON.parse(call.args.body ?? 'null'))
+            pending = false
+            return route.fulfill({ json: { result: JSON.stringify({ state: 'approved' }) } })
+          }
+          return route.fallback()
         })
-        await page.route('**/__invoke', route => route.request().postDataJSON()?.command === 'notify_user'
-          ? route.fulfill({ json: { result: null } }) : route.fallback())
         await page.goto(new URL('/companion-window.html', shimUrl).href)
         const card = page.getByRole('group', { name: lang === 'zh' ? '连接新手机' : 'Connect a new phone' })
         const allow = card.getByRole('button', { name: lang === 'zh' ? '允许' : 'Allow', exact: true })
