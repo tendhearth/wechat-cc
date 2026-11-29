@@ -13,6 +13,7 @@ const REFRESH_INTERVAL = 60
 const FETCH_LEASE = 10
 const RSA = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }
 const memory = new Map<string, KeySet>()
+const replicaWrites = new Set<string>()
 
 function lifetime(headers: Headers) {
   const directives = new Map((headers.get('cache-control') ?? '').toLowerCase().split(',').map(directive => {
@@ -128,42 +129,69 @@ async function fetchKeys(source: string): Promise<KeySet> {
   }
 }
 
-function claim(db: D1Database, key: string, duration: number) {
-  return db.prepare(`INSERT INTO provider_jwks_refresh(cache_key, refresh_after)
-    VALUES (?, unixepoch() + ?) ON CONFLICT(cache_key) DO UPDATE SET refresh_after = excluded.refresh_after
-    WHERE provider_jwks_refresh.refresh_after <= unixepoch() RETURNING refresh_after`)
-    .bind(key, duration).first<number>('refresh_after')
+const activeLease = 'SELECT 1 FROM provider_jwks_refresh WHERE cache_key = ? AND refresh_after > unixepoch()'
+const ownsLease = activeLease + ' AND owner = ?'
+
+function claimFetch(db: D1Database, key: string, cacheKey: string, requiredLease?: string) {
+  return db.prepare(`INSERT INTO provider_jwks_refresh(cache_key, refresh_after, owner)
+    SELECT ?, unixepoch() + ?, ? WHERE NOT EXISTS (${activeLease})
+    ON CONFLICT(cache_key) DO UPDATE SET refresh_after = excluded.refresh_after, owner = excluded.owner
+    WHERE provider_jwks_refresh.refresh_after <= unixepoch()
+    RETURNING refresh_after, owner, EXISTS (
+      SELECT 1 FROM provider_jwks_sets WHERE cache_key = ? AND expires_at > ?
+    ) AS had_fresh_snapshot`)
+    .bind(key, FETCH_LEASE, crypto.randomUUID(), requiredLease ?? null, cacheKey, now())
+    .first<{ owner: string; had_fresh_snapshot: number }>()
 }
 
-async function publish(db: D1Database, cacheKey: string, leaseKey: string, lease: number, set: KeySet, early: boolean) {
-  const payload = JSON.stringify({ version: 1, key: cacheKey, ...set })
-  const ttl = set.expiresAt - now()
-  const ownsLease = 'SELECT 1 FROM provider_jwks_refresh WHERE cache_key = ? AND refresh_after = ? AND refresh_after > unixepoch()'
-  const snapshot = ttl > 0
-    ? db.prepare(`INSERT INTO provider_jwks_sets(cache_key, payload, expires_at)
-        SELECT ?, ?, ? WHERE EXISTS (${ownsLease})
-        ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, expires_at = excluded.expires_at`)
-      .bind(cacheKey, payload, set.expiresAt, leaseKey, lease)
-    : db.prepare(`DELETE FROM provider_jwks_sets WHERE cache_key = ? AND EXISTS (${ownsLease})`).bind(cacheKey, leaseKey, lease)
-  const statements = [db.prepare(ownsLease).bind(leaseKey, lease), snapshot]
-  if (!early) {
-    // A normal fetch starts a fresh cache period with its own early-refresh allowance.
-    statements.push(db.prepare(`DELETE FROM provider_jwks_refresh WHERE cache_key = ? AND EXISTS (${ownsLease})`)
-      .bind(cacheKey, leaseKey, lease))
-  }
-  const [owner] = await db.batch(statements)
-  if (!owner?.results.length) return false
+function earlyAllowance(db: D1Database, cacheKey: string, allowed: string, args: string[]) {
+  return db.prepare(`INSERT INTO provider_jwks_refresh(cache_key, refresh_after)
+    SELECT ?, unixepoch() + ? WHERE ${allowed}
+    ON CONFLICT(cache_key) DO UPDATE SET refresh_after = excluded.refresh_after
+    WHERE provider_jwks_refresh.refresh_after <= unixepoch() RETURNING refresh_after`)
+    .bind(cacheKey, REFRESH_INTERVAL, ...args)
+}
 
-  if (ttl > 0) memory.set(cacheKey, set)
-  else memory.delete(cacheKey)
+async function updateReplicas(db: D1Database, cacheKey: string, set: KeySet, payload: string | null) {
+  // Serialize Cache API writes within this isolate, even if an older put is already in flight.
+  // Each waiter uses its own request's timer and I/O.
+  while (replicaWrites.has(cacheKey)) await new Promise(resolve => setTimeout(resolve, 10))
+  replicaWrites.add(cacheKey)
   try {
+    const current = await db.prepare('SELECT payload FROM provider_jwks_sets WHERE cache_key = ?')
+      .bind(cacheKey).first<string>('payload')
+    // The complete stored snapshot identifies the publication even when TTLs or timestamps tie.
+    if (current !== payload || (memory.get(cacheKey)?.fetchedAt ?? 0) > set.fetchedAt) return
+    const ttl = set.expiresAt - now()
+    if (payload !== null && ttl > 0) memory.set(cacheKey, set)
+    else memory.delete(cacheKey)
     const cache = await caches.open(CACHE_NAME)
-    if (ttl > 0) {
+    if (payload !== null && ttl > 0) {
       await cache.put(cacheKey, new Response(payload, { headers: { 'cache-control': 'max-age=' + ttl } }))
     } else {
       await cache.delete(cacheKey)
     }
   } catch { /* D1 and the fetched keys are still available. */ }
+  finally { replicaWrites.delete(cacheKey) }
+}
+
+async function publish(db: D1Database, cacheKey: string, set: KeySet, early: boolean, allowed: string, args: string[]) {
+  const payload = JSON.stringify({ version: 1, key: cacheKey, ...set })
+  const cacheable = set.expiresAt > now()
+  const snapshot = cacheable
+    ? db.prepare(`INSERT INTO provider_jwks_sets(cache_key, payload, expires_at)
+        SELECT ?, ?, ? WHERE ${allowed}
+        ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, expires_at = excluded.expires_at`)
+      .bind(cacheKey, payload, set.expiresAt, ...args)
+    : db.prepare(`DELETE FROM provider_jwks_sets WHERE cache_key = ? AND ${allowed}`).bind(cacheKey, ...args)
+  // A normal fetch starts a fresh cache period with its own early-refresh allowance.
+  const allowance = early
+    ? earlyAllowance(db, cacheKey, allowed, args)
+    : db.prepare(`DELETE FROM provider_jwks_refresh WHERE cache_key = ? AND ${allowed}`).bind(cacheKey, ...args)
+  const [owner] = await db.batch([db.prepare(`SELECT 1 WHERE ${allowed}`).bind(...args), snapshot, allowance])
+  if (!owner?.results.length) return false
+
+  await updateReplicas(db, cacheKey, set, cacheable ? payload : null)
   return true
 }
 
@@ -172,7 +200,8 @@ export async function providerKey(env: AccountEnv, provider: Provider, kid: stri
   const cacheUrl = new URL('/.well-known/internal/oauth-jwks/' + provider, env.ACCOUNT_ORIGIN)
   cacheUrl.searchParams.set('source', source)
   const cacheKey = cacheUrl.toString()
-  const leaseKey = 'fetch:' + cacheKey
+  const requiredLease = 'fetch:' + cacheKey
+  const earlyLease = 'early-fetch:' + cacheKey
   const retryKey = 'retry:' + cacheKey
   const db = env.DB
   const find = (set?: KeySet) => set?.keys.find(key => key.kid === kid)
@@ -180,7 +209,7 @@ export async function providerKey(env: AccountEnv, provider: Provider, kid: stri
   const localKey = find(fresh(memory.get(cacheKey)))
   if (localKey) return localKey
   const cached = await readCache(cacheKey)
-  if (cached && cached.fetchedAt >= (memory.get(cacheKey)?.fetchedAt ?? 0)) memory.set(cacheKey, cached)
+  if (cached && cached.fetchedAt > (memory.get(cacheKey)?.fetchedAt ?? 0)) memory.set(cacheKey, cached)
 
   async function latest() {
     const shared = await readShared(db, cacheKey)
@@ -194,42 +223,64 @@ export async function providerKey(env: AccountEnv, provider: Provider, kid: stri
 
   // D1 coordinates cold reads and refreshes even when the Cache API is local to an edge.
   const waits = [0, 50, 100, 200, 400, 800, 1600, 3200]
+  let attemptedEarly = false
   for (const delay of waits) {
     if (delay) await new Promise(resolve => setTimeout(resolve, delay))
-    const key = find(await latest())
+    const current = await latest()
+    const key = find(current)
     if (key) return key
-    const lease = await claim(db, leaseKey, FETCH_LEASE)
-    if (lease === null) continue
+    const early = Boolean(fresh(current))
+    if (early && attemptedEarly) {
+      if (await db.prepare(activeLease).bind(requiredLease).first()) continue
+      return find(await latest())
+    }
+    const leaseKey = early ? earlyLease : requiredLease
+    const claim = await claimFetch(db, leaseKey, cacheKey, early ? requiredLease : undefined)
+    if (claim === null) continue
+    const { owner: lease, had_fresh_snapshot: hadFreshSnapshot } = claim
+    const allowed = early ? `EXISTS (${ownsLease}) AND NOT EXISTS (${activeLease})` : `EXISTS (${ownsLease})`
+    const args = early ? [leaseKey, lease, requiredLease] : [leaseKey, lease]
     try {
       // A different worker may have published between our read and claim.
       const previous = await latest()
       const key = find(previous)
       if (key) return key
-      const early = Boolean(fresh(previous))
+      // A set that only appeared after the normal claim cannot downgrade it to an early refresh.
+      if (early ? !fresh(previous) : hadFreshSnapshot && fresh(previous)) continue
       if (early) {
-        if (await claim(db, cacheKey, REFRESH_INTERVAL) === null) {
+        if (await db.prepare(activeLease).bind(cacheKey).first()) {
+          if (await db.prepare(activeLease).bind(requiredLease).first()) continue
+          const published = find(await latest())
+          if (published) return published
           if (fresh(previous)) return undefined
           continue
         }
-      } else if (await db.prepare('SELECT 1 FROM provider_jwks_refresh WHERE cache_key = ? AND refresh_after > unixepoch()')
-        .bind(retryKey).first()) {
+        if (!fresh(previous) || !await db.prepare(`SELECT 1 WHERE ${allowed}`).bind(...args).first()) continue
+        attemptedEarly = true
+      } else if (await db.prepare(activeLease).bind(retryKey).first()) {
         throw new HttpError('provider_unavailable', 503)
+      } else {
+        // Expiry can require a fetch while an early refresh is still in flight.
+        // Fence off that response before fetching so it cannot overwrite this result.
+        await db.prepare(`DELETE FROM provider_jwks_refresh WHERE cache_key = ? AND EXISTS (${ownsLease})`)
+          .bind(earlyLease, leaseKey, lease).run()
       }
 
       let set: KeySet
       try {
         set = await fetchKeys(source)
       } catch (error) {
-        if (!early) await db.prepare(`INSERT INTO provider_jwks_refresh(cache_key, refresh_after)
-          SELECT ?, unixepoch() + ? WHERE EXISTS (
-            SELECT 1 FROM provider_jwks_refresh WHERE cache_key = ? AND refresh_after = ? AND refresh_after > unixepoch()
-          ) ON CONFLICT(cache_key) DO UPDATE SET refresh_after = excluded.refresh_after`)
+        if (early) {
+          if (await earlyAllowance(db, cacheKey, allowed, args).first('refresh_after') === null) continue
+        } else await db.prepare(`INSERT INTO provider_jwks_refresh(cache_key, refresh_after)
+          SELECT ?, unixepoch() + ? WHERE EXISTS (${ownsLease})
+          ON CONFLICT(cache_key) DO UPDATE SET refresh_after = excluded.refresh_after`)
           .bind(retryKey, REFRESH_INTERVAL, leaseKey, lease).run()
         throw error
       }
-      if (await publish(db, cacheKey, leaseKey, lease, set, early)) return find(set)
+      if (await publish(db, cacheKey, set, early, allowed, args)) return find(set)
     } finally {
-      await db.prepare('DELETE FROM provider_jwks_refresh WHERE cache_key = ? AND refresh_after = ?')
+      await db.prepare('DELETE FROM provider_jwks_refresh WHERE cache_key = ? AND owner = ?')
         .bind(leaseKey, lease).run()
     }
   }
