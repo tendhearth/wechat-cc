@@ -277,7 +277,7 @@ describe('发码人机验证', () => {
     expect(html.match(/<form[^>]*action="\/login\/email">[\s\S]*?<\/form>/)?.[0])
       .toContain('class="cf-turnstile" data-sitekey="turnstile-test-site-key" data-action="login_email" data-language="en"')
     expect(page.headers.get('content-security-policy')?.split('; ').slice(-3)).toEqual([
-      'script-src ' + script, 'frame-src https://challenges.cloudflare.com', 'connect-src https://challenges.cloudflare.com',
+      'script-src https://challenges.cloudflare.com', 'frame-src https://challenges.cloudflare.com', 'connect-src https://challenges.cloudflare.com',
     ])
     const response = await send(config, token)
     expect(response.status).toBe(200)
