@@ -113,11 +113,39 @@ describe('desktop account', () => {
     accounts.push(account)
     const status = { state: 'disabled' }
     expect(account.status()).toEqual(status)
+    expect(account.joinedBinding()).toBeNull()
     for (const operation of [account.login, account.join, account.logout, account.cancel]) {
       expect(await operation()).toEqual({ ok: false, status, error: 'account_disabled' })
     }
     expect(fetcher).not.toHaveBeenCalled()
     expect(readFileSync(file, 'utf8')).toBe(original)
+  })
+
+  it('reports only the joined binding, keeps its generation through refresh, and fails closed on disk errors', async () => {
+    let profiles = 0
+    const { account, advance, requests } = setup({
+      profile: () => ++profiles === 1 ? fault('internal_error', 500) : Response.json({ id: FAKE_ACCOUNT_ID, email: FAKE_ACCOUNT_EMAIL }),
+    })
+    const changed = vi.fn()
+    const off = account.onJoinedBindingChange(changed)
+    expect(account.joinedBinding()).toBeNull()
+    await account.login()
+    await settle(account)
+    const binding = account.joinedBinding()
+    expect(binding).toEqual({ accountId: FAKE_ACCOUNT_ID, accountOrigin: ORIGIN, generation: expect.any(Number) })
+    expect(changed).toHaveBeenCalledExactlyOnceWith(binding)
+    advance(850_000)
+    expect((await account.join()).ok).toBe(true)
+    expect(requests.filter(p => p === '/v1/token/refresh')).toHaveLength(1)
+    expect(await account.withJoinedBinding(value => value)).toEqual(binding)
+    expect(changed).toHaveBeenCalledTimes(1)
+    const original = readFileSync(file, 'utf8')
+    writeFileSync(file, '{')
+    expect(account.joinedBinding()).toBeNull()
+    expect(changed).toHaveBeenLastCalledWith(null)
+    writeFileSync(file, original)
+    expect(account.joinedBinding()?.generation).toBeGreaterThan(binding!.generation)
+    off()
   })
 
   it('waits through pending and repeated slow_down, signs the join and persists only the session', async () => {
@@ -243,6 +271,7 @@ describe('desktop account', () => {
     advance(850_000)
     expect(await account.join()).toEqual({ ok: false, error: 'account_reauth_required', status: { state: 'reauth_required' } })
     expect(await account.status()).toEqual({ state: 'reauth_required' })
+    expect(account.joinedBinding()).toBeNull()
     expect(await start().status()).toEqual({ state: 'reauth_required' })
     expect(await account.join()).toMatchObject({ ok: false, error: 'account_reauth_required' })
     expect(requests.filter(p => p === '/v1/token/refresh')).toHaveLength(1)

@@ -41,8 +41,8 @@ export async function connectDaemon(ident: Ident = newIdentity()): Promise<Sock 
   return Object.assign(s, { ident })
 }
 
-export async function connectPhone(id: string): Promise<Sock> {
-  const r = await SELF.fetch(`https://relay.test/v2/phone?id=${id}`, { headers: { Upgrade: 'websocket' } })
+export async function connectPhone(id: string, role: 'join' | 'phone' = 'phone'): Promise<Sock> {
+  const r = await SELF.fetch(`https://relay.test/v2/${role}?id=${id}`, { headers: { Upgrade: 'websocket' } })
   if (r.status !== 101 || !r.webSocket) throw new Error(`phone upgrade failed: ${r.status}`)
   r.webSocket.accept()
   return wrap(r.webSocket)

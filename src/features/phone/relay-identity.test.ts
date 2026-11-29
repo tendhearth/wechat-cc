@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { verifyRelayLogin, RELAY_ID_RE } from '@wechat-cc/protocol'
+import { b64uEncode, verifyPhoneJoinHello, verifyRelayLogin, RELAY_ID_RE, x25519KeyPair, type JoinHello } from '@wechat-cc/protocol'
 import * as protocol from '@wechat-cc/protocol'
 import { FAKE_ACCOUNT_ID, FAKE_NONCE, verifyFakeComputerJoin } from '../../test-support/fake-account-service'
 import { loadOrCreateRelayIdentity } from './relay-identity'
@@ -23,14 +23,20 @@ describe('relay-identity', () => {
     const { pub, sig } = a.sign('chal')
     expect(verifyRelayLogin(a.id, 'chal', pub, sig)).toBe(true)
   })
-  it('exposes only relay login and account join signing', async () => {
+  it('exposes only the three protocol-specific signing operations', async () => {
     const identity = loadOrCreateRelayIdentity(dir)
-    expect(Object.keys(identity).sort()).toEqual(['id', 'sign', 'signAccountJoin'])
+    expect(Object.keys(identity).sort()).toEqual(['id', 'sign', 'signAccountJoin', 'signPhoneJoinHello'])
     expect(protocol).not.toHaveProperty('signRelayMessage')
     const name = '书房 🌿'
     const join = identity.signAccountJoin({ accountId: FAKE_ACCOUNT_ID, nonce: FAKE_NONCE, name })
     expect(await verifyFakeComputerJoin({ computerId: identity.id, name, nonce: FAKE_NONCE, ...join })).toBe(true)
     expect(verifyRelayLogin(identity.id, FAKE_NONCE, join.pub, join.sig)).toBe(false)
+    const hello: JoinHello = { v: 1, type: 'hello', computerId: identity.id,
+      nonce: b64uEncode(new Uint8Array(16)), phonePub: b64uEncode(x25519KeyPair().pub) }
+    const now = Math.floor(Date.now() / 1000)
+    const signed = identity.signPhoneJoinHello(hello, b64uEncode(x25519KeyPair().pub), now)
+    expect(verifyPhoneJoinHello(hello, signed, now)).toBe(true)
+    expect(verifyRelayLogin(identity.id, hello.nonce, signed.daemonPub, signed.sig)).toBe(false)
   })
   it('文件损坏 ⇒ 抛,绝不悄悄换一台「新电脑」', () => {
     writeFileSync(join(dir, 'relay-identity.json'), '{"v":1,"seed":"短"}')

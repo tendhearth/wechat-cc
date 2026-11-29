@@ -29,11 +29,18 @@ describe('WORKBENCH_ERRORS 自身', () => {
   it('每行至少在一个表面出现;desktopEntry 只给交办码;rewind 一定有桌面状态', () => {
     for (const [code, spec] of Object.entries(WORKBENCH_ERRORS)) {
       expect(code, code).toMatch(CODE)
-      expect(spec.desktop ?? spec.phone ?? spec.wechat ?? spec.wechatWorktree, code).toBeDefined()
+      expect(spec.desktop ?? spec.phone ?? spec.phoneJoin ?? spec.wechat ?? spec.wechatWorktree, code).toBeDefined()
       if (spec.desktopEntry !== undefined) expect(spec.entry, code).toBe(true)
       if (spec.rewind) expect(spec.desktop, code).toBeDefined()
     }
   })
+})
+
+it('账号加入的错误用独立表面，保留协议上的单词错误码', () => {
+  expect(workbenchErrorHttp('phone_join_unauthorized', 'phoneJoin')).toEqual({ status: 401, error: 'unauthorized' })
+  expect(workbenchErrorHttp('phone_join_expired', 'phoneJoin')).toEqual({ status: 410, error: 'expired' })
+  expect(workbenchErrorHttp('device_limit', 'phoneJoin')).toEqual({ status: 409, error: 'device_limit' })
+  expect(workbenchErrorHttp('device_storage_failed', 'phoneJoin')).toEqual({ status: 500, error: 'device_storage_failed' })
 })
 
 describe('桌面 task-entry-contract.js 与表一致', () => {

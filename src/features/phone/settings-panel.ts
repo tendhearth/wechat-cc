@@ -197,6 +197,7 @@ export interface SettingsPanelDeps {
 }
 
 export interface SettingsPanel {
+  joinCredentials: Pick<DeviceCredentials, 'reserveJoin' | 'activateJoin' | 'clearPendingJoin'>
   issueToken(): string
   validToken(t: string | null | undefined): boolean
   /** 当前还有效的链接令牌(没有或已过期就 null)—— 隧道只额外认这一个。 */
@@ -255,7 +256,7 @@ export { lanIp } from '../../lib/local-address'
 import { lanIp } from '../../lib/local-address'
 import { serve, type Server } from '../../lib/runtime/http'
 import { makeTokenRegistry, type PanelTokens } from '../../daemon/internal-api/token-registry'
-import { deviceIdOf, makeDeviceCredentials, makeDeviceStore, type DeviceRow } from './device-store'
+import { deviceIdOf, makeDeviceCredentials, makeDeviceStore, type DeviceCredentials, type DeviceRow } from './device-store'
 import { normalizeLang } from './phone-insight-llm'
 import { LAN_ONLY_OPS, LINK_ROUTES, PHONE_ROUTES, phoneRouteAllowed } from './phone-routes'
 import { ROUTES } from '@wechat-cc/protocol/routes'
@@ -441,6 +442,7 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
   }
 
   const panel: SettingsPanel = {
+    joinCredentials: devices,
     issueToken() {
       // 't' 前缀:手机页按首字母 'd' 认长期设备令牌,裸 hex 有 1/16 会被误认。
       // 同一时刻只一枚:发新的之前撤掉旧的。

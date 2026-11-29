@@ -988,7 +988,9 @@ describe('会话和 JWKS', () => {
     const response = await post(config, '/v1/token/refresh', { refresh_token: original.refresh_token })
     expect(response.status).toBe(200)
     const next = await response.json<TokenPair>()
-    const { keys } = await (await request(config, '/.well-known/jwks.json')).json<{ keys: (JsonWebKey & { kid: string })[] }>()
+    const jwks = await request(config, '/.well-known/jwks.json')
+    expect(jwks.headers.get('cache-control')).toBe('public, max-age=300')
+    const { keys } = await jwks.json<{ keys: (JsonWebKey & { kid: string })[] }>()
     expect(keys.map(key => key.kid)).toEqual(['v1', 'v2'])
     for (const [token, kid] of [[original.access_token, 'v1'], [next.access_token, 'v2']] as const) {
       const { header, claims, signed, signature } = parseJwt(token)

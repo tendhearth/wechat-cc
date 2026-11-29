@@ -138,6 +138,7 @@ const REPO_ROOT = join(HERE, '..', '..', '..')
 const CLI_ENTRY = join(REPO_ROOT, 'cli.ts')
 
 export interface BuildPipelineDepsResult {
+  phoneJoin: Pick<import('../../features/phone').PhoneJoin, 'approvals' | 'maintain' | 'stop'> | null
   pipelineDeps: InboundPipelineDeps
   /** 关机时停手机那一簇(隧道 / notifier / 订阅 / 设置面板);main.ts 在 polling 之前登记。 */
   stopPhone: () => Promise<void>
@@ -308,7 +309,13 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     getMode: (cid) => boot.coordinator.getMode(cid),
   })
 
+  let phoneJoin: import('../../features/phone').PhoneJoin | null = null
   const adminCommandsHandler = makeAdminCommands({
+    phoneJoin: {
+      authorized: (msg) => phoneJoin !== null && msg.msgType === 'text' && msg.chatId === msg.userId && !msg.chatId.endsWith('@chatroom') &&
+        (loadAccess().admins?.includes(msg.userId) ?? false),
+      allow: (code, authorized) => phoneJoin?.allowCode(code, authorized),
+    },
     stateDir, isAdmin,
     sessionState: ilink.sessionState,
     pollHandle: {
@@ -563,10 +570,11 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
   // 手机那一簇(重构第二批步 6c,wire-phone.ts):推送 / 主人对话 / 手机对话 / App 主动通道 / 媒体镜像 / 设置面板 / 隧道 / notifier / 订阅。
   // 簇里的环在 wirePhone 里面解(显式的 late 对象);这里只拿结果。关机停它的那一项 main.ts 登记在 polling 之前。
   const phone = wirePhone({
-    opts, stateDir, db, boot, ilink, log, chatPrefs, messagesStore,
+    opts, account: opts.account, stateDir, db, boot, ilink, log, chatPrefs, messagesStore,
     ownerChatId, matterActivity, companionConverse, mattersService, roster, memoryNightly, speech,
     ...(opts.proposals ? { proposals: opts.proposals } : {}),
   })
+  phoneJoin = phone.phoneJoin
   phoneDevices.current = () => phone.settingsPanel.phoneDevices().length
   const { appPush, companionApp, phoneChat, settingsPanel } = phone
   if (companionApp) companionAppRef.set(companionApp)
@@ -883,5 +891,5 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
       tellOwner: (text) => { const owner = ownerChatId(); if (owner) void speech.tell('share_talk', owner, text).catch(err => log('SHARE', `tell owner failed: ${err instanceof Error ? err.message : String(err)}`)) },
     })
   }
-  return { stopPhone: () => phone.stop(), appPush, companionApp, proactive, speech, pipelineDeps, companionConverse, petTurn, mattersService, roster, places, memoryNightly, recaps, stopMatterActivity, settingsPanelLink: () => settingsPanel.linkUrl(), phoneChat, connections, phoneConnect: { link: (o) => settingsPanel.phoneLink(o), devices: () => settingsPanel.phoneDevices(), ...(opts.workbench ? { share: { link: (id: string, name: unknown, mode?: unknown) => settingsPanel.shareLink(id, name, mode), list: (id: string) => opts.workbench!.shareList(id), revoke: (id: string, shareId: string) => opts.workbench!.shareRevoke(id, shareId), setMode: (id: string, shareId: string, mode: unknown) => opts.workbench!.shareSetMode(id, shareId, mode), talk: (id: string) => opts.workbench!.shareTalk(id), say: (id: string, text: string) => opts.workbench!.shareTalkAdd(id, 'owner', '', text), ownerConversation: (caller: unknown) => ownerLedgerConversation(ownerChatId(), caller as Parameters<typeof ownerLedgerConversation>[1]), titleOf: (id: string) => opts.workbench!.shareTitle(id), consume: (input: unknown, caller: unknown) => opts.workbench!.matterApprovalConsume('mcp__wechat__matter_share', input, (caller ?? {}) as Parameters<NonNullable<typeof opts.workbench>['matterApprovalStatus']>[2]), approved: (input: unknown, caller: unknown) => opts.workbench!.matterApprovalStatus('mcp__wechat__matter_share', input, (caller ?? {}) as Parameters<NonNullable<typeof opts.workbench>['matterApprovalStatus']>[2]) } } : {}) } }
+  return { phoneJoin, stopPhone: () => phone.stop(), appPush, companionApp, proactive, speech, pipelineDeps, companionConverse, petTurn, mattersService, roster, places, memoryNightly, recaps, stopMatterActivity, settingsPanelLink: () => settingsPanel.linkUrl(), phoneChat, connections, phoneConnect: { link: (o) => settingsPanel.phoneLink(o), devices: () => settingsPanel.phoneDevices(), ...(opts.workbench ? { share: { link: (id: string, name: unknown, mode?: unknown) => settingsPanel.shareLink(id, name, mode), list: (id: string) => opts.workbench!.shareList(id), revoke: (id: string, shareId: string) => opts.workbench!.shareRevoke(id, shareId), setMode: (id: string, shareId: string, mode: unknown) => opts.workbench!.shareSetMode(id, shareId, mode), talk: (id: string) => opts.workbench!.shareTalk(id), say: (id: string, text: string) => opts.workbench!.shareTalkAdd(id, 'owner', '', text), ownerConversation: (caller: unknown) => ownerLedgerConversation(ownerChatId(), caller as Parameters<typeof ownerLedgerConversation>[1]), titleOf: (id: string) => opts.workbench!.shareTitle(id), consume: (input: unknown, caller: unknown) => opts.workbench!.matterApprovalConsume('mcp__wechat__matter_share', input, (caller ?? {}) as Parameters<NonNullable<typeof opts.workbench>['matterApprovalStatus']>[2]), approved: (input: unknown, caller: unknown) => opts.workbench!.matterApprovalStatus('mcp__wechat__matter_share', input, (caller ?? {}) as Parameters<NonNullable<typeof opts.workbench>['matterApprovalStatus']>[2]) } } : {}) } }
 }

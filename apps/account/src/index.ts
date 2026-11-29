@@ -54,7 +54,7 @@ async function route(req: Request, env: AccountEnv, url: URL) {
     case 'POST /login/apple/callback': return finishOAuth(req, env, 'apple')
     case 'POST /v1/auth/apple/native/challenge': return nativeChallenge(env)
     case 'POST /v1/auth/apple/native': return appleNative(req, env)
-    case 'GET /.well-known/jwks.json': return json({ keys: publicKeys(env) })
+    case 'GET /.well-known/jwks.json': return json({ keys: publicKeys(env) }, 200, { 'cache-control': 'public, max-age=300' })
     case 'POST /v1/token/refresh': return json(await refreshTokens(env, param(await fields(req), 'refresh_token', 64)))
     case 'POST /logout': {
       const session = await requireSession(req, env)
@@ -121,7 +121,7 @@ export default {
         : errorPage(req, code, status)
       if (status === 429) response.headers.set('retry-after', String(error instanceof HttpError ? error.retryAfter ?? 60 : 60))
     }
-    response.headers.set('cache-control', 'no-store')
+    if (!response.headers.has('cache-control')) response.headers.set('cache-control', 'no-store')
     // Strict origin keeps paths out of Referer without nulling the Origin on form posts.
     const html = response.headers.get('content-type')?.startsWith('text/html')
     response.headers.set('referrer-policy', html ? 'strict-origin' : 'no-referrer')

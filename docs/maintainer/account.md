@@ -58,7 +58,7 @@ bun x wrangler dev --local --port 8787
 | `RESEND_API_KEY` | 启用 Resend 时填写。 |
 | `SES_ACCESS_KEY_ID`、`SES_SECRET_ACCESS_KEY`、`SES_SESSION_TOKEN` | 启用 SES 时填写 IAM 凭据。临时凭据还需要 session token。 |
 
-轮换 JWT 密钥时，先加入新钥匙并发布两把公钥，再切换 `JWT_ACTIVE_KID`。旧钥匙停止签名至少 15 分钟并留出时钟偏差后再移除旧钥匙。
+公开 JWKS 可缓存 5 分钟。轮换 JWT 密钥时，先并列发布新旧公钥，等满 5 分钟再切换 `JWT_ACTIVE_KID`。旧钥停止签名后至少再保留 15 分钟加 60 秒时钟余量。紧急撤键时，已缓存旧公钥的 daemon 最多会继续使用它 5 分钟。
 
 ## 客户端约定
 

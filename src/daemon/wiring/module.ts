@@ -2,6 +2,7 @@
  * wireMain 接进 daemon 的那一份:`wired`(入站管道的依赖、伙伴 tick、手机那一簇、CC 开口那道门)、入站管道 `pipeline`、
  * 会话起停 `sessions`、开机最后一步 `startup-sweeps`。只有模块表 daemon-modules.ts(和别的平台 module.ts 引类型)引这个文件。
  */
+import type { AccountJoinPort } from '../../features/account'
 import { loadAutoshipConfig } from '../../lib/autoship-config'
 import { makeAutoshipTick } from '../autoship-timer'
 import { defaultSelfChangeSpawner } from '../self-change-spawn'
@@ -46,7 +47,7 @@ export function wiredModule(f: Foundation): DaemonModule<WiredDeps> {
   return {
     name: 'wired',
     needs: ['bootstrap', 'boot-api', 'terminal', 'owner-commands', 'activity', 'workbench', W.send, W.accounts, W.contacts, W.pages, W.permissions, W.link, W.voice, W.polling, 'reply-delivery', 'internal-api', 'network-gate', 'stickers'],
-    wants: ['notebook'],
+    wants: ['notebook', 'account.joined'],
     lazy: ['pipeline', 'polling', 'companion.ingest'],
     init(ctx): WiredDeps {
       const boot = ctx.get<Bootstrap>('bootstrap')
@@ -76,6 +77,7 @@ export function wiredModule(f: Foundation): DaemonModule<WiredDeps> {
           ingestNudge: () => ingest()?.current()?.nudge ?? null,
         },
         workbench,
+        account: ctx.maybe<AccountJoinPort>('account.joined') ?? undefined,
         notebookTick: ctx.maybe<Notebook>('notebook')?.tick,
         activity: ctx.get<Activity>('activity').activity, activityLog: ctx.get<Activity>('activity').activityLog,
         terminalHooks: cli.terminalHooks,
@@ -124,6 +126,11 @@ export function wiredModule(f: Foundation): DaemonModule<WiredDeps> {
         ctx.own('session-recaps-request', () => recaps.stop())
       }
       // 手机那一簇(隧道 / notifier / 订阅 / 设置面板):比 polling 晚停 ⇒ 入站先停,App 在途的回复还能经隧道送完。
+      const phoneJoin = wired.phoneJoin
+      if (phoneJoin) {
+        ctx.own('phone-join', phoneJoin.stop)
+        ctx.interval('phone-join', 1000, phoneJoin.maintain)
+      }
       ctx.own('phone', () => wired.stopPhone())
       // 推后了的 report / blocking 补说的那一拍(speech/pending-notices.ts):门这一层唯一的触发点
       let flush: Lifecycle | null = null
