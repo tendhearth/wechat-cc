@@ -40,7 +40,7 @@ jobs:
     outputs:
       desktop: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.desktop }}
       relay: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.relay }}
-      account: ${{ steps.queue.outputs.account || steps.filter.outputs.account }}
+      account: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.account }}
       app: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.app }}
       app_native: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.app_native }}
       migrations: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.migrations }}
@@ -76,8 +76,6 @@ jobs:
         run: |
           set -eu
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          account_files=$(git diff --no-renames --name-only "$BASE_SHA" HEAD -- apps/account packages/protocol bun.lock package.json .github/workflows/ci.yml)
-          if [ -n "$account_files" ]; then echo "account=true" >> "$GITHUB_OUTPUT"; fi
           # --no-renames:把源码改名成 .md 也要算「删了源码」;diff 本身失败 ⇒ set -e 让这一步红,不当成「只改了文档」。
           files=$(git diff --no-renames --name-only "$BASE_SHA" HEAD)
           if [ -z "$files" ] || printf '%s\n' "$files" | grep -qv '\.md$'; then echo "all=true" >> "$GITHUB_OUTPUT"; fi

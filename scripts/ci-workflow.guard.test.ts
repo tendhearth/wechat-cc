@@ -144,9 +144,7 @@ describe('ci.yml —— Tendhearth 账号服务作业', () => {
     const filter = parse(changes.steps?.find(s => s.id === 'filter')?.with?.filters as string) as Record<string, string[]>
     const queue = changes.steps?.find(s => s.id === 'queue') as { run?: string }
     expect(filter.account).toEqual(['apps/account/**', 'packages/protocol/**', 'bun.lock', 'package.json', '.github/workflows/ci.yml'])
-    expect(queue.run).toContain('account_files=$(git diff --no-renames --name-only "$BASE_SHA" HEAD -- apps/account packages/protocol bun.lock package.json .github/workflows/ci.yml)')
-    expect(queue.run).toContain('if [ -n "$account_files" ]; then echo "account=true" >> "$GITHUB_OUTPUT"; fi')
-    expect(changes.outputs?.account).toBe('${{ steps.queue.outputs.account || steps.filter.outputs.account }}')
+    expect(changes.outputs?.account).toBe('${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.account }}')
     expect(jobs.account).toMatchObject({
       name: 'account · workers', needs: 'changes', 'runs-on': 'ubuntu-latest', if: "needs.changes.outputs.account == 'true'",
     })
@@ -250,7 +248,7 @@ describe('ci.yml —— 提速的边界', () => {
     expect(gate.steps?.[0]?.env?.RESULTS).toBe('${{ join(needs.*.result, \' \') }}')
     expect(gate.steps?.[0]?.run).toMatch(/failure.*cancelled/)
   })
-  it('队列中的通用作业全跑,只有整组只改 Markdown 才跳过', () => {
+  it('队列里不按路径挑作业(全跑),只有整组只改 Markdown 才跳过', () => {
     const queue = jobs.changes!.steps?.find(s => s.id === 'queue') as { if?: string; run?: string; env?: Record<string, string> }
     expect(queue.if).toBe("github.event_name == 'merge_group'")
     expect(queue.env?.BASE_SHA).toBe('${{ github.event.merge_group.base_sha }}')
@@ -260,9 +258,7 @@ describe('ci.yml —— 提速的边界', () => {
     expect(queue.run).toContain('git diff --no-renames --name-only')
     expect(queue.run).toContain('[ -z "$files" ]')
     expect(queue.run).not.toContain('${{')
-    for (const [k, v] of Object.entries(jobs.changes!.outputs ?? {})) {
-      if (k !== 'account') expect(v, k).toContain('steps.queue.outputs.all')
-    }
+    for (const [k, v] of Object.entries(jobs.changes!.outputs ?? {})) expect(v, k).toContain('steps.queue.outputs.all')
   })
   it('唯一轻作业先核对 tree 回执,覆盖后不运行路径过滤器', () => {
     const changes = jobs.changes!
@@ -292,12 +288,10 @@ describe('ci.yml —— 提速的边界', () => {
   it('pull_request 不限 base:叠起来的上层 PR(base 是 claude/…)也要有 CI,一串的闸门就是它', () => {
     expect(on.pull_request?.branches).toBeUndefined()
   })
-  it('叠起来的 PR 强制跑通用作业(paths-filter 只看得见这一层)', () => {
+  it('叠起来的 PR 每个 changes 输出都强制 true(paths-filter 只看得见这一层,看不见下层)', () => {
     const stack = jobs.changes!.steps?.find(s => s.id === 'stack') as { if?: string; run?: string } | undefined
     expect(stack?.if).toBe("github.event_name == 'pull_request' && github.base_ref != 'dev' && github.base_ref != 'master'")
     expect(stack?.run).toContain('all=true')
-    for (const [k, v] of Object.entries(jobs.changes!.outputs ?? {})) {
-      if (k !== 'account') expect(v, k).toMatch(/^\$\{\{ steps\.stack\.outputs\.all \|\| /)
-    }
+    for (const [k, v] of Object.entries(jobs.changes!.outputs ?? {})) expect(v, k).toMatch(/^\$\{\{ steps\.stack\.outputs\.all \|\| /)
   })
 })
