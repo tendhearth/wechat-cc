@@ -241,6 +241,111 @@ describe('邮箱登录', () => {
   })
 })
 
+describe('发码人机验证', () => {
+  const ip = '192.0.2.41'
+  const email = 'owner@example.test'
+  const next = '/activate?code=ABCD-EFGH'
+  const token = 'widget-generated-token'
+  const script = 'https://challenges.cloudflare.com/turnstile/v0/api.js'
+  const send = (settings: AccountEnv, response?: string, language = 'zh') => {
+    const body = new URLSearchParams({ email, next })
+    if (response !== undefined) body.set('cf-turnstile-response', response)
+    return worker.fetch(new Request(settings.ACCOUNT_ORIGIN + '/login/email', {
+      method: 'POST', body,
+      headers: { origin: settings.ACCOUNT_ORIGIN, 'cf-connecting-ip': ip, 'accept-language': language },
+    }), settings)
+  }
+  const limit = vi.fn(async (_options: { key: string }) => ({ success: true }))
+
+  beforeEach(() => {
+    limit.mockClear()
+    config.IP_LIMIT = { limit }
+  })
+
+  async function expectUntouched() {
+    expect(limit).not.toHaveBeenCalled()
+    expect(fake.deliveries).toHaveLength(0)
+    for (const table of ['email_codes', 'mail_usage', 'mail_daily_usage', 'mail_reservations']) {
+      expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM ' + table).first('count')).toBe(0)
+    }
+  }
+
+  it('登录页只允许 Turnstile 脚本，验证成功后才限流并发码，重发可取得新令牌', async () => {
+    const page = await request(config, '/login', { headers: { 'accept-language': 'en' } })
+    const html = await page.text()
+    expect(html.match(/<script\b[^>]*>/g)).toEqual([`<script src="${script}" async defer>`])
+    expect(html.match(/<form[^>]*action="\/login\/email">[\s\S]*?<\/form>/)?.[0])
+      .toContain('class="cf-turnstile" data-sitekey="turnstile-test-site-key" data-action="login_email" data-language="en"')
+    expect(page.headers.get('content-security-policy')?.split('; ').slice(-3)).toEqual([
+      'script-src ' + script, 'frame-src https://challenges.cloudflare.com', 'connect-src https://challenges.cloudflare.com',
+    ])
+    const response = await send(config, token)
+    expect(response.status).toBe(200)
+    expect(fake.turnstile.requests).toEqual([{
+      method: 'POST', body: { secret: 'turnstile-test-secret', response: token, remoteip: ip },
+    }])
+    expect(fake.fetchFake.mock.invocationCallOrder[0]).toBeLessThan(limit.mock.invocationCallOrder[0]!)
+    expect(limit).toHaveBeenCalledExactlyOnceWith({ key: ip })
+    expect(fake.deliveries).toHaveLength(1)
+    const sent = await response.text()
+    expect(sent.match(/<form[^>]*action="\/login\/email">[\s\S]*?<\/form>/)?.[0]).toContain('class="cf-turnstile"')
+    expect(sent.match(/<form[^>]*action="\/login\/email\/verify">[\s\S]*?<\/form>/)?.[0]).not.toContain('class="cf-turnstile"')
+    const challenge = sent.match(/name="challenge" value="([^"]+)"/)![1]!
+    const code = fake.deliveries[0]!.text.match(/\b\d{6}\b/)![0]
+    const redeemed = await form(config, '/login/email/verify', { email, next, challenge, code })
+    expect(redeemed.status).toBe(303)
+    expect(redeemed.headers.get('content-security-policy')).not.toContain('challenges.cloudflare.com')
+    expect(fake.turnstile.requests).toHaveLength(1)
+  })
+
+  it.each(['缺 token', 'success 为 false', 'hostname 不符', 'action 不符', 'HTTP 503', '网络错'])(
+    '%s 时重显登录页，发信额度、验证码和限流计数不变', async reason => {
+      if (reason === 'success 为 false') fake.turnstile.result.success = false
+      if (reason === 'hostname 不符') fake.turnstile.result.hostname = 'wrong.test'
+      if (reason === 'action 不符') fake.turnstile.result.action = 'another_action'
+      if (reason === 'HTTP 503') fake.turnstile.status = 503
+      if (reason === '网络错') fake.turnstile.status = 0
+      const unavailable = reason === 'HTTP 503' || reason === '网络错'
+      const response = await send(config, reason === '缺 token' ? undefined : token)
+      expect(response.status).toBe(unavailable ? 503 : 400)
+      const html = await response.text()
+      expect(html).toContain('请先完成人机验证')
+      if (unavailable) expect(html).toContain('过一会儿再试')
+      expect(html).toContain(`value="${email}"`)
+      expect(html).toContain(`name="next" value="${next}"`)
+      expect(html).toContain('class="cf-turnstile"')
+      expect(fake.turnstile.requests).toHaveLength(reason === '缺 token' ? 0 : 1)
+      await expectUntouched()
+    },
+  )
+
+  it.each([
+    ['https://account-staging.tendhearth.com', undefined, 'secret'],
+    ['https://account.tendhearth.com', 'site-key', undefined],
+    ['https://account.tendhearth.com', 'TODO-turnstile-site-key', 'secret'],
+  ])('%s 配置不全时返回邮件暂不可用页，即使误配了关闭开关', async (origin, key, secret) => {
+    const response = await send({
+      ...config, ACCOUNT_ORIGIN: origin, TURNSTILE_SITE_KEY: key, TURNSTILE_SECRET: secret, TURNSTILE_DISABLED: 'true',
+    }, token, 'en')
+    expect(response.status).toBe(503)
+    expect(await response.text()).toContain('Email is temporarily unavailable. Please try again later.')
+    expect(fake.fetchFake).not.toHaveBeenCalled()
+    await expectUntouched()
+  })
+
+  it('本地 dev 可关闭验证，无需小部件或 Siteverify', async () => {
+    const settings = {
+      ...config, ACCOUNT_ORIGIN: 'http://localhost:8787', TURNSTILE_SITE_KEY: undefined,
+      TURNSTILE_SECRET: undefined, TURNSTILE_DISABLED: 'true',
+    }
+    const response = await send(settings)
+    expect(response.status).toBe(200)
+    expect(await response.text()).not.toContain(script)
+    expect(fake.turnstile.requests).toHaveLength(0)
+    expect(fake.deliveries).toHaveLength(1)
+  })
+})
+
 describe('Google 和 Apple', () => {
   it.each(['google', 'apple'] as const)('%s 网页登录、回跳及会话', async provider => {
     const res = await webOAuth(provider)
@@ -1145,7 +1250,7 @@ describe('发邮件', () => {
     else delete config.SES_SECRET_ACCESS_KEY
     await emailLogin()
     expect(fake.deliveries.map(delivery => delivery.provider)).toEqual(['resend'])
-    expect(fake.fetchFake).toHaveBeenCalledTimes(1)
+    expect(fake.fetchFake.mock.calls.map(([url]) => url)).toEqual([config.TURNSTILE_VERIFY_URL, config.RESEND_URL])
     expect((await env.DB.prepare('SELECT provider, sent FROM mail_usage').all()).results).toEqual([{ provider: 'resend', sent: 1 }])
   })
 
@@ -1156,7 +1261,7 @@ describe('发邮件', () => {
     expect(res.status).toBe(200)
     const html = await res.text()
     expect(html).toContain('已发送')
-    expect(fake.fetchFake).toHaveBeenCalledTimes(1)
+    expect(fake.fetchFake.mock.calls.map(([url]) => url)).toEqual([config.TURNSTILE_VERIFY_URL, config.RESEND_URL])
     expect(await env.DB.prepare('SELECT sent FROM mail_usage').first('sent')).toBe(1)
     expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM email_codes').first('count')).toBe(1)
     const challenge = html.match(/name="challenge" value="([^"]+)"/)![1]!
@@ -1177,7 +1282,7 @@ describe('发邮件', () => {
     fake.overrideResendResponse(response)
     const email = 'owner@example.test'
     const { code, challenge } = await emailLogin(email)
-    expect(fake.fetchFake).toHaveBeenCalledTimes(1)
+    expect(fake.fetchFake.mock.calls.map(([url]) => url)).toEqual([config.TURNSTILE_VERIFY_URL, config.RESEND_URL])
     expect(fake.deliveries.map(delivery => delivery.provider)).toEqual(['resend'])
     expect((await env.DB.prepare('SELECT provider, sent FROM mail_usage').all()).results).toEqual([{ provider: 'resend', sent: 1 }])
     expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM email_codes').first('count')).toBe(1)

@@ -5,6 +5,10 @@ export interface AccountEnv {
   JWT_ACTIVE_KID: string
   JWT_SIGNING_KEYS: string
   EMAIL_CODE_SECRET: string
+  TURNSTILE_SITE_KEY?: string
+  TURNSTILE_SECRET?: string
+  TURNSTILE_VERIFY_URL?: string
+  TURNSTILE_DISABLED?: string
   GOOGLE_CLIENT_ID: string
   GOOGLE_CLIENT_SECRET: string
   GOOGLE_AUTHORIZE_URL: string

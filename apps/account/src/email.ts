@@ -5,6 +5,7 @@ import type { AccountEnv } from './env'
 import { continuation, cookie, emailAddress, fields, HttpError, language, now, param, setCookie, TTL } from './http'
 import { loginMessage, sendMail } from './mail'
 import { browserLogin } from './session'
+import { turnstileSiteKey } from './turnstile'
 import { codePage, linkPage } from './views'
 
 const BROWSER = '__Host-account-email'
@@ -32,8 +33,7 @@ async function codeHash(env: AccountEnv, id: string, code: string) {
   return b64uEncode(await hmac(utf8(env.EMAIL_CODE_SECRET), `email-code:${id}:${code}`))
 }
 
-export async function sendCode(req: Request, env: AccountEnv) {
-  const body = await fields(req)
+export async function sendCode(req: Request, env: AccountEnv, body: Record<string, unknown>) {
   const email = emailAddress(param(body, 'email'))
   const next = continuation(body.next)
   const browser = existingBrowser(req) ?? randomToken()
@@ -75,7 +75,7 @@ export async function sendCode(req: Request, env: AccountEnv) {
     }
     throw error
   }
-  const response = codePage(req, email, next, false, id)
+  const response = codePage(req, email, next, false, id, turnstileSiteKey(env))
   response.headers.append('set-cookie', setCookie(BROWSER, browser, HOUR))
   return response
 }
@@ -97,7 +97,7 @@ export async function verifyCode(req: Request, env: AccountEnv) {
   const code = param(body, 'code', 6)
   const next = continuation(body.next)
   const challenge = typeof body.challenge === 'string' && TOKEN_RE.test(body.challenge) ? body.challenge : ''
-  const invalid = () => codePage(req, email, next, true, challenge)
+  const invalid = () => codePage(req, email, next, true, challenge, turnstileSiteKey(env))
   if (!challenge || !/^\d{6}$/.test(code)) return invalid()
   // Finish the HMAC before charging an attempt. Compare only after the atomic update succeeds.
   const digest = await codeHash(env, challenge, code)
