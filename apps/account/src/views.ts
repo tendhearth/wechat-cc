@@ -41,13 +41,13 @@ const translations = {
 const copy = (req: Request) => translations[language(req)]
 const hidden = (name: string, value: string) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`
 const widget = (req: Request, siteKey?: string) => siteKey
-  ? `<div class="cf-turnstile" data-sitekey="${escapeHtml(siteKey)}" data-action="${TURNSTILE_ACTION}" data-language="${language(req)}" data-size="flexible"></div>`
+  ? `<div class="cf-turnstile" data-sitekey="${escapeHtml(siteKey)}" data-action="${TURNSTILE_ACTION}" data-language="${language(req) === 'zh' ? 'zh-cn' : 'en'}" data-size="flexible"></div>`
   : ''
 
 function page(req: Request, title: string, content: string, status = 200, hasWidget = false) {
   const headers = new Headers({ 'content-type': 'text/html; charset=utf-8', vary: 'Accept-Language' })
   if (hasWidget) headers.set('content-security-policy',
-    `script-src ${TURNSTILE_SCRIPT}; frame-src ${TURNSTILE_ORIGIN}; connect-src ${TURNSTILE_ORIGIN}`)
+    `script-src ${TURNSTILE_ORIGIN}; frame-src ${TURNSTILE_ORIGIN}; connect-src ${TURNSTILE_ORIGIN}`)
   return new Response(`<!doctype html><html lang="${language(req) === 'zh' ? 'zh-Hans' : 'en'}"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 ${hasWidget ? `<script src="${TURNSTILE_SCRIPT}" async defer></script>` : ''}
