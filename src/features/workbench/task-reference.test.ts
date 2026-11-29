@@ -180,6 +180,9 @@ describe('makeCheapJudge:把便宜模型包成只会"选编号或说不确定"�
     const judge = makeCheapJudge(async p => { prompt = p; return '2' })
     expect(await judge({ text: '延迟那份', candidates: cands })).toEqual({ taskId: 'f3c7234a', confident: true })
     expect(prompt).toContain('1.'); expect(prompt).toContain('2.'); expect(prompt).toContain('0'); expect(prompt).toContain('延迟那份')
+    // 评测 ref-project-b-ambiguous(11-29 三跑两红):便宜模型在同项目四件里挑了还在做的那件。不许凭状态 / 新旧押注。
+    expect(prompt).toContain('不要因为哪件还在做、哪件最新、哪件失败了就选它')
+    expect(prompt).toContain('没有能把它们分开的词 ⇒ 回 0')
   })
   it('回答 0 ⇒ 有把握地说"不是任务"', async () => {
     const judge = makeCheapJudge(async () => '0')
