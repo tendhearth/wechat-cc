@@ -3,6 +3,7 @@ import { defineCommand } from 'citty'
 import { join } from 'node:path'
 import { STATE_DIR } from '../../lib/config'
 import { AccountRemoveOutput } from '../schema'
+import { accountSessionCommands } from './account-session'
 const accountRemoveCmd = defineCommand({
   meta: { name: 'remove', description: 'Decommission a bound bot — wipes account dir + related state. Restart daemon afterwards.' },
   args: {
@@ -136,6 +137,6 @@ const accountTakeoverCmd = defineCommand({
 
 
 export const accountCmd = defineCommand({
-  meta: { name: 'account', description: 'Account management (export/import + takeover for multi-device, decommission a bound bot)' },
-  subCommands: { remove: accountRemoveCmd, export: accountExportCmd, import: accountImportCmd, takeover: accountTakeoverCmd },
+  meta: { name: 'account', description: 'Manage Tendhearth sign-in and bound WeChat bots' },
+  subCommands: { remove: accountRemoveCmd, export: accountExportCmd, import: accountImportCmd, takeover: accountTakeoverCmd, ...accountSessionCommands },
 })

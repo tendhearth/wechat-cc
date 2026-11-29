@@ -124,7 +124,7 @@ describe('POST /v1/turn/attach — 附件登记到本轮(spec §4.5)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'turn-attach-'))
     try {
       const f = join(dir, 'a.pdf'); writeFileSync(f, 'x')
-      const t = setup()
+      const t = setup({ stateDir: dir })
       t.rt.begin('g1', { context: 'dm', providerId: 'openai' })
       expect((await t.routes['POST /v1/turn/attach']!(q, { kind: 'file', path: f }, guest())).body).toMatchObject({ ok: false, error: 'forbidden' })
       const h = t.rt.begin('owner', { context: 'dm', providerId: 'openai' })

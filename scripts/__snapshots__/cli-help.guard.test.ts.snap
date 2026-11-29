@@ -79,6 +79,24 @@ OPTIONS
 "
 `;
 
+exports[`cli.ts --help 快照(逐字节) > account --help > account login --help 1`] = `
+"登录 Tendhearth 账号 (account login)
+
+USAGE account login 
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > account --help > account logout --help 1`] = `
+"退出这台电脑上的 Tendhearth 账号 (account logout)
+
+USAGE account logout 
+
+
+"
+`;
+
 exports[`cli.ts --help 快照(逐字节) > account --help > account remove --help 1`] = `
 "Decommission a bound bot — wipes account dir + related state. Restart daemon afterwards. (account remove)
 
@@ -91,6 +109,15 @@ ARGUMENTS
 OPTIONS
 
   --json    JSON envelope
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > account --help > account status --help 1`] = `
+"查看账号状态 (account status)
+
+USAGE account status 
 
 
 "
@@ -110,9 +137,9 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > account --help 1`] = `
-"Account management (export/import + takeover for multi-device, decommission a bound bot) (wechat-cc account v1.8.13 (dev))
+"Manage Tendhearth sign-in and bound WeChat bots (wechat-cc account v1.8.13 (dev))
 
-USAGE wechat-cc account remove|export|import|takeover
+USAGE wechat-cc account remove|export|import|takeover|status|login|logout
 
 COMMANDS
 
@@ -120,6 +147,9 @@ COMMANDS
     export    Export a bound bot (encrypted) so another machine can drive it — no re-scan               
     import    Import an account bundle from another machine — drive the same bot without re-scanning    
   takeover    Take over the bot session on THIS machine (re-poll a stood-by account) — no daemon restart
+    status    查看账号状态                                                                                    
+     login    登录 Tendhearth 账号                                                                          
+    logout    退出这台电脑上的 Tendhearth 账号                                                                    
 
 Use wechat-cc account <command> --help for more information about a command.
 
@@ -2065,6 +2095,8 @@ Usage:
                                       schtasks ONLOGON). Default false: opt-in.
                         Crash-respawn (macOS KeepAlive / systemd Restart=always)
                         is always on — no longer a user-facing flag.
+  wechat-cc account <status|login|logout>
+                        Manage Tendhearth sign-in on this computer.
   wechat-cc account remove <bot-id> [--json]
                         Decommission a bound bot — wipes its account dir,
                         context_token, user_account_id, session-state entry.

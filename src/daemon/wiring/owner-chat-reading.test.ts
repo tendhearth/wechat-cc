@@ -15,7 +15,7 @@ describe('stored owner chat reading',()=>{
  })
  it('reads only owner outgoing records, rejects invalid and missing persisted targets, and reports changed versions',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'cc-owner-reader-'));dirs.push(dir);const path=join(dir,'photo.png');writeFileSync(path,'first')
-  let record=row(path);const read=makeOwnerChatFileReader({readChunk:fileChunkResponse,ownerChatId:()=> 'owner',message:async()=>record});const input={id:'out',i:0,offset:0}
+  let record=row(path);const read=makeOwnerChatFileReader({stateDir:dir,readChunk:fileChunkResponse,ownerChatId:()=> 'owner',message:async()=>record});const input={id:'out',i:0,offset:0}
   const first=await read(input);expect(first.status).toBe(200);expect(first.body.contentBase64).toBe(Buffer.from('first').toString('base64'))
   record={...row(path),chatId:'other'};expect((await read(input)).status).toBe(404)
   record={...row(path),direction:'in'};expect((await read(input)).status).toBe(404)
@@ -37,7 +37,7 @@ it('incoming reads require actual app-upload identity and a stored reference ins
  const dir=mkdtempSync(join(tmpdir(),'cc-incoming-reader-'));dirs.push(dir);const inbox=join(dir,'inbox');mkdirSync(inbox)
  const path=join(inbox,'app-desktop-123-1.png');writeFileSync(path,'upload')
  const good={...row(path),id:'app:desktop:123:in',direction:'in' as const,source:'desktop'};let record=good
- const read=makeOwnerChatFileReader({ownerChatId:()=> 'owner',message:async()=>record,inboxDir:inbox,readChunk:fileChunkResponse}),input={id:good.id,i:0,offset:0}
+ const read=makeOwnerChatFileReader({stateDir:dir,ownerChatId:()=> 'owner',message:async()=>record,inboxDir:inbox,readChunk:fileChunkResponse}),input={id:good.id,i:0,offset:0}
  expect((await read(input)).status).toBe(200)
  for(const changes of [{id:'forged'},{source:'live'},{chatId:'other'},{extras:row(join(dir,'outside.png')).extras},{extras:undefined}]){record={...good,...changes};expect((await read(input)).status).toBe(404)}
  record={...good,extras:JSON.stringify({attachments:[{kind:'unknown'}, {kind:'file',name:'photo.png',path}],narration:[]})};expect((await read(input)).status).toBe(404)
@@ -47,17 +47,30 @@ it('incoming reads require actual app-upload identity and a stored reference ins
 it('a symlinked parent directory on the recorded path still reads; a symlinked final component never does',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'cc-owner-parent-link-'));dirs.push(dir);const real=join(dir,'real');mkdirSync(real);writeFileSync(join(real,'photo.png'),'via parent link')
  const alias=join(dir,'alias');symlinkSync(real,alias);symlinkSync(join(real,'photo.png'),join(real,'swapped.png'))
- let record=row(join(alias,'photo.png'));const read=makeOwnerChatFileReader({readChunk:fileChunkResponse,ownerChatId:()=> 'owner',message:async()=>record}),input={id:'out',i:0,offset:0}
+ let record=row(join(alias,'photo.png'));const read=makeOwnerChatFileReader({stateDir:dir,readChunk:fileChunkResponse,ownerChatId:()=> 'owner',message:async()=>record}),input={id:'out',i:0,offset:0}
  const ok=await read(input);expect(ok.status).toBe(200);expect(ok.body.contentBase64).toBe(Buffer.from('via parent link').toString('base64'))
  record=row(join(alias,'swapped.png'));expect((await read(input)).status).toBe(404)
  const inbox=join(alias,'inbox');mkdirSync(inbox);const up=join(inbox,'app-desktop-9-1.png');writeFileSync(up,'upload')
  record={...row(up),id:'app:desktop:9:in',direction:'in',source:'desktop'}
- const readIn=makeOwnerChatFileReader({readChunk:fileChunkResponse,ownerChatId:()=> 'owner',message:async()=>record,inboxDir:inbox}),inInput={id:'app:desktop:9:in',i:0,offset:0}
+ const readIn=makeOwnerChatFileReader({stateDir:dir,readChunk:fileChunkResponse,ownerChatId:()=> 'owner',message:async()=>record,inboxDir:inbox}),inInput={id:'app:desktop:9:in',i:0,offset:0}
  expect((await readIn(inInput)).status).toBe(200)
  rmSync(up);symlinkSync(join(real,'photo.png'),up);expect((await readIn(inInput)).status).toBe(404)
 })
 it('owner scope is revalidated after an asynchronous file record lookup',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'cc-owner-scope-'));dirs.push(dir)
  let owner:string|null='owner',release!:(r:MessageRecord)=>void
- const read=makeOwnerChatFileReader({ownerChatId:()=>owner,message:()=>new Promise(r=>{release=r}),readChunk:()=>{throw Error('must not read another scope')}}),pending=read({id:'out',i:0,offset:0})
+ const read=makeOwnerChatFileReader({stateDir:dir,ownerChatId:()=>owner,message:()=>new Promise(r=>{release=r}),readChunk:()=>{throw Error('must not read another scope')}}),pending=read({id:'out',i:0,offset:0})
  owner=null;release(row('/private/not-read'));expect((await pending).status).toBe(404)
+})
+
+it('blocks credential files in stored replies before reading file data', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cc-owner-credential-'))
+  dirs.push(dir)
+  const path = join(dir, 'account-session.json')
+  writeFileSync(path, 'synthetic credentials')
+  const read = makeOwnerChatFileReader({
+    stateDir: dir, ownerChatId: () => 'owner', message: async () => row(path),
+    readChunk: () => { throw new Error('credential read attempted') },
+  })
+  expect(await read({ id: 'out', i: 0, offset: 0 })).toEqual({ status: 403, body: { error: 'credential_file_blocked' } })
 })

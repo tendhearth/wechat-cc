@@ -111,7 +111,7 @@ export function mattersServiceFromPanelDeps(d: PanelDepsWithFakes): MattersServi
     sendReviewComments: async (id: string, input: { summary?: string; inputRequestId?: string }) => { if (!d.review?.sendComments) throw new Error('workbench_not_wired'); return await d.review.sendComments(id, input) },
     // pipeline-deps.ts 的 chat.file 那一行
     ownerChatFile: chat?.message
-      ? makeOwnerChatFileReader({ ownerChatId: owner, ...(chat.inboxDir ? { inboxDir: chat.inboxDir } : {}), readChunk: fileChunkResponse, stickerDir: join(d.stateDir, 'stickers'), message: (chatId, id) => chat.message!(chatId, id) })
+      ? makeOwnerChatFileReader({ stateDir: d.stateDir, ownerChatId: owner, ...(chat.inboxDir ? { inboxDir: chat.inboxDir } : {}), readChunk: fileChunkResponse, stickerDir: join(d.stateDir, 'stickers'), message: (chatId, id) => chat.message!(chatId, id) })
       : async () => ({ status: 503, body: { error: 'chat_not_wired' } }),
   } as Partial<MattersService> as MattersService
 }

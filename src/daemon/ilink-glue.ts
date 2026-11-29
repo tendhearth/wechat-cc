@@ -12,7 +12,7 @@ import { readdirSync, readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { WECHAT_PORTS, WECHAT_PERMISSION_INCOMPLETE, type WechatSend, type WechatVoice, type WechatCompanionControls, type WechatAccounts, type WechatContacts, type WechatPages, type WechatPermissions, type WechatLinkStatus, type WechatWorkbenchTransport, type WechatPolling, type WechatReplyRoute } from '../ports/wechat'
 import { isPermissionCardQuote, isSummarizedWorkbenchQuote, parsePermissionReply } from './pending-permissions'
-import { buildMediaItemFromArtifact,buildMediaItemFromFile, assertSendable } from './media'
+import { buildMediaItemFromArtifact,buildMediaItemFromFile } from './media'
 import { ilinkSendMessage, botTextMessage } from '../lib/ilink'
 import { sendIlinkWorkbenchItem,sendIlinkWorkbenchText } from '../lib/ilink-workbench'
 import { sendReplyOnce, chunk } from '../lib/send-reply'
@@ -232,13 +232,12 @@ export function makeIlinkAdapter(opts: {
     noteSentMedia: (chatId, m) => reportMedia(chatId, m),
 
     async sendFile(chatId, filePath, sendOpts) {
-      assertSendable(filePath)
       // Fail before the CDN upload — without on-disk routing state, the
       // subsequent ilink/sendmessage will fail anyway with a less helpful
       // errcode. See unknownChatIdError() for the message.
       assertChatRoutable(chatId)
       const acct = resolveAccount(chatId)
-      const item = await buildMediaItemFromFile(filePath, chatId, acct.baseUrl, acct.token)
+      const item = await buildMediaItemFromFile(filePath, chatId, acct.baseUrl, acct.token, stateDir)
       const ctxToken = ctxStore.get(chatId)
       await ilinkSendMessage(acct.baseUrl, acct.token, {
         to_user_id: chatId,

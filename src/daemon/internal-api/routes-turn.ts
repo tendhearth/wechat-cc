@@ -13,12 +13,13 @@
  *   聊天的话记一笔,交付时去重(REPLY_DEDUPED)。
  */
 import { withReplyAttribution } from '../../lib/reply-attribution'
-import { existsSync, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import type { PendingAttachment } from '../reply-delivery'
 import type { StickerRef, TurnAttachment } from '../../domain/turn-reply'
 import { errMsg, type InternalApiDeps, type RouteHandler, type RouteTable } from './types'
 import { countForTag } from '../../domain/sticker-tag'
+import { CREDENTIAL_FILE_BLOCKED, resolveOutboundFile } from '../media'
 import { tierMeets } from './route-tiers'
 
 const VOICE_LIMIT = 500
@@ -105,7 +106,12 @@ export function turnRoutes(deps: InternalApiDeps, route: (key: string) => RouteH
         if (!tierMeets(caller!.tier, 'trusted')) return { status: 200, body: { ok: false, error: 'forbidden' } }
         const path = str(b.path)
         if (!path || !isAbsolute(path)) return { status: 200, body: { ok: false, error: 'path must be an absolute path' } }
-        if (!existsSync(path) || !statSync(path).isFile()) return { status: 200, body: { ok: false, error: 'no_such_file' } }
+        try {
+          if (!statSync(resolveOutboundFile(deps.stateDir, path)).isFile()) throw new Error('no_such_file')
+        } catch (err) {
+          const error = errMsg(err) === CREDENTIAL_FILE_BLOCKED ? CREDENTIAL_FILE_BLOCKED : 'no_such_file'
+          return { status: 200, body: { ok: false, error } }
+        }
         if (!deps.ilink) return { status: 503, body: { error: 'ilink_not_wired' } }
         const ilink = deps.ilink
         attachment = { kind: 'file', path }

@@ -105,3 +105,8 @@
 @media (prefers-reduced-motion: reduce) { .b3-disclosure-chevron { transition: none; } }
 
 .settings-drawer :is(.connection-options, .connection-history) { width: 100%; }
+
+.account-setting-actions { display: flex; flex-wrap: wrap; gap: var(--th-space-s); margin-top: var(--th-space-s); }
+.account-setting-code { margin: 0 0 var(--th-space-s); font-size: var(--th-size-title); user-select: text; }
+#account-setting p { overflow-wrap: anywhere; }
+#account-setting .setting-feedback:empty { display: none; }

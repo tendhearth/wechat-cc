@@ -72,6 +72,7 @@ import { activateWishes, deactivateWishes } from "./modules/wishes.js"
 import { initPluginsTab, refresh as refreshPlugins } from "./modules/plugins.js"
 import { initLicense, refreshLicense } from "./modules/license.js"
 import { loadUpdateProbe, applyUpdate } from "./modules/update.js"
+import { mountAccountSetting } from "./modules/account-setting.js"
 import { wireSettingsDrawer, openSettingsDrawer } from "./modules/settings-drawer.js"
 import { wireCalendarSetting } from "./modules/calendar-setting.js"
 import { mountHugeicons } from "./modules/icons.js"
@@ -1228,11 +1229,21 @@ function wireEvents() {
   })
 
   const refreshCalendarSetting = wireCalendarSetting(invokeWorkbenchApi)
+  const accountHost = document.getElementById('account-setting')
+  const refreshAccountSetting = accountHost && mountAccountSetting({
+    host: accountHost,
+    call: invokeWorkbenchApi,
+    isOpen: () => !!document.getElementById('settings-drawer')?.classList.contains('is-open'),
+    openUrl: url => invoke('open_url', { url }),
+    writeClipboard: text => navigator.clipboard.writeText(text),
+    language: navigator.language,
+  })
   wireSettingsDrawer({
     deps: { invokeWorkbenchApi },
     onOpen: () => {
       void refreshGuardStatus()
       void refreshCalendarSetting()
+      if (refreshAccountSetting) void refreshAccountSetting()
       const toggle = /** @type {HTMLButtonElement|null} */ (document.getElementById('recap-toggle'))
       if (!toggle) return
       toggle.disabled = true

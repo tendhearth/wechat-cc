@@ -7,7 +7,7 @@
  */
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { b64uDecode, b64uEncode, relayIdFromPub, relayKeyPair, signRelayLogin } from '@wechat-cc/protocol'
+import { b64uDecode, b64uEncode, relayIdFromPub, relayKeyPair, signRelayLogin, signAccountJoin } from '@wechat-cc/protocol'
 import { readJsonFile } from '../../lib/read-json-file'
 
 /** 生产中继地址 —— 只供文档 / 上线步骤引用;不是隐式缺省(v2 要显式设 relay_v2_url 才开)。 */
@@ -17,6 +17,7 @@ const FILE = 'relay-identity.json'
 export interface RelayIdentity {
   id: string
   sign(challenge: string): { pub: string; sig: string }
+  signAccountJoin(input: { accountId: string; nonce: string; name: string }): { pub: string; sig: string }
 }
 
 function readSeed(path: string): Uint8Array {
@@ -46,5 +47,9 @@ export function loadOrCreateRelayIdentity(stateDir: string): RelayIdentity {
     }
   }
   const id = relayIdFromPub(relayKeyPair(seed).pub)
-  return { id, sign: (challenge) => signRelayLogin(seed, challenge, id) }
+  return {
+    id,
+    sign: challenge => signRelayLogin(seed, challenge, id),
+    signAccountJoin: input => signAccountJoin(seed, id, input),
+  }
 }

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createInternalApi, type InternalApi, type InternalApiDeps } from '../internal-api'
+import { buildMediaItemFromFile } from '../media'
 import { makeReplySinks } from '../reply-sinks'
 import { makeRoutes, makeMaybePrefix } from './routes'
 import { ADMIN_CHAT_SCOPE_MESSAGE, ALL_CHATS, CHAT_SCOPE_MESSAGE, CROSS_CHAT_ROUTE, SEND_SCOPED_ROUTES, sendScopeDecision, sharedTokenTurn } from './send-scope'
@@ -276,6 +277,71 @@ describe('send routes over HTTP — chat scope', () => {
     expect(m.sendFile).toHaveBeenCalledWith('t@im.wechat', '/abs/x.pdf')
     expect(m.editMessage).toHaveBeenCalledWith('t@im.wechat', 'm0', 'e')
     expect(m.setMode).toHaveBeenCalledTimes(1)
+  })
+
+  it('blocks state credentials through file sends and reply attachments while delivering ordinary files', async () => {
+    const m = mocks()
+    const replyDelivery = makeReplyDeliveryRuntime({ sendText: m.sendReply, sleep: async () => {}, log: () => {} })
+    const { port } = await boot(m, { replyDelivery })
+    const chat = 't@im.wechat'
+    const token = api!.mintSessionToken('trusted', 'claude/a/' + chat)
+    const send = (path: string) => post(port, token, '/v1/wechat/send_file', { chat_id: chat, path })
+    const attach = (path: string) => post(port, token, '/v1/turn/attach', { kind: 'file', path })
+    const begin = () => replyDelivery.begin(chat, { context: 'dm', providerId: 'claude' })
+    const uploads = vi.fn()
+    const realFetch = globalThis.fetch
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      if (url === 'http://127.0.0.1:1/ilink/bot/getuploadurl') {
+        return Promise.resolve(Response.json({ upload_full_url: 'http://127.0.0.1:1/upload' }))
+      }
+      if (url === 'http://127.0.0.1:1/upload') {
+        uploads()
+        return Promise.resolve(new Response(null, { headers: { 'x-encrypted-param': 'local-test' } }))
+      }
+      return realFetch(url, init)
+    })
+    m.sendFile.mockImplementation(async (id, path) => {
+      await buildMediaItemFromFile(path, id, 'http://127.0.0.1:1', 'synthetic-token', stateDir)
+    })
+    const blocked = { ok: false, error: 'credential_file_blocked' }
+    mkdirSync(join(stateDir, 'backups', 'restore-undo-test'), { recursive: true })
+    const paths = ['account-session.json', '.account-session.json.123.123456789abc.tmp',
+      'relay-identity.json', 'settings-devices.json', 'backups/wechat-cc-backup-test.tar.gz',
+      'backups/restore-undo-test/mailbox-key.json'].map(name => join(stateDir, name))
+    for (const path of paths) writeFileSync(path, 'synthetic credential')
+    const normal = join(stateDir, 'note.txt')
+    writeFileSync(normal, 'ordinary attachment')
+    const alias = join(stateDir, 'attachment.txt')
+    if (process.platform !== 'win32') {
+      symlinkSync(paths[0]!, alias)
+      paths.push(alias)
+    }
+
+    try {
+      const turn = begin()
+      for (const path of paths) {
+        expect((await send(path)).body).toEqual(blocked)
+        expect((await attach(path)).body).toEqual(blocked)
+      }
+      expect(uploads).not.toHaveBeenCalled()
+      expect((await send(normal)).body).toEqual({ ok: true })
+      expect((await attach(normal)).body).toEqual({ ok: true, attached: true })
+      expect(await turn.deliver({ finalText: '', narration: [] })).toMatchObject({ attachmentsSent: 1 })
+      expect(uploads).toHaveBeenCalledTimes(2)
+
+      if (process.platform !== 'win32') {
+        const next = begin()
+        rmSync(alias)
+        symlinkSync(normal, alias)
+        expect((await attach(alias)).body).toEqual({ ok: true, attached: true })
+        rmSync(alias)
+        symlinkSync(paths[0]!, alias)
+        expect(await next.deliver({ finalText: '', narration: [] })).toMatchObject({
+          attachmentsSent: 0, failures: ['credential_file_blocked'],
+        })
+        expect(uploads).toHaveBeenCalledTimes(2)
+      }
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('a chatId containing "/" survives the sessionKey split and still matches', async () => {
