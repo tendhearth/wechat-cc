@@ -35,7 +35,13 @@ for (const lang of ['zh', 'en'] as const) {
           }
           return route.fallback()
         })
+        // 诊断(#1153 三次 CI 红在卡片不出现):把页面报错、控制台和 __invoke 命令打进 CI 日志,定位后删掉。
+        page.on('pageerror', e => console.log('[phone-join diag] pageerror', e.message))
+        page.on('console', m => console.log('[phone-join diag] console', m.type(), m.text().slice(0, 300)))
+        page.on('request', r => { if (r.url().endsWith('/__invoke')) console.log('[phone-join diag] invoke', r.postData()?.slice(0, 200)) })
         await page.goto(new URL('/companion-window.html', shimUrl).href)
+        await page.waitForTimeout(3000)
+        console.log('[phone-join diag] host', await page.locator('#pet-phone-join').evaluate(el => el.outerHTML.slice(0, 600)).catch(e => String(e)))
         const card = page.getByRole('group', { name: lang === 'zh' ? '连接新手机' : 'Connect a new phone' })
         const allow = card.getByRole('button', { name: lang === 'zh' ? '允许' : 'Allow', exact: true })
         const deny = card.getByRole('button', { name: lang === 'zh' ? '拒绝' : 'Deny', exact: true })
