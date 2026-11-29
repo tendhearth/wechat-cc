@@ -49,7 +49,10 @@ it('accepts this repository HEAD Git blobs including unrelated nested projects a
   expect(input.has('apps/desktop/bun.lock')).toBe(true)
   expect(input.has('tools/mutation/bun.lock')).toBe(true)
   expect(plan.packages.length).toBeGreaterThan(500)
-  expect(plan.workspaces).toHaveLength(6)
+  expect(plan.workspaces.map(workspace => workspace.target).sort()).toEqual([
+    'apps/account', 'apps/app', 'apps/desktop', 'apps/relay',
+    'packages/design-tokens', 'packages/markdown', 'packages/protocol',
+  ])
 })
 it('ignores nonmember manifests, configs and locks but accepts legacy member bun.lock', () => {
   const input = files()

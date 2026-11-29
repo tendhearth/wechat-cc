@@ -73,6 +73,9 @@ apps/desktop/art/cc-v1/native-qa/dist/
 
 # wrangler tmp dir
 apps/relay/.wrangler/
+apps/account/.wrangler/
+apps/account/.dev.vars
+apps/account/.dev.vars.*
 
 # 变异测试(bun run test:mutation)的沙箱与报告
 .stryker-tmp/

@@ -132,6 +132,26 @@ describe('ci.yml —— 中继作业', () => {
   })
 })
 
+it('账号手册的已知限制说明删号前发起的登录可创建新空账号', () => {
+  const doc = readFileSync(join(HERE, '..', 'docs', 'maintainer', 'account.md'), 'utf8')
+  const knownLimits = doc.match(/^## 已知限制\r?\n([\s\S]*?)(?=^## |$(?![\s\S]))/m)?.[1]
+  expect(knownLimits).toMatch(/删号前已发起、删号后才回来的登录会建一个新的空账号/)
+})
+
+describe('ci.yml —— Tendhearth 账号服务作业', () => {
+  it('PR、推送和队列在账号、协议、共享依赖或工作流改动时跑 Linux 作业，结果进入 gate', () => {
+    const changes = jobs.changes!
+    const filter = parse(changes.steps?.find(s => s.id === 'filter')?.with?.filters as string) as Record<string, string[]>
+    const queue = changes.steps?.find(s => s.id === 'queue') as { run?: string }
+    expect(filter.account).toEqual(['apps/account/**', 'packages/protocol/**', 'bun.lock', 'package.json', '.github/workflows/ci.yml'])
+    expect(changes.outputs?.account).toBe('${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.account }}')
+    expect(jobs.account).toMatchObject({
+      name: 'account · workers', needs: 'changes', 'runs-on': 'ubuntu-latest', if: "needs.changes.outputs.account == 'true'",
+    })
+    expect(jobs.gate?.needs).toContain('account')
+  })
+})
+
 describe('ci.yml —— Tendhearth 手机 app 作业', () => {
   it('changes 算出 app 输出(apps/app 与协议包),app 作业依赖它', () => {
     const changes = jobs.changes!

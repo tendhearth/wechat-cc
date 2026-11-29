@@ -12,6 +12,7 @@ afterEach(() => roots.splice(0).forEach(root => rmSync(root, { recursive: true, 
 async function verify(mode: 'silent' | 'noisy' | 'teardown' | 'real-import' | 'orphan' | 'worker-teardown' | 'success' | 'fast-orphan') {
   const root = mkdtempSync(join(tmpdir(), 'verify-timeout-')); roots.push(root)
   const bin = join(root, 'bin'); mkdirSync(bin); mkdirSync(join(root, 'apps/app'), { recursive: true })
+  mkdirSync(join(root, 'apps/account'), { recursive: true })
   const node = findOnPath('node')!, bun = findOnPath('bun')!
   if (mode === 'real-import') {
     symlinkSync(resolve('node_modules'), join(root, 'node_modules'), 'dir')
@@ -101,6 +102,7 @@ it.skipIf(process.platform === 'win32')('verify preserves a successful test stag
   expect(result.guardFired).toBe(false)
   expect(result.status).toBe(0)
   expect(result.output).toContain('fixture passed')
+  expect(result.output).toContain('✓ 账号服务单测')
 })
 
 it.skipIf(process.platform === 'win32')('verify expires noisy teardown after all modules ended and names the last file', async () => {
