@@ -56,6 +56,8 @@ export interface MemoryNightlyRuntime {
   /** 从别的助手导入(2026-10-20,第二轮对标 #7):主人点过头的那几条写进记忆,出处记成「从 X 导入」。
    *  与每晚整理同一条串行链;重复的、主人纠正过的、太长的、超出总长的都跳过。 */
   importEntries(items: ReadonlyArray<{ section: Section; text: string }>, label: string): Promise<ImportResult>
+  /** 「导入记忆 Claude」:让便宜模型把 Claude Code 的笔记挑一遍、改成对主人说的话(原样文本,调用方再筛)。没模型 / 失败 ⇒ null。 */
+  refineImport(prompt: string): Promise<string | null>
   /** 记忆编辑的底稿(设计稿 2026-10-23 记忆改了就算数 §3):主人原话在前,生成的行在后,每行带键。 */
   view(path: EditableMemoryPath): MemoryView
   /**
@@ -535,6 +537,20 @@ export function makeMemoryNightlyRuntime(deps: NightlyRunDeps & NoticeDeps & {
       // 和逐条纠错一样在后台问便宜模型关换了说法的待办;一次编辑最多问 BULK_CORRECTIONS 次(主人确认过的大批删除不跟着翻倍花钱)。
       dropAgendaInBackground(out.done)
       return out.result
+    },
+    refineImport: async (prompt) => {
+      const evalFn = deps.cheapEval()
+      if (!evalFn) return null
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        return await Promise.race([
+          evalFn(prompt),
+          new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('timeout')), AGENDA_EVAL_TIMEOUT_MS) }),
+        ])
+      } catch (err) {
+        deps.log('MEMORY_IMPORT', isNetworkUnprotectedError(err) ? 'refine skipped — network unprotected' : `refine skipped: ${err instanceof Error ? err.message : String(err)}`)
+        return null
+      } finally { if (timer) clearTimeout(timer) }
     },
     importEntries: (items, label) => serial(async (): Promise<ImportResult> => {
       syncDiskSafely()

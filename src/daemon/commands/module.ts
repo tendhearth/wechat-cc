@@ -2,8 +2,10 @@
  * 主人的命令接进 daemon 的那一份:命令现在就要(进命令表),要用的只读轮 / 工作台 / 门都在后面 ⇒ 经 late 现取。
  * 只有模块表 daemon-modules.ts 引这个文件。
  */
+import { join } from 'node:path'
 import { makeProjectLessons, type WorkbenchService } from '../../features/workbench'
-import { makeMemoryImportCommand } from '../../features/memory'
+import { makeClaudeMemorySource, makeMemoryImportCommand } from '../../features/memory'
+import { defaultClaudeProjectsRoot } from '../../lib/memory-synthesis'
 import type { TerminalFeature } from '../../features/terminal'
 import type { JobsFeature } from '../../features/jobs'
 import type { CalendarFeature } from '../../features/calendar'
@@ -50,6 +52,9 @@ export function ownerCommandsModule(f: Foundation): DaemonModule<OwnerCommands> 
       const memoryImportCommand = makeMemoryImportCommand({
         isOwner, say, now: () => Date.now(),
         importEntries: (items, label) => { const w = wired(); if (!w) throw new Error('memory_not_wired'); return w.memoryNightly.importEntries(items, label) },
+        // 「导入记忆 Claude」:只读本机 Claude Code 的记忆文件(主人说出来源才读;列过的记在状态目录里)
+        claudeMemory: makeClaudeMemorySource({ projectsRoot: defaultClaudeProjectsRoot(), stateFile: join(stateDir, 'memory-import-claude.json') }),
+        refine: (prompt) => { const w = wired(); return w ? w.memoryNightly.refineImport(prompt) : Promise.resolve(null) },
       })
       // 读日历和提醒:一个功能一个目录(src/features/calendar);命令从那里来。
       const { command: calendarCommand } = ctx.get<CalendarFeature>('calendar')
