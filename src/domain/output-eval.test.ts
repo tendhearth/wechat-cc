@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  parseSample, effectiveRules, checkRule, judgePrompt, parseJudgeAnswer, sampleStatus, diffRuns, renderReportMd, summarize,
+  parseSample, effectiveRules, checkRule, judgePrompt, parseJudgeAnswer, sampleStatus, diffRuns, renderReportMd, summarize, planShape,
   type EvalOutput, type EvalSample, type RunReport, type SampleResult,
 } from './output-eval'
 
@@ -238,6 +238,24 @@ describe('交办规则', () => {
     expect(checkRule(rule, reply({ planCalls: [{ ...call, error: 'unavailable_provider' }, call] })).ok).toBe(true)
     expect(checkRule(rule, reply()).ok).toBe(false)
     expect(parseSample({ kind: 'reply', input: { text: '交办' }, rules: [rule] }, 'plan').ok).toBe(true)
+  })
+
+  it('plansShape 认成功交办的形状:一棒 / 接力 / 各出一版', () => {
+    const base = { title: '设置页', project: 'wechat-cc', resolvedProject: 'wechat-cc' }
+    const single = { ...base, legs: [{ executor: 'codex', brief: '做' }] }
+    const relay = { ...base, legs: [{ executor: 'codex', brief: '做' }, { executor: 'claude', brief: '审' }] }
+    const parallel = { ...base, legs: [{ executor: 'codex', brief: '各出一版', parallel: ['codex', 'claude'] }] }
+    expect(planShape(single)).toBe('single')
+    expect(planShape(relay)).toBe('sequential')
+    expect(planShape(parallel)).toBe('parallel')
+    expect(checkRule({ plansShape: 'parallel' }, reply({ planCalls: [parallel] })).ok).toBe(true)
+    expect(checkRule({ plansShape: 'parallel' }, reply({ planCalls: [relay] }))).toMatchObject({ ok: false, detail: '交办的形状:sequential' })
+    // 被拒的不算
+    expect(checkRule({ plansShape: 'parallel' }, reply({ planCalls: [{ ...parallel, error: 'unavailable_provider' }] }))).toMatchObject({ ok: false, detail: '没有成功的交办' })
+    expect(checkRule({ plansShape: 'single' }, reply({ planCalls: [{ ...parallel, error: 'x' }, single] })).ok).toBe(true)
+    expect(checkRule({ plansShape: 'single' }, { kind: 'reference', resolution: { kind: 'none' } })).toMatchObject({ ok: false })
+    expect(parseSample({ kind: 'reply', input: { text: '交办' }, rules: [{ plansShape: 'parallel' }] }, 'p').ok).toBe(true)
+    expect(parseSample({ kind: 'reply', input: { text: '交办' }, rules: [{ plansShape: 'both' }] }, 'p').ok).toBe(false)
   })
 
   it('两条规则只认 reply / brief / projects-activity', () => {
