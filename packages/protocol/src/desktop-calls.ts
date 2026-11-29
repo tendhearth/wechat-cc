@@ -30,6 +30,13 @@ const body = () => ({ body: t<Body>() })
 
 export const DESKTOP_CALLS = {
   roster: { get: call('GET /v1/roster') },
+  account: {
+    status: call('GET /v1/account'),
+    login: call('POST /v1/account/login'),
+    cancel: call('POST /v1/account/login/cancel'),
+    logout: call('POST /v1/account/logout'),
+    join: call('POST /v1/account/join'),
+  },
   calendar: {
     status: call('GET /v1/calendar/status'),
     setEnabled: call('POST /v1/calendar/enabled', { body: t<CalendarEnabledRequestT>() }),

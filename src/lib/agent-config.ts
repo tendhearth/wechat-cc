@@ -58,6 +58,8 @@ export interface AgentConfig {
   /** 官方中继 v2 的地址(wss 源,不带路径)。**不设(或空串)⇒ 远程关**(老中继已退休);没有隐式缺省。
    *  桌面点「连接手机」时显式写入官方地址；仍允许维护者保留手动配置。 */
   relay_v2_url?: string
+  /** HTTPS origin for Tendhearth account requests. */
+  account_origin?: string
   /** 「等你定」纸条的意见节奏。 */
   ask_opinion?: z.infer<typeof AskOpinionSettings>
   /** cheapEval 显式指定(外部集成反馈 #2):设定后内部一次性评估只走
@@ -347,6 +349,7 @@ const AgentConfigSchema = z.object({
   remote_tunnel: z.boolean().optional(),
   remote_relay_url: z.string().optional(),
   relay_v2_url: z.string().optional(),
+  account_origin: z.string().optional(),
   ask_opinion: AskOpinionSettings.optional(),
   turnJudgeProvider: z.string().optional(),
   cheapEvalProvider: z.string().optional(),
@@ -495,6 +498,7 @@ export function loadAgentConfig(stateDir: string): AgentConfig {
       ...(typeof parsed.remote_tunnel === 'boolean' ? { remote_tunnel: parsed.remote_tunnel } : {}),
       ...(typeof parsed.remote_relay_url === 'string' ? { remote_relay_url: parsed.remote_relay_url } : {}),
       ...(typeof parsed.relay_v2_url === 'string' ? { relay_v2_url: parsed.relay_v2_url } : {}),
+      ...(typeof parsed.account_origin === 'string' ? { account_origin: parsed.account_origin } : {}),
       ...(askOpinion ? { ask_opinion: askOpinion } : {}),
       ...(typeof parsed.turnJudgeProvider === 'string' ? { turnJudgeProvider: parsed.turnJudgeProvider } : {}),
       ...(typeof parsed.cheapEvalProvider === 'string' ? { cheapEvalProvider: parsed.cheapEvalProvider } : {}),

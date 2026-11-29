@@ -31,6 +31,8 @@ Usage:
                                       schtasks ONLOGON). Default false: opt-in.
                         Crash-respawn (macOS KeepAlive / systemd Restart=always)
                         is always on — no longer a user-facing flag.
+  wechat-cc account <status|login|logout>
+                        Manage Tendhearth sign-in on this computer.
   wechat-cc account remove <bot-id> [--json]
                         Decommission a bound bot — wipes its account dir,
                         context_token, user_account_id, session-state entry.

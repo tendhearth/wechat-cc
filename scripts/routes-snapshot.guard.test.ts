@@ -104,6 +104,8 @@ describe('从路由表推出来的名单与改造前快照逐条一致', () => {
       'GET /v1/roster', // 名单只给 operator 与配对设备。
       'GET /v1/settings/recap', 'POST /v1/settings/recap', // 桌面偏好。
       'GET /v1/calendar/status', 'POST /v1/calendar/enabled', // 桌面日历偏好。
+      // Tendhearth 账号 B 步:邮箱和设备确认码只给本机 operator,手机和聊天会话都不开放。
+      'GET /v1/account', 'POST /v1/account/login', 'POST /v1/account/login/cancel', 'POST /v1/account/join', 'POST /v1/account/logout',
       'POST /v1/labs', 'GET /v1/places/map', 'POST /v1/places/map/pin', 'POST /v1/places/map/outline', // 桌面导图实验。
       'GET /v1/terminal/search', // 本机终端发言搜索，仅桌面 operator。
       'POST /v1/cli/focus', // 本机终端聚焦，仅原生宿主的 operator。

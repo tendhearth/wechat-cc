@@ -11,6 +11,10 @@
  *    并记下来 —— 沙盒「不出网」是被强制的,不是靠自觉;记下来的那张单子让测试能断言「这次开机没想往外打」。
  */
 import type { ProtocolSocket } from '@wechat-cc/protocol'
+import {
+  FAKE_ACCOUNT_EMAIL, FAKE_ACCOUNT_ID, FAKE_DEVICE_CODE, FAKE_NONCE,
+  fakeAccountCredentials, fakeDeviceCode, verifyFakeComputerJoin,
+} from '../../test-support/fake-account-service'
 import { serve, type Server } from '../../lib/runtime/http'
 
 const LOOPBACK = /^(wss?|https?):\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/i
@@ -59,13 +63,53 @@ export interface FakeInternet {
   stop(): void
 }
 
+function fakeAccountEndpoint() {
+  let access: string | undefined
+  let challengedComputer: string | undefined
+  return async (req: Request, url: URL): Promise<Response> => {
+    const route = req.method + ' ' + url.pathname
+    if (route === 'POST /v1/device/code') return Response.json(fakeDeviceCode(url.origin, 1))
+    if (route === 'POST /v1/device/token') {
+      const body = await req.json() as { device_code?: string }
+      if (body.device_code !== FAKE_DEVICE_CODE) return Response.json({ error: 'expired_token' }, { status: 400 })
+      const issued = fakeAccountCredentials(Date.now())
+      access = issued.access_token
+      return Response.json(issued)
+    }
+    if (!access || req.headers.get('authorization') !== 'Bearer ' + access) {
+      return Response.json({ error: 'unauthorized' }, { status: 401 })
+    }
+    if (route === 'GET /v1/me') return Response.json({ id: FAKE_ACCOUNT_ID, email: FAKE_ACCOUNT_EMAIL })
+    if (route === 'POST /v1/computers/join/challenge') {
+      const body = await req.json() as { computerId: string }
+      challengedComputer = body.computerId
+      return Response.json({ nonce: FAKE_NONCE, expires_in: 300 })
+    }
+    if (route === 'POST /v1/computers/join') {
+      const body = await req.json() as Record<string, string>
+      if (body.computerId !== challengedComputer || !await verifyFakeComputerJoin(body)) {
+        return Response.json({ error: 'invalid_signature' }, { status: 401 })
+      }
+      return Response.json({ computerId: body.computerId, name: body.name })
+    }
+    if (route === 'POST /v1/logout') {
+      access = undefined
+      return new Response(null, { status: 204 })
+    }
+    return Response.json({ error: 'not_found' }, { status: 404 })
+  }
+}
+
 export function startFakeInternet(): FakeInternet {
   const hits = new Map<string, number>()
+  const account = fakeAccountEndpoint()
   const server: Server = serve({
     port: 0,
     fetch(req) {
-      const path = new URL(req.url).pathname
+      const url = new URL(req.url)
+      const path = url.pathname
       hits.set(path, (hits.get(path) ?? 0) + 1)
+      if (path.startsWith('/v1/')) return account(req, url)
       if (path === '/generate_204') return new Response(null, { status: 204 })
       // TEST-NET-3(RFC 5737),不是谁真的地址
       if (path === '/ip') return new Response('203.0.113.7', { headers: { 'content-type': 'text/plain' } })

@@ -31,6 +31,7 @@ import { voiceModule } from '../features/voice/module'
 import { phoneModule } from '../features/phone/module'
 import { stickersModule } from '../features/stickers/module'
 import { terminalModule } from '../features/terminal/module'
+import { accountModule } from '../features/account/module'
 import { calendarModule } from '../features/calendar/module'
 import { jobsModule, scheduledJobsModule } from '../features/jobs/module'
 import { reportOutboxModule, reportsModule } from '../features/reports/module'
@@ -68,6 +69,7 @@ export function daemonModules(f: Foundation): DaemonModule[] {
     notebookModule(f),
     terminalModule(f),
     calendarModule(f),
+    accountModule(f),
     activityModule(f),
     jobsModule(f),
     ownerCommandsModule(f),

@@ -49,8 +49,12 @@ export function relayLoginMessage(challenge: string, daemonId: string): Uint8Arr
 }
 
 export function signRelayLogin(seed: Uint8Array, challenge: string, daemonId: string): { pub: string; sig: string } {
+  return signRelayMessage(seed, relayLoginMessage(challenge, daemonId))
+}
+
+export function signRelayMessage(seed: Uint8Array, message: Uint8Array): { pub: string; sig: string } {
   const pub = ed25519.getPublicKey(seed)
-  const sig = ed25519.sign(relayLoginMessage(challenge, daemonId), seed)
+  const sig = ed25519.sign(message, seed)
   return { pub: b64uEncode(pub), sig: b64uEncode(sig) }
 }
 

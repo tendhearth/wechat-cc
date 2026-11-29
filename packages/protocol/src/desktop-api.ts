@@ -1515,6 +1515,14 @@ export const CalendarAgendaResponse = z.object({ ok: z.literal(true), text: z.st
 export const CalendarStatusResponse = z.object({
   enabled: z.boolean(), permission: z.enum(['granted', 'not_determined', 'denied', 'unavailable']),
 })
+export const AccountStatusResponse = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('signed_out'), error: z.string().optional() }),
+  z.strictObject({ state: z.literal('pending'), userCode: z.string(), verificationUri: z.url(), expiresAt: z.number() }),
+  z.strictObject({ state: z.literal('signed_in'), email: z.string().optional(), joined: z.boolean(), error: z.string().optional() }),
+  z.strictObject({ state: z.literal('reauth_required'), error: z.string().optional() }),
+])
+export type AccountStatus = z.infer<typeof AccountStatusResponse>
+
 export const CalendarEnabledRequest = z.object({ on: z.boolean() }).strict()
 export type CalendarEnabledRequestT = z.infer<typeof CalendarEnabledRequest>
 export const CalendarEnabledResponse = z.union([
@@ -2801,6 +2809,11 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'GET /v1/cli/say': CliSayWaitResponse,
   'GET /v1/overseer/today': OverseerTodayResponse,
   'GET /v1/calendar/agenda': CalendarAgendaResponse,
+  'GET /v1/account': AccountStatusResponse,
+  'POST /v1/account/login': AccountStatusResponse,
+  'POST /v1/account/login/cancel': AccountStatusResponse,
+  'POST /v1/account/logout': AccountStatusResponse,
+  'POST /v1/account/join': AccountStatusResponse,
   'GET /v1/calendar/status': CalendarStatusResponse,
   'POST /v1/calendar/enabled': CalendarEnabledResponse,
   'POST /v1/cli/hooks/install': CliHooksResponse,

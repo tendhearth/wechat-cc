@@ -1,3 +1,4 @@
+import { accountFeature } from '../../features/account'
 import { makeNotebook, notebookRoutes } from '../../features/notebook'
 import { makeNotebookStore } from '../../adapters/store/notebook-store'
 import type { SubsystemStatus } from '../subsystems'
@@ -132,6 +133,40 @@ describe('两个监听各认各的令牌', () => {
       expect(r.status).toBe(401)
     }
   })
+})
+
+it('keeps all desktop account routes off the phone panel and outside guest and session access', async () => {
+  await start()
+  accountFeature({ stateDir }).init({
+    get: <T>() => api as T,
+    maybe: () => null,
+    lazy: () => { throw new Error('unexpected dependency') },
+    late: () => () => null,
+    log: () => {},
+    own: () => {},
+    interval: () => {},
+    onStart: () => {},
+  })
+  const device = await pairDevice()
+  const link = panel!.issueToken()
+  const guest = api!.mintSessionToken('guest', 'claude/x/guest')
+  const admin = api!.mintSessionToken('admin', 'claude/x/owner')
+  const routes = Object.entries(ROUTES).filter(([, route]) => 'module' in route && route.module === 'account')
+  expect(routes).toHaveLength(5)
+  for (const [key] of routes) {
+    const [method, path] = key.split(' ') as [string, string]
+    for (const credential of [device, link]) {
+      expect((await viaLocal(path, credential, { method })).status).toBe(401)
+      expect((await viaPanel(path, credential, { method })).status).toBe(403)
+    }
+    const guestReply = await viaLocal(path, guest, { method })
+    expect(guestReply.status).toBe(403)
+    expect(await guestReply.json()).toMatchObject({ error: 'forbidden' })
+    const adminReply = await viaLocal(path, admin, { method })
+    expect(adminReply.status).toBe(403)
+    expect(await adminReply.json()).toMatchObject({ error: 'route_not_allowed' })
+  }
+  expect((await viaLocal('/v1/account', operatorToken)).status).toBe(200)
 })
 
 /** P3c-1 / P3c-2 / P3c-3 / P3c-4 起路由表里带 phone 块的 /v1 行(一份数据一个处理器,手机的旧路径是别名);链接令牌只读其中两条。 */

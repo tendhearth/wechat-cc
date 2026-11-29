@@ -12,12 +12,13 @@
 // `boot-api failed at init (required): … called ctx.late('wired') but 'wired' is not in its lazy`,就是 #729 在真机上的样子。
 // 后加的几条各自的红 / 绿写在 README 的场景表下面。
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { makeDaemonClient } from '../../cli/self-change/daemon-client'
 import { readApiInfo } from '../../lib/api-info'
+import { readJsonFile } from '../../lib/read-json-file'
 import { parsePermissionRequest } from '../../cli/hook'
 import { approvalLookupReply, parseApprovalLookupReply, CliSessionRow, makeProtocolClient, MatterDetail, PERMISSION_SNAPSHOT_NOTICE, PlacesResponse, type CliSessionRowT, type NotebookPageResponseT } from '@wechat-cc/protocol'
 import { WECHAT_PERMISSION_INCOMPLETE } from '../../ports/wechat'
@@ -38,6 +39,7 @@ import { serve } from '../../lib/runtime/http'
 import { openSqlite } from '../../lib/runtime/sqlite'
 import type { OutboundMsg } from './fake-ilink-server'
 import type { FakeSdkScript } from './fake-sdk'
+import { FAKE_ACCOUNT_EMAIL, FAKE_ACCOUNT_ID, FAKE_DEVICE_CODE, FAKE_REFRESH, FAKE_USER_CODE } from '../../test-support/fake-account-service'
 import type { ConnectionsSnapshot } from '../connections'
 
 /**
@@ -47,7 +49,7 @@ import type { ConnectionsSnapshot } from '../connections'
 const ALLOWED_NOT_OK: Record<string, string> = {}
 
 /** 沙盒专门开上的那几样 —— 它们 ok 才说明沙盒还是「真实形状」(配置漂了、开关改名了,这里先红)。 */
-const MUST_BE_ON = ['knowledge', 'social', 'mailbox-poller', 'pairing', 'a2a-server', 'yi', 'self-restart', 'phone', 'letters', 'companion', 'guard', 'cli-upgrade', 'notebook']
+const MUST_BE_ON = ['knowledge', 'social', 'mailbox-poller', 'pairing', 'a2a-server', 'yi', 'self-restart', 'phone', 'letters', 'companion', 'guard', 'cli-upgrade', 'notebook', 'account']
 
 /**
  * 真机上本来就会往外打、沙盒的网络围栏(fake-boundaries.ts 的 fenceNetwork)当场拦下的请求。不在这张表里的往外请求 = 红:
@@ -391,6 +393,33 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
     // 出门也能用:隧道连上替身中继、签了 challenge
     await expect.poll(() => d.phoneRelay.logins(), { timeout: 10_000 }).toBeGreaterThan(0)
     expect(unexpectedOutbound(d.fence.blocked())).toEqual([])
+  })
+
+  it('account: operator signs in, joins with the relay identity and signs out', async () => {
+    const sessionPath = join(d.stateDir, 'account-session.json')
+    expect((await desktop('GET', '/v1/account')).body).toEqual({ state: 'signed_out' })
+    const login = await desktop('POST', '/v1/account/login')
+    expect(login.status).toBe(200)
+    expect(login.body).toMatchObject({ state: 'pending', userCode: FAKE_USER_CODE,
+      verificationUri: d.internet.baseUrl + '/activate?code=' + FAKE_USER_CODE })
+    try {
+      await expect.poll(async () => (await desktop('GET', '/v1/account')).body, { timeout: 5000 }).toEqual({
+        state: 'signed_in', joined: true, email: FAKE_ACCOUNT_EMAIL,
+      })
+      expect(d.internet.hits('/v1/device/token')).toBe(1)
+      expect(d.internet.hits('/v1/computers/join')).toBe(1)
+      if (process.platform !== 'win32') expect(statSync(sessionPath).mode & 0o777).toBe(0o600)
+      const persisted = readJsonFile<{ accessToken: string }>(sessionPath)
+      const surfaces = JSON.stringify([await d.health(), d.log(), d.ilink.outbox()])
+      for (const value of [FAKE_DEVICE_CODE, FAKE_REFRESH, FAKE_ACCOUNT_EMAIL, FAKE_ACCOUNT_ID, FAKE_USER_CODE, persisted.accessToken]) {
+        expect(surfaces).not.toContain(value)
+      }
+    } finally {
+      expect((await desktop('POST', '/v1/account/logout')).body).toEqual({ state: 'signed_out' })
+    }
+    expect(d.internet.hits('/v1/logout')).toBe(1)
+    expect(existsSync(sessionPath)).toBe(false)
+    expect((await desktop('GET', '/v1/account')).body).toEqual({ state: 'signed_out' })
   })
 
   it('the desk: 「现在」那一列的两个接口在整只 daemon 上读得出来(名单 + 地方)', async () => {
