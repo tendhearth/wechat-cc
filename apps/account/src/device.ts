@@ -1,8 +1,8 @@
 import { hash, randomToken, TOKEN_RE } from './crypto'
 import type { AccountEnv } from './env'
 import { fields, HttpError, json, now, param, redirect, TTL } from './http'
-import { authenticate, issueTokens, requireSession } from './session'
-import { activationDone, activationPage } from './views'
+import { authenticate, issueTokens, requireSession, type SessionIdentity } from './session'
+import { activationDone, activationEntry, activationPage } from './views'
 
 const INTERVAL = 5
 const CHARACTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -35,19 +35,16 @@ export async function deviceCode(req: Request, env: AccountEnv) {
 
 export async function activate(req: Request, env: AccountEnv) {
   if (req.method === 'GET') {
-    const value = new URL(req.url).searchParams.get('code')
+    const query = new URL(req.url).searchParams
+    const manual = query.get('user_code')
+    const value = manual ?? query.get('code')
     const code = value?.trim().toUpperCase() ?? ''
     if (value !== null && !USER_CODE_RE.test(code)) throw new HttpError('invalid_user_code')
     const session = await authenticate(req, env)
     if (!session) {
       return redirect('/login?next=' + encodeURIComponent(code ? '/activate?code=' + code : '/activate'))
     }
-    if (!code) return activationPage(req)
-    const detail = await env.DB.prepare(`SELECT a.email, d.client_name FROM device_auth d JOIN accounts a ON a.id = ?
-      WHERE d.user_code = ? AND d.status = 'pending' AND d.expires_at > ?`)
-      .bind(session.account_id, code, now()).first<{ email: string; client_name: string | null }>()
-    if (!detail) throw new HttpError('invalid_user_code')
-    return activationPage(req, { code, email: detail.email, clientName: detail.client_name })
+    return newActivationForm(req, env, session, code, { entered: manual !== null })
   }
   const session = await requireSession(req, env)
   const body = await fields(req)
@@ -55,12 +52,87 @@ export async function activate(req: Request, env: AccountEnv) {
   const decision = param(body, 'decision', 7)
   if (!USER_CODE_RE.test(code)) throw new HttpError('invalid_user_code')
   if (decision !== 'approve' && decision !== 'deny') throw new HttpError('invalid_request')
+  const token = param(body, 'activation_token', 43)
+  if (!TOKEN_RE.test(token)) throw new HttpError('invalid_request')
   const approved = decision === 'approve'
-  const updated = await env.DB.prepare(`UPDATE device_auth SET status = ?, account_id = ?
-    WHERE user_code = ? AND status = 'pending' AND expires_at > ? RETURNING user_code`)
-    .bind(approved ? 'approved' : 'denied', session.account_id, code, now()).first()
-  if (!updated) throw new HttpError('invalid_user_code')
+  const db = env.DB
+  const digest = await hash(token)
+  const validForm = `token_hash = ? AND session_id = ? AND expires_at > unixepoch()
+    AND EXISTS (SELECT 1 FROM sessions
+      WHERE id = device_activation_forms.session_id AND account_id = ? AND expires_at > unixepoch())`
+  const form = [digest, session.id, session.account_id]
+  const [updated, consumed, snapshot] = await db.batch<ActivationDetails>([
+    db.prepare(`UPDATE device_auth SET status = ?, account_id = ?
+      WHERE user_code = ? AND status = 'pending' AND expires_at > unixepoch()
+        AND EXISTS (SELECT 1 FROM device_activation_forms WHERE ${validForm}
+          AND device_activation_forms.device_hash = device_auth.device_hash)`)
+      .bind(approved ? 'approved' : 'denied', session.account_id, code, ...form),
+    db.prepare(`DELETE FROM device_activation_forms WHERE ${validForm}`).bind(...form),
+    activationDetails(db, code, session),
+  ])
+  if (!updated?.meta.changes) {
+    const target = snapshot?.results[0]
+    if (!target) throw new HttpError('unauthorized', 401)
+    if (!consumed?.meta.changes && target.status === 'pending' && !target.expired) {
+      return newActivationForm(req, env, session, code, { stale: true })
+    }
+    throw activationError(target)
+  }
   return activationDone(req, approved)
+}
+
+interface ActivationTarget { status: string | null; expired: number | null }
+interface ActivationDetails extends ActivationTarget {
+  email: string
+  client_name: string | null
+}
+
+function activationError(target: ActivationTarget) {
+  if (!target.expired && (target.status === 'approved' || target.status === 'consumed')) {
+    return new HttpError('device_already_approved', 409)
+  }
+  if (target.status && target.status !== 'pending' && !target.expired) {
+    return new HttpError('device_already_handled', 409)
+  }
+  return new HttpError('invalid_user_code')
+}
+
+function activationDetails(db: D1Database, code: string, session: SessionIdentity) {
+  return db.prepare(`SELECT accounts.email, device_auth.client_name, device_auth.status,
+      device_auth.expires_at <= unixepoch() AS expired
+    FROM sessions JOIN accounts ON accounts.id = sessions.account_id
+    LEFT JOIN device_auth ON device_auth.user_code = ?
+    WHERE sessions.id = ? AND sessions.account_id = ? AND sessions.expires_at > unixepoch()`)
+    .bind(code, session.id, session.account_id)
+}
+
+async function newActivationForm(req: Request, env: AccountEnv, session: SessionIdentity, code: string,
+  options: { entered?: boolean; stale?: boolean }) {
+  const db = env.DB
+  const details = activationDetails(db, code, session)
+  if (!code) {
+    const account = await details.first<ActivationDetails>()
+    if (!account) throw new HttpError('unauthorized', 401)
+    return activationEntry(req, account.email)
+  }
+
+  const token = randomToken()
+  const [created, snapshot] = await db.batch<ActivationDetails>([
+    db.prepare(`INSERT INTO device_activation_forms(token_hash, session_id, device_hash, expires_at)
+      SELECT ?, sessions.id, device_auth.device_hash, MIN(sessions.expires_at, unixepoch() + ?)
+      FROM sessions JOIN accounts ON accounts.id = sessions.account_id
+      JOIN device_auth ON device_auth.user_code = ? AND device_auth.status = 'pending' AND device_auth.expires_at > unixepoch()
+      WHERE sessions.id = ? AND sessions.account_id = ? AND sessions.expires_at > unixepoch()`)
+      .bind(await hash(token), TTL, code, session.id, session.account_id),
+    details,
+  ])
+  const account = snapshot?.results[0]
+  if (!account) throw new HttpError('unauthorized', 401)
+  if (!created?.meta.changes) throw activationError(account)
+  return activationPage(req, {
+    email: account.email, clientName: account.client_name, token,
+    enteredCode: options.entered ? code : undefined, stale: Boolean(options.stale),
+  })
 }
 
 interface Poll { status: string; expires_at: number; poll_after: number; account_id: string | null }

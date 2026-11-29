@@ -11,9 +11,14 @@ export const rsaPair = () => crypto.subtle.generateKey({
   name: RSA, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256',
 }, true, ['sign', 'verify']) as Promise<CryptoKeyPair>
 
+export async function rsaJwk(pair: CryptoKeyPair, kid = 'provider-key') {
+  const key = await crypto.subtle.exportKey('jwk', pair.publicKey) as JsonWebKey
+  return { ...key, kid, alg: 'RS256' }
+}
+
 export async function setupProviders() {
-  const [idp, impostor, appleKey, first, next] = await Promise.all([
-    rsaPair(), rsaPair(),
+  const [google, apple, impostor, appleKey, first, next] = await Promise.all([
+    rsaPair(), rsaPair(), rsaPair(),
     crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as Promise<CryptoKeyPair>,
     crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']) as Promise<CryptoKeyPair>,
     crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']) as Promise<CryptoKeyPair>,
@@ -23,7 +28,7 @@ export async function setupProviders() {
   const keys = await Promise.all([first, next].map(async ({ privateKey }, i) => ({
     ...await crypto.subtle.exportKey('jwk', privateKey), kid: 'v' + (i + 1),
   })))
-  const jwk = { ...await crypto.subtle.exportKey('jwk', idp.publicKey), kid: 'provider-key', alg: 'RS256' }
+  const providerKeys = { google: [await rsaJwk(google)], apple: [await rsaJwk(apple)] }
   const config: AccountEnv = Object.assign({}, env, {
     ACCOUNT_ORIGIN: ORIGIN,
     JWT_ACTIVE_KID: 'v1',
@@ -43,7 +48,7 @@ export async function setupProviders() {
     SES_SECRET_ACCESS_KEY: 'ses-test-secret',
     SES_SESSION_TOKEN: 'ses-test-session',
   })
-  return { idp, impostor, appleKey, config, jwk }
+  return { google, apple, impostor, appleKey, config, providerKeys }
 }
 
 export type Providers = Awaited<ReturnType<typeof setupProviders>>
@@ -82,25 +87,33 @@ export async function identityToken(p: Providers, provider: OAuth, nonce: string
     iss: provider === 'google' ? 'https://accounts.google.com' : 'https://appleid.apple.com',
     aud: audience, nonce, email: 'owner@example.test', email_verified: provider === 'apple' ? 'true' : true,
     iat: now(), exp: now() + 300, ...overrides,
-  }, (badSignature || kid === 'rotated-key' ? p.impostor : p.idp).privateKey, RSA)
+  }, (badSignature || kid === 'rotated-key' ? p.impostor : p[provider]).privateKey, RSA)
 }
 
 export function fakeServices(p: Providers, config: AccountEnv) {
   const deliveries: { provider: 'resend' | 'ses'; to: string; text: string; html: string; subject: string }[] = []
   const status = { resend: 200, ses: 200 }
   let emptyResendError = false
+  let resendResponse: Response | undefined
   let token = ''
   let challenge = ''
   const exchanges: OAuth[] = []
-  const jwks = { keys: [p.jwk], status: 200, cacheControl: '', age: '', requests: [] as OAuth[] }
+  const jwks = {
+    keys: { google: [...p.providerKeys.google], apple: [...p.providerKeys.apple] },
+    status: 200, cacheControl: '', age: '', requests: [] as OAuth[], raw: undefined as string | undefined,
+    beforeResponse: undefined as (() => Promise<void>) | undefined,
+  }
   const sesRequests: { body: string; headers: Headers }[] = []
   const fetchFake = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
     if (url === config.GOOGLE_JWKS_URL || url === config.APPLE_JWKS_URL) {
-      jwks.requests.push(url === config.GOOGLE_JWKS_URL ? 'google' : 'apple')
+      const provider = url === config.GOOGLE_JWKS_URL ? 'google' : 'apple'
+      jwks.requests.push(provider)
+      if (jwks.beforeResponse) await jwks.beforeResponse()
       if (jwks.status === 0) throw new Error('fake JWKS network failure')
-      return Response.json({ keys: jwks.keys }, { status: jwks.status,
-        headers: { 'cache-control': jwks.cacheControl, age: jwks.age } })
+      return new Response(jwks.raw ?? JSON.stringify({ keys: jwks.keys[provider] }), {
+        status: jwks.status, headers: { 'cache-control': jwks.cacheControl, age: jwks.age },
+      })
     }
     if (url === config.GOOGLE_TOKEN_URL || url === config.APPLE_TOKEN_URL) {
       const provider = url === config.GOOGLE_TOKEN_URL ? 'google' : 'apple'
@@ -124,7 +137,12 @@ export function fakeServices(p: Providers, config: AccountEnv) {
     if (url === config.RESEND_URL) {
       const { to, text, html, subject } = JSON.parse(String(init?.body))
       deliveries.push({ provider: 'resend', to: to[0], text, html, subject })
+      if (resendResponse) return resendResponse
       if (status.resend === 0) throw new Error('fake network failure')
+      if (status.resend >= 400 && status.resend < 500) {
+        const name = status.resend === 429 ? 'rate_limit_exceeded' : 'validation_error'
+        return Response.json({ statusCode: status.resend, name, message: 'fake rejection' }, { status: status.resend })
+      }
       return new Response(status.resend >= 500 && !emptyResendError ? 'fake rejection' : null, { status: status.resend })
     }
     if (url === config.SES_URL) {
@@ -133,6 +151,10 @@ export function fakeServices(p: Providers, config: AccountEnv) {
       deliveries.push({ provider: 'ses', to: Destination.ToAddresses[0], text: Content.Simple.Body.Text.Data,
         html: Content.Simple.Body.Html.Data, subject: Content.Simple.Subject.Data })
       sesRequests.push({ body, headers: new Headers(init?.headers) })
+      if (status.ses >= 400 && status.ses < 500) {
+        const type = status.ses === 429 ? 'TooManyRequestsException' : 'BadRequestException'
+        return Response.json({ message: 'fake rejection' }, { status: status.ses, headers: { 'x-amzn-errortype': type } })
+      }
       return new Response(status.ses >= 500 ? 'fake rejection' : null, { status: status.ses })
     }
     throw new Error('unexpected outbound request in offline test')
@@ -140,6 +162,7 @@ export function fakeServices(p: Providers, config: AccountEnv) {
   return {
     deliveries, status, exchanges, sesRequests, fetchFake, jwks,
     emptyResendError() { emptyResendError = true },
+    overrideResendResponse(response: Response) { resendResponse = response },
     oauthResponse(value: string, pkce: string) { token = value; challenge = pkce },
   }
 }

@@ -6,9 +6,10 @@ import { hash, hex, parseJwt, randomToken, sha256, utf8 } from '../src/crypto'
 import type { AccountEnv } from '../src/env'
 import { now } from '../src/http'
 import { accountFor } from '../src/accounts'
+import { providerKey } from '../src/jwks'
 import { sendMail } from '../src/mail'
 import {
-  bearer, browserCookie, fakeServices, form, identityToken, ORIGIN, post, request, setupProviders,
+  bearer, browserCookie, fakeServices, form, identityToken, ORIGIN, post, request, rsaJwk, setupProviders,
 } from './helpers'
 import type { Device, OAuth, Providers, TokenPair } from './helpers'
 
@@ -23,7 +24,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   config = { ...providers.config }
   await env.DB.batch(['accounts', 'email_codes', 'oauth_requests', 'native_challenges', 'device_auth',
-    'mail_usage', 'mail_reservations', 'mail_daily_usage'].map(table => env.DB.prepare('DELETE FROM ' + table)))
+    'mail_usage', 'mail_reservations', 'mail_daily_usage', 'provider_jwks_refresh', 'provider_jwks_sets'].map(table => env.DB.prepare('DELETE FROM ' + table)))
   fake = fakeServices(providers, config)
 })
 afterEach(() => vi.restoreAllMocks())
@@ -137,15 +138,28 @@ describe('邮箱登录', () => {
     const email = 'owner@example.test'
     const { code, challenge, browser, link } = await emailLogin(email)
     const wrong = code === '000000' ? '000001' : '000000'
-    const sign = vi.spyOn(crypto.subtle, 'sign')
+    const compare = vi.spyOn(crypto.subtle, 'timingSafeEqual')
     const wrongAttempts = await Promise.all(Array.from({ length: 8 }, () =>
       form(config, '/login/email/verify', { email, challenge, code: wrong })))
     expect(wrongAttempts.map(res => res.status)).toEqual(Array(8).fill(401))
-    expect(sign).toHaveBeenCalledTimes(5)
+    expect(compare).toHaveBeenCalledTimes(5)
     expect((await form(config, '/login/email/verify', { email, code, challenge })).status).toBe(401)
-    expect(sign).toHaveBeenCalledTimes(5)
+    expect(compare).toHaveBeenCalledTimes(5)
     expect(await env.DB.prepare('SELECT attempts FROM email_codes').first('attempts')).toBe(5)
     expect((await redeemLink(link, browser)).status).toBe(303)
+  })
+
+  it('HMAC 密钥缺失或签名失败时不占最后一次短码尝试，恢复后可兑换', async () => {
+    const email = 'owner@example.test'
+    const { challenge, code } = await emailLogin(email)
+    await env.DB.prepare('UPDATE email_codes SET attempts = 4 WHERE id = ?').bind(challenge).run()
+    const verify = (settings = config) => form(settings, '/login/email/verify', { email, challenge, code })
+    expect((await verify({ ...config, EMAIL_CODE_SECRET: '' })).status).toBe(500)
+    vi.spyOn(crypto.subtle, 'sign').mockRejectedValueOnce(new Error('fake HMAC failure'))
+    expect((await verify()).status).toBe(500)
+    expect(await env.DB.prepare('SELECT attempts FROM email_codes WHERE id = ?').bind(challenge).first('attempts')).toBe(4)
+    expect((await verify()).status).toBe(303)
+    expect(await env.DB.prepare('SELECT attempts FROM email_codes WHERE id = ?').bind(challenge).first('attempts')).toBe(5)
   })
 
   it('验证码和链接满十分钟失效', async () => {
@@ -177,7 +191,7 @@ describe('邮箱登录', () => {
     expect((await request(config, path, { headers: { cookie: '__Host-account-email=' + randomToken() } })).status).toBe(401)
     const page = await request(config, path, { headers: { cookie: browser } })
     expect(page.status).toBe(200)
-    expect(page.headers.get('referrer-policy')).toBe('no-referrer')
+    expect(page.headers.get('referrer-policy')).toBe('strict-origin')
     expect(page.headers.getSetCookie()).toHaveLength(0)
     expect(await page.text()).toContain('<form method="post" action="/login/email/link">')
     expect((await request(config, path, { headers: { cookie: browser } })).status).toBe(200)
@@ -187,8 +201,16 @@ describe('邮箱登录', () => {
     expect((await request(config, '/login/email/link', {
       method: 'POST', body: data, headers: { cookie: browser, origin: 'null', 'sec-fetch-site': 'cross-site' },
     })).status).toBe(403)
+    for (const referer of [undefined, 'https://other.test/', 'invalid']) {
+      const headers = new Headers({ cookie: browser, origin: 'null', 'sec-fetch-site': 'same-origin' })
+      if (referer) headers.set('referer', referer)
+      expect((await request(config, '/login/email/link', { method: 'POST', body: data, headers })).status).toBe(403)
+    }
+    expect((await request(config, '/login/email/link', {
+      method: 'POST', body: data, headers: { cookie: browser, origin: 'https://other.test', referer: ORIGIN + '/' },
+    })).status).toBe(403)
     const res = await request(config, '/login/email/link', {
-      method: 'POST', body: data, headers: { cookie: browser, origin: 'null', 'sec-fetch-site': 'same-origin' },
+      method: 'POST', body: data, headers: { cookie: browser, origin: 'null', referer: ORIGIN + '/' },
     })
     expect(res.status).toBe(303)
     expect(res.headers.get('location')).toBe('/activate')
@@ -316,11 +338,39 @@ describe('Google 和 Apple', () => {
     expect((await webOAuth('google')).status).toBe(303)
     expect((await native()).response.status).toBe(200)
     expect(fake.jwks.requests).toEqual(['google', 'apple'])
-    fake.jwks.keys.push({ ...await crypto.subtle.exportKey('jwk', providers.impostor.publicKey), kid: 'rotated-key', alg: 'RS256' })
+    expect(providers.providerKeys.google[0]!.kid).toBe(providers.providerKeys.apple[0]!.kid)
+    expect(providers.providerKeys.google[0]!.n).not.toBe(providers.providerKeys.apple[0]!.n)
+    fake.jwks.keys.google.push(await rsaJwk(providers.impostor, 'rotated-key'))
     expect((await webOAuth('google', {}, false, 'rotated-key')).status).toBe(303)
     expect((await webOAuth('google')).status).toBe(303)
     expect((await webOAuth('google', {}, false, 'unknown-key')).status).toBe(401)
-    expect(fake.jwks.requests).toEqual(['google', 'apple', 'google', 'google'])
+    expect(fake.jwks.requests).toEqual(['google', 'apple', 'google'])
+    // Simulate the shared claim expiring and advance the isolate clock past its local claim.
+    await env.DB.prepare('UPDATE provider_jwks_refresh SET refresh_after = unixepoch()').run()
+    vi.setSystemTime(Date.now() + 60_000)
+    try {
+      expect((await webOAuth('google', {}, false, 'another-unknown')).status).toBe(401)
+      expect(fake.jwks.requests).toEqual(['google', 'apple', 'google', 'google'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['empty', 'duplicate', 'invalid-rsa', 'oversized'])('JWKS 拒收坏响应 %s，旧集合仍能验签', async kind => {
+    config.APPLE_JWKS_URL += '?case=' + kind
+    fake.jwks.cacheControl = 'max-age=600'
+    expect((await native()).response.status).toBe(200)
+    const key = providers.providerKeys.apple[0]!
+    const keys = { empty: [], duplicate: [key, key], 'invalid-rsa': [{ ...key, n: 'AQAB' }], oversized: [key] }
+    fake.jwks.raw = JSON.stringify({ keys: keys[kind as keyof typeof keys] }) + (kind === 'oversized' ? ' '.repeat(65_537) : '')
+    expect((await webOAuth('apple', {}, false, 'unknown-key')).status).toBe(503)
+    expect((await native()).response.status).toBe(200)
+    expect((await webOAuth('apple', {}, false, 'another-unknown')).status).toBe(401)
+    expect(fake.jwks.requests).toEqual(['apple', 'apple'])
+    const cache = await caches.open('account-provider-jwks-v1')
+    const cached = await (await cache.match(sharedAppleCacheKey()))?.json<{ keys: JsonWebKey[] }>()
+    expect(cached?.keys).toHaveLength(1)
+    expect(cached?.keys[0]?.n).toBe(key.n)
   })
 
   it('并发首次验证合并同一提供方的 JWKS 请求', async () => {
@@ -331,18 +381,149 @@ describe('Google 和 Apple', () => {
     expect(fake.jwks.requests).toEqual(['apple'])
   })
 
+  function sharedAppleCacheKey() {
+    const cacheKey = new URL('/.well-known/internal/oauth-jwks/apple', ORIGIN)
+    cacheKey.searchParams.set('source', config.APPLE_JWKS_URL)
+    return cacheKey.toString()
+  }
+
   it('JWKS 初次读取可命中 Cache API，不必请求故障的上游', async () => {
     config.APPLE_JWKS_URL += '?case=shared-cache'
     fake.jwks.status = 503
-    const cacheKey = new URL('/.well-known/internal/oauth-jwks/apple', ORIGIN)
-    cacheKey.searchParams.set('source', config.APPLE_JWKS_URL)
-    const shared = { keys: [providers.jwk], expiresAt: now() + 600 }
-    await caches.default.put(cacheKey.toString(), Response.json(shared, { headers: { 'cache-control': 'max-age=600' } }))
+    const key = sharedAppleCacheKey()
+    const shared = { version: 1, key, keys: providers.providerKeys.apple, fetchedAt: Date.now(), expiresAt: now() + 600 }
+    const cache = await caches.open('account-provider-jwks-v1')
+    await cache.put(key, Response.json(shared, { headers: { 'cache-control': 'max-age=600' } }))
     expect((await native()).response.status).toBe(200)
     expect(fake.jwks.requests).toHaveLength(0)
   })
 
+  it('JWKS 看到另一执行实例的刷新占位时不再为未知 kid 出站', async () => {
+    config.APPLE_JWKS_URL += '?case=shared-refresh'
+    const key = sharedAppleCacheKey()
+    const cache = await caches.open('account-provider-jwks-v1')
+    const shared = { version: 1, key, keys: providers.providerKeys.apple, fetchedAt: Date.now(), expiresAt: now() + 600 }
+    await cache.put(key, Response.json(shared, { headers: { 'cache-control': 'max-age=600' } }))
+    await env.DB.prepare('INSERT INTO provider_jwks_refresh VALUES (?, unixepoch() + 60)').bind(key).run()
+    expect((await webOAuth('apple', {}, false, 'unknown-key')).status).toBe(401)
+    expect((await native()).response.status).toBe(200)
+    expect(fake.jwks.requests).toHaveLength(0)
+  })
+
+  it('短 TTL 到期后绕过提前刷新失败，持旧缓存的另一实例能验轮换新钥', async () => {
+    config.APPLE_JWKS_URL += '?case=short-ttl-rotation'
+    fake.jwks.cacheControl = 'max-age=2'
+    const start = Date.now()
+    vi.setSystemTime(start)
+    try {
+      expect((await native()).response.status).toBe(200)
+      const cache = await caches.open('account-provider-jwks-v1')
+      const key = sharedAppleCacheKey()
+      const old = (await cache.match(key))!
+      vi.resetModules()
+      const { providerKey: otherInstance } = await import('../src/jwks')
+      expect(await otherInstance(config, 'apple', 'provider-key')).toMatchObject({ kid: 'provider-key' })
+
+      fake.jwks.status = 503
+      expect((await webOAuth('apple', {}, false, 'unknown-key')).status).toBe(503)
+      expect((await webOAuth('apple', {}, false, 'another-unknown')).status).toBe(401)
+      expect((await native()).response.status).toBe(200)
+      expect(fake.jwks.requests).toEqual(['apple', 'apple'])
+
+      vi.setSystemTime(start + 3_000)
+      fake.jwks.status = 200
+      fake.jwks.cacheControl = 'max-age=600'
+      const rotated = await rsaJwk(providers.impostor, 'rotated-key')
+      fake.jwks.keys.apple = [rotated]
+      expect((await webOAuth('apple', {}, false, 'rotated-key')).status).toBe(303)
+      // This edge's Cache API still has the old response. It can read the published D1 snapshot.
+      await cache.put(key, old)
+      expect(await otherInstance(config, 'apple', 'rotated-key')).toMatchObject({ n: rotated.n })
+      expect(fake.jwks.requests).toEqual(['apple', 'apple', 'apple'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('另一实例提前刷新完成后，仍新鲜的旧命名缓存和占位不挡新钥', async () => {
+    config.APPLE_JWKS_URL += '?case=fresh-stale-edge'
+    fake.jwks.cacheControl = 'max-age=600'
+    expect((await native()).response.status).toBe(200)
+    const cache = await caches.open('account-provider-jwks-v1')
+    const key = sharedAppleCacheKey()
+    const old = (await cache.match(key))!
+    vi.resetModules()
+    const { providerKey: otherInstance } = await import('../src/jwks')
+    expect(await otherInstance(config, 'apple', 'provider-key')).toMatchObject({ kid: 'provider-key' })
+    const rotated = await rsaJwk(providers.impostor, 'rotated-key')
+    fake.jwks.keys.apple.push(rotated)
+    expect((await webOAuth('apple', {}, false, 'rotated-key')).status).toBe(303)
+    await cache.put(key, old)
+    expect(await otherInstance(config, 'apple', 'rotated-key')).toMatchObject({ n: rotated.n })
+    expect(fake.jwks.requests).toEqual(['apple', 'apple'])
+  })
+
+  it('冷实例命名缓存为空时等待共享取钥占位，并用发布的集合验签', async () => {
+    config.APPLE_JWKS_URL += '?case=cold-lease'
+    fake.jwks.cacheControl = 'max-age=600'
+    vi.resetModules()
+    const { providerKey: coldInstance } = await import('../src/jwks')
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    fake.jwks.beforeResponse = async () => {
+      started.resolve()
+      await release.promise
+    }
+    const owner = providerKey(config, 'apple', 'provider-key')
+    await started.promise
+    const key = sharedAppleCacheKey()
+    const cache = await caches.open('account-provider-jwks-v1')
+    expect(await cache.match(key)).toBeUndefined()
+    expect(await env.DB.prepare('SELECT refresh_after FROM provider_jwks_refresh WHERE cache_key = ?')
+      .bind('fetch:' + key).first()).not.toBeNull()
+    const prepare = vi.spyOn(config.DB, 'prepare')
+    const waiter = coldInstance(config, 'apple', 'provider-key')
+    try {
+      await vi.waitFor(() => expect(prepare.mock.calls.some(([sql]) => sql.includes('RETURNING refresh_after'))).toBe(true))
+      expect(fake.jwks.requests).toEqual(['apple'])
+    } finally {
+      release.resolve()
+      const results = await Promise.all([owner, waiter])
+      expect(results.map(result => result?.kid)).toEqual(['provider-key', 'provider-key'])
+    }
+    expect(fake.jwks.requests).toEqual(['apple'])
+  })
+
+  it('到期重取失败有自己的退避，重复请求只出站一次', async () => {
+    config.APPLE_JWKS_URL += '?case=required-backoff'
+    fake.jwks.status = 503
+    for (let i = 0; i < 2; i++) expect((await native()).response.status).toBe(503)
+    expect(fake.jwks.requests).toEqual(['apple'])
+    await env.DB.prepare('UPDATE provider_jwks_refresh SET refresh_after = unixepoch()').run()
+    fake.jwks.status = 200
+    expect((await native()).response.status).toBe(200)
+    expect(fake.jwks.requests).toEqual(['apple', 'apple'])
+  })
+
+  it('JWKS 回读忽略默认缓存和专属缓存中封装或签名钥无效的内容', async () => {
+    const cache = await caches.open('account-provider-jwks-v1')
+    const headers = { 'cache-control': 'max-age=600' }
+    for (const kind of ['default', 'envelope', 'keys']) {
+      config.APPLE_JWKS_URL += kind
+      const key = sharedAppleCacheKey()
+      const apple = providers.providerKeys.apple[0]!
+      const shared = {
+        version: 1, key: kind === 'envelope' ? ORIGIN + '/other' : key,
+        keys: kind === 'keys' ? [apple, apple] : [apple], fetchedAt: Date.now(), expiresAt: now() + 600,
+      }
+      await (kind === 'default' ? caches.default : cache).put(key, Response.json(shared, { headers }))
+      expect((await native()).response.status).toBe(200)
+    }
+    expect(fake.jwks.requests).toEqual(['apple', 'apple', 'apple'])
+  })
+
   it.each([503, 0])('JWKS 上游失败 (%s) 返回 provider_unavailable', async status => {
+    config.APPLE_JWKS_URL += '?case=unavailable-' + status
     fake.jwks.status = status
     const { response } = await native()
     expect(response.status).toBe(503)
@@ -457,6 +638,22 @@ async function makeDevice(client_name?: string) {
   return (await post(config, '/v1/device/code', { client_name })).json<Device>()
 }
 
+function activationToken(html: string) {
+  return html.match(/name="activation_token" value="([^"]+)"/)![1]!
+}
+
+async function activationForm(device: Device, cookie: string) {
+  const page = await request(config, device.verification_uri_complete.slice(ORIGIN.length), { headers: { cookie } })
+  expect(page.status).toBe(200)
+  return activationToken(await page.text())
+}
+
+async function submitActivation(device: Device, cookie: string, decision = 'approve') {
+  return form(config, '/activate', {
+    activation_token: await activationForm(device, cookie), user_code: device.user_code, decision,
+  }, cookie)
+}
+
 describe('设备授权', () => {
   it('先登录再确认，轮询处理 pending、slow_down、批准和重复领取', async () => {
     const device = await makeDevice()
@@ -470,10 +667,10 @@ describe('设备授权', () => {
     const login = await request(config, path)
     expect(login.headers.get('location')).toBe('/login?next=' + encodeURIComponent(path))
     const cookie = await emailSession()
-    expect(await (await request(config, path, { headers: { cookie } })).text()).toContain(device.user_code)
-    expect((await form(config, '/activate', { user_code: device.user_code, decision: 'approve' },
-      cookie, 'https://other.test')).status).toBe(403)
-    expect((await form(config, '/activate', { user_code: device.user_code, decision: 'approve' }, cookie)).status).toBe(200)
+    const activation_token = await activationForm(device, cookie)
+    const approval = { activation_token, user_code: device.user_code, decision: 'approve' }
+    expect((await form(config, '/activate', approval, cookie, 'https://other.test')).status).toBe(403)
+    expect((await form(config, '/activate', approval, cookie)).status).toBe(200)
     expect(await (await poll()).json()).toEqual({ error: 'slow_down' })
     await env.DB.prepare('UPDATE device_auth SET poll_after = ?').bind(now()).run()
     const results = await Promise.all([poll(), poll()])
@@ -486,7 +683,7 @@ describe('设备授权', () => {
   it('领令牌事务重新检查 poll_after，签名期间推迟期限会阻止领取', async () => {
     const device = await makeDevice()
     const cookie = await emailSession()
-    await form(config, '/activate', { user_code: device.user_code, decision: 'approve' }, cookie)
+    expect((await submitActivation(device, cookie)).status).toBe(200)
     const sign = crypto.subtle.sign.bind(crypto.subtle)
     vi.spyOn(crypto.subtle, 'sign').mockImplementationOnce(async (...args) => {
       await env.DB.prepare('UPDATE device_auth SET poll_after = ? WHERE user_code = ?')
@@ -500,7 +697,7 @@ describe('设备授权', () => {
     expect((await poll()).status).toBe(200)
   })
 
-  it('授权确认展示账号、请求方自述的客户端名、权限和醒目核对码', async () => {
+  it('授权确认展示账号、请求方自述的客户端名、完整权限，短码留空且必须输入', async () => {
     const name = 'Tendhearth 桌面 · <MacBook>'
     expect((await post(config, '/v1/device/code', { client_name: '字'.repeat(61) })).status).toBe(400)
     expect((await post(config, '/v1/device/code', { client_name: 123 })).status).toBe(400)
@@ -514,13 +711,120 @@ describe('设备授权', () => {
     expect(html).toContain('Tendhearth 桌面 · &lt;MacBook&gt;')
     expect(html).toContain('能看你名下的电脑')
     expect(html).toContain('把这台电脑加进账号')
-    expect(html).toContain('<strong>核对这串码和你电脑屏幕上的一样：' + device.user_code + '</strong>')
+    expect(html).toContain('移除账号下的电脑')
+    expect(html).toContain('<strong>请输入桌面上显示的码</strong>')
+    expect(html).toContain('name="user_code"')
+    expect(html).not.toContain(device.user_code)
+    const activation_token = activationToken(html)
+    expect((await form(config, '/activate', { activation_token, decision: 'approve' }, cookie)).status).toBe(400)
+    expect((await post(config, '/v1/device/token', { device_code: device.device_code })).status).toBe(400)
+    expect(await env.DB.prepare('SELECT status FROM device_auth WHERE user_code = ?').bind(device.user_code).first('status')).toBe('pending')
+    expect((await form(config, '/activate', { activation_token, user_code: device.user_code, decision: 'approve' }, cookie)).status).toBe(200)
+  })
+
+  it('切换账号后旧表单被拒，重新确认发新凭证且只能用一次', async () => {
+    const device = await makeDevice()
+    const oldCookie = await emailSession()
+    const oldToken = await activationForm(device, oldCookie)
+    expect((await form(config, '/logout', {}, oldCookie)).status).toBe(303)
+    const cookie = await emailSession('other@example.test')
+    const submit = (activation_token: string) =>
+      form(config, '/activate', { activation_token, user_code: device.user_code, decision: 'approve' }, cookie)
+    const stale = await submit(oldToken)
+    expect(stale.status).toBe(409)
+    const html = await stale.text()
+    expect(html).toContain('other@example.test')
+    expect(html).not.toContain(device.user_code)
+    expect(await env.DB.prepare('SELECT status FROM device_auth').first('status')).toBe('pending')
+    const token = activationToken(html)
+    expect(token).not.toBe(oldToken)
+    const results = await Promise.all([submit(token), submit(token)])
+    expect(results.map(res => res.status).sort()).toEqual([200, 409])
+    const account = await me({ cookie })
+    expect(await env.DB.prepare('SELECT account_id FROM device_auth').first('account_id')).toBe(account.id)
+  })
+
+  it('完整链接的确认凭证不能用于另一台电脑的短码', async () => {
+    const device = await makeDevice()
+    const other = await makeDevice()
+    const cookie = await emailSession()
+    const activation_token = await activationForm(device, cookie)
+    expect((await form(config, '/activate', {
+      activation_token, user_code: other.user_code, decision: 'approve',
+    }, cookie)).status).toBe(400)
+    expect((await env.DB.prepare('SELECT DISTINCT status FROM device_auth').all()).results).toEqual([{ status: 'pending' }])
+  })
+
+  it('手动输入短码先显示目标设备，再用该设备绑定的凭证批准', async () => {
+    const device = await makeDevice('手动录入的电脑')
+    const other = await makeDevice('另一台电脑')
+    const cookie = await emailSession()
+    const entry = await request(config, '/activate', { headers: { cookie } })
+    const entryHtml = await entry.text()
+    expect(entry.status).toBe(200)
+    expect(entryHtml).toContain('method="get" action="/activate"')
+    expect(entryHtml).toContain('name="user_code"')
+    expect(entryHtml).not.toContain('activation_token')
+    expect(entryHtml).not.toContain('确认授权')
+
+    const review = await request(config, '/activate?user_code=' + device.user_code, { headers: { cookie } })
+    const html = await review.text()
+    expect(review.status).toBe(200)
+    expect(html).toContain('手动录入的电脑')
+    expect(html).toContain('确认授权')
+    expect(html).toContain('type="hidden" name="user_code" value="' + device.user_code + '"')
+    const submit = (user_code: string, activation_token: string) =>
+      form(config, '/activate', { activation_token, user_code, decision: 'approve' }, cookie)
+    expect((await submit(other.user_code, activationToken(html))).status).toBe(400)
+    const fresh = await request(config, '/activate?user_code=' + device.user_code, { headers: { cookie } })
+    expect((await submit(device.user_code, activationToken(await fresh.text()))).status).toBe(200)
+    expect(await env.DB.prepare('SELECT status FROM device_auth WHERE user_code = ?')
+      .bind(other.user_code).first('status')).toBe('pending')
+  })
+
+  it.each([
+    ["UPDATE device_auth SET status = 'approved'", 409, '此设备已授权'],
+    ['UPDATE device_auth SET expires_at = unixepoch()', 400, '设备代码无效或已过期'],
+  ] as const)('生成确认凭证时设备状态已变：%s', async (mutation, status, message) => {
+    const device = await makeDevice()
+    const cookie = await emailSession()
+    const db = env.DB
+    config.DB = {
+      prepare: db.prepare.bind(db),
+      batch: async <T>(statements: D1PreparedStatement[]) => {
+        await db.prepare(mutation).run()
+        return db.batch<T>(statements)
+      },
+    } as D1Database
+    const response = await request(config, device.verification_uri_complete.slice(ORIGIN.length), { headers: { cookie } })
+    expect(response.status).toBe(status)
+    expect(await response.text()).toContain(message)
+    expect(await db.prepare('SELECT COUNT(*) AS count FROM device_activation_forms').first('count')).toBe(0)
+  })
+
+  it('授权 POST 读到会话后退出，写入事务返回 401 且保留设备原状态', async () => {
+    const device = await makeDevice()
+    const cookie = await emailSession()
+    const token = await activationForm(device, cookie)
+    const db = env.DB
+    config.DB = {
+      prepare: db.prepare.bind(db),
+      batch: async <T>(statements: D1PreparedStatement[]) => {
+        const logout = await form({ ...config, DB: db }, '/logout', {}, cookie)
+        expect(logout.status).toBe(303)
+        return db.batch<T>(statements)
+      },
+    } as D1Database
+    const result = await form(config, '/activate', { activation_token: token, user_code: device.user_code, decision: 'approve' }, cookie)
+    expect(result.status).toBe(401)
+    expect(await db.prepare('SELECT status, account_id FROM device_auth').first()).toEqual({ status: 'pending', account_id: null })
+    expect(await db.prepare('SELECT COUNT(*) AS count FROM device_activation_forms').first('count')).toBe(0)
   })
 
   it('设备领取的会话不能删号，需要近期直接登录', async () => {
     const device = await makeDevice()
     const cookie = await emailSession()
-    await form(config, '/activate', { user_code: device.user_code, decision: 'approve' }, cookie)
+    expect((await submitActivation(device, cookie)).status).toBe(200)
     const res = await post(config, '/v1/device/token', { device_code: device.device_code })
     expect(res.status).toBe(200)
     const tokens = await res.json<TokenPair>()
@@ -532,7 +836,7 @@ describe('设备授权', () => {
   it('拒绝设备返回 access_denied，过期或未知代码返回 expired_token', async () => {
     const cookie = await emailSession()
     const denied = await makeDevice()
-    expect((await form(config, '/activate', { user_code: denied.user_code, decision: 'deny' }, cookie)).status).toBe(200)
+    expect((await submitActivation(denied, cookie, 'deny')).status).toBe(200)
     const poll = (device_code: string) => post(config, '/v1/device/token', { device_code })
     expect(await (await poll(denied.device_code)).json()).toEqual({ error: 'access_denied' })
     const expired = await makeDevice()
@@ -566,6 +870,7 @@ async function joinChallenge(computerId: string, headers: HeadersInit) {
 
 describe('电脑与删除账号', () => {
   it('校验中继 ID、签名与名称，并原子兑换绑定账号及电脑的五分钟 nonce', async () => {
+    config.IP_LIMIT = { limit: async () => ({ success: true }) }
     const a = bearer((await nativeSession('a')).access_token)
     const b = bearer((await nativeSession('b', 'other@example.test')).access_token)
     const account = (await me(a)).id
@@ -609,26 +914,128 @@ describe('电脑与删除账号', () => {
     expect((await join(await pc.claim(other, await joinChallenge(pc.id, b)), b)).status).toBe(200)
   })
 
+  it('电脑挑战分别按账号、IP 限流，且另一账号和另一 IP 有独立额度', async () => {
+    const a = bearer((await nativeSession('a')).access_token)
+    const b = bearer((await nativeSession('b', 'b@example.test')).access_token)
+    const c = bearer((await nativeSession('c', 'c@example.test')).access_token)
+    const { id: computerId } = await computer()
+    const issue = (auth: typeof a, ip: string) =>
+      post(config, '/v1/computers/join/challenge', { computerId }, { ...auth, 'cf-connecting-ip': ip })
+    for (const i of [1, 2, 3]) expect((await issue(a, '192.0.2.' + i)).status).toBe(200)
+    expect((await issue(a, '192.0.2.4')).status).toBe(429)
+    for (const auth of [b, c]) expect((await issue(auth, '192.0.2.1')).status).toBe(200)
+    expect((await issue(b, '192.0.2.1')).status).toBe(429)
+    expect((await issue(b, '192.0.2.2')).status).toBe(200)
+  })
+
+  it('并发签发最多留下十个有效电脑挑战，过期后可以补发', async () => {
+    config.IP_LIMIT = { limit: async () => ({ success: true }) }
+    const headers = bearer((await nativeSession()).access_token)
+    const { id: computerId } = await computer()
+    const issue = () => post(config, '/v1/computers/join/challenge', { computerId }, headers)
+    const results = await Promise.all(Array.from({ length: 12 }, issue))
+    expect(results.filter(res => res.status === 200)).toHaveLength(10)
+    const limited = results.filter(res => res.status === 429)
+    expect(limited).toHaveLength(2)
+    expect(await limited[0]!.json()).toEqual({ error: 'rate_limited' })
+    await env.DB.prepare(`UPDATE computer_join_challenges SET expires_at = unixepoch() WHERE nonce_hash = (
+      SELECT nonce_hash FROM computer_join_challenges LIMIT 1
+    )`).run()
+    expect((await issue()).status).toBe(200)
+    expect((await issue()).status).toBe(429)
+  })
+
+  it.each(['退出', '删号'])('电脑挑战签发事务提交前%s，返回 401 且不新增挑战', async action => {
+    const headers = bearer((await nativeSession()).access_token)
+    const { id } = await computer()
+    const db = env.DB
+    config.DB = {
+      prepare: db.prepare.bind(db),
+      batch: async <T>(statements: D1PreparedStatement[]) => {
+        const active = { ...config, DB: db }
+        const response = action === '退出'
+          ? await post(active, '/v1/logout', {}, headers)
+          : await request(active, '/v1/me', { method: 'DELETE', headers })
+        expect(response.status).toBe(204)
+        return db.batch<T>(statements)
+      },
+    } as D1Database
+    const response = await post(config, '/v1/computers/join/challenge', { computerId: id }, headers)
+    expect(response.status).toBe(401)
+    expect(await response.json()).toEqual({ error: 'unauthorized' })
+    expect(await db.prepare('SELECT COUNT(*) AS count FROM computer_join_challenges').first('count')).toBe(0)
+  })
+
   it('过期登录会话删号返回 reauth_required，刷新不延长重新认证时限', async () => {
     const cookie = await emailSession()
     const tokens = await nativeSession()
-    const start = Date.now()
-    vi.setSystemTime(start + 600_000)
-    try {
-      const headers = bearer(tokens.access_token)
-      const stale = await request(config, '/v1/me', { method: 'DELETE', headers })
-      expect(stale.status).toBe(403)
-      expect(await stale.json()).toEqual({ error: 'reauth_required' })
-      const refreshed = await post(config, '/v1/token/refresh', { refresh_token: tokens.refresh_token })
-      expect(refreshed.status).toBe(200)
-      const pair = await refreshed.json<TokenPair>()
-      expect((await request(config, '/v1/me', { method: 'DELETE', headers: bearer(pair.access_token) })).status).toBe(403)
-      expect((await request(config, '/v1/me', { method: 'DELETE', headers: { cookie, origin: ORIGIN } })).status).toBe(403)
-      const fresh = bearer((await nativeSession()).access_token)
-      expect((await request(config, '/v1/me', { method: 'DELETE', headers: fresh })).status).toBe(204)
-    } finally {
-      vi.useRealTimers()
-    }
+    await env.DB.prepare('UPDATE sessions SET authenticated_at = unixepoch() - 600').run()
+    const headers = bearer(tokens.access_token)
+    const stale = await request(config, '/v1/me', { method: 'DELETE', headers })
+    expect(stale.status).toBe(403)
+    expect(await stale.json()).toEqual({ error: 'reauth_required' })
+    const refreshed = await post(config, '/v1/token/refresh', { refresh_token: tokens.refresh_token })
+    expect(refreshed.status).toBe(200)
+    const pair = await refreshed.json<TokenPair>()
+    expect((await request(config, '/v1/me', { method: 'DELETE', headers: bearer(pair.access_token) })).status).toBe(403)
+    expect((await request(config, '/v1/me', { method: 'DELETE', headers: { cookie, origin: ORIGIN } })).status).toBe(403)
+    const fresh = bearer((await nativeSession()).access_token)
+    expect((await request(config, '/v1/me', { method: 'DELETE', headers: fresh })).status).toBe(204)
+  })
+
+  it.each([
+    ['DELETE FROM sessions', 401, 'unauthorized'],
+    ['UPDATE sessions SET expires_at = unixepoch()', 401, 'unauthorized'],
+    ['UPDATE sessions SET authenticated_at = unixepoch() - 600', 403, 'reauth_required'],
+  ] as const)('删号事务重查会话状态（%s）', async (mutation, status, error) => {
+    const headers = bearer((await nativeSession()).access_token)
+    const db = env.DB
+    config.DB = {
+      prepare: db.prepare.bind(db),
+      batch: async <T>(statements: D1PreparedStatement[]) => {
+        // The HTTP request already authenticated before submitting the delete transaction.
+        await db.prepare(mutation).run()
+        return db.batch<T>(statements)
+      },
+    } as D1Database
+    const res = await request(config, '/v1/me', { method: 'DELETE', headers })
+    expect(res.status).toBe(status)
+    expect(await res.json()).toEqual({ error })
+    expect(await db.prepare('SELECT count(*) AS count FROM accounts').first('count')).toBe(1)
+  })
+
+  it('A 的删号响应最后到达时，B 的浏览器 Cookie 仍有效', async () => {
+    const owner = await emailSession()
+    const late = await request(config, '/v1/me', { method: 'DELETE', headers: { cookie: owner, origin: ORIGIN } })
+    expect(late.status).toBe(204)
+    let cookie = await emailSession('other@example.test')
+    const incoming = late.headers.getSetCookie().find(value => value.startsWith('__Host-account='))
+    if (incoming) cookie = incoming.split(';')[0]!
+    expect(incoming).toBeUndefined()
+    expect((await me({ cookie })).email).toBe('other@example.test')
+    expect((await request(config, '/v1/me', { headers: { cookie: owner } })).status).toBe(401)
+  })
+
+  it('两个删号请求在验证会话后并发写入，只删除目标账号', async () => {
+    const cookie = await emailSession()
+    const other = await emailSession('other@example.test')
+    const db = env.DB
+    const ready = Promise.withResolvers<void>()
+    let arrived = 0
+    config.DB = {
+      prepare: db.prepare.bind(db),
+      batch: async <T>(statements: D1PreparedStatement[]) => {
+        if (++arrived === 2) ready.resolve()
+        await ready.promise
+        return db.batch<T>(statements)
+      },
+    } as D1Database
+    const remove = () => request(config, '/v1/me', { method: 'DELETE', headers: { cookie, origin: ORIGIN } })
+    const results = await Promise.all([remove(), remove()])
+    expect(results.map(response => response.status).sort()).toEqual([204, 401])
+    expect(await results.find(response => response.status === 401)!.json()).toEqual({ error: 'unauthorized' })
+    expect((await db.prepare('SELECT email FROM accounts').all()).results).toEqual([{ email: 'other@example.test' }])
+    expect((await me({ cookie: other })).email).toBe('other@example.test')
   })
 
   it('删除账号级联清除各表，只保留全局发送计数', async () => {
@@ -641,10 +1048,14 @@ describe('电脑与删除账号', () => {
     await joinChallenge(pc.id, headers)
     await env.DB.prepare('INSERT INTO phones VALUES (?, ?, ?, ?)').bind(id, 'ab123456', 'Phone', now()).run()
     const device = await makeDevice()
-    await form(config, '/activate', { user_code: device.user_code, decision: 'approve' }, cookie)
+    await activationForm(device, cookie)
+    expect((await submitActivation(device, cookie)).status).toBe(200)
+    expect((await request(config, '/activate', { headers: { cookie } })).status).toBe(200)
+    expect(await env.DB.prepare('SELECT count(*) AS count FROM device_activation_forms').first('count')).toBe(1)
     expect((await request(config, '/v1/me', { method: 'DELETE', headers: { cookie } })).status).toBe(403)
     expect((await request(config, '/v1/me', { method: 'DELETE', headers })).status).toBe(204)
-    for (const table of ['accounts', 'identities', 'phones', 'computers', 'sessions', 'refresh_tokens', 'email_codes', 'device_auth', 'computer_join_challenges']) {
+    for (const table of ['accounts', 'identities', 'phones', 'computers', 'sessions', 'refresh_tokens',
+      'email_codes', 'device_auth', 'device_activation_forms', 'computer_join_challenges']) {
       expect(await env.DB.prepare('SELECT count(*) AS count FROM ' + table).first('count'), table).toBe(0)
     }
     expect(await env.DB.prepare('SELECT sent FROM mail_usage').first('sent')).toBe(1)
@@ -705,7 +1116,7 @@ describe('发邮件', () => {
     expect(await env.DB.prepare("SELECT sent FROM mail_usage WHERE provider = 'resend'").first('sent')).toBe(9)
   })
 
-  it.each([400, 429, 503])('Resend 明确拒绝 (%s) 自动换家，只有接受的服务商才计数', async status => {
+  it.each([400, 429])('Resend 明确拒绝 (%s) 自动换家，只有接受的服务商才计数', async status => {
     fake.status.resend = status
     await emailLogin()
     expect(fake.deliveries.map(delivery => delivery.provider)).toEqual(['resend', 'ses'])
@@ -713,9 +1124,9 @@ describe('发邮件', () => {
     expect(await env.DB.prepare('SELECT count(*) AS count FROM mail_reservations').first('count')).toBe(0)
   })
 
-  it.each([0, 503])('发信结果不明 (%s) 不换家，计入额度且保留可兑换的验证码', async status => {
+  it.each([0, 502, 503])('发信结果不明 (%s) 不换家，计入额度且保留可兑换的验证码', async status => {
     fake.status.resend = status
-    fake.emptyResendError()
+    if (status === 503) fake.emptyResendError()
     const email = 'owner@example.test'
     const res = await form(config, '/login/email', { email })
     expect(res.status).toBe(200)
@@ -726,6 +1137,59 @@ describe('发邮件', () => {
     expect((await env.DB.prepare('SELECT provider, sent FROM mail_usage').all()).results).toEqual([{ provider: 'resend', sent: 1 }])
     const code = fake.deliveries[0]!.text.match(/\b\d{6}\b/)![0]
     expect((await form(config, '/login/email/verify', { email, code, challenge })).status).toBe(303)
+  })
+
+  it.each(['invalid-ses-path', 'missing-ses-secret'])('前置配置出错 %s 时跳过 SES，且不占月度额度', async kind => {
+    config.MAIL_PROVIDERS = 'ses:0,resend:0'
+    if (kind === 'invalid-ses-path') config.SES_URL += '/invalid'
+    else delete config.SES_SECRET_ACCESS_KEY
+    await emailLogin()
+    expect(fake.deliveries.map(delivery => delivery.provider)).toEqual(['resend'])
+    expect(fake.fetchFake).toHaveBeenCalledTimes(1)
+    expect((await env.DB.prepare('SELECT provider, sent FROM mail_usage').all()).results).toEqual([{ provider: 'resend', sent: 1 }])
+  })
+
+  it('截断的发送响应按结果不明处理，保留后续可兑换的挑战', async () => {
+    fake.overrideResendResponse(new Response('{', { status: 429, headers: { 'content-length': '12' } }))
+    const email = 'owner@example.test'
+    const res = await form(config, '/login/email', { email })
+    expect(res.status).toBe(200)
+    const html = await res.text()
+    expect(html).toContain('已发送')
+    expect(fake.fetchFake).toHaveBeenCalledTimes(1)
+    expect(await env.DB.prepare('SELECT sent FROM mail_usage').first('sent')).toBe(1)
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM email_codes').first('count')).toBe(1)
+    const challenge = html.match(/name="challenge" value="([^"]+)"/)![1]!
+    const code = fake.deliveries[0]!.text.match(/\b\d{6}\b/)![0]
+    expect((await form(config, '/login/email/verify', { email, code, challenge })).status).toBe(303)
+  })
+
+  it.each(['长度匹配的残缺 JSON', '首块后流报错', '其他服务商的错误体'])('4xx %s 按结果不明处理', async kind => {
+    const partial = '{"statusCode":429,"name":"rate_limit_exceeded","message":'
+    const broken = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode(partial)) },
+      pull(controller) { controller.error(new Error('mail response interrupted')) },
+    })
+    const response = kind === '首块后流报错' ? new Response(broken, { status: 429 })
+      : kind === '其他服务商的错误体'
+        ? Response.json({ __type: 'TooManyRequestsException', message: 'fake rejection' }, { status: 429 })
+        : new Response(partial, { status: 429, headers: { 'content-length': String(partial.length), 'content-type': 'application/json' } })
+    fake.overrideResendResponse(response)
+    const email = 'owner@example.test'
+    const { code, challenge } = await emailLogin(email)
+    expect(fake.fetchFake).toHaveBeenCalledTimes(1)
+    expect(fake.deliveries.map(delivery => delivery.provider)).toEqual(['resend'])
+    expect((await env.DB.prepare('SELECT provider, sent FROM mail_usage').all()).results).toEqual([{ provider: 'resend', sent: 1 }])
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM email_codes').first('count')).toBe(1)
+    expect((await form(config, '/login/email/verify', { email, code, challenge })).status).toBe(303)
+  })
+
+  it('SES 的正常 429 匹配 SES 合同并换到 Resend', async () => {
+    config.MAIL_PROVIDERS = 'ses:0,resend:0'
+    fake.status.ses = 429
+    await emailLogin()
+    expect(fake.deliveries.map(delivery => delivery.provider)).toEqual(['ses', 'resend'])
+    expect((await env.DB.prepare('SELECT provider, sent FROM mail_usage').all()).results).toEqual([{ provider: 'resend', sent: 1 }])
   })
 
   it('全局 UTC 日预算跨邮箱原子限制发码，次日恢复', async () => {
@@ -756,12 +1220,14 @@ describe('发邮件', () => {
     expect(await env.DB.prepare('SELECT sent FROM mail_daily_usage').first('sent')).toBe(500)
   })
 
-  it('全失败返回本地化错误，取消发送限额占位', async () => {
+  it.each(['全部拒绝', '拒绝与未出站'])('%s 返回本地化错误，取消发送限额占位', async outcome => {
     fake.status.resend = 429
-    fake.status.ses = 503
+    fake.status.ses = 400
+    if (outcome === '拒绝与未出站') delete config.SES_SECRET_ACCESS_KEY
     const res = await form(config, '/login/email', { email: 'owner@example.test' })
     expect(res.status).toBe(503)
     expect(await res.text()).toContain('邮件暂时发不出去')
+    expect(await env.DB.prepare('SELECT sent FROM mail_daily_usage').first('sent')).toBe(1)
     for (const table of ['email_codes', 'mail_reservations', 'mail_usage']) {
       expect(await env.DB.prepare('SELECT count(*) AS count FROM ' + table).first('count')).toBe(0)
     }
@@ -771,16 +1237,20 @@ describe('发邮件', () => {
 it('定时清理保留一小时发送记录，删除过期挑战和会话', async () => {
   const { response } = await native()
   expect(response.status).toBe(200)
-  await emailLogin()
   const device = await makeDevice()
+  const cookie = await emailSession()
+  await activationForm(device, cookie)
+  const tokens = await response.json<TokenPair>()
+  await joinChallenge((await computer()).id, bearer(tokens.access_token))
   await post(config, '/v1/auth/apple/native/challenge')
   await form(config, '/login/google', {})
   const db = env.DB
-  await db.batch(['device_auth', 'oauth_requests', 'native_challenges', 'sessions']
+  await db.batch(['device_auth', 'oauth_requests', 'native_challenges', 'device_activation_forms', 'computer_join_challenges', 'sessions']
     .map(table => db.prepare(`UPDATE ${table} SET expires_at = ?`).bind(now())))
   await db.prepare('UPDATE email_codes SET expires_at = ?').bind(now()).run()
   await worker.scheduled({} as ScheduledController, config)
-  for (const table of ['device_auth', 'oauth_requests', 'native_challenges', 'sessions', 'refresh_tokens']) {
+  for (const table of ['device_auth', 'oauth_requests', 'native_challenges', 'device_activation_forms',
+    'computer_join_challenges', 'sessions', 'refresh_tokens']) {
     expect(await db.prepare('SELECT count(*) AS count FROM ' + table).first('count'), table).toBe(0)
   }
   expect(await (await post(config, '/v1/device/token', { device_code: device.device_code })).json()).toEqual({ error: 'expired_token' })

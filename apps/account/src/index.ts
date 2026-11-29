@@ -4,7 +4,7 @@ import { prepareEmailBrowser, sendCode, verifyCode, verifyLink } from './email'
 import type { AccountEnv } from './env'
 import { continuation, fields, HttpError, json, now, param, redirect, TTL } from './http'
 import { appleNative, finishOAuth, nativeChallenge, startOAuth } from './oauth'
-import { authenticate, clearSessionCookie, publicKeys, refreshTokens, requireSession } from './session'
+import { authenticate, clearSessionCookie, deleteAccount, publicKeys, refreshTokens, requireSession } from './session'
 import { errorPage, loginPage, signedInPage } from './views'
 
 async function route(req: Request, env: AccountEnv, url: URL) {
@@ -15,10 +15,8 @@ async function route(req: Request, env: AccountEnv, url: URL) {
     const origin = req.headers.get('origin')
     const mustHaveOrigin = !path.startsWith('/v1/') || req.headers.has('cookie') ||
       req.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded') && req.headers.has('sec-fetch-site')
-    // A no-referrer document can submit a form with an opaque Origin. Fetch Metadata
-    // still distinguishes our own document from cross-origin and sandboxed forms.
     const sameOriginLinkForm = key === 'POST /login/email/link' && origin === 'null' &&
-      req.headers.get('sec-fetch-site') === 'same-origin'
+      hasSameOriginReferer(req, env.ACCOUNT_ORIGIN)
     if (!sameOriginLinkForm && (origin !== null ? origin !== env.ACCOUNT_ORIGIN : mustHaveOrigin)) {
       throw new HttpError('invalid_origin', 403)
     }
@@ -63,12 +61,8 @@ async function route(req: Request, env: AccountEnv, url: URL) {
       return json(account)
     }
     case 'DELETE /v1/me': {
-      const session = await requireSession(req, env)
-      if (session.authenticated_at === null || session.authenticated_at <= now() - TTL) {
-        throw new HttpError('reauth_required', 403)
-      }
-      await env.DB.prepare('DELETE FROM accounts WHERE id = ?').bind(session.account_id).run()
-      return new Response(null, { status: 204, headers: { 'set-cookie': clearSessionCookie() } })
+      await deleteAccount(env, await requireSession(req, env))
+      return new Response(null, { status: 204 })
     }
     case 'GET /activate':
     case 'POST /activate': return activate(req, env)
@@ -81,6 +75,12 @@ async function route(req: Request, env: AccountEnv, url: URL) {
       if (req.method === 'DELETE' && path.startsWith('/v1/computers/')) return removeComputer(req, env, path.slice('/v1/computers/'.length))
       throw new HttpError('not_found', 404)
   }
+}
+
+function hasSameOriginReferer(req: Request, origin: string) {
+  const referer = req.headers.get('referer')
+  if (!referer) return false
+  try { return new URL(referer).origin === origin } catch { return false }
 }
 
 export default {
@@ -100,7 +100,7 @@ export default {
     response.headers.set('cache-control', 'no-store')
     // Strict origin keeps paths out of Referer without nulling the Origin on form posts.
     const html = response.headers.get('content-type')?.startsWith('text/html')
-    response.headers.set('referrer-policy', html && url.pathname !== '/login/email/link' ? 'strict-origin' : 'no-referrer')
+    response.headers.set('referrer-policy', html ? 'strict-origin' : 'no-referrer')
     response.headers.set('x-content-type-options', 'nosniff')
     const oauthOrigins = [env.GOOGLE_AUTHORIZE_URL, env.APPLE_AUTHORIZE_URL].map(value => new URL(value).origin).join(' ')
     response.headers.set('content-security-policy',
@@ -110,10 +110,11 @@ export default {
 
   async scheduled(_event, env) {
     const time = now()
-    const expiry = ['oauth_requests', 'native_challenges', 'device_auth', 'sessions', 'mail_reservations', 'computer_join_challenges']
+    const expiry = ['oauth_requests', 'native_challenges', 'device_auth', 'device_activation_forms', 'sessions', 'mail_reservations', 'computer_join_challenges', 'provider_jwks_sets']
       .map(table => env.DB.prepare(`DELETE FROM ${table} WHERE expires_at <= ?`).bind(time))
     await env.DB.batch([
       ...expiry,
+      env.DB.prepare('DELETE FROM provider_jwks_refresh WHERE refresh_after <= ?').bind(time),
       env.DB.prepare('DELETE FROM mail_daily_usage WHERE day < ?').bind(new Date(time * 1000).toISOString().slice(0, 10)),
       env.DB.prepare('DELETE FROM email_codes WHERE created_at <= ?').bind(time - 3600),
     ])
