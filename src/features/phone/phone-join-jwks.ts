@@ -14,9 +14,10 @@ const jwtClaims = z.object({
   iat: z.number().int().nonnegative(), exp: z.number().int().positive(), nbf: z.number().int().nonnegative().optional(),
 })
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+const REFRESH_COOLDOWN_MS = 30_000
 const MAX_BYTES = 64 * 1024
 type KeySet = { keys: Map<string, KeyObject>; expiresAt: number }
-type Cache = { stored?: KeySet; loading?: Promise<KeySet>; nextUnknownRefresh: number }
+type Cache = { stored?: KeySet; loading?: Promise<KeySet>; nextUnknownRefresh: number; retryAt: number }
 
 export class PhoneJoinTokenError extends Error {
   constructor(readonly code: 'unauthorized' | 'jwks_unavailable') { super(code) }
@@ -68,7 +69,7 @@ export function makePhoneJoinTokenVerifier(d: { fetch?: PhoneJoinFetch; now?: ()
   function refresh(origin: string, entry: Cache) {
     if (entry.loading) return entry.loading
     const started = now()
-    entry.nextUnknownRefresh = started + 30_000
+    entry.nextUnknownRefresh = started + REFRESH_COOLDOWN_MS
     const timeout = AbortSignal.timeout(3000)
     const signal = d.signal ? AbortSignal.any([timeout, d.signal]) : timeout
     entry.loading = (async () => {
@@ -89,6 +90,7 @@ export function makePhoneJoinTokenVerifier(d: { fetch?: PhoneJoinFetch; now?: ()
         entry.stored = stored.expiresAt > now() ? stored : undefined
         return stored
       } catch {
+        entry.retryAt = now() + REFRESH_COOLDOWN_MS
         throw new PhoneJoinTokenError('jwks_unavailable')
       }
     })().finally(() => { entry.loading = undefined })
@@ -115,12 +117,18 @@ export function makePhoneJoinTokenVerifier(d: { fetch?: PhoneJoinFetch; now?: ()
     if (claims.sub !== accountId || !claimsFresh(claims)) return null
 
     let entry = cache.get(origin)
-    if (!entry) { entry = { nextUnknownRefresh: 0 }; cache.set(origin, entry) }
+    if (!entry) { entry = { nextUnknownRefresh: 0, retryAt: 0 }; cache.set(origin, entry) }
     const fresh = entry.stored && entry.stored.expiresAt > now()
     let key = fresh ? entry.stored!.keys.get(header.kid) : undefined
     if (!key) {
-      if (entry.loading) key = (await entry.loading).keys.get(header.kid)
-      else if (!fresh || now() >= entry.nextUnknownRefresh) key = (await refresh(origin, entry)).keys.get(header.kid)
+      const loading = entry.loading ?? (now() >= entry.retryAt && (!fresh || now() >= entry.nextUnknownRefresh)
+        ? refresh(origin, entry) : undefined)
+      if (loading) {
+        const fetched = await loading
+        key = fetched.keys.get(header.kid)
+        // A no-store response may satisfy this request but cannot serve a later lookup.
+        if (!key && fetched.expiresAt <= now()) entry.retryAt = now() + REFRESH_COOLDOWN_MS
+      }
     }
     return key && claimsFresh(claims) && verify(null, signed, key, signature) ? claims.exp - 600 : null
   }

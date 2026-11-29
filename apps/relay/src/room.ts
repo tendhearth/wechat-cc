@@ -30,6 +30,15 @@ export type Att = DaemonAtt | PhoneAtt | JoinAtt
 
 const JOIN_LIMIT = 4
 const JOIN_OPENS_PER_MINUTE = 30
+// Six accepted opens per source per room in 60s allows an initial attempt and
+// five reconnects, while one source can spend at most one fifth of the room budget.
+const JOIN_OPENS_PER_SOURCE = 6
+const JOIN_OPEN_WINDOW_MS = 60_000
+const JOIN_OPENS_KEY = 'join:opens'
+type JoinOpen = { at: number; source: string }
+type StoredJoinOpen = number | JoinOpen // Older rooms stored only the timestamp.
+const openedAt = (open: StoredJoinOpen) => typeof open === 'number' ? open : open.at
+
 const JOIN_FIRST_MS = 5_000
 const JOIN_HANDSHAKE_MS = 15_000
 const JOIN_IDLE_MS = 45_000
@@ -95,7 +104,7 @@ export class Room extends DurableObject<Env> {
     const id = req.headers.get('x-relay-id') ?? ''
     if (role === 'daemon') return this.openDaemon(id)
     if (role === 'phone') return this.onPhoneOpen()
-    if (role === 'join') return this.openJoin()
+    if (role === 'join') return this.ctx.blockConcurrencyWhile(() => this.openJoin(req.headers.get('cf-connecting-ip')))
     return new Response('bad role', { status: 400 })
   }
 
@@ -152,7 +161,18 @@ export class Room extends DurableObject<Env> {
       if (due <= now) this.closeJoin(ws, a, this.currentDaemon())
       else next = Math.min(next ?? Infinity, due)
     }
-    if (next !== null) await this.scheduleAlarm(next)
+    await this.ctx.blockConcurrencyWhile(async () => {
+      const opens = await this.ctx.storage.get<StoredJoinOpen[]>(JOIN_OPENS_KEY)
+      if (opens) {
+        const recent = this.recentJoinOpens(opens, now)
+        if (recent.length === 0) await this.ctx.storage.delete(JOIN_OPENS_KEY)
+        else {
+          if (recent.length !== opens.length) await this.ctx.storage.put(JOIN_OPENS_KEY, recent)
+          next = Math.min(next ?? Infinity, openedAt(recent[0]!) + JOIN_OPEN_WINDOW_MS)
+        }
+      }
+      if (next !== null) await this.scheduleAlarm(next)
+    })
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
@@ -230,35 +250,42 @@ export class Room extends DurableObject<Env> {
     })
   }
 
-  private async openJoin() {
-    // Keep the rolling room budget when the object hibernates. Store timestamps only.
-    const now = Date.now()
-    const allowed = await this.ctx.storage.transaction(async tx => {
-      const recent = (await tx.get<number[]>('join:opens') ?? []).filter(at => at > now - 60_000)
-      if (recent.length >= JOIN_OPENS_PER_MINUTE) return false
-      await tx.put('join:opens', [...recent, now])
-      return true
-    })
+  private recentJoinOpens(opens: StoredJoinOpen[], now: number) {
+    return opens.filter(open => openedAt(open) > now - JOIN_OPEN_WINDOW_MS)
+  }
+
+  private async openJoin(ip: string | null) {
     const pair = new WebSocketPair()
+    const response = new Response(null, { status: 101, webSocket: pair[0] })
+    const reject = (error: RelayError, closeCode: number) => {
+      this.ctx.acceptWebSocket(pair[1])
+      this.fail(pair[1], error, closeCode)
+      return response
+    }
     const daemon = this.currentDaemon()
     const da = daemon && this.att(daemon)
+    if (!daemon) return reject('daemon_offline', 1011)
+    if (da?.role !== 'daemon' || !da.join || !da.generation) return reject('join_unsupported', 1008)
+    if (this.joinSockets().length >= JOIN_LIMIT) return reject('too_many_streams', 1013)
+
+    // Persist bounded rolling budgets across hibernation. The room ID scopes
+    // the source digest and the original address stays in the request.
+    const source = b64uEncode(new Uint8Array(await crypto.subtle.digest('SHA-256',
+      new TextEncoder().encode(da.id + ':' + (ip ?? '')))))
+    const now = Date.now()
+    const recent = this.recentJoinOpens(await this.ctx.storage.get<StoredJoinOpen[]>(JOIN_OPENS_KEY) ?? [], now)
+    if (recent.filter(open => typeof open !== 'number' && open.source === source).length >= JOIN_OPENS_PER_SOURCE ||
+        recent.length >= JOIN_OPENS_PER_MINUTE) return reject('rate_limited', 1008)
+
     const flow = this.joinId()
-    const streams = this.joinSockets().length
+    const a: JoinAtt = { role: 'join', flow, daemon: da.generation, openedAt: now, idleAt: now,
+      phaseAt: now + JOIN_FIRST_MS, phase: 'hello', budget: { tokens: 8, at: now } }
+    await this.scheduleAlarm(Math.min(joinDue(a), (recent.length ? openedAt(recent[0]!) : now) + JOIN_OPEN_WINDOW_MS))
+    await this.ctx.storage.put(JOIN_OPENS_KEY, [...recent, { at: now, source } satisfies JoinOpen])
     this.ctx.acceptWebSocket(pair[1], ['join', flow])
-    if (!allowed) this.fail(pair[1], 'rate_limited', 1008)
-    else if (!daemon) this.fail(pair[1], 'daemon_offline', 1011)
-    else if (da?.role !== 'daemon' || !da.join || !da.generation) this.fail(pair[1], 'join_unsupported', 1008)
-    else if (streams >= JOIN_LIMIT) this.fail(pair[1], 'too_many_streams', 1013)
-    else {
-      const openedAt = Date.now()
-      const a: JoinAtt = { role: 'join', flow, daemon: da.generation, openedAt, idleAt: openedAt,
-        phaseAt: openedAt + JOIN_FIRST_MS, phase: 'hello',
-        budget: { tokens: 8, at: openedAt } }
-      pair[1].serializeAttachment(a)
-      this.updateHeartbeatMode()
-      await this.scheduleAlarm(joinDue(a))
-    }
-    return new Response(null, { status: 101, webSocket: pair[0] })
+    pair[1].serializeAttachment(a)
+    this.updateHeartbeatMode()
+    return response
   }
 
   private sameJoinDaemon(daemon: WebSocket | null, a: JoinAtt) {

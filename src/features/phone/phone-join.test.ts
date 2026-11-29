@@ -1,13 +1,14 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import {
-  b64uEncode, makePhoneJoinChannel, phoneJoinCheckCode, phoneJoinRequestHash, PhoneJoinReply, verifyPhoneJoinHello,
+  b64uEncode, makePhoneJoinChannel, phoneJoinRequestHash, PhoneJoinReply, verifyPhoneJoinHello,
   x25519KeyPair, type JoinHello, type PhoneJoinRequest,
 } from '@wechat-cc/protocol'
 import { makeTokenRegistry } from '../../daemon/internal-api/token-registry'
 import { openDb } from '../../lib/db'
+import { readJsonObject } from '../../lib/json-file'
 import { FAKE_ACCOUNT_ID, FAKE_ACCOUNT_JWK, fakeAccountAccessToken } from '../../test-support/fake-account-service'
 import type { JoinedAccount, JoinedBinding } from '../../ports/joined-account'
 import { makeDeviceCredentials, makeDeviceStore } from './device-store'
@@ -62,7 +63,7 @@ function setup(fetch: PhoneJoinFetch = async () => Response.json({ keys: [FAKE_A
     }
   }
   return {
-    db, devices, store, tokens, connect, original, now,
+    db, dir, devices, store, tokens, connect, original, now,
     get approvals() { return service.approvals },
     allowCode: (code: string, authorized: () => boolean) => service.allowCode(code, authorized),
     advance: (seconds: number) => { clock += seconds * 1000 },
@@ -82,11 +83,14 @@ it('serializes the first decision, proves possession on resume, and activates on
   try {
     const p = s.connect()
     p.begin()
-    expect(await p.next()).toMatchObject({ state: 'pending', checkCode: phoneJoinCheckCode(p.requestHash) })
+    const pending = await p.next()
+    expect(pending).toMatchObject({ state: 'pending', checkCode: expect.stringMatching(/^P[A-HJ-NP-Z2-9]{5}$/) })
+    if (pending.type !== 'status' || !pending.checkCode) throw new Error('pending code missing')
+    const { checkCode } = pending
     expect(s.approvals.pending()).toEqual({ items: [expect.objectContaining({
-      requestId: p.requestId, phoneName: p.name, code: phoneJoinCheckCode(p.requestHash),
+      requestId: p.requestId, phoneName: p.name, code: checkCode,
     })] })
-    expect(await s.allowCode(phoneJoinCheckCode(p.requestHash), () => false)).toMatchObject({ ok: false })
+    expect(await s.allowCode(checkCode, () => false)).toMatchObject({ ok: false })
     expect(await Promise.all([s.approvals.resolve(p.requestId, 'allow'), s.approvals.resolve(p.requestId, 'deny')]))
       .toEqual([{ ok: true, state: 'approved', phoneName: p.name }, { ok: false, error: 'already_resolved', state: 'approved' }])
     expect(s.approvals.pending().items).toEqual([])
@@ -105,6 +109,7 @@ it('serializes the first decision, proves possession on resume, and activates on
       resumed.send({ type: 'received', requestId: p.requestId, requestHash: p.requestHash, deviceId: offer.deviceId })
       expect(await resumed.next()).toMatchObject({ state: 'paired' })
     }
+    expect(readJsonObject(join(s.dir, 'settings-devices.json'))).toHaveProperty(offer.deviceToken)
     expect(s.devices.tokens()).toEqual([offer.deviceToken])
     expect(s.tokens.resolve(offer.deviceToken)).toMatchObject({ origin: 'device' })
   } finally { s.stop() }
@@ -143,11 +148,6 @@ it('keeps the replay ledger and code uniqueness across restart, and clears orpha
     original.begin()
     expect(await original.next()).toMatchObject({ state: 'pending' })
 
-    const collision = s.connect()
-    s.db.query('UPDATE phone_join_seen SET check_code = ? WHERE request_id = ?')
-      .run(phoneJoinCheckCode(collision.requestHash), original.requestId)
-    collision.begin()
-    expect(await collision.next()).toMatchObject({ error: 'request_conflict' })
     const orphan = s.store.reserveJoin({ requestId: randomId(), expiresAt: s.now() / 1000 + 600 }, 'orphan')
     if (!orphan) throw new Error('reserve failed')
     expect(s.store.tokens()).toEqual([])
@@ -163,6 +163,58 @@ it('keeps the replay ledger and code uniqueness across restart, and clears orpha
     const reusable = s.connect(original.key, original.name, original.requestId)
     reusable.begin()
     expect(await reusable.next()).toMatchObject({ state: 'pending' })
+  } finally { s.stop() }
+})
+
+it('rerolls daemon-generated codes that are already in the replay ledger', async () => {
+  const s = setup()
+  const original = s.connect()
+  const second = s.connect()
+  const random = crypto.getRandomValues.bind(crypto)
+  let draws = 0
+  const mock = vi.spyOn(crypto, 'getRandomValues').mockImplementation(bytes => {
+    if (bytes instanceof Uint8Array && bytes.length === 5) {
+      bytes.fill(draws++ < 2 ? 0 : 1)
+      return bytes
+    }
+    return random(bytes)
+  })
+  try {
+    original.begin()
+    expect(await original.next()).toMatchObject({ state: 'pending', checkCode: 'PAAAAA' })
+    second.begin()
+    expect(await second.next()).toMatchObject({ state: 'pending', checkCode: 'PBBBBB' })
+    expect(draws).toBe(3)
+    expect(s.db.query('SELECT check_code FROM phone_join_seen ORDER BY check_code').all())
+      .toEqual([{ check_code: 'PAAAAA' }, { check_code: 'PBBBBB' }])
+  } finally { mock.mockRestore(); s.stop() }
+})
+
+it('leaves an unreceipted offer invisible to the baseline reader and clears it on boot', async () => {
+  const s = setup()
+  try {
+    const oldDevice = s.devices.pair()
+    const p = s.connect()
+    p.begin()
+    expect(await p.next()).toMatchObject({ state: 'pending' })
+    expect(await s.approvals.resolve(p.requestId, 'allow')).toMatchObject({ ok: true })
+    const offer = await p.next()
+    if (offer.type !== 'offer') throw new Error('offer missing')
+    // Crash image: inspect disk before any shutdown or boot cleanup. The baseline
+    // device reader registers every token key with a created_at row in this file.
+    const onDisk = readJsonObject(join(s.dir, 'settings-devices.json'))
+    expect(Object.keys(onDisk)).toEqual([oldDevice?.token])
+    expect(onDisk).not.toHaveProperty(offer.deviceToken)
+    const reservation = join(s.dir, 'phone-join-reservations.json')
+    expect(readJsonObject(reservation)).toHaveProperty(offer.deviceToken)
+    if (process.platform !== 'win32') expect(statSync(reservation).mode & 0o777).toBe(0o600)
+
+    const rebootTokens = makeTokenRegistry()
+    const reboot = makeDeviceCredentials({ store: makeDeviceStore(s.dir), tokens: rebootTokens, routeAllow: new Set() })
+    reboot.bootRegister()
+    expect(existsSync(reservation)).toBe(false)
+    expect(rebootTokens.resolve(offer.deviceToken)).toBeNull()
+    expect(rebootTokens.resolve(oldDevice!.token)).toMatchObject({ origin: 'device' })
   } finally { s.stop() }
 })
 

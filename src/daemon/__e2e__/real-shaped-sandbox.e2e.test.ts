@@ -19,6 +19,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { makeDaemonClient } from '../../cli/self-change/daemon-client'
 import { readApiInfo } from '../../lib/api-info'
 import { readJsonFile } from '../../lib/read-json-file'
+import { readJsonObject } from '../../lib/json-file'
 import { parsePermissionRequest } from '../../cli/hook'
 import { approvalLookupReply, parseApprovalLookupReply, b64uEncode, makePhoneJoinChannel, PhoneJoinReply, verifyPhoneJoinHello, x25519KeyPair, type JoinHello, type PhoneJoinRequest, CliSessionRow, makeProtocolClient, MatterDetail, PERMISSION_SNAPSHOT_NOTICE, PlacesResponse, type CliSessionRowT, type NotebookPageResponseT } from '@wechat-cc/protocol'
 import { WECHAT_PERMISSION_INCOMPLETE } from '../../ports/wechat'
@@ -471,6 +472,7 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
     }
     const status = { method: 'GET' as const, path: '/set/api/state' }
     const devices = join(d.stateDir, 'settings-devices.json')
+    const reservations = join(d.stateDir, 'phone-join-reservations.json')
     try {
       const noAccount = await begin()
       expect(noAccount.first).toMatchObject({ state: 'failed', error: 'join_unavailable' })
@@ -488,14 +490,25 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
       if (first.first.type !== 'status' || !first.first.checkCode) throw new Error('join pending status missing')
       const { checkCode, expiresAt } = first.first
       const wrongCode = checkCode.slice(0, -1) + (checkCode.endsWith('A') ? 'B' : 'A')
+      const beforeGroup = d.ilink.outbox().length
+      d.ilink.enqueueInbound({
+        from_user_id: d.owner, session_id: 'fixture@chatroom', create_time_ms: Date.now(),
+        message_type: 1, message_state: 2, context_token: 'ctx-owner-group',
+        item_list: [{ type: 1, msg_id: 'join-group-approval', text_item: { text: '允许 ' + checkCode } }],
+      })
+      const afterGroup = await d.waitForOutbound(rows => rows.slice(beforeGroup).some(m =>
+        m.chatId === d.owner && m.endpoint === 'sendmessage'))
+      expect(afterGroup.slice(beforeGroup).some(m => m.text === '已允许连接 新手机')).toBe(false)
       await say('允许 ' + wrongCode, '码不对、请求已处理或已过期')
-      expect(Object.values(readJsonFile<Record<string, object>>(devices)).some(row => 'pendingJoin' in row)).toBe(false)
+      expect(Object.values(readJsonObject(devices)).some(row => typeof row === 'object' && row !== null && 'pendingJoin' in row)).toBe(false)
+      expect(existsSync(reservations)).toBe(false)
       await say('允许 ' + checkCode.toLowerCase(), '已允许连接 新手机')
       const offer = await first.phone.next()
       expect(offer).toMatchObject({ type: 'offer', requestId: first.requestId, expiresAt })
       if (offer.type !== 'offer') throw new Error('join offer missing')
       expect(deviceIdOf(offer.deviceToken)).toBe(offer.deviceId)
-      expect(readJsonFile<Record<string, { pendingJoin?: unknown }>>(devices)[offer.deviceToken]?.pendingJoin)
+      expect(readJsonObject(devices)).not.toHaveProperty(offer.deviceToken)
+      expect(readJsonFile<Record<string, { pendingJoin: unknown }>>(reservations)[offer.deviceToken]?.pendingJoin)
         .toEqual({ requestId: first.requestId, expiresAt })
       const premature = makeProtocolClient({ open: d.phoneRelay.openPhone, token: offer.deviceToken })
       try { await expect(premature.request(status)).rejects.toThrow('auth_failed') }
@@ -507,7 +520,8 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
       expect(await resumed.next()).toEqual(offer)
       resumed.send({ type: 'received', requestId: first.requestId, requestHash: offer.requestHash, deviceId: offer.deviceId })
       expect(await resumed.next()).toEqual({ type: 'status', requestId: first.requestId, state: 'paired' })
-      expect(readJsonFile<Record<string, { pendingJoin?: unknown }>>(devices)[offer.deviceToken]?.pendingJoin).toBeUndefined()
+      expect(readJsonFile<Record<string, object>>(devices)[offer.deviceToken]).toMatchObject({ id: offer.deviceId })
+      expect(existsSync(reservations)).toBe(false)
       const regular = makeProtocolClient({ open: d.phoneRelay.openPhone, token: offer.deviceToken })
       try {
         expect((await regular.request(status)).status).toBe(200)

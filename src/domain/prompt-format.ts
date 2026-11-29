@@ -3,6 +3,8 @@ export interface InboundMsg {
   answerTarget?: import('./answer-target').AnswerTarget & { readonly requestId: string }
   answerRoute?: import('./answer-target').AnswerRouteReceipt
   chatId: string
+  /** Conversation classification from the iLink envelope for WeChat ingress. */
+  wechatChatType?: 'direct' | 'group'
   userId: string
   userName?: string
   text: string

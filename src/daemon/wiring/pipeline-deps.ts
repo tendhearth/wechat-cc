@@ -312,7 +312,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
   let phoneJoin: import('../../features/phone').PhoneJoin | null = null
   const adminCommandsHandler = makeAdminCommands({
     phoneJoin: {
-      authorized: (msg) => phoneJoin !== null && msg.msgType === 'text' && msg.chatId === msg.userId && !msg.chatId.endsWith('@chatroom') &&
+      authorized: (msg) => phoneJoin !== null && msg.msgType === 'text' && msg.wechatChatType === 'direct' && msg.chatId === msg.userId &&
         (loadAccess().admins?.includes(msg.userId) ?? false),
       allow: (code, authorized) => phoneJoin?.allowCode(code, authorized),
     },

@@ -1,4 +1,4 @@
-import { env, runInDurableObject, SELF } from 'cloudflare:test'
+import { env, runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare:test'
 import { describe, expect, it } from 'vitest'
 import { b64uEncode, signPhoneJoinHello, x25519KeyPair, type JoinHello } from '@wechat-cc/protocol'
 import type { Att, Room } from '../src/room'
@@ -36,10 +36,12 @@ describe('account join relay', () => {
     const offline = await join(id)
     expect(await offline.next()).toEqual({ error: 'daemon_offline' })
     await offline.closed
+    expect(await runInDurableObject(stubFor(id), async (_room, state) => (await state.storage.list({ prefix: 'join:' })).size)).toBe(0)
     const d = await connectDaemon()
     const disabled = await join(d.ident.id)
     expect(await disabled.next()).toEqual({ error: 'join_unsupported' })
     await disabled.closed
+    expect(await runInDurableObject(stubFor(d.ident.id), async (_room, state) => (await state.storage.list({ prefix: 'join:' })).size)).toBe(0)
   })
 
   it('routes opaque join frames after hibernation, isolates normal streams and drops old generations', async () => {
@@ -100,6 +102,8 @@ describe('account join relay', () => {
     const phones = await Promise.all(Array.from({ length: 4 }, () => join(d.ident.id)))
     const extra = await join(d.ident.id)
     expect(await extra.next()).toEqual({ error: 'too_many_streams' })
+    expect(await runInDurableObject(stubFor(d.ident.id), async (_room, state) =>
+      (await state.storage.get<unknown[]>('join:opens'))?.length)).toBe(4)
     const [oversized, fast] = phones
     oversized!.ws.send(' '.repeat(8193))
     expect(await oversized!.next()).toEqual({ error: 'frame_too_large' })
@@ -121,12 +125,56 @@ describe('account join relay', () => {
     expect(await d.next()).toEqual({ join_close: { flow } })
     await runInDurableObject<Room, void>(stubFor(d.ident.id), async (room, state) => {
       room.forgetMemory()
-      const opens = (await state.storage.get<number[]>('join:opens'))!
+      const opens = (await state.storage.get<unknown[]>('join:opens'))!
       expect(opens).toHaveLength(1)
       await state.storage.put('join:opens', Array.from({ length: 30 }, () => opens[0]!))
     })
     const limited = await join(d.ident.id)
     expect(await limited.next()).toEqual({ error: 'rate_limited' })
+  })
+
+  it('caps one source at six opens and still lets a different source open a stream', async () => {
+    const d = await connectDaemon()
+    await capable(d)
+    const stub = stubFor(d.ident.id)
+    const ip = '192.0.2.1'
+    // Use the room directly for the six accepted opens: the generic Worker
+    // limiter in this fixture is three per ten seconds.
+    for (let i = 0; i < 6; i++) {
+      const opened = await stub.fetch('https://room/join', { headers: {
+        upgrade: 'websocket', 'x-relay-role': 'join', 'cf-connecting-ip': ip,
+      } })
+      expect(opened.status).toBe(101)
+      opened.webSocket!.accept()
+      opened.webSocket!.close(1000)
+      expect(await d.next()).toHaveProperty('join_close')
+    }
+    const limited = await connectPhone(d.ident.id, 'join', ip)
+    expect(await runInDurableObject(stub, (_room, state) => state.getWebSockets('join').length)).toBe(0)
+    expect(await limited.next()).toEqual({ error: 'rate_limited' })
+    const other = await connectPhone(d.ident.id, 'join', '192.0.2.2')
+    await hello(d, other)
+  })
+
+  it('deletes expired open records on the scheduled alarm without another join', async () => {
+    const d = await connectDaemon()
+    await capable(d)
+    const p = await join(d.ident.id)
+    p.ws.close(1000)
+    expect(await d.next()).toHaveProperty('join_close')
+    const stub = stubFor(d.ident.id)
+    expect(await runDurableObjectAlarm(stub)).toBe(true)
+    await runInDurableObject<Room, void>(stub, async (_room, state) => {
+      const opens = (await state.storage.get<Array<number | { at: number; source: string }>>('join:opens'))!
+      expect(opens).toHaveLength(1)
+      const open = opens[0]!
+      const openedAt = typeof open === 'number' ? open : open.at
+      expect(await state.storage.getAlarm()).toBe(openedAt + 60_000)
+      const expired = Date.now() - 60_000
+      await state.storage.put('join:opens', [typeof open === 'number' ? expired : { ...open, at: expired }])
+    })
+    expect(await runDurableObjectAlarm(stub)).toBe(true)
+    expect(await runInDurableObject(stub, async (_room, state) => (await state.storage.list({ prefix: 'join:' })).size)).toBe(0)
   })
 
   it('closes expired openings, handshakes, idle and maximum-lifetime streams via the room alarm', async () => {

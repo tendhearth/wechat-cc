@@ -1,5 +1,5 @@
 import {
-  b64uEncode, JOIN_LIFETIME_SECONDS, makePhoneJoinChannel, normalizePhoneJoinName, phoneJoinCheckCode,
+  b64uEncode, JOIN_LIFETIME_SECONDS, makePhoneJoinChannel, normalizePhoneJoinName,
   phoneJoinRequestHash, PhoneJoinRequest, workbenchErrorHttp, x25519KeyPair, type JoinHello, type PhoneJoinReply,
   type PhoneJoinStatus, type PhoneJoinToDaemon,
 } from '@wechat-cc/protocol'
@@ -8,6 +8,14 @@ import type { JoinedAccount, JoinedBinding } from '../../ports/joined-account'
 import type { DeviceCredentials } from './device-store'
 import type { RelayIdentity } from './relay-identity'
 import { makePhoneJoinTokenVerifier, PhoneJoinTokenError, type PhoneJoinFetch } from './phone-join-jwks'
+
+const CHECK_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+function randomCheckCode(): string {
+  let code = 'P'
+  for (const byte of crypto.getRandomValues(new Uint8Array(5))) code += CHECK_CODE_ALPHABET[byte & 31]
+  return code
+}
 
 const KEEP_SECONDS = 1200
 const FLOW_SECONDS = 660
@@ -80,14 +88,15 @@ export function makePhoneJoin(d: {
   const count = d.db.query<{ n: number }, [string, number]>('SELECT count(*) AS n FROM phone_join_seen WHERE account_id = ? AND used_at > ?')
   const insert = d.db.query(`INSERT INTO phone_join_seen(account_id, request_id, request_hash, check_code, used_at, expires_at)
     VALUES (?, ?, ?, ?, ?, ?)`)
-  const admit = d.db.transaction((binding: JoinedBinding, requestId: string, hash: string, code: string, at: number) => {
+  const admit = d.db.transaction((binding: JoinedBinding, requestId: string, hash: string, at: number) => {
     prune.run(at)
     const previous = seen.get(binding.accountId, requestId)
-    if (previous) return previous.request_hash === hash ? 'request_gone' : 'request_conflict'
-    if (collision.get(code)) return 'request_conflict'
-    if (count.get(binding.accountId, at - JOIN_LIFETIME_SECONDS)!.n >= 3) return 'rate_limited'
+    if (previous) return { error: previous.request_hash === hash ? 'request_gone' : 'request_conflict' }
+    if (count.get(binding.accountId, at - JOIN_LIFETIME_SECONDS)!.n >= 3) return { error: 'rate_limited' }
+    let code: string
+    do { code = randomCheckCode() } while (collision.get(code))
     insert.run(binding.accountId, requestId, hash, code, at, at + KEEP_SECONDS)
-    return null
+    return { code }
   })
 
   function current(request: RequestState, binding: JoinedBinding | null) {
@@ -202,13 +211,16 @@ export function makePhoneJoin(d: {
         report(previous)
         return
       }
-      const code = phoneJoinCheckCode(requestHash)
       const createdAt = now()
-      let failure
-      try { failure = admit.immediate(active, requestId, requestHash, code, createdAt) }
-      catch { failure = 'join_unavailable'; d.log?.('PHONE_JOIN', 'replay_storage_failed') }
-      if (failure) { reject(flow, requestId, failure); return }
-      const request: RequestState = { binding: active, requestId, requestHash, computerId, phonePub, phoneName, code, createdAt,
+      let admission: ReturnType<typeof admit.immediate>
+      try { admission = admit.immediate(active, requestId, requestHash, createdAt) }
+      catch {
+        d.log?.('PHONE_JOIN', 'replay_storage_failed')
+        reject(flow, requestId, 'join_unavailable')
+        return
+      }
+      if (admission.error !== undefined) { reject(flow, requestId, admission.error); return }
+      const request: RequestState = { binding: active, requestId, requestHash, computerId, phonePub, phoneName, code: admission.code, createdAt,
         expiresAt: createdAt + JOIN_LIFETIME_SECONDS, state: 'pending' }
       requests.set(requestId, request)
       attach(flow, request)

@@ -78,7 +78,40 @@ describe('phone join access token verification', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
     clock++
     await expect(check()).resolves.not.toBeNull()
-    for (let i = 0; i < 4; i++) await expect(check()).rejects.toMatchObject({ code: 'jwks_unavailable' })
+    for (let i = 0; i < 4; i++) {
+      await expect(check()).rejects.toMatchObject({ code: 'jwks_unavailable' })
+      clock += 30_000
+    }
     expect(fetch).toHaveBeenCalledTimes(6)
   })
+
+  it.each(['timeout', '5xx', 'no-store'] as const)('backs off sequential cold-cache misses per source after %s', async failure => {
+    let clock = at
+    const fetch = vi.fn<PhoneJoinFetch>(async () => {
+      if (failure === 'timeout') {
+        clock += 3000
+        throw new DOMException('timed out', 'TimeoutError')
+      }
+      if (failure === '5xx') return new Response(null, { status: 503 })
+      return jwks([old.jwk], 'no-store')
+    })
+    const verify = makePhoneJoinTokenVerifier({ now: () => clock, fetch })
+    const miss = (source = production, kid = 'unknown') => verify(source, FAKE_ACCOUNT_ID, next.token(clock, {}, { kid }))
+    const first = (source?: string) => failure === 'no-store'
+      ? expect(miss(source)).resolves.toBeNull()
+      : expect(miss(source)).rejects.toMatchObject({ code: 'jwks_unavailable' })
+    await first()
+    const failedAt = clock
+    expect(await miss(production, 'other')).toBeNull()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    await first(staging)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    clock = failedAt + 29_999
+    expect(await miss()).toBeNull()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    clock++
+    await first()
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
 })

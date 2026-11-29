@@ -34,6 +34,7 @@ const v = z.literal(1)
 
 export const JOIN_MAX_FRAME_BYTES = 8192
 export const JOIN_LIFETIME_SECONDS = 600
+/** Assigned by the daemon and delivered in an authenticated pending reply. */
 export const PHONE_JOIN_CODE_RE = /^P[A-HJ-NP-Z2-9]{5}$/
 export const JoinHello = z.strictObject({ v, type: z.literal('hello'), computerId: computer, nonce: id, phonePub: pub })
 export const JoinHelloOk = z.strictObject({
@@ -92,15 +93,6 @@ export function phoneJoinRequestHash(input: {
     DOMAIN + 'request', input.accountId, input.computerId, input.requestId, input.phonePub,
     normalizePhoneJoinName(input.phoneName),
   ])))
-}
-
-export function phoneJoinCheckCode(requestHash: string): string {
-  const bytes = decodeJoinBytes(requestHash, 32)
-  const prefix = (bytes[0]! << 17) | (bytes[1]! << 9) | (bytes[2]! << 1) | (bytes[3]! >>> 7)
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-  let code = 'P'
-  for (let shift = 20; shift >= 0; shift -= 5) code += alphabet[(prefix >>> shift) & 31]
-  return code
 }
 
 export function phoneJoinHelloMessage(hello: JoinHello, reply: Omit<JoinHelloOk, 'sig'>): Uint8Array {

@@ -254,7 +254,7 @@ export function aesEcbPaddedSize(size: number): number {
 }
 
 const STATE_CREDENTIAL_FILES = new Set([
-  'account-session.json', 'relay-identity.json', 'settings-devices.json', 'phone-push.json',
+  'account-session.json', 'relay-identity.json', 'settings-devices.json', 'phone-join-reservations.json', 'phone-push.json',
   'internal-token', 'internal-operator-token', 'internal-api-info.json', 'context_tokens.json',
   'daemon.env', 'agent-config.json', 'stt-config.json', 'voice-config.json', 'license.json',
   'mailbox-key.json', 'a2a-pair-pending.json',

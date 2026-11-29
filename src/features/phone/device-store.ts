@@ -10,12 +10,14 @@
  * token-registry 的同步只在 `makeDeviceCredentials` 一处:面板与隧道都只认它。
  */
 import { createHash, randomBytes } from 'node:crypto'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { readJsonFile } from '../../lib/read-json-file'
 import type { PanelTokens } from '../../daemon/internal-api/token-registry'
-import { writeFileAtomic } from '../../lib/json-file'
+import { readJsonObject, writeFileAtomic } from '../../lib/json-file'
 
 const DEVICES_FILE = 'settings-devices.json'
+const RESERVATIONS_FILE = 'phone-join-reservations.json'
 const MAX_DEVICES = 20
 const TOUCH_WRITE_INTERVAL_MS = 5 * 60_000
 const MAX_LABEL = 24
@@ -26,6 +28,8 @@ export interface DeviceRow { id: string; created_at: string; last_seen_at: strin
 type PendingJoin = { requestId: string; expiresAt: number }
 type DeviceCredential = { token: string; id: string }
 type Stored = { pendingJoin?: PendingJoin; id?: string; created_at: string; last_seen_at?: string; label?: string; build?: string; build_seen_at?: string }
+
+type Reservation = Stored & { pendingJoin: PendingJoin }
 
 export interface DeviceStore {
   list(): DeviceRow[]
@@ -55,6 +59,7 @@ function cleanLabel(text: string): string {
 
 export function makeDeviceStore(stateDir: string, now: () => number = () => Date.now()): DeviceStore {
   const path = join(stateDir, DEVICES_FILE)
+  const reservationsPath = join(stateDir, RESERVATIONS_FILE)
   const lastWrite = new Map<string, number>()
 
   const read = (strict = false): Record<string, Stored> => {
@@ -91,66 +96,101 @@ export function makeDeviceStore(stateDir: string, now: () => number = () => Date
     Object.keys(rows).find(t => rows[t]!.id === id && (includePending || !Object.hasOwn(rows[t]!, 'pendingJoin'))) ?? null
   const active = (row: Stored) => !Object.hasOwn(row, 'pendingJoin')
 
-  function allocate(rows: Record<string, Stored>, data: Partial<Stored> = {}): DeviceCredential | null {
-    if (Object.keys(rows).length >= MAX_DEVICES) return null
+  const readReservations = () => readJsonObject(reservationsPath) as Record<string, Reservation>
+  const writeReservations = (rows: Record<string, Reservation>) => {
+    if (Object.keys(rows).length === 0) rmSync(reservationsPath, { force: true })
+    else writeFileAtomic(reservationsPath, JSON.stringify(rows, null, 2), { mode: 0o600 })
+  }
+
+  function allocate(rows: Record<string, Stored>, reservations: Record<string, Reservation>) {
+    if (Object.keys(rows).length + Object.keys(reservations).length >= MAX_DEVICES) return null
     let token: string
     let id: string
     do {
       token = 'd' + randomBytes(24).toString('hex')
       id = deviceIdOf(token)
-    } while (tokenFor(rows, id, true))
+    } while (tokenFor(rows, id, true) || tokenFor(reservations, id, true))
     const at = new Date(now()).toISOString()
-    rows[token] = { ...data, id, created_at: at, last_seen_at: at }
-    write(rows)
-    return { token, id }
+    return { token, id, row: { id, created_at: at, last_seen_at: at } }
   }
 
   return {
     list: () => Object.values(read()).filter(active).map(toRow),
     tokens: () => Object.entries(read()).filter(([, row]) => active(row)).map(([token]) => token),
-    pair: () => allocate(read()),
+    pair() {
+      const rows = read()
+      const got = allocate(rows, readReservations())
+      if (!got) return null
+      const { token, id, row } = got
+      rows[token] = row
+      write(rows)
+      return { token, id }
+    },
     reserveJoin(pendingJoin, label) {
-      const rows = read(true)
-      const existing = Object.entries(rows).find(([, row]) => row.pendingJoin?.requestId === pendingJoin.requestId)
+      const reservations = readReservations()
+      const existing = Object.entries(reservations).find(([, row]) => row.pendingJoin.requestId === pendingJoin.requestId)
       if (existing) {
-        if (existing[1].pendingJoin?.expiresAt !== pendingJoin.expiresAt || existing[1].label !== label) {
+        if (existing[1].pendingJoin.expiresAt !== pendingJoin.expiresAt || existing[1].label !== label) {
           throw new Error('device_storage_failed')
         }
         return { token: existing[0], id: existing[1].id! }
       }
-      return allocate(rows, { label, pendingJoin })
+      const got = allocate(read(true), reservations)
+      if (!got) return null
+      const { token, id, row } = got
+      reservations[token] = { ...row, label, pendingJoin }
+      writeReservations(reservations)
+      return { token, id }
     },
     activateJoin(requestId, id, nowSeconds) {
-      const rows = read(true)
-      const token = tokenFor(rows, id, true)
+      const reservations = readReservations()
+      const token = tokenFor(reservations, id, true)
       if (!token) return null
-      const row = rows[token]!
-      if (row.pendingJoin?.requestId !== requestId || row.pendingJoin.expiresAt <= nowSeconds) return null
-      delete row.pendingJoin
+      const { pendingJoin, ...row } = reservations[token]!
+      if (pendingJoin.requestId !== requestId || pendingJoin.expiresAt <= nowSeconds) return null
+      const rows = read(true)
+      // Consume the reservation before committing the active credential. A crash
+      // between the two writes leaves no credential for either version to load.
+      delete reservations[token]
+      writeReservations(reservations)
+      rows[token] = row
       write(rows)
       return { token, id }
     },
     clearPendingJoin(requestId) {
-      const rows = read(requestId !== undefined)
-      let changed = false
-      for (const [token, row] of Object.entries(rows)) {
-        if (active(row) || (requestId !== undefined && row.pendingJoin?.requestId !== requestId)) continue
-        delete rows[token]
-        changed = true
+      if (requestId === undefined) {
+        rmSync(reservationsPath, { force: true })
+        // Discard reservations left in the device file by the initial C1a build.
+        const rows = read()
+        const activeRows = Object.entries(rows).filter(([, row]) => active(row))
+        if (activeRows.length !== Object.keys(rows).length) write(Object.fromEntries(activeRows))
+        return
       }
-      if (changed) write(rows)
+      const reservations = readReservations()
+      const token = Object.keys(reservations).find(t => reservations[t]!.pendingJoin.requestId === requestId)
+      if (!token) return
+      delete reservations[token]
+      writeReservations(reservations)
     },
     revoke(id) {
       const rows = read()
-      const tok = tokenFor(rows, id, true)
-      if (!tok) return null
-      delete rows[tok]
-      write(rows)
-      lastWrite.delete(id)
-      return tok
+      const token = tokenFor(rows, id, true)
+      if (token) {
+        delete rows[token]
+        write(rows)
+        lastWrite.delete(id)
+        return token
+      }
+      const reservations = readReservations()
+      const reserved = tokenFor(reservations, id, true)
+      if (!reserved) return null
+      delete reservations[reserved]
+      writeReservations(reservations)
+      return reserved
     },
     forgetAll() {
       const toks = Object.keys(read())
+      rmSync(reservationsPath, { force: true })
       write({})
       lastWrite.clear()
       return toks

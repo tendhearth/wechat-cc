@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  b64uEncode, makePhoneJoinChannel, normalizePhoneJoinName, phoneJoinCheckCode, phoneJoinHelloMessage,
-  phoneJoinRequestHash, PhoneJoinRequest, signPhoneJoinHello, verifyPhoneJoinHello, x25519KeyPair, type JoinHello,
+  b64uEncode, makePhoneJoinChannel, normalizePhoneJoinName, phoneJoinHelloMessage,
+  phoneJoinRequestHash, PhoneJoinReply, PhoneJoinRequest, signPhoneJoinHello, verifyPhoneJoinHello, x25519KeyPair, type JoinHello,
 } from './index'
 
 const bytes = (length: number, value: number) => b64uEncode(new Uint8Array(length).fill(value))
@@ -14,12 +14,12 @@ const at = 1800000000
 const reply = signPhoneJoinHello(seed, hello, b64uEncode(eph.pub), at)
 const requestId = 'BQUFBQUFBQUFBQUFBQUFBQ'
 const begin = { type: 'begin', requestId, phoneName: 'Café 手机', accessToken: 'fixture.jwt.sig' }
-const pending = { type: 'status', requestId, state: 'pending', expiresAt: 1800000600, checkCode: 'PYXB33' }
+const pending = { type: 'status', requestId, state: 'pending', expiresAt: 1800000600, checkCode: 'PAB2CD' }
 const client = () => makePhoneJoinChannel('phone', phone.priv, hello, reply)
 const daemon = () => makePhoneJoinChannel('daemon', eph.priv, hello, reply)
 
 describe('account phone join wire vectors', () => {
-  it('pins the identity transcript, signature, request hash and 25-bit code', () => {
+  it('pins the identity transcript, signature and request hash', () => {
     expect(b64uEncode(phone.pub)).toBe(hello.phonePub)
     expect(new TextDecoder().decode(phoneJoinHelloMessage(hello, reply))).toBe(
       '["tendhearth/phone-join/v1/hello","rgr2q7gf5lh6pzfdnurnkvputhp","BAQEBAQEBAQEBAQEBAQEBA","zo060cy2M-x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk","iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w","Xf7dO2vUf2-ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI",1800000000]',
@@ -28,7 +28,6 @@ describe('account phone join wire vectors', () => {
     expect(verifyPhoneJoinHello(hello, reply, at + 60)).toBe(true)
     const hash = phoneJoinRequestHash({ ...hello, requestId, phoneName: '  Cafe\u0301 手\u202e机\n', accountId: 'u' + 'A'.repeat(24) })
     expect(hash).toBe('tUOcqrAiAh4ZwIVQuRLqESbXXRb8xuWPJoC1OuckH0s')
-    expect(phoneJoinCheckCode(hash)).toBe('PYXB33')
     expect(normalizePhoneJoinName('e\u202e\u0301')).toBe('é')
     expect(() => normalizePhoneJoinName('🐱'.repeat(61))).toThrow()
     expect(PhoneJoinRequest.safeParse({ ...begin, permit: 'unexpected' }).success).toBe(false)
@@ -40,9 +39,10 @@ describe('account phone join wire vectors', () => {
     expect(c2s).toEqual({ v: 1, type: 'sealed', seq: 1,
       ct: '3jtl7x6kpMswCUfCydFvse18ITIAe1kDjvlx4M3dXTmRB3NBljYW64RRUXPHz5p6235fCg3b0UVYmD53_94NRAOUc7vpyy-JAQebstITAs3UC3tyitMt5CHHel_7Eb06O1nIZlHjImPZeJyM5DXwufTZ4tuRmQZAFhOOO0fBfu4' })
     expect(s2c).toEqual({ v: 1, type: 'sealed', seq: 1,
-      ct: 'CP7Y45GjmiDkTsLq2v4viJEqBVmV4OuI1OOIcVy12dd5djC2Nlq8OBQyt5NaWA-fwHBWvEz3pCU64Nx6dnQtdz7RWfYC3OZGPbWQZ1x6WTEdw35ZQix-7JQFAld5PZzpJiKH_CWAOcfOg9aDwBI9QnLfj95W2E893W7jaCPLusxVx1ed' })
+      ct: 'CP7Y45GjmiDkTsLq2v4viJEqBVmV4OuI1OOIcVy12dd5djC2Nlq8OBQyt5NaWA-fwHBWvEz3pCU64Nx6dnQtdz7RWfYC3OZGPbWQZ1x6WTEdw35ZQix-7JQFAld5PZzpJiKH_CWAOcfOg9aDwAonMgKoj94Q8X486ptuMAYtSI4M_2a0' })
     expect(server.open(c2s)).toEqual(begin)
-    expect(phone.open(s2c)).toEqual(pending)
+    expect(PhoneJoinReply.parse(phone.open(s2c))).toEqual(pending)
+    expect(PhoneJoinReply.safeParse({ ...pending, checkCode: undefined }).success).toBe(false)
     expect(server.open(phone.seal({ type: 'ping' }))).toEqual({ type: 'ping' })
   })
 
