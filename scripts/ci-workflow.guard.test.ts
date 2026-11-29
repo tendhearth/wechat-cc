@@ -142,13 +142,20 @@ describe('ci.yml —— Tendhearth 账号服务作业', () => {
   it('PR、推送和队列在账号、协议、共享依赖或工作流改动时跑 Linux 作业，结果进入 gate', () => {
     const changes = jobs.changes!
     const filter = parse(changes.steps?.find(s => s.id === 'filter')?.with?.filters as string) as Record<string, string[]>
-    const queue = changes.steps?.find(s => s.id === 'queue') as { run?: string }
-    expect(filter.account).toEqual(['apps/account/**', 'packages/protocol/**', 'bun.lock', 'package.json', '.github/workflows/ci.yml'])
+    expect(filter.account).toEqual(['apps/account/**', 'packages/protocol/**', 'bun.lock', 'package.json',
+      '.github/workflows/ci.yml', 'scripts/task-cache-paths.ts'])
     expect(changes.outputs?.account).toBe('${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.account }}')
     expect(jobs.account).toMatchObject({
       name: 'account · workers', needs: 'changes', 'runs-on': 'ubuntu-latest', if: "needs.changes.outputs.account == 'true'",
     })
     expect(jobs.gate?.needs).toContain('account')
+  })
+
+  it('队列只有共享测试配置改动时也会启用账号作业', () => {
+    const queue = jobs.changes!.steps?.find(s => s.id === 'queue') as { run?: string }
+    const markdownOnly = queue.run?.match(/grep -qv '([^']+)'/)?.[1]
+    expect(markdownOnly).toBeTruthy()
+    expect('scripts/task-cache-paths.ts').not.toMatch(new RegExp(markdownOnly!))
   })
 })
 

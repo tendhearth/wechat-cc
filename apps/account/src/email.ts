@@ -99,10 +99,12 @@ export async function verifyCode(req: Request, env: AccountEnv) {
   const challenge = typeof body.challenge === 'string' && TOKEN_RE.test(body.challenge) ? body.challenge : ''
   const invalid = () => codePage(req, email, next, true, challenge)
   if (!challenge || !/^\d{6}$/.test(code)) return invalid()
+  // Finish the HMAC before charging an attempt. Compare only after the atomic update succeeds.
+  const digest = await codeHash(env, challenge, code)
   const row = await env.DB.prepare(`UPDATE email_codes SET attempts = attempts + 1
     WHERE id = ? AND email = ? AND used_at IS NULL AND expires_at > ? AND attempts < 5
     RETURNING id, email, code_hash`).bind(challenge, email, now()).first<EmailCode & { code_hash: string }>()
-  if (!row || !equal(await codeHash(env, row.id, code), row.code_hash)) return invalid()
+  if (!row || !equal(digest, row.code_hash)) return invalid()
   try {
     return await consume(env, row, next, 'invalid_code')
   } catch (error) {

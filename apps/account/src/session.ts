@@ -1,14 +1,13 @@
 import type { AccountEnv } from './env'
 import { hash, parseJwt, randomToken, signJwt, TOKEN_RE } from './crypto'
-import { cookie, HttpError, now, redirect, setCookie } from './http'
+import { cookie, HttpError, now, redirect, setCookie, TTL } from './http'
 
 const ISSUER = 'https://account.tendhearth.com'
 export const AUDIENCE = 'tendhearth-cc'
 const ACCESS_TTL = 15 * 60
 const SESSION_TTL = 30 * 86400
 const SESSION_COOKIE = '__Host-account'
-interface SessionIdentity { id: string; account_id: string }
-interface Session extends SessionIdentity { authenticated_at: number | null }
+export interface SessionIdentity { id: string; account_id: string }
 
 function signingKeys(env: AccountEnv): (JsonWebKey & { kid: string })[] {
   const keys: (JsonWebKey & { kid: string })[] = JSON.parse(env.JWT_SIGNING_KEYS)
@@ -107,7 +106,7 @@ export async function refreshTokens(env: AccountEnv, token: string) {
   return tokens
 }
 
-export async function authenticate(req: Request, env: AccountEnv): Promise<Session | null> {
+export async function authenticate(req: Request, env: AccountEnv): Promise<SessionIdentity | null> {
   const authorization = req.headers.get('authorization')
   if (authorization !== null) {
     try {
@@ -119,22 +118,37 @@ export async function authenticate(req: Request, env: AccountEnv): Promise<Sessi
           typeof claims.sid !== 'string' || typeof claims.sub !== 'string') return null
       const key = await crypto.subtle.importKey('jwk', jwk, 'Ed25519', false, ['verify'])
       if (!await crypto.subtle.verify('Ed25519', key, signature, signed)) return null
-      return env.DB.prepare('SELECT id, account_id, authenticated_at FROM sessions WHERE id = ? AND account_id = ? AND expires_at > ?')
-        .bind(claims.sid, claims.sub, now()).first<Session>()
+      return env.DB.prepare('SELECT id, account_id FROM sessions WHERE id = ? AND account_id = ? AND expires_at > ?')
+        .bind(claims.sid, claims.sub, now()).first<SessionIdentity>()
     } catch {
       return null
     }
   }
   const browser = cookie(req, SESSION_COOKIE)
   if (!browser || !TOKEN_RE.test(browser)) return null
-  return env.DB.prepare('SELECT id, account_id, authenticated_at FROM sessions WHERE browser_hash = ? AND expires_at > ?')
-    .bind(await hash(browser), now()).first<Session>()
+  return env.DB.prepare('SELECT id, account_id FROM sessions WHERE browser_hash = ? AND expires_at > ?')
+    .bind(await hash(browser), now()).first<SessionIdentity>()
 }
 
 export async function requireSession(req: Request, env: AccountEnv) {
   const session = await authenticate(req, env)
   if (!session) throw new HttpError('unauthorized', 401)
   return session
+}
+
+export async function deleteAccount(env: AccountEnv, session: SessionIdentity) {
+  const db = env.DB
+  const active = 'account_id = ? AND id = ? AND expires_at > unixepoch()'
+  const identity = [session.account_id, session.id]
+  const [deleted, activeSession] = await db.batch([
+    db.prepare(`DELETE FROM accounts WHERE id = ? AND EXISTS (
+      SELECT 1 FROM sessions WHERE ${active} AND authenticated_at > unixepoch() - ?
+    )`).bind(session.account_id, ...identity, TTL),
+    db.prepare(`SELECT 1 FROM sessions WHERE ${active}`).bind(...identity),
+  ])
+  if (deleted?.meta.changes) return
+  if (activeSession?.results.length) throw new HttpError('reauth_required', 403)
+  throw new HttpError('unauthorized', 401)
 }
 
 export function clearSessionCookie() {

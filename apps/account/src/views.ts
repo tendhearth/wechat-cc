@@ -5,9 +5,10 @@ const translations = {
     login: '登录 Tendhearth', email: '邮箱', continue: '继续', or: '或', google: '用 Google 登录',
     apple: '用 Apple 登录', check: '查看邮箱', hint: '已发送，收不到可以再发一次。请输入邮件里的 6 位验证码。', resend: '再发一次', linkLogin: '点这里登录', code: '验证码',
     verify: '登录', activate: '授权设备', userCode: '设备上的代码', confirm: '确认授权', deny: '拒绝',
-    match: '核对这串码和你电脑屏幕上的一样', codeSeparator: '：',
+    match: '请输入桌面上显示的码', codeSeparator: '：',
+    staleActivation: '请确认当前登录的邮箱，再输入设备码。',
     account: '当前登录的邮箱', requestedClient: '客户端名称（来自请求方自述）', noClientName: '未提供',
-    permissions: '授权后，请求方能看你名下的电脑，也能把这台电脑加进账号。', approved: '已授权，可以回到设备继续。', denied: '已拒绝授权。',
+    permissions: '授权后，这台电脑能看你名下的电脑、把这台电脑加进账号，也能移除账号下的电脑。', approved: '已授权，可以回到设备继续。', denied: '已拒绝授权。',
     signedIn: '已登录 Tendhearth', back: '返回登录', logout: '退出登录',
     mail_unavailable: '邮件暂时发不出去，过一会儿再试。', invalid_code: '验证码不正确、已失效或尝试次数已用完。',
     invalid_link: '链接无法使用。请在请求验证码的浏览器中打开，或输入邮件里的验证码。',
@@ -19,9 +20,10 @@ const translations = {
     apple: 'Sign in with Apple', check: 'Check your email', hint: 'Code sent. If it doesn’t arrive, you can send another. Enter the six-digit code from the email.',
     resend: 'Send another code', linkLogin: 'Click here to sign in', code: 'Code',
     verify: 'Sign in', activate: 'Authorize a device', userCode: 'Code shown on your device', confirm: 'Authorize', deny: 'Deny',
-    match: 'Check that this code matches the one on your computer screen', codeSeparator: ': ',
+    match: 'Enter the code shown on your computer', codeSeparator: ': ',
+    staleActivation: 'Check the signed-in email and enter the device code again.',
     account: 'Signed in as', requestedClient: 'Client name (provided by the requester)', noClientName: 'Unavailable',
-    permissions: 'Authorizing lets the requester view the computers in your account and add this computer.', approved: 'Device authorized. You can return to it now.',
+    permissions: 'Once authorized, this computer can view computers in your account, add itself, and remove computers from your account.', approved: 'Device authorized. You can return to it now.',
     denied: 'Authorization denied.', signedIn: 'Signed in to Tendhearth', back: 'Back to sign in', logout: 'Sign out',
     mail_unavailable: 'Email is temporarily unavailable. Please try again later.', invalid_code: 'The code is incorrect, expired, or out of attempts.',
     invalid_link: 'This link could not be used. Open it in the browser where you requested it or enter the code from your email.',
@@ -76,19 +78,20 @@ export function linkPage(req: Request, token: string) {
 ${hidden('t', token)}<button class="primary">${t.linkLogin}</button></form>`)
 }
 
-export function activationPage(req: Request, details?: { code: string; email: string; clientName: string | null }) {
+export function activationPage(req: Request, details: {
+  email: string; device: { client_name: string | null } | null; token: string; stale: boolean
+}) {
   const t = copy(req)
-  if (details) {
-    const { code, email, clientName } = details
-    return page(req, t.activate, `<p>${t.account}${t.codeSeparator}<bdi>${escapeHtml(email)}</bdi></p>
-<p>${t.requestedClient}${t.codeSeparator}<bdi>${escapeHtml(clientName ?? t.noClientName)}</bdi></p>
-<p>${t.permissions}</p><p class="match"><strong>${t.match}${t.codeSeparator}${escapeHtml(code)}</strong></p>
-<form method="post" action="/activate">${hidden('user_code', code)}<button name="decision" value="approve" class="primary">${t.confirm}</button></form>
-<form method="post" action="/activate">${hidden('user_code', code)}<button name="decision" value="deny">${t.deny}</button></form>`)
-  }
-  return page(req, t.activate, `<form method="get" action="/activate">
-<label for="code">${t.userCode}</label><input id="code" name="code" maxlength="9" autocapitalize="characters" required>
-<button class="primary">${t.continue}</button></form>`)
+  const { email, device, token, stale } = details
+  const client = device ? `<p>${t.requestedClient}${t.codeSeparator}<bdi>${escapeHtml(device.client_name ?? t.noClientName)}</bdi></p>` : ''
+  return page(req, t.activate, `${stale ? `<p role="alert">${t.staleActivation}</p>` : ''}
+<p>${t.account}${t.codeSeparator}<bdi>${escapeHtml(email)}</bdi></p>
+${client}<p>${t.permissions}</p>
+<form method="post" action="/activate">${hidden('activation_token', token)}
+<label class="match" for="code"><strong>${t.match}</strong></label>
+<input id="code" name="user_code" maxlength="9" autocomplete="off" autocapitalize="characters" required>
+<button name="decision" value="approve" class="primary">${t.confirm}</button>
+<button name="decision" value="deny">${t.deny}</button></form>`, stale ? 409 : 200)
 }
 
 export function activationDone(req: Request, approved: boolean) {

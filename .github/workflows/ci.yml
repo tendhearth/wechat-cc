@@ -96,6 +96,7 @@ jobs:
               - 'bun.lock'
               - 'package.json'
               - '.github/workflows/ci.yml'
+              - 'scripts/task-cache-paths.ts'
             app:
               - 'apps/app/**'
               - 'packages/protocol/**'

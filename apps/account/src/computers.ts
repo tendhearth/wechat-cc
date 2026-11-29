@@ -7,6 +7,7 @@ import { requireSession } from './session'
 const columns = 'computer_id AS computerId, name, added_at, last_seen_at'
 
 const CHALLENGE_TTL = 300
+const MAX_ACTIVE_CHALLENGES = 10
 
 async function joinAccount(req: Request, env: AccountEnv) {
   if (!req.headers.get('authorization')?.startsWith('Bearer ')) throw new HttpError('unauthorized', 401)
@@ -14,12 +15,22 @@ async function joinAccount(req: Request, env: AccountEnv) {
 }
 
 export async function computerJoinChallenge(req: Request, env: AccountEnv) {
+  const ip = req.headers.get('cf-connecting-ip')
+  if (ip && env.IP_LIMIT && !(await env.IP_LIMIT.limit({ key: 'join-ip:' + ip })).success) {
+    throw new HttpError('rate_limited', 429)
+  }
   const account = await joinAccount(req, env)
   const id = param(await fields(req), 'computerId', 27)
   if (!RELAY_ID_RE.test(id)) throw new HttpError('invalid_request')
+  if (env.IP_LIMIT && !(await env.IP_LIMIT.limit({ key: 'join-account:' + account })).success) {
+    throw new HttpError('rate_limited', 429)
+  }
   const nonce = randomToken()
-  await env.DB.prepare(`INSERT INTO computer_join_challenges(nonce_hash, account_id, computer_id, expires_at)
-    VALUES (?, ?, ?, ?)`).bind(await hash(nonce), account, id, now() + CHALLENGE_TTL).run()
+  const inserted = await env.DB.prepare(`INSERT INTO computer_join_challenges(nonce_hash, account_id, computer_id, expires_at)
+    SELECT ?, ?, ?, unixepoch() + ? WHERE (
+      SELECT COUNT(*) FROM computer_join_challenges WHERE account_id = ? AND expires_at > unixepoch()
+    ) < ?`).bind(await hash(nonce), account, id, CHALLENGE_TTL, account, MAX_ACTIVE_CHALLENGES).run()
+  if (!inserted.meta.changes) throw new HttpError('rate_limited', 429)
   return json({ nonce, expires_in: CHALLENGE_TTL })
 }
 

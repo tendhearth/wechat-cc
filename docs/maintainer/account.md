@@ -47,12 +47,12 @@ bun x wrangler dev --local --port 8787
 
 - 网页登录设置 30 天的 `HttpOnly; Secure; SameSite=Lax` 会话 Cookie。Apple 网页回调另用 10 分钟、限此次 OAuth 流程的 `SameSite=None` Cookie 绑定 `state`。
 - 原生 Apple 客户端先 POST `/v1/auth/apple/native/challenge`。将返回的 `nonce` 原样设为 Apple 请求的 `nonce`，再提交 `{identityToken, nonce}` 到 `/v1/auth/apple/native`。访问令牌有效 15 分钟，刷新链有效期为初次签发后 30 天。客户端须串行刷新，并丢弃已经用过的刷新令牌。旧令牌在轮换后 60 秒内重试返回 `invalid_grant`，超过 60 秒重放会撤销整条刷新链。
-- 桌面用 `POST /v1/device/code` 取得设备码，可选传入最多 60 字的 `client_name`，然后打开 `verification_uri_complete`。用 `POST /v1/device/token` 提交 `device_code`，收到 `slow_down` 后每次都把轮询间隔加 5 秒，直到授权终止。批准后也要等到下一次允许的轮询。 [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)
-- 电脑加入的两次请求均携带访问令牌。先 POST `/v1/computers/join/challenge`，提交 `{computerId}`，取得绑定当前账号和该电脑的 `{nonce, expires_in}`。挑战 5 分钟有效。
+- 桌面用 `POST /v1/device/code` 取得设备码，可选传入最多 60 字的 `client_name`，然后打开 `verification_uri_complete`。用户在同一登录会话中手动抄入桌面显示的短码再确认。用 `POST /v1/device/token` 提交 `device_code`，收到 `slow_down` 后每次都把轮询间隔加 5 秒，直到授权终止。批准后也要等到下一次允许的轮询。 [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)
+- 电脑加入的两次请求均携带访问令牌。先 POST `/v1/computers/join/challenge`，提交 `{computerId}`，取得绑定当前账号和该电脑的 `{nonce, expires_in}`。挑战 5 分钟有效。签发分别按账号和 IP 限流，每个账号最多保留 10 个有效挑战，超限返回 429 `rate_limited`。
 - 用电脑的 Ed25519 私钥签名 UTF-8 字符串 `tendhearth/account/v1/join:<accountId>:<computerId>:<nonce>:<sha256(name)>`。最后一段为请求中 `name` 原样以 UTF-8 编码的 SHA-256 小写十六进制。POST `/v1/computers/join` 传 `{computerId, name, nonce, pub, sig}`，其中 `pub` 和 `sig` 用无填充的 base64url。加入与兑换挑战在同一事务中完成。更新名称或重试加入需取得新挑战，成功时刷新 `last_seen_at`。移除电脑会作废该电脑已发出且尚未使用的挑战。
-- `DELETE /v1/me` 要求 10 分钟内直接登录得到的会话，否则返回 403 `reauth_required`。刷新令牌、领取设备授权都不会授予删号所需的近期认证。
+- `DELETE /v1/me` 要求有效会话和 10 分钟内的直接登录认证。会话无效时返回 401 `unauthorized`，认证过旧或缺失时返回 403 `reauth_required`。刷新令牌、领取设备授权都不会授予删号所需的近期认证。
 - 验证短码须提交发送表单返回的 `challenge`。每封邮件只能兑换一次，短码的 5 次尝试用尽后仍可用链接。链接在发码浏览器中打开确认页，提交同源表单后才兑换。每个邮箱加发码浏览器组合每小时最多发 5 封，同邮箱合计最多 15 封。发码记录保留一小时用于限流。
-- 邮件服务商明确拒绝时换下一家。遇到超时、网络中断或无响应体的 5xx，仍显示已发送，验证码保留至原到期时间。
+- 邮件服务商返回完整的 4xx 时退该服务商月度额度并换下一家。本地配置导致未出站时直接换下一家。遇到 5xx、超时、网络中断或截断时保留额度和验证码，显示已发送并结束本次发码。所有候选均拒绝、未出站或额度不足时显示邮件暂时发不出去。
 
 ## 首次部署
 
@@ -74,3 +74,11 @@ Google 只有 `gmail.com`、`googlemail.com` 或邮箱域与已签名的 `hd` �
 ## 已知限制
 
 删号前已发起、删号后才回来的登录会建一个新的空账号。
+
+Google Workspace 地址被回收再分配时，签名的 `hd` 无法区分前后两任持有人。上线前若要隔离，合并时须由已有账号明确授权。
+
+## 上线前待办
+
+- R3 发码入口加 Turnstile。需要主人先在 Cloudflare 后台创建站点。
+- R4 在 B / C 步接入客户端重认证。刷新结果不明时，客户端需要重新登录来恢复会话。
+- R7 暂接受跨设备短码恢复受限。短码验证需要原发码页面提供的挑战 ID。

@@ -9,22 +9,42 @@ interface Message {
   html: string
 }
 
-function post(url: string, body: string, headers: HeadersInit) {
-  return fetch(url, { method: 'POST', body, headers, redirect: 'error', signal: AbortSignal.timeout(5000) })
+type MailOutcome = 'accepted' | 'rejected' | 'unknown' | 'not_sent'
+type Send = () => Promise<MailOutcome>
+const MAX_RESPONSE_BYTES = 65_536
+
+function endpoint(value: string) {
+  const url = new URL(value)
+  if (url.protocol !== 'https:' || url.username || url.password || url.hash) throw new Error('mail_endpoint_invalid')
+  return url
 }
 
-async function resend(env: AccountEnv, message: Message, id: string) {
-  if (!env.RESEND_API_KEY) return null
-  return post(env.RESEND_URL, JSON.stringify({ from: env.MAIL_FROM, ...message, to: [message.to] }), {
+function preparePost(url: URL, body: string, values: HeadersInit): Send {
+  const headers = new Headers(values)
+  return async () => {
+    try {
+      const response = await fetch(url.toString(), {
+        method: 'POST', body, headers, redirect: 'error', signal: AbortSignal.timeout(5000),
+      })
+      return await mailOutcome(response)
+    } catch {
+      return 'unknown'
+    }
+  }
+}
+
+function resend(env: AccountEnv, message: Message, id: string): Send | 'not_sent' {
+  if (!env.MAIL_FROM || !env.RESEND_API_KEY) return 'not_sent'
+  return preparePost(endpoint(env.RESEND_URL), JSON.stringify({ from: env.MAIL_FROM, ...message, to: [message.to] }), {
     'content-type': 'application/json',
     authorization: 'Bearer ' + env.RESEND_API_KEY,
     'idempotency-key': id,
   })
 }
 
-async function ses(env: AccountEnv, message: Message) {
-  if (!env.SES_ACCESS_KEY_ID || !env.SES_SECRET_ACCESS_KEY) return null
-  const url = new URL(env.SES_URL)
+async function ses(env: AccountEnv, message: Message): Promise<Send | 'not_sent'> {
+  if (!env.MAIL_FROM || !env.SES_ACCESS_KEY_ID || !env.SES_SECRET_ACCESS_KEY || !env.SES_REGION) return 'not_sent'
+  const url = endpoint(env.SES_URL)
   if (url.pathname !== '/v2/email/outbound-emails' || url.search) throw new Error('ses_endpoint_invalid')
   const content = (Data: string) => ({ Data, Charset: 'UTF-8' })
   const body = JSON.stringify({
@@ -56,26 +76,45 @@ async function ses(env: AccountEnv, message: Message) {
   const signingKey = await hmac(serviceKey, 'aws4_request')
   const signature = hex(await hmac(signingKey, toSign))
   headers.authorization = `AWS4-HMAC-SHA256 Credential=${env.SES_ACCESS_KEY_ID}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`
-  return post(url.toString(), body, headers)
+  return preparePost(url, body, headers)
 }
 
-async function clearlyRejected(response: Response | null) {
-  if (!response) return true
+async function mailOutcome(response: Response): Promise<MailOutcome> {
+  const rejected = response.status >= 400 && response.status < 500
+  if (!response.ok && !rejected) {
+    void response.body?.cancel().catch(() => {})
+    return 'unknown'
+  }
   const body = response.body?.getReader()
   try {
-    if (response.status >= 400 && response.status < 500) return true
-    if (response.status >= 500 && body) {
-      const { value } = await body.read()
-      return Boolean(value?.length)
+    let bytes = 0
+    if (body) {
+      for (;;) {
+        const { value, done } = await body.read()
+        if (done) break
+        bytes += value.length
+        if (bytes > MAX_RESPONSE_BYTES) return 'unknown'
+      }
     }
-    return false
+    const length = response.headers.get('content-length')
+    const encoding = response.headers.get('content-encoding')
+    if (length !== null && (!encoding || encoding === 'identity') && Number(length) !== bytes) return 'unknown'
+    return rejected ? 'rejected' : 'accepted'
   } finally {
-    await body?.cancel().catch(() => {})
+    void body?.cancel().catch(() => {})
   }
 }
 
 const adapters = { resend, ses }
 type Provider = keyof typeof adapters
+
+async function prepareSend(env: AccountEnv, provider: Provider, message: Message, id: string) {
+  try {
+    return await adapters[provider](env, message, id)
+  } catch {
+    return 'not_sent' as const
+  }
+}
 
 export async function sendMail(env: AccountEnv, message: Message): Promise<void> {
   const db = env.DB
@@ -87,6 +126,8 @@ export async function sendMail(env: AccountEnv, message: Message): Promise<void>
     const provider = match[1] as Provider
     if (seen.has(provider)) continue
     seen.add(provider)
+    const send = await prepareSend(env, provider, message, id)
+    if (send === 'not_sent') continue
     const cap = Math.ceil(Number(match[2]) * 0.9)
     const time = now()
     const month = new Date(time * 1000).toISOString().slice(0, 7)
@@ -98,13 +139,8 @@ export async function sendMail(env: AccountEnv, message: Message): Promise<void>
       ON CONFLICT(provider, month) DO UPDATE SET sent = sent + 1 RETURNING sent`)
       .bind(provider, month, cap, provider, month, provider, month, time, cap).first()
     if (!slot) continue
-    let rejected: boolean
-    try {
-      rejected = await clearlyRejected(await adapters[provider](env, message, id))
-    } catch {
-      return // The provider could have accepted the request before the connection failed.
-    }
-    if (!rejected) return
+    const outcome = await send()
+    if (outcome === 'accepted' || outcome === 'unknown') return
     await db.batch([
       db.prepare('UPDATE mail_usage SET sent = sent - 1 WHERE provider = ? AND month = ?').bind(provider, month),
       db.prepare('DELETE FROM mail_usage WHERE provider = ? AND month = ? AND sent = 0').bind(provider, month),
