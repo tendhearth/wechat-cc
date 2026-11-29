@@ -22,13 +22,13 @@ Tendhearth CC 是住在用户自己电脑上的个人 AI,日常称呼为 CC。da
 
 ## 标准回路
 
-开发者在自己的分支完成修改、验证和提交,交给整合者。测试只增不减:删掉/放松的测试在 PR 描述 `## 删掉/放松的测试` 写理由;修 bug 的 PR 描述带 `## 红/绿`(撤掉修复时测试红、带上时绿),CI 会查,见 `docs/maintainer/verify.md`。整合者在指定的集成工作区逐项合入 `dev`,先等 PR 三平台 CI 绿再合入,确认部署 tree 被 CI 覆盖后部署。分工、冲突处理和运行环境隔离见[维护者手册](docs/maintainer/README.md#多-agent-协作)。
+开发者在自己的分支完成修改、验证和提交,交给整合者。测试只增不减:删掉/放松的测试在 PR 描述 `## 删掉/放松的测试` 写理由;修 bug 的 PR 描述带 `## 红/绿`(撤掉修复时测试红、带上时绿),CI 会查,见 `docs/maintainer/verify.md`。整合者用 `ci land` 把 PR 排进 `dev` 的合并队列(队列里跑三平台,绿了才进),确认部署 tree 被 CI 覆盖后部署。分工、冲突处理和运行环境隔离见[维护者手册](docs/maintainer/README.md#多-agent-协作)。
 
 ```bash
 # 开发分支本地验证:只跑改动牵连到的(typecheck + depcheck + 牵连的测试 + 全部守卫 + 真实形状沙盒)
 # 全绿才记下这份内容;git push 时 pre-push 钩子查(装一次:git config core.hooksPath scripts/git-hooks)
 bun run verify
-# PR CI 三平台绿 = 合入门 = 部署门;落后 dev 先同步再等 CI
+# 合并队列三平台绿 = 合入门 = 部署门;PR 只跑 Linux、不用先跟 dev 同步(ci land 会排进队列)
 # 部署 tree 已被 CI 覆盖,不再本机 verify --full;未覆盖才补(重型测试在 mini)
 wechat-cc ci land <PR>
 wechat-cc ci triage --wait --rerun --sha <合入提交>
@@ -52,4 +52,4 @@ wechat-cc self change "<需求>"                                  # 让 CC 自�
 - 当前主工作 Mac 不得被自动测试接管鼠标、键盘、焦点或窗口；也不在这里跑重型测试和构建。后续无界面浏览器回归、原生 UI 交互与截图验收均放到专用 Mac mini。
 - Mac mini 通过既有 SSH 别名 `homes-mac-mini` 使用独立测试工作区和图形会话。只运行离线测试包、本地模拟接口及测试驱动；不启动真实 CC daemon，不调用真实模型或微信，不复制模型凭据、微信登录、私人数据库或生产插件。
 - 原生控制程序必须实际在 mini 执行，不能把本机电脑控制或本机屏幕共享操作当作远端验收。测试服务只监听 mini 回环地址，通过 SSH 访问，不启用不安全脚本执行或绕过系统授权。
-- 真实外网联调、签名和最终日常部署留在已有网络保护的主机，由整合者串行执行。UI 验收必须先在 mini 通过，日常应用有完整整包回滚备份后再更新。
+- 真实外网联调、签名和最终日常部署留在已有网络保护的主机，由整合者串行执行。UI 验收必须先在 mini 通过（指 App 模拟器、原生桌面和截图审阅；网页断言以 CI 的 desktop-e2e 为准，见 `docs/maintainer/macmini-ui-lab.md`），日常应用有完整整包回滚备份后再更新。

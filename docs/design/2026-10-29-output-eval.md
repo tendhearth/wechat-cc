@@ -76,7 +76,8 @@ wechat-cc eval diff [<runA> <runB>]                              # 缺省:最近
 
 `{ "calls": "matter_plan" }` 和 `{ "notCalls": "matter_plan" }` 分别要求调用、未调用该工具，识别裸名和 MCP 前缀名。
 `{ "plansTo": "rici" }` 要求交办记录里有匹配的项目，优先比解析后的项目名，其次比原始参数，忽略大小写。
-`notCalls` 和 `plansTo` 只用于 `reply` / `brief` / `projects-activity`。每轮的交办记录带标题、项目参数、解析后的项目名、各棒执行者和任务说明（每棒最多 200 字），解析失败时带错误码。Markdown 报告给每条样本列一行交办摘要。
+`{ "plansShape": "parallel" }` 要求有一次成功的交办是这个形状：`single`（一棒）、`sequential`（几棒接力）、`parallel`（有一棒是几家各出一版，记录里那棒带 `parallel`）。被拒的交办不算。
+`notCalls`、`plansTo` 和 `plansShape` 只用于 `reply` / `brief` / `projects-activity`。每轮的交办记录带标题、项目参数、解析后的项目名、各棒执行者和任务说明（每棒最多 200 字），解析失败时带错误码。Markdown 报告给每条样本列一行交办摘要。
 
 **所有 `reply` / `brief` 样本自动带 `noThink`**,不用每条写。
 
@@ -109,3 +110,4 @@ wechat-cc eval diff [<runA> <runB>]                              # 缺省:最近
 2026-11-07：零候选且去标点/空白后至少 12 个字母或数字、至少 3 个不同非停用词时，按 lastActive 取最近 5 个未 done 话题做 2.5 秒快判兜底；短句/寒暄不问模型，模型可用 `话题.条目` 点名并优先召回条目（见 [T2 修订](../superpowers/specs/2026-11-05-topics-t1-t3-design.md#怎么判这一轮碰到哪个话题先索引模型兜底)）。
 
 2026-11-19：回复评测可显式开放只记录的 `matter_plan`，新增 `notCalls`、`plansTo` 和报告中的交办摘要。
+2026-11-29：交办记录保留各出一版那棒的 `parallel`，记录器要求那棒的每一家都已登记；新增 `plansShape`。

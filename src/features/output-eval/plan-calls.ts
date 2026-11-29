@@ -11,9 +11,11 @@ function recordFields(body: unknown): EvalPlanCall {
   const legs: EvalPlanCall['legs'] = []
   if (Array.isArray(input.legs)) {
     for (const leg of input.legs) {
-      if (typeof leg?.executor === 'string' && typeof leg?.brief === 'string') {
-        legs.push({ executor: leg.executor, brief: [...leg.brief].slice(0, 200).join('') })
-      }
+      if (typeof leg?.brief !== 'string') continue
+      const brief = [...leg.brief].slice(0, 200).join('')
+      const parallel = Array.isArray(leg.parallel) && leg.parallel.every((id: unknown) => typeof id === 'string') ? leg.parallel as string[] : undefined
+      const executor = typeof leg.executor === 'string' ? leg.executor : parallel?.[0]
+      if (executor !== undefined) legs.push({ executor, brief, ...(parallel ? { parallel: [...parallel] } : {}) })
     }
   }
   return {
@@ -45,7 +47,8 @@ export function makeMatterPlanRecorder(path: string, calls: EvalPlanCall[]) {
       const choices = executors()
       const legs = resolvePlanLegs(input, () => choices)
       call.legs = recordFields({ legs }).legs
-      if (!legs.every(leg => choices.available.includes(leg.executor))) throw new PlanInputError('unavailable_provider', undefined, choices.available)
+      // 各出一版那棒的每一家都要在,不只看第一家
+      if (!legs.every(leg => (leg.parallel ?? [leg.executor]).every(id => choices.available.includes(id)))) throw new PlanInputError('unavailable_provider', undefined, choices.available)
       const id = randomBytes(4).toString('hex')
       const acceptedAt = Date.now()
       const result: z.infer<typeof WorkbenchEntryResultResponse> = {

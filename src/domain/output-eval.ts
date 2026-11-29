@@ -33,6 +33,11 @@ export type EvalRule =
   | { calls: string }
   | { notCalls: string }
   | { plansTo: string }
+  /** 成功的交办里有一次是这个形状:一棒 / 几棒接力 / 有一棒是几家各出一版。 */
+  | { plansShape: EvalPlanShape }
+
+export type EvalPlanShape = 'single' | 'sequential' | 'parallel'
+const PLAN_SHAPES: readonly EvalPlanShape[] = ['single', 'sequential', 'parallel']
 
 export interface EvalSample {
   id: string
@@ -51,7 +56,7 @@ export interface EvalPlanCall {
   project: string | null
   resolvedProject: string | null
   wouldRegister?: true
-  legs: Array<{ executor: string; brief: string }>
+  legs: Array<{ executor: string; brief: string; parallel?: string[] }>
   error?: string
 }
 
@@ -148,6 +153,7 @@ function parseRule(raw: unknown, n: number): Parsed<EvalRule> {
     case 'calls': return isNonEmptyStr(v) && /^[A-Za-z0-9_]+$/.test(v) ? { ok: true, value: { calls: v } } : bad
     case 'notCalls': return isNonEmptyStr(v) && /^[A-Za-z0-9_]+$/.test(v) ? { ok: true, value: { notCalls: v } } : bad
     case 'plansTo': return isNonEmptyStr(v) ? { ok: true, value: { plansTo: v } } : bad
+    case 'plansShape': return typeof v === 'string' && (PLAN_SHAPES as readonly string[]).includes(v) ? { ok: true, value: { plansShape: v as EvalPlanShape } } : bad
     case 'recalls': {
       if (v === null) return { ok: true, value: { recalls: null } }
       if (!isObj(v) || (v.topic === undefined && v.entry === undefined)) return bad
@@ -244,6 +250,7 @@ function ruleLabel(r: EvalRule): string {
   if ('calls' in r) return `calls ${r.calls}`
   if ('notCalls' in r) return `notCalls ${r.notCalls}`
   if ('plansTo' in r) return `plansTo 「${r.plansTo}」`
+  if ('plansShape' in r) return `plansShape ${r.plansShape}`
   if ('recalls' in r) return r.recalls === null ? 'recalls 无' : `recalls${r.recalls.topic ? ` 话题 ${r.recalls.topic}` : ''}${r.recalls.entry ? ` 条目 ${r.recalls.entry}` : ''}`
   return `resolves ${r.resolves.kind}${r.resolves.taskId ? ` ${r.resolves.taskId}` : ''}${r.resolves.via ? ` via ${r.resolves.via}` : ''}`
 }
@@ -271,7 +278,7 @@ export function checkRule(r: EvalRule, out: EvalOutput): RuleResult {
     return { rule, ok, detail }
   }
   if (out.kind === 'reference' || out.kind === 'topic' || out.kind === 'topic-recall') {
-    const detail = 'notCalls' in r || 'plansTo' in r ? '这条规则只用于 reply / brief / projects-activity' : '这条规则只用于 reply / brief'
+    const detail = 'notCalls' in r || 'plansTo' in r || 'plansShape' in r ? '这条规则只用于 reply / brief / projects-activity' : '这条规则只用于 reply / brief'
     return { rule, ok: false, detail }
   }
   if ('plansTo' in r) {
@@ -281,6 +288,12 @@ export function checkRule(r: EvalRule, out: EvalOutput): RuleResult {
     const ok = calls.some(call => !call.error && (call.resolvedProject ?? call.project)?.toLowerCase() === project)
     const failed = calls.filter(call => call.error).map(call => call.error)
     return { rule, ok, ...(!ok && failed.length ? { detail: `交办被拒:${failed.join(', ')}` } : {}) }
+  }
+  if ('plansShape' in r) {
+    const calls = (out.planCalls ?? []).filter(call => !call.error)
+    const ok = calls.some(call => planShape(call) === r.plansShape)
+    const seen = calls.map(planShape)
+    return { rule, ok, ...(!ok ? { detail: seen.length ? `交办的形状:${seen.join(', ')}` : '没有成功的交办' } : {}) }
   }
   if ('calls' in r || 'notCalls' in r) {
     const calls = out.toolCalls ?? []
@@ -448,4 +461,10 @@ export function renderReportMd(report: RunReport, diff: RunDiff): string {
     out.push('')
   }
   return out.join('\n')
+}
+
+/** 一次交办的形状:有一棒带 parallel 就算各出一版;否则几棒就是接力,一棒就是一棒。 */
+export function planShape(call: Pick<EvalPlanCall, 'legs'>): EvalPlanShape {
+  if (call.legs.some(leg => (leg.parallel?.length ?? 0) >= 2)) return 'parallel'
+  return call.legs.length > 1 ? 'sequential' : 'single'
 }

@@ -2,6 +2,13 @@
 
 主人日常使用的 Mac 不运行图形测试，不接管鼠标、键盘、焦点或窗口，也不运行重型原生构建。`bun run verify` 在主 Mac 跑，不上 mini；主 Mac 1 分钟负载 ≥ 8 时不跑全量验证。UI 测试与重型原生构建在下述明确登记的 Mac mini 上执行，默认仍为 `homes-mac-mini` 对应的 `Home’s Mac mini`，没有本机回退。根目录 `AGENTS.md` 是协作规则入口。
 
+## mini 做什么、不做什么（2026-11-27 主人同意）
+
+- **断言以 CI 为准。** CI 的 `desktop-e2e` 在每个动了桌面的 PR 和合并队列那一轮跑整个 `apps/desktop/playwright`（Chromium）。mini 原来的标准 browser 道只跑其中 19 个 spec、同一个内核，通过与否是 CI 的子集，不再当验收门。
+- **mini 的浏览器道只出截图。** 跑的是会往 `WECHAT_CC_DESIGN_SHOTS` 写图的那些 spec（`macmini-ui-entry.test.mjs` 按仓库现状核对这份清单：加了出图的 spec 就得加进来）。截图给人和模型看排版、对照前后版本；这是 CI 给不了的。
+- **mini 独有、继续是门的：** App（iOS 模拟器 + Maestro）、原生桌面（Tauri 窗口内、Appium）、截图审阅。
+- 「UI 验收必须先在 mini 通过」（AGENTS.md）指的就是这三样；单纯 Playwright 断言绿不绿看 CI。
+
 ## 所有 job 共用机器锁（2026-11-06）
 
 `cc-alive-2` 的第二批动作验收使用同一受控快照入口：桌面 browser 对 before/after 都运行 `cc-alive-shots.spec.ts`，只覆盖同一份测试 harness，不覆盖产品代码；App 用已登记的 `app-maestro cc-motion`，进入现有 `dev-e2e?op=cc-motion` 离线检查页。截图均为合成信号，不能作为真实模型、配对或音频证据。App 使用核验过的增量源码传输，避免重复完整 archive。
@@ -34,6 +41,8 @@
 
 ## lab 放外置盘
 
+**2026-11-27 实测：Home’s mini 上暂时不能搬。** macOS 不让图形会话里的 launchd 任务读外置盘（`/Volumes/*` 报 `Operation not permitted`），Appium 的 LaunchAgent 和模拟器服务都属于这类；经 SSH 跑的命令不受影响，所以复制、核对都正常，换成链接后 Appium 却起不来（`spawn failed`，退出码 78）。要搬，得先有人在 mini 自己的屏幕上到「系统设置 › 隐私与安全性」给 node 和模拟器服务开外置盘访问，再用临时 LaunchAgent 读一下外置盘确认。没开之前 lab 留在内置盘，靠下面的自动清理控制占用。`status` 的 `health` 在 lab 真实路径落在 `/Volumes/` 下时会报 `lab_on_external_volume`。
+
 lab 可放在内置盘或已挂载的外置盘。Home’s mini 迁移时，由维护者等当前 job 完成，持 `~/ci/lock` 暂停 Appium LaunchAgent，把整个 `/Users/home/cc-ui-lab` 迁到 `/Volumes/Build/cc-ui-lab`。确认旧路径已腾空、外置盘上的 lab 可读写后，在原位置建立符号链接。
 
 ```sh
@@ -43,6 +52,10 @@ ln -s /Volumes/Build/cc-ui-lab /Users/home/cc-ui-lab
 `active.json` 中用旧入口写的绝对路径仍可经链接访问。Appium 的 `com.tendhearth.cc-ui-lab.appium` LaunchAgent 继续使用原路径（包括 `/Users/home/cc-ui-lab/runtime-20261030`）。确认卷已挂载且链接可用后再恢复 Appium 和 job。执行器以 lab 和候选路径的 `realpath` 做包含检查，拒绝经链接跳出 lab 的路径。
 
 App（完整归档或校验增量）和 browser 快照在原子更新 `active.json` 后，持同一把机器锁清理旧快照。保留 `active.json` 任意字段引用的快照，即使字段指向快照内的文件或子目录。另按目录名末尾的时间戳分别保留最新两份未引用的 App 快照和 browser 快照。清理范围是 lab 真实目录的直接子目录，且目录名须匹配 `^(app|browser)-[0-9a-f]{40}-[0-9]+$`。符号链接、runtime、executor 和工具目录均跳过。每次删除失败只记一行日志，本次快照仍算激活成功。
+
+## 健康检查
+
+`status` 的输出带 `health`：lab 所在盘的剩余空间、`~/ci/lock` 有没有人拿着（拿了多久、持有进程还在不在）、App 和 browser 快照各几份、lab 的真实路径。每个要排队的任务拿锁之前也看一遍，有问题打一行 `{"step":"lab-health","warnings":[…]}`，只提醒、不拦。会报的：剩余不足 20 GiB（`disk_low`）、持有进程已死（`lock_stale`，下一个任务会收回）、活着但拿了两小时以上（`lock_held_long`）、某种快照超过 4 份（`snapshots_piling_up`，说明自动清理没起作用）、lab 在外置盘上（`lab_on_external_volume`）。读不到的部分记成 `*_unknown`，检查本身不会让任务失败。
 
 ## 次级 Mini 的隔离入口（2026-11-01）
 
@@ -131,7 +144,7 @@ node apps/desktop/scripts/macmini-ui.mjs capture
 
 ## App / Maestro lane
 
-App 与桌面共用 mini 身份校验、BatchMode SSH、两端命令白名单、执行锁和每轮日志；没有主工作 Mac 回退。App 源码独立登记在 `active.json.appRoot`，不覆盖桌面的 `root`。快照必须来自已审阅的 `origin/dev`、`app-maestro-build3` 或主人指定验收的 `design-unify-b1-fixes`，仅传 Git archive，不复制 node_modules、忽略文件、账号或原生签名材料。
+App 与桌面共用 mini 身份校验、BatchMode SSH、两端命令白名单、执行锁和每轮日志；没有主工作 Mac 回退。App 源码独立登记在 `active.json.appRoot`，不覆盖桌面的 `root`。快照只能来自**已经推到 GitHub 的提交**（在某个 `origin/*` 分支上，`git branch -r --contains` 查得到）；分支名只许字母、数字和 `._/-`。原来这里是一份手写的分支名单，每次验收都要临时往里加名字（2026-11-27 改掉）；名单代表的意思是「只送别人看得到的代码」，现在直接查这一条。仅传 Git archive 或校验过的增量，不复制 node_modules、忽略文件、账号或原生签名材料。
 
 App 的新客户端与快照发送器共用启动器，并与桌面共享 `active.json` 和家族锁。旧版 `app-run.mjs`、`app-snapshot.mjs` 与 `app-executor/` 在过渡期按原路径保留。
 
