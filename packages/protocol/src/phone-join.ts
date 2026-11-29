@@ -58,6 +58,14 @@ export type PhoneJoinToDaemon = z.infer<typeof PhoneJoinToDaemon>
 
 export const PhoneJoinStatus = z.enum(['pending', 'approved', 'paired', 'denied', 'cancelled', 'expired', 'failed'])
 export type PhoneJoinStatus = z.infer<typeof PhoneJoinStatus>
+export const PhoneJoinsSnapshot = z.object({
+  items: z.array(z.object({ requestId: id, computerId: computer, phoneName: z.string(),
+    code: z.string().regex(PHONE_JOIN_CODE_RE), createdAt: time, expiresAt: time })),
+})
+export type PendingPhoneJoin = z.infer<typeof PhoneJoinsSnapshot>['items'][number]
+export const PhoneJoinResolveRequest = z.object({ requestId: z.string().min(1).max(128), decision: z.enum(['allow', 'deny']) })
+export const PhoneJoinResolveResponse = z.object({ state: z.enum(['approved', 'denied']) })
+
 const request = { requestId: id, requestHash: hash }
 const deviceId = z.string().regex(/^[a-f0-9]{8}$/)
 

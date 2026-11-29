@@ -36,6 +36,8 @@ export const DESKTOP_CALLS = {
     cancel: call('POST /v1/account/login/cancel'),
     logout: call('POST /v1/account/logout'),
     join: call('POST /v1/account/join'),
+    phoneJoins: call('GET /v1/account/phone-joins'),
+    resolvePhoneJoin: call('POST /v1/account/phone-joins/resolve'),
   },
   calendar: {
     status: call('GET /v1/calendar/status'),

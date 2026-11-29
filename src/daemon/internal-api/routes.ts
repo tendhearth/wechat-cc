@@ -33,6 +33,7 @@ import { a2aRoutes } from './routes-a2a'
 import { probeFsAccess, describeFsAccess, hasFullDiskAccess, FDA_MISSING_HINT } from '../../lib/fs-access'
 import { presenceRoutes } from './routes-presence'
 import { petRoutes } from './routes-pet'
+import { phoneJoinRoutes } from './routes-phone-joins'
 import { permissionRoutes } from './routes-permissions'
 import { selfChangeRoutes } from './routes-self-change'
 import { socialRoutes } from './routes-social'
@@ -583,6 +584,7 @@ export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRout
     ...presenceRoutes(deps),
     ...petRoutes(deps),
     ...permissionRoutes(deps),
+    ...phoneJoinRoutes(deps),
     ...selfChangeRoutes(deps),
     ...knowledgeRoutes(deps),
     ...configRoutes(deps),

@@ -60,6 +60,12 @@ button { font: inherit; }
 .pet-card-view { background: transparent; text-decoration: underline; }
 .pet-card-actions button:focus-visible { outline: 2px solid #d9773b; outline-offset: 1px; }
 .pet-card-note { margin: 0; color: #7b6b5c; }
+.pet-approval-cards:has(#pet-phone-join:not([hidden])) { max-height: 75vh; overflow: auto; }
+#pet-phone-join { max-height: none; }
+.pet-phone-join-name { overflow-wrap: anywhere; }
+.pet-phone-join-check { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 6px; margin: 2px 0 6px; }
+.pet-phone-join-code { font: 500 24px/1.25 var(--th-font-mono); letter-spacing: .08em; }
+#pet-phone-join .pet-card + [role="status"]:not([hidden]) { margin-top: 4px; }
 .pet-controls { z-index: 2; position: absolute; right: 6px; top: 6px; display: flex; gap: 2px; opacity: 0; pointer-events: none; transition: opacity 160ms ease; }
 .pet-shell:hover .pet-controls, .pet-shell:has(:focus-visible) .pet-controls, .pet-shell:has(.pet-settings[open]) .pet-controls { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .pet-controls { opacity: 1; pointer-events: auto; } }

@@ -83,6 +83,21 @@ describe('settings panel', () => {
     rmSync(stateDir, { recursive: true, force: true })
   })
 
+  it('does not accept a LAN device request as a v2 phone join decision', async () => {
+    const pairing = await panel.handleRequest(new Request(
+      `http://127.0.0.1/set/api/pair?t=${panel.issueToken()}`, { method: 'POST' },
+    ))
+    const { device_token } = await pairing.json() as { device_token: string }
+    expect(device_token).toBeTruthy()
+    const response = await panel.handleRequest(new Request(
+      `http://127.0.0.1/v1/phone/joins/resolve?d=${device_token}&_via=tunnel`, {
+        method: 'POST', body: JSON.stringify({ requestId: 'one', decision: 'allow' }),
+      },
+    ))
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({ error: 'device_only' })
+  })
+
   it('apply: forget_devices wipes all paired device tokens (they stop validating)', async () => {
     const { port } = await panel.start(0)
     const base = `http://127.0.0.1:${port}`

@@ -21,6 +21,7 @@ import { readApiInfo } from '../../lib/api-info'
 import { readJsonFile } from '../../lib/read-json-file'
 import { readJsonObject } from '../../lib/json-file'
 import { parsePermissionRequest } from '../../cli/hook'
+import { derivePushKey, openPush, PhoneJoinsSnapshot, PushPlaintext, type SealedPush } from '@wechat-cc/protocol'
 import { approvalLookupReply, parseApprovalLookupReply, b64uEncode, makePhoneJoinChannel, PhoneJoinReply, verifyPhoneJoinHello, x25519KeyPair, type JoinHello, type PhoneJoinRequest, CliSessionRow, makeProtocolClient, MatterDetail, PERMISSION_SNAPSHOT_NOTICE, PlacesResponse, type CliSessionRowT, type NotebookPageResponseT } from '@wechat-cc/protocol'
 import { WECHAT_PERMISSION_INCOMPLETE } from '../../ports/wechat'
 import { routesForToken } from '../internal-api/route-tiers'
@@ -548,6 +549,15 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
       try {
         expect(await waiting.phone.next()).toMatchObject({ state: 'expired', error: 'expired' })
         expect(await third.phone.next()).toMatchObject({ state: 'expired', error: 'expired' })
+        const decision = { requestId: waiting.requestId, decision: 'allow' }
+        expect(await desktop('POST', '/v1/account/phone-joins/resolve', decision))
+          .toEqual({ status: 410, body: { error: 'expired' } })
+        const paired = makeProtocolClient({ open: d.phoneRelay.openPhone, token: NOTEBOOK_PHONE_TOKEN })
+        try {
+          const expired = await paired.request({ method: 'POST', path: '/v1/phone/joins/resolve', body: JSON.stringify(decision) })
+          expect(expired.status).toBe(410)
+          expect(expired.json()).toEqual({ error: 'expired' })
+        } finally { paired.close() }
         if (waiting.first.type !== 'status') throw new Error('join pending status missing')
         await say('允许 ' + waiting.first.checkCode, '码不对、请求已处理或已过期')
       } finally { clock.mockRestore() }
@@ -2291,7 +2301,9 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
 
   it('account: the default configuration reports disabled', async () => {
     await d.stop()
-    d = await startRealShapedDaemon()
+    d = await startRealShapedDaemon({ seedFiles: {
+      'settings-devices.json': JSON.stringify({ [NOTEBOOK_PHONE_TOKEN]: { created_at: '2026-11-01T00:00:00.000Z' } }),
+    } })
     await expect.poll(() => d.phoneRelay.logins()).toBeGreaterThan(0)
     const disabledJoin = d.phoneRelay.openJoin()
     try {
@@ -2300,6 +2312,21 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
       expect(await error).toEqual({ error: 'join_unsupported' })
       expect(d.phoneRelay.controls().some(frame => 'join_cap' in frame)).toBe(false)
     } finally { disabledJoin.close() }
+    const disabledDecision = { requestId: 'unknown', decision: 'deny' }
+    expect(await desktop('GET', '/v1/account/phone-joins')).toEqual({ status: 503, body: { error: 'join_unavailable' } })
+    expect(await desktop('POST', '/v1/account/phone-joins/resolve', disabledDecision))
+      .toEqual({ status: 503, body: { error: 'join_unavailable' } })
+    const snapshots = vi.fn()
+    const topicErrors = vi.fn()
+    const paired = makeProtocolClient({ open: d.phoneRelay.openPhone, token: NOTEBOOK_PHONE_TOKEN, onSubscriptionError: topicErrors })
+    try {
+      paired.subscribe('phone-joins', snapshots)
+      const decision = await paired.request({ method: 'POST', path: '/v1/phone/joins/resolve', body: JSON.stringify(disabledDecision) })
+      expect(decision.status).toBe(503)
+      expect(decision.json()).toEqual({ error: 'join_unavailable' })
+      await expect.poll(() => topicErrors.mock.calls).toEqual([['phone-joins', 'join_unavailable']])
+      expect(snapshots).not.toHaveBeenCalled()
+    } finally { paired.close() }
     const status = { state: 'disabled' }
     expect(await desktop('GET', '/v1/account')).toEqual({ status: 200, body: status })
     for (const operation of ['login', 'join', 'logout', 'login/cancel']) {
@@ -2311,5 +2338,168 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
       expect(d.internet.hits(path)).toBe(0)
     }
     expect(unexpectedOutbound(d.fence.blocked())).toEqual([])
+  })
+})
+
+describe('account phone approval surfaces on the full daemon', { timeout: 30_000 }, () => {
+  const list = '/v1/account/phone-joins'
+  const desktopResolve = '/v1/account/phone-joins/resolve'
+  const phoneResolve = '/v1/phone/joins/resolve'
+  const decision = (requestId: string, action: 'allow' | 'deny') => ({ requestId, decision: action })
+  type Phone = ReturnType<typeof makeProtocolClient>
+  const resolveOnPhone = async (phone: Phone, input: ReturnType<typeof decision>) => {
+    const r = await phone.request({ method: 'POST', path: phoneResolve, body: JSON.stringify(input) })
+    return { status: r.status, body: r.json() }
+  }
+  let chatToken: string | undefined
+  const pairedPhone = () => makeProtocolClient({ open: d.phoneRelay.openPhone, token: NOTEBOOK_PHONE_TOKEN })
+
+  beforeAll(async () => {
+    await d.stop()
+    d = await boot({ recordSessionAuth: auth => {
+      if (auth.tier === 'admin' && auth.sessionKey.endsWith('/' + SANDBOX_OWNER)) chatToken = auth.token
+    } })
+    await vi.waitFor(() => expect(d.phoneRelay.controls().some(frame => 'join_cap' in frame)).toBe(true))
+    expect((await desktop('POST', '/v1/account/login')).body.ok).toBe(true)
+    await vi.waitFor(async () => expect((await desktop('GET', '/v1/account')).body)
+      .toMatchObject({ state: 'signed_in', joined: true }), { timeout: 5000 })
+  }, 60_000)
+
+  async function waitingPhone(phoneName: string) {
+    const computerId = loadOrCreateRelayIdentity(d.stateDir).id
+    const phone = await joinPhone(d, computerId)
+    const requestId = b64uEncode(crypto.getRandomValues(new Uint8Array(16)))
+    try {
+      phone.send({ type: 'begin', requestId, phoneName, accessToken: fakeAccountAccessToken(Date.now()) })
+      const pending = await phone.next()
+      if (pending.type !== 'status' || pending.state !== 'pending' || !pending.checkCode) throw new Error('join request is not pending')
+      return { phone, requestId, phoneName, code: pending.checkCode, expiresAt: pending.expiresAt, computerId }
+    } catch (error) { phone.close(); throw error }
+  }
+
+  it('lets the desktop approve, notifies a paired offline phone by encrypted push, then connects the new phone', async () => {
+    const offline = pairedPhone()
+    try {
+      const registration = await offline.request({ method: 'POST', path: '/v1/phone/push/register',
+        body: JSON.stringify({ platform: 'apns_sandbox', token: 'a1'.repeat(32) }) })
+      expect(registration.status).toBe(200)
+    } finally { offline.close() }
+
+    const { phone, ...expected } = await waitingPhone('桌面允许的手机')
+    try {
+      const view = await desktop('GET', list)
+      expect(view.status).toBe(200)
+      expect(PhoneJoinsSnapshot.parse(view.body).items).toEqual([expect.objectContaining(expected)])
+      await expect.poll(() => pushesFor('phone_join').length).toBe(1)
+      const frame = pushesFor('phone_join')[0]!.push as { device: string; sealed: SealedPush }
+      expect(frame.device).toBe(deviceIdOf(NOTEBOOK_PHONE_TOKEN))
+      expect(JSON.stringify(frame)).not.toContain(expected.code)
+      const payload = PushPlaintext.parse(openPush(derivePushKey(NOTEBOOK_PHONE_TOKEN), frame.sealed, Date.now()))
+      expect(payload).toMatchObject({ kind: 'phone_join', ts: expect.any(Number), requestId: expected.requestId })
+      expect(JSON.stringify(payload)).not.toContain(expected.code)
+
+      expect(await desktop('POST', desktopResolve, decision(expected.requestId, 'allow')))
+        .toEqual({ status: 200, body: { state: 'approved' } })
+      expect(await desktop('GET', list)).toEqual({ status: 200, body: { items: [] } })
+      const offer = await phone.next()
+      if (offer.type !== 'offer') throw new Error('join offer missing')
+      expect(offer.requestId).toBe(expected.requestId)
+      phone.send({ type: 'received', requestId: expected.requestId, requestHash: offer.requestHash, deviceId: offer.deviceId })
+      expect(await phone.next()).toMatchObject({ state: 'paired' })
+      const connected = makeProtocolClient({ open: d.phoneRelay.openPhone, token: offer.deviceToken })
+      try { expect((await connected.request({ method: 'GET', path: '/set/api/state' })).status).toBe(200) }
+      finally { connected.close() }
+    } finally { phone.close() }
+  })
+
+  it('allows only the paired v2 phone to deny and returns denied to the new phone', async () => {
+    d.sendText(d.owner, '检查手机审批权限')
+    await expect.poll(() => !!chatToken, { timeout: 8000 }).toBe(true)
+    if (!chatToken) throw new Error('sandbox chat token was not minted')
+    const session = makeProtocolClient({ open: d.phoneRelay.openPhone, token: chatToken })
+    const { phone, requestId } = await waitingPhone('已配对手机拒绝的请求')
+    const paired = pairedPhone()
+    const guest = makeProtocolClient({ open: d.phoneRelay.openPhone, token: 'unknown-guest' })
+    let link: Phone | undefined
+    try {
+      const input = decision(requestId, 'deny')
+      const issued = await desktop<{ url: string }>('POST', '/v1/phone/link')
+      expect(issued.status).toBe(200)
+      const linkToken = new URLSearchParams(new URL(issued.body.url).hash.slice(1)).get('t')
+      if (!linkToken) throw new Error('sandbox link was not issued')
+      const linkEvents = vi.fn(), linkErrors = vi.fn()
+      link = makeProtocolClient({ open: d.phoneRelay.openPhone, token: linkToken, onSubscriptionError: linkErrors })
+      link.subscribe('phone-joins', linkEvents)
+      expect(await resolveOnPhone(link, input)).toEqual({ status: 403, body: { error: 'route_not_allowed' } })
+      await expect.poll(() => linkErrors.mock.calls).toEqual([['phone-joins', 'topic_not_allowed']])
+      expect(linkEvents).not.toHaveBeenCalled()
+      await expect(resolveOnPhone(guest, input)).rejects.toThrow('auth_failed')
+      await expect(resolveOnPhone(session, input)).rejects.toThrow('auth_failed')
+      const { baseUrl } = readApiInfo(d.stateDir)!
+      const headers = { authorization: `Bearer ${chatToken}`, 'content-type': 'application/json' }
+      expect((await fetch(baseUrl + list, { headers })).status).toBe(403)
+      expect((await fetch(baseUrl + desktopResolve, { method: 'POST', headers, body: JSON.stringify(input) })).status).toBe(403)
+      expect((await desktop('POST', phoneResolve, input)).status).toBe(404)
+      for (const client of [paired, link]) {
+        expect((await client.request({ method: 'GET', path: list })).status).toBe(403)
+        expect((await client.request({ method: 'POST', path: desktopResolve, body: JSON.stringify(input) })).status).toBe(403)
+      }
+
+      expect(await resolveOnPhone(paired, decision('unknown', 'deny'))).toEqual({ status: 404, body: { error: 'not_found' } })
+      expect(await resolveOnPhone(paired, input)).toEqual({ status: 200, body: { state: 'denied' } })
+      expect(await phone.next()).toMatchObject({ state: 'denied' })
+      expect(await resolveOnPhone(paired, input)).toEqual({ status: 409, body: { error: 'already_resolved', state: 'denied' } })
+      expect(await desktop('POST', desktopResolve, input)).toEqual({ status: 409, body: { error: 'already_resolved', state: 'denied' } })
+    } finally { paired.close(); link?.close(); guest.close(); session.close(); phone.close() }
+  })
+
+  it('sends full snapshots on subscribe and reconnect, and clears the card after a three-entry race', async () => {
+    const { phone, ...expected } = await waitingPhone('等三个入口决定')
+    const observer = pairedPhone()
+    let disconnect: () => void = () => {}
+    const client = makeProtocolClient({
+      token: NOTEBOOK_PHONE_TOKEN,
+      open: () => {
+        const socket = d.phoneRelay.openPhone()
+        return { ...socket, onClose(callback) {
+          socket.onClose(callback)
+          disconnect = () => { socket.close(); callback() }
+        } }
+      },
+    })
+    const snapshots: unknown[] = []
+    const pending = { items: [expect.objectContaining(expected)] }
+    try {
+      const other = vi.fn()
+      observer.subscribe('phone-joins', other)
+      await expect.poll(() => other.mock.calls.map(call => call[0])).toEqual([pending])
+      client.subscribe('phone-joins', snapshot => snapshots.push(PhoneJoinsSnapshot.parse(snapshot)))
+      await expect.poll(() => snapshots).toEqual([pending])
+      disconnect()
+      await expect.poll(() => snapshots).toEqual([pending, pending])
+
+      const before = d.ilink.outbox().length
+      const input = decision(expected.requestId, 'deny')
+      const [desk, device, wechat] = await Promise.all([
+        desktop('POST', desktopResolve, decision(expected.requestId, 'allow')),
+        resolveOnPhone(client, input),
+        (async () => {
+          d.sendText(d.owner, '允许 ' + expected.code)
+          const reply = await d.waitForOutbound(rows => texts(rows.slice(before), d.owner).some(text =>
+            text === '已允许连接 ' + expected.phoneName || text === '码不对、请求已处理或已过期'))
+          return texts(reply.slice(before), d.owner).includes('已允许连接 ' + expected.phoneName)
+        })(),
+      ])
+      expect([desk.status === 200, device.status === 200, wechat].filter(Boolean)).toHaveLength(1)
+      for (const result of [desk, device]) {
+        if (result.status !== 200) expect(result).toEqual({
+          status: 409, body: { error: 'already_resolved', state: device.status === 200 ? 'denied' : 'approved' },
+        })
+      }
+      expect(await phone.next()).toMatchObject(device.status === 200 ? { state: 'denied' } : { type: 'offer' })
+      await expect.poll(() => snapshots).toEqual([pending, pending, { items: [] }])
+      expect(await desktop('GET', list)).toEqual({ status: 200, body: { items: [] } })
+      expect(unexpectedOutbound(d.fence.blocked())).toEqual([])
+    } finally { observer.close(); client.close(); phone.close() }
   })
 })

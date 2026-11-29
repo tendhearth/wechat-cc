@@ -230,3 +230,17 @@ it('shares quota with QR pairing and settles an allocation failure once', async 
     expect(await s.approvals.resolve(p.requestId, 'allow')).toEqual({ ok: false, error: 'already_resolved', state: 'failed' })
   } finally { s.stop() }
 })
+
+it('preserves the pending request if the decision source has been revoked at commit time', async () => {
+  const s = setup()
+  try {
+    const p = s.connect()
+    p.begin()
+    expect(await p.next()).toMatchObject({ state: 'pending' })
+    expect(await s.approvals.resolve(p.requestId, 'allow', () => false))
+      .toEqual({ ok: false, error: 'phone_join_device_only' })
+    expect(s.approvals.pending().items).toEqual([expect.objectContaining({ requestId: p.requestId })])
+    expect(await s.approvals.resolve(p.requestId, 'deny')).toMatchObject({ ok: true, state: 'denied' })
+    expect(await p.next()).toMatchObject({ state: 'denied' })
+  } finally { s.stop() }
+})

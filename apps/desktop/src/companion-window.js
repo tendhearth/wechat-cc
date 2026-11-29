@@ -4,6 +4,7 @@
 import { createPet } from './pet/pet.js'
 import { createPresenceFeed } from './pet/bridge/presence-feed.js'
 import { createPetBridge } from './pet/bridge/pet-bridge.js'
+import { mountPhoneJoinCard } from './pet/permission/phone-join-card.js'
 import { createPermissionCard } from './pet/permission/permission-card.js'
 import { createPermissionLoader } from './pet/permission/permission-loader.js'
 import { readPermissionScript } from './modules/permission-script.js'
@@ -103,6 +104,15 @@ const card = createPermissionCard({ el: $('pet-card'), makeEl: (/** @type {strin
   },
 })
 
+const phoneJoinHost = $('pet-phone-join')
+const phoneJoinCard = !mock && phoneJoinHost ? mountPhoneJoinCard({
+  host: phoneJoinHost,
+  language: navigator.language,
+  read: () => v1(invokeWorkbenchApi, V1.account.phoneJoins),
+  resolve: (requestId, decision) => v1(invokeWorkbenchApi, V1.account.resolvePhoneJoin, { body: { requestId, decision } }),
+  notify: message => invoke('notify_user', message),
+}) : null
+
 const tasksHost=$('pet-tasks'),taskPrimary=$('pet-task-primary'),taskToggle=$('pet-task-toggle'),taskList=$('pet-task-list')
 const permissionLoader = createPermissionLoader({
   // 浏览器 shim 下也走同一个授权接口(由测试替身应答);别在 mock 里返回空 —— 那样卡片永远出不来、测不到。
@@ -163,17 +173,18 @@ const quietWatch = setInterval(() => { if (quiet && !document.hidden) preference
 // 每一份都按以前两个轮询的顺序观察:先是处境(拿着上一份的 turn),再是新的 turn。
 feed.subscribe(f => { bridge.notePresence(f.presence); apply(); petTurn = f.pet; apply(true) })
 pet.setPaused(document.hidden)
-if (!document.hidden) feed.start()
+if (!document.hidden) { feed.start(); phoneJoinCard?.start() }
 // start() 自己会先要一份,这里不用再补 refresh()。
 // 窗口不可见 → 停订(spec §5.3);回来时 start() 先补一份。
 document.addEventListener('visibilitychange', () => {
   syncActivityAvailability()
-  if (document.hidden) { activityFeed.stop(); drag.cancel(); pet.setLifeAvailable(false);void motion?.stop();pet.setPaused(true); feed.stop(); return }
+  if (document.hidden) { phoneJoinCard?.stop(); activityFeed.stop(); drag.cancel(); pet.setLifeAvailable(false);void motion?.stop();pet.setPaused(true); feed.stop(); return }
   preferences.refresh()
   bridge.resume()
   pet.setPaused(false)
   syncLifeAvailability()
   feed.start()
+  phoneJoinCard?.start()
 })
 
 const drag = createCompanionDrag({
@@ -246,7 +257,7 @@ stage?.addEventListener('pointerleave', () => { pointerNear = false; releaseNear
 stage?.addEventListener('focus', () => { keyboardNear = true; pet.acknowledgeAttention() })
 stage?.addEventListener('blur', () => { keyboardNear = false; releaseNearby() })
 window.addEventListener('blur', () => { pointerNear = false; keyboardNear = false;pointerInShell=false;focusInShell=false;pet.setLifeAvailable(false);void motion?.stop();syncLifeAvailability();pet.releaseAttention(); taskView?.closeList(); closeSettings() })
-window.addEventListener('pagehide',()=>{permissionLoader.update(null,0);activityFeed.stop();ccActivity?.destroy();pet.setLifeAvailable(false);void motion?.destroy();pet.destroy();feed.stop();clearInterval(quietWatch);preferences.destroy()})
+window.addEventListener('pagehide',()=>{phoneJoinCard?.stop();permissionLoader.update(null,0);activityFeed.stop();ccActivity?.destroy();pet.setLifeAvailable(false);void motion?.destroy();pet.destroy();feed.stop();clearInterval(quietWatch);preferences.destroy()})
 
 $('pet-reset-position')?.addEventListener('click', async () => {
   await motion?.stop()

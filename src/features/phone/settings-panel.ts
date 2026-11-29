@@ -145,6 +145,7 @@ export interface SettingsPanelDeps {
    * 推水位(P3c-3 起)不经这里:`/m/api/seen` 是别名,翻到 `POST /v1/journal/seen`。
    */
   seen?: { read: () => string | null }
+  phoneJoinApprovals?: () => PhoneJoinApprovals | undefined
   /** 推送(中继 v2,spec 2026-09-30 §5)。缺省 ⇒ /m/api/push/* 503。按设备 id,不是令牌。 */
   push?: {
     register(deviceId: string, platform: PushPlatformT, token: string): boolean
@@ -261,7 +262,8 @@ import { normalizeLang } from './phone-insight-llm'
 import { LAN_ONLY_OPS, LINK_ROUTES, PHONE_ROUTES, phoneRouteAllowed } from './phone-routes'
 import { ROUTES } from '@wechat-cc/protocol/routes'
 import { makeRouteUsage } from '../../lib/route-usage'
-import { phoneBuildOf, phoneClientOf, withPhoneClient } from './phone-client'
+import { phoneJoinHttpError, resolvePhoneJoin, type PhoneJoinApprovals } from '../../lib/phone-join-approval'
+import { isTunnelDeviceRequest, phoneBuildOf, phoneClientOf, withPhoneClient } from './phone-client'
 import { phoneLinkState, psetUrl, type PhoneLinkResult } from './phone-link'
 import { isShareToken, shareRequest, shareUrl, type ShareLinkResult, type SharePort } from './share-panel'
 
@@ -770,6 +772,21 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
       const response=json(ctx.caller.origin==='link'?linkHomeStatus(payload):payload)
       response.headers.set('cache-control','no-store')
       return response
+    },
+    'POST /v1/phone/joins/resolve': async (_url, req, { t, caller, deviceId }) => {
+      if (caller.origin !== 'device' || !deviceId || !isTunnelDeviceRequest(req)) {
+        const result = phoneJoinHttpError('phone_join_device_only')
+        return json(result.body, result.status)
+      }
+      const approvals = deps.phoneJoinApprovals?.()
+      if (!approvals) {
+        const result = phoneJoinHttpError('join_unavailable')
+        return json(result.body, result.status)
+      }
+      let body: unknown
+      try { body = await req.json() } catch { return json({ error: 'bad_request' }, 400) }
+      const result = await resolvePhoneJoin(approvals, body, () => panelToken(t)?.origin === 'device')
+      return json(result.body, result.status)
     },
     'POST /v1/phone/push/register': pushRoute(false),
     'POST /v1/phone/push/test': pushRoute(true),
