@@ -41,10 +41,12 @@ describe('入口 Worker 上的 IP 限速(测试绑定:3 次 / 10 秒)', () => {
   it('同一 IP 打 /v2/ 超限 ⇒ 429;别的 IP 不受连累', async () => {
     const hit = (ip: string) => SELF.fetch('https://relay.test/v2/phone', { headers: { 'cf-connecting-ip': ip } })
     const statuses: number[] = []
-    for (let i = 0; i < 6; i++) statuses.push((await hit('198.51.100.7')).status)
-    // 前几次照常走到路由(不是升级 ⇒ 426),之后 429。计数是机房本地、最终一致的,不卡死确切次数。
+    // 前几次照常走到路由(不是升级 ⇒ 426),之后 429。计数是机房本地、最终一致的,不卡死确切次数:
+    // 打到出 429 为止,最多 30 次(合并队列 46281815589 里第 6 次还是 426)。
+    for (let i = 0; i < 30 && statuses.at(-1) !== 429; i++) statuses.push((await hit('198.51.100.7')).status)
     expect(statuses[0]).toBe(426)
     expect(statuses.at(-1)).toBe(429)
+    expect(statuses.filter(s => s !== 426 && s !== 429)).toEqual([])
     const r = await hit('198.51.100.7')
     expect(r.headers.get('retry-after')).toBe(String(IP_LIMIT_RETRY_AFTER_S))
     expect(await r.json()).toEqual({ error: 'rate_limited' })
