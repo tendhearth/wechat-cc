@@ -32,6 +32,7 @@ function action(status: AccountStatus, error?: AccountError): AccountAction {
 
 export function makeAccount(d: {
   stateDir: string
+  enabled?: boolean
   origin?: string
   allowTestHttp?: boolean
   computerName?: string
@@ -39,6 +40,13 @@ export function makeAccount(d: {
   now?: () => number
   wait?: (ms: number, signal: AbortSignal) => Promise<void>
 }) {
+  if (d.enabled !== true) {
+    const status = (): AccountStatus => ({ state: 'disabled' })
+    const unavailable = (): AccountAction => ({ ok: false, status: status(), error: 'account_disabled' })
+    const unavailableAsync = async () => unavailable()
+    return { status, login: unavailableAsync, cancel: unavailable, join: unavailableAsync, logout: unavailableAsync, async stop() {} }
+  }
+
   const now = d.now ?? Date.now
   const wait = d.wait ?? ((ms, signal) => sleep(ms, undefined, { signal }))
   const computerName = Array.from((d.computerName ?? hostname()).trim() || 'CC').slice(0, 60).join('').trimEnd()

@@ -1,11 +1,13 @@
 import { defineCommand } from 'citty'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { AccountActionResponse, AccountStatusResponse, type AccountStatus } from '@wechat-cc/protocol/desktop-api'
+import { loadAgentConfig } from '../../lib/agent-config'
 import { readApiInfo } from '../../lib/api-info'
 import { STATE_DIR } from '../../lib/config'
 
 const UNREACHABLE = '本机 CC 后台未运行或暂时无法连接。'
 const errorText: Record<string, string> = {
+  account_disabled: '账号功能还没开放',
   account_unavailable: '暂时连不上 Tendhearth 账号服务。',
   account_storage_failed: '这台电脑没能保存账号状态。',
   account_login_expired: '登录码已过期。',
@@ -33,6 +35,10 @@ async function request(method: 'GET' | 'POST', path: string): Promise<unknown> {
 
 function print(status: AccountStatus) {
   switch (status.state) {
+    case 'disabled':
+      printError('account_disabled')
+      process.exitCode = 1
+      break
     case 'pending':
       console.log(`登录码 ${status.userCode}\n${status.verificationUri}\n在浏览器里登录后，手动输入这个码确认。`)
       break
@@ -53,6 +59,11 @@ function action(name: string, description: string, run: () => Promise<void>) {
   return defineCommand({
     meta: { name, description },
     async run() {
+      if (loadAgentConfig(STATE_DIR).account_enabled !== true) {
+        printError('account_disabled')
+        process.exitCode = 1
+        return
+      }
       try { await run() }
       catch (err) {
         const message = err instanceof Error ? err.message : ''

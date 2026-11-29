@@ -83,7 +83,7 @@ S4 定时场景仍走完整 daemon 的生产调度器、路由、SpeechPolicy �
 | 社交 / 笔友信箱 / 配对 | `social_enabled` + 披露策略、`mailbox_relays` | `fake-boundaries.ts` 的内存信箱中继(`/drop` `/fetch` `/ack`) |
 | A2A 服务、乙 hub | `a2a_listen`、`yi_hub_listen`(本机空端口) | — |
 | 出门也能用 | `remote_tunnel` + `relay_v2_url` | 手机中继 v2 的 daemon 侧(WebSocket:challenge → login_ok) |
-| Tendhearth 账号 | `account_origin` 指向回环 HTTP | 电脑登录、验签加入、读取资料、退出 |
+| Tendhearth 账号 | 主线显式设 `account_enabled: true`，`account_origin` 指向回环 HTTP | 电脑登录、验签加入、读取资料、退出，以及单独开机验证缺省关闭 |
 | 网络守护 | `guard.json` 开着、`signal_source: probe` | 探测 / 出口 IP 打本机替身 |
 | 语音 | `voice-config.json`(http_tts) | 本机替身 |
 | 空闲自动重启 | `WECHAT_CC_SUPERVISED=1`(真机由 launchd 带上) | `process.exit` 被接住、记一行,不退测试进程 |

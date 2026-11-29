@@ -238,6 +238,7 @@ const codexScript: FakeSdkScript = {
 }
 const boot = (more: Pick<RealShapedOpts, 'terminalTranscriptRoots' | 'stateDir' | 'agentConfigPatch' | 'speechFlushIntervalMs' | 'scheduledJobsIntervalMs' | 'reminderIntervalMs' | 'machineIdleS' | 'escalateAfterMs' | 'recordSessionAuth'> = {}) => startRealShapedDaemon({
   ...more,
+  agentConfigPatch: { account_enabled: true, ...more.agentConfigPatch },
   recordSessionAuth:auth=>{
     if(auth.sessionKey.startsWith('codex/')&&auth.sessionKey.endsWith('/'+SANDBOX_OWNER))sandboxOwnerSession=auth.token
     more.recordSessionAuth?.(auth)
@@ -2149,6 +2150,22 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
     d.sendText(d.owner, 'Claude 版本检查')
     await expect.poll(() => texts(d.ilink.outbox(), d.owner).some(t => t.includes('请检查 CLI 版本或换一个模型')), { timeout: 15_000 }).toBe(true)
     await expect.poll(() => state.load().claude.reactiveAt).toEqual(expect.any(String))
+    expect(unexpectedOutbound(d.fence.blocked())).toEqual([])
+  })
+
+  it('account: the default configuration reports disabled', async () => {
+    await d.stop()
+    d = await startRealShapedDaemon()
+    const status = { state: 'disabled' }
+    expect(await desktop('GET', '/v1/account')).toEqual({ status: 200, body: status })
+    for (const operation of ['login', 'join', 'logout', 'login/cancel']) {
+      expect(await desktop('POST', '/v1/account/' + operation)).toEqual({
+        status: 200, body: { ok: false, status, error: 'account_disabled' },
+      })
+    }
+    for (const path of ['/v1/device/code', '/v1/device/token', '/v1/computers/join/challenge', '/v1/computers/join', '/v1/me', '/v1/token/refresh', '/v1/logout']) {
+      expect(d.internet.hits(path)).toBe(0)
+    }
     expect(unexpectedOutbound(d.fence.blocked())).toEqual([])
   })
 })

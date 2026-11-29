@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -81,7 +81,7 @@ function setup(opts: {
     }
   }) as typeof fetch
   const config = {
-    stateDir, origin: ORIGIN, computerName: name, now: () => now, fetch: fetcher,
+    stateDir, enabled: true, origin: ORIGIN, computerName: name, now: () => now, fetch: fetcher,
     wait: async (ms: number, signal: AbortSignal) => {
       waits.push(ms)
       if (opts.wait) await opts.wait(ms, signal)
@@ -104,6 +104,22 @@ const settle = async (account: Account, state = 'signed_in') =>
   }).toBe(state)
 
 describe('desktop account', () => {
+  it.each([undefined, false])('keeps the existing session inactive when enabled is %s', async enabled => {
+    // An origin change would discard this session if account initialization ran.
+    const original = JSON.stringify({ origin: ORIGIN, ...fakeAccountCredentials(START) })
+    writeFileSync(file, original)
+    const fetcher = vi.fn<typeof fetch>()
+    const account = makeAccount({ stateDir, enabled, origin: 'https://another.example.test', fetch: fetcher })
+    accounts.push(account)
+    const status = { state: 'disabled' }
+    expect(account.status()).toEqual(status)
+    for (const operation of [account.login, account.join, account.logout, account.cancel]) {
+      expect(await operation()).toEqual({ ok: false, status, error: 'account_disabled' })
+    }
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(readFileSync(file, 'utf8')).toBe(original)
+  })
+
   it('waits through pending and repeated slow_down, signs the join and persists only the session', async () => {
     const errors = ['authorization_pending', 'slow_down', 'slow_down']
     const { account, requests, waits, signed, start } = setup({
@@ -257,7 +273,7 @@ describe('desktop account', () => {
     await account.stop()
     writeFileSync(file, JSON.stringify({ ...readJsonFile<object>(file), origin: oldOrigin }))
     const fetcher = vi.fn()
-    const restarted = makeAccount({ stateDir, origin: ORIGIN, fetch: fetcher as unknown as typeof fetch })
+    const restarted = makeAccount({ stateDir, enabled: true, origin: ORIGIN, fetch: fetcher as unknown as typeof fetch })
     accounts.push(restarted)
     expect(restarted.status()).toEqual({ state: 'signed_out' })
     expect(await restarted.join()).toMatchObject({ ok: false })

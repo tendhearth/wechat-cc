@@ -137,7 +137,7 @@ describe('两个监听各认各的令牌', () => {
 
 it('keeps all desktop account routes off the phone panel and outside guest and session access', async () => {
   await start()
-  accountFeature({ stateDir }).init({
+  accountFeature({ stateDir, enabled: true }).init({
     get: <T>() => api as T,
     maybe: () => null,
     lazy: () => { throw new Error('unexpected dependency') },

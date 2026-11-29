@@ -60,13 +60,17 @@ async function stubAccount(page: Page, shimUrl: string, initial: AccountStatus) 
   return { posts, nativeCalls, setStatus: (next: AccountStatus) => { status = next } }
 }
 
-async function openAccount(page: Page, shimUrl: string, status: AccountStatus, lang = 'zh') {
-  const stub = await stubAccount(page, shimUrl, status)
+async function openSettings(page: Page, shimUrl: string) {
   await page.goto(shimUrl)
   await expect(page.locator('main.dashboard')).toBeVisible()
   if (await page.locator('#dash-global-rail').isHidden()) await page.locator('#desk-rail-toggle').click()
   await clickRevealed(page, '#settings-open')
   await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
+}
+
+async function openAccount(page: Page, shimUrl: string, status: AccountStatus, lang = 'zh') {
+  const stub = await stubAccount(page, shimUrl, status)
+  await openSettings(page, shimUrl)
   const account = page.locator('#account-setting')
   await expect(account).toHaveAttribute('lang', lang)
   await expect(account.getByRole('heading', { name: lang === 'zh' ? '账号' : 'Account', exact: true })).toBeVisible()
@@ -97,6 +101,18 @@ test.beforeEach(async ({ shim }) => {
   await shim.invoke('demo.unseed')
   await shim.invoke('demo.seed', { chat_id: 'account-setting-offline' })
   await shim.invoke('mock.doctor', { report: REPORTS.allGreen })
+})
+
+test('账号关闭时设置没有账号小节、标题或占位', async ({ page, shimUrl }) => {
+  await stubAccount(page, shimUrl, { state: 'disabled' })
+  const status = page.waitForResponse(response => new URL(response.url()).pathname === '/v1/account'
+    && response.request().method() === 'GET')
+  await openSettings(page, shimUrl)
+  expect(await (await status).json()).toEqual({ state: 'disabled' })
+  const account = page.locator('#account-setting')
+  await expect(account).toBeHidden()
+  await expect(account.locator('h3, button')).toHaveCount(0)
+  expect(await account.boundingBox()).toBeNull()
 })
 
 for (const width of ['default', '390'] as const) {

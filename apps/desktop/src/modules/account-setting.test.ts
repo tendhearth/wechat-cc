@@ -45,6 +45,29 @@ function setup(initial: AccountStatus) {
     setStatus: (next: AccountStatus) => { status = next }, close: () => { visible = false } }
 }
 
+it('keeps the account section hidden and empty until an enabled status arrives', async () => {
+  const { host, refresh, setStatus, call } = setup({ state: 'disabled' })
+  expect(host.hidden).toBe(true)
+  expect(host.querySelector('h3')).toBeNull()
+  await refresh()
+  expect(host.hidden).toBe(true)
+  expect(host.textContent).toBe('')
+  expect(host.querySelector('h3, button')).toBeNull()
+  await vi.advanceTimersByTimeAsync(6000)
+  expect(call).toHaveBeenCalledExactlyOnceWith('GET', '/v1/account')
+
+  setStatus(signedIn)
+  await refresh()
+  expect(host.hidden).toBe(false)
+  expect(host.querySelector('h3')?.textContent).toBe('账号')
+
+  setStatus({ state: 'disabled' })
+  await refresh()
+  expect(host.hidden).toBe(true)
+  expect(host.querySelector('h3, button')).toBeNull()
+  expect(host.textContent).toBe('')
+})
+
 it('starts login from signed out, shows the code, opens the browser, copies and cancels', async () => {
   const { host, refresh, click, call, openUrl, writeClipboard } = setup({ state: 'signed_out' })
   await refresh()

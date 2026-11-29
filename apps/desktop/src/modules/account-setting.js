@@ -8,7 +8,7 @@ const copy = {
     instructions: '在浏览器里登录后，手动输入这个码确认。', browser: '在浏览器打开', cancel: '取消',
     copy: '复制短码', copied: '已复制', copyFailed: '复制失败，可以手动选中短码。',
     joining: '正在加入…', joined: '这台电脑已加入', notJoined: '这台电脑还没加入', retry: '重试', retryEmail: '重试读取邮箱', signedIn: '已登录',
-    reauth: '请重新登录 Tendhearth 账号。', unavailable: '暂时读不到账号状态。', loading: '正在读取账号状态…',
+    reauth: '请重新登录 Tendhearth 账号。', unavailable: '暂时读不到账号状态。',
     actionFailed: '操作没完成，请再试一次。', browserFailed: '打不开浏览器，请再试一次。',
     errors: {
       account_unavailable: '暂时连不上 Tendhearth 账号服务。',
@@ -25,7 +25,7 @@ const copy = {
     instructions: 'After signing in in your browser, enter this code by hand to confirm.', browser: 'Open in browser', cancel: 'Cancel',
     copy: 'Copy code', copied: 'Copied', copyFailed: 'Couldn’t copy. You can select the code by hand.',
     joining: 'Joining…', joined: 'This computer has joined', notJoined: 'This computer hasn’t joined yet', retry: 'Try again', retryEmail: 'Retry loading email', signedIn: 'Signed in',
-    reauth: 'Please sign in to Tendhearth again.', unavailable: 'Couldn’t read your account status.', loading: 'Reading account status…',
+    reauth: 'Please sign in to Tendhearth again.', unavailable: 'Couldn’t read your account status.',
     actionFailed: 'Couldn’t finish that. Please try again.', browserFailed: 'Couldn’t open the browser. Please try again.',
     errors: {
       account_unavailable: 'Tendhearth account service is temporarily unavailable.',
@@ -54,7 +54,8 @@ export function mountAccountSetting({ host, call, isOpen, openUrl, writeClipboar
   const lang = /^en\b/i.test(language) ? 'en' : 'zh'
   const t = copy[lang]
   host.lang = lang
-  host.innerHTML = `<h3>${t.title}</h3><div data-account-content></div><p class="setting-feedback" role="status"></p>`
+  host.hidden = true
+  host.innerHTML = '<div data-account-content></div><p class="setting-feedback" role="status"></p>'
   const content = /** @type {HTMLElement} */ (host.querySelector('[data-account-content]'))
   const feedback = /** @type {HTMLElement} */ (host.querySelector('[role="status"]'))
   /** @type {Status | undefined} */
@@ -74,9 +75,13 @@ export function mountAccountSetting({ host, call, isOpen, openUrl, writeClipboar
   /** @param {...string} buttons */
   const row = (...buttons) => `<div class="account-setting-actions">${buttons.join('')}</div>`
 
-  function render(fallback = t.loading) {
+  function render() {
     let next
     switch (current?.state) {
+      case 'disabled':
+        actionError = undefined
+        next = ''
+        break
       case 'pending':
         next = `<p class="account-setting-code"><code>${escapeHtml(current.userCode)}</code></p>` + line(t.instructions)
           + row(button('browser', t.browser), button('copy', t.copy, true), button('cancel', t.cancel, true))
@@ -90,8 +95,10 @@ export function mountAccountSetting({ host, call, isOpen, openUrl, writeClipboar
       case 'reauth_required':
         next = line(current.state === 'reauth_required' ? t.reauth : t.intro) + row(button('login', t.login))
         break
-      default: next = line(fallback)
+      default: next = line(t.unavailable)
     }
+    host.hidden = current?.state === 'disabled'
+    if (!host.hidden) next = `<h3>${t.title}</h3>` + next
     const error = actionError ?? (current && 'error' in current ? current.error : undefined)
     if (error && Object.hasOwn(t.errors, error)) next += line(t.errors[/** @type {keyof typeof t.errors} */ (error)])
     if (next === markup) return
@@ -102,7 +109,9 @@ export function mountAccountSetting({ host, call, isOpen, openUrl, writeClipboar
 
   function schedule() {
     clearTimeout(timer)
-    if (isOpen()) timer = setTimeout(refresh, current?.state === 'pending' || (current?.state === 'signed_in' && current.joining) ? 1000 : 5000)
+    if (isOpen() && current?.state !== 'disabled') {
+      timer = setTimeout(refresh, current?.state === 'pending' || (current?.state === 'signed_in' && current.joining) ? 1000 : 5000)
+    }
   }
 
   async function refresh() {
@@ -113,11 +122,13 @@ export function mountAccountSetting({ host, call, isOpen, openUrl, writeClipboar
       const result = /** @type {Status} */ (await v1(call, V1.account.status))
       if (started !== revision) return
       current = result
-      render(t.unavailable)
+      render()
     } catch {
       if (started !== revision) return
-      current = undefined
-      render(t.unavailable)
+      if (current?.state !== 'disabled') {
+        current = undefined
+        render()
+      }
     } finally {
       reading = false
       schedule()
@@ -153,7 +164,7 @@ export function mountAccountSetting({ host, call, isOpen, openUrl, writeClipboar
         await v1(call, actions[/** @type {keyof typeof actions} */ (action)], args))
       current = result.status
       actionError = result.ok ? undefined : result.error
-      render(t.unavailable)
+      render()
       if (!result.ok && !Object.hasOwn(t.errors, result.error) && result.error !== 'account_join_failed') {
         feedback.textContent = t.actionFailed
       }
@@ -165,6 +176,5 @@ export function mountAccountSetting({ host, call, isOpen, openUrl, writeClipboar
       schedule()
     }
   })
-  render()
   return refresh
 }

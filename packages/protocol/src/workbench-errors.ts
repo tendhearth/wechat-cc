@@ -26,6 +26,7 @@ export interface WorkbenchErrorSpec {
 export type WorkbenchErrorSurface = 'desktop' | 'phone'
 
 export const WORKBENCH_ERRORS: Readonly<Record<string, WorkbenchErrorSpec>> = Object.freeze({
+  account_disabled: { desktop: 403 },
   account_unavailable: { desktop: 503 },
   account_storage_failed: { desktop: 500 },
   account_login_expired: { desktop: 400 },

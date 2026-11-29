@@ -2,6 +2,19 @@
 
 账号服务在 `apps/account`，使用 Cloudflare Worker 和 D1。线上入口是 `https://account.tendhearth.com`，预发布入口是 `https://account-staging.tendhearth.com`。这两个环境各用自己的 D1、密钥、OAuth 客户端配置和 IP 限流命名空间。
 
+## 桌面账号开关
+
+B 步的账号功能默认关闭。联调 staging 时，在 daemon 的 `agent-config.json` 中设置以下两项，再重启测试 daemon。
+
+```json
+{
+  "account_enabled": true,
+  "account_origin": "https://account-staging.tendhearth.com"
+}
+```
+
+生产账号服务和 App 的 C 步都上线后再修改缺省值。
+
 ## 本地运行
 
 先在仓库根目录执行 `bun install --frozen-lockfile`，再运行以下命令。测试在本地 workerd 中通过正式迁移建 D1，Apple、Google、Resend、SES 和 Turnstile Siteverify 都由假服务响应。
