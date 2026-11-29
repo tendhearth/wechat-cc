@@ -73,4 +73,5 @@ appId: com.tendhearth.app
     visible:
       id: row-matter-demo0001
     timeout: 5000
-- assertVisible: Maestro demo task, (这一轮做完了|Done for this round)
+# 行的读屏标签末尾带时间(「…, 5:17 AM」),Maestro 的文字是整串匹配。
+- assertVisible: "Maestro demo task, (这一轮做完了|Done for this round)(, .*)?"
