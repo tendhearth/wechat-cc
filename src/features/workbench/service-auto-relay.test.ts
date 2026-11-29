@@ -1365,7 +1365,8 @@ it.each(['resume accepted','resume unavailable'] as const)('settles or continues
     await expect.poll(()=>f.store.liveInputs.get(requestId)?.status).toBe('held')
     await expect.poll(()=>f.store.plans.candidates(a.id,1)[1]?.status).toBe('failed')
     expect(f.calls).toHaveLength(2)
-    expect(f.store.plans.comparison(a.id,1)?.text).toContain('没做成')
+    // 成员先落「没做成」,对照随后才异步生成(要算 Git 差异):和上面一样等它出来(11-28 合并队列 Linux 上抢在前面红过)
+    await expect.poll(()=>f.store.plans.comparison(a.id,1)?.text).toContain('没做成')
   }
 })
 
