@@ -4,7 +4,7 @@
 
 ## 本地运行
 
-先在仓库根目录执行 `bun install --frozen-lockfile`，再运行以下命令。测试在本地 workerd 中通过正式迁移建 D1，Apple、Google、Resend 和 SES 都由假服务响应。
+先在仓库根目录执行 `bun install --frozen-lockfile`，再运行以下命令。测试在本地 workerd 中通过正式迁移建 D1，Apple、Google、Resend、SES 和 Turnstile Siteverify 都由假服务响应。
 
 ```sh
 cd apps/account
@@ -24,6 +24,9 @@ bun x wrangler dev --local --port 8787
 | 变量 | 用途 |
 | --- | --- |
 | `ACCOUNT_ORIGIN` | 当前环境的公开 origin，无尾部斜杠。访问令牌的 `iss` 固定为 `https://account.tendhearth.com`，两环境用独立密钥。 |
+| `TURNSTILE_SITE_KEY` | 发码表单的小部件公钥。staging 和 production 都必须换掉占位值。 |
+| `TURNSTILE_VERIFY_URL` | 服务端 Siteverify 地址。staging 和 production 均使用 `https://challenges.cloudflare.com/turnstile/v0/siteverify`，测试使用假地址。 |
+| `TURNSTILE_DISABLED` | 顶层本地 dev 默认设为 `true`，仅当 `ACCOUNT_ORIGIN` 为 HTTP 回环地址时生效。用假服务验证发码时设为 `false`。 |
 | `JWT_ACTIVE_KID` | 当前签名钥匙的 `kid`。 |
 | `GOOGLE_CLIENT_ID`、`GOOGLE_AUTHORIZE_URL`、`GOOGLE_TOKEN_URL`、`GOOGLE_JWKS_URL` | Google Web OAuth 客户端和端点。授权回调为当前 origin 加 `/login/google/callback`。 |
 | `APPLE_CLIENT_ID`、`APPLE_BUNDLE_ID`、`APPLE_TEAM_ID`、`APPLE_KEY_ID` | Apple Web Services ID、iOS App Bundle ID、Team ID 和签名密钥编号。授权回调为当前 origin 加 `/login/apple/callback`。 |
@@ -36,6 +39,7 @@ bun x wrangler dev --local --port 8787
 | --- | --- |
 | `JWT_SIGNING_KEYS` | 一或两把 Ed25519 私钥 JWK 的 JSON 数组。每项包括 `kty=OKP`、`crv=Ed25519`、`x` 和唯一的 `kid`。签名用的私钥项还须包括 `d`。 |
 | `EMAIL_CODE_SECRET` | 独立随机 secret，用 HMAC 保护六位验证码。 |
+| `TURNSTILE_SECRET` | 与站点公钥配对的 Siteverify 密钥。staging 和 production 都必须配置。 |
 | `GOOGLE_CLIENT_SECRET` | Google Web OAuth 客户端 secret。 |
 | `APPLE_PRIVATE_KEY` | Sign in with Apple 私钥，PKCS#8 PEM（保留换行）。 |
 | `RESEND_API_KEY` | 启用 Resend 时填写。 |
@@ -52,11 +56,12 @@ bun x wrangler dev --local --port 8787
 - 用电脑的 Ed25519 私钥签名 UTF-8 字符串 `tendhearth/account/v1/join:<accountId>:<computerId>:<nonce>:<sha256(name)>`。最后一段为请求中 `name` 原样以 UTF-8 编码的 SHA-256 小写十六进制。POST `/v1/computers/join` 传 `{computerId, name, nonce, pub, sig}`，其中 `pub` 和 `sig` 用无填充的 base64url。加入与兑换挑战在同一事务中完成。更新名称或重试加入需取得新挑战，成功时刷新 `last_seen_at`。移除电脑会作废该电脑已发出且尚未使用的挑战。
 - `DELETE /v1/me` 要求有效会话和 10 分钟内的直接登录认证。会话无效时返回 401 `unauthorized`，认证过旧或缺失时返回 403 `reauth_required`。刷新令牌、领取设备授权都不会授予删号所需的近期认证。
 - 验证短码须提交发送表单返回的 `challenge`。每封邮件只能兑换一次，短码的 5 次尝试用尽后仍可用链接。链接在发码浏览器中打开确认页，提交同源表单后才兑换。每个邮箱加发码浏览器组合每小时最多发 5 封，同邮箱合计最多 15 封。发码记录保留一小时用于限流。
+- 首次发码和重发均须通过 Turnstile。Siteverify 校验通过后才计入 IP 限流、创建验证码并扣发信额度。
 - 邮件服务商返回完整的 4xx 时退该服务商月度额度并换下一家。本地配置导致未出站时直接换下一家。遇到 5xx、超时、网络中断或截断时保留额度和验证码，显示已发送并结束本次发码。所有候选均拒绝、未出站或额度不足时显示邮件暂时发不出去。
 
 ## 首次部署
 
-1. 在 Cloudflare 下分别为 staging 和 production 建 D1。把对应环境的 `TODO-create-with-wrangler` 替换成各自的数据库 ID，保留顶层本地占位。
+1. 在 Cloudflare 下分别为 staging 和 production 建 D1。把对应环境的 `TODO-create-with-wrangler` 替换成各自的数据库 ID，保留顶层本地占位。（2026-11-29 已建：`wechat-cc-account-staging`、`wechat-cc-account`，ID 已写进 `wrangler.toml`；两个环境的 Turnstile 小部件也已建，site key 已写进去，secret 在部署机的钥匙串。）
 2. 在 Google Cloud 注册 Web OAuth 回调。在 Apple Developer 配置 Web Services ID、回调和 App Bundle ID。在配置使用的邮件服务商验证发件身份。SES 的 IAM 凭据只需发信权限。 [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) · [Apple 网页授权](https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server) · [SES SendEmail](https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_SendEmail.html)
 3. 填写各环境变量并为各环境上传独立 secrets。以下以 staging 为例，对表中启用的 secrets 逐项执行上传。
 4. 先在 staging 应用 D1 迁移并部署，确认自定义域名、真实 OAuth 回调、发信和 JWKS。验收后按同样顺序处理 production。
@@ -79,6 +84,6 @@ Google Workspace 地址被回收再分配时，签名的 `hd` 无法区分前后
 
 ## 上线前待办
 
-- R3 发码入口加 Turnstile。需要主人先在 Cloudflare 后台创建站点。
+- R3 已实现发码入口 Turnstile。上线前需在 Cloudflare 后台为 `account.tendhearth.com` 和 `account-staging.tendhearth.com` 分别创建小部件，填写对应环境的 `TURNSTILE_SITE_KEY` 并上传 `TURNSTILE_SECRET`。 [Cloudflare 小部件配置](https://developers.cloudflare.com/turnstile/get-started/widget-management/dashboard/)
 - R4 在 B / C 步接入客户端重认证。刷新结果不明时，客户端需要重新登录来恢复会话。
 - R7 暂接受跨设备短码恢复受限。短码验证需要原发码页面提供的挑战 ID。

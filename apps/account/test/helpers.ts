@@ -34,6 +34,8 @@ export async function setupProviders() {
     JWT_ACTIVE_KID: 'v1',
     JWT_SIGNING_KEYS: JSON.stringify(keys),
     EMAIL_CODE_SECRET: 'workerd-test-pepper',
+    TURNSTILE_SITE_KEY: 'turnstile-test-site-key',
+    TURNSTILE_SECRET: 'turnstile-test-secret',
     GOOGLE_CLIENT_ID: 'google-client',
     GOOGLE_CLIENT_SECRET: 'google-test-secret',
     APPLE_CLIENT_ID: 'apple-web',
@@ -69,6 +71,7 @@ export function post(config: AccountEnv, path: string, body: Record<string, unkn
 export function form(config: AccountEnv, path: string, body: Record<string, string>, browser?: string, origin = ORIGIN) {
   const headers = new Headers({ origin })
   if (browser) headers.set('cookie', browser)
+  if (path === '/login/email') body = { 'cf-turnstile-response': 'fake-turnstile-token', ...body }
   return request(config, path, { method: 'POST', body: new URLSearchParams(body), headers })
 }
 
@@ -104,8 +107,18 @@ export function fakeServices(p: Providers, config: AccountEnv) {
     beforeResponse: undefined as (() => Promise<void>) | undefined,
   }
   const sesRequests: { body: string; headers: Headers }[] = []
+  const turnstile = {
+    requests: [] as { method?: string; body: Record<string, string> }[],
+    status: 200,
+    result: { success: true, hostname: new URL(config.ACCOUNT_ORIGIN).hostname, action: 'login_email' },
+  }
   const fetchFake = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
+    if (url === config.TURNSTILE_VERIFY_URL) {
+      turnstile.requests.push({ method: init?.method, body: Object.fromEntries(new URLSearchParams(String(init?.body))) })
+      if (turnstile.status === 0) throw new Error('fake Siteverify network failure')
+      return Response.json(turnstile.result, { status: turnstile.status })
+    }
     if (url === config.GOOGLE_JWKS_URL || url === config.APPLE_JWKS_URL) {
       const provider = url === config.GOOGLE_JWKS_URL ? 'google' : 'apple'
       jwks.requests.push(provider)
@@ -160,7 +173,7 @@ export function fakeServices(p: Providers, config: AccountEnv) {
     throw new Error('unexpected outbound request in offline test')
   })
   return {
-    deliveries, status, exchanges, sesRequests, fetchFake, jwks,
+    deliveries, status, exchanges, sesRequests, fetchFake, jwks, turnstile,
     emptyResendError() { emptyResendError = true },
     overrideResendResponse(response: Response) { resendResponse = response },
     oauthResponse(value: string, pkce: string) { token = value; challenge = pkce },
