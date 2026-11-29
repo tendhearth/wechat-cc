@@ -37,3 +37,12 @@ export function resolveRemoteRelay(
     return null
   }
 }
+
+export function phoneJoinRelaySupported(daemonUrl: string, allowLoopback: boolean): boolean {
+  try {
+    const url = new URL(daemonUrl)
+    if (url.username || url.password || url.pathname !== '/v2/daemon' || url.search || url.hash) return false
+    if (allowLoopback && url.protocol === 'ws:' && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)) return true
+    return url.origin === 'wss://relay.tendhearth.com' || url.origin === 'wss://relay-staging.tendhearth.com'
+  } catch { return false }
+}

@@ -26,7 +26,7 @@
 
 ### 1.2 中继与 daemon 的接线
 
-- 新增 `GET /v2/join?id=<computerId>` WebSocket，Worker 校验 `RELAY_ID_RE`，用同一个 `Room`，新增 `join` 角色、独立连接与帧预算。初值为每房间 4 条同时等待、单帧 8 KiB、每流每秒 4 帧且突发 8、每房间每分钟 30 次开流，另用现有入口 IP 限流。首帧 5 秒内到，握手后 15 秒内提交首条业务帧，保活不能延长首帧期限。空闲 45 秒或单流超过 11 分钟时关流。限制在实现测量后调整。新增房间计数可随休眠恢复，连接附件只保存路由、计数及期限。HTTP 层错误用 HTTP 状态，升级后中继只发 `{error:"daemon_offline"|"join_unsupported"|"rate_limited"|"frame_too_large"|"too_many_streams"}` 后关闭。此类错误在 App 里只表示传输状态。
+- 新增 `GET /v2/join?id=<computerId>` WebSocket，Worker 校验 `RELAY_ID_RE`，用同一个 `Room`，新增 `join` 角色、独立连接与帧预算。初值为每房间 4 条同时等待、单帧 8 KiB、每流每秒 4 帧且突发 8、每房间每分钟 30 次开流，同一来源 IP 在同一房间每分钟最多开 6 次，另用现有入口 IP 限流。离线、未声明能力或并发已满时不扣房间预算，alarm 清理过期记录。首帧 5 秒内到，握手后 15 秒内提交首条业务帧，保活不能延长首帧期限。空闲 45 秒或单流超过 11 分钟时关流。限制在实现测量后调整。新增房间计数可随休眠恢复，连接附件只保存路由、计数及期限。HTTP 层错误用 HTTP 状态，升级后中继只发 `{error:"daemon_offline"|"join_unsupported"|"rate_limited"|"frame_too_large"|"too_many_streams"}` 后关闭。此类错误在 App 里只表示传输状态。
 - daemon 在 `login_ok` 后发控制帧 `{join_cap:{v:1}}`。能力随已认证 socket 被替换或关闭而失效。房间只向当前已认证且声明能力的 daemon 转发。预先生成随机 128 位 `flow`，中继到 daemon 帧为 `{join_in:{flow,frame}}`，反向为 `{join_out:{flow,frame}}`，断开为 `{join_close:{flow}}`。仅匹配同一房间、同一 daemon socket 代际和 join 角色，现有手机流与推送控制帧仍进入原处理器。没有匹配的在线连接即失败，无离线队列。
 - `packages/protocol` 定义单独的 join schema、密码学和测试向量，控制帧接入 `relay.ts`。中继仅校验外层形状与大小，能看到电脑 id、IP（限流用）、开流时序和帧大小。业务密文、许可、JWT、核对码和设备令牌均不入中继的日志、分析、附件或持久存储。指标只保留错误码及计数。房间休眠可恢复路由，daemon 重连后 App 重新开流恢复等待。
 
@@ -55,13 +55,13 @@
 从 B 步引入进程内 `joinedBinding()`，返回 `{accountId,accountOrigin,generation}` 或空，凭证留在账号模块。开关关闭、本地登出、重新认证状态、未完成 B 步加入、来源配置错误或账号会话文件不可读均返回空。账号 id、账号源或加入状态变化时推进 `generation` 并通知加入模块清理旧请求。正常同账号刷新沿用该代际。收请求、作决定和激活设备分别重看该绑定，异步 JWKS 等待完成后也重看。并发决策与登出使用同一串行提交边界。未加入时统一 `join_unavailable`。
 
 - 从 B 步可信配置源取 `/.well-known/jwks.json`，禁重定向，限制 3 秒超时和 64 KiB 响应。按源缓存至多两把合法 Ed25519 公钥，拒绝重复 `kid`。只认 EdDSA、固定 `typ`、本地 JWKS 的 `kid`，禁止从 JWT 头部指定公钥地址。生产和 staging 即便使用源码中同一个 `iss`，也分别固定账号源及各自 JWKS，环境密钥必须独立。
-- 当前 Worker 一律 `no-store`，C1 为公开 JWKS 单独给 `Cache-Control: public, max-age=300`。daemon 按响应剩余时效缓存，最多 5 分钟；`no-store` 时只用于当次验签。未知 `kid` 触发一次合并刷新，未知键刷新每源至少隔 30 秒。缓存仍新鲜的已知键可以继续验证，缓存过期且拉取失败则拒绝请求。常规轮换先发布新旧公钥，等满一个 5 分钟缓存周期，再切签名键，旧钥至少保留 15 分钟加 60 秒时钟余量；紧急撤键按缓存上限估算生效延迟。
+- 当前 Worker 一律 `no-store`，C1 为公开 JWKS 单独给 `Cache-Control: public, max-age=300`。daemon 按响应剩余时效缓存，最多 5 分钟；`no-store` 时只用于当次验签。未知 `kid` 触发一次合并刷新，未知键刷新每源至少隔 30 秒。缓存仍新鲜的已知键可以继续验证，缓存过期且拉取失败则拒绝请求。没有新鲜键且拉取失败，或 `no-store` 响应缺少所需键时，按源从结果返回时退避至少 30 秒。常规轮换先发布新旧公钥，等满一个 5 分钟缓存周期，再切签名键，旧钥至少保留 15 分钟加 60 秒时钟余量；紧急撤键按缓存上限估算生效延迟。
 - 严格验签两枚 JWT。访问令牌核 `typ=JWT`、`iss=https://account.tendhearth.com`、`aud=tendhearth-cc`、合法的 `sub/sid`、整数 `iat/exp`、`exp > now`、`iat <= now + 60`、`0 < exp - iat <= 900`，如有 `nbf` 则须已生效。App 发请求前保证访问令牌剩余至少 11 分钟，daemon 接受时至少剩 10 分钟。许可按 §1 校验对应类型和 audience，时效不超过 90 秒，`sub/sid` 要和访问令牌相同，`computerId` 要等于本机身份，`requestId/requestHash` 必须逐项对应。两枚 JWT 的 `sub` 必须等于本机 `joinedBinding().accountId`，按账号 id 比较，邮箱不参与。
 - 接受新请求前，daemon 原子写入本地短期重放表 `phone_join_seen(account_id,request_id,request_hash,check_code,used_at,expires_at)`，主键 `(account_id,request_id)`，同一事务保证本机未过期的核对码唯一，并按同账号最近 10 分钟至多三条限制受理。保留 20 分钟，启动和定期清理。已有同摘要记录且内存仍有状态可续接；只有重放记录时回 `request_gone`。因此重启后重放许可也不会重新弹卡。等待、终态缓存和流密钥仅在 daemon 内存中，账号 JWT 验完即丢弃。重启使未完成请求失效。
 
 ## 3. 三处允许只结算一次
 
-核对码取请求哈希原始字节的前 25 位，按高位在前用 `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` 编成 5 个字符，前缀加 `P`，示例 `PAB2CD`。它绑定账号、电脑、请求、公钥和名称。App 自算并校验 `pending` 回执的码，桌面和已配对手机显示 daemon 的同一码。扫码原有的 `pairCheckCode(daemonId)` 继续用于二维码流程。码只用于主人核对和微信定位，审批入口各自还须通过来源鉴权。本机遇到重复码时拒绝新请求，由 App 生成新请求 id 再试。微信发给多个 CC 时也只有拥有对应待批准记录的 daemon 能执行。
+daemon 受理请求时用安全随机数从 `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` 均匀抽取 5 个字符，前缀加 `P`，示例 `PAB2CD`。同一事务查本机重放表，遇到未过期的同码则重新抽取，唯一索引继续兜底。客户端能改变请求内容并离线计算哈希，用哈希的 25 位派生码会让客户端预先筛选与另一台电脑相同的码。App 只显示经已认证加密通道收到的 `pending.checkCode`，桌面和已配对手机显示 daemon 的同一码。扫码流程继续使用 `pairCheckCode(daemonId)`。核对码用于主人核对和微信定位，审批入口仍需来源鉴权，各电脑只查自己的待批准记录。
 
 审批模块发布视图 `{requestId,computerId,phoneName,code,createdAt,expiresAt}`。名称按纯文本渲染。新手机等待页提示核对这次操作，并显示「微信发送：允许 PAB2CD」。任一入口先处理后，其他入口的卡片随快照更新移除。打开久置卡片仍收到明确的已处理或已过期状态。
 
@@ -86,8 +86,8 @@
 
 扫码 `POST /set/api/pair` 继续用一次性链接凭证，并由 `DeviceCredentials.pair()` 写入 `settings-devices.json`，注册 `PanelTokens`。账号方式扩展同一 `DeviceCredentials`，复用设备令牌生成、设备上限、文件原子写入、登记和撤销。令牌仍为 `d` 加 24 字节随机 hex，`deviceId` 为令牌 SHA-256 的前 8 位小写 hex。生成时若 id 与文件中的设备冲突，则重抽。
 
-1. 决策器拿到允许后，在设备文件预留一条 `{id,created_at,last_seen_at,label,pendingJoin:{requestId,expiresAt}}`，以正常设备令牌为键。预留与普通配对共用总容量，标记去掉之前从令牌枚举、`bootRegister`、普通设备使用和推送登记中排除。写成功后才按 §1.3 发 `offer`。同一请求重复检查返回同一预留，设备满则报 `device_limit`。预留失败回 `failed`，取消、到期或账号退出即删除。daemon 重启时清理所有预留。
-2. App 校验请求、电脑、令牌形状与派生的 `deviceId`，写入 App 私有 SecureStore 的待激活记录，成功后发 `received`。截止前，daemon 原子去掉文件中的 `pendingJoin` 标记，再注册常规 `PanelTokens` 设备会话，回 `paired`。如果掉线，App 通过新握手携原请求公钥恢复，`offer` 或激活回执可重发，复用同一令牌。若 daemon 在落盘激活后崩溃，启动时正常重挂活跃令牌，App 可用待激活凭证尝试普通隧道认证来确认结果。若在激活前崩溃，重放表和预留清理会使该次请求结束。未完成时仅因离线或未知结果不得把凭证显示为已配对。到期后丢掉待加入密钥，已有待激活凭证保留到下一次能判定普通认证的连接，认证成功转正式，明确拒绝则删除。
+1. 决策器拿到允许后，在独立的 `phone-join-reservations.json` 原子写入一条（0600） `{id,created_at,last_seen_at,label,pendingJoin:{requestId,expiresAt}}`，以正常设备令牌为键。预留与普通配对共用总容量，独立文件不进入令牌枚举、`bootRegister`、普通设备认证和推送登记，旧版 daemon 也只读常规设备文件。写成功后才按 §1.3 发 `offer`。同一请求重复检查返回同一预留，设备满则报 `device_limit`。预留失败回 `failed`，取消、到期或账号退出即删除。daemon 启动时删除整个预留文件。
+2. App 校验请求、电脑、令牌形状与派生的 `deviceId`，写入 App 私有 SecureStore 的待激活记录，成功后发 `received`。截止前，daemon 消费预留并原子写入 `settings-devices.json`，再注册常规 `PanelTokens` 设备会话，回 `paired`。如果掉线，App 通过新握手携原请求公钥恢复，`offer` 或激活回执可重发，复用同一令牌。若 daemon 在落盘激活后崩溃，启动时正常重挂活跃令牌，App 可用待激活凭证尝试普通隧道认证来确认结果。若在激活前崩溃，重放表和预留清理会使该次请求结束。未完成时仅因离线或未知结果不得把凭证显示为已配对。到期后丢掉待加入密钥，已有待激活凭证保留到下一次能判定普通认证的连接，认证成功转正式，明确拒绝则删除。
 3. App 在普通隧道认证后才把记录加入正式列表，调用既有推送登记 API。设备在 daemon 端与扫码设备共用 `origin:device`、路由白名单、推送密钥派生和撤销链路。撤销删设备记录并使会话失效，关闭对应连接，注销中继登记。账号服务无需手机凭证表，设备令牌和推送密钥不回账号服务。
 
 ## 5. App 登录、电脑目录与多配对
@@ -130,7 +130,7 @@
 
 | 合入块 | 交付 | 验收 |
 | --- | --- | --- |
-| C1 中继、daemon 与审批(不含许可,见 §1.1) | JWKS、独立加密通道、账号绑定、三处审批契约、桌面弹窗、微信命令、设备签发。已配对 App 的卡片 UI 随 C3，C1 用已认证的手机协议测试端覆盖 | Workers 本地运行时跑账号原子计数、同请求重试、账号跨三台电脑的第 4 次拒绝、房间休眠与重连、离线/旧版、超限及原隧道回归。固定握手/密文/核对码向量跑协议包，测改公钥、id、nonce、密文重放、串流和过期。daemon 测错 JWT/账号/绑定位、JWKS 轮换和故障、并发三处决策、撤销竞态与重启。在整只 daemon 的真实形状沙盒中，用本地 Worker、假手机、假微信和隔离数据目录跑「B 绑账号 → 请求 → 微信允许 → 收令牌 → 普通隧道连接 → 推送到本地假端 → 撤销并断开」。相同夹具再实测桌面和设备路由赢得批准的两条分支，保留微信命令三档路由快照与扫码回归 |
+| C1 中继、daemon 与审批(不含许可,见 §1.1) | JWKS、独立加密通道、账号绑定、三处审批契约、桌面弹窗、微信命令、设备签发。已配对 App 的卡片 UI 随 C3，C1 用已认证的手机协议测试端覆盖 | Workers 本地运行时跑账号原子计数、同请求重试、账号跨三台电脑的第 4 次拒绝、房间休眠与重连、离线/旧版、超限及原隧道回归。固定握手、请求哈希及含 daemon 核对码的密文向量跑协议包，测改公钥、id、nonce、密文重放、串流和过期。daemon 测错 JWT/账号/绑定位、JWKS 轮换和故障、并发三处决策、撤销竞态与重启。在整只 daemon 的真实形状沙盒中，用本地 Worker、假手机、假微信和隔离数据目录跑「B 绑账号 → 请求 → 微信允许 → 收令牌 → 普通隧道连接 → 推送到本地假端 → 撤销并断开」。相同夹具再实测桌面和设备路由赢得批准的两条分支，保留微信命令三档路由快照与扫码回归 |
 | C2 App 登录与目录 | 原生 Apple、系统浏览器 Google/邮箱码、SecureStore 刷新与目录。可与 C1 独立合入，发布时先用开关隐藏加入按钮 | App 测假 Apple challenge、假浏览器邮箱和 Google、返回前后轮询、回跳无令牌、取消与迟到回包、refresh 轮换和账号切换。mini 的 Maestro 用离线构建与测试凭据，验证登录、取消、空列表、重新登录及扫码入口 |
 | C3 App 加入、审批卡与多电脑 | 等待和持钥恢复、已配对 App 的卡与提醒、旧单条迁移、切换及 iOS/Android 原生推送。依赖 C1+C2 契约 | App 自动化覆盖钥匙串写失败和重启、断线补发与 ack 丢失、双电脑同任务号、切换时迟到的事件、单电脑撤销、换 APNs/FCM token、迁移中断与原扫码。有 Swift/JVM 推送向量验证错钥、过期、重复、旧单条兼容和点击选电脑。mini 登记新 Maestro 流程，验证登录后选择电脑、核码等待、已配对端卡片、双电脑切换、跨电脑通知点击、撤一台保留另一台，也复验现有 `pair-link`、`approve`、`push-open` |
 

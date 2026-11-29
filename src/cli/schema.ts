@@ -505,6 +505,7 @@ const EventKind = z.enum([
   'milestone',
   'memory_deleted',
   'threads_extracted',
+  'config_changed',
 ])
 
 const EventEntry = z.object({

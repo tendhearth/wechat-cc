@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import z from 'zod'
 import type { AccountAction, AccountStatus } from '@wechat-cc/protocol/desktop-api'
+import type { JoinedAccount, JoinedBinding } from '../../ports/joined-account'
 import { readJsonFile } from '../../lib/read-json-file'
 import { writeJsonAtomic } from '../../lib/json-file'
 import { accountClient, AccountServiceError, accountEmail, resolveAccountOrigin } from './client'
@@ -41,10 +42,15 @@ export function makeAccount(d: {
   wait?: (ms: number, signal: AbortSignal) => Promise<void>
 }) {
   if (d.enabled !== true) {
+    const joined: JoinedAccount = {
+      joinedBinding: () => null,
+      onJoinedBindingChange: () => () => {},
+      withJoinedBinding: async commit => commit(null),
+    }
     const status = (): AccountStatus => ({ state: 'disabled' })
     const unavailable = (): AccountAction => ({ ok: false, status: status(), error: 'account_disabled' })
     const unavailableAsync = async () => unavailable()
-    return { status, login: unavailableAsync, cancel: unavailable, join: unavailableAsync, logout: unavailableAsync, async stop() {} }
+    return { ...joined, status, login: unavailableAsync, cancel: unavailable, join: unavailableAsync, logout: unavailableAsync, async stop() {} }
   }
 
   const now = d.now ?? Date.now
@@ -83,9 +89,36 @@ export function makeAccount(d: {
     return result
   }
 
+  let binding: JoinedBinding | null = null
+  let generation = 0
+  let rotating = false
+  const bindingListeners = new Set<(binding: JoinedBinding | null) => void>()
+
+  function joinedBinding(): JoinedBinding | null {
+    let valid = false
+    if (session?.joined && origin && !reauth && !shutdown.signal.aborted) {
+      try {
+        const stored = readJsonFile<{ rotating?: boolean; origin?: string }>(file)
+        if (rotating && stored.rotating === true && stored.origin === origin) valid = true
+        else {
+          const disk = sessionSchema.parse(stored)
+          valid = disk.joined && disk.origin === origin && disk.accountId === session.accountId
+        }
+      } catch { /* Fail closed on an unreadable session. */ }
+    }
+    const id = valid ? session?.accountId : undefined
+    if (id !== binding?.accountId) {
+      generation++
+      binding = id && origin ? { accountId: id, accountOrigin: origin, generation } : null
+      for (const listener of bindingListeners) listener(binding && { ...binding })
+    }
+    return binding && { ...binding }
+  }
+
   function save(next: Session) {
     writeJsonAtomic(file, next, { mode: 0o600 })
     session = next
+    joinedBinding()
   }
 
   function snapshot(): AccountStatus {
@@ -117,6 +150,7 @@ export function makeAccount(d: {
     // Across restarts the marker prevents reuse even if the request or its response was interrupted.
     try { writeJsonAtomic(file, { origin: previous.origin, rotating: true }, { mode: 0o600 }) }
     catch { return 'account_storage_failed' }
+    rotating = true
     try {
       const next = await client.refresh(previous.refreshToken)
       if (next.accountId !== previous.accountId || next.refreshToken === previous.refreshToken || next.expiresAt <= now()) {
@@ -135,6 +169,9 @@ export function makeAccount(d: {
       session = undefined
       reauth = true
       return 'account_reauth_required'
+    } finally {
+      rotating = false
+      joinedBinding()
     }
   }
 
@@ -226,7 +263,17 @@ export function makeAccount(d: {
     }
   }
 
+  const joined: JoinedAccount = {
+    joinedBinding,
+    onJoinedBindingChange(listener) {
+      bindingListeners.add(listener)
+      return () => { bindingListeners.delete(listener) }
+    },
+    withJoinedBinding: commit => serialize(async () => commit(joinedBinding())),
+  }
+
   return {
+    ...joined,
     status(attemptId?: string): AccountStatus {
       if (!attemptId) return snapshot()
       if (flow?.id === attemptId && flow.pending) return flow.pending
@@ -280,6 +327,7 @@ export function makeAccount(d: {
         catch { return action(snapshot(), 'account_storage_failed') }
         session = undefined
         reauth = false
+        joinedBinding()
         error = undefined
         const signedOut = { state: 'signed_out' } as const
         if (!previous && revocationUnknown) return action(signedOut, 'account_logout_unconfirmed')
@@ -293,6 +341,7 @@ export function makeAccount(d: {
     async stop() {
       cancelFlow()
       shutdown.abort()
+      joinedBinding()
       await operations
     },
   }

@@ -1750,3 +1750,12 @@ it('v124 adds parallel members without changing a v123 sequential plan',()=>{
     expect(db.query('PRAGMA foreign_key_check').all()).toEqual([])
   }finally{db.close()}
 })
+
+it('v125 adds an empty phone join ledger to an existing database', () => {
+  const db = migratedTo(124)
+  try {
+    runMigrations(db, migrations)
+    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: migrations.length })
+    expect(db.query('SELECT account_id, request_id, request_hash, check_code, used_at, expires_at FROM phone_join_seen').all()).toEqual([])
+  } finally { db.close() }
+})

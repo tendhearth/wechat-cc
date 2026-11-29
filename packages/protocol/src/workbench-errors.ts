@@ -17,15 +17,28 @@ export interface WorkbenchErrorSpec {
   readonly desktop?: WorkbenchErrorOut
   readonly desktopEntry?: number
   readonly phone?: WorkbenchErrorOut
+  readonly phoneJoin?: WorkbenchErrorOut
   readonly entry?: true
   readonly rewind?: true
   readonly matter?: string
   readonly wechat?: string
   readonly wechatWorktree?: string
 }
-export type WorkbenchErrorSurface = 'desktop' | 'phone'
+export type WorkbenchErrorSurface = 'desktop' | 'phone' | 'phoneJoin'
 
 export const WORKBENCH_ERRORS: Readonly<Record<string, WorkbenchErrorSpec>> = Object.freeze({
+  join_unsupported: { phoneJoin: 503 },
+  join_unavailable: { phoneJoin: 503 },
+  invalid_join_frame: { phoneJoin: 400 },
+  request_conflict: { phoneJoin: 409 },
+  request_gone: { phoneJoin: 410 },
+  jwks_unavailable: { phoneJoin: 503 },
+  phone_join_unauthorized: { phoneJoin: [401, 'unauthorized'] },
+  rate_limited: { phoneJoin: 429 },
+  phone_join_expired: { phoneJoin: [410, 'expired'] },
+  already_resolved: { phoneJoin: 409 },
+  device_limit: { phoneJoin: 409 },
+  device_storage_failed: { phoneJoin: 500 },
   account_disabled: { desktop: 403 },
   account_unavailable: { desktop: 503 },
   account_storage_failed: { desktop: 500 },
@@ -303,7 +316,7 @@ function fallback(code: string, surface: WorkbenchErrorSurface): {status: number
 /** 一个码在这个表面回什么:状态 + 对外的码。entry = 桌面交办入口路由。 */
 export function workbenchErrorHttp(code: string, surface: WorkbenchErrorSurface, entry = false): {status: number; error: string} {
   const spec = workbenchErrorSpec(code)
-  const out = surface === 'desktop' ? (entry && spec?.desktopEntry !== undefined ? spec.desktopEntry : spec?.desktop) : spec?.phone
+  const out = surface === 'desktop' ? (entry && spec?.desktopEntry !== undefined ? spec.desktopEntry : spec?.desktop) : spec?.[surface]
   if (out === undefined) return fallback(code, surface)
   return typeof out === 'number' ? {status: out, error: code} : {status: out[0], error: out[1]}
 }

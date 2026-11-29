@@ -19,8 +19,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { makeDaemonClient } from '../../cli/self-change/daemon-client'
 import { readApiInfo } from '../../lib/api-info'
 import { readJsonFile } from '../../lib/read-json-file'
+import { readJsonObject } from '../../lib/json-file'
 import { parsePermissionRequest } from '../../cli/hook'
-import { approvalLookupReply, parseApprovalLookupReply, CliSessionRow, makeProtocolClient, MatterDetail, PERMISSION_SNAPSHOT_NOTICE, PlacesResponse, type CliSessionRowT, type NotebookPageResponseT } from '@wechat-cc/protocol'
+import { approvalLookupReply, parseApprovalLookupReply, b64uEncode, makePhoneJoinChannel, PhoneJoinReply, verifyPhoneJoinHello, x25519KeyPair, type JoinHello, type PhoneJoinRequest, CliSessionRow, makeProtocolClient, MatterDetail, PERMISSION_SNAPSHOT_NOTICE, PlacesResponse, type CliSessionRowT, type NotebookPageResponseT } from '@wechat-cc/protocol'
 import { WECHAT_PERMISSION_INCOMPLETE } from '../../ports/wechat'
 import { routesForToken } from '../internal-api/route-tiers'
 import { REQUEST_SCHEMAS } from '../internal-api/schema'
@@ -39,7 +40,8 @@ import { serve } from '../../lib/runtime/http'
 import { openSqlite } from '../../lib/runtime/sqlite'
 import type { OutboundMsg } from './fake-ilink-server'
 import type { FakeSdkScript } from './fake-sdk'
-import { FAKE_ACCOUNT_EMAIL, FAKE_ACCOUNT_ID, FAKE_DEVICE_CODE, FAKE_REFRESH, FAKE_USER_CODE } from '../../test-support/fake-account-service'
+import { FAKE_ACCOUNT_EMAIL, FAKE_ACCOUNT_ID, FAKE_DEVICE_CODE, FAKE_REFRESH, FAKE_USER_CODE, fakeAccountAccessToken } from '../../test-support/fake-account-service'
+import { loadOrCreateRelayIdentity } from '../../features/phone'
 import type { ConnectionsSnapshot } from '../connections'
 
 /**
@@ -276,6 +278,31 @@ function desktopRequest(method: 'GET' | 'POST', path: string, body: unknown, cre
   })
 }
 
+async function joinPhone(d: RealShapedDaemon, computerId: string, key = x25519KeyPair()) {
+  const socket = d.phoneRelay.openJoin()
+  const incoming: unknown[] = []
+  socket.onMessage(raw => { incoming.push(JSON.parse(raw)) })
+  const next = async () => {
+    await expect.poll(() => incoming.length, { timeout: 5_000 }).toBeGreaterThan(0)
+    return incoming.shift()
+  }
+  const hello: JoinHello = { v: 1, type: 'hello', computerId,
+    nonce: b64uEncode(crypto.getRandomValues(new Uint8Array(16))), phonePub: b64uEncode(key.pub) }
+  socket.onOpen(() => socket.send(JSON.stringify(hello)))
+  const reply = await next()
+  if (!verifyPhoneJoinHello(hello, reply, Math.floor(Date.now() / 1000))) {
+    socket.close()
+    throw new Error('sandbox join handshake rejected')
+  }
+  const channel = makePhoneJoinChannel('phone', key.priv, hello, reply)
+  return {
+    key,
+    send: (message: PhoneJoinRequest) => socket.send(JSON.stringify(channel.seal(message))),
+    next: async () => PhoneJoinReply.parse(channel.open(await next())),
+    close: () => socket.close(),
+  }
+}
+
 let d: RealShapedDaemon
 
 const OPERATOR_GET_ROUTES = [...routesForToken('operator')].filter(key => key.startsWith('GET '))
@@ -421,6 +448,115 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
     expect(d.internet.hits('/v1/logout')).toBe(1)
     expect(existsSync(sessionPath)).toBe(false)
     expect((await desktop('GET', '/v1/account')).body).toEqual({ state: 'signed_out' })
+  })
+
+  it('account: new phone joins through WeChat, activates its token, and loses access on revocation', async () => {
+    await expect.poll(() => d.phoneRelay.controls().some(frame => 'join_cap' in frame)).toBe(true)
+    const computerId = loadOrCreateRelayIdentity(d.stateDir).id
+    const open: Awaited<ReturnType<typeof joinPhone>>[] = []
+    const start = async (key?: ReturnType<typeof x25519KeyPair>) => {
+      const phone = await joinPhone(d, computerId, key)
+      open.push(phone)
+      return phone
+    }
+    async function begin(accessToken = fakeAccountAccessToken(Date.now()), name = '新手机') {
+      const phone = await start()
+      const requestId = b64uEncode(crypto.getRandomValues(new Uint8Array(16)))
+      phone.send({ type: 'begin', requestId, phoneName: name, accessToken })
+      return { phone, requestId, first: await phone.next() }
+    }
+    const say = async (line: string, reply: string) => {
+      const before = d.ilink.outbox().length
+      d.sendText(d.owner, line)
+      await d.waitForOutbound(rows => rows.slice(before).some(m => m.chatId === d.owner && m.text === reply))
+    }
+    const status = { method: 'GET' as const, path: '/set/api/state' }
+    const devices = join(d.stateDir, 'settings-devices.json')
+    const reservations = join(d.stateDir, 'phone-join-reservations.json')
+    try {
+      const noAccount = await begin()
+      expect(noAccount.first).toMatchObject({ state: 'failed', error: 'join_unavailable' })
+      expect(d.internet.hits('/.well-known/jwks.json')).toBe(0)
+
+      expect((await desktop('POST', '/v1/account/login')).body.ok).toBe(true)
+      await expect.poll(async () => (await desktop('GET', '/v1/account')).body).toMatchObject({ state: 'signed_in', joined: true })
+      const other = await begin(fakeAccountAccessToken(Date.now(), { sub: 'u' + 'B'.repeat(24) }))
+      expect(other.first).toMatchObject({ state: 'failed', error: 'unauthorized' })
+      const expired = await begin(fakeAccountAccessToken(Date.now() - 901_000))
+      expect(expired.first).toMatchObject({ state: 'failed', error: 'unauthorized' })
+
+      const first = await begin()
+      expect(first.first).toMatchObject({ state: 'pending', checkCode: expect.stringMatching(/^P[A-HJ-NP-Z2-9]{5}$/) })
+      if (first.first.type !== 'status' || !first.first.checkCode) throw new Error('join pending status missing')
+      const { checkCode, expiresAt } = first.first
+      const wrongCode = checkCode.slice(0, -1) + (checkCode.endsWith('A') ? 'B' : 'A')
+      const beforeGroup = d.ilink.outbox().length
+      d.ilink.enqueueInbound({
+        from_user_id: d.owner, session_id: 'fixture@chatroom', create_time_ms: Date.now(),
+        message_type: 1, message_state: 2, context_token: 'ctx-owner-group',
+        item_list: [{ type: 1, msg_id: 'join-group-approval', text_item: { text: '允许 ' + checkCode } }],
+      })
+      const afterGroup = await d.waitForOutbound(rows => rows.slice(beforeGroup).some(m =>
+        m.chatId === d.owner && m.endpoint === 'sendmessage'))
+      expect(afterGroup.slice(beforeGroup).some(m => m.text === '已允许连接 新手机')).toBe(false)
+      await say('允许 ' + wrongCode, '码不对、请求已处理或已过期')
+      expect(Object.values(readJsonObject(devices)).some(row => typeof row === 'object' && row !== null && 'pendingJoin' in row)).toBe(false)
+      expect(existsSync(reservations)).toBe(false)
+      await say('允许 ' + checkCode.toLowerCase(), '已允许连接 新手机')
+      const offer = await first.phone.next()
+      expect(offer).toMatchObject({ type: 'offer', requestId: first.requestId, expiresAt })
+      if (offer.type !== 'offer') throw new Error('join offer missing')
+      expect(deviceIdOf(offer.deviceToken)).toBe(offer.deviceId)
+      expect(readJsonObject(devices)).not.toHaveProperty(offer.deviceToken)
+      expect(readJsonFile<Record<string, { pendingJoin: unknown }>>(reservations)[offer.deviceToken]?.pendingJoin)
+        .toEqual({ requestId: first.requestId, expiresAt })
+      const premature = makeProtocolClient({ open: d.phoneRelay.openPhone, token: offer.deviceToken })
+      try { await expect(premature.request(status)).rejects.toThrow('auth_failed') }
+      finally { premature.close() }
+
+      first.phone.close()
+      const resumed = await start(first.phone.key)
+      resumed.send({ type: 'resume', requestId: first.requestId, requestHash: offer.requestHash })
+      expect(await resumed.next()).toEqual(offer)
+      resumed.send({ type: 'received', requestId: first.requestId, requestHash: offer.requestHash, deviceId: offer.deviceId })
+      expect(await resumed.next()).toEqual({ type: 'status', requestId: first.requestId, state: 'paired' })
+      expect(readJsonFile<Record<string, object>>(devices)[offer.deviceToken]).toMatchObject({ id: offer.deviceId })
+      expect(existsSync(reservations)).toBe(false)
+      const regular = makeProtocolClient({ open: d.phoneRelay.openPhone, token: offer.deviceToken })
+      try {
+        expect((await regular.request(status)).status).toBe(200)
+        const unpair = await regular.request({ method: 'POST', path: '/set/api/apply', body: JSON.stringify({ op: 'unpair_self' }) })
+        expect(unpair.json()).toMatchObject({ ok: true })
+        await expect(regular.request(status)).rejects.toThrow('auth_failed')
+        expect(readJsonFile<Record<string, object>>(devices)).not.toHaveProperty(offer.deviceToken)
+        const audit = await desktop('GET', '/v1/events/list?chat_id=' + encodeURIComponent(d.owner))
+        expect(audit.status).toBe(200)
+        expect(audit.body.events).toContainEqual(expect.objectContaining({ kind: 'config_changed', trigger: 'settings_panel' }))
+      } finally { regular.close() }
+
+      const waiting = await begin(undefined, '等待手机')
+      expect(waiting.first).toMatchObject({ state: 'pending' })
+      const third = await begin(undefined, '第三部手机')
+      expect(third.first).toMatchObject({ state: 'pending' })
+      const fourth = await begin(undefined, '第四部手机')
+      expect(fourth.first).toMatchObject({ state: 'failed', error: 'rate_limited' })
+      expect(d.query('SELECT request_id FROM phone_join_seen WHERE account_id = ?', FAKE_ACCOUNT_ID)).toHaveLength(3)
+      expect(d.internet.hits('/.well-known/jwks.json')).toBe(1)
+
+      const realNow = Date.now
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 601_000)
+      try {
+        expect(await waiting.phone.next()).toMatchObject({ state: 'expired', error: 'expired' })
+        expect(await third.phone.next()).toMatchObject({ state: 'expired', error: 'expired' })
+        if (waiting.first.type !== 'status') throw new Error('join pending status missing')
+        await say('允许 ' + waiting.first.checkCode, '码不对、请求已处理或已过期')
+      } finally { clock.mockRestore() }
+      expect(JSON.stringify(d.log()).includes(offer.deviceToken)).toBe(false)
+    } finally {
+      for (const phone of open) phone.close()
+      await desktop('POST', '/v1/account/logout')
+    }
+    expect(unexpectedOutbound(d.fence.blocked())).toEqual([])
   })
 
   it('the desk: 「现在」那一列的两个接口在整只 daemon 上读得出来(名单 + 地方)', async () => {
@@ -2156,6 +2292,14 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
   it('account: the default configuration reports disabled', async () => {
     await d.stop()
     d = await startRealShapedDaemon()
+    await expect.poll(() => d.phoneRelay.logins()).toBeGreaterThan(0)
+    const disabledJoin = d.phoneRelay.openJoin()
+    try {
+      const error = new Promise<unknown>(resolve => disabledJoin.onMessage(raw => resolve(JSON.parse(raw))))
+      disabledJoin.onOpen(() => {})
+      expect(await error).toEqual({ error: 'join_unsupported' })
+      expect(d.phoneRelay.controls().some(frame => 'join_cap' in frame)).toBe(false)
+    } finally { disabledJoin.close() }
     const status = { state: 'disabled' }
     expect(await desktop('GET', '/v1/account')).toEqual({ status: 200, body: status })
     for (const operation of ['login', 'join', 'logout', 'login/cancel']) {

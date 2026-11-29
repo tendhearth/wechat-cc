@@ -11,6 +11,8 @@ import { topicsProjection } from '../../features/memory'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Db } from '../../lib/db'
+import { UNDER_TEST_RUNNER } from '../../lib/config'
+import type { AccountJoinPort } from '../../features/account'
 import { onWriteHint } from '../../lib/write-hints'
 import { loadAgentConfig } from '../../lib/agent-config'
 import type { Bootstrap } from '../bootstrap'
@@ -20,7 +22,7 @@ import type { makeMessagesStore } from '../../lib/messages-store'
 import type { MattersService } from '../../app/matters/service'
 import type { MemoryNightlyRuntime } from '../../features/memory'
 import { loadCompanionConfig } from '../../lib/companion-config'
-import { makePhoneChatId, makePhoneOwner, makePhoneChat, makePhoneEventsWiring, resolveRemoteRelay, makePhonePush, fanoutPush, makePhoneNotifier, deviceIdOf, currentPhoneClient, loadTunnelClient } from '../../features/phone'
+import { makePhoneJoin, phoneJoinRelaySupported, makePhoneChatId, makePhoneOwner, makePhoneChat, makePhoneEventsWiring, resolveRemoteRelay, makePhonePush, fanoutPush, makePhoneNotifier, deviceIdOf, currentPhoneClient, loadTunnelClient } from '../../features/phone'
 import { makePushGate } from '../speech/push-gate'
 import { makeMatterEventRefs } from '../../adapters/store/matter-event-refs'
 import { makeSayReceipts } from '../../adapters/store/say-receipts'
@@ -36,6 +38,7 @@ import { wireSettingsPanel, type WireSettingsPanelDeps } from './wire-settings-p
 import type { CompanionConverse } from './wire-converse'
 
 export interface WirePhoneDeps {
+  account?: AccountJoinPort
   /** 面板读的那几项(含 matters / workbench / stickers,手机这一簇自己也用)。 */
   opts: WireSettingsPanelDeps['opts']
   stateDir: string
@@ -163,6 +166,9 @@ const settingsPanel = wireSettingsPanel({
   phone: { remoteCfg, remoteTunnel, push: phonePush, owner: phoneOwner, chat: phoneChat },
 })
 late.panel = settingsPanel
+const phoneJoin = relay && d.account?.enabled && phoneJoinRelaySupported(relay.daemonUrl, UNDER_TEST_RUNNER)
+  ? makePhoneJoin({ db, account: d.account, identity: relay.identity, devices: settingsPanel.joinCredentials, log })
+  : null
 
 // 远程中继隧道 daemon leg — dials the relay out (NAT-piercing); phone
 // reaches it via the SAME settingsPanel.handleRequest. OFF unless
@@ -214,6 +220,7 @@ if (relay) {
       daemonId: relay.identity.id,
       relayUrl: relay.daemonUrl,
       login: relay.identity,
+      ...(phoneJoin ? { phoneJoin } : {}),
       onLogin: () => phonePush?.resync(),
       onControl: (m) => phonePush?.onControl(m),
     })
@@ -245,7 +252,7 @@ if (relay) {
 phoneLc.add('settings-panel', () => settingsPanel.stop())
 
   return {
-    appPush, companionApp, phoneChat, settingsPanel,
+    appPush, companionApp, phoneChat, settingsPanel, phoneJoin,
     /** 关机:按固定顺序停隧道 / notifier / 订阅 / 面板,放掉媒体镜像那个单槽回调。 */
     stop: () => phoneLc.stop(),
   }

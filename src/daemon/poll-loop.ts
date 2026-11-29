@@ -9,6 +9,7 @@
  * transient errors. stop() flips a shared flag and awaits all in-flight loops.
  */
 
+import { isWechatGroupId } from '../lib/ilink'
 import type { InboundMsg } from '../domain/prompt-format'
 import type { Account } from './ilink-glue'
 import { nextBackoffMs } from './health/backoff'
@@ -179,6 +180,7 @@ export function parseUpdates(
     const inbound: InboundMsg = {
       chatId: fromUserId,
       userId: fromUserId,
+      wechatChatType: [fromUserId, msg.to_user_id, msg.session_id].some(isWechatGroupId) ? 'group' : 'direct',
       userName: deps.resolveUserName(fromUserId),
       text: textParts.join('\n') || '(non-text message)',
       msgType,

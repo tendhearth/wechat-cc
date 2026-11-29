@@ -10,9 +10,9 @@
  *  - `fenceNetwork`:把 `fetch` / `WebSocket` 包一层,只放行本机(127.0.0.1 / localhost / ::1),往外的一律当场失败
  *    并记下来 —— 沙盒「不出网」是被强制的,不是靠自觉;记下来的那张单子让测试能断言「这次开机没想往外打」。
  */
-import type { ProtocolSocket } from '@wechat-cc/protocol'
+import { b64uEncode, type ProtocolSocket } from '@wechat-cc/protocol'
 import {
-  FAKE_ACCOUNT_EMAIL, FAKE_ACCOUNT_ID, FAKE_DEVICE_CODE, FAKE_REFRESH, FAKE_NONCE,
+  FAKE_ACCOUNT_EMAIL, FAKE_ACCOUNT_ID, FAKE_ACCOUNT_JWK, FAKE_DEVICE_CODE, FAKE_REFRESH, FAKE_NONCE,
   fakeAccountCredentials, fakeDeviceCode, verifyFakeComputerJoin,
 } from '../../test-support/fake-account-service'
 import { serve, type Server } from '../../lib/runtime/http'
@@ -68,6 +68,9 @@ function fakeAccountEndpoint() {
   let challengedComputer: string | undefined
   return async (req: Request, url: URL): Promise<Response> => {
     const route = req.method + ' ' + url.pathname
+    if (route === 'GET /.well-known/jwks.json') {
+      return Response.json({ keys: [FAKE_ACCOUNT_JWK] }, { headers: { 'cache-control': 'public, max-age=300' } })
+    }
     if (route === 'POST /v1/device/code') return Response.json(fakeDeviceCode(url.origin, 1))
     if (route === 'POST /v1/device/token') {
       const body = await req.json() as { device_code?: string }
@@ -111,7 +114,7 @@ export function startFakeInternet(): FakeInternet {
       const url = new URL(req.url)
       const path = url.pathname
       hits.set(path, (hits.get(path) ?? 0) + 1)
-      if (path.startsWith('/v1/')) return account(req, url)
+      if (path.startsWith('/v1/') || path === '/.well-known/jwks.json') return account(req, url)
       if (path === '/generate_204') return new Response(null, { status: 204 })
       // TEST-NET-3(RFC 5737),不是谁真的地址
       if (path === '/ip') return new Response('203.0.113.7', { headers: { 'content-type': 'text/plain' } })
@@ -178,6 +181,7 @@ export interface FakePhoneRelay {
   /** 登录成功过几次(daemon 的隧道客户端连上并签了 challenge)。 */
   logins(): number
   openPhone(): ProtocolSocket
+  openJoin(): ProtocolSocket
   /** daemon 发上来的控制消息(登录 / ping 以外的:push_sync、push_reg、push …),按到达先后。看 App 推送真发出去没有。 */
   controls(): ReadonlyArray<Record<string, unknown>>
   stop(): void
@@ -187,8 +191,11 @@ export interface FakePhoneRelay {
 export function startFakePhoneRelay(): FakePhoneRelay {
   let logins = 0
   let nextStream = 0
+  let joinCap = false
   let sendToDaemon: ((raw: string) => void) | undefined
-  const phones = new Map<string, (raw: string) => void>()
+  type Leg = { message(raw: string): void; closed(): void }
+  const phones = new Map<string, Leg>()
+  const joins = new Map<string, Leg>()
   const controls: Array<Record<string, unknown>> = []
   const server = Bun.serve({
     port: 0,
@@ -204,13 +211,28 @@ export function startFakePhoneRelay(): FakePhoneRelay {
         try { msg = JSON.parse(String(raw)) as Record<string, unknown> } catch { return }
         if (typeof msg.sig === 'string' && typeof msg.pub === 'string') {
           logins++
+          joinCap = false
           sendToDaemon = raw => { ws.send(raw) }
           ws.send(JSON.stringify({ login_ok: true }))
           return
         }
         if ('ping' in msg) { ws.send(JSON.stringify({ pong: msg.ping })); return }
         if (typeof msg.stream === 'string' && 'frame' in msg) {
-          phones.get(msg.stream)?.(JSON.stringify(msg.frame))
+          phones.get(msg.stream)?.message(JSON.stringify(msg.frame))
+          return
+        }
+        if ('join_cap' in msg) joinCap = true
+        const joinOut = msg.join_out as { flow: string; frame: unknown } | undefined
+        if (joinOut) { joins.get(joinOut.flow)?.message(JSON.stringify(joinOut.frame)); return }
+        const joinClose = msg.join_close as { flow: string } | undefined
+        if (joinClose) {
+          joins.get(joinClose.flow)?.closed()
+          joins.delete(joinClose.flow)
+          return
+        }
+        if (typeof msg.stream === 'string' && msg.close === true) {
+          phones.get(msg.stream)?.closed()
+          phones.delete(msg.stream)
           return
         }
         controls.push(msg)
@@ -219,23 +241,39 @@ export function startFakePhoneRelay(): FakePhoneRelay {
       },
     },
   })
+  function openLeg(join: boolean): ProtocolSocket {
+    const stream = join ? b64uEncode(crypto.getRandomValues(new Uint8Array(16))) : `sandbox-phone-${++nextStream}`
+    const legs = join ? joins : phones
+    const callbacks: Leg = { message: () => {}, closed: () => {} }
+    legs.set(stream, callbacks)
+    return {
+      send(raw) {
+        if (!legs.has(stream)) return
+        const frame: unknown = JSON.parse(raw)
+        sendToDaemon?.(JSON.stringify(join ? { join_in: { flow: stream, frame } } : { stream, frame }))
+      },
+      close() {
+        if (!legs.delete(stream)) return
+        sendToDaemon?.(JSON.stringify(join ? { join_close: { flow: stream } } : { stream, closed: true }))
+      },
+      onOpen: cb => queueMicrotask(() => {
+        cb()
+        if (join && (!sendToDaemon || !joinCap)) {
+          callbacks.message(JSON.stringify({ error: sendToDaemon ? 'join_unsupported' : 'daemon_offline' }))
+          callbacks.closed()
+          legs.delete(stream)
+        }
+      }),
+      onMessage: cb => { callbacks.message = cb },
+      onClose: cb => { callbacks.closed = cb },
+    }
+  }
   return {
     url: `ws://127.0.0.1:${server.port}`,
     logins: () => logins,
     controls: () => [...controls],
-    openPhone() {
-      const stream = `sandbox-phone-${++nextStream}`
-      return {
-        send: raw => sendToDaemon?.(JSON.stringify({ stream, frame: JSON.parse(raw) })),
-        close() {
-          phones.delete(stream)
-          sendToDaemon?.(JSON.stringify({ stream, closed: true }))
-        },
-        onOpen: cb => queueMicrotask(cb),
-        onMessage: cb => { phones.set(stream, cb) },
-        onClose() {},
-      }
-    },
+    openPhone() { return openLeg(false) },
+    openJoin() { return openLeg(true) },
     stop: () => server.stop(true),
   }
 }

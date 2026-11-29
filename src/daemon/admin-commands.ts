@@ -120,6 +120,10 @@ export interface AdminCommandsDeps {
    * 缺省(没接)⇒ 「自改」命令老实说这台机器没接,而不是假装在跑。
    */
   selfChange?: SelfChangeSpawner
+  phoneJoin?: {
+    authorized(msg: InboundMsg): boolean
+    allow(code: string, authorized: () => boolean): Promise<import('../features/phone').PhoneJoinDecision> | undefined
+  }
 }
 
 export interface AdminCommands {
@@ -312,6 +316,8 @@ interface AdminRow {
   id: string
   /** 显式命令写法(非主人发也要回一句「只有主人能用」)。斜杠开头的不用标,isExplicitAdminCommand 按前缀认。 */
   explicit?: true
+  wechatOnly?: true
+  authorized?(deps: AdminCommandsDeps, msg: InboundMsg): boolean
   match(text: string, ctx: AdminCtx): unknown
   run(deps: AdminCommandsDeps, msg: InboundMsg, m: any): Promise<void>
   background?: true
@@ -340,6 +346,8 @@ const ADMIN_ROWS: readonly AdminRow[] = [
   { id: 'hearth.apply', match: t => HEARTH_APPLY_RE.exec(t)?.[1] ?? null, run: (d, msg, id: string) => runHearthApply(d, msg, id) },
   { id: 'hearth.help', match: t => HEARTH_HELP_RE.test(t) || null, run: (d, msg) => sendHearthHelp(d, msg.chatId) },
   { id: 'rules.toggle', match: t => { const m = RULES_TOGGLE_RE.exec(t); return m ? { on: /打开|开启/.test(m[1]!) } : null }, run: (d, msg, m: { on: boolean }) => runRulesToggle(d, msg.chatId, m.on) },
+  { id: 'phone-join-allow', wechatOnly: true, match: t => /^允许[ \t]+(P[A-HJ-NP-Z2-9]{5})$/i.exec(t.trim())?.[1]?.toUpperCase() ?? null,
+    authorized: (d, msg) => d.phoneJoin?.authorized(msg) ?? false, run: runPhoneJoinAllow },
   { id: 'botname', match: t => { const m = t.match(BOTNAME_RE); return m ? { arg: m[1]?.trim() ?? '' } : null }, run: (d, msg, m: { arg: string }) => runBotname(d, msg.chatId, m.arg) },
 ]
 /** 给测试:行 id 与先后。 */
@@ -367,11 +375,15 @@ export function makeAdminCommands(deps: AdminCommandsDeps): AdminCommands {
   }
   return {
     // 非主人:只认明确的命令写法(回一句「只有主人能用」);日常说法不认领,交给模型(重构第二批步 3a,§1.5 bug 4)
-    probe(msg) { const t = msg.text.trim(); return isAdminCommandText(t, knownHands()) && (deps.isAdmin(msg.chatId) || isExplicitAdminCommand(t)) },
+    probe(msg) {
+      const text = msg.text.trim()
+      const hit = rowFor(text)
+      return !!hit && (hit.row.authorized?.(deps, msg) ?? true) && (deps.isAdmin(msg.chatId) || isExplicitAdminCommand(text))
+    },
     async handle(msg) {
       const text = msg.text.trim()
       const hit = rowFor(text)
-      if (!hit) return false
+      if (!hit || !(hit.row.authorized?.(deps, msg) ?? true)) return false
       if (!deps.isAdmin(msg.chatId)) {
         if (!isExplicitAdminCommand(text)) return false
         await ownerOnly(msg, text)
@@ -388,10 +400,11 @@ export function makeAdminCommands(deps: AdminCommandsDeps): AdminCommands {
           handle: async (msg) => { await ownerOnly(msg, t(msg)); return true } },
         ...ADMIN_ROWS.map((row): WechatCommand => ({
           id: `admin.${row.id}`, group: 'admin',
-          probe: (msg) => deps.isAdmin(msg.chatId) && row.match(t(msg), { handNames: knownHands() }) != null,
-          handle: async (msg) => {
+          probe: (msg) => deps.isAdmin(msg.chatId) && (row.authorized?.(deps, msg) ?? true) && row.match(t(msg), { handNames: knownHands() }) != null,
+          handle: async (msg, turn) => {
+            if (row.wechatOnly && turn?.origin !== undefined) return false
             const m = row.match(t(msg), { handNames: knownHands() })
-            if (m == null) return false
+            if (m == null || !(row.authorized?.(deps, msg) ?? true)) return false
             await runRow(row, msg, m)
             return true
           },
@@ -401,12 +414,23 @@ export function makeAdminCommands(deps: AdminCommandsDeps): AdminCommands {
   }
 }
 
+async function runPhoneJoinAllow(deps: AdminCommandsDeps, msg: InboundMsg, code: string) {
+  const result = await deps.phoneJoin?.allow(code, () => deps.phoneJoin?.authorized(msg) ?? false)
+  await replyAdmin(deps, msg.chatId, result?.ok
+    ? `已允许连接 ${result.phoneName}`
+    : '码不对、请求已处理或已过期')
+}
+
+async function replyAdmin(deps: AdminCommandsDeps, chatId: string, text: string) {
+  await deps.sendMessage(chatId, text).catch(() => {})
+}
+
 /** 「有哪些手」:列出已配对的手(以前写在 handle 的 if 链里)。 */
 async function sendHandsList(deps: AdminCommandsDeps, chatId: string): Promise<void> {
   const hands = deps.listHands?.() ?? []
-  await deps.sendMessage(chatId, hands.length
+  await replyAdmin(deps, chatId, hands.length
     ? `已配对的手:\n${hands.map(h => `· ${h.name}${h.name === h.id ? '' : `(${h.id})`} → ${h.url ?? '没有地址'}`).join('\n')}\n\n说「让${hands[0]!.name} 看看…」就派给它。`
-    : '还没配对任何手。在那台机器上跑 `wechat-cc hand invite`,把它给出的码粘到这里。').catch(() => {})
+    : '还没配对任何手。在那台机器上跑 `wechat-cc hand invite`,把它给出的码粘到这里。')
 }
 
 /** 「放行规则关掉 / 打开」:主人当面点的操作,回的是这一句(speech-send 守卫里算 reply)。 */

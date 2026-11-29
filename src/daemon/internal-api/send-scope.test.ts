@@ -306,7 +306,8 @@ describe('send routes over HTTP — chat scope', () => {
     const blocked = { ok: false, error: 'credential_file_blocked' }
     mkdirSync(join(stateDir, 'backups', 'restore-undo-test'), { recursive: true })
     const paths = ['account-session.json', '.account-session.json.123.123456789abc.tmp',
-      'relay-identity.json', 'settings-devices.json', 'backups/wechat-cc-backup-test.tar.gz',
+      'relay-identity.json', 'settings-devices.json', 'phone-join-reservations.json',
+      '.phone-join-reservations.json.123.aabbccddeeff.tmp', 'backups/wechat-cc-backup-test.tar.gz',
       'backups/restore-undo-test/mailbox-key.json'].map(name => join(stateDir, name))
     for (const path of paths) writeFileSync(path, 'synthetic credential')
     const normal = join(stateDir, 'note.txt')

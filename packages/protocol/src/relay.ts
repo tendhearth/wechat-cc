@@ -10,34 +10,14 @@
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import z from 'zod'
+import { PhoneJoinCapability, PhoneJoinClose, PhoneJoinIn, PhoneJoinOut } from './phone-join'
 import { b64uDecode, b64uEncode } from './b64u'
 
-const B32 = 'abcdefghijklmnopqrstuvwxyz234567'
+import { relayIdFromPub, RELAY_ID_RE } from './relay-id'
+export { base32Lower, relayIdFromPub, RELAY_ID_RE } from './relay-id'
 
-export function base32Lower(bytes: Uint8Array): string {
-  let out = ''
-  let bits = 0
-  let value = 0
-  for (const b of bytes) {
-    value = ((value << 8) | b) & 0xffff
-    bits += 8
-    while (bits >= 5) {
-      out += B32[(value >>> (bits - 5)) & 31]
-      bits -= 5
-    }
-  }
-  if (bits > 0) out += B32[(value << (5 - bits)) & 31]
-  return out
-}
-
-export const RELAY_ID_RE = /^r[a-z2-7]{26}$/
 export const RELAY_SUBPROTOCOL = 'wcc.relay.v2'
 export const relayIdProtocol = (id: string): string => `id.${id}`
-
-export function relayIdFromPub(pub: Uint8Array): string {
-  if (pub.length !== 32) throw new Error('relay_pub_length')
-  return 'r' + base32Lower(sha256(pub)).slice(0, 26)
-}
 
 export function relayKeyPair(seed?: Uint8Array): { seed: Uint8Array; pub: Uint8Array } {
   const s = seed ?? crypto.getRandomValues(new Uint8Array(32))
@@ -78,7 +58,7 @@ export function verifyRelayLogin(daemonId: string, challenge: string, pub: strin
   }
 }
 
-export const RELAY_ERRORS = ['daemon_offline', 'frame_too_large', 'rate_limited', 'quota_exceeded', 'too_many_streams', 'login_failed', 'handshake_timeout'] as const
+export const RELAY_ERRORS = ['daemon_offline', 'frame_too_large', 'rate_limited', 'quota_exceeded', 'too_many_streams', 'login_failed', 'handshake_timeout', 'join_unsupported'] as const
 export type RelayError = (typeof RELAY_ERRORS)[number]
 
 /** apns_sandbox:Xcode 调试包拿到的是沙盒 token,要打 api.sandbox.push.apple.com(计划裁决 1)。 */
@@ -106,6 +86,7 @@ export const PUSH_SYNC_MAX_DEVICES = 64
  * `push_sync`:daemon 每次登录后先发的权威设备清单 —— 房间删掉不在单子上的所有 `reg:*`,再逐个 push_reg。
  */
 export const DaemonControl = z.union([
+  PhoneJoinCapability, PhoneJoinOut, PhoneJoinClose,
   z.object({ pub: z.string().max(128), sig: z.string().max(256) }),
   z.object({ push_reg: z.object({ device: Device, platform: PushPlatform, token: z.string().max(4096) }) }),
   z.object({ push_unreg: z.object({ device: Device }) }),
@@ -115,6 +96,7 @@ export const DaemonControl = z.union([
 export type DaemonControlT = z.infer<typeof DaemonControl>
 
 export const RoomControl = z.union([
+  PhoneJoinIn, PhoneJoinClose,
   z.object({ challenge: z.string(), ts: z.number() }),
   z.object({ login_ok: z.literal(true) }),
   z.object({ push_result: z.object({ device: Device, ok: z.boolean(), code: z.string(), ref: Ref.optional() }) }),
@@ -122,3 +104,10 @@ export const RoomControl = z.union([
   z.object({ error: z.string() }),
 ])
 export type RoomControlT = z.infer<typeof RoomControl>
+
+export function isStrictEd25519PublicKey(bytes: Uint8Array): boolean {
+  try {
+    const point = ed25519.Point.fromBytes(bytes)
+    return !point.isSmallOrder() && point.isTorsionFree()
+  } catch { return false }
+}

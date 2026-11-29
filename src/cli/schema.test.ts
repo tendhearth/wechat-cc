@@ -515,6 +515,12 @@ describe('EventsListOutput', () => {
       ],
     }).success).toBe(true)
   })
+  it('accepts the settings and configuration audit kind already stored by the daemon', () => {
+    expect(EventsListOutput.safeParse({ ok: true, events: [{
+      id: 'evt_config', ts: '2026-05-07T10:00:00.000Z', kind: 'config_changed',
+      trigger: 'settings_panel', reasoning: '随身 CC:设备自己解除配对',
+    }] }).success).toBe(true)
+  })
   it('accepts ok:true with an empty events array', () => {
     expect(EventsListOutput.safeParse({ ok: true, events: [] }).success).toBe(true)
   })

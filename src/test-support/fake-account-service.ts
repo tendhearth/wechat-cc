@@ -1,17 +1,35 @@
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { relayIdFromPub } from '@wechat-cc/protocol'
 
-export const FAKE_ACCOUNT_ID = 'u-fake-account'
+export const FAKE_ACCOUNT_ID = 'u' + 'A'.repeat(24)
 export const FAKE_ACCOUNT_EMAIL = 'sandbox@example.invalid'
 export const FAKE_USER_CODE = 'ABCD-EFGH'
 export const FAKE_DEVICE_CODE = 'D'.repeat(43)
 export const FAKE_NONCE = 'N'.repeat(43)
 export const FAKE_REFRESH = 'R'.repeat(43)
 
+export function makeFakeAccountIssuer(kid: string) {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid, alg: 'EdDSA', use: 'sig' }
+  return {
+    jwk,
+    token(now: number, overrides: Record<string, unknown> = {}, headers: Record<string, unknown> = {}) {
+      const iat = Math.floor(now / 1000)
+      const claims = { iss: 'https://account.tendhearth.com', aud: 'tendhearth-cc', sub: FAKE_ACCOUNT_ID,
+        sid: Buffer.alloc(32, 9).toString('base64url'), iat, exp: iat + 900, ...overrides }
+      const header = { alg: 'EdDSA', typ: 'JWT', kid, ...headers }
+      const signed = [header, claims].map(value => Buffer.from(JSON.stringify(value)).toString('base64url')).join('.')
+      return signed + '.' + sign(null, Buffer.from(signed), privateKey).toString('base64url')
+    },
+  }
+}
+
+const issuer = makeFakeAccountIssuer('sandbox')
+export const FAKE_ACCOUNT_JWK = issuer.jwk
+export const fakeAccountAccessToken = issuer.token
+
 export function fakeAccountCredentials(now: number, refresh = FAKE_REFRESH) {
-  const claims = { sub: FAKE_ACCOUNT_ID, exp: Math.floor(now / 1000) + 900 }
-  return { access_token: `eyJhbGciOiJFZERTQSJ9.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.fake-signature`,
-    refresh_token: refresh, token_type: 'Bearer', expires_in: 900 }
+  return { access_token: fakeAccountAccessToken(now), refresh_token: refresh, token_type: 'Bearer', expires_in: 900 }
 }
 
 export function fakeDeviceCode(origin: string, interval = 5, userCode = FAKE_USER_CODE) {

@@ -12,15 +12,46 @@
  * 时才清手机流;被替换的、没登录的 socket 断开什么也不动。
  */
 import { DurableObject } from 'cloudflare:workers'
-import { b64uEncode, DaemonControl, pushTokenValid, RELAY_SUBPROTOCOL, verifyRelayLogin, type PushPlatformT, type RelayError, type SealedPush } from '@wechat-cc/protocol'
+import { b64uEncode, DaemonControl, JOIN_MAX_FRAME_BYTES, PhoneJoinFromDaemon, PhoneJoinInputFrame, pushTokenValid, RELAY_SUBPROTOCOL, verifyRelayLogin, type PushPlatformT, type RelayError, type SealedPush } from '@wechat-cc/protocol'
 import { limitsFrom, makeBucket, utcDay, utf8Len, type Limits, type TokenBucket } from './limits'
 import { count } from './metrics'
 import { sendPush, type PushOutcome } from './push'
 
-export type DaemonAtt = { role: 'daemon'; id: string; challenge: string; openedAt: number; authed: boolean; authedAt: number; replaced: boolean }
+export type DaemonAtt = { role: 'daemon'; id: string; challenge: string; openedAt: number; authed: boolean; authedAt: number; replaced: boolean; generation?: string; join?: boolean }
 /** openedAt / established:daemon 往这条流回过一帧 = 握手完成;没完成的流到 phoneHandshakeMs 就关(2026-10-10)。 */
 export type PhoneAtt = { role: 'phone'; stream: string; rejected?: boolean; openedAt?: number; established?: boolean }
-export type Att = DaemonAtt | PhoneAtt
+type JoinAtt = {
+  role: 'join'; flow: string; daemon: string; openedAt: number; idleAt: number; phaseAt: number
+  phase: 'hello' | 'reply' | 'first' | 'live' | 'closed'
+  budget: JoinBudget
+}
+type JoinBudget = { tokens: number; at: number }
+export type Att = DaemonAtt | PhoneAtt | JoinAtt
+
+const JOIN_LIMIT = 4
+const JOIN_OPENS_PER_MINUTE = 30
+// Six accepted opens per source per room in 60s allows an initial attempt and
+// five reconnects, while one source can spend at most one fifth of the room budget.
+const JOIN_OPENS_PER_SOURCE = 6
+const JOIN_OPEN_WINDOW_MS = 60_000
+const JOIN_OPENS_KEY = 'join:opens'
+type JoinOpen = { at: number; source: string }
+type StoredJoinOpen = number | JoinOpen // Older rooms stored only the timestamp.
+const openedAt = (open: StoredJoinOpen) => typeof open === 'number' ? open : open.at
+
+const JOIN_FIRST_MS = 5_000
+const JOIN_HANDSHAKE_MS = 15_000
+const JOIN_IDLE_MS = 45_000
+const JOIN_TOTAL_MS = 660_000
+
+const joinDue = (a: JoinAtt) => Math.min(a.openedAt + JOIN_TOTAL_MS, a.idleAt + JOIN_IDLE_MS, a.phaseAt)
+function useJoinBudget(budget: JoinBudget, now: number) {
+  budget.tokens = Math.min(8, budget.tokens + Math.max(0, now - budget.at) * 0.004)
+  budget.at = now
+  if (budget.tokens < 1) return false
+  budget.tokens--
+  return true
+}
 
 export function expiredLogins(atts: readonly DaemonAtt[], now: number, timeoutMs: number): DaemonAtt[] {
   return atts.filter(a => !a.authed && a.openedAt + timeoutMs <= now)
@@ -38,7 +69,7 @@ export class Room extends DurableObject<Env> {
     super(ctx, env)
     this.limits = limitsFrom(env)
     // daemon 心跳用固定串,边缘直接回、不唤醒房间(tunnel-client 发 {"ping":1})。
-    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"ping":1}', '{"pong":1}'))
+    this.updateHeartbeatMode()
   }
 
   protected att(ws: WebSocket): Att | null {
@@ -73,6 +104,7 @@ export class Room extends DurableObject<Env> {
     const id = req.headers.get('x-relay-id') ?? ''
     if (role === 'daemon') return this.openDaemon(id)
     if (role === 'phone') return this.onPhoneOpen()
+    if (role === 'join') return this.ctx.blockConcurrencyWhile(() => this.openJoin(req.headers.get('cf-connecting-ip')))
     return new Response('bad role', { status: 400 })
   }
 
@@ -124,13 +156,31 @@ export class Room extends DurableObject<Env> {
         this.fail(ws, 'handshake_timeout', 1008)
       } else next = Math.min(next ?? Infinity, a.openedAt! + this.limits.phoneHandshakeMs)
     }
-    if (next !== null) await this.ctx.storage.setAlarm(next)
+    for (const [ws, a] of this.joinSockets()) {
+      const due = joinDue(a)
+      if (due <= now) this.closeJoin(ws, a, this.currentDaemon())
+      else next = Math.min(next ?? Infinity, due)
+    }
+    await this.ctx.blockConcurrencyWhile(async () => {
+      const opens = await this.ctx.storage.get<StoredJoinOpen[]>(JOIN_OPENS_KEY)
+      if (opens) {
+        const recent = this.recentJoinOpens(opens, now)
+        if (recent.length === 0) await this.ctx.storage.delete(JOIN_OPENS_KEY)
+        else {
+          if (recent.length !== opens.length) await this.ctx.storage.put(JOIN_OPENS_KEY, recent)
+          next = Math.min(next ?? Infinity, openedAt(recent[0]!) + JOIN_OPEN_WINDOW_MS)
+        }
+      }
+      if (next !== null) await this.scheduleAlarm(next)
+    })
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    if (typeof message !== 'string') return   // 协议全是 JSON 文本
     const a = this.att(ws)
     if (!a) return
+    if (a.role === 'join') { await this.onJoinMessage(ws, a, message); return }
+    if (typeof message !== 'string') return   // 协议全是 JSON 文本
+    if (message === '{"ping":1}') { this.sendJson(ws, { pong: 1 }); return }
     if (a.role === 'phone') { await this.onPhoneMessage(ws, a, message); return }
     if (!a.authed) { if (!a.replaced) this.onLogin(ws, a, message); return }   // 被挤掉的未登录 socket:什么也不做
     await this.onDaemonData(ws, message)
@@ -149,11 +199,14 @@ export class Room extends DurableObject<Env> {
       if (old === ws) continue
       const oa = this.att(old)
       if (oa?.role === 'daemon' && oa.authed && !oa.replaced) {
-        old.serializeAttachment({ ...oa, replaced: true })
+        for (const [join, ja] of this.joinSockets()) {
+          if (ja.daemon === oa.generation) this.closeJoin(join, ja, null, 'daemon_offline')
+        }
+        old.serializeAttachment({ ...oa, replaced: true, join: false })
         try { old.close(4000, 'replaced') } catch { /* 已经关了 */ }
       }
     }
-    ws.serializeAttachment({ ...a, authed: true, authedAt: Date.now(), challenge: '' })
+    ws.serializeAttachment({ ...a, authed: true, authedAt: Date.now(), challenge: '', generation: this.joinId() })
     count(this.env, 'daemon_login')
     this.sendJson(ws, { login_ok: true })
   }
@@ -163,11 +216,152 @@ export class Room extends DurableObject<Env> {
     const a = this.att(ws)
     if (!a) return
     if (a.role === 'phone') { this.onPhoneClose(ws, a); return }
-    if (a.authed && !a.replaced && !this.currentDaemon(ws)) this.onDaemonGone()
+    if (a.role === 'join') { this.closeJoin(ws, a, this.currentDaemon()); return }
+    if (a.authed && !a.replaced && !this.currentDaemon(ws)) {
+      for (const [join, ja] of this.joinSockets()) this.closeJoin(join, ja, null, 'daemon_offline')
+      this.onDaemonGone()
+    }
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
     await this.webSocketClose(ws, 1011)
+  }
+
+  // Cloudflare's automatic reply covers every socket in the object. While
+  // joins are open, handle the legacy heartbeat here so they receive only join frames.
+  private updateHeartbeatMode() {
+    if (this.joinSockets().length) this.ctx.setWebSocketAutoResponse()
+    else this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"ping":1}', '{"pong":1}'))
+  }
+
+  private joinId() {
+    return b64uEncode(crypto.getRandomValues(new Uint8Array(16)))
+  }
+
+  private async scheduleAlarm(due: number) {
+    const current = await this.ctx.storage.getAlarm()
+    if (current === null || current > due) await this.ctx.storage.setAlarm(due)
+  }
+
+  private joinSockets(tag = 'join'): Array<[WebSocket, JoinAtt]> {
+    return this.ctx.getWebSockets(tag).flatMap(ws => {
+      const a = this.att(ws)
+      return a?.role === 'join' && a.phase !== 'closed' ? [[ws, a]] : []
+    })
+  }
+
+  private recentJoinOpens(opens: StoredJoinOpen[], now: number) {
+    return opens.filter(open => openedAt(open) > now - JOIN_OPEN_WINDOW_MS)
+  }
+
+  private async openJoin(ip: string | null) {
+    const pair = new WebSocketPair()
+    const response = new Response(null, { status: 101, webSocket: pair[0] })
+    const reject = (error: RelayError, closeCode: number) => {
+      this.ctx.acceptWebSocket(pair[1])
+      this.fail(pair[1], error, closeCode)
+      return response
+    }
+    const daemon = this.currentDaemon()
+    const da = daemon && this.att(daemon)
+    if (!daemon) return reject('daemon_offline', 1011)
+    if (da?.role !== 'daemon' || !da.join || !da.generation) return reject('join_unsupported', 1008)
+    if (this.joinSockets().length >= JOIN_LIMIT) return reject('too_many_streams', 1013)
+
+    // Persist bounded rolling budgets across hibernation. The room ID scopes
+    // the source digest and the original address stays in the request.
+    const source = b64uEncode(new Uint8Array(await crypto.subtle.digest('SHA-256',
+      new TextEncoder().encode(da.id + ':' + (ip ?? '')))))
+    const now = Date.now()
+    const recent = this.recentJoinOpens(await this.ctx.storage.get<StoredJoinOpen[]>(JOIN_OPENS_KEY) ?? [], now)
+    if (recent.filter(open => typeof open !== 'number' && open.source === source).length >= JOIN_OPENS_PER_SOURCE ||
+        recent.length >= JOIN_OPENS_PER_MINUTE) return reject('rate_limited', 1008)
+
+    const flow = this.joinId()
+    const a: JoinAtt = { role: 'join', flow, daemon: da.generation, openedAt: now, idleAt: now,
+      phaseAt: now + JOIN_FIRST_MS, phase: 'hello', budget: { tokens: 8, at: now } }
+    await this.scheduleAlarm(Math.min(joinDue(a), (recent.length ? openedAt(recent[0]!) : now) + JOIN_OPEN_WINDOW_MS))
+    await this.ctx.storage.put(JOIN_OPENS_KEY, [...recent, { at: now, source } satisfies JoinOpen])
+    this.ctx.acceptWebSocket(pair[1], ['join', flow])
+    pair[1].serializeAttachment(a)
+    this.updateHeartbeatMode()
+    return response
+  }
+
+  private sameJoinDaemon(daemon: WebSocket | null, a: JoinAtt) {
+    const da = daemon && this.att(daemon)
+    return da?.role === 'daemon' && da.join === true && da.generation === a.daemon
+  }
+
+  private closeJoin(ws: WebSocket, a: JoinAtt, daemon: WebSocket | null, error?: RelayError) {
+    if (a.phase === 'closed') return
+    ws.serializeAttachment({ ...a, phase: 'closed' } satisfies JoinAtt)
+    this.updateHeartbeatMode()
+    if (daemon && this.sameJoinDaemon(daemon, a)) this.sendJson(daemon, { join_close: { flow: a.flow } })
+    if (error) this.fail(ws, error, 1008)
+    else { try { ws.close(1000) } catch { /* already closing */ } }
+  }
+
+  private async onJoinMessage(ws: WebSocket, a: JoinAtt, raw: string | ArrayBuffer) {
+    if (a.phase === 'closed') return
+    const now = Date.now()
+    const daemon = this.currentDaemon()
+    if (!daemon || !this.sameJoinDaemon(daemon, a)) { this.closeJoin(ws, a, null, 'daemon_offline'); return }
+    if (joinDue(a) <= now || typeof raw !== 'string') { this.closeJoin(ws, a, daemon); return }
+    if (utf8Len(raw) > JOIN_MAX_FRAME_BYTES) { this.closeJoin(ws, a, daemon, 'frame_too_large'); return }
+    if (!useJoinBudget(a.budget, now)) { this.closeJoin(ws, a, daemon, 'rate_limited'); return }
+    let parsed: unknown
+    try { parsed = JSON.parse(raw) } catch { this.closeJoin(ws, a, daemon); return }
+    const frame = PhoneJoinInputFrame.safeParse(parsed)
+    if (!frame.success || a.phase === 'reply' || (a.phase === 'hello') !== (frame.data.type === 'hello')) {
+      this.closeJoin(ws, a, daemon)
+      return
+    }
+    if (a.phase === 'hello') { a.phase = 'reply'; a.phaseAt = now + JOIN_HANDSHAKE_MS }
+    else { a.phase = 'live'; a.phaseAt = a.openedAt + JOIN_TOTAL_MS }
+    a.idleAt = now
+    ws.serializeAttachment(a)
+    this.sendJson(daemon, { join_in: { flow: a.flow, frame: frame.data } })
+    await this.scheduleAlarm(joinDue(a))
+  }
+
+  private async onJoinControl(ws: WebSocket, msg: Record<string, unknown>) {
+    const da = this.att(ws)
+    if (da?.role !== 'daemon' || ws !== this.currentDaemon() || !da.generation) return
+    const outer = msg.join_out as { flow?: unknown; frame?: unknown } | undefined
+    if (typeof outer?.flow === 'string' && /^[\w-]{22}$/.test(outer.flow) && outer.frame !== undefined &&
+        utf8Len(JSON.stringify(outer.frame)) > JOIN_MAX_FRAME_BYTES) {
+      const match = this.joinSockets(outer.flow).find(([, a]) => a.flow === outer.flow && this.sameJoinDaemon(ws, a))
+      if (match) this.closeJoin(...match, ws, 'frame_too_large')
+      return
+    }
+    const parsed = PhoneJoinFromDaemon.safeParse(msg)
+    if (!parsed.success) return
+    const control = parsed.data
+    if ('join_cap' in control) {
+      ws.serializeAttachment({ ...da, join: true })
+      return
+    }
+    const flow = 'join_close' in control ? control.join_close.flow : control.join_out.flow
+    const match = this.joinSockets(flow).find(([, a]) => a.flow === flow && this.sameJoinDaemon(ws, a))
+    if (!match) return
+    const [phone, a] = match
+    const now = Date.now()
+    if ('join_close' in control) { this.closeJoin(phone, a, null); return }
+    if (joinDue(a) <= now) { this.closeJoin(phone, a, ws); return }
+    const { frame } = control.join_out
+    if (!useJoinBudget(a.budget, now)) { this.closeJoin(phone, a, ws, 'rate_limited'); return }
+    if (frame.type === 'hello_ok' && a.phase === 'reply') {
+      a.phase = 'first'
+      a.phaseAt = now + JOIN_HANDSHAKE_MS
+    } else if (frame.type !== 'sealed' || a.phase !== 'live') {
+      this.closeJoin(phone, a, ws)
+      return
+    }
+    a.idleAt = now
+    phone.serializeAttachment(a)
+    this.sendJson(phone, frame)
+    await this.scheduleAlarm(joinDue(a))
   }
 
   // ── 用量与限额 ────────────────────────────────────────────────────
@@ -272,13 +466,18 @@ export class Room extends DurableObject<Env> {
   protected async onDaemonData(ws: WebSocket, raw: string): Promise<void> {
     const size = utf8Len(raw)
     if (size > this.limits.maxFrameBytes) { this.sendJson(ws, { error: 'frame_too_large' }); return }
+    let msg: Record<string, unknown> | null = null
+    try { msg = JSON.parse(raw) as Record<string, unknown> } catch { /* Invalid frames still use the daemon budget. */ }
+    if (msg && typeof msg === 'object' && ('join_cap' in msg || 'join_out' in msg || 'join_close' in msg)) {
+      await this.onJoinControl(ws, msg)
+      return
+    }
     const now = Date.now()
     if (!this.bucket('daemon', this.limits.daemonRate).take(now)) {
       if (now - this.lastDaemonRateErr >= 1000) { this.lastDaemonRateErr = now; this.sendJson(ws, { error: 'rate_limited' }) }
       return
     }
-    let msg: Record<string, unknown>
-    try { msg = JSON.parse(raw) as Record<string, unknown> } catch { return }
+    if (!msg || typeof msg !== 'object') return
     if (msg.ping !== undefined) { this.sendJson(ws, { pong: msg.ping }); return }   // 非固定串的老式 ping
     if (typeof msg.stream === 'string') {
       // tag 名('daemon' / 'phone')也能被 getWebSockets 命中 —— 必须核对 attachment。
