@@ -31,6 +31,17 @@ const asJson = (p: string) => JSON.stringify(p).slice(1, -1)
 vi.setConfig({testTimeout:30_000})
 const cleanups:Array<()=>Promise<void>>=[]
 afterEach(async()=>{for(const cleanup of cleanups.splice(0))await cleanup()})
+// Windows 上目录里还有别人刚关的句柄时 rename 报 EBUSY/EPERM,稍等就好;别的平台、别的错照抛。
+async function renameWhenFree(from:string,to:string){
+  for(let i=0;;i++){
+    try{renameSync(from,to);return}catch(error){
+      const code=(error as NodeJS.ErrnoException).code
+      if(process.platform!=='win32'||(code!=='EBUSY'&&code!=='EPERM')||i>=50)throw error
+      await new Promise(resolve=>setTimeout(resolve,100))
+    }
+  }
+}
+
 function setup(retainedFirst:boolean|'all'=false,signals=true,extra:Partial<Parameters<typeof makeWorkbenchService>[0]>={}){
   const root=realpathSync(mkdtempSync(join(tmpdir(),'cc-auto-relay-'))),project=join(root,'project'),stateDir=join(root,'state');mkdirSync(project);mkdirSync(stateDir)
   const db=openTestDb(),store=makeWorkbenchStore(db),matters=makeMatterStore(db),registry=createProviderRegistry()
@@ -630,7 +641,10 @@ it('an accepted external structured-target request replays even after the projec
  const f=setup();f.service.addProject({path:f.project,providerId:'claude'})
  const p=f.service.entryOptions({ownerKey:'owner',surface:'desktop'}).projects[0]!,input={...f.request(),target:{kind:'project' as const,projectId:p.id}}
  const first=await f.service.matterPlan(input)
- renameSync(f.project,join(f.root,'moved-project'))
+ // 先等第一棒真的派出去:受理之后服务还会在项目文件夹里做准备,Windows 上有句柄开着时改名报 EBUSY
+ // (合并队列 46228960722 等四次)。这条要测的是「受理之后文件夹没了」,不是和准备抢时间。
+ await expect.poll(()=>f.calls.length).toBe(1)
+ await renameWhenFree(f.project,join(f.root,'moved-project'))
  expect((await f.service.matterPlan(input)).receipt).toEqual(first.receipt)
  expect(f.store.list()).toHaveLength(1)
 })
@@ -1084,6 +1098,8 @@ async function finishParallel(f:ReturnType<typeof parallelFixture>,title:string,
   return group
 }
 
+// 起三组并行、每组真 git worktree + 提交:CI 上 Linux 0.8s、macOS 2.5s、Windows 平时 13s,
+// 合并队列 46236990353 里 Windows 慢机超过文件级的 30s。不是卡住,是 Windows 上的 git 慢,单给这条 90s。
 it('asks for a specific comparison and replays the original choice receipt after focus changes',async()=>{
   const f=parallelFixture()
   const a=await startParallel(f,'未出对照的甲')
@@ -1110,7 +1126,7 @@ it('asks for a specific comparison and replays the original choice receipt after
   expect(f.store.plans.candidates(c.id,1).some(m=>m.chosen)).toBe(false)
   expect(existsSync(join(f.project,'must-not-merge.txt'))).toBe(false)
   expect(f.db.query<{task_id:string|null},[]>('SELECT task_id FROM matter_plan_choice_receipts ORDER BY rowid').all().map(row=>row.task_id)).toEqual([null,b.left.id])
-})
+},90_000)
 
 it.each([false,true])('replays a Git merge with a rolled-back choice after focus changes (second comparison=%s)',async secondComparison=>{
   const f=parallelFixture()
