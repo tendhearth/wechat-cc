@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -30,8 +30,9 @@ afterEach(async () => {
 function setup(opts: {
   poll?: () => Response | Promise<Response>
   refresh?: () => Response | Promise<Response>
-  join?: () => Response
-  logout?: () => Response
+  join?: () => Response | Promise<Response>
+  logout?: () => Response | Promise<Response>
+  code?: (code: ReturnType<typeof fakeDeviceCode>) => Response | Promise<Response>
   profile?: () => Response
   wait?: (ms: number, signal: AbortSignal) => Promise<void>
   lifetime?: number
@@ -51,7 +52,7 @@ function setup(opts: {
       case '/v1/device/code': {
         expect(body.client_name).toBe(Array.from(name).slice(0, 60).join('').trimEnd())
         const response = fakeDeviceCode(ORIGIN, 5, loginCount++ === 0 ? FAKE_USER_CODE : 'JKLM-NPQR')
-        return Response.json({ ...response, expires_in: opts.lifetime ?? response.expires_in })
+        return opts.code?.(response) ?? Response.json({ ...response, expires_in: opts.lifetime ?? response.expires_in })
       }
       case '/v1/device/token':
         expect(body).toEqual({ device_code: FAKE_DEVICE_CODE })
@@ -69,10 +70,11 @@ function setup(opts: {
         return opts.join?.() ?? Response.json({ computerId: body.computerId })
       case '/v1/token/refresh':
         expect(body.refresh_token).toBe(FAKE_REFRESH)
-        expect(existsSync(file)).toBe(false)
+        expect(readJsonFile(file)).toEqual({ origin: ORIGIN, rotating: true })
         return opts.refresh?.() ?? Response.json(fakeAccountCredentials(now, 'S'.repeat(43)))
       case '/v1/logout':
-        expect(headers.has('authorization')).toBe(true)
+        expect(headers.has('authorization')).toBe(false)
+        expect(body).toEqual({ refresh_token: FAKE_REFRESH })
         expect(existsSync(file)).toBe(false)
         return opts.logout?.() ?? new Response(null, { status: 204 })
       default: throw new Error('unexpected fake-account route')
@@ -96,7 +98,10 @@ function setup(opts: {
 }
 
 const settle = async (account: Account, state = 'signed_in') =>
-  expect.poll(async () => (await account.status()).state).toBe(state)
+  expect.poll(() => {
+    const view = account.status()
+    return view.state === 'signed_in' && view.joining ? 'joining' : view.state
+  }).toBe(state)
 
 describe('desktop account', () => {
   it('waits through pending and repeated slow_down, signs the join and persists only the session', async () => {
@@ -105,8 +110,8 @@ describe('desktop account', () => {
       poll: () => errors.length ? fault(errors.shift()!) : Response.json(fakeAccountCredentials(START + 35_000)),
     })
     expect(await account.status()).toEqual({ state: 'signed_out' })
-    expect(await account.login()).toEqual({ state: 'pending', userCode: FAKE_USER_CODE,
-      verificationUri: ORIGIN + '/activate?code=' + FAKE_USER_CODE, expiresAt: START + 600_000 })
+    expect(await account.login()).toEqual({ ok: true, status: { state: 'pending', attemptId: expect.any(String), userCode: FAKE_USER_CODE,
+      verificationUri: ORIGIN + '/activate?code=' + FAKE_USER_CODE, expiresAt: START + 600_000 } })
     await settle(account)
     const view = { state: 'signed_in', email: FAKE_ACCOUNT_EMAIL, joined: true }
     expect(await account.status()).toEqual(view)
@@ -115,7 +120,7 @@ describe('desktop account', () => {
       '/v1/computers/join/challenge', '/v1/computers/join', '/v1/me'])
     expect(await signed.mock.results[0]!.value).toBe(true)
     expect(await verifyFakeComputerJoin({ ...signed.mock.calls[0]![0], name: 'different name' })).toBe(false)
-    expect(Object.keys(readJsonFile<object>(file)).sort()).toEqual(['accessToken', 'accountId', 'email', 'expiresAt', 'joined', 'refreshToken'])
+    expect(Object.keys(readJsonFile<object>(file)).sort()).toEqual(['accessToken', 'accountId', 'email', 'expiresAt', 'joined', 'origin', 'refreshToken'])
     if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
     await account.stop()
     expect(await start().status()).toEqual(view)
@@ -152,12 +157,12 @@ describe('desktop account', () => {
     await account.login()
     await expect.poll(() => requests.includes('/v1/device/token')).toBe(true)
     second = true
-    expect(await account.login()).toMatchObject({ state: 'pending', userCode: 'JKLM-NPQR' })
+    expect(await account.login()).toMatchObject({ ok: true, status: { state: 'pending', userCode: 'JKLM-NPQR' } })
     oldPoll.resolve(Response.json(fakeAccountCredentials(START)))
     await new Promise(resolve => setImmediate(resolve))
     expect(requests).not.toContain('/v1/computers/join/challenge')
     expect(existsSync(file)).toBe(false)
-    expect(account.cancel()).toEqual({ state: 'signed_out' })
+    expect(account.cancel()).toEqual({ ok: true, status: { state: 'signed_out' } })
     newWait.resolve()
     await new Promise(resolve => setImmediate(resolve))
     expect(requests.filter(path => path === '/v1/device/token')).toHaveLength(1)
@@ -169,7 +174,7 @@ describe('desktop account', () => {
     await account.login()
     await settle(account)
     expect(await account.status()).toEqual({ state: 'signed_in', email: FAKE_ACCOUNT_EMAIL, joined: false, error: 'account_join_failed' })
-    expect(await account.join()).toEqual({ state: 'signed_in', email: FAKE_ACCOUNT_EMAIL, joined: true })
+    expect(await account.join()).toEqual({ ok: true, status: { state: 'signed_in', email: FAKE_ACCOUNT_EMAIL, joined: true } })
     expect(requests.filter(p => p.endsWith('/challenge'))).toHaveLength(2)
   })
 
@@ -184,17 +189,25 @@ describe('desktop account', () => {
     expect(await account.status()).toMatchObject({ state: 'signed_in', joined: true, email: undefined })
     expect(attempts).toBe(1)
     advance(60_000)
-    expect(await account.status()).toEqual({ state: 'signed_in', joined: true, email: FAKE_ACCOUNT_EMAIL })
+    expect(await account.status()).toMatchObject({ state: 'signed_in', joined: true, email: undefined })
+    expect(attempts).toBe(1)
+    expect(await account.join()).toEqual({ ok: true, status: { state: 'signed_in', joined: true, email: FAKE_ACCOUNT_EMAIL } })
+    expect(attempts).toBe(2)
   })
 
   it('coalesces concurrent refreshes and saves the replacement', async () => {
-    const { account, advance, requests } = setup()
+    let joinAttempts = 0
+    const { account, advance, requests } = setup({ join: () => ++joinAttempts === 1 ? fault('conflict', 409) : Response.json({}) })
     await account.login()
     await settle(account)
     advance(850_000)
-    const [a, b] = await Promise.all([account.status(), account.status()])
+    const before = requests.length
+    expect(account.status().state).toBe('signed_in')
+    expect(account.status().state).toBe('signed_in')
+    expect(requests).toHaveLength(before)
+    const [a, b] = await Promise.all([account.join(), account.join()])
     expect(a).toEqual(b)
-    expect(a.state).toBe('signed_in')
+    expect(a).toMatchObject({ ok: true, status: { state: 'signed_in', joined: true } })
     expect(requests.filter(p => p === '/v1/token/refresh')).toHaveLength(1)
     expect(readJsonFile<{ refreshToken: string }>(file).refreshToken).toBe('S'.repeat(43))
   })
@@ -202,25 +215,188 @@ describe('desktop account', () => {
   it.each([
     ['invalid_grant', () => fault('invalid_grant', 401)],
     ['unknown result', () => { throw new Error('connection closed before response') }],
+    ['timeout', () => { throw new DOMException('timed out', 'TimeoutError') }],
+    ['5xx', () => fault('internal_error', 500)],
+    ['malformed response', () => new Response('invalid JSON')],
+    ['other 429', () => fault('other_error', 429)],
+    ['wrong status', () => fault('rate_limited', 503)],
   ] as const)('requires sign-in again after refresh returns %s', async (_label, refresh) => {
-    const { account, advance, requests } = setup({ refresh })
+    const { account, advance, requests, start } = setup({ refresh, join: () => fault('conflict', 409) })
     await account.login()
     await settle(account)
     advance(850_000)
+    expect(await account.join()).toEqual({ ok: false, error: 'account_reauth_required', status: { state: 'reauth_required' } })
     expect(await account.status()).toEqual({ state: 'reauth_required' })
-    expect(await account.status()).toEqual({ state: 'reauth_required' })
+    expect(await start().status()).toEqual({ state: 'reauth_required' })
+    expect(await account.join()).toMatchObject({ ok: false, error: 'account_reauth_required' })
     expect(requests.filter(p => p === '/v1/token/refresh')).toHaveLength(1)
-    expect(existsSync(file)).toBe(false)
+    expect(readJsonFile(file)).toEqual({ origin: ORIGIN, rotating: true })
+    expect(await account.logout()).toEqual({ ok: false, status: { state: 'signed_out' }, error: 'account_logout_unconfirmed' })
+    expect(requests).not.toContain('/v1/logout')
   })
 
-  it('clears the local session before attempting logout even if the service fails', async () => {
-    const { account, requests } = setup({ logout: () => fault('internal_error', 500) })
+  it.each([
+    () => fault('internal_error', 500),
+    () => { throw new Error('offline') },
+  ])('clears the local session before logout, reports unconfirmed revocation and never refreshes', async (logout) => {
+    const { account, requests, advance } = setup({ logout })
     await account.login()
     await settle(account)
-    expect(await account.logout()).toEqual({ state: 'signed_out' })
+    advance(1_000_000)
+    expect(await account.logout()).toEqual({ ok: false, error: 'account_logout_unconfirmed', status: { state: 'signed_out' } })
+    expect(requests).not.toContain('/v1/token/refresh')
     expect(requests.at(-1)).toBe('/v1/logout')
     expect(existsSync(file)).toBe(false)
     expect(await account.status()).toEqual({ state: 'signed_out' })
+  })
+
+  it.each([undefined, 'https://old.example.test'])('discards a session from origin %s without sending it', async (oldOrigin) => {
+    const { account } = setup()
+    await account.login()
+    await settle(account)
+    await account.stop()
+    writeFileSync(file, JSON.stringify({ ...readJsonFile<object>(file), origin: oldOrigin }))
+    const fetcher = vi.fn()
+    const restarted = makeAccount({ stateDir, origin: ORIGIN, fetch: fetcher as unknown as typeof fetch })
+    accounts.push(restarted)
+    expect(restarted.status()).toEqual({ state: 'signed_out' })
+    expect(await restarted.join()).toMatchObject({ ok: false })
+    expect(await restarted.logout()).toEqual({ ok: true, status: { state: 'signed_out' } })
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(existsSync(file)).toBe(false)
+  })
+
+  it('restores the original session on confirmed 429 and backs off until Retry-After', async () => {
+    let joins = 0
+    let refreshes = 0
+    const { account, advance, start, requests } = setup({
+      join: () => ++joins === 1 ? fault('conflict', 409) : Response.json({}),
+      refresh: () => ++refreshes === 1
+        ? Response.json({ error: 'rate_limited' }, { status: 429, headers: { 'retry-after': '90' } })
+        : Response.json(fakeAccountCredentials(START + 950_000, 'S'.repeat(43))),
+    })
+    await account.login()
+    await settle(account)
+    const stored = readJsonFile(file)
+    const status = account.status()
+    advance(850_000)
+    const failed = { ok: false, status, error: 'account_unavailable' }
+    expect(await account.join()).toEqual(failed)
+    expect(readJsonFile(file)).toEqual(stored)
+    expect(account.status()).toEqual(status)
+    expect(start().status()).toMatchObject({ state: 'signed_in', joined: false, email: FAKE_ACCOUNT_EMAIL })
+    advance(89_999)
+    expect(await account.join()).toEqual(failed)
+    expect(requests.filter(p => p === '/v1/token/refresh')).toHaveLength(1)
+    advance(1)
+    expect(await account.join()).toMatchObject({ ok: true, status: { state: 'signed_in', joined: true } })
+    expect(refreshes).toBe(2)
+  })
+
+  it('treats a restart during rotation as reauth even before the response arrives', async () => {
+    const reply = Promise.withResolvers<Response>()
+    const { account, advance, requests, start } = setup({ refresh: () => reply.promise, join: () => fault('conflict', 409) })
+    await account.login()
+    await settle(account)
+    advance(850_000)
+    const joinRetry = account.join()
+    try {
+      await expect.poll(() => requests.includes('/v1/token/refresh')).toBe(true)
+      const restarted = start()
+      expect(restarted.status()).toEqual({ state: 'reauth_required' })
+      expect(await restarted.join()).toMatchObject({ ok: false, error: 'account_reauth_required' })
+      expect(requests.filter(p => p === '/v1/token/refresh')).toHaveLength(1)
+    } finally {
+      reply.resolve(fault('invalid_grant', 401))
+      await joinRetry
+    }
+  })
+
+  it.each([
+    ['network', () => { throw new Error('offline') }, 20_000],
+    ['timeout', () => { throw new DOMException('timeout', 'TimeoutError') }, 20_000],
+    ['5xx', () => new Response('bad gateway', { status: 502 }), 20_000],
+    ['429', () => Response.json({ error: 'rate_limited' }, { status: 429, headers: { 'retry-after': '30' } }), 30_000],
+  ] as const)('keeps polling after a %s failure and accepts later approval', async (_kind, transient, delay) => {
+    const replies = [() => fault('slow_down'), transient, () => fault('authorization_pending'),
+      () => Response.json(fakeAccountCredentials(START + 100_000))]
+    const { account, waits } = setup({ poll: () => replies.shift()!() })
+    expect(await account.login()).toMatchObject({ ok: true })
+    await settle(account)
+    expect(account.status()).toMatchObject({ state: 'signed_in', joined: true })
+    expect(waits).toEqual([5000, 10_000, delay, 10_000])
+  })
+
+  it('rebuilds a verified activation link from the displayed code', async () => {
+    const { account } = setup({
+      code: data => Response.json({ ...data, verification_uri_complete: data.verification_uri_complete + '&user_code=JKLM-NPQR#fragment' }),
+      poll: () => fault('expired_token'),
+    })
+    expect(await account.login()).toMatchObject({ ok: true, status: { userCode: FAKE_USER_CODE,
+      verificationUri: ORIGIN + '/activate?code=' + FAKE_USER_CODE } })
+  })
+
+  it.each(['&code=JKLM-NPQR', '&code=' + FAKE_USER_CODE, 'wrong-code'])('rejects an activation code with suffix %s', async suffix => {
+    const { account, requests } = setup({
+      code: data => Response.json({ ...data, verification_uri_complete: data.verification_uri_complete + suffix }),
+    })
+    expect(await account.login()).toMatchObject({ ok: false, error: 'account_unavailable' })
+    expect(requests).toEqual(['/v1/device/code'])
+  })
+
+  it('leaves pending as soon as credentials are saved, while the join is still running', async () => {
+    const reply = Promise.withResolvers<Response>()
+    const { account, requests } = setup({ join: () => reply.promise })
+    const login = await account.login()
+    if (!login.ok || login.status.state !== 'pending') throw new Error('expected pending login')
+    const { attemptId } = login.status
+    try {
+      await expect.poll(() => requests.includes('/v1/computers/join')).toBe(true)
+      expect(existsSync(file)).toBe(true)
+      const joining = { state: 'signed_in', joined: false, joining: true }
+      expect(account.status()).toMatchObject(joining)
+      expect(account.status(attemptId)).toEqual(joining)
+      expect(account.cancel(attemptId)).toMatchObject({ ok: false, status: joining })
+    } finally { reply.resolve(Response.json({})) }
+    await settle(account)
+    expect(account.status(attemptId)).toEqual({ state: 'signed_in', joined: true, email: FAKE_ACCOUNT_EMAIL })
+  })
+
+  it('returns the result of each login, logout, join and cancel when flows overlap', async () => {
+    const logoutReply = Promise.withResolvers<Response>()
+    const replacedCode = Promise.withResolvers<Response>()
+    const newPoll = Promise.withResolvers<Response>()
+    let codes = 0
+    let approved = false
+    const { account, requests } = setup({
+      code: data => ++codes === 2 ? replacedCode.promise : Response.json(data),
+      poll: () => approved ? newPoll.promise : Response.json(fakeAccountCredentials(START)),
+      logout: () => logoutReply.promise,
+    })
+    const first = await account.login()
+    if (!first.ok || first.status.state !== 'pending') throw new Error('expected pending login')
+    await settle(account)
+    const logout = account.logout()
+    try {
+      await expect.poll(() => requests.includes('/v1/logout')).toBe(true)
+      approved = true
+      const replaced = account.login()
+      const current = await account.login()
+      if (!current.ok || current.status.state !== 'pending') throw new Error('expected replacement login')
+      replacedCode.resolve(Response.json(fakeDeviceCode(ORIGIN)))
+      expect(await replaced).toMatchObject({ ok: false, error: 'account_login_cancelled' })
+      expect(account.cancel(first.status.attemptId)).toMatchObject({ ok: false, status: current.status })
+      logoutReply.resolve(new Response(null, { status: 204 }))
+      expect(await logout).toEqual({ ok: true, status: { state: 'signed_out' } })
+      expect(await account.join()).toMatchObject({ ok: false, error: 'account_reauth_required', status: current.status })
+      expect(account.status(first.status.attemptId)).toMatchObject({ state: 'signed_in', joined: true })
+      expect(account.cancel(current.status.attemptId)).toEqual({ ok: true, status: { state: 'signed_out' } })
+      expect(account.status(current.status.attemptId)).toEqual({ state: 'signed_out', error: 'account_login_cancelled' })
+    } finally {
+      logoutReply.resolve(new Response(null, { status: 204 }))
+      replacedCode.resolve(Response.json(fakeDeviceCode(ORIGIN)))
+      newPoll.resolve(fault('expired_token'))
+    }
   })
 
   it('accepts HTTPS origins and allows HTTP only for loopback tests', () => {

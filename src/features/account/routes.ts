@@ -1,11 +1,11 @@
-import type { AccountStatus } from '@wechat-cc/protocol/desktop-api'
+import type { AccountAction, AccountStatus } from '@wechat-cc/protocol/desktop-api'
 import type { RouteHandler, RouteTable } from '../../daemon/internal-api/types'
 import type { Account } from './account'
 
-function operatorOnly(action: () => AccountStatus | Promise<AccountStatus>): RouteHandler {
-  return async (_query, _body, caller) => {
+function operatorOnly(action: (attemptId?: string) => AccountStatus | AccountAction | Promise<AccountAction>): RouteHandler {
+  return async (query, _body, caller) => {
     if (caller?.origin !== 'operator') return { status: 403, body: { error: 'route_not_allowed' } }
-    return { status: 200, headers: { 'cache-control': 'no-store' }, body: await action() }
+    return { status: 200, headers: { 'cache-control': 'no-store' }, body: await action(query.get('attempt') ?? undefined) }
   }
 }
 

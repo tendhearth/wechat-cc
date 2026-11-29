@@ -400,8 +400,8 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
     expect((await desktop('GET', '/v1/account')).body).toEqual({ state: 'signed_out' })
     const login = await desktop('POST', '/v1/account/login')
     expect(login.status).toBe(200)
-    expect(login.body).toMatchObject({ state: 'pending', userCode: FAKE_USER_CODE,
-      verificationUri: d.internet.baseUrl + '/activate?code=' + FAKE_USER_CODE })
+    expect(login.body).toMatchObject({ ok: true, status: { state: 'pending', userCode: FAKE_USER_CODE,
+      verificationUri: d.internet.baseUrl + '/activate?code=' + FAKE_USER_CODE } })
     try {
       await expect.poll(async () => (await desktop('GET', '/v1/account')).body, { timeout: 5000 }).toEqual({
         state: 'signed_in', joined: true, email: FAKE_ACCOUNT_EMAIL,
@@ -415,7 +415,7 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
         expect(surfaces).not.toContain(value)
       }
     } finally {
-      expect((await desktop('POST', '/v1/account/logout')).body).toEqual({ state: 'signed_out' })
+      expect((await desktop('POST', '/v1/account/logout')).body).toEqual({ ok: true, status: { state: 'signed_out' } })
     }
     expect(d.internet.hits('/v1/logout')).toBe(1)
     expect(existsSync(sessionPath)).toBe(false)

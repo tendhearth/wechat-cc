@@ -51,7 +51,10 @@ bun x wrangler dev --local --port 8787
 
 - 网页登录设置 30 天的 `HttpOnly; Secure; SameSite=Lax` 会话 Cookie。Apple 网页回调另用 10 分钟、限此次 OAuth 流程的 `SameSite=None` Cookie 绑定 `state`。
 - 原生 Apple 客户端先 POST `/v1/auth/apple/native/challenge`。将返回的 `nonce` 原样设为 Apple 请求的 `nonce`，再提交 `{identityToken, nonce}` 到 `/v1/auth/apple/native`。访问令牌有效 15 分钟，刷新链有效期为初次签发后 30 天。客户端须串行刷新，并丢弃已经用过的刷新令牌。旧令牌在轮换后 60 秒内重试返回 `invalid_grant`，超过 60 秒重放会撤销整条刷新链。
-- 桌面用 `POST /v1/device/code` 取得设备码，可选传入最多 60 字的 `client_name`，然后打开 `verification_uri_complete`。用户在同一登录会话中手动抄入桌面显示的短码再确认。用 `POST /v1/device/token` 提交 `device_code`，收到 `slow_down` 后每次都把轮询间隔加 5 秒，直到授权终止。批准后也要等到下一次允许的轮询。 [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)
+- 桌面用 `POST /v1/device/code` 取得设备码，可选传入最多 60 字的 `client_name`，确认 `verification_uri_complete` 与配置源同源、路径为 `/activate`，且唯一的 `code` 等于 `user_code`。用该源和短码重建链接。用户在同一登录会话中手动抄入桌面显示的短码再确认。用 `POST /v1/device/token` 提交 `device_code`，收到 `slow_down` 后每次都把轮询间隔加 5 秒，遇到网络错误、超时、5xx 或 429 时在设备码有效期内退避，保留累计间隔，并遵守服务端的 `Retry-After`。批准后也要等到下一次允许的轮询。 [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)
+- 桌面会话随签发它的 origin 持久化。更换 origin 或遇到旧版无 origin 会话时在本地丢弃。读取账号状态只访问本地，设备码换到凭据并落盘后立即显示已登录，加入进度单独显示。
+- 桌面只在加入或补读邮箱需要访问令牌时串行刷新。请求前写入轮换标记，重启见到标记则要求重新登录。仅收到 429 `rate_limited` 时恢复原会话并退避，其他失败要求重新登录。
+- 桌面退出先清本地，再提交 `POST /v1/logout` 和 JSON `{refresh_token}`，访问令牌过期时也可用，无需刷新。服务端按 IP 限流，撤销该令牌所属的整条会话，未知或已撤销的令牌同样返回 204。只带有效 Bearer 的用法及网页 `POST /logout` 仍可用。网络中断或服务端返回失败时，桌面和 CLI 会提示本机已退出、服务端未确认，CLI 以非零状态退出。
 - 电脑加入的两次请求均携带访问令牌。先 POST `/v1/computers/join/challenge`，提交 `{computerId}`，取得绑定当前账号和该电脑的 `{nonce, expires_in}`。挑战 5 分钟有效。签发分别按账号和 IP 限流，每个账号最多保留 10 个有效挑战，超限返回 429 `rate_limited`。
 - 用电脑的 Ed25519 私钥签名 UTF-8 字符串 `tendhearth/account/v1/join:<accountId>:<computerId>:<nonce>:<sha256(name)>`。最后一段为请求中 `name` 原样以 UTF-8 编码的 SHA-256 小写十六进制。POST `/v1/computers/join` 传 `{computerId, name, nonce, pub, sig}`，其中 `pub` 和 `sig` 用无填充的 base64url。加入与兑换挑战在同一事务中完成。更新名称或重试加入需取得新挑战，成功时刷新 `last_seen_at`。移除电脑会作废该电脑已发出且尚未使用的挑战。
 - `DELETE /v1/me` 要求有效会话和 10 分钟内的直接登录认证。会话无效时返回 401 `unauthorized`，认证过旧或缺失时返回 403 `reauth_required`。刷新令牌、领取设备授权都不会授予删号所需的近期认证。

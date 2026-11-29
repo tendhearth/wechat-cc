@@ -537,7 +537,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
       ownerChatId,
       say: (text: string, surface?: 'desktop' | 'phone') => companionConverse(text, surface ?? 'desktop'),
       // Retain stored reply extras, including attachment-only rows; paths stay in the daemon.
-      file: makeOwnerChatFileReader({ownerChatId,inboxDir:join(stateDir,'inbox'),readChunk:fileChunkResponse,stickerDir:join(stateDir,'stickers'),message:(chatId,id)=>messagesStore.get(chatId,id)}),
+      file: makeOwnerChatFileReader({stateDir,ownerChatId,inboxDir:join(stateDir,'inbox'),readChunk:fileChunkResponse,stickerDir:join(stateDir,'stickers'),message:(chatId,id)=>messagesStore.get(chatId,id)}),
       recent: async (chatId: string, limit: number) => (await messagesStore.listRange(chatId, { limit })).map(row=>ownerChatReadingEvent(row,join(stateDir,'inbox'))).filter(r => r.text.trim() !== '' || r.replyExtras),
       search: async (chatId: string, query: string, limit: number) => (await messagesStore.search(chatId, query, limit)).map(r => ({ id: r.id, kind: r.direction === 'in' ? 'user' as const : 'text' as const, text: r.text, createdAt: Date.parse(r.ts), source: r.source })),
     },

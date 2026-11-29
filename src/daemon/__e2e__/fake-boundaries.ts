@@ -12,7 +12,7 @@
  */
 import type { ProtocolSocket } from '@wechat-cc/protocol'
 import {
-  FAKE_ACCOUNT_EMAIL, FAKE_ACCOUNT_ID, FAKE_DEVICE_CODE, FAKE_NONCE,
+  FAKE_ACCOUNT_EMAIL, FAKE_ACCOUNT_ID, FAKE_DEVICE_CODE, FAKE_REFRESH, FAKE_NONCE,
   fakeAccountCredentials, fakeDeviceCode, verifyFakeComputerJoin,
 } from '../../test-support/fake-account-service'
 import { serve, type Server } from '../../lib/runtime/http'
@@ -76,6 +76,12 @@ function fakeAccountEndpoint() {
       access = issued.access_token
       return Response.json(issued)
     }
+    if (route === 'POST /v1/logout') {
+      const body = await req.json() as { refresh_token?: string }
+      if (body.refresh_token !== FAKE_REFRESH) return Response.json({ error: 'invalid_request' }, { status: 400 })
+      access = undefined
+      return new Response(null, { status: 204 })
+    }
     if (!access || req.headers.get('authorization') !== 'Bearer ' + access) {
       return Response.json({ error: 'unauthorized' }, { status: 401 })
     }
@@ -91,10 +97,6 @@ function fakeAccountEndpoint() {
         return Response.json({ error: 'invalid_signature' }, { status: 401 })
       }
       return Response.json({ computerId: body.computerId, name: body.name })
-    }
-    if (route === 'POST /v1/logout') {
-      access = undefined
-      return new Response(null, { status: 204 })
     }
     return Response.json({ error: 'not_found' }, { status: 404 })
   }

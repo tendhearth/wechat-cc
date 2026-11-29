@@ -52,7 +52,17 @@ export function signRelayLogin(seed: Uint8Array, challenge: string, daemonId: st
   return signRelayMessage(seed, relayLoginMessage(challenge, daemonId))
 }
 
-export function signRelayMessage(seed: Uint8Array, message: Uint8Array): { pub: string; sig: string } {
+export function signAccountJoin(seed: Uint8Array, computerId: string, input: { accountId: string; nonce: string; name: string }) {
+  const { accountId, nonce, name } = input
+  if (!/^u[\w-]+$/.test(accountId) || !RELAY_ID_RE.test(computerId) || !/^[\w-]{43}$/.test(nonce)) {
+    throw new Error('account_join_proof_invalid')
+  }
+  const encoder = new TextEncoder()
+  const digest = Array.from(sha256(encoder.encode(name)), byte => byte.toString(16).padStart(2, '0')).join('')
+  return signRelayMessage(seed, encoder.encode(`tendhearth/account/v1/join:${accountId}:${computerId}:${nonce}:${digest}`))
+}
+
+function signRelayMessage(seed: Uint8Array, message: Uint8Array): { pub: string; sig: string } {
   const pub = ed25519.getPublicKey(seed)
   const sig = ed25519.sign(message, seed)
   return { pub: b64uEncode(pub), sig: b64uEncode(sig) }

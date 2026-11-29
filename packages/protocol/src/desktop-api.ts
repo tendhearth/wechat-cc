@@ -1517,11 +1517,16 @@ export const CalendarStatusResponse = z.object({
 })
 export const AccountStatusResponse = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('signed_out'), error: z.string().optional() }),
-  z.strictObject({ state: z.literal('pending'), userCode: z.string(), verificationUri: z.url(), expiresAt: z.number() }),
-  z.strictObject({ state: z.literal('signed_in'), email: z.string().optional(), joined: z.boolean(), error: z.string().optional() }),
+  z.strictObject({ state: z.literal('pending'), attemptId: z.string(), userCode: z.string(), verificationUri: z.url(), expiresAt: z.number() }),
+  z.strictObject({ state: z.literal('signed_in'), email: z.string().optional(), joined: z.boolean(), joining: z.literal(true).optional(), error: z.string().optional() }),
   z.strictObject({ state: z.literal('reauth_required'), error: z.string().optional() }),
 ])
 export type AccountStatus = z.infer<typeof AccountStatusResponse>
+export const AccountActionResponse = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), status: AccountStatusResponse }),
+  z.strictObject({ ok: z.literal(false), status: AccountStatusResponse, error: z.string() }),
+])
+export type AccountAction = z.infer<typeof AccountActionResponse>
 
 export const CalendarEnabledRequest = z.object({ on: z.boolean() }).strict()
 export type CalendarEnabledRequestT = z.infer<typeof CalendarEnabledRequest>
@@ -2810,10 +2815,10 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'GET /v1/overseer/today': OverseerTodayResponse,
   'GET /v1/calendar/agenda': CalendarAgendaResponse,
   'GET /v1/account': AccountStatusResponse,
-  'POST /v1/account/login': AccountStatusResponse,
-  'POST /v1/account/login/cancel': AccountStatusResponse,
-  'POST /v1/account/logout': AccountStatusResponse,
-  'POST /v1/account/join': AccountStatusResponse,
+  'POST /v1/account/login': AccountActionResponse,
+  'POST /v1/account/login/cancel': AccountActionResponse,
+  'POST /v1/account/logout': AccountActionResponse,
+  'POST /v1/account/join': AccountActionResponse,
   'GET /v1/calendar/status': CalendarStatusResponse,
   'POST /v1/calendar/enabled': CalendarEnabledResponse,
   'POST /v1/cli/hooks/install': CliHooksResponse,

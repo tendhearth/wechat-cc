@@ -106,6 +106,13 @@ export async function refreshTokens(env: AccountEnv, token: string) {
   return tokens
 }
 
+export async function revokeRefreshSession(env: AccountEnv, token: unknown) {
+  if (typeof token !== 'string' || !TOKEN_RE.test(token)) return
+  await env.DB.prepare(`DELETE FROM sessions WHERE id = (
+    SELECT session_id FROM refresh_tokens WHERE token_hash = ?
+  )`).bind(await hash(token)).run()
+}
+
 export async function authenticate(req: Request, env: AccountEnv): Promise<SessionIdentity | null> {
   const authorization = req.headers.get('authorization')
   if (authorization !== null) {

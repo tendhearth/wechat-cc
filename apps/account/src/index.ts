@@ -4,7 +4,7 @@ import { prepareEmailBrowser, sendCode, verifyCode, verifyLink } from './email'
 import type { AccountEnv } from './env'
 import { continuation, fields, HttpError, json, now, param, redirect, TTL } from './http'
 import { appleNative, finishOAuth, nativeChallenge, startOAuth } from './oauth'
-import { authenticate, clearSessionCookie, deleteAccount, publicKeys, refreshTokens, requireSession } from './session'
+import { authenticate, clearSessionCookie, deleteAccount, publicKeys, refreshTokens, requireSession, revokeRefreshSession } from './session'
 import { turnstileSiteKey, verifyTurnstile } from './turnstile'
 import { errorPage, loginPage, signedInPage } from './views'
 
@@ -32,7 +32,7 @@ async function route(req: Request, env: AccountEnv, url: URL) {
     }
   }
   if (ip && env.IP_LIMIT && (path === '/login' || path.startsWith('/login/') || path === '/activate' ||
-      path.startsWith('/v1/auth/') || path.startsWith('/v1/device/') || path === '/v1/token/refresh')) {
+      path.startsWith('/v1/auth/') || path.startsWith('/v1/device/') || path === '/v1/token/refresh' || key === 'POST /v1/logout')) {
     const { success } = await env.IP_LIMIT.limit({ key: ip })
     if (!success) throw new HttpError('rate_limited', 429)
   }
@@ -56,12 +56,26 @@ async function route(req: Request, env: AccountEnv, url: URL) {
     case 'POST /v1/auth/apple/native': return appleNative(req, env)
     case 'GET /.well-known/jwks.json': return json({ keys: publicKeys(env) })
     case 'POST /v1/token/refresh': return json(await refreshTokens(env, param(await fields(req), 'refresh_token', 64)))
-    case 'POST /logout':
-    case 'POST /v1/logout': {
+    case 'POST /logout': {
       const session = await requireSession(req, env)
       await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(session.id).run()
-      const clear = clearSessionCookie()
-      return path === '/logout' ? redirect('/login', [clear]) : new Response(null, { status: 204, headers: { 'set-cookie': clear } })
+      return redirect('/login', [clearSessionCookie()])
+    }
+    case 'POST /v1/logout': {
+      const bearer = req.headers.has('authorization') ? await authenticate(req, env) : null
+      if (req.body && (!bearer || req.headers.has('content-type'))) {
+        const body = await fields(req).catch((err: unknown) => {
+          if (!bearer) throw err
+          return null
+        })
+        if (body && Object.hasOwn(body, 'refresh_token')) {
+          await revokeRefreshSession(env, body.refresh_token)
+          return new Response(null, { status: 204 })
+        }
+      }
+      const session = bearer ?? await requireSession(req, env)
+      await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(session.id).run()
+      return new Response(null, { status: 204, headers: { 'set-cookie': clearSessionCookie() } })
     }
     case 'GET /v1/me': {
       const session = await requireSession(req, env)

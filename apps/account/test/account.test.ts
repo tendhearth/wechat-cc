@@ -933,6 +933,39 @@ describe('会话和 JWKS', () => {
     }
   })
 
+  it('用刷新令牌幂等撤销整条链，网页退出保留独立行为', async () => {
+    const browser = await emailSession()
+    const original = await nativeSession()
+    const refresh = (token: string) => post(config, '/v1/token/refresh', { refresh_token: token })
+    const rolled = await refresh(original.refresh_token)
+    expect(rolled.status).toBe(200)
+    const next = await rolled.json<TokenPair>()
+    const logout = (token: string) => post(config, '/v1/logout', { refresh_token: token }, { 'cf-connecting-ip': '192.0.2.1' })
+    config.IP_LIMIT = { limit: async () => ({ success: false }) }
+    const limited = await logout(original.refresh_token)
+    expect(limited.status).toBe(429)
+    expect(await limited.json()).toEqual({ error: 'rate_limited' })
+    expect((await request(config, '/v1/me', { headers: bearer(next.access_token) })).status).toBe(200)
+    config.IP_LIMIT = { limit: async () => ({ success: true }) }
+    for (const token of [original.refresh_token, original.refresh_token, next.refresh_token, randomToken()]) {
+      const response = await logout(token)
+      expect(response.status).toBe(204)
+      expect(await response.text()).toBe('')
+    }
+    for (const token of [original.refresh_token, next.refresh_token]) {
+      const response = await refresh(token)
+      expect(response.status).toBe(401)
+      expect(await response.json()).toEqual({ error: 'invalid_grant' })
+    }
+    expect((await request(config, '/v1/me', { headers: bearer(next.access_token) })).status).toBe(401)
+    expect((await request(config, '/v1/me', { headers: { cookie: browser } })).status).toBe(200)
+    const web = await form(config, '/logout', {}, browser)
+    expect(web.status).toBe(303)
+    expect(web.headers.get('location')).toBe('/login')
+    expect(web.headers.get('set-cookie')).toContain('Max-Age=0')
+    expect((await request(config, '/v1/me', { headers: { cookie: browser } })).status).toBe(401)
+  })
+
   it('签名失败时刷新令牌不推进轮换，恢复签名后可重试', async () => {
     const original = await nativeSession()
     const kid = config.JWT_ACTIVE_KID

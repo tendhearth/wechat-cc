@@ -116,7 +116,7 @@ function v1Service(panel: GoldenDeps): MattersService {
     // pipeline-deps.ts 的 chat.search 那一行(messagesStore.search → 事件形状)
     searchOwnerChat: async () => { check('search'); return { hits: hits.map(r => ({ id: r.id, kind: r.direction === 'in' ? 'user' as const : 'text' as const, text: r.text, createdAt: Date.parse(r.ts), source: r.source })) as never } },
     // pipeline-deps.ts 的 chat.file 那一行
-    ownerChatFile: makeOwnerChatFileReader({ ownerChatId: () => OWNER, inboxDir: chat.inboxDir!, readChunk: fileChunkResponse, stickerDir: join(root, 'stickers'), message: (chatId, id) => chat.message!(chatId, id) }),
+    ownerChatFile: makeOwnerChatFileReader({ stateDir: root, ownerChatId: () => OWNER, inboxDir: chat.inboxDir!, readChunk: fileChunkResponse, stickerDir: join(root, 'stickers'), message: (chatId, id) => chat.message!(chatId, id) }),
   } as Partial<MattersService> as MattersService
 }
 

@@ -1,16 +1,18 @@
+import { randomUUID } from 'node:crypto'
 import { rmSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import z from 'zod'
-import type { AccountStatus } from '@wechat-cc/protocol/desktop-api'
+import type { AccountAction, AccountStatus } from '@wechat-cc/protocol/desktop-api'
 import { readJsonFile } from '../../lib/read-json-file'
 import { writeJsonAtomic } from '../../lib/json-file'
-import { accountClient, AccountServiceError, accountEmail } from './client'
+import { accountClient, AccountServiceError, accountEmail, resolveAccountOrigin } from './client'
 
 const REFRESH_LEAD_MS = 60_000
-const PROFILE_RETRY_MS = 60_000
+const MIN_REFRESH_BACKOFF_MS = 60_000
 const sessionSchema = z.object({
+  origin: z.string(),
   accountId: z.string().min(1),
   email: accountEmail.optional(),
   refreshToken: z.string().min(1),
@@ -20,11 +22,12 @@ const sessionSchema = z.object({
 })
 type Session = z.infer<typeof sessionSchema>
 type Pending = Extract<AccountStatus, { state: 'pending' }>
-type Flow = { abort: AbortController; pending?: Pending }
-type AccountError = 'account_unavailable' | 'account_storage_failed' | 'account_login_expired' | 'account_login_denied' | 'account_join_failed'
+type Flow = { id: string; abort: AbortController; pending?: Pending }
+type AccountError = 'account_unavailable' | 'account_storage_failed' | 'account_login_expired' | 'account_login_denied' |
+  'account_join_failed' | 'account_login_cancelled' | 'account_reauth_required' | 'account_logout_unconfirmed'
 
-function serviceCode(error: unknown) {
-  return error instanceof AccountServiceError ? error.code : undefined
+function action(status: AccountStatus, error?: AccountError): AccountAction {
+  return error ? { ok: false, status, error } : { ok: true, status }
 }
 
 export function makeAccount(d: {
@@ -42,15 +45,23 @@ export function makeAccount(d: {
   const file = join(d.stateDir, 'account-session.json')
   const shutdown = new AbortController()
   const client = accountClient({ ...d, fetch: d.fetch ?? globalThis.fetch, computerName, now, shutdown: shutdown.signal })
+  let origin: string | undefined
+  try { origin = resolveAccountOrigin(d.origin, d.allowTestHttp) } catch { /* Account calls will report unavailable. */ }
   let session: Session | undefined
-  let rotating = false
-  let nextProfileAt = 0
+  let joining = false
+  let nextRefreshAt = 0
   let reauth = false
   let error: AccountError | undefined
   let flow: Flow | undefined
+  const loginResults = new Map<string, AccountStatus>()
   let operations: Promise<unknown> = Promise.resolve()
   try {
-    session = sessionSchema.parse(readJsonFile(file))
+    const stored = readJsonFile<{ origin?: unknown; rotating?: unknown } | null>(file)
+    if (!origin || stored?.origin !== origin) {
+      try { rmSync(file, { force: true }) }
+      catch { error = 'account_storage_failed' }
+    } else if (stored.rotating === true) reauth = true
+    else session = sessionSchema.parse(stored)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
       reauth = true
@@ -72,77 +83,89 @@ export function makeAccount(d: {
   function snapshot(): AccountStatus {
     if (flow?.pending) return flow.pending
     const failure = error ? { error } : {}
-    if (session) return { state: 'signed_in', email: session.email, joined: session.joined, ...failure }
+    if (session) return { state: 'signed_in', email: session.email, joined: session.joined,
+      ...(joining ? { joining: true } as const : {}), ...failure }
     return { state: reauth ? 'reauth_required' : 'signed_out', ...failure }
   }
 
-  function cancelFlow() {
-    flow?.abort.abort()
+  function finishLogin(active: Flow, result: AccountStatus) {
     flow = undefined
+    loginResults.set(active.id, result)
+    // A CLI waiting for this login can still read its result after a later login or logout.
+    if (loginResults.size > 32) loginResults.delete(loginResults.keys().next().value!)
   }
 
-  async function refresh() {
+  function cancelFlow() {
+    if (!flow) return
+    flow.abort.abort()
+    finishLogin(flow, { state: 'signed_out', error: 'account_login_cancelled' })
+  }
+
+  async function refresh(): Promise<AccountError | undefined> {
     const previous = session
-    if (shutdown.signal.aborted || !previous || previous.expiresAt > now() + REFRESH_LEAD_MS) return
-    // Retire the old credential on disk before sending it, including across daemon restarts.
-    try { rmSync(file, { force: true }) }
-    catch { error = 'account_storage_failed'; return }
-    session = undefined
-    rotating = true
+    if (shutdown.signal.aborted) return 'account_unavailable'
+    if (!previous || previous.expiresAt > now() + REFRESH_LEAD_MS) return
+    if (now() < nextRefreshAt) return 'account_unavailable'
+    // Across restarts the marker prevents reuse even if the request or its response was interrupted.
+    try { writeJsonAtomic(file, { origin: previous.origin, rotating: true }, { mode: 0o600 }) }
+    catch { return 'account_storage_failed' }
     try {
       const next = await client.refresh(previous.refreshToken)
       if (next.accountId !== previous.accountId || next.refreshToken === previous.refreshToken || next.expiresAt <= now()) {
         throw new Error('account_refresh_invalid')
       }
       save({ ...previous, ...next })
-    } catch {
-      // Any uncertain rotation outcome is terminal. The old credential is already gone.
+      nextRefreshAt = 0
+    } catch (err) {
+      if (err instanceof AccountServiceError && err.status === 429 && err.code === 'rate_limited') {
+        try {
+          save(previous)
+          nextRefreshAt = now() + Math.max(MIN_REFRESH_BACKOFF_MS, err.retryAfterMs)
+          return 'account_unavailable'
+        } catch { /* The on-disk marker still prevents a credential from being loaded. */ }
+      }
+      session = undefined
       reauth = true
-      error = undefined
-    } finally { rotating = false }
-  }
-
-  function refreshDue() {
-    const current = session
-    if (shutdown.signal.aborted || !current) return operations
-    const time = now()
-    if (current.expiresAt > time + REFRESH_LEAD_MS && (current.email || nextProfileAt > time)) return operations
-    return serialize(async () => {
-      await refresh()
-      await loadEmail()
-    })
-  }
-
-  async function joinComputer(current: Session) {
-    try {
-      await client.join(current.accessToken, current.accountId)
-    } catch {
-      error = 'account_join_failed'
-      return
-    }
-    try {
-      save({ ...current, joined: true })
-      error = undefined
-    } catch {
-      error = 'account_storage_failed'
+      return 'account_reauth_required'
     }
   }
 
-  async function loadEmail() {
+  async function joinComputer(current: Session): Promise<AccountError | undefined> {
+    try { await client.join(current.accessToken, current.accountId) }
+    catch { return 'account_join_failed' }
+    try { save({ ...current, joined: true }) }
+    catch { return 'account_storage_failed' }
+  }
+
+  async function loadEmail(current: Session): Promise<AccountError | undefined> {
+    if (current.email) return
+    let email: string
+    try { email = await client.email(current.accessToken, current.accountId) }
+    catch { return 'account_unavailable' }
+    try { save({ ...current, email }) }
+    catch { return 'account_storage_failed' }
+  }
+
+  async function joinAndLoadEmail(): Promise<AccountError | undefined> {
+    if (!session) return 'account_reauth_required'
+    if (session.joined && session.email) return
+    const refreshError = await refresh()
+    if (refreshError) return refreshError
     const current = session
-    if (shutdown.signal.aborted || !current || current.email || now() < nextProfileAt) return
-    nextProfileAt = now() + PROFILE_RETRY_MS
-    try {
-      const email = await client.email(current.accessToken, current.accountId)
-      save({ ...current, email })
-    } catch { /* The login and join results are independent of the profile lookup. */ }
+    if (!current) return 'account_reauth_required'
+    if (current.joined) return loadEmail(current)
+    const joinError = await joinComputer(current)
+    // The profile is optional when this operation is joining the computer.
+    await loadEmail(session ?? current)
+    return joinError
   }
 
   async function poll(active: Flow, code: string, interval: number, expiresAt: number) {
     let failure: AccountError = 'account_unavailable'
+    let backoff = 0
     try {
-      for (;;) {
-        await wait(Math.max(0, Math.min(interval, expiresAt - now())), active.abort.signal)
+      while (flow === active) {
+        await wait(Math.max(0, Math.min(Math.max(interval, backoff), expiresAt - now())), active.abort.signal)
         if (flow !== active) return
         if (now() >= expiresAt) {
           failure = 'account_login_expired'
@@ -152,90 +175,113 @@ export function makeAccount(d: {
         let issued
         try { issued = await client.poll(code, active.abort.signal) }
         catch (err) {
-          switch (serviceCode(err)) {
-            case 'slow_down': interval += 5000; continue
-            case 'authorization_pending': continue
-            case 'expired_token': failure = 'account_login_expired'; return
-            case 'access_denied': failure = 'account_login_denied'; return
-            default: return
+          const remote = err instanceof AccountServiceError ? err : undefined
+          if (remote && remote.status !== 429 && remote.status < 500) {
+            backoff = 0
+            switch (remote.code) {
+              case 'slow_down': interval += 5000; continue
+              case 'authorization_pending': continue
+              case 'expired_token': failure = 'account_login_expired'; return
+              case 'access_denied': failure = 'account_login_denied'; return
+            }
           }
+          backoff = Math.max(Math.min(60_000, 2 * Math.max(interval, backoff)), remote?.retryAfterMs ?? 0)
+          continue
         }
         await serialize(async () => {
-          if (flow !== active) return
-          const initial = { ...issued, joined: false }
-          try { save(initial) }
+          if (flow !== active || !origin) return
+          if (now() >= expiresAt) {
+            failure = 'account_login_expired'
+            return
+          }
+          try { save({ ...issued, origin, joined: false }) }
           catch { failure = 'account_storage_failed'; return }
           reauth = false
-          nextProfileAt = 0
-          await joinComputer(initial)
-          await loadEmail()
+          error = undefined
+          nextRefreshAt = 0
+          joining = true
+          finishLogin(active, { state: 'signed_in', joined: false, joining: true })
+          try { error = await joinAndLoadEmail() }
+          finally {
+            joining = false
+            if (loginResults.has(active.id)) loginResults.set(active.id, snapshot())
+          }
         })
         return
       }
-    } catch { /* Cancellation or a local failure. */ }
+    } catch { /* The wait was interrupted. */ }
     finally {
       if (flow === active) {
-        flow = undefined
-        if (!session) error = failure
+        error = failure
+        finishLogin(active, { state: reauth ? 'reauth_required' : 'signed_out', error: failure })
       }
     }
   }
 
   return {
-    async status() {
-      // Pending remains visible until the first join attempt settles.
-      if (!flow) await refreshDue()
-      return snapshot()
+    status(attemptId?: string): AccountStatus {
+      if (!attemptId) return snapshot()
+      if (flow?.id === attemptId && flow.pending) return flow.pending
+      return loginResults.get(attemptId) ?? { state: 'signed_out', error: 'account_login_cancelled' }
     },
-    async login(): Promise<AccountStatus> {
-      if (session || rotating) await refreshDue()
-      if (session || shutdown.signal.aborted) return snapshot()
+    async login(): Promise<AccountAction> {
+      if (session) return action(snapshot())
+      if (shutdown.signal.aborted) return action(snapshot(), 'account_unavailable')
       cancelFlow()
       error = undefined
-      const active: Flow = { abort: new AbortController() }
+      const active: Flow = { id: randomUUID(), abort: new AbortController() }
       flow = active
       try {
         const code = await client.code(active.abort.signal)
-        if (flow !== active) return snapshot()
+        if (flow !== active) return action(snapshot(), 'account_login_cancelled')
         const { userCode, verificationUri, expiresAt } = code
-        active.pending = { state: 'pending', userCode, verificationUri, expiresAt }
+        const pending: Pending = { state: 'pending', attemptId: active.id, userCode, verificationUri, expiresAt }
+        active.pending = pending
         void poll(active, code.deviceCode, code.interval, expiresAt)
+        return action(pending)
       } catch {
-        if (flow === active) {
-          flow = undefined
-          error = 'account_unavailable'
-        }
+        if (flow !== active) return action(snapshot(), 'account_login_cancelled')
+        flow = undefined
+        error = 'account_unavailable'
+        return action(snapshot(), error)
       }
-      return snapshot()
     },
-    cancel(): AccountStatus {
+    cancel(attemptId?: string): AccountAction {
+      if (!flow || (attemptId && flow.id !== attemptId)) return action(snapshot(), 'account_login_cancelled')
       cancelFlow()
-      return snapshot()
+      return action(snapshot())
     },
     join() {
       return serialize(async () => {
-        await refresh()
-        if (session && !session.joined) await joinComputer(session)
-        await loadEmail()
-        return snapshot()
+        if (!session) return action(snapshot(), 'account_reauth_required')
+        joining = !session.joined
+        let failure: AccountError | undefined
+        try { failure = await joinAndLoadEmail() }
+        finally { joining = false }
+        // Keep a rate-limited session's view intact while reporting this operation's failure.
+        if (failure !== 'account_unavailable') error = failure === 'account_reauth_required' ? undefined : failure
+        return action(snapshot(), failure)
       })
     },
     logout() {
       cancelFlow()
       return serialize(async () => {
         const previous = session
+        const revocationUnknown = reauth
         try { rmSync(file, { force: true }) }
-        catch { error = 'account_storage_failed'; return snapshot() }
+        catch { return action(snapshot(), 'account_storage_failed') }
         session = undefined
         reauth = false
         error = undefined
+        const signedOut = { state: 'signed_out' } as const
+        if (!previous && revocationUnknown) return action(signedOut, 'account_logout_unconfirmed')
         if (previous) {
-          try { await client.logout(previous.accessToken) } catch { /* Best effort. */ }
+          try { await client.logout(previous.refreshToken) }
+          catch { return action(signedOut, 'account_logout_unconfirmed') }
         }
-        return snapshot()
+        return action(signedOut)
       })
     },
-    refreshDue,
     async stop() {
       cancelFlow()
       shutdown.abort()

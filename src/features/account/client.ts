@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import z from 'zod'
 import { loadOrCreateRelayIdentity } from '../phone'
 
@@ -22,7 +21,7 @@ export const accountEmail = z.string().max(254).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+
 const profile = z.object({ id: z.string(), email: accountEmail })
 
 export class AccountServiceError extends Error {
-  constructor(readonly code: string) { super(code) }
+  constructor(readonly code: string, readonly status: number, readonly retryAfterMs: number) { super(code) }
 }
 
 export function resolveAccountOrigin(value: string | undefined, allowTestHttp = false): string {
@@ -31,6 +30,12 @@ export function resolveAccountOrigin(value: string | undefined, allowTestHttp = 
   if (!(url.protocol === 'https:' || testHttp) || url.username || url.password ||
       url.pathname !== '/' || url.search || url.hash) throw new Error('account_origin_invalid')
   return url.origin
+}
+
+function retryDelay(header: string | null, now: number): number {
+  if (header && /^\d+$/.test(header)) return Math.min(Number(header) * 1000, Number.MAX_SAFE_INTEGER)
+  const date = Date.parse(header ?? '')
+  return Number.isFinite(date) ? Math.max(0, date - now) : 0
 }
 
 export function accountClient(d: {
@@ -44,7 +49,7 @@ export function accountClient(d: {
 }) {
   // Resolve before any request. The daemon stays usable if the account configuration is invalid.
   const origin = () => resolveAccountOrigin(d.origin, d.allowTestHttp)
-  async function request(path: string, opts: { body?: object; access?: string; signal?: AbortSignal } = {}) {
+  async function request(path: string, opts: { body?: object; access?: string; signal?: AbortSignal; ignoreSuccessBody?: boolean } = {}) {
     const timeout = AbortSignal.timeout(8000)
     const response = await d.fetch(origin() + path, {
       method: opts.body ? 'POST' : 'GET',
@@ -56,10 +61,10 @@ export function accountClient(d: {
       redirect: 'error',
       signal: AbortSignal.any(opts.signal ? [timeout, d.shutdown, opts.signal] : [timeout, d.shutdown]),
     })
-    const value: unknown = response.status === 204 ? null : await response.json()
-    if (response.ok) return value
-    const error = z.object({ error: z.string() }).safeParse(value)
-    throw new AccountServiceError(error.success ? error.data.error : 'unknown')
+    if (response.ok) return response.status === 204 || opts.ignoreSuccessBody ? null : await response.json()
+    const error = z.object({ error: z.string() }).safeParse(await response.json().catch(() => undefined))
+    throw new AccountServiceError(error.success ? error.data.error : 'unknown', response.status,
+      retryDelay(response.headers.get('retry-after'), d.now()))
   }
 
   function readCredentials(value: unknown) {
@@ -78,11 +83,12 @@ export function accountClient(d: {
     async code(signal: AbortSignal) {
       const data = deviceCode.parse(await request('/v1/device/code', { body: { client_name: d.computerName }, signal }))
       const verification = new URL(data.verification_uri_complete)
+      const codes = verification.searchParams.getAll('code')
       if (verification.origin !== origin() || verification.pathname !== '/activate' ||
-          verification.username || verification.password || verification.searchParams.get('code') !== data.user_code) {
+          verification.username || verification.password || codes.length !== 1 || codes[0] !== data.user_code) {
         throw new Error('account_activation_url_invalid')
       }
-      return { deviceCode: data.device_code, userCode: data.user_code, verificationUri: verification.href,
+      return { deviceCode: data.device_code, userCode: data.user_code, verificationUri: origin() + '/activate?' + new URLSearchParams({ code: data.user_code }),
         expiresAt: d.now() + data.expires_in * 1000, interval: data.interval * 1000 }
     },
     async poll(code: string, signal: AbortSignal) {
@@ -102,14 +108,13 @@ export function accountClient(d: {
         access, body: { computerId: identity.id },
       }))
       const name = d.computerName
-      const digest = createHash('sha256').update(name, 'utf8').digest('hex')
-      const proof = identity.signMessage(`tendhearth/account/v1/join:${accountId}:${identity.id}:${nonce}:${digest}`)
+      const proof = identity.signAccountJoin({ accountId, nonce, name })
       await request('/v1/computers/join', {
         access, body: { computerId: identity.id, name, nonce, ...proof },
       })
     },
-    async logout(access: string) {
-      await request('/v1/logout', { access, body: {} })
+    async logout(refreshToken: string) {
+      await request('/v1/logout', { body: { refresh_token: refreshToken }, ignoreSuccessBody: true })
     },
   }
 }

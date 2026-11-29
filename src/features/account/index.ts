@@ -11,7 +11,6 @@ export function accountFeature(d: Parameters<typeof makeAccount>[0]): DaemonModu
       const account = makeAccount(d)
       ctx.get<InternalApiLifecycle>('internal-api').mount('account', accountRoutes(account))
       ctx.own('stop', account.stop)
-      ctx.interval('refresh', 15_000, account.refreshDue)
     },
   }
 }
