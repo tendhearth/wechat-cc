@@ -16,6 +16,7 @@
     "@wechat-cc/markdown": "workspace:*",
     "@wechat-cc/protocol": "workspace:*",
     "expo": "~57.0.26",
+    "expo-apple-authentication": "~57.0.2",
     "expo-audio": "~57.0.5",
     "expo-camera": "~57.0.6",
     "expo-constants": "~57.0.20",

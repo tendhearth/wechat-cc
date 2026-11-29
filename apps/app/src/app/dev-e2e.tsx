@@ -1,9 +1,13 @@
 import * as SecureStore from 'expo-secure-store'
-import { Redirect, useLocalSearchParams } from 'expo-router'
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useEffect, useRef, useState } from 'react'
 import { View } from 'react-native'
+import { accountFixture, injectAccountFixture } from '../account/e2e'
 import { E2E_BUILD } from '../e2e-build'
+import { t } from '../i18n'
+import { useLang } from '../i18n/useLang'
 import { e2eOp, restorePairing, stashPairing, stashStatus } from '../state/e2e-stash'
+import { Button } from '../ui/Button'
 import { Txt } from '../ui/Txt'
 import { useTheme } from '../ui/useTheme'
 import { CCMotionReview } from '../ui/CCMotionReview'
@@ -19,6 +23,9 @@ const OPTS = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK }
 export default function DevE2E() {
   const { op } = useLocalSearchParams<{ op?: string }>()
   const { c } = useTheme()
+  const router = useRouter()
+  const lang = useLang()
+  const fixture = accountFixture(op)
   const [state, setState] = useState('pending')
   const done = useRef<string | null>(null)
   useEffect(() => {
@@ -27,15 +34,23 @@ export default function DevE2E() {
     // 同一个 op 只做一次(重渲染 / effect 重跑时第二次「收」会报 already_stashed,把真实结果盖掉)
     if (done.current === (op ?? '')) return
     done.current = op ?? ''
+    if (fixture) {
+      setState(injectAccountFixture(fixture) ? fixture : 'rejected')
+      return
+    }
     const which = e2eOp(op)
     if (!which) { setState('rejected'); return }
     const run = which === 'stash' ? stashPairing(SecureStore, OPTS) : which === 'restore' ? restorePairing(SecureStore, OPTS) : stashStatus(SecureStore, OPTS)
     void run.then(r => setState(`${which}-${r}`), () => setState(`${which}-failed`))
-  }, [op])
+  }, [op, fixture])
   if (!__DEV__ && !E2E_BUILD) return <Redirect href="/" />
   if (op === 'cc-motion') return <CCMotionReview />
   if (op === 'codex-connection') return <CodexConnectionReview />
   if (op === 'approval-kinds') return <ApprovalKindsReview />
   if (op === 'reply-speaker') return <ReplySpeakerReview />
-  return <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: c.paper }}><Txt testID={`dev-e2e-${state}`} role="small" tone="inkSoft">{state}</Txt></View>
+  return <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: c.paper }}>
+    {fixture && state === fixture
+      ? <Button kind="primary" testID="dev-e2e-account-ready" label={t(lang, 'settings.title')} onPress={() => router.dismissTo('/settings')} />
+      : <Txt testID={`dev-e2e-${state}`} role="small" tone="inkSoft">{state}</Txt>}
+  </View>
 }

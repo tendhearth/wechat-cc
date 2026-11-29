@@ -1,0 +1,59 @@
+import { b64uEncode } from '@wechat-cc/protocol'
+import { makeAccountClient, resolveAccountOrigin, type AccountFetch } from './client'
+import { installAccountFixture } from './native'
+import { AccountSession } from './session'
+
+export type AccountFixture = 'account-list' | 'account-empty' | 'account-relogin'
+
+export function accountFixture(op: unknown): AccountFixture | undefined {
+  if (op === 'account-list' || op === 'account-empty' || op === 'account-relogin') return op
+}
+
+export function injectAccountFixture(fixture: AccountFixture) {
+  const origin = resolveAccountOrigin('http://127.0.0.1', true)
+  const accountId = 'u_example'
+  const computerId = 'r' + 'a'.repeat(26)
+  const refreshToken = 'r'.repeat(43)
+  const userCode = 'ABCD-EFGH'
+  const time = Math.floor(Date.now() / 1000)
+  const payload = b64uEncode(new TextEncoder().encode(JSON.stringify({ sub: accountId, exp: time + 900 })))
+  let approved = false
+  let stored = fixture === 'account-relogin' ? JSON.stringify({ v: 1, origin, accountId, refreshToken }) : null
+  const json = (body: object, status = 200) => new Response(JSON.stringify(body), { status })
+  const fetch: AccountFetch = async (url, request) => {
+    if (new URL(url).origin !== origin) throw new Error('fixture_origin')
+    switch (new URL(url).pathname) {
+      case '/v1/device/code':
+        approved = false
+        return json({
+          device_code: 'd'.repeat(43), user_code: userCode, verification_uri_complete: origin + '/activate?code=' + userCode,
+          interval: 1, expires_in: 300,
+        })
+      case '/v1/device/token':
+        return approved
+          ? json({ access_token: 'header.' + payload + '.signature', refresh_token: refreshToken, token_type: 'Bearer', expires_in: 900 })
+          : json({ error: 'authorization_pending' }, 400)
+      case '/v1/token/refresh': return json({ error: 'invalid_grant' }, 400)
+      case '/v1/me': return json({ id: accountId, email: 'owner@example.test' })
+      case '/v1/computers': return json({ computers: fixture === 'account-empty' ? [] : [
+        { computerId, name: 'Mac mini', added_at: time, last_seen_at: time },
+      ] })
+      case '/v1/logout':
+        if (JSON.parse(String(request.body)).refresh_token !== refreshToken) throw new Error('fixture_logout')
+        return new Response(null, { status: 204 })
+      default: throw new Error('fixture_path')
+    }
+  }
+  const session = new AccountSession(makeAccountClient(origin, fetch), {
+    getItemAsync: async () => stored,
+    setItemAsync: async (_, value) => { stored = value },
+    deleteItemAsync: async () => { stored = null },
+  }, {})
+  return installAccountFixture({
+    session,
+    openBrowser: async url => {
+      if (url !== origin + '/activate?code=' + userCode) throw new Error('fixture_activation')
+      approved = true
+    },
+  })
+}

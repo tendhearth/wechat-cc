@@ -1,0 +1,11 @@
+appId: com.tendhearth.app
+env:
+  ACCOUNT_FIXTURE: account-empty
+---
+- runFlow: subflows/_account-setup.yaml
+- runFlow: subflows/_account-sign-in.yaml
+- scrollUntilVisible:
+    element:
+      id: account-computers-empty
+- assertVisible: "在电脑上登录并加入账号。|Sign in on your computer and add it to your account\\."
+- takeScreenshot: account-computers-empty

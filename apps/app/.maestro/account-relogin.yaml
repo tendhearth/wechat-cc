@@ -1,0 +1,15 @@
+appId: com.tendhearth.app
+env:
+  ACCOUNT_FIXTURE: account-relogin
+---
+- runFlow: subflows/_account-setup.yaml
+- scrollUntilVisible:
+    element:
+      id: account-notice-relogin
+- takeScreenshot: account-relogin
+- runFlow: subflows/_account-sign-in.yaml
+- assertNotVisible:
+    id: account-notice-relogin
+- scrollUntilVisible:
+    element:
+      id: account-computer-raaaaaaaaaaaaaaaaaaaaaaaaaa
