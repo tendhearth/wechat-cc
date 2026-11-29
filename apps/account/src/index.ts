@@ -5,6 +5,7 @@ import type { AccountEnv } from './env'
 import { continuation, fields, HttpError, json, now, param, redirect, TTL } from './http'
 import { appleNative, finishOAuth, nativeChallenge, startOAuth } from './oauth'
 import { authenticate, clearSessionCookie, deleteAccount, publicKeys, refreshTokens, requireSession } from './session'
+import { turnstileSiteKey, verifyTurnstile } from './turnstile'
 import { errorPage, loginPage, signedInPage } from './views'
 
 async function route(req: Request, env: AccountEnv, url: URL) {
@@ -22,20 +23,28 @@ async function route(req: Request, env: AccountEnv, url: URL) {
     }
   }
   const ip = req.headers.get('cf-connecting-ip')
+  const emailForm = key === 'POST /login/email' ? await fields(req) : undefined
+  if (emailForm) {
+    const error = await verifyTurnstile(env, emailForm['cf-turnstile-response'], ip)
+    if (error) {
+      const email = typeof emailForm.email === 'string' ? emailForm.email.slice(0, 254) : ''
+      return prepareEmailBrowser(req, loginPage(req, continuation(emailForm.next), turnstileSiteKey(env), { email, error }))
+    }
+  }
   if (ip && env.IP_LIMIT && (path === '/login' || path.startsWith('/login/') || path === '/activate' ||
       path.startsWith('/v1/auth/') || path.startsWith('/v1/device/') || path === '/v1/token/refresh')) {
     const { success } = await env.IP_LIMIT.limit({ key: ip })
     if (!success) throw new HttpError('rate_limited', 429)
   }
+  if (emailForm) return sendCode(req, env, emailForm)
 
   switch (key) {
     case 'GET /':
     case 'GET /login': {
       const next = continuation(url.searchParams.get('next'))
       if (await authenticate(req, env)) return next === '/' ? signedInPage(req) : redirect(next)
-      return prepareEmailBrowser(req, loginPage(req, next))
+      return prepareEmailBrowser(req, loginPage(req, next, turnstileSiteKey(env)))
     }
-    case 'POST /login/email': return sendCode(req, env)
     case 'POST /login/email/verify': return verifyCode(req, env)
     case 'GET /login/email/link':
     case 'POST /login/email/link': return verifyLink(req, env)
@@ -103,8 +112,11 @@ export default {
     response.headers.set('referrer-policy', html ? 'strict-origin' : 'no-referrer')
     response.headers.set('x-content-type-options', 'nosniff')
     const oauthOrigins = [env.GOOGLE_AUTHORIZE_URL, env.APPLE_AUTHORIZE_URL].map(value => new URL(value).origin).join(' ')
+    const widgetPolicy = response.headers.get('content-security-policy')
+    // Keep the widget directives in the same policy as default-src.
     response.headers.set('content-security-policy',
-      `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${oauthOrigins}; frame-ancestors 'none'; base-uri 'none'`)
+      `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${oauthOrigins}; frame-ancestors 'none'; base-uri 'none'` +
+      (widgetPolicy ? `; ${widgetPolicy}` : ''))
     return response
   },
 
