@@ -572,6 +572,197 @@ describe('Google 和 Apple', () => {
     expect(fake.jwks.requests).toEqual(['apple', 'apple'])
   })
 
+  it('短 TTL 提前刷新失败后，上游全量换钥，新钥在到期重取后登录', async () => {
+    config.APPLE_JWKS_URL += '?case=failed-early-full-rotation'
+    fake.jwks.cacheControl = 'max-age=2'
+    const start = Date.now()
+    vi.setSystemTime(start)
+    try {
+      expect((await native()).response.status).toBe(200)
+      fake.jwks.status = 503
+      expect((await webOAuth('apple', {}, false, 'rotated-key')).status).toBe(503)
+      expect(fake.jwks.requests).toEqual(['apple', 'apple'])
+
+      vi.setSystemTime(start + 3_000)
+      fake.jwks.status = 200
+      fake.jwks.cacheControl = 'max-age=600'
+      fake.jwks.keys.apple = [await rsaJwk(providers.impostor, 'rotated-key')]
+      expect((await webOAuth('apple', {}, false, 'rotated-key')).status).toBe(303)
+      expect(fake.jwks.requests).toEqual(['apple', 'apple', 'apple'])
+      const payload = await env.DB.prepare('SELECT payload FROM provider_jwks_sets WHERE cache_key = ?')
+        .bind(sharedAppleCacheKey()).first<string>('payload')
+      const snapshot = JSON.parse(payload!) as { keys: { kid: string }[] }
+      expect(snapshot.keys.map(({ kid }) => kid)).toEqual(['rotated-key'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['旧提前响应', '接管后出现的共享集合'])('到期取钥占位已拿到，%s 不能使新钥登录被限额挡住', async outcome => {
+    config.APPLE_JWKS_URL += '?case=early-before-reread-' + encodeURIComponent(outcome)
+    fake.jwks.cacheControl = 'max-age=2'
+    const start = Date.now()
+    vi.setSystemTime(start)
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let early: ReturnType<typeof providerKey> | undefined
+    try {
+      expect((await native()).response.status).toBe(200)
+      const key = sharedAppleCacheKey()
+      const oldPayload = await config.DB.prepare('SELECT payload FROM provider_jwks_sets WHERE cache_key = ?')
+        .bind(key).first<string>('payload')
+      if (outcome === '旧提前响应') {
+        fake.fetchFake.mockImplementationOnce(async () => {
+          fake.jwks.requests.push('apple')
+          started.resolve()
+          await release.promise
+          return Response.json({ keys: providers.providerKeys.apple }, { headers: { 'cache-control': 'max-age=600' } })
+        })
+        early = providerKey(config, 'apple', 'rotated-key')
+        await started.promise
+      }
+
+      vi.setSystemTime(start + 3_000)
+      fake.jwks.keys.apple = [await rsaJwk(providers.impostor, 'rotated-key')]
+      fake.jwks.cacheControl = 'max-age=600'
+      const prepare = config.DB.prepare.bind(config.DB)
+      let intercepted = false
+      const beforeReread = Promise.withResolvers<void>()
+      const allowReread = Promise.withResolvers<void>()
+      vi.spyOn(config.DB, 'prepare').mockImplementation(sql => {
+        const statement = prepare(sql)
+        if (intercepted || !sql.includes('RETURNING refresh_after, owner')) return statement
+        intercepted = true
+        const bind = statement.bind.bind(statement)
+        vi.spyOn(statement, 'bind').mockImplementation((...args: unknown[]) => {
+          const bound = bind(...args)
+          const first = bound.first.bind(bound)
+          vi.spyOn(bound, 'first').mockImplementation(async (column?: string) => {
+            const result = column === undefined ? await first() : await first(column)
+            beforeReread.resolve()
+            await allowReread.promise
+            return result
+          })
+          return bound
+        })
+        return statement
+      })
+      const login = webOAuth('apple', {}, false, 'rotated-key')
+      await beforeReread.promise
+      try {
+        expect(await prepare('SELECT owner FROM provider_jwks_refresh WHERE cache_key = ?')
+          .bind('fetch:' + key).first('owner')).toEqual(expect.any(String))
+        if (early) {
+          release.resolve()
+          // Wait for the old response to attempt publication while the normal owner is paused.
+          await vi.waitFor(async () => {
+            expect(await prepare('SELECT owner FROM provider_jwks_refresh WHERE cache_key = ?')
+              .bind('early-fetch:' + key).first('owner')).toBeNull()
+          })
+          expect.soft(await prepare('SELECT payload FROM provider_jwks_sets WHERE cache_key = ?')
+            .bind(key).first('payload')).toBe(oldPayload)
+          expect.soft(await prepare('SELECT refresh_after FROM provider_jwks_refresh WHERE cache_key = ?')
+            .bind(key).first()).toBeNull()
+        } else {
+          const expiresAt = now() + 600
+          const payload = JSON.stringify({
+            version: 1, key, keys: providers.providerKeys.apple, fetchedAt: Date.now(), expiresAt,
+          })
+          await env.DB.batch([
+            prepare('UPDATE provider_jwks_sets SET payload = ?, expires_at = ? WHERE cache_key = ?').bind(payload, expiresAt, key),
+            prepare('INSERT INTO provider_jwks_refresh(cache_key, refresh_after) VALUES (?, unixepoch() + 60)').bind(key),
+          ])
+        }
+      } finally {
+        allowReread.resolve()
+      }
+      expect((await login).status).toBe(303)
+      if (early) {
+        await expect(early).resolves.toMatchObject({ kid: 'rotated-key' })
+      }
+      expect(fake.jwks.requests).toEqual(early ? ['apple', 'apple', 'apple'] : ['apple', 'apple'])
+    } finally {
+      release.resolve()
+      await early
+      vi.useRealTimers()
+    }
+  })
+
+  it('提前刷新被到期取钥接管后迟到失败，原登录用已发布的新钥完成', async () => {
+    config.APPLE_JWKS_URL += '?case=early-late-failure'
+    fake.jwks.cacheControl = 'max-age=2'
+    const start = Date.now()
+    vi.setSystemTime(start)
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let early: Promise<Response> | undefined
+    try {
+      expect((await native()).response.status).toBe(200)
+      fake.jwks.beforeResponse = async () => {
+        fake.jwks.beforeResponse = undefined
+        started.resolve()
+        await release.promise
+        throw new Error('late JWKS network failure')
+      }
+      early = webOAuth('apple', {}, false, 'rotated-key')
+      await started.promise
+
+      vi.setSystemTime(start + 3_000)
+      const rotated = await rsaJwk(providers.impostor, 'rotated-key')
+      fake.jwks.keys.apple = [rotated]
+      fake.jwks.cacheControl = 'max-age=600'
+      vi.resetModules()
+      const { providerKey: otherInstance } = await import('../src/jwks')
+      expect(await otherInstance(config, 'apple', 'rotated-key')).toMatchObject({ n: rotated.n })
+      release.resolve()
+      expect((await early).status).toBe(303)
+      expect(fake.jwks.requests).toEqual(['apple', 'apple', 'apple'])
+    } finally {
+      release.resolve()
+      await early
+      vi.useRealTimers()
+    }
+  })
+
+  it('旧集合的 D1 发布回执迟到时，内存和 Cache API 保留已发布的新集合', async () => {
+    config.APPLE_JWKS_URL += '?case=late-publish-receipt'
+    fake.jwks.cacheControl = 'max-age=600'
+    const start = Date.now()
+    vi.setSystemTime(start)
+    const committed = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const batch = config.DB.batch.bind(config.DB)
+    const key = sharedAppleCacheKey()
+    vi.spyOn(config.DB, 'batch').mockImplementationOnce(async statements => {
+      const results = await batch(statements)
+      committed.resolve()
+      await release.promise
+      return results
+    })
+    const old = providerKey(config, 'apple', 'provider-key')
+    try {
+      await committed.promise
+      vi.setSystemTime(start + 11_000)
+      await config.DB.prepare('UPDATE provider_jwks_refresh SET refresh_after = unixepoch() WHERE cache_key = ?')
+        .bind('fetch:' + key).run()
+      fake.jwks.keys.apple = [await rsaJwk(providers.impostor, 'rotated-key')]
+      fake.jwks.cacheControl = 'max-age=60'
+      expect(await providerKey(config, 'apple', 'rotated-key')).toMatchObject({ kid: 'rotated-key' })
+
+      release.resolve()
+      expect(await old).toMatchObject({ kid: 'provider-key' })
+      const cache = await caches.open('account-provider-jwks-v1')
+      const cached = await (await cache.match(key))?.json<{ keys: { kid: string }[] }>()
+      expect.soft(cached?.keys.map(({ kid }) => kid)).toEqual(['rotated-key'])
+      expect(await providerKey(config, 'apple', 'provider-key')).toBeUndefined()
+      expect(fake.jwks.requests).toEqual(['apple', 'apple'])
+    } finally {
+      release.resolve()
+      await old
+      vi.useRealTimers()
+    }
+  })
+
   it('到期重取无需等在途的提前刷新，迟到的旧集合不能覆盖轮换结果', async () => {
     config.APPLE_JWKS_URL += '?case=early-in-flight'
     fake.jwks.cacheControl = 'max-age=2'
