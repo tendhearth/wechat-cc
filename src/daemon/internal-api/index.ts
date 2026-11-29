@@ -62,6 +62,14 @@ const MATTER_ACTION_PATHS: ReadonlySet<string> = new Set(DESKTOP_ROUTE_ALIASES.m
 // 4,000 escaped supplementary code points (12 bytes each), 128 escaped
 // clientId code units (6 bytes each), plus JSON keys, punctuation and spacing.
 const NOTEBOOK_BODY_MAX_BYTES = 48 * 1024
+/**
+ * 声明长度超限、但不超过这么多的正文:先读完(丢掉)再回 413 并断开。
+ * 还有没读的字节就断开,Windows 会回 RST,客户端看到「socket closed unexpectedly」
+ * 而不是 413(合并队列 46239220627)。更大的照旧立刻拒,不替它收几十 MB。
+ */
+const REJECTED_BODY_DRAIN_MAX_BYTES = 1024 * 1024
+/** 读那段被拒正文最多等这么久;客户端发到一半停了就不等了。 */
+const REJECTED_BODY_DRAIN_MS = 5_000
 
 export type {
   InternalApi,
@@ -198,9 +206,25 @@ export function createInternalApi(deps: InternalApiDeps, options: InternalApiOpt
     mounted: MOUNTED,
   })
 
+  /** 把请求剩下的正文读完丢掉;读完、断了或超时都算完。 */
+  function drainRequest(req: IncomingMessage, ms: number): Promise<void> {
+    if (req.complete || req.readableEnded || req.destroyed) return Promise.resolve()
+    return new Promise(resolve => {
+      const done = () => { clearTimeout(timer); req.off('end', done); req.off('close', done); req.off('error', done); resolve() }
+      const timer = setTimeout(done, ms)
+      req.on('end', done); req.on('close', done); req.on('error', done)
+      req.resume()
+    })
+  }
+
   async function readJsonBody(req: IncomingMessage,maxBytes?:number): Promise<unknown> {
     if(maxBytes!==undefined){
-      if(Number(req.headers['content-length'])>maxBytes){req.resume();throw Error('request_body_too_large')}
+      const declared=Number(req.headers['content-length'])
+      if(declared>maxBytes){
+        if(declared<=REJECTED_BODY_DRAIN_MAX_BYTES)await drainRequest(req,REJECTED_BODY_DRAIN_MS)
+        else req.resume()
+        throw Error('request_body_too_large')
+      }
       return new Promise((resolve,reject)=>{
         const chunks:Buffer[]= [];let bytes=0
         const cleanup=()=>{req.off('data',onData);req.off('end',onEnd);req.off('error',onError);req.off('aborted',onAborted)}
