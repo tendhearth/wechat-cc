@@ -328,6 +328,12 @@ it('records matter_plan through authenticated HTTP and closes access before sess
                   expect(await call(withoutExecutor)).toEqual(matterToolFailure('unavailable_provider', false, 'plan', undefined, []))
                   executors = { available: ['claude'], defaultProviderId: 'claude' }
                   expect(WorkbenchEntryResultResponse.parse(await call({ ...input, project: 'melu' })).task.path).toBe(placeRoot)
+                  // 各出一版:每一家都要登记了才受理,只看第一家会把没登记的第二家放过去
+                  const parallelLegs = (ids: string[]) => ({ ...input, legs: [{ parallel: ids, brief: '各出一版' }] }) as never
+                  executors = { available: ['claude', 'codex'], defaultProviderId: 'claude' }
+                  expect(WorkbenchEntryResultResponse.parse(await call(parallelLegs(['codex', 'claude']))).task.providerId).toBe('codex')
+                  expect(await call(parallelLegs(['claude', 'ghost']))).toEqual(matterToolFailure('unavailable_provider', false, 'plan', undefined, ['claude', 'codex']))
+                  executors = { available: ['claude'], defaultProviderId: 'claude' }
                   expect(addProject).not.toHaveBeenCalled()
                   const denied = await post(token, '/v1/matter/relay')
                   expect(await denied.json()).toEqual({ error: 'route_not_allowed' })
@@ -361,6 +367,8 @@ it('records matter_plan through authenticated HTTP and closes access before sess
         { title: input.title, project: 'RICI', resolvedProject: null, error: 'invalid_matter_plan' },
         { title: input.title, project: 'RICI', resolvedProject: 'rici', error: 'unavailable_provider', legs: [] },
         { title: input.title, project: 'melu', resolvedProject: 'melu', wouldRegister: true },
+        { title: input.title, project: 'RICI', resolvedProject: 'rici', legs: [{ executor: 'codex', brief: '各出一版', parallel: ['codex', 'claude'] }] },
+        { title: input.title, project: 'RICI', resolvedProject: 'rici', error: 'unavailable_provider', legs: [{ executor: 'claude', brief: '各出一版', parallel: ['claude', 'ghost'] }] },
       ],
     })
     expect(closeStatus).toBe(401)
