@@ -105,7 +105,8 @@ const card = createPermissionCard({ el: $('pet-card'), makeEl: (/** @type {strin
 })
 
 const phoneJoinHost = $('pet-phone-join')
-const phoneJoinCard = !mock && phoneJoinHost ? mountPhoneJoinCard({
+// 和权限卡同理:浏览器 shim(mock)下也挂上、走同一个授权接口,否则卡片永远出不来、测不到(#1153 第一次 CI 就红在这)。
+const phoneJoinCard = phoneJoinHost ? mountPhoneJoinCard({
   host: phoneJoinHost,
   language: navigator.language,
   read: () => v1(invokeWorkbenchApi, V1.account.phoneJoins),
