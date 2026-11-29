@@ -10,12 +10,9 @@ const CACHE_NAME = 'account-provider-jwks-v1'
 const MAX_TTL = 3600
 const MAX_BYTES = 65_536
 const REFRESH_INTERVAL = 60
+const FETCH_LEASE = 10
 const RSA = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }
 const memory = new Map<string, KeySet>()
-const pending = new Map<string, Promise<KeySet>>()
-const refreshAfter = new Map<string, number>()
-const unavailableUntil = new Map<string, number>()
-const lastKids = new Map<string, Set<string>>()
 
 function lifetime(headers: Headers) {
   const directives = new Map((headers.get('cache-control') ?? '').toLowerCase().split(',').map(directive => {
@@ -87,79 +84,87 @@ async function readJson(response: Response) {
   }
 }
 
+async function checkedSet(value: unknown, cacheKey: string) {
+  const { version, key, keys, fetchedAt, expiresAt } = record(value)
+  if (version !== 1 || key !== cacheKey || typeof fetchedAt !== 'number' || !Number.isSafeInteger(fetchedAt) ||
+      fetchedAt <= 0 || fetchedAt > Date.now() || typeof expiresAt !== 'number' || !Number.isSafeInteger(expiresAt) ||
+      expiresAt <= now() || expiresAt > Math.floor(fetchedAt / 1000) + MAX_TTL) return undefined
+  const checked = await signingKeys(keys)
+  if (expiresAt <= now()) return undefined
+  return { keys: checked, fetchedAt, expiresAt }
+}
+
 async function readCache(cacheKey: string) {
   try {
     const cache = await caches.open(CACHE_NAME)
     const response = await cache.match(cacheKey)
-    if (!response) return undefined
-    const { version, key, keys, fetchedAt, expiresAt } = await readJson(response)
-    if (version !== 1 || key !== cacheKey || typeof fetchedAt !== 'number' || !Number.isSafeInteger(fetchedAt) ||
-        fetchedAt <= 0 || fetchedAt > Date.now() || typeof expiresAt !== 'number' || !Number.isSafeInteger(expiresAt) ||
-        expiresAt <= now() || expiresAt > Math.floor(fetchedAt / 1000) + MAX_TTL) return undefined
-    const checked = await signingKeys(keys)
-    if (expiresAt <= now()) return undefined
-    const existing = memory.get(cacheKey)
-    if (existing && existing.expiresAt > now() && existing.fetchedAt >= fetchedAt) return existing
-    const set = { keys: checked, fetchedAt, expiresAt }
-    memory.set(cacheKey, set)
-    lastKids.set(cacheKey, new Set(checked.map(key => key.kid)))
-    return set
+    if (response) return await checkedSet(await readJson(response), cacheKey)
+  } catch { /* The shared D1 snapshot can still be read. */ }
+}
+
+async function readShared(db: D1Database, cacheKey: string) {
+  const payload = await db.prepare('SELECT payload FROM provider_jwks_sets WHERE cache_key = ? AND expires_at > ?')
+    .bind(cacheKey, now()).first<string>('payload')
+  if (!payload) return undefined
+  try {
+    return await checkedSet(JSON.parse(payload), cacheKey)
   } catch {
     return undefined
   }
 }
 
-function fetchKeys(source: string, cacheKey: string, previous?: KeySet) {
-  const inFlight = pending.get(cacheKey)
-  if (inFlight) return inFlight
-  const current = memory.get(cacheKey)
-  if (current && current !== previous && current.expiresAt > now()) return Promise.resolve(current)
-  if ((unavailableUntil.get(cacheKey) ?? 0) > now()) throw new HttpError('provider_unavailable', 503)
-  const request = (async () => {
-    let response: Response
-    let keys: SigningJwk[]
-    try {
-      response = await fetch(source, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000) })
-      if (!response.ok) {
-        void response.body?.cancel().catch(() => {})
-        throw new Error('jwks_http_error')
-      }
-      keys = await signingKeys((await readJson(response)).keys)
-    } catch {
-      unavailableUntil.set(cacheKey, now() + REFRESH_INTERVAL)
-      throw new HttpError('provider_unavailable', 503)
+async function fetchKeys(source: string): Promise<KeySet> {
+  try {
+    const response = await fetch(source, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000) })
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {})
+      throw new Error('jwks_http_error')
     }
-    const ttl = lifetime(response.headers)
+    const keys = await signingKeys((await readJson(response)).keys)
     const fetchedAt = Date.now()
-    const keySet = { keys, fetchedAt, expiresAt: Math.floor(fetchedAt / 1000) + ttl }
-    lastKids.set(cacheKey, new Set(keys.map(key => key.kid)))
-    if (ttl > 0) memory.set(cacheKey, keySet)
-    else memory.delete(cacheKey)
-    try {
-      const cache = await caches.open(CACHE_NAME)
-      if (ttl > 0) {
-        await cache.put(cacheKey, Response.json({ version: 1, key: cacheKey, ...keySet }, {
-          headers: { 'cache-control': 'max-age=' + ttl },
-        }))
-      } else {
-        await cache.delete(cacheKey)
-      }
-    } catch { /* The fetched keys are still available. */ }
-    return keySet
-  })().finally(() => pending.delete(cacheKey))
-  pending.set(cacheKey, request)
-  return request
+    return { keys, fetchedAt, expiresAt: Math.floor(fetchedAt / 1000) + lifetime(response.headers) }
+  } catch {
+    throw new HttpError('provider_unavailable', 503)
+  }
 }
 
-async function claimEarlyRefresh(env: AccountEnv, cacheKey: string) {
-  if ((refreshAfter.get(cacheKey) ?? 0) > now()) return false
-  // D1 arbitrates misses across isolates and locations. Scheduled cleanup removes expired claims.
-  const claimed = await env.DB.prepare(`INSERT INTO provider_jwks_refresh(cache_key, refresh_after)
+function claim(db: D1Database, key: string, duration: number) {
+  return db.prepare(`INSERT INTO provider_jwks_refresh(cache_key, refresh_after)
     VALUES (?, unixepoch() + ?) ON CONFLICT(cache_key) DO UPDATE SET refresh_after = excluded.refresh_after
     WHERE provider_jwks_refresh.refresh_after <= unixepoch() RETURNING refresh_after`)
-    .bind(cacheKey, REFRESH_INTERVAL).first<number>('refresh_after')
-  if (claimed !== null) refreshAfter.set(cacheKey, claimed)
-  return claimed !== null
+    .bind(key, duration).first<number>('refresh_after')
+}
+
+async function publish(db: D1Database, cacheKey: string, leaseKey: string, lease: number, set: KeySet, early: boolean) {
+  const payload = JSON.stringify({ version: 1, key: cacheKey, ...set })
+  const ttl = set.expiresAt - now()
+  const ownsLease = 'SELECT 1 FROM provider_jwks_refresh WHERE cache_key = ? AND refresh_after = ? AND refresh_after > unixepoch()'
+  const snapshot = ttl > 0
+    ? db.prepare(`INSERT INTO provider_jwks_sets(cache_key, payload, expires_at)
+        SELECT ?, ?, ? WHERE EXISTS (${ownsLease})
+        ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, expires_at = excluded.expires_at`)
+      .bind(cacheKey, payload, set.expiresAt, leaseKey, lease)
+    : db.prepare(`DELETE FROM provider_jwks_sets WHERE cache_key = ? AND EXISTS (${ownsLease})`).bind(cacheKey, leaseKey, lease)
+  const statements = [db.prepare(ownsLease).bind(leaseKey, lease), snapshot]
+  if (!early) {
+    // A normal fetch starts a fresh cache period with its own early-refresh allowance.
+    statements.push(db.prepare(`DELETE FROM provider_jwks_refresh WHERE cache_key = ? AND EXISTS (${ownsLease})`)
+      .bind(cacheKey, leaseKey, lease))
+  }
+  const [owner] = await db.batch(statements)
+  if (!owner?.results.length) return false
+
+  if (ttl > 0) memory.set(cacheKey, set)
+  else memory.delete(cacheKey)
+  try {
+    const cache = await caches.open(CACHE_NAME)
+    if (ttl > 0) {
+      await cache.put(cacheKey, new Response(payload, { headers: { 'cache-control': 'max-age=' + ttl } }))
+    } else {
+      await cache.delete(cacheKey)
+    }
+  } catch { /* D1 and the fetched keys are still available. */ }
+  return true
 }
 
 export async function providerKey(env: AccountEnv, provider: Provider, kid: string) {
@@ -167,21 +172,66 @@ export async function providerKey(env: AccountEnv, provider: Provider, kid: stri
   const cacheUrl = new URL('/.well-known/internal/oauth-jwks/' + provider, env.ACCOUNT_ORIGIN)
   cacheUrl.searchParams.set('source', source)
   const cacheKey = cacheUrl.toString()
+  const leaseKey = 'fetch:' + cacheKey
+  const retryKey = 'retry:' + cacheKey
+  const db = env.DB
   const find = (set?: KeySet) => set?.keys.find(key => key.kid === kid)
-
-  const current = memory.get(cacheKey)
-  const fresh = current && current.expiresAt > now() ? current : undefined
-  const localKey = find(fresh)
+  const fresh = (set?: KeySet) => set && set.expiresAt > now() ? set : undefined
+  const localKey = find(fresh(memory.get(cacheKey)))
   if (localKey) return localKey
-  const previous = await readCache(cacheKey) ?? fresh
-  const cachedKey = find(previous)
-  if (cachedKey) return cachedKey
-  const inFlight = pending.get(cacheKey)
-  if (inFlight) return find(await inFlight)
+  const cached = await readCache(cacheKey)
+  if (cached && cached.fetchedAt >= (memory.get(cacheKey)?.fetchedAt ?? 0)) memory.set(cacheKey, cached)
 
-  // A cold read and an expired known key still honor the provider's cache policy.
-  const known = lastKids.get(cacheKey)
-  if (!previous && (!known || known.has(kid))) return find(await fetchKeys(source, cacheKey))
-  if (await claimEarlyRefresh(env, cacheKey)) return find(await fetchKeys(source, cacheKey, previous))
-  return find(await readCache(cacheKey))
+  async function latest() {
+    const shared = await readShared(db, cacheKey)
+    const local = fresh(memory.get(cacheKey))
+    if (shared && shared.fetchedAt >= (local?.fetchedAt ?? 0)) {
+      memory.set(cacheKey, shared)
+      return shared
+    }
+    return local
+  }
+
+  // D1 coordinates cold reads and refreshes even when the Cache API is local to an edge.
+  const waits = [0, 50, 100, 200, 400, 800, 1600, 3200]
+  for (const delay of waits) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay))
+    const key = find(await latest())
+    if (key) return key
+    const lease = await claim(db, leaseKey, FETCH_LEASE)
+    if (lease === null) continue
+    try {
+      // A different worker may have published between our read and claim.
+      const previous = await latest()
+      const key = find(previous)
+      if (key) return key
+      const early = Boolean(fresh(previous))
+      if (early) {
+        if (await claim(db, cacheKey, REFRESH_INTERVAL) === null) {
+          if (fresh(previous)) return undefined
+          continue
+        }
+      } else if (await db.prepare('SELECT 1 FROM provider_jwks_refresh WHERE cache_key = ? AND refresh_after > unixepoch()')
+        .bind(retryKey).first()) {
+        throw new HttpError('provider_unavailable', 503)
+      }
+
+      let set: KeySet
+      try {
+        set = await fetchKeys(source)
+      } catch (error) {
+        if (!early) await db.prepare(`INSERT INTO provider_jwks_refresh(cache_key, refresh_after)
+          SELECT ?, unixepoch() + ? WHERE EXISTS (
+            SELECT 1 FROM provider_jwks_refresh WHERE cache_key = ? AND refresh_after = ? AND refresh_after > unixepoch()
+          ) ON CONFLICT(cache_key) DO UPDATE SET refresh_after = excluded.refresh_after`)
+          .bind(retryKey, REFRESH_INTERVAL, leaseKey, lease).run()
+        throw error
+      }
+      if (await publish(db, cacheKey, leaseKey, lease, set, early)) return find(set)
+    } finally {
+      await db.prepare('DELETE FROM provider_jwks_refresh WHERE cache_key = ? AND refresh_after = ?')
+        .bind(leaseKey, lease).run()
+    }
+  }
+  throw new HttpError('provider_unavailable', 503)
 }

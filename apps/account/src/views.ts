@@ -13,7 +13,7 @@ const translations = {
     mail_unavailable: '邮件暂时发不出去，过一会儿再试。', invalid_code: '验证码不正确、已失效或尝试次数已用完。',
     invalid_link: '链接无法使用。请在请求验证码的浏览器中打开，或输入邮件里的验证码。',
     rate_limited: '尝试次数太多，过一会儿再试。', invalid_email: '请输入有效的邮箱地址。',
-    invalid_user_code: '设备代码无效或已过期。', fallback: '暂时无法完成操作，请重试。',
+    device_already_approved: '此设备已授权。', device_already_handled: '此设备的授权请求已处理。', invalid_user_code: '设备代码无效或已过期。', fallback: '暂时无法完成操作，请重试。',
   },
   en: {
     login: 'Sign in to Tendhearth', email: 'Email', continue: 'Continue', or: 'or', google: 'Sign in with Google',
@@ -28,6 +28,8 @@ const translations = {
     mail_unavailable: 'Email is temporarily unavailable. Please try again later.', invalid_code: 'The code is incorrect, expired, or out of attempts.',
     invalid_link: 'This link could not be used. Open it in the browser where you requested it or enter the code from your email.',
     rate_limited: 'Too many attempts. Please try again later.', invalid_email: 'Enter a valid email address.',
+    device_already_approved: 'This device is already authorized.',
+    device_already_handled: 'This device authorization request has already been handled.',
     invalid_user_code: 'The device code is invalid or expired.', fallback: 'This action could not be completed. Please try again.',
   },
 }
@@ -78,18 +80,28 @@ export function linkPage(req: Request, token: string) {
 ${hidden('t', token)}<button class="primary">${t.linkLogin}</button></form>`)
 }
 
-export function activationPage(req: Request, details: {
-  email: string; device: { client_name: string | null } | null; token: string; stale: boolean
-}) {
+export function activationEntry(req: Request, email: string) {
   const t = copy(req)
-  const { email, device, token, stale } = details
-  const client = device ? `<p>${t.requestedClient}${t.codeSeparator}<bdi>${escapeHtml(device.client_name ?? t.noClientName)}</bdi></p>` : ''
-  return page(req, t.activate, `${stale ? `<p role="alert">${t.staleActivation}</p>` : ''}
-<p>${t.account}${t.codeSeparator}<bdi>${escapeHtml(email)}</bdi></p>
-${client}<p>${t.permissions}</p>
-<form method="post" action="/activate">${hidden('activation_token', token)}
+  return page(req, t.activate, `<p>${t.account}${t.codeSeparator}<bdi>${escapeHtml(email)}</bdi></p>
+<form method="get" action="/activate">
 <label class="match" for="code"><strong>${t.match}</strong></label>
 <input id="code" name="user_code" maxlength="9" autocomplete="off" autocapitalize="characters" required>
+<button class="primary">${t.continue}</button></form>`)
+}
+
+export function activationPage(req: Request, details: {
+  email: string; clientName: string | null; token: string; enteredCode?: string; stale: boolean
+}) {
+  const t = copy(req)
+  const { email, clientName, token, enteredCode, stale } = details
+  const code = enteredCode ? hidden('user_code', enteredCode) : `
+<label class="match" for="code"><strong>${t.match}</strong></label>
+<input id="code" name="user_code" maxlength="9" autocomplete="off" autocapitalize="characters" required>`
+  return page(req, t.activate, `${stale ? `<p role="alert">${t.staleActivation}</p>` : ''}
+<p>${t.account}${t.codeSeparator}<bdi>${escapeHtml(email)}</bdi></p>
+<p>${t.requestedClient}${t.codeSeparator}<bdi>${escapeHtml(clientName ?? t.noClientName)}</bdi></p>
+<p>${t.permissions}</p>
+<form method="post" action="/activate">${hidden('activation_token', token)}${code}
 <button name="decision" value="approve" class="primary">${t.confirm}</button>
 <button name="decision" value="deny">${t.deny}</button></form>`, stale ? 409 : 200)
 }

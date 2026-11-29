@@ -9,9 +9,9 @@ const columns = 'computer_id AS computerId, name, added_at, last_seen_at'
 const CHALLENGE_TTL = 300
 const MAX_ACTIVE_CHALLENGES = 10
 
-async function joinAccount(req: Request, env: AccountEnv) {
+async function joinSession(req: Request, env: AccountEnv) {
   if (!req.headers.get('authorization')?.startsWith('Bearer ')) throw new HttpError('unauthorized', 401)
-  return (await requireSession(req, env)).account_id
+  return requireSession(req, env)
 }
 
 export async function computerJoinChallenge(req: Request, env: AccountEnv) {
@@ -19,23 +19,34 @@ export async function computerJoinChallenge(req: Request, env: AccountEnv) {
   if (ip && env.IP_LIMIT && !(await env.IP_LIMIT.limit({ key: 'join-ip:' + ip })).success) {
     throw new HttpError('rate_limited', 429)
   }
-  const account = await joinAccount(req, env)
+  const session = await joinSession(req, env)
+  const account = session.account_id
   const id = param(await fields(req), 'computerId', 27)
   if (!RELAY_ID_RE.test(id)) throw new HttpError('invalid_request')
   if (env.IP_LIMIT && !(await env.IP_LIMIT.limit({ key: 'join-account:' + account })).success) {
     throw new HttpError('rate_limited', 429)
   }
   const nonce = randomToken()
-  const inserted = await env.DB.prepare(`INSERT INTO computer_join_challenges(nonce_hash, account_id, computer_id, expires_at)
-    SELECT ?, ?, ?, unixepoch() + ? WHERE (
-      SELECT COUNT(*) FROM computer_join_challenges WHERE account_id = ? AND expires_at > unixepoch()
-    ) < ?`).bind(await hash(nonce), account, id, CHALLENGE_TTL, account, MAX_ACTIVE_CHALLENGES).run()
-  if (!inserted.meta.changes) throw new HttpError('rate_limited', 429)
+  const db = env.DB
+  const active = `FROM sessions JOIN accounts ON accounts.id = sessions.account_id
+    WHERE sessions.id = ? AND sessions.account_id = ? AND sessions.expires_at > unixepoch()`
+  const [inserted, authorized] = await db.batch([
+    db.prepare(`INSERT INTO computer_join_challenges(nonce_hash, account_id, computer_id, expires_at)
+      SELECT ?, sessions.account_id, ?, unixepoch() + ? ${active} AND (
+        SELECT COUNT(*) FROM computer_join_challenges
+        WHERE account_id = sessions.account_id AND expires_at > unixepoch()
+      ) < ?`).bind(await hash(nonce), id, CHALLENGE_TTL, session.id, account, MAX_ACTIVE_CHALLENGES),
+    db.prepare(`SELECT 1 ${active}`).bind(session.id, account),
+  ])
+  if (!inserted?.meta.changes) {
+    if (!authorized?.results.length) throw new HttpError('unauthorized', 401)
+    throw new HttpError('rate_limited', 429)
+  }
   return json({ nonce, expires_in: CHALLENGE_TTL })
 }
 
 export async function joinComputer(req: Request, env: AccountEnv) {
-  const account = await joinAccount(req, env)
+  const { account_id: account } = await joinSession(req, env)
   const body = await fields(req)
   const id = param(body, 'computerId', 27)
   const suppliedName = param(body, 'name', 120)

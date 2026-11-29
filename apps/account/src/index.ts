@@ -62,7 +62,7 @@ async function route(req: Request, env: AccountEnv, url: URL) {
     }
     case 'DELETE /v1/me': {
       await deleteAccount(env, await requireSession(req, env))
-      return new Response(null, { status: 204, headers: { 'set-cookie': clearSessionCookie() } })
+      return new Response(null, { status: 204 })
     }
     case 'GET /activate':
     case 'POST /activate': return activate(req, env)
@@ -110,7 +110,7 @@ export default {
 
   async scheduled(_event, env) {
     const time = now()
-    const expiry = ['oauth_requests', 'native_challenges', 'device_auth', 'device_activation_forms', 'sessions', 'mail_reservations', 'computer_join_challenges']
+    const expiry = ['oauth_requests', 'native_challenges', 'device_auth', 'device_activation_forms', 'sessions', 'mail_reservations', 'computer_join_challenges', 'provider_jwks_sets']
       .map(table => env.DB.prepare(`DELETE FROM ${table} WHERE expires_at <= ?`).bind(time))
     await env.DB.batch([
       ...expiry,

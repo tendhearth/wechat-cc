@@ -12,11 +12,13 @@
  *   ③ 三处 `setup-bun` 都钉 1.3.14。2026-09-15 上游发到 1.4.2,CI 在没有
  *      任何提交的情况下自己变红 —— 这条规矩原先只活在注释里。
  *
- * 跟 release-pipeline.guard.test.ts 一样:不测逻辑,测「约定还对得上」。
+ * 检查作业和输出的接线，并用离线输入执行队列的路径判定。
  * 注:只在 bun 下跑(vitest.node.config.ts 只收 src/**)。
  */
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
@@ -156,6 +158,37 @@ describe('ci.yml —— Tendhearth 账号服务作业', () => {
     const markdownOnly = queue.run?.match(/grep -qv '([^']+)'/)?.[1]
     expect(markdownOnly).toBeTruthy()
     expect('scripts/task-cache-paths.ts').not.toMatch(new RegExp(markdownOnly!))
+  })
+  it.each([
+    ['scripts/task-cache-paths.ts', 'all=true\n'],
+    ['docs/maintainer/account.md', ''],
+  ])('执行队列步骤，仅改 %s 时检查实际输出', (file, expected) => {
+    const queue = jobs.changes!.steps?.find(s => s.id === 'queue') as { run?: string }
+    expect(queue.run).toBeTruthy()
+    const dir = mkdtempSync(join(tmpdir(), 'ci-queue-guard-'))
+    try {
+      writeFileSync(join(dir, 'output'), '')
+      const bash = process.platform === 'win32'
+        ? join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe')
+        : 'bash'
+      const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-c', `
+git() {
+  case "$*" in
+    'fetch --no-tags --depth=1 origin fixture-base') return 0 ;;
+    'diff --no-renames --name-only fixture-base HEAD') printf '%s\\n' "$QUEUE_FILE" ;;
+    *) return 2 ;;
+  esac
+}
+${queue.run}`], {
+        cwd: dir, encoding: 'utf8',
+        env: { ...process.env, BASE_SHA: 'fixture-base', GITHUB_OUTPUT: 'output', QUEUE_FILE: file },
+      })
+      expect(result.error).toBeUndefined()
+      expect(result.status, result.stderr).toBe(0)
+      expect(readFileSync(join(dir, 'output'), 'utf8')).toBe(expected)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

@@ -19,14 +19,14 @@ function endpoint(value: string) {
   return url
 }
 
-function preparePost(url: URL, body: string, values: HeadersInit): Send {
+function preparePost(provider: Provider, url: URL, body: string, values: HeadersInit): Send {
   const headers = new Headers(values)
   return async () => {
     try {
       const response = await fetch(url.toString(), {
         method: 'POST', body, headers, redirect: 'error', signal: AbortSignal.timeout(5000),
       })
-      return await mailOutcome(response)
+      return await mailOutcome(provider, response)
     } catch {
       return 'unknown'
     }
@@ -35,7 +35,7 @@ function preparePost(url: URL, body: string, values: HeadersInit): Send {
 
 function resend(env: AccountEnv, message: Message, id: string): Send | 'not_sent' {
   if (!env.MAIL_FROM || !env.RESEND_API_KEY) return 'not_sent'
-  return preparePost(endpoint(env.RESEND_URL), JSON.stringify({ from: env.MAIL_FROM, ...message, to: [message.to] }), {
+  return preparePost('resend', endpoint(env.RESEND_URL), JSON.stringify({ from: env.MAIL_FROM, ...message, to: [message.to] }), {
     'content-type': 'application/json',
     authorization: 'Bearer ' + env.RESEND_API_KEY,
     'idempotency-key': id,
@@ -76,10 +76,44 @@ async function ses(env: AccountEnv, message: Message): Promise<Send | 'not_sent'
   const signingKey = await hmac(serviceKey, 'aws4_request')
   const signature = hex(await hmac(signingKey, toSign))
   headers.authorization = `AWS4-HMAC-SHA256 Credential=${env.SES_ACCESS_KEY_ID}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`
-  return preparePost(url, body, headers)
+  return preparePost('ses', url, body, headers)
 }
 
-async function mailOutcome(response: Response): Promise<MailOutcome> {
+const resendErrors: Record<number, string[]> = {
+  400: ['invalid_idempotency_key', 'validation_error'],
+  401: ['missing_api_key', 'restricted_api_key', 'validation_error'],
+  403: ['invalid_api_key', 'invalid_permission', 'restricted_api_key', 'suspended_api_key', 'validation_error'],
+  404: ['not_found'],
+  405: ['method_not_allowed'],
+  409: ['invalid_idempotent_request', 'concurrent_idempotent_requests'],
+  422: ['validation_error', 'invalid_attachment', 'invalid_from_address', 'invalid_access', 'invalid_parameter',
+    'invalid_region', 'missing_required_field', 'missing_required_parameter'],
+  429: ['rate_limit_exceeded', 'daily_quota_exceeded', 'monthly_quota_exceeded'],
+}
+
+const sesErrors: Record<number, string[]> = {
+  400: ['AccountSuspendedException', 'BadRequestException', 'LimitExceededException', 'MailFromDomainNotVerifiedException',
+    'MessageRejected', 'SendingPausedException', 'IncompleteSignature', 'MissingAuthenticationToken', 'ValidationError'],
+  403: ['AccessDeniedException', 'InvalidClientTokenId', 'InvalidSignatureException', 'UnrecognizedClientException', 'ExpiredTokenException'],
+  404: ['NotFoundException'],
+  429: ['TooManyRequestsException', 'ThrottlingException'],
+}
+
+function providerRejected(provider: Provider, response: Response, body: string) {
+  const error: unknown = JSON.parse(body)
+  if (!error || typeof error !== 'object' || Array.isArray(error)) return false
+  const { name, statusCode, message, Message, __type, code } = error as Record<string, unknown>
+  if (provider === 'resend') {
+    return typeof message === 'string' && Boolean(message.trim()) && statusCode === response.status &&
+      typeof name === 'string' && resendErrors[response.status]?.includes(name)
+  }
+  const description = message ?? Message
+  const type = response.headers.get('x-amzn-errortype') ?? __type ?? code
+  return typeof description === 'string' && Boolean(description.trim()) && typeof type === 'string' &&
+    sesErrors[response.status]?.includes(type.split(':', 1)[0]!.split('#').at(-1)!)
+}
+
+async function mailOutcome(provider: Provider, response: Response): Promise<MailOutcome> {
   const rejected = response.status >= 400 && response.status < 500
   if (!response.ok && !rejected) {
     void response.body?.cancel().catch(() => {})
@@ -88,18 +122,22 @@ async function mailOutcome(response: Response): Promise<MailOutcome> {
   const body = response.body?.getReader()
   try {
     let bytes = 0
+    let text = ''
+    const decoder = rejected ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }) : undefined
     if (body) {
       for (;;) {
         const { value, done } = await body.read()
         if (done) break
         bytes += value.length
         if (bytes > MAX_RESPONSE_BYTES) return 'unknown'
+        if (decoder) text += decoder.decode(value, { stream: true })
       }
     }
     const length = response.headers.get('content-length')
     const encoding = response.headers.get('content-encoding')
     if (length !== null && (!encoding || encoding === 'identity') && Number(length) !== bytes) return 'unknown'
-    return rejected ? 'rejected' : 'accepted'
+    if (!decoder) return 'accepted'
+    return providerRejected(provider, response, text + decoder.decode()) ? 'rejected' : 'unknown'
   } finally {
     void body?.cancel().catch(() => {})
   }

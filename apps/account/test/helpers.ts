@@ -101,6 +101,7 @@ export function fakeServices(p: Providers, config: AccountEnv) {
   const jwks = {
     keys: { google: [...p.providerKeys.google], apple: [...p.providerKeys.apple] },
     status: 200, cacheControl: '', age: '', requests: [] as OAuth[], raw: undefined as string | undefined,
+    beforeResponse: undefined as (() => Promise<void>) | undefined,
   }
   const sesRequests: { body: string; headers: Headers }[] = []
   const fetchFake = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -108,6 +109,7 @@ export function fakeServices(p: Providers, config: AccountEnv) {
     if (url === config.GOOGLE_JWKS_URL || url === config.APPLE_JWKS_URL) {
       const provider = url === config.GOOGLE_JWKS_URL ? 'google' : 'apple'
       jwks.requests.push(provider)
+      if (jwks.beforeResponse) await jwks.beforeResponse()
       if (jwks.status === 0) throw new Error('fake JWKS network failure')
       return new Response(jwks.raw ?? JSON.stringify({ keys: jwks.keys[provider] }), {
         status: jwks.status, headers: { 'cache-control': jwks.cacheControl, age: jwks.age },
@@ -137,6 +139,10 @@ export function fakeServices(p: Providers, config: AccountEnv) {
       deliveries.push({ provider: 'resend', to: to[0], text, html, subject })
       if (resendResponse) return resendResponse
       if (status.resend === 0) throw new Error('fake network failure')
+      if (status.resend >= 400 && status.resend < 500) {
+        const name = status.resend === 429 ? 'rate_limit_exceeded' : 'validation_error'
+        return Response.json({ statusCode: status.resend, name, message: 'fake rejection' }, { status: status.resend })
+      }
       return new Response(status.resend >= 500 && !emptyResendError ? 'fake rejection' : null, { status: status.resend })
     }
     if (url === config.SES_URL) {
@@ -145,6 +151,10 @@ export function fakeServices(p: Providers, config: AccountEnv) {
       deliveries.push({ provider: 'ses', to: Destination.ToAddresses[0], text: Content.Simple.Body.Text.Data,
         html: Content.Simple.Body.Html.Data, subject: Content.Simple.Subject.Data })
       sesRequests.push({ body, headers: new Headers(init?.headers) })
+      if (status.ses >= 400 && status.ses < 500) {
+        const type = status.ses === 429 ? 'TooManyRequestsException' : 'BadRequestException'
+        return Response.json({ message: 'fake rejection' }, { status: status.ses, headers: { 'x-amzn-errortype': type } })
+      }
       return new Response(status.ses >= 500 ? 'fake rejection' : null, { status: status.ses })
     }
     throw new Error('unexpected outbound request in offline test')
