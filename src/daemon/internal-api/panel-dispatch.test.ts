@@ -13,6 +13,7 @@ import { openTestDb } from '../../lib/db'
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { request as httpRequest } from 'node:http'
+import { connect as netConnect } from 'node:net'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -339,6 +340,71 @@ it('round-trips a notebook line between desktop and a paired phone and keeps bod
     expect((await viaLocal('/v1/notebook/write', guest, post({ body: secret, clientId: 'guest' }))).status).toBe(403)
     expect((await viaLocal('/v1/notebook/write', operatorToken, post({ [secret]: true }))).status).toBe(400)
     expect(logs.join(' ')).not.toContain(secret)
+  } finally { db.close() }
+})
+
+function rawNotebookPost(declared: number) {
+  const socket = netConnect(Number(new URL(localBase).port), '127.0.0.1')
+  const state = { received: '', ended: false }
+  socket.setEncoding('utf8')
+  socket.on('data', chunk => { state.received += chunk })
+  socket.on('error', () => {})
+  socket.on('close', () => { state.ended = true })
+  const ready = new Promise<void>((resolve, reject) => { socket.once('connect', resolve); socket.once('error', reject) })
+    .then(() => { socket.write(`POST /v1/notebook/write HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${operatorToken}\r\nContent-Type: application/json\r\nContent-Length: ${declared}\r\n\r\n`) })
+  return { socket, state, ready }
+}
+
+function mountNotebook(db: ReturnType<typeof openTestDb>) {
+  api!.mount('notebook', notebookRoutes(makeNotebook({
+    store: makeNotebookStore(db), settings: () => ({ timezone: 'UTC' }),
+    model: () => null, isOwner: caller => caller.chatId === 'owner',
+  })))
+}
+
+it('a refused small oversized body is read to the end before the 413 and the close (Windows answers RST otherwise)', async () => {
+  await start()
+  const db = openTestDb()
+  try {
+    mountNotebook(db)
+    const total = 64 * 1024
+    const { socket, state, ready } = rawNotebookPost(total)
+    await ready
+    socket.write('x'.repeat(1024))
+    // 63 KiB still unsent: answering and hanging up now would leave unread bytes behind.
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(state.received, 'server answered before the refused body was read').toBe('')
+    socket.write('x'.repeat(total - 1024))
+    await expect.poll(() => state.ended).toBe(true)
+    expect(state.received).toMatch(/^HTTP\/1\.1 413/)
+    expect(state.received.toLowerCase()).toContain('connection: close')
+    expect(state.received).toContain('request_body_too_large')
+  } finally { db.close() }
+})
+
+it('a client that stops halfway through a refused body still gets the 413 after the grace period', async () => {
+  await start()
+  const db = openTestDb()
+  try {
+    mountNotebook(db)
+    const { socket, state, ready } = rawNotebookPost(64 * 1024)
+    await ready
+    socket.write('x'.repeat(1024))
+    await expect.poll(() => state.received, { timeout: 8_000 }).toMatch(/^HTTP\/1\.1 413/)
+    await expect.poll(() => state.ended).toBe(true)
+  } finally { db.close() }
+}, 15_000)
+
+it('a refused body declared above the drain cap is refused at once', async () => {
+  await start()
+  const db = openTestDb()
+  try {
+    mountNotebook(db)
+    const { socket, state, ready } = rawNotebookPost(8 * 1024 * 1024)
+    await ready
+    socket.write('x'.repeat(1024))
+    await expect.poll(() => state.received, { timeout: 2_000 }).toMatch(/^HTTP\/1\.1 413/)
+    socket.destroy()
   } finally { db.close() }
 })
 
