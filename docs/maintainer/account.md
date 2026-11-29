@@ -84,6 +84,7 @@ Google Workspace 地址被回收再分配时，签名的 `hd` 无法区分前后
 
 ## 上线前待办
 
+- R2 设备授权的手动入口应先展示短码对应的目标设备，供用户核对后再确认授权。
 - R3 已实现发码入口 Turnstile。上线前需在 Cloudflare 后台为 `account.tendhearth.com` 和 `account-staging.tendhearth.com` 分别创建小部件，填写对应环境的 `TURNSTILE_SITE_KEY` 并上传 `TURNSTILE_SECRET`。 [Cloudflare 小部件配置](https://developers.cloudflare.com/turnstile/get-started/widget-management/dashboard/)
 - R4 在 B / C 步接入客户端重认证。刷新结果不明时，客户端需要重新登录来恢复会话。
 - R7 暂接受跨设备短码恢复受限。短码验证需要原发码页面提供的挑战 ID。

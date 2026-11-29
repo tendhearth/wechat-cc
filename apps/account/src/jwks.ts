@@ -128,17 +128,28 @@ async function fetchKeys(source: string): Promise<KeySet> {
   }
 }
 
-function claim(db: D1Database, key: string, duration: number) {
-  return db.prepare(`INSERT INTO provider_jwks_refresh(cache_key, refresh_after)
-    VALUES (?, unixepoch() + ?) ON CONFLICT(cache_key) DO UPDATE SET refresh_after = excluded.refresh_after
-    WHERE provider_jwks_refresh.refresh_after <= unixepoch() RETURNING refresh_after`)
-    .bind(key, duration).first<number>('refresh_after')
+const activeLease = 'SELECT 1 FROM provider_jwks_refresh WHERE cache_key = ? AND refresh_after > unixepoch()'
+const ownsLease = activeLease + ' AND owner = ?'
+
+function claimFetch(db: D1Database, key: string, requiredLease?: string) {
+  return db.prepare(`INSERT INTO provider_jwks_refresh(cache_key, refresh_after, owner)
+    SELECT ?, unixepoch() + ?, ? WHERE NOT EXISTS (${activeLease})
+    ON CONFLICT(cache_key) DO UPDATE SET refresh_after = excluded.refresh_after, owner = excluded.owner
+    WHERE provider_jwks_refresh.refresh_after <= unixepoch() RETURNING refresh_after, owner`)
+    .bind(key, FETCH_LEASE, crypto.randomUUID(), requiredLease ?? null).first<string>('owner')
 }
 
-async function publish(db: D1Database, cacheKey: string, leaseKey: string, lease: number, set: KeySet, early: boolean) {
+function claimEarlyRefresh(db: D1Database, cacheKey: string, earlyLease: string, owner: string, requiredLease: string) {
+  return db.prepare(`INSERT INTO provider_jwks_refresh(cache_key, refresh_after)
+    SELECT ?, unixepoch() + ? WHERE EXISTS (${ownsLease}) AND NOT EXISTS (${activeLease})
+    ON CONFLICT(cache_key) DO UPDATE SET refresh_after = excluded.refresh_after
+    WHERE provider_jwks_refresh.refresh_after <= unixepoch() RETURNING refresh_after`)
+    .bind(cacheKey, REFRESH_INTERVAL, earlyLease, owner, requiredLease).first<number>('refresh_after')
+}
+
+async function publish(db: D1Database, cacheKey: string, leaseKey: string, lease: string, set: KeySet, early: boolean) {
   const payload = JSON.stringify({ version: 1, key: cacheKey, ...set })
   const ttl = set.expiresAt - now()
-  const ownsLease = 'SELECT 1 FROM provider_jwks_refresh WHERE cache_key = ? AND refresh_after = ? AND refresh_after > unixepoch()'
   const snapshot = ttl > 0
     ? db.prepare(`INSERT INTO provider_jwks_sets(cache_key, payload, expires_at)
         SELECT ?, ?, ? WHERE EXISTS (${ownsLease})
@@ -172,7 +183,8 @@ export async function providerKey(env: AccountEnv, provider: Provider, kid: stri
   const cacheUrl = new URL('/.well-known/internal/oauth-jwks/' + provider, env.ACCOUNT_ORIGIN)
   cacheUrl.searchParams.set('source', source)
   const cacheKey = cacheUrl.toString()
-  const leaseKey = 'fetch:' + cacheKey
+  const requiredLease = 'fetch:' + cacheKey
+  const earlyLease = 'early-fetch:' + cacheKey
   const retryKey = 'retry:' + cacheKey
   const db = env.DB
   const find = (set?: KeySet) => set?.keys.find(key => key.kid === kid)
@@ -194,26 +206,40 @@ export async function providerKey(env: AccountEnv, provider: Provider, kid: stri
 
   // D1 coordinates cold reads and refreshes even when the Cache API is local to an edge.
   const waits = [0, 50, 100, 200, 400, 800, 1600, 3200]
+  let attemptedEarly = false
   for (const delay of waits) {
     if (delay) await new Promise(resolve => setTimeout(resolve, delay))
-    const key = find(await latest())
+    const current = await latest()
+    const key = find(current)
     if (key) return key
-    const lease = await claim(db, leaseKey, FETCH_LEASE)
+    const early = Boolean(fresh(current))
+    if (early && attemptedEarly) return undefined
+    const leaseKey = early ? earlyLease : requiredLease
+    const lease = await claimFetch(db, leaseKey, early ? requiredLease : undefined)
     if (lease === null) continue
     try {
       // A different worker may have published between our read and claim.
       const previous = await latest()
       const key = find(previous)
       if (key) return key
-      const early = Boolean(fresh(previous))
+      if (early !== Boolean(fresh(previous))) continue
       if (early) {
-        if (await claim(db, cacheKey, REFRESH_INTERVAL) === null) {
+        if (await claimEarlyRefresh(db, cacheKey, leaseKey, lease, requiredLease) === null) {
+          if (await db.prepare(activeLease).bind(requiredLease).first()) continue
+          const published = find(await latest())
+          if (published) return published
           if (fresh(previous)) return undefined
           continue
         }
-      } else if (await db.prepare('SELECT 1 FROM provider_jwks_refresh WHERE cache_key = ? AND refresh_after > unixepoch()')
-        .bind(retryKey).first()) {
+        if (!fresh(previous)) continue
+        attemptedEarly = true
+      } else if (await db.prepare(activeLease).bind(retryKey).first()) {
         throw new HttpError('provider_unavailable', 503)
+      } else {
+        // Expiry can require a fetch while an early refresh is still in flight.
+        // Fence off that response before fetching so it cannot overwrite this result.
+        await db.prepare(`DELETE FROM provider_jwks_refresh WHERE cache_key = ? AND EXISTS (${ownsLease})`)
+          .bind(earlyLease, leaseKey, lease).run()
       }
 
       let set: KeySet
@@ -221,15 +247,14 @@ export async function providerKey(env: AccountEnv, provider: Provider, kid: stri
         set = await fetchKeys(source)
       } catch (error) {
         if (!early) await db.prepare(`INSERT INTO provider_jwks_refresh(cache_key, refresh_after)
-          SELECT ?, unixepoch() + ? WHERE EXISTS (
-            SELECT 1 FROM provider_jwks_refresh WHERE cache_key = ? AND refresh_after = ? AND refresh_after > unixepoch()
-          ) ON CONFLICT(cache_key) DO UPDATE SET refresh_after = excluded.refresh_after`)
+          SELECT ?, unixepoch() + ? WHERE EXISTS (${ownsLease})
+          ON CONFLICT(cache_key) DO UPDATE SET refresh_after = excluded.refresh_after`)
           .bind(retryKey, REFRESH_INTERVAL, leaseKey, lease).run()
         throw error
       }
       if (await publish(db, cacheKey, leaseKey, lease, set, early)) return find(set)
     } finally {
-      await db.prepare('DELETE FROM provider_jwks_refresh WHERE cache_key = ? AND refresh_after = ?')
+      await db.prepare('DELETE FROM provider_jwks_refresh WHERE cache_key = ? AND owner = ?')
         .bind(leaseKey, lease).run()
     }
   }

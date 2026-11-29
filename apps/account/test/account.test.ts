@@ -509,14 +509,14 @@ describe('Google 和 Apple', () => {
     const cache = await caches.open('account-provider-jwks-v1')
     const shared = { version: 1, key, keys: providers.providerKeys.apple, fetchedAt: Date.now(), expiresAt: now() + 600 }
     await cache.put(key, Response.json(shared, { headers: { 'cache-control': 'max-age=600' } }))
-    await env.DB.prepare('INSERT INTO provider_jwks_refresh VALUES (?, unixepoch() + 60)').bind(key).run()
+    await env.DB.prepare('INSERT INTO provider_jwks_refresh(cache_key, refresh_after) VALUES (?, unixepoch() + 60)').bind(key).run()
     expect((await webOAuth('apple', {}, false, 'unknown-key')).status).toBe(401)
     expect((await native()).response.status).toBe(200)
     expect(fake.jwks.requests).toHaveLength(0)
   })
 
-  it('短 TTL 到期后绕过提前刷新失败，持旧缓存的另一实例能验轮换新钥', async () => {
-    config.APPLE_JWKS_URL += '?case=short-ttl-rotation'
+  it.each(['旧钥', '新钥'])('短 TTL 到期后绕过提前刷新失败，先用%s登录，持旧缓存的另一实例能验轮换新钥', async first => {
+    config.APPLE_JWKS_URL += '?case=short-ttl-rotation-' + encodeURIComponent(first)
     fake.jwks.cacheControl = 'max-age=2'
     const start = Date.now()
     vi.setSystemTime(start)
@@ -539,8 +539,12 @@ describe('Google 和 Apple', () => {
       fake.jwks.status = 200
       fake.jwks.cacheControl = 'max-age=600'
       const rotated = await rsaJwk(providers.impostor, 'rotated-key')
-      fake.jwks.keys.apple = [rotated]
-      expect((await webOAuth('apple', {}, false, 'rotated-key')).status).toBe(303)
+      fake.jwks.keys.apple = [...providers.providerKeys.apple, rotated]
+      if (first === '旧钥') {
+        expect((await native()).response.status).toBe(200)
+      } else {
+        expect((await webOAuth('apple', {}, false, 'rotated-key')).status).toBe(303)
+      }
       // This edge's Cache API still has the old response. It can read the published D1 snapshot.
       await cache.put(key, old)
       expect(await otherInstance(config, 'apple', 'rotated-key')).toMatchObject({ n: rotated.n })
@@ -566,6 +570,46 @@ describe('Google 和 Apple', () => {
     await cache.put(key, old)
     expect(await otherInstance(config, 'apple', 'rotated-key')).toMatchObject({ n: rotated.n })
     expect(fake.jwks.requests).toEqual(['apple', 'apple'])
+  })
+
+  it('到期重取无需等在途的提前刷新，迟到的旧集合不能覆盖轮换结果', async () => {
+    config.APPLE_JWKS_URL += '?case=early-in-flight'
+    fake.jwks.cacheControl = 'max-age=2'
+    const start = Date.now()
+    vi.setSystemTime(start)
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let early: ReturnType<typeof providerKey> | undefined
+    try {
+      expect((await native()).response.status).toBe(200)
+      fake.fetchFake.mockImplementationOnce(async () => {
+        started.resolve()
+        await release.promise
+        return Response.json({ keys: providers.providerKeys.apple }, { headers: { 'cache-control': 'max-age=600' } })
+      })
+      early = providerKey(config, 'apple', 'unknown-key')
+      await started.promise
+
+      vi.setSystemTime(start + 3_000)
+      vi.resetModules()
+      const { providerKey: otherInstance } = await import('../src/jwks')
+      const rotated = await rsaJwk(providers.impostor, 'rotated-key')
+      fake.jwks.keys.apple = [rotated]
+      fake.jwks.cacheControl = 'max-age=600'
+      expect(await otherInstance(config, 'apple', 'rotated-key')).toMatchObject({ n: rotated.n })
+      release.resolve()
+      await expect(early).resolves.toBeUndefined()
+      // Read the result from a fresh isolate without the local Cache API entry.
+      await (await caches.open('account-provider-jwks-v1')).delete(sharedAppleCacheKey())
+      vi.resetModules()
+      const { providerKey: coldInstance } = await import('../src/jwks')
+      expect(await coldInstance(config, 'apple', 'rotated-key')).toMatchObject({ n: rotated.n })
+      expect(fake.fetchFake).toHaveBeenCalledTimes(3)
+    } finally {
+      release.resolve()
+      await early
+      vi.useRealTimers()
+    }
   })
 
   it('冷实例命名缓存为空时等待共享取钥占位，并用发布的集合验签', async () => {
@@ -1050,7 +1094,7 @@ describe('电脑与删除账号', () => {
     expect((await issue()).status).toBe(429)
   })
 
-  it.each(['退出', '删号'])('电脑挑战签发事务提交前%s，返回 401 且不新增挑战', async action => {
+  it.each(['退出', '删号', '会话到期'])('电脑挑战签发事务提交前%s，返回 401 且不新增挑战', async action => {
     const headers = bearer((await nativeSession()).access_token)
     const { id } = await computer()
     const db = env.DB
@@ -1058,10 +1102,14 @@ describe('电脑与删除账号', () => {
       prepare: db.prepare.bind(db),
       batch: async <T>(statements: D1PreparedStatement[]) => {
         const active = { ...config, DB: db }
-        const response = action === '退出'
-          ? await post(active, '/v1/logout', {}, headers)
-          : await request(active, '/v1/me', { method: 'DELETE', headers })
-        expect(response.status).toBe(204)
+        if (action === '会话到期') {
+          await db.prepare('UPDATE sessions SET expires_at = unixepoch()').run()
+        } else {
+          const response = action === '退出'
+            ? await post(active, '/v1/logout', {}, headers)
+            : await request(active, '/v1/me', { method: 'DELETE', headers })
+          expect(response.status).toBe(204)
+        }
         return db.batch<T>(statements)
       },
     } as D1Database
@@ -1255,7 +1303,7 @@ describe('发邮件', () => {
   })
 
   it('截断的发送响应按结果不明处理，保留后续可兑换的挑战', async () => {
-    fake.overrideResendResponse(new Response('{', { status: 429, headers: { 'content-length': '12' } }))
+    fake.overrideMailResponse('resend', new Response('{', { status: 429, headers: { 'content-length': '12' } }))
     const email = 'owner@example.test'
     const res = await form(config, '/login/email', { email })
     expect(res.status).toBe(200)
@@ -1272,20 +1320,36 @@ describe('发邮件', () => {
   it.each(['长度匹配的残缺 JSON', '首块后流报错', '其他服务商的错误体'])('4xx %s 按结果不明处理', async kind => {
     const partial = '{"statusCode":429,"name":"rate_limit_exceeded","message":'
     const broken = new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(new TextEncoder().encode(partial)) },
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(partial + '"fake rejection"}'))
+      },
       pull(controller) { controller.error(new Error('mail response interrupted')) },
-    })
+    }, { highWaterMark: 0 })
     const response = kind === '首块后流报错' ? new Response(broken, { status: 429 })
       : kind === '其他服务商的错误体'
         ? Response.json({ __type: 'TooManyRequestsException', message: 'fake rejection' }, { status: 429 })
         : new Response(partial, { status: 429, headers: { 'content-length': String(partial.length), 'content-type': 'application/json' } })
-    fake.overrideResendResponse(response)
+    fake.overrideMailResponse('resend', response)
     const email = 'owner@example.test'
     const { code, challenge } = await emailLogin(email)
     expect(fake.fetchFake.mock.calls.map(([url]) => url)).toEqual([config.TURNSTILE_VERIFY_URL, config.RESEND_URL])
     expect(fake.deliveries.map(delivery => delivery.provider)).toEqual(['resend'])
     expect((await env.DB.prepare('SELECT provider, sent FROM mail_usage').all()).results).toEqual([{ provider: 'resend', sent: 1 }])
     expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM email_codes').first('count')).toBe(1)
+    expect((await form(config, '/login/email/verify', { email, code, challenge })).status).toBe(303)
+  })
+
+  it('SES 429 的错误类型头正确但 JSON 残缺时保留计数和可兑换挑战', async () => {
+    config.MAIL_PROVIDERS = 'ses:0,resend:0'
+    const partial = '{"message":'
+    fake.overrideMailResponse('ses', new Response(partial, {
+      status: 429,
+      headers: { 'content-type': 'application/json', 'content-length': String(partial.length), 'x-amzn-errortype': 'TooManyRequestsException' },
+    }))
+    const email = 'owner@example.test'
+    const { code, challenge } = await emailLogin(email)
+    expect(fake.fetchFake.mock.calls.map(([url]) => url)).toEqual([config.TURNSTILE_VERIFY_URL, config.SES_URL])
+    expect((await env.DB.prepare('SELECT provider, sent FROM mail_usage').all()).results).toEqual([{ provider: 'ses', sent: 1 }])
     expect((await form(config, '/login/email/verify', { email, code, challenge })).status).toBe(303)
   })
 

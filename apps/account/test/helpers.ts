@@ -97,7 +97,7 @@ export function fakeServices(p: Providers, config: AccountEnv) {
   const deliveries: { provider: 'resend' | 'ses'; to: string; text: string; html: string; subject: string }[] = []
   const status = { resend: 200, ses: 200 }
   let emptyResendError = false
-  let resendResponse: Response | undefined
+  const mailResponses: Partial<Record<'resend' | 'ses', Response>> = {}
   let token = ''
   let challenge = ''
   const exchanges: OAuth[] = []
@@ -150,7 +150,7 @@ export function fakeServices(p: Providers, config: AccountEnv) {
     if (url === config.RESEND_URL) {
       const { to, text, html, subject } = JSON.parse(String(init?.body))
       deliveries.push({ provider: 'resend', to: to[0], text, html, subject })
-      if (resendResponse) return resendResponse
+      if (mailResponses.resend) return mailResponses.resend
       if (status.resend === 0) throw new Error('fake network failure')
       if (status.resend >= 400 && status.resend < 500) {
         const name = status.resend === 429 ? 'rate_limit_exceeded' : 'validation_error'
@@ -164,6 +164,7 @@ export function fakeServices(p: Providers, config: AccountEnv) {
       deliveries.push({ provider: 'ses', to: Destination.ToAddresses[0], text: Content.Simple.Body.Text.Data,
         html: Content.Simple.Body.Html.Data, subject: Content.Simple.Subject.Data })
       sesRequests.push({ body, headers: new Headers(init?.headers) })
+      if (mailResponses.ses) return mailResponses.ses
       if (status.ses >= 400 && status.ses < 500) {
         const type = status.ses === 429 ? 'TooManyRequestsException' : 'BadRequestException'
         return Response.json({ message: 'fake rejection' }, { status: status.ses, headers: { 'x-amzn-errortype': type } })
@@ -175,7 +176,7 @@ export function fakeServices(p: Providers, config: AccountEnv) {
   return {
     deliveries, status, exchanges, sesRequests, fetchFake, jwks, turnstile,
     emptyResendError() { emptyResendError = true },
-    overrideResendResponse(response: Response) { resendResponse = response },
+    overrideMailResponse(provider: 'resend' | 'ses', response: Response) { mailResponses[provider] = response },
     oauthResponse(value: string, pkce: string) { token = value; challenge = pkce },
   }
 }

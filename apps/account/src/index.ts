@@ -71,6 +71,7 @@ async function route(req: Request, env: AccountEnv, url: URL) {
     }
     case 'DELETE /v1/me': {
       await deleteAccount(env, await requireSession(req, env))
+      // The deleted session is revoked in D1. A late response must leave any newer login cookie intact.
       return new Response(null, { status: 204 })
     }
     case 'GET /activate':
