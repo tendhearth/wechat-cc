@@ -31,6 +31,17 @@ const asJson = (p: string) => JSON.stringify(p).slice(1, -1)
 vi.setConfig({testTimeout:30_000})
 const cleanups:Array<()=>Promise<void>>=[]
 afterEach(async()=>{for(const cleanup of cleanups.splice(0))await cleanup()})
+// Windows 上目录里还有别人刚关的句柄时 rename 报 EBUSY/EPERM,稍等就好;别的平台、别的错照抛。
+async function renameWhenFree(from:string,to:string){
+  for(let i=0;;i++){
+    try{renameSync(from,to);return}catch(error){
+      const code=(error as NodeJS.ErrnoException).code
+      if(process.platform!=='win32'||(code!=='EBUSY'&&code!=='EPERM')||i>=50)throw error
+      await new Promise(resolve=>setTimeout(resolve,100))
+    }
+  }
+}
+
 function setup(retainedFirst:boolean|'all'=false,signals=true,extra:Partial<Parameters<typeof makeWorkbenchService>[0]>={}){
   const root=realpathSync(mkdtempSync(join(tmpdir(),'cc-auto-relay-'))),project=join(root,'project'),stateDir=join(root,'state');mkdirSync(project);mkdirSync(stateDir)
   const db=openTestDb(),store=makeWorkbenchStore(db),matters=makeMatterStore(db),registry=createProviderRegistry()
@@ -630,7 +641,10 @@ it('an accepted external structured-target request replays even after the projec
  const f=setup();f.service.addProject({path:f.project,providerId:'claude'})
  const p=f.service.entryOptions({ownerKey:'owner',surface:'desktop'}).projects[0]!,input={...f.request(),target:{kind:'project' as const,projectId:p.id}}
  const first=await f.service.matterPlan(input)
- renameSync(f.project,join(f.root,'moved-project'))
+ // 先等第一棒真的派出去:受理之后服务还会在项目文件夹里做准备,Windows 上有句柄开着时改名报 EBUSY
+ // (合并队列 46228960722 等四次)。这条要测的是「受理之后文件夹没了」,不是和准备抢时间。
+ await expect.poll(()=>f.calls.length).toBe(1)
+ await renameWhenFree(f.project,join(f.root,'moved-project'))
  expect((await f.service.matterPlan(input)).receipt).toEqual(first.receipt)
  expect(f.store.list()).toHaveLength(1)
 })
