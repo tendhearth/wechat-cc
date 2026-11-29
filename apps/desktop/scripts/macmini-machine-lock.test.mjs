@@ -2,7 +2,7 @@ import { test, expect } from 'vitest'
 import { mkdtemp, mkdir, readFile, writeFile, rm, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { once } from 'node:events'
+import { on } from 'node:events'
 import { Worker } from 'node:worker_threads'
 import { acquireMachineLock, lockStale } from './macmini-machine-lock.mjs'
 
@@ -58,46 +58,93 @@ for (const info of ['', 'pid=0\nsince=99\n', 'pid=8\n']) test(`reclaims stale lo
   await release()
 }))
 
-// Windows 跑器上这条在 worker + Atomics 栅栏处挂满 20 秒(11-28 合并队列里三次;#1122 修掉的是 macOS 那种丢消息,
-// Windows 上还有别的原因,没查到)。这把锁只在两台 Mac mini 上用,Windows 上不跑这一条;macOS / Linux 照跑。
-test.skipIf(process.platform === 'win32')('a late concurrent reclaimer cannot take the lock from the winner', () => fixture(async ({ path, options }) => {
+const lockStepTimeoutMs = 5000
+
+async function lockTestStep(stage, task) {
+  let timer
+  try {
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error(`no progress in ${lockStepTimeoutMs}ms`)), lockStepTimeoutMs)
+    })
+    return await Promise.race([task, deadline])
+  } catch (error) {
+    throw Error(`${stage}: ${error.message}`, { cause: error })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+test('a late concurrent reclaimer cannot take the lock from the winner', () => fixture(async ({ path, options }) => {
   await mkdir(path)
   await writeFile(join(path, 'info'), 'pid=8\nsince=1\nowner=old runner\n')
-  const gate = new SharedArrayBuffer(4)
-  const state = new Int32Array(gate)
+  const state = new Int32Array(new SharedArrayBuffer(4))
   const late = new Worker(`
     const { parentPort, workerData } = require('node:worker_threads')
     import(workerData.module).then(async ({ acquireMachineLock }) => {
       const state = new Int32Array(workerData.gate)
-      let checks = 0
-      try {
-        const release = await acquireMachineLock({
-          path: workerData.path, lane: 'late', sha: 'abcdef1', pid: 43,
-          isAlive: pid => pid === 42, load: () => 0, log: () => {}, waitMs: 100, pollMs: 10,
-          assertRunning: () => {
-            if (++checks !== 4) return
+      let time = 1000000
+      let paused = false
+      const release = await acquireMachineLock({
+        path: workerData.path, lane: 'late', sha: 'abcdef1', pid: 43,
+        now: () => time, sleep: async ms => { time += ms }, waitMs: 100, pollMs: 10,
+        load: () => 0, log: () => {},
+        isAlive: pid => {
+          if (pid === 8 && !paused) {
+            // Pause after reading the stale owner, before revalidating under SQLite.
+            paused = true
             parentPort.postMessage('read stale owner')
             if (Atomics.wait(state, 0, 0, 15000) === 'timed-out') throw Error('test barrier timed out')
-          },
-        })
-        parentPort.postMessage('acquired')
-        await release()
-      } catch (error) { parentPort.postMessage(error.message) }
+          }
+          return pid === 42
+        },
+      })
+      await release()
+      parentPort.postMessage('acquired')
+    }).catch(error => parentPort.postMessage(error.message))
+  `, { eval: true, workerData: { gate: state.buffer, path, module: new URL('./macmini-machine-lock.mjs', import.meta.url).href } })
+
+  // Queue messages from startup and make a Worker error or early exit unblock the current wait.
+  const messages = on(late, 'message', { close: ['exit'] })
+  let exitCode
+  const exited = new Promise(resolve => {
+    late.once('exit', code => {
+      exitCode = code
+      resolve(code)
     })
-  `, { eval: true, workerData: { gate, path, module: new URL('./macmini-machine-lock.mjs', import.meta.url).href } })
+  })
+  const message = async stage => {
+    const { value, done } = await lockTestStep(stage, messages.next())
+    if (done) throw Error(`${stage}: worker exited with code ${exitCode}`)
+    return value
+  }
+  const resume = () => {
+    Atomics.store(state, 0, 1)
+    Atomics.notify(state, 0)
+  }
+
   try {
-    expect(await once(late, 'message')).toEqual(['read stale owner'])
-    // 先挂上听下一条:负载高时下面这次 acquire 可能比 worker 的等待还久,worker 超时发出的那条要是没人听就丢了,
-    // 这里会一直等到 20 秒超时(2026-11-28 合并队列里 macOS / Windows 同时这样红)。
-    const lateResult = once(late, 'message')
-    const release = await acquireMachineLock({ ...options, isAlive: pid => pid === 42 })
+    expect(await message('Wait for late reclaimer to read stale owner')).toEqual(['read stale owner'])
+    const winnerDeadline = AbortSignal.timeout(lockStepTimeoutMs)
+    const release = await lockTestStep('Acquire winner lock', acquireMachineLock({
+      ...options, waitMs: 100, isAlive: pid => pid === 42,
+      assertRunning: () => winnerDeadline.throwIfAborted(),
+    }))
     try {
-      Atomics.store(state, 0, 1)
-      Atomics.notify(state, 0)
-      expect(await lateResult).toEqual(['Machine lock queue timed out'])
+      resume()
+      expect(await message('Wait for late reclaimer result')).toEqual(['Machine lock queue timed out'])
+      expect(await lockTestStep('Wait for late reclaimer exit', exited)).toBe(0)
       expect(await readFile(join(path, 'info'), 'utf8')).toBe('pid=42\nsince=1000\nowner=wechat-cc browser abcdef1\n')
     } finally { await release() }
-  } finally { await late.terminate() }
+  } finally {
+    try {
+      // Bun's terminate() can stay pending if the Worker already emitted exit.
+      if (exitCode === undefined) {
+        const terminating = late.terminate()
+        resume()
+        await lockTestStep('Stop late reclaimer', Promise.race([exited, terminating]))
+      }
+    } finally { await messages.return() }
+  }
 }))
 
 test('waits for a legacy holder between mkdir and writing info', () => fixture(async ({ path, options }) => {
