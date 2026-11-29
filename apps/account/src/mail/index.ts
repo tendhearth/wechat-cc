@@ -1,0 +1,116 @@
+import { hex, hmac, randomToken, sha256, utf8 } from '../crypto'
+import type { AccountEnv } from '../env'
+import { escapeHtml, HttpError, now } from '../http'
+
+interface Message {
+  to: string
+  subject: string
+  text: string
+  html: string
+}
+
+function post(url: string, body: string, headers: HeadersInit) {
+  return fetch(url, { method: 'POST', body, headers, redirect: 'error', signal: AbortSignal.timeout(5000) })
+}
+
+async function resend(env: AccountEnv, message: Message, id: string) {
+  if (!env.RESEND_API_KEY) return false
+  const response = await post(env.RESEND_URL, JSON.stringify({ from: env.MAIL_FROM, ...message, to: [message.to] }), {
+    'content-type': 'application/json',
+    authorization: 'Bearer ' + env.RESEND_API_KEY,
+    'idempotency-key': id,
+  })
+  await response.body?.cancel()
+  return response.ok
+}
+
+async function ses(env: AccountEnv, message: Message) {
+  if (!env.SES_ACCESS_KEY_ID || !env.SES_SECRET_ACCESS_KEY) return false
+  const url = new URL(env.SES_URL)
+  if (url.pathname !== '/v2/email/outbound-emails' || url.search) throw new Error('ses_endpoint_invalid')
+  const content = (Data: string) => ({ Data, Charset: 'UTF-8' })
+  const body = JSON.stringify({
+    FromEmailAddress: env.MAIL_FROM,
+    Destination: { ToAddresses: [message.to] },
+    Content: {
+      Simple: { Subject: content(message.subject), Body: { Text: content(message.text), Html: content(message.html) } },
+    },
+  })
+  const date = new Date().toISOString().replace(/[:-]|\.\d{3}/g, '')
+  const day = date.slice(0, 8)
+  const payloadHash = hex(await sha256(body))
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    'host': url.host,
+    'x-amz-content-sha256': payloadHash,
+    'x-amz-date': date,
+  }
+  if (env.SES_SESSION_TOKEN) headers['x-amz-security-token'] = env.SES_SESSION_TOKEN
+  const names = Object.keys(headers).sort()
+  const signedHeaders = names.join(';')
+  const canonicalHeaders = names.map(name => `${name}:${headers[name]}\n`).join('')
+  const canonical = ['POST', url.pathname, '', canonicalHeaders, signedHeaders, payloadHash].join('\n')
+  const scope = `${day}/${env.SES_REGION}/ses/aws4_request`
+  const toSign = ['AWS4-HMAC-SHA256', date, scope, hex(await sha256(canonical))].join('\n')
+  const dateKey = await hmac(utf8('AWS4' + env.SES_SECRET_ACCESS_KEY), day)
+  const regionKey = await hmac(dateKey, env.SES_REGION)
+  const serviceKey = await hmac(regionKey, 'ses')
+  const signingKey = await hmac(serviceKey, 'aws4_request')
+  const signature = hex(await hmac(signingKey, toSign))
+  headers.authorization = `AWS4-HMAC-SHA256 Credential=${env.SES_ACCESS_KEY_ID}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`
+  const response = await post(url.toString(), body, headers)
+  await response.body?.cancel()
+  return response.ok
+}
+
+const adapters = { resend, ses }
+type Provider = keyof typeof adapters
+
+export async function sendMail(env: AccountEnv, message: Message): Promise<void> {
+  const db = env.DB
+  const id = randomToken()
+  const seen = new Set<Provider>()
+  for (const entry of env.MAIL_PROVIDERS.split(',')) {
+    const match = /^(resend|ses):(\d+)$/.exec(entry.trim())
+    if (!match || !Number.isSafeInteger(Number(match[2]))) continue
+    const provider = match[1] as Provider
+    if (seen.has(provider)) continue
+    seen.add(provider)
+    const cap = Math.ceil(Number(match[2]) * 0.9)
+    const time = now()
+    const month = new Date(time * 1000).toISOString().slice(0, 7)
+    // Reservations keep parallel requests from all using the last available slots.
+    const slot = await db.prepare(`INSERT INTO mail_reservations(id, provider, month, expires_at)
+      SELECT ?, ?, ?, ? WHERE ? = 0 OR
+        COALESCE((SELECT sent FROM mail_usage WHERE provider = ? AND month = ?), 0)
+        + (SELECT COUNT(*) FROM mail_reservations WHERE provider = ? AND month = ? AND expires_at > ?) < ?
+      RETURNING id`).bind(id, provider, month, time + 60, cap, provider, month, provider, month, time, cap).first()
+    if (!slot) continue
+    let sent = false
+    try {
+      sent = await adapters[provider](env, message, id)
+    } catch { /* A timeout or transport failure also falls through to the next provider. */ }
+    const release = db.prepare('DELETE FROM mail_reservations WHERE id = ?').bind(id)
+    if (sent) {
+      await db.batch([
+        db.prepare(`INSERT INTO mail_usage(provider, month, sent) VALUES (?, ?, 1)
+          ON CONFLICT(provider, month) DO UPDATE SET sent = sent + 1`).bind(provider, month),
+        release,
+      ])
+      return
+    }
+    await release.run()
+  }
+  throw new HttpError('mail_unavailable', 503)
+}
+
+export function loginMessage(to: string, code: string, link: string, lang: 'zh' | 'en'): Message {
+  const [subject, intro, action, expiry] = lang === 'zh'
+    ? ['Tendhearth 登录验证码', '你的登录验证码是', '在请求验证码的浏览器中打开链接登录', '验证码和登录链接在 10 分钟内有效。']
+    : ['Your Tendhearth sign-in code', 'Your sign-in code is', 'Open this link in the browser where you requested the code', 'The code and link expire in 10 minutes.']
+  return {
+    to, subject,
+    text: `${intro} ${code}\n\n${action}\n${link}\n\n${expiry}`,
+    html: `<p>${intro} <strong>${code}</strong></p><p><a href="${escapeHtml(link)}">${action}</a></p><p>${expiry}</p>`,
+  }
+}

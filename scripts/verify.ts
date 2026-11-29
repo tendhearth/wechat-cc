@@ -7,7 +7,7 @@
  *
  * 默认档做什么(相对 merge-base,基线默认 origin/dev,`--base <ref>` 换):
  *   - 只改了 Markdown ⇒ 什么都不跑(CI 也跳过,见 ci.yml 的 code 输出)。
- *   - typecheck:根项目总是跑;apps/mobile / apps/relay / apps/app 只在它们自己或协议包动过时跑。
+ *   - typecheck:根项目总是跑;apps/mobile / apps/relay / apps/account / apps/app 只在它们自己或协议包动过时跑。
  *   - depcheck:总是跑(便宜)。
  *   - 测试:`vitest --changed <base>` —— 按 import 图找到牵连的测试(改了 package.json / vitest 配置 ⇒ vitest 自己
  *     改成全量,forceRerunTriggers,不是这里的 bug);外加**所有守卫**。守卫读的是文件
@@ -66,6 +66,7 @@ if (full) {
   await step('测试(node)', 'npm', ['run', 'test:node'])
   await step('App 单测', 'bun', ['run', 'test'], 'apps/app')
   await step('真实形状沙盒', 'bun', ['run', 'test:sandbox'])
+  await step('账号服务单测', 'bun', ['run', 'test'], 'apps/account')
   finish()
 }
 
@@ -96,7 +97,7 @@ const touched = (...prefixes: string[]) => changed.some(f => prefixes.some(p => 
 console.log(`相对 ${BASE}(${base.slice(0, 8)})改了 ${changed.length} 个文件。`)
 
 await step('typecheck · 根项目', 'bun', ['x', 'tsc', '--noEmit'])
-for (const app of ['apps/mobile', 'apps/relay', 'apps/app']) {
+for (const app of ['apps/mobile', 'apps/relay', 'apps/account', 'apps/app']) {
   if (touched(`${app}/`, 'packages/protocol/')) await step(`typecheck · ${app}`, 'bun', ['x', 'tsc', '--noEmit', '-p', app])
 }
 await step('depcheck', 'bun', ['run', 'depcheck'])
@@ -109,7 +110,7 @@ if (nonImport.length) {
   console.log(`\nimport 图看不见这些文件:${nonImport.join('、')}`)
   const names = [...new Set(nonImport.map(f => f.split('/').pop()!))]
   const grep = git(['grep', '-lF', ...names.flatMap(n => ['-e', n]), '--', '*.test.ts', '*.test.tsx'])
-  const tests = repositorySourcePaths(lines(grep.stdout)).filter(f => !f.startsWith('apps/app/') && !f.startsWith('apps/relay/'))
+  const tests = repositorySourcePaths(lines(grep.stdout)).filter(f => !f.startsWith('apps/app/') && !f.startsWith('apps/relay/') && !f.startsWith('apps/account/'))
   if (tests.length) await step(`测试 · 提到这些文件名的(${tests.length})`, 'bun', ['--bun', 'vitest', 'run', ...tests])
   if (touched('apps/desktop/')) console.log('  改了桌面:Playwright 本地不跑,看 CI 的 desktop-e2e(本地要跑:cd apps/desktop && bun x playwright test)。')
 }
@@ -118,4 +119,5 @@ await step('测试 · 守卫', 'bun', ['--bun', 'vitest', 'run', 'scripts/', 'gu
 await step('真实形状沙盒', 'bun', ['run', 'test:sandbox'])
 if (touched('apps/app/', 'packages/design-tokens/', 'packages/protocol/')) await step('App 单测', 'bun', ['run', 'test'], 'apps/app')
 if (touched('apps/relay/', 'packages/protocol/')) await step('中继单测', 'bun', ['run', 'test'], 'apps/relay')
+if (touched('apps/account/', 'packages/protocol/')) await step('账号服务单测', 'bun', ['run', 'test'], 'apps/account')
 finish()

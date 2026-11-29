@@ -1,0 +1,127 @@
+# 裸 wrangler deploy 使用独立名称。对外部署总是显式选择环境。
+name = "wechat-cc-account-dev"
+main = "src/index.ts"
+compatibility_date = "2026-09-01"
+workers_dev = false
+preview_urls = false
+
+[observability]
+enabled = true
+[observability.logs]
+invocation_logs = false
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[[ratelimits]]
+name = "IP_LIMIT"
+namespace_id = "1900"
+simple = { limit = 30, period = 60 }
+
+[[d1_databases]]
+binding = "DB"
+database_name = "wechat-cc-account-dev"
+database_id = "TODO-create-with-wrangler"
+migrations_dir = "migrations"
+
+[vars]
+ACCOUNT_ORIGIN = "http://localhost:8787"
+JWT_ACTIVE_KID = "v1"
+GOOGLE_CLIENT_ID = ""
+GOOGLE_AUTHORIZE_URL = "https://google.test/authorize"
+GOOGLE_TOKEN_URL = "https://google.test/token"
+GOOGLE_JWKS_URL = "https://google.test/keys"
+APPLE_CLIENT_ID = ""
+APPLE_BUNDLE_ID = ""
+APPLE_TEAM_ID = ""
+APPLE_KEY_ID = ""
+APPLE_AUTHORIZE_URL = "https://apple.test/authorize"
+APPLE_TOKEN_URL = "https://apple.test/token"
+APPLE_JWKS_URL = "https://apple.test/keys"
+MAIL_FROM = ""
+MAIL_PROVIDERS = ""
+RESEND_URL = "https://resend.test/emails"
+SES_URL = "https://ses.test/v2/email/outbound-emails"
+SES_REGION = "us-east-1"
+
+[env.staging]
+name = "wechat-cc-account-staging"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "account-staging.tendhearth.com", custom_domain = true }]
+ratelimits = [{ name = "IP_LIMIT", namespace_id = "1901", simple = { limit = 30, period = 60 } }]
+
+[env.staging.observability]
+enabled = true
+[env.staging.observability.logs]
+invocation_logs = false
+
+[env.staging.triggers]
+crons = ["*/15 * * * *"]
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "wechat-cc-account-staging"
+database_id = "TODO-create-with-wrangler"
+migrations_dir = "migrations"
+
+[env.staging.vars]
+ACCOUNT_ORIGIN = "https://account-staging.tendhearth.com"
+JWT_ACTIVE_KID = "v1"
+GOOGLE_CLIENT_ID = ""
+GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+APPLE_CLIENT_ID = ""
+APPLE_BUNDLE_ID = ""
+APPLE_TEAM_ID = ""
+APPLE_KEY_ID = ""
+APPLE_AUTHORIZE_URL = "https://appleid.apple.com/auth/authorize"
+APPLE_TOKEN_URL = "https://appleid.apple.com/auth/token"
+APPLE_JWKS_URL = "https://appleid.apple.com/auth/keys"
+MAIL_FROM = ""
+MAIL_PROVIDERS = "resend:3000"
+RESEND_URL = "https://api.resend.com/emails"
+SES_URL = "https://email.us-east-1.amazonaws.com/v2/email/outbound-emails"
+SES_REGION = "us-east-1"
+
+[env.production]
+name = "wechat-cc-account"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "account.tendhearth.com", custom_domain = true }]
+ratelimits = [{ name = "IP_LIMIT", namespace_id = "1902", simple = { limit = 30, period = 60 } }]
+
+[env.production.observability]
+enabled = true
+[env.production.observability.logs]
+invocation_logs = false
+
+[env.production.triggers]
+crons = ["*/15 * * * *"]
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "wechat-cc-account"
+database_id = "TODO-create-with-wrangler"
+migrations_dir = "migrations"
+
+[env.production.vars]
+ACCOUNT_ORIGIN = "https://account.tendhearth.com"
+JWT_ACTIVE_KID = "v1"
+GOOGLE_CLIENT_ID = ""
+GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+APPLE_CLIENT_ID = ""
+APPLE_BUNDLE_ID = ""
+APPLE_TEAM_ID = ""
+APPLE_KEY_ID = ""
+APPLE_AUTHORIZE_URL = "https://appleid.apple.com/auth/authorize"
+APPLE_TOKEN_URL = "https://appleid.apple.com/auth/token"
+APPLE_JWKS_URL = "https://appleid.apple.com/auth/keys"
+MAIL_FROM = ""
+MAIL_PROVIDERS = "resend:3000"
+RESEND_URL = "https://api.resend.com/emails"
+SES_URL = "https://email.us-east-1.amazonaws.com/v2/email/outbound-emails"
+SES_REGION = "us-east-1"
