@@ -76,7 +76,7 @@ jobs:
         run: |
           set -eu
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          account_files=$(git diff --no-renames --name-only "$BASE_SHA" HEAD -- apps/account packages/protocol)
+          account_files=$(git diff --no-renames --name-only "$BASE_SHA" HEAD -- apps/account packages/protocol bun.lock package.json .github/workflows/ci.yml)
           if [ -n "$account_files" ]; then echo "account=true" >> "$GITHUB_OUTPUT"; fi
           # --no-renames:把源码改名成 .md 也要算「删了源码」;diff 本身失败 ⇒ set -e 让这一步红,不当成「只改了文档」。
           files=$(git diff --no-renames --name-only "$BASE_SHA" HEAD)
@@ -95,6 +95,9 @@ jobs:
             account:
               - 'apps/account/**'
               - 'packages/protocol/**'
+              - 'bun.lock'
+              - 'package.json'
+              - '.github/workflows/ci.yml'
             app:
               - 'apps/app/**'
               - 'packages/protocol/**'

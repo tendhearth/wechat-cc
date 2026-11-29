@@ -8,9 +8,14 @@ export interface Account {
   created_at: number
 }
 
-export async function accountFor(db: D1Database, provider: Provider, subject: string, email: string, emailCodeId: string | null = null): Promise<Account> {
+export async function accountFor(
+  db: D1Database, provider: Provider, subject: string, email: string,
+  { emailCodeId = null, googleAuthoritative = false }: { emailCodeId?: string | null; googleAuthoritative?: boolean } = {},
+): Promise<Account> {
   const candidate = 'u' + randomToken(18)
-  const mergeEmail = provider === 'apple' && email.endsWith('@privaterelay.appleid.com') ? null : email
+  const isolated = provider === 'google' && !googleAuthoritative ||
+    provider === 'apple' && email.endsWith('@privaterelay.appleid.com')
+  const mergeEmail = isolated ? null : email
   // Deletion removes old codes, including a code redeemed just before a concurrent deletion.
   const codeStillExists = '(? IS NULL OR EXISTS (SELECT 1 FROM email_codes WHERE id = ? AND used_at IS NOT NULL))'
   // Resolve and link within one D1 transaction, including concurrent first logins.

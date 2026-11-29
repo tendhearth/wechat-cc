@@ -14,18 +14,16 @@ function post(url: string, body: string, headers: HeadersInit) {
 }
 
 async function resend(env: AccountEnv, message: Message, id: string) {
-  if (!env.RESEND_API_KEY) return false
-  const response = await post(env.RESEND_URL, JSON.stringify({ from: env.MAIL_FROM, ...message, to: [message.to] }), {
+  if (!env.RESEND_API_KEY) return null
+  return post(env.RESEND_URL, JSON.stringify({ from: env.MAIL_FROM, ...message, to: [message.to] }), {
     'content-type': 'application/json',
     authorization: 'Bearer ' + env.RESEND_API_KEY,
     'idempotency-key': id,
   })
-  await response.body?.cancel()
-  return response.ok
 }
 
 async function ses(env: AccountEnv, message: Message) {
-  if (!env.SES_ACCESS_KEY_ID || !env.SES_SECRET_ACCESS_KEY) return false
+  if (!env.SES_ACCESS_KEY_ID || !env.SES_SECRET_ACCESS_KEY) return null
   const url = new URL(env.SES_URL)
   if (url.pathname !== '/v2/email/outbound-emails' || url.search) throw new Error('ses_endpoint_invalid')
   const content = (Data: string) => ({ Data, Charset: 'UTF-8' })
@@ -58,9 +56,22 @@ async function ses(env: AccountEnv, message: Message) {
   const signingKey = await hmac(serviceKey, 'aws4_request')
   const signature = hex(await hmac(signingKey, toSign))
   headers.authorization = `AWS4-HMAC-SHA256 Credential=${env.SES_ACCESS_KEY_ID}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`
-  const response = await post(url.toString(), body, headers)
-  await response.body?.cancel()
-  return response.ok
+  return post(url.toString(), body, headers)
+}
+
+async function clearlyRejected(response: Response | null) {
+  if (!response) return true
+  const body = response.body?.getReader()
+  try {
+    if (response.status >= 400 && response.status < 500) return true
+    if (response.status >= 500 && body) {
+      const { value } = await body.read()
+      return Boolean(value?.length)
+    }
+    return false
+  } finally {
+    await body?.cancel().catch(() => {})
+  }
 }
 
 const adapters = { resend, ses }
@@ -79,27 +90,25 @@ export async function sendMail(env: AccountEnv, message: Message): Promise<void>
     const cap = Math.ceil(Number(match[2]) * 0.9)
     const time = now()
     const month = new Date(time * 1000).toISOString().slice(0, 7)
-    // Reservations keep parallel requests from all using the last available slots.
-    const slot = await db.prepare(`INSERT INTO mail_reservations(id, provider, month, expires_at)
-      SELECT ?, ?, ?, ? WHERE ? = 0 OR
+    // Charge before calling the provider so an interrupted request still counts.
+    const slot = await db.prepare(`INSERT INTO mail_usage(provider, month, sent)
+      SELECT ?, ?, 1 WHERE ? = 0 OR
         COALESCE((SELECT sent FROM mail_usage WHERE provider = ? AND month = ?), 0)
         + (SELECT COUNT(*) FROM mail_reservations WHERE provider = ? AND month = ? AND expires_at > ?) < ?
-      RETURNING id`).bind(id, provider, month, time + 60, cap, provider, month, provider, month, time, cap).first()
+      ON CONFLICT(provider, month) DO UPDATE SET sent = sent + 1 RETURNING sent`)
+      .bind(provider, month, cap, provider, month, provider, month, time, cap).first()
     if (!slot) continue
-    let sent = false
+    let rejected: boolean
     try {
-      sent = await adapters[provider](env, message, id)
-    } catch { /* A timeout or transport failure also falls through to the next provider. */ }
-    const release = db.prepare('DELETE FROM mail_reservations WHERE id = ?').bind(id)
-    if (sent) {
-      await db.batch([
-        db.prepare(`INSERT INTO mail_usage(provider, month, sent) VALUES (?, ?, 1)
-          ON CONFLICT(provider, month) DO UPDATE SET sent = sent + 1`).bind(provider, month),
-        release,
-      ])
-      return
+      rejected = await clearlyRejected(await adapters[provider](env, message, id))
+    } catch {
+      return // The provider could have accepted the request before the connection failed.
     }
-    await release.run()
+    if (!rejected) return
+    await db.batch([
+      db.prepare('UPDATE mail_usage SET sent = sent - 1 WHERE provider = ? AND month = ?').bind(provider, month),
+      db.prepare('DELETE FROM mail_usage WHERE provider = ? AND month = ? AND sent = 0').bind(provider, month),
+    ])
   }
   throw new HttpError('mail_unavailable', 503)
 }

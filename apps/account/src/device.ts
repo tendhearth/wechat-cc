@@ -8,7 +8,13 @@ const INTERVAL = 5
 const CHARACTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const USER_CODE_RE = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/
 
-export async function deviceCode(env: AccountEnv) {
+export async function deviceCode(req: Request, env: AccountEnv) {
+  const body = req.body ? await fields(req) : {}
+  const name = body.client_name
+  if (name !== undefined && (typeof name !== 'string' || Array.from(name).length > 60)) {
+    throw new HttpError('invalid_request')
+  }
+  const clientName = typeof name === 'string' ? name.trim() || null : null
   const device = randomToken()
   const digest = await hash(device)
   const time = now()
@@ -16,9 +22,9 @@ export async function deviceCode(env: AccountEnv) {
   for (let i = 0; i < 3; i++) {
     const raw = Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => CHARACTERS[byte & 31]).join('')
     const code = raw.slice(0, 4) + '-' + raw.slice(4)
-    const created = await env.DB.prepare(`INSERT INTO device_auth(device_hash, user_code, expires_at, poll_after, interval)
-      VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_code) DO NOTHING RETURNING user_code`)
-      .bind(digest, code, time + TTL, time, INTERVAL).first()
+    const created = await env.DB.prepare(`INSERT INTO device_auth(device_hash, user_code, expires_at, poll_after, interval, client_name)
+      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_code) DO NOTHING RETURNING user_code`)
+      .bind(digest, code, time + TTL, time, INTERVAL, clientName).first()
     if (created) return json({
       device_code: device, user_code: code, verification_uri: uri,
       verification_uri_complete: uri + '?code=' + code, expires_in: TTL, interval: INTERVAL,
@@ -32,12 +38,16 @@ export async function activate(req: Request, env: AccountEnv) {
     const value = new URL(req.url).searchParams.get('code')
     const code = value?.trim().toUpperCase() ?? ''
     if (value !== null && !USER_CODE_RE.test(code)) throw new HttpError('invalid_user_code')
-    if (!await authenticate(req, env)) {
+    const session = await authenticate(req, env)
+    if (!session) {
       return redirect('/login?next=' + encodeURIComponent(code ? '/activate?code=' + code : '/activate'))
     }
-    if (code && !await env.DB.prepare("SELECT 1 FROM device_auth WHERE user_code = ? AND status = 'pending' AND expires_at > ?")
-      .bind(code, now()).first()) throw new HttpError('invalid_user_code')
-    return activationPage(req, code || null)
+    if (!code) return activationPage(req)
+    const detail = await env.DB.prepare(`SELECT a.email, d.client_name FROM device_auth d JOIN accounts a ON a.id = ?
+      WHERE d.user_code = ? AND d.status = 'pending' AND d.expires_at > ?`)
+      .bind(session.account_id, code, now()).first<{ email: string; client_name: string | null }>()
+    if (!detail) throw new HttpError('invalid_user_code')
+    return activationPage(req, { code, email: detail.email, clientName: detail.client_name })
   }
   const session = await requireSession(req, env)
   const body = await fields(req)
@@ -70,11 +80,13 @@ export async function deviceToken(req: Request, env: AccountEnv) {
     db.prepare('SELECT status, expires_at, poll_after, account_id FROM device_auth WHERE device_hash = ?').bind(digest),
     db.prepare(`UPDATE device_auth SET poll_after = ? + interval + CASE WHEN poll_after > ? THEN 5 ELSE 0 END,
       interval = interval + CASE WHEN poll_after > ? THEN 5 ELSE 0 END
-      WHERE device_hash = ? AND status = 'pending' AND expires_at > ?`).bind(time, time, time, digest, time),
+      WHERE device_hash = ? AND expires_at > ? AND (status = 'pending' OR (status = 'approved' AND poll_after > ?))`)
+      .bind(time, time, time, digest, time, time),
   ])
   const row = prior?.results[0]
   if (!row || row.expires_at <= time || row.status === 'consumed') throw new HttpError('expired_token')
   if (row.status === 'denied') throw new HttpError('access_denied')
+  if (row.poll_after > time) throw new HttpError('slow_down')
   if (row.status === 'approved' && row.account_id) return json(await issueTokens(env, row.account_id, digest))
-  throw new HttpError(row.poll_after > time ? 'slow_down' : 'authorization_pending')
+  throw new HttpError('authorization_pending')
 }

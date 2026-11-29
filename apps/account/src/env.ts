@@ -18,6 +18,7 @@ export interface AccountEnv {
   APPLE_AUTHORIZE_URL: string
   APPLE_TOKEN_URL: string
   APPLE_JWKS_URL: string
+  MAIL_DAILY_BUDGET?: string
   MAIL_FROM: string
   MAIL_PROVIDERS: string
   RESEND_URL: string

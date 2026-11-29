@@ -28,7 +28,8 @@ bun x wrangler dev --local --port 8787
 | `GOOGLE_CLIENT_ID`、`GOOGLE_AUTHORIZE_URL`、`GOOGLE_TOKEN_URL`、`GOOGLE_JWKS_URL` | Google Web OAuth 客户端和端点。授权回调为当前 origin 加 `/login/google/callback`。 |
 | `APPLE_CLIENT_ID`、`APPLE_BUNDLE_ID`、`APPLE_TEAM_ID`、`APPLE_KEY_ID` | Apple Web Services ID、iOS App Bundle ID、Team ID 和签名密钥编号。授权回调为当前 origin 加 `/login/apple/callback`。 |
 | `APPLE_AUTHORIZE_URL`、`APPLE_TOKEN_URL`、`APPLE_JWKS_URL` | Apple 授权、换码和公钥端点。 |
-| `MAIL_FROM`、`MAIL_PROVIDERS` | 已在服务商验证的发件人地址和发送顺序，例如 `resend:3000,ses:0`。0 表示不限。按 UTC 月计已成功发送的量，达到额度的九成切换。 |
+| `MAIL_FROM`、`MAIL_PROVIDERS` | 已在服务商验证的发件人地址和发送顺序，例如 `resend:3000,ses:0`。0 表示不限。按服务商以 UTC 月计量，达到额度的九成切换。接受发送或结果不明都会计入额度。 |
+| `MAIL_DAILY_BUDGET` | 全服务每日发码预算，按 UTC 日计，默认 500。通过限流并创建验证码即扣 1 次，同一封切换服务商只扣 1 次。0 停止发码。 |
 | `RESEND_URL`、`SES_URL`、`SES_REGION` | 邮件 API 地址及 SES 签名区域。SES URL 路径固定为 `/v2/email/outbound-emails`。 |
 
 | Secret | 格式 |
@@ -45,10 +46,13 @@ bun x wrangler dev --local --port 8787
 ## 客户端约定
 
 - 网页登录设置 30 天的 `HttpOnly; Secure; SameSite=Lax` 会话 Cookie。Apple 网页回调另用 10 分钟、限此次 OAuth 流程的 `SameSite=None` Cookie 绑定 `state`。
-- 原生 Apple 客户端先 POST `/v1/auth/apple/native/challenge`。将返回的 `nonce` 原样设为 Apple 请求的 `nonce`，再提交 `{identityToken, nonce}` 到 `/v1/auth/apple/native`。访问令牌有效 15 分钟，刷新链有效期为初次签发后 30 天。客户端须串行刷新，并丢弃已经用过的刷新令牌。
-- 桌面用 `POST /v1/device/code` 取得设备码并打开 `verification_uri_complete`。用 `POST /v1/device/token` 提交 `device_code`，收到 `slow_down` 后每次都把轮询间隔加 5 秒，直到授权终止。 [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)
-- 电脑加入时把 `ts` 作为 Unix 秒整数，`pub` 和 `sig` 用无填充的 base64url。相同账号可以重试加入，`last_seen_at` 由成功加入操作更新。
-- 验证码表单绑定本次发送的邮件。链接需要发码浏览器的 Cookie。每封邮件的验证码和链接共享一次兑换。没有登录的数据会按有效期定时清理，发码记录保留一小时用于限流。
+- 原生 Apple 客户端先 POST `/v1/auth/apple/native/challenge`。将返回的 `nonce` 原样设为 Apple 请求的 `nonce`，再提交 `{identityToken, nonce}` 到 `/v1/auth/apple/native`。访问令牌有效 15 分钟，刷新链有效期为初次签发后 30 天。客户端须串行刷新，并丢弃已经用过的刷新令牌。旧令牌在轮换后 60 秒内重试返回 `invalid_grant`，超过 60 秒重放会撤销整条刷新链。
+- 桌面用 `POST /v1/device/code` 取得设备码，可选传入最多 60 字的 `client_name`，然后打开 `verification_uri_complete`。用 `POST /v1/device/token` 提交 `device_code`，收到 `slow_down` 后每次都把轮询间隔加 5 秒，直到授权终止。批准后也要等到下一次允许的轮询。 [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)
+- 电脑加入的两次请求均携带访问令牌。先 POST `/v1/computers/join/challenge`，提交 `{computerId}`，取得绑定当前账号和该电脑的 `{nonce, expires_in}`。挑战 5 分钟有效。
+- 用电脑的 Ed25519 私钥签名 UTF-8 字符串 `tendhearth/account/v1/join:<accountId>:<computerId>:<nonce>:<sha256(name)>`。最后一段为请求中 `name` 原样以 UTF-8 编码的 SHA-256 小写十六进制。POST `/v1/computers/join` 传 `{computerId, name, nonce, pub, sig}`，其中 `pub` 和 `sig` 用无填充的 base64url。加入与兑换挑战在同一事务中完成。更新名称或重试加入需取得新挑战，成功时刷新 `last_seen_at`。移除电脑会作废该电脑已发出且尚未使用的挑战。
+- `DELETE /v1/me` 要求 10 分钟内直接登录得到的会话，否则返回 403 `reauth_required`。刷新令牌、领取设备授权都不会授予删号所需的近期认证。
+- 验证短码须提交发送表单返回的 `challenge`。每封邮件只能兑换一次，短码的 5 次尝试用尽后仍可用链接。链接在发码浏览器中打开确认页，提交同源表单后才兑换。每个邮箱加发码浏览器组合每小时最多发 5 封，同邮箱合计最多 15 封。发码记录保留一小时用于限流。
+- 邮件服务商明确拒绝时换下一家。遇到超时、网络中断或无响应体的 5xx，仍显示已发送，验证码保留至原到期时间。
 
 ## 首次部署
 
@@ -65,4 +69,8 @@ bun x wrangler d1 migrations apply DB --env staging --remote
 bun run deploy:staging
 ```
 
-Google 与其他登录方式按已验证邮箱合并。Google 的第三方邮箱声明可能早于邮箱归属变更，这会影响自动合并的安全性。Apple 私密转发地址按 Apple subject 隔离。跨服务商切换时，超时可能发生在第一家已接受邮件之后，两家都可能投递同一个验证码。 [Google 对第三方邮箱的说明](https://developers.google.com/identity/sign-in/web/backend-auth)
+Google 只有 `gmail.com`、`googlemail.com` 或邮箱域与已签名的 `hd` 一致时，才按已验证邮箱合并。其余 Google 身份和 Apple 私密转发地址都按各自的提供方 subject 隔离。 [Google 对第三方邮箱的说明](https://developers.google.com/identity/sign-in/web/backend-auth)
+
+## 已知限制
+
+删号前已发起、删号后才回来的登录会建一个新的空账号。

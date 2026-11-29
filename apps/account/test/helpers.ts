@@ -76,25 +76,32 @@ export function browserCookie(response: Response, name = '__Host-account') {
 export const bearer = (token: string) => ({ authorization: 'Bearer ' + token })
 
 export async function identityToken(p: Providers, provider: OAuth, nonce: string, audience: string,
-  overrides: Record<string, unknown> = {}, badSignature = false) {
-  return signJwt({ alg: 'RS256', kid: 'provider-key' }, {
+  overrides: Record<string, unknown> = {}, badSignature = false, kid = 'provider-key') {
+  return signJwt({ alg: 'RS256', kid }, {
     sub: provider + '-subject',
     iss: provider === 'google' ? 'https://accounts.google.com' : 'https://appleid.apple.com',
     aud: audience, nonce, email: 'owner@example.test', email_verified: provider === 'apple' ? 'true' : true,
-    exp: now() + 300, ...overrides,
-  }, (badSignature ? p.impostor : p.idp).privateKey, RSA)
+    iat: now(), exp: now() + 300, ...overrides,
+  }, (badSignature || kid === 'rotated-key' ? p.impostor : p.idp).privateKey, RSA)
 }
 
 export function fakeServices(p: Providers, config: AccountEnv) {
   const deliveries: { provider: 'resend' | 'ses'; to: string; text: string; html: string; subject: string }[] = []
   const status = { resend: 200, ses: 200 }
+  let emptyResendError = false
   let token = ''
   let challenge = ''
   const exchanges: OAuth[] = []
+  const jwks = { keys: [p.jwk], status: 200, cacheControl: '', age: '', requests: [] as OAuth[] }
   const sesRequests: { body: string; headers: Headers }[] = []
   const fetchFake = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
-    if (url === config.GOOGLE_JWKS_URL || url === config.APPLE_JWKS_URL) return Response.json({ keys: [p.jwk] })
+    if (url === config.GOOGLE_JWKS_URL || url === config.APPLE_JWKS_URL) {
+      jwks.requests.push(url === config.GOOGLE_JWKS_URL ? 'google' : 'apple')
+      if (jwks.status === 0) throw new Error('fake JWKS network failure')
+      return Response.json({ keys: jwks.keys }, { status: jwks.status,
+        headers: { 'cache-control': jwks.cacheControl, age: jwks.age } })
+    }
     if (url === config.GOOGLE_TOKEN_URL || url === config.APPLE_TOKEN_URL) {
       const provider = url === config.GOOGLE_TOKEN_URL ? 'google' : 'apple'
       exchanges.push(provider)
@@ -118,7 +125,7 @@ export function fakeServices(p: Providers, config: AccountEnv) {
       const { to, text, html, subject } = JSON.parse(String(init?.body))
       deliveries.push({ provider: 'resend', to: to[0], text, html, subject })
       if (status.resend === 0) throw new Error('fake network failure')
-      return new Response(null, { status: status.resend })
+      return new Response(status.resend >= 500 && !emptyResendError ? 'fake rejection' : null, { status: status.resend })
     }
     if (url === config.SES_URL) {
       const body = String(init?.body)
@@ -126,12 +133,13 @@ export function fakeServices(p: Providers, config: AccountEnv) {
       deliveries.push({ provider: 'ses', to: Destination.ToAddresses[0], text: Content.Simple.Body.Text.Data,
         html: Content.Simple.Body.Html.Data, subject: Content.Simple.Subject.Data })
       sesRequests.push({ body, headers: new Headers(init?.headers) })
-      return new Response(null, { status: status.ses })
+      return new Response(status.ses >= 500 ? 'fake rejection' : null, { status: status.ses })
     }
     throw new Error('unexpected outbound request in offline test')
   })
   return {
-    deliveries, status, exchanges, sesRequests, fetchFake,
+    deliveries, status, exchanges, sesRequests, fetchFake, jwks,
+    emptyResendError() { emptyResendError = true },
     oauthResponse(value: string, pkce: string) { token = value; challenge = pkce },
   }
 }

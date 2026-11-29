@@ -3,6 +3,7 @@ import { accountFor } from './accounts'
 import { equal, hash, parseJwt, randomToken, signJwt, TOKEN_RE } from './crypto'
 import type { AccountEnv } from './env'
 import { continuation, cookie, emailAddress, fields, HttpError, json, now, param, redirect, setCookie, TTL } from './http'
+import { providerKey } from './jwks'
 import { browserLogin, issueTokens } from './session'
 
 type OAuthProvider = 'google' | 'apple'
@@ -52,25 +53,28 @@ async function verifiedIdentity(env: AccountEnv, provider: OAuthProvider, token:
     const { header, claims, signed, signature } = parseJwt(token)
     const google = provider === 'google'
     const issuers = google ? ['https://accounts.google.com', 'accounts.google.com'] : [APPLE_ISSUER]
-    if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !issuers.includes(String(claims.iss)) ||
-        claims.aud !== audience || typeof claims.exp !== 'number' || claims.exp <= now() ||
+    const time = now()
+    if (header.alg !== 'RS256' || typeof header.kid !== 'string' ||
+        typeof claims.iss !== 'string' || !issuers.includes(claims.iss) ||
+        claims.aud !== audience || typeof claims.exp !== 'number' || !Number.isFinite(claims.exp) || claims.exp <= time ||
+        typeof claims.iat !== 'number' || !Number.isFinite(claims.iat) ||
+        claims.iat > time + 60 || claims.iat > claims.exp ||
         typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 256 ||
         typeof claims.nonce !== 'string' || !equal(claims.nonce, nonce) ||
         !(claims.email_verified === true || (!google && claims.email_verified === 'true')) ||
         typeof claims.email !== 'string') throw new Error('invalid_claims')
 
-    const response = await fetch(google ? env.GOOGLE_JWKS_URL : env.APPLE_JWKS_URL, {
-      redirect: 'error', signal: AbortSignal.timeout(5000),
-    })
-    if (!response.ok) throw new Error('jwks_unavailable')
-    const { keys } = await response.json<{ keys: (JsonWebKey & { kid: string })[] }>()
-    const jwk = keys.find(key => key.kid === header.kid && key.kty === 'RSA' &&
-      (!key.alg || key.alg === 'RS256') && (!key.use || key.use === 'sig'))
+    const jwk = await providerKey(env, provider, header.kid)
     if (!jwk) throw new Error('unknown_key')
     const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify'])
     if (!await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, signature, signed)) throw new Error('bad_signature')
-    return { subject: claims.sub, email: emailAddress(claims.email) }
-  } catch {
+    const email = emailAddress(claims.email)
+    const domain = email.slice(email.lastIndexOf('@') + 1)
+    const googleAuthoritative = google && (domain === 'gmail.com' || domain === 'googlemail.com' ||
+      typeof claims.hd === 'string' && claims.hd.toLowerCase() === domain)
+    return { subject: claims.sub, email, googleAuthoritative }
+  } catch (error) {
+    if (error instanceof HttpError && error.code === 'provider_unavailable') throw error
     throw new HttpError('invalid_identity_token', 401)
   }
 }
@@ -108,7 +112,7 @@ export async function finishOAuth(req: Request, env: AccountEnv, provider: OAuth
   } catch { /* Don't expose an upstream response or transport error. */ }
   if (typeof token !== 'string') throw new HttpError('oauth_exchange_failed', 502)
   const identity = await verifiedIdentity(env, provider, token, clientId, attempt.nonce)
-  const account = await accountFor(env.DB, provider, identity.subject, identity.email)
+  const account = await accountFor(env.DB, provider, identity.subject, identity.email, { googleAuthoritative: identity.googleAuthoritative })
   const response = await browserLogin(env, account.id, attempt.next)
   response.headers.append('set-cookie', setCookie(oauthCookie(provider), '', 0, google ? 'Lax' : 'None'))
   return response
