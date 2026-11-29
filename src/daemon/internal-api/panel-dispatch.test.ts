@@ -418,8 +418,11 @@ it('rejects oversized local notebook POSTs before parsing and accepts maximally 
     })))
     const session = api!.mintSessionToken('admin', 'claude/x/owner')
     for (const route of ['write', 'strike', 'paper', 'seen', 'chat/jot', 'chat/read']) {
+      // Each 413 closes its connection (`connection: close`). Ask for a fresh one every time so the
+      // client never sends the next request down a socket the server already ended (Windows
+      // queue runs 46239220627 / 46256237160: "socket connection was closed unexpectedly").
       const response = await viaLocal(`/v1/notebook/${route}`, route.startsWith('chat/') ? session : operatorToken, {
-        method: 'POST', body: 'x'.repeat(64 * 1024),
+        method: 'POST', body: 'x'.repeat(64 * 1024), headers: { connection: 'close' },
       })
       expect(response.status, route).toBe(413)
       expect(await response.json()).toEqual({ error: 'request_body_too_large' })
