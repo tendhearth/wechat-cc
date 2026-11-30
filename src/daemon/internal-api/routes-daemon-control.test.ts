@@ -3,10 +3,28 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { makeRoutes } from './routes'
-import { loadAgentConfig, saveAgentConfig } from '../../lib/agent-config'
+import { activeModel, loadAgentConfig, modelForProvider, saveAgentConfig } from '../../lib/agent-config'
+import { SessionManager } from '../../app/session-manager'
+import { createProviderRegistry } from '../../app/provider-registry'
+import { TIER_PROFILES } from '../../domain/user-tier'
+import { makeSessionStore } from '../../adapters/store/session-store'
+import { openTestDb } from '../../lib/db'
+import type { Mode } from '../../domain/conversation'
+import type { AgentEvent, SpawnContext } from '../../ports/agent-provider'
 
-function routesWith(deps: unknown) {
+function routesWith(deps: Record<string, unknown>) {
   return makeRoutes({ deps: deps as never, getDelegate: () => null, maybePrefix: (_c, t) => t })
+}
+
+function modelManager(stateDir: string) {
+  const db = openTestDb()
+  const store = makeSessionStore(db)
+  const registry = createProviderRegistry()
+  const manager = new SessionManager({
+    registry, sessionStore: store, maxConcurrent: 10, idleEvictMs: 60_000,
+    currentModelFor: provider => modelForProvider(loadAgentConfig(stateDir), provider),
+  })
+  return { db, store, registry, manager, changeModel: manager.changeModel.bind(manager) }
 }
 
 function stateDirWith(config: Record<string, unknown>) {
@@ -50,7 +68,7 @@ describe('/v1/model — per-provider', () => {
       expect(res.body).toMatchObject({ ok: true, provider: 'openai', model: 'Qwen3.8-Instruct' })
       const cfg = loadAgentConfig(dir)
       expect(cfg.openaiModel).toBe('Qwen3.8-Instruct')
-      expect(cfg.model).toBe('claude-opus-4-8')
+      expect(activeModel(cfg)).toBe('claude-opus-4-8')
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
@@ -75,7 +93,7 @@ describe('/v1/model — per-provider', () => {
       const r = routesWith({ stateDir: dir })
       const res = await r['POST /v1/model']!(new URLSearchParams(), { model: 'claude-opus-5' })
       expect(res.body).toMatchObject({ ok: true, provider: 'claude', model: 'claude-opus-5' })
-      expect(loadAgentConfig(dir).model).toBe('claude-opus-5')
+      expect(loadAgentConfig(dir).claudeModel).toBe('claude-opus-5')
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
@@ -91,17 +109,18 @@ describe('/v1/model — per-provider', () => {
         { alias: '_default', providerId: 'claude', chatId: 'B', lastUsedAt: 0 },
         { alias: '_default', providerId: 'agy', chatId: 'C', lastUsedAt: 0 },
       ]
-      const r = routesWith({
-        stateDir: dir,
-        listSessions: () => sessions,
-        releaseSession: vi.fn(async (k: unknown) => { released.push(k) }),
-      })
-      const res = await r['POST /v1/model']!(new URLSearchParams(), { model: 'claude-opus-5', provider: 'claude' })
-      expect(res.body).toMatchObject({ ok: true, released: 2 })
-      expect(released).toEqual([
-        { alias: '_default', providerId: 'claude', chatId: 'A' },
-        { alias: '_default', providerId: 'claude', chatId: 'B' },
-      ])
+      const { db, manager, changeModel } = modelManager(dir)
+      try {
+        vi.spyOn(manager, 'list').mockReturnValue(sessions.map(s => ({ ...s, path: dir })))
+        vi.spyOn(manager, 'release').mockImplementation(async ({ alias, providerId, chatId }) => { released.push({ alias, providerId, chatId }) })
+        const r = routesWith({ stateDir: dir, changeModel })
+        const res = await r['POST /v1/model']!(new URLSearchParams(), { model: 'claude-opus-5', provider: 'claude' })
+        expect(res.body).toMatchObject({ ok: true, released: 2 })
+        expect(released).toEqual([
+          { alias: '_default', providerId: 'claude', chatId: 'A' },
+          { alias: '_default', providerId: 'claude', chatId: 'B' },
+        ])
+      } finally { db.close() }
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
@@ -110,23 +129,55 @@ describe('/v1/model — per-provider', () => {
   it('POST also drops that provider\'s resume rows so the next spawn cold-starts and pins the new model', async () => {
     const dir = stateDirWith({ provider: 'cursor', cursorModel: 'composer-1' })
     try {
-      const forgetProviderSessions = vi.fn(() => 3)
-      const r = routesWith({ stateDir: dir, listSessions: () => [], releaseSession: vi.fn(async () => {}), forgetProviderSessions })
-      const res = await r['POST /v1/model']!(new URLSearchParams(), { model: 'composer-2', provider: 'cursor' })
-      expect(forgetProviderSessions).toHaveBeenCalledWith('cursor')
-      expect(res.body).toMatchObject({ ok: true, provider: 'cursor', forgotten: 3 })
+      const { db, store, changeModel } = modelManager(dir)
+      try {
+        const forgetProviderSessions = vi.spyOn(store, 'deleteProvider').mockReturnValue(3)
+        const r = routesWith({ stateDir: dir, changeModel })
+        const res = await r['POST /v1/model']!(new URLSearchParams(), { model: 'composer-2', provider: 'cursor' })
+        expect(forgetProviderSessions).toHaveBeenCalledWith('cursor')
+        expect(res.body).toMatchObject({ ok: true, provider: 'cursor', forgotten: 3 })
+      } finally { db.close() }
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
-  it('a throwing / unwired resume-archive dropper never fails the model switch', async () => {
+  it('fails an idle switch when clearing resume records fails, keeps the previous spawn model, and retries', async () => {
     const dir = stateDirWith({ provider: 'claude', model: 'claude-opus-4-8' })
+    const { db, store, manager, registry, changeModel } = modelManager(dir)
+    const post = routesWith({ stateDir: dir, changeModel })['POST /v1/model']!
+    const key = { alias: '_default', providerId: 'claude', chatId: 'owner' }
+    const spawn = vi.fn(async (_project: unknown, _ctx: SpawnContext) => ({
+      async *dispatch(): AsyncGenerator<AgentEvent> {},
+      close: async () => {},
+    }))
+    registry.register('claude', { spawn }, { displayName: 'Claude', canResume: () => true })
+    const input = { model: 'claude-opus-5', provider: 'claude' }
     try {
-      const r = routesWith({ stateDir: dir, forgetProviderSessions: () => { throw new Error('db gone') } })
-      const res = await r['POST /v1/model']!(new URLSearchParams(), { model: 'claude-opus-5', provider: 'claude' })
-      expect(res.body).toMatchObject({ ok: true, forgotten: 0 })
-      const unwired = routesWith({ stateDir: dir })
-      expect((await unwired['POST /v1/model']!(new URLSearchParams(), { model: 'claude-opus-5', provider: 'claude' })).body).toMatchObject({ ok: true, forgotten: 0 })
-    } finally { rmSync(dir, { recursive: true, force: true }) }
+      store.set({ alias: key.alias, provider: key.providerId, chatId: key.chatId, sessionId: 'old-session' })
+      vi.spyOn(store, 'deleteProvider').mockImplementationOnce(() => { throw new Error('db gone') })
+      expect(await post(new URLSearchParams(), input)).toEqual({ status: 503, body: { error: 'model_resume_clear_failed' } })
+      expect(activeModel(loadAgentConfig(dir))).toBe('claude-opus-4-8')
+      const acquire = () => manager.acquire({ ...key, path: dir, tierProfile: TIER_PROFILES.admin, permissionMode: 'strict' })
+      await acquire()
+      expect(spawn.mock.lastCall?.[1]).toMatchObject({ model: 'claude-opus-4-8', resumeSessionId: 'old-session' })
+      expect((await post(new URLSearchParams(), input)).body).toMatchObject({ ok: true, forgotten: 1, released: 1 })
+      await acquire()
+      expect(spawn.mock.lastCall?.[1]).toMatchObject({ model: 'claude-opus-5' })
+      expect(spawn.mock.lastCall?.[1]).not.toHaveProperty('resumeSessionId')
+    } finally { await manager.shutdown(); db.close(); rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('writes both WeChat model_set pins independently and migrates the old shared field', async () => {
+    const dir = stateDirWith({ provider: 'claude', model: 'legacy-1' })
+    const { db, changeModel } = modelManager(dir)
+    try {
+      const routes = routesWith({ stateDir: dir, changeModel })
+      const post = routes['POST /v1/model']!
+      expect((await post(new URLSearchParams(), { provider: 'codex', model: 'codex-2' })).status).toBe(200)
+      expect(loadAgentConfig(dir)).toMatchObject({ provider: 'claude', claudeModel: 'legacy-1', codexModel: 'codex-2' })
+      expect((await post(new URLSearchParams(), { provider: 'claude', model: 'claude-3' })).status).toBe(200)
+      expect(loadAgentConfig(dir)).toMatchObject({ provider: 'claude', claudeModel: 'claude-3', codexModel: 'codex-2' })
+      expect(loadAgentConfig(dir)).not.toHaveProperty('model')
+    } finally { db.close(); rmSync(dir, { recursive: true, force: true }) }
   })
 
   it('still rejects bare family aliases (no digit) — `opus` would 404 every turn', async () => {
@@ -309,6 +360,7 @@ describe('desktop model settings', () => {
   it.each([['claude', 'Claude Code'], ['codex', 'Codex']])('reads %s native options and tolerates an unavailable catalog', async (provider, cliLabel) => {
     const stateDir = stateDirWith({ provider, model: 'currently-1' })
     const catalog = { models: [{ id: 'fake-2', displayName: 'CLI Name', description: 'CLI description', reasoningEfforts: [] }], source: 'native' }
+    vi.stubEnv('CODEX_MODEL', undefined)
     const modelCatalog = vi.fn().mockResolvedValueOnce(catalog).mockRejectedValueOnce(new Error('offline'))
     const get = routesWith({ stateDir, modelCatalog })['GET /v1/model']!
     try {
@@ -317,18 +369,18 @@ describe('desktop model settings', () => {
       expect((await get(catalogQuery, undefined, operator)).body).toEqual({ provider, model: 'currently-1', cliLabel, catalog })
       expect(modelCatalog).toHaveBeenCalledExactlyOnceWith(provider)
       expect((await get(catalogQuery, undefined, operator)).body).toEqual({ provider, model: 'currently-1', cliLabel })
-    } finally { rmSync(stateDir, { recursive: true, force: true }) }
+    } finally { vi.unstubAllEnvs(); rmSync(stateDir, { recursive: true, force: true }) }
   })
 
   it('saves a CLI selection, releases only its provider, and clears the pin for default', async () => {
     const stateDir = stateDirWith({ provider: 'claude', model: 'old-1' })
     const own = { providerId: 'claude', alias: '_default', chatId: 'owner' }
-    const releaseSession = vi.fn(async () => {})
-    const cancelProviderPreparations = vi.fn()
-    const forgetProviderSessions = vi.fn(() => 1)
+    const { manager, store, db, changeModel } = modelManager(stateDir)
+    const releaseSession = vi.spyOn(manager, 'release').mockResolvedValue(undefined)
+    const forgetProviderSessions = vi.spyOn(store, 'deleteProvider').mockReturnValue(1)
+    vi.spyOn(manager, 'list').mockReturnValue([own, { ...own, providerId: 'codex' }].map(s => ({ ...s, path: stateDir, lastUsedAt: 0 })))
     const modelCatalog = vi.fn(async () => ({ source: 'native', models: [{ id: 'opus', displayName: 'CLI Opus', reasoningEfforts: [] }] }))
-    const post = routesWith({ stateDir, releaseSession, forgetProviderSessions, cancelProviderPreparations, modelCatalog,
-      listSessions: () => [own, { ...own, providerId: 'codex' }] })['POST /v1/model']!
+    const post = routesWith({ stateDir, changeModel, modelCatalog })['POST /v1/model']!
     try {
       expect((await post(settings, { provider: 'claude', model: 'opus' }, wechat)).status).toBe(400)
       expect((await post(settings, { provider: 'claude', model: null }, wechat)).status).toBe(400)
@@ -336,13 +388,155 @@ describe('desktop model settings', () => {
       expect(loadAgentConfig(stateDir).model).toBe('old-1')
       expect((await post(settings, { provider: 'claude', model: 'opus' }, operator)).body)
         .toEqual({ ok: true, provider: 'claude', model: 'opus', released: 1, forgotten: 1 })
-      expect(loadAgentConfig(stateDir).model).toBe('opus')
-      expect(releaseSession).toHaveBeenCalledExactlyOnceWith(own)
-      expect(cancelProviderPreparations).toHaveBeenCalledExactlyOnceWith('claude')
+      expect(loadAgentConfig(stateDir).claudeModel).toBe('opus')
+      expect(releaseSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(own))
       expect(forgetProviderSessions).toHaveBeenCalledExactlyOnceWith('claude')
       expect((await post(settings, { provider: 'claude', model: null }, operator)).body)
         .toEqual({ ok: true, provider: 'claude', model: null, released: 1, forgotten: 1 })
-      expect(loadAgentConfig(stateDir).model).toBeUndefined()
-    } finally { rmSync(stateDir, { recursive: true, force: true }) }
+      expect(activeModel(loadAgentConfig(stateDir))).toBeUndefined()
+    } finally { db.close(); rmSync(stateDir, { recursive: true, force: true }) }
   })
+})
+
+it.each([false, true])('saves immediately but finishes at the approval and result boundary (resume failure=%s)', async fail => {
+  const stateDir = stateDirWith({ provider: 'claude', model: 'old-1' })
+  const { db, manager, store, registry, changeModel } = modelManager(stateDir)
+  const approval = Promise.withResolvers<void>()
+  const waiting = Promise.withResolvers<void>()
+  const close = vi.fn(async () => {})
+  const spawn = vi.fn(async (_project: unknown, _ctx: SpawnContext) => ({
+    async *dispatch(): AsyncGenerator<AgentEvent> {
+      waiting.resolve()
+      await approval.promise
+      yield { kind: 'text', text: 'this turn continued' }
+      yield { kind: 'result', sessionId: 'late-old-session', numTurns: 1, durationMs: 1 }
+    },
+    close,
+  }))
+  registry.register('claude', { spawn }, { displayName: 'Claude', canResume: () => true })
+  const key = { alias: '_default', providerId: 'claude', chatId: 'owner' }
+  const row = { alias: key.alias, provider: key.providerId, chatId: key.chatId }
+  const acquire = () => manager.acquire({ ...key, path: stateDir, tierProfile: TIER_PROFILES.admin, permissionMode: 'strict' })
+  const forget = vi.spyOn(store, 'deleteProvider')
+  if (fail) forget.mockImplementationOnce(() => { throw new Error('resume unavailable') })
+  const modelCatalog = vi.fn(async () => ({ source: 'native', models: [{ id: 'new-2', displayName: 'New', reasoningEfforts: [] }] }))
+  const routes = routesWith({ stateDir, changeModel, modelCatalog })
+  const operator = { origin: 'operator', tier: 'admin' } as const
+  const get = () => routes['GET /v1/model']!(new URLSearchParams('catalog=1&status=1'), undefined, operator)
+  const post = () => routes['POST /v1/model']!(new URLSearchParams('settings=1'), { provider: 'claude', model: 'new-2' }, operator)
+  let received = ''
+  const first = manager.runModelTurn(['claude'], key.chatId, async () => {
+    for await (const event of (await acquire()).dispatch('hello')) {
+      if (event.kind === 'text') received += event.text
+    }
+  })
+  try {
+    store.set({ ...row, sessionId: 'old-session' })
+    await waiting.promise
+    expect(manager.isInFlight(key)).toBe(true)
+    expect((await post()).body).toMatchObject({ ok: true, pending: true, model: 'new-2' })
+    expect(activeModel(loadAgentConfig(stateDir))).toBe('new-2')
+    expect((await get()).body).toMatchObject({ change: { pending: true } })
+    expect(modelCatalog).toHaveBeenCalledTimes(1)
+    expect(store.get(row)?.session_id).toBe('old-session')
+    expect(close).not.toHaveBeenCalled()
+    expect(forget).not.toHaveBeenCalled()
+    const next = vi.fn(acquire)
+    const queued = manager.runModelTurn(['claude'], key.chatId, next)
+    expect(next).not.toHaveBeenCalled()
+    approval.resolve()
+    await first
+    await queued
+    expect(received).toBe('this turn continued')
+    expect(forget).toHaveBeenCalledExactlyOnceWith('claude')
+    if (fail) {
+      expect((await get()).body).toMatchObject({ model: 'old-1', change: { error: 'model_resume_clear_failed' } })
+      expect(close).not.toHaveBeenCalled()
+      expect(store.get(row)?.session_id).toBe('late-old-session')
+      expect((await post()).body).toMatchObject({ ok: true, forgotten: 1, released: 1 })
+      await acquire()
+    } else {
+      expect((await get()).body).not.toHaveProperty('change')
+      expect(close).toHaveBeenCalledTimes(1)
+    }
+    expect(spawn.mock.lastCall?.[1]).toMatchObject({ model: 'new-2' })
+    expect(spawn.mock.lastCall?.[1]).not.toHaveProperty('resumeSessionId')
+    expect(store.get(row)).toBeNull()
+  } finally {
+    approval.resolve()
+    await first
+    await manager.shutdown()
+    db.close()
+    rmSync(stateDir, { recursive: true, force: true })
+  }
+})
+
+it('edits and clears the owner Codex pin separately from the default Claude and other Codex conversations', async () => {
+  const stateDir = stateDirWith({ provider: 'claude', model: 'claude-1', codexModel: 'codex-2' })
+  const { db, store, changeModel } = modelManager(stateDir)
+  let mode: Mode = { kind: 'solo', provider: 'codex', model: 'owner-3' }
+  let chatId = 'owner'
+  const modelCatalog = vi.fn(async () => ({ source: 'native', models: ['owner-4', 'claude-5'].map(id => ({ id, displayName: id, reasoningEfforts: [] })) }))
+  const routes = routesWith({ stateDir, changeModel, modelCatalog,
+    ownerModelSettings: () => ({ provider: 'codex', chatId, mode }),
+    setOwnerModel: (_chat: string, updated: Mode) => { mode = updated },
+  })
+  const operator = { origin: 'operator', tier: 'admin' } as const
+  const settings = new URLSearchParams('settings=1')
+  const body = { provider: 'codex', chatId, scope: 'conversation' }
+  const post = routes['POST /v1/model']!
+  try {
+    store.set({ alias: 'p', provider: 'codex', chatId: 'owner', sessionId: 'owner-old' })
+    store.set({ alias: 'p', provider: 'codex', chatId: 'other', sessionId: 'other-old' })
+    const owner = await routes['GET /v1/model']!(new URLSearchParams('catalog=1&scope=owner'), undefined, operator)
+    expect(owner.body).toMatchObject({ provider: 'codex', scope: 'conversation', model: 'owner-3', providerModel: 'codex-2' })
+    expect(modelCatalog).toHaveBeenCalledExactlyOnceWith('codex')
+    expect((await post(settings, { provider: 'claude', model: 'claude-5' }, operator)).status).toBe(200)
+    expect(mode).toMatchObject({ model: 'owner-3' })
+    expect((await post(settings, { ...body, model: 'owner-4' }, operator)).body).toMatchObject({ ok: true, forgotten: 1 })
+    expect(mode).toMatchObject({ model: 'owner-4' })
+    expect(store.get({ alias: 'p', provider: 'codex', chatId: 'other' })?.session_id).toBe('other-old')
+    expect((await post(settings, { ...body, model: null }, operator)).status).toBe(200)
+    expect(mode).toEqual({ kind: 'solo', provider: 'codex' })
+    expect(loadAgentConfig(stateDir)).toMatchObject({ codexModel: 'codex-2', claudeModel: 'claude-5' })
+    chatId = 'changed'
+    expect((await post(settings, { ...body, model: 'owner-4' }, operator)).status).toBe(409)
+  } finally { db.close(); rmSync(stateDir, { recursive: true, force: true }) }
+})
+
+it('rechecks every new desktop pin in the native catalog, including versioned IDs', async () => {
+  const stateDir = stateDirWith({ provider: 'claude', model: 'old-1' })
+  const modelCatalog = vi.fn()
+    .mockResolvedValueOnce({ source: 'native', models: [{ id: 'retired-2', displayName: 'Old listing' }] })
+    .mockResolvedValueOnce({ source: 'native', models: [] })
+    .mockRejectedValue(new Error('offline'))
+  const routes = routesWith({ stateDir, modelCatalog })
+  const operator = { origin: 'operator', tier: 'admin' } as const
+  const settings = new URLSearchParams('settings=1')
+  const post = (model: string | null) => routes['POST /v1/model']!(settings, { provider: 'claude', model }, operator)
+  try {
+    await routes['GET /v1/model']!(new URLSearchParams('catalog=1'), undefined, operator)
+    expect(await post('retired-2')).toEqual({ status: 400, body: { error: 'model_not_in_catalog' } })
+    expect(await post('new-3')).toEqual({ status: 503, body: { error: 'model_catalog_unavailable' } })
+    expect(activeModel(loadAgentConfig(stateDir))).toBe('old-1')
+    expect((await post('old-1')).status).toBe(200)
+    expect(modelCatalog).toHaveBeenCalledTimes(3)
+    expect((await post(null)).status).toBe(200)
+    expect(activeModel(loadAgentConfig(stateDir))).toBeUndefined()
+  } finally { rmSync(stateDir, { recursive: true, force: true }) }
+})
+
+it('reports the Codex default source only to desktop settings, including an environment override', async () => {
+  const stateDir = stateDirWith({ provider: 'codex', model: 'pin-1' })
+  const get = routesWith({ stateDir })['GET /v1/model']!
+  const operator = { origin: 'operator', tier: 'admin' } as const
+  try {
+    vi.stubEnv('CODEX_MODEL', 'env-model-2')
+    expect((await get(new URLSearchParams('catalog=1'), undefined, operator)).body).toMatchObject({
+      model: 'pin-1', defaultSource: 'CODEX_MODEL', defaultModel: 'env-model-2',
+    })
+    expect((await get(new URLSearchParams('catalog=1'), undefined)).body).toEqual({ provider: 'codex', model: 'pin-1' })
+    vi.stubEnv('CODEX_MODEL', undefined)
+    expect((await get(new URLSearchParams('catalog=1'), undefined, operator)).body).not.toHaveProperty('defaultSource')
+  } finally { vi.unstubAllEnvs(); rmSync(stateDir, { recursive: true, force: true }) }
 })

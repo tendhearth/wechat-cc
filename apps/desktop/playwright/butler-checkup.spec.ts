@@ -46,6 +46,7 @@ test('checkup shows cost before explicit start, can cancel, and keeps periodic c
   await disclosure.locator(':scope > summary').click()
   const panel = page.locator('.nc-butler')
   await expect(panel).toContainText('还没体检')
+  await expect(panel.getByText('体检情况', { exact: true })).toHaveCount(0)
   expect(fake.mutations).toEqual([])
   await expect(panel.locator('[data-checkup="periodic"]')).not.toBeChecked()
   await shot(page,'unmeasured')

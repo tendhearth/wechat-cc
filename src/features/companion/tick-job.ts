@@ -55,7 +55,7 @@ export function makeRunJobTurn(deps: TickDeps, dispatch: TickDispatch) {
       const plannedAt = Math.floor(nowMs / 60_000) * 60_000 - (minutes(local.hhmm) - minutes(args.scheduledAt ?? local.hhmm)) * 60_000
       const said = await speech.propose({ source: args.kind === 'brief' || args.kind === 'recap' ? args.kind : 'requested', summary: args.kind, expiresAt: plannedAt + 10 * 60_000, payloadRef: { jobId, day: local.day, scheduledAt: args.scheduledAt ?? local.hhmm }, validate: () => loadCompanionConfig(deps.stateDir).timezone === timezone && resolveDispatch(chatId).blocked !== 'session_in_flight', kind: args.kind, chatId, ref: `job:${jobId}:${local.day}:${args.scheduledAt ?? ''}`, scheduled: args.scheduled, ...(Number.isFinite(nowMs) ? { nowMs } : {}) }, async (outbound) => {
       // 回复交付按 chatId 记账 ⇒ 与主人的对话串行,不然两轮的回复会混在一起。
-      await deps.boot.coordinator.runExclusive(chatId, async () => {
+      const run = async () => {
         // 先忘一次:上次若崩在半路(没走到 finally),留下的续接记录会让这次接着上次的对话(终审 minor)。
         try { await sm.forget?.(key) } catch { /* 没有就没有 */ }
         const handle = await deps.boot.sessionManager.acquire({ alias: key.alias, path: proj.path, providerId, chatId, tierProfile: args.profile === 'review' ? REVIEW_PROFILE : JOB_PROFILE, permissionMode: 'strict' })
@@ -101,7 +101,8 @@ export function makeRunJobTurn(deps: TickDeps, dispatch: TickDispatch) {
         } finally {
           clearTimeout(deadline)
         }
-      })
+      }
+      await deps.boot.coordinator.runExclusive(chatId, () => sm.runModelTurn?.([providerId], chatId, run) ?? run())
       })
       if ('drop' in said) result = said.reason === 'skipped:quiet' ? 'skipped:quiet' : said.reason === 'care_off' ? 'skipped:care_off' : `failed:${said.reason}`
       else if ('defer' in said) result = said.reason === 'expired' ? 'skipped:missed' : ['revalidation', 'occupied', 'duplicate'].includes(said.reason) ? 'skipped:busy' : said.reason === 'undeliverable' ? 'skipped:degraded' : `failed:${said.reason}`

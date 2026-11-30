@@ -113,7 +113,7 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 }
 [data-desk-wide] #dash-global-rail .cc-home-details { position: absolute; inset: 0 4px 0 auto; display: flex; align-items: center; }
 [data-desk-wide] #dash-global-rail .cc-home-details > summary { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; }
-[data-desk-wide] #dash-global-rail .cc-home-details .now-panel { top: 100%; left: auto; right: 0; width: 266px; box-sizing: border-box; }
+[data-desk-wide] #dash-global-rail .cc-home-details .now-panel { top: 100%; left: auto; right: 0; width: 320px; box-sizing: border-box; }
 
 [data-desk-wide] .desk-rail-scroll { display: contents; }
 [data-desk-wide] #dash-global-rail nav {

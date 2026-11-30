@@ -63,7 +63,9 @@ describe('e2e: POST /v1/model takes effect on the next spawn (self-heal, no rest
       const adminToken = auths.find(a => a.sessionKey.endsWith('/admin1'))?.token
       expect(adminToken, 'spawn must carry an admin session token').toBeTruthy()
 
-      // 2. Admin curls the remediation route to switch the pinned model.
+      await daemon.waitForReplyTo('admin1', 8000)
+
+      // 2. After the first turn, the idle switch releases the live session.
       const res = await fetch(`${baseUrl}/v1/model`, {
         method: 'POST',
         headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' },

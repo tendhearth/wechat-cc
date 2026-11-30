@@ -16,7 +16,7 @@ import { maxDecryptedMtime } from '../../features/companion'
 import { APP_VERSION } from '../../lib/app-version'
 import { loadAgentConfig } from '../../lib/agent-config'
 import { loadCompanionConfig } from '../../lib/companion-config'
-import { resolveOwnerSessionKey } from './owner-session-key'
+import { ownerModeProvider, resolveOwnerSessionKey } from './owner-session-key'
 
 export interface WireConnectionsDeps {
   stateDir: string
@@ -96,8 +96,12 @@ return () => {
   const key = chatId ? resolveOwnerSessionKey(chatId, {
     resolveProject: boot.resolve, getMode: id => boot.coordinator.getMode(id), defaultProviderId: boot.defaultProviderId,
   }) : null
-  const provider = key?.providerId ?? loadAgentConfig(stateDir).provider
-  const model = key && chatId ? boot.sessionManager.reportedModel({ ...key, chatId }) : null
+  const mode = chatId ? boot.coordinator.getMode(chatId) : null
+  const provider = mode ? ownerModeProvider(mode, boot.defaultProviderId) : loadAgentConfig(stateDir).provider
+  const pin = mode?.kind === 'solo' ? mode.model : undefined
+  const model = key && chatId
+    ? boot.sessionManager.reportedModel({ ...key, chatId }) ?? boot.sessionManager.effectiveTarget({ ...key, chatId }, pin).model ?? null
+    : null
   return { ...snapshot, brain: { provider, name: boot.registry.namesOf(provider).name, model } }
 }
 }

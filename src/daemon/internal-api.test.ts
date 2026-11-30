@@ -3965,7 +3965,7 @@ describe('internal-api request validation', () => {
       expect(set.status).toBe(200)
       expect((await set.json() as { model: string }).model).toBe('claude-sonnet-4-6')
       // persisted on disk
-      expect(loadAgentConfig(stateDir).model).toBe('claude-sonnet-4-6')
+      expect(loadAgentConfig(stateDir).claudeModel).toBe('claude-sonnet-4-6')
 
       // Bare aliases (no version digit) + whitespace are rejected (the
       // 404-every-turn footgun) and must NOT overwrite the good pinned model.
@@ -3976,7 +3976,7 @@ describe('internal-api request validation', () => {
         })
         expect(r.status).toBe(400)
       }
-      expect(loadAgentConfig(stateDir).model).toBe('claude-sonnet-4-6') // unchanged
+      expect(loadAgentConfig(stateDir).claudeModel).toBe('claude-sonnet-4-6') // unchanged
 
       // Legit ids that the OLD strict charset wrongly rejected are accepted now:
       // bracketed 1M variant, provider-prefixed, ARN, bare 'o3'.

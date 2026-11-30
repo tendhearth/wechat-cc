@@ -30,8 +30,8 @@ const body = () => ({ body: t<Body>() })
 
 export const DESKTOP_CALLS = {
   model: {
-    get: call('GET /v1/model', { query: t<{ catalog?: '1' }>() }),
-    set: call('POST /v1/model', { query: t<{ settings: '1' }>(), body: t<{ provider: string; model: string | null }>() }),
+    get: call('GET /v1/model', { query: t<{ catalog?: '1'; scope?: 'owner'; status?: '1' }>() }),
+    set: call('POST /v1/model', { query: t<{ settings: '1' }>(), body: t<{ provider: string; model: string | null; scope?: 'conversation' | 'owner-provider'; chatId?: string }>() }),
   },
   roster: { get: call('GET /v1/roster') },
   account: {

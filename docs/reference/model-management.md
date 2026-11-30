@@ -28,7 +28,7 @@
 
 ## bot 自己能换
 
-- `model_get` / `model_set`(wechat MCP,`src/mcp-servers/wechat/tools-daemon.ts`):同家换版本 → `GET|POST /v1/model?provider=`(`routes-daemon-control.ts`),写完释放该家的活会话(缓存键无 model,不放就一直旧模型)。
+- `model_get` / `model_set`(wechat MCP,`src/mcp-servers/wechat/tools-daemon.ts`):同家换版本 → `GET|POST /v1/model?provider=`(`routes-daemon-control.ts`),立即写入该执行者的配置，空闲时清续接并释放活会话，忙时等当前回合结束。Claude 和 Codex 的型号分别写入 `claudeModel`、`codexModel`。旧 `model` 在下次写模型或切换执行者时迁移。
 - `provider_switch`(`tools-mode.ts`):换厂家,只动本对话 → `POST /v1/conversation/set-mode`(quiet)。ToolKind `mode_switch`,trusted 以上。
 - 钉模型按对话存 `conversations.mode_model`(迁移 v44,不 COALESCE),coordinator 交给 `SessionManager.acquire`。
 

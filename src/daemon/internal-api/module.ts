@@ -30,6 +30,7 @@ import { runSelftestConverse } from '../selftest'
 import { providerDisplayName } from '../provider-display-names'
 import { isHeartbeatFresh } from '../single-instance'
 import { ownerChatIdOf } from '../owner-chat'
+import { ownerModeProvider } from '../wiring/owner-session-key'
 import { registerInternalApi, type InternalApiLifecycle } from './lifecycle'
 import { matterFeed } from '../../adapters/store/matter-feed'
 import { onWriteHint } from '../../lib/write-hints'
@@ -127,12 +128,25 @@ export function internalApiModule(f: Foundation): DaemonModule<InternalApiLifecy
         async modelCatalog(providerId) {
           const live = boot()
           const provider = live?.registry.get(providerId)?.provider
-          const owner = loadCompanionConfig(stateDir).default_chat_id
+          const owner = loadCompanionConfig(stateDir).default_chat_id ?? ownerChatId()
           const project = owner && live?.resolve(owner)
           return provider?.modelCatalog?.(project || { alias: 'model-settings', path: stateDir })
         },
-        cancelProviderPreparations: providerId => boot()?.sessionManager.cancelProviderPreparations(providerId),
-        forgetProviderSessions: (providerId) => boot()?.sessionStore?.deleteProvider(providerId) ?? 0,
+        ownerModelSettings: () => {
+          const live = boot()
+          const chatId = loadCompanionConfig(stateDir).default_chat_id ?? ownerChatId()
+          if (!live || !chatId) return null
+          const mode = live.coordinator.getMode(chatId)
+          return { chatId, mode, provider: ownerModeProvider(mode, live.defaultProviderId) }
+        },
+        // Same-provider pin edits keep the conversation mode and use the model
+        // boundary above, including when the live turn is waiting for approval.
+        setOwnerModel: (chatId, mode) => f.conversationStore.set(chatId, mode),
+        changeModel: async (scope, write) => {
+          const manager = boot()?.sessionManager
+          if (!manager) throw new Error('model_switch_unavailable')
+          return manager.changeModel(scope, write)
+        },
         // POST /v1/selftest/converse:registry 没建好之前起不了会话 ⇒ null,路由回 503 selftest_not_wired。
         selftestConverse: (input) => {
           const b = boot()

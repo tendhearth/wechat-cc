@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
 import { describe, it, expect, vi } from 'vitest'
 import { connectionsView, mountNowConnections as mountConnections } from './now-connections.js'
 
@@ -139,10 +140,10 @@ describe('capabilities (2026-10-06)', () => {
     ] })) }).refresh()
     expect(h.querySelectorAll('[data-checkup="prepare"]')).toHaveLength(1)
     const buttons = [...h.querySelectorAll('.nc-capability button.nc-action')] as HTMLButtonElement[]
-    expect(buttons.map(b => b.textContent)).toEqual(['在电脑上连接手机', '在设置里换一个大脑', '连上 bx'])
-    buttons[0]!.click(); buttons[1]!.click()
+    expect(buttons.map(b => b.textContent)).toEqual(['在设置里换一个大脑', '连上 bx', '在电脑上连接手机'])
+    buttons[2]!.click(); buttons[0]!.click()
     expect(openPlace.mock.calls).toEqual([['phone', 'desktop'], ['brain', 'settings']])
-    buttons[2]!.click()
+    buttons[1]!.click()
     expect(h.querySelectorAll('.nc-capability button.nc-action').length).toBe(2)
     expect([...h.querySelectorAll('.nc-action-hint')].map(x => x.textContent)).toEqual(['连上 bx', '在微信里随便回 CC 一句'])
   })
@@ -163,7 +164,7 @@ it('B3 names the connection overview and reads computer, capabilities, sources, 
   expect(h.querySelector('h2')!.textContent).toBe('CC 的连接')
   expect(h.querySelector('.nc-computer')?.textContent).toBe('家里的电脑Mac在线')
   expect([...h.querySelectorAll('details > summary')].map(node => node.textContent)).toEqual(['体检', '连接详情'])
-  expect([...h.querySelectorAll('h3')].map(node => node.textContent)).toEqual(['体检情况', 'CC 现在怎么样', '来源', '最近在做', '成果'])
+  expect([...h.querySelectorAll('h3')].map(node => node.textContent)).toEqual(['CC 现在怎么样', '来源', '最近在做', '成果'])
   expect(h.querySelector('.nc-capability .dot')!.className).toContain('unknown')
   expect(h.querySelector('.nc-capability')!.textContent).toContain('没有开启')
 })
@@ -191,8 +192,8 @@ it('打开时请求额度，连接状态刷新只读缓存，已有执行者额�
 it('shows the native session report, falls back to Claude default, and links to model settings', async () => {
   const host = document.createElement('div')
   const brain = { provider: 'claude', name: 'Claude', model: null as string | null }
-  const openPlace = vi.fn(() => true)
-  const ui = mountNowConnections({ host, openPlace, statusLine: () => 'CC 在家 · 两件在做',
+  const openModel = vi.fn()
+  const ui = mountNowConnections({ host, openModel, statusLine: () => 'CC 在家 · 两件在做。',
     call: vi.fn().mockImplementation(async () => snap([], { brain })),
   })
   await ui.refresh()
@@ -203,5 +204,58 @@ it('shows the native session report, falls back to Claude default, and links to 
   await ui.refresh()
   expect(host.querySelector('.nc-brain .nc-value')?.textContent).toBe('Claude · sdk-reported-model')
   host.querySelector<HTMLButtonElement>('.nc-brain button')!.click()
-  expect(openPlace).toHaveBeenCalledWith('model', 'settings')
+  expect(openModel).toHaveBeenCalledWith('claude')
+})
+
+it('puts only owner actions under the attention count and keeps healthy sources in connection details', async () => {
+  const host = document.createElement('div')
+  const data = snap([src('kb', 'ready', null, 'knowledge')], { capabilities: [
+    { id: 'wechat', name: '微信', state: 'needs_you', reason: '请重新扫码' },
+    { id: 'terminal', name: '终端', state: 'ok', reason: '已经接上' },
+  ] })
+  await mountNowConnections({ host, call: vi.fn().mockResolvedValue(data) }).refresh()
+  const attention = host.querySelector('.nc-needs-you')!
+  expect(attention.querySelector('summary')?.textContent).toBe('1 件事要你处理')
+  expect(attention.querySelectorAll('.nc-row')).toHaveLength(1)
+  expect(attention.textContent).toContain('请重新扫码')
+  expect(attention.textContent).not.toContain('知识库')
+  expect(attention.textContent).not.toContain('终端')
+  expect(host.querySelector('.nc-diagnostics .nc-source')?.textContent).toBe('知识库已连上')
+  expect(host.querySelector('.nc-diagnostics .nc-capability')?.textContent).toContain('终端')
+  expect(host.querySelector('.nc-checkup h3')).toBeNull()
+  expect(host.querySelector('.nc-checkup [data-checkup="prepare"]')).not.toBeNull()
+})
+
+it('restores focus to the model, checkup checkbox and connection actions after refresh', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const data = snap([], { brain: { provider: 'codex', name: 'Codex', model: 'native-1' }, capabilities: [
+    { id: 'sync', name: '同步', state: 'off', reason: '稍后连接', action: { label: '打开设置', where: 'settings' } },
+  ] })
+  const ui = mountNowConnections({ host, call: vi.fn().mockResolvedValue(data), openModel: vi.fn(), openPlace: () => true })
+  try {
+    await ui.refresh()
+    host.querySelector('.nc-checkup')!.setAttribute('open', '')
+    host.querySelector('.nc-diagnostics')!.setAttribute('open', '')
+    for (const selector of ['.nc-brain button', '.nc-checkup > summary', '[data-checkup="periodic"]', '.nc-diagnostics > summary', '.nc-diagnostics .nc-action']) {
+      host.querySelector<HTMLElement>(selector)!.focus()
+      await ui.refresh()
+      expect(document.activeElement).toBe(host.querySelector(selector))
+    }
+  } finally { ui.destroy(); host.remove() }
+})
+
+it('gives the wide desktop panel 320 pixels and lets only overlong computer names ellipsize', async () => {
+  const host = document.createElement('div')
+  const label = '家里的 Mac mini'
+  const data = snap([], { computers: [{ id: 'home', label, online: true, since: null, version: null }] })
+  await mountNowConnections({ host, call: vi.fn().mockResolvedValue(data) }).refresh()
+  const computer = host.querySelector('.nc-computer .nc-value')!
+  expect(computer.textContent).toBe(label)
+  expect(computer.getAttribute('title')).toBe(label)
+  const panelCss = readFileSync('apps/desktop/src/styles/desk-two-pane.css', 'utf8')
+  const rowsCss = readFileSync('apps/desktop/src/cc-now.css', 'utf8')
+  expect(panelCss).toMatch(/\.cc-home-details \.now-panel \{[^}]*width: 320px/)
+  expect(rowsCss).toMatch(/\.nc-overview-label \{ flex: 0 0 5em; font-size: var\(--th-size-caption\)/)
+  expect(rowsCss).toMatch(/\.nc-value \{[^}]*min-width: 0;[^}]*text-overflow: ellipsis/)
 })
