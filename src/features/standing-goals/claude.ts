@@ -3,7 +3,7 @@ import z from 'zod'
 import type { CallTarget } from '../../lib/network-gate'
 import type { StandingGoalTransport } from './driver'
 import { ROUND_MS } from './store'
-import { GoalBlocked, MAX_FILE } from './workspace'
+import { GoalBlocked, MAX_FILE, rejectFileCredential, type BoundGoalRead } from './workspace'
 
 export const CLAUDE_MESSAGES = 'https://api.anthropic.com/v1/messages'
 const MAX_READS = 4
@@ -100,22 +100,26 @@ export function makeClaudeGoalTransport(o: {
     // An unsettled DB row after a crash requires reconciliation. Never resend it.
     recover:async ()=>'unknown',
     async run(input) {
-      const timeout = Math.min(o.timeoutMs ?? ROUND_MS,ROUND_MS)
-      const expires = performance.now() + timeout
+      const expires = Math.min(input.expires,performance.now() + (o.timeoutMs ?? ROUND_MS))
+      const timeout = Math.max(0,Math.ceil(expires-performance.now()))
       const signal = AbortSignal.any([input.signal,AbortSignal.timeout(timeout)])
       function live() {
         if (signal.aborted || performance.now() >= expires) throw stopped('Claude 文件轮到时或已取消。')
         if (!input.live() || !admit()) throw stopped('开工条件变了。这一轮已停。')
       }
-      const paths = new Set<string>()
+      const boundReads = new Map<string,BoundGoalRead>()
       let sent = 0
       try {
         for (let call = 1; call <= MAX_CALLS; call++) {
           live()
           if (!await checkWithTimeout(o.check(target),signal)) throw stopped('网络守护拦住了 Claude。这一轮已停。')
           live()
-          // Re-read under today's rules immediately before egress, including replays.
-          const reads = [...paths].map(path => ({path,content:input.tool({tool:'Read',path})!}))
+          // Recheck live rules and identity, then disclose only the already bound bytes.
+          const reads = [...boundReads.values()].map(read => {
+            read.recheck()
+            rejectFileCredential(read.content)
+            return {path:read.path,content:read.content}
+          })
           if (reads.reduce((sum,read)=>sum+Buffer.byteLength(read.content),0) > MAX_FILE_BYTES) {
             throw new GoalBlocked('decision','这轮读取的文件太多。请缩小范围。')
           }
@@ -137,24 +141,22 @@ export function makeClaudeGoalTransport(o: {
           const unique = new Set(files.map(op=>op.path!))
           if (unique.size !== files.length) throw invalid()
           if (reading) {
-            if (!plan.operations.length || [...unique].some(path=>paths.has(path))) throw invalid()
-            if (paths.size + unique.size > MAX_READS || call === MAX_CALLS) throw new GoalBlocked('decision','这轮读文件已到上限。请核对下一步。')
+            if (!plan.operations.length) throw invalid()
+            if (boundReads.size + unique.size > MAX_READS || call === MAX_CALLS) throw new GoalBlocked('decision','这轮读文件已到上限。请核对下一步。')
             for (const op of plan.operations) {
-              input.tool(op,'preflight')
-              paths.add(op.path!)
+              const bound = input.bindRead(op)
+              if (boundReads.has(bound.identity)) throw invalid()
+              boundReads.set(bound.identity,bound)
             }
             continue
           }
           if (unique.size > MAX_WRITES || files.reduce((sum,op)=>sum+Buffer.byteLength(op.content!),0) > MAX_FILE_BYTES) {
             throw new GoalBlocked('decision','这轮写入已到上限。请在前台核对。')
           }
-          // A denied path in the batch must stop before any write. Each actual write
-          // repeats the 1a checks, including liveness and the current owner rules.
           if (unique.size) await input.verifyWorkspace()
           live()
-          for (const op of plan.operations) input.tool(op,'preflight')
-          for (const op of plan.operations) { live(); input.tool(op) }
-          return {receipt:JSON.stringify({calls:call,reads:paths.size,writes:unique.size}),review:plan.next==='review'}
+          input.commit(plan.operations,expires,live)
+          return {receipt:JSON.stringify({calls:call,reads:boundReads.size,writes:unique.size}),review:plan.next==='review'}
         }
         throw invalid()
       } catch (error) {

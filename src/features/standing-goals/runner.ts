@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks'
 import { log } from '../../lib/log'
 import { ROUND_MS, type GoalRound, type GoalRow, type makeGoalStore, type Settlement } from './store'
 
@@ -5,7 +6,7 @@ import { ROUND_MS, type GoalRound, type GoalRow, type makeGoalStore, type Settle
 export interface StandingGoalDriver {
   readonly provider: 'claude' | 'codex'
   admit(goal: GoalRow): boolean
-  run(goal: GoalRow, round: GoalRound, signal: AbortSignal): Promise<Settlement>
+  run(goal: GoalRow, round: GoalRound, signal: AbortSignal, expires: number): Promise<Settlement>
   recover(round: GoalRound): Promise<Settlement | 'unaccepted' | 'unknown'>
 }
 
@@ -63,7 +64,9 @@ export function makeGoalRunner(o: {
 
   function dispatch(g: GoalRow, round: GoalRound, driver: StandingGoalDriver) {
     const abort = new AbortController()
-    const timer = setTimeout(() => abort.abort(), Math.max(0, round.started_at + ROUND_MS - o.now()))
+    const remaining = Math.max(0, round.started_at + ROUND_MS - o.now())
+    const expires = performance.now() + remaining
+    const timer = setTimeout(() => abort.abort(), remaining)
     const done = Promise.resolve().then(async () => {
       const canSend = o.enabled() && current(round) && driver.admit(g) && await o.idle()
         && (o.store.definition(g).deadline ?? Infinity) > o.now()
@@ -71,7 +74,7 @@ export function makeGoalRunner(o: {
         o.store.settle(round, {outcome: 'stopped', reason: '开工前条件变了。这一轮已停。'})
         return
       }
-      let result = await driver.run(g, round, abort.signal)
+      let result = await driver.run(g, round, abort.signal, expires)
       if (abort.signal.aborted && result.outcome !== 'uncertain') {
         result = {...result, outcome: 'stopped', reason: '这一轮已停，改动留在工作区。'}
       }

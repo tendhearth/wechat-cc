@@ -1,12 +1,16 @@
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { RulesFile } from '../../domain/permission-rules/types'
 import { serve, type Server } from '../../lib/runtime/http'
+import { preparationEnv } from '../../adapters/git/worktree-preparation'
+import { makeGuardRuntime } from '../../daemon/guard/runtime'
+import { initialState } from '../../daemon/guard/scheduler'
 import { makeClaudeGoalTransport } from './claude'
 import { goalClaudeModel, goalExecutorEnabled } from './config'
-import { makeGoalFileAccess, MAX_FILE, type GoalFileDecision } from './workspace'
+import { makeGoalFileAccess, MAX_FILE, prepareGoalWorkspace, type GoalFileDecision } from './workspace'
 import type { StandingGoalTransport } from './driver'
 
 let area: string
@@ -52,7 +56,7 @@ async function fixture(respond: (n: number) => Response | Promise<Response>, tim
   const input: Parameters<StandingGoalTransport['run']>[0] = {
     requestId:'fixture',original:'raw request omitted',definition:{title:'fixture',understanding:'review file',conditions:['review'],
       deadline:null,roundsPerDay:1,scope:'scope'},previousReceipt:{outcome:'no_progress',receipt:'previous round'},
-    readEvidence:()=> 'approved diff', verifyWorkspace:async()=>{}, signal:signal.signal,live:()=>allowed.live,tool:decisions.tool,
+    readEvidence:()=> 'approved diff', verifyWorkspace:async()=>{}, signal:signal.signal,expires:Infinity,live:()=>allowed.live,tool:decisions.tool,bindRead:decisions.bindRead,commit:decisions.commit,
   }
   return {transport,input,signal,allowed,file,outside,root,requests,audit,rules,check}
 }
@@ -198,4 +202,68 @@ it('requires both switches and admits each executor independently', () => {
   expect(goalExecutorEnabled(area,'claude')).toBe(true)
   expect(goalExecutorEnabled(area,'codex')).toBe(false)
   expect(goalClaudeModel(area)).toBe('claude-fixture')
+})
+
+it('blocks a credential in an ordinary read before any file bytes reach the endpoint', async () => {
+  const f = await fixture(()=>proposed([read('scope/page.txt')],'read_more'))
+  const credential = 'sk-' + 'fixtureReadOnly'.repeat(2)
+  writeFileSync(f.file,`service setting: ${credential}\n`)
+  await expect(f.transport.run(f.input)).rejects.toMatchObject({outcome:'decision',message:expect.stringContaining('API 密钥')})
+  expect(f.requests).toHaveLength(1)
+  expect(JSON.stringify(f.requests)).not.toContain(credential)
+})
+
+it.skipIf(process.platform==='win32').each(['base','current'])('blocks the %s side of a bound Git diff before the first request', async side => {
+  const f = await fixture(()=>proposed([],'finish'))
+  const repo = join(area,'repo')
+  mkdirSync(repo)
+  const git = (...args: string[]) => execFileSync('git',['-c','user.name=Fixture','-c','user.email=fixture@example.invalid',...args],{
+    cwd:repo,env:preparationEnv(),stdio:'ignore',
+  })
+  const credential = 'sk-' + 'fixtureGitOnly'.repeat(2)
+  const versions = {clean:'hello\n',secret:`service: ${credential}\n`}
+  git('init','-q')
+  writeFileSync(join(repo,'page.txt'),side === 'base' ? versions.secret : versions.clean)
+  git('add','page.txt')
+  git('commit','-qm','base')
+  const workspace = await prepareGoalWorkspace({stateDir:area,projectPath:repo,matterId:'aabbccdd',previous:null,signal:f.signal.signal})
+  writeFileSync(join(workspace.root,'page.txt'),side === 'base' ? versions.clean : versions.secret)
+  const files = makeGoalFileAccess({root:workspace.projectRoot,scope:'.',registeredProject:repo,provider:'claude',requestId:'fixture',
+    rules:()=>f.rules,live:()=>true})
+  const evidence = await workspace.evidence(files.bindSnapshot)
+  expect(evidence()).toContain((side === 'base' ? '-' : '+') + 'service:')
+  f.input.readEvidence = ()=>evidence(true)
+  await expect(f.transport.run(f.input)).rejects.toMatchObject({outcome:'decision',message:expect.stringContaining('API 密钥')})
+  expect(f.requests).toHaveLength(0)
+})
+
+it('does not disclose a different file installed after read preflight', async () => {
+  const f = await fixture(()=>proposed([read('scope/page.txt')],'read_more'))
+  const bind = f.input.bindRead
+  f.input.bindRead = request => {
+    const bound = bind(request)
+    renameSync(f.file,f.file+'.bak')
+    writeFileSync(f.file,'replacement file')
+    return bound
+  }
+  await expect(f.transport.run(f.input)).rejects.toMatchObject({outcome:'decision'})
+  expect(f.requests).toHaveLength(1)
+})
+
+it('does not write when the cached guard reading expires while awaiting a response', async () => {
+  let checked = Date.now()
+  const guard = makeGuardRuntime({
+    stateDir:area,log:()=>{},isEnabled:()=>true,findBx:()=>'/fixture/bx',
+    lifecycle:()=>({name:'guard',stop:async()=>{},pokeNow:async()=>{throw Error('unexpected probe')},
+      current:()=>({...initialState(),source:'bx',safe:true,lastChecked:new Date(checked).toISOString()})}),
+  })
+  const f = await fixture(()=>{
+    checked -= 31_000
+    return proposed([write('scope/page.txt')])
+  })
+  f.check.mockImplementation(async()=>guard.cachedSafe())
+  f.input.live = guard.cachedSafe
+  await expect(f.transport.run(f.input)).rejects.toMatchObject({outcome:'stopped'})
+  expect(f.requests).toHaveLength(1)
+  expect(readFileSync(f.file,'utf8')).toBe('old')
 })

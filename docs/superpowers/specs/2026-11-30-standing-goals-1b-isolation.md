@@ -33,7 +33,7 @@
 | 原生 cwd / 原生沙盒 | cwd 和允许目录是工具起点。Claude `--restricted` 的文件工具约束及 Bash sandbox、Codex `workspace-write` 和 `read-only` 都需要分别核对文件读取范围、可写根、临时目录和子进程。任何提权都可能改变这个集合。用它们作为额外限制，主人的 HOME 或同机 socket 仍需独立隔离。 |
 | 独立 VM / 挂载 | 目标文件可作为唯一可写卷，检查输入及可信运行时可只读挂载。只读挂载仍能泄露其中内容，避免把主机 HOME、其他项目、共享 `.git` 或工具缓存整体挂入。优先挂内容副本，留 Git 和快照写回给 daemon。对原生工具仍需要预执行代理；VM 给出可单独停止、销毁和验证无残留写者的边界。 |
 
-原生工作树的 `.git` 是指向共享管理区下 `worktrees/<id>` 的指针。执行者侧隐藏该指针、共同目录、对象、refs、索引与 git config。用受限 Git 由 daemon 构建 diff，确认基线及归属后写证据，首批无 commit/push/merge。挂载或 sandbox 用实际路径限定，从可信目录逐段打开并核对文件描述符。验绝对路径、`..`、目录和文件 symlink、硬链接、替换目录和同时 rename 的竞态，拒绝设备、FIFO、已打开的外部 fd。1a 已做 `realpath`、`O_NOFOLLOW`、`fstat`、单链接和打开后复核；仍须验证父目录竞态、前台同账号写者和取消到写入之间的竞态。需要时用受保护的可写目录、描述符相对逐层打开或只写隔离文件系统来消除竞态窗口。路径名单之外还要排除被提交成普通文件的凭据。 [1a 文件代理](../../../src/features/standing-goals/workspace.ts)
+原生工作树的 `.git` 是指向共享管理区下 `worktrees/<id>` 的指针。执行者侧隐藏该指针、共同目录、对象、refs、索引与 git config。用受限 Git 由 daemon 构建 diff，确认基线及归属后写证据，首批无 commit/push/merge。挂载或 sandbox 用实际路径限定，从可信目录逐段打开并核对文件描述符。验绝对路径、`..`、目录和文件 symlink、硬链接、替换目录和同时 rename 的竞态，拒绝设备、FIFO、已打开的外部 fd。1b 的文件代理从目录描述符逐段打开，按磁盘实际拼写匹配规则，用设备号、inode 和内容哈希绑定文件。模型出口再检查普通文件和 diff 新旧内容中的凭据。目录和文件替换、同 inode 字节改动有同步点回归。 [1a 文件代理](../../../src/features/standing-goals/workspace.ts)
 
 主人的 Claude/Codex 认证、SSH key、Keychain、登录代理、系统和组织配置、Git/包管理器凭据都留在边界外。用显式空配置和环境白名单启动，固定可执行文件/解释器与可信 PATH，清空凭据、代理、动态加载器和 agent socket 变量，关闭额外继承的 fd。拒绝无关的 Unix sockets、Mach/XPC、桌面/账号服务与跨进程访问。取消时应阻止新工具，回收组内及另起会话的后代；只观察进程组退出无法证明脱组写者消失。无法确认时停止让位并保留工作区。
 
@@ -70,12 +70,17 @@ nice -n 19 bun scripts/standing-goals-probes/broker.ts
 
 ## 接入顺序
 
-1. **Claude 文件轮已接通，默认关闭。** SDK 0.2.116 与 CLI 2.1.332 的启动配置和管理策略隔离尚无准入证据。采用本方案预留的 Anthropic Messages API 仅推理通道。生产固定 `https://api.anthropic.com/v1/messages`，每次出发前用绑定的模型和实际端点问守护。HTTP 请求只带目标定义、1a 重验的范围内证据、同版本上一轮回执和本轮已放行的读结果。结构化 JSON 由本地 schema 再验，收到原生工具调用、截断或无效提议时暂停等待人工处理。此通道没有 CLI 进程和 CLI 启动配置。 [Messages API](https://platform.claude.com/docs/en/api/messages/create) · [结构化输出](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)
+1. **Claude 文件轮已接通，默认关闭。** SDK 0.2.116 与 CLI 2.1.332 的启动配置和管理策略隔离尚无准入证据。采用本方案预留的 Anthropic Messages API 仅推理通道。生产固定 `https://api.anthropic.com/v1/messages`，每次发送前核实际端点，并在发送和提交前检查守护已启用、来源与当前配置相符且调度器读数新鲜。目标轮只读取已有结果。HTTP 请求只带目标定义、1a 重验的范围内证据、同版本上一轮回执和本轮已放行的读结果。结构化 JSON 由本地 schema 再验，收到原生工具调用、截断或无效提议时暂停等待人工处理。此通道没有 CLI 进程和 CLI 启动配置。 [Messages API](https://platform.claude.com/docs/en/api/messages/create) · [结构化输出](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)
 2. **Codex 文件轮随后。** 如能以可支持的配置证明 app-server 原生工具完全关闭、隔离条件成立，再走同一 broker。否则用已授权的 Responses 通道；只有订阅 CLI 且没有可验证的无工具通道时，保持登记和人工接手。
 3. **检查能力单独准入。** 先验冻结输入和实际 runner、文件边界、所有后代的断网和退出，再考虑接一条指定检查。现有两家原生执行桥的审批能力适合辅助前台审阅。后台继续走可单独证明的工具边界。
 
 ### Claude 接线和验收回执
 
-- 准入由 `$stateDir/standing-goals.json` 顶层 `enabled` 与 `executors.claude.enabled` 共同控制。整合者完成验收后可配置 `executors.claude.model` 为获准的明确模型 ID，并给 daemon 注入专用 `CC_STANDING_GOALS_CLAUDE_API_KEY`。只开总开关时桌面和微信显示「CC 还不能自己动手，先帮你记着」。工作台会话、用户 CLI 配置与订阅认证不参与该通道。
-- 读结果在下一次推理前重新按实时规则读取。最终提议才可写入，整组写入预检通过、工作树指纹通过复核后，逐项重验并执行。每轮最多 5 次推理、4 个不同读取路径、2 个写入路径、每个文件 64 KiB。每次发给模型的读结果及整轮写入各限 128 KiB，整轮累计 HTTP 请求正文限 768 KiB，每个响应限 192 KiB，整轮最多 5 分钟。受理和文件操作判定按请求 ID 与动作序号记录在 `$stateDir/standing-goal-audit/`，判定写盘后才读取文件字节或改文件。已有轮次表保留终态、回执和审阅证据。崩溃留下的未结算轮次暂停核对，同 ID 不会重发。
-- 回环假端点覆盖无工具请求、强插原生工具、越界、符号链接、`.git`、超长写入、未准操作、撤销规则、守护拒绝、在途撤销准入、超时及无重试。真实形状沙盒覆盖默认关闭时登记、放开后读写及审阅、下一轮收到同版本回执，以及拒绝进入微信「等你定」。mini 仍需复验原生入口和同账号并发替换路径。整合者在受保护主机用已授权额度跑真实 A / B，再决定启用。批量预检挡住可预见的拒绝，操作系统层在写入途中出错或外部进程并发替换文件时，已有写入留在工作树待核对。
+- 准入由 `$stateDir/standing-goals.json` 顶层 `enabled` 与 `executors.claude.enabled` 共同控制。验收后给 `executors.claude.model` 配已授权的模型 ID，专用凭据放在 daemon 的 `$stateDir/standing-goals.credentials`，用 `CC_STANDING_GOALS_CLAUDE_API_KEY=<专用值>` 格式，文件归 daemon 用户所有，权限 `0600`。daemon 直接读取，Git、工作台 CLI 和 MCP 的继承环境各有白名单。只开总开关时桌面和微信显示「CC 还不能自己动手，先帮你记着」。
+- 直接读取用预检绑定的字节，出站前重验当前规则、目录和文件身份、哈希。快照两侧分别查凭据，命中后转「等你定」，只报告凭据类别。最终写入在私有工作树内持有批次写锁和预检文件描述符，整组审计刷盘后复核身份、规则、原文件文本、守护信号和同一绝对时限，再开始写入。每轮最多 5 次推理、4 个不同文件读取、2 个不同文件写入，每个文件限 64 KiB。单次读回灌及整轮写入各限 128 KiB，整轮 HTTP 请求正文限 768 KiB，每个响应限 192 KiB，整轮最多 5 分钟。审计写入 `$stateDir/standing-goal-audit/`。未结算的崩溃轮次暂停核对，同 ID 不重发。
+- 离线回归覆盖普通文件凭据、diff 两侧、文件或父目录替换、链接、内容变化、协作写锁、大小写别名、批次中的二进制原文件、过期守护读数和审计跨截止。真实形状沙盒用回环端点验证登记、读写、回执、审阅及凭据触发「等你定」。
+
+### 还差什么
+
+- mini 离线复验受保护工作区、并发文件边界和原生桌面「等你定 → 查看证据 → 接手/停止」。写锁约束 broker 写者。拥有相同账号权限的进程可以忽略协作锁，准入仍需确认实际部署中的写者隔离。多文件提交途中的 I/O 错误可能留下部分写入，由主人核对工作树。Unicode 等价拼写在不同卷上的规则匹配尚待验证。macOS 生产路径需要 Bun 的原生目录描述符接口，Linux 需要 procfs。Windows 的生产准入关闭。
+- 整合者在受保护主机上，以已授权额度完成真实 A / B，核对流量经过保护和工作区退出状态，再决定是否启用。Codex 和指定检查各自验收。

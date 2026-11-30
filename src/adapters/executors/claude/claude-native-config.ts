@@ -3,6 +3,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Options, Settings } from '@anthropic-ai/claude-agent-sdk'
 import { isCompanionMcp } from '../../../domain/workbench/native-tools'
+import { isGoalKeyName } from '../../../lib/child-environment'
+import { privateWorkbenchEnv, workbenchSubprocessEnv } from '../subprocess-env'
 import { toolInputPreview } from '../../../domain/workbench/tool-input-preview'
 export { isCompanionMcp } from '../../../domain/workbench/native-tools'
 
@@ -19,7 +21,6 @@ const names = (value: unknown): string[] => Array.isArray(value) ? value.filter(
 const map = (value: unknown): Record<string, unknown> => object(value) ? value : {}
 const stringMap = (value: unknown) => object(value) && Object.values(value).every(v => typeof v === 'string')
 const CONFIG_LIMIT = 1_000_000
-const PRIVATE_ENV = /^(WECHAT_|HEARTH_|WXVAULT_|WXGRAPH_)/i
 
 function readConfig(path: string): Record<string, unknown> {
   let fd: number | undefined
@@ -114,7 +115,7 @@ export function readNativeClaudeTools(cwd: string, environment: NodeJS.ProcessEn
     if (scopeAllowed !== undefined) allowed = [...(allowed ?? []), ...scopeAllowed]
     denied.push(...(readMcpRules(setting.deniedMcpServers) ?? []))
     for (const name of Object.keys(map(setting.enabledPlugins))) disabledPlugins[name] = false
-    for (const name of Object.keys(map(setting.env))) if (PRIVATE_ENV.test(name)) privateEnvironmentKeys.add(name)
+    for (const name of Object.keys(map(setting.env))) if (privateWorkbenchEnv(name)) privateEnvironmentKeys.add(name)
   }
   const omitted = new Set<string>(), eligibleProject: Record<string, unknown> = Object.create(null)
   const omissionReasons: Record<string, string> = Object.create(null)
@@ -129,7 +130,10 @@ export function readNativeClaudeTools(cwd: string, environment: NodeJS.ProcessEn
       : !/^[A-Za-z0-9_-]+$/.test(name) || !supportedServer(server) ? '不支持的配置'
       : !permitsMcp(name, map(server), allowed, denied) ? '策略限制' : undefined
     if (reason) { omitted.add(name); omissionReasons[name] = reason; continue }
-    servers[name] = server as NativeClaudeTools['servers'][string]
+    const spec = server as NativeClaudeTools['servers'][string]
+    servers[name] = 'command' in spec && spec.env
+      ? {...spec,env:Object.fromEntries(Object.entries(spec.env).filter(([key])=>!isGoalKeyName(key)))}
+      : spec
     omitted.delete(name); delete omissionReasons[name]
   }
   return {
@@ -139,7 +143,7 @@ export function readNativeClaudeTools(cwd: string, environment: NodeJS.ProcessEn
 }
 /** Keep native auth/transport while excluding private channel pointers. */
 export function workbenchClaudeEnvironment(overlay: Options['env'] = {}): Options['env'] {
-  return Object.fromEntries(Object.entries({ ...process.env, ...overlay }).filter(([name]) => !PRIVATE_ENV.test(name)))
+  return workbenchSubprocessEnv({...process.env,...overlay},overlay)
 }
 /** Preserve reviewable input while redacting recognizable credentials. */
 export function nativeMcpInputPreview(input: unknown): string | null {

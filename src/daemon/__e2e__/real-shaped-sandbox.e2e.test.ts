@@ -2794,6 +2794,7 @@ it.skipIf(process.platform==='win32')('standing goals: routes, scoped evidence, 
 it.skipIf(process.platform==='win32')('Claude files: register with admission off, then read, change the worktree and review offline', async () => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(),'cc-goal-claude-repo-')))
   const requests: {previousReceipt?: {outcome:string}; reads: {path:string;content:string}[]}[] = []
+  const credential = 'sk-' + 'fixtureGoalOnly'.repeat(2)
   const model = serve({hostname:'127.0.0.1',port:0,async fetch(req) {
     const body = await req.json() as {messages: {content:string}[]}
     expect(body).not.toHaveProperty('tools')
@@ -2801,9 +2802,10 @@ it.skipIf(process.platform==='win32')('Claude files: register with admission off
     expect(new URL(req.url).pathname).toBe('/v1/messages')
     requests.push(JSON.parse(body.messages[0]!.content))
     const call = requests.length
-    const operations = call === 1 ? [] : call === 2 ? [{tool:'Read',path:'page.txt'}]
+    const requestedRead = call===2 ? 'page.txt' : call===5 ? 'settings.txt' : undefined
+    const operations = call === 1 ? [] : requestedRead ? [{tool:'Read',path:requestedRead}]
       : [{tool:'Write',path:call===3?'page.txt':'.git/config',content:'new homepage\n'}]
-    const next = call===1 ? 'finish' : call===2 ? 'read_more' : 'review'
+    const next = call===1 ? 'finish' : requestedRead ? 'read_more' : 'review'
     return Response.json({stop_reason:'end_turn', content:[{type:'text',text:JSON.stringify({operations,next,reason:'fixture',nextStep:'review'})}]})
   }})
   let daemon: RealShapedDaemon | undefined
@@ -2811,7 +2813,8 @@ it.skipIf(process.platform==='win32')('Claude files: register with admission off
     const git = (...args: string[]) => execFileSync('git',['-C',repo,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid',...args],{stdio:'ignore'})
     git('init','-q')
     writeFileSync(join(repo,'page.txt'),'old homepage\n')
-    git('add','page.txt')
+    writeFileSync(join(repo,'settings.txt'),`service: ${credential}\n`)
+    git('add','page.txt','settings.txt')
     git('commit','-qm','fixture')
     await model.ready
     let clock = Date.parse('2026-11-30T14:00:00Z')
@@ -2875,6 +2878,17 @@ it.skipIf(process.platform==='win32')('Claude files: register with admission off
     expect(readFileSync(join(stopped.goal.workspace!,'page.txt'),'utf8')).toBe('old homepage\n')
     expect(readFileSync(join(stopped.goal.workspace!,'.git'),'utf8')).toMatch(/^gitdir: /)
     expect(requests).toHaveLength(4)
+
+    clock += 24 * 60 * 60_000
+    const sensitive = (await create('claude-sensitive-read')).goal
+    await expect.poll(()=>detail(sensitive.id).then(d=>d.goal.state),{timeout:12_000}).toBe('decision')
+    const note = await active.waitForOutbound(ms=>texts(ms,active.owner).some(t=>t.includes(`目标 ${sensitive.id} · 等你定`) && t.includes('API 密钥')),10_000)
+    expect(JSON.stringify(note).includes(credential)).toBe(false)
+    const review = await detail(sensitive.id)
+    expect(review.goal.reason).toContain('API 密钥')
+    expect(JSON.stringify(review).includes(credential)).toBe(false)
+    expect(requests).toHaveLength(5)
+    expect(JSON.stringify(requests).includes(credential)).toBe(false)
     expect(unexpectedOutbound(active.fence.blocked())).toEqual([])
   } finally {
     await daemon?.stop()

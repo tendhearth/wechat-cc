@@ -19,7 +19,8 @@ import { parseRulesFile, RULES_FILE } from '../../adapters/permission-rules/rule
 import { makeDriver } from './driver'
 import { GoalError } from './store'
 import { makeClaudeGoalTransport } from './claude'
-import { decideCall } from '../../lib/network-gate'
+import { directoryFdSupported } from '../../lib/runtime/directory-fd'
+import { readGoalClaudeKey } from './credentials'
 
 export function standingGoalsModule(f: Foundation) {
   return standingGoalsFeature({
@@ -79,19 +80,19 @@ export function standingGoalsModule(f: Foundation) {
         },
         driver(goal, store) {
           const model = goalClaudeModel(f.stateDir)
-          const apiKey = model && process.env.CC_STANDING_GOALS_CLAUDE_API_KEY?.trim()
+          const apiKey = model && directoryFdSupported && readGoalClaudeKey(f.stateDir)
           const transport = f.standingGoalTransport ?? (model && apiKey ? makeClaudeGoalTransport({
             model,apiKey,admitted:()=>goalClaudeModel(f.stateDir) === model,
-            check:async target=>(await decideCall(guard.gate,target)).allowed,
+            check:async target=>guard.cachedSafe()
+              && guard.gate.classify(target).host === 'api.anthropic.com',
           }) : undefined)
           if (!transport || !goalExecutorEnabled(f.stateDir,transport.provider) || !transport.admit()
             || (goal.executor && goal.executor !== transport.provider)) return undefined
           return makeDriver({
             stateDir:f.stateDir, store, transport, now:f.standingGoalsNow ?? Date.now,
             allowed(g) {
-              const signal = guard.health()
               return goalExecutorEnabled(f.stateDir,transport.provider) && ownerChatIdOf(f.stateDir) === g.owner
-                && signal.enabled && signal.safe && signal.checked_at != null && !service.providerQuota()[transport.provider]
+                && guard.cachedSafe() && !service.providerQuota()[transport.provider]
                 && projects().some(p => p.id === g.project_id && p.path === g.project_path)
             },
             rules() {

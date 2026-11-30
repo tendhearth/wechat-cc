@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { resolveJobspawn } from '../../lib/jobspawn'
+import { childEnvironment } from '../../lib/child-environment'
 import { existsSync } from 'node:fs'
 
 const nil = process.platform === 'win32' ? 'NUL' : '/dev/null'
@@ -13,8 +14,7 @@ export const SAFE_GIT = ['--no-pager', '-c', `core.hooksPath=${nil}`, '-c', 'cor
   '-c', 'commit.gpgSign=false', '-c', 'tag.gpgSign=false', '-c', 'protocol.allow=never',
   ...['file','http','https','ssh','git'].flatMap(p => ['-c', `protocol.${p}.allow=always`])]
 export function preparationEnv(ownerConfig = false): NodeJS.ProcessEnv {
-  const env = { ...process.env }
-  for (const key of Object.keys(env)) if (key.startsWith('GIT_') || key === 'SSH_ASKPASS' || key === 'SSH_ASKPASS_REQUIRE') delete env[key]
+  const env = childEnvironment(process.env,key=>key === 'SSH_AUTH_SOCK')
   return { ...env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never',
     GIT_SSH_COMMAND: ssh, GIT_ALLOW_PROTOCOL: 'file:http:https:ssh:git', GIT_PROTOCOL_FROM_USER: '0',
     GIT_CONFIG_GLOBAL: nil, ...(ownerConfig ? {} : { GIT_CONFIG_NOSYSTEM: '1' }),
