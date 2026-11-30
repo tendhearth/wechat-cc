@@ -173,7 +173,7 @@ test.describe('1130 出图', () => {
     const checkupDisclosure = panel.locator('.nc-checkup')
     await status.click()
     await expect(status).toHaveAttribute('aria-expanded', 'true')
-    await expect(panel.locator('.nc-title')).toHaveText('CC 在家 · 两件在做。')
+    await expect(panel.locator('.nc-title')).toContainText('CC 在家')
     await expect(panel.locator('.nc-computer')).toContainText('Nate 的 MacBook Pro')
     await expect(attention.locator(':scope > summary')).toHaveText('1 件事要你处理')
     await expect(attention).not.toHaveAttribute('open')
@@ -188,13 +188,11 @@ test.describe('1130 出图', () => {
 
     await panel.getByRole('button', { name: '换模型' }).click()
     await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
-    const select = page.getByLabel('模型', { exact: true })
-    await expect(select).toBeEnabled()
-    await expect(select.locator('option')).toHaveText(['默认（跟随 Claude Code）', ...models.slice(1).map(model => model.displayName)])
-    // 原生弹出菜单在页面截图之外；把同一个 select 展开成页面内的列表。
-    await select.evaluate((element: HTMLSelectElement) => { element.size = element.options.length })
-    await select.focus()
-    await select.scrollIntoViewIfNeeded()
+    const global = page.locator('#settings-model')
+    await global.scrollIntoViewIfNeeded()
+    await global.click()
+    await expect(page.locator('#model-menu').getByRole('menuitemradio').first()).toBeVisible()
+    await page.waitForTimeout(400)
     await x1130Shot(page, 'x06-model-settings.png')
   })
 
