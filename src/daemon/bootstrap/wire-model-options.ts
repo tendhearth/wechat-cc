@@ -50,13 +50,6 @@ export function wireModelOptions(
   // SpawnContext.model (session-manager forwards it) — all three hot-reload.
   const readAgentConfig = makeMtimeCachedConfigReader(ctx.stateDir)
   const currentClaudeModel = () => modelForProvider(readAgentConfig(), 'claude')
-  // Per-spawn pinned model, resolved PER provider id (not the global default).
-  // `modelForProvider` owns the field rule: openai→openaiModel and
-  // cursor→cursorModel resolve unconditionally (own field), while claude/codex
-  // share `model` so it only applies when the global provider matches. This is
-  // what lets `/api <model>` (which switches ONE chat to openai while the
-  // global default may stay claude) hot-reload the openai model on the next
-  // spawn with no restart. Read via the mtime-cached reader.
   const currentModelFor = (providerId: ProviderId): string | undefined => {
     const pinned = modelForProvider(readAgentConfig(), providerId)
     if (pinned !== undefined) return pinned

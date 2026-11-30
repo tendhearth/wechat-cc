@@ -20,12 +20,13 @@
 .now-connections .nc-headline { display: flex; align-items: center; gap: var(--th-space-s); margin: 0; }
 .now-connections .nc-stale { color: var(--th-ink-soft); margin: 0 0 var(--th-space-s); }
 .now-connections .nc-overview-row { display: flex; align-items: center; gap: var(--th-space-s); min-height: 30px; white-space: nowrap; }
-.now-connections .nc-overview-label { flex: none; color: var(--th-ink-soft); }
+.now-connections .nc-overview-label { flex: 0 0 5em; font-size: var(--th-size-caption); color: var(--th-ink-soft); }
 .now-connections .nc-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.now-connections .nc-computer .nc-detail { flex: none; }
 .now-connections .nc-link { flex: none; border: 0; background: transparent; color: var(--th-accent); font: inherit; cursor: pointer; padding: 3px var(--th-space-xs); }
 .now-connections .nc-link:hover { text-decoration: underline; }
 .now-connections .nc-link:focus-visible { outline: 2px solid var(--th-accent); }
-.now-connections > :is(.nc-checkup, .nc-diagnostics) > .b3-disclosure {
+.now-connections > :is(.nc-checkup, .nc-diagnostics, .nc-needs-you) > .b3-disclosure {
   min-height: 30px; padding: var(--th-space-xs) 0; font-size: var(--th-size-small);
 }
 .now-connections .nc-section { margin-top: var(--th-space-m); }
@@ -101,7 +102,7 @@ button.now-row:focus-visible { outline: 2px solid var(--th-accent); outline-offs
 #topbar-cc .pet-prop.pet-prop-motion { transition: opacity 160ms ease; }
 #topbar-cc .pet-motion-reduced .pet-prop, #topbar-cc .pet-paused .pet-prop { transition: none; }
 @media (prefers-reduced-motion: reduce) { #topbar-cc .pet-prop.pet-prop-motion { transition: none; } }
-#topbar-cc .pet-badge { position: absolute; right: 4%; top: 4%; min-width: 18px; padding: 0 5px; border-radius: var(--th-radius-control); background: var(--th-accent); color: var(--th-paper); font-size: var(--th-size-caption); line-height: 18px; text-align: center; }
+#topbar-cc .pet-badge { position: absolute; right: 4%; top: 4%; min-width: 18px; padding: 0 5px; border-radius: var(--th-radius-control); background: var(--th-accent); color: var(--th-paper); font-size: var(--th-size-small); line-height: 18px; text-align: center; }
 @media (prefers-reduced-motion: no-preference) {
   #topbar-cc .pet-breathing .pet-sprite:not(.pet-ghost) { animation: now-pet-breathe 6s ease-in-out infinite; }
   #topbar-cc .pet-breathing .pet-ghost-out-a { animation: now-pet-breathe 6s ease-in-out infinite, now-pet-ghost-a 160ms ease-out forwards; }

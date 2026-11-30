@@ -309,12 +309,15 @@ presencePoller.subscribe(p => { lastPresence = p; renderRail() })
 // Two controls share the same connection panel and refresh cycle.
 const connectionDetails = document.querySelector('details.cc-home-details')
 const statusButton = document.getElementById('desk-cc-status')
-const modelSelect = document.querySelector('select#settings-model')
-const modelDescription = document.getElementById('settings-model-description')
-const modelStatus = document.getElementById('settings-model-status')
-const modelSetting = modelSelect instanceof HTMLSelectElement && modelDescription && modelStatus
-  ? mountModelSetting({ select: modelSelect, description: modelDescription, status: modelStatus, call: invokeWorkbenchApi })
-  : null
+const globalModelHost = document.getElementById('model-setting')
+const ownerModelHost = document.getElementById('owner-model-setting')
+const isSettingsOpen = () => !!document.getElementById('settings-drawer')?.classList.contains('is-open')
+const modelSetting = globalModelHost && mountModelSetting({ host: globalModelHost, call: invokeWorkbenchApi, isOpen: isSettingsOpen,
+  onSaved: () => { void nowConnections?.refresh(); void ownerModelSetting?.refresh(ownerModelProvider) } })
+const ownerModelSetting = ownerModelHost && mountModelSetting({ host: ownerModelHost, call: invokeWorkbenchApi, owner: true, isOpen: isSettingsOpen,
+  onSaved: () => { void nowConnections?.refresh() } })
+/** @type {string|undefined} */ let ownerModelProvider
+/** @type {string|undefined} */ let openingModelProvider
 /** @type {HTMLElement|null} */ let connectionsOpener = null
 const nowConnectionsHost = document.getElementById('now-connections')
 const nowConnections = nowConnectionsHost ? mountNowConnections({
@@ -322,7 +325,17 @@ const nowConnections = nowConnectionsHost ? mountNowConnections({
   openUrl: url => { if (!mock) void Promise.resolve(invoke('open_url', { url })).catch(err => showToast(`打不开：${formatInvokeError(err)}`)) },
   openPlace: openCapabilityPlace,
   statusLine: () => [...(statusButton?.children ?? [])].filter(node => !node.hasAttribute('hidden')).map(node => node.textContent).filter(Boolean).join(' · '),
-  modelName: (provider, id) => modelSetting?.modelName(provider, id) ?? id,
+  openModel: provider => {
+    if (connectionDetails instanceof HTMLDetailsElement) connectionDetails.open = false
+    openingModelProvider = provider
+    openSettingsDrawer()
+    ownerModelHost?.scrollIntoView({ block: 'nearest' })
+    ownerModelHost?.focus()
+  },
+  modelName: (provider, id) => {
+    const ownerName = ownerModelSetting?.modelName(provider, id)
+    return ownerName && ownerName !== id ? ownerName : modelSetting?.modelName(provider, id) ?? id
+  },
 }) : null
 if (connectionDetails instanceof HTMLDetailsElement) {
   const summary = connectionDetails.querySelector('summary')
@@ -626,12 +639,6 @@ let wizardNavigation = 0
 function openCapabilityPlace(id, where) {
   /** @type {HTMLDetailsElement|null} */ const details = document.querySelector('.cc-home-details')
   const go = (/** @type {() => void} */ fn) => { if (details) details.open = false; fn(); return true }
-  if (id === 'model') return go(() => {
-    openSettingsDrawer()
-    const setting = document.getElementById('model-setting')
-    setting?.scrollIntoView({ block: 'nearest' })
-    setting?.focus()
-  })
   if (id === 'wechat') return go(() => deps.routeToWizardBind())
   if (id === 'phone') { const b = document.getElementById('open-phone-settings'); return b ? go(() => b.click()) : false }
   if (where === 'settings' || id === 'guard') return go(() => openSettingsDrawer())
@@ -1263,19 +1270,24 @@ function wireEvents() {
     isOpen: () => !!document.getElementById('settings-drawer')?.classList.contains('is-open'),
     openUrl: url => invoke('open_url', { url }),
     writeClipboard: text => navigator.clipboard.writeText(text),
-    language: navigator.language,
   })
   let settingsProvider = doctorPoller.current?.checks?.provider?.provider
   doctorPoller.subscribe(report => {
     const current = report.checks.provider?.provider
     if (current === settingsProvider) return
     settingsProvider = current
-    if (document.getElementById('settings-drawer')?.classList.contains('is-open')) void modelSetting?.refresh()
+    if (isSettingsOpen()) {
+      void modelSetting?.refresh()
+      void ownerModelSetting?.refresh(ownerModelProvider)
+    }
   })
   wireSettingsDrawer({
     deps: { invokeWorkbenchApi },
     onOpen: () => {
+      ownerModelProvider = openingModelProvider
+      openingModelProvider = undefined
       void modelSetting?.refresh()
+      void ownerModelSetting?.refresh(ownerModelProvider)
       void refreshGuardStatus()
       void refreshCalendarSetting()
       if (refreshAccountSetting) void refreshAccountSetting()

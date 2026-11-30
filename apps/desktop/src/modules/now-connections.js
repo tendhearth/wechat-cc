@@ -45,7 +45,7 @@ export function connectionsView(s, opts = {}) {
     return { id: x.id, name, dot: DOT[x.state] ?? /** @type {Dot} */ ('unknown'), label }
   })
   // 「CC 现在怎么样」(2026-10-06):能力四态 —— 要你动手的排第一,退路(凑合着用)其次,没开的不算问题。
-  const capabilities = (s.capabilities ?? []).map(c => ({ id: c.id, name: c.name, dot: CAP_DOT[c.state] ?? /** @type {Dot} */ ('unknown'), label: c.reason, action: c.action && (c.state !== 'ok' || c.action.run === HOOKS_RUN) ? c.action : null }))
+  const capabilities = (s.capabilities ?? []).map(c => ({ id: c.id, needsYou: c.state === 'needs_you', name: c.name, dot: CAP_DOT[c.state] ?? /** @type {Dot} */ ('unknown'), label: c.reason, action: c.action && (c.state !== 'ok' || c.action.run === HOOKS_RUN) ? c.action : null }))
   const needsYou = (s.capabilities ?? []).filter(c => c.state === 'needs_you').length
   const fallback = (s.capabilities ?? []).filter(c => c.state === 'fallback').length
   const offline = s.computers.filter(c => !c.online).length
@@ -113,6 +113,7 @@ function disclosure(cls, label) {
   const summary = el('summary', 'b3-disclosure')
   const chevron = el('span', 'b3-disclosure-chevron')
   chevron.setAttribute('aria-hidden', 'true')
+  summary.dataset.connectionFocus = cls
   summary.append(el('span', 'b3-disclosure-label', label), chevron)
   details.append(summary)
   return details
@@ -147,18 +148,21 @@ function usageRow(usage, now) {
 }
 
 /**
- * @param {{host:HTMLElement, call:(method:'GET'|'POST', path:string, body?:Record<string, unknown>)=>Promise<unknown>, now?:()=>number, openUrl?:(url:string)=>void, openPlace?:(capabilityId:string, where:string)=>boolean, statusLine?:()=>string, modelName?:(provider:string, model:string)=>string}} o
+ * @param {{host:HTMLElement, call:(method:'GET'|'POST', path:string, body?:Record<string, unknown>)=>Promise<unknown>, now?:()=>number, openUrl?:(url:string)=>void, openPlace?:(capabilityId:string, where:string)=>boolean, statusLine?:()=>string, openModel?:(provider:string)=>void, modelName?:(provider:string, model:string)=>string}} o
  *   openPlace:能把人带到那个地方 ⇒ 带过去并返回 true;认不出 ⇒ false(这一行照旧只写提示)。
  */
-export function mountNowConnections({ host, call, now = () => Date.now(), openUrl, openPlace, statusLine, modelName }) {
+export function mountNowConnections({ host, call, now = () => Date.now(), openUrl, openPlace, statusLine, openModel, modelName }) {
   // 「接上」/「修复」的确认状态放在浮层外面:30 秒一次的刷新整块重画,也不会把「确认中」冲掉。
   const hooks = makeHooksAction({ call, rerender: () => render(), onDone: () => { void refresh() } })
   const butlerHost = el('section')
   const butler = mountButlerStatus({ host: butlerHost, call })
   const checkup = disclosure('nc-checkup', '体检')
   checkup.append(butlerHost)
-  const diagnostics = disclosure('nc-diagnostics', '')
-  const diagnosticsLabel = diagnostics.querySelector('.b3-disclosure-label')
+  const needsAttention = disclosure('nc-needs-you', '')
+  const attentionLabel = needsAttention.querySelector('.b3-disclosure-label')
+  const attentionBody = el('div')
+  needsAttention.append(attentionBody)
+  const diagnostics = disclosure('nc-diagnostics', '连接详情')
   const diagnosticsBody = el('div', 'nc-diagnostics-body')
   diagnostics.append(diagnosticsBody)
   /** @type {Connections|null} */ let data = null
@@ -168,11 +172,16 @@ export function mountNowConnections({ host, call, now = () => Date.now(), openUr
   let ticket = 0
 
   function render() {
+    const focused = document.activeElement
+    const focusKey = focused instanceof HTMLElement && host.contains(focused)
+      ? focused.dataset.connectionFocus ?? (focused.dataset.checkup ? `checkup:${focused.dataset.checkup}` : undefined)
+      : undefined
+    const detailsOpen = host.querySelector('.hooks-detail[open]') !== null
     const stale = (failed || aging) && data !== null
     const v = data ? connectionsView(data, { stale }) : null
     const head = el('p', 'nc-headline')
     head.append(dot(v ? v.headline.dot : 'unknown'), el('span', 'nc-headline-text', v ? v.headline.text : '暂时不知道连接情况'))
-    const status = statusLine?.() || 'CC 的连接'
+    const status = statusLine?.().replace(/。$/, '') || 'CC 的连接'
     const atHome = el('h2', 'nc-title', status)
     atHome.title = status
     /** @type {HTMLElement[]} */
@@ -184,9 +193,10 @@ export function mountNowConnections({ host, call, now = () => Date.now(), openUr
       parts.push(el('p', 'nc-stale', failed ? `现在读不到连接情况，下面是 ${hm} 时的情况` : `正在更新，下面是 ${hm} 时的情况`))
     }
     if (v) {
-      const needsYou = data?.capabilities?.some(x => x.state === 'needs_you') && !stale
-      if (diagnosticsLabel) diagnosticsLabel.textContent = needsYou ? v.headline.text : '连接详情'
-      if (needsYou) parts.push(diagnostics)
+      const needsYou = v.capabilities.some(x => x.needsYou) && !stale
+      if (attentionLabel) attentionLabel.textContent = v.headline.text
+      if (needsYou) parts.push(needsAttention)
+      else if (host.contains(needsAttention) && needsAttention.hasAttribute('open')) diagnostics.setAttribute('open', '')
       for (const computer of v.computers) {
         const state = stale ? '上次所知' : computer.dot === 'ok' ? '在线' : '不在线'
         const online = el('span', 'nc-detail', state)
@@ -199,13 +209,15 @@ export function mountNowConnections({ host, call, now = () => Date.now(), openUr
         const change = el('button', 'nc-link', '换')
         change.setAttribute('type', 'button')
         change.setAttribute('aria-label', '换模型')
-        change.addEventListener('click', ev => { ev.stopPropagation(); openPlace?.('model', 'settings') })
-        parts.push(overviewRow('nc-brain', '大脑', brain.model || brain.provider !== 'claude' || stale ? `${brain.name} · ${model}` : model, openPlace ? change : undefined))
+        change.dataset.connectionFocus = 'model'
+        change.addEventListener('click', ev => { ev.stopPropagation(); openModel?.(brain.provider) })
+        parts.push(overviewRow('nc-brain', '大脑', brain.model || brain.provider !== 'claude' || stale ? `${brain.name} · ${model}` : model, openModel ? change : undefined))
       }
       parts.push(checkup)
-      if (!needsYou) parts.push(diagnostics)
+      parts.push(diagnostics)
       const diagnosticParts = needsYou ? [] : [head]
-      const rows = v.capabilities.map(x => {
+      /** @param {typeof v.capabilities[number]} x */
+      const capabilityRow = x => {
         const li = row('nc-capability', x.dot, x.name, x.label)
         // 能当场打开的(系统设置)给按钮;别的动作在桌面别处做,写成一句提示。
         if (x.action?.run === HOOKS_RUN && !stale) li.append(hooks.node(x.action.label))
@@ -217,8 +229,14 @@ export function mountNowConnections({ host, call, now = () => Date.now(), openUr
           li.append(b)
         }
         else if (x.action) li.append(el('span', 'nc-action-hint', x.action.label))
+        for (const control of li.querySelectorAll('button, summary')) {
+          if (control instanceof HTMLElement) control.dataset.connectionFocus = `${x.id}:${control.textContent}`
+        }
+        if (detailsOpen) li.querySelector('.hooks-detail')?.setAttribute('open', '')
         return li
-      })
+      }
+      attentionBody.replaceChildren(...(needsYou ? [section('', v.capabilities.filter(x => x.needsYou).map(capabilityRow))] : []))
+      const rows = v.capabilities.filter(x => !needsYou || !x.needsYou).map(capabilityRow)
       for (const usage of data?.subscriptionUsage ?? []) {
         if (usage.windows.length) rows.push(usageRow(usage, now()))
       }
@@ -229,6 +247,12 @@ export function mountNowConnections({ host, call, now = () => Date.now(), openUr
       diagnosticsBody.replaceChildren(...diagnosticParts)
     }
     host.replaceChildren(...parts)
+    if (focusKey && document.activeElement !== focused) {
+      const control = [...host.querySelectorAll('[data-connection-focus], [data-checkup]')].find(node =>
+        node instanceof HTMLElement && (node.dataset.connectionFocus ?? `checkup:${node.dataset.checkup}`) === focusKey)
+      if (control instanceof HTMLElement) control.focus({ preventScroll: true })
+      else if (focusKey === 'nc-needs-you') diagnostics.querySelector('summary')?.focus({ preventScroll: true })
+    }
   }
 
   async function refresh(refreshUsage = false) {

@@ -310,11 +310,27 @@
             <p id="dash-guard-line" class="guard-status-line dash-guard-line" role="status" hidden></p>
             <h3>当前连接中的用户</h3>
             <div id="accounts-current" class="current-user-card"></div>
-            <div class="model-setting" id="model-setting" tabindex="-1" role="group" aria-label="模型设置">
-              <label for="settings-model">模型</label>
-              <select id="settings-model" aria-describedby="settings-model-description settings-model-status" disabled><option>默认</option></select>
-              <p id="settings-model-description" class="model-setting-detail" hidden></p>
+            <div class="model-setting" id="model-setting" tabindex="-1" role="group" aria-label="默认执行者的模型">
+              <span id="model-label" data-model-label>默认执行者的模型</span>
+              <div class="model-picker">
+                <button id="settings-model" class="provider-switch" type="button" aria-labelledby="model-label model-value" aria-describedby="settings-model-description settings-model-status" aria-haspopup="menu" aria-expanded="false" aria-controls="model-menu" disabled>
+                  <span id="model-value" class="provider-chip">模型</span><span class="provider-chevron" aria-hidden="true">⌄</span>
+                </button>
+                <div id="model-menu" class="executor-choice-menu model-menu" role="menu" aria-labelledby="model-label" hidden></div>
+              </div>
+              <p id="settings-model-description" class="model-setting-detail" data-model-description hidden></p>
               <p id="settings-model-status" class="model-setting-detail" role="status"></p>
+            </div>
+            <div class="model-setting" id="owner-model-setting" tabindex="-1" role="group" aria-label="对话模型" hidden>
+              <span id="owner-model-label" data-model-label>对话模型</span>
+              <div class="model-picker">
+                <button id="settings-owner-model" class="provider-switch" type="button" aria-labelledby="owner-model-label owner-model-value" aria-describedby="settings-owner-model-description settings-owner-model-status" aria-haspopup="menu" aria-expanded="false" aria-controls="owner-model-menu" disabled>
+                  <span id="owner-model-value" class="provider-chip">模型</span><span class="provider-chevron" aria-hidden="true">⌄</span>
+                </button>
+                <div id="owner-model-menu" class="executor-choice-menu model-menu" role="menu" aria-labelledby="owner-model-label" hidden></div>
+              </div>
+              <p id="settings-owner-model-description" class="model-setting-detail" data-model-description hidden></p>
+              <p id="settings-owner-model-status" class="model-setting-detail" role="status"></p>
             </div>
             <details id="dash-connection-options" class="connection-options" hidden>
               <summary class="b3-disclosure"><span class="b3-disclosure-label">连接选项</span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
@@ -974,7 +990,7 @@
          absolutely relative to its anchor by toggleProviderMenu() in
          dashboard.js. Must live outside .dash-pane so overflow:hidden
          on parent cards cannot clip it. -->
-    <div id="provider-menu" hidden></div>
+    <div id="provider-menu" class="executor-choice-menu" hidden></div>
 
     <!-- Shared lightbox for image / file attachment previews. Hidden
          until a chat-bubble image or file-card is clicked. -->

@@ -390,18 +390,9 @@ export interface InternalApiDeps {
    */
   releaseSession?: (k: { alias: string; providerId: string; chatId: string }) => Promise<void>
   modelCatalog?: (providerId: string) => Promise<import('../../ports/agent-provider').AgentModelCatalog | undefined>
-  cancelProviderPreparations?: (providerId: string) => void
-  /**
-   * Optional resume-archive dropper — backs the model-switch path in
-   * POST /v1/model (and therefore the `model_set` MCP tool). Releasing the
-   * live sessions only drops the running subprocess; the next spawn would
-   * resume from a stored session id and keep the OLD model (a resumed
-   * session carries no model — ACP `session/load`, Claude/Codex thread
-   * resume). Deleting this provider's rows makes that next spawn a cold
-   * start, which is the only place the model actually gets pinned.
-   * Returns how many rows were dropped. A late read of the bootstrap module.
-   */
-  forgetProviderSessions?: (providerId: string) => number
+  ownerModelSettings?: () => { chatId: string; provider: string; mode: import('../../domain/conversation').Mode } | null
+  setOwnerModel?: (chatId: string, mode: Extract<import('../../domain/conversation').Mode, {kind: 'solo'}>) => void
+  changeModel?: (scope: import('../../app/session-manager').ModelChangeScope, write: import('../../app/session-manager').ModelChangeWrite) => Promise<import('../../app/session-manager').ModelChangeResult>
   /**
    * Optional restart trigger — backs POST /v1/daemon/restart. main.ts schedules
    * a graceful shutdown + process.exit shortly after (so the HTTP response
@@ -535,7 +526,7 @@ export interface InternalApiDeps {
   /**
    * Optional test-conversation runner — backs POST /v1/selftest/converse
    * (spec 2026-09-18-self-maintenance §1). A late read of the bootstrap module wired in
-   * internal-api/module.ts (same posture as forgetProviderSessions above): it closes over
+   * internal-api/module.ts: it closes over
    * the bootstrap registry plus this same internalApi's mintSessionToken /
    * invalidateSession, so it can't exist before bootstrap constructs the
    * provider registry.

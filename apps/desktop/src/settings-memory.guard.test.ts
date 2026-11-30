@@ -29,7 +29,7 @@ describe('B3 setting and memory contract', () => {
     const template = document.createElement('template')
     template.innerHTML = html
     const scopes = ['#settings-drawer', '[data-pane="memory"]', '.now-connections']
-    const controls = scopes.flatMap(scope => [...template.content.querySelectorAll(`${scope} summary, ${scope} button[aria-expanded]`)])
+    const controls = scopes.flatMap(scope => [...template.content.querySelectorAll(`${scope} summary, ${scope} button[aria-expanded]:not([aria-haspopup="menu"])`)])
     // Dynamic memory summaries are part of the same contract, including nested raw files and source evidence.
     for (const file of ['memory.js', 'memory-evidence.js', 'dashboard.js']) {
       const source = readFileSync(`apps/desktop/src/modules/${file}`, 'utf8')
@@ -55,6 +55,20 @@ describe('B3 setting and memory contract', () => {
     }
     expect(css).toContain('rotate(90deg)')
     expect(css).toContain('list-style: none')
+  })
+  it('uses the executor dropdown structure for both model menus', () => {
+    const template = document.createElement('template')
+    template.innerHTML = html
+    const menus = [...template.content.querySelectorAll('#settings-drawer .model-setting button[aria-haspopup="menu"]')]
+    expect(menus.map(button => button.id)).toEqual(['settings-model', 'settings-owner-model'])
+    for (const trigger of menus) {
+      expect(trigger.classList.contains('provider-switch')).toBe(true)
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+      const menu = template.content.getElementById(trigger.getAttribute('aria-controls')!)
+      expect(menu?.getAttribute('role')).toBe('menu')
+      expect(menu?.classList.contains('executor-choice-menu')).toBe(true)
+      expect(menu?.hasAttribute('hidden')).toBe(true)
+    }
   })
   it('keeps the fact heading simple and the connected user at group-label level', () => {
     const template = document.createElement('template')

@@ -13,8 +13,10 @@ describe('executor facts(重构第二批步 7:每家执行者的事实只写一�
     for (const w of words) expect(w).toBe(w.toLowerCase())
     expect(EXECUTOR_FACTS.claude.slash).toBe('cc'); expect(EXECUTOR_FACTS.openai.slash).toBe('api')
   })
-  it('every executor has a setup hint; only claude and codex share the generic model field', () => {
+  it('every executor has a setup hint and its own model field', () => {
     for (const id of PROVIDER_IDS) expect(EXECUTOR_FACTS[id].setupHint.length).toBeGreaterThan(0)
-    expect(PROVIDER_IDS.filter(id => EXECUTOR_FACTS[id].modelField === 'model').sort()).toEqual(['claude', 'codex'])
+    expect(new Set(PROVIDER_IDS.map(id => EXECUTOR_FACTS[id].modelField)).size).toBe(PROVIDER_IDS.length)
+    expect(EXECUTOR_FACTS.claude.modelField).toBe('claudeModel')
+    expect(EXECUTOR_FACTS.codex.modelField).toBe('codexModel')
   })
 })

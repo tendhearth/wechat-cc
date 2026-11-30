@@ -637,38 +637,88 @@ test('CC is lit and shows it is home when presence answers', async ({ page, shim
   await expect(page.locator('#desk-cc-presence')).toHaveText('CC 在家')
 })
 
-test('connection brain opens settings and saves the CLI model or its default', async ({ page, shimUrl, shim }) => {
-  let model: string | null = 'old-1'
+test('connection brain opens the owner Codex model menu, keeps the global Claude pin separate, and saves or clears the conversation pin', async ({ page, shimUrl, shim }) => {
+  let model: string | null = 'owner-1'
   const changes: unknown[] = []
   const fixture = disconnectedTerminalConnections()
   await shim.invoke('demo.seed', { chat_id: 'test_chat', connections: {
-    ...fixture, brain: { provider: 'claude', name: 'Claude', model: 'reported-2' },
+    ...fixture, brain: { provider: 'codex', name: 'Codex', model: 'reported-2' },
   } })
   await page.route(/\/v1\/model\?/, async route => {
     if (route.request().method() === 'GET') {
-      return route.fulfill({ json: { provider: 'claude', model, cliLabel: 'Claude Code', catalog: { source: 'native', models: [
-        { id: 'native-3', displayName: 'CLI model name', description: 'CLI model description', reasoningEfforts: [] },
-      ] } } })
+      if (new URL(route.request().url()).searchParams.get('scope') !== 'owner') {
+        return route.fulfill({ json: { provider: 'claude', model: 'claude-1', cliLabel: 'Claude Code' } })
+      }
+      return route.fulfill({ json: { provider: 'codex', scope: 'conversation', chatId: 'test_chat', model, providerModel: 'codex-1',
+        cliLabel: 'Codex', catalog: { source: 'native', models: [
+          { id: 'native-3', displayName: 'CLI model name', description: 'CLI model description', reasoningEfforts: [] },
+        ] } } })
     }
     const change = route.request().postDataJSON()
     changes.push(change)
     model = change.model
-    return route.fulfill({ json: { ok: true, provider: 'claude', model, released: 1, forgotten: 1 } })
+    return route.fulfill({ json: { ok: true, provider: 'codex', model, released: 1, forgotten: 1 } })
   })
   await bootIntoDashboard(page, shimUrl)
   await page.locator('#dash-global-rail .cc-home-details > summary').click()
   const brain = page.locator('#now-connections .nc-brain')
-  await expect(brain).toContainText('Claude · reported-2')
+  await expect(brain).toContainText('Codex · reported-2')
   await brain.getByRole('button', { name: '换模型' }).click()
   await expect(page.getByRole('region', { name: 'CC 的连接' })).toBeHidden()
   await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
-  const select = page.getByLabel('模型', { exact: true })
-  await expect(select).toHaveValue('old-1')
-  await expect(select.locator('option').first()).toHaveText('默认（跟随 Claude Code）')
-  await expect(select.locator('option[value="native-3"]')).toHaveText('CLI model name · CLI model description')
-  await select.selectOption('native-3')
-  await expect(page.locator('#settings-model-description')).toHaveText('CLI model description')
-  await select.selectOption('')
-  await expect(page.locator('#settings-model-status')).toContainText('已保存')
-  expect(changes).toEqual([{ provider: 'claude', model: 'native-3' }, { provider: 'claude', model: null }])
+  const global = page.locator('#settings-model')
+  await expect(global).toContainText('claude-1')
+  await global.click()
+  await expect(page.locator('#model-menu').getByRole('menuitemradio', { name: '默认（跟随 Claude Code）' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(global).toBeFocused()
+  const trigger = page.locator('#settings-owner-model')
+  const menu = page.locator('#owner-model-menu')
+  await expect(trigger).toContainText('owner-1')
+  await expect(page.locator('#settings-owner-model-description')).toHaveText('这段对话固定用 owner-1')
+  await trigger.click()
+  await expect(menu.getByRole('menuitemradio', { name: /跟随执行者默认/ })).toContainText('当前默认是 codex-1')
+  await expect(menu.getByRole('menuitemradio', { name: 'owner-1' })).toHaveAttribute('aria-checked', 'true')
+  const native = menu.getByRole('menuitemradio', { name: /CLI model name/ })
+  await expect(native.locator('small')).toHaveText('CLI model description')
+  await native.click()
+  await expect(trigger).toContainText('CLI model name')
+  await trigger.click()
+  await expect(native).toHaveAttribute('aria-checked', 'true')
+  await menu.getByRole('menuitemradio', { name: /跟随执行者默认/ }).click()
+  await expect(page.locator('#settings-owner-model-status')).toContainText('已保存')
+  await expect(page.locator('#settings-model')).toContainText('claude-1')
+  expect(changes).toEqual([
+    { provider: 'codex', scope: 'conversation', chatId: 'test_chat', model: 'native-3' },
+    { provider: 'codex', scope: 'conversation', chatId: 'test_chat', model: null },
+  ])
+})
+
+test('the wide connection panel fits short home names, ellipsizes long ones, and keeps keyboard focus on refresh', async ({ page, shimUrl, shim }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const fixture = disconnectedTerminalConnections()
+  const short = '家里的 Mac mini'
+  const long = '家里的 Mac mini'.repeat(12)
+  const seed = async (label: string) => shim.invoke('demo.seed', { chat_id: 'test_chat', connections: {
+    ...fixture, computers: fixture.computers.map(computer => ({ ...computer, label })),
+    brain: { provider: 'codex', name: 'Codex', model: 'reported-2' },
+  } })
+  await seed(short)
+  await page.clock.install()
+  await bootIntoDashboard(page, shimUrl)
+  const panel = page.getByRole('region', { name: 'CC 的连接' })
+  await page.locator('#dash-global-rail .cc-home-details > summary').click()
+  await expect(panel).toHaveCSS('width', '320px')
+  const name = panel.locator('.nc-computer .nc-value')
+  const clips = () => name.evaluate(el => el.scrollWidth > el.clientWidth)
+  await expect(name).toHaveText(short)
+  expect(await clips()).toBe(false)
+  const change = panel.getByRole('button', { name: '换模型' })
+  await change.focus()
+  await seed(long)
+  await page.clock.fastForward(30_001)
+  await expect(name).toHaveAttribute('title', long)
+  await expect(name).toHaveCSS('text-overflow', 'ellipsis')
+  expect(await clips()).toBe(true)
+  await expect(change).toBeFocused()
 })

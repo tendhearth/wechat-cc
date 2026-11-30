@@ -92,7 +92,7 @@ export function buildDelegateDispatch(deps: DelegateBuildDeps): DelegateDispatch
   const configuredAgent = loadAgentConfig(deps.stateDir)
 
   const claudeModel = modelForProvider(configuredAgent, 'claude')
-  const codexModel = process.env.CODEX_MODEL || modelForProvider(configuredAgent, 'codex')
+  const codexModel = modelForProvider(configuredAgent, 'codex') || process.env.CODEX_MODEL
 
   const delegateClaude = createClaudeAgentProvider({
     sdkOptionsForProject: (_alias: string, path: string, _tierProfile: TierProfile, _chatId: string): Options => {
