@@ -10,6 +10,8 @@ export function demoNotebook(now: () => number, lang: () => Lang) {
   let resetCount = 0
   const strikes = new Map<string, number | null>()
   const seen = new Set<string>()
+  const deleted = new Set<string>()
+  const deletedWrites = new Set<string>()
   const demoId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
   function examples(): NotebookEntryT[] {
     const row = (n: number, offset: number, author: NotebookEntryT['author'], zh: string, en: string,
@@ -18,7 +20,7 @@ export function demoNotebook(now: () => number, lang: () => Lang) {
       return { id: demoId(n), day, author, body: lang() === 'en' ? en : zh,
         createdAt: Date.parse(`${day}T00:00:00Z`) + n, refId: null, struckAt: null, origin: 'desktop', clientId: null, ...extra }
     }
-    return [
+    const rows = [
       row(1, 8, 'owner', '记得带上本子，去河边坐一会儿。', 'Take the notebook and sit by the river.'),
       row(2, 1, 'owner', '窗边那盆薄荷长出新叶了。', 'The mint by the window has new leaves.'),
       row(3, 1, 'owner', '周六去买一盆新的。', 'Buy another pot on Saturday.', { struckAt: now() }),
@@ -27,8 +29,9 @@ export function demoNotebook(now: () => number, lang: () => Lang) {
         id: demoId(5 + resetCount * 10), refId: demoId(1), refDay: offsetDay(8),
       }),
     ]
+    return rows.filter(row => !deleted.has(row.id))
   }
-  const backend: Pick<Backend, 'notebookPage' | 'notebookUnseen' | 'notebookSeen' | 'notebookWrite' | 'notebookStrike' | 'notebookPaper'> = {
+  const backend: Pick<Backend, 'notebookPage' | 'notebookUnseen' | 'notebookSeen' | 'notebookWrite' | 'notebookStrike' | 'notebookDelete' | 'notebookPaper'> = {
     async notebookPage(query) {
       const today = offsetDay(0), day = query.day ?? today
       const all = [...examples(), ...written]
@@ -43,6 +46,7 @@ export function demoNotebook(now: () => number, lang: () => Lang) {
     },
     async notebookSeen(ids) { for (const id of ids) seen.add(id) },
     async notebookWrite({ body, clientId }) {
+      if (deletedWrites.has(clientId)) return null
       const previous = written.find(row => row.clientId === clientId)
       if (previous) return previous
       const entry: NotebookEntryT = { id: uuid(), body, clientId, author: 'owner', day: offsetDay(0),
@@ -50,8 +54,19 @@ export function demoNotebook(now: () => number, lang: () => Lang) {
       written.push(entry)
       return entry
     },
+    async notebookDelete(id) {
+      const entry = [...examples(), ...written].find(row => row.id === id)
+      if (!entry) return
+      deleted.add(id)
+      if (entry.author === 'owner') {
+        for (const reply of examples()) if (reply.refId === id) deleted.add(reply.id)
+      }
+      if (entry.clientId) deletedWrites.add(entry.clientId)
+      written = written.filter(row => row.id !== id)
+      strikes.delete(id)
+    },
     async notebookStrike(id, struck) { strikes.set(id, struck ? now() : null) },
     async notebookPaper(next) { paper = next; return paper },
   }
-  return { backend, reset() { paper = 'ruled'; written = []; strikes.clear(); seen.clear(); resetCount++ } }
+  return { backend, reset() { paper = 'ruled'; written = []; strikes.clear(); seen.clear(); deleted.clear(); deletedWrites.clear(); resetCount++ } }
 }

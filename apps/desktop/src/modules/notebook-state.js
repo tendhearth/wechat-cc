@@ -82,7 +82,7 @@ export function notebookPenStyle(pen, loaded) {
 
 /**
  * @param {Storage | null} storage
- * @param {(body: {body: string, clientId: string}) => Promise<NotebookEntry>} send
+ * @param {(body: {body: string, clientId: string}) => Promise<NotebookEntry | null>} send
  * @param {(pending: NotebookPending, entry: NotebookEntry) => void} acknowledge
  */
 export function createNotebookQueue(storage, send, acknowledge) {
@@ -92,7 +92,16 @@ export function createNotebookQueue(storage, send, acknowledge) {
   const persist = () => writeNotebookStorage(storage, NOTEBOOK_QUEUE_KEY, pending)
   let running = false
 
+  /** @param {string} clientId */
+  function discard(clientId) {
+    const index = pending.findIndex(row => row.clientId === clientId)
+    if (index === -1) return
+    pending.splice(index, 1)
+    persist()
+  }
+
   return {
+    discard,
     entries: () => pending.slice(),
     /** @param {NotebookPending} entry */
     add(entry) {
@@ -110,10 +119,12 @@ export function createNotebookQueue(storage, send, acknowledge) {
           attempted.add(row.clientId)
           try {
             const entry = await send({ body: row.body, clientId: row.clientId })
-            if (entry?.clientId !== row.clientId || !entry.day) continue
-            acknowledge(row, entry)
-            pending.splice(pending.indexOf(row), 1)
-            persist()
+            if (!pending.includes(row)) continue
+            if (entry !== null) {
+              if (entry?.clientId !== row.clientId || !entry.day) continue
+              acknowledge(row, entry)
+            }
+            discard(row.clientId)
           } catch { /* Retry with the same clientId. */ }
         }
       } finally {

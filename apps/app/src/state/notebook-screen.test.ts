@@ -45,6 +45,12 @@ vi.mock('react-native', async () => {
     ...native,
     View: LayoutView,
     ScrollView: LayoutView,
+    Pressable: ({ onLayout, onLongPress, ...props }: Geometry & { onLongPress?: () => void } & Record<string, unknown>) => {
+      const ref = useRef<HTMLDivElement>(null)
+      useLayoutEffect(() => { if (ref.current) geometry.set(ref.current, { onLayout }) })
+      const pressable = createElement(native.Pressable, props)
+      return onLayout || onLongPress ? createElement('div', { ref, onContextMenu: onLongPress }, pressable) : pressable
+    },
     Keyboard: { addListener: () => ({ remove() {} }), dismiss: vi.fn() },
     StyleSheet: { create: (styles: unknown) => styles, absoluteFill: {} },
     TextInput: ({ testID, autoFocus, value }: { testID: string; autoFocus?: boolean; value: string }) =>
@@ -77,6 +83,53 @@ afterEach(async () => {
 
 const body = '你上回说想在河边坐一会儿。我也记得。'
 const ccLine = 'notebook-cc-line'
+
+it('switches paper by labeled icons and confirms deletion of owner and CC lines', async () => {
+  vi.useFakeTimers()
+  fonts.loaded.add('THPenKai-Regular')
+  const demo = makeDemoBackend({ now: () => Date.parse('2026-11-22'), lang: 'en' })
+  const notebookDelete = vi.fn(demo.notebookDelete)
+  const { default: Notebook } = await import('../app/notebook')
+  const ui = await mount(withProviders(createElement(Fragment, null, createElement(NotebookCache), createElement(Notebook)),
+    { backend: { ...demo, notebookDelete }, lang: 'en' }))
+  const click = (id: string) => act(async () => { ui.byId(id).click() })
+  const longPress = (id: string) => act(async () => {
+    ui.byId(id).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+  })
+  const escape = () => act(async () => {
+    ui.byId('notebook-delete-confirm').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  const [owner, reply] = (await demo.notebookPage({})).entries
+  expect(ui.byId('notebook-ruled-paper').getAttribute('aria-selected')).toBe('true')
+  expect(ui.byId('notebook-plain-paper').getAttribute('aria-label')).toBe('Switch to blank paper')
+  await click('notebook-plain-paper')
+  expect(ui.byId('notebook-plain-paper').getAttribute('aria-selected')).toBe('true')
+  await click('notebook-ruled-paper')
+  expect(ui.byId('notebook-ruled-paper').getAttribute('aria-selected')).toBe('true')
+
+  await longPress('notebook-owner-line')
+  await click('notebook-delete')
+  expect(ui.container.textContent).toContain('CC’s replies to this line will be deleted too.')
+  expect(notebookDelete).not.toHaveBeenCalled()
+  await escape()
+  expect(ui.byId('notebook-owner-line')).toBeTruthy()
+  expect(notebookDelete).not.toHaveBeenCalled()
+  await longPress('notebook-owner-line')
+  await click('notebook-delete')
+  await click('notebook-delete-confirm')
+  expect(notebookDelete).toHaveBeenCalledExactlyOnceWith(owner!.id)
+  expect(ui.byId('notebook-owner-line')).toBeNull()
+  expect(ui.byId(ccLine)).toBeTruthy()
+
+  await longPress(ccLine)
+  await click('notebook-delete')
+  expect(ui.container.textContent).toContain('Delete this line?')
+  expect(ui.container.textContent).not.toContain('CC’s replies to this line will be deleted too.')
+  expect(notebookDelete).toHaveBeenCalledTimes(1)
+  await click('notebook-delete-confirm')
+  expect(notebookDelete).toHaveBeenLastCalledWith(reply!.id)
+  expect(ui.byId(ccLine)).toBeNull()
+})
 
 it('shows the demo CC message in slanted Song after 1.5s, then swaps to Kai when it loads', async () => {
   vi.useFakeTimers()

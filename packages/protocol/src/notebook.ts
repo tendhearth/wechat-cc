@@ -46,9 +46,11 @@ export const NotebookPageResponse = z.object({
   paper: NotebookPaper,
 })
 export const NotebookWriteRequest = z.object({ body: NotebookBody, clientId: z.string().min(1).max(128) }).strict()
-export const NotebookWriteResponse = z.object({ entry: NotebookEntry })
+export const NotebookWriteResponse = z.union([z.object({ entry: NotebookEntry }), z.object({ deleted: z.literal(true) })])
 export const NotebookStrikeRequest = z.object({ id: z.string().uuid(), struck: z.boolean() }).strict()
 export const NotebookStrikeResponse = z.object({ ok: z.literal(true) })
+export const NotebookDeleteRequest = z.object({ id: NotebookEntry.shape.id }).strict()
+export const NotebookDeleteResponse = z.object({ ok: z.literal(true) })
 export const NotebookPaperRequest = z.object({ paper: NotebookPaper }).strict()
 export const NotebookPaperResponse = NotebookPaperRequest
 export const NOTEBOOK_JOT_PREFIX = '你说：'

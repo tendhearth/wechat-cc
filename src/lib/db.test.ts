@@ -1644,12 +1644,12 @@ it('v116 从真实 v115 升级，唯一活跃关系与重放不改变历史',()=
   }finally{db.close()}
 })
 
-it.each([0, 118])('creates both notebook tables when migrating from version %i', version => {
+it.each([0, 118])('creates the notebook tables when migrating from version %i', version => {
   const db = migratedTo(version)
   try {
     runMigrations(db, migrations)
     expect(db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'notebook_%' ORDER BY name").all())
-      .toEqual([{ name: 'notebook_entries' }, { name: 'notebook_settings' }])
+      .toEqual([{ name: 'notebook_deleted_writes' }, { name: 'notebook_entries' }, { name: 'notebook_settings' }])
   } finally { db.close() }
 })
 
@@ -1757,5 +1757,22 @@ it('v125 adds an empty phone join ledger to an existing database', () => {
     runMigrations(db, migrations)
     expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: migrations.length })
     expect(db.query('SELECT account_id, request_id, request_hash, check_code, used_at, expires_at FROM phone_join_seen').all()).toEqual([])
+  } finally { db.close() }
+})
+
+it('v126 keeps existing notebook rows, references and row order, and can be replayed', () => {
+  const db = migratedTo(125)
+  try {
+    db.exec(`INSERT INTO notebook_entries (id, author, body, created_at, ref_id, struck_at, origin, client_id) VALUES
+      ('line', 'owner', 'old note', 1, NULL, 2, 'app', 'queued'),
+      ('reply', 'cc', 'old reply', 3, 'line', NULL, 'desktop', NULL)`)
+    const read = () => db.query('SELECT rowid, * FROM notebook_entries ORDER BY rowid').all()
+    const before = read()
+    runMigrations(db, migrations)
+    expect(read()).toEqual(before)
+    expect(db.query('SELECT * FROM notebook_deleted_writes').all()).toEqual([])
+    expect(db.query('PRAGMA foreign_key_check').all()).toEqual([])
+    migrations[125]!(db)
+    expect(read()).toEqual(before)
   } finally { db.close() }
 })

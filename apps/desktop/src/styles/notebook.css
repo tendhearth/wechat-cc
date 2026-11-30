@@ -34,7 +34,14 @@
 }
 
 #notebook-date { min-width: 96px; }
-#notebook-paper { margin-inline-start: auto; }
+#notebook-paper { display: flex; gap: 4px; margin-inline-start: auto; }
+
+.notebook-hint {
+  margin-block: 0;
+  color: var(--th-ink-soft);
+  font-size: 13px;
+  line-height: 24px;
+}
 
 #notebook-pane button {
   border: 0;
@@ -44,6 +51,19 @@
   font: inherit;
   cursor: pointer;
 }
+
+#notebook-pane #notebook-paper button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  color: var(--th-ink-soft);
+  line-height: 1;
+}
+
+#notebook-paper span { display: inline-flex; }
+#notebook-pane #notebook-paper button:is([aria-pressed="true"], :hover) { background: var(--th-hair); color: var(--th-ink); }
 
 #notebook-pane .notebook-date-nav button {
   min-width: 36px;
@@ -82,7 +102,7 @@
   font-size: 19px;
 }
 
-.notebook-owner-line {
+.notebook-line {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -107,13 +127,33 @@
 #notebook-pane .notebook-meta button { font-family: var(--th-font-serif); font-style: normal; }
 .notebook-pending { color: var(--th-ink-soft); font-size: 13px; }
 
-#notebook-pane .notebook-strike {
+#notebook-pane .notebook-actions {
+  display: flex;
   flex: none;
-  opacity: 0;
-  font-size: 14px;
+  gap: 12px;
 }
 
-#notebook-pane .notebook-entry:is(:hover, :focus-within) .notebook-strike { opacity: 1; }
+#notebook-pane .notebook-actions button {
+  opacity: 0;
+  font: 14px / var(--notebook-line) var(--th-font-serif);
+}
+
+#notebook-pane .notebook-actions .notebook-delete { color: var(--th-ink-soft); }
+#notebook-pane .notebook-entry:is(:hover, :focus-within) .notebook-actions button { opacity: 1; }
+
+#notebook-delete-confirm {
+  border: 1px solid var(--th-hair);
+  border-radius: 12px;
+  padding: 20px 24px;
+  max-width: min(320px, 85vw);
+  background: var(--th-paper);
+  color: var(--th-ink);
+  font: 15px / 1.6 var(--th-font-serif);
+}
+
+#notebook-delete-confirm::backdrop { background: rgb(0 0 0 / 25%); }
+#notebook-delete-confirm h2 { margin: 0; font-size: 18px; }
+#notebook-delete-confirm form { display: flex; justify-content: flex-end; gap: 16px; }
 
 #notebook-write {
   display: block;

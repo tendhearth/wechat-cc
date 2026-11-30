@@ -70,6 +70,7 @@ export const DESKTOP_CALLS = {
     unseen: call('GET /v1/notebook/unseen', {}),
     seen: call('POST /v1/notebook/seen', { body: t<{ ids: string[] }>() }),
     write: call('POST /v1/notebook/write', { body: t<{ body: string; clientId: string }>() }),
+    delete: call('POST /v1/notebook/delete', { body: t<{ id: string }>() }),
     strike: call('POST /v1/notebook/strike', { body: t<{ id: string; struck: boolean }>() }),
     paper: call('POST /v1/notebook/paper', { body: t<{ paper: NotebookPaperT }>() }),
   },

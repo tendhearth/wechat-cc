@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store'
 import { NotebookBody, NotebookDay, NotebookEntry, NotebookPageResponse, type NotebookEntryT, type NotebookPageResponseT } from '@wechat-cc/protocol'
 import z from 'zod'
+import { keepAfterNotebookDelete, notebookPenAfterDelete } from '../view/notebook'
 
 const options = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY }
 const keys = { page: 'tendhearth.notebook.page.v1', queue: 'tendhearth.notebook.queue.v1', receipts: 'tendhearth.notebook.receipts.v1' } as const
@@ -103,13 +104,21 @@ export function notebookStorage(scope: string, current: () => boolean, multi = f
       const receipts = await readReceipts()
       await save(keys.receipts, [...receipts.filter(row => row.id !== entry.id), entry])
     }),
-    savePage: (page: NotebookPageResponseT) => serial(async () => {
+    savePage: (page: NotebookPageResponseT, authoritative = false) => serial(async () => {
       await save(keys.page, page)
       if (!current()) return
       const receipts = await readReceipts()
       const ids = new Set(page.entries.map(entry => entry.id))
-      const remaining = receipts.filter(row => row.day !== page.day || !ids.has(row.id))
+      const remaining = receipts.filter(row => row.day !== page.day || (!authoritative && !ids.has(row.id)))
       if (remaining.length !== receipts.length) await save(keys.receipts, remaining)
+    }),
+    forgetEntry: (entry: NotebookEntryT) => serial(async () => {
+      if (!current()) return
+      const keep = keepAfterNotebookDelete(entry)
+      const page = await read(await diskKey(keys.page), scope, value => NotebookPageResponse.parse(value))
+      if (page) await save(keys.page, { ...page, pen: notebookPenAfterDelete(page.pen, entry), entries: page.entries.filter(keep) })
+      const receipts = await readReceipts()
+      await save(keys.receipts, receipts.filter(keep))
     }),
     saveQueue: (queue: unknown) => serial(() => save(keys.queue, queue)),
   }

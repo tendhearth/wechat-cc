@@ -551,8 +551,21 @@
                 <button type="button" id="notebook-next" aria-label="后一页" disabled>›</button>
               </div>
               <button type="button" id="notebook-today" hidden>回到今天</button>
-              <button type="button" id="notebook-paper">换成白纸</button>
+              <div id="notebook-paper" role="group" aria-label="纸张">
+                <button type="button" data-paper="plain" aria-label="换成白纸" aria-pressed="false" title="换成白纸"><span data-hg-icon="file" data-hg-size="18"></span></button>
+                <button type="button" data-paper="ruled" aria-label="换成横线" aria-pressed="true" title="换成横线"><span data-hg-icon="file-lines" data-hg-size="18"></span></button>
+              </div>
             </header>
+            <p class="notebook-hint notebook-column">划掉的，CC 不会再看。</p>
+            <dialog id="notebook-delete-confirm" aria-labelledby="notebook-delete-title" aria-describedby="notebook-delete-copy">
+              <h2 id="notebook-delete-title">删掉这一行？</h2>
+              <p id="notebook-delete-copy">删掉后 CC 也看不到了。<span data-cascade hidden>CC 对它的回复也会一起删掉。</span></p>
+              <p data-error role="status" hidden>暂时删不掉，请再试一次。</p>
+              <form method="dialog">
+                <button type="submit" autofocus>取消</button>
+                <button type="button" data-confirm>删除</button>
+              </form>
+            </dialog>
             <div class="notebook-scroll">
               <div class="notebook-sheet">
                 <div class="notebook-column">
