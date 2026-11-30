@@ -23,6 +23,7 @@ import { mountHistoryDialog } from './workbench-history.js'
 import { isAckRequiredError, isUnattendedProvider, mountUnattendedDialog, unattendedLabelSuffix } from './workbench-unattended.js'
 import { isScriptApprovalRequired, mountScriptsApproveDialog, scriptErrorMessage, worktreeScriptsHtml } from './workbench-scripts-approve.js'
 import { escapeWorkbenchHtml, renderWorkbenchMarkdown, renderWorkbenchUserText, renderReadingFile } from './workbench-markdown.js'
+import {changeStandingGoal, listStandingGoals, readStandingGoal, renderStandingGoal, goalStatus} from './standing-goals.js'
 export { escapeWorkbenchHtml, renderWorkbenchMarkdown } from './workbench-markdown.js'
 import { WORKBENCH_CODE_REVIEW_MIME, createReviewDiffBudget, renderReviewFileDiff, renderWorkbenchCodeReview } from './workbench-code-review.js'
 import { renderReviewPanel, returnLessonText, reviewsSignature } from './workbench-review-panel.js'
@@ -83,7 +84,7 @@ function forkHtml(task, providers) {
   if (!others.length) return ''
   return `<p class="wb-worktree wb-fork"><label>同样的要求也交给 <select id="wb-fork-provider" aria-label="另一位执行者">${others.map(p => `<option value="${escapeWorkbenchHtml(p.id)}">${escapeWorkbenchHtml(p.displayName)}</option>`).join('')}</select></label><button type="button" class="wb-new" data-action="worktree-fork">另做一份</button><small>在另一个独立工作区里做，做完挑好的那份合回项目。</small></p>`
 }
-/** @typedef {{id:string,title:string,path:string,workspaceKind?:'managed'|'project',providerId:string,agents?:string[],origin?:string,status:string,createdAt:number,updatedAt:number,error:string|null,writerExit?:'alive'|'unconfirmed',worktree?:{base?:string,baseSha?:string,branch:string,projectPath:string,removed:boolean,merged?:boolean,port?:number,scripts?:import('./workbench-scripts-approve.js').ScriptsView},phase?:string,archivedAt?:number|null,canArchive?:boolean,pendingPermissionCount?:number,pendingQuestionCount?:number,waitingFor?:WaitingFor|null,importedOnly?:boolean,runtime?:RuntimeSnapshot,networkSuspended?:{since:number}|null,until?:{command:string,maxRounds:number,rounds:number,status:'active'|'passed'|'exhausted'|'stopped',lastExit:number|null,stopReason:string|null}}} Task */
+/** @typedef {{id:string,title:string,path:string,workspaceKind?:'managed'|'project',providerId:string,agents?:string[],origin?:string,status:string,createdAt:number,updatedAt:number,error:string|null,writerExit?:'alive'|'unconfirmed',worktree?:{base?:string,baseSha?:string,branch:string,projectPath:string,removed:boolean,merged?:boolean,port?:number,scripts?:import('./workbench-scripts-approve.js').ScriptsView},phase?:string,archivedAt?:number|null,canArchive?:boolean,pendingPermissionCount?:number,pendingQuestionCount?:number,waitingFor?:WaitingFor|null,importedOnly?:boolean,standingGoal?:boolean,summary?:string,runtime?:RuntimeSnapshot,networkSuspended?:{since:number}|null,until?:{command:string,maxRounds:number,rounds:number,status:'active'|'passed'|'exhausted'|'stopped',lastExit:number|null,stopReason:string|null}}} Task */
 /** @typedef {{id:string,type:'command'|'read'|'edit'|'search'|'tool'|'agent',status:'running'|'completed'|'failed'|'cancelled'|'interrupted',label:string,detail?:string,output?:string,parentId?:string,agentIds?:string[]}} WorkbenchActivity */
 /** @typedef {import('./reply-avatar.js').ReplyAttribution & {id:string,taskId:string,kind:'user'|'text'|'tool_call'|'system'|'error',text:string,createdAt:number,attachments?:import('./workbench-attachments.js').Attachment[],sourceId?:string|null,runId?:string,turnId?:string,activity?:WorkbenchActivity,errorCode?:'execution_model_unsupported',diagnostic?:string}} WorkbenchEvent */
 /** @typedef {{id:string,taskId:string,name:string,mime:string,size:number,sha256:string,createdAt:number,approvedAt:number|null}} Artifact */
@@ -109,10 +110,10 @@ function providerLabel(p) {
 /** @typedef {{parallelGroups?:import("@wechat-cc/protocol").MatterParallelGroupT[],terminalParticipants?:Array<{id:string,matterId:string,sessionId:string,displayName?:string,source?:string,code?:string,cwd?:string,activity?:string,connection?:'pending'|'connected',detachedAt:number|null}>,agentRuns?:Array<{matterId:string,executor:string,brief:string,position:number,status:'queued'|'running'|'completed'|'failed'|'cancelled'|'interrupted'}>,notes?:Array<{matterId:string,author:string,text:string}>,agentNames?:Record<string,string>,quotaHandoff?:import('./workbench-quota-handoff.js').Offer|null,execution?:ExecutionChoice,lastExecution?:import('./workbench-execution.js').RunExecution|null,attachments?:import('./workbench-attachments.js').Attachment[],handoffs?:Handoff[],requiresExternalClose?:boolean,source?:NativeSource,task:Task,events:WorkbenchEvent[],artifacts:Artifact[],permissions?:Permission[],continuation?:Continuation,runId?:string,inputMode?:'steer'|'send'|'queue',runtime?:RuntimeSnapshot,questions?:import('./workbench-interaction.js').QuestionRequest[],inputs?:import('./workbench-interaction.js').LiveInput[],version?:number,rewind?:import('./workbench-rewind.js').RewindView}} Detail */
 /** @typedef {{q:string,archived:'exclude'|'only'|'all'}} TaskQuery */
 /** @typedef {{limit:number,total:number,hasMore:boolean,nextCursor:string|null}} TaskPage */
-/** @typedef {{tasks:Task[],providers:Provider[],defaultProvider:string|null,canWechat:boolean,historyProviders?:string[],agentNames?:Record<string,string>,page?:TaskPage,projects?:Array<{id:string,name:string,path:string,providerId:string}>,projectProviders?:Record<string,string>}} ListResult */
+/** @typedef {{tasks:Task[],providers:Provider[],defaultProvider:string|null,canWechat:boolean,standingGoals?:boolean,historyProviders?:string[],agentNames?:Record<string,string>,page?:TaskPage,projects?:Array<{id:string,name:string,path:string,providerId:string}>,projectProviders?:Record<string,string>}} ListResult */
 /** @typedef {import('./workbench-artifact-preview.js').ArtifactPreview|null} Preview */
 /** @typedef {{artifactId:string,paths:string[],comment?:string,notice?:string,restartToken?:string,asLesson?:boolean}} ReviewReturnOpen */
-/** @typedef {{tasks:Task[],providers:Provider[],defaultProvider:string|null,canWechat:boolean,nativeResume?:NativeResume|null,historyProviders?:string[],agentNames?:Record<string,string>,replyAgentNames?:Record<string,string>,selectedId:string|null,loadingId?:string|null,detail:Detail|null,selectedArtifactId:string|null,error:string,detailDisconnected?:boolean,preview:Preview,previewOpen?:boolean,listStatus?:string,listProject?:string,query?:TaskQuery,page?:TaskPage,projects?:Array<{id:string,name:string,path:string,providerId:string}>,projectProviders?:Record<string,string>,loadingMore?:boolean,newScope?:string,version?:number,reviews?:ReviewTurn[],reviewsLoaded?:boolean,reviewsSignature?:string,reviewsError?:boolean,reviewReturnOpen?:ReviewReturnOpen|null,reviewReturnResult?:import('./workbench-review-panel.js').ReviewReturnResult|null,rewindOpen?:import('./workbench-rewind.js').RewindOpen|null,rewindRestoreConfirm?:boolean,lineSelect?:import('./workbench-review-panel.js').LineSelect|null,lineCompose?:import('./workbench-review-panel.js').LineCompose|null,commentsSend?:import('./workbench-review-panel.js').CommentsSend|null}} WorkbenchState */
+/** @typedef {{tasks:Task[],providers:Provider[],defaultProvider:string|null,canWechat:boolean,nativeResume?:NativeResume|null,historyProviders?:string[],agentNames?:Record<string,string>,replyAgentNames?:Record<string,string>,selectedId:string|null,loadingId?:string|null,detail:Detail|null,standingGoal?:Awaited<ReturnType<typeof readStandingGoal>>|null,selectedArtifactId:string|null,error:string,detailDisconnected?:boolean,preview:Preview,previewOpen?:boolean,listStatus?:string,listProject?:string,query?:TaskQuery,page?:TaskPage,projects?:Array<{id:string,name:string,path:string,providerId:string}>,projectProviders?:Record<string,string>,loadingMore?:boolean,newScope?:string,version?:number,reviews?:ReviewTurn[],reviewsLoaded?:boolean,reviewsSignature?:string,reviewsError?:boolean,reviewReturnOpen?:ReviewReturnOpen|null,reviewReturnResult?:import('./workbench-review-panel.js').ReviewReturnResult|null,rewindOpen?:import('./workbench-rewind.js').RewindOpen|null,rewindRestoreConfirm?:boolean,lineSelect?:import('./workbench-review-panel.js').LineSelect|null,lineCompose?:import('./workbench-review-panel.js').LineCompose|null,commentsSend?:import('./workbench-review-panel.js').CommentsSend|null}} WorkbenchState */
 /** @typedef {import('./workbench-window-state.js').Draft} Draft */
 /** @typedef {{invokeWorkbenchApi:(method:'GET'|'POST',path:string,body?:Record<string,unknown>)=>Promise<unknown>,invoke?:(command:string,args:Record<string,unknown>)=>Promise<unknown>,pollMs?:number,confirmUnattended?:()=>Promise<boolean>,confirmScripts?:(config:import('./workbench-scripts-approve.js').ScriptsConfig)=>Promise<boolean>,onMatterViewed?:(task:Task)=>void,onTaskNavigation?:()=>void,onOpenSearchTask?:(id:string)=>Promise<void>,deskSearch?:ReturnType<typeof import('./desk-search.js').createDeskSearch>,preserveNavigationFocus?:()=>boolean,onDelegate?:(draft:import('./task-entry.js').Draft)=>Promise<import('./task-entry.js').EntryResult|null>}} WorkbenchDeps */
 /** @typedef {{path:string,text:string,providerId?:string}} IncomingDraft */
@@ -289,7 +290,7 @@ function renderTask(task, nameOf, selectedId, projectName) {
   const pendingPermissionCount = task.pendingPermissionCount ?? 0
   const pendingQuestionCount = task.pendingQuestionCount ?? 0
   const title = task.title || '未命名任务'
-  const updated = time(task.updatedAt)
+  const updated = task.standingGoal ? '' : time(task.updatedAt)
   const waitingLabel = task.waitingFor?.reason === 'writer_not_closed' ? '等待执行程序退出确认' : task.waitingFor ? '等待前项任务' : ''
   const attention = (pendingPermissionCount > 0 ? `，${pendingPermissionCount} 项权限请求等你确认` : '') + (pendingQuestionCount > 0 ? `，${pendingQuestionCount} 项问题等你回答` : '')
   const waiting = task.waitingFor?.reason === 'writer_not_closed'
@@ -303,7 +304,7 @@ function renderTask(task, nameOf, selectedId, projectName) {
   // 记号与色调只认状态表;小字先写状态词(比表里细一档的照写:等待中、会话保留中、等前项……),再写项目。
   const stateHtml = pending > 0
     ? `<span class="wb-task-attention" data-status="${escapeWorkbenchHtml(statusValue(task))}" aria-label="${escapeWorkbenchHtml(attentionLabel)}" title="${escapeWorkbenchHtml(attentionLabel)}">${escapeWorkbenchHtml(pending > 1 ? `${STATUS_WORDS.waiting} · ${ROW_HINT_WORDS.pendingTotal.replace('{n}', String(pending))}` : STATUS_WORDS.waiting)}</span>`
-    : `<span class="wb-status" data-status="${escapeWorkbenchHtml(statusValue(task))}">${escapeWorkbenchHtml(waitingLabel || (task.importedOnly?TASK_DETAIL_WORDS.imported:statusLabel(task.status, task.runtime, task.phase, task.networkSuspended)))}</span>`
+    : `<span class="wb-status" data-status="${escapeWorkbenchHtml(statusValue(task))}">${escapeWorkbenchHtml(task.summary || waitingLabel || (task.importedOnly?TASK_DETAIL_WORDS.imported:statusLabel(task.status, task.runtime, task.phase, task.networkSuspended)))}</span>`
   const marks = originText ? `<span class="wb-task-marks">${AGENTS.originMarkHtml(task.origin)}${AGENTS.agentAvatarsHtml(agents, { nameOf })}</span>` : AGENTS.agentAvatarsHtml(agents, { nameOf })
   return `<button type="button" class="wb-task now-row ${task.id === selectedId ? 'is-selected' : ''}" data-task-id="${escapeWorkbenchHtml(task.id)}" data-status-key="${workbenchTaskStatusKey(task)}" aria-label="${escapeWorkbenchHtml(accessibleLabel)}"${updated ? ` title="${escapeWorkbenchHtml(`${title} · ${updated}`)}"` : ''}>
     ${statusGlyphHtml(workbenchTaskStatusKey(task))}<span class="wb-task-text"><span class="wb-task-title" title="${escapeWorkbenchHtml(title)}">${escapeWorkbenchHtml(title)}</span>
@@ -513,7 +514,7 @@ export function renderWorkbench(state, interactions, draft, attachmentError='',e
   const chosenContinuation=executionView.restartPreview?(executionView.restartPreview.status==='ready'?executionView.restartPreview.continuation??undefined:{mode:'restart_required'}):detail?.continuation
   const previewError=executionView.restartPreview?.error?`<p class="wb-interaction-error" role="alert">${escapeWorkbenchHtml(executionView.restartPreview.error)} <button type="button" class="wb-new" data-action="retry-continuation-preview">重新读取恢复说明</button></p>`:''
   const controls = detail ? `<div class="wb-controls"><div class="wb-controls-inner">${permissionHtml}${renderWorkbenchQuestions(detail.task.id, detail.questions ?? [], interactions)}${previewError}${renderTaskControls(detail.task.status, chosenContinuation, detail.task.archivedAt,{requiresClose:!!detail.requiresExternalClose,decision:state.nativeResume?.taskId===detail.task.id?state.nativeResume:null,providerName:state.nativeResume?.taskId===detail.task.id?providerNameOf(state)(state.nativeResume.providerId):undefined},{taskId:detail.task.id,providerId:detail.task.providerId,providerName:providerNameOf(state)(detail.task.providerId),runId:detail.runId,inputMode:detail.inputMode,runtime:detail.runtime,...interactions?.inputState(detail.task.id)},draft,attachmentError)}</div></div>` : ''
-  return `<div class="workbench-shell${artifactPanel ? ' has-preview' : ''}"><aside class="wb-sidebar" aria-labelledby="wb-all-title"><header><h2 id="wb-all-title"><span class="wb-search-wide-title" hidden>搜索</span><span class="wb-search-compact-title">搜索事项</span></h2><button type="button" class="wb-delegate" data-action="task-entry" aria-label="交办" title="交办一件事">${icon('add-01', {size:16})}<span aria-hidden="true">交办</span></button></header>${listControls}<div class="wb-task-list">${taskList}</div>${pagination}</aside><main class="wb-main">${directHeader}${taskHeader}${state.error || (detail && state.detailDisconnected) ? `<div class="wb-alerts">${state.error ? `<div class="wb-error" role="alert">${escapeWorkbenchHtml(state.error)}</div>` : ''}${detail && state.detailDisconnected ? '<div class="wb-error" role="status">任务更新暂时中断，正在重新连接。当前显示的是上次收到的内容。<button type="button" class="wb-btn" data-action="refresh">立即重试</button></div>' : ''}</div>` : ''}<div class="wb-content"><div class="wb-content-inner" data-task-focus="${taskFocus}">${content}</div></div>${detail ? '<div class="wb-reading-bar" hidden><button type="button" class="wb-btn" data-action="latest-content">有新内容 ↓</button></div>' : ''}${controls}</main>${artifactPanel}</div>`
+  return `<div class="workbench-shell${artifactPanel ? ' has-preview' : ''}"><aside class="wb-sidebar" aria-labelledby="wb-all-title"><header><h2 id="wb-all-title"><span class="wb-search-wide-title" hidden>搜索</span><span class="wb-search-compact-title">搜索事项</span></h2><button type="button" class="wb-delegate" data-action="task-entry" aria-label="交办" title="交办一件事">${icon('add-01', {size:16})}<span aria-hidden="true">交办</span></button></header>${listControls}<div class="wb-task-list">${taskList}</div>${pagination}</aside><main class="wb-main">${directHeader}${taskHeader}${state.error || (detail && state.detailDisconnected) ? `<div class="wb-alerts">${state.error ? `<div class="wb-error" role="alert">${escapeWorkbenchHtml(state.error)}</div>` : ''}${detail && state.detailDisconnected ? '<div class="wb-error" role="status">任务更新暂时中断，正在重新连接。当前显示的是上次收到的内容。<button type="button" class="wb-btn" data-action="refresh">立即重试</button></div>' : ''}</div>` : ''}<div class="wb-content"><div class="wb-content-inner" data-task-focus="${taskFocus}">${state.standingGoal ? renderStandingGoal(state.standingGoal) : content}</div></div>${detail ? '<div class="wb-reading-bar" hidden><button type="button" class="wb-btn" data-action="latest-content">有新内容 ↓</button></div>' : ''}${controls}</main>${artifactPanel}</div>`
 }
 
 /** @param {{invokeWorkbenchApi:WorkbenchDeps['invokeWorkbenchApi'],render:(state:WorkbenchState)=>void,initialScope?:string|null,initialQuery?:TaskQuery,initialList?:Partial<ListResult>,initialPages?:number,readSearchList?:(query:URLSearchParams)=>Promise<unknown>,listOnly?:boolean,isTaskVisible?:()=>boolean,patchLive?:(changed:WorkbenchEvent[])=>boolean}} deps */
@@ -656,6 +657,18 @@ export function createWorkbenchController(deps) {
       let pages = 1
       try {
         result = /** @type {ListResult} */ (await listTasks())
+        const q = state.query?.q.toLowerCase()
+        const goals = result.standingGoals && state.query?.archived !== 'only' ? await listStandingGoals(deps.invokeWorkbenchApi) : []
+        const goalTasks = goals.filter(goal =>
+          !q || goal.definition.title.toLowerCase().includes(q) || String(goal.id) === q).map(goal => {
+          const project = result.projects?.find(p => p.id === goal.projectId)
+          return {id:goal.matterId,title:goal.definition.title,path:project?.path ?? '',providerId:project?.providerId ?? '',
+            status:goal.state === 'running' ? 'running' : goal.state === 'queued' ? 'queued' : 'completed',
+            createdAt:0,updatedAt:0,error:null,standingGoal:true,
+            ...(goal.state === 'decision' ? {pendingQuestionCount:1} : {}),
+            summary:goal.reason ?? goalStatus[goal.state]}
+        })
+        if (goalTasks.length) result = {...result,tasks:dedupe([...goalTasks,...result.tasks])}
         if (!alive || request !== listRequest) return
         while (pages < loadedPages && result.page?.hasMore && result.page.nextCursor) {
           const next = /** @type {ListResult} */ (await listTasks(result.page.nextCursor))
@@ -726,7 +739,22 @@ export function createWorkbenchController(deps) {
       if (!state.detail) { state.loadingId = id; paint() }
       /** @type {Detail} */
       let result
-      try { result = /** @type {Detail} */ (await v1(deps.invokeWorkbenchApi, V1.workbench.task, { query: { id: id } })) }
+      try {
+        if (state.tasks.some(task => task.id === id && task.standingGoal) || state.standingGoal?.goal.matterId === id) {
+          const goal = await readStandingGoal(deps.invokeWorkbenchApi,id)
+          if (!alive || request !== detailRequest || desiredId !== id) return
+          if (goal?.goal?.matterId !== id) throw Error('目标暂时读不到。')
+          state.standingGoal = goal
+          state.detail = null
+          state.selectedId = id
+          state.loadingId = null
+          state.error = ''
+          desiredId = null
+          paint()
+          return
+        }
+        result = /** @type {Detail} */ (await v1(deps.invokeWorkbenchApi, V1.workbench.task, { query: { id: id } }))
+      }
       catch (error) {
         if (!alive || request !== detailRequest || desiredId !== id) return
         desiredId = null
@@ -740,6 +768,7 @@ export function createWorkbenchController(deps) {
       desiredId = null
       state.loadingId = null
       if (artifactsSignature(state.detail) !== artifactsSignature(result)) state.reviewsLoaded = false
+      state.standingGoal = null
       state.detail = result
       if (deps.isTaskVisible?.()!==false && /^[a-f0-9]{8}$/.test(id)) void v1(deps.invokeWorkbenchApi, V1.matter.seen, { body: { id } }).catch(() => {})
       state.detailDisconnected = false
@@ -755,7 +784,7 @@ export function createWorkbenchController(deps) {
       if (liveVersioned) livePoll.start(id, state.version)
     },
     /** @param {string} [path] */
-    newTask(path) { detailRequest++; livePoll.stop(); forgetReviews(); desiredId = null; failedTarget = null; state.error = ''; composingNewTask = true; state.newScope = path ? `new:${path}` : 'new'; state.selectedId = null; state.loadingId = null; state.detail = null; state.selectedArtifactId = null; state.previewOpen = false; state.preview = null; paint() },
+    newTask(path) { detailRequest++; livePoll.stop(); forgetReviews(); desiredId = null; failedTarget = null; state.error = ''; composingNewTask = true; state.newScope = path ? `new:${path}` : 'new'; state.selectedId = null; state.loadingId = null; state.detail = null; state.standingGoal = null; state.selectedArtifactId = null; state.previewOpen = false; state.preview = null; paint() },
     destroy() { alive = false; livePoll.stop(); detailRequest++; listRequest++ },
     /** 面板被藏起来时停掉这条长连接,重新露面再接上。 */
     liveActive: () => livePoll.active,
@@ -1359,6 +1388,22 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
       })
     }
   }
+  /** @param {import('@wechat-cc/protocol').StandingGoalAction|FormData} change */
+  const saveStandingGoal = async change => {
+    const goal = controller.state.standingGoal?.goal
+    if (!goal || busy.has(`goal:${goal.id}`)) return
+    const key = `goal:${goal.id}`
+    busy.add(key)
+    try {
+      await changeStandingGoal(deps.invokeWorkbenchApi, goal, change)
+      if (alive && controller.getTargetTaskId() === goal.matterId) await controller.refresh({force:true})
+    } catch (error) {
+      if (alive && controller.getTargetTaskId() === goal.matterId) {
+        controller.state.error = error instanceof Error ? error.message : '请刷新目标，再核对这次操作。'
+        controller.paint()
+      }
+    } finally { busy.delete(key) }
+  }
   /** @param {Event} event */
   const onClick = async event => {
     pendingOutcomeDiscovery.delete(renderedScope)
@@ -1381,6 +1426,9 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
       return
     }
     let action = target.dataset.action
+    if (action === 'standing-goal-pause') return saveStandingGoal('pause')
+    if (action === 'standing-goal-resume') return saveStandingGoal('resume')
+    if (action === 'standing-goal-end') return saveStandingGoal('end')
     if(action==='terminal-detach'&&target.dataset.participationId){
       target.disabled=true
       try{await v1(deps.invokeWorkbenchApi,V1.cli.detach,{body:{participationId:target.dataset.participationId}});await controller.refresh({force:true})}catch(error){target.disabled=false;fail(error)}
@@ -1824,6 +1872,7 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     event.preventDefault()
     const form = event.target instanceof Element && event.target.tagName === 'FORM' ? /** @type {HTMLFormElement} */ (event.target) : null
     if (!form) return
+    if (form.id === 'wb-standing-goal-form') return saveStandingGoal(new FormData(form))
     if (thingStopped() && form.matches('.wb-followup, [data-action="answer-question"]')) return
     if (form.dataset.action === 'answer-question') return answerQuestion(form.dataset.ownerTask, form.dataset.requestId)
     // 行评论:存草稿(新建带客户端 id,改只带 id + 正文);被拒的原因留在输入框里,字不丢

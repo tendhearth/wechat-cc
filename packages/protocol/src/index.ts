@@ -77,3 +77,4 @@ export * from './approval-lookup'
 export { usageWindowDisplay } from './subscription-usage-display.js'
 
 export * from './phone-join'
+export type { StandingGoalDefinition, StandingGoalState, StandingGoalAction, StandingGoalError, StandingGoal } from './standing-goals'

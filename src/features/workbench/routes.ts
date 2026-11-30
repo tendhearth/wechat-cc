@@ -166,7 +166,7 @@ export function workbenchRoutes(deps: WorkbenchRoutesDeps): RouteTable {
       if(!value||typeof value.id!=='string'||!TASK_ID.test(value.id)||typeof value.requestId!=='string'||!REQUEST_ID.test(value.requestId))return invalid()
       try{deps.workbench.withdrawInput(value.id,value.requestId);return{status:200,body:{ok:true}}}catch(err){return mappedError(err)}
     },
-    'GET /v1/workbench': async query => {
+    'GET /v1/workbench': async (query, _body, caller) => {
       for(const key of ['q','archived','limit','cursor'])if(query.getAll(key).length>1)return invalid()
       const q=query.get('q')?.trim(),archived=query.get('archived'),rawLimit=query.get('limit'),cursor=query.get('cursor')
       if((q!==undefined && q.length>200) || (archived!==null && !['exclude','only','all'].includes(archived)) ||
@@ -176,7 +176,10 @@ export function workbenchRoutes(deps: WorkbenchRoutesDeps): RouteTable {
         ...(q!==undefined ? {q} : {}),...(archived!==null ? {archived:archived as WorkbenchListQuery['archived']} : {}),
         ...(rawLimit!==null ? {limit:Number(rawLimit)} : {}),...(cursor!==null ? {cursor} : {}),
       }
-      try {return {status:200,body:await (Object.keys(filters).length ? deps.workbench.list(filters) : deps.workbench.list())}}
+      try {
+        const result = await (Object.keys(filters).length ? deps.workbench.list(filters) : deps.workbench.list())
+        return {status:200,body:caller?.origin === 'operator' && !caller.client ? {...result,standingGoals:true} : result}
+      }
       catch(err){return mappedError(err)}
     },
 

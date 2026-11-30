@@ -105,7 +105,7 @@ function fakeAccountEndpoint() {
   }
 }
 
-export function startFakeInternet(): FakeInternet {
+export function startFakeInternet({probeReachable = true} = {}): FakeInternet {
   const hits = new Map<string, number>()
   const account = fakeAccountEndpoint()
   const server: Server = serve({
@@ -115,7 +115,7 @@ export function startFakeInternet(): FakeInternet {
       const path = url.pathname
       hits.set(path, (hits.get(path) ?? 0) + 1)
       if (path.startsWith('/v1/') || path === '/.well-known/jwks.json') return account(req, url)
-      if (path === '/generate_204') return new Response(null, { status: 204 })
+      if (path === '/generate_204') return new Response(null, { status: probeReachable ? 204 : 503 })
       // TEST-NET-3(RFC 5737),不是谁真的地址
       if (path === '/ip') return new Response('203.0.113.7', { headers: { 'content-type': 'text/plain' } })
       // http_tts:回一段假的音频字节(daemon 只转发,不解码)

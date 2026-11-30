@@ -12,7 +12,7 @@
 // `boot-api failed at init (required): … called ctx.late('wired') but 'wired' is not in its lazy`,就是 #729 在真机上的样子。
 // 后加的几条各自的红 / 绿写在 README 的场景表下面。
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -2568,3 +2568,134 @@ it('runs the App join client through paired-phone approval and ordinary device a
     paired.dispose()
   }
 })
+
+it.skipIf(process.platform==='win32')('standing goals: confirms, dispatches two rounds, keeps evidence and stops across restart', async () => {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(),'standing-goal-sandbox-')))
+  const source = join(scratch,'source'), repo = join(scratch,'clone')
+  const git = (cwd: string, ...args: string[]) => execFileSync('git',
+    ['-c','core.hooksPath=/dev/null','-c','user.name=Sandbox','-c','user.email=sandbox@example.invalid',...args],{cwd,stdio:'pipe'})
+  mkdirSync(source)
+  git(source,'init','-q','-b','main')
+  writeFileSync(join(source,'page.txt'),'old\n')
+  writeFileSync(join(scratch,'outside.txt'),'private\n')
+  symlinkSync(join(scratch,'outside.txt'),join(source,'link.txt'))
+  git(source,'add','.'); git(source,'commit','-qm','fixture')
+  git(scratch,'clone','-q','--local',source,repo)
+  let clock=Date.parse('2026-11-30T14:00:00Z')
+  let send: 'write'|'link'|'shell'|'hold' = 'write'
+  const requests: string[] = []
+  const transport: NonNullable<RealShapedOpts['standingGoalTransport']> = {
+    provider:'claude',
+    admit:()=>true,
+    recover:async()=> 'unaccepted',
+    async run(input) {
+      requests.push(input.requestId)
+      if (send==='hold') {
+        if (!input.signal.aborted) await new Promise<void>(ok=>input.signal.addEventListener('abort',()=>ok(),{once:true}))
+        return {receipt:'stopped'}
+      }
+      if (send==='shell') input.tool({tool:'Bash'})
+      input.tool({tool:'Write',path:send==='link'?'link.txt':'page.txt',content:'round '+requests.length+'\n'})
+      return {receipt:'sandbox:'+requests.length,review:requests.length===2}
+    },
+  }
+  const options: RealShapedOpts={standingGoalTransport:transport,standingGoalsNow:()=>clock,standingGoalsIntervalMs:150,machineIdleS:600}
+  let daemon: RealShapedDaemon | undefined
+  let kept: string | undefined
+  try {
+    const active=daemon=await startRealShapedDaemon(options)
+    const api = async <T>(method: 'GET'|'POST', path: string, body?: unknown, useFile=false) => {
+      const paths=readJsonFile<{baseUrl:string;operatorTokenFilePath:string;tokenFilePath:string}>(join(daemon!.stateDir,'internal-api-info.json'))
+      const response=await fetch(paths.baseUrl+path,{method,headers:{authorization:'Bearer '+readFileSync(useFile?paths.tokenFilePath:paths.operatorTokenFilePath,'utf8').trim(),'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})})
+      return {status:response.status,body:await response.json() as T}
+    }
+    const projectCall=await api('POST','/v1/workbench/project',{path:repo,name:'goal-sandbox',providerId:'claude'})
+    expect(projectCall.status).toBe(200)
+    const projectId=active.query<{id:string}>('SELECT id FROM workbench_projects WHERE path=?',repo)[0]!.id
+    type Goal = import('@wechat-cc/protocol').StandingGoal
+    type Detail = {goal:Goal;receipt?:{request_id:string;outcome:string;evidence:string}}
+    const goalDetail=async (id:number)=>(await api<Detail>('GET','/v1/standing-goal?id='+id)).body
+    const config=join(active.stateDir,'standing-goals.json')
+    const permissions=join(active.stateDir,'permission-rules.json')
+    const rules=(tools:string[])=>writeFileSync(permissions,JSON.stringify({version:1,enabled:true,rules:tools.map(tool=>({id:tool,when:{tool},then:'allow'}))}))
+    const turnCount=()=>daemon!.query<{n:number}>('SELECT count(*) n FROM standing_goal_rounds')[0]!.n
+    const create=(requestId:string)=>api<{goal:Goal}>('POST','/v1/standing-goal/create',{
+      requestId,projectId,original:'改沙盒首页',definition:{title:requestId,understanding:'改沙盒首页',conditions:['主人看对照'],deadline:null,roundsPerDay:2,scope:'.'},
+    })
+    expect((await create('disabled-request')).status).toBe(409)
+    expect((await api('GET','/v1/standing-goals',undefined,true)).status).toBe(403)
+    writeFileSync(config,'{"enabled":true}')
+    rules(['Write','Snapshot'])
+    active.sendText(active.owner,'目标 [goal-sandbox] 改沙盒首页')
+    const preview=await active.waitForOutbound(ms=>texts(ms,active.owner).some(t=>t.includes('目标 确认')),10_000)
+    expect(texts(preview,active.owner).join('\n')).toContain('完成条件')
+    expect(turnCount()).toBe(0)
+    active.sendText(active.owner,'目标 改草稿 条件 主人核对首页')
+    const revised=await active.waitForOutbound(ms=>texts(ms,active.owner).some(t=>t.includes('主人核对首页')&&t.includes('目标 确认')),10_000)
+    const confirmation=texts(revised,active.owner).find(t=>t.includes('主人核对首页'))!.match(/目标 确认 ([a-f0-9]+)/)![1]
+    active.sendText(active.owner,'目标 确认 '+confirmation)
+    await expect.poll(()=>active.health().then(h=>h.guard.safe),{timeout:12_000}).toBe(true)
+    await expect.poll(()=>goalDetail(1).then(r=>r.receipt?.outcome),{timeout:12_000}).toBe('no_progress')
+    expect(turnCount()).toBe(1)
+    clock+=5*60_000+1
+    await expect.poll(()=>goalDetail(1).then(r=>r.goal?.state),{timeout:12_000}).toBe('review')
+    const reviewed=await goalDetail(1)
+    expect(reviewed.receipt?.evidence).toContain('round 2')
+    expect(readFileSync(join(repo,'page.txt'),'utf8')).toBe('old\n')
+    expect(new Set(requests).size).toBe(2)
+    expect(turnCount()).toBe(2)
+    expect(JSON.stringify((await api('GET','/v1/matter?id='+reviewed.goal.matterId)).body)).not.toContain('主人核对首页')
+
+    rules(['Snapshot'])
+    const decision=(await create('no-owner-rule')).body.goal
+    await expect.poll(()=>goalDetail(decision.id).then(r=>r.goal?.state)).toBe('decision')
+    expect((await goalDetail(decision.id)).goal.reason).toContain('放行规则')
+    rules(['Write','Snapshot','Bash'])
+    send='link'
+    const linked=(await create('outside-link')).body.goal
+    await expect.poll(()=>goalDetail(linked.id).then(r=>r.goal?.state)).toBe('decision')
+    expect(readFileSync(join(scratch,'outside.txt'),'utf8')).toBe('private\n')
+    send='shell'
+    const shell=(await create('shell-external')).body.goal
+    await expect.poll(()=>goalDetail(shell.id).then(r=>r.goal?.reason)).toContain('前台处理')
+    expect(turnCount()).toBe(5)
+
+    clock+=24*60*60_000
+    send='hold'
+    const stopped=(await create('stop-and-restart')).body.goal
+    await expect.poll(()=>requests.length).toBe(6)
+    const stop={id:stopped.id,expectedVersion:stopped.version,requestId:'owner-stop-round',action:'pause'}
+    expect((await api<Detail>('POST','/v1/standing-goal/control',stop)).body.goal.state).toBe('paused')
+    kept=active.stateDir
+    await active.stop({keepState:true})
+    daemon=undefined
+    daemon=await startRealShapedDaemon({...options,stateDir:kept})
+    kept=undefined
+    expect((await goalDetail(stopped.id)).goal.state).toBe('paused')
+    const worktree=(await goalDetail(stopped.id)).goal.workspace!
+    writeFileSync(join(worktree,'page.txt'),'external edit\n')
+    clock+=5*60_000+1
+    const resume={id:stopped.id,expectedVersion:stopped.version+1,requestId:'owner-resume-round',action:'resume'}
+    expect((await api<Detail>('POST','/v1/standing-goal/control',resume)).body.goal.state).toBe('queued')
+    await expect.poll(()=>goalDetail(stopped.id).then(r=>r.goal?.reason),{timeout:12_000}).toContain('未归属')
+    expect(requests).toHaveLength(6)
+    expect(readFileSync(join(worktree,'page.txt'),'utf8')).toBe('external edit\n')
+    kept=daemon.stateDir
+    await daemon.stop({keepState:true})
+    daemon=undefined
+    daemon=await startRealShapedDaemon({...options,stateDir:kept,probeReachable:false})
+    kept=undefined
+    await expect.poll(()=>daemon!.internet.hits('/generate_204'),{timeout:12_000}).toBeGreaterThan(0)
+    const offline=(await create('network-unavailable')).body.goal
+    const total=turnCount()
+    expect((await daemon.health()).guard).toMatchObject({enabled:true,safe:false})
+    await new Promise(resolve=>setTimeout(resolve,475))
+    expect((await goalDetail(offline.id)).goal.state).toBe('queued')
+    expect(turnCount()).toBe(total)
+    expect(unexpectedOutbound(daemon.fence.blocked())).toEqual([])
+  } finally {
+    await daemon?.stop()
+    if(kept)removeTempDir(kept)
+    removeTempDir(scratch)
+  }
+}, 70_000)
