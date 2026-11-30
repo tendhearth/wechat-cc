@@ -4,6 +4,7 @@
 // - GOOGLE_SERVICES_JSON:EAS 的文件型环境变量,或本地 apps/app/google-services.json(都不进 git);没有 ⇒ 安卓拿不到 FCM token(显示「不可用」)
 // - 通用链接 / App Links:开发构建(apnsEnv=development)多认 staging 中继(plugins/with-app-links.js)
 // - TENDHEARTH_UITESTS=1:加真机验收的 XCUITest target(plugins/with-ios-uitests.js,只给 scripts/device-e2e.ts 用;平常构建没有它)
+// - TENDHEARTH_ACCOUNT_ENABLED=1 在发布构建显式打开 App 账号入口。TENDHEARTH_ACCOUNT_ORIGIN 仅在开发与真机验收构建可改源。
 // - 分享给 CC:expo-share-intent 的参数与 EAS 扩展登记在 plugins/share-intent.js(iOS 分享扩展 + App Group;安卓 SEND intent-filter)
 // keychain-access-groups 只在 plugins/with-ios-notify.js 声明(裁决 C7),这里不写 ios.entitlements。
 const fs = require('fs')
@@ -16,6 +17,11 @@ module.exports = ({ config }) => {
   const team = process.env.APPLE_TEAM_ID || '9Y6JAPDP7A'
   const apnsEnv = process.env.TENDHEARTH_APNS_ENV === 'production' ? 'production' : 'development'
   const dev = apnsEnv !== 'production'
+  const e2eBuild = process.env.TENDHEARTH_UITESTS === '1'
+  const accountOrigin = process.env.TENDHEARTH_ACCOUNT_ORIGIN
+  if (!dev && !e2eBuild && accountOrigin && accountOrigin !== 'https://account.tendhearth.com') {
+    throw new Error('TENDHEARTH_ACCOUNT_ORIGIN must be https://account.tendhearth.com for release builds.')
+  }
   const localGs = path.join(__dirname, 'google-services.json')
   const gs = process.env.GOOGLE_SERVICES_JSON || (fs.existsSync(localGs) ? './google-services.json' : undefined)
   const bundleId = config.ios.bundleIdentifier
@@ -32,13 +38,15 @@ module.exports = ({ config }) => {
       './plugins/with-ios-scene',
       ['./plugins/with-app-links', { dev }],
       ['expo-share-intent', share.shareIntentParams(bundleId)],
-      ...(process.env.TENDHEARTH_UITESTS === '1' ? [['./plugins/with-ios-uitests', { teamId: team }]] : []),
+      ...(e2eBuild ? [['./plugins/with-ios-uitests', { teamId: team }]] : []),
     ],
     extra: {
       ...(config.extra || {}),
       apnsEnv,
+      ...(process.env.TENDHEARTH_ACCOUNT_ENABLED === '1' ? { accountEnabled: true } : {}),
+      ...(accountOrigin ? { accountOrigin } : {}),
       // 真机验收构建(TENDHEARTH_UITESTS=1,Release 包 + 沙盒 APNs):像开发构建一样认自定义 scheme / staging 配对链接与 dev-e2e 页(src/e2e-build.ts)
-      ...(process.env.TENDHEARTH_UITESTS === '1' ? { e2eBuild: true } : {}),
+      ...(e2eBuild ? { e2eBuild: true } : {}),
       keychainGroup: `${team}.${SHARED_GROUP}`,
       eas: {
         ...((config.extra && config.extra.eas) || {}),

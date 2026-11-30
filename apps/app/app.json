@@ -14,6 +14,7 @@
     "ios": {
       "bundleIdentifier": "com.tendhearth.app",
       "buildNumber": "9",
+      "usesAppleSignIn": true,
       "config": { "usesNonExemptEncryption": false }
     },
     "android": {
@@ -47,6 +48,7 @@
       ],
       "expo-localization",
       "expo-secure-store",
+      "expo-apple-authentication",
       [
         "expo-camera",
         {

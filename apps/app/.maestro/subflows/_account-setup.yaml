@@ -1,0 +1,25 @@
+appId: com.tendhearth.app
+---
+- runFlow: _start.yaml
+- tapOn:
+    id: welcome-look-first
+- tapOn:
+    id: topbar-settings
+- scrollUntilVisible:
+    element:
+      id: settings-account-toggle
+- assertVisible:
+    id: settings-account-toggle
+- openLink: "tendhearth://dev-e2e?op=${ACCOUNT_FIXTURE}"
+- runFlow: _open-link-guard.yaml
+- extendedWaitUntil:
+    visible:
+      id: dev-e2e-account-ready
+    timeout: 10000
+- tapOn:
+    id: dev-e2e-account-ready
+- scrollUntilVisible:
+    element:
+      id: settings-account-toggle
+- tapOn:
+    id: settings-account-toggle

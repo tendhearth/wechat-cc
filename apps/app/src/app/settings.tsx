@@ -1,4 +1,6 @@
 import Constants from 'expo-constants'
+import { ACCOUNT_ENABLED } from '../account/native'
+import { AccountPanel } from '../ui/AccountPanel'
 import { useRouter } from 'expo-router'
 import { useRef, useState } from 'react'
 import { Alert, Pressable, ScrollView, View } from 'react-native'
@@ -28,7 +30,7 @@ export default function Settings() {
   const conn = useConnection()
   const { backend, resetDemo } = useBackendCtx()
   const { langOverride, setLangOverride, setSeenWelcome, forgetPairing } = useSession()
-  const [panel, setPanel] = useState<'language' | 'notifications' | 'privacy' | 'about' | null>(null)
+  const [panel, setPanel] = useState<'language' | 'notifications' | 'privacy' | 'about' | 'account' | null>(null)
   const [unpairing, setUnpairing] = useState(false)
   const push = usePush()
   const [testing, setTesting] = useState(false)
@@ -105,6 +107,8 @@ export default function Settings() {
         </> : null}
         {!demo ? <LinkRow style={rowStyle} icon="device" testID="settings-devices" label={st(lang, 'devices')} onPress={() => router.push('/devices')} /> : null}
         {heading(st(lang, 'preferences'))}
+        {ACCOUNT_ENABLED ? disclosure('account', t(lang, 'account.title'), 'lock') : null}
+        {ACCOUNT_ENABLED && panel === 'account' ? <AccountPanel /> : null}
         {disclosure('language', t(lang, 'settings.language'), 'globe', choices.find(choice => choice.v === langOverride)?.label)}
         {panel === 'language' ? <View testID="settings-language" accessibilityRole="radiogroup" style={{ paddingLeft: space.xl }}>
           {choices.map(o => <ChoiceRow key={o.id} testID={`settings-language-${o.id}`} label={o.label} on={langOverride === o.v} onPress={() => setLangOverride(o.v)} />)}

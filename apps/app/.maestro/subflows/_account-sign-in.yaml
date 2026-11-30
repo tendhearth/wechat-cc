@@ -1,0 +1,20 @@
+appId: com.tendhearth.app
+---
+- scrollUntilVisible:
+    element:
+      id: account-browser-login
+- tapOn:
+    id: account-browser-login
+- scrollUntilVisible:
+    element:
+      id: account-device-code
+- assertVisible: "ABCD-EFGH"
+- scrollUntilVisible:
+    element:
+      id: account-open-browser
+- tapOn:
+    id: account-open-browser
+- scrollUntilVisible:
+    element:
+      id: account-email
+- assertVisible: "owner@example.test"

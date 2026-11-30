@@ -157,6 +157,9 @@ node apps/desktop/scripts/macmini-ui.mjs app-prepare  # 只准备公开依赖，
 node apps/desktop/scripts/macmini-ui.mjs app-build
 node apps/desktop/scripts/macmini-ui.mjs app-maestro terminal-sessions
 node apps/desktop/scripts/macmini-ui.mjs app-maestro push-open
+node apps/desktop/scripts/macmini-ui.mjs app-maestro account-login
+node apps/desktop/scripts/macmini-ui.mjs app-maestro account-empty
+node apps/desktop/scripts/macmini-ui.mjs app-maestro account-relogin
 node apps/desktop/scripts/macmini-ui.mjs app-maestro cc-acts
 node apps/desktop/scripts/macmini-ui.mjs app-maestro all
 ```

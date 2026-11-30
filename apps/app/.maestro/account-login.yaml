@@ -1,0 +1,55 @@
+# Offline account service with one computer. Pairing remains available after logout.
+appId: com.tendhearth.app
+env:
+  ACCOUNT_FIXTURE: account-list
+---
+- runFlow: subflows/_account-setup.yaml
+- scrollUntilVisible:
+    element:
+      id: account-browser-login
+- tapOn:
+    id: account-browser-login
+- scrollUntilVisible:
+    element:
+      id: account-cancel
+- tapOn:
+    id: account-cancel
+- assertNotVisible:
+    id: account-device-code
+- scrollUntilVisible:
+    element:
+      id: account-browser-login
+    direction: UP
+- runFlow: subflows/_account-sign-in.yaml
+- scrollUntilVisible:
+    element:
+      id: account-computer-raaaaaaaaaaaaaaaaaaaaaaaaaa
+- assertVisible: "Mac mini"
+- tapOn:
+    id: account-computer-raaaaaaaaaaaaaaaaaaaaaaaaaa
+- assertVisible:
+    id: account-computer-detail
+- assertVisible: "还需要配对|Pairing needed"
+- takeScreenshot: account-computer-detail
+- tapOn:
+    id: account-computer-back
+- scrollUntilVisible:
+    element:
+      id: account-logout
+- tapOn:
+    id: account-logout
+- scrollUntilVisible:
+    element:
+      id: account-browser-login
+    direction: UP
+- assertNotVisible:
+    id: account-email
+- scrollUntilVisible:
+    element:
+      id: settings-pair-now
+- tapOn:
+    id: settings-pair-now
+- extendedWaitUntil:
+    visible:
+      id: pair-scan
+    timeout: 10000

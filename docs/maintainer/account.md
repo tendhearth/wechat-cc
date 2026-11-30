@@ -15,6 +15,12 @@ B 步的账号功能默认关闭。联调 staging 时，在 daemon 的 `agent-co
 
 生产账号服务和 App 的 C 步都上线后再修改缺省值。
 
+## App 账号开关
+
+开发构建与 `TENDHEARTH_UITESTS=1` 的原生验收构建可在设置中打开「Tendhearth 账号」。发布构建默认隐藏，构建时设 `TENDHEARTH_ACCOUNT_ENABLED=1` 才显示。默认账号源为 `https://account.tendhearth.com`，开发与验收构建可用 `TENDHEARTH_ACCOUNT_ORIGIN` 指向 `https://account-staging.tendhearth.com` 或 HTTP 回环源。
+
+iOS 用 `expo-apple-authentication` 插件声明 Sign in with Apple 能力。发布前用对应的 App ID 与描述文件验证系统授权。Google 与邮箱走浏览器同一授权页。用户确认后回到 App。账号会话放在手机私有 SecureStore，已有扫码配对独立保留。账号目录的电脑详情显示配对状态和加入日期。
+
 ## 本地运行
 
 先在仓库根目录执行 `bun install --frozen-lockfile`，再运行以下命令。测试在本地 workerd 中通过正式迁移建 D1，Apple、Google、Resend、SES 和 Turnstile Siteverify 都由假服务响应。
@@ -100,6 +106,7 @@ Google Workspace 地址被回收再分配时，签名的 `hd` 无法区分前后
 
 ## 上线前待办
 
+- 公开打开 App 账号开关前，改写 `apps/app/web/privacy/` 里「App 没有账号」和 App 设置里「只在手机和电脑之间传输」的说法，说明登录与电脑目录会访问账号服务。
 - R2 设备授权的手动入口应先展示短码对应的目标设备，供用户核对后再确认授权。
 - R3 已实现发码入口 Turnstile。上线前需在 Cloudflare 后台为 `account.tendhearth.com` 和 `account-staging.tendhearth.com` 分别创建小部件，填写对应环境的 `TURNSTILE_SITE_KEY` 并上传 `TURNSTILE_SECRET`。 [Cloudflare 小部件配置](https://developers.cloudflare.com/turnstile/get-started/widget-management/dashboard/)
 - R4 在 B / C 步接入客户端重认证。刷新结果不明时，客户端需要重新登录来恢复会话。
