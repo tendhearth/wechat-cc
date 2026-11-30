@@ -25,7 +25,7 @@ type Session = {
   canPair(id: string): boolean
   isCurrent(epoch: number): boolean
   bindStop(stop: () => void): () => void
-  setPaired(r: PairingRecord, epoch?: number): Promise<void>
+  setPaired(r: PairingRecord, epoch?: number, stillCurrent?: () => boolean): Promise<void>
   hasStoredCredential(r: PairingRecord): Promise<boolean>
   /** 被电脑撤销:只清钥匙串(配对记录 + 推送密钥);内存里的配对留着,后端停在 revoked,页面显示最后同步的内容 + 重新配对。 */
   dropStoredPairing(captured?: PairingRecord | null, epoch?: number): void
@@ -198,11 +198,16 @@ export function SessionProvider({ children, store, push, inputs, multi, onRemove
       const stored = await store.load()
       return stored !== null && sameCredential(stored, r)
     },
-    async setPaired(r, epoch = operation.current) {
+    async setPaired(r, epoch, stillCurrent) {
       if (multi) {
-        await serialize(() => {
-          if (!isCurrent(epoch)) throw new PairingChangedBeforeSave()
-          return transition(() => multi.save(r), listed.current.find(p => p.daemonId === r.daemonId))
+        const at = epoch ?? operation.current
+        await serialize(async () => {
+          if (!isCurrent(at)) throw new PairingChangedBeforeSave()
+          const previous = listed.current.find(p => p.daemonId === r.daemonId)
+          if (stillCurrent && (!stillCurrent() || (previous && !sameCredential(previous, r)))) {
+            throw new Error('pairing_changed')
+          }
+          await transition(() => multi.save(r, stillCurrent), previous)
         })
         return
       }

@@ -182,7 +182,7 @@ process.exit(result.status ?? 1);
   if (!available.length || (flow !== 'all' && !available.includes(flow))) throw Error('Requested Maestro flow is absent from the snapshot')
   if (available.some(name => !APP_FLOWS.includes(name))) throw Error('Snapshot has unregistered Maestro flows; update the allowlist first')
   const flows = flow === 'all' ? available.sort() : [flow]
-  if (!accountEnabled && flows.some(name => name.startsWith('computers-'))) throw Error('Computer flows require appAccountEnabled in the lab config and a matching build')
+  if (!accountEnabled && flows.some(name => name.startsWith('computers-') || name === 'account-join-waiting' || name === 'phone-join-approval')) throw Error('Computer and phone join flows require appAccountEnabled in the lab config and a matching build')
   const results = []
   try {
     if (device.state !== 'Booted') await execute('simulator-boot', '/usr/bin/xcrun', [...sim, 'boot', udid])

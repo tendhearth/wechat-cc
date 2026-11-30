@@ -51,18 +51,21 @@ function patchAppGradle(text, version) {
 }
 
 /** 目标目录整个重建(只放我们的文件):源码删了、改名了,旧的不会留在 android/ 里。 */
-function copySources(androidRoot) {
+function copySources(androidRoot, accountEnabled = false) {
   const dest = path.join(androidRoot, 'app', 'src', 'main', 'java', 'com', 'tendhearth', 'app', 'push')
   fs.rmSync(dest, { recursive: true, force: true })
   fs.mkdirSync(dest, { recursive: true })
   for (const dir of [CORE, ANDROID_ONLY]) {
     for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.kt'))) fs.copyFileSync(path.join(dir, f), path.join(dest, f))
   }
-  fs.writeFileSync(path.join(dest, 'PushStrings.kt'), kotlinSource(loadStrings()))
+  fs.writeFileSync(path.join(dest, 'PushStrings.kt'), kotlinSource(loadStrings(), accountEnabled))
 }
 
 function withAndroidPush(config) {
-  config = withDangerousMod(config, ['android', c => { copySources(c.modRequest.platformProjectRoot); return c }])
+  config = withDangerousMod(config, ['android', c => {
+    copySources(c.modRequest.platformProjectRoot, c.extra?.accountEnabled === true)
+    return c
+  }])
   config = withAndroidManifest(config, c => { c.modResults = patchManifest(c.modResults); return c })
   config = withAppBuildGradle(config, c => {
     c.modResults.contents = patchAppGradle(c.modResults.contents, firebaseMessagingVersion(expoNotificationsGradle()))

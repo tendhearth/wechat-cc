@@ -138,6 +138,26 @@ class ResolverTest {
     assertEquals(receipt.proof, pruned.getJSONObject("latest").getString("proof"))
   }
 
+  @Test fun phoneJoinVectorOnlyRoutesWithAnAuthenticatedComputer() {
+    val c = case("ok-phone-join")
+    val computer = "r" + "b".repeat(26)
+    val id = "bfcf5a46-50be-494a-b1d8-7072ab3d6809"
+    val entry = ComputerPushKey(computer, "bbbbbbbb", record(lang = "zh-Hans"))
+    val proof = c.getJSONObject("sealed").toString()
+    val now = c.getLong("now")
+    var stored: PushDelivery? = null
+    val result = PushResolver.resolve(listOf(entry), null, proof, "en", now, strings,
+      storeDelivery = { stored = it; id }, phoneJoinsEnabled = true) { false }
+    assertEquals("decide", result.display.channel)
+    assertEquals("连接新手机", result.display.title)
+    assertEquals("打开 App 查看请求", result.display.body)
+    assertEquals("tendhearth://push-open?deliveryId=$id", result.display.deepLink)
+    assertEquals(PushDelivery(computer, "bbbbbbbb", proof, now), stored)
+    assertEquals(null, resolve(c, record()).first.display.deepLink)
+    val disabled = PushResolver.resolve(listOf(entry), null, c.getJSONObject("sealed").toString(), "en", c.getLong("now"), strings) { false }
+    assertEquals(null, disabled.display.deepLink)
+  }
+
   @Test fun placeholderUsesRecordLang() {
     assertEquals(PushResolution(PushPresenter.placeholder("zh-Hans", strings), false), PushResolver.placeholder(record(lang = "zh-Hans"), "en", strings))
   }

@@ -21,8 +21,13 @@ import { readApiInfo } from '../../lib/api-info'
 import { readJsonFile } from '../../lib/read-json-file'
 import { readJsonObject } from '../../lib/json-file'
 import { parsePermissionRequest } from '../../cli/hook'
-import { derivePushKey, openPush, PhoneJoinsSnapshot, PushPlaintext, type SealedPush } from '@wechat-cc/protocol'
+import { derivePushKey, openPush, PhoneJoinsSnapshot, PushPlaintext, type PendingPhoneJoin, type SealedPush } from '@wechat-cc/protocol'
 import { approvalLookupReply, parseApprovalLookupReply, b64uEncode, makePhoneJoinChannel, PhoneJoinReply, verifyPhoneJoinHello, x25519KeyPair, type JoinHello, type PhoneJoinRequest, CliSessionRow, makeProtocolClient, MatterDetail, PERMISSION_SNAPSHOT_NOTICE, PlacesResponse, type CliSessionRowT, type NotebookPageResponseT } from '@wechat-cc/protocol'
+import { PhoneJoinClient } from '../../../apps/app/src/account/join-client'
+import { authenticateJoinedDevice } from '../../../apps/app/src/account/join-auth'
+import { makeJoinStorage } from '../../../apps/app/src/account/join-storage'
+import { makeLiveBackend } from '../../../apps/app/src/backend/live'
+import { makeComputerPairings } from '../../../apps/app/src/net/computer-pairings'
 import { WECHAT_PERMISSION_INCOMPLETE } from '../../ports/wechat'
 import { routesForToken } from '../internal-api/route-tiers'
 import { REQUEST_SCHEMAS } from '../internal-api/schema'
@@ -2503,4 +2508,61 @@ describe('account phone approval surfaces on the full daemon', { timeout: 30_000
       expect(unexpectedOutbound(d.fence.blocked())).toEqual([])
     } finally { observer.close(); client.close(); phone.close() }
   })
+})
+
+it('runs the App join client through paired-phone approval and ordinary device authentication', { timeout: 60_000 }, async () => {
+  await d.stop()
+  d = await boot()
+  await expect.poll(() => d.phoneRelay.controls().some(frame => 'join_cap' in frame), { timeout: 8_000 }).toBe(true)
+  expect((await desktop('POST', '/v1/account/login')).body.ok).toBe(true)
+  await expect.poll(async () => (await desktop('GET', '/v1/account')).body, { timeout: 8_000 }).toMatchObject({ state: 'signed_in', joined: true })
+
+  const computerId = loadOrCreateRelayIdentity(d.stateDir).id
+  const relayOrigin = 'wss://sandbox.example.test'
+  const disk = new Map<string, string>()
+  const secure = {
+    getItemAsync: async (key: string) => disk.get(key) ?? null,
+    setItemAsync: async (key: string, value: string) => { disk.set(key, value) },
+    deleteItemAsync: async (key: string) => { disk.delete(key) },
+  }
+  const connect = (_url: string, token: string) => makeProtocolClient({ open: d.phoneRelay.openPhone, token })
+  const storage = makeJoinStorage(secure, {})
+  const index = makeComputerPairings(secure)
+  const client = new PhoneJoinClient({
+    relayOrigin, storage, open: url => {
+      if (url !== relayOrigin + '/v2/join?id=' + computerId) throw new Error('unexpected_sandbox_relay')
+      return d.phoneRelay.openJoin()
+    },
+    authenticate: (record, signal) => authenticateJoinedDevice(record, connect, signal),
+  })
+  const paired = makeLiveBackend({ open: d.phoneRelay.openPhone, token: NOTEBOOK_PHONE_TOKEN })
+  const lifetime = new AbortController()
+  client.bind({
+    accountId: FAKE_ACCOUNT_ID, origin: 'https://account.example.test', signal: lifetime.signal,
+    accessToken: async () => fakeAccountAccessToken(Date.now()),
+  }, async (record, current) => { await index.save(record, current) })
+
+  let cards: PendingPhoneJoin[] = []
+  const off = paired.subscribe('phone-joins', snapshot => { cards = PhoneJoinsSnapshot.parse(snapshot).items })
+  try {
+    await client.setForeground(true)
+    await client.enter({ computerId, name: 'Sandbox computer', phoneName: 'Sandbox App iPhone' })
+    await expect.poll(() => client.getSnapshot(), { timeout: 8_000 }).toMatchObject({ phase: 'pending' })
+    await expect.poll(() => cards, { timeout: 8_000 }).toHaveLength(1)
+    expect(client.getSnapshot()).toMatchObject({ code: cards[0]!.code, expiresAt: cards[0]!.expiresAt })
+    expect((await index.load()).computers).toHaveLength(0)
+    expect(await paired.resolvePhoneJoin!({ requestId: cards[0]!.requestId, decision: 'allow' })).toBe('approved')
+    await expect.poll(() => client.getSnapshot(), { timeout: 8_000 }).toMatchObject({ phase: 'connected' })
+    await expect.poll(() => cards, { timeout: 8_000 }).toHaveLength(0)
+    const current = (await index.load()).active
+    expect(current?.daemonId).toBe(computerId)
+    expect((await storage.load()).pending).toHaveLength(0)
+    expect((await storage.load()).attempt).toBeUndefined()
+    expect(unexpectedOutbound(d.fence.blocked())).toEqual([])
+  } finally {
+    client.setForeground(false)
+    lifetime.abort()
+    off()
+    paired.dispose()
+  }
 })

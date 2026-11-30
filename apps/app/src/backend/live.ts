@@ -11,9 +11,10 @@
  */
 import {
   makeProtocolClient, NotebookPageResponse, NotebookUnseenResponse, NotebookSeenRequest, NotebookSeenResponse, NotebookWriteResponse, NotebookPaperResponse, NotebookStrikeResponse, phoneRouteRequest, RESPONSE_SCHEMAS, makePhoneApi, toProtocolRequest, PHONE_API_SCHEMAS, PHONE_ANSWER_MAX_JSON, PHONE_SAY_MAX_CHARS, PHONE_TRANSCRIBE_MAX_BYTES, PHONE_TRANSCRIBE_MIMES,
-  HomeTopic, ApprovalsTopic, AgentsTopic, MatterTopic, TopicsSnapshot, Matter,
+  PhoneJoinsSnapshot, HomeTopic, ApprovalsTopic, AgentsTopic, MatterTopic, TopicsSnapshot, Matter,
   type ClientOpts, type ProtocolClient, type ProtocolSocket, type PhoneTransport,
 } from '@wechat-cc/protocol'
+import { resolvePhoneJoin } from '../account/join-approval'
 import { INITIAL_CONNECTION, reduceConnection, type ConnEvent } from '../net/connection'
 import { mapPhoneError, transportErrorCode } from '../net/errors'
 import {
@@ -42,7 +43,7 @@ export type LiveDeps = {
 }
 
 const schemaOf = (topic: string) =>
-  topic === 'topics' ? TopicsSnapshot : topic === 'home' ? HomeTopic : topic === 'approvals' ? ApprovalsTopic : topic === 'agents' ? AgentsTopic : MatterTopic
+  topic === 'phone-joins' ? PhoneJoinsSnapshot : topic === 'topics' ? TopicsSnapshot : topic === 'home' ? HomeTopic : topic === 'approvals' ? ApprovalsTopic : topic === 'agents' ? AgentsTopic : MatterTopic
 
 type Reg = { topic: Topic; cbs: Set<(d: unknown) => void>; off: (() => void) | null; last?: unknown; pinned: boolean }
 
@@ -84,7 +85,10 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     gen++ // 旧客户端之后的回调一律作废
     const c = client
     client = null
-    for (const r of regs.values()) r.off = null
+    for (const r of regs.values()) {
+      r.off = null
+      if (r.topic === 'phone-joins') r.last = undefined
+    }
     if (c) later(() => { try { c.close() } catch { /* 已关 */ } })
   }
   function revoke(): void {
@@ -121,7 +125,13 @@ export function makeLiveBackend(d: LiveDeps): Backend {
       onStatus: s => hooked(() => {
         if (my !== gen) return
         if (s === 'auth_failed') revoke()
-        else dispatch({ t: 'status', s })
+        else {
+          if (s === 'down' || s === 'connecting') {
+            const joins = regs.get('phone-joins')
+            if (joins) joins.last = undefined
+          }
+          dispatch({ t: 'status', s })
+        }
       }),
       onSubscriptionError: (topic, code) => hooked(() => {
         if (my !== gen) return
@@ -246,6 +256,12 @@ export function makeLiveBackend(d: LiveDeps): Backend {
         r.off = null
         if (off) later(off)
       }
+    },
+    async resolvePhoneJoin(input) {
+      const c = client, at = gen, epoch = connection().epoch
+      if (!c || connection().state !== 'online') return 'unavailable'
+      const result = await resolvePhoneJoin(c, input)
+      return at === gen && connection().epoch === epoch ? result : 'unavailable'
     },
     async roster(_signal) { return api.roster.get() },
     async places(_signal) { return api.places.get() },

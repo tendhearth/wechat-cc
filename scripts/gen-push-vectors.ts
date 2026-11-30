@@ -22,6 +22,7 @@ const companion = { ts: NOW - 3000, kind: 'companion', title: 'CC', body: '前�
 PushPlaintext.parse(full)
 PushPlaintext.parse(late)
 PushPlaintext.parse(companion)
+const phoneJoin = PushPlaintext.parse({ ts: NOW - 4000, kind: 'phone_join', title: '连接新手机', body: '打开 App 查看请求', requestId: 'A'.repeat(22) })
 const seal = (payload: { ts: number; [k: string]: unknown }, n: number) => sealPush(key, payload, iv(n))
 
 // 能解开、但明文不合 PushPlaintext(kind 不认识)⇒ 原生端必须按「解不开」处理(显示占位)。
@@ -41,6 +42,7 @@ const edgeFuture = seal(edgeFutureP, 10)
 const okFull = seal(full, 1)
 const okLate = seal(late, 2)
 const okCompanion = seal(companion, 12)
+const okPhoneJoin = seal(phoneJoin, 13)
 const cases = [
   { name: 'ok', now: NOW, sealed: okFull, expect: 'ok', payload: full, dedupeKey: pushDedupeKey(full.ts, okFull.ct) },
   { name: 'ok-late-50min', now: NOW, sealed: okLate, expect: 'ok', payload: late, dedupeKey: pushDedupeKey(late.ts, okLate.ct) },
@@ -55,6 +57,7 @@ const cases = [
   { name: 'stale-edge-past-plus1ms', now: NOW, sealed: seal({ ts: NOW - PUSH_MAX_AGE_MS - 1 }, 9), expect: 'stale' },
   { name: 'ok-edge-future-exact', now: NOW, sealed: edgeFuture, expect: 'ok', payload: edgeFutureP, dedupeKey: pushDedupeKey(NOW + PUSH_MAX_SKEW_MS, edgeFuture.ct) },
   { name: 'stale-edge-future-plus1ms', now: NOW, sealed: seal({ ts: NOW + PUSH_MAX_SKEW_MS + 1 }, 11), expect: 'stale' },
+  { name: 'ok-phone-join', now: NOW, sealed: okPhoneJoin, expect: 'ok', payload: phoneJoin, dedupeKey: pushDedupeKey(phoneJoin.ts, okPhoneJoin.ct) },
   { name: 'ok-companion', now: NOW, sealed: okCompanion, expect: 'ok', payload: companion, dedupeKey: pushDedupeKey(companion.ts, okCompanion.ct) },
 ]
 const k1 = pushDedupeKey(full.ts, okFull.ct)

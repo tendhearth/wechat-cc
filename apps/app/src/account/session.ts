@@ -4,6 +4,7 @@ import { AccountError, accountId, refreshToken, type AccountClient, type Compute
 
 export const SESSION_KEY = 'tendhearth.account.session.v1'
 const record = z.object({ v: z.literal(1), origin: z.string(), accountId, refreshToken })
+const JOIN_ACCESS_MINIMUM_MS = 660_000
 const signedOutMarker = { v: 1, signedOut: true } as const
 const signedOutRecord = z.strictObject({ v: z.literal(signedOutMarker.v), signedOut: z.literal(signedOutMarker.signedOut) })
 type StoredSession = z.infer<typeof record>
@@ -281,8 +282,23 @@ export class AccountSession {
     if (this.foreground) void this.reload()
   }
 
-  private sessionAccess(signal: AbortSignal): Promise<Access> {
-    if (this.access && this.now() < this.access.expiresAt - 15_000) return Promise.resolve(this.access)
+  joinScope() {
+    if (this.state.phase !== 'signedIn' || !this.stored) return undefined
+    const signal = this.scope.signal
+    return {
+      accountId: this.stored.accountId, origin: this.api.origin, signal,
+      accessToken: async () => {
+        const access = await this.sessionAccess(signal, remaining => remaining >= JOIN_ACCESS_MINIMUM_MS)
+        if (signal.aborted || access.expiresAt - this.now() < JOIN_ACCESS_MINIMUM_MS) throw new AccountError('account_join_relogin', 401)
+        return access.accessToken
+      },
+      requireLogin: () => { if (!signal.aborted) return this.requireLogin() },
+    }
+  }
+
+  private sessionAccess(signal: AbortSignal, fresh = (remaining: number) => remaining > 15_000): Promise<Access> {
+    if (signal.aborted) return Promise.reject(new Error('account_changed'))
+    if (this.access && fresh(this.access.expiresAt - this.now())) return Promise.resolve(this.access)
     if (this.retryAt > this.now()) return Promise.reject(new AccountError('rate_limited', 429))
     if (this.rotation) return this.rotation
     const previous = this.stored

@@ -35,6 +35,7 @@ import type { PickedImage } from '../state/image-upload'
 import { PHONE_CHAT_MAX_IMAGES as CHAT_MAX_IMAGES, replyAttributionFields, parseApprovalLookupReply } from '@wechat-cc/protocol'
 import type { ChatModelViewT } from '../backend/types'
 import { componentAppearance, space } from '../ui/tokens'
+import { PhoneJoinEntry } from './PhoneJoinCards'
 import { TopBar } from '../ui/TopBar'
 import { Txt } from '../ui/Txt'
 import { useTheme } from '../ui/useTheme'
@@ -223,6 +224,7 @@ export default function Chat() {
         <Button testID="computer-switcher" kind="secondary"
           label={session.pairing.label ?? t(lang, 'computers.name', { id: session.pairing.daemonId.slice(-6) })}
           disabled={session.pairingTransition} onPress={() => router.push('/computers')} />
+        <PhoneJoinEntry />
       </View> : null}
       <PlacesStrip places={places.places} stale={places.stale} selected={place?.key ?? null} onSelect={p => setPlaceKey(p?.key ?? null)} onOpen={(href, p) => { places.seen(p); router.push(href as never) }} />
       <View style={{ paddingHorizontal: space.xl }}><ConnectionNotice />{backend.mode === 'demo' ? <DemoBanner /> : null}</View>

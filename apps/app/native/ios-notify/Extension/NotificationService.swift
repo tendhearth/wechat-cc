@@ -19,7 +19,8 @@ final class NotificationService: UNNotificationServiceExtension {
 
     let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
     let r = PushResolver.resolve(computers: computers, legacy: record, sealed: request.content.userInfo["wcc"], preferred: preferred, nowMs: nowMs,
-                                 strings: PushStrings.table, storeDelivery: DeliveryStore.save) { DedupeStore.seen($0, nowMs: nowMs) }
+                                 strings: PushStrings.table, storeDelivery: DeliveryStore.save,
+                                 phoneJoinsEnabled: PushStrings.phoneJoinsEnabled) { DedupeStore.seen($0, nowMs: nowMs) }
     deliver(content(from: request, r))
   }
 

@@ -1,18 +1,21 @@
 import { b64uEncode } from '@wechat-cc/protocol'
 import { makeAccountClient, resolveAccountOrigin, type AccountFetch } from './client'
 import { installAccountFixture } from './native'
+import { PhoneJoinClient } from './join-client'
+import { JOIN_FIXTURE_COMPUTER, offlineWaitingSocket } from './join-fixture'
+import { makeJoinStorage } from './join-storage'
 import { AccountSession } from './session'
 
-export type AccountFixture = 'account-list' | 'account-empty' | 'account-relogin'
+export type AccountFixture = 'account-list' | 'account-empty' | 'account-relogin' | 'account-join-waiting'
 
 export function accountFixture(op: unknown): AccountFixture | undefined {
-  if (op === 'account-list' || op === 'account-empty' || op === 'account-relogin') return op
+  if (op === 'account-list' || op === 'account-empty' || op === 'account-relogin' || op === 'account-join-waiting') return op
 }
 
 export function injectAccountFixture(fixture: AccountFixture) {
   const origin = resolveAccountOrigin('http://127.0.0.1', true)
   const accountId = 'u_example'
-  const computerId = 'r' + 'a'.repeat(26)
+  const computerId = fixture === 'account-join-waiting' ? JOIN_FIXTURE_COMPUTER : 'r' + 'a'.repeat(26)
   const refreshToken = 'r'.repeat(43)
   const userCode = 'ABCD-EFGH'
   const time = Math.floor(Date.now() / 1000)
@@ -49,8 +52,17 @@ export function injectAccountFixture(fixture: AccountFixture) {
     setItemAsync: async (_, value) => { stored = value },
     deleteItemAsync: async () => { stored = null },
   }, {})
+  let joinStored: string | null = null
+  const join = fixture === 'account-join-waiting' ? new PhoneJoinClient({
+    relayOrigin: 'wss://offline.example.test', open: offlineWaitingSocket, authenticate: async () => 'unknown',
+    storage: makeJoinStorage({
+      getItemAsync: async () => joinStored,
+      setItemAsync: async (_, value) => { joinStored = value },
+      deleteItemAsync: async () => { joinStored = null },
+    }, {}),
+  }) : undefined
   return installAccountFixture({
-    session,
+    session, join,
     openBrowser: async url => {
       if (url !== origin + '/activate?code=' + userCode) throw new Error('fixture_activation')
       approved = true

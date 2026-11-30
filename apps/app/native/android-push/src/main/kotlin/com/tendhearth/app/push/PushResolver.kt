@@ -25,11 +25,11 @@ object PushResolver {
   fun resolve(
     computers: List<ComputerPushKey>?, legacy: PushKeyRecord?, wcc: String?, systemTag: String,
     nowMs: Long, strings: Map<String, Map<String, String>>,
-    storeDelivery: (PushDelivery) -> String? = { null }, seen: (String) -> Boolean,
+    storeDelivery: (PushDelivery) -> String? = { null }, phoneJoinsEnabled: Boolean = false, seen: (String) -> Boolean,
   ): PushResolution {
     if (computers.isNullOrEmpty()) return resolve(legacy, wcc, systemTag, nowMs, strings, seen)
     for (entry in computers.take(10)) {
-      authenticated(entry.record, entry, wcc, systemTag, nowMs, strings, storeDelivery, seen)?.let { return it }
+      authenticated(entry.record, entry, wcc, systemTag, nowMs, strings, storeDelivery, seen, phoneJoinsEnabled)?.let { return it }
     }
     return placeholder(null, systemTag, strings)
   }
@@ -37,10 +37,12 @@ object PushResolver {
   private fun authenticated(
     record: PushKeyRecord?, computer: ComputerPushKey?, wcc: String?, systemTag: String,
     nowMs: Long, strings: Map<String, Map<String, String>>, storeDelivery: (PushDelivery) -> String?, seen: (String) -> Boolean,
+    phoneJoinsEnabled: Boolean = false,
   ): PushResolution? {
     if (record == null || wcc == null) return null
     val opened = PushCrypto.open(record.key, wcc, nowMs) as? PushOpenResult.Ok ?: return null
     val msg = PushMessage.parse(opened.payload) ?: return null
+    if (msg.kind == "phone_join" && (!phoneJoinsEnabled || computer == null)) return null
     val lang = PushPresenter.lang(record.lang, systemTag)
     val scope = computer?.let {
       val tag = PushDedupe.key(0.0, record.key.joinToString("") { byte -> "%02x".format(byte) })

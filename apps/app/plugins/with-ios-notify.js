@@ -56,11 +56,11 @@ const entitlementsPlist = (deliveryGroup) => `<?xml version="1.0" encoding="UTF-
 </plist>
 `
 
-function writeExtensionFiles(iosRoot, { version, build, deliveryGroup }) {
+function writeExtensionFiles(iosRoot, { version, build, deliveryGroup, accountEnabled }) {
   const dir = path.join(iosRoot, TARGET)
   fs.mkdirSync(dir, { recursive: true })
   for (const f of swiftFiles()) fs.copyFileSync(f, path.join(dir, path.basename(f)))
-  fs.writeFileSync(path.join(dir, 'PushStrings.swift'), swiftSource(loadStrings()))
+  fs.writeFileSync(path.join(dir, 'PushStrings.swift'), swiftSource(loadStrings(), accountEnabled))
   fs.writeFileSync(path.join(dir, 'Info.plist'), infoPlist({ version, build, deliveryGroup }))
   fs.writeFileSync(path.join(dir, `${TARGET}.entitlements`), entitlementsPlist(deliveryGroup))
 }
@@ -106,6 +106,7 @@ function addExtensionTarget(project, { bundleId, teamId }) {
       IPHONEOS_DEPLOYMENT_TARGET: deployment,
       TARGETED_DEVICE_FAMILY: '"1,2"',
       SWIFT_VERSION: '5.0',
+      ...(unquote(c.name) === 'Debug' ? { SWIFT_ACTIVE_COMPILATION_CONDITIONS: 'DEBUG' } : {}),
       PRODUCT_BUNDLE_IDENTIFIER: `${bundleId}.notify`,
       GENERATE_INFOPLIST_FILE: 'NO',
       SKIP_INSTALL: 'YES',
@@ -121,7 +122,9 @@ function withIosNotify(config, { teamId }) {
   })
   config = withDangerousMod(config, ['ios', c => {
     writeExtensionFiles(c.modRequest.platformProjectRoot, { version: c.version || '1.0.0', build: (c.ios && c.ios.buildNumber) || '1',
-      deliveryGroup: c.extra?.accountEnabled === true ? appGroup(bundleId) : undefined })
+      deliveryGroup: c.extra?.accountEnabled === true ? appGroup(bundleId) : undefined,
+      accountEnabled: c.extra?.accountEnabled === true,
+    })
     return c
   }])
   config = withXcodeProject(config, c => {

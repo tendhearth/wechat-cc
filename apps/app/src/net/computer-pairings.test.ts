@@ -175,3 +175,20 @@ it('reuses corrupt slots at capacity while a transient credential read blocks ch
   expect((await store.save(testPairing('k', 'b'))).computers).toHaveLength(MAX_COMPUTERS)
   expect(m.has(item)).toBe(false)
 })
+
+it('rolls back a join if its account generation changes during the index write', async () => {
+  const { ss } = memSecureStore()
+  let current = true
+  let armed = false
+  const store = makeComputerPairings({
+    ...ss,
+    setItemAsync: async (key, value) => {
+      if (armed && key === PAIRING_INDEX) current = false
+      await ss.setItemAsync(key, value)
+    },
+  })
+  await store.save(A)
+  armed = true
+  await expect(store.save(B, () => current)).rejects.toThrow('pairing_changed')
+  expect(await makeComputerPairings(ss).load()).toEqual({ active: A, computers: [A] })
+})

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { derivePushKey, sealPush } from '@wechat-cc/protocol'
+import { derivePushKey, sealPush, type PendingPhoneJoin } from '@wechat-cc/protocol'
 import { makeDemoBackend } from '../backend/demo'
 import { IDS } from '../backend/demo-data'
 import type { Lang } from '../i18n'
@@ -19,14 +19,14 @@ const makeRecord = (letter: string, label: string): ComputerPairing => {
 }
 const HOME = makeRecord('a', 'Home Mac')
 const STUDIO = makeRecord('b', 'Studio Mac')
-type Fixture = 'computers-two' | 'computers-legacy'
+type Fixture = 'computers-two' | 'computers-legacy' | 'phone-join-approval'
 type MemoryFixture = Awaited<ReturnType<typeof makeFixture>>
 let fixture: MemoryFixture | null = null
 const listeners = new Set<() => void>()
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn) } }
 const current = () => fixture
 export const useComputerFixture = () => useSyncExternalStore(subscribe, current)
-export const computerFixtureName = (op: unknown): Fixture | undefined => op === 'computers-two' || op === 'computers-legacy' ? op : undefined
+export const computerFixtureName = (op: unknown): Fixture | undefined => op === 'computers-two' || op === 'computers-legacy' || op === 'phone-join-approval' ? op : undefined
 
 async function makeFixture(name: Fixture) {
   const data = new Map<string, string>()
@@ -51,8 +51,27 @@ async function makeFixture(name: Fixture) {
     }, {}),
     backend(pairing: PairingRecord, lang: Lang) {
       const demo = makeDemoBackend({ lang })
+      let items: PendingPhoneJoin[] = [{
+        computerId: pairing.daemonId, requestId: 'A'.repeat(22), phoneName: 'New iPhone', code: 'PAB2CD',
+        createdAt: Math.floor(Date.now() / 1000), expiresAt: Math.floor(Date.now() / 1000) + 600,
+      }]
+      const listeners = new Set<(data: { items: PendingPhoneJoin[] }) => void>()
+      const joinFixture = name === 'phone-join-approval' ? {
+        subscribe: <T,>(topic: Parameters<typeof demo.subscribe>[0], cb: (data: T) => void) => {
+          if (topic !== 'phone-joins') return demo.subscribe(topic, cb)
+          const emit = (data: { items: PendingPhoneJoin[] }) => cb(data as T)
+          listeners.add(emit)
+          emit({ items })
+          return () => { listeners.delete(emit) }
+        },
+        resolvePhoneJoin: async ({ decision }: { decision: 'allow' | 'deny' }) => {
+          items = []
+          for (const emit of listeners) emit({ items })
+          return decision === 'allow' ? 'approved' as const : 'denied' as const
+        },
+      } : {}
       return {
-        ...demo, mode: 'live' as const,
+        ...demo, ...joinFixture, mode: 'live' as const,
         matter: async (id: string, locale: Lang) => {
           const d = await demo.matter(id, locale)
           return id === IDS.notes ? { ...d, matter: { ...d.matter, title: pairing.daemonId === HOME.daemonId ? 'Home Mac task' : 'Studio Mac task' } } : d

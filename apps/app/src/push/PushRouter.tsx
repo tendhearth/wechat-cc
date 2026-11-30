@@ -1,3 +1,4 @@
+import { ACCOUNT_ENABLED } from '../account/native'
 import { authenticateStoredDelivery, deliveryHref, notificationDeliveryId } from './delivery'
 import { readNativeDelivery } from './native'
 import { computerNotification } from './computer-target'
@@ -70,6 +71,7 @@ export function PushRouter() {
           const resolved = id
             ? record && authenticateStoredDelivery(computers, record, Date.now())
             : computerNotification(n, computers, now)
+          if (resolved?.target?.kind === 'phone_join' && !ACCOUNT_ENABLED) return
           const identity = resolved?.target ? resolved.delivery : bannerKey(n, os)
           if (!banners.current.first(identity)) return
           setBanner(resolved?.target

@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Alert, AppState, Linking, Platform, View } from 'react-native'
 import { alignComputers } from '../account/client'
 import { useAccountSurface } from '../account/native'
+import type { PhoneJoinClient } from '../account/join-client'
 import { formatCodeRemaining, type AccountSession } from '../account/session'
 import { t, type Lang } from '../i18n'
 import { useLang } from '../i18n/useLang'
@@ -16,9 +17,9 @@ type Apple = typeof import('expo-apple-authentication')
 
 export function AccountPanel() {
   const lang = useLang()
-  const { session, openBrowser } = useAccountSurface()
+  const { session, openBrowser, join } = useAccountSurface()
   if (!session) return <Txt role="meta" tone="inkSoft">{t(lang, 'account.unavailable')}</Txt>
-  return <AccountContents session={session} openBrowser={openBrowser} />
+  return <AccountContents session={session} openBrowser={openBrowser} join={join} />
 }
 
 /** 设备短码的倒计时。每秒走一格:用户看得到码还剩多久;也让 App 在这一页上不会空闲到停住登录的后续步骤
@@ -29,13 +30,26 @@ function CodeCountdown({ expiresAt, lang }: { expiresAt: number; lang: Lang }) {
   return <Txt testID="account-code-expires" role="meta" tone="inkSoft">{t(lang, 'account.codeExpires', { time: formatCodeRemaining(expiresAt - now) })}</Txt>
 }
 
-function AccountContents({ session, openBrowser }: { session: AccountSession; openBrowser?: (url: string) => Promise<unknown> }) {
+function AccountContents({ session, openBrowser, join }: { session: AccountSession; openBrowser?: (url: string) => Promise<unknown>; join?: PhoneJoinClient }) {
   const lang = useLang()
-  const { pairing, computers, multiComputer, selectComputer } = useSession()
+  const { pairing, computers, multiComputer, selectComputer, canPair } = useSession()
   const router = useRouter()
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot)
   const [apple, setApple] = useState<Apple | null>(null)
   const [computerId, setComputerId] = useState<string>()
+  const [hasRecovery, setHasRecovery] = useState(false)
+  useEffect(() => {
+    if (!join || !multiComputer || state.phase !== 'signedIn') { setHasRecovery(false); return }
+    const account = session.joinScope()
+    if (!account) return
+    let mounted = true
+    const check = () => void join.hasRecovery(account).then(available => {
+      if (mounted && !account.signal.aborted) setHasRecovery(available)
+    })
+    const off = join.subscribe(check)
+    check()
+    return () => { mounted = false; off() }
+  }, [join, multiComputer, session, state.phase])
   useEffect(() => {
     const update = (status: string | null) => session.setForeground(status === 'active')
     const changes = AppState.addEventListener('change', update)
@@ -105,12 +119,17 @@ function AccountContents({ session, openBrowser }: { session: AccountSession; op
     {state.phase === 'signedIn' ? <>
       {state.email ? <Txt testID="account-email" role="meta" tone="inkSoft" selectable>{state.email}</Txt> : null}
       <Txt role="meta" tone="inkSoft" accessibilityRole="header">{t(lang, 'account.computers')}</Txt>
+      {!selected && hasRecovery ? <Button kind="secondary" testID="account-resume-join"
+        label={t(lang, 'join.resume')} onPress={() => router.push('/account-join')} /> : null}
       {state.loadingDirectory && !state.computers ? <Txt role="meta" tone="inkSoft">{t(lang, 'account.loading')}</Txt> : null}
       {state.computers?.length === 0 ? <Txt testID="account-computers-empty" role="body">{t(lang, 'account.empty')}</Txt> : null}
       {selected ? <View testID="account-computer-detail" style={{ gap: space.s }}>
         <Txt role="body" content="user">{selected.name}</Txt>
-        <Txt role="meta" tone="inkSoft">{t(lang, selected.computerId === pairing?.daemonId ? 'account.paired' : 'account.unpaired')}</Txt>
+        <Txt role="meta" tone="inkSoft">{t(lang, computers.some(p => p.daemonId === selected.computerId) || selected.computerId === pairing?.daemonId ? 'account.paired' : 'account.unpaired')}</Txt>
         {date ? <Txt role="meta" tone="inkSoft">{t(lang, 'account.added', { date })}</Txt> : null}
+        {join && multiComputer && !computers.some(p => p.daemonId === selected.computerId) ? <Button kind="primary" testID="account-connect-computer"
+          label={t(lang, canPair(selected.computerId) ? 'join.connect' : 'join.localLimit')} disabled={!canPair(selected.computerId)}
+          onPress={() => router.push({ pathname: '/account-join', params: { computerId: selected.computerId } })} /> : null}
         <Button kind="secondary" testID="account-computer-back" label={t(lang, 'account.backToComputers')} onPress={() => setComputerId(undefined)} />
       </View> : alignComputers(state.computers ?? [], multiComputer ? computers.map(p => p.daemonId) : pairing?.daemonId).map(computer => <LinkRow
         key={computer.computerId} icon="monitor" testID={`account-computer-${computer.computerId}`}

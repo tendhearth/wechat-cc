@@ -1,5 +1,6 @@
 import { authenticateStoredDelivery, deliveryId } from '../push/delivery'
 import { readNativeDelivery } from '../push/native'
+import { ACCOUNT_ENABLED } from '../account/native'
 import { makeSeenOnce } from '../push/open'
 import { credentialTag, dropPushTicket, pushTicket, type ComputerTarget } from '../push/computer-target'
 import { sameCredential } from '../net/computer-pairings'
@@ -57,6 +58,11 @@ function ComputerPushOpen() {
       const L = current.current
       const authenticated = proof && authenticateStoredDelivery(L.computers, proof, Date.now())
       const target = ticket ? pushTicket(ticket) : authenticated?.target
+      if (target?.kind === 'phone_join' && !ACCOUNT_ENABLED) {
+        if (ticket) dropPushTicket(ticket)
+        router.dismissTo('/')
+        return
+      }
       const record = target && L.computers.find(p => p.daemonId === target.computerId && p.deviceId === target.deviceId && credentialTag(p) === target.credentialTag)
       if (!target || !record) {
         if (ticket) dropPushTicket(ticket)
@@ -85,7 +91,7 @@ function ComputerPushOpen() {
     if (!boundPairing || !sameCredential(boundPairing, record) || !isCurrent(boundEpoch)) return
     fetching.current = { key, epoch: boundEpoch }
     let alive = true
-    void resolvePushRoute(selected.target, id => backend.matter(id, lang)).then(r => {
+    void resolvePushRoute(selected.target, id => backend.matter(id, lang), undefined, ACCOUNT_ENABLED).then(r => {
       if (!alive || !current.current.isCurrent(boundEpoch)) return
       if (selected.ticket) dropPushTicket(selected.ticket)
       if (selected.delivery && !handledDeliveries.first(selected.delivery)) { router.dismissTo('/'); return }

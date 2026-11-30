@@ -1,6 +1,6 @@
 import { b64uEncode } from '@wechat-cc/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import { ACCOUNT_ORIGIN, alignComputers, makeAccountClient, resolveAccountOrigin, type AccountFetch } from './client'
+import { ACCOUNT_ORIGIN, accountRelayHost, alignComputers, makeAccountClient, resolveAccountOrigin, type AccountFetch } from './client'
 
 const now = () => 1_700_000_000_000
 const nonce = 'n'.repeat(43)
@@ -103,4 +103,12 @@ describe('App account service contract', () => {
     }])
     await expect(api.computers(credentials.access_token, signal)).rejects.toThrow()
   })
+})
+
+
+it('uses only the corresponding official relay for each hosted account origin', () => {
+  expect(accountRelayHost(ACCOUNT_ORIGIN)).toBe('relay.tendhearth.com')
+  expect(accountRelayHost('https://account-staging.tendhearth.com')).toBe('relay-staging.tendhearth.com')
+  expect(accountRelayHost('http://127.0.0.1')).toBeUndefined()
+  expect(accountRelayHost('https://account.example.test')).toBeUndefined()
 })

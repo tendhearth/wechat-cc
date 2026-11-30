@@ -1,0 +1,19 @@
+appId: com.tendhearth.app
+env:
+  ACCOUNT_FIXTURE: account-join-waiting
+---
+- runFlow: subflows/_account-setup.yaml
+- runFlow: subflows/_account-sign-in.yaml
+- scrollUntilVisible:
+    element: "Mac mini"
+- tapOn: "Mac mini"
+- tapOn:
+    id: account-connect-computer
+- extendedWaitUntil:
+    visible:
+      id: account-join-code
+    timeout: 10000
+- assertVisible: "PAB2CD"
+- assertVisible:
+    id: account-join-wechat
+- takeScreenshot: account-join-waiting
