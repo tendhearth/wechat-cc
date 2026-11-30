@@ -142,6 +142,7 @@ async function fetchRemotes(repo: string, objects: string, budget: Preparation, 
       if (refs.length) await cleanup.git(repo, ['update-ref','--no-deref','--stdin'], refs.map(ref => `delete ${ref}`).join('\n') + '\n', env)
     } catch { keepStage = true }
     if (!published && !keepStage) for (const path of installed.reverse()) await fs.unlink(path)
-    if (!keepStage) await fs.rm(stage, { recursive: true, force: true })
+    // Windows:git 子进程刚退出时句柄可能还没放、删除也可能处于 delete-pending;重试几次(EBUSY / EPERM / ENOTEMPTY)。
+    if (!keepStage) await fs.rm(stage, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 }
