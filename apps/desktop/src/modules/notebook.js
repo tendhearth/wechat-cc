@@ -1,8 +1,8 @@
 // @ts-check
-import { callNotebook } from '../daemon-client.js'
+import { V1, callNotebook, v1 } from '../daemon-client.js'
 import {
   NOTEBOOK_CACHE_KEY, createNotebookQueue, notebookDay, notebookDateLabel, NOTEBOOK_FONT_KEYS, notebookPenFamily, notebookPenStyle,
-  notebookSignaturePeriod, readNotebookStorage, writeNotebookStorage,
+  notebookDeletionEffects, notebookDeletionJournal, notebookSignaturePeriod, readNotebookStorage, writeNotebookStorage,
 } from './notebook-state.js'
 
 /** @typedef {import('@wechat-cc/protocol').NotebookPageResponseT} NotebookPage */
@@ -37,6 +37,21 @@ export function mountNotebook(host, transport, mail) {
   /** @type {Storage | null} */
   let storage = null
   try { storage = window.localStorage } catch { /* Keep writing in memory. */ }
+
+  const deletionJournal = notebookDeletionJournal(storage)
+  const startupDeletions = deletionJournal.effects()
+  deletionJournal.flush()
+  let deletionCursor = 0
+  let penReasonRevision = 0
+  /** @type {Promise<void> | undefined} */
+  let deletionSync
+  /** @type {Set<string>} */
+  const deletedIds = new Set()
+  /** @type {Set<string>} */
+  const deletedClients = new Set(startupDeletions.clients)
+  /** @param {NotebookEntry} row */
+  const keepEntry = row => startupDeletions.keep(row) && !deletedIds.has(row.id)
+    && (row.clientId === null || !deletedClients.has(row.clientId))
 
   let initialized = false
   let active = false
@@ -210,6 +225,44 @@ export function mountNotebook(host, transport, mail) {
     save()
     render()
   })
+
+  for (const id of deletedClients) queue.discard(id)
+
+  /** @param {readonly import('@wechat-cc/protocol').NotebookDeletionT[]} deleted */
+  function applyDeletions(deleted) {
+    if (!deleted.length) return
+    deletionJournal.add(deleted)
+    deletionJournal.flush()
+    const { clients, clearsPenReason } = notebookDeletionEffects(deleted)
+    for (const row of deleted) if (row.id) deletedIds.add(row.id)
+    for (const id of clients) {
+      deletedClients.add(id)
+      queue.discard(id)
+    }
+    if (clearsPenReason) {
+      penReasonRevision++
+      pen = { ...pen, reason: '' }
+    }
+    for (const [day, entries] of pages) pages.set(day, entries.filter(keepEntry))
+    render()
+  }
+
+  function syncDeletions() {
+    return deletionSync ??= (async () => {
+      for (;;) {
+        const result = /** @type {import('@wechat-cc/protocol').NotebookDeletionsResponseT} */ (
+          await v1(transport, V1.notebook.deletions, { query: { after: deletionCursor } }))
+        if (!Array.isArray(result?.deleted) || !Number.isSafeInteger(result.nextAfter)) return
+        const { deleted, nextAfter, more } = result
+        applyDeletions(deleted)
+        if (!more || nextAfter <= deletionCursor) {
+          deletionCursor = nextAfter
+          return
+        }
+        deletionCursor = nextAfter
+      }
+    })().catch(() => {}).finally(() => { deletionSync = undefined })
+  }
 
   function atBottom() {
     return scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2
@@ -390,14 +443,15 @@ export function mountNotebook(host, transport, mail) {
   async function refresh(target, keepDay = false) {
     const token = view
     const stamp = revision
+    const penStamp = penReasonRevision
     const selected = day
     try {
-      const data = await readDay(selected)
+      const data = await readDay(selected).finally(syncDeletions)
       if (!active || token !== view) return
       if (stamp !== revision) return void refresh(target, keepDay)
-      pages.set(data.day, data.entries.filter(entry => entry.day === data.day))
+      pages.set(data.day, data.entries.filter(entry => entry.day === data.day && keepEntry(entry)))
       days = [...data.days].sort()
-      pen = data.pen ?? DEFAULT_PEN
+      pen = penStamp === penReasonRevision ? data.pen ?? DEFAULT_PEN : { ...(data.pen ?? DEFAULT_PEN), reason: '' }
       penPending = data.penPending
       if (!changingPaper) paper = data.paper
       const wasToday = day === today
@@ -484,14 +538,16 @@ export function mountNotebook(host, transport, mail) {
     deleteConfirm.disabled = true
     deleteError.hidden = true
     try {
-      const result = /** @type {{ ok: true }} */ (await callNotebook(transport, { action: 'delete', body: { id: entry.id } }))
+      const result = /** @type {import('@wechat-cc/protocol').NotebookDeleteResponseT} */ (
+        await callNotebook(transport, { action: 'delete', body: { id: entry.id } }))
       if (result?.ok !== true) throw new Error('Notebook delete failed')
       revision++
-      if (entry.clientId) queue.discard(entry.clientId)
-      if (entry.clearsPenReason) pen = { ...pen, reason: '' }
-      for (const [dateKey, entries] of pages) {
-        pages.set(dateKey, entries.filter(row => row.id !== entry.id && !(entry.author === 'owner' && row.refId === entry.id)))
-      }
+      const legacy = () => [
+        { id: entry.id, clientId: entry.clientId, clearsPenReason: entry.clearsPenReason },
+        ...[...pages.values()].flat().filter(row => entry.author === 'owner' && row.refId === entry.id)
+          .map(row => ({ id: row.id, clientId: row.clientId, clearsPenReason: false })),
+      ]
+      applyDeletions(result.deleted?.length ? result.deleted : legacy())
       deleteDialog.close()
       save()
       render()
@@ -519,6 +575,7 @@ export function mountNotebook(host, transport, mail) {
   })
 
   async function retry() {
+    deletionJournal.flush()
     await queue.flush()
     render()
   }
@@ -591,13 +648,13 @@ export function mountNotebook(host, transport, mail) {
           days = cached.days
           paper = cached.paper
           timeZone = cached.timeZone
-          pen = cached.pen ?? DEFAULT_PEN
+          pen = startupDeletions.clearsPenReason ? { ...(cached.pen ?? DEFAULT_PEN), reason: '' } : cached.pen ?? DEFAULT_PEN
           penPending = cached.penPending ?? !cached.pen
           if (cached.today) {
             today = cached.today
             knowsToday = true
           }
-          pages.set(day, cached.entries.map(entry => ({ ...entry, day: entry.day ?? day })))
+          pages.set(day, cached.entries.filter(keepEntry).map(entry => ({ ...entry, day: entry.day ?? day })))
         }
       }
       syncOfflineDate()

@@ -1031,6 +1031,18 @@ describe('paired notebook', () => {
     expect(new URL(reqs[0]!.path, 'https://example.test').searchParams.get('fonts')).toBe('kai,hand,fangsong,songItalic')
     expect(logs.join(' ')).not.toContain(entry.body)
   })
+  it('returns cascade IDs and requests the scoped deletion feed cursor', async () => {
+    const deleted = [{ id: entry.id, clientId: entry.clientId, clearsPenReason: false }]
+    const feed = { deleted, nextAfter: 8, more: false }
+    const { b, reqs } = harness({
+      'POST /v1/notebook/delete': ok({ ok: true, deleted }),
+      'GET /v1/notebook/deletions': ok(feed),
+    }, 'v1')
+    expect(await b.notebookDelete(entry.id)).toEqual(deleted)
+    expect(await b.notebookDeletions(7)).toEqual(feed)
+    expect(new URL(reqs[1]!.path, 'https://example.test').searchParams.get('after')).toBe('7')
+  })
+
   it('interprets a deleted write acknowledgement without restoring its body', async () => {
     const { b } = harness({ 'POST /v1/notebook/write': ok({ deleted: true }) }, 'v1')
     expect(await b.notebookWrite({ body: entry.body, clientId: entry.clientId })).toBeNull()

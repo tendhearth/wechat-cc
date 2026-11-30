@@ -19,6 +19,12 @@ export function notebookRoutes(n: Notebook): RouteTable {
     }
 
   return {
+    'GET /v1/notebook/deletions': handle('page', (n, query) => {
+      const raw = query.get('after') ?? '0'
+      const after = Number(raw)
+      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(after)) return failure('notebook_invalid')
+      return ok(n.deletions(after))
+    }),
     'GET /v1/notebook/unseen': handle('page', n => ok(n.unseen())),
     'POST /v1/notebook/seen': handle('page', (n, _query, body, caller) => {
       const input = NotebookSeenRequest.safeParse(body)
@@ -84,8 +90,7 @@ export function notebookRoutes(n: Notebook): RouteTable {
     'POST /v1/notebook/delete': handle('page', (n, _query, body) => {
       const input = NotebookDeleteRequest.safeParse(body)
       if (!input.success) return failure('notebook_invalid')
-      n.remove(input.data.id)
-      return ok({ ok: true })
+      return ok({ ok: true, deleted: n.remove(input.data.id) })
     }),
     'POST /v1/notebook/paper': handle('page', (n, _query, body) => {
       const input = NotebookPaperRequest.safeParse(body)

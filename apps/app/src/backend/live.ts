@@ -10,7 +10,7 @@
  * 钩子期间对客户端的一切调用(请求、挂订阅、退订、关)都推到微任务之后。
  */
 import {
-  makeProtocolClient, NotebookPageResponse, NotebookUnseenResponse, NotebookSeenRequest, NotebookSeenResponse, NotebookWriteResponse, NotebookPaperResponse, NotebookDeleteResponse, NotebookStrikeResponse, phoneRouteRequest, RESPONSE_SCHEMAS, makePhoneApi, toProtocolRequest, PHONE_API_SCHEMAS, PHONE_ANSWER_MAX_JSON, PHONE_SAY_MAX_CHARS, PHONE_TRANSCRIBE_MAX_BYTES, PHONE_TRANSCRIBE_MIMES,
+  makeProtocolClient, NotebookPageResponse, NotebookUnseenResponse, NotebookSeenRequest, NotebookSeenResponse, NotebookWriteResponse, NotebookPaperResponse, NotebookDeleteResponse, NotebookDeletionsResponse, NotebookStrikeResponse, phoneRouteRequest, RESPONSE_SCHEMAS, makePhoneApi, toProtocolRequest, PHONE_API_SCHEMAS, PHONE_ANSWER_MAX_JSON, PHONE_SAY_MAX_CHARS, PHONE_TRANSCRIBE_MAX_BYTES, PHONE_TRANSCRIBE_MIMES,
   PhoneJoinsSnapshot, HomeTopic, ApprovalsTopic, AgentsTopic, MatterTopic, TopicsSnapshot, Matter,
   type ClientOpts, type ProtocolClient, type ProtocolSocket, type PhoneTransport,
 } from '@wechat-cc/protocol'
@@ -180,11 +180,11 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     if (my !== gen || connection().state === 'revoked') throw new BackendError('revoked')
     let json: unknown = null
     try { json = res.json() } catch { /* 非 JSON:交给状态码判断 */ }
-    if (key === 'GET /v1/notebook/unseen') {
+    if (key === 'GET /v1/notebook/unseen' || key === 'GET /v1/notebook/deletions') {
       const error = typeof json === 'object' && json !== null && 'error' in json ? json.error : undefined
       // Old phone panels reject unregistered routes before dispatching them.
       if (res.status === 404 || error === 'unknown_route' || (res.status === 403 && error === 'route_not_allowed')) {
-        notebookUnseenMissing = true
+        if (key === 'GET /v1/notebook/unseen') notebookUnseenMissing = true
         return { key, json: null }
       }
     }
@@ -400,7 +400,14 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     },
     async notebookDelete(id) {
       /* link-scan: device-only */
-      await notebookResult({ method: 'POST', key: 'POST /v1/notebook/delete', path: '/v1/notebook/delete', body: { id } }, NotebookDeleteResponse)
+      const result = await notebookResult({ method: 'POST', key: 'POST /v1/notebook/delete', path: '/v1/notebook/delete', body: { id } }, NotebookDeleteResponse)
+      return result.deleted
+    },
+    async notebookDeletions(after) {
+      /* link-scan: device-only */
+      const { json } = await requestJson(() => ({ method: 'GET', key: 'GET /v1/notebook/deletions', path: `/v1/notebook/deletions?after=${after}` }))
+      if (json === null) return undefined
+      return NotebookDeletionsResponse.parse(json)
     },
     async notebookStrike(id, struck) {
       /* link-scan: device-only */

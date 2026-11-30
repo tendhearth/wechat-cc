@@ -31,7 +31,7 @@ export function demoNotebook(now: () => number, lang: () => Lang) {
     ]
     return rows.filter(row => !deleted.has(row.id))
   }
-  const backend: Pick<Backend, 'notebookPage' | 'notebookUnseen' | 'notebookSeen' | 'notebookWrite' | 'notebookStrike' | 'notebookDelete' | 'notebookPaper'> = {
+  const backend: Pick<Backend, 'notebookPage' | 'notebookUnseen' | 'notebookSeen' | 'notebookWrite' | 'notebookStrike' | 'notebookDelete' | 'notebookDeletions' | 'notebookPaper'> = {
     async notebookPage(query) {
       const today = offsetDay(0), day = query.day ?? today
       const all = [...examples(), ...written]
@@ -55,16 +55,17 @@ export function demoNotebook(now: () => number, lang: () => Lang) {
       return entry
     },
     async notebookDelete(id) {
-      const entry = [...examples(), ...written].find(row => row.id === id)
-      if (!entry) return
-      deleted.add(id)
-      if (entry.author === 'owner') {
-        for (const reply of examples()) if (reply.refId === id) deleted.add(reply.id)
-      }
+      const rows = [...examples(), ...written]
+      const entry = rows.find(row => row.id === id)
+      if (!entry) return []
+      const removed = rows.filter(row => row.id === id || (entry.author === 'owner' && row.refId === id))
+      for (const row of removed) deleted.add(row.id)
       if (entry.clientId) deletedWrites.add(entry.clientId)
       written = written.filter(row => row.id !== id)
       strikes.delete(id)
+      return removed.map(({ id, clientId }) => ({ id, clientId, clearsPenReason: false }))
     },
+    async notebookDeletions() { return undefined },
     async notebookStrike(id, struck) { strikes.set(id, struck ? now() : null) },
     async notebookPaper(next) { paper = next; return paper },
   }

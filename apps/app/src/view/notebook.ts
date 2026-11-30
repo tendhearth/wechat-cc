@@ -56,9 +56,6 @@ export async function readNotebookPage(read: (query: NotebookPageQueryT) => Prom
 
 export type PendingLine = { clientId: string; body: string; day?: string; createdAt: number }
 export const notebookLineKey = (entry: NotebookEntryT) => entry.clientId ?? entry.id
-export const keepAfterNotebookDelete = (entry: NotebookEntryT) => (row: NotebookEntryT) =>
-  row.id !== entry.id && !(entry.author === 'owner' && row.refId === entry.id)
-
 export function notebookPenAfterDelete(pen: NotebookPenT, entry: NotebookEntryT): NotebookPenT {
   return entry.author === 'cc' && entry.origin !== 'chat' && entry.refId === null && entry.body === pen.reason
     ? { ...pen, reason: '' } : pen
