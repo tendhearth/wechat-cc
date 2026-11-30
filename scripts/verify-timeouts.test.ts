@@ -7,7 +7,31 @@ import { findOnPath } from '../src/lib/util'
 import { makeProcessTreeFreezer } from '../src/lib/process-tree-freeze'
 
 const roots: string[] = []
-afterEach(() => roots.splice(0).forEach(root => rmSync(root, { recursive: true, force: true })))
+// 每棵起过的进程树在起的那一刻就登记;测试本身超时(满载时会)也由 afterEach 收掉——
+// 以前只在测试体末尾杀,超时就漏成父进程是 launchd 的孤儿(11-30 本机发现 3 组活了 3 天)。
+const owned: (() => void)[] = []
+const killGroupAndPid = (pid: number) => {
+  if (!pid) return
+  for (const target of [-pid, pid]) { try { process.kill(target, 'SIGKILL') } catch { /* gone */ } }
+}
+// 进程正常退出后 pid 可能被别的进程复用:只杀命令行确实是本夹具的(带本次 root 路径,或夹具的空转子进程)。
+const fixtureCommand = (pid: number, root: string) => {
+  try {
+    const command = execFileSync('/bin/ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' })
+    return command.includes(root) || command.includes('setInterval(')
+  } catch { return false }
+}
+const killFixturePids = (root: string) => {
+  for (const name of ['launcher.pid', 'child.pid']) {
+    let pid = 0
+    try { pid = Number(readFileSync(join(root, name), 'utf8')) } catch { continue }
+    if (pid && fixtureCommand(pid, root)) killGroupAndPid(pid)
+  }
+}
+afterEach(() => {
+  owned.splice(0).forEach(cleanup => cleanup())
+  roots.splice(0).forEach(root => rmSync(root, { recursive: true, force: true }))
+})
 
 async function verify(mode: 'silent' | 'noisy' | 'teardown' | 'real-import' | 'orphan' | 'worker-teardown' | 'success' | 'fast-orphan') {
   const root = mkdtempSync(join(tmpdir(), 'verify-timeout-')); roots.push(root)
@@ -23,6 +47,7 @@ async function verify(mode: 'silent' | 'noisy' | 'teardown' | 'real-import' | 'o
 const {spawn} = require('node:child_process');
 const {writeFileSync} = require('node:fs');
 if (process.argv[3] !== 'test') process.exit(0);
+writeFileSync('launcher.pid', String(process.pid));
 if (${JSON.stringify(mode)} === 'fast-orphan') {
   // The launcher stays alive; an intermediate detached worker spawns and exits
   // between polling ticks, leaving no observed ppid chain to the grandchild.
@@ -54,6 +79,7 @@ exit 0
   const child = spawn(bun, [resolve('scripts/verify.ts'), '--full'], { cwd: root, detached: true,
     env: { ...process.env, PATH: bin + ':' + process.env.PATH, CC_VERIFY_FILE_TIMEOUT_MS: mode === 'orphan' ? '2500' : '200', CC_VERIFY_SILENCE_TIMEOUT_MS: '5000' },
     stdio: ['ignore', 'pipe', 'pipe'] })
+  owned.push(() => { if (child.exitCode === null && child.signalCode === null) killGroupAndPid(child.pid ?? 0); killFixturePids(root) })
   let output = '', guardFired = false
   child.stdout.on('data', b => { output += b.toString() }); child.stderr.on('data', b => { output += b.toString() })
   const tree = makeProcessTreeFreezer(() => child.pid)
