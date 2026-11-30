@@ -12,7 +12,7 @@
 // `boot-api failed at init (required): … called ctx.late('wired') but 'wired' is not in its lazy`,就是 #729 在真机上的样子。
 // 后加的几条各自的红 / 绿写在 README 的场景表下面。
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -2568,3 +2568,224 @@ it('runs the App join client through paired-phone approval and ordinary device a
     paired.dispose()
   }
 })
+
+it.skipIf(process.platform==='win32')('standing goals: routes, scoped evidence, interruption recovery and the machine slot', async () => {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(),'standing-goal-sandbox-')))
+  const source = join(scratch,'source'), repo = join(scratch,'clone')
+  const git = (cwd: string, ...args: string[]) => execFileSync('git',
+    ['-c','core.hooksPath=/dev/null','-c','user.name=Sandbox','-c','user.email=sandbox@example.invalid',...args],{cwd,stdio:'pipe'})
+  mkdirSync(source)
+  git(source,'init','-q','-b','main')
+  writeFileSync(join(source,'page.txt'),'old\n')
+  mkdirSync(join(source,'web'))
+  for (const path of ['visible','hidden']) writeFileSync(join(source,'web',path+'.txt'),'old\n')
+  writeFileSync(join(scratch,'outside.txt'),'private\n')
+  symlinkSync(join(scratch,'outside.txt'),join(source,'link.txt'))
+  git(source,'add','.'); git(source,'commit','-qm','fixture')
+  git(scratch,'clone','-q','--local',source,repo)
+  let clock=Date.parse('2026-11-30T14:00:00Z')
+  let send: 'write'|'link'|'shell'|'hold' = 'write'
+  const requests: string[] = []
+  const evidenceSent: (string|undefined)[] = []
+  let recovery: Awaited<ReturnType<NonNullable<RealShapedOpts['standingGoalTransport']>['recover']>> = 'unaccepted'
+  const recoveryIds: string[] = []
+  const transport: NonNullable<RealShapedOpts['standingGoalTransport']> = {
+    provider:'claude',
+    admit:()=>true,
+    recover:async id=>{recoveryIds.push(id);return recovery},
+    async run(input) {
+      requests.push(input.requestId)
+      evidenceSent.push(input.previousEvidence)
+      if (send==='hold') {
+        if (!input.signal.aborted) await new Promise<void>(ok=>input.signal.addEventListener('abort',()=>ok(),{once:true}))
+        return {receipt:'stopped'}
+      }
+      if (send==='shell') input.tool({tool:'Bash'})
+      if (requests.length === 1) {
+        for (const path of ['web/visible.txt','web/hidden.txt']) input.tool({tool:'Write',path,content:path+' first round\n'})
+      }
+      input.tool({tool:'Write',path:send==='link'?'link.txt':requests.length===2?'web/visible.txt':'page.txt',content:'round '+requests.length+'\n'})
+      return {receipt:'sandbox:'+requests.length,review:requests.length===2}
+    },
+  }
+  const options: RealShapedOpts={standingGoalTransport:transport,standingGoalsNow:()=>clock,standingGoalsIntervalMs:150,machineIdleS:600}
+  let daemon: RealShapedDaemon | undefined
+  let kept: string | undefined
+  try {
+    const active=daemon=await startRealShapedDaemon(options)
+    const api = async <T>(method: 'GET'|'POST', path: string, body?: unknown, useFile=false) => {
+      const paths=readJsonFile<{baseUrl:string;operatorTokenFilePath:string;tokenFilePath:string}>(join(daemon!.stateDir,'internal-api-info.json'))
+      const response=await fetch(paths.baseUrl+path,{method,headers:{authorization:'Bearer '+readFileSync(useFile?paths.tokenFilePath:paths.operatorTokenFilePath,'utf8').trim(),'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})})
+      return {status:response.status,body:await response.json() as T}
+    }
+    const projectCall=await api('POST','/v1/workbench/project',{path:repo,name:'goal-sandbox',providerId:'claude'})
+    expect(projectCall.status).toBe(200)
+    const projectId=active.query<{id:string}>('SELECT id FROM workbench_projects WHERE path=?',repo)[0]!.id
+    type Goal = import('@wechat-cc/protocol').StandingGoal
+    type Detail = {goal:Goal;receipt?:{request_id:string;outcome:string;evidence:string}}
+    const goalDetail=async (id:number)=>(await api<Detail>('GET','/v1/standing-goal?id='+id)).body
+    const config=join(active.stateDir,'standing-goals.json')
+    const permissions=join(active.stateDir,'permission-rules.json')
+    const rules=(tools:string[],denyPath?:string)=>writeFileSync(permissions,JSON.stringify({version:1,enabled:true,rules:[
+      ...tools.map(tool=>({id:tool,when:{tool},then:'allow'})),
+      ...(denyPath ? [{id:'deny-hidden',when:{tool:'Read',paths:denyPath},then:'deny'}] : []),
+    ]}))
+    const turnCount=()=>daemon!.query<{n:number}>('SELECT count(*) n FROM standing_goal_rounds')[0]!.n
+    const create=(requestId:string)=>api<{goal:Goal}>('POST','/v1/standing-goal/create',{
+      requestId,projectId,original:'改沙盒首页',definition:{title:requestId,understanding:'改沙盒首页',conditions:['主人看对照'],deadline:null,roundsPerDay:2,scope:'.'},
+    })
+    expect((await create('disabled-request')).status).toBe(409)
+    expect((await api('GET','/v1/standing-goals',undefined,true)).status).toBe(403)
+    expect((await api('GET','/v1/workbench')).body).not.toHaveProperty('standingGoals')
+    active.sendText(active.owner,'目标 怎么定')
+    await active.waitForOutbound(ms=>texts(ms,active.owner).includes('好的。'),10_000)
+    expect(turnCount()).toBe(0)
+    writeFileSync(config,'{"enabled":true}')
+    expect((await api('GET','/v1/workbench')).body).toHaveProperty('standingGoals',true)
+    rules(['Write','Read','Snapshot'])
+    active.sendText(active.owner,'目标 [goal-sandbox] 改沙盒首页')
+    const preview=await active.waitForOutbound(ms=>texts(ms,active.owner).some(t=>t.includes('目标 确认')),10_000)
+    expect(texts(preview,active.owner).join('\n')).toContain('完成条件')
+    expect(turnCount()).toBe(0)
+    active.sendText(active.owner,'目标 改草稿 条件 主人核对首页')
+    const revised=await active.waitForOutbound(ms=>texts(ms,active.owner).some(t=>t.includes('主人核对首页')&&t.includes('目标 确认')),10_000)
+    const confirmation=texts(revised,active.owner).find(t=>t.includes('主人核对首页'))!.match(/目标 确认 ([a-f0-9]+)/)![1]
+    active.sendText(active.owner,'目标 确认 '+confirmation)
+    await active.waitForOutbound(ms=>texts(ms,active.owner).some(t=>t.includes('目标 1 已登记')),10_000)
+    await expect.poll(()=>active.health().then(h=>h.guard.safe),{timeout:12_000}).toBe(true)
+    await expect.poll(async()=>{const d=await goalDetail(1);return {state:d.goal?.state,reason:d.goal?.reason,outcome:d.receipt?.outcome}}, {timeout:12_000}).toMatchObject({outcome:'no_progress'})
+    expect(turnCount()).toBe(1)
+    const first = await goalDetail(1)
+    expect(first.receipt?.evidence).toContain('web/hidden.txt first round')
+    expect(first.receipt?.evidence).not.toContain('stamp')
+    expect((await api('POST','/v1/standing-goal/update',{id:1,expectedVersion:first.goal.version,requestId:'owner-narrows-scope',patch:{scope:'web'}})).status).toBe(200)
+    rules(['Write','Read','Snapshot'],join(first.goal.workspace!,'web/hidden.txt'))
+    clock+=5*60_000+1
+    await expect.poll(()=>goalDetail(1).then(r=>r.goal?.state),{timeout:12_000}).toBe('review')
+    const reviewed=await goalDetail(1)
+    expect(reviewed.receipt?.evidence).toContain('round 2')
+    expect(evidenceSent[1]).toContain('web/visible.txt first round')
+    expect(evidenceSent[1]).not.toMatch(/page.txt|hidden.txt|stamp/)
+    expect(reviewed.receipt?.evidence).not.toMatch(/page.txt|hidden.txt|stamp/)
+    expect(readFileSync(join(repo,'page.txt'),'utf8')).toBe('old\n')
+    expect(new Set(requests).size).toBe(2)
+    expect(turnCount()).toBe(2)
+    expect(JSON.stringify((await api('GET','/v1/matter?id='+reviewed.goal.matterId)).body)).not.toContain('主人核对首页')
+
+    rules(['Snapshot','Read'])
+    const decision=(await create('no-owner-rule')).body.goal
+    await expect.poll(()=>goalDetail(decision.id).then(r=>r.goal?.state)).toBe('decision')
+    expect((await goalDetail(decision.id)).goal.reason).toContain('放行规则')
+    rules(['Write','Read','Snapshot','Bash'])
+    send='link'
+    const linked=(await create('outside-link')).body.goal
+    await expect.poll(()=>goalDetail(linked.id).then(r=>r.goal?.state)).toBe('decision')
+    expect(readFileSync(join(scratch,'outside.txt'),'utf8')).toBe('private\n')
+    send='shell'
+    const shell=(await create('shell-external')).body.goal
+    await expect.poll(()=>goalDetail(shell.id).then(r=>r.goal?.reason)).toContain('前台处理')
+    expect(turnCount()).toBe(5)
+
+    clock+=24*60*60_000
+    send='hold'
+    const stopped=(await create('stop-and-restart')).body.goal
+    await expect.poll(()=>requests.length).toBe(6)
+    const stop={id:stopped.id,expectedVersion:stopped.version,requestId:'owner-stop-round',action:'pause'}
+    expect((await api<Detail>('POST','/v1/standing-goal/control',stop)).body.goal.state).toBe('paused')
+    kept=active.stateDir
+    await active.stop({keepState:true})
+    daemon=undefined
+    daemon=await startRealShapedDaemon({...options,stateDir:kept})
+    kept=undefined
+    expect((await goalDetail(stopped.id)).goal.state).toBe('paused')
+    const worktree=(await goalDetail(stopped.id)).goal.workspace!
+    writeFileSync(join(worktree,'page.txt'),'external edit\n')
+    clock+=5*60_000+1
+    const resume={id:stopped.id,expectedVersion:stopped.version+1,requestId:'owner-resume-round',action:'resume'}
+    expect((await api<Detail>('POST','/v1/standing-goal/control',resume)).body.goal.state).toBe('queued')
+    await expect.poll(()=>goalDetail(stopped.id).then(r=>r.goal?.reason),{timeout:12_000}).toContain('未归属')
+    expect(requests).toHaveLength(6)
+    expect(readFileSync(join(worktree,'page.txt'),'utf8')).toBe('external edit\n')
+    kept=daemon.stateDir
+    await daemon.stop({keepState:true})
+    daemon=undefined
+    daemon=await startRealShapedDaemon({...options,stateDir:kept,probeReachable:false})
+    kept=undefined
+    await expect.poll(()=>daemon!.internet.hits('/generate_204'),{timeout:12_000}).toBeGreaterThan(0)
+    const offline=(await create('network-unavailable')).body.goal
+    const total=turnCount()
+    expect((await daemon.health()).guard).toMatchObject({enabled:true,safe:false})
+    await new Promise(resolve=>setTimeout(resolve,475))
+    expect((await goalDetail(offline.id)).goal.state).toBe('queued')
+    expect(turnCount()).toBe(total)
+    expect(unexpectedOutbound(daemon.fence.blocked())).toEqual([])
+
+    // Restore a snapshot from before graceful cleanup, as if the process were
+    // killed at the handoff and could not record any outcome of its own.
+    async function restart(interruptedDb?: string) {
+      kept=daemon!.stateDir
+      await daemon!.stop({keepState:true})
+      daemon=undefined
+      if (interruptedDb) {
+        const mainDb = join(kept,'wechat-cc.db')
+        for (const suffix of ['-wal','-shm']) rmSync(mainDb+suffix,{force:true})
+        renameSync(interruptedDb,mainDb)
+      }
+      daemon=await startRealShapedDaemon({...options,stateDir:kept})
+      kept=undefined
+      await expect.poll(()=>daemon!.health().then(h=>h.guard.safe),{timeout:12_000}).toBe(true)
+    }
+    clock+=24*60*60_000
+    // Remove the previously offline candidate before opening the next scenarios.
+    expect((await api('POST','/v1/standing-goal/control',{id:offline.id,expectedVersion:offline.version,requestId:'end-offline',action:'end'})).status).toBe(200)
+    await restart()
+    for (const outcome of ['unaccepted','settled','unknown'] as const) {
+      clock+=24*60*60_000
+      const previousCount = turnCount()
+      const previousDispatches = requests.length
+      send='hold'
+      recovery = 'unknown'
+      const {body:{goal}} = await create('interrupt-'+outcome)
+      await expect.poll(()=>requests.length,{timeout:12_000}).toBe(previousDispatches+1)
+      const interrupted = await goalDetail(goal.id)
+      const id = interrupted.receipt!.request_id
+      expect(interrupted.goal.state).toBe('running')
+      expect(interrupted.receipt).toMatchObject({outcome:null})
+      expect(requests.slice(previousDispatches)).toEqual([id])
+      expect(turnCount()).toBe(previousCount+1)
+      const snapshot = join(daemon!.stateDir,'interrupted-'+outcome+'.db')
+      const disk = openSqlite(join(daemon!.stateDir,'wechat-cc.db'))
+      try { disk.query('VACUUM INTO ?').run(snapshot) }
+      finally { disk.close() }
+      send='write'
+      recovery = outcome === 'settled' ? {outcome:'review',receipt:'durable-receipt',evidence:'durable-evidence'} : outcome
+      await restart(snapshot)
+      await expect.poll(()=>recoveryIds.includes(id),{timeout:12_000}).toBe(true)
+      if (outcome === 'unaccepted') {
+        await expect.poll(()=>goalDetail(goal.id).then(d=>d.receipt?.outcome),{timeout:12_000}).toBe('no_progress')
+        expect(requests.slice(previousDispatches)).toEqual([id,id])
+      } else if (outcome === 'settled') {
+        await expect.poll(()=>goalDetail(goal.id).then(d=>d.receipt?.outcome)).toBe('review')
+        expect((await goalDetail(goal.id)).receipt?.evidence).toBe('durable-evidence')
+        expect(requests.slice(previousDispatches)).toEqual([id])
+      } else {
+        expect((await goalDetail(goal.id)).goal).toMatchObject({state:'paused',reconcileRequestId:id})
+        const resume={id:goal.id,expectedVersion:goal.version,requestId:'cannot-resume-unknown',action:'resume'}
+        expect((await api('POST','/v1/standing-goal/control',resume)).status).toBe(409)
+        await create('blocked-by-unknown')
+        await new Promise(resolve=>setTimeout(resolve,475))
+        expect(requests.slice(previousDispatches)).toEqual([id])
+        expect(daemon!.query<{request_id:string}>('SELECT request_id FROM standing_goal_rounds WHERE settled_at IS NULL')).toEqual([{request_id:id}])
+      }
+      expect(turnCount()).toBe(previousCount+1)
+      expect((await goalDetail(goal.id)).goal.remainingToday).toBe(1)
+      if (outcome === 'unaccepted') {
+        expect((await api('POST','/v1/standing-goal/control',{id:goal.id,expectedVersion:goal.version,requestId:'end-replayed',action:'end'})).status).toBe(200)
+      }
+    }
+  } finally {
+    await daemon?.stop()
+    if(kept)removeTempDir(kept)
+    removeTempDir(scratch)
+  }
+}, 95_000)

@@ -92,6 +92,8 @@ S4 定时场景仍走完整 daemon 的生产调度器、路由、SpeechPolicy �
 **网络围栏**:沙盒期间 `fetch` / `WebSocket` 只放行本机地址,往外的当场失败并记下来。测试里有一张 `KNOWN_OUTBOUND`
 名单(真机本来就会打、沙盒拦下的;现在是空的),名单外的往外请求 = 红。
 
+目标场景另起完整 daemon，开启 `standing-goals.json`，接入假执行者与沙盒时钟。项目用临时 Git 克隆，走主人微信确认、桌面 operator 路由、真实迁移和 Git 工作区。
+
 ### 没开的,以及为什么
 
 - 自动部署换盘。沙盒走真接线查询部署就绪状态，源码 daemon 会被拒绝，App 换盘和 LaunchAgent 刷新由离线夹具覆盖边界。

@@ -695,3 +695,18 @@
 
 /* The compact heading is shown only by the roster dock host. */
 .roster-direct-heading, .roster-relay { display:none; }
+
+#wb-standing-goal-form {
+  display: grid;
+  gap: var(--th-space-s);
+  margin-block: var(--th-space-m);
+}
+
+#wb-standing-goal-form label {
+  display: grid;
+  gap: var(--th-space-xs);
+}
+
+#wb-standing-goal-form button {
+  justify-self: start;
+}

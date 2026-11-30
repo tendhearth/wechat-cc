@@ -79,6 +79,7 @@ const BASELINE: Record<string, [Tag, number]> = {
   'src/daemon/mode-commands.ts': ['reply', 2],
   'src/daemon/inbound/mw-llm-health.ts': ['reply', 2],
   'src/daemon/commands/task-command.ts': ['reply', 2],
+  'src/features/standing-goals/module.ts': ['reply', 1], // 回主人刚发来的目标命令
   'src/features/terminal/reply-handler.ts': ['reply', 1],
   // 主人发的「终端」「看 码」「@码 …」的回话(命令在 src/features/terminal/wire.ts 里造,搬家前在 daemon-modules.ts 的 owner-commands)
   'src/features/terminal/wire.ts': ['reply', 1],

@@ -48,6 +48,7 @@ describe('token-registry', () => {
       'POST /v1/reminders/schedule',
       'POST /v1/permissions/resolve',
       'POST /v1/federation/mint',
+      'GET /v1/standing-goals', 'GET /v1/standing-goal', 'POST /v1/standing-goal/create', 'POST /v1/standing-goal/update', 'POST /v1/standing-goal/control',
       'GET /v1/workbench/entry-options',
       'POST /v1/workbench/create-entry',
       'GET /v1/workbench/entry-receipt',

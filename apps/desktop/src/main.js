@@ -178,10 +178,10 @@ async function openDeskDetail(item) {
   if (await rosterDock?.open(item)) recordDeskNavigation?.()
 }
 
-/** @param {string} id */
-async function openDeskTask(id) {
+/** @param {string} id @param {boolean} [standingGoal] */
+async function openDeskTask(id, standingGoal = false) {
   switchPane('workbench')
-  await openWorkbenchTask(id)
+  await openWorkbenchTask(id,standingGoal)
   if (document.body.dataset.pane === 'workbench' && getViewedWorkbenchTaskId() === id) recordDeskNavigation?.()
 }
 
@@ -492,9 +492,9 @@ const deps = {
   preserveNavigationFocus: () => preserveNavigationFocus,
   onTaskNavigation: () => recordDeskNavigation?.(),
   deskSearch,
-  onOpenSearchTask: (/** @type {string} */ id) => {
+  onOpenSearchTask: (/** @type {string} */ id, standingGoal = false) => {
     recordDeskNavigation?.()
-    return openDeskTask(id)
+    return openDeskTask(id,standingGoal)
   },
   onMatterViewed: (/** @type {import('./modules/workbench.js').Task} */ task) => { addConversationMatter(task.id,task.title); updateConversationMatters([task]) },
   onOpenMatter: (/** @type {string} */ id) => openDeskDetail({kind:'matter',id}),
