@@ -26,7 +26,8 @@ test('760px 打开时收起左栏，正文和输入框完整，工具排成一�
   await expect(page.locator('html')).toHaveAttribute('data-desk-wide', '')
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await expect(rail).toBeHidden()
-  await expect(page.locator('.dash-main')).toHaveCSS('border-radius', '12px')
+  // 窄窗口左栏收起时正文同样铺满、没有圆角(11-30)
+  await expect(page.locator('.dash-main')).toHaveCSS('border-radius', '0px')
   await expect(page.locator('#converse-scroll [data-converse-message]').last()).toBeInViewport()
   await expect(page.locator('#converse-input')).toBeInViewport({ ratio: 1 })
   await page.locator('#converse-input').fill('这句话还没发')
@@ -112,6 +113,33 @@ test('690×280 展开左栏时底部的更多可见，可以进入设置和后�
   const backstage = page.getByRole('button', { name: '后厨' })
   await backstage.click()
   await expect(page.locator('article[data-pane="sessions"]')).toBeVisible()
+})
+
+test('宽窗口收起左边后正文铺满窗口，悬停浮出的左栏贴边从顶到底', async ({ page, shimUrl }) => {
+  // 主人 11-30:收起后还留着纸的边、圆角和阴影,看着像套了一层框;悬停浮出的左栏又是一层卡片。
+  await page.setViewportSize({ width: 1100, height: 820 })
+  await routePlaces(page, [])
+  await page.goto(shimUrl)
+  const main = page.locator('.dashboard .dash-main')
+  const toggle = page.locator('#desk-rail-toggle')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(main).toHaveCSS('border-top-left-radius', '12px')
+  await toggle.click()
+  await expect(page.locator('html[data-desk-collapsed]')).toHaveCount(1)
+  await expect(main).toHaveCSS('margin-left', '0px')
+  await expect(main).toHaveCSS('margin-top', '0px')
+  await expect(main).toHaveCSS('border-top-left-radius', '0px')
+  await expect(main).toHaveCSS('box-shadow', 'none')
+  await page.mouse.move(600, 400)
+  await toggle.hover()
+  await expect(page.locator('html')).toHaveAttribute('data-desk-peeking', '')
+  // 浮出有 120ms 滑入动画,等它停在左边
+  await expect.poll(async () => (await page.locator('#dash-global-rail').boundingBox())?.x).toBe(0)
+  const rail = await page.locator('#dash-global-rail').boundingBox()
+  // 演示模式顶上有横幅:对齐的是 .dashboard 的上沿和高度
+  const dash = await page.locator('.dashboard').boundingBox()
+  expect(rail?.y).toBe(dash!.y)
+  expect(rail?.height).toBe(dash!.height)
 })
 
 test('900px 以内保留手动选择，跨过 900px 后重新采用默认状态', async ({ page, shimUrl }) => {
