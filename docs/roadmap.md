@@ -206,7 +206,7 @@ CC 要取代的是 **Paseo / Orca 这一层**(agent 之上的编排 + 多端),�
 - **一起做的活在手机上跟得上**:事件投影带工具那一步的 `activity{type,status,label}`;手机网页在跑时 1.2 秒一拉 +「正在 · …」;App 主题节流到 1 秒、进展 / 改动只在阶段变时拉(#376)。
 - **微信「看 码」**:对话之后补「这一轮做了什么」(只列说法,不放 diff / 输出,#377)。
 - **TestFlight**:App Store Connect 记录 `Tendhearth CC · Personal AI`(app 6824007352)已建;1.0.0 (1) 已上传、处理完、内部测试组已建;daemon `relay_v2_url` 切到生产 `wss://relay.tendhearth.com`,`selftest phone --relay v2` 通过。**待主人**:在 TestFlight 页回答一次出口合规(本 app 有自己的端到端加密,不照搬 leni/rici 的 false),之后装包、重新配对一次。出包要点见 [maintainer/release.md](maintainer/release.md) 与 apps/app README。
-- 与 dots 的差异与不做的:dots 那种「给目标后台一直推进」碰「无人值守自动外呼」红线,等主人定(同定时交办草案)。
+- dots 式「给目标后台一直推进」在主人 11-30 设目标后推进,见[交给 CC 一个目标](superpowers/specs/2026-11-30-standing-goals-design.md)。无人值守自动外呼红线照旧。
 
 ## 1.7.6 / 1.7.7 里交付的(10-14 / 10-16 已发)
 
