@@ -17,6 +17,11 @@ module.exports = ({ config }) => {
   const team = process.env.APPLE_TEAM_ID || '9Y6JAPDP7A'
   const apnsEnv = process.env.TENDHEARTH_APNS_ENV === 'production' ? 'production' : 'development'
   const dev = apnsEnv !== 'production'
+  const e2eBuild = process.env.TENDHEARTH_UITESTS === '1'
+  const accountOrigin = process.env.TENDHEARTH_ACCOUNT_ORIGIN
+  if (!dev && !e2eBuild && accountOrigin && accountOrigin !== 'https://account.tendhearth.com') {
+    throw new Error('TENDHEARTH_ACCOUNT_ORIGIN must be https://account.tendhearth.com for release builds.')
+  }
   const localGs = path.join(__dirname, 'google-services.json')
   const gs = process.env.GOOGLE_SERVICES_JSON || (fs.existsSync(localGs) ? './google-services.json' : undefined)
   const bundleId = config.ios.bundleIdentifier
@@ -33,15 +38,15 @@ module.exports = ({ config }) => {
       './plugins/with-ios-scene',
       ['./plugins/with-app-links', { dev }],
       ['expo-share-intent', share.shareIntentParams(bundleId)],
-      ...(process.env.TENDHEARTH_UITESTS === '1' ? [['./plugins/with-ios-uitests', { teamId: team }]] : []),
+      ...(e2eBuild ? [['./plugins/with-ios-uitests', { teamId: team }]] : []),
     ],
     extra: {
       ...(config.extra || {}),
       apnsEnv,
       ...(process.env.TENDHEARTH_ACCOUNT_ENABLED === '1' ? { accountEnabled: true } : {}),
-      ...(process.env.TENDHEARTH_ACCOUNT_ORIGIN ? { accountOrigin: process.env.TENDHEARTH_ACCOUNT_ORIGIN } : {}),
+      ...(accountOrigin ? { accountOrigin } : {}),
       // 真机验收构建(TENDHEARTH_UITESTS=1,Release 包 + 沙盒 APNs):像开发构建一样认自定义 scheme / staging 配对链接与 dev-e2e 页(src/e2e-build.ts)
-      ...(process.env.TENDHEARTH_UITESTS === '1' ? { e2eBuild: true } : {}),
+      ...(e2eBuild ? { e2eBuild: true } : {}),
       keychainGroup: `${team}.${SHARED_GROUP}`,
       eas: {
         ...((config.extra && config.extra.eas) || {}),

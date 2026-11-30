@@ -206,6 +206,20 @@ describe('foreground device authorization', () => {
     expect(calls('/v1/device/token')).toHaveLength(0)
   })
 
+  it.each(['/v1/device/token', '/v1/me'])('discards a successful %s reply that arrives after the device code expires', async path => {
+    const held = pendingResponse()
+    const { session, calls, storage } = fixture({ expiry: 6, routes: { [path]: () => held.reply } })
+    await openDevice(session)
+    await tick(5000)
+    expect(calls(path)).toHaveLength(1)
+    await tick(1000)
+    held.release(path === '/v1/device/token' ? credentials() : Response.json({ id: accountId, email: 'hello@example.test' }))
+    await tick()
+    expect(session.getSnapshot()).toEqual({ phase: 'signedOut', notice: 'expired' })
+    expect(storage.setItemAsync).not.toHaveBeenCalled()
+    expect(calls('/v1/computers')).toHaveLength(0)
+  })
+
   it('discards a delayed approval after cancellation and a different account signs in', async () => {
     const late = pendingResponse()
     const other = 'u_other'
@@ -231,6 +245,25 @@ describe('foreground device authorization', () => {
     await session.initialize()
     await session.signInWithApple(async () => { throw { code: 'ERR_REQUEST_CANCELED' } })
     expect(session.getSnapshot()).toEqual({ phase: 'signedOut', notice: undefined })
+    expect(calls('/v1/auth/apple/native')).toHaveLength(0)
+  })
+
+  it('reports an expired Apple sign-in when the service rejects the challenge nonce', async () => {
+    const { session, calls, storage } = fixture({ routes: {
+      '/v1/auth/apple/native': () => problem('invalid_nonce', 401),
+    } })
+    await session.initialize()
+    await session.signInWithApple(async nonce => jwt({ nonce }))
+    expect(calls('/v1/auth/apple/native')).toHaveLength(1)
+    expect(session.getSnapshot()).toEqual({ phase: 'signedOut', notice: 'appleExpired' })
+    expect(storage.setItemAsync).not.toHaveBeenCalled()
+  })
+
+  it('keeps the generic Apple failure for a locally mismatched nonce', async () => {
+    const { session, calls } = fixture()
+    await session.initialize()
+    await session.signInWithApple(async () => jwt({ nonce: 'x'.repeat(43) }))
+    expect(session.getSnapshot()).toEqual({ phase: 'signedOut', notice: 'loginFailed' })
     expect(calls('/v1/auth/apple/native')).toHaveLength(0)
   })
 })
@@ -343,6 +376,75 @@ describe('App refresh and logout', () => {
     expect(storage.deleteItemAsync).toHaveBeenCalledExactlyOnceWith(SESSION_KEY, { keychainAccessible: 'device-only' })
     expect(saved()).toBeNull()
     expect(session.getSnapshot()).toEqual({ phase: 'signedOut', notice: 'logoutUnconfirmed' })
+  })
+
+  it('restores as signed out when deletion throws but the logout marker was written', async () => {
+    const { session, storage, fetch, saved } = fixture({ initial: stored, routes: {
+      '/v1/logout': () => problem('rate_limited', 429),
+    } })
+    storage.deleteItemAsync.mockRejectedValue(new Error('storage unavailable'))
+    await session.initialize()
+    await session.logout()
+    expect(session.getSnapshot()).toEqual({ phase: 'signedOut', notice: 'logoutUnconfirmed' })
+    expect(saved()).toEqual({ v: 1, signedOut: true })
+    expect(storage.setItemAsync.mock.invocationCallOrder[0]).toBeLessThan(storage.deleteItemAsync.mock.invocationCallOrder[0]!)
+    fetch.mockClear()
+
+    const restarted = new AccountSession(makeAccountClient(origin, fetch), storage, { keychainAccessible: 'device-only' })
+    restarted.setForeground(true)
+    await restarted.initialize()
+    expect(restarted.getSnapshot()).toEqual({ phase: 'signedOut' })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it.each(['throws', 'reports success'])('allows retry when writing the logout marker fails and deletion %s without removing the item', async failure => {
+    const { session, storage, calls, saved } = fixture({ initial: stored, routes: {
+      '/v1/logout': () => problem('rate_limited', 429),
+    } })
+    storage.setItemAsync.mockRejectedValueOnce(new Error('storage unavailable'))
+    if (failure === 'throws') storage.deleteItemAsync.mockRejectedValueOnce(new Error('storage unavailable'))
+    else storage.deleteItemAsync.mockResolvedValueOnce(undefined)
+    await session.initialize()
+    await session.logout()
+    expect(session.getSnapshot()).toEqual({ phase: 'logoutFailed', notice: 'storageFailed', logoutUnconfirmed: true })
+    expect(saved()).toEqual(stored)
+    expect(calls('/v1/logout')).toHaveLength(1)
+
+    await session.reload()
+    await session.startDeviceLogin()
+    expect(calls('/v1/token/refresh')).toHaveLength(0)
+    expect(calls('/v1/device/code')).toHaveLength(0)
+    await session.logout()
+    expect(session.getSnapshot()).toEqual({ phase: 'signedOut', notice: 'logoutUnconfirmed' })
+    expect(saved()).toBeNull()
+    expect(calls('/v1/logout')).toHaveLength(2)
+    expect(JSON.parse(String(calls('/v1/logout')[1]![1].body))).toEqual({ refresh_token: refreshToken })
+  })
+
+  it('completes logout after a failed marker write when readback confirms deletion', async () => {
+    const { session, storage, saved } = fixture({ initial: stored })
+    storage.setItemAsync.mockRejectedValueOnce(new Error('storage unavailable'))
+    await session.initialize()
+    await session.logout()
+    expect(session.getSnapshot()).toEqual({ phase: 'signedOut', notice: undefined })
+    expect(storage.getItemAsync).toHaveBeenCalledTimes(2)
+    expect(saved()).toBeNull()
+  })
+
+  it('keeps logout retryable after a failed deletion even if an immediate read would find no item', async () => {
+    const { session, storage, calls, saved } = fixture({ initial: stored })
+    await session.initialize()
+    storage.setItemAsync.mockRejectedValueOnce(new Error('write failed'))
+    storage.deleteItemAsync.mockRejectedValueOnce(new Error('delete failed'))
+    storage.getItemAsync.mockResolvedValueOnce(null)
+    await session.logout()
+    expect(session.getSnapshot()).toEqual({ phase: 'logoutFailed', notice: 'storageFailed', logoutUnconfirmed: false })
+    expect(saved()).toEqual(stored)
+    expect(calls('/v1/logout')).toHaveLength(1)
+    await session.logout()
+    expect(session.getSnapshot()).toEqual({ phase: 'signedOut', notice: undefined })
+    expect(saved()).toBeNull()
+    expect(calls('/v1/logout')).toHaveLength(1)
   })
 
   it('ignores a refresh reply arriving after logout and revokes using the previous credential', async () => {

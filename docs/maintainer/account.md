@@ -106,6 +106,7 @@ Google Workspace 地址被回收再分配时，签名的 `hd` 无法区分前后
 
 ## 上线前待办
 
+- 公开打开 App 账号开关前，改写 `apps/app/web/privacy/` 里「App 没有账号」和 App 设置里「只在手机和电脑之间传输」的说法，说明登录与电脑目录会访问账号服务。
 - R2 设备授权的手动入口应先展示短码对应的目标设备，供用户核对后再确认授权。
 - R3 已实现发码入口 Turnstile。上线前需在 Cloudflare 后台为 `account.tendhearth.com` 和 `account-staging.tendhearth.com` 分别创建小部件，填写对应环境的 `TURNSTILE_SITE_KEY` 并上传 `TURNSTILE_SECRET`。 [Cloudflare 小部件配置](https://developers.cloudflare.com/turnstile/get-started/widget-management/dashboard/)
 - R4 在 B / C 步接入客户端重认证。刷新结果不明时，客户端需要重新登录来恢复会话。

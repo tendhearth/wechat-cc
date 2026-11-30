@@ -4,11 +4,13 @@ import { AccountError, accountId, refreshToken, type AccountClient, type Compute
 
 export const SESSION_KEY = 'tendhearth.account.session.v1'
 const record = z.object({ v: z.literal(1), origin: z.string(), accountId, refreshToken })
+const signedOutMarker = { v: 1, signedOut: true } as const
+const signedOutRecord = z.strictObject({ v: z.literal(signedOutMarker.v), signedOut: z.literal(signedOutMarker.signedOut) })
 type StoredSession = z.infer<typeof record>
 type Access = Awaited<ReturnType<AccountClient['refresh']>>
 type DeviceCode = Awaited<ReturnType<AccountClient['deviceCode']>>
-type Notice = 'loginFailed' | 'expired' | 'denied' | 'relogin' | 'logoutUnconfirmed' | 'storageFailed' | 'directoryFailed' | 'tryLater'
-type Phase = 'loading' | 'signedOut' | 'starting' | 'apple' | 'device' | 'signedIn' | 'signingOut'
+type Notice = 'loginFailed' | 'expired' | 'appleExpired' | 'denied' | 'relogin' | 'logoutUnconfirmed' | 'storageFailed' | 'directoryFailed' | 'tryLater'
+type Phase = 'loading' | 'signedOut' | 'starting' | 'apple' | 'device' | 'signedIn' | 'signingOut' | 'logoutFailed'
 export type AccountState = {
   phase: Phase
   notice?: Notice
@@ -17,6 +19,7 @@ export type AccountState = {
   email?: string
   computers?: readonly Computer[]
   loadingDirectory?: boolean
+  logoutUnconfirmed?: boolean
 }
 type DeviceAttempt = DeviceCode & { nextAt: number; opened: boolean; failures: number; inFlight: boolean }
 
@@ -93,6 +96,7 @@ export class AccountSession {
       // A persisted marker has no usable refresh credential, even if a previous process got a reply.
       let value: unknown
       try { value = JSON.parse(raw) } catch { /* A corrupt record requires a new sign-in. */ }
+      if (signedOutRecord.safeParse(value).success) return this.publish({ phase: 'signedOut' })
       const parsed = record.safeParse(value)
       if (!parsed.success || parsed.data.origin !== this.api.origin) {
         await this.clear()
@@ -131,7 +135,9 @@ export class AccountSession {
     } catch (error) {
       if (signal.aborted) return
       const cancelled = typeof error === 'object' && error !== null && 'code' in error && error.code === 'ERR_REQUEST_CANCELED'
-      const notice = error instanceof AccountError && error.code === 'expired_token' ? 'expired' : 'loginFailed'
+      const expired = error instanceof AccountError &&
+        (error.code === 'expired_token' || (error.code === 'invalid_nonce' && error.status === 401))
+      const notice = expired ? 'appleExpired' : 'loginFailed'
       this.endLogin(cancelled ? undefined : notice)
     }
   }
@@ -216,13 +222,13 @@ export class AccountSession {
     try {
       const access = await this.api.poll(attempt.deviceCode, signal)
       issued = true
-      await this.accept(access, signal)
+      await this.accept(access, signal, attempt.expiresAt)
     } catch (error) {
       if (signal.aborted) return
-      if (issued) return this.endLogin('loginFailed')
       const service = error instanceof AccountError ? error : undefined
-      if (service?.code === 'access_denied') return this.endLogin('denied')
       if (service?.code === 'expired_token') return this.endLogin('expired')
+      if (issued) return this.endLogin('loginFailed')
+      if (service?.code === 'access_denied') return this.endLogin('denied')
       if (service?.code === 'slow_down') attempt.interval += 5000
       const pending = service?.code === 'authorization_pending' || service?.code === 'slow_down'
       if (!pending && service && service.status !== 429 && service.status < 500) return this.endLogin('loginFailed')
@@ -235,24 +241,28 @@ export class AccountSession {
     }
   }
 
-  private async save(access: Access, signal: AbortSignal) {
+  private async save(access: Access, signal: AbortSignal, deadline = Infinity) {
     const entry = { v: 1 as const, origin: this.api.origin, accountId: access.accountId, refreshToken: access.refreshToken }
     await this.write(async () => {
-      if (!signal.aborted) await this.storage.setItemAsync(SESSION_KEY, JSON.stringify(entry), this.options)
+      if (signal.aborted) return
+      if (this.now() >= deadline) throw new AccountError('expired_token')
+      await this.storage.setItemAsync(SESSION_KEY, JSON.stringify(entry), this.options)
     })
     if (signal.aborted) return
     this.stored = entry
     this.access = access
   }
 
-  private async accept(access: Access, signal: AbortSignal) {
+  private async accept(access: Access, signal: AbortSignal, deadline = Infinity) {
     if (signal.aborted) return
+    if (this.now() >= deadline) throw new AccountError('expired_token')
     const me = await this.api.me(access.accessToken, signal)
     if (signal.aborted) return
     if (me.id !== access.accountId) throw new Error('account_profile_mismatch')
     try {
-      await this.save(access, signal)
-    } catch {
+      await this.save(access, signal, deadline)
+    } catch (error) {
+      if (error instanceof AccountError && error.code === 'expired_token') throw error
       if (!signal.aborted) await this.requireLogin('storageFailed')
       return
     }
@@ -356,13 +366,28 @@ export class AccountSession {
   }
 
   async logout() {
-    if (this.state.phase !== 'signedIn') return
+    if (this.state.phase !== 'signedIn' && this.state.phase !== 'logoutFailed') return
     const previous = this.stored
     this.invalidate()
     const signal = this.scope.signal
     this.publish({ phase: 'signingOut' })
-    const cleared = await this.clear().then(() => true, () => false)
+    let cleared = false
+    await this.write(async () => {
+      // Replace the credential in one SecureStore write before attempting to remove the item.
+      const marked = await this.storage.setItemAsync(SESSION_KEY, JSON.stringify(signedOutMarker), this.options)
+        .then(() => true, () => false)
+      const deleted = await this.storage.deleteItemAsync(SESSION_KEY, this.options).then(() => true, () => false)
+      // SecureStore can report a successful deletion while the item is still present.
+      // On Android a failed disk commit can still change the in-memory value.
+      cleared = marked || (deleted && await this.storage.getItemAsync(SESSION_KEY, this.options).then(raw => raw === null, () => false))
+    })
     const revoked = previous ? await this.api.logout(previous.refreshToken, signal).then(() => true, () => false) : true
-    if (!signal.aborted) this.publish({ phase: 'signedOut', notice: cleared ? (revoked ? undefined : 'logoutUnconfirmed') : 'storageFailed' })
+    if (signal.aborted) return
+    if (!cleared) {
+      if (!revoked) this.stored = previous
+      this.publish({ phase: 'logoutFailed', notice: 'storageFailed', logoutUnconfirmed: !revoked })
+      return
+    }
+    this.publish({ phase: 'signedOut', notice: revoked ? undefined : 'logoutUnconfirmed' })
   }
 }

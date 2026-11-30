@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import base from '../app.json'
+import eas from '../eas.json'
+import { ACCOUNT_ORIGIN } from '../src/account/client'
 
 const require = createRequire(import.meta.url)
 const load = () => { delete require.cache[require.resolve('../app.config.js')]; return require('../app.config.js') as (a: { config: typeof base.expo }) => any }
@@ -9,13 +12,17 @@ const plugin = require('./with-ios-notify.js') as {
   mainKeychainGroups(bundleId: string): string[]; extensionKeychainGroups(): string[]
   entitlementsPlist(): string; infoPlist(v: { version: string; build: string }): string
 }
-const envKeys = ['TENDHEARTH_APNS_ENV', 'APPLE_TEAM_ID', 'GOOGLE_SERVICES_JSON'] as const
+const accountEnvKeys = ['TENDHEARTH_ACCOUNT_ENABLED', 'TENDHEARTH_ACCOUNT_ORIGIN', 'TENDHEARTH_UITESTS'] as const
+const envKeys = ['TENDHEARTH_APNS_ENV', 'APPLE_TEAM_ID', 'GOOGLE_SERVICES_JSON', ...accountEnvKeys] as const
 const saved = Object.fromEntries(envKeys.map(k => [k, process.env[k]]))
 
 // 裁决 C8:本机有 apps/app/google-services.json(不进 git)时测试也得过 ⇒ 桩掉它的存在性检查。
 const fs = require('fs') as typeof import('fs')
 const realExists = fs.existsSync
-beforeEach(() => { vi.spyOn(fs, 'existsSync').mockImplementation(p => (String(p).endsWith('google-services.json') ? false : realExists(p))) })
+beforeEach(() => {
+  for (const k of accountEnvKeys) delete process.env[k]
+  vi.spyOn(fs, 'existsSync').mockImplementation(p => (String(p).endsWith('google-services.json') ? false : realExists(p)))
+})
 afterEach(() => {
   vi.restoreAllMocks()
   for (const k of envKeys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k] }
@@ -56,6 +63,40 @@ describe('app.config.js', () => {
     expect(c.android.googleServicesFile).toBe('/tmp/gs.json')
     expect(c.plugins).toContainEqual(['./plugins/with-app-links', { dev: false }])
     expect(c.android.intentFilters).toEqual(require('./with-app-links.js').androidIntentFilters(false))
+  })
+  it.each(['https://account-staging.tendhearth.com', 'http://127.0.0.1:9000'])('发布构建拒绝非生产账号源 %s', origin => {
+    process.env.TENDHEARTH_APNS_ENV = 'production'
+    process.env.TENDHEARTH_ACCOUNT_ORIGIN = origin
+    expect(() => load()({ config: base.expo })).toThrow(/TENDHEARTH_ACCOUNT_ORIGIN/)
+  })
+  it('发布构建接受显式生产账号源', () => {
+    process.env.TENDHEARTH_APNS_ENV = 'production'
+    process.env.TENDHEARTH_ACCOUNT_ORIGIN = ACCOUNT_ORIGIN
+    expect(load()({ config: base.expo }).extra.accountOrigin).toBe(ACCOUNT_ORIGIN)
+  })
+  it('开发与显式验收构建仍可使用测试账号源', () => {
+    process.env.TENDHEARTH_APNS_ENV = 'development'
+    process.env.TENDHEARTH_ACCOUNT_ORIGIN = 'https://account-staging.tendhearth.com'
+    expect(load()({ config: base.expo }).extra.accountOrigin).toBe('https://account-staging.tendhearth.com')
+    process.env.TENDHEARTH_APNS_ENV = 'production'
+    process.env.TENDHEARTH_UITESTS = '1'
+    process.env.TENDHEARTH_ACCOUNT_ORIGIN = 'http://127.0.0.1:9000'
+    expect(load()({ config: base.expo }).extra).toMatchObject({ accountOrigin: 'http://127.0.0.1:9000', e2eBuild: true })
+  })
+  it.each([
+    ['普通发布', { TENDHEARTH_APNS_ENV: 'production' }],
+    ['EAS production', eas.build.production.env],
+  ] as const)('%s默认开启账号时，隐私页必须更新无账号声明', (_, env) => {
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value)
+    try {
+      const { extra } = load()({ config: base.expo })
+      if (extra.accountEnabled === true) {
+        const privacy = readFileSync(new URL('../web/privacy/index.html', import.meta.url), 'utf8')
+        expect(/App\s*没有账号|There is no account/i.test(privacy), '公开开启 App 账号前须更新隐私说明').toBe(false)
+      }
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
   it('本地有 apps/app/google-services.json(主人放的,不进 git)⇒ 用它;环境变量优先', () => {
     for (const k of envKeys) delete process.env[k]

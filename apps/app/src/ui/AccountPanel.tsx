@@ -55,8 +55,12 @@ function AccountContents({ session, openBrowser }: { session: AccountSession; op
     {state.notice ? <Txt testID={`account-notice-${state.notice}`} role="meta" tone="inkSoft" accessibilityLiveRegion="polite">
       {t(lang, `account.${state.notice}`)}
     </Txt> : null}
+    {state.logoutUnconfirmed ? <Txt role="meta" tone="inkSoft" accessibilityLiveRegion="polite">
+      {t(lang, 'account.logoutServiceUnconfirmed')}
+    </Txt> : null}
 
     {state.phase === 'loading' && state.notice ? <Button kind="secondary" label={t(lang, 'common.retry')} onPress={() => session.retryStorage()} /> : null}
+    {state.phase === 'logoutFailed' ? <Button kind="secondary" label={t(lang, 'common.retry')} onPress={() => void session.logout()} /> : null}
     {(state.phase === 'loading' && !state.notice) || state.phase === 'signingOut' ? <Txt role="meta" tone="inkSoft">
       {t(lang, state.phase === 'loading' ? 'account.loading' : 'account.signingOut')}
     </Txt> : null}
