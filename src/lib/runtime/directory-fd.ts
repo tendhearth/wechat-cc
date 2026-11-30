@@ -1,47 +1,91 @@
-import { closeSync, constants, openSync, unlinkSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, unlinkSync, type BigIntStats } from 'node:fs'
 import { join } from 'node:path'
+import { O_NOFOLLOW, sameFile, verifyFromFilesystemRoot, type FileIdentity } from './anchored-path'
 
-type DarwinFs = {
-  openat(fd: number, name: Buffer, flags: number): number
-  flock(fd: number, operation: number): number
-}
-let darwinFs: DarwinFs | undefined
-if (process.platform === 'darwin' && process.versions.bun) {
+export const directoryFdSupported = process.platform === 'linux' || process.platform === 'darwin'
+
+const busy = 'directory_writer_busy'
+const errno = (error: unknown) => (error as NodeJS.ErrnoException).code
+
+function startTime(pid: number): number | undefined {
+  if (process.platform === 'win32') return 0 // Offline fixtures only.
   try {
-    const ffi = createRequire(import.meta.url)('bun:ffi') as typeof import('bun:ffi')
-    darwinFs = ffi.dlopen('/usr/lib/libSystem.B.dylib', {
-      openat: {args:['i32','ptr','i32'],returns:'i32'},
-      flock: {args:['i32','i32'],returns:'i32'},
-    }).symbols
-  } catch { /* Admission fails closed if the native primitives cannot load. */ }
+    const start = execFileSync(process.platform === 'darwin' ? '/bin/ps' : '/usr/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf8', timeout: 1000, stdio: ['ignore', 'pipe', 'ignore'], env: { LC_ALL: 'C', TZ: 'UTC' },
+    }).trim()
+    const ms = Date.parse(`${start} UTC`)
+    return start && Number.isSafeInteger(ms) && ms > 0 ? ms : undefined
+  } catch { return undefined }
 }
 
-export const directoryFdSupported = process.platform === 'linux' || !!darwinFs
-
-/** The caller validates the single component before opening it. */
-export function openDirectoryChild(parent: number, name: string, flags: number, windowsPath: string): number {
-  const noFollow = flags | constants.O_NOFOLLOW | constants.O_NONBLOCK
-  if (darwinFs) {
-    // Darwin O_CLOEXEC: the descriptor must not escape into child processes.
-    const fd = darwinFs.openat(parent, Buffer.from(name + '\0'), noFollow | 0x1000000)
-    if (fd < 0) throw Error('directory_child_open_failed')
-    return fd
-  }
-  if (process.platform === 'linux') return openSync(join('/proc/self/fd', String(parent), name), noFollow)
-  // Windows is not admitted. Keep the ordinary broker available to offline fixtures.
-  if (process.platform === 'win32') return openSync(windowsPath, flags)
-  throw Error('directory_fd_unavailable')
+function ownerExited(pid: number, started: number): boolean {
+  try { process.kill(pid, 0) }
+  catch (error) { return errno(error) === 'ESRCH' }
+  const current = startTime(pid)
+  return current !== undefined && current !== started
 }
 
-/** Serialize broker writers across processes. The caller holds the directory descriptor throughout. */
-export function lockDirectoryWriter(fd: number, windowsPath: string): () => void {
-  if (darwinFs) {
-    if (darwinFs.flock(fd, 2 | 4) !== 0) throw Error('directory_writer_busy') // LOCK_EX | LOCK_NB
-    return () => { darwinFs!.flock(fd, 8) } // LOCK_UN
+function lockStat(path: string): BigIntStats | undefined {
+  try { return lstatSync(path, {bigint: true}) }
+  catch (error) { if (errno(error) !== 'ENOENT') throw error }
+}
+
+/**
+ * Each attempt publishes a unique wx claim before scanning for other writers.
+ * Overlapping writers cannot both proceed: the later publication must see the
+ * earlier claim while it is held. Simultaneous attempts may both return busy.
+ * PID/start time are part of the name so death during creation leaves an
+ * identifiable claim. Reapers never reuse a name or unlink a successor's claim.
+ */
+export function lockDirectoryWriter(directory: string, workspace: FileIdentity): { check(): void; release(): void } {
+  const anchor = verifyFromFilesystemRoot(directory, busy).stat
+  const checkDirectory = () => {
+    if (!sameFile(anchor, verifyFromFilesystemRoot(directory, busy).stat)) throw Error(busy)
   }
-  const directory = process.platform === 'linux' ? join('/proc/self/fd', String(fd)) : windowsPath
-  const path = join(directory, '.git-standing-goal-writer')
-  const lock = openSync(path, 'wx', 0o600)
-  return () => { try { unlinkSync(path) } finally { closeSync(lock) } }
+  const started = startTime(process.pid)
+  if (started === undefined) throw Error(busy)
+  const prefix = `.git-standing-goal-writer-${workspace.dev}-${workspace.ino}-`
+  const name = `${prefix}${process.pid}-${started}-${randomUUID()}`
+  const path = join(directory, name)
+  checkDirectory()
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW, 0o600)
+  let ours: BigIntStats
+  try { ours = fstatSync(fd, {bigint: true}) }
+  catch (error) { closeSync(fd); throw error }
+  const check = () => {
+    checkDirectory()
+    const current = lockStat(path)
+    if (!current?.isFile() || current.nlink !== 1n || !sameFile(ours, current)) throw Error(busy)
+  }
+  const remove = (path: string, expected: FileIdentity) => {
+    checkDirectory()
+    const current = lockStat(path)
+    if (!current) return
+    if (!sameFile(expected, current)) throw Error(busy)
+    try { unlinkSync(path) } catch (error) { if (errno(error) !== 'ENOENT') throw error }
+  }
+  const release = () => { try { remove(path, ours) } finally { closeSync(fd) } }
+  try {
+    check()
+    for (const entry of readdirSync(directory)) {
+      if (entry === name || !entry.startsWith(prefix)) continue
+      const other = join(directory, entry)
+      const stat = lockStat(other)
+      if (!stat) continue
+      const owner = /^([1-9]\d{0,9})-(\d{1,16})-[0-9a-f-]{36}$/.exec(entry.slice(prefix.length))
+      const pid = Number(owner?.[1]), time = Number(owner?.[2])
+      if (!owner || pid > 0x7fffffff || !Number.isSafeInteger(time) ||
+        (time === 0 && directoryFdSupported) || !stat.isFile() || stat.nlink !== 1n ||
+        stat.size !== 0n || (directoryFdSupported && (stat.uid !== BigInt(process.getuid!()) || (stat.mode & 0o077n) !== 0n)) ||
+        !ownerExited(pid, time)) throw Error(busy)
+      remove(other, stat)
+    }
+    check()
+    return { check, release }
+  } catch (error) {
+    release()
+    throw error
+  }
 }

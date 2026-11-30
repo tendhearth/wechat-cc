@@ -109,6 +109,18 @@ it.each(raceKinds)('stops the full batch when audit changes the %s', kind => {
   if (kind === 'symlink' || kind === 'regular file') expect(readFileSync(f.second+'.old','utf8')).toBe('second')
 })
 
+it('stops the full batch when the same file is moved into a replacement directory', () => {
+  const f = batchFixture(event => {
+    if (event.phase !== 'access' || event.path !== 'nested/second.txt' || event.decision !== 'allow') return
+    renameSync(f.dir,f.dir+'.old')
+    mkdirSync(f.dir)
+    renameSync(join(f.dir+'.old','second.txt'),f.second)
+  })
+  expect(()=>f.commit(f.requests,Infinity,()=>{})).toThrow()
+  expect(readFileSync(f.file,'utf8')).toBe('old')
+  expect(readFileSync(f.second,'utf8')).toBe('second')
+})
+
 it('rejects a second broker writer during the batch audit', () => {
   const attempts: unknown[] = []
   const f = batchFixture(event=>{

@@ -52,7 +52,7 @@ export function makeDriver(o: {
     if (before.extra || before.stamp !== (previousStamp ?? emptyStamp)) return {outcome:'decision',reason:'工作区有未归属的改动。请先核对。'}
     let attempt: Settlement | undefined
     let credentialBlocked = false
-    const {tool:broker,bindRead,bindSnapshot,commit} = makeGoalFileAccess({root:workspace.projectRoot,scope:definition.scope,provider,registeredProject:goal.project_path,
+    const {tool:broker,bindRead,bindSnapshot,commit} = makeGoalFileAccess({root:workspace.projectRoot,writerDirectory:workspace.writerDirectory,scope:definition.scope,provider,registeredProject:goal.project_path,
       requestId:round.request_id,rules:o.rules,live,audit})
     const verifiedConditions = () => definition.conditions.filter(condition => {
       const test = /^文件 (\S+) 包含 (.+)$/.exec(condition)

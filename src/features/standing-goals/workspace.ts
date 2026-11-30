@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto'
-import { constants, closeSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, realpathSync, writeSync, type BigIntStats } from 'node:fs'
+import { constants, closeSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, realpathSync, writeSync, type BigIntStats } from 'node:fs'
 import { join, parse, relative, resolve, sep } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { Preparation } from '../../adapters/git/worktree-preparation'
 import { repoRootOrFailAsync } from '../../adapters/git/worktree-workspaces'
 import { matchRule } from '../../adapters/permission-rules/rules-file'
 import type { RulesFile } from '../../domain/permission-rules/types'
-import { readBounded, sameFile, type FileIdentity } from '../../adapters/workbench/anchored-fs'
+import { readBounded } from '../../adapters/workbench/anchored-fs'
+import { isPlainPart, openAnchored, O_NONBLOCK, sameFile, verifyChain, verifyFromFilesystemRoot, verifyOpened, type FileIdentity } from '../../lib/runtime/anchored-path'
 import { credentialKind } from '../../domain/cli-transcript'
-import { lockDirectoryWriter, openDirectoryChild } from '../../lib/runtime/directory-fd'
+import { lockDirectoryWriter } from '../../lib/runtime/directory-fd'
 
 export const MAX_FILE = 64 * 1024
 const unsupportedText = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffd\ud800-\udfff]/u
@@ -78,7 +79,7 @@ export async function prepareGoalWorkspace(o: {stateDir: string; projectPath: st
     return (args: string[]) => snapshot.git(root,args,undefined,{GIT_ALLOW_PROTOCOL:'',GIT_NO_LAZY_FETCH:'1'})
   }
   return {
-    root, base, projectRoot,
+    root, base, projectRoot, writerDirectory: target,
     async fingerprint() {
       const git = inspect()
       const tracked = await git([...diffArgs,base,'--'])
@@ -137,7 +138,8 @@ function textDiff(path: string, oldText: string, newText: string): string {
 
 const unsafePath = () => new GoalBlocked('decision','这个文件无法安全打开。请核对链接和文件位置。')
 const changed = () => new GoalBlocked('decision','文件或放行条件变了。请先核对。')
-const plain = (part: string) => part && part !== '.' && part !== '..' && !/[\\:\x00-\x1f]/.test(part) && !privateName.test(part)
+const plain = (part: string) => isPlainPart(part) && !/[:\x00-\x1f]/.test(part) && !privateName.test(part)
+const pathError = 'goal_unsafe_path'
 const openDirectory = constants.O_RDONLY | constants.O_DIRECTORY
 const windows = process.platform === 'win32'
 const identity = (stat: FileIdentity) => `${stat.dev}:${stat.ino}`
@@ -150,94 +152,63 @@ interface OpenFile {
   stat: BigIntStats
 }
 
-export function makeGoalFileAccess(o: {root: string; scope: string; provider: string; registeredProject: string; requestId: string; rules(): RulesFile | null; live(): boolean; audit?(decision: GoalFileDecision): void}) {
+export function makeGoalFileAccess(o: {root: string; scope: string; provider: string; registeredProject: string; requestId: string; writerDirectory?: string; rules(): RulesFile | null; live(): boolean; audit?(decision: GoalFileDecision): void}) {
   const root = realpathSync.native(o.root)
-  const rootStat = lstatSync(root,{bigint:true})
-  if (!rootStat.isDirectory() || root !== o.root) throw unsafePath()
+  if (root !== o.root) throw unsafePath()
+  const rootStat = verifyFromFilesystemRoot(root,pathError).stat
+  const fsRoot = parse(root).root
+  const rootParts = relative(fsRoot,root).split(sep).filter(Boolean)
 
-  function directory(from: number, parent: string, name: string) {
-    const path = join(parent,name)
-    const fd = openDirectoryChild(from,name,openDirectory,path)
-    const stat = fstatSync(fd,{bigint:true})
-    if (!stat.isDirectory()) { closeSync(fd); throw unsafePath() }
-    return {fd,stat,path}
-  }
-
-  function openRoot(): number {
-    if (windows) {
-      if (!sameFile(rootStat,lstatSync(root,{bigint:true}))) throw changed()
-      return -1
-    }
-    let path = parse(root).root
-    let fd = openSync(path,openDirectory)
-    try {
-      for (const name of root.slice(path.length).split(sep).filter(Boolean)) {
-        const child = directory(fd,path,name)
-        closeSync(fd)
-        fd = child.fd
-        path = child.path
-      }
-      if (!sameFile(rootStat,fstatSync(fd,{bigint:true}))) throw changed()
-      return fd
-    } catch (error) { closeSync(fd); throw error }
+  function verifyRoot() {
+    if (!sameFile(rootStat,verifyFromFilesystemRoot(root,pathError).stat)) throw changed()
   }
 
   function openFile(path: string, write: boolean): OpenFile {
     const parts = path.split('/')
     if (!parts.every(plain)) throw new GoalBlocked('decision','这个文件路径需要你核对。')
-    let parent = -1, fd = -1
+    const directories: number[] = []
+    let fd = -1
     try {
-      parent = openRoot()
+      verifyRoot()
+      if (!windows && rootParts.length) {
+        const anchor = openAnchored(fsRoot,rootParts,openDirectory,0,pathError)
+        directories.push(anchor)
+        if (!sameFile(rootStat,verifyOpened(anchor,fsRoot,rootParts,pathError))) throw unsafePath()
+      }
       const chain: FileIdentity[] = [rootStat]
-      let diskParent = root
-      for (const name of parts.slice(0,-1)) {
-        const path = join(diskParent,name)
-        if (windows) {
-          const stat = lstatSync(path,{bigint:true})
-          if (!stat.isDirectory()) throw unsafePath()
-          chain.push(stat)
-        } else {
-          const child = directory(parent,diskParent,name)
-          closeSync(parent)
-          parent = child.fd
-          chain.push(child.stat)
-        }
-        diskParent = path
+      for (let depth = 1; depth < parts.length; depth++) {
+        const names = parts.slice(0,depth)
+        const {stat} = verifyChain(root,names,pathError,{leafDirectory:true,directories:chain})
+        if (windows) { chain.push(stat); continue }
+        const directory = openAnchored(root,names,openDirectory,0,pathError)
+        directories.push(directory)
+        const opened = verifyOpened(directory,root,names,pathError,chain)
+        if (!opened.isDirectory() || !sameFile(stat,opened)) throw unsafePath()
+        chain.push(opened)
       }
-      const leaf = parts.at(-1)!
-      const spelling = join(diskParent,leaf)
-      const named = lstatSync(spelling,{bigint:true})
+      const {path:spelling,stat:named} = verifyChain(root,parts,pathError,{directories:chain})
       if (!named.isFile()) throw unsafePath()
-      fd = openDirectoryChild(parent,leaf,write ? constants.O_RDWR : constants.O_RDONLY,spelling)
-      const stat = fstatSync(fd,{bigint:true})
+      fd = openAnchored(root,parts,(write ? constants.O_RDWR : constants.O_RDONLY) | O_NONBLOCK,0,pathError)
       const full = realpathSync.native(spelling)
-      if (!inside(root,full) || !stat.isFile() || stat.nlink !== 1n || !sameFile(stat,named) ||
-        !sameFile(stat,lstatSync(full,{bigint:true}))) throw unsafePath()
-      // Compare every directory descriptor with the actual path used for rules.
+      if (!inside(root,full)) throw unsafePath()
+      // Check both spellings against the opened identities. Rules see the disk name.
       const canonical = relative(root,full).split(sep)
-      let cursor = root
       if (canonical.length !== parts.length || !canonical.every(plain)) throw unsafePath()
-      for (const [i, ancestor] of chain.entries()) {
-        const onDisk = lstatSync(cursor,{bigint:true})
-        if (!onDisk.isDirectory() || !sameFile(ancestor,onDisk)) throw unsafePath()
-        cursor = join(cursor,canonical[i]!)
-      }
+      verifyRoot()
+      verifyOpened(fd,root,parts,pathError,chain)
+      const stat = verifyOpened(fd,root,canonical,pathError,chain)
+      if (!stat.isFile() || stat.nlink !== 1n || !sameFile(stat,named)) throw unsafePath()
+
       const requestedScope = resolve(root,o.scope)
-      // An alias may change spelling but cannot expand scope via a symlink.
       const scopeParts = relative(root,requestedScope).split(sep).filter(Boolean)
-      if (!inside(root,requestedScope) || !scopeParts.every(plain)) {
+      if (!inside(root,requestedScope) || !scopeParts.every(plain) || scopeParts.length >= parts.length) {
         throw new GoalBlocked('decision','这次操作超出了约定范围。')
       }
       const scoped = realpathSync.native(requestedScope)
       if (!inside(root,scoped) || !inside(scoped,full)) {
         throw new GoalBlocked('decision','这次操作超出了约定范围。')
       }
-      cursor = root
-      for (const [i,part] of scopeParts.entries()) {
-        cursor = join(cursor,part)
-        const stat = lstatSync(cursor,{bigint:true})
-        if (!stat.isDirectory() || !chain[i+1] || !sameFile(chain[i+1]!,stat)) throw unsafePath()
-      }
+      verifyChain(root,scopeParts,pathError,{leafDirectory:true,directories:chain})
       const opened = {fd,full,chain,stat}
       fd = -1
       return opened
@@ -245,8 +216,8 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
       if (error instanceof GoalBlocked) throw error
       throw unsafePath()
     } finally {
-      if (parent >= 0) closeSync(parent)
-      if (fd >= 0) closeSync(fd)
+      try { if (fd >= 0) closeSync(fd) }
+      finally { for (const directory of directories) closeSync(directory) }
     }
   }
 
@@ -335,11 +306,13 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
 
   function commit(requests: GoalToolRequest[], expires: number, live: () => void) {
     if (!requests.length) return
-    const rootFd = openRoot()
-    let unlock: (()=>void) | undefined
+    let writer: ReturnType<typeof lockDirectoryWriter> | undefined
     const pending: {request: GoalToolRequest; file: OpenFile; hash: string; bytes: Buffer}[] = []
     try {
-      try { unlock = lockDirectoryWriter(rootFd,root) }
+      try {
+        verifyRoot()
+        writer = lockDirectoryWriter(o.writerDirectory ?? root,rootStat)
+      }
       catch { throw new GoalBlocked('decision','目标工作区正在写入。请先核对。') }
       const seen = new Set<string>()
       // Hold the original descriptors until every audit and verification has completed.
@@ -359,6 +332,8 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
       }
       for (const {request,file,hash} of pending) recheck(request,'access',file,hash)
       live()
+      writer.check()
+      verifyRoot()
       if (!o.live()) throw new GoalBlocked('stopped','开工条件变了。这一步已停。')
       if (performance.now() >= expires) throw new GoalBlocked('stopped','Claude 文件轮到时或已取消。')
       for (const {file,bytes} of pending) {
@@ -372,9 +347,7 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
       }
     } finally {
       try { for (const {file} of pending) closeSync(file.fd) }
-      finally {
-        try { unlock?.() } finally { if (rootFd >= 0) closeSync(rootFd) }
-      }
+      finally { writer?.release() }
     }
   }
 
