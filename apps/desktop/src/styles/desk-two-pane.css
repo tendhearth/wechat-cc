@@ -1250,8 +1250,9 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 [data-desk-compact] #converse-compose .converse-toolbar { grid-column: 3; flex-wrap: nowrap; }
 [data-desk-compact] .dash-main [data-pane="logs"] > .topbar .actions { width: auto; }
 
-@container desk-paper (width < 750px) {
-  /* The header and its side padding leave less than 680px for the two panes. */
+@container desk-paper (width < 780px) {
+  /* The header and its side padding leave less than 680px for the two panes.
+     收起后纸面铺满窗口(11-30),760 宽时纸面从 744 变成 760,阈值跟着从 750 挪到 780,760 仍上下排、800 左右排。 */
   [data-desk-wide] .dash-main > [data-pane="sessions"] > .dialogue-page {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);

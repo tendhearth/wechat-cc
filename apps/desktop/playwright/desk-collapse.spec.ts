@@ -49,8 +49,9 @@ test('整个收起让出全宽，按钮位置固定，展开还原几何', async
   await expect(toggle(page)).toHaveAccessibleName('展开左边')
   await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false')
   const [, right, talk, button] = await geometry()
-  expect(right!.x).toBe(8)
-  expect(right!.width).toBe(1264)
+  // 收起后正文铺满窗口(11-30,照 Claude 桌面版):不再留 8px 边
+  expect(right!.x).toBe(0)
+  expect(right!.width).toBe(page.viewportSize()!.width)
   // 滚动区占满整张纸(滚动条贴着纸边),里面的正文一栏最宽 712、居中
   const column = await scroll(page).evaluate(el => {
     const style = getComputedStyle(el), box = el.getBoundingClientRect()
@@ -120,7 +121,8 @@ test('悬停按钮只浮出左栏，移入保持、离开延迟收回，Esc 立�
   expect(await geometry()).toEqual(before)
   await expect.poll(async () => (await rail(page).boundingBox())?.x).toBe(0)
   const box = await rail(page).boundingBox()
-  expect(box!.y).toBe(before[0]!.y + 22)
+  // 浮出的左栏贴着窗口从顶到底(11-30)
+  expect(box!.y).toBe(0)
   expect(box!.x + box!.width).toBeGreaterThan(before[0]!.x)
 
   await cc(page).hover()
