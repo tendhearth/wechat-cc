@@ -1,5 +1,8 @@
 import { b64uEncode } from '@wechat-cc/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { makeComputerPairings } from '../net/computer-pairings'
+import { testPairing } from '../net/computer-pairings.test-support'
+import { makeCredentialStore } from '../net/credentials'
 import { ACCOUNT_ORIGIN, makeAccountClient, type AccountFetch } from './client'
 import { AccountSession, SESSION_KEY, formatCodeRemaining } from './session'
 
@@ -13,8 +16,8 @@ const computerId = 'r' + 'a'.repeat(26)
 const stored = { v: 1, origin, accountId, refreshToken }
 const directory = [{ computerId, name: 'Home', added_at: 1, last_seen_at: 2 }]
 const jwt = (payload: object) => 'a.' + b64uEncode(new TextEncoder().encode(JSON.stringify(payload))) + '.b'
-const credentials = (token = refreshToken, sub = accountId) => Response.json({
-  access_token: jwt({ sub, exp: Math.floor(Date.now() / 1000) + 900 }), refresh_token: token,
+const credentials = (token = refreshToken, sub = accountId, proof?: string) => Response.json({
+  access_token: jwt({ sub, exp: Math.floor(Date.now() / 1000) + 900, proof }), refresh_token: token,
   token_type: 'Bearer', expires_in: 900,
 })
 const problem = (error: string, status = 400, after?: string) => Response.json({ error }, {
@@ -30,12 +33,13 @@ const pendingResponse = () => {
 
 type Handler = (init: RequestInit) => Response | Promise<Response>
 function fixture(options: { initial?: object | string; origin?: string; expiry?: number; routes?: Record<string, Handler> } = {}) {
-  let raw = options.initial !== undefined ? (typeof options.initial === 'string' ? options.initial : JSON.stringify(options.initial)) : null
+  const records = new Map<string, string>()
+  if (options.initial !== undefined) records.set(SESSION_KEY, typeof options.initial === 'string' ? options.initial : JSON.stringify(options.initial))
   const serviceOrigin = options.origin ?? origin
   const storage = {
-    getItemAsync: vi.fn(async () => raw),
-    setItemAsync: vi.fn(async (_key: string, value: string) => { raw = value }),
-    deleteItemAsync: vi.fn(async () => { raw = null }),
+    getItemAsync: vi.fn(async (key: string) => records.get(key) ?? null),
+    setItemAsync: vi.fn(async (key: string, value: string) => { records.set(key, value) }),
+    deleteItemAsync: vi.fn(async (key: string) => { records.delete(key) }),
   }
   const routes: Record<string, Handler> = {
     '/v1/auth/apple/native/challenge': challenge,
@@ -59,7 +63,7 @@ function fixture(options: { initial?: object | string; origin?: string; expiry?:
   })
   const calls = (path: string) => fetch.mock.calls.filter(([url]) => new URL(url).pathname === path)
   const session = new AccountSession(makeAccountClient(serviceOrigin, fetch), storage, { keychainAccessible: 'device-only' })
-  return { session, storage, fetch, calls, saved: () => raw === null ? null : JSON.parse(raw) }
+  return { session, storage, fetch, calls, saved: () => JSON.parse(records.get(SESSION_KEY) ?? 'null') }
 }
 
 async function openDevice(session: AccountSession) {
@@ -521,5 +525,116 @@ describe('account access for phone join', () => {
     expect(calls('/v1/token/refresh')).toHaveLength(1)
     await session.logout()
     await expect(join.accessToken()).rejects.toThrow('account_changed')
+  })
+})
+
+describe('App account deletion', () => {
+  it('waits for browser reauthentication, deletes with the new bearer, and clears only the account session', async () => {
+    const { session, calls, saved, storage, fetch } = fixture({ initial: stored, routes: {
+      '/v1/device/token': () => credentials('f'.repeat(43), accountId, 'fresh'),
+      '/v1/me': init => init.method === 'DELETE'
+        ? new Response(null, { status: 204 })
+        : Response.json({ id: accountId, email: 'hello@example.test' }),
+    } })
+    const legacy = makeCredentialStore(storage)
+    const catalog = makeComputerPairings(storage)
+    const pair = testPairing('a')
+    await legacy.save(pair)
+    const paired = await catalog.load()
+    expect(paired.computers).toEqual([expect.objectContaining(pair)])
+    storage.setItemAsync.mockClear()
+    storage.deleteItemAsync.mockClear()
+
+    await session.initialize()
+    session.setForeground(true)
+    await session.reload()
+    const oldScope = session.joinScope()!
+    await session.startDeletion()
+    expect(calls('/v1/device/code')[0]?.[1]).toMatchObject({
+      body: JSON.stringify({ client_name: 'Tendhearth CC', purpose: 'reauth' }),
+      headers: { authorization: 'Bearer ' + jwt({ sub: accountId, exp: 1_700_000_900 }) },
+    })
+    const deletions = () => calls('/v1/me').filter(([, request]) => request.method === 'DELETE')
+    await tick(5000)
+    expect(deletions()).toHaveLength(0)
+    await session.openBrowser(async () => { session.setForeground(false) })
+    await tick(5000)
+    expect(deletions()).toHaveLength(0)
+    session.setForeground(true)
+    await tick()
+    expect(deletions()).toHaveLength(1)
+    expect(deletions()[0]?.[1].headers).toMatchObject({
+      authorization: 'Bearer ' + jwt({ sub: accountId, exp: 1_700_000_910, proof: 'fresh' }),
+    })
+    expect(session.getSnapshot()).toEqual({ phase: 'signedOut', notice: 'deleted' })
+    expect(saved()).toBeNull()
+    expect(oldScope.signal.aborted).toBe(true)
+    expect(storage.setItemAsync.mock.calls.every(([key]) => key === SESSION_KEY)).toBe(true)
+    expect(storage.deleteItemAsync.mock.calls.map(([key]) => key)).toEqual([SESSION_KEY])
+    expect(await catalog.load()).toEqual(paired)
+    expect(await legacy.load()).toEqual(pair)
+
+    const restarted = new AccountSession(makeAccountClient(origin, fetch), storage, {})
+    await restarted.initialize()
+    expect(restarted.getSnapshot()).toEqual({ phase: 'signedOut' })
+  })
+
+  it.each(['Apple', 'browser', 'browser refusal'])('keeps the original session and never deletes on a different %s account', async method => {
+    const other = () => credentials(nextRefresh, 'u_other')
+    const { session, calls, saved } = fixture({ initial: stored, routes: {
+      '/v1/auth/apple/native': other,
+      '/v1/device/token': method === 'browser refusal' ? () => problem('reauth_account_mismatch') : other,
+    } })
+    await session.initialize()
+    if (method === 'Apple') await session.startDeletion(async nonce => jwt({ nonce }))
+    else {
+      session.setForeground(true)
+      await session.reload()
+      await session.startDeletion()
+      await session.openBrowser(async () => {})
+      await tick(5000)
+    }
+    expect(session.getSnapshot()).toMatchObject({ phase: 'signedIn', deleteNotice: 'deleteMismatch' })
+    expect(calls('/v1/me').some(([, request]) => request.method === 'DELETE')).toBe(false)
+    expect(saved()).toEqual(method === 'Apple' ? stored : { ...stored, refreshToken: nextRefresh })
+  })
+
+  it.each([
+    ['reauth_required', 'deleteReauthRequired'], ['offline', 'deleteNetworkFailed'], ['internal_error', 'deleteFailed'],
+  ])('reports %s and can retry with a new Apple sign-in', async (error, notice) => {
+    let calls = 0
+    const f = fixture({ initial: stored, routes: {
+      '/v1/me': init => {
+        expect(init.method).toBe('DELETE')
+        if (calls++ > 0) return new Response(null, { status: 204 })
+        if (error === 'offline') throw new Error('network lost')
+        return problem(error, error === 'reauth_required' ? 403 : 500)
+      },
+    } })
+    await f.session.initialize()
+    const apple = async (nonce: string) => jwt({ nonce })
+    await f.session.startDeletion(apple)
+    expect(f.saved()).toEqual(stored)
+    expect(f.session.getSnapshot()).toMatchObject({ phase: 'signedIn', deleteNotice: notice })
+    await f.session.startDeletion(apple)
+    expect(f.calls('/v1/auth/apple/native')).toHaveLength(2)
+    expect(f.saved()).toBeNull()
+    expect(f.session.getSnapshot()).toEqual({ phase: 'signedOut', notice: 'deleted' })
+  })
+
+  it('retries SecureStore cleanup without deleting a second time', async () => {
+    const { session, calls, saved, storage } = fixture({ initial: stored, routes: {
+      '/v1/me': () => new Response(null, { status: 204 }),
+    } })
+    await session.initialize()
+    storage.setItemAsync.mockRejectedValueOnce(new Error('write failed'))
+    storage.deleteItemAsync.mockRejectedValueOnce(new Error('delete failed'))
+    await session.startDeletion(async nonce => jwt({ nonce }))
+    expect(session.getSnapshot()).toMatchObject({ phase: 'deleteCleanupFailed', notice: 'deleteStorageFailed' })
+    expect(saved()).toEqual(stored)
+    await session.retryDeletedSessionCleanup()
+    expect(saved()).toBeNull()
+    expect(session.getSnapshot()).toEqual({ phase: 'signedOut', notice: 'deleted' })
+    expect(calls('/v1/me')).toHaveLength(1)
   })
 })

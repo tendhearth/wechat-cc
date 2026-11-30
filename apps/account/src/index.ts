@@ -1,8 +1,8 @@
 import { computerJoinChallenge, joinComputer, listComputers, removeComputer } from './computers'
-import { activate, deviceCode, deviceToken } from './device'
+import { activate, deviceCode, deviceToken, requirePendingReauth } from './device'
 import { prepareEmailBrowser, sendCode, verifyCode, verifyLink } from './email'
 import type { AccountEnv } from './env'
-import { continuation, fields, HttpError, json, now, param, redirect, TTL } from './http'
+import { continuation, fields, HttpError, json, now, param, reauthTarget, redirect, TTL } from './http'
 import { appleNative, finishOAuth, nativeChallenge, startOAuth } from './oauth'
 import { authenticate, clearSessionCookie, deleteAccount, publicKeys, refreshTokens, requireSession, revokeRefreshSession } from './session'
 import { turnstileSiteKey, verifyTurnstile } from './turnstile'
@@ -42,7 +42,8 @@ async function route(req: Request, env: AccountEnv, url: URL) {
     case 'GET /':
     case 'GET /login': {
       const next = continuation(url.searchParams.get('next'))
-      if (await authenticate(req, env)) return next === '/' ? signedInPage(req) : redirect(next)
+      if (reauthTarget(next)) await requirePendingReauth(env, next)
+      else if (await authenticate(req, env)) return next === '/' ? signedInPage(req) : redirect(next)
       return prepareEmailBrowser(req, loginPage(req, next, turnstileSiteKey(env)))
     }
     case 'POST /login/email/verify': return verifyCode(req, env)

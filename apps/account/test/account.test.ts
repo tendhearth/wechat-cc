@@ -1206,6 +1206,7 @@ describe('设备授权', () => {
     const deletion = await request(config, '/v1/me', { method: 'DELETE', headers: bearer(tokens.access_token) })
     expect(deletion.status).toBe(403)
     expect(await deletion.json()).toEqual({ error: 'reauth_required' })
+    expect((await me(bearer(tokens.access_token))).id).toBe((await me({ cookie })).id)
   })
 
   it('拒绝设备返回 access_denied，过期或未知代码返回 expired_token', async () => {
@@ -1218,6 +1219,124 @@ describe('设备授权', () => {
     await env.DB.prepare('UPDATE device_auth SET expires_at = ? WHERE user_code = ?').bind(now(), expired.user_code).run()
     expect(await (await poll(expired.device_code)).json()).toEqual({ error: 'expired_token' })
     expect(await (await poll(randomToken())).json()).toEqual({ error: 'expired_token' })
+  })
+})
+
+describe('设备重认证', () => {
+  async function makeReauth(tokens: TokenPair) {
+    const response = await post(config, '/v1/device/code', { purpose: 'reauth' }, bearer(tokens.access_token))
+    expect(response.status).toBe(200)
+    return response.json<Device>()
+  }
+
+  async function loginTarget(device: Device, cookie?: string) {
+    const path = device.verification_uri_complete.slice(ORIGIN.length)
+    const headers = cookie ? { cookie } : undefined
+    const entry = await request(config, path, { headers })
+    expect(await entry.text()).toContain('请输入 App 上显示的代码')
+    const manual = await request(config, '/activate?user_code=' + device.user_code, { headers })
+    expect(manual.status).toBe(303)
+    const login = new URL(manual.headers.get('location')!, ORIGIN)
+    const page = await request(config, login.pathname + login.search, { headers })
+    expect(page.status).toBe(200)
+    expect(await page.text()).toContain('请用要删除的同一个账号重新登录')
+    return login.searchParams.get('next')!
+  }
+
+  const poll = (device: Device) => post(config, '/v1/device/token', { device_code: device.device_code })
+
+  it('只给有效 Bearer 发重认证码，已有网页 Cookie 也不能代替访问令牌', async () => {
+    const body = { purpose: 'reauth' }
+    const tokens = await nativeSession()
+    const cookie = await emailSession()
+    const attempts: HeadersInit[] = [{}, { cookie, origin: ORIGIN }, bearer('invalid')]
+    for (const headers of attempts) {
+      const response = await post(config, '/v1/device/code', body, headers)
+      expect(response.status).toBe(401)
+      expect(await response.json()).toEqual({ error: 'unauthorized' })
+    }
+    await makeReauth(tokens)
+    await post(config, '/v1/logout', {}, bearer(tokens.access_token))
+    expect((await post(config, '/v1/device/code', body, bearer(tokens.access_token))).status).toBe(401)
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM device_auth').first('count')).toBe(0)
+  })
+
+  it('跳过已有网页 Cookie，必须重新验证绑定邮件，兑换一次后才能删号', async () => {
+    const tokens = await nativeSession()
+    const cookie = await emailSession()
+    const ordinary = await makeDevice()
+    const ordinaryForm = await activationForm(ordinary, cookie)
+    const reauth = await makeReauth(tokens)
+    const next = await loginTarget(reauth, cookie)
+    const approveWithCookie = await form(config, '/activate', {
+      activation_token: ordinaryForm, user_code: reauth.user_code, decision: 'approve',
+    }, cookie)
+    expect(approveWithCookie.ok).toBe(false)
+    const email = 'owner@example.test'
+    const unrelated = await emailLogin(email)
+    expect((await form(config, '/login/email/verify', { email, code: unrelated.code, challenge: unrelated.challenge, next }, cookie)).status).toBe(401)
+    expect(await (await poll(reauth)).json()).toEqual({ error: 'authorization_pending' })
+    const fresh = await emailLogin(email, next)
+    const proof = { email, code: fresh.code, challenge: fresh.challenge, next }
+    const confirmed = await form(config, '/login/email/verify', proof, cookie)
+    expect(await confirmed.text()).toContain('身份已验证')
+    expect((await form(config, '/login/email/verify', proof, cookie)).status).toBe(401)
+    await env.DB.prepare('UPDATE device_auth SET poll_after = unixepoch() WHERE user_code = ?').bind(reauth.user_code).run()
+    const redeemed = await Promise.all([poll(reauth), poll(reauth)])
+    expect(redeemed.map(result => result.status).sort()).toEqual([200, 400])
+    const freshTokens = await redeemed.find(result => result.ok)!.json<TokenPair>()
+    const headers = bearer(freshTokens.access_token)
+    expect((await me(headers)).id).toBe((await me(bearer(tokens.access_token))).id)
+    expect(await (await poll(reauth)).json()).toEqual({ error: 'expired_token' })
+    expect((await request(config, '/v1/me', { method: 'DELETE', headers })).status).toBe(204)
+  })
+
+  it('拒绝另一个账号的直接登录，浏览器和轮询均报告账号不一致', async () => {
+    const original = await nativeSession()
+    const otherCookie = await emailSession('other@example.test')
+    const reauth = await makeReauth(original)
+    const next = await loginTarget(reauth)
+    const email = 'other@example.test'
+    const proof = await emailLogin(email, next)
+    const result = await redeemLink(proof.link, proof.browser)
+    expect(result.status).toBe(403)
+    expect(await result.text()).toContain('你验证的账号与 App 上的账号不同')
+    expect(await (await poll(reauth)).json()).toEqual({ error: 'reauth_account_mismatch' })
+    expect((await me(bearer(original.access_token))).email).toBe('owner@example.test')
+    expect((await me({ cookie: otherCookie })).email).toBe(email)
+  })
+
+  it('Google 回调绑定本次请求，要求选择账号，并拒绝重放', async () => {
+    const login = await webOAuth('google')
+    const owner = await me({ cookie: browserCookie(login) })
+    const device = await makeDevice()
+    expect((await submitActivation(device, browserCookie(login))).status).toBe(200)
+    const reauth = await makeReauth(await (await poll(device)).json<TokenPair>())
+    const next = await loginTarget(reauth)
+    const start = await form(config, '/login/google', { next })
+    const authorization = new URL(start.headers.get('location')!)
+    expect(authorization.searchParams.get('prompt')).toBe('select_account')
+    fake.oauthResponse(await identityToken(providers, 'google', authorization.searchParams.get('nonce')!, config.GOOGLE_CLIENT_ID),
+      authorization.searchParams.get('code_challenge')!)
+    const callback = '/login/google/callback?code=fake-auth-code&state=' + authorization.searchParams.get('state')
+    const headers = { cookie: browserCookie(start, '__Host-account-google') }
+    expect(await (await request(config, callback, { headers })).text()).toContain('身份已验证')
+    expect((await request(config, callback, { headers })).status).toBe(401)
+    const fresh = await (await poll(reauth)).json<TokenPair>()
+    expect((await me(bearer(fresh.access_token))).id).toBe(owner.id)
+  })
+
+  it.each(['过期', '发起会话撤销'])('%s后，已发送的验证邮件和设备码都不能再使用', async reason => {
+    const original = await nativeSession()
+    const headers = bearer(original.access_token)
+    await emailSession()
+    const reauth = await makeReauth(original)
+    const next = await loginTarget(reauth)
+    const proof = await emailLogin('owner@example.test', next)
+    if (reason === '过期') await env.DB.prepare('UPDATE device_auth SET expires_at = unixepoch()').run()
+    else await post(config, '/v1/logout', {}, headers)
+    expect((await redeemLink(proof.link, proof.browser)).status).toBe(400)
+    expect(await (await poll(reauth)).json()).toEqual({ error: 'expired_token' })
   })
 })
 

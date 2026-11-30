@@ -52,7 +52,7 @@ export class AccountError extends Error {
   constructor(readonly code: string, readonly status = 0, readonly retryAfterMs?: number) { super(code) }
 }
 
-type RequestOptions = { body?: object; access?: string; signal: AbortSignal; empty?: boolean }
+type RequestOptions = { body?: object; access?: string; signal: AbortSignal; empty?: boolean; method?: 'DELETE' }
 export type AccountFetch = (url: string, init: RequestInit) => Promise<Pick<Response, 'ok' | 'status' | 'headers' | 'json'>>
 
 function ensureActive(signal: AbortSignal) {
@@ -71,7 +71,7 @@ function claims(token: string): unknown {
 }
 
 export function makeAccountClient(origin: string, fetch: AccountFetch, now = Date.now) {
-  async function request(path: string, { body, access, signal, empty }: RequestOptions): Promise<unknown> {
+  async function request(path: string, { body, access, signal, empty, method }: RequestOptions): Promise<unknown> {
     const controller = new AbortController()
     const abort = () => controller.abort()
     ensureActive(signal)
@@ -79,7 +79,7 @@ export function makeAccountClient(origin: string, fetch: AccountFetch, now = Dat
     const timeout = setTimeout(abort, 8000)
     try {
       const response = await fetch(origin + path, {
-        method: body ? 'POST' : 'GET',
+        method: method ?? (body ? 'POST' : 'GET'),
         headers: {
           ...(body ? { 'content-type': 'application/json' } : {}),
           ...(access ? { authorization: 'Bearer ' + access } : {}),
@@ -91,6 +91,7 @@ export function makeAccountClient(origin: string, fetch: AccountFetch, now = Dat
       })
       ensureActive(controller.signal)
       if (response.ok) {
+        if (method === 'DELETE' && response.status !== 204) throw new AccountError('invalid_response', response.status)
         const result = empty ? null : await response.json().catch(() => { throw new AccountError('invalid_response', response.status) })
         ensureActive(controller.signal)
         return result
@@ -128,9 +129,10 @@ export function makeAccountClient(origin: string, fetch: AccountFetch, now = Dat
       }
       return readCredentials(await request('/v1/auth/apple/native', { body: { nonce, identityToken }, signal }))
     },
-    async deviceCode(signal: AbortSignal) {
+    async deviceCode(signal: AbortSignal, reauthAccess?: string) {
       const startedAt = now()
-      const data = deviceCode.parse(await request('/v1/device/code', { body: { client_name: 'Tendhearth CC' }, signal }))
+      const body = { client_name: 'Tendhearth CC', ...(reauthAccess ? { purpose: 'reauth' } : {}) }
+      const data = deviceCode.parse(await request('/v1/device/code', { body, access: reauthAccess, signal }))
       const url = new URL(data.verification_uri_complete)
       const codes = url.searchParams.getAll('code')
       if (url.origin !== origin || url.pathname !== '/activate' || url.username || url.password ||
@@ -150,6 +152,14 @@ export function makeAccountClient(origin: string, fetch: AccountFetch, now = Dat
     },
     async me(access: string, signal: AbortSignal) {
       return profile.parse(await request('/v1/me', { access, signal }))
+    },
+    async deleteAccount(access: string, signal: AbortSignal) {
+      try {
+        await request('/v1/me', { method: 'DELETE', access, signal, empty: true })
+      } catch (error) {
+        if (error instanceof AccountError || signal.aborted) throw error
+        throw new AccountError('network_error')
+      }
     },
     async computers(access: string, signal: AbortSignal) {
       return z.object({ computers: z.array(computer) }).parse(await request('/v1/computers', { access, signal })).computers

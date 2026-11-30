@@ -1,8 +1,9 @@
 import { b64uDecode } from '@wechat-cc/protocol'
 import { accountFor } from './accounts'
 import { equal, hash, parseJwt, randomToken, signJwt, TOKEN_RE } from './crypto'
+import { approveReauth, requirePendingReauth } from './device'
 import type { AccountEnv } from './env'
-import { continuation, cookie, emailAddress, fields, HttpError, json, now, param, redirect, setCookie, TTL } from './http'
+import { continuation, cookie, emailAddress, fields, HttpError, json, now, param, reauthTarget, redirect, setCookie, TTL } from './http'
 import { providerKey } from './jwks'
 import { browserLogin, issueTokens } from './session'
 
@@ -13,6 +14,7 @@ const callback = (env: AccountEnv, provider: OAuthProvider) => `${env.ACCOUNT_OR
 
 export async function startOAuth(req: Request, env: AccountEnv, provider: OAuthProvider) {
   const next = continuation((await fields(req)).next)
+  await requirePendingReauth(env, next)
   const state = randomToken()
   const browser = randomToken()
   const nonce = randomToken()
@@ -28,6 +30,7 @@ export async function startOAuth(req: Request, env: AccountEnv, provider: OAuthP
     nonce,
   }).toString()
   if (verifier) {
+    if (reauthTarget(next)) url.searchParams.set('prompt', 'select_account')
     url.searchParams.set('code_challenge', await hash(verifier))
     url.searchParams.set('code_challenge_method', 'S256')
   } else {
@@ -112,8 +115,11 @@ export async function finishOAuth(req: Request, env: AccountEnv, provider: OAuth
   } catch { /* Don't expose an upstream response or transport error. */ }
   if (typeof token !== 'string') throw new HttpError('oauth_exchange_failed', 502)
   const identity = await verifiedIdentity(env, provider, token, clientId, attempt.nonce)
-  const account = await accountFor(env.DB, provider, identity.subject, identity.email, { googleAuthoritative: identity.googleAuthoritative })
-  const response = await browserLogin(env, account.id, attempt.next)
+  const target = reauthTarget(attempt.next)
+  const response = target
+    ? await approveReauth(req, env, target, provider, identity.subject)
+    : await browserLogin(env, (await accountFor(env.DB, provider, identity.subject, identity.email,
+      { googleAuthoritative: identity.googleAuthoritative })).id, attempt.next)
   response.headers.append('set-cookie', setCookie(oauthCookie(provider), '', 0, google ? 'Lax' : 'None'))
   return response
 }

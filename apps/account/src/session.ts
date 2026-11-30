@@ -49,9 +49,13 @@ export async function issueTokens(env: AccountEnv, accountId: string, deviceHash
   const time = now()
   const db = env.DB
   const insert = deviceHash
-    ? db.prepare(`INSERT INTO sessions(id, account_id, expires_at)
-        SELECT ?, account_id, ? FROM device_auth
-        WHERE device_hash = ? AND account_id = ? AND status = 'approved' AND expires_at > ? AND poll_after <= ?`)
+    ? db.prepare(`INSERT INTO sessions(id, account_id, expires_at, authenticated_at)
+        SELECT ?, account_id, ?, reauthenticated_at FROM device_auth
+        WHERE device_hash = ? AND account_id = ? AND status = 'approved' AND expires_at > ? AND poll_after <= ?
+          AND (reauth_session_id IS NULL OR EXISTS (
+            SELECT 1 FROM sessions s WHERE s.id = reauth_session_id AND s.account_id = device_auth.account_id
+              AND s.expires_at > unixepoch()
+          ))`)
       .bind(session.id, time + SESSION_TTL, deviceHash, accountId, time, time)
     : db.prepare('INSERT INTO sessions(id, account_id, expires_at, authenticated_at) VALUES (?, ?, ?, ?)')
       .bind(session.id, accountId, time + SESSION_TTL, time)

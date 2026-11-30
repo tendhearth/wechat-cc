@@ -76,10 +76,17 @@ bun x wrangler dev --local --port 8787
 - 桌面退出先清本地，再提交 `POST /v1/logout` 和 JSON `{refresh_token}`，访问令牌过期时也可用，无需刷新。服务端按 IP 限流，撤销该令牌所属的整条会话，未知或已撤销的令牌同样返回 204。只带有效 Bearer 的用法及网页 `POST /logout` 仍可用。网络中断或服务端返回失败时，桌面和 CLI 会提示本机已退出、服务端未确认，CLI 以非零状态退出。
 - 电脑加入的两次请求均携带访问令牌。先 POST `/v1/computers/join/challenge`，提交 `{computerId}`，取得绑定当前账号和该电脑的 `{nonce, expires_in}`。挑战 5 分钟有效。签发分别按账号和 IP 限流，每个账号最多保留 10 个有效挑战，超限返回 429 `rate_limited`。
 - 用电脑的 Ed25519 私钥签名 UTF-8 字符串 `tendhearth/account/v1/join:<accountId>:<computerId>:<nonce>:<sha256(name)>`。最后一段为请求中 `name` 原样以 UTF-8 编码的 SHA-256 小写十六进制。POST `/v1/computers/join` 传 `{computerId, name, nonce, pub, sig}`，其中 `pub` 和 `sig` 用无填充的 base64url。加入与兑换挑战在同一事务中完成。更新名称或重试加入需取得新挑战，成功时刷新 `last_seen_at`。移除电脑会作废该电脑已发出且尚未使用的挑战。
-- `DELETE /v1/me` 要求有效会话和 10 分钟内的直接登录认证。会话无效时返回 401 `unauthorized`，认证过旧或缺失时返回 403 `reauth_required`。刷新令牌、领取设备授权都不会授予删号所需的近期认证。
+- `DELETE /v1/me` 要求有效会话和 10 分钟内的直接登录认证。会话无效时返回 401 `unauthorized`，认证过旧或缺失时返回 403 `reauth_required`。刷新令牌不会更新直接认证时间，普通设备授权会话没有直接认证时间。
 - 验证短码须提交发送表单返回的 `challenge`。每封邮件只能兑换一次，短码的 5 次尝试用尽后仍可用链接。链接在发码浏览器中打开确认页，提交同源表单后才兑换。每个邮箱加发码浏览器组合每小时最多发 5 封，同邮箱合计最多 15 封。发码记录保留一小时用于限流。
 - 首次发码和重发均须通过 Turnstile。Siteverify 校验通过后才计入 IP 限流、创建验证码并扣发信额度。
 - 邮件服务商返回完整的 4xx 时退该服务商月度额度并换下一家。本地配置导致未出站时直接换下一家。遇到 5xx、超时、网络中断或截断时保留额度和验证码，显示已发送并结束本次发码。所有候选均拒绝、未出站或额度不足时显示邮件暂时发不出去。
+
+## App 内删除账号
+
+- 账号开关启用后，在设置的账号页点「删除账号」。确认页说明会清除账号、登录方式、电脑目录和会话。已配对的设备继续可用，撤销配对在对应的电脑上操作。
+- iOS 可重新走原生 Apple 登录。App 核对新访问令牌的账号 ID 与原会话一致，再携带新令牌调用 `DELETE /v1/me`。
+- 浏览器验证使用当前有效的 Bearer 调用 `POST /v1/device/code`，传 `{"purpose":"reauth"}`。码绑定发起会话及其账号，原会话撤销或过期就无法完成验证。激活页要求手抄 App 短码，随后必须完成和本次请求绑定的邮箱或 OAuth 登录。服务端跳过原来的网页会话 Cookie，Google 会先显示账号选择器。登录身份须已关联到发起请求的账号，账号不一致时浏览器和设备轮询都返回 `reauth_account_mismatch`。
+- 用户回到 App 后继续前台轮询 `POST /v1/device/token`。码在 10 分钟内仅能兑换一次，令牌会话记录通过网页验证的时间。App 再核对账号 ID，然后发送删除请求。收到 204 后只清理本地账号会话，回到未登录并确认删除。验证或请求失败可以重新发起，已收到 204 但本地清理失败时只重试清理。
 
 ## 首次部署
 
@@ -87,6 +94,8 @@ bun x wrangler dev --local --port 8787
 2. 在 Google Cloud 注册 Web OAuth 回调。在 Apple Developer 配置 Web Services ID、回调和 App Bundle ID。在配置使用的邮件服务商验证发件身份。SES 的 IAM 凭据只需发信权限。 [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) · [Apple 网页授权](https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server) · [SES SendEmail](https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_SendEmail.html)
 3. 填写各环境变量并为各环境上传独立 secrets。以下以 staging 为例，对表中启用的 secrets 逐项执行上传。
 4. 先在 staging 应用 D1 迁移并部署，确认自定义域名、真实 OAuth 回调、发信和 JWKS。验收后按同样顺序处理 production。
+
+已有环境也要先应用 `0006_device_reauthentication.sql`，再部署支持重认证的 Worker，最后发布 App 并打开账号开关。
 
 ```sh
 cd apps/account
@@ -109,5 +118,5 @@ Google Workspace 地址被回收再分配时，签名的 `hd` 无法区分前后
 - 公开打开 App 账号开关前，改写 `apps/app/web/privacy/` 里「App 没有账号」和 App 设置里「只在手机和电脑之间传输」的说法，说明登录与电脑目录会访问账号服务。
 - R2 设备授权的手动入口应先展示短码对应的目标设备，供用户核对后再确认授权。
 - R3 已实现发码入口 Turnstile。上线前需在 Cloudflare 后台为 `account.tendhearth.com` 和 `account-staging.tendhearth.com` 分别创建小部件，填写对应环境的 `TURNSTILE_SITE_KEY` 并上传 `TURNSTILE_SECRET`。 [Cloudflare 小部件配置](https://developers.cloudflare.com/turnstile/get-started/widget-management/dashboard/)
-- R4 在 B / C 步接入客户端重认证。刷新结果不明时，客户端需要重新登录来恢复会话。
+- [x] App 内删号已接入直接重认证。R4 的刷新结果不明时，客户端仍需要重新登录来恢复会话。
 - R7 暂接受跨设备短码恢复受限。短码验证需要原发码页面提供的挑战 ID。

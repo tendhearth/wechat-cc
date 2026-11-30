@@ -18,6 +18,7 @@ type Surface = {
   session: AccountSession | null
   join?: PhoneJoinClient
   openBrowser?: (url: string) => Promise<unknown>
+  deleteEnabled?: boolean
 }
 let surface: Surface | undefined
 const listeners = new Set<() => void>()
@@ -51,7 +52,7 @@ function getSurface(): Surface {
         if (session.getSnapshot().phase === 'signedOut') void join.clearAttempt()
       })
     }
-    surface = { session, join }
+    surface = { session, join, deleteEnabled: ACCOUNT_ENABLED }
   } catch {
     surface = { session: null }
   }
