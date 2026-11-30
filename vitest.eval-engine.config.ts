@@ -7,6 +7,8 @@ import { defineConfig } from 'vitest/config'
 // Not invoked by CI — used during eval-harness development only.
 export default defineConfig({
   test: {
+    // 每次运行一个专用临时根目录,跑完整个删掉(scripts/test-tmp-root.ts)。
+    globalSetup: ['./scripts/test-tmp-root.ts'],
     exclude: [...TASK_CACHE_GLOBS,'**/node_modules/**'],
   },
 })
