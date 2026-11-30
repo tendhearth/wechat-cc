@@ -26,11 +26,11 @@ public enum PushResolver {
 
   public static func resolve(computers: [ComputerPushKey]?, legacy: PushKeyRecord?, sealed: Any?, preferred: [String],
                              nowMs: Int64, strings: PushPresenter.Strings, storeDelivery: (PushDelivery) -> String? = { _ in nil },
-                             seen: (String) -> Bool) -> PushResolution {
+                             phoneJoinsEnabled: Bool = false, seen: (String) -> Bool) -> PushResolution {
     guard let computers, !computers.isEmpty else { return resolve(record: legacy, sealed: sealed, preferred: preferred, nowMs: nowMs, strings: strings, seen: seen) }
     for entry in computers.prefix(10) {
       if var result = authenticated(entry.record, computer: entry, sealed: sealed, preferred: preferred,
-                                     nowMs: nowMs, strings: strings, seen: seen) {
+                                     nowMs: nowMs, strings: strings, phoneJoinsEnabled: phoneJoinsEnabled, seen: seen) {
         if let record = PushDelivery(computer: entry, sealed: sealed, nowMs: nowMs) { result.deliveryId = storeDelivery(record) }
         return result
       }
@@ -39,9 +39,10 @@ public enum PushResolver {
   }
 
   private static func authenticated(_ rec: PushKeyRecord, computer: ComputerPushKey?, sealed: Any?, preferred: [String],
-                                    nowMs: Int64, strings: PushPresenter.Strings, seen: (String) -> Bool) -> PushResolution? {
+                                    nowMs: Int64, strings: PushPresenter.Strings, phoneJoinsEnabled: Bool = false, seen: (String) -> Bool) -> PushResolution? {
     guard case .success(let opened) = PushCrypto.open(key: rec.key, sealed: sealed, nowMs: nowMs),
           let msg = PushMessage.parse(opened.payload) else { return nil }
+    if msg.kind == .phone_join && (!phoneJoinsEnabled || computer == nil) { return nil }
     let lang = PushPresenter.lang(record: rec.lang, preferred: preferred)
     let scope = computer.map { "\($0.computerId):\($0.deviceId):" + PushDedupe.key(ts: 0, ct: Base64URL.encode(rec.key)) + ":" } ?? ""
     let dup = seen(scope + PushDedupe.key(ts: computer == nil ? msg.ts : 0, ct: opened.ct))

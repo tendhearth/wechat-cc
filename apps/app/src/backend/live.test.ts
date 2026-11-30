@@ -1082,3 +1082,35 @@ describe('LiveBackend 本子回信', () => {
     expect(reqs.filter(r => r.key === seen).map(r => r.body)).toEqual([{ ids: ['reply-1'] }, { ids: ['reply-2'] }])
   })
 })
+
+describe('phone join approval snapshots', () => {
+  it('drops invalid snapshots and never replays a pre-reconnect approval list to a new subscriber', () => {
+    const { b, last, status } = harness()
+    const current: unknown[] = [], afterReconnect: unknown[] = []
+    const off = b.subscribe('phone-joins', value => current.push(value))
+    status('ready')
+    const card = { requestId: 'A'.repeat(22), computerId: 'r' + 'a'.repeat(26), phoneName: '<b>Phone</b>', code: 'PAB2CD', createdAt: 1, expiresAt: 601 }
+    last().subs.get('phone-joins')!({ items: [{ ...card, code: 'wrong' }] })
+    last().subs.get('phone-joins')!({ items: [card] })
+    expect(current).toEqual([{ items: [card] }])
+    status('down')
+    status('ready')
+    const offNext = b.subscribe('phone-joins', value => afterReconnect.push(value))
+    expect(afterReconnect).toEqual([])
+    last().subs.get('phone-joins')!({ items: [] })
+    expect(afterReconnect).toEqual([{ items: [] }])
+    offNext()
+    off()
+    b.dispose()
+  })
+
+  it('discards the decision result from an earlier tunnel connection', async () => {
+    const { b, status } = harness({ 'POST /v1/phone/joins/resolve': ok({ state: 'approved' }) })
+    status('ready')
+    const result = b.resolvePhoneJoin!({ requestId: 'A'.repeat(22), decision: 'allow' })
+    status('down')
+    status('ready')
+    expect(await result).toBe('unavailable')
+    b.dispose()
+  })
+})

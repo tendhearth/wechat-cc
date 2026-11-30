@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   b64uEncode, makePhoneJoinChannel, normalizePhoneJoinName, phoneJoinHelloMessage,
-  phoneJoinRequestHash, PhoneJoinReply, PhoneJoinRequest, signPhoneJoinHello, verifyPhoneJoinHello, x25519KeyPair, type JoinHello,
+  phoneJoinDeviceId, phoneJoinRequestHash, PhoneJoinReply, PhoneJoinRequest, signPhoneJoinHello, verifyPhoneJoinHello, x25519KeyPair, type JoinHello,
 } from './index'
 
 const bytes = (length: number, value: number) => b64uEncode(new Uint8Array(length).fill(value))
@@ -31,6 +31,10 @@ describe('account phone join wire vectors', () => {
     expect(normalizePhoneJoinName('e\u202e\u0301')).toBe('é')
     expect(() => normalizePhoneJoinName('🐱'.repeat(61))).toThrow()
     expect(PhoneJoinRequest.safeParse({ ...begin, permit: 'unexpected' }).success).toBe(false)
+  })
+
+  it('matches the ordinary device registry SHA-256 identifier', () => {
+    expect(phoneJoinDeviceId('d' + 'c'.repeat(48))).toBe('3c803148')
   })
 
   it('pins both ciphertexts and advances the directional counters independently', () => {

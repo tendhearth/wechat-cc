@@ -115,7 +115,7 @@ export function makeComputerPairings(ss: SecureStoreLike, opts: Record<string, u
     for (const ref of refs) if (!retained.has(ref)) await del(credentialKey(ref))
     await del(PENDING)
   }
-  async function add(index: Index, pairing: ComputerPairing, key = PAIRING_INDEX) {
+  async function add(index: Index, pairing: ComputerPairing, key = PAIRING_INDEX, isCurrent = () => true) {
     const before = await readPairings(index)
     const validRefs = new Set(before.map(p => p.row.credentialRef))
     const previous = index.computers.find(r => r.computerId === pairing.daemonId)
@@ -133,7 +133,13 @@ export function makeComputerPairings(ss: SecureStoreLike, opts: Record<string, u
     await write(credentialKey(credentialRef), credential)
     const next: Index = { v: 2, activeComputerId: computerId, computers: [...others.map(p => p.row), row],
       ...(retired.length ? { retired } : {}) }
+    if (!isCurrent()) { await recover(index); throw new Error('pairing_changed') }
     await write(key, next)
+    if (!isCurrent()) {
+      try { await write(key, index) } catch { throw new PairingCommitUncertain() }
+      await recover(index)
+      throw new Error('pairing_changed')
+    }
     await recover(key === STASH ? index : next).catch(() => {})
     return { next, pairs: [...others, { row, pairing: { ...pairing, ...(row.label ? { label: row.label } : {}) } }] }
   }
@@ -190,8 +196,8 @@ export function makeComputerPairings(ss: SecureStoreLike, opts: Record<string, u
       const index = await initialize(true)
       return snapshot(index, await readPairings(index))
     }),
-    save: (pairing: ComputerPairing) => serial(async () => {
-      const { next, pairs } = await add(await initialize(), pairing)
+    save: (pairing: ComputerPairing, isCurrent?: () => boolean) => serial(async () => {
+      const { next, pairs } = await add(await initialize(), pairing, PAIRING_INDEX, isCurrent)
       return snapshot(next, pairs)
     }),
     select: (id: string) => serial(async () => {

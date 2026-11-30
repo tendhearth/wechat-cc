@@ -7,6 +7,7 @@ import { makeComputerPushKeys, makePushKeyStore, COMPUTER_PUSH_KEY_ITEM, PUSH_KE
 import { memSecureStore } from './mem-secure-store'
 import { makeSeenOnce, rewriteSystemPath } from './open'
 import { authenticateStoredDelivery, notificationDeliveryId, readDelivery } from './delivery'
+import { hrefFor, resolvePushRoute } from './route'
 import { syncComputerPush } from './computer-register'
 
 const a = testPairing('a'), b = testPairing('b')
@@ -107,6 +108,24 @@ describe('multi-computer push', () => {
     expect(await regB.loadReg()).toEqual({ fp: 'b', at: now })
     expect((await restarted.load()).computers).toEqual([b])
     expect([...m.keys()].filter(key => key.includes('.credential.'))).toHaveLength(1)
+  })
+
+  it('opens the full phone approval list only after a computer-scoped delivery', async () => {
+    const proof = sealPush(derivePushKey(b.deviceToken), { ts: now, kind: 'phone_join', title: '', body: '', requestId: 'A'.repeat(22) })
+    const id = 'bfcf5a46-50be-494a-b1d8-7072ab3d6809'
+    const href = rewriteSystemPath(`tendhearth://push-open?deliveryId=${id}`, false, undefined, false, true)
+    expect(href).toBe(`/push-open?deliveryId=${id}`)
+    const record = readDelivery(JSON.stringify({
+      [id]: { computerId: b.daemonId, deviceId: b.deviceId, proof: JSON.stringify(proof), receivedAt: now },
+    }), id)!
+    const target = authenticateStoredDelivery([a, b], record, now)?.target ?? null
+    expect(target?.computerId).toBe(b.daemonId)
+    const fetch = vi.fn()
+    expect(hrefFor(await resolvePushRoute(target, fetch, undefined, true))).toBe('/phone-joins')
+    expect(hrefFor(await resolvePushRoute(target, fetch))).toBe('/')
+    expect(fetch).not.toHaveBeenCalled()
+    expect(authenticateStoredDelivery([a], record, now)).toBeNull()
+    expect(rewriteSystemPath('tendhearth://push-open?kind=phone_join', false, undefined, false, true)).toBe('/')
   })
 
   it('writes shared v2 before clearing v1 and removes only the captured generation', async () => {

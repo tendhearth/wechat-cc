@@ -82,7 +82,7 @@ function ComputerScreen({ name, children }: { name: string; children: ReactNode 
   const { pairingEpoch, pairingTransition } = useSession()
   const [openedAt] = useState(pairingEpoch)
   const focused = useIsFocused()
-  if (name === 'push-open' || name === 'computers' || name === 'dev-e2e' || name === 'welcome' || name === 'pair') return children
+  if (name === 'account-join' || name === 'push-open' || name === 'computers' || name === 'dev-e2e' || name === 'welcome' || name === 'pair') return children
   if (pairingTransition) return null
   if (name === 'index') return children
   if (openedAt !== pairingEpoch) return focused ? <Redirect href="/computers" /> : null

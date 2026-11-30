@@ -32,7 +32,7 @@ class TendhearthMessagingService : ExpoFirebaseMessagingService() {
     val system = Locale.getDefault().toLanguageTag()
     val r = try {
       if (computers.isNullOrEmpty()) PushResolver.resolve(record, message.data["wcc"], system, now, PushStrings.table) { seen(it, now) }
-      else PushResolver.resolve(computers, null, message.data["wcc"], system, now, PushStrings.table, ::storeDelivery) { seen(it, now) }
+      else PushResolver.resolve(computers, null, message.data["wcc"], system, now, PushStrings.table, ::storeDelivery, PushStrings.phoneJoinsEnabled) { seen(it, now) }
     } catch (e: Exception) {
       PushResolver.placeholder(record, system, PushStrings.table)
     }

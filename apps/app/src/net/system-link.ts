@@ -2,8 +2,8 @@
 // 发布构建只认 https://relay.tendhearth.com/pset…;开发构建再认 staging 主机与 tendhearth://<主机>/pset/#…(D7,给模拟器 / Maestro)。
 // 令牌在锚点里,不进路由参数:rewriteSystemPath 把原链接放进这一格,配对页取走即焚。
 
-const PROD = 'relay.tendhearth.com'
-const STAGING = 'relay-staging.tendhearth.com'
+export const PROD_RELAY_HOST = 'relay.tendhearth.com'
+export const STAGING_RELAY_HOST = 'relay-staging.tendhearth.com'
 const SYS_RE = /^(https|tendhearth):\/\/([a-z0-9.-]+)\/pset\/?(#.*)?$/i
 
 export function systemPairLink(url: string, dev: boolean): string | null {
@@ -12,7 +12,7 @@ export function systemPairLink(url: string, dev: boolean): string | null {
   const scheme = m[1]!.toLowerCase()
   const host = m[2]!.toLowerCase()
   if (scheme === 'tendhearth' && !dev) return null
-  if (host !== PROD && !(dev && host === STAGING)) return null
+  if (host !== PROD_RELAY_HOST && !(dev && host === STAGING_RELAY_HOST)) return null
   return `https://${host}/pset/${m[3] ?? ''}`
 }
 

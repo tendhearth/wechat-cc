@@ -29,6 +29,7 @@ export function rewriteSystemPath(path: string, dev: boolean, stash: (raw: strin
   if (route.startsWith('dataurl=')) return '/share'
   if (route === 'dev-push-key') return dev ? path : '/'
   // 真机验收的收起 / 放回配对页(state/e2e-stash.ts)同样只在开发构建可达。
+  if (route === 'account-join') return '/'
   if (route === 'dev-e2e') return dev || e2e ? path : '/'
   const last = route.slice(route.lastIndexOf('/') + 1)
   // 长得像配对链接、但这个构建不认(发布构建的自定义 scheme / staging、别的主机)⇒ 回此刻:带令牌锚点的原链接不进路由匹配。
@@ -50,6 +51,7 @@ export function rewriteSystemPath(path: string, dev: boolean, stash: (raw: strin
     return '/'
   }
   // companion(CC 主动找你)本来就不带 taskId:去对话页。
+  if (target?.kind === 'phone_join') return '/'
   return target?.taskId || target?.kind === 'companion' ? pushOpenHref(target) : '/'
 }
 

@@ -503,3 +503,23 @@ describe('App refresh and logout', () => {
     expect(saved()).toMatchObject({ accountId: other })
   })
 })
+
+describe('account access for phone join', () => {
+  it('refreshes before sending a bearer with less than eleven minutes and shares the rotation', async () => {
+    const { session, calls } = fixture()
+    await session.initialize()
+    await session.signInWithApple(async () => jwt({ nonce }))
+    const join = session.joinScope()!
+    const first = await join.accessToken()
+    await tick(240_000)
+    expect(await join.accessToken()).toBe(first)
+    expect(calls('/v1/token/refresh')).toHaveLength(0)
+    await tick(1)
+    const pair = await Promise.all([join.accessToken(), join.accessToken()])
+    expect(pair[0]).toBe(pair[1])
+    expect(pair[0]).not.toBe(first)
+    expect(calls('/v1/token/refresh')).toHaveLength(1)
+    await session.logout()
+    await expect(join.accessToken()).rejects.toThrow('account_changed')
+  })
+})

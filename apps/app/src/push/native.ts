@@ -1,4 +1,5 @@
 import { DELIVERY_FILE, readDelivery } from './delivery'
+import { ACCOUNT_ENABLED } from '../account/native'
 import Constants from 'expo-constants'
 import * as Notifications from 'expo-notifications'
 import * as SecureStore from 'expo-secure-store'
@@ -88,7 +89,7 @@ export async function prepareChannels(lang: Lang): Promise<void> {
 export const NOTIFICATION_CATEGORIES = ['th.approval', 'th.question', 'th.done', 'th.failed', 'th.test', 'th.companion'] as const
 export async function registerCategories(): Promise<void> {
   if (Platform.OS !== 'ios') return
-  for (const id of NOTIFICATION_CATEGORIES) await Notifications.setNotificationCategoryAsync(id, [])
+  for (const id of ACCOUNT_ENABLED ? [...NOTIFICATION_CATEGORIES, 'th.phone_join'] : NOTIFICATION_CATEGORIES) await Notifications.setNotificationCategoryAsync(id, [])
 }
 
 export const openSystemSettings = () => { void Linking.openSettings() }

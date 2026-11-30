@@ -162,6 +162,24 @@
       "expect": "stale"
     },
     {
+      "name": "ok-phone-join",
+      "now": 1700000000000,
+      "sealed": {
+        "v": 1,
+        "iv": "DQ4PEBESExQVFhcY",
+        "ct": "_QHqUy0ytVDWto0P8ojXIo1fUt-csZxT2CWNn0TJhVPmNksqPzO9E4Asf6DXXStWYCPERowZpbiMnYI0t7bCr_Uqi6EQOugEElFumPzgU2FRZnbE_jwJkRsCJYW_xNso74_KssTRaSlSYszZyPxKALC6BWPRIUaPAkkChpKGRTQ7OoltCTMMdaztagpfHpgY00lMzNfhVD4"
+      },
+      "expect": "ok",
+      "payload": {
+        "ts": 1699999996000,
+        "kind": "phone_join",
+        "title": "连接新手机",
+        "body": "打开 App 查看请求",
+        "requestId": "AAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "dedupeKey": "1699999996000:73d331b696ee92d79dee74047b2b070a"
+    },
+    {
       "name": "ok-companion",
       "now": 1700000000000,
       "sealed": {

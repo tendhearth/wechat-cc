@@ -1,0 +1,17 @@
+appId: com.tendhearth.app
+env:
+  COMPUTER_FIXTURE: phone-join-approval
+---
+- runFlow: subflows/_computers-setup.yaml
+- tapOn:
+    id: phone-join-entry
+- assertVisible:
+    id: phone-join-card
+- assertVisible: "New iPhone"
+- assertVisible: "PAB2CD"
+- tapOn:
+    id: phone-join-allow
+- assertVisible:
+    id: phone-join-result-approved
+- assertNotVisible:
+    id: phone-join-card

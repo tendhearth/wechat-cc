@@ -87,6 +87,11 @@ export const PhoneJoinReply = z.discriminatedUnion('type', [
 ])
 export type PhoneJoinReply = z.infer<typeof PhoneJoinReply>
 
+/** The ordinary device registry identifies a token by the first four SHA-256 bytes. */
+export function phoneJoinDeviceId(token: string): string {
+  return Array.from(sha256(encoder.encode(token)).subarray(0, 4), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
 export function normalizePhoneJoinName(value: string): string {
   // eslint-disable-next-line no-control-regex
   const name = value.replace(/[\p{Cc}\p{Bidi_Control}]/gu, '').normalize('NFC').trim()

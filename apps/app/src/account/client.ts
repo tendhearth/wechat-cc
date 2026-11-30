@@ -1,5 +1,6 @@
 import { b64uDecode, RELAY_ID_RE } from '@wechat-cc/protocol'
 import z from 'zod'
+import { PROD_RELAY_HOST, STAGING_RELAY_HOST } from '../net/system-link'
 
 export const ACCOUNT_ORIGIN = 'https://account.tendhearth.com'
 const STAGING_ORIGIN = 'https://account-staging.tendhearth.com'
@@ -12,6 +13,12 @@ export function resolveAccountOrigin(value: unknown, test: boolean): string {
     if (url.origin === value && url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return value
   }
   throw new Error('account_origin_invalid')
+}
+
+/** Test-only loopback account services use an injected join transport. */
+export function accountRelayHost(origin: string): string | undefined {
+  if (origin === ACCOUNT_ORIGIN) return PROD_RELAY_HOST
+  if (origin === STAGING_ORIGIN) return STAGING_RELAY_HOST
 }
 
 const seconds = z.number().int().positive().max(3600)

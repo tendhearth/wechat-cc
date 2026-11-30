@@ -152,6 +152,32 @@ final class ResolverTests: XCTestCase {
     XCTAssertEqual(Set(pruned.keys), Set([id]))
   }
 
+  func testPhoneJoinVectorOnlyRoutesWithAnAuthenticatedComputer() {
+    let c = vcase("ok-phone-join")
+    let id = "r" + String(repeating: "b", count: 26)
+    let entry = ComputerPushKey(computerId: id, deviceId: "bbbbbbbb", record: record(lang: "zh-Hans"))
+    let deliveryId = "bfcf5a46-50be-494a-b1d8-7072ab3d6809"
+    let now = (c["now"] as! NSNumber).int64Value
+    var stored: PushDelivery?
+    let result = PushResolver.resolve(computers: [entry], legacy: nil, sealed: c["sealed"], preferred: [],
+                                      nowMs: now, strings: s, storeDelivery: { stored = $0; return deliveryId },
+                                      phoneJoinsEnabled: true) { _ in false }
+    XCTAssertEqual(result.deliveryId, deliveryId)
+    XCTAssertEqual(stored?.computerId, id)
+    XCTAssertEqual(stored?.deviceId, "bbbbbbbb")
+    XCTAssertEqual(stored?.receivedAt, now)
+    XCTAssertEqual(result.display.category, "th.phone_join")
+    XCTAssertEqual(result.display.title, "连接新手机")
+    XCTAssertEqual(result.display.body, "打开 App 查看请求")
+    XCTAssertEqual(result.display.route?["computerId"], id)
+    XCTAssertEqual(result.display.route?["kind"], "phone_join")
+    XCTAssertNil(result.display.route?["taskId"])
+    XCTAssertNil(resolve(c, record: record()).0.display.route)
+    let disabled = PushResolver.resolve(computers: [entry], legacy: nil, sealed: c["sealed"], preferred: [],
+                                        nowMs: (c["now"] as! NSNumber).int64Value, strings: s) { _ in false }
+    XCTAssertNil(disabled.display.route)
+  }
+
   func testPlaceholderResolutionMatchesTimeoutPath() {
     XCTAssertEqual(PushResolver.placeholder(record: record(lang: "zh-Hans"), preferred: ["en"], strings: s),
                    PushResolution(display: PushPresenter.placeholder(lang: "zh-Hans", strings: s), duplicate: false))

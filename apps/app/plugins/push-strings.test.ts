@@ -27,3 +27,10 @@ describe('原生通知文案生成器', () => {
     expect(s['zh-Hans']['channel.updates']).toBe(zh['push.channelUpdates'])
   })
 })
+
+it('writes the phone join switch into the native notification sources', () => {
+  expect(swiftSource(loadStrings())).toContain('phoneJoinsEnabled = false')
+  expect(swiftSource(loadStrings(), true)).toContain('phoneJoinsEnabled = true')
+  expect(kotlinSource(loadStrings())).toContain('phoneJoinsEnabled = false')
+  expect(kotlinSource(loadStrings(), true)).toContain('phoneJoinsEnabled = true')
+})

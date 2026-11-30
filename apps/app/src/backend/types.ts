@@ -101,7 +101,9 @@ export interface Backend {
   readonly mode: 'demo' | 'live'
   connection(): Connection
   onConnection(cb: (c: Connection) => void): Unsubscribe
-  subscribe<T>(topic: 'roster' | 'home' | 'approvals' | 'agents' | 'topics' | `matter/${string}`, cb: (data: T) => void): Unsubscribe
+  subscribe<T>(topic: 'phone-joins' | 'roster' | 'home' | 'approvals' | 'agents' | 'topics' | `matter/${string}`, cb: (data: T) => void): Unsubscribe
+  hasCurrentPhoneJoinSnapshot?(): boolean
+  resolvePhoneJoin?(input: import('../account/join-approval').JoinDecision): Promise<import('../account/join-approval').JoinDecisionResult>
   roster?(signal?: AbortSignal): Promise<import('@wechat-cc/protocol').RosterResponseT>
   /** 「地方」:正面上半那几行(设计稿 2026-11-18-cc-two-sides-design.md §3)。 */
   places?(signal?: AbortSignal): Promise<import('@wechat-cc/protocol').PlacesResponseT>
