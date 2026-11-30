@@ -124,6 +124,14 @@ export function internalApiModule(f: Foundation): DaemonModule<InternalApiLifecy
         outbound: () => wxLink.outboundHealth(),
         releaseSession: (k) => boot()?.sessionManager?.release(k) ?? Promise.resolve(),
         // 换模型时把该 provider 的会话存档行删掉:不删的话下一次 spawn 会 resume 回旧会话,新模型钉不上。
+        async modelCatalog(providerId) {
+          const live = boot()
+          const provider = live?.registry.get(providerId)?.provider
+          const owner = loadCompanionConfig(stateDir).default_chat_id
+          const project = owner && live?.resolve(owner)
+          return provider?.modelCatalog?.(project || { alias: 'model-settings', path: stateDir })
+        },
+        cancelProviderPreparations: providerId => boot()?.sessionManager.cancelProviderPreparations(providerId),
         forgetProviderSessions: (providerId) => boot()?.sessionStore?.deleteProvider(providerId) ?? 0,
         // POST /v1/selftest/converse:registry 没建好之前起不了会话 ⇒ null,路由回 503 selftest_not_wired。
         selftestConverse: (input) => {

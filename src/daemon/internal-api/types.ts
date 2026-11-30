@@ -389,6 +389,8 @@ export interface InternalApiDeps {
    * fresh subprocess). A late read of the bootstrap module (internal-api/module.ts). 503 when unwired.
    */
   releaseSession?: (k: { alias: string; providerId: string; chatId: string }) => Promise<void>
+  modelCatalog?: (providerId: string) => Promise<import('../../ports/agent-provider').AgentModelCatalog | undefined>
+  cancelProviderPreparations?: (providerId: string) => void
   /**
    * Optional resume-archive dropper — backs the model-switch path in
    * POST /v1/model (and therefore the `model_set` MCP tool). Releasing the

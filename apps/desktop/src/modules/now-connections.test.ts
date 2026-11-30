@@ -161,7 +161,9 @@ it('B3 names the connection overview and reads computer, capabilities, sources, 
   const data = snap([src('wechat', 'ready')], { capabilities: [{ id: 'brain', name: '大脑', state: 'off', code: 'off', reason: '没有开启' }], recent: [{ matterId: 'r', title: '检查备份', phase: 'running', at: NOW }], outputs: [{ matterId: 'r', name: '备份记录', mime: 'text/plain', at: NOW }] })
   await mountNowConnections({ host: h, call: vi.fn().mockResolvedValue(data), now: () => NOW }).refresh()
   expect(h.querySelector('h2')!.textContent).toBe('CC 的连接')
-  expect([...h.querySelectorAll('h3')].map(node => node.textContent)).toEqual(['家里的电脑', 'CC（现在用的是 当前模型）', 'CC 现在怎么样', '来源', '最近在做', '成果'])
+  expect(h.querySelector('.nc-computer')?.textContent).toBe('家里的电脑Mac在线')
+  expect([...h.querySelectorAll('details > summary')].map(node => node.textContent)).toEqual(['体检', '连接详情'])
+  expect([...h.querySelectorAll('h3')].map(node => node.textContent)).toEqual(['体检情况', 'CC 现在怎么样', '来源', '最近在做', '成果'])
   expect(h.querySelector('.nc-capability .dot')!.className).toContain('unknown')
   expect(h.querySelector('.nc-capability')!.textContent).toContain('没有开启')
 })
@@ -184,4 +186,22 @@ it('打开时请求额度，连接状态刷新只读缓存，已有执行者额�
   expect(rows[1]?.querySelector('.nc-usage-fill.warn')).not.toBeNull()
   await c.refresh()
   expect(call).toHaveBeenLastCalledWith('GET', '/v1/connections')
+})
+
+it('shows the native session report, falls back to Claude default, and links to model settings', async () => {
+  const host = document.createElement('div')
+  const brain = { provider: 'claude', name: 'Claude', model: null as string | null }
+  const openPlace = vi.fn(() => true)
+  const ui = mountNowConnections({ host, openPlace, statusLine: () => 'CC 在家 · 两件在做',
+    call: vi.fn().mockImplementation(async () => snap([], { brain })),
+  })
+  await ui.refresh()
+  expect(host.querySelector('.nc-title')?.textContent).toBe('CC 在家 · 两件在做')
+  expect(host.querySelector('.nc-brain .nc-value')?.textContent).toBe('Claude 默认模型')
+  expect(host.querySelector('.nc-checkup')?.hasAttribute('open')).toBe(false)
+  brain.model = 'sdk-reported-model'
+  await ui.refresh()
+  expect(host.querySelector('.nc-brain .nc-value')?.textContent).toBe('Claude · sdk-reported-model')
+  host.querySelector<HTMLButtonElement>('.nc-brain button')!.click()
+  expect(openPlace).toHaveBeenCalledWith('model', 'settings')
 })

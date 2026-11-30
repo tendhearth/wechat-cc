@@ -29,6 +29,10 @@ type Body = Record<string, unknown>
 const body = () => ({ body: t<Body>() })
 
 export const DESKTOP_CALLS = {
+  model: {
+    get: call('GET /v1/model', { query: t<{ catalog?: '1' }>() }),
+    set: call('POST /v1/model', { query: t<{ settings: '1' }>(), body: t<{ provider: string; model: string | null }>() }),
+  },
   roster: { get: call('GET /v1/roster') },
   account: {
     status: call('GET /v1/account'),

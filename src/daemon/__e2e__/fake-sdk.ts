@@ -202,6 +202,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => {
    */
   async function buildCycle(
     dispatchResult: { toolCalls: Array<{ name: string; input: unknown }>; finalText: string },
+    sessionId = `sess_${makeId()}`,
   ): Promise<Array<Record<string, unknown>>> {
     const msgs: Array<Record<string, unknown>> = []
 
@@ -245,7 +246,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => {
     msgs.push({
       type: 'result',
       subtype: 'success',
-      session_id: `sess_${makeId()}`,
+      session_id: sessionId,
       num_turns: 1,
       duration_ms: 10,
       total_cost_usd: 0,
@@ -260,7 +261,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => {
    * Accepts both { prompt: string } and { prompt: AsyncIterable<SDKUserMessage> }.
    * Returns an AsyncGenerator of SDKMessage-shaped objects.
    */
-  const fakeQuery = (opts: { prompt: unknown; options?: { canUseTool?: CanUseTool } }) => {
+  const fakeQuery = (opts: { prompt: unknown; options?: { canUseTool?: CanUseTool; model?: string; resume?: string } }) => {
     return Object.assign((async function* () {
       const { prompt } = opts
 
@@ -313,6 +314,9 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => {
         try { claudeSpawnRecorder(opts.options as Record<string, unknown>) } catch {}
       }
       const iterable = prompt as AsyncIterable<{ message?: { content?: Array<{ type?: string; text?: string }> } }>
+      const sessionId = opts.options?.resume ?? `sess_${makeId()}`
+      const model = opts.options?.model ?? 'sandbox-claude'
+      let initialized = false
       for await (const userMsg of iterable) {
         // Extract the user text from the SDKUserMessage payload.
         const content = userMsg?.message?.content
@@ -335,6 +339,10 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => {
           continue
         }
 
+        if (!initialized) {
+          initialized = true
+          yield { type: 'system', subtype: 'init', session_id: sessionId, model }
+        }
         const result = await script.onDispatch(text)
         if (result.claudeApproval) {
           if (!opts.options?.canUseTool) throw Error('missing Claude approval callback')
@@ -342,7 +350,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => {
             signal: new AbortController().signal,
           } as Parameters<CanUseTool>[2])
         }
-        for (const msg of await buildCycle(result)) yield msg
+        for (const msg of await buildCycle(result, sessionId)) yield msg
       }
     })(), {
       getSettings: async () => ({ effective: {}, sources: [] }),

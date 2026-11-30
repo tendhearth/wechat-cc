@@ -104,6 +104,20 @@ describe('Claude native execution choice',()=>{
   const project={alias:'task',path:'/tmp'}
   const context={tierProfile:TIER_PROFILES.trusted,permissionMode:'strict' as const,chatId:'task'}
   const options=()=> (sdk as unknown as {__test_last_options:()=>any}).__test_last_options()
+  it.each(['init', 'result'])('leaves the default to the SDK and reports the real model from %s', async source => {
+    const reportExecution = vi.fn()
+    const provider = createClaudeAgentProvider({ sdkOptionsForProject: () => ({}) })
+    const session = await provider.spawn(project, { ...context, reportExecution })
+    try {
+      expect(options()).not.toHaveProperty('model')
+      expect(reportExecution).not.toHaveBeenCalled()
+      const run = drain(session.dispatch('offline'))
+      emitSdk({ type: 'system', subtype: 'init', session_id: 's', ...(source === 'init' ? { model: 'cli-selected' } : {}) })
+      emitSdk({ type: 'result', subtype: 'success', result: 'done', session_id: 's', ...(source === 'result' ? { modelUsage: { 'cli-selected': { contextWindow: 200000 } } } : {}) })
+      await run
+      expect(reportExecution).toHaveBeenCalledExactlyOnceWith({ model: 'cli-selected', sessionId: 's', source: 'native_message' })
+    } finally { await session.close() }
+  })
   it('opens a chat with the pinned model', async () => {
     const provider = createClaudeAgentProvider({ sdkOptionsForProject: () => ({ model: 'default-model' }) })
     const session = await provider.spawn(project, { ...context, model: 'pinned-model' })

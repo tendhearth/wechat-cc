@@ -1,3 +1,4 @@
+import { discoverCodexModels } from './codex-model-catalog'
 import { privateLoggingSuppressed } from '../../../lib/private-logging'
 import { tmpdir } from 'node:os'
 import { compilePolicy } from '../../../domain/policy'
@@ -158,6 +159,7 @@ export function createCodexChatProvider(opts: CodexChatProviderOptions = {}): Ag
   }
 
   return {
+    modelCatalog: project => discoverCodexModels(binary(), project.path, opts.rpcTimeoutMs),
     callTarget(kind, ctx) {
       if (kind === 'cheapEval' || kind === 'strongEval') return targetOf(cheapModel ?? null, tmpdir())
       return targetOf(ctx?.execution?.model ?? ctx?.model ?? opts.model ?? null, null, opts.dangerouslyBypassApprovalsAndSandbox ? { dangerously_bypass_approvals_and_sandbox: true } : undefined)
@@ -187,6 +189,7 @@ export function createCodexChatProvider(opts: CodexChatProviderOptions = {}): Ag
       const base: SpawnContext = {
         tierProfile: ctx.tierProfile, permissionMode: ctx.permissionMode, chatId: ctx.chatId,
         reportStartupTarget: ctx.reportStartupTarget,
+        reportExecution: ctx.reportExecution,
         ...(ctx.ephemeral?{ephemeral:true}:{}),
         ...(ctx.appendInstructions ? { appendInstructions: ctx.appendInstructions } : {}),
         ...(model ? { model } : {}),

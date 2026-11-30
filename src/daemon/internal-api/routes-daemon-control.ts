@@ -8,13 +8,15 @@
 import { type InternalApiDeps, type RouteTable } from './types'
 import { loadAgentConfig, saveAgentConfig, activeModel, withActiveModel, modelForProvider, withModelForProvider } from '../../lib/agent-config'
 import { PROVIDER_IDS } from '../../lib/provider-ids'
-import { isCliId } from '../../domain/cli-upgrade/specs'
+import { CLI_SPECS, isCliId } from '../../domain/cli-upgrade/specs'
 
 /** provider ids /v1/model accepts in its optional `provider` field. Mirrors
  *  the switch inside modelForProvider/withModelForProvider — anything else
  *  would silently land in `model` (claude/codex's shared field) with a
  *  confirming read-back, which is exactly the lie this guard exists to stop. */
 const KNOWN_PROVIDERS: ReadonlySet<string> = new Set(PROVIDER_IDS)
+/** These providers omit the model on the next spawn when their CC pin is removed. */
+const canFollowCliDefault = (provider: string) => provider === 'claude' || provider === 'codex'
 
 /** POST /v1/selftest/converse's providerId — deliberately looser than
  *  KNOWN_PROVIDERS above (that list is /v1/model's closed provider-ids
@@ -23,6 +25,10 @@ const KNOWN_PROVIDERS: ReadonlySet<string> = new Set(PROVIDER_IDS)
 const SELFTEST_PROVIDER_ID_RE = /^[a-z][a-z0-9._-]{0,63}$/
 
 export function daemonControlRoutes(deps: InternalApiDeps): RouteTable {
+  async function catalog(provider: string) {
+    try { return await deps.modelCatalog?.(provider) } catch { return undefined }
+  }
+
   return {
     // Live sessions for diagnosis — which (alias, provider, chat) sessions are
     // cached and when each was last used (idle/wedged inference). 503 until
@@ -56,30 +62,33 @@ export function daemonControlRoutes(deps: InternalApiDeps): RouteTable {
     // `?provider=<id>` asks for THAT provider's model — the caller's own
     // (wechat-mcp model_get passes WECHAT_PARTICIPANT_TAG), so an /api or
     // /agy chat gets its own answer instead of the global default's.
-    'GET /v1/model': (q) => {
+    'GET /v1/model': async (q, _body, caller) => {
       const cfg = loadAgentConfig(deps.stateDir)
-      const provider = q.get('provider')
-      if (provider) {
-        if (!KNOWN_PROVIDERS.has(provider)) return { status: 400, body: { error: `unknown provider '${provider}'` } }
-        return { status: 200, body: { provider, model: modelForProvider(cfg, provider) ?? null } }
-      }
-      // Report the field the configured provider actually uses (activeModel
-      // owns the cursor-vs-claude/codex rule).
-      return { status: 200, body: { provider: cfg.provider, model: activeModel(cfg) ?? null } }
+      const requested = q.get('provider')
+      if (requested && !KNOWN_PROVIDERS.has(requested)) return { status: 400, body: { error: `unknown provider '${requested}'` } }
+      const provider = requested || cfg.provider
+      const settings = q.get('catalog') === '1' && caller?.origin === 'operator'
+      const models = settings ? await catalog(provider) : undefined
+      return { status: 200, body: {
+        provider, model: (requested ? modelForProvider(cfg, provider) : activeModel(cfg)) ?? null,
+        ...(models ? { catalog: models } : {}),
+        ...(settings && isCliId(provider) ? { cliLabel: CLI_SPECS[provider].label } : {}),
+        ...(settings && !canFollowCliDefault(provider) ? { canClear: false } : {}),
+      } }
     },
 
     // Admin remediation — switch the pinned model. Takes effect on the next
     // session spawn per chat: the live sessions of that provider are released
     // AND their resume rows dropped, so the next spawn is a cold start that
-    // pins the new model (codex still applies its own model at provider
-    // construction, so it keeps needing a daemon restart). Returns the
-    // persisted model plus `released` / `forgotten` counts as a read-back.
-    'POST /v1/model': async (_q, body) => {
+    // uses the selected model. Returns the persisted model plus `released` / `forgotten` counts as a read-back.
+    'POST /v1/model': async (q, body, caller) => {
       const b = (body ?? {}) as { model?: unknown; provider?: unknown }
-      if (typeof b.model !== 'string' || b.model.trim() === '') {
+      const desktop = caller?.origin === 'operator' && q.get('settings') === '1'
+      const clear = desktop && b.model === null
+      if (!clear && (typeof b.model !== 'string' || b.model.trim() === '')) {
         return { status: 400, body: { error: 'model required (non-empty string)' } }
       }
-      const model = b.model.trim()
+      const model = typeof b.model === 'string' ? b.model.trim() : undefined
       // Optional target provider. 主人在 /api 对话里说「换模型」,改的必须是
       // openai 的字段,不是全局默认 provider 的 —— 老行为(无 provider)保留给
       // 桌面/控制台那些本来就是在改全局默认的调用方。
@@ -87,38 +96,33 @@ export function daemonControlRoutes(deps: InternalApiDeps): RouteTable {
       if (provider !== undefined && !KNOWN_PROVIDERS.has(provider)) {
         return { status: 400, body: { error: `unknown provider '${provider}'` } }
       }
-      const cfg = loadAgentConfig(deps.stateDir)
+      let cfg = loadAgentConfig(deps.stateDir)
       const effectiveProvider = provider ?? cfg.provider
+      if (clear && !canFollowCliDefault(effectiveProvider)) return { status: 400, body: { error: 'model_required_by_provider' } }
       // Reject obvious bare aliases — a model id with no version digit (e.g.
       // 'opus', 'sonnet') gets mis-resolved by the CLI and 404s EVERY turn (the
       // 2026-05-08 incident this guard exists to prevent). DELIBERATELY
       // permissive on charset: real ids vary wildly across providers and
       // gateways — claude-opus-4-8[1m], anthropic/claude-opus-4, o3,
       // gpt-5.3-codex, us.anthropic.claude-opus-4-8-v1:0.
-      // Native CLIs require a versioned id. OpenAI-compatible gateways own
+      // WeChat requires a versioned native id. OpenAI-compatible gateways own
       // their ids (Kimi-Code / DeepSeek / GLM-FLASH can be complete model ids).
       // Whitespace is rejected too. An allowlist would rot as models ship.
-      if (/\s/.test(model) || (effectiveProvider !== 'openai' && !/[0-9]/.test(model))) {
-        return {
+      if (model && (/\s/.test(model) || (effectiveProvider !== 'openai' && !/[0-9]/.test(model)))) {
+        // The desktop may use an alias only when the native picker actually offers it.
+        const native = desktop && model !== 'default' && !/\s/.test(model) && (await catalog(effectiveProvider))?.models.some(entry => entry.id === model)
+        if (!native) return {
           status: 400,
           body: { error: `invalid model id '${model}' — use a full versioned id (e.g. 'claude-opus-4-8'), not a bare alias` },
         }
+        cfg = loadAgentConfig(deps.stateDir)
       }
+      if (desktop && effectiveProvider !== cfg.provider) return { status: 409, body: { error: 'provider_changed' } }
       // Write the field the target provider reads — writing `model` for a
       // cursor daemon would be a silent no-op with a falsely-confirming read-back.
       const updated = provider !== undefined ? withModelForProvider(cfg, provider, model) : withActiveModel(cfg, model)
       saveAgentConfig(deps.stateDir, updated)
-      // 主人说「切到 opus5」,期待的是下一句就在 opus5 上。session 缓存键是
-      // (provider, alias, chat),不放掉旧 session 它就一直拿着旧模型 ——
-      // 「改了但没生效」比「没改」更糟。把该 provider 的活 session 全释放,
-      // 下一条入站重新 spawn(currentModelFor 的 mtime 缓存会读到新值)。
-      let released = 0
-      if (deps.listSessions && deps.releaseSession) {
-        for (const s of deps.listSessions() ?? []) {
-          if (s.providerId !== effectiveProvider) continue
-          try { await deps.releaseSession({ alias: s.alias, providerId: s.providerId, chatId: s.chatId }); released++ } catch { /* best effort */ }
-        }
-      }
+      deps.cancelProviderPreparations?.(effectiveProvider)
       // 放掉活 session 还不够:会话存档(sessions 表,7 天)会让下一次 spawn 走 resume,
       // 而 resume 出来的会话沿用它开张时的模型(ACP session/load 不带模型,claude/codex
       // 接的是同一条线)—— 于是"换了模型"在续接的对话上是个空操作。把该 provider 的存档
@@ -126,6 +130,17 @@ export function daemonControlRoutes(deps: InternalApiDeps): RouteTable {
       let forgotten = 0
       if (deps.forgetProviderSessions) {
         try { forgotten = deps.forgetProviderSessions(effectiveProvider) } catch { /* best effort */ }
+      }
+      // 主人说「切到 opus5」,期待的是下一句就在 opus5 上。session 缓存键是
+      // (provider, alias, chat),不放掉旧 session 它就一直拿着旧模型 ——
+      // 「改了但没生效」比「没改」更糟。把该 provider 的活 session 全释放,
+      // 下一条入站重新 spawn(currentModelFor 的 mtime 缓存会读到新值)。
+      let released = 0
+      if (deps.listSessions && deps.releaseSession) {
+        const release = deps.releaseSession
+        const sessions = (deps.listSessions() ?? []).filter(s => s.providerId === effectiveProvider)
+        const results = await Promise.allSettled(sessions.map(async ({ alias, providerId, chatId }) => release({ alias, providerId, chatId })))
+        released = results.filter(result => result.status === 'fulfilled').length
       }
       // Read back from the just-persisted value (saveAgentConfig throws on write
       // failure, so reaching here means it landed) — no second disk round-trip.

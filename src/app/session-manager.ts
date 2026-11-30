@@ -157,6 +157,7 @@ export interface SessionHandle {
 interface Internal {
   handle: SessionHandle
   session: AgentSession
+  reportedModel: () => string | null
   chatId: string
 }
 
@@ -224,7 +225,11 @@ export class SessionManager {
       return existing.handle
     }
     const inFlight = this.pending.get(k)
-    if (inFlight) return inFlight
+    if (inFlight) {
+      if (!this.preparations.get(k)?.controller.signal.aborted) return inFlight
+      await inFlight.catch(() => {})
+      return this.acquire(req)
+    }
     this.pendingPaths.set(k,req.path)
     const controller = new AbortController()
     this.preparations.set(k, { controller, req })
@@ -296,6 +301,7 @@ export class SessionManager {
     // spawn 这一刻 provider 报的会话目标:会话自己不报时,之后每一轮都按它判(配置后来再改也不跟)。
     const spawnTarget = providerCallTarget(provider, req.providerId, 'session', model !== undefined ? { model } : {})
     let session: AgentSession
+    let reportedModel: string | null = null
     const revokePreparation = () => this.opts.invalidateSessionToken?.(tokenKey)
     preparationSignal.addEventListener('abort', revokePreparation, { once: true })
     try {
@@ -310,6 +316,7 @@ export class SessionManager {
         // per-session canUseTool closure (see bootstrap/index.ts).
         chatId: req.chatId,
         preparationSignal,
+        reportExecution: report => { if (report.model) reportedModel = report.model },
         mcpEnv,
         ...(appendInstructions !== undefined ? { appendInstructions } : {}),
         ...(!req.oneoff && this.opts.buildInstructions ? { instructionsForMcp: (available: { wechat: boolean; delegate: boolean }) => { appendInstructions = this.opts.buildInstructions!(req.providerId, req.tierProfile, req.chatId, model, available); return appendInstructions } } : {}),
@@ -336,6 +343,7 @@ export class SessionManager {
       const observed=rotation.observation(contextKey);historyBytes=observed.bytes
     }
     const effectiveTarget = (): CallTarget => typeof session.callTarget === 'function' ? sessionCallTarget(session, req.providerId) : spawnTarget
+    const isCurrent = () => this.sessions.get(k)?.handle === handle
     const handle: SessionHandle = {
       alias: req.alias,
       path: req.path,
@@ -368,7 +376,7 @@ export class SessionManager {
               const inner = context ? session.dispatch(text, undefined, context) : session.dispatch(text)
               for await (const ev of inner) {
                 yield ev.kind==='error'&&isContextOverflow({code:ev.code,message:ev.message})?{...ev,code:'context_overflow'}:ev
-                if (ev.kind === 'result' && ev.sessionId && sessionStore && !req.ephemeral) {
+                if (ev.kind === 'result' && ev.sessionId && sessionStore && !req.ephemeral && isCurrent()) {
                   sessionStore.set({ alias: req.alias, provider: req.providerId, chatId: req.chatId, sessionId: ev.sessionId })
                 }
               }
@@ -395,7 +403,7 @@ export class SessionManager {
       },
     }
 
-    this.sessions.set(k, { handle, session, chatId: req.chatId })
+    this.sessions.set(k, { handle, session, chatId: req.chatId, reportedModel: () => reportedModel })
     await this.enforceCapacity()
     return handle
   }
@@ -495,6 +503,16 @@ export class SessionManager {
     }
     this.opts.sessionStore?.deleteProviderChat?.(providerId, chatId)
     return n
+  }
+
+  cancelProviderPreparations(providerId: ProviderId): void {
+    for (const { req, controller } of this.preparations.values()) {
+      if (req.providerId === providerId) controller.abort()
+    }
+  }
+
+  reportedModel(k: InFlightKey): string | null {
+    return this.sessions.get(sessionKey(k))?.reportedModel() ?? null
   }
 
   list() {
