@@ -287,7 +287,8 @@ it('[P1-3] oversized fetch objects are discarded before remote refs are publishe
   const result=await prepareWorktreeStart(source,'main',{maxFetchBytes:1})
   expect(result.notices).toHaveLength(1)
   expect(git(source,'rev-parse','refs/remotes/origin/main')).toBe(old)
-  expect(readdirSync(join(source,'.git/objects')).filter(n=>n.startsWith('cc-fetch-'))).toEqual([])
+  // Windows 上删除可能短暂处于 delete-pending,目录还看得见(CI 11-30 发版 PR 上红过):等它消失
+  await expect.poll(()=>readdirSync(join(source,'.git/objects')).filter(n=>n.startsWith('cc-fetch-')),{timeout:5000}).toEqual([])
 })
 
 
