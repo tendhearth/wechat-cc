@@ -1,0 +1,109 @@
+// @vitest-environment happy-dom
+import { afterEach, expect, it, vi } from 'vitest'
+import { mountModelSetting } from './model-setting.js'
+
+afterEach(() => { document.body.replaceChildren(); vi.useRealTimers() })
+
+function form(call: Parameters<typeof mountModelSetting>[0]['call'], owner = false) {
+  const host = document.createElement('div')
+  host.innerHTML = `<span data-model-label></span>
+    <button class="provider-switch" aria-expanded="false"><span class="provider-chip"></span></button>
+    <div role="menu" hidden></div><p data-model-description></p><p role="status"></p>`
+  document.body.append(host)
+  const trigger = host.querySelector('button')!
+  const menu = host.querySelector<HTMLElement>('[role="menu"]')!
+  const description = host.querySelector('[data-model-description]')!
+  const status = host.querySelector('[role="status"]')!
+  const ui = mountModelSetting({ host, call, owner })
+  const options = () => [...menu.querySelectorAll('button')]
+  function choose(value: string) {
+    if (menu.hidden) trigger.click()
+    options().find(option => option.dataset.model === value)!.click()
+  }
+  return { ...ui, host, trigger, menu, options, description, status, choose }
+}
+
+it('uses a keyboard dropdown with the CLI names, descriptions and a checked selection, and saves or clears the native value', async () => {
+  const call = vi.fn().mockResolvedValueOnce({ provider: 'claude', model: null, cliLabel: 'Claude Code', catalog: { models: [
+    { id: 'default', displayName: 'Default (Fixture)', description: 'CLI default description' },
+    { id: 'native-1', displayName: 'Name from CLI', description: 'Description from CLI' },
+  ] } }).mockResolvedValueOnce({ ok: true, provider: 'claude', model: 'native-1' })
+    .mockResolvedValueOnce({ ok: true, provider: 'claude', model: null })
+  const ui = form(call)
+  await ui.refresh()
+  expect(call).toHaveBeenCalledExactlyOnceWith('GET', '/v1/model?catalog=1')
+  expect(ui.host.querySelector('select')).toBeNull()
+  expect(ui.menu.hidden).toBe(true)
+  ui.trigger.focus()
+  ui.trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  expect(ui.menu.hidden).toBe(false)
+  expect(ui.trigger.getAttribute('aria-expanded')).toBe('true')
+  expect(ui.options()[0]!.firstChild?.textContent).toBe('默认（跟随 Claude Code）')
+  expect(ui.options()[0]!.getAttribute('aria-checked')).toBe('true')
+  expect(document.activeElement).toBe(ui.options()[0])
+  expect(ui.options()[1]!.firstChild?.textContent).toBe('Name from CLI')
+  expect(ui.options()[1]!.querySelector('small')?.textContent).toBe('Description from CLI')
+  expect(ui.description.textContent).toBe('CLI default description')
+  ui.options()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  expect(document.activeElement).toBe(ui.options()[1])
+  ui.options()[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  expect(ui.menu.hidden).toBe(true)
+  expect(document.activeElement).toBe(ui.trigger)
+  ui.choose('native-1')
+  await expect.poll(() => ui.description.textContent).toBe('Description from CLI')
+  expect(call).toHaveBeenLastCalledWith('POST', '/v1/model?settings=1', { provider: 'claude', model: 'native-1' })
+  expect(ui.modelName('claude', 'native-1')).toBe('Name from CLI')
+  expect(ui.options()[1]!.getAttribute('aria-checked')).toBe('true')
+  ui.choose('')
+  await expect.poll(() => ui.description.textContent).toBe('CLI default description')
+  expect(call).toHaveBeenLastCalledWith('POST', '/v1/model?settings=1', { provider: 'claude', model: null })
+})
+
+it('keeps only default and current without a catalog and restores the prior selection on a failed save', async () => {
+  const call = vi.fn().mockResolvedValueOnce({ provider: 'codex', model: 'current-2' }).mockRejectedValueOnce(new Error('offline'))
+  const ui = form(call)
+  await ui.refresh()
+  expect(ui.options().map(option => option.dataset.model)).toEqual(['', 'current-2'])
+  expect(ui.trigger.textContent).toBe('current-2')
+  ui.choose('')
+  await expect.poll(() => ui.status.textContent).toBe('没能保存模型')
+  expect(ui.trigger.textContent).toBe('current-2')
+})
+
+it('labels the owner pin and reports a deferred continuation-clear failure, then allows retry', async () => {
+  vi.useFakeTimers()
+  const initial = { provider: 'codex', cliLabel: 'Codex', scope: 'conversation', chatId: 'owner', model: 'old-1', providerModel: 'global-2',
+    catalog: { models: [{ id: 'new-3', displayName: 'New Codex' }] } }
+  const call = vi.fn().mockResolvedValueOnce(initial)
+    .mockResolvedValueOnce({ ok: true, provider: 'codex', model: 'new-3', pending: true })
+    .mockResolvedValueOnce({ ...initial, catalog: undefined, change: { error: 'model_resume_clear_failed' } })
+    .mockResolvedValueOnce({ ok: true, provider: 'codex', model: 'new-3' })
+    .mockResolvedValueOnce({ ok: true, provider: 'codex', model: null })
+  const ui = form(call, true)
+  await ui.refresh('codex')
+  expect(ui.description.textContent).toBe('这段对话固定用 old-1')
+  expect(ui.options()[0]!.querySelector('small')?.textContent).toBe('当前默认是 global-2')
+  ui.choose('new-3')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(ui.status.textContent).toBe('这一轮说完后换成 New Codex')
+  expect(ui.trigger.disabled).toBe(true)
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(ui.status.textContent).toContain('没能清除旧会话的续接记录')
+  expect(ui.trigger.textContent).toBe('old-1')
+  ui.choose('new-3')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(ui.status.textContent).toBe('已保存')
+  expect(ui.description.textContent).toBe('这段对话固定用 New Codex')
+  expect(call).toHaveBeenLastCalledWith('POST', '/v1/model?settings=1', { provider: 'codex', scope: 'conversation', chatId: 'owner', model: 'new-3' })
+  ui.choose('')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(ui.description.textContent).toBe('这段对话跟随 Codex 的默认模型')
+  expect(call).toHaveBeenLastCalledWith('POST', '/v1/model?settings=1', { provider: 'codex', scope: 'conversation', chatId: 'owner', model: null })
+})
+
+it('describes the Codex environment override and its model on the default menu item', async () => {
+  const ui = form(vi.fn().mockResolvedValue({ provider: 'codex', model: null, defaultSource: 'CODEX_MODEL', defaultModel: 'env-1' }))
+  await ui.refresh()
+  expect(ui.options()[0]!.firstChild?.textContent).toBe('默认（跟随 CODEX_MODEL）')
+  expect(ui.options()[0]!.querySelector('small')?.textContent).toBe('环境变量指定 env-1')
+})

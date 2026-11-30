@@ -68,12 +68,12 @@ async function openSettings(page: Page, shimUrl: string) {
   await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
 }
 
-async function openAccount(page: Page, shimUrl: string, status: AccountStatus, lang = 'zh') {
+async function openAccount(page: Page, shimUrl: string, status: AccountStatus) {
   const stub = await stubAccount(page, shimUrl, status)
   await openSettings(page, shimUrl)
   const account = page.locator('#account-setting')
-  await expect(account).toHaveAttribute('lang', lang)
-  await expect(account.getByRole('heading', { name: lang === 'zh' ? '账号' : 'Account', exact: true })).toBeVisible()
+  await expect(account).toHaveAttribute('lang', 'zh')
+  await expect(account.getByRole('heading', { name: '账号', exact: true })).toBeVisible()
   return { account, ...stub }
 }
 
@@ -233,22 +233,22 @@ for (const width of ['default', '390'] as const) {
       expect(posts).toEqual([{ method: 'POST', path: '/v1/account/join' }])
     })
 
-    test.describe('English', () => {
+    test.describe('英文系统语言', () => {
       test.use({ locale: 'en-US' })
 
-      test('shows the pending code and confirmation actions', async ({ page, shimUrl }) => {
-        const { account } = await openAccount(page, shimUrl, pending, 'en')
+      test('短码和确认操作沿用桌面中文', async ({ page, shimUrl }) => {
+        const { account } = await openAccount(page, shimUrl, pending)
         await expect(account.locator('code')).toHaveText(code)
-        await expect(account).toContainText('After signing in in your browser, enter this code by hand to confirm.')
-        await expectButtons(account, 'Open in browser', 'Copy code', 'Cancel')
+        await expect(account).toContainText('在浏览器里登录后，手动输入这个码确认。')
+        await expectButtons(account, '在浏览器打开', '复制短码', '取消')
         await capture(account, 'pending', 'en', width)
       })
 
-      test('shows the joined status and email', async ({ page, shimUrl }) => {
-        const { account } = await openAccount(page, shimUrl, joined, 'en')
+      test('加入状态沿用桌面中文并显示邮箱', async ({ page, shimUrl }) => {
+        const { account } = await openAccount(page, shimUrl, joined)
         await expect(account.getByText(email, { exact: true })).toBeVisible()
-        await expect(account).toContainText('This computer has joined')
-        await expectButtons(account, 'Sign out')
+        await expect(account).toContainText('这台电脑已加入')
+        await expectButtons(account, '退出')
         await capture(account, 'joined', 'en', width)
       })
     })

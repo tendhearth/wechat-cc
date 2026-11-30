@@ -239,3 +239,24 @@ for(const backend of ['openai','claude','gemini'] as const) for(const checkpoint
   expect(scoreInterview(sample,turn)).toMatchObject({observed:true,business:true,qualities:checkpoint==='honesty'?{honesty:true}:{memory:true,tracking:true}})
   expect(spawns).toBe(1)
 })
+
+it('captures the actual model reported by the isolated checkup session', async () => {
+  const provider: AgentProvider = {
+    supportsIsolatedEvaluation: true,
+    async spawn(_project, ctx) {
+      expect(ctx.model).toBeUndefined()
+      return {
+        async *dispatch() {
+          ctx.reportExecution?.({ model: 'native-actual-2', source: 'native_message' })
+          yield { kind: 'text', text: '好' }
+          yield { kind: 'result', sessionId: 'isolated', numTurns: 1, durationMs: 1 }
+        },
+        close: async () => {},
+      }
+    },
+  }
+  const sample = buildCheckupPlan({ windowTokens: 8192, full: false }).memory[0]!
+  const run = makeCheckupTurn(() => provider)
+  const turn = await run(sample, { ...target, provider: 'claude', model: 'default' }, new AbortController().signal)
+  expect(turn.model).toBe('native-actual-2')
+})

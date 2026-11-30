@@ -170,7 +170,7 @@ it('keeps all desktop account routes off the phone panel and outside guest and s
 })
 
 /** P3c-1 / P3c-2 / P3c-3 / P3c-4 起路由表里带 phone 块的 /v1 行(一份数据一个处理器,手机的旧路径是别名);链接令牌只读其中两条。 */
-const NOTEBOOK_DEVICE = ['GET /v1/notebook', 'GET /v1/notebook/unseen', 'POST /v1/notebook/seen', 'POST /v1/notebook/write', 'POST /v1/notebook/strike', 'POST /v1/notebook/paper',]
+const NOTEBOOK_DEVICE = ['GET /v1/notebook', 'GET /v1/notebook/unseen', 'GET /v1/notebook/deletions', 'POST /v1/notebook/seen', 'POST /v1/notebook/write', 'POST /v1/notebook/strike', 'POST /v1/notebook/paper', 'POST /v1/notebook/delete',]
 const CHECKUP_DEVICE = ['GET /v1/checkup', 'POST /v1/checkup/estimate', 'POST /v1/checkup/run', 'POST /v1/checkup/cancel', 'POST /v1/checkup/settings']
 const T4_DEVICE = ['GET /v1/protocol/capabilities','GET /v1/matter/owner-chat/window','GET /v1/matter/owner-chat/work','GET /v1/matter/owner-chat/events','POST /v1/matter/owner-chat/stop','GET /v1/cli/activity','POST /v1/cli/decide','POST /v1/cli/session-say','POST /v1/cli/session-stop','GET /v1/memory/topics', 'GET /v1/memory/topics/detail', 'POST /v1/memory/topics/open', 'POST /v1/memory/topics/rename', 'POST /v1/memory/topics/merge', 'POST /v1/memory/topics/delete', 'POST /v1/memory/topics/entry/wrong', 'GET /v1/subscribe/topics']
 const P3C1_DEVICE = ['GET /v1/roster', 'GET /v1/places', 'POST /v1/places/seen', 'GET /v1/cli/sessions', 'GET /v1/connections', 'GET /v1/matter', 'GET /v1/matter/owner-chat/file', 'GET /v1/matter/owner-chat/search', 'GET /v1/matters', 'GET /v1/memory/retractions', 'GET /v1/overseer/today', 'GET /v1/workbench/entry-options', 'GET /v1/workbench/models', 'GET /v1/workbench/session', 'GET /v1/workbench/sessions', 'POST /v1/companion/transcribe', 'POST /v1/journal/seen', 'POST /v1/knowledge/facts/set_fact_status', 'POST /v1/matter/say', 'POST /v1/memory/retractions/restore', 'POST /v1/workbench/discard-attachment']
@@ -379,6 +379,13 @@ it('round-trips a notebook line between desktop and a paired phone and keeps bod
     const guest = api!.mintSessionToken('guest', 'claude/x/guest')
     expect((await viaLocal(seen, guest, ids)).status).toBe(403)
     expect((await viaLocal('/v1/notebook/write', guest, post({ body: secret, clientId: 'guest' }))).status).toBe(403)
+    const remove = '/v1/notebook/delete'
+    const target = post({ id: entry.id })
+    expect((await viaPanel(remove, panel!.issueToken(), target)).status).toBe(403)
+    expect((await viaLocal(remove, guest, target)).status).toBe(403)
+    expect(makeNotebookStore(db).byId(entry.id)?.body).toBe(secret)
+    expect((await viaPanel(remove, device, target)).status).toBe(200)
+    expect(makeNotebookStore(db).byId(entry.id)).toBeNull()
     expect((await viaLocal('/v1/notebook/write', operatorToken, post({ [secret]: true }))).status).toBe(400)
     expect(logs.join(' ')).not.toContain(secret)
   } finally { db.close() }

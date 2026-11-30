@@ -80,6 +80,7 @@ wechat-cc self change "<需求>"       # --no-deploy 只合 dev;--list / --resum
 | [task-permissions.md](task-permissions.md) | 当前任务的同命令批准、脚本指纹与快照全文、微信 `yt` 码和失效边界 |
 | [macmini-ui-lab.md](macmini-ui-lab.md) | 双 Mac 测试分工、离线验证入口、远端原生输入与系统授权的实际边界 |
 | [desktop-notification-click.md](desktop-notification-click.md) | 桌面通知事项回跳、seen、平台限制与离线测试边界 |
+| [notebook.md](notebook.md) | 本子的划掉、删除、离线缓存和备份边界 |
 | [mobile-presence.md](mobile-presence.md) | 手机此刻、待处理入口、成果与回忆,断线提交和冻结资产的接线边界 |
 | [ci-and-flakes.md](ci-and-flakes.md) | 三平台作业、Windows 排除清单的规矩、`ci triage` 与 flake 登记表、PR 与合并纪律 |
 | [self-change.md](self-change.md) | 让 CC 自己改自己:五道闸门、修复轮上限、退出码、停机与 `--unhalt`、微信不通时怎么拍板(`--approve` / 桌面卡)、禁改清单、费用、微信「自改」 |

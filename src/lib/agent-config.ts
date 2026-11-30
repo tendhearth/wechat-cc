@@ -15,7 +15,10 @@ export type AgentProviderKind = KnownProviderId
 export interface AgentConfig {
   provider: AgentProviderKind
   checkup?: Partial<Record<'short'|'full',{maxOutputTokens?:number;maxRequests?:number}>>
+  /** Legacy pin, owned by the provider recorded in the same file. */
   model?: string
+  claudeModel?: string
+  codexModel?: string
   /** Explicit capacity for this exact backend endpoint and model. */
   modelContextWindows?: Array<{provider:string;address:string;model:string;windowTokens:number}>
   // Cursor-specific model id (e.g. 'composer-2'). Mirrors `model?`'s
@@ -336,6 +339,8 @@ const AgentConfigSchema = z.object({
   modelContextWindows:z.array(ModelContextWindow).max(200).optional(),
   provider: z.enum(PROVIDER_IDS).default('claude'),
   model: z.string().optional(),
+  claudeModel: z.string().optional(),
+  codexModel: z.string().optional(),
   cursorModel: z.string().optional(),
   grokModel: z.string().optional(),
   grokBin: z.string().optional(),
@@ -486,6 +491,8 @@ export function loadAgentConfig(stateDir: string): AgentConfig {
       ...(CheckupSettings.safeParse(parsed.checkup).success?{checkup:CheckupSettings.parse(parsed.checkup)}:{}),
       ...(modelContextWindows?.length?{modelContextWindows}:{}),
       ...(typeof parsed.model === 'string' ? { model: parsed.model } : {}),
+      ...(typeof parsed.claudeModel === 'string' ? { claudeModel: parsed.claudeModel } : {}),
+      ...(typeof parsed.codexModel === 'string' ? { codexModel: parsed.codexModel } : {}),
       ...(typeof parsed.cursorModel === 'string' ? { cursorModel: parsed.cursorModel } : {}),
       ...(typeof parsed.grokModel === 'string' ? { grokModel: parsed.grokModel } : {}),
       ...(typeof parsed.grokBin === 'string' ? { grokBin: parsed.grokBin } : {}),
@@ -601,48 +608,38 @@ export function saveAgentConfig(stateDir: string, config: AgentConfig): void {
   writeJsonAtomic(file, config, { mode: 0o600 })
 }
 
-// The pinned model lives in a provider-specific field: cursor reads
-// `cursorModel`, openai reads `openaiModel`, claude/codex read `model`. These
-// two accessors are the single home for that rule so callers (e.g. the
-// /v1/model routes) don't re-encode `provider === 'cursor' ? cursorModel :
-// model` at each read/write — writing the wrong field is a silent no-op with
-// a falsely-confirming read-back.
+function legacyModelField(provider: string): 'claudeModel' | 'codexModel' | undefined {
+  if (provider === 'claude') return 'claudeModel'
+  if (provider === 'codex') return 'codexModel'
+}
 
-// The global-provider pair is just the per-provider pair below asked about `config.provider` — ONE place knows which
-// field each provider reads. (10-21: these used to be a second if-chain that had no agy branch, so /v1/model on an agy
-// owner wrote `model`, which agy never reads, and read it back as success.)
+/** Move a legacy pin before changing the configured provider or any model pin. */
+export function migrateLegacyModel(config: AgentConfig): AgentConfig {
+  const field = legacyModelField(config.provider)
+  if (!field || config.model === undefined) return config
+  const { model, ...rest } = config
+  return { ...rest, [field]: config[field] ?? model }
+}
 
 /** The model id the configured provider actually reads (undefined if unset). */
 export function activeModel(config: AgentConfig): string | undefined {
   return modelForProvider(config, config.provider)
 }
 
-/** A copy of `config` with the provider's active model field set to `model`. */
-export function withActiveModel(config: AgentConfig, model: string): AgentConfig {
+/** A copy of the config with its default provider's pin updated. */
+export function withActiveModel(config: AgentConfig, model: string | undefined): AgentConfig {
   return withModelForProvider(config, config.provider, model)
 }
 
-// activeModel/withActiveModel above answer "the GLOBAL default provider's
-// model" (keyed on config.provider) — correct for /v1/model, boot, desktop.
-// The pair below answers "a SPECIFIC provider's model" (keyed on the given
-// providerId) — needed when a chat runs a NON-default provider (e.g. `/api`
-// switches one chat to openai while the global default stays claude) and by
-// `currentModelFor(providerId)` on every spawn. openai/cursor have their OWN
-// field so they resolve per-id unconditionally; claude & codex SHARE the
-// generic `model` field, so it's only meaningful when the global provider is
-// that same one (can't tell a claude pin from a codex pin otherwise).
-
-/** The model id `providerId` should use, resolved per-provider (undefined if unset). */
 export function modelForProvider(config: AgentConfig, providerId: string): string | undefined {
-  const field = isKnownProviderId(providerId) ? EXECUTOR_FACTS[providerId].modelField : 'model'
-  if (field !== 'model') return config[field]
-  return config.provider === providerId ? config.model : undefined
+  if (!isKnownProviderId(providerId)) return undefined
+  const pin = config[EXECUTOR_FACTS[providerId].modelField]
+  return pin ?? (config.provider === providerId && legacyModelField(providerId) ? config.model : undefined)
 }
 
-/** A copy of `config` with `providerId`'s own model field set — regardless of the global default provider. */
-export function withModelForProvider(config: AgentConfig, providerId: string, model: string): AgentConfig {
-  const field = isKnownProviderId(providerId) ? EXECUTOR_FACTS[providerId].modelField : 'model'
-  return { ...config, [field]: model }
+export function withModelForProvider(config: AgentConfig, providerId: string, model: string | undefined): AgentConfig {
+  if (!isKnownProviderId(providerId)) return config
+  return { ...migrateLegacyModel(config), [EXECUTOR_FACTS[providerId].modelField]: model }
 }
 
 /** Sub-project C default: 30 forwards/hour per upstream sender. Applied by

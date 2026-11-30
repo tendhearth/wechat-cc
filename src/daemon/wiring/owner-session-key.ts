@@ -31,9 +31,11 @@ export function resolveOwnerSessionKey(chatId: string, deps: OwnerSessionKeyDeps
   const proj = deps.resolveProject(chatId)
   if (!proj) return null
   const mode = deps.getMode(chatId)
-  const providerId =
-    mode.kind === 'solo' ? mode.provider
+  return { alias: proj.alias, providerId: ownerModeProvider(mode, deps.defaultProviderId) }
+}
+
+export function ownerModeProvider(mode: Mode, defaultProviderId: ProviderId): ProviderId {
+  return mode.kind === 'solo' ? mode.provider
     : mode.kind === 'primary_tool' ? mode.primary
-    : (mode.participants?.[0] ?? deps.defaultProviderId)
-  return { alias: proj.alias, providerId }
+    : (mode.participants?.[0] ?? defaultProviderId)
 }

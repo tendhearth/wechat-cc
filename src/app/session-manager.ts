@@ -157,6 +157,7 @@ export interface SessionHandle {
 interface Internal {
   handle: SessionHandle
   session: AgentSession
+  reportedModel: () => string | null
   chatId: string
 }
 
@@ -164,6 +165,21 @@ interface Internal {
 function sessionKey(k: { alias: string; providerId: ProviderId; chatId: string }): string {
   return `${k.providerId}|${k.alias}|${k.chatId}`
 }
+
+export interface ModelChangeScope {
+  providerId: ProviderId
+  chatId?: string
+}
+
+export interface ModelChangeWrite {
+  save(): void
+  rollback(): void
+  onFinish(error?: 'model_resume_clear_failed'): void
+}
+
+export type ModelChangeResult =
+  | { pending: true }
+  | { released: number; forgotten: number }
 
 export class SessionManager {
   private readonly opts: SessionManagerOptions
@@ -206,6 +222,75 @@ export class SessionManager {
     this.opts = opts
   }
 
+  private readonly modelTurns = new Set<{ providerIds: readonly ProviderId[]; chatId: string; done: Promise<void> }>()
+  private readonly modelChanges = new Map<ProviderId, { chatId?: string; done: Promise<unknown> }>()
+  // If storage refused both the archive clear and the rollback, a retry must
+  // succeed before a new turn can load that archive under the changed pin.
+  private readonly blockedModelTurns = new Map<ProviderId, ModelChangeScope>()
+
+  private holdModelTurn(providerIds: readonly ProviderId[], chatId: string): () => void {
+    let finish!: () => void
+    const done = new Promise<void>(resolve => { finish = resolve })
+    const turn = { providerIds, chatId, done }
+    this.modelTurns.add(turn)
+    return () => { this.modelTurns.delete(turn); finish() }
+  }
+
+  /** Register before acquire and keep the lease through approvals and reply delivery. */
+  async runModelTurn<T>(providerIds: readonly ProviderId[], chatId: string, run: () => Promise<T>): Promise<T> {
+    while (true) {
+      const changes = providerIds.flatMap(id => {
+        const change = this.modelChanges.get(id)
+        return change && (change.chatId === undefined || change.chatId === chatId) ? [change.done] : []
+      })
+      if (!changes.length) break
+      await Promise.allSettled(changes)
+    }
+    if (providerIds.some(id => {
+      const scope = this.blockedModelTurns.get(id)
+      return scope && (scope.chatId === undefined || scope.chatId === chatId)
+    })) throw new Error('model_resume_clear_failed')
+    const finish = this.holdModelTurn(providerIds, chatId)
+    try { return await run() }
+    finally { finish() }
+  }
+
+  async changeModel({ providerId, chatId }: ModelChangeScope, write: ModelChangeWrite): Promise<ModelChangeResult> {
+    if (this.modelChanges.has(providerId)) throw new Error('model_change_pending')
+    const blocked = this.blockedModelTurns.get(providerId)
+    if (blocked && chatId !== undefined && blocked.chatId !== chatId) throw new Error('model_resume_clear_failed')
+    const matchesChat = (id: string) => chatId === undefined || id === chatId
+    const busy = [...this.modelTurns].filter(turn => turn.providerIds.includes(providerId) && matchesChat(turn.chatId))
+    write.save()
+    const apply = async () => {
+      let forgotten: number
+      try {
+        const store = this.opts.sessionStore
+        forgotten = (chatId === undefined ? store?.deleteProvider(providerId) : store?.deleteProviderChat(providerId, chatId)) ?? 0
+      } catch {
+        try { write.rollback() }
+        catch { this.blockedModelTurns.set(providerId, { providerId, chatId }) }
+        write.onFinish('model_resume_clear_failed')
+        throw new Error('model_resume_clear_failed')
+      }
+      for (const { req, controller } of this.preparations.values()) {
+        if (req.providerId === providerId && matchesChat(req.chatId)) controller.abort()
+      }
+      const sessions = this.list().filter(s => s.providerId === providerId && matchesChat(s.chatId))
+      await Promise.all(sessions.map(s => this.release(s)))
+      this.blockedModelTurns.delete(providerId)
+      write.onFinish()
+      return { released: sessions.length, forgotten }
+    }
+    const done = (busy.length ? Promise.all(busy.map(turn => turn.done)).then(apply) : apply())
+      .finally(() => this.modelChanges.delete(providerId))
+    this.modelChanges.set(providerId, { chatId, done })
+    if (!busy.length) return done
+    // An MCP tool may request this change from inside the turn being drained.
+    void done.catch(() => {})
+    return { pending: true }
+  }
+
   /**
    * Get or spawn an agent session for (providerId, alias, chatId). The
    * same call with different providerIds returns independent sessions
@@ -224,7 +309,11 @@ export class SessionManager {
       return existing.handle
     }
     const inFlight = this.pending.get(k)
-    if (inFlight) return inFlight
+    if (inFlight) {
+      if (!this.preparations.get(k)?.controller.signal.aborted) return inFlight
+      await inFlight.catch(() => {})
+      return this.acquire(req)
+    }
     this.pendingPaths.set(k,req.path)
     const controller = new AbortController()
     this.preparations.set(k, { controller, req })
@@ -296,6 +385,7 @@ export class SessionManager {
     // spawn 这一刻 provider 报的会话目标:会话自己不报时,之后每一轮都按它判(配置后来再改也不跟)。
     const spawnTarget = providerCallTarget(provider, req.providerId, 'session', model !== undefined ? { model } : {})
     let session: AgentSession
+    let reportedModel: string | null = null
     const revokePreparation = () => this.opts.invalidateSessionToken?.(tokenKey)
     preparationSignal.addEventListener('abort', revokePreparation, { once: true })
     try {
@@ -310,6 +400,7 @@ export class SessionManager {
         // per-session canUseTool closure (see bootstrap/index.ts).
         chatId: req.chatId,
         preparationSignal,
+        reportExecution: report => { if (report.model) reportedModel = report.model },
         mcpEnv,
         ...(appendInstructions !== undefined ? { appendInstructions } : {}),
         ...(!req.oneoff && this.opts.buildInstructions ? { instructionsForMcp: (available: { wechat: boolean; delegate: boolean }) => { appendInstructions = this.opts.buildInstructions!(req.providerId, req.tierProfile, req.chatId, model, available); return appendInstructions } } : {}),
@@ -336,6 +427,8 @@ export class SessionManager {
       const observed=rotation.observation(contextKey);historyBytes=observed.bytes
     }
     const effectiveTarget = (): CallTarget => typeof session.callTarget === 'function' ? sessionCallTarget(session, req.providerId) : spawnTarget
+    const isCurrent = () => this.sessions.get(k)?.handle === handle
+    const holdModelTurn = () => this.holdModelTurn([req.providerId], req.chatId)
     const handle: SessionHandle = {
       alias: req.alias,
       path: req.path,
@@ -358,17 +451,17 @@ export class SessionManager {
             checkExecution()
             // 先过网络闸门再碰 provider:session.dispatch 本身可能就立刻发请求。按这条会话实际的目标判。
             await assertCallAllowed(networkGate, effectiveTarget())
+            const finishModelTurn = holdModelTurn()
             inFlight.set(k, (inFlight.get(k) ?? 0) + 1)
             const scope=globalThis.crypto.randomUUID()
             activeTurns.set(scope,{scope,path:req.path,sessionKey:tokenKey,chatId:req.chatId,provider:req.providerId})
-            const inputBytes = contextBytes(text)
-            historyBytes += inputBytes
-            rotation?.started(contextKey)
             try {
+              historyBytes += contextBytes(text)
+              rotation?.started(contextKey)
               const inner = context ? session.dispatch(text, undefined, context) : session.dispatch(text)
               for await (const ev of inner) {
                 yield ev.kind==='error'&&isContextOverflow({code:ev.code,message:ev.message})?{...ev,code:'context_overflow'}:ev
-                if (ev.kind === 'result' && ev.sessionId && sessionStore && !req.ephemeral) {
+                if (ev.kind === 'result' && ev.sessionId && sessionStore && !req.ephemeral && isCurrent()) {
                   sessionStore.set({ alias: req.alias, provider: req.providerId, chatId: req.chatId, sessionId: ev.sessionId })
                 }
               }
@@ -383,6 +476,7 @@ export class SessionManager {
               const n = inFlight.get(k) ?? 1
               if (n <= 1) inFlight.delete(k)
               else inFlight.set(k, n - 1)
+              finishModelTurn()
             }
           },
         }
@@ -395,7 +489,7 @@ export class SessionManager {
       },
     }
 
-    this.sessions.set(k, { handle, session, chatId: req.chatId })
+    this.sessions.set(k, { handle, session, chatId: req.chatId, reportedModel: () => reportedModel })
     await this.enforceCapacity()
     return handle
   }
@@ -495,6 +589,10 @@ export class SessionManager {
     }
     this.opts.sessionStore?.deleteProviderChat?.(providerId, chatId)
     return n
+  }
+
+  reportedModel(k: InFlightKey): string | null {
+    return this.sessions.get(sessionKey(k))?.reportedModel() ?? null
   }
 
   list() {
