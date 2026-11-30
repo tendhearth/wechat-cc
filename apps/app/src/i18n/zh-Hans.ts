@@ -301,6 +301,8 @@ const zh: Record<keyof typeof en, string> = {
   'computers.name': '电脑 {id}',
   'computers.current': '当前电脑',
   'computers.unpair': '解除这台电脑的配对',
+  'computers.unpairConfirmTitle': '解除这台电脑的配对？',
+  'computers.unpairAction': '解除配对',
   'computers.unpairConfirm': '这台电脑会从手机的电脑列表中移除。',
   'computers.add': '配对电脑',
   'pair.replaces': '这会换掉现在连着的那台电脑',

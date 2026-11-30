@@ -89,9 +89,11 @@ export default function Settings() {
   }
   const unpairLabel = t(lang, multiComputer ? 'computers.unpair' : 'settings.unpair')
   const confirmUnpair = () =>
-    Alert.alert(t(lang, 'settings.unpairConfirmTitle'), t(lang, multiComputer ? 'computers.unpairConfirm' : 'settings.unpairConfirmBody'), [
+    // 多电脑时标题说「电脑」(原来沿用单配对的「解除这台手机的配对?」),确认按钮用短的「解除配对」——
+    // 和弹窗后面那颗「解除这台电脑的配对」不同名,读起来不重复,Maestro 按文字点也不会点到后面那颗(mini computers-revoke)。
+    Alert.alert(t(lang, multiComputer ? 'computers.unpairConfirmTitle' : 'settings.unpairConfirmTitle'), t(lang, multiComputer ? 'computers.unpairConfirm' : 'settings.unpairConfirmBody'), [
       { text: t(lang, 'common.cancel'), style: 'cancel' },
-      { text: unpairLabel, style: 'destructive', onPress: () => void unpair() },
+      { text: multiComputer ? t(lang, 'computers.unpairAction') : unpairLabel, style: 'destructive', onPress: () => void unpair() },
     ])
   const showNotif = !demo && conn.state !== 'revoked'
   const row = componentAppearance.matterRow

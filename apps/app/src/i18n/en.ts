@@ -299,6 +299,8 @@ const en = {
   'computers.name': 'Computer {id}',
   'computers.current': 'Current',
   'computers.unpair': 'Unpair this computer',
+  'computers.unpairConfirmTitle': 'Unpair this computer?',
+  'computers.unpairAction': 'Unpair',
   'computers.unpairConfirm': 'This removes this computer from your phone.',
   'computers.add': 'Pair with a computer',
   'pair.replaces': 'This replaces the computer this phone is connected to',
