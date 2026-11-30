@@ -742,8 +742,8 @@ describe('code-8 flow: _lastRestart wired through runRestartSequence → restart
 
     // Step 2: restartDaemon on win32 — _lastRestart.pidUnchanged=true → code 8
     const els = installDashboardDom()
-    // @ts-expect-error override navigator.platform for win32 path
-    globalThis.navigator = { platform: 'win32' }
+    // Node / Bun 新版的 globalThis.navigator 只有 getter,直接赋值会抛;单跑本文件时这两条一直红(全量里被别的用例先换掉了才没露)
+    vi.stubGlobal('navigator', { platform: 'win32' })
     try {
       await restartDaemon({
         invoke: vi.fn(async () => ({ ok: true })),
@@ -756,8 +756,7 @@ describe('code-8 flow: _lastRestart wired through runRestartSequence → restart
         healthProbe: null,
       })
     } finally {
-      // @ts-expect-error restore
-      globalThis.navigator = undefined
+      vi.unstubAllGlobals()
     }
 
     expect(els.heroHeadline.textContent).toBe('CC 暂时失去连接')
@@ -779,8 +778,7 @@ describe('code-8 flow: _lastRestart wired through runRestartSequence → restart
 
     // First restartDaemon click on win32 — consumes _lastRestart → code 8
     const els1 = installDashboardDom()
-    // @ts-expect-error set win32
-    globalThis.navigator = { platform: 'win32' }
+    vi.stubGlobal('navigator', { platform: 'win32' })
     await restartDaemon({
       invoke: vi.fn(async () => ({ ok: true })),
       doctorPoller: {
@@ -805,8 +803,7 @@ describe('code-8 flow: _lastRestart wired through runRestartSequence → restart
       formatInvokeError: (e: unknown) => String(e),
       healthProbe: null,
     })
-    // @ts-expect-error restore
-    globalThis.navigator = undefined
+    vi.unstubAllGlobals()
 
     expect(els2.dashPending.textContent).toBe('连接正常')
   })
