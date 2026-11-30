@@ -121,8 +121,9 @@ test('悬停按钮只浮出左栏，移入保持、离开延迟收回，Esc 立�
   expect(await geometry()).toEqual(before)
   await expect.poll(async () => (await rail(page).boundingBox())?.x).toBe(0)
   const box = await rail(page).boundingBox()
-  // 浮出的左栏贴着窗口从顶到底(11-30)
-  expect(box!.y).toBe(0)
+  // 浮出的左栏贴着窗口从顶到底(11-30);演示模式顶上有横幅,所以对齐的是 .dashboard 的上沿
+  const dash = await page.locator('.dashboard').boundingBox()
+  expect(box!.y).toBe(dash!.y)
   expect(box!.x + box!.width).toBeGreaterThan(before[0]!.x)
 
   await cc(page).hover()

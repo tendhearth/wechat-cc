@@ -136,8 +136,10 @@ test('宽窗口收起左边后正文铺满窗口，悬停浮出的左栏贴边�
   // 浮出有 120ms 滑入动画,等它停在左边
   await expect.poll(async () => (await page.locator('#dash-global-rail').boundingBox())?.x).toBe(0)
   const rail = await page.locator('#dash-global-rail').boundingBox()
-  expect(rail?.y).toBe(0)
-  expect(rail?.height).toBe(820)
+  // 演示模式顶上有横幅:对齐的是 .dashboard 的上沿和高度
+  const dash = await page.locator('.dashboard').boundingBox()
+  expect(rail?.y).toBe(dash!.y)
+  expect(rail?.height).toBe(dash!.height)
 })
 
 test('900px 以内保留手动选择，跨过 900px 后重新采用默认状态', async ({ page, shimUrl }) => {
