@@ -1739,7 +1739,10 @@ export const DaemonSessionsReleaseResponse = z.object({
 })
 
 // ── GET /v1/model ──
-export const DaemonModelGetResponse = z.object({ provider: z.string(), model: z.string().nullable() })
+export const DaemonModelGetResponse = z.object({
+  provider: z.string(), model: z.string().nullable(),
+  catalog: EntryModelCatalog.optional(), cliLabel: z.string().optional(), canClear: z.literal(false).optional(),
+})
 
 // ── POST /v1/model ──
 export const DaemonModelSetResponse = z.object({

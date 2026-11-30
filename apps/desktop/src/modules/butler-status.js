@@ -11,7 +11,7 @@ function el(tag, text, cls) { const n = document.createElement(tag); n.textConte
 export function butlerSummary(data) {
   const p = data.profile
   return {
-    title:data.review?.title??`CC（现在用的是 ${data.target.model??'当前模型'}）`,
+    title: p && data.review ? data.review.title.replace('现在用的是 ', '体检模型 ') : '体检情况',
     rows:data.review?.rows??[],
     memory: p ? { good: '好', fair: '一般', weak: '弱' }[p.memory] : '还没体检',
     tools: p ? p.tools === 'stable' ? '稳' : '偶尔出错' : '还没体检',
@@ -55,7 +55,7 @@ export function mountButlerStatus({ host, call }) {
     } else nodes.push(button(data.profile ? '重新体检' : '体检', 'prepare', () => { void perform(async () => { estimate = /** @type {Estimate} */ (await v1(call, V1.checkup.estimate, { body: { full: false } })) }) }))
     const label = el('label', '', 'nc-detail'), toggle = document.createElement('input'); toggle.type = 'checkbox'; toggle.checked = data.periodicProbe; toggle.disabled = busy || running || failed; toggle.dataset.checkup = 'periodic'
     toggle.addEventListener('change', () => { const enabled = toggle.checked; void perform(async () => { data = /** @type {CheckupView} */ (await v1(call, V1.checkup.settings, { body: { periodicProbe: enabled } })) }) })
-    label.append(toggle, document.createTextNode(' 定期小量复查（会用少量额度）')); nodes.push(label)
+    label.append(toggle, document.createTextNode(' 定期复查（少量额度）')); nodes.push(label)
     host.replaceChildren(...nodes)
   }
   async function perform(/** @type {()=>Promise<void>} */ action) {

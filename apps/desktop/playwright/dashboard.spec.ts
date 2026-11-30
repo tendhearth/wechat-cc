@@ -122,6 +122,9 @@ test('此刻 status line opens CC 的连接: headline + one row per source + the
   await page.locator('#dash-global-rail .cc-home-details > summary').click()
   const card = page.locator('#now-connections')
   await expect(card).toBeVisible()
+  await expect(card.locator('.nc-title')).toBeVisible()
+  await expect(card.locator('.nc-diagnostics')).not.toHaveAttribute('open')
+  await card.getByText('连接详情', { exact: true }).click()
   await expect(card.locator('.nc-headline')).toHaveText('都连着')
   await expect(card.locator('.nc-source')).toHaveCount(3)
   await expect(card.locator('.nc-source').first()).toContainText('微信聊天记录')
@@ -153,6 +156,7 @@ test('CC 现在怎么样:终端里的 Claude Code / Codex 没接上 ⇒「接上
   await shim.invoke('demo.seed', { chat_id: 'test_chat', connections: disconnectedTerminalConnections() })
   await bootIntoDashboard(page, shimUrl)
   await page.locator('#dash-global-rail .cc-home-details > summary').click()
+  await page.locator('#now-connections .nc-diagnostics > summary').click()
   const row = page.locator('#now-connections .nc-capability')
   await expect(row).toContainText('还没接上')
   await row.getByRole('button', { name: '接上', exact: true }).click()
@@ -170,6 +174,7 @@ test('CC 的连接:终端接入的「详细」占满整行，点最右侧也会�
   await shim.invoke('demo.seed', { chat_id: 'test_chat', connections: disconnectedTerminalConnections() })
   await bootIntoDashboard(page, shimUrl)
   await page.locator('#dash-global-rail .cc-home-details > summary').click()
+  await page.locator('#now-connections .nc-diagnostics > summary').click()
   const row = page.locator('#now-connections .nc-capability')
   await row.getByRole('button', { name: '接上', exact: true }).click()
 
@@ -630,4 +635,40 @@ test('CC is lit and shows it is home when presence answers', async ({ page, shim
   // 动画就绪后静态 PNG 让位给 now-pet-stage(cc-now.css),亮着看 stage 的 data-form。
   await expect(page.locator('#topbar-cc .now-pet-stage')).toHaveAttribute('data-form', 'lit')
   await expect(page.locator('#desk-cc-presence')).toHaveText('CC 在家')
+})
+
+test('connection brain opens settings and saves the CLI model or its default', async ({ page, shimUrl, shim }) => {
+  let model: string | null = 'old-1'
+  const changes: unknown[] = []
+  const fixture = disconnectedTerminalConnections()
+  await shim.invoke('demo.seed', { chat_id: 'test_chat', connections: {
+    ...fixture, brain: { provider: 'claude', name: 'Claude', model: 'reported-2' },
+  } })
+  await page.route(/\/v1\/model\?/, async route => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: { provider: 'claude', model, cliLabel: 'Claude Code', catalog: { source: 'native', models: [
+        { id: 'native-3', displayName: 'CLI model name', description: 'CLI model description', reasoningEfforts: [] },
+      ] } } })
+    }
+    const change = route.request().postDataJSON()
+    changes.push(change)
+    model = change.model
+    return route.fulfill({ json: { ok: true, provider: 'claude', model, released: 1, forgotten: 1 } })
+  })
+  await bootIntoDashboard(page, shimUrl)
+  await page.locator('#dash-global-rail .cc-home-details > summary').click()
+  const brain = page.locator('#now-connections .nc-brain')
+  await expect(brain).toContainText('Claude · reported-2')
+  await brain.getByRole('button', { name: '换模型' }).click()
+  await expect(page.getByRole('region', { name: 'CC 的连接' })).toBeHidden()
+  await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
+  const select = page.getByLabel('模型', { exact: true })
+  await expect(select).toHaveValue('old-1')
+  await expect(select.locator('option').first()).toHaveText('默认（跟随 Claude Code）')
+  await expect(select.locator('option[value="native-3"]')).toHaveText('CLI model name · CLI model description')
+  await select.selectOption('native-3')
+  await expect(page.locator('#settings-model-description')).toHaveText('CLI model description')
+  await select.selectOption('')
+  await expect(page.locator('#settings-model-status')).toContainText('已保存')
+  expect(changes).toEqual([{ provider: 'claude', model: 'native-3' }, { provider: 'claude', model: null }])
 })

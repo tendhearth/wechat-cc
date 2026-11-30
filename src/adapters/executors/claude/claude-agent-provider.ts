@@ -43,7 +43,7 @@ export interface ClaudeAgentProviderOptions {
    * `lastActiveChatId` ref, which under concurrent dispatch could read
    * another chat's id mid-call and cross-resolve the tier.
    */
-  sdkOptionsForProject: (alias: string, path: string, tierProfile: TierProfile, chatId: string, mcpEnv?: Record<string, string>, appendInstructions?: string, spawnContext?: SpawnContext) => Options | Promise<Options>
+  sdkOptionsForProject: (alias: string, path: string, tierProfile: TierProfile, chatId: string, mcpEnv?: Record<string, string>, appendInstructions?: string, spawnContext?: SpawnContext & { conversationMcp?: boolean }) => Options | Promise<Options>
   /**
    * Path to the `claude` binary, threaded into cheapEval's query() call.
    * Optional — when omitted the SDK's bundled discovery runs. Used in
@@ -58,7 +58,7 @@ export interface ClaudeAgentProviderOptions {
    * live so a model hot-reload is picked up per call — bootstrap passes
    * `currentClaudeModel`. Omitted → strongEval is not offered.
    */
-  strongModel?: () => string
+  strongModel?: () => string | undefined
   /**
    * Test / experiment only: replace the SDK's `query()` (src/test-support/executors/claude-scripted.ts plays scripted SDK message
    * streams through it — the reply-once harness can't `vi.mock` a module). Production omits this.
@@ -239,14 +239,6 @@ export function makeWorkbenchClaudeCanUseTool(
   }
 }
 
-/**
- * 配置里没设 model 时的兜底。写死的模型名会烂(Anthropic 下线它那天,新装
- * 用户每一轮都报错)—— 所以只允许在这一处出现,/mode 会标出「用的是内置兜底」,
- * 首次使用探测(bootstrap)会把它不可用这件事变成用户看得见的错误。
- * 为什么不干脆不传 model 让 CLI 用自己的默认:2026-05-08 的事故 —— 用户
- * 交互里的别名(`opus[1m]` 之类)在 SDK 子进程里解析不了,整天 404。
- */
-export const DEFAULT_CLAUDE_MODEL = 'claude-opus-4-8'
 const CLAUDE_CHEAP_MODEL_DEFAULT = 'claude-haiku-4-5'
 
 // Local mirror of the SDK message variants this provider actually reads.
@@ -358,11 +350,11 @@ export function createClaudeAgentProvider(opts: ClaudeAgentProviderOptions): Age
   }
   // One-shot eval with no tools, no MCP, no session continuation — shared by
   // cheapEval (haiku-class) and strongEval (the verdict's main model). Both
-  // pass an explicit model so the only difference is which model runs.
+  // use the chosen model, with the native default available to strongEval.
   const runQuery: typeof query = input => (opts.queryImpl ?? query)({ ...input, options: {
     ...input.options, env: sessionSubprocessEnv(input.options?.env),
   } })
-  const oneShot = async (prompt: string, model: string, signal?: AbortSignal): Promise<string> => {
+  const oneShot = async (prompt: string, model: string | undefined, signal?: AbortSignal): Promise<string> => {
     signal?.throwIfAborted()
     const controller = signal ? new AbortController() : undefined
     const abort = () => controller?.abort(signal?.reason)
@@ -373,11 +365,11 @@ export function createClaudeAgentProvider(opts: ClaudeAgentProviderOptions): Age
       signal?.removeEventListener('abort', abort)
     }
   }
-  const collectOneShot = async (prompt: string, model: string, abortController?: AbortController): Promise<string> => {
+  const collectOneShot = async (prompt: string, model: string | undefined, abortController?: AbortController): Promise<string> => {
     const q = runQuery({
       prompt,
       options: {
-        model,
+        ...(model ? { model } : {}),
         maxTurns: 1,
         ...(abortController ? { abortController } : {}),
         // Background evaluators must not inherit interactive Claude Code
@@ -439,7 +431,10 @@ export function createClaudeAgentProvider(opts: ClaudeAgentProviderOptions): Age
   return {
     async modelCatalog(project) {
       const deadline=Date.now()+15_000
-      const options=await opts.sdkOptionsForProject(project.alias,project.path,TIER_PROFILES.trusted,'workbench:catalog')
+      const chatId = 'workbench:catalog'
+      const options = await opts.sdkOptionsForProject(project.alias, project.path, TIER_PROFILES.trusted, chatId, undefined, undefined, {
+        chatId, tierProfile: TIER_PROFILES.trusted, permissionMode: 'strict', conversationMcp: false,
+      })
       try { return await discoverClaudeModels(options,Math.max(0,deadline-Date.now())) }
       finally { options.abortController?.abort() }
     },
@@ -457,7 +452,7 @@ export function createClaudeAgentProvider(opts: ClaudeAgentProviderOptions): Age
     // spawn 里捕获(见下面 spawnTarget),这里的 'session' 只是还没起来时的预测。
     callTarget(kind, ctx) {
       if (kind === 'cheapEval') return { provider: 'claude', model: process.env['WECHAT_CLAUDE_CHEAP_MODEL'] || CLAUDE_CHEAP_MODEL_DEFAULT, baseUrl: claudeBaseUrl() }
-      if (kind === 'strongEval') return opts.strongModel ? { provider: 'claude', model: opts.strongModel(), baseUrl: claudeBaseUrl() } : null
+      if (kind === 'strongEval') return opts.strongModel ? { provider: 'claude', model: opts.strongModel() ?? null, baseUrl: claudeBaseUrl() } : null
       return { provider: 'claude', model: ctx?.execution?.model ?? ctx?.model ?? null, baseUrl: claudeBaseUrl() }
     },
     // One-shot on the STRONG/main model — only offered when bootstrap wires a
@@ -474,9 +469,10 @@ export function createClaudeAgentProvider(opts: ClaudeAgentProviderOptions): Age
       // A checkup never opens the production tool bridge or instruction builder.
       // Match oneShot's isolation, with only the run-owned fake MCP server admitted.
       const evaluation = spawnOpts.evaluation
+      const evaluationModel = evaluation ? spawnOpts.model ?? opts.strongModel?.() : undefined
       const options: Options = evaluation ? {
         cwd: project.path,
-        model: spawnOpts.model ?? opts.strongModel?.() ?? DEFAULT_CLAUDE_MODEL,
+        ...(evaluationModel ? { model: evaluationModel } : {}),
         settingSources: [], tools: [], persistSession: false,
         hooks: {}, plugins: [], settings: { disableAllHooks: true, disableSkillShellExecution: true, autoMemoryEnabled: false },
         includePartialMessages: true,
@@ -696,7 +692,7 @@ export function createClaudeAgentProvider(opts: ClaudeAgentProviderOptions): Age
             if (msg.type === 'system' && msg.subtype === 'init') {
               if (nativeModelId(msg.session_id)) observedSessionId=msg.session_id
               if (nativeModelId(msg.model)&&msg.model!=='<synthetic>') turnModel=contextModel=msg.model
-              if (nativeModelId(msg.model)) spawnOpts.reportExecution?.({model:msg.model,...(observedSessionId ? {sessionId:observedSessionId} : {}),source:'native_message'})
+              if (nativeModelId(msg.model) && msg.model !== '<synthetic>') spawnOpts.reportExecution?.({model:msg.model,...(observedSessionId ? {sessionId:observedSessionId} : {}),source:'native_message'})
               // Routed via log() (info-level) so the line lands in
               // channel.log + dashboard, not just stderr.
               log('SESSION_INIT', `alias=${project.alias} session_id=${msg.session_id ?? ''}`)
@@ -792,7 +788,13 @@ export function createClaudeAgentProvider(opts: ClaudeAgentProviderOptions): Age
               // SDK 自己的「最后的话」(result.result = 最后一条助理消息的文字):只在成功轮带,只用于核对
               // 分段的结果(回复交付第 5 步:交付用分段,见 AgentEvent.result 的注释)。
               const usedModels = Object.keys(msg.modelUsage ?? {})
-              if (usedModels.length === 1) turnModel ??= usedModels[0]
+              const [resultModel] = usedModels
+              if (usedModels.length === 1 && nativeModelId(resultModel) && resultModel !== '<synthetic>') {
+                if (!turnModel && msg.is_error !== true && !apiErrored && !turnErrored) {
+                  spawnOpts.reportExecution?.({model:resultModel,...(observedSessionId ? {sessionId:observedSessionId} : {}),source:'native_message'})
+                }
+                turnModel ??= resultModel
+              }
               contextModel ??= turnModel
               const capacities=Object.entries(msg.modelUsage??{}).filter(([,u])=>Number.isSafeInteger(u?.contextWindow)&&u.contextWindow>=1024&&u.contextWindow<=10_000_000)
               for(const [model,usage] of capacities)remember(spawnTarget.baseUrl,model,usage.contextWindow)

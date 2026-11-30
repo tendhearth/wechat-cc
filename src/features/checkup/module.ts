@@ -2,6 +2,7 @@ import type { DaemonModule } from '../../daemon/modules/container'
 import type { Foundation } from '../../daemon/foundation'
 import type { Bootstrap } from '../../daemon/bootstrap'
 import { ownerChatIdOf } from '../../daemon/owner-chat'
+import { resolveOwnerSessionKey } from '../../daemon/wiring/owner-session-key'
 import { providerCallTarget } from '../../app/provider-registry'
 import { makeMtimeCachedConfigReader } from '../../lib/agent-config'
 import { APP_VERSION } from '../../lib/app-version'
@@ -28,7 +29,11 @@ export function checkupModule(f:Foundation):DaemonModule<CheckupService> {
         const model=o.model ?? (!o.providerId && mode?.kind==='solo'?mode.model:undefined) ?? boot.currentModelFor?.(provider)
         const entry=boot.registry.get(provider)
         const target=providerCallTarget(entry?.provider,provider,'session',model?{model}:{})
-        const actualModel=o.model??target.model??model??'default',address=checkupAddress(target.baseUrl??'default')
+        const key = owner && !o.providerId && provider === 'claude' && !model && !target.model ? resolveOwnerSessionKey(owner, {
+          resolveProject: boot.resolve, getMode: id => boot.coordinator.getMode(id), defaultProviderId: boot.defaultProviderId,
+        }) : null
+        const reported = key && owner && key.providerId === provider ? boot.sessionManager.reportedModel({ ...key, chatId: owner }) : null
+        const actualModel=o.model??target.model??model??reported??'default',address=checkupAddress(target.baseUrl??'default')
         const configured=config().modelContextWindows?.filter(w=>w.provider===provider&&w.model===actualModel&&checkupAddress(w.address)===address)??[]
         const observed=entry?.provider.contextWindowTokens?.(actualModel)
         const capacity=Number.isSafeInteger(observed)&&observed!>=1024&&observed!<=10_000_000?observed:configured.length===1?configured[0]!.windowTokens:undefined

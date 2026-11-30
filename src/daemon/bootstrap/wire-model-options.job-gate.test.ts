@@ -10,7 +10,6 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JOB_PROFILE, REVIEW_PROFILE, TIER_PROFILES, type TierProfile } from '../../domain/user-tier'
 import { wireModelOptions } from './wire-model-options'
-import { DEFAULT_CLAUDE_MODEL } from '../../adapters/executors/claude/claude-agent-provider'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'job-gate-')))
 const stateDir = realpathSync(mkdtempSync(join(tmpdir(), 'job-gate-state-')))
@@ -128,10 +127,12 @@ describe('Claude 用哪个模型:只认全局是 claude 且钉了 model 的', ()
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'wmo-model-')))
     if (config) writeFileSync(join(dir, 'agent-config.json'), JSON.stringify(config))
     const s = wireModelOptions({ stateDir: dir }, { plugins: { wechatStdioForClaude: null, delegateStdioForClaude: null, pluginMcpForClaude: {} }, permissionMode: 'strict', buildCanUseTool: () => (async () => ({ behavior: 'allow' })) as never, claudeBin: undefined })
-    const model = want === 'pinned' ? 'claude-x-1' : DEFAULT_CLAUDE_MODEL
+    const model = want === 'pinned' ? 'claude-x-1' : undefined
     expect(s.currentClaudeModel()).toBe(model)
     expect(s.currentModelFor('claude')).toBe(model)
-    expect((await s.sdkOptionsForProject('P', root, TIER_PROFILES.admin, 'c')).model).toBe(model)
+    const options = await s.sdkOptionsForProject('P', root, TIER_PROFILES.admin, 'c')
+    expect(options.model).toBe(model)
+    expect(Object.hasOwn(options, 'model')).toBe(want === 'pinned')
   })
 })
 

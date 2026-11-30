@@ -84,9 +84,9 @@ describe('local butler status', () => {
 
 it('renders shared interview remarks, current identity and unsupported backend reasons',async()=>{
   const host=document.createElement('section')
-  const status={...view(),target:{provider:'codex',model:'m'},review:{title:'小禾（现在用的是 m）',rows:[{key:'memory',label:'记性',detail:'一周内的事靠得住',grade:'好'},{key:'persona',label:'本色',detail:'日子久了还是你设定的它',grade:'好'}],care:'CC 会这样照顾它：拿不准时多问你一句。',status:'这个后端暂时没法体检：全局工具尚不能隔离。'}}
+  const status={...view({profile:{testedAt:'2026-11-12T00:00:00Z',memory:'good',tools:'stable'}}),target:{provider:'codex',model:'m'},review:{title:'小禾（现在用的是 m）',rows:[{key:'memory',label:'记性',detail:'一周内的事靠得住',grade:'好'},{key:'persona',label:'本色',detail:'日子久了还是你设定的它',grade:'好'}],care:'CC 会这样照顾它：拿不准时多问你一句。',status:'这个后端暂时没法体检：全局工具尚不能隔离。'}}
   const ui=mountButlerStatus({host,call:async()=>status});await ui.refresh()
-  expect(host.textContent).toContain(status.review.title)
+  expect(host.textContent).toContain('小禾（体检模型 m）')
   for(const row of status.review.rows){expect(host.textContent).toContain(row.detail);expect(host.textContent).toContain(row.grade)}
   expect(host.textContent).toContain(status.review.care)
   expect(host.textContent).toContain(status.review.status)

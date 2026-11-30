@@ -62,6 +62,7 @@ describe('token-registry', () => {
       'POST /v1/matter/stop','POST /v1/matter/permission','POST /v1/matter/answer','GET /v1/matter/artifact','GET /v1/matter/permission-script','POST /v1/matter/handoff','POST /v1/matter/worktree','POST /v1/matter/create','GET /v1/matter/create-receipt',
       'GET /v1/matter/rewind','POST /v1/matter/rewind','GET /v1/matter/changes','POST /v1/matter/review-mark','POST /v1/matter/review-return','POST /v1/matter/review-comment','POST /v1/matter/review-comments-send',
       'GET /v1/connections',
+      'GET /v1/model', 'POST /v1/model',
       'POST /v1/phone/link',
       'POST /v1/phone/enable-relay',
       'GET /v1/phone/devices',

@@ -158,7 +158,7 @@ describe('SessionManager', () => {
       // Caller passes admin tier + chatId — provider gets both verbatim, plus
       // the daemon-computed mcpEnv overlay (always carries WECHAT_SESSION_TIER;
       // no WECHAT_SESSION_TOKEN here since no mintSessionToken is wired).
-      { tierProfile: TIER_PROFILES.admin, permissionMode: 'strict', chatId: '_legacy', mcpEnv: { WECHAT_SESSION_TIER: 'admin' }, preparationSignal: expect.any(AbortSignal) },
+      { tierProfile: TIER_PROFILES.admin, permissionMode: 'strict', chatId: '_legacy', mcpEnv: { WECHAT_SESSION_TIER: 'admin' }, preparationSignal: expect.any(AbortSignal), reportExecution: expect.any(Function) },
     )
     expect(dispatched).toEqual(['hello codex'])
     await mgr.shutdown()
@@ -1204,4 +1204,33 @@ describe('SessionManager — resumedHistory', () => {
     expect('resumedHistory' in (await unknown.acquire(req))).toBe(false)
     await Promise.all([yes.shutdown(), no.shutdown(), unknown.shutdown()])
   })
+})
+
+it('tracks the live session report without presenting its configured pin as the observed model', async () => {
+  const req = { alias: 'a', path: '/p', providerId: 'claude', chatId: 'owner', tierProfile: TIER_PROFILES.admin, permissionMode: 'strict' as const }
+  const spawn: AgentProvider['spawn'] = async (_project, context) => makeFakeSession({
+    onDispatch: () => context.reportExecution?.({ model: 'resolved-5', source: 'native_message' }),
+  })
+  const manager = new SessionManager({ maxConcurrent: 2, idleEvictMs: 60_000, registry: registryWithProvider({ spawn }), currentModelFor: () => 'configured-4' })
+  const handle = await manager.acquire(req)
+  expect(manager.reportedModel(req)).toBeNull()
+  for await (const _ of handle.dispatch('offline')) { /* drain */ }
+  expect(manager.reportedModel(req)).toBe('resolved-5')
+  await manager.release(req)
+  expect(manager.reportedModel(req)).toBeNull()
+})
+
+it('does not resurrect an old resume record when release happens while delivering the result', async () => {
+  const req = { alias: 'a', path: '/p', providerId: 'claude', chatId: 'owner', tierProfile: TIER_PROFILES.admin, permissionMode: 'strict' as const }
+  const sessionStore = {
+    get: () => null, set: vi.fn(), setSummary: vi.fn(), delete: vi.fn(), deleteOne: vi.fn(),
+    deleteProvider: () => 0, deleteProviderChat: () => 0, all: () => ({}), flush: async () => {},
+  }
+  const manager = new SessionManager({ maxConcurrent: 2, idleEvictMs: 60_000, registry: registryWithProvider({ spawn: async () => mockSession() }), sessionStore })
+  const handle = await manager.acquire(req)
+  const events = handle.dispatch('offline')[Symbol.asyncIterator]()
+  expect((await events.next()).value).toMatchObject({ kind: 'result' })
+  await manager.release(req)
+  expect((await events.next()).done).toBe(true)
+  expect(sessionStore.set).not.toHaveBeenCalled()
 })

@@ -618,7 +618,7 @@ export function activeModel(config: AgentConfig): string | undefined {
 }
 
 /** A copy of `config` with the provider's active model field set to `model`. */
-export function withActiveModel(config: AgentConfig, model: string): AgentConfig {
+export function withActiveModel(config: AgentConfig, model: string | undefined): AgentConfig {
   return withModelForProvider(config, config.provider, model)
 }
 
@@ -640,7 +640,7 @@ export function modelForProvider(config: AgentConfig, providerId: string): strin
 }
 
 /** A copy of `config` with `providerId`'s own model field set — regardless of the global default provider. */
-export function withModelForProvider(config: AgentConfig, providerId: string, model: string): AgentConfig {
+export function withModelForProvider(config: AgentConfig, providerId: string, model: string | undefined): AgentConfig {
   const field = isKnownProviderId(providerId) ? EXECUTOR_FACTS[providerId].modelField : 'model'
   return { ...config, [field]: model }
 }
