@@ -537,7 +537,11 @@ export class Room extends DurableObject<Env> {
       const reg = await this.ctx.storage.get<{ platform: PushPlatformT; token: string }>(`reg:${device}`)
       if (!reg) { reply(false, 'not_registered'); return }
       if (!(await this.bumpPushes())) { count(this.env, 'push_quota'); reply(false, 'quota_exceeded'); return }
-      const r = await this.pushSend(reg, sealed as SealedPush, collapseId)
+      // Provider collapse scope includes the registration token, which can be shared across rooms.
+      const scopedCollapse = collapseId === undefined ? undefined : b64uEncode(new Uint8Array(
+        await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([this.ctx.id.toString(), collapseId]))),
+      ))
+      const r = await this.pushSend(reg, sealed as SealedPush, scopedCollapse)
       count(this.env, r.ok ? 'push_ok' : 'push_fail')
       if (!r.ok && r.invalid) {
         await this.ctx.storage.delete(`reg:${device}`)

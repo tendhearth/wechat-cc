@@ -1,5 +1,6 @@
+import { useRouter } from 'expo-router'
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { AppState, Linking, Platform, View } from 'react-native'
+import { Alert, AppState, Linking, Platform, View } from 'react-native'
 import { alignComputers } from '../account/client'
 import { useAccountSurface } from '../account/native'
 import type { AccountSession } from '../account/session'
@@ -22,7 +23,8 @@ export function AccountPanel() {
 
 function AccountContents({ session, openBrowser }: { session: AccountSession; openBrowser?: (url: string) => Promise<unknown> }) {
   const lang = useLang()
-  const { pairing } = useSession()
+  const { pairing, computers, multiComputer, selectComputer } = useSession()
+  const router = useRouter()
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot)
   const [apple, setApple] = useState<Apple | null>(null)
   const [computerId, setComputerId] = useState<string>()
@@ -101,11 +103,15 @@ function AccountContents({ session, openBrowser }: { session: AccountSession; op
         <Txt role="meta" tone="inkSoft">{t(lang, selected.computerId === pairing?.daemonId ? 'account.paired' : 'account.unpaired')}</Txt>
         {date ? <Txt role="meta" tone="inkSoft">{t(lang, 'account.added', { date })}</Txt> : null}
         <Button kind="secondary" testID="account-computer-back" label={t(lang, 'account.backToComputers')} onPress={() => setComputerId(undefined)} />
-      </View> : alignComputers(state.computers ?? [], pairing?.daemonId).map(computer => <LinkRow
+      </View> : alignComputers(state.computers ?? [], multiComputer ? computers.map(p => p.daemonId) : pairing?.daemonId).map(computer => <LinkRow
         key={computer.computerId} icon="monitor" testID={`account-computer-${computer.computerId}`}
         label={computer.name} content="user" trailing={computer.paired ? t(lang, 'account.paired') : undefined}
         accessibilityLabel={computer.paired ? `${computer.name} · ${t(lang, 'account.paired')}` : computer.name}
-        onPress={() => setComputerId(computer.computerId)}
+        onPress={() => {
+          if (!multiComputer || !computer.paired) { setComputerId(computer.computerId); return }
+          void selectComputer(computer.computerId).then(ok => { if (ok) router.dismissTo('/') })
+            .catch(() => Alert.alert(t(lang, 'pair.sessionReadFailed')))
+        }}
       />)}
       {state.notice ? <Button kind="secondary" testID="account-computers-retry" label={t(lang, 'common.retry')} onPress={() => void session.reload()} /> : null}
       <Button kind="secondary" testID="account-logout" label={t(lang, 'account.signOut')} onPress={() => void session.logout()} />

@@ -34,6 +34,7 @@ export type LiveDeps = {
   open: () => ProtocolSocket
   token: string
   build?: string
+  deferStart?: boolean
   now?: () => number
   log?: (line: string) => void
   makeClient?: (o: ClientOpts) => ProtocolClient
@@ -160,6 +161,7 @@ export function makeLiveBackend(d: LiveDeps): Backend {
         log(`${key}: closed locally while in flight`)
         throw new BackendError('timeout')
       }
+      if (d.deferStart && my !== gen) throw new BackendError(connection().state === 'revoked' ? 'revoked' : 'timeout')
       const code = transportErrorCode(e)
       if (code === 'revoked') revoke()
       else log(`${key}: ${code}`)
@@ -223,7 +225,7 @@ export function makeLiveBackend(d: LiveDeps): Backend {
   }
 
   regs.set(LIVENESS, { topic: LIVENESS, cbs: new Set(), off: null, pinned: true })
-  start()
+  if (!d.deferStart) start()
 
   const backend: Backend = {
     mode: 'live',

@@ -1,4 +1,4 @@
-import { PAIRING_KEY, type SecureStoreLike } from '../net/credentials'
+import { E2E_STASH_KEY, PAIRING_KEY, type SecureStoreLike } from '../net/credentials'
 import { PUSH_REG_ITEM } from '../push/key-store'
 
 /**
@@ -14,7 +14,7 @@ import { PUSH_REG_ITEM } from '../push/key-store'
  * - 放:收纳格写回配对、删推送登记指纹(下次启动按原来那台重新登记推送),最后才删收纳格。
  * - 令牌只在钥匙串里搬,从不进日志、界面或返回值。纯 TS:不引 react / expo。
  */
-export const E2E_STASH_KEY = 'tendhearth.pairing.e2e-stash.v1'
+export { E2E_STASH_KEY }
 
 export type StashResult = 'stashed' | 'already_stashed' | 'nothing'
 export type RestoreResult = 'restored' | 'nothing'

@@ -1,6 +1,6 @@
 import { CameraView, useCameraPermissions } from 'expo-camera'
 import { clearInitialURL, getLinkingURL } from 'expo-linking'
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
+import { Stack, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router'
 import { useEffect, useRef, useState } from 'react'
 import { BackHandler, Linking, Platform, ScrollView, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -8,7 +8,7 @@ import { E2E_BUILD } from '../e2e-build'
 import { t, type MessageKey } from '../i18n'
 import { useLang } from '../i18n/useLang'
 import { parsePairLink, type ParsedLink } from '../net/link'
-import { pairWithLink, PairError, retirePrevious } from '../net/pairing'
+import { pairWithLink, PairError, retirePrevious, revokePairing } from '../net/pairing'
 import { rnConnect } from '../net/rn-connect'
 import { takePendingLink } from '../net/system-link'
 import { useSession } from '../state/session'
@@ -34,7 +34,9 @@ export default function Pair() {
   const { c } = useTheme()
   const lang = useLang()
   const router = useRouter()
-  const { setPaired, pairing } = useSession()
+  const { setPaired, pairing, computers, multiComputer, canPair, pairingEpoch, hasStoredCredential } = useSession()
+  const focused = useRef(false)
+  focused.current = useIsFocused()
   const [phase, setPhase] = useState<Phase>({ k: 'intro' })
   const [pasted, setPasted] = useState('')
   const [perm, requestPerm] = useCameraPermissions()
@@ -72,19 +74,23 @@ export default function Pair() {
   }
   const connect = async (link: ParsedLink) => {
     if (!gate.enter()) return
+    if (!canPair(link.daemonId)) { gate.leave(); setPhase({ k: 'error', key: 'pair.computerLimit' }); return }
     setPhase({ k: 'working', link })
     try {
       const prev = pairing
+      const replaced = multiComputer ? computers.find(p => p.daemonId === link.daemonId) ?? null : prev
       const rec = await pairAndSave(
         () => pairWithLink(link, { connect: rnConnect, label: Platform.OS === 'ios' ? 'Tendhearth · iPhone' : 'Tendhearth · Android' }),
-        setPaired,
+        candidate => setPaired(candidate, pairingEpoch),
+        { committed: hasStoredCredential, revoke: candidate => revokePairing(candidate, { connect: rnConnect }) },
       )
       // 新配对已存好之后才退旧位(D5);不等它,结果不影响这次配对。只试一次,日志只记结果。
-      void retirePrevious(prev, rec, { connect: rnConnect }).then(r => { if (__DEV__) console.log(`[pair] retire previous: ${r}`) })
-      if (!alive.current) return
-      router.replace('/')
+      void retirePrevious(replaced, rec, { connect: rnConnect }).then(r => { if (__DEV__) console.log(`[pair] retire previous: ${r}`) })
+      if (!alive.current || (multiComputer && !focused.current)) return
+      if (multiComputer) router.dismissTo('/')
+      else router.replace('/')
     } catch (e) {
-      if (alive.current) setPhase({ k: 'error', key: pairErrorKey(e instanceof PairError ? e.code : 'unknown') })
+      if (alive.current) setPhase({ k: 'error', key: e instanceof Error && e.message === 'computer_limit' ? 'pair.computerLimit' : pairErrorKey(e instanceof PairError ? e.code : 'unknown') })
     } finally {
       gate.leave()
     }
@@ -114,7 +120,7 @@ export default function Pair() {
   }
 
   const steps = ['pair.step1', 'pair.step2', 'pair.step3'] as const
-  const card = phase.k === 'confirm' || phase.k === 'working' ? confirmCard(phase.link, pairing) : null
+  const card = phase.k === 'confirm' || phase.k === 'working' ? confirmCard(phase.link, multiComputer ? computers.find(p => p.daemonId === phase.link.daemonId) ?? null : pairing, multiComputer) : null
   return (
     <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: c.paper }}>
       {/* 配对进行中关掉 iOS 侧滑返回(安卓返回键由 BackHandler 吞掉) */}
@@ -129,7 +135,7 @@ export default function Pair() {
             <Txt role="item" testID="pair-check-code">{t(lang, 'pair.checkCode', { code: card.checkCode })}</Txt>
             <Txt role="bubble" tone="inkSoft" testID="pair-check-first">{t(lang, 'pair.checkFirst')}</Txt>
             {/* 已连着另一台电脑:明说会换掉(I2);只是一句话,不上色 */}
-            {card.replaces ? <Txt role="bubble" testID="pair-replaces">{t(lang, 'pair.replaces')}</Txt> : null}
+            {card.replaces ? <Txt role="bubble" testID="pair-replaces">{t(lang, multiComputer ? 'pair.replacesSame' : 'pair.replaces')}</Txt> : null}
             <Button
               kind="primary"
               testID="pair-connect"

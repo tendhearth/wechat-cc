@@ -9,7 +9,7 @@
 // keychain-access-groups 只在 plugins/with-ios-notify.js 声明(裁决 C7),这里不写 ios.entitlements。
 const fs = require('fs')
 const path = require('path')
-const { TARGET, SHARED_GROUP, extensionKeychainGroups } = require('./plugins/with-ios-notify')
+const { TARGET, SHARED_GROUP, extensionEntitlements } = require('./plugins/with-ios-notify')
 const { androidIntentFilters } = require('./plugins/with-app-links')
 const share = require('./plugins/share-intent')
 
@@ -25,6 +25,7 @@ module.exports = ({ config }) => {
   const localGs = path.join(__dirname, 'google-services.json')
   const gs = process.env.GOOGLE_SERVICES_JSON || (fs.existsSync(localGs) ? './google-services.json' : undefined)
   const bundleId = config.ios.bundleIdentifier
+  const accountEnabled = process.env.TENDHEARTH_ACCOUNT_ENABLED === '1' || config.extra?.accountEnabled === true
   return {
     ...config,
     ios: { ...config.ios, appleTeamId: team },
@@ -43,7 +44,7 @@ module.exports = ({ config }) => {
     extra: {
       ...(config.extra || {}),
       apnsEnv,
-      ...(process.env.TENDHEARTH_ACCOUNT_ENABLED === '1' ? { accountEnabled: true } : {}),
+      ...(accountEnabled ? { accountEnabled: true, pushDeliveryGroup: share.appGroup(bundleId) } : {}),
       ...(accountOrigin ? { accountOrigin } : {}),
       // 真机验收构建(TENDHEARTH_UITESTS=1,Release 包 + 沙盒 APNs):像开发构建一样认自定义 scheme / staging 配对链接与 dev-e2e 页(src/e2e-build.ts)
       ...(e2eBuild ? { e2eBuild: true } : {}),
@@ -53,7 +54,7 @@ module.exports = ({ config }) => {
         build: { experimental: { ios: { appExtensions: [{
           targetName: TARGET,
           bundleIdentifier: `${bundleId}.notify`,
-          entitlements: { 'keychain-access-groups': extensionKeychainGroups() },
+          entitlements: extensionEntitlements(accountEnabled ? share.appGroup(bundleId) : undefined),
         }, share.easAppExtension(bundleId)] } } },
       },
     },

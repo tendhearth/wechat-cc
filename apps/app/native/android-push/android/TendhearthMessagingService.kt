@@ -8,7 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import com.google.firebase.messaging.FirebaseMessagingService
+import android.util.AtomicFile
+import java.io.File
+import java.util.UUID
+import expo.modules.notifications.service.ExpoFirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.tendhearth.app.R
 import java.util.Locale
@@ -19,15 +22,17 @@ import java.util.Locale
  * 点通知 ⇒ tendhearth://push-open 深链(app 端校验参数、先拉详情);占位 ⇒ 打开 app。
  * 从不记录明文、密钥、密文或 token(没有任何 Log 调用;plugins/android-push.test.ts 钉住)。
  * 取代 expo-notifications 自带的消息服务(manifest 里移除了它,见 plugins/with-android-push.js):
- * token 刷新不在这里接,app 每次启动 / 回前台 / 重新联网时 syncPush 重查补上。app 在前台也照样发系统通知,不另弹 app 内横幅。
+ * 多电脑模式将 token 轮换转交 Expo 的监听器；前台恢复也会重新读取 token。
  */
-class TendhearthMessagingService : FirebaseMessagingService() {
+class TendhearthMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
     val now = System.currentTimeMillis()
-    val record = SecureStoreReader.readPushKeyRecord(applicationContext)?.let { PushKeyRecord.parse(it) }
+    val computers = SecureStoreReader.readComputerPushKeys(applicationContext)?.let { ComputerPushKey.parse(it) }
+    val record = if (computers.isNullOrEmpty()) SecureStoreReader.readPushKeyRecord(applicationContext)?.let { PushKeyRecord.parse(it) } else null
     val system = Locale.getDefault().toLanguageTag()
     val r = try {
-      PushResolver.resolve(record, message.data["wcc"], system, now, PushStrings.table) { seen(it, now) }
+      if (computers.isNullOrEmpty()) PushResolver.resolve(record, message.data["wcc"], system, now, PushStrings.table) { seen(it, now) }
+      else PushResolver.resolve(computers, null, message.data["wcc"], system, now, PushStrings.table, ::storeDelivery) { seen(it, now) }
     } catch (e: Exception) {
       PushResolver.placeholder(record, system, PushStrings.table)
     }
@@ -36,7 +41,25 @@ class TendhearthMessagingService : FirebaseMessagingService() {
   }
 
   override fun onNewToken(token: String) {
-    // 不存、不记:app 下次启动 / 回前台 / 重新联网时 syncPush 会拿到新 token 并重新登记(src/push/register.ts)。
+    // only the multi-computer app listens for immediate FCM rotation
+    if (SecureStoreReader.readComputerPushKeys(applicationContext)?.let { ComputerPushKey.parse(it) }?.isNotEmpty() == true) super.onNewToken(token)
+  }
+
+  private fun storeDelivery(record: PushDelivery): String? = synchronized(LOCK) {
+    val file = AtomicFile(File(cacheDir, "tendhearth-push-deliveries.json"))
+    val existing = try { file.readFully().toString(Charsets.UTF_8) } catch (e: Exception) { null }
+    val id = UUID.randomUUID().toString()
+    try {
+      val output = file.startWrite()
+      try {
+        output.write(record.store(id, existing).toByteArray(Charsets.UTF_8))
+        file.finishWrite(output)
+        id
+      } catch (e: Exception) {
+        file.failWrite(output)
+        null
+      }
+    } catch (e: Exception) { null }
   }
 
   /** 读-改-写 SharedPreferences;FCM 按序投递,锁只防万一。坏数据 ⇒ 空表(最多多响一次)。 */

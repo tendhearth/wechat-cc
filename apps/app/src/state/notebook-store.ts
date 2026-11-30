@@ -8,13 +8,16 @@ import { acknowledgeNotebookLine, flushNotebookQueue, notebookLineKey, readNoteb
 
 let notebookId = 0
 
-export function makeNotebook(backend: Backend, scope: string | null, current: () => boolean) {
-  const disk = backend.mode === 'live' && scope ? notebookStorage(scope, current) : undefined
-  let pending: PendingLine[] = []
+export type NotebookDrafts = { draft: string; pending: Map<string, PendingLine> }
+export const makeNotebookDrafts = (): NotebookDrafts => ({ draft: '', pending: new Map() })
+
+export function makeNotebook(backend: Backend, scope: string | null, current: () => boolean, multi = false, drafts?: NotebookDrafts) {
+  const disk = backend.mode === 'live' && scope ? notebookStorage(scope, current, multi) : undefined
+  let pending: PendingLine[] = [...(drafts?.pending.values() ?? [])]
   let pages = new Map<string, NotebookPageResponseT>()
   let metadata: NotebookPageResponseT | undefined
   let selected: string | undefined
-  let draft = ''
+  let draft = drafts?.draft ?? ''
   let revision = 0
   let reading: Promise<void> | undefined
   let readingSelection: string | undefined
@@ -59,10 +62,14 @@ export function makeNotebook(backend: Backend, scope: string | null, current: ()
       if (!rows || !current()) return
       const cached = metadata && pages.get(metadata.day)
       const saved = new Set(cached?.entries.map(notebookLineKey))
-      const remaining = rows.filter(row => !receipts.has(row.clientId) && !saved.has(row.clientId))
-      if (remaining.length !== rows.length) await disk.saveQueue([...remaining, ...pending])
+      const confirmed = (row: PendingLine) => receipts.has(row.clientId) || saved.has(row.clientId)
+      const local = pending.filter(row => !confirmed(row))
+      const ids = new Set(local.map(row => row.clientId))
+      const remaining = rows.filter(row => !confirmed(row) && !ids.has(row.clientId))
+      if (remaining.length !== rows.length) await disk.saveQueue([...remaining, ...local])
       if (!current()) return
-      pending = [...remaining, ...pending]
+      for (const row of pending) if (confirmed(row)) drafts?.pending.delete(row.clientId)
+      pending = [...remaining, ...local]
       publish()
     }).catch(error => { queueReady = undefined; throw error })
   }
@@ -109,6 +116,7 @@ export function makeNotebook(backend: Backend, scope: string | null, current: ()
       if (!current()) return
       const remaining = pending.filter(row => !confirmed.has(row.clientId))
       if (value.day === page.day && (!disk || saving) && remaining.length !== pending.length) {
+        for (const row of pending) if (confirmed.has(row.clientId)) drafts?.pending.delete(row.clientId)
         pending = remaining
         publish()
         await saveQueue()
@@ -143,6 +151,7 @@ export function makeNotebook(backend: Backend, scope: string | null, current: ()
           if (!current()) return
           revision++
           receipts.set(notebookLineKey(entry), entry)
+          if (entry.clientId) drafts?.pending.delete(entry.clientId)
           const acknowledged = acknowledgeNotebookLine(pending, pages, entry)
           pending = acknowledged.pending
           pages = acknowledged.pages
@@ -174,13 +183,23 @@ export function makeNotebook(backend: Backend, scope: string | null, current: ()
       chooseDay(day === metadata?.today ? undefined : day)
       void refresh()
     },
-    setDraft(text: string) { locallyChanged = true; draft = text; publish() },
+    setDraft(text: string) {
+      if (drafts && !current()) return
+      locallyChanged = true
+      draft = text
+      if (drafts) drafts.draft = text
+      publish()
+    },
     write(active: () => boolean) {
       const body = draft
+      if (drafts && !current()) return
       if (value.day !== value.today || !NotebookBody.safeParse(body).success) return
       locallyChanged = true
-      pending = [...pending, { clientId: uuid(), body, day: metadata?.today, createdAt: Date.now() }]
+      const row = { clientId: uuid(), body, day: metadata?.today, createdAt: Date.now() }
+      pending = [...pending, row]
+      drafts?.pending.set(row.clientId, row)
       draft = ''
+      if (drafts) drafts.draft = ''
       publish()
       void saveQueue().catch(() => {})
       void flush(active)

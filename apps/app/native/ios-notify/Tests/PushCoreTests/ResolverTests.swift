@@ -65,6 +65,93 @@ final class ResolverTests: XCTestCase {
     XCTAssertEqual(PushResolver.resolve(record: record(), sealed: "x", preferred: [], nowMs: 0, strings: s) { _ in XCTFail(); return false }.display, placeholder)
   }
 
+  func testComputerKeysSelectAuthenticatedComputerAndScopeReplay() throws {
+    let a = "r" + String(repeating: "a", count: 26)
+    let b = "r" + String(repeating: "b", count: 26)
+    let raw = """
+      {"v":2,"entries":[{"computerId":"\(a)","deviceId":"aaaaaaaa","lang":"en","key":"\(Base64URL.encode(record(token: "wrong").key))"},
+        {"computerId":"invalid","deviceId":"cccccccc","lang":"en","key":"invalid"},
+        {"computerId":"\(b)","deviceId":"bbbbbbbb","lang":"zh-Hans","key":"\(Base64URL.encode(record().key))"}]}
+      """
+    let entries = try XCTUnwrap(ComputerPushKey.parse(raw))
+    XCTAssertEqual(entries.count, 2)
+    var seen = Set<String>()
+    func receive(_ name: String, _ keys: [ComputerPushKey]?, legacy: PushKeyRecord? = nil) -> PushResolution {
+      let c = vcase(name)
+      return PushResolver.resolve(computers: keys, legacy: legacy, sealed: c["sealed"], preferred: ["en"], nowMs: (c["now"] as! NSNumber).int64Value,
+                                  strings: s) { !seen.insert($0).inserted }
+    }
+    let first = receive("ok", entries)
+    XCTAssertEqual(first.display.route?["computerId"], b)
+    XCTAssertEqual(first.display.route?["deviceId"], "bbbbbbbb")
+    XCTAssertTrue(first.display.thread?.hasPrefix(b + ":") == true)
+    XCTAssertFalse(first.duplicate)
+    XCTAssertTrue(receive("ok", entries).duplicate)
+    XCTAssertTrue(seen.allSatisfy { $0.hasPrefix(b + ":bbbbbbbb:") })
+    XCTAssertNil(receive("ok", Array(entries.prefix(1))).display.route)
+    XCTAssertNil(receive("stale-past-61min", entries).display.route)
+    XCTAssertNil(receive("ok", []).display.route)
+    let legacy = receive("ok", nil, legacy: record())
+    XCTAssertNil(legacy.display.route?["computerId"])
+    XCTAssertEqual(legacy.display.category, "th.approval")
+    XCTAssertFalse(legacy.duplicate)
+  }
+
+  func testNeverEnabledAndDisabledAfterRescanUseLegacyVector() {
+    let vector = vcase("ok")
+    let now = (vector["now"] as! NSNumber).int64Value
+    let staleKeys = ComputerPushKey.parse("""
+      {"v":2,"entries":[{"computerId":"rbbbbbbbbbbbbbbbbbbbbbbbbbb","deviceId":"bbbbbbbb","lang":null,"key":"\(Base64URL.encode(record(token: "old").key))"}]}
+      """)!
+    XCTAssertEqual(staleKeys.count, 1)
+    func receive(_ keys: [ComputerPushKey]?, legacy: PushKeyRecord) -> PushResolution {
+      PushResolver.resolve(computers: keys, legacy: legacy, sealed: vector["sealed"], preferred: ["en"],
+                           nowMs: now, strings: s, storeDelivery: { _ in XCTFail("legacy receipt"); return nil }) { _ in false }
+    }
+    XCTAssertEqual(receive(nil, legacy: record()).display.category, "th.approval")
+    XCTAssertNil(receive(staleKeys, legacy: record()).display.route)
+    XCTAssertNil(receive([], legacy: record(token: "old")).display.route)
+    let rescanned = receive([], legacy: record())
+    XCTAssertEqual(rescanned.display.category, "th.approval")
+    XCTAssertNil(rescanned.display.route?["computerId"])
+    XCTAssertNil(rescanned.deliveryId)
+  }
+
+  func testNativeDeliveryVectorStoresOnlyAuthenticatedReceiptsAndBoundsRetention() throws {
+    let computer = "rbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    let keys = try XCTUnwrap(ComputerPushKey.parse("""
+      {"v":2,"entries":[{"computerId":"\(computer)","deviceId":"bbbbbbbb","lang":null,"key":"\(Base64URL.encode(record().key))"}]}
+      """))
+    let id = "bfcf5a46-50be-494a-b1d8-7072ab3d6809"
+    var stored: Data?
+    var saved: PushDelivery?
+    func receive(_ name: String) -> PushResolution {
+      let vector = vcase(name)
+      return PushResolver.resolve(computers: keys, legacy: nil, sealed: vector["sealed"], preferred: ["en"],
+                                  nowMs: (vector["now"] as! NSNumber).int64Value, strings: s, storeDelivery: { record in
+        saved = record
+        stored = PushDelivery.store(record, id: id, existing: stored)
+        return id
+      }) { _ in false }
+    }
+    XCTAssertNil(receive("auth-tampered").deliveryId)
+    XCTAssertNil(receive("stale-past-61min").deliveryId)
+    XCTAssertNil(stored)
+    XCTAssertEqual(receive("ok").deliveryId, id)
+    let receipt = try XCTUnwrap(saved)
+    XCTAssertEqual(receipt.computerId, computer)
+    XCTAssertEqual(receipt.deviceId, "bbbbbbbb")
+    XCTAssertEqual(receipt.receivedAt, (vcase("ok")["now"] as! NSNumber).int64Value)
+    let proof = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(receipt.proof.utf8)) as? NSDictionary)
+    XCTAssertEqual(proof, vcase("ok")["sealed"] as? NSDictionary)
+    for n in 0..<40 { stored = PushDelivery.store(receipt, id: "new-\(n)", existing: stored) }
+    let retained = try JSONDecoder().decode([String: PushDelivery].self, from: XCTUnwrap(stored))
+    XCTAssertEqual(retained.count, 32)
+    let late = try XCTUnwrap(PushDelivery(computer: keys[0], sealed: vcase("ok")["sealed"], nowMs: receipt.receivedAt + PushDedupe.ttlMs + 1))
+    let pruned = try JSONDecoder().decode([String: PushDelivery].self, from: XCTUnwrap(PushDelivery.store(late, id: id, existing: stored)))
+    XCTAssertEqual(Set(pruned.keys), Set([id]))
+  }
+
   func testPlaceholderResolutionMatchesTimeoutPath() {
     XCTAssertEqual(PushResolver.placeholder(record: record(lang: "zh-Hans"), preferred: ["en"], strings: s),
                    PushResolution(display: PushPresenter.placeholder(lang: "zh-Hans", strings: s), duplicate: false))

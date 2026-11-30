@@ -41,6 +41,10 @@ export function useConnection(): Connection {
 }
 
 export function useSubmit() {
-  const { store } = useBackendCtx()
-  return useCallback((key: string, run: () => Promise<void>) => store.submit(key, run), [store])
+  const { store, boundEpoch, isCurrent } = useBackendCtx()
+  return useCallback(async (key: string, run: () => Promise<void>) => {
+    if (isCurrent && !isCurrent(boundEpoch)) return { error: 'offline' as const }
+    const result = await store.submit(key, run)
+    return isCurrent && !isCurrent(boundEpoch) ? { error: 'offline' as const } : result
+  }, [store, boundEpoch, isCurrent])
 }

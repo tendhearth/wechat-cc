@@ -3,6 +3,10 @@ import type { ParsedLink } from './link'
 import { transportErrorCode } from './errors'
 
 export type PairingRecord = { v: 1; daemonId: string; relayHost: string; relayUrl: string; deviceToken: string; deviceId: string; pairedAt: number }
+export class PairingChangedBeforeSave extends Error {
+  constructor() { super('pairing_changed') }
+}
+
 export type PairErrorCode = 'expired' | 'device_limit' | 'offline' | 'too_old' | 'unknown'
 export class PairError extends Error {
   constructor(public code: PairErrorCode) { super(code) }
@@ -90,9 +94,16 @@ export async function retirePrevious(
 ): Promise<'retired' | 'skipped' | 'failed'> {
   if (!prev || prev.deviceToken === next.deviceToken) return 'skipped'
   if (prev.daemonId === next.daemonId && prev.deviceId === next.deviceId) return 'skipped'
+  return revokePairing(prev, deps)
+}
+
+/** Revoke exactly the device whose token was issued. */
+export async function revokePairing(
+  record: PairingRecord, deps: { connect(url: string, token: string): ProtocolClient },
+): Promise<'retired' | 'failed'> {
   let old: ProtocolClient | null = null
   try {
-    old = deps.connect(prev.relayUrl, prev.deviceToken)
+    old = deps.connect(record.relayUrl, record.deviceToken)
     const res = await old.request(apply({ op: 'unpair_self' }))
     const body = res.status === 200 ? (res.json() as { ok?: unknown } | null) : null
     return body !== null && typeof body === 'object' && body.ok === true ? 'retired' : 'failed'

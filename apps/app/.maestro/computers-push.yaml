@@ -1,0 +1,23 @@
+# 夹具直接生成 /push-open，验证 App 内冷、热启动跳到 Studio 的同号任务。
+appId: com.tendhearth.app
+env:
+  COMPUTER_FIXTURE: computers-two
+---
+- runFlow: subflows/_computers-setup.yaml
+- assertVisible: Home Mac
+- openLink: tendhearth://dev-e2e?op=computer-push-studio
+- runFlow: subflows/_open-link-guard.yaml
+- extendedWaitUntil:
+    visible: Studio Mac task
+    timeout: 15000
+- assertNotVisible: Home Mac task
+- tapOn:
+    id: topbar-back
+- assertVisible: Studio Mac
+- stopApp
+- openLink: tendhearth://dev-e2e?op=computer-push-studio&fixture=computers-two
+- runFlow: subflows/_open-link-guard.yaml
+- extendedWaitUntil:
+    visible: Studio Mac task
+    timeout: 15000
+- assertNotVisible: Home Mac task

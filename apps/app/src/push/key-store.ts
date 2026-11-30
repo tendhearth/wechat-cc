@@ -1,4 +1,4 @@
-import { b64uEncode, derivePushKey } from '@wechat-cc/protocol'
+import { b64uEncode, derivePushKey, pushDedupeKey } from '@wechat-cc/protocol'
 import type { Lang } from '../i18n'
 import type { SecureStoreLike } from '../net/credentials'
 
@@ -36,24 +36,84 @@ export function isDevPushToken(s: string): boolean {
   return /^dev[0-9a-f]{48}$/.test(s)
 }
 
-export function makePushKeyStore(ss: SecureStoreLike, opts: { shared: Record<string, unknown>; local: Record<string, unknown> }): PushKeyStore {
+async function loadRegistration(ss: SecureStoreLike, item: string, options: Record<string, unknown>): Promise<PushReg | null> {
+  const raw = await ss.getItemAsync(item, options)
+  if (raw === null) return null
+  try {
+    const r = JSON.parse(raw) as { fp?: unknown; at?: unknown } | null
+    return r && typeof r.fp === 'string' && typeof r.at === 'number' ? { fp: r.fp, at: r.at } : null
+  } catch { return null }
+}
+
+export function makePushKeyStore(ss: SecureStoreLike, opts: { shared: Record<string, unknown>; local: Record<string, unknown> }) {
+  let keyWrites = Promise.resolve()
+  const serial = (write: () => Promise<void>) => {
+    const next = keyWrites.then(write)
+    keyWrites = next.catch(() => {})
+    return next
+  }
+  const disableMulti = () => ss.deleteItemAsync(COMPUTER_PUSH_KEY_ITEM, opts.shared)
   return {
-    async ensure(deviceToken, lang) {
+    disableMulti,
+    ensure: (deviceToken: string, lang: Lang | null) => serial(async () => {
+      await disableMulti()
       const next = JSON.stringify(pushKeyRecord(deviceToken, lang))
       const cur = await ss.getItemAsync(PUSH_KEY_ITEM, opts.shared)
       if (cur !== next) await ss.setItemAsync(PUSH_KEY_ITEM, next, opts.shared)
-    },
-    async loadReg() {
-      const raw = await ss.getItemAsync(PUSH_REG_ITEM, opts.local)
-      if (raw === null) return null
-      try {
-        const r = JSON.parse(raw) as { fp?: unknown; at?: unknown } | null
-        return r && typeof r.fp === 'string' && typeof r.at === 'number' ? { fp: r.fp, at: r.at } : null
-      } catch { return null }
-    },
-    saveReg: r => ss.setItemAsync(PUSH_REG_ITEM, JSON.stringify(r), opts.local),
-    async clear() {
-      await Promise.all([ss.deleteItemAsync(PUSH_KEY_ITEM, opts.shared), ss.deleteItemAsync(PUSH_REG_ITEM, opts.local)])
+    }),
+    loadReg: () => loadRegistration(ss, PUSH_REG_ITEM, opts.local),
+    saveReg: (r: PushReg) => ss.setItemAsync(PUSH_REG_ITEM, JSON.stringify(r), opts.local),
+    clear: () => serial(async () => {
+      await Promise.all([disableMulti(), ss.deleteItemAsync(PUSH_KEY_ITEM, opts.shared), ss.deleteItemAsync(PUSH_REG_ITEM, opts.local)])
+    }),
+  }
+}
+
+export const COMPUTER_PUSH_KEY_ITEM = 'tendhearth.pushkey.v2'
+
+type PushComputer = Pick<import('../net/pairing').PairingRecord, 'daemonId' | 'deviceId' | 'deviceToken'>
+export function makeComputerPushKeys(ss: SecureStoreLike, opts: { shared: Record<string, unknown>; local: Record<string, unknown> }) {
+  let tail: Promise<unknown> = Promise.resolve()
+  const serial = <T,>(fn: () => Promise<T>): Promise<T> => {
+    const next = tail.then(fn)
+    tail = next.catch(() => {})
+    return next
+  }
+  const regItem = (p: PushComputer) => `tendhearth.pushreg.v2.${p.daemonId}.${p.deviceId}.${pushDedupeKey(0, p.deviceToken).slice(2)}`
+  const entry = (p: PushComputer, lang: Lang | null) => ({ computerId: p.daemonId, deviceId: p.deviceId, key: pushKeyRecord(p.deviceToken, lang).key, lang })
+  async function save(entries: ReturnType<typeof entry>[]) {
+    const next = JSON.stringify({ v: 2, entries })
+    if (await ss.getItemAsync(COMPUTER_PUSH_KEY_ITEM, opts.shared) !== next) {
+      await ss.setItemAsync(COMPUTER_PUSH_KEY_ITEM, next, opts.shared)
+      if (await ss.getItemAsync(COMPUTER_PUSH_KEY_ITEM, opts.shared) !== next) throw new Error('push_keys_verify_failed')
+    }
+  }
+  return {
+    ensure: (read: () => Promise<readonly PushComputer[]>, lang: Lang | null) => serial(async () => {
+      await save((await read()).map(p => entry(p, lang)))
+      await ss.deleteItemAsync(PUSH_KEY_ITEM, opts.shared)
+      await ss.deleteItemAsync(PUSH_REG_ITEM, opts.local)
+    }),
+    remove: (p: PushComputer) => serial(async () => {
+      const raw = await ss.getItemAsync(COMPUTER_PUSH_KEY_ITEM, opts.shared)
+      if (raw !== null) {
+        const current = JSON.parse(raw) as { v: 2; entries: ReturnType<typeof entry>[] }
+        const removed = entry(p, null)
+        await save(current.entries.filter(e => e.computerId !== removed.computerId || e.deviceId !== removed.deviceId || e.key !== removed.key))
+      }
+      await ss.deleteItemAsync(regItem(p), opts.local)
+    }),
+    clearRegistration: (p: PushComputer) => serial(() => ss.deleteItemAsync(regItem(p), opts.local)),
+    registration(p: PushComputer, stillPaired: () => Promise<boolean>): PushKeyStore {
+      const item = regItem(p)
+      return {
+        ensure: async () => {}, // Shared keys are committed as one snapshot before registration.
+        loadReg: () => loadRegistration(ss, item, opts.local),
+        saveReg: r => serial(async () => {
+          if (await stillPaired()) await ss.setItemAsync(item, JSON.stringify(r), opts.local)
+        }),
+        clear: () => serial(() => ss.deleteItemAsync(item, opts.local)),
+      }
     },
   }
 }

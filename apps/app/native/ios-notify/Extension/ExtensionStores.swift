@@ -6,18 +6,21 @@ import Security
 /// 不指定 access group:扩展只有共享组这一个组,查询自然落在那里。
 /// 读不到 / 不合法 ⇒ nil(调用方显示中性占位);状态码与内容都不记日志。
 enum PushKeyStore {
-  static func load() -> PushKeyRecord? {
+  static func load() -> PushKeyRecord? { read("tendhearth.pushkey.v1").flatMap(PushKeyRecord.parse) }
+  static func loadComputers() -> [ComputerPushKey]? { read("tendhearth.pushkey.v2").flatMap(ComputerPushKey.parse) }
+
+  private static func read(_ item: String) -> String? {
     let q: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: "tendhearth.push:no-auth",
-      kSecAttrAccount as String: Data("tendhearth.pushkey.v1".utf8),
+      kSecAttrAccount as String: Data(item.utf8),
       kSecReturnData as String: true,
       kSecMatchLimit as String: kSecMatchLimitOne,
     ]
     var out: CFTypeRef?
     guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
           let data = out as? Data, let s = String(data: data, encoding: .utf8) else { return nil }
-    return PushKeyRecord.parse(s)
+    return s
   }
 }
 
@@ -35,5 +38,27 @@ enum DedupeStore {
     let dup = store.seen(k, nowMs: nowMs)
     d.set(store.entries.mapValues { NSNumber(value: $0) }, forKey: key)
     return dup
+  }
+}
+
+
+enum DeliveryStore {
+  private static let lock = NSLock()
+
+  static func save(_ record: PushDelivery) -> String? {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let group = Bundle.main.object(forInfoDictionaryKey: "TendhearthPushDeliveryGroup") as? String,
+          let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return nil }
+    var url = directory.appendingPathComponent("tendhearth-push-deliveries.json")
+    let id = UUID().uuidString.lowercased()
+    guard let data = PushDelivery.store(record, id: id, existing: try? Data(contentsOf: url)) else { return nil }
+    do {
+      try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      try? url.setResourceValues(values)
+      return id
+    } catch { return nil }
   }
 }

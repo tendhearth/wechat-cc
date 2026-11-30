@@ -1,3 +1,10 @@
+import { makeLiveBackend } from '../backend/live'
+import { BackendError } from '../backend/types'
+import { sameCredential } from '../net/computer-pairings'
+import { computerPairings } from '../net/secure-store'
+import { rnSocket } from '../net/rn-connect'
+import { appBuild } from '../net/build'
+import { syncComputerPush } from './computer-register'
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Notifications from 'expo-notifications'
 import { AppState, Platform } from 'react-native'
@@ -6,7 +13,7 @@ import { useBackendCtx } from '../state/BackendProvider'
 import { useConnection } from '../state/hooks'
 import { useSession } from '../state/session'
 import { leftoverPushKey, stillClearPushKey } from '../state/session-store'
-import { apnsEnv, nativeToken, openSystemSettings, perms, prepareChannels, pushKeys, registerCategories } from './native'
+import { apnsEnv, nativeToken, openSystemSettings, perms, prepareChannels, pushKeys, computerPushKeys, registerCategories, retryRetiredPush } from './native'
 import { makePushRunner, makeTokenWatch, syncPush, type PushStatus } from './register'
 
 type PushCtx = { status: PushStatus; openSettings(): void; sendTest(): Promise<{ ok: boolean; code: string }> }
@@ -22,6 +29,13 @@ const errName = (e: unknown) => (e instanceof Error ? e.name : 'unknown')
  * 靠上线 / 回前台时重拿 token 比指纹发现变化。
  */
 export function PushProvider({ children }: { children: ReactNode }) {
+  const session = useSession()
+  if (session.offlineFixture) return <Ctx.Provider value={{ status: 'idle', openSettings: () => {}, sendTest: async () => ({ ok: false, code: 'demo' }) }}>{children}</Ctx.Provider>
+  if (session.multiComputer) return <ComputerPushProvider>{children}</ComputerPushProvider>
+  return <LegacyPushProvider>{children}</LegacyPushProvider>
+}
+
+function LegacyPushProvider({ children }: { children: ReactNode }) {
   const { backend } = useBackendCtx()
   const session = useSession()
   const lang = useLang()
@@ -81,7 +95,15 @@ export function PushProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => { void runner.trigger('online') }, [runner, live, conn.state, conn.epoch])
   useEffect(() => {
-    const sub = AppState.addEventListener('change', s => { if (s === 'active') void runner.trigger('foreground') })
+    const sub = AppState.addEventListener('change', state => {
+      if (state !== 'active') return
+      void retryRetiredPush()
+      const L = latest.current
+      if (!L.pairing || L.conn.state === 'revoked') clearAfterIdle()
+      else if (L.live) keyWrite.current = pushKeys.ensure(L.pairing.deviceToken, L.langOverride)
+        .catch(e => devLog(`pushEnsure failed (${errName(e)})`))
+      void runner.trigger('foreground')
+    })
     return () => sub.remove()
   }, [runner])
   useEffect(() => {
@@ -95,6 +117,88 @@ export function PushProvider({ children }: { children: ReactNode }) {
     sendTest: () => backend.testPush(),
   }), [status, backend])
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+}
+
+function ComputerPushProvider({ children }: { children: ReactNode }) {
+  const { backend } = useBackendCtx()
+  const session = useSession()
+  const lang = useLang()
+  const conn = useConnection()
+  const [statuses, setStatuses] = useState(new Map<string, PushStatus>())
+  const latest = useRef({ session, lang })
+  latest.current = { session, lang }
+  const tokens = useRef(makeTokenWatch()).current
+  const sync = useMemo(() => {
+    let controller: AbortController | undefined
+    let pending = false
+    let foreground = AppState.currentState !== 'background'
+    const trigger = () => {
+      const catalog = computerPairings
+      if (!catalog || !foreground) return
+      if (controller) { pending = true; return }
+      const at = new AbortController()
+      controller = at
+      const { session: owner, lang: preferred } = latest.current
+      const read = () => catalog.load().then(s => s.computers)
+      const run = async () => {
+        await retryRetiredPush()
+        await computerPushKeys.ensure(read, owner.langOverride)
+        if (at.signal.aborted) return
+        const records = await read()
+        if (!records.length) { setStatuses(new Map()); return }
+        const result = await syncComputerPush(records, {
+          os: Platform.OS === 'ios' ? 'ios' : 'android', apnsEnv, lang: owner.langOverride,
+          permission: perms.get, requestPermission: perms.request, prepare: () => prepareChannels(preferred),
+          nativeToken: () => nativeToken().then(token => { tokens.note(token); return token }),
+          now: Date.now, log: devLog,
+        }, p => {
+          const stillPaired = async () => (await read()).some(record => sameCredential(record, p))
+          return {
+            keys: computerPushKeys.registration(p, stillPaired),
+            register: async (platform, token) => {
+              if (at.signal.aborted || !await stillPaired() || at.signal.aborted) throw new BackendError('offline')
+              const short = makeLiveBackend({
+                open: () => rnSocket(p.relayUrl), token: p.deviceToken, build: appBuild.value,
+                clientOpts: { handshakeTimeoutMs: 4000, requestDeadlineMs: 5000, requestTimeoutMs: 4000 },
+              })
+              const stop = () => short.dispose()
+              at.signal.addEventListener('abort', stop, { once: true })
+              short.setActive(true)
+              try { await short.registerPush(platform, token) }
+              catch (e) {
+                if (!at.signal.aborted && e instanceof BackendError && e.code === 'revoked') latest.current.session.dropStoredPairing(p)
+                throw e
+              } finally { at.signal.removeEventListener('abort', stop); stop() }
+            },
+          }
+        }, at.signal)
+        if (!at.signal.aborted) setStatuses(result)
+      }
+      void run().catch(e => devLog(`computerPush failed (${errName(e)})`)).finally(() => {
+        controller = undefined
+        if (pending) { pending = false; trigger() }
+      })
+    }
+    return {
+      trigger,
+      setForeground(active: boolean) {
+        foreground = active
+        if (active) trigger()
+        else { pending = false; controller?.abort() }
+      },
+    }
+  }, [tokens])
+
+  useEffect(() => { void registerCategories().catch(e => devLog(`categories failed (${errName(e)})`)) }, [])
+  useEffect(() => {
+    sync.setForeground(AppState.currentState !== 'background')
+    const sub = AppState.addEventListener('change', state => sync.setForeground(state === 'active'))
+    const listener = Notifications.addPushTokenListener(t => { if (tokens.changed(t?.data)) sync.trigger() })
+    return () => { sub.remove(); listener.remove(); sync.setForeground(false) }
+  }, [sync, tokens])
+  useEffect(() => { sync.trigger() }, [sync, session.computers, session.langOverride, conn.state === 'online', conn.epoch])
+  const status = session.pairing ? statuses.get(session.pairing.daemonId) ?? 'idle' : 'idle'
+  return <Ctx.Provider value={{ status, openSettings: openSystemSettings, sendTest: () => backend.testPush() }}>{children}</Ctx.Provider>
 }
 
 export function usePush(): PushCtx {

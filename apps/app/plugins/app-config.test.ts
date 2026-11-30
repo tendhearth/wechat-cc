@@ -10,7 +10,7 @@ const load = () => { delete require.cache[require.resolve('../app.config.js')]; 
 const plugin = require('./with-ios-notify.js') as {
   TARGET: string; SHARED_GROUP: string
   mainKeychainGroups(bundleId: string): string[]; extensionKeychainGroups(): string[]
-  entitlementsPlist(): string; infoPlist(v: { version: string; build: string }): string
+  entitlementsPlist(deliveryGroup?: string): string; infoPlist(v: { version: string; build: string; deliveryGroup?: string }): string
 }
 const accountEnvKeys = ['TENDHEARTH_ACCOUNT_ENABLED', 'TENDHEARTH_ACCOUNT_ORIGIN', 'TENDHEARTH_UITESTS'] as const
 const envKeys = ['TENDHEARTH_APNS_ENV', 'APPLE_TEAM_ID', 'GOOGLE_SERVICES_JSON', ...accountEnvKeys] as const
@@ -82,6 +82,18 @@ describe('app.config.js', () => {
     process.env.TENDHEARTH_UITESTS = '1'
     process.env.TENDHEARTH_ACCOUNT_ORIGIN = 'http://127.0.0.1:9000'
     expect(load()({ config: base.expo }).extra).toMatchObject({ accountOrigin: 'http://127.0.0.1:9000', e2eBuild: true })
+  })
+  it('显式开启多电脑时给通知扩展配置送达记录的 App Group', () => {
+    process.env.TENDHEARTH_ACCOUNT_ENABLED = '1'
+    const { extra } = load()({ config: base.expo })
+    expect(extra.accountEnabled).toBe(true)
+    expect(extra.pushDeliveryGroup).toBe('group.com.tendhearth.app')
+    expect(extra.eas.build.experimental.ios.appExtensions[0].entitlements).toMatchObject({
+      'keychain-access-groups': ['$(AppIdentifierPrefix)com.tendhearth.app.shared'],
+      'com.apple.security.application-groups': [extra.pushDeliveryGroup],
+    })
+    expect(plugin.entitlementsPlist(extra.pushDeliveryGroup)).toContain('<string>group.com.tendhearth.app</string>')
+    expect(plugin.infoPlist({ version: '1.0.0', build: '1', deliveryGroup: extra.pushDeliveryGroup })).toContain('<key>TendhearthPushDeliveryGroup</key><string>group.com.tendhearth.app</string>')
   })
   it.each([
     ['普通发布', { TENDHEARTH_APNS_ENV: 'production' }],

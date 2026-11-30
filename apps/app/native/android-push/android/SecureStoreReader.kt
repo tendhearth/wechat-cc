@@ -17,8 +17,11 @@ object SecureStoreReader {
   private const val ITEM = "tendhearth.pushkey.v1"
   private const val ALIAS = "AES/GCM/NoPadding:$SERVICE:keystoreUnauthenticated"
 
-  fun readPushKeyRecord(ctx: Context): String? = try {
-    val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("$SERVICE-$ITEM", null)
+  fun readPushKeyRecord(ctx: Context): String? = read(ctx, "$SERVICE-$ITEM")
+  fun readComputerPushKeys(ctx: Context): String? = read(ctx, "$SERVICE-tendhearth.pushkey.v2")
+
+  private fun read(ctx: Context, itemKey: String): String? = try {
+    val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(itemKey, null)
     val item = SecureStoreItem.parse(raw)
     if (item == null) null else {
       val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

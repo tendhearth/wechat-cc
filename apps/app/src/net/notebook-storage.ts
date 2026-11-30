@@ -73,18 +73,30 @@ async function write(key: string, scope: string, json: string, current: () => bo
   if (previous) await clearBank(key, previous.bank).catch(() => {})
 }
 
-export function notebookStorage(scope: string, current: () => boolean) {
+async function scopedNotebookKey(key: string, scope: string) {
+  const legacy = await readPointer(key).catch(() => null)
+  return legacy?.scope === scope ? key : `${key}.${scope}`
+}
+
+export function removeComputerNotebook(scope: string) {
+  return serial(async () => {
+    for (const key of Object.values(keys)) await clear(await scopedNotebookKey(key, scope))
+  })
+}
+
+export function notebookStorage(scope: string, current: () => boolean, multi = false) {
+  const diskKey = (key: string) => multi ? scopedNotebookKey(key, scope) : Promise.resolve(key)
   const committed = new Map<string, string>()
   const save = async (key: string, value: unknown) => {
     const json = JSON.stringify(value)
     if (!current() || committed.get(key) === json) return
-    await write(key, scope, json, current)
+    await write(await diskKey(key), scope, json, current)
     if (current()) committed.set(key, json)
   }
-  const readReceipts = async () => (await read(keys.receipts, scope, value => NotebookEntry.array().parse(value))) ?? []
+  const readReceipts = async () => (await read(await diskKey(keys.receipts), scope, value => NotebookEntry.array().parse(value))) ?? []
   return {
-    loadPage: () => serial(async () => current() ? read(keys.page, scope, value => NotebookPageResponse.parse(value)) : undefined),
-    loadQueue: () => serial(async () => current() ? read(keys.queue, scope, value => pendingSchema.parse(value)) : undefined),
+    loadPage: () => serial(async () => current() ? read(await diskKey(keys.page), scope, value => NotebookPageResponse.parse(value)) : undefined),
+    loadQueue: () => serial(async () => current() ? read(await diskKey(keys.queue), scope, value => pendingSchema.parse(value)) : undefined),
     loadReceipts: () => serial(async () => current() ? readReceipts() : []),
     saveReceipt: (entry: NotebookEntryT) => serial(async () => {
       if (!current()) return

@@ -41,7 +41,7 @@ export function resolveNotification(n: unknown, fallback?: { key: Uint8Array; no
   const req = obj(obj(n)?.request)
   const sources = [obj(obj(req?.content)?.data), obj(obj(req?.trigger)?.payload)]
   for (const s of sources) {
-    if (s?.tendhearth === undefined) continue
+    if (s?.tendhearth === undefined || obj(s.tendhearth)?.computerId !== undefined) continue
     const target = cleanTarget(s.tendhearth)
     if (target) return { target, via: 'extension' }
   }

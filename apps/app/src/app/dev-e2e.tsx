@@ -1,8 +1,11 @@
+import { computerFixtureName, fixturePushHref, installComputerFixture, useComputerFixture } from '../state/computer-fixture'
 import * as SecureStore from 'expo-secure-store'
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useEffect, useRef, useState } from 'react'
 import { View } from 'react-native'
 import { accountFixture, injectAccountFixture } from '../account/e2e'
+import { computerPairings } from '../net/secure-store'
+import { ACCOUNT_ENABLED } from '../account/native'
 import { E2E_BUILD } from '../e2e-build'
 import { t } from '../i18n'
 import { useLang } from '../i18n/useLang'
@@ -26,6 +29,8 @@ export default function DevE2E() {
   const router = useRouter()
   const lang = useLang()
   const fixture = accountFixture(op)
+  const computerFixture = ACCOUNT_ENABLED ? computerFixtureName(op) : undefined
+  const installed = useComputerFixture()
   const [state, setState] = useState('pending')
   const done = useRef<string | null>(null)
   useEffect(() => {
@@ -34,16 +39,23 @@ export default function DevE2E() {
     // 同一个 op 只做一次(重渲染 / effect 重跑时第二次「收」会报 already_stashed,把真实结果盖掉)
     if (done.current === (op ?? '')) return
     done.current = op ?? ''
+    if (computerFixture) { void installComputerFixture(computerFixture); return }
+    if (op === 'computer-push-home' || op === 'computer-push-studio') {
+      const href = fixturePushHref(op === 'computer-push-home' ? 'home' : 'studio')
+      if (href) router.replace(href)
+      return
+    }
     if (fixture) {
       setState(injectAccountFixture(fixture) ? fixture : 'rejected')
       return
     }
     const which = e2eOp(op)
     if (!which) { setState('rejected'); return }
-    const run = which === 'stash' ? stashPairing(SecureStore, OPTS) : which === 'restore' ? restorePairing(SecureStore, OPTS) : stashStatus(SecureStore, OPTS)
+    const run = computerPairings ? computerPairings[which]() : which === 'stash' ? stashPairing(SecureStore, OPTS) : which === 'restore' ? restorePairing(SecureStore, OPTS) : stashStatus(SecureStore, OPTS)
     void run.then(r => setState(`${which}-${r}`), () => setState(`${which}-failed`))
-  }, [op, fixture])
+  }, [op, fixture, computerFixture, router])
   if (!__DEV__ && !E2E_BUILD) return <Redirect href="/" />
+  if (computerFixture && installed?.name === computerFixture) return <Redirect href="/" />
   if (op === 'cc-motion') return <CCMotionReview />
   if (op === 'codex-connection') return <CodexConnectionReview />
   if (op === 'approval-kinds') return <ApprovalKindsReview />

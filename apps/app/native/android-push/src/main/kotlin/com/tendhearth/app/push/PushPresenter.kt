@@ -20,11 +20,14 @@ object PushPresenter {
     PushDisplay(s(strings, lang, "placeholder.title"), s(strings, lang, "placeholder.body"), "updates", null, PLACEHOLDER_ID)
 
   /** 标题按 kind 本地化;正文是用户自己的数据原样显示;test 的正文也本地化。同一件事的通知用同一个 id(与 APNs collapse-id 一样只留最新一条)。 */
-  fun display(m: PushMessage, lang: String, strings: Map<String, Map<String, String>>) = PushDisplay(
+  fun display(
+    m: PushMessage, lang: String, strings: Map<String, Map<String, String>>,
+    computer: ComputerPushKey? = null, deliveryId: String? = null,
+  ) = PushDisplay(
     title = s(strings, lang, "title.${m.kind}"),
     body = if (m.kind == "test") s(strings, lang, "body.test") else m.body,
     channel = m.channel,
-    deepLink = m.deepLink(),
-    notificationId = (m.taskId ?: m.kind).hashCode(),
+    deepLink = if (computer == null) m.deepLink() else deliveryId?.let { PushDelivery.href(it) },
+    notificationId = ((computer?.let { "${it.computerId}:${it.deviceId}:" } ?: "") + (m.taskId ?: m.kind)).hashCode(),
   )
 }

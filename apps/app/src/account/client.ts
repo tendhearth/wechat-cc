@@ -37,8 +37,8 @@ const computer = z.object({
 export type Computer = z.infer<typeof computer>
 export const refreshToken = opaque
 
-export function alignComputers(computers: readonly Computer[], pairedId: string | undefined) {
-  return computers.map(computer => ({ ...computer, paired: computer.computerId === pairedId }))
+export function alignComputers(computers: readonly Computer[], pairedId: string | readonly string[] | undefined) {
+  return computers.map(computer => ({ ...computer, paired: typeof pairedId === 'string' ? computer.computerId === pairedId : pairedId?.includes(computer.computerId) ?? false }))
 }
 
 export class AccountError extends Error {
