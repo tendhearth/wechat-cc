@@ -121,6 +121,7 @@ Google Workspace 地址被回收再分配时，签名的 `hd` 无法区分前后
 - [ ] 部署包含 `/v2/join` 的生产中继，确认当前在线 daemon 能声明加入能力并完成端到端加入。核对 APNs 和生产中继监控。
 - [ ] 将 Google Web OAuth 发布给生产用户，核对生产回调。核对 Apple Web Services ID、原生 Sign in with Apple 能力与签名描述文件。
 - [ ] 将通知扩展 App ID `com.tendhearth.app.notify` 加入 `group.com.tendhearth.app`，刷新描述文件并检查签名产物的 entitlements。
-- [ ] 确定删号请求的处理人、身份核验方式及答复时限。R4 服务端已要求十分钟内直接登录才可删号。App 仍需接入删号与相应的重新认证流程，商店发布前确认。
-- [ ] 随 D 步发布中英文隐私页。用 `TENDHEARTH_ACCOUNT_ENABLED=1` 构建 TestFlight 验收包，再按发布安排开放桌面开关。
+- [ ] 确定删号请求的处理人、身份核验方式及答复时限。R4 服务端已要求十分钟内直接登录才可删号。
+- [ ] **阻断项：App 内删号（含直接重认证）未完成前不得打开账号开关。** [App Store 审核指南 5.1.1(v)](https://developer.apple.com/app-store/review/guidelines/#data-collection-and-storage)
+- [ ] 随 D 步发布中英文隐私页。完成上述阻断项后，用 `TENDHEARTH_ACCOUNT_ENABLED=1` 构建 TestFlight 验收包，再按发布安排开放桌面开关。
 - [ ] 真机验收。跑 Apple、Google、邮箱三种登录和重新登录。升级时验证旧扫码配对，退出或删号后验证旧配对与单独撤销。分别从桌面、已配对手机、主人微信允许新手机，并核对拒绝、过期及断线恢复。连接两台电脑，切换后验证会话和通知归属。用生产 APNs 检查通知扩展在后台解密，点普通通知和加入审批通知都进入正确的电脑。最后再用关闭开关的构建验扫码。

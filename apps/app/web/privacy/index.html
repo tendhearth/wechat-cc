@@ -17,41 +17,21 @@ main{max-width:680px;margin:0 auto;padding:40px 22px 60px}h1{font-size:26px}h2{f
 
 <p>Tendhearth CC 是住在你自己电脑上的个人 AI。iPhone 上的 App 只是它的一个入口：你在手机上说的话、发的图和批准，都送到你自己的电脑，由那台电脑处理。Tendhearth 账号是可选的。你可以直接扫码连接电脑。登录后可以找到账号里的电脑，换手机时也能申请连接。</p>
 
+<section lang="zh-Hans" data-account-privacy>
 <h2>账号服务</h2>
-<p>登录后，账号服务会保存账号和电脑目录。登录到同一账号的人可以查看该账号的邮箱和电脑目录。账号服务不保存对话、记忆、文件、配对设备令牌或推送解密密钥。</p>
-<ul>
-<li lang="zh-Hans" data-d1-fields="accounts.id accounts.email accounts.merge_email accounts.created_at">账号编号、邮箱、用于合并登录方式的邮箱（符合条件时），以及账号创建时间。</li>
-<li lang="zh-Hans" data-d1-fields="identities.provider identities.subject identities.account_id">登录方式（Apple、Google 或邮箱）、该方式的用户标识（邮箱登录时就是邮箱），以及关联的账号编号。</li>
-<li lang="zh-Hans" data-d1-fields="computers.computer_id computers.account_id computers.name computers.added_at computers.last_seen_at">名下电脑的中继编号、所属账号编号、电脑名称、加入时间和最近在线记录。最近在线时间只在电脑成功登记时更新。</li>
-<li lang="zh-Hans" data-d1-fields="sessions.id sessions.account_id sessions.browser_hash sessions.expires_at sessions.authenticated_at">会话编号、账号编号、浏览器会话凭据的哈希、过期时间和最近直接登录的时间（如有）。会话最长有效 30 天。</li>
-<li lang="zh-Hans" data-d1-fields="refresh_tokens.token_hash refresh_tokens.session_id refresh_tokens.used_at">刷新令牌的哈希、所属会话编号和使用时间。记录随会话删除。</li>
-<li lang="zh-Hans" data-d1-fields="phones.account_id phones.device_id phones.name phones.added_at">预留的手机目录包含账号编号、设备编号、名称和加入时间。当前配对记录由手机和电脑管理，账号服务不向这张表写入配对记录。</li>
-</ul>
-<p>账号和登录方式会保留到你删除账号。电脑记录会保留到你移除电脑或删除账号。访问令牌有效 15 分钟。</p>
-<p>选择 Apple 或 Google 登录时，对方会收到这次登录请求和应用标识。网页授权还会把回调地址和授权码交给对应的服务。账号服务从 Apple 或 Google 核验邮箱和用户编号，不请求姓名。Apple 的邮箱可以是你选的私密转发地址。Google 登录也可能提供组织域名，用来判断能否按邮箱合并登录方式。</p>
-<p>用邮箱登录时，Resend 会收到收件邮箱和包含验证码、登录链接的邮件。发码和重发时，Cloudflare Turnstile 用来挡住自动发码请求。账号服务会把验证凭据和可取得的 IP 地址交给 Cloudflare 核验，不在账号数据库存 IP。</p>
-<details>
-<summary>登录验证与服务运行记录</summary>
-<p>网页及原生授权的核对记录、设备授权和确认表单最长有效 10 分钟。未使用的记录到期后定时清理。</p>
-<ul>
-<li lang="zh-Hans" data-d1-fields="email_codes.id email_codes.email email_codes.account_id email_codes.code_hash email_codes.link_hash email_codes.browser_hash email_codes.next email_codes.created_at email_codes.expires_at email_codes.attempts email_codes.used_at">邮件验证记录包含编号、邮箱、可关联的账号编号、验证码和链接凭据的哈希、发码浏览器凭据的哈希、登录后去向、创建和过期时间、尝试次数及使用时间。码和链接有效 10 分钟，发码记录满一小时后定时清理。</li>
-<li lang="zh-Hans" data-d1-fields="oauth_requests.state_hash oauth_requests.provider oauth_requests.browser_hash oauth_requests.nonce oauth_requests.verifier oauth_requests.next oauth_requests.expires_at">网页授权记录包含请求标识的哈希、登录服务商、浏览器凭据的哈希、一次性核对值、Google 换码校验值、登录后去向和过期时间。</li>
-<li lang="zh-Hans" data-d1-fields="native_challenges.nonce_hash native_challenges.expires_at">iPhone 原生 Apple 登录保留一次性核对值的哈希和过期时间。</li>
-<li lang="zh-Hans" data-d1-fields="device_auth.device_hash device_auth.user_code device_auth.account_id device_auth.status device_auth.expires_at device_auth.poll_after device_auth.interval device_auth.client_name">浏览器设备授权保留设备授权凭据的哈希、用于登录的短码、可关联的账号编号、授权状态、过期时间、下次查询时间和查询间隔，以及设备显示名（如有）。</li>
-<li lang="zh-Hans" data-d1-fields="device_activation_forms.token_hash device_activation_forms.session_id device_activation_forms.device_hash device_activation_forms.expires_at">浏览器确认表单保留一次性凭据的哈希、会话编号、设备授权凭据的哈希和过期时间。</li>
-<li lang="zh-Hans" data-d1-fields="computer_join_challenges.nonce_hash computer_join_challenges.account_id computer_join_challenges.computer_id computer_join_challenges.expires_at computer_join_challenges.claim_id">电脑登记保留一次性核对值的哈希、账号和电脑编号、过期时间，以及登记时暂用的处理编号。登记核对值有效 5 分钟。</li>
-<li lang="zh-Hans" data-d1-fields="mail_usage.provider mail_usage.month mail_usage.sent">邮件服务商、月份和发信总数，用于每月额度。月度总数目前不会自动删除。</li>
-<li lang="zh-Hans" data-d1-fields="mail_reservations.id mail_reservations.provider mail_reservations.month mail_reservations.expires_at">发信额度的暂存记录包含编号、邮件服务商、月份和过期时间。</li>
-<li lang="zh-Hans" data-d1-fields="mail_daily_usage.day mail_daily_usage.sent">日期和当天发信总数，用于每天额度。当天过后定时清理。</li>
-<li lang="zh-Hans" data-d1-fields="provider_jwks_sets.cache_key provider_jwks_sets.payload provider_jwks_sets.expires_at">登录服务商验签公钥的缓存标识、公钥和过期时间。</li>
-<li lang="zh-Hans" data-d1-fields="provider_jwks_refresh.cache_key provider_jwks_refresh.refresh_after provider_jwks_refresh.owner">验签公钥的缓存标识、下次刷新时间和暂用的刷新任务编号。</li>
-</ul>
-</details>
+<p>我们保存<span data-privacy="account">你的邮箱和登录方式</span>、<span data-privacy="computers">你名下电脑的名字、加入时间和最近在线时间</span>，以及<span data-privacy="sessions">最长有效 30 天的登录会话</span>。账号服务不保存你的对话、记忆、文件、配对令牌或推送解密密钥。</p>
+<p data-privacy="shortLived">为了登录和防滥用，我们会短暂保存一次性的验证记录，按类型在约 10 分钟到 1 小时后定时清理。</p>
+<p data-privacy="mailCounts">发信统计只记每天和每月发了多少封，不记收件人，月度总数目前不会自动删除。</p>
+<p>用 Apple 登录时，Apple 会收到登录请求和 App 标识，用网页登录时还会收到回调地址和授权码，以确认你的身份。用 Google 登录时，Google 会收到网页登录请求、App 标识、回调地址和授权码，以确认你的身份。</p>
+<p>用邮箱登录时，Resend 会收到你的邮箱和包含验证码、登录链接的邮件，以便把邮件发给你。Cloudflare Turnstile 会收到验证凭据和可取得的 IP 地址，用来拦住自动发码请求。</p>
+<p data-privacy="providerKeys">我们会暂存 Apple 和 Google 的公钥，用来核验登录结果。</p>
+<p data-privacy="pairing">通过账号连接新手机时，需要你在电脑、已配对手机或微信里允许。加入消息是加密的，中继看不到里面的账号访问令牌、配对令牌或核对码。</p>
+<p>你可以在 App 的账号设置里删除账号，也可以写信给 <a href="mailto:developer@nateguco.com">developer@nateguco.com</a>。</p>
+</section>
 
 <h2>配对与中继</h2>
 <ul>
 <li>手机和电脑之间的内容都是端到端加密的：每次连接都会重新协商密钥，密钥由配对时只在手机和电脑之间交换的凭据派生。中继服务器 <code>relay.tendhearth.com</code>（运行在 Cloudflare 上）只负责转发，看不到也存不下对话、图片、文件或语音的内容。</li>
-<li>靠账号连接新手机时，电脑要先得到你的允许。你可以在桌面、已配对手机或微信里核对并允许。中继转发加密的加入消息，看不到账号访问令牌、配对设备令牌或核对码。</li>
 <li>中继不排队、不留存消息：电脑不在线时，手机这边的连接直接断开，不会先存起来等着送。</li>
 <li>中继能看到的是转发需要的元信息：你电脑的中继编号、手机生成的随机设备编号、推送令牌、连接时间、数据量大小，以及网络连接带来的 IP 地址。我们的代码不记录 IP，也不在日志里写这些编号；为防滥用，Cloudflare 会按 IP 做短时计数。</li>
 <li>中继长期保存的只有两样：每台已配对手机的推送登记（平台和推送令牌），取消配对时删除；以及每台电脑每天的用量计数（转发了多少字节、发了几条推送），不含内容，用来看容量和防滥用，目前不会自动删除。另有不带任何编号的总计数（例如今天有多少次连接）。</li>
@@ -90,47 +70,27 @@ main{max-width:680px;margin:0 auto;padding:40px 22px 60px}h1{font-size:26px}h2{f
 <p>没有广告，没有第三方统计、崩溃上报或追踪，不跨 App 或网站追踪你。</p>
 
 <h2>删除</h2>
-<p>要删除账号，请联系 <a href="mailto:developer@nateguco.com">developer@nateguco.com</a>，并注明你的账号邮箱。服务确认删除时，会立即从账号数据库移除账号、登录方式、电脑目录、会话和与账号关联的验证记录。已有配对仍可使用。要撤销配对，请在电脑上移除对应的手机。</p>
+<p>确认删除账号后，账号服务会立即从账号数据库移除账号、登录方式、电脑目录、会话和与账号关联的验证记录。已有配对仍可使用。要撤销配对，请在电脑上移除对应的手机。</p>
 <p>在 App 的设置里取消配对，会清掉手机上的配对凭据和推送密钥，并让电脑通知中继删除这台手机的推送登记；如果当时电脑离线，它下次上线时会补删。删除 App 会移除它在手机上的数据，钥匙串里的条目可能由系统保留。你电脑上的数据由你电脑上的 Tendhearth CC 管理。其他删除请求或隐私问题，请联系 <a href="mailto:developer@nateguco.com">developer@nateguco.com</a>。</p>
 
 <section lang="en">
 <h2>Privacy in English</h2>
 <p>Tendhearth CC runs on your own computer. The iPhone app gives you another way to use it. A Tendhearth account is optional. Scan a code to pair, or sign in to find your computers and request a connection from a new phone.</p>
 
+<section lang="en" data-account-privacy>
 <h2>Your account</h2>
-<p>When you sign in, the account service keeps your account and computer directory. Anyone signed in to the same account can see its email address and computer directory. The account service does not store chats, memories, files, pairing tokens or push decryption keys.</p>
-<ul>
-<li lang="en" data-d1-fields="accounts.id accounts.email accounts.merge_email accounts.created_at">Account ID, email address, email used to link sign-in methods when eligible, and account creation time.</li>
-<li lang="en" data-d1-fields="identities.provider identities.subject identities.account_id">Sign-in method (Apple, Google or email), its user ID (your email address for email sign-in), and the linked account ID.</li>
-<li lang="en" data-d1-fields="computers.computer_id computers.account_id computers.name computers.added_at computers.last_seen_at">Your computers’ relay IDs, linked account IDs, names, dates added and last-seen times. The last-seen time updates when a computer successfully registers.</li>
-<li lang="en" data-d1-fields="sessions.id sessions.account_id sessions.browser_hash sessions.expires_at sessions.authenticated_at">Session ID, account ID, browser session credential hash, expiration and time of direct sign-in when available. A session is valid for up to 30 days.</li>
-<li lang="en" data-d1-fields="refresh_tokens.token_hash refresh_tokens.session_id refresh_tokens.used_at">Refresh token hash, linked session ID and time used. These records are deleted with the session.</li>
-<li lang="en" data-d1-fields="phones.account_id phones.device_id phones.name phones.added_at">The reserved phone directory has fields for account ID, device ID, name and date added. Your phone and computer manage pairings. The account service does not write pairings to this table.</li>
-</ul>
-<p>Your account and sign-in methods stay until you delete the account. A computer stays in the directory until you remove it or delete the account. Access tokens are valid for 15 minutes.</p>
-<p>If you sign in with Apple or Google, that provider receives the sign-in request and app identifier. Web sign-in also sends the callback address and authorization code to that provider. The account service verifies your email address and user ID from Apple or Google. It does not request your name. Apple can provide a private relay email address if you choose one. Google can also provide your organization’s domain, which helps the service decide whether to link sign-in methods by email.</p>
-<p>If you sign in by email, Resend receives your email address and the message containing the sign-in code and link. Cloudflare Turnstile blocks automated requests for codes, including resends. The account service sends Cloudflare the verification token and your IP address when available to check the request. IP addresses are kept out of the account database.</p>
-<details>
-<summary>Sign-in checks and service records</summary>
-<p>Web and native authorization checks, device authorization and confirmation forms are valid for up to 10 minutes. A scheduled cleanup removes unused records after they expire.</p>
-<ul>
-<li lang="en" data-d1-fields="email_codes.id email_codes.email email_codes.account_id email_codes.code_hash email_codes.link_hash email_codes.browser_hash email_codes.next email_codes.created_at email_codes.expires_at email_codes.attempts email_codes.used_at">Email verification records include an ID, email address, account ID when available, hashes of the code, link credential and requesting browser credential, where to return after sign-in, creation and expiry times, attempt count and time used. Codes and links work for 10 minutes. A scheduled cleanup removes send records after one hour.</li>
-<li lang="en" data-d1-fields="oauth_requests.state_hash oauth_requests.provider oauth_requests.browser_hash oauth_requests.nonce oauth_requests.verifier oauth_requests.next oauth_requests.expires_at">Web authorization records include a request ID hash, provider, browser credential hash, one-time verification value, Google code exchange verifier, where to return after sign-in, and expiry.</li>
-<li lang="en" data-d1-fields="native_challenges.nonce_hash native_challenges.expires_at">Native Apple sign-in on iPhone keeps the hash and expiry of a one-time verification value.</li>
-<li lang="en" data-d1-fields="device_auth.device_hash device_auth.user_code device_auth.account_id device_auth.status device_auth.expires_at device_auth.poll_after device_auth.interval device_auth.client_name">Browser device authorization keeps a device authorization credential hash, a short sign-in code, account ID when available, authorization status, expiry, next poll time and polling interval, and a device display name when provided.</li>
-<li lang="en" data-d1-fields="device_activation_forms.token_hash device_activation_forms.session_id device_activation_forms.device_hash device_activation_forms.expires_at">Browser confirmation forms keep a one-time credential hash, session ID, device authorization credential hash and expiry.</li>
-<li lang="en" data-d1-fields="computer_join_challenges.nonce_hash computer_join_challenges.account_id computer_join_challenges.computer_id computer_join_challenges.expires_at computer_join_challenges.claim_id">Computer registration keeps a one-time verification hash, account and computer IDs, expiry and a temporary processing ID. The verification value is valid for 5 minutes.</li>
-<li lang="en" data-d1-fields="mail_usage.provider mail_usage.month mail_usage.sent">Mail provider, month and total sends for the monthly quota. Monthly totals currently have no automatic expiry.</li>
-<li lang="en" data-d1-fields="mail_reservations.id mail_reservations.provider mail_reservations.month mail_reservations.expires_at">Temporary mail quota reservations contain an ID, mail provider, month and expiry.</li>
-<li lang="en" data-d1-fields="mail_daily_usage.day mail_daily_usage.sent">Date and total sends for the daily quota. A scheduled cleanup removes past days.</li>
-<li lang="en" data-d1-fields="provider_jwks_sets.cache_key provider_jwks_sets.payload provider_jwks_sets.expires_at">Cache identifier, public signature verification keys and expiry for sign-in providers.</li>
-<li lang="en" data-d1-fields="provider_jwks_refresh.cache_key provider_jwks_refresh.refresh_after provider_jwks_refresh.owner">The public-key cache identifier, next refresh time and temporary refresh job ID.</li>
-</ul>
-</details>
+<p>We keep <span data-privacy="account">your email address and sign-in methods</span>, <span data-privacy="computers">your computers’ names, when you added them and when they were last seen online</span>, and <span data-privacy="sessions">sign-in sessions that last up to 30 days</span>. The account service does not store your chats, memories, files, pairing tokens or push decryption keys.</p>
+<p data-privacy="shortLived">To sign you in and prevent abuse, we keep one-time verification records and clear them on a schedule after about 10 minutes to an hour, depending on the record.</p>
+<p data-privacy="mailCounts">Our email statistics keep daily and monthly totals without recipient addresses, and we don’t automatically delete the monthly totals.</p>
+<p>If you sign in with Apple, Apple gets the sign-in request and app identifier, plus the callback address and authorization code on the web, to confirm your identity. If you sign in with Google, Google gets the web sign-in request, app identifier, callback address and authorization code to confirm your identity.</p>
+<p>If you sign in by email, Resend gets your address and the message containing your code and sign-in link so it can deliver the email. Cloudflare Turnstile receives the verification token and your IP address when available to block automated requests for codes.</p>
+<p data-privacy="providerKeys">We briefly keep Apple’s and Google’s public keys to verify sign-ins.</p>
+<p data-privacy="pairing">To connect a new phone through your account, you need to approve it on your computer, on a paired phone or in WeChat. The relay cannot read your account access token, pairing token or check code in the encrypted join message.</p>
+<p>You can delete your account in the app’s account settings, or email <a href="mailto:developer@nateguco.com">developer@nateguco.com</a>.</p>
+</section>
 
 <h2>Pairing and relay</h2>
 <p>Chat, pictures, files, voice and approvals travel between your phone and computer with end-to-end encryption. Our relay at relay.tendhearth.com runs on Cloudflare. It forwards encrypted messages and has no offline queue.</p>
-<p>When a new phone requests a connection through your account, you can check the code and approve on your desktop, a paired phone or in WeChat. The relay forwards encrypted join messages and cannot see your account access token, pairing token or check code.</p>
 <p>The relay sees your computer’s relay ID, a random phone device ID, push tokens, connection times, data sizes and IP addresses. Our code keeps IP addresses and IDs out of logs. Cloudflare keeps short-lived per-IP counts to prevent abuse. The relay keeps push registrations until you unpair, and keeps daily usage counts per computer and anonymous totals. Daily per-computer counts currently have no automatic expiry. If you scan a code for a relay you run yourself, the app shows its address before pairing.</p>
 
 <h2>Notifications and your computer</h2>
@@ -143,7 +103,7 @@ main{max-width:680px;margin:0 auto;padding:40px 22px 60px}h1{font-size:26px}h2{f
 <p>The app has no ads, third-party analytics, crash reporting or tracking across apps or websites.</p>
 
 <h2>Deletion</h2>
-<p>To request account deletion, contact <a href="mailto:developer@nateguco.com">developer@nateguco.com</a> and include your account email address. When the service confirms deletion, it immediately removes the account, sign-in methods, computer directory, sessions and associated verification records from the account database. Existing pairings keep working. To revoke a pairing, remove that phone on your computer.</p>
+<p>When the service confirms account deletion, it immediately removes the account, sign-in methods, computer directory, sessions and associated verification records from the account database. Existing pairings keep working. To revoke a pairing, remove that phone on your computer.</p>
 <p>Unpairing in Settings removes the phone’s pairing credentials and push keys. The computer tells the relay to remove that phone’s push registration, or does so next time it comes online. Deleting the app removes its phone data. The system may retain Keychain entries. Tendhearth CC on your computer manages the data stored there. For other privacy requests, contact <a href="mailto:developer@nateguco.com">developer@nateguco.com</a>.</p>
 </section>
 </main>
