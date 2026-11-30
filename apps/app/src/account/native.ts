@@ -40,9 +40,17 @@ function getSurface(): Surface {
       relayOrigin: 'wss://' + relayHost, open: rnSocket, storage: makeJoinStorage(SecureStore, options),
       authenticate: (record, signal) => authenticateJoinedDevice(record, rnConnect, signal),
     }) : undefined
-    if (join) session.subscribe(() => {
-      if (session.getSnapshot().phase === 'signedOut') void join.clearAttempt()
-    })
+    if (join) {
+      let restored: AbortSignal | undefined
+      session.subscribe(() => {
+        const account = session.joinScope()
+        if (account && restored !== account.signal) {
+          restored = account.signal
+          void join.recover(account)
+        }
+        if (session.getSnapshot().phase === 'signedOut') void join.clearAttempt()
+      })
+    }
     surface = { session, join }
   } catch {
     surface = { session: null }

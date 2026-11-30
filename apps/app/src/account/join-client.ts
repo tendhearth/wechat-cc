@@ -43,6 +43,8 @@ type Flow = {
 const seconds = (now: number) => Math.floor(now / 1000)
 const randomId = () => b64uEncode(crypto.getRandomValues(new Uint8Array(16)))
 const initial: JoinState = { phase: 'idle' }
+const backoff = (failures: number) => Math.min(1000 * 2 ** Math.min(failures, 4), 15_000)
+type CancelIntent = { account: JoinAccount; requestId?: string }
 
 export class PhoneJoinClient {
   private state: JoinState = initial
@@ -55,6 +57,7 @@ export class PhoneJoinClient {
   private probe?: AbortController
   private deadline?: ReturnType<typeof setTimeout>
   private retry?: ReturnType<typeof setTimeout>
+  private cancelIntent?: CancelIntent
   private foreground = false
   private failures = 0
   private readonly now: () => number
@@ -87,7 +90,10 @@ export class PhoneJoinClient {
     this.journal = next
   }
   private scopeMatches(value: { accountId: string; origin: string }) {
-    return value.accountId === this.account?.accountId && value.origin === this.account.origin
+    return !!this.account && this.ownedBy(value, this.account)
+  }
+  private ownedBy(value: { accountId: string; origin: string }, owner: Pick<JoinAccount, 'accountId' | 'origin'>) {
+    return value.accountId === owner.accountId && value.origin === owner.origin
   }
   private address(computerId: string) { return this.d.relayOrigin + '/v2/phone?id=' + computerId }
   private allowed(value: { computerId: string; relayUrl: string }) { return value.relayUrl === this.address(value.computerId) }
@@ -97,11 +103,12 @@ export class PhoneJoinClient {
     if (this.account?.signal === account.signal) return
     this.disconnect()
     this.account = account
+    this.cancelIntent = undefined
     this.publish(initial)
     account.signal.addEventListener('abort', () => {
       if (this.account?.signal !== account.signal) return
       this.disconnect()
-      this.clearDeadline()
+      this.cancelIntent = undefined
       this.publish(initial)
       void this.clearAttempt(account)
     }, { once: true })
@@ -112,7 +119,7 @@ export class PhoneJoinClient {
     return this.serial(async () => {
       const saved = await this.read()
       const attempt = saved.attempt
-      if (attempt && (!owner || (owner.accountId === attempt.accountId && owner.origin === attempt.origin))) {
+      if (attempt && (!owner || this.ownedBy(attempt, owner))) {
         await this.save({ pending: saved.pending })
       }
     })
@@ -149,9 +156,9 @@ export class PhoneJoinClient {
       }
       if (account.signal.aborted || account !== this.account) return
       if (attempt) {
-        this.armDeadline(attempt)
+        this.armDeadline(account, attempt)
         if (this.state.phase !== 'pending') this.publish({ phase: 'opening', computerId: attempt.computerId, label: attempt.label })
-        if (this.foreground) await this.continueAttempt(attempt)
+        await this.continueAttempt(attempt)
         return
       }
       const pending = saved.pending.find(p => this.scopeMatches(p) && this.allowed(p) && (!computer || p.computerId === computer.computerId))
@@ -171,11 +178,11 @@ export class PhoneJoinClient {
         requestHash: phoneJoinRequestHash({ accountId: account.accountId, computerId, requestId, phonePub: b64uEncode(key.pub), phoneName }),
         expiresAt: seconds(this.now()) + JOIN_LIFETIME_SECONDS, accepted: false,
       }
+      this.armDeadline(account, attempt)
       await this.save({ ...saved, attempt })
       if (account.signal.aborted || account !== this.account) return
       this.failures = 0
-      this.armDeadline(attempt)
-      if (this.foreground) this.open(attempt, 'begin')
+      if (this.foreground && !this.cancelling(attempt)) this.open(attempt, 'begin')
     })
   }
 
@@ -185,6 +192,8 @@ export class PhoneJoinClient {
     const account = this.account
     return this.serial(async () => {
       if (!account || account.signal.aborted || this.account !== account || !this.foreground) return
+      await this.checkDeadline(account)
+      if (account.signal.aborted || this.account !== account || !this.foreground) return
       const saved = await this.read()
       if (account.signal.aborted || this.account !== account || !this.foreground) return
       if (saved.attempt && this.scopeMatches(saved.attempt) && this.allowed(saved.attempt)) await this.continueAttempt(saved.attempt)
@@ -198,19 +207,48 @@ export class PhoneJoinClient {
 
   cancel() {
     const account = this.account
+    if (!account || account.signal.aborted) return Promise.resolve()
+    if (this.cancelIntent?.account === account) return Promise.resolve()
+    const intent = { account, requestId: this.journal?.attempt?.requestId }
+    this.cancelIntent = intent
+    return this.recordCancellation(intent)
+  }
+
+  private cancelling(attempt: JoinAttempt) {
+    const intent = this.cancelIntent
+    return attempt.cancelled || (intent && intent.account === this.account &&
+      (!intent.requestId || intent.requestId === attempt.requestId))
+  }
+
+  private recordCancellation(intent: CancelIntent, failures = 0) {
     return this.serial(async () => {
-      const saved = await this.read()
-      const attempt = saved.attempt
-      if (this.account !== account || account?.signal.aborted) return
-      if (!attempt) {
-        if (this.state.phase === 'error') this.problem(this.state, 'cancelled')
-        return
+      const { account } = intent
+      const current = () => this.cancelIntent === intent && this.account === account && !account.signal.aborted
+      if (!current()) return
+      let attempt: JoinAttempt
+      try {
+        const saved = await this.read()
+        if (!current()) return
+        if (!saved.attempt || !this.scopeMatches(saved.attempt) ||
+            (intent.requestId && saved.attempt.requestId !== intent.requestId)) {
+          this.cancelIntent = undefined
+          return
+        }
+        attempt = { ...saved.attempt, cancelled: true }
+        intent.requestId = attempt.requestId
+        if (!saved.attempt.cancelled) await this.save({ ...saved, attempt })
+      } catch (error) {
+        if (current()) setTimeout(() => void this.recordCancellation(intent, failures + 1), backoff(failures))
+        throw error
       }
-      if (!this.scopeMatches(attempt)) return
-      await this.save({ ...saved, attempt: { ...attempt, cancelled: true } })
-      if (this.account !== account || account?.signal.aborted) return
-      if (this.flow?.attached) this.sendBound(this.flow, attempt, 'cancel')
-      else if (!this.flow) await this.continueAttempt({ ...attempt, cancelled: true })
+      if (!current()) return
+      this.cancelIntent = undefined
+      const flow = this.flow
+      if (flow?.attached) this.sendBound(flow, attempt, 'cancel')
+      else if (flow?.channel && flow.command === 'begin' && !flow.sent) {
+        flow.command = 'resume'
+        this.sendBound(flow, attempt, 'resume')
+      } else if (!flow) await this.continueAttempt(attempt)
     })
   }
 
@@ -218,14 +256,44 @@ export class PhoneJoinClient {
     clearTimeout(this.deadline)
     this.deadline = undefined
   }
-  private armDeadline(attempt: JoinAttempt) {
+  // Called on account restoration even when the join screen has never been opened.
+  recover(account: JoinAccount) {
+    return this.serial(() => this.checkDeadline(account))
+  }
+
+  private armDeadline(account: JoinAccount, attempt: JoinAttempt) {
+    this.scheduleDeadline(account, attempt.requestId, Math.max(0, attempt.expiresAt * 1000 - this.now()))
+  }
+
+  private scheduleDeadline(account: JoinAccount, requestId: string | undefined, delay: number, failures = 0) {
     this.clearDeadline()
-    this.deadline = setTimeout(() => void this.serial(async () => {
-      const saved = this.journal?.attempt
-      if (saved?.requestId === attempt.requestId && this.scopeMatches(saved) && !this.account?.signal.aborted) {
-        await this.finish(saved, saved.cancelled ? 'cancelled' : 'expired')
+    this.deadline = setTimeout(() => void this.serial(() => this.checkDeadline(account, requestId, failures)), delay)
+  }
+
+  private async checkDeadline(account: JoinAccount, requestId?: string, failures = 0) {
+    if (account.signal.aborted) return
+    let attempt: JoinAttempt | undefined
+    let pending: PendingJoinDevice | undefined
+    try {
+      const saved = await this.d.storage.load()
+      if (account.signal.aborted) return
+      this.journal = saved
+      attempt = saved.attempt
+      if (!attempt || (requestId && attempt.requestId !== requestId) || !this.ownedBy(attempt, account) || !this.allowed(attempt)) return
+      if (attempt.expiresAt * 1000 > this.now()) {
+        this.armDeadline(account, attempt)
+        return
       }
-    }), Math.max(0, attempt.expiresAt * 1000 - this.now()))
+      if (this.account?.signal === account.signal) this.disconnect()
+      pending = this.pendingFor(saved, attempt)
+      await this.save({ pending: saved.pending })
+    } catch {
+      if (!account.signal.aborted) this.scheduleDeadline(account, requestId, backoff(failures), failures + 1)
+      return
+    }
+    if (account.signal.aborted || this.account?.signal !== account.signal || this.state.phase === 'idle') return
+    if (pending && this.foreground) await this.confirm(pending, 'expired')
+    else this.problem(attempt, 'expired')
   }
 
   private disconnect() {
@@ -251,7 +319,7 @@ export class PhoneJoinClient {
   }
 
   private async continueAttempt(attempt: JoinAttempt) {
-    if (attempt.expiresAt * 1000 <= this.now()) return this.finish(attempt, attempt.cancelled ? 'cancelled' : 'expired')
+    if (attempt.expiresAt * 1000 <= this.now()) return this.checkDeadline(this.account!, attempt.requestId)
     if (this.foreground && !this.flow && !this.retry) this.open(attempt, 'resume')
   }
 
@@ -261,7 +329,7 @@ export class PhoneJoinClient {
     const url = this.d.relayOrigin + '/v2/join?id=' + computerId
     let socket: ProtocolSocket
     try { socket = this.d.open(url) } catch {
-      if (attempt.cancelled) void this.serial(() => this.finish(attempt, 'cancelled'))
+      if (this.cancelling(attempt)) { this.problem(attempt, 'offline'); this.scheduleRetry(attempt) }
       else this.problem(attempt, 'offline')
       return
     }
@@ -291,28 +359,30 @@ export class PhoneJoinClient {
   }
   private async begin(flow: Flow, attempt: JoinAttempt) {
     const account = this.account!
-    try {
-      const accessToken = await account.accessToken()
-      if (this.active(flow) && !flow.closed && attempt.expiresAt * 1000 > this.now()) {
+    // Leave the journal queue free while a token refresh is in flight, so cancel can persist first.
+    const result = await Promise.resolve().then(() => account.accessToken())
+      .then(accessToken => ({ accessToken }), error => ({ error }))
+    await this.serial(async () => {
+      const current = this.journal?.attempt
+      if (!this.active(flow) || flow.closed || flow.command !== 'begin' || current?.requestId !== attempt.requestId ||
+          this.cancelling(current) || current.expiresAt * 1000 <= this.now()) return
+      if ('accessToken' in result) {
         flow.sent = true
-        this.send(flow, { type: 'begin', requestId: attempt.requestId, phoneName: attempt.phoneName, accessToken })
-      }
-    } catch (error) {
-      if (!this.active(flow)) return
-      if (error instanceof AccountError && error.status === 429) {
+        this.send(flow, { type: 'begin', requestId: current.requestId, phoneName: current.phoneName, accessToken: result.accessToken })
+      } else if (result.error instanceof AccountError && result.error.status === 429) {
         this.dropFlow()
-        this.problem(attempt, 'limited')
-        return
+        this.problem(current, 'limited')
+      } else {
+        await this.finish(current, 'relogin')
       }
-      await this.finish(attempt, 'relogin')
-    }
+    })
   }
 
   private async message(flow: Flow, text: string) {
     const account = this.account!
     const attempt = this.journal?.attempt
     if (!attempt) return
-    if (attempt.expiresAt * 1000 <= this.now()) return this.finish(attempt, attempt.cancelled ? 'cancelled' : 'expired')
+    if (attempt.expiresAt * 1000 <= this.now()) return this.checkDeadline(account, attempt.requestId)
     let wire: unknown
     try {
       if (text.length > JOIN_MAX_FRAME_BYTES) throw new Error('join_frame_size')
@@ -321,7 +391,11 @@ export class PhoneJoinClient {
     const transport = (wire as { error?: string } | null)?.error
     if (transport) {
       this.dropFlow()
-      if (attempt.cancelled) return this.finish(attempt, 'cancelled')
+      if (this.cancelling(attempt)) {
+        this.problem(attempt, 'offline')
+        this.scheduleRetry(attempt)
+        return
+      }
       const problem = transport === 'join_unsupported' ? 'unsupported' :
         transport === 'rate_limited' || transport === 'too_many_streams' ? 'limited' : 'offline'
       if (problem === 'offline' && (attempt.accepted || flow.sent)) this.scheduleRetry(attempt)
@@ -337,8 +411,11 @@ export class PhoneJoinClient {
         this.problem(attempt, 'identity')
         return
       }
-      if (flow.command === 'begin' && !attempt.cancelled) await this.begin(flow, attempt)
-      else this.sendBound(flow, attempt, 'resume')
+      if (flow.command === 'begin' && !this.cancelling(attempt)) void this.begin(flow, attempt)
+      else {
+        flow.command = 'resume'
+        this.sendBound(flow, attempt, 'resume')
+      }
       return
     }
 
@@ -353,9 +430,9 @@ export class PhoneJoinClient {
       return
     }
     if (reply.type === 'status' && reply.error === 'not_found' && flow.command === 'resume' && !flow.attached) {
-      if (attempt.cancelled || attempt.accepted) return this.finish(attempt, attempt.cancelled ? 'cancelled' : 'gone')
+      if (this.cancelling(attempt) || attempt.accepted) return this.finish(attempt, 'gone')
       flow.command = 'begin'
-      await this.begin(flow, attempt)
+      void this.begin(flow, attempt)
       return
     }
     if (reply.type === 'offer' || reply.state === 'pending') {
@@ -369,7 +446,7 @@ export class PhoneJoinClient {
       }
       const current = attempt.accepted ? attempt : { ...attempt, expiresAt, accepted: true }
       const saved = this.journal!
-      if (reply.type === 'offer' && !attempt.cancelled) {
+      if (reply.type === 'offer' && !this.cancelling(attempt)) {
         this.publish({ phase: 'saving', computerId: attempt.computerId, label: attempt.label })
         const { accountId, origin, computerId, relayUrl, label } = current
         const { deviceId, deviceToken } = reply
@@ -381,11 +458,12 @@ export class PhoneJoinClient {
         await this.save({ ...saved, attempt: current })
       }
       if (this.account !== account || account.signal.aborted) return
-      this.armDeadline(current)
+      this.armDeadline(account, current)
       if (!this.active(flow)) return
-      if (current.expiresAt * 1000 <= this.now()) return this.finish(current, 'expired')
+      if (current.expiresAt * 1000 <= this.now()) return this.checkDeadline(account, current.requestId)
       this.keepAlive(flow)
       if (attempt.cancelled) this.sendBound(flow, attempt, 'cancel')
+      else if (this.cancelling(attempt)) return // The queued cancellation persists intent before sending.
       else if (reply.type === 'offer') this.send(flow, { type: 'received', requestId: attempt.requestId, requestHash: attempt.requestHash, deviceId: reply.deviceId })
       else this.publish({ phase: 'pending', computerId: attempt.computerId, label: attempt.label, code: reply.checkCode!, expiresAt })
       return
@@ -416,8 +494,8 @@ export class PhoneJoinClient {
     this.dropFlow()
     const attempt = this.journal?.attempt
     if (!attempt) return
-    if (attempt.cancelled) return this.finish(attempt, 'cancelled')
-    if (attempt.accepted || flow.sent) this.scheduleRetry(attempt)
+    if (this.cancelling(attempt)) this.problem(attempt, 'offline')
+    if (this.cancelling(attempt) || attempt.accepted || flow.sent) this.scheduleRetry(attempt)
     else this.problem(attempt, 'offline')
   }
 
@@ -426,22 +504,26 @@ export class PhoneJoinClient {
       this.retry = undefined
       void this.serial(async () => {
         if (this.foreground && !this.account?.signal.aborted && this.journal?.attempt?.requestId === attempt.requestId) {
-          await this.continueAttempt(attempt)
+          await this.continueAttempt(this.journal.attempt)
         }
       })
-    }, Math.min(1000 * 2 ** this.failures++, 15_000))
+    }, backoff(this.failures++))
+  }
+
+  private pendingFor(saved: JoinJournal, attempt: JoinAttempt) {
+    return saved.pending.find(p => p.computerId === attempt.computerId && this.ownedBy(p, attempt) && this.allowed(p))
   }
 
   private async finish(attempt: JoinAttempt, reason: JoinProblem, paired = false) {
     const account = this.account!
     this.dropFlow()
-    this.clearDeadline()
     clearTimeout(this.retry)
     this.retry = undefined
     const pending = this.journal!.pending
     await this.save({ pending })
+    this.clearDeadline()
     if (this.account !== account || account.signal.aborted) return
-    const device = pending.find(p => p.computerId === attempt.computerId && this.scopeMatches(p) && this.allowed(p))
+    const device = this.pendingFor({ pending }, attempt)
     if (device && this.foreground) await this.confirm(device, reason)
     else if (device && paired) this.publish({ phase: 'saving', computerId: device.computerId, label: device.label })
     else this.problem(attempt, reason)

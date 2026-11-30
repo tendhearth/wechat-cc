@@ -257,6 +257,9 @@ export function makeLiveBackend(d: LiveDeps): Backend {
         if (off) later(off)
       }
     },
+    hasCurrentPhoneJoinSnapshot() {
+      return client !== null && connection().state === 'online' && regs.get('phone-joins')?.last !== undefined
+    },
     async resolvePhoneJoin(input) {
       const c = client, at = gen, epoch = connection().epoch
       if (!c || connection().state !== 'online') return 'unavailable'

@@ -43,8 +43,8 @@ function ComputerPushOpen() {
   const [gone, setGone] = useState(false)
   const fetching = useRef<{ key: string; epoch: number } | undefined>(undefined)
   const key = JSON.stringify(params)
-  const current = useRef({ computers, selectComputer, isCurrent })
-  current.current = { computers, selectComputer, isCurrent }
+  const current = useRef({ computers, selectComputer, isCurrent, backend, boundPairing, boundEpoch, focused, key })
+  current.current = { computers, selectComputer, isCurrent, backend, boundPairing, boundEpoch, focused, key }
   useEffect(() => {
     if (!focused) return
     let alive = true
@@ -91,15 +91,35 @@ function ComputerPushOpen() {
     if (!boundPairing || !sameCredential(boundPairing, record) || !isCurrent(boundEpoch)) return
     fetching.current = { key, epoch: boundEpoch }
     let alive = true
-    void resolvePushRoute(selected.target, id => backend.matter(id, lang), undefined, ACCOUNT_ENABLED).then(r => {
+    const navigate = (r: Awaited<ReturnType<typeof resolvePushRoute>>) => {
       if (!alive || !current.current.isCurrent(boundEpoch)) return
+      alive = false
       if (selected.ticket) dropPushTicket(selected.ticket)
       if (selected.delivery && !handledDeliveries.first(selected.delivery)) { router.dismissTo('/'); return }
       if (r.kind === 'gone') { setGone(true); return }
       router.dismissTo('/')
       const href = hrefFor(r)
       if (href !== '/') router.push(href)
-    })
+    }
+    if (selected.target.kind === 'phone_join') {
+      const off = backend.subscribe('phone-joins', () => {
+        // LiveBackend clears its validated snapshot on disconnect. The plaintext ready
+        // handshake alone cannot prove that this stream holds the target device token.
+        const conn = backend.connection()
+        if (conn.state !== 'online') return
+        queueMicrotask(() => {
+          const latest = current.current
+          const live = backend.connection()
+          if (!latest.focused || latest.key !== key || latest.backend !== backend || latest.boundEpoch !== boundEpoch ||
+              !latest.boundPairing || !sameCredential(latest.boundPairing, record) ||
+              !latest.computers.some(p => sameCredential(p, record)) || live.epoch !== conn.epoch ||
+              !backend.hasCurrentPhoneJoinSnapshot?.()) return
+          navigate({ kind: 'phoneJoins' })
+        })
+      })
+      return () => { alive = false; off() }
+    }
+    void resolvePushRoute(selected.target, id => backend.matter(id, lang), undefined, ACCOUNT_ENABLED).then(navigate)
     return () => { alive = false }
   }, [key, focused, selected, computers, boundPairing, boundEpoch, backend, lang, router, isCurrent])
   return <PushOpening gone={gone} />

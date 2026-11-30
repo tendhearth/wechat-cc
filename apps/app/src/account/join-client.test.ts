@@ -64,7 +64,7 @@ function fixture(options?: { helloReply?: Parameters<typeof joinFixtureSocket>[0
     await tick()
     return messages[0]!
   }
-  return { client, make, start, authenticate, accessToken, commit, controller, ss, m, storage, peers, messages }
+  return { client, make, start, authenticate, accessToken, commit, controller, account, ss, m, storage, peers, messages }
 }
 
 beforeEach(() => vi.useFakeTimers({ now: NOW }))
@@ -119,6 +119,55 @@ describe('App phone join', () => {
     expect(f.messages.map(m => m.request.type)).toEqual(['begin'])
     expect(f.client.getSnapshot()).toMatchObject({ phase: 'error', problem: 'storage' })
     expect(f.commit).not.toHaveBeenCalled()
+  })
+
+  it('withholds received when the offer write succeeds but readback differs', async () => {
+    const f = fixture()
+    const begin = await f.start()
+    const before = f.m.get('app/' + JOIN_KEY)!
+    f.ss.getItemAsync.mockResolvedValueOnce(before)
+    begin.reply(offer(begin))
+    await tick()
+    expect((await f.storage.load()).pending).toHaveLength(1)
+    expect(f.messages.map(m => m.request.type)).toEqual(['begin'])
+    expect(f.client.getSnapshot()).toMatchObject({ phase: 'error', problem: 'storage' })
+  })
+
+  it('retries deadline cleanup from disk after offer readback and the first cleanup read fail', async () => {
+    const f = fixture()
+    const begin = await f.start()
+    f.ss.getItemAsync.mockRejectedValueOnce(new Error('offer readback unavailable'))
+    begin.reply(offer(begin))
+    await tick()
+    expect((await f.storage.load()).attempt).toBeDefined()
+    f.client.setForeground(false)
+    f.ss.getItemAsync.mockRejectedValueOnce(new Error('locked at expiry'))
+    await tick(600_000)
+    expect((await f.storage.load()).attempt).toBeDefined()
+    f.ss.setItemAsync.mockRejectedValueOnce(new Error('locked on cleanup write'))
+    await tick(1000)
+    expect((await f.storage.load()).attempt).toBeDefined()
+    await tick(2000)
+    const saved = await f.storage.load()
+    expect(saved.attempt === undefined).toBe(true)
+    expect(saved.pending.map(p => p.deviceId)).toEqual([deviceId])
+  })
+
+  it('removes an expired key on account restoration without opening the join screen', async () => {
+    const f = fixture()
+    const begin = await f.start()
+    begin.reply(offer(begin))
+    await tick()
+    f.client.setForeground(false)
+    // Move wall time without running the old process's deadline timer.
+    vi.setSystemTime(NOW + 600_000)
+    const reopened = f.make()
+    await reopened.recover(f.account)
+    const saved = await f.storage.load()
+    expect(saved.attempt === undefined).toBe(true)
+    expect(saved.pending.map(p => p.deviceId)).toEqual([deviceId])
+    expect(f.peers).toHaveLength(1)
+    expect(f.authenticate).not.toHaveBeenCalled()
   })
 
   it('requires ordinary authentication before adding the device to the formal list', async () => {
@@ -259,6 +308,55 @@ describe('App phone join', () => {
     await tick()
     expect(f.commit).toHaveBeenCalledOnce()
     expect(f.client.getSnapshot().phase).toBe('connected')
+  })
+
+  it('blocks received when cancel races the credential write and resumes after the cancel stream drops', async () => {
+    const f = fixture()
+    const begin = await f.start()
+    const issued = offer(begin)
+    const write = deferred<void>()
+    const setItem = f.ss.setItemAsync.getMockImplementation()!
+    f.ss.setItemAsync.mockImplementationOnce(async (...args) => { await write.promise; await setItem(...args) })
+    begin.reply(issued)
+    await tick()
+    const cancelling = f.client.cancel()
+    write.finish()
+    await cancelling
+    expect(f.messages.map(m => m.request.type)).toEqual(['begin', 'cancel'])
+    f.peers[0]!.disconnect()
+    await tick()
+    expect(f.client.getSnapshot()).toMatchObject({ phase: 'error', problem: 'offline' })
+    expect((await f.storage.load()).attempt?.cancelled).toBe(true)
+    await tick(1000)
+    const resume = f.messages[2]!
+    expect(resume.request).toEqual({ type: 'resume', requestId: issued.requestId, requestHash: issued.requestHash })
+    resume.reply(issued)
+    await tick()
+    expect(f.messages.at(-1)?.request.type).toBe('cancel')
+    resume.reply({ type: 'status', requestId: issued.requestId, state: 'cancelled' })
+    f.authenticate.mockResolvedValueOnce('unknown')
+    await tick()
+    expect((await f.storage.load()).attempt).toBeUndefined()
+    expect((await f.storage.load()).pending.map(p => p.deviceId)).toEqual([deviceId])
+  })
+
+  it('blocks begin when cancel arrives during bearer refresh', async () => {
+    const f = fixture()
+    const token = deferred<string>()
+    f.accessToken.mockReturnValueOnce(token.promise)
+    await f.start()
+    expect(f.accessToken).toHaveBeenCalledOnce()
+    await f.client.cancel()
+    expect((await f.storage.load()).attempt?.cancelled).toBe(true)
+    token.finish(granted)
+    await tick()
+    expect(f.messages.map(m => m.request.type)).toEqual(['resume'])
+    f.peers[0]!.disconnect()
+    await tick()
+    f.client.setForeground(false)
+    await tick(600_000)
+    expect(f.client.getSnapshot()).toMatchObject({ phase: 'error', problem: 'expired' })
+    expect((await f.storage.load()).attempt).toBeUndefined()
   })
 
   it('treats request_gone as terminal and clears the key instead of resending begin', async () => {
