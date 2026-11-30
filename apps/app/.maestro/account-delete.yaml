@@ -21,13 +21,27 @@ env:
 - scrollUntilVisible:
     element:
       id: account-device-code
-- assertVisible: "ABCD-EFGH"
+- assertVisible: "JKLM-NPQR"
 - scrollUntilVisible:
     element:
       id: account-open-browser
 - waitForAnimationToEnd
 - tapOn:
     id: account-open-browser
+- extendedWaitUntil:
+    visible:
+      id: account-device-waiting
+    timeout: 5000
+- extendedWaitUntil:
+    visible:
+      id: account-fixture-approve-deletion
+    timeout: 5000
+- assertVisible:
+    id: account-device-code
+- assertNotVisible:
+    id: account-notice-deleted
+- tapOn:
+    id: account-fixture-approve-deletion
 - extendedWaitUntil:
     visible:
       id: account-notice-deleted

@@ -1,6 +1,6 @@
 import type { AccountEnv } from './env'
 import { hash, parseJwt, randomToken, signJwt, TOKEN_RE } from './crypto'
-import { cookie, HttpError, now, redirect, setCookie, TTL } from './http'
+import { cookie, HttpError, now, redirect, setCookie } from './http'
 
 const ISSUER = 'https://account.tendhearth.com'
 export const AUDIENCE = 'tendhearth-cc'
@@ -50,12 +50,9 @@ export async function issueTokens(env: AccountEnv, accountId: string, deviceHash
   const db = env.DB
   const insert = deviceHash
     ? db.prepare(`INSERT INTO sessions(id, account_id, expires_at, authenticated_at)
-        SELECT ?, account_id, ?, reauthenticated_at FROM device_auth
-        WHERE device_hash = ? AND account_id = ? AND status = 'approved' AND expires_at > ? AND poll_after <= ?
-          AND (reauth_session_id IS NULL OR EXISTS (
-            SELECT 1 FROM sessions s WHERE s.id = reauth_session_id AND s.account_id = device_auth.account_id
-              AND s.expires_at > unixepoch()
-          ))`)
+        SELECT ?, account_id, ?, NULL FROM device_auth
+        WHERE device_hash = ? AND account_id = ? AND reauth_session_id IS NULL
+          AND status = 'approved' AND expires_at > ? AND poll_after <= ?`)
       .bind(session.id, time + SESSION_TTL, deviceHash, accountId, time, time)
     : db.prepare('INSERT INTO sessions(id, account_id, expires_at, authenticated_at) VALUES (?, ?, ?, ?)')
       .bind(session.id, accountId, time + SESSION_TTL, time)
@@ -147,19 +144,9 @@ export async function requireSession(req: Request, env: AccountEnv) {
   return session
 }
 
-export async function deleteAccount(env: AccountEnv, session: SessionIdentity) {
-  const db = env.DB
-  const active = 'account_id = ? AND id = ? AND expires_at > unixepoch()'
-  const identity = [session.account_id, session.id]
-  const [deleted, activeSession] = await db.batch([
-    db.prepare(`DELETE FROM accounts WHERE id = ? AND EXISTS (
-      SELECT 1 FROM sessions WHERE ${active} AND authenticated_at > unixepoch() - ?
-    )`).bind(session.account_id, ...identity, TTL),
-    db.prepare(`SELECT 1 FROM sessions WHERE ${active}`).bind(...identity),
-  ])
-  if (deleted?.meta.changes) return
-  if (activeSession?.results.length) throw new HttpError('reauth_required', 403)
-  throw new HttpError('unauthorized', 401)
+export function requireBearer(req: Request, env: AccountEnv) {
+  if (!req.headers.has('authorization')) throw new HttpError('unauthorized', 401)
+  return requireSession(req, env)
 }
 
 export function clearSessionCookie() {

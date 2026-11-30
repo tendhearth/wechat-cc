@@ -20,6 +20,8 @@ const credentials = (token = refreshToken, sub = accountId, proof?: string) => R
   access_token: jwt({ sub, exp: Math.floor(Date.now() / 1000) + 900, proof }), refresh_token: token,
   token_type: 'Bearer', expires_in: 900,
 })
+const deletionToken = 't'.repeat(43)
+const deletionGrant = (sub = accountId) => Response.json({ account_id: sub, deletion_token: deletionToken, expires_in: 300 })
 const problem = (error: string, status = 400, after?: string) => Response.json({ error }, {
   status, headers: after === undefined ? undefined : { 'retry-after': after },
 })
@@ -44,6 +46,9 @@ function fixture(options: { initial?: object | string; origin?: string; expiry?:
   const routes: Record<string, Handler> = {
     '/v1/auth/apple/native/challenge': challenge,
     '/v1/auth/apple/native': () => credentials(),
+    '/v1/auth/apple/native/delete/challenge': challenge,
+    '/v1/auth/apple/native/delete': () => deletionGrant(),
+    '/v1/me/deletion-result': () => problem('deletion_unconfirmed', 404),
     '/v1/device/code': () => Response.json({
       device_code: 'd'.repeat(43), user_code: code, verification_uri_complete: serviceOrigin + '/activate?code=' + code,
       interval: 5, expires_in: options.expiry ?? 300,
@@ -529,9 +534,9 @@ describe('account access for phone join', () => {
 })
 
 describe('App account deletion', () => {
-  it('waits for browser reauthentication, deletes with the new bearer, and clears only the account session', async () => {
+  it('waits for browser reauthentication, deletes with the original bearer and a deletion grant, and clears only the account session', async () => {
     const { session, calls, saved, storage, fetch } = fixture({ initial: stored, routes: {
-      '/v1/device/token': () => credentials('f'.repeat(43), accountId, 'fresh'),
+      '/v1/device/token': () => deletionGrant(),
       '/v1/me': init => init.method === 'DELETE'
         ? new Response(null, { status: 204 })
         : Response.json({ id: accountId, email: 'hello@example.test' }),
@@ -563,8 +568,9 @@ describe('App account deletion', () => {
     session.setForeground(true)
     await tick()
     expect(deletions()).toHaveLength(1)
-    expect(deletions()[0]?.[1].headers).toMatchObject({
-      authorization: 'Bearer ' + jwt({ sub: accountId, exp: 1_700_000_910, proof: 'fresh' }),
+    expect(deletions()[0]?.[1]).toMatchObject({
+      headers: { authorization: 'Bearer ' + jwt({ sub: accountId, exp: 1_700_000_900 }) },
+      body: JSON.stringify({ deletion_token: deletionToken }),
     })
     expect(session.getSnapshot()).toEqual({ phase: 'signedOut', notice: 'deleted' })
     expect(saved()).toBeNull()
@@ -580,9 +586,9 @@ describe('App account deletion', () => {
   })
 
   it.each(['Apple', 'browser', 'browser refusal'])('keeps the original session and never deletes on a different %s account', async method => {
-    const other = () => credentials(nextRefresh, 'u_other')
+    const other = () => deletionGrant('u_other')
     const { session, calls, saved } = fixture({ initial: stored, routes: {
-      '/v1/auth/apple/native': other,
+      '/v1/auth/apple/native/delete': other,
       '/v1/device/token': method === 'browser refusal' ? () => problem('reauth_account_mismatch') : other,
     } })
     await session.initialize()
@@ -596,12 +602,12 @@ describe('App account deletion', () => {
     }
     expect(session.getSnapshot()).toMatchObject({ phase: 'signedIn', deleteNotice: 'deleteMismatch' })
     expect(calls('/v1/me').some(([, request]) => request.method === 'DELETE')).toBe(false)
-    expect(saved()).toEqual(method === 'Apple' ? stored : { ...stored, refreshToken: nextRefresh })
+    expect(saved()).toEqual({ ...stored, refreshToken: nextRefresh })
   })
 
   it.each([
     ['reauth_required', 'deleteReauthRequired'], ['offline', 'deleteNetworkFailed'], ['internal_error', 'deleteFailed'],
-  ])('reports %s and can retry with a new Apple sign-in', async (error, notice) => {
+  ])('reports %s and retries according to the deletion outcome', async (error, notice) => {
     let calls = 0
     const f = fixture({ initial: stored, routes: {
       '/v1/me': init => {
@@ -614,27 +620,67 @@ describe('App account deletion', () => {
     await f.session.initialize()
     const apple = async (nonce: string) => jwt({ nonce })
     await f.session.startDeletion(apple)
-    expect(f.saved()).toEqual(stored)
+    expect(f.saved()).toEqual({ ...stored, refreshToken: nextRefresh })
     expect(f.session.getSnapshot()).toMatchObject({ phase: 'signedIn', deleteNotice: notice })
     await f.session.startDeletion(apple)
-    expect(f.calls('/v1/auth/apple/native')).toHaveLength(2)
+    expect(f.calls('/v1/auth/apple/native/delete')).toHaveLength(error === 'reauth_required' ? 2 : 1)
+    expect(f.calls('/v1/me/deletion-result').length).toBeGreaterThan(0)
+    expect(f.calls('/v1/me').map(([, init]) => JSON.parse(String(init.body)).deletion_token)).toEqual([deletionToken, deletionToken])
     expect(f.saved()).toBeNull()
     expect(f.session.getSnapshot()).toEqual({ phase: 'signedOut', notice: 'deleted' })
   })
 
+  it.each([false, true])('recovers a committed delete whose response was lost (receipt initially offline: %s)', async later => {
+    let committed = false
+    let receiptOffline = later
+    const f = fixture({ initial: stored, routes: {
+      '/v1/me': init => {
+        expect(init.method).toBe('DELETE')
+        expect(committed).toBe(false)
+        committed = true
+        throw new Error('response lost after commit')
+      },
+      '/v1/me/deletion-result': init => {
+        expect(JSON.parse(String(init.body))).toEqual({ deletion_token: deletionToken })
+        if (receiptOffline) throw new Error('receipt request offline')
+        expect(committed).toBe(true)
+        return new Response(null, { status: 204, headers: { 'x-account-apple-manual': '1' } })
+      },
+    } })
+    await f.session.initialize()
+    await f.session.startDeletion(async nonce => ({ identityToken: jwt({ nonce }), authorizationCode: 'apple-auth-code' }))
+    const auth = f.calls('/v1/auth/apple/native/delete')[0]?.[1]
+    expect(JSON.parse(String(auth?.body))).toEqual({ nonce, identityToken: jwt({ nonce }), authorizationCode: 'apple-auth-code' })
+    expect(new Headers(auth?.headers).get('authorization')).toMatch(/^Bearer /)
+    expect(f.calls('/v1/auth/apple/native/delete/challenge')[0]?.[1].headers).toEqual(auth?.headers)
+    if (later) {
+      expect(f.session.getSnapshot()).toMatchObject({ phase: 'signedIn', deleteNotice: 'deleteNetworkFailed', deletionUnconfirmed: true })
+      receiptOffline = false
+      await f.session.startDeletion()
+    }
+    expect(f.session.getSnapshot()).toEqual({ phase: 'signedOut', notice: 'deleted', appleManual: true })
+    expect(f.saved()).toBeNull()
+    expect(f.calls('/v1/auth/apple/native/delete')).toHaveLength(1)
+    expect(f.calls('/v1/me').filter(([, init]) => init.method === 'DELETE')).toHaveLength(1)
+  })
+
   it('retries SecureStore cleanup without deleting a second time', async () => {
     const { session, calls, saved, storage } = fixture({ initial: stored, routes: {
-      '/v1/me': () => new Response(null, { status: 204 }),
+      '/v1/me': init => init.method === 'DELETE'
+        ? new Response(null, { status: 204 })
+        : Response.json({ id: accountId, email: 'hello@example.test' }),
     } })
     await session.initialize()
+    session.setForeground(true)
+    await session.reload()
     storage.setItemAsync.mockRejectedValueOnce(new Error('write failed'))
     storage.deleteItemAsync.mockRejectedValueOnce(new Error('delete failed'))
     await session.startDeletion(async nonce => jwt({ nonce }))
     expect(session.getSnapshot()).toMatchObject({ phase: 'deleteCleanupFailed', notice: 'deleteStorageFailed' })
-    expect(saved()).toEqual(stored)
+    expect(saved()).toEqual({ ...stored, refreshToken: nextRefresh })
     await session.retryDeletedSessionCleanup()
     expect(saved()).toBeNull()
     expect(session.getSnapshot()).toEqual({ phase: 'signedOut', notice: 'deleted' })
-    expect(calls('/v1/me')).toHaveLength(1)
+    expect(calls('/v1/me').filter(([, init]) => init.method === 'DELETE')).toHaveLength(1)
   })
 })

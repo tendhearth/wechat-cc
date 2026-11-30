@@ -3,9 +3,9 @@ import * as SecureStore from 'expo-secure-store'
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useEffect, useRef, useState } from 'react'
 import { View } from 'react-native'
-import { accountFixture, injectAccountFixture } from '../account/e2e'
+import { accountFixture, makeAccountFixture } from '../account/e2e'
 import { computerPairings } from '../net/secure-store'
-import { ACCOUNT_ENABLED } from '../account/native'
+import { ACCOUNT_ENABLED, installAccountFixture } from '../account/native'
 import { E2E_BUILD } from '../e2e-build'
 import { t } from '../i18n'
 import { useLang } from '../i18n/useLang'
@@ -46,7 +46,7 @@ export default function DevE2E() {
       return
     }
     if (fixture) {
-      setState(injectAccountFixture(fixture) ? fixture : 'rejected')
+      setState(installAccountFixture(makeAccountFixture(fixture)) ? fixture : 'rejected')
       return
     }
     const which = e2eOp(op)

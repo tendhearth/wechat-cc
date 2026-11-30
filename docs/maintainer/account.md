@@ -49,7 +49,7 @@ bun x wrangler dev --local --port 8787
 | `JWT_ACTIVE_KID` | 当前签名钥匙的 `kid`。 |
 | `GOOGLE_CLIENT_ID`、`GOOGLE_AUTHORIZE_URL`、`GOOGLE_TOKEN_URL`、`GOOGLE_JWKS_URL` | Google Web OAuth 客户端和端点。授权回调为当前 origin 加 `/login/google/callback`。 |
 | `APPLE_CLIENT_ID`、`APPLE_BUNDLE_ID`、`APPLE_TEAM_ID`、`APPLE_KEY_ID` | Apple Web Services ID、iOS App Bundle ID、Team ID 和签名密钥编号。授权回调为当前 origin 加 `/login/apple/callback`。 |
-| `APPLE_AUTHORIZE_URL`、`APPLE_TOKEN_URL`、`APPLE_JWKS_URL` | Apple 授权、换码和公钥端点。 |
+| `APPLE_AUTHORIZE_URL`、`APPLE_TOKEN_URL`、`APPLE_REVOKE_URL`、`APPLE_JWKS_URL` | Apple 授权、换码、撤销和公钥端点。 |
 | `MAIL_FROM`、`MAIL_PROVIDERS` | 已在服务商验证的发件人地址和发送顺序，例如 `resend:3000,ses:0`。0 表示不限。按服务商以 UTC 月计量，达到额度的九成切换。接受发送或结果不明都会计入额度。 |
 | `MAIL_DAILY_BUDGET` | 全服务每日发码预算，按 UTC 日计，默认 500。通过限流并创建验证码即扣 1 次，同一封切换服务商只扣 1 次。0 停止发码。 |
 | `RESEND_URL`、`SES_URL`、`SES_REGION` | 邮件 API 地址及 SES 签名区域。SES URL 路径固定为 `/v2/email/outbound-emails`。 |
@@ -60,7 +60,8 @@ bun x wrangler dev --local --port 8787
 | `EMAIL_CODE_SECRET` | 独立随机 secret，用 HMAC 保护六位验证码。 |
 | `TURNSTILE_SECRET` | 与站点公钥配对的 Siteverify 密钥。staging 和 production 都必须配置。 |
 | `GOOGLE_CLIENT_SECRET` | Google Web OAuth 客户端 secret。 |
-| `APPLE_PRIVATE_KEY` | Sign in with Apple 私钥，PKCS#8 PEM（保留换行）。 |
+| `APPLE_PRIVATE_KEY` | Sign in with Apple 私钥，PKCS#8 PEM（保留换行）。用同一私钥分别为 Bundle ID 和 Services ID 签 client secret。 |
+| `APPLE_TOKEN_ENCRYPTION_KEY` | 每环境独立的 32 字节随机密钥，编码为无填充 base64url。用于 AES-256-GCM 加密 Apple refresh token。先配置再部署，换密钥前迁移现存密文与撤销队列。 |
 | `RESEND_API_KEY` | 启用 Resend 时填写。 |
 | `SES_ACCESS_KEY_ID`、`SES_SECRET_ACCESS_KEY`、`SES_SESSION_TOKEN` | 启用 SES 时填写 IAM 凭据。临时凭据还需要 session token。 |
 
@@ -69,24 +70,24 @@ bun x wrangler dev --local --port 8787
 ## 客户端约定
 
 - 网页登录设置 30 天的 `HttpOnly; Secure; SameSite=Lax` 会话 Cookie。Apple 网页回调另用 10 分钟、限此次 OAuth 流程的 `SameSite=None` Cookie 绑定 `state`。
-- 原生 Apple 客户端先 POST `/v1/auth/apple/native/challenge`。将返回的 `nonce` 原样设为 Apple 请求的 `nonce`，再提交 `{identityToken, nonce}` 到 `/v1/auth/apple/native`。访问令牌有效 15 分钟，刷新链有效期为初次签发后 30 天。客户端须串行刷新，并丢弃已经用过的刷新令牌。旧令牌在轮换后 60 秒内重试返回 `invalid_grant`，超过 60 秒重放会撤销整条刷新链。
+- 原生 Apple 客户端先 POST `/v1/auth/apple/native/challenge`。将返回的 `nonce` 原样设为 Apple 请求的 `nonce`，再提交 `{identityToken, authorizationCode, nonce}` 到 `/v1/auth/apple/native`。访问令牌有效 15 分钟，刷新链有效期为初次签发后 30 天。客户端须串行刷新，并丢弃已经用过的刷新令牌。旧令牌在轮换后 60 秒内重试返回 `invalid_grant`，超过 60 秒重放会撤销整条刷新链。
 - 桌面用 `POST /v1/device/code` 取得设备码，可选传入最多 60 字的 `client_name`，确认 `verification_uri_complete` 与配置源同源、路径为 `/activate`，且唯一的 `code` 等于 `user_code`。用该源和短码重建链接。用户在同一登录会话中手动抄入桌面显示的短码再确认。用 `POST /v1/device/token` 提交 `device_code`，收到 `slow_down` 后每次都把轮询间隔加 5 秒，遇到网络错误、超时、5xx 或 429 时在设备码有效期内退避，保留累计间隔，并遵守服务端的 `Retry-After`。批准后也要等到下一次允许的轮询。 [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)
 - 桌面会话随签发它的 origin 持久化。更换 origin 或遇到旧版无 origin 会话时在本地丢弃。读取账号状态只访问本地，设备码换到凭据并落盘后立即显示已登录，加入进度单独显示。
 - 桌面只在加入或补读邮箱需要访问令牌时串行刷新。请求前写入轮换标记，重启见到标记则要求重新登录。仅收到 429 `rate_limited` 时恢复原会话并退避，其他失败要求重新登录。
 - 桌面退出先清本地，再提交 `POST /v1/logout` 和 JSON `{refresh_token}`，访问令牌过期时也可用，无需刷新。服务端按 IP 限流，撤销该令牌所属的整条会话，未知或已撤销的令牌同样返回 204。只带有效 Bearer 的用法及网页 `POST /logout` 仍可用。网络中断或服务端返回失败时，桌面和 CLI 会提示本机已退出、服务端未确认，CLI 以非零状态退出。
 - 电脑加入的两次请求均携带访问令牌。先 POST `/v1/computers/join/challenge`，提交 `{computerId}`，取得绑定当前账号和该电脑的 `{nonce, expires_in}`。挑战 5 分钟有效。签发分别按账号和 IP 限流，每个账号最多保留 10 个有效挑战，超限返回 429 `rate_limited`。
 - 用电脑的 Ed25519 私钥签名 UTF-8 字符串 `tendhearth/account/v1/join:<accountId>:<computerId>:<nonce>:<sha256(name)>`。最后一段为请求中 `name` 原样以 UTF-8 编码的 SHA-256 小写十六进制。POST `/v1/computers/join` 传 `{computerId, name, nonce, pub, sig}`，其中 `pub` 和 `sig` 用无填充的 base64url。加入与兑换挑战在同一事务中完成。更新名称或重试加入需取得新挑战，成功时刷新 `last_seen_at`。移除电脑会作废该电脑已发出且尚未使用的挑战。
-- `DELETE /v1/me` 要求有效会话和 10 分钟内的直接登录认证。会话无效时返回 401 `unauthorized`，认证过旧或缺失时返回 403 `reauth_required`。刷新令牌不会更新直接认证时间，普通设备授权会话没有直接认证时间。
 - 验证短码须提交发送表单返回的 `challenge`。每封邮件只能兑换一次，短码的 5 次尝试用尽后仍可用链接。链接在发码浏览器中打开确认页，提交同源表单后才兑换。每个邮箱加发码浏览器组合每小时最多发 5 封，同邮箱合计最多 15 封。发码记录保留一小时用于限流。
 - 首次发码和重发均须通过 Turnstile。Siteverify 校验通过后才计入 IP 限流、创建验证码并扣发信额度。
 - 邮件服务商返回完整的 4xx 时退该服务商月度额度并换下一家。本地配置导致未出站时直接换下一家。遇到 5xx、超时、网络中断或截断时保留额度和验证码，显示已发送并结束本次发码。所有候选均拒绝、未出站或额度不足时显示邮件暂时发不出去。
 
 ## App 内删除账号
 
-- 账号开关启用后，在设置的账号页点「删除账号」。确认页说明会清除账号、登录方式、电脑目录和会话。已配对的设备继续可用，撤销配对在对应的电脑上操作。
-- iOS 可重新走原生 Apple 登录。App 核对新访问令牌的账号 ID 与原会话一致，再携带新令牌调用 `DELETE /v1/me`。
+- 账号开关启用后，在设置的账号页点「删除账号」。确认页说明会清除账号、登录方式、电脑目录、会话和关联的验证记录。已配对的设备继续可用，撤销配对在对应的电脑上操作。
+- iOS 用原会话 Bearer 调用 `POST /v1/auth/apple/native/delete/challenge`，再向 `POST /v1/auth/apple/native/delete` 提交 Apple 的 identity token、授权码和挑战 nonce。Worker 核对原会话和已关联 Apple subject。
 - 浏览器验证使用当前有效的 Bearer 调用 `POST /v1/device/code`，传 `{"purpose":"reauth"}`。码绑定发起会话及其账号，原会话撤销或过期就无法完成验证。激活页要求手抄 App 短码，随后必须完成和本次请求绑定的邮箱或 OAuth 登录。服务端跳过原来的网页会话 Cookie，Google 会先显示账号选择器。登录身份须已关联到发起请求的账号，账号不一致时浏览器和设备轮询都返回 `reauth_account_mismatch`。
-- 用户回到 App 后继续前台轮询 `POST /v1/device/token`。码在 10 分钟内仅能兑换一次，令牌会话记录通过网页验证的时间。App 再核对账号 ID，然后发送删除请求。收到 204 后只清理本地账号会话，回到未登录并确认删除。验证或请求失败可以重新发起，已收到 204 但本地清理失败时只重试清理。
+- 回到 App 后带原 Bearer 和 `purpose: "reauth"` 轮询 `POST /v1/device/token`，只兑换一次。浏览器和原生两条路径均只返回 `{account_id, deletion_token, expires_in}`。App 核对账号 ID 后用原 Bearer 和 `{deletion_token}` 调用 `DELETE /v1/me`。收到 204 后清理本地账号会话，保留已有配对。若本地清理失败，只重试清理。
+- 未收到 204 时向 `POST /v1/me/deletion-result` 提交原 `{deletion_token}` 查询回执，无需 Bearer。未确认时 App 在当前进程内保留同一操作标识，供用户重试。
 
 ## 首次部署
 
@@ -95,7 +96,7 @@ bun x wrangler dev --local --port 8787
 3. 填写各环境变量并为各环境上传独立 secrets。以下以 staging 为例，对表中启用的 secrets 逐项执行上传。
 4. 先在 staging 应用 D1 迁移并部署，确认自定义域名、真实 OAuth 回调、发信和 JWKS。验收后按同样顺序处理 production。
 
-已有环境也要先应用 `0006_device_reauthentication.sql`，再部署支持重认证的 Worker，最后发布 App 并打开账号开关。
+已有环境也按顺序配置 Worker secrets、应用 `0006_device_reauthentication.sql` 和 `0007_account_deletion.sql`、部署新 Worker，再发布 App 并打开账号开关。先演练 staging。Worker 升级期间保持 App 账号开关关闭，`0007` 会清理旧流程的未完成重认证。
 
 ```sh
 cd apps/account
@@ -107,9 +108,21 @@ bun run deploy:staging
 
 Google 只有 `gmail.com`、`googlemail.com` 或邮箱域与已签名的 `hd` 一致时，才按已验证邮箱合并。其余 Google 身份和 Apple 私密转发地址都按各自的提供方 subject 隔离。 [Google 对第三方邮箱的说明](https://developers.google.com/identity/sign-in/web/backend-auth)
 
+## App 删号与回滚
+
+重认证凭据最长 10 分钟，只能由发起操作的 Bearer 会话用于删号。事务内核对活会话、写入 10 分钟回执、删除账号及关联记录并消费凭据。回执只留操作凭据的哈希、事务随机标识、到期时间和 Apple 手动撤销提示位。
+
+Apple 换码校验签名、client 与 subject 后，在 D1 的 `apple_credentials` 中按账号、subject 和 client 保存加密的 refresh token。网页用 Services ID，原生用 Bundle ID。删号事务级联删除这些账号凭据，仅把匹配已关联 subject 的密文、client 和随机操作摘要移到 `apple_revocations`。立即尝试撤销，失败每约 15 分钟重试，任务成功即删除，最迟 24 小时停止重试并由定时任务清除。没有可用凭据时 App 显示手动撤销路径。 [Apple TN3194](https://developer.apple.com/documentation/technotes/tn3194-handling-account-deletions-and-revoking-tokens-for-sign-in-with-apple)
+
+回滚顺序：
+
+1. 用支持本流程的 Worker 设置 `ACCOUNT_REAUTH_DISABLED=true`，等配置全量生效，并关闭 App 删号入口。已完成操作仍可查询回执。
+2. 在对应 D1 事务中清除 `native_delete_challenges`、`deletion_grants`，以及 `device_auth WHERE reauth_session_id IS NOT NULL`。关联 OAuth 和邮件记录由触发器清理。保留 `0006`、`0007` 及撤销队列，保留能运行撤销 cron 的 Worker。
+3. 回滚到保留上述拒绝逻辑的 Worker。普通激活和兑换应排除重认证行。即使更早的普通激活 SQL 忽略标记，D1 也会拒绝把重认证行设成普通的 `approved` 状态。避免回到旧版 DELETE 仍接受普通登录会话的 Worker。
+
 ## 已知限制
 
-删号前已发起、删号后才回来的登录会建一个新的空账号。
+删号前已发起、删号后才回来的登录会建一个新的空账号。这里指普通登录。删号重认证回调绑定原会话，账号删除后即失效。
 
 Google Workspace 地址被回收再分配时，签名的 `hd` 无法区分前后两任持有人。上线前若要隔离，合并时须由已有账号明确授权。
 
@@ -118,5 +131,5 @@ Google Workspace 地址被回收再分配时，签名的 `hd` 无法区分前后
 - 公开打开 App 账号开关前，改写 `apps/app/web/privacy/` 里「App 没有账号」和 App 设置里「只在手机和电脑之间传输」的说法，说明登录与电脑目录会访问账号服务。
 - R2 设备授权的手动入口应先展示短码对应的目标设备，供用户核对后再确认授权。
 - R3 已实现发码入口 Turnstile。上线前需在 Cloudflare 后台为 `account.tendhearth.com` 和 `account-staging.tendhearth.com` 分别创建小部件，填写对应环境的 `TURNSTILE_SITE_KEY` 并上传 `TURNSTILE_SECRET`。 [Cloudflare 小部件配置](https://developers.cloudflare.com/turnstile/get-started/widget-management/dashboard/)
-- [x] App 内删号已接入直接重认证。R4 的刷新结果不明时，客户端仍需要重新登录来恢复会话。
+- [x] App 内删号已接入单用途重认证凭据。R4 的刷新结果不明时，客户端仍需要重新登录来恢复会话。
 - R7 暂接受跨设备短码恢复受限。短码验证需要原发码页面提供的挑战 ID。

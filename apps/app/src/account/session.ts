@@ -1,6 +1,6 @@
 import z from 'zod'
 import type { SecureStoreLike } from '../net/credentials'
-import { AccountError, accountId, refreshToken, type AccountClient, type Computer } from './client'
+import { AccountError, accountId, refreshToken, type AccountClient, type AppleSignIn, type Computer, type DeletionGrant } from './client'
 
 export const SESSION_KEY = 'tendhearth.account.session.v1'
 const record = z.object({ v: z.literal(1), origin: z.string(), accountId, refreshToken })
@@ -21,12 +21,15 @@ export type AccountState = {
   deleteNotice?: DeleteNotice
   userCode?: string
   browserOpened?: boolean
+  browserAwaitingApproval?: boolean
   /** 设备短码到期时刻(毫秒);等待页据此显示倒计时 */
   codeExpiresAt?: number
   email?: string
   computers?: readonly Computer[]
   loadingDirectory?: boolean
   logoutUnconfirmed?: boolean
+  appleManual?: boolean
+  deletionUnconfirmed?: boolean
 }
 /** 设备短码剩余时间 m:ss(向上取整到秒,不为负)。 */
 export function formatCodeRemaining(ms: number): string {
@@ -51,6 +54,8 @@ export class AccountSession {
   private foreground = false
   private device?: DeviceAttempt
   private deletion?: Deletion
+  private pendingDeletion?: { grant: DeletionGrant; access: string }
+  private appleManual = false
   private pollTimer?: ReturnType<typeof setTimeout>
   private openingBrowser = false
 
@@ -89,6 +94,7 @@ export class AccountSession {
     this.clearTimer()
     this.deletion?.controller.abort()
     this.deletion = undefined
+    this.pendingDeletion = undefined
     this.device = undefined
     this.openingBrowser = false
     this.access = undefined
@@ -142,7 +148,7 @@ export class AccountSession {
     if (active && this.state.phase === 'signedIn') void this.reload()
   }
 
-  async signInWithApple(signIn: (nonce: string) => Promise<string | null>) {
+  async signInWithApple(signIn: AppleSignIn) {
     if (this.state.phase !== 'signedOut') return
     this.invalidate()
     const signal = this.scope.signal
@@ -252,10 +258,18 @@ export class AccountSession {
     // Once redeemed, a failed profile or storage read ends this attempt. Never redeem twice.
     let issued = false
     try {
-      const access = await this.api.poll(attempt.deviceCode, signal)
-      issued = true
-      if (attempt.deletion) await this.finishDeletion(attempt.deletion, access, attempt.expiresAt)
-      else await this.accept(access, signal, attempt.expiresAt)
+      if (attempt.deletion) {
+        const access = await this.sessionAccess(this.scope.signal)
+        if (signal.aborted) return
+        const grant = await this.api.pollDeletion(attempt.deviceCode, access.accessToken, signal)
+        issued = true
+        if (this.now() >= attempt.expiresAt) throw new AccountError('expired_token')
+        await this.finishDeletion(attempt.deletion, grant, access.accessToken)
+      } else {
+        const access = await this.api.poll(attempt.deviceCode, signal)
+        issued = true
+        await this.accept(access, signal, attempt.expiresAt)
+      }
     } catch (error) {
       if (signal.aborted) return
       const service = error instanceof AccountError ? error : undefined
@@ -265,6 +279,9 @@ export class AccountSession {
       if (service?.code === 'access_denied') return this.endDevice(attempt, 'denied')
       if (service?.code === 'slow_down') attempt.interval += 5000
       const pending = service?.code === 'authorization_pending' || service?.code === 'slow_down'
+      if (attempt.deletion && service?.code === 'authorization_pending' && !this.state.browserAwaitingApproval) {
+        this.publish({ ...this.state, browserAwaitingApproval: true })
+      }
       if (!pending && service && service.status !== 429 && service.status < 500) return this.endDevice(attempt, 'loginFailed')
       attempt.failures = pending ? 0 : attempt.failures + 1
       const backoff = Math.min(60_000, attempt.interval * 2 ** attempt.failures)
@@ -275,39 +292,54 @@ export class AccountSession {
     }
   }
 
-  async startDeletion(signIn?: (nonce: string) => Promise<string | null>) {
+  async startDeletion(signIn?: AppleSignIn) {
     if (this.state.phase !== 'signedIn' || !this.stored) return
     const deletion = { accountId: this.stored.accountId, controller: new AbortController(), previous: this.state }
     this.deletion = deletion
-    if (!signIn) return this.startDevice(deletion)
-    this.publish({ phase: 'deleteApple' })
+    const signal = deletion.controller.signal
     try {
-      if (this.rotation) await this.rotation
-      if (deletion.controller.signal.aborted) return
-      const access = await this.api.apple(signIn, deletion.controller.signal)
-      await this.finishDeletion(deletion, access)
+      if (this.pendingDeletion) {
+        const { grant, access } = this.pendingDeletion
+        this.publish({ phase: 'deleting' })
+        const confirmed = await this.api.deletionResult(grant.token, signal).catch(() => { throw new AccountError('network_error') })
+        if (signal.aborted) return
+        if (confirmed !== undefined) return this.clearDeletedSession(confirmed)
+        if (this.now() >= grant.expiresAt) throw new AccountError('expired_token')
+        await this.finishDeletion(deletion, grant, access)
+      } else if (signIn) {
+        this.publish({ phase: 'deleteApple' })
+        const access = await this.sessionAccess(this.scope.signal, remaining => remaining > 615_000)
+        if (signal.aborted) return
+        const grant = await this.api.appleDeletion(signIn, access.accessToken, signal)
+        await this.finishDeletion(deletion, grant, access.accessToken)
+      } else {
+        await this.startDevice(deletion)
+      }
     } catch (error) {
-      if (deletion.controller.signal.aborted) return
+      if (signal.aborted) return
       if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ERR_REQUEST_CANCELED') {
         this.endDeletion()
       } else this.failDeletion(error)
     }
   }
 
-  private async finishDeletion(deletion: Deletion, access: Access, deadline = Infinity) {
+  private async finishDeletion(deletion: Deletion, grant: DeletionGrant, access: string) {
     const signal = deletion.controller.signal
     if (signal.aborted) return
-    if (this.now() >= deadline) throw new AccountError('expired_token')
-    if (access.accountId !== deletion.accountId) throw new AccountError('reauth_account_mismatch')
+    if (this.now() >= grant.expiresAt) throw new AccountError('expired_token')
+    if (grant.accountId !== deletion.accountId) throw new AccountError('reauth_account_mismatch')
     this.device = undefined
     this.clearTimer()
+    this.pendingDeletion = { grant, access }
     this.publish({ phase: 'deleting' })
-    await this.api.deleteAccount(access.accessToken, signal)
-    if (!signal.aborted) await this.clearDeletedSession()
+    const manual = await this.api.deleteAccount(access, grant.token, signal)
+    if (!signal.aborted) await this.clearDeletedSession(manual)
   }
 
   private failDeletion(error: unknown) {
     const service = error instanceof AccountError ? error : undefined
+    const rejected = service && service.status >= 400 && service.status < 500 && service.status !== 429
+    if (rejected || service?.code === 'expired_token' || service?.code === 'reauth_account_mismatch') this.pendingDeletion = undefined
     switch (service?.code) {
       case 'reauth_account_mismatch': return this.endDeletion('deleteMismatch')
       case 'reauth_required': return this.endDeletion('deleteReauthRequired')
@@ -326,20 +358,21 @@ export class AccountSession {
     this.device = undefined
     this.openingBrowser = false
     this.clearTimer()
-    this.publish({ ...deletion.previous, loadingDirectory: false, deleteNotice })
+    this.publish({ ...deletion.previous, loadingDirectory: false, deleteNotice, deletionUnconfirmed: Boolean(this.pendingDeletion) })
   }
 
   async retryDeletedSessionCleanup() {
     if (this.state.phase === 'deleteCleanupFailed') await this.clearDeletedSession()
   }
 
-  private async clearDeletedSession() {
+  private async clearDeletedSession(manual = this.appleManual) {
+    this.appleManual = manual
     this.invalidate()
     const signal = this.scope.signal
     this.publish({ phase: 'deleting' })
     const cleared = await this.clearSignedOut()
     if (!signal.aborted) this.publish(cleared
-      ? { phase: 'signedOut', notice: 'deleted' }
+      ? { phase: 'signedOut', notice: 'deleted', ...(manual ? { appleManual: true } : {}) }
       : { phase: 'deleteCleanupFailed', notice: 'deleteStorageFailed' })
   }
 
@@ -376,7 +409,7 @@ export class AccountSession {
   }
 
   joinScope() {
-    if (this.state.phase !== 'signedIn' || !this.stored) return undefined
+    if (this.state.phase !== 'signedIn' || !this.stored || this.pendingDeletion) return undefined
     const signal = this.scope.signal
     return {
       accountId: this.stored.accountId, origin: this.api.origin, signal,
@@ -433,7 +466,7 @@ export class AccountSession {
   }
 
   reload() {
-    if (this.state.phase !== 'signedIn') return Promise.resolve()
+    if (this.state.phase !== 'signedIn' || this.pendingDeletion) return Promise.resolve()
     if (this.directory) return this.directory
     const signal = this.scope.signal
     this.directory = Promise.resolve().then(() => this.loadDirectory(signal)).finally(() => {

@@ -1,6 +1,6 @@
 import { b64uEncode } from '@wechat-cc/protocol'
 import { makeAccountClient, resolveAccountOrigin, type AccountFetch } from './client'
-import { installAccountFixture } from './native'
+import type { AccountSurface } from './native'
 import { PhoneJoinClient } from './join-client'
 import { JOIN_FIXTURE_COMPUTER, offlineWaitingSocket } from './join-fixture'
 import { makeJoinStorage } from './join-storage'
@@ -12,16 +12,18 @@ export function accountFixture(op: unknown): AccountFixture | undefined {
   if (op === 'account-list' || op === 'account-empty' || op === 'account-relogin' || op === 'account-join-waiting' || op === 'account-delete') return op
 }
 
-export function injectAccountFixture(fixture: AccountFixture) {
+export function makeAccountFixture(fixture: AccountFixture): AccountSurface {
   const origin = resolveAccountOrigin('http://127.0.0.1', true)
   const accountId = 'u_example'
   const computerId = fixture === 'account-join-waiting' ? JOIN_FIXTURE_COMPUTER : 'r' + 'a'.repeat(26)
   const refreshToken = 'r'.repeat(43)
-  const userCode = 'ABCD-EFGH'
+  const loginCode = 'ABCD-EFGH'
+  const deleteCode = 'JKLM-NPQR'
   const time = Math.floor(Date.now() / 1000)
   const payload = b64uEncode(new TextEncoder().encode(JSON.stringify({ sub: accountId, exp: time + 900 })))
   const token = 'header.' + payload + '.signature'
-  const reauthToken = 'header.' + payload + '.reauth'
+  const reauthToken = 't'.repeat(43)
+  let reauthBrowserOpened = false
   let reauth = false
   let approved = false
   let deleted = false
@@ -35,6 +37,8 @@ export function injectAccountFixture(fixture: AccountFixture) {
         const bearer = new Headers(request.headers).get('authorization')
         if (reauth && (fixture !== 'account-delete' || bearer !== 'Bearer ' + token)) return json({ error: 'unauthorized' }, 401)
         approved = false
+        reauthBrowserOpened = false
+        const userCode = reauth ? deleteCode : loginCode
         return json({
           device_code: (reauth ? 'v' : 'd').repeat(43), user_code: userCode, verification_uri_complete: origin + '/activate?code=' + userCode,
           interval: 1, expires_in: 300,
@@ -43,14 +47,17 @@ export function injectAccountFixture(fixture: AccountFixture) {
       case '/v1/device/token':
         if (JSON.parse(String(request.body)).device_code !== (reauth ? 'v' : 'd').repeat(43)) throw new Error('fixture_device_code')
         return approved
-          ? json({ access_token: reauth ? reauthToken : token, refresh_token: refreshToken, token_type: 'Bearer', expires_in: 900 })
+          ? reauth
+            ? json({ account_id: accountId, deletion_token: reauthToken, expires_in: 300 })
+            : json({ access_token: token, refresh_token: refreshToken, token_type: 'Bearer', expires_in: 900 })
           : json({ error: 'authorization_pending' }, 400)
       case '/v1/token/refresh': return json({ error: 'invalid_grant' }, 400)
       case '/v1/me':
         if (deleted) return json({ error: 'unauthorized' }, 401)
         if (request.method === 'DELETE') {
           if (fixture !== 'account-delete' || !reauth || !approved ||
-              new Headers(request.headers).get('authorization') !== 'Bearer ' + reauthToken) {
+              new Headers(request.headers).get('authorization') !== 'Bearer ' + token ||
+              JSON.parse(String(request.body)).deletion_token !== reauthToken) {
             return json({ error: 'reauth_required' }, 403)
           }
           deleted = true
@@ -80,11 +87,16 @@ export function injectAccountFixture(fixture: AccountFixture) {
       deleteItemAsync: async () => { joinStored = null },
     }, {}),
   }) : undefined
-  return installAccountFixture({
+  return {
     session, join, deleteEnabled: fixture === 'account-delete',
     openBrowser: async url => {
-      if (url !== origin + '/activate?code=' + userCode) throw new Error('fixture_activation')
-      approved = true
+      if (url !== origin + '/activate?code=' + (reauth ? deleteCode : loginCode)) throw new Error('fixture_activation')
+      if (reauth) reauthBrowserOpened = true
+      else approved = true
     },
-  })
+    ...(fixture === 'account-delete' ? { approveDeletionInFixture: () => {
+      if (!reauthBrowserOpened || !reauth) throw new Error('fixture_browser_not_open')
+      approved = true
+    } } : {}),
+  }
 }

@@ -1,8 +1,9 @@
 import type { Provider } from './accounts'
 import { hash, randomToken, TOKEN_RE } from './crypto'
+import { deviceDeletionGrant, requireReauthEnabled } from './deletion'
 import type { AccountEnv } from './env'
 import { fields, HttpError, json, now, param, reauthTarget, redirect, TTL } from './http'
-import { authenticate, issueTokens, requireSession, type SessionIdentity } from './session'
+import { authenticate, issueTokens, requireBearer, requireSession, type SessionIdentity } from './session'
 import { activationDone, activationEntry, activationPage, reauthActivationEntry, reauthDone } from './views'
 
 const INTERVAL = 5
@@ -13,8 +14,8 @@ export async function deviceCode(req: Request, env: AccountEnv) {
   const body = req.body ? await fields(req) : {}
   if (body.purpose !== undefined && body.purpose !== 'reauth') throw new HttpError('invalid_request')
   const reauth = body.purpose === 'reauth'
-  if (reauth && !req.headers.has('authorization')) throw new HttpError('unauthorized', 401)
-  const originSession = reauth ? (await requireSession(req, env)).id : null
+  if (reauth) requireReauthEnabled(env)
+  const originSession = reauth ? (await requireBearer(req, env)).id : null
   const name = body.client_name
   if (name !== undefined && (typeof name !== 'string' || Array.from(name).length > 60)) {
     throw new HttpError('invalid_request')
@@ -53,6 +54,7 @@ export async function activate(req: Request, env: AccountEnv) {
         FROM device_auth WHERE user_code = ? AND reauth_session_id IS NOT NULL`)
         .bind(code).first<ActivationTarget & { device_hash: string }>()
       if (target) {
+        requireReauthEnabled(env)
         if (target.expired || target.status !== 'pending') throw activationError(target)
         if (manual === null) return reauthActivationEntry(req)
         return redirect('/login?next=' + encodeURIComponent('/activate?reauth=' + target.device_hash))
@@ -154,33 +156,40 @@ async function newActivationForm(req: Request, env: AccountEnv, session: Session
   })
 }
 
-export async function requirePendingReauth(env: AccountEnv, next: string) {
+export const pendingReauth = `SELECT 1 FROM device_auth d JOIN sessions s ON s.id = d.reauth_session_id
+  WHERE d.device_hash = ? AND d.status = 'pending' AND d.reauthenticated_at IS NULL
+    AND d.expires_at > unixepoch() AND s.expires_at > unixepoch()`
+
+export function requirePendingReauth(env: AccountEnv, next: string) {
   const target = reauthTarget(next)
-  if (!target) return
-  const pending = await env.DB.prepare(`SELECT 1 FROM device_auth d JOIN sessions s ON s.id = d.reauth_session_id
-    WHERE d.device_hash = ? AND d.status = 'pending' AND d.expires_at > unixepoch() AND s.expires_at > unixepoch()`)
-    .bind(target).first()
-  if (!pending) throw new HttpError('invalid_user_code')
+  return target ? requireReauthTarget(env, target) : undefined
+}
+
+async function requireReauthTarget(env: AccountEnv, target: string) {
+  requireReauthEnabled(env)
+  if (!await env.DB.prepare(pendingReauth).bind(target).first()) throw new HttpError('invalid_user_code')
 }
 
 export async function approveReauth(req: Request, env: AccountEnv, target: string, provider: Provider, subject: string) {
-  // Resolve the existing identity and settle the pending request atomically.
+  requireReauthEnabled(env)
+  // Only the dedicated exchange recognizes reauthenticated_at. Old Workers see a pending device code.
   const approved = await env.DB.prepare(`WITH owner AS (
       SELECT account_id FROM sessions WHERE id = device_auth.reauth_session_id AND expires_at > unixepoch()
     ), matched AS (
       SELECT account_id FROM identities WHERE provider = ? AND subject = ? AND account_id = (SELECT account_id FROM owner)
     )
-    UPDATE device_auth SET status = CASE WHEN EXISTS (SELECT 1 FROM matched) THEN 'approved' ELSE 'denied' END,
+    UPDATE device_auth SET status = CASE WHEN EXISTS (SELECT 1 FROM matched) THEN 'pending' ELSE 'denied' END,
       account_id = (SELECT account_id FROM matched),
       reauthenticated_at = CASE WHEN EXISTS (SELECT 1 FROM matched) THEN unixepoch() END
-    WHERE device_hash = ? AND status = 'pending' AND expires_at > unixepoch() AND EXISTS (SELECT 1 FROM owner)
-    RETURNING status`).bind(provider, subject, target).first<{ status: string }>()
+    WHERE device_hash = ? AND status = 'pending' AND reauthenticated_at IS NULL
+      AND expires_at > unixepoch() AND EXISTS (SELECT 1 FROM owner)
+    RETURNING reauthenticated_at`).bind(provider, subject, target).first<{ reauthenticated_at: number | null }>()
   if (!approved) throw new HttpError('invalid_user_code')
-  if (approved.status !== 'approved') throw new HttpError('reauth_account_mismatch', 403)
+  if (approved.reauthenticated_at === null) throw new HttpError('reauth_account_mismatch', 403)
   return reauthDone(req)
 }
 
-interface Poll { status: string; expires_at: number; poll_after: number; account_id: string | null; reauth_session_id: string | null }
+interface Poll { status: string; expires_at: number; poll_after: number; account_id: string | null; reauthenticated_at: number | null }
 
 export async function deviceToken(req: Request, env: AccountEnv) {
   const body = await fields(req)
@@ -189,21 +198,30 @@ export async function deviceToken(req: Request, env: AccountEnv) {
     throw new HttpError('unsupported_grant_type')
   }
   if (!TOKEN_RE.test(device)) throw new HttpError('expired_token')
+  if (body.purpose !== undefined && body.purpose !== 'reauth') throw new HttpError('invalid_request')
+  const reauth = body.purpose === 'reauth'
+  if (reauth) requireReauthEnabled(env)
+  const session = reauth ? await requireBearer(req, env) : undefined
+  const scope = session?.id ?? null
   const digest = await hash(device)
   const time = now()
   const db = env.DB
   // Read the previous poll deadline and update it in the same D1 transaction.
   const [prior] = await db.batch<Poll>([
-    db.prepare('SELECT status, expires_at, poll_after, account_id, reauth_session_id FROM device_auth WHERE device_hash = ?').bind(digest),
+    db.prepare('SELECT status, expires_at, poll_after, account_id, reauthenticated_at FROM device_auth WHERE device_hash = ? AND reauth_session_id IS ?').bind(digest, scope),
     db.prepare(`UPDATE device_auth SET poll_after = ? + interval + CASE WHEN poll_after > ? THEN 5 ELSE 0 END,
       interval = interval + CASE WHEN poll_after > ? THEN 5 ELSE 0 END
-      WHERE device_hash = ? AND expires_at > ? AND (status = 'pending' OR (status = 'approved' AND poll_after > ?))`)
-      .bind(time, time, time, digest, time, time),
+      WHERE device_hash = ? AND reauth_session_id IS ? AND expires_at > ? AND (
+        (status = 'pending' AND reauthenticated_at IS NULL) OR
+        ((status = 'approved' OR reauthenticated_at IS NOT NULL) AND status <> 'consumed' AND poll_after > ?)
+      )`)
+      .bind(time, time, time, digest, scope, time, time),
   ])
   const row = prior?.results[0]
   if (!row || row.expires_at <= time || row.status === 'consumed') throw new HttpError('expired_token')
-  if (row.status === 'denied') throw new HttpError(row.reauth_session_id ? 'reauth_account_mismatch' : 'access_denied')
+  if (row.status === 'denied') throw new HttpError(session ? 'reauth_account_mismatch' : 'access_denied')
   if (row.poll_after > time) throw new HttpError('slow_down')
+  if (session && row.reauthenticated_at !== null) return deviceDeletionGrant(env, digest, session)
   if (row.status === 'approved' && row.account_id) return json(await issueTokens(env, row.account_id, digest))
   throw new HttpError('authorization_pending')
 }

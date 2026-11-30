@@ -1,7 +1,7 @@
 import { b64uEncode } from '@wechat-cc/protocol'
 import { accountFor } from './accounts'
 import { equal, hash, hmac, randomToken, TOKEN_RE, utf8 } from './crypto'
-import { approveReauth, requirePendingReauth } from './device'
+import { approveReauth, pendingReauth, requirePendingReauth } from './device'
 import type { AccountEnv } from './env'
 import { continuation, cookie, emailAddress, fields, HttpError, language, now, param, reauthTarget, setCookie, TTL } from './http'
 import { loginMessage, sendMail } from './mail'
@@ -38,6 +38,7 @@ export async function sendCode(req: Request, env: AccountEnv, body: Record<strin
   const email = emailAddress(param(body, 'email'))
   const next = continuation(body.next)
   await requirePendingReauth(env, next)
+  const target = reauthTarget(next)
   const browser = existingBrowser(req) ?? randomToken()
   const id = randomToken()
   const code = sixDigits()
@@ -55,15 +56,17 @@ export async function sendCode(req: Request, env: AccountEnv, body: Record<strin
       SELECT ?, ?, (SELECT id FROM accounts WHERE merge_email = ?), ?, ?, ?, ?, ?, ?
       WHERE (SELECT COUNT(*) < 15 AND COUNT(CASE WHEN browser_hash = ? THEN 1 END) < 5
         FROM email_codes WHERE email = ? AND created_at > ?) AND
-        COALESCE((SELECT sent FROM mail_daily_usage WHERE day = ?), 0) < ?`)
+        COALESCE((SELECT sent FROM mail_daily_usage WHERE day = ?), 0) < ?
+        AND (? IS NULL OR EXISTS (${pendingReauth}))`)
       .bind(id, email, email, codeDigest, linkDigest, browserHash, next, time, time + TTL,
-        browserHash, email, time - HOUR, day, budget),
+        browserHash, email, time - HOUR, day, budget, target ?? null, target ?? null),
     db.prepare(`INSERT INTO mail_daily_usage(day, sent)
       SELECT ?, 1 WHERE EXISTS (SELECT 1 FROM email_codes WHERE id = ?)
       ON CONFLICT(day) DO UPDATE SET sent = sent + 1`).bind(day, id),
     db.prepare('SELECT sent FROM mail_daily_usage WHERE day = ?').bind(day),
   ])
   if (!created?.meta.changes) {
+    await requirePendingReauth(env, next)
     if (Number(daily?.results[0]?.sent ?? 0) >= budget) throw new HttpError('mail_unavailable', 503)
     throw new HttpError('rate_limited', 429, HOUR)
   }
