@@ -17,13 +17,29 @@ public enum PushResolver {
 
   public static func resolve(record: PushKeyRecord?, sealed: Any?, preferred: [String], nowMs: Int64,
                              strings: PushPresenter.Strings, seen: (String) -> Bool) -> PushResolution {
-    guard let rec = record,
-          case .success(let opened) = PushCrypto.open(key: rec.key, sealed: sealed, nowMs: nowMs),
-          let msg = PushMessage.parse(opened.payload) else {
-      return placeholder(record: record, preferred: preferred, strings: strings)
+    if let record, let resolved = authenticated(record, computer: nil, sealed: sealed, preferred: preferred, nowMs: nowMs, strings: strings, seen: seen) {
+      return resolved
     }
+    return placeholder(record: record, preferred: preferred, strings: strings)
+  }
+
+  public static func resolve(computers: [ComputerPushKey]?, legacy: PushKeyRecord?, sealed: Any?, preferred: [String],
+                             nowMs: Int64, strings: PushPresenter.Strings, seen: (String) -> Bool) -> PushResolution {
+    guard let computers else { return resolve(record: legacy, sealed: sealed, preferred: preferred, nowMs: nowMs, strings: strings, seen: seen) }
+    for entry in computers.prefix(10) {
+      if let result = authenticated(entry.record, computer: entry, sealed: sealed, preferred: preferred,
+                                    nowMs: nowMs, strings: strings, seen: seen) { return result }
+    }
+    return placeholder(record: nil, preferred: preferred, strings: strings)
+  }
+
+  private static func authenticated(_ rec: PushKeyRecord, computer: ComputerPushKey?, sealed: Any?, preferred: [String],
+                                    nowMs: Int64, strings: PushPresenter.Strings, seen: (String) -> Bool) -> PushResolution? {
+    guard case .success(let opened) = PushCrypto.open(key: rec.key, sealed: sealed, nowMs: nowMs),
+          let msg = PushMessage.parse(opened.payload) else { return nil }
     let lang = PushPresenter.lang(record: rec.lang, preferred: preferred)
-    let dup = seen(PushDedupe.key(ts: msg.ts, ct: opened.ct))
-    return PushResolution(display: PushPresenter.display(msg, lang: lang, strings: strings), duplicate: dup)
+    let scope = computer.map { "\($0.computerId):\($0.deviceId):" } ?? ""
+    let dup = seen(scope + PushDedupe.key(ts: msg.ts, ct: opened.ct))
+    return PushResolution(display: PushPresenter.display(msg, lang: lang, strings: strings, computer: computer), duplicate: dup)
   }
 }

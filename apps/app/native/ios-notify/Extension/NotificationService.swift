@@ -11,13 +11,14 @@ final class NotificationService: UNNotificationServiceExtension {
   private var fallback: UNNotificationContent?
 
   override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
-    let record = PushKeyStore.load()
+    let computers = PushKeyStore.loadComputers()
+    let record = computers == nil ? PushKeyStore.load() : nil
     let preferred = Locale.preferredLanguages
     let placeholder = content(from: request, PushResolver.placeholder(record: record, preferred: preferred, strings: PushStrings.table))
     lock.lock(); handler = contentHandler; fallback = placeholder; lock.unlock()
 
     let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-    let r = PushResolver.resolve(record: record, sealed: request.content.userInfo["wcc"], preferred: preferred, nowMs: nowMs,
+    let r = PushResolver.resolve(computers: computers, legacy: record, sealed: request.content.userInfo["wcc"], preferred: preferred, nowMs: nowMs,
                                  strings: PushStrings.table) { DedupeStore.seen($0, nowMs: nowMs) }
     deliver(content(from: request, r))
   }

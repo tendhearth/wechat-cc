@@ -65,6 +65,38 @@ final class ResolverTests: XCTestCase {
     XCTAssertEqual(PushResolver.resolve(record: record(), sealed: "x", preferred: [], nowMs: 0, strings: s) { _ in XCTFail(); return false }.display, placeholder)
   }
 
+  func testComputerKeysSelectAuthenticatedComputerAndScopeReplay() throws {
+    let a = "r" + String(repeating: "a", count: 26)
+    let b = "r" + String(repeating: "b", count: 26)
+    let raw = """
+      {"v":2,"entries":[{"computerId":"\(a)","deviceId":"aaaaaaaa","lang":"en","key":"\(Base64URL.encode(record(token: "wrong").key))"},
+        {"computerId":"invalid","deviceId":"cccccccc","lang":"en","key":"invalid"},
+        {"computerId":"\(b)","deviceId":"bbbbbbbb","lang":"zh-Hans","key":"\(Base64URL.encode(record().key))"}]}
+      """
+    let entries = try XCTUnwrap(ComputerPushKey.parse(raw))
+    XCTAssertEqual(entries.count, 2)
+    var seen = Set<String>()
+    func receive(_ name: String, _ keys: [ComputerPushKey]?, legacy: PushKeyRecord? = nil) -> PushResolution {
+      let c = vcase(name)
+      return PushResolver.resolve(computers: keys, legacy: legacy, sealed: c["sealed"], preferred: ["en"], nowMs: (c["now"] as! NSNumber).int64Value,
+                                  strings: s) { !seen.insert($0).inserted }
+    }
+    let first = receive("ok", entries)
+    XCTAssertEqual(first.display.route?["computerId"], b)
+    XCTAssertEqual(first.display.route?["deviceId"], "bbbbbbbb")
+    XCTAssertTrue(first.display.thread?.hasPrefix(b + ":") == true)
+    XCTAssertFalse(first.duplicate)
+    XCTAssertTrue(receive("ok", entries).duplicate)
+    XCTAssertTrue(seen.allSatisfy { $0.hasPrefix(b + ":bbbbbbbb:") })
+    XCTAssertNil(receive("ok", Array(entries.prefix(1))).display.route)
+    XCTAssertNil(receive("stale-past-61min", entries).display.route)
+    XCTAssertNil(receive("ok", [], legacy: record()).display.route)
+    let legacy = receive("ok", nil, legacy: record())
+    XCTAssertNil(legacy.display.route?["computerId"])
+    XCTAssertEqual(legacy.display.category, "th.approval")
+    XCTAssertFalse(legacy.duplicate)
+  }
+
   func testPlaceholderResolutionMatchesTimeoutPath() {
     XCTAssertEqual(PushResolver.placeholder(record: record(lang: "zh-Hans"), preferred: ["en"], strings: s),
                    PushResolution(display: PushPresenter.placeholder(lang: "zh-Hans", strings: s), duplicate: false))

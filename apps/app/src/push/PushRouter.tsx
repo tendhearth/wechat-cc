@@ -1,3 +1,4 @@
+import { authenticatedPushHref, computerNotification, type ComputerTarget } from './computer-target'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useRouter } from 'expo-router'
 import * as Notifications from 'expo-notifications'
@@ -24,9 +25,10 @@ import { targetFromNotification } from './target'
 export function PushRouter() {
   const router = useRouter()
   const lang = useLang()
-  const { pairing } = useSession()
+  const { pairing, computers, multiComputer, pairingEpoch, isCurrent } = useSession()
   const last = Notifications.useLastNotificationResponse()
   const taps = useRef(makeSeenOnce())
+  const previousResponse = useRef<typeof last>(null)
   const banners = useRef(makeSeenOnce())
   const [banner, setBanner] = useState<Banner | null>(null)
   const devTok = useSyncExternalStore(devPushToken.subscribe, devPushToken.get)
@@ -37,28 +39,40 @@ export function PushRouter() {
   const os = Platform.OS === 'ios' ? 'ios' : 'android'
 
   useEffect(() => {
-    if (!last || last.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return
-    if (!taps.current.first(tapKey(last.notification, os))) return
+    if (!last || previousResponse.current === last || last.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return
     const now = notificationTimeMs(last.notification.date, os)
-    const target = targetFromNotification(last.notification, key ? { key, now } : undefined)
+    const resolved = multiComputer && (computers.length || !key) ? computerNotification(last.notification, computers, now) : null
+    const target = resolved ? resolved.target : targetFromNotification(last.notification, key ? { key, now } : undefined)
+    previousResponse.current = last
+    const scope = resolved?.target && `${resolved.target.computerId}:${resolved.target.deviceId}`
+    if (!taps.current.first(tapKey(last.notification, os, scope || undefined))) return
     setBanner(null)
-    router.push(target ? pushOpenHref(target) : '/')
-  }, [last, key, router, os])
+    router.push(resolved?.target ? authenticatedPushHref(resolved.target) : resolved?.missing ? '/computers' : target ? pushOpenHref(target) : '/')
+  }, [last, key, router, os, computers, multiComputer])
 
   useEffect(() => {
     if (os !== 'ios') return   // 安卓没有 app 内横幅:前台也由 Kotlin 发系统通知
     const sub = Notifications.addNotificationReceivedListener(n => {
-      if (!banners.current.first(bannerKey(n, os))) return
+      if (multiComputer && !isCurrent(pairingEpoch)) return
       const now = notificationTimeMs(n.date, os)
-      setBanner(bannerFrom(n, lang, key ? { key, now } : undefined))
+      if (multiComputer && (computers.length || !key)) {
+        const resolved = computerNotification(n, computers, now)
+        if (!banners.current.first(`${resolved.target?.computerId ?? ''}:${bannerKey(n, os)}`)) return
+        const neutral = bannerFrom(null, lang)
+        setBanner(resolved.target
+          ? { title: Array.from(resolved.title).slice(0, 80).join(''), body: Array.from(resolved.body).slice(0, 240).join(''), target: resolved.target }
+          : neutral)
+        return
+      }
+      if (banners.current.first(bannerKey(n, os))) setBanner(bannerFrom(n, lang, key ? { key, now } : undefined))
     })
     return () => sub.remove()
-  }, [lang, key, os])
+  }, [lang, key, os, computers, multiComputer, pairingEpoch, isCurrent])
 
   const close = useCallback(() => setBanner(null), [])
   if (!banner) return null
   return (
     <PushBanner banner={banner} openLabel={t(lang, 'push.bannerOpen')} onClose={close}
-      onOpen={() => { const b = banner; setBanner(null); router.push(b.target ? pushOpenHref(b.target) : '/') }} />
+      onOpen={() => { const b = banner; setBanner(null); router.push(b.target ? ('computerId' in b.target ? authenticatedPushHref(b.target as ComputerTarget) : pushOpenHref(b.target)) : '/') }} />
   )
 }

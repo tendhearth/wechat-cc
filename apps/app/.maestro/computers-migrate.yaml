@@ -1,0 +1,20 @@
+appId: com.tendhearth.app
+env:
+  COMPUTER_FIXTURE: computers-legacy
+---
+- runFlow: subflows/_computers-setup.yaml
+- tapOn:
+    id: computer-switcher
+- assertVisible:
+    id: paired-computer-0
+- assertNotVisible:
+    id: paired-computer-1
+- tapOn:
+    id: paired-computer-0
+- openLink: tendhearth://dev-e2e?op=computer-push-home
+- runFlow: subflows/_open-link-guard.yaml
+- extendedWaitUntil:
+    visible: Home Mac task
+    timeout: 15000
+- assertVisible:
+    id: progress-status

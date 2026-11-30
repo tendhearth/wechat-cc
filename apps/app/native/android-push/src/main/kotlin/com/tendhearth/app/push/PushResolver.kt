@@ -19,11 +19,30 @@ object PushResolver {
     strings: Map<String, Map<String, String>>,
     seen: (String) -> Boolean,
   ): PushResolution {
-    if (record == null || wcc == null) return placeholder(record, systemTag, strings)
-    val opened = PushCrypto.open(record.key, wcc, nowMs) as? PushOpenResult.Ok ?: return placeholder(record, systemTag, strings)
-    val msg = PushMessage.parse(opened.payload) ?: return placeholder(record, systemTag, strings)
+    return authenticated(record, null, wcc, systemTag, nowMs, strings, seen, withProof = false) ?: placeholder(record, systemTag, strings)
+  }
+
+  fun resolve(
+    computers: List<ComputerPushKey>?, legacy: PushKeyRecord?, wcc: String?, systemTag: String,
+    nowMs: Long, strings: Map<String, Map<String, String>>, seen: (String) -> Boolean,
+  ): PushResolution {
+    if (computers == null) return authenticated(legacy, null, wcc, systemTag, nowMs, strings, seen) ?: placeholder(legacy, systemTag, strings)
+    for (entry in computers.take(10)) {
+      authenticated(entry.record, entry, wcc, systemTag, nowMs, strings, seen)?.let { return it }
+    }
+    return placeholder(null, systemTag, strings)
+  }
+
+  private fun authenticated(
+    record: PushKeyRecord?, computer: ComputerPushKey?, wcc: String?, systemTag: String,
+    nowMs: Long, strings: Map<String, Map<String, String>>, seen: (String) -> Boolean, withProof: Boolean = true,
+  ): PushResolution? {
+    if (record == null || wcc == null) return null
+    val opened = PushCrypto.open(record.key, wcc, nowMs) as? PushOpenResult.Ok ?: return null
+    val msg = PushMessage.parse(opened.payload) ?: return null
     val lang = PushPresenter.lang(record.lang, systemTag)
-    val dup = seen(PushDedupe.key(msg.ts, opened.ct))
-    return PushResolution(PushPresenter.display(msg, lang, strings), dup)
+    val scope = computer?.let { "${it.computerId}:${it.deviceId}:" } ?: ""
+    val dup = seen(scope + PushDedupe.key(msg.ts, opened.ct))
+    return PushResolution(PushPresenter.display(msg, lang, strings, computer, wcc.takeIf { withProof }, nowMs), dup)
   }
 }

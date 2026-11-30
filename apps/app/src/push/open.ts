@@ -1,3 +1,4 @@
+import { deliveryHref, deliveryProof } from './computer-target'
 import { setPendingLink, systemPairLink } from '../net/system-link'
 import { pushOpenHref } from './route'
 import { targetFromParams } from './target'
@@ -15,7 +16,7 @@ const obj = (x: unknown): Record<string, unknown> | null => (typeof x === 'objec
  * 外面来的 /pair ⇒ 去掉查询串的 /pair。分享扩展的 dataUrl=… ⇒ /share。其余路径原样放行。
  */
 let pairSeq = 0
-export function rewriteSystemPath(path: string, dev: boolean, stash: (raw: string) => void = setPendingLink, e2e = false): string {
+export function rewriteSystemPath(path: string, dev: boolean, stash: (raw: string) => void = setPendingLink, e2e = false, multi = false): string {
   // 配对链接(plan 7a):原链接进暂存格(令牌不进路由参数),去配对页;序号让 app 已在配对页时也能重新触发。
   // e2e:真机验收构建(src/e2e-build.ts)—— 配对链接与 dev-e2e 页按开发构建处理;dev-push-key 仍只认 __DEV__。
   const pair = systemPairLink(path, dev || e2e)
@@ -39,6 +40,11 @@ export function rewriteSystemPath(path: string, dev: boolean, stash: (raw: strin
   let target
   try {
     const sp = new URLSearchParams(query)
+    if (multi && sp.has('proof')) {
+      const proof = deliveryProof(sp)
+      return proof ? deliveryHref(proof) : '/'
+    }
+    if (sp.has('computerId')) return '/'
     target = targetFromParams({ kind: sp.get('kind') ?? undefined, taskId: sp.get('taskId') ?? undefined, requestId: sp.get('requestId') ?? undefined })
   } catch {
     return '/'
@@ -64,9 +70,9 @@ function parts(n: unknown): { id: string; date: number; sources: (Record<string,
 }
 
 /** 点击去重键(裁决 C5):identifier + 送达毫秒。collapse-id = taskId,同一件事的新通知 identifier 相同、时刻不同。 */
-export function tapKey(n: unknown, os: Os): string {
+export function tapKey(n: unknown, os: Os, scope?: string): string {
   const p = parts(n)
-  return `${p.id}:${notificationTimeMs(p.date, os)}`
+  return `${scope ? scope + ':' : ''}${p.id}:${notificationTimeMs(p.date, os)}`
 }
 
 /**

@@ -1,0 +1,30 @@
+appId: com.tendhearth.app
+env:
+  COMPUTER_FIXTURE: computers-two
+---
+- runFlow: subflows/_computers-setup.yaml
+- tapOn:
+    id: topbar-settings
+- scrollUntilVisible:
+    element:
+      id: settings-unpair
+- tapOn:
+    id: settings-unpair
+- tapOn: "解除这台电脑的配对|Unpair this computer"
+- extendedWaitUntil:
+    visible:
+      id: paired-computers
+    timeout: 15000
+- assertNotVisible: Home Mac
+- assertVisible: Studio Mac
+- tapOn:
+    id: paired-computer-0
+- assertVisible: Studio Mac
+- openLink: tendhearth://dev-e2e?op=computer-push-home
+- runFlow: subflows/_open-link-guard.yaml
+- extendedWaitUntil:
+    visible:
+      id: paired-computers
+    timeout: 15000
+- assertNotVisible: Home Mac task
+- assertNotVisible: Studio Mac task

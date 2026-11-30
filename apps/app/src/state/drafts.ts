@@ -3,20 +3,20 @@ import type { PickedImage } from './image-upload'
 import { uuid } from '../net/uuid'
 
 // 交办草稿只存内存,按 matter 参数分开('new' = 新事项)。
-const drafts = new Map<string, string>()
-const revisions = new Map<string, number>()
+let drafts = new Map<string, string>()
+let revisions = new Map<string, number>()
 let revision = 0
 let draftOwner: string | undefined
 export type DraftStamp = { owner: string; revision: number }
 /** A process-owned revision distinguishes retyped identical text from the submitted draft. */
 export const getDraftStamp = (key: string): DraftStamp => ({ owner: draftOwner ??= uuid(), revision: revisions.get(key) ?? revision })
 export const sameDraftStamp = (a: DraftStamp | undefined, b: DraftStamp) => !!a && a.owner === b.owner && a.revision === b.revision
-const requestIds = new Map<string, { text: string; id: string }>()
+let requestIds = new Map<string, { text: string; id: string }>()
 // 带图时那份草稿的材料草稿 id(2026-10-06):选图起就定下,发成功(deleteDraft)才换 —— 重发 / 续传都落在同一个草稿下。
-const materialDrafts = new Map<string, string>()
+let materialDrafts = new Map<string, string>()
 export const materialDraftId = (key: string): string => { let id = materialDrafts.get(key); if (!id) { id = uuid(); materialDrafts.set(key, id) } return id }
 // 分享进来的图(2026-10-18):分享页读好放这里,对话页 / 交办页挂载时取走,接着就是那一屏自己的图。换配对一起清。
-const draftImages = new Map<string, PickedImage[]>()
+let draftImages = new Map<string, PickedImage[]>()
 export const putDraftImages = (key: string, images: PickedImage[]) => { if (images.length) draftImages.set(key, images); else draftImages.delete(key) }
 export const peekDraftImages = (key: string): PickedImage[] => draftImages.get(key) ?? []
 export const dropDraftImages = (key: string) => { draftImages.delete(key) }
@@ -35,19 +35,37 @@ export const pairingGen = () => gen
 /** 配对身份(不含令牌):同一台电脑、同一台设备 ⇒ 同一个键。 */
 export const pairingScopeKey = (p: PairingRecord | null): string => (p ? `live:${p.daemonId}:${p.deviceId}` : 'none')
 /** BackendProvider 在建后端时同步调用(可能在 render 里):清是同步的,通知订阅者推到微任务,不在别人 render 中途 setState。 */
-export function setPairingScope(key: string): void {
+const saved = new Map<string, {
+  drafts: typeof drafts; revisions: typeof revisions; requestIds: typeof requestIds
+  materialDrafts: typeof materialDrafts; draftImages: typeof draftImages; replied: typeof replied; receipts: readonly Receipt[]
+}>()
+export const invalidateDraftCallbacks = () => { gen++ }
+export const discardPairingDrafts = (key: string) => { saved.delete(key) }
+
+export function setPairingScope(key: string, retain = false): void {
   if (scope === key) return
-  const first = scope === undefined
+  const previous = scope
   scope = key
-  if (first) return
+  if (previous === undefined) return
   gen++
-  revision++; revisions.clear()
-  drafts.clear(); requestIds.clear(); materialDrafts.clear(); draftImages.clear(); replied.clear()
-  if (receipts.length) { receipts = []; queueMicrotask(notifyReceipts) }
+  revision++
+  if (retain && previous !== 'none') {
+    saved.set(previous, { drafts, revisions, requestIds, materialDrafts, draftImages, replied, receipts })
+  }
+  const next = retain ? saved.get(key) : undefined
+  saved.delete(key)
+  drafts = next?.drafts ?? new Map()
+  revisions = next?.revisions ?? new Map()
+  requestIds = next?.requestIds ?? new Map()
+  materialDrafts = next?.materialDrafts ?? new Map()
+  draftImages = next?.draftImages ?? new Map()
+  replied = next?.replied ?? new Set()
+  const nextReceipts = next?.receipts ?? []
+  if (receipts.length || nextReceipts.length) { receipts = nextReceipts; queueMicrotask(notifyReceipts) }
 }
 
 // 已知 daemon 回复过的 requestId(对话页):永不再拿它重发 —— daemon 的去重表会过期,过期后同一个 id 会再说一遍。
-const replied = new Set<string>()
+let replied = new Set<string>()
 const REPLIED_MAX = 200
 export const isReplied = (id: string) => replied.has(id)
 export function markReplied(id: string, atGen: number = gen): void {

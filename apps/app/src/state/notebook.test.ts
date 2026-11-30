@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { NotebookEntryT, NotebookPageQueryT, NotebookPageResponseT } from '@wechat-cc/protocol'
 import type { Backend } from '../backend/types'
 import { notebookStorage } from '../net/notebook-storage'
-import { makeNotebook } from './notebook-store'
+import { makeNotebook, makeNotebookDrafts } from './notebook-store'
 
 const disk = vi.hoisted(() => new Map<string, string>())
 const setItem = vi.hoisted(() => vi.fn(async (key: string, value: string) => { disk.set(key, value) }))
@@ -121,4 +121,23 @@ it('keeps the original queue until the receipt is durable and prunes the receipt
   await storage.savePage({ ...page(today), entries: [receipt] })
   expect(await storage.loadReceipts()).toEqual([])
   expect((await storage.loadPage())?.entries).toEqual([receipt])
+})
+
+it('retains notebook drafts and a pending write only for their credential during a switch', async () => {
+  const aDrafts = makeNotebookDrafts(), bDrafts = makeNotebookDrafts()
+  let ownsScreen = true
+  const a = makeNotebook(backend(async () => page(today), false), 'a', () => ownsScreen, true, aDrafts)
+  await a.refresh()
+  a.setDraft('pending A')
+  a.write(() => false)
+  a.setDraft('draft A')
+  ownsScreen = false
+  a.setDraft('late callback')
+  const b = makeNotebook(backend(async () => page(today), false), 'b', active, true, bDrafts)
+  expect(b.getSnapshot()).toMatchObject({ draft: '', pending: [] })
+  b.setDraft('draft B')
+  const reopened = makeNotebook(backend(async () => page(today), false), 'a', active, true, aDrafts)
+  expect(reopened.getSnapshot().draft).toBe('draft A')
+  expect(reopened.getSnapshot().pending.map(row => row.body)).toEqual(['pending A'])
+  expect(b.getSnapshot().draft).toBe('draft B')
 })

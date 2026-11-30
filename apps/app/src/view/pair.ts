@@ -87,8 +87,8 @@ export function confirmCheckCode(link: ParsedLink): string {
  * 链接谁都能铸(官方中继共用),从聊天 / Safari 点开就到这张卡 —— 已经连着另一台电脑时必须明说会换掉,
  * 免得点一下就把现在的配对顶掉。同一台电脑(daemon id 相同)重配不算换。
  */
-export function confirmCard(link: ParsedLink, pairing: PairingRecord | null): { checkCode: string; replaces: boolean } {
-  return { checkCode: confirmCheckCode(link), replaces: !!pairing && pairing.daemonId !== link.daemonId }
+export function confirmCard(link: ParsedLink, pairing: PairingRecord | null, multi = false): { checkCode: string; replaces: boolean } {
+  return { checkCode: confirmCheckCode(link), replaces: !!pairing && (multi ? pairing.daemonId === link.daemonId : pairing.daemonId !== link.daemonId) }
 }
 
 /**

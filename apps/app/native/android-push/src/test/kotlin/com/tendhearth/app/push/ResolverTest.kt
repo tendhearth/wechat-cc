@@ -74,6 +74,35 @@ class ResolverTest {
     }
   }
 
+  @Test fun computerKeysSelectAuthenticatedComputerAndScopeReplay() {
+    val a = "r" + "a".repeat(26)
+    val b = "r" + "b".repeat(26)
+    val entries = requireNotNull(ComputerPushKey.parse("""
+      {"v":2,"entries":[{"computerId":"$a","deviceId":"aaaaaaaa","lang":"en","key":"${java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(record(token = "wrong").key)}"},
+        {"computerId":"invalid","deviceId":"cccccccc","lang":"en","key":"invalid"},
+        {"computerId":"$b","deviceId":"bbbbbbbb","lang":null,"key":"${java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(record().key)}"}]}
+    """.trimIndent()))
+    assertEquals(2, entries.size)
+    val seen = mutableSetOf<String>()
+    fun receive(name: String, keys: List<ComputerPushKey>?, legacy: PushKeyRecord? = null): PushResolution {
+      val c = case(name)
+      return PushResolver.resolve(keys, legacy, c.getJSONObject("sealed").toString(), "en", c.getLong("now"), strings) { !seen.add(it) }
+    }
+
+    val first = receive("ok", entries)
+    assertTrue(first.display.deepLink!!.contains("computerId=$b&deviceId=bbbbbbbb&proof="))
+    assertFalse(first.duplicate)
+    assertTrue(receive("ok", entries).duplicate)
+    assertTrue(seen.all { it.startsWith("$b:bbbbbbbb:") })
+    assertEquals(null, receive("ok", entries.take(1)).display.deepLink)
+    assertEquals(null, receive("stale-past-61min", entries).display.deepLink)
+    assertEquals(null, receive("ok", emptyList(), record()).display.deepLink)
+    val legacy = receive("ok", null, record())
+    assertFalse(legacy.display.deepLink!!.contains("computerId"))
+    assertFalse(legacy.duplicate)
+    assertTrue(first.display.notificationId != legacy.display.notificationId)
+  }
+
   @Test fun placeholderUsesRecordLang() {
     assertEquals(PushResolution(PushPresenter.placeholder("zh-Hans", strings), false), PushResolver.placeholder(record(lang = "zh-Hans"), "en", strings))
   }

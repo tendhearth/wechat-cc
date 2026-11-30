@@ -1,5 +1,9 @@
-import { useEffect, useState } from 'react'
-import { useLocalSearchParams, useRouter } from 'expo-router'
+import { pushDedupeKey } from '@wechat-cc/protocol'
+import { makeSeenOnce } from '../push/open'
+import { authenticateDelivery, credentialTag, deliveryProof, dropPushTicket, pushTicket, type ComputerTarget } from '../push/computer-target'
+import { sameCredential } from '../net/computer-pairings'
+import { useEffect, useRef, useState } from 'react'
+import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router'
 import { View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t } from '../i18n'
@@ -19,7 +23,73 @@ import { useTheme } from '../ui/useTheme'
 // 再推批准页 / 进展页(返回键回到此刻),那两页打开时还会再拉新(已处理的批准显示「已处理」)。
 // 这一页从不提交任何东西。
 export default function PushOpen() {
-  const { c } = useTheme()
+  const { multiComputer, computers } = useSession()
+  const params = useLocalSearchParams<{ ticket?: string; proof?: string; computerId?: string }>()
+  return multiComputer && (computers.length > 0 || params.ticket || params.proof || params.computerId) ? <ComputerPushOpen /> : <LegacyPushOpen />
+}
+
+const handledDeliveries = makeSeenOnce()
+
+function ComputerPushOpen() {
+  const { computers, selectComputer, isCurrent } = useSession()
+  const { backend, boundPairing, boundEpoch } = useBackendCtx()
+  const params = useLocalSearchParams<Record<string, string>>()
+  const router = useRouter()
+  const focused = useIsFocused()
+  const lang = useLang()
+  const [selected, setSelected] = useState<{ key: string; target: ComputerTarget; record: NonNullable<typeof boundPairing>; delivery?: string; ticket?: string } | null>(null)
+  const [gone, setGone] = useState(false)
+  const fetching = useRef<{ key: string; epoch: number } | undefined>(undefined)
+  const key = JSON.stringify(params)
+  const current = useRef({ computers, selectComputer, isCurrent })
+  current.current = { computers, selectComputer, isCurrent }
+  useEffect(() => {
+    if (!focused) return
+    let alive = true
+    setGone(false)
+    const values = JSON.parse(key) as Record<string, string>
+    const ticket = values.ticket
+    const proof = deliveryProof(new URLSearchParams(values))
+    const L = current.current
+    const target = ticket ? pushTicket(ticket) : proof ? authenticateDelivery(L.computers, proof.proof, proof.receivedAt, proof)?.target : undefined
+    const record = target && L.computers.find(p => p.daemonId === target.computerId && p.deviceId === target.deviceId && credentialTag(p) === target.credentialTag)
+    if (!target || !record) {
+      if (ticket) dropPushTicket(ticket)
+      router.dismissTo(proof?.computerId || ticket ? '/computers' : '/')
+      return
+    }
+    const delivery = proof ? `${target.computerId}:${target.credentialTag}:${pushDedupeKey(proof.receivedAt, proof.proof)}` : undefined
+    void L.selectComputer(target.computerId).then(ok => {
+      if (!alive) return
+      if (ok) setSelected({ key, target, record, delivery, ticket })
+      else router.dismissTo('/computers')
+    }).catch(() => { if (alive) router.dismissTo('/computers') })
+    return () => { alive = false }
+  }, [key, focused, router])
+
+  useEffect(() => {
+    if (!focused || selected?.key !== key) return
+    if (fetching.current?.key === key && fetching.current.epoch !== boundEpoch) { router.dismissTo('/'); return }
+    const record = selected.record
+    if (!computers.some(p => sameCredential(p, record))) { router.dismissTo('/computers'); return }
+    if (!boundPairing || !sameCredential(boundPairing, record) || !isCurrent(boundEpoch)) return
+    fetching.current = { key, epoch: boundEpoch }
+    let alive = true
+    void resolvePushRoute(selected.target, id => backend.matter(id, lang)).then(r => {
+      if (!alive || !current.current.isCurrent(boundEpoch)) return
+      if (selected.ticket) dropPushTicket(selected.ticket)
+      if (selected.delivery && !handledDeliveries.first(selected.delivery)) { router.dismissTo('/'); return }
+      if (r.kind === 'gone') { setGone(true); return }
+      router.dismissTo('/')
+      const href = hrefFor(r)
+      if (href !== '/') router.push(href)
+    })
+    return () => { alive = false }
+  }, [key, focused, selected, computers, boundPairing, boundEpoch, backend, lang, router, isCurrent])
+  return <PushOpening gone={gone} />
+}
+
+function LegacyPushOpen() {
   const lang = useLang()
   const router = useRouter()
   const params = useLocalSearchParams<Record<string, string | string[]>>()
@@ -45,6 +115,13 @@ export default function PushOpen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, backend, seenWelcome, router])
 
+  return <PushOpening gone={gone} />
+}
+
+function PushOpening({ gone }: { gone: boolean }) {
+  const { c } = useTheme()
+  const lang = useLang()
+  const router = useRouter()
   return (
     <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: c.paper }}>
       <View style={{ flex: 1, padding: space.xl, gap: space.l, justifyContent: 'center' }}>

@@ -5,7 +5,10 @@ import { act, createElement, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeCredentialStore, PAIRING_KEY, type SecureStoreLike } from '../net/credentials'
 import type { PairingRecord } from '../net/pairing'
-import { INPUT_JOURNAL_KEY, makeInputJournal } from './input-journal'
+import { makeComputerPairings, PAIRING_INDEX } from '../net/computer-pairings'
+import { testPairing } from '../net/computer-pairings.test-support'
+import { getDraft, pairingGen, putReceipt, setDraft, listReceipts } from './drafts'
+import { INPUT_JOURNAL_KEY, makeComputerInputJournal, makeInputJournal } from './input-journal'
 import { matterInputState } from './matter-inputs'
 import { SessionProvider, useSession } from './session'
 // 系统语言是设备边界;session.tsx 用的是真 LangOverrideCtx。
@@ -30,11 +33,11 @@ function fixture() {
 let session!: ReturnType<typeof useSession>
 const roots: Array<ReturnType<typeof createRoot>> = []
 const push = { clear: vi.fn(async () => {}) }
-async function mount(f: ReturnType<typeof fixture>) {
+async function mount(f: ReturnType<typeof fixture>, multi?: ReturnType<typeof makeComputerPairings>) {
   const el = document.createElement('div'); document.body.appendChild(el)
   const root = createRoot(el); roots.push(root)
   const Probe = () => { session = useSession(); return createElement('span', null, `${session.ready}:${session.loadError}`) }
-  await act(async () => { root.render(createElement(SessionProvider, { store: f.store, push, inputs: f.journal(), children: createElement(Probe) })); await new Promise(r => setTimeout(r,0)) })
+  await act(async () => { root.render(createElement(SessionProvider, { store: f.store, push, multi, inputs: multi ? makeComputerInputJournal(f.ss, hash, {}) : f.journal(), children: createElement(Probe) })); await new Promise(r => setTimeout(r,0)) })
   await act(async () => { await new Promise(r => setTimeout(r,0)) })
   return root
 }
@@ -99,4 +102,95 @@ describe('real Session + credential store + durable journal transitions', () => 
     expect(session.pairing).toEqual(A); expect(session.pairingTransition).toBe(false); expect(session.pairingEpoch).toBeGreaterThan(epoch)
     expect(matterInputState.all()[0]?.requestId).toBe(row.requestId); expect(JSON.parse(f.disk.get(PAIRING_KEY)!)).toEqual(A)
   })
+})
+
+describe('multi-computer session', () => {
+  it('stops the old backend before committing selection and keeps same-id drafts and receipts in their own generations', async () => {
+    const f = fixture()
+    const multi = makeComputerPairings(f.ss)
+    const other = testPairing('c')
+    await multi.save(other); await multi.select(A.daemonId)
+    await mount(f, multi)
+    setDraft('same-task', 'A draft')
+    await act(async () => { await matterInputState.prepare('same-task', 'A receipt', 'r', undefined, true) })
+    const oldEpoch = session.pairingEpoch
+    const oldDraftGeneration = pairingGen()
+    const stop = vi.fn()
+    session.bindStop(stop)
+    const reached = gate(), release = gate()
+    f.afterWrite(async (key, value) => {
+      if (key === PAIRING_INDEX && JSON.parse(value).activeComputerId === other.daemonId) {
+        expect(stop).toHaveBeenCalledTimes(1)
+        expect(session.isCurrent(oldEpoch)).toBe(false)
+        reached.resolve()
+        await release.promise
+      }
+    })
+    let switchToOther!: Promise<boolean>
+    await act(async () => { switchToOther = session.selectComputer(other.daemonId); await reached.promise })
+    putReceipt({ requestId: 'late-A', at: 0, localAt: 0, text: 'late-A' }, oldDraftGeneration)
+    await act(async () => { release.resolve(); expect(await switchToOther).toBe(true) })
+    f.afterWrite(undefined)
+    expect(session.pairing?.daemonId).toBe(other.daemonId)
+    expect(getDraft('same-task')).toBe('')
+    expect(listReceipts()).toEqual([])
+    expect(matterInputState.all()).toEqual([])
+    setDraft('same-task', 'B draft')
+    await act(async () => { await matterInputState.prepare('same-task', 'B receipt', 'r', undefined, true) })
+    await act(async () => { expect(await session.selectComputer(A.daemonId)).toBe(true) })
+    expect(getDraft('same-task')).toBe('A draft')
+    expect(matterInputState.all().map(r => r.rawText)).toEqual(['A receipt'])
+    await act(async () => { await session.forgetPairing(A) })
+    expect(session.computers).toEqual([other])
+    expect(getDraft('same-task')).toBe('B draft')
+    expect(matterInputState.all().map(r => r.rawText)).toEqual(['B receipt'])
+    expect(push.clear).not.toHaveBeenCalled()
+  })
+})
+
+it('keeps a committed replacement offline when index readback is uncertain until a retry recovers it', async () => {
+  const f = fixture()
+  let unreadable = false
+  const storage: SecureStoreLike = {
+    ...f.ss,
+    async getItemAsync(key) {
+      if (unreadable && key === PAIRING_INDEX) throw new Error('readback')
+      return f.ss.getItemAsync(key)
+    },
+  }
+  const multi = makeComputerPairings(storage)
+  await mount(f, multi)
+  const initial = session.pairingEpoch
+  f.afterWrite(async (key, raw) => {
+    if (key === PAIRING_INDEX && JSON.parse(raw).activeComputerId === C.daemonId) unreadable = true
+  })
+  await act(async () => { await expect(session.setPaired(C)).rejects.toThrow('pairing_commit_uncertain') })
+  expect(session.ready).toBe(false)
+  expect(session.loadError).toBe(true)
+  expect(session.isCurrent(initial)).toBe(false)
+  unreadable = false
+  await act(async () => { session.retryLoad(); await new Promise(r => setTimeout(r, 0)) })
+  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+  expect(session.ready).toBe(true)
+  expect(session.pairing).toEqual(C)
+})
+
+const C = testPairing('c')
+
+it('contains a damaged legacy input journal to its original migrated computer', async () => {
+  const f = fixture()
+  f.disk.set(INPUT_JOURNAL_KEY, '{bad-pointer')
+  const multi = makeComputerPairings(f.ss)
+  await multi.load()
+  await multi.save(C)
+  await multi.select(A.daemonId)
+  await mount(f, multi)
+  expect(matterInputState.recovery().phase).toBe('error')
+  await act(async () => { expect(await session.selectComputer(C.daemonId)).toBe(true) })
+  expect(matterInputState.recovery().phase).toBe('ready')
+  await act(async () => { await matterInputState.prepare('same-task', 'B original', undefined, undefined, true) })
+  await act(async () => { expect(await session.selectComputer(A.daemonId)).toBe(true) })
+  expect(matterInputState.recovery().phase).toBe('error')
+  await act(async () => { expect(await session.selectComputer(C.daemonId)).toBe(true) })
+  expect(matterInputState.all()[0]?.rawText).toBe('B original')
 })

@@ -3,7 +3,7 @@ import * as Notifications from 'expo-notifications'
 import * as SecureStore from 'expo-secure-store'
 import { Linking, Platform } from 'react-native'
 import { t, type Lang } from '../i18n'
-import { makePushKeyStore, PUSH_KEY_SERVICE } from './key-store'
+import { makeComputerPushKeys, makePushKeyStore, PUSH_KEY_SERVICE } from './key-store'
 import { permState, type PermissionState } from './register'
 
 // expo-notifications 与钥匙串的真实例。纯逻辑在 register.ts / key-store.ts。日志只有步骤名与错误类名。
@@ -16,14 +16,16 @@ export const apnsEnv: 'development' | 'production' = extra.apnsEnv === 'producti
  * (与通知扩展共享,app.config.js 算出)、AFTER_FIRST_UNLOCK(扩展要在锁屏时、首次解锁之后读)。
  * 安卓没有 access group;Kotlin 服务按 service + 键名读同一份 expo-secure-store。
  */
-export const pushKeys = makePushKeyStore(SecureStore, {
+const options = {
   shared: {
     keychainService: PUSH_KEY_SERVICE,
     keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
     ...(Platform.OS === 'ios' && typeof extra.keychainGroup === 'string' ? { accessGroup: extra.keychainGroup } : {}),
   },
   local: { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK },
-})
+}
+export const pushKeys = makePushKeyStore(SecureStore, options)
+export const computerPushKeys = makeComputerPushKeys(SecureStore, options)
 
 const devLog = (l: string) => { if (__DEV__) console.log(`[push] ${l}`) }
 

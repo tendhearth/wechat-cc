@@ -41,10 +41,7 @@ export type Hash = (text: string) => Promise<string>
 /** Complete credential identity; no plaintext credential is persisted or used as a key. */
 export const inputPairingScope = (p: PairingRecord, hash: Hash) => hash(JSON.stringify(['tendhearth/input/v1', p.relayHost, p.relayUrl, p.daemonId, p.deviceId, p.deviceToken]))
 const bytes = (s: string) => new TextEncoder().encode(s).length
-const bodyKey = (slot: number, bank: number) => `${INPUT_JOURNAL_KEY}.body.${slot}.${bank}`
-const indexKey = (bank: number) => `${INPUT_JOURNAL_KEY}.index.${bank}`
 const rowKey = (r: Pick<StoredInput, 'taskId' | 'requestId'>) => JSON.stringify([r.taskId, r.requestId])
-const refKey = (r: BodyRef) => bodyKey(r.slot, r.bank)
 function split(s: string): string[] {
   const chunks: string[] = []; let part = '', size = 0
   for (const cp of s) {
@@ -67,13 +64,17 @@ export interface InputJournal {
   load(scope: string, current: () => boolean): Promise<StoredInput[]>
   write(scope: string, rows: readonly StoredInput[], current: () => boolean): Promise<void>
   clear(current: () => boolean): Promise<void>
+  remove?(scope: string): Promise<void>
 }
 /**
  * Immutable per-row original + small versioned status index. Updating a receipt never rewrites
  * its 20k body. Commit pointer is written last; incomplete chunks/index are never accepted.
  * Fixed slots/banks and prewritten chunk-count headers bound and expose crash orphans for cleanup.
  */
-export function makeInputJournal(ss: SecureStoreLike, hash: Hash, opts: Record<string, unknown> = {}): InputJournal {
+export function makeInputJournal(ss: SecureStoreLike, hash: Hash, opts: Record<string, unknown> = {}, prefix = INPUT_JOURNAL_KEY): InputJournal {
+  const bodyKey = (slot: number, bank: number) => `${prefix}.body.${slot}.${bank}`
+  const indexKey = (bank: number) => `${prefix}.index.${bank}`
+  const refKey = (r: BodyRef) => bodyKey(r.slot, r.bank)
   let committed: Commit | null = null
   let refs = new Map<string, BodyRef>()
   let bodies = new Map<string, string>()
@@ -133,14 +134,14 @@ export function makeInputJournal(ss: SecureStoreLike, hash: Hash, opts: Record<s
     check(current); return text
   }
   async function tombstone(current: () => boolean) {
-    check(current); await ss.setItemAsync(INPUT_JOURNAL_KEY, JSON.stringify({ v: 1, state: 'empty' }), opts); check(current)
+    check(current); await ss.setItemAsync(prefix, JSON.stringify({ v: 1, state: 'empty' }), opts); check(current)
     committed = null; refs = new Map(); bodies = new Map()
   }
   return {
     hash,
     async load(scope, current) {
       check(current)
-      const raw = await ss.getItemAsync(INPUT_JOURNAL_KEY, opts); check(current)
+      const raw = await ss.getItemAsync(prefix, opts); check(current)
       let p: z.infer<typeof Pointer> | null = null
       if (raw !== null) try { p = Pointer.parse(JSON.parse(raw)) } catch { throw new InputJournalError('input_recovery') }
       if (!p || p.state === 'empty' || p.scope !== scope) {
@@ -206,7 +207,7 @@ export function makeInputJournal(ss: SecureStoreLike, hash: Hash, opts: Record<s
       if (bytes(index) > INDEX_MAX_BYTES) throw new InputJournalError('input_capacity')
       const chunks = await writeChunks(indexKey(bank), index, INDEX_MAX_CHUNKS, current)
       const pointer: Commit = { v: 1, state: 'committed', scope, bank, chunks, bytes: bytes(index), sha256: await hash(index) }
-      check(current); await ss.setItemAsync(INPUT_JOURNAL_KEY, JSON.stringify(pointer), opts); check(current)
+      check(current); await ss.setItemAsync(prefix, JSON.stringify(pointer), opts); check(current)
       const oldRefs = refs; committed = pointer; refs = nextRefs; bodies = nextBodies
       // Only removed originals need cleanup here; ordinary receipt updates do no body I/O.
       const keep = new Set([...refs.values()].map(refKey))
@@ -215,5 +216,51 @@ export function makeInputJournal(ss: SecureStoreLike, hash: Hash, opts: Record<s
       }
     },
     async clear(current) { await tombstone(current); await cleanup(new Set(), current, true) },
+  }
+}
+
+/** Keeps the existing journal in place for its original credential. Other credentials use their own slots. */
+export function makeComputerInputJournal(ss: SecureStoreLike, hash: Hash, opts: Record<string, unknown>): InputJournal {
+  let selected: { scope: string; journal: InputJournal } | undefined
+  async function journalFor(scope: string) {
+    const scoped = `${INPUT_JOURNAL_KEY}.${scope}`
+    const make = (key: string) => makeInputJournal(ss, hash, opts, key)
+    if (await ss.getItemAsync(scoped, opts) !== null) return make(scoped)
+    const raw = await ss.getItemAsync(INPUT_JOURNAL_KEY, opts)
+    if (raw === null) return make(scoped)
+    const ownerKey = `${INPUT_JOURNAL_KEY}.legacy-scope`
+    let owner = await ss.getItemAsync(ownerKey, opts)
+    let legacy: z.infer<typeof Pointer>
+    try { legacy = Pointer.parse(JSON.parse(raw)) } catch {
+      // A corrupt legacy pointer has no recoverable scope. The first activation after migration
+      // is the original credential, and subsequent computers can open their own journals.
+      if (owner === null) {
+        await ss.setItemAsync(ownerKey, scope, opts)
+        owner = scope
+      }
+      if (owner === scope) throw new InputJournalError('input_recovery')
+      return make(scoped)
+    }
+    if (legacy.state !== 'committed') return make(scoped)
+    if (owner !== legacy.scope) await ss.setItemAsync(ownerKey, legacy.scope, opts)
+    return make(legacy.scope === scope ? INPUT_JOURNAL_KEY : scoped)
+  }
+  return {
+    hash,
+    async load(scope, current) {
+      const journal = await journalFor(scope)
+      const rows = await journal.load(scope, current)
+      if (current()) selected = { scope, journal }
+      return rows
+    },
+    async write(scope, rows, current) {
+      if (selected?.scope !== scope) throw new InputJournalError('input_scope')
+      await selected.journal.write(scope, rows, current)
+    },
+    async clear() { selected = undefined },
+    async remove(scope) {
+      const journal = await journalFor(scope)
+      await journal.clear(() => true)
+    },
   }
 }
