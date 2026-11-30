@@ -11,7 +11,8 @@ env:
       id: settings-unpair
 - tapOn:
     id: settings-unpair
-- tapOn: "解除这台电脑的配对|Unpair this computer"
+- waitForAnimationToEnd
+- tapOn: "解除配对|Unpair"
 - extendedWaitUntil:
     visible:
       id: paired-computers
