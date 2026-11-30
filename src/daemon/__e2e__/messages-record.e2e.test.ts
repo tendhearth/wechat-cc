@@ -55,6 +55,8 @@ describe('e2e: ilink-glue records outbound into messages table', () => {
       await daemon.waitForReplyTo('chat1', 8000)
 
       const store = makeMessagesStore(db)
+      // 假 ilink 收到回复时,daemon 记 direction=out 那一行可能还差一拍(CI 11-30 在这里读到 0 行):等行落库再读
+      await expect.poll(async () => (await store.listRange('chat1', { limit: 20 })).filter(r => r.direction === 'out').length, { timeout: 5000 }).toBeGreaterThanOrEqual(1)
       const rows = await store.listRange('chat1', { limit: 20 })
       const outbound = rows.filter(r => r.direction === 'out')
       expect(outbound.length).toBeGreaterThanOrEqual(1)
