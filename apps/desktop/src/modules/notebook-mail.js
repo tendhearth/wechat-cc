@@ -96,6 +96,7 @@ export function mountNotebookMail(transport, open) {
       void refresh()
       return true
     },
+    refresh,
     wrote() {
       if (!enabled) return
       fastUntil = Date.now() + REPLY_WINDOW

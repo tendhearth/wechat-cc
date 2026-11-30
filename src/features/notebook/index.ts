@@ -138,6 +138,7 @@ export function makeNotebook(deps: NotebookDeps): Notebook {
 
   let nextCheck = 0
   let checking = false
+  let modelRevision = 0
   async function tick() {
     const startedAt = now()
     if (checking || modelActive || startedAt < nextCheck) return
@@ -149,20 +150,27 @@ export function makeNotebook(deps: NotebookDeps): Notebook {
     if (startedAt < state.retryAt || (state.lastAt && startedAt - state.lastAt < config.cooldownMs) || attempts >= config.dailyLimit) return
     const latestOwner = store.list({ ownerOnly: true, limit: 1 })[0]
     if (!latestOwner || startedAt - latestOwner.createdAt < config.quietMs) return
-    const recent = store.list({ limit: 40 })
-    const candidates = recent.filter(entry => entry.author === 'owner' && entry.createdAt > state.lastAt && entry.struckAt === null)
+    const recent = store.list({ limit: 40, modelVisible: true })
+    const candidates = recent.filter(entry => entry.author === 'owner' && entry.createdAt > state.lastAt)
     if (!candidates.length) return
     const model = deps.model()
     if (!model) return
     checking = true
     let reservation = state
+    const promptRevision = modelRevision
+    let invalidated = false
     try {
       const prompt = `${COMMENT_PROMPT}\n${JSON.stringify({
         candidateIds: candidates.map(entry => entry.id),
-        entries: recent.filter(entry => entry.struckAt === null).map(({ id, author, body, createdAt }) =>
+        entries: recent.map(({ id, author, body, createdAt }) =>
           ({ id, author, body, day: localParts(createdAt, timezone).day })),
       })}`
       const result = parseComment(await ask(model, prompt, config.timeoutMs, () => {
+        // Network preflight can yield after the prompt is built.
+        if (modelRevision !== promptRevision) {
+          invalidated = true
+          throw new Error('Notebook entries changed before submission')
+        }
         const requestDay = localParts(now(), timezone).day
         const requestAttempts = state.day === requestDay ? state.attempts : 0
         if (requestAttempts >= config.dailyLimit) throw new Error('Notebook daily budget exhausted')
@@ -182,6 +190,7 @@ export function makeNotebook(deps: NotebookDeps): Notebook {
         store.set('initiative', { ...reservation, lastAt: saved ? finishedAt : state.lastAt, failures: 0, retryAt: 0 })
       })
     } catch {
+      if (invalidated) return
       const failures = state.failures + 1
       const delay = Math.min(config.failureMaxMs, config.failureBaseMs * 2 ** Math.min(30, failures - 1))
       store.set('initiative', { ...reservation, failures, retryAt: now() + delay })
@@ -231,7 +240,14 @@ export function makeNotebook(deps: NotebookDeps): Notebook {
       const entry = append('owner', body, origin, now(), clientId)
       return { ...entry, day: localParts(entry.createdAt, settings().timezone).day }
     },
-    strike: (id: string, struck: boolean) => store.strike(id, struck ? now() : null),
+    strike(id, struck) {
+      const result = store.strike(id, struck ? now() : null)
+      if (result === 'ok' && struck) modelRevision++
+      return result
+    },
+    remove(id) {
+      if (store.remove(id)) modelRevision++
+    },
     paper: (paper: NotebookSettings['paper']) => { store.set('paper', paper); return paper },
     isOwner: (caller: Parameters<NonNullable<NotebookDeps['isOwner']>>[0]) => deps.isOwner?.(caller) === true,
     jot(text) {
@@ -247,7 +263,7 @@ export function makeNotebook(deps: NotebookDeps): Notebook {
       let olderThan = after
       let size = JSON.stringify({ entries: [], nextAfter: '00000000-0000-0000-0000-000000000000' }).length
       for (;;) {
-        const batch = store.list({ since, query, olderThan, limit: CHAT_READ_BATCH }).reverse()
+        const batch = store.list({ since, query, olderThan, limit: CHAT_READ_BATCH, modelVisible: true }).reverse()
         const dated = batch.map(entry => ({ ...entry, day: dayOf(entry.createdAt) })).filter(entry => entry.day >= firstDay)
         for (const entry of withReferenceDays(dated, dayOf)) {
           const added = JSON.stringify(entry).length + (entries.length ? 1 : 0)

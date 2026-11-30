@@ -17,7 +17,7 @@ const DEFAULT_PEN = /** @type {const} */ ({ font: 'kai', ink: 'blueBlack', reaso
 /**
  * @param {HTMLElement} host
  * @param {Parameters<typeof callNotebook>[0]} transport
- * @param {Pick<ReturnType<typeof import("./notebook-mail.js").mountNotebookMail>, "markSeen" | "wrote">} [mail]
+ * @param {Pick<ReturnType<typeof import("./notebook-mail.js").mountNotebookMail>, "markSeen" | "wrote" | "refresh">} [mail]
  */
 export function mountNotebook(host, transport, mail) {
   const input = /** @type {HTMLTextAreaElement} */ (host.querySelector('#notebook-write'))
@@ -27,7 +27,13 @@ export function mountNotebook(host, transport, mail) {
   const prev = /** @type {HTMLButtonElement} */ (host.querySelector('#notebook-prev'))
   const next = /** @type {HTMLButtonElement} */ (host.querySelector('#notebook-next'))
   const back = /** @type {HTMLButtonElement} */ (host.querySelector('#notebook-today'))
-  const paperButton = /** @type {HTMLButtonElement} */ (host.querySelector('#notebook-paper'))
+  const paperButtons = host.querySelectorAll('#notebook-paper button')
+  const deleteDialog = /** @type {HTMLDialogElement} */ (host.querySelector('#notebook-delete-confirm'))
+  const deleteConfirm = /** @type {HTMLButtonElement} */ (deleteDialog.querySelector('[data-confirm]'))
+  const deleteCascade = /** @type {HTMLElement} */ (deleteDialog.querySelector('[data-cascade]'))
+  const deleteError = /** @type {HTMLElement} */ (deleteDialog.querySelector('[data-error]'))
+  /** @type {Pick<NotebookEntry, 'id' | 'author' | 'clientId'> & { clearsPenReason: boolean } | undefined} */
+  let toDelete
   /** @type {Storage | null} */
   let storage = null
   try { storage = window.localStorage } catch { /* Keep writing in memory. */ }
@@ -186,7 +192,8 @@ export function mountNotebook(host, transport, mail) {
   }
 
   const queue = createNotebookQueue(storage, async body => {
-    const reply = /** @type {{ entry: NotebookEntry }} */ (await callNotebook(transport, { action: 'write', body }))
+    const reply = /** @type {{ entry: NotebookEntry } | { deleted: true }} */ (await callNotebook(transport, { action: 'write', body }))
+    if (reply && 'deleted' in reply) return null
     return reply?.entry
   }, (pending, entry) => {
     mail?.wrote?.()
@@ -245,9 +252,33 @@ export function mountNotebook(host, transport, mail) {
     const text = document.createElement('p')
     text.className = 'notebook-text'
     text.textContent = entry.body
+    const line = document.createElement('div')
+    line.className = 'notebook-line'
+    line.append(text)
+    node.append(line)
+    if (!pending) {
+      const actions = document.createElement('div')
+      actions.className = 'notebook-actions'
+      if (entry.author === 'owner') {
+        const strikeButton = button(entry.struckAt === null ? '划掉' : '恢复', () => void strike(entry))
+        strikeButton.className = 'notebook-strike'
+        actions.append(strikeButton)
+      }
+      const deleteButton = button('删除', () => {
+        if (deleteConfirm.disabled || deleteDialog.open) return
+        const { id, author, clientId } = entry
+        toDelete = { id, author, clientId,
+          clearsPenReason: author === 'cc' && entry.origin !== 'chat' && entry.refId === null && entry.body === pen.reason }
+        deleteCascade.hidden = entry.author !== 'owner'
+        deleteError.hidden = true
+        deleteDialog.showModal()
+      })
+      deleteButton.className = 'notebook-delete'
+      actions.append(deleteButton)
+      line.append(actions)
+    }
     if (entry.author === 'cc') {
       Object.assign(node.style, notebookPenStyle(pen, penLoaded))
-      node.append(text)
       if (period) {
         const signature = document.createElement('div')
         signature.className = 'notebook-meta'
@@ -263,22 +294,11 @@ export function mountNotebook(host, transport, mail) {
         line.append(button(label, () => showDay(refDay, id)))
         node.append(line)
       }
-    } else {
-      const line = document.createElement('div')
-      line.className = 'notebook-owner-line'
-      line.append(text)
-      if (!pending) {
-        const strikeButton = button(entry.struckAt === null ? '划掉' : '恢复', () => void strike(entry))
-        strikeButton.className = 'notebook-strike'
-        line.append(strikeButton)
-      }
-      node.append(line)
-      if (overdue) {
-        const status = document.createElement('div')
-        status.className = 'notebook-pending'
-        status.textContent = '还没存上'
-        node.append(status)
-      }
+    } else if (overdue) {
+      const status = document.createElement('div')
+      status.className = 'notebook-pending'
+      status.textContent = '还没存上'
+      node.append(status)
     }
     return node
   }
@@ -300,7 +320,7 @@ export function mountNotebook(host, transport, mail) {
     const inputWasHidden = input.hidden
     input.hidden = day !== today
     host.dataset.paper = paper
-    paperButton.textContent = paper === 'ruled' ? '换成白纸' : '换成横线'
+    for (const button of paperButtons) button.setAttribute('aria-pressed', String(button.getAttribute('data-paper') === paper))
 
     // Keep the owner's page writable while the chosen face loads. Insert CC's
     // rows only when their final face (or the italic fallback) is ready.
@@ -458,12 +478,36 @@ export function mountNotebook(host, transport, mail) {
     finally { striking.delete(entry.id) }
   }
 
-  paperButton.addEventListener('click', async () => {
-    if (changingPaper) return
+  deleteConfirm.addEventListener('click', async () => {
+    const entry = toDelete
+    if (!entry || deleteConfirm.disabled) return
+    deleteConfirm.disabled = true
+    deleteError.hidden = true
+    try {
+      const result = /** @type {{ ok: true }} */ (await callNotebook(transport, { action: 'delete', body: { id: entry.id } }))
+      if (result?.ok !== true) throw new Error('Notebook delete failed')
+      revision++
+      if (entry.clientId) queue.discard(entry.clientId)
+      if (entry.clearsPenReason) pen = { ...pen, reason: '' }
+      for (const [dateKey, entries] of pages) {
+        pages.set(dateKey, entries.filter(row => row.id !== entry.id && !(entry.author === 'owner' && row.refId === entry.id)))
+      }
+      deleteDialog.close()
+      save()
+      render()
+      void refresh()
+      mail?.refresh()
+    } catch { deleteError.hidden = false }
+    finally { deleteConfirm.disabled = false }
+  })
+
+  for (const button of paperButtons) button.addEventListener('click', async () => {
+    const nextPaper = button.getAttribute('data-paper')
+    if (changingPaper || nextPaper === paper || (nextPaper !== 'plain' && nextPaper !== 'ruled')) return
     changingPaper = true
     try {
       const result = /** @type {{ paper: NotebookPaper }} */ (await callNotebook(transport, {
-        action: 'paper', body: { paper: paper === 'ruled' ? 'plain' : 'ruled' },
+        action: 'paper', body: { paper: nextPaper },
       }))
       if (result?.paper !== 'plain' && result?.paper !== 'ruled') return
       revision++

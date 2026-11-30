@@ -180,7 +180,8 @@ export interface Backend {
   notebookPage(query: NotebookPageQueryT): Promise<NotebookPageResponseT>
   notebookUnseen(): Promise<string | undefined>
   notebookSeen(ids: string[]): Promise<void>
-  notebookWrite(input: { body: string; clientId: string }): Promise<NotebookEntryT>
+  notebookWrite(input: { body: string; clientId: string }): Promise<NotebookEntryT | null>
+  notebookDelete(id: string): Promise<void>
   notebookStrike(id: string, struck: boolean): Promise<void>
   notebookPaper(paper: NotebookPaperT): Promise<NotebookPaperT>
   memory(): Promise<MemoryViewT>

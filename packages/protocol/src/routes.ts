@@ -234,6 +234,7 @@ const ROUTE_TABLE = {
   'POST /v1/notebook/write': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
   'POST /v1/notebook/seen': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
   'POST /v1/notebook/strike': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
+  'POST /v1/notebook/delete': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
   'POST /v1/notebook/paper': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
   'POST /v1/notebook/chat/jot': { module: 'notebook', desktop: { tier: 'admin' } },
   'POST /v1/notebook/chat/read': { module: 'notebook', desktop: { tier: 'admin' } },

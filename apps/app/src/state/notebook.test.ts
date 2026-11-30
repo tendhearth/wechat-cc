@@ -141,3 +141,26 @@ it('retains notebook drafts and a pending write only for their credential during
   expect(reopened.getSnapshot().pending.map(row => row.body)).toEqual(['pending A'])
   expect(b.getSnapshot().draft).toBe('draft B')
 })
+
+it('forgets a cached receipt when the daemon no longer has that line', async () => {
+  const storage = notebookStorage('pair', active)
+  await storage.saveReceipt(receipt)
+  const notebook = makeNotebook(backend(async () => page(today)), 'pair', active)
+  await notebook.refresh()
+  expect(notebook.getSnapshot().entries).toEqual([])
+  expect(await storage.loadReceipts()).toEqual([])
+})
+
+it('retires a queued write when the daemon says it was already deleted', async () => {
+  const storage = notebookStorage('pair', active)
+  await storage.saveQueue([{ clientId: receipt.clientId, body: receipt.body, day: today, createdAt: 1 }])
+  const client = backend(async () => page(today))
+  vi.mocked(client.notebookWrite).mockResolvedValue(null)
+  const notebook = makeNotebook(client, 'pair', active)
+  await notebook.refresh()
+  await notebook.flush(active)
+  await notebook.flush(active)
+  expect(client.notebookWrite).toHaveBeenCalledTimes(1)
+  expect(notebook.getSnapshot()).toMatchObject({ entries: [], pending: [] })
+  expect(await storage.loadQueue()).toEqual([])
+})

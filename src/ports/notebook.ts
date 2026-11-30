@@ -15,13 +15,14 @@ export interface NotebookStore {
   set<K extends keyof NotebookSettings>(key: K, value: NotebookSettings[K]): void
   append(entry: Omit<NotebookRow, 'id' | 'struckAt'>): NotebookRow
   strike(id: string, at: number | null): 'ok' | 'missing' | 'cc'
+  remove(id: string): boolean
   byId(id: string): NotebookRow | null
   referenceTimestamps(ids: readonly string[]): { id: string; createdAt: number }[]
   replyTimestamps(ids: readonly string[]): { id: string; createdAt: number }[]
   missedReplyIds(after: number, through: number, missedIds: readonly string[], seenIds: readonly string[], limit: number): string[]
   firstUnseenReplyAfter(at: number, missedIds: readonly string[]): number | null
   occupiedDays(timezone: string): readonly string[]
-  list(options?: { since?: number; until?: number; limit?: number; query?: string; olderThan?: string; ownerOnly?: boolean }): NotebookRow[]
+  list(options?: { since?: number; until?: number; limit?: number; query?: string; olderThan?: string; ownerOnly?: boolean; modelVisible?: boolean }): NotebookRow[]
   atomic<T>(fn: () => T): T
 }
 
@@ -40,6 +41,7 @@ export interface Notebook {
   unseen(): { ok: true; unseen: boolean; day: string | null }
   write(body: string, clientId: string, origin: 'desktop' | 'app'): NotebookEntry
   strike(id: string, struck: boolean): 'ok' | 'missing' | 'cc'
+  remove(id: string): void
   paper(paper: NotebookPaper): NotebookPaper
   isOwner(caller: NotebookCaller): boolean
   jot(text: string): NotebookEntry

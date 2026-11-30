@@ -10,7 +10,7 @@
  * 钩子期间对客户端的一切调用(请求、挂订阅、退订、关)都推到微任务之后。
  */
 import {
-  makeProtocolClient, NotebookPageResponse, NotebookUnseenResponse, NotebookSeenRequest, NotebookSeenResponse, NotebookWriteResponse, NotebookPaperResponse, NotebookStrikeResponse, phoneRouteRequest, RESPONSE_SCHEMAS, makePhoneApi, toProtocolRequest, PHONE_API_SCHEMAS, PHONE_ANSWER_MAX_JSON, PHONE_SAY_MAX_CHARS, PHONE_TRANSCRIBE_MAX_BYTES, PHONE_TRANSCRIBE_MIMES,
+  makeProtocolClient, NotebookPageResponse, NotebookUnseenResponse, NotebookSeenRequest, NotebookSeenResponse, NotebookWriteResponse, NotebookPaperResponse, NotebookDeleteResponse, NotebookStrikeResponse, phoneRouteRequest, RESPONSE_SCHEMAS, makePhoneApi, toProtocolRequest, PHONE_API_SCHEMAS, PHONE_ANSWER_MAX_JSON, PHONE_SAY_MAX_CHARS, PHONE_TRANSCRIBE_MAX_BYTES, PHONE_TRANSCRIBE_MIMES,
   PhoneJoinsSnapshot, HomeTopic, ApprovalsTopic, AgentsTopic, MatterTopic, TopicsSnapshot, Matter,
   type ClientOpts, type ProtocolClient, type ProtocolSocket, type PhoneTransport,
 } from '@wechat-cc/protocol'
@@ -396,7 +396,11 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     async notebookWrite(body) {
       /* link-scan: device-only */
       const result = await notebookResult({ method: 'POST', key: 'POST /v1/notebook/write', path: '/v1/notebook/write', body }, NotebookWriteResponse)
-      return result.entry
+      return 'entry' in result ? result.entry : null
+    },
+    async notebookDelete(id) {
+      /* link-scan: device-only */
+      await notebookResult({ method: 'POST', key: 'POST /v1/notebook/delete', path: '/v1/notebook/delete', body: { id } }, NotebookDeleteResponse)
     },
     async notebookStrike(id, struck) {
       /* link-scan: device-only */

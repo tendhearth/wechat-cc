@@ -51,9 +51,11 @@ describe('桌面本子', () => {
     const transport = vi.fn().mockResolvedValue({})
     await callNotebook(transport, { day: '2026-11-04', fonts: 'kai,songItalic' })
     await callNotebook(transport, { action: 'strike', body: { id: 'sample', struck: true } })
+    await callNotebook(transport, { action: 'delete', body: { id: 'sample' } })
     expect(transport.mock.calls).toEqual([
       ['GET', '/v1/notebook?day=2026-11-04&fonts=kai%2CsongItalic'],
       ['POST', '/v1/notebook/strike', { id: 'sample', struck: true }],
+      ['POST', '/v1/notebook/delete', { id: 'sample' }],
     ])
   })
 
@@ -86,5 +88,17 @@ describe('桌面本子', () => {
     expect(acknowledge).toHaveBeenCalledExactlyOnceWith(pending, receipt)
     expect(reopened.entries()).toEqual([])
     expect(storage.getItem(NOTEBOOK_QUEUE_KEY)).toBe('[]')
+  })
+
+  it('服务端确认旧写入已被删除时出队，不把那行重新画回来', async () => {
+    const send = vi.fn(async () => null)
+    const acknowledge = vi.fn()
+    const queue = createNotebookQueue(null, send, acknowledge)
+    queue.add({ clientId: 'deleted', body: '旧字', day: '2026-11-04', createdAt: 1 })
+    await queue.flush()
+    await queue.flush()
+    expect(queue.entries()).toEqual([])
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(acknowledge).not.toHaveBeenCalled()
   })
 })
