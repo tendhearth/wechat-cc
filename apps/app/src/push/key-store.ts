@@ -45,18 +45,27 @@ async function loadRegistration(ss: SecureStoreLike, item: string, options: Reco
   } catch { return null }
 }
 
-export function makePushKeyStore(ss: SecureStoreLike, opts: { shared: Record<string, unknown>; local: Record<string, unknown> }): PushKeyStore {
+export function makePushKeyStore(ss: SecureStoreLike, opts: { shared: Record<string, unknown>; local: Record<string, unknown> }) {
+  let keyWrites = Promise.resolve()
+  const serial = (write: () => Promise<void>) => {
+    const next = keyWrites.then(write)
+    keyWrites = next.catch(() => {})
+    return next
+  }
+  const disableMulti = () => ss.deleteItemAsync(COMPUTER_PUSH_KEY_ITEM, opts.shared)
   return {
-    async ensure(deviceToken, lang) {
+    disableMulti,
+    ensure: (deviceToken: string, lang: Lang | null) => serial(async () => {
+      await disableMulti()
       const next = JSON.stringify(pushKeyRecord(deviceToken, lang))
       const cur = await ss.getItemAsync(PUSH_KEY_ITEM, opts.shared)
       if (cur !== next) await ss.setItemAsync(PUSH_KEY_ITEM, next, opts.shared)
-    },
+    }),
     loadReg: () => loadRegistration(ss, PUSH_REG_ITEM, opts.local),
-    saveReg: r => ss.setItemAsync(PUSH_REG_ITEM, JSON.stringify(r), opts.local),
-    async clear() {
-      await Promise.all([ss.deleteItemAsync(PUSH_KEY_ITEM, opts.shared), ss.deleteItemAsync(PUSH_REG_ITEM, opts.local)])
-    },
+    saveReg: (r: PushReg) => ss.setItemAsync(PUSH_REG_ITEM, JSON.stringify(r), opts.local),
+    clear: () => serial(async () => {
+      await Promise.all([disableMulti(), ss.deleteItemAsync(PUSH_KEY_ITEM, opts.shared), ss.deleteItemAsync(PUSH_REG_ITEM, opts.local)])
+    }),
   }
 }
 
@@ -78,12 +87,12 @@ export function makeComputerPushKeys(ss: SecureStoreLike, opts: { shared: Record
       await ss.setItemAsync(COMPUTER_PUSH_KEY_ITEM, next, opts.shared)
       if (await ss.getItemAsync(COMPUTER_PUSH_KEY_ITEM, opts.shared) !== next) throw new Error('push_keys_verify_failed')
     }
-    await ss.deleteItemAsync(PUSH_KEY_ITEM, opts.shared)
-    await ss.deleteItemAsync(PUSH_REG_ITEM, opts.local)
   }
   return {
     ensure: (read: () => Promise<readonly PushComputer[]>, lang: Lang | null) => serial(async () => {
       await save((await read()).map(p => entry(p, lang)))
+      await ss.deleteItemAsync(PUSH_KEY_ITEM, opts.shared)
+      await ss.deleteItemAsync(PUSH_REG_ITEM, opts.local)
     }),
     remove: (p: PushComputer) => serial(async () => {
       const raw = await ss.getItemAsync(COMPUTER_PUSH_KEY_ITEM, opts.shared)
@@ -94,6 +103,7 @@ export function makeComputerPushKeys(ss: SecureStoreLike, opts: { shared: Record
       }
       await ss.deleteItemAsync(regItem(p), opts.local)
     }),
+    clearRegistration: (p: PushComputer) => serial(() => ss.deleteItemAsync(regItem(p), opts.local)),
     registration(p: PushComputer, stillPaired: () => Promise<boolean>): PushKeyStore {
       const item = regItem(p)
       return {

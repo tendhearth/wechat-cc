@@ -1,6 +1,6 @@
 import { RELAY_ID_RE } from '@wechat-cc/protocol'
 import z from 'zod'
-import { makeCredentialStore, PAIRING_KEY, type SecureStoreLike } from './credentials'
+import { E2E_STASH_KEY, makeCredentialStore, PAIRING_KEY, parsePairing, type SecureStoreLike } from './credentials'
 import type { PairingRecord } from './pairing'
 import { uuid } from './uuid'
 
@@ -10,7 +10,7 @@ const STASH = 'tendhearth.pairing.v2.e2e-stash'
 const PENDING = 'tendhearth.pairing.v2.pending'
 const credentialKey = (ref: string) => 'tendhearth.pairing.v2.credential.' + ref
 const Ref = z.string().regex(/^[a-f0-9-]{36}$/)
-const Pending = z.object({ refs: z.array(Ref).max(MAX_COMPUTERS + 1), migration: Ref.optional() })
+const Pending = z.object({ refs: z.array(Ref).max(MAX_COMPUTERS + 1), mirror: Ref.optional() })
 const Credential = z.object({
   computerId: z.string().regex(RELAY_ID_RE),
   deviceId: z.string().regex(/^[0-9a-f]{8}$/),
@@ -24,9 +24,9 @@ const Row = z.object({
   pairedAt: z.number(),
   credentialRef: Ref,
 }).refine(r => r.relayUrl === `wss://${r.relayHost}/v2/phone?id=${r.computerId}`)
-const Envelope = z.object({ v: z.literal(2), activeComputerId: z.string().nullable(), computers: z.array(z.unknown()).max(MAX_COMPUTERS) })
+const Envelope = z.object({ v: z.literal(2), activeComputerId: z.string().nullable(), computers: z.array(z.unknown()).max(MAX_COMPUTERS), retired: z.array(Ref).optional() })
 type Entry = z.infer<typeof Row>
-type Index = { v: 2; activeComputerId: string | null; computers: Entry[] }
+type Index = { v: 2; activeComputerId: string | null; computers: Entry[]; retired?: string[] }
 const empty: Index = { v: 2, activeComputerId: null, computers: [] }
 
 export class PairingCommitUncertain extends Error {
@@ -85,20 +85,37 @@ export function makeComputerPairings(ss: SecureStoreLike, opts: Record<string, u
     const computers = pairs.map(p => p.pairing)
     return { active: computers.find(p => p.daemonId === index.activeComputerId) ?? computers[0] ?? null, computers }
   }
+  async function readCredential(ref: string) {
+    const raw = await get(credentialKey(ref))
+    const parsed = Credential.safeParse(raw === null ? null : json(raw))
+    return parsed.success ? parsed.data : null
+  }
   async function recover(index: Index) {
     const raw = await get(PENDING)
     if (raw === null) return
-    const { refs, migration } = Pending.parse(json(raw))
+    const { refs, mirror } = Pending.parse(json(raw))
     const archived = await readIndex(STASH)
-    const retained = new Set([...index.computers, ...(archived?.computers ?? [])].map(r => r.credentialRef))
-    for (const ref of refs) if (!retained.has(ref)) await del(credentialKey(ref))
-    if (migration && retained.has(migration)) {
-      const migrated = index.computers.find(row => row.credentialRef === migration)
-      if (migrated && (await readPairings({ ...index, computers: [migrated] })).length) await del(PAIRING_KEY)
+    const retained = new Set([
+      ...index.computers.map(row => row.credentialRef), ...(index.retired ?? []),
+      ...(archived?.computers.map(row => row.credentialRef) ?? []),
+    ])
+    if (mirror && index.retired?.includes(mirror)) {
+      const captured = await readCredential(mirror)
+      const old = await legacy.load()
+      if (captured && old?.daemonId === captured.computerId && old.deviceToken === captured.deviceToken) {
+        const replacement = index.computers.find(row => row.computerId === old.daemonId)
+        const [next] = replacement ? await readPairings({ ...index, computers: [replacement] }) : []
+        if (next) await write(PAIRING_KEY, next.pairing)
+        else {
+          await legacy.clear()
+          if (await get(PAIRING_KEY) !== null) throw new Error('pairing_verify_failed')
+        }
+      }
     }
+    for (const ref of refs) if (!retained.has(ref)) await del(credentialKey(ref))
     await del(PENDING)
   }
-  async function add(index: Index, pairing: ComputerPairing, migration = false) {
+  async function add(index: Index, pairing: ComputerPairing, key = PAIRING_INDEX) {
     const before = await readPairings(index)
     const validRefs = new Set(before.map(p => p.row.credentialRef))
     const previous = index.computers.find(r => r.computerId === pairing.daemonId)
@@ -108,13 +125,16 @@ export function makeComputerPairings(ss: SecureStoreLike, opts: Record<string, u
     const computerId = pairing.daemonId
     const row = Row.parse({ ...pairing, computerId, credentialRef, label: pairing.label ?? previous?.label })
     const credential = Credential.parse({ ...pairing, computerId })
-    // Record only references before writing the credential so interrupted writes can reclaim both generations.
+    const replaced = before.find(p => p.row === previous && !sameCredential(p.pairing, pairing))
+    const retired = [...(index.retired ?? []), ...(replaced ? [replaced.row.credentialRef] : []) ]
+    // Record references before writing the credential so interrupted writes can reclaim both generations.
     const discarded = index.computers.filter(r => r === previous || !validRefs.has(r.credentialRef)).map(r => r.credentialRef)
-    await write(PENDING, { refs: [credentialRef, ...new Set(discarded)], ...(migration ? { migration: credentialRef } : {}) })
+    await write(PENDING, { refs: [credentialRef, ...new Set(discarded)], mirror: replaced?.row.credentialRef })
     await write(credentialKey(credentialRef), credential)
-    const next: Index = { v: 2, activeComputerId: computerId, computers: [...others.map(p => p.row), row] }
-    await write(PAIRING_INDEX, next)
-    await recover(next).catch(() => {})
+    const next: Index = { v: 2, activeComputerId: computerId, computers: [...others.map(p => p.row), row],
+      ...(retired.length ? { retired } : {}) }
+    await write(key, next)
+    await recover(key === STASH ? index : next).catch(() => {})
     return { next, pairs: [...others, { row, pairing: { ...pairing, ...(row.label ? { label: row.label } : {}) } }] }
   }
   async function initialize(readOnly = false) {
@@ -123,11 +143,49 @@ export function makeComputerPairings(ss: SecureStoreLike, opts: Record<string, u
     else await recover(index ?? empty)
     if (index) return index
     const old = await legacy.load()
-    if (old) return (await add(empty, old, true)).next
+    const rawStash = await get(E2E_STASH_KEY)
+    const oldStash = rawStash === null ? null : parsePairing(rawStash)
+    if (oldStash && !await readIndex(STASH)) await add(empty, oldStash, STASH)
+    if (old && (!oldStash || !sameCredential(old, oldStash))) return (await add(empty, old)).next
     await write(PAIRING_INDEX, empty)
     return empty
   }
+  // Keep original credentials until both push deletions succeed. A separate queue avoids
+  // holding the catalog lock while the shared key store is reading the catalog.
+  let cleanupTail = Promise.resolve()
+  type PushCredential = Pick<PairingRecord, 'daemonId' | 'deviceId' | 'deviceToken'>
   return {
+    recoverLegacyMirror: () => serial(async () => {
+      if (await get(PENDING) === null) return
+      const index = await readIndex()
+      if (index) await recover(index)
+    }),
+    drainPush(clean: (p: PushCredential) => Promise<void>) {
+      const result = cleanupTail.then(async () => {
+        const refs = await serial(async () => {
+          const index = await readIndex()
+          if (index) await recover(index)
+          return index?.retired ?? []
+        })
+        for (const ref of refs) {
+          const cred = await readCredential(ref)
+          if (cred) await clean({ daemonId: cred.computerId, deviceId: cred.deviceId, deviceToken: cred.deviceToken })
+          await serial(async () => {
+            const index = await initialize()
+            const retired = index.retired?.filter(item => item !== ref)
+            await del(credentialKey(ref))
+            await write(PAIRING_INDEX, { ...index, retired: retired?.length ? retired : undefined })
+          })
+        }
+      })
+      cleanupTail = result.catch(() => {})
+      return result
+    },
+    hasCredential: (p: PairingRecord) => serial(async () => {
+      const index = await readIndex()
+      if (!index) return false
+      return (await readPairings(index)).some(item => sameCredential(item.pairing, p))
+    }),
     load: () => serial(async () => {
       const index = await initialize(true)
       return snapshot(index, await readPairings(index))
@@ -151,8 +209,9 @@ export function makeComputerPairings(ss: SecureStoreLike, opts: Record<string, u
       if (!match) return null
       const rest = pairs.filter(p => p !== match)
       const next = { ...index, computers: index.computers.filter(r => r !== match.row),
+        retired: [...(index.retired ?? []), match.row.credentialRef],
         activeComputerId: index.activeComputerId === captured.daemonId ? rest[0]?.row.computerId ?? null : index.activeComputerId }
-      await write(PENDING, { refs: [match.row.credentialRef] })
+      await write(PENDING, { refs: [match.row.credentialRef], mirror: match.row.credentialRef })
       await write(PAIRING_INDEX, next)
       await recover(next).catch(() => {})
       return snapshot(next, rest)
@@ -161,12 +220,12 @@ export function makeComputerPairings(ss: SecureStoreLike, opts: Record<string, u
       const index = await initialize()
       const archived = await readIndex(STASH)
       if (archived) {
-        if (JSON.stringify(archived) === JSON.stringify(index)) await write(PAIRING_INDEX, empty)
+        if (JSON.stringify(archived.computers) === JSON.stringify(index.computers)) await write(PAIRING_INDEX, { ...empty, retired: index.retired })
         return 'already_stashed' as const
       }
       if (!index.computers.length) return 'nothing' as const
-      await write(STASH, index)
-      await write(PAIRING_INDEX, empty)
+      await write(STASH, { ...index, retired: undefined })
+      await write(PAIRING_INDEX, { ...empty, retired: index.retired })
       return 'stashed' as const
     }),
     restore: () => serial(async () => {
@@ -176,9 +235,17 @@ export function makeComputerPairings(ss: SecureStoreLike, opts: Record<string, u
       const ids = new Set(stash.computers.map(r => r.computerId))
       const computers = [...stash.computers, ...index.computers.filter(r => !ids.has(r.computerId))]
       if (computers.length > MAX_COMPUTERS) throw new Error('computer_limit')
-      const next = { ...stash, computers }
+      const next = { ...stash, computers, retired: index.retired }
       await write(PENDING, { refs: index.computers.filter(r => !computers.some(kept => kept.credentialRef === r.credentialRef)).map(r => r.credentialRef) })
       await write(PAIRING_INDEX, next)
+      const oldStash = await get(E2E_STASH_KEY)
+      const legacyStash = oldStash === null ? null : parsePairing(oldStash)
+      if (legacyStash) {
+        await legacy.save(legacyStash)
+        const restored = await legacy.load()
+        if (!restored || !sameCredential(restored, legacyStash)) throw new Error('stash_verify_failed')
+        await del(E2E_STASH_KEY)
+      }
       await del(STASH)
       await recover(next).catch(() => {})
       return 'restored' as const

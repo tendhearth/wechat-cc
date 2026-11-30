@@ -1,4 +1,4 @@
-import { deliveryHref, deliveryProof } from './computer-target'
+import { deliveryHref, deliveryId } from './delivery'
 import { setPendingLink, systemPairLink } from '../net/system-link'
 import { pushOpenHref } from './route'
 import { targetFromParams } from './target'
@@ -40,11 +40,11 @@ export function rewriteSystemPath(path: string, dev: boolean, stash: (raw: strin
   let target
   try {
     const sp = new URLSearchParams(query)
-    if (multi && sp.has('proof')) {
-      const proof = deliveryProof(sp)
-      return proof ? deliveryHref(proof) : '/'
+    if (sp.has('deliveryId')) {
+      const id = deliveryId(sp.get('deliveryId'))
+      return multi && id ? deliveryHref(id) : '/'
     }
-    if (sp.has('computerId')) return '/'
+    if (sp.has('proof') || sp.has('computerId') || sp.has('receivedAt')) return '/'
     target = targetFromParams({ kind: sp.get('kind') ?? undefined, taskId: sp.get('taskId') ?? undefined, requestId: sp.get('requestId') ?? undefined })
   } catch {
     return '/'
@@ -90,9 +90,10 @@ export function bannerKey(n: unknown, os: Os): string {
 }
 
 /** 本次运行里同一个键只算一次;最多记 cap 个,超出挤掉最早记下的。 */
-export function makeSeenOnce(cap = 64): { first(key: string): boolean } {
+export function makeSeenOnce(cap = 64): { first(key: string): boolean; has(key: string): boolean } {
   const seen = new Set<string>()
   return {
+    has: key => seen.has(key),
     first(key) {
       if (seen.has(key)) return false
       seen.add(key)

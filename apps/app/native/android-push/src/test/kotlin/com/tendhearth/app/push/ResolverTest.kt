@@ -84,23 +84,58 @@ class ResolverTest {
     """.trimIndent()))
     assertEquals(2, entries.size)
     val seen = mutableSetOf<String>()
+    val receipts = mutableListOf<PushDelivery>()
+    val id = "bfcf5a46-50be-494a-b1d8-7072ab3d6809"
     fun receive(name: String, keys: List<ComputerPushKey>?, legacy: PushKeyRecord? = null): PushResolution {
       val c = case(name)
-      return PushResolver.resolve(keys, legacy, c.getJSONObject("sealed").toString(), "en", c.getLong("now"), strings) { !seen.add(it) }
+      return PushResolver.resolve(keys, legacy, c.getJSONObject("sealed").toString(), "en", c.getLong("now"), strings, { receipts.add(it); id }) { !seen.add(it) }
     }
 
     val first = receive("ok", entries)
-    assertTrue(first.display.deepLink!!.contains("computerId=$b&deviceId=bbbbbbbb&proof="))
+    assertEquals("tendhearth://push-open?deliveryId=$id", first.display.deepLink)
+    assertEquals(b, receipts.single().computerId)
+    assertEquals("bbbbbbbb", receipts.single().deviceId)
+    assertEquals(case("ok").getLong("now"), receipts.single().receivedAt)
+    assertEquals(case("ok").getJSONObject("sealed").toString(), receipts.single().proof)
     assertFalse(first.duplicate)
     assertTrue(receive("ok", entries).duplicate)
     assertTrue(seen.all { it.startsWith("$b:bbbbbbbb:") })
     assertEquals(null, receive("ok", entries.take(1)).display.deepLink)
     assertEquals(null, receive("stale-past-61min", entries).display.deepLink)
-    assertEquals(null, receive("ok", emptyList(), record()).display.deepLink)
+    assertEquals(null, receive("ok", emptyList()).display.deepLink)
+    assertEquals(1, receipts.size)
     val legacy = receive("ok", null, record())
     assertFalse(legacy.display.deepLink!!.contains("computerId"))
     assertFalse(legacy.duplicate)
     assertTrue(first.display.notificationId != legacy.display.notificationId)
+  }
+
+  @Test fun neverEnabledAndDisabledAfterRescanUseOriginalLegacyLink() {
+    val vector = case("ok")
+    val wcc = vector.getJSONObject("sealed").toString()
+    val now = vector.getLong("now")
+    val old = record(token = "old")
+    val stale = listOf(ComputerPushKey("r" + "b".repeat(26), "bbbbbbbb", old))
+    val store: (PushDelivery) -> String = { throw AssertionError("legacy receipt") }
+    fun receive(computers: List<ComputerPushKey>?, legacy: PushKeyRecord) =
+      PushResolver.resolve(computers, legacy, wcc, "en", now, strings, store) { false }.display.deepLink
+    val expected = PushMessage.parse(vector.getJSONObject("payload"))!!.deepLink()
+    assertEquals(expected, receive(null, record()))
+    assertEquals(null, receive(stale, record()))
+    assertEquals(null, receive(emptyList(), old))
+    assertEquals(expected, receive(emptyList(), record()))
+  }
+
+  @Test fun nativeDeliveryStoreBoundsRetentionByCountAndAge() {
+    val vector = case("ok")
+    val receipt = PushDelivery("r" + "b".repeat(26), "bbbbbbbb", vector.getJSONObject("sealed").toString(), vector.getLong("now"))
+    var stored: String? = null
+    for (n in 0..40) stored = receipt.store("new-$n", stored)
+    assertEquals(32, JSONObject(stored!!).length())
+    val late = receipt.copy(receivedAt = receipt.receivedAt + PushDedupe.TTL_MS + 1)
+    val pruned = JSONObject(late.store("latest", stored))
+    assertEquals(setOf("latest"), pruned.keySet())
+    assertEquals(receipt.proof, pruned.getJSONObject("latest").getString("proof"))
   }
 
   @Test fun placeholderUsesRecordLang() {

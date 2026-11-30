@@ -3,7 +3,7 @@ import type { Lang } from '../i18n'
 import { LangOverrideCtx } from '../i18n/useLang'
 import type { CredentialStore } from '../net/credentials'
 import { MAX_COMPUTERS, PairingCommitUncertain, sameCredential, type ComputerPairing, type ComputerPairings, type PairingSnapshot } from '../net/computer-pairings'
-import type { PairingRecord } from '../net/pairing'
+import { PairingChangedBeforeSave, type PairingRecord } from '../net/pairing'
 import { clearStored, clearStoredIfRevoked, loadSession, quietly } from './session-store'
 import { matterInputState } from './matter-inputs'
 import { inputPairingScope, type InputJournal } from './input-journal'
@@ -25,11 +25,12 @@ type Session = {
   canPair(id: string): boolean
   isCurrent(epoch: number): boolean
   bindStop(stop: () => void): () => void
-  setPaired(r: PairingRecord): Promise<void>
+  setPaired(r: PairingRecord, epoch?: number): Promise<void>
+  hasStoredCredential(r: PairingRecord): Promise<boolean>
   /** 被电脑撤销:只清钥匙串(配对记录 + 推送密钥);内存里的配对留着,后端停在 revoked,页面显示最后同步的内容 + 重新配对。 */
   dropStoredPairing(captured?: PairingRecord | null, epoch?: number): void
   /** 用户解除配对:钥匙串(配对记录 + 推送密钥)与内存都清,回欢迎页。 */
-  forgetPairing(captured?: PairingRecord | null): Promise<void>
+  forgetPairing(captured?: PairingRecord | null, onRemoved?: () => void): Promise<void>
   /** 启动核验发现配对已失效(恢复回来的旧记录,D8):清钥匙串与内存,回欢迎页并说明。 */
   forgetStale(captured?: PairingRecord | null, epoch?: number): void
   staleNotice: boolean
@@ -43,7 +44,7 @@ type Session = {
 const SessionCtx = createContext<Session | null>(null)
 
 /** push:撤销 / 解除配对时一起清推送密钥(并注销本机推送)的那一方;失败只记一行,不连累配对的清除。 */
-export function SessionProvider({ children, store, push, inputs, multi, onRemove, offlineFixture = false }: { children: ReactNode; store: CredentialStore; push: { clear(): Promise<void> }; inputs?: InputJournal; multi?: ComputerPairings; offlineFixture?: boolean; onRemove?(record: PairingRecord, scope: string): Promise<void> }) {
+export function SessionProvider({ children, store, push, inputs, multi, onRemove, onRetired, offlineFixture = false }: { children: ReactNode; store: CredentialStore; push: { clear(): Promise<void> }; inputs?: InputJournal; multi?: ComputerPairings; offlineFixture?: boolean; onRemove?(scope: string): Promise<void>; onRetired?(): void }) {
   const [ready, setReady] = useState(false)
   const [computers, setComputers] = useState<readonly ComputerPairing[]>([])
   const listed = useRef<readonly ComputerPairing[]>([])
@@ -97,7 +98,7 @@ export function SessionProvider({ children, store, push, inputs, multi, onRemove
     await matterInputState.settled()
     if (listed.current.some(p => sameCredential(p, record))) return
     quietly(Promise.resolve(inputs?.remove?.(scope)), 'removeInputs')
-    quietly(Promise.resolve(onRemove?.(record, scope)), 'removePush')
+    quietly(Promise.resolve(onRemove?.(scope)), 'removeNotebook')
   }
   const scopeFor = (record: PairingRecord) => inputs ? inputPairingScope(record, inputs.hash) : Promise.resolve(pairingScopeKey(record))
   const transition = async (change: () => Promise<PairingSnapshot | null>, remove?: PairingRecord) => {
@@ -113,6 +114,7 @@ export function SessionProvider({ children, store, push, inputs, multi, onRemove
     let uncertain = false
     try {
       next = await change()
+      if (next && remove && !next.computers.some(p => sameCredential(p, remove))) onRetired?.()
       return next !== null
     } catch (error) {
       if (error instanceof PairingCommitUncertain) {
@@ -149,10 +151,9 @@ export function SessionProvider({ children, store, push, inputs, multi, onRemove
       }
     }
   }
-  const removeComputer = (captured: PairingRecord) => serialize(async () => {
+  const removeComputer = (captured: PairingRecord, onRemoved?: () => void) => serialize(async () => {
     if (blockedEpoch.current || !listed.current.some(p => sameCredential(p, captured))) return false
     const active = intendedPairing.current
-    if (active && sameCredential(active, captured)) return transition(() => multi!.remove(captured), captured)
     let next: PairingSnapshot | null
     try { next = await multi!.remove(captured) } catch (error) {
       if (error instanceof PairingCommitUncertain) {
@@ -166,6 +167,12 @@ export function SessionProvider({ children, store, push, inputs, multi, onRemove
       throw error
     }
     if (!next) return false
+    onRemoved?.()
+    if (active && sameCredential(active, captured)) {
+      const removed = next
+      return transition(async () => removed, captured)
+    }
+    onRetired?.()
     publishComputers(next)
     quietly(scopeFor(captured).then(key => removeLocal(captured, key)), 'removePairingData')
     return true
@@ -186,9 +193,17 @@ export function SessionProvider({ children, store, push, inputs, multi, onRemove
       })
     },
     retryLoad() { operation.current++; matterInputState.suspend(); setReady(false); setLoadError(false); setLoadAttempt(n => n + 1) },
-    async setPaired(r) {
+    async hasStoredCredential(r) {
+      if (multi) return multi.hasCredential(r)
+      const stored = await store.load()
+      return stored !== null && sameCredential(stored, r)
+    },
+    async setPaired(r, epoch = operation.current) {
       if (multi) {
-        await serialize(() => transition(() => multi.save(r), listed.current.find(p => p.daemonId === r.daemonId)))
+        await serialize(() => {
+          if (!isCurrent(epoch)) throw new PairingChangedBeforeSave()
+          return transition(() => multi.save(r), listed.current.find(p => p.daemonId === r.daemonId))
+        })
         return
       }
       const previous = intendedPairing.current
@@ -197,7 +212,7 @@ export function SessionProvider({ children, store, push, inputs, multi, onRemove
       intendedPairing.current = r; setTransition(true)
       matterInputState.suspend()
       try {
-        await serialize(async () => { if (operation.current !== at) throw new Error('pairing_changed'); await store.save(r) })
+        await serialize(async () => { if (operation.current !== at) throw new PairingChangedBeforeSave(); await store.save(r) })
       } catch (e) {
         if (operation.current === at) {
           intendedPairing.current = previous
@@ -228,9 +243,9 @@ export function SessionProvider({ children, store, push, inputs, multi, onRemove
       // 只清被撤的那份:钥匙串里已经换成别的配对 ⇒ 不碰,那份配对下没发出去的草稿也留着(见 clearStoredIfRevoked)
       quietly(serialize(async () => { if (operation.current === at && await clearStoredIfRevoked(store, push, captured) === 'cleared') await matterInputState.clear() }), 'clear')
     },
-    async forgetPairing(captured = intendedPairing.current) {
+    async forgetPairing(captured = intendedPairing.current, onRemoved) {
       if (multi) {
-        if (!captured || !await removeComputer(captured)) throw new Error('pairing_changed')
+        if (!captured || !await removeComputer(captured, onRemoved)) throw new Error('pairing_changed')
         return
       }
       const at = ++operation.current; intendedPairing.current = null
@@ -252,7 +267,7 @@ export function SessionProvider({ children, store, push, inputs, multi, onRemove
     seenWelcome, markWelcomeSeen: () => { setSeen(true); setStale(false) }, setSeenWelcome: setSeen,
     langOverride,
     setLangOverride(l) { setLang(l); quietly(store.savePrefs({ lang: l }), 'savePrefs') },
-  }), [ready, pairing, inputScope, loadError, pairingEpoch, pairingTransition, staleNotice, seenWelcome, langOverride, store, push, multi, computers, inputs, onRemove, offlineFixture, isCurrent])
+  }), [ready, pairing, inputScope, loadError, pairingEpoch, pairingTransition, staleNotice, seenWelcome, langOverride, store, push, multi, computers, inputs, onRemove, onRetired, offlineFixture, isCurrent])
   return (
     <SessionCtx.Provider value={value}>
       <LangOverrideCtx.Provider value={langOverride}>{children}</LangOverrideCtx.Provider>

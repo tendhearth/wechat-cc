@@ -4,7 +4,7 @@ import { makeDemoBackend } from '../backend/demo'
 import { makeLiveBackend } from '../backend/live'
 import type { Lang } from '../i18n'
 import { shouldRevalidate } from '../net/connection'
-import type { PairingRecord } from '../net/pairing'
+import { PairingChangedBeforeSave, type PairingRecord } from '../net/pairing'
 
 // BackendProvider 与配对页的纯逻辑(不引 react / react-native,方便测试)。
 
@@ -74,8 +74,20 @@ export function watchLaunch(backend: Pick<Backend, 'connection' | 'onConnection'
  * 配对页用:先配成,再存。pair 抛错(码过期 / 电脑不在线 / 设备满了……)⇒ save 根本不会被调用,钥匙串不留痕,
  * 会话的配对仍是 null(后端还是演示,不会进「已撤销」)。
  */
-export async function pairAndSave(pair: () => Promise<PairingRecord>, save: (r: PairingRecord) => Promise<void>): Promise<PairingRecord> {
+export async function pairAndSave(
+  pair: () => Promise<PairingRecord>,
+  save: (r: PairingRecord) => Promise<void>,
+  recovery?: { committed(r: PairingRecord): Promise<boolean>; revoke(r: PairingRecord): Promise<unknown> },
+): Promise<PairingRecord> {
   const r = await pair()
-  await save(r)
+  try {
+    await save(r)
+  } catch (error) {
+    if (recovery) {
+      const committed = error instanceof PairingChangedBeforeSave ? false : await recovery.committed(r).catch(() => undefined)
+      if (committed === false) await recovery.revoke(r).catch(() => {})
+    }
+    throw error
+  }
   return r
 }

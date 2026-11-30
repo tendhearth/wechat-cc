@@ -8,7 +8,7 @@ import { E2E_BUILD } from '../e2e-build'
 import { t, type MessageKey } from '../i18n'
 import { useLang } from '../i18n/useLang'
 import { parsePairLink, type ParsedLink } from '../net/link'
-import { pairWithLink, PairError, retirePrevious } from '../net/pairing'
+import { pairWithLink, PairError, retirePrevious, revokePairing } from '../net/pairing'
 import { rnConnect } from '../net/rn-connect'
 import { takePendingLink } from '../net/system-link'
 import { useSession } from '../state/session'
@@ -34,7 +34,7 @@ export default function Pair() {
   const { c } = useTheme()
   const lang = useLang()
   const router = useRouter()
-  const { setPaired, pairing, computers, multiComputer, canPair, pairingEpoch, isCurrent } = useSession()
+  const { setPaired, pairing, computers, multiComputer, canPair, pairingEpoch, hasStoredCredential } = useSession()
   const focused = useRef(false)
   focused.current = useIsFocused()
   const [phase, setPhase] = useState<Phase>({ k: 'intro' })
@@ -81,10 +81,8 @@ export default function Pair() {
       const replaced = multiComputer ? computers.find(p => p.daemonId === link.daemonId) ?? null : prev
       const rec = await pairAndSave(
         () => pairWithLink(link, { connect: rnConnect, label: Platform.OS === 'ios' ? 'Tendhearth · iPhone' : 'Tendhearth · Android' }),
-        async candidate => {
-          if (multiComputer && !isCurrent(pairingEpoch)) throw new Error('pairing_changed')
-          await setPaired(candidate)
-        },
+        candidate => setPaired(candidate, pairingEpoch),
+        { committed: hasStoredCredential, revoke: candidate => revokePairing(candidate, { connect: rnConnect }) },
       )
       // 新配对已存好之后才退旧位(D5);不等它,结果不影响这次配对。只试一次,日志只记结果。
       void retirePrevious(replaced, rec, { connect: rnConnect }).then(r => { if (__DEV__) console.log(`[pair] retire previous: ${r}`) })

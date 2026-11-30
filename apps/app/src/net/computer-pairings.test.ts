@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { makeCredentialStore, PAIRING_KEY } from './credentials'
+import { E2E_STASH_KEY, makeCredentialStore, PAIRING_KEY } from './credentials'
 import { makeComputerPairings, PAIRING_INDEX, MAX_COMPUTERS } from './computer-pairings'
 import { testPairing } from './computer-pairings.test-support'
 import { memSecureStore } from '../push/mem-secure-store'
@@ -19,12 +19,12 @@ describe('computer pairing index', () => {
     expect(m.has('app/' + PAIRING_KEY)).toBe(true)
     const store = makeComputerPairings(ss)
     expect(await store.load()).toEqual({ active: A, computers: [A] })
-    expect(m.has('app/' + PAIRING_KEY)).toBe(false)
+    expect(m.has('app/' + PAIRING_KEY)).toBe(true)
     expect(m.get(indexKey)).not.toContain(A.deviceToken)
     expect([...m.keys()].filter(key => key.includes('.credential.'))).toHaveLength(1)
   })
 
-  it('retries legacy cleanup after an index commit without rereading v1', async () => {
+  it('recovers a torn migration journal without rereading or dropping the v1 mirror', async () => {
     const { ss, m } = memSecureStore()
     await makeCredentialStore(ss).save(A)
     ss.deleteItemAsync.mockRejectedValueOnce(new Error('interrupt'))
@@ -33,7 +33,7 @@ describe('computer pairing index', () => {
     ss.getItemAsync.mockClear()
     expect((await makeComputerPairings(ss).load()).active).toEqual(A)
     expect(ss.getItemAsync.mock.calls.map(([key]) => key)).not.toContain(PAIRING_KEY)
-    expect(m.has('app/' + PAIRING_KEY)).toBe(false)
+    expect(m.has('app/' + PAIRING_KEY)).toBe(true)
   })
 
   it('never imports a v1 record after an empty index was initialized', async () => {
@@ -57,6 +57,7 @@ describe('computer pairing index', () => {
     expect(await store.remove(A)).toBeNull()
     expect(await store.remove({ ...B, daemonId: A.daemonId })).toBeNull()
     expect(await store.remove(B)).toEqual({ active: newer, computers: [newer] })
+    await store.drainPush(async () => {})
     expect([...m.keys()].filter(key => key.includes('.credential.'))).toHaveLength(1)
   })
 
@@ -79,6 +80,50 @@ describe('computer pairing index', () => {
     await expect(store.save(testPairing('k', 'b'))).rejects.toThrow('computer_limit')
     expect((await store.load()).computers).toHaveLength(MAX_COMPUTERS)
     expect((await store.save(testPairing('a', 'c'))).computers).toHaveLength(MAX_COMPUTERS)
+  })
+
+  it('mirrors only the original computer and retries a failed v1 update after replacement', async () => {
+    const { ss } = memSecureStore()
+    const legacy = makeCredentialStore(ss)
+    await legacy.save(A)
+    const store = makeComputerPairings(ss)
+    await store.save(B)
+    await store.remove(B)
+    expect(await legacy.load()).toEqual(A)
+    const replacement = testPairing('a', 'c')
+    const write = ss.setItemAsync.getMockImplementation()!
+    ss.setItemAsync.mockImplementation((key, value, options) => key === PAIRING_KEY
+      ? Promise.reject(new Error('interrupted mirror write')) : write(key, value, options))
+    expect((await store.save(replacement)).active).toEqual(replacement)
+    expect(await legacy.load()).toEqual(A)
+    ss.setItemAsync.mockImplementation(write)
+    const restarted = makeComputerPairings(ss)
+    await restarted.recoverLegacyMirror()
+    expect(await legacy.load()).toEqual(replacement)
+    await restarted.remove(replacement)
+    expect(await legacy.load()).toBeNull()
+  })
+
+  it('migrates a legacy stash before committing the empty index and restores it on restart', async () => {
+    const { ss, m } = memSecureStore()
+    await ss.setItemAsync(E2E_STASH_KEY, JSON.stringify(A))
+    const set = ss.setItemAsync.getMockImplementation()!
+    ss.setItemAsync.mockImplementation((key, value, options) => {
+      if (key === 'tendhearth.pairing.v2.e2e-stash') return Promise.resolve()
+      return set(key, value, options)
+    })
+    await expect(makeComputerPairings(ss).load()).rejects.toThrow('pairing_verify_failed')
+    expect(m.has(indexKey)).toBe(false)
+    expect(m.has('app/' + E2E_STASH_KEY)).toBe(true)
+    ss.setItemAsync.mockImplementation(set)
+    const migrated = makeComputerPairings(ss)
+    expect(await migrated.status()).toBe('stash-only')
+    expect((await migrated.load()).active).toBeNull()
+    const restarted = makeComputerPairings(ss)
+    expect(await restarted.restore()).toBe('restored')
+    expect(await restarted.load()).toEqual({ active: A, computers: [A] })
+    expect(await makeCredentialStore(ss).load()).toEqual(A)
+    expect(m.has('app/' + E2E_STASH_KEY)).toBe(false)
   })
 
   it('restores the e2e stash without dropping computers added after the stash', async () => {
@@ -111,6 +156,7 @@ it('recognizes a committed index after a transient readback error and returns th
   failReadback = true
   const replacement = testPairing('a', 'b')
   expect(await store.save(replacement)).toEqual({ active: replacement, computers: [replacement] })
+  await store.drainPush(async () => {})
   expect([...m.keys()].filter(key => key.includes('.credential.'))).toHaveLength(1)
 })
 

@@ -1,13 +1,21 @@
 // @vitest-environment happy-dom
 import { componentAppearance } from '@wechat-cc/design-tokens'
-import { act, createElement } from 'react'
+import { act, createElement, Fragment, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, mount } from '../ui/native-motion.test-support'
+import { derivePushKey, sealPush } from '@wechat-cc/protocol'
+import { IDS } from '../backend/demo-data'
+import { makeComputerPairings } from '../net/computer-pairings'
+import { testPairing } from '../net/computer-pairings.test-support'
+import { authenticateDelivery, authenticatedPushHref } from '../push/computer-target'
+import { memSecureStore } from '../push/mem-secure-store'
+import { BackendProvider } from '../state/BackendProvider'
+import PushOpen from '../app/push-open'
 import { makeDemoBackend } from '../backend/demo'
 import { BackendError } from '../backend/types'
 import { makeCredentialStore } from '../net/credentials'
 import { PushProvider } from '../push/PushProvider'
-import { SessionProvider } from '../state/session'
+import { SessionProvider, useSession } from '../state/session'
 import { withProviders } from '../state/providers.test-support'
 import Memory from '../app/memory'
 import Settings from '../app/settings'
@@ -15,16 +23,19 @@ import Jobs from '../app/jobs'
 import Devices from '../app/devices'
 import Welcome from '../app/welcome'
 
-const route = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }))
+const route = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), dismissAll: vi.fn(), dismissTo: vi.fn(), canGoBack: () => true,
+  params: {} as Record<string, string>,
+}))
+const alert = vi.hoisted(() => vi.fn())
 const pushHost = vi.hoisted(() => ({ permission: 'denied', openSettings: vi.fn() }))
 Object.assign(globalThis, { __DEV__: false })
 vi.mock('react-native', async () => {
   const { forwardRef } = await import('react')
   const TextInput = forwardRef<any, any>(({ value, onChangeText, testID }: any, ref) => createElement('input', { ref, value, 'data-testid': testID, onInput: (event: any) => onChangeText(event.currentTarget.value) }))
-  return { ...(await import('../ui/native-motion.test-support')).nativeBoundary(), TextInput, ActivityIndicator: () => null, Alert: { alert: vi.fn() }, Linking: { openSettings: pushHost.openSettings } }
+  return { ...(await import('../ui/native-motion.test-support')).nativeBoundary(), TextInput, ActivityIndicator: () => null, Alert: { alert }, Linking: { openSettings: pushHost.openSettings } }
 })
 vi.mock('react-native-safe-area-context', async () => ({ SafeAreaView: (await import('../ui/native-motion.test-support')).View }))
-vi.mock('expo-router', async () => ({ ...await (await import('../ui/native-motion.test-support')).routerBoundary(), useRouter: () => ({ ...route, canGoBack: () => true }) }))
+vi.mock('expo-router', async () => ({ ...await (await import('../ui/native-motion.test-support')).routerBoundary(), useRouter: () => route, useIsFocused: () => true, useLocalSearchParams: () => route.params }))
 vi.mock('expo-localization', () => ({ getLocales: () => [] }))
 vi.mock('expo-constants', () => ({ default: { expoConfig: { version: '1.0.0' } } }))
 vi.mock('expo-secure-store', () => ({ AFTER_FIRST_UNLOCK: 'after-first-unlock', getItemAsync: async () => null, deleteItemAsync: async () => {}, setItemAsync: async () => {} }))
@@ -34,7 +45,7 @@ vi.mock('expo-notifications', () => ({
   getDevicePushTokenAsync: async () => ({ data: 'ab'.repeat(32) }),
 }))
 
-afterEach(async () => { await cleanup(); vi.clearAllMocks() })
+afterEach(async () => { await cleanup(); route.params = {}; route.push.mockReset(); route.replace.mockReset(); vi.clearAllMocks() })
 const flush = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) }) }
 async function memory() {
   const backend = makeDemoBackend({ lang: 'zh-Hans' })
@@ -103,6 +114,63 @@ it('settings keeps language, full privacy disclosure, and licences behind short 
   await click('settings-about-toggle')
   await click('settings-font-licences')
   expect(route.push).toHaveBeenCalledWith('/licences')
+})
+
+it('keeps Studio’s task open when the earlier Home unpair response arrives', async () => {
+  const home = testPairing('a'), studio = testPairing('b')
+  const { ss } = memSecureStore()
+  const store = makeCredentialStore(ss)
+  const multi = makeComputerPairings(ss)
+  await store.save(home)
+  await multi.save(studio)
+  await multi.select(home.daemonId)
+  let returnUnpair!: () => void
+  const remote = new Promise<void>(resolve => { returnUnpair = resolve })
+  const homeDemo = makeDemoBackend({ lang: 'en' })
+  const studioDemo = makeDemoBackend({ lang: 'en' })
+  const unpair = vi.fn(async () => { await remote; throw new BackendError('offline') })
+  const homeBackend = { ...homeDemo, unpair, mode: 'live' as const, devices: async () => [{ id: home.deviceId, current: true, created_at: '', last_seen_at: '' }] }
+  const studioBackend = { ...studioDemo, mode: 'live' as const, devices: async () => [{ id: studio.deviceId, current: true, created_at: '', last_seen_at: '' }] }
+  const readStudio = vi.spyOn(studioBackend, 'matter')
+  const factory = (record: typeof home) => record.daemonId === home.daemonId ? homeBackend : studioBackend
+  function Screen() {
+    const session = useSession()
+    const [path, setPath] = useState('/settings')
+    route.push.mockImplementation(next => setPath(next))
+    route.replace.mockImplementation(next => setPath(next))
+    if (!session.ready) return null
+    return createElement(BackendProvider, {
+      backendFactory: factory, lang: 'en', pairing: session.pairing,
+      pairingEpoch: session.pairingEpoch, pairingTransition: session.pairingTransition,
+      bindStop: session.bindStop, isCurrent: session.isCurrent, onRevoked: session.dropStoredPairing,
+      children: createElement(PushProvider, { children: createElement(Fragment, null,
+        createElement(Settings),
+        path.startsWith('/push-open') ? createElement(PushOpen) : null,
+        createElement('div', { 'data-testid': 'route' }, path),
+      ) }),
+    })
+  }
+  const ui = await mount(createElement(SessionProvider, {
+    store, multi, offlineFixture: true, push: { clear: async () => {} }, children: createElement(Screen),
+  }))
+  await flush(); await flush()
+  await act(() => ui.byId('settings-unpair').click())
+  const confirm = alert.mock.lastCall?.[2].find((button: { style: string }) => button.style === 'destructive').onPress as () => void
+  await act(confirm)
+  expect(unpair).toHaveBeenCalledTimes(1)
+  alert.mockClear()
+  const now = Date.now()
+  const proof = sealPush(derivePushKey(studio.deviceToken), { kind: 'task_done', taskId: IDS.notes, title: '', body: '', ts: now })
+  const href = authenticatedPushHref(authenticateDelivery([home, studio], proof, now)!.target)
+  route.params = Object.fromEntries(new URL(href, 'https://example.test').searchParams)
+  await act(() => route.push(href)); await flush(); await flush()
+  expect(readStudio).toHaveBeenCalledWith(IDS.notes, 'en')
+  expect(ui.byId('route').textContent).toBe(`/matter/${IDS.notes}`)
+  await act(returnUnpair); await flush(); await flush()
+  expect((await multi.load()).computers).toEqual([studio])
+  expect(alert).not.toHaveBeenCalled()
+  expect(route.dismissAll).not.toHaveBeenCalled()
+  expect(ui.byId('route').textContent).toBe(`/matter/${IDS.notes}`)
 })
 
 it('job details keep pause and confirmed deletion reachable without performing a write on opening', async () => {

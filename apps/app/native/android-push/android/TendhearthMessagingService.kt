@@ -8,6 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.util.AtomicFile
+import java.io.File
+import java.util.UUID
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.tendhearth.app.R
@@ -25,10 +28,11 @@ class TendhearthMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
     val now = System.currentTimeMillis()
     val computers = SecureStoreReader.readComputerPushKeys(applicationContext)?.let { ComputerPushKey.parse(it) }
-    val record = if (computers == null) SecureStoreReader.readPushKeyRecord(applicationContext)?.let { PushKeyRecord.parse(it) } else null
+    val record = if (computers.isNullOrEmpty()) SecureStoreReader.readPushKeyRecord(applicationContext)?.let { PushKeyRecord.parse(it) } else null
     val system = Locale.getDefault().toLanguageTag()
     val r = try {
-      PushResolver.resolve(computers, record, message.data["wcc"], system, now, PushStrings.table) { seen(it, now) }
+      if (computers.isNullOrEmpty()) PushResolver.resolve(record, message.data["wcc"], system, now, PushStrings.table) { seen(it, now) }
+      else PushResolver.resolve(computers, null, message.data["wcc"], system, now, PushStrings.table, ::storeDelivery) { seen(it, now) }
     } catch (e: Exception) {
       PushResolver.placeholder(record, system, PushStrings.table)
     }
@@ -38,7 +42,24 @@ class TendhearthMessagingService : ExpoFirebaseMessagingService() {
 
   override fun onNewToken(token: String) {
     // only the multi-computer app listens for immediate FCM rotation
-    if (SecureStoreReader.readComputerPushKeys(applicationContext) != null) super.onNewToken(token)
+    if (SecureStoreReader.readComputerPushKeys(applicationContext)?.let { ComputerPushKey.parse(it) }?.isNotEmpty() == true) super.onNewToken(token)
+  }
+
+  private fun storeDelivery(record: PushDelivery): String? = synchronized(LOCK) {
+    val file = AtomicFile(File(cacheDir, "tendhearth-push-deliveries.json"))
+    val existing = try { file.readFully().toString(Charsets.UTF_8) } catch (e: Exception) { null }
+    val id = UUID.randomUUID().toString()
+    try {
+      val output = file.startWrite()
+      try {
+        output.write(record.store(id, existing).toByteArray(Charsets.UTF_8))
+        file.finishWrite(output)
+        id
+      } catch (e: Exception) {
+        file.failWrite(output)
+        null
+      }
+    } catch (e: Exception) { null }
   }
 
   /** 读-改-写 SharedPreferences;FCM 按序投递,锁只防万一。坏数据 ⇒ 空表(最多多响一次)。 */

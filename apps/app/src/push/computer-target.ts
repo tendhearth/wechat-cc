@@ -1,4 +1,4 @@
-import { derivePushKey, openPush, PushPlaintext, RELAY_ID_RE, pushDedupeKey, type SealedPush } from '@wechat-cc/protocol'
+import { b64uDecode, b64uEncode, derivePushKey, openPush, PushPlaintext, RELAY_ID_RE, pushDedupeKey, type SealedPush } from '@wechat-cc/protocol'
 import { uuid } from '../net/uuid'
 import type { PairingRecord } from '../net/pairing'
 import { targetFromPlaintext, type PushTarget } from './target'
@@ -6,22 +6,9 @@ import { targetFromPlaintext, type PushTarget } from './target'
 export type ComputerTarget = PushTarget & { computerId: string; deviceId: string; credentialTag: string }
 export const credentialTag = (p: PairingRecord) => pushDedupeKey(0, p.deviceToken).slice(2)
 export type DeliveryProof = { computerId?: string; deviceId?: string; proof: string; receivedAt: number }
-const DEVICE = /^[a-f0-9]{8}$/
-
-export function deliveryProof(params: URLSearchParams): DeliveryProof | null {
-  const computerId = params.get('computerId') ?? ''
-  const deviceId = params.get('deviceId') ?? ''
-  const proof = params.get('proof') ?? ''
-  const receivedAt = Number(params.get('receivedAt'))
-  if ((computerId || deviceId) && (!RELAY_ID_RE.test(computerId) || !DEVICE.test(deviceId))) return null
-  if (!proof || proof.length > 4096 ||
-      !Number.isSafeInteger(receivedAt) || receivedAt <= 0) return null
-  return { ...(computerId ? { computerId, deviceId } : {}), proof, receivedAt }
-}
-
 export function authenticateDelivery(
   computers: readonly PairingRecord[], proof: unknown, receivedAt: number, hint?: Pick<DeliveryProof, 'computerId' | 'deviceId'>,
-): { target: ComputerTarget; title: string; body: string } | null {
+): { target: ComputerTarget; title: string; body: string; delivery: string } | null {
   if (!Number.isSafeInteger(receivedAt) || receivedAt <= 0) return null
   if (typeof proof === 'string') {
     if (proof.length > 4096) return null
@@ -32,7 +19,14 @@ export function authenticateDelivery(
     try {
       const plain = PushPlaintext.parse(openPush(derivePushKey(p.deviceToken), proof as SealedPush, receivedAt))
       const target = targetFromPlaintext(plain)
-      if (target) return { target: { ...target, computerId: p.daemonId, deviceId: p.deviceId, credentialTag: credentialTag(p) }, title: plain.title, body: plain.body }
+      if (target) {
+        const tag = credentialTag(p)
+        return {
+          target: { ...target, computerId: p.daemonId, deviceId: p.deviceId, credentialTag: tag },
+          title: plain.title, body: plain.body,
+          delivery: `${p.daemonId}:${p.deviceId}:${tag}:${pushDedupeKey(0, b64uEncode(b64uDecode((proof as SealedPush).ct)))}`,
+        }
+      }
     } catch { /* No authenticated target for this credential. */ }
   }
   return null
@@ -62,7 +56,3 @@ export function authenticatedPushHref(target: ComputerTarget) {
 const tickets = new Map<string, ComputerTarget>()
 export const pushTicket = (ticket: string) => tickets.get(ticket)
 export const dropPushTicket = (ticket: string) => { tickets.delete(ticket) }
-
-export function deliveryHref(proof: DeliveryProof) {
-  return '/push-open?' + new URLSearchParams({ ...(proof.computerId ? { computerId: proof.computerId, deviceId: proof.deviceId! } : {}), proof: proof.proof, receivedAt: String(proof.receivedAt) }).toString()
-}

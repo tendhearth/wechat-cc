@@ -1,3 +1,4 @@
+# 用内存存储装入旧配对，验证首次加载后的单电脑列表及任务跳转。
 appId: com.tendhearth.app
 env:
   COMPUTER_FIXTURE: computers-legacy

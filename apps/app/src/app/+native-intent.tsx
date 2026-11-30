@@ -7,7 +7,7 @@ import { rewriteSystemPath } from '../push/open'
 export function redirectSystemPath({ path }: { path: string; initial: boolean }): string | Promise<string> {
   try {
     const route = rewriteSystemPath(path, __DEV__, undefined, E2E_BUILD, ACCOUNT_ENABLED)
-    if (!ACCOUNT_TEST_BUILD) return route
+    if (!ACCOUNT_TEST_BUILD || !ACCOUNT_ENABLED) return route
     const match = /^(?:tendhearth:\/\/|\/)?dev-e2e\?([^#]+)$/.exec(route)
     if (!match) return route
     const params = new URLSearchParams(match[1])

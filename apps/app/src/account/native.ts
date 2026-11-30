@@ -7,7 +7,8 @@ import { AccountSession } from './session'
 
 export const ACCOUNT_TEST_BUILD = E2E_BUILD || (typeof __DEV__ !== 'undefined' && __DEV__)
 const extra = Constants.expoConfig?.extra
-export const ACCOUNT_ENABLED = ACCOUNT_TEST_BUILD || extra?.accountEnabled === true
+export const ACCOUNT_ENABLED = extra?.accountEnabled === true
+export const ACCOUNT_SURFACE_ENABLED = ACCOUNT_ENABLED || ACCOUNT_TEST_BUILD
 
 type Surface = {
   session: AccountSession | null

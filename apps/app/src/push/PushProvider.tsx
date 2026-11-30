@@ -13,7 +13,7 @@ import { useBackendCtx } from '../state/BackendProvider'
 import { useConnection } from '../state/hooks'
 import { useSession } from '../state/session'
 import { leftoverPushKey, stillClearPushKey } from '../state/session-store'
-import { apnsEnv, nativeToken, openSystemSettings, perms, prepareChannels, pushKeys, computerPushKeys, registerCategories } from './native'
+import { apnsEnv, nativeToken, openSystemSettings, perms, prepareChannels, pushKeys, computerPushKeys, registerCategories, retryRetiredPush } from './native'
 import { makePushRunner, makeTokenWatch, syncPush, type PushStatus } from './register'
 
 type PushCtx = { status: PushStatus; openSettings(): void; sendTest(): Promise<{ ok: boolean; code: string }> }
@@ -95,7 +95,15 @@ function LegacyPushProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => { void runner.trigger('online') }, [runner, live, conn.state, conn.epoch])
   useEffect(() => {
-    const sub = AppState.addEventListener('change', s => { if (s === 'active') void runner.trigger('foreground') })
+    const sub = AppState.addEventListener('change', state => {
+      if (state !== 'active') return
+      void retryRetiredPush()
+      const L = latest.current
+      if (!L.pairing || L.conn.state === 'revoked') clearAfterIdle()
+      else if (L.live) keyWrite.current = pushKeys.ensure(L.pairing.deviceToken, L.langOverride)
+        .catch(e => devLog(`pushEnsure failed (${errName(e)})`))
+      void runner.trigger('foreground')
+    })
     return () => sub.remove()
   }, [runner])
   useEffect(() => {
@@ -133,6 +141,7 @@ function ComputerPushProvider({ children }: { children: ReactNode }) {
       const { session: owner, lang: preferred } = latest.current
       const read = () => catalog.load().then(s => s.computers)
       const run = async () => {
+        await retryRetiredPush()
         await computerPushKeys.ensure(read, owner.langOverride)
         if (at.signal.aborted) return
         const records = await read()

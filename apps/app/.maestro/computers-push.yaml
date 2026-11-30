@@ -1,3 +1,4 @@
+# 夹具直接生成 /push-open，验证 App 内冷、热启动跳到 Studio 的同号任务。
 appId: com.tendhearth.app
 env:
   COMPUTER_FIXTURE: computers-two

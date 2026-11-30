@@ -19,30 +19,37 @@ object PushResolver {
     strings: Map<String, Map<String, String>>,
     seen: (String) -> Boolean,
   ): PushResolution {
-    return authenticated(record, null, wcc, systemTag, nowMs, strings, seen, withProof = false) ?: placeholder(record, systemTag, strings)
+    return authenticated(record, null, wcc, systemTag, nowMs, strings, { null }, seen) ?: placeholder(record, systemTag, strings)
   }
 
   fun resolve(
     computers: List<ComputerPushKey>?, legacy: PushKeyRecord?, wcc: String?, systemTag: String,
-    nowMs: Long, strings: Map<String, Map<String, String>>, seen: (String) -> Boolean,
+    nowMs: Long, strings: Map<String, Map<String, String>>,
+    storeDelivery: (PushDelivery) -> String? = { null }, seen: (String) -> Boolean,
   ): PushResolution {
-    if (computers == null) return authenticated(legacy, null, wcc, systemTag, nowMs, strings, seen) ?: placeholder(legacy, systemTag, strings)
+    if (computers.isNullOrEmpty()) return resolve(legacy, wcc, systemTag, nowMs, strings, seen)
     for (entry in computers.take(10)) {
-      authenticated(entry.record, entry, wcc, systemTag, nowMs, strings, seen)?.let { return it }
+      authenticated(entry.record, entry, wcc, systemTag, nowMs, strings, storeDelivery, seen)?.let { return it }
     }
     return placeholder(null, systemTag, strings)
   }
 
   private fun authenticated(
     record: PushKeyRecord?, computer: ComputerPushKey?, wcc: String?, systemTag: String,
-    nowMs: Long, strings: Map<String, Map<String, String>>, seen: (String) -> Boolean, withProof: Boolean = true,
+    nowMs: Long, strings: Map<String, Map<String, String>>, storeDelivery: (PushDelivery) -> String?, seen: (String) -> Boolean,
   ): PushResolution? {
     if (record == null || wcc == null) return null
     val opened = PushCrypto.open(record.key, wcc, nowMs) as? PushOpenResult.Ok ?: return null
     val msg = PushMessage.parse(opened.payload) ?: return null
     val lang = PushPresenter.lang(record.lang, systemTag)
-    val scope = computer?.let { "${it.computerId}:${it.deviceId}:" } ?: ""
-    val dup = seen(scope + PushDedupe.key(msg.ts, opened.ct))
-    return PushResolution(PushPresenter.display(msg, lang, strings, computer, wcc.takeIf { withProof }, nowMs), dup)
+    val scope = computer?.let {
+      val tag = PushDedupe.key(0.0, record.key.joinToString("") { byte -> "%02x".format(byte) })
+      "${it.computerId}:${it.deviceId}:$tag:"
+    } ?: ""
+    val dup = seen(scope + PushDedupe.key(if (computer == null) msg.ts else 0.0, opened.ct))
+    val id = if (computer != null && !dup && wcc.length <= 4096) {
+      storeDelivery(PushDelivery(computer.computerId, computer.deviceId, wcc, nowMs))
+    } else null
+    return PushResolution(PushPresenter.display(msg, lang, strings, computer, id), dup)
   }
 }

@@ -1,6 +1,7 @@
-import { pushDedupeKey } from '@wechat-cc/protocol'
+import { authenticateStoredDelivery, deliveryId } from '../push/delivery'
+import { readNativeDelivery } from '../push/native'
 import { makeSeenOnce } from '../push/open'
-import { authenticateDelivery, credentialTag, deliveryProof, dropPushTicket, pushTicket, type ComputerTarget } from '../push/computer-target'
+import { credentialTag, dropPushTicket, pushTicket, type ComputerTarget } from '../push/computer-target'
 import { sameCredential } from '../net/computer-pairings'
 import { useEffect, useRef, useState } from 'react'
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router'
@@ -24,8 +25,8 @@ import { useTheme } from '../ui/useTheme'
 // 这一页从不提交任何东西。
 export default function PushOpen() {
   const { multiComputer, computers } = useSession()
-  const params = useLocalSearchParams<{ ticket?: string; proof?: string; computerId?: string }>()
-  return multiComputer && (computers.length > 0 || params.ticket || params.proof || params.computerId) ? <ComputerPushOpen /> : <LegacyPushOpen />
+  const params = useLocalSearchParams<{ ticket?: string; deliveryId?: string }>()
+  return multiComputer && (computers.length > 0 || params.ticket || params.deliveryId) ? <ComputerPushOpen /> : <LegacyPushOpen />
 }
 
 const handledDeliveries = makeSeenOnce()
@@ -49,21 +50,30 @@ function ComputerPushOpen() {
     setGone(false)
     const values = JSON.parse(key) as Record<string, string>
     const ticket = values.ticket
-    const proof = deliveryProof(new URLSearchParams(values))
-    const L = current.current
-    const target = ticket ? pushTicket(ticket) : proof ? authenticateDelivery(L.computers, proof.proof, proof.receivedAt, proof)?.target : undefined
-    const record = target && L.computers.find(p => p.daemonId === target.computerId && p.deviceId === target.deviceId && credentialTag(p) === target.credentialTag)
-    if (!target || !record) {
-      if (ticket) dropPushTicket(ticket)
-      router.dismissTo(proof?.computerId || ticket ? '/computers' : '/')
-      return
-    }
-    const delivery = proof ? `${target.computerId}:${target.credentialTag}:${pushDedupeKey(proof.receivedAt, proof.proof)}` : undefined
-    void L.selectComputer(target.computerId).then(ok => {
+    const id = deliveryId(values.deliveryId)
+    const open = async () => {
+      const proof = id ? await readNativeDelivery(id) : null
       if (!alive) return
-      if (ok) setSelected({ key, target, record, delivery, ticket })
+      const L = current.current
+      const authenticated = proof && authenticateStoredDelivery(L.computers, proof, Date.now())
+      const target = ticket ? pushTicket(ticket) : authenticated?.target
+      const record = target && L.computers.find(p => p.daemonId === target.computerId && p.deviceId === target.deviceId && credentialTag(p) === target.credentialTag)
+      if (!target || !record) {
+        if (ticket) dropPushTicket(ticket)
+        router.dismissTo(id || ticket ? '/computers' : '/')
+        return
+      }
+      if (authenticated && handledDeliveries.has(authenticated.delivery)) {
+        if (router.canGoBack()) router.back()
+        else router.dismissTo('/')
+        return
+      }
+      const ok = await L.selectComputer(target.computerId)
+      if (!alive) return
+      if (ok) setSelected({ key, target, record, delivery: authenticated?.delivery, ticket })
       else router.dismissTo('/computers')
-    }).catch(() => { if (alive) router.dismissTo('/computers') })
+    }
+    void open().catch(() => { if (alive) router.dismissTo('/computers') })
     return () => { alive = false }
   }, [key, focused, router])
 

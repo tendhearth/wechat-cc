@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { View } from 'react-native'
 import { accountFixture, injectAccountFixture } from '../account/e2e'
 import { computerPairings } from '../net/secure-store'
+import { ACCOUNT_ENABLED } from '../account/native'
 import { E2E_BUILD } from '../e2e-build'
 import { t } from '../i18n'
 import { useLang } from '../i18n/useLang'
@@ -28,7 +29,7 @@ export default function DevE2E() {
   const router = useRouter()
   const lang = useLang()
   const fixture = accountFixture(op)
-  const computerFixture = computerFixtureName(op)
+  const computerFixture = ACCOUNT_ENABLED ? computerFixtureName(op) : undefined
   const installed = useComputerFixture()
   const [state, setState] = useState('pending')
   const done = useRef<string | null>(null)

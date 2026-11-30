@@ -30,6 +30,35 @@ describe('房间:推送', () => {
     expect(await d.next()).toEqual({ push_result: { device: 'ab12cd34', ok: true, code: 'ok', ref: 'r2' } })
   })
 
+  it.each(['apns', 'fcm'])('用同一个 %s token 的两个房间各自折叠同任务推送', async platform => {
+    const token = platform === 'apns' ? TOKEN : 'f'.repeat(30)
+    const collapseKeys: string[][] = []
+    for (let room = 0; room < 2; room++) {
+      const daemon = await connectDaemon()
+      const stub = env.ROOM.get(env.ROOM.idFromName(daemon.ident.id))
+      const keys: string[] = []
+      collapseKeys.push(keys)
+      await runInDurableObject<Room, void>(stub, instance => {
+        const target = instance as unknown as { pushSend: unknown }
+        target.pushSend = async (reg: unknown, sealed: unknown, collapseId: string) => {
+          expect(reg).toMatchObject({ platform, token })
+          expect(sealed).toEqual(SEALED)
+          keys.push(collapseId)
+          return { ok: true, code: 'ok' }
+        }
+      })
+      daemon.ws.send(JSON.stringify({ push_reg: { device: 'ab12cd34', platform, token } }))
+      for (const collapseId of ['shared-task', 'shared-task', 'other-task']) {
+        daemon.ws.send(JSON.stringify({ push: { device: 'ab12cd34', sealed: SEALED, collapseId } }))
+        expect(await daemon.next()).toMatchObject({ push_result: { ok: true } })
+      }
+      expect(keys[0]).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
+      expect(keys[0]).toBe(keys[1])
+      expect(keys[0]).not.toBe(keys[2])
+    }
+    expect(collapseKeys[0]![0]).not.toBe(collapseKeys[1]![0])
+  })
+
   it('失效 token ⇒ 删登记 + push_invalid,再发就是 not_registered', async () => {
     const d = await connectDaemon()
     await withApns(d.ident.id, 400, 'BadDeviceToken')

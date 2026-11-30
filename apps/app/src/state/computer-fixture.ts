@@ -3,11 +3,11 @@ import { derivePushKey, sealPush } from '@wechat-cc/protocol'
 import { makeDemoBackend } from '../backend/demo'
 import { IDS } from '../backend/demo-data'
 import type { Lang } from '../i18n'
-import { ACCOUNT_TEST_BUILD } from '../account/native'
+import { ACCOUNT_ENABLED, ACCOUNT_TEST_BUILD } from '../account/native'
 import { makeComputerPairings, type ComputerPairing } from '../net/computer-pairings'
 import { makeCredentialStore, type SecureStoreLike } from '../net/credentials'
 import type { PairingRecord } from '../net/pairing'
-import { deliveryHref } from '../push/computer-target'
+import { authenticateDelivery, authenticatedPushHref } from '../push/computer-target'
 import { makeComputerInputJournal } from './input-journal'
 
 const makeRecord = (letter: string, label: string): ComputerPairing => {
@@ -64,7 +64,7 @@ async function makeFixture(name: Fixture) {
 }
 
 export async function installComputerFixture(name: Fixture) {
-  if (!ACCOUNT_TEST_BUILD) return
+  if (!ACCOUNT_ENABLED || !ACCOUNT_TEST_BUILD) return
   if (fixture?.name === name) return
   fixture = await makeFixture(name)
   for (const fn of listeners) fn()
@@ -77,5 +77,6 @@ export function fixturePushHref(computer: 'home' | 'studio') {
   const proof = JSON.stringify(sealPush(derivePushKey(p.deviceToken), {
     kind: 'task_done', taskId: IDS.notes, title: '', body: '', ts: receivedAt,
   }))
-  return deliveryHref({ computerId: p.daemonId, deviceId: p.deviceId, proof, receivedAt })
+  const target = authenticateDelivery([p], proof, receivedAt)?.target
+  return target ? authenticatedPushHref(target) : null
 }

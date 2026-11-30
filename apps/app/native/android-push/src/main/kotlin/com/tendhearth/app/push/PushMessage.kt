@@ -9,18 +9,10 @@ data class PushMessage(val ts: Double, val kind: String, val title: String, val 
   val channel: String get() = if (kind == "permission" || kind == "question") "decide" else "updates"
 
   /** 点通知的深链,交给 app 的 src/app/push-open.tsx(参数在那边校验)。 */
-  fun deepLink(computer: ComputerPushKey? = null, wcc: String? = null, receivedAt: Long = 0): String {
+  fun deepLink(): String {
     val q = mutableListOf("kind" to kind)
     taskId?.let { q.add("taskId" to it) }
     requestId?.let { q.add("requestId" to it) }
-    if (computer != null) {
-      q.add("computerId" to computer.computerId)
-      q.add("deviceId" to computer.deviceId)
-    }
-    if (wcc != null) {
-      q.add("proof" to wcc)
-      q.add("receivedAt" to receivedAt.toString())
-    }
     return "tendhearth://push-open?" + q.joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, "UTF-8")}" }
   }
 

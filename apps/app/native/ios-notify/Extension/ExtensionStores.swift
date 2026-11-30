@@ -40,3 +40,25 @@ enum DedupeStore {
     return dup
   }
 }
+
+
+enum DeliveryStore {
+  private static let lock = NSLock()
+
+  static func save(_ record: PushDelivery) -> String? {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let group = Bundle.main.object(forInfoDictionaryKey: "TendhearthPushDeliveryGroup") as? String,
+          let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return nil }
+    var url = directory.appendingPathComponent("tendhearth-push-deliveries.json")
+    let id = UUID().uuidString.lowercased()
+    guard let data = PushDelivery.store(record, id: id, existing: try? Data(contentsOf: url)) else { return nil }
+    do {
+      try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      try? url.setResourceValues(values)
+      return id
+    } catch { return nil }
+  }
+}

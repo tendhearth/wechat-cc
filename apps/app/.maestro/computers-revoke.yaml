@@ -1,3 +1,4 @@
+# 远端 unpair 在夹具中为空操作，验证本地移除和旧通知目标拒绝。
 appId: com.tendhearth.app
 env:
   COMPUTER_FIXTURE: computers-two

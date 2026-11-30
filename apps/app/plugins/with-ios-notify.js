@@ -5,6 +5,7 @@ const fs = require('fs')
 const path = require('path')
 const { withDangerousMod, withEntitlementsPlist, withXcodeProject } = require('expo/config-plugins')
 const { loadStrings, swiftSource } = require('./push-strings')
+const { appGroup } = require('./share-intent')
 
 const TARGET = 'TendhearthNotify'
 const SHARED_GROUP = 'com.tendhearth.app.shared'
@@ -17,7 +18,12 @@ const mainKeychainGroups = bundleId => [`$(AppIdentifierPrefix)${bundleId}`, `$(
 /** 扩展:只有共享组(读得到推送密钥,读不到配对记录)。 */
 const extensionKeychainGroups = () => [`$(AppIdentifierPrefix)${SHARED_GROUP}`]
 
-const infoPlist = ({ version, build }) => `<?xml version="1.0" encoding="UTF-8"?>
+const extensionEntitlements = (deliveryGroup) => ({
+  'keychain-access-groups': extensionKeychainGroups(),
+  ...(deliveryGroup ? { 'com.apple.security.application-groups': [deliveryGroup] } : {}),
+})
+
+const infoPlist = ({ version, build, deliveryGroup }) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -30,6 +36,7 @@ const infoPlist = ({ version, build }) => `<?xml version="1.0" encoding="UTF-8"?
   <key>CFBundlePackageType</key><string>XPC!</string>
   <key>CFBundleShortVersionString</key><string>${version}</string>
   <key>CFBundleVersion</key><string>${build}</string>
+  ${deliveryGroup ? `<key>TendhearthPushDeliveryGroup</key><string>${deliveryGroup}</string>` : ''}
   <key>NSExtension</key>
   <dict>
     <key>NSExtensionPointIdentifier</key><string>com.apple.usernotifications.service</string>
@@ -39,23 +46,23 @@ const infoPlist = ({ version, build }) => `<?xml version="1.0" encoding="UTF-8"?
 </plist>
 `
 
-const entitlementsPlist = () => `<?xml version="1.0" encoding="UTF-8"?>
+const entitlementsPlist = (deliveryGroup) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>keychain-access-groups</key>
-  <array>${extensionKeychainGroups().map(g => `<string>${g}</string>`).join('')}</array>
+  ${Object.entries(extensionEntitlements(deliveryGroup)).map(([key, groups]) =>
+    `<key>${key}</key><array>${groups.map(group => `<string>${group}</string>`).join('')}</array>`).join('\n  ')}
 </dict>
 </plist>
 `
 
-function writeExtensionFiles(iosRoot, { version, build }) {
+function writeExtensionFiles(iosRoot, { version, build, deliveryGroup }) {
   const dir = path.join(iosRoot, TARGET)
   fs.mkdirSync(dir, { recursive: true })
   for (const f of swiftFiles()) fs.copyFileSync(f, path.join(dir, path.basename(f)))
   fs.writeFileSync(path.join(dir, 'PushStrings.swift'), swiftSource(loadStrings()))
-  fs.writeFileSync(path.join(dir, 'Info.plist'), infoPlist({ version, build }))
-  fs.writeFileSync(path.join(dir, `${TARGET}.entitlements`), entitlementsPlist())
+  fs.writeFileSync(path.join(dir, 'Info.plist'), infoPlist({ version, build, deliveryGroup }))
+  fs.writeFileSync(path.join(dir, `${TARGET}.entitlements`), entitlementsPlist(deliveryGroup))
 }
 
 const unquote = s => String(s).replace(/^"(.*)"$/, '$1')
@@ -113,7 +120,8 @@ function withIosNotify(config, { teamId }) {
     return c
   })
   config = withDangerousMod(config, ['ios', c => {
-    writeExtensionFiles(c.modRequest.platformProjectRoot, { version: c.version || '1.0.0', build: (c.ios && c.ios.buildNumber) || '1' })
+    writeExtensionFiles(c.modRequest.platformProjectRoot, { version: c.version || '1.0.0', build: (c.ios && c.ios.buildNumber) || '1',
+      deliveryGroup: c.extra?.accountEnabled === true ? appGroup(bundleId) : undefined })
     return c
   }])
   config = withXcodeProject(config, c => {
@@ -130,3 +138,4 @@ module.exports.infoPlist = infoPlist
 module.exports.entitlementsPlist = entitlementsPlist
 module.exports.mainKeychainGroups = mainKeychainGroups
 module.exports.extensionKeychainGroups = extensionKeychainGroups
+module.exports.extensionEntitlements = extensionEntitlements

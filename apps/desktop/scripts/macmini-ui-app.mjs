@@ -72,12 +72,13 @@ export async function runApp({ request, config, insideLab, labHome, run, command
   const java = join(tools, 'java/Contents/Home')
   const home = join(root, 'home')
   await mkdir(home, { recursive: true, mode: 0o700 })
+  const accountEnabled = config.appAccountEnabled === true
   const extraEnv = { HOME: home, CFFIXED_USER_HOME: home, JAVA_HOME: java,
     GEM_HOME: join(tools, 'gems'), GEM_PATH: join(tools, 'gems'),
     PATH: `${tools}/ruby/bin:${tools}/gems/bin:${java}/bin:${tools}/maestro/bin:${dirname(bun)}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
     GEM_SPEC_CACHE: join(tools, 'gem-spec-cache'), BUN_INSTALL_CACHE_DIR: join(root, 'cache/bun'),
     COCOAPODS_DISABLE_STATS: 'true', EXPO_NO_TELEMETRY: '1', EXPO_OFFLINE: '1', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', MAESTRO_CLI_NO_ANALYTICS: 'true', MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true',
-    TENDHEARTH_UITESTS: '1', NODE_BINARY: '/opt/homebrew/bin/node', RCT_NO_LAUNCH_PACKAGER: '1' }
+    TENDHEARTH_UITESTS: '1', TENDHEARTH_ACCOUNT_ENABLED: accountEnabled ? '1' : '0', NODE_BINARY: '/opt/homebrew/bin/node', RCT_NO_LAUNCH_PACKAGER: '1' }
   const execute = (label, file, args, options = {}) => command(label, file, args, { cwd, extraEnv, ...options })
   const jsiTemp = join(root, 'cache/swiftpm-tmp')
   await mkdir(jsiTemp, { recursive: true, mode: 0o700 })
@@ -113,7 +114,7 @@ export async function runApp({ request, config, insideLab, labHome, run, command
       `PODS_ROOT=${join(cwd, 'ios/Pods')}`, `RN_ROOT=${rn}`, `TMPDIR=${jsiTemp}`, `CFFIXED_USER_HOME=${home}`, `DEVELOPER_DIR=${developer}`, `__CF_USER_TEXT_ENCODING=0x${process.getuid().toString(16).toUpperCase()}:0:0`,
       '/usr/bin/xcodebuild', '-resolvePackageDependencies', '-scheme', 'ExpoModulesJSI', '-derivedDataPath', join(packageDir, '.DerivedData'), '-packageCachePath', extraEnv.CC_UI_JSI_PACKAGE_CACHE, '-sdk', 'iphonesimulator',
       '-destination', 'generic/platform=iOS Simulator', '-configuration', 'Release'], { cwd: packageDir, offline: false })
-    await writeFile(prepareFile, JSON.stringify({ source, nativeLockHash: await nativeLockHash(), jsiScriptHash: createHash('sha256').update(patched).digest('hex') }))
+    await writeFile(prepareFile, JSON.stringify({ source, accountEnabled, nativeLockHash: await nativeLockHash(), jsiScriptHash: createHash('sha256').update(patched).digest('hex') }))
     return { source, prepared: true, note: 'Public dependencies only; build and UI execution remain offline' }
   }
   const app = join(root, 'build/Build/Products/Release-iphonesimulator/Tendhearth.app')
@@ -121,7 +122,7 @@ export async function runApp({ request, config, insideLab, labHome, run, command
   if (request.command === 'app-build') {
     await rm(receiptFile, { force: true })
     const prepared = JSON.parse(await readFile(prepareFile, 'utf8'))
-    if (JSON.stringify(prepared.source) !== JSON.stringify(source) || prepared.nativeLockHash !== await nativeLockHash()) throw Error('App preparation does not match the active snapshot; run app-prepare')
+    if (JSON.stringify(prepared.source) !== JSON.stringify(source) || prepared.nativeLockHash !== await nativeLockHash() || (prepared.accountEnabled === true) !== accountEnabled) throw Error('App preparation does not match the active snapshot; run app-prepare')
     if (prepared.jsiScriptHash !== createHash('sha256').update(await readFile(await jsiScript())).digest('hex')) throw Error('Expo JSI preparation changed; run app-prepare')
     await execute('app-build', '/usr/bin/xcodebuild', ['-workspace', 'ios/Tendhearth.xcworkspace', '-scheme', 'Tendhearth',
       '-configuration', 'Release', '-jobs', '2', '-sdk', 'iphonesimulator', '-destination', 'generic/platform=iOS Simulator',
@@ -130,7 +131,7 @@ export async function runApp({ request, config, insideLab, labHome, run, command
       'OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox', 'build'])
     await insideLab(app)
     await readFile(join(app, 'main.jsbundle'))
-    await writeFile(receiptFile, JSON.stringify({ source, app, configuration: 'Release', metro: false }))
+    await writeFile(receiptFile, JSON.stringify({ source, app, configuration: 'Release', metro: false, ...(accountEnabled ? { accountEnabled } : {}) }))
     return { source, app }
   }
   let receipt
@@ -176,10 +177,12 @@ process.exit(result.status ?? 1);
     catch { /* Already shut down or unavailable; never touch another device. */ }
   })
   const flow = appFlow(request.flow)
+  if ((receipt.accountEnabled === true) !== accountEnabled) throw Error('App build uses a different account setting')
   const available = (await readdir(join(cwd, '.maestro'))).filter(name => name.endsWith('.yaml')).map(name => name.slice(0, -5))
   if (!available.length || (flow !== 'all' && !available.includes(flow))) throw Error('Requested Maestro flow is absent from the snapshot')
   if (available.some(name => !APP_FLOWS.includes(name))) throw Error('Snapshot has unregistered Maestro flows; update the allowlist first')
   const flows = flow === 'all' ? available.sort() : [flow]
+  if (!accountEnabled && flows.some(name => name.startsWith('computers-'))) throw Error('Computer flows require appAccountEnabled in the lab config and a matching build')
   const results = []
   try {
     if (device.state !== 'Booted') await execute('simulator-boot', '/usr/bin/xcrun', [...sim, 'boot', udid])
