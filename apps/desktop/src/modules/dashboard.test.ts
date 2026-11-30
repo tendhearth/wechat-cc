@@ -211,7 +211,7 @@ function installProviderMenuDom() {
       return baseDoc.getElementById(id)
     },
     querySelector: (sel: string) => {
-      if (sel === '.provider-switch') return providerSwitch
+      if (sel === '#accounts-current .provider-switch') return providerSwitch
       return null
     },
     addEventListener: (type: string, fn: EventListenerOrEventListenerObject, capture?: boolean) => {

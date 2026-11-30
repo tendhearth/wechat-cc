@@ -1637,7 +1637,7 @@ function wireEvents() {
       showStep("wechat")
       return
     }
-    const btn = target?.closest(".provider-switch")
+    const btn = target?.closest("#accounts-current .provider-switch")
     if (!btn) return
     ev.stopPropagation()
     toggleProviderMenu(deps, doctorPoller.current)

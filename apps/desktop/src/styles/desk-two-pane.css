@@ -111,9 +111,13 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-[data-desk-wide] #dash-global-rail .cc-home-details { position: absolute; inset: 0 4px 0 auto; display: flex; align-items: center; }
-[data-desk-wide] #dash-global-rail .cc-home-details > summary { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; }
-[data-desk-wide] #dash-global-rail .cc-home-details .now-panel { top: 100%; left: auto; right: 0; width: 320px; box-sizing: border-box; }
+/* Anchor the 320px panel to the home row so it fits beside the left edge of the window. */
+[data-desk-wide] #dash-global-rail .cc-home-details { position: static; }
+[data-desk-wide] #dash-global-rail .cc-home-details > summary {
+  position: absolute; top: 50%; right: 4px; transform: translateY(-50%);
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+}
+[data-desk-wide] #dash-global-rail .cc-home-details .now-panel { top: 100%; left: 0; right: auto; width: 320px; box-sizing: border-box; }
 
 [data-desk-wide] .desk-rail-scroll { display: contents; }
 [data-desk-wide] #dash-global-rail nav {

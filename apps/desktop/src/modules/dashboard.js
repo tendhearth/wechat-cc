@@ -673,8 +673,7 @@ export async function toggleProviderMenu(deps, report) {
   const menu = document.getElementById("provider-menu")
   if (!menu) return
 
-  // Find the anchor (.provider-switch button) to position the menu below it.
-  const anchor = document.querySelector(".provider-switch")
+  const anchor = document.querySelector("#accounts-current .provider-switch")
   if (!anchor) return
 
   const currentProvider = report?.checks?.provider?.provider || "codex"

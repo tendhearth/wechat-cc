@@ -9,6 +9,7 @@ async function shot(page: import('@playwright/test').Page, name: string) {
 const ready = () => ({ ok: true, state: 'ready', url: `https://relay.tendhearth.com/pset/#id=r${'a'.repeat(26)}&t=t${'0'.repeat(32)}&p=%2Fset`, expires_at: Date.now() + 600_000, check_code: 'USZ-YAY' })
 // Rust render_qr_svg dimensions; the dry shim's 77px placeholder hides overflow.
 const nativeQr = '<svg xmlns="http://www.w3.org/2000/svg" width="220" height="220" viewBox="0 0 220 220"><rect width="220" height="220" fill="white"/><path d="M20 20H80V80H20Z M140 20H200V80H140Z M20 140H80V200H20Z" fill="black"/></svg>'
+const serviceSwitch = '#accounts-current .provider-switch'
 async function boot(page: import('@playwright/test').Page, shimUrl: string) {
   await page.goto(shimUrl)
   await page.waitForFunction(() => !!document.documentElement.dataset.mode && document.documentElement.dataset.mode !== 'loading')
@@ -60,9 +61,9 @@ for (const viewport of [{ width: 1400, height: 850 }, { width: 900, height: 280 
     await shim.invoke('demo.seed', { chat_id: 'secondary_completion' })
     await page.setViewportSize({ ...viewport, height: Math.max(820, viewport.height) })
     await boot(page, shimUrl)
-    await reveal(page, '.provider-switch')
+    await reveal(page, serviceSwitch)
     if (viewport.height < 820) await page.setViewportSize(viewport)
-    await page.locator('.provider-switch').click()
+    await page.locator(serviceSwitch).click()
     const menu = page.locator('#provider-menu')
     await expect(menu).toBeVisible()
     await insideViewport(menu, page)
@@ -77,15 +78,15 @@ for (const viewport of [{ width: 1400, height: 850 }, { width: 900, height: 280 
     await expect(menu.locator('button').last()).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(menu).toBeHidden()
-    await expect(page.locator('.provider-switch')).toBeFocused()
+    await expect(page.locator(serviceSwitch)).toBeFocused()
   })
 }
 
 test('service menu survives the real background refresh and returns keyboard focus to its entry', async ({ page, shimUrl, shim }) => {
   await shim.invoke('demo.seed', { chat_id: 'secondary_completion' })
   await boot(page, shimUrl)
-  await reveal(page, '.provider-switch')
-  await page.locator('.provider-switch').click()
+  await reveal(page, serviceSwitch)
+  await page.locator(serviceSwitch).click()
   await expect(page.locator('#provider-menu')).toBeVisible()
   // The production doctor interval is 5s; a rebuilt account row used to detach
   // the opener while a keyboard user was still choosing a service.
@@ -94,7 +95,7 @@ test('service menu survives the real background refresh and returns keyboard foc
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(null))))
   await insideViewport(page.locator('#provider-menu'), page)
   await page.keyboard.press('Escape')
-  await expect(page.locator('.provider-switch')).toBeFocused()
+  await expect(page.locator(serviceSwitch)).toBeFocused()
   await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
 })
 
