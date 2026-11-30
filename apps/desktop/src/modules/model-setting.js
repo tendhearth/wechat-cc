@@ -44,7 +44,7 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
     const selected = options.find(model => model.id === (saved?.model ?? ''))
     chip.textContent = selected?.displayName ?? ''
     const executor = saved.cliLabel ?? executorSettingsLabel(saved.provider)
-    label.textContent = saved.scope === 'conversation' ? '对话模型' : saved.scope === 'owner-provider' ? `${executor} 模型` : '默认执行者的模型'
+    label.textContent = saved.scope === 'conversation' ? '对话模型' : saved.scope === 'owner-provider' ? `${executor} 模型` : '模型'
     trigger.disabled = saving || !!saved.change?.pending
     description.textContent = saved.scope === 'conversation'
       ? (saved.model ? `这段对话固定用 ${modelName(saved.model)}` : `这段对话跟随 ${executor} 的默认模型`)
