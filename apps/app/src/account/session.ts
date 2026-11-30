@@ -16,11 +16,19 @@ export type AccountState = {
   notice?: Notice
   userCode?: string
   browserOpened?: boolean
+  /** 设备短码到期时刻(毫秒);等待页据此显示倒计时 */
+  codeExpiresAt?: number
   email?: string
   computers?: readonly Computer[]
   loadingDirectory?: boolean
   logoutUnconfirmed?: boolean
 }
+/** 设备短码剩余时间 m:ss(向上取整到秒,不为负)。 */
+export function formatCodeRemaining(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000))
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
+}
+
 type DeviceAttempt = DeviceCode & { nextAt: number; opened: boolean; failures: number; inFlight: boolean }
 
 export class AccountSession {
@@ -151,7 +159,7 @@ export class AccountSession {
       const code = await this.api.deviceCode(signal)
       if (signal.aborted) return
       this.device = { ...code, nextAt: this.now() + code.interval, opened: false, failures: 0, inFlight: false }
-      this.publish({ phase: 'device', userCode: code.userCode })
+      this.publish({ phase: 'device', userCode: code.userCode, codeExpiresAt: this.device.expiresAt })
       this.schedulePoll()
     } catch {
       if (!signal.aborted) this.endLogin('loginFailed')
@@ -170,7 +178,7 @@ export class AccountSession {
       if (signal.aborted || attempt !== this.device) return
       if (!attempt.opened) attempt.nextAt = this.now() + attempt.interval
       attempt.opened = true
-      this.publish({ phase: 'device', userCode: attempt.userCode, browserOpened: true })
+      this.publish({ phase: 'device', userCode: attempt.userCode, browserOpened: true, codeExpiresAt: attempt.expiresAt })
     } catch {
       if (!signal.aborted && attempt === this.device) this.endLogin('loginFailed')
     } finally {
