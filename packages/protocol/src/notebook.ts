@@ -50,20 +50,45 @@ export const NotebookWriteResponse = z.union([z.object({ entry: NotebookEntry })
 export const NotebookStrikeRequest = z.object({ id: z.string().uuid(), struck: z.boolean() }).strict()
 export const NotebookStrikeResponse = z.object({ ok: z.literal(true) })
 export const NotebookDeleteRequest = z.object({ id: NotebookEntry.shape.id }).strict()
-export const NotebookDeleteResponse = z.object({ ok: z.literal(true) })
+export const NotebookDeletion = z.object({
+  id: NotebookEntry.shape.id.nullable(),
+  clientId: NotebookEntry.shape.clientId,
+  clearsPenReason: z.boolean(),
+})
+export const NotebookDeleteResponse = z.object({ ok: z.literal(true), deleted: NotebookDeletion.array().optional() })
+export type NotebookDeleteResponseT = z.infer<typeof NotebookDeleteResponse>
+export const NotebookDeletionsResponse = z.object({
+  deleted: NotebookDeletion.array(),
+  nextAfter: z.number().int().nonnegative(),
+  more: z.boolean(),
+})
+export type NotebookDeletionT = z.infer<typeof NotebookDeletion>
+export type NotebookDeletionsResponseT = z.infer<typeof NotebookDeletionsResponse>
+
+export function notebookDeletionEffects(deleted: readonly NotebookDeletionT[]) {
+  const ids = new Set(deleted.map(row => row.id))
+  const clients = new Set(deleted.flatMap(row => row.clientId === null ? [] : [row.clientId]))
+  return {
+    clients,
+    keep: (entry: NotebookEntryT) => !ids.has(entry.id) && (entry.clientId === null || !clients.has(entry.clientId)),
+    clearsPenReason: deleted.some(row => row.clearsPenReason),
+  }
+}
 export const NotebookPaperRequest = z.object({ paper: NotebookPaper }).strict()
 export const NotebookPaperResponse = NotebookPaperRequest
 export const NOTEBOOK_JOT_PREFIX = '你说：'
 export const NotebookJotRequest = z.object({
   text: NotebookBody.refine(s => !/[\r\n\u2028\u2029]/u.test(s) && Array.from(s).length <= 4000 - NOTEBOOK_JOT_PREFIX.length),
 }).strict()
+// Accept an older client's UUID as well as a standalone sort key.
+const ChatCursor = z.union([NotebookEntry.shape.id, z.string().regex(/^\d{1,16}:(?:-1|0):\d{1,16}$/)])
 export const NotebookChatReadRequest = z.object({
   days: z.number().int().min(1).max(60).default(7),
-  after: NotebookEntry.shape.id.optional(),
+  after: ChatCursor.optional(),
   query: z.string().max(4000).optional(),
 }).strict()
 export const NotebookJotResponse = z.object({ ok: z.literal(true), id: NotebookEntry.shape.id })
-export const NotebookChatReadResponse = z.object({ entries: z.array(NotebookEntry), nextAfter: NotebookEntry.shape.id.optional() })
+export const NotebookChatReadResponse = z.object({ entries: z.array(NotebookEntry), nextAfter: ChatCursor.optional() })
 export type NotebookChatReadResponseT = z.infer<typeof NotebookChatReadResponse>
 export type NotebookEntryT = z.infer<typeof NotebookEntry>
 export type NotebookPaperT = z.infer<typeof NotebookPaper>

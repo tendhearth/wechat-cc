@@ -68,6 +68,7 @@ export const DESKTOP_CALLS = {
   notebook: {
     get: call('GET /v1/notebook', { query: t<NotebookPageQueryT>() }),
     unseen: call('GET /v1/notebook/unseen', {}),
+    deletions: call('GET /v1/notebook/deletions', { query: t<{ after: number }>() }),
     seen: call('POST /v1/notebook/seen', { body: t<{ ids: string[] }>() }),
     write: call('POST /v1/notebook/write', { body: t<{ body: string; clientId: string }>() }),
     delete: call('POST /v1/notebook/delete', { body: t<{ id: string }>() }),

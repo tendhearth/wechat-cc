@@ -3,8 +3,52 @@
 /** @typedef {import('@wechat-cc/protocol').NotebookEntryT} NotebookEntry */
 /** @typedef {import('@wechat-cc/protocol').NotebookPenT} NotebookPen */
 
+/** @param {readonly import('@wechat-cc/protocol').NotebookDeletionT[]} deleted */
+export function notebookDeletionEffects(deleted) {
+  const ids = new Set(deleted.map(row => row.id))
+  const clients = new Set(deleted.flatMap(row => row.clientId == null ? [] : [row.clientId]))
+  return {
+    clients,
+    /** @param {NotebookEntry} entry */
+    keep: entry => !ids.has(entry.id) && (entry.clientId == null || !clients.has(entry.clientId)),
+    clearsPenReason: deleted.some(row => row.clearsPenReason),
+  }
+}
+
 export const NOTEBOOK_QUEUE_KEY = 'tendhearth.notebook.queue.v1'
 export const NOTEBOOK_CACHE_KEY = 'tendhearth.notebook.page.v1'
+export const NOTEBOOK_DELETIONS_KEY = 'tendhearth.notebook.deletions.v1'
+
+/** @param {Storage | null} storage */
+export function notebookDeletionJournal(storage) {
+  const saved = readNotebookStorage(storage, NOTEBOOK_DELETIONS_KEY)
+  /** @type {import('@wechat-cc/protocol').NotebookDeletionT[]} */
+  let pending = Array.isArray(saved) ? saved : []
+  return {
+    /** @param {readonly import('@wechat-cc/protocol').NotebookDeletionT[]} deleted */
+    add(deleted) { pending.push(...deleted) },
+    effects: () => notebookDeletionEffects(pending),
+    flush() {
+      if (!pending.length || !storage) return
+      try {
+        storage.setItem(NOTEBOOK_DELETIONS_KEY, JSON.stringify(pending))
+        const { keep, clients, clearsPenReason } = notebookDeletionEffects(pending)
+        const page = readNotebookStorage(storage, NOTEBOOK_CACHE_KEY)
+        if (Array.isArray(page?.entries)) {
+          page.entries = page.entries.filter(keep)
+          if (clearsPenReason && page.pen) page.pen.reason = ''
+          storage.setItem(NOTEBOOK_CACHE_KEY, JSON.stringify(page))
+        }
+        const queue = readNotebookStorage(storage, NOTEBOOK_QUEUE_KEY)
+        if (Array.isArray(queue)) {
+          storage.setItem(NOTEBOOK_QUEUE_KEY, JSON.stringify(queue.filter(row => !clients.has(row.clientId))))
+        }
+        storage.removeItem(NOTEBOOK_DELETIONS_KEY)
+        pending = []
+      } catch { /* Keep the journal available on storage failure. */ }
+    },
+  }
+}
 
 /** @param {Storage | null} storage @param {string} key */
 export function readNotebookStorage(storage, key) {

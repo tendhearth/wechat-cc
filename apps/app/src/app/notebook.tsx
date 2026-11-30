@@ -1,7 +1,7 @@
 import { NotebookBody, NotebookDay, type NotebookEntryT } from '@wechat-cc/protocol'
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { AppState, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View, type TextLayoutEvent, type TextStyle } from 'react-native'
+import { AppState, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type TextLayoutEvent, type TextStyle } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t, type Lang } from '../i18n'
 import { useLang } from '../i18n/useLang'
@@ -23,24 +23,25 @@ const ownerText = { fontSize: 17, lineHeight: LINE, includeFontPadding: false, l
 const ccText = { ...ownerText, fontSize: 19 }
 const metaText = { lineHeight: LINE, includeFontPadding: false }
 
-function Rules({ height }: { height: number }) {
+function Rules({ height, line }: { height: number; line: number }) {
   const { c } = useTheme()
+  const offset = line * (LINE - 4) / LINE
   return (
-    <View pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill}>
-      {Array.from({ length: Math.max(0, Math.ceil((height - 29) / LINE)) }, (_, i) => <View key={i} style={{
-        position: 'absolute', left: 0, right: 0, top: i * LINE + 29, height: StyleSheet.hairlineWidth, backgroundColor: c.hair,
+    <View testID="notebook-rules" pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill}>
+      {Array.from({ length: Math.max(0, Math.ceil((height - offset) / line)) }, (_, i) => <View key={i} style={{
+        position: 'absolute', left: 0, right: 0, top: i * line + offset, height: StyleSheet.hairlineWidth, backgroundColor: c.hair,
       }} />)}
     </View>
   )
 }
 
-function WordButton({ label, children, testID, disabled, emphasis, onPress }: {
-  label: string; children?: string; testID?: string; disabled?: boolean; emphasis?: boolean; onPress(): void
+function WordButton({ label, children, testID, disabled, emphasis, destructive, onPress }: {
+  label: string; children?: string; testID?: string; disabled?: boolean; emphasis?: boolean; destructive?: boolean; onPress(): void
 }) {
   return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }}
     testID={testID} disabled={disabled} onPress={onPress} hitSlop={emphasis ? 4 : undefined}
     style={{ minHeight: emphasis ? LINE : 44, minWidth: children ? 36 : undefined, justifyContent: 'center', alignItems: 'center', opacity: disabled ? 0.4 : 1 }}>
-    <Txt role={children ? 'item' : 'meta'} tone={emphasis ? 'accent' : 'inkSoft'}>{children ?? label}</Txt>
+    <Txt role={children || destructive ? 'item' : 'meta'} tone={destructive ? 'bad' : emphasis ? 'accent' : 'inkSoft'}>{children ?? label}</Txt>
   </Pressable>
 }
 
@@ -60,6 +61,7 @@ function NotebookScreen({ notebook, value, backend, openingDay, mailEnabled }: R
   backend: ReturnType<typeof useBackendCtx>['backend']; openingDay?: string; mailEnabled: boolean
 }) {
   const lang = useLang()
+  const line = LINE * useWindowDimensions().fontScale
   const { c } = useTheme()
   const router = useRouter()
   const active = useRef(false)
@@ -179,15 +181,15 @@ function NotebookScreen({ notebook, value, backend, openingDay, mailEnabled }: R
       {!today ? <View style={styles.return}><WordButton testID="notebook-today" label={t(lang, 'notebook.back')} onPress={() => turn(value.today)} /></View> : null}
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <NotebookPaper key={value.day} entries={entries} pending={pending} now={clock} lang={lang}
-          timeZone={value.timeZone} pen={pen} ruled={ruled} follow={today} motion={motion} target={ref?.day === value.day ? ref : undefined}
+          timeZone={value.timeZone} pen={pen} ruled={ruled} line={line} follow={today} motion={motion} target={ref?.day === value.day ? ref : undefined}
           onVisibleReplies={ids => { void mail.observe(ids, notebookVisible, foreground) }}
           onLineActions={showMenu} onReference={(day, id) => { notebook.select(day); if (day !== value.today) Keyboard.dismiss(); setRef({ id, day }) }} />
         {today ? (
           <View onLayout={event => setComposeHeight(event.nativeEvent.layout.height)} style={styles.composer}>
-            {ruled ? <Rules height={composeHeight} /> : null}
+            {ruled ? <Rules height={composeHeight} line={line} /> : null}
             <TextField testID="notebook-input" accessibilityLabel={t(lang, 'notebook.placeholder')}
               multiline submitBehavior="newline" value={value.draft} onChangeText={notebook.setDraft}
-              placeholder={t(lang, 'notebook.placeholder')} style={styles.input} />
+              placeholder={t(lang, 'notebook.placeholder')} style={[styles.input, { minHeight: line, maxHeight: line * 4 }]} />
             {saveable ? <WordButton testID="notebook-write" label={t(lang, 'notebook.write')} emphasis
               onPress={() => notebook.write(() => active.current && AppState.currentState !== 'background')} /> : null}
           </View>
@@ -202,7 +204,7 @@ function NotebookScreen({ notebook, value, backend, openingDay, mailEnabled }: R
               <Txt role="meta">{t(lang, 'notebook.deleteBody')}</Txt>
               {menu?.author === 'owner' ? <Txt role="meta">{t(lang, 'notebook.deleteCascade')}</Txt> : null}
               {deleteFailed ? <Txt role="meta" accessibilityLiveRegion="polite">{t(lang, 'notebook.deleteFailed')}</Txt> : null}
-              <WordButton testID="notebook-delete-confirm" label={t(lang, 'notebook.delete')} disabled={deleting} onPress={() => void deleteLine()} />
+              <WordButton testID="notebook-delete-confirm" destructive label={t(lang, 'notebook.delete')} disabled={deleting} onPress={() => void deleteLine()} />
             </> : <>
               {menu?.author === 'owner' ? <WordButton label={t(lang, menu.struckAt === null ? 'notebook.strike' : 'notebook.restore')}
                 onPress={() => { void notebook.strike(menu); showMenu() }} /> : null}
@@ -216,9 +218,9 @@ function NotebookScreen({ notebook, value, backend, openingDay, mailEnabled }: R
   )
 }
 
-function NotebookPaper({ entries, pending, now, lang, timeZone, pen, ruled, follow, motion, target, onVisibleReplies, onLineActions, onReference }: {
+function NotebookPaper({ entries, pending, now, lang, timeZone, pen, ruled, line, follow, motion, target, onVisibleReplies, onLineActions, onReference }: {
   entries: NotebookEntryT[]; pending: ReadonlyMap<string, { createdAt: number }>; now: number; lang: Lang; timeZone?: string;
-  pen: ReturnType<typeof useNotebookPen>; ruled: boolean; follow: boolean; motion: boolean; target?: { id: string };
+  pen: ReturnType<typeof useNotebookPen>; ruled: boolean; line: number; follow: boolean; motion: boolean; target?: { id: string };
   onVisibleReplies(ids: string[]): void; onLineActions(entry: NotebookEntryT): void; onReference(day: string, id: string): void
 }) {
   const { c } = useTheme()
@@ -239,13 +241,13 @@ function NotebookPaper({ entries, pending, now, lang, timeZone, pen, ruled, foll
     const y = positions.current.get(target.id)
     if (y === undefined || handled.current === target) return
     handled.current = target
-    scroll.current?.scrollTo({ y: Math.max(0, y - LINE), animated: motion })
+    scroll.current?.scrollTo({ y: Math.max(0, y - line), animated: motion })
     if (motion) {
       setFlash(target.id)
       clearTimeout(timer.current)
       timer.current = setTimeout(() => setFlash(undefined), 1500)
     }
-  }, [motion, target])
+  }, [line, motion, target])
   useEffect(locate, [locate])
   useEffect(() => () => clearTimeout(timer.current), [])
 
@@ -283,7 +285,7 @@ function NotebookPaper({ entries, pending, now, lang, timeZone, pen, ruled, foll
       }}
       onScroll={event => {
         const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
-        atEnd.current = contentSize.height - layoutMeasurement.height - contentOffset.y < LINE * 2
+        atEnd.current = contentSize.height - layoutMeasurement.height - contentOffset.y < line * 2
         viewport.current = { top: contentOffset.y, height: layoutMeasurement.height }
         scheduleVisibility()
       }}
@@ -291,8 +293,8 @@ function NotebookPaper({ entries, pending, now, lang, timeZone, pen, ruled, foll
         if (target) locate()
         else if (follow && atEnd.current) scroll.current?.scrollToEnd({ animated: false })
       }}>
-      <View style={styles.sheet} onLayout={event => setHeight(event.nativeEvent.layout.height)}>
-        {ruled ? <Rules height={height} /> : null}
+      <View testID="notebook-sheet" style={[styles.sheet, { paddingTop: line }]} onLayout={event => setHeight(event.nativeEvent.layout.height)}>
+        {ruled ? <Rules height={height} line={line} /> : null}
         {entries.map((entry, i) => {
           const key = notebookLineKey(entry)
           const waiting = pending.get(key)
@@ -311,13 +313,13 @@ function NotebookPaper({ entries, pending, now, lang, timeZone, pen, ruled, foll
             positions.current.set(entry.id, event.nativeEvent.layout.y)
             if (entry.id === target?.id) locate()
             scheduleVisibility()
-          }} style={[cc && styles.cc, styles.entry, flash === entry.id && motion ? { backgroundColor: c.hair } : undefined]}>
+          }} style={[cc && styles.cc, { marginBottom: line }, flash === entry.id && motion ? { backgroundColor: c.hair } : undefined]}>
             {cc ? <>
               <Pressable {...linePress} onLayout={isNotebookReply(entry) ? event => {
                 replyHeights.current.set(entry.id, event.nativeEvent.layout.height)
                 scheduleVisibility()
-              } : undefined}><PenText body={entry.body} family={pen.family} color={pen.color} /></Pressable>
-              {signature ? <PenText body={signature} family={pen.family} color={pen.color} signature /> : null}
+              } : undefined}><PenText line={line} body={entry.body} family={pen.family} color={pen.color} /></Pressable>
+              {signature ? <PenText line={line} body={signature} family={pen.family} color={pen.color} signature /> : null}
               {reference ? <Pressable accessibilityRole="button" onPress={() => onReference(reference.day, reference.id)}>
                 <Txt role="meta" tone="inkSoft" style={styles.reference}>{reference.day === entry.day
                   ? t(lang, 'notebook.referenceAbove')
@@ -338,14 +340,14 @@ function NotebookPaper({ entries, pending, now, lang, timeZone, pen, ruled, foll
   )
 }
 
-function PenText({ body, family, color, signature = false }: { body: string; family?: ReturnType<typeof useNotebookPen>['family']; color?: string; signature?: boolean }) {
+function PenText({ body, family, color, line, signature = false }: { body: string; line: number; family?: ReturnType<typeof useNotebookPen>['family']; color?: string; signature?: boolean }) {
   const testID = signature ? undefined : 'notebook-cc-line'
   const face = { ...ccText, fontSize: signature ? 14 : 19, color }
   if (family) return <Txt content="user" testID={testID} style={{ ...face, fontFamily: family }}>{body}</Txt>
-  return <SlantedText body={body} testID={testID} face={face} />
+  return <SlantedText body={body} testID={testID} face={face} line={line} />
 }
 
-function SlantedText({ body, testID, face }: { body: string; testID?: string; face: TextStyle }) {
+function SlantedText({ body, testID, face, line }: { body: string; testID?: string; face: TextStyle; line: number }) {
   const [lines, setLines] = useState<string[]>([])
   const penStyle: TextStyle = { ...face, fontFamily: 'NotoSerifSC-Regular' }
   function measure(event: TextLayoutEvent) {
@@ -353,12 +355,12 @@ function SlantedText({ body, testID, face }: { body: string; testID?: string; fa
     setLines(previous => previous.length === next.length && previous.every((line, i) => line === next[i]) ? previous : next)
   }
   return (
-    <View accessible accessibilityLabel={body} testID={testID}>
+    <View accessible accessibilityLabel={body} testID={testID} style={lines.length ? { height: lines.length * line } : undefined}>
       <Txt content="user" accessible={false} importantForAccessibility="no" style={[penStyle, lines.length ? styles.measure : styles.unmeasuredPen]}
         onTextLayout={measure}>{body}</Txt>
       <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill}>
-        {lines.map((line, i) => <Txt key={i} content="user" numberOfLines={1} style={[penStyle, styles.slant, { top: i * LINE }]}>
-          {line}
+        {lines.map((text, i) => <Txt key={i} content="user" numberOfLines={1} style={[penStyle, styles.slant, { top: i * line }]}>
+          {text}
         </Txt>)}
       </View>
     </View>
@@ -373,15 +375,14 @@ const styles = StyleSheet.create({
   paperButtons: { flexDirection: 'row', gap: space.xs },
   dateNav: { flexDirection: 'row', alignItems: 'center' },
   return: { alignItems: 'flex-start', paddingHorizontal: space.xl },
-  sheet: { flexGrow: 1, paddingTop: LINE, paddingHorizontal: space.xl },
-  entry: { marginBottom: LINE },
+  sheet: { flexGrow: 1, paddingHorizontal: space.xl },
   cc: { marginLeft: 32 },
   ownerRow: { flexDirection: 'row', gap: space.s, alignItems: 'flex-start' },
   struck: { textDecorationLine: 'line-through' },
   reference: { ...metaText, textDecorationLine: 'underline' },
   unsaved: { ...metaText, opacity: 0.55 },
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: space.s, paddingHorizontal: space.xl },
-  input: { ...ownerText, flex: 1, padding: 0, minHeight: LINE, maxHeight: LINE * 4, textAlignVertical: 'top' },
+  input: { ...ownerText, flex: 1, padding: 0, textAlignVertical: 'top' },
   measure: { opacity: 0 },
   unmeasuredPen: { transform: [{ skewX: '-9deg' }] },
   slant: { position: 'absolute', left: 0, right: 0, transform: [{ skewX: '-9deg' }] },

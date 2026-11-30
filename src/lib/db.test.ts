@@ -1649,7 +1649,7 @@ it.each([0, 118])('creates the notebook tables when migrating from version %i', 
   try {
     runMigrations(db, migrations)
     expect(db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'notebook_%' ORDER BY name").all())
-      .toEqual([{ name: 'notebook_deleted_writes' }, { name: 'notebook_entries' }, { name: 'notebook_settings' }])
+      .toEqual([{ name: 'notebook_deleted_writes' }, { name: 'notebook_deletions' }, { name: 'notebook_entries' }, { name: 'notebook_settings' }])
   } finally { db.close() }
 })
 
@@ -1774,5 +1774,17 @@ it('v126 keeps existing notebook rows, references and row order, and can be repl
     expect(db.query('PRAGMA foreign_key_check').all()).toEqual([])
     migrations[125]!(db)
     expect(read()).toEqual(before)
+  } finally { db.close() }
+})
+
+it('v127 replays v126 write IDs into deletion sync without touching surviving entries', () => {
+  const db = migratedTo(126)
+  try {
+    db.exec(`INSERT INTO notebook_deleted_writes VALUES ('offline-write');
+      INSERT INTO notebook_entries (id, author, body, created_at, origin) VALUES ('survivor', 'owner', 'present', 1, 'app');`)
+    runMigrations(db, migrations)
+    migrations[126]!(db)
+    expect(db.query('SELECT id, client_id FROM notebook_deletions').all()).toEqual([{ id: null, client_id: 'offline-write' }])
+    expect(db.query('SELECT id, body FROM notebook_entries').all()).toEqual([{ id: 'survivor', body: 'present' }])
   } finally { db.close() }
 })

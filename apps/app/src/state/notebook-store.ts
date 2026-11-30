@@ -1,10 +1,10 @@
 // 本子的纯存储逻辑(读页、排队、回执、缓存),不碰 React 和 BackendProvider:
 // 测试直接拿一个假后端来建,不用 mock 内部模块(mock-internal 守卫)。钩子在 notebook.tsx。
-import { NotebookBody, type NotebookEntryT, type NotebookPageResponseT, type NotebookPaperT } from '@wechat-cc/protocol'
+import { NotebookBody, notebookDeletionEffects, type NotebookDeletionT, type NotebookEntryT, type NotebookPageResponseT, type NotebookPaperT } from '@wechat-cc/protocol'
 import type { Backend } from '../backend/types'
 import { notebookStorage } from '../net/notebook-storage'
 import { uuid } from '../net/uuid'
-import { acknowledgeNotebookLine, flushNotebookQueue, keepAfterNotebookDelete, notebookLineKey, notebookPenAfterDelete, readNotebookPage, type PendingLine } from '../view/notebook'
+import { acknowledgeNotebookLine, flushNotebookQueue, notebookLineKey, notebookPenAfterDelete, readNotebookPage, type PendingLine } from '../view/notebook'
 
 let notebookId = 0
 
@@ -25,6 +25,12 @@ export function makeNotebook(backend: Backend, scope: string | null, current: ()
   let changing = false
   let locallyChanged = false
   const deleting = new Set<string>()
+  let deletionCursor = 0
+  let penReasonRevision = 0
+  let deletionSync: Promise<void> | undefined
+  const removedIds = new Set<string>()
+  const removedClients = new Set<string>()
+  const keep = (row: NotebookEntryT) => !removedIds.has(row.id) && (row.clientId === null || !removedClients.has(row.clientId))
   const receipts = new Map<string, NotebookEntryT>()
   const listeners = new Set<() => void>()
 
@@ -63,14 +69,14 @@ export function makeNotebook(backend: Backend, scope: string | null, current: ()
       if (!rows || !current()) return
       const cached = metadata && pages.get(metadata.day)
       const saved = new Set(cached?.entries.map(notebookLineKey))
-      const confirmed = (row: PendingLine) => receipts.has(row.clientId) || saved.has(row.clientId)
+      const confirmed = (row: PendingLine) => removedClients.has(row.clientId) || receipts.has(row.clientId) || saved.has(row.clientId)
       const local = pending.filter(row => !confirmed(row))
       const ids = new Set(local.map(row => row.clientId))
       const remaining = rows.filter(row => !confirmed(row) && !ids.has(row.clientId))
       if (remaining.length !== rows.length) await disk.saveQueue([...remaining, ...local])
       if (!current()) return
       for (const row of pending) if (confirmed(row)) drafts?.pending.delete(row.clientId)
-      pending = [...remaining, ...local]
+      pending = [...remaining, ...local].filter(row => !removedClients.has(row.clientId))
       publish()
     }).catch(error => { queueReady = undefined; throw error })
   }
@@ -79,6 +85,39 @@ export function makeNotebook(backend: Backend, scope: string | null, current: ()
     pending = pending.filter(row => row.clientId !== clientId)
     drafts?.pending.delete(clientId)
   }
+  async function applyDeletions(deleted: readonly NotebookDeletionT[]) {
+    if (!deleted.length) return
+    const { clients, clearsPenReason } = notebookDeletionEffects(deleted)
+    for (const row of deleted) if (row.id) removedIds.add(row.id)
+    for (const client of clients) {
+      removedClients.add(client)
+      discard(client)
+    }
+    if (clearsPenReason) {
+      penReasonRevision++
+      if (metadata) metadata = { ...metadata, pen: { ...metadata.pen, reason: '' } }
+    }
+    for (const [day, page] of pages) pages.set(day, { ...page, entries: page.entries.filter(keep) })
+    for (const [key, row] of receipts) if (!keep(row)) receipts.delete(key)
+    publish()
+    await disk?.forgetEntries(deleted)
+  }
+
+  function syncDeletions() {
+    return deletionSync ??= (async () => {
+      while (current()) {
+        const result = await backend.notebookDeletions?.(deletionCursor)
+        if (!result) return
+        await applyDeletions(result.deleted)
+        if (!result.more || result.nextAfter <= deletionCursor) {
+          deletionCursor = result.nextAfter
+          return
+        }
+        deletionCursor = result.nextAfter
+      }
+    })().finally(() => { deletionSync = undefined })
+  }
+
   const saveQueue = async () => { await loadQueue(); await disk?.saveQueue(pending) }
   const savePage = () => {
     const page = pages.get(value.day ?? '')
@@ -91,23 +130,30 @@ export function makeNotebook(backend: Backend, scope: string | null, current: ()
     if (reading && readingSelection === selected) return reading
     const selection = selected
     const stamp = revision
+    const penStamp = penReasonRevision
     const valid = () => current() && selected === selection && stamp === revision
     const read = (day?: string) => readNotebookPage(query => backend.notebookPage(query), day)
+      .finally(() => syncDeletions().catch(() => {}))
+    const scrubPage = (page: NotebookPageResponseT) => ({
+      ...page, entries: page.entries.filter(keep),
+      pen: penStamp === penReasonRevision ? page.pen : { ...page.pen, reason: '' },
+    })
     readingSelection = selection
     const task = (async () => {
+      await disk?.forgetEntries([]).catch(() => {})
       let page = await read(selection ?? metadata?.today)
       if (!valid()) return
       if (selection === undefined && page.day !== page.today) {
         const today = page.today
-        // Publish the daemon's calendar even if the explicit read fails.
-        pages.set(page.day, page)
-        metadata = page
+        // Keep the last occupied day and calendar even if today's explicit read fails.
+        metadata = scrubPage(page)
+        pages.set(page.day, metadata)
         publish()
         page = await read(today)
-        if (!valid()) return
       }
       await loadQueue()?.catch(() => {})
       if (!valid()) return
+      page = scrubPage(page)
       pages.set(page.day, page)
       metadata = page
       const confirmed = new Set(page.entries.filter(entry => entry.author === 'owner').map(notebookLineKey))
@@ -150,7 +196,7 @@ export function makeNotebook(backend: Backend, scope: string | null, current: ()
         await disk?.saveQueue(pending)
         if (backend.connection().state !== 'online') break
         for (const row of rows) attempted.add(row.clientId)
-        await flushNotebookQueue(rows, input => backend.notebookWrite(input), async entry => {
+        await flushNotebookQueue(rows, input => removedClients.has(input.clientId) ? Promise.resolve(null) : backend.notebookWrite(input), async entry => {
           if (!current() || !pending.some(row => row.clientId === entry.clientId)) return
           await disk?.saveReceipt(entry)
           if (!current() || !pending.some(row => row.clientId === entry.clientId)) return
@@ -228,18 +274,16 @@ export function makeNotebook(backend: Backend, scope: string | null, current: ()
       if (!current() || deleting.has(entry.id)) return false
       deleting.add(entry.id)
       try {
-        await backend.notebookDelete(entry.id)
-        if (!current()) return false
+        const deleted = await backend.notebookDelete(entry.id)
         revision++
-        if (entry.clientId) discard(entry.clientId)
-        const keep = keepAfterNotebookDelete(entry)
-        if (metadata) metadata = { ...metadata, pen: notebookPenAfterDelete(metadata.pen, entry) }
-        for (const [day, page] of pages) pages.set(day, { ...page, entries: page.entries.filter(keep) })
-        for (const [key, row] of receipts) if (!keep(row)) receipts.delete(key)
-        publish()
-        void disk?.forgetEntry(entry).catch(() => {})
-        void saveQueue().catch(() => {})
-        void refresh()
+        const legacy = () => {
+          const replies = entry.author === 'owner'
+            ? [...pages.values()].flatMap(page => page.entries.filter(row => row.refId === entry.id)) : []
+          return [entry, ...replies].map(row => ({ id: row.id, clientId: row.clientId,
+            clearsPenReason: !!metadata && notebookPenAfterDelete(metadata.pen, row) !== metadata.pen }))
+        }
+        await applyDeletions(deleted?.length ? deleted : legacy()).catch(() => {})
+        if (current()) void refresh()
         return true
       } catch { return false }
       finally { deleting.delete(entry.id) }

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { NotebookChatReadResponse } from "@wechat-cc/protocol"
 import { createProviderRegistry } from "../../app/provider-registry"
 
@@ -509,6 +510,29 @@ describe('quiet notebook comments', () => {
     expect(store.get('initiative')).toBeNull()
   })
 
+  it.each(['strike', 'delete'])('uses one initiative request and discards its result when %s changes another line after submission', async action => {
+    let finish!: (raw: string) => void
+    const evaluate = vi.fn<CheapEval>((_prompt, options) => {
+      options?.beforeRequest?.()
+      return new Promise(resolve => { finish = resolve })
+    })
+    const { n, store } = fixture(() => evaluate, { quietMs: 0 })
+    const other = n.write('private context', 'other', 'desktop')
+    const candidate = n.write('reply here', 'candidate', 'app')
+    const tick = n.tick()
+    expect(evaluate).toHaveBeenCalledTimes(1)
+    expect(evaluate.mock.calls[0]?.[0]).toContain(other.body)
+    expect(evaluate.mock.calls[0]?.[1]?.singleAttempt).toBe(true)
+    const spent = store.get('initiative')
+    expect(spent).toMatchObject({ attempts: 1, lastAt: 0, failures: 0, retryAt: 0 })
+    if (action === 'strike') n.strike(other.id, true)
+    else n.remove(other.id)
+    finish(JSON.stringify({ refId: candidate.id, body: '下午的光停在窗边。' }))
+    await tick
+    expect(store.get('initiative')).toEqual(spent)
+    expect(n.page().entries.every(row => row.author === 'owner')).toBe(true)
+  })
+
   it('does not save a reply if its original line is deleted after submission', async () => {
     let finish!: (raw: string) => void
     const { n, store } = fixture(() => submitted(() => new Promise(resolve => { finish = resolve })), { quietMs: 0 })
@@ -692,11 +716,51 @@ it.each(['', '%'])('bounds and continues chat reads for literal query %j', async
     expect(page.entries.length).toBeGreaterThan(0)
     received.push(...page.entries.map(entry => entry.id))
     after = page.nextAfter
-    if (after) expect(after).toBe(page.entries.at(-1)?.id)
+    if (after) {
+      const last = page.entries.at(-1)!
+      expect(after).toBe(`${last.createdAt}:0:${entries.findIndex(entry => entry.id === last.id) + 1}`)
+    }
     expect(++pages).toBeLessThanOrEqual(expected.length)
   } while (after)
   expect(received).toEqual(expected)
   expect(pages).toBeGreaterThan(1)
+})
+
+it('continues notebook_read past a deleted cursor on a shared timestamp', async () => {
+  const { n, call } = fixture()
+  const entries = Array.from({ length: 4 }, (_, index) => n.write('\u0001'.repeat(4000), String(index), 'desktop'))
+  const read = async (after?: string) => NotebookChatReadResponse.parse(
+    (await call('POST /v1/notebook/chat/read', { after }, 'session', '', 'admin', 'owner')).body)
+  const first = await read()
+  expect(first.entries).toEqual([entries[3]])
+  expect(first.nextAfter).toBeDefined()
+  n.remove(entries[3]!.id)
+  const next = await read(first.nextAfter)
+  expect(next.entries).toEqual([entries[2]])
+  expect((await read(entries[2]!.id)).entries).toEqual([entries[1]])
+})
+
+it('returns body-free deletion records for cascades, retries and bounded owner sync', async () => {
+  const { n, store, call } = fixture()
+  const target = n.write('owner private text', 'draft-to-forget', 'app')
+  const reply = store.append({ author: 'cc', body: 'reply private text', origin: 'desktop', createdAt: BASE, refId: target.id, clientId: null })
+  const expected = [
+    { id: target.id, clientId: target.clientId, clearsPenReason: false },
+    { id: reply.id, clientId: null, clearsPenReason: false },
+  ]
+  const remove = 'POST /v1/notebook/delete'
+  const feed = 'GET /v1/notebook/deletions'
+  expect((await call(remove, { id: target.id }, 'device')).body).toEqual({ ok: true, deleted: expected })
+  expect((await call(remove, { id: target.id })).body).toEqual({ ok: true, deleted: expected })
+  for (let i = 0; i < 16; i++) n.remove(n.jot(String(i)).id)
+  expect((await call(feed, undefined, 'link')).status).toBe(403)
+  expect((await call(feed, undefined, 'operator', 'after=-1')).status).toBe(400)
+  const first = n.deletions(0)
+  expect(first).toMatchObject({ nextAfter: 16, more: true })
+  expect(first.deleted.slice(0, 2)).toEqual(expected)
+  const last = await call(feed, undefined, 'device', 'after=16')
+  expect(last.body).toEqual({ deleted: n.deletions(16).deleted, nextAfter: 18, more: false })
+  expect(n.deletions(16).deleted).toHaveLength(2)
 })
 
 describe('notebook reply read state', () => {
@@ -969,4 +1033,12 @@ describe('notebook reply read state', () => {
     expect(open).not.toHaveBeenCalled()
     expect(append).not.toHaveBeenCalled()
   })
+})
+
+it('documents notebook deletion boundaries for dialogue, backups, WAL and offline devices', () => {
+  const doc = readFileSync(new URL('../../../docs/maintainer/notebook.md', import.meta.url), 'utf8')
+  expect(doc).toMatch(/过往对话.*对话记录和会话搜索/)
+  expect(doc).toContain('删除不追溯已有备份')
+  expect(doc).toMatch(/WAL.*不做安全擦除/)
+  expect(doc).toMatch(/离线设备.*重新联网并同步本子/)
 })

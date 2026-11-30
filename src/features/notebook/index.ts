@@ -86,7 +86,7 @@ export function makeNotebook(deps: NotebookDeps): Notebook {
       timer.unref?.()
     })
     modelActive = true
-    const request = (async () => model(prompt, { signal: controller.signal, beforeRequest }))().finally(() => { modelActive = false })
+    const request = (async () => model(prompt, { signal: controller.signal, beforeRequest, singleAttempt: !!beforeRequest }))().finally(() => { modelActive = false })
     try {
       const result = await Promise.race([request, deadline])
       controller.signal.throwIfAborted()
@@ -184,7 +184,7 @@ export function makeNotebook(deps: NotebookDeps): Notebook {
         const ref = result && store.byId(result.refId)
         const finishedDay = localParts(finishedAt, timezone).day
         // 宁可丢掉跨日的结果；该次调用属于发起的那一天。
-        const saved = !!(result && ref && ref.struckAt === null && latest && finishedDay === reservation.day
+        const saved = !!(modelRevision === promptRevision && result && ref && ref.struckAt === null && latest && finishedDay === reservation.day
           && finishedAt - latest.createdAt >= config.quietMs)
         if (saved) append('cc', result.body, 'desktop', finishedAt, null, result.refId)
         store.set('initiative', { ...reservation, lastAt: saved ? finishedAt : state.lastAt, failures: 0, retryAt: 0 })
@@ -246,8 +246,11 @@ export function makeNotebook(deps: NotebookDeps): Notebook {
       return result
     },
     remove(id) {
-      if (store.remove(id)) modelRevision++
+      const { changed, deleted } = store.remove(id)
+      if (changed) modelRevision++
+      return deleted
     },
+    deletions: after => store.deletions(after),
     paper: (paper: NotebookSettings['paper']) => { store.set('paper', paper); return paper },
     isOwner: (caller: Parameters<NonNullable<NotebookDeps['isOwner']>>[0]) => deps.isOwner?.(caller) === true,
     jot(text) {
@@ -261,13 +264,13 @@ export function makeNotebook(deps: NotebookDeps): Notebook {
       const since = Date.parse(firstDay) - DAY_MS
       const entries: NotebookEntry[] = []
       let olderThan = after
-      let size = JSON.stringify({ entries: [], nextAfter: '00000000-0000-0000-0000-000000000000' }).length
+      let size = JSON.stringify({ entries: [], nextAfter: '9999999999999999:-1:9999999999999999' }).length
       for (;;) {
         const batch = store.list({ since, query, olderThan, limit: CHAT_READ_BATCH, modelVisible: true }).reverse()
         const dated = batch.map(entry => ({ ...entry, day: dayOf(entry.createdAt) })).filter(entry => entry.day >= firstDay)
         for (const entry of withReferenceDays(dated, dayOf)) {
           const added = JSON.stringify(entry).length + (entries.length ? 1 : 0)
-          if (size + added > CHAT_READ_MAX_CHARS) return { entries, nextAfter: entries.at(-1)?.id }
+          if (size + added > CHAT_READ_MAX_CHARS) return { entries, nextAfter: store.cursor(entries.at(-1)!.id) }
           entries.push(entry)
           size += added
         }

@@ -1,5 +1,6 @@
 #notebook-pane {
   --notebook-line: 36px;
+  --notebook-rule-offset: calc(var(--notebook-line) - 4px);
   color: var(--th-ink);
   font: 17px / var(--notebook-line) var(--th-font-serif);
   overflow: hidden;
@@ -87,7 +88,9 @@
   min-height: 100%;
   padding-block: var(--notebook-line);
   background-image: repeating-linear-gradient(to bottom,
-    transparent 0 29px, var(--th-hair) 29px 30px, transparent 30px var(--notebook-line));
+    transparent 0 var(--notebook-rule-offset),
+    var(--th-hair) var(--notebook-rule-offset) calc(var(--notebook-rule-offset) + 1px),
+    transparent calc(var(--notebook-rule-offset) + 1px) var(--notebook-line));
 }
 
 #notebook-pane[data-paper="plain"] .notebook-sheet { background-image: none; }
@@ -111,6 +114,7 @@
 
 .notebook-text {
   margin: 0;
+  line-height: var(--notebook-line);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   min-width: 0;
@@ -121,7 +125,10 @@
   text-decoration: line-through;
 }
 
-.notebook-meta, #notebook-pane .notebook-meta button { font-size: 14px; }
+.notebook-meta, #notebook-pane .notebook-meta button {
+  font-size: 14px;
+  line-height: var(--notebook-line);
+}
 .notebook-meta button { display: block; text-decoration: underline; text-underline-offset: 4px; }
 /* 「接着你……那一条」是界面上的按钮,不是 CC 写的字:不跟着 CC 的笔走(字体、斜体都用页面自己的)。 */
 #notebook-pane .notebook-meta button { font-family: var(--th-font-serif); font-style: normal; }
@@ -153,6 +160,10 @@
 
 #notebook-delete-confirm::backdrop { background: rgb(0 0 0 / 25%); }
 #notebook-delete-confirm h2 { margin: 0; font-size: 18px; }
+#notebook-pane #notebook-delete-confirm button[data-confirm]:not(:disabled) {
+  color: var(--th-bad);
+  font-weight: 500;
+}
 #notebook-delete-confirm form { display: flex; justify-content: flex-end; gap: 16px; }
 
 #notebook-write {

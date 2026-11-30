@@ -807,7 +807,7 @@ const en = {
   'notebook.lineActions': "Line actions",
   'notebook.delete': "Delete",
   'notebook.deleteTitle': "Delete this line?",
-  'notebook.deleteBody': "CC won’t be able to see it after you delete it.",
+  'notebook.deleteBody': "CC won’t be able to read it after you delete it.",
   'notebook.deleteCascade': "CC’s replies to this line will be deleted too.",
   'notebook.deleteFailed': "Couldn’t delete the line. Try again.",
   'notebook.reference': "Following up on your {date} entry",
