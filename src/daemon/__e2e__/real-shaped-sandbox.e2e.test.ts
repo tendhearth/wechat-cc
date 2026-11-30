@@ -480,7 +480,8 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
       expect(d.internet.hits('/.well-known/jwks.json')).toBe(0)
 
       expect((await desktop('POST', '/v1/account/login')).body.ok).toBe(true)
-      await expect.poll(async () => (await desktop('GET', '/v1/account')).body).toMatchObject({ state: 'signed_in', joined: true })
+      // CI 上登录 → 加入的往返偶尔超过 poll 默认 1 秒(#1155 第一次 CI 就红在这);只放宽等待,断言不变
+      await expect.poll(async () => (await desktop('GET', '/v1/account')).body, { timeout: 15_000 }).toMatchObject({ state: 'signed_in', joined: true })
       const other = await begin(fakeAccountAccessToken(Date.now(), { sub: 'u' + 'B'.repeat(24) }))
       expect(other.first).toMatchObject({ state: 'failed', error: 'unauthorized' })
       const expired = await begin(fakeAccountAccessToken(Date.now() - 901_000))
