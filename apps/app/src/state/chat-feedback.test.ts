@@ -11,10 +11,10 @@ import { withLang, withProviders } from './providers.test-support'
 import Chat from '../ui/ConversationScreen'
 import DevE2E from '../app/dev-e2e'
 const scrollHost = vi.hoisted(() => ({ offset: vi.fn() }))
-const route = vi.hoisted(() => ({ params: {} as { op?: string }, push: vi.fn(), keychainRead: vi.fn(), keychainWrite: vi.fn(), keychainDelete: vi.fn() }))
+const route = vi.hoisted(() => ({ params: {} as { op?: string }, push: vi.fn(), dismissTo: vi.fn(), keychainRead: vi.fn(), keychainWrite: vi.fn(), keychainDelete: vi.fn() }))
 const createRoot = createRequire(import.meta.url)('react-dom/client').createRoot
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-vi.mock('expo-router', async () => ({ ...await (await import('../ui/native-motion.test-support')).routerBoundary(), useLocalSearchParams: () => route.params, useRouter: () => ({ canGoBack: () => true, back() {}, replace() {}, push: route.push }) }))
+vi.mock('expo-router', async () => ({ ...await (await import('../ui/native-motion.test-support')).routerBoundary(), useLocalSearchParams: () => route.params, useRouter: () => ({ canGoBack: () => true, back() {}, replace() {}, push: route.push, dismissTo: route.dismissTo }) }))
 vi.mock('react-native', async () => {
   const { createElement, forwardRef, useImperativeHandle } = await import('react')
   const { nativeBoundary } = await import('../ui/native-motion.test-support')
@@ -53,7 +53,7 @@ async function mount(page: ChatPageT, say: Backend['chatSay'] = vi.fn(), fail = 
   await act(() => root.render(withProviders(createElement(Chat), { backend, lang }))); await flush()
   return { read, say, backend }
 }
-beforeEach(() => { scrollHost.offset.mockClear(); route.params = {}; route.push.mockClear(); route.keychainRead.mockClear(); route.keychainWrite.mockClear(); route.keychainDelete.mockClear(); clearDrafts(); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container) })
+beforeEach(() => { scrollHost.offset.mockClear(); route.params = {}; route.push.mockClear(); route.dismissTo.mockClear(); route.keychainRead.mockClear(); route.keychainWrite.mockClear(); route.keychainDelete.mockClear(); clearDrafts(); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container) })
 afterEach(async () => { await act(() => root.unmount()); container.remove() })
 
 describe('native chat feedback', () => {
@@ -66,6 +66,19 @@ describe('native chat feedback', () => {
       expect(byId('reply-speaker-codex')).not.toBeNull()
       expect(byId('reply-speaker-claude')).toBeNull()
       expect(byId('reply-speaker-cursor')).toBeNull()
+      expect(route.keychainRead).not.toHaveBeenCalled()
+      expect(route.keychainWrite).not.toHaveBeenCalled()
+      expect(route.keychainDelete).not.toHaveBeenCalled()
+    } finally { vi.unstubAllGlobals() }
+  })
+  it('acknowledges the offline account fixture before returning from its test deep link', async () => {
+    route.params = { op: 'account-empty' }
+    vi.stubGlobal('__DEV__', false)
+    try {
+      await act(() => root.render(withLang('en', createElement(DevE2E)))); await flush()
+      expect(route.dismissTo).not.toHaveBeenCalled()
+      await click('dev-e2e-account-ready')
+      expect(route.dismissTo).toHaveBeenCalledExactlyOnceWith('/settings')
       expect(route.keychainRead).not.toHaveBeenCalled()
       expect(route.keychainWrite).not.toHaveBeenCalled()
       expect(route.keychainDelete).not.toHaveBeenCalled()

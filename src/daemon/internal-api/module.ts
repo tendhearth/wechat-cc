@@ -30,6 +30,7 @@ import { runSelftestConverse } from '../selftest'
 import { providerDisplayName } from '../provider-display-names'
 import { isHeartbeatFresh } from '../single-instance'
 import { ownerChatIdOf } from '../owner-chat'
+import { ownerModeProvider } from '../wiring/owner-session-key'
 import { registerInternalApi, type InternalApiLifecycle } from './lifecycle'
 import { matterFeed } from '../../adapters/store/matter-feed'
 import { onWriteHint } from '../../lib/write-hints'
@@ -62,6 +63,7 @@ export function internalApiModule(f: Foundation): DaemonModule<InternalApiLifecy
         journal: f.journal,
         // 待决权限的桌面面(spec §6)。和微信「y/n <hash>」共用 ilink 里那一份 PendingPermissions ——
         // 从哪边拍板都算数。拍板本身也是「主人刚跟我说过话」的证据,所以成功时记一笔 contact。
+        phoneJoinApprovals: () => wired()?.phoneJoin?.approvals,
         permissions: {
           list: () => wxPerm.listPendingPermissions(),
           resolve: (h, d, reason) => { const ok = wxPerm.resolvePermission(h, d, reason); if (ok) f.petSignals.noteContact(); return ok },
@@ -123,7 +125,28 @@ export function internalApiModule(f: Foundation): DaemonModule<InternalApiLifecy
         outbound: () => wxLink.outboundHealth(),
         releaseSession: (k) => boot()?.sessionManager?.release(k) ?? Promise.resolve(),
         // 换模型时把该 provider 的会话存档行删掉:不删的话下一次 spawn 会 resume 回旧会话,新模型钉不上。
-        forgetProviderSessions: (providerId) => boot()?.sessionStore?.deleteProvider(providerId) ?? 0,
+        async modelCatalog(providerId) {
+          const live = boot()
+          const provider = live?.registry.get(providerId)?.provider
+          const owner = loadCompanionConfig(stateDir).default_chat_id ?? ownerChatId()
+          const project = owner && live?.resolve(owner)
+          return provider?.modelCatalog?.(project || { alias: 'model-settings', path: stateDir })
+        },
+        ownerModelSettings: () => {
+          const live = boot()
+          const chatId = loadCompanionConfig(stateDir).default_chat_id ?? ownerChatId()
+          if (!live || !chatId) return null
+          const mode = live.coordinator.getMode(chatId)
+          return { chatId, mode, provider: ownerModeProvider(mode, live.defaultProviderId) }
+        },
+        // Same-provider pin edits keep the conversation mode and use the model
+        // boundary above, including when the live turn is waiting for approval.
+        setOwnerModel: (chatId, mode) => f.conversationStore.set(chatId, mode),
+        changeModel: async (scope, write) => {
+          const manager = boot()?.sessionManager
+          if (!manager) throw new Error('model_switch_unavailable')
+          return manager.changeModel(scope, write)
+        },
         // POST /v1/selftest/converse:registry 没建好之前起不了会话 ⇒ null,路由回 503 selftest_not_wired。
         selftestConverse: (input) => {
           const b = boot()

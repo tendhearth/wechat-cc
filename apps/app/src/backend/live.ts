@@ -10,10 +10,11 @@
  * 钩子期间对客户端的一切调用(请求、挂订阅、退订、关)都推到微任务之后。
  */
 import {
-  makeProtocolClient, NotebookPageResponse, NotebookUnseenResponse, NotebookSeenRequest, NotebookSeenResponse, NotebookWriteResponse, NotebookPaperResponse, NotebookStrikeResponse, phoneRouteRequest, RESPONSE_SCHEMAS, makePhoneApi, toProtocolRequest, PHONE_API_SCHEMAS, PHONE_ANSWER_MAX_JSON, PHONE_SAY_MAX_CHARS, PHONE_TRANSCRIBE_MAX_BYTES, PHONE_TRANSCRIBE_MIMES,
-  HomeTopic, ApprovalsTopic, AgentsTopic, MatterTopic, TopicsSnapshot, Matter,
+  makeProtocolClient, NotebookPageResponse, NotebookUnseenResponse, NotebookSeenRequest, NotebookSeenResponse, NotebookWriteResponse, NotebookPaperResponse, NotebookDeleteResponse, NotebookDeletionsResponse, NotebookStrikeResponse, phoneRouteRequest, RESPONSE_SCHEMAS, makePhoneApi, toProtocolRequest, PHONE_API_SCHEMAS, PHONE_ANSWER_MAX_JSON, PHONE_SAY_MAX_CHARS, PHONE_TRANSCRIBE_MAX_BYTES, PHONE_TRANSCRIBE_MIMES,
+  PhoneJoinsSnapshot, HomeTopic, ApprovalsTopic, AgentsTopic, MatterTopic, TopicsSnapshot, Matter,
   type ClientOpts, type ProtocolClient, type ProtocolSocket, type PhoneTransport,
 } from '@wechat-cc/protocol'
+import { resolvePhoneJoin } from '../account/join-approval'
 import { INITIAL_CONNECTION, reduceConnection, type ConnEvent } from '../net/connection'
 import { mapPhoneError, transportErrorCode } from '../net/errors'
 import {
@@ -34,6 +35,7 @@ export type LiveDeps = {
   open: () => ProtocolSocket
   token: string
   build?: string
+  deferStart?: boolean
   now?: () => number
   log?: (line: string) => void
   makeClient?: (o: ClientOpts) => ProtocolClient
@@ -41,7 +43,7 @@ export type LiveDeps = {
 }
 
 const schemaOf = (topic: string) =>
-  topic === 'topics' ? TopicsSnapshot : topic === 'home' ? HomeTopic : topic === 'approvals' ? ApprovalsTopic : topic === 'agents' ? AgentsTopic : MatterTopic
+  topic === 'phone-joins' ? PhoneJoinsSnapshot : topic === 'topics' ? TopicsSnapshot : topic === 'home' ? HomeTopic : topic === 'approvals' ? ApprovalsTopic : topic === 'agents' ? AgentsTopic : MatterTopic
 
 type Reg = { topic: Topic; cbs: Set<(d: unknown) => void>; off: (() => void) | null; last?: unknown; pinned: boolean }
 
@@ -83,7 +85,10 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     gen++ // 旧客户端之后的回调一律作废
     const c = client
     client = null
-    for (const r of regs.values()) r.off = null
+    for (const r of regs.values()) {
+      r.off = null
+      if (r.topic === 'phone-joins') r.last = undefined
+    }
     if (c) later(() => { try { c.close() } catch { /* 已关 */ } })
   }
   function revoke(): void {
@@ -120,7 +125,13 @@ export function makeLiveBackend(d: LiveDeps): Backend {
       onStatus: s => hooked(() => {
         if (my !== gen) return
         if (s === 'auth_failed') revoke()
-        else dispatch({ t: 'status', s })
+        else {
+          if (s === 'down' || s === 'connecting') {
+            const joins = regs.get('phone-joins')
+            if (joins) joins.last = undefined
+          }
+          dispatch({ t: 'status', s })
+        }
       }),
       onSubscriptionError: (topic, code) => hooked(() => {
         if (my !== gen) return
@@ -160,6 +171,7 @@ export function makeLiveBackend(d: LiveDeps): Backend {
         log(`${key}: closed locally while in flight`)
         throw new BackendError('timeout')
       }
+      if (d.deferStart && my !== gen) throw new BackendError(connection().state === 'revoked' ? 'revoked' : 'timeout')
       const code = transportErrorCode(e)
       if (code === 'revoked') revoke()
       else log(`${key}: ${code}`)
@@ -168,11 +180,11 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     if (my !== gen || connection().state === 'revoked') throw new BackendError('revoked')
     let json: unknown = null
     try { json = res.json() } catch { /* 非 JSON:交给状态码判断 */ }
-    if (key === 'GET /v1/notebook/unseen') {
+    if (key === 'GET /v1/notebook/unseen' || key === 'GET /v1/notebook/deletions') {
       const error = typeof json === 'object' && json !== null && 'error' in json ? json.error : undefined
       // Old phone panels reject unregistered routes before dispatching them.
       if (res.status === 404 || error === 'unknown_route' || (res.status === 403 && error === 'route_not_allowed')) {
-        notebookUnseenMissing = true
+        if (key === 'GET /v1/notebook/unseen') notebookUnseenMissing = true
         return { key, json: null }
       }
     }
@@ -223,7 +235,7 @@ export function makeLiveBackend(d: LiveDeps): Backend {
   }
 
   regs.set(LIVENESS, { topic: LIVENESS, cbs: new Set(), off: null, pinned: true })
-  start()
+  if (!d.deferStart) start()
 
   const backend: Backend = {
     mode: 'live',
@@ -244,6 +256,15 @@ export function makeLiveBackend(d: LiveDeps): Backend {
         r.off = null
         if (off) later(off)
       }
+    },
+    hasCurrentPhoneJoinSnapshot() {
+      return client !== null && connection().state === 'online' && regs.get('phone-joins')?.last !== undefined
+    },
+    async resolvePhoneJoin(input) {
+      const c = client, at = gen, epoch = connection().epoch
+      if (!c || connection().state !== 'online') return 'unavailable'
+      const result = await resolvePhoneJoin(c, input)
+      return at === gen && connection().epoch === epoch ? result : 'unavailable'
     },
     async roster(_signal) { return api.roster.get() },
     async places(_signal) { return api.places.get() },
@@ -375,7 +396,18 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     async notebookWrite(body) {
       /* link-scan: device-only */
       const result = await notebookResult({ method: 'POST', key: 'POST /v1/notebook/write', path: '/v1/notebook/write', body }, NotebookWriteResponse)
-      return result.entry
+      return 'entry' in result ? result.entry : null
+    },
+    async notebookDelete(id) {
+      /* link-scan: device-only */
+      const result = await notebookResult({ method: 'POST', key: 'POST /v1/notebook/delete', path: '/v1/notebook/delete', body: { id } }, NotebookDeleteResponse)
+      return result.deleted
+    },
+    async notebookDeletions(after) {
+      /* link-scan: device-only */
+      const { json } = await requestJson(() => ({ method: 'GET', key: 'GET /v1/notebook/deletions', path: `/v1/notebook/deletions?after=${after}` }))
+      if (json === null) return undefined
+      return NotebookDeletionsResponse.parse(json)
     },
     async notebookStrike(id, struck) {
       /* link-scan: device-only */

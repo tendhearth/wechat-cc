@@ -8,6 +8,7 @@
     "title.task_failed": "Didn’t finish",
     "title.test": "Test notification",
     "title.companion": "CC",
+    "title.phone_join": "Connect a new phone",
     "body.test": "Notifications reach this phone.",
     "channel.decide": "Needs your decision",
     "channel.updates": "Updates from CC"
@@ -21,6 +22,7 @@
     "title.task_failed": "没做成",
     "title.test": "测试通知",
     "title.companion": "CC",
+    "title.phone_join": "连接新手机",
     "body.test": "通知能送到这台手机。",
     "channel.decide": "需要你决定",
     "channel.updates": "CC 的动态"

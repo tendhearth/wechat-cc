@@ -22,6 +22,10 @@ const appBuilds = new WeakMap<Request, string>()
 export const phoneBuildOf = (req: Request): string | undefined => appBuilds.get(req)
 
 const appRequests = new WeakSet<Request>()
+// Device-only routes can require a request created by an authenticated v2 stream.
+const tunnelDeviceRequests = new WeakSet<Request>()
+export const markTunnelDeviceRequest = (req: Request) => tunnelDeviceRequests.add(req)
+export const isTunnelDeviceRequest = (req: Request) => tunnelDeviceRequests.has(req)
 const current = new AsyncLocalStorage<PhoneClient>()
 
 /** tunnel-v2-stream 合成的那个 Request:标记成「原生 App 来的」。只在 daemon 进程里调。 */

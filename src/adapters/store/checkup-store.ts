@@ -47,7 +47,20 @@ export function makeCheckupStore(stateDir: string, diagnostics: {log?(tag:string
       const p=parsed.success?parsed.data.profile:null
       return validProfile(p) && p.provider === target.provider && p.model === target.model && p.addressHash === addressHash(target.address) ? p : null
     },
-    save(target: CheckupTarget, profile: CheckupProfile) { updateJsonFile(profilesPath, raw => { raw[checkupKey(target)] = profile }) },
+    resolvedModel(target: CheckupTarget): string | undefined {
+      const model = readJsonObject(profilesPath)[`resolved:${checkupKey(target)}`]
+      return typeof model === 'string' ? model : undefined
+    },
+    save(target: CheckupTarget, profile: CheckupProfile, requested?: CheckupTarget) {
+      updateJsonFile(profilesPath, raw => {
+        raw[checkupKey(target)] = profile
+        if (requested) {
+          const key = `resolved:${checkupKey(requested)}`
+          if (target.model === requested.model) delete raw[key]
+          else raw[key] = target.model
+        }
+      })
+    },
     saveObservation(target:CheckupTarget,runId:string,observation:CheckupTurn&{version:'interview-v3';seed:number;id:string}) {
       updateJsonFile(join(stateDir,'checkup','observations.json'),raw=>{
         const key=checkupKey(target),previous=raw[key] as {runId?:string;samples?:Record<string,unknown>}|undefined

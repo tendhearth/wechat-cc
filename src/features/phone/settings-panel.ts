@@ -145,6 +145,7 @@ export interface SettingsPanelDeps {
    * 推水位(P3c-3 起)不经这里:`/m/api/seen` 是别名,翻到 `POST /v1/journal/seen`。
    */
   seen?: { read: () => string | null }
+  phoneJoinApprovals?: () => PhoneJoinApprovals | undefined
   /** 推送(中继 v2,spec 2026-09-30 §5)。缺省 ⇒ /m/api/push/* 503。按设备 id,不是令牌。 */
   push?: {
     register(deviceId: string, platform: PushPlatformT, token: string): boolean
@@ -197,6 +198,7 @@ export interface SettingsPanelDeps {
 }
 
 export interface SettingsPanel {
+  joinCredentials: Pick<DeviceCredentials, 'reserveJoin' | 'activateJoin' | 'clearPendingJoin'>
   issueToken(): string
   validToken(t: string | null | undefined): boolean
   /** 当前还有效的链接令牌(没有或已过期就 null)—— 隧道只额外认这一个。 */
@@ -255,12 +257,13 @@ export { lanIp } from '../../lib/local-address'
 import { lanIp } from '../../lib/local-address'
 import { serve, type Server } from '../../lib/runtime/http'
 import { makeTokenRegistry, type PanelTokens } from '../../daemon/internal-api/token-registry'
-import { deviceIdOf, makeDeviceCredentials, makeDeviceStore, type DeviceRow } from './device-store'
+import { deviceIdOf, makeDeviceCredentials, makeDeviceStore, type DeviceCredentials, type DeviceRow } from './device-store'
 import { normalizeLang } from './phone-insight-llm'
 import { LAN_ONLY_OPS, LINK_ROUTES, PHONE_ROUTES, phoneRouteAllowed } from './phone-routes'
 import { ROUTES } from '@wechat-cc/protocol/routes'
 import { makeRouteUsage } from '../../lib/route-usage'
-import { phoneBuildOf, phoneClientOf, withPhoneClient } from './phone-client'
+import { phoneJoinHttpError, resolvePhoneJoin, type PhoneJoinApprovals } from '../../lib/phone-join-approval'
+import { isTunnelDeviceRequest, phoneBuildOf, phoneClientOf, withPhoneClient } from './phone-client'
 import { phoneLinkState, psetUrl, type PhoneLinkResult } from './phone-link'
 import { isShareToken, shareRequest, shareUrl, type ShareLinkResult, type SharePort } from './share-panel'
 
@@ -441,6 +444,7 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
   }
 
   const panel: SettingsPanel = {
+    joinCredentials: devices,
     issueToken() {
       // 't' 前缀:手机页按首字母 'd' 认长期设备令牌,裸 hex 有 1/16 会被误认。
       // 同一时刻只一枚:发新的之前撤掉旧的。
@@ -768,6 +772,21 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
       const response=json(ctx.caller.origin==='link'?linkHomeStatus(payload):payload)
       response.headers.set('cache-control','no-store')
       return response
+    },
+    'POST /v1/phone/joins/resolve': async (_url, req, { t, caller, deviceId }) => {
+      if (caller.origin !== 'device' || !deviceId || !isTunnelDeviceRequest(req)) {
+        const result = phoneJoinHttpError('phone_join_device_only')
+        return json(result.body, result.status)
+      }
+      const approvals = deps.phoneJoinApprovals?.()
+      if (!approvals) {
+        const result = phoneJoinHttpError('join_unavailable')
+        return json(result.body, result.status)
+      }
+      let body: unknown
+      try { body = await req.json() } catch { return json({ error: 'bad_request' }, 400) }
+      const result = await resolvePhoneJoin(approvals, body, () => panelToken(t)?.origin === 'device')
+      return json(result.body, result.status)
     },
     'POST /v1/phone/push/register': pushRoute(false),
     'POST /v1/phone/push/test': pushRoute(true),

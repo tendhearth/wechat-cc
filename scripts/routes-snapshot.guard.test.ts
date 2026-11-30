@@ -104,12 +104,15 @@ describe('从路由表推出来的名单与改造前快照逐条一致', () => {
       'GET /v1/roster', // 名单只给 operator 与配对设备。
       'GET /v1/settings/recap', 'POST /v1/settings/recap', // 桌面偏好。
       'GET /v1/calendar/status', 'POST /v1/calendar/enabled', // 桌面日历偏好。
+      // Tendhearth 账号 B 步:邮箱和设备确认码只给本机 operator,手机和聊天会话都不开放。
+      'GET /v1/account/phone-joins', 'POST /v1/account/phone-joins/resolve', // C1b:核对码与拍板只给本机 operator。
+      'GET /v1/account', 'POST /v1/account/login', 'POST /v1/account/login/cancel', 'POST /v1/account/join', 'POST /v1/account/logout',
       'POST /v1/labs', 'GET /v1/places/map', 'POST /v1/places/map/pin', 'POST /v1/places/map/outline', // 桌面导图实验。
       'GET /v1/terminal/search', // 本机终端发言搜索，仅桌面 operator。
       'POST /v1/cli/focus', // 本机终端聚焦，仅原生宿主的 operator。
       'GET /v1/places', 'POST /v1/places/move', 'POST /v1/places/hide', // 地方:读同名单;顺序 / 收起只给 operator(2026-11-18)。
       'POST /v1/places/seen', // 坐回来:看过这一行,桌面和配好的手机都能记(2026-11-18)。
-      'GET /v1/notebook', 'GET /v1/notebook/unseen', 'POST /v1/notebook/seen', 'POST /v1/notebook/write', 'POST /v1/notebook/strike', 'POST /v1/notebook/paper',
+      'GET /v1/notebook', 'GET /v1/notebook/unseen', 'GET /v1/notebook/deletions', 'POST /v1/notebook/seen', 'POST /v1/notebook/write', 'POST /v1/notebook/strike', 'POST /v1/notebook/paper', 'POST /v1/notebook/delete',
       'POST /v1/cli/attach', 'POST /v1/cli/detach', // 主人挂摘终端参与；会话还须一次性确认卡。
       'GET /v1/matter/notes', // Matter notebook: authenticated owner or local operator only.
       'POST /v1/phone/enable-relay', 'GET /v1/memory/topics', 'GET /v1/memory/topics/detail', 'POST /v1/memory/topics/open', 'POST /v1/memory/topics/rename', 'POST /v1/memory/topics/merge', 'POST /v1/memory/topics/delete', 'POST /v1/memory/topics/entry/wrong', 'GET /v1/subscribe/topics', 'POST /v1/matter/seen', 'GET /v1/matter/owner-chat/file', 'POST /v1/memory/edit', 'POST /v1/memory/view', 'GET /v1/memory/retractions', 'POST /v1/memory/retractions/restore', ...F6_DESKTOP_OWNER, ...OUTPUT_EVAL, ...BUTLER_CHECKUP, ...P3E_MATTER_ACTIONS, ...SHARE_A_MATTER, 'GET /v1/matter/permission-script'], federation: [], selftest: [], link: [] }
@@ -127,7 +130,7 @@ describe('从路由表推出来的名单与改造前快照逐条一致', () => {
     expect(sorted(phoneSide(LINK_ROUTES))).toEqual(snap.LINK_ROUTES)
     // 这两份不是路由:整份比
     expect([...LAN_ONLY_OPS].sort()).toEqual(snap.LAN_ONLY_OPS)
-    expect([...PHONE_TOPICS].sort()).toEqual([...snap.PHONE_TOPICS, 'topics', 'roster'].sort())
+    expect([...PHONE_TOPICS].sort()).toEqual([...snap.PHONE_TOPICS, 'topics', 'roster', 'phone-joins'].sort())
   })
   it('别名的新键:手机令牌经新键够得着的,和别名键一模一样(在不在、link、理由)', () => {
     expect(MERGED_ALIASES.length, '没有已并的行 ⇒ 这一条空转').toBeGreaterThan(0)

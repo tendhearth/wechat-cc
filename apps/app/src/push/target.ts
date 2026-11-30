@@ -41,9 +41,9 @@ export function resolveNotification(n: unknown, fallback?: { key: Uint8Array; no
   const req = obj(obj(n)?.request)
   const sources = [obj(obj(req?.content)?.data), obj(obj(req?.trigger)?.payload)]
   for (const s of sources) {
-    if (s?.tendhearth === undefined) continue
+    if (s?.tendhearth === undefined || obj(s.tendhearth)?.computerId !== undefined) continue
     const target = cleanTarget(s.tendhearth)
-    if (target) return { target, via: 'extension' }
+    if (target && target.kind !== 'phone_join') return { target, via: 'extension' }
   }
   if (!fallback) return null
   for (const s of sources) {
@@ -54,7 +54,7 @@ export function resolveNotification(n: unknown, fallback?: { key: Uint8Array; no
       const p = PushPlaintext.safeParse(openPush(fallback.key, w as SealedPush, fallback.now))
       if (!p.success) continue
       const target = targetFromPlaintext(p.data)
-      if (target) return { target, via: 'decrypted', title: p.data.title, body: p.data.body }
+      if (target && target.kind !== 'phone_join') return { target, via: 'decrypted', title: p.data.title, body: p.data.body }
     } catch { /* 错钥 / 篡改 / 过期:当没目标 */ }
   }
   return null

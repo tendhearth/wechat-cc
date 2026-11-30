@@ -29,7 +29,20 @@ type Body = Record<string, unknown>
 const body = () => ({ body: t<Body>() })
 
 export const DESKTOP_CALLS = {
+  model: {
+    get: call('GET /v1/model', { query: t<{ catalog?: '1'; scope?: 'owner'; status?: '1' }>() }),
+    set: call('POST /v1/model', { query: t<{ settings: '1' }>(), body: t<{ provider: string; model: string | null; scope?: 'conversation' | 'owner-provider'; chatId?: string }>() }),
+  },
   roster: { get: call('GET /v1/roster') },
+  account: {
+    status: call('GET /v1/account'),
+    login: call('POST /v1/account/login'),
+    cancel: call('POST /v1/account/login/cancel'),
+    logout: call('POST /v1/account/logout'),
+    join: call('POST /v1/account/join'),
+    phoneJoins: call('GET /v1/account/phone-joins'),
+    resolvePhoneJoin: call('POST /v1/account/phone-joins/resolve'),
+  },
   calendar: {
     status: call('GET /v1/calendar/status'),
     setEnabled: call('POST /v1/calendar/enabled', { body: t<CalendarEnabledRequestT>() }),
@@ -59,8 +72,10 @@ export const DESKTOP_CALLS = {
   notebook: {
     get: call('GET /v1/notebook', { query: t<NotebookPageQueryT>() }),
     unseen: call('GET /v1/notebook/unseen', {}),
+    deletions: call('GET /v1/notebook/deletions', { query: t<{ after: number }>() }),
     seen: call('POST /v1/notebook/seen', { body: t<{ ids: string[] }>() }),
     write: call('POST /v1/notebook/write', { body: t<{ body: string; clientId: string }>() }),
+    delete: call('POST /v1/notebook/delete', { body: t<{ id: string }>() }),
     strike: call('POST /v1/notebook/strike', { body: t<{ id: string; struck: boolean }>() }),
     paper: call('POST /v1/notebook/paper', { body: t<{ paper: NotebookPaperT }>() }),
   },

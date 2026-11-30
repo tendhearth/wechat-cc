@@ -63,6 +63,7 @@ import { mountHistoryDialog } from './modules/workbench-history.js'
 import { mountMemoryTopics } from './modules/conversation-topics.js'
 import { updateConversationMatters, updateConversationAttention } from './modules/conversation-matters.js'
 import { mountNowHero } from "./modules/now-hero.js"
+import { mountModelSetting } from "./modules/model-setting.js"
 import { mountNowConnections } from "./modules/now-connections.js"
 import { nowStatusLine } from "./modules/now-home.js"
 import { initA2AAgentsTab, refresh as refreshA2AAgents, deactivateA2AAgentsTab } from "./modules/a2a-agents.js"
@@ -72,6 +73,7 @@ import { activateWishes, deactivateWishes } from "./modules/wishes.js"
 import { initPluginsTab, refresh as refreshPlugins } from "./modules/plugins.js"
 import { initLicense, refreshLicense } from "./modules/license.js"
 import { loadUpdateProbe, applyUpdate } from "./modules/update.js"
+import { mountAccountSetting } from "./modules/account-setting.js"
 import { wireSettingsDrawer, openSettingsDrawer } from "./modules/settings-drawer.js"
 import { wireCalendarSetting } from "./modules/calendar-setting.js"
 import { mountHugeicons } from "./modules/icons.js"
@@ -304,16 +306,49 @@ function renderRail() {
   const cc = document.getElementById('topbar-cc'); if (cc) cc.dataset.cc = lastPresence?.presence === 'down' || !lastPresence ? 'away' : 'here'
 }
 presencePoller.subscribe(p => { lastPresence = p; renderRail() })
-// 右上角状态行打开的「CC 的连接」(GET /v1/connections,admin,走原生宿主的 operator 凭据)。
-// 只在浮层打开时读:打开时立刻读一次,开着时每 30 秒再读。
+// Two controls share the same connection panel and refresh cycle.
+const connectionDetails = document.querySelector('details.cc-home-details')
+const statusButton = document.getElementById('desk-cc-status')
+const globalModelHost = document.getElementById('model-setting')
+const ownerModelHost = document.getElementById('owner-model-setting')
+const isSettingsOpen = () => !!document.getElementById('settings-drawer')?.classList.contains('is-open')
+const modelSetting = globalModelHost && mountModelSetting({ host: globalModelHost, call: invokeWorkbenchApi, isOpen: isSettingsOpen,
+  onSaved: () => { void nowConnections?.refresh(); void ownerModelSetting?.refresh(ownerModelProvider) } })
+const ownerModelSetting = ownerModelHost && mountModelSetting({ host: ownerModelHost, call: invokeWorkbenchApi, owner: true, isOpen: isSettingsOpen,
+  onSaved: () => { void nowConnections?.refresh() } })
+/** @type {string|undefined} */ let ownerModelProvider
+/** @type {string|undefined} */ let openingModelProvider
+/** @type {HTMLElement|null} */ let connectionsOpener = null
 const nowConnectionsHost = document.getElementById('now-connections')
-const nowConnections = nowConnectionsHost ? mountNowConnections({ host: nowConnectionsHost, call: (method, path, body) => invokeWorkbenchApi(method, path, body), openUrl: url => { if (!mock) void Promise.resolve(invoke('open_url', { url })).catch(err => showToast(`打不开：${formatInvokeError(err)}`)) }, openPlace: openCapabilityPlace }) : null
-{
-  const details = /** @type {HTMLDetailsElement|null} */ (document.querySelector('.cc-home-details'))
+const nowConnections = nowConnectionsHost ? mountNowConnections({
+  host: nowConnectionsHost, call: invokeWorkbenchApi,
+  openUrl: url => { if (!mock) void Promise.resolve(invoke('open_url', { url })).catch(err => showToast(`打不开：${formatInvokeError(err)}`)) },
+  openPlace: openCapabilityPlace,
+  statusLine: () => [...(statusButton?.children ?? [])].filter(node => !node.hasAttribute('hidden')).map(node => node.textContent).filter(Boolean).join(' · '),
+  openModel: provider => {
+    if (connectionDetails instanceof HTMLDetailsElement) connectionDetails.open = false
+    openingModelProvider = provider
+    openSettingsDrawer()
+    ownerModelHost?.scrollIntoView({ block: 'nearest' })
+    ownerModelHost?.focus()
+  },
+  modelName: (provider, id) => {
+    const ownerName = ownerModelSetting?.modelName(provider, id)
+    return ownerName && ownerName !== id ? ownerName : modelSetting?.modelName(provider, id) ?? id
+  },
+}) : null
+if (connectionDetails instanceof HTMLDetailsElement) {
+  const summary = connectionDetails.querySelector('summary')
   /** @type {ReturnType<typeof setInterval>|null} */ let timer = null
-  details?.addEventListener('toggle', () => {
+  statusButton?.addEventListener('click', () => {
+    connectionsOpener = statusButton
+    connectionDetails.open = !connectionDetails.open
+  })
+  summary?.addEventListener('click', () => { connectionsOpener = summary })
+  connectionDetails.addEventListener('toggle', () => {
+    statusButton?.setAttribute('aria-expanded', String(connectionDetails.open))
     if (timer) { clearInterval(timer); timer = null }
-    if (!details.open || !nowConnections) return
+    if (!connectionDetails.open || !nowConnections) return
     void nowConnections.open()
     timer = setInterval(() => { void nowConnections.refresh() }, 30_000)
   })
@@ -1021,7 +1056,7 @@ function wireEvents() {
   document.addEventListener("click", ev => {
     const details = document.querySelector(".cc-home-details[open]")
     const target = ev.target instanceof Element ? ev.target : null
-    if (details && target && !details.contains(target) && target.closest(".cc-now-pane")) details.removeAttribute("open")
+    if (details && target && !details.contains(target) && !statusButton?.contains(target) && target.closest(".cc-now-pane")) details.removeAttribute("open")
   })
   document.addEventListener("keydown", ev => {
     if (ev.key !== "Escape") return
@@ -1029,7 +1064,7 @@ function wireEvents() {
     if (!details || document.querySelector("dialog[open]")) return
     const summary = /** @type {HTMLElement|null} */ (details.querySelector("summary"))
     details.removeAttribute("open")
-    summary?.focus()
+    ;(connectionsOpener ?? summary)?.focus()
   })
   document.addEventListener("click", ev => {
     const target = ev.target instanceof Element ? ev.target : null
@@ -1228,11 +1263,34 @@ function wireEvents() {
   })
 
   const refreshCalendarSetting = wireCalendarSetting(invokeWorkbenchApi)
+  const accountHost = document.getElementById('account-setting')
+  const refreshAccountSetting = accountHost && mountAccountSetting({
+    host: accountHost,
+    call: invokeWorkbenchApi,
+    isOpen: () => !!document.getElementById('settings-drawer')?.classList.contains('is-open'),
+    openUrl: url => invoke('open_url', { url }),
+    writeClipboard: text => navigator.clipboard.writeText(text),
+  })
+  let settingsProvider = doctorPoller.current?.checks?.provider?.provider
+  doctorPoller.subscribe(report => {
+    const current = report.checks.provider?.provider
+    if (current === settingsProvider) return
+    settingsProvider = current
+    if (isSettingsOpen()) {
+      void modelSetting?.refresh()
+      void ownerModelSetting?.refresh(ownerModelProvider)
+    }
+  })
   wireSettingsDrawer({
     deps: { invokeWorkbenchApi },
     onOpen: () => {
+      ownerModelProvider = openingModelProvider
+      openingModelProvider = undefined
+      void modelSetting?.refresh()
+      void ownerModelSetting?.refresh(ownerModelProvider)
       void refreshGuardStatus()
       void refreshCalendarSetting()
+      if (refreshAccountSetting) void refreshAccountSetting()
       const toggle = /** @type {HTMLButtonElement|null} */ (document.getElementById('recap-toggle'))
       if (!toggle) return
       toggle.disabled = true
@@ -1579,7 +1637,7 @@ function wireEvents() {
       showStep("wechat")
       return
     }
-    const btn = target?.closest(".provider-switch")
+    const btn = target?.closest("#accounts-current .provider-switch")
     if (!btn) return
     ev.stopPropagation()
     toggleProviderMenu(deps, doctorPoller.current)

@@ -304,7 +304,7 @@ export async function resolveTaskReference(input: ResolveInput): Promise<Resolut
 export function makeCheapJudge(cheapEval: (prompt: string) => Promise<string>): TaskJudge {
   return async ({ text, candidates }) => {
     const list = candidates.map((c, i) => `${i + 1}. ${c.project} · ${c.title}（${c.providerId}，${c.phase}）`).join('\n')
-    const prompt = `主人在微信里对管家说了一句话,判断它指的是下面哪一件正在进行的事。\n只回一个数字:候选编号,或 0 表示这句话不是在说任何一件事(闲聊、别的话题)。拿不准就回 0。\n\n候选:\n${list}\n\n主人的话:「${text}」\n\n数字:`
+    const prompt = `主人在微信里对管家说了一句话,判断它指的是下面哪一件正在进行的事。\n只回一个数字:候选编号,或 0 表示这句话不是在说任何一件事(闲聊、别的话题)。拿不准就回 0。\n只凭主人这句话里的内容判断:不要因为哪件还在做、哪件最新、哪件失败了就选它。几件都说得通、这句话里没有能把它们分开的词 ⇒ 回 0(管家会去问主人是哪一件)。\n\n候选:\n${list}\n\n主人的话:「${text}」\n\n数字:`
     const answer = (await cheapEval(prompt)).trim()
     const numbers = answer.match(/\d+/g) ?? []
     if (numbers.length !== 1) return { taskId: null, confident: false }

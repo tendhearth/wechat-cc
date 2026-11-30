@@ -11,14 +11,16 @@ final class NotificationService: UNNotificationServiceExtension {
   private var fallback: UNNotificationContent?
 
   override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
-    let record = PushKeyStore.load()
+    let computers = PushKeyStore.loadComputers()
+    let record = computers?.isEmpty == false ? nil : PushKeyStore.load()
     let preferred = Locale.preferredLanguages
     let placeholder = content(from: request, PushResolver.placeholder(record: record, preferred: preferred, strings: PushStrings.table))
     lock.lock(); handler = contentHandler; fallback = placeholder; lock.unlock()
 
     let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-    let r = PushResolver.resolve(record: record, sealed: request.content.userInfo["wcc"], preferred: preferred, nowMs: nowMs,
-                                 strings: PushStrings.table) { DedupeStore.seen($0, nowMs: nowMs) }
+    let r = PushResolver.resolve(computers: computers, legacy: record, sealed: request.content.userInfo["wcc"], preferred: preferred, nowMs: nowMs,
+                                 strings: PushStrings.table, storeDelivery: DeliveryStore.save,
+                                 phoneJoinsEnabled: PushStrings.phoneJoinsEnabled) { DedupeStore.seen($0, nowMs: nowMs) }
     deliver(content(from: request, r))
   }
 
@@ -37,7 +39,11 @@ final class NotificationService: UNNotificationServiceExtension {
     c.threadIdentifier = d.thread ?? ""
     var info = c.userInfo
     info.removeValue(forKey: "tendhearth")
-    if let route = d.route { info["tendhearth"] = route }
+    info.removeValue(forKey: "tendhearthDeliveryId")
+    if d.route?["computerId"] != nil {
+      info.removeValue(forKey: "wcc")
+      if let id = r.deliveryId { info["tendhearthDeliveryId"] = id }
+    } else if let route = d.route { info["tendhearth"] = route }
     c.userInfo = info
     // iOS 不能丢掉一条推送(除非有 Apple 特批的过滤权限):重复的那条改成不响不亮(计划裁决 3)。
     if r.duplicate {

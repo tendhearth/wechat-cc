@@ -3,6 +3,8 @@ import { configDefaults, defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
+    // 每次运行一个专用临时根目录,跑完整个删掉(scripts/test-tmp-root.ts)。
+    globalSetup: ['./scripts/test-tmp-root.ts'],
     exclude: [...configDefaults.exclude, ...TASK_CACHE_GLOBS],
     include: ['src/daemon/__e2e__/**/*.e2e.test.ts'],
     fileParallelism: false,

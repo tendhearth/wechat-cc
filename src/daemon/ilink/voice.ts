@@ -96,7 +96,7 @@ export function makeVoice(ctx: IlinkContext): WechatVoice {
             log('VOICE', `replyVoice REJECTED chat=${chatId}: no context_token cached — user must send a fresh message`)
             return { ok: false as const, reason: 'error' }
           }
-          const item = await buildMediaItemFromFile(tmpPath, chatId, acct.baseUrl, acct.token)
+          const item = await buildMediaItemFromFile(tmpPath, chatId, acct.baseUrl, acct.token, stateDir)
           await ilinkSendMessage(acct.baseUrl, acct.token, {
             to_user_id: chatId,
             message_type: 2,

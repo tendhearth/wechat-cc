@@ -1,0 +1,9 @@
+appId: com.tendhearth.app
+---
+- stopApp
+- openLink: "tendhearth://dev-e2e?op=${COMPUTER_FIXTURE}"
+- runFlow: _open-link-guard.yaml
+- extendedWaitUntil:
+    visible:
+      id: computer-switcher
+    timeout: 15000

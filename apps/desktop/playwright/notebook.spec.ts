@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import type { NotebookEntryT, NotebookPaperT, NotebookPenT } from '@wechat-cc/protocol'
+import type { NotebookDeletionT, NotebookEntryT, NotebookPaperT, NotebookPenT } from '@wechat-cc/protocol'
 import { test, expect, clickNav } from './fixtures'
 import { NOTEBOOK_CACHE_KEY } from '../src/modules/notebook-state.js'
 
@@ -30,6 +30,8 @@ async function mockNotebook(page: Page, initial: Record<string, NotebookEntryT[]
   const writes: { body: string, clientId: string }[] = []
   const reads: URLSearchParams[] = []
   const strikes: { id: string, struck: boolean }[] = []
+  const deletes: string[] = []
+  const deletions: NotebookDeletionT[] = []
   const settings: { paper: NotebookPaperT, failWrite: boolean, writeDelay: number, today: string, writeDay?: string, readGate?: Promise<void> } = {
     paper: 'ruled', failWrite: false, writeDelay: 0, today: pageDay,
   }
@@ -70,7 +72,21 @@ async function mockNotebook(page: Page, initial: Record<string, NotebookEntryT[]
     settings.paper = route.request().postDataJSON().paper
     await route.fulfill({ json: { paper: settings.paper } })
   })
-  return { entries, reads, writes, strikes, settings }
+  await page.route(/\/v1\/notebook\/deletions\?/, async route => {
+    const after = Number(new URL(route.request().url()).searchParams.get('after'))
+    await route.fulfill({ json: { deleted: deletions.slice(after), nextAfter: deletions.length, more: false } })
+  })
+  await page.route('**/v1/notebook/delete', async route => {
+    const { id } = route.request().postDataJSON() as { id: string }
+    deletes.push(id)
+    const entry = Object.values(entries).flat().find(row => row.id === id)
+    const removed = Object.values(entries).flat().filter(row => row.id === id || (entry?.author === 'owner' && row.refId === id))
+    const deleted = removed.map(({ id, clientId }) => ({ id, clientId, clearsPenReason: false }))
+    deletions.push(...deleted)
+    for (const day of Object.keys(entries)) entries[day] = entries[day]!.filter(row => !removed.includes(row))
+    await route.fulfill({ json: { ok: true, deleted } })
+  })
+  return { entries, reads, writes, strikes, deletes, deletions, settings }
 }
 
 test.beforeEach(async ({ page, shim }) => {
@@ -211,8 +227,11 @@ test('划掉和恢复只给主人，换纸由 daemon 保存，刷新时先画上
 
   const sheet = page.locator('.notebook-sheet')
   await expect(sheet).toHaveCSS('background-image', /repeating-linear-gradient/)
+  await expect(page.getByRole('button', { name: '换成横线' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: '换成白纸' }).locator('svg')).toBeVisible()
   await page.getByRole('button', { name: '换成白纸' }).click()
   await expect(sheet).toHaveCSS('background-image', 'none')
+  await expect(page.getByRole('button', { name: '换成白纸' })).toHaveAttribute('aria-pressed', 'true')
   const reading = gate()
   settings.readGate = reading.wait
   try {
@@ -225,6 +244,48 @@ test('划掉和恢复只给主人，换纸由 daemon 保存，刷新时先画上
   } finally {
     reading.release()
   }
+})
+
+test('删除前可取消，删 CC 的一行与删主人原文时的提示和结果各自正确', async ({ page, shimUrl }) => {
+  const owner = row(1, 'owner', '主人原文', pageDay)
+  const reply = row(2, 'cc', 'CC 的第一条回复', pageDay, owner.id, pageDay)
+  const otherReply = row(3, 'cc', 'CC 的另一条回复', pageDay, owner.id, pageDay)
+  const { deletes } = await mockNotebook(page, { [pageDay]: [owner, reply, otherReply] })
+  await page.goto(shimUrl)
+  await clickNav(page, 'notebook')
+  const dialog = page.getByRole('dialog', { name: '删掉这一行？' })
+  const line = (entry: NotebookEntryT) => page.locator('.notebook-entry').filter({ hasText: entry.body })
+  const startDelete = async (entry: NotebookEntryT) => {
+    await line(entry).hover()
+    await line(entry).getByRole('button', { name: '删除', exact: true }).click()
+    await expect(dialog).toBeVisible()
+  }
+  await startDelete(owner)
+  await expect(page.locator('.notebook-hint')).toHaveText('划掉的，CC 以后不会再读。')
+  await expect(dialog.getByText('删掉后 CC 以后也读不到了。', { exact: false })).toBeVisible()
+  const buttonStyle = (label: string) => dialog.getByRole('button', { name: label }).evaluate(el => {
+    const { color, fontWeight } = getComputedStyle(el)
+    return { color, weight: Number(fontWeight) }
+  })
+  const deletion = await buttonStyle('删除')
+  const cancel = await buttonStyle('取消')
+  expect(deletion.weight).toBeGreaterThan(cancel.weight)
+  expect(deletion.color).not.toBe(cancel.color)
+  await expect(dialog.getByText('CC 对它的回复也会一起删掉。')).toBeVisible()
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await expect(line(owner)).toBeVisible()
+  expect(deletes).toEqual([])
+  await startDelete(reply)
+  await expect(dialog.getByText('CC 对它的回复也会一起删掉。')).toBeHidden()
+  expect(deletes).toEqual([])
+  await dialog.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(line(reply)).toHaveCount(0)
+  await expect(line(otherReply)).toBeVisible()
+  await expect(line(owner)).toBeVisible()
+  await startDelete(owner)
+  await dialog.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(page.locator('.notebook-entry')).toHaveCount(0)
+  expect(deletes).toEqual([reply.id, owner.id])
 })
 
 test('六十秒静静刷页，保留焦点和草稿，CC 等主人放下笔再出现', async ({ page, shimUrl }) => {
@@ -375,7 +436,9 @@ test('同日同一时段的连续 CC 留言只在末条落款，引用各自保�
     await expect(cc.nth(index).getByRole('button', { name: '接着你 10 月 28 日那一条' })).toBeVisible()
   }
   await expect(cc.nth(2).getByRole('button', { name: '接着你上面那一条' })).toBeVisible()
-  await expect(cc.nth(3).getByRole('button')).toHaveCount(0)
+  // 换了时段的那条没有「接着…」;CC 的行现在多了删除(11-30),所以只断言没有引用按钮
+  await expect(cc.nth(3).getByRole('button', { name: /^接着/ })).toHaveCount(0)
+  await expect(cc.nth(3).getByRole('button', { name: '删除', exact: true })).toHaveCount(1)
 })
 
 for (const width of [1280, 760]) {
@@ -442,6 +505,8 @@ for (const via of ['信封', '本子行'] as const) {
       await expect(envelope.locator('img')).toHaveCSS('width', '22px')
       await expect(page.locator(mailDot)).toBeVisible()
       await page.locator('#topbar-cc').focus()
+      await page.keyboard.press('Tab')
+      await expect(page.locator('#desk-cc-status')).toBeFocused()
       await page.keyboard.press('Tab')
       await expect(envelope).toBeFocused()
       if (via === '信封') await page.keyboard.press('Enter')
@@ -604,4 +669,61 @@ test('CC 停止的宽窗口没有信，也不查回信', async ({ page, shim, sh
   await expect(page.locator('#desk-notebook-envelope')).toBeHidden()
   await expect(page.locator(mailDot)).toBeHidden()
   expect(checks).toBe(0)
+})
+
+test('主人和 CC 的第二行跟横线同节距，字在横线上方', async ({ page, shimUrl }) => {
+  const owner = row(1, 'owner', '主人写的第一行\n主人写的第二行', pageDay)
+  const reply = row(2, 'cc', 'CC 写的第一行\nCC 写的第二行', pageDay, owner.id, pageDay)
+  await mockNotebook(page, { [pageDay]: [owner, reply] })
+  await page.goto(shimUrl)
+  await clickNav(page, 'notebook')
+  await expect(page.locator('.notebook-text')).toHaveCount(2)
+  const measurements = await page.locator('.notebook-text').evaluateAll(elements => elements.map(el => {
+    const sheet = el.closest('.notebook-sheet')!
+    const style = getComputedStyle(sheet)
+    const interval = Number.parseFloat(style.getPropertyValue('--notebook-line'))
+    // A run containing only the second line returns one text rectangle.
+    const node = el.firstChild!
+    const range = document.createRange()
+    range.setStart(node, el.textContent!.indexOf('\n') + 1)
+    range.setEnd(node, el.textContent!.length)
+    const bottom = range.getBoundingClientRect().bottom - sheet.getBoundingClientRect().top
+    return { height: el.getBoundingClientRect().height, interval, bottom: bottom % interval, background: style.backgroundImage }
+  }))
+  for (const line of measurements) {
+    expect(line.height).toBe(line.interval * 2)
+    expect(line.background).toContain('32px')
+    expect(line.bottom).toBeLessThanOrEqual(32)
+    expect(line.bottom).toBeGreaterThan(20)
+  }
+})
+
+test('同步别端删除后清掉另一日的缓存', async ({ page, shimUrl }) => {
+  const owner = { ...row(1, 'owner', '别端删掉的原文', october), clientId: 'deleted-write' }
+  const reply = row(2, 'cc', '别端删掉的回信', november, owner.id, october)
+  const today = row(3, 'owner', '当天保留', pageDay)
+  const previous = row(4, 'owner', '前一天保留', november)
+  const { entries, deletions, settings } = await mockNotebook(page, { [pageDay]: [today], [november]: [previous, reply], [october]: [owner] })
+  await page.goto(shimUrl)
+  await clickNav(page, 'notebook')
+  await expect(page.getByText(today.body)).toBeVisible()
+  await page.getByRole('button', { name: '前一页' }).click()
+  await expect(page.getByText(reply.body)).toBeVisible()
+  await page.getByRole('button', { name: '后一页' }).click()
+  await expect(page.getByText(today.body)).toBeVisible()
+  entries[november] = [previous]
+  entries[october] = []
+  deletions.push(...[owner, reply].map(({ id, clientId }) => ({ id, clientId, clearsPenReason: false })))
+  const synced = page.waitForResponse(async response =>
+    response.url().includes('/v1/notebook/deletions?') && (await response.json()).deleted.length === 2)
+  await page.clock.fastForward(60_000)
+  await synced
+  // Lose the connection before revisiting the page that formerly contained the reply.
+  const read = gate()
+  settings.readGate = read.wait
+  try {
+    await page.getByRole('button', { name: '前一页' }).click()
+    await expect(page.getByText(previous.body)).toBeVisible()
+    await expect(page.getByText(reply.body)).toHaveCount(0)
+  } finally { read.release() }
 })

@@ -1,0 +1,16 @@
+appId: com.tendhearth.app
+env:
+  COMPUTER_FIXTURE: computers-two
+---
+- runFlow: subflows/_computers-setup.yaml
+- assertVisible: Home Mac
+- tapOn:
+    id: computer-switcher
+- tapOn:
+    id: paired-computer-1
+- assertVisible: Studio Mac
+- tapOn:
+    id: computer-switcher
+- tapOn:
+    id: paired-computer-0
+- assertVisible: Home Mac

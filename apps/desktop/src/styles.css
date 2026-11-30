@@ -2371,7 +2371,7 @@ body:has(.dev-banner:not([hidden])) .wizard-window { min-height: calc(100vh - 32
   font-size: 13px;
   transform: translateY(-2px);
 }
-#provider-menu {
+.executor-choice-menu {
   position: fixed;
   z-index: 9999;
   width: 158px;
@@ -2381,7 +2381,7 @@ body:has(.dev-banner:not([hidden])) .wizard-window { min-height: calc(100vh - 32
   background: var(--th-paper);
   box-shadow: none;
 }
-#provider-menu button {
+.executor-choice-menu button {
   width: 100%;
   padding: 7px 12px;
   display: flex;
@@ -2394,22 +2394,22 @@ body:has(.dev-banner:not([hidden])) .wizard-window { min-height: calc(100vh - 32
   background: transparent;
   border-radius: 0;
 }
-#provider-menu button:hover {
+.executor-choice-menu button:hover {
   background: color-mix(in srgb, var(--th-accent) 8%, transparent);
   border-radius: 9px;
 }
-#provider-menu button.provider-menu-active {
+.executor-choice-menu button.provider-menu-active {
   font-weight: 500;
   color: var(--th-ink);
 }
-#provider-menu button.provider-menu-active::before {
+.executor-choice-menu button.provider-menu-active::before {
   content: '✓';
   font-size: 11px;
   color: var(--th-ink-soft);
   width: 12px;
   flex-shrink: 0;
 }
-#provider-menu button:not(.provider-menu-active)::before {
+.executor-choice-menu button:not(.provider-menu-active)::before {
   content: '';
   width: 12px;
   flex-shrink: 0;
@@ -4945,7 +4945,7 @@ body:has(.dev-banner:not([hidden])) .wizard-window { min-height: calc(100vh - 32
 
 /* AI connections: explain readiness before exposing configuration. */
 .service-menu-heading { padding: 10px 14px 4px; font-size: 12px; color: var(--th-ink-soft); }
-#provider-menu button small { display: block; font-size: 11px; font-weight: 400; color: var(--th-ink-soft); margin-top: 3px; }
+.executor-choice-menu button small { display: block; font-size: 11px; font-weight: 400; color: var(--th-ink-soft); margin-top: 3px; }
 .service-menu-note { max-width: 220px; padding: 4px 14px; font-size: 11px; color: var(--th-ink-soft); }
 .service-details { color: var(--th-ink-soft); font-size: 12px; margin: 6px 0; }
 .service-details summary { cursor: pointer; padding: 5px 0; }

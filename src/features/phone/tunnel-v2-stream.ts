@@ -18,7 +18,7 @@ import { V2ClientMessage, SealedV2Frame, b64Encode, b64Decode, deriveV2Keys, mak
 import type { V2Channel, V2ServerMessageT, ReqMsgT, SubMsgT } from '@wechat-cc/protocol'
 import type { PhoneEvents } from './phone-events'
 import { phoneTopicAllowed } from './phone-routes'
-import { markAppRequest } from './phone-client'
+import { markAppRequest, markTunnelDeviceRequest } from './phone-client'
 
 /** 一条流上最多同时挂多少个订阅(同 sid 替换不算新增)。 */
 export const MAX_SUBS_PER_STREAM = 32
@@ -78,6 +78,7 @@ export interface V2StreamDeps {
   handleRequest: (req: Request) => Promise<Response>
   events?: PhoneEvents
   device: boolean
+  phoneJoinsEnabled?: boolean
   /** 这条流的令牌此刻还有效吗。 */
   topicsScope?: () => string | null
   tokenValid: () => boolean
@@ -143,7 +144,12 @@ export function makeV2Stream(deps: V2StreamDeps): V2Stream {
     }
     let req: Request
     // 原生 App 来的才标(phone-client.ts);浏览器 /m 页握手时自报了 web ⇒ 不标,跟局域网直连一样算 web。
-    try { init.headers = headers; req = new Request(url.toString(), init); if (deps.client !== 'web') markAppRequest(req, deps.build) }
+    try {
+      init.headers = headers
+      req = new Request(url.toString(), init)
+      if (deps.device) markTunnelDeviceRequest(req)
+      if (deps.client !== 'web') markAppRequest(req, deps.build)
+    }
     catch { sendMsg({ t: 'err', rid: m.rid, code: 'bad_request' }); return }
     let res: Response
     let bytes: Uint8Array
@@ -175,6 +181,7 @@ export function makeV2Stream(deps: V2StreamDeps): V2Stream {
 
   function onSub(m: SubMsgT): void {
     if(!deps.device){sendMsg({t:'err',sid:m.sid,code:'topic_not_allowed'});return}
+    if (m.topic === 'phone-joins' && !deps.phoneJoinsEnabled) { sendMsg({ t: 'err', sid: m.sid, code: 'join_unavailable' }); return }
     if (!deps.events) { sendMsg({ t: 'err', sid: m.sid, code: 'subscriptions_unavailable' }); return }
     const topicOwner = m.topic === 'topics' ? deps.topicsScope?.() : undefined
     if (m.topic === 'topics' && !topicOwner) { sendMsg({ t: 'err', sid: m.sid, code: 'topic_not_allowed' }); return }
@@ -183,7 +190,7 @@ export function makeV2Stream(deps: V2StreamDeps): V2Stream {
     unsubscribe(m.sid)                                   // 同 sid ⇒ 替换
     const entry: { unsub: (() => void) | null } = { unsub: null }
     subs.set(m.sid, entry)
-    entry.unsub = deps.events.subscribe(m.topic, m.since, (ev) => {
+    entry.unsub = deps.events.subscribe(m.topic, m.topic === 'phone-joins' ? undefined : m.since, (ev) => {
       if (dead || subs.get(m.sid) !== entry) throw new Error('stale subscription')   // 抛 ⇒ 集线器只摘这一个
       if (!checkToken()) return
       if (m.topic === 'topics' && deps.topicsScope?.() !== topicOwner) { unsubscribe(m.sid); sendMsg({ t: 'err', sid: m.sid, code: 'topic_not_allowed' }); return }

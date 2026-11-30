@@ -10,12 +10,14 @@
  * token-registry 的同步只在 `makeDeviceCredentials` 一处:面板与隧道都只认它。
  */
 import { createHash, randomBytes } from 'node:crypto'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { readJsonFile } from '../../lib/read-json-file'
 import type { PanelTokens } from '../../daemon/internal-api/token-registry'
-import { writeFileAtomic } from '../../lib/json-file'
+import { readJsonObject, writeFileAtomic } from '../../lib/json-file'
 
 const DEVICES_FILE = 'settings-devices.json'
+const RESERVATIONS_FILE = 'phone-join-reservations.json'
 const MAX_DEVICES = 20
 const TOUCH_WRITE_INTERVAL_MS = 5 * 60_000
 const MAX_LABEL = 24
@@ -23,12 +25,19 @@ const BUILD_REWRITE_MS = 24 * 60 * 60_000
 
 /** `build`:这台最近一次握手报的 App 构建号(M6b,握手 `ClientHello.build`);兼容表(packages/protocol/src/wire-compat.ts)按它判退休。没报过 ⇒ 没有。 */
 export interface DeviceRow { id: string; created_at: string; last_seen_at: string; label?: string; build?: string; build_seen_at?: string }
-type Stored = { id?: string; created_at: string; last_seen_at?: string; label?: string; build?: string; build_seen_at?: string }
+type PendingJoin = { requestId: string; expiresAt: number }
+type DeviceCredential = { token: string; id: string }
+type Stored = { pendingJoin?: PendingJoin; id?: string; created_at: string; last_seen_at?: string; label?: string; build?: string; build_seen_at?: string }
+
+type Reservation = Stored & { pendingJoin: PendingJoin }
 
 export interface DeviceStore {
   list(): DeviceRow[]
   tokens(): string[]
-  pair(): { token: string; id: string } | null
+  pair(): DeviceCredential | null
+  reserveJoin(join: PendingJoin, label: string): DeviceCredential | null
+  activateJoin(requestId: string, id: string, nowSeconds: number): DeviceCredential | null
+  clearPendingJoin(requestId?: string): void
   /** 返回被删的 token(调用方拿去撤注册表);不存在 ⇒ null。 */
   revoke(id: string): string | null
   /** 返回被删的全部 token。 */
@@ -50,12 +59,19 @@ function cleanLabel(text: string): string {
 
 export function makeDeviceStore(stateDir: string, now: () => number = () => Date.now()): DeviceStore {
   const path = join(stateDir, DEVICES_FILE)
+  const reservationsPath = join(stateDir, RESERVATIONS_FILE)
   const lastWrite = new Map<string, number>()
 
-  const read = (): Record<string, Stored> => {
+  const read = (strict = false): Record<string, Stored> => {
     let raw: Record<string, Stored>
-    try { raw = readJsonFile(path) as Record<string, Stored> } catch { return {} }
-    if (!raw || typeof raw !== 'object') return {}
+    try { raw = readJsonFile(path) as Record<string, Stored> } catch (err) {
+      if (strict && (err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+      return {}
+    }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      if (strict) throw new Error('device_storage_failed')
+      return {}
+    }
     let upgraded = false
     for (const [tok, row] of Object.entries(raw)) {
       if (!row || typeof row !== 'object' || typeof row.created_at !== 'string') { delete raw[tok]; upgraded = true; continue }
@@ -76,32 +92,105 @@ export function makeDeviceStore(stateDir: string, now: () => number = () => Date
     if (r.build) { row.build = r.build; if (r.build_seen_at) row.build_seen_at = r.build_seen_at }
     return row
   }
-  const tokenFor = (rows: Record<string, Stored>, id: string) => Object.keys(rows).find(t => rows[t]!.id === id) ?? null
+  const tokenFor = (rows: Record<string, Stored>, id: string, includePending = false) =>
+    Object.keys(rows).find(t => rows[t]!.id === id && (includePending || !Object.hasOwn(rows[t]!, 'pendingJoin'))) ?? null
+  const active = (row: Stored) => !Object.hasOwn(row, 'pendingJoin')
+
+  const readReservations = () => readJsonObject(reservationsPath) as Record<string, Reservation>
+  const writeReservations = (rows: Record<string, Reservation>) => {
+    if (Object.keys(rows).length === 0) rmSync(reservationsPath, { force: true })
+    else writeFileAtomic(reservationsPath, JSON.stringify(rows, null, 2), { mode: 0o600 })
+  }
+
+  function allocate(rows: Record<string, Stored>, reservations: Record<string, Reservation>) {
+    if (Object.keys(rows).length + Object.keys(reservations).length >= MAX_DEVICES) return null
+    let token: string
+    let id: string
+    do {
+      token = 'd' + randomBytes(24).toString('hex')
+      id = deviceIdOf(token)
+    } while (tokenFor(rows, id, true) || tokenFor(reservations, id, true))
+    const at = new Date(now()).toISOString()
+    return { token, id, row: { id, created_at: at, last_seen_at: at } }
+  }
 
   return {
-    list: () => Object.values(read()).map(toRow),
-    tokens: () => Object.keys(read()),
+    list: () => Object.values(read()).filter(active).map(toRow),
+    tokens: () => Object.entries(read()).filter(([, row]) => active(row)).map(([token]) => token),
     pair() {
       const rows = read()
-      if (Object.keys(rows).length >= MAX_DEVICES) return null
-      const token = 'd' + randomBytes(24).toString('hex')
-      const id = deviceIdOf(token)
-      const at = new Date(now()).toISOString()
-      rows[token] = { id, created_at: at, last_seen_at: at }
+      const got = allocate(rows, readReservations())
+      if (!got) return null
+      const { token, id, row } = got
+      rows[token] = row
       write(rows)
       return { token, id }
     },
+    reserveJoin(pendingJoin, label) {
+      const reservations = readReservations()
+      const existing = Object.entries(reservations).find(([, row]) => row.pendingJoin.requestId === pendingJoin.requestId)
+      if (existing) {
+        if (existing[1].pendingJoin.expiresAt !== pendingJoin.expiresAt || existing[1].label !== label) {
+          throw new Error('device_storage_failed')
+        }
+        return { token: existing[0], id: existing[1].id! }
+      }
+      const got = allocate(read(true), reservations)
+      if (!got) return null
+      const { token, id, row } = got
+      reservations[token] = { ...row, label, pendingJoin }
+      writeReservations(reservations)
+      return { token, id }
+    },
+    activateJoin(requestId, id, nowSeconds) {
+      const reservations = readReservations()
+      const token = tokenFor(reservations, id, true)
+      if (!token) return null
+      const { pendingJoin, ...row } = reservations[token]!
+      if (pendingJoin.requestId !== requestId || pendingJoin.expiresAt <= nowSeconds) return null
+      const rows = read(true)
+      // Consume the reservation before committing the active credential. A crash
+      // between the two writes leaves no credential for either version to load.
+      delete reservations[token]
+      writeReservations(reservations)
+      rows[token] = row
+      write(rows)
+      return { token, id }
+    },
+    clearPendingJoin(requestId) {
+      if (requestId === undefined) {
+        rmSync(reservationsPath, { force: true })
+        // Discard reservations left in the device file by the initial C1a build.
+        const rows = read()
+        const activeRows = Object.entries(rows).filter(([, row]) => active(row))
+        if (activeRows.length !== Object.keys(rows).length) write(Object.fromEntries(activeRows))
+        return
+      }
+      const reservations = readReservations()
+      const token = Object.keys(reservations).find(t => reservations[t]!.pendingJoin.requestId === requestId)
+      if (!token) return
+      delete reservations[token]
+      writeReservations(reservations)
+    },
     revoke(id) {
       const rows = read()
-      const tok = tokenFor(rows, id)
-      if (!tok) return null
-      delete rows[tok]
-      write(rows)
-      lastWrite.delete(id)
-      return tok
+      const token = tokenFor(rows, id, true)
+      if (token) {
+        delete rows[token]
+        write(rows)
+        lastWrite.delete(id)
+        return token
+      }
+      const reservations = readReservations()
+      const reserved = tokenFor(reservations, id, true)
+      if (!reserved) return null
+      delete reservations[reserved]
+      writeReservations(reservations)
+      return reserved
     },
     forgetAll() {
       const toks = Object.keys(read())
+      rmSync(reservationsPath, { force: true })
       write({})
       lastWrite.clear()
       return toks
@@ -138,14 +227,18 @@ export function makeDeviceStore(stateDir: string, now: () => number = () => Date
       return true
     },
     idOf(token) {
-      return read()[token]?.id ?? null
+      const row = read()[token]
+      return row && active(row) ? row.id ?? null : null
     },
   }
 }
 
 export interface DeviceCredentials {
   bootRegister(): void
-  pair(): { token: string; id: string } | null
+  pair(): DeviceCredential | null
+  reserveJoin(join: PendingJoin, label: string): DeviceCredential | null
+  activateJoin(requestId: string, id: string, nowSeconds: number): DeviceCredential | null
+  clearPendingJoin(requestId?: string): void
   revoke(id: string): boolean
   forgetAll(): void
   touch(id: string): void
@@ -162,6 +255,7 @@ export function makeDeviceCredentials(deps: { store: DeviceStore; tokens: PanelT
     tokens.register(token, { tier: 'admin', origin: 'device', sessionKey: deviceSessionKey(id), routeAllow })
   return {
     bootRegister() {
+      store.clearPendingJoin()
       for (const token of store.tokens()) {
         const id = store.idOf(token)
         if (id) register(token, id)
@@ -172,6 +266,13 @@ export function makeDeviceCredentials(deps: { store: DeviceStore; tokens: PanelT
       if (got) register(got.token, got.id)
       return got
     },
+    reserveJoin: (join, label) => store.reserveJoin(join, label),
+    activateJoin(requestId, id, nowSeconds) {
+      const got = store.activateJoin(requestId, id, nowSeconds)
+      if (got) register(got.token, got.id)
+      return got
+    },
+    clearPendingJoin: requestId => store.clearPendingJoin(requestId),
     // 撤销以注册表为准(评审 2026-09-29):文件被截断 / 手改后与注册表对不上时,内存里的
     // 令牌在局域网上会一直活到重启。文件里有没有这一行都去注册表撤一遍。
     revoke(id) {

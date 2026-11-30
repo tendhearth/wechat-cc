@@ -10,7 +10,6 @@ import { openFirstUseProbeRecords } from './first-use-probe-records'
 import { APP_VERSION, BUILD_SHA } from '../../lib/app-version'
 import { resolveCodexTarget } from '../../lib/codex-target'
 import { readJsonFile } from '../../lib/read-json-file'
-import { DEFAULT_CLAUDE_MODEL } from '../../adapters/executors/claude/claude-agent-provider'
 import { DEFAULT_AGY_MODEL } from '../../adapters/executors/agy/agy-agent-provider'
 import { createClaudeAgentProvider } from '../../adapters/executors/claude/claude-agent-provider'
 import { createCodexChatProvider } from '../../adapters/executors/codex/codex-chat-provider'
@@ -90,7 +89,7 @@ export interface ProviderDeps {
   conversationStore: ConversationStore
   sdkOptionsForProject: (alias: string, path: string, tierProfile: import('../../domain/user-tier').TierProfile, chatId: string, mcpEnv?: Record<string, string>, appendInstructions?: string, spawnContext?: { permissionMode: import('../../domain/capability-matrix').PermissionMode }) => Options | Promise<Options>
   claudeBin: string | undefined
-  currentClaudeModel: () => string
+  currentClaudeModel: () => string | undefined
   resolveAdminChatId: (access: Access, companion: CompanionConfig, initiatingChatId?: string | null) => string | null
   pluginMcp: Record<string, McpStdioSpec>
   wechatStdioForCodex: McpStdioSpec | null
@@ -266,7 +265,7 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
   })()
   const claudeModelTag = () => {
     const c = readAgentConfig()
-    return c.provider === 'claude' && c.model ? `模型 ${c.model}` : `模型 ${DEFAULT_CLAUDE_MODEL}(配置里没设,内置兜底 —— /set model 或面板可改)`
+    return c.provider === 'claude' && c.model ? `模型 ${c.model}` : 'Claude 默认模型'
   }
   const claudeInner = createClaudeAgentProvider({
       sdkOptionsForProject,
@@ -412,13 +411,7 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
             })
           }
         },
-        // Construction-time model default ONLY from CODEX_MODEL. Do NOT fall back
-        // to configuredAgent.model — that is the CONFIGURED provider's model, so
-        // on a claude-default install it's a claude id (e.g. claude-opus-4-8),
-        // which codex rejects ("model not supported") → every codex turn exits 1
-        // (breaks /codex, /both, /chat). When the configured provider IS codex,
-        // the pinned model is supplied per-spawn via currentModelFor('codex')
-        // (SpawnContext.model); otherwise codex uses its own SDK default.
+        // The environment supplies the default. CC pins are read again at spawn.
         ...(codexEnvModel ? { model: codexEnvModel } : {}),
         // Task 6: sandboxMode + approvalPolicy moved out of CodexAgentProviderOptions —
         // they're now derived per-spawn from spawnOpts.tierProfile inside the provider.

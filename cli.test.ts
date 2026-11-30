@@ -515,7 +515,8 @@ describe('citty migrated commands', () => {
     expect(outcome.ok).toBe(true)
     if (!outcome.ok) throw new Error('expected ok')
     expect(outcome.config.provider).toBe('claude')
-    expect(outcome.config.model).toBe('sonnet')
+    expect(outcome.config.claudeModel).toBe('sonnet')
+    expect(outcome.config.model).toBeUndefined()
     expect(outcome.config.openaiModel).toBeUndefined()
     expect(outcome.config.openaiBaseUrl).toBeUndefined()
     expect(outcome.message).not.toContain('WECHAT_OPENAI_API_KEY')
@@ -538,7 +539,7 @@ describe('citty migrated commands', () => {
     expect(activeModel(outcome.config)).toBe('composer-2')
   })
 
-  it('provider set openai retains a prior claude/codex generic model as a stale-but-harmless field, while activeModel resolves to the new openai model', () => {
+  it('provider set openai migrates and preserves the previous Claude pin, while activeModel reads the new OpenAI pin', () => {
     const existing: AgentConfig = { ...baseConfig, provider: 'claude', model: 'sonnet-x' }
     const outcome = computeProviderSetOutcome(
       { provider: 'openai', model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com/v1' },
@@ -548,11 +549,10 @@ describe('citty migrated commands', () => {
     expect(outcome.ok).toBe(true)
     if (!outcome.ok) throw new Error('expected ok')
     expect(outcome.config.openaiModel).toBe('deepseek-chat')
-    // Stale generic `model` from the previous (claude) provider is retained
-    // rather than deleted — harmless since `show`/activeModel() key off the
-    // current provider, and it means switching back to claude later still
-    // remembers 'sonnet-x'.
-    expect(outcome.config.model).toBe('sonnet-x')
+    expect(outcome.config.claudeModel).toBe('sonnet-x')
+    expect(outcome.config.model).toBeUndefined()
+    const back = computeProviderSetOutcome({ provider: 'claude' }, outcome.config, {})
+    expect(back.ok && activeModel(back.config)).toBe('sonnet-x')
     expect(activeModel(outcome.config)).toBe('deepseek-chat')
   })
 

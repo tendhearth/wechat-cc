@@ -1013,20 +1013,39 @@ describe('paired notebook', () => {
       'GET /v1/notebook': ok(page),
       'POST /v1/notebook/write': ok({ entry }),
       'POST /v1/notebook/strike': ok({ ok: true }),
+      'POST /v1/notebook/delete': ok({ ok: true }),
       'POST /v1/notebook/paper': ok({ paper: 'plain' }),
     }, 'v1')
     expect(await b.notebookPage({ day, after: entry.id, fonts: 'kai,hand,fangsong,songItalic' })).toEqual(page)
     expect(await b.notebookWrite({ body: entry.body, clientId: entry.clientId })).toEqual(entry)
     await b.notebookStrike(entry.id, true)
+    await b.notebookDelete(entry.id)
     expect(await b.notebookPaper('plain')).toBe('plain')
     expect(reqs.map(r => [r.key, r.body])).toEqual([
       ['GET /v1/notebook', undefined],
       ['POST /v1/notebook/write', { body: entry.body, clientId: entry.clientId }],
       ['POST /v1/notebook/strike', { id: entry.id, struck: true }],
+      ['POST /v1/notebook/delete', { id: entry.id }],
       ['POST /v1/notebook/paper', { paper: 'plain' }],
     ])
     expect(new URL(reqs[0]!.path, 'https://example.test').searchParams.get('fonts')).toBe('kai,hand,fangsong,songItalic')
     expect(logs.join(' ')).not.toContain(entry.body)
+  })
+  it('returns cascade IDs and requests the scoped deletion feed cursor', async () => {
+    const deleted = [{ id: entry.id, clientId: entry.clientId, clearsPenReason: false }]
+    const feed = { deleted, nextAfter: 8, more: false }
+    const { b, reqs } = harness({
+      'POST /v1/notebook/delete': ok({ ok: true, deleted }),
+      'GET /v1/notebook/deletions': ok(feed),
+    }, 'v1')
+    expect(await b.notebookDelete(entry.id)).toEqual(deleted)
+    expect(await b.notebookDeletions(7)).toEqual(feed)
+    expect(new URL(reqs[1]!.path, 'https://example.test').searchParams.get('after')).toBe('7')
+  })
+
+  it('interprets a deleted write acknowledgement without restoring its body', async () => {
+    const { b } = harness({ 'POST /v1/notebook/write': ok({ deleted: true }) }, 'v1')
+    expect(await b.notebookWrite({ body: entry.body, clientId: entry.clientId })).toBeNull()
   })
   it('drops malformed and failed responses without including notebook text in errors or logs', async () => {
     const { b, logs } = harness({
@@ -1080,5 +1099,37 @@ describe('LiveBackend 本子回信', () => {
     await expect(b.notebookSeen(['reply-1'])).resolves.toBeUndefined()
     await expect(b.notebookSeen(['reply-2'])).rejects.toMatchObject({ code: 'unknown' })
     expect(reqs.filter(r => r.key === seen).map(r => r.body)).toEqual([{ ids: ['reply-1'] }, { ids: ['reply-2'] }])
+  })
+})
+
+describe('phone join approval snapshots', () => {
+  it('drops invalid snapshots and never replays a pre-reconnect approval list to a new subscriber', () => {
+    const { b, last, status } = harness()
+    const current: unknown[] = [], afterReconnect: unknown[] = []
+    const off = b.subscribe('phone-joins', value => current.push(value))
+    status('ready')
+    const card = { requestId: 'A'.repeat(22), computerId: 'r' + 'a'.repeat(26), phoneName: '<b>Phone</b>', code: 'PAB2CD', createdAt: 1, expiresAt: 601 }
+    last().subs.get('phone-joins')!({ items: [{ ...card, code: 'wrong' }] })
+    last().subs.get('phone-joins')!({ items: [card] })
+    expect(current).toEqual([{ items: [card] }])
+    status('down')
+    status('ready')
+    const offNext = b.subscribe('phone-joins', value => afterReconnect.push(value))
+    expect(afterReconnect).toEqual([])
+    last().subs.get('phone-joins')!({ items: [] })
+    expect(afterReconnect).toEqual([{ items: [] }])
+    offNext()
+    off()
+    b.dispose()
+  })
+
+  it('discards the decision result from an earlier tunnel connection', async () => {
+    const { b, status } = harness({ 'POST /v1/phone/joins/resolve': ok({ state: 'approved' }) })
+    status('ready')
+    const result = b.resolvePhoneJoin!({ requestId: 'A'.repeat(22), decision: 'allow' })
+    status('down')
+    status('ready')
+    expect(await result).toBe('unavailable')
+    b.dispose()
   })
 })

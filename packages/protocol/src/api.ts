@@ -573,6 +573,7 @@ export const ChatPage = z.object({ receipt: z.object({requestId:z.string(),statu
 
 export const ConnectionSource = z.object({ id: z.string(), kind: z.enum(['wechat_history', 'knowledge', 'plugin']), name: z.string(), label: z.string().optional(), state: z.enum(['ready', 'behind', 'not_loaded', 'unknown']), latestAt: z.number().nullable(), syncedAt: z.number().nullable() })
 export const Connections = z.object({
+  brain: z.object({ provider: z.string(), name: z.string(), model: z.string().nullable() }).optional(),
   subscriptionUsage: z.array(z.object({
     providerId: z.enum(['claude', 'codex']),
     displayName: z.string(),

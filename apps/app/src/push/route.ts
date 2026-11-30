@@ -3,6 +3,7 @@ import type { PushTarget } from './target'
 
 export type PushRoute =
   | { kind: 'home' }
+  | { kind: 'phoneJoins' }
   | { kind: 'gone' }
   | { kind: 'approval'; id: string; request?: string }
   | { kind: 'matter'; id: string }
@@ -15,7 +16,8 @@ export type PushRoute =
  * 旧通知(spec §3):先按 taskId 拉一次最新详情。事情不在 ⇒ gone;拉不到(离线 / 超时)⇒ 照样去目标页,
  * 那页自己显示离线提示。批准页与进展页打开时还会再拉新(refreshOnMount),请求已处理 ⇒ 批准页显示「已处理」。
  */
-export async function resolvePushRoute(t: PushTarget | null, fetchDetail: (id: string) => Promise<unknown>, timeoutMs = 5000): Promise<PushRoute> {
+export async function resolvePushRoute(t: PushTarget | null, fetchDetail: (id: string) => Promise<unknown>, timeoutMs = 5000, scopedAccount = false): Promise<PushRoute> {
+  if (t?.kind === 'phone_join') return { kind: scopedAccount ? 'phoneJoins' : 'home' }
   if (t?.kind === 'companion') return { kind: 'chat' }   // 不带 taskId、不拉详情
   if (!t || !t.taskId) return { kind: 'home' }
   const id = t.taskId
@@ -39,6 +41,7 @@ export function hrefFor(r: PushRoute): string {
   if (r.kind === 'approval') return `/matter/${encodeURIComponent(r.id)}/decide${r.request ? `?request=${encodeURIComponent(r.request)}` : ''}`
   if (r.kind === 'matter') return `/matter/${encodeURIComponent(r.id)}`
   if (r.kind === 'terminal') return r.id ? `/terminal/${encodeURIComponent(r.id)}` : '/all'
+  if (r.kind === 'phoneJoins') return '/phone-joins'
   if (r.kind === 'chat') return '/chat'
   return '/'
 }

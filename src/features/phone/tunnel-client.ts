@@ -27,7 +27,8 @@
  * auth still applies: the synthesized request carries the phone's `d=` token in its URL, so an
  * un-paired phone's requests 401 exactly as on the LAN.
  */
-import { RELAY_SUBPROTOCOL, relayIdProtocol, b64uDecode, b64uEncode, x25519KeyPair, x25519Shared } from '@wechat-cc/protocol'
+import { PhoneJoinToDaemon, RELAY_SUBPROTOCOL, relayIdProtocol, b64uDecode, b64uEncode, x25519KeyPair, x25519Shared } from '@wechat-cc/protocol'
+import type { PhoneJoin } from './phone-join'
 import type { PhoneEvents } from './phone-events'
 import { identifyV2, makeV2Stream, type V2Stream } from './tunnel-v2-stream'
 
@@ -77,6 +78,7 @@ export interface TunnelClientDeps {
   onControl?: (msg: Record<string, unknown>) => void
   /** v2 登录成功(每次重连后都会再来一次)。 */
   onLogin?: () => void
+  phoneJoin?: Pick<PhoneJoin, 'connect'>
   /** 已认证的请求/保活活跃版本，P3h 计数；不影响鉴权。 */
   onClientActivity?: (client: 'app' | 'web', build?: string) => void
   /** 一条流认出了令牌、握手里带了构建号(M6b):记到那台设备上。 */
@@ -285,6 +287,7 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
       send: (f) => { if (streams.get(stream) === st) sendToStream(stream, f) },
       handleRequest: deps.handleRequest,
       events: deps.events,
+      phoneJoinsEnabled: !!deps.phoneJoin,
       device: deps.knownDeviceTokens().includes(token),
       topicsScope: () => deps.knownDeviceTokens().includes(token) ? deps.topicsOwner?.() ?? null : null,
       tokenValid: () => deps.knownDeviceTokens().includes(token) || (deps.activeLinkToken?.() ?? null) === token || (token.charAt(0) === 's' && (deps.shareTokenValid?.(token) ?? false)),
@@ -313,13 +316,17 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
       }
       reconnectAttempts = 0
     }
-    ws.addEventListener('open', () => {
+    const socket = ws
+    let join: ReturnType<PhoneJoin['connect']> | undefined
+    socket.addEventListener('open', () => {
       if (ws) startHeartbeat(ws)
     })
-    ws.addEventListener('message', (ev) => {
+    socket.addEventListener('message', (ev) => {
+      if (ws !== socket) return
       const raw = typeof ev.data === 'string' ? ev.data : String(ev.data)
       let msg: { stream?: unknown; frame?: unknown; closed?: unknown; pong?: unknown; ping?: unknown }
       try { msg = JSON.parse(raw) } catch { return }
+      if (!msg || typeof msg !== 'object') return
       // 收到任何 relay 帧都证明连接活着 —— 清掉待 pong,别在活跃会话里(pong
       // 被代理拖慢、但数据帧在流)误杀健康连接。ping/pong 只是空闲时的兜底。
       awaitingPong = false
@@ -332,11 +339,21 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
         loggedIn = true
         markConnected()
         log('TUNNEL', 'relay v2 login ok')
+        join?.close()
+        join = deps.phoneJoin?.connect(message => {
+          if (ws !== socket || !loggedIn) return
+          try { socket.send(JSON.stringify(message)) } catch { /* Relay close owns recovery. */ }
+        })
         try { deps.onLogin?.() } catch (e) { log('TUNNEL', `onLogin threw: ${String(e)}`) }
         return
       }
       if (typeof msg.stream !== 'string') {
         const m = msg as Record<string, unknown>
+        if ('join_in' in m || 'join_close' in m) {
+          const control = PhoneJoinToDaemon.safeParse(m)
+          if (control.success) join?.receive(control.data)
+          return
+        }
         if (typeof m.error === 'string') log('TUNNEL', `relay error ${m.error}`)
         if (m.push_result !== undefined || m.push_invalid !== undefined || typeof m.error === 'string') {
           try { deps.onControl?.(m) } catch (e) { log('TUNNEL', `onControl threw: ${String(e)}`) }
@@ -349,7 +366,9 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
       // a `req` is dispatched off it once opened (tunnel-v2-stream.ts).
       enqueue(stream, () => onStreamFrame(stream, frame))
     })
-    ws.addEventListener('close', () => {
+    socket.addEventListener('close', () => {
+      join?.close()
+      if (ws !== socket) return
       stopHeartbeat()
       for (const st of streams.values()) st.v2s?.close()
       streams.clear()
@@ -366,7 +385,7 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
       reconnectAttempts++
       reconnectTimer = setTimeout(open, delay)
     })
-    ws.addEventListener('error', () => { try { ws?.close() } catch { /* noop */ } })
+    socket.addEventListener('error', () => { try { socket.close() } catch { /* noop */ } })
   }
 
   return {

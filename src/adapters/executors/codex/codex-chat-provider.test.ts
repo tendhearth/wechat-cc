@@ -34,6 +34,16 @@ const corruptNetworkReceipt = (networkAccess: boolean | undefined): NonNullable<
 }
 
 describe('Codex 对话 provider —— 起会话(策略 / 模型 / 续接 / MCP)', () => {
+  it('leaves the model off thread/start and reports the app-server model', async () => {
+    const r = rig()
+    const reportExecution = vi.fn()
+    await r.spawn({ reportExecution })
+    expect(lastStart(r).params).not.toHaveProperty('model')
+    expect(reportExecution).toHaveBeenCalledExactlyOnceWith({
+      model: 'scripted-model', sessionId: 'scripted-thread', source: 'native_response',
+    })
+  })
+
   it('spawn argv and general env exclude ambient/session tokens on new, resumed and cheap sessions', async () => {
     vi.stubEnv('WECHAT_SESSION_TOKEN', 'AMBIENT_CODEX_SECRET_CANARY')
     vi.stubEnv('WECHAT_SESSION_TIER', 'CODEX_TIER_SECRET_CANARY')

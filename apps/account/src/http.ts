@@ -71,8 +71,13 @@ export function emailAddress(value: string): string {
 /** Only carry the activation code across login, never an arbitrary redirect. */
 export function continuation(value: unknown): string {
   if (typeof value !== 'string') return '/'
-  const match = /^\/activate(?:\?code=([A-Z2-9]{4}-[A-Z2-9]{4}))?$/.exec(value)
-  return match ? match[0] : '/'
+  if (reauthTarget(value)) return value
+  return /^\/activate(?:\?code=[A-Z2-9]{4}-[A-Z2-9]{4})?$/.exec(value)?.[0] ?? '/'
+}
+
+export function reauthTarget(next: string): string | undefined {
+  const match = /^\/activate\?reauth=([\w-]{43})$/.exec(next)
+  return match?.[0] === next ? match[1] : undefined
 }
 
 export function language(req: Request): 'zh' | 'en' {

@@ -24,6 +24,7 @@ import type { WorkbenchService } from '../workbench'
 import type { Matter, MatterStore } from '../../ports/matters'
 import { legacyStatus } from '../../domain/matters/legacy-status'
 import type { HomePayload } from './settings-panel'
+import type { PhoneJoinApprovals } from './phone-join'
 import { makePhoneEvents, type PhoneEvents, type TopicSource } from './phone-events'
 
 /** 非任务那件事主题帧的 phase = 线上旧 status(wire-compat.ts 最后一行;非任务只有 archived / open,不看轮与步)。 */
@@ -34,6 +35,7 @@ import type { WriteHint } from '../../lib/write-hints'
 export type PhoneWorkbench = Pick<WorkbenchService, 'list' | 'attention' | 'detail'>
 
 export interface PhoneTopicSourceDeps {
+  phoneJoins?: PhoneJoinApprovals['pending']
   roster?: () => RosterResponseT
   topics?: () => Promise<unknown>
   /** 缺省 ⇒ approvals / agents 回空摘要,matter/<任务> 回 {found:false}。 */
@@ -146,7 +148,14 @@ export function makePhoneTopicSources(deps: PhoneTopicSourceDeps): TopicSource[]
       return { version:r.version, waiting:r.items.filter(i=>i.group==='waiting').length, working:r.items.filter(i=>i.group==='working').length }
     },
   }
-  return [home, matter, approvals, agents, topics, roster]
+  const phoneJoins: TopicSource = {
+    match: t => t === 'phone-joins', driven: () => true,
+    async snapshot() {
+      if (!deps.phoneJoins) throw new Error('join_unavailable')
+      return deps.phoneJoins()
+    },
+  }
+  return [home, matter, approvals, agents, topics, roster, phoneJoins]
 }
 
 // 推送判定在 phone-notifier.ts。

@@ -12,7 +12,7 @@
  */
 import { withNetworkGate } from '../../app/provider-registry'
 import { assertCallAllowed } from '../../lib/network-gate'
-import { DEFAULT_CLAUDE_MODEL, createClaudeAgentProvider } from '../../adapters/executors/claude/claude-agent-provider'
+import { createClaudeAgentProvider } from '../../adapters/executors/claude/claude-agent-provider'
 import { createCodexChatProvider } from '../../adapters/executors/codex/codex-chat-provider'
 import { createOpenAiAgentProvider } from '../../adapters/executors/openai/openai-agent-provider'
 import { createApiModel } from '../../adapters/executors/openai/api-model'
@@ -21,7 +21,7 @@ import { collectTurn, type AgentProvider } from '../../ports/agent-provider'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import { executorCredential, executorMissingConfig } from '../../lib/executor-detect'
 import type { ProviderId } from '../../domain/conversation'
-import { loadAgentConfig } from '../../lib/agent-config'
+import { loadAgentConfig, modelForProvider } from '../../lib/agent-config'
 import { TIER_PROFILES, type TierProfile } from '../../domain/user-tier'
 
 export interface DelegateBuildDeps {
@@ -91,19 +91,14 @@ export type DelegateDispatch = (
 export function buildDelegateDispatch(deps: DelegateBuildDeps): DelegateDispatch {
   const configuredAgent = loadAgentConfig(deps.stateDir)
 
-  // Pin Claude model from agent-config.json (or stable full ID fallback).
-  // Same rationale as the main bootstrap: don't inherit `~/.claude/.claude.json`
-  // model resolution into the daemon's spawned subprocess. See bootstrap/index.ts
-  // for the 2026-05-08 incident write-up.
-  const claudeModel = configuredAgent.provider === 'claude' && configuredAgent.model
-    ? configuredAgent.model
-    : DEFAULT_CLAUDE_MODEL
+  const claudeModel = modelForProvider(configuredAgent, 'claude')
+  const codexModel = modelForProvider(configuredAgent, 'codex') || process.env.CODEX_MODEL
 
   const delegateClaude = createClaudeAgentProvider({
     sdkOptionsForProject: (_alias: string, path: string, _tierProfile: TierProfile, _chatId: string): Options => {
       const o: Options = {
         cwd: path,
-        model: claudeModel,
+        ...(claudeModel ? { model: claudeModel } : {}),
         // Plain claude_code preset — no wechat-specific append. Peer
         // doesn't see wechat conversation history; it's a clean slate.
         systemPrompt: { type: 'preset', preset: 'claude_code' },
@@ -133,9 +128,7 @@ export function buildDelegateDispatch(deps: DelegateBuildDeps): DelegateDispatch
         // Reuse the verified user CLI path passed by bootstrap, just as the
         // main Codex provider does.
         codexPathOverride: deps.codexPathOverride,
-        ...(process.env.CODEX_MODEL || configuredAgent.model
-          ? { model: process.env.CODEX_MODEL ?? configuredAgent.model }
-          : {}),
+        ...(codexModel ? { model: codexModel } : {}),
         // sandboxMode + approvalPolicy moved out of CodexAgentProviderOptions in
         // Task 6 — they're now derived per-spawn from spawnOpts.tierProfile inside
         // the provider. See the dispatchDelegate call below for the tier choice

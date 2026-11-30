@@ -27,11 +27,16 @@ public enum PushPresenter {
   }
 
   /// 标题按 kind 本地化(不用 daemon 写死的中文标题,见计划裁决 2);正文是用户自己的数据(任务名 / 请求摘要)原样显示;test 的正文也本地化。
-  public static func display(_ m: PushMessage, lang: String, strings: Strings) -> PushDisplay {
+  public static func display(_ m: PushMessage, lang: String, strings: Strings, computer: ComputerPushKey? = nil) -> PushDisplay {
     var route = ["kind": m.kind.rawValue]
     if let t = m.taskId { route["taskId"] = t }
     if let r = m.requestId { route["requestId"] = r }
+    if let computer {
+      route["computerId"] = computer.computerId
+      route["deviceId"] = computer.deviceId
+    }
+    let prefix = computer.map { $0.computerId + ":" + $0.deviceId + ":" } ?? ""
     let body = m.kind == .test ? s(strings, lang, "body.test") : m.body
-    return PushDisplay(title: s(strings, lang, "title.\(m.kind.rawValue)"), body: body, category: m.category, thread: m.taskId ?? m.kind.rawValue, route: route)
+    return PushDisplay(title: s(strings, lang, "title.\(m.kind.rawValue)"), body: body, category: m.category, thread: prefix + (m.taskId ?? m.kind.rawValue), route: route)
   }
 }

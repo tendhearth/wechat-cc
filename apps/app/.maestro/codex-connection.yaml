@@ -9,9 +9,11 @@ appId: com.tendhearth.app
       visible: "Open in “Tendhearth”\\?"
     commands:
       - tapOn: "Open"
-- extendedWaitUntil:
-    visible: ".*(Codex 还差一步|Codex needs one more step).*"
-    timeout: 10000
+# 「CC」那组评分(ButlerStatus)排在能力那一节上面,Codex 那行在首屏下面:滚到看见为止。
+- scrollUntilVisible:
+    element: ".*(Codex 还差一步|Codex needs one more step).*"
+    direction: DOWN
+    timeout: 15000
 - assertVisible: ".*/hooks.*wechat-cc.*"
 # Only time passes: the actual connection page must poll, without a refresh tap.
 - extendedWaitUntil:

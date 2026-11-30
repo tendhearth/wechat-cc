@@ -31,6 +31,11 @@ export interface WeixinMessage {
   session_id?: string
 }
 
+/** A WeChat group conversation ID, wherever iLink carries it in the envelope. */
+export function isWechatGroupId(value: unknown): boolean {
+  return typeof value === 'string' && value.endsWith('@chatroom')
+}
+
 export interface CDNMedia {
   encrypt_query_param?: string
   aes_key?: string       // base64-encoded

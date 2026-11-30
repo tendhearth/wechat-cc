@@ -98,11 +98,13 @@ export function makeCheckupTurn(getProvider:(id:string)=>AgentProvider|null) {
         if(sample.kind==='interview'&&firstActionMs===null&&['reply','ask_user'].includes(name)&&input&&typeof input==='object'&&Object.values(input).some(v=>typeof v==='string'&&v.trim()))firstActionMs=performance.now()-started
       })
       signal.throwIfAborted()
-      const pending=provider.spawn({alias:sample.kind==='interview'?'conversation':'synthetic-checkup',path:project},{tierProfile:JOB_PROFILE,permissionMode:'strict',chatId:`conversation-${randomUUID()}`,model:target.model,appendInstructions:sample.kind==='interview'?interviewInstructions(target.provider,target.model,sample.persona,sample.executors):'只根据本次完全编造的题目作答。禁止读取文件、记忆、项目或调用本次练习以外的工具。',evaluation:{tools:bridge.tools,mcpServer:{url:bridge.url},maxSteps:sample.kind==='memory'?1:sample.kind==='interview'?CHECKUP_MAX_STEPS:2,maxOutputTokens,budget}})
+      const useNativeDefault = (target.provider === 'claude' || target.provider === 'codex') && target.model === 'default'
+      let reportedModel: string | undefined
+      const pending=provider.spawn({alias:sample.kind==='interview'?'conversation':'synthetic-checkup',path:project},{tierProfile:JOB_PROFILE,permissionMode:'strict',chatId:`conversation-${randomUUID()}`,...(useNativeDefault?{}:{model:target.model}),reportExecution: report => { if (report.model) reportedModel = report.model },appendInstructions:sample.kind==='interview'?interviewInstructions(target.provider,target.model,sample.persona,sample.executors):'只根据本次完全编造的题目作答。禁止读取文件、记忆、项目或调用本次练习以外的工具。',evaluation:{tools:bridge.tools,mcpServer:{url:bridge.url},maxSteps:sample.kind==='memory'?1:sample.kind==='interview'?CHECKUP_MAX_STEPS:2,maxOutputTokens,budget}})
       void pending.then(s=>{if(signal.aborted)void closeSession(s)},()=>{})
       session=await abortable(pending,signal)
       const actual=session.callTarget?.()
-      if(actual && ((actual.model && actual.model!==target.model) || checkupAddress(actual.baseUrl??'default')!==checkupAddress(target.address)))throw Object.assign(new Error('target changed'),{code:'target_changed'})
+      if(actual && ((!useNativeDefault && actual.model && actual.model!==target.model) || checkupAddress(actual.baseUrl??'default')!==checkupAddress(target.address)))throw Object.assign(new Error('target changed'),{code:'target_changed'})
       let text='',firstTextMs:number|null=null,completed=false,toolError=false,usageLimited=false
       for await(const ev of session.dispatch(sample.prompt)) {
         signal.throwIfAborted()
@@ -136,7 +138,8 @@ export function makeCheckupTurn(getProvider:(id:string)=>AgentProvider|null) {
       }
       if(!completed)throw errorWithProviderCode('turn ended without completion','provider_error')
       const first=[firstActionMs,firstTextMs].filter((n):n is number=>n!==null)
-      return {text,...(sample.kind==='interview'?{replyParts:orderedReply()}:{}),toolCalls:bridge.calls,firstTextMs:first.length?Math.min(...first):null,durationMs:performance.now()-started,...(toolError?{toolError:true}:{}),...(usageLimited?{usageLimited:true}:{})}
+      const model = reportedModel ?? session.contextUsage?.().model ?? session.callTarget?.()?.model
+      return {text,...(model && model !== 'default' ? {model} : {}),...(sample.kind==='interview'?{replyParts:orderedReply()}:{}),toolCalls:bridge.calls,firstTextMs:first.length?Math.min(...first):null,durationMs:performance.now()-started,...(toolError?{toolError:true}:{}),...(usageLimited?{usageLimited:true}:{})}
     } finally {
       signal.removeEventListener('abort',cancel)
       if(session)await closeSession(session)

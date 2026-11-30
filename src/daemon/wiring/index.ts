@@ -4,7 +4,7 @@
  */
 import type { Db } from '../../lib/db'
 import type { IlinkAccount } from '../ilink-glue'
-import type { PipelineWechat } from './pipeline-deps-opts'
+import type { PipelineDepsOpts, PipelineWechat } from './pipeline-deps-opts'
 import type { LifecycleDepsOpts } from './lifecycle-deps'
 import type { Bootstrap } from '../bootstrap'
 import type { Access } from '../../lib/access'
@@ -17,7 +17,7 @@ import type { PollingDeps } from '../polling-lifecycle'
 import type { StartupSweepDeps } from '../startup-sweeps'
 import type { ChatPrefsStore } from '../chat-prefs'
 import type { ReplySinks } from '../reply-sinks'
-import { buildPipelineDeps, type PipelineDepsLate } from './pipeline-deps'
+import { buildPipelineDeps, type BuildPipelineDepsResult, type PipelineDepsLate } from './pipeline-deps'
 import { buildLifecycleDeps } from './lifecycle-deps'
 import { buildTickBodies, type TickBodies } from './tick-bodies'
 import type { ProactiveOutbound } from '../companion/proactive-channel'
@@ -26,6 +26,7 @@ import { makeMemoryLlmOps } from '../../features/memory'
 import { makeAtelierTick } from '../../features/atelier'
 
 export interface WireMainOpts {
+  account?: PipelineDepsOpts['account']
   notebookTick?: () => Promise<void>
   rosterTerminals?: (options?: { includeEnded?: boolean }) => import('../../ports/cli-session').CliSessionView[]
   /** 项目登记(别名 → 文件夹),伙伴那一拍选文件夹用。 */
@@ -135,6 +136,7 @@ export interface WireMainOpts {
 }
 
 export interface WiredDeps {
+  phoneJoin: BuildPipelineDepsResult['phoneJoin']
   pipelineDeps: InboundPipelineDeps
   /**
    * App-conversation-channel converse closure (voice arc Stage 0, Task 2).
@@ -208,7 +210,7 @@ export function wireMain(opts: WireMainOpts): WiredDeps {
     log: (tag, line) => opts.log(tag, line),
   })
   // pipeline-deps 先造:App 那条路(companionApp)在它里面,伙伴的 tick 要用。buildTickBodies 构造时只是闭包。
-  const { appPush, companionApp, proactive, speech, pipelineDeps, companionConverse, petTurn, settingsPanelLink, mattersService, roster, places, memoryNightly, recaps, stopMatterActivity, stopPhone, connections, phoneConnect } = buildPipelineDeps(opts, opts.late)
+  const { appPush, companionApp, proactive, speech, pipelineDeps, companionConverse, petTurn, settingsPanelLink, mattersService, roster, places, memoryNightly, recaps, stopMatterActivity, stopPhone, connections, phoneConnect, phoneJoin } = buildPipelineDeps(opts, opts.late)
   const ticks = buildTickBodies({
     ...opts,
     proactive,
@@ -229,6 +231,7 @@ export function wireMain(opts: WireMainOpts): WiredDeps {
     speech,
     companionApp,
     pipelineDeps,
+    phoneJoin,
     companionConverse,
     petTurn,
     settingsPanelLink,

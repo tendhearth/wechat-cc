@@ -1,3 +1,4 @@
+import { useOptionalSession } from '../state/session'
 import { useConversationStream } from '../state/useConversationStream'
 import { useCompanion } from '../state/useCompanion'
 import { companionCard } from '../view/companion'
@@ -34,6 +35,7 @@ import type { PickedImage } from '../state/image-upload'
 import { PHONE_CHAT_MAX_IMAGES as CHAT_MAX_IMAGES, replyAttributionFields, parseApprovalLookupReply } from '@wechat-cc/protocol'
 import type { ChatModelViewT } from '../backend/types'
 import { componentAppearance, space } from '../ui/tokens'
+import { PhoneJoinEntry } from './PhoneJoinCards'
 import { TopBar } from '../ui/TopBar'
 import { Txt } from '../ui/Txt'
 import { useTheme } from '../ui/useTheme'
@@ -61,6 +63,7 @@ const OUTCOME_KEY = { busy: 'compose.busy', ccBusy: 'chat.ccBusy', uncertain: 'c
 
 // 跟 CC 说:微信 / 电脑 / 手机共用一条对话;状态只在对应内容旁出现,点开再看原因。
 export default function Chat() {
+  const session = useOptionalSession()
   const { c } = useTheme()
   const lang = useLang()
   const router = useRouter()
@@ -217,6 +220,12 @@ export default function Chat() {
         actions={<View style={{ flexDirection: 'row' }}><IconButton name="search" label={t(lang, 'chatSearch.title')} testID="chat-search-open" onPress={() => router.push('/chat-search')} />
           <ConversationMore notebookReplyDay={notebookReplyDay} /></View>}
       />
+      {session?.multiComputer && session.pairing ? <View style={{ paddingHorizontal: space.xl }}>
+        <Button testID="computer-switcher" kind="secondary"
+          label={session.pairing.label ?? t(lang, 'computers.name', { id: session.pairing.daemonId.slice(-6) })}
+          disabled={session.pairingTransition} onPress={() => router.push('/computers')} />
+        <PhoneJoinEntry />
+      </View> : null}
       <PlacesStrip places={places.places} stale={places.stale} selected={place?.key ?? null} onSelect={p => setPlaceKey(p?.key ?? null)} onOpen={(href, p) => { places.seen(p); router.push(href as never) }} />
       <View style={{ paddingHorizontal: space.xl }}><ConnectionNotice />{backend.mode === 'demo' ? <DemoBanner /> : null}</View>
       {stream?.running&&backend.stopConversation?<Button testID="conversation-stop" kind="secondary" label={t(lang,stopTurn===stream.running.turnId?'progress.stopConfirm':'progress.stop')} onPress={()=>void stopConversation()} />:null}

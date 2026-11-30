@@ -193,6 +193,10 @@ const RELEASED: Record<number, string> = {
   122: 'f082d0a32b3b7f06',
   123: 'a0df9fdbb03c2126',
   124: '890d271ed80f4eb7',
+  125: '72412dfc0614a372',
+  126: '0da9e3e6d8b02829',
+  127: 'e57d0ed7d93e4cd3',
+
 }
 
 it('every released migration still produces the schema it was published with', () => {

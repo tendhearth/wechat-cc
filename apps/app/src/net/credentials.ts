@@ -3,6 +3,7 @@ import type { Lang } from '../i18n'
 import type { PairingRecord } from './pairing'
 
 export const PAIRING_KEY = 'tendhearth.pairing.v1'
+export const E2E_STASH_KEY = 'tendhearth.pairing.e2e-stash.v1'
 export const PREFS_KEY = 'tendhearth.prefs.v1'
 export type Prefs = { lang: Lang | null }
 
@@ -29,6 +30,13 @@ const Pairing = z.object({
   deviceId: z.string().regex(/^[0-9a-f]{8}$/),
   pairedAt: z.number(),
 })
+export function parsePairing(raw: string): PairingRecord | null {
+  try {
+    const result = Pairing.safeParse(JSON.parse(raw))
+    return result.success ? result.data : null
+  } catch { return null }
+}
+
 const PrefsSchema = z.object({ lang: z.enum(['en', 'zh-Hans']).nullable() })
 
 export function makeCredentialStore(ss: SecureStoreLike, opts: Record<string, unknown> = {}): CredentialStore {

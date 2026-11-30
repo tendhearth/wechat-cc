@@ -1,4 +1,4 @@
-import { env } from 'cloudflare:test'
+import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test'
 import { expect, vi } from 'vitest'
 import worker from '../src'
 import { hash, parseJwt, signJwt } from '../src/crypto'
@@ -42,6 +42,7 @@ export async function setupProviders() {
     APPLE_BUNDLE_ID: 'com.example.app',
     APPLE_TEAM_ID: 'apple-team',
     APPLE_KEY_ID: 'apple-key',
+    APPLE_TOKEN_ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
     APPLE_PRIVATE_KEY: privatePem,
     MAIL_FROM: 'account@example.test',
     MAIL_PROVIDERS: 'resend:10,ses:0',
@@ -58,8 +59,11 @@ export type OAuth = 'google' | 'apple'
 export interface TokenPair { access_token: string; refresh_token: string }
 export interface Device { device_code: string; user_code: string; verification_uri: string; verification_uri_complete: string; interval: number; expires_in: number }
 
-export function request(config: AccountEnv, path: string, init?: RequestInit) {
-  return worker.fetch(new Request(ORIGIN + path, init), config)
+export async function request(config: AccountEnv, path: string, init?: RequestInit) {
+  const context = createExecutionContext()
+  const response = await worker.fetch(new Request(config.ACCOUNT_ORIGIN + path, init), config, context)
+  await waitOnExecutionContext(context)
+  return response
 }
 
 export function post(config: AccountEnv, path: string, body: Record<string, unknown> = {}, headers?: HeadersInit) {
@@ -97,9 +101,22 @@ export function fakeServices(p: Providers, config: AccountEnv) {
   const deliveries: { provider: 'resend' | 'ses'; to: string; text: string; html: string; subject: string }[] = []
   const status = { resend: 200, ses: 200 }
   let emptyResendError = false
-  let resendResponse: Response | undefined
+  const mailResponses: Partial<Record<'resend' | 'ses', Response>> = {}
   let token = ''
   let challenge = ''
+  const apple = {
+    refreshToken: undefined as string | undefined,
+    nativeIdentity: undefined as string | undefined,
+    exchangeStatus: 200,
+    revokeStatus: 200,
+    revocations: [] as { client: string; token: string }[],
+  }
+  async function assertAppleSecret(secret: string, client: string) {
+    const { header, claims, signed, signature } = parseJwt(secret)
+    expect(header).toEqual({ alg: 'ES256', kid: config.APPLE_KEY_ID })
+    expect(claims).toMatchObject({ iss: config.APPLE_TEAM_ID, sub: client, aud: 'https://appleid.apple.com' })
+    expect(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, p.appleKey.publicKey, signature, signed)).toBe(true)
+  }
   const exchanges: OAuth[] = []
   const jwks = {
     keys: { google: [...p.providerKeys.google], apple: [...p.providerKeys.apple] },
@@ -132,25 +149,33 @@ export function fakeServices(p: Providers, config: AccountEnv) {
       const provider = url === config.GOOGLE_TOKEN_URL ? 'google' : 'apple'
       exchanges.push(provider)
       const form = new URLSearchParams(String(init?.body))
-      const client = provider === 'google' ? config.GOOGLE_CLIENT_ID : config.APPLE_CLIENT_ID
+      const native = provider === 'apple' && form.get('client_id') === config.APPLE_BUNDLE_ID
+      const client = provider === 'google' ? config.GOOGLE_CLIENT_ID : native ? config.APPLE_BUNDLE_ID : config.APPLE_CLIENT_ID
       expect(form.get('client_id')).toBe(client)
-      expect(form.get('redirect_uri')).toBe(ORIGIN + '/login/' + provider + '/callback')
+      expect(form.get('redirect_uri')).toBe(native ? null : ORIGIN + '/login/' + provider + '/callback')
       expect(form.get('grant_type')).toBe('authorization_code')
       if (provider === 'google') {
         expect(await hash(form.get('code_verifier')!)).toBe(challenge)
         expect(form.get('client_secret') === config.GOOGLE_CLIENT_SECRET).toBe(true)
-      } else {
-        const { header, claims, signed, signature } = parseJwt(form.get('client_secret')!)
-        expect(header).toEqual({ alg: 'ES256', kid: config.APPLE_KEY_ID })
-        expect(claims).toMatchObject({ iss: config.APPLE_TEAM_ID, sub: client, aud: 'https://appleid.apple.com' })
-        expect(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, p.appleKey.publicKey, signature, signed)).toBe(true)
+        return Response.json({ id_token: token })
       }
-      return Response.json({ id_token: token })
+      await assertAppleSecret(form.get('client_secret')!, client)
+      if (native) expect(form.get('code')).toBe('native-authorization-code')
+      return Response.json({ id_token: native ? apple.nativeIdentity : token, refresh_token: apple.refreshToken }, { status: apple.exchangeStatus })
+    }
+    if (url === config.APPLE_REVOKE_URL) {
+      const form = new URLSearchParams(String(init?.body))
+      const client = form.get('client_id')!
+      expect([config.APPLE_BUNDLE_ID, config.APPLE_CLIENT_ID]).toContain(client)
+      expect(form.get('token_type_hint')).toBe('refresh_token')
+      await assertAppleSecret(form.get('client_secret')!, client)
+      apple.revocations.push({ client, token: form.get('token')! })
+      return new Response(null, { status: apple.revokeStatus })
     }
     if (url === config.RESEND_URL) {
       const { to, text, html, subject } = JSON.parse(String(init?.body))
       deliveries.push({ provider: 'resend', to: to[0], text, html, subject })
-      if (resendResponse) return resendResponse
+      if (mailResponses.resend) return mailResponses.resend
       if (status.resend === 0) throw new Error('fake network failure')
       if (status.resend >= 400 && status.resend < 500) {
         const name = status.resend === 429 ? 'rate_limit_exceeded' : 'validation_error'
@@ -164,6 +189,7 @@ export function fakeServices(p: Providers, config: AccountEnv) {
       deliveries.push({ provider: 'ses', to: Destination.ToAddresses[0], text: Content.Simple.Body.Text.Data,
         html: Content.Simple.Body.Html.Data, subject: Content.Simple.Subject.Data })
       sesRequests.push({ body, headers: new Headers(init?.headers) })
+      if (mailResponses.ses) return mailResponses.ses
       if (status.ses >= 400 && status.ses < 500) {
         const type = status.ses === 429 ? 'TooManyRequestsException' : 'BadRequestException'
         return Response.json({ message: 'fake rejection' }, { status: status.ses, headers: { 'x-amzn-errortype': type } })
@@ -173,9 +199,9 @@ export function fakeServices(p: Providers, config: AccountEnv) {
     throw new Error('unexpected outbound request in offline test')
   })
   return {
-    deliveries, status, exchanges, sesRequests, fetchFake, jwks, turnstile,
+    deliveries, status, exchanges, sesRequests, fetchFake, jwks, turnstile, apple,
     emptyResendError() { emptyResendError = true },
-    overrideResendResponse(response: Response) { resendResponse = response },
+    overrideMailResponse(provider: 'resend' | 'ses', response: Response) { mailResponses[provider] = response },
     oauthResponse(value: string, pkce: string) { token = value; challenge = pkce },
   }
 }

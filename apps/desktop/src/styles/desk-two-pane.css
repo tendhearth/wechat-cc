@@ -1,6 +1,6 @@
 .dashboard { --th-weight-desk-emphasis: 600; }
 
-.desk-rail-titlebar, .desk-heading, .desk-cc-copy, .desk-cc-connections, .desk-speaker,
+.desk-rail-titlebar, .desk-heading, .desk-cc-copy, .desk-speaker,
 .desk-waiting, .desk-quiet-toggle, .desk-message-date,
 .desk-inline-place, .desk-process-open, .desk-process-close { display: none; }
 
@@ -76,14 +76,12 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   pointer-events: none;
 }
 [data-desk-wide] #topbar-cc[data-waiting] .topbar-waiting-dot { display: block; }
-[data-desk-wide] .topbar-home { position: relative; margin: 0 10px 8px; }
+[data-desk-wide] .topbar-home { position: relative; gap: 2px; margin: 0 10px 8px; padding-right: 36px; }
 [data-desk-wide] #topbar-cc {
-  flex: 1;
-  gap: 10px;
+  flex: none;
   align-items: center;
-  min-width: 0;
   min-height: 62px;
-  padding: 8px 36px 8px 8px;
+  padding: 8px;
   border-radius: 14px;
   color: var(--th-ink);
   background: transparent;
@@ -96,7 +94,13 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 [data-desk-wide] #topbar-cc .topbar-figure { flex: none; }
 [data-desk-wide] #topbar-cc :is(.now-pet-stage, .roster-glance) { left: 8px; top: 50%; margin-top: -23px; }
 [data-desk-wide] #topbar-cc .topbar-waiting-dot { top: 8px; right: auto; left: 43px; }
-[data-desk-wide] .desk-cc-copy { display: grid; gap: 1px; min-width: 0; }
+[data-desk-wide] .desk-cc-copy {
+  display: grid; flex: 1; align-content: center; gap: 1px; min-width: 0; min-height: 48px;
+  border: 0; border-radius: var(--th-radius-nav); background: transparent; color: var(--th-ink);
+  text-align: left; font-family: var(--th-font-sans); cursor: pointer;
+}
+[data-desk-wide] .desk-cc-copy:hover, [data-desk-wide] .desk-cc-copy[aria-expanded="true"] { background: var(--th-desk-hover-cc); }
+[data-desk-wide] .desk-cc-copy:focus-visible { outline: 2px solid var(--th-accent); outline-offset: 2px; }
 [data-desk-wide] .desk-cc-copy strong { font-size: 15px; line-height: 1.4; font-weight: var(--th-weight-desk-emphasis); }
 [data-desk-wide] #desk-cc-situation {
   color: var(--th-ink-soft);
@@ -107,10 +111,13 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-[data-desk-wide] #dash-global-rail .cc-home-details { position: absolute; inset: 0 4px 0 auto; display: flex; align-items: center; }
-[data-desk-wide] #dash-global-rail .cc-home-details > summary { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; }
-[data-desk-wide] #dash-global-rail .cc-home-details .now-panel { top: 100%; left: auto; right: 0; width: 248px; box-sizing: border-box; }
-[data-desk-wide] .desk-cc-connections { display: inline; }
+/* Anchor the 320px panel to the home row so it fits beside the left edge of the window. */
+[data-desk-wide] #dash-global-rail .cc-home-details { position: static; }
+[data-desk-wide] #dash-global-rail .cc-home-details > summary {
+  position: absolute; top: 50%; right: 4px; transform: translateY(-50%);
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+}
+[data-desk-wide] #dash-global-rail .cc-home-details .now-panel { top: 100%; left: 0; right: auto; width: 320px; box-sizing: border-box; }
 
 [data-desk-wide] .desk-rail-scroll { display: contents; }
 [data-desk-wide] #dash-global-rail nav {
@@ -237,7 +244,14 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   background: var(--th-desk-sheet);
   box-shadow: var(--th-desk-shadow-sheet);
 }
-[data-desk-wide]:is([data-desk-collapsed], [data-desk-overlay]) .dashboard .dash-main { margin-inline-start: 8px; }
+/* 收起左边(或窄窗口左边浮在上面)时像 Claude 桌面版:正文铺满整个窗口,不再是「桌上的一张纸」——
+   留着 8px 边、圆角和阴影,收起后看着像还套着一层框(主人 11-30)。展开时不变。 */
+[data-desk-wide]:is([data-desk-collapsed], [data-desk-overlay]) .dashboard .dash-window { background: var(--th-desk-sheet); }
+[data-desk-wide]:is([data-desk-collapsed], [data-desk-overlay]) .dashboard .dash-main {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
 [data-desk-wide] .dash-main > .dash-pane:not(.thing-thread) { margin-top: 22px; }
 [data-desk-wide] .dash-main > .cc-now-pane { min-height: 0; margin-top: 52px; background: transparent; }
 [data-desk-wide] .dash-main > .thing-thread { background: transparent; }
@@ -589,12 +603,15 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 [data-desk-collapsed][data-desk-peeking] #dash-global-rail {
   position: absolute;
   grid-area: auto;
-  inset: var(--desk-titlebar-height) auto 0 0;
+  /* 浮出的左栏贴着窗口左边从顶到底,和展开时同一个底色,只用一条细线和正文分开(不加投影,设计守卫不许新投影)——
+     不再是悬在纸上的又一层卡片(主人 11-30:「悬停又会多一层」)。红绿灯和开关在它上面(z-index 111)。 */
+  inset: 0 auto 0 0;
   z-index: 101;
   width: min(100%, var(--desk-rail-width));
   box-sizing: border-box;
-  padding-top: calc(44px - var(--desk-titlebar-height));
-  box-shadow: 4px 0 16px color-mix(in srgb, var(--th-ink) 8%, transparent);
+  padding-top: 44px;
+  background: var(--th-ground);
+  border-inline-end: 1px solid var(--th-hair);
 }
 @media (prefers-reduced-motion: no-preference) {
   [data-desk-overlay]:not([data-desk-collapsed]) #dash-global-rail,
@@ -1240,8 +1257,9 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 [data-desk-compact] #converse-compose .converse-toolbar { grid-column: 3; flex-wrap: nowrap; }
 [data-desk-compact] .dash-main [data-pane="logs"] > .topbar .actions { width: auto; }
 
-@container desk-paper (width < 750px) {
-  /* The header and its side padding leave less than 680px for the two panes. */
+@container desk-paper (width < 780px) {
+  /* The header and its side padding leave less than 680px for the two panes.
+     收起后纸面铺满窗口(11-30),760 宽时纸面从 744 变成 760,阈值跟着从 750 挪到 780,760 仍上下排、800 左右排。 */
   [data-desk-wide] .dash-main > [data-pane="sessions"] > .dialogue-page {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);

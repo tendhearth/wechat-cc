@@ -17,15 +17,39 @@ export interface WorkbenchErrorSpec {
   readonly desktop?: WorkbenchErrorOut
   readonly desktopEntry?: number
   readonly phone?: WorkbenchErrorOut
+  readonly phoneJoin?: WorkbenchErrorOut
   readonly entry?: true
   readonly rewind?: true
   readonly matter?: string
   readonly wechat?: string
   readonly wechatWorktree?: string
 }
-export type WorkbenchErrorSurface = 'desktop' | 'phone'
+export type WorkbenchErrorSurface = 'desktop' | 'phone' | 'phoneJoin'
 
 export const WORKBENCH_ERRORS: Readonly<Record<string, WorkbenchErrorSpec>> = Object.freeze({
+  join_unsupported: { phoneJoin: 503 },
+  join_unavailable: { phoneJoin: 503 },
+  phone_join_device_only: { phoneJoin: [403, 'device_only'] },
+  invalid_join_frame: { phoneJoin: 400 },
+  request_conflict: { phoneJoin: 409 },
+  request_gone: { phoneJoin: 410 },
+  jwks_unavailable: { phoneJoin: 503 },
+  phone_join_unauthorized: { phoneJoin: [401, 'unauthorized'] },
+  rate_limited: { phoneJoin: 429 },
+  phone_join_expired: { phoneJoin: [410, 'expired'] },
+  already_resolved: { phoneJoin: 409 },
+  device_limit: { phoneJoin: 409 },
+  device_storage_failed: { phoneJoin: 500 },
+  account_disabled: { desktop: 403 },
+  account_unavailable: { desktop: 503 },
+  account_storage_failed: { desktop: 500 },
+  account_login_expired: { desktop: 400 },
+  account_login_denied: { desktop: 403 },
+  credential_file_blocked: { desktop: 403 },
+  account_logout_unconfirmed: { desktop: 503 },
+  account_login_cancelled: { desktop: 409 },
+  account_reauth_required: { desktop: 401 },
+  account_join_failed: { desktop: 409 },
   notebook_invalid: { desktop: 400, phone: 400 },
   notebook_not_found: { desktop: 404, phone: 404 },
   notebook_not_owner: { desktop: 403, phone: 403 },
@@ -240,7 +264,7 @@ export const WORKBENCH_ERRORS: Readonly<Record<string, WorkbenchErrorSpec>> = Ob
   matter_not_found: {matter: '找不到这件事；请查询主人名下的事项并使用正确编号。', desktop: 404, phone: 404},
   matter_say_unsupported: {phone: 400},
   matter_task_required: {desktop: 400, phone: 400},
-  not_found: {matter: '找不到这件事；请查询主人名下的事项并使用正确编号。', desktop: 404, phone: [404, 'matter_not_found']},
+  not_found: {matter: '找不到这件事；请查询主人名下的事项并使用正确编号。', desktop: 404, phone: [404, 'matter_not_found'], phoneJoin: 404},
   permission_stale: {desktop: 409, phone: 409, wechat: '这条请求已失效或不属于这个任务。请重新查询任务，使用当前请求编号。'},
   question_stale: {desktop: 409, phone: 409, wechat: '这条请求已失效或不属于这个任务。请重新查询任务，使用当前请求编号。'},
   reply_sink_busy: {phone: 409},
@@ -293,7 +317,7 @@ function fallback(code: string, surface: WorkbenchErrorSurface): {status: number
 /** 一个码在这个表面回什么:状态 + 对外的码。entry = 桌面交办入口路由。 */
 export function workbenchErrorHttp(code: string, surface: WorkbenchErrorSurface, entry = false): {status: number; error: string} {
   const spec = workbenchErrorSpec(code)
-  const out = surface === 'desktop' ? (entry && spec?.desktopEntry !== undefined ? spec.desktopEntry : spec?.desktop) : spec?.phone
+  const out = surface === 'desktop' ? (entry && spec?.desktopEntry !== undefined ? spec.desktopEntry : spec?.desktop) : spec?.[surface]
   if (out === undefined) return fallback(code, surface)
   return typeof out === 'number' ? {status: out, error: code} : {status: out[0], error: out[1]}
 }

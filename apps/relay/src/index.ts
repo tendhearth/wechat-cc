@@ -13,7 +13,7 @@ import { wellKnown } from './well-known'
 
 export { Room } from './room'
 
-function toRoom(req: Request, env: Env, id: string, role: 'daemon' | 'phone'): Promise<Response> {
+function toRoom(req: Request, env: Env, id: string, role: 'daemon' | 'phone' | 'join'): Promise<Response> {
   const h = new Headers(req.headers)
   h.set('x-relay-role', role)
   h.set('x-relay-id', id)
@@ -50,12 +50,14 @@ export default {
       count(env, 'daemon_connect')
       return toRoom(req, env, id, 'daemon')
     }
-    if (url.pathname === '/v2/phone') {
+    if (url.pathname === '/v2/phone' || url.pathname === '/v2/join') {
+      const role = url.pathname === '/v2/join' ? 'join' : 'phone'
+      if (role === 'join' && req.method !== 'GET') return new Response('method not allowed', { status: 405 })
       if (!isUpgrade) return new Response('expected websocket', { status: 426 })
       const id = url.searchParams.get('id') ?? ''
       if (!RELAY_ID_RE.test(id)) return new Response('bad id', { status: 400 })
-      count(env, 'phone_connect')
-      return toRoom(req, env, id, 'phone')
+      count(env, role === 'join' ? 'join_connect' : 'phone_connect')
+      return toRoom(req, env, id, role)
     }
     return new Response('not found', { status: 404 })
   },

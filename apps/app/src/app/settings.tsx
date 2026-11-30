@@ -1,6 +1,8 @@
 import Constants from 'expo-constants'
-import { useRouter } from 'expo-router'
-import { useRef, useState } from 'react'
+import { ACCOUNT_SURFACE_ENABLED } from '../account/native'
+import { AccountPanel } from '../ui/AccountPanel'
+import { useFocusEffect, useRouter } from 'expo-router'
+import { useCallback, useRef, useState } from 'react'
 import { Alert, Pressable, ScrollView, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import type { Lang } from '../i18n'
@@ -27,13 +29,18 @@ export default function Settings() {
   const router = useRouter()
   const conn = useConnection()
   const { backend, resetDemo } = useBackendCtx()
-  const { langOverride, setLangOverride, setSeenWelcome, forgetPairing } = useSession()
-  const [panel, setPanel] = useState<'language' | 'notifications' | 'privacy' | 'about' | null>(null)
+  const { langOverride, setLangOverride, setSeenWelcome, forgetPairing, pairing, multiComputer, pairingEpoch, isCurrent } = useSession()
+  const [panel, setPanel] = useState<'language' | 'notifications' | 'privacy' | 'about' | 'account' | null>(null)
   const [unpairing, setUnpairing] = useState(false)
   const push = usePush()
   const [testing, setTesting] = useState(false)
   const testingRef = useRef(false)
   const unpairingRef = useRef(false)
+  const pageActive = useRef(false)
+  useFocusEffect(useCallback(() => {
+    pageActive.current = true
+    return () => { pageActive.current = false }
+  }, []))
   const demo = backend.mode === 'demo'
   const choices: Array<{ v: Lang | null; label: string; id: string }> = [
     { v: null, label: t(lang, 'settings.languageSystem'), id: 'system' },
@@ -41,24 +48,29 @@ export default function Settings() {
     { v: 'zh-Hans', label: t(lang, 'settings.languageZh'), id: 'zh-Hans' },
   ]
   const unpair = async () => {
-    if (unpairingRef.current) return
+    if (unpairingRef.current || (multiComputer && !isCurrent(pairingEpoch))) return
     unpairingRef.current = true
     setUnpairing(true)
     let err: unknown = null
     try { await backend.unpair() } catch (e) { err = e } // 撤销后 / 离线时 daemon 那边做不了,本机照样清
-    try {
-      await forgetPairing()
-    } catch {
-      Alert.alert(t(lang, 'settings.unpairFailed'))
-      unpairingRef.current = false
-      setUnpairing(false)
-      return
+    const valid = () => pageActive.current && (!multiComputer || isCurrent(pairingEpoch))
+    const finish = () => {
+      if (!valid()) return
+      const n = unpairNotice(err)
+      if (n === 'computerStillLists') Alert.alert(t(lang, 'settings.unpairLocalOnly'))
+      else if (n === 'neutral') Alert.alert(t(lang, 'settings.unpairNeutral'))
+      router.dismissAll?.()
+      router.replace(multiComputer ? '/computers' : '/welcome')
     }
-    const n = unpairNotice(err)
-    if (n === 'computerStillLists') Alert.alert(t(lang, 'settings.unpairLocalOnly'))
-    else if (n === 'neutral') Alert.alert(t(lang, 'settings.unpairNeutral'))
-    router.dismissAll?.()
-    router.replace('/welcome')
+    try {
+      await forgetPairing(pairing, multiComputer ? finish : undefined)
+      if (!multiComputer) finish()
+    } catch (e) {
+      if (valid() && !(e instanceof Error && e.message === 'pairing_changed')) Alert.alert(t(lang, 'settings.unpairFailed'))
+    } finally {
+      unpairingRef.current = false
+      if (valid()) setUnpairing(false)
+    }
   }
   const sendTest = async () => {
     if (testingRef.current) return // 同一帧里连点两下:state 还没更新,靠 ref 拦
@@ -66,17 +78,22 @@ export default function Settings() {
     setTesting(true)
     try {
       const r = await push.sendTest()
+      if (multiComputer && !isCurrent(pairingEpoch)) return
       Alert.alert(r.ok ? t(lang, 'settings.notifTestSent') : t(lang, 'settings.notifTestFailed', { code: r.code }))
     } catch (e) {
       // 只显示错误码(BackendError.code),不显示错误文本
+      if (multiComputer && !isCurrent(pairingEpoch)) return
       const code = typeof e === 'object' && e !== null && typeof (e as { code?: unknown }).code === 'string' ? (e as { code: string }).code : 'unknown'
       Alert.alert(t(lang, 'settings.notifTestFailed', { code }))
     } finally { testingRef.current = false; setTesting(false) }
   }
+  const unpairLabel = t(lang, multiComputer ? 'computers.unpair' : 'settings.unpair')
   const confirmUnpair = () =>
-    Alert.alert(t(lang, 'settings.unpairConfirmTitle'), t(lang, 'settings.unpairConfirmBody'), [
+    // 多电脑时标题说「电脑」(原来沿用单配对的「解除这台手机的配对?」),确认按钮用短的「解除配对」——
+    // 和弹窗后面那颗「解除这台电脑的配对」不同名,读起来不重复,Maestro 按文字点也不会点到后面那颗(mini computers-revoke)。
+    Alert.alert(t(lang, multiComputer ? 'computers.unpairConfirmTitle' : 'settings.unpairConfirmTitle'), t(lang, multiComputer ? 'computers.unpairConfirm' : 'settings.unpairConfirmBody'), [
       { text: t(lang, 'common.cancel'), style: 'cancel' },
-      { text: t(lang, 'settings.unpair'), style: 'destructive', onPress: () => void unpair() },
+      { text: multiComputer ? t(lang, 'computers.unpairAction') : unpairLabel, style: 'destructive', onPress: () => void unpair() },
     ])
   const showNotif = !demo && conn.state !== 'revoked'
   const row = componentAppearance.matterRow
@@ -105,6 +122,8 @@ export default function Settings() {
         </> : null}
         {!demo ? <LinkRow style={rowStyle} icon="device" testID="settings-devices" label={st(lang, 'devices')} onPress={() => router.push('/devices')} /> : null}
         {heading(st(lang, 'preferences'))}
+        {ACCOUNT_SURFACE_ENABLED ? disclosure('account', t(lang, 'account.title'), 'lock') : null}
+        {ACCOUNT_SURFACE_ENABLED && panel === 'account' ? <AccountPanel /> : null}
         {disclosure('language', t(lang, 'settings.language'), 'globe', choices.find(choice => choice.v === langOverride)?.label)}
         {panel === 'language' ? <View testID="settings-language" accessibilityRole="radiogroup" style={{ paddingLeft: space.xl }}>
           {choices.map(o => <ChoiceRow key={o.id} testID={`settings-language-${o.id}`} label={o.label} on={langOverride === o.v} onPress={() => setLangOverride(o.v)} />)}
@@ -127,7 +146,7 @@ export default function Settings() {
         </View> : null}
         </View>
         {!demo ? <View style={{ marginTop: space.xl }}>
-          <Button kind="secondary" testID="settings-unpair" label={t(lang, 'settings.unpair')} busy={unpairing} onPress={confirmUnpair} />
+          <Button kind="secondary" testID="settings-unpair" label={unpairLabel} busy={unpairing} onPress={confirmUnpair} />
         </View> : null}
         {demo ? <>
           {heading(t(lang, 'settings.demo'))}

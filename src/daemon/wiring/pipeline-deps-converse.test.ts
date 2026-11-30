@@ -372,7 +372,7 @@ describe('companionConverse in-flight guard (buildPipelineDeps)', () => {
       expect(rows.find(m => m.direction === 'in')?.text).toBe('[图片 ×2]')
       const saved=rows.find(m=>m.direction==='in')!
       expect(ownerChatReadingEvent(saved,join(stateDir,'inbox')).replyExtras?.attachments).toHaveLength(2)
-      const reader=makeOwnerChatFileReader({ownerChatId:()=> 'owner_chat',inboxDir:join(stateDir,'inbox'),readChunk:fileChunkResponse,message:(chat,id)=>makeMessagesStore(db).get(chat,id)})
+      const reader=makeOwnerChatFileReader({stateDir,ownerChatId:()=> 'owner_chat',inboxDir:join(stateDir,'inbox'),readChunk:fileChunkResponse,message:(chat,id)=>makeMessagesStore(db).get(chat,id)})
       const restored=await reader({id:saved.id,i:0,offset:0})
       expect(restored.status).toBe(200);expect(Buffer.from(restored.body.contentBase64 as string,'base64')).toEqual(Buffer.from(png))
     })

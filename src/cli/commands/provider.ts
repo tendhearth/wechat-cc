@@ -1,7 +1,7 @@
 // 从 cli.ts 逐字搬出(2026-09-27 cli 拆分,spec 2026-09-27-cli-split-design);行为、参数、文案不变。
 import { defineCommand } from 'citty'
 import { STATE_DIR } from '../../lib/config'
-import { loadAgentConfig, saveAgentConfig, withModelForProvider, activeModel, type AgentConfig, type AgentProviderKind } from '../../lib/agent-config'
+import { loadAgentConfig, saveAgentConfig, withModelForProvider, migrateLegacyModel, activeModel, type AgentConfig, type AgentProviderKind } from '../../lib/agent-config'
 import { PROVIDER_IDS, isKnownProviderId } from '../../lib/provider-ids'
 import { parseBoolValue } from '../flags'
 import { ProviderShowOutput } from '../schema'
@@ -61,26 +61,15 @@ export function computeProviderSetOutcome(
     : undefined
 
   let next: AgentConfig = {
-    ...existing,
+    ...migrateLegacyModel(existing),
     provider,
     ...(unattended !== undefined ? { dangerouslySkipPermissions: unattended } : {}),
     ...(autoStart !== undefined ? { autoStart } : {}),
     ...(closeStopsDaemon !== undefined ? { closeStopsDaemon } : {}),
   }
-  // Persist an explicit --model into the field the target provider actually
-  // reads (claude/codex share the generic `model`; cursor/openai each keep
-  // their own). withModelForProvider is the single source of truth for that
-  // mapping — writing straight into the generic `model` field for every
-  // provider (the old behavior) was a latent bug: it silently no-opped
-  // `provider set cursor --model ...` since cursor never reads `model`.
-  if (args.model !== undefined) {
-    next = withModelForProvider(next, provider, args.model)
-  }
-  // When switching provider, drop a stale model from the previous provider
-  // unless the caller explicitly set one.
-  if (existing.provider !== provider && args.model === undefined) {
-    delete (next as Partial<AgentConfig>).model
-  }
+  if (args.model !== undefined) next = withModelForProvider(next, provider, args.model)
+  // A shared field on other providers was never used as their model pin.
+  if (existing.provider !== provider) delete next.model
 
   if (provider === 'openai') {
     const baseUrl = args.baseUrl ?? existing.openaiBaseUrl

@@ -26,9 +26,11 @@ describe('wireModelOptions', () => {
     expect(o.settingSources).toEqual(['project', 'local'])
     expect(o.pathToClaudeCodeExecutable).toBeUndefined()
   })
-  it('没钉模型时 currentModelFor 报各家默认名,claude 走 currentClaudeModel', async () => {
+  it('没钉模型时 Claude 和 Codex 跟随 CLI，其他执行者沿用现有默认', async () => {
     const s = wireModelOptions({ stateDir: dir() }, { plugins: noPlugins, permissionMode: 'strict', buildCanUseTool: () => (async () => {}) as any, claudeBin: undefined })
-    expect(s.currentModelFor('claude')).toBe(s.currentClaudeModel())
+    expect(s.currentClaudeModel()).toBeUndefined()
+    expect(s.currentModelFor('claude')).toBeUndefined()
+    expect(s.currentModelFor('codex')).toBeUndefined()
     expect(typeof s.currentModelFor('cursor')).toBe('string')
     expect(typeof s.currentModelFor('agy')).toBe('string')
     expect(s.currentModelFor('openai')).toBeUndefined()

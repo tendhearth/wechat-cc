@@ -86,10 +86,14 @@ export async function discoverPresessions(deps: {
     } catch (error) { failed(error) }
   }
   let timer: ReturnType<typeof setTimeout> | undefined
+  const budget = deps.timeoutMs ?? PRESESSION_SCAN_MS
+  // 预算为 0(或负)就是「不扫」:直接算超时。以前靠 setTimeout(0) 和读文件赛跑,快机器上读先完成,
+  // 「到时停止」那条测试偶发红(CI 11-30)。
+  if (budget <= 0) abort.abort()
   try {
     await Promise.race([
       Promise.all([walk(deps.roots.claudeProjectsRoot, 'claude', 1), walk(deps.roots.codexRoot, 'codex', 3)]),
-      new Promise<void>(resolve => { timer = setTimeout(() => { abort.abort(); resolve() }, deps.timeoutMs ?? PRESESSION_SCAN_MS) }),
+      new Promise<void>(resolve => { timer = setTimeout(() => { abort.abort(); resolve() }, Math.max(0, budget)) }),
     ])
   } finally { clearTimeout(timer) }
   if (abort.signal.aborted || unreadable) deps.log(`scan incomplete: timeout=${abort.signal.aborted} unreadable=${unreadable}`)

@@ -2,6 +2,7 @@
  * 「CC 的连接」与「CC 现在怎么样」的能力四态(重构第二批步 6c,从 pipeline-deps.ts 搬出来):插件快照、解密库时间、
  * 知识库、工作台,加上现有信号拼成的能力表。缓存 10s、最多 3 次 detail()(裁定 8);任何一路读不到就当没有。
  */
+import { execFileSync } from 'node:child_process'
 import { hostname } from 'node:os'
 import type { Bootstrap } from '../bootstrap'
 import type { ProbeStatus } from '../../app/first-use-probe'
@@ -15,6 +16,7 @@ import { maxDecryptedMtime } from '../../features/companion'
 import { APP_VERSION } from '../../lib/app-version'
 import { loadAgentConfig } from '../../lib/agent-config'
 import { loadCompanionConfig } from '../../lib/companion-config'
+import { ownerModeProvider, resolveOwnerSessionKey } from './owner-session-key'
 
 export interface WireConnectionsDeps {
   stateDir: string
@@ -31,16 +33,27 @@ export interface WireConnectionsDeps {
   providerRefusals?: () => Record<string, import('../provider-refusals').ProviderRefusal>
 }
 
+function localComputerName() {
+  if (process.platform === 'darwin') {
+    try {
+      const name = execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8', timeout: 500, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+      if (name) return name
+    } catch { /* use the hostname when no computer name is available */ }
+  }
+  return hostname().replace(/\.local$/i, '')
+}
+
 export function wireConnections(d: WireConnectionsDeps) {
   const { stateDir, boot, ilink, ownerChatId } = d
 // 「CC 的连接」(spec 2026-10-01):插件快照 / 解密库时间 / 知识库 / 工作台。裁定 8:缓存 10 s、最多 3 次 detail()。
 // wechatSyncedAt = wxvault 解密库的最近落盘时间(同步时间),不是最新微信消息时间。
 const startedAt = Date.now() - Math.round(process.uptime() * 1000)
-return cacheConnections(() => buildConnections({
+let computerName: string | undefined
+const read = cacheConnections(() => buildConnections({
   plugins: () => boot.pluginsHealth ?? null,
   wechatSyncedAt: () => { const m = maxDecryptedMtime(stateDir); return m > 0 ? m : null },
   knowledge: () => ({ enabled: (loadAgentConfig(stateDir) as { knowledge_enabled?: boolean }).knowledge_enabled === true, built: !!boot.knowledge, latestAt: boot.knowledge?.store.latestMessageAtMs() ?? null, syncedAt: boot.knowledge?.store.lastSyncAtMs() ?? null }),
-  computer: () => ({ label: hostname().replace(/\.local$/, ''), since: startedAt, version: APP_VERSION }),
+  computer: () => ({ label: computerName ??= localComputerName(), since: startedAt, version: APP_VERSION }),
   detailLimit: 3,
   ...(d.workbench ? { workbench: d.workbench.connectionsRead } : {}),
   // 「CC 现在怎么样」(2026-10-06):现有信号拼成四态能力表(capabilities.ts);任何一路读不到就当没有,不让整张卡挂掉。
@@ -77,4 +90,18 @@ return cacheConnections(() => buildConnections({
     })
   },
 }))
+return () => {
+  const snapshot = read()
+  const chatId = loadCompanionConfig(stateDir).default_chat_id ?? ownerChatId()
+  const key = chatId ? resolveOwnerSessionKey(chatId, {
+    resolveProject: boot.resolve, getMode: id => boot.coordinator.getMode(id), defaultProviderId: boot.defaultProviderId,
+  }) : null
+  const mode = chatId ? boot.coordinator.getMode(chatId) : null
+  const provider = mode ? ownerModeProvider(mode, boot.defaultProviderId) : loadAgentConfig(stateDir).provider
+  const pin = mode?.kind === 'solo' ? mode.model : undefined
+  const model = key && chatId
+    ? boot.sessionManager.reportedModel({ ...key, chatId }) ?? boot.sessionManager.effectiveTarget({ ...key, chatId }, pin).model ?? null
+    : null
+  return { ...snapshot, brain: { provider, name: boot.registry.namesOf(provider).name, model } }
+}
 }

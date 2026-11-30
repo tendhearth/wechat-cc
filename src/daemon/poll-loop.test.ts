@@ -62,6 +62,14 @@ describe('parseUpdates', () => {
       text: 'hi', msgType: 'text', accountId: 'A',
     })
     expect(msg!.createTimeMs).toBe(1234000)
+    expect(msg!.wechatChatType).toBe('direct')
+  })
+
+  it.each(['from_user_id', 'to_user_id', 'session_id'] as const)('recognizes a group ID in %s', field => {
+    const [msg] = parseUpdates([{
+      message_type: 1, from_user_id: 'owner@im.wechat', [field]: 'room@chatroom',
+    }], { accountId: 'A', resolveUserName: () => undefined })
+    expect(msg?.wechatChatType).toBe('group')
   })
 
   it('毒丸防护:updates 里 null / 原始值元素被跳过,好消息照常解析(不抛)', () => {

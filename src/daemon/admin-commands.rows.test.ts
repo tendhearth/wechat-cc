@@ -21,6 +21,7 @@ const CORPUS = [
   '清理 all-expired', '清理 所有过期', '清理 bot1-im-bot',
   '/hearth', '/hearth help', '/hearth list', '/hearth show abc_1', '/hearth apply abc_1', '/hearth ingest 一段内容',
   '/botname', '/botname 小助手', '/botname 跳过',
+  '允许 PAB2CD', '允许 pab2cd', '允许 123456', '允许 AB2CD',
   '放行规则关掉', '放行规则打开。', '放行规则关闭', '放行规则开启',
   // 日常话 / 别的命令
   '今天天气怎么样', '你好', '放行规则是什么', '把放行规则关掉吧', '放行规则关掉了吗', '/cc', '/codex', '/help', '/set visit', '任务 3 停', '同意 07', '记忆', '整理一下房间', '我的背包丢了',
@@ -29,7 +30,7 @@ const CORPUS = [
 describe('admin rows', () => {
   it('every row id is distinct and the table keeps today\'s order', () => {
     expect(new Set(ADMIN_ROW_IDS).size).toBe(ADMIN_ROW_IDS.length)
-    expect(ADMIN_ROW_IDS).toEqual(['hand.join', 'hands.list', 'bag', 'health', 'health.ai', 'reset', 'update', 'selfchange.status', 'selfchange.start', 'memory.show', 'memory.synthesize', 'delegate', 'cleanup', 'hearth.ingest', 'hearth.list', 'hearth.show', 'hearth.apply', 'hearth.help', 'rules.toggle', 'botname'])
+    expect(ADMIN_ROW_IDS).toEqual(['hand.join', 'hands.list', 'bag', 'health', 'health.ai', 'reset', 'update', 'selfchange.status', 'selfchange.start', 'memory.show', 'memory.synthesize', 'delegate', 'cleanup', 'hearth.ingest', 'hearth.list', 'hearth.show', 'hearth.apply', 'hearth.help', 'rules.toggle', 'phone-join-allow', 'botname'])
   })
 
   // 整合者审稿:「最多一行认领」和「顺序就是优先级」不能同时成立 —— 选互斥。以前「自改 状态」要排在「自改 <需求>」前面才不被当成需求,
@@ -79,6 +80,28 @@ describe('admin commands() in the registry', () => {
     await cmds.find(c => c.id === 'admin.owner-only')!.handle(msg('/reset', 'guest'))
     expect(sent).toEqual([['guest', '这条只有主人能用。']])
   })
+  it('allows an exact code only via a directly authorized WeChat message', async () => {
+    const allow = vi.fn(async () => ({ ok: true, state: 'approved', phoneName: '新手机' } as const))
+    const { cmds, sent } = make({
+      isAdmin: () => true, // Simulates the legacy fallback for an allowFrom-only user.
+      phoneJoin: { authorized: m => m.chatId === 'owner' && m.userId === 'owner', allow },
+    })
+    const row = cmds.find(c => c.id === 'admin.phone-join-allow')!
+    expect(claimers(cmds, msg(' 允许\tpab2cd '))).toEqual([row.id])
+    for (const problem of ['允许 PAB2CD。', '允许\nPAB2CD', '允许 123456', '允许 AB2CD', '允许 PAB2OI']) {
+      expect(row.probe(msg(problem))).toBe(false)
+    }
+    for (const bad of [msg('允许 PAB2CD', 'legacy'), { ...msg('允许 PAB2CD'), userId: 'other' }]) {
+      expect(row.probe(bad)).toBe(false)
+      expect(await row.handle(bad)).toBe(false)
+    }
+    expect(await row.handle(msg('允许 PAB2CD'), { origin: null })).toBe(false)
+    expect(allow).not.toHaveBeenCalled()
+    expect(await row.handle(msg('允许 pab2cd'))).toBe(true)
+    expect(allow).toHaveBeenCalledWith('PAB2CD', expect.any(Function))
+    expect(sent).toEqual([['owner', '已允许连接 新手机']])
+  })
+
   // 整合者审稿:后台那两行 handle 要立刻回,活在后台跑(合成、派活都是慢的模型 / agent 调用)
   it('background rows return before the slow work finishes', async () => {
     let finish!: () => void

@@ -79,7 +79,7 @@ export interface PanelSurface {
  * 表里标了 `module: X` 的路由:daemon 的路由层按 X 此刻的状态判能不能走(关着 ⇒ module_off、坏了 ⇒ module_degraded、
  * 还没挂上 ⇒ module_starting);处理器由模块 X 自己挂(`internalApi.mount`),不在 internal-api 的总表里。
  */
-export const MODULE_NAMES = ['social', 'calendar', 'reminders', 'letters', 'atelier', 'stickers', 'journal', 'voice', 'terminal', 'memory', 'phone', 'workbench', 'companion', 'console', 'output-eval', 'checkup', 'notebook'] as const
+export const MODULE_NAMES = ['social', 'calendar', 'reminders', 'letters', 'atelier', 'stickers', 'journal', 'voice', 'terminal', 'memory', 'phone', 'workbench', 'companion', 'console', 'output-eval', 'checkup', 'notebook', 'account'] as const
 export type ModuleName = (typeof MODULE_NAMES)[number]
 
 /**
@@ -231,9 +231,11 @@ const ROUTE_TABLE = {
   // NotebookPageQuery also accepts the caller's optional first-open font list.
   'GET /v1/notebook': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
   'GET /v1/notebook/unseen': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
+  'GET /v1/notebook/deletions': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
   'POST /v1/notebook/write': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
   'POST /v1/notebook/seen': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
   'POST /v1/notebook/strike': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
+  'POST /v1/notebook/delete': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
   'POST /v1/notebook/paper': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
   'POST /v1/notebook/chat/jot': { module: 'notebook', desktop: { tier: 'admin' } },
   'POST /v1/notebook/chat/read': { module: 'notebook', desktop: { tier: 'admin' } },
@@ -451,6 +453,13 @@ const ROUTE_TABLE = {
   'GET /v1/overseer/today': { module: 'terminal', desktop: { tier: 'admin', tokens: ['operator'] }, phone: { link: 'none' } },
   // 读日历(对标 #8):日程是主人的私事。
   'GET /v1/calendar/agenda': { module: 'calendar', desktop: { tier: 'admin' } },
+  'GET /v1/account': { module: 'account', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
+  'POST /v1/account/login': { module: 'account', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
+  'POST /v1/account/login/cancel': { module: 'account', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
+  'POST /v1/account/logout': { module: 'account', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
+  'GET /v1/account/phone-joins': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
+  'POST /v1/account/phone-joins/resolve': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
+  'POST /v1/account/join': { module: 'account', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'GET /v1/calendar/status': { module: 'calendar', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/calendar/enabled': { module: 'calendar', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   // 接上 / 撤掉终端里的 Claude Code / Codex(2026-10-14):改主人 ~/.claude/settings.json 与 $CODEX_HOME/hooks.json,admin。
@@ -511,9 +520,9 @@ const ROUTE_TABLE = {
   // admin — daemon-control (daemon_introspect / daemon_remediate)
   'GET /v1/turns': { desktop: { tier: 'admin' } },
   'GET /v1/sessions': { desktop: { tier: 'admin' } },
-  'GET /v1/model': { desktop: { tier: 'admin' } },
+  'GET /v1/model': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/sessions/release': { desktop: { tier: 'admin' } },
-  'POST /v1/model': { desktop: { tier: 'admin' } },
+  'POST /v1/model': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/daemon/restart': { desktop: { tier: 'admin' } },
   // 自维护三件套(spec 2026-09-18-self-maintenance §1)——同上一类:一次真实
   // spawn,只是权限比 companion/converse 还窄(session token 只放行
@@ -747,6 +756,7 @@ const ROUTE_TABLE = {
   'POST /v1/workbench/attachment/chunk': { phone: { link: 'none' } },
   'GET /v1/workbench/attachment/upload': { phone: { link: 'none' } },
   // 推送(中继 v2,spec 2026-09-30 §5):登记 APNs / FCM token、发一条测试通知。只认设备令牌。
+  'POST /v1/phone/joins/resolve': { phone: { link: 'none' } },
   'POST /v1/phone/push/register': { phone: { link: 'none' } },
   'POST /v1/phone/push/test': { phone: { link: 'none' } },
 } satisfies Record<RouteKey, RouteSpec>
@@ -776,7 +786,7 @@ export type PanelV1Key = {
  * 手机能订阅的事件主题(phone-events.ts 的 `subscribe`)。`matter/` 以 `/` 结尾是前缀标记:
  * 真正允许的是 `matter/<id>`,见 phone-routes.ts 的 phoneTopicAllowed。
  */
-export const PHONE_TOPIC_NAMES: readonly string[] = ['home', 'approvals', 'agents', 'matter/', 'topics', 'roster']
+export const PHONE_TOPIC_NAMES: readonly string[] = ['home', 'approvals', 'agents', 'matter/', 'topics', 'roster', 'phone-joins']
 
 /** Every declared phone surface, including routes shared with the operator HTTP API. */
 export type PhoneSurfaceRouteKey = PanelRouteKey | { [K in DeclaredRouteKey]: (typeof ROUTE_TABLE)[K] extends {phone:object} ? K : never }[DeclaredRouteKey]

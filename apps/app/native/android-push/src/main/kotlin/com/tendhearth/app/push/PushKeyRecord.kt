@@ -16,3 +16,32 @@ class PushKeyRecord(val key: ByteArray, val lang: String?) {
     }
   }
 }
+
+data class ComputerPushKey(val computerId: String, val deviceId: String, val record: PushKeyRecord) {
+  companion object {
+    private val COMPUTER = Regex("r[a-z2-7]{26}")
+    private val DEVICE = Regex("[a-f0-9]{8}")
+
+    fun parse(raw: String): List<ComputerPushKey>? {
+      val obj = try { JSONObject(raw) } catch (e: Exception) { return null }
+      val v = obj.opt("v")
+      val entries = obj.optJSONArray("entries") ?: return null
+      if (v !is Number || v.toDouble() != 2.0 || entries.length() > 10) return null
+      val ids = mutableSetOf<String>()
+      val keys = mutableSetOf<List<Byte>>()
+      return (0 until entries.length()).mapNotNull { i ->
+        val entry = entries.optJSONObject(i) ?: return@mapNotNull null
+        val computer = entry.opt("computerId") as? String ?: return@mapNotNull null
+        val device = entry.opt("deviceId") as? String ?: return@mapNotNull null
+        val key = (entry.opt("key") as? String)?.let { Base64Url.decode(it) } ?: return@mapNotNull null
+        val lang = entry.opt("lang")
+        if (!COMPUTER.matches(computer) || !DEVICE.matches(device) || key.size != 32 ||
+          (lang != "en" && lang != "zh-Hans" && lang != JSONObject.NULL) ||
+          computer in ids || key.toList() in keys) return@mapNotNull null
+        ids.add(computer)
+        keys.add(key.toList())
+        ComputerPushKey(computer, device, PushKeyRecord(key, lang as? String))
+      }
+    }
+  }
+}

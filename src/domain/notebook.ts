@@ -69,3 +69,6 @@ export function parseComment(raw: string, candidates: NotebookRow[]) {
   if (!ref || COMMENT_BLOCKLIST.test(body) || repeats || multipleSentences) throw new Error('Invalid notebook comment')
   return { refId: ref.id, body }
 }
+
+// A queued write can be retried after the owner has already deleted it.
+export class NotebookWriteDeleted extends Error {}

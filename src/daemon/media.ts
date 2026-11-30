@@ -1,7 +1,7 @@
 import { createDecipheriv, createCipheriv, createHash, randomBytes } from 'node:crypto'
-import { readdirSync, rmSync, statSync, unlinkSync, writeFileSync, mkdirSync } from 'node:fs'
+import { constants, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync, mkdirSync, type Stats } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { basename, join } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { Buffer } from 'node:buffer'
 
 export const CDN_BASE_URL = 'https://cdn.ilinkai.weixin.qq.com'
@@ -239,7 +239,7 @@ import type { MessageItem } from '../lib/ilink'
 import type {WorkbenchMediaItem} from '../lib/ilink-workbench'
 import { ILINK_BASE_INFO, ilinkPost } from '../lib/ilink'
 import { log } from '../lib/log'
-import { readFile } from 'node:fs/promises'
+import { open, readFile } from 'node:fs/promises'
 
 export const UPLOAD_MEDIA_TYPE = { IMAGE: 1, VIDEO: 2, FILE: 3, VOICE: 4 } as const
 export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024 // ilink hard cap is higher; 50MB is safe + avoids slow uploads
@@ -253,9 +253,54 @@ export function aesEcbPaddedSize(size: number): number {
   return Math.ceil((size + 1) / 16) * 16
 }
 
-export function assertSendable(filePath: string): void {
-  let st: ReturnType<typeof statSync>
-  try { st = statSync(filePath) } catch { throw new Error(`file not found: ${filePath}`) }
+const STATE_CREDENTIAL_FILES = new Set([
+  'account-session.json', 'relay-identity.json', 'settings-devices.json', 'phone-join-reservations.json', 'phone-push.json',
+  'internal-token', 'internal-operator-token', 'internal-api-info.json', 'context_tokens.json',
+  'daemon.env', 'agent-config.json', 'stt-config.json', 'voice-config.json', 'license.json',
+  'mailbox-key.json', 'a2a-pair-pending.json',
+])
+
+function isStateCredential(stateDir: string, path: string): boolean {
+  const insensitive = process.platform === 'win32' || process.platform === 'darwin'
+  const rel = relative(insensitive ? stateDir.toLowerCase() : stateDir, insensitive ? path.toLowerCase() : path)
+  if (isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)) return false
+  const parts = rel.split(sep)
+  const name = parts.at(-1)!
+  // writeFileAtomic / writeJsonAtomic use .<name>.<pid>.<random>.tmp.
+  const original = /^\.(.+)\.\d+\.[a-f0-9]{12}\.tmp$/i.exec(name)?.[1] ?? name
+  if (parts.length === 1) return STATE_CREDENTIAL_FILES.has(original)
+  if (parts[0] === 'accounts') return parts.length === 3 && original === 'token'
+  if (parts[0] === 'terminal-credentials') return true
+  // The state backup includes the mailbox key, context tokens and provider configuration.
+  if (parts[0] === 'backups') {
+    return parts.length === 2
+      ? /^wechat-cc-backup-.+\.tar\.gz$/.test(original)
+      : parts[1]!.startsWith('restore-undo-')
+  }
+  return parts.slice(0, -1).join('/') === 'executors/grok/home/.grok' && original === 'auth.json'
+}
+
+export const CREDENTIAL_FILE_BLOCKED = 'credential_file_blocked'
+
+export function resolveOutboundFile(stateDir: string, filePath: string): string {
+  const statePath = resolve(stateDir)
+  let realState = statePath
+  try { realState = realpathSync(statePath) }
+  catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err }
+  const requested = resolve(filePath)
+  if (isStateCredential(statePath, requested) || isStateCredential(realState, requested)) {
+    throw new Error(CREDENTIAL_FILE_BLOCKED)
+  }
+  let path: string
+  try { path = realpathSync(filePath) }
+  catch { throw new Error(`file not found: ${filePath}`) }
+  if (isStateCredential(realState, path)) throw new Error(CREDENTIAL_FILE_BLOCKED)
+  return path
+}
+
+export function assertSendable(filePath: string, opened?: Stats): void {
+  let st: Stats
+  try { st = opened ?? statSync(filePath) } catch { throw new Error(`file not found: ${filePath}`) }
   if (!st.isFile()) throw new Error(`not a regular file: ${filePath}`)
   if (st.size > MAX_ATTACHMENT_BYTES) {
     throw new Error(`file too large: ${filePath} (${(st.size / 1024 / 1024).toFixed(1)}MB, max 50MB)`)
@@ -264,14 +309,14 @@ export function assertSendable(filePath: string): void {
 
 /** Upload a file to CDN + build the MessageItem ready for item_list. */
 export async function buildMediaItemFromFile(
-  filePath: string, chat_id: string, baseUrl: string, token: string,
+  filePath: string, chat_id: string, baseUrl: string, token: string, stateDir: string,
 ): Promise<MessageItem> {
   const ext = filePath.split('.').pop()?.toLowerCase() ?? ''
   const mediaType = IMAGE_EXTS.has(ext) ? UPLOAD_MEDIA_TYPE.IMAGE
     : VIDEO_EXTS.has(ext) ? UPLOAD_MEDIA_TYPE.VIDEO
     : UPLOAD_MEDIA_TYPE.FILE
 
-  const uploaded = await uploadToCdn({ filePath, toUserId: chat_id, baseUrl, token, mediaType })
+  const uploaded = await uploadToCdn({ stateDir, filePath, toUserId: chat_id, baseUrl, token, mediaType })
   // See cc8f282: aes_key must be base64 of the 32-char hex string, not raw 16 bytes.
   const aesKeyBase64 = Buffer.from(uploaded.aeskey).toString('base64')
   const mediaRef: CDNMedia = { encrypt_query_param: uploaded.downloadParam, aes_key: aesKeyBase64, encrypt_type: 1 }
@@ -366,8 +411,9 @@ export function parseWavHeader(buf: Buffer): {
  *  bubble for MP3, fall back to SILK in a follow-up. */
 export async function buildVoiceItemFromWav(
   filePath: string, chat_id: string, baseUrl: string, token: string,
-  transcript?: string,
+  stateDir: string, transcript?: string,
 ): Promise<MessageItem> {
+  filePath = resolveOutboundFile(stateDir, filePath)
   const plaintext = await readFile(filePath)
   const { durationMs } = parseWavHeader(plaintext)
 
@@ -389,7 +435,7 @@ export async function buildVoiceItemFromWav(
 
   try {
     const uploaded = await uploadToCdn({
-      filePath: mp3Path, toUserId: chat_id, baseUrl, token,
+      stateDir, filePath: mp3Path, toUserId: chat_id, baseUrl, token,
       mediaType: UPLOAD_MEDIA_TYPE.VOICE,
     })
     const aesKeyBase64 = Buffer.from(uploaded.aeskey).toString('base64')
@@ -420,9 +466,19 @@ export function cdnUploadTimeoutMs(bytes: number): number {
 }
 
 export async function uploadToCdnOnce(params: {
-  filePath: string; toUserId: string; baseUrl: string; token: string; mediaType: number
+  stateDir: string; filePath: string; toUserId: string; baseUrl: string; token: string; mediaType: number
 }): Promise<{ downloadParam: string; aeskey: string; fileSize: number; fileSizeCiphertext: number }> {
-  const plaintext = await readFile(params.filePath)
+  const filePath = resolveOutboundFile(params.stateDir, params.filePath)
+  const source = await open(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+  let plaintext: Buffer
+  try {
+    const opened = await source.stat()
+    const current = resolveOutboundFile(params.stateDir, filePath)
+    const stat = statSync(current)
+    if (current !== filePath || opened.dev !== stat.dev || opened.ino !== stat.ino) throw new Error('outbound_file_changed')
+    assertSendable(filePath, opened)
+    plaintext = await source.readFile()
+  } finally { await source.close() }
   const rawsize = plaintext.length
   const rawfilemd5 = createHash('md5').update(plaintext).digest('hex')
   const filesize = aesEcbPaddedSize(rawsize)
@@ -474,7 +530,7 @@ export async function uploadToCdnOnce(params: {
 // ilink/CDN 5xx 视为瞬时失败，最多 3 次，线性退避。ilink CDN 偶发 500，
 // 不重试会导致一次 flaky 就彻底发不出图。
 export async function uploadToCdn(params: {
-  filePath: string; toUserId: string; baseUrl: string; token: string; mediaType: number
+  stateDir: string; filePath: string; toUserId: string; baseUrl: string; token: string; mediaType: number
 }): Promise<{ downloadParam: string; aeskey: string; fileSize: number; fileSizeCiphertext: number }> {
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {

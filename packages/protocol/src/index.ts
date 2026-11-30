@@ -28,8 +28,8 @@ export {
 } from './api'
 export type { MatterKindT, MatterStateT, MatterOriginT, DeviceRowT, ChatAttachmentT, LetterSummaryT, PhoneJobT, PhoneActivityItemT, ConnectionsT, NativeSessionRowT, NativeSessionPageT, CliSessionRowT, CliActivityItemT, CliActivityPageT, CliActivityQuery, TodayItemT, OverseerTodayT, SessionContinueT, MatterQuotaHandoffT, MatterInputReceiptResultT, PhoneRewindPreviewT, MatterActTurnT, MatterEventT, MatterParallelGroupT } from './api'
 export {
-  base32Lower, RELAY_ID_RE, RELAY_SUBPROTOCOL, relayIdProtocol, relayIdFromPub, relayKeyPair, relayLoginMessage,
-  signRelayLogin, verifyRelayLogin, RELAY_ERRORS, PushPlatform, pushTokenValid, PUSH_SEALED_MAX_CHARS, DaemonControl, RoomControl,
+  base32Lower, RELAY_ID_RE, RELAY_SUBPROTOCOL, relayIdProtocol, relayIdFromPub, relayKeyPair, relayLoginMessage, isStrictEd25519PublicKey,
+  signRelayLogin, signAccountJoin, verifyRelayLogin, RELAY_ERRORS, PushPlatform, pushTokenValid, PUSH_SEALED_MAX_CHARS, DaemonControl, RoomControl,
 } from './relay'
 export type { RelayError, PushPlatformT, DaemonControlT, RoomControlT } from './relay'
 export { pairCheckCode, PAIR_CHECK_ALPHABET, PAIR_CHECK_RE } from './pair-check'
@@ -75,3 +75,5 @@ export { permissionWaitingTitle } from './permission-waiting-title'
 export * from './approval-lookup'
 
 export { usageWindowDisplay } from './subscription-usage-display.js'
+
+export * from './phone-join'

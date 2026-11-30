@@ -101,7 +101,9 @@ export interface Backend {
   readonly mode: 'demo' | 'live'
   connection(): Connection
   onConnection(cb: (c: Connection) => void): Unsubscribe
-  subscribe<T>(topic: 'roster' | 'home' | 'approvals' | 'agents' | 'topics' | `matter/${string}`, cb: (data: T) => void): Unsubscribe
+  subscribe<T>(topic: 'phone-joins' | 'roster' | 'home' | 'approvals' | 'agents' | 'topics' | `matter/${string}`, cb: (data: T) => void): Unsubscribe
+  hasCurrentPhoneJoinSnapshot?(): boolean
+  resolvePhoneJoin?(input: import('../account/join-approval').JoinDecision): Promise<import('../account/join-approval').JoinDecisionResult>
   roster?(signal?: AbortSignal): Promise<import('@wechat-cc/protocol').RosterResponseT>
   /** 「地方」:正面上半那几行(设计稿 2026-11-18-cc-two-sides-design.md §3)。 */
   places?(signal?: AbortSignal): Promise<import('@wechat-cc/protocol').PlacesResponseT>
@@ -178,7 +180,9 @@ export interface Backend {
   notebookPage(query: NotebookPageQueryT): Promise<NotebookPageResponseT>
   notebookUnseen(): Promise<string | undefined>
   notebookSeen(ids: string[]): Promise<void>
-  notebookWrite(input: { body: string; clientId: string }): Promise<NotebookEntryT>
+  notebookWrite(input: { body: string; clientId: string }): Promise<NotebookEntryT | null>
+  notebookDelete(id: string): Promise<import('@wechat-cc/protocol').NotebookDeletionT[] | undefined>
+  notebookDeletions(after: number): Promise<import('@wechat-cc/protocol').NotebookDeletionsResponseT | undefined>
   notebookStrike(id: string, struck: boolean): Promise<void>
   notebookPaper(paper: NotebookPaperT): Promise<NotebookPaperT>
   memory(): Promise<MemoryViewT>

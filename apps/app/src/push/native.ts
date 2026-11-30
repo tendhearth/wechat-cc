@@ -1,14 +1,17 @@
+import { DELIVERY_FILE, readDelivery } from './delivery'
+import { ACCOUNT_ENABLED } from '../account/native'
 import Constants from 'expo-constants'
 import * as Notifications from 'expo-notifications'
 import * as SecureStore from 'expo-secure-store'
 import { Linking, Platform } from 'react-native'
+import { computerPairingCatalog, computerPairings } from '../net/secure-store'
 import { t, type Lang } from '../i18n'
-import { makePushKeyStore, PUSH_KEY_SERVICE } from './key-store'
+import { makeComputerPushKeys, makePushKeyStore, PUSH_KEY_SERVICE } from './key-store'
 import { permState, type PermissionState } from './register'
 
 // expo-notifications 与钥匙串的真实例。纯逻辑在 register.ts / key-store.ts。日志只有步骤名与错误类名。
 
-const extra = (Constants.expoConfig?.extra ?? {}) as { apnsEnv?: string; keychainGroup?: string }
+const extra = (Constants.expoConfig?.extra ?? {}) as { apnsEnv?: string; keychainGroup?: string; pushDeliveryGroup?: string }
 export const apnsEnv: 'development' | 'production' = extra.apnsEnv === 'production' ? 'production' : 'development'
 
 /**
@@ -16,16 +19,39 @@ export const apnsEnv: 'development' | 'production' = extra.apnsEnv === 'producti
  * (与通知扩展共享,app.config.js 算出)、AFTER_FIRST_UNLOCK(扩展要在锁屏时、首次解锁之后读)。
  * 安卓没有 access group;Kotlin 服务按 service + 键名读同一份 expo-secure-store。
  */
-export const pushKeys = makePushKeyStore(SecureStore, {
+const options = {
   shared: {
     keychainService: PUSH_KEY_SERVICE,
     keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
     ...(Platform.OS === 'ios' && typeof extra.keychainGroup === 'string' ? { accessGroup: extra.keychainGroup } : {}),
   },
   local: { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK },
-})
+}
+export const pushKeys = makePushKeyStore(SecureStore, options)
+export const computerPushKeys = makeComputerPushKeys(SecureStore, options)
 
 const devLog = (l: string) => { if (__DEV__) console.log(`[push] ${l}`) }
+
+export async function retryRetiredPush() {
+  try {
+    if (!computerPairings) await pushKeys.disableMulti()
+    await computerPairingCatalog.drainPush(computerPairings ? computerPushKeys.remove : computerPushKeys.clearRegistration)
+  } catch (e) {
+    devLog(`push cleanup failed (${e instanceof Error ? e.name : 'unknown'})`)
+  }
+}
+
+export async function readNativeDelivery(id: string) {
+  try {
+    if (Platform.OS !== 'ios' && Platform.OS !== 'android') return null
+    const { File, Paths } = await import('expo-file-system')
+    const directory = Platform.OS === 'android' ? Paths.cache : Paths.appleSharedContainers[extra.pushDeliveryGroup ?? '']
+    if (!directory) return null
+    const file = new File(directory, DELIVERY_FILE)
+    if (file.exists && file.size <= 160_000) return readDelivery(await file.text(), id)
+  } catch { /* The delivery can expire or be evicted before the tap. */ }
+  return null
+}
 
 /**
  * 撤销 / 解除配对(会话的 clearStored 调它):推送密钥与登记指纹当场清掉,再向系统注销本机推送 ——
@@ -63,7 +89,7 @@ export async function prepareChannels(lang: Lang): Promise<void> {
 export const NOTIFICATION_CATEGORIES = ['th.approval', 'th.question', 'th.done', 'th.failed', 'th.test', 'th.companion'] as const
 export async function registerCategories(): Promise<void> {
   if (Platform.OS !== 'ios') return
-  for (const id of NOTIFICATION_CATEGORIES) await Notifications.setNotificationCategoryAsync(id, [])
+  for (const id of ACCOUNT_ENABLED ? [...NOTIFICATION_CATEGORIES, 'th.phone_join'] : NOTIFICATION_CATEGORIES) await Notifications.setNotificationCategoryAsync(id, [])
 }
 
 export const openSystemSettings = () => { void Linking.openSettings() }

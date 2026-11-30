@@ -1,4 +1,4 @@
-import { escapeHtml, language } from './http'
+import { escapeHtml, language, reauthTarget } from './http'
 import { TURNSTILE_ACTION, TURNSTILE_ORIGIN, TURNSTILE_SCRIPT } from './turnstile'
 import type { TurnstileError } from './turnstile'
 
@@ -9,6 +9,10 @@ const translations = {
     verify: '登录', activate: '授权设备', userCode: '设备上的代码', confirm: '确认授权', deny: '拒绝',
     match: '请输入桌面上显示的码', codeSeparator: '：',
     staleActivation: '请确认当前登录的邮箱，再输入设备码。',
+    reauth: '验证身份以删除账号', reauthCode: '请输入 App 上显示的代码。',
+    reauthHint: '请用要删除的同一个账号重新登录，然后回到 App。',
+    reauthDone: '身份已验证。请回到 App 完成删除。',
+    reauth_account_mismatch: '你验证的账号与 App 上的账号不同。请回到 App 重试。',
     account: '当前登录的邮箱', requestedClient: '客户端名称（来自请求方自述）', noClientName: '未提供',
     permissions: '授权后，这台电脑能看你名下的电脑、把这台电脑加进账号，也能移除账号下的电脑。', approved: '已授权，可以回到设备继续。', denied: '已拒绝授权。',
     signedIn: '已登录 Tendhearth', back: '返回登录', logout: '退出登录',
@@ -25,6 +29,10 @@ const translations = {
     verify: 'Sign in', activate: 'Authorize a device', userCode: 'Code shown on your device', confirm: 'Authorize', deny: 'Deny',
     match: 'Enter the code shown on your computer', codeSeparator: ': ',
     staleActivation: 'Check the signed-in email and enter the device code again.',
+    reauth: 'Verify your identity to delete your account', reauthCode: 'Enter the code shown in the app.',
+    reauthHint: 'Sign in again with the account you want to delete, then return to the app.',
+    reauthDone: 'Identity verified. Return to the app to finish deleting your account.',
+    reauth_account_mismatch: 'You signed in with a different account. Return to the app and try again.',
     account: 'Signed in as', requestedClient: 'Client name (provided by the requester)', noClientName: 'Unavailable',
     permissions: 'Once authorized, this computer can view computers in your account, add itself, and remove computers from your account.', approved: 'Device authorized. You can return to it now.',
     denied: 'Authorization denied.', signedIn: 'Signed in to Tendhearth', back: 'Back to sign in', logout: 'Sign out',
@@ -41,13 +49,13 @@ const translations = {
 const copy = (req: Request) => translations[language(req)]
 const hidden = (name: string, value: string) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`
 const widget = (req: Request, siteKey?: string) => siteKey
-  ? `<div class="cf-turnstile" data-sitekey="${escapeHtml(siteKey)}" data-action="${TURNSTILE_ACTION}" data-language="${language(req)}" data-size="flexible"></div>`
+  ? `<div class="cf-turnstile" data-sitekey="${escapeHtml(siteKey)}" data-action="${TURNSTILE_ACTION}" data-language="${language(req) === 'zh' ? 'zh-cn' : 'en'}" data-size="flexible"></div>`
   : ''
 
 function page(req: Request, title: string, content: string, status = 200, hasWidget = false) {
   const headers = new Headers({ 'content-type': 'text/html; charset=utf-8', vary: 'Accept-Language' })
   if (hasWidget) headers.set('content-security-policy',
-    `script-src ${TURNSTILE_SCRIPT}; frame-src ${TURNSTILE_ORIGIN}; connect-src ${TURNSTILE_ORIGIN}`)
+    `script-src ${TURNSTILE_ORIGIN}; frame-src ${TURNSTILE_ORIGIN}; connect-src ${TURNSTILE_ORIGIN}`)
   return new Response(`<!doctype html><html lang="${language(req) === 'zh' ? 'zh-Hans' : 'en'}"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 ${hasWidget ? `<script src="${TURNSTILE_SCRIPT}" async defer></script>` : ''}
@@ -64,7 +72,9 @@ input{background:#fff;color:inherit;border:1px solid #89847a;margin-bottom:.75re
 
 export function loginPage(req: Request, next: string, siteKey?: string, retry?: { email: string; error: TurnstileError }) {
   const t = copy(req)
-  return page(req, t.login, `
+  const reauth = reauthTarget(next)
+  return page(req, reauth ? t.reauth : t.login, `
+${reauth ? `<p>${t.reauthHint}</p>` : ''}
 <form method="post" action="/login/email">
 ${retry ? `<p role="alert">${t[retry.error]}</p>` : ''}
 <label for="email">${t.email}</label><input id="email" name="email" type="email" autocomplete="email" maxlength="254" value="${escapeHtml(retry?.email ?? '')}" required>
@@ -121,6 +131,19 @@ export function activationPage(req: Request, details: {
 export function activationDone(req: Request, approved: boolean) {
   const t = copy(req)
   return page(req, t.activate, `<p>${approved ? t.approved : t.denied}</p>`)
+}
+
+export function reauthActivationEntry(req: Request) {
+  const t = copy(req)
+  return page(req, t.reauth, `<form method="get" action="/activate">
+<label for="code">${t.reauthCode}</label>
+<input id="code" name="user_code" maxlength="9" autocomplete="off" autocapitalize="characters" required>
+<button class="primary">${t.continue}</button></form>`)
+}
+
+export function reauthDone(req: Request) {
+  const t = copy(req)
+  return page(req, t.reauth, `<p>${t.reauthDone}</p>`)
 }
 
 export function signedInPage(req: Request) {

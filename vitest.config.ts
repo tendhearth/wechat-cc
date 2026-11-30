@@ -3,6 +3,8 @@ import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
+    // 每次运行一个专用临时根目录,跑完整个删掉(scripts/test-tmp-root.ts)。
+    globalSetup: ['./scripts/test-tmp-root.ts'],
     // Never collect tests from Claude's nested worktrees: doing so runs a
     // second copy of the suite concurrently and makes every ephemeral-port
     // test contend with its duplicate.

@@ -1,14 +1,16 @@
 import { computerJoinChallenge, joinComputer, listComputers, removeComputer } from './computers'
-import { activate, deviceCode, deviceToken } from './device'
+import { revokeAppleCredentials } from './apple'
+import { deleteAccount, deletionResult } from './deletion'
+import { activate, deviceCode, deviceToken, requirePendingReauth } from './device'
 import { prepareEmailBrowser, sendCode, verifyCode, verifyLink } from './email'
 import type { AccountEnv } from './env'
-import { continuation, fields, HttpError, json, now, param, redirect, TTL } from './http'
-import { appleNative, finishOAuth, nativeChallenge, startOAuth } from './oauth'
-import { authenticate, clearSessionCookie, deleteAccount, publicKeys, refreshTokens, requireSession } from './session'
+import { continuation, fields, HttpError, json, now, param, reauthTarget, redirect, TTL } from './http'
+import { appleNative, finishOAuth, nativeChallenge, nativeDeleteChallenge, startOAuth } from './oauth'
+import { authenticate, clearSessionCookie, publicKeys, refreshTokens, requireSession, revokeRefreshSession } from './session'
 import { turnstileSiteKey, verifyTurnstile } from './turnstile'
 import { errorPage, loginPage, signedInPage } from './views'
 
-async function route(req: Request, env: AccountEnv, url: URL) {
+async function route(req: Request, env: AccountEnv, url: URL, ctx: ExecutionContext) {
   const path = url.pathname
   const key = req.method + ' ' + path
   if (url.origin !== env.ACCOUNT_ORIGIN) throw new HttpError('invalid_origin', 403)
@@ -32,7 +34,7 @@ async function route(req: Request, env: AccountEnv, url: URL) {
     }
   }
   if (ip && env.IP_LIMIT && (path === '/login' || path.startsWith('/login/') || path === '/activate' ||
-      path.startsWith('/v1/auth/') || path.startsWith('/v1/device/') || path === '/v1/token/refresh')) {
+      path.startsWith('/v1/auth/') || path.startsWith('/v1/device/') || path === '/v1/token/refresh' || key === 'POST /v1/logout' || key === 'POST /v1/me/deletion-result' || key === 'DELETE /v1/me')) {
     const { success } = await env.IP_LIMIT.limit({ key: ip })
     if (!success) throw new HttpError('rate_limited', 429)
   }
@@ -42,7 +44,8 @@ async function route(req: Request, env: AccountEnv, url: URL) {
     case 'GET /':
     case 'GET /login': {
       const next = continuation(url.searchParams.get('next'))
-      if (await authenticate(req, env)) return next === '/' ? signedInPage(req) : redirect(next)
+      if (reauthTarget(next)) await requirePendingReauth(env, next)
+      else if (await authenticate(req, env)) return next === '/' ? signedInPage(req) : redirect(next)
       return prepareEmailBrowser(req, loginPage(req, next, turnstileSiteKey(env)))
     }
     case 'POST /login/email/verify': return verifyCode(req, env)
@@ -54,14 +57,30 @@ async function route(req: Request, env: AccountEnv, url: URL) {
     case 'POST /login/apple/callback': return finishOAuth(req, env, 'apple')
     case 'POST /v1/auth/apple/native/challenge': return nativeChallenge(env)
     case 'POST /v1/auth/apple/native': return appleNative(req, env)
-    case 'GET /.well-known/jwks.json': return json({ keys: publicKeys(env) })
+    case 'POST /v1/auth/apple/native/delete/challenge': return nativeDeleteChallenge(req, env)
+    case 'POST /v1/auth/apple/native/delete': return appleNative(req, env, true)
+    case 'GET /.well-known/jwks.json': return json({ keys: publicKeys(env) }, 200, { 'cache-control': 'public, max-age=300' })
     case 'POST /v1/token/refresh': return json(await refreshTokens(env, param(await fields(req), 'refresh_token', 64)))
-    case 'POST /logout':
-    case 'POST /v1/logout': {
+    case 'POST /logout': {
       const session = await requireSession(req, env)
       await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(session.id).run()
-      const clear = clearSessionCookie()
-      return path === '/logout' ? redirect('/login', [clear]) : new Response(null, { status: 204, headers: { 'set-cookie': clear } })
+      return redirect('/login', [clearSessionCookie()])
+    }
+    case 'POST /v1/logout': {
+      const bearer = req.headers.has('authorization') ? await authenticate(req, env) : null
+      if (req.body && (!bearer || req.headers.has('content-type'))) {
+        const body = await fields(req).catch((err: unknown) => {
+          if (!bearer) throw err
+          return null
+        })
+        if (body && Object.hasOwn(body, 'refresh_token')) {
+          await revokeRefreshSession(env, body.refresh_token)
+          return new Response(null, { status: 204 })
+        }
+      }
+      const session = bearer ?? await requireSession(req, env)
+      await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(session.id).run()
+      return new Response(null, { status: 204, headers: { 'set-cookie': clearSessionCookie() } })
     }
     case 'GET /v1/me': {
       const session = await requireSession(req, env)
@@ -69,10 +88,8 @@ async function route(req: Request, env: AccountEnv, url: URL) {
       if (!account) throw new HttpError('unauthorized', 401)
       return json(account)
     }
-    case 'DELETE /v1/me': {
-      await deleteAccount(env, await requireSession(req, env))
-      return new Response(null, { status: 204 })
-    }
+    case 'DELETE /v1/me': return deleteAccount(req, env, ctx)
+    case 'POST /v1/me/deletion-result': return deletionResult(req, env)
     case 'GET /activate':
     case 'POST /activate': return activate(req, env)
     case 'POST /v1/device/code': return deviceCode(req, env)
@@ -93,11 +110,11 @@ function hasSameOriginReferer(req: Request, origin: string) {
 }
 
 export default {
-  async fetch(req: Request, env: AccountEnv) {
+  async fetch(req: Request, env: AccountEnv, ctx: ExecutionContext) {
     const url = new URL(req.url)
     let response: Response
     try {
-      response = await route(req, env, url)
+      response = await route(req, env, url, ctx)
     } catch (error) {
       const { code, status } = error instanceof HttpError ? error : { code: 'internal_error', status: 500 }
       if (status >= 500) console.error(code)
@@ -106,7 +123,7 @@ export default {
         : errorPage(req, code, status)
       if (status === 429) response.headers.set('retry-after', String(error instanceof HttpError ? error.retryAfter ?? 60 : 60))
     }
-    response.headers.set('cache-control', 'no-store')
+    if (!response.headers.has('cache-control')) response.headers.set('cache-control', 'no-store')
     // Strict origin keeps paths out of Referer without nulling the Origin on form posts.
     const html = response.headers.get('content-type')?.startsWith('text/html')
     response.headers.set('referrer-policy', html ? 'strict-origin' : 'no-referrer')
@@ -122,7 +139,8 @@ export default {
 
   async scheduled(_event, env) {
     const time = now()
-    const expiry = ['oauth_requests', 'native_challenges', 'device_auth', 'device_activation_forms', 'sessions', 'mail_reservations', 'computer_join_challenges', 'provider_jwks_sets']
+    const expiry = ['oauth_requests', 'native_challenges', 'device_auth', 'device_activation_forms', 'sessions', 'mail_reservations', 'computer_join_challenges', 'provider_jwks_sets',
+      'native_delete_challenges', 'deletion_grants', 'deletion_receipts', 'apple_revocations']
       .map(table => env.DB.prepare(`DELETE FROM ${table} WHERE expires_at <= ?`).bind(time))
     await env.DB.batch([
       ...expiry,
@@ -130,5 +148,6 @@ export default {
       env.DB.prepare('DELETE FROM mail_daily_usage WHERE day < ?').bind(new Date(time * 1000).toISOString().slice(0, 10)),
       env.DB.prepare('DELETE FROM email_codes WHERE created_at <= ?').bind(time - 3600),
     ])
+    await revokeAppleCredentials(env)
   },
 } satisfies ExportedHandler<AccountEnv>
