@@ -35,6 +35,9 @@ const deviceCode = z.object({
   interval: seconds,
 })
 const credentials = z.object({ access_token: jwt, refresh_token: opaque, token_type: z.literal('Bearer'), expires_in: seconds })
+const deletionGrant = z.object({ account_id: accountId, deletion_token: opaque, expires_in: seconds.max(600) })
+export type AppleSignIn = (nonce: string) => Promise<{ identityToken: string | null; authorizationCode: string | null } | string | null>
+export type DeletionGrant = { accountId: string; token: string; expiresAt: number }
 const computer = z.object({
   computerId: z.string().regex(RELAY_ID_RE),
   name: z.string().min(1),
@@ -52,7 +55,7 @@ export class AccountError extends Error {
   constructor(readonly code: string, readonly status = 0, readonly retryAfterMs?: number) { super(code) }
 }
 
-type RequestOptions = { body?: object; access?: string; signal: AbortSignal; empty?: boolean }
+type RequestOptions = { body?: object; access?: string; signal: AbortSignal; empty?: boolean; deletionResult?: boolean; method?: 'DELETE' }
 export type AccountFetch = (url: string, init: RequestInit) => Promise<Pick<Response, 'ok' | 'status' | 'headers' | 'json'>>
 
 function ensureActive(signal: AbortSignal) {
@@ -71,7 +74,7 @@ function claims(token: string): unknown {
 }
 
 export function makeAccountClient(origin: string, fetch: AccountFetch, now = Date.now) {
-  async function request(path: string, { body, access, signal, empty }: RequestOptions): Promise<unknown> {
+  async function request(path: string, { body, access, signal, empty, method, deletionResult }: RequestOptions): Promise<unknown> {
     const controller = new AbortController()
     const abort = () => controller.abort()
     ensureActive(signal)
@@ -79,7 +82,7 @@ export function makeAccountClient(origin: string, fetch: AccountFetch, now = Dat
     const timeout = setTimeout(abort, 8000)
     try {
       const response = await fetch(origin + path, {
-        method: body ? 'POST' : 'GET',
+        method: method ?? (body ? 'POST' : 'GET'),
         headers: {
           ...(body ? { 'content-type': 'application/json' } : {}),
           ...(access ? { authorization: 'Bearer ' + access } : {}),
@@ -91,6 +94,10 @@ export function makeAccountClient(origin: string, fetch: AccountFetch, now = Dat
       })
       ensureActive(controller.signal)
       if (response.ok) {
+        if (deletionResult) {
+          if (response.status !== 204) throw new AccountError('invalid_response', response.status)
+          return response.headers.get('x-account-apple-manual') === '1'
+        }
         const result = empty ? null : await response.json().catch(() => { throw new AccountError('invalid_response', response.status) })
         ensureActive(controller.signal)
         return result
@@ -113,24 +120,51 @@ export function makeAccountClient(origin: string, fetch: AccountFetch, now = Dat
     return { accountId: sub, accessToken: data.access_token, refreshToken: data.refresh_token, expiresAt }
   }
 
+  function readDeletionGrant(value: unknown, startedAt: number): DeletionGrant {
+    const data = deletionGrant.parse(value)
+    return { accountId: data.account_id, token: data.deletion_token, expiresAt: startedAt + data.expires_in * 1000 }
+  }
+
+  async function appleProof(path: string, signIn: AppleSignIn, signal: AbortSignal, access?: string) {
+    const startedAt = now()
+    const { nonce, expires_in } = challenge.parse(await request(path + '/challenge', { body: {}, access, signal }))
+    const expiresAt = startedAt + expires_in * 1000
+    if (now() >= expiresAt) throw new AccountError('expired_token')
+    const signed = await signIn(nonce)
+    ensureActive(signal)
+    if (now() >= expiresAt) throw new AccountError('expired_token')
+    const identityToken = typeof signed === 'string' ? signed : signed?.identityToken
+    if (!identityToken || z.object({ nonce: opaque }).parse(claims(identityToken)).nonce !== nonce) {
+      throw new AccountError('invalid_nonce')
+    }
+    const authorizationCode = typeof signed === 'object' ? signed?.authorizationCode : undefined
+    const body = { nonce, identityToken, ...(authorizationCode ? { authorizationCode } : {}) }
+    const submittedAt = now()
+    return { result: await request(path, { body, access, signal }), submittedAt }
+  }
+
+  async function deletionResult(token: string, signal: AbortSignal) {
+    try {
+      return await request('/v1/me/deletion-result', { body: { deletion_token: token }, signal, deletionResult: true }) as boolean
+    } catch (error) {
+      if (error instanceof AccountError && error.status === 404 && error.code === 'deletion_unconfirmed') return undefined
+      throw error
+    }
+  }
+
   return {
     origin,
-    async apple(signIn: (nonce: string) => Promise<string | null>, signal: AbortSignal) {
-      const startedAt = now()
-      const { nonce, expires_in } = challenge.parse(await request('/v1/auth/apple/native/challenge', { body: {}, signal }))
-      const expiresAt = startedAt + expires_in * 1000
-      if (now() >= expiresAt) throw new AccountError('expired_token')
-      const identityToken = await signIn(nonce)
-      ensureActive(signal)
-      if (now() >= expiresAt) throw new AccountError('expired_token')
-      if (!identityToken || z.object({ nonce: opaque }).parse(claims(identityToken)).nonce !== nonce) {
-        throw new AccountError('invalid_nonce')
-      }
-      return readCredentials(await request('/v1/auth/apple/native', { body: { nonce, identityToken }, signal }))
+    async apple(signIn: AppleSignIn, signal: AbortSignal) {
+      return readCredentials((await appleProof('/v1/auth/apple/native', signIn, signal)).result)
     },
-    async deviceCode(signal: AbortSignal) {
+    async appleDeletion(signIn: AppleSignIn, access: string, signal: AbortSignal) {
+      const { result, submittedAt } = await appleProof('/v1/auth/apple/native/delete', signIn, signal, access)
+      return readDeletionGrant(result, submittedAt)
+    },
+    async deviceCode(signal: AbortSignal, reauthAccess?: string) {
       const startedAt = now()
-      const data = deviceCode.parse(await request('/v1/device/code', { body: { client_name: 'Tendhearth CC' }, signal }))
+      const body = { client_name: 'Tendhearth CC', ...(reauthAccess ? { purpose: 'reauth' } : {}) }
+      const data = deviceCode.parse(await request('/v1/device/code', { body, access: reauthAccess, signal }))
       const url = new URL(data.verification_uri_complete)
       const codes = url.searchParams.getAll('code')
       if (url.origin !== origin || url.pathname !== '/activate' || url.username || url.password ||
@@ -150,6 +184,26 @@ export function makeAccountClient(origin: string, fetch: AccountFetch, now = Dat
     },
     async me(access: string, signal: AbortSignal) {
       return profile.parse(await request('/v1/me', { access, signal }))
+    },
+    async pollDeletion(code: string, access: string, signal: AbortSignal) {
+      const body = { device_code: code, grant_type: 'urn:ietf:params:oauth:grant-type:device_code', purpose: 'reauth' }
+      const startedAt = now()
+      const result = await request('/v1/device/token', { body, access, signal })
+      try { return readDeletionGrant(result, startedAt) } catch { throw new AccountError('invalid_response', 200) }
+    },
+    deletionResult,
+    async deleteAccount(access: string, token: string, signal: AbortSignal) {
+      try {
+        return await request('/v1/me', {
+          method: 'DELETE', access, body: { deletion_token: token }, signal, deletionResult: true,
+        }) as boolean
+      } catch (error) {
+        ensureActive(signal)
+        const receipt = await deletionResult(token, signal).catch(() => undefined)
+        if (receipt !== undefined) return receipt
+        if (error instanceof AccountError) throw error
+        throw new AccountError('network_error')
+      }
     },
     async computers(access: string, signal: AbortSignal) {
       return z.object({ computers: z.array(computer) }).parse(await request('/v1/computers', { access, signal })).computers

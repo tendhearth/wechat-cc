@@ -14,19 +14,21 @@ const extra = Constants.expoConfig?.extra
 export const ACCOUNT_ENABLED = extra?.accountEnabled === true
 export const ACCOUNT_SURFACE_ENABLED = ACCOUNT_ENABLED || ACCOUNT_TEST_BUILD
 
-type Surface = {
+export type AccountSurface = {
   session: AccountSession | null
   join?: PhoneJoinClient
   openBrowser?: (url: string) => Promise<unknown>
+  deleteEnabled?: boolean
+  approveDeletionInFixture?: () => void
 }
-let surface: Surface | undefined
+let surface: AccountSurface | undefined
 const listeners = new Set<() => void>()
 const subscribe = (listener: () => void) => {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
 }
 
-function getSurface(): Surface {
+function getSurface(): AccountSurface {
   if (surface) return surface
   if (!ACCOUNT_SURFACE_ENABLED) return surface = { session: null }
   try {
@@ -51,7 +53,7 @@ function getSurface(): Surface {
         if (session.getSnapshot().phase === 'signedOut') void join.clearAttempt()
       })
     }
-    surface = { session, join }
+    surface = { session, join, deleteEnabled: ACCOUNT_ENABLED }
   } catch {
     surface = { session: null }
   }
@@ -62,7 +64,7 @@ export function useAccountSurface() {
   return useSyncExternalStore(subscribe, getSurface)
 }
 
-export function installAccountFixture(fixture: Surface) {
+export function installAccountFixture(fixture: AccountSurface) {
   if (!ACCOUNT_TEST_BUILD) return false
   surface?.session?.dispose()
   surface = fixture

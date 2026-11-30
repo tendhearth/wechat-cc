@@ -24,7 +24,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   config = { ...providers.config }
   await env.DB.batch(['accounts', 'email_codes', 'oauth_requests', 'native_challenges', 'device_auth',
-    'mail_usage', 'mail_reservations', 'mail_daily_usage', 'provider_jwks_refresh', 'provider_jwks_sets'].map(table => env.DB.prepare('DELETE FROM ' + table)))
+    'mail_usage', 'mail_reservations', 'mail_daily_usage', 'provider_jwks_refresh', 'provider_jwks_sets', 'deletion_receipts', 'apple_revocations'].map(table => env.DB.prepare('DELETE FROM ' + table)))
   fake = fakeServices(providers, config)
 })
 afterEach(() => vi.restoreAllMocks())
@@ -79,6 +79,33 @@ async function nativeSession(subject = 'native-subject', email = 'owner@example.
   const { response } = await native({ sub: subject, email })
   expect(response.status).toBe(200)
   return response.json<TokenPair>()
+}
+
+interface DeleteGrant { account_id: string; deletion_token: string; expires_in: number }
+const nativeDeletePath = '/v1/auth/apple/native/delete'
+
+async function nativeDeleteProof(headers: HeadersInit, subject = 'native-subject', code?: string) {
+  const challenge = await post(config, nativeDeletePath + '/challenge', {}, headers)
+  expect(challenge.status).toBe(200)
+  const { nonce } = await challenge.json<{ nonce: string }>()
+  return {
+    nonce, identityToken: await identityToken(providers, 'apple', nonce, config.APPLE_BUNDLE_ID, { sub: subject }),
+    authorizationCode: code,
+  }
+}
+
+async function deleteGrant(headers: HeadersInit, subject = 'native-subject') {
+  const response = await post(config, nativeDeletePath, await nativeDeleteProof(headers, subject), headers)
+  expect(response.status).toBe(200)
+  return response.json<DeleteGrant>()
+}
+
+function removeAccount(settings: AccountEnv, headers: HeadersInit, grant?: DeleteGrant) {
+  const merged = new Headers(headers)
+  if (grant) merged.set('content-type', 'application/json')
+  return request(settings, '/v1/me', {
+    method: 'DELETE', headers: merged, ...(grant ? { body: JSON.stringify({ deletion_token: grant.deletion_token }) } : {}),
+  })
 }
 
 async function me(headers: HeadersInit) {
@@ -250,10 +277,10 @@ describe('发码人机验证', () => {
   const send = (settings: AccountEnv, response?: string, language = 'zh') => {
     const body = new URLSearchParams({ email, next })
     if (response !== undefined) body.set('cf-turnstile-response', response)
-    return worker.fetch(new Request(settings.ACCOUNT_ORIGIN + '/login/email', {
+    return request(settings, '/login/email', {
       method: 'POST', body,
       headers: { origin: settings.ACCOUNT_ORIGIN, 'cf-connecting-ip': ip, 'accept-language': language },
-    }), settings)
+    })
   }
   const limit = vi.fn(async (_options: { key: string }) => ({ success: true }))
 
@@ -1206,6 +1233,7 @@ describe('设备授权', () => {
     const deletion = await request(config, '/v1/me', { method: 'DELETE', headers: bearer(tokens.access_token) })
     expect(deletion.status).toBe(403)
     expect(await deletion.json()).toEqual({ error: 'reauth_required' })
+    expect((await me(bearer(tokens.access_token))).id).toBe((await me({ cookie })).id)
   })
 
   it('拒绝设备返回 access_denied，过期或未知代码返回 expired_token', async () => {
@@ -1218,6 +1246,132 @@ describe('设备授权', () => {
     await env.DB.prepare('UPDATE device_auth SET expires_at = ? WHERE user_code = ?').bind(now(), expired.user_code).run()
     expect(await (await poll(expired.device_code)).json()).toEqual({ error: 'expired_token' })
     expect(await (await poll(randomToken())).json()).toEqual({ error: 'expired_token' })
+  })
+})
+
+describe('设备重认证', () => {
+  async function makeReauth(tokens: TokenPair) {
+    const response = await post(config, '/v1/device/code', { purpose: 'reauth' }, bearer(tokens.access_token))
+    expect(response.status).toBe(200)
+    return response.json<Device>()
+  }
+
+  async function loginTarget(device: Device, cookie?: string) {
+    const path = device.verification_uri_complete.slice(ORIGIN.length)
+    const headers = cookie ? { cookie } : undefined
+    const entry = await request(config, path, { headers })
+    expect(await entry.text()).toContain('请输入 App 上显示的代码')
+    const manual = await request(config, '/activate?user_code=' + device.user_code, { headers })
+    expect(manual.status).toBe(303)
+    const login = new URL(manual.headers.get('location')!, ORIGIN)
+    const page = await request(config, login.pathname + login.search, { headers })
+    expect(page.status).toBe(200)
+    expect(await page.text()).toContain('请用要删除的同一个账号重新登录')
+    return login.searchParams.get('next')!
+  }
+
+  const poll = (device: Device, tokens?: TokenPair) => post(config, '/v1/device/token',
+    { device_code: device.device_code, ...(tokens ? { purpose: 'reauth' } : {}) }, tokens ? bearer(tokens.access_token) : undefined)
+
+  it('只给有效 Bearer 发重认证码，已有网页 Cookie 也不能代替访问令牌', async () => {
+    const body = { purpose: 'reauth' }
+    const tokens = await nativeSession()
+    const cookie = await emailSession()
+    const attempts: HeadersInit[] = [{}, { cookie, origin: ORIGIN }, bearer('invalid')]
+    for (const headers of attempts) {
+      const response = await post(config, '/v1/device/code', body, headers)
+      expect(response.status).toBe(401)
+      expect(await response.json()).toEqual({ error: 'unauthorized' })
+    }
+    await makeReauth(tokens)
+    await post(config, '/v1/logout', {}, bearer(tokens.access_token))
+    expect((await post(config, '/v1/device/code', body, bearer(tokens.access_token))).status).toBe(401)
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM device_auth').first('count')).toBe(0)
+  })
+
+  it('跳过已有网页 Cookie，必须重新验证绑定邮件，兑换一次后才能删号', async () => {
+    const tokens = await nativeSession()
+    const cookie = await emailSession()
+    const ordinary = await makeDevice()
+    const ordinaryForm = await activationForm(ordinary, cookie)
+    const reauth = await makeReauth(tokens)
+    const next = await loginTarget(reauth, cookie)
+    const approveWithCookie = await form(config, '/activate', {
+      activation_token: ordinaryForm, user_code: reauth.user_code, decision: 'approve',
+    }, cookie)
+    expect(approveWithCookie.ok).toBe(false)
+    const email = 'owner@example.test'
+    const unrelated = await emailLogin(email)
+    expect((await form(config, '/login/email/verify', { email, code: unrelated.code, challenge: unrelated.challenge, next }, cookie)).status).toBe(401)
+    expect(await (await poll(reauth)).json()).toEqual({ error: 'expired_token' })
+    expect(await (await poll(reauth, tokens)).json()).toEqual({ error: 'authorization_pending' })
+    const fresh = await emailLogin(email, next)
+    const proof = { email, code: fresh.code, challenge: fresh.challenge, next }
+    const confirmed = await form(config, '/login/email/verify', proof, cookie)
+    expect(await confirmed.text()).toContain('身份已验证')
+    expect((await form(config, '/login/email/verify', proof, cookie)).status).toBe(401)
+    await env.DB.prepare('UPDATE device_auth SET poll_after = unixepoch() WHERE user_code = ?').bind(reauth.user_code).run()
+    expect(await (await poll(reauth)).json()).toEqual({ error: 'expired_token' })
+    const redeemed = await Promise.all([poll(reauth, tokens), poll(reauth, tokens)])
+    expect(redeemed.map(result => result.status).sort()).toEqual([200, 400])
+    const grant = await redeemed.find(result => result.ok)!.json<DeleteGrant>()
+    const headers = bearer(tokens.access_token)
+    expect(grant).toEqual({ account_id: (await me(headers)).id, deletion_token: expect.any(String), expires_in: expect.any(Number) })
+    expect(grant.expires_in).toBeLessThanOrEqual(600)
+    expect(await env.DB.prepare('SELECT count(*) AS count FROM sessions').first('count')).toBe(2)
+    expect(await (await poll(reauth, tokens)).json()).toEqual({ error: 'expired_token' })
+    expect((await removeAccount(config, headers, grant)).status).toBe(204)
+  })
+
+  it('拒绝另一个账号的直接登录，浏览器和轮询均报告账号不一致', async () => {
+    const original = await nativeSession()
+    const otherCookie = await emailSession('other@example.test')
+    const reauth = await makeReauth(original)
+    const next = await loginTarget(reauth)
+    const email = 'other@example.test'
+    const proof = await emailLogin(email, next)
+    const result = await redeemLink(proof.link, proof.browser)
+    expect(result.status).toBe(403)
+    expect(await result.text()).toContain('你验证的账号与 App 上的账号不同')
+    expect(await (await poll(reauth, original)).json()).toEqual({ error: 'reauth_account_mismatch' })
+    expect((await me(bearer(original.access_token))).email).toBe('owner@example.test')
+    expect((await me({ cookie: otherCookie })).email).toBe(email)
+  })
+
+  it('Google 回调绑定本次请求，要求选择账号，并拒绝重放', async () => {
+    const login = await webOAuth('google')
+    const owner = await me({ cookie: browserCookie(login) })
+    const device = await makeDevice()
+    expect((await submitActivation(device, browserCookie(login))).status).toBe(200)
+    const tokens = await (await poll(device)).json<TokenPair>()
+    const reauth = await makeReauth(tokens)
+    const next = await loginTarget(reauth)
+    const start = await form(config, '/login/google', { next })
+    const authorization = new URL(start.headers.get('location')!)
+    expect(authorization.searchParams.get('prompt')).toBe('select_account')
+    fake.oauthResponse(await identityToken(providers, 'google', authorization.searchParams.get('nonce')!, config.GOOGLE_CLIENT_ID),
+      authorization.searchParams.get('code_challenge')!)
+    const callback = '/login/google/callback?code=fake-auth-code&state=' + authorization.searchParams.get('state')
+    const headers = { cookie: browserCookie(start, '__Host-account-google') }
+    expect(await (await request(config, callback, { headers })).text()).toContain('身份已验证')
+    expect((await request(config, callback, { headers })).status).toBe(401)
+    const fresh = await (await poll(reauth, tokens)).json<DeleteGrant>()
+    expect(fresh.account_id).toBe(owner.id)
+  })
+
+  it.each(['过期', '发起会话撤销'])('%s后，已发送的验证邮件和设备码都不能再使用', async reason => {
+    const original = await nativeSession()
+    const headers = bearer(original.access_token)
+    await emailSession()
+    const reauth = await makeReauth(original)
+    const next = await loginTarget(reauth)
+    const proof = await emailLogin('owner@example.test', next)
+    if (reason === '过期') await env.DB.prepare('UPDATE device_auth SET expires_at = unixepoch()').run()
+    else await post(config, '/v1/logout', {}, headers)
+    expect((await redeemLink(proof.link, proof.browser)).status).toBe(reason === '过期' ? 400 : 401)
+    expect(await (await poll(reauth, original)).json()).toEqual({
+      error: reason === '过期' ? 'expired_token' : 'unauthorized',
+    })
   })
 })
 
@@ -1323,6 +1477,7 @@ describe('电脑与删除账号', () => {
   it.each(['退出', '删号', '会话到期'])('电脑挑战签发事务提交前%s，返回 401 且不新增挑战', async action => {
     const headers = bearer((await nativeSession()).access_token)
     const { id } = await computer()
+    const grant = action === '删号' ? await deleteGrant(headers) : undefined
     const db = env.DB
     config.DB = {
       prepare: db.prepare.bind(db),
@@ -1333,7 +1488,7 @@ describe('电脑与删除账号', () => {
         } else {
           const response = action === '退出'
             ? await post(active, '/v1/logout', {}, headers)
-            : await request(active, '/v1/me', { method: 'DELETE', headers })
+            : await removeAccount(active, headers, grant)
           expect(response.status).toBe(204)
         }
         return db.batch<T>(statements)
@@ -1345,7 +1500,7 @@ describe('电脑与删除账号', () => {
     expect(await db.prepare('SELECT COUNT(*) AS count FROM computer_join_challenges').first('count')).toBe(0)
   })
 
-  it('过期登录会话删号返回 reauth_required，刷新不延长重新认证时限', async () => {
+  it('普通登录及刷新都不能删号，必须单独重新认证', async () => {
     const cookie = await emailSession()
     const tokens = await nativeSession()
     await env.DB.prepare('UPDATE sessions SET authenticated_at = unixepoch() - 600').run()
@@ -1359,15 +1514,17 @@ describe('电脑与删除账号', () => {
     expect((await request(config, '/v1/me', { method: 'DELETE', headers: bearer(pair.access_token) })).status).toBe(403)
     expect((await request(config, '/v1/me', { method: 'DELETE', headers: { cookie, origin: ORIGIN } })).status).toBe(403)
     const fresh = bearer((await nativeSession()).access_token)
-    expect((await request(config, '/v1/me', { method: 'DELETE', headers: fresh })).status).toBe(204)
+    expect((await removeAccount(config, fresh)).status).toBe(403)
+    expect((await removeAccount(config, fresh, await deleteGrant(fresh))).status).toBe(204)
   })
 
   it.each([
     ['DELETE FROM sessions', 401, 'unauthorized'],
     ['UPDATE sessions SET expires_at = unixepoch()', 401, 'unauthorized'],
-    ['UPDATE sessions SET authenticated_at = unixepoch() - 600', 403, 'reauth_required'],
+    ['UPDATE deletion_grants SET expires_at = unixepoch()', 403, 'reauth_required'],
   ] as const)('删号事务重查会话状态（%s）', async (mutation, status, error) => {
     const headers = bearer((await nativeSession()).access_token)
+    const grant = await deleteGrant(headers)
     const db = env.DB
     config.DB = {
       prepare: db.prepare.bind(db),
@@ -1377,7 +1534,7 @@ describe('电脑与删除账号', () => {
         return db.batch<T>(statements)
       },
     } as D1Database
-    const res = await request(config, '/v1/me', { method: 'DELETE', headers })
+    const res = await removeAccount(config, headers, grant)
     expect(res.status).toBe(status)
     expect(await res.json()).toEqual({ error })
     expect(await db.prepare('SELECT count(*) AS count FROM accounts').first('count')).toBe(1)
@@ -1385,7 +1542,8 @@ describe('电脑与删除账号', () => {
 
   it('A 的删号响应最后到达时，B 的浏览器 Cookie 仍有效', async () => {
     const owner = await emailSession()
-    const late = await request(config, '/v1/me', { method: 'DELETE', headers: { cookie: owner, origin: ORIGIN } })
+    const headers = bearer((await nativeSession()).access_token)
+    const late = await removeAccount(config, headers, await deleteGrant(headers))
     expect(late.status).toBe(204)
     let cookie = await emailSession('other@example.test')
     const incoming = late.headers.getSetCookie().find(value => value.startsWith('__Host-account='))
@@ -1396,7 +1554,9 @@ describe('电脑与删除账号', () => {
   })
 
   it('两个删号请求在验证会话后并发写入，只删除目标账号', async () => {
-    const cookie = await emailSession()
+    const a = bearer((await nativeSession()).access_token)
+    const b = bearer((await nativeSession()).access_token)
+    const grants = [await deleteGrant(a), await deleteGrant(b)]
     const other = await emailSession('other@example.test')
     const db = env.DB
     const ready = Promise.withResolvers<void>()
@@ -1409,8 +1569,7 @@ describe('电脑与删除账号', () => {
         return db.batch<T>(statements)
       },
     } as D1Database
-    const remove = () => request(config, '/v1/me', { method: 'DELETE', headers: { cookie, origin: ORIGIN } })
-    const results = await Promise.all([remove(), remove()])
+    const results = await Promise.all([removeAccount(config, a, grants[0]), removeAccount(config, b, grants[1])])
     expect(results.map(response => response.status).sort()).toEqual([204, 401])
     expect(await results.find(response => response.status === 401)!.json()).toEqual({ error: 'unauthorized' })
     expect((await db.prepare('SELECT email FROM accounts').all()).results).toEqual([{ email: 'other@example.test' }])
@@ -1432,7 +1591,7 @@ describe('电脑与删除账号', () => {
     expect((await request(config, '/activate', { headers: { cookie } })).status).toBe(200)
     expect(await env.DB.prepare('SELECT count(*) AS count FROM device_activation_forms').first('count')).toBe(1)
     expect((await request(config, '/v1/me', { method: 'DELETE', headers: { cookie } })).status).toBe(403)
-    expect((await request(config, '/v1/me', { method: 'DELETE', headers })).status).toBe(204)
+    expect((await removeAccount(config, headers, await deleteGrant(headers))).status).toBe(204)
     for (const table of ['accounts', 'identities', 'phones', 'computers', 'sessions', 'refresh_tokens',
       'email_codes', 'device_auth', 'device_activation_forms', 'computer_join_challenges']) {
       expect(await env.DB.prepare('SELECT count(*) AS count FROM ' + table).first('count'), table).toBe(0)
@@ -1445,10 +1604,11 @@ describe('电脑与删除账号', () => {
 })
 
 it('删除后，已经领取的旧邮箱码也不能重建账号', async () => {
-  const cookie = await emailSession()
+  await emailSession()
+  const headers = bearer((await nativeSession()).access_token)
   const email = 'owner@example.test'
   const codeId = await env.DB.prepare('SELECT id FROM email_codes WHERE used_at IS NOT NULL').first<string>('id')
-  expect((await request(config, '/v1/me', { method: 'DELETE', headers: { origin: ORIGIN, cookie } })).status).toBe(204)
+  expect((await removeAccount(config, headers, await deleteGrant(headers))).status).toBe(204)
   await expect(accountFor(env.DB, 'email', email, email, { emailCodeId: codeId })).rejects.toMatchObject({ code: 'invalid_code' })
   expect(await env.DB.prepare('SELECT count(*) AS count FROM accounts').first('count')).toBe(0)
 })
@@ -1459,12 +1619,186 @@ it('删号前启动的 Apple 登录回调仍会建立新账号，旧电脑不会
   await env.DB.prepare('INSERT INTO computers VALUES (?, ?, ?, ?, ?)').bind((await computer()).id, id, 'Office', now(), now()).run()
   const { nonce } = await (await post(config, '/v1/auth/apple/native/challenge')).json<{ nonce: string }>()
   const identity = await identityToken(providers, 'apple', nonce, config.APPLE_BUNDLE_ID, { sub: 'native-subject' })
-  expect((await request(config, '/v1/me', { method: 'DELETE', headers: previous })).status).toBe(204)
+  expect((await removeAccount(config, previous, await deleteGrant(previous))).status).toBe(204)
   const res = await post(config, '/v1/auth/apple/native', { nonce, identityToken: identity })
   expect(res.status).toBe(200)
   const current = bearer((await res.json<TokenPair>()).access_token)
   expect((await me(current)).id).not.toBe(id)
   expect(await (await request(config, '/v1/computers', { headers: current })).json()).toEqual({ computers: [] })
+})
+
+describe('删号审查回归', () => {
+  it('原生挑战只认原 Bearer 和已关联 Apple subject，迟到回调不能重建账号', async () => {
+    const original = bearer((await nativeSession()).access_token)
+    const sameAccount = bearer((await nativeSession()).access_token)
+    const cookie = await emailSession()
+    expect((await post(config, nativeDeletePath + '/challenge', {}, { cookie, origin: ORIGIN })).status).toBe(401)
+    const wrong = await nativeDeleteProof(original, 'unlinked-apple')
+    expect((await post(config, nativeDeletePath, wrong, sameAccount)).status).toBe(401)
+    expect((await post(config, nativeDeletePath, wrong, original)).status).toBe(403)
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM identities WHERE provider = 'apple'").first('n')).toBe(1)
+    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM accounts').first('n')).toBe(1)
+    const late = await nativeDeleteProof(original)
+    const grant = await deleteGrant(sameAccount)
+    expect((await removeAccount(config, original, grant)).status).toBe(403)
+    expect((await removeAccount(config, sameAccount, grant)).status).toBe(204)
+    expect((await post(config, nativeDeletePath, late, original)).status).toBe(401)
+    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM accounts').first('n')).toBe(0)
+  })
+
+  it('删号已提交但响应丢失，可查短期回执并幂等重试', async () => {
+    const headers = bearer((await nativeSession()).access_token)
+    const grant = await deleteGrant(headers)
+    const result = (deletion_token: string) => post(config, '/v1/me/deletion-result', { deletion_token })
+    expect((await result(grant.deletion_token)).status).toBe(404)
+    // The App loses the response after the worker commits. Even the original bearer is now revoked.
+    await removeAccount(config, headers, grant)
+    expect((await request(config, '/v1/me', { headers })).status).toBe(401)
+    expect((await result(randomToken())).status).toBe(404)
+    const receipt = await result(grant.deletion_token)
+    expect(receipt.status).toBe(204)
+    expect(receipt.headers.get('x-account-apple-manual')).toBe('1')
+    expect((await removeAccount(config, headers, grant)).status).toBe(204)
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM deletion_grants').first('n')).toBe(0)
+    expect(await env.DB.prepare('SELECT expires_at - unixepoch() AS ttl FROM deletion_receipts').first('ttl')).toBeGreaterThan(590)
+    await env.DB.prepare('UPDATE deletion_receipts SET expires_at = unixepoch()').run()
+    expect((await result(grant.deletion_token)).status).toBe(404)
+  })
+
+  it('旧 Worker 的普通批准 SQL 无法批准重认证码，关闭签发后也不能完成未决重认证', async () => {
+    const tokens = await nativeSession()
+    const headers = bearer(tokens.access_token)
+    const owner = await me(headers)
+    const { user_code } = await (await post(config, '/v1/device/code', { purpose: 'reauth' }, headers)).json<Device>()
+    await expect(env.DB.prepare(`UPDATE device_auth SET status = 'approved', account_id = ?
+      WHERE user_code = ? AND status = 'pending' AND expires_at > unixepoch()`).bind(owner.id, user_code).run())
+      .rejects.toThrow('reauth_required')
+    const native = await nativeDeleteProof(headers)
+    const next = '/activate?reauth=' + await env.DB.prepare('SELECT device_hash FROM device_auth').first('device_hash')
+    const mail = await emailLogin(owner.email, next)
+    config.ACCOUNT_REAUTH_DISABLED = 'true'
+    expect((await post(config, '/v1/device/code', { purpose: 'reauth' }, headers)).status).toBe(503)
+    expect((await post(config, nativeDeletePath + '/challenge', {}, headers)).status).toBe(503)
+    expect((await post(config, nativeDeletePath, native, headers)).status).toBe(503)
+    expect((await redeemLink(mail.link, mail.browser)).status).toBe(503)
+    expect((await post(config, '/v1/device/code')).status).toBe(200)
+  })
+
+  it('删号移除浏览器重认证的 OAuth 和其他邮箱验证记录，保留普通 OAuth 请求', async () => {
+    const headers = bearer((await nativeSession()).access_token)
+    await post(config, '/v1/device/code', { purpose: 'reauth' }, headers)
+    const next = '/activate?reauth=' + await env.DB.prepare('SELECT device_hash FROM device_auth').first('device_hash')
+    const proof = await emailLogin('other@example.test', next)
+    expect((await form(config, '/login/google', { next })).status).toBe(303)
+    expect((await form(config, '/login/google', { next: '/activate' })).status).toBe(303)
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM oauth_requests').first('n')).toBe(2)
+    expect(await env.DB.prepare('SELECT account_id FROM email_codes').first()).toEqual({ account_id: null })
+    expect((await removeAccount(config, headers, await deleteGrant(headers))).status).toBe(204)
+    expect((await env.DB.prepare('SELECT next FROM oauth_requests').all()).results).toEqual([{ next: '/activate' }])
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM email_codes').first('n')).toBe(0)
+    expect((await redeemLink(proof.link, proof.browser)).status).toBe(401)
+  })
+
+  it.each(['Google', '邮件'])('Apple 网页和原生新登录加密保存，走%s重认证后用各自 client 撤销', async method => {
+    fake.apple.refreshToken = 'web-refresh'
+    const login = await webOAuth('apple', { sub: 'native-subject' })
+    expect(login.status).toBe(303)
+    const cookie = browserCookie(login)
+    const nonce = (await (await post(config, '/v1/auth/apple/native/challenge')).json<{ nonce: string }>()).nonce
+    const identity = await identityToken(providers, 'apple', nonce, config.APPLE_BUNDLE_ID, { sub: 'native-subject' })
+    fake.apple.nativeIdentity = identity
+    fake.apple.refreshToken = 'native-refresh'
+    const native = await post(config, '/v1/auth/apple/native', {
+      nonce, identityToken: identity, authorizationCode: 'native-authorization-code',
+    })
+    expect(native.status).toBe(200)
+    const headers = bearer((await native.json<TokenPair>()).access_token)
+    const rows = await env.DB.prepare('SELECT client_id, sealed FROM apple_credentials ORDER BY client_id').all<{ client_id: string; sealed: string }>()
+    expect(rows.results).toHaveLength(2)
+    for (const row of rows.results) expect(row.sealed).toMatch(/^[\w-]+\.[\w-]+$/)
+    expect(JSON.stringify(rows.results)).not.toMatch(/native-refresh|web-refresh/)
+    await emailSession()
+    if (method === 'Google') {
+      expect((await webOAuth('google', { email: 'owner@example.test', hd: 'example.test' })).status).toBe(303)
+    }
+    const { device_code } = await (await post(config, '/v1/device/code', { purpose: 'reauth' }, headers)).json<Device>()
+    const next = '/activate?reauth=' + await hash(device_code)
+    if (method === 'Google') {
+      const start = await form(config, '/login/google', { next }, cookie)
+      const auth = new URL(start.headers.get('location')!)
+      fake.oauthResponse(await identityToken(providers, 'google', auth.searchParams.get('nonce')!, config.GOOGLE_CLIENT_ID),
+        auth.searchParams.get('code_challenge')!)
+      expect((await request(config, '/login/google/callback?code=fake-auth-code&state=' + auth.searchParams.get('state'),
+        { headers: { cookie: browserCookie(start, '__Host-account-google') } })).status).toBe(200)
+    } else {
+      const proof = await emailLogin('owner@example.test', next)
+      expect((await redeemLink(proof.link, proof.browser)).status).toBe(200)
+    }
+    const grant = await (await post(config, '/v1/device/token', { device_code, purpose: 'reauth' }, headers)).json<DeleteGrant>()
+    fake.apple.revokeStatus = 503
+    const removed = await removeAccount(config, headers, grant)
+    expect(removed.status).toBe(204)
+    expect(removed.headers.get('x-account-apple-manual')).toBe('0')
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM apple_credentials').first('n')).toBe(0)
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM apple_revocations').first('n')).toBe(2)
+    expect(await env.DB.prepare('SELECT min(expires_at - retry_at) AS remaining FROM apple_revocations').first<number>('remaining')).toBeGreaterThan(85495)
+    fake.apple.revokeStatus = 200
+    await env.DB.prepare('UPDATE apple_revocations SET retry_at = unixepoch()').run()
+    await worker.scheduled({} as ScheduledController, config)
+    const revocations = [
+      { client: config.APPLE_CLIENT_ID, token: 'web-refresh' },
+      { client: config.APPLE_BUNDLE_ID, token: 'native-refresh' },
+    ]
+    expect(fake.apple.revocations).toHaveLength(4)
+    expect(fake.apple.revocations.slice(0, 2)).toEqual(expect.arrayContaining(revocations))
+    expect(fake.apple.revocations.slice(2)).toEqual(expect.arrayContaining(revocations))
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM apple_revocations').first('n')).toBe(0)
+  })
+
+  it.each([200, 503])('网页 Apple 重认证独立验签，换码返回 %s 仍可删号', async status => {
+    const headers = bearer((await nativeSession()).access_token)
+    const { device_code } = await (await post(config, '/v1/device/code', { purpose: 'reauth' }, headers)).json<Device>()
+    const next = '/activate?reauth=' + await hash(device_code)
+    const start = await form(config, '/login/apple', { next })
+    const authorization = new URL(start.headers.get('location')!)
+    expect(authorization.searchParams.get('response_type')).toBe('code id_token')
+    const token = await identityToken(providers, 'apple', authorization.searchParams.get('nonce')!, config.APPLE_CLIENT_ID,
+      { sub: 'native-subject' })
+    fake.oauthResponse(token, '')
+    fake.apple.refreshToken = 'web-reauth-refresh'
+    fake.apple.exchangeStatus = status
+    const response = await form(config, '/login/apple/callback', {
+      code: 'fake-auth-code', state: authorization.searchParams.get('state')!, id_token: token,
+    }, browserCookie(start, '__Host-account-apple'), 'https://apple.test')
+    expect(response.status).toBe(200)
+    const grant = await (await post(config, '/v1/device/token', { device_code, purpose: 'reauth' }, headers)).json<DeleteGrant>()
+    const deleted = await removeAccount(config, headers, grant)
+    expect(deleted.status).toBe(204)
+    expect(deleted.headers.get('x-account-apple-manual')).toBe(status === 200 ? '0' : '1')
+    expect(fake.apple.revocations).toEqual(status === 200
+      ? [{ client: config.APPLE_CLIENT_ID, token: 'web-reauth-refresh' }] : [])
+  })
+
+  it.each(['matched', 'mismatch', 'unavailable'])('原生 Apple 删号换码 %s，只有同 subject 可撤销，删号始终完成', async result => {
+    const headers = bearer((await nativeSession()).access_token)
+    const proof = await nativeDeleteProof(headers, 'native-subject', 'native-authorization-code')
+    fake.apple.nativeIdentity = await identityToken(providers, 'apple', proof.nonce, config.APPLE_BUNDLE_ID, {
+      sub: result === 'mismatch' ? 'another-subject' : 'native-subject',
+    })
+    fake.apple.refreshToken = 'native-reauth-refresh'
+    if (result === 'unavailable') fake.apple.exchangeStatus = 503
+    const auth = await post(config, nativeDeletePath, proof, headers)
+    expect(auth.status).toBe(200)
+    const grant = await auth.json<DeleteGrant>()
+    expect(grant).toEqual({ account_id: (await me(headers)).id, deletion_token: expect.any(String), expires_in: expect.any(Number) })
+    expect(grant.expires_in).toBeLessThanOrEqual(600)
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM sessions').first('n')).toBe(1)
+    const response = await removeAccount(config, headers, grant)
+    expect(response.status).toBe(204)
+    expect(response.headers.get('x-account-apple-manual')).toBe(result === 'matched' ? '0' : '1')
+    expect(fake.apple.revocations).toEqual(result === 'matched'
+      ? [{ client: config.APPLE_BUNDLE_ID, token: 'native-reauth-refresh' }] : [])
+  })
 })
 
 describe('发邮件', () => {

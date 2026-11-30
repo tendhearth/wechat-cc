@@ -18,6 +18,9 @@ export interface AccountEnv {
   APPLE_BUNDLE_ID: string
   APPLE_TEAM_ID: string
   APPLE_KEY_ID: string
+  ACCOUNT_REAUTH_DISABLED?: string
+  APPLE_TOKEN_ENCRYPTION_KEY: string
+  APPLE_REVOKE_URL: string
   APPLE_PRIVATE_KEY: string
   APPLE_AUTHORIZE_URL: string
   APPLE_TOKEN_URL: string

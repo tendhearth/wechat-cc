@@ -1,0 +1,53 @@
+# Offline account deletion with a separate browser approval for reauthentication.
+appId: com.tendhearth.app
+env:
+  ACCOUNT_FIXTURE: account-delete
+---
+- runFlow: subflows/_account-setup.yaml
+- runFlow: subflows/_account-sign-in.yaml
+- scrollUntilVisible:
+    element:
+      id: account-delete
+- waitForAnimationToEnd
+- tapOn:
+    id: account-delete
+- scrollUntilVisible:
+    element:
+      id: account-delete-browser
+    direction: UP
+- waitForAnimationToEnd
+- tapOn:
+    id: account-delete-browser
+- scrollUntilVisible:
+    element:
+      id: account-device-code
+- assertVisible: "JKLM-NPQR"
+- scrollUntilVisible:
+    element:
+      id: account-open-browser
+- waitForAnimationToEnd
+- tapOn:
+    id: account-open-browser
+- extendedWaitUntil:
+    visible:
+      id: account-device-waiting
+    timeout: 5000
+- extendedWaitUntil:
+    visible:
+      id: account-fixture-approve-deletion
+    timeout: 5000
+- assertVisible:
+    id: account-device-code
+- assertNotVisible:
+    id: account-notice-deleted
+- tapOn:
+    id: account-fixture-approve-deletion
+- extendedWaitUntil:
+    visible:
+      id: account-notice-deleted
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: account-browser-login
+- assertNotVisible:
+    id: account-email
