@@ -16,6 +16,7 @@ export interface CheckupServiceDeps {
   store: CheckupStore
   prepareTarget?(options?:CheckupOptions):Promise<void>
   resolveTarget(options?: CheckupOptions): CheckupTarget
+  reportedModel?(options: CheckupOptions, provider: string): string | undefined
   run(sample: CheckupSample, target: CheckupTarget, signal: AbortSignal, budget?:CheckupBudget): Promise<CheckupTurn>
   limits?: (full:boolean) => CheckupLimits
   budgetMode?: (target:CheckupTarget) => CheckupBudgetMode
@@ -44,14 +45,21 @@ export function makeCheckupService(d: CheckupServiceDeps) {
   let active: { key:string; abort:AbortController; done:Promise<void> } | null = null
   const attempts = new Map<string,CheckupAttempt>()
   const targets = new Map<string,CheckupTarget>()
+  const reportedTarget = (requested: CheckupTarget, model: string): CheckupTarget => ({ ...requested, model })
+  const measuredTarget = (requested: CheckupTarget, o: CheckupOptions = {}): CheckupTarget => {
+    const model = d.reportedModel?.(o, requested.provider) ?? d.store.resolvedModel(requested)
+    return model ? reportedTarget(requested, model) : requested
+  }
   const view = (options: CheckupOptions = {}): CheckupView => {
     const pinned=options.runKey?targets.get(options.runKey):undefined
     if(options.runKey&&!pinned)throw new Error('checkup_run_unknown')
-    const target = pinned ?? d.resolveTarget(options), profile = d.store.profile(target), probe = d.store.probe(target)
-    const stored=d.store.attempt(target)
+    const requested = pinned ?? d.resolveTarget(options)
+    const target = pinned ?? measuredTarget(requested, options)
+    const profile = d.store.profile(target), probe = d.store.probe(target)
+    const stored=d.store.attempt(requested) ?? d.store.attempt(target)
     // A pin switch must not hide the cancel control for an already running test.
     const activeAttempt=!options.runKey && active?attempts.get(active.key):undefined
-    const attempt=activeAttempt ?? attempts.get(checkupKey(target)) ?? (stored?.status==='running'?{...stored,status:'failed' as const,errorCode:'interrupted'}:stored)
+    const attempt=activeAttempt ?? attempts.get(checkupKey(requested)) ?? attempts.get(checkupKey(target)) ?? (stored?.status==='running'?{...stored,status:'failed' as const,errorCode:'interrupted'}:stored)
     const data:CheckupView={ target,name:extractCheckupPersona(d.persona?.()??'').name,profile,attempt,suspectedChanged:profile?.interview?.version==='interview-v3' && !!probe?.suspectedChanged && (!profile||Date.parse(probe.testedAt)>Date.parse(profile.testedAt)),periodicProbe:d.store.readSettings().periodicProbe === true };return {...data,review:checkupReview(data)}
   }
   const interviewOptions = (target:CheckupTarget,full:boolean) => {
@@ -83,13 +91,17 @@ export function makeCheckupService(d: CheckupServiceDeps) {
     const run = async () => {
       try {
         const results: Array<CheckupTurn|null> = [],observationRun=randomUUID()
+        let observedModel: string | undefined
         for (const sample of samples) {
           abort.signal.throwIfAborted()
           if(budget.exhausted){attempt.errorCode='checkup_usage_limit';break}
           try {
             const turn=await runSample(sample,target,abort.signal,budget)
+            if (turn.model) {
+              if (observedModel && observedModel !== turn.model) throw Object.assign(new Error('target changed'), {code:'target_changed'})
+              observedModel = turn.model
+            }
             results.push(turn)
-            d.store.saveObservation(target,observationRun,{version:plan.version,seed:plan.seed,id:sample.id,...turn})
           }
           catch(error) {
             abort.signal.throwIfAborted()
@@ -110,9 +122,16 @@ export function makeCheckupService(d: CheckupServiceDeps) {
         const toolAccuracy=summary.business.ratio??0
         const measuredResults=results.filter((r):r is CheckupTurn=>r!==null)
         const textTimes = measuredResults.map(r=>r.firstTextMs).filter((n):n is number=>n!==null)
-        const profile: CheckupProfile = {provider:target.provider,addressHash:addressHash(target.address),model:target.model,windowTokens:target.windowTokens,windowKnown:target.windowKnown,reliableFillRatio:summary.reliableFillRatio,memory:(summary.qualities.memory.ratio??0)>=.8?'good':(summary.qualities.memory.ratio??0)>=.5?'fair':'weak',stages,interview:{version:plan.version,name:options.persona.name,delegationAvailable:options.executors.length>0,reliableDay:summary.reliableDay,reliableTokens:summary.reliableTokens,qualities:summary.qualities,business:summary.business,stanceActions:summary.stanceActions},tools:toolAccuracy>=.8?'stable':'flaky',toolAccuracy,firstTextMedianMs:textTimes.length?median(textTimes):null,completionMedianMs:median(measuredResults.map(r=>r.durationMs)),testedAt:now().toISOString(),ccVersion:d.version,short:!o.full,seed:plan.seed}
-        d.store.save(target,profile)
-        try { d.store.saveProbe(target,{testedAt:profile.testedAt,lastAttemptAt:profile.testedAt,suspectedChanged:false}) }
+        const archive = observedModel ? reportedTarget(target, observedModel) : target
+        samples.forEach((sample, i) => {
+          const turn = results[i]
+          if (turn) d.store.saveObservation(archive,observationRun,{version:plan.version,seed:plan.seed,id:sample.id,...turn})
+        })
+        const profile: CheckupProfile = {provider:archive.provider,addressHash:addressHash(archive.address),model:archive.model,windowTokens:target.windowTokens,windowKnown:target.windowKnown,reliableFillRatio:summary.reliableFillRatio,memory:(summary.qualities.memory.ratio??0)>=.8?'good':(summary.qualities.memory.ratio??0)>=.5?'fair':'weak',stages,interview:{version:plan.version,name:options.persona.name,delegationAvailable:options.executors.length>0,reliableDay:summary.reliableDay,reliableTokens:summary.reliableTokens,qualities:summary.qualities,business:summary.business,stanceActions:summary.stanceActions},tools:toolAccuracy>=.8?'stable':'flaky',toolAccuracy,firstTextMedianMs:textTimes.length?median(textTimes):null,completionMedianMs:median(measuredResults.map(r=>r.durationMs)),testedAt:now().toISOString(),ccVersion:d.version,short:!o.full,seed:plan.seed}
+        d.store.save(archive,profile,target)
+        targets.set(targetKey,archive)
+        if (archive.model !== target.model) attempts.set(checkupKey(archive),attempt)
+        try { d.store.saveProbe(archive,{testedAt:profile.testedAt,lastAttemptAt:profile.testedAt,suspectedChanged:false}) }
         catch { /* The complete measurement was committed; optional probe bookkeeping cannot undo it. */ }
         attempt.status='completed'
       } catch(e) { attempt.status=abort.signal.aborted?'cancelled':'failed'; if(attempt.status==='failed')attempt.errorCode=errorCode(e) }
@@ -132,7 +151,7 @@ export function makeCheckupService(d: CheckupServiceDeps) {
     async stop() { active?.abort.abort(new Error('cancelled')); await active?.done },
     async probeIfDue() {
       if (active || d.store.readSettings().periodicProbe !== true) return
-      const target=d.resolveTarget(), profile=d.store.profile(target), previous=d.store.probe(target)
+      const target=measuredTarget(d.resolveTarget()), profile=d.store.profile(target), previous=d.store.probe(target)
       if (!profile || profile.interview?.version!=='interview-v3') return
       const lastAttemptAt = previous?.lastAttemptAt ?? previous?.testedAt ?? profile.testedAt
       const lastAttemptMs = Date.parse(lastAttemptAt)
@@ -153,7 +172,7 @@ export function makeCheckupService(d: CheckupServiceDeps) {
           const scores=samples.map((s,i)=>scoreInterview(s,turns[i]!,options.persona))
           const memoryAccuracy=scores[0]!.qualities.memory?1:0,toolAccuracy=scores.slice(1).filter(s=>s.business).length/2
           const expectedMemory=profile.stages[0]?.accuracy??0
-          const suspectedChanged=!!previous?.suspectedChanged || expectedMemory-memoryAccuracy>=.5 || profile.toolAccuracy-toolAccuracy>=.5
+          const suspectedChanged=!!previous?.suspectedChanged || turns.some(turn => turn.model && turn.model !== target.model) || expectedMemory-memoryAccuracy>=.5 || profile.toolAccuracy-toolAccuracy>=.5
           abort.signal.throwIfAborted()
           d.store.saveProbe(target,{testedAt:now().toISOString(),lastAttemptAt:attemptedAt,suspectedChanged})
         } catch { /* Infrastructure failure provides no evidence that the model changed. */ }

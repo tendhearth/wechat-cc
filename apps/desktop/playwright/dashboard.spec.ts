@@ -122,6 +122,9 @@ test('此刻 status line opens CC 的连接: headline + one row per source + the
   await page.locator('#dash-global-rail .cc-home-details > summary').click()
   const card = page.locator('#now-connections')
   await expect(card).toBeVisible()
+  await expect(card.locator('.nc-title')).toBeVisible()
+  await expect(card.locator('.nc-diagnostics')).not.toHaveAttribute('open')
+  await card.getByText('连接详情', { exact: true }).click()
   await expect(card.locator('.nc-headline')).toHaveText('都连着')
   await expect(card.locator('.nc-source')).toHaveCount(3)
   await expect(card.locator('.nc-source').first()).toContainText('微信聊天记录')
@@ -153,6 +156,7 @@ test('CC 现在怎么样:终端里的 Claude Code / Codex 没接上 ⇒「接上
   await shim.invoke('demo.seed', { chat_id: 'test_chat', connections: disconnectedTerminalConnections() })
   await bootIntoDashboard(page, shimUrl)
   await page.locator('#dash-global-rail .cc-home-details > summary').click()
+  await page.locator('#now-connections .nc-diagnostics > summary').click()
   const row = page.locator('#now-connections .nc-capability')
   await expect(row).toContainText('还没接上')
   await row.getByRole('button', { name: '接上', exact: true }).click()
@@ -170,6 +174,7 @@ test('CC 的连接:终端接入的「详细」占满整行，点最右侧也会�
   await shim.invoke('demo.seed', { chat_id: 'test_chat', connections: disconnectedTerminalConnections() })
   await bootIntoDashboard(page, shimUrl)
   await page.locator('#dash-global-rail .cc-home-details > summary').click()
+  await page.locator('#now-connections .nc-diagnostics > summary').click()
   const row = page.locator('#now-connections .nc-capability')
   await row.getByRole('button', { name: '接上', exact: true }).click()
 
@@ -630,4 +635,90 @@ test('CC is lit and shows it is home when presence answers', async ({ page, shim
   // 动画就绪后静态 PNG 让位给 now-pet-stage(cc-now.css),亮着看 stage 的 data-form。
   await expect(page.locator('#topbar-cc .now-pet-stage')).toHaveAttribute('data-form', 'lit')
   await expect(page.locator('#desk-cc-presence')).toHaveText('CC 在家')
+})
+
+test('connection brain opens the owner Codex model menu, keeps the global Claude pin separate, and saves or clears the conversation pin', async ({ page, shimUrl, shim }) => {
+  let model: string | null = 'owner-1'
+  const changes: unknown[] = []
+  const fixture = disconnectedTerminalConnections()
+  await shim.invoke('demo.seed', { chat_id: 'test_chat', connections: {
+    ...fixture, brain: { provider: 'codex', name: 'Codex', model: 'reported-2' },
+  } })
+  await page.route(/\/v1\/model\?/, async route => {
+    if (route.request().method() === 'GET') {
+      if (new URL(route.request().url()).searchParams.get('scope') !== 'owner') {
+        return route.fulfill({ json: { provider: 'claude', model: 'claude-1', cliLabel: 'Claude Code' } })
+      }
+      return route.fulfill({ json: { provider: 'codex', scope: 'conversation', chatId: 'test_chat', model, providerModel: 'codex-1',
+        cliLabel: 'Codex', catalog: { source: 'native', models: [
+          { id: 'native-3', displayName: 'CLI model name', description: 'CLI model description', reasoningEfforts: [] },
+        ] } } })
+    }
+    const change = route.request().postDataJSON()
+    changes.push(change)
+    model = change.model
+    return route.fulfill({ json: { ok: true, provider: 'codex', model, released: 1, forgotten: 1 } })
+  })
+  await bootIntoDashboard(page, shimUrl)
+  await page.locator('#dash-global-rail .cc-home-details > summary').click()
+  const brain = page.locator('#now-connections .nc-brain')
+  await expect(brain).toContainText('Codex · reported-2')
+  await brain.getByRole('button', { name: '换模型' }).click()
+  await expect(page.getByRole('region', { name: 'CC 的连接' })).toBeHidden()
+  await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
+  const global = page.locator('#settings-model')
+  await expect(global).toContainText('claude-1')
+  await global.click()
+  await expect(page.locator('#model-menu').getByRole('menuitemradio', { name: '默认（跟随 Claude Code）' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(global).toBeFocused()
+  const trigger = page.locator('#settings-owner-model')
+  const menu = page.locator('#owner-model-menu')
+  await expect(trigger).toContainText('owner-1')
+  await expect(page.locator('#settings-owner-model-description')).toHaveText('这段对话固定用 owner-1')
+  await trigger.click()
+  await expect(menu.getByRole('menuitemradio', { name: /跟随执行者默认/ })).toContainText('当前默认是 codex-1')
+  await expect(menu.getByRole('menuitemradio', { name: 'owner-1' })).toHaveAttribute('aria-checked', 'true')
+  const native = menu.getByRole('menuitemradio', { name: /CLI model name/ })
+  await expect(native.locator('small')).toHaveText('CLI model description')
+  await native.click()
+  await expect(trigger).toContainText('CLI model name')
+  await trigger.click()
+  await expect(native).toHaveAttribute('aria-checked', 'true')
+  await menu.getByRole('menuitemradio', { name: /跟随执行者默认/ }).click()
+  await expect(page.locator('#settings-owner-model-status')).toContainText('已保存')
+  await expect(page.locator('#settings-model')).toContainText('claude-1')
+  expect(changes).toEqual([
+    { provider: 'codex', scope: 'conversation', chatId: 'test_chat', model: 'native-3' },
+    { provider: 'codex', scope: 'conversation', chatId: 'test_chat', model: null },
+  ])
+})
+
+test('the wide connection panel fits short home names, ellipsizes long ones, and keeps keyboard focus on refresh', async ({ page, shimUrl, shim }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const fixture = disconnectedTerminalConnections()
+  const short = '家里的 Mac mini'
+  const long = '家里的 Mac mini'.repeat(12)
+  const seed = async (label: string) => shim.invoke('demo.seed', { chat_id: 'test_chat', connections: {
+    ...fixture, computers: fixture.computers.map(computer => ({ ...computer, label })),
+    brain: { provider: 'codex', name: 'Codex', model: 'reported-2' },
+  } })
+  await seed(short)
+  await page.clock.install()
+  await bootIntoDashboard(page, shimUrl)
+  const panel = page.getByRole('region', { name: 'CC 的连接' })
+  await page.locator('#dash-global-rail .cc-home-details > summary').click()
+  await expect(panel).toHaveCSS('width', '320px')
+  const name = panel.locator('.nc-computer .nc-value')
+  const clips = () => name.evaluate(el => el.scrollWidth > el.clientWidth)
+  await expect(name).toHaveText(short)
+  expect(await clips()).toBe(false)
+  const change = panel.getByRole('button', { name: '换模型' })
+  await change.focus()
+  await seed(long)
+  await page.clock.fastForward(30_001)
+  await expect(name).toHaveAttribute('title', long)
+  await expect(name).toHaveCSS('text-overflow', 'ellipsis')
+  expect(await clips()).toBe(true)
+  await expect(change).toBeFocused()
 })

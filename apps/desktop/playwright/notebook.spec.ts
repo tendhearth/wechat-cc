@@ -506,6 +506,8 @@ for (const via of ['信封', '本子行'] as const) {
       await expect(page.locator(mailDot)).toBeVisible()
       await page.locator('#topbar-cc').focus()
       await page.keyboard.press('Tab')
+      await expect(page.locator('#desk-cc-status')).toBeFocused()
+      await page.keyboard.press('Tab')
       await expect(envelope).toBeFocused()
       if (via === '信封') await page.keyboard.press('Enter')
       else await notebook.click()

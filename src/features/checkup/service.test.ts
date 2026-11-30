@@ -354,3 +354,35 @@ it('bounds the periodic probe too and does not turn an incomplete probe into mod
   expect(service.view().profile).toEqual(profile)
   expect(service.view().suspectedChanged).toBe(false)
 })
+
+it('archives the native default by its reported model, shows it before or after a live session, and probes it after restart', async () => {
+  const dir = temp(), store = makeCheckupStore(dir)
+  const requested = { ...target, provider: 'claude', model: 'default' }
+  const actual = { ...requested, model: 'native-actual-2' }
+  let clock = new Date('2026-11-12T12:00:00Z')
+  let live: string | undefined
+  const models: string[] = []
+  const create = () => makeCheckupService({
+    store: makeCheckupStore(dir), resolveTarget: () => requested, reportedModel: () => live,
+    version: 'test', now: () => clock,
+    run: async (sample, t) => { models.push(t.model); return { ...await correct(sample), model: actual.model } },
+  })
+  const service = create()
+  const targetKey = service.estimate().targetKey
+  await service.start({ expectedTargetKey: targetKey }).done
+  expect(store.profile(requested)).toBeNull()
+  expect(store.profile(actual)?.model).toBe(actual.model)
+  expect(service.view({ runKey: targetKey }).target.model).toBe(actual.model)
+  expect(service.view()).toMatchObject({ target: { model: actual.model }, profile: { model: actual.model } })
+  live = actual.model
+  expect(service.view().profile?.model).toBe(actual.model)
+  live = undefined
+  const restarted = create()
+  expect(restarted.view().profile?.model).toBe(actual.model)
+  restarted.settings(true)
+  clock = new Date(clock.getTime() + 8 * 86400_000)
+  const before = models.length
+  await restarted.probeIfDue()
+  expect(models.slice(before)).toEqual([actual.model, actual.model, actual.model])
+  expect(store.probe(actual)?.testedAt).toBe(clock.toISOString())
+})

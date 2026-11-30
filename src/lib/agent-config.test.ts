@@ -683,7 +683,8 @@ describe('activeModel / withActiveModel — provider-specific model field', () =
 
   it('writes the provider\'s field and round-trips through activeModel', () => {
     const claude = withActiveModel(base('claude'), 'claude-opus-4-8')
-    expect(claude.model).toBe('claude-opus-4-8')
+    expect(claude.claudeModel).toBe('claude-opus-4-8')
+    expect(claude.model).toBeUndefined()
     expect(claude.cursorModel).toBeUndefined()
     expect(activeModel(claude)).toBe('claude-opus-4-8')
 
@@ -718,7 +719,7 @@ describe('modelForProvider / withModelForProvider — per-provider (non-default)
     expect(modelForProvider(cfg, 'claude')).toBe('claude-opus-4-8') // matches global → applies
   })
 
-  it('claude/codex share `model`, so it only applies when the global provider matches', () => {
+  it('legacy model belongs to the Claude or Codex provider recorded in that file', () => {
     const cfg = { ...base('claude'), model: 'claude-opus-4-8' }
     expect(modelForProvider(cfg, 'claude')).toBe('claude-opus-4-8')
     // codex would otherwise wrongly inherit claude's model — guarded to undefined.

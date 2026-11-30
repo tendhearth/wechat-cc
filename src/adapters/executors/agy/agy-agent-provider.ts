@@ -21,7 +21,7 @@ import { spawn } from '../../../lib/runtime/process'
 import { wrapForProcessTree } from '../../../lib/jobspawn'
 import { sessionSubprocessEnv } from '../subprocess-env'
 
-/** agyModel 没设时的兜底 —— 只此一处(见 claude-agent-provider 的 DEFAULT_CLAUDE_MODEL 注释)。 */
+/** agyModel 没设时的兜底。 */
 export const DEFAULT_AGY_MODEL = 'gemini-3.8-flash-medium'
 
 export { AGY_CAPABILITIES } from '../../../domain/provider-capabilities'

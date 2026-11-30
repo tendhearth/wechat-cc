@@ -702,6 +702,22 @@ describe('registerProviders — first-use probe messages', () => {
     } finally { stopProviderProbes() }
   }))
 
+  it('confirms Claude Code’s default only after a native model report and a successful turn', () => withClaudeFixture(async (deps, project) => {
+    deps.currentClaudeModel = () => undefined
+    deps.sdkOptionsForProject = (_alias, cwd) => ({ cwd, settingSources: ['project', 'local'] })
+    fakeProbe.claudeSettings = { env: { ANTHROPIC_BASE_URL: 'https://daemon.example/v1' } }
+    const { registry, providerNotes, stopProviderProbes } = await registerProviders(deps)
+    try {
+      expect(providerNotes().claude).toContain('Claude 默认模型')
+      expect(providerNotes().claude).toContain('还没用过')
+      const session = await registry.get('claude')!.provider.spawn(project, probeCtx)
+      try {
+        expect((await collectTurn(session.dispatch('offline default test'))).error).toBeUndefined()
+        await expect.poll(() => providerNotes().claude).toContain('已通过对话确认连接')
+      } finally { await session.close() }
+    } finally { stopProviderProbes() }
+  }))
+
   it.each([
     { status: 403, result: 'Request not allowed', code: 'auth_rejected', note: '拒绝了凭证（403）', notice: '检查一下账号或密钥' },
     { status: 429, result: 'Claude AI usage limit reached|4102444800', code: 'quota', note: '额度用完了（预计', notice: '等额度恢复' },

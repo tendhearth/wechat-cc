@@ -673,8 +673,9 @@ export async function toggleProviderMenu(deps, report) {
   const menu = document.getElementById("provider-menu")
   if (!menu) return
 
-  // Find the anchor (.provider-switch button) to position the menu below it.
-  const anchor = document.querySelector(".provider-switch")
+  // 模型的两颗按钮也借了 .provider-switch 的样式:先找当前用户卡里那颗,找不到(单独挂载的入口)再找不是模型按钮的那颗。
+  const anchor = document.querySelector("#accounts-current .provider-switch")
+    ?? document.querySelector(".provider-switch:not(#settings-model):not(#settings-owner-model)")
   if (!anchor) return
 
   const currentProvider = report?.checks?.provider?.provider || "codex"

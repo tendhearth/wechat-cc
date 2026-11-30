@@ -2,40 +2,21 @@
 import { V1, v1 } from '../daemon-client.js'
 import { escapeHtml } from '../view.js'
 
-const copy = {
-  zh: {
-    title: '账号', intro: '登录 Tendhearth 账号，把这台电脑加入账号。', login: '登录', logout: '退出',
-    instructions: '在浏览器里登录后，手动输入这个码确认。', browser: '在浏览器打开', cancel: '取消',
-    copy: '复制短码', copied: '已复制', copyFailed: '复制失败，可以手动选中短码。',
-    joining: '正在加入…', joined: '这台电脑已加入', notJoined: '这台电脑还没加入', retry: '重试', retryEmail: '重试读取邮箱', signedIn: '已登录',
-    reauth: '请重新登录 Tendhearth 账号。', unavailable: '暂时读不到账号状态。',
-    actionFailed: '操作没完成，请再试一次。', browserFailed: '打不开浏览器，请再试一次。',
-    errors: {
-      account_unavailable: '暂时连不上 Tendhearth 账号服务。',
-      account_storage_failed: '这台电脑没能保存账号状态。',
-      account_login_expired: '登录码已过期。',
-      account_login_denied: '浏览器中拒绝了这次登录。',
-      account_login_cancelled: '这次登录已取消或被另一次登录替换。',
-      account_reauth_required: '请重新登录 Tendhearth 账号。',
-      account_logout_unconfirmed: '本机已退出，服务端没确认。',
-    },
-  },
-  en: {
-    title: 'Account', intro: 'Sign in to Tendhearth to add this computer to your account.', login: 'Sign in', logout: 'Sign out',
-    instructions: 'After signing in in your browser, enter this code by hand to confirm.', browser: 'Open in browser', cancel: 'Cancel',
-    copy: 'Copy code', copied: 'Copied', copyFailed: 'Couldn’t copy. You can select the code by hand.',
-    joining: 'Joining…', joined: 'This computer has joined', notJoined: 'This computer hasn’t joined yet', retry: 'Try again', retryEmail: 'Retry loading email', signedIn: 'Signed in',
-    reauth: 'Please sign in to Tendhearth again.', unavailable: 'Couldn’t read your account status.',
-    actionFailed: 'Couldn’t finish that. Please try again.', browserFailed: 'Couldn’t open the browser. Please try again.',
-    errors: {
-      account_unavailable: 'Tendhearth account service is temporarily unavailable.',
-      account_storage_failed: 'This computer couldn’t save your account status.',
-      account_login_expired: 'The sign-in code has expired.',
-      account_login_denied: 'Sign-in was denied in the browser.',
-      account_login_cancelled: 'This sign-in was cancelled or replaced by another attempt.',
-      account_reauth_required: 'Please sign in to Tendhearth again.',
-      account_logout_unconfirmed: 'Signed out on this computer. The server hasn’t confirmed it.',
-    },
+const t = {
+  title: '账号', intro: '登录 Tendhearth 账号，把这台电脑加入账号。', login: '登录', logout: '退出',
+  instructions: '在浏览器里登录后，手动输入这个码确认。', browser: '在浏览器打开', cancel: '取消',
+  copy: '复制短码', copied: '已复制', copyFailed: '复制失败，可以手动选中短码。',
+  joining: '正在加入…', joined: '这台电脑已加入', notJoined: '这台电脑还没加入', retry: '重试', retryEmail: '重试读取邮箱', signedIn: '已登录',
+  reauth: '请重新登录 Tendhearth 账号。', unavailable: '暂时读不到账号状态。',
+  actionFailed: '操作没完成，请再试一次。', browserFailed: '打不开浏览器，请再试一次。',
+  errors: {
+    account_unavailable: '暂时连不上 Tendhearth 账号服务。',
+    account_storage_failed: '这台电脑没能保存账号状态。',
+    account_login_expired: '登录码已过期。',
+    account_login_denied: '浏览器中拒绝了这次登录。',
+    account_login_cancelled: '这次登录已取消或被另一次登录替换。',
+    account_reauth_required: '请重新登录 Tendhearth 账号。',
+    account_logout_unconfirmed: '本机已退出，服务端没确认。',
   },
 }
 
@@ -48,12 +29,10 @@ const actions = {
 /**
  * @param {{host: HTMLElement, call: (method: 'GET'|'POST', path: string) => Promise<unknown>,
  *   isOpen: () => boolean, openUrl: (url: string) => Promise<unknown>,
- *   writeClipboard: (text: string) => Promise<void>, language: string}} deps
+ *   writeClipboard: (text: string) => Promise<void>}} deps
  */
-export function mountAccountSetting({ host, call, isOpen, openUrl, writeClipboard, language }) {
-  const lang = /^en\b/i.test(language) ? 'en' : 'zh'
-  const t = copy[lang]
-  host.lang = lang
+export function mountAccountSetting({ host, call, isOpen, openUrl, writeClipboard }) {
+  host.lang = 'zh'
   host.hidden = true
   host.innerHTML = '<div data-account-content></div><p class="setting-feedback" role="status"></p>'
   const content = /** @type {HTMLElement} */ (host.querySelector('[data-account-content]'))

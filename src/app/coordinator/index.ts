@@ -186,11 +186,13 @@ export function createConversationCoordinator(deps: ConversationCoordinatorDeps)
     const p = planned instanceof Promise ? await planned : planned
     // 回落 / 退成单模型的那句日志在派发这一刻记(和以前同一个位置)。
     if ('notes' in p) for (const line of p.notes) deps.log('COORDINATOR', line)
+    const runModelTurn = <T>(ids: ProviderId[], run: () => Promise<T>) =>
+      deps.manager.runModelTurn?.(ids, msg.chatId, run) ?? run()
     switch (p.kind) {
       case 'paused': return
       case 'refused': return solo.refuse(msg, p)
       case 'solo': {
-        const result = await solo.dispatch(msg, proj, p)
+        const result = await runModelTurn([p.providerId], () => solo.dispatch(msg, proj, p))
         if (result !== 'grok_unreachable' || !oneoff || !resolved) return
         // The failed oneoff has already recorded/cleaned up. Plan CC afresh in the
         // original project, under this same chat lock; never reselect Grok or change Mode.
@@ -202,13 +204,13 @@ export function createConversationCoordinator(deps: ConversationCoordinatorDeps)
         const fallback = await planner.planTurn(fallbackMsg, { kind: 'solo', provider })
         if (fallback.kind === 'solo' && fallback.providerId !== 'grok') {
           await ctx.notice(msg.chatId, 'Grok 现在连不上（网络），这句由 CC 来答。')
-          await solo.dispatch(fallbackMsg, resolved, fallback)
+          await runModelTurn([fallback.providerId], () => solo.dispatch(fallbackMsg, resolved, fallback))
         } else if (fallback.kind === 'refused') await solo.refuse(fallbackMsg, fallback)
         else if (fallback.kind === 'solo') await ctx.notice(msg.chatId, 'Grok 现在连不上（网络），这句我先不转给它。')
         return
       }
-      case 'parallel': return dispatchParallel(msg, proj, p)
-      case 'chatroom': return chatroom.dispatch(msg, proj, p)
+      case 'parallel': return runModelTurn(p.participants, () => dispatchParallel(msg, proj, p))
+      case 'chatroom': return runModelTurn(p.participants, () => chatroom.dispatch(msg, proj, p))
     }
   }
 

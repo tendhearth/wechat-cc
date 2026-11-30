@@ -310,6 +310,28 @@
             <p id="dash-guard-line" class="guard-status-line dash-guard-line" role="status" hidden></p>
             <h3>当前连接中的用户</h3>
             <div id="accounts-current" class="current-user-card"></div>
+            <div class="model-setting" id="model-setting" tabindex="-1" role="group" aria-label="默认执行者的模型">
+              <span id="model-label" data-model-label>默认执行者的模型</span>
+              <div class="model-picker">
+                <button id="settings-model" class="provider-switch" type="button" aria-labelledby="model-label model-value" aria-describedby="settings-model-description settings-model-status" aria-haspopup="menu" aria-expanded="false" aria-controls="model-menu" disabled>
+                  <span id="model-value" class="provider-chip">模型</span><span class="provider-chevron" aria-hidden="true">⌄</span>
+                </button>
+                <div id="model-menu" class="executor-choice-menu model-menu" role="menu" aria-labelledby="model-label" hidden></div>
+              </div>
+              <p id="settings-model-description" class="model-setting-detail" data-model-description hidden></p>
+              <p id="settings-model-status" class="model-setting-detail" role="status"></p>
+            </div>
+            <div class="model-setting" id="owner-model-setting" tabindex="-1" role="group" aria-label="对话模型" hidden>
+              <span id="owner-model-label" data-model-label>对话模型</span>
+              <div class="model-picker">
+                <button id="settings-owner-model" class="provider-switch" type="button" aria-labelledby="owner-model-label owner-model-value" aria-describedby="settings-owner-model-description settings-owner-model-status" aria-haspopup="menu" aria-expanded="false" aria-controls="owner-model-menu" disabled>
+                  <span id="owner-model-value" class="provider-chip">模型</span><span class="provider-chevron" aria-hidden="true">⌄</span>
+                </button>
+                <div id="owner-model-menu" class="executor-choice-menu model-menu" role="menu" aria-labelledby="owner-model-label" hidden></div>
+              </div>
+              <p id="settings-owner-model-description" class="model-setting-detail" data-model-description hidden></p>
+              <p id="settings-owner-model-status" class="model-setting-detail" role="status"></p>
+            </div>
             <details id="dash-connection-options" class="connection-options" hidden>
               <summary class="b3-disclosure"><span class="b3-disclosure-label">连接选项</span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
               <div class="settings-confirm"><p>断开会停止这台电脑上的 CC；重新连接后才能继续收消息。</p><div class="settings-confirm-actions"><button class="btn ghost" type="button" id="dash-stop-cancel">取消</button><button id="dash-stop" class="btn ghost" type="button">断开连接</button></div></div>
@@ -431,14 +453,16 @@
               <button id="topbar-cc" class="dash-nav-link active" data-pane="overview" aria-label="跟 CC 说">
                 <span class="topbar-figure"><img class="topbar-cc-light" src="./assets/pet/cc-v1/canonical/lit/front.png" alt="" /><img class="topbar-cc-dark" src="./assets/pet/cc-v1/canonical/unlit/front.png" alt="" /></span>
                 <span class="topbar-waiting-dot" aria-hidden="true"></span>
-                <span class="desk-cc-copy"><strong id="desk-cc-presence">正在连接…</strong><small id="desk-cc-situation" hidden></small></span>
+              </button>
+              <button id="desk-cc-status" type="button" class="desk-cc-copy" aria-controls="cc-connections-panel" aria-expanded="false">
+                <strong id="desk-cc-presence">正在连接…</strong><small id="desk-cc-situation" hidden></small>
               </button>
               <button id="desk-notebook-envelope" type="button" aria-label="本子上有 CC 的回信" title="本子上有 CC 的回信" hidden>
                 <img src="./assets/pet/props/envelope.png" alt="" width="22" />
               </button>
               <details class="cc-home-details">
-                <summary><span class="now-sr">CC 的连接:</span><span class="desk-cc-connections" aria-hidden="true">⋯</span></summary>
-                <div class="now-panel">
+                <summary aria-controls="cc-connections-panel"><span class="now-sr">CC 的连接</span><span class="desk-cc-connections" aria-hidden="true">⋯</span></summary>
+                <div id="cc-connections-panel" class="now-panel" role="region" aria-label="CC 的连接">
                   <div id="now-connections" class="now-connections"></div>
                   <button id="companion-desktop-start" class="now-float" type="button" title="在桌面打开可拖动的 CC">浮到桌面</button>
                 </div>
@@ -966,7 +990,7 @@
          absolutely relative to its anchor by toggleProviderMenu() in
          dashboard.js. Must live outside .dash-pane so overflow:hidden
          on parent cards cannot clip it. -->
-    <div id="provider-menu" hidden></div>
+    <div id="provider-menu" class="executor-choice-menu" hidden></div>
 
     <!-- Shared lightbox for image / file attachment previews. Hidden
          until a chat-bubble image or file-card is clicked. -->

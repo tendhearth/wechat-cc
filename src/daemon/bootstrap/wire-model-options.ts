@@ -15,7 +15,6 @@ import type { ProviderId } from '../../domain/conversation'
 import { TIER_PROFILES, classifyToolUse, type TierProfile } from '../../domain/user-tier'
 import { authorize } from '../../domain/authorize'
 import type { PermissionMode } from '../../domain/capability-matrix'
-import { DEFAULT_CLAUDE_MODEL } from '../../adapters/executors/claude/claude-agent-provider'
 import { compilePolicy } from '../../domain/policy'
 import { DEFAULT_AGY_MODEL } from '../../adapters/executors/agy/agy-agent-provider'
 import { DEFAULT_CURSOR_MODEL } from '../../adapters/executors/acp/acp-cursor-chat'
@@ -27,7 +26,7 @@ import { claudeSdkMcp } from '../../mcp-servers/claude-sdk-mcp'
 
 export interface ModelOptionsSlice {
   readAgentConfig: ReturnType<typeof makeMtimeCachedConfigReader>
-  currentClaudeModel: () => string
+  currentClaudeModel: () => string | undefined
   currentModelFor: (providerId: ProviderId) => string | undefined
   sdkOptionsForProject: Bootstrap['sdkOptionsForProject']
 }
@@ -50,25 +49,10 @@ export function wireModelOptions(
   // Options builder; codex/cursor read `currentModelFor()` per spawn via
   // SpawnContext.model (session-manager forwards it) — all three hot-reload.
   const readAgentConfig = makeMtimeCachedConfigReader(ctx.stateDir)
-  const currentClaudeModel = (): string => {
-    const c = readAgentConfig()
-    return c.provider === 'claude' && c.model ? c.model : DEFAULT_CLAUDE_MODEL
-  }
-  // Per-spawn pinned model, resolved PER provider id (not the global default).
-  // `modelForProvider` owns the field rule: openai→openaiModel and
-  // cursor→cursorModel resolve unconditionally (own field), while claude/codex
-  // share `model` so it only applies when the global provider matches. This is
-  // what lets `/api <model>` (which switches ONE chat to openai while the
-  // global default may stay claude) hot-reload the openai model on the next
-  // spawn with no restart. Read via the mtime-cached reader.
+  const currentClaudeModel = () => modelForProvider(readAgentConfig(), 'claude')
   const currentModelFor = (providerId: ProviderId): string | undefined => {
     const pinned = modelForProvider(readAgentConfig(), providerId)
     if (pinned !== undefined) return pinned
-    // 没钉时报 provider 实际会用的默认值,而不是 undefined —— 这个值同时
-    // 进系统提示(「当前模型 …」),说「provider 默认」不如说出真名。
-    // claude 的默认在 currentClaudeModel();cursor/agy 与 providers.ts 里
-    // 注册时的字面量一致(改那边记得改这边)。
-    if (providerId === 'claude') return currentClaudeModel()
     if (providerId === 'cursor') return DEFAULT_CURSOR_MODEL
     if (providerId === 'agy') return DEFAULT_AGY_MODEL
     return undefined
@@ -104,10 +88,11 @@ export function wireModelOptions(
       }
       if (standardTier) Object.assign(mcpServers, parts.plugins.pluginMcpForClaude)
     }
+    const model = currentClaudeModel()
     const common: Options = {
       cwd: path,
       abortController,
-      model: currentClaudeModel(),
+      ...(model ? { model } : {}),
       mcpServers,
       // Using preset+append (instead of raw string) keeps MCP tools inline in
       // the system prompt — otherwise they're deferred behind ToolSearch,

@@ -23,7 +23,7 @@ export interface ConversationCoordinatorDeps {
   oneoffWorkspace?: (requestId: string) => string
   /** 代答结束后清掉那个目录;失败不影响这一轮。 */
   releaseOneoffWorkspace?: (path: string) => void
-  manager: Pick<SessionManager, 'acquire'> & Partial<Pick<SessionManager, 'release' | 'releaseFor' | 'has' | 'effectiveTarget' | 'rotate' | 'isInFlight'>>
+  manager: Pick<SessionManager, 'acquire'> & Partial<Pick<SessionManager, 'release' | 'releaseFor' | 'has' | 'effectiveTarget' | 'rotate' | 'isInFlight' | 'runModelTurn'>>
   conversationStore: Pick<ConversationStore, 'get' | 'set' | 'setParticipants'>
   registry: Pick<ProviderRegistry, 'has' | 'list' | 'get'>
   /**

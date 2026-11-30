@@ -121,7 +121,7 @@ export function makeTickDispatch(deps: TickDeps) {
     if (!deps.speech) { deps.log('COMPANION', `chat=${chatId} skipped: speech policy not wired`); return false }
     const nowMs = args.nowIso ? Date.parse(args.nowIso) : NaN
     const produce = async (outbound: import('../../daemon/companion/proactive-channel').ProactiveTurn) => {
-    await deps.boot.coordinator.runExclusive(chatId, async () => {
+    const run = async () => {
       const owner=deps.boot.contextRotation?.isOwnerChat(chatId)??false
       const isolated=owner&&(deps.boot.sessionManager.supportsEphemeral?.(providerId)??false)
       const carry=isolated?await deps.boot.contextRotation?.continuation({alias:proj.alias,providerId,chatId}):null
@@ -192,7 +192,8 @@ export function makeTickDispatch(deps: TickDeps) {
       } finally {
         if(isolated)await deps.boot.sessionManager.forget?.(tickKey)
       }
-    })
+    }
+    await deps.boot.coordinator.runExclusive(chatId, () => deps.boot.sessionManager.runModelTurn?.([providerId], chatId, run) ?? run())
     }
     const said = args.outbound ? (await produce(args.outbound), { allow: true as const }) : await deps.speech.propose({ source: args.source ?? 'agenda', summary: args.summary ?? args.source ?? 'agenda', ref: args.ref, payloadRef: args.payloadRef, kind: 'companion', chatId, ...(Number.isFinite(nowMs) ? { nowMs } : {}), validate: async at => { const live = resolveDispatch(chatId); return live.blocked === null && live.providerId === providerId && live.tier === tier && live.proj.alias === proj.alias && live.proj.path === proj.path && (!args.validate || await args.validate(at)) } }, produce)
     if (!('allow' in said)) { deps.log('CARE', `skip chat=${chatId} kind=companion reason=${'reason' in said ? said.reason : 'deferred'}`); return false }

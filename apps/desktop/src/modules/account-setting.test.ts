@@ -18,7 +18,7 @@ const uri = 'https://account.example.test/activate?code=' + code
 const pending: AccountStatus = { state: 'pending', attemptId: 'login-attempt', userCode: code, verificationUri: uri, expiresAt: 1_800_000_000_000 }
 const signedIn: AccountStatus = { state: 'signed_in', email: 'me@example.test', joined: true }
 
-function setup(initial: AccountStatus) {
+function setup(initial: AccountStatus, language = 'zh-CN') {
   const host = window.document.createElement('section')
   let status = initial
   let visible = true
@@ -34,7 +34,7 @@ function setup(initial: AccountStatus) {
   const openUrl = vi.fn(async (_url: string) => {})
   const writeClipboard = vi.fn(async (_value: string) => {})
   const refresh = mountAccountSetting({ host: host as unknown as HTMLElement, call, openUrl, writeClipboard,
-    language: 'zh-CN', isOpen: () => visible })
+    ...{ language }, isOpen: () => visible })
   const click = async (action: string) => {
     const button = host.querySelector<HTMLButtonElement>(`[data-account-action="${action}"]`)
     expect(button).toBeTruthy()
@@ -112,17 +112,17 @@ it('shows the email and join retry, then lets the operator sign out', async () =
   expect(host.textContent).not.toContain('me@example.test')
 })
 
-it('asks for sign-in again in English and starts a new login', async () => {
+it('asks for sign-in again in Chinese and starts a new login', async () => {
   const host = window.document.createElement('section')
   const call = vi.fn(async (method: string) => method === 'GET' ? { state: 'reauth_required' } : { ok: true, status: pending })
   const refresh = mountAccountSetting({ host: host as unknown as HTMLElement, call, isOpen: () => true,
-    openUrl: async () => {}, writeClipboard: async () => {}, language: 'en-US' })
+    openUrl: async () => {}, writeClipboard: async () => {} })
   await refresh()
-  expect(host.textContent).toContain('Please sign in to Tendhearth again.')
+  expect(host.textContent).toContain('请重新登录 Tendhearth 账号。')
   host.querySelector<HTMLButtonElement>('[data-account-action="login"]')!.click()
   await vi.advanceTimersByTimeAsync(0)
   expect(call).toHaveBeenCalledWith('POST', '/v1/account/login')
-  expect(host.textContent).toContain('enter this code by hand')
+  expect(host.textContent).toContain('手动输入这个码确认')
 })
 
 it('shows joining as soon as approval is received and removes cancel', async () => {
@@ -167,4 +167,13 @@ it('offers a profile retry after the computer has joined without an email', asyn
   expect(call).toHaveBeenCalledWith('POST', '/v1/account/join')
   expect(host.querySelector('[data-account-action="join"]')).toBeNull()
   expect(host.textContent).toContain('me@example.test')
+})
+
+it('uses Chinese for the account heading and read failure under an English system language', async () => {
+  const { host, refresh, call } = setup({ state: 'signed_out' }, 'en-US')
+  call.mockRejectedValueOnce(new Error('offline'))
+  await refresh()
+  expect(host.lang).toBe('zh')
+  expect(host.querySelector('h3')?.textContent).toBe('账号')
+  expect(host.textContent).toContain('暂时读不到账号状态。')
 })
