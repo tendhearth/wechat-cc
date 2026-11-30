@@ -369,6 +369,7 @@ const en = {
   'settings.pairNow': 'Pair with my computer',
   'settings.privacy': 'Privacy',
   'settings.privacyBody': "When the Now, progress or approval pages load, the command text of pending approvals and the task’s progress events are sent — from your own computer — to the cheap model provider configured there, to put them in plain words. A recording you make with Hold to talk is sent from your computer to the speech-to-text service configured there, and only the text comes back. Everything else travels encrypted, only between this phone and your computer.",
+  'settings.privacyBodyWithAccount': "When the Now, progress or approval pages load, the command text of pending approvals and the task’s progress events are sent — from your own computer — to the cheap model provider configured there, to put them in plain words. A recording you make with Hold to talk is sent from your computer to the speech-to-text service configured there, and only the text comes back. Chat and files travel encrypted between this phone and your computer. If you sign in, the Tendhearth account service keeps your sign-in details, session and computer directory.",
   'settings.notifications': 'Notifications',
   'settings.notifOn': 'On. CC will let you know when something needs you.',
   'settings.notifDenied': 'Notifications are off for Tendhearth.',

@@ -13,13 +13,21 @@ B 步的账号功能默认关闭。联调 staging 时，在 daemon 的 `agent-co
 }
 ```
 
-生产账号服务和 App 的 C 步都上线后再修改缺省值。
+生产账号服务、中继和 App 都通过上线前验收后，再随 D 步隐私说明一起开放。
 
 ## App 账号开关
 
 开发构建与 `TENDHEARTH_UITESTS=1` 的原生验收构建可在设置中打开「Tendhearth 账号」。发布构建默认隐藏，构建时设 `TENDHEARTH_ACCOUNT_ENABLED=1` 才显示。默认账号源为 `https://account.tendhearth.com`，开发与验收构建可用 `TENDHEARTH_ACCOUNT_ORIGIN` 指向 `https://account-staging.tendhearth.com` 或 HTTP 回环源。
 
 iOS 用 `expo-apple-authentication` 插件声明 Sign in with Apple 能力。发布前用对应的 App ID 与描述文件验证系统授权。Google 与邮箱走浏览器同一授权页。用户确认后回到 App。账号会话放在手机私有 SecureStore，已有扫码配对独立保留。账号目录的电脑详情显示配对状态和加入日期。
+
+## C 步联调与排障
+
+- **加入条件**。桌面开启账号和「出门也能用」，登录后确认电脑已加入账号。App 打开账号开关，登录同一账号，在目录里选电脑申请连接。中继需支持 `/v2/join?id=<computerId>` 和 daemon 声明的加入能力。目录的 `last_seen_at` 仅在成功登记时更新。判断是否在线要看中继上的实际连接。
+- **请求与审批**。App 验证电脑签名后才走加密通道提交账号访问令牌。daemon 核验签名及本机账号归属，同一台电脑上同账号十分钟最多三次请求。核对新手机上的码，在桌面的「连接新手机」卡、已配对手机的同类卡，或主人微信私聊中发送「允许 <核对码>」。同一请求只结算一次，等待十分钟作废。微信由主人发起，桌面和已配对手机也可拒绝。
+- **连通与撤销**。新手机持久保存电脑在加密通道发来的设备凭证，再完成普通隧道认证。单独检查账号目录、审批结果和设备登记。退出或删除账号与撤销配对各有入口。已有设备要撤销时，从对应电脑的「已配对设备」移除。扫码可独立使用。
+- **多电脑与推送**。App 开启账号开关后迁移旧单条配对，在手机上按电脑保存和切换。推送按电脑登记和解密。验收点击通知是否选中来源电脑，再打开对应事项或加入审批。取消配对时清理对应电脑的凭证和推送登记。
+- **iOS 通知扩展**。扩展 `com.tendhearth.app.notify` 从现有共享钥匙串读取推送解密密钥。开关开启时，扩展还用 `group.com.tendhearth.app` 写送达记录，由主 App 读取并路由通知点击。检查主 App 与通知扩展的签名描述文件均带同一 App Group，并且扩展仍具备共享钥匙串权限。分享扩展沿用同一 App Group。
 
 ## 本地运行
 
@@ -106,8 +114,13 @@ Google Workspace 地址被回收再分配时，签名的 `hd` 无法区分前后
 
 ## 上线前待办
 
-- 公开打开 App 账号开关前，改写 `apps/app/web/privacy/` 里「App 没有账号」和 App 设置里「只在手机和电脑之间传输」的说法，说明登录与电脑目录会访问账号服务。
-- R2 设备授权的手动入口应先展示短码对应的目标设备，供用户核对后再确认授权。
-- R3 已实现发码入口 Turnstile。上线前需在 Cloudflare 后台为 `account.tendhearth.com` 和 `account-staging.tendhearth.com` 分别创建小部件，填写对应环境的 `TURNSTILE_SITE_KEY` 并上传 `TURNSTILE_SECRET`。 [Cloudflare 小部件配置](https://developers.cloudflare.com/turnstile/get-started/widget-management/dashboard/)
-- R4 在 B / C 步接入客户端重认证。刷新结果不明时，客户端需要重新登录来恢复会话。
-- R7 暂接受跨设备短码恢复受限。短码验证需要原发码页面提供的挑战 ID。
+- [x] 建独立的 staging 和 production D1 及 Turnstile 小部件。数据库 ID、站点公钥和生产公开配置已入库。Resend 验证了发件域名，staging 已部署过。
+- [x] R2 设备授权先显示短码对应的目标设备名，再要求确认。R3 发码和重发均经 Turnstile。R7 短码依赖原发码页面的挑战 ID，保留现有限制。
+- [x] D 步更新 App 隐私说明、设置文案与守卫。
+- [ ] 核对或上传 production 独立 secrets，按上面的变量表核对启用项。给 production D1 应用全部迁移，部署 production Worker，核对自定义域名、JWKS、Turnstile、Resend 和真实 OAuth 回调。先核对已有回执，避免重复部署。
+- [ ] 部署包含 `/v2/join` 的生产中继，确认当前在线 daemon 能声明加入能力并完成端到端加入。核对 APNs 和生产中继监控。
+- [ ] 将 Google Web OAuth 发布给生产用户，核对生产回调。核对 Apple Web Services ID、原生 Sign in with Apple 能力与签名描述文件。
+- [ ] 将通知扩展 App ID `com.tendhearth.app.notify` 加入 `group.com.tendhearth.app`，刷新描述文件并检查签名产物的 entitlements。
+- [ ] 确定删号请求的处理人、身份核验方式及答复时限。R4 服务端已要求十分钟内直接登录才可删号。App 仍需接入删号与相应的重新认证流程，商店发布前确认。
+- [ ] 随 D 步发布中英文隐私页。用 `TENDHEARTH_ACCOUNT_ENABLED=1` 构建 TestFlight 验收包，再按发布安排开放桌面开关。
+- [ ] 真机验收。跑 Apple、Google、邮箱三种登录和重新登录。升级时验证旧扫码配对，退出或删号后验证旧配对与单独撤销。分别从桌面、已配对手机、主人微信允许新手机，并核对拒绝、过期及断线恢复。连接两台电脑，切换后验证会话和通知归属。用生产 APNs 检查通知扩展在后台解密，点普通通知和加入审批通知都进入正确的电脑。最后再用关闭开关的构建验扫码。

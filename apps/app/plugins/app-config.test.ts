@@ -98,6 +98,7 @@ describe('app.config.js', () => {
   it.each([
     ['普通发布', { TENDHEARTH_APNS_ENV: 'production' }],
     ['EAS production', eas.build.production.env],
+    ['显式开启账号的发布构建', { TENDHEARTH_APNS_ENV: 'production', TENDHEARTH_ACCOUNT_ENABLED: '1' }],
   ] as const)('%s默认开启账号时，隐私页必须更新无账号声明', (_, env) => {
     for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value)
     try {

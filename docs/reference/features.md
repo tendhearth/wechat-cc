@@ -312,3 +312,7 @@ automatic allow) is kept and will be enabled once checked on a real Cursor. `@<c
 known, the network guard treats a Cursor resume as needing protection.
 
 ---
+
+## 11 · Optional Tendhearth account
+
+When the account feature is available, sign in with Apple, Google or an email code to find your computers and request a connection from a new phone, or pair by scanning a code without signing in.

@@ -371,6 +371,7 @@ const zh: Record<keyof typeof en, string> = {
   'settings.pairNow': '和我的电脑配对',
   'settings.privacy': '隐私',
   'settings.privacyBody': '打开此刻、进展或批准页时，待批准的命令文本和任务的进展事件会从你自己的电脑发给那里配置的便宜模型服务商，写成通俗的话。按住说话录的那段声音会从你的电脑发给那里配置的语音转文字服务，只把文字带回来。其余内容都加密传输，只在这台手机和你的电脑之间。',
+  'settings.privacyBodyWithAccount': '打开此刻、进展或批准页时，待批准的命令文本和任务的进展事件会从你自己的电脑发给那里配置的便宜模型服务商，写成通俗的话。按住说话录的那段声音会从你的电脑发给那里配置的语音转文字服务，只把文字带回来。对话和文件在这台手机和你的电脑之间加密传输。如果你登录，Tendhearth 账号服务会保存登录资料、会话和电脑目录。',
   'settings.notifications': '通知',
   'settings.notifOn': '已开启：有事需要你时，CC 会告诉你。',
   'settings.notifDenied': 'Tendhearth 的通知已关闭。',

@@ -1,5 +1,5 @@
 import Constants from 'expo-constants'
-import { ACCOUNT_SURFACE_ENABLED } from '../account/native'
+import { ACCOUNT_ENABLED, ACCOUNT_SURFACE_ENABLED } from '../account/native'
 import { AccountPanel } from '../ui/AccountPanel'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useCallback, useRef, useState } from 'react'
@@ -135,7 +135,7 @@ export default function Settings() {
           </View> : null}
         </> : null}
         {disclosure('privacy', t(lang, 'settings.privacy'), 'lock')}
-        {panel === 'privacy' ? <Txt testID="settings-privacy" role="bubble" style={{ paddingVertical: space.m }}>{t(lang, 'settings.privacyBody')}</Txt> : null}
+        {panel === 'privacy' ? <Txt testID="settings-privacy" role="bubble" style={{ paddingVertical: space.m }}>{t(lang, ACCOUNT_ENABLED ? 'settings.privacyBodyWithAccount' : 'settings.privacyBody')}</Txt> : null}
         <View style={{ marginTop: space.xl }}>
         {disclosure('about', st(lang, 'about'), 'info')}
         {panel === 'about' ? <View testID="settings-about" style={{ gap: space.m, paddingVertical: space.s }}>
