@@ -49,6 +49,7 @@ import type { FakeSdkScript } from './fake-sdk'
 import { FAKE_ACCOUNT_EMAIL, FAKE_ACCOUNT_ID, FAKE_DEVICE_CODE, FAKE_REFRESH, FAKE_USER_CODE, fakeAccountAccessToken } from '../../test-support/fake-account-service'
 import { loadOrCreateRelayIdentity } from '../../features/phone'
 import type { ConnectionsSnapshot } from '../connections'
+import { makeClaudeGoalTransport } from '../../features/standing-goals/claude'
 
 /**
  * 沙盒里允许不是 ok 的子系统(名字 → 为什么)。空 = 全部 ok。
@@ -2640,7 +2641,7 @@ it.skipIf(process.platform==='win32')('standing goals: routes, scoped evidence, 
     active.sendText(active.owner,'目标 怎么定')
     await active.waitForOutbound(ms=>texts(ms,active.owner).includes('好的。'),10_000)
     expect(turnCount()).toBe(0)
-    writeFileSync(config,'{"enabled":true}')
+    writeFileSync(config,'{"enabled":true,"executors":{"claude":{"enabled":true}}}')
     expect((await api('GET','/v1/workbench')).body).toHaveProperty('standingGoals',true)
     rules(['Write','Read','Snapshot'])
     active.sendText(active.owner,'目标 [goal-sandbox] 改沙盒首页')
@@ -2789,3 +2790,95 @@ it.skipIf(process.platform==='win32')('standing goals: routes, scoped evidence, 
     removeTempDir(scratch)
   }
 }, 95_000)
+
+it.skipIf(process.platform==='win32')('Claude files: register with admission off, then read, change the worktree and review offline', async () => {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(),'cc-goal-claude-repo-')))
+  const requests: {previousReceipt?: {outcome:string}; reads: {path:string;content:string}[]}[] = []
+  const model = serve({hostname:'127.0.0.1',port:0,async fetch(req) {
+    const body = await req.json() as {messages: {content:string}[]}
+    expect(body).not.toHaveProperty('tools')
+    expect(req.method).toBe('POST')
+    expect(new URL(req.url).pathname).toBe('/v1/messages')
+    requests.push(JSON.parse(body.messages[0]!.content))
+    const call = requests.length
+    const operations = call === 1 ? [] : call === 2 ? [{tool:'Read',path:'page.txt'}]
+      : [{tool:'Write',path:call===3?'page.txt':'.git/config',content:'new homepage\n'}]
+    const next = call===1 ? 'finish' : call===2 ? 'read_more' : 'review'
+    return Response.json({stop_reason:'end_turn', content:[{type:'text',text:JSON.stringify({operations,next,reason:'fixture',nextStep:'review'})}]})
+  }})
+  let daemon: RealShapedDaemon | undefined
+  try {
+    const git = (...args: string[]) => execFileSync('git',['-C',repo,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid',...args],{stdio:'ignore'})
+    git('init','-q')
+    writeFileSync(join(repo,'page.txt'),'old homepage\n')
+    git('add','page.txt')
+    git('commit','-qm','fixture')
+    await model.ready
+    let clock = Date.parse('2026-11-30T14:00:00Z')
+    const transport = makeClaudeGoalTransport({endpoint:`http://127.0.0.1:${model.port}/v1/messages`,
+      apiKey:'offline-fixture',model:'claude-fixture',admitted:()=>true,check:async()=>true})
+    const active = daemon = await startRealShapedDaemon({standingGoalTransport:transport,
+      standingGoalsNow:()=>clock,standingGoalsIntervalMs:150,machineIdleS:600})
+    const {baseUrl,operatorTokenFilePath} = readJsonFile<{baseUrl:string;operatorTokenFilePath:string}>(join(active.stateDir,'internal-api-info.json'))
+    const token = readFileSync(operatorTokenFilePath,'utf8').trim()
+    async function api<T>(path:string, body?:unknown) {
+      const response = await fetch(baseUrl+path,{method:body===undefined?'GET':'POST',
+        headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body)})
+      expect(response.status).toBe(200)
+      return response.json() as Promise<T>
+    }
+    await api('/v1/workbench/project',{path:repo,name:'claude-files',providerId:'claude'})
+    const projectId = active.query<{id:string}>('SELECT id FROM workbench_projects WHERE path=?',repo)[0]!.id
+    const config = join(active.stateDir,'standing-goals.json')
+    writeFileSync(config,'{"enabled":true}')
+    writeFileSync(join(active.stateDir,'permission-rules.json'),JSON.stringify({version:1,enabled:true,rules:
+      ['Read','Write','Snapshot'].map(tool=>({id:tool,when:{tool},then:'allow'})),
+    }))
+    type Goal = import('@wechat-cc/protocol').StandingGoal
+    type Detail = {goal:Goal;receipt?:{request_id:string;outcome:string;evidence:string}}
+    const create = (requestId:string) => api<Detail>('/v1/standing-goal/create',{
+      requestId,projectId,original:'改沙盒首页',definition:{title:requestId,understanding:'改沙盒首页',
+        conditions:['主人看对照'],deadline:null,roundsPerDay:2,scope:'.'},
+    })
+    const registered = (await create('claude-review')).goal
+    const detail = (id = registered.id) => api<Detail>('/v1/standing-goal?id='+id)
+    expect(registered).toMatchObject({state:'queued',reason:'CC 还不能自己动手，先帮你记着。'})
+    active.sendText(active.owner,'目标')
+    await active.waitForOutbound(ms=>texts(ms,active.owner).some(t=>t.includes('CC 还不能自己动手')),10_000)
+    await expect.poll(()=>active.health().then(h=>h.guard.safe),{timeout:12_000}).toBe(true)
+    expect(requests).toHaveLength(0)
+    expect((await detail()).receipt).toBeFalsy()
+    writeFileSync(config,'{"enabled":true,"executors":{"claude":{"enabled":true,"model":"claude-fixture"}}}')
+    await expect.poll(()=>detail().then(d=>d.receipt?.outcome),{timeout:12_000}).toBe('no_progress')
+    clock += 5 * 60_000 + 1
+    await expect.poll(()=>detail().then(d=>d.goal.state),{timeout:12_000}).toBe('review')
+    const reviewed = await detail()
+    expect(requests).toHaveLength(3)
+    expect(requests[1]!.previousReceipt).toMatchObject({outcome:'no_progress',receipt:'{"calls":1,"reads":0,"writes":0}'})
+    expect(requests[2]!.reads).toEqual([{path:'page.txt',content:'old homepage\n'}])
+    expect(readFileSync(join(repo,'page.txt'),'utf8')).toBe('old homepage\n')
+    expect(readFileSync(join(reviewed.goal.workspace!,'page.txt'),'utf8')).toBe('new homepage\n')
+    expect(reviewed.receipt!.evidence).toContain('+new homepage')
+    const auditDir = join(active.stateDir,'standing-goal-audit')
+    const audit = readdirSync(auditDir).filter(name=>name.startsWith(reviewed.receipt!.request_id+'.')).sort()
+      .map(name=>readJsonFile<{sequence:number}>(join(auditDir,name)))
+    expect(audit[0]).toMatchObject({accepted:true,sequence:1,requestId:reviewed.receipt!.request_id})
+    expect(audit).toContainEqual(expect.objectContaining({tool:'Write',path:'page.txt',phase:'access',rules:['Write'],decision:'allow'}))
+    expect(audit.map(entry=>entry.sequence)).toEqual(audit.map((_,index)=>index+1))
+    expect(JSON.stringify(audit)).not.toContain('new homepage')
+
+    clock += 24 * 60 * 60_000
+    const denied = (await create('claude-denied')).goal
+    await expect.poll(()=>detail(denied.id).then(d=>d.goal.state),{timeout:12_000}).toBe('decision')
+    await active.waitForOutbound(ms=>texts(ms,active.owner).some(t=>t.includes(`目标 ${denied.id} · 等你定`)),10_000)
+    const stopped = await detail(denied.id)
+    expect(readFileSync(join(stopped.goal.workspace!,'page.txt'),'utf8')).toBe('old homepage\n')
+    expect(readFileSync(join(stopped.goal.workspace!,'.git'),'utf8')).toMatch(/^gitdir: /)
+    expect(requests).toHaveLength(4)
+    expect(unexpectedOutbound(active.fence.blocked())).toEqual([])
+  } finally {
+    await daemon?.stop()
+    model.stop(true)
+    removeTempDir(repo)
+  }
+}, 50_000)

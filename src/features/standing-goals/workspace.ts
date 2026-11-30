@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
-import { constants, closeSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { constants, closeSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { Preparation } from '../../adapters/git/worktree-preparation'
 import { repoRootOrFailAsync } from '../../adapters/git/worktree-workspaces'
 import { matchRule } from '../../adapters/permission-rules/rules-file'
 import type { RulesFile } from '../../domain/permission-rules/types'
 
-const MAX_FILE = 64 * 1024
+export const MAX_FILE = 64 * 1024
 const privateName = /^(?:\.git.*|\.env.*|\.ssh|\.npmrc|\.netrc|\.aws|\.claude|\.codex|.*(?:secret|credential|token|password).*|.*\.(?:pem|key|p12|pfx))$/i
 const inside = (root: string, candidate: string) => {
   const rel = relative(root, candidate)
@@ -14,7 +14,7 @@ const inside = (root: string, candidate: string) => {
 }
 
 export class GoalBlocked extends Error {
-  constructor(readonly outcome: 'decision' | 'failure', line: string) { super(line) }
+  constructor(readonly outcome: 'decision' | 'failure' | 'stopped', line: string) { super(line) }
 }
 
 export interface GoalToolRequest {
@@ -23,7 +23,11 @@ export interface GoalToolRequest {
   content?: string
 }
 
-export type GoalTool = (request: GoalToolRequest) => string | undefined
+export type GoalTool = (request: GoalToolRequest, mode?: 'preflight') => string | undefined
+
+export type GoalFileDecision = {
+  tool: string; path?: string; phase: 'preflight' | 'access' | 'snapshot'; rules: string[]; decision: 'allow' | 'deny'
+}
 
 export async function prepareGoalWorkspace(o: {stateDir: string; projectPath: string; matterId: string; previous: {root: string; base: string} | null; signal: AbortSignal}) {
   const budget = new Preparation({signal:o.signal})
@@ -103,7 +107,7 @@ function textDiff(path: string, oldText: string, newText: string): string {
     + changed(old.slice(start,oldEnd),'-') + changed(next.slice(start,nextEnd),'+')
 }
 
-export function makeGoalFileAccess(o: {root: string; scope: string; provider: string; registeredProject: string; requestId: string; rules(): RulesFile | null; live(): boolean}) {
+export function makeGoalFileAccess(o: {root: string; scope: string; provider: string; registeredProject: string; requestId: string; rules(): RulesFile | null; live(): boolean; audit?(decision: GoalFileDecision): void}) {
   function confined(path: string) {
     const parts = path.split('/')
     if (parts.some(part => !part || part === '.' || part === '..' || /[\\:\x00-\x1f]/.test(part) || privateName.test(part))) {
@@ -119,7 +123,7 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
     }
     return full
   }
-  function access(request: GoalToolRequest, snapshot = false) {
+  function checked(request: GoalToolRequest, phase: GoalFileDecision['phase'], matchedIds: string[]) {
     if (!o.live()) throw new GoalBlocked('failure','开工条件变了。这一步已停。')
     const {tool, path, content} = request
     if ((tool !== 'Read' && tool !== 'Write') || typeof path !== 'string') {
@@ -129,33 +133,61 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
     const rules = o.rules()
     const match = (name: string) => rules?.enabled && matchRule(rules.rules, {surface:'workbench',provider:o.provider,tool:name,paths:[full],
       cwd:o.root,project:o.registeredProject,isolatedWorktree:true,tier:'admin',scope:o.requestId})
-    if (snapshot && (match('Snapshot') || undefined)?.then !== 'allow') throw new GoalBlocked('decision','请核对文件快照的放行规则。')
+    if (phase === 'snapshot') {
+      const snapshot = match('Snapshot')
+      if (snapshot) matchedIds.push(snapshot.id)
+      if (!snapshot || snapshot.then !== 'allow') throw new GoalBlocked('decision','请核对文件快照的放行规则。')
+    }
     const matched = match(tool)
+    if (matched) matchedIds.push(matched.id)
     if (matched && matched.then === 'deny') throw new GoalBlocked('decision',`规则拦下了 ${tool} ${path}。请核对这一步。`)
     if (!matched || matched.then !== 'allow') throw new GoalBlocked('decision',`等你定。请核对 ${tool} ${path} 的放行规则。`)
-    if (tool === 'Write' && (typeof content !== 'string' || !content.length || Buffer.byteLength(content) > MAX_FILE)) throw new GoalBlocked('decision','这次写入需要你在前台处理。')
+    if (tool === 'Write' && (typeof content !== 'string' || !content.length || /[\0\ufffd]/.test(content) || Buffer.byteLength(content) > MAX_FILE)) throw new GoalBlocked('decision','这次写入需要你在前台处理。')
     // Open without truncation and inspect the descriptor before any I/O.
     const fd = openSync(full, (tool === 'Read' ? constants.O_RDONLY : constants.O_WRONLY) | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    let allowed = false
     try {
       const stat = fstatSync(fd)
       const current = lstatSync(full)
       if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_FILE || stat.ino !== current.ino || stat.dev !== current.dev || confined(path) !== full || !o.live()) {
         throw new GoalBlocked('decision','文件或放行条件变了。请先核对。')
       }
-      if (snapshot) {
-        const text = readFileSync(fd,'utf8')
-        return /[\0\ufffd]/.test(text) || Buffer.byteLength(text) > MAX_FILE ? undefined : text
+      o.audit?.({tool,path,phase,rules:matchedIds,decision:'allow'})
+      allowed = true
+      if (phase === 'preflight') return undefined
+      if (tool === 'Read') {
+        const bytes = Buffer.alloc(MAX_FILE + 1)
+        let length = 0
+        while (length < bytes.length) {
+          const count = readSync(fd,bytes,length,bytes.length-length,length)
+          if (!count) break
+          length += count
+        }
+        const text = bytes.toString('utf8',0,length)
+        if (length > MAX_FILE || length !== stat.size || /[\0\ufffd]/.test(text)) throw new GoalBlocked('decision','这个文件超出可读取的文本范围或已变化。请先核对。')
+        return text
       }
-      if (tool === 'Read') return readFileSync(fd,'utf8')
       // Truncate only after the verified descriptor has been written.
       writeFileSync(fd, content!)
       ftruncateSync(fd, Buffer.byteLength(content!))
+      fsyncSync(fd)
+    } catch (error) {
+      if (allowed && !(error instanceof GoalBlocked)) throw new GoalBlocked('decision','文件操作未能完成。请核对工作区。')
+      throw error
     } finally { closeSync(fd) }
   }
+  function access(request: GoalToolRequest, phase: GoalFileDecision['phase']) {
+    const matchedIds: string[] = []
+    try { return checked(request,phase,matchedIds) }
+    catch (error) {
+      o.audit?.({tool:request.tool,path:request.path,phase,rules:matchedIds,decision:'deny'})
+      throw error
+    }
+  }
   return {
-    tool: (request: GoalToolRequest) => access(request),
+    tool: (request: GoalToolRequest, mode?: 'preflight') => access(request,mode ?? 'access'),
     authorizeSnapshot(path: string) {
-      try { return access({tool:'Read',path}, true) }
+      try { return access({tool:'Read',path}, 'snapshot') }
       catch { return undefined }
     },
   }

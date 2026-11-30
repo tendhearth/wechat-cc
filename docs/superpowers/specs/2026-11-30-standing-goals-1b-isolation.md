@@ -70,6 +70,12 @@ nice -n 19 bun scripts/standing-goals-probes/broker.ts
 
 ## 接入顺序
 
-1. **Claude 文件轮优先。** 用结构化输出经 1a 代理完成一项带审阅的文件变更。先验证完全关工具的 Agent SDK/CLI 方案，从假端点和沙盒记录证明回合的实际工具表、管理配置、进程边界和取消语义。锁定 SDK 与宿主 CLI 的组合后再复验。若会话启动能力或认证要求越界，用已授权的 Anthropic API 仅推理客户端替代，保留同一个 broker。
+1. **Claude 文件轮已接通，默认关闭。** SDK 0.2.116 与 CLI 2.1.332 的启动配置和管理策略隔离尚无准入证据。采用本方案预留的 Anthropic Messages API 仅推理通道。生产固定 `https://api.anthropic.com/v1/messages`，每次出发前用绑定的模型和实际端点问守护。HTTP 请求只带目标定义、1a 重验的范围内证据、同版本上一轮回执和本轮已放行的读结果。结构化 JSON 由本地 schema 再验，收到原生工具调用、截断或无效提议时暂停等待人工处理。此通道没有 CLI 进程和 CLI 启动配置。 [Messages API](https://platform.claude.com/docs/en/api/messages/create) · [结构化输出](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)
 2. **Codex 文件轮随后。** 如能以可支持的配置证明 app-server 原生工具完全关闭、隔离条件成立，再走同一 broker。否则用已授权的 Responses 通道；只有订阅 CLI 且没有可验证的无工具通道时，保持登记和人工接手。
 3. **检查能力单独准入。** 先验冻结输入和实际 runner、文件边界、所有后代的断网和退出，再考虑接一条指定检查。现有两家原生执行桥的审批能力适合辅助前台审阅。后台继续走可单独证明的工具边界。
+
+### Claude 接线和验收回执
+
+- 准入由 `$stateDir/standing-goals.json` 顶层 `enabled` 与 `executors.claude.enabled` 共同控制。整合者完成验收后可配置 `executors.claude.model` 为获准的明确模型 ID，并给 daemon 注入专用 `CC_STANDING_GOALS_CLAUDE_API_KEY`。只开总开关时桌面和微信显示「CC 还不能自己动手，先帮你记着」。工作台会话、用户 CLI 配置与订阅认证不参与该通道。
+- 读结果在下一次推理前重新按实时规则读取。最终提议才可写入，整组写入预检通过、工作树指纹通过复核后，逐项重验并执行。每轮最多 5 次推理、4 个不同读取路径、2 个写入路径、每个文件 64 KiB。每次发给模型的读结果及整轮写入各限 128 KiB，整轮累计 HTTP 请求正文限 768 KiB，每个响应限 192 KiB，整轮最多 5 分钟。受理和文件操作判定按请求 ID 与动作序号记录在 `$stateDir/standing-goal-audit/`，判定写盘后才读取文件字节或改文件。已有轮次表保留终态、回执和审阅证据。崩溃留下的未结算轮次暂停核对，同 ID 不会重发。
+- 回环假端点覆盖无工具请求、强插原生工具、越界、符号链接、`.git`、超长写入、未准操作、撤销规则、守护拒绝、在途撤销准入、超时及无重试。真实形状沙盒覆盖默认关闭时登记、放开后读写及审阅、下一轮收到同版本回执，以及拒绝进入微信「等你定」。mini 仍需复验原生入口和同账号并发替换路径。整合者在受保护主机用已授权额度跑真实 A / B，再决定启用。批量预检挡住可预见的拒绝，操作系统层在写入途中出错或外部进程并发替换文件时，已有写入留在工作树待核对。

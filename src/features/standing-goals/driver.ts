@@ -2,14 +2,18 @@ import { createHash } from 'node:crypto'
 import type { StandingGoalDefinition } from '@wechat-cc/protocol'
 import type { RulesFile } from '../../domain/permission-rules/types'
 import type { StandingGoalDriver } from './runner'
-import type { GoalRow, Settlement, makeGoalStore } from './store'
-import { GoalBlocked, makeGoalFileAccess, prepareGoalWorkspace, type GoalTool } from './workspace'
+import type { GoalRow, GoalRound, Outcome, Settlement, makeGoalStore } from './store'
+import { GoalBlocked, makeGoalFileAccess, prepareGoalWorkspace, type GoalFileDecision, type GoalTool } from './workspace'
+import { startGoalAudit } from './audit'
 
 /** Only a verified tool-free transport may enter this port. All repository tools are brokered by the daemon. */
 export interface StandingGoalTransport {
   provider: 'claude' | 'codex'
+  auditFiles?: true
   admit(): boolean
-  run(input: {requestId: string; original: string; definition: StandingGoalDefinition; previousEvidence?: string; tool: GoalTool; signal: AbortSignal}): Promise<{receipt: string; review?: boolean}>
+  run(input: {requestId: string; original: string; definition: StandingGoalDefinition; previousEvidence?: string;
+    readEvidence(): string; previousReceipt?: {outcome: Outcome; receipt: string | null}; tool: GoalTool;
+    verifyWorkspace(): Promise<void>; live(): boolean; signal: AbortSignal}): Promise<{receipt: string; review?: boolean}>
   recover(requestId: string): Promise<Settlement | 'unaccepted' | 'unknown'>
 }
 
@@ -25,67 +29,76 @@ export function makeDriver(o: {
 }): StandingGoalDriver {
   const {provider} = o.transport
   const admit = (goal: GoalRow) => ['claude','codex'].includes(provider) && o.allowed(goal) && o.transport.admit()
+  async function runRound(goal: GoalRow, round: GoalRound, signal: AbortSignal, audit?: (decision: GoalFileDecision) => void): Promise<Settlement> {
+    const definition = o.store.definition(goal)
+    let workspace: Awaited<ReturnType<typeof prepareGoalWorkspace>>
+    const live = () => {
+      const current = o.store.row(goal.id)
+      return !signal.aborted && current?.state === 'running' && current.version === round.version && (definition.deadline ?? Infinity) > o.now() && admit(goal)
+    }
+    const blocked = (error: unknown): Settlement | null => error instanceof GoalBlocked ? {outcome:error.outcome,reason:error.message} : null
+    try {
+      workspace = await prepareGoalWorkspace({stateDir:o.stateDir,projectPath:goal.project_path,
+        matterId:goal.matter_id,previous:goal.workspace && goal.baseline ? {root:goal.workspace,base:goal.baseline} : null,signal})
+    } catch (error) {
+      return blocked(error) ?? {outcome:'decision',reason:'独立工作区没准备好。请核对目录和基线。'}
+    }
+    o.store.bindWorkspace(goal.id,workspace.root,workspace.base)
+    if (!live()) return {outcome:'stopped'}
+    const before = await workspace.fingerprint()
+    const previousStamp = o.store.previousStamp(goal.id, round.sequence)
+    if (before.extra || before.stamp !== (previousStamp ?? emptyStamp)) return {outcome:'decision',reason:'工作区有未归属的改动。请先核对。'}
+    let attempt: Settlement | undefined
+    const {tool:broker,authorizeSnapshot} = makeGoalFileAccess({root:workspace.projectRoot,scope:definition.scope,provider,registeredProject:goal.project_path,
+      requestId:round.request_id,rules:o.rules,live,audit})
+    const verifiedConditions = () => definition.conditions.filter(condition => {
+      const test = /^文件 (\S+) 包含 (.+)$/.exec(condition)
+      if (!test) return false
+      try { return broker({tool:'Read',path:test[1]})?.includes(test[2]!) === true }
+      catch { return false }
+    })
+    const priorEvidence = await workspace.evidence(authorizeSnapshot)
+    async function verifyWorkspace() {
+      if ((await workspace.fingerprint()).stamp !== before.stamp) throw new GoalBlocked('decision','工作区有未归属的改动。请先核对。')
+    }
+    try { await verifyWorkspace() }
+    catch (error) { if (error instanceof GoalBlocked) return blocked(error)!; throw error }
+    const verifiedBefore = verifiedConditions()
+    if (!live()) return {outcome:'stopped'}
+    const previousEvidence = o.transport.auditFiles ? undefined : priorEvidence() || undefined
+    const previousReceipt = o.store.previousReceipt(round) ?? undefined
+    const response = await o.transport.run({requestId:round.request_id,original:goal.original,definition,previousEvidence,
+      readEvidence:priorEvidence,previousReceipt,verifyWorkspace,live,signal,tool:(request,mode) => {
+      if (attempt) throw new GoalBlocked('decision',attempt.reason!)
+      try { return broker(request,mode) }
+      catch (error) {
+        attempt = blocked(error) ?? {outcome:'decision',reason:'无法确认文件操作的边界。这一步已停。'}
+        throw error
+      }
+    }}).catch(error => {
+      if (error instanceof GoalBlocked) { attempt ??= blocked(error)!; return null }
+      throw error
+    })
+    if (signal.aborted) return {outcome:'stopped',receipt:response?.receipt}
+    const after = await workspace.fingerprint()
+    if (after.extra) attempt ??= {outcome:'decision',reason:'工作区出现未归属的文件。请先核对。'}
+    const readDiff = await workspace.evidence(authorizeSnapshot)
+    if (!live()) return {outcome:'stopped',receipt:response?.receipt}
+    const verified = verifiedConditions()
+    const evidence = JSON.stringify({diff:readDiff(),verified})
+    if (attempt) return {...attempt, evidence}
+    const localStamp = after.stamp
+    if (verified.length === definition.conditions.length) return {outcome:'achieved',reason:`做到了。我核对了 ${verified.length} 条文件条件。改动留给你看。`,receipt:response?.receipt,evidence,localStamp}
+    if (verified.some(condition => !verifiedBefore.includes(condition))) return {outcome:'progress',reason:`这轮核对了 ${verified.length} 条文件条件。其余条件还要看。`,receipt:response?.receipt,evidence,localStamp}
+    if (response?.review) return {outcome:'review', reason:'可以看了。请核对改动和完成条件。', receipt:response.receipt, evidence, localStamp}
+    return {outcome:'no_progress', reason:'这一轮没有可核对的完成证据。', receipt:response?.receipt, evidence, localStamp}
+  }
   return {
     provider, admit,
     recover: round => o.transport.recover(round.request_id),
     async run(goal, round, signal) {
-      const definition = o.store.definition(goal)
-      let workspace: Awaited<ReturnType<typeof prepareGoalWorkspace>>
-      const live = () => {
-        const current = o.store.row(goal.id)
-        return !signal.aborted && current?.state === 'running' && current.version === round.version && (definition.deadline ?? Infinity) > o.now() && admit(goal)
-      }
-      const blocked = (error: unknown): Settlement | null => error instanceof GoalBlocked ? {outcome:error.outcome,reason:error.message} : null
-      try {
-        workspace = await prepareGoalWorkspace({stateDir:o.stateDir,projectPath:goal.project_path,
-          matterId:goal.matter_id,previous:goal.workspace && goal.baseline ? {root:goal.workspace,base:goal.baseline} : null,signal})
-      } catch (error) {
-        return blocked(error) ?? {outcome:'decision',reason:'独立工作区没准备好。请核对目录和基线。'}
-      }
-      o.store.bindWorkspace(goal.id,workspace.root,workspace.base)
-      if (!live()) return {outcome:'stopped'}
-      const before = await workspace.fingerprint()
-      const previousStamp = o.store.previousStamp(goal.id, round.sequence)
-      if (before.extra || before.stamp !== (previousStamp ?? emptyStamp)) return {outcome:'decision',reason:'工作区有未归属的改动。请先核对。'}
-      let attempt: Settlement | undefined
-      const {tool:broker,authorizeSnapshot} = makeGoalFileAccess({root:workspace.projectRoot,scope:definition.scope,provider,registeredProject:goal.project_path,
-        requestId:round.request_id,rules:o.rules,live})
-      const verifiedConditions = () => definition.conditions.filter(condition => {
-        const test = /^文件 (\S+) 包含 (.+)$/.exec(condition)
-        if (!test) return false
-        try { return broker({tool:'Read',path:test[1]})?.includes(test[2]!) === true }
-        catch { return false }
-      })
-      const priorEvidence = await workspace.evidence(authorizeSnapshot)
-      const recheck = await workspace.fingerprint()
-      if (recheck.stamp !== before.stamp) return {outcome:'decision',reason:'工作区有未归属的改动。请先核对。'}
-      const verifiedBefore = verifiedConditions()
-      if (!live()) return {outcome:'stopped'}
-      const previousEvidence = priorEvidence() || undefined
-      const response = await o.transport.run({requestId:round.request_id,original:goal.original,definition,previousEvidence,signal,tool:request => {
-        if (attempt) throw new GoalBlocked('decision',attempt.reason!)
-        try { return broker(request) }
-        catch (error) {
-          attempt = blocked(error) ?? {outcome:'decision',reason:'无法确认文件操作的边界。这一步已停。'}
-          throw error
-        }
-      }}).catch(error => {
-        if (error instanceof GoalBlocked && attempt) return null
-        throw error
-      })
-      if (signal.aborted) return {outcome:'stopped',receipt:response?.receipt}
-      const after = await workspace.fingerprint()
-      if (after.extra) attempt ??= {outcome:'decision',reason:'工作区出现未归属的文件。请先核对。'}
-      const readDiff = await workspace.evidence(authorizeSnapshot)
-      if (!live()) return {outcome:'stopped',receipt:response?.receipt}
-      const verified = verifiedConditions()
-      const evidence = JSON.stringify({diff:readDiff(),verified})
-      if (attempt) return {...attempt, evidence}
-      const localStamp = after.stamp
-      if (verified.length === definition.conditions.length) return {outcome:'achieved',reason:`做到了。我核对了 ${verified.length} 条文件条件。改动留给你看。`,receipt:response?.receipt,evidence,localStamp}
-      if (verified.some(condition => !verifiedBefore.includes(condition))) return {outcome:'progress',reason:`这轮核对了 ${verified.length} 条文件条件。其余条件还要看。`,receipt:response?.receipt,evidence,localStamp}
-      if (response?.review) return {outcome:'review', reason:'可以看了。请核对改动和完成条件。', receipt:response.receipt, evidence, localStamp}
-      return {outcome:'no_progress', reason:'这一轮没有可核对的完成证据。', receipt:response?.receipt, evidence, localStamp}
+      const audit = o.transport.auditFiles ? startGoalAudit(o.stateDir,round.request_id) : undefined
+      return runRound(goal,round,signal,audit)
     },
   }
 }

@@ -214,6 +214,9 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
   const find = (owner: string, matterId: string) => db.query<GoalRow, [string, string]>('SELECT * FROM standing_goals WHERE owner=? AND matter_id=?').get(owner, matterId)
   const receipt = (id: number) => db.query<Pick<GoalRound,'request_id'|'sequence'|'version'> & {outcome: Outcome|null; receipt: string|null; evidence: string|null}, [number]>(
     'SELECT request_id,sequence,version,outcome,receipt,evidence FROM standing_goal_rounds WHERE goal_id=? ORDER BY sequence DESC LIMIT 1').get(id)
+  const previousReceipt = (round: GoalRound) => db.query<{outcome: Outcome; receipt: string | null}, [number, number, number]>(
+    'SELECT outcome,receipt FROM standing_goal_rounds WHERE goal_id=? AND version=? AND sequence=? AND settled_at IS NOT NULL'
+  ).get(round.goal_id,round.version,round.sequence - 1)
   function bindWorkspace(id: number, root: string, base: string) {
     db.query('UPDATE standing_goals SET workspace=?,baseline=? WHERE id=? AND workspace IS NULL').run(root, base, id)
   }
@@ -230,5 +233,5 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
     const goal = saved ? JSON.parse(saved.response) as StandingGoal : null
     return goal?.id === id ? goal : null
   }
-  return { bindWorkspace, previousStamp, operationReceipt, row, get, find, view, list, receipt, create, mutate, candidates, active, claim, reason, recordUncertain, settle, definition }
+  return { bindWorkspace, previousStamp, operationReceipt, row, get, find, view, list, receipt, previousReceipt, create, mutate, candidates, active, claim, reason, recordUncertain, settle, definition }
 }
