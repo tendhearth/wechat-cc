@@ -1,6 +1,6 @@
 import { TerminalLocationSchema, terminalLocationWire } from './terminal-location'
 import { permissionCwdWire, permissionDisplayWire } from './permission-display'
-import { NotebookChatReadRequest, NotebookChatReadResponse, NotebookJotRequest, NotebookJotResponse, NotebookPageResponse, NotebookUnseenResponse, NotebookSeenRequest, NotebookSeenResponse, NotebookPaperRequest, NotebookPaperResponse, NotebookStrikeRequest, NotebookStrikeResponse, NotebookWriteRequest, NotebookWriteResponse } from './notebook'
+import { NotebookDeleteRequest, NotebookDeleteResponse, NotebookDeletionsResponse, NotebookChatReadRequest, NotebookChatReadResponse, NotebookJotRequest, NotebookJotResponse, NotebookPageResponse, NotebookUnseenResponse, NotebookSeenRequest, NotebookSeenResponse, NotebookPaperRequest, NotebookPaperResponse, NotebookStrikeRequest, NotebookStrikeResponse, NotebookWriteRequest, NotebookWriteResponse } from './notebook'
 import { RosterResponse } from './roster'
 import { RecapSettingsRequest, RecapSettingsResponse, SessionRecap, PlaceOutlineRequest, PlaceOutlineRunResponse, LabsRequest, LabsResponse, PlaceMapPinRequest, PlaceMapResponse, PlaceHideRequest, PlaceMoveRequest, PlaceSeenRequest, PlacesResponse, PlaceWriteResponse } from './places'
 import { OptionalReplyMetadata } from './reply-attribution'
@@ -2539,6 +2539,7 @@ export const REQUEST_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/memory/topics/open': TopicOpenRequest,
   'POST /v1/matter/seen': z.object({ id: z.string().regex(/^[a-f0-9]{8}$/), surface: z.literal('desktop').optional() }).strict(),
   'POST /v1/notebook/write': NotebookWriteRequest,
+  'POST /v1/notebook/delete': NotebookDeleteRequest,
   'POST /v1/notebook/strike': NotebookStrikeRequest,
   'POST /v1/notebook/seen': NotebookSeenRequest,
   'POST /v1/notebook/paper': NotebookPaperRequest,
@@ -2771,7 +2772,9 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'GET /v1/roster': RosterResponse,
   'GET /v1/notebook': NotebookPageResponse,
   'GET /v1/notebook/unseen': NotebookUnseenResponse,
+  'GET /v1/notebook/deletions': NotebookDeletionsResponse,
   'POST /v1/notebook/write': NotebookWriteResponse,
+  'POST /v1/notebook/delete': NotebookDeleteResponse,
   'POST /v1/notebook/strike': NotebookStrikeResponse,
   'POST /v1/notebook/seen': NotebookSeenResponse,
   'POST /v1/notebook/paper': NotebookPaperResponse,

@@ -1,6 +1,6 @@
 {
   "_comment": "生成物,别手改:改 packages/protocol/src/routes.ts 后跑 bun run gen:routes",
-  "version": 34,
+  "version": 36,
   "tauri": [
     "GET /v1/access/list",
     "GET /v1/account",
@@ -296,11 +296,13 @@
   "ownerWorkspace": [
     "GET /v1/companion/thoughts",
     "GET /v1/notebook",
+    "GET /v1/notebook/deletions",
     "GET /v1/notebook/unseen",
     "POST /v1/knowledge/facts/find_facts",
     "POST /v1/knowledge/facts/set_fact_status",
     "POST /v1/knowledge/graph/top_contacts",
     "POST /v1/llm/keys",
+    "POST /v1/notebook/delete",
     "POST /v1/notebook/paper",
     "POST /v1/notebook/seen",
     "POST /v1/notebook/strike",

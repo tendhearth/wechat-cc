@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import type { NotebookEntryT } from '@wechat-cc/protocol'
 import { callNotebook } from '../daemon-client.js'
 import {
-  createNotebookQueue, NOTEBOOK_QUEUE_KEY, notebookDay, notebookDateLabel, notebookPenStyle, notebookPeriod, notebookSignaturePeriod,
+  createNotebookQueue, NOTEBOOK_CACHE_KEY, NOTEBOOK_DELETIONS_KEY, NOTEBOOK_QUEUE_KEY, notebookDeletionJournal, notebookDay, notebookDateLabel, notebookPenStyle, notebookPeriod, notebookSignaturePeriod,
 } from './notebook-state.js'
 
 describe('桌面本子', () => {
@@ -51,9 +52,11 @@ describe('桌面本子', () => {
     const transport = vi.fn().mockResolvedValue({})
     await callNotebook(transport, { day: '2026-11-04', fonts: 'kai,songItalic' })
     await callNotebook(transport, { action: 'strike', body: { id: 'sample', struck: true } })
+    await callNotebook(transport, { action: 'delete', body: { id: 'sample' } })
     expect(transport.mock.calls).toEqual([
       ['GET', '/v1/notebook?day=2026-11-04&fonts=kai%2CsongItalic'],
       ['POST', '/v1/notebook/strike', { id: 'sample', struck: true }],
+      ['POST', '/v1/notebook/delete', { id: 'sample' }],
     ])
   })
 
@@ -87,4 +90,59 @@ describe('桌面本子', () => {
     expect(reopened.entries()).toEqual([])
     expect(storage.getItem(NOTEBOOK_QUEUE_KEY)).toBe('[]')
   })
+
+  it('服务端确认旧写入已被删除时出队，不把那行重新画回来', async () => {
+    const send = vi.fn(async () => null)
+    const acknowledge = vi.fn()
+    const queue = createNotebookQueue(null, send, acknowledge)
+    queue.add({ clientId: 'deleted', body: '旧字', day: '2026-11-04', createdAt: 1 })
+    await queue.flush()
+    await queue.flush()
+    expect(queue.entries()).toEqual([])
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(acknowledge).not.toHaveBeenCalled()
+  })
+})
+
+it('replays interrupted localStorage cleanup for a deleted owner, reply and queued write', () => {
+  const items = new Map<string, string>()
+  let interrupted = true
+  const storage: Storage = {
+    get length() { return items.size },
+    key: index => [...items.keys()][index] ?? null,
+    clear: () => items.clear(),
+    getItem: key => items.get(key) ?? null,
+    setItem: (key, value) => {
+      if (interrupted && key === NOTEBOOK_CACHE_KEY) throw new Error('interrupted')
+      items.set(key, value)
+    },
+    removeItem: key => { items.delete(key) },
+  }
+  const reply = { id: 'reply', clientId: null, body: 'private reply' }
+  const retained = { id: 'other', clientId: null, body: 'other note' }
+  const queue = [{ clientId: 'deleted-write', body: 'private note' }, { clientId: 'offline', body: 'keep' }]
+  items.set(NOTEBOOK_CACHE_KEY, JSON.stringify({ entries: [reply, retained] }))
+  items.set(NOTEBOOK_QUEUE_KEY, JSON.stringify(queue))
+  const journal = notebookDeletionJournal(storage)
+  journal.add([
+    { id: 'owner', clientId: 'deleted-write', clearsPenReason: false },
+    { id: 'reply', clientId: null, clearsPenReason: false },
+  ])
+  journal.flush()
+  expect(items.has(NOTEBOOK_DELETIONS_KEY)).toBe(true)
+  interrupted = false
+  notebookDeletionJournal(storage).flush()
+  expect(items.has(NOTEBOOK_DELETIONS_KEY)).toBe(false)
+  expect(JSON.parse(items.get(NOTEBOOK_CACHE_KEY)!)).toEqual({ entries: [retained] })
+  expect(JSON.parse(items.get(NOTEBOOK_QUEUE_KEY)!)).toEqual([queue[1]])
+})
+
+it('shows the future-read wording and sets a separate delete style and explicit ruled line spacing', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
+  const css = readFileSync(new URL('../styles/notebook.css', import.meta.url), 'utf8')
+  expect(html).toContain('划掉的，CC 以后不会再读。')
+  expect(html).toContain('删掉后 CC 以后也读不到了。')
+  expect(css).toMatch(/button\[data-confirm\][^{]*\{[^}]*color: var\(--th-bad\);[^}]*font-weight: 500;/)
+  expect(css).toMatch(/\.notebook-text\s*\{[^}]*line-height: var\(--notebook-line\);/)
+  expect(css).toContain('--notebook-rule-offset: calc(var(--notebook-line) - 4px)')
 })

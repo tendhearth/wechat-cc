@@ -56,6 +56,11 @@ export async function readNotebookPage(read: (query: NotebookPageQueryT) => Prom
 
 export type PendingLine = { clientId: string; body: string; day?: string; createdAt: number }
 export const notebookLineKey = (entry: NotebookEntryT) => entry.clientId ?? entry.id
+export function notebookPenAfterDelete(pen: NotebookPenT, entry: NotebookEntryT): NotebookPenT {
+  return entry.author === 'cc' && entry.origin !== 'chat' && entry.refId === null && entry.body === pen.reason
+    ? { ...pen, reason: '' } : pen
+}
+
 export const NOTEBOOK_UNSAVED_MS = 5000
 
 export function notebookLines(entries: readonly NotebookEntryT[], pending: readonly PendingLine[], day?: string, today?: string) {
@@ -68,15 +73,17 @@ export function notebookLines(entries: readonly NotebookEntryT[], pending: reado
 
 export async function flushNotebookQueue(
   rows: readonly PendingLine[],
-  send: (input: { body: string; clientId: string }) => Promise<NotebookEntryT>,
+  send: (input: { body: string; clientId: string }) => Promise<NotebookEntryT | null>,
   acknowledge: (entry: NotebookEntryT) => void | Promise<void>,
   active: () => boolean = () => true,
+  discard?: (clientId: string) => void,
 ) {
   for (const { body, clientId } of rows) {
     if (!active()) return
     try {
       const entry = await send({ body, clientId })
-      if (entry.clientId === clientId) await acknowledge(entry)
+      if (entry === null) discard?.(clientId)
+      else if (entry.clientId === clientId) await acknowledge(entry)
     } catch { /* The next flush will reuse the same clientId. */ }
   }
 }

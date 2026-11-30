@@ -180,7 +180,9 @@ export interface Backend {
   notebookPage(query: NotebookPageQueryT): Promise<NotebookPageResponseT>
   notebookUnseen(): Promise<string | undefined>
   notebookSeen(ids: string[]): Promise<void>
-  notebookWrite(input: { body: string; clientId: string }): Promise<NotebookEntryT>
+  notebookWrite(input: { body: string; clientId: string }): Promise<NotebookEntryT | null>
+  notebookDelete(id: string): Promise<import('@wechat-cc/protocol').NotebookDeletionT[] | undefined>
+  notebookDeletions(after: number): Promise<import('@wechat-cc/protocol').NotebookDeletionsResponseT | undefined>
   notebookStrike(id: string, struck: boolean): Promise<void>
   notebookPaper(paper: NotebookPaperT): Promise<NotebookPaperT>
   memory(): Promise<MemoryViewT>

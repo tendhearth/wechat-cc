@@ -1,8 +1,8 @@
 // @ts-check
-import { callNotebook } from '../daemon-client.js'
+import { V1, callNotebook, v1 } from '../daemon-client.js'
 import {
   NOTEBOOK_CACHE_KEY, createNotebookQueue, notebookDay, notebookDateLabel, NOTEBOOK_FONT_KEYS, notebookPenFamily, notebookPenStyle,
-  notebookSignaturePeriod, readNotebookStorage, writeNotebookStorage,
+  notebookDeletionEffects, notebookDeletionJournal, notebookSignaturePeriod, readNotebookStorage, writeNotebookStorage,
 } from './notebook-state.js'
 
 /** @typedef {import('@wechat-cc/protocol').NotebookPageResponseT} NotebookPage */
@@ -17,7 +17,7 @@ const DEFAULT_PEN = /** @type {const} */ ({ font: 'kai', ink: 'blueBlack', reaso
 /**
  * @param {HTMLElement} host
  * @param {Parameters<typeof callNotebook>[0]} transport
- * @param {Pick<ReturnType<typeof import("./notebook-mail.js").mountNotebookMail>, "markSeen" | "wrote">} [mail]
+ * @param {Pick<ReturnType<typeof import("./notebook-mail.js").mountNotebookMail>, "markSeen" | "wrote" | "refresh">} [mail]
  */
 export function mountNotebook(host, transport, mail) {
   const input = /** @type {HTMLTextAreaElement} */ (host.querySelector('#notebook-write'))
@@ -27,10 +27,31 @@ export function mountNotebook(host, transport, mail) {
   const prev = /** @type {HTMLButtonElement} */ (host.querySelector('#notebook-prev'))
   const next = /** @type {HTMLButtonElement} */ (host.querySelector('#notebook-next'))
   const back = /** @type {HTMLButtonElement} */ (host.querySelector('#notebook-today'))
-  const paperButton = /** @type {HTMLButtonElement} */ (host.querySelector('#notebook-paper'))
+  const paperButtons = host.querySelectorAll('#notebook-paper button')
+  const deleteDialog = /** @type {HTMLDialogElement} */ (host.querySelector('#notebook-delete-confirm'))
+  const deleteConfirm = /** @type {HTMLButtonElement} */ (deleteDialog.querySelector('[data-confirm]'))
+  const deleteCascade = /** @type {HTMLElement} */ (deleteDialog.querySelector('[data-cascade]'))
+  const deleteError = /** @type {HTMLElement} */ (deleteDialog.querySelector('[data-error]'))
+  /** @type {Pick<NotebookEntry, 'id' | 'author' | 'clientId'> & { clearsPenReason: boolean } | undefined} */
+  let toDelete
   /** @type {Storage | null} */
   let storage = null
   try { storage = window.localStorage } catch { /* Keep writing in memory. */ }
+
+  const deletionJournal = notebookDeletionJournal(storage)
+  const startupDeletions = deletionJournal.effects()
+  deletionJournal.flush()
+  let deletionCursor = 0
+  let penReasonRevision = 0
+  /** @type {Promise<void> | undefined} */
+  let deletionSync
+  /** @type {Set<string>} */
+  const deletedIds = new Set()
+  /** @type {Set<string>} */
+  const deletedClients = new Set(startupDeletions.clients)
+  /** @param {NotebookEntry} row */
+  const keepEntry = row => startupDeletions.keep(row) && !deletedIds.has(row.id)
+    && (row.clientId === null || !deletedClients.has(row.clientId))
 
   let initialized = false
   let active = false
@@ -186,7 +207,8 @@ export function mountNotebook(host, transport, mail) {
   }
 
   const queue = createNotebookQueue(storage, async body => {
-    const reply = /** @type {{ entry: NotebookEntry }} */ (await callNotebook(transport, { action: 'write', body }))
+    const reply = /** @type {{ entry: NotebookEntry } | { deleted: true }} */ (await callNotebook(transport, { action: 'write', body }))
+    if (reply && 'deleted' in reply) return null
     return reply?.entry
   }, (pending, entry) => {
     mail?.wrote?.()
@@ -203,6 +225,44 @@ export function mountNotebook(host, transport, mail) {
     save()
     render()
   })
+
+  for (const id of deletedClients) queue.discard(id)
+
+  /** @param {readonly import('@wechat-cc/protocol').NotebookDeletionT[]} deleted */
+  function applyDeletions(deleted) {
+    if (!deleted.length) return
+    deletionJournal.add(deleted)
+    deletionJournal.flush()
+    const { clients, clearsPenReason } = notebookDeletionEffects(deleted)
+    for (const row of deleted) if (row.id) deletedIds.add(row.id)
+    for (const id of clients) {
+      deletedClients.add(id)
+      queue.discard(id)
+    }
+    if (clearsPenReason) {
+      penReasonRevision++
+      pen = { ...pen, reason: '' }
+    }
+    for (const [day, entries] of pages) pages.set(day, entries.filter(keepEntry))
+    render()
+  }
+
+  function syncDeletions() {
+    return deletionSync ??= (async () => {
+      for (;;) {
+        const result = /** @type {import('@wechat-cc/protocol').NotebookDeletionsResponseT} */ (
+          await v1(transport, V1.notebook.deletions, { query: { after: deletionCursor } }))
+        if (!Array.isArray(result?.deleted) || !Number.isSafeInteger(result.nextAfter)) return
+        const { deleted, nextAfter, more } = result
+        applyDeletions(deleted)
+        if (!more || nextAfter <= deletionCursor) {
+          deletionCursor = nextAfter
+          return
+        }
+        deletionCursor = nextAfter
+      }
+    })().catch(() => {}).finally(() => { deletionSync = undefined })
+  }
 
   function atBottom() {
     return scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2
@@ -245,9 +305,33 @@ export function mountNotebook(host, transport, mail) {
     const text = document.createElement('p')
     text.className = 'notebook-text'
     text.textContent = entry.body
+    const line = document.createElement('div')
+    line.className = 'notebook-line'
+    line.append(text)
+    node.append(line)
+    if (!pending) {
+      const actions = document.createElement('div')
+      actions.className = 'notebook-actions'
+      if (entry.author === 'owner') {
+        const strikeButton = button(entry.struckAt === null ? '划掉' : '恢复', () => void strike(entry))
+        strikeButton.className = 'notebook-strike'
+        actions.append(strikeButton)
+      }
+      const deleteButton = button('删除', () => {
+        if (deleteConfirm.disabled || deleteDialog.open) return
+        const { id, author, clientId } = entry
+        toDelete = { id, author, clientId,
+          clearsPenReason: author === 'cc' && entry.origin !== 'chat' && entry.refId === null && entry.body === pen.reason }
+        deleteCascade.hidden = entry.author !== 'owner'
+        deleteError.hidden = true
+        deleteDialog.showModal()
+      })
+      deleteButton.className = 'notebook-delete'
+      actions.append(deleteButton)
+      line.append(actions)
+    }
     if (entry.author === 'cc') {
       Object.assign(node.style, notebookPenStyle(pen, penLoaded))
-      node.append(text)
       if (period) {
         const signature = document.createElement('div')
         signature.className = 'notebook-meta'
@@ -263,22 +347,11 @@ export function mountNotebook(host, transport, mail) {
         line.append(button(label, () => showDay(refDay, id)))
         node.append(line)
       }
-    } else {
-      const line = document.createElement('div')
-      line.className = 'notebook-owner-line'
-      line.append(text)
-      if (!pending) {
-        const strikeButton = button(entry.struckAt === null ? '划掉' : '恢复', () => void strike(entry))
-        strikeButton.className = 'notebook-strike'
-        line.append(strikeButton)
-      }
-      node.append(line)
-      if (overdue) {
-        const status = document.createElement('div')
-        status.className = 'notebook-pending'
-        status.textContent = '还没存上'
-        node.append(status)
-      }
+    } else if (overdue) {
+      const status = document.createElement('div')
+      status.className = 'notebook-pending'
+      status.textContent = '还没存上'
+      node.append(status)
     }
     return node
   }
@@ -300,7 +373,7 @@ export function mountNotebook(host, transport, mail) {
     const inputWasHidden = input.hidden
     input.hidden = day !== today
     host.dataset.paper = paper
-    paperButton.textContent = paper === 'ruled' ? '换成白纸' : '换成横线'
+    for (const button of paperButtons) button.setAttribute('aria-pressed', String(button.getAttribute('data-paper') === paper))
 
     // Keep the owner's page writable while the chosen face loads. Insert CC's
     // rows only when their final face (or the italic fallback) is ready.
@@ -370,14 +443,15 @@ export function mountNotebook(host, transport, mail) {
   async function refresh(target, keepDay = false) {
     const token = view
     const stamp = revision
+    const penStamp = penReasonRevision
     const selected = day
     try {
-      const data = await readDay(selected)
+      const data = await readDay(selected).finally(syncDeletions)
       if (!active || token !== view) return
       if (stamp !== revision) return void refresh(target, keepDay)
-      pages.set(data.day, data.entries.filter(entry => entry.day === data.day))
+      pages.set(data.day, data.entries.filter(entry => entry.day === data.day && keepEntry(entry)))
       days = [...data.days].sort()
-      pen = data.pen ?? DEFAULT_PEN
+      pen = penStamp === penReasonRevision ? data.pen ?? DEFAULT_PEN : { ...(data.pen ?? DEFAULT_PEN), reason: '' }
       penPending = data.penPending
       if (!changingPaper) paper = data.paper
       const wasToday = day === today
@@ -458,12 +532,38 @@ export function mountNotebook(host, transport, mail) {
     finally { striking.delete(entry.id) }
   }
 
-  paperButton.addEventListener('click', async () => {
-    if (changingPaper) return
+  deleteConfirm.addEventListener('click', async () => {
+    const entry = toDelete
+    if (!entry || deleteConfirm.disabled) return
+    deleteConfirm.disabled = true
+    deleteError.hidden = true
+    try {
+      const result = /** @type {import('@wechat-cc/protocol').NotebookDeleteResponseT} */ (
+        await callNotebook(transport, { action: 'delete', body: { id: entry.id } }))
+      if (result?.ok !== true) throw new Error('Notebook delete failed')
+      revision++
+      const legacy = () => [
+        { id: entry.id, clientId: entry.clientId, clearsPenReason: entry.clearsPenReason },
+        ...[...pages.values()].flat().filter(row => entry.author === 'owner' && row.refId === entry.id)
+          .map(row => ({ id: row.id, clientId: row.clientId, clearsPenReason: false })),
+      ]
+      applyDeletions(result.deleted?.length ? result.deleted : legacy())
+      deleteDialog.close()
+      save()
+      render()
+      void refresh()
+      mail?.refresh()
+    } catch { deleteError.hidden = false }
+    finally { deleteConfirm.disabled = false }
+  })
+
+  for (const button of paperButtons) button.addEventListener('click', async () => {
+    const nextPaper = button.getAttribute('data-paper')
+    if (changingPaper || nextPaper === paper || (nextPaper !== 'plain' && nextPaper !== 'ruled')) return
     changingPaper = true
     try {
       const result = /** @type {{ paper: NotebookPaper }} */ (await callNotebook(transport, {
-        action: 'paper', body: { paper: paper === 'ruled' ? 'plain' : 'ruled' },
+        action: 'paper', body: { paper: nextPaper },
       }))
       if (result?.paper !== 'plain' && result?.paper !== 'ruled') return
       revision++
@@ -475,6 +575,7 @@ export function mountNotebook(host, transport, mail) {
   })
 
   async function retry() {
+    deletionJournal.flush()
     await queue.flush()
     render()
   }
@@ -547,13 +648,13 @@ export function mountNotebook(host, transport, mail) {
           days = cached.days
           paper = cached.paper
           timeZone = cached.timeZone
-          pen = cached.pen ?? DEFAULT_PEN
+          pen = startupDeletions.clearsPenReason ? { ...(cached.pen ?? DEFAULT_PEN), reason: '' } : cached.pen ?? DEFAULT_PEN
           penPending = cached.penPending ?? !cached.pen
           if (cached.today) {
             today = cached.today
             knowsToday = true
           }
-          pages.set(day, cached.entries.map(entry => ({ ...entry, day: entry.day ?? day })))
+          pages.set(day, cached.entries.filter(keepEntry).map(entry => ({ ...entry, day: entry.day ?? day })))
         }
       }
       syncOfflineDate()

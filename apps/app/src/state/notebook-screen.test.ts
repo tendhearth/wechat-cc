@@ -17,6 +17,7 @@ const fonts = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   files: new Map<string, string>(),
 }))
+const textLayout = vi.hoisted(() => ({ fontScale: 1, lines: undefined as string[] | undefined }))
 const route = vi.hoisted(() => ({ day: undefined as string | undefined, push: vi.fn() }))
 type Geometry = {
   onLayout?: (event: { nativeEvent: { layout: { y: number; height: number } } }) => void
@@ -43,8 +44,21 @@ vi.mock('react-native', async () => {
   }
   return {
     ...native,
+    useWindowDimensions: () => ({ ...native.useWindowDimensions(), fontScale: textLayout.fontScale }),
+    Text: ({ onTextLayout, ...props }: Parameters<typeof native.Text>[0]) => {
+      useLayoutEffect(() => {
+        if (textLayout.lines) onTextLayout?.({ nativeEvent: { lines: textLayout.lines.map(text => ({ text })) } })
+      }, [onTextLayout])
+      return createElement(native.Text, props)
+    },
     View: LayoutView,
     ScrollView: LayoutView,
+    Pressable: ({ onLayout, onLongPress, ...props }: Geometry & { onLongPress?: () => void } & Record<string, unknown>) => {
+      const ref = useRef<HTMLDivElement>(null)
+      useLayoutEffect(() => { if (ref.current) geometry.set(ref.current, { onLayout }) })
+      const pressable = createElement(native.Pressable, props)
+      return onLayout || onLongPress ? createElement('div', { ref, onContextMenu: onLongPress }, pressable) : pressable
+    },
     Keyboard: { addListener: () => ({ remove() {} }), dismiss: vi.fn() },
     StyleSheet: { create: (styles: unknown) => styles, absoluteFill: {} },
     TextInput: ({ testID, autoFocus, value }: { testID: string; autoFocus?: boolean; value: string }) =>
@@ -70,6 +84,8 @@ afterEach(async () => {
   fonts.loaded.clear()
   fonts.files.clear()
   route.day = undefined
+  textLayout.fontScale = 1
+  textLayout.lines = undefined
   route.push.mockClear()
   resetHost()
   vi.unstubAllGlobals()
@@ -77,6 +93,59 @@ afterEach(async () => {
 
 const body = '你上回说想在河边坐一会儿。我也记得。'
 const ccLine = 'notebook-cc-line'
+
+it('switches paper by labeled icons and confirms deletion of owner and CC lines', async () => {
+  vi.useFakeTimers()
+  fonts.loaded.add('THPenKai-Regular')
+  const demo = makeDemoBackend({ now: () => Date.parse('2026-11-22'), lang: 'en' })
+  const notebookDelete = vi.fn(demo.notebookDelete)
+  const { default: Notebook } = await import('../app/notebook')
+  const ui = await mount(withProviders(createElement(Fragment, null, createElement(NotebookCache), createElement(Notebook)),
+    { backend: { ...demo, notebookDelete }, lang: 'en' }))
+  const click = (id: string) => act(async () => { ui.byId(id).click() })
+  const longPress = (id: string) => act(async () => {
+    ui.byId(id).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+  })
+  const escape = () => act(async () => {
+    ui.byId('notebook-delete-confirm').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  const [owner, reply] = (await demo.notebookPage({})).entries
+  expect(ui.byId('notebook-ruled-paper').getAttribute('aria-selected')).toBe('true')
+  expect(ui.byId('notebook-plain-paper').getAttribute('aria-label')).toBe('Switch to blank paper')
+  await click('notebook-plain-paper')
+  expect(ui.byId('notebook-plain-paper').getAttribute('aria-selected')).toBe('true')
+  await click('notebook-ruled-paper')
+  expect(ui.byId('notebook-ruled-paper').getAttribute('aria-selected')).toBe('true')
+
+  await longPress('notebook-owner-line')
+  await click('notebook-delete')
+  expect(ui.container.textContent).toContain('CC’s replies to this line will be deleted too.')
+  const confirm = ui.byId('notebook-delete-confirm').querySelector('span')!
+  const cancel = ui.container.querySelector('button[aria-label="Cancel"]:has(span) span')!
+  const confirmStyle = JSON.parse(confirm.getAttribute('data-style')!)
+  const cancelStyle = JSON.parse(cancel.getAttribute('data-style')!)
+  expect(confirmStyle.fontSize).toBeGreaterThan(cancelStyle.fontSize)
+  expect(confirmStyle.color).not.toBe(cancelStyle.color)
+  expect(notebookDelete).not.toHaveBeenCalled()
+  await escape()
+  expect(ui.byId('notebook-owner-line')).toBeTruthy()
+  expect(notebookDelete).not.toHaveBeenCalled()
+  await longPress('notebook-owner-line')
+  await click('notebook-delete')
+  await click('notebook-delete-confirm')
+  expect(notebookDelete).toHaveBeenCalledExactlyOnceWith(owner!.id)
+  expect(ui.byId('notebook-owner-line')).toBeNull()
+  expect(ui.byId(ccLine)).toBeTruthy()
+
+  await longPress(ccLine)
+  await click('notebook-delete')
+  expect(ui.container.textContent).toContain('Delete this line?')
+  expect(ui.container.textContent).not.toContain('CC’s replies to this line will be deleted too.')
+  expect(notebookDelete).toHaveBeenCalledTimes(1)
+  await click('notebook-delete-confirm')
+  expect(notebookDelete).toHaveBeenLastCalledWith(reply!.id)
+  expect(ui.byId(ccLine)).toBeNull()
+})
 
 it('shows the demo CC message in slanted Song after 1.5s, then swaps to Kai when it loads', async () => {
   vi.useFakeTimers()
@@ -176,6 +245,8 @@ it('leaves the chosen day alone on an ordinary open (no reply date in the route)
 
   // 平时再打开(路由上没有日期):不许把选中的那一天清回今天。
   route.day = undefined
+  textLayout.fontScale = 1
+  textLayout.lines = undefined
   read.mockClear()
   vi.useFakeTimers()
   vi.stubGlobal('requestAnimationFrame', (callback: () => void) => setTimeout(callback, 1))
@@ -280,4 +351,28 @@ it('registers each pen with useFonts and in the native bundle under its PostScri
     }
     expect([...postScriptNames]).toEqual([family])
   }
+})
+
+it('keeps two CC lines and the owner text on the ruled paper grid at larger text size', async () => {
+  vi.useFakeTimers()
+  textLayout.fontScale = 1.25
+  textLayout.lines = ['第一行', '第二行']
+  const demo = makeDemoBackend({ lang: 'zh-Hans' })
+  const { default: Notebook } = await import('../app/notebook')
+  const ui = await mount(withProviders(createElement(Fragment, null, createElement(NotebookCache), createElement(Notebook)),
+    { backend: demo, lang: 'zh-Hans' }))
+  expect(ui.container.textContent).toContain('划掉的，CC 以后不会再读。')
+  await advance(1500)
+  const sheet = ui.byId('notebook-sheet')
+  await act(async () => geometry.get(sheet.parentElement!)?.onLayout?.({ nativeEvent: { layout: { y: 0, height: 180 } } }))
+  const rules = ui.byId('notebook-rules')
+  const tops = Array.from(rules.children, el => JSON.parse(el.getAttribute('data-style')!).top)
+  expect(tops).toEqual([40, 85, 130, 175])
+  expect(ui.style('notebook-owner-line')).toMatchObject({ lineHeight: 36, includeFontPadding: false })
+  expect(ui.style(ccLine).height).toBe(90)
+  const ccLines = Array.from(ui.byId(ccLine).querySelectorAll('span'), el => JSON.parse(el.getAttribute('data-style')!))
+  expect(ccLines.slice(-2).map(style => [style.lineHeight, style.top])).toEqual([[36, 0], [36, 45]])
+  await act(async () => ui.byId('notebook-owner-line').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })))
+  await act(async () => ui.byId('notebook-delete').click())
+  expect(ui.container.textContent).toContain('删掉后 CC 以后也读不到了。')
 })

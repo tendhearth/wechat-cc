@@ -22,3 +22,6 @@ refresh = refresh-cw, alert = circle-alert; remaining names use the correspondin
 
 The App's globe and lock use locally drawn outlines with the same 24pt canvas,
 1.65pt strokes, rounded ends and transparent 4× PNG export.
+
+The notebook uses File and FileText from the same pinned Lucide package, exported
+as transparent PNGs at the same size and stroke width.
