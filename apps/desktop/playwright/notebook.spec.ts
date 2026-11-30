@@ -436,7 +436,9 @@ test('同日同一时段的连续 CC 留言只在末条落款，引用各自保�
     await expect(cc.nth(index).getByRole('button', { name: '接着你 10 月 28 日那一条' })).toBeVisible()
   }
   await expect(cc.nth(2).getByRole('button', { name: '接着你上面那一条' })).toBeVisible()
-  await expect(cc.nth(3).getByRole('button')).toHaveCount(0)
+  // 换了时段的那条没有「接着…」;CC 的行现在多了删除(11-30),所以只断言没有引用按钮
+  await expect(cc.nth(3).getByRole('button', { name: /^接着/ })).toHaveCount(0)
+  await expect(cc.nth(3).getByRole('button', { name: '删除', exact: true })).toHaveCount(1)
 })
 
 for (const width of [1280, 760]) {
