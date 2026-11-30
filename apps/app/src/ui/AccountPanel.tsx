@@ -3,8 +3,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Alert, AppState, Linking, Platform, View } from 'react-native'
 import { alignComputers } from '../account/client'
 import { useAccountSurface } from '../account/native'
-import type { AccountSession } from '../account/session'
-import { t } from '../i18n'
+import { formatCodeRemaining, type AccountSession } from '../account/session'
+import { t, type Lang } from '../i18n'
 import { useLang } from '../i18n/useLang'
 import { useSession } from '../state/session'
 import { Button } from './Button'
@@ -19,6 +19,14 @@ export function AccountPanel() {
   const { session, openBrowser } = useAccountSurface()
   if (!session) return <Txt role="meta" tone="inkSoft">{t(lang, 'account.unavailable')}</Txt>
   return <AccountContents session={session} openBrowser={openBrowser} />
+}
+
+/** 设备短码的倒计时。每秒走一格:用户看得到码还剩多久;也让 App 在这一页上不会空闲到停住登录的后续步骤
+ *  (mini 的 Maestro:点「打开浏览器」后什么都不动,登录就一直停在短码页;页面上有任何每秒的更新就不会)。 */
+function CodeCountdown({ expiresAt, lang }: { expiresAt: number; lang: Lang }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id) }, [])
+  return <Txt testID="account-code-expires" role="meta" tone="inkSoft">{t(lang, 'account.codeExpires', { time: formatCodeRemaining(expiresAt - now) })}</Txt>
 }
 
 function AccountContents({ session, openBrowser }: { session: AccountSession; openBrowser?: (url: string) => Promise<unknown> }) {
@@ -85,6 +93,7 @@ function AccountContents({ session, openBrowser }: { session: AccountSession; op
     {state.phase === 'device' ? <>
       <Txt role="meta" tone="inkSoft">{t(lang, 'account.browserInstructions')}</Txt>
       <Txt testID="account-device-code" role="code" selectable>{state.userCode}</Txt>
+      {state.codeExpiresAt ? <CodeCountdown expiresAt={state.codeExpiresAt} lang={lang} /> : null}
       {state.browserOpened ? <Txt testID="account-device-waiting" role="meta" tone="inkSoft">{t(lang, 'account.waiting')}</Txt> : null}
       <Button kind="primary" testID="account-open-browser" label={t(lang, 'account.openBrowser')}
         onPress={() => void session.openBrowser(openBrowser ?? systemBrowser)} />

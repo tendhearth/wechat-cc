@@ -319,6 +319,7 @@ const en = {
   'account.browserSignIn': 'Sign in with Google or email',
   'account.browserInstructions': 'In your browser, sign in and enter this code to confirm.',
   'account.openBrowser': 'Open browser',
+  'account.codeExpires': 'This code expires in {time}.',
   'account.waiting': 'After you confirm in the browser, come back here.',
   'account.starting': 'Getting sign-in ready…',
   'account.loading': 'Loading…',

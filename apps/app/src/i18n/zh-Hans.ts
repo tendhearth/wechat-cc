@@ -321,6 +321,7 @@ const zh: Record<keyof typeof en, string> = {
   'account.browserSignIn': '用 Google 或邮箱登录',
   'account.browserInstructions': '在浏览器里登录，再输入这个短码确认。',
   'account.openBrowser': '打开浏览器',
+  'account.codeExpires': '短码 {time} 后失效。',
   'account.waiting': '在浏览器里确认后，回到这里。',
   'account.starting': '正在准备登录…',
   'account.loading': '正在读取…',

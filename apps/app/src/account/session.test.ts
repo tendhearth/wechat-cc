@@ -1,7 +1,7 @@
 import { b64uEncode } from '@wechat-cc/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ACCOUNT_ORIGIN, makeAccountClient, type AccountFetch } from './client'
-import { AccountSession, SESSION_KEY } from './session'
+import { AccountSession, SESSION_KEY, formatCodeRemaining } from './session'
 
 const origin = ACCOUNT_ORIGIN
 const accountId = 'u_test'
@@ -71,6 +71,23 @@ async function openDevice(session: AccountSession) {
 
 beforeEach(() => vi.useFakeTimers({ now: 1_700_000_000_000 }))
 afterEach(() => vi.useRealTimers())
+
+describe('设备短码倒计时', () => {
+  it('publishes the code deadline with the device phase and formats the remaining time', async () => {
+    const { session } = fixture()
+    await session.initialize()
+    session.setForeground(true)
+    await session.startDeviceLogin()
+    const shown = session.getSnapshot()
+    expect(shown.phase).toBe('device')
+    expect(shown.codeExpiresAt).toBeGreaterThan(Date.now())
+    await session.openBrowser(async () => {})
+    expect(session.getSnapshot().codeExpiresAt).toBe(shown.codeExpiresAt)
+    expect(formatCodeRemaining(299_001)).toBe('5:00')
+    expect(formatCodeRemaining(61_000)).toBe('1:01')
+    expect(formatCodeRemaining(-5)).toBe('0:00')
+  })
+})
 
 describe('foreground device authorization', () => {
   it('waits for browser sign-in and the next eligible foreground poll', async () => {
