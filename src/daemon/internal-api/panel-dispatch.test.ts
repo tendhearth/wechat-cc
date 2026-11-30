@@ -144,7 +144,7 @@ it('keeps all desktop account routes off the phone panel and outside guest and s
     late: () => () => null,
     log: () => {},
     own: () => {},
-    interval: () => {},
+    interval: () => () => {},
     onStart: () => {},
   })
   const device = await pairDevice()

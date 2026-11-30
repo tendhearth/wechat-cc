@@ -36,6 +36,8 @@ export const migration: Migration = db => {
       elapsed_ms INTEGER,
       receipt TEXT,
       evidence TEXT,
+      local_stamp TEXT,
+      reconcile_required INTEGER NOT NULL DEFAULT 0,
       outcome TEXT,
       UNIQUE(goal_id, sequence)
     );

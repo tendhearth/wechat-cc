@@ -1246,3 +1246,14 @@ describe('Workbench internal HTTP API', () => {
   })
 
 })
+
+it('old workbench list omits goal discovery until explicitly enabled for the operator', async () => {
+  let enabled = false
+  const tasks = {tasks:[]}
+  const list = workbenchRoutes({workbench:{list:()=>tasks} as never,standingGoals:()=>enabled})['GET /v1/workbench']!
+  const operator = {tier:'admin',origin:'operator'} as const
+  expect(await list(new URLSearchParams(),null,operator)).toEqual({status:200,body:tasks})
+  enabled = true
+  expect(await list(new URLSearchParams(),null,operator)).toEqual({status:200,body:{...tasks,standingGoals:true}})
+  expect(await list(new URLSearchParams(),null,{tier:'admin',origin:'session'})).toEqual({status:200,body:tasks})
+})

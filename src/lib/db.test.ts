@@ -1788,3 +1788,15 @@ it('v127 replays v126 write IDs into deletion sync without touching surviving en
     expect(db.query('SELECT id, body FROM notebook_entries').all()).toEqual([{ id: 'survivor', body: 'present' }])
   } finally { db.close() }
 })
+
+it('v128 adds empty standing goals without promoting existing matters', () => {
+  const db = migratedTo(127)
+  try {
+    db.query("INSERT INTO matters(id,kind,title,owner_chat_id,created_at,updated_at) VALUES('deadbeef','task','旧事项','owner',1,2)").run()
+    runMigrations(db,migrations)
+    expect(db.query('SELECT id,title FROM matters WHERE id=?').get('deadbeef')).toEqual({id:'deadbeef',title:'旧事项'})
+    expect(db.query('SELECT * FROM standing_goals').all()).toEqual([])
+    expect(db.query('SELECT * FROM standing_goal_rounds').all()).toEqual([])
+    expect(db.query('PRAGMA foreign_key_check').all()).toEqual([])
+  } finally { db.close() }
+})

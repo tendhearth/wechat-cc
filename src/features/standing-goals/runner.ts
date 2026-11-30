@@ -29,16 +29,28 @@ export function makeGoalRunner(o: {
   function finish(round: GoalRound, result: Settlement) {
     if (!o.store.settle(round, result)) return
     const goal = o.store.row(round.goal_id)
-    if (goal?.version === round.version && goal.reason && ['decision','review','achieved','paused'].includes(goal.state)) o.notify?.(goal, round)
+    if (o.enabled() && goal?.version === round.version && goal.reason && ['decision','review','achieved','paused'].includes(goal.state)) o.notify?.(goal, round)
   }
 
   function interrupt() {
     if (running && (!current(running.round) || !o.enabled())) running.abort.abort()
   }
 
+  async function stopWhenDisabled() {
+    if (!o.enabled() && running) {
+      running.abort.abort()
+      await running.done
+    }
+  }
+
   async function settleRecovered(round: GoalRound, driver?: StandingGoalDriver) {
     const found = await driver?.recover(round).catch(() => 'unknown')
-    if (found && typeof found === 'object' && found.outcome !== 'uncertain') {
+    if (!o.enabled() || stopped) return false
+    if (round.reconcile_required || !found || found === 'unknown' || (typeof found === 'object' && found.outcome === 'uncertain')) {
+      o.store.recordUncertain(round, typeof found === 'object' ? found : undefined)
+      return false
+    }
+    if (typeof found === 'object') {
       finish(round, found)
       return true
     }
@@ -64,12 +76,14 @@ export function makeGoalRunner(o: {
         result = {...result, outcome: 'stopped', reason: '这一轮已停，改动留在工作区。'}
       }
       if (result.outcome === 'uncertain') {
+        o.store.recordUncertain(round, result)
         const fresh = o.store.row(g.id)
         if (fresh?.version === round.version) o.store.reason(fresh, 'paused', '还没确认执行者已退出。工作区留待核对。')
       } else {
         finish(round, result)
       }
     }).catch(() => {
+      o.store.recordUncertain(round)
       const fresh = o.store.row(g.id)
       if (fresh?.version === round.version) o.store.reason(fresh, 'paused', '没拿到这一轮的回执。工作区留待核对。')
     }).finally(() => {
@@ -80,7 +94,7 @@ export function makeGoalRunner(o: {
   }
 
   async function tickOnce() {
-    if (stopped) return
+    if (stopped || !o.enabled()) return
     interrupt()
     if (running) {
       const goal = current(running.round)
@@ -89,10 +103,12 @@ export function makeGoalRunner(o: {
     }
     const pending = o.store.active()
     if (pending) {
-      const goal = o.store.row(pending.goal_id)!
+      const goal = o.store.row(pending.goal_id)
+      if (!goal || goal.owner !== o.owner()) return
       const driver = o.driver(goal)
       if (!await settleRecovered(pending, driver)) {
-        if (goal.state === 'running') o.store.reason(goal, 'paused', '重启后没找到可确认的回执。工作区留待核对。')
+        const fresh = current(pending)
+        if (fresh && o.enabled() && !stopped) o.store.reason(fresh, 'paused', '重启后没找到可确认的回执。工作区留待核对。')
         return
       }
       if (!o.store.active()) return
@@ -115,18 +131,17 @@ export function makeGoalRunner(o: {
     if (!candidates.length || !await o.idle() || stopped || !o.enabled() || owner !== o.owner()) return
     for (const goal of candidates) {
       const driver = o.driver(goal)
-      if (!driver || (goal.executor && goal.executor !== driver.provider)) {
-        o.store.reason(goal, 'queued', '等能安全跑后台目标的执行者。')
-        continue
-      }
+      if (!driver || (goal.executor && goal.executor !== driver.provider)) continue
       if (!driver.admit(goal)) continue
       const round = o.store.claim(goal, driver.provider)
       if (round) { dispatch(goal, round, driver); return }
     }
   }
   return {
-    interrupt,
+    interrupt, stopWhenDisabled,
+    writerActive: (round: GoalRound) => running?.round.request_id === round.request_id,
     tick() {
+      if (!o.enabled()) return stopWhenDisabled()
       if (!ticking) ticking = tickOnce().catch(() => log('GOALS', '目标暂未能核对，下次再看。')).finally(() => { ticking = undefined })
       return ticking
     },

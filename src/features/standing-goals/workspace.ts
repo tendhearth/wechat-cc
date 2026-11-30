@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { constants, closeSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
 import { Preparation } from '../../adapters/git/worktree-preparation'
 import { repoRootOrFailAsync } from '../../adapters/git/worktree-workspaces'
 import { matchRule } from '../../adapters/permission-rules/rules-file'
@@ -49,19 +49,61 @@ export async function prepareGoalWorkspace(o: {stateDir: string; projectPath: st
   }
   const projectRoot = resolve(root,relative(repo,realpathSync(o.projectPath)))
   if (!inside(root,projectRoot) || realpathSync(projectRoot) !== projectRoot) throw new GoalBlocked('decision','项目目录越出了目标工作区。')
+  const diffArgs = ['diff','--binary','--no-ext-diff','--no-textconv','--no-renames','--submodule=short']
+  function inspect() {
+    const snapshot = new Preparation({signal:o.signal})
+    return (args: string[]) => snapshot.git(root,args,undefined,{GIT_ALLOW_PROTOCOL:'',GIT_NO_LAZY_FETCH:'1'})
+  }
   return {
     root, base, projectRoot,
-    async snapshot() {
-      const snapshot = new Preparation({signal:o.signal})
-      const git = (args: string[]) => snapshot.git(root,args,undefined,{ GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1' })
-      const tracked = await git(['diff','--binary','--no-ext-diff','--no-textconv',base,'--'])
+    async fingerprint() {
+      const git = inspect()
+      const tracked = await git([...diffArgs,base,'--'])
       const extra = await git(['ls-files','-z','--others'])
-      return {diff: tracked.slice(0, MAX_FILE), stamp: createHash('sha256').update(tracked).update('\0').update(extra).digest('hex'), extra: Boolean(extra)}
+      return {stamp:createHash('sha256').update(tracked).update('\0').update(extra).digest('hex'), extra:Boolean(extra)}
+    },
+    async evidence(read: (path: string) => string | undefined) {
+      const git = inspect()
+      const modified = await git([...diffArgs,'--name-only','--diff-filter=M','-z',base,'--'])
+      const files: {path: string; content: string; diff: string}[] = []
+      let size = 0
+      for (const repoPath of modified.split('\0').filter(Boolean)) {
+        const full = resolve(root,repoPath)
+        if (!inside(projectRoot,full)) continue
+        const path = relative(projectRoot,full).split(sep).join('/')
+        const content = read(path)
+        if (content === undefined) continue
+        const entry = await git(['--literal-pathspecs','ls-tree','-z',base,'--',repoPath])
+        const blob = /^100(?:644|755) blob ([0-9a-f]{40,64})\t/.exec(entry)?.[1]
+        if (!blob || Number(await git(['cat-file','-s',blob])) > MAX_FILE) continue
+        const original = await git(['cat-file','blob',blob])
+        if (/[\0\ufffd]/.test(original) || original === content) continue
+        const diff = textDiff(path,original,content)
+        size += Buffer.byteLength(diff)
+        if (size > MAX_FILE) break
+        files.push({path,content,diff})
+      }
+      // Build the diff from the verified bytes, then recheck their contents
+      // and authorization when the caller is about to disclose them.
+      return () => files.filter(file => read(file.path) === file.content).map(file => file.diff).join('')
     },
   }
 }
 
-export function makeGoalTool(o: {root: string; scope: string; provider: string; registeredProject: string; requestId: string; rules(): RulesFile | null; live(): boolean}): GoalTool {
+function textDiff(path: string, oldText: string, newText: string): string {
+  const lines = (text: string) => text.match(/[^\n]*\n|[^\n]+$/g) ?? []
+  const old = lines(oldText), next = lines(newText)
+  let start = 0, oldEnd = old.length, nextEnd = next.length
+  while (start < oldEnd && start < nextEnd && old[start] === next[start]) start++
+  while (oldEnd > start && nextEnd > start && old[oldEnd - 1] === next[nextEnd - 1]) { oldEnd--; nextEnd-- }
+  const changed = (items: string[], prefix: string) => items.map(line =>
+    prefix + (line.endsWith('\n') ? line : line + '\n\\ No newline at end of file\n')).join('')
+  const range = (end: number) => `${end === start ? start : start + 1},${end - start}`
+  return `--- a/${path}\n+++ b/${path}\n@@ -${range(oldEnd)} +${range(nextEnd)} @@\n`
+    + changed(old.slice(start,oldEnd),'-') + changed(next.slice(start,nextEnd),'+')
+}
+
+export function makeGoalFileAccess(o: {root: string; scope: string; provider: string; registeredProject: string; requestId: string; rules(): RulesFile | null; live(): boolean}) {
   function confined(path: string) {
     const parts = path.split('/')
     if (parts.some(part => !part || part === '.' || part === '..' || /[\\:\x00-\x1f]/.test(part) || privateName.test(part))) {
@@ -77,7 +119,7 @@ export function makeGoalTool(o: {root: string; scope: string; provider: string; 
     }
     return full
   }
-  return request => {
+  function access(request: GoalToolRequest, snapshot = false) {
     if (!o.live()) throw new GoalBlocked('failure','开工条件变了。这一步已停。')
     const {tool, path, content} = request
     if ((tool !== 'Read' && tool !== 'Write') || typeof path !== 'string') {
@@ -85,8 +127,10 @@ export function makeGoalTool(o: {root: string; scope: string; provider: string; 
     }
     const full = confined(path)
     const rules = o.rules()
-    const matched = rules?.enabled && matchRule(rules.rules, {surface:'workbench',provider:o.provider,tool, paths:[full],
-      cwd:o.root,project:o.registeredProject, isolatedWorktree:true, tier:'admin', scope:o.requestId})
+    const match = (name: string) => rules?.enabled && matchRule(rules.rules, {surface:'workbench',provider:o.provider,tool:name,paths:[full],
+      cwd:o.root,project:o.registeredProject,isolatedWorktree:true,tier:'admin',scope:o.requestId})
+    if (snapshot && (match('Snapshot') || undefined)?.then !== 'allow') throw new GoalBlocked('decision','请核对文件快照的放行规则。')
+    const matched = match(tool)
     if (matched && matched.then === 'deny') throw new GoalBlocked('decision',`规则拦下了 ${tool} ${path}。请核对这一步。`)
     if (!matched || matched.then !== 'allow') throw new GoalBlocked('decision',`等你定。请核对 ${tool} ${path} 的放行规则。`)
     if (tool === 'Write' && (typeof content !== 'string' || !content.length || Buffer.byteLength(content) > MAX_FILE)) throw new GoalBlocked('decision','这次写入需要你在前台处理。')
@@ -98,10 +142,25 @@ export function makeGoalTool(o: {root: string; scope: string; provider: string; 
       if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_FILE || stat.ino !== current.ino || stat.dev !== current.dev || confined(path) !== full || !o.live()) {
         throw new GoalBlocked('decision','文件或放行条件变了。请先核对。')
       }
+      if (snapshot) {
+        const text = readFileSync(fd,'utf8')
+        return /[\0\ufffd]/.test(text) || Buffer.byteLength(text) > MAX_FILE ? undefined : text
+      }
       if (tool === 'Read') return readFileSync(fd,'utf8')
       // Truncate only after the verified descriptor has been written.
       writeFileSync(fd, content!)
       ftruncateSync(fd, Buffer.byteLength(content!))
     } finally { closeSync(fd) }
   }
+  return {
+    tool: (request: GoalToolRequest) => access(request),
+    authorizeSnapshot(path: string) {
+      try { return access({tool:'Read',path}, true) }
+      catch { return undefined }
+    },
+  }
+}
+
+export function makeGoalTool(o: Parameters<typeof makeGoalFileAccess>[0]): GoalTool {
+  return makeGoalFileAccess(o).tool
 }

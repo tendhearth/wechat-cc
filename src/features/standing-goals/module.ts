@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, watch } from 'node:fs'
 import { join } from 'node:path'
 import { cpus, loadavg } from 'node:os'
 import { ownerChatIdOf } from '../../daemon/owner-chat'
@@ -11,7 +11,7 @@ import { makeWorkbenchStore } from '../../adapters/store/workbench/store'
 import { repoRootOrFail } from '../../adapters/git/worktree-workspaces'
 import { PRESENT_IDLE_S } from '../../lib/owner-presence'
 import { machineIdleSeconds } from '../../lib/machine-idle'
-import { readJsonFile } from '../../lib/read-json-file'
+import { STANDING_GOALS_CONFIG, standingGoalsEnabled } from './config'
 import { WECHAT_PORTS as W, type WechatSend } from '../../ports/wechat'
 import { standingGoalsFeature } from './index'
 import type { GuardRuntime } from '../../daemon/guard/runtime'
@@ -24,6 +24,14 @@ export function standingGoalsModule(f: Foundation) {
     needs: ['internal-api', 'bootstrap', 'network-gate', 'workbench', W.send],
     lazy: ['wired'],
     intervalMs: f.standingGoalsIntervalMs,
+    watchConfig(changed) {
+      // Watch the directory so an atomic config replacement is observed as well.
+      const watcher = watch(f.stateDir, {persistent:false}, (event, name) => {
+        if (event === 'rename' || name === null || name === STANDING_GOALS_CONFIG) changed()
+      })
+      watcher.on('error', () => watcher.close())
+      return () => watcher.close()
+    },
     reply(ctx) {
       const wechat = ctx.get<WechatSend>(W.send)
       return (id, text) => wechat.sendMessage(id, text)
@@ -38,10 +46,7 @@ export function standingGoalsModule(f: Foundation) {
       const guard = ctx.get<GuardRuntime>('network-gate')
       const wired = ctx.late<WiredDeps>('wired')
       const service = ctx.get<WorkbenchService>('workbench')
-      const enabled = () => {
-        try { return readJsonFile<{enabled?: unknown}>(join(f.stateDir, 'standing-goals.json'))?.enabled === true }
-        catch { return false }
-      }
+      const enabled = () => standingGoalsEnabled(f.stateDir)
       return {
         now: f.standingGoalsNow,
         db: f.db, matters: f.matters, owner: () => ownerChatIdOf(f.stateDir), projects,

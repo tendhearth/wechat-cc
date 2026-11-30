@@ -84,7 +84,7 @@ const PHONE_PROJECT_ID = /^p-[A-Za-z0-9_-]{1,64}$/
 export interface WorkbenchRoutesDeps {
   planConversation?: (caller:import('../../adapters/workbench/matter-plan-input').PlanCaller)=>import('../../adapters/workbench/matter-plan-input').PlanConversation|null
   workbench: WorkbenchService
-  standingGoals?: boolean
+  standingGoals?: () => boolean
   /** 交办入口的主人(entry context 的 ownerKey);没配主人 ⇒ ''。 */
   resolveAdminChatId?: () => string | null
   /**
@@ -179,7 +179,7 @@ export function workbenchRoutes(deps: WorkbenchRoutesDeps): RouteTable {
       }
       try {
         const result = await (Object.keys(filters).length ? deps.workbench.list(filters) : deps.workbench.list())
-        return {status:200,body:deps.standingGoals && caller?.origin === 'operator' && !caller.client ? {...result,standingGoals:true} : result}
+        return {status:200,body:caller?.origin === 'operator' && !caller.client && deps.standingGoals?.() ? {...result,standingGoals:true} : result}
       }
       catch(err){return mappedError(err)}
     },

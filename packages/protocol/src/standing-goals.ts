@@ -8,7 +8,7 @@ export interface StandingGoalDefinition {
 }
 
 export type StandingGoalState = 'queued' | 'running' | 'paused' | 'decision' | 'review' | 'achieved' | 'ended'
-export type StandingGoalAction = 'pause' | 'resume' | 'end'
+export type StandingGoalAction = 'pause' | 'resume' | 'end' | 'reconcile'
 export type StandingGoalError = 'invalid_goal' | 'goal_not_found' | 'goal_version_conflict' | 'goal_request_conflict' | 'goal_state_conflict' | 'standing_goals_off'
 
 export interface StandingGoal {
@@ -20,6 +20,7 @@ export interface StandingGoal {
   version: number
   state: StandingGoalState
   reason: string | null
+  reconcileRequestId: string | null
   definition: StandingGoalDefinition
   timeZone: string
   baseline: string | null

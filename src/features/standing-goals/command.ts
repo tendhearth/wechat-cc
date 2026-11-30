@@ -26,14 +26,29 @@ export function makeGoalCommand(service: GoalService, reply: (chatId: string, te
   ].join('\n')
   async function handle(owner: string, text: string, requestId: string) {
     const arg = text.trim().slice('目标'.length).trim()
-    if (!arg) {
-      const {goals, nextCursor} = service.store.list(owner)
-      return goals.length ? goals.map(g => `${g.id}　${g.definition.title} · ${words[g.state]}`).join('\n') + (nextCursor ? `\n更多：目标 列表 ${nextCursor}` : '') : '还没有目标。可以发「目标 <一句话>」。'
+    if (!arg || arg === '历史') {
+      const {goals, nextCursor} = service.list(owner)
+      return goals.length ? goals.map(g => `${g.id}　${g.definition.title} · ${g.reason ?? words[g.state]}`).join('\n') + (nextCursor ? `\n更多：目标 历史 ${nextCursor}` : '') : (service.enabled() ? '还没有目标。可以发「目标 <一句话>」。' : '还没有目标记录。')
     }
-    const page = /^列表 (\d+)$/.exec(arg)
+    const page = /^(?:列表|历史) (\d+)$/.exec(arg)
     if (page) {
-      const {goals, nextCursor} = service.store.list(owner, {after: Number(page[1])})
-      return goals.map(g => `${g.id}　${g.definition.title} · ${words[g.state]}`).join('\n') + (nextCursor ? `\n更多：目标 列表 ${nextCursor}` : '') || '没有更多目标了。'
+      const {goals, nextCursor} = service.list(owner, {after: Number(page[1])})
+      return goals.map(g => `${g.id}　${g.definition.title} · ${g.reason ?? words[g.state]}`).join('\n') + (nextCursor ? `\n更多：目标 历史 ${nextCursor}` : '') || '没有更多目标了。'
+    }
+    const view = /^查看 (\d+)$/.exec(arg)
+    if (view) {
+      const g = service.present(service.store.get(owner, Number(view[1])))
+      return `目标 ${g.id} · ${g.definition.title}\n${g.reason ?? words[g.state]}`
+    }
+    const reconcile = /^核对\s+(\d+)(?:\s+([a-f0-9-]+)\s+已退出)?$/.exec(arg)
+    if (reconcile) {
+      const g = service.present(service.store.get(owner, Number(reconcile[1])))
+      if (reconcile[2]) {
+        const updated = service.store.operationReceipt(owner,g.id,requestId) ?? service.control(owner, {id:g.id, expectedVersion:g.version, requestId, roundRequestId:reconcile[2], writerExited:true}, 'reconcile')
+        return `目标 ${g.id} · ${updated.reason}`
+      }
+      if (!g.reconcileRequestId) return '没有待核对的回执。'
+      return `请核对这轮的请求 ${g.reconcileRequestId}。确认写者已经退出后，回「目标 核对 ${g.id} ${g.reconcileRequestId} 已退出」。`
     }
     const current = pending?.owner === owner && pending.draft.expires > service.now() ? pending.draft : undefined
     const confirm = /^确认 ([a-f0-9]{8})$/.exec(arg)
@@ -71,17 +86,23 @@ export function makeGoalCommand(service: GoalService, reply: (chatId: string, te
     if (!service.enabled()) return '后台目标目前关着。可以发「目标」查看已有记录。'
     if (arg.length > 4000) return '请用一句话交代目标。'
     const projects = service.projects()
-    const named = projects.filter(p => arg.startsWith(`[${p.name}]`))
-    const project = named.length ? (named.length === 1 ? named[0] : undefined) : projects.find(p => p.current) ?? (projects.length === 1 ? projects[0] : undefined)
+    const named = /^\[([^\[\]]+)\](.*)$/s.exec(arg)
+    const matches = named ? projects.filter(p => p.name === named[1]) : []
+    if (arg.startsWith('[') && matches.length !== 1) return '请核对项目名，再发「目标 [项目名] <一句话>」。'
+    const project = named ? matches[0] : projects.find(p => p.current) ?? (projects.length === 1 ? projects[0] : undefined)
     if (!project) return '要在哪个项目做？请发「目标 [项目名] <一句话>」。'
-    const understanding = named.length ? arg.slice(project.name.length + 2).trim() : arg
+    const understanding = named ? named[2]!.trim() : arg
     if (!understanding) return '请在项目名后写一句要做到什么。'
     return show(draft(owner, {original: arg, projectId: project.id, project: project.name,
       definition: {title:understanding.slice(0, 40), understanding, conditions:[], deadline:null, roundsPerDay:GOAL_LIMIT, scope:'.'}}))
   }
   return {
     id: 'standing-goals',
-    probe: msg => msg.wechatChatType === 'direct' && msg.chatId === service.owner() && /^目标(?:\s|$)/.test(msg.text.trim()),
+    probe: msg => {
+      const text = msg.text.trim()
+      return msg.wechatChatType === 'direct' && msg.chatId === service.owner() && /^目标(?:\s|$)/.test(text)
+        && (service.enabled() || /^目标\s+(?:历史(?: \d+)?|查看 \d+|核对 \d+(?: [a-f0-9-]+ 已退出)?)$/.test(text))
+    },
     async handle(msg, turn) {
       if (!this.probe(msg) || turn?.origin !== undefined) return false
       const requestId = createHash('sha256').update(JSON.stringify([msg.accountId, msg.msgId ?? msg.createTimeMs, msg.text])).digest('hex')

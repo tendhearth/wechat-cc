@@ -6,6 +6,7 @@ import type { MatterStore } from '../../ports/matters'
 export const ROUND_MS = 5 * 60_000
 export const MACHINE_LIMIT = 5
 export const GOAL_LIMIT = 2
+export const GOAL_EXECUTOR_UNAVAILABLE = 'CC 还不能自己动手，先帮你记着。'
 
 export class GoalError extends Error {
   constructor(readonly code: StandingGoalError, readonly latest?: StandingGoal) { super(code) }
@@ -37,6 +38,7 @@ export interface GoalRound {
   version: number
   sequence: number
   started_at: number
+  reconcile_required: number
 }
 
 export type Outcome = 'progress' | 'no_progress' | 'failure' | 'decision' | 'review' | 'achieved' | 'stopped' | 'uncertain' | 'quota'
@@ -45,6 +47,7 @@ export interface Settlement {
   reason?: string
   receipt?: string
   evidence?: string
+  localStamp?: string
 }
 
 export function accountingDay(now: number, timeZone: string) {
@@ -73,9 +76,11 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
   const machineCount = (day: string) => db.query<{n: number}, [string]>('SELECT count(*) n FROM standing_goal_rounds WHERE machine_day=?').get(day)!.n
   const definition = (g: GoalRow): StandingGoalDefinition => JSON.parse(g.definition)
   function view(g: GoalRow): StandingGoal {
+    const pending = active()
+    const reconcileRequestId = pending?.goal_id === g.id && pending.reconcile_required ? pending.request_id : null
     const def = definition(g)
     return { id: g.id, matterId: g.matter_id, source: g.source, projectId: g.project_id, original: g.original,
-      version: g.version, state: g.state, reason: g.reason, definition: def, timeZone: g.time_zone,
+      version: g.version, state: g.state, reason: g.reason, reconcileRequestId, definition: def, timeZone: g.time_zone,
       workspace: g.workspace, baseline: g.baseline, nextAt: g.next_at,
       remainingToday: Math.max(0, def.roundsPerDay - count(g.id, accountingDay(clock(), g.time_zone))) }
   }
@@ -114,13 +119,24 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
       return get(input.owner, Number(result.lastInsertRowid))
     })
   }
-  function mutate(owner: string, id: number, version: number, requestId: string, change: {action: StandingGoalAction} | {patch: Partial<StandingGoalDefinition>}) {
+  function mutate(owner: string, id: number, version: number, requestId: string, change: {action: StandingGoalAction; roundRequestId?: string} | {patch: Partial<StandingGoalDefinition>}, enabled: () => boolean, writerActive: (round: GoalRound) => boolean) {
     if (!Number.isSafeInteger(id) || !Number.isSafeInteger(version)) return invalid()
     return operation(owner, requestId, [id, version, change], () => {
       const current = get(owner, id)
       if (current.version !== version) throw new GoalError('goal_version_conflict', current)
+      const round = active()
+      const inFlight = round?.goal_id === id
+      if ('action' in change && change.action === 'reconcile') {
+        if (!round || !inFlight || (!round.reconcile_required && enabled()) || round.request_id !== change.roundRequestId || writerActive(round)) {
+          throw new GoalError('goal_state_conflict', current)
+        }
+        settle(round, {outcome:'stopped'})
+        db.query("UPDATE standing_goals SET version=version+1,reason=?,updated_at=? WHERE id=?")
+          .run('已核对这一轮。预算和记录都留着。', clock(), id)
+        return get(owner, id)
+      }
+      if (!enabled() && ('patch' in change || change.action === 'resume')) throw new GoalError('standing_goals_off')
       if (current.state === 'ended' || current.state === 'achieved') throw new GoalError('goal_state_conflict', current)
-      const inFlight = active()?.goal_id === id
       if ('action' in change && change.action === 'resume' && (inFlight || !['paused', 'decision'].includes(current.state))) {
         throw new GoalError('goal_state_conflict', current)
       }
@@ -157,15 +173,19 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
       db.query('INSERT INTO standing_goal_rounds (request_id,goal_id,version,sequence,day,machine_day,reserved_ms,started_at) VALUES(?,?,?,?,?,?,?,?)')
         .run(request_id, g.id, g.version, sequence, day, machineDay, ROUND_MS, now)
       db.query("UPDATE standing_goals SET state='running',reason=NULL,executor=?,updated_at=? WHERE id=?").run(executor, now, g.id)
-      return { request_id, goal_id: g.id, version: g.version, sequence, started_at: now }
+      return { request_id, goal_id: g.id, version: g.version, sequence, started_at: now, reconcile_required:0 }
     }).immediate()
+  }
+  function recordUncertain(round: GoalRound, result?: Settlement) {
+    db.query('UPDATE standing_goal_rounds SET reconcile_required=1,receipt=coalesce(receipt,?),evidence=coalesce(evidence,?) WHERE request_id=? AND settled_at IS NULL')
+      .run(result?.receipt ?? null, result?.evidence ?? null, round.request_id)
   }
   function settle(round: GoalRound, result: Settlement) {
     return db.transaction(() => {
       const now = clock()
-      const updated = db.query(`UPDATE standing_goal_rounds SET settled_at=?,elapsed_ms=?,outcome=?,receipt=?,evidence=?
+      const updated = db.query(`UPDATE standing_goal_rounds SET settled_at=?,elapsed_ms=?,outcome=?,receipt=coalesce(?,receipt),evidence=coalesce(?,evidence),local_stamp=coalesce(?,local_stamp)
         WHERE request_id=? AND settled_at IS NULL`)
-        .run(now, Math.max(0, now - round.started_at), result.outcome, result.receipt ?? null, result.evidence ?? null, round.request_id)
+        .run(now, Math.max(0, now - round.started_at), result.outcome, result.receipt ?? null, result.evidence ?? null, result.localStamp ?? null, round.request_id)
       if (!updated.changes) return false
       const g = row(round.goal_id)!
       // A late receipt remains available on its round. The owner's newer instruction wins.
@@ -197,10 +217,18 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
   function bindWorkspace(id: number, root: string, base: string) {
     db.query('UPDATE standing_goals SET workspace=?,baseline=? WHERE id=? AND workspace IS NULL').run(root, base, id)
   }
-  function previousEvidence(id: number, sequence: number): {stamp: string; diff: string; verified?: string[]} | undefined {
-    const last = db.query<{evidence: string}, [number, number]>(
-      "SELECT evidence FROM standing_goal_rounds WHERE goal_id=? AND sequence<? AND evidence IS NOT NULL AND outcome NOT IN ('decision','uncertain') ORDER BY sequence DESC LIMIT 1").get(id, sequence)
-    return last ? JSON.parse(last.evidence) : undefined
+  function previousStamp(id: number, sequence: number) {
+    return db.query<{local_stamp: string}, [number, number]>(
+      'SELECT local_stamp FROM standing_goal_rounds WHERE goal_id=? AND sequence<? AND local_stamp IS NOT NULL ORDER BY sequence DESC LIMIT 1'
+    ).get(id, sequence)?.local_stamp
   }
-  return { bindWorkspace, previousEvidence, row, get, find, view, list, receipt, create, mutate, candidates, active, claim, reason, settle, definition }
+  function operationReceipt(owner: string, id: number, requestId: string) {
+    get(owner, id)
+    const saved = db.query<{response: string}, [string, string]>(
+      'SELECT response FROM standing_goal_operations WHERE owner=? AND request_id=?'
+    ).get(owner, requestId)
+    const goal = saved ? JSON.parse(saved.response) as StandingGoal : null
+    return goal?.id === id ? goal : null
+  }
+  return { bindWorkspace, previousStamp, operationReceipt, row, get, find, view, list, receipt, create, mutate, candidates, active, claim, reason, recordUncertain, settle, definition }
 }

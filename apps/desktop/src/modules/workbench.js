@@ -23,7 +23,7 @@ import { mountHistoryDialog } from './workbench-history.js'
 import { isAckRequiredError, isUnattendedProvider, mountUnattendedDialog, unattendedLabelSuffix } from './workbench-unattended.js'
 import { isScriptApprovalRequired, mountScriptsApproveDialog, scriptErrorMessage, worktreeScriptsHtml } from './workbench-scripts-approve.js'
 import { escapeWorkbenchHtml, renderWorkbenchMarkdown, renderWorkbenchUserText, renderReadingFile } from './workbench-markdown.js'
-import {changeStandingGoal, listStandingGoals, readStandingGoal, renderStandingGoal, goalStatus} from './standing-goals.js'
+import {editGoalField, makeStandingGoalAttempt, sendStandingGoalAttempt, standingGoalEdits, standingGoalRefused, listStandingGoals, readStandingGoal, renderStandingGoal, goalStatus} from './standing-goals.js'
 export { escapeWorkbenchHtml, renderWorkbenchMarkdown } from './workbench-markdown.js'
 import { WORKBENCH_CODE_REVIEW_MIME, createReviewDiffBudget, renderReviewFileDiff, renderWorkbenchCodeReview } from './workbench-code-review.js'
 import { renderReviewPanel, returnLessonText, reviewsSignature } from './workbench-review-panel.js'
@@ -113,9 +113,9 @@ function providerLabel(p) {
 /** @typedef {{tasks:Task[],providers:Provider[],defaultProvider:string|null,canWechat:boolean,standingGoals?:boolean,historyProviders?:string[],agentNames?:Record<string,string>,page?:TaskPage,projects?:Array<{id:string,name:string,path:string,providerId:string}>,projectProviders?:Record<string,string>}} ListResult */
 /** @typedef {import('./workbench-artifact-preview.js').ArtifactPreview|null} Preview */
 /** @typedef {{artifactId:string,paths:string[],comment?:string,notice?:string,restartToken?:string,asLesson?:boolean}} ReviewReturnOpen */
-/** @typedef {{tasks:Task[],providers:Provider[],defaultProvider:string|null,canWechat:boolean,nativeResume?:NativeResume|null,historyProviders?:string[],agentNames?:Record<string,string>,replyAgentNames?:Record<string,string>,selectedId:string|null,loadingId?:string|null,detail:Detail|null,standingGoal?:Awaited<ReturnType<typeof readStandingGoal>>|null,selectedArtifactId:string|null,error:string,detailDisconnected?:boolean,preview:Preview,previewOpen?:boolean,listStatus?:string,listProject?:string,query?:TaskQuery,page?:TaskPage,projects?:Array<{id:string,name:string,path:string,providerId:string}>,projectProviders?:Record<string,string>,loadingMore?:boolean,newScope?:string,version?:number,reviews?:ReviewTurn[],reviewsLoaded?:boolean,reviewsSignature?:string,reviewsError?:boolean,reviewReturnOpen?:ReviewReturnOpen|null,reviewReturnResult?:import('./workbench-review-panel.js').ReviewReturnResult|null,rewindOpen?:import('./workbench-rewind.js').RewindOpen|null,rewindRestoreConfirm?:boolean,lineSelect?:import('./workbench-review-panel.js').LineSelect|null,lineCompose?:import('./workbench-review-panel.js').LineCompose|null,commentsSend?:import('./workbench-review-panel.js').CommentsSend|null}} WorkbenchState */
+/** @typedef {{tasks:Task[],providers:Provider[],defaultProvider:string|null,canWechat:boolean,nativeResume?:NativeResume|null,historyProviders?:string[],agentNames?:Record<string,string>,replyAgentNames?:Record<string,string>,selectedId:string|null,loadingId?:string|null,detail:Detail|null,standingGoals?:boolean,goalHistory?:boolean,standingGoal?:Awaited<ReturnType<typeof readStandingGoal>>|null,selectedArtifactId:string|null,error:string,detailDisconnected?:boolean,preview:Preview,previewOpen?:boolean,listStatus?:string,listProject?:string,query?:TaskQuery,page?:TaskPage,projects?:Array<{id:string,name:string,path:string,providerId:string}>,projectProviders?:Record<string,string>,loadingMore?:boolean,newScope?:string,version?:number,reviews?:ReviewTurn[],reviewsLoaded?:boolean,reviewsSignature?:string,reviewsError?:boolean,reviewReturnOpen?:ReviewReturnOpen|null,reviewReturnResult?:import('./workbench-review-panel.js').ReviewReturnResult|null,rewindOpen?:import('./workbench-rewind.js').RewindOpen|null,rewindRestoreConfirm?:boolean,lineSelect?:import('./workbench-review-panel.js').LineSelect|null,lineCompose?:import('./workbench-review-panel.js').LineCompose|null,commentsSend?:import('./workbench-review-panel.js').CommentsSend|null}} WorkbenchState */
 /** @typedef {import('./workbench-window-state.js').Draft} Draft */
-/** @typedef {{invokeWorkbenchApi:(method:'GET'|'POST',path:string,body?:Record<string,unknown>)=>Promise<unknown>,invoke?:(command:string,args:Record<string,unknown>)=>Promise<unknown>,pollMs?:number,confirmUnattended?:()=>Promise<boolean>,confirmScripts?:(config:import('./workbench-scripts-approve.js').ScriptsConfig)=>Promise<boolean>,onMatterViewed?:(task:Task)=>void,onTaskNavigation?:()=>void,onOpenSearchTask?:(id:string)=>Promise<void>,deskSearch?:ReturnType<typeof import('./desk-search.js').createDeskSearch>,preserveNavigationFocus?:()=>boolean,onDelegate?:(draft:import('./task-entry.js').Draft)=>Promise<import('./task-entry.js').EntryResult|null>}} WorkbenchDeps */
+/** @typedef {{invokeWorkbenchApi:(method:'GET'|'POST',path:string,body?:Record<string,unknown>)=>Promise<unknown>,invoke?:(command:string,args:Record<string,unknown>)=>Promise<unknown>,pollMs?:number,confirmUnattended?:()=>Promise<boolean>,confirmScripts?:(config:import('./workbench-scripts-approve.js').ScriptsConfig)=>Promise<boolean>,onMatterViewed?:(task:Task)=>void,onTaskNavigation?:()=>void,onOpenSearchTask?:(id:string,standingGoal?:boolean)=>Promise<void>,deskSearch?:ReturnType<typeof import('./desk-search.js').createDeskSearch>,preserveNavigationFocus?:()=>boolean,onDelegate?:(draft:import('./task-entry.js').Draft)=>Promise<import('./task-entry.js').EntryResult|null>}} WorkbenchDeps */
 /** @typedef {{path:string,text:string,providerId?:string}} IncomingDraft */
 
 // 一件事都没改过的任务:签名从一开始就是「空」,免得第一次拉回来白重画一整页。
@@ -149,7 +149,7 @@ const artifactsSignature = detail => JSON.stringify((detail?.artifacts ?? []).ma
 const windowStorage = workbenchWindowStorage()
 const savedView = loadWorkbenchView(windowStorage)
 
-/** @type {{timer:ReturnType<typeof setInterval>,cleanup:()=>void,openTask:(id:string)=>Promise<void>,openDraft:(draft:IncomingDraft)=>Promise<boolean>,getTaskId:()=>string|null,getViewedTaskId:()=>string|null}|null} */
+/** @type {{timer:ReturnType<typeof setInterval>,cleanup:()=>void,openTask:(id:string,standingGoal?:boolean)=>Promise<void>,openDraft:(draft:IncomingDraft)=>Promise<boolean>,getTaskId:()=>string|null,getViewedTaskId:()=>string|null}|null} */
 let active = null
 /** @type {string|null} */
 let resumeScope = savedView.scope
@@ -163,6 +163,7 @@ const emptyDraft = () => ({ path: '', text: '', title: '', providerId: '', follo
 const appendHandoverText = (existing, incoming) => !incoming ? existing : existing.trim() ? `${existing}\n\n—— 从聊天交办 ——\n${incoming}` : incoming
 
 const pageDrafts = createWorkbenchDraftStore(windowStorage)
+const goalEdits = standingGoalEdits(windowStorage)
 const quotaHandoffAttempts=createQuotaHandoffAttempts(windowStorage)
 /** @type {Map<string,import('./workbench-interaction.js').InputAttempt>} */
 const pageInputAttempts = new Map()
@@ -514,7 +515,7 @@ export function renderWorkbench(state, interactions, draft, attachmentError='',e
   const chosenContinuation=executionView.restartPreview?(executionView.restartPreview.status==='ready'?executionView.restartPreview.continuation??undefined:{mode:'restart_required'}):detail?.continuation
   const previewError=executionView.restartPreview?.error?`<p class="wb-interaction-error" role="alert">${escapeWorkbenchHtml(executionView.restartPreview.error)} <button type="button" class="wb-new" data-action="retry-continuation-preview">重新读取恢复说明</button></p>`:''
   const controls = detail ? `<div class="wb-controls"><div class="wb-controls-inner">${permissionHtml}${renderWorkbenchQuestions(detail.task.id, detail.questions ?? [], interactions)}${previewError}${renderTaskControls(detail.task.status, chosenContinuation, detail.task.archivedAt,{requiresClose:!!detail.requiresExternalClose,decision:state.nativeResume?.taskId===detail.task.id?state.nativeResume:null,providerName:state.nativeResume?.taskId===detail.task.id?providerNameOf(state)(state.nativeResume.providerId):undefined},{taskId:detail.task.id,providerId:detail.task.providerId,providerName:providerNameOf(state)(detail.task.providerId),runId:detail.runId,inputMode:detail.inputMode,runtime:detail.runtime,...interactions?.inputState(detail.task.id)},draft,attachmentError)}</div></div>` : ''
-  return `<div class="workbench-shell${artifactPanel ? ' has-preview' : ''}"><aside class="wb-sidebar" aria-labelledby="wb-all-title"><header><h2 id="wb-all-title"><span class="wb-search-wide-title" hidden>搜索</span><span class="wb-search-compact-title">搜索事项</span></h2><button type="button" class="wb-delegate" data-action="task-entry" aria-label="交办" title="交办一件事">${icon('add-01', {size:16})}<span aria-hidden="true">交办</span></button></header>${listControls}<div class="wb-task-list">${taskList}</div>${pagination}</aside><main class="wb-main">${directHeader}${taskHeader}${state.error || (detail && state.detailDisconnected) ? `<div class="wb-alerts">${state.error ? `<div class="wb-error" role="alert">${escapeWorkbenchHtml(state.error)}</div>` : ''}${detail && state.detailDisconnected ? '<div class="wb-error" role="status">任务更新暂时中断，正在重新连接。当前显示的是上次收到的内容。<button type="button" class="wb-btn" data-action="refresh">立即重试</button></div>' : ''}</div>` : ''}<div class="wb-content"><div class="wb-content-inner" data-task-focus="${taskFocus}">${state.standingGoal ? renderStandingGoal(state.standingGoal) : content}</div></div>${detail ? '<div class="wb-reading-bar" hidden><button type="button" class="wb-btn" data-action="latest-content">有新内容 ↓</button></div>' : ''}${controls}</main>${artifactPanel}</div>`
+  return `<div class="workbench-shell${artifactPanel ? ' has-preview' : ''}"><aside class="wb-sidebar" aria-labelledby="wb-all-title"><header><h2 id="wb-all-title"><span class="wb-search-wide-title" hidden>搜索</span><span class="wb-search-compact-title">搜索事项</span></h2><button type="button" class="wb-delegate" data-action="task-entry" aria-label="交办" title="交办一件事">${icon('add-01', {size:16})}<span aria-hidden="true">交办</span></button></header>${listControls}${!state.standingGoals ? `<button type="button" class="wb-btn" data-action="standing-goal-history" aria-pressed="${!!state.goalHistory}">目标历史</button>` : ''}<div class="wb-task-list">${taskList}</div>${pagination}</aside><main class="wb-main">${directHeader}${taskHeader}${state.error || (detail && state.detailDisconnected) ? `<div class="wb-alerts">${state.error ? `<div class="wb-error" role="alert">${escapeWorkbenchHtml(state.error)}</div>` : ''}${detail && state.detailDisconnected ? '<div class="wb-error" role="status">任务更新暂时中断，正在重新连接。当前显示的是上次收到的内容。<button type="button" class="wb-btn" data-action="refresh">立即重试</button></div>' : ''}</div>` : ''}<div class="wb-content"><div class="wb-content-inner" data-task-focus="${taskFocus}">${state.standingGoal ? renderStandingGoal(state.standingGoal,goalEdits.draft(state.standingGoal.goal),goalEdits.attempt(state.standingGoal.goal),state.standingGoals ?? false) : content}</div></div>${detail ? '<div class="wb-reading-bar" hidden><button type="button" class="wb-btn" data-action="latest-content">有新内容 ↓</button></div>' : ''}${controls}</main>${artifactPanel}</div>`
 }
 
 /** @param {{invokeWorkbenchApi:WorkbenchDeps['invokeWorkbenchApi'],render:(state:WorkbenchState)=>void,initialScope?:string|null,initialQuery?:TaskQuery,initialList?:Partial<ListResult>,initialPages?:number,readSearchList?:(query:URLSearchParams)=>Promise<unknown>,listOnly?:boolean,isTaskVisible?:()=>boolean,patchLive?:(changed:WorkbenchEvent[])=>boolean}} deps */
@@ -642,6 +643,10 @@ export function createWorkbenchController(deps) {
     state,
     get listPages() { return loadedPages },
     invalidateList() { listRequest++; state.loadingMore = false },
+    async toggleGoalHistory() {
+      state.goalHistory = !state.goalHistory
+      await this.refresh({force:true})
+    },
     getTargetTaskId() { return desiredId ?? failedTarget ?? state.selectedId },
     /** @param {{force?:boolean}} [options] */
     async refresh({ force = false } = {}) {
@@ -658,7 +663,7 @@ export function createWorkbenchController(deps) {
       try {
         result = /** @type {ListResult} */ (await listTasks())
         const q = state.query?.q.toLowerCase()
-        const goals = result.standingGoals && state.query?.archived !== 'only' ? await listStandingGoals(deps.invokeWorkbenchApi) : []
+        const goals = (result.standingGoals || state.goalHistory) && state.query?.archived !== 'only' ? await listStandingGoals(deps.invokeWorkbenchApi) : []
         const goalTasks = goals.filter(goal =>
           !q || goal.definition.title.toLowerCase().includes(q) || String(goal.id) === q).map(goal => {
           const project = result.projects?.find(p => p.id === goal.projectId)
@@ -680,7 +685,7 @@ export function createWorkbenchController(deps) {
       catch (error) { if (!alive || request !== listRequest) return; throw error }
       if (!alive || request !== listRequest) return
       loadedPages = pages
-      Object.assign(state, result, { tasks: dedupe(result.tasks), page: result.page, projectProviders: result.projectProviders ?? {} })
+      Object.assign(state, result, { standingGoals:result.standingGoals === true, tasks: dedupe(result.tasks), page: result.page, projectProviders: result.projectProviders ?? {} })
       if (failedTarget) {
         if (force) await this.selectTask(failedTarget)
         else paint()
@@ -728,8 +733,8 @@ export function createWorkbenchController(deps) {
       paint()
       await this.refresh()
     },
-    /** @param {string} id */
-    async selectTask(id) {
+    /** @param {string} id @param {boolean} [standingGoal] */
+    async selectTask(id, standingGoal = false) {
       if (state.selectedId !== id) forgetReviews()
       livePoll.stop()
       desiredId = id
@@ -740,7 +745,7 @@ export function createWorkbenchController(deps) {
       /** @type {Detail} */
       let result
       try {
-        if (state.tasks.some(task => task.id === id && task.standingGoal) || state.standingGoal?.goal.matterId === id) {
+        if (standingGoal || state.tasks.some(task => task.id === id && task.standingGoal) || state.standingGoal?.goal.matterId === id) {
           const goal = await readStandingGoal(deps.invokeWorkbenchApi,id)
           if (!alive || request !== detailRequest || desiredId !== id) return
           if (goal?.goal?.matterId !== id) throw Error('目标暂时读不到。')
@@ -1272,7 +1277,8 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     fail(new Error(message))
     return true
   }
-  const openTask = async (/** @type {string} */ id) => {
+  /** @param {string} id @param {boolean} [standingGoal] */
+  const openTask = async (id, standingGoal = false) => {
     if (!alive || !id) return
     captureDraft();quotaHandoffCleanup?.();quotaHandoffCleanup=null; artifactRequest++
     const navigation = ++navigationGeneration
@@ -1286,7 +1292,7 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
       layer.dataset.workbenchView = 'detail'
     }
     try {
-      await controller.selectTask(id)
+      await controller.selectTask(id, standingGoal)
       if (!alive || navigation !== navigationGeneration) return
       const task = controller.state.detail?.task
       if (task?.id === id) deps.onMatterViewed?.(task)
@@ -1388,19 +1394,32 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
       })
     }
   }
-  /** @param {import('@wechat-cc/protocol').StandingGoalAction|FormData} change */
-  const saveStandingGoal = async change => {
+  /** @param {import('@wechat-cc/protocol').StandingGoalAction|'save'|'retry'} change @param {string} [roundRequestId] */
+  const saveStandingGoal = async (change,roundRequestId) => {
     const goal = controller.state.standingGoal?.goal
     if (!goal || busy.has(`goal:${goal.id}`)) return
     const key = `goal:${goal.id}`
+    const pending = goalEdits.attempt(goal)
+    if (pending && change !== 'retry') return
     busy.add(key)
+    const stillOpen = () => alive && controller.getTargetTaskId() === goal.matterId
     try {
-      await changeStandingGoal(deps.invokeWorkbenchApi, goal, change)
-      if (alive && controller.getTargetTaskId() === goal.matterId) await controller.refresh({force:true})
+      const attempt = pending ?? (change === 'retry' ? null : makeStandingGoalAttempt(goal,change,goalEdits.draft(goal),roundRequestId))
+      if (!attempt) return
+      goalEdits.saveAttempt(goal,attempt)
+      await sendStandingGoalAttempt(deps.invokeWorkbenchApi,attempt,!!pending)
+      goalEdits.saveAttempt(goal,null)
+      if (attempt.draft && JSON.stringify(goalEdits.draft(goal)) === JSON.stringify(attempt.draft)) goalEdits.saveDraft(goal,null)
+      if (stillOpen()) {
+        await controller.refresh({force:true})
+        if (stillOpen()) controller.paint(true)
+      }
     } catch (error) {
-      if (alive && controller.getTargetTaskId() === goal.matterId) {
-        controller.state.error = error instanceof Error ? error.message : '请刷新目标，再核对这次操作。'
-        controller.paint()
+      if (standingGoalRefused(error)) goalEdits.saveAttempt(goal,null)
+      if (stillOpen()) {
+        controller.state.error = goalEdits.attempt(goal) ? '' : String(error).includes('goal_version_conflict')
+          ? '目标已经变了。你的输入还在。' : (error instanceof Error ? error.message : String(error))
+        controller.paint(true)
       }
     } finally { busy.delete(key) }
   }
@@ -1420,12 +1439,29 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     if (lineRow) return selectLine(lineRow, !!(/** @type {MouseEvent} */ (event).shiftKey))
     if (!target || target.dataset.deskOfflineDisabled !== undefined) return
     if (target.dataset.taskId) {
-      if (deskSearch && target.closest('.wb-task-list') && deps.onOpenSearchTask) return deps.onOpenSearchTask(target.dataset.taskId)
+      if (deskSearch && target.closest('.wb-task-list') && deps.onOpenSearchTask) {
+        const taskId = target.dataset.taskId
+        const isGoal = controller.state.tasks.some(task => task.id === taskId && task.standingGoal)
+        return isGoal ? deps.onOpenSearchTask(taskId,true) : deps.onOpenSearchTask(taskId)
+      }
       await openTask(target.dataset.taskId)
       if (alive && controller.state.detail?.task.id === target.dataset.taskId) deps.onTaskNavigation?.()
       return
     }
     let action = target.dataset.action
+    if (action === 'standing-goal-history') return controller.toggleGoalHistory().catch(fail)
+    if (action === 'standing-goal-retry') return saveStandingGoal('retry')
+    if (action === 'standing-goal-reconcile') {
+      const requestId = target.dataset.roundRequestId
+      if (!requestId || requestId !== controller.state.standingGoal?.goal.reconcileRequestId || !armConfirm(target,'再点一次：确认这轮写者已退出')) return
+      return saveStandingGoal('reconcile',requestId)
+    }
+    if (action === 'standing-goal-rebase') {
+      const goal = controller.state.standingGoal?.goal
+      const draft = goal && goalEdits.draft(goal)
+      if (goal && draft) { goalEdits.saveDraft(goal,{...draft,version:goal.version}); controller.paint(true) }
+      return
+    }
     if (action === 'standing-goal-pause') return saveStandingGoal('pause')
     if (action === 'standing-goal-resume') return saveStandingGoal('resume')
     if (action === 'standing-goal-end') return saveStandingGoal('end')
@@ -1872,7 +1908,7 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     event.preventDefault()
     const form = event.target instanceof Element && event.target.tagName === 'FORM' ? /** @type {HTMLFormElement} */ (event.target) : null
     if (!form) return
-    if (form.id === 'wb-standing-goal-form') return saveStandingGoal(new FormData(form))
+    if (form.id === 'wb-standing-goal-form') return saveStandingGoal('save')
     if (thingStopped() && form.matches('.wb-followup, [data-action="answer-question"]')) return
     if (form.dataset.action === 'answer-question') return answerQuestion(form.dataset.ownerTask, form.dataset.requestId)
     // 行评论:存草稿(新建带客户端 id,改只带 id + 正文);被拒的原因留在输入框里,字不丢
@@ -2129,6 +2165,14 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
   }
   const onInput = (/** @type {Event} */ event) => {
     pendingOutcomeDiscovery.delete(renderedScope)
+    const goal = controller.state.standingGoal?.goal
+    if (goal && event.target instanceof Element && ['INPUT','TEXTAREA'].includes(event.target.tagName)) {
+      const field = /** @type {HTMLInputElement|HTMLTextAreaElement} */ (event.target)
+      if (field.form?.id === 'wb-standing-goal-form') {
+        goalEdits.saveDraft(goal,editGoalField(goal,goalEdits.draft(goal),field.name,field.value))
+        return
+      }
+    }
     if (deskSearch && event.target === input('wb-search')) {
       if (!(/** @type {InputEvent} */ (event).isComposing)) deskSearch.update(input('wb-search')?.value ?? '')
       return
@@ -2240,7 +2284,7 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     input('wb-create-text')?.focus()
     return true
   }
-  active = { timer, openTask, openDraft, getTaskId: () => controller.getTargetTaskId(), getViewedTaskId: () => controller.state.detail?.task.id ?? null, cleanup: () => {
+  active = { timer, openTask, openDraft, getTaskId: () => controller.getTargetTaskId(), getViewedTaskId: () => controller.state.standingGoal?.goal.matterId ?? controller.state.detail?.task.id ?? null, cleanup: () => {
     permissionResize?.disconnect()
     document.removeEventListener?.('desk-cc-availability', reflectThingAvailability)
     saveWindowState()
@@ -2269,10 +2313,10 @@ export function stopWorkbenchPolling() {
 }
 
 /** The caller opens the workbench pane first. This never submits a draft.
- * @param {string} id */
-export async function openWorkbenchTask(id) {
+ * @param {string} id @param {boolean} [standingGoal] */
+export async function openWorkbenchTask(id, standingGoal = false) {
   if (!id) return
-  if (active) await active.openTask(id)
+  if (active) await active.openTask(id,standingGoal)
   else resumeScope = `task:${id}`
 }
 

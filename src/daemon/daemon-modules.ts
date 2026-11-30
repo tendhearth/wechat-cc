@@ -40,6 +40,7 @@ import { lettersModule } from '../features/letters/module'
 import { remindersModule } from '../features/reminders/module'
 import { outputEvalModule } from '../features/output-eval/module'
 import { notebookModule } from '../features/notebook/module'
+import { standingGoalsEnabled } from '../features/standing-goals'
 import { standingGoalsModule } from '../features/standing-goals/module'
 import { checkupModule } from '../features/checkup/module'
 
@@ -74,7 +75,7 @@ export function daemonModules(f: Foundation): DaemonModule[] {
     activityModule(f),
     jobsModule(f),
     reportOutboxModule(f),           // 工作台入队要它,所以排在工作台前面;投递那一拍在下面 `reports`
-    workbenchModule(f),
+    workbenchModule(f, () => standingGoalsEnabled(f.stateDir)),
     standingGoalsModule(f),
     ownerCommandsModule(f),
     outputEvalModule(f),             // 输出评测(只有整合者手动跑):要 bootstrap 的提示词组装 / registry,可选

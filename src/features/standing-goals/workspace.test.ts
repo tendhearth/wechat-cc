@@ -1,10 +1,11 @@
+import {execFileSync} from 'node:child_process'
 import {afterEach, expect, it} from 'vitest'
-import {mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync} from 'node:fs'
+import {mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {removeTempDir} from '../../lib/test-temp'
 import type {RulesFile} from '../../domain/permission-rules/types'
-import {makeGoalTool} from './workspace'
+import {makeGoalFileAccess, makeGoalTool, prepareGoalWorkspace} from './workspace'
 
 let temp: string | undefined
 afterEach(()=>{if(temp)removeTempDir(temp)})
@@ -46,4 +47,26 @@ it.skipIf(process.platform==='win32')('rejects a link before a matching write ru
   f.allow('Write')
   expect(()=>f.tool({tool:'Write',path:'linked.txt',content:'new'})).toThrow('核对链接')
   expect(readFileSync(f.file,'utf8')).toBe('old')
+})
+
+it.skipIf(process.platform==='win32')('revalidates evidence paths and file contents immediately before disclosure',async()=>{
+  const root = realpathSync(mkdtempSync(join(tmpdir(),'goal-evidence-')))
+  temp = root
+  const repo = join(root,'repo')
+  const git = (...args:string[]) => execFileSync('git',['-c','user.name=Sandbox','-c','user.email=sandbox@example.invalid',...args],{cwd:repo})
+  mkdirSync(join(repo,'web'),{recursive:true})
+  for (const path of ['outside.txt','web/visible.txt','web/revoked.txt','web/raced.txt']) writeFileSync(join(repo,path),'old\n')
+  git('init','-q'); git('add','.'); git('commit','-qm','base')
+  const workspace = await prepareGoalWorkspace({stateDir:root,projectPath:repo,matterId:'aabbccdd',previous:null,signal:new AbortController().signal})
+  for (const path of ['outside.txt','web/visible.txt','web/revoked.txt','web/raced.txt']) writeFileSync(join(workspace.root,path),path+'\n')
+  let rules: RulesFile = {version:1,enabled:true,review:'low_risk',rules:[
+    {id:'read',then:'allow',when:{tool:'Read'}},{id:'snap',then:'allow',when:{tool:'Snapshot'}},
+  ]}
+  const {authorizeSnapshot} = makeGoalFileAccess({root:workspace.root,scope:'web',registeredProject:repo,provider:'claude',requestId:'round',rules:()=>rules,live:()=>true})
+  const read = await workspace.evidence(authorizeSnapshot)
+  expect(read()).toContain('+web/revoked.txt')
+  rules = {...rules,rules:[{id:'deny',then:'deny',when:{tool:'Read',paths:join(workspace.root,'web/revoked.txt')}},...rules.rules]}
+  writeFileSync(join(workspace.root,'web/raced.txt'),'changed during validation\n')
+  expect(read()).toContain('+web/visible.txt')
+  expect(read()).not.toMatch(/outside|revoked|raced/)
 })

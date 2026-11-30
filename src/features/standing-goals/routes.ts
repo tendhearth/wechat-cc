@@ -18,13 +18,15 @@ export function goalRoutes(service: GoalService): RouteTable {
     }
   }
   return {
-    'GET /v1/standing-goals': route((owner, q) => service.store.list(owner, {
+    'GET /v1/standing-goals': route((owner, q) => service.list(owner, {
       after: Number(q.get('cursor')) || 0, projectId: q.get('projectId') ?? undefined, state: q.get('state') ?? undefined,
     })),
     'GET /v1/standing-goal': route((owner, q) => {
+      const requestId = q.get('requestId')
+      if (requestId !== null) return {goal: service.store.operationReceipt(owner, Number(q.get('id')), requestId)}
       const goal = q.has('matterId') ? service.store.find(owner, q.get('matterId')!) : service.store.row(Number(q.get('id')))
       if (!goal || goal.owner !== owner) throw new GoalError('goal_not_found')
-      return {goal: service.store.view(goal), receipt: service.store.receipt(goal.id)}
+      return {goal: service.present(service.store.view(goal)), receipt: service.store.receipt(goal.id)}
     }),
     'POST /v1/standing-goal/create': route((owner, _q, b) => ({goal: service.create(owner, 'desktop', b)})),
     'POST /v1/standing-goal/update': route((owner, _q, b) => ({goal: service.update(owner, b)})),
