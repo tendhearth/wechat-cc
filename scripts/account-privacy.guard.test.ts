@@ -2,7 +2,87 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { openSqlite } from '../src/lib/runtime/sqlite'
 
-it('中英文隐私页都说明账号服务 D1 的每张表、每一列', () => {
+const privacyCategoryByColumn = {
+  'accounts.id': 'account',
+  'accounts.email': 'account',
+  'accounts.merge_email': 'account',
+  'accounts.created_at': 'account',
+  'identities.provider': 'account',
+  'identities.subject': 'account',
+  'identities.account_id': 'account',
+  'computers.computer_id': 'computers',
+  'computers.account_id': 'computers',
+  'computers.name': 'computers',
+  'computers.added_at': 'computers',
+  'computers.last_seen_at': 'computers',
+  'sessions.id': 'sessions',
+  'sessions.account_id': 'sessions',
+  'sessions.browser_hash': 'sessions',
+  'sessions.expires_at': 'sessions',
+  'sessions.authenticated_at': 'sessions',
+  'refresh_tokens.token_hash': 'sessions',
+  'refresh_tokens.session_id': 'sessions',
+  'refresh_tokens.used_at': 'sessions',
+  // 预留的手机目录归入配对类别，目前不写入手机配对记录。
+  'phones.account_id': 'pairing',
+  'phones.device_id': 'pairing',
+  'phones.name': 'pairing',
+  'phones.added_at': 'pairing',
+  'email_codes.id': 'shortLived',
+  'email_codes.email': 'shortLived',
+  'email_codes.account_id': 'shortLived',
+  'email_codes.code_hash': 'shortLived',
+  'email_codes.link_hash': 'shortLived',
+  'email_codes.browser_hash': 'shortLived',
+  'email_codes.next': 'shortLived',
+  'email_codes.created_at': 'shortLived',
+  'email_codes.expires_at': 'shortLived',
+  'email_codes.attempts': 'shortLived',
+  'email_codes.used_at': 'shortLived',
+  'oauth_requests.state_hash': 'shortLived',
+  'oauth_requests.provider': 'shortLived',
+  'oauth_requests.browser_hash': 'shortLived',
+  'oauth_requests.nonce': 'shortLived',
+  'oauth_requests.verifier': 'shortLived',
+  'oauth_requests.next': 'shortLived',
+  'oauth_requests.expires_at': 'shortLived',
+  'native_challenges.nonce_hash': 'shortLived',
+  'native_challenges.expires_at': 'shortLived',
+  'device_auth.device_hash': 'shortLived',
+  'device_auth.user_code': 'shortLived',
+  'device_auth.account_id': 'shortLived',
+  'device_auth.status': 'shortLived',
+  'device_auth.expires_at': 'shortLived',
+  'device_auth.poll_after': 'shortLived',
+  'device_auth.interval': 'shortLived',
+  'device_auth.client_name': 'shortLived',
+  'device_activation_forms.token_hash': 'shortLived',
+  'device_activation_forms.session_id': 'shortLived',
+  'device_activation_forms.device_hash': 'shortLived',
+  'device_activation_forms.expires_at': 'shortLived',
+  'computer_join_challenges.nonce_hash': 'shortLived',
+  'computer_join_challenges.account_id': 'shortLived',
+  'computer_join_challenges.computer_id': 'shortLived',
+  'computer_join_challenges.expires_at': 'shortLived',
+  'computer_join_challenges.claim_id': 'shortLived',
+  'mail_usage.provider': 'mailCounts',
+  'mail_usage.month': 'mailCounts',
+  'mail_usage.sent': 'mailCounts',
+  'mail_reservations.id': 'mailCounts',
+  'mail_reservations.provider': 'mailCounts',
+  'mail_reservations.month': 'mailCounts',
+  'mail_reservations.expires_at': 'mailCounts',
+  'mail_daily_usage.day': 'mailCounts',
+  'mail_daily_usage.sent': 'mailCounts',
+  'provider_jwks_sets.cache_key': 'providerKeys',
+  'provider_jwks_sets.payload': 'providerKeys',
+  'provider_jwks_sets.expires_at': 'providerKeys',
+  'provider_jwks_refresh.cache_key': 'providerKeys',
+  'provider_jwks_refresh.refresh_after': 'providerKeys',
+  'provider_jwks_refresh.owner': 'providerKeys',
+}
+
+it('账号服务 D1 的每一列都已归入隐私类别', () => {
   const migrations = new URL('../apps/account/migrations/', import.meta.url)
   const db = openSqlite(':memory:')
   let columns: string[]
@@ -18,14 +98,20 @@ it('中英文隐私页都说明账号服务 D1 的每张表、每一列', () => 
   } finally {
     db.close()
   }
-  expect(columns.length).toBeGreaterThan(0)
+  expect(columns, '新增或删除 D1 列时，请更新隐私类别映射并核对文案').toEqual(
+    Object.keys(privacyCategoryByColumn).sort(),
+  )
+})
 
+it.each(['zh-Hans', 'en'])('%s 账号服务说明覆盖所有隐私类别', lang => {
   const privacy = readFileSync(new URL('../apps/app/web/privacy/index.html', import.meta.url), 'utf8')
-  for (const lang of ['zh-Hans', 'en']) {
-    const entries = [...privacy.matchAll(/<li lang="([^"]+)" data-d1-fields="([^"]+)">([^<]+)<\/li>/g)]
-      .filter(([, language]) => language === lang)
-    for (const [, , fields, description] of entries) expect(description!.trim(), fields).not.toBe('')
-    const disclosed = entries.flatMap(([, , fields]) => fields!.split(/\s+/)).sort()
-    expect(disclosed, `${lang} 的账号存储说明须覆盖迁移后的 D1 列`).toEqual(columns)
+  const section = privacy.match(new RegExp(`<section lang="${lang}" data-account-privacy>([\\s\\S]*?)</section>`))
+  expect(section, `${lang} 缺少账号服务说明`).not.toBeNull()
+  const anchors = new Map(
+    [...(section?.[1] ?? '').matchAll(/<(p|span) data-privacy="([^"]+)">([^<]+)<\/\1>/g)]
+      .map(([, , category, description]) => [category, description?.trim()]),
+  )
+  for (const category of new Set(Object.values(privacyCategoryByColumn))) {
+    expect(anchors.get(category), `${lang} 缺少隐私类别 ${category} 的说明`).toBeTruthy()
   }
 })
