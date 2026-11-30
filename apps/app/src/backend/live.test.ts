@@ -1013,20 +1013,27 @@ describe('paired notebook', () => {
       'GET /v1/notebook': ok(page),
       'POST /v1/notebook/write': ok({ entry }),
       'POST /v1/notebook/strike': ok({ ok: true }),
+      'POST /v1/notebook/delete': ok({ ok: true }),
       'POST /v1/notebook/paper': ok({ paper: 'plain' }),
     }, 'v1')
     expect(await b.notebookPage({ day, after: entry.id, fonts: 'kai,hand,fangsong,songItalic' })).toEqual(page)
     expect(await b.notebookWrite({ body: entry.body, clientId: entry.clientId })).toEqual(entry)
     await b.notebookStrike(entry.id, true)
+    await b.notebookDelete(entry.id)
     expect(await b.notebookPaper('plain')).toBe('plain')
     expect(reqs.map(r => [r.key, r.body])).toEqual([
       ['GET /v1/notebook', undefined],
       ['POST /v1/notebook/write', { body: entry.body, clientId: entry.clientId }],
       ['POST /v1/notebook/strike', { id: entry.id, struck: true }],
+      ['POST /v1/notebook/delete', { id: entry.id }],
       ['POST /v1/notebook/paper', { paper: 'plain' }],
     ])
     expect(new URL(reqs[0]!.path, 'https://example.test').searchParams.get('fonts')).toBe('kai,hand,fangsong,songItalic')
     expect(logs.join(' ')).not.toContain(entry.body)
+  })
+  it('interprets a deleted write acknowledgement without restoring its body', async () => {
+    const { b } = harness({ 'POST /v1/notebook/write': ok({ deleted: true }) }, 'v1')
+    expect(await b.notebookWrite({ body: entry.body, clientId: entry.clientId })).toBeNull()
   })
   it('drops malformed and failed responses without including notebook text in errors or logs', async () => {
     const { b, logs } = harness({

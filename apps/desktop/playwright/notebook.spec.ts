@@ -30,6 +30,7 @@ async function mockNotebook(page: Page, initial: Record<string, NotebookEntryT[]
   const writes: { body: string, clientId: string }[] = []
   const reads: URLSearchParams[] = []
   const strikes: { id: string, struck: boolean }[] = []
+  const deletes: string[] = []
   const settings: { paper: NotebookPaperT, failWrite: boolean, writeDelay: number, today: string, writeDay?: string, readGate?: Promise<void> } = {
     paper: 'ruled', failWrite: false, writeDelay: 0, today: pageDay,
   }
@@ -70,7 +71,16 @@ async function mockNotebook(page: Page, initial: Record<string, NotebookEntryT[]
     settings.paper = route.request().postDataJSON().paper
     await route.fulfill({ json: { paper: settings.paper } })
   })
-  return { entries, reads, writes, strikes, settings }
+  await page.route('**/v1/notebook/delete', async route => {
+    const { id } = route.request().postDataJSON() as { id: string }
+    deletes.push(id)
+    const entry = Object.values(entries).flat().find(row => row.id === id)
+    for (const day of Object.keys(entries)) {
+      entries[day] = entries[day]!.filter(row => row.id !== id && !(entry?.author === 'owner' && row.refId === id))
+    }
+    await route.fulfill({ json: { ok: true } })
+  })
+  return { entries, reads, writes, strikes, deletes, settings }
 }
 
 test.beforeEach(async ({ page, shim }) => {
@@ -211,8 +221,11 @@ test('划掉和恢复只给主人，换纸由 daemon 保存，刷新时先画上
 
   const sheet = page.locator('.notebook-sheet')
   await expect(sheet).toHaveCSS('background-image', /repeating-linear-gradient/)
+  await expect(page.getByRole('button', { name: '换成横线' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: '换成白纸' }).locator('svg')).toBeVisible()
   await page.getByRole('button', { name: '换成白纸' }).click()
   await expect(sheet).toHaveCSS('background-image', 'none')
+  await expect(page.getByRole('button', { name: '换成白纸' })).toHaveAttribute('aria-pressed', 'true')
   const reading = gate()
   settings.readGate = reading.wait
   try {
@@ -225,6 +238,38 @@ test('划掉和恢复只给主人，换纸由 daemon 保存，刷新时先画上
   } finally {
     reading.release()
   }
+})
+
+test('删除前可取消，删 CC 的一行与删主人原文时的提示和结果各自正确', async ({ page, shimUrl }) => {
+  const owner = row(1, 'owner', '主人原文', pageDay)
+  const reply = row(2, 'cc', 'CC 的第一条回复', pageDay, owner.id, pageDay)
+  const otherReply = row(3, 'cc', 'CC 的另一条回复', pageDay, owner.id, pageDay)
+  const { deletes } = await mockNotebook(page, { [pageDay]: [owner, reply, otherReply] })
+  await page.goto(shimUrl)
+  await clickNav(page, 'notebook')
+  const dialog = page.getByRole('dialog', { name: '删掉这一行？' })
+  const line = (entry: NotebookEntryT) => page.locator('.notebook-entry').filter({ hasText: entry.body })
+  const startDelete = async (entry: NotebookEntryT) => {
+    await line(entry).hover()
+    await line(entry).getByRole('button', { name: '删除', exact: true }).click()
+    await expect(dialog).toBeVisible()
+  }
+  await startDelete(owner)
+  await expect(dialog.getByText('CC 对它的回复也会一起删掉。')).toBeVisible()
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await expect(line(owner)).toBeVisible()
+  expect(deletes).toEqual([])
+  await startDelete(reply)
+  await expect(dialog.getByText('CC 对它的回复也会一起删掉。')).toBeHidden()
+  expect(deletes).toEqual([])
+  await dialog.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(line(reply)).toHaveCount(0)
+  await expect(line(otherReply)).toBeVisible()
+  await expect(line(owner)).toBeVisible()
+  await startDelete(owner)
+  await dialog.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(page.locator('.notebook-entry')).toHaveCount(0)
+  expect(deletes).toEqual([reply.id, owner.id])
 })
 
 test('六十秒静静刷页，保留焦点和草稿，CC 等主人放下笔再出现', async ({ page, shimUrl }) => {

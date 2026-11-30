@@ -1,10 +1,12 @@
 import { Image } from 'react-native'
 import { useTheme } from './useTheme'
 
-export type IconName = 'arrowUp' | 'mic' | 'stop' | 'close' | 'help' | 'check' | 'chevronDown' | 'chevronRight' | 'refresh' | 'info' | 'alert' | 'clock' | 'pause' | 'back' | 'settings' | 'monitor' | 'plus' | 'search' | 'more' | 'shield' | 'book' | 'mail' | 'folder' | 'calendar' | 'terminal' | 'device' | 'link' | 'image' | 'camera' | 'done' | 'message' | 'restore' | 'edit' | 'unlink' | 'globe' | 'lock'
+export type IconName = 'arrowUp' | 'mic' | 'stop' | 'close' | 'help' | 'check' | 'chevronDown' | 'chevronRight' | 'refresh' | 'info' | 'alert' | 'clock' | 'pause' | 'back' | 'settings' | 'monitor' | 'plus' | 'search' | 'more' | 'shield' | 'book' | 'mail' | 'folder' | 'calendar' | 'terminal' | 'device' | 'link' | 'image' | 'camera' | 'done' | 'message' | 'restore' | 'edit' | 'unlink' | 'globe' | 'lock' | 'file' | 'fileText'
 
 // Literal requires let Metro collect every bundled asset; no runtime SVG renderer or network.
 const sources: Record<IconName, number> = {
+  file: require('../../assets/icons/file.png'),
+  fileText: require('../../assets/icons/file-text.png'),
   arrowUp: require('../../assets/icons/arrow-up.png'),
   mic: require('../../assets/icons/mic.png'),
   stop: require('../../assets/icons/square.png'),

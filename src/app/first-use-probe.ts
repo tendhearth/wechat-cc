@@ -113,10 +113,14 @@ interface ConfirmationOptions {
 export function withTurnConfirmation(inner: AgentProvider, opts: ConfirmationOptions): AgentProvider & { probeStatus(): ProbeStatus } {
   const now = opts.now ?? Date.now
   const latest = new Map<string, { order: number; status: ProbeStatus }>()
+  const nativeDefaults = new Map<string, { model: string; order: number }>()
   let order = 0
   const persisted = new Map<string, { order: number; confirmed: boolean }>()
+  const nativeKey = (target: ProbeCombination) => JSON.stringify([target.endpoint, target.cliVersion, target.sdkVersion])
   const configuredTarget = (defaults: ProbeCombination) => {
-    const inferred = defaults.model === UNKNOWN_PROBE_FIELD ? opts.inferredModel?.(defaults) : undefined
+    const inferred = defaults.model === UNKNOWN_PROBE_FIELD
+      ? opts.inferredModel?.(defaults) ?? nativeDefaults.get(nativeKey(defaults))?.model
+      : undefined
     return inferred ? { ...defaults, model: inferred } : defaults
   }
   const known = (target: CallTarget | null | undefined, defaults: ProbeCombination): ProbeCombination | undefined => {
@@ -169,8 +173,13 @@ export function withTurnConfirmation(inner: AgentProvider, opts: ConfirmationOpt
     const key = update(target, observed, status)
     if (startup || status.kind === 'incompatible') persist(target, key, observed)
   }
-  const observeSession = (session: AgentSession, defaults: ProbeCombination): AgentSession => {
+  const observeSession = (session: AgentSession, defaults: ProbeCombination, nativeDefault: boolean): AgentSession => {
     let cancellations = 0
+    const rememberNative = (sentTo: ProbeCombination, observed: number) => {
+      if (!nativeDefault) return
+      const key = nativeKey(sentTo)
+      if ((nativeDefaults.get(key)?.order ?? 0) < observed) nativeDefaults.set(key, { model: sentTo.model, order: observed })
+    }
     const target = () => {
       try {
         const route = known(session.confirmationTarget
@@ -184,7 +193,10 @@ export function withTurnConfirmation(inner: AgentProvider, opts: ConfirmationOpt
       } catch { /* Missing confirmation metadata leaves the turn unchanged. */ }
     }
     const turnFailure = (error: unknown, detail: string, captured: ReturnType<typeof target>) =>
-      failure(error, detail, (status, observed) => captured?.(sentTo => noteFailure(sentTo, status, observed)))
+      failure(error, detail, (status, observed) => captured?.(sentTo => {
+        rememberNative(sentTo, observed)
+        noteFailure(sentTo, status, observed)
+      }))
     return {
       ...session,
       ...(session.cancel ? { async cancel() { cancellations++; await session.cancel!() } } : {}),
@@ -228,6 +240,7 @@ export function withTurnConfirmation(inner: AgentProvider, opts: ConfirmationOpt
         const at = now()
         const observed = ++order
         completion.target?.(sentTo => {
+          rememberNative(sentTo, observed)
           const key = update(sentTo, observed, { state: 'ok', source: 'turn', at })
           persist(sentTo, key, observed, at)
         })
@@ -244,7 +257,9 @@ export function withTurnConfirmation(inner: AgentProvider, opts: ConfirmationOpt
       let startupVersion: Promise<string | undefined> | undefined
       try {
         const session = await inner.spawn(project, { ...ctx, reportStartupTarget: (target, version) => { startupTarget = target; startupVersion = version } })
-        return observeSession(session, defaults)
+        const nativeDefault = opts.provider === 'claude' && defaults.model === UNKNOWN_PROBE_FIELD &&
+          !ctx.execution?.model && !ctx.model && !ctx.resumeSessionId && !ctx.ephemeral
+        return observeSession(session, defaults, nativeDefault)
       } catch (err) {
         if (isNetworkUnprotectedError(err) || ctx.preparationSignal?.aborted) throw err
         const requested = ctx.execution?.model ?? ctx.model

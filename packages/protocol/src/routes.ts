@@ -234,6 +234,7 @@ const ROUTE_TABLE = {
   'POST /v1/notebook/write': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
   'POST /v1/notebook/seen': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
   'POST /v1/notebook/strike': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
+  'POST /v1/notebook/delete': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
   'POST /v1/notebook/paper': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
   'POST /v1/notebook/chat/jot': { module: 'notebook', desktop: { tier: 'admin' } },
   'POST /v1/notebook/chat/read': { module: 'notebook', desktop: { tier: 'admin' } },
@@ -518,9 +519,9 @@ const ROUTE_TABLE = {
   // admin — daemon-control (daemon_introspect / daemon_remediate)
   'GET /v1/turns': { desktop: { tier: 'admin' } },
   'GET /v1/sessions': { desktop: { tier: 'admin' } },
-  'GET /v1/model': { desktop: { tier: 'admin' } },
+  'GET /v1/model': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/sessions/release': { desktop: { tier: 'admin' } },
-  'POST /v1/model': { desktop: { tier: 'admin' } },
+  'POST /v1/model': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/daemon/restart': { desktop: { tier: 'admin' } },
   // 自维护三件套(spec 2026-09-18-self-maintenance §1)——同上一类:一次真实
   // spawn,只是权限比 companion/converse 还窄(session token 只放行

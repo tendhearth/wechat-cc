@@ -299,3 +299,50 @@ it('owner continuity: session UI hides internal companion aliases while preservi
  expect((released.body as any).sessions).toEqual([sessions[0]])
  expect(sessions).toHaveLength(2)
 })
+
+describe('desktop model settings', () => {
+  const operator = { origin: 'operator', tier: 'admin' } as const
+  const wechat = { origin: 'session', tier: 'admin' } as const
+  const settings = new URLSearchParams('settings=1')
+  const catalogQuery = new URLSearchParams('catalog=1')
+
+  it.each([['claude', 'Claude Code'], ['codex', 'Codex']])('reads %s native options and tolerates an unavailable catalog', async (provider, cliLabel) => {
+    const stateDir = stateDirWith({ provider, model: 'currently-1' })
+    const catalog = { models: [{ id: 'fake-2', displayName: 'CLI Name', description: 'CLI description', reasoningEfforts: [] }], source: 'native' }
+    const modelCatalog = vi.fn().mockResolvedValueOnce(catalog).mockRejectedValueOnce(new Error('offline'))
+    const get = routesWith({ stateDir, modelCatalog })['GET /v1/model']!
+    try {
+      expect((await get(catalogQuery, undefined, wechat)).body).toEqual({ provider, model: 'currently-1' })
+      expect(modelCatalog).not.toHaveBeenCalled()
+      expect((await get(catalogQuery, undefined, operator)).body).toEqual({ provider, model: 'currently-1', cliLabel, catalog })
+      expect(modelCatalog).toHaveBeenCalledExactlyOnceWith(provider)
+      expect((await get(catalogQuery, undefined, operator)).body).toEqual({ provider, model: 'currently-1', cliLabel })
+    } finally { rmSync(stateDir, { recursive: true, force: true }) }
+  })
+
+  it('saves a CLI selection, releases only its provider, and clears the pin for default', async () => {
+    const stateDir = stateDirWith({ provider: 'claude', model: 'old-1' })
+    const own = { providerId: 'claude', alias: '_default', chatId: 'owner' }
+    const releaseSession = vi.fn(async () => {})
+    const cancelProviderPreparations = vi.fn()
+    const forgetProviderSessions = vi.fn(() => 1)
+    const modelCatalog = vi.fn(async () => ({ source: 'native', models: [{ id: 'opus', displayName: 'CLI Opus', reasoningEfforts: [] }] }))
+    const post = routesWith({ stateDir, releaseSession, forgetProviderSessions, cancelProviderPreparations, modelCatalog,
+      listSessions: () => [own, { ...own, providerId: 'codex' }] })['POST /v1/model']!
+    try {
+      expect((await post(settings, { provider: 'claude', model: 'opus' }, wechat)).status).toBe(400)
+      expect((await post(settings, { provider: 'claude', model: null }, wechat)).status).toBe(400)
+      expect((await post(settings, { provider: 'codex', model: 'wrong-2' }, operator)).status).toBe(409)
+      expect(loadAgentConfig(stateDir).model).toBe('old-1')
+      expect((await post(settings, { provider: 'claude', model: 'opus' }, operator)).body)
+        .toEqual({ ok: true, provider: 'claude', model: 'opus', released: 1, forgotten: 1 })
+      expect(loadAgentConfig(stateDir).model).toBe('opus')
+      expect(releaseSession).toHaveBeenCalledExactlyOnceWith(own)
+      expect(cancelProviderPreparations).toHaveBeenCalledExactlyOnceWith('claude')
+      expect(forgetProviderSessions).toHaveBeenCalledExactlyOnceWith('claude')
+      expect((await post(settings, { provider: 'claude', model: null }, operator)).body)
+        .toEqual({ ok: true, provider: 'claude', model: null, released: 1, forgotten: 1 })
+      expect(loadAgentConfig(stateDir).model).toBeUndefined()
+    } finally { rmSync(stateDir, { recursive: true, force: true }) }
+  })
+})

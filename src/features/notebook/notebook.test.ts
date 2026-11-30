@@ -299,6 +299,18 @@ describe('notebook pen', () => {
     expect(model).toHaveBeenCalledTimes(1)
   })
 
+  it('removes a deleted opening line from the saved pen reason without reopening the notebook', async () => {
+    const { n, store } = fixture()
+    await n.open('desktop')
+    const { font, ink, reason } = n.page().pen
+    const opening = n.page().entries.find(row => row.body === reason)!
+    n.remove(opening.id)
+    expect(store.byId(opening.id)).toBeNull()
+    expect(store.get('pen')).toEqual({ font, ink, reason: '' })
+    expect(n.open('desktop')).toBeUndefined()
+    expect(n.read(1).entries.map(row => row.body)).not.toContain(reason)
+  })
+
   it.each(['楷体', '手写体', '宋体斜'])('replaces only the opening sentence that names %s instead of 仿宋', async wrongFont => {
     const lines = [selected.lines[0], selected.reason, `我会用${wrongFont}写。`]
     const f = fixture(() => async () => JSON.stringify({ ...selected, lines }))
@@ -453,6 +465,122 @@ describe('quiet notebook comments', () => {
     await tick
     expect(f.n.page().entries.every(row => row.author === 'owner')).toBe(true)
   })
+
+  it('keeps struck lines and their replies out of initiative context until restored', async () => {
+    const model = vi.fn(async (_prompt: string) => 'null')
+    const { n, store, at } = fixture(() => submitted(model), { quietMs: 0, checkIntervalMs: 1 })
+    at(BASE - HOUR)
+    const hidden = n.write('private-owner-probe', 'hidden', 'desktop')
+    n.strike(hidden.id, true)
+    const reply = store.append({ author: 'cc', body: 'private-reply-probe', createdAt: BASE - HOUR + 1,
+      refId: hidden.id, origin: 'desktop', clientId: null })
+    at(BASE)
+    const visible = n.write('visible-owner-probe', 'visible', 'app')
+    await n.tick()
+    const prompt = model.mock.calls[0]?.[0]
+    expect(prompt).toContain(visible.body)
+    expect(prompt).not.toContain(hidden.body)
+    expect(prompt).not.toContain(reply.body)
+    expect(prompt).not.toContain(hidden.id)
+    expect(n.page().entries.map(row => row.id)).toEqual([hidden.id, reply.id, visible.id])
+
+    n.strike(hidden.id, false)
+    at(BASE + 1)
+    await n.tick()
+    const restored = model.mock.calls[1]?.[0]
+    expect(restored).toContain(hidden.id)
+    expect(restored).toContain(hidden.body)
+    expect(restored).toContain(reply.body)
+  })
+
+  it.each(['strike', 'delete'])('drops a prepared initiative prompt after %s during network preflight', async action => {
+    let ready!: (reachable: boolean) => void
+    const registry = createProviderRegistry({ cheapEvalPreflight: () => new Promise(resolve => { ready = resolve }) })
+    const evaluate = vi.fn(async () => 'null')
+    registry.register('openai', { spawn: async () => { throw Error('unused') }, cheapEval: evaluate }, { canResume: () => false })
+    const { n, store } = fixture(() => registry.getCheapEval({ private: true }), { quietMs: 0 })
+    const owner = n.write('withhold during preflight', 'candidate', 'desktop')
+    const tick = n.tick()
+    if (action === 'strike') n.strike(owner.id, true)
+    else n.remove(owner.id)
+    ready(true)
+    await tick
+    expect(evaluate).not.toHaveBeenCalled()
+    expect(store.get('initiative')).toBeNull()
+  })
+
+  it('does not save a reply if its original line is deleted after submission', async () => {
+    let finish!: (raw: string) => void
+    const { n, store } = fixture(() => submitted(() => new Promise(resolve => { finish = resolve })), { quietMs: 0 })
+    const owner = n.write('candidate', 'original', 'desktop')
+    n.write('another candidate', 'other', 'desktop')
+    const tick = n.tick()
+    const initiative = store.get('initiative')
+    expect(initiative?.attempts).toBe(1)
+    n.remove(owner.id)
+    finish(JSON.stringify({ refId: owner.id, body: '下午的光停在窗边。' }))
+    await tick
+    expect(store.get('initiative')).toEqual(initiative)
+    expect(n.page().entries.map(row => row.author)).toEqual(['owner'])
+  })
+})
+
+it('filters notebook_read results by strike state before searching, including cross-day replies', async () => {
+  const { n, at, store, call } = fixture()
+  at(BASE - 86_400_000)
+  const owner = n.write('literal % original', 'hidden', 'desktop')
+  at(BASE)
+  const reply = store.append({ author: 'cc', body: 'literal % reply', createdAt: BASE,
+    refId: owner.id, origin: 'desktop', clientId: null })
+  const jot = n.jot('literal % unrelated')
+  const read = async (days: number) => NotebookChatReadResponse.parse(
+    (await call('POST /v1/notebook/chat/read', { days, query: '%' }, 'session', '', 'admin', 'owner')).body,
+  ).entries.map(row => row.id)
+  n.strike(owner.id, true)
+  expect(await read(1)).toEqual([jot.id])
+  expect(await read(2)).toEqual([jot.id])
+  expect(n.page(owner.day).entries).toMatchObject([{ id: owner.id, struckAt: BASE }])
+  expect(n.page(jot.day).entries.map(row => row.id)).toEqual([reply.id, jot.id])
+  n.strike(owner.id, false)
+  expect(await read(1)).toEqual([jot.id, reply.id])
+  expect(await read(2)).toEqual([jot.id, reply.id, owner.id])
+})
+
+it('physically deletes one reply or an owner line with all its replies, without changing initiative state', async () => {
+  const { n, store, db, at, call } = fixture()
+  const input = { body: 'deleted private body', clientId: 'retired' }
+  const write = 'POST /v1/notebook/write'
+  const remove = 'POST /v1/notebook/delete'
+  const owner = n.write(input.body, input.clientId, 'desktop')
+  const other = n.write('unrelated owner line', 'other', 'app')
+  at(BASE + 86_400_000)
+  const reply = (refId: string, createdAt: number) => store.append({ author: 'cc', body: 'reply', createdAt,
+    refId, origin: 'desktop', clientId: null })
+  const one = reply(owner.id, BASE + 86_400_000)
+  const two = reply(owner.id, BASE + 2 * 86_400_000)
+  reply(owner.id, BASE + 3 * 86_400_000)
+  const unrelated = reply(other.id, BASE + 86_400_000)
+  const budget = { lastAt: BASE, day: owner.day, attempts: 2, failures: 0, retryAt: 0 }
+  store.set('initiative', budget)
+  expect(n.page().days).toHaveLength(4)
+
+  expect((await call(remove, { id: owner.id }, 'link')).status).toBe(403)
+  expect((await call(remove, { id: owner.id }, 'device', '', 'guest')).status).toBe(403)
+  expect(store.byId(owner.id)?.body).toBe(input.body)
+  expect((await call(remove, { id: one.id }, 'device')).status).toBe(200)
+  expect(store.byId(one.id)).toBeNull()
+  expect(store.byId(two.id)).toMatchObject({ refId: owner.id })
+  expect(store.byId(owner.id)).toMatchObject({ body: input.body })
+  expect((await call(remove, { id: owner.id })).status).toBe(200)
+  expect((await call(remove, { id: owner.id })).status).toBe(200)
+  expect((await call(remove, { id: 'invalid' })).status).toBe(400)
+  expect(db.query('SELECT id FROM notebook_entries ORDER BY created_at').all()).toEqual([{ id: other.id }, { id: unrelated.id }])
+  expect(db.query('SELECT * FROM notebook_deleted_writes').all()).toEqual([{ client_id: input.clientId }])
+  expect(db.query('PRAGMA foreign_key_check').all()).toEqual([])
+  expect(n.page().days).toEqual(['2026-11-20', owner.day])
+  expect((await call(write, input, 'device')).body).toEqual({ deleted: true })
+  expect((await call(write, { ...input, clientId: 'intentional-new-write' })).status).toBe(200)
+  expect(store.get('initiative')).toEqual(budget)
 })
 
 it('restricts chat tools to the owner and caps literal search by local calendar days', async () => {

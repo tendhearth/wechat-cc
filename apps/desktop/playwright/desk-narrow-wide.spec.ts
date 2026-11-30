@@ -114,6 +114,30 @@ test('690×280 展开左栏时底部的更多可见，可以进入设置和后�
   await expect(page.locator('article[data-pane="sessions"]')).toBeVisible()
 })
 
+test('宽窗口收起左边后正文铺满窗口，悬停浮出的左栏贴边从顶到底', async ({ page, shimUrl }) => {
+  // 主人 11-30:收起后还留着纸的边、圆角和阴影,看着像套了一层框;悬停浮出的左栏又是一层卡片。
+  await page.setViewportSize({ width: 1100, height: 820 })
+  await routePlaces(page, [])
+  await page.goto(shimUrl)
+  const main = page.locator('.dashboard .dash-main')
+  const toggle = page.locator('#desk-rail-toggle')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(main).toHaveCSS('border-top-left-radius', '12px')
+  await toggle.click()
+  await expect(page.locator('html[data-desk-collapsed]')).toHaveCount(1)
+  await expect(main).toHaveCSS('margin-left', '0px')
+  await expect(main).toHaveCSS('margin-top', '0px')
+  await expect(main).toHaveCSS('border-top-left-radius', '0px')
+  await expect(main).toHaveCSS('box-shadow', 'none')
+  await page.mouse.move(600, 400)
+  await toggle.hover()
+  await expect(page.locator('html')).toHaveAttribute('data-desk-peeking', '')
+  const rail = await page.locator('#dash-global-rail').boundingBox()
+  expect(rail?.x).toBe(0)
+  expect(rail?.y).toBe(0)
+  expect(rail?.height).toBe(820)
+})
+
 test('900px 以内保留手动选择，跨过 900px 后重新采用默认状态', async ({ page, shimUrl }) => {
   await routePlaces(page, [])
   await page.goto(shimUrl)

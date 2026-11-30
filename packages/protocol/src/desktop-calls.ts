@@ -29,6 +29,10 @@ type Body = Record<string, unknown>
 const body = () => ({ body: t<Body>() })
 
 export const DESKTOP_CALLS = {
+  model: {
+    get: call('GET /v1/model', { query: t<{ catalog?: '1' }>() }),
+    set: call('POST /v1/model', { query: t<{ settings: '1' }>(), body: t<{ provider: string; model: string | null }>() }),
+  },
   roster: { get: call('GET /v1/roster') },
   account: {
     status: call('GET /v1/account'),
@@ -70,6 +74,7 @@ export const DESKTOP_CALLS = {
     unseen: call('GET /v1/notebook/unseen', {}),
     seen: call('POST /v1/notebook/seen', { body: t<{ ids: string[] }>() }),
     write: call('POST /v1/notebook/write', { body: t<{ body: string; clientId: string }>() }),
+    delete: call('POST /v1/notebook/delete', { body: t<{ id: string }>() }),
     strike: call('POST /v1/notebook/strike', { body: t<{ id: string; struck: boolean }>() }),
     paper: call('POST /v1/notebook/paper', { body: t<{ paper: NotebookPaperT }>() }),
   },

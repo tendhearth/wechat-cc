@@ -8,6 +8,7 @@ import { useLang } from '../i18n/useLang'
 import { useBackendCtx } from '../state/BackendProvider'
 import { useNotebook } from '../state/notebook'
 import { isNotebookReply, notebookMail, notebookReplyVisible } from '../state/notebook-mail'
+import { IconButton } from '../ui/IconButton'
 import { useMotionEnabled } from '../ui/motion'
 import { useNotebookPen } from '../ui/useNotebookPen'
 import { TextField } from '../ui/TextField'
@@ -65,6 +66,9 @@ function NotebookScreen({ notebook, value, backend, openingDay, mailEnabled }: R
   const [clock, setClock] = useState(Date.now)
   const [ref, setRef] = useState<{ id: string; day: string }>()
   const [menu, setMenu] = useState<NotebookEntryT>()
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteFailed, setDeleteFailed] = useState(false)
   const menuOpen = useRef(false)
   const [, recheckVisibility] = useState(0)
   const [keyboard, setKeyboard] = useState(false)
@@ -141,7 +145,20 @@ function NotebookScreen({ notebook, value, backend, openingDay, mailEnabled }: R
   function showMenu(entry?: NotebookEntryT) {
     menuOpen.current = !!entry
     setMenu(entry)
+    setConfirmDelete(false)
+    setDeleteFailed(false)
     if (!entry) retrySeen()
+  }
+
+  async function deleteLine() {
+    if (!menu || deleting) return
+    setDeleting(true)
+    setDeleteFailed(false)
+    const removed = await notebook.remove(menu)
+    setDeleting(false)
+    if (!removed) { setDeleteFailed(true); return }
+    showMenu()
+    void mail.refresh(foreground, true)
   }
 
   return (
@@ -153,14 +170,18 @@ function NotebookScreen({ notebook, value, backend, openingDay, mailEnabled }: R
           <Txt role="meta">{notebookDate(value.day, lang, value.today)}</Txt>
           <WordButton testID="notebook-next" label={t(lang, 'notebook.next')} disabled={!next} onPress={() => turn(next)}>›</WordButton>
         </View>
-        <WordButton label={t(lang, ruled ? 'notebook.plain' : 'notebook.ruled')} onPress={() => void notebook.paper(ruled ? 'plain' : 'ruled')} />
+        <View style={styles.paperButtons}>
+          <IconButton testID="notebook-plain-paper" name="file" label={t(lang, 'notebook.plain')} selected={!ruled} onPress={() => { if (ruled) void notebook.paper('plain') }} />
+          <IconButton testID="notebook-ruled-paper" name="fileText" label={t(lang, 'notebook.ruled')} selected={ruled} onPress={() => { if (!ruled) void notebook.paper('ruled') }} />
+        </View>
       </View>
+      <Txt role="meta" tone="inkSoft" style={styles.strikeHint}>{t(lang, 'notebook.strikeHint')}</Txt>
       {!today ? <View style={styles.return}><WordButton testID="notebook-today" label={t(lang, 'notebook.back')} onPress={() => turn(value.today)} /></View> : null}
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <NotebookPaper key={value.day} entries={entries} pending={pending} now={clock} lang={lang}
           timeZone={value.timeZone} pen={pen} ruled={ruled} follow={today} motion={motion} target={ref?.day === value.day ? ref : undefined}
           onVisibleReplies={ids => { void mail.observe(ids, notebookVisible, foreground) }}
-          onStrike={showMenu} onReference={(day, id) => { notebook.select(day); if (day !== value.today) Keyboard.dismiss(); setRef({ id, day }) }} />
+          onLineActions={showMenu} onReference={(day, id) => { notebook.select(day); if (day !== value.today) Keyboard.dismiss(); setRef({ id, day }) }} />
         {today ? (
           <View onLayout={event => setComposeHeight(event.nativeEvent.layout.height)} style={styles.composer}>
             {ruled ? <Rules height={composeHeight} /> : null}
@@ -172,13 +193,22 @@ function NotebookScreen({ notebook, value, backend, openingDay, mailEnabled }: R
           </View>
         ) : null}
       </KeyboardAvoidingView>
-      <Modal visible={!!menu} transparent animationType="none" onRequestClose={() => showMenu()}>
+      <Modal visible={!!menu} transparent animationType="none" onRequestClose={() => { if (!deleting) showMenu() }}>
         <View style={styles.flex}>
-          <Pressable accessibilityLabel={t(lang, 'common.cancel')} style={{ flex: 1, backgroundColor: c.scrim }} onPress={() => showMenu()} />
-          <SafeAreaView edges={['bottom']} style={{ backgroundColor: c.paper, paddingHorizontal: space.xl }}>
-            <WordButton label={t(lang, menu?.struckAt == null ? 'notebook.strike' : 'notebook.restore')}
-              onPress={() => { if (menu) void notebook.strike(menu); showMenu() }} />
-            <WordButton label={t(lang, 'common.cancel')} onPress={() => showMenu()} />
+          <Pressable accessibilityLabel={t(lang, 'common.cancel')} style={{ flex: 1, backgroundColor: c.scrim }} onPress={() => showMenu()} disabled={deleting} />
+          <SafeAreaView accessibilityViewIsModal edges={['bottom']} style={{ backgroundColor: c.paper, paddingHorizontal: space.xl }}>
+            {confirmDelete ? <>
+              <Txt role="item">{t(lang, 'notebook.deleteTitle')}</Txt>
+              <Txt role="meta">{t(lang, 'notebook.deleteBody')}</Txt>
+              {menu?.author === 'owner' ? <Txt role="meta">{t(lang, 'notebook.deleteCascade')}</Txt> : null}
+              {deleteFailed ? <Txt role="meta" accessibilityLiveRegion="polite">{t(lang, 'notebook.deleteFailed')}</Txt> : null}
+              <WordButton testID="notebook-delete-confirm" label={t(lang, 'notebook.delete')} disabled={deleting} onPress={() => void deleteLine()} />
+            </> : <>
+              {menu?.author === 'owner' ? <WordButton label={t(lang, menu.struckAt === null ? 'notebook.strike' : 'notebook.restore')}
+                onPress={() => { void notebook.strike(menu); showMenu() }} /> : null}
+              <WordButton testID="notebook-delete" label={t(lang, 'notebook.delete')} onPress={() => setConfirmDelete(true)} />
+            </>}
+            <WordButton label={t(lang, 'common.cancel')} disabled={deleting} onPress={() => showMenu()} />
           </SafeAreaView>
         </View>
       </Modal>
@@ -186,10 +216,10 @@ function NotebookScreen({ notebook, value, backend, openingDay, mailEnabled }: R
   )
 }
 
-function NotebookPaper({ entries, pending, now, lang, timeZone, pen, ruled, follow, motion, target, onVisibleReplies, onStrike, onReference }: {
+function NotebookPaper({ entries, pending, now, lang, timeZone, pen, ruled, follow, motion, target, onVisibleReplies, onLineActions, onReference }: {
   entries: NotebookEntryT[]; pending: ReadonlyMap<string, { createdAt: number }>; now: number; lang: Lang; timeZone?: string;
   pen: ReturnType<typeof useNotebookPen>; ruled: boolean; follow: boolean; motion: boolean; target?: { id: string };
-  onVisibleReplies(ids: string[]): void; onStrike(entry: NotebookEntryT): void; onReference(day: string, id: string): void
+  onVisibleReplies(ids: string[]): void; onLineActions(entry: NotebookEntryT): void; onReference(day: string, id: string): void
 }) {
   const { c } = useTheme()
   const [height, setHeight] = useState(0)
@@ -266,7 +296,13 @@ function NotebookPaper({ entries, pending, now, lang, timeZone, pen, ruled, foll
         {entries.map((entry, i) => {
           const key = notebookLineKey(entry)
           const waiting = pending.get(key)
-          const canStrike = entry.author === 'owner' && !waiting
+          const lineActions = waiting ? undefined : () => onLineActions(entry)
+          const linePress = {
+            accessibilityLabel: entry.body,
+            onLongPress: lineActions,
+            accessibilityActions: lineActions ? [{ name: 'longpress', label: t(lang, 'notebook.lineActions') }] : undefined,
+            onAccessibilityAction: lineActions,
+          }
           const signature = notebookSignature(entry, entries[i + 1], lang, timeZone)
           const cc = entry.author === 'cc'
           const reference = entry.refDay && entry.refId ? { day: entry.refDay, id: entry.refId } : undefined
@@ -277,11 +313,10 @@ function NotebookPaper({ entries, pending, now, lang, timeZone, pen, ruled, foll
             scheduleVisibility()
           }} style={[cc && styles.cc, styles.entry, flash === entry.id && motion ? { backgroundColor: c.hair } : undefined]}>
             {cc ? <>
-              {isNotebookReply(entry) ? <View onLayout={event => {
+              <Pressable {...linePress} onLayout={isNotebookReply(entry) ? event => {
                 replyHeights.current.set(entry.id, event.nativeEvent.layout.height)
                 scheduleVisibility()
-              }}><PenText body={entry.body} family={pen.family} color={pen.color} /></View>
-                : <PenText body={entry.body} family={pen.family} color={pen.color} />}
+              } : undefined}><PenText body={entry.body} family={pen.family} color={pen.color} /></Pressable>
               {signature ? <PenText body={signature} family={pen.family} color={pen.color} signature /> : null}
               {reference ? <Pressable accessibilityRole="button" onPress={() => onReference(reference.day, reference.id)}>
                 <Txt role="meta" tone="inkSoft" style={styles.reference}>{reference.day === entry.day
@@ -289,9 +324,7 @@ function NotebookPaper({ entries, pending, now, lang, timeZone, pen, ruled, foll
                   : t(lang, 'notebook.reference', { date: notebookDate(reference.day, lang) })}</Txt>
               </Pressable> : null}
             </> : (
-              <Pressable disabled={!canStrike} onLongPress={canStrike ? () => onStrike(entry) : undefined}
-                accessibilityActions={canStrike ? [{ name: 'longpress', label: t(lang, entry.struckAt === null ? 'notebook.strike' : 'notebook.restore') }] : undefined}
-                onAccessibilityAction={canStrike ? () => onStrike(entry) : undefined} style={styles.ownerRow}>
+              <Pressable {...linePress} disabled={!lineActions} style={styles.ownerRow}>
                 <Txt content="user" testID="notebook-owner-line" tone={entry.struckAt === null ? 'ink' : 'inkSoft'}
                   style={[ownerText, styles.flex, entry.struckAt === null ? undefined : styles.struck]}>{entry.body}</Txt>
                 {waiting && now - waiting.createdAt >= NOTEBOOK_UNSAVED_MS
@@ -336,6 +369,8 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   fill: { flexGrow: 1 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: space.l },
+  strikeHint: { paddingHorizontal: space.xl },
+  paperButtons: { flexDirection: 'row', gap: space.xs },
   dateNav: { flexDirection: 'row', alignItems: 'center' },
   return: { alignItems: 'flex-start', paddingHorizontal: space.xl },
   sheet: { flexGrow: 1, paddingTop: LINE, paddingHorizontal: space.xl },

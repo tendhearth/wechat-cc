@@ -1,6 +1,7 @@
-import { NotebookChatReadRequest, NotebookJotRequest, NotebookPageQuery, NotebookSeenRequest, NotebookWriteRequest, NotebookStrikeRequest, NotebookPaperRequest, WORKBENCH_ERRORS } from '@wechat-cc/protocol'
+import { NotebookDeleteRequest, NotebookChatReadRequest, NotebookJotRequest, NotebookPageQuery, NotebookSeenRequest, NotebookWriteRequest, NotebookStrikeRequest, NotebookPaperRequest, WORKBENCH_ERRORS } from '@wechat-cc/protocol'
 import { framedTooLargeFor } from '../../domain/matters/phone-scope'
 import type { RouteHandler, RouteTable } from '../../daemon/internal-api/types'
+import { NotebookWriteDeleted } from '../../domain/notebook'
 import type { Notebook } from '../../ports/notebook'
 
 const ok = (body: unknown) => ({ status: 200, body, headers: { 'cache-control': 'no-store' } })
@@ -65,7 +66,13 @@ export function notebookRoutes(n: Notebook): RouteTable {
     }),
     'POST /v1/notebook/write': handle('page', (n, _query, body, caller) => {
       const input = NotebookWriteRequest.safeParse(body)
-      return input.success ? ok({ entry: n.write(input.data.body, input.data.clientId, caller.origin === 'device' ? 'app' : 'desktop') }) : failure('notebook_invalid')
+      if (!input.success) return failure('notebook_invalid')
+      try {
+        return ok({ entry: n.write(input.data.body, input.data.clientId, caller.origin === 'device' ? 'app' : 'desktop') })
+      } catch (error) {
+        if (error instanceof NotebookWriteDeleted) return ok({ deleted: true })
+        throw error
+      }
     }),
     'POST /v1/notebook/strike': handle('page', (n, _query, body) => {
       const input = NotebookStrikeRequest.safeParse(body)
@@ -73,6 +80,12 @@ export function notebookRoutes(n: Notebook): RouteTable {
       const result = n.strike(input.data.id, input.data.struck)
       if (result === 'cc') return failure('notebook_not_owner')
       return result === 'ok' ? ok({ ok: true }) : failure('notebook_not_found')
+    }),
+    'POST /v1/notebook/delete': handle('page', (n, _query, body) => {
+      const input = NotebookDeleteRequest.safeParse(body)
+      if (!input.success) return failure('notebook_invalid')
+      n.remove(input.data.id)
+      return ok({ ok: true })
     }),
     'POST /v1/notebook/paper': handle('page', (n, _query, body) => {
       const input = NotebookPaperRequest.safeParse(body)
