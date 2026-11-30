@@ -596,7 +596,7 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 [data-desk-collapsed][data-desk-peeking] #dash-global-rail {
   position: absolute;
   grid-area: auto;
-  /* 浮出的左栏贴着窗口左边从顶到底,和展开时同一个底色,只用一条细线和正文分开——
+  /* 浮出的左栏贴着窗口左边从顶到底,和展开时同一个底色,只用一条细线和正文分开(不加投影,设计守卫不许新投影)——
      不再是悬在纸上的又一层卡片(主人 11-30:「悬停又会多一层」)。红绿灯和开关在它上面(z-index 111)。 */
   inset: 0 auto 0 0;
   z-index: 101;
@@ -605,7 +605,6 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   padding-top: 44px;
   background: var(--th-ground);
   border-inline-end: 1px solid var(--th-hair);
-  box-shadow: 2px 0 8px color-mix(in srgb, var(--th-ink) 4%, transparent);
 }
 @media (prefers-reduced-motion: no-preference) {
   [data-desk-overlay]:not([data-desk-collapsed]) #dash-global-rail,
