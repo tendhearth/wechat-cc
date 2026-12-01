@@ -79,7 +79,7 @@ function GoalFixture({ scenario }: { scenario: 'create' | 'edit' | 'approve' }) 
     seeded.current = scenario
     backend.seedGoalsFixture(scenario)
     store.revalidateAll()
-    router.replace(scenario === 'approve' ? '/' : '/chat-search?scope=work')
+    router.replace(scenario === 'edit' ? '/chat-search?scope=work' : '/')
   }, [scenario, backend, store, router])
   return backend.mode === 'demo' ? null : <Redirect href="/" />
 }

@@ -10,13 +10,13 @@ export function useGoalAvailability() {
   const { backend } = useBackendCtx()
   const online = useConnection().state === 'online'
   const available = useQuery('places', () => backend.places!(), { enabled: !!backend.goals && !!backend.places && online, refreshOnMount: true })
-  return { enabled: available.data?.standingGoals === true, online, refresh: available.refresh }
+  return { enabled: !!backend.goals && available.data?.standingGoals === true, online, refresh: available.refresh }
 }
 
 export function useGoalList(waiting = false) {
   const { backend } = useBackendCtx()
   const capability = useGoalAvailability()
-  const enabled = !!backend.goals && capability.enabled
+  const enabled = capability.enabled
   const list = useQuery(waiting ? 'goals:waiting' : 'goals:list',
     () => backend.goals!.list(waiting ? {state:'decision'} : {}),
     {enabled:enabled && capability.online, refreshOnMount:true})

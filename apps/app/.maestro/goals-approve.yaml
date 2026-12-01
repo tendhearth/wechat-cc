@@ -12,15 +12,28 @@ appId: com.tendhearth.app
     id: row-matter-demo-goal-1
 - extendedWaitUntil:
     visible:
+      id: goal-status
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: goal-allow
+    direction: DOWN
+- extendedWaitUntil:
+    visible:
       id: goal-allow
       enabled: true
     timeout: 10000
 - tapOn:
     id: goal-allow
+- scrollUntilVisible:
+    element:
+      id: goal-reason
+      text: 'Allowed once\.'
+    direction: UP
 - extendedWaitUntil:
     visible:
       id: goal-reason
-      text: Allowed once\\.
+      text: 'Allowed once\.'
     timeout: 10000
 - assertNotVisible:
     id: goal-allow

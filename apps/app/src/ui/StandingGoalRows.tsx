@@ -11,7 +11,6 @@ import { Sheet } from './Sheet'
 import { Txt } from './Txt'
 import { space } from './tokens'
 import { goalStatus } from './StandingGoalMatter'
-import { StandingGoalCreate } from './StandingGoalCreate'
 import { WorkSearchRow } from './WorkSearchRow'
 
 const statuses = {queued:'working',running:'working',paused:'stopped',decision:'waiting',review:'replied',achieved:'done',ended:'done'} as const
@@ -54,7 +53,6 @@ export function StandingGoalRows({ query, project, state, list }: {
       && (!project || goal.project.toLocaleLowerCase().includes(project.toLocaleLowerCase())))
   if (!list.enabled) return null
   return <View style={{gap:space.s}}>
-    <StandingGoalCreate online={list.online} refresh={list.refresh} />
     {rows.map(goal => {
       const row = goalRow(goal, zh)
       return <WorkSearchRow key={row.id} row={row} synced={list.online && !list.error} now={Date.now()} onOpen={() => router.push(row.href)} />

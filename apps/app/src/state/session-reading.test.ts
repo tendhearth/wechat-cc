@@ -35,7 +35,7 @@ vi.mock('react-native', async () => {
   const Modal = ({ visible, children }: any) => visible ? createElement('div', null, children) : null
   const FlatList = ({ data, renderItem, ListHeaderComponent, ListEmptyComponent, ListFooterComponent }: any) => createElement('div', null, ListHeaderComponent, data.length ? data.map((item: any) => createElement('div', { key: item.id }, renderItem({ item }))) : ListEmptyComponent, ListFooterComponent)
   const SectionList = ({ sections, renderItem, renderSectionHeader, ListHeaderComponent, ListEmptyComponent, ListFooterComponent }: any) => createElement('div', null, ListHeaderComponent, sections.length ? sections.map((section: any) => createElement('section', { key: section.key }, renderSectionHeader?.({ section }), section.data.map((item: any) => createElement('div', { key: item.id }, renderItem({ item, section }))))) : ListEmptyComponent, ListFooterComponent)
-  return { ...native, View, Text, TextInput, Pressable, Modal, FlatList, SectionList, ScrollView: View, ActivityIndicator: View, Linking: { openURL: vi.fn() }, Platform: { OS: 'ios', select: (options: any) => options.ios ?? options.default } }
+  return { ...native, View, Text, TextInput, Pressable, Modal, FlatList, SectionList, ScrollView: View, ActivityIndicator: View, Keyboard: { dismiss: vi.fn() }, Linking: { openURL: vi.fn() }, Platform: { OS: 'ios', select: (options: any) => options.ios ?? options.default } }
 })
 vi.mock('expo-localization', () => ({ getLocales: () => [] }))
 vi.mock('react-native-safe-area-context', async () => {
@@ -60,7 +60,7 @@ const ok = (json: unknown, status = 200): Reply => ({ status, json })
 const row = (key = 'k1', provider: 'claude' | 'codex' = 'claude'): NativeSessionRowT => ({ key, provider, displayName: provider === 'codex' ? 'Codex' : 'Claude', title: `会话 ${key}`, project: 'demo', updatedAt: 1, active: true })
 const messages = (start: number, end: number): NativeSessionPageT['messages'] => Array.from({ length: end - start }, (_, i) => ({ id: `msg-${i + start}`, role: i % 2 ? 'assistant' : 'user', text: `第${i + start}条`, truncated: false }))
 const ready = (state: SessionContinueT['state'] = 'ready'): SessionContinueT => ({ state, provider: 'claude', displayName: 'Claude', project: 'demo', mode: state === 'ready' ? 'native_resume' : null, matterId: null })
-function harness() {
+function harness(standingGoals = false) {
   let list: (url: URL) => Reply | Promise<Reply> = url => ok({ ok: true, items: [row(url.searchParams.get('q') || 'k1', url.searchParams.get('provider') as 'claude' | 'codex')], nextCursor: null })
   let read: (url: URL) => Reply | Promise<Reply> = url => {
     const window = url.searchParams.get('window') ?? 'start'
@@ -84,6 +84,7 @@ function harness() {
         else if (url.pathname === '/m/api/session/continue') reply = request.method === 'GET' ? await preview(url) : await adopt(body)
         else if (url.pathname === '/m/api/chat') reply = ok({ ok: false, error: 'no_owner_chat' }, 404)
         else if (url.pathname === '/m/api/matters') reply = ok({ ok: true, matters: [] })
+        else if (url.pathname === '/v1/places') reply = ok({ places: [], version: 'fixture', ...(standingGoals ? { standingGoals: true } : {}) })
         else throw new Error(`unexpected ${request.path}`)
         if (reply instanceof Error) throw reply
         if (reply.status < 400) expect(PHONE_API_SCHEMAS[`${request.method} ${url.pathname}`]?.safeParse(reply.json).success).toBe(true)
@@ -320,6 +321,21 @@ describe('session reading with real LiveBackend and native UI', () => {
     expect(ui.byId('chat-add-image').getAttribute('aria-label')).toBe('添加图片')
     await ui.click('chat-handoff')
     expect(host.push).toHaveBeenCalledWith('/compose')
+    expect(h.posts()).toHaveLength(0)
+  })
+
+  it('offers goal creation in the plus menu only when standing goals are enabled', async () => {
+    harness()
+    const off = await mount(Home)
+    await off.click('chat-plus')
+    expect(off.byId('chat-add-goal')).toBeNull()
+
+    const h = harness(true), on = await mount(Home)
+    await on.click('chat-plus')
+    expect(on.byId('chat-add-goal')?.textContent).toBe('交给 CC 一个目标')
+    await on.click('chat-add-goal')
+    expect(on.byId('chat-plus-dialog')).toBeNull()
+    expect(host.push).toHaveBeenCalledWith('/goal-create')
     expect(h.posts()).toHaveLength(0)
   })
 })

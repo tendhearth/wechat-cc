@@ -12,10 +12,16 @@ appId: com.tendhearth.app
     id: row-matter-demo-goal-1
 - extendedWaitUntil:
     visible:
-      id: goal-definition
+      id: goal-status
     timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: goal-definition
+    direction: DOWN
 - tapOn:
     id: goal-definition
+- waitForAnimationToEnd:
+    timeout: 3000
 - scrollUntilVisible:
     element:
       id: goal-understanding
@@ -25,10 +31,17 @@ appId: com.tendhearth.app
 - eraseText
 - inputText: Keep the navigation inside the screen
 - hideKeyboard
+- waitForAnimationToEnd:
+    timeout: 3000
 - scrollUntilVisible:
     element:
       id: goal-save
     direction: DOWN
+- extendedWaitUntil:
+    visible:
+      id: goal-save
+      enabled: true
+    timeout: 10000
 - tapOn:
     id: goal-save
 - scrollUntilVisible:
