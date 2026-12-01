@@ -28,10 +28,8 @@ appId: com.tendhearth.app
     direction: DOWN
 - tapOn:
     id: goal-understanding
-- longPressOn:
-    id: goal-understanding
-- tapOn: "Select [Aa]ll|全选"
-- eraseText: 1
+# 模拟器上长按出「全选」菜单不稳;直接从末尾删够字数清空(原文远短于 200 字)
+- eraseText: 200
 - inputText: Keep the navigation inside the screen
 - hideKeyboard
 - waitForAnimationToEnd:
