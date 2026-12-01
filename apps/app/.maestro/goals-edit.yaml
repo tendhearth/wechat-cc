@@ -26,9 +26,11 @@ appId: com.tendhearth.app
     element:
       id: goal-understanding
     direction: DOWN
+# 点在输入框右下角,光标落到文末(点中间会落在字中间,eraseText 只删光标前的字);
+# 再从末尾删够字数清空(原文远短于 200 字)。模拟器上长按出「全选」菜单不稳。
 - tapOn:
     id: goal-understanding
-# 模拟器上长按出「全选」菜单不稳;直接从末尾删够字数清空(原文远短于 200 字)
+    point: "97%,85%"
 - eraseText: 200
 - inputText: Keep the navigation inside the screen
 - hideKeyboard
