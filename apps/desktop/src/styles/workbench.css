@@ -702,9 +702,19 @@
   margin-block: var(--th-space-m);
 }
 
-#wb-standing-goal-form label {
+#wb-standing-goal-form label, .wb-goal-deadline {
   display: grid;
   gap: var(--th-space-xs);
+}
+
+.wb-goal-deadline-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--th-space-xs);
+}
+
+.wb-goal-deadline small {
+  color: var(--wb-muted);
 }
 
 #wb-standing-goal-form button {

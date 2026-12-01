@@ -280,7 +280,7 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
   // 设备的落盘与注册表同步只在 device-store.ts 的 makeDeviceCredentials 一处。
   const tokens: PanelTokens = deps.tokens ?? makeTokenRegistry(undefined, now)
   const noteRouteUsage = makeRouteUsage(deps.stateDir, now)
-  const devices = makeDeviceCredentials({ store: makeDeviceStore(deps.stateDir, now), tokens, routeAllow: PHONE_ROUTES })
+  const devices = makeDeviceCredentials({ store: makeDeviceStore(deps.stateDir, now, deps.ownerChatId), tokens, routeAllow: PHONE_ROUTES })
   devices.bootRegister()
   const portraitPng = makePortraitPng({ stateDir: deps.stateDir, ...(deps.portraitRender ? { render: deps.portraitRender } : {}) })
   /** 只认面板自己的两种令牌 —— 共享注册表后 session / file / operator 也能 resolve,必须挡住。 */

@@ -1,5 +1,6 @@
 // @ts-check
 import { V1, v1 } from '../daemon-client.js'
+import { availableGoalDeadlineOptions, formatGoalDeadline, goalDeadlineHint, goalDeadlineOptions, resolveGoalDeadline } from '../generated/goal-deadline.js'
 import { escapeWorkbenchHtml as html } from './workbench-markdown.js'
 
 /** @typedef {import('@wechat-cc/protocol').StandingGoal} Goal */
@@ -49,6 +50,7 @@ export function renderStandingGoal({goal,receipt}, draft = null, pending = null,
   const d = {...definitionFields(goal), ...draft?.fields}
   const conflict = draft && draft.version !== goal.version
   const finished = goal.state === 'ended' || goal.state === 'achieved'
+  const deadline = Date.parse(d.deadline)
   const holding = goal.reason === '正在停。'
   let diff = ''
   try { diff = receipt?.evidence ? JSON.parse(receipt.evidence).diff ?? '' : '' } catch { /* Old receipt. */ }
@@ -63,14 +65,20 @@ export function renderStandingGoal({goal,receipt}, draft = null, pending = null,
     ${diff ? `<details class="wb-disclosure" data-timeline-disclosure id="wb-standing-goal-diff"><summary>看改动</summary><pre>${html(diff)}</pre></details>` : ''}
     <details class="wb-disclosure" data-timeline-disclosure id="wb-standing-goal-definition"><summary>我理解的目标</summary>
       <p>你的原话　${html(goal.original)}</p>
-      <p>${goal.source === 'wechat' ? '来自微信' : '来自桌面'} · 第 ${goal.version} 版 · 今天还剩 ${goal.remainingToday} 轮</p>
+      <p>${goal.source === 'wechat' ? '来自微信' : goal.source === 'app' ? '来自 App' : '来自桌面'} · 第 ${goal.version} 版 · 今天还剩 ${goal.remainingToday} 轮</p>
       ${conflict ? `<p role="status">目标已更新到第 ${goal.version} 版。你的输入还在，可以把它保留到新版再核对。</p>
         <button type="button" class="wb-btn" data-action="standing-goal-rebase">保留输入并使用新版</button>` : ''}
       <form id="wb-standing-goal-form">
         <label>标题 <input id="wb-goal-title" name="title" maxlength="160" value="${html(d.title)}" required></label>
         <label>CC 的理解 <textarea id="wb-goal-understanding" name="understanding" maxlength="4000" required>${html(d.understanding)}</textarea></label>
         <label>完成条件 <textarea id="wb-goal-conditions" name="conditions" required>${html(d.conditions)}</textarea></label>
-        <label>截止 <input id="wb-goal-deadline" name="deadline" value="${html(d.deadline)}" placeholder="留空表示不限"></label>
+        <div class="wb-goal-deadline" role="group" aria-labelledby="wb-goal-deadline-label">
+          <span id="wb-goal-deadline-label">截止</span>
+          <output id="wb-goal-deadline">${html(formatGoalDeadline(Number.isFinite(deadline) ? deadline : null, goal.timeZone, true))}</output>
+          ${finished || !enabled ? '' : `<div class="wb-goal-deadline-options">${availableGoalDeadlineOptions(Date.now(), goal.timeZone).map(option =>
+            `<button type="button" class="wb-btn" id="wb-goal-deadline-${option.id}" data-action="standing-goal-deadline" data-option="${option.id}"${pending ? ' disabled' : ''}>${option.zh}</button>`
+          ).join('')}</div><small>${html(goalDeadlineHint.zh)}</small>`}
+        </div>
         <label>每日轮数 <input type="number" id="wb-goal-roundsPerDay" name="roundsPerDay" min="1" max="2" value="${html(d.roundsPerDay)}" required></label>
         <label>项目内的范围 <input id="wb-goal-scope" name="scope" value="${html(d.scope)}" required></label>
         ${finished || !enabled ? '' : `<button type="submit" class="wb-btn"${conflict || pending ? ' disabled' : ''}>保存目标</button>`}
@@ -118,6 +126,15 @@ export function editGoalField(goal,draft,name,value) {
   const fields = {...draft?.fields,[name]:value}
   if ((!draft || draft.version === goal.version) && base[name] === value) delete fields[name]
   return Object.keys(fields).length ? {version:draft?.version ?? goal.version,fields} : null
+}
+
+/** @param {Goal} goal @param {GoalDraft|null} draft @param {string|undefined} optionId @param {number} [now] */
+export function editGoalDeadline(goal, draft, optionId, now = Date.now()) {
+  const option = goalDeadlineOptions.find(option => option.id === optionId)
+  if (!option) return draft
+  const timestamp = resolveGoalDeadline(option.id, now, goal.timeZone)
+  if (timestamp === null && option.id !== 'none') return draft
+  return editGoalField(goal, draft, 'deadline', timestamp === null ? '' : new Date(timestamp).toISOString())
 }
 
 /** @param {Goal} goal @param {Action|'save'} change @param {GoalDraft|null} draft @param {string} [roundRequestId] @returns {GoalAttempt|null} */

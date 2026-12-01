@@ -1,0 +1,66 @@
+appId: com.tendhearth.app
+---
+- runFlow:
+    file: subflows/_goals-demo.yaml
+    env:
+      GOALS_OP: goals-create
+- extendedWaitUntil:
+    visible:
+      id: chat-plus
+    timeout: 10000
+- tapOn:
+    id: chat-plus
+- extendedWaitUntil:
+    visible:
+      id: chat-add-goal
+    timeout: 10000
+- tapOn:
+    id: chat-add-goal
+- extendedWaitUntil:
+    visible:
+      id: goal-original
+    timeout: 10000
+- tapOn:
+    id: goal-original
+- inputText: Make the home page fit small screens
+- hideKeyboard
+- waitForAnimationToEnd:
+    timeout: 3000
+- runFlow:
+    when:
+      visible:
+        id: goal-preview
+    commands:
+      - tapOn:
+          id: goal-preview
+- extendedWaitUntil:
+    visible:
+      id: goal-understanding
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: goal-conditions
+    direction: DOWN
+- tapOn:
+    id: goal-conditions
+- inputText: No side scrolling at 390 px
+- hideKeyboard
+- waitForAnimationToEnd:
+    timeout: 3000
+- scrollUntilVisible:
+    element:
+      id: goal-confirm
+    direction: DOWN
+- extendedWaitUntil:
+    visible:
+      id: goal-confirm
+      enabled: true
+    timeout: 10000
+- tapOn:
+    id: goal-confirm
+- extendedWaitUntil:
+    visible:
+      id: goal-status
+    timeout: 10000
+- assertVisible:
+    id: goal-reason

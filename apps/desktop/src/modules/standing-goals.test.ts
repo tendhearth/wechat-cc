@@ -1,12 +1,35 @@
 import { expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 import type { StandingGoal } from '@wechat-cc/protocol'
-import { editGoalField, makeStandingGoalAttempt, renderStandingGoal, sendStandingGoalAttempt } from './standing-goals.js'
+import { GOAL_DEADLINE_JS, renderGoalDeadline } from '../../../../scripts/gen-routes'
+import { editGoalDeadline, editGoalField, makeStandingGoalAttempt, renderStandingGoal, sendStandingGoalAttempt } from './standing-goals.js'
 
 const goal: StandingGoal = {
   id:1,matterId:'abcdef12',original:'看首页',projectId:'web',source:'wechat',version:1,state:'queued',
   reason:null,reconcileRequestId:null,remainingToday:2,timeZone:'UTC',baseline:null,workspace:null,nextAt:0,
   definition:{title:'首页',understanding:'改首页',conditions:['看样式'],deadline:null,roundsPerDay:2,scope:'.'},
 }
+
+it('uses the same deadline helpers as the app', () => {
+  expect(readFileSync(GOAL_DEADLINE_JS, 'utf8').replace(/\r\n/g, '\n')).toBe(renderGoalDeadline())
+})
+
+it('displays a custom deadline, applies a shortcut, and clears the saved deadline', () => {
+  const existing = {
+    ...goal, timeZone: 'America/Los_Angeles',
+    definition: { ...goal.definition, deadline: Date.parse('2026-12-05T02:35:00Z') },
+  }
+  const html = renderStandingGoal({goal: existing})
+  expect(html).toContain('12 月 4 日 周五 18:35')
+  expect(html).not.toContain('name="deadline"')
+  const tonight = editGoalDeadline(existing, null, 'tonight', Date.parse('2026-12-04T02:00:00Z'))
+  expect(renderStandingGoal({goal: existing}, tonight)).toContain('12 月 3 日 周四 21:00')
+  expect(makeStandingGoalAttempt(existing, 'save', tonight)?.body.patch)
+    .toEqual({ deadline: Date.parse('2026-12-04T05:00:00Z') })
+  const cleared = editGoalDeadline(existing, tonight, 'none')
+  expect(renderStandingGoal({goal: existing}, cleared)).toContain('<output id="wb-goal-deadline">不设</output>')
+  expect(makeStandingGoalAttempt(existing, 'save', cleared)?.body.patch).toEqual({ deadline: null })
+})
 
 it('keeps locally edited fields when a newer goal version arrives and blocks stale submission',()=>{
   const draft = editGoalField(goal,null,'conditions','保留我的条件')
@@ -19,6 +42,21 @@ it('keeps locally edited fields when a newer goal version arrives and blocks sta
   expect(() => makeStandingGoalAttempt(newer,'save',draft)).toThrow('请先核对新版')
   const rebased = draft && {...draft,version:2}
   expect(makeStandingGoalAttempt(newer,'save',rebased)?.body).toMatchObject({expectedVersion:2,patch:{conditions:['保留我的条件']}})
+})
+
+it('hides tonight after the cutoff and preserves the draft on a stale click', () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(Date.parse('2026-12-04T20:59:00Z'))
+    expect(renderStandingGoal({goal})).toContain('id="wb-goal-deadline-tonight"')
+    vi.setSystemTime(Date.parse('2026-12-04T21:01:00Z'))
+    const draft = editGoalDeadline(goal, null, 'tomorrow')
+    expect(renderStandingGoal({goal}, draft)).not.toContain('id="wb-goal-deadline-tonight"')
+    expect(renderStandingGoal({goal}, draft)).toContain('id="wb-goal-deadline-none"')
+    expect(editGoalDeadline(goal, draft, 'tonight')).toBe(draft)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('checks the original receipt and resends the same goal write only when absent',async()=>{

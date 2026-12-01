@@ -22,7 +22,7 @@ import { makeClaudeGoalTransport } from './claude'
 import { directoryFdSupported } from '../../lib/runtime/directory-fd'
 import { readGoalClaudeKey } from './credentials'
 
-export function standingGoalsModule(f: Foundation) {
+export function standingGoalsModule(f: Foundation, pairedDevice: NonNullable<import('./service').GoalServiceOptions['pairedDevice']>) {
   return standingGoalsFeature({
     needs: ['internal-api', 'bootstrap', 'network-gate', 'workbench', W.send],
     lazy: ['wired'],
@@ -51,6 +51,8 @@ export function standingGoalsModule(f: Foundation) {
       const service = ctx.get<WorkbenchService>('workbench')
       const enabled = () => standingGoalsEnabled(f.stateDir)
       return {
+        executorReady: () => !!f.standingGoalTransport?.admit(),
+        pairedDevice,
         now: f.standingGoalsNow,
         db: f.db, matters: f.matters, owner: () => ownerChatIdOf(f.stateDir), projects,
         resolveProject(id) {
@@ -73,7 +75,7 @@ export function standingGoalsModule(f: Foundation) {
         },
         async idle() {
           const seconds = await (f.machineIdle ? f.machineIdle() : machineIdleSeconds())
-          const load = loadavg()[0], cores = cpus().length
+          const { load, cores } = f.standingGoalsSampleLoad?.() ?? { load: loadavg()[0], cores: cpus().length }
           return seconds !== null && seconds >= PRESENT_IDLE_S && load !== undefined && Number.isFinite(load)
             && cores > 0 && process.platform !== 'win32' && load < cores * 1.5
             && !boot.sessionManager.anyInFlight() && !boot.busyLabels().length

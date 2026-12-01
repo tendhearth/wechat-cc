@@ -117,6 +117,7 @@ export interface InternalApiDeps {
   /** 「一件事」读写面(routes-matters);与工作台一样晚绑定。 */
   roster?: import('../../ports/roster').RosterReader
   places?: import('../../ports/places').PlacesReader
+  standingGoalsForDevice?(deviceId: string): boolean
   matters?: import('../../app/matters/service').MattersService
   /** 「CC 的连接」(spec 2026-10-01);main.ts 在 pipeline 接好后 setConnections。 */
   connections?: () => import('../connections').ConnectionsSnapshot
@@ -647,7 +648,7 @@ export type RouteHandler = (
     recordMatterPlan?: import('./token-registry').RecordMatterPlan
     /** 经令牌注册表认证的会话键,仅供绑定当前主人轮次。 */
     sessionKey?: string
-    /** 本子路由使用的配对设备 ID，来自已认证的设备令牌。 */
+    /** 来自已认证设备令牌的 ID，供设备级权限检查。 */
     deviceId?: string
     /**
      * 共享令牌(`agy-static`)在 daemon 交付模式下绑定到的那一轮的聊天(回复交付第 2 步):令牌里读不出 chat,

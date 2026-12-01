@@ -77,4 +77,7 @@ export * from './approval-lookup'
 export { usageWindowDisplay } from './subscription-usage-display.js'
 
 export * from './phone-join'
-export type { StandingGoalDefinition, StandingGoalState, StandingGoalAction, StandingGoalError, StandingGoal } from './standing-goals'
+export { GoalDraftSchema, GoalListSchema, GoalDetailSchema, StandingGoalSchema } from './standing-goals'
+export { availableGoalDeadlineOptions, formatGoalDeadline, goalDeadlineHint, goalDeadlineOptions, resolveGoalDeadline } from './goal-deadline.js'
+export type { GoalDeadlineOptionId } from './goal-deadline.js'
+export type { StandingGoalDefinition, StandingGoalState, StandingGoalAction, StandingGoalError, StandingGoal, GoalDraft, GoalDetail, GoalSummary, GoalWrite } from './standing-goals'

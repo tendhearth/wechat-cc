@@ -1,5 +1,6 @@
 import { permissionCwdWire, permissionDisplayWire, permissionMcpTargetWire } from './permission-display'
 import { RosterResponse } from './roster'
+import { GoalDetailSchema, GoalDraftSchema, GoalListSchema, StandingGoalSchema } from './standing-goals'
 import { PlacesResponse, PlaceWriteResponse } from './places'
 import { OptionalReplyMetadata } from './reply-attribution'
 import { OWNER_CONVERSATION_RESPONSES } from './owner-conversation'
@@ -715,6 +716,13 @@ const PHONE_API = {
   'POST /m/api/seen': z.union([z.object({ ok: z.literal(true), seen_until: z.string() }), PhoneErrorResponse]),
   'GET /v1/roster': RosterResponse,
   'GET /v1/places': PlacesResponse,
+  'GET /v1/standing-goals': GoalListSchema,
+  'GET /v1/standing-goal': GoalDetailSchema,
+  'POST /v1/standing-goal/draft': GoalDraftSchema,
+  'POST /v1/standing-goal/create': z.object({ goal: StandingGoalSchema }),
+  'POST /v1/standing-goal/update': z.object({ goal: StandingGoalSchema }),
+  'POST /v1/standing-goal/control': z.object({ goal: StandingGoalSchema }),
+  'POST /v1/standing-goal/decide': z.object({ goal: StandingGoalSchema }),
   'POST /v1/places/seen': PlaceWriteResponse,
   'GET /m/api/matters': z.union([z.object({ ok: z.literal(true), matters: z.array(Matter) }), PhoneErrorResponse]),
   'GET /m/api/matter/insight': z.union([

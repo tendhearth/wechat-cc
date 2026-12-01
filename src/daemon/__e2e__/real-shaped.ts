@@ -33,7 +33,7 @@ const MEMORY_FIXTURES = join(HERE, '..', '..', 'test-support', 'fixtures', 'memo
 export const SANDBOX_OWNER = 'o9fixture-owner@im.wechat'
 export const SANDBOX_GUEST = 'o9fixture-guest@im.wechat'
 
-export interface RealShapedOpts extends Pick<TestDaemonOpts, 'terminalTranscriptRoots' | 'claudeScript' | 'codexScript' | 'cursorScript' | 'moderatorScript' | 'recordSessionAuth' | 'recordClaudeSpawnOptions' | 'recordCodexSpawnOptions' | 'modes' | 'seedFiles' | 'speechFlushIntervalMs' | 'scheduledJobsIntervalMs' | 'reminderIntervalMs' | 'ilinkFailSendMessage' | 'machineIdleS' | 'escalateAfterMs' | 'standingGoalTransport' | 'standingGoalsIntervalMs' | 'standingGoalsNow'> {
+export interface RealShapedOpts extends Pick<TestDaemonOpts, 'terminalTranscriptRoots' | 'claudeScript' | 'codexScript' | 'cursorScript' | 'moderatorScript' | 'recordSessionAuth' | 'recordClaudeSpawnOptions' | 'recordCodexSpawnOptions' | 'modes' | 'seedFiles' | 'speechFlushIntervalMs' | 'scheduledJobsIntervalMs' | 'reminderIntervalMs' | 'ilinkFailSendMessage' | 'machineIdleS' | 'escalateAfterMs' | 'standingGoalTransport' | 'standingGoalsIntervalMs' | 'standingGoalsNow' | 'standingGoalsSampleLoad'> {
   /** 复用上一次的 stateDir(重启场景):不再播种记忆 / 知识库 / 对话,只把指向替身的 URL 换成这次的端口。 */
   stateDir?: string
   probeReachable?: boolean

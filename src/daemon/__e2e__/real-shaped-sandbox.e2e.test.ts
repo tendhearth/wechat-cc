@@ -2609,7 +2609,12 @@ it.skipIf(process.platform==='win32')('standing goals: routes, scoped evidence, 
       return {receipt:'sandbox:'+requests.length,review:requests.length===2}
     },
   }
-  const options: RealShapedOpts={standingGoalTransport:transport,standingGoalsNow:()=>clock,standingGoalsIntervalMs:150,machineIdleS:600}
+  let load = 6 // 四核机器的负载阈值，先验证等候，再降到空闲。
+  let loadSamples = 0
+  const options: RealShapedOpts={
+    standingGoalTransport:transport,standingGoalsNow:()=>clock,standingGoalsIntervalMs:150,machineIdleS:600,
+    standingGoalsSampleLoad:()=>{ loadSamples++; return {load,cores:4} },
+  }
   let daemon: RealShapedDaemon | undefined
   let kept: string | undefined
   try {
@@ -2654,6 +2659,11 @@ it.skipIf(process.platform==='win32')('standing goals: routes, scoped evidence, 
     active.sendText(active.owner,'目标 确认 '+confirmation)
     await active.waitForOutbound(ms=>texts(ms,active.owner).some(t=>t.includes('目标 1 已登记')),10_000)
     await expect.poll(()=>active.health().then(h=>h.guard.safe),{timeout:12_000}).toBe(true)
+    const sampled = loadSamples
+    await expect.poll(()=>loadSamples,{timeout:12_000}).toBeGreaterThan(sampled)
+    expect((await goalDetail(1)).goal.state).toBe('queued')
+    expect(turnCount()).toBe(0)
+    load = 0
     await expect.poll(async()=>{const d=await goalDetail(1);return {state:d.goal?.state,reason:d.goal?.reason,outcome:d.receipt?.outcome}}, {timeout:12_000}).toMatchObject({outcome:'no_progress'})
     expect(turnCount()).toBe(1)
     const first = await goalDetail(1)
@@ -2802,13 +2812,14 @@ it.skipIf(process.platform==='win32')('Claude files: register with admission off
     expect(new URL(req.url).pathname).toBe('/v1/messages')
     requests.push(JSON.parse(body.messages[0]!.content))
     const call = requests.length
-    const requestedRead = call===2 ? 'page.txt' : call===5 ? 'settings.txt' : undefined
-    const operations = call === 1 ? [] : requestedRead ? [{tool:'Read',path:requestedRead}]
+    const requestedRead = [2,6,7].includes(call) ? 'page.txt' : call===5 ? 'settings.txt' : undefined
+    const operations = call === 1 || call === 8 ? [] : requestedRead ? [{tool:'Read',path:requestedRead}]
       : [{tool:'Write',path:call===3?'page.txt':'.git/config',content:'new homepage\n'}]
     const next = call===1 ? 'finish' : requestedRead ? 'read_more' : 'review'
     return Response.json({stop_reason:'end_turn', content:[{type:'text',text:JSON.stringify({operations,next,reason:'fixture',nextStep:'review'})}]})
   }})
   let daemon: RealShapedDaemon | undefined
+  let phone: ReturnType<typeof makeProtocolClient> | undefined
   try {
     const git = (...args: string[]) => execFileSync('git',['-C',repo,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid',...args],{stdio:'ignore'})
     git('init','-q')
@@ -2821,7 +2832,12 @@ it.skipIf(process.platform==='win32')('Claude files: register with admission off
     const transport = makeClaudeGoalTransport({endpoint:`http://127.0.0.1:${model.port}/v1/messages`,
       apiKey:'offline-fixture',model:'claude-fixture',admitted:()=>true,check:async()=>true})
     const active = daemon = await startRealShapedDaemon({standingGoalTransport:transport,
-      standingGoalsNow:()=>clock,standingGoalsIntervalMs:150,machineIdleS:600})
+      standingGoalsNow:()=>clock,standingGoalsIntervalMs:150,machineIdleS:600,
+      standingGoalsSampleLoad:()=>({load:0,cores:4}),
+      seedFiles:{
+        'settings-devices.json': JSON.stringify({[PHONE_TOKEN]:{created_at:'2026-11-01T00:00:00.000Z'}}),
+      },
+    })
     const {baseUrl,operatorTokenFilePath} = readJsonFile<{baseUrl:string;operatorTokenFilePath:string}>(join(active.stateDir,'internal-api-info.json'))
     const token = readFileSync(operatorTokenFilePath,'utf8').trim()
     async function api<T>(path:string, body?:unknown) {
@@ -2889,10 +2905,92 @@ it.skipIf(process.platform==='win32')('Claude files: register with admission off
     expect(JSON.stringify(review).includes(credential)).toBe(false)
     expect(requests).toHaveLength(5)
     expect(JSON.stringify(requests).includes(credential)).toBe(false)
+
+    clock += 24 * 60 * 60_000
+    writeFileSync(join(active.stateDir,'permission-rules.json'),'{"version":1,"enabled":true,"rules":[]}')
+    const pending = (await create('claude-read-once')).goal
+    await expect.poll(()=>detail(pending.id).then(d=>d.goal.state),{timeout:12_000}).toBe('decision')
+    expect(requests).toHaveLength(6)
+    phone = makeProtocolClient({open:active.phoneRelay.openPhone, token:PHONE_TOKEN})
+    const phoneDetail = await phone.request({method:'GET',path:'/v1/standing-goal?id='+pending.id})
+    expect(phoneDetail.status).toBe(200)
+    const {goal,decision} = phoneDetail.json<import('@wechat-cc/protocol').GoalDetail>()
+    expect(goal).toMatchObject({id:pending.id,state:'decision'})
+    expect(decision).toMatchObject({path:'page.txt'})
+    const {roundRequestId,fingerprint} = decision!
+    const approved = await phone.request({method:'POST',path:'/v1/standing-goal/decide',body:JSON.stringify({
+      id:goal!.id,expectedVersion:goal!.version,requestId:'approve-claude-read',roundRequestId,fingerprint,decision:'allow',
+    })})
+    expect(approved.status).toBe(200)
+    clock += 5 * 60_000 + 1
+    await expect.poll(()=>detail(pending.id).then(d=>d.goal.state),{timeout:12_000}).toBe('review')
+    expect(requests).toHaveLength(8)
+    expect(requests[7]!.reads).toEqual([{path:'page.txt',content:'old homepage\n'}])
+    expect(active.query('SELECT consumed_by FROM standing_goal_rounds WHERE request_id=?',roundRequestId))
+      .toEqual([{consumed_by:(await detail(pending.id)).receipt!.request_id}])
     expect(unexpectedOutbound(active.fence.blocked())).toEqual([])
   } finally {
+    phone?.close()
     await daemon?.stop()
     model.stop(true)
     removeTempDir(repo)
   }
 }, 50_000)
+
+it('standing goals: paired App previews, creates, edits and pauses the same goal, while links are denied', async () => {
+  const daemon = await startRealShapedDaemon({seedFiles:{
+    'settings-devices.json': JSON.stringify({[PHONE_TOKEN]:{created_at:'2026-11-01T00:00:00.000Z'}}),
+  }})
+  const phone = makeProtocolClient({open:daemon.phoneRelay.openPhone, token:PHONE_TOKEN})
+  let link: ReturnType<typeof makeProtocolClient> | undefined
+  try {
+    await expect.poll(() => daemon.phoneRelay.logins(),{timeout:10_000}).toBeGreaterThan(0)
+    const api = readApiInfo(daemon.stateDir)!
+    const desktop = async (method: 'GET' | 'POST', path: string, body?: unknown) => {
+      const response = await fetch(api.baseUrl+path,{method,headers:{
+        authorization:'Bearer '+api.operatorToken,'content-type':'application/json',
+      },...(body === undefined ? {} : {body:JSON.stringify(body)})})
+      return {status:response.status,body:await response.json()}
+    }
+    const wire = async (client: typeof phone, method: 'GET' | 'POST', path: string, body?: unknown) => {
+      const response = await client.request({method,path,...(body === undefined ? {} : {body:JSON.stringify(body)})})
+      return {status:response.status,body:response.json<any>()}
+    }
+    const call = (method: 'GET' | 'POST', path: string, body?: unknown) => wire(phone,method,path,body)
+    expect((await call('GET','/v1/places')).body).not.toHaveProperty('standingGoals')
+    expect(await call('GET','/v1/standing-goals')).toMatchObject({status:409,body:{error:'standing_goals_off'}})
+    writeFileSync(join(daemon.stateDir,'standing-goals.json'),'{"enabled":true}')
+    expect((await call('GET','/v1/places')).body).toHaveProperty('standingGoals',true)
+    expect((await desktop('POST','/v1/workbench/project',{path:project,name:'App goal sandbox',providerId:'claude'})).status).toBe(200)
+    const projectId = daemon.query<{id:string}>('SELECT id FROM workbench_projects WHERE path=?',project)[0]!.id
+    const preview = await call('POST','/v1/standing-goal/draft',{projectId,original:'改好沙盒首页'})
+    expect(preview).toMatchObject({status:200,body:{projectId,executorReady:false,definition:{understanding:'改好沙盒首页'}}})
+    expect(daemon.query('SELECT id FROM standing_goals')).toEqual([])
+    const created = {...preview.body,requestId:'app-goal-create',definition:{...preview.body.definition,conditions:['主人检查小屏首页']}}
+    const {body:{goal}} = await call('POST','/v1/standing-goal/create',created)
+    expect((await call('GET','/v1/standing-goals')).body.goals).toEqual([expect.objectContaining({id:goal.id,matterId:goal.matterId,title:'改好沙盒首页'})])
+    expect(goal).toMatchObject({source:'app',version:1,reason:'CC 还不能自己动手，先帮你记着。'})
+    expect((await call('GET','/v1/standing-goal?requestId=app-goal-create')).body.goal).toMatchObject({id:goal.id,version:1})
+    expect((await call('POST','/v1/standing-goal/create',created)).body.goal.id).toBe(goal.id)
+    const edit = {id:goal.id,expectedVersion:1,requestId:'app-goal-update',patch:{understanding:'只改小屏首页'}}
+    expect(await call('POST','/v1/standing-goal/update',edit)).toMatchObject({status:200,body:{goal:{version:2,definition:edit.patch}}})
+    const control = {id:goal.id,expectedVersion:1,requestId:'app-goal-pause',action:'pause'}
+    expect(await call('POST','/v1/standing-goal/control',control)).toMatchObject({status:409,body:{error:'goal_version_conflict',goal:{version:2}}})
+    expect(await call('POST','/v1/standing-goal/control',{...control,expectedVersion:2})).toMatchObject({status:200,body:{goal:{state:'paused',version:3}}})
+    expect(await desktop('GET','/v1/standing-goal?id='+goal.id)).toMatchObject({status:200,body:{goal:{matterId:goal.matterId,version:3,state:'paused'}}})
+    const issued = await desktop('POST','/v1/phone/link')
+    const token = new URLSearchParams(new URL(issued.body.url).hash.slice(1)).get('t')!
+    expect(token).toBeTruthy()
+    link = makeProtocolClient({open:daemon.phoneRelay.openPhone,token})
+    for (const [method,path] of [['GET','/v1/standing-goals'],['GET','/v1/standing-goal?id='+goal.id],['POST','/v1/standing-goal/decide']] as const) {
+      expect(await wire(link,method,path,method==='POST'?{id:goal.id}:undefined)).toMatchObject({status:403,body:{error:'route_not_allowed'}})
+    }
+    const safe = await wire(link,'GET','/v1/matter?id='+goal.matterId)
+    expect(JSON.stringify(safe.body)).not.toMatch(/改好沙盒首页|只改小屏首页|主人检查小屏首页/)
+    expect(daemon.query('SELECT id FROM standing_goals')).toHaveLength(1)
+  } finally {
+    phone.close()
+    link?.close()
+    await daemon.stop()
+  }
+})

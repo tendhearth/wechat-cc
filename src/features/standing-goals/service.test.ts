@@ -30,6 +30,12 @@ function fixture() {
 }
 
 describe('standing goals', () => {
+  it('uses the same owner time zone for the creation draft and saved goal', () => {
+    const f = fixture()
+    expect(f.s.draft('改首页').timeZone).toBe('America/Los_Angeles')
+    expect(f.create().timeZone).toBe('America/Los_Angeles')
+  })
+
   it('makes registration and changes idempotent and rejects stale versions', () => {
     const f=fixture()
     const g=f.create('same-create')
@@ -236,4 +242,45 @@ it('WeChat shows the pending request and only reconciles its explicit exit confi
   expect(reply.mock.lastCall?.[1]).toContain('预算和记录都留着')
   expect(f.s.store.get(owner,g.id)).toMatchObject({state:'paused',remainingToday:1})
   expect(f.s.store.receipt(g.id)?.evidence).toBe('留存的证据')
+})
+
+it('binds allow-once to the current goal version, asking round, file identity and one consumption', () => {
+  const f = fixture(), g = f.create()
+  const first = f.s.store.claim(f.s.store.row(g.id)!, 'claude')!
+  const read = {path:'README.md', identity:'file identity'}
+  f.s.store.settle(first, {outcome:'decision', ask:{...read, stamp:'snapshot'}})
+  const ask = f.s.store.decision(f.s.store.row(g.id)!)!
+  const vote = {id:g.id, expectedVersion:g.version, requestId:f.key(), roundRequestId:ask.roundRequestId, fingerprint:ask.fingerprint, decision:'allow'}
+  expect(() => f.s.decide(owner, {...vote, fingerprint:'wrong'})).toThrow('goal_decision_stale')
+  expect(() => f.s.decide(owner, {...vote, roundRequestId:'old-round'})).toThrow('goal_decision_stale')
+  expect(() => f.s.decide(owner, {...vote, expectedVersion:g.version+1})).toThrow('goal_version_conflict')
+  expect(() => f.s.decide('guest', vote)).toThrow('goal_not_found')
+  const approved = f.s.decide(owner, vote)
+  expect(approved).toMatchObject({state:'queued',version:g.version+1})
+  expect(f.s.decide(owner, vote)).toEqual(approved)
+  expect(() => f.s.decide(owner, {...vote, requestId:f.key(), expectedVersion:approved.version})).toThrow('goal_decision_stale')
+  f.advance()
+  const row = f.s.store.row(g.id)!
+  const next = f.s.store.claim(row,'claude')!
+  expect(f.s.store.consumeRead(row,next,read,'different snapshot')).toBe(false)
+  expect(f.s.store.consumeRead(row,next,{...read,identity:'replacement file'},'snapshot')).toBe(false)
+  expect(f.s.store.consumeRead(row,next,{...read,path:'another.md'},'snapshot')).toBe(false)
+  expect(f.s.store.consumeRead(row,next,read,'snapshot')).toBe(true)
+  expect(f.s.store.consumeRead(row,next,read,'snapshot')).toBe(false)
+})
+
+it('a goal decision expires, and declining a renewed request keeps the goal paused', () => {
+  const f = fixture(), g = f.create()
+  const ask = {path:'README.md', identity:'file', stamp:'workspace'}
+  f.s.store.settle(f.s.store.claim(f.s.store.row(g.id)!, 'claude')!,{outcome:'decision',ask})
+  const old = f.s.store.decision(f.s.store.row(g.id)!)!
+  f.advance(30 * 60_000)
+  const vote = {id:g.id, expectedVersion:g.version, requestId:f.key(), roundRequestId:old.roundRequestId, fingerprint:old.fingerprint, decision:'allow'}
+  expect(() => f.s.decide(owner,vote)).toThrow('goal_decision_stale')
+  const resumed = f.s.control(owner,{id:g.id,expectedVersion:g.version,requestId:f.key()},'resume')
+  f.s.store.settle(f.s.store.claim(f.s.store.row(g.id)!, 'claude')!,{outcome:'decision',ask})
+  const fresh = f.s.store.decision(f.s.store.row(g.id)!)!
+  expect(() => f.s.decide(owner,{...vote,expectedVersion:resumed.version})).toThrow('goal_decision_stale')
+  expect(f.s.decide(owner,{...vote,...fresh,expectedVersion:resumed.version,decision:'deny'})).toMatchObject({state:'paused'})
+  expect(f.s.store.claim(f.s.store.row(g.id)!,'claude')).toBeNull()
 })

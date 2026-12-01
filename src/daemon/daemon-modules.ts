@@ -29,6 +29,8 @@ import { journalModule } from '../features/journal/module'
 import { companionModule, companionPushModule, companionIntrospectModule, companionIngestModule } from '../features/companion/module'
 import { voiceModule } from '../features/voice/module'
 import { phoneModule } from '../features/phone/module'
+import { makeDeviceStore } from '../features/phone'
+import { ownerChatIdOf } from './owner-chat'
 import { stickersModule } from '../features/stickers/module'
 import { terminalModule } from '../features/terminal/module'
 import { accountModule } from '../features/account/module'
@@ -45,6 +47,14 @@ import { standingGoalsModule } from '../features/standing-goals/module'
 import { checkupModule } from '../features/checkup/module'
 
 export function daemonModules(f: Foundation): DaemonModule[] {
+  const devices = makeDeviceStore(f.stateDir)
+  const pairedDevice = (id: string, owner: string) => devices.belongsTo(id, owner)
+  const goalsEnabled = () => standingGoalsEnabled(f.stateDir)
+  const standingGoalsForDevice = (id: string) => {
+    if (!goalsEnabled()) return false
+    const owner = ownerChatIdOf(f.stateDir)
+    return !!owner && pairedDevice(id, owner)
+  }
   return [
     // —— 微信那一侧和网络守护:别的几乎都接它们,所以最先有 ——
     networkGateModule(f),
@@ -53,7 +63,7 @@ export function daemonModules(f: Foundation): DaemonModule[] {
     huntModule(f),                   // 打猎「默认关」那次的一次性开机步骤:排在 internal-api 开门、任何伙伴那一拍之前
 
     // —— internal API 在 init 段就监听;下面这些只挂路由,紧跟着它(桌面 / MCP 工具开机就来)——
-    internalApiModule(f),
+    internalApiModule(f, standingGoalsForDevice),
     memoryModule(f),                 // bootstrap 的提示词要它的素材
     consoleModule(f),
     atelierModule(f),
@@ -75,8 +85,8 @@ export function daemonModules(f: Foundation): DaemonModule[] {
     activityModule(f),
     jobsModule(f),
     reportOutboxModule(f),           // 工作台入队要它,所以排在工作台前面;投递那一拍在下面 `reports`
-    workbenchModule(f, () => standingGoalsEnabled(f.stateDir)),
-    standingGoalsModule(f),
+    workbenchModule(f, goalsEnabled),
+    standingGoalsModule(f, pairedDevice),
     ownerCommandsModule(f),
     outputEvalModule(f),             // 输出评测(只有整合者手动跑):要 bootstrap 的提示词组装 / registry,可选
     checkupModule(f),                // 本机编造题体检;仅显式触发,可选小探针默认关

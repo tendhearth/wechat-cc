@@ -902,6 +902,7 @@ const en = {
   'chatSearch.count': '{n} found (newest first)',
   'chatSearch.none': 'Nothing found. Try another word.',
   'chatSearch.failed': "Can't search right now. Try again in a moment.",
+  'goals.create': 'Give CC a goal',
   'images.add': '+ Photo',
   'images.photo': 'Photo',
   'images.addLabel': 'Add photo',

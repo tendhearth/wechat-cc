@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { StandingGoal, StandingGoalDefinition } from '@wechat-cc/protocol'
 import type { WechatCommand } from '../../daemon/commands/registry'
 import type { GoalService } from './service'
-import { GOAL_LIMIT, GoalError, goalDefinition } from './store'
+import { GoalError, goalDefinition } from './store'
 
 const actions = {停: 'pause', 继续: 'resume', 结束: 'end'} as const
 const words: Record<StandingGoal['state'], string> = {queued:'排队中',running:'在做',paused:'已暂停',decision:'等你定',review:'可以看了',achieved:'已达成',ended:'已结束'}
@@ -85,16 +85,7 @@ export function makeGoalCommand(service: GoalService, reply: (chatId: string, te
     if (/^(确认|改草稿|列表|停|继续|改|结束)(\s|$)/.test(arg)) return '可以发「目标 停 / 继续 / 改 / 结束 <编号>」。'
     if (!service.enabled()) return '后台目标目前关着。可以发「目标」查看已有记录。'
     if (arg.length > 4000) return '请用一句话交代目标。'
-    const projects = service.projects()
-    const named = /^\[([^\[\]]+)\](.*)$/s.exec(arg)
-    const matches = named ? projects.filter(p => p.name === named[1]) : []
-    if (arg.startsWith('[') && matches.length !== 1) return '请核对项目名，再发「目标 [项目名] <一句话>」。'
-    const project = named ? matches[0] : projects.find(p => p.current) ?? (projects.length === 1 ? projects[0] : undefined)
-    if (!project) return '要在哪个项目做？请发「目标 [项目名] <一句话>」。'
-    const understanding = named ? named[2]!.trim() : arg
-    if (!understanding) return '请在项目名后写一句要做到什么。'
-    return show(draft(owner, {original: arg, projectId: project.id, project: project.name,
-      definition: {title:understanding.slice(0, 40), understanding, conditions:[], deadline:null, roundsPerDay:GOAL_LIMIT, scope:'.'}}))
+    return show(draft(owner, service.draft(arg)))
   }
   return {
     id: 'standing-goals',
@@ -112,6 +103,8 @@ export function makeGoalCommand(service: GoalService, reply: (chatId: string, te
         if (!(error instanceof GoalError)) throw error
         answer = error.code === 'goal_version_conflict' ? '目标已经变了。请重新打开它再改。' :
           error.code === 'goal_state_conflict' ? '这件目标目前不能这样操作。请先查看状态。' :
+          error.code === 'goal_project_required' ? (msg.text.trim().slice('目标'.length).trim().startsWith('[')
+            ? '请核对项目名，再发「目标 [项目名] <一句话>」。' : '要在哪个项目做？请发「目标 [项目名] <一句话>」。') :
           error.code === 'goal_not_found' ? '没找到这个目标。' : '请核对项目、完成条件和预算，再试一次。'
       }
       await reply(msg.chatId, answer)

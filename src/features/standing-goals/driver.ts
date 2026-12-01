@@ -51,13 +51,17 @@ export function makeDriver(o: {
     const previousStamp = o.store.previousStamp(goal.id, round.sequence)
     if (before.extra || before.stamp !== (previousStamp ?? emptyStamp)) return {outcome:'decision',reason:'工作区有未归属的改动。请先核对。'}
     let attempt: Settlement | undefined
+    let asked: GoalBlocked['read']
+    let wrote = false
     let credentialBlocked = false
-    const {tool:broker,bindRead,bindSnapshot,commit} = makeGoalFileAccess({root:workspace.projectRoot,writerDirectory:workspace.writerDirectory,scope:definition.scope,provider,registeredProject:goal.project_path,
-      requestId:round.request_id,rules:o.rules,live,audit})
+    const {tool:broker,bindRead,bindSnapshot,commit,verify} = makeGoalFileAccess({root:workspace.projectRoot,writerDirectory:workspace.writerDirectory,scope:definition.scope,provider,registeredProject:goal.project_path,
+      requestId:round.request_id,rules:o.rules,live,audit,
+      consumeRead: read => !wrote && live() && o.store.consumeRead(goal,round,read,before.stamp),
+    })
     const verifiedConditions = () => definition.conditions.filter(condition => {
       const test = /^文件 (\S+) 包含 (.+)$/.exec(condition)
       if (!test) return false
-      try { return broker({tool:'Read',path:test[1]})?.includes(test[2]!) === true }
+      try { return verify({tool:'Read',path:test[1]}).includes(test[2]!) }
       catch { return false }
     })
     const priorEvidence = await workspace.evidence(bindSnapshot)
@@ -74,15 +78,22 @@ export function makeDriver(o: {
       if (attempt) throw new GoalBlocked('decision',attempt.reason!)
       try { return action() }
       catch (error) {
+        if (error instanceof GoalBlocked) asked = error.read
         attempt = blocked(error) ?? {outcome:'decision',reason:'无法确认文件操作的边界。这一步已停。'}
         throw error
       }
     }
     const response = await o.transport.run({requestId:round.request_id,original:goal.original,definition,previousEvidence,
       readEvidence:()=>priorEvidence(true),previousReceipt,verifyWorkspace,live,signal,expires,
-      tool:(request,mode)=>record(()=>broker(request,mode)),
+      tool:(request,mode)=>record(()=>{
+        if (request.tool === 'Write' && !mode) wrote = true
+        return broker(request,mode)
+      }),
       bindRead:request=>record(()=>bindRead(request)),
-      commit:(requests,expires,check)=>record(()=>commit(requests,expires,check)),
+      commit:(requests,expires,check)=>record(()=>{
+        if (requests.some(request=>request.tool === 'Write')) wrote = true
+        return commit(requests,expires,check)
+      }),
     }).catch(error => {
       if (error instanceof GoalBlocked) {
         credentialBlocked = error instanceof GoalCredentialBlocked
@@ -99,7 +110,12 @@ export function makeDriver(o: {
     if (!live()) return attempt ?? {outcome:'stopped',receipt:response?.receipt}
     const verified = verifiedConditions()
     const evidence = JSON.stringify({diff:readDiff(),verified})
-    if (attempt) return {...attempt, evidence}
+    if (attempt) {
+      if (asked && !wrote && !after.extra && after.stamp === before.stamp) {
+        return {...attempt,evidence,ask:{...asked,stamp:after.stamp},localStamp:after.stamp}
+      }
+      return {...attempt,evidence}
+    }
     const localStamp = after.stamp
     if (verified.length === definition.conditions.length) return {outcome:'achieved',reason:`做到了。我核对了 ${verified.length} 条文件条件。改动留给你看。`,receipt:response?.receipt,evidence,localStamp}
     if (verified.some(condition => !verifiedBefore.includes(condition))) return {outcome:'progress',reason:`这轮核对了 ${verified.length} 条文件条件。其余条件还要看。`,receipt:response?.receipt,evidence,localStamp}

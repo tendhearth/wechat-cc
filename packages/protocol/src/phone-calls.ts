@@ -13,6 +13,7 @@
  * 查询串的拼法与搬家前逐字一致:按给的顺序、`undefined` 的不带;字符串 `encodeURIComponent`,数字原样。
  * 前缀路由(贴纸一族,键以 `/` 结尾)多一个 `suffix`,编码后接在路径后面。拼法和桌面(`desktop-calls.ts`)共用 `calls.ts`。
  */
+import type { GoalWrite } from './standing-goals'
 import { WIRE_ROUTE_ALIASES } from './wire-compat'
 import type { PhoneApiKey, PhoneApiOk } from './api'
 import { callRequest, callSpec, makeApi, t, type CallArgs, type CallRequest, type CallSpec, type LooseCallArgs } from './calls'
@@ -29,6 +30,15 @@ type JobsActionT = 'pause' | 'resume' | 'remove'
 export const PHONE_CALLS = {
   roster: { get: call('GET /v1/roster') },
   places: { get: call('GET /v1/places'), seen: call('POST /v1/places/seen', { body: t<{ key: string }>() }) },
+  goals: {
+    list: call('GET /v1/standing-goals', { query: t<{ cursor?: number; state?: 'decision' }>() }),
+    read: call('GET /v1/standing-goal', { query: t<{ matterId?: string; id?: number; requestId?: string }>() }),
+    draft: call('POST /v1/standing-goal/draft', { body: t<{ original: string; projectId?: string }>() }),
+    create: call('POST /v1/standing-goal/create', { body: t<Extract<GoalWrite, {kind: 'create'}>['body']>() }),
+    update: call('POST /v1/standing-goal/update', { body: t<Extract<GoalWrite, {kind: 'update'}>['body']>() }),
+    control: call('POST /v1/standing-goal/control', { body: t<Extract<GoalWrite, {kind: 'control'}>['body']>() }),
+    decide: call('POST /v1/standing-goal/decide', { body: t<Extract<GoalWrite, {kind: 'decide'}>['body']>() }),
+  },
   checkup: {
     get:call('GET /v1/checkup'),
     estimate:call('POST /v1/checkup/estimate',{body:t<{full?:boolean}>()}),

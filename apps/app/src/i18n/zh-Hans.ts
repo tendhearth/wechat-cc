@@ -903,6 +903,7 @@ const zh: Record<keyof typeof en, string> = {
   'chatSearch.count': '找到 {n} 条（新的在前）',
   'chatSearch.none': '没有找到，换个词试试。',
   'chatSearch.failed': '暂时搜不了，稍后再试。',
+  'goals.create': '交给 CC 一个目标',
   'images.add': '＋ 图片',
   'images.photo': '图片',
   'images.addLabel': '添加图片',

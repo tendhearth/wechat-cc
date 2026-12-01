@@ -1,3 +1,4 @@
+import { GoalListSchema, StandingGoalSchema } from './standing-goals'
 import { TerminalLocationSchema, terminalLocationWire } from './terminal-location'
 import { permissionCwdWire, permissionDisplayWire } from './permission-display'
 import { NotebookDeleteRequest, NotebookDeleteResponse, NotebookDeletionsResponse, NotebookChatReadRequest, NotebookChatReadResponse, NotebookJotRequest, NotebookJotResponse, NotebookPageResponse, NotebookUnseenResponse, NotebookSeenRequest, NotebookSeenResponse, NotebookPaperRequest, NotebookPaperResponse, NotebookStrikeRequest, NotebookStrikeResponse, NotebookWriteRequest, NotebookWriteResponse } from './notebook'
@@ -2783,6 +2784,13 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/notebook/paper': NotebookPaperResponse,
   'POST /v1/notebook/chat/jot': NotebookJotResponse,
   'POST /v1/notebook/chat/read': NotebookChatReadResponse,
+  'GET /v1/standing-goals': GoalListSchema.or(z.object({goals:z.array(StandingGoalSchema),nextCursor:z.number().nullable()})),
+  'GET /v1/standing-goal': PHONE_API_SCHEMAS['GET /v1/standing-goal'],
+  'POST /v1/standing-goal/draft': PHONE_API_SCHEMAS['POST /v1/standing-goal/draft'],
+  'POST /v1/standing-goal/create': PHONE_API_SCHEMAS['POST /v1/standing-goal/create'],
+  'POST /v1/standing-goal/update': PHONE_API_SCHEMAS['POST /v1/standing-goal/update'],
+  'POST /v1/standing-goal/control': PHONE_API_SCHEMAS['POST /v1/standing-goal/control'],
+  'POST /v1/standing-goal/decide': PHONE_API_SCHEMAS['POST /v1/standing-goal/decide'],
   'GET /v1/places': PlacesResponse,
   'GET /v1/terminal/search': TerminalSearchResponse,
   'GET /v1/places/map': PlaceMapResponse,

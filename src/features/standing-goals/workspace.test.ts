@@ -183,4 +183,26 @@ it('uses the actual disk spelling for scope, deny rules and batch identity', () 
   expect(readFileSync(page,'utf8')).toBe('old')
   expect(readFileSync(file,'utf8')).toBe('old')
 })
+
+it('single-read approval cannot bypass a deny, become a write, or satisfy a file check', () => {
+  const f = fixture()
+  let explicitDeny = false
+  let consumed = 0
+  const rules = (): RulesFile => ({version:1,enabled:true,review:'low_risk',rules:explicitDeny
+    ? [{id:'read-denied',then:'deny',when:{tool:'Read'}}] : []})
+  const access = makeGoalFileAccess({
+    root:f.root, scope:'.', registeredProject:f.root, provider:'claude', requestId:'next-round',
+    live:() => true, rules, consumeRead:() => ++consumed === 1,
+  })
+  expect(() => access.verify({tool:'Read',path:'page.txt'})).toThrow('放行规则')
+  expect(() => access.tool({tool:'Write',path:'page.txt',content:'new'})).toThrow('放行规则')
+  explicitDeny = true
+  expect(() => access.tool({tool:'Read',path:'page.txt'})).toThrow('规则拦下')
+  expect(consumed).toBe(0)
+  explicitDeny = false
+  expect(access.tool({tool:'Read',path:'page.txt'})).toBe('old')
+  expect(() => access.tool({tool:'Read',path:'page.txt'})).toThrow('可以只读一次')
+  expect(readFileSync(f.file,'utf8')).toBe('old')
+})
+
 })
