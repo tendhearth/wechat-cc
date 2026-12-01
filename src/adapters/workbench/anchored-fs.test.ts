@@ -6,7 +6,7 @@ import {mkdirAnchored,openAnchored,readBounded,verifyFromFilesystemRoot,verifyOp
 import {removeTempDir} from '../../lib/test-temp'
 
 /**
- * 纯 JS 锚定层(替换 bun:ffi openat,2026-09-16)。上层的成果 / 附件 / API 文件测试各自钉住
+ * 纯 JS 锚定层(替换 原生 openat,2026-09-16)。上层的成果 / 附件 / API 文件测试各自钉住
  * 越界行为;这里只钉"先开再核"这个机制本身:描述符到手之后链路再变,必须被抓住。
  */
 let root:string,outside:string

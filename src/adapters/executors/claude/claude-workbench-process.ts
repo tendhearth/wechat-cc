@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { Options, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import { workbenchSubprocessEnv } from '../subprocess-env'
 import { makeProcessTreeFreezer, readProcessTable } from '../../../lib/process-tree-freeze'
 
 const remaining = (deadline: number) => {
@@ -20,7 +21,7 @@ const signal = (group: number, value: NodeJS.Signals) => {
  * the public spawn-hook process, then verify every captured group has exited.
  * Freezing each owned group bounds new descendants while taking the snapshot.
  * Missing ancestry or an already-lost process cannot prove cleanup and rejects. */
-export function ownClaudeWorkbenchProcess(stderr: Options['stderr']) {
+export function ownClaudeWorkbenchProcess(stderr: Options['stderr'], env?: Options['env']) {
   let child: ChildProcessWithoutNullStreams | undefined, exited = false, closing = false, terminated = false
   // 扫描做完了才算知道全部进程组(2026-10-10):根进程先没了、冻住后被停、扫描中途报错 ⇒ 不完整。
   let scanned = false, freezeIncomplete = false
@@ -46,7 +47,7 @@ export function ownClaudeWorkbenchProcess(stderr: Options['stderr']) {
     terminate,
     spawn(options: SpawnOptions) {
       if (closing || child) throw new Error('claude_runtime_closed_or_duplicate_spawn')
-      child = spawn(options.command, options.args, { cwd: options.cwd, env: options.env, stdio: ['pipe', 'pipe', 'pipe'], detached: true, windowsHide: true, signal: options.signal })
+      child = spawn(options.command, options.args, { cwd: options.cwd, env: workbenchSubprocessEnv(options.env ?? {},env), stdio: ['pipe', 'pipe', 'pipe'], detached: true, windowsHide: true, signal: options.signal })
       if (child.pid) { groups.add(child.pid); pids.add(child.pid) }
       child.on('exit', () => { exited = true })
       child.on('error', () => { if (!child?.pid) exited = true })

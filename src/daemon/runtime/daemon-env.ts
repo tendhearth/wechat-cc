@@ -4,6 +4,7 @@
  */
 import { join } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
+import { isGoalKeyName } from '../../lib/child-environment'
 import { log } from '../../lib/log'
 
 export async function loadDaemonEnv(stateDir: string): Promise<void> {
@@ -12,7 +13,7 @@ export async function loadDaemonEnv(stateDir: string): Promise<void> {
     if (existsSync(envPath)) {
       const { parseEnvFile } = await import('../../lib/env-file')
       const fileEnv = parseEnvFile(readFileSync(envPath, 'utf8'))
-      const applied = Object.keys(fileEnv).filter(k => process.env[k] === undefined)
+      const applied = Object.keys(fileEnv).filter(k => !isGoalKeyName(k) && process.env[k] === undefined)
       for (const k of applied) process.env[k] = fileEnv[k]!
       if (applied.length > 0) log('DAEMON', `daemon.env loaded: ${applied.join(', ')}`)
     }

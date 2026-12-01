@@ -34,7 +34,7 @@ interface Task {
 export function createClaudeWorkbenchSession(baseOptions: Options, context: SpawnContext): AgentSession {
   if (process.platform === 'win32') throw new Error('claude_workbench_process_groups_unsupported')
   if (baseOptions.spawnClaudeCodeProcess) throw new Error('claude_workbench_custom_spawn_unsupported')
-  const processOwner = ownClaudeWorkbenchProcess(baseOptions.stderr)
+  const processOwner = ownClaudeWorkbenchProcess(baseOptions.stderr,baseOptions.env)
   const abort = baseOptions.abortController ?? new AbortController()
   const input = new AsyncQueue<SDKUserMessage>(), output = new ClaudeWorkbenchEvents()
   const options: Options = { ...baseOptions, abortController: abort, spawnClaudeCodeProcess: processOwner.spawn, includePartialMessages: true,

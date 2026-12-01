@@ -55,6 +55,17 @@ export function redactSecrets(text: string): string {
   return out.replace(SECRET_ASSIGN, (_m, k: string, sep: string, q: string) => `${k}${sep}${q}[已打码]${q}`)
 }
 
+/** Classification only, suitable for rejecting a file without reflecting its contents. */
+export function credentialKind(text: string): string | undefined {
+  if (/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/.test(text)) return '私钥'
+  if (text.replace(SECRET_PATTERNS[0]!, '[已打码]') !== text) return 'API 密钥'
+  if (SECRET_PATTERNS.slice(1).some(pattern => text.replace(pattern, '[已打码]') !== text)) return '服务访问令牌'
+  // Recognize quoted JSON property names as well as shell/config assignments.
+  const assignments = text.replace(/(["'])([A-Za-z_][A-Za-z0-9_]*)\1(?=\s*:)/g, '$2')
+  if (redactSecrets(assignments) !== assignments) return '口令或访问凭据'
+  return undefined
+}
+
 function textOf(content: unknown, kinds: string[]): string {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''

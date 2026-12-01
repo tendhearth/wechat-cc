@@ -48,12 +48,13 @@ export interface NetworkGateDeps {
   log?: (tag: string, msg: string) => void
 }
 
+export const BX_READING_MAX_AGE_MS = 30_000
 const ON_DEMAND_CACHE_MS = 5_000
 export const FIRST_PROBE_WAIT_MS = 4_000
 
 export function createNetworkGate(deps: NetworkGateDeps): NetworkGate & { classify(t: CallTarget): CallClass; lastVerdict(): NetworkGateVerdict | null } {
   const now = deps.now ?? Date.now
-  const staleMs = deps.staleMs ?? 30_000
+  const staleMs = deps.staleMs ?? BX_READING_MAX_AGE_MS
   const probeStaleMs = deps.probeStaleMs ?? DEFAULT_PROBE_TTL_MS + 60_000
   const freshProbe = (s: GuardState | null): s is GuardState =>
     !!s && s.source === 'probe' && !!s.lastChecked && now() - Date.parse(s.lastChecked) < probeStaleMs

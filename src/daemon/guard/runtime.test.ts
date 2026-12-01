@@ -100,3 +100,35 @@ describe('makeGuardRuntime', () => {
     expect(r.health()).toEqual(expect.objectContaining({ enabled: true, source: 'bx', safe: false }))
   })
 })
+
+it('cached-only guard requires current source, enablement and freshness without refreshing', () => {
+  let enabled = true
+  let bx: string | null = '/fixture/bx'
+  const date = (age: number) => new Date(Date.now()-age).toISOString()
+  let state: GuardState = initialState()
+  const lifecycle = { ...lifecycleWith(state), current:()=>state, pokeNow:vi.fn(async()=>state) }
+  const readBx = vi.fn(async()=>SAFE_BX)
+  const probeOnce = vi.fn(async()=>({reachable:true}))
+  const runtime = makeGuardRuntime({stateDir:'/nonexistent',log:()=>{},isEnabled:()=>enabled,findBx:()=>bx,
+    readBx,probeOnce,lifecycle:()=>lifecycle})
+  expect(runtime.cachedSafe()).toBe(false)
+  state = {...state,source:'bx',safe:true,lastChecked:date(31_000)}
+  expect(runtime.cachedSafe()).toBe(false)
+  state.lastChecked = date(0)
+  expect(runtime.cachedSafe()).toBe(true)
+  state.lastChecked = date(-60_000)
+  expect(runtime.cachedSafe()).toBe(false)
+  state.lastChecked = date(0)
+  bx = null
+  expect(runtime.cachedSafe()).toBe(false)
+  state.source = 'probe'
+  expect(runtime.cachedSafe()).toBe(true)
+  state.lastChecked = date(360_000)
+  expect(runtime.cachedSafe()).toBe(false)
+  state.lastChecked = date(0)
+  enabled = false
+  expect(runtime.cachedSafe()).toBe(false)
+  expect(lifecycle.pokeNow).not.toHaveBeenCalled()
+  expect(readBx).not.toHaveBeenCalled()
+  expect(probeOnce).not.toHaveBeenCalled()
+})
