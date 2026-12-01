@@ -1361,7 +1361,11 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   color: var(--th-desk-faint);
   font: 400 12px/1.55 var(--th-font-desk-ui);
 }
-[data-desk-wide] #settings-drawer :is(.toggle-row .lab, .user-name, .provider-chip, .project-admin-alias, .b3-disclosure, :where(#hero-headline)) {
+[data-desk-wide] #settings-drawer .b3-disclosure {
+  color: var(--th-ink);
+  font-family: var(--th-font-desk-ui);
+}
+[data-desk-wide] #settings-drawer :is(.provider-chip, .project-admin-alias, :where(#hero-headline)) {
   color: var(--th-ink);
   font: 400 14px/1.55 var(--th-font-desk-ui);
 }

@@ -22,7 +22,7 @@
 .settings-drawer .toggle-row { min-height: var(--th-matter-row-min-height); padding-block: var(--th-matter-row-padding-y); }
 .settings-drawer .toggle-row + .toggle-row { margin-top: 0; }
 .settings-drawer .toggle-row .setting-feedback { margin: 0; }
-.settings-drawer .toggle-row .lab { font-size: var(--th-size-body); line-height: var(--th-lh-body); font-weight: 400; }
+.settings-drawer :is(.toggle-row .lab, .user-name) { font-size: var(--th-size-body); line-height: var(--th-lh-body); font-weight: 400; }
 .settings-drawer :is(.toggle-row .sub, .drawer-section-help, .setting-feedback, .license-status, .user-copy, .plugins-note) { font-size: var(--th-size-small); line-height: var(--th-lh-small); }
 .settings-drawer :where(#hero-headline) { font-size: var(--th-size-body); line-height: var(--th-lh-body); font-weight: 400; }
 .settings-drawer :is(:where(#hero-meta), .connection-options, .connection-history) { font-size: var(--th-size-small); line-height: var(--th-lh-small); }
