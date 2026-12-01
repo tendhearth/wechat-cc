@@ -1,5 +1,5 @@
 import {execFileSync} from 'node:child_process'
-import {afterEach, expect, it, vi} from 'vitest'
+import {afterEach, describe, expect, it, vi} from 'vitest'
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync} from 'node:fs'
 import {performance} from 'node:perf_hooks'
 import {tmpdir} from 'node:os'
@@ -20,6 +20,9 @@ function fixture() {
   return {file,root:temp,tool,stop:()=>{live=false},allow:(...names:string[])=>{rules={...rules,rules:names.map(name=>({id:name,then:'allow',when:{tool:name}}))}}}
 }
 
+// 目标执行器在 Windows 不准入(module.ts 的准入条件排除 win32,文件代理依赖 POSIX 目录 fd / nlink 语义并在 Windows 一律拒绝):
+// 这组文件代理用例只在 macOS / Linux 跑。
+describe.skipIf(process.platform === 'win32')('POSIX 文件代理', () => {
 it('requires an enabled owner allow before reading or writing and rechecks before each action',()=>{
   const f=fixture()
   expect(()=>f.tool({tool:'Read',path:'page.txt'})).toThrow('放行规则')
@@ -179,4 +182,5 @@ it('uses the actual disk spelling for scope, deny rules and batch identity', () 
   expect(()=>broker.commit([request,{...request,path:'Web/Page.txt'}],Infinity,()=>{})).toThrow()
   expect(readFileSync(page,'utf8')).toBe('old')
   expect(readFileSync(file,'utf8')).toBe('old')
+})
 })

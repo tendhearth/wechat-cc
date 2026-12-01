@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync,
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi, describe } from 'vitest'
 import type { RulesFile } from '../../domain/permission-rules/types'
 import { serve, type Server } from '../../lib/runtime/http'
 import { preparationEnv } from '../../adapters/git/worktree-preparation'
@@ -61,6 +61,9 @@ async function fixture(respond: (n: number) => Response | Promise<Response>, tim
   return {transport,input,signal,allowed,file,outside,root,requests,audit,rules,check}
 }
 
+// 目标执行器在 Windows 不准入(module.ts 的准入条件排除 win32,文件代理依赖 POSIX 目录 fd / nlink 语义并在 Windows 一律拒绝):
+// 这组文件代理用例只在 macOS / Linux 跑。
+describe.skipIf(process.platform === 'win32')('POSIX 文件代理', () => {
 it('sends only scoped input over the guarded Messages endpoint and audits the file operation before writing', async () => {
   const f = await fixture(n=>n===1 ? proposed([read('scope/page.txt')],'read_more') : proposed([write('scope/page.txt')]))
   await expect(f.transport.run(f.input)).resolves.toMatchObject({review:true,receipt:'{"calls":2,"reads":1,"writes":1}'})
@@ -266,4 +269,5 @@ it('does not write when the cached guard reading expires while awaiting a respon
   await expect(f.transport.run(f.input)).rejects.toMatchObject({outcome:'stopped'})
   expect(f.requests).toHaveLength(1)
   expect(readFileSync(f.file,'utf8')).toBe('old')
+})
 })
