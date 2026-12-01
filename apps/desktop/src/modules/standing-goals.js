@@ -63,7 +63,7 @@ export function renderStandingGoal({goal,receipt}, draft = null, pending = null,
     ${diff ? `<details class="wb-disclosure" data-timeline-disclosure id="wb-standing-goal-diff"><summary>看改动</summary><pre>${html(diff)}</pre></details>` : ''}
     <details class="wb-disclosure" data-timeline-disclosure id="wb-standing-goal-definition"><summary>我理解的目标</summary>
       <p>你的原话　${html(goal.original)}</p>
-      <p>${goal.source === 'wechat' ? '来自微信' : '来自桌面'} · 第 ${goal.version} 版 · 今天还剩 ${goal.remainingToday} 轮</p>
+      <p>${goal.source === 'wechat' ? '来自微信' : goal.source === 'app' ? '来自 App' : '来自桌面'} · 第 ${goal.version} 版 · 今天还剩 ${goal.remainingToday} 轮</p>
       ${conflict ? `<p role="status">目标已更新到第 ${goal.version} 版。你的输入还在，可以把它保留到新版再核对。</p>
         <button type="button" class="wb-btn" data-action="standing-goal-rebase">保留输入并使用新版</button>` : ''}
       <form id="wb-standing-goal-form">

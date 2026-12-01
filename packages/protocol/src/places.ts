@@ -87,6 +87,7 @@ export const LabsResponse = LabsRequest.extend({ ok: z.literal(true) })
 export type LabsRequestT = z.infer<typeof LabsRequest>
 
 export const PlacesResponse = z.object({
+  standingGoals: z.literal(true).optional(),
   places: z.array(Place),
   hidden: z.array(Place.pick({ key: true, name: true })).optional(),
   version: z.string(),

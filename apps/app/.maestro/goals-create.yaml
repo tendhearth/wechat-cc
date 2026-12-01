@@ -1,0 +1,42 @@
+appId: com.tendhearth.app
+---
+- runFlow:
+    file: subflows/_goals-demo.yaml
+    env:
+      GOALS_OP: goals-create
+- extendedWaitUntil:
+    visible:
+      id: goals-create
+    timeout: 10000
+- tapOn:
+    id: goals-create
+- tapOn:
+    id: goal-original
+- inputText: Make the home page fit small screens
+- hideKeyboard
+- tapOn:
+    id: goal-preview
+- extendedWaitUntil:
+    visible:
+      id: goal-understanding
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: goal-conditions
+    direction: DOWN
+- tapOn:
+    id: goal-conditions
+- inputText: No side scrolling at 390 px
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: goal-confirm
+    direction: DOWN
+- tapOn:
+    id: goal-confirm
+- extendedWaitUntil:
+    visible:
+      id: goal-status
+    timeout: 10000
+- assertVisible:
+    id: goal-reason

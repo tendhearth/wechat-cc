@@ -30,6 +30,7 @@ export interface GoalRow {
   executor: string | null
   streak: number
   next_at: number
+  updated_at: number
 }
 
 export interface GoalRound {
@@ -42,12 +43,16 @@ export interface GoalRound {
 }
 
 export type Outcome = 'progress' | 'no_progress' | 'failure' | 'decision' | 'review' | 'achieved' | 'stopped' | 'uncertain' | 'quota'
+export type GoalRead = { path: string; identity: string }
+type GoalReadRequest = GoalRead & { stamp: string }
+type StoredDecision = GoalReadRequest & { roundRequestId: string; fingerprint: string; expiresAt: number }
 export interface Settlement {
   outcome: Outcome
   reason?: string
   receipt?: string
   evidence?: string
   localStamp?: string
+  ask?: GoalReadRequest
 }
 
 export function accountingDay(now: number, timeZone: string) {
@@ -119,6 +124,62 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
       return get(input.owner, Number(result.lastInsertRowid))
     })
   }
+  const latestRound = (id: number) => db.query<GoalRound & { decision: string | null; approved_version: number | null; consumed_by: string | null }, [number]>(
+    'SELECT * FROM standing_goal_rounds WHERE goal_id=? ORDER BY sequence DESC LIMIT 1').get(id)
+
+  function decision(g: GoalRow) {
+    const round = latestRound(g.id)
+    if (g.state !== 'decision' || !round?.decision || round.version !== g.version) return null
+    const {roundRequestId, fingerprint, path, expiresAt} = JSON.parse(round.decision) as StoredDecision
+    return expiresAt > clock() ? { roundRequestId, fingerprint, path, expiresAt } : null
+  }
+
+  function decide(owner: string, id: number, version: number, requestId: string,
+    input: {roundRequestId: string; fingerprint: string; decision: 'allow' | 'deny'}, enabled: () => boolean) {
+    if (!Number.isSafeInteger(id) || !Number.isSafeInteger(version)) return invalid()
+    return operation(owner, requestId, ['decision', id, version, input], () => {
+      if (!enabled()) throw new GoalError('standing_goals_off')
+      const current = get(owner, id)
+      if (current.version !== version) throw new GoalError('goal_version_conflict', current)
+      const ask = decision(row(id)!)
+      if (!ask || ask.roundRequestId !== input.roundRequestId || ask.fingerprint !== input.fingerprint) throw new GoalError('goal_decision_stale', current)
+      const allowed = input.decision === 'allow'
+      if (allowed) db.query('UPDATE standing_goal_rounds SET approved_version=? WHERE request_id=?').run(version + 1, ask.roundRequestId)
+      db.query('UPDATE standing_goals SET version=version+1,state=?,reason=?,updated_at=? WHERE id=?')
+        .run(allowed ? 'queued' : 'paused', allowed ? '已允许一次。CC 会在下一轮核对这一步。' : '已拒绝这一步。目标保持暂停。', clock(), id)
+      return get(owner, id)
+    })
+  }
+
+  function expireDecisions(owner: string | null, disabled = false) {
+    db.transaction(() => {
+      if (disabled) {
+        db.query('UPDATE standing_goal_rounds SET approved_version=NULL WHERE approved_version IS NOT NULL AND consumed_by IS NULL').run()
+      }
+      db.query(`UPDATE standing_goals SET state='paused',reason=?,updated_at=? WHERE state='decision' AND (? OR owner=?) AND EXISTS (
+        SELECT 1 FROM standing_goal_rounds r WHERE r.goal_id=standing_goals.id AND r.version=standing_goals.version
+        AND r.sequence=(SELECT max(sequence) FROM standing_goal_rounds WHERE goal_id=standing_goals.id)
+        AND r.decision IS NOT NULL AND (? OR json_extract(r.decision,'$.expiresAt')<=?)
+      )`).run(disabled ? '目标已关。这次请求已撤回。' : '这次请求已过期。目标保持暂停。', clock(), disabled ? 1 : 0, owner, disabled ? 1 : 0, clock())
+    }).immediate()
+  }
+
+  function consumeRead(g: GoalRow, round: GoalRound, read: GoalRead, stamp: string) {
+    return db.transaction(() => {
+      const current = row(g.id)
+      const running = active()
+      if (current?.version !== round.version || current.state !== 'running' || running?.request_id !== round.request_id) return false
+      const prior = db.query<{ request_id: string; decision: string }, [number, number, number]>(
+        'SELECT request_id,decision FROM standing_goal_rounds WHERE goal_id=? AND sequence=? AND approved_version=? AND consumed_by IS NULL')
+        .get(g.id, round.sequence - 1, round.version)
+      if (!prior) return false
+      const ask = JSON.parse(prior.decision) as StoredDecision
+      if (ask.expiresAt <= clock() || ask.stamp !== stamp || ask.path !== read.path || ask.identity !== read.identity) return false
+      return db.query('UPDATE standing_goal_rounds SET consumed_by=? WHERE request_id=? AND consumed_by IS NULL')
+        .run(round.request_id, prior.request_id).changes === 1
+    }).immediate()
+  }
+
   function mutate(owner: string, id: number, version: number, requestId: string, change: {action: StandingGoalAction; roundRequestId?: string} | {patch: Partial<StandingGoalDefinition>}, enabled: () => boolean, writerActive: (round: GoalRound) => boolean) {
     if (!Number.isSafeInteger(id) || !Number.isSafeInteger(version)) return invalid()
     return operation(owner, requestId, [id, version, change], () => {
@@ -195,6 +256,14 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
           .run(now + ROUND_MS, line, g.id)
         return true
       }
+      if (result.outcome === 'decision' && result.ask) {
+        const {ask} = result
+        const fingerprint = createHash('sha256').update(JSON.stringify([
+          g.id, g.version, round.request_id, g.workspace, g.baseline, 'Read', ask.path, ask.identity, ask.stamp,
+        ])).digest('hex')
+        const pending: StoredDecision = {...ask, roundRequestId: round.request_id, fingerprint, expiresAt: now + 30 * 60_000}
+        db.query('UPDATE standing_goal_rounds SET decision=? WHERE request_id=?').run(JSON.stringify(pending), round.request_id)
+      }
       const stalled = result.outcome === 'no_progress' || result.outcome === 'failure'
       const streak = stalled ? g.streak + 1 : 0
       const state: StandingGoalState = result.outcome === 'achieved' || result.outcome === 'review' || result.outcome === 'decision' ? result.outcome
@@ -205,11 +274,18 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
       return true
     }).immediate()
   }
-  function list(owner: string, filter: {after?: number; projectId?: string; state?: string} = {}) {
-    const rows = db.query<GoalRow, [string, number, string|null, string|null, string|null, string|null]>(`SELECT * FROM standing_goals
-      WHERE owner=? AND id>? AND (? IS NULL OR project_id=?) AND (? IS NULL OR state=?) ORDER BY id LIMIT 51`)
-      .all(owner, filter.after ?? 0, filter.projectId ?? null, filter.projectId ?? null, filter.state ?? null, filter.state ?? null)
-    return { goals: rows.slice(0, 50).map(view), nextCursor: rows.length > 50 ? rows[49]!.id : null }
+  function rowsPage(owner: string, filter: {after?: number; projectId?: string; state?: string; limit?: number; newest?: boolean} = {}) {
+    const limit = filter.limit ?? 50
+    const after = filter.after ?? (filter.newest ? Number.MAX_SAFE_INTEGER : 0)
+    const rows = db.query<GoalRow, [string, number, string|null, string|null, string|null, string|null, number]>(`SELECT * FROM standing_goals
+      WHERE owner=? AND id ${filter.newest ? '<' : '>'} ? AND (? IS NULL OR project_id=?) AND (? IS NULL OR state=?)
+      ORDER BY id ${filter.newest ? 'DESC' : 'ASC'} LIMIT ?`)
+      .all(owner, after, filter.projectId ?? null, filter.projectId ?? null, filter.state ?? null, filter.state ?? null, limit + 1)
+    return { rows: rows.slice(0, limit), nextCursor: rows.length > limit ? rows[limit - 1]!.id : null }
+  }
+  function list(owner: string, filter?: Parameters<typeof rowsPage>[1]) {
+    const page = rowsPage(owner, filter)
+    return {goals:page.rows.map(view), nextCursor:page.nextCursor}
   }
   const find = (owner: string, matterId: string) => db.query<GoalRow, [string, string]>('SELECT * FROM standing_goals WHERE owner=? AND matter_id=?').get(owner, matterId)
   const receipt = (id: number) => db.query<Pick<GoalRound,'request_id'|'sequence'|'version'> & {outcome: Outcome|null; receipt: string|null; evidence: string|null}, [number]>(
@@ -225,13 +301,13 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
       'SELECT local_stamp FROM standing_goal_rounds WHERE goal_id=? AND sequence<? AND local_stamp IS NOT NULL ORDER BY sequence DESC LIMIT 1'
     ).get(id, sequence)?.local_stamp
   }
-  function operationReceipt(owner: string, id: number, requestId: string) {
-    get(owner, id)
+  function operationReceipt(owner: string, id: number | null, requestId: string) {
+    if (id !== null) get(owner, id)
     const saved = db.query<{response: string}, [string, string]>(
       'SELECT response FROM standing_goal_operations WHERE owner=? AND request_id=?'
     ).get(owner, requestId)
     const goal = saved ? JSON.parse(saved.response) as StandingGoal : null
-    return goal?.id === id ? goal : null
+    return goal && (id === null || goal.id === id) ? goal : null
   }
-  return { bindWorkspace, previousStamp, operationReceipt, row, get, find, view, list, receipt, previousReceipt, create, mutate, candidates, active, claim, reason, recordUncertain, settle, definition }
+  return { decide, decision, consumeRead, expireDecisions, bindWorkspace, previousStamp, operationReceipt, row, get, find, view, list, rowsPage, receipt, previousReceipt, create, mutate, candidates, active, claim, reason, recordUncertain, settle, definition }
 }

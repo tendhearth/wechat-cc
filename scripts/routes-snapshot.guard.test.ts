@@ -101,7 +101,7 @@ describe('从路由表推出来的名单与改造前快照逐条一致', () => {
     const APPROVED_ADDITIONS: Record<'operator' | 'federation' | 'selftest' | 'link', string[]> = { operator: [
       // 主人 2026-11-16 授权桌面一键接入：只新增元数据/白名单计划，终端仍由原生打开；不开放 phone/link/session。
       'GET /v1/llm/setup', 'POST /v1/llm/setup',
-      // 持续目标第 1 步(2026-11-30):主人在本机桌面查看和控制，同一组路由不给手机、链接或模型会话。
+      // 持续目标第 1 步(2026-11-30):主人可在本机桌面查看和控制；第二步加已配对 App，链接与模型会话仍无权访问。
       'GET /v1/standing-goals', 'GET /v1/standing-goal', 'POST /v1/standing-goal/create', 'POST /v1/standing-goal/update', 'POST /v1/standing-goal/control',
       'GET /v1/roster', // 名单只给 operator 与配对设备。
       'GET /v1/settings/recap', 'POST /v1/settings/recap', // 桌面偏好。

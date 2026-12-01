@@ -1,3 +1,5 @@
+import { StandingGoalRows } from './StandingGoalRows'
+import { useGoalList } from '../state/useStandingGoals'
 import { STATUS_KEYS, STATUS_TABLE } from '@wechat-cc/protocol'
 import { useRouter } from 'expo-router'
 import { View } from 'react-native'
@@ -23,9 +25,11 @@ import { Txt } from './Txt'
 export function WorkSearchResults({ query = '', prefix = 'all', share = false }: { query?: string; prefix?: string; share?: boolean }) {
   const lang = useLang(), zh = lang === 'zh-Hans', router = useRouter()
   const { backend } = useBackendCtx(), conn = useConnection(), work = useWork(), terminal = useTerminalSessions()
+  const goals = useGoalList()
+  const goalMatters = new Set(goals.enabled && !share ? goals.data?.goals.map(goal => goal.matterId) : [])
   const history = useQuery('matter-history', l => backend.matterHistory(l), { refreshOnMount: true })
   const [project, setProject] = useState(''), [state, setState] = useState(''), [archived, setArchived] = useState(false)
-  const matters = (history.data ?? work.matters).filter(m => (!query || `${m.title} ${m.projectPath ?? ''}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())) && (!project || m.projectPath?.toLocaleLowerCase().includes(project.toLocaleLowerCase())) && (archived || !isMatterArchived(m)))
+  const matters = (history.data ?? work.matters).filter(m => !goalMatters.has(m.id) && (!query || `${m.title} ${m.projectPath ?? ''}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())) && (!project || m.projectPath?.toLocaleLowerCase().includes(project.toLocaleLowerCase())) && (archived || !isMatterArchived(m)))
   const matching = new Set(matters.map(m => m.id))
   const known = new Set((history.data ?? work.matters).map(m => m.id))
   const approvals = work.approvals.filter(a => matching.has(a.taskId) || (!known.has(a.taskId) && !project && (!query || a.summary.toLocaleLowerCase().includes(query.toLocaleLowerCase()))))
@@ -39,6 +43,7 @@ export function WorkSearchResults({ query = '', prefix = 'all', share = false }:
       {[['', zh ? '所有状态' : 'Any state'], ...STATUS_KEYS.map(key => [key, t(lang, STATUS_TABLE[key].word)])].map(([value, label]) => <Button key={value} testID={`search-state-${value || 'all'}`} kind="secondary" label={`${state === value ? '✓ ' : ''}${label}`} onPress={() => setState(value!)} />)}
       <Button testID="search-archived" kind="secondary" label={archived ? (zh ? '含归档' : 'Including archived') : (zh ? '查看归档' : 'Include archived')} onPress={() => setArchived(v => !v)} />
     </Sheet>
+    {!share ? <StandingGoalRows query={query} project={project} state={state} list={goals} /> : null}
     <Txt role="caption" tone="inkSoft">{zh ? '以前交办的事 · 按原时间保留' : 'Previously delegated · Original dates retained'}</Txt>
     {/* Preserve loading/stale/empty semantics from the former All page. */}
     <WorkList view={{ ...view, groups: [] }} prefix={prefix} known={history.data !== undefined} loading={history.loading} error={history.error} onRetry={() => void history.refresh()} emptyText={rows.length ? null : t(lang, 'together.empty')} />

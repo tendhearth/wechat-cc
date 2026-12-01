@@ -10,6 +10,7 @@ import { readBounded } from '../../adapters/workbench/anchored-fs'
 import { isPlainPart, openAnchored, O_NONBLOCK, sameFile, verifyChain, verifyFromFilesystemRoot, verifyOpened, type FileIdentity } from '../../lib/runtime/anchored-path'
 import { credentialKind } from '../../domain/cli-transcript'
 import { lockDirectoryWriter } from '../../lib/runtime/directory-fd'
+import type { GoalRead } from './store'
 
 export const MAX_FILE = 64 * 1024
 const unsupportedText = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffd\ud800-\udfff]/u
@@ -20,7 +21,7 @@ const inside = (root: string, candidate: string) => {
 }
 
 export class GoalBlocked extends Error {
-  constructor(readonly outcome: 'decision' | 'failure' | 'stopped', line: string) { super(line) }
+  constructor(readonly outcome: 'decision' | 'failure' | 'stopped', line: string, readonly read?: GoalRead) { super(line) }
 }
 
 export class GoalCredentialBlocked extends GoalBlocked {
@@ -34,7 +35,7 @@ export interface GoalToolRequest {
 }
 
 export type GoalTool = (request: GoalToolRequest, mode?: 'preflight') => string | undefined
-export type BoundGoalRead = { readonly path: string; readonly identity: string; readonly content: string; recheck(): void }
+export type BoundGoalRead = { readonly path: string; readonly identity: string; readonly content: string; readonly once?: boolean; recheck(): void }
 
 export function rejectFileCredential(content: string) {
   const kind = credentialKind(content)
@@ -152,7 +153,7 @@ interface OpenFile {
   stat: BigIntStats
 }
 
-export function makeGoalFileAccess(o: {root: string; scope: string; provider: string; registeredProject: string; requestId: string; writerDirectory?: string; rules(): RulesFile | null; live(): boolean; audit?(decision: GoalFileDecision): void}) {
+export function makeGoalFileAccess(o: {root: string; scope: string; provider: string; registeredProject: string; requestId: string; writerDirectory?: string; rules(): RulesFile | null; live(): boolean; audit?(decision: GoalFileDecision): void; consumeRead?(read: GoalRead): boolean}) {
   const root = realpathSync.native(o.root)
   if (root !== o.root) throw unsafePath()
   const rootStat = verifyFromFilesystemRoot(root,pathError).stat
@@ -221,7 +222,7 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
     }
   }
 
-  function authorize(request: GoalToolRequest, phase: GoalFileDecision['phase'], full: string, ids: string[]) {
+  function authorize(request: GoalToolRequest, phase: GoalFileDecision['phase'], full: string, ids: string[], allowOnce = false) {
     const {tool,path} = request
     const rules = o.rules()
     const match = (name: string) => rules?.enabled ? matchRule(rules.rules, {surface:'workbench',provider:o.provider,tool:name,paths:[full],
@@ -234,7 +235,9 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
     const matched = match(tool)
     if (matched) ids.push(matched.id)
     if (matched?.then === 'deny') throw new GoalBlocked('decision',`规则拦下了 ${tool} ${path}。请核对这一步。`)
-    if (matched?.then !== 'allow') throw new GoalBlocked('decision',`等你定。请核对 ${tool} ${path} 的放行规则。`)
+    if (matched?.then === 'allow') return false
+    if (allowOnce && rules?.enabled && tool === 'Read' && phase !== 'snapshot') return true
+    throw new GoalBlocked('decision',`等你定。请核对 ${tool} ${path} 的放行规则。`)
   }
 
   function fileText(fd: number) {
@@ -247,13 +250,14 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
     } catch { throw new GoalBlocked('decision',reason) }
   }
 
-  function checked<T>(request: GoalToolRequest, phase: GoalFileDecision['phase'], run: (file: OpenFile, allow: () => void) => T, retain = false): T {
+  function checked<T>(request: GoalToolRequest, phase: GoalFileDecision['phase'], run: (file: OpenFile, allow: () => void, once: boolean) => T,
+    options: {retain?: boolean; allowOnce?: boolean; readOnly?: boolean} = {}): T {
     const ids: string[] = []
     const audit = (decision: GoalFileDecision['decision']) => o.audit?.({tool:request.tool,path:request.path,phase,rules:ids,decision})
     try {
       if (!o.live()) throw new GoalBlocked('stopped','开工条件变了。这一步已停。')
       const {tool,path,content} = request
-      if ((tool !== 'Read' && tool !== 'Write') || typeof path !== 'string') {
+      if ((tool !== 'Read' && (tool !== 'Write' || options.readOnly)) || typeof path !== 'string') {
         throw new GoalBlocked('decision',`等你定。请在前台处理这个动作：${tool.slice(0,80)}。`)
       }
       if (tool === 'Write' && (typeof content !== 'string' || !content.length || unsupportedText.test(content) || Buffer.byteLength(content) > MAX_FILE)) {
@@ -262,9 +266,9 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
       const file = openFile(path,tool === 'Write')
       let retained = false
       try {
-        authorize(request,phase,file.full,ids)
-        const result = run(file,()=>audit('allow'))
-        retained = retain
+        const once = authorize(request,phase,file.full,ids,options.allowOnce)
+        const result = run(file,()=>audit('allow'),once)
+        retained = options.retain ?? false
         return result
       } finally { if (!retained) closeSync(file.fd) }
     } catch (error) {
@@ -278,29 +282,41 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
       fresh.chain.some((parent,i)=>!sameFile(expected.chain[i]!,parent)) || fileText(fresh.fd).hash !== hash) throw changed()
   }
 
-  function bindRead(request: GoalToolRequest, phase: 'preflight' | 'access' | 'snapshot' = 'preflight'): BoundGoalRead {
+  function bindRead(request: GoalToolRequest, phase: 'preflight' | 'access' | 'snapshot', allowOnce = false): BoundGoalRead {
     const access = phase === 'snapshot' ? 'snapshot' : 'access'
-    return checked(request,phase,(file,allow) => {
+    return checked(request,phase,(file,allow,once) => {
       const {content,hash} = fileText(file.fd)
+      const path = relative(root,file.full).split(sep).join('/')
+      if (once) {
+        recheck(request,access,file,hash,true)
+        rejectFileCredential(content)
+        if (!o.live()) throw changed()
+        const read = {path,identity:JSON.stringify([...file.chain.map(identity),identity(file.stat),
+          String(file.stat.mtimeNs),String(file.stat.ctimeNs),hash])}
+        if (!o.consumeRead?.(read)) throw new GoalBlocked('decision',`可以只读一次 ${path} 吗？`,read)
+      }
       allow()
+      let disclosed = false
       return {
-        path:relative(root,file.full).split(sep).join('/'),identity:identity(file.stat),content,
+        path,identity:identity(file.stat),content,once,
         recheck() {
+          if (once && disclosed) throw changed()
           checked(request,access,(fresh,audited) => {
             verify(file,fresh,hash)
             audited()
-          })
+          },{allowOnce:once})
           // Re-open after audit. Disclose only the bytes bound by the first read.
-          recheck(request,access,file,hash)
+          recheck(request,access,file,hash,once)
           if (!o.live()) throw changed()
+          disclosed = true
         },
       }
-    })
+    },{allowOnce,readOnly:true})
   }
 
-  function recheck(request: GoalToolRequest, phase: 'access' | 'snapshot', file: OpenFile, hash: string) {
+  function recheck(request: GoalToolRequest, phase: 'access' | 'snapshot', file: OpenFile, hash: string, allowOnce = false) {
     const current = openFile(request.path!,request.tool === 'Write')
-    try { authorize(request,phase,current.full,[]); verify(file,current,hash) }
+    try { authorize(request,phase,current.full,[],allowOnce); verify(file,current,hash) }
     finally { closeSync(current.fd) }
   }
 
@@ -325,7 +341,7 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
           seen.add(id)
           allow()
           pending.push({request,file,hash,bytes})
-        },true)
+        },{retain:true})
       }
       for (const {request,file,hash} of pending) {
         checked(request,'access',(fresh,allow) => { verify(file,fresh,hash); allow() })
@@ -358,12 +374,14 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
     tool(request: GoalToolRequest, mode?: 'preflight') {
       if (request.tool === 'Write' && !mode) { commit([request],Infinity,()=>{}); return undefined }
       if (request.tool === 'Read') {
-        const read = bindRead(request,mode ?? 'access')
+        const read = bindRead(request,mode ?? 'access',!mode && !!o.consumeRead)
+        if (read.once) read.recheck()
         return mode ? undefined : read.content
       }
       return checked(request,'preflight',(file,allow) => { fileText(file.fd); allow(); return undefined })
     },
-    bindRead,
+    bindRead: (request: GoalToolRequest) => bindRead(request,'preflight',!!o.consumeRead),
+    verify: (request: GoalToolRequest) => bindRead(request,'access').content,
     bindSnapshot,
     authorizeSnapshot: (path: string) => bindSnapshot(path)?.content,
     commit,

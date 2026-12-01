@@ -1,0 +1,46 @@
+appId: com.tendhearth.app
+---
+- runFlow:
+    file: subflows/_goals-demo.yaml
+    env:
+      GOALS_OP: goals-edit
+- extendedWaitUntil:
+    visible:
+      id: row-matter-demo-goal-1
+    timeout: 10000
+- tapOn:
+    id: row-matter-demo-goal-1
+- extendedWaitUntil:
+    visible:
+      id: goal-definition
+    timeout: 10000
+- tapOn:
+    id: goal-definition
+- scrollUntilVisible:
+    element:
+      id: goal-understanding
+    direction: DOWN
+- tapOn:
+    id: goal-understanding
+- eraseText
+- inputText: Keep the navigation inside the screen
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: goal-save
+    direction: DOWN
+- tapOn:
+    id: goal-save
+- scrollUntilVisible:
+    element:
+      id: goal-conflict
+    direction: UP
+- assertVisible:
+    id: goal-conflict
+- scrollUntilVisible:
+    element:
+      id: goal-understanding
+    direction: DOWN
+- assertVisible:
+    id: goal-understanding
+    text: Keep the navigation inside the screen

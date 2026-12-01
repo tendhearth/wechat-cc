@@ -1,3 +1,4 @@
+import type { GoalDetail, GoalDraft, GoalSummary, GoalWrite, StandingGoal } from '@wechat-cc/protocol'
 import type { NotebookEntryT, NotebookPageQueryT, NotebookPageResponseT, NotebookPaperT } from '@wechat-cc/protocol'
 import type { TopicsListResponse, TopicDetailResponse, TopicOpenResponse, CheckupView, CheckupEstimate } from '@wechat-cc/protocol'
 import type { z } from 'zod'
@@ -79,6 +80,7 @@ export type Connection = { state: ConnState; lastSyncedAt: number | null; epoch:
 export type BackendCode = 'stale' | 'busy' | 'offline' | 'revoked' | 'timeout' | 'not_found' | 'invalid' | 'unavailable' | 'unknown'
   | 'session_busy' | 'folder_busy' | 'provider_missing' | 'folder_missing' | 'quota' | 'session_changed' | 'session_empty' | 'session_managed'
   | 'handoff_changed'
+  | 'goal_version_conflict' | 'goal_decision_stale' | 'goal_state_conflict' | 'goal_request_conflict' | 'standing_goals_off' | 'goal_project_required'
   | 'checkup_invalid' | 'checkup_rate_limited'
   | 'parallel_not_ready'
   | 'parallel_snapshot_changed'
@@ -97,8 +99,18 @@ export type BackendCode = 'stale' | 'busy' | 'offline' | 'revoked' | 'timeout' |
   | 'scripts_unapproved' | 'script_running' | 'script_queued' | 'no_scripts'
 export type Unsubscribe = () => void
 
+export interface GoalBackend {
+  list(query: { cursor?: number; state?: 'decision' }): Promise<{ goals: GoalSummary[]; nextCursor: number | null }>
+  read(matterId: string): Promise<GoalDetail>
+  draft(original: string, projectId?: string): Promise<GoalDraft>
+  write(attempt: GoalWrite): Promise<StandingGoal>
+  receipt(attempt: GoalWrite): Promise<StandingGoal | null>
+}
+
 export interface Backend {
   readonly mode: 'demo' | 'live'
+  goals?: GoalBackend
+  seedGoalsFixture?(scenario: 'create' | 'edit' | 'approve'): void
   connection(): Connection
   onConnection(cb: (c: Connection) => void): Unsubscribe
   subscribe<T>(topic: 'phone-joins' | 'roster' | 'home' | 'approvals' | 'agents' | 'topics' | `matter/${string}`, cb: (data: T) => void): Unsubscribe

@@ -38,7 +38,9 @@ export function makeGoalRunner(o: {
   }
 
   async function stopWhenDisabled() {
-    if (!o.enabled() && running) {
+    if (o.enabled()) return
+    o.store.expireDecisions(null, true)
+    if (running) {
       running.abort.abort()
       await running.done
     }
@@ -98,6 +100,7 @@ export function makeGoalRunner(o: {
 
   async function tickOnce() {
     if (stopped || !o.enabled()) return
+    o.store.expireDecisions(o.owner())
     interrupt()
     if (running) {
       const goal = current(running.round)

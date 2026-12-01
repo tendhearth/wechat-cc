@@ -108,6 +108,7 @@ export function makeClaudeGoalTransport(o: {
         if (!input.live() || !admit()) throw stopped('开工条件变了。这一轮已停。')
       }
       const boundReads = new Map<string,BoundGoalRead>()
+      const sentOnce = new Set<string>()
       let sent = 0
       try {
         for (let call = 1; call <= MAX_CALLS; call++) {
@@ -115,9 +116,10 @@ export function makeClaudeGoalTransport(o: {
           if (!await checkWithTimeout(o.check(target),signal)) throw stopped('网络守护拦住了 Claude。这一轮已停。')
           live()
           // Recheck live rules and identity, then disclose only the already bound bytes.
-          const reads = [...boundReads.values()].map(read => {
+          const reads = [...boundReads.values()].filter(read => !sentOnce.has(read.identity)).map(read => {
             read.recheck()
             rejectFileCredential(read.content)
+            if (read.once) sentOnce.add(read.identity)
             return {path:read.path,content:read.content}
           })
           if (reads.reduce((sum,read)=>sum+Buffer.byteLength(read.content),0) > MAX_FILE_BYTES) {

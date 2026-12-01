@@ -27,12 +27,13 @@ const BUILD_REWRITE_MS = 24 * 60 * 60_000
 export interface DeviceRow { id: string; created_at: string; last_seen_at: string; label?: string; build?: string; build_seen_at?: string }
 type PendingJoin = { requestId: string; expiresAt: number }
 type DeviceCredential = { token: string; id: string }
-type Stored = { pendingJoin?: PendingJoin; id?: string; created_at: string; last_seen_at?: string; label?: string; build?: string; build_seen_at?: string }
+type Stored = { ownerChatId?: string; pendingJoin?: PendingJoin; id?: string; created_at: string; last_seen_at?: string; label?: string; build?: string; build_seen_at?: string }
 
 type Reservation = Stored & { pendingJoin: PendingJoin }
 
 export interface DeviceStore {
   list(): DeviceRow[]
+  belongsTo(id: string, ownerChatId: string): boolean
   tokens(): string[]
   pair(): DeviceCredential | null
   reserveJoin(join: PendingJoin, label: string): DeviceCredential | null
@@ -57,7 +58,7 @@ function cleanLabel(text: string): string {
   return [...text.replace(/[\u0000-\u001f\u007f]/g, '').trim()].slice(0, MAX_LABEL).join('')
 }
 
-export function makeDeviceStore(stateDir: string, now: () => number = () => Date.now()): DeviceStore {
+export function makeDeviceStore(stateDir: string, now: () => number = () => Date.now(), ownerChatId?: () => string | null): DeviceStore {
   const path = join(stateDir, DEVICES_FILE)
   const reservationsPath = join(stateDir, RESERVATIONS_FILE)
   const lastWrite = new Map<string, number>()
@@ -73,9 +74,13 @@ export function makeDeviceStore(stateDir: string, now: () => number = () => Date
       return {}
     }
     let upgraded = false
+    const owner = ownerChatId?.()
     for (const [tok, row] of Object.entries(raw)) {
       if (!row || typeof row !== 'object' || typeof row.created_at !== 'string') { delete raw[tok]; upgraded = true; continue }
       if (!row.id) { row.id = deviceIdOf(tok); upgraded = true }
+      // Existing daemon-local pairings already belong to the configured owner.
+      // Record that association once so later owner changes do not transfer access.
+      if (owner && !Object.hasOwn(row, 'ownerChatId') && !row.pendingJoin) { row.ownerChatId = owner; upgraded = true }
       if (!row.last_seen_at) { row.last_seen_at = row.created_at; upgraded = true }
     }
     if (upgraded) write(raw)
@@ -111,11 +116,13 @@ export function makeDeviceStore(stateDir: string, now: () => number = () => Date
       id = deviceIdOf(token)
     } while (tokenFor(rows, id, true) || tokenFor(reservations, id, true))
     const at = new Date(now()).toISOString()
-    return { token, id, row: { id, created_at: at, last_seen_at: at } }
+    const owner = ownerChatId?.()
+    return { token, id, row: { id, created_at: at, last_seen_at: at, ...(owner ? {ownerChatId:owner} : {}) } }
   }
 
   return {
     list: () => Object.values(read()).filter(active).map(toRow),
+    belongsTo: (id, owner) => Object.values(read()).some(row => active(row) && row.id === id && row.ownerChatId === owner),
     tokens: () => Object.entries(read()).filter(([, row]) => active(row)).map(([token]) => token),
     pair() {
       const rows = read()

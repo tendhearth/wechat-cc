@@ -134,6 +134,7 @@ import { migration as v125 } from './v125'
 import { migration as v126 } from './v126'
 import { migration as v127 } from './v127'
 import { migration as v128 } from './v128'
+import { migration as v129 } from './v129'
 
 export type { Migration }
 
@@ -271,4 +272,5 @@ export const migrations: Migration[] = [
   v126,
   v127,
   v128,
+  v129,
 ]

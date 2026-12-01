@@ -1,0 +1,11 @@
+appId: com.tendhearth.app
+---
+- runFlow: _start.yaml
+- tapOn:
+    id: welcome-look-first
+- openLink: "tendhearth://dev-e2e?op=${GOALS_OP}"
+- runFlow:
+    when:
+      visible: "Open in “Tendhearth”\\?"
+    commands:
+      - tapOn: "Open"

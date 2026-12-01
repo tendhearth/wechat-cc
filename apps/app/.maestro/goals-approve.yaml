@@ -1,0 +1,26 @@
+appId: com.tendhearth.app
+---
+- runFlow:
+    file: subflows/_goals-demo.yaml
+    env:
+      GOALS_OP: goals-approve
+- extendedWaitUntil:
+    visible:
+      id: goal-waiting
+    timeout: 10000
+- tapOn:
+    id: row-matter-demo-goal-1
+- extendedWaitUntil:
+    visible:
+      id: goal-allow
+      enabled: true
+    timeout: 10000
+- tapOn:
+    id: goal-allow
+- extendedWaitUntil:
+    visible:
+      id: goal-reason
+      text: Allowed once\\.
+    timeout: 10000
+- assertNotVisible:
+    id: goal-allow

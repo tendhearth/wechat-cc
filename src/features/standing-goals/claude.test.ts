@@ -25,7 +25,8 @@ const proposed = (operations: unknown[], next = 'review') => Response.json({
 })
 const allow = (tool: string) => ({id:tool,when:{tool},then:'allow' as const})
 
-async function fixture(respond: (n: number) => Response | Promise<Response>, timeoutMs?: number) {
+async function fixture(respond: (n: number) => Response | Promise<Response>, timeoutMs?: number,
+  consumeRead?: Parameters<typeof makeGoalFileAccess>[0]['consumeRead']) {
   const root = join(area,'work')
   mkdirSync(join(root,'scope'),{recursive:true})
   const file = join(root,'scope','page.txt'), outside = join(area,'outside.txt')
@@ -39,7 +40,7 @@ async function fixture(respond: (n: number) => Response | Promise<Response>, tim
   const audit: GoalFileDecision[] = []
   const allowed = {live:true}
   const decisions = makeGoalFileAccess({root,scope:'scope',provider:'claude',registeredProject:root,requestId:'fixture',
-    rules:()=>rules,live:()=>allowed.live,audit:item=>{
+    rules:()=>rules,live:()=>allowed.live,consumeRead,audit:item=>{
       if (item.tool==='Write' && item.phase==='access' && item.decision==='allow') expect(readFileSync(file,'utf8')).toBe('old')
       audit.push(item)
     }})
@@ -145,6 +146,34 @@ it('rechecks owner rules before disclosing a read', async () => {
   await expect(f.transport.run(f.input)).rejects.toMatchObject({outcome:'decision'})
   expect(f.requests).toHaveLength(1)
   expect(f.audit.at(-1)).toMatchObject({tool:'Read',rules:['revoked'],decision:'deny'})
+})
+
+it('discloses a one-time read once even if Claude requests another file', async () => {
+  const consumeRead = vi.fn(() => true)
+  const f = await fixture(n=>n===1 ? proposed([read('scope/page.txt')],'read_more')
+    : n===2 ? proposed([read('scope/other.txt')],'read_more') : proposed([]),undefined,consumeRead)
+  writeFileSync(join(f.root,'scope','other.txt'),'other')
+  f.rules.rules = [
+    {id:'read-other',when:{tool:'Read',paths:join(f.root,'scope','other.txt')},then:'allow'},
+  ]
+  await expect(f.transport.run(f.input)).resolves.toMatchObject({receipt:'{"calls":3,"reads":2,"writes":0}'})
+  const reads = f.requests.map(({body})=>JSON.parse((body.messages as {content:string}[])[0]!.content).reads)
+  expect(reads).toEqual([[],[{path:'scope/page.txt',content:'old'}],[{path:'scope/other.txt',content:'other'}]])
+  expect(consumeRead).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({path:'scope/page.txt'}))
+})
+
+it.each(['deny','bytes'])('rechecks %s before disclosing a one-time read', async kind => {
+  const consumeRead = vi.fn(() => true)
+  const f = await fixture(()=>proposed([read('scope/page.txt')],'read_more'),undefined,consumeRead)
+  f.rules.rules = []
+  f.check.mockImplementationOnce(async()=>true).mockImplementationOnce(async()=>{
+    if (kind === 'deny') f.rules.rules.push({id:'revoked',when:{tool:'Read'},then:'deny'})
+    else writeFileSync(f.file,'changed')
+    return true
+  })
+  await expect(f.transport.run(f.input)).rejects.toMatchObject({outcome:'decision'})
+  expect(f.requests).toHaveLength(1)
+  expect(consumeRead).toHaveBeenCalledTimes(1)
 })
 
 it('stops on a fresh network denial before sending another request', async () => {

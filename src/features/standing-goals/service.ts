@@ -1,13 +1,15 @@
-import type { StandingGoal, StandingGoalAction, StandingGoalDefinition } from '@wechat-cc/protocol'
+import type { GoalDraft, StandingGoal, StandingGoalAction, StandingGoalDefinition } from '@wechat-cc/protocol'
 import type { MatterStore } from '../../ports/matters'
 import type { Db } from '../../lib/db'
-import { GOAL_EXECUTOR_UNAVAILABLE, goalDefinition, GoalError, makeGoalStore, type GoalRow, type GoalRound } from './store'
+import { GOAL_LIMIT, GOAL_EXECUTOR_UNAVAILABLE, goalDefinition, GoalError, makeGoalStore, type GoalRow, type GoalRound } from './store'
 import { makeGoalRunner, type StandingGoalDriver } from './runner'
 
 export interface GoalServiceOptions {
   db: Db
   matters: MatterStore
   owner(): string | null
+  pairedDevice?(id: string, owner: string): boolean
+  executorReady?(): boolean
   projects(): {id: string; name: string; path: string; current?: boolean}[]
   resolveProject(id: string): string
   enabled(): boolean
@@ -37,6 +39,25 @@ export function makeGoalService(o: GoalServiceOptions) {
     const page = store.list(owner, filter)
     return {...page, goals:page.goals.map(present)}
   }
+  function draft(original: unknown, projectId?: unknown): GoalDraft {
+    if (!o.enabled()) throw new GoalError('standing_goals_off')
+    if (typeof original !== 'string' || !original.trim() || original.length > 4000) throw new GoalError('invalid_goal')
+    const text = original.trim()
+    const named = /^\[([^\[\]]+)\](.*)$/s.exec(text)
+    const projects = o.projects()
+    const matches = named ? projects.filter(p => p.name === named[1]) : []
+    const selected = text.startsWith('[') ? (matches.length === 1 ? matches[0] : undefined)
+      : projectId !== undefined ? projects.find(p => p.id === projectId)
+      : projects.find(p => p.current) ?? (projects.length === 1 ? projects[0] : undefined)
+    if (!selected) throw new GoalError('goal_project_required')
+    const understanding = named ? named[2]!.trim() : text
+    if (!understanding) throw new GoalError('invalid_goal')
+    return {
+      original: text, projectId: selected.id, project: selected.name,
+      definition: { title: understanding.slice(0, 40), understanding, conditions: [], deadline: null, roundsPerDay: GOAL_LIMIT, scope: '.' },
+      executorReady: o.executorReady?.() === true,
+    }
+  }
   function create(owner: string, source: StandingGoal['source'], input: Record<string, unknown>) {
     if (typeof input.projectId !== 'string' || typeof input.requestId !== 'string' || typeof input.original !== 'string') throw new GoalError('invalid_goal')
     return present(store.create({owner, source, requestId: input.requestId, original: input.original, projectId: input.projectId,
@@ -49,7 +70,15 @@ export function makeGoalService(o: GoalServiceOptions) {
     return present(goal)
   }
   return {
-    owner: o.owner, projects: o.projects, enabled: o.enabled, now, store, runner, create, present, list,
+    owner: o.owner, pairedDevice: o.pairedDevice, draft, projects: o.projects, enabled: o.enabled, now, store, runner, create, present, list,
+    decide(owner: string, input: Record<string, unknown>) {
+      if (typeof input.id !== 'number' || typeof input.expectedVersion !== 'number' || typeof input.requestId !== 'string'
+        || typeof input.roundRequestId !== 'string' || typeof input.fingerprint !== 'string'
+        || (input.decision !== 'allow' && input.decision !== 'deny')) throw new GoalError('invalid_goal')
+      return present(store.decide(owner, input.id, input.expectedVersion, input.requestId, {
+        roundRequestId: input.roundRequestId, fingerprint: input.fingerprint, decision: input.decision,
+      }, o.enabled))
+    },
     update(owner: string, input: Record<string, unknown>) {
       const {patch} = input
       const keys = ['title', 'understanding', 'conditions', 'deadline', 'roundsPerDay', 'scope']
