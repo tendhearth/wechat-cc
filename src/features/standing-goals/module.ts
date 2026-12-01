@@ -75,7 +75,7 @@ export function standingGoalsModule(f: Foundation, pairedDevice: NonNullable<imp
         },
         async idle() {
           const seconds = await (f.machineIdle ? f.machineIdle() : machineIdleSeconds())
-          const load = loadavg()[0], cores = cpus().length
+          const { load, cores } = f.standingGoalsSampleLoad?.() ?? { load: loadavg()[0], cores: cpus().length }
           return seconds !== null && seconds >= PRESENT_IDLE_S && load !== undefined && Number.isFinite(load)
             && cores > 0 && process.platform !== 'win32' && load < cores * 1.5
             && !boot.sessionManager.anyInFlight() && !boot.busyLabels().length

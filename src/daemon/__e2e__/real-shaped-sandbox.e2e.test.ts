@@ -2609,7 +2609,12 @@ it.skipIf(process.platform==='win32')('standing goals: routes, scoped evidence, 
       return {receipt:'sandbox:'+requests.length,review:requests.length===2}
     },
   }
-  const options: RealShapedOpts={standingGoalTransport:transport,standingGoalsNow:()=>clock,standingGoalsIntervalMs:150,machineIdleS:600}
+  let load = 6 // 四核机器的负载阈值，先验证等候，再降到空闲。
+  let loadSamples = 0
+  const options: RealShapedOpts={
+    standingGoalTransport:transport,standingGoalsNow:()=>clock,standingGoalsIntervalMs:150,machineIdleS:600,
+    standingGoalsSampleLoad:()=>{ loadSamples++; return {load,cores:4} },
+  }
   let daemon: RealShapedDaemon | undefined
   let kept: string | undefined
   try {
@@ -2654,6 +2659,11 @@ it.skipIf(process.platform==='win32')('standing goals: routes, scoped evidence, 
     active.sendText(active.owner,'目标 确认 '+confirmation)
     await active.waitForOutbound(ms=>texts(ms,active.owner).some(t=>t.includes('目标 1 已登记')),10_000)
     await expect.poll(()=>active.health().then(h=>h.guard.safe),{timeout:12_000}).toBe(true)
+    const sampled = loadSamples
+    await expect.poll(()=>loadSamples,{timeout:12_000}).toBeGreaterThan(sampled)
+    expect((await goalDetail(1)).goal.state).toBe('queued')
+    expect(turnCount()).toBe(0)
+    load = 0
     await expect.poll(async()=>{const d=await goalDetail(1);return {state:d.goal?.state,reason:d.goal?.reason,outcome:d.receipt?.outcome}}, {timeout:12_000}).toMatchObject({outcome:'no_progress'})
     expect(turnCount()).toBe(1)
     const first = await goalDetail(1)
@@ -2823,6 +2833,7 @@ it.skipIf(process.platform==='win32')('Claude files: register with admission off
       apiKey:'offline-fixture',model:'claude-fixture',admitted:()=>true,check:async()=>true})
     const active = daemon = await startRealShapedDaemon({standingGoalTransport:transport,
       standingGoalsNow:()=>clock,standingGoalsIntervalMs:150,machineIdleS:600,
+      standingGoalsSampleLoad:()=>({load:0,cores:4}),
       seedFiles:{
         'settings-devices.json': JSON.stringify({[PHONE_TOKEN]:{created_at:'2026-11-01T00:00:00.000Z'}}),
       },
