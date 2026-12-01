@@ -95,7 +95,7 @@ test('round-trip: overview → memory → overview restores initial state', asyn
 
 // ── Per-pane DOM contract ───────────────────────────────────────────────
 
-test('页头 has the connections card + 浮到桌面; no aquarium anywhere; verdict + users + reconnect in 连接与设置', async ({ page, shimUrl, shim }) => {
+test('页头 has the connections card + 浮到桌面; no aquarium anywhere; settings group their connection, brain, phone and people controls', async ({ page, shimUrl, shim }) => {
   await shim.invoke('demo.seed', { chat_id: 'test_chat' })
   await bootIntoDashboard(page, shimUrl)
   const now = page.locator('article.dash-pane[data-pane="overview"]')
@@ -106,11 +106,19 @@ test('页头 has the connections card + 浮到桌面; no aquarium anywhere; verd
   await expect(page.locator('[data-pane="aquarium"]')).toHaveCount(0)
   await expect(page.locator('#companion-stage')).toHaveCount(0)
   await expect(page.locator('#companion-immersive-start')).toHaveCount(0)
-  // 当前用户 + 子用户 + 重连 / 断开 在「连接与设置」抽屉的「连接」段
-  const conn = page.locator('#settings-drawer .drawer-connection')
+  await clickRevealed(page, '#settings-open')
+  const drawer = page.locator('#settings-drawer')
+  await expect(drawer).toHaveClass(/is-open/)
+  const conn = drawer.getByRole('region', { name: '微信', exact: true })
   await expect(conn.locator('#hero-card #hero-headline')).toBeAttached()
-  await expect(conn.locator('#accounts-current')).toBeAttached()
-  await expect(conn.locator('#accounts-body')).toBeAttached()
+  const people = drawer.getByRole('region', { name: '谁能找 CC' })
+  await expect(people.locator('#accounts-current')).toBeAttached()
+  await expect(people.locator('#accounts-body')).toBeAttached()
+  const brain = drawer.getByRole('region', { name: 'CC 用什么' })
+  await expect(brain.locator('#settings-brain')).toBeAttached()
+  await expect(brain.locator('#settings-model')).toBeAttached()
+  const phone = drawer.getByRole('region', { name: '手机', exact: true })
+  await expect(phone.locator('#open-phone-settings')).toBeAttached()
   await expect(conn.locator('#dash-restart')).toBeAttached()
   await expect(conn.locator('#dash-stop')).toBeAttached()
   await expect(conn.locator('#brain-selfcheck')).toBeAttached()
@@ -436,8 +444,8 @@ test.describe('provider-switch dropdown', () => {
     await bootIntoDashboard(page,shimUrl)
     await clickRevealed(page, '#settings-open')
     await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
-    await expect(page.locator('#accounts-current .provider-switch')).toBeVisible()
-    await page.locator('#accounts-current .provider-switch').click()
+    await expect(page.locator('#settings-brain')).toBeVisible()
+    await page.locator('#settings-brain').click()
     await page.locator('#provider-menu [data-action="connect-ai"]').click()
     await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
     await expect(page.locator('#brain-health')).toBeVisible()
@@ -447,17 +455,13 @@ test.describe('provider-switch dropdown', () => {
     await shim.invoke('demo.seed', { chat_id: 'test_chat' })
     await bootIntoDashboard(page, shimUrl)
 
-    // Force-render the current-user card — the doctor poller runs on a 5s
-    // interval; we need the card in the DOM NOW. Trigger a doctor refresh.
-    // The shim seeds provider=claude, so the chip shows "claude".
     await shim.invoke('mock.reset-service-invokes')
 
-    // Wait for the current-user card to have a .provider-switch button.
-    // It's rendered on the first doctor poll which completes during boot.
-    await expect(page.locator('#accounts-current .provider-switch')).toBeAttached({ timeout: 8000 })
+    // The first doctor report enables the brain picker.
+    await expect(page.locator('#settings-brain')).toBeEnabled({ timeout: 8000 })
 
     // Click the provider-switch button to open the dropdown
-    await clickRevealed(page, '#accounts-current .provider-switch')
+    await clickRevealed(page, '#settings-brain')
 
     // Menu should now be visible with 3 option buttons
     await expect(page.locator('#provider-menu')).toBeVisible({ timeout: 3000 })
@@ -675,9 +679,15 @@ test('connection brain opens the owner Codex model menu, keeps the global Claude
   const trigger = page.locator('#settings-owner-model')
   const menu = page.locator('#owner-model-menu')
   await expect(trigger).toContainText('owner-1')
+  const columns = await page.getByRole('region', { name: 'CC 用什么' }).evaluate(group =>
+    [...group.querySelectorAll('button.provider-switch')].map(button => {
+      const label = group.querySelector(`#${button.getAttribute('aria-labelledby')!.split(' ')[0]}`)!
+      return [label.getBoundingClientRect().left, button.getBoundingClientRect().right]
+    }))
+  expect(columns).toEqual([columns[0], columns[0], columns[0]])
   await expect(page.locator('#settings-owner-model-description')).toHaveText('这段对话固定用 owner-1')
   await trigger.click()
-  await expect(menu.getByRole('menuitemradio', { name: /跟随执行者默认/ })).toContainText('当前默认是 codex-1')
+  await expect(menu.getByRole('menuitemradio', { name: /跟随大脑的默认模型/ })).toContainText('当前默认是 codex-1')
   await expect(menu.getByRole('menuitemradio', { name: 'owner-1' })).toHaveAttribute('aria-checked', 'true')
   const native = menu.getByRole('menuitemradio', { name: /CLI model name/ })
   await expect(native.locator('small')).toHaveText('CLI model description')
@@ -685,7 +695,7 @@ test('connection brain opens the owner Codex model menu, keeps the global Claude
   await expect(trigger).toContainText('CLI model name')
   await trigger.click()
   await expect(native).toHaveAttribute('aria-checked', 'true')
-  await menu.getByRole('menuitemradio', { name: /跟随执行者默认/ }).click()
+  await menu.getByRole('menuitemradio', { name: /跟随大脑的默认模型/ }).click()
   await expect(page.locator('#settings-owner-model-status')).toContainText('已保存')
   await expect(page.locator('#settings-model')).toContainText('claude-1')
   expect(changes).toEqual([

@@ -69,7 +69,7 @@ async function openChoices(page: Page, shimUrl: string) {
   await page.locator('.topbar-more summary').click()
   await clickRevealed(page, '#settings-open')
   await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
-  await page.locator('#accounts-current .provider-switch').click()
+  await page.locator('#settings-brain').click()
   await page.locator('#provider-menu [data-action="connect-ai"]').click()
   await page.locator('#brain-health').getByRole('button', { name: '登录已有账号' }).click()
   await expect(page.locator('#brain-setup [data-brain-setup]')).toHaveCount(3)

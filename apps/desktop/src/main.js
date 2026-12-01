@@ -1625,20 +1625,13 @@ function wireEvents() {
     toggleUserProviderMenu(deps, btn, doctorPoller.current)
   })
 
-  // Provider-switch dropdown. The .provider-switch button lives inside
-  // #accounts-current which is re-rendered on every doctor poll, so we
-  // use event delegation on its container (2026-10-01 起在「连接与设置」抽屉的「连接」段)。
-  // Escape-key and outside-click are handled inside toggleProviderMenu itself.
-  document.querySelector('#settings-drawer .drawer-connection')?.addEventListener("click", ev => {
-    const target = ev.target instanceof HTMLElement ? ev.target : null
-    const addSubUser = target?.closest("[data-action='add-sub-user']")
-    if (addSubUser) {
-      setMode("wizard")
-      showStep("wechat")
-      return
-    }
-    const btn = target?.closest("#accounts-current .provider-switch")
-    if (!btn) return
+  document.getElementById("accounts-body")?.addEventListener("click", ev => {
+    if (!(ev.target instanceof HTMLElement) || !ev.target.closest("[data-action='add-sub-user']")) return
+    setMode("wizard")
+    showStep("wechat")
+  })
+
+  document.getElementById("settings-brain")?.addEventListener("click", ev => {
     ev.stopPropagation()
     toggleProviderMenu(deps, doctorPoller.current)
   })

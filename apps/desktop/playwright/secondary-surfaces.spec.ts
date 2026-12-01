@@ -167,7 +167,7 @@ for (const width of [1440, 900]) test(`all secondary pages use valid normal cont
   await clickRevealed(page, '#settings-open')
   await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
   await shot(page, `settings-${width}`)
-  await page.locator('#settings-drawer').evaluate(el => { el.scrollTop = el.scrollHeight })
+  await page.locator('#projects-admin-list').scrollIntoViewIfNeeded()
   await shot(page, `settings-management-${width}`)
 })
 

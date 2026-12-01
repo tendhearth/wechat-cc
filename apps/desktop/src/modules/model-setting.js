@@ -30,7 +30,7 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
     const source = data.defaultSource === 'CODEX_MODEL' ? 'CODEX_MODEL' : cli
     const inherited = data.providerModel || data.defaultModel
     return data.scope === 'conversation'
-      ? { id: '', displayName: '跟随执行者默认', description: inherited ? `当前默认是 ${modelName(inherited)}` : `跟随 ${source}` }
+      ? { id: '', displayName: '跟随大脑的默认模型', description: inherited ? `当前默认是 ${modelName(inherited)}` : `跟随 ${source}` }
       : { id: '', displayName: `默认（跟随 ${source}）`, description: data.defaultModel ? `环境变量指定 ${modelName(data.defaultModel)}` : native }
   }
 
@@ -105,10 +105,11 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
       if (mine !== revision) return
       if (!polling) {
         saved = null
-        chip.textContent = '模型'
+        chip.textContent = '—'
+        if (!owner) label.textContent = '模型'
         description.hidden = true
         host.hidden = owner && !provider
-        status.textContent = '暂时读不到模型设置'
+        status.textContent = '暂时读不到模型'
       }
     } finally { if (mine === revision) schedule() }
   }
@@ -139,8 +140,8 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
     } catch (error) {
       const code = error instanceof Error ? error.message : String(error)
       status.textContent = code.includes('model_resume_clear_failed') ? resumeError
-        : code.includes('model_not_in_catalog') ? '这个模型已经不在执行者的目录里，请重新打开设置。'
-        : code.includes('model_catalog_unavailable') ? '暂时读不到执行者的模型目录，请再试一次。'
+        : code.includes('model_not_in_catalog') ? '这个模型已不在可选列表里，请重新打开设置。'
+        : code.includes('model_catalog_unavailable') ? '暂时读不到模型列表，请再试一次。'
         : code.includes('model_change_pending') ? '还有模型在等这一轮结束，请稍后再试。'
         : '没能保存模型'
     } finally {

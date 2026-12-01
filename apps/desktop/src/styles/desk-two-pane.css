@@ -592,7 +592,6 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 }
 [data-desk-wide] .dashboard #roster-aside[data-open]:not([data-docked]) #roster-list { display: block; }
 [data-desk-wide] .dashboard .dash-main > .workbench-pane { width: min(720px, calc(100% - var(--desk-rail-space) - 32px)); }
-[data-desk-wide] #settings-drawer { font-family: var(--th-font-serif); }
 [data-desk-wide] body:has(#settings-drawer.is-open) :is(:where(#settings-open), .topbar-more summary) { color: var(--th-ink); }
 
 :is([data-desk-collapsed], [data-desk-overlay]) .dashboard .dash-window {
@@ -1355,16 +1354,14 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 [data-desk-wide] #settings-drawer {
   background: var(--th-desk-raised);
   border-left: 0.5px solid var(--th-desk-edge);
-  box-shadow: var(--th-desk-shadow-raised);
   color: var(--th-ink);
-  font: 400 14px/1.55 var(--th-font-desk-ui);
 }
 [data-desk-wide] #settings-drawer .drawer-head h2 { font-family: var(--th-font-desk-ui); }
 [data-desk-wide] #settings-drawer .drawer-section h3 {
   color: var(--th-desk-faint);
   font: 400 12px/1.55 var(--th-font-desk-ui);
 }
-[data-desk-wide] #settings-drawer :is(.toggle-row .lab, .user-name, .provider-chip, .project-admin-alias, .moment-users h2, .b3-disclosure, :where(#hero-headline)) {
+[data-desk-wide] #settings-drawer :is(.toggle-row .lab, .user-name, .provider-chip, .project-admin-alias, .b3-disclosure, :where(#hero-headline)) {
   color: var(--th-ink);
   font: 400 14px/1.55 var(--th-font-desk-ui);
 }

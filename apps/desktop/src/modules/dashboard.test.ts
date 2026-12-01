@@ -109,6 +109,8 @@ function installDashboardDom() {
     accountsBody: fakeEl(),
     accountsCurrent: fakeEl(),
     accountsMeta: fakeEl(),
+    brain: { ...fakeEl(), disabled: true },
+    brainValue: fakeEl(),
     dashHealthBanner: { ...fakeEl(), hidden: true },
     dashHealthHistory: { ...fakeEl(), hidden: true, open: false },
     dashHealthHistoryDetail: fakeEl(),
@@ -125,6 +127,8 @@ function installDashboardDom() {
     'accounts-body': els.accountsBody,
     'accounts-current': els.accountsCurrent,
     'accounts-meta': els.accountsMeta,
+    'settings-brain': els.brain,
+    'settings-brain-value': els.brainValue,
     'dash-health-banner': els.dashHealthBanner,
     'dash-health-history': els.dashHealthHistory,
     'dash-health-history-detail': els.dashHealthHistoryDetail,
@@ -208,12 +212,10 @@ function installProviderMenuDom() {
     ...baseDoc,
     getElementById: (id: string) => {
       if (id === 'provider-menu') return providerMenu
+      if (id === 'settings-brain') return providerSwitch
       return baseDoc.getElementById(id)
     },
-    querySelector: (sel: string) => {
-      if (sel === '#accounts-current .provider-switch') return providerSwitch
-      return null
-    },
+    querySelector: () => null,
     addEventListener: (type: string, fn: EventListenerOrEventListenerObject, capture?: boolean) => {
       docListeners.push({ type, fn, capture })
     },
@@ -397,7 +399,7 @@ describe('dashboard button state', () => {
 })
 
 // ── renderDashboard: admin currentRow selection ───────────────────────────────
-// The "当前连接中的用户" slot should pick the account whose userId appears in
+// 「谁能找 CC」 should show the account whose userId appears in
 // access.json admins[], not whichever lands at items[0] (filesystem order).
 
 describe('renderDashboard admin row selection', () => {
@@ -431,10 +433,13 @@ describe('renderDashboard admin row selection', () => {
 
     // 顾时瑞 (admin, at items[1]) must appear in the current-user slot
     expect(els.accountsCurrent.innerHTML).toContain('顾时瑞')
-    expect(els.accountsCurrent.innerHTML).toContain('管理员')
+    expect(els.accountsCurrent.innerHTML).toContain('主人')
+    expect(els.accountsCurrent.innerHTML).not.toContain('provider-switch')
+    expect(els.brain.disabled).toBe(false)
+    expect(els.brainValue.textContent).toMatch(/^claude$/i)
     // 旺仔 (non-admin, at items[0]) must be in the sub-users table
     expect(els.accountsBody.innerHTML).toContain('旺仔')
-    expect(els.accountsBody.innerHTML).not.toContain('管理员')
+    expect(els.accountsBody.innerHTML).not.toContain('主人')
   })
 
   it('falls back to items[0] as currentRow when admins[] is empty', () => {
@@ -461,6 +466,7 @@ describe('renderDashboard admin row selection', () => {
 
     // No admins → falls back to items[0]
     expect(els.accountsCurrent.innerHTML).toContain('第一人')
+    expect(els.accountsCurrent.innerHTML).not.toContain('主人')
     expect(els.accountsBody.innerHTML).toContain('第二人')
   })
 
@@ -489,7 +495,7 @@ describe('renderDashboard admin row selection', () => {
 
 // ── renderDashboard: heartbeat display ───────────────────────────────────────
 // When hero state is "connected" and report.heartbeats[account.id] exists,
-// the "当前连接中的用户" slot should show "连接正常 · 上次活动 X 前".
+// the first user row should show "连接正常 · 上次活动 X 前".
 // When heartbeat is absent or hero is not "connected", fall back to "已连接".
 
 describe('renderDashboard heartbeat display', () => {
