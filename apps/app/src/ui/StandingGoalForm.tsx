@@ -1,5 +1,6 @@
-import { Pressable, ScrollView, View } from 'react-native'
-import { formatGoalDeadline, goalDeadlineHint, goalDeadlineOptions, resolveGoalDeadline, type StandingGoalDefinition } from '@wechat-cc/protocol'
+import { useEffect, useState } from 'react'
+import { AppState, Pressable, ScrollView, View } from 'react-native'
+import { availableGoalDeadlineOptions, formatGoalDeadline, goalDeadlineHint, goalDeadlineOptions, resolveGoalDeadline, type GoalDeadlineOptionId, type StandingGoalDefinition } from '@wechat-cc/protocol'
 import { Button } from './Button'
 import { TextField } from './TextField'
 import { radius, space } from './tokens'
@@ -37,6 +38,23 @@ export function StandingGoalForm({ zh, fields, timeZone, disabled, change }: {
   const labels = goalLabels(zh)
   const { c } = useTheme()
   const zone = timeZone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone
+  const [shortcutTime, setShortcutTime] = useState(Date.now)
+  useEffect(() => {
+    if (!timeZone || disabled) return
+    const refresh = () => setShortcutTime(Date.now())
+    refresh()
+    const timer = setInterval(refresh, 30_000)
+    const subscription = AppState.addEventListener('change', state => { if (state === 'active') refresh() })
+    return () => { clearInterval(timer); subscription.remove() }
+  }, [disabled, timeZone])
+  const options = timeZone ? availableGoalDeadlineOptions(shortcutTime, zone)
+    : goalDeadlineOptions.filter(option => option.id === 'none')
+  const chooseDeadline = (option: GoalDeadlineOptionId) => {
+    const now = Date.now()
+    const deadline = resolveGoalDeadline(option, now, zone)
+    if (deadline !== null || option === 'none') change('deadline', deadline)
+    else setShortcutTime(now)
+  }
   return <View style={{ gap: space.m }}>
     {(Object.keys(labels) as (keyof typeof labels)[]).map(name => <View key={name} style={{ gap:space.xs }}>
       <Txt role="small" tone="inkSoft">{labels[name]}</Txt>
@@ -54,9 +72,9 @@ export function StandingGoalForm({ zh, fields, timeZone, disabled, change }: {
       </Txt>
       {!disabled ? <>
         <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={{gap:space.xs}}>
-          {goalDeadlineOptions.filter(option => timeZone || option.id === 'none').map(option => <Pressable key={option.id} testID={`goal-deadline-${option.id}`}
+          {options.map(option => <Pressable key={option.id} testID={`goal-deadline-${option.id}`}
             accessibilityRole="button"
-            onPress={() => change('deadline', resolveGoalDeadline(option.id, Date.now(), zone))}
+            onPress={() => chooseDeadline(option.id)}
             style={({pressed}) => ({
               minHeight:44, paddingHorizontal:space.s, justifyContent:'center', borderRadius:radius.control,
               borderWidth:1, borderColor:c.hair, backgroundColor:pressed ? c.rail : 'transparent',

@@ -1,6 +1,6 @@
 // @ts-check
 import { V1, v1 } from '../daemon-client.js'
-import { formatGoalDeadline, goalDeadlineHint, goalDeadlineOptions, resolveGoalDeadline } from '../generated/goal-deadline.js'
+import { availableGoalDeadlineOptions, formatGoalDeadline, goalDeadlineHint, goalDeadlineOptions, resolveGoalDeadline } from '../generated/goal-deadline.js'
 import { escapeWorkbenchHtml as html } from './workbench-markdown.js'
 
 /** @typedef {import('@wechat-cc/protocol').StandingGoal} Goal */
@@ -75,7 +75,7 @@ export function renderStandingGoal({goal,receipt}, draft = null, pending = null,
         <div class="wb-goal-deadline" role="group" aria-labelledby="wb-goal-deadline-label">
           <span id="wb-goal-deadline-label">截止</span>
           <output id="wb-goal-deadline">${html(formatGoalDeadline(Number.isFinite(deadline) ? deadline : null, goal.timeZone, true))}</output>
-          ${finished || !enabled ? '' : `<div class="wb-goal-deadline-options">${goalDeadlineOptions.map(option =>
+          ${finished || !enabled ? '' : `<div class="wb-goal-deadline-options">${availableGoalDeadlineOptions(Date.now(), goal.timeZone).map(option =>
             `<button type="button" class="wb-btn" id="wb-goal-deadline-${option.id}" data-action="standing-goal-deadline" data-option="${option.id}"${pending ? ' disabled' : ''}>${option.zh}</button>`
           ).join('')}</div><small>${html(goalDeadlineHint.zh)}</small>`}
         </div>
@@ -133,6 +133,7 @@ export function editGoalDeadline(goal, draft, optionId, now = Date.now()) {
   const option = goalDeadlineOptions.find(option => option.id === optionId)
   if (!option) return draft
   const timestamp = resolveGoalDeadline(option.id, now, goal.timeZone)
+  if (timestamp === null && option.id !== 'none') return draft
   return editGoalField(goal, draft, 'deadline', timestamp === null ? '' : new Date(timestamp).toISOString())
 }
 

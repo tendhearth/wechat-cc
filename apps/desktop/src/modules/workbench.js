@@ -24,6 +24,7 @@ import { isAckRequiredError, isUnattendedProvider, mountUnattendedDialog, unatte
 import { isScriptApprovalRequired, mountScriptsApproveDialog, scriptErrorMessage, worktreeScriptsHtml } from './workbench-scripts-approve.js'
 import { escapeWorkbenchHtml, renderWorkbenchMarkdown, renderWorkbenchUserText, renderReadingFile } from './workbench-markdown.js'
 import {editGoalDeadline, editGoalField, makeStandingGoalAttempt, sendStandingGoalAttempt, standingGoalEdits, standingGoalRefused, listStandingGoals, readStandingGoal, renderStandingGoal, goalStatus} from './standing-goals.js'
+import { resolveGoalDeadline } from '../generated/goal-deadline.js'
 export { escapeWorkbenchHtml, renderWorkbenchMarkdown } from './workbench-markdown.js'
 import { WORKBENCH_CODE_REVIEW_MIME, createReviewDiffBudget, renderReviewFileDiff, renderWorkbenchCodeReview } from './workbench-code-review.js'
 import { renderReviewPanel, returnLessonText, reviewsSignature } from './workbench-review-panel.js'
@@ -2268,6 +2269,13 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
   const timer = setInterval(() => {
     // 面板被藏起来就别占着长连接;重新露面时把它接回来。
     if (root.closest('[hidden]')) { controller.stopLive(); return }
+    const goal = controller.state.standingGoal?.goal
+    const shortcuts = goal && root.querySelector('.wb-goal-deadline-options')
+    if (shortcuts && goal) {
+      const hasTonight = !!shortcuts.querySelector('#wb-goal-deadline-tonight')
+      const showTonight = resolveGoalDeadline('tonight', Date.now(), goal.timeZone) !== null
+      if (hasTonight !== showTonight) controller.paint(true)
+    }
     controller.resumeLive()
     if (!deskSearch) controller.refresh().catch(fail)
   }, deps.pollMs ?? 3000)

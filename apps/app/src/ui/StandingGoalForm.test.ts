@@ -24,11 +24,28 @@ it('resolves shortcuts using calendar days and the owner’s time zone', () => {
   expect(resolveGoalDeadline('tomorrow', Date.parse('2026-03-07T23:00:00Z'), zone)).toBe(Date.parse('2026-03-09T01:00:00Z'))
 })
 
-it('uses the same Friday on Friday and the upcoming Friday on the weekend', () => {
+it('uses the upcoming Friday after the Friday cutoff and on the weekend', () => {
   const friday = Date.parse('2026-12-05T03:00:00Z') // Friday after 18:00 in Los Angeles.
-  expect(resolveGoalDeadline('friday', friday, zone)).toBe(Date.parse('2026-12-05T02:00:00Z'))
+  expect(resolveGoalDeadline('friday', friday, zone)).toBe(Date.parse('2026-12-12T02:00:00Z'))
   const saturday = Date.parse('2026-12-05T19:00:00Z')
   expect(resolveGoalDeadline('friday', saturday, zone)).toBe(Date.parse('2026-12-12T02:00:00Z'))
+})
+
+it('keeps the existing deadline if a tap on tonight arrives after the cutoff', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(Date.parse('2026-12-05T04:59:00Z'))
+  const fields = goalFields({
+    title: '首页', understanding: '改首页', conditions: ['检查首屏'], scope: '.', roundsPerDay: 1,
+    deadline: Date.parse('2026-12-06T02:00:00Z'),
+  })
+  const change = vi.fn()
+  const ui = await mount(createElement(StandingGoalForm, { zh: true, fields, timeZone: zone, disabled: false, change }))
+  const tonight = ui.byId('goal-deadline-tonight')
+  vi.setSystemTime(Date.parse('2026-12-05T05:01:00Z'))
+  await act(() => tonight.click())
+  expect(change).not.toHaveBeenCalled()
+  expect(ui.container.querySelector('[data-testid="goal-deadline-tonight"]')).toBeNull()
+  expect(ui.byId('goal-deadline').textContent).toBe('12 月 5 日 周六 18:00')
 })
 
 it('formats an existing deadline in the owner’s zone in either language', () => {

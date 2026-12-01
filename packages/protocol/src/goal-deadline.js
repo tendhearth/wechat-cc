@@ -9,8 +9,8 @@ export const goalDeadlineOptions = /** @type {const} */ ([
 ])
 
 export const goalDeadlineHint = {
-  zh: '按电脑时区，今晚 21:00，其余 18:00。周末选「本周五」顺延到下一个周五。',
-  en: 'In your computer’s time zone. Tonight at 21:00, other days at 18:00. On weekends, This Fri uses the upcoming Friday.',
+  zh: '按电脑时区，「今晚」只在 21:00 前可选，其余日期截止于 18:00。周五 18:00 起及周末，「本周五」顺延到下一个周五。',
+  en: 'In your computer’s time zone, Tonight is available before 21:00 and other days are set to 18:00. From Friday at 18:00 through the weekend, This Fri moves to the following Friday.',
 }
 
 /** @param {number} timestamp @param {Intl.DateTimeFormat} formatter */
@@ -24,9 +24,17 @@ function wallClock(timestamp, formatter) {
   return Date.parse(`${p.year?.padStart(4, '0')}-${p.month}-${p.day}T${p.hour}:${p.minute}Z`)
 }
 
+/** @param {number} target @param {Intl.DateTimeFormat} formatter */
+function resolveWallClock(target, formatter) {
+  // Refine the zone offset at the target instant, which may differ from today's.
+  const estimate = target + (target - wallClock(target, formatter))
+  return estimate + (target - wallClock(estimate, formatter))
+}
+
 /**
  * Round-trip the requested local time through the owner’s IANA zone. Arithmetic
  * runs on calendar dates so tomorrow can be 23 or 25 hours away across DST.
+ * Returns null for 'none' and for 'tonight' at or after the local 21:00 cutoff.
  * @param {typeof goalDeadlineOptions[number]['id']} option
  * @param {number} now
  * @param {string} timeZone
@@ -42,9 +50,18 @@ export function resolveGoalDeadline(option, now, timeZone) {
   const days = { tonight: 0, tomorrow: 1, friday: (5 - weekday + 7) % 7, monday: (7 - weekday + 1) % 7 || 7 }
   day.setUTCDate(day.getUTCDate() + days[option])
   const target = day.setUTCHours(option === 'tonight' ? 21 : 18, 0, 0, 0)
-  // Refine the zone offset at the target instant, which may differ from today's.
-  const estimate = target + (target - wallClock(target, formatter))
-  return estimate + (target - wallClock(estimate, formatter))
+  const deadline = resolveWallClock(target, formatter)
+  if (option === 'tonight' && deadline <= now) return null
+  if (option === 'friday' && deadline <= now) {
+    return resolveWallClock(day.setUTCDate(day.getUTCDate() + 7), formatter)
+  }
+  return deadline
+}
+
+/** @param {number} now @param {string} timeZone */
+export function availableGoalDeadlineOptions(now, timeZone) {
+  const tonightAvailable = resolveGoalDeadline('tonight', now, timeZone) !== null
+  return goalDeadlineOptions.filter(option => option.id !== 'tonight' || tonightAvailable)
 }
 
 /** @param {number|null} deadline @param {string} timeZone @param {boolean} zh */

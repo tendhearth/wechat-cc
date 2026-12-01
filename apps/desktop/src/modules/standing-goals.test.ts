@@ -44,6 +44,21 @@ it('keeps locally edited fields when a newer goal version arrives and blocks sta
   expect(makeStandingGoalAttempt(newer,'save',rebased)?.body).toMatchObject({expectedVersion:2,patch:{conditions:['保留我的条件']}})
 })
 
+it('hides tonight after the cutoff and preserves the draft on a stale click', () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(Date.parse('2026-12-04T20:59:00Z'))
+    expect(renderStandingGoal({goal})).toContain('id="wb-goal-deadline-tonight"')
+    vi.setSystemTime(Date.parse('2026-12-04T21:01:00Z'))
+    const draft = editGoalDeadline(goal, null, 'tomorrow')
+    expect(renderStandingGoal({goal}, draft)).not.toContain('id="wb-goal-deadline-tonight"')
+    expect(renderStandingGoal({goal}, draft)).toContain('id="wb-goal-deadline-none"')
+    expect(editGoalDeadline(goal, draft, 'tonight')).toBe(draft)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('checks the original receipt and resends the same goal write only when absent',async()=>{
   const attempt = makeStandingGoalAttempt(goal,'pause',null)!
   let found = false
