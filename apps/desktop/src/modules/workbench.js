@@ -23,7 +23,7 @@ import { mountHistoryDialog } from './workbench-history.js'
 import { isAckRequiredError, isUnattendedProvider, mountUnattendedDialog, unattendedLabelSuffix } from './workbench-unattended.js'
 import { isScriptApprovalRequired, mountScriptsApproveDialog, scriptErrorMessage, worktreeScriptsHtml } from './workbench-scripts-approve.js'
 import { escapeWorkbenchHtml, renderWorkbenchMarkdown, renderWorkbenchUserText, renderReadingFile } from './workbench-markdown.js'
-import {editGoalField, makeStandingGoalAttempt, sendStandingGoalAttempt, standingGoalEdits, standingGoalRefused, listStandingGoals, readStandingGoal, renderStandingGoal, goalStatus} from './standing-goals.js'
+import {editGoalDeadline, editGoalField, makeStandingGoalAttempt, sendStandingGoalAttempt, standingGoalEdits, standingGoalRefused, listStandingGoals, readStandingGoal, renderStandingGoal, goalStatus} from './standing-goals.js'
 export { escapeWorkbenchHtml, renderWorkbenchMarkdown } from './workbench-markdown.js'
 import { WORKBENCH_CODE_REVIEW_MIME, createReviewDiffBudget, renderReviewFileDiff, renderWorkbenchCodeReview } from './workbench-code-review.js'
 import { renderReviewPanel, returnLessonText, reviewsSignature } from './workbench-review-panel.js'
@@ -1450,6 +1450,14 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     }
     let action = target.dataset.action
     if (action === 'standing-goal-history') return controller.toggleGoalHistory().catch(fail)
+    if (action === 'standing-goal-deadline') {
+      const goal = controller.state.standingGoal?.goal
+      if (goal && !target.disabled) {
+        goalEdits.saveDraft(goal, editGoalDeadline(goal, goalEdits.draft(goal), target.dataset.option))
+        controller.paint(true)
+      }
+      return
+    }
     if (action === 'standing-goal-retry') return saveStandingGoal('retry')
     if (action === 'standing-goal-reconcile') {
       const requestId = target.dataset.roundRequestId

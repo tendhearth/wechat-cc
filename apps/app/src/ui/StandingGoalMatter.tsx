@@ -105,7 +105,7 @@ export function StandingGoalMatter({ detail, online, fresh, refresh }: {
               <Button testID="goal-rebase" kind="secondary" label={zh ? '保留输入并使用新版' : 'Keep edits and use latest version'}
                 disabled={disabled} onPress={() => { setEdit(ed => ed && {...ed, version:goal.version}); write.clear() }} />
             </> : null}
-            <StandingGoalForm zh={zh} fields={{...initial,...edit?.fields}} disabled={ended || !!write.pending || write.busy}
+            <StandingGoalForm zh={zh} fields={{...initial,...edit?.fields}} timeZone={goal.timeZone} disabled={ended || !!write.pending || write.busy}
               change={(name, value) => setEdit(old => ({version:old?.version ?? goal.version,fields:{...old?.fields,[name]:value}}))} />
             {!ended ? <Button kind="primary" testID="goal-save" label={zh ? '保存目标' : 'Save goal'} disabled={disabled || conflict || !patch}
               onPress={() => { if (!conflict && patch) send(body => ({kind:'update',body:{...body,patch}})) }} /> : null}

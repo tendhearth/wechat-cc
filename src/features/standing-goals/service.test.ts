@@ -30,6 +30,12 @@ function fixture() {
 }
 
 describe('standing goals', () => {
+  it('uses the same owner time zone for the creation draft and saved goal', () => {
+    const f = fixture()
+    expect(f.s.draft('改首页').timeZone).toBe('America/Los_Angeles')
+    expect(f.create().timeZone).toBe('America/Los_Angeles')
+  })
+
   it('makes registration and changes idempotent and rejects stale versions', () => {
     const f=fixture()
     const g=f.create('same-create')

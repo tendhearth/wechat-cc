@@ -8,13 +8,14 @@ export function demoGoals(now: () => number) {
   let fixture: 'create' | 'edit' | 'approve' | undefined
   let conflict = false
   const project = 'Portfolio'
+  const timeZone = 'America/Los_Angeles'
   const definition = (understanding: string) => ({
     understanding, title:understanding.slice(0,40), conditions:[] as string[], roundsPerDay:2, scope:'.', deadline:null,
   })
   const make = (id: number, original: string): StandingGoal => ({
     id, matterId:`demo-goal-${id}`, original, definition:definition(original), source:'app', projectId:'portfolio',
     version:1, state:'queued', reason:'CC 还不能自己动手，先帮你记着。', reconcileRequestId:null,
-    timeZone:'America/Los_Angeles', baseline:null, workspace:null, remainingToday:2, nextAt:now(),
+    timeZone, baseline:null, workspace:null, remainingToday:2, nextAt:now(),
   })
   function reset() { goals.clear(); receipts.clear(); fixture = undefined; conflict = false }
   function seed(scenario: typeof fixture) {
@@ -41,7 +42,7 @@ export function demoGoals(now: () => number) {
     },
     async read(matterId) { return goals.get(matterId) ?? {goal:null} },
     async draft(original) {
-      return {original, definition:definition(original), project, projectId:'portfolio', executorReady:false}
+      return {original, definition:definition(original), project, projectId:'portfolio', executorReady:false, timeZone}
     },
     async write(attempt) {
       const requestId = attempt.body.requestId

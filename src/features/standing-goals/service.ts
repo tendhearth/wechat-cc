@@ -22,7 +22,8 @@ export interface GoalServiceOptions {
 
 export function makeGoalService(o: GoalServiceOptions) {
   const now = o.now ?? Date.now
-  const store = makeGoalStore(o.db, o.matters, now, o.timeZone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone)
+  const timeZone = o.timeZone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone
+  const store = makeGoalStore(o.db, o.matters, now, timeZone)
   const runner = makeGoalRunner({...o, store, now, driver: goal => o.driver(goal, store)})
   function present(goal: StandingGoal): StandingGoal {
     if (!o.enabled()) {
@@ -55,7 +56,7 @@ export function makeGoalService(o: GoalServiceOptions) {
     return {
       original: text, projectId: selected.id, project: selected.name,
       definition: { title: understanding.slice(0, 40), understanding, conditions: [], deadline: null, roundsPerDay: GOAL_LIMIT, scope: '.' },
-      executorReady: o.executorReady?.() === true,
+      executorReady: o.executorReady?.() === true, timeZone,
     }
   }
   function create(owner: string, source: StandingGoal['source'], input: Record<string, unknown>) {

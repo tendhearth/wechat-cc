@@ -66,7 +66,7 @@ export default function StandingGoalCreate() {
         {shownFields ? <>
           <Txt role="meta" content="user">{draft?.original ?? pending?.original}</Txt>
           {draft ? <Txt role="small" tone="inkSoft">{draft.project}{draft.executorReady ? '' : zh ? ' · CC 还不能自己动手，先帮你记着。' : ' · CC can save this goal for now.'}</Txt> : null}
-          <StandingGoalForm zh={zh} fields={shownFields} disabled={!!pending || write.busy}
+          <StandingGoalForm zh={zh} fields={shownFields} timeZone={draft?.timeZone} disabled={!!pending || write.busy}
             change={(name, value) => setFields(prev => prev && {...prev,[name]:value})} />
           <Button kind="primary" testID="goal-confirm" label={zh ? '确认登记' : 'Confirm goal'} busy={write.busy} disabled={!online || !!pending || !patch}
             onPress={() => { if (draft && patch) void write.run({kind:'create', body:{

@@ -51,7 +51,7 @@ export type GoalDecision = z.infer<typeof GoalDecisionSchema>
 
 export const GoalDraftSchema = z.object({
   original: z.string(), projectId: z.string(), project: z.string(), definition: StandingGoalDefinitionSchema,
-  executorReady: z.boolean(),
+  executorReady: z.boolean(), timeZone: z.string().optional(),
 })
 export type GoalDraft = z.infer<typeof GoalDraftSchema>
 

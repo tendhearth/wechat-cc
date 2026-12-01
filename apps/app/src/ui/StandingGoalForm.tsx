@@ -1,9 +1,10 @@
-import { View } from 'react-native'
-import type { StandingGoalDefinition } from '@wechat-cc/protocol'
+import { Pressable, ScrollView, View } from 'react-native'
+import { formatGoalDeadline, goalDeadlineHint, goalDeadlineOptions, resolveGoalDeadline, type StandingGoalDefinition } from '@wechat-cc/protocol'
 import { Button } from './Button'
 import { TextField } from './TextField'
-import { space } from './tokens'
+import { radius, space } from './tokens'
 import { Txt } from './Txt'
+import { useTheme } from './useTheme'
 
 export const goalLabels = (zh: boolean) => ({
   title: zh ? '标题' : 'Title',
@@ -11,42 +12,64 @@ export const goalLabels = (zh: boolean) => ({
   conditions: zh ? '完成条件（每行一条）' : 'Completion criteria (one per line)',
   scope: zh ? '项目内的范围' : 'Scope within the project',
   roundsPerDay: zh ? '每日轮数（1–2，每轮最多 5 分钟）' : 'Rounds per day (1–2, up to 5 minutes each)',
-  deadline: zh ? '截止（带时区，留空不限）' : 'Deadline (include time zone, or leave blank)',
 })
 
-type GoalFields = Record<keyof StandingGoalDefinition, string>
+type GoalFields = Omit<StandingGoalDefinition, 'conditions' | 'roundsPerDay'> & {
+  conditions: string; roundsPerDay: string
+}
 export function goalFields(goal: StandingGoalDefinition): GoalFields {
-  return { ...goal, conditions: goal.conditions.join('\n'), roundsPerDay: String(goal.roundsPerDay),
-    deadline: goal.deadline === null ? '' : new Date(goal.deadline).toISOString() }
+  return { ...goal, conditions: goal.conditions.join('\n'), roundsPerDay: String(goal.roundsPerDay) }
 }
 export function goalPatch(fields: Partial<GoalFields>): Partial<StandingGoalDefinition> | null {
-  const {conditions, roundsPerDay, deadline, ...text} = fields
+  const {conditions, roundsPerDay, ...definition} = fields
   const lines = conditions?.split('\n').map(line => line.trim()).filter(Boolean)
   if (lines && (!lines.length || lines.length > 12 || lines.some(line => line.length > 1000))) return null
   if (roundsPerDay !== undefined && !/^[12]$/.test(roundsPerDay.trim())) return null
-  const date = deadline?.trim()
-  if (date && (!/(?:Z|[+-]\d{2}:\d{2})$/.test(date) || !(Date.parse(date) > 0))) return null
-  if (Object.values(text).some(value => !value.trim())) return null
-  return { ...text, ...(lines ? {conditions:lines} : {}),
-    ...(roundsPerDay !== undefined ? {roundsPerDay:Number(roundsPerDay)} : {}),
-    ...(deadline !== undefined ? {deadline:date ? Date.parse(date) : null} : {}) }
+  if ([definition.title, definition.understanding, definition.scope].some(value => value !== undefined && !value.trim())) return null
+  return { ...definition, ...(lines ? {conditions:lines} : {}),
+    ...(roundsPerDay !== undefined ? {roundsPerDay:Number(roundsPerDay)} : {}) }
 }
 
-export function StandingGoalForm({ zh, fields, disabled, change }: {
-  zh: boolean; fields: GoalFields; disabled: boolean; change(name: keyof GoalFields, value: string): void
+export function StandingGoalForm({ zh, fields, timeZone, disabled, change }: {
+  zh: boolean; fields: GoalFields; timeZone?: string; disabled: boolean
+  change<K extends keyof GoalFields>(name: K, value: GoalFields[K]): void
 }) {
   const labels = goalLabels(zh)
+  const { c } = useTheme()
+  const zone = timeZone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone
   return <View style={{ gap: space.m }}>
-    {(Object.keys(labels) as (keyof GoalFields)[]).map(name => <View key={name} style={{ gap:space.xs }}>
+    {(Object.keys(labels) as (keyof typeof labels)[]).map(name => <View key={name} style={{ gap:space.xs }}>
       <Txt role="small" tone="inkSoft">{labels[name]}</Txt>
       <TextField testID={`goal-${name}`} accessibilityLabel={labels[name]} variant="chat"
         editable={!disabled} value={fields[name]} onChangeText={value => change(name, value)}
         multiline={name === 'understanding' || name === 'conditions'}
         keyboardType={name === 'roundsPerDay' ? 'number-pad' : 'default'}
-        autoCapitalize={name === 'scope' || name === 'deadline' ? 'none' : 'sentences'}
-        placeholder={name === 'deadline' ? '2026-12-04T18:00:00-08:00' : undefined}
-        maxLength={{title:160, understanding:4000, conditions:12012, scope:500, roundsPerDay:1, deadline:50}[name]} />
+        autoCapitalize={name === 'scope' ? 'none' : 'sentences'}
+        maxLength={{title:160, understanding:4000, conditions:12012, scope:500, roundsPerDay:1}[name]} />
     </View>)}
+    <View style={{gap:space.xs}}>
+      <Txt role="small" tone="inkSoft">{zh ? '截止' : 'Deadline'}</Txt>
+      <Txt testID="goal-deadline" role="body" accessibilityLiveRegion="polite">
+        {formatGoalDeadline(fields.deadline, zone, zh)}
+      </Txt>
+      {!disabled ? <>
+        <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={{gap:space.xs}}>
+          {goalDeadlineOptions.filter(option => timeZone || option.id === 'none').map(option => <Pressable key={option.id} testID={`goal-deadline-${option.id}`}
+            accessibilityRole="button"
+            onPress={() => change('deadline', resolveGoalDeadline(option.id, Date.now(), zone))}
+            style={({pressed}) => ({
+              minHeight:44, paddingHorizontal:space.s, justifyContent:'center', borderRadius:radius.control,
+              borderWidth:1, borderColor:c.hair, backgroundColor:pressed ? c.rail : 'transparent',
+            })}>
+            <Txt role="small">{zh ? option.zh : option.en}</Txt>
+          </Pressable>)}
+        </ScrollView>
+        <Txt role="caption" tone="inkSoft">
+          {timeZone ? goalDeadlineHint[zh ? 'zh' : 'en']
+            : zh ? '更新电脑上的 CC 后即可选择截止日期。' : 'Update CC on your computer to choose a deadline.'}
+        </Txt>
+      </> : null}
+    </View>
   </View>
 }
 

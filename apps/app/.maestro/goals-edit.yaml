@@ -28,11 +28,17 @@ appId: com.tendhearth.app
     direction: DOWN
 - tapOn:
     id: goal-understanding
-- eraseText
+- longPressOn:
+    id: goal-understanding
+- tapOn: "Select [Aa]ll|全选"
+- eraseText: 1
 - inputText: Keep the navigation inside the screen
 - hideKeyboard
 - waitForAnimationToEnd:
     timeout: 3000
+- assertVisible:
+    id: goal-understanding
+    text: "^Keep the navigation inside the screen$"
 - scrollUntilVisible:
     element:
       id: goal-save
