@@ -176,7 +176,10 @@ export function wireSettingsDrawer(opts) {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return
     const drawer = document.getElementById("settings-drawer")
-    if (drawer && drawer.classList.contains("is-open")) closeSettingsDrawer()
+    if (drawer?.classList.contains("is-open")) {
+      e.preventDefault()
+      closeSettingsDrawer()
+    }
   })
 
   // Outside-click closes drawer. The check excludes #settings-open
