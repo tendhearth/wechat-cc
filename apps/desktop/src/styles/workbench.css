@@ -23,12 +23,54 @@
 .wb-new { min-height:var(--th-button-compact-height); border:var(--th-button-border-width) solid var(--th-button-secondary-border); border-radius:var(--th-button-radius); padding:var(--th-button-compact-padding-y) var(--th-button-compact-padding-x); background:var(--th-button-secondary-background); color:var(--th-button-secondary-text); font-size:var(--th-button-role); cursor:pointer; }
 .wb-new:hover { background:var(--th-ground); color:var(--wb-text); }
 .wb-task-list { display:grid; gap:16px; padding:8px 12px 22px; }
-.wb-list-controls { padding:0 15px 12px; }
+.wb-list-controls {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  align-items:center;
+  gap:8px;
+  padding:0 15px 8px;
+}
+.wb-list-controls > :is(.wb-search,.wb-list-filters,.wb-archive-label) { grid-column:1 / -1; }
+.wb-list-controls > label {
+  display:flex;
+  align-items:center;
+  gap:5px;
+  min-width:0;
+  color:var(--th-ink-soft);
+  font:400 12.5px/1.5 var(--th-font-desk-ui);
+}
+.wb-list-controls > label span { flex:none; }
+.wb-list-controls > label select, .desk-search-task-filters select {
+  appearance:none;
+  min-width:0;
+  max-width:150px;
+  min-height:30px;
+  padding:0 25px 0 10px;
+  border:0.5px solid var(--th-desk-edge);
+  border-radius:8px;
+  background:
+    linear-gradient(45deg,transparent 50%,var(--th-ink-soft) 50%) right 13px center / 4px 4px no-repeat,
+    linear-gradient(135deg,var(--th-ink-soft) 50%,transparent 50%) right 9px center / 4px 4px no-repeat,
+    var(--th-desk-raised);
+  color:var(--th-ink);
+  font:400 13px/1.4 var(--th-font-desk-ui);
+  text-overflow:ellipsis;
+}
+.wb-list-controls > label select {
+  flex:1;
+  padding-inline:8px 18px;
+  background-position:right 10px center,right 6px center;
+}
+:is(.wb-list-controls,.desk-search-task-filters) select:focus-visible { outline:2px solid var(--th-accent); outline-offset:2px; }
+@media (forced-colors:active) {
+  :is(.wb-list-controls,.desk-search-task-filters) select { appearance:auto; }
+}
+.wb-sidebar > [data-action="standing-goal-history"] { margin:0 15px 4px; }
 .wb-search { display:flex; align-items:center; gap:2px; margin:0; border:1px solid var(--th-hair); border-radius:var(--th-text-field-search-radius); background:var(--th-paper); }
 .wb-search input { width:100%; min-width:0; border:0; padding:9px; background:transparent; color:var(--wb-text); font-family:inherit; font-size:var(--th-text-field-role); line-height:1.5; }
 .wb-search input::placeholder { color:var(--wb-muted); }
 .wb-search .wb-new { flex:none; padding:6px; font-size:11px; }
-.wb-list-filters { display:flex; align-items:center; gap:4px; padding-top:7px; }
+.wb-list-filters { display:flex; align-items:center; gap:4px; }
 .wb-list-filters .wb-new { font-size:12px; }
 .wb-list-more { position:relative; margin-left:auto; }
 .wb-list-more>summary { padding:5px 7px; color:var(--wb-secondary); font-size:12px; cursor:pointer; list-style:none; }
