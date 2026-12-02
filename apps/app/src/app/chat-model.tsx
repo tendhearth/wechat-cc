@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { BackendError } from '../backend/types'
@@ -29,12 +29,10 @@ export default function ChatModel() {
   const online = canSubmit(useConnection())
   const current = useQuery('chatModel', () => backend.chatModel(), { refreshOnMount: true })
   const v = current.data
-  const [provider, setProvider] = useState<string | null>(null)
-  const [model, setModel] = useState<string | null>(null)
-  const [custom, setCustom] = useState('')
+  const [draft, setDraft] = useState<{ provider: string; model: string | null; custom: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
-  useEffect(() => { if (v && provider === null) { setProvider(v.provider); setModel(v.model) } }, [v, provider])
+  const { provider, model, custom } = draft ?? { provider: v?.provider ?? null, model: v?.model ?? null, custom: '' }
   const catalog = useQuery(`chatModelCatalog:${provider ?? ''}`, () => backend.entryModels(provider!), { enabled: !!provider })
   const models = catalog.data?.models ?? []
   const chosen = custom.trim() ? custom.trim() : model
@@ -42,15 +40,18 @@ export default function ChatModel() {
   const invalid = !!custom.trim() && !MODEL_ID.test(custom.trim())
   const changed = !!v && !!provider && (provider !== v.provider || chosen !== v.model)
 
+  function edit(next: NonNullable<typeof draft>) {
+    setDraft(!next.custom && next.provider === v?.provider && next.model === v?.model ? null : next)
+    setNote(null)
+  }
+
   const save = async () => {
     if (!provider || !online || !changed || busy || invalid) return
     setBusy(true); setNote(null)
     try {
       const saved = await backend.setChatModel(provider, chosen)
       await current.refresh(async () => saved)
-      setProvider(saved.provider)
-      setModel(saved.model)
-      setCustom('')
+      setDraft(null)
       setNote(t(lang, 'chatModel.saved'))
     }
     catch (e) { setNote(t(lang, e instanceof BackendError && e.code === 'unknown_provider' ? 'chatModel.unknown' : 'chatModel.failed')) }
@@ -79,17 +80,17 @@ export default function ChatModel() {
           {v ? (
             <View style={{ gap: space.xs }}>
               <Txt role="caption" tone="inkSoft" accessibilityRole="header">{t(lang, 'chatModel.provider')}</Txt>
-              {v.providers.map(p => option(`chat-model-provider-${p.id}`, p.name, provider === p.id, () => { if (provider !== p.id) { setProvider(p.id); setModel(null); setCustom('') } }))}
+              {v.providers.map(p => option(`chat-model-provider-${p.id}`, p.name, provider === p.id, () => { if (provider !== p.id) edit({ provider: p.id, model: null, custom: '' }) }))}
             </View>
           ) : null}
           {v && provider ? (
             <View style={{ gap: space.xs }}>
               <Txt role="caption" tone="inkSoft" accessibilityRole="header">{t(lang, 'chatModel.model')}</Txt>
-              {option('chat-model-default', t(lang, 'chatModel.followGlobal'), !custom.trim() && model === null, () => { setModel(null); setCustom('') },
+              {option('chat-model-default', t(lang, 'chatModel.followGlobal'), !custom.trim() && model === null, () => edit({ provider, model: null, custom: '' }),
                 provider === v.provider && v.globalModel ? v.globalModel : undefined)}
-              {models.map(m => option(`chat-model-${m.id}`, m.displayName || m.id, !custom.trim() && model === m.id, () => { setModel(m.id); setCustom('') }, m.displayName && m.displayName !== m.id ? m.id : undefined))}
-              {modelOutsideCatalog ? option(`chat-model-${modelOutsideCatalog}`, modelOutsideCatalog, !custom.trim(), () => setCustom('')) : null}
-              <TextField testID="chat-model-custom" value={custom} onChangeText={text => { setCustom(text); setNote(null) }} editable={!busy}
+              {models.map(m => option(`chat-model-${m.id}`, m.displayName || m.id, !custom.trim() && model === m.id, () => edit({ provider, model: m.id, custom: '' }), m.displayName && m.displayName !== m.id ? m.id : undefined))}
+              {modelOutsideCatalog ? option(`chat-model-${modelOutsideCatalog}`, modelOutsideCatalog, !custom.trim(), () => edit({ provider, model, custom: '' })) : null}
+              <TextField testID="chat-model-custom" value={custom} onChangeText={text => edit({ provider, model, custom: text })} editable={!busy}
                 placeholder={t(lang, 'chatModel.customPlaceholder')} autoCapitalize="none" autoCorrect={false} returnKeyType="done"
                 style={{ marginTop: space.s, paddingVertical: space.s, borderBottomWidth: 1, borderBottomColor: invalid ? c.bad : c.hair }} />
               {invalid ? <Txt role="caption" tone="bad">{t(lang, 'chatModel.invalid')}</Txt> : null}
