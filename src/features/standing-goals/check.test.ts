@@ -43,7 +43,8 @@ describe.skipIf(process.platform !== 'darwin')('standing check Seatbelt', () => 
 
   it('runs a real Bun test in the frozen working directory', async () => {
     mkdirSync(join(root,'web'))
-    writeFileSync(join(root,'web','one.test.js'), "import {test,expect} from 'bun:test'; test('fixture',()=>expect(2).toBe(2));")
+    const childTestModule = 'bun:test'
+    writeFileSync(join(root,'web','one.test.js'), `import {test,expect} from ${JSON.stringify(childTestModule)}; test('fixture',()=>expect(2).toBe(2));`)
     const command = 'bun test web/'
     const {proposal,result} = await run(undefined, undefined, command)
     expect(result).toBeUndefined()

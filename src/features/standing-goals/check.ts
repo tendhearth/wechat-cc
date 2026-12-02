@@ -97,7 +97,7 @@ export function goalCheckProfile(binary: string, input: string, scratch: string)
 function execute(binary: string, argv: string[], input: string, scratch: string, signal: AbortSignal, expires: number, live: () => boolean) {
   return new Promise<{code: number | null; summary: string; timedOut: boolean}>((resolve, reject) => {
     const child = spawn(sandbox, ['-p', goalCheckProfile(binary, input, scratch), binary, ...argv], {
-      cwd: input, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+      cwd: input, detached: true, windowsHide:true, stdio: ['ignore', 'pipe', 'pipe'],
       env: { HOME: scratch, TMPDIR: scratch, PATH: '', LANG: 'C', BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0' },
     })
     const chunks: Buffer[] = []
@@ -118,14 +118,19 @@ function execute(binary: string, argv: string[], input: string, scratch: string,
       catch { child.kill('SIGKILL') }
     }
     const timer = setTimeout(() => { timedOut = true; kill() }, Math.max(0, expires - performance.now()))
-    const gate = setInterval(() => { if (!live()) kill() }, 250)
+    // Re-arm only while this child is admitted; revocation stops the probe.
+    const probeGate = () => {
+      if (!live()) { kill(); return }
+      gate = setTimeout(probeGate, 250)
+    }
+    let gate = setTimeout(probeGate, 250)
     let startFailed = false
     signal.addEventListener('abort', kill, {once:true})
     if (signal.aborted) kill()
     child.once('error', () => { startFailed = true })
     child.once('close', (code, exitSignal) => {
       clearTimeout(timer)
-      clearInterval(gate)
+      clearTimeout(gate)
       signal.removeEventListener('abort', kill)
       if (startFailed) { reject(problem(unavailable)); return }
       const output = overflow ? '' : Buffer.concat(chunks).toString('utf8').replace(/\x1b\[[0-9;]*m/g, '')
