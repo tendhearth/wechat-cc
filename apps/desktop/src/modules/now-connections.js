@@ -73,7 +73,7 @@ export function connectionsView(s, opts = {}) {
   const grey = /** @type {Dot} */ ('unknown')
   return {
     ...view,
-    headline: { ...view.headline, dot: grey },
+    headline: { dot: grey, text: '连接情况暂时未更新' },
     capabilities: view.capabilities.map(x => ({ ...x, dot: grey })),
     sources: view.sources.map(x => ({ ...x, dot: grey })),
     computers: view.computers.map(x => ({ ...x, dot: grey })),
