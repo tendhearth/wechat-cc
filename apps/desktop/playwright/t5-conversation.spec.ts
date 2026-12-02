@@ -63,6 +63,30 @@ test('one conversation and memory topics preserve drafts when a wide place opens
  await expect(page.locator('.converse-compose')).toHaveCSS('border-radius','20px')
  await expect(page.locator('#converse-input')).toHaveValue('还没发出的草稿')
 })
+test('confirming an input method candidate keeps the unsent CC draft', async ({ page, shimUrl }) => {
+  const sent: string[] = []
+  await page.route('**/__invoke', route => {
+    const request = route.request().postDataJSON()
+    if (request.command !== 'agent_converse') return route.fallback()
+    sent.push(request.args.text)
+    return route.fulfill({ json: { result: { reply: '已收到。' } } })
+  })
+  await page.goto(shimUrl)
+  const input = page.locator('#converse-input')
+  await input.fill('等选好字再发')
+  await input.evaluate(element => {
+    element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    element.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+  })
+  await expect(input).toHaveValue('等选好字再发')
+  expect(sent).toEqual([])
+  await input.press('Enter')
+  await expect.poll(() => sent).toEqual(['等选好字再发'])
+  await expect(input).toHaveValue('')
+  await expect(page.locator('#converse-scroll')).toContainText('已收到。')
+})
+
 test('older daemon hides topics and preserves the owner composer',async({page,shimUrl})=>{
   await page.route('**/v1/protocol/capabilities',r=>r.fulfill({status:404,json:{error:'not_found'}}))
   await page.route('**/v1/memory/topics?*',r=>r.fulfill({status:404,json:{error:'not_found'}}))

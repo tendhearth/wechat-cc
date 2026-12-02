@@ -41,6 +41,7 @@ beforeEach(async () => {
   vi.stubGlobal('document', { documentElement: dom.document.documentElement, getElementById: (id: string) => els[id], querySelectorAll: (selector:string) => els['converse-scroll']!.node.querySelectorAll(selector), querySelector: (selector:string) => els['converse-scroll']!.node.querySelector(selector) })
   vi.stubGlobal('CSS', dom.CSS)
   vi.stubGlobal('HTMLElement', El)
+  vi.stubGlobal('KeyboardEvent', dom.KeyboardEvent)
   vi.stubGlobal('requestAnimationFrame', (fn: Function) => fn())
   vi.stubGlobal('FileReader', class {
     result = 'data:audio/webm;base64,YQ=='
@@ -61,6 +62,26 @@ beforeEach(async () => {
   initConversePage({ invoke, onDelegate, media: { getUserMedia: async () => ({ getTracks: () => [{ stop: stopTrack }] }) as any, makeRecorder: () => recorder as any } })
 })
 afterEach(async() => { vi.useRealTimers(); vi.unstubAllGlobals(); await dom.happyDOM.abort() })
+
+it.each(['composition', 'legacy key code'])('holds the CC draft on IME Enter during %s and sends on the next Enter', async mode => {
+  const input = els['converse-input']!
+  input.value = '这句还在输入'
+  if (mode === 'composition') input.handlers.compositionstart?.()
+  const imeEnter = new dom.KeyboardEvent('keydown', { key: 'Enter', cancelable: true })
+  if (mode === 'legacy key code') Object.defineProperty(imeEnter, 'keyCode', { value: 229 })
+  input.handlers.keydown!(imeEnter)
+  await settle()
+  expect(imeEnter.defaultPrevented).toBe(false)
+  expect(invoke).not.toHaveBeenCalled()
+  expect(input.value).toBe('这句还在输入')
+
+  input.handlers.compositionend?.()
+  const enter = new dom.KeyboardEvent('keydown', { key: 'Enter', cancelable: true })
+  input.handlers.keydown!(enter)
+  await settle()
+  expect(enter.defaultPrevented).toBe(true)
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('agent_converse', { text: '这句还在输入' })
+})
 
 it('offers only visible public messages and clears its unchanged source draft after acceptance', async () => {
   els['converse-input']!.value = '私人聊天内容'

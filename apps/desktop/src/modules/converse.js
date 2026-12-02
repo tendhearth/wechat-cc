@@ -975,12 +975,15 @@ function wireEvents(root, deps) {
     observer.observe(input)
     window.addEventListener('pagehide', () => observer.disconnect(), { once: true })
   }
+  let composing = false
+  input?.addEventListener("compositionstart", () => { composing = true })
+  input?.addEventListener("compositionend", () => { composing = false })
+  input?.addEventListener("blur", () => { composing = false })
   input?.addEventListener("input", reflectMic)
-  input?.addEventListener("keydown", (ev) => {
-    if (ev instanceof KeyboardEvent && ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
-      ev.preventDefault()
-      sendMessage(deps).catch(err => console.error("converse send failed", err))
-    }
+  input?.addEventListener("keydown", ev => {
+    if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing || composing || ev.keyCode === 229) return
+    ev.preventDefault()
+    sendMessage(deps).catch(err => console.error("converse send failed", err))
   })
 
   // 截图:粘贴(⌘V)或拖进对话区都收;只拦图片,文字照常粘。
