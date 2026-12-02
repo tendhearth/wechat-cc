@@ -29,6 +29,19 @@ test('invalid limits fail before fake SSH executes', () => {
   }
 })
 
+test('desktop WebKit candidate jobs require an immutable source before contacting the mini', () => {
+  for (const lane of ['embedded-desk-build', 'embedded-desk']) {
+    expect(() => main(['node', 'entry', lane], {}, () => { throw Error('SSH called') })).toThrow(/requires CC_UI_EXPECTED_SOURCE/)
+    const calls = []
+    expect(main(['node', 'entry', lane], { CC_UI_EXPECTED_SOURCE: 'a'.repeat(40) }, (...args) => {
+      calls.push(args)
+      return { status: 0 }
+    })).toBe(0)
+    expect(jsonBody(calls[0][2].input)).toEqual({ command: lane })
+    expect(calls[0][1].at(-1)).toContain(`CC_UI_EXPECTED_SOURCE=${'a'.repeat(40)}`)
+  }
+})
+
 test('remote installed executor blocks verify and gates all CPU dispatch', () => {
   const remote = readFileSync(new URL('./macmini-ui-remote.mjs', import.meta.url), 'utf8')
   expect(remote).toContain("['affected', 'full', 'full-platform'].includes(request.command)")

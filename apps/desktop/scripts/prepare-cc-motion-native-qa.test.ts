@@ -1,10 +1,37 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { prepareMotionNativeQA } from './prepare-cc-motion-native-qa.mjs'
+import { prepareDeskNativeQA, prepareMotionNativeQA } from './prepare-cc-motion-native-qa.mjs'
 import { createQAApi, createQAInvoke, createQAClock, captureQAObservation } from '../art/cc-v1/native-motion-qa/qa-bridge.mjs'
 import * as qaBridge from '../art/cc-v1/native-motion-qa/qa-bridge.mjs'
+
+it('stages the original dashboard and model client with a synthetic IPC boundary', () => {
+  const destination = mkdtempSync(join(tmpdir(), 'cc-desk-qa-test-'))
+  try {
+    prepareDeskNativeQA({ destination })
+    for (const name of ['index.html', 'api.js', 'main.js', 'modules/task-entry.js']) {
+      const original = readFileSync(new URL('../src/' + name, import.meta.url))
+      expect(readFileSync(join(destination, name)).equals(original), name).toBe(true)
+    }
+    const ipc = readFileSync(join(destination, 'ipc.js'), 'utf8')
+    expect(ipc).toContain('export function formatInvokeError')
+    expect(ipc).not.toContain('__TAURI__')
+  } finally { rmSync(destination, { recursive: true, force: true }) }
+})
+
+it('answers only the local synthetic model write and fails the first options read', async () => {
+  vi.stubGlobal('window', {})
+  try {
+    const { invoke } = await import('../art/cc-v1/native-motion-qa/desk-ipc.mjs')
+    await expect(invoke('daemon_request', { method: 'GET', path: '/v1/workbench/entry-options' })).rejects.toThrow('outage')
+    await expect(invoke('daemon_request', { method: 'GET', path: '/v1/workbench/entry-options' })).resolves.toMatchObject({ defaultProviderId: 'codex' })
+    await expect(invoke('daemon_request', { method: 'POST', path: '/v1/matter/create', body: '{}' })).rejects.toThrow('unavailable')
+    await expect(invoke('daemon_request', { method: 'GET', path: 'https://example.invalid/v1/model' })).rejects.toThrow('origin')
+    await expect(invoke('daemon_request', { method: 'POST', path: '/v1/model?settings=1', body: '{"provider":"agy","model":"gemini-4-hydrogen-medium"}' })).resolves.toMatchObject({ ok: true })
+    await expect(invoke('daemon_request', { method: 'GET', path: '/v1/model?catalog=1' })).resolves.toMatchObject({ model: 'gemini-4-hydrogen-medium' })
+  } finally { vi.unstubAllGlobals() }
+})
 
 function lifeClock(now:()=>number){
   const create=(qaBridge as any).createQALifeClock

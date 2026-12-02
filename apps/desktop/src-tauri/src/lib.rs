@@ -1254,6 +1254,9 @@ fn daemon_request_channel(method: &str, path: &str) -> Result<DaemonChannel, Str
 
 #[tauri::command]
 async fn daemon_request(method: String, path: String, body: Option<String>, if_none_match: Option<String>) -> Result<String, String> {
+    if cfg!(feature = "qa-webdriver") {
+        return Err("Daemon requests are disabled in the embedded UI QA application".into());
+    }
     match daemon_request_channel(&method, &path)? {
         DaemonChannel::Workbench => {
             let etag = if method == "GET" { if_none_match } else { None };
