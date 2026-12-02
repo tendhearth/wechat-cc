@@ -656,6 +656,9 @@ test('connection shortcut opens the conversation model; settings list other defa
       const providers = ['claude', 'codex', 'agy']
       if (query.get('provider') === 'agy') {
         agyQueries.push(query.get('status') ?? 'catalog')
+        if (!query.has('status') && agyQueries.filter(value => value === 'catalog').length === 1) {
+          return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+        }
         return route.fulfill({ json: {
           provider: 'agy', model: agyModel, providers, canClear: false,
           ...(query.has('status') ? {} : { catalog: { source: 'native', models: [
@@ -726,9 +729,16 @@ test('connection shortcut opens the conversation model; settings list other defa
   await expect(agy).toContainText('Gemini 4 Carbon · Medium')
   expect(agyQueries).toEqual(['1'])
   await agy.click()
+  const retry = defaults.getByRole('button', { name: '重试', exact: true })
+  await expect(retry).toBeVisible()
+  await expect(agy).toContainText('Gemini 4 Carbon · Medium')
+  await expect(agy).toBeEnabled()
+  await retry.focus()
+  await page.keyboard.press('Enter')
+  await expect(defaults.getByRole('menuitemradio', { name: 'Gemini 4 Carbon · Medium' })).toBeFocused()
   await defaults.getByRole('menuitemradio', { name: 'Gemini 4 Hydrogen · Medium' }).click()
   await expect(agy).toContainText('Gemini 4 Hydrogen · Medium')
-  expect(agyQueries).toEqual(['1', 'catalog'])
+  expect(agyQueries).toEqual(['1', 'catalog', 'catalog'])
   await expect(global).toContainText('claude-1')
   await expect(trigger).toContainText('跟随大脑的默认模型')
   expect(changes).toEqual([

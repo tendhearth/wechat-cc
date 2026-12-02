@@ -145,6 +145,28 @@ it('shows the saved value before loading the choices for the clicked service', a
   expect(call).toHaveBeenLastCalledWith('POST', '/v1/model?settings=1', { provider: 'agy', scope: 'provider', model: 'gemini-4-hydrogen-medium' })
 })
 
+it('keeps the saved service model when its list request fails and reopens the choices on retry', async () => {
+  const preview = { provider: 'agy', model: 'gemini-4-carbon-medium' }
+  const call = vi.fn().mockResolvedValueOnce(preview)
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ ...preview, catalog: { models: [{ id: 'new', displayName: 'New' }] } })
+  const ui = form(call, false, 'agy')
+  const retry = ui.host.querySelector<HTMLButtonElement>('[data-model-retry]')!
+  await ui.refresh()
+  ui.trigger.focus()
+  await ui.open()
+  expect(ui.trigger.textContent).toBe('Gemini 4 Carbon · Medium')
+  expect(ui.trigger.disabled).toBe(false)
+  expect(ui.menu.hidden).toBe(true)
+  expect(retry.hidden).toBe(false)
+
+  retry.focus()
+  retry.click()
+  await expect.poll(() => ui.menu.hidden).toBe(false)
+  expect(ui.options().find(option => option.getAttribute('aria-checked') === 'true')).toBe(document.activeElement)
+  expect(call).toHaveBeenNthCalledWith(3, 'GET', '/v1/model?catalog=1&provider=agy')
+})
+
 it('reveals manual entry for a service without a model list', async () => {
   const call = vi.fn().mockResolvedValueOnce({ provider: 'openai', model: 'org/old', manual: true })
     .mockResolvedValueOnce({ ok: true, provider: 'openai', model: 'org/new' })
