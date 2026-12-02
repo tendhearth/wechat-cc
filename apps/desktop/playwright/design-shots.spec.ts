@@ -26,7 +26,10 @@ async function mockNow(page: any) {
 for (const [label, size] of [['wide', { width: 1440, height: 900 }], ['narrow', { width: 900, height: 1100 }]] as const) {
   test(`design shots · ${label}`, async ({ page, shimUrl, shim }) => {
     await page.setViewportSize(size)
-    await shim.invoke('demo.seed', { chat_id: 'test_chat', daemonAlive: true })
+    await shim.invoke('demo.seed', { chat_id: 'test_chat', daemonAlive: true, connections: {
+      generatedAt: Date.now(), capabilities: [], sources: [], computers: [], recent: [], outputs: [],
+      brain: { provider: 'agy', name: 'Gemini', model: 'gemini-4-hydrogen-medium' },
+    } })
     await mockNow(page)
     await boot(page, shimUrl)
     await expect(page.locator('#topbar-cc')).toHaveAttribute('data-cc', 'here', { timeout: 25_000 })
@@ -46,23 +49,43 @@ for (const [label, size] of [['wide', { width: 1440, height: 900 }], ['narrow', 
     await clickNav(page, 'overview')
     await page.route('**/v1/model?*', route => {
       const query = new URL(route.request().url()).searchParams
-      if (query.get('scope') === 'owner') return route.fulfill({ status: 404, json: { error: 'owner_conversation_unavailable' } })
+      if (query.get('scope') === 'owner') return route.fulfill({ json: {
+        provider: 'agy', scope: 'conversation', chatId: 'test_chat', model: null, providerModel: 'gemini-4-hydrogen-medium',
+      } })
       const providers = ['codex', 'agy', 'claude']
       if (query.get('provider') === 'agy') return route.fulfill({ json: {
         provider: 'agy', providers, model: 'gemini-4-hydrogen-medium', canClear: false,
-        catalog: { source: 'native', models: [{ id: 'gemini-4-hydrogen-medium', displayName: 'Gemini 4 Hydrogen (Medium)' }] },
+        ...(query.has('status') ? {} : { catalog: { source: 'native', models: [
+          { id: 'gemini-4-hydrogen-medium', displayName: 'Gemini 4 Hydrogen (Medium)', reasoningEfforts: [] },
+        ] } }),
       } })
-      return route.fulfill({ json: { provider: 'codex', providers, model: null, cliLabel: 'Codex' } })
+      return route.fulfill({ json: { provider: query.get('provider') ?? 'claude', providers, model: null, cliLabel: query.get('provider') === 'codex' ? 'Codex' : 'Claude Code' } })
     })
     await page.locator('.topbar-more summary').click()
     await clickRevealed(page, '#settings-open')
     await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
-    await page.getByRole('combobox', { name: '模型所属服务' }).selectOption('agy')
-    const model = page.locator('#settings-model')
-    await expect(model).toHaveText(/Gemini 4 Hydrogen \(Medium\)/)
-    await model.scrollIntoViewIfNeeded()
+    await expect(page.locator('#settings-model')).toContainText('默认')
+    const defaults = page.locator('#provider-model-settings')
+    await expect(defaults).not.toHaveAttribute('open', '')
     await settle(page)
     await page.screenshot({ path: join(OUT!, `d09-settings-${label}.png`) })
+    await defaults.getByText('各服务的默认模型').click()
+    const model = defaults.locator('button[aria-controls="provider-model-agy-menu"]')
+    await expect(model).toHaveText(/Gemini 4 Hydrogen · Medium/)
+    await model.scrollIntoViewIfNeeded()
+    await model.click()
+    await expect(defaults.getByRole('menuitemradio', { name: 'Gemini 4 Hydrogen · Medium' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await settle(page)
+    await page.screenshot({ path: join(OUT!, `d09-models-${label}.png`) })
+    await page.locator('#settings-close').click()
+    await page.locator('#dash-global-rail .cc-home-details > summary').click()
+    await page.locator('#now-connections').getByRole('button', { name: '换模型' }).click()
+    const follow = page.locator('#owner-model-menu').getByRole('menuitemradio', { name: /跟随大脑的默认模型/ })
+    await expect(follow).toBeFocused()
+    await expect(follow).toContainText('Hydrogen · Medium')
+    await page.keyboard.press('Escape')
+    await expect(page.locator('#settings-owner-model')).toBeFocused()
   })
 }
 test('design shots · away', async ({ page, shimUrl, shim }) => {

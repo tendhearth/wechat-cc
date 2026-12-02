@@ -319,29 +319,28 @@
         <section class="drawer-section" aria-labelledby="settings-brain-heading">
           <h3 id="settings-brain-heading">CC 用什么</h3>
           <div class="drawer-row model-setting">
-            <span id="settings-brain-label">大脑</span>
+            <span id="settings-brain-label">默认大脑</span>
             <button id="settings-brain" class="provider-switch drawer-row-end" type="button" aria-labelledby="settings-brain-label settings-brain-value" aria-haspopup="true" aria-expanded="false" aria-controls="provider-menu" disabled>
               <span id="settings-brain-value" class="provider-chip">—</span><span class="provider-chevron" aria-hidden="true">⌄</span>
             </button>
           </div>
-          <div class="model-setting drawer-row" id="model-setting" tabindex="-1" role="group" aria-label="模型">
-            <label class="model-provider-row" data-model-provider-row hidden>
-              <span>模型所属服务</span>
-              <select id="settings-model-provider" class="drawer-row-end" data-model-provider hidden></select>
-            </label>
-            <span id="model-label" data-model-label>模型</span>
+          <div class="model-setting drawer-row" id="model-setting" tabindex="-1" role="group" aria-label="默认模型">
+            <span id="model-label" data-model-label>默认模型</span>
             <div class="model-picker drawer-row-end">
               <button id="settings-model" class="provider-switch" type="button" aria-labelledby="model-label model-value" aria-describedby="settings-model-description settings-model-status" aria-haspopup="menu" aria-expanded="false" aria-controls="model-menu" disabled>
                 <span id="model-value" class="provider-chip">—</span><span class="provider-chevron" aria-hidden="true">⌄</span>
               </button>
               <div id="model-menu" class="executor-choice-menu model-menu" role="menu" aria-labelledby="model-label" hidden></div>
             </div>
-            <form class="model-manual" data-model-manual hidden>
+            <form id="settings-model-manual" class="model-manual" data-model-manual hidden>
               <input id="settings-model-id" aria-label="模型 ID" placeholder="模型 ID" required maxlength="200" spellcheck="false" autocomplete="off">
-              <button type="submit">保存</button>
+              <button class="btn ghost" type="submit">保存</button>
             </form>
             <p id="settings-model-description" class="model-setting-detail" data-model-description hidden></p>
-            <p id="settings-model-status" class="model-setting-detail" role="status"></p>
+            <div class="model-feedback">
+              <span id="settings-model-status" role="status"></span>
+              <button class="btn ghost" data-model-retry type="button" hidden>重试</button>
+            </div>
           </div>
           <div class="model-setting drawer-row" id="owner-model-setting" tabindex="-1" role="group" aria-label="对话模型" hidden>
             <span id="owner-model-label" data-model-label>对话模型</span>
@@ -352,8 +351,35 @@
               <div id="owner-model-menu" class="executor-choice-menu model-menu" role="menu" aria-labelledby="owner-model-label" hidden></div>
             </div>
             <p id="settings-owner-model-description" class="model-setting-detail" data-model-description hidden></p>
-            <p id="settings-owner-model-status" class="model-setting-detail" role="status"></p>
+            <div class="model-feedback">
+              <span id="settings-owner-model-status" role="status"></span>
+              <button class="btn ghost" data-model-retry type="button" hidden>重试</button>
+            </div>
           </div>
+          <details id="provider-model-settings" hidden>
+            <summary class="b3-disclosure"><span class="b3-disclosure-label">各服务的默认模型</span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
+            <div data-provider-model-rows></div>
+            <template>
+              <div class="model-setting drawer-row" tabindex="-1">
+                <span data-model-label></span>
+                <div class="model-picker drawer-row-end">
+                  <button class="provider-switch" type="button" aria-haspopup="menu" aria-expanded="false" disabled>
+                    <span class="provider-chip">—</span><span class="provider-chevron" aria-hidden="true">⌄</span>
+                  </button>
+                  <div class="executor-choice-menu model-menu" role="menu" hidden></div>
+                </div>
+                <form class="model-manual" data-model-manual hidden>
+                  <input aria-label="模型 ID" placeholder="模型 ID" required maxlength="200" spellcheck="false" autocomplete="off">
+                  <button class="btn ghost" type="submit">保存</button>
+                </form>
+                <p class="model-setting-detail" data-model-description hidden></p>
+                <div class="model-feedback">
+                  <span role="status"></span>
+                  <button class="btn ghost" data-model-retry type="button" hidden>重试</button>
+                </div>
+              </div>
+            </template>
+          </details>
           <div id="brain-health" class="brain-health" hidden></div>
         </section>
         <section class="drawer-section" aria-labelledby="settings-phone-heading">

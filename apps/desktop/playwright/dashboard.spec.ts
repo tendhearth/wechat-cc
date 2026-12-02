@@ -641,10 +641,11 @@ test('CC is lit and shows it is home when presence answers', async ({ page, shim
   await expect(page.locator('#desk-cc-presence')).toHaveText('CC 在家')
 })
 
-test('connection brain opens the owner Codex model menu, keeps the global Claude pin separate, and saves or clears the conversation pin', async ({ page, shimUrl, shim }) => {
+test('connection shortcut opens the conversation model; settings list other defaults by service', async ({ page, shimUrl, shim }) => {
   let model: string | null = 'owner-1'
   const changes: unknown[] = []
   let agyModel = 'gemini-4-carbon-medium'
+  const agyQueries: string[] = []
   const fixture = disconnectedTerminalConnections()
   await shim.invoke('demo.seed', { chat_id: 'test_chat', connections: {
     ...fixture, brain: { provider: 'codex', name: 'Codex', model: 'reported-2' },
@@ -654,12 +655,16 @@ test('connection brain opens the owner Codex model menu, keeps the global Claude
       const query = new URL(route.request().url()).searchParams
       const providers = ['claude', 'codex', 'agy']
       if (query.get('provider') === 'agy') {
-        return route.fulfill({ json: { provider: 'agy', model: agyModel, providers, canClear: false, catalog: { source: 'native', models: [
-          { id: 'gemini-4-hydrogen-medium', displayName: 'Gemini 4 Hydrogen (Medium)', reasoningEfforts: [] },
-        ] } } })
+        agyQueries.push(query.get('status') ?? 'catalog')
+        return route.fulfill({ json: {
+          provider: 'agy', model: agyModel, providers, canClear: false,
+          ...(query.has('status') ? {} : { catalog: { source: 'native', models: [
+            { id: 'gemini-4-hydrogen-medium', displayName: 'Gemini 4 Hydrogen (Medium)', reasoningEfforts: [] },
+          ] } }),
+        } })
       }
       if (query.get('scope') !== 'owner') {
-        return route.fulfill({ json: { provider: 'claude', model: 'claude-1', cliLabel: 'Claude Code', providers } })
+        return route.fulfill({ json: { provider: query.get('provider') ?? 'claude', model: query.get('provider') === 'codex' ? 'codex-1' : 'claude-1', cliLabel: 'Claude Code', providers } })
       }
       return route.fulfill({ json: { provider: 'codex', scope: 'conversation', chatId: 'test_chat', model, providerModel: 'codex-1',
         cliLabel: 'Codex', catalog: { source: 'native', models: [
@@ -682,6 +687,10 @@ test('connection brain opens the owner Codex model menu, keeps the global Claude
   await brain.getByRole('button', { name: '换模型' }).click()
   await expect(page.getByRole('region', { name: 'CC 的连接' })).toBeHidden()
   await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
+  const menu = page.locator('#owner-model-menu')
+  await expect(menu.getByRole('menuitemradio', { name: 'owner-1' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#settings-owner-model')).toBeFocused()
   const global = page.locator('#settings-model')
   await expect(global).toContainText('claude-1')
   await global.click()
@@ -689,7 +698,6 @@ test('connection brain opens the owner Codex model menu, keeps the global Claude
   await page.keyboard.press('Escape')
   await expect(global).toBeFocused()
   const trigger = page.locator('#settings-owner-model')
-  const menu = page.locator('#owner-model-menu')
   await expect(trigger).toContainText('owner-1')
   const columns = await page.getByRole('region', { name: 'CC 用什么' }).evaluate(group =>
     [...group.querySelectorAll('button.provider-switch')].map(button => {
@@ -710,14 +718,19 @@ test('connection brain opens the owner Codex model menu, keeps the global Claude
   await menu.getByRole('menuitemradio', { name: /跟随大脑的默认模型/ }).click()
   await expect(page.locator('#settings-owner-model-status')).toContainText('已保存')
   await expect(page.locator('#settings-model')).toContainText('claude-1')
-  const provider = page.getByRole('combobox', { name: '模型所属服务' })
-  await provider.selectOption('agy')
-  await expect(global).toContainText('gemini-4-carbon-medium')
-  await global.click()
-  await page.locator('#model-menu').getByRole('menuitemradio', { name: 'Gemini 4 Hydrogen (Medium)' }).click()
-  await expect(global).toContainText('Gemini 4 Hydrogen (Medium)')
-  await provider.selectOption('claude')
+  const defaults = page.locator('#provider-model-settings')
+  await expect(defaults).not.toHaveAttribute('open', '')
+  expect(agyQueries).toEqual([])
+  await defaults.getByText('各服务的默认模型').click()
+  const agy = defaults.locator('button[aria-controls="provider-model-agy-menu"]')
+  await expect(agy).toContainText('Gemini 4 Carbon · Medium')
+  expect(agyQueries).toEqual(['1'])
+  await agy.click()
+  await defaults.getByRole('menuitemradio', { name: 'Gemini 4 Hydrogen · Medium' }).click()
+  await expect(agy).toContainText('Gemini 4 Hydrogen · Medium')
+  expect(agyQueries).toEqual(['1', 'catalog'])
   await expect(global).toContainText('claude-1')
+  await expect(trigger).toContainText('跟随大脑的默认模型')
   expect(changes).toEqual([
     { provider: 'codex', scope: 'conversation', chatId: 'test_chat', model: 'native-3' },
     { provider: 'codex', scope: 'conversation', chatId: 'test_chat', model: null },
