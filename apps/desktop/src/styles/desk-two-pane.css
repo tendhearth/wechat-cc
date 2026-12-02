@@ -1452,22 +1452,6 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 .desk-search-task-filters { flex-wrap: wrap; }
 .desk-search-task-filters .wb-list-filters { padding: 0; }
 .desk-search-task-filters .wb-delegate { display: inline-flex; align-items: center; gap: 4px; }
-.desk-search-task-filters select {
-  appearance: none;
-  min-width: 0;
-  max-width: 150px;
-  min-height: 30px;
-  padding: 0 25px 0 10px;
-  border: 0.5px solid var(--th-desk-edge);
-  border-radius: 8px;
-  background:
-    linear-gradient(45deg, transparent 50%, var(--th-ink-soft) 50%) right 13px center / 4px 4px no-repeat,
-    linear-gradient(135deg, var(--th-ink-soft) 50%, transparent 50%) right 9px center / 4px 4px no-repeat,
-    var(--th-desk-raised);
-  color: var(--th-ink);
-  font: 400 13px/1.4 var(--th-font-desk-ui);
-}
-
 [data-desk-wide] .workbench-pane[data-workbench-view="search"] .wb-search input::-webkit-search-cancel-button {
   display: none;
 }
