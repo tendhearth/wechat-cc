@@ -144,7 +144,7 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
       if(!alive)return
       let progress=body.querySelector('[data-terminal-progress]');if(!progress){progress=document.createElement('div');progress.setAttribute('data-terminal-progress','');body.prepend(progress)}
       progress.replaceChildren(...(activity.items??[]).map((/** @type {any} */ item)=>{const p=document.createElement('p');p.textContent=item.text;return p}))
-    }catch{if(alive)note.textContent='尚未同步，请重试'}finally{busy=false}
+    }catch{if(alive)summary.textContent='暂时读不到终端进展'}finally{busy=false}
   }
   send.onclick=async()=>{const text=input.value.trim();if(!text||send.disabled)return;send.disabled=true;try{await v1(call,V1.cli.sessionSay,{body:{session_id:sessionId,text}});if(input.value.trim()===text){input.value='';saveDraft()};note.textContent='已收下';await refresh()}catch{note.textContent='没送成，请重试'}finally{if(alive)send.disabled=!session||session.stale||(!session.live_window&&session.status!=='idle')}}
   stop.onclick=async()=>{const run=session?.run_id;if(!run)return;if(confirmed!==run){confirmed=run;stop.textContent='再点一次，确认停止';return}try{await v1(call,V1.cli.stop,{body:{session_id:sessionId,run_id:run,confirmed:true}});confirmed='';stop.textContent='停止这一轮';await refresh()}catch{note.textContent='这一轮已经结束或换了一轮，请刷新'}}

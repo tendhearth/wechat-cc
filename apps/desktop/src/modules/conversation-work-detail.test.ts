@@ -63,6 +63,26 @@ it.each([false,true])('requires a receipt for a terminal decision (ok=%s)',async
   expect(document.querySelector('.terminal-decision')===null).toBe(ok)
 })
 
+it('keeps the confirmed decision visible when later reads of terminal progress fail',async()=>{
+  vi.useFakeTimers()
+  let progressReadable=true
+  const call=async(_method:string,path:string)=>{
+    if(path.startsWith('/v1/cli/sessions'))return {sessions:[{session_id:'read-failure',pending:{actionable:true,hash:'abcde',tool:'Read',summary:'备份目录'}}]}
+    if(path==='/v1/cli/decide')return {ok:true}
+    if(!progressReadable)throw Error('offline')
+    return {items:[]}
+  }
+  await openConversationTerminal(call,'read-failure',undefined,'abcde')
+  document.querySelector<HTMLButtonElement>('button[data-terminal-approval="allow"]')!.click()
+  await Promise.resolve()
+  const note=document.querySelector('dialog p[role="status"]')!
+  expect(note.textContent).toBe('已允许这一步')
+  progressReadable=false
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(note.textContent).toBe('已允许这一步')
+  expect(document.querySelector('.terminal-work-summary')?.textContent).toBe('暂时读不到终端进展')
+})
+
 it('terminal and act matter ids never enter task APIs; only task dispatches to the workbench',async()=>{
   const openTask=vi.fn(),call=vi.fn(async(_m:string,path:string)=>{
     if(path.startsWith('/v1/matter?'))return {matter:{id:'terminal-id',kind:'terminal',title:'Terminal'},bindings:[{surface:'cli',surfaceKey:'session-real'}]}
