@@ -118,6 +118,36 @@ test('project delegation recovers a temporary options outage within the same dia
   await expect(retry).toHaveCount(0)
 })
 
+test('project delegation reveals a connected executor when the old choice is missing',async({page,shimUrl,shim})=>{
+  await setup(page,shimUrl,shim)
+  await page.route('**/v1/workbench/entry-options',route=>route.fulfill({json:{
+    status:'needs_connection',
+    defaultProviderId:null,
+    reason:{code:'unavailable_provider',message:'默认执行者不可用'},
+    providers:providers.filter(provider=>provider.id==='codex'),
+    projects:projects.map((project,i)=>({...project,id:catalogIds[i]})),
+  }}))
+  await page.getByRole('button',{name:'在 作品集 交办',exact:true}).click()
+  const dialog = page.getByRole('dialog',{name:'交给 CC 做',exact:true})
+  const draft = dialog.getByRole('textbox',{name:'要求',exact:true})
+  const submit = dialog.getByRole('button',{name:'交给 CC 做',exact:true})
+  const choose = dialog.getByRole('button',{name:'选择执行者',exact:true})
+  const executor = dialog.locator('[name="provider"]')
+  await expect(submit).toBeDisabled()
+  await expect(executor).toBeHidden()
+  await draft.fill('先整理作品集的图片')
+  await choose.press('Enter')
+  await expect(executor).toBeFocused()
+  await expect(executor).toHaveValue('')
+  await executor.selectOption('codex')
+  await expect(executor).toBeFocused()
+  await expect(executor).toHaveValue('codex')
+  await expect(dialog.getByText('默认执行者不可用',{exact:true})).toHaveCount(0)
+  await expect(dialog.locator('.task-entry-destination')).toHaveText('项目：作品集')
+  await expect(draft).toHaveValue('先整理作品集的图片')
+  await expect(submit).toBeEnabled()
+})
+
 test('workbench stays readable at a narrow desktop width with no horizontal overflow',async({page,shimUrl,shim})=>{
   await page.setViewportSize({width:900,height:1100})
   await setup(page,shimUrl,shim)

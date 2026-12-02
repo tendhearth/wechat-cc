@@ -99,19 +99,20 @@ export function createTaskEntry(deps){
         if(!alive)return
         const open=captureUserSources(dialog)
         const focused=/** @type {HTMLInputElement|null} */(document.activeElement),name=focused?.name,selection=focused?.selectionStart
-        const material=drafts.get(scope),p=project(),canExecution=provider()?.capabilities.features.executionSettings
-        const visibleError=error||(projectUnavailable()?'所选项目暂不可用，请在更多设置里重新选择。':options&&!provider()?.available?(provider()?.unavailableReason?.message??options.reason?.message??'所选执行者暂不可用，请在更多设置里重新选择。'):'')
+        const material=drafts.get(scope),p=project(),selectedProvider=provider(),canExecution=selectedProvider?.capabilities.features.executionSettings
+        const canChooseProvider=!busy&&!state.pending?.uncertain&&!projectUnavailable()&&!selectedProvider?.available&&options?.providers.some(p=>p.available)
+        const visibleError=error||(projectUnavailable()?'所选项目暂不可用，请在更多设置里重新选择。':options&&!selectedProvider?.available?(selectedProvider?.unavailableReason?.message??options.reason?.message??'所选执行者暂不可用。'):'')
         dialog.innerHTML=`<form class="task-entry-form"><header><div><h2>交给 CC 做</h2><p>确认要求和材料后开始；成果会留在这件事里。</p></div><button type="button" data-entry-action="cancel" aria-label="关闭交办预览">×</button></header>
           <div class="task-entry-body"><label for="task-entry-text">要求</label><textarea id="task-entry-text" name="text" rows="5" maxlength="${ENTRY_LIMITS.text}" placeholder="希望 CC 帮你完成什么？">${esc(state.text)}</textarea>
           <section class="task-entry-context" aria-label="主人选择的讨论材料"><div class="task-entry-section-head"><h3>讨论材料 <small>默认不带聊天</small></h3>${state.candidates.length?'<button type="button" data-entry-action="recent">带上最近五轮</button>':''}</div>
           ${state.candidates.length?state.candidates.map((m,i)=>`<div class="task-entry-excerpt"><input id="task-entry-excerpt-${i}" type="checkbox" name="excerpt" value="${i}" aria-label="带上${m.role==='user'?'我':'CC'}的第 ${i+1} 段讨论"${state.selected.includes(i)?' checked':''}><div class="task-entry-excerpt-content"><label class="task-entry-excerpt-author" for="task-entry-excerpt-${i}">${m.role==='user'?'我':'CC'}</label><div class="task-entry-excerpt-body ${m.role==='cc'?'cc-readable-markdown wb-markdown':''}">${m.role==='cc'?renderExcerptMarkdown(m.text):renderWorkbenchUserText(m.text,`entry:${state.draftId}:${i}`)}</div></div></div>`).join(''):'<p class="task-entry-hint">没有选择讨论材料，只会交办上面的要求。</p>'}</section>
           ${renderAttachmentComposer(material,attachments.error(scope)).replace('id="wb-attachment-files"','id="task-entry-files"')}
           <details class="task-entry-more"${more?' open':''}><summary>更多：项目和执行设置</summary>${deps.onManageProjects?'<button type="button" data-entry-action="projects">管理项目与文件夹</button>':''}<label>放在哪里<select name="project">${projectUnavailable()?'<option value="" selected disabled>所选项目暂不可用，请重新选择</option>':''}<option value="managed"${state.target.kind==='managed'?' selected':''}>随手交办 · 自动准备独立文件夹</option>${(options?.projects??[]).map(p=>`<option value="${esc(p.id)}"${state.target.kind==='project'&&state.target.projectId===p.id?' selected':''}>${esc(p.name)} · ${esc(p.path)}</option>`).join('')}</select></label>
-          <label>执行者<select name="provider">${(options?.providers??[]).map(p=>`<option value="${esc(p.id)}"${state.providerId===p.id?' selected':''}${p.available?'':' disabled'}>${esc(p.displayName)}${p.available?'':` · ${esc(p.unavailableReason?.message??'暂不可用')}`}</option>`).join('')}</select></label>
+          <label>执行者<select name="provider">${options&&!selectedProvider?'<option value="" selected disabled>请选择执行者</option>':''}${(options?.providers??[]).map(p=>`<option value="${esc(p.id)}"${state.providerId===p.id?' selected':''}${p.available?'':' disabled'}>${esc(p.displayName)}${p.available?'':` · ${esc(p.unavailableReason?.message??'暂不可用')}`}</option>`).join('')}</select></label>
           ${canExecution?`<label>默认设置<select name="defaults"><option value="provider"${state.execution.defaults==='provider'?' selected':''}>沿用 CC 设置</option><option value="native"${state.execution.defaults==='native'?' selected':''}>沿用执行者本身设置</option></select></label>${p?renderExecutionControls(state.execution,catalogs.get(state.providerId,p.path)).replaceAll('wb-model','task-entry-model').replaceAll('wb-reasoning-effort','task-entry-effort'):'<p class="task-entry-hint">新事项使用自动模型；选择已有项目后可读取该项目的模型设置。</p>'}`:'<p class="task-entry-hint">这个执行者沿用已连接的设置。</p>'}</details>
           <p class="task-entry-destination">${projectPath&&!recovering&&!destinationChosen&&!options?'正在确认所选项目…':state.target.kind==='managed'?'随手交办：CC 会为这件事准备独立文件夹。':`项目：${esc(p?.name??'所选项目暂不可用')}`}</p>
           ${state.target.kind==='project'&&p?`<label class="task-entry-isolate"><input type="checkbox" name="isolation"${state.target.isolation==='worktree'?' checked':''}> 在独立工作区里做 <small>同一个项目可以同时做几件，互不排队。从最新提交开始，不带你还没提交的改动；项目需要是 Git 仓库。.env 这类不进 Git 的文件，列在项目根的 .worktreeinclude 里就会一起带上。</small></label>${state.target.isolation==='worktree'?`<label class="task-entry-base">从分支开始 <span class="task-entry-hint">可选</span><input name="base" maxlength="200" autocomplete="off" spellcheck="false" placeholder="留空 = 最新提交；或写本地或远端跟踪分支名，如 feature/login" value="${esc(state.target.base??'')}"></label><label class="task-entry-until">直到这条命令通过 <span class="task-entry-hint">可选</span><input name="until" maxlength="300" autocomplete="off" spellcheck="false" placeholder="如 bun run test" value="${esc(state.untilCommand??'')}"><select name="untilRounds" aria-label="最多几轮">${[1,2,3,5,10].map(n=>`<option value="${n}"${(state.untilRounds??3)===n?' selected':''}>最多 ${n} 轮</option>`).join('')}</select><small>每轮做完，CC 在这件事自己的独立工作区里跑一次这条命令，没过就接着改。没开放行规则时，执行者每一步照样要你点。</small></label>`:''}`:''}
-          ${visibleError?`<p class="task-entry-error" role="alert">${esc(visibleError)}</p>`:''}${notice?`<p class="task-entry-notice" role="status">${esc(notice)}</p>`:''}
+          ${visibleError?`<p class="task-entry-error" role="alert">${esc(visibleError)}</p>`:''}${canChooseProvider?'<button type="button" data-entry-action="choose-provider">选择执行者</button>':''}${notice?`<p class="task-entry-notice" role="status">${esc(notice)}</p>`:''}
           ${optionsReadFailed?`<p class="task-entry-error" role="alert">暂时无法读取交办选项，要求已保留。</p><button type="button" data-entry-action="retry-options"${readingOptions?' disabled':''}>${readingOptions?'正在重新读取…':'重新读取交办选项'}</button>`:''}
           ${accepted?'<button type="button" data-entry-action="accepted">查看已交办任务</button>':''}</div>
           <footer><button type="button" data-entry-action="cancel">${state.pending?.uncertain?'暂时关闭，保留待确认请求':'取消'}</button><button type="submit"${disabled()?' disabled':''}>${busy?'正在确认…':state.pending?.uncertain?'确认结果 / 重试原请求':'交给 CC 做'}</button></footer></form>`
@@ -119,6 +120,7 @@ export function createTaskEntry(deps){
         dialog.querySelector('.task-entry-more')?.addEventListener('toggle',event=>{more=/** @type {HTMLDetailsElement} */(event.target).open;loadModels()})
         thumbnails.mount(dialog)
         if(name==='text'){const field=/** @type {HTMLTextAreaElement|null} */(dialog.querySelector('[name="text"]'));field?.focus();if(typeof selection==='number')field?.setSelectionRange?.(selection,selection)}
+        if(name==='provider')/** @type {HTMLSelectElement|null} */(dialog.querySelector('[name="provider"]'))?.focus()
       }
       /** @param {EntryResult} result @param {Submission} submission */
       function receive(result,submission){
@@ -156,7 +158,6 @@ export function createTaskEntry(deps){
             if(!p)more=true
           }
           if(!state.providerId)state.providerId=loaded.defaultProviderId??''
-          if(loaded.status!=='ready')error=loaded.reason?.message??'请先连接一个可用的执行者。'
         }catch{optionsReadFailed=true}
         finally{
           readingOptions=false
@@ -230,6 +231,11 @@ export function createTaskEntry(deps){
         else if(action==='cancel'){persist(state);dialog.close()}
         else if(action==='accepted'&&accepted){const result=accepted;dialog.close();void deps.onAccepted?.(result)}
         else if(action==='retry-options')void readOptions()
+        else if(action==='choose-provider'){
+          const details=/** @type {HTMLDetailsElement|null} */(dialog.querySelector('.task-entry-more'))
+          if(details){more=true;details.open=true}
+          /** @type {HTMLSelectElement|null} */(dialog.querySelector('[name="provider"]'))?.focus()
+        }
         else if(action==='recent'){state.selected=state.candidates.map((_,i)=>i);persist(state);render()}
         else if(button?.dataset.action==='choose-attachments'){
           const picker=document.createElement('input');picker.type='file';picker.multiple=true

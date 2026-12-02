@@ -468,10 +468,31 @@ it('requires an explicit executor change when the hinted project executor is una
   })})
   const pending = entry.open({text: '沿用项目执行者', projectPath: '/projects/example'}); await settle()
   expect(dialog.innerHTML).toContain('Claude 额度暂不可用')
+  expect(dialog.innerHTML).toContain('data-entry-action="choose-provider"')
   expect(JSON.parse(storage.getItem('cc.task-entry.window.v1')!).providerId).toBe('claude')
   dialog.submit(); await settle(); expect(drafts).toHaveLength(0)
   dialog.choose('provider', 'codex'); dialog.submit(); await settle(); await pending
   expect(drafts[0]?.providerId).toBe('codex')
+})
+
+it('does not present an available executor as selected when the default is missing', async () => {
+  const {createTaskEntry} = await import('./task-entry.js')
+  const entry = createTaskEntry({storage, invokeWorkbenchApi: api(async (_method, path) => {
+    if (path === '/v1/workbench/entry-options') return {
+      ...options(), status: 'needs_connection', defaultProviderId: null,
+      reason: {code: 'unavailable_provider', message: '默认执行者不可用'},
+    }
+  })})
+  const pending = entry.open({text: '保留这份要求'}); await settle()
+  expect(dialog.innerHTML).toContain('<option value="" selected disabled>请选择执行者</option>')
+  expect(dialog.innerHTML).toContain('data-entry-action="choose-provider"')
+  expect(dialog.innerHTML).toContain('默认执行者不可用')
+  expect(drafts).toHaveLength(0)
+  dialog.choose('provider', 'codex')
+  expect(dialog.innerHTML).not.toContain('默认执行者不可用')
+  expect(dialog.innerHTML).not.toContain('data-entry-action="choose-provider"')
+  dialog.submit(); await settle(); await pending
+  expect(drafts[0]).toMatchObject({text: '保留这份要求', providerId: 'codex'})
 })
 
 it('the independent-workspace checkbox (2026-10-07) only appears for a project and puts isolation on the target', async () => {
