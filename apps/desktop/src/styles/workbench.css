@@ -722,4 +722,4 @@
   justify-self: start;
 }
 
-:is(.wb-permission, .wb-question-form, .thing-waiting):focus { outline:1px solid var(--th-accent); outline-offset:-1px; }
+:is(.wb-permission, .wb-question-form, .thing-waiting .desk-waiting-card):focus { outline:1px solid var(--th-accent); outline-offset:-1px; }

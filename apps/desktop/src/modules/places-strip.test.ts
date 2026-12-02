@@ -503,3 +503,17 @@ it('opens the waiting request from its sidebar row, rather than selecting the la
   document.querySelector<HTMLButtonElement>('.place-row')!.click()
   expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'matter', id: 'a', requestId: 'req-1' })
 })
+
+it.each([true, false])('reports whether the inline permission decision was confirmed (ok=%s)', async ok => {
+  const waitingRoot = document.createElement('div')
+  mount(([, path]: unknown[]) => {
+    if (path === '/v1/matter/permission') {
+      if (!ok) throw new Error('offline')
+      return { ok: true }
+    }
+    return { places: [place('a', { waiting: { ...compactPermission, display: shortDisplay } })], version: 'v1' }
+  }, { waitingRoot })
+  await strip!.refresh()
+  waitingRoot.querySelector<HTMLButtonElement>('[data-place-decision="allow"]')!.click()
+  await expect.poll(() => document.getElementById('app-toast')?.textContent).toBe(ok ? '已允许这一步' : '暂时确认不了这一步的处理结果')
+})

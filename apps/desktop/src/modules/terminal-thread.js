@@ -113,9 +113,10 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   function applyDecisionFocus() {
     if (!decisionToFocus || pending()?.hash !== decisionToFocus || card.hidden || host.hidden) return
     decisionToFocus = undefined
-    card.tabIndex = -1
-    card.scrollIntoView({ block: 'nearest' })
-    card.focus({ preventScroll: true })
+    const decision = /** @type {HTMLElement} */ (find('.desk-waiting-card'))
+    decision.tabIndex = -1
+    decision.scrollIntoView({ block: 'nearest' })
+    decision.focus({ preventScroll: true })
   }
   const endedNote = /** @type {HTMLElement} */ (find('.thing-ended-note'))
   const saveDraft = bindTerminalDraft(id, input)
@@ -209,7 +210,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     const blocked = !session && !loaded ? '正在读取…' : terminalInputReason(session, who, !!request)
     input.disabled = locked || !!blocked
     input.ariaLabel = `对 ${who} 说`
-    input.placeholder = stopped ? 'CC 没在运行' : blocked || `接着对 ${who} 说…`
+    input.placeholder = stopped ? 'CC 没在运行' : blocked || '接着说…'
     send.disabled = stopped || !!blocked || sending || !!outgoing || !input.value.trim()
     stop.hidden = locked || !session?.run_id
     stop.disabled = stopping
@@ -439,8 +440,8 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       if (!alive) return
       answered = hash
       dismissedAt = Date.now()
-      setText(note, receipt.rule ? `好，${receipt.rule}。` : '')
-    } catch { if (alive && !readOnly()) setText(note, '尚未同步，请重试') }
+      setText(note, receipt.rule ? `好，${receipt.rule}。` : button.dataset.placeDecision === 'deny' ? '已选择先不做' : '已允许这一步')
+    } catch { if (alive && !readOnly()) setText(note, '暂时确认不了这一步的处理结果') }
     finally { deciding = false; if (alive) { reflect(); draw(); void refresh() } }
   }
   stop.onclick = async () => {

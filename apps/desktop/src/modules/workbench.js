@@ -236,8 +236,8 @@ export function renderTaskControls(status,continuation,archivedAt,native,live,dr
   const who=escapeWorkbenchHtml(live?.providerName??native?.providerName??live?.providerId??'执行者')
   const avatars=AGENTS.agentAvatarsHtml(live?.providerId?[live.providerId]:[])
   const html=renderTaskControlsBase(status,continuation,archivedAt,native,live)
-    .replace(/<label[^>]*for="wb-followup-text"[^>]*>[^<]*<\/label>/,()=>`<label class="wb-recipient" for="wb-followup-text">${avatars}<span>对 ${who} 说</span></label>`)
-    .replace(/placeholder="[^"]*"/g,()=>`placeholder="对 ${who} 说…"`)
+    .replace(/<label[^>]*for="wb-followup-text"[^>]*>[^<]*<\/label>/,()=>`<label class="wb-recipient" for="wb-followup-text">${avatars ? `<span aria-hidden="true">${avatars}</span>` : ''}<span>对 ${who} 说</span></label>`)
+    .replace(/placeholder="对 [^"]* 说…"/g,'placeholder="写下补充…"')
     .replace('</textarea>','</textarea>'+renderAttachmentComposer(draft,attachmentError))
   return draft?.attachments?.some(a=>a.status!=='ready')?html.replace(/type="submit"(?! disabled)/g,'type="submit" disabled'):html
 }
@@ -1854,9 +1854,12 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     if ((action === 'allow-permission' || action === 'deny-permission' || action === 'allow-task-permission' || action === 'remember-permission') && target.dataset.requestId) {
       const field = /** @type {HTMLTextAreaElement|null} */ (root.querySelector('[data-denial-reason="'+target.dataset.requestId+'"]'))
       const reason = action === 'deny-permission' ? field?.value.trim() : ''
-      return mutate(V1.workbench.permission, { id: controller.state.selectedId, requestId: target.dataset.requestId, decision: action === 'allow-task-permission' ? 'allow_task' : action === 'deny-permission' ? 'deny' : 'allow', ...(action === 'remember-permission' ? {remember:true} : {}), ...(reason ? {reason} : {}) }, undefined, result => {
+      const id = controller.state.selectedId
+      return mutate(V1.workbench.permission, { id, requestId: target.dataset.requestId, decision: action === 'allow-task-permission' ? 'allow_task' : action === 'deny-permission' ? 'deny' : 'allow', ...(action === 'remember-permission' ? {remember:true} : {}), ...(reason ? {reason} : {}) }, undefined, result => {
         const rule = /** @type {{rule?:string}} */ (result).rule
-        if (rule) showToast(`好，${rule}。`)
+        if (controller.state.selectedId !== id) return
+        showToast(rule ? `好，${rule}。` : action === 'deny-permission' ? '已选择先不做'
+          : action === 'allow-task-permission' ? '已允许这项任务中的同类命令' : '已允许这一步')
       })
     }
     if (action === 'copy-wechat-command' && controller.state.selectedId) { try { await navigator.clipboard.writeText(`任务 ${controller.state.selectedId}`) } catch { fail(new Error('复制不了，请手动选中任务编号。')) } return }

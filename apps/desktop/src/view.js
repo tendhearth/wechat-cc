@@ -724,6 +724,7 @@ export function showToast(msg) {
   if (!el) {
     el = document.createElement("div")
     el.id = "app-toast"
+    el.setAttribute("role", "status")
     document.body.appendChild(el)
   }
   el.textContent = msg

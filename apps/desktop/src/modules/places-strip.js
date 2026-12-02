@@ -8,7 +8,7 @@
 // 等你批准的,窄窗在行上答,宽窗在置顶卡片答;「去回答」打开那一件。
 // 点一行 = 把下面的说话筛成这个地方;再点一次回到全部。
 import {V1,v1} from '../daemon-client.js'
-import {escapeHtml} from '../view.js'
+import {escapeHtml, showToast} from '../view.js'
 import {deskSituation, deskSpeakerHtml, waitingOfflineNoteHtml} from './desk-page.js'
 import {focusTerminalFromButton, terminalFocusHtml} from './terminal-waiting.js'
 import {permissionCwd} from '../generated/permission-display.js'
@@ -410,8 +410,13 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
       }
       acting = true
       waitingRoot?.querySelectorAll('[data-place-decision]').forEach(b => b.setAttribute('disabled', ''))
-      try { await v1(call, V1.workbench.permission, { body: { id: place.waiting.matterId, requestId: place.waiting.requestId, decision } }) }
-      catch { /* 下次刷新照旧 */ } finally {
+      try {
+        const receipt = await v1(call, V1.workbench.permission, { body: { id: place.waiting.matterId, requestId: place.waiting.requestId, decision } })
+        if (receipt?.ok !== true) throw Error('permission_receipt_unknown')
+        if (alive) showToast(decision === 'allow' ? '已允许这一步' : '已选择先不做')
+      } catch {
+        if (alive) showToast('暂时确认不了这一步的处理结果')
+      } finally {
         await refreshAfterWrite()
         acting = false
         reflectWaitingAvailability()
