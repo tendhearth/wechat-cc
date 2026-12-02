@@ -20,7 +20,9 @@ describe('B3 setting and memory contract', () => {
     expect(root.textContent).toContain('最近的决定')
     expect(root.textContent).not.toContain('Claude 的最近决策')
     const drawer = doc.querySelector('#settings-drawer')!
-    expect([...drawer.querySelectorAll('.drawer-section > h3')].map(node => node.textContent)).toEqual(['家里的电脑', '偏好', '实验', '项目管理', 'Pro 会员'])
+    expect([...drawer.querySelectorAll('.drawer-body > .drawer-section')].map(node => node.querySelector('h3')?.textContent ?? node.id))
+      .toEqual(['微信', 'CC 用什么', '手机', '谁能找 CC', 'account-setting', '偏好', '实验', '项目管理', 'Pro 会员'])
+    expect(drawer.querySelector('#account-setting')!.hasAttribute('hidden')).toBe(true)
     const confirm = drawer.querySelector('.settings-confirm')!
     expect(confirm.textContent).toContain('停止这台电脑上的 CC')
     expect([...confirm.querySelectorAll('button')].map(node => node.textContent)).toEqual(['取消', '断开连接'])
@@ -29,7 +31,7 @@ describe('B3 setting and memory contract', () => {
     const template = document.createElement('template')
     template.innerHTML = html
     const scopes = ['#settings-drawer', '[data-pane="memory"]', '.now-connections']
-    const controls = scopes.flatMap(scope => [...template.content.querySelectorAll(`${scope} summary, ${scope} button[aria-expanded]:not([aria-haspopup="menu"])`)])
+    const controls = scopes.flatMap(scope => [...template.content.querySelectorAll(`${scope} summary, ${scope} button[aria-expanded]:not([aria-haspopup="menu"], #settings-brain)`)])
     // Dynamic memory summaries are part of the same contract, including nested raw files and source evidence.
     for (const file of ['memory.js', 'memory-evidence.js', 'dashboard.js']) {
       const source = readFileSync(`apps/desktop/src/modules/${file}`, 'utf8')
@@ -70,11 +72,15 @@ describe('B3 setting and memory contract', () => {
       expect(menu?.hasAttribute('hidden')).toBe(true)
     }
   })
-  it('keeps the fact heading simple and the connected user at group-label level', () => {
+  it('keeps headings simple and the controls with their settings groups', () => {
     const template = document.createElement('template')
     template.innerHTML = html
     expect(template.content.querySelector('.memory-facts-head p')).toBeNull()
-    expect(template.content.querySelector('.moment-users h3')!.textContent).toBe('当前连接中的用户')
+    const group = (id: string) => template.content.querySelector(`[aria-labelledby="${id}"]`)!
+    expect(group('settings-people-heading').querySelector('#accounts-current + #accounts-subhead + #accounts-body')).not.toBeNull()
+    expect(group('settings-brain-heading').querySelectorAll('.drawer-row .provider-switch')).toHaveLength(3)
+    expect(group('settings-phone-heading').querySelector('.drawer-row #open-phone-settings')).not.toBeNull()
+    expect(group('settings-wechat-heading').querySelector('.connection-checks + #dash-connection-options')).not.toBeNull()
   })
   it('loads its scoped stylesheet and resolves every appearance variable from the generated B1 contract', () => {
     expect(html).toContain('./styles/settings-memory.css')

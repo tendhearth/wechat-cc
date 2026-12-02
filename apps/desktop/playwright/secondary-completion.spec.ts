@@ -9,7 +9,7 @@ async function shot(page: import('@playwright/test').Page, name: string) {
 const ready = () => ({ ok: true, state: 'ready', url: `https://relay.tendhearth.com/pset/#id=r${'a'.repeat(26)}&t=t${'0'.repeat(32)}&p=%2Fset`, expires_at: Date.now() + 600_000, check_code: 'USZ-YAY' })
 // Rust render_qr_svg dimensions; the dry shim's 77px placeholder hides overflow.
 const nativeQr = '<svg xmlns="http://www.w3.org/2000/svg" width="220" height="220" viewBox="0 0 220 220"><rect width="220" height="220" fill="white"/><path d="M20 20H80V80H20Z M140 20H200V80H140Z M20 140H80V200H20Z" fill="black"/></svg>'
-const serviceSwitch = '#accounts-current .provider-switch'
+const serviceSwitch = '#settings-brain'
 async function boot(page: import('@playwright/test').Page, shimUrl: string) {
   await page.goto(shimUrl)
   await page.waitForFunction(() => !!document.documentElement.dataset.mode && document.documentElement.dataset.mode !== 'loading')
@@ -88,8 +88,7 @@ test('service menu survives the real background refresh and returns keyboard foc
   await reveal(page, serviceSwitch)
   await page.locator(serviceSwitch).click()
   await expect(page.locator('#provider-menu')).toBeVisible()
-  // The production doctor interval is 5s; a rebuilt account row used to detach
-  // the opener while a keyboard user was still choosing a service.
+  // A doctor poll can arrive while a keyboard user is choosing a service.
   await page.waitForTimeout(5500)
   await page.setViewportSize({ width: 900, height: 280 })
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(null))))

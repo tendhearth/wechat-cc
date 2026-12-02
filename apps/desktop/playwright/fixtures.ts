@@ -94,7 +94,7 @@ export async function clickNav(page: import('@playwright/test').Page, pane: stri
 }
 
 /**
- * 点一个可能藏在折叠 `<details>` 或「连接与设置」抽屉里的元素:先把它所有 <details> 祖先展开,
+ * 点一个可能藏在折叠 `<details>` 或「设置」抽屉里的元素:先把它所有 <details> 祖先展开,
  * 在抽屉里就先点开抽屉,再点。
  */
 export async function reveal(page: import('@playwright/test').Page, selector: string): Promise<void> {
@@ -105,7 +105,7 @@ export async function reveal(page: import('@playwright/test').Page, selector: st
   await target.evaluate(el => {
     for (let d = el.closest('details'); d; d = d.parentElement?.closest('details') ?? null) d.open = true
   })
-  // 2026-10-01 起重连 / 测试 / 状态自检与用户卡片住在「连接与设置」抽屉的「连接」段:和用户一样先点开抽屉。
+  // 和用户一样先点开设置抽屉。
   const inDrawer = await page.locator(selector).first().evaluate(el => !!el.closest('#settings-drawer'))
   if (inDrawer && !(await page.locator('#settings-drawer').evaluate(el => el.classList.contains('is-open')))) {
     if(await page.locator('.topbar-more').getAttribute('open')===null)await page.locator('.topbar-more summary').click()
