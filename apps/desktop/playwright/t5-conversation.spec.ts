@@ -82,11 +82,13 @@ test('confirming an input method candidate keeps the unsent CC draft', async ({ 
   await expect(page.locator('#converse-scroll')).toContainText('正在核对备份。')
   const input = page.locator('#converse-input')
   await input.fill('等选好字再发')
-  await input.evaluate(element => {
+  const candidateCanCommit = await input.evaluate(element => {
     element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
-    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    const defaultAllowed = element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
     element.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+    return defaultAllowed
   })
+  expect(candidateCanCommit).toBe(true)
   await expect(input).toHaveValue('等选好字再发')
   expect(sent).toEqual([])
   await input.press('Enter')
