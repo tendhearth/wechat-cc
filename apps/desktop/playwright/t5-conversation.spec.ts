@@ -71,7 +71,15 @@ test('confirming an input method candidate keeps the unsent CC draft', async ({ 
     sent.push(request.args.text)
     return route.fulfill({ json: { result: { reply: '已收到。' } } })
   })
+  await page.route('**/v1/matter/owner-chat/window**', route => route.fulfill({ json: {
+    messages: sent.length ? [
+      { kind: 'user', text: sent[0], createdAt: 2, messageId: 'typed' },
+      { kind: 'text', text: '已收到。', createdAt: 3, messageId: 'reply' },
+    ] : [{ kind: 'text', text: '正在核对备份。', createdAt: 1, messageId: 'history' }],
+    anchor: null, earlier: null, later: null,
+  } }))
   await page.goto(shimUrl)
+  await expect(page.locator('#converse-scroll')).toContainText('正在核对备份。')
   const input = page.locator('#converse-input')
   await input.fill('等选好字再发')
   await input.evaluate(element => {
