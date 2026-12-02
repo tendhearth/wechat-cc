@@ -6,7 +6,7 @@
 // 一行三样:名字、一句现状、时间。不给状态起名字,只用三样人人会读的:
 //   圆点 = 它在等你;没看过的那一句用墨色,看过后用次墨色;时间「现在」= 在干。
 // 等你批准的,窄窗在行上答,宽窗在置顶卡片答;「去回答」打开那一件。
-// 点一行 = 把下面的说话筛成这个地方;再点一次回到全部。
+// 点待定行直达原请求，其他行打开这个地方。
 import {V1,v1} from '../daemon-client.js'
 import {escapeHtml, showToast} from '../view.js'
 import {deskSituation, deskSpeakerHtml, waitingOfflineNoteHtml} from './desk-page.js'

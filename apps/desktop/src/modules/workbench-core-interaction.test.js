@@ -204,3 +204,15 @@ it('opens the exact waiting request for the current task without focusing an app
  expect(focusWorkbenchDecision(root,'A','selected')).toBe(true)
  expect(document.activeElement).toBe(question)
 })
+
+it('keeps keyboard focus on the exact request card when fresh task content is painted', async () => {
+ const f=await pageFixture()
+ expect(focusWorkbenchDecision(f.root,'A','p2')).toBe(true)
+ expect(document.activeElement).toBe(f.root.querySelectorAll('.wb-permission')[1])
+ f.controller.state.detail.events.push({...event('新内容'),id:'fresh'})
+ f.controller.paint(true)
+ const active=document.activeElement
+ expect(active).toBe(f.root.querySelectorAll('.wb-permission')[1])
+ expect(active.querySelector('[data-request-id="p2"]')).not.toBeNull()
+ expect(f.invokeWorkbenchApi.mock.calls.every(([method])=>method==='GET')).toBe(true)
+})
