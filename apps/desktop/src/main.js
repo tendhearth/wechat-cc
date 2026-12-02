@@ -86,6 +86,7 @@ import { createTaskListReader } from "./modules/task-list-reader.js"
 import { createTaskEntry } from "./modules/task-entry.js"
 import { refreshPostcardAlbum } from "./modules/postcard-album.js"
 import { createDeskSearch } from './modules/desk-search.js'
+import { focusWorkbenchDecision } from "./modules/workbench-permission-focus.js"
 import { initWorkbenchPage, stopWorkbenchPolling, openWorkbenchTask, getViewedWorkbenchTaskId, setWorkbenchDocked } from "./modules/workbench.js"
 import { isCurrentWorkbenchPane } from "./modules/workbench-navigation.js"
 import { createWorkbenchAttentionPoller } from "./modules/workbench-attention.js"
@@ -165,17 +166,24 @@ function openThing({place,item,direct}, terminal) {
 let preserveNavigationFocus = false
 /** @type {(() => void)|undefined} */ let restoreDeskConversation
 
-/** @param {DeskDetail} item */
-async function openDeskDetail(item) {
+/** @param {DeskDetail} item @param {string} [requestId] */
+async function openDeskDetail(item, requestId) {
   const destination = findThing(item)
   if (destination) {
     openThing(destination)
     document.getElementById('thing-name')?.focus({preventScroll:true})
+    if (requestId) thingThread?.focusDecision(requestId)
     recordDeskNavigation?.()
     return
   }
   if (document.body.dataset.pane === 'thing') switchPane('overview')
-  if (await rosterDock?.open(item)) recordDeskNavigation?.()
+  if (await rosterDock?.open(item)) {
+    if (requestId && item.kind === 'matter' && getViewedWorkbenchTaskId() === item.id) {
+      const workbench = document.getElementById('conversation-matter-layer')
+      if (workbench) focusWorkbenchDecision(workbench, item.id, requestId)
+    }
+    recordDeskNavigation?.()
+  }
 }
 
 /** @param {string} id @param {boolean} [standingGoal] */
@@ -2433,7 +2441,7 @@ async function boot() {
         if (document.body.dataset.pane !== 'thing') { rosterDock?.close(); switchPane('thing') }
         thingThread?.open(place)
       },
-      onOpen:target=>target.kind==='terminal'?deps.onOpenTerminal(target.id):deps.onOpenMatter(target.id),
+      onOpen:({kind,id,requestId})=>openDeskDetail({kind,id},requestId),
       // 左栏和收起按钮共用 CC 的等待计数。
       onPlaces:places=>{
         updateConversationPlaces(places)

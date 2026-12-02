@@ -110,7 +110,7 @@ export function renderPlacesHtml(places, { selected, stale, now, popover = true 
  *   root: HTMLElement,
  *   call: (method:any, path:string, body?:any, opts?:any) => Promise<any>,
  *   onSelect: (place: Place | null) => void,
- *   onOpen: (target: {kind:'matter'|'terminal', id:string}) => unknown,
+ *   onOpen: (target: {kind:'matter'|'terminal', id:string, requestId?:string}) => unknown,
  *   onSituation?: (text:string, stale:boolean) => void,
  *   onPlaceMap?: (enabled: boolean) => void,
  *   onPlaces?: (places: Place[]) => void,
@@ -319,6 +319,16 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     if (place?.unseen) for (const id of place.matterIds.slice(0, 20)) void v1(call, V1.matter.seen, { body: { id, surface: 'desktop' } }).catch(() => {})
   }
 
+  /** @param {Place} place */
+  function waitingTarget(place) {
+    const waiting = place.waiting
+    if (!waiting) return
+    const request = waiting.requestId ? { requestId: waiting.requestId } : {}
+    if (waiting.kind === 'terminal' && waiting.sessionId) return { kind: /** @type {const} */ ('terminal'), id: waiting.sessionId, ...request }
+    if (waiting.matterId) return { kind: /** @type {const} */ ('matter'), id: waiting.matterId, ...request }
+    if (waiting.sessionId) return { kind: /** @type {const} */ ('terminal'), id: waiting.sessionId, ...request }
+  }
+
   /** @param {Event} event */
   async function click(event) {
     const target = event.target instanceof Element ? event.target : null
@@ -382,7 +392,14 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
       if (target.closest('.place-actions')) closeActions()
       return
     }
-    if (target.closest('.place-row')) { select(place); return }
+    if (target.closest('.place-row')) {
+      const waiting = stale ? undefined : waitingTarget(place)
+      if (waiting?.requestId) {
+        markSeen(place)
+        await onOpen(waiting)
+      } else select(place)
+      return
+    }
     if (waitingRoot?.contains(target) && target.closest('.place-ask, .approval-more')
       && root.ownerDocument.documentElement.hasAttribute('data-desk-cc-stopped')) return
     const decision = target.closest('[data-place-decision]')?.getAttribute('data-place-decision')
@@ -403,9 +420,8 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     }
     if (target.closest('[data-place-open]') && place.waiting) {
       markSeen(place)
-      const w = place.waiting
-      if (w.matterId) await onOpen({ kind: 'matter', id: w.matterId })
-      else if (w.sessionId) await onOpen({ kind: 'terminal', id: w.sessionId })
+      const waiting = waitingTarget(place)
+      if (waiting) await onOpen(waiting)
       return
     }
     const move = target.closest('[data-place-move]')?.getAttribute('data-place-move')

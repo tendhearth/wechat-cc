@@ -109,6 +109,14 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   const stop = /** @type {HTMLButtonElement} */ (find('.thing-compose-status button'))
   const note = find('.thing-compose-status [role=status]')
   const recipient = find('.converse-recipient')
+  /** @type {string|undefined} */ let decisionToFocus
+  function applyDecisionFocus() {
+    if (!decisionToFocus || pending()?.hash !== decisionToFocus || card.hidden || host.hidden) return
+    decisionToFocus = undefined
+    card.tabIndex = -1
+    card.scrollIntoView({ block: 'nearest' })
+    card.focus({ preventScroll: true })
+  }
   const endedNote = /** @type {HTMLElement} */ (find('.thing-ended-note'))
   const saveDraft = bindTerminalDraft(id, input)
   /** @type {Activity[]} */ let items = []
@@ -207,6 +215,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     stop.disabled = stopping
     setText(stop, confirmed && confirmed === session?.run_id ? '再点一次，确认停止' : '停止这一轮')
     restore()
+    applyDecisionFocus()
   }
 
   /** @param {boolean} prepend */
@@ -455,6 +464,9 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   return {
     reflect() { reflect(); if (readOnly()) draw() },
     refresh,
+    /** @param {string} requestId */
+    focusDecision(requestId) { decisionToFocus = requestId; applyDecisionFocus() },
+    clearDecisionFocus() { decisionToFocus = undefined },
     refreshRecap() {
       recapVersion++
       recap = undefined

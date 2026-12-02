@@ -2,7 +2,7 @@
 import {afterEach,describe,expect,it,vi} from 'vitest'
 import {patchLiveTimeline,clearLiveTimelinePatches,hasLiveTimelineInteraction} from './workbench-live.js'
 import {renderWorkbenchMarkdown} from './workbench-markdown.js'
-import {permissionControlId} from './workbench-permission-focus.js'
+import {focusWorkbenchDecision,permissionControlId} from './workbench-permission-focus.js'
 import {workbenchTimelineEventId} from './workbench-timeline.js'
 
 const event=text=>({id:'1',taskId:'A',kind:'text',text,createdAt:1})
@@ -190,4 +190,17 @@ describe('workbench page interaction through actual controls',()=>{
   await f.push([event('初始回复\n\n第二条内容\n\n之后仍继续跟随')])
   expect(f.content().scrollTop).toBe(1000);expect(f.root.querySelector('.wb-reading-bar').hidden).toBe(true)
  })
+})
+
+it('opens the exact waiting request for the current task without focusing an approval button',()=>{
+ document.body.innerHTML=`<div id="fixture">
+  <article class="wb-permission"><button data-action="deny-permission" data-owner-task="B" data-request-id="selected">先不做</button></article>
+  <article class="wb-permission"><button data-action="deny-permission" data-owner-task="A" data-request-id="first">先不做</button></article>
+  <form class="wb-question-form" data-owner-task="A" data-request-id="selected" data-action="answer-question"><textarea></textarea></form>
+ </div>`
+ const root=document.getElementById('fixture'),question=root.querySelector('form')
+ expect(focusWorkbenchDecision(root,'A','missing')).toBe(false)
+ expect(document.activeElement).toBe(document.body)
+ expect(focusWorkbenchDecision(root,'A','selected')).toBe(true)
+ expect(document.activeElement).toBe(question)
 })

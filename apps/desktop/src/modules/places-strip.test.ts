@@ -369,7 +369,7 @@ it.each([
   const open = waitingRoot.querySelector<HTMLButtonElement>('.place-ask [data-place-open]')!
   expect(open.textContent).toBe('打开看全再定')
   open.click()
-  expect(onOpen).toHaveBeenCalledWith(fields.kind === 'terminal' ? { kind: 'terminal', id: 't1' } : { kind: 'matter', id: 'a' })
+  expect(onOpen).toHaveBeenCalledWith(fields.kind === 'terminal' ? { kind: 'terminal', id: 't1' } : { kind: 'matter', id: 'a', requestId: 'req-1' })
   expect(calls.some(call => call[1] === '/v1/matter/permission')).toBe(false)
   if (fields.showSnapshotNotice)
     expect(waitingRoot.querySelector('.wb-permission-snapshot')?.textContent).toBe('预览是批准时的快照，运行以当时内容为准。允许仅限本请求、本轮和这一次调用；脚本及运行时依赖可能变化。')
@@ -441,7 +441,7 @@ it('紧凑操作块的命令和路径都是文字，剩余行打开原事项', a
   const more = waitingRoot.querySelector<HTMLButtonElement>('.approval-more')!
   expect(more.textContent).toBe('还有 1 行')
   more.click()
-  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'matter', id: 'a' })
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'matter', id: 'a', requestId: 'req-1' })
 })
 
 it.each([
@@ -494,4 +494,12 @@ it('终端等待卡只给可聚焦的本机会话显示「到终端」，窗口�
   await expect.poll(() => waitingRoot.querySelector('.terminal-focus [role=status]')?.textContent).toBe('找不到那个窗口了')
   expect(call.mock.calls).toContainEqual(['POST', '/v1/cli/focus', { session_id: 't1' }])
   expect(button()?.disabled).toBe(false)
+})
+
+
+it('opens the waiting request from its sidebar row, rather than selecting the last session', async () => {
+  const { onOpen } = mount({ places: [place('a', { waiting: compactPermission })], version: 'v1' })
+  await strip!.refresh()
+  document.querySelector<HTMLButtonElement>('.place-row')!.click()
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'matter', id: 'a', requestId: 'req-1' })
 })

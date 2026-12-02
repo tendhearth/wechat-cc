@@ -90,7 +90,7 @@ test('一次会话直接读原话；重复点击不取消，回 CC 草稿还在�
   await expect(thread(page).locator('.thing-agent')).toHaveText('Codex')
   await expect(thread(page).locator('.thing-state')).toHaveText('停着')
   await expect(page.getByRole('button',{name:'回到全部',exact:true})).toHaveCount(0)
-  await expect(terminal(page).locator('.converse-recipient')).toHaveText('Codex ›')
+  await expect(terminal(page).locator('.converse-recipient')).toHaveText('对 Codex 说')
   await expect(terminal(page).locator('textarea')).toHaveAttribute('placeholder','接着对 Codex 说…')
   await select(page,'花园')
   await expect(thread(page)).toBeVisible()
@@ -267,6 +267,7 @@ for (const {label, options} of [
     }
     const card = terminal(page).locator('.thing-waiting')
     await expect(card.locator('.approval-command')).toBeVisible()
+    await expect(card).toBeFocused()
     await expect(card.getByRole('button',{name:'允许这一步',exact:true})).toHaveCount(0)
     await expect(card.getByText(needsTerminal,{exact:true})).toBeVisible()
     // 原因写在「不允许」旁边,不用在卡片里滚就看得见。
