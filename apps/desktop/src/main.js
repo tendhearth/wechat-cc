@@ -2144,7 +2144,7 @@ function mountDeskHistory(strip, signal) {
     }, { signal })
   }
   document.addEventListener('keydown', event => {
-    if (!available()) return
+    if (!available() || (event.key === 'Escape' && isSettingsOpen())) return
     if (!event.defaultPrevented && !event.isComposing && event.keyCode !== 229) {
       const shortcut = !event.altKey && !event.shiftKey && event.metaKey === mac && event.ctrlKey === !mac
         && event.key.toLowerCase() === 'k'
