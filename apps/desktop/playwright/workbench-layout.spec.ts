@@ -112,6 +112,8 @@ test('workbench stays readable at a narrow desktop width with no horizontal over
 test('search tabs to filters and opens the selected result with the arrow keys',async({page,shimUrl,shim})=>{
   await page.setViewportSize({width:900,height:900})
   await routePlaces(page,[askingPlace('作品集','deadbeef')])
+  await page.route('**/v1/terminal/search?*',route=>route.fulfill({json:{hits:[]}}))
+  await page.route('**/v1/matter/owner-chat/window?*',route=>route.fulfill({json:{messages:[]}}))
   await setup(page,shimUrl,shim)
   const field = page.locator('#wb-search')
   await field.fill('作品集')
