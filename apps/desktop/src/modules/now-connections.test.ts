@@ -117,7 +117,7 @@ describe('capabilities (2026-10-06)', () => {
         { id: 'brain', name: '大脑', state: 'ok', code: 'brain.ok', reason: '在用 Claude。', action: { label: 'x', where: 'settings' } },
       ] } as never
     const v = connectionsView(s)
-    expect(v.headline).toEqual({ dot: 'bad', text: '1 件事要你处理' })
+    expect(v.headline).toEqual({ dot: 'bad', text: '1 个连接问题' })
     expect(v.capabilities.map((c: { dot: string }) => c.dot)).toEqual(['bad', 'warn', 'ok'])
     expect(v.capabilities[0]!.action).toMatchObject({ url: 'x-apple.systempreferences:x' })
     expect(v.capabilities[2]!.action).toBeNull()
@@ -215,7 +215,7 @@ it('puts only owner actions under the attention count and keeps healthy sources 
   ] })
   await mountNowConnections({ host, call: vi.fn().mockResolvedValue(data) }).refresh()
   const attention = host.querySelector('.nc-needs-you')!
-  expect(attention.querySelector('summary')?.textContent).toBe('1 件事要你处理')
+  expect(attention.querySelector('summary')?.textContent).toBe('1 个连接问题')
   expect(attention.querySelectorAll('.nc-row')).toHaveLength(1)
   expect(attention.textContent).toContain('请重新扫码')
   expect(attention.textContent).not.toContain('知识库')

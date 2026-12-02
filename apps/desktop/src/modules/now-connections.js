@@ -53,7 +53,7 @@ export function connectionsView(s, opts = {}) {
   const count = sources.filter(x => x.dot === worst).length
   const badSources = sources.filter(x => x.dot === 'bad').length
   const capWorst = needsYou ? 'bad' : fallback && worst !== 'bad' ? 'warn' : null
-  const text = needsYou ? `${needsYou} 件事要你处理`
+  const text = needsYou ? `${needsYou} 个连接问题`
     : capWorst === 'warn' ? `${fallback} 项在凑合着用`
     : worst === 'bad' ? (badSources === 0 ? `${offline} 台电脑不在线` : `${badSources} 项没加载`)
     : worst === 'warn' ? `${count} 项有点旧`
