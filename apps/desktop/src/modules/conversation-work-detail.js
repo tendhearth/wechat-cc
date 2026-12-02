@@ -137,6 +137,10 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
       }
       send.disabled=!session||session.stale||(!session.live_window&&session.status!=='idle')
       stop.hidden=!session?.run_id
+      if(confirmed && confirmed!==session?.run_id){
+        confirmed=''
+        stop.textContent='停止这一轮'
+      }
       summary.textContent=session?.pending&&!session.pending.actionable?'这一步在原终端等你':session?.last_summary??'尚未同步'
       renderDecision()
       requestId=undefined
