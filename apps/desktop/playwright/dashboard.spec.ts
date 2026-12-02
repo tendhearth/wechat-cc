@@ -699,8 +699,10 @@ test('connection shortcut opens the conversation model; settings list other defa
   await expect(global).toBeFocused()
   const trigger = page.locator('#settings-owner-model')
   await expect(trigger).toContainText('owner-1')
+  const defaults = page.locator('#provider-model-settings')
+  await expect(defaults).not.toHaveAttribute('open', '')
   const columns = await page.getByRole('region', { name: 'CC 用什么' }).evaluate(group =>
-    [...group.querySelectorAll('button.provider-switch')].map(button => {
+    [...group.querySelectorAll(':scope > .model-setting button.provider-switch')].map(button => {
       const label = group.querySelector(`#${button.getAttribute('aria-labelledby')!.split(' ')[0]}`)!
       return [label.getBoundingClientRect().left, button.getBoundingClientRect().right]
     }))
@@ -718,8 +720,6 @@ test('connection shortcut opens the conversation model; settings list other defa
   await menu.getByRole('menuitemradio', { name: /跟随大脑的默认模型/ }).click()
   await expect(page.locator('#settings-owner-model-status')).toContainText('已保存')
   await expect(page.locator('#settings-model')).toContainText('claude-1')
-  const defaults = page.locator('#provider-model-settings')
-  await expect(defaults).not.toHaveAttribute('open', '')
   expect(agyQueries).toEqual([])
   await defaults.getByText('各服务的默认模型').click()
   const agy = defaults.locator('button[aria-controls="provider-model-agy-menu"]')
