@@ -3,7 +3,7 @@ import { V1, v1 } from '../daemon-client.js'
 import { executorSettingsLabel } from './executor-names.js'
 
 /** @typedef {{ id:string, displayName:string, description?:string }} Model */
-/** @typedef {{ provider:string, model:string|null, cliLabel?:string, canClear?:false, catalog?:{ models:Model[] }, scope?:'conversation'|'owner-provider', chatId?:string, providerModel?:string|null, defaultSource?:'CODEX_MODEL', defaultModel?:string, change?:{ pending?:true, error?:string } }} ModelSettings */
+/** @typedef {{ provider:string, model:string|null, cliLabel?:string, canClear?:false, providers?:string[], manual?:true, catalog?:{ models:Model[] }, scope?:'conversation'|'owner-provider', chatId?:string, providerModel?:string|null, defaultSource?:'CODEX_MODEL', defaultModel?:string, change?:{ pending?:true, error?:string } }} ModelSettings */
 const resumeError = '没能清除旧会话的续接记录，请再试一次。'
 
 /** @param {{host:HTMLElement, call:(method:'GET'|'POST', path:string, body?:Record<string,unknown>)=>Promise<unknown>, owner?:boolean, isOpen?:()=>boolean, onSaved?:()=>void}} o */
@@ -14,6 +14,12 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
   const menu = /** @type {HTMLElement} */ (host.querySelector('[role="menu"]'))
   const description = /** @type {HTMLElement} */ (host.querySelector('[data-model-description]'))
   const status = /** @type {HTMLElement} */ (host.querySelector('[role="status"]'))
+  const providerPicker = /** @type {HTMLSelectElement|null} */ (host.querySelector('[data-model-provider]'))
+  const providerRow = /** @type {HTMLElement|null} */ (host.querySelector('[data-model-provider-row]'))
+  const manualForm = /** @type {HTMLFormElement|null} */ (host.querySelector('[data-model-manual]'))
+  const manualInput = manualForm?.querySelector('input')
+  const manualSave = manualForm?.querySelector('button')
+  /** @type {string|undefined} */ let chosenProvider
   /** @type {ModelSettings|null} */ let saved = null
   /** @type {string|undefined} */ let expectedProvider
   /** @type {ReturnType<typeof setTimeout>|undefined} */ let timer
@@ -45,7 +51,24 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
     chip.textContent = selected?.displayName ?? ''
     const executor = saved.cliLabel ?? executorSettingsLabel(saved.provider)
     label.textContent = saved.scope === 'conversation' ? '对话模型' : saved.scope === 'owner-provider' ? `${executor} 模型` : '模型'
-    trigger.disabled = saving || !!saved.change?.pending
+    trigger.disabled = saving || !!saved.change?.pending || !!saved.manual
+    if (providerPicker && saved.providers) {
+      const providers = [...new Set([...saved.providers, saved.provider])]
+      providerPicker.replaceChildren(...providers.map(id => {
+        const option = document.createElement('option')
+        option.value = id
+        option.textContent = executorSettingsLabel(id)
+        return option
+      }))
+      providerPicker.value = saved.provider
+      providerPicker.hidden = providers.length < 2
+      if (providerRow) providerRow.hidden = providerPicker.hidden
+    }
+    if (manualForm && manualInput && manualSave) {
+      manualForm.hidden = !saved.manual
+      manualInput.value = saved.model ?? ''
+      manualInput.disabled = manualSave.disabled = !!saved.change?.pending
+    }
     description.textContent = saved.scope === 'conversation'
       ? (saved.model ? `这段对话固定用 ${modelName(saved.model)}` : `这段对话跟随 ${executor} 的默认模型`)
       : selected?.description ?? ''
@@ -85,17 +108,21 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
     if (!polling) {
       close()
       trigger.disabled = true
+      if (manualForm) manualForm.hidden = true
       status.textContent = '正在读取模型…'
       if (owner && provider) host.hidden = false
     }
     try {
       const next = /** @type {ModelSettings} */ (await v1(call, V1.model.get, { query: {
-        catalog: '1', ...(owner ? { scope: 'owner' } : {}), ...(polling ? { status: '1' } : {}),
+        catalog: '1', ...(owner ? { scope: 'owner' } : chosenProvider ? { provider: chosenProvider } : {}), ...(polling ? { status: '1' } : {}),
       } }))
       if (mine !== revision) return
       if (!next?.provider || (next.model !== null && typeof next.model !== 'string')) throw new Error('invalid_model_settings')
       if (owner && (!next.scope || (provider && provider !== next.provider))) throw new Error('provider_changed')
-      saved = polling && saved?.provider === next.provider ? { ...next, catalog: saved.catalog } : next
+      if (!owner && chosenProvider && chosenProvider !== next.provider) throw new Error('provider_changed')
+      saved = polling && saved?.provider === next.provider
+        ? { ...next, catalog: saved.catalog, providers: saved.providers }
+        : next
       host.hidden = owner && !provider && !(next.scope === 'conversation' && next.model) && !next.change
       status.textContent = next.change?.error ? resumeError : next.change?.pending ? pendingText()
         : wasPending && polling ? '已保存' : ''
@@ -120,18 +147,20 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
     return `这一轮说完后换成 ${name}`
   }
 
-  /** @param {Model} option */
-  async function save(option) {
-    if (!saved || saving || trigger.disabled) return
+  /** @param {Model} option @param {boolean} [manual] */
+  async function save(option, manual = false) {
+    if (!saved || saving || (manual ? manualForm?.hidden || !saved.manual || saved.change?.pending : trigger.disabled)) return
     const { provider, scope, chatId } = saved
     const model = option.id || null
     if (model === saved.model && !saved.change?.error) return
     saving = true
+    if (providerPicker) providerPicker.disabled = true
+    if (manualInput && manualSave) manualInput.disabled = manualSave.disabled = true
     trigger.setAttribute('aria-disabled', 'true')
     status.textContent = '正在保存…'
     try {
       const result = /** @type {{ok?:boolean, provider?:string, model?:string|null, pending?:true, error?:string}} */ (
-        await v1(call, V1.model.set, { query: { settings: '1' }, body: { provider, model, ...(scope ? { scope, chatId } : {}) } }))
+        await v1(call, V1.model.set, { query: { settings: '1' }, body: { provider, model, ...(scope ? { scope, chatId } : chosenProvider || manual ? { scope: /** @type {const} */ ('provider') } : {}) } }))
       if (result?.error) throw new Error(result.error)
       if (result?.ok !== true || result?.provider !== provider || result?.model !== model) throw new Error('model_not_saved')
       saved = { ...saved, model, change: result.pending ? { pending: true } : undefined }
@@ -143,9 +172,11 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
         : code.includes('model_not_in_catalog') ? '这个模型已不在可选列表里，请重新打开设置。'
         : code.includes('model_catalog_unavailable') ? '暂时读不到模型列表，请再试一次。'
         : code.includes('model_change_pending') ? '还有模型在等这一轮结束，请稍后再试。'
+        : code.includes('invalid_model_id') ? '请输入有效的模型 ID。'
         : '没能保存模型'
     } finally {
       saving = false
+      if (providerPicker) providerPicker.disabled = false
       trigger.removeAttribute('aria-disabled')
       render()
       schedule()
@@ -165,6 +196,15 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
     const buttons = choices()
     ;(buttons.find(button => button.getAttribute('aria-checked') === 'true') ?? buttons[0])?.focus()
   }
+  providerPicker?.addEventListener('change', () => {
+    chosenProvider = providerPicker.value
+    void refresh()
+  })
+  manualForm?.addEventListener('submit', event => {
+    event.preventDefault()
+    const id = manualInput?.value.trim()
+    if (id) void save({ id, displayName: id }, true)
+  })
   trigger.addEventListener('click', () => { if (menu.hidden) open(); else close() })
   trigger.addEventListener('keydown', event => {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); open() }

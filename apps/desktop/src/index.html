@@ -325,6 +325,10 @@
             </button>
           </div>
           <div class="model-setting drawer-row" id="model-setting" tabindex="-1" role="group" aria-label="模型">
+            <label class="model-provider-row" data-model-provider-row hidden>
+              <span>模型所属服务</span>
+              <select id="settings-model-provider" class="drawer-row-end" data-model-provider hidden></select>
+            </label>
             <span id="model-label" data-model-label>模型</span>
             <div class="model-picker drawer-row-end">
               <button id="settings-model" class="provider-switch" type="button" aria-labelledby="model-label model-value" aria-describedby="settings-model-description settings-model-status" aria-haspopup="menu" aria-expanded="false" aria-controls="model-menu" disabled>
@@ -332,6 +336,10 @@
               </button>
               <div id="model-menu" class="executor-choice-menu model-menu" role="menu" aria-labelledby="model-label" hidden></div>
             </div>
+            <form class="model-manual" data-model-manual hidden>
+              <input id="settings-model-id" aria-label="模型 ID" placeholder="模型 ID" required maxlength="200" spellcheck="false" autocomplete="off">
+              <button type="submit">保存</button>
+            </form>
             <p id="settings-model-description" class="model-setting-detail" data-model-description hidden></p>
             <p id="settings-model-status" class="model-setting-detail" role="status"></p>
           </div>

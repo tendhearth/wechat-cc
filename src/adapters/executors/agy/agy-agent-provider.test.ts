@@ -49,6 +49,21 @@ const WECHAT_REPLY_STEP = JSON.stringify({
 })
 
 describe('createAgyAgentProvider', () => {
+  it('lists native models from the installed agy CLI and rejects a failed listing', async () => {
+    const lines = ['Fetching available models...', 'gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)', 'vendor-custom\tCustom Model']
+    const { spawnFn, calls } = fakeAgy(lines)
+    const provider = createAgyAgentProvider({ bin: 'agy', model: 'm', spawnFn, log: () => {} })
+    const project = { alias: 'test', path: '/test' }
+    expect(await provider.modelCatalog!(project)).toEqual({ source: 'native', models: [
+      { id: 'gemini-4-hydrogen-medium', displayName: 'Gemini 4 Hydrogen (Medium)', reasoningEfforts: [] },
+      { id: 'vendor-custom', displayName: 'Custom Model', reasoningEfforts: [] },
+    ] })
+    expect(calls[0]?.args).toEqual(['models'])
+    const offline = createAgyAgentProvider({ bin: 'agy', model: 'm', spawnFn: fakeAgy(lines, { exitCode: 1 }).spawnFn, log: () => {} })
+    await expect(offline.modelCatalog!(project)).rejects.toThrow()
+  })
+
+
   // 真机回归 2026-09-08:agy 每个回合都 reply=false,协调器于是走
   // FALLBACK_REPLY,把模型的旁白(「已回复用户的问候。」)追加到用户
   // 已经收到的正文后面。根因就是这里没折回 server 名。

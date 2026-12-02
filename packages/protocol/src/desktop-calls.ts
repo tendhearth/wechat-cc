@@ -31,8 +31,8 @@ const body = () => ({ body: t<Body>() })
 
 export const DESKTOP_CALLS = {
   model: {
-    get: call('GET /v1/model', { query: t<{ catalog?: '1'; scope?: 'owner'; status?: '1' }>() }),
-    set: call('POST /v1/model', { query: t<{ settings: '1' }>(), body: t<{ provider: string; model: string | null; scope?: 'conversation' | 'owner-provider'; chatId?: string }>() }),
+    get: call('GET /v1/model', { query: t<{ catalog?: '1'; scope?: 'owner'; status?: '1'; provider?: string }>() }),
+    set: call('POST /v1/model', { query: t<{ settings: '1' }>(), body: t<{ provider: string; model: string | null; scope?: 'conversation' | 'owner-provider' | 'provider'; chatId?: string }>() }),
   },
   standingGoals: {
     list: call('GET /v1/standing-goals', {query:t<{cursor?:number; projectId?:string; state?:string}>()}),

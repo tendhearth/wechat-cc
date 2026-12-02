@@ -44,9 +44,23 @@ for (const [label, size] of [['wide', { width: 1440, height: 900 }], ['narrow', 
     await page.screenshot({ path: join(OUT!, `d${String(panes.indexOf(pane) + 3).padStart(2, '0')}-${pane}-${label}.png`) })
     }
     await clickNav(page, 'overview')
+    await page.route('**/v1/model?*', route => {
+      const query = new URL(route.request().url()).searchParams
+      if (query.get('scope') === 'owner') return route.fulfill({ status: 404, json: { error: 'owner_conversation_unavailable' } })
+      const providers = ['codex', 'agy', 'claude']
+      if (query.get('provider') === 'agy') return route.fulfill({ json: {
+        provider: 'agy', providers, model: 'gemini-4-hydrogen-medium', canClear: false,
+        catalog: { source: 'native', models: [{ id: 'gemini-4-hydrogen-medium', displayName: 'Gemini 4 Hydrogen (Medium)' }] },
+      } })
+      return route.fulfill({ json: { provider: 'codex', providers, model: null, cliLabel: 'Codex' } })
+    })
     await page.locator('.topbar-more summary').click()
     await clickRevealed(page, '#settings-open')
     await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
+    await page.getByRole('combobox', { name: '模型所属服务' }).selectOption('agy')
+    const model = page.locator('#settings-model')
+    await expect(model).toHaveText(/Gemini 4 Hydrogen \(Medium\)/)
+    await model.scrollIntoViewIfNeeded()
     await settle(page)
     await page.screenshot({ path: join(OUT!, `d09-settings-${label}.png`) })
   })

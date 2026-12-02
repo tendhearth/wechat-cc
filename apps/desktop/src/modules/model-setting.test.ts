@@ -4,13 +4,13 @@ import { mountModelSetting } from './model-setting.js'
 
 afterEach(() => { document.body.replaceChildren(); vi.useRealTimers() })
 
-function form(call: Parameters<typeof mountModelSetting>[0]['call'], owner = false) {
+function form(call: Parameters<typeof mountModelSetting>[0]['call'], owner = false, providerControls = false) {
   const host = document.createElement('div')
-  host.innerHTML = `<span data-model-label></span>
+  host.innerHTML = `${providerControls ? '<select data-model-provider hidden></select><form data-model-manual hidden><input required><button>保存</button></form>' : ''}<span data-model-label></span>
     <button class="provider-switch" aria-expanded="false"><span class="provider-chip"></span></button>
     <div role="menu" hidden></div><p data-model-description></p><p role="status"></p>`
   document.body.append(host)
-  const trigger = host.querySelector('button')!
+  const trigger = host.querySelector<HTMLButtonElement>('.provider-switch')!
   const menu = host.querySelector<HTMLElement>('[role="menu"]')!
   const description = host.querySelector('[data-model-description]')!
   const status = host.querySelector('[role="status"]')!
@@ -118,4 +118,30 @@ it('clears a stale model and shows a short status when reading fails', async () 
   expect(ui.trigger.disabled).toBe(true)
   expect(ui.trigger.textContent).toBe('—')
   expect(ui.status.textContent).toBe('暂时读不到模型')
+})
+
+it('edits another provider and ignores an older catalog response', async () => {
+  const older = Promise.withResolvers<unknown>()
+  const providers = ['codex', 'agy', 'openai']
+  const call = vi.fn().mockResolvedValueOnce({ provider: 'codex', model: 'codex-1', providers })
+    .mockReturnValueOnce(older.promise)
+    .mockResolvedValueOnce({ provider: 'openai', model: 'org/old', providers, manual: true })
+    .mockResolvedValueOnce({ ok: true, provider: 'openai', model: 'org/new' })
+  const ui = form(call, false, true)
+  await ui.refresh()
+  const select = ui.host.querySelector('select')!
+  expect(select.hidden).toBe(false)
+  const change = (id: string) => { select.value = id; select.dispatchEvent(new Event('change')) }
+  change('agy')
+  expect(ui.trigger.disabled).toBe(true)
+  change('openai')
+  const manual = ui.host.querySelector('form')!
+  await expect.poll(() => manual.hidden).toBe(false)
+  older.resolve({ provider: 'agy', model: 'hydrogen-1', providers })
+  manual.querySelector('input')!.value = 'org/new'
+  manual.dispatchEvent(new Event('submit', { cancelable: true }))
+  await expect.poll(() => ui.status.textContent).toBe('已保存')
+  expect(select.value).toBe('openai')
+  expect(call).toHaveBeenNthCalledWith(2, 'GET', '/v1/model?catalog=1&provider=agy')
+  expect(call).toHaveBeenLastCalledWith('POST', '/v1/model?settings=1', { provider: 'openai', scope: 'provider', model: 'org/new' })
 })

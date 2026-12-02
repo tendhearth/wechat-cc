@@ -391,6 +391,7 @@ export interface InternalApiDeps {
    */
   releaseSession?: (k: { alias: string; providerId: string; chatId: string }) => Promise<void>
   modelCatalog?: (providerId: string) => Promise<import('../../ports/agent-provider').AgentModelCatalog | undefined>
+  manualModelSetting?: (providerId: string) => boolean
   ownerModelSettings?: () => { chatId: string; provider: string; mode: import('../../domain/conversation').Mode } | null
   setOwnerModel?: (chatId: string, mode: Extract<import('../../domain/conversation').Mode, {kind: 'solo'}>) => void
   changeModel?: (scope: import('../../app/session-manager').ModelChangeScope, write: import('../../app/session-manager').ModelChangeWrite) => Promise<import('../../app/session-manager').ModelChangeResult>
