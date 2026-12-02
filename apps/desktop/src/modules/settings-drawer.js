@@ -18,6 +18,8 @@ let listenersAttached = false
 let projectsDeps = null
 /** @type {(() => void)|null} */
 let onDrawerOpen = null
+/** @type {(() => HTMLElement|null)|null} */
+let connectionChecksReturn = null
 // Two-step inline delete confirm — alias armed on first click, committed on
 // second click within 3s (no native confirm() popups, per design language).
 /** @type {string|null} */
@@ -33,6 +35,16 @@ export function openSettingsDrawer() {
   if (projectsDeps) loadProjectsAdmin(projectsDeps).catch(err => console.error("projects admin load failed", err))
   // 网络守护那一行每次打开都重读(装没装 bx / 开没开决定它显不显示)。
   if (onDrawerOpen) onDrawerOpen()
+}
+
+/** @param {() => HTMLElement|null} returnToTask */
+export function openSettingsConnectionChecks(returnToTask) {
+  const checks = document.getElementById("settings-connection-checks")
+  if (!(checks instanceof HTMLDetailsElement)) return
+  openSettingsDrawer()
+  checks.open = true
+  connectionChecksReturn = returnToTask
+  checks.querySelector("summary")?.focus()
 }
 
 /**
@@ -128,7 +140,10 @@ async function handleProjectsAdminClick(deps, ev) {
 export function closeSettingsDrawer() {
   const drawer = document.getElementById("settings-drawer")
   if (!drawer) return
+  const returnToTask = drawer.contains(document.activeElement) ? connectionChecksReturn : null
+  connectionChecksReturn = null
   drawer.classList.remove("is-open")
+  returnToTask?.()?.focus({ preventScroll: true })
 }
 
 /**
@@ -161,7 +176,10 @@ export function wireSettingsDrawer(opts) {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return
     const drawer = document.getElementById("settings-drawer")
-    if (drawer && drawer.classList.contains("is-open")) closeSettingsDrawer()
+    if (drawer?.classList.contains("is-open")) {
+      e.preventDefault()
+      closeSettingsDrawer()
+    }
   })
 
   // Outside-click closes drawer. The check excludes #settings-open

@@ -41,3 +41,17 @@ it('opens real model controls and only reads the native catalog, without resendi
   expect(invoke.mock.calls.filter(([,path])=>path!=='/v1/matter/seen').every(([method])=>method==='GET')).toBe(true)
   expect(invoke).toHaveBeenCalledWith('POST','/v1/matter/seen',{id:task.id})
 })
+
+it.each(['provider_auth_expired', 'provider_auth_rejected'])('offers connection checks after %s', error => {
+  const failed = { ...task, error }
+  document.body.innerHTML = renderWorkbench({ ...state, detail: { ...detail, task: failed, events: [] } })
+  expect(document.querySelector('.wb-error [data-action="open-connection-checks"]')?.textContent).toBe('打开连接检查')
+  expect(document.querySelector('.wb-error [data-action="choose-task-model"]')).toBeNull()
+})
+
+it('keeps provider network errors separate from account recovery', () => {
+  const failed = { ...task, error: 'provider_network' }
+  document.body.innerHTML = renderWorkbench({ ...state, detail: { ...detail, task: failed, events: [] } })
+  expect(document.querySelector('.wb-error')?.textContent).toContain('网络')
+  expect(document.querySelector('[data-action="open-connection-checks"]')).toBeNull()
+})

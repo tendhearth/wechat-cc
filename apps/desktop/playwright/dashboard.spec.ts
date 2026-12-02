@@ -8,7 +8,7 @@
 // DOM (CSS shows/hides via data-mode); tests that need the dashboard
 // visible switch data-mode via page.evaluate.
 
-import { test, expect, clickNav, clickRevealed } from './fixtures'
+import { test, expect, clickNav, clickRevealed, WORKBENCH_ROUTES } from './fixtures'
 import { REPORTS } from './reports'
 import { answerPlace, placeItem, placeRow, terminalPlace } from './roster-fixture'
 
@@ -26,6 +26,42 @@ async function bootIntoDashboard(page: import('@playwright/test').Page, shimUrl:
   })
   await expect(page.locator('main.dashboard')).toBeVisible({ timeout: 5_000 })
 }
+
+test('a task with rejected provider credentials opens connection checks and preserves the draft', async ({ page, shimUrl, shim }) => {
+  const task = { id: 'deadbeef', title: '继续核对访谈', path: '/demo/portfolio', providerId: 'claude',
+    status: 'failed', error: 'provider_auth_rejected', pendingPermissionCount: 0, pendingQuestionCount: 0, createdAt: 1, updatedAt: 2 }
+  const detail = { task, events: [], permissions: [], questions: [], artifacts: [], continuation: { mode: 'continue' } }
+  const writes: string[] = []
+  await shim.invoke('demo.seed', { daemonAlive: true })
+  await page.route(WORKBENCH_ROUTES, route => {
+    const path = new URL(route.request().url()).pathname
+    if (route.request().method() === 'POST' && path !== '/v1/matter/seen') writes.push(path)
+    if (path === '/v1/workbench/task') return route.fulfill({ json: detail })
+    if (path === '/v1/workbench') return route.fulfill({ json: {
+      tasks: [task], providers: [{ id: 'claude', displayName: 'Claude' }], defaultProvider: 'claude', projects: [], canWechat: false,
+    } })
+    if (path === '/v1/workbench/attention') return route.fulfill({ json: { tasks: [] } })
+    return route.fulfill({ json: { ok: true, reviews: [] } })
+  })
+  await page.route('**/v1/matter?id=*', route => route.fulfill({ json: { matter: { ...task, kind: 'task' }, ...detail } }))
+  await bootIntoDashboard(page, shimUrl)
+  await clickNav(page, 'workbench')
+  await page.locator('.wb-task[data-task-id="deadbeef"]').click()
+  const draft = page.locator('#wb-followup-text:visible')
+  await draft.fill('留着这段补充')
+  const recovery = page.getByRole('button', { name: '打开连接检查' })
+  await recovery.focus()
+  await page.keyboard.press('Enter')
+  const drawer = page.locator('#settings-drawer')
+  await expect(drawer).toHaveClass(/is-open/)
+  await expect(drawer.locator('.connection-checks > summary')).toBeFocused()
+  await expect(drawer.getByRole('button', { name: '状态自检' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(drawer).not.toHaveClass(/is-open/)
+  await expect(recovery).toBeFocused()
+  await expect(draft).toHaveValue('留着这段补充')
+  expect(writes).toEqual([])
+})
 
 // ── Pane registry + skeleton presence ───────────────────────────────────
 
