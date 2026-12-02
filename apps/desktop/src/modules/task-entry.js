@@ -64,6 +64,7 @@ export function createTaskEntry(deps){
       /** @type {EntryResult|null} */let answer=null
       /** @type {EntryResult|null} */let accepted=null
       let busy=false,alive=true,error='',notice=projectPath&&recovering?'上一份交办仍需确认，已保留原来的项目和执行设置。请先确认结果，再切换项目。':'',more=false,destinationChosen=false
+      let readingOptions=false,optionsReadFailed=false
       /** @type {(result:EntryResult|null)=>void} */let resolve=()=>{}
       const promise=new Promise(/** @param {(result:EntryResult|null)=>void} done */done=>{resolve=done})
       active={dialog,promise}
@@ -111,6 +112,7 @@ export function createTaskEntry(deps){
           <p class="task-entry-destination">${projectPath&&!recovering&&!destinationChosen&&!options?'正在确认所选项目…':state.target.kind==='managed'?'随手交办：CC 会为这件事准备独立文件夹。':`项目：${esc(p?.name??'所选项目暂不可用')}`}</p>
           ${state.target.kind==='project'&&p?`<label class="task-entry-isolate"><input type="checkbox" name="isolation"${state.target.isolation==='worktree'?' checked':''}> 在独立工作区里做 <small>同一个项目可以同时做几件，互不排队。从最新提交开始，不带你还没提交的改动；项目需要是 Git 仓库。.env 这类不进 Git 的文件，列在项目根的 .worktreeinclude 里就会一起带上。</small></label>${state.target.isolation==='worktree'?`<label class="task-entry-base">从分支开始 <span class="task-entry-hint">可选</span><input name="base" maxlength="200" autocomplete="off" spellcheck="false" placeholder="留空 = 最新提交；或写本地或远端跟踪分支名，如 feature/login" value="${esc(state.target.base??'')}"></label><label class="task-entry-until">直到这条命令通过 <span class="task-entry-hint">可选</span><input name="until" maxlength="300" autocomplete="off" spellcheck="false" placeholder="如 bun run test" value="${esc(state.untilCommand??'')}"><select name="untilRounds" aria-label="最多几轮">${[1,2,3,5,10].map(n=>`<option value="${n}"${(state.untilRounds??3)===n?' selected':''}>最多 ${n} 轮</option>`).join('')}</select><small>每轮做完，CC 在这件事自己的独立工作区里跑一次这条命令，没过就接着改。没开放行规则时，执行者每一步照样要你点。</small></label>`:''}`:''}
           ${visibleError?`<p class="task-entry-error" role="alert">${esc(visibleError)}</p>`:''}${notice?`<p class="task-entry-notice" role="status">${esc(notice)}</p>`:''}
+          ${optionsReadFailed?`<p class="task-entry-error" role="alert">暂时无法读取交办选项，要求已保留。</p><button type="button" data-entry-action="retry-options"${readingOptions?' disabled':''}>${readingOptions?'正在重新读取…':'重新读取交办选项'}</button>`:''}
           ${accepted?'<button type="button" data-entry-action="accepted">查看已交办任务</button>':''}</div>
           <footer><button type="button" data-entry-action="cancel">${state.pending?.uncertain?'暂时关闭，保留待确认请求':'取消'}</button><button type="submit"${disabled()?' disabled':''}>${busy?'正在确认…':state.pending?.uncertain?'确认结果 / 重试原请求':'交给 CC 做'}</button></footer></form>`
         restoreUserSources(dialog,open)
@@ -133,6 +135,33 @@ export function createTaskEntry(deps){
       /** @param {Submission} submission */
       async function lookup(submission){
         try{return receipt(await v1(deps.invokeWorkbenchApi, V1.workbench.entryReceipt, { query: { requestId: submission.input.requestId } }),submission.input.requestId)}catch{return null}
+      }
+      async function readOptions(){
+        if(!alive||readingOptions)return
+        readingOptions=true
+        if(optionsReadFailed){
+          const retryFocused=dialog.querySelector('[data-entry-action="retry-options"]')===document.activeElement
+          render()
+          if(retryFocused)dialog.querySelector('textarea')?.focus()
+        }
+        try{
+          const loaded=/** @type {EntryOptions} */(await v1(deps.invokeWorkbenchApi, V1.workbench.entryOptions))
+          if(!Array.isArray(loaded?.projects)||!Array.isArray(loaded?.providers))throw Error('invalid_options')
+          if(!alive)return
+          options=loaded
+          optionsReadFailed=false
+          if(projectPath&&!recovering&&!destinationChosen){
+            const p=loaded.projects.find(p=>p.path===projectPath)
+            setDestination({kind:'project',projectId:p?.id??''},p?.providerId??loaded.defaultProviderId)
+            if(!p)more=true
+          }
+          if(!state.providerId)state.providerId=loaded.defaultProviderId??''
+          if(loaded.status!=='ready')error=loaded.reason?.message??'请先连接一个可用的执行者。'
+        }catch{optionsReadFailed=true}
+        finally{
+          readingOptions=false
+          if(alive){persist(state);render()}
+        }
       }
       async function submit(){
         if(busy)return
@@ -200,6 +229,7 @@ export function createTaskEntry(deps){
         if(action==='projects'){persist(state);dialog.close();deps.onManageProjects?.()}
         else if(action==='cancel'){persist(state);dialog.close()}
         else if(action==='accepted'&&accepted){const result=accepted;dialog.close();void deps.onAccepted?.(result)}
+        else if(action==='retry-options')void readOptions()
         else if(action==='recent'){state.selected=state.candidates.map((_,i)=>i);persist(state);render()}
         else if(button?.dataset.action==='choose-attachments'){
           const picker=document.createElement('input');picker.type='file';picker.multiple=true
@@ -214,20 +244,7 @@ export function createTaskEntry(deps){
       try{dialog.showModal();dialog.querySelector('textarea')?.focus()}catch(cause){alive=false;active=null;catalogs.destroy();thumbnails.destroy();dialog.remove();resolve(null);return promise}
       void(async()=>{
         if(state.pending){busy=true;render();const submission=state.pending,known=await lookup(submission);busy=false;if(!alive)return;if(known){receive(known,submission);if(!alive)return}}
-        try{
-          const loaded=/** @type {EntryOptions} */(await v1(deps.invokeWorkbenchApi, V1.workbench.entryOptions))
-          if(!Array.isArray(loaded?.projects)||!Array.isArray(loaded?.providers))throw Error('invalid_options')
-          if(!alive)return
-          options=loaded
-          if(projectPath&&!recovering&&!destinationChosen){
-            const p=loaded.projects.find(p=>p.path===projectPath)
-            setDestination({kind:'project',projectId:p?.id??''},p?.providerId??loaded.defaultProviderId)
-            if(!p)more=true
-          }
-          if(!state.providerId)state.providerId=loaded.defaultProviderId??''
-          if(loaded.status!=='ready')error=loaded.reason?.message??'请先连接一个可用的执行者。'
-        }catch{if(alive)error='暂时无法读取交办选项，要求已保留。关闭后可重新打开。'}
-        persist(state);render()
+        await readOptions()
       })()
       return promise
     },

@@ -47,6 +47,38 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+it('retries a failed options read in place without sending or discarding the draft', async () => {
+  const {createTaskEntry} = await import('./task-entry.js')
+  let reads = 0
+  let finish = (_options: ReturnType<typeof options>) => {}
+  const entry = createTaskEntry({storage, invokeWorkbenchApi: api(async (_method, path) => {
+    if (path !== '/v1/workbench/entry-options') return
+    if (++reads === 1) throw Error('temporary outage')
+    return new Promise<ReturnType<typeof options>>(resolve => {finish = resolve})
+  })})
+  void entry.open({text: '原始要求', visibleMessages: [{role: 'user', text: '需要保留的讨论'}]})
+  await settle()
+  expect(dialog.innerHTML).toContain('重新读取交办选项')
+  expect(dialog.innerHTML).toContain('<button type="submit" disabled>')
+  dialog.edit('text', '修改后的要求')
+  dialog.click('recent')
+  dialog.click('retry-options')
+  dialog.click('retry-options')
+  expect(reads).toBe(2)
+  expect(drafts).toHaveLength(0)
+  finish(options())
+  await settle()
+  expect(dialog.open).toBe(true)
+  expect(dialog.innerHTML).not.toContain('重新读取交办选项')
+  expect(drafts).toHaveLength(0)
+  dialog.submit()
+  await settle()
+  expect(drafts).toEqual([expect.objectContaining({
+    text: '修改后的要求', providerId: 'codex',
+    context: {source: 'owner-chat', excerpts: [{role: 'user', text: '需要保留的讨论'}]},
+  })])
+})
+
 it('opens a managed preview without starting work or selecting private discussion', async () => {
   const {createTaskEntry} = await import('./task-entry.js')
   const entry = createTaskEntry({invokeWorkbenchApi: api(), storage})

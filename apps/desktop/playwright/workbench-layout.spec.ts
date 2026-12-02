@@ -97,6 +97,27 @@ test('project delegation uses the shared dialog, inherits the project executor, 
   await dialog.getByRole('button',{name:'取消',exact:true}).click()
 })
 
+test('project delegation recovers a temporary options outage within the same dialog',async({page,shimUrl,shim})=>{
+  await setup(page,shimUrl,shim)
+  await page.route('**/v1/workbench/entry-options',route=>route.fulfill({status:503,json:{error:'temporary outage'}}),{times:1})
+  await page.getByRole('button',{name:'在 访谈笔记 交办',exact:true}).click()
+  const dialog = page.getByRole('dialog',{name:'交给 CC 做',exact:true})
+  const draft = dialog.getByRole('textbox',{name:'要求',exact:true})
+  const submit = dialog.getByRole('button',{name:'交给 CC 做',exact:true})
+  const retry = dialog.getByRole('button',{name:'重新读取交办选项',exact:true})
+  await expect(retry).toBeVisible()
+  await expect(submit).toBeDisabled()
+  await draft.fill('把摘要再缩短一点')
+  await retry.focus()
+  await retry.press('Enter')
+  await expect(dialog.locator('.task-entry-destination')).toHaveText('项目：访谈笔记')
+  await expect(dialog.getByLabel('执行者',{exact:true})).toHaveValue('codex')
+  await expect(draft).toHaveValue('把摘要再缩短一点')
+  await expect(draft).toBeFocused()
+  await expect(submit).toBeEnabled()
+  await expect(retry).toHaveCount(0)
+})
+
 test('workbench stays readable at a narrow desktop width with no horizontal overflow',async({page,shimUrl,shim})=>{
   await page.setViewportSize({width:900,height:1100})
   await setup(page,shimUrl,shim)
