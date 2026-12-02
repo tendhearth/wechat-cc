@@ -74,7 +74,7 @@ import { initPluginsTab, refresh as refreshPlugins } from "./modules/plugins.js"
 import { initLicense, refreshLicense } from "./modules/license.js"
 import { loadUpdateProbe, applyUpdate } from "./modules/update.js"
 import { mountAccountSetting } from "./modules/account-setting.js"
-import { wireSettingsDrawer, openSettingsDrawer } from "./modules/settings-drawer.js"
+import { wireSettingsDrawer, openSettingsDrawer, openSettingsConnectionChecks } from "./modules/settings-drawer.js"
 import { wireCalendarSetting } from "./modules/calendar-setting.js"
 import { mountHugeicons } from "./modules/icons.js"
 import { pingHealth, fetchDaemonVersion } from "./health-probe.js"
@@ -491,6 +491,7 @@ const deps = {
   invokeWorkbenchApi,
   preserveNavigationFocus: () => preserveNavigationFocus,
   onTaskNavigation: () => recordDeskNavigation?.(),
+  onOpenConnectionChecks: openSettingsConnectionChecks,
   deskSearch,
   onOpenSearchTask: (/** @type {string} */ id, standingGoal = false) => {
     recordDeskNavigation?.()
