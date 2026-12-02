@@ -266,10 +266,11 @@ describe('GET /m/api/chat/file (2026-10-06)', () => {
 
 describe('/m/api/chat/model (2026-10-06)', () => {
   const postModel = (body: unknown) => new Request('http://x/m/api/chat/model', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-  function modelDeps() {
+  function modelDeps(ownerChatId: () => string | null = () => 'wx') {
     let pin: { provider: string; model: string | null } | null = null
     const calls: Array<[string, string, string | null]> = []
     const d = deps({ model: {
+      ownerChatId,
       current: () => ({ mode: 'solo', provider: pin?.provider ?? 'claude', model: pin?.model ?? null, globalModel: 'claude-opus-5-5', providers: [{ id: 'claude', name: 'Claude' }, { id: 'openai', name: 'API' }] }),
       set: (chatId, provider, model) => { calls.push([chatId, provider, model]); pin = { provider, model } },
     } })
@@ -297,6 +298,12 @@ describe('/m/api/chat/model (2026-10-06)', () => {
       expect((await call(d, postModel(body))).status).toBe(400)
     expect(calls).toEqual([])
     expect((await call(deps(), get('/model'))).status).toBe(503)
+  })
+  it('keeps model reads and writes unavailable when the guarded owner cannot be resolved', async () => {
+    const { d, calls } = modelDeps(() => null)
+    expect((await call(d, get('/model'))).status).toBe(404)
+    expect((await call(d, postModel({ provider: 'claude', model: null }))).status).toBe(404)
+    expect(calls).toEqual([])
   })
 })
 

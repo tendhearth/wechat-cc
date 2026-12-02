@@ -384,6 +384,7 @@ export interface InternalApiDeps {
    * null);boot_at = 本进程启动时刻。
    */
   version?: () => { cli: string; head: string | null; boot_at: string }
+  currentModelFor?: (providerId: import('../../lib/provider-ids').KnownProviderId) => string | undefined
   /**
    * Optional session releaser — backs POST /v1/sessions/release (admin
    * remediation: force-release a wedged session so the next message spawns a

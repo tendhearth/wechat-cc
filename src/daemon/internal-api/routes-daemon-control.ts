@@ -7,7 +7,7 @@
  */
 import { type InternalApiDeps, type RouteTable } from './types'
 import { loadAgentConfig, saveAgentConfig, modelForProvider, withModelForProvider } from '../../lib/agent-config'
-import { PROVIDER_IDS } from '../../lib/provider-ids'
+import { isKnownProviderId, PROVIDER_IDS } from '../../lib/provider-ids'
 import { CLI_SPECS, isCliId } from '../../domain/cli-upgrade/specs'
 
 const KNOWN_PROVIDERS: ReadonlySet<string> = new Set(PROVIDER_IDS)
@@ -75,15 +75,17 @@ export function daemonControlRoutes(deps: InternalApiDeps): RouteTable {
       const manual = settings && !owner && deps.manualModelSetting?.(provider)
       const providerModel = modelForProvider(loadAgentConfig(deps.stateDir), provider) ?? null
       const envModel = provider === 'codex' ? process.env.CODEX_MODEL || undefined : undefined
+      const inheritedModel = envModel ?? (settings && providerModel === null && isKnownProviderId(provider)
+        ? deps.currentModelFor?.(provider) : undefined)
       const state = settings ? changes.get(changeKey(provider, solo ? owner?.chatId : undefined)) : undefined
       return { status: 200, body: {
         provider, model: solo ? solo.model ?? null : providerModel,
-        ...(owner ? { scope: solo ? 'conversation' : 'owner-provider', chatId: owner.chatId, providerModel } : {}),
+        ...(owner ? { scope: solo ? 'conversation' : 'owner-provider', chatId: owner.chatId, providerModel: providerModel ?? inheritedModel ?? null } : {}),
         ...(models ? { catalog: models } : {}),
         ...(providers ? { providers } : {}),
         ...(manual ? { manual: true } : {}),
         ...(settings && isCliId(provider) ? { cliLabel: CLI_SPECS[provider].label } : {}),
-        ...(settings && envModel ? { defaultSource: 'CODEX_MODEL', defaultModel: envModel } : {}),
+        ...(settings && inheritedModel ? { defaultModel: inheritedModel, ...(envModel ? { defaultSource: 'CODEX_MODEL' } : {}) } : {}),
         ...(settings && !solo && !canFollowCliDefault(provider) ? { canClear: false } : {}),
         ...(state ? { change: state } : {}),
       } }

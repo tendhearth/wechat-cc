@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import type { Db } from '../../lib/db'
 import { loadAccess } from '../../lib/access'
 import { loadAgentConfig, modelForProvider } from '../../lib/agent-config'
+import { isKnownProviderId } from '../../lib/provider-ids'
 import type { Bootstrap } from '../bootstrap'
 import type { WechatContacts, WechatVoice } from '../../ports/wechat'
 import type { ChatPrefsStore } from '../chat-prefs'
@@ -120,13 +121,16 @@ return makeSettingsPanel({
     ...(ilink.voice?.sttStatus ? { transcribeStatus: () => ({ configured: ilink.voice.sttStatus!().configured }) } : {}),
     // 与微信 `/api <模型>` 同一处:Mode.solo 按对话钉,下一句生效(同后端换模型时协调器自己释放旧会话)。
     model: {
+      ownerChatId: phoneOwner.chatId,
       current: (chatId: string) => {
         const mode = boot.coordinator.getMode(chatId), cfg = loadAgentConfig(stateDir)
         const provider = mode.kind === 'solo' ? mode.provider : cfg.provider
         return {
           mode: mode.kind, provider,
           model: mode.kind === 'solo' ? mode.model ?? null : null,
-          globalModel: modelForProvider(cfg, provider) ?? null,
+          globalModel: modelForProvider(cfg, provider)
+            ?? (isKnownProviderId(provider) ? boot.currentModelFor?.(provider) : undefined)
+            ?? (provider === 'codex' ? process.env.CODEX_MODEL || null : null),
           providers: boot.registry.list().map(id => ({ id, name: boot.registry.namesOf(id).settings })),
         }
       },
