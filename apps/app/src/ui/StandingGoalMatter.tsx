@@ -85,7 +85,7 @@ export function StandingGoalMatter({ detail, online, fresh, refresh }: {
             <Button testID="goal-deny" kind="secondary" label={zh ? '不用，先停' : 'Decline and pause'} disabled={disabled} onPress={() => decide('deny')} />
           </View>
         </Card> : null}
-        {check ? <Card><View style={{gap:space.s}}>
+        {check ? <View style={{gap:space.s}}>
           <Txt role="item">{zh ? '确认检查命令' : 'Confirm check command'}</Txt>
           <Txt testID="goal-check-command" role="code" selectable>{check.command}</Txt>
           <Txt role="small" tone="inkSoft">{zh ? '检查没过时，后续轮次会收到退出状态。' : 'If the check fails, the next round will get its exit status.'}</Txt>
@@ -95,7 +95,7 @@ export function StandingGoalMatter({ detail, online, fresh, refresh }: {
           </Sheet>
           <Button testID="goal-approve-check" kind="primary" label={zh ? '确认命令和指纹' : 'Confirm command and fingerprints'} disabled={disabled}
             onPress={() => send(body => ({kind:'control',body:{...body,action:'approve-check',fingerprint:check.fingerprint}}))} />
-        </View></Card> : !ended && !decision && goal.state !== 'running' && goal.definition.checkCommand
+        </View> : !ended && !decision && goal.state !== 'running' && goal.definition.checkCommand
           ? <Button kind="secondary" label={zh ? '现在核对' : 'Check now'} disabled={disabled || !!goal.reconcileRequestId}
             onPress={() => send(body => ({kind:'control',body:{...body,action:'check'}}))} /> : null}
         {write.error === 'goal_version_conflict' && !edit ? <Txt accessibilityLiveRegion="polite" role="small" tone="inkSoft">
