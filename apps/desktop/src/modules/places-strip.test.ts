@@ -504,6 +504,25 @@ it('opens the waiting request from its sidebar row, rather than selecting the la
   expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'matter', id: 'a', requestId: 'req-1' })
 })
 
+it('opens the waiting terminal session without a relay hash, and ignores the target when the list is stale', async () => {
+  const waiting = { kind: 'terminal', itemKey: 'terminal:waiting', sessionId: 'waiting', summary: '在原窗口等你', count: 1 }
+  const project = place('a', { waiting, sessionIds: ['previous', 'waiting'] })
+  let online = true
+  const { onOpen, onSelect } = mount(([method]: [string]) => {
+    if (method === 'GET' && !online) throw Error('offline')
+    return { places: [project], version: 'v1' }
+  })
+  await strip!.refresh()
+  const row = () => document.querySelector<HTMLButtonElement>('.place-row')!
+  row().click()
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'terminal', id: 'waiting' })
+  online = false
+  await strip!.refresh()
+  row().click()
+  expect(onOpen).toHaveBeenCalledTimes(1)
+  expect(onSelect).toHaveBeenLastCalledWith(project)
+})
+
 it.each([true, false])('reports whether the inline permission decision was confirmed (ok=%s)', async ok => {
   const waitingRoot = document.createElement('div')
   mount(([, path]: unknown[]) => {

@@ -394,7 +394,7 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     }
     if (target.closest('.place-row')) {
       const waiting = stale ? undefined : waitingTarget(place)
-      if (waiting?.requestId) {
+      if (waiting) {
         markSeen(place)
         await onOpen(waiting)
       } else select(place)
