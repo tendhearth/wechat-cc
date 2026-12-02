@@ -69,7 +69,6 @@ appId: com.tendhearth.app
 - tapOn:
     id: chat-model-custom
 - inputText: demo-conversation-medium
-- hideKeyboard
 - scrollUntilVisible:
     element:
       id: chat-model-save

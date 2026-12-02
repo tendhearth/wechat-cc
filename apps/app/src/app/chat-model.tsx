@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router'
 import { useEffect, useState } from 'react'
-import { Pressable, ScrollView, View } from 'react-native'
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { BackendError } from '../backend/types'
 import { t } from '../i18n'
@@ -72,34 +72,36 @@ export default function ChatModel() {
     <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: c.paper }}>
       <TopBar title={t(lang, 'chatModel.title')} onBack={() => (router.canGoBack() ? router.back() : router.replace('/'))} />
       <View style={{ paddingHorizontal: space.xl }}><ConnectionNotice /></View>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xl, gap: space.l }}>
-        {!v ? <Txt testID="chat-model-state" role="meta" tone="inkSoft">{t(lang, current.error ? 'chatModel.unavailable' : 'progress.loading')}</Txt> : null}
-        {v && v.mode !== 'solo' ? <Txt role="meta" tone="inkSoft">{t(lang, 'chatModel.multi', { mode: v.mode })}</Txt> : null}
-        {v ? (
-          <View style={{ gap: space.xs }}>
-            <Txt role="caption" tone="inkSoft" accessibilityRole="header">{t(lang, 'chatModel.provider')}</Txt>
-            {v.providers.map(p => option(`chat-model-provider-${p.id}`, p.name, provider === p.id, () => { if (provider !== p.id) { setProvider(p.id); setModel(null); setCustom('') } }))}
-          </View>
-        ) : null}
-        {v && provider ? (
-          <View style={{ gap: space.xs }}>
-            <Txt role="caption" tone="inkSoft" accessibilityRole="header">{t(lang, 'chatModel.model')}</Txt>
-            {option('chat-model-default', t(lang, 'chatModel.followGlobal'), !custom.trim() && model === null, () => { setModel(null); setCustom('') },
-              provider === v.provider && v.globalModel ? v.globalModel : undefined)}
-            {models.map(m => option(`chat-model-${m.id}`, m.displayName || m.id, !custom.trim() && model === m.id, () => { setModel(m.id); setCustom('') }, m.displayName && m.displayName !== m.id ? m.id : undefined))}
-            {modelOutsideCatalog ? option(`chat-model-${modelOutsideCatalog}`, modelOutsideCatalog, !custom.trim(), () => setCustom('')) : null}
-            <TextField testID="chat-model-custom" value={custom} onChangeText={text => { setCustom(text); setNote(null) }} editable={!busy}
-              placeholder={t(lang, 'chatModel.customPlaceholder')} autoCapitalize="none" autoCorrect={false}
-              style={{ marginTop: space.s, paddingVertical: space.s, borderBottomWidth: 1, borderBottomColor: invalid ? c.bad : c.hair }} />
-            {invalid ? <Txt role="caption" tone="bad">{t(lang, 'chatModel.invalid')}</Txt> : null}
-          </View>
-        ) : null}
-        {v ? (
-          <Button kind="primary" testID="chat-model-save" label={t(lang, 'chatModel.save')} busy={busy} disabled={!online || !changed || invalid} onPress={() => void save()} />
-        ) : null}
-        {note ? <Txt testID="chat-model-note" role="meta" tone="inkSoft" accessibilityLiveRegion="polite">{note}</Txt> : null}
-        <Txt role="caption" tone="inkSoft">{t(lang, 'chatModel.scope')}</Txt>
-      </ScrollView>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xl, gap: space.l }}>
+          {!v ? <Txt testID="chat-model-state" role="meta" tone="inkSoft">{t(lang, current.error ? 'chatModel.unavailable' : 'progress.loading')}</Txt> : null}
+          {v && v.mode !== 'solo' ? <Txt role="meta" tone="inkSoft">{t(lang, 'chatModel.multi', { mode: v.mode })}</Txt> : null}
+          {v ? (
+            <View style={{ gap: space.xs }}>
+              <Txt role="caption" tone="inkSoft" accessibilityRole="header">{t(lang, 'chatModel.provider')}</Txt>
+              {v.providers.map(p => option(`chat-model-provider-${p.id}`, p.name, provider === p.id, () => { if (provider !== p.id) { setProvider(p.id); setModel(null); setCustom('') } }))}
+            </View>
+          ) : null}
+          {v && provider ? (
+            <View style={{ gap: space.xs }}>
+              <Txt role="caption" tone="inkSoft" accessibilityRole="header">{t(lang, 'chatModel.model')}</Txt>
+              {option('chat-model-default', t(lang, 'chatModel.followGlobal'), !custom.trim() && model === null, () => { setModel(null); setCustom('') },
+                provider === v.provider && v.globalModel ? v.globalModel : undefined)}
+              {models.map(m => option(`chat-model-${m.id}`, m.displayName || m.id, !custom.trim() && model === m.id, () => { setModel(m.id); setCustom('') }, m.displayName && m.displayName !== m.id ? m.id : undefined))}
+              {modelOutsideCatalog ? option(`chat-model-${modelOutsideCatalog}`, modelOutsideCatalog, !custom.trim(), () => setCustom('')) : null}
+              <TextField testID="chat-model-custom" value={custom} onChangeText={text => { setCustom(text); setNote(null) }} editable={!busy}
+                placeholder={t(lang, 'chatModel.customPlaceholder')} autoCapitalize="none" autoCorrect={false} returnKeyType="done"
+                style={{ marginTop: space.s, paddingVertical: space.s, borderBottomWidth: 1, borderBottomColor: invalid ? c.bad : c.hair }} />
+              {invalid ? <Txt role="caption" tone="bad">{t(lang, 'chatModel.invalid')}</Txt> : null}
+            </View>
+          ) : null}
+          {v ? (
+            <Button kind="primary" testID="chat-model-save" label={t(lang, 'chatModel.save')} busy={busy} disabled={!online || !changed || invalid} onPress={() => void save()} />
+          ) : null}
+          {note ? <Txt testID="chat-model-note" role="meta" tone="inkSoft" accessibilityLiveRegion="polite">{note}</Txt> : null}
+          <Txt role="caption" tone="inkSoft">{t(lang, 'chatModel.scope')}</Txt>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   )
 }
