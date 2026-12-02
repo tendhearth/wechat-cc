@@ -25,6 +25,9 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
 
   /** @param {ModelSettings} data @returns {Model} */
   function defaultOption(data) {
+    if (data.scope !== 'conversation' && data.canClear === false && data.defaultModel && !data.defaultSource) {
+      return { id: '', displayName: modelName(data.defaultModel), description: '服务的默认模型' }
+    }
     const cli = data.cliLabel ?? executorSettingsLabel(data.provider)
     const native = data.catalog?.models.find(model => model.id === 'default')?.description
     const source = data.defaultSource === 'CODEX_MODEL' ? 'CODEX_MODEL' : cli

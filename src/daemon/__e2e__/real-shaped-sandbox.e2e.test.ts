@@ -32,6 +32,7 @@ import { WECHAT_PERMISSION_INCOMPLETE } from '../../ports/wechat'
 import { routesForToken } from '../internal-api/route-tiers'
 import { REQUEST_SCHEMAS } from '../internal-api/schema'
 import { encodeNativeHistoryKey } from '../../adapters/workbench/native-history'
+import { DEFAULT_AGY_MODEL } from '../../adapters/executors/agy/agy-agent-provider'
 import { removeTempDir } from '../../lib/test-temp'
 import { deviceIdOf } from '../../features/phone/device-store'
 import { SANDBOX_OWNER, startRealShapedDaemon, type RealShapedDaemon, type RealShapedOpts } from './real-shaped'
@@ -2936,6 +2937,32 @@ it.skipIf(process.platform==='win32')('Claude files: register with admission off
     removeTempDir(repo)
   }
 }, 50_000)
+
+it('desktop and paired App name the same inherited Agy model when the owner has no pin', async () => {
+  const daemon = await startRealShapedDaemon({
+    modes: { [SANDBOX_OWNER]: { kind: 'solo', provider: 'agy' } },
+    seedFiles: { 'settings-devices.json': JSON.stringify({ [PHONE_TOKEN]: { created_at: '2026-11-01T00:00:00.000Z' } }) },
+  })
+  const phone = makeLiveBackend({ open: daemon.phoneRelay.openPhone, token: PHONE_TOKEN })
+  try {
+    await expect.poll(async () => daemon.phoneRelay.logins()).toBeGreaterThan(0)
+    const api = readApiInfo(daemon.stateDir)!
+    const get = (path: string) => fetch(api.baseUrl + path, { headers: { authorization: 'Bearer ' + api.operatorToken } })
+    const owner = await get('/v1/model?catalog=1&scope=owner&status=1')
+    const service = await get('/v1/model?catalog=1&provider=agy&status=1')
+    const inherited = DEFAULT_AGY_MODEL
+    expect(owner.status).toBe(200)
+    expect(service.status).toBe(200)
+    expect.soft(await owner.json()).toMatchObject({ provider: 'agy', model: null, providerModel: inherited })
+    expect.soft(await service.json()).toMatchObject({ provider: 'agy', model: null, defaultModel: inherited })
+    expect.soft(await phone.chatModel()).toMatchObject({ provider: 'agy', model: null, globalModel: inherited })
+    expect(await phone.setChatModel('codex', 'sandbox-model-1')).toMatchObject({ provider: 'codex', model: 'sandbox-model-1' })
+    expect(await (await get('/v1/model?catalog=1&scope=owner&status=1')).json()).toMatchObject({ provider: 'codex', model: 'sandbox-model-1' })
+  } finally {
+    phone.dispose()
+    await daemon.stop()
+  }
+})
 
 it('standing goals: paired App previews, creates, edits and pauses the same goal, while links are denied', async () => {
   const daemon = await startRealShapedDaemon({seedFiles:{

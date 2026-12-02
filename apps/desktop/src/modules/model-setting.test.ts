@@ -23,6 +23,17 @@ function form(call: Parameters<typeof mountModelSetting>[0]['call'], owner = fal
   return { ...ui, host, trigger, menu, options, description, status, choose }
 }
 
+it('names the built-in model when the service has no explicit pin', async () => {
+  const call = vi.fn().mockResolvedValue({
+    provider: 'agy', model: null, canClear: false, defaultModel: 'gemini-4-hydrogen-medium',
+    catalog: { models: [{ id: 'gemini-4-hydrogen-medium', displayName: 'Gemini 4 Hydrogen · Medium' }] },
+  })
+  const ui = form(call)
+  await ui.refresh()
+  expect(ui.trigger.textContent).toBe('Gemini 4 Hydrogen · Medium')
+  expect(ui.options()[0]?.getAttribute('aria-checked')).toBe('true')
+})
+
 it('uses a keyboard dropdown with the CLI names, descriptions and a checked selection, and saves or clears the native value', async () => {
   const call = vi.fn().mockResolvedValueOnce({ provider: 'claude', model: null, cliLabel: 'Claude Code', catalog: { models: [
     { id: 'default', displayName: 'Default (Fixture)', description: 'CLI default description' },
