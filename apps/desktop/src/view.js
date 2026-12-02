@@ -718,8 +718,8 @@ export function armConfirm(btn, prompt) {
   return false
 }
 
-/** 轻量提示条 — 替代原生 alert()(突兀且措辞偏技术;而且桌面 webview 里 alert() 根本不显示,见 armConfirm)。 @param {string} msg */
-export function showToast(msg) {
+/** 轻量提示条 — 替代原生 alert()(突兀且措辞偏技术;而且桌面 webview 里 alert() 根本不显示,见 armConfirm)。 @param {string} msg @param {'decision'} [kind] */
+export function showToast(msg, kind) {
   let el = document.getElementById("app-toast")
   if (!el) {
     el = document.createElement("div")
@@ -728,7 +728,14 @@ export function showToast(msg) {
     document.body.appendChild(el)
   }
   el.textContent = msg
+  if (kind) el.dataset.kind = kind
+  else delete el.dataset.kind
   el.classList.add("show")
   clearTimeout(/** @type {{ _t?: ReturnType<typeof setTimeout> }} */ (el)._t)
   ;/** @type {{ _t?: ReturnType<typeof setTimeout> }} */ (el)._t = setTimeout(() => el.classList.remove("show"), 2600)
+}
+
+/** The receipt belongs to the page where the owner made the decision. */
+export function dismissDecisionToast() {
+  document.querySelector('#app-toast[data-kind="decision"]')?.classList.remove('show')
 }

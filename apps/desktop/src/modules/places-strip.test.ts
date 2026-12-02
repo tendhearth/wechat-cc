@@ -536,3 +536,25 @@ it.each([true, false])('reports whether the inline permission decision was confi
   waitingRoot.querySelector<HTMLButtonElement>('[data-place-decision="allow"]')!.click()
   await expect.poll(() => document.getElementById('app-toast')?.textContent).toBe(ok ? '已允许这一步' : '暂时确认不了这一步的处理结果')
 })
+
+it('does not display a late decision receipt on a different page', async () => {
+  const waitingRoot = document.createElement('div')
+  let confirm!: () => void
+  const receipt = new Promise(resolve => { confirm = () => resolve({ ok: true }) })
+  mount(([, path]: unknown[]) => path === '/v1/matter/permission' ? receipt
+    : { places: [place('a', { waiting: { ...compactPermission, display: shortDisplay } })], version: 'v1' }, { waitingRoot })
+  await strip!.refresh()
+  const original = document.body.dataset.pane
+  document.body.dataset.pane = 'overview'
+  try {
+    const allow = waitingRoot.querySelector<HTMLButtonElement>('[data-place-decision="allow"]')!
+    allow.click()
+    document.body.dataset.pane = 'thing'
+    confirm()
+    await vi.waitFor(() => expect(allow.disabled).toBe(false))
+    expect(document.getElementById('app-toast')).toBeNull()
+  } finally {
+    if (original === undefined) delete document.body.dataset.pane
+    else document.body.dataset.pane = original
+  }
+})

@@ -4821,6 +4821,16 @@ body:has(.dev-banner:not([hidden])) .wizard-window { min-height: calc(100vh - 32
   transition: .25s;
 }
 #app-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+#app-toast[data-kind="decision"] {
+  top: 46px;
+  right: 20px;
+  bottom: auto;
+  left: auto;
+  max-width: calc(100vw - 40px);
+  box-sizing: border-box;
+  transform: translateY(-4px);
+}
+#app-toast[data-kind="decision"].show { transform: translateY(0); }
 .phone-settings-btn {
   display: inline-flex;
   align-items: center;

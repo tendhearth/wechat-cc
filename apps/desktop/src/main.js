@@ -32,7 +32,7 @@ import { invokeApi, invokeWorkbenchApi } from "./api.js"
 import { mountNotebookMail } from "./modules/notebook-mail.js"
 import { mountNotebook } from "./modules/notebook.js"
 import { V1, v1 } from "./daemon-client.js"
-import { initialMode, restartButtonState, afterScanTarget , showToast, guardLine, guardRowVisible, hasUsableProvider, providerReady } from "./view.js"
+import { initialMode, restartButtonState, afterScanTarget , showToast, dismissDecisionToast, guardLine, guardRowVisible, hasUsableProvider, providerReady } from "./view.js"
 import { createDoctorPoller } from "./doctor-poller.js"
 import { createPresencePoller } from "./presence-poller.js"
 import { createConversationsPoller } from "./conversations-poller.js"
@@ -150,6 +150,7 @@ function searchTerminalDestination(target, hint) {
 
 /** @param {NonNullable<ReturnType<typeof findThing>>} destination @param {SearchTerminal} [terminal] */
 function openThing({place,item,direct}, terminal) {
+  dismissDecisionToast()
   rosterDock?.close()
   if (document.body.dataset.pane !== 'thing') switchPane('thing')
   searchTerminal = terminal
@@ -176,6 +177,7 @@ async function openDeskDetail(item, requestId) {
     recordDeskNavigation?.()
     return
   }
+  dismissDecisionToast()
   if (document.body.dataset.pane === 'thing') switchPane('overview')
   if (await rosterDock?.open(item.kind === 'terminal' && requestId ? { ...item, requestId } : item)) {
     if (requestId && item.kind === 'matter' && getViewedWorkbenchTaskId() === item.id) {
@@ -911,6 +913,7 @@ function reflectWorkbenchSearchRole() {
 
 /** @param {string} name @param {string} [notebookDay] */
 function switchPane(name, notebookDay) {
+  dismissDecisionToast()
   const searchRequested = name === 'all' || name === 'together'
   if(searchRequested)name='workbench'
   const focusConversation = name === "converse" || name === 'chat'

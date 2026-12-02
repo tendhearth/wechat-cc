@@ -409,13 +409,15 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
         return
       }
       acting = true
+      const pane = root.ownerDocument.body.dataset.pane, selectedAtClick = selected
+      const stillViewing = () => alive && root.ownerDocument.body.dataset.pane === pane && selected === selectedAtClick
       waitingRoot?.querySelectorAll('[data-place-decision]').forEach(b => b.setAttribute('disabled', ''))
       try {
         const receipt = await v1(call, V1.workbench.permission, { body: { id: place.waiting.matterId, requestId: place.waiting.requestId, decision } })
         if (receipt?.ok !== true) throw Error('permission_receipt_unknown')
-        if (alive) showToast(decision === 'allow' ? '已允许这一步' : '已选择先不做')
+        if (stillViewing()) showToast(decision === 'allow' ? '已允许这一步' : '已选择先不做', 'decision')
       } catch {
-        if (alive) showToast('暂时确认不了这一步的处理结果')
+        if (stillViewing()) showToast('暂时确认不了这一步的处理结果', 'decision')
       } finally {
         await refreshAfterWrite()
         acting = false
