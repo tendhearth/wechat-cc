@@ -123,6 +123,26 @@ test('workbench stays readable at a narrow desktop width with no horizontal over
   if(screenshotDir) { await page.waitForTimeout(700); await page.screenshot({path:join(screenshotDir,'workbench-narrow.png')}) }
 })
 
+test('search tabs to filters and opens the selected result with the arrow keys',async({page,shimUrl,shim})=>{
+  await page.setViewportSize({width:900,height:900})
+  await routePlaces(page,[askingPlace('作品集','deadbeef')])
+  await page.route('**/v1/terminal/search?*',route=>route.fulfill({json:{hits:[]}}))
+  await page.route('**/v1/matter/owner-chat/window?*',route=>route.fulfill({json:{messages:[]}}))
+  await setup(page,shimUrl,shim)
+  const field = page.locator('#wb-search')
+  await field.fill('作品集')
+  const result = page.locator('[data-desk-search-section="projects"] [role="option"]').filter({hasText:'作品集'})
+  await expect(result).toBeVisible()
+  await page.getByRole('button',{name:'目标历史',exact:true}).focus()
+  await page.keyboard.press('Tab')
+  await expect(page.locator('#wb-filter-project')).toBeFocused()
+  await field.press('ArrowDown')
+  await expect(result).toHaveAttribute('aria-selected','true')
+  await expect(field).toBeFocused()
+  await field.press('Enter')
+  await expect(page.locator('#thing-name')).toHaveText('作品集')
+})
+
 test('conversation layers preserve the global navigation and restore the conversation at every width',async({page,shimUrl,shim})=>{
   await page.setViewportSize({width:1440,height:900})
   await setup(page,shimUrl,shim)
