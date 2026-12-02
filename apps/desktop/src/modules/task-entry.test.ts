@@ -47,6 +47,38 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+it('retries a failed options read in place without sending or discarding the draft', async () => {
+  const {createTaskEntry} = await import('./task-entry.js')
+  let reads = 0
+  let finish = (_options: ReturnType<typeof options>) => {}
+  const entry = createTaskEntry({storage, invokeWorkbenchApi: api(async (_method, path) => {
+    if (path !== '/v1/workbench/entry-options') return
+    if (++reads === 1) throw Error('temporary outage')
+    return new Promise<ReturnType<typeof options>>(resolve => {finish = resolve})
+  })})
+  void entry.open({text: '原始要求', visibleMessages: [{role: 'user', text: '需要保留的讨论'}]})
+  await settle()
+  expect(dialog.innerHTML).toContain('重新读取交办选项')
+  expect(dialog.innerHTML).toContain('<button type="submit" disabled>')
+  dialog.edit('text', '修改后的要求')
+  dialog.click('recent')
+  dialog.click('retry-options')
+  dialog.click('retry-options')
+  expect(reads).toBe(2)
+  expect(drafts).toHaveLength(0)
+  finish(options())
+  await settle()
+  expect(dialog.open).toBe(true)
+  expect(dialog.innerHTML).not.toContain('重新读取交办选项')
+  expect(drafts).toHaveLength(0)
+  dialog.submit()
+  await settle()
+  expect(drafts).toEqual([expect.objectContaining({
+    text: '修改后的要求', providerId: 'codex',
+    context: {source: 'owner-chat', excerpts: [{role: 'user', text: '需要保留的讨论'}]},
+  })])
+})
+
 it('opens a managed preview without starting work or selecting private discussion', async () => {
   const {createTaskEntry} = await import('./task-entry.js')
   const entry = createTaskEntry({invokeWorkbenchApi: api(), storage})
@@ -436,10 +468,31 @@ it('requires an explicit executor change when the hinted project executor is una
   })})
   const pending = entry.open({text: '沿用项目执行者', projectPath: '/projects/example'}); await settle()
   expect(dialog.innerHTML).toContain('Claude 额度暂不可用')
+  expect(dialog.innerHTML).toContain('data-entry-action="choose-provider"')
   expect(JSON.parse(storage.getItem('cc.task-entry.window.v1')!).providerId).toBe('claude')
   dialog.submit(); await settle(); expect(drafts).toHaveLength(0)
   dialog.choose('provider', 'codex'); dialog.submit(); await settle(); await pending
   expect(drafts[0]?.providerId).toBe('codex')
+})
+
+it('does not present an available executor as selected when the default is missing', async () => {
+  const {createTaskEntry} = await import('./task-entry.js')
+  const entry = createTaskEntry({storage, invokeWorkbenchApi: api(async (_method, path) => {
+    if (path === '/v1/workbench/entry-options') return {
+      ...options(), status: 'needs_connection', defaultProviderId: null,
+      reason: {code: 'unavailable_provider', message: '默认执行者不可用'},
+    }
+  })})
+  const pending = entry.open({text: '保留这份要求'}); await settle()
+  expect(dialog.innerHTML).toContain('<option value="" selected disabled>请选择执行者</option>')
+  expect(dialog.innerHTML).toContain('data-entry-action="choose-provider"')
+  expect(dialog.innerHTML).toContain('默认执行者不可用')
+  expect(drafts).toHaveLength(0)
+  dialog.choose('provider', 'codex')
+  expect(dialog.innerHTML).not.toContain('默认执行者不可用')
+  expect(dialog.innerHTML).not.toContain('data-entry-action="choose-provider"')
+  dialog.submit(); await settle(); await pending
+  expect(drafts[0]).toMatchObject({text: '保留这份要求', providerId: 'codex'})
 })
 
 it('the independent-workspace checkbox (2026-10-07) only appears for a project and puts isolation on the target', async () => {

@@ -8,6 +8,24 @@ appId: com.tendhearth.app
     visible:
       id: chat-input
     timeout: 10000
+- tapOn:
+    id: topbar-settings
+- extendedWaitUntil:
+    visible:
+      id: settings-chat-model
+    timeout: 5000
+- tapOn:
+    id: settings-chat-model
+- extendedWaitUntil:
+    visible:
+      id: chat-model-default
+    timeout: 5000
+- tapOn:
+    id: topbar-back
+- assertVisible:
+    id: settings-chat-model
+- tapOn:
+    id: topbar-back
 - extendedWaitUntil:
     visible:
       id: chat-input

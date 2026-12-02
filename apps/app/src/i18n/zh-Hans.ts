@@ -401,6 +401,7 @@ const zh: Record<keyof typeof en, string> = {
   'account.tryLater': '请等一会儿再试。',
 
   'settings.title': '设置',
+  'settings.chatModel': '对话模型',
   'settings.language': '语言',
   'settings.languageSystem': '跟随系统',
   'settings.demo': '体验设计样稿',
