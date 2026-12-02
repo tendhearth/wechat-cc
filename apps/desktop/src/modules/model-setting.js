@@ -158,7 +158,10 @@ export function mountModelSetting({ host, call, owner = false, fixedProvider, is
       return true
     } catch {
       if (mine !== revision) return
-      if (!polling) {
+      if (fixedProvider && opening && loadChoices && !polling && saved) {
+        saved = { ...saved, catalog: undefined }
+        showCatalogError()
+      } else if (!polling) {
         saved = null
         trigger.disabled = true
         chip.textContent = '—'
@@ -225,6 +228,14 @@ export function mountModelSetting({ host, call, owner = false, fixedProvider, is
     if (restore) trigger.focus()
   }
   const choices = () => Array.from(menu.getElementsByTagName('button')).filter(button => !button.disabled)
+
+  function showCatalogError() {
+    feedback('暂时读不到模型列表', () => {
+      trigger.focus()
+      void open(true)
+    })
+  }
+
   /** @param {boolean} [reload] */
   async function open(reload = false) {
     if (!saved || trigger.disabled || saving || opening || !isOpen()) return
@@ -247,7 +258,7 @@ export function mountModelSetting({ host, call, owner = false, fixedProvider, is
         trigger.removeAttribute('aria-busy')
       }
       if (!saved?.catalog) {
-        feedback('暂时读不到模型列表', () => { trigger.focus(); void open(true) })
+        showCatalogError()
         return
       }
       if (trigger.disabled) return
