@@ -265,6 +265,15 @@ test('ordinary single-executor detail has no added executor or notebook sections
  const [searchBox,projectBox,statusBox]=await Promise.all([search,project,status].map(field=>field.boundingBox()))
  expect(searchBox!.y+searchBox!.height).toBeLessThan(projectBox!.y)
  expect(projectBox!.y).toBe(statusBox!.y)
+ for(const filter of [project,status]){
+  expect(await filter.evaluate((select:HTMLSelectElement)=>{
+   const style=getComputedStyle(select)
+   const text=document.createElement('canvas').getContext('2d')!
+   text.font=style.font
+   const available=select.clientWidth-parseFloat(style.paddingInlineStart)-parseFloat(style.paddingInlineEnd)
+   return text.measureText(select.selectedOptions[0].text).width<=available
+  })).toBe(true)
+ }
  await search.press('Tab')
  await expect(page.getByRole('button',{name:'搜索任务',exact:true})).toBeFocused()
  await page.keyboard.press('Tab')
