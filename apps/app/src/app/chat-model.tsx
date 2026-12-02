@@ -38,18 +38,27 @@ export default function ChatModel() {
   const catalog = useQuery(`chatModelCatalog:${provider ?? ''}`, () => backend.entryModels(provider!), { enabled: !!provider })
   const models = catalog.data?.models ?? []
   const chosen = custom.trim() ? custom.trim() : model
+  const modelOutsideCatalog = model && !models.some(item => item.id === model) ? model : null
   const invalid = !!custom.trim() && !MODEL_ID.test(custom.trim())
   const changed = !!v && !!provider && (provider !== v.provider || chosen !== v.model)
 
   const save = async () => {
-    if (!provider || busy || invalid) return
+    if (!provider || !online || !changed || busy || invalid) return
     setBusy(true); setNote(null)
-    try { await backend.setChatModel(provider, chosen ?? null); await current.refresh(); setCustom(''); setNote(t(lang, 'chatModel.saved')) }
+    try {
+      const saved = await backend.setChatModel(provider, chosen)
+      await current.refresh(async () => saved)
+      setProvider(saved.provider)
+      setModel(saved.model)
+      setCustom('')
+      setNote(t(lang, 'chatModel.saved'))
+    }
     catch (e) { setNote(t(lang, e instanceof BackendError && e.code === 'unknown_provider' ? 'chatModel.unknown' : 'chatModel.failed')) }
     finally { setBusy(false) }
   }
   const option = (testID: string, label: string, selected: boolean, onPress: () => void, hint?: string) => (
-    <Pressable key={testID} testID={testID} accessibilityRole="radio" accessibilityState={{ selected }} onPress={onPress}
+    <Pressable key={testID} testID={testID} accessibilityRole="radio" accessibilityState={{ selected, disabled: busy }} disabled={busy}
+      onPress={() => { setNote(null); onPress() }}
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.m, minHeight: 44, paddingVertical: space.m, opacity: pressed ? 0.7 : 1 })}>
       <View style={{ width: 18 }}>{selected ? <Icon name="check" color={c.inkSoft} /> : null}</View>
       <View style={{ flex: 1 }}>
@@ -78,7 +87,9 @@ export default function ChatModel() {
             {option('chat-model-default', t(lang, 'chatModel.followGlobal'), !custom.trim() && model === null, () => { setModel(null); setCustom('') },
               provider === v.provider && v.globalModel ? v.globalModel : undefined)}
             {models.map(m => option(`chat-model-${m.id}`, m.displayName || m.id, !custom.trim() && model === m.id, () => { setModel(m.id); setCustom('') }, m.displayName && m.displayName !== m.id ? m.id : undefined))}
-            <TextField testID="chat-model-custom" value={custom} onChangeText={setCustom} placeholder={t(lang, 'chatModel.customPlaceholder')} autoCapitalize="none" autoCorrect={false}
+            {modelOutsideCatalog ? option(`chat-model-${modelOutsideCatalog}`, modelOutsideCatalog, !custom.trim(), () => setCustom('')) : null}
+            <TextField testID="chat-model-custom" value={custom} onChangeText={text => { setCustom(text); setNote(null) }} editable={!busy}
+              placeholder={t(lang, 'chatModel.customPlaceholder')} autoCapitalize="none" autoCorrect={false}
               style={{ marginTop: space.s, paddingVertical: space.s, borderBottomWidth: 1, borderBottomColor: invalid ? c.bad : c.hair }} />
             {invalid ? <Txt role="caption" tone="bad">{t(lang, 'chatModel.invalid')}</Txt> : null}
           </View>
