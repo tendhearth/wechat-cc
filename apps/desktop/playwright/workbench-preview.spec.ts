@@ -200,7 +200,10 @@ test('failed native artifact downloads preserve the interactive preview and can 
   await setup(page,shim,shimUrl)
   await page.getByRole('button',{name:'成果 · 4',exact:true}).click()
   const frame=page.frameLocator('#wb-preview-frame')
-  await frame.locator('#counter').click()
+  const counter=frame.locator('#counter')
+  await expect(counter).toBeEnabled()
+  await counter.press('Enter')
+  await expect(counter).toHaveText('浇水 · 1')
   let reject=true
   await page.route('**/__invoke',async route=>{
     if(route.request().postDataJSON().command==='save_file'&&reject){
