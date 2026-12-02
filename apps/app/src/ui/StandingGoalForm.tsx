@@ -11,23 +11,26 @@ export const goalLabels = (zh: boolean) => ({
   title: zh ? '标题' : 'Title',
   understanding: zh ? 'CC 的理解' : 'CC’s understanding',
   conditions: zh ? '完成条件（每行一条）' : 'Completion criteria (one per line)',
+  checkCommand: zh ? '检查命令（可选）' : 'Check command (optional)',
   scope: zh ? '项目内的范围' : 'Scope within the project',
   roundsPerDay: zh ? '每日轮数（1–2，每轮最多 5 分钟）' : 'Rounds per day (1–2, up to 5 minutes each)',
 })
 
-type GoalFields = Omit<StandingGoalDefinition, 'conditions' | 'roundsPerDay'> & {
-  conditions: string; roundsPerDay: string
+type GoalFields = Omit<StandingGoalDefinition, 'conditions' | 'roundsPerDay' | 'checkCommand'> & {
+  conditions: string; roundsPerDay: string; checkCommand: string
 }
 export function goalFields(goal: StandingGoalDefinition): GoalFields {
-  return { ...goal, conditions: goal.conditions.join('\n'), roundsPerDay: String(goal.roundsPerDay) }
+  return { ...goal, checkCommand:goal.checkCommand ?? '', conditions: goal.conditions.join('\n'), roundsPerDay: String(goal.roundsPerDay) }
 }
-export function goalPatch(fields: Partial<GoalFields>): Partial<StandingGoalDefinition> | null {
-  const {conditions, roundsPerDay, ...definition} = fields
+export function goalPatch(fields: Partial<GoalFields>, current?: Pick<StandingGoalDefinition, 'conditions' | 'checkCommand'>): Partial<StandingGoalDefinition> | null {
+  const {conditions, roundsPerDay, checkCommand, ...definition} = fields
   const lines = conditions?.split('\n').map(line => line.trim()).filter(Boolean)
-  if (lines && (!lines.length || lines.length > 12 || lines.some(line => line.length > 1000))) return null
+  const effectiveConditions = lines ?? current?.conditions
+  if (effectiveConditions?.length === 0 && !(checkCommand ?? current?.checkCommand)?.trim()) return null
+  if (lines && (lines.length > 12 || lines.some(line => line.length > 1000))) return null
   if (roundsPerDay !== undefined && !/^[12]$/.test(roundsPerDay.trim())) return null
   if ([definition.title, definition.understanding, definition.scope].some(value => value !== undefined && !value.trim())) return null
-  return { ...definition, ...(lines ? {conditions:lines} : {}),
+  return { ...definition, ...(checkCommand !== undefined ? {checkCommand:checkCommand.trim() || null} : {}), ...(lines ? {conditions:lines} : {}),
     ...(roundsPerDay !== undefined ? {roundsPerDay:Number(roundsPerDay)} : {}) }
 }
 
@@ -62,8 +65,8 @@ export function StandingGoalForm({ zh, fields, timeZone, disabled, change }: {
         editable={!disabled} value={fields[name]} onChangeText={value => change(name, value)}
         multiline={name === 'understanding' || name === 'conditions'}
         keyboardType={name === 'roundsPerDay' ? 'number-pad' : 'default'}
-        autoCapitalize={name === 'scope' ? 'none' : 'sentences'}
-        maxLength={{title:160, understanding:4000, conditions:12012, scope:500, roundsPerDay:1}[name]} />
+        autoCapitalize={name === 'scope' || name === 'checkCommand' ? 'none' : 'sentences'}
+        maxLength={{title:160, understanding:4000, conditions:12012, checkCommand:300, scope:500, roundsPerDay:1}[name]} />
     </View>)}
     <View style={{gap:space.xs}}>
       <Txt role="small" tone="inkSoft">{zh ? '截止' : 'Deadline'}</Txt>

@@ -1471,6 +1471,13 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
       if (goal && draft) { goalEdits.saveDraft(goal,{...draft,version:goal.version}); controller.paint(true) }
       return
     }
+    if (action === 'standing-goal-check') return saveStandingGoal('check')
+    if (action === 'standing-goal-approve-check') {
+      const fingerprint = target.dataset.fingerprint
+      if (!fingerprint || fingerprint !== controller.state.standingGoal?.goal.checkProposal?.fingerprint) return
+      if (!armConfirm(target,'再点一次，确认命令及文件指纹')) return
+      return saveStandingGoal('approve-check',fingerprint)
+    }
     if (action === 'standing-goal-pause') return saveStandingGoal('pause')
     if (action === 'standing-goal-resume') return saveStandingGoal('resume')
     if (action === 'standing-goal-end') return saveStandingGoal('end')

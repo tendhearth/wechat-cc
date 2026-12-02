@@ -1,0 +1,41 @@
+appId: com.tendhearth.app
+---
+- runFlow:
+    file: subflows/_goals-demo.yaml
+    env:
+      GOALS_OP: goals-check
+- extendedWaitUntil:
+    visible:
+      id: goal-waiting
+    timeout: 10000
+- tapOn:
+    id: row-matter-demo-goal-1
+- scrollUntilVisible:
+    element:
+      id: goal-check-command
+    direction: DOWN
+- assertVisible:
+    id: goal-check-command
+    text: bun test web/
+- tapOn:
+    id: goal-check-fingerprints
+- scrollUntilVisible:
+    element:
+      id: goal-check-fingerprint-list
+    direction: DOWN
+- assertVisible:
+    id: goal-check-fingerprint-list
+    text: '(?s).*Bun SHA-256.*'
+- scrollUntilVisible:
+    element:
+      id: goal-approve-check
+    direction: DOWN
+- tapOn:
+    id: goal-approve-check
+- scrollUntilVisible:
+    element:
+      id: goal-reason
+      text: 'Check queued\.'
+    direction: UP
+- assertNotVisible:
+    id: goal-approve-check

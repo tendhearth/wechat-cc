@@ -11,7 +11,7 @@ import { makeWorkbenchStore } from '../../adapters/store/workbench/store'
 import { repoRootOrFail } from '../../adapters/git/worktree-workspaces'
 import { PRESENT_IDLE_S } from '../../lib/owner-presence'
 import { machineIdleSeconds } from '../../lib/machine-idle'
-import { STANDING_GOALS_CONFIG, goalClaudeModel, goalExecutorEnabled, standingGoalsEnabled } from './config'
+import { STANDING_GOALS_CONFIG, goalCheckBun, goalClaudeModel, goalExecutorEnabled, standingGoalsEnabled } from './config'
 import { WECHAT_PORTS as W, type WechatSend } from '../../ports/wechat'
 import { standingGoalsFeature } from './index'
 import type { GuardRuntime } from '../../daemon/guard/runtime'
@@ -73,8 +73,9 @@ export function standingGoalsModule(f: Foundation, pairedDevice: NonNullable<imp
             if (ownerChatIdOf(f.stateDir) === goal.owner) await turn.sendText(goal.owner,`目标 ${goal.id} · ${line}`)
           }).catch(() => {})
         },
-        async idle() {
-          const seconds = await (f.machineIdle ? f.machineIdle() : machineIdleSeconds())
+        checkReady: goal => !!goalCheckBun(f.stateDir) && goalExecutorEnabled(f.stateDir, goal.executor === 'codex' ? 'codex' : f.standingGoalTransport?.provider ?? 'claude'),
+        async idle(manual) {
+          const seconds = manual ? PRESENT_IDLE_S : await (f.machineIdle ? f.machineIdle() : machineIdleSeconds())
           const { load, cores } = f.standingGoalsSampleLoad?.() ?? { load: loadavg()[0], cores: cpus().length }
           return seconds !== null && seconds >= PRESENT_IDLE_S && load !== undefined && Number.isFinite(load)
             && cores > 0 && process.platform !== 'win32' && load < cores * 1.5
@@ -91,7 +92,7 @@ export function standingGoalsModule(f: Foundation, pairedDevice: NonNullable<imp
           if (!transport || !goalExecutorEnabled(f.stateDir,transport.provider) || !transport.admit()
             || (goal.executor && goal.executor !== transport.provider)) return undefined
           return makeDriver({
-            stateDir:f.stateDir, store, transport, now:f.standingGoalsNow ?? Date.now,
+            stateDir:f.stateDir, store, transport, checkBun:()=>goalCheckBun(f.stateDir), now:f.standingGoalsNow ?? Date.now,
             allowed(g) {
               return goalExecutorEnabled(f.stateDir,transport.provider) && ownerChatIdOf(f.stateDir) === g.owner
                 && guard.cachedSafe() && !service.providerQuota()[transport.provider]

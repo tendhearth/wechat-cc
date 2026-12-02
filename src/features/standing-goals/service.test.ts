@@ -13,20 +13,20 @@ const definition = {title:'首页',understanding:'改首页',conditions:['请核
 function fixture() {
   db = openTestDb()
   let now = Date.parse('2026-11-30T12:00:00Z')
-  let enabled=true, idle=true, admitted=true
+  let enabled=true, idle=true, admitted=true, checks=true
   const run = vi.fn(async (_goal:GoalRow,_round:GoalRound,_signal:AbortSignal):Promise<Settlement> => ({outcome:'no_progress'}))
   const recover = vi.fn(async ():Promise<Settlement|'unaccepted'|'unknown'> => 'unknown')
   const options = {db, matters:makeMatterStore(db), owner:()=>owner, projects:()=>[{id:'p1',name:'网页',path:'/repo'}],
-    resolveProject:() => '/repo', enabled:()=>enabled, idle:async()=>idle,
+    resolveProject:() => '/repo', enabled:()=>enabled, idle:async()=>idle, checkReady:()=>checks,
     driver:()=>({provider:'claude' as const,admit:()=>admitted,run,recover}),
     timeZone:'America/Los_Angeles',now:()=>now}
   const s = makeGoalService(options)
   let serial = 0
   const key = () => `request-${++serial}`
-  const create = (requestId=key()) => s.create(owner,'desktop',{projectId:'p1',requestId,original:'改首页',definition})
+  const create = (requestId=key(), def:typeof definition & {checkCommand?:string} = definition) => s.create(owner,'desktop',{projectId:'p1',requestId,original:'改首页',definition:def})
   const tick = async () => {await s.runner.tick(); await s.runner.drain()}
   return {s, run, recover, options, create, tick, key, advance:(ms=ROUND_MS)=>{now+=ms},
-    enabled:(value:boolean)=>{enabled=value},idle:(value:boolean)=>{idle=value},admitted:(value:boolean)=>{admitted=value}}
+    enabled:(value:boolean)=>{enabled=value},checks:(value:boolean)=>{checks=value},idle:(value:boolean)=>{idle=value},admitted:(value:boolean)=>{admitted=value}}
 }
 
 describe('standing goals', () => {
@@ -283,4 +283,82 @@ it('a goal decision expires, and declining a renewed request keeps the goal paus
   expect(() => f.s.decide(owner,{...vote,expectedVersion:resumed.version})).toThrow('goal_decision_stale')
   expect(f.s.decide(owner,{...vote,...fresh,expectedVersion:resumed.version,decision:'deny'})).toMatchObject({state:'paused'})
   expect(f.s.store.claim(f.s.store.row(g.id)!,'claude')).toBeNull()
+})
+
+describe('standing goal check approvals', () => {
+  const command = 'bun check.js'
+  const digest = 'a'.repeat(64)
+  const check = {command, fingerprint:digest, files:[], inputSha256:digest, runtimeSha256:digest}
+  const offer: Settlement = {outcome:'decision', checkProposal:check, evidence:JSON.stringify({checkProposal:check})}
+
+  it('rotates an expired approval token even when the input is unchanged', async () => {
+    const f = fixture()
+    const g = f.create(f.key(), {...definition, checkCommand:command})
+    f.run.mockResolvedValue(offer)
+    await f.tick()
+    const first = f.s.store.get(owner,g.id)
+    expect(first.checkProposal?.fingerprint).toBeDefined()
+    f.advance(31 * 60_000)
+    await f.tick()
+    const expired = f.s.store.get(owner,g.id)
+    expect(expired).toMatchObject({state:'paused'})
+    expect(expired.checkProposal).toBeUndefined()
+    f.s.control(owner,{id:g.id,expectedVersion:expired.version,requestId:f.key()},'check')
+    await f.tick()
+    const second = f.s.store.get(owner,g.id)
+    expect(second.checkProposal?.fingerprint).not.toBe(first.checkProposal?.fingerprint)
+    expect(()=>f.s.control(owner, {id:g.id,expectedVersion:second.version,requestId:f.key(),fingerprint:first.checkProposal?.fingerprint},'approve-check')).toThrow('goal_decision_stale')
+  })
+
+  it('revokes an approved manual check when its gate is disabled before dispatch', async () => {
+    const f = fixture()
+    const g = f.create(f.key(), {...definition, checkCommand:command})
+    f.run.mockResolvedValueOnce(offer)
+    await f.tick()
+    const pending = f.s.store.get(owner,g.id)
+    f.idle(false)
+    f.s.control(owner, {id:g.id,expectedVersion:pending.version,requestId:f.key(),fingerprint:pending.checkProposal!.fingerprint},'approve-check')
+    await f.tick()
+    f.checks(false)
+    await f.tick()
+    const stopped = f.s.store.row(g.id)!
+    expect(stopped.state).toBe('paused')
+    expect(f.s.store.checkSettings(stopped)).toEqual({})
+    f.checks(true)
+    f.idle(true)
+    f.advance()
+    await f.tick()
+    expect(f.run).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not resume a paused goal when editing a queued manual check', async () => {
+    const f = fixture()
+    const g = f.create(f.key(), {...definition, checkCommand:command})
+    const paused = f.s.control(owner,{id:g.id,expectedVersion:g.version,requestId:f.key()},'pause')
+    f.idle(false)
+    const queued = f.s.control(owner,{id:g.id,expectedVersion:paused.version,requestId:f.key()},'check')
+    await f.tick()
+    expect(f.s.update(owner, {
+      id:g.id, expectedVersion:queued.version, requestId:f.key(), patch:{title:'核对布局'},
+    })).toMatchObject({state:'paused'})
+    f.idle(true)
+    await f.tick()
+    expect(f.run).not.toHaveBeenCalled()
+  })
+
+  it('keeps a paused goal paused after a manually requested check fails', async () => {
+    const f = fixture()
+    const g = f.create(f.key(), {...definition, checkCommand:command})
+    const paused = f.s.control(owner,{id:g.id,expectedVersion:g.version,requestId:f.key()},'pause')
+    f.run.mockResolvedValueOnce(offer).mockResolvedValueOnce({outcome:'failure'})
+    f.s.control(owner,{id:g.id,expectedVersion:paused.version,requestId:f.key()},'check')
+    await f.tick()
+    const pending = f.s.store.get(owner,g.id)
+    f.s.control(owner,{id:g.id,expectedVersion:pending.version,requestId:f.key(),fingerprint:pending.checkProposal!.fingerprint},'approve-check')
+    await f.tick()
+    expect(f.s.store.get(owner,g.id).state).toBe('paused')
+    f.advance(24 * 60 * 60_000)
+    await f.tick()
+    expect(f.run).toHaveBeenCalledTimes(2)
+  })
 })

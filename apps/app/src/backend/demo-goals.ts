@@ -1,11 +1,11 @@
 import type { GoalDetail, StandingGoal } from '@wechat-cc/protocol'
 import { BackendError } from './types'
-import type { GoalBackend } from './types'
+import type { GoalBackend, GoalFixtureScenario } from './types'
 
 export function demoGoals(now: () => number) {
   const goals = new Map<string, GoalDetail & {goal: StandingGoal}>()
   const receipts = new Map<string, StandingGoal>()
-  let fixture: 'create' | 'edit' | 'approve' | undefined
+  let fixture: GoalFixtureScenario | undefined
   let conflict = false
   const project = 'Portfolio'
   const timeZone = 'America/Los_Angeles'
@@ -23,12 +23,20 @@ export function demoGoals(now: () => number) {
     fixture = scenario
     if (!scenario || scenario === 'create') return
     const approving = scenario === 'approve'
-    conflict = !approving
+    conflict = scenario === 'edit'
     const goal = make(1, 'Make the home page fit a small screen')
     goal.definition.conditions = ['No side scrolling at 390 px']
-    if (approving) {
+    if (approving || scenario === 'check') {
       goal.state = 'decision'
       goal.reason = null
+    }
+    if (scenario === 'check') {
+      const command = 'bun test web/'
+      goal.definition.checkCommand = command
+      goal.checkProposal = {
+        command, fingerprint:'a'.repeat(64), inputSha256:'b'.repeat(64), runtimeSha256:'c'.repeat(64),
+        files:[{path:'web', sha256:'d'.repeat(64)}],
+      }
     }
     goals.set(goal.matterId, {goal, project, ...(approving ? {
       decision:{roundRequestId:'demo-goal-round-1', fingerprint:'demo-fingerprint', path:'README.md', expiresAt:now()+30*60_000},
@@ -65,7 +73,14 @@ export function demoGoals(now: () => number) {
       if (attempt.body.expectedVersion !== current.goal.version) throw new BackendError('goal_version_conflict')
       const goal = {...current.goal,version}
       if (attempt.kind === 'update') goal.definition = {...goal.definition,...attempt.body.patch}
-      if (attempt.kind === 'control') goal.state = {pause:'paused',resume:'queued',end:'ended'}[attempt.body.action] as StandingGoal['state']
+      if (attempt.kind === 'control') {
+        if (attempt.body.action === 'approve-check') {
+          if (!goal.checkProposal || goal.checkProposal.fingerprint !== attempt.body.fingerprint) throw new BackendError('goal_decision_stale')
+          delete goal.checkProposal
+          goal.reason = 'Check queued.'
+        }
+        goal.state = {pause:'paused',resume:'queued',end:'ended',check:'queued','approve-check':'queued'}[attempt.body.action] as StandingGoal['state']
+      }
       if (attempt.kind === 'decide') {
         if (current.decision?.roundRequestId !== attempt.body.roundRequestId || current.decision.fingerprint !== attempt.body.fingerprint) throw new BackendError('goal_decision_stale')
         goal.state = attempt.body.decision === 'allow' ? 'queued' : 'paused'

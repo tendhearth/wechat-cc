@@ -103,7 +103,7 @@ export interface TestDaemonOpts {
    * 本机空闲秒数(S3b 一件事的提议判「人在不在电脑前」)。缺省 = 探不到(null ⇒ 当作不在)—— 测试从不去探跑测试那台机器的
    * 真键鼠,结果不随谁在用电脑变。
    */
-  machineIdleS?: number | null
+  machineIdleS?: number | null | (() => number | null)
   /** 先只在桌面提示以后,多久没看推 App(ms;缺省生产的 10 分钟)。 */
   escalateAfterMs?: number
   /** 开机前就让 sendmessage 失败(断线开机):开机那几句通知走的就是「发不出去」那条路。之后 `ilink.succeedSendMessage()` 恢复。 */
@@ -324,7 +324,7 @@ export async function startTestDaemon(opts: TestDaemonOpts = {}): Promise<Daemon
   // NOTE: import is dynamic so vi.mock has time to register before SDK loads.
   const { bootDaemon } = await import('../main')
   // 一件事的提议(S3b)判「人在不在电脑前」、自己弹桌面通知:测试里不去探跑测试那台机器的真键鼠、也不真弹系统通知
-  const daemonHandle = await bootDaemon({ stateDir, standingGoalTransport: opts.standingGoalTransport, standingGoalsIntervalMs: opts.standingGoalsIntervalMs, standingGoalsNow: opts.standingGoalsNow, standingGoalsSampleLoad: opts.standingGoalsSampleLoad, dangerously: opts.dangerously ?? false, ...(opts.terminalTranscriptRoots ? { terminalTranscriptRoots: opts.terminalTranscriptRoots } : {}), ...(opts.tokenRegistry ? { tokenRegistry: opts.tokenRegistry } : {}), ...(opts.makeCheckupTurn ? { makeCheckupTurn: opts.makeCheckupTurn } : {}), ...(opts.speechFlushIntervalMs !== undefined ? { speechFlushIntervalMs: opts.speechFlushIntervalMs } : {}), ...(opts.scheduledJobsIntervalMs !== undefined ? { scheduledJobsIntervalMs: opts.scheduledJobsIntervalMs } : {}), ...(opts.reminderIntervalMs !== undefined ? { reminderIntervalMs: opts.reminderIntervalMs } : {}), machineIdle: async () => opts.machineIdleS ?? null, desktopNotify: async () => true, ...(opts.escalateAfterMs !== undefined ? { escalateAfterMs: opts.escalateAfterMs } : {}) })
+  const daemonHandle = await bootDaemon({ stateDir, standingGoalTransport: opts.standingGoalTransport, standingGoalsIntervalMs: opts.standingGoalsIntervalMs, standingGoalsNow: opts.standingGoalsNow, standingGoalsSampleLoad: opts.standingGoalsSampleLoad, dangerously: opts.dangerously ?? false, ...(opts.terminalTranscriptRoots ? { terminalTranscriptRoots: opts.terminalTranscriptRoots } : {}), ...(opts.tokenRegistry ? { tokenRegistry: opts.tokenRegistry } : {}), ...(opts.makeCheckupTurn ? { makeCheckupTurn: opts.makeCheckupTurn } : {}), ...(opts.speechFlushIntervalMs !== undefined ? { speechFlushIntervalMs: opts.speechFlushIntervalMs } : {}), ...(opts.scheduledJobsIntervalMs !== undefined ? { scheduledJobsIntervalMs: opts.scheduledJobsIntervalMs } : {}), ...(opts.reminderIntervalMs !== undefined ? { reminderIntervalMs: opts.reminderIntervalMs } : {}), machineIdle: async () => typeof opts.machineIdleS === 'function' ? opts.machineIdleS() : opts.machineIdleS ?? null, desktopNotify: async () => true, ...(opts.escalateAfterMs !== undefined ? { escalateAfterMs: opts.escalateAfterMs } : {}) })
 
   // Give polling loop a moment to spin up.
   await new Promise(r => setTimeout(r, 50))

@@ -14,7 +14,7 @@ import type { GoalRead } from './store'
 
 export const MAX_FILE = 64 * 1024
 const unsupportedText = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffd\ud800-\udfff]/u
-const privateName = /^(?:\.git.*|\.env.*|\.ssh|\.npmrc|\.netrc|\.aws|\.claude|\.codex|.*(?:secret|credential|token|password).*|.*\.(?:pem|key|p12|pfx))$/i
+export const goalPrivateName = /^(?:\.git.*|\.env.*|\.ssh|\.npmrc|\.netrc|\.aws|\.claude|\.codex|.*(?:secret|credential|token|password).*|.*\.(?:pem|key|p12|pfx))$/i
 const inside = (root: string, candidate: string) => {
   const rel = relative(root, candidate)
   return rel !== '..' && !rel.startsWith('../') && !rel.startsWith('..\\') && resolve(root, rel) === candidate
@@ -139,7 +139,7 @@ function textDiff(path: string, oldText: string, newText: string): string {
 
 const unsafePath = () => new GoalBlocked('decision','这个文件无法安全打开。请核对链接和文件位置。')
 const changed = () => new GoalBlocked('decision','文件或放行条件变了。请先核对。')
-const plain = (part: string) => isPlainPart(part) && !/[:\x00-\x1f]/.test(part) && !privateName.test(part)
+export const goalPathPart = (part: string) => isPlainPart(part) && !/[:\x00-\x1f]/.test(part) && !goalPrivateName.test(part)
 const pathError = 'goal_unsafe_path'
 const openDirectory = constants.O_RDONLY | constants.O_DIRECTORY
 const windows = process.platform === 'win32'
@@ -166,7 +166,7 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
 
   function openFile(path: string, write: boolean): OpenFile {
     const parts = path.split('/')
-    if (!parts.every(plain)) throw new GoalBlocked('decision','这个文件路径需要你核对。')
+    if (!parts.every(goalPathPart)) throw new GoalBlocked('decision','这个文件路径需要你核对。')
     const directories: number[] = []
     let fd = -1
     try {
@@ -194,7 +194,7 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
       if (!inside(root,full)) throw unsafePath()
       // Check both spellings against the opened identities. Rules see the disk name.
       const canonical = relative(root,full).split(sep)
-      if (canonical.length !== parts.length || !canonical.every(plain)) throw unsafePath()
+      if (canonical.length !== parts.length || !canonical.every(goalPathPart)) throw unsafePath()
       verifyRoot()
       verifyOpened(fd,root,parts,pathError,chain)
       const stat = verifyOpened(fd,root,canonical,pathError,chain)
@@ -202,7 +202,7 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
 
       const requestedScope = resolve(root,o.scope)
       const scopeParts = relative(root,requestedScope).split(sep).filter(Boolean)
-      if (!inside(root,requestedScope) || !scopeParts.every(plain) || scopeParts.length >= parts.length) {
+      if (!inside(root,requestedScope) || !scopeParts.every(goalPathPart) || scopeParts.length >= parts.length) {
         throw new GoalBlocked('decision','这次操作超出了约定范围。')
       }
       const scoped = realpathSync.native(requestedScope)
@@ -222,17 +222,22 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
     }
   }
 
+  const match = (rules: RulesFile | null, tool: string, full: string) => rules?.enabled ? matchRule(rules.rules, {
+    surface:'workbench',provider:o.provider,tool,paths:[full],cwd:root,project:o.registeredProject,
+    isolatedWorktree:true,tier:'admin',scope:o.requestId,
+  }) : undefined
+  const checkPathAllowed = (full: string, rules: RulesFile | null) =>
+    match(rules, 'Read', full)?.then !== 'deny' && match(rules, 'Snapshot', full)?.then !== 'deny'
+
   function authorize(request: GoalToolRequest, phase: GoalFileDecision['phase'], full: string, ids: string[], allowOnce = false) {
     const {tool,path} = request
     const rules = o.rules()
-    const match = (name: string) => rules?.enabled ? matchRule(rules.rules, {surface:'workbench',provider:o.provider,tool:name,paths:[full],
-      cwd:root,project:o.registeredProject,isolatedWorktree:true,tier:'admin',scope:o.requestId}) : undefined
     if (phase === 'snapshot') {
-      const snapshot = match('Snapshot')
+      const snapshot = match(rules, 'Snapshot', full)
       if (snapshot) ids.push(snapshot.id)
       if (snapshot?.then !== 'allow') throw new GoalBlocked('decision','请核对文件快照的放行规则。')
     }
-    const matched = match(tool)
+    const matched = match(rules, tool, full)
     if (matched) ids.push(matched.id)
     if (matched?.then === 'deny') throw new GoalBlocked('decision',`规则拦下了 ${tool} ${path}。请核对这一步。`)
     if (matched?.then === 'allow') return false
@@ -383,6 +388,7 @@ export function makeGoalFileAccess(o: {root: string; scope: string; provider: st
     bindRead: (request: GoalToolRequest) => bindRead(request,'preflight',!!o.consumeRead),
     verify: (request: GoalToolRequest) => bindRead(request,'access').content,
     bindSnapshot,
+    checkPathAllowed,
     authorizeSnapshot: (path: string) => bindSnapshot(path)?.content,
     commit,
   }

@@ -18,10 +18,11 @@ export function makeGoalCommand(service: GoalService, reply: (chatId: string, te
   const show = (d: Draft) => [
     d.goal ? `修改目标 ${d.goal.id}` : '请确认要交给 CC 的目标。',
     `标题　${d.definition.title}`, `我理解的是　${d.definition.understanding}`,
-    `完成条件　${d.definition.conditions.join('；') || '请填一条能判断是否做完的条件'}`,
+    `完成条件　${d.definition.conditions.join('；') || (d.definition.checkCommand ? '检查通过' : '请填一条能判断是否做完的条件')}`,
+    ...(d.definition.checkCommand ? [`检查命令　${d.definition.checkCommand}`] : []),
     `截止　${d.definition.deadline ? new Date(d.definition.deadline).toLocaleString('zh-CN') : '不限'}`,
     `预算　每天 ${d.definition.roundsPerDay} 轮，每轮最多 5 分钟`, `范围　${d.project} / ${d.definition.scope}`,
-    `可回「目标 改草稿 理解 <内容>」。也可改标题、条件、截止、预算、范围。`,
+    `可回「目标 改草稿 理解 <内容>」。也可改标题、条件、截止、预算、范围、检查。`,
     `确认时回「目标 确认 ${d.code}」。`,
   ].join('\n')
   async function handle(owner: string, text: string, requestId: string) {
@@ -38,7 +39,23 @@ export function makeGoalCommand(service: GoalService, reply: (chatId: string, te
     const view = /^查看 (\d+)$/.exec(arg)
     if (view) {
       const g = service.present(service.store.get(owner, Number(view[1])))
-      return `目标 ${g.id} · ${g.definition.title}\n${g.reason ?? words[g.state]}`
+      const check = g.checkProposal
+      return [
+        `目标 ${g.id} · ${g.definition.title}`, g.reason ?? words[g.state],
+        ...(g.definition.checkCommand ? [`检查命令　${g.definition.checkCommand}`] : []),
+        ...(check && service.enabled() ? [
+          ...check.files.map(file => `${file.path}　${file.sha256}`), `输入 SHA-256　${check.inputSha256}`, `Bun SHA-256　${check.runtimeSha256}`,
+          `同意后回「目标 确认检查 ${g.id} ${check.fingerprint}」。检查没过时，后续轮次会收到退出状态。`,
+        ] : []),
+      ].join('\n')
+    }
+    const check = /^(检查|确认检查) (\d+)(?: ([a-f0-9]{64}))?$/.exec(arg)
+    if (check) {
+      const g = service.store.get(owner, Number(check[2]))
+      const approval = check[1] === '确认检查'
+      const updated = service.store.operationReceipt(owner,g.id,requestId) ?? service.control(owner,
+        {id:g.id,expectedVersion:g.version,requestId,fingerprint:check[3]}, approval ? 'approve-check' : 'check')
+      return `目标 ${g.id} · ${updated.reason ?? words[updated.state]}`
     }
     const reconcile = /^核对\s+(\d+)(?:\s+([a-f0-9-]+)\s+已退出)?$/.exec(arg)
     if (reconcile) {
@@ -54,19 +71,19 @@ export function makeGoalCommand(service: GoalService, reply: (chatId: string, te
     const confirm = /^确认 ([a-f0-9]{8})$/.exec(arg)
     if (confirm) {
       if (!current || current.code !== confirm[1]) return '这份草稿已过期或已确认。可以发「目标」查看。'
-      if (!current.definition.conditions.length) return '请先回「目标 改草稿 条件 <怎样算做完>」。'
+      if (!current.definition.conditions.length && !current.definition.checkCommand) return '请先回「目标 改草稿 条件 <怎样算做完>」。'
       const g = current.goal
-        ? service.update(owner, {id: current.goal.id, expectedVersion: current.goal.version, requestId: current.code, patch: current.definition})
+        ? service.update(owner, {id: current.goal.id, expectedVersion: current.goal.version, requestId: current.code, patch: {...current.definition,checkCommand:current.definition.checkCommand ?? null}})
         : service.create(owner, 'wechat', {...current, requestId: current.code})
       pending = undefined
       return `目标 ${g.id} 已${current.goal ? '保存' : '登记'}。\n${g.reason ?? words[g.state]}`
     }
-    const edit = /^改草稿 (标题|理解|条件|截止|预算|范围)\s+(.+)$/s.exec(arg)
+    const edit = /^改草稿 (标题|理解|条件|截止|预算|范围|检查)\s+(.+)$/s.exec(arg)
     if (edit) {
       if (!current) return '请先交代目标，或发「目标 改 <编号>」。'
       const value = edit[2]!.trim()
       const patch = ({标题:{title:value}, 理解:{understanding:value}, 条件:{conditions:value.split(/[；\n]/).filter(Boolean)},
-        截止:{deadline:value === '不限' ? null : Date.parse(value)}, 预算:{roundsPerDay:Number(value)}, 范围:{scope:value}})[edit[1]!]
+        截止:{deadline:value === '不限' ? null : Date.parse(value)}, 预算:{roundsPerDay:Number(value)}, 范围:{scope:value}, 检查:{checkCommand:value === '无' ? null : value}})[edit[1]!]
       if (edit[1] === '截止' && value !== '不限' && !/(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return '截止请带时区，例如 2026-12-04T18:00:00-08:00。也可以填「不限」。'
       const next = {...current.definition, ...patch}
       const validated = goalDefinition({...next, conditions: next.conditions.length ? next.conditions : ['待填写']})
@@ -82,7 +99,7 @@ export function makeGoalCommand(service: GoalService, reply: (chatId: string, te
       const changed = service.control(owner, {id:g.id, expectedVersion:g.version, requestId}, actions[control[1] as keyof typeof actions])
       return `目标 ${g.id} · ${words[changed.state]}${changed.reason ? `\n${changed.reason}` : ''}`
     }
-    if (/^(确认|改草稿|列表|停|继续|改|结束)(\s|$)/.test(arg)) return '可以发「目标 停 / 继续 / 改 / 结束 <编号>」。'
+    if (/^(确认|检查|确认检查|改草稿|列表|停|继续|改|结束)(\s|$)/.test(arg)) return '可以发「目标 停 / 继续 / 改 / 检查 / 结束 <编号>」。'
     if (!service.enabled()) return '后台目标目前关着。可以发「目标」查看已有记录。'
     if (arg.length > 4000) return '请用一句话交代目标。'
     return show(draft(owner, service.draft(arg)))
@@ -102,6 +119,7 @@ export function makeGoalCommand(service: GoalService, reply: (chatId: string, te
       catch (error) {
         if (!(error instanceof GoalError)) throw error
         answer = error.code === 'goal_version_conflict' ? '目标已经变了。请重新打开它再改。' :
+          error.code === 'goal_decision_stale' ? '检查确认已过期。请重新查看目标。' :
           error.code === 'goal_state_conflict' ? '这件目标目前不能这样操作。请先查看状态。' :
           error.code === 'goal_project_required' ? (msg.text.trim().slice('目标'.length).trim().startsWith('[')
             ? '请核对项目名，再发「目标 [项目名] <一句话>」。' : '要在哪个项目做？请发「目标 [项目名] <一句话>」。') :

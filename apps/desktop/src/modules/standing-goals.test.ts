@@ -94,3 +94,16 @@ it('opens an explicitly selected history goal after the search pane is replaced'
     expect(controller.state.standingGoal?.goal).toEqual(goal)
   } finally { controller.destroy() }
 })
+
+it('shows the check command and bound fingerprints before sending a separate approval', () => {
+  const checkProposal = {command:'bun test web/',fingerprint:'a'.repeat(64),inputSha256:'b'.repeat(64),
+    runtimeSha256:'c'.repeat(64),files:[{path:'web',sha256:'d'.repeat(64)}]}
+  const pending = {...goal,state:'decision' as const,definition:{...goal.definition,checkCommand:checkProposal.command},checkProposal}
+  const page = renderStandingGoal({goal:pending})
+  expect(page).toContain(checkProposal.command)
+  expect(page).toContain(checkProposal.files[0]!.sha256)
+  expect(page).toContain('确认这条检查命令')
+  expect(makeStandingGoalAttempt(pending,'approve-check',null,checkProposal.fingerprint)?.body)
+    .toMatchObject({action:'approve-check',fingerprint:checkProposal.fingerprint,expectedVersion:pending.version})
+  expect(renderStandingGoal({goal:{...pending,state:'paused',checkProposal:undefined}})).toContain('现在核对')
+})

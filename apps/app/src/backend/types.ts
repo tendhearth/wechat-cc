@@ -107,10 +107,12 @@ export interface GoalBackend {
   receipt(attempt: GoalWrite): Promise<StandingGoal | null>
 }
 
+export type GoalFixtureScenario = 'create' | 'edit' | 'approve' | 'check'
+
 export interface Backend {
   readonly mode: 'demo' | 'live'
   goals?: GoalBackend
-  seedGoalsFixture?(scenario: 'create' | 'edit' | 'approve'): void
+  seedGoalsFixture?(scenario: GoalFixtureScenario): void
   connection(): Connection
   onConnection(cb: (c: Connection) => void): Unsubscribe
   subscribe<T>(topic: 'phone-joins' | 'roster' | 'home' | 'approvals' | 'agents' | 'topics' | `matter/${string}`, cb: (data: T) => void): Unsubscribe

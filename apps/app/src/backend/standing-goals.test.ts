@@ -35,3 +35,16 @@ it('a goal write with no receipt resends the original ID and body, and a version
   await expect(sendGoalWrite(backend,stale,false)).rejects.toMatchObject({code:'goal_version_conflict'})
   expect(receipt).not.toHaveBeenCalled()
 })
+
+it('the isolated check fixture requires the displayed fingerprint and clears the decision after approval', async () => {
+  const demo = demoGoals(() => 100)
+  demo.seed('check')
+  const {goal} = await demo.backend.read('demo-goal-1')
+  expect(goal).toMatchObject({state:'decision', checkProposal:{command:'bun test web/'}})
+  const approve = (fingerprint: string): GoalWrite => ({
+    kind:'control', body:{id:1, expectedVersion:1, requestId:'approve-check', action:'approve-check', fingerprint},
+  })
+  await expect(demo.backend.write(approve('stale'))).rejects.toMatchObject({code:'goal_decision_stale'})
+  await expect(demo.backend.write(approve(goal!.checkProposal!.fingerprint))).resolves.toMatchObject({state:'queued'})
+  expect((await demo.backend.read('demo-goal-1')).goal?.checkProposal).toBeUndefined()
+})

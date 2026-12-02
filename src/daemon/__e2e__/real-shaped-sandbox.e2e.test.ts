@@ -2994,3 +2994,113 @@ it('standing goals: paired App previews, creates, edits and pauses the same goal
     await daemon.stop()
   }
 })
+
+it.skipIf(process.platform !== 'darwin')('standing goals: owner check passes with durable evidence; failure feeds the next round and changed scripts need approval', async () => {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(),'standing-check-sandbox-')))
+  const repo = join(scratch,'repo')
+  mkdirSync(repo)
+  const git = (...args: string[]) => execFileSync('git', ['-c','core.hooksPath=/dev/null','-c','user.name=Sandbox',
+    '-c','user.email=sandbox@example.invalid',...args],{cwd:repo,stdio:'pipe'})
+  git('init','-q','-b','main')
+  writeFileSync(join(repo,'status.txt'),'pending\n')
+  writeFileSync(join(repo,'pass.js'),"import {readFileSync} from 'node:fs'; if (!readFileSync('status.txt','utf8').includes('ready')) process.exit(1);")
+  writeFileSync(join(repo,'fail.js'),"console.log('fixture assertion failed'); process.exit(1)")
+  git('add','.'); git('commit','-qm','check fixture')
+  let clock = Date.parse('2026-11-30T16:00:00Z')
+  let ownerIdle = 600
+  const seen: Array<string | undefined> = []
+  const transport: NonNullable<RealShapedOpts['standingGoalTransport']> = {
+    provider:'claude',admit:()=>true,recover:async()=> 'unknown',
+    async run(input) {
+      if (input.definition.title === 'pass') input.tool({tool:'Write',path:'status.txt',content:'ready\n'})
+      else {
+        seen.push(input.previousCheck)
+        if (input.previousCheck) input.tool({tool:'Write',path:'fail.js',content:'process.exit(0)'})
+      }
+      return {receipt:'fixture model round'}
+    },
+  }
+  let daemon: RealShapedDaemon | undefined
+  try {
+    const active = daemon = await startRealShapedDaemon({
+      standingGoalTransport:transport, standingGoalsNow:()=>clock, standingGoalsIntervalMs:150,
+      machineIdleS:()=>ownerIdle, standingGoalsSampleLoad:()=>({load:0,cores:4}),
+    })
+    const base = readJsonFile<{baseUrl:string;operatorTokenFilePath:string}>(join(active.stateDir,'internal-api-info.json'))
+    const headers = {authorization:'Bearer ' + readFileSync(base.operatorTokenFilePath,'utf8').trim(),'content-type':'application/json'}
+    const api = async (path: string, body?: unknown) => {
+      const response = await fetch(base.baseUrl+path,{headers,...(body === undefined ? {} : {method:'POST',body:JSON.stringify(body)})})
+      return {status:response.status,body:await response.json()}
+    }
+    type Goal = import('@wechat-cc/protocol').StandingGoal
+    const detail = async (id: number) => (await api('/v1/standing-goal?id='+id)).body as {goal:Goal;receipt:{outcome:string;evidence:string}}
+    const configFile = join(active.stateDir,'standing-goals.json')
+    const bun = execFileSync('/usr/bin/which',['bun'],{encoding:'utf8'}).trim()
+    const configure = (executor: boolean, check: boolean) => writeFileSync(configFile,JSON.stringify({
+      enabled:true,executors:{claude:{enabled:executor}},checks:{darwin:{enabled:check,bun}},
+    }))
+    configure(false,true)
+    writeFileSync(join(active.stateDir,'permission-rules.json'),JSON.stringify({version:1,enabled:true,rules:
+      ['Write','Read','Snapshot'].map(tool=>({id:tool,when:{tool},then:'allow'}))}))
+    expect((await api('/v1/workbench/project',{path:repo,name:'checks',providerId:'claude'})).status).toBe(200)
+    const projectId = active.query<{id:string}>('SELECT id FROM workbench_projects WHERE path=?',repo)[0]!.id
+    const create = async (title: string, conditions: string[]) => {
+      const response = await api('/v1/standing-goal/create',{requestId:'create-check-'+title,projectId,original:'run the fixture check',
+        definition:{title,understanding:'fixture goal',conditions,scope:'.',deadline:null,roundsPerDay:2,checkCommand:'bun '+title+'.js'}})
+      expect(response.status).toBe(200)
+      return (response.body as {goal:Goal}).goal
+    }
+    const control = (goal: Goal, action: string, requestId: string, fingerprint?: string) => api('/v1/standing-goal/control',{
+      id:goal.id,expectedVersion:goal.version,action,requestId,fingerprint,
+    })
+    const proposal = async (id: number) => {
+      await expect.poll(async()=> (await detail(id)).goal.checkProposal?.fingerprint, {timeout:10_000}).toMatch(/^[a-f0-9]{64}$/)
+      return (await detail(id)).goal
+    }
+    await expect.poll(()=>active.health().then(h=>h.guard.safe),{timeout:10_000}).toBe(true)
+    const pass = await create('pass',['文件 status.txt 包含 ready'])
+    expect(pass.definition.checkCommand).toBe('bun pass.js')
+    expect((await control(pass,'check','exec-gated-check')).status).toBe(409)
+    configure(true,true)
+    const pending = await proposal(pass.id)
+    expect(pending.state).toBe('decision')
+    expect(pending.checkProposal?.files).toEqual([{path:'pass.js',sha256:expect.stringMatching(/^[a-f0-9]{64}$/)}])
+    expect((await control(pending,'approve-check','wrong-check-fingerprint','0'.repeat(64))).status).toBe(409)
+    configure(true,false)
+    expect((await control(pending,'approve-check','disabled-check-approval',pending.checkProposal!.fingerprint)).status).toBe(409)
+    await expect.poll(async()=> (await detail(pass.id)).goal.state,{timeout:10_000}).toBe('paused')
+    const withdrawn = (await detail(pass.id)).goal
+    expect(withdrawn.checkProposal).toBeUndefined()
+    configure(true,true)
+    ownerIdle = 0
+    clock += 24 * 60 * 60_000
+    expect((await control(withdrawn,'check','request-fresh-check')).status).toBe(200)
+    const reissued = await proposal(pass.id)
+    expect(reissued.checkProposal!.inputSha256).toBe(pending.checkProposal!.inputSha256)
+    expect((await control(reissued,'approve-check','withdrawn-check-approval',pending.checkProposal!.fingerprint)).status).toBe(409)
+    expect((await control(reissued,'approve-check','pass-approval',reissued.checkProposal!.fingerprint)).status).toBe(200)
+    await expect.poll(async()=> (await detail(pass.id)).goal.state,{timeout:10_000}).toBe('achieved')
+    const done = await detail(pass.id)
+    expect(JSON.parse(done.receipt.evidence)).toMatchObject({check:{passed:true,exit:0,inputSha256:reissued.checkProposal!.inputSha256}})
+    expect(readFileSync(join(done.goal.workspace!,'status.txt'),'utf8')).toBe('ready\n')
+
+    const fail = await create('fail',[])
+    expect((await control(fail,'check','check-now-fail')).status).toBe(200)
+    const first = await proposal(fail.id)
+    expect(seen).toEqual([]) // Checking now does not dispatch the model.
+    expect((await control(first,'approve-check','fail-approval',first.checkProposal!.fingerprint)).status).toBe(200)
+    await expect.poll(async()=> (await detail(fail.id)).receipt?.outcome,{timeout:10_000}).toBe('failure')
+    expect(JSON.parse((await detail(fail.id)).receipt.evidence).checkFailure).toBe('fixture assertion failed')
+    ownerIdle = 600
+    clock += 24 * 60 * 60_000
+    const changed = await proposal(fail.id)
+    expect(seen).toEqual(['指定检查未通过（退出码 1）。'])
+    expect(changed.checkProposal?.files).not.toEqual(first.checkProposal?.files)
+    expect((await control(changed,'approve-check','old-script-fingerprint',first.checkProposal!.fingerprint)).status).toBe(409)
+    expect((await control(changed,'approve-check','changed-script-approval',changed.checkProposal!.fingerprint)).status).toBe(200)
+    await expect.poll(async()=> (await detail(fail.id)).goal.state,{timeout:10_000}).toBe('achieved')
+  } finally {
+    await daemon?.stop()
+    removeTempDir(scratch)
+  }
+}, 60_000)

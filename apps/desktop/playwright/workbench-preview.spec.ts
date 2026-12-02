@@ -15,7 +15,8 @@ function captureSaves(page: import('@playwright/test').Page) {
   return saves
 }
 
-const html = `<!doctype html><html><meta charset="utf-8"><style>body{margin:0;background:#faf7f2;color:#2a2622;font:18px Georgia;padding:32px}h1{font-weight:400}button{font:inherit;padding:12px;background:#4f6b4f;color:white;border:0;border-radius:24px}</style><h1>周末的小花园</h1><p>这是 CC 做好的页面，可以直接试用。</p><button id="counter">浇水 · 0</button><script>let n=0;document.querySelector('#counter').onclick=()=>document.querySelector('#counter').textContent='浇水 · '+(++n);window.parentAccess=false;try{parent.document.body;window.parentAccess=true}catch{}</script></html>`
+// Keep the fixture action disabled until its click handler is installed.
+const html = `<!doctype html><html><meta charset="utf-8"><style>body{margin:0;background:#faf7f2;color:#2a2622;font:18px Georgia;padding:32px}h1{font-weight:400}button{font:inherit;padding:12px;background:#4f6b4f;color:white;border:0;border-radius:24px}</style><h1>周末的小花园</h1><p>这是 CC 做好的页面，可以直接试用。</p><button id="counter" disabled>浇水 · 0</button><script>const counter=document.querySelector('#counter');let n=0;counter.onclick=()=>counter.textContent='浇水 · '+(++n);counter.disabled=false;window.parentAccess=false;try{parent.document.body;window.parentAccess=true}catch{}</script></html>`
 const task={id:'abcd1234',title:'做一页周末花园',path:'/demo/garden',providerId:'codex',status:'completed',createdAt:1,updatedAt:2,error:null}
 function smallPdf(){
   const stream='BT /F1 22 Tf 48 740 Td (Garden design report) Tj ET'
@@ -199,7 +200,10 @@ test('failed native artifact downloads preserve the interactive preview and can 
   await setup(page,shim,shimUrl)
   await page.getByRole('button',{name:'成果 · 4',exact:true}).click()
   const frame=page.frameLocator('#wb-preview-frame')
-  await frame.locator('#counter').click()
+  const counter=frame.locator('#counter')
+  await expect(counter).toBeEnabled()
+  await counter.press('Enter')
+  await expect(counter).toHaveText('浇水 · 1')
   let reject=true
   await page.route('**/__invoke',async route=>{
     if(route.request().postDataJSON().command==='save_file'&&reject){

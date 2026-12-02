@@ -14,7 +14,8 @@ export function makeGoalRunner(o: {
   store: ReturnType<typeof makeGoalStore>
   enabled(): boolean
   owner(): string | null
-  idle(): Promise<boolean>
+  idle(manual?: boolean): Promise<boolean>
+  checkReady?(goal: GoalRow): boolean
   driver(goal: GoalRow): StandingGoalDriver | undefined
   now(): number
   notify?(goal: GoalRow, round: GoalRound): void
@@ -37,9 +38,15 @@ export function makeGoalRunner(o: {
     if (running && (!current(running.round) || !o.enabled())) running.abort.abort()
   }
 
+  function refreshCheckGates() {
+    o.store.expireChecks(goal => o.enabled() && !!o.checkReady?.(goal))
+    interrupt()
+  }
+
   async function stopWhenDisabled() {
     if (o.enabled()) return
     o.store.expireDecisions(null, true)
+    refreshCheckGates()
     if (running) {
       running.abort.abort()
       await running.done
@@ -47,7 +54,9 @@ export function makeGoalRunner(o: {
   }
 
   async function settleRecovered(round: GoalRound, driver?: StandingGoalDriver) {
-    const found = await driver?.recover(round).catch(() => 'unknown')
+    const goal = o.store.row(round.goal_id)
+    const found = goal && o.store.definition(goal).checkCommand
+      ? 'unknown' : await driver?.recover(round).catch(() => 'unknown')
     if (!o.enabled() || stopped) return false
     if (round.reconcile_required || !found || found === 'unknown' || (typeof found === 'object' && found.outcome === 'uncertain')) {
       o.store.recordUncertain(round, typeof found === 'object' ? found : undefined)
@@ -68,17 +77,23 @@ export function makeGoalRunner(o: {
     const abort = new AbortController()
     const remaining = Math.max(0, round.started_at + ROUND_MS - o.now())
     const expires = performance.now() + remaining
-    const timer = setTimeout(() => abort.abort(), remaining)
+    const manual = o.store.checkSettings(g).checkRequested !== undefined
+    const checkReady = () => !manual || o.checkReady?.(g)
+    const timeLimit = Symbol('standing goal round timeout')
+    const timer = setTimeout(() => abort.abort(timeLimit), remaining)
     const done = Promise.resolve().then(async () => {
-      const canSend = o.enabled() && current(round) && driver.admit(g) && await o.idle()
+      const canSend = o.enabled() && current(round) && driver.admit(g) && checkReady() && await o.idle(manual)
         && (o.store.definition(g).deadline ?? Infinity) > o.now()
-      if (!canSend || abort.signal.aborted || !o.enabled() || !current(round) || !driver.admit(g)) {
+      if (!canSend || abort.signal.aborted || !o.enabled() || !current(round) || !driver.admit(g) || !checkReady()) {
         o.store.settle(round, {outcome: 'stopped', reason: '开工前条件变了。这一轮已停。'})
         return
       }
       let result = await driver.run(g, round, abort.signal, expires)
-      if (abort.signal.aborted && result.outcome !== 'uncertain') {
+      if (abort.signal.aborted && result.outcome !== 'uncertain' && !(result.checkTimedOut && abort.signal.reason === timeLimit)) {
         result = {...result, outcome: 'stopped', reason: '这一轮已停，改动留在工作区。'}
+      }
+      if ((result.checked || result.checkProposal) && (!o.enabled() || !current(round) || !o.checkReady?.(g))) {
+        result = {outcome:'stopped', localStamp:result.localStamp, reason:'指定检查的运行条件变了。这一轮已停。'}
       }
       if (result.outcome === 'uncertain') {
         o.store.recordUncertain(round, result)
@@ -101,10 +116,11 @@ export function makeGoalRunner(o: {
   async function tickOnce() {
     if (stopped || !o.enabled()) return
     o.store.expireDecisions(o.owner())
-    interrupt()
+    refreshCheckGates()
     if (running) {
       const goal = current(running.round)
-      if (!goal || !o.driver(goal)?.admit(goal) || !await o.idle() || (o.store.definition(goal).deadline ?? Infinity) <= o.now()) running?.abort.abort()
+      const manual = !!goal && o.store.checkSettings(goal).checkRequested !== undefined
+      if (!goal || !o.driver(goal)?.admit(goal) || (manual && !o.checkReady?.(goal)) || !await o.idle(manual) || (o.store.definition(goal).deadline ?? Infinity) <= o.now()) running?.abort.abort()
       return
     }
     const pending = o.store.active()
@@ -122,7 +138,7 @@ export function makeGoalRunner(o: {
         o.store.settle(pending, {outcome: 'stopped', reason: '重启时这一轮已过时限。'})
         return
       }
-      if (driver && current(pending) && o.enabled() && driver.admit(goal) && await o.idle() && !stopped && current(pending) && o.enabled()) {
+      if (driver && current(pending) && o.enabled() && driver.admit(goal) && await o.idle(o.store.checkSettings(goal).checkRequested !== undefined) && !stopped && current(pending) && o.enabled()) {
         dispatch(goal, pending, driver)
       }
       return
@@ -134,8 +150,17 @@ export function makeGoalRunner(o: {
       o.store.reason(goal, 'ended', '到截止时间了。现有改动和记录都留着。')
       return false
     })
-    if (!candidates.length || !await o.idle() || stopped || !o.enabled() || owner !== o.owner()) return
-    for (const goal of candidates) {
+    if (!candidates.length) return
+    // An explicit check can run while the owner is present, within the same machine slot and budget.
+    const manual = candidates.filter(goal => o.store.checkSettings(goal).checkRequested !== undefined)
+    const manualIds = new Set(manual.map(goal => goal.id))
+    for (const goal of [...manual, ...candidates.filter(goal => !manualIds.has(goal.id))]) {
+      const requested = manualIds.has(goal.id)
+      if (requested && !o.checkReady?.(goal)) {
+        o.store.reason(goal, 'paused', '指定检查尚未准入。请核对现有证据。')
+        continue
+      }
+      if (!await o.idle(requested) || stopped || !o.enabled() || owner !== o.owner()) continue
       const driver = o.driver(goal)
       if (!driver || (goal.executor && goal.executor !== driver.provider)) continue
       if (!driver.admit(goal)) continue
@@ -144,7 +169,7 @@ export function makeGoalRunner(o: {
     }
   }
   return {
-    interrupt, stopWhenDisabled,
+    interrupt, refreshCheckGates, stopWhenDisabled,
     writerActive: (round: GoalRound) => running?.round.request_id === round.request_id,
     tick() {
       if (!o.enabled()) return stopWhenDisabled()

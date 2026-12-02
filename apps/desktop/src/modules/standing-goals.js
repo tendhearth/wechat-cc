@@ -42,7 +42,7 @@ export async function readStandingGoal(invoke, matterId) {
 /** @param {Goal} goal */
 function definitionFields(goal) {
   const {definition:d} = goal
-  return {...d,conditions:d.conditions.join('\n'),deadline:d.deadline === null ? '' : new Date(d.deadline).toISOString(),roundsPerDay:String(d.roundsPerDay)}
+  return {...d,checkCommand:d.checkCommand ?? '',conditions:d.conditions.join('\n'),deadline:d.deadline === null ? '' : new Date(d.deadline).toISOString(),roundsPerDay:String(d.roundsPerDay)}
 }
 
 /** @param {GoalDetail} detail @param {GoalDraft|null} [draft] @param {GoalAttempt|null} [pending] @param {boolean} [enabled] */
@@ -52,8 +52,14 @@ export function renderStandingGoal({goal,receipt}, draft = null, pending = null,
   const finished = goal.state === 'ended' || goal.state === 'achieved'
   const deadline = Date.parse(d.deadline)
   const holding = goal.reason === '正在停。'
-  let diff = ''
-  try { diff = receipt?.evidence ? JSON.parse(receipt.evidence).diff ?? '' : '' } catch { /* Old receipt. */ }
+  let diff = '', checkFailure = ''
+  try {
+    const evidence = receipt?.evidence && JSON.parse(receipt.evidence)
+    diff = evidence?.diff ?? ''
+    checkFailure = evidence?.checkFailure ?? ''
+  } catch { /* Old receipt. */ }
+  const check = goal.checkProposal
+  const canCheck = enabled && !finished && !holding && !pending && !goal.reconcileRequestId && goal.state !== 'running'
   const action = !enabled ? null : goal.state === 'queued' || goal.state === 'running' ? ['pause','暂停'] : ['paused','decision'].includes(goal.state) ? ['resume','继续'] : null
   return `<section class="wb-content-inner">
     <header class="wb-task-head"><div><h2>${html(goal.definition.title)}</h2><p role="status">${html(goal.reason ?? goalStatus[goal.state])}</p></div></header>
@@ -62,6 +68,14 @@ export function renderStandingGoal({goal,receipt}, draft = null, pending = null,
     ${enabled && !finished ? `<button type="button" class="wb-btn" data-action="standing-goal-end"${pending ? ' disabled' : ''}>结束</button>` : ''}</div>
     ${goal.reconcileRequestId ? `<p>请核对请求 <code>${html(goal.reconcileRequestId)}</code>，并确认写者已经退出。</p>
       <button type="button" class="wb-btn" data-action="standing-goal-reconcile" data-round-request-id="${html(goal.reconcileRequestId)}">确认已退出</button>` : ''}
+    ${goal.definition.checkCommand ? `<p>检查命令 <code>${html(goal.definition.checkCommand)}</code></p>` : ''}
+    ${check && enabled ? `<div>
+      <p>检查没过时，后续轮次会收到退出状态。</p>
+      <details><summary>文件指纹</summary><pre>${html([...check.files.map(file => file.path + '  ' + file.sha256),
+        '输入 SHA-256  ' + check.inputSha256, 'Bun SHA-256  ' + check.runtimeSha256].join('\n'))}</pre></details>
+      <button type="button" class="wb-btn" data-action="standing-goal-approve-check" data-fingerprint="${html(check.fingerprint)}"${canCheck ? '' : ' disabled'}>确认这条检查命令</button>
+    </div>` : canCheck && goal.definition.checkCommand ? '<button type="button" class="wb-btn" data-action="standing-goal-check">现在核对</button>' : ''}
+    ${checkFailure ? `<details class="wb-disclosure"><summary>检查摘要</summary><pre>${html(checkFailure)}</pre></details>` : ''}
     ${diff ? `<details class="wb-disclosure" data-timeline-disclosure id="wb-standing-goal-diff"><summary>看改动</summary><pre>${html(diff)}</pre></details>` : ''}
     <details class="wb-disclosure" data-timeline-disclosure id="wb-standing-goal-definition"><summary>我理解的目标</summary>
       <p>你的原话　${html(goal.original)}</p>
@@ -71,7 +85,8 @@ export function renderStandingGoal({goal,receipt}, draft = null, pending = null,
       <form id="wb-standing-goal-form">
         <label>标题 <input id="wb-goal-title" name="title" maxlength="160" value="${html(d.title)}" required></label>
         <label>CC 的理解 <textarea id="wb-goal-understanding" name="understanding" maxlength="4000" required>${html(d.understanding)}</textarea></label>
-        <label>完成条件 <textarea id="wb-goal-conditions" name="conditions" required>${html(d.conditions)}</textarea></label>
+        <label>完成条件 <textarea id="wb-goal-conditions" name="conditions">${html(d.conditions)}</textarea></label>
+        <label>检查命令（可选） <input id="wb-goal-checkCommand" name="checkCommand" maxlength="300" value="${html(d.checkCommand)}" placeholder="bun test web/"></label>
         <div class="wb-goal-deadline" role="group" aria-labelledby="wb-goal-deadline-label">
           <span id="wb-goal-deadline-label">截止</span>
           <output id="wb-goal-deadline">${html(formatGoalDeadline(Number.isFinite(deadline) ? deadline : null, goal.timeZone, true))}</output>
@@ -140,19 +155,20 @@ export function editGoalDeadline(goal, draft, optionId, now = Date.now()) {
 /** @param {Goal} goal @param {Action|'save'} change @param {GoalDraft|null} draft @param {string} [roundRequestId] @returns {GoalAttempt|null} */
 export function makeStandingGoalAttempt(goal, change, draft, roundRequestId) {
   const body = {id:goal.id, expectedVersion:goal.version, requestId:crypto.randomUUID()}
-  if (change !== 'save') return {kind:'control',body:{...body,action:change,...(change === 'reconcile' ? {roundRequestId,writerExited:true} : {})}}
+  if (change !== 'save') return {kind:'control',body:{...body,action:change,...(change === 'reconcile' ? {roundRequestId,writerExited:true} : change === 'approve-check' ? {fingerprint:roundRequestId} : {})}}
   if (!draft) return null
   if (draft.version !== goal.version) throw Error('目标已经变了。请先核对新版。')
-  const {deadline,conditions,roundsPerDay,...patch} = draft.fields
+  const {deadline,conditions,roundsPerDay,checkCommand,...patch} = draft.fields
   if (deadline && (!/(?:Z|[+-]\d{2}:\d{2})$/.test(deadline.trim()) || !Number.isFinite(Date.parse(deadline)))) throw Error('请核对截止时间和时区。')
   return {kind:'update', draft, body:{...body,patch:{...patch,
+    ...(checkCommand === undefined ? {} : {checkCommand:checkCommand.trim() || null}),
     ...(conditions === undefined ? {} : {conditions:conditions.split('\n').map(s=>s.trim()).filter(Boolean)}),
     ...(deadline === undefined ? {} : {deadline:deadline.trim() ? Date.parse(deadline) : null}),
     ...(roundsPerDay === undefined ? {} : {roundsPerDay:Number(roundsPerDay)}),
   }}}
 }
 
-const refusal = /\b(?:invalid_goal|goal_(?:not_found|version_conflict|request_conflict|state_conflict)|standing_goals_off)\b/
+const refusal = /\b(?:invalid_goal|goal_(?:not_found|version_conflict|request_conflict|state_conflict|decision_stale)|standing_goals_off)\b/
 
 /** @param {Invoke} invoke @param {GoalAttempt} attempt @param {boolean} retry */
 export async function sendStandingGoalAttempt(invoke,attempt,retry) {
