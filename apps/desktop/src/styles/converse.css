@@ -240,11 +240,35 @@
 #roster-dock .wb-controls-inner { box-sizing:border-box; }
 
 
-#roster-dock .terminal-compose { display:flex; align-items:center; gap:8px; margin-top:auto; padding:10px; border:1px solid var(--th-hair); border-radius:var(--th-radius-bubble); }
-#roster-dock .terminal-compose:focus-within { border-color:var(--th-accent); }
-#roster-dock .terminal-compose textarea { flex:1; min-width:0; height:32px; border:0; outline:none; resize:none; }
-#roster-dock .terminal-compose .th-agents { --th-agent-size:24px; }
-#roster-dock .terminal-compose button { width:32px; height:32px; border:0; border-radius:50%; background:var(--th-accent); color:var(--th-paper); }
+.terminal-work-detail .terminal-compose {
+  display:flex; align-items:end; gap:var(--th-space-s); margin:12px; padding:10px;
+  border:1px solid var(--th-hair); border-radius:var(--th-radius-bubble);
+}
+.terminal-work-detail .terminal-compose:focus-within { border-color:var(--th-accent); }
+.terminal-work-detail .terminal-compose label { flex:1; min-width:0; display:grid; gap:4px; }
+.terminal-compose-recipient { display:flex; align-items:center; gap:6px; color:var(--th-ink-soft); font-size:var(--th-size-small); }
+.terminal-compose-recipient .th-agents { --th-agent-size:24px; }
+.terminal-work-detail .terminal-compose textarea {
+  height:42px; padding:4px; border:0; outline:none; resize:vertical;
+  background:transparent; color:var(--th-ink); font:inherit;
+}
+.terminal-work-detail .terminal-compose button {
+  min-width:32px; height:32px; padding:0 10px; border:0; border-radius:var(--th-button-radius);
+  background:var(--th-accent); color:var(--th-paper);
+}
+.terminal-work-detail > .wb-handoff-body { flex:1; }
+.terminal-work-detail > p[role="status"] { margin:0 22px; color:var(--th-ink-soft); }
+.terminal-work-summary { color:var(--th-ink-soft); }
+.terminal-decision { padding:10px 14px; border:1px solid var(--th-hair); border-radius:var(--th-radius-bubble); }
+.terminal-decision p { margin:0 0 6px; overflow-wrap:anywhere; }
+.terminal-decision:focus-visible { outline:2px solid var(--th-accent); outline-offset:2px; }
+.terminal-decision-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--th-space-s); }
+.terminal-decision-actions button, .terminal-work-detail .terminal-direct-heading button {
+  padding:4px 10px; border:1px solid var(--th-hair); border-radius:var(--th-button-radius);
+  color:var(--th-ink); background:transparent; font-size:var(--th-size-small);
+}
+.terminal-decision-actions [data-terminal-approval="allow"] { color:var(--th-paper); background:var(--th-accent); border-color:var(--th-accent); }
+#roster-dock .terminal-work-detail { display:flex; flex-direction:column; width:100%; height:auto; }
 #roster-dock .terminal-direct-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 #roster-dock .terminal-direct-heading h2 { font-size:var(--th-size-item); font-weight:400; }
 .topbar-more > summary:focus-visible, .roster-direct-tools > summary:focus-visible { outline:2px solid var(--th-accent); outline-offset:3px; }

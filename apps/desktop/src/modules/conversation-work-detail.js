@@ -26,11 +26,11 @@ export async function openConversationWork(call,id,openTask,onClose) {
   return showWorkDetail(call,detail,undefined,onClose)
 }
 
-/** @param {(method:any,path:string,body?:any)=>Promise<any>} call @param {string} sessionId @param {() => void} [onClose] */
-export function openConversationTerminal(call,sessionId,onClose){return showWorkDetail(call,{matter:{kind:'terminal',title:'电脑上的会话'},bindings:[{surface:'cli',surfaceKey:sessionId}]},undefined,onClose)}
+/** @param {(method:any,path:string,body?:any)=>Promise<any>} call @param {string} sessionId @param {() => void} [onClose] @param {string} [requestId] */
+export function openConversationTerminal(call,sessionId,onClose,requestId){return showWorkDetail(call,{matter:{kind:'terminal',title:'电脑上的会话'},bindings:[{surface:'cli',surfaceKey:sessionId}]},undefined,onClose,requestId)}
 
-/** @param {(method:any,path:string,body?:any)=>Promise<any>} call @param {any} detail @param {HTMLElement} [mount] @param {() => void} [onClose] */
-export async function showWorkDetail(call,detail,mount,onClose){
+/** @param {(method:any,path:string,body?:any)=>Promise<any>} call @param {any} detail @param {HTMLElement} [mount] @param {() => void} [onClose] @param {string} [requestId] */
+export async function showWorkDetail(call,detail,mount,onClose,requestId){
   const dialog=document.createElement(mount?'section':'dialog');dialog.className='wb-history-dialog';dialog.ariaLabel=detail.matter.title
   const title=document.createElement('h2');title.textContent=detail.matter.title
   const close=document.createElement('button');close.type='button';close.textContent='关闭';close.onclick=()=>{ if(dialog instanceof HTMLDialogElement)dialog.close();else{dispose();dialog.remove()} }
@@ -58,37 +58,88 @@ export async function showWorkDetail(call,detail,mount,onClose){
   }
   const sessionId=detail.bindings?.find((/** @type {any} */ b)=>b.surface==='cli')?.surfaceKey
   if(!sessionId){note.textContent='这条会话尚未同步';return dispose}
-  const input=document.createElement('textarea');input.dataset.terminalInput='';input.ariaLabel='对终端说…';input.placeholder='对终端说…';input.maxLength=4000
+  const input=document.createElement('textarea');input.dataset.terminalInput='';input.placeholder='接着说…';input.maxLength=4000
   saveDraft=bindTerminalDraft(sessionId,input)
   const send=document.createElement('button');send.type='button';send.textContent='发送';send.disabled=true
   const stop=document.createElement('button');stop.type='button';stop.textContent='停止这一轮';stop.hidden=true
-  const avatar=document.createElement('span');avatar.className='terminal-input-avatar'
-  if(mount){
-    const composer=document.createElement('div');composer.className='terminal-compose';composer.append(avatar,input,send)
-    const heading=document.createElement('header');heading.className='terminal-direct-heading';heading.append(title,stop)
-    dialog.prepend(heading);dialog.append(composer)
-    send.ariaLabel='发送';send.textContent='↑'
-  }else body.append(avatar,input,send,stop)
+  const avatar=document.createElement('span');avatar.setAttribute('aria-hidden','true')
+  const recipient=document.createElement('span');recipient.textContent='对终端说'
+  const inputName=document.createElement('span');inputName.className='terminal-compose-recipient';inputName.append(avatar,recipient)
+  const label=document.createElement('label');label.append(inputName,input)
+  const composer=document.createElement('div');composer.className='terminal-compose';composer.append(label,send)
+  const heading=document.createElement('header');heading.className='terminal-direct-heading';heading.append(title,stop,close)
+  const summary=document.createElement('p');summary.className='terminal-work-summary'
+  dialog.classList.add('terminal-work-detail')
+  dialog.prepend(heading);body.append(summary);dialog.append(composer)
+  if(mount){send.ariaLabel='发送';send.textContent='↑'}
   /** @type {any} */ let session=null
+  /** @type {string|undefined} */ let shownRequest
+  /** @type {HTMLElement|undefined} */ let decisionCard
+  /** @type {string|undefined} */ let answered
+  /** @type {string|undefined} */ let deciding
+
+  function renderDecision(){
+    const pending=session?.pending
+    const hash=pending?.actionable && typeof pending.hash==='string' ? pending.hash : undefined
+    if(!hash || hash===answered){
+      decisionCard?.remove();decisionCard=undefined;shownRequest=undefined
+      return
+    }
+    const summary=[pending.tool,pending.summary].filter(Boolean).join(' · ')
+    if(decisionCard && shownRequest===hash){
+      const description=decisionCard.querySelector('[data-terminal-approval="description"]')
+      if(description && description.textContent!==summary)description.textContent=summary
+      return
+    }
+    decisionCard?.remove()
+    const card=document.createElement('section');card.className='terminal-decision';card.tabIndex=-1
+    card.ariaLabel='等你定'
+    const description=document.createElement('p');description.dataset.terminalApproval='description';description.textContent=summary
+    const actions=document.createElement('div');actions.className='terminal-decision-actions'
+    card.append(description,actions)
+    for(const [label,decision] of /** @type {[string,string][]} */([['先不做','deny'],['允许这一步','allow']])){
+      const button=document.createElement('button');button.type='button';button.textContent=label;button.dataset.terminalApproval=decision
+      button.onclick=async()=>{
+        if(!alive||deciding||session?.pending?.hash!==hash)return
+        deciding=hash
+        for(const control of actions.querySelectorAll('button'))control.disabled=true
+        try{
+          const receipt=await v1(call,V1.cli.decide,{body:{session_id:sessionId,hash,decision}})
+          if(receipt?.ok!==true)throw Error('permission_receipt_unknown')
+          if(!alive)return
+          answered=hash
+          renderDecision()
+          note.textContent=decision==='deny'?'已选择先不做':'已允许这一步'
+        }catch{
+          if(alive)note.textContent='暂时确认不了这一步的处理结果'
+        }finally{
+          deciding=undefined
+          for(const control of actions.querySelectorAll('button'))control.disabled=false
+        }
+      }
+      actions.append(button)
+    }
+    shownRequest=hash;decisionCard=card
+    body.append(card)
+    if(hash===requestId)card.focus()
+  }
+
   const refresh=async()=>{
     if(busy||!alive)return;busy=true
     try{
       const list=await v1(call,V1.cli.sessions,{query:{owner:1,session_id:sessionId}})
       if(!alive)return;session=list.sessions?.find((/** @type {any} */ s)=>s.session_id===sessionId)
-      const who=session?.displayName||session?.source||'终端'
-      input.ariaLabel=`对 ${who} 说…`;input.placeholder=`对 ${who} 说…`
-      avatar.innerHTML=createAgentAvatars().agentAvatarsHtml(session?.source?[session.source]:[])
+      const who=session?.displayName||session?.source
+      const target=who?`对 ${who} 说`:'对终端说'
+      if(recipient.textContent!==target){
+        recipient.textContent=target
+        avatar.innerHTML=createAgentAvatars().agentAvatarsHtml(session?.source?[session.source]:[])
+      }
       send.disabled=!session||session.stale||(!session.live_window&&session.status!=='idle')
       stop.hidden=!session?.run_id
-      note.textContent=session?.last_summary??'尚未同步'
-      for(const node of body.querySelectorAll('[data-terminal-approval]'))node.remove()
-      const pending=session?.pending
-      if(pending?.actionable){const description=document.createElement('p');description.dataset.terminalApproval='description';description.textContent=[pending.tool,pending.summary].filter(Boolean).join(' · ');body.append(description)}
-      if(pending?.actionable)for(const [label,decision] of /** @type {[string,string][]} */([['先不做','deny'],['允许这一步','allow']])){
-        const button=document.createElement('button');button.type='button';button.textContent=label;button.dataset.terminalApproval=decision
-        button.onclick=async()=>{if(!pending?.actionable)return;button.disabled=true;try{await v1(call,V1.cli.decide,{body:{session_id:sessionId,hash:pending.hash,decision}});for(const node of body.querySelectorAll('[data-terminal-approval]'))node.remove();await refresh()}catch{note.textContent='尚未同步，请重试';button.disabled=false}}
-        body.append(button)
-      }
+      summary.textContent=session?.pending&&!session.pending.actionable?'这一步在原终端等你':session?.last_summary??'尚未同步'
+      renderDecision()
+      requestId=undefined
       const activity=await v1(call,V1.cli.activity,{query:{session_id:sessionId}})
       if(!alive)return
       let progress=body.querySelector('[data-terminal-progress]');if(!progress){progress=document.createElement('div');progress.setAttribute('data-terminal-progress','');body.prepend(progress)}

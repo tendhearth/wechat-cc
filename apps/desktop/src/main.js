@@ -177,7 +177,7 @@ async function openDeskDetail(item, requestId) {
     return
   }
   if (document.body.dataset.pane === 'thing') switchPane('overview')
-  if (await rosterDock?.open(item)) {
+  if (await rosterDock?.open(item.kind === 'terminal' && requestId ? { ...item, requestId } : item)) {
     if (requestId && item.kind === 'matter' && getViewedWorkbenchTaskId() === item.id) {
       const workbench = document.getElementById('conversation-matter-layer')
       if (workbench) focusWorkbenchDecision(workbench, item.id, requestId)
@@ -2393,7 +2393,7 @@ async function boot() {
         recordDeskNavigation?.()
       }
       const result = item.kind === 'terminal'
-        ? await openConversationTerminal(invokeWorkbenchApi, item.id, close)
+        ? await openConversationTerminal(invokeWorkbenchApi, item.id, close, item.requestId)
         : await openConversationWork(invokeWorkbenchApi, item.id, async id => {
           switchPane('workbench')
           await openWorkbenchTask(id)
@@ -2401,7 +2401,7 @@ async function boot() {
         }, close)
       if (typeof result !== 'function') return result === true
       if (closed) return false
-      expandedDetail = item
+      expandedDetail = { kind: item.kind, id: item.id }
       disposeExpandedDetail = /** @type {() => void} */ (result)
       return true
     }})
