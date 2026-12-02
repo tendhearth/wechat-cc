@@ -1,18 +1,17 @@
 // Overview ("此刻") pane data-flow tests — driven against test-shim.ts.
 //
-// Covers moxiuwen's redesigned hero card + current-user card + sub-user
-// grid (post merge 782268e):
+// Covers the settings drawer's connection verdict, people and brain:
 //   1. hero tone — daemon alive (warm companion headline) vs dead ("CC 暂时失去连接")
 //   2. current-user card — populated when an account is bound, empty
 //      placeholder when not
-//   3. sub-user grid — 6 demo cards when no real sub-users; sub-rows
-//      from accounts.items.slice(1) when present
+//   3. sub-user list and the add-user entry
 //   4. provider chip reads from doctor.checks.provider.provider
 //
 // Drives the dashboard via the shim's doctor intercept which produces
 // daemon.alive + accounts based on demo.seed state.
 
 import { test, expect, clickRevealed } from './fixtures'
+import { REPORTS } from './reports'
 
 // These tests rely on initialMode() routing into dashboard mode based on
 // the doctor mock (accounts + provider + service all present). No manual
@@ -21,7 +20,7 @@ import { test, expect, clickRevealed } from './fixtures'
 // actually runs (it bails when state.mode !== 'dashboard' even if the
 // DOM data-mode attr says otherwise).
 
-// 2026-10-01 起连接、重连、用户卡片都在「连接与设置」抽屉的「连接」段;连接结论(hero)也在那一段顶上;鱼缸画布 2026-10-01 退休。
+// Open settings to inspect the WeChat connection and user rows.
 async function openConnections(page: import('@playwright/test').Page) {
   const drawer = page.locator('#settings-drawer')
   await expect(drawer).not.toHaveClass(/is-open/)
@@ -127,17 +126,23 @@ test('daemon dead + account bound → recovering: restart shown, stop hidden', a
 
 // ── Current-user card ───────────────────────────────────────────────────
 
-test('current-user card renders bound account name + 管理员 pill', async ({ page, shimUrl, shim }) => {
+test('the people group shows the owner and the brain group shows the provider', async ({ page, shimUrl, shim }) => {
   await shim.invoke('demo.seed', { chat_id: 'test_chat' })
+  const report = REPORTS.allGreen
+  const owner = report.checks.accounts.items[0]!.userId
+  await shim.invoke('mock.doctor', { report: {
+    ...report, checks: { ...report.checks, access: { ...report.checks.access, admins: [owner] } },
+    userNames: { [owner]: 'Test User' },
+  } })
   await page.goto(shimUrl)
   await expect(page.locator('main.dashboard')).toBeVisible({ timeout: 10_000 })
   await openConnections(page)
-  const current = page.locator('#accounts-current')
+  const people = page.getByRole('region', { name: '谁能找 CC' })
+  const current = people.locator('#accounts-current')
   // Friendly name comes from userNames[userId] in the doctor response.
-  // demo.seed seeds userNames = { test_chat: 'Test User' }.
   await expect(current).toContainText(/Test User/, { timeout: 10_000 })
-  await expect(current.locator('.role-pill')).toContainText(/管理员/)
-  await expect(current.locator('.provider-chip')).toContainText('Claude')
+  await expect(current.locator('.role-pill')).toHaveText('主人')
+  await expect(page.getByRole('region', { name: 'CC 用什么' }).locator('#settings-brain')).toContainText('Claude')
 })
 
 // ── Sub-user grid ───────────────────────────────────────────────────────

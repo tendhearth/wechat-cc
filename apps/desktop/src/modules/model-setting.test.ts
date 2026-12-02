@@ -107,3 +107,15 @@ it('describes the Codex environment override and its model on the default menu i
   expect(ui.options()[0]!.firstChild?.textContent).toBe('默认（跟随 CODEX_MODEL）')
   expect(ui.options()[0]!.querySelector('small')?.textContent).toBe('环境变量指定 env-1')
 })
+
+it('clears a stale model and shows a short status when reading fails', async () => {
+  const call = vi.fn().mockResolvedValueOnce({ provider: 'claude', model: 'last-1' })
+    .mockRejectedValueOnce(new Error('offline'))
+  const ui = form(call)
+  await ui.refresh()
+  expect(ui.trigger.textContent).toBe('last-1')
+  await ui.refresh()
+  expect(ui.trigger.disabled).toBe(true)
+  expect(ui.trigger.textContent).toBe('—')
+  expect(ui.status.textContent).toBe('暂时读不到模型')
+})

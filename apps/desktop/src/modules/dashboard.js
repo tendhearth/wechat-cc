@@ -37,7 +37,7 @@ function serviceChoicesMarkup(current) {
     `<button class="${p === current ? "provider-menu-active" : ""}" data-provider="${escapeHtml(p)}">${escapeHtml(executorSettingsLabel(p))}<small>${p === current ? "当前使用" : "切换使用"}</small></button>`
   ).join("") + `<p class="service-menu-note">已配置不代表已验证回复。</p><button type="button" data-action="connect-ai">＋ 连接其他 AI 服务</button>`
 }
-// 连接结论(设置抽屉「连接」段顶上那两行)。鱼缸画布 2026-10-01 退休后不再轮换暖场文案,只说事实。
+// 设置抽屉「微信」里的连接结论。
 /** @param {HTMLElement | null} element @param {string} headline */
 function renderHeroHeadline(element, headline) {
   if (element) element.textContent = headline
@@ -86,24 +86,23 @@ export function renderDashboard(report) {
   const tbody = /** @type {HTMLElement} */ (document.getElementById("accounts-body"))
   const current = document.getElementById("accounts-current")
   const subhead = document.getElementById("accounts-subhead")
+  const brain = /** @type {HTMLButtonElement | null} */ (document.getElementById("settings-brain"))
+  const brainValue = document.getElementById("settings-brain-value")
 
   // Skip re-render if user has an inline confirm open (poll race — the 5s
   // tick would clobber the half-filled "确定删除?" UI otherwise).
   const hasOpenConfirm = tbody.querySelector(".confirm-inline")
-  // Pick the admin row for the "当前连接中的用户" slot. Falls back to first
+  // Show the owner first. Falls back to the first bound account
   // row if no admin is in the bound accounts (e.g. access.json admins[] is
   // empty, or admin hasn't re-bound after a fresh install).
   const currentRow = rows.find((/** @type {any} */ r) => r.isAdmin) || rows[0]
+  if (!hasOpenConfirm && !_providerMenuOpen) {
+    if (brain) brain.disabled = !currentRow
+    if (brainValue) brainValue.textContent = providerChip(report.checks.provider.provider)
+  }
   if (!hasOpenConfirm && !_providerMenuOpen && current) {
     if (!currentRow) {
-      current.innerHTML = `
-        <div class="user-copy">
-          <div class="user-name">还没有连接用户</div>
-          <div class="user-sub">打开设置添加微信账号</div>
-        </div>
-        <span class="provider-chip">${escapeHtml(providerChip(report.checks.provider.provider))}</span>
-      `
-      tbody.innerHTML = ""
+      current.innerHTML = '<span class="user-name">还没有使用者</span>'
     } else {
       // Show honest connection status. For connected state, surface the last
       // successful getUpdates heartbeat when available. For expired, show
@@ -117,14 +116,8 @@ export function renderDashboard(report) {
           ? `连接正常 · 上次活动 ${formatRelativeTime(hb)}`
           : "已连接"
       current.innerHTML = `
-        <div class="user-copy">
-          <div class="user-name">${escapeHtml(currentRow.name)} <span class="role-pill">管理员</span></div>
-          <div class="user-sub">微信私聊，${currentSub}</div>
-        </div>
-        <button class="provider-switch" aria-haspopup="true" aria-label="更换 AI 服务">
-          <span class="provider-chip">${escapeHtml(providerChip(report.checks.provider.provider))}</span>
-          <span class="provider-chevron">⌄</span>
-        </button>
+        <div class="user-name">${escapeHtml(currentRow.name)}${currentRow.isAdmin ? ' <span class="role-pill">主人</span>' : ''}</div>
+        <div class="user-sub drawer-row-end">微信私聊，${currentSub}</div>
       `
     }
   }
@@ -137,10 +130,13 @@ export function renderDashboard(report) {
     tbody.classList.toggle("is-empty", subRows.length === 0)
     if (subRows.length === 0) {
       tbody.innerHTML = `
-        <button class="sub-user-empty sub-user-empty-trigger" type="button" data-action="add-sub-user">
-          <span aria-hidden="true">＋</span>
-          <span>添加使用者</span>
-        </button>
+        <div class="drawer-row">
+          <span>其他使用者</span>
+          <button class="btn sub-user-empty sub-user-empty-trigger drawer-row-end" type="button" data-action="add-sub-user">
+            <span aria-hidden="true">＋</span>
+            <span>添加使用者</span>
+          </button>
+        </div>
       `
     } else {
       tbody.innerHTML = subRows.map((/** @type {any} */ row) => {
@@ -163,13 +159,15 @@ export function renderDashboard(report) {
       const currentProvider = providerFromMode(conversation?.mode) || report.checks.provider.provider || "claude"
       const chatId = conversation?.chat_id || row.userId || row.id
       return `
-        <div class="sub-user-card" data-bot-id="${escapeHtml(row.id)}" data-chat-id="${escapeHtml(chatId)}" data-current-provider="${escapeHtml(currentProvider)}" data-name="${escapeHtml(row.name)}">
-          <button class="card-menu" aria-haspopup="true" aria-label="选择 Agent">${icon("more-horizontal", { size: 18 })}</button>
+        <div class="sub-user-card drawer-row" data-bot-id="${escapeHtml(row.id)}" data-chat-id="${escapeHtml(chatId)}" data-current-provider="${escapeHtml(currentProvider)}" data-name="${escapeHtml(row.name)}">
           <div class="user-copy">
             <div class="user-name">${escapeHtml(row.name)}</div>
             <div class="user-sub">${escapeHtml(expCell)}</div>
           </div>
-          <div class="act">${actCell}</div>
+          <div class="drawer-user-actions drawer-row-end">
+            <div class="act">${actCell}</div>
+            <button class="card-menu" aria-haspopup="true" aria-label="选择大脑">${icon("more-horizontal", { size: 18 })}</button>
+          </div>
         </div>
       `
       }).join("")
@@ -673,9 +671,7 @@ export async function toggleProviderMenu(deps, report) {
   const menu = document.getElementById("provider-menu")
   if (!menu) return
 
-  // 模型的两颗按钮也借了 .provider-switch 的样式:先找当前用户卡里那颗,找不到(单独挂载的入口)再找不是模型按钮的那颗。
-  const anchor = document.querySelector("#accounts-current .provider-switch")
-    ?? document.querySelector(".provider-switch:not(#settings-model):not(#settings-owner-model)")
+  const anchor = document.getElementById("settings-brain")
   if (!anchor) return
 
   const currentProvider = report?.checks?.provider?.provider || "codex"
