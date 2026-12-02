@@ -112,6 +112,7 @@ export default function Settings() {
       <ScrollView contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xxl }}>
         {demo || conn.state !== 'revoked' ? <>
           {heading(st(lang, 'withCC'))}
+          <LinkRow style={rowStyle} icon="message" testID="settings-chat-model" label={t(lang, 'settings.chatModel')} onPress={() => router.push('/chat-model')} />
           <LinkRow style={rowStyle} icon="book" testID="settings-memory" label={st(lang, 'memory')} onPress={() => router.push('/memory')} />
           <LinkRow style={rowStyle} icon="mail" testID="settings-letters" label={t(lang, 'letters.title')} onPress={() => router.push('/letters')} />
           <LinkRow style={rowStyle} icon="calendar" testID="settings-jobs" label={st(lang, 'jobs')} onPress={() => router.push('/jobs')} />
