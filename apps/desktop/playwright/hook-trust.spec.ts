@@ -14,7 +14,7 @@ test('Codex confirmation and changed definitions update automatically in connect
   await page.evaluate(() => { document.documentElement.dataset.mode = 'dashboard' })
   await page.locator('#dash-global-rail .cc-home-details > summary').click()
   const disclosure = page.locator('#now-connections .nc-needs-you')
-  await expect(disclosure.locator('summary').first()).toContainText('1 件事要你处理')
+  await expect(disclosure.locator('summary').first()).toContainText('1 个连接问题')
   await disclosure.locator(':scope > summary').click()
   const row = page.locator('#now-connections .nc-capability')
   await expect(row).toBeVisible()

@@ -234,7 +234,11 @@ function renderTaskControlsBase(status, continuation, archivedAt,native,live) {
 /** @param {string} status @param {Continuation} [continuation] @param {number|null} [archivedAt] @param {{requiresClose:boolean,decision?:NativeResume|null,providerName?:string}} [native] @param {{taskId:string,runId?:string,inputMode?:'steer'|'send'|'queue',runtime?:RuntimeSnapshot,busy?:boolean,error?:string,providerId?:string,providerName?:string}} [live] @param {Draft} [draft] @param {string} [attachmentError] */
 export function renderTaskControls(status,continuation,archivedAt,native,live,draft,attachmentError='') {
   const who=escapeWorkbenchHtml(live?.providerName??native?.providerName??live?.providerId??'执行者')
-  const html=renderTaskControlsBase(status,continuation,archivedAt,native,live).replace(/(<label[^>]*for="wb-followup-text"[^>]*>)[^<]*/g,`$1对 ${who} 说…`).replace(/placeholder="[^"]*"/g,`placeholder="对 ${who} 说…"`).replace('<textarea',AGENTS.agentAvatarsHtml(live?.providerId?[live.providerId]:[])+'<textarea').replace('</textarea>','</textarea>'+renderAttachmentComposer(draft,attachmentError))
+  const avatars=AGENTS.agentAvatarsHtml(live?.providerId?[live.providerId]:[])
+  const html=renderTaskControlsBase(status,continuation,archivedAt,native,live)
+    .replace(/<label[^>]*for="wb-followup-text"[^>]*>[^<]*<\/label>/,()=>`<label class="wb-recipient" for="wb-followup-text">${avatars ? `<span aria-hidden="true">${avatars}</span>` : ''}<span>对 ${who} 说</span></label>`)
+    .replace(/placeholder="对 [^"]* 说…"/g,'placeholder="写下补充…"')
+    .replace('</textarea>','</textarea>'+renderAttachmentComposer(draft,attachmentError))
   return draft?.attachments?.some(a=>a.status!=='ready')?html.replace(/type="submit"(?! disabled)/g,'type="submit" disabled'):html
 }
 
@@ -451,7 +455,7 @@ export function renderWorkbench(state, interactions, draft, attachmentError='',e
       disclosureId: permissionControlId(permission.taskId, permission.id, 'operation'),
     })
     const snapshotNotice = permission.showSnapshotNotice === true ? `<div class="approval-meta wb-permission-snapshot">${PERMISSION_SNAPSHOT_NOTICE}</div>` : ''
-    return `<article class="wb-permission"><div><span class="wb-permission-tool">${escapeWorkbenchHtml(permissionActionZh(display.body, permission.tool, helper, permission.mcp))}</span>${operation}${renderPermissionScripts(permission.scripts,permission.taskId,permission.id)}${snapshotNotice}${permission.rememberRule ? `<p class="approval-meta">${escapeWorkbenchHtml(permission.rememberRule)}</p>` : ''}<time>${escapeWorkbenchHtml(time(permission.createdAt))}</time></div>${permission.canDenyWithReason===true?`<label>拒绝理由（选填）<textarea id="${permissionControlId(permission.taskId,permission.id,'denial-reason')}" data-denial-reason="${escapeWorkbenchHtml(permission.id)}" maxlength="2000" aria-label="拒绝理由（选填）"></textarea></label>`:''}<div class="wb-permission-actions">${['deny-permission','allow-permission',...(permission.canAllowTask?['allow-task-permission']:[]),...(permission.rememberRule?['remember-permission']:[])].map(action=>`<button id="${permissionControlId(permission.taskId,permission.id,action)}" class="wb-btn${action==='allow-permission'?' wb-btn-primary':''}" type="button" data-action="${action}" data-owner-task="${escapeWorkbenchHtml(permission.taskId)}" data-request-id="${escapeWorkbenchHtml(permission.id)}">${action==='remember-permission'?'以后这类都不用问':action==='allow-task-permission'?'本任务同命令都允许':action==='allow-permission'?'允许这一步':'先不做'}</button>`).join('')}</div></article>`
+    return `<article class="wb-permission" id="${permissionControlId(permission.taskId,permission.id,'card')}" tabindex="-1"><div><span class="wb-permission-tool">${escapeWorkbenchHtml(permissionActionZh(display.body, permission.tool, helper, permission.mcp))}</span>${operation}${renderPermissionScripts(permission.scripts,permission.taskId,permission.id)}${snapshotNotice}${permission.rememberRule ? `<p class="approval-meta">${escapeWorkbenchHtml(permission.rememberRule)}</p>` : ''}<time>${escapeWorkbenchHtml(time(permission.createdAt))}</time></div>${permission.canDenyWithReason===true?`<label>拒绝理由（选填）<textarea id="${permissionControlId(permission.taskId,permission.id,'denial-reason')}" data-denial-reason="${escapeWorkbenchHtml(permission.id)}" maxlength="2000" aria-label="拒绝理由（选填）"></textarea></label>`:''}<div class="wb-permission-actions">${['deny-permission','allow-permission',...(permission.canAllowTask?['allow-task-permission']:[]),...(permission.rememberRule?['remember-permission']:[])].map(action=>`<button id="${permissionControlId(permission.taskId,permission.id,action)}" class="wb-btn${action==='allow-permission'?' wb-btn-primary':''}" type="button" data-action="${action}" data-owner-task="${escapeWorkbenchHtml(permission.taskId)}" data-request-id="${escapeWorkbenchHtml(permission.id)}">${action==='remember-permission'?'以后这类都不用问':action==='allow-task-permission'?'本任务同命令都允许':action==='allow-permission'?'允许这一步':'先不做'}</button>`).join('')}</div></article>`
   }).join('')}</section>` : ''
   const listedArtifacts = promoteArtifacts ? [...(detail?.artifacts ?? [])].sort((a,b) => Number(reviewIds.has(a.id)) - Number(reviewIds.has(b.id))) : detail?.artifacts ?? []
   const artifacts = listedArtifacts.length ? listedArtifacts.map(artifact => `<button type="button" class="wb-artifact ${artifact.id === state.selectedArtifactId ? 'is-selected' : ''}" data-artifact-id="${escapeWorkbenchHtml(artifact.id)}"><span>${escapeWorkbenchHtml(artifactDisplayName(artifact.name))}</span><small>${/\.preview\.json$/i.test(artifact.name) ? '网页预览' : `${escapeWorkbenchHtml((artifact.size / 1024).toFixed(1))} KB · ${artifact.approvedAt ? '已确认' : '待确认'}`}</small></button>`).join('') : ''
@@ -1027,6 +1031,9 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     const focused = activeField
       ? { id: activeField.id, start: 'selectionStart' in activeField ? activeField.selectionStart : null, end: 'selectionEnd' in activeField ? activeField.selectionEnd : null }
       : null
+    const focusedDecision = document.activeElement instanceof Element
+      && root.contains(document.activeElement) && document.activeElement.matches?.('.wb-permission[id], .wb-question-form[id]')
+      ? document.activeElement.id : ''
     const focusedDisclosure = document.activeElement instanceof Element
       ? document.activeElement.closest('summary')?.parentElement?.id
       : null
@@ -1070,7 +1077,7 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     const nextPermissionSignature = permissionSignatureFor(state)
     const sameScope = renderedScope === scopeFor(state)
     if (!sameScope) { releaseHostedPreview(); attachmentPreviewRequest++; attachmentPreviewCleanup?.() }
-    const discoverOutcome = sameScope && pendingOutcomeDiscovery.has(nextScope) && contentScroll === pendingOutcomeDiscovery.get(nextScope) && !focused && !focusedDisclosure && !hasLiveTimelineInteraction(root)
+    const discoverOutcome = sameScope && pendingOutcomeDiscovery.has(nextScope) && contentScroll === pendingOutcomeDiscovery.get(nextScope) && !focused && !focusedDisclosure && !focusedDecision && !hasLiveTimelineInteraction(root)
     const timelineReading = sameScope ? captureTimelineReading(root) : null
     const questionPanelScroll = root.querySelector('.wb-questions')?.scrollTop ?? 0
     const nextDraft=pageDrafts.get(nextScope),providerId=state.detail?.task.providerId??nextDraft.providerId??state.defaultProvider??'',path=state.detail?.task.path??nextDraft.path
@@ -1158,6 +1165,10 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     const searchField = focused && ['wb-search', 'wb-filter-project', 'wb-filter-status'].includes(focused.id) && wideSearchVisible()
     const nextFocus = focused && (sameScope || searchField) ? input(focused.id) : null
     if(permissionFocus&&sameScope)restorePermissionFocus(root,permissionFocus)
+    else if (focusedDecision && sameScope) {
+      const card = document.getElementById(focusedDecision)
+      if (card && root.contains(card)) card.focus({ preventScroll: true })
+    }
     else if (focusedPreviewAction && sameScope) /** @type {HTMLElement|null} */ (root.querySelector(`.wb-artifact-panel [data-action="${focusedPreviewAction}"]`))?.focus({preventScroll:true})
     else if (nextFocus) { nextFocus.focus({ preventScroll: true }); if (focused && focused.start !== null && focused.end !== null && 'setSelectionRange' in nextFocus) nextFocus.setSelectionRange(focused.start, focused.end) }
   } })
@@ -1850,9 +1861,12 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     if ((action === 'allow-permission' || action === 'deny-permission' || action === 'allow-task-permission' || action === 'remember-permission') && target.dataset.requestId) {
       const field = /** @type {HTMLTextAreaElement|null} */ (root.querySelector('[data-denial-reason="'+target.dataset.requestId+'"]'))
       const reason = action === 'deny-permission' ? field?.value.trim() : ''
-      return mutate(V1.workbench.permission, { id: controller.state.selectedId, requestId: target.dataset.requestId, decision: action === 'allow-task-permission' ? 'allow_task' : action === 'deny-permission' ? 'deny' : 'allow', ...(action === 'remember-permission' ? {remember:true} : {}), ...(reason ? {reason} : {}) }, undefined, result => {
+      const id = controller.state.selectedId
+      return mutate(V1.workbench.permission, { id, requestId: target.dataset.requestId, decision: action === 'allow-task-permission' ? 'allow_task' : action === 'deny-permission' ? 'deny' : 'allow', ...(action === 'remember-permission' ? {remember:true} : {}), ...(reason ? {reason} : {}) }, undefined, result => {
         const rule = /** @type {{rule?:string}} */ (result).rule
-        if (rule) showToast(`好，${rule}。`)
+        if (controller.state.selectedId !== id) return
+        showToast(rule ? `好，${rule}。` : action === 'deny-permission' ? '已选择先不做'
+          : action === 'allow-task-permission' ? '已允许这项任务中的同类命令' : '已允许这一步')
       })
     }
     if (action === 'copy-wechat-command' && controller.state.selectedId) { try { await navigator.clipboard.writeText(`任务 ${controller.state.selectedId}`) } catch { fail(new Error('复制不了，请手动选中任务编号。')) } return }

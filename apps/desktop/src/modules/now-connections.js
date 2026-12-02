@@ -53,7 +53,7 @@ export function connectionsView(s, opts = {}) {
   const count = sources.filter(x => x.dot === worst).length
   const badSources = sources.filter(x => x.dot === 'bad').length
   const capWorst = needsYou ? 'bad' : fallback && worst !== 'bad' ? 'warn' : null
-  const text = needsYou ? `${needsYou} 件事要你处理`
+  const text = needsYou ? `${needsYou} 个连接问题`
     : capWorst === 'warn' ? `${fallback} 项在凑合着用`
     : worst === 'bad' ? (badSources === 0 ? `${offline} 台电脑不在线` : `${badSources} 项没加载`)
     : worst === 'warn' ? `${count} 项有点旧`
@@ -73,7 +73,7 @@ export function connectionsView(s, opts = {}) {
   const grey = /** @type {Dot} */ ('unknown')
   return {
     ...view,
-    headline: { ...view.headline, dot: grey },
+    headline: { dot: grey, text: '连接情况暂时未更新' },
     capabilities: view.capabilities.map(x => ({ ...x, dot: grey })),
     sources: view.sources.map(x => ({ ...x, dot: grey })),
     computers: view.computers.map(x => ({ ...x, dot: grey })),

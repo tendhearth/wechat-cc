@@ -179,7 +179,7 @@ function renderSkeleton(root, deps) {
       <div id="converse-images" class="converse-images" aria-label="要一起发的图片" hidden></div>
       <p id="converse-image-note" class="converse-image-note" role="status" hidden></p>
       <div class="converse-draft">
-        <span id="converse-recipient-default" class="converse-recipient">CC ›</span>
+        <span id="converse-recipient-default" class="converse-recipient">对 CC 说</span>
         <textarea id="converse-input" class="converse-textarea" aria-label="消息" placeholder="随便说，CC 自己分得清" rows="1"></textarea>
       </div>
       <div id="converse-recording" class="converse-recording" hidden>

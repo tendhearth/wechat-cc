@@ -496,6 +496,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
   // 「地方」:同一份名单数据,往回看 30 天、按项目归拢;顺序存在 places 表(v117)。
   const places = rosterDeps ? makePlacesReader({
     roster: rosterDeps, store: makePlacesStore(db), labs: makeLabsSettings(stateDir), opinion: opts.workbench?.waitingOpinion,
+    terminalRequestId: opts.cliActions?.pendingHash,
     mapWorkbench: opts.workbench?.rosterRead,
     firstTerminalMessage: makeFirstTerminalMessageReader(db),
     recaps, noteDesktopSeen: id => desktop?.noteSeen(placeSeenKey(id)),

@@ -1,4 +1,5 @@
 // @ts-check
+import { focusWorkbenchDecision } from './workbench-permission-focus.js'
 import { wireDeskDisclosure } from './desk-disclosure.js'
 import { executorName } from './executor-names.js'
 import { mountLabMap } from './lab-map.js'
@@ -58,6 +59,15 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
   /** @type {(()=>void)|undefined} */ let dispose
   /** @type {Item|undefined} */ let linked
   let generation = 0, tabsMarkup = ''
+  /** @type {string|undefined} */ let decisionToFocus
+
+  function applyDecisionFocus() {
+    if (!selected || !decisionToFocus || tray.hidden) return
+    const terminal = terminals.get(selected.key)?.thread
+    if (terminal) terminal.focusDecision(decisionToFocus)
+    else if (!focusWorkbenchDecision(tray, selected.id, decisionToFocus)) return
+    decisionToFocus = undefined
+  }
   /** @type {AbortController|undefined} */ let menuListeners
   /** @param {Place} where */
   const rowsFor = where => placeSessions(where, roster)
@@ -277,13 +287,16 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
     }
     cached.host.hidden = false
     cached.thread.reflect()
+    applyDecisionFocus()
     void cached.thread.refresh()
   }
 
   function leaveContent() {
     generation++
+    decisionToFocus = undefined
     dispose?.()
     dispose = undefined
+    for (const { thread } of terminals.values()) thread.clearDecisionFocus()
     for (const child of [...tray.children]) {
       if (child instanceof HTMLElement && child.classList.contains('thing-terminal')) child.hidden = true
       else child.remove()
@@ -336,6 +349,7 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
           inlineWaiting = {key:item.key}
           tellWaiting()
           await openTask(item.id,detailHost)
+          if (attempt === generation) applyDecisionFocus()
         } else {
           loading.remove()
           const cleanup = await showWorkDetail(call,detail,detailHost)
@@ -402,6 +416,11 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
 
   return {
     open,
+    /** @param {string} requestId */
+    focusDecision(requestId) {
+      decisionToFocus = requestId
+      applyDecisionFocus()
+    },
     /** @param {string} key */
     forgetView(key) { maps.delete(key); reflectGraph() },
     close() {

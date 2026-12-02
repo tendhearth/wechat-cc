@@ -1,17 +1,109 @@
 // @vitest-environment happy-dom
 import {afterEach,expect,it,vi} from 'vitest'
-import {openConversationWork} from './conversation-work-detail.js'
-afterEach(()=>{for(const dialog of document.querySelectorAll('dialog'))dialog.dispatchEvent(new Event('close'));document.body.innerHTML=''})
+import {openConversationTerminal,openConversationWork} from './conversation-work-detail.js'
+afterEach(()=>{for(const dialog of document.querySelectorAll('dialog'))dialog.dispatchEvent(new Event('close'));vi.useRealTimers();document.body.innerHTML=''})
 it('puts the secondary terminal decision before the primary decision',async()=>{
   const call=async(_method:string,path:string)=>{
     if(path.startsWith('/v1/matter?'))return {matter:{id:'matter',kind:'terminal',title:'终端'},bindings:[{surface:'cli',surfaceKey:'session'}]}
-    if(path.startsWith('/v1/cli/sessions'))return {sessions:[{session_id:'session',pending:{actionable:true,tool:'Read',summary:'备份目录'}}]}
+    if(path.startsWith('/v1/cli/sessions'))return {sessions:[{session_id:'session',pending:{actionable:true,hash:'abcde',tool:'Read',summary:'备份目录'}}]}
     if(path.startsWith('/v1/cli/activity'))return {items:[]}
     throw Error(path)
   }
   await openConversationWork(call,'matter',vi.fn())
   const buttons=document.querySelectorAll('dialog button[data-terminal-approval]')
   expect([...buttons].map(button=>button.textContent)).toEqual(['先不做','允许这一步'])
+})
+
+it('keeps the terminal recipient visible while composing',async()=>{
+  const call=async(_method:string,path:string)=>path.startsWith('/v1/cli/sessions')
+    ? {sessions:[{session_id:'named',source:'codex',displayName:'Codex 本机',status:'idle'}]}
+    : {items:[]}
+  await openConversationTerminal(call,'named')
+  const input=document.querySelector<HTMLTextAreaElement>('[data-terminal-input]')!
+  input.value='这句话只发给这里'
+  expect(input.labels?.[0]?.textContent).toBe('对 Codex 本机 说')
+  expect(input.placeholder).toBe('接着说…')
+})
+
+it('focuses only the requested terminal decision and retains it during a refresh',async()=>{
+  vi.useFakeTimers()
+  let pending={actionable:true,hash:'bcdef',tool:'Read',summary:'备份目录'}
+  const call=vi.fn(async(_method:string,path:string)=>path.startsWith('/v1/cli/sessions')
+    ? {sessions:[{session_id:'only-here',status:'waiting',pending}]}
+    : {items:[]})
+  await openConversationTerminal(call,'only-here',undefined,'abcde')
+  const earlier=document.querySelector('dialog')!
+  expect(earlier.contains(document.activeElement?.closest('.terminal-decision')??null)).toBe(false)
+  earlier.dispatchEvent(new Event('close'))
+
+  await openConversationTerminal(call,'only-here',undefined,'bcdef')
+  const card=document.querySelector('.terminal-decision')!
+  expect(document.activeElement).toBe(card)
+  pending={...pending,summary:'备份目录及其说明'}
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(document.activeElement).toBe(card)
+  expect(card.textContent).toContain('备份目录及其说明')
+  pending={...pending,hash:'cdefg'}
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(document.activeElement).not.toBe(document.querySelector('.terminal-decision'))
+  expect(call.mock.calls.every(([method])=>method==='GET')).toBe(true)
+})
+
+it.each([false,true])('requires a receipt for a terminal decision (ok=%s)',async ok=>{
+  const call=vi.fn(async(_method:string,path:string,_body?:unknown)=>{
+    if(path.startsWith('/v1/cli/sessions'))return {sessions:[{session_id:'receipt',pending:{actionable:true,hash:'abcde',tool:'Read',summary:'备份目录'}}]}
+    if(path==='/v1/cli/decide')return {ok}
+    return {items:[]}
+  })
+  await openConversationTerminal(call,'receipt',undefined,'abcde')
+  document.querySelector<HTMLButtonElement>('button[data-terminal-approval="deny"]')!.click()
+  await expect.poll(()=>document.querySelector('dialog p[role="status"]')?.textContent)
+    .toBe(ok?'已选择先不做':'暂时确认不了这一步的处理结果')
+  expect(call).toHaveBeenCalledWith('POST','/v1/cli/decide',{session_id:'receipt',hash:'abcde',decision:'deny'})
+  expect(document.querySelector('.terminal-decision')===null).toBe(ok)
+})
+
+it('keeps the confirmed decision visible when later reads of terminal progress fail',async()=>{
+  vi.useFakeTimers()
+  let progressReadable=true
+  const call=async(_method:string,path:string)=>{
+    if(path.startsWith('/v1/cli/sessions'))return {sessions:[{session_id:'read-failure',pending:{actionable:true,hash:'abcde',tool:'Read',summary:'备份目录'}}]}
+    if(path==='/v1/cli/decide')return {ok:true}
+    if(!progressReadable)throw Error('offline')
+    return {items:[]}
+  }
+  await openConversationTerminal(call,'read-failure',undefined,'abcde')
+  document.querySelector<HTMLButtonElement>('button[data-terminal-approval="allow"]')!.click()
+  await Promise.resolve()
+  const note=document.querySelector('dialog p[role="status"]')!
+  expect(note.textContent).toBe('已允许这一步')
+  progressReadable=false
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(note.textContent).toBe('已允许这一步')
+  expect(document.querySelector('.terminal-work-summary')?.textContent).toBe('暂时读不到终端进展')
+})
+
+it('starts a new confirmation when the terminal switches to a different run',async()=>{
+  vi.useFakeTimers()
+  let run='one'
+  const call=vi.fn(async(_method:string,path:string,_body?:unknown)=>{
+    if(path.startsWith('/v1/cli/sessions'))return {sessions:[{session_id:'new-run',status:'running',run_id:run}]}
+    if(path==='/v1/cli/session-stop')return {ok:true}
+    return {items:[]}
+  })
+  await openConversationTerminal(call,'new-run')
+  const stop=document.querySelector<HTMLButtonElement>('.terminal-direct-heading button:not([hidden])')!
+  stop.click()
+  expect(stop.textContent).toBe('再点一次，确认停止')
+  run='two'
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(stop.textContent).toBe('停止这一轮')
+  stop.click()
+  expect(call.mock.calls.filter(([method])=>method==='POST')).toHaveLength(0)
+  stop.click()
+  expect(call.mock.calls.filter(([method])=>method==='POST')).toEqual([
+    ['POST','/v1/cli/session-stop',{session_id:'new-run',run_id:'two',confirmed:true}],
+  ])
 })
 
 it('terminal and act matter ids never enter task APIs; only task dispatches to the workbench',async()=>{
