@@ -57,7 +57,7 @@ async function fixture(respond: (n: number) => Response | Promise<Response>, tim
   const input: Parameters<StandingGoalTransport['run']>[0] = {
     requestId:'fixture',original:'raw request omitted',definition:{title:'fixture',understanding:'review file',conditions:['review'],
       deadline:null,roundsPerDay:1,scope:'scope'},previousReceipt:{outcome:'no_progress',receipt:'previous round'},
-    readEvidence:()=> 'approved diff', verifyWorkspace:async()=>{}, signal:signal.signal,expires:Infinity,live:()=>allowed.live,tool:decisions.tool,bindRead:decisions.bindRead,commit:decisions.commit,
+    previousCheck:'fixture check failed', readEvidence:()=> 'approved diff', verifyWorkspace:async()=>{}, signal:signal.signal,expires:Infinity,live:()=>allowed.live,tool:decisions.tool,bindRead:decisions.bindRead,commit:decisions.commit,
   }
   return {transport,input,signal,allowed,file,outside,root,requests,audit,rules,check}
 }
@@ -80,7 +80,7 @@ it('sends only scoped input over the guarded Messages endpoint and audits the fi
   }
   const messages = f.requests[1]!.body.messages as {content: string}[]
   expect(JSON.parse(messages[0]!.content)).toEqual({
-    definition:f.input.definition,evidence:'approved diff',previousReceipt:f.input.previousReceipt,reads:[{path:'scope/page.txt',content:'old'}],
+    definition:f.input.definition,evidence:'approved diff',previousReceipt:f.input.previousReceipt,previousCheck:'fixture check failed',reads:[{path:'scope/page.txt',content:'old'}],
   })
   expect(f.check).toHaveBeenCalledTimes(2)
   expect(f.check.mock.calls[0]).toEqual([{provider:'claude',model:'claude-fixture',baseUrl:new URL(f.requests[0]!.url).origin,purpose:'turn',exact:true}])

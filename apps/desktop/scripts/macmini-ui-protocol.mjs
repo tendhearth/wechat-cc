@@ -71,7 +71,7 @@ export const browserHarness = [
   ['roster-fixture.ts','apps/desktop/playwright/roster-fixture.ts'],
 ]
 
-export const APP_FLOWS = Object.freeze(['roster-direct', 'butler-checkup', 'cc-motion', 'agent-avatars', 'approve', 'chat', 'chat-extras', 'connections', 'compose', 'worktree', 'quota-handoff', 'demo-walkthrough', 'pair-invalid', 'pair-link', 'terminal-sessions', 'push-open', 'cc-acts', 'continue-session', 'design-shots', 'codex-connection', 'design-b3-shots', 'reply-speaker', 'notebook', 'account-login', 'account-empty', 'account-relogin', 'account-delete', 'account-join-waiting', 'phone-join-approval', 'computers-switch', 'computers-push', 'computers-revoke', 'computers-migrate', 'goals-create', 'goals-edit', 'goals-approve'])
+export const APP_FLOWS = Object.freeze(['roster-direct', 'butler-checkup', 'cc-motion', 'agent-avatars', 'approve', 'chat', 'chat-extras', 'connections', 'compose', 'worktree', 'quota-handoff', 'demo-walkthrough', 'pair-invalid', 'pair-link', 'terminal-sessions', 'push-open', 'cc-acts', 'continue-session', 'design-shots', 'codex-connection', 'design-b3-shots', 'reply-speaker', 'notebook', 'account-login', 'account-empty', 'account-relogin', 'account-delete', 'account-join-waiting', 'phone-join-approval', 'computers-switch', 'computers-push', 'computers-revoke', 'computers-migrate', 'goals-create', 'goals-edit', 'goals-approve', 'goals-check'])
 
 export function appFlow(value = 'all') {
   if (value !== 'all' && !APP_FLOWS.includes(value)) throw Error('Unsupported App flow')

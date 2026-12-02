@@ -13,7 +13,8 @@ export interface GoalServiceOptions {
   projects(): {id: string; name: string; path: string; current?: boolean}[]
   resolveProject(id: string): string
   enabled(): boolean
-  idle(): Promise<boolean>
+  idle(manual?: boolean): Promise<boolean>
+  checkReady?(goal: GoalRow): boolean
   driver(goal: GoalRow, store: ReturnType<typeof makeGoalStore>): StandingGoalDriver | undefined
   notify?(goal: GoalRow, round: GoalRound): void
   now?: () => number
@@ -64,7 +65,7 @@ export function makeGoalService(o: GoalServiceOptions) {
     return present(store.create({owner, source, requestId: input.requestId, original: input.original, projectId: input.projectId,
       definition: goalDefinition(input.definition)}, o.resolveProject, o.enabled))
   }
-  function mutate(owner: string, input: Record<string, unknown>, change: {action: StandingGoalAction; roundRequestId?: string} | {patch: Partial<StandingGoalDefinition>}) {
+  function mutate(owner: string, input: Record<string, unknown>, change: {action: StandingGoalAction; roundRequestId?: string; fingerprint?: string} | {patch: Partial<StandingGoalDefinition>}) {
     if (typeof input.id !== 'number' || typeof input.expectedVersion !== 'number' || typeof input.requestId !== 'string') throw new GoalError('invalid_goal')
     const goal = store.mutate(owner, input.id, input.expectedVersion, input.requestId, change, o.enabled, runner.writerActive)
     runner.interrupt()
@@ -82,7 +83,7 @@ export function makeGoalService(o: GoalServiceOptions) {
     },
     update(owner: string, input: Record<string, unknown>) {
       const {patch} = input
-      const keys = ['title', 'understanding', 'conditions', 'deadline', 'roundsPerDay', 'scope']
+      const keys = ['title', 'understanding', 'conditions', 'deadline', 'roundsPerDay', 'scope', 'checkCommand']
       if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !Object.keys(patch).length || Object.keys(patch).some(k => !keys.includes(k))) throw new GoalError('invalid_goal')
       const fields = patch as Record<string, unknown>
       return mutate(owner, input, {patch: Object.fromEntries(keys.filter(k => Object.hasOwn(fields, k)).map(k => [k, fields[k]]))})
@@ -91,6 +92,16 @@ export function makeGoalService(o: GoalServiceOptions) {
       if (action === 'reconcile') {
         if (input.writerExited !== true || typeof input.roundRequestId !== 'string') throw new GoalError('invalid_goal')
         return mutate(owner, input, {action, roundRequestId:input.roundRequestId})
+      }
+      if (action === 'check' || action === 'approve-check') {
+        if (typeof input.id !== 'number' || (action === 'approve-check' && typeof input.fingerprint !== 'string')) throw new GoalError('invalid_goal')
+        const row = store.row(input.id)
+        if (!row || row.owner !== owner) throw new GoalError('goal_not_found')
+        const receipt = typeof input.requestId === 'string' ? store.operationReceipt(owner,row.id,input.requestId) : null
+        if (!receipt && !o.checkReady?.(row)) throw new GoalError('goal_state_conflict',store.view(row))
+        const goal = mutate(owner,input,{action,...(action === 'approve-check' ? {fingerprint:input.fingerprint as string} : {})})
+        void runner.tick()
+        return goal
       }
       if (!['pause', 'resume', 'end'].includes(action)) throw new GoalError('invalid_goal')
       return mutate(owner, input, {action})

@@ -39,7 +39,7 @@ export const DESKTOP_CALLS = {
     read: call('GET /v1/standing-goal', {query:t<{id:number;requestId?:string}|{matterId:string}>()}),
     create: call('POST /v1/standing-goal/create', {body:t<{requestId:string; original:string; definition:StandingGoalDefinition; projectId:string}>()}),
     update: call('POST /v1/standing-goal/update', {body:t<{id:number; expectedVersion:number; requestId:string; patch:Partial<StandingGoalDefinition>}>()}),
-    control: call('POST /v1/standing-goal/control', {body:t<{id:number; expectedVersion:number; requestId:string; action:StandingGoalAction; roundRequestId?:string; writerExited?:boolean}>()}),
+    control: call('POST /v1/standing-goal/control', {body:t<{id:number; expectedVersion:number; requestId:string; action:StandingGoalAction; roundRequestId?:string; writerExited?:boolean; fingerprint?:string}>()}),
   },
   roster: { get: call('GET /v1/roster') },
   account: {

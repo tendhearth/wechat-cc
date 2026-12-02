@@ -1,3 +1,4 @@
+import type { GoalFixtureScenario } from '../backend/types'
 import { useBackendCtx } from '../state/BackendProvider'
 import { computerFixtureName, fixturePushHref, installComputerFixture, useComputerFixture } from '../state/computer-fixture'
 import * as SecureStore from 'expo-secure-store'
@@ -29,7 +30,7 @@ export default function DevE2E() {
   const { c } = useTheme()
   const router = useRouter()
   const lang = useLang()
-  const goals = op === 'goals-create' ? 'create' : op === 'goals-edit' ? 'edit' : op === 'goals-approve' ? 'approve' : null
+  const goals = op === 'goals-create' ? 'create' : op === 'goals-edit' ? 'edit' : op === 'goals-approve' ? 'approve' : op === 'goals-check' ? 'check' : null
   const fixture = accountFixture(op)
   const computerFixture = ACCOUNT_ENABLED ? computerFixtureName(op) : undefined
   const installed = useComputerFixture()
@@ -70,7 +71,7 @@ export default function DevE2E() {
   </View>
 }
 
-function GoalFixture({ scenario }: { scenario: 'create' | 'edit' | 'approve' }) {
+function GoalFixture({ scenario }: { scenario: GoalFixtureScenario }) {
   const { backend, store } = useBackendCtx()
   const router = useRouter()
   const seeded = useRef<typeof scenario | null>(null)

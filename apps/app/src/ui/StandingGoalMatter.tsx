@@ -22,11 +22,11 @@ export function goalStatus(state: StandingGoal['state'], zh: boolean) {
     : {queued:'Queued',running:'Working',paused:'Paused',decision:'Needs your decision',review:'Ready to review',achieved:'Achieved',ended:'Ended'})[state]
 }
 
-function evidenceDiff(evidence?: string | null): string | null {
+function receiptText(evidence: string | null | undefined, field: 'diff' | 'checkFailure'): string | null {
   if (!evidence) return null
   try {
-    const {diff} = JSON.parse(evidence)
-    return typeof diff === 'string' && diff ? diff : null
+    const text = JSON.parse(evidence)?.[field]
+    return typeof text === 'string' && text ? text : null
   } catch { return null }
 }
 
@@ -40,10 +40,12 @@ export function StandingGoalMatter({ detail, online, fresh, refresh }: {
   const write = useGoalWrite(goal.matterId, async () => { setEdit(undefined); await refresh() })
   const initial = goalFields(goal.definition)
   const conflict = !!edit && (edit.version !== goal.version || write.error === 'goal_version_conflict')
-  const patch = edit && goalPatch(edit.fields)
+  const patch = edit && goalPatch(edit.fields, goal.definition)
   const ended = goal.state === 'ended' || goal.state === 'achieved'
   const disabled = !online || !fresh || write.busy || !!write.pending
-  const diff = evidenceDiff(receipt?.evidence)
+  const check = goal.checkProposal
+  const diff = receiptText(receipt?.evidence, 'diff')
+  const checkFailure = receiptText(receipt?.evidence, 'checkFailure')
   const send = (make: (base: {id: number; expectedVersion: number; requestId: string}) => GoalWrite) => {
     if (disabled) return
     void write.run(make({id:goal.id, expectedVersion:goal.version, requestId:uuid()}))
@@ -83,10 +85,26 @@ export function StandingGoalMatter({ detail, online, fresh, refresh }: {
             <Button testID="goal-deny" kind="secondary" label={zh ? '不用，先停' : 'Decline and pause'} disabled={disabled} onPress={() => decide('deny')} />
           </View>
         </Card> : null}
+        {check ? <Card><View style={{gap:space.s}}>
+          <Txt role="item">{zh ? '确认检查命令' : 'Confirm check command'}</Txt>
+          <Txt testID="goal-check-command" role="code" selectable>{check.command}</Txt>
+          <Txt role="small" tone="inkSoft">{zh ? '检查没过时，后续轮次会收到退出状态。' : 'If the check fails, the next round will get its exit status.'}</Txt>
+          <Sheet testID="goal-check-fingerprints" title={zh ? '文件指纹' : 'File fingerprints'}>
+            <Txt testID="goal-check-fingerprint-list" role="code" selectable>{[...check.files.map(file => file.path + '  ' + file.sha256),
+              (zh ? '输入' : 'Input') + ' SHA-256  ' + check.inputSha256, 'Bun SHA-256  ' + check.runtimeSha256].join('\n')}</Txt>
+          </Sheet>
+          <Button testID="goal-approve-check" kind="primary" label={zh ? '确认命令和指纹' : 'Confirm command and fingerprints'} disabled={disabled}
+            onPress={() => send(body => ({kind:'control',body:{...body,action:'approve-check',fingerprint:check.fingerprint}}))} />
+        </View></Card> : !ended && !decision && goal.state !== 'running' && goal.definition.checkCommand
+          ? <Button kind="secondary" label={zh ? '现在核对' : 'Check now'} disabled={disabled || !!goal.reconcileRequestId}
+            onPress={() => send(body => ({kind:'control',body:{...body,action:'check'}}))} /> : null}
         {write.error === 'goal_version_conflict' && !edit ? <Txt accessibilityLiveRegion="polite" role="small" tone="inkSoft">
           {zh ? '目标已经更新。请核对当前状态。' : 'The goal has changed. Check its current state.'}
         </Txt> : null}
         <GoalWriteFeedback zh={zh} {...write} online={online} pending={!!write.pending} retry={() => void write.run()} />
+        {checkFailure ? <Sheet title={zh ? '检查摘要' : 'Check summary'}>
+          <Txt role="code" selectable>{checkFailure}</Txt>
+        </Sheet> : null}
         {diff ? <Sheet testID="goal-changes" title={zh ? '看改动' : 'See changes'}>
           <Txt role="code" selectable>{diff}</Txt>
         </Sheet> : null}

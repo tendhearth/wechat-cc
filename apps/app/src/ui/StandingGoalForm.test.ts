@@ -84,3 +84,12 @@ it('shows an existing custom deadline, saves a shortcut as an instant, and clear
   expect(write).toHaveBeenLastCalledWith({ deadline: null })
   expect(goalPatch({ title: '改后的标题' })).toEqual({ title: '改后的标题' })
 })
+
+it('requires a completion criterion when removing the only check command', () => {
+  const current = { conditions: [], checkCommand: 'bun test web/' }
+  expect(goalPatch({ checkCommand: '' }, current)).toBeNull()
+  expect(goalPatch({ checkCommand: '', conditions: '首屏可打开' }, current)).toEqual({
+    checkCommand: null, conditions: ['首屏可打开'],
+  })
+  expect(goalPatch({ checkCommand: '' }, { ...current, conditions: ['首屏可打开'] })).toEqual({ checkCommand: null })
+})

@@ -30,7 +30,8 @@ export function standingGoalsFeature(o: {needs: readonly string[]; options: (ctx
       const sync = () => {
         const enabled = service.enabled()
         setTickEnabled(enabled)
-        if (!enabled) void service.runner.stopWhenDisabled()
+        if (enabled) service.runner.refreshCheckGates()
+        else void service.runner.stopWhenDisabled()
       }
       ctx.onStart('watch-config', () => {
         try { unwatch = o.watchConfig(sync) }

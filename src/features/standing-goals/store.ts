@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { StandingGoal, StandingGoalAction, StandingGoalDefinition, StandingGoalError, StandingGoalState } from '@wechat-cc/protocol'
+import type { GoalCheckProposal, StandingGoal, StandingGoalAction, StandingGoalDefinition, StandingGoalError, StandingGoalState } from '@wechat-cc/protocol'
 import type { Db } from '../../lib/db'
 import type { MatterStore } from '../../ports/matters'
+import { parseGoalCheck } from './check-command'
 
 export const ROUND_MS = 5 * 60_000
 export const MACHINE_LIMIT = 5
@@ -46,11 +47,17 @@ export type Outcome = 'progress' | 'no_progress' | 'failure' | 'decision' | 'rev
 export type GoalRead = { path: string; identity: string }
 type GoalReadRequest = GoalRead & { stamp: string }
 type StoredDecision = GoalReadRequest & { roundRequestId: string; fingerprint: string; expiresAt: number }
+type StoredDefinition = StandingGoalDefinition & {checkApproval?: string; checkRequested?: true; checkReturn?: 'paused' | 'review'}
+type GoalChange = {action: StandingGoalAction; roundRequestId?: string; fingerprint?: string} | {patch: Partial<StandingGoalDefinition>}
+
 export interface Settlement {
   outcome: Outcome
   reason?: string
   receipt?: string
   evidence?: string
+  checkTimedOut?: boolean
+  checkProposal?: GoalCheckProposal
+  checked?: boolean
   localStamp?: string
   ask?: GoalReadRequest
 }
@@ -63,15 +70,15 @@ function invalid(): never { throw new GoalError('invalid_goal') }
 
 export function goalDefinition(value: unknown): StandingGoalDefinition {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid()
-  const { title, understanding, conditions, deadline, roundsPerDay, scope } = value as Record<string, unknown>
-  if (typeof title !== 'string' || !title.trim() || title.length > 160
+  const { title, understanding, conditions, deadline, roundsPerDay, scope, checkCommand } = value as Record<string, unknown>
+  if ((checkCommand != null && !parseGoalCheck(checkCommand)) || typeof title !== 'string' || !title.trim() || title.length > 160
     || typeof understanding !== 'string' || !understanding.trim() || understanding.length > 4000
-    || !Array.isArray(conditions) || !conditions.length || conditions.length > 12
+    || !Array.isArray(conditions) || (!conditions.length && !checkCommand) || conditions.length > 12
     || conditions.some(condition => typeof condition !== 'string' || !condition.trim() || condition.length > 1000)
     || (deadline !== null && (typeof deadline !== 'number' || !Number.isSafeInteger(deadline) || deadline <= 0 || deadline > 8.64e15))
     || typeof roundsPerDay !== 'number' || !Number.isInteger(roundsPerDay) || roundsPerDay < 1 || roundsPerDay > GOAL_LIMIT
     || typeof scope !== 'string' || scope.length > 500 || scope.split('/').some(part => !part || part === '..' || /^\.git$/i.test(part) || /[\\:\x00-\x1f]/.test(part))) return invalid()
-  return { title: title.trim(), understanding: understanding.trim(), conditions: conditions.map(c => c.trim()), deadline, roundsPerDay, scope }
+  return { title: title.trim(), understanding: understanding.trim(), conditions: conditions.map(c => c.trim()), deadline, roundsPerDay, scope, ...(typeof checkCommand === 'string' ? {checkCommand} : {}) }
 }
 
 export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number, machineZone: string) {
@@ -79,13 +86,33 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
   const active = () => db.query<GoalRound, []>('SELECT * FROM standing_goal_rounds WHERE settled_at IS NULL').get()
   const count = (id: number, day: string) => db.query<{n: number}, [number, string]>('SELECT count(*) n FROM standing_goal_rounds WHERE goal_id=? AND day=?').get(id, day)!.n
   const machineCount = (day: string) => db.query<{n: number}, [string]>('SELECT count(*) n FROM standing_goal_rounds WHERE machine_day=?').get(day)!.n
-  const definition = (g: GoalRow): StandingGoalDefinition => JSON.parse(g.definition)
+  const stored = (g: GoalRow): StoredDefinition => JSON.parse(g.definition)
+  const definition = (g: GoalRow): StandingGoalDefinition => {
+    const {checkApproval, checkRequested, checkReturn, ...def} = stored(g)
+    return def
+  }
+  function pendingCheck(g: GoalRow) {
+    if (g.state !== 'decision') return
+    const latest = receipt(g.id)
+    if (latest?.version !== g.version || latest.settled_at == null || !latest.evidence) return
+    try {
+      const content = JSON.parse(latest.evidence).checkProposal as GoalCheckProposal | undefined
+      if (!content) return
+      const expiresAt = latest.settled_at + 30 * 60_000
+      const fingerprint = createHash('sha256').update(JSON.stringify([
+        g.id, g.version, latest.request_id, content.fingerprint, expiresAt,
+      ])).digest('hex')
+      return {proposal:{...content,fingerprint}, contentFingerprint:content.fingerprint, expiresAt}
+    } catch { /* Legacy evidence. */ }
+  }
   function view(g: GoalRow): StandingGoal {
     const pending = active()
     const reconcileRequestId = pending?.goal_id === g.id && pending.reconcile_required ? pending.request_id : null
     const def = definition(g)
+    const pendingApproval = pendingCheck(g)
+    const proposal = pendingApproval && pendingApproval.expiresAt > clock() ? pendingApproval.proposal : undefined
     return { id: g.id, matterId: g.matter_id, source: g.source, projectId: g.project_id, original: g.original,
-      version: g.version, state: g.state, reason: g.reason, reconcileRequestId, definition: def, timeZone: g.time_zone,
+      version: g.version, state: g.state, reason: g.reason, reconcileRequestId, definition: def, ...(proposal ? {checkProposal:proposal} : {}), timeZone: g.time_zone,
       workspace: g.workspace, baseline: g.baseline, nextAt: g.next_at,
       remainingToday: Math.max(0, def.roundsPerDay - count(g.id, accountingDay(clock(), g.time_zone))) }
   }
@@ -164,6 +191,26 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
     }).immediate()
   }
 
+  function expireChecks(ready: (goal: GoalRow) => boolean) {
+    db.transaction(() => {
+      const now = clock()
+      const goals = db.query<GoalRow, []>(`SELECT * FROM standing_goals
+        WHERE state NOT IN ('ended','achieved') AND json_type(definition,'$.checkCommand')='text'`).all()
+      for (const goal of goals) {
+        const {checkApproval,checkRequested,checkReturn,...def} = stored(goal)
+        const pending = pendingCheck(goal)
+        if (!checkApproval && !checkRequested && !pending) continue
+        const revoked = !ready(goal)
+        if (!revoked && (!pending || pending.expiresAt > now)) continue
+        // A retained content approval can coexist with a different pending file approval.
+        const stop = !!pending || !!checkRequested || goal.state === 'running'
+        const line = revoked ? '指定检查已停用，这次检查授权已撤回。' : '检查确认已过期。请重新核对。'
+        db.query('UPDATE standing_goals SET definition=?,version=version+?,state=?,reason=?,updated_at=? WHERE id=?')
+          .run(JSON.stringify(def), stop ? 1 : 0, stop ? 'paused' : goal.state, stop ? line : goal.reason, now, goal.id)
+      }
+    }).immediate()
+  }
+
   function consumeRead(g: GoalRow, round: GoalRound, read: GoalRead, stamp: string) {
     return db.transaction(() => {
       const current = row(g.id)
@@ -180,7 +227,7 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
     }).immediate()
   }
 
-  function mutate(owner: string, id: number, version: number, requestId: string, change: {action: StandingGoalAction; roundRequestId?: string} | {patch: Partial<StandingGoalDefinition>}, enabled: () => boolean, writerActive: (round: GoalRound) => boolean) {
+  function mutate(owner: string, id: number, version: number, requestId: string, change: GoalChange, enabled: () => boolean, writerActive: (round: GoalRound) => boolean) {
     if (!Number.isSafeInteger(id) || !Number.isSafeInteger(version)) return invalid()
     return operation(owner, requestId, [id, version, change], () => {
       const current = get(owner, id)
@@ -196,17 +243,33 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
           .run('已核对这一轮。预算和记录都留着。', clock(), id)
         return get(owner, id)
       }
-      if (!enabled() && ('patch' in change || change.action === 'resume')) throw new GoalError('standing_goals_off')
+      if (!enabled() && ('patch' in change || ['resume','check','approve-check'].includes(change.action))) throw new GoalError('standing_goals_off')
       if (current.state === 'ended' || current.state === 'achieved') throw new GoalError('goal_state_conflict', current)
       if ('action' in change && change.action === 'resume' && (inFlight || !['paused', 'decision'].includes(current.state))) {
         throw new GoalError('goal_state_conflict', current)
       }
+      const saved = stored(row(id)!)
+      if ('action' in change && (change.action === 'check' || change.action === 'approve-check')) {
+        if (inFlight || !saved.checkCommand || decision(row(id)!)) throw new GoalError('goal_state_conflict', current)
+        if (change.action === 'approve-check') {
+          const pending = pendingCheck(row(id)!)
+          if (!pending || pending.expiresAt <= clock() || pending.proposal.fingerprint !== change.fingerprint) throw new GoalError('goal_decision_stale', current)
+          saved.checkApproval = pending.contentFingerprint
+        }
+        saved.checkRequested = true
+        if (current.state === 'paused' || current.state === 'review') saved.checkReturn = current.state
+        db.query("UPDATE standing_goals SET definition=?,version=version+1,state='queued',reason=?,next_at=?,updated_at=? WHERE id=?")
+          .run(JSON.stringify(saved), '检查已排队。', clock(), clock(), id)
+        return get(owner, id)
+      }
       const def = 'patch' in change ? goalDefinition({ ...current.definition, ...change.patch }) : current.definition
+      const checkApproval = def.checkCommand === saved.checkCommand && def.scope === saved.scope ? saved.checkApproval : undefined
       const action = 'action' in change ? change.action : 'edit'
-      const state = action === 'end' ? 'ended' : action === 'resume' || (action === 'edit' && current.state === 'queued') ? 'queued' : 'paused'
+      const previousState = saved.checkReturn ?? current.state
+      const state = action === 'end' ? 'ended' : action === 'resume' || (action === 'edit' && previousState === 'queued') ? 'queued' : 'paused'
       const reason = inFlight ? '正在停。' : action === 'pause' ? '你让 CC 停了。' : action === 'end' ? '已结束，记录还在。' : action === 'edit' && state === 'paused' ? '已保存。你可以让 CC 继续。' : null
       db.query('UPDATE standing_goals SET definition=?,version=version+1,state=?,reason=?,updated_at=? WHERE id=?')
-        .run(JSON.stringify(def), state, reason, clock(), id)
+        .run(JSON.stringify({...def,checkApproval}), state, reason, clock(), id)
       return get(owner, id)
     })
   }
@@ -256,6 +319,11 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
           .run(now + ROUND_MS, line, g.id)
         return true
       }
+      const {checkApproval, checkRequested, checkReturn, ...def} = stored(g)
+      if (checkRequested || result.checkProposal) {
+        const retained = result.checkProposal ? {checkReturn} : {checkApproval}
+        db.query('UPDATE standing_goals SET definition=? WHERE id=?').run(JSON.stringify({...def,...retained}), g.id)
+      }
       if (result.outcome === 'decision' && result.ask) {
         const {ask} = result
         const fingerprint = createHash('sha256').update(JSON.stringify([
@@ -268,9 +336,10 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
       const streak = stalled ? g.streak + 1 : 0
       const state: StandingGoalState = result.outcome === 'achieved' || result.outcome === 'review' || result.outcome === 'decision' ? result.outcome
         : streak >= 3 || ['stopped', 'uncertain', 'quota'].includes(result.outcome) ? 'paused' : 'queued'
+      const finalState = checkReturn && (state === 'queued' || state === 'review') ? checkReturn : state
       const line = streak >= 3 ? '试了三轮，还是卡住了。请看记录，改一下完成条件或范围。' : result.reason ?? null
       db.query('UPDATE standing_goals SET state=?,reason=?,streak=?,next_at=?,updated_at=? WHERE id=?')
-        .run(state, line, streak, now + ROUND_MS, now, g.id)
+        .run(finalState, line, streak, now + ROUND_MS, now, g.id)
       return true
     }).immediate()
   }
@@ -288,11 +357,22 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
     return {goals:page.rows.map(view), nextCursor:page.nextCursor}
   }
   const find = (owner: string, matterId: string) => db.query<GoalRow, [string, string]>('SELECT * FROM standing_goals WHERE owner=? AND matter_id=?').get(owner, matterId)
-  const receipt = (id: number) => db.query<Pick<GoalRound,'request_id'|'sequence'|'version'> & {outcome: Outcome|null; receipt: string|null; evidence: string|null}, [number]>(
-    'SELECT request_id,sequence,version,outcome,receipt,evidence FROM standing_goal_rounds WHERE goal_id=? ORDER BY sequence DESC LIMIT 1').get(id)
+  const receipt = (id: number) => db.query<Pick<GoalRound,'request_id'|'sequence'|'version'> & { settled_at: number | null; outcome: Outcome|null; receipt: string|null; evidence: string|null}, [number]>(
+    'SELECT request_id,sequence,version,settled_at,outcome,receipt,evidence FROM standing_goal_rounds WHERE goal_id=? ORDER BY sequence DESC LIMIT 1').get(id)
   const previousReceipt = (round: GoalRound) => db.query<{outcome: Outcome; receipt: string | null}, [number, number, number]>(
     'SELECT outcome,receipt FROM standing_goal_rounds WHERE goal_id=? AND version=? AND sequence=? AND settled_at IS NOT NULL'
   ).get(round.goal_id,round.version,round.sequence - 1)
+  function previousCheck(round: GoalRound) {
+    const prior = db.query<{evidence: string | null}, [number, number, number]>(
+      "SELECT evidence FROM standing_goal_rounds WHERE goal_id=? AND version=? AND sequence=? AND outcome='failure'",
+    ).get(round.goal_id, round.version, round.sequence - 1)
+    try {
+      const check = prior?.evidence ? JSON.parse(prior.evidence).check : undefined
+      if (check?.passed !== false) return
+      if (check.timedOut === true) return '指定检查超时。'
+      return Number.isInteger(check.exit) ? `指定检查未通过（退出码 ${check.exit}）。` : '指定检查未通过。'
+    } catch { return undefined }
+  }
   function bindWorkspace(id: number, root: string, base: string) {
     db.query('UPDATE standing_goals SET workspace=?,baseline=? WHERE id=? AND workspace IS NULL').run(root, base, id)
   }
@@ -309,5 +389,5 @@ export function makeGoalStore(db: Db, matters: MatterStore, clock: () => number,
     const goal = saved ? JSON.parse(saved.response) as StandingGoal : null
     return goal && (id === null || goal.id === id) ? goal : null
   }
-  return { decide, decision, consumeRead, expireDecisions, bindWorkspace, previousStamp, operationReceipt, row, get, find, view, list, rowsPage, receipt, previousReceipt, create, mutate, candidates, active, claim, reason, recordUncertain, settle, definition }
+  return { checkSettings: (g: GoalRow) => { const {checkApproval, checkRequested} = stored(g); return {checkApproval, checkRequested} }, decide, decision, consumeRead, expireDecisions, expireChecks, bindWorkspace, previousStamp, operationReceipt, row, get, find, view, list, rowsPage, receipt, previousReceipt, previousCheck, create, mutate, candidates, active, claim, reason, recordUncertain, settle, definition }
 }
