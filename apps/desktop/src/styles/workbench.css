@@ -645,6 +645,12 @@
 .wb-permissions~.wb-followup:not(#roster-dock *) :is(.wb-attachment-chips,.wb-interaction-error) {
   grid-column:1 / -1;
 }
+@media(max-height:600px) {
+  .wb-permissions~.wb-followup:not(#roster-dock *)>.wb-recipient { grid-area:1 / 1 / 2 / 2; }
+  .wb-permissions~.wb-followup:not(#roster-dock *)>textarea { grid-area:1 / 2 / 2 / -1; }
+  .wb-permissions~.wb-followup:not(#roster-dock *) .wb-attach-button { grid-area:2 / 1 / 3 / 3; }
+  .wb-permissions~.wb-followup:not(#roster-dock *)>:is(.wb-control-actions,.wb-btn) { grid-area:2 / 3; }
+}
 @media(max-height:360px) {
   .wb-controls { max-height:40%; }
   .wb-artifacts.is-outcome { margin-top:8px; margin-bottom:8px; }

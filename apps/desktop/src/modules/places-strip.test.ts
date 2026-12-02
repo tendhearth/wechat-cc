@@ -498,10 +498,19 @@ it('终端等待卡只给可聚焦的本机会话显示「到终端」，窗口�
 
 
 it('opens the waiting request from its sidebar row, rather than selecting the last session', async () => {
-  const { onOpen } = mount({ places: [place('a', { waiting: compactPermission })], version: 'v1' })
+  const { onOpen } = mount({ places: [place('a', { matterIds: ['a'], waiting: compactPermission })], version: 'v1' })
   await strip!.refresh()
   document.querySelector<HTMLButtonElement>('.place-row')!.click()
   expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'matter', id: 'a', requestId: 'req-1' })
+})
+
+it('keeps the sidebar row usable when the waiting item is missing from the project membership', async () => {
+  const project = place('a', { waiting: compactPermission })
+  const { onOpen, onSelect } = mount({ places: [project], version: 'v1' })
+  await strip!.refresh()
+  document.querySelector<HTMLButtonElement>('.place-row')!.click()
+  expect(onSelect).toHaveBeenLastCalledWith(project)
+  expect(onOpen).not.toHaveBeenCalled()
 })
 
 it('opens the waiting terminal session without a relay hash, and ignores the target when the list is stale', async () => {
