@@ -730,6 +730,7 @@ export function showToast(msg, kind) {
   el.textContent = msg
   if (kind) el.dataset.kind = kind
   else delete el.dataset.kind
+  el.hidden = false
   el.classList.add("show")
   clearTimeout(/** @type {{ _t?: ReturnType<typeof setTimeout> }} */ (el)._t)
   ;/** @type {{ _t?: ReturnType<typeof setTimeout> }} */ (el)._t = setTimeout(() => el.classList.remove("show"), 2600)
@@ -737,5 +738,8 @@ export function showToast(msg, kind) {
 
 /** The receipt belongs to the page where the owner made the decision. */
 export function dismissDecisionToast() {
-  document.querySelector('#app-toast[data-kind="decision"]')?.classList.remove('show')
+  const el = document.getElementById('app-toast')
+  if (el?.dataset.kind !== 'decision') return
+  el.hidden = true
+  el.classList.remove('show')
 }

@@ -53,7 +53,7 @@ for(const width of [1440,900])test(`places keep request purpose, answer in place
  await expect(detail).toContainText('终端原话')
  await expect(detail.locator('.thing-waiting .desk-waiting-card')).toBeFocused()
  await expect(detail.getByRole('button',{name:'允许这一步',exact:true})).toBeVisible()
- await expect(page.locator('#app-toast')).not.toHaveClass(/\bshow\b/)
+ await expect(page.locator('#app-toast')).toBeHidden()
  const out=process.env.WECHAT_CC_DESIGN_SHOTS
  if(out)await page.screenshot({path:join(out,`roster-partial-${width}.png`)})
  await clickNav(page,'overview')
