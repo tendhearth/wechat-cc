@@ -196,7 +196,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     const state = session?.status
     if (locked || session || loaded) onStatus(who, locked ? '已经结束' : request || (state === 'waiting' && !answered) ? '等你定'
       : state === 'ended' ? '已经结束' : state === 'running' ? '正在做' : '停着')
-    const target = agentAvatarsHtml([session?.source || agent]) + ' ' + esc(who) + ' ›'
+    const target = agentAvatarsHtml([session?.source || agent]) + ' 对 ' + esc(who) + ' 说'
     if (lastRecipient !== target) { recipient.innerHTML = target; lastRecipient = target }
     const blocked = !session && !loaded ? '正在读取…' : terminalInputReason(session, who, !!request)
     input.disabled = locked || !!blocked

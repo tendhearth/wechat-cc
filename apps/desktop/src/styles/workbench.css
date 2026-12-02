@@ -373,13 +373,14 @@
 .wb-followup:not(.wb-followup-waiting) { grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:12px; }
 .wb-followup:focus-within { border-color:var(--th-accent); }
 .wb-followup textarea { width:100%; min-height:42px; max-height:160px; border:0; padding:3px 2px; background:transparent; color:var(--wb-text); font-family:inherit; font-size:var(--th-text-field-role); line-height:1.6; resize:vertical; }
+.wb-recipient { grid-area:1 / 1 / 2 / -1; display:inline-flex; align-items:center; gap:6px; color:var(--th-ink-soft); font-size:var(--th-size-small); }
 .wb-followup textarea:focus { outline:none; }
 .wb-followup textarea::placeholder { color:var(--th-ink-soft); }
 .wb-control-actions small { margin-right:auto; color:var(--wb-muted); font-size:11px; line-height:1.5; }
 .wb-followup>.wb-btn { justify-self:end; }
 .wb-compose-attachments { grid-column:1/-1; min-width:0; }
-.wb-followup>.wb-compose-attachments { grid-row:2; }
-.wb-followup:not(.wb-followup-live):not(.wb-followup-waiting)>.wb-btn { grid-column:2; grid-row:1; }
+.wb-followup>.wb-compose-attachments { grid-row:3; }
+.wb-followup:not(.wb-followup-live):not(.wb-followup-waiting)>.wb-btn { grid-column:2; grid-row:2; }
 .wb-attachment-chips,.wb-message-attachments { display:flex; flex-wrap:wrap; gap:6px; min-width:0; }
 .wb-message-attachments { margin-top:10px; }
 .wb-attachment-chip { display:inline-flex; align-items:center; flex-wrap:wrap; gap:5px; min-width:0; max-width:100%; border:1px solid var(--wb-line,var(--th-hair)); border-radius:7px; padding:3px 7px; background:var(--th-rail); color:var(--wb-secondary,var(--th-ink-soft)); font-size:11px; }
@@ -623,21 +624,21 @@
   padding-block:6px;
 }
 .wb-permissions~.wb-followup:not(#roster-dock *)>textarea {
-  grid-area:1 / 1 / 2 / -1;
+  grid-area:2 / 1 / 3 / -1;
 }
 .wb-permissions~.wb-followup:not(#roster-dock *)>textarea:not(:focus) {
   height:calc(1.6em + 6px);
   min-height:0;
   resize:none;
 }
-.wb-permissions~.wb-followup:not(#roster-dock *)>.th-agents { grid-area:2 / 1; }
 .wb-permissions~.wb-followup:not(#roster-dock *)>.wb-compose-attachments { display:contents; }
 .wb-permissions~.wb-followup:not(#roster-dock *) .wb-attach-button {
-  grid-area:2 / 2;
+  grid-area:3 / 1 / 4 / 3;
+  justify-self:start;
   margin:0;
 }
 .wb-permissions~.wb-followup:not(#roster-dock *)>:is(.wb-control-actions,.wb-btn) {
-  grid-area:2 / 3;
+  grid-area:3 / 3;
 }
 .wb-permissions~.wb-followup:not(#roster-dock *) .wb-input-help:not([open]) { flex-basis:auto; }
 .wb-permissions~.wb-followup:not(#roster-dock *) .wb-attachment-chips:empty { display:none; }

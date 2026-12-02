@@ -381,7 +381,7 @@ describe('workbench rendering', () => {
     const completed=renderTaskControls('completed')
     expect(completed).toContain('data-action="continue"')
     expect(completed).not.toContain('data-action="cancel"')
-    expect(completed).toContain('<label class="wb-sr-only" for="wb-followup-text">对 执行者 说…</label>')
+    expect(completed).toContain('<label class="wb-recipient" for="wb-followup-text"><span>对 执行者 说</span></label>')
     expect(completed).toContain('placeholder="对 执行者 说…"')
     for(const status of ['running','queued','cancelling','completed'])expect(renderTaskControls(status)).toContain('rows="2"')
   })

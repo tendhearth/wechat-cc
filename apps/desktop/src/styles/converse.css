@@ -197,6 +197,8 @@
 #roster-dock .wb-followup { display:flex; align-items:center; gap:8px; padding:10px; border:1px solid var(--th-hair); border-radius:var(--th-radius-bubble); }
 #roster-dock .wb-followup:focus-within { border-color:var(--th-accent); }
 #roster-dock .wb-followup textarea { flex:1; min-width:0; height:32px; min-height:0; padding:4px; resize:none; border:0; outline:none; }
+#roster-dock .wb-recipient { flex:none; max-width:42%; }
+#roster-dock .wb-recipient > span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #roster-dock .wb-followup .th-agent { width:24px; height:24px; }
 #roster-dock .wb-followup .wb-control-actions { display:contents; }
 #roster-dock .wb-followup .wb-input-help, #roster-dock .wb-followup .wb-control-actions > small, #roster-dock .wb-followup [data-action="cancel"] { display:none; }

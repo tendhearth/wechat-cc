@@ -234,7 +234,11 @@ function renderTaskControlsBase(status, continuation, archivedAt,native,live) {
 /** @param {string} status @param {Continuation} [continuation] @param {number|null} [archivedAt] @param {{requiresClose:boolean,decision?:NativeResume|null,providerName?:string}} [native] @param {{taskId:string,runId?:string,inputMode?:'steer'|'send'|'queue',runtime?:RuntimeSnapshot,busy?:boolean,error?:string,providerId?:string,providerName?:string}} [live] @param {Draft} [draft] @param {string} [attachmentError] */
 export function renderTaskControls(status,continuation,archivedAt,native,live,draft,attachmentError='') {
   const who=escapeWorkbenchHtml(live?.providerName??native?.providerName??live?.providerId??'执行者')
-  const html=renderTaskControlsBase(status,continuation,archivedAt,native,live).replace(/(<label[^>]*for="wb-followup-text"[^>]*>)[^<]*/g,`$1对 ${who} 说…`).replace(/placeholder="[^"]*"/g,`placeholder="对 ${who} 说…"`).replace('<textarea',AGENTS.agentAvatarsHtml(live?.providerId?[live.providerId]:[])+'<textarea').replace('</textarea>','</textarea>'+renderAttachmentComposer(draft,attachmentError))
+  const avatars=AGENTS.agentAvatarsHtml(live?.providerId?[live.providerId]:[])
+  const html=renderTaskControlsBase(status,continuation,archivedAt,native,live)
+    .replace(/<label[^>]*for="wb-followup-text"[^>]*>[^<]*<\/label>/,()=>`<label class="wb-recipient" for="wb-followup-text">${avatars}<span>对 ${who} 说</span></label>`)
+    .replace(/placeholder="[^"]*"/g,()=>`placeholder="对 ${who} 说…"`)
+    .replace('</textarea>','</textarea>'+renderAttachmentComposer(draft,attachmentError))
   return draft?.attachments?.some(a=>a.status!=='ready')?html.replace(/type="submit"(?! disabled)/g,'type="submit" disabled'):html
 }
 
