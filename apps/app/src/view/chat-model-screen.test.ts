@@ -70,6 +70,7 @@ it.each(['clean', 'draft'] as const)('reconciles a %s model form with a newer se
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
   }
+  expect(save.disabled).toBe(true)
   await act(async () => latest.resolve(fromComputer))
 
   if (state === 'clean') {
@@ -81,4 +82,45 @@ it.each(['clean', 'draft'] as const)('reconciles a %s model form with a newer se
     expect(input.value).toBe('my-draft')
     expect(save.disabled).toBe(false)
   }
+})
+
+it('retries the initial read in place without writing a model', async () => {
+  const demo = makeDemoBackend({ lang: 'en' })
+  const backend = {
+    ...demo,
+    chatModel: vi.fn(demo.chatModel).mockRejectedValueOnce(new Error('unavailable')),
+    setChatModel: vi.fn(demo.setChatModel),
+  }
+  const ui = await mount(withProviders(createElement(ChatModel), { backend, lang: 'en' }))
+  const retry = ui.byId('chat-model-retry') as HTMLButtonElement
+  expect(retry).not.toBeNull()
+  expect(ui.byId('chat-model-save')).toBeNull()
+  await act(async () => retry.click())
+  expect(ui.byId('chat-model-provider-claude').getAttribute('aria-selected')).toBe('true')
+  expect(ui.byId('chat-model-retry')).toBeNull()
+  expect((ui.byId('chat-model-save') as HTMLButtonElement).disabled).toBe(true)
+  expect(backend.setChatModel).not.toHaveBeenCalled()
+})
+
+it('holds a draft after a failed refresh until it can read the saved choice', async () => {
+  const demo = makeDemoBackend({ lang: 'en' })
+  const failure = Promise.withResolvers<Awaited<ReturnType<typeof demo.chatModel>>>()
+  const backend = { ...demo, chatModel: vi.fn(demo.chatModel).mockImplementationOnce(demo.chatModel).mockReturnValueOnce(failure.promise) }
+  const screen = (key: string) => withProviders(createElement(ChatModel, { key }), { backend, lang: 'en' })
+  const ui = await mount(screen('first-open'))
+  await ui.render(screen('reopened'))
+  const input = ui.byId('chat-model-custom') as HTMLInputElement
+  const save = ui.byId('chat-model-save') as HTMLButtonElement
+  await act(async () => {
+    input.value = 'my-draft'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    failure.reject(new Error('unavailable'))
+  })
+  expect(input.value).toBe('my-draft')
+  expect(save.disabled).toBe(true)
+  const retry = ui.byId('chat-model-retry') as HTMLButtonElement
+  expect(retry).not.toBeNull()
+  await act(async () => retry.click())
+  expect(input.value).toBe('my-draft')
+  expect(save.disabled).toBe(false)
 })
