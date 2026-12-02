@@ -111,7 +111,7 @@ test('project delegation recovers a temporary options outage within the same dia
   await retry.focus()
   await retry.press('Enter')
   await expect(dialog.locator('.task-entry-destination')).toHaveText('项目：访谈笔记')
-  await expect(dialog.getByLabel('执行者',{exact:true})).toHaveValue('codex')
+  await expect(dialog.locator('[name="provider"]')).toHaveValue('codex')
   await expect(draft).toHaveValue('把摘要再缩短一点')
   await expect(draft).toBeFocused()
   await expect(submit).toBeEnabled()
