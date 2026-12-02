@@ -372,6 +372,31 @@ describe('desktop model settings', () => {
     } finally { vi.unstubAllEnvs(); rmSync(stateDir, { recursive: true, force: true }) }
   })
 
+  it('edits a connected provider independently and accepts manual IDs only for providers without discovery', async () => {
+    const stateDir = stateDirWith({ provider: 'codex', codexModel: 'codex-1', agyModel: 'carbon-1', openaiModel: 'api/old' })
+    const modelCatalog = vi.fn(async (provider: string) => {
+      if (provider === 'claude') throw new Error('offline')
+      return provider === 'agy' ? { source: 'native' as const, models: [{ id: 'hydrogen-2', displayName: 'Hydrogen', reasoningEfforts: [] }] } : undefined
+    })
+    const routes = routesWith({ stateDir, modelCatalog, llmRegistered: () => ['codex', 'agy', 'openai', 'claude', 'custom-acp'],
+      manualModelSetting: (provider: string) => provider === 'openai' })
+    const get = routes['GET /v1/model']!
+    const post = routes['POST /v1/model']!
+    const save = (provider: string, model: string) => post(settings, { scope: 'provider', provider, model }, operator)
+    try {
+      expect((await get(new URLSearchParams('catalog=1&provider=openai'), undefined, operator)).body).toMatchObject({
+        provider: 'openai', model: 'api/old', providers: ['codex', 'agy', 'openai', 'claude'], manual: true,
+      })
+      expect((await save('agy', 'invalid-3')).status).toBe(400)
+      expect((await save('agy', 'hydrogen-2')).status).toBe(200)
+      expect((await save('openai', 'org/model')).status).toBe(200)
+      expect((await save('openai', 'two words')).status).toBe(400)
+      expect((await save('claude', 'unlisted-4')).status).toBe(503)
+      expect((await save('gemini', 'offline-5')).status).toBe(409)
+      expect(loadAgentConfig(stateDir)).toMatchObject({ provider: 'codex', codexModel: 'codex-1', agyModel: 'hydrogen-2', openaiModel: 'org/model' })
+    } finally { rmSync(stateDir, { recursive: true, force: true }) }
+  })
+
   it('saves a CLI selection, releases only its provider, and clears the pin for default', async () => {
     const stateDir = stateDirWith({ provider: 'claude', model: 'old-1' })
     const own = { providerId: 'claude', alias: '_default', chatId: 'owner' }

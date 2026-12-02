@@ -132,6 +132,10 @@ export function internalApiModule(f: Foundation, standingGoalsForDevice: (device
           const project = owner && live?.resolve(owner)
           return provider?.modelCatalog?.(project || { alias: 'model-settings', path: stateDir })
         },
+        manualModelSetting(providerId) {
+          const provider = boot()?.registry.get(providerId)?.provider
+          return !!provider && !provider.modelCatalog
+        },
         ownerModelSettings: () => {
           const live = boot()
           const chatId = loadCompanionConfig(stateDir).default_chat_id ?? ownerChatId()

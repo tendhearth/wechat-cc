@@ -64,6 +64,7 @@ import { mountMemoryTopics } from './modules/conversation-topics.js'
 import { updateConversationMatters, updateConversationAttention } from './modules/conversation-matters.js'
 import { mountNowHero } from "./modules/now-hero.js"
 import { mountModelSetting } from "./modules/model-setting.js"
+import { mountProviderModelSettings } from "./modules/provider-model-settings.js"
 import { mountNowConnections } from "./modules/now-connections.js"
 import { nowStatusLine } from "./modules/now-home.js"
 import { initA2AAgentsTab, refresh as refreshA2AAgents, deactivateA2AAgentsTab } from "./modules/a2a-agents.js"
@@ -311,11 +312,29 @@ const connectionDetails = document.querySelector('details.cc-home-details')
 const statusButton = document.getElementById('desk-cc-status')
 const globalModelHost = document.getElementById('model-setting')
 const ownerModelHost = document.getElementById('owner-model-setting')
+const providerModelsHost = document.getElementById('provider-model-settings')
 const isSettingsOpen = () => !!document.getElementById('settings-drawer')?.classList.contains('is-open')
+/** @type {string|undefined} */ let defaultModelProvider
 const modelSetting = globalModelHost && mountModelSetting({ host: globalModelHost, call: invokeWorkbenchApi, isOpen: isSettingsOpen,
-  onSaved: () => { void nowConnections?.refresh(); void ownerModelSetting?.refresh(ownerModelProvider) } })
+  onLoaded: data => {
+    defaultModelProvider = data.provider
+    providerModels?.update(data.providers ?? [])
+  },
+  onSaved: provider => {
+    providerModels?.refresh(provider)
+    void nowConnections?.refresh()
+    void ownerModelSetting?.refresh(ownerModelProvider)
+  } })
 const ownerModelSetting = ownerModelHost && mountModelSetting({ host: ownerModelHost, call: invokeWorkbenchApi, owner: true, isOpen: isSettingsOpen,
   onSaved: () => { void nowConnections?.refresh() } })
+const providerModels = providerModelsHost instanceof HTMLDetailsElement ? mountProviderModelSettings({
+  host: providerModelsHost, call: invokeWorkbenchApi, isOpen: isSettingsOpen,
+  onSaved: provider => {
+    if (provider === defaultModelProvider) void modelSetting?.refresh()
+    void nowConnections?.refresh()
+    void ownerModelSetting?.refresh(ownerModelProvider)
+  },
+}) : null
 /** @type {string|undefined} */ let ownerModelProvider
 /** @type {string|undefined} */ let openingModelProvider
 /** @type {HTMLElement|null} */ let connectionsOpener = null
@@ -329,8 +348,6 @@ const nowConnections = nowConnectionsHost ? mountNowConnections({
     if (connectionDetails instanceof HTMLDetailsElement) connectionDetails.open = false
     openingModelProvider = provider
     openSettingsDrawer()
-    ownerModelHost?.scrollIntoView({ block: 'nearest' })
-    ownerModelHost?.focus()
   },
   modelName: (provider, id) => {
     const ownerName = ownerModelSetting?.modelName(provider, id)
@@ -1287,7 +1304,15 @@ function wireEvents() {
       ownerModelProvider = openingModelProvider
       openingModelProvider = undefined
       void modelSetting?.refresh()
-      void ownerModelSetting?.refresh(ownerModelProvider)
+      providerModels?.refresh()
+      const ownerRead = ownerModelSetting?.refresh(ownerModelProvider)
+      if (ownerModelProvider && ownerModelHost) {
+        ownerModelHost.scrollIntoView({ block: 'nearest' })
+        ownerModelHost.focus()
+        void ownerRead?.then(ready => {
+          if (ready && document.activeElement === ownerModelHost) void ownerModelSetting?.open()
+        })
+      }
       void refreshGuardStatus()
       void refreshCalendarSetting()
       if (refreshAccountSetting) void refreshAccountSetting()

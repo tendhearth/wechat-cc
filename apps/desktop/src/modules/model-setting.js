@@ -3,25 +3,58 @@ import { V1, v1 } from '../daemon-client.js'
 import { executorSettingsLabel } from './executor-names.js'
 
 /** @typedef {{ id:string, displayName:string, description?:string }} Model */
-/** @typedef {{ provider:string, model:string|null, cliLabel?:string, canClear?:false, catalog?:{ models:Model[] }, scope?:'conversation'|'owner-provider', chatId?:string, providerModel?:string|null, defaultSource?:'CODEX_MODEL', defaultModel?:string, change?:{ pending?:true, error?:string } }} ModelSettings */
+/** @typedef {{ provider:string, model:string|null, cliLabel?:string, canClear?:false, providers?:string[], manual?:true, catalog?:{ models:Model[] }, scope?:'conversation'|'owner-provider', chatId?:string, providerModel?:string|null, defaultSource?:'CODEX_MODEL', defaultModel?:string, change?:{ pending?:true, error?:string } }} ModelSettings */
+/** @param {string} id @param {string} [name] */
+function agyModelName(id, name) {
+  if (name) return name.replace(/ \((Low|Medium|High|XHigh)\)$/i, ' · $1')
+  const match = /^gemini-4-(hydrogen|carbon|neon)-(low|medium|high|xhigh)$/.exec(id)
+  if (!match) return id
+  const title = (/** @type {string} */ word) => word.charAt(0).toUpperCase() + word.slice(1)
+  const [, model = '', effort = ''] = match
+  return `Gemini 4 ${title(model)} · ${effort === 'xhigh' ? 'XHigh' : title(effort)}`
+}
+
 const resumeError = '没能清除旧会话的续接记录，请再试一次。'
 
-/** @param {{host:HTMLElement, call:(method:'GET'|'POST', path:string, body?:Record<string,unknown>)=>Promise<unknown>, owner?:boolean, isOpen?:()=>boolean, onSaved?:()=>void}} o */
-export function mountModelSetting({ host, call, owner = false, isOpen = () => true, onSaved }) {
+/** @param {{host:HTMLElement, call:(method:'GET'|'POST', path:string, body?:Record<string,unknown>)=>Promise<unknown>, owner?:boolean, fixedProvider?:string, isOpen?:()=>boolean, onLoaded?:(data:ModelSettings)=>void, onSaved?:(provider:string)=>void}} o */
+export function mountModelSetting({ host, call, owner = false, fixedProvider, isOpen = () => true, onLoaded, onSaved }) {
   const trigger = /** @type {HTMLButtonElement} */ (host.querySelector('.provider-switch'))
   const chip = /** @type {HTMLElement} */ (trigger.querySelector('.provider-chip'))
   const label = /** @type {HTMLElement} */ (host.querySelector('[data-model-label]'))
   const menu = /** @type {HTMLElement} */ (host.querySelector('[role="menu"]'))
   const description = /** @type {HTMLElement} */ (host.querySelector('[data-model-description]'))
   const status = /** @type {HTMLElement} */ (host.querySelector('[role="status"]'))
+  const retry = /** @type {HTMLButtonElement|null} */ (host.querySelector('[data-model-retry]'))
+  const manualForm = /** @type {HTMLFormElement|null} */ (host.querySelector('[data-model-manual]'))
+  const manualInput = manualForm?.querySelector('input')
+  const manualSave = manualForm?.querySelector('button')
+  /** @type {(() => void)|undefined} */ let retryAction
+  /** @type {{ provider:string, chatId?:string, option:Model, manual:boolean }|undefined} */ let lastAttempt
   /** @type {ModelSettings|null} */ let saved = null
   /** @type {string|undefined} */ let expectedProvider
   /** @type {ReturnType<typeof setTimeout>|undefined} */ let timer
   let revision = 0
   let saving = false
+  let opening = false
 
   /** @param {string} id */
-  const modelName = id => saved?.catalog?.models.find(model => model.id === id)?.displayName ?? id
+  const modelName = id => {
+    const native = saved?.catalog?.models.find(model => model.id === id)?.displayName
+    return saved?.provider === 'agy' ? agyModelName(id, native) : native ?? id
+  }
+
+  /** @param {string} text @param {() => void} [action] */
+  function feedback(text, action) {
+    status.textContent = text
+    retryAction = action
+    if (retry) {
+      if (!action && document.activeElement === retry) {
+        if (!trigger.disabled) trigger.focus()
+        else host.focus()
+      }
+      retry.hidden = !action
+    }
+  }
 
   /** @param {ModelSettings} data @returns {Model} */
   function defaultOption(data) {
@@ -31,7 +64,7 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
     const inherited = data.providerModel || data.defaultModel
     return data.scope === 'conversation'
       ? { id: '', displayName: '跟随大脑的默认模型', description: inherited ? `当前默认是 ${modelName(inherited)}` : `跟随 ${source}` }
-      : { id: '', displayName: `默认（跟随 ${source}）`, description: data.defaultModel ? `环境变量指定 ${modelName(data.defaultModel)}` : native }
+      : { id: '', displayName: data.canClear === false ? '默认' : `默认（跟随 ${source}）`, description: data.defaultModel ? `环境变量指定 ${modelName(data.defaultModel)}` : native }
   }
 
   function render() {
@@ -40,12 +73,18 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
     if (saved.model && !models.some(model => model.id === saved?.model)) {
       models.push({ id: saved.model, displayName: saved.model })
     }
-    const options = [defaultOption(saved), ...models]
+    const options = [defaultOption(saved), ...models.map(model => ({ ...model, displayName: modelName(model.id) }))]
     const selected = options.find(model => model.id === (saved?.model ?? ''))
     chip.textContent = selected?.displayName ?? ''
     const executor = saved.cliLabel ?? executorSettingsLabel(saved.provider)
-    label.textContent = saved.scope === 'conversation' ? '对话模型' : saved.scope === 'owner-provider' ? `${executor} 模型` : '模型'
-    trigger.disabled = saving || !!saved.change?.pending
+    label.textContent = owner ? '对话模型' : fixedProvider ? executorSettingsLabel(fixedProvider) : '默认模型'
+    trigger.disabled = saving || !!saved.change?.pending || saved.scope === 'owner-provider'
+    if (manualForm && manualInput && manualSave) {
+      if (saved.manual) trigger.removeAttribute('aria-haspopup')
+      else trigger.setAttribute('aria-haspopup', 'menu')
+      trigger.setAttribute('aria-controls', saved.manual ? manualForm.id : menu.id)
+      manualInput.disabled = manualSave.disabled = !!saved.change?.pending
+    }
     description.textContent = saved.scope === 'conversation'
       ? (saved.model ? `这段对话固定用 ${modelName(saved.model)}` : `这段对话跟随 ${executor} 的默认模型`)
       : selected?.description ?? ''
@@ -76,40 +115,56 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
     if (saved?.change?.pending && isOpen()) timer = setTimeout(() => { void refresh(expectedProvider, true) }, 2_000)
   }
 
-  /** @param {string} [provider] @param {boolean} [polling] */
-  async function refresh(provider, polling = false) {
+  /** @param {string} [provider] @param {boolean} [polling] @param {boolean} [loadChoices] */
+  async function refresh(provider, polling = false, loadChoices = !fixedProvider) {
     if (saving) return
     const mine = ++revision
     expectedProvider = provider
     const wasPending = saved?.change?.pending && isOpen()
     if (!polling) {
       close()
-      trigger.disabled = true
-      status.textContent = '正在读取模型…'
+      if (!opening) trigger.disabled = true
+      if (manualForm) manualForm.hidden = true
+      feedback('正在读取模型…')
       if (owner && provider) host.hidden = false
     }
+    const preview = polling || !loadChoices
     try {
       const next = /** @type {ModelSettings} */ (await v1(call, V1.model.get, { query: {
-        catalog: '1', ...(owner ? { scope: 'owner' } : {}), ...(polling ? { status: '1' } : {}),
+        catalog: '1', ...(owner ? { scope: 'owner' } : fixedProvider ? { provider: fixedProvider } : {}), ...(preview ? { status: '1' } : {}),
       } }))
       if (mine !== revision) return
       if (!next?.provider || (next.model !== null && typeof next.model !== 'string')) throw new Error('invalid_model_settings')
       if (owner && (!next.scope || (provider && provider !== next.provider))) throw new Error('provider_changed')
-      saved = polling && saved?.provider === next.provider ? { ...next, catalog: saved.catalog } : next
+      if (fixedProvider && fixedProvider !== next.provider) throw new Error('provider_changed')
+      saved = polling && saved?.provider === next.provider
+        ? { ...next, catalog: saved.catalog, providers: saved.providers }
+        : next
       host.hidden = owner && !provider && !(next.scope === 'conversation' && next.model) && !next.change
-      status.textContent = next.change?.error ? resumeError : next.change?.pending ? pendingText()
-        : wasPending && polling ? '已保存' : ''
       render()
-      if (wasPending && !next.change?.pending) onSaved?.()
+      const attempt = lastAttempt
+      if (next.change?.error) {
+        feedback(resumeError, attempt?.provider === next.provider && attempt.chatId === next.chatId
+          ? () => { void save(attempt.option, attempt.manual) } : undefined)
+      } else if (next.change?.pending) {
+        feedback(pendingText())
+      } else if (owner && next.scope === 'owner-provider') {
+        feedback('这段对话使用多个大脑，可以在「各服务的默认模型」里调整。')
+      } else {
+        feedback(wasPending && polling ? '已保存' : '')
+      }
+      onLoaded?.(saved)
+      if (wasPending && !next.change) onSaved?.(next.provider)
+      return true
     } catch {
       if (mine !== revision) return
       if (!polling) {
         saved = null
+        trigger.disabled = true
         chip.textContent = '—'
-        if (!owner) label.textContent = '模型'
         description.hidden = true
         host.hidden = owner && !provider
-        status.textContent = '暂时读不到模型'
+        feedback('暂时读不到模型', () => { void refresh(provider, false, loadChoices) })
       }
     } finally { if (mine === revision) schedule() }
   }
@@ -120,30 +175,41 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
     return `这一轮说完后换成 ${name}`
   }
 
-  /** @param {Model} option */
-  async function save(option) {
-    if (!saved || saving || trigger.disabled) return
+  /** @param {Model} option @param {boolean} [manual] */
+  async function save(option, manual = false) {
+    if (!saved || saving || (manual ? !saved.manual || saved.change?.pending : trigger.disabled)) return
     const { provider, scope, chatId } = saved
     const model = option.id || null
     if (model === saved.model && !saved.change?.error) return
     saving = true
+    lastAttempt = { provider, chatId, option, manual }
+    if (manualInput && manualSave) manualInput.disabled = manualSave.disabled = true
     trigger.setAttribute('aria-disabled', 'true')
-    status.textContent = '正在保存…'
+    feedback('正在保存…')
     try {
       const result = /** @type {{ok?:boolean, provider?:string, model?:string|null, pending?:true, error?:string}} */ (
-        await v1(call, V1.model.set, { query: { settings: '1' }, body: { provider, model, ...(scope ? { scope, chatId } : {}) } }))
+        await v1(call, V1.model.set, { query: { settings: '1' }, body: { provider, model, ...(scope ? { scope, chatId } : fixedProvider || manual ? { scope: /** @type {const} */ ('provider') } : {}) } }))
       if (result?.error) throw new Error(result.error)
       if (result?.ok !== true || result?.provider !== provider || result?.model !== model) throw new Error('model_not_saved')
       saved = { ...saved, model, change: result.pending ? { pending: true } : undefined }
-      status.textContent = result.pending ? pendingText() : '已保存'
-      if (!result.pending) onSaved?.()
+      if (manual) close(true)
+      feedback(result.pending ? pendingText() : '已保存')
+      if (!result.pending) onSaved?.(provider)
     } catch (error) {
       const code = error instanceof Error ? error.message : String(error)
-      status.textContent = code.includes('model_resume_clear_failed') ? resumeError
-        : code.includes('model_not_in_catalog') ? '这个模型已不在可选列表里，请重新打开设置。'
-        : code.includes('model_catalog_unavailable') ? '暂时读不到模型列表，请再试一次。'
-        : code.includes('model_change_pending') ? '还有模型在等这一轮结束，请稍后再试。'
-        : '没能保存模型'
+      if (code.includes('model_not_in_catalog')) {
+        feedback('这个模型已不在列表里', () => {
+          trigger.focus()
+          void open(true)
+        })
+      } else if (code.includes('invalid_model_id')) {
+        feedback('请输入有效的模型 ID。')
+      } else {
+        feedback(code.includes('model_resume_clear_failed') ? resumeError
+          : code.includes('model_catalog_unavailable') ? '暂时读不到模型列表，请再试一次。'
+          : code.includes('model_change_pending') ? '还有模型在等这一轮结束，请稍后再试。'
+          : '没能保存模型', () => { void save(option, manual) })
+      }
     } finally {
       saving = false
       trigger.removeAttribute('aria-disabled')
@@ -154,20 +220,58 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
 
   function close(restore = false) {
     menu.hidden = true
+    if (manualForm) manualForm.hidden = true
     trigger.setAttribute('aria-expanded', 'false')
     if (restore) trigger.focus()
   }
   const choices = () => Array.from(menu.getElementsByTagName('button')).filter(button => !button.disabled)
-  function open() {
-    if (trigger.disabled || saving) return
+  /** @param {boolean} [reload] */
+  async function open(reload = false) {
+    if (!saved || trigger.disabled || saving || opening || !isOpen()) return
+    if (saved.manual && manualForm && manualInput) {
+      manualForm.hidden = false
+      manualInput.value = saved.model ?? ''
+      trigger.setAttribute('aria-expanded', 'true')
+      manualInput.focus()
+      manualInput.select()
+      return
+    }
+    if (reload || (fixedProvider && !saved.catalog)) {
+      const focused = document.activeElement
+      opening = true
+      trigger.setAttribute('aria-busy', 'true')
+      try {
+        if (!await refresh(expectedProvider, false, true) || !isOpen() || document.activeElement !== focused) return
+      } finally {
+        opening = false
+        trigger.removeAttribute('aria-busy')
+      }
+      if (!saved?.catalog) {
+        feedback('暂时读不到模型列表', () => { trigger.focus(); void open(true) })
+        return
+      }
+      if (trigger.disabled) return
+    }
     menu.hidden = false
     trigger.setAttribute('aria-expanded', 'true')
     const buttons = choices()
     ;(buttons.find(button => button.getAttribute('aria-checked') === 'true') ?? buttons[0])?.focus()
   }
-  trigger.addEventListener('click', () => { if (menu.hidden) open(); else close() })
+  retry?.addEventListener('click', () => retryAction?.())
+  manualForm?.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    close(true)
+  })
+  manualForm?.addEventListener('submit', event => {
+    event.preventDefault()
+    const id = manualInput?.value.trim()
+    if (id) void save({ id, displayName: id }, true)
+  })
+  trigger.addEventListener('click', () => { if (trigger.getAttribute('aria-expanded') === 'true') close(); else void open() })
   trigger.addEventListener('keydown', event => {
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); open() }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); void open() }
   })
   menu.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); return }
@@ -183,5 +287,5 @@ export function mountModelSetting({ host, call, owner = false, isOpen = () => tr
   host.addEventListener('focusout', event => {
     if (!(event.relatedTarget instanceof Node) || !host.contains(event.relatedTarget)) close()
   })
-  return { refresh, modelName: (/** @type {string} */ provider, /** @type {string} */ id) => saved?.provider === provider ? modelName(id) : id }
+  return { refresh, open, modelName: (/** @type {string} */ provider, /** @type {string} */ id) => saved?.provider === provider ? modelName(id) : id }
 }
