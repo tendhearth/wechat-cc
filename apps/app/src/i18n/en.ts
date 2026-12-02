@@ -783,7 +783,7 @@ const en = {
   'chatModel.saved': 'Done. Your next message uses it.',
   'chatModel.unknown': 'Connect it with one click on your computer.',
   'chatModel.failed': "Couldn't switch. Try again in a moment.",
-  'chatModel.unavailable': "Can't read it now. Is your computer on?",
+  'chatModel.unavailable': "Couldn't read the model settings from your computer.",
   'chatModel.multi': 'This chat is in a multi-agent mode ({mode}); picking one switches it back to a single agent.',
   'chatModel.scope': 'Only this chat with CC (the same one as on WeChat). Global settings and tasks are unchanged.',
   'chat.fileOpen': 'Open file {name}',

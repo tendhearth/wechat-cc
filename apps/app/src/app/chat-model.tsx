@@ -39,6 +39,7 @@ export default function ChatModel() {
   const modelOutsideCatalog = model && !models.some(item => item.id === model) ? model : null
   const invalid = !!custom.trim() && !MODEL_ID.test(custom.trim())
   const changed = !!v && !!provider && (provider !== v.provider || chosen !== v.model)
+  const canSave = online && changed && current.fresh && !current.loading && !current.error && !invalid
 
   function edit(next: NonNullable<typeof draft>) {
     setDraft(!next.custom && next.provider === v?.provider && next.model === v?.model ? null : next)
@@ -46,7 +47,7 @@ export default function ChatModel() {
   }
 
   const save = async () => {
-    if (!provider || !online || !changed || busy || invalid) return
+    if (!provider || !canSave || busy) return
     setBusy(true); setNote(null)
     try {
       const saved = await backend.setChatModel(provider, chosen)
@@ -75,7 +76,15 @@ export default function ChatModel() {
       <View style={{ paddingHorizontal: space.xl }}><ConnectionNotice /></View>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xl, gap: space.l }}>
-          {!v ? <Txt testID="chat-model-state" role="meta" tone="inkSoft">{t(lang, current.error ? 'chatModel.unavailable' : 'progress.loading')}</Txt> : null}
+          {!v || current.error ? (
+            <View style={{ gap: space.m }}>
+              <Txt testID="chat-model-state" role="meta" tone="inkSoft" accessibilityLiveRegion="polite">
+                {t(lang, current.error && !current.loading ? 'chatModel.unavailable' : 'progress.loading')}
+              </Txt>
+              {current.error ? <Button kind="secondary" testID="chat-model-retry" label={t(lang, 'common.retry')}
+                disabled={!online} busy={current.loading} onPress={() => void current.refresh()} /> : null}
+            </View>
+          ) : null}
           {v && v.mode !== 'solo' ? <Txt role="meta" tone="inkSoft">{t(lang, 'chatModel.multi', { mode: v.mode })}</Txt> : null}
           {v ? (
             <View style={{ gap: space.xs }}>
@@ -97,7 +106,7 @@ export default function ChatModel() {
             </View>
           ) : null}
           {v ? (
-            <Button kind="primary" testID="chat-model-save" label={t(lang, 'chatModel.save')} busy={busy} disabled={!online || !changed || invalid} onPress={() => void save()} />
+            <Button kind="primary" testID="chat-model-save" label={t(lang, 'chatModel.save')} busy={busy || current.loading} disabled={!canSave} onPress={() => void save()} />
           ) : null}
           {note ? <Txt testID="chat-model-note" role="meta" tone="inkSoft" accessibilityLiveRegion="polite">{note}</Txt> : null}
           <Txt role="caption" tone="inkSoft">{t(lang, 'chatModel.scope')}</Txt>
