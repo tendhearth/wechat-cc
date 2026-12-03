@@ -75,6 +75,13 @@ function textOf(content: unknown, kinds: string[]): string {
     .join('\n')
 }
 
+// Claude Code gives compacted context a user-role envelope with a top-level provenance flag.
+export function claudeCompactText(record: Record<string, unknown>): string | undefined {
+  if (record.type !== 'user' || record.isCompactSummary !== true) return undefined
+  const message = record.message as { content?: unknown } | undefined
+  return textOf(message?.content, ['text']).trim() || undefined
+}
+
 /** Cursor 把主人那句包成 `<timestamp>…</timestamp>\n<user_query>…</user_query>`:只留 user_query 里面的。 */
 function cursorUserText(t: string): string {
   const q = /<user_query>([\s\S]*?)<\/user_query>/.exec(t)
@@ -88,7 +95,7 @@ export function lastAssistantText(jsonl: string, source: CliSource): string | un
   return last && last.role === 'assistant' ? last.text : undefined
 }
 
-export function parseTranscript(jsonl: string, source: CliSource, maxText = TURN_MAX): TranscriptTurn[] {
+export function parseTranscript(jsonl: string, source: CliSource, maxText = TURN_MAX, { ownerActivity = false } = {}): TranscriptTurn[] {
   const turns: TranscriptTurn[] = []
   for (const line of jsonl.split('\n')) {
     if (!line.trim()) continue
@@ -97,7 +104,7 @@ export function parseTranscript(jsonl: string, source: CliSource, maxText = TURN
     let role: 'user' | 'assistant' | null = null
     let text = ''
     if (source === 'claude') {
-      if (d['isMeta']) continue
+      if (d['isMeta'] || (d.type === 'user' && d.isCompactSummary === true)) continue
       if (d['type'] !== 'user' && d['type'] !== 'assistant') continue
       role = d['type'] as 'user' | 'assistant'
       const m = d['message'] as { content?: unknown } | undefined
@@ -118,7 +125,9 @@ export function parseTranscript(jsonl: string, source: CliSource, maxText = TURN
         .replace(/<\/?(function|parameter)[^>]*>/g, '')
     }
     text = text.trim()
-    if (!text || isHarnessText(text)) continue
+    const humanReminder = ownerActivity && source === 'claude' && role === 'user' && text.startsWith('<system-reminder>')
+      && (d.origin as { kind?: string } | undefined)?.kind === 'human'
+    if (!text || (!humanReminder && isHarnessText(text))) continue
     text = redactSecrets(text)
     if (text.length > maxText) text = text.slice(0, maxText - 1) + '…'
     turns.push({ role, text })

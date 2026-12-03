@@ -4,6 +4,39 @@ import { mountTerminalThread } from './terminal-thread.js'
 import { mountThingThread } from './thing-thread.js'
 import type { Place } from './thing-thread-model.js'
 
+it('恢复摘要独立折叠、只展开已保存的纯文字，轮询后仍展开；同文的主人消息照常出现', async () => {
+  const host = document.createElement('section')
+  document.body.replaceChildren(host)
+  const body = '<system-reminder>本文 <img src=x></system-reminder>'
+  const steps = [
+    { id: '1', kind: 'step', text: '读 a.ts', at: 10 },
+    { id: '2', kind: 'step', notice: 'claude_compaction', text: 'Claude 恢复了上下文', full: body, at: 20 },
+    { id: '3', kind: 'step', text: '读 b.ts', at: 30 },
+    { id: '4', kind: 'you', text: body, at: 40 },
+  ]
+  const thread = mountTerminalThread({
+    host, id: 'history', agent: 'claude', place: () => ({
+      key: 'p:0000000000000000', name: 'melu', line: null, status: null, waiting: null, unseen: false, moving: false,
+      updatedAt: 100, matterIds: [], messageIds: [], sessionIds: ['history'],
+    }), ended: () => true, onStatus() {}, onWaiting() {},
+    call: async () => ({ items: steps, earlier: null, source: 'archive' }),
+  })
+  try {
+    const find = () => host.querySelector<HTMLDetailsElement>('details[data-converse-message="2"]')
+    await expect.poll(() => find()?.querySelector('summary')?.textContent).toBe('Claude 恢复了上下文')
+    const notice = find()!
+    expect(notice.open).toBe(false)
+    expect(notice.querySelector('pre')?.textContent).toBe(body)
+    expect(notice.querySelector('img')).toBeNull()
+    expect(host.querySelectorAll('.thing-steps')).toHaveLength(2)
+    expect(host.querySelector('[data-converse-message="4"]')?.classList.contains('converse-msg-user')).toBe(true)
+    notice.open = true
+    await thread.refresh()
+    expect(find()).toBe(notice)
+    expect(notice.open).toBe(true)
+  } finally { thread.destroy(); host.remove() }
+})
+
 it('终端会话卡在请求补全后把允许这一步放回先不做右边', async () => {
   const host = document.createElement('section')
   document.body.replaceChildren(host)

@@ -792,6 +792,7 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   overflow: auto;
   font-family: var(--th-font-mono);
 }
+[data-desk-wide] .thing-context pre { max-height: 16em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 [data-desk-wide] .thing-step-peek { margin: 0; }
 [data-desk-wide] .thing-waiting:not([hidden]) { max-height: none; padding-block: 4px; }
 [data-desk-wide] .thing-waiting .desk-waiting-card {

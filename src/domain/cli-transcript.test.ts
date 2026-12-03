@@ -30,6 +30,16 @@ describe('parseTranscript', () => {
       { role: 'assistant', text: '查完了,**结论**如下' },
     ])
   })
+  it('人写的摘要样例按原话显示，带有 Claude 顶层恢复标记的文本不进分享对话', () => {
+    const content = 'This session is being continued from a previous conversation that ran out of context.\n<system-reminder>example</system-reminder>'
+    const base = { type: 'user', message: { content } }
+    const jsonl = [JSON.stringify({ ...base, isCompactSummary: true }), JSON.stringify(base)].join('\n')
+    expect(parseTranscript(jsonl, 'claude')).toEqual([{ role: 'user', text: content }])
+    const pasted = '<system-reminder>quoted record</system-reminder>'
+    const reminder = JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { content: pasted } })
+    expect(parseTranscript(reminder, 'claude', 600, { ownerActivity: true })).toEqual([{ role: 'user', text: pasted }])
+    expect(renderTranscriptTail(reminder, 'claude')).not.toContain(pasted)
+  })
   it('codex:response_item message 的 user/assistant,去掉 tool_call 与环境上下文', () => {
     expect(parseTranscript(codexLines, 'codex')).toEqual([
       { role: 'user', text: '创建 hello.py' },

@@ -334,6 +334,31 @@ describe('POST /m/api/cli/permission、/m/api/cli/say 与列表里的码', () =>
 })
 
 describe('看着它跑(GET /m/api/cli/activity)', () => {
+  it('分页从 Claude 记录识别恢复摘要，短视图不泄露摘要，用户粘贴的同文仍是发言', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cc-compact-'))
+    try {
+      const path = join(dir, 'a.jsonl')
+      const copied = 'This session is being continued from a previous conversation that ran out of context.\n<system-reminder>log</system-reminder>'
+      const record = (text: string, extra = {}) => JSON.stringify({ type: 'user', message: { content: [{ type: 'text', text }] }, ...extra })
+      writeFileSync(path, [record('检查这段记录'), record(copied + ' TOKEN=syntheticvalue', { isCompactSummary: true, isMeta: true }), record(copied)].join('\n'))
+      hub.ingest({ source: 'claude', kind: 'prompt', session_id: 'A1', cwd: '/w/proj', machine: 'mac', transcript_path: path })
+      const handlers = terminalOwnerHandlers({ cliActions: actions() })
+      const get = async (q: string) => {
+        const req = new Request('http://x/v1/cli/activity?session_id=A1' + q)
+        return CliActivityPage.parse(await (await routePhone(handlers, new URL(req.url), req))!.json())
+      }
+      const expanded = await get('&full=1')
+      expect(expanded.items).toMatchObject([
+        { kind: 'you', text: '检查这段记录' },
+        { kind: 'step', notice: 'claude_compaction', text: 'Claude 恢复了上下文', full: copied + ' TOKEN=[已打码]' },
+        { kind: 'you', text: copied },
+      ])
+      expect((await get('')).items).toEqual([{kind: 'you', text: '检查这段记录', at: null}, {kind: 'you', text: copied, at: null}])
+      expect((await get('&limit=10')).items[1]).not.toHaveProperty('full')
+      expect(makeMatterLog(db).items(makeMatterStore(db).findBySurface('cli','A1')!.id).filter(x => x.key?.startsWith('t:')).map(x => x.kind)).toEqual(['user_message', 'system', 'user_message'])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
   it('读本机记录尾巴 ⇒ 最近几步;过 schema', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cli-activity-'))
     try {

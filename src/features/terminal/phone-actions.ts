@@ -146,7 +146,7 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
         const result = deps.steps.storedPage?.(sessionId, page?.limit ?? ACTIVITY_MAX_ITEMS, page?.before)
         if (!result) return { ok: false, error: 'invalid' }
         return page ? { ok: true, ...result, source: 'archive' }
-          : { ok: true, items: result.items.map(({ id: _id, full: _full, ...item }) => item) }
+          : { ok: true, items: result.items.filter(item => !item.notice).map(({ id: _id, full: _full, ...item }) => item) }
       }
       if (row?.status === 'ended') return stored()
       // 那边的会话:记录在那台机器上,这里读不到(微信「看 码」会转过去;手机 v1 不转)。

@@ -87,7 +87,7 @@ export function groupActivity(items) {
   for (const item of items) {
     const previous = groups.at(-1)
     const nextDay = messageDay(item.at ?? undefined)?.toDateString()
-    if (item.kind === 'step' && previous?.[0]?.kind === 'step' && (!nextDay || nextDay === day)) previous.push(item)
+    if (item.kind === 'step' && !item.notice && previous?.[0]?.kind === 'step' && !previous[0].notice && (!nextDay || nextDay === day)) previous.push(item)
     else groups.push([item])
     if (nextDay) day = nextDay
   }

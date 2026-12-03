@@ -49,6 +49,30 @@ const CLAUDE = [
 ].join('\n') + '\n'
 
 describe('terminal-steps', () => {
+  it('旧分页仅在原代、原字节位置和原话与 Claude 顶层标记相符时纠正，不追加或重排', () => {
+    const body = 'This session is being continued from a previous conversation that ran out of context.\n<system-reminder>log</system-reminder>'
+    const first = L({ type: 'user', isCompactSummary: true, timestamp: T, message: { content: body } }) + '\n'
+    const second = L({ type: 'user', timestamp: T, message: { content: body } }) + '\n'
+    file = Buffer.from(first + second)
+    const legacy = {kind: 'you', text: body, at: Date.parse(T)}
+    const store = makeTerminalStepStore({ db, log, matters })
+    store.apply(matterId(), [0, Buffer.byteLength(first)].map(offset => ({
+      key: `t:0:${offset}:0`, kind: 'user_message', status: 'completed', payload: legacy,
+    })), {path: session.transcript_path, gen: 0, offset: file.length, pending: {}})
+    const steps = makeSteps()
+    expect(steps.page(session, 2)?.items).toMatchObject([
+      {id: '1', kind: 'step', notice: 'claude_compaction', full: body}, {id: '2', kind: 'you', text: body},
+    ])
+    expect(steps.page(session, 2)?.items.map(row => row.id)).toEqual(['1', '2'])
+    expect(log.items(matterId())).toHaveLength(2)
+    // 同内容的粘贴，以及旧位置恰好对应另一条自动消息，都不能凭前缀归类。
+    file = Buffer.from(first.replace('"timestamp":"2026', '"timestamp":"2025') + second)
+    expect(makeSteps().page(session, 2)?.items.map(row => row.kind)).toEqual(['you', 'you'])
+    file = Buffer.from(first + second)
+    store.apply(matterId(), [], {path: session.transcript_path, gen: 1, offset: file.length, pending: {}})
+    expect(makeSteps().page(session, 2)?.items.map(row => row.kind)).toEqual(['you', 'you'])
+  })
+
   it('一次读完 ⇒ 和 parseAll 整段解析逐字段一样(合并「一串读 x」、结果挂回调用、报错、打码)', () => {
     file = Buffer.from(CLAUDE)
     expect(makeSteps().view(session, 40)).toEqual(parseAll(CLAUDE, 'claude'))

@@ -225,6 +225,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     const keys = new Map()
     /** @type {ThreadRow[]} */ const rows = groups.map((group, index) => {
       const item = group[0]
+      if (item.notice === 'claude_compaction') return { id: item.id, role: 'context', text: item.full ?? '', at: item.at ?? undefined }
       const steps = item.kind === 'step' ? group : undefined
       if (steps) {
         const key = steps.map(step => stepKeys.get(step.id)).find(Boolean) ?? item.id
@@ -251,6 +252,12 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         if (row.recap) return false
         const selection = node.ownerDocument.getSelection()
         if (selection && !selection.isCollapsed && (node.contains(selection.anchorNode) || node.contains(selection.focusNode))) return 'defer'
+        if (row.role === 'context' || node.matches('.thing-context')) {
+          if (row.role !== 'context' || !node.matches('.thing-context')) return false
+          const body = node.querySelector('pre')
+          if (body) setText(body, row.text)
+          return true
+        }
         if (updateSteps(node, row)) return true
         if (node.contains(node.ownerDocument.activeElement)) return 'defer'
         // Retain the reading position inside code blocks when the daemon expands a reply in place.
@@ -274,6 +281,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   /** @param {ThreadRow} row */
   function render(row) {
     if (row.recap) return recapMemoHtml(row.recap)
+    if (row.role === 'context') return `<details class="converse-process thing-context"><summary>Claude 恢复了上下文</summary><pre class="converse-process-lines">${esc(row.text)}</pre></details>`
     if (row.steps) {
       const shell = document.createElement('div')
       shell.className = 'thing-steps'

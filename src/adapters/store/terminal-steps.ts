@@ -46,8 +46,8 @@ export function makeTerminalStepStore(deps: { db: Db; log: MatterLog; matters: {
   const anchor = db.query<{ seq: number }, [string, string, number, number]>(`SELECT seq FROM matter_items WHERE matter_id=?1 AND ${visible} AND seq=?4`)
   // 补读可能在轮收掉以后才发生，入库时没有原来的 turn_id。用记录自己的时间认回那一轮。
   // 没有时间时只信明确的轮；只比较完整的文字，保留记录中真正说了两次的步。
-  const page = db.query<{ seq: number; payload_json: string; kind: string; created_at: number }, [string, string, number, number, number]>(`
-    SELECT seq, payload_json, kind, created_at FROM matter_items AS item
+  const page = db.query<{ seq: number; item_key: string | null; payload_json: string; kind: string; created_at: number }, [string, string, number, number, number]>(`
+    SELECT seq, item_key, payload_json, kind, created_at FROM matter_items AS item
     WHERE matter_id=?1 AND ${visible} AND seq<?4
       AND (NOT ?3 OR item.kind != 'agent_message' OR item.item_key IS NOT NULL OR NOT EXISTS (
         SELECT 1 FROM matter_turns AS turn JOIN matter_items AS step ON step.matter_id=item.matter_id
@@ -76,7 +76,7 @@ export function makeTerminalStepStore(deps: { db: Db; log: MatterLog; matters: {
       return r ? { key: r.item_key, payload: JSON.parse(r.payload_json) as Record<string, unknown> } : null
     },
     apply: (matterId, writes, state) => apply(matterId, writes, state),
-    page(matterId, limit, before, includeHookMessages = false) {
+    page(matterId, limit, before, includeHookMessages = false, recoverPrompt) {
       const include = Number(includeHookMessages)
       let seq = Number.MAX_SAFE_INTEGER
       if (before !== undefined) {
@@ -90,11 +90,12 @@ export function makeTerminalStepStore(deps: { db: Db; log: MatterLog; matters: {
         const payload = JSON.parse(row.payload_json) as TerminalStepPayload
         const step = !includeHookMessages || payload.kind ? payload : { kind: row.kind === 'user_message' ? 'you' as const : 'said' as const,
           text: payload.text, full: payload.full ?? payload.text, at: row.created_at }
-        return { ...step, id: row.seq.toString(36) }
+        const recovered = step.kind === 'you' && row.item_key ? recoverPrompt?.(row.item_key, step) : undefined
+        return { ...(recovered ?? step), id: row.seq.toString(36) }
       }), earlier }
     },
     recent(matterId, max) {
-      return db.query<{ payload_json: string }, [string, string, number]>('SELECT payload_json FROM matter_items WHERE matter_id=? AND item_key LIKE ? ORDER BY seq DESC LIMIT ?').all(matterId, like, max)
+      return db.query<{ payload_json: string }, [string, string, number]>("SELECT payload_json FROM matter_items WHERE matter_id=? AND item_key LIKE ? AND kind!='system' ORDER BY seq DESC LIMIT ?").all(matterId, like, max)
         .reverse().map(r => JSON.parse(r.payload_json) as Record<string, unknown>)
     },
   }
