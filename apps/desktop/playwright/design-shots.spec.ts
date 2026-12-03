@@ -105,7 +105,7 @@ test('项目小结和历史会话各有出处', async ({ page, shimUrl, shim }) 
   const now = Date.now()
   const day = 86_400_000
   const sessions = [
-    { ...placeSession('build-40', 'replied', now - day), agent: 'codex', title: '提交外测审核' },
+    { ...placeSession('build-40', 'replied', now - day), agent: 'codex', matterId: 'dead0040', title: '提交外测审核' },
     { ...placeSession('build-37', 'replied', now - 8 * day), agent: 'claude', title: '看一下上架审核进展' },
     ...['整理测试反馈', '检查构建设置', '处理旧版截图'].map((title, i) =>
       ({ ...placeSession('archive-' + i, 'done', now - (i + 2) * day), agent: 'claude', title })),
@@ -113,10 +113,15 @@ test('项目小结和历史会话各有出处', async ({ page, shimUrl, shim }) 
   await routeRoster(page, [])
   await routePlaces(page, [placeItem('melu', {
     updatedAt: now - day, moving: false, status: 'replied', sessions,
-    sessionIds: sessions.map(row => row.sessionId),
+    sessionIds: sessions.map(row => row.sessionId), matterIds: ['dead0040'],
     recap: { text: 'build 40 已经提交，正在等 Apple 的外测审核。', source: 'cc',
       at: now - day, awayFrom: now - 2 * day, sessionId: 'build-40' },
   })])
+  await page.route('**/v1/matter?id=dead0040', route => route.fulfill({ json: {
+    matter: { id: 'dead0040', kind: 'terminal', title: '外测审核' },
+    bindings: ['review-notes', 'build-40'].map(surfaceKey => ({ surface: 'cli', surfaceKey })),
+    items: [], turns: [],
+  } }))
   await page.route('**/v1/cli/sessions**', route => route.fulfill({ json: { ok: true,
     sessions: sessions.filter(row => !row.endedAt).map(row => ({
       session_id: row.sessionId, source: row.agent, status: 'idle', stale: false, live_window: true,

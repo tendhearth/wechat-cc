@@ -8,7 +8,7 @@ const id = 'qa-owner'
 const day = 86_400_000
 const now = Date.now()
 const sessions = [
-  { sessionId: 'qa-review-40', agent: 'codex', title: '提交外测审核', updatedAt: now - day },
+  { sessionId: 'qa-review-40', matterId: 'dead0040', agent: 'codex', title: '提交外测审核', updatedAt: now - day },
   { sessionId: 'qa-review-37', agent: 'claude', title: '查询审核', updatedAt: now - 9 * day },
 ].map(session => ({ ...session, status: 'replied', endedAt: null }))
 
@@ -44,10 +44,16 @@ function read(url) {
     case '/v1/places':
       return { version: 'desk-qa-v2', places: [{ key: 'p:0000000000000001', name: 'melu',
         line: null, status: 'replied', moving: false, waiting: null, unseen: false, updatedAt: now - day,
-        sessions, sessionIds: sessions.map(s => s.sessionId), matterIds: [], messageIds: [],
+        sessions, sessionIds: sessions.map(s => s.sessionId), matterIds: ['dead0040'], messageIds: [],
         recap: { source: 'cc', sessionId: sessions[0].sessionId, text: 'build 40 已提交外测审核。',
           at: now - day, awayFrom: now - 2 * day },
       }] }
+    case '/v1/matter':
+      return url.searchParams.get('id') === 'dead0040' ? {
+        matter: { id: 'dead0040', kind: 'terminal', title: '外测审核' },
+        bindings: ['qa-review-notes', 'qa-review-40'].map(surfaceKey => ({ surface: 'cli', surfaceKey })),
+        items: [], turns: [],
+      } : {}
     case '/v1/cli/sessions':
       return { ok: true, sessions: sessions.map(s => ({ session_id: s.sessionId, source: s.agent,
         status: 'idle', pending: null, stale: false, live_window: true, last_event_at: s.updatedAt })) }

@@ -185,7 +185,7 @@ async function run() {
       await click(recap)
       await until('Recap opened the Codex conversation', () => execute(`
         return document.querySelector('.thing-terminal:not([hidden])')?.textContent.includes('build 40 已提交。')
-          && document.querySelector('[data-thread-session="terminal:qa-review-40"]')?.getAttribute('aria-pressed') === 'true'
+          && document.querySelector('[data-thread-session][aria-pressed="true"]')?.textContent.includes('提交外测审核')
       `))
     } finally {
       if (report.projectReading.simulated) await execute(`
