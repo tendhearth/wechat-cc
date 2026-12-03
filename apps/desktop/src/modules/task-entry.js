@@ -16,7 +16,7 @@ import { V1, v1 } from '../daemon-client.js'
 /** @typedef {{role:'user'|'cc',text:string,pending?:boolean}} Message */
 /** @typedef {{text:string,visibleMessages?:Message[],projectPath?:string,terminal?:{sessionId:string,placeKey:string}}} Draft */
 /** @typedef {{input:EntryInput,signature:string,uncertain:boolean,material:import('./workbench-window-state.js').Draft}} Submission */
-/** @typedef {{sourceText:string,text:string,draftId:string,target:EntryInput['target'],providerId:string,execution:import('./workbench-execution.js').ExecutionChoice,candidates:Message[],selected:number[],pending:Submission|null,untilCommand?:string,untilRounds?:number}} EntryDraft */
+/** @typedef {{sourceText:string,text:string,draftId:string,target:EntryInput['target'],providerId:string,execution:import('./workbench-execution.js').ExecutionChoice,candidates:Message[],selected:number[],pending:Submission|null,terminalEdited?:boolean,untilCommand?:string,untilRounds?:number}} EntryDraft */
 /** @typedef {{invokeWorkbenchApi:(method:'GET'|'POST',path:string,body?:Record<string,unknown>)=>Promise<unknown>,storage?:Pick<Storage,'getItem'|'setItem'|'removeItem'>|null,createAttachments?:typeof createWorkbenchAttachments,onManageProjects?:()=>void,onAccepted?:(result:EntryResult)=>void|Promise<void>}} Deps */
 const KEY='cc.task-entry.window.v1'
 const esc=(/** @type {unknown} */v)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]??c)
@@ -48,6 +48,9 @@ export function createTaskEntry(deps){
         const candidates=messages(saved.excerpts)
         /** @type {EntryDraft} */
         const state={sourceText:saved.sourceText,text:saved.text,draftId:saved.draftId,target:saved.target,providerId:typeof saved.providerId==='string'?saved.providerId:'',execution:saved.execution??auto(),candidates,selected:candidates.map((_,i)=>i),pending:null}
+        if(typeof saved.terminalEdited==='boolean')state.terminalEdited=saved.terminalEdited
+        if(typeof saved.untilCommand==='string')state.untilCommand=saved.untilCommand
+        if([1,2,3,5,10].includes(saved.untilRounds))state.untilRounds=saved.untilRounds
         if(saved.pending&&uuid(saved.pending.input?.requestId)&&typeof saved.pending.input?.text==='string'&&typeof saved.pending.signature==='string')state.pending=saved.pending
         return state
       }
@@ -75,11 +78,12 @@ export function createTaskEntry(deps){
       const recovering=!!previous?.pending
       const same=previous?.sourceText===draft.text||!draft.text.trim()
       // Until a terminal's registered project is known, starting any task requires an explicit destination.
-      const editedTerminal=terminal&&previous&&previous.text!==previous.sourceText
-      const keep=same||previous?.pending||projectPath||editedTerminal
+      // Refresh excerpts only in an untouched preview. Older drafts have no marker and stay intact.
+      const refreshTerminal=terminal&&previous?.terminalEdited===false&&!recovering&&!same
+      const keep=terminal||same||previous?.pending||projectPath
       const state=/** @type {EntryDraft} */(previous&&keep?previous:{sourceText:draft.text,text:draft.text,draftId:crypto.randomUUID(),
-        target:terminal?{kind:'project',projectId:''}:{kind:'managed'},providerId:'',execution:auto(),candidates:messages(draft.visibleMessages),selected:[],pending:null})
-      if(previous&&!same&&previous.pending&&!projectPath&&!terminal){state.sourceText=draft.text;state.text=draft.text}
+        ...(terminal?{terminalEdited:false}:{}),target:terminal?{kind:'project',projectId:''}:{kind:'managed'},providerId:'',execution:auto(),candidates:messages(draft.visibleMessages),selected:[],pending:null})
+      if(refreshTerminal||previous&&!same&&previous.pending&&!projectPath&&!terminal){state.sourceText=draft.text;state.text=draft.text}
       const scope=`entry:${state.draftId}`
       let attachmentDraft=drafts.get(scope);attachmentDraft.draftId=state.draftId;drafts.set(scope,attachmentDraft)
       const dialog=document.createElement('dialog');dialog.className='task-entry-dialog';dialog.setAttribute('aria-label',terminal?'新交办':'交给 CC 做')
@@ -87,13 +91,19 @@ export function createTaskEntry(deps){
       /** @type {EntryResult|null} */let answer=null
       /** @type {EntryResult|null} */let accepted=null
       let busy=false,alive=true,error='',notice=projectPath&&recovering?'上一份交办仍需确认，已保留原来的项目和执行设置。请先确认结果，再切换项目。':'',more=false
-      let destinationChosen=!!terminal&&state===previous&&(state.target.kind==='managed'||!!state.target.projectId)
+      let destinationChosen=!!terminal&&state===previous&&!refreshTerminal&&(state.target.kind==='managed'||!!state.target.projectId)
       let readingOptions=false,optionsReadFailed=false
       /** @type {(result:EntryResult|null)=>void} */let resolve=()=>{}
       const promise=new Promise(/** @param {(result:EntryResult|null)=>void} done */done=>{resolve=done})
       active={dialog,promise}
       const thumbnails=createWorkbenchThumbnails({invoke:deps.invokeWorkbenchApi})
-      const attachments=(deps.createAttachments??createWorkbenchAttachments)({drafts,invokeWorkbenchApi:deps.invokeWorkbenchApi,preview:thumbnails.local,removePreview:thumbnails.remove,changed:()=>{if(retained.get(key)===state)persist(state);render()}})
+      const attachments=(deps.createAttachments??createWorkbenchAttachments)({drafts,invokeWorkbenchApi:deps.invokeWorkbenchApi,preview:thumbnails.local,removePreview:thumbnails.remove,changed:()=>{
+        if(retained.get(key)===state){
+          if(terminal)state.terminalEdited=true
+          persist(state)
+        }
+        render()
+      }})
       const catalogs=createExecutionCatalogs({invokeWorkbenchApi:deps.invokeWorkbenchApi,changed:()=>render()})
       /** @type {(()=>void)|null} */let release=null
       if(state.pending)release=attachments.reserve(scope,state.pending.material??drafts.get(scope))
@@ -249,13 +259,17 @@ export function createTaskEntry(deps){
       }
       dialog.addEventListener('input',event=>{
         const field=/** @type {HTMLInputElement} */(event.target)
-        if(field.name==='text'){state.text=field.value;persist(state);reflect()}
+        if(field.name==='text'){
+          if(terminal)state.terminalEdited=true
+          state.text=field.value;persist(state);reflect()
+        }
       })
       dialog.addEventListener('change',event=>{
         const field=/** @type {HTMLInputElement} */(event.target),name=field.name
         // Text already persists on input. Rebuilding on blur removes the button
         // the owner is about to click (including Cancel and Submit).
         if(name==='text')return
+        if(terminal)state.terminalEdited=true
         if(name==='excerpt'){const index=Number(field.value);if(state.candidates[index])state.selected=field.checked?[...new Set([...state.selected,index])].sort((a,b)=>a-b):state.selected.filter(i=>i!==index)}
         else if(name==='project'){const p=options?.projects.find(p=>p.id===field.value);if(field.value!=='managed'&&!p)return;destinationChosen=true;error='';setDestination(p?{kind:'project',projectId:p.id}:{kind:'managed'},terminal?null:p?.providerId??options?.defaultProviderId)}
         // 独立工作区(2026-10-07):只对项目有效;换项目时 setDestination 换了新对象,自然取消勾选。

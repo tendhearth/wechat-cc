@@ -143,6 +143,7 @@ test('会话里的新交办先看材料、可改执行者，取消后原话仍�
   await dialog.getByRole('button',{name:'取消',exact:true}).click()
   await expect(dialog).toHaveCount(0)
   expect(posts).toEqual([])
+  await expect(handoff).toBeFocused()
   await expect(reply).toHaveValue('这句话留在原会话')
   await line.getByRole('button',{name:'发送',exact:true}).click()
   await expect.poll(()=>posts).toEqual([{session_id:'solo',text:'这句话留在原会话'}])

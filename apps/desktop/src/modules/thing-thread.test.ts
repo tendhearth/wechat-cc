@@ -231,9 +231,13 @@ it.each([true, false])('从终端当前会话主动开新交办，只带已保�
   }
   const previews: import('./task-entry.js').Draft[] = []
   const sent: unknown[] = []
+  let cancel!: () => void
   const thread = mountTerminalThread({
     host, id: 'old', agent: 'claude', place: () => place, ended: () => archived, onStatus() {}, onWaiting() {},
-    onDelegate: async draft => { previews.push(draft); return null },
+    onDelegate: async draft => {
+      previews.push(draft)
+      return new Promise<null>(resolve => { cancel = () => resolve(null) })
+    },
     call: async (_method, path, body) => {
       if (path.startsWith('/v1/cli/sessions')) return {sessions: [{session_id:'old', status:'idle', source:'claude', displayName:'Claude'}]}
       if (path.startsWith('/v1/cli/activity')) return {items: [
@@ -251,6 +255,7 @@ it.each([true, false])('从终端当前会话主动开新交办，只带已保�
     expect(button?.hidden).toBe(false)
     const input = host.querySelector('textarea')
     if (input) { input.value = '继续原来的会话'; input.dispatchEvent(new Event('input')) }
+    button!.focus()
     button!.click()
     button!.click()
     expect(previews).toHaveLength(1)
@@ -258,11 +263,18 @@ it.each([true, false])('从终端当前会话主动开新交办，只带已保�
     expect(previews[0]?.text).toMatch(/我：查看 build 37[\s\S]*claude：build 37 已提交/i)
     expect(previews[0]?.text).not.toMatch(/执行的命令|继续原来的会话|短句/)
     expect(sent).toHaveLength(0)
+    // Model a dialog closing while its opener is disabled.
+    document.body.tabIndex = -1
+    document.body.focus()
+    expect(document.activeElement).toBe(document.body)
+    cancel()
+    await expect.poll(() => document.activeElement === button, { timeout: 200 }).toBe(true)
     if (input) {
       host.querySelector('form')!.dispatchEvent(new Event('submit', {cancelable:true}))
       await expect.poll(() => sent).toEqual([{session_id:'old', text:'继续原来的会话'}])
     }
   } finally {
+    document.body.removeAttribute('tabindex')
     thread.destroy()
     host.remove()
   }

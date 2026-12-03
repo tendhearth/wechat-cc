@@ -629,3 +629,70 @@ it('关闭未读到选项的终端预览再开，会核对出处目录才允许�
   dialog.click('cancel')
   await next
 })
+
+it.each(['provider','project','attachment','until','untouched'])('终端已经出现新发言，重开仍保存草稿中手选的 %s', async edit => {
+  const {createTaskEntry} = await import('./task-entry.js')
+  const {createWorkbenchAttachments} = await import('./workbench-attachments.js')
+  const {placeKey} = await import('../../../../src/features/roster/places-reader')
+  const key = 'cc.task-entry.window.v1:terminal:terminal'
+  const terminal = {sessionId:'terminal',placeKey:placeKey('/projects/example')}
+  let attachments!: ReturnType<typeof createWorkbenchAttachments>
+  const opts = options()
+  opts.providers.push({...opts.providers[0]!, id:'agy', displayName:'Agy'})
+  const instance = () => createTaskEntry({storage,createAttachments:deps =>
+    (attachments=createWorkbenchAttachments({...deps,encode:async ()=>'aGVsbG8='})),invokeWorkbenchApi:api(async (_method,path,body) => {
+    if (path.endsWith('/entry-options')) return opts
+    if (path.endsWith('/attachment')) return {attachment:{id:body!.id,name:body!.name,mime:body!.mime,size:5,sha256:'1'.repeat(64)}}
+  })})
+  const oldText = '截至周一的摘录', newText = '截至周二的摘录'
+  const initial = instance().open({terminal,text:oldText})
+  await vi.waitFor(() => expect(dialog.innerHTML).toContain('项目：同名项目'))
+  const draftId = JSON.parse(storage.getItem(key)!).draftId
+  if (edit==='provider') dialog.choose('provider','agy')
+  if (edit==='project') dialog.choose('project','managed')
+  if (edit==='attachment') await attachments.add('entry:'+draftId, [new File(['hello'],'notes.txt',{type:'text/plain'})])
+  if (edit==='until') {
+    dialog.event('change',{name:'isolation',checked:true})
+    dialog.choose('until','bun run check')
+    dialog.choose('untilRounds','5')
+  }
+  dialog.click('cancel')
+  await initial
+  const next = instance().open({terminal,text:newText})
+  const wanted = edit==='untouched'?newText:oldText
+  expect(dialog.innerHTML).toContain(wanted)
+  if (edit==='attachment') expect(dialog.innerHTML).toContain('notes.txt')
+  await vi.waitFor(() => expect(dialog.innerHTML).toContain('交给 '+(edit==='provider'?'Agy':'Codex')+' 接着做'))
+  dialog.submit()
+  await next
+  expect(drafts).toHaveLength(1)
+  expect(drafts[0]).toMatchObject({text:wanted,providerId:edit==='provider'?'agy':'codex',
+    target:edit==='project'?{kind:'managed'}:{kind:'project',projectId:opts.projects[0]!.id}})
+  expect(drafts[0]?.draftId).toBe(draftId)
+  if (edit==='attachment') expect(drafts[0]?.attachmentIds).toHaveLength(1)
+  if (edit==='until') expect(drafts[0]?.until).toEqual({command:'bun run check',maxRounds:5})
+})
+
+it('同终端有新摘录时，重试未知结果仍发送同一份请求', async () => {
+  const {createTaskEntry} = await import('./task-entry.js')
+  const entry = createTaskEntry({storage,invokeWorkbenchApi:api(async (_method,path,body)=>{
+    if (path==='/v1/matter/create'){
+      drafts.push(structuredClone(body!))
+      if (drafts.length===1)throw Error('transport_timeout')
+      return result(body!.requestId)
+    }
+  })})
+  const terminal={sessionId:'wait',placeKey:'p:0000000000000000'}
+  const first=entry.open({terminal,text:'原摘录'})
+  await vi.waitFor(()=>expect(dialog.innerHTML).toContain('选择新交办的位置'))
+  dialog.choose('project','managed')
+  dialog.submit();await settle()
+  dialog.click('cancel');await first
+  const next=entry.open({terminal,text:'最新摘录'})
+  await settle()
+  expect(dialog.innerHTML).toContain('重试原请求')
+  expect(dialog.innerHTML).not.toContain('最新摘录')
+  dialog.submit();await next
+  expect(drafts).toHaveLength(2)
+  expect(drafts[1]).toEqual(drafts[0])
+})

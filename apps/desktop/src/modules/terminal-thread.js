@@ -408,13 +408,20 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     const text = terminalHandoffText(items, source.name, name())
     if (!text) return
     handingOff = handoff.disabled = true
+    let cancelled = false
     try {
-      await onDelegate({ text, terminal: { sessionId: id, placeKey: source.key } })
+      const result = await onDelegate({ text, terminal: { sessionId: id, placeKey: source.key } })
+      cancelled = result === null
     } catch {
       if (alive) setText(note, '暂时打不开交办预览，请重试')
     } finally {
       handingOff = false
-      if (alive) reflect()
+      if (alive) {
+        reflect()
+        if (cancelled && isVisible() && !handoff.hidden && !handoff.disabled && document.activeElement === document.body && !document.querySelector('dialog[open]')) {
+          handoff.focus({ preventScroll: true })
+        }
+      }
     }
   }
 
