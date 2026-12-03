@@ -600,6 +600,55 @@ describe('送进窗口的结果(10-20 真机:手机先说「已送进」,其实�
   })
 })
 
+it('同一条旧恢复摘要从实时翻到归档仍折叠，只核对同机同路径同会话的原行', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cc-ended-compact-'))
+  try {
+    const path = join(dir, 'claude.jsonl'), session_id = 'source-A'
+    const at = Date.now() - 10_000
+    const text = 'This session is being continued from a previous conversation that ran out of context.'
+    const record = (id: string) => JSON.stringify({ type: 'user', sessionId: id, timestamp: new Date(at).toISOString(),
+      isCompactSummary: true, message: { content: text } }) + '\n'
+    const base = { source: 'claude' as const, session_id, machine: 'mac', cwd: '/melu', transcript_path: path }
+    writeFileSync(path, record(session_id))
+    hub.observe({ ...base, kind: 'prompt' })
+    hub.observe({ ...base, kind: 'stop', text: '这句只在钩子里' })
+    const matters = makeMatterStore(db)
+    const matter = matters.findBySurface('cli', session_id)!
+    const log = makeMatterLog(db), sessions = makeCliSessionStore(db)
+    const stepStore = makeTerminalStepStore({ db, matters, log })
+    stepStore.apply(matter.id, [{ key: 't:0:0:0', kind: 'user_message', status: 'completed', payload: { kind: 'you', at, text } }],
+      {path, gen: 0, offset: Buffer.byteLength(record(session_id)), pending: {}})
+    const cli = actions({ exactSession: sessions.get })
+    const page = (before?: string) => {
+      const result = cli.activity(session_id, { limit: 1, before }, true)
+      if (!result.ok) throw Error(result.error)
+      return result
+    }
+    const live = page()
+    expect(live.source).toBe('live')
+    expect(live.items[0]).toMatchObject({ notice: 'claude_compaction', full: text })
+    hub.observe({ ...base, kind: 'session_end' })
+    appendFileSync(path, JSON.stringify({ type: 'user', message: { content: '结束后才写的' } }))
+    const archived = page()
+    expect(archived.source).toBe('archive')
+    expect(archived.items).toEqual(live.items)
+    expect(page(archived.earlier!).items[0]?.text).toBe('这句只在钩子里')
+    const stored = { kind: 'you', text, id: live.items[0]!.id, at }
+    rmSync(path)
+    expect(page().items[0]).toEqual(stored)
+    writeFileSync(path, record('source-B'))
+    expect(page().items[0]).toEqual(stored)
+    writeFileSync(path, record(session_id))
+    sessions.touch({ ...base, transcript_path: join(dir,'changed.jsonl') }, Date.now())
+    expect(page().items[0]).toEqual(stored)
+    sessions.touch({ ...base, machine: 'another-mac' }, Date.now())
+    expect(page().items[0]).toEqual(stored)
+    sessions.touch({ ...base, origin_agent: 'remote-hand' }, Date.now())
+    expect(page().items[0]).toEqual(stored)
+    expect(log.items(matter.id).find(item => item.key === 't:0:0:0')?.kind).toBe('user_message')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 it('operator 精确读取已结束的存档，设备仍按旧协议，清理登记后拒读', async () => {
   const store = makeCliSessionStore(db)
   const dir = mkdtempSync(join(tmpdir(), 'cli-ended-'))

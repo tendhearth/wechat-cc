@@ -142,13 +142,17 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
       const s = exact ? row && { ...row, machine: row.machine ?? undefined, origin_agent: row.origin_agent ?? undefined }
         : deps.hub.lookup(sessionId)
       if (!s || s.session_id !== sessionId) return { ok: false, error: 'not_found' }
-      const stored = (): CliPhoneActivityResult => {
-        const result = deps.steps.storedPage?.(sessionId, page?.limit ?? ACTIVITY_MAX_ITEMS, page?.before)
+      const stored = (localClaudePath?: string): CliPhoneActivityResult => {
+        const result = deps.steps.storedPage?.(sessionId, page?.limit ?? ACTIVITY_MAX_ITEMS, page?.before, localClaudePath)
         if (!result) return { ok: false, error: 'invalid' }
         return page ? { ok: true, ...result, source: 'archive' }
           : { ok: true, items: result.items.filter(item => !item.notice).map(({ id: _id, full: _full, ...item }) => item) }
       }
-      if (row?.status === 'ended') return stored()
+      if (row?.status === 'ended') {
+        // Archived rows stay read-only. Only the exact local Claude registration can supply a transcript to corroborate them.
+        const local = !row.origin_agent && (!row.machine || row.machine === deps.localMachine)
+        return stored(page && local && row.source === 'claude' ? row.transcript_path ?? undefined : undefined)
+      }
       // 那边的会话:记录在那台机器上,这里读不到(微信「看 码」会转过去;手机 v1 不转)。
       if (s.origin_agent || (s.machine && deps.localMachine && s.machine !== deps.localMachine)) return { ok: false, error: 'cli_session_remote' }
       if (!s.transcript_path) return row ? stored() : { ok: false, error: 'no_transcript' }
