@@ -99,6 +99,8 @@ node apps/desktop/scripts/macmini-ui.mjs production-build
 
 `production-build` 仅在 mini 编译完整应用，不启动生产身份的程序。它关闭发布更新包与签名，只使用公开依赖和指定的公开 `sd-cli` 工具；不需要模型权重、私人插件或签名私钥。完整包回到主机后由整合者签名并核对身份，再走部署保护。
 
+从已推送的候选构建时，先用 `macmini-browser-snapshot.mjs after` 送入源码，再运行 `CC_UI_EXPECTED_SOURCE="$(git rev-parse HEAD)" node apps/desktop/scripts/macmini-ui.mjs production-build`。该命令核对源码提交、Cargo 锁和生成的路由表，检查生产包的版本、标识以及主程序和随包二进制的架构。产物目录中的 `production-package.json` 记录提交、文件摘要和待签名的 ZIP。未提供提交号的旧命令继续使用 lab 原有源码目录。
+
 ## 离线边界
 
 `embedded-build`、`embedded`、无界面浏览器、Rust 通过 mini 的 `offline-tests.sb` 运行，允许回环请求并拒绝外连。实际探针确认 `127.0.0.1` 可用，向保留的外部地址建立连接被系统以 EPERM 拒绝。依赖安装阶段只下载公开开发工具，测试阶段 Cargo 使用 `--offline --locked`。
