@@ -115,6 +115,16 @@ node apps/desktop/scripts/macmini-ui.mjs production-build
 
 macOS 使用浏览器全局逻辑坐标的位移与原生窗口起点移动窗口，不再依赖经过异步 IPC 后的 `NSApp.currentEvent`。控制器串行等待原生位置确认，合并中途移动，松手保存实际位置；失焦、取消和控制按钮会结束当前手势。Windows/Linux 保留已有系统拖动。QA 页面只在测试包记录命令完成回执与界面就绪状态；普通构建没有这些标记。每次新开窗口都等待模块绑定结束，读就绪状态采用可恢复的幂等 WebKit 探针，拖动和写命令不自动重试。
 
+桌面设置与交办也可以用同一个独立 QA 身份验收。先把已推送的候选提交送进浏览器快照，再用同一提交运行原生构建与验收。
+
+```sh
+node apps/desktop/scripts/macmini-browser-snapshot.mjs after
+CC_UI_EXPECTED_SOURCE="$(git rev-parse HEAD)" node apps/desktop/scripts/macmini-ui.mjs embedded-desk-build
+CC_UI_EXPECTED_SOURCE="$(git rev-parse HEAD)" node apps/desktop/scripts/macmini-ui.mjs embedded-desk
+```
+
+这条路径在快照里构建，复用 lab 的公共工具与 Cargo 缓存，运行前核对源码提交、tree 和二进制。真实桌面页面使用合成 IPC，走一遍选择 Agy 模型和读取失败后重试交办选项。回执和截图位于该快照的 `artifacts`。覆盖的是原生 WKWebView 中的页面与 DOM 交互，锁屏时系统鼠标和键盘验收仍需另行执行。
+
 ## 外部桌面控制仍缺系统授权
 
 2026-10-30：Appium 服务与 WDA 构建成功，但实际 XCTest 会话被 macOS 的 **Enable UI Automation** 系统身份确认阻止；系统同时报告 mini 的图形会话锁定。开机、SSH 在线、屏幕共享服务在线，都不能证明桌面已解锁或输入自动化已获准。主人目前不会远程桌面过去或手动确认，因此真实鼠标测试仍受阻。

@@ -3,7 +3,10 @@ import { supportsAppSnapshot } from './macmini-app-snapshot.mjs'
 import { test, expect } from 'vitest'
 import { assertPushedSource, browserHarness, sshInvocation } from './macmini-ui-protocol.mjs'
 import { main } from './macmini-ui.mjs'
+import { desktopQAConfig } from './macmini-ui-remote.mjs'
 import { readdirSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { readJsonFile } from '../../../src/lib/read-json-file'
 
 const jsonBody = input => JSON.parse(input.subarray(4 + input.readUInt32BE(0)))
 
@@ -27,6 +30,30 @@ test('invalid limits fail before fake SSH executes', () => {
   for (const value of ['0', '-1', 'NaN', '1; touch /tmp/no', '1.2']) {
     expect(() => main(['node', 'entry', 'browser'], { CC_UI_LOCK_WAIT_MS: value }, () => { throw Error('SSH called') })).toThrow('Invalid machine gate limit')
   }
+})
+
+test('desktop WebKit candidate jobs require an immutable source before contacting the mini', () => {
+  for (const lane of ['embedded-desk-build', 'embedded-desk']) {
+    expect(() => main(['node', 'entry', lane], {}, () => { throw Error('SSH called') })).toThrow(/requires CC_UI_EXPECTED_SOURCE/)
+    const calls = []
+    expect(main(['node', 'entry', lane], { CC_UI_EXPECTED_SOURCE: 'a'.repeat(40) }, (...args) => {
+      calls.push(args)
+      return { status: 0 }
+    })).toBe(0)
+    expect(jsonBody(calls[0][2].input)).toEqual({ command: lane })
+    expect(calls[0][1].at(-1)).toContain(`CC_UI_EXPECTED_SOURCE=${'a'.repeat(40)}`)
+  }
+})
+
+test('desktop WebKit uses the product geometry with only the isolated QA application and assets', () => {
+  const read = path => readJsonFile(fileURLToPath(new URL(path, import.meta.url)))
+  const product = read('../src-tauri/tauri.conf.json')
+  const qa = read('../art/cc-v1/native-motion-qa/tauri.qa.json')
+  const config = desktopQAConfig(qa, product)
+  expect(config.identifier).toBe('com.tendhearth.cc-motion-qa-20261029')
+  expect(config.app.windows).toEqual([{ ...product.app.windows[0], label: 'main', title: 'Tendhearth CC Desktop QA', url: 'index.html' }])
+  expect(config.app.security.assetProtocol).toEqual({ enable: false, scope: [] })
+  expect(config.bundle.externalBin).toEqual([])
 })
 
 test('remote installed executor blocks verify and gates all CPU dispatch', () => {

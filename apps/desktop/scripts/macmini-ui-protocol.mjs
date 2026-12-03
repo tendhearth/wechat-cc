@@ -2,7 +2,8 @@
 import path, { posix } from 'node:path'
 
 const QA_APPS = new Set(['com.tendhearth.cc-motion-qa-20261029', 'com.tendhearth.cc-native-control-20261030'])
-const COMMANDS = new Set(['status', 'doctor', 'native-smoke', 'browser', 'unit', 'full', 'full-platform', 'capture', 'embedded', 'embedded-build', 'production-build', 'affected', 'app-status', 'app-prepare', 'app-build', 'app-maestro'])
+const COMMANDS = new Set(['status', 'doctor', 'native-smoke', 'browser', 'unit', 'full', 'full-platform', 'capture', 'embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build', 'production-build', 'affected', 'app-status', 'app-prepare', 'app-build', 'app-maestro'])
+export const usesDeskSnapshot = command => command === 'embedded-desk' || command === 'embedded-desk-build'
 
 const MINIS = Object.freeze({
   home: { computerName: 'Home’s Mac mini', homeDir: '/Users/home', labHome: '/Users/home/cc-ui-lab',
@@ -92,6 +93,7 @@ export function sshInvocation(command, target = 'home', sshConfig, flow, gateEnv
   if (!COMMANDS.has(command)) throw Error('Unsupported UI lab command')
   if (!Object.hasOwn(MINIS, target)) throw Error('Unsupported UI lab target')
   if (sshConfig !== undefined && (typeof sshConfig !== 'string' || !posix.isAbsolute(sshConfig) || sshConfig.includes('\0'))) throw Error('SSH config must be an absolute local path')
+  if (usesDeskSnapshot(command) && gateEnv.CC_UI_EXPECTED_SOURCE === undefined) throw Error('Desktop WebKit acceptance requires CC_UI_EXPECTED_SOURCE')
   const settings = []
   if (gateEnv.CC_UI_BROWSER_SUITE !== undefined) {
     if (gateEnv.CC_UI_BROWSER_SUITE !== 'mini-ui-acceptance') throw Error('Invalid browser suite')
