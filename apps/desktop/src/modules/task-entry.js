@@ -102,6 +102,11 @@ export function createTaskEntry(deps){
         const material=drafts.get(scope),p=project(),selectedProvider=provider(),canExecution=selectedProvider?.capabilities.features.executionSettings
         const canChooseProvider=!busy&&!state.pending?.uncertain&&!projectUnavailable()&&!selectedProvider?.available&&options?.providers.some(p=>p.available)
         const visibleError=error||(projectUnavailable()?'所选项目暂不可用，请在更多设置里重新选择。':options&&!selectedProvider?.available?(selectedProvider?.unavailableReason?.message??options.reason?.message??'所选执行者暂不可用。'):'')
+        const optionsError=optionsReadFailed?'暂时无法读取交办选项，要求和材料已保留。':''
+        const retryOptions=optionsReadFailed?`<button type="button" data-entry-action="retry-options"${readingOptions?' disabled':''}>${readingOptions?'正在重新读取…':'重新读取交办选项'}</button>`:''
+        // An unconfirmed submission can be looked up even when options are unavailable.
+        const recoverOptions=optionsReadFailed&&!state.pending?.uncertain&&!busy
+        const recoveryMessage=recoverOptions?optionsError:canChooseProvider?visibleError:''
         dialog.innerHTML=`<form class="task-entry-form"><header><div><h2>交给 CC 做</h2><p>确认要求和材料后开始；成果会留在这件事里。</p></div><button type="button" data-entry-action="cancel" aria-label="关闭交办预览">×</button></header>
           <div class="task-entry-body"><label for="task-entry-text">要求</label><textarea id="task-entry-text" name="text" rows="5" maxlength="${ENTRY_LIMITS.text}" placeholder="希望 CC 帮你完成什么？">${esc(state.text)}</textarea>
           <section class="task-entry-context" aria-label="主人选择的讨论材料"><div class="task-entry-section-head"><h3>讨论材料 <small>默认不带聊天</small></h3>${state.candidates.length?'<button type="button" data-entry-action="recent">带上最近五轮</button>':''}</div>
@@ -112,10 +117,12 @@ export function createTaskEntry(deps){
           ${canExecution?`<label>默认设置<select name="defaults"><option value="provider"${state.execution.defaults==='provider'?' selected':''}>沿用 CC 设置</option><option value="native"${state.execution.defaults==='native'?' selected':''}>沿用执行者本身设置</option></select></label>${p?renderExecutionControls(state.execution,catalogs.get(state.providerId,p.path)).replaceAll('wb-model','task-entry-model').replaceAll('wb-reasoning-effort','task-entry-effort'):'<p class="task-entry-hint">新事项使用自动模型；选择已有项目后可读取该项目的模型设置。</p>'}`:'<p class="task-entry-hint">这个执行者沿用已连接的设置。</p>'}</details>
           <p class="task-entry-destination">${projectPath&&!recovering&&!destinationChosen&&!options?'正在确认所选项目…':state.target.kind==='managed'?'随手交办：CC 会为这件事准备独立文件夹。':`项目：${esc(p?.name??'所选项目暂不可用')}`}</p>
           ${state.target.kind==='project'&&p?`<label class="task-entry-isolate"><input type="checkbox" name="isolation"${state.target.isolation==='worktree'?' checked':''}> 在独立工作区里做 <small>同一个项目可以同时做几件，互不排队。从最新提交开始，不带你还没提交的改动；项目需要是 Git 仓库。.env 这类不进 Git 的文件，列在项目根的 .worktreeinclude 里就会一起带上。</small></label>${state.target.isolation==='worktree'?`<label class="task-entry-base">从分支开始 <span class="task-entry-hint">可选</span><input name="base" maxlength="200" autocomplete="off" spellcheck="false" placeholder="留空 = 最新提交；或写本地或远端跟踪分支名，如 feature/login" value="${esc(state.target.base??'')}"></label><label class="task-entry-until">直到这条命令通过 <span class="task-entry-hint">可选</span><input name="until" maxlength="300" autocomplete="off" spellcheck="false" placeholder="如 bun run test" value="${esc(state.untilCommand??'')}"><select name="untilRounds" aria-label="最多几轮">${[1,2,3,5,10].map(n=>`<option value="${n}"${(state.untilRounds??3)===n?' selected':''}>最多 ${n} 轮</option>`).join('')}</select><small>每轮做完，CC 在这件事自己的独立工作区里跑一次这条命令，没过就接着改。没开放行规则时，执行者每一步照样要你点。</small></label>`:''}`:''}
-          ${visibleError?`<p class="task-entry-error" role="alert">${esc(visibleError)}</p>`:''}${canChooseProvider?'<button type="button" data-entry-action="choose-provider">选择执行者</button>':''}${notice?`<p class="task-entry-notice" role="status">${esc(notice)}</p>`:''}
-          ${optionsReadFailed?`<p class="task-entry-error" role="alert">暂时无法读取交办选项，要求已保留。</p><button type="button" data-entry-action="retry-options"${readingOptions?' disabled':''}>${readingOptions?'正在重新读取…':'重新读取交办选项'}</button>`:''}
+          ${visibleError&&!canChooseProvider?`<p class="task-entry-error" role="alert">${esc(visibleError)}</p>`:''}${notice?`<p class="task-entry-notice" role="status">${esc(notice)}</p>`:''}
+          ${optionsReadFailed&&!recoverOptions?`<p class="task-entry-error" role="alert">${optionsError}</p>${retryOptions}`:''}
           ${accepted?'<button type="button" data-entry-action="accepted">查看已交办任务</button>':''}</div>
-          <footer><button type="button" data-entry-action="cancel">${state.pending?.uncertain?'暂时关闭，保留待确认请求':'取消'}</button><button type="submit"${disabled()?' disabled':''}>${busy?'正在确认…':state.pending?.uncertain?'确认结果 / 重试原请求':'交给 CC 做'}</button></footer></form>`
+          <footer>${recoveryMessage?`<p class="task-entry-error" role="alert">${esc(recoveryMessage)}</p>`:''}
+          <div class="task-entry-actions"><button type="button" data-entry-action="cancel">${state.pending?.uncertain?'暂时关闭，保留待确认请求':'取消'}</button>
+          ${recoverOptions?retryOptions:canChooseProvider?'<button type="button" data-entry-action="choose-provider">选择执行者</button>':`<button type="submit"${disabled()?' disabled':''}>${busy?'正在确认…':state.pending?.uncertain?'确认结果 / 重试原请求':'交给 CC 做'}</button>`}</div></footer></form>`
         restoreUserSources(dialog,open)
         dialog.querySelector('.task-entry-more')?.addEventListener('toggle',event=>{more=/** @type {HTMLDetailsElement} */(event.target).open;loadModels()})
         thumbnails.mount(dialog)
@@ -141,8 +148,10 @@ export function createTaskEntry(deps){
       async function readOptions(){
         if(!alive||readingOptions)return
         readingOptions=true
+        const retryButton=dialog.querySelector('[data-entry-action="retry-options"]')
+        const retryFocused=!!retryButton&&retryButton===document.activeElement
+        const draftBeforeRetry=state.text
         if(optionsReadFailed){
-          const retryFocused=dialog.querySelector('[data-entry-action="retry-options"]')===document.activeElement
           render()
           if(retryFocused)dialog.querySelector('textarea')?.focus()
         }
@@ -161,15 +170,19 @@ export function createTaskEntry(deps){
         }catch{optionsReadFailed=true}
         finally{
           readingOptions=false
-          if(alive){persist(state);render()}
+          if(alive){
+            const restoreRetry=optionsReadFailed&&retryFocused&&state.text===draftBeforeRetry&&dialog.querySelector('textarea')===document.activeElement
+            persist(state);render()
+            if(restoreRetry)/** @type {HTMLButtonElement|null} */(dialog.querySelector('[data-entry-action="retry-options"]'))?.focus()
+          }
         }
       }
       async function submit(){
         if(busy)return
         error=''
+        if(disabled()){error=projectUnavailable()?'所选项目暂不可用，请在更多设置里重新选择。':options?.reason?.message??'先连接一个可用的执行者，并等附件上传完成。';render();return}
         let submission=state.pending
         if(!submission||!submission.uncertain&&submission.signature!==signature()){
-          if(disabled()){error=projectUnavailable()?'所选项目暂不可用，请在更多设置里重新选择。':options?.reason?.message??'先连接一个可用的执行者，并等附件上传完成。';render();return}
           // 分支名只收安全子集(与 daemon validBaseBranch 同一条):字母数字开头,只含 ._/-,不含 ..
           const base=state.target.kind==='project'?state.target.base:undefined
           if(base&&(!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(base)||base.includes('..')||base.includes('//')||/(\/|\.lock|\.)$/.test(base))){error='分支名格式不对：只能用字母、数字和 . _ / -，例如 feature/login。';render();return}
