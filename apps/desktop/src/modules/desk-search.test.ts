@@ -149,6 +149,27 @@ it('清除按钮清空搜索框并将焦点留在框内', async () => {
   expect(search.requests).toEqual([])
 })
 
+it('结果通过搜索框的方向键可达，搜索选项本身不占 Tab 位置', async () => {
+  const search = setup(async () => ({
+    places: [{ key: 'p:1111111111111111', name: '花园', line: null }],
+    hits: [],
+    messages: [],
+    tasks: [{ id: 'garden', title: '花园交办', path: '/offline/garden', providerId: 'codex', status: 'completed', createdAt: 1, updatedAt: 2 }],
+  }))
+  search.input('花园')
+  await vi.advanceTimersByTimeAsync(250)
+  const results = [...document.querySelectorAll<HTMLButtonElement>('[role=option]')]
+  expect(results.map(row => row.tabIndex)).toEqual([-1, -1])
+  const input = search.field()
+  input.focus()
+  for (const result of results) {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    expect(input.getAttribute('aria-activedescendant')).toBe(result.id)
+    expect(result.getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(input)
+  }
+})
+
 it('交办分页失败保留列表，重试成功后可按原页数和滚动位置返回', async () => {
   const first = { id: 'first', title: '花园交办', path: '/offline/garden', providerId: 'codex', status: 'completed', createdAt: 1, updatedAt: 2 }
   const older = { ...first, id: 'older', title: '早一些的花园交办', updatedAt: 1 }

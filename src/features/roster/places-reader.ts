@@ -35,6 +35,7 @@ export interface PlacesReaderDeps {
   noteDesktopSeen?: (id: string) => void
   mapTopics?: { db: Db; owner: () => string | null; makeResolver: MapTopicResolver }
   opinion?: (requestId: string) => PlaceOpinionT | undefined
+  terminalRequestId?: (sessionId: string) => string | null
   root?: (path: string | null | undefined) => string | null
 }
 
@@ -246,6 +247,9 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
         if (waiting?.requestId) Object.assign(waiting, deps.opinion?.(waiting.requestId))
         if (!waiting) continue
         const pending = waiting.kind === 'terminal' && waiting.sessionId ? waitingSources.sessions.get(waiting.sessionId)?.pending : undefined
+        const terminalRequestId = scope === 'operator' && pending && waiting.sessionId
+          ? deps.terminalRequestId?.(waiting.sessionId) : null
+        if (terminalRequestId) waiting.requestId = terminalRequestId
         if (typeof pending?.tool === 'string' && permissionToolAction(pending.tool, 'zh-Hans')) {
           place.line = waiting.summary = permissionWaitingTitle(PermissionDisplaySchema.safeParse(pending.display).data, pending.tool, pending.summary, 'zh-Hans')
         }

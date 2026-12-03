@@ -1,6 +1,6 @@
 // Dedicated-mini executor. The local entry only transports a bounded JSON request.
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdir, readFile, writeFile, realpath } from 'node:fs/promises'
+import { lstat, mkdir, readFile, writeFile, realpath, rm } from 'node:fs/promises'
 import { createWriteStream, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { jobLifecycle } from './macmini-job-lifecycle.mjs'
@@ -9,9 +9,23 @@ import { labHealth } from './macmini-lab-health.mjs'
 import { createServer } from 'node:net'
 import { basename, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { isInsideLab, miniConfiguration, assertLoopbackEndpoint, createOfflineSession, validateRequest, assertExpectedSource } from './macmini-ui-protocol.mjs'
+import { isInsideLab, miniConfiguration, assertLoopbackEndpoint, createOfflineSession, validateRequest, assertExpectedSource, usesDeskSnapshot, usesBrowserSourceSnapshot } from './macmini-ui-protocol.mjs'
 
 const textCommand = (file, args) => execFileSync(file, args, { encoding: 'utf8' }).trim()
+
+export function desktopQAConfig(qa, product) {
+  return {
+    ...qa,
+    build: { ...qa.build, beforeBuildCommand: 'bun scripts/prepare-cc-motion-native-qa.mjs --desk' },
+    app: {
+      ...qa.app,
+      windows: [{ ...product.app.windows[0], label: 'main', title: 'Tendhearth CC Desktop QA', url: 'index.html' }],
+      // Retain the locked Cargo feature while denying access to every host asset.
+      security: { ...qa.app.security, assetProtocol: { enable: true, scope: [] } },
+    },
+  }
+}
+
 export async function runRemote(inputStream, executorDir, lifecycle = jobLifecycle()) {
   lifecycle.onStop(() => inputStream.destroy?.())
   try { return await executeRemote(inputStream, executorDir, lifecycle) }
@@ -45,8 +59,16 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
   }
   // Appium and Playwright identify the lab by its configured prefix.
   const legacyLabPath = resolved => join(labHome, relative(realLabHome, resolved))
-  const root = await insideLab(request.command === 'browser' ? config.browserRoot ?? config.root : config.root)
-  const browserSnapshot = request.command === 'browser' && config.browserRoot ? JSON.parse(await readFile(join(root, 'snapshot.json'), 'utf8')) : null
+  const desk = usesDeskSnapshot(request.command)
+  const expectedSource = process.env.CC_UI_EXPECTED_SOURCE
+  const candidateBuild = request.command === 'production-build' && expectedSource !== undefined
+  if ((desk || candidateBuild) && (!config.browserRoot || expectedSource === undefined)) {
+    throw Error('Desktop candidate jobs require a verified browser snapshot and an expected source')
+  }
+  const usesBrowserRoot = usesBrowserSourceSnapshot(request.command, expectedSource)
+  const root = await insideLab(usesBrowserRoot ? config.browserRoot ?? config.root : config.root)
+  const nativeToolsRoot = desk || candidateBuild ? await insideLab(config.root) : root
+  const browserSnapshot = usesBrowserRoot && config.browserRoot ? JSON.parse(await readFile(join(root, 'snapshot.json'), 'utf8')) : null
   const project = await insideLab(join(root, 'project'))
   const runtime = await insideLab(config.runtime)
   const environment = {}
@@ -54,8 +76,8 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
     if (process.env[name]) environment[name] = process.env[name]
   }
   Object.assign(environment, {
-    PATH: `${root}/toolchain/bin:${mini.homeDir}/.cargo/bin:${mini.homeDir}/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
-    APPIUM_HOME: join(runtime, 'extensions'), CARGO_HOME: join(root, 'cargo-cache'),
+    PATH: `${nativeToolsRoot}/toolchain/bin:${mini.homeDir}/.cargo/bin:${mini.homeDir}/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
+    APPIUM_HOME: join(runtime, 'extensions'), CARGO_HOME: join(nativeToolsRoot, 'cargo-cache'),
     CARGO_TARGET_DIR: join(root, 'native-target'), CARGO_BUILD_JOBS: '2', CARGO_NET_OFFLINE: 'true',
     WECHAT_CC_NO_BUNDLE_MIGRATE: '1', PLAYWRIGHT_SHIM_PORT: '4198', CI: '1',
   })
@@ -114,7 +136,7 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
     ...machineGateOptions(), onAcquired: lifecycle.acquired, assertRunning: lifecycle.assertRunning })
   // A queued job must never execute a snapshot superseded while it waited.
   const selected = JSON.parse(await readFile(configPath, 'utf8'))
-  if (request.command === 'browser' && selected.browserRoot !== config.browserRoot) throw Error('Browser snapshot changed while queued; retry the lab entry')
+  if (usesBrowserRoot && selected.browserRoot !== config.browserRoot) throw Error('Browser snapshot changed while queued; retry the lab entry')
   if (request.command.startsWith('app-') && selected.appRoot !== config.appRoot) throw Error('App snapshot changed while queued; retry the lab entry')
   if (process.env.CC_UI_EXPECTED_SOURCE !== undefined) {
     const actual = request.command.startsWith('app-') ? JSON.parse(await readFile(join(executionRoot, 'snapshot.json'), 'utf8')).commit : browserSnapshot?.commit
@@ -248,12 +270,83 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
       }); break
       case 'embedded-build': result = await command('embedded-qa-build', mini.bun, ['run', '--cwd', 'apps/desktop', 'tauri', 'build',
         '--debug', '--features', 'qa-webdriver', '--bundles', 'app', '--no-sign', '--config', 'art/cc-v1/native-motion-qa/tauri.qa.json'], { extraEnv: { CI: 'true' } }); break
+      case 'embedded-desk-build': {
+        const receipt = join(root, 'embedded-desk-build.json')
+        await rm(receipt, { force: true })
+        const qa = JSON.parse(await readFile(join(project, 'apps/desktop/art/cc-v1/native-motion-qa/tauri.qa.json'), 'utf8'))
+        const tauri = join(project, 'apps/desktop/src-tauri')
+        const product = JSON.parse(await readFile(join(tauri, 'tauri.conf.json'), 'utf8'))
+        const config = desktopQAConfig(qa, product)
+        const cargoFiles = ['Cargo.toml', 'Cargo.lock'].map(name => join(tauri, name))
+        const original = await Promise.all(cargoFiles.map(path => readFile(path)))
+        result = await command('embedded-desk-build', mini.bun, ['run', '--cwd', 'apps/desktop', 'tauri', 'build',
+          '--debug', '--features', 'qa-webdriver', '--bundles', 'app', '--no-sign', '--config', JSON.stringify(config), '--', '--locked'],
+        { extraEnv: { CI: 'true' } })
+        for (const [i, path] of cargoFiles.entries()) {
+          if (!(await readFile(path)).equals(original[i])) throw Error(`Desktop QA build rewrote ${basename(path)}`)
+        }
+        const app = await insideLab(join(root, 'native-target/debug/bundle/macos/Tendhearth CC Motion QA.app'))
+        if (!isInsideLab(root, app)) throw Error('Desktop QA bundle leaves its snapshot')
+        const executable = textCommand('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', join(app, 'Contents/Info.plist')])
+        if (basename(executable) !== executable || !executable || executable === '.' || executable === '..') throw Error('Invalid QA executable name')
+        const binary = await insideLab(join(app, 'Contents/MacOS', executable))
+        if (!isInsideLab(join(app, 'Contents/MacOS'), binary)) throw Error('Desktop QA executable leaves its bundle')
+        const binaryHash = textCommand('/usr/bin/shasum', ['-a', '256', binary]).split(/\s+/)[0]
+        await writeFile(receipt, JSON.stringify({ commit: browserSnapshot.commit, tree: browserSnapshot.sourceTree, binaryHash }), { mode: 0o600 })
+        result = { ...result, receipt, source: browserSnapshot }
+        break
+      }
+      case 'embedded-desk': result = await command('embedded-desk', '/opt/homebrew/bin/node', [
+        executorDir ? join(executorDir, 'macmini-embedded-ui.mjs') : 'apps/desktop/scripts/macmini-embedded-ui.mjs', '--desk',
+      ], { extraEnv: { CC_UI_ARTIFACT_DIR: run, CC_UI_DESK_ROOT: root, CC_UI_DESK_SOURCE: browserSnapshot.commit } }); break
       // Build only: never launch this production-identity application on the mini.
       // Developer ID keys remain on the primary; updater/release signing is off.
-      case 'production-build': result = await command('production-app-build', mini.bun, ['run', '--cwd', 'apps/desktop', 'tauri', 'build',
-        '--bundles', 'app', '--no-sign', '--config', JSON.stringify({ bundle: { createUpdaterArtifacts: false } }), '--', '--locked'], {
-        extraEnv: { CI: 'true', WECHAT_CC_ATELIER_SD_CLI: join(root, 'public-inputs/sd-cli') },
-      }); break
+      case 'production-build': {
+        const tauri = join(project, 'apps/desktop/src-tauri')
+        const lockedInputs = ['Cargo.toml', 'Cargo.lock', 'generated/workbench-routes.json'].map(name => join(tauri, name))
+        const original = candidateBuild ? await Promise.all(lockedInputs.map(path => readFile(path))) : []
+        const sdCli = candidateBuild
+          ? await insideLab(join(nativeToolsRoot, 'public-inputs/sd-cli'))
+          : join(nativeToolsRoot, 'public-inputs/sd-cli')
+        result = await command('production-app-build', mini.bun, ['run', '--cwd', 'apps/desktop', 'tauri', 'build',
+          '--bundles', 'app', '--no-sign', '--config', JSON.stringify({ bundle: { createUpdaterArtifacts: false } }), '--', '--locked'], {
+          extraEnv: { CI: 'true', WECHAT_CC_ATELIER_SD_CLI: sdCli,
+            ...(candidateBuild ? { WECHAT_CC_VERIFIED_BUILD_SOURCE: browserSnapshot.commit } : {}) },
+        })
+        if (!candidateBuild) break
+        for (const [i, path] of lockedInputs.entries()) {
+          if (!(await readFile(path)).equals(original[i])) throw Error(`Desktop package build rewrote ${basename(path)}`)
+        }
+        const app = await insideLab(join(root, 'native-target/release/bundle/macos/Tendhearth CC.app'))
+        if (!isInsideLab(root, app)) throw Error('Desktop package leaves its snapshot')
+        const plist = (key) => textCommand('/usr/libexec/PlistBuddy', ['-c', `Print :${key}`, join(app, 'Contents/Info.plist')])
+        const identifier = plist('CFBundleIdentifier'), executable = plist('CFBundleExecutable'), version = plist('CFBundleShortVersionString')
+        if (identifier !== 'com.tendhearth.wechat-cc' || executable !== 'Tendhearth CC') throw Error('Unexpected production bundle identity')
+        const product = JSON.parse(await readFile(join(tauri, 'tauri.conf.json'), 'utf8'))
+        if (version !== product.version) throw Error('Desktop package version does not match the source')
+        const platform = JSON.parse(await readFile(join(tauri, 'tauri.macos.conf.json'), 'utf8'))
+        const contents = join(app, 'Contents/MacOS')
+        const hash = file => textCommand('/usr/bin/shasum', ['-a', '256', file]).split(/\s+/)[0]
+        const binaries = []
+        for (const name of [executable, ...platform.bundle.externalBin.map(path => basename(path))]) {
+          const path = join(contents, name)
+          if (!(await lstat(path)).isFile() || !isInsideLab(contents, await realpath(path))) throw Error(`Invalid bundled binary: ${name}`)
+          const architectures = textCommand('/usr/bin/lipo', ['-archs', path]).split(/\s+/)
+          if (!architectures.includes('arm64')) throw Error(`Bundled binary lacks Apple silicon: ${name}`)
+          binaries.push({ name, architectures, sha256: hash(path) })
+        }
+        const archive = join(run, 'Tendhearth-CC-unsigned.zip')
+        await command('production-app-archive', '/usr/bin/ditto', ['-c', '-k', '--keepParent', app, archive])
+        const receipt = join(run, 'production-package.json')
+        const packageProof = {
+          commit: browserSnapshot.commit, tree: browserSnapshot.sourceTree,
+          identifier, version, binaries, sdCliInputSha256: hash(sdCli),
+          archive, archiveSha256: hash(archive), developerIdSigned: false, launched: false,
+        }
+        await writeFile(receipt, JSON.stringify(packageProof, null, 2), { mode: 0o600 })
+        result = { ...result, receipt, package: packageProof }
+        break
+      }
       case 'native-smoke': case 'capture': result = await native(); break
     }
     await writeFile(join(run, 'result.json'), JSON.stringify({ ok: true, command: request.command, result }, null, 2))

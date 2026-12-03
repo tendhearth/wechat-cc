@@ -122,6 +122,14 @@
 #account-setting .setting-feedback:empty { display: none; }
 
 .settings-drawer .model-setting { grid-template-columns: minmax(0, 1fr) minmax(0, 64%); }
+#provider-model-settings { padding-top: var(--th-space-xs); }
+.model-manual, .model-feedback { grid-column: 1 / -1; }
+.model-feedback { display: flex; align-items: center; justify-content: flex-end; gap: var(--th-space-xs); }
+.model-feedback:not(:has([role="status"]:not(:empty), button:not([hidden]))) { display: none; }
+.model-feedback [role="status"] { font-size: var(--th-size-small); color: var(--th-ink-soft); text-align: right; }
+.model-manual:not([hidden]) { display: flex; justify-content: flex-end; gap: 8px; }
+.model-manual input { min-width: 0; padding: 5px 8px; }
+.model-manual button { flex: none; }
 .model-picker { position: relative; min-width: 0; }
 .model-picker .provider-switch { max-width: 100%; }
 .model-setting .provider-chip { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -401,6 +401,7 @@ const zh: Record<keyof typeof en, string> = {
   'account.tryLater': '请等一会儿再试。',
 
   'settings.title': '设置',
+  'settings.chatModel': '对话模型',
   'settings.language': '语言',
   'settings.languageSystem': '跟随系统',
   'settings.demo': '体验设计样稿',
@@ -785,7 +786,7 @@ const zh: Record<keyof typeof en, string> = {
   'chatModel.saved': '好了，下一句开始用它。',
   'chatModel.unknown': '到电脑上点一下接入。',
   'chatModel.failed': '没换成，稍后再试。',
-  'chatModel.unavailable': '暂时读不到，看看电脑开着没。',
+  'chatModel.unavailable': '暂时读不到电脑上的模型设置。',
   'chatModel.multi': '这条对话现在是多人模式（{mode}）；选一个就会改回单人。',
   'chatModel.scope': '只影响你和 CC 这条对话（微信里也是这条），不改全局设置，也不影响一起做的任务。',
   'chat.fileOpen': '打开文件 {name}',

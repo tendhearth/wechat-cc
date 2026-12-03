@@ -7,7 +7,7 @@
  */
 import { type InternalApiDeps, type RouteTable } from './types'
 import { loadAgentConfig, saveAgentConfig, modelForProvider, withModelForProvider } from '../../lib/agent-config'
-import { PROVIDER_IDS } from '../../lib/provider-ids'
+import { isKnownProviderId, PROVIDER_IDS } from '../../lib/provider-ids'
 import { CLI_SPECS, isCliId } from '../../domain/cli-upgrade/specs'
 
 const KNOWN_PROVIDERS: ReadonlySet<string> = new Set(PROVIDER_IDS)
@@ -69,16 +69,23 @@ export function daemonControlRoutes(deps: InternalApiDeps): RouteTable {
       if (settings && q.get('scope') === 'owner' && !owner) return { status: 404, body: { error: 'owner_conversation_unavailable' } }
       const provider = owner?.provider ?? (requested || cfg.provider)
       const solo = owner?.mode.kind === 'solo' ? owner.mode : null
-      const models = settings && q.get('status') !== '1' ? await catalog(provider) : undefined
+      const polling = q.get('status') === '1'
+      const models = settings && !polling ? await catalog(provider) : undefined
+      const providers = settings && !owner && !polling ? deps.llmRegistered?.().filter(id => KNOWN_PROVIDERS.has(id)) : undefined
+      const manual = settings && !owner && deps.manualModelSetting?.(provider)
       const providerModel = modelForProvider(loadAgentConfig(deps.stateDir), provider) ?? null
       const envModel = provider === 'codex' ? process.env.CODEX_MODEL || undefined : undefined
+      const inheritedModel = envModel ?? (settings && providerModel === null && isKnownProviderId(provider)
+        ? deps.currentModelFor?.(provider) : undefined)
       const state = settings ? changes.get(changeKey(provider, solo ? owner?.chatId : undefined)) : undefined
       return { status: 200, body: {
         provider, model: solo ? solo.model ?? null : providerModel,
-        ...(owner ? { scope: solo ? 'conversation' : 'owner-provider', chatId: owner.chatId, providerModel } : {}),
+        ...(owner ? { scope: solo ? 'conversation' : 'owner-provider', chatId: owner.chatId, providerModel: providerModel ?? inheritedModel ?? null } : {}),
         ...(models ? { catalog: models } : {}),
+        ...(providers ? { providers } : {}),
+        ...(manual ? { manual: true } : {}),
         ...(settings && isCliId(provider) ? { cliLabel: CLI_SPECS[provider].label } : {}),
-        ...(settings && envModel ? { defaultSource: 'CODEX_MODEL', defaultModel: envModel } : {}),
+        ...(settings && inheritedModel ? { defaultModel: inheritedModel, ...(envModel ? { defaultSource: 'CODEX_MODEL' } : {}) } : {}),
         ...(settings && !solo && !canFollowCliDefault(provider) ? { canClear: false } : {}),
         ...(state ? { change: state } : {}),
       } }
@@ -94,7 +101,7 @@ export function daemonControlRoutes(deps: InternalApiDeps): RouteTable {
       const model = typeof b.model === 'string' ? b.model.trim() : undefined
       const provider = typeof b.provider === 'string' && b.provider.trim() ? b.provider.trim() : loadAgentConfig(deps.stateDir).provider
       const scope = desktop ? b.scope : undefined
-      if (scope !== undefined && scope !== 'conversation' && scope !== 'owner-provider') {
+      if (scope !== undefined && scope !== 'conversation' && scope !== 'owner-provider' && scope !== 'provider') {
         return { status: 400, body: { error: 'invalid_model_scope' } }
       }
       if (!KNOWN_PROVIDERS.has(provider) && scope !== 'conversation') {
@@ -103,8 +110,11 @@ export function daemonControlRoutes(deps: InternalApiDeps): RouteTable {
       // Recheck the owner, provider and saved value after waiting for the native catalog.
       const readTarget = () => {
         const cfg = loadAgentConfig(deps.stateDir)
-        const owner = scope ? deps.ownerModelSettings?.() : null
-        if (scope) {
+        const ownerScoped = scope === 'conversation' || scope === 'owner-provider'
+        const owner = ownerScoped ? deps.ownerModelSettings?.() : null
+        if (scope === 'provider') {
+          if (b.provider !== provider || !deps.llmRegistered?.().includes(provider)) return null
+        } else if (ownerScoped) {
           if (!owner || owner.chatId !== b.chatId || owner.provider !== provider || (owner.mode.kind === 'solo') !== (scope === 'conversation')) return null
           if (owner.mode.kind === 'solo') {
             const { chatId, mode } = owner
@@ -127,8 +137,13 @@ export function daemonControlRoutes(deps: InternalApiDeps): RouteTable {
         const models = await catalog(provider)
         target = readTarget()
         if (!target) return { status: 409, body: { error: 'provider_changed' } }
-        if (model !== target.model && (!models || model === 'default' || !models.models.some(entry => entry.id === model))) {
-          return { status: models ? 400 : 503, body: { error: models ? 'model_not_in_catalog' : 'model_catalog_unavailable' } }
+        if (model !== target.model) {
+          const manual = scope === 'provider' && !models && deps.manualModelSetting?.(provider)
+          if (manual) {
+            if (!/^[a-z0-9][a-z0-9._:/\[\]=,+-]{0,199}$/i.test(model)) return { status: 400, body: { error: 'invalid_model_id' } }
+          } else if (!models || model === 'default' || !models.models.some(entry => entry.id === model)) {
+            return { status: models ? 400 : 503, body: { error: models ? 'model_not_in_catalog' : 'model_catalog_unavailable' } }
+          }
         }
       }
       if (model && (/\s/.test(model) || (!desktop && provider !== 'openai' && !/[0-9]/.test(model)))) {

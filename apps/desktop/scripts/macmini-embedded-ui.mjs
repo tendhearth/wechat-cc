@@ -5,13 +5,15 @@ import { mkdir, readFile, writeFile, realpath } from 'node:fs/promises'
 import { createWriteStream } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
-import { isInsideLab, miniConfiguration, assertEmbeddedEndpoint, createOfflineSession } from './macmini-ui-protocol.mjs'
+import { assertExpectedSource, isInsideLab, miniConfiguration, assertEmbeddedEndpoint, createOfflineSession } from './macmini-ui-protocol.mjs'
 
 const mini = miniConfiguration({ computerName: execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8' }).trim(),
   homeDir: homedir(), platformName: process.platform })
 const endpoint = assertEmbeddedEndpoint('http://127.0.0.1:4199')
 const lab = await realpath(mini.labHome)
-const root = await realpath(mini.root)
+const desk = process.argv[2] === '--desk'
+if (desk && (!process.env.CC_UI_DESK_ROOT || !process.env.CC_UI_DESK_SOURCE)) throw Error('Desktop QA snapshot identity is required')
+const root = await realpath(desk ? process.env.CC_UI_DESK_ROOT : mini.root)
 assert(isInsideLab(lab, root))
 const output = await realpath(process.env.CC_UI_ARTIFACT_DIR)
 assert(isInsideLab(join(root, 'artifacts'), output))
@@ -24,6 +26,15 @@ const name = info('CFBundleExecutable')
 assert(name && !name.includes('/') && name !== '.' && name !== '..')
 const executable = await realpath(join(app, 'Contents/MacOS', name))
 assert(isInsideLab(join(app, 'Contents/MacOS'), executable))
+const snapshot = desk ? JSON.parse(await readFile(join(root, 'snapshot.json'), 'utf8')) : null
+if (desk) {
+  const receipt = JSON.parse(await readFile(join(root, 'embedded-desk-build.json'), 'utf8'))
+  assertExpectedSource(process.env.CC_UI_DESK_SOURCE, snapshot.commit)
+  assert.equal(receipt.commit, snapshot.commit)
+  assert.equal(receipt.tree, snapshot.sourceTree)
+  const binaryHash = execFileSync('/usr/bin/shasum', ['-a', '256', executable], { encoding: 'utf8' }).split(/\s+/)[0]
+  assert.equal(receipt.binaryHash, binaryHash)
+}
 const stateRoot = join(output, 'app-state')
 const environment = { ...process.env, ...createOfflineSession({
   bundleId: info('CFBundleIdentifier'),
@@ -48,8 +59,8 @@ child.stdout.pipe(log, { end: false }); child.stderr.pipe(log, { end: false })
 let exit, spawnError, session
 child.once('exit', (code, signal) => { exit = { code, signal } })
 child.once('error', error => { spawnError = error })
-const report = { sourceCommit: execFileSync('/usr/bin/git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-  sourceDirty: Boolean(execFileSync('/usr/bin/git', ['status', '--porcelain'], { encoding: 'utf8' }).trim()),
+const report = { sourceCommit: snapshot?.commit ?? execFileSync('/usr/bin/git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+  ...(snapshot ? { sourceTree: snapshot.sourceTree } : { sourceDirty: Boolean(execFileSync('/usr/bin/git', ['status', '--porcelain'], { encoding: 'utf8' }).trim()) }),
   app, identifier: info('CFBundleIdentifier'), pid: child.pid, endpoint,
   input: 'synthetic WebKit DOM events and HTMLElement.click(); no hardware hit testing or global mouse input', checks: [] }
 
@@ -65,7 +76,7 @@ async function until(label, callback, timeout = 20000) {
   throw Error(`${label} timed out${failure ? ': ' + failure.message : ''}`)
 }
 
-try {
+async function run() {
   await until('Embedded service', async () => (await api('/status')).ready)
   const created = await api('/session', { capabilities: { alwaysMatch: {
     browserName: 'tauri', 'wdio:tauriServiceOptions': { windowLabel: 'main' },
@@ -106,6 +117,52 @@ try {
     const path = join(output, name + '.png')
     await writeFile(path, Buffer.from(await command('/screenshot'), 'base64'))
     return path
+  }
+  if (desk) {
+    await until('Desktop running in native WebKit', () => execute(
+      'return document.documentElement.dataset.mode==="dashboard" && Boolean(window.__ccDeskQAReceipt) && Boolean(window.__TAURI__)',
+    ))
+    const refused = await invoke('wechat_cli_json', { args: ['status'] })
+    assert.equal(refused.ok, false)
+    assert.match(refused.error, /CLI and daemon execution are disabled/)
+    const daemonRefused = await invoke('daemon_request', { method: 'GET', path: '/v1/model' })
+    assert.equal(daemonRefused.ok, false)
+    assert.match(daemonRefused.error, /Daemon requests are disabled/)
+    await click('.topbar-more > summary')
+    await click('#settings-open')
+    await until('Stored Agy model displayed', () => execute(`
+      const drawer = document.querySelector('#settings-drawer.is-open');
+      const model = drawer?.querySelector('#settings-model');
+      if (!model?.textContent.includes('Carbon')) return false;
+      // A locked console can pause WebKit's compositor clock mid-transition.
+      getComputedStyle(drawer).transform;
+      for (const animation of drawer.getAnimations()) animation.finish();
+      model.scrollIntoView({block:'nearest'});
+      const rect = model.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+    `))
+    await click('#settings-model')
+    await click('#model-menu [data-model="gemini-4-hydrogen-medium"]')
+    await until('New default confirmed', () => execute('return document.querySelector("#settings-model")?.textContent.includes("Hydrogen")'))
+    await screenshot('desktop-model')
+    await click('#settings-close')
+
+    await click('.conversation-add summary')
+    await click('.conversation-add-items button:first-child')
+    const retry = '.task-entry-dialog [data-entry-action="retry-options"]'
+    await until('Temporary entry outage can be retried', () => execute('return Boolean(document.querySelector(arguments[0]))', [retry]))
+    const original = '保留这份交办要求'
+    await execute('const input=document.querySelector(".task-entry-dialog textarea");input.value=arguments[0];input.dispatchEvent(new Event("input",{bubbles:true}));return true', [original])
+    await screenshot('desktop-entry-recovery')
+    await click(retry)
+    await until('Options reloaded and submission available', () => execute('const send=document.querySelector(".task-entry-dialog button[type=submit]");return Boolean(send && !send.disabled)'))
+    assert.equal(await execute('return document.querySelector(".task-entry-dialog textarea").value'), original)
+    assert.equal(await execute('return document.querySelector(".task-entry-dialog select[name=provider]").value'), 'codex')
+    report.desk = await execute('return window.__ccDeskQAReceipt()')
+    assert.deepEqual(report.desk, { modelChanges: [{ provider: 'agy', model: 'gemini-4-hydrogen-medium' }], entryReads: 2 })
+    report.checks.push('native CLI and daemon requests blocked', 'model changed through the real settings', 'options recovered with draft and Codex retained')
+    report.ok = true
+    return
   }
   await ready('main')
   report.startupRect = await command('/window/rect')
@@ -732,6 +789,9 @@ try {
   await until('Companion close control', async () => !(await command('/window/handles')).includes('companion'))
   for(const clip of ['celebrate','curiosity'])assert.equal(report.performances.visuals[clip]?.ok,true,report.performances.visuals[clip]?.error)
   report.ok = true
+}
+try {
+  await run()
 } catch (error) {
   report.ok = false; report.error = error.stack
   throw error

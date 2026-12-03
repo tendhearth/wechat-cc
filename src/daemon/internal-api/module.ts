@@ -123,6 +123,7 @@ export function internalApiModule(f: Foundation, standingGoalsForDevice: (device
         providerProbes: () => boot()?.providerProbes?.() ?? [],
         providerRefusals: () => f.providerRefusals.all(),
         outbound: () => wxLink.outboundHealth(),
+        currentModelFor: providerId => boot()?.currentModelFor?.(providerId),
         releaseSession: (k) => boot()?.sessionManager?.release(k) ?? Promise.resolve(),
         // 换模型时把该 provider 的会话存档行删掉:不删的话下一次 spawn 会 resume 回旧会话,新模型钉不上。
         async modelCatalog(providerId) {
@@ -131,6 +132,10 @@ export function internalApiModule(f: Foundation, standingGoalsForDevice: (device
           const owner = loadCompanionConfig(stateDir).default_chat_id ?? ownerChatId()
           const project = owner && live?.resolve(owner)
           return provider?.modelCatalog?.(project || { alias: 'model-settings', path: stateDir })
+        },
+        manualModelSetting(providerId) {
+          const provider = boot()?.registry.get(providerId)?.provider
+          return !!provider && !provider.modelCatalog
         },
         ownerModelSettings: () => {
           const live = boot()

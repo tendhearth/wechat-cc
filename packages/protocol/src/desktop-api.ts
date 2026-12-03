@@ -1743,6 +1743,11 @@ export const DaemonSessionsReleaseResponse = z.object({
 export const DaemonModelGetResponse = z.object({
   provider: z.string(), model: z.string().nullable(),
   catalog: EntryModelCatalog.optional(), cliLabel: z.string().optional(), canClear: z.literal(false).optional(),
+  providers: z.array(z.string()).optional(), manual: z.literal(true).optional(),
+  scope: z.enum(['conversation', 'owner-provider']).optional(), chatId: z.string().optional(),
+  providerModel: z.string().nullable().optional(),
+  defaultSource: z.literal('CODEX_MODEL').optional(), defaultModel: z.string().optional(),
+  change: z.union([z.object({ pending: z.literal(true) }), z.object({ error: z.literal('model_resume_clear_failed') })]).optional(),
 })
 
 // ── POST /v1/model ──
@@ -1750,9 +1755,10 @@ export const DaemonModelSetResponse = z.object({
   ok: z.literal(true),
   provider: z.string(),
   model: z.string().nullable(),
-  released: z.number(),
-  forgotten: z.number(),
-})
+}).and(z.union([
+  z.object({ pending: z.literal(true) }),
+  z.object({ released: z.number(), forgotten: z.number() }),
+]))
 
 // ── POST /v1/daemon/restart ──
 export const DaemonRestartResponse = z.object({ ok: z.literal(true), restarting: z.literal(true) })

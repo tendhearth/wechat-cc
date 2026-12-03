@@ -13,7 +13,7 @@ import './vendor-site'
 import { chmodSync, copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { sidecarNameFor } from '../../../src/lib/app-identity'
-import { sidecarNativePlugin, stageOrtFrameworks } from './sidecar-native'
+import { sidecarBuildCommit, sidecarNativePlugin, stageOrtFrameworks } from './sidecar-native'
 import { writeWorkbenchRoutes } from '../../../scripts/gen-routes'
 
 type Target = { bunTarget: string; rustTriple: string; extension?: string }
@@ -50,11 +50,12 @@ mkdirSync(dirname(output), { recursive: true })
 // 的输出 —— 没有 sha 就没法从输出里看出新构建到底起没起来。拿不到 sha(不在 git
 // 仓库里构建)不算失败,退回 `unknown`,产物照出。
 const buildSha = (() => {
+  let checkout = ''
   try {
     const r = Bun.spawnSync({ cmd: ['git', 'rev-parse', '--short', 'HEAD'], cwd: root, stdout: 'pipe', stderr: 'pipe' })
-    const sha = new TextDecoder().decode(r.stdout).trim()
-    return r.exitCode === 0 && /^[0-9a-f]{7,40}$/.test(sha) ? sha : 'unknown'
-  } catch { return 'unknown' }
+    if (r.exitCode === 0) checkout = new TextDecoder().decode(r.stdout).trim()
+  } catch { /* The verified source archive intentionally has no .git directory. */ }
+  return sidecarBuildCommit(checkout, process.env.WECHAT_CC_VERIFIED_BUILD_SOURCE)
 })()
 
 // 用 Bun.build 而不是 CLI:要插件(见 sidecar-native.ts —— onnxruntime 从 sidecar 旁边载入、sharp 换空壳)。

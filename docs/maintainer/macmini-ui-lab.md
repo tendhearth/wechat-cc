@@ -99,6 +99,8 @@ node apps/desktop/scripts/macmini-ui.mjs production-build
 
 `production-build` 仅在 mini 编译完整应用，不启动生产身份的程序。它关闭发布更新包与签名，只使用公开依赖和指定的公开 `sd-cli` 工具；不需要模型权重、私人插件或签名私钥。完整包回到主机后由整合者签名并核对身份，再走部署保护。
 
+从已推送的候选构建时，先用 `macmini-browser-snapshot.mjs after` 送入源码，再运行 `CC_UI_EXPECTED_SOURCE="$(git rev-parse HEAD)" node apps/desktop/scripts/macmini-ui.mjs production-build`。该命令核对源码提交、Cargo 锁和生成的路由表，检查生产包的版本、标识以及主程序和随包二进制的架构。产物目录中的 `production-package.json` 记录提交、文件摘要和待签名的 ZIP。未提供提交号的旧命令继续使用 lab 原有源码目录。
+
 ## 离线边界
 
 `embedded-build`、`embedded`、无界面浏览器、Rust 通过 mini 的 `offline-tests.sb` 运行，允许回环请求并拒绝外连。实际探针确认 `127.0.0.1` 可用，向保留的外部地址建立连接被系统以 EPERM 拒绝。依赖安装阶段只下载公开开发工具，测试阶段 Cargo 使用 `--offline --locked`。
@@ -114,6 +116,16 @@ node apps/desktop/scripts/macmini-ui.mjs production-build
 应用内驱动的鼠标事件是 `isTrusted=false` 的 DOM 事件，不产生 AppKit 原始鼠标事件。驱动返回成功不能证明原生窗口拖动；拖动回归必须独立读取实际窗口几何，并记录硬件输入覆盖范围。拖动回归另外通过 WebKit → Rust → AppKit 读取实际位移、尺寸、首次点击策略和关闭前的磁盘保存结果。2026-10-30 基线窗口未移动且原生 `acceptsFirstMouse=false`；修复后在未激活窗口上观察到 AppKit 位移 −80/+40 点，尺寸仍为 240×300，`acceptsFirstMouse=true`。这证明应用内拖动链路，硬件鼠标投递与跨屏捕获仍是覆盖边界。
 
 macOS 使用浏览器全局逻辑坐标的位移与原生窗口起点移动窗口，不再依赖经过异步 IPC 后的 `NSApp.currentEvent`。控制器串行等待原生位置确认，合并中途移动，松手保存实际位置；失焦、取消和控制按钮会结束当前手势。Windows/Linux 保留已有系统拖动。QA 页面只在测试包记录命令完成回执与界面就绪状态；普通构建没有这些标记。每次新开窗口都等待模块绑定结束，读就绪状态采用可恢复的幂等 WebKit 探针，拖动和写命令不自动重试。
+
+桌面设置与交办也可以用同一个独立 QA 身份验收。先把已推送的候选提交送进浏览器快照，再用同一提交运行原生构建与验收。
+
+```sh
+node apps/desktop/scripts/macmini-browser-snapshot.mjs after
+CC_UI_EXPECTED_SOURCE="$(git rev-parse HEAD)" node apps/desktop/scripts/macmini-ui.mjs embedded-desk-build
+CC_UI_EXPECTED_SOURCE="$(git rev-parse HEAD)" node apps/desktop/scripts/macmini-ui.mjs embedded-desk
+```
+
+这条路径在快照里构建，复用 lab 的公共工具与 Cargo 缓存，运行前核对源码提交、tree 和二进制。真实桌面页面使用合成 IPC，走一遍选择 Agy 模型和读取失败后重试交办选项。回执和截图位于该快照的 `artifacts`。覆盖的是原生 WKWebView 中的页面与 DOM 交互，锁屏时系统鼠标和键盘验收仍需另行执行。
 
 ## 外部桌面控制仍缺系统授权
 

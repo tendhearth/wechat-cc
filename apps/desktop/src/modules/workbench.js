@@ -86,6 +86,10 @@ function forkHtml(task, providers) {
   return `<p class="wb-worktree wb-fork"><label>同样的要求也交给 <select id="wb-fork-provider" aria-label="另一位执行者">${others.map(p => `<option value="${escapeWorkbenchHtml(p.id)}">${escapeWorkbenchHtml(p.displayName)}</option>`).join('')}</select></label><button type="button" class="wb-new" data-action="worktree-fork">另做一份</button><small>在另一个独立工作区里做，做完挑好的那份合回项目。</small></p>`
 }
 /** @typedef {{id:string,title:string,path:string,workspaceKind?:'managed'|'project',providerId:string,agents?:string[],origin?:string,status:string,createdAt:number,updatedAt:number,error:string|null,writerExit?:'alive'|'unconfirmed',worktree?:{base?:string,baseSha?:string,branch:string,projectPath:string,removed:boolean,merged?:boolean,port?:number,scripts?:import('./workbench-scripts-approve.js').ScriptsView},phase?:string,archivedAt?:number|null,canArchive?:boolean,pendingPermissionCount?:number,pendingQuestionCount?:number,waitingFor?:WaitingFor|null,importedOnly?:boolean,standingGoal?:boolean,summary?:string,runtime?:RuntimeSnapshot,networkSuspended?:{since:number}|null,until?:{command:string,maxRounds:number,rounds:number,status:'active'|'passed'|'exhausted'|'stopped',lastExit:number|null,stopReason:string|null}}} Task */
+/** @param {Task} task */
+function needsConnectionCheck(task) {
+  return task.archivedAt == null && (task.error === 'provider_auth_expired' || task.error === 'provider_auth_rejected')
+}
 /** @typedef {{id:string,type:'command'|'read'|'edit'|'search'|'tool'|'agent',status:'running'|'completed'|'failed'|'cancelled'|'interrupted',label:string,detail?:string,output?:string,parentId?:string,agentIds?:string[]}} WorkbenchActivity */
 /** @typedef {import('./reply-avatar.js').ReplyAttribution & {id:string,taskId:string,kind:'user'|'text'|'tool_call'|'system'|'error',text:string,createdAt:number,attachments?:import('./workbench-attachments.js').Attachment[],sourceId?:string|null,runId?:string,turnId?:string,activity?:WorkbenchActivity,errorCode?:'execution_model_unsupported',diagnostic?:string}} WorkbenchEvent */
 /** @typedef {{id:string,taskId:string,name:string,mime:string,size:number,sha256:string,createdAt:number,approvedAt:number|null}} Artifact */
@@ -116,7 +120,7 @@ function providerLabel(p) {
 /** @typedef {{artifactId:string,paths:string[],comment?:string,notice?:string,restartToken?:string,asLesson?:boolean}} ReviewReturnOpen */
 /** @typedef {{tasks:Task[],providers:Provider[],defaultProvider:string|null,canWechat:boolean,nativeResume?:NativeResume|null,historyProviders?:string[],agentNames?:Record<string,string>,replyAgentNames?:Record<string,string>,selectedId:string|null,loadingId?:string|null,detail:Detail|null,standingGoals?:boolean,goalHistory?:boolean,standingGoal?:Awaited<ReturnType<typeof readStandingGoal>>|null,selectedArtifactId:string|null,error:string,detailDisconnected?:boolean,preview:Preview,previewOpen?:boolean,listStatus?:string,listProject?:string,query?:TaskQuery,page?:TaskPage,projects?:Array<{id:string,name:string,path:string,providerId:string}>,projectProviders?:Record<string,string>,loadingMore?:boolean,newScope?:string,version?:number,reviews?:ReviewTurn[],reviewsLoaded?:boolean,reviewsSignature?:string,reviewsError?:boolean,reviewReturnOpen?:ReviewReturnOpen|null,reviewReturnResult?:import('./workbench-review-panel.js').ReviewReturnResult|null,rewindOpen?:import('./workbench-rewind.js').RewindOpen|null,rewindRestoreConfirm?:boolean,lineSelect?:import('./workbench-review-panel.js').LineSelect|null,lineCompose?:import('./workbench-review-panel.js').LineCompose|null,commentsSend?:import('./workbench-review-panel.js').CommentsSend|null}} WorkbenchState */
 /** @typedef {import('./workbench-window-state.js').Draft} Draft */
-/** @typedef {{invokeWorkbenchApi:(method:'GET'|'POST',path:string,body?:Record<string,unknown>)=>Promise<unknown>,invoke?:(command:string,args:Record<string,unknown>)=>Promise<unknown>,pollMs?:number,confirmUnattended?:()=>Promise<boolean>,confirmScripts?:(config:import('./workbench-scripts-approve.js').ScriptsConfig)=>Promise<boolean>,onMatterViewed?:(task:Task)=>void,onTaskNavigation?:()=>void,onOpenSearchTask?:(id:string,standingGoal?:boolean)=>Promise<void>,deskSearch?:ReturnType<typeof import('./desk-search.js').createDeskSearch>,preserveNavigationFocus?:()=>boolean,onDelegate?:(draft:import('./task-entry.js').Draft)=>Promise<import('./task-entry.js').EntryResult|null>}} WorkbenchDeps */
+/** @typedef {{invokeWorkbenchApi:(method:'GET'|'POST',path:string,body?:Record<string,unknown>)=>Promise<unknown>,invoke?:(command:string,args:Record<string,unknown>)=>Promise<unknown>,pollMs?:number,confirmUnattended?:()=>Promise<boolean>,confirmScripts?:(config:import('./workbench-scripts-approve.js').ScriptsConfig)=>Promise<boolean>,onMatterViewed?:(task:Task)=>void,onTaskNavigation?:()=>void,onOpenConnectionChecks?:(returnToTask:()=>HTMLElement|null)=>void,onOpenSearchTask?:(id:string,standingGoal?:boolean)=>Promise<void>,deskSearch?:ReturnType<typeof import('./desk-search.js').createDeskSearch>,preserveNavigationFocus?:()=>boolean,onDelegate?:(draft:import('./task-entry.js').Draft)=>Promise<import('./task-entry.js').EntryResult|null>}} WorkbenchDeps */
 /** @typedef {{path:string,text:string,providerId?:string}} IncomingDraft */
 
 // 一件事都没改过的任务:签名从一开始就是「空」,免得第一次拉回来白重画一整页。
@@ -234,7 +238,11 @@ function renderTaskControlsBase(status, continuation, archivedAt,native,live) {
 /** @param {string} status @param {Continuation} [continuation] @param {number|null} [archivedAt] @param {{requiresClose:boolean,decision?:NativeResume|null,providerName?:string}} [native] @param {{taskId:string,runId?:string,inputMode?:'steer'|'send'|'queue',runtime?:RuntimeSnapshot,busy?:boolean,error?:string,providerId?:string,providerName?:string}} [live] @param {Draft} [draft] @param {string} [attachmentError] */
 export function renderTaskControls(status,continuation,archivedAt,native,live,draft,attachmentError='') {
   const who=escapeWorkbenchHtml(live?.providerName??native?.providerName??live?.providerId??'执行者')
-  const html=renderTaskControlsBase(status,continuation,archivedAt,native,live).replace(/(<label[^>]*for="wb-followup-text"[^>]*>)[^<]*/g,`$1对 ${who} 说…`).replace(/placeholder="[^"]*"/g,`placeholder="对 ${who} 说…"`).replace('<textarea',AGENTS.agentAvatarsHtml(live?.providerId?[live.providerId]:[])+'<textarea').replace('</textarea>','</textarea>'+renderAttachmentComposer(draft,attachmentError))
+  const avatars=AGENTS.agentAvatarsHtml(live?.providerId?[live.providerId]:[])
+  const html=renderTaskControlsBase(status,continuation,archivedAt,native,live)
+    .replace(/<label[^>]*for="wb-followup-text"[^>]*>[^<]*<\/label>/,()=>`<label class="wb-recipient" for="wb-followup-text">${avatars ? `<span aria-hidden="true">${avatars}</span>` : ''}<span>对 ${who} 说</span></label>`)
+    .replace(/placeholder="对 [^"]* 说…"/g,'placeholder="写下补充…"')
+    .replace('</textarea>','</textarea>'+renderAttachmentComposer(draft,attachmentError))
   return draft?.attachments?.some(a=>a.status!=='ready')?html.replace(/type="submit"(?! disabled)/g,'type="submit" disabled'):html
 }
 
@@ -391,8 +399,35 @@ export function renderWorkbench(state, interactions, draft, attachmentError='',e
   const otherId = 'wb-other-projects'
   const otherList = otherProjects.length ? `<details id="${otherId}" class="wb-other-projects" data-sidebar-disclosure${query.q || executionView.sidebarDisclosures?.get(otherId) ? ' open' : ''}><summary>其他项目 <small>${otherProjects.length}</small></summary><div>${otherProjects.map(project => `<section class="wb-project wb-project-empty"><h3 title="${escapeWorkbenchHtml(project.path)}">${escapeWorkbenchHtml(project.label)}</h3><button type="button" class="wb-new wb-project-new" data-action="task-entry" data-project-path="${escapeWorkbenchHtml(project.path)}" aria-label="在 ${escapeWorkbenchHtml(project.label)} 交办">＋ 交办</button></section>`).join('')}</div></details>` : ''
   const taskList = visibleProjects.length || otherProjects.length || attentionTasks.length ? attentionList + visibleProjects.map(renderProject).join('') + otherList : `<p class="wb-empty-copy">${listEmptyCopy}${state.error && !detail ? ' <button class="wb-new wb-list-retry" type="button" data-action="refresh" hidden>重新读取</button>' : ''}</p>`
-  // 「一件事」:在桌面露过面的对话(主人跟 CC 说的那条)也在这张列表里,排在任务上面。
-  const listControls = `<div class="wb-list-controls"><label>项目<select id="wb-filter-project"><option value="">所有项目</option><option value="__managed__"${state.listProject==='__managed__'?' selected':''}>随手交办</option>${(state.projects??[]).map(project=>`<option value="${escapeWorkbenchHtml(project.path)}"${state.listProject===project.path?' selected':''}>${escapeWorkbenchHtml(project.name)}</option>`).join('')}</select></label><label>状态<select id="wb-filter-status"><option value="">所有状态</option>${Object.entries(STATUS_WORDS).map(([key,label])=>`<option value="${key}"${state.listStatus===key?' selected':''}>${escapeWorkbenchHtml(label)}</option>`).join('')}</select></label><form id="wb-search-form" class="wb-search"><label class="wb-sr-only" for="wb-search">搜索任务名称、文件夹或任务编号</label><input id="wb-search" name="q" type="search" maxlength="200" placeholder="搜索任务或项目" value="${escapeWorkbenchHtml(query.q)}"><button class="wb-new" type="submit" aria-label="搜索任务">搜索</button></form><div class="wb-list-filters">${query.archived === 'only' ? '<button class="wb-new" type="button" data-action="toggle-archived" aria-pressed="true">返回任务</button>' : ''}${query.q ? '<button class="wb-new" type="button" data-action="clear-search">清除搜索</button>' : ''}<details id="wb-list-more" class="wb-list-more" data-sidebar-disclosure${executionView.sidebarDisclosures?.get('wb-list-more') ? ' open' : ''}><summary>更多</summary><div><button type="button" class="wb-new" data-action="add-project">添加项目</button>${query.archived === 'only' ? '' : '<button class="wb-new" type="button" data-action="toggle-archived" aria-pressed="false">已归档的任务</button>'}${state.historyProviders?.length?'<button class="wb-new" type="button" data-action="native-history">导入已有会话</button>':''}</div></details></div>${query.archived === 'only' ? '<p class="wb-archive-label">已归档的任务</p>' : ''}</div>`
+  const listControls = `<div class="wb-list-controls">
+    <form id="wb-search-form" class="wb-search">
+      <label class="wb-sr-only" for="wb-search">搜索任务名称、文件夹或任务编号</label>
+      <input id="wb-search" name="q" type="search" maxlength="200" placeholder="搜索任务或项目" value="${escapeWorkbenchHtml(query.q)}">
+      <button class="wb-new" type="submit" aria-label="搜索任务">搜索</button>
+    </form>
+    <label><span>项目</span><select id="wb-filter-project">
+      <option value="">所有项目</option>
+      <option value="__managed__"${state.listProject === '__managed__' ? ' selected' : ''}>随手交办</option>
+      ${(state.projects ?? []).map(project => `<option value="${escapeWorkbenchHtml(project.path)}"${state.listProject === project.path ? ' selected' : ''}>${escapeWorkbenchHtml(project.name)}</option>`).join('')}
+    </select></label>
+    <label><span>状态</span><select id="wb-filter-status">
+      <option value="">所有状态</option>
+      ${Object.entries(STATUS_WORDS).map(([key,label]) => `<option value="${key}"${state.listStatus === key ? ' selected' : ''}>${escapeWorkbenchHtml(label)}</option>`).join('')}
+    </select></label>
+    <div class="wb-list-filters">
+      ${query.archived === 'only' ? '<button class="wb-new" type="button" data-action="toggle-archived" aria-pressed="true">返回任务</button>' : ''}
+      ${query.q ? '<button class="wb-new" type="button" data-action="clear-search">清除搜索</button>' : ''}
+      <details id="wb-list-more" class="wb-list-more" data-sidebar-disclosure${executionView.sidebarDisclosures?.get('wb-list-more') ? ' open' : ''}>
+        <summary>更多</summary>
+        <div>
+          <button type="button" class="wb-new" data-action="add-project">添加项目</button>
+          ${query.archived === 'only' ? '' : '<button class="wb-new" type="button" data-action="toggle-archived" aria-pressed="false">已归档的任务</button>'}
+          ${state.historyProviders?.length ? '<button class="wb-new" type="button" data-action="native-history">导入已有会话</button>' : ''}
+        </div>
+      </details>
+    </div>
+    ${query.archived === 'only' ? '<p class="wb-archive-label">已归档的任务</p>' : ''}
+  </div>`
   const pagination = state.page?.hasMore ? `<button type="button" class="wb-new wb-load-more" data-action="load-more"${state.loadingMore ? ' disabled' : ''}>${state.loadingMore ? '正在加载…' : '加载更早的任务'}</button>` : ''
   const messageContext = workbenchMessageContext(state)
   const { helper, handoffs } = messageContext
@@ -451,7 +486,7 @@ export function renderWorkbench(state, interactions, draft, attachmentError='',e
       disclosureId: permissionControlId(permission.taskId, permission.id, 'operation'),
     })
     const snapshotNotice = permission.showSnapshotNotice === true ? `<div class="approval-meta wb-permission-snapshot">${PERMISSION_SNAPSHOT_NOTICE}</div>` : ''
-    return `<article class="wb-permission"><div><span class="wb-permission-tool">${escapeWorkbenchHtml(permissionActionZh(display.body, permission.tool, helper, permission.mcp))}</span>${operation}${renderPermissionScripts(permission.scripts,permission.taskId,permission.id)}${snapshotNotice}${permission.rememberRule ? `<p class="approval-meta">${escapeWorkbenchHtml(permission.rememberRule)}</p>` : ''}<time>${escapeWorkbenchHtml(time(permission.createdAt))}</time></div>${permission.canDenyWithReason===true?`<label>拒绝理由（选填）<textarea id="${permissionControlId(permission.taskId,permission.id,'denial-reason')}" data-denial-reason="${escapeWorkbenchHtml(permission.id)}" maxlength="2000" aria-label="拒绝理由（选填）"></textarea></label>`:''}<div class="wb-permission-actions">${['deny-permission','allow-permission',...(permission.canAllowTask?['allow-task-permission']:[]),...(permission.rememberRule?['remember-permission']:[])].map(action=>`<button id="${permissionControlId(permission.taskId,permission.id,action)}" class="wb-btn${action==='allow-permission'?' wb-btn-primary':''}" type="button" data-action="${action}" data-owner-task="${escapeWorkbenchHtml(permission.taskId)}" data-request-id="${escapeWorkbenchHtml(permission.id)}">${action==='remember-permission'?'以后这类都不用问':action==='allow-task-permission'?'本任务同命令都允许':action==='allow-permission'?'允许这一步':'先不做'}</button>`).join('')}</div></article>`
+    return `<article class="wb-permission" id="${permissionControlId(permission.taskId,permission.id,'card')}" tabindex="-1"><div><span class="wb-permission-tool">${escapeWorkbenchHtml(permissionActionZh(display.body, permission.tool, helper, permission.mcp))}</span>${operation}${renderPermissionScripts(permission.scripts,permission.taskId,permission.id)}${snapshotNotice}${permission.rememberRule ? `<p class="approval-meta">${escapeWorkbenchHtml(permission.rememberRule)}</p>` : ''}<time>${escapeWorkbenchHtml(time(permission.createdAt))}</time></div>${permission.canDenyWithReason===true?`<label>拒绝理由（选填）<textarea id="${permissionControlId(permission.taskId,permission.id,'denial-reason')}" data-denial-reason="${escapeWorkbenchHtml(permission.id)}" maxlength="2000" aria-label="拒绝理由（选填）"></textarea></label>`:''}<div class="wb-permission-actions">${['deny-permission','allow-permission',...(permission.canAllowTask?['allow-task-permission']:[]),...(permission.rememberRule?['remember-permission']:[])].map(action=>`<button id="${permissionControlId(permission.taskId,permission.id,action)}" class="wb-btn${action==='allow-permission'?' wb-btn-primary':''}" type="button" data-action="${action}" data-owner-task="${escapeWorkbenchHtml(permission.taskId)}" data-request-id="${escapeWorkbenchHtml(permission.id)}">${action==='remember-permission'?'以后这类都不用问':action==='allow-task-permission'?'本任务同命令都允许':action==='allow-permission'?'允许这一步':'先不做'}</button>`).join('')}</div></article>`
   }).join('')}</section>` : ''
   const listedArtifacts = promoteArtifacts ? [...(detail?.artifacts ?? [])].sort((a,b) => Number(reviewIds.has(a.id)) - Number(reviewIds.has(b.id))) : detail?.artifacts ?? []
   const artifacts = listedArtifacts.length ? listedArtifacts.map(artifact => `<button type="button" class="wb-artifact ${artifact.id === state.selectedArtifactId ? 'is-selected' : ''}" data-artifact-id="${escapeWorkbenchHtml(artifact.id)}"><span>${escapeWorkbenchHtml(artifactDisplayName(artifact.name))}</span><small>${/\.preview\.json$/i.test(artifact.name) ? '网页预览' : `${escapeWorkbenchHtml((artifact.size / 1024).toFixed(1))} KB · ${artifact.approvedAt ? '已确认' : '待确认'}`}</small></button>`).join('') : ''
@@ -488,7 +523,7 @@ export function renderWorkbench(state, interactions, draft, attachmentError='',e
     ${queuedGuidance}
     ${renderWorkbenchInputs(detail.task.id, detail.inputs ?? [], interactions,!!detail.runtime?.retained)}
     ${renderQuotaHandoff(detail,state.providers,executionView.quotaAttempt)}
-    ${detail.task.error&&detail.task.error!=='rewind_needs_owner'&&(!detail.quotaHandoff||!['provider_quota_exhausted','provider_rate_limited'].includes(detail.task.error)) ? `<div class="wb-error" role="alert">${modelErrorInTimeline?'':escapeWorkbenchHtml(executionErrorMessage(detail.task.error)??detail.task.error)}${detail.task.error==='execution_model_unsupported'&&!executionDisabled?'<button type="button" class="wb-new" data-action="choose-task-model">为这件事选择模型</button>':''}${writerExitHtml(detail.task)}</div>` : ''}
+    ${detail.task.error&&detail.task.error!=='rewind_needs_owner'&&(!detail.quotaHandoff||!['provider_quota_exhausted','provider_rate_limited'].includes(detail.task.error)) ? `<div class="wb-error" role="alert">${modelErrorInTimeline?'':escapeWorkbenchHtml(executionErrorMessage(detail.task.error)??detail.task.error)}${detail.task.error==='execution_model_unsupported'&&!executionDisabled?'<button type="button" class="wb-new" data-action="choose-task-model">为这件事选择模型</button>':''}${needsConnectionCheck(detail.task)?'<button type="button" class="wb-new" data-action="open-connection-checks">打开连接检查</button>':''}${writerExitHtml(detail.task)}</div>` : ''}
     ${reviewHtml}
     ${promoteArtifacts ? '' : artifactHtml}
     ${earlierHtml}` : !state.loadingId && state.projects && !activeProject && state.newScope !== 'new:add-project' && !draft?.text.trim() ? `
@@ -1027,6 +1062,9 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     const focused = activeField
       ? { id: activeField.id, start: 'selectionStart' in activeField ? activeField.selectionStart : null, end: 'selectionEnd' in activeField ? activeField.selectionEnd : null }
       : null
+    const focusedDecision = document.activeElement instanceof Element
+      && root.contains(document.activeElement) && document.activeElement.matches?.('.wb-permission[id], .wb-question-form[id]')
+      ? document.activeElement.id : ''
     const focusedDisclosure = document.activeElement instanceof Element
       ? document.activeElement.closest('summary')?.parentElement?.id
       : null
@@ -1070,7 +1108,7 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     const nextPermissionSignature = permissionSignatureFor(state)
     const sameScope = renderedScope === scopeFor(state)
     if (!sameScope) { releaseHostedPreview(); attachmentPreviewRequest++; attachmentPreviewCleanup?.() }
-    const discoverOutcome = sameScope && pendingOutcomeDiscovery.has(nextScope) && contentScroll === pendingOutcomeDiscovery.get(nextScope) && !focused && !focusedDisclosure && !hasLiveTimelineInteraction(root)
+    const discoverOutcome = sameScope && pendingOutcomeDiscovery.has(nextScope) && contentScroll === pendingOutcomeDiscovery.get(nextScope) && !focused && !focusedDisclosure && !focusedDecision && !hasLiveTimelineInteraction(root)
     const timelineReading = sameScope ? captureTimelineReading(root) : null
     const questionPanelScroll = root.querySelector('.wb-questions')?.scrollTop ?? 0
     const nextDraft=pageDrafts.get(nextScope),providerId=state.detail?.task.providerId??nextDraft.providerId??state.defaultProvider??'',path=state.detail?.task.path??nextDraft.path
@@ -1158,6 +1196,10 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     const searchField = focused && ['wb-search', 'wb-filter-project', 'wb-filter-status'].includes(focused.id) && wideSearchVisible()
     const nextFocus = focused && (sameScope || searchField) ? input(focused.id) : null
     if(permissionFocus&&sameScope)restorePermissionFocus(root,permissionFocus)
+    else if (focusedDecision && sameScope) {
+      const card = document.getElementById(focusedDecision)
+      if (card && root.contains(card)) card.focus({ preventScroll: true })
+    }
     else if (focusedPreviewAction && sameScope) /** @type {HTMLElement|null} */ (root.querySelector(`.wb-artifact-panel [data-action="${focusedPreviewAction}"]`))?.focus({preventScroll:true})
     else if (nextFocus) { nextFocus.focus({ preventScroll: true }); if (focused && focused.start !== null && focused.end !== null && 'setSelectionRange' in nextFocus) nextFocus.setSelectionRange(focused.start, focused.end) }
   } })
@@ -1774,6 +1816,14 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
       showReadingNotice()
       return
     }
+    if (action === 'open-connection-checks') {
+      const task = controller.state.detail?.task
+      if (!task || !needsConnectionCheck(task)) return
+      event.stopPropagation()
+      deps.onOpenConnectionChecks?.(() => alive && controller.state.detail?.task.id === task.id
+        ? root.querySelector('button[data-action="open-connection-checks"]') : null)
+      return
+    }
     if(action==='parallel-open'&&target.dataset.parallelTask)return openTask(target.dataset.parallelTask)
     if(action==='quota-handoff-open'&&target.dataset.quotaTask)return openTask(target.dataset.quotaTask)
     if(action==='quota-handoff'){
@@ -1850,9 +1900,12 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     if ((action === 'allow-permission' || action === 'deny-permission' || action === 'allow-task-permission' || action === 'remember-permission') && target.dataset.requestId) {
       const field = /** @type {HTMLTextAreaElement|null} */ (root.querySelector('[data-denial-reason="'+target.dataset.requestId+'"]'))
       const reason = action === 'deny-permission' ? field?.value.trim() : ''
-      return mutate(V1.workbench.permission, { id: controller.state.selectedId, requestId: target.dataset.requestId, decision: action === 'allow-task-permission' ? 'allow_task' : action === 'deny-permission' ? 'deny' : 'allow', ...(action === 'remember-permission' ? {remember:true} : {}), ...(reason ? {reason} : {}) }, undefined, result => {
+      const id = controller.state.selectedId
+      return mutate(V1.workbench.permission, { id, requestId: target.dataset.requestId, decision: action === 'allow-task-permission' ? 'allow_task' : action === 'deny-permission' ? 'deny' : 'allow', ...(action === 'remember-permission' ? {remember:true} : {}), ...(reason ? {reason} : {}) }, undefined, result => {
         const rule = /** @type {{rule?:string}} */ (result).rule
-        if (rule) showToast(`好，${rule}。`)
+        if (controller.state.selectedId !== id) return
+        showToast(rule ? `好，${rule}。` : action === 'deny-permission' ? '已选择先不做'
+          : action === 'allow-task-permission' ? '已允许这项任务中的同类命令' : '已允许这一步')
       })
     }
     if (action === 'copy-wechat-command' && controller.state.selectedId) { try { await navigator.clipboard.writeText(`任务 ${controller.state.selectedId}`) } catch { fail(new Error('复制不了，请手动选中任务编号。')) } return }

@@ -2,7 +2,7 @@
 import {V1,v1} from '../daemon-client.js'
 import {showWorkDetail} from './conversation-work-detail.js'
 import {setWorkbenchDocked} from './workbench.js'
-/** @typedef {{kind:'matter'|'terminal',id:string}} DockItem */
+/** @typedef {import('./desk-history.js').DeskDetail & {requestId?:string}} DockItem */
 /** @param {{aside:HTMLElement,layer:HTMLElement,call:(method:any,path:string,body?:any)=>Promise<any>,openTask:(id:string)=>Promise<void>,wide:()=>boolean,onExpand?:(item:DockItem)=>Promise<unknown>|void,onChange?:(id:string|null)=>void,onClose?:()=>void,onUserClose?:()=>void}} o */
 export function createRosterDock({aside,layer,call,openTask,wide,onExpand,onChange,onClose,onUserClose}) {
  const doc=aside.ownerDocument,view=doc.defaultView
@@ -46,7 +46,7 @@ export function createRosterDock({aside,layer,call,openTask,wide,onExpand,onChan
     await openTask(item.id)
    }else{
     const host=doc.createElement('div');host.className='roster-terminal';dock.append(host)
-    const cleanup=await showWorkDetail(call,detail,host)
+    const cleanup=await showWorkDetail(call,detail,host,undefined,item.requestId)
     if(!alive||generation!==ticket){cleanup?.();return}dispose=cleanup
    }
    if(!alive||generation!==ticket)return
@@ -99,5 +99,5 @@ export function createRosterDock({aside,layer,call,openTask,wide,onExpand,onChan
   if(target instanceof HTMLElement){event.preventDefault();target.focus()}
  }
  back.onclick=()=>{close();onUserClose?.()};expand.onclick=()=>void unfold();view?.addEventListener('resize',resize);doc.addEventListener('keydown',keys)
- return {open,close,item:()=>current,current:()=>current?.id??null,destroy(){close();alive=false;clearInterval(timer);dock.removeEventListener('click',heavy,true);view?.removeEventListener('resize',resize);doc.removeEventListener('keydown',keys);home.remove()}}
+ return {open,close,item:()=>current?{kind:current.kind,id:current.id}:null,current:()=>current?.id??null,destroy(){close();alive=false;clearInterval(timer);dock.removeEventListener('click',heavy,true);view?.removeEventListener('resize',resize);doc.removeEventListener('keydown',keys);home.remove()}}
 }

@@ -50,6 +50,7 @@ describe('connectionsView(与手机 /connections 同一套规则)', () => {
     expect(v.recent).toEqual([{ matterId: 'm1', title: '作品集', when: '9月29日' }])
     expect(v.outputs).toEqual([{ matterId: 'm1', name: 'a.png', when: '9月28日' }])
     const st = connectionsView(s, { stale: true })
+    expect(st.headline.text).toBe('连接情况暂时未更新')
     expect([st.headline.dot, ...st.sources.map(x => x.dot), ...st.computers.map(x => x.dot)]).toEqual(['unknown', 'unknown', 'unknown'])
     expect(st.computers[0]!.detail).toBe('上次连上时在线')
   })
@@ -78,6 +79,7 @@ describe('mountNowConnections', () => {
     await c.refresh()
     expect(h.querySelectorAll('.dot.ok')).toHaveLength(0)
     expect(h.querySelector('.nc-stale')!.textContent).toContain('12:00')
+    expect(h.querySelector('.nc-headline-text')!.textContent).toBe('连接情况暂时未更新')
     expect(h.textContent).toContain('微信聊天记录')
   })
   it('重新打开时上次拉取超过 30 秒 ⇒ 先压灰(不显示旧的绿),拉到新的再按真数据(终审 M2)', async () => {
@@ -117,7 +119,7 @@ describe('capabilities (2026-10-06)', () => {
         { id: 'brain', name: '大脑', state: 'ok', code: 'brain.ok', reason: '在用 Claude。', action: { label: 'x', where: 'settings' } },
       ] } as never
     const v = connectionsView(s)
-    expect(v.headline).toEqual({ dot: 'bad', text: '1 件事要你处理' })
+    expect(v.headline).toEqual({ dot: 'bad', text: '1 个连接问题' })
     expect(v.capabilities.map((c: { dot: string }) => c.dot)).toEqual(['bad', 'warn', 'ok'])
     expect(v.capabilities[0]!.action).toMatchObject({ url: 'x-apple.systempreferences:x' })
     expect(v.capabilities[2]!.action).toBeNull()
@@ -215,7 +217,7 @@ it('puts only owner actions under the attention count and keeps healthy sources 
   ] })
   await mountNowConnections({ host, call: vi.fn().mockResolvedValue(data) }).refresh()
   const attention = host.querySelector('.nc-needs-you')!
-  expect(attention.querySelector('summary')?.textContent).toBe('1 件事要你处理')
+  expect(attention.querySelector('summary')?.textContent).toBe('1 个连接问题')
   expect(attention.querySelectorAll('.nc-row')).toHaveLength(1)
   expect(attention.textContent).toContain('请重新扫码')
   expect(attention.textContent).not.toContain('知识库')
