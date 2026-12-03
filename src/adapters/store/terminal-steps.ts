@@ -8,11 +8,12 @@ import { STEP_KEY_PREFIX, type TerminalReadState, type TerminalStepStore, type T
  */
 export function makeFirstTerminalMessageReader(db: Db) {
   // Keep "go test" and "继续检查" as the owner's title. Only whole, standalone
-  // replies are skipped, so the indexed scan stops at the first concrete turn.
+  // replies and the generic heading of old imported summaries make poor titles.
   const first = db.query<{ text: string }, [string]>(`
     SELECT COALESCE(json_extract(payload_json, '$.full'), json_extract(payload_json, '$.text')) AS text
     FROM matter_items
     WHERE matter_id=? AND kind='user_message' AND json_type(payload_json, '$.text')='text'
+      AND instr(text, 'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion') != 1
       AND lower(trim(text, char(9,10,13,32,12288) || '。.!！…')) NOT IN (
         '', 'continue', 'go', 'ok', 'okay', '继续', '接着做', '好', '好的',
         '好，做', '好的，做', '好，继续', '好的，继续'

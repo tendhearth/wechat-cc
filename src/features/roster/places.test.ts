@@ -377,6 +377,9 @@ it('页签标题取第一句有内容的原话，压成一行并按字符截断�
     for (const prompt of ['  ', 'Continue!', '继续。', 'go', '好的，继续']) {
       add(first.id, 'user_message', { text: prompt })
     }
+    add(first.id, 'user_message', {
+      text: 'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\nSummary: an old session',
+    })
     add(empty.id, 'user_message', { text: 'continue' })
     add(first.id, 'user_message', { text: '短摘要', full: '  第一行\n\t第二行   ' + '🐈'.repeat(55) + '末尾' })
     add(first.id, 'user_message', { text: '主人的第二句' })
