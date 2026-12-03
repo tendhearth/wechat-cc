@@ -52,7 +52,7 @@ test('desktop WebKit uses the product geometry with only the isolated QA applica
   const config = desktopQAConfig(qa, product)
   expect(config.identifier).toBe('com.tendhearth.cc-motion-qa-20261029')
   expect(config.app.windows).toEqual([{ ...product.app.windows[0], label: 'main', title: 'Tendhearth CC Desktop QA', url: 'index.html' }])
-  expect(config.app.security.assetProtocol).toEqual({ enable: false, scope: [] })
+  expect(config.app.security.assetProtocol).toEqual({ enable: true, scope: [] })
   expect(config.bundle.externalBin).toEqual([])
 })
 
