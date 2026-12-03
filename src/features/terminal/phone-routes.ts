@@ -57,12 +57,12 @@ export function terminalOwnerHandlers(deps: TerminalPhoneRoutesDeps): Record<str
           ok: true,
           items: r.items.map(({ full: stored, id: itemId, ...i }) => {
             const text = cut(i.text, Math.min(ACTIVITY_TEXT_MAX, max))
-            const expanded = full === '1' && i.kind !== 'step' && stored ? cut(stored, max) : undefined
+            const expanded = full === '1' && (i.kind !== 'step' || i.notice) && stored ? cut(stored, max) : undefined
             return {
               ...i, text,
               ...(paged ? { id: itemId } : {}),
               ...(i.detail ? { detail: cut(i.detail, full === '1' ? Math.min(DETAIL_MAX, max * 3) : max * 3) } : {}),
-              ...(expanded && expanded.length > text.length ? { full: expanded } : {}),
+              ...(expanded && (i.notice || expanded.length > text.length) ? { full: expanded } : {}),
             }
           }),
           ...(paged ? { earlier: r.earlier ?? null } : {}),

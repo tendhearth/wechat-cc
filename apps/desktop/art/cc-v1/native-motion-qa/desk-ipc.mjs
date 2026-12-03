@@ -5,6 +5,12 @@ let model = initialModel
 let entryReads = 0
 const modelChanges = []
 const id = 'qa-owner'
+const day = 86_400_000
+const now = Date.now()
+const sessions = [
+  { sessionId: 'qa-review-40', matterId: 'dead0040', agent: 'codex', title: '提交外测审核', updatedAt: now - day },
+  { sessionId: 'qa-review-37', agent: 'claude', title: '查询审核', updatedAt: now - 9 * day },
+].map(session => ({ ...session, status: 'replied', endedAt: null }))
 
 const doctor = {
   ready: true, runtime: 'source', wslDetected: false, stateDir: '/qa/synthetic',
@@ -17,8 +23,8 @@ const doctor = {
   userNames: { [id]: 'QA owner' }, nextActions: [], expiredBots: [],
 }
 
-function read(path) {
-  switch (path) {
+function read(url) {
+  switch (url.pathname) {
     case '/v1/model':
       return {
         provider: 'agy', model, canClear: false, providers: ['agy'],
@@ -36,7 +42,31 @@ function read(path) {
     case '/v1/workbench':
       return { tasks: [], projects: [], providers: [], defaultProvider: 'codex' }
     case '/v1/places':
-      return { places: [] }
+      return { version: 'desk-qa-v2', places: [{ key: 'p:0000000000000001', name: 'melu',
+        line: null, status: 'replied', moving: false, waiting: null, unseen: false, updatedAt: now - day,
+        sessions, sessionIds: sessions.map(s => s.sessionId), matterIds: ['dead0040'], messageIds: [],
+        recap: { source: 'cc', sessionId: sessions[0].sessionId, text: 'build 40 已提交外测审核。',
+          at: now - day, awayFrom: now - 2 * day },
+      }] }
+    case '/v1/matter':
+      return url.searchParams.get('id') === 'dead0040' ? {
+        matter: { id: 'dead0040', kind: 'terminal', title: '外测审核' },
+        bindings: ['qa-review-notes', 'qa-review-40'].map(surfaceKey => ({ surface: 'cli', surfaceKey })),
+        items: [], turns: [],
+      } : {}
+    case '/v1/cli/sessions':
+      return { ok: true, sessions: sessions.map(s => ({ session_id: s.sessionId, source: s.agent,
+        status: 'idle', pending: null, stale: false, live_window: true, last_event_at: s.updatedAt })) }
+    case '/v1/cli/activity': {
+      const source = sessions.find(s => s.sessionId === url.searchParams.get('session_id'))
+      if (!source) return { ok: false, error: 'not_found' }
+      const old = source.agent === 'claude'
+      return { ok: true, earlier: null, items: [
+        ...(old ? [{ id: 's1', kind: 'step', notice: 'claude_compaction', text: 'Claude 恢复了上下文',
+          full: '<system-reminder>测试恢复记录</system-reminder>', at: source.updatedAt }] : []),
+        { id: 's2', kind: 'said', text: old ? 'build 37 还在等审核。' : 'build 40 已提交。', at: source.updatedAt },
+      ] }
+    }
     case '/v1/companion/presence':
       return { presence: 'ok', activity: { kind: 'idle' }, news: { unread: 0 } }
     default:
@@ -52,7 +82,7 @@ export async function invoke(command, args = {}) {
   if (command !== 'daemon_request') throw Error('Command unavailable in desktop QA')
   const url = new URL(args.path, 'http://127.0.0.1')
   if (url.origin !== 'http://127.0.0.1') throw Error('Unexpected desktop QA route origin')
-  if (args.method === 'GET') return read(url.pathname)
+  if (args.method === 'GET') return read(url)
   if (args.method === 'POST' && url.pathname === '/v1/model' && url.searchParams.get('settings') === '1') {
     const choice = JSON.parse(args.body)
     if (choice.provider === 'agy' && choice.model === allowedModel && (choice.scope === undefined || choice.scope === 'provider')) {

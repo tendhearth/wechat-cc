@@ -563,3 +563,136 @@ it('until is dropped when the independent workspace is unticked', async () => {
   dialog.submit(); await settle(); await pending
   expect(drafts.at(-1)).not.toHaveProperty('until')
 })
+
+it('终端新交办可改摘录和执行者，按完整目录定位，同名的其他目录需重新选择', async () => {
+  const {createTaskEntry} = await import('./task-entry.js')
+  const {placeKey} = await import('../../../../src/features/roster/places-reader')
+  const catalog = options()
+  catalog.providers.push({...catalog.providers[0]!, id:'agy', displayName:'Agy'})
+  const entry = createTaskEntry({invokeWorkbenchApi: api(async (_method, path) => path.endsWith('/entry-options') ? catalog : undefined), storage})
+  const previous = entry.open({text:'CC 草稿'})
+  await settle()
+  dialog.edit('text', 'CC 私下改过的要求')
+  dialog.click('cancel')
+  await previous
+  const terminal = {sessionId:'history', placeKey:placeKey('/projects/example')}
+  const preview = entry.open({text:'来自这次会话的摘录', terminal})
+  await vi.waitFor(() => expect(dialog.innerHTML).toContain('项目：同名项目'))
+  expect(dialog.innerHTML).toContain('新交办')
+  expect(dialog.innerHTML).toContain('交给 Codex 接着做')
+  expect(dialog.innerHTML).not.toContain('CC 私下改过的要求')
+  expect(drafts).toHaveLength(0)
+  dialog.edit('text','只带我改过的那段摘录')
+  dialog.choose('provider','agy')
+  expect(dialog.innerHTML).toContain('交给 Agy 接着做')
+  dialog.submit()
+  await preview
+  expect(drafts[0]).toMatchObject({text:'只带我改过的那段摘录', providerId:'agy', target:{kind:'project',projectId:catalog.projects[0]!.id}})
+  expect(drafts[0]).not.toHaveProperty('context')
+
+  const other = entry.open({text:'另一次会话', terminal:{sessionId:'elsewhere',placeKey:placeKey('/other/example')}})
+  await vi.waitFor(() => expect(dialog.innerHTML).toContain('选择新交办的位置'))
+  dialog.submit()
+  await settle()
+  expect(drafts).toHaveLength(1)
+  dialog.click('cancel')
+  await other
+  const back = entry.open({text:''})
+  await settle()
+  expect(dialog.innerHTML).toContain('CC 私下改过的要求')
+  dialog.click('cancel')
+  await back
+})
+
+it('关闭未读到选项的终端预览再开，会核对出处目录才允许交办', async () => {
+  const {createTaskEntry} = await import('./task-entry.js')
+  let finish!: (value: ReturnType<typeof options>) => void
+  const opts = options()
+  let reads = 0
+  const entry = createTaskEntry({storage, invokeWorkbenchApi:api(async (_method, path) => {
+    if (!path.endsWith('/entry-options')) return
+    if (++reads === 1) return new Promise<typeof opts>(resolve => { finish = resolve })
+    return opts
+  })})
+  const draft = {text:'旧会话的发言', terminal:{sessionId:'old',placeKey:'p:0000000000000000'}}
+  const first = entry.open(draft)
+  dialog.click('cancel')
+  await first
+  const next = entry.open(draft)
+  await settle()
+  finish(opts)
+  await vi.waitFor(() => expect(dialog.innerHTML).toContain('选择新交办的位置'))
+  dialog.submit()
+  await settle()
+  expect(drafts).toHaveLength(0)
+  expect(dialog.innerHTML).toContain('选择新交办的位置')
+  dialog.click('cancel')
+  await next
+})
+
+it.each(['provider','project','attachment','until','untouched'])('终端已经出现新发言，重开仍保存草稿中手选的 %s', async edit => {
+  const {createTaskEntry} = await import('./task-entry.js')
+  const {createWorkbenchAttachments} = await import('./workbench-attachments.js')
+  const {placeKey} = await import('../../../../src/features/roster/places-reader')
+  const key = 'cc.task-entry.window.v1:terminal:terminal'
+  const terminal = {sessionId:'terminal',placeKey:placeKey('/projects/example')}
+  let attachments!: ReturnType<typeof createWorkbenchAttachments>
+  const opts = options()
+  opts.providers.push({...opts.providers[0]!, id:'agy', displayName:'Agy'})
+  const instance = () => createTaskEntry({storage,createAttachments:deps =>
+    (attachments=createWorkbenchAttachments({...deps,encode:async ()=>'aGVsbG8='})),invokeWorkbenchApi:api(async (_method,path,body) => {
+    if (path.endsWith('/entry-options')) return opts
+    if (path.endsWith('/attachment')) return {attachment:{id:body!.id,name:body!.name,mime:body!.mime,size:5,sha256:'1'.repeat(64)}}
+  })})
+  const oldText = '截至周一的摘录', newText = '截至周二的摘录'
+  const initial = instance().open({terminal,text:oldText})
+  await vi.waitFor(() => expect(dialog.innerHTML).toContain('项目：同名项目'))
+  const draftId = JSON.parse(storage.getItem(key)!).draftId
+  if (edit==='provider') dialog.choose('provider','agy')
+  if (edit==='project') dialog.choose('project','managed')
+  if (edit==='attachment') await attachments.add('entry:'+draftId, [new File(['hello'],'notes.txt',{type:'text/plain'})])
+  if (edit==='until') {
+    dialog.event('change',{name:'isolation',checked:true})
+    dialog.choose('until','bun run check')
+    dialog.choose('untilRounds','5')
+  }
+  dialog.click('cancel')
+  await initial
+  const next = instance().open({terminal,text:newText})
+  const wanted = edit==='untouched'?newText:oldText
+  expect(dialog.innerHTML).toContain(wanted)
+  if (edit==='attachment') expect(dialog.innerHTML).toContain('notes.txt')
+  await vi.waitFor(() => expect(dialog.innerHTML).toContain('交给 '+(edit==='provider'?'Agy':'Codex')+' 接着做'))
+  dialog.submit()
+  await next
+  expect(drafts).toHaveLength(1)
+  expect(drafts[0]).toMatchObject({text:wanted,providerId:edit==='provider'?'agy':'codex',
+    target:edit==='project'?{kind:'managed'}:{kind:'project',projectId:opts.projects[0]!.id}})
+  expect(drafts[0]?.draftId).toBe(draftId)
+  if (edit==='attachment') expect(drafts[0]?.attachmentIds).toHaveLength(1)
+  if (edit==='until') expect(drafts[0]?.until).toEqual({command:'bun run check',maxRounds:5})
+})
+
+it('同终端有新摘录时，重试未知结果仍发送同一份请求', async () => {
+  const {createTaskEntry} = await import('./task-entry.js')
+  const entry = createTaskEntry({storage,invokeWorkbenchApi:api(async (_method,path,body)=>{
+    if (path==='/v1/matter/create'){
+      drafts.push(structuredClone(body!))
+      if (drafts.length===1)throw Error('transport_timeout')
+      return result(body!.requestId)
+    }
+  })})
+  const terminal={sessionId:'wait',placeKey:'p:0000000000000000'}
+  const first=entry.open({terminal,text:'原摘录'})
+  await vi.waitFor(()=>expect(dialog.innerHTML).toContain('选择新交办的位置'))
+  dialog.choose('project','managed')
+  dialog.submit();await settle()
+  dialog.click('cancel');await first
+  const next=entry.open({terminal,text:'最新摘录'})
+  await settle()
+  expect(dialog.innerHTML).toContain('重试原请求')
+  expect(dialog.innerHTML).not.toContain('最新摘录')
+  dialog.submit();await next
+  expect(drafts).toHaveLength(2)
+  expect(drafts[1]).toEqual(drafts[0])
+})

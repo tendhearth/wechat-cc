@@ -66,6 +66,71 @@ it('点一行打开它并记成看过，再点仍选中同一地方', async () =
   expect(row().getAttribute('aria-pressed')).toBe('true')
 })
 
+it('小结日期打开写下它的会话，项目行仍按原选择打开；刷新保留键盘焦点', async () => {
+  const recap = { source: 'cc', text: 'build 40 等待审核', at: NOW - 2 * 86400000, awayFrom: NOW - 3 * 86400000, sessionId: 'build40' }
+  const sessions = ['build37', 'build40'].map(sessionId => ({ sessionId, agent: 'codex', status: 'replied', updatedAt: NOW, endedAt: null }))
+  const p = place('melu', { moving: true, sessions, recap })
+  let version = '1'
+  const { onSelect, onOpen } = mount(() => ({ places: [p], version }))
+  await strip!.refresh()
+  const link = () => document.querySelector<HTMLButtonElement>('button[data-place-recap]')!
+  const row = () => document.querySelector<HTMLButtonElement>('.place-row')!
+  expect(link()).not.toBeNull()
+  expect(link().closest('.place-row')).toBeNull()
+  expect(link().textContent).toBe('周一')
+  expect(link().title).toBe('查看这条小结所在的会话')
+  row().click()
+  expect(onSelect).toHaveBeenLastCalledWith(p)
+  expect(onOpen).not.toHaveBeenCalled()
+  link().click()
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'terminal', id: 'build40', recapPlaceKey: p.key })
+  link().focus()
+  version = '2'
+  await strip!.refresh()
+  expect(document.activeElement).toBe(link())
+
+  p.sessions = [sessions[0]]
+  version = '3'
+  await strip!.refresh()
+  expect(link()).toBeNull()
+  expect(document.activeElement).toBe(row())
+  expect(row().querySelector('.place-time')?.textContent).toBe('周一')
+})
+
+it('小结不变时，隔天再看仍显示正确的日期', async () => {
+  const at = new Date('2026-11-16T15:00:00').getTime()
+  let now = new Date('2026-11-17T20:00:00').getTime()
+  const p = place('melu', {
+    recap: { source:'cc', text:'在等审核', at, awayFrom:at, sessionId:'review' },
+    sessions: [{ sessionId:'review', agent:'codex', status:'replied', updatedAt:at, endedAt:null }],
+  })
+  let changed = true
+  mount(() => changed ? { places:[p], version:'v1' } : { notModified:true }, { now:() => now })
+  await strip!.refresh()
+  expect(document.querySelector('[data-place-recap]')?.textContent).toBe('昨天')
+  changed = false
+  now += 86400000
+  await strip!.refresh()
+  expect(document.querySelector('[data-place-recap]')?.textContent).toBe('周一')
+})
+
+it('小结没有可确认的出处或快照离线时只读；窄窗保留原来的项目时间', () => {
+  const recap = { source: 'cc', text: '在等审核', at: NOW - 2 * 86400000, awayFrom: NOW }
+  const s = { sessionId:'source', agent:'codex', status:'replied', updatedAt:NOW, endedAt:null }
+  const render = (source: string | undefined, sessions: typeof s[], stale = false, recapDates = true) => {
+    const p = place('melu', { moving:true, sessions, recap:{ ...recap, sessionId:source } })
+    document.body.innerHTML = renderPlacesHtml([p], { selected:p.key, stale, now:NOW, recapDates })
+  }
+  for (const [id, list, stale] of [[undefined, [s], false], ['source', [], false], ['source', [s], true]] as const) {
+    render(id, [...list], stale)
+    expect(document.querySelector('[data-place-recap]')).toBeNull()
+    expect(document.querySelector('.place-time')?.textContent).toBe('周一')
+  }
+  render('source', [s], false, false)
+  expect(document.querySelector('[data-place-recap]')).toBeNull()
+  expect(document.querySelector('.place-time')?.textContent).toBe('现在')
+})
+
 it('坐回来:点一行记成看过这个地方;选着时它又动了再记一次;没动不重复记', async () => {
   let data = { places: [place('rici'), place('melu')], version: 'v1' }
   const { calls } = mount(() => data)

@@ -9,9 +9,10 @@
  * 不把几十 MB 的老记录整份导进来(钩子的回包有时限)。
  */
 import { closeSync, openSync, readSync, statSync } from 'node:fs'
-import { STEP_KEY_PREFIX, type TerminalStepPayload, type TerminalStepPage, type TerminalStepStore, type TerminalStepWrite } from '../../ports/terminal-steps'
+import { basename } from 'node:path'
+import { STEP_KEY_PREFIX, type TerminalReadState, type TerminalStepPayload, type TerminalStepPage, type TerminalStepStore, type TerminalStepWrite } from '../../ports/terminal-steps'
 import type { TerminalEventIn, TerminalTurnLog } from '../../ports/terminal-turns'
-import { feedActivity } from './cli-activity'
+import { ACTIVITY_TEXT_MAX, claudeCompaction, feedActivity } from './cli-activity'
 
 export const STEPS_FIRST_READ = 256 * 1024
 export const STEPS_JUMP = 4 * 1024 * 1024
@@ -27,7 +28,7 @@ export interface TerminalSteps {
    */
   view(s: TerminalSessionRef, max: number): TerminalStepPayload[]
   page(s: TerminalSessionRef, limit: number, before?: string): TerminalStepPage | null
-  storedPage(sessionId: string, limit: number, before?: string): TerminalStepPage | null
+  storedPage(sessionId: string, limit: number, before?: string, localClaudePath?: string): TerminalStepPage | null
 }
 
 /** 看的时候要的那几样(登记处的 CliSessionInfo 都有):建那件事要 source / cwd / 机器。 */
@@ -48,6 +49,39 @@ const wholeLine = (b: Buffer): boolean => {
   try { return typeof JSON.parse(t) === 'object' } catch { return false }
 }
 const KIND: Record<TerminalStepPayload['kind'], TerminalStepWrite['kind']> = { you: 'user_message', said: 'agent_message', step: 'tool_call' }
+
+// Before the provenance flag was stored, Claude summaries had the same shape as owner prompts.
+// The wording only locates candidates. Check that exact JSONL record before changing the display.
+function recoverClaudePrompt(state: () => TerminalReadState | null, read: typeof readBytes, sessionId: string, path: string) {
+  let window: { start: number; bytes: Buffer } | undefined
+  return (key: string, prompt: TerminalStepPayload): TerminalStepPayload | undefined => {
+    if (prompt.at === null || !prompt.text.startsWith('This session is being continued from a previous conversation')) return
+    const position = /^t:(\d+):(\d+):0$/.exec(key)
+    if (!position) return
+    const source = state()
+    const offset = Number(position[2])
+    if (!source || source.path !== path || Number(position[1]) !== source.gen || offset >= source.offset) return
+    try {
+      // Keep one bounded read for neighboring rows in this page. A missing/rotated/oversize line stays as saved.
+      const cached = window && offset >= window.start ? window.bytes.subarray(offset - window.start) : undefined
+      let bytes = cached
+      if (!bytes?.length || (bytes.indexOf(0x0a) < 0 && offset + bytes.length < source.offset)) {
+        bytes = read(source.path, offset, Math.min(offset + STEPS_FIRST_READ, source.offset))
+        window = { start: offset, bytes }
+      }
+      const newline = bytes.indexOf(0x0a)
+      const record = JSON.parse((newline < 0 ? bytes : bytes.subarray(0, newline)).toString('utf8'))
+      if (!record || typeof record !== 'object') return
+      // Old Claude files can omit sessionId. Its canonical <session-id>.jsonl filename is the fallback.
+      if (record.sessionId === undefined ? basename(path) !== sessionId + '.jsonl' : record.sessionId !== sessionId) return
+      const notice = claudeCompaction(record)
+      if (!notice?.full || notice.at !== prompt.at) return
+      const short = notice.full.length > ACTIVITY_TEXT_MAX ? notice.full.slice(0, ACTIVITY_TEXT_MAX - 1) + '…' : notice.full
+      if (prompt.text !== short || (prompt.full !== undefined && prompt.full !== notice.full)) return
+      return { ...notice, full: prompt.full ?? prompt.text }
+    } catch { return undefined }
+  }
+}
 
 export function makeTerminalSteps(deps: {
   store: TerminalStepStore
@@ -99,7 +133,7 @@ export function makeTerminalSteps(deps: {
         return item ? { ref: p[0], item, keepOutput: p[1] } : null
       },
     }, from)
-    const writes: TerminalStepWrite[] = [...dirty].map(([key, item]) => ({ key, kind: KIND[item.kind], status: item.error ? 'failed' : 'completed', payload: item as unknown as Record<string, unknown> }))
+    const writes: TerminalStepWrite[] = [...dirty].map(([key, item]) => ({ key, kind: item.notice ? 'system' : KIND[item.kind], status: item.error ? 'failed' : 'completed', payload: item as unknown as Record<string, unknown> }))
     store.apply(matterId, writes, { path, offset: Math.min(size, from + lastNl + 1), gen, pending })
     return true
   }
@@ -121,13 +155,18 @@ export function makeTerminalSteps(deps: {
       const id = refresh(s)
       return id ? store.recent(id, max).map(({ full: _full, ...item }) => item as unknown as TerminalStepPayload) : []
     },
-    storedPage(sessionId, limit, before) {
+    storedPage(sessionId, limit, before, localClaudePath) {
       const id = store.matterOf(sessionId)
-      return id ? store.page(id, limit, before, true) : before === undefined ? { items: [], earlier: null } : null
+      if (!id) return before === undefined ? { items: [], earlier: null } : null
+      const recover = localClaudePath ? recoverClaudePrompt(() => store.readState(id), read, sessionId, localClaudePath) : undefined
+      return store.page(id, limit, before, true, recover)
     },
     page(s, limit, before) {
       const id = refresh(s)
-      return id ? store.page(id, limit, before) : before === undefined ? { items: [], earlier: null } : null
+      if (!id) return before === undefined ? { items: [], earlier: null } : null
+      const recover = s.source === 'claude' && s.transcript_path
+        ? recoverClaudePrompt(() => store.readState(id), read, s.session_id, s.transcript_path) : undefined
+      return store.page(id, limit, before, false, recover)
     },
   }
 }

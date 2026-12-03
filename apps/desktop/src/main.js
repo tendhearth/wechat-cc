@@ -168,9 +168,12 @@ function openThing({place,item,direct}, terminal) {
 let preserveNavigationFocus = false
 /** @type {(() => void)|undefined} */ let restoreDeskConversation
 
-/** @param {DeskDetail} item @param {string} [requestId] */
-async function openDeskDetail(item, requestId) {
-  const destination = findThing(item)
+/** @param {DeskDetail} item @param {string} [requestId] @param {string} [recapPlaceKey] */
+async function openDeskDetail(item, requestId, recapPlaceKey) {
+  const place = recapPlaceKey && deskPlaces?.places().find(p => p.key === recapPlaceKey && p.recap?.sessionId === item.id)
+  const source = place && thingThread?.terminalSource(place,item.id)
+  if (recapPlaceKey && !source) return
+  const destination = place && source ? {place,item:source} : findThing(item)
   if (destination) {
     openThing(destination)
     document.getElementById('thing-name')?.focus({preventScroll:true})
@@ -2064,7 +2067,7 @@ function mountDeskHistory(strip, signal) {
       }
       const next = strip.places().find(p => p.key === place)
       if (!next) return false
-      const item = detail && thingThread?.find(next,detail)
+      const item = detail?.kind === 'terminal' ? thingThread?.terminalSource(next,detail.id) : detail && thingThread?.find(next,detail)
       if (detail && !item) return false
       thingThread?.forgetView(next.key)
       if (item) openThing({place:next,item})
@@ -2470,7 +2473,7 @@ async function boot() {
         if (document.body.dataset.pane !== 'thing') { rosterDock?.close(); switchPane('thing') }
         thingThread?.open(place)
       },
-      onOpen:({kind,id,requestId})=>openDeskDetail({kind,id},requestId),
+      onOpen:({kind,id,requestId,recapPlaceKey})=>openDeskDetail({kind,id},requestId,recapPlaceKey),
       // 左栏和收起按钮共用 CC 的等待计数。
       onPlaces:places=>{
         updateConversationPlaces(places)
@@ -2489,7 +2492,7 @@ async function boot() {
     if (threadRoot && matterLayer instanceof HTMLElement) {
       const original = document.createComment('工作台详情原位')
       matterLayer.before(original)
-      thingThread = mountThingThread({root:threadRoot,call:invokeWorkbenchApi,focusEnabled:!mock,
+      thingThread = mountThingThread({root:threadRoot,call:invokeWorkbenchApi,focusEnabled:!mock,onDelegate:deps.onDelegate,
         openTask:async (id,host)=>{
           rosterDock?.close()
           host.append(matterLayer)

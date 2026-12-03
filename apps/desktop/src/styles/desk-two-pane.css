@@ -176,6 +176,24 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   opacity: 0;
 }
 [data-desk-wide] .place:is(:hover, [data-selected="true"]) .place-time { opacity: 1; }
+/* The span reserves the date's column. Its sibling button owns the pointer and keyboard target. */
+[data-desk-wide] .place-time[aria-hidden] { visibility: hidden; }
+[data-desk-wide] .place-recap-link {
+  position: absolute;
+  inset: 1px 29px auto auto;
+  min-height: 27px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: var(--th-radius-control);
+  background: transparent;
+  color: var(--th-ink-soft);
+  font: inherit;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+[data-desk-wide] .place-recap-link:is(:hover, :focus-visible) { text-decoration: underline; }
+[data-desk-wide] .place-recap-link:focus-visible { outline: 2px solid var(--th-accent); }
 [data-desk-wide] .place .place-line {
   grid-area: 2 / 2 / auto / -1;
   margin-inline: 10px -22px; /* 菜单只占标题行的右侧。 */
@@ -774,6 +792,7 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   overflow: auto;
   font-family: var(--th-font-mono);
 }
+[data-desk-wide] .thing-context pre { max-height: 16em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 [data-desk-wide] .thing-step-peek { margin: 0; }
 [data-desk-wide] .thing-waiting:not([hidden]) { max-height: none; padding-block: 4px; }
 [data-desk-wide] .thing-waiting .desk-waiting-card {
@@ -811,6 +830,11 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   font-size: 13px;
 }
 [data-desk-wide] .thing-compose-status button { margin-inline-start: auto; }
+[data-desk-wide] .thing-handoff {
+  order: 2;
+  margin-inline-start: 8px;
+  font: 400 12.5px/1.6 var(--th-font-desk-ui);
+}
 [data-desk-wide] .thing-compose .converse-recipient { display: inline-flex; align-items: center; gap: 6px; }
 [data-desk-wide] .thing-compose textarea {
   min-width: 0;

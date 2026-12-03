@@ -4,6 +4,39 @@ import { mountTerminalThread } from './terminal-thread.js'
 import { mountThingThread } from './thing-thread.js'
 import type { Place } from './thing-thread-model.js'
 
+it('恢复摘要独立折叠、只展开已保存的纯文字，轮询后仍展开；同文的主人消息照常出现', async () => {
+  const host = document.createElement('section')
+  document.body.replaceChildren(host)
+  const body = '<system-reminder>本文 <img src=x></system-reminder>'
+  const steps = [
+    { id: '1', kind: 'step', text: '读 a.ts', at: 10 },
+    { id: '2', kind: 'step', notice: 'claude_compaction', text: 'Claude 恢复了上下文', full: body, at: 20 },
+    { id: '3', kind: 'step', text: '读 b.ts', at: 30 },
+    { id: '4', kind: 'you', text: body, at: 40 },
+  ]
+  const thread = mountTerminalThread({
+    host, id: 'history', agent: 'claude', place: () => ({
+      key: 'p:0000000000000000', name: 'melu', line: null, status: null, waiting: null, unseen: false, moving: false,
+      updatedAt: 100, matterIds: [], messageIds: [], sessionIds: ['history'],
+    }), ended: () => true, onStatus() {}, onWaiting() {},
+    call: async () => ({ items: steps, earlier: null, source: 'archive' }),
+  })
+  try {
+    const find = () => host.querySelector<HTMLDetailsElement>('details[data-converse-message="2"]')
+    await expect.poll(() => find()?.querySelector('summary')?.textContent).toBe('Claude 恢复了上下文')
+    const notice = find()!
+    expect(notice.open).toBe(false)
+    expect(notice.querySelector('pre')?.textContent).toBe(body)
+    expect(notice.querySelector('img')).toBeNull()
+    expect(host.querySelectorAll('.thing-steps')).toHaveLength(2)
+    expect(host.querySelector('[data-converse-message="4"]')?.classList.contains('converse-msg-user')).toBe(true)
+    notice.open = true
+    await thread.refresh()
+    expect(find()).toBe(notice)
+    expect(notice.open).toBe(true)
+  } finally { thread.destroy(); host.remove() }
+})
+
 it('终端会话卡在请求补全后把允许这一步放回先不做右边', async () => {
   const host = document.createElement('section')
   document.body.replaceChildren(host)
@@ -136,6 +169,7 @@ it('直接打开页签名单以外的出处时，把它放到并排的最后', (
     thread.open(place)
     const first = keys()
     expect(first.length).toBeGreaterThan(1)
+    expect(root.querySelector('[data-thread-more]')?.textContent).toBe(`其他会话（${sessions.length - first.length}）`)
     const target = thread.linkedItem(place, {kind: 'terminal', id: 'earlier'})!
     thread.open(place, target.key, target)
     expect(keys()).toEqual([...first.slice(0, -1), 'terminal:earlier'])
@@ -186,4 +220,124 @@ it.each([false, true])('桌面终端会话头按宿主与会话位置显示「�
     thread.destroy()
     host.remove()
   }
+})
+
+it.each([true, false])('从终端当前会话主动开新交办，只带已保存的发言（存档=%s）', async archived => {
+  const host = document.createElement('section')
+  document.body.replaceChildren(host)
+  const place: Place = {
+    key: 'p:0000000000000000', name: 'melu', line: null, status: null, waiting: null, unseen: false, moving: false,
+    updatedAt: 100, matterIds: [], messageIds: [], sessionIds: ['old'],
+  }
+  const previews: import('./task-entry.js').Draft[] = []
+  const sent: unknown[] = []
+  let cancel!: () => void
+  const thread = mountTerminalThread({
+    host, id: 'old', agent: 'claude', place: () => place, ended: () => archived, onStatus() {}, onWaiting() {},
+    onDelegate: async draft => {
+      previews.push(draft)
+      return new Promise<null>(resolve => { cancel = () => resolve(null) })
+    },
+    call: async (_method, path, body) => {
+      if (path.startsWith('/v1/cli/sessions')) return {sessions: [{session_id:'old', status:'idle', source:'claude', displayName:'Claude'}]}
+      if (path.startsWith('/v1/cli/activity')) return {items: [
+        {kind: 'you', id: '1', text: '查看 build 37'},
+        {kind: 'step', id: '2', text: '执行的命令'},
+        {kind: 'said', id: '3', text: '短句', full: 'build 37 已提交'},
+      ]}
+      if (path.startsWith('/v1/cli/session-say')) { sent.push(body); return {ok:true, accepted:true} }
+      throw Error(path)
+    },
+  })
+  try {
+    await expect.poll(() => host.textContent).toContain('build 37 已提交')
+    const button = host.querySelector<HTMLButtonElement>('[data-terminal-handoff]')
+    expect(button?.hidden).toBe(false)
+    const input = host.querySelector('textarea')
+    if (input) { input.value = '继续原来的会话'; input.dispatchEvent(new Event('input')) }
+    button!.focus()
+    button!.click()
+    button!.click()
+    expect(previews).toHaveLength(1)
+    expect(previews[0]?.terminal).toEqual({sessionId:'old', placeKey:place.key})
+    expect(previews[0]?.text).toMatch(/我：查看 build 37[\s\S]*claude：build 37 已提交/i)
+    expect(previews[0]?.text).not.toMatch(/执行的命令|继续原来的会话|短句/)
+    expect(sent).toHaveLength(0)
+    // Model a dialog closing while its opener is disabled.
+    document.body.tabIndex = -1
+    document.body.focus()
+    expect(document.activeElement).toBe(document.body)
+    cancel()
+    await expect.poll(() => document.activeElement === button, { timeout: 200 }).toBe(true)
+    if (input) {
+      host.querySelector('form')!.dispatchEvent(new Event('submit', {cancelable:true}))
+      await expect.poll(() => sent).toEqual([{session_id:'old', text:'继续原来的会话'}])
+    }
+  } finally {
+    document.body.removeAttribute('tabindex')
+    thread.destroy()
+    host.remove()
+  }
+})
+
+it('小结在聚合事项的同一个页签打开指定终端，切回事项仍看聚合；轮询和再次打开保持收件人', async () => {
+  const root = document.createElement('section')
+  root.innerHTML = '<h1 class="thing-name"></h1><div class="thing-status"><span class="thing-agent"></span><span class="thing-state"></span></div><div class="thing-sessions"></div><div class="thing-content"></div>'
+  document.body.replaceChildren(root)
+  const place: Place = {
+    key:'p:0000000000000000',name:'melu',line:null,status:null,waiting:null,moving:false,unseen:false,updatedAt:42,
+    matterIds:['review'],messageIds:[],sessionIds:['primary','source','old'],
+    sessions:[{sessionId:'source',matterId:'review',agent:'codex',status:'replied',updatedAt:42,endedAt:null,title:'审核进展'},
+      {sessionId:'old',agent:'claude',status:'replied',updatedAt:30,endedAt:null}],
+  }
+  const sent: unknown[] = []
+  let detailReads = 0
+  const thread = mountThingThread({root,openTask:async()=>{},closeTask(){},home(){},onSession(){},onWaiting(){},
+    call:async (_method,path,body)=>{
+      if (path.startsWith('/v1/matter?')) {
+        detailReads++
+        return {matter:{id:'review',kind:'terminal',title:'聚合事项'},bindings:[
+          {surface:'cli',surfaceKey:'primary'},{surface:'cli',surfaceKey:'source'},
+        ]}
+      }
+      if (path.startsWith('/v1/cli/sessions?')) return {sessions:['primary','source','old'].map(session_id=>({session_id,source:'codex',status:'idle'}))}
+      if (path.startsWith('/v1/cli/activity?')) return {items:[{id:'1',kind:'said',text:'当前记录来自 '+new URLSearchParams(path.split('?')[1]).get('session_id')}]}
+      if (path==='/v1/cli/session-say') {sent.push(body);return {ok:true,accepted:true}}
+      return {}
+    },
+  })
+  try {
+    thread.open(place)
+    await expect.poll(()=>root.querySelector('.thing-detail')?.textContent).toContain('聚合事项')
+    thread.open(place,'terminal:source')
+    expect(thread.current()?.key).toBe('terminal:source')
+    const visible = () => root.querySelector('.thing-terminal:not([hidden])')
+    await expect.poll(()=>visible()?.textContent).toContain('当前记录来自 source')
+    expect(root.querySelectorAll('[data-thread-session]')).toHaveLength(2)
+    expect(root.querySelectorAll('[aria-pressed="true"]')).toHaveLength(1)
+    expect(root.querySelector('[aria-pressed="true"]')?.textContent).toContain('审核进展')
+    thread.setRoster([])
+    thread.open({...place,recap:{sessionId:'old',source:'cc',text:'另一场的小结',at:50,awayFrom:42}})
+    expect(thread.current()?.key).toBe('terminal:source')
+    expect(thread.terminalSource(place,'absent')).toBeUndefined()
+    const input=visible()!.querySelector('textarea')!
+    input.value='接着处理'
+    input.dispatchEvent(new Event('input'))
+    thread.open(place,'terminal:old')
+    thread.setRoster([])
+    thread.open(place,'terminal:source')
+    expect(visible()?.querySelector('textarea')).toBe(input)
+    expect(input.value).toBe('接着处理')
+    visible()!.querySelector('form')!.dispatchEvent(new Event('submit',{cancelable:true}))
+    await expect.poll(()=>sent).toEqual([{session_id:'source',text:'接着处理'}])
+    expect(detailReads).toBe(1)
+    thread.open(place,'matter:review')
+    await expect.poll(()=>root.querySelector('.thing-detail')?.textContent).toContain('聚合事项')
+    thread.open(place,'terminal:source')
+    await expect.poll(()=>visible()?.textContent).toContain('当前记录来自 source')
+    thread.close()
+    thread.open(place)
+    expect(thread.current()?.key).toBe('terminal:source')
+    expect(visible()?.textContent).toContain('当前记录来自 source')
+  } finally {thread.destroy();root.remove()}
 })

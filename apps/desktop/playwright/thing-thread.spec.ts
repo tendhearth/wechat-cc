@@ -109,6 +109,46 @@ test('一次会话直接读原话；重复点击不取消，回 CC 草稿还在�
   await expect(page.locator('#converse-input')).toHaveValue('CC 的未发送草稿')
 })
 
+test('会话里的新交办先看材料、可改执行者，取消后原话仍发给当前会话', async ({page, shimUrl}) => {
+  await mockTerminal(page)
+  const posts: unknown[] = []
+  await page.route('**/v1/workbench/entry-options', route => route.fulfill({json: {
+    status:'ready', defaultProviderId:'codex', projects:[],
+    providers:[['codex','Codex'],['agy','Agy']].map(([id,displayName])=>({id,displayName,available:true,
+      capabilities:{features:{executionSettings:false,modelCatalog:false}}})),
+  }}))
+  await page.route('**/v1/matter/create', route => {
+    posts.push(route.request().postDataJSON())
+    return route.fulfill({status:400,json:{error:'invalid_text'}})
+  })
+  await page.route('**/v1/cli/session-say', route => {
+    posts.push(route.request().postDataJSON())
+    return route.fulfill({json:{ok:true,accepted:true}})
+  })
+  await page.goto(shimUrl)
+  await select(page,'花园')
+  const line = terminal(page)
+  const reply = line.locator('textarea')
+  await reply.fill('这句话留在原会话')
+  const handoff = line.getByRole('button',{name:'新交办…'})
+  await handoff.click()
+  const dialog = page.getByRole('dialog',{name:'新交办',exact:true})
+  const material = dialog.getByRole('textbox',{name:'要求与会话摘录'})
+  await expect(material).toHaveValue(/我：把这周的记录整理一下[\s\S]*Codex：这是 \*\*完整原话\*\*/)
+  await expect(material).not.toHaveValue(/这里是工具输出|这句话留在原会话/)
+  await dialog.locator('[name=project]').selectOption('managed')
+  await dialog.getByRole('combobox',{name:'执行者',exact:true}).selectOption('agy')
+  await expect(dialog.getByRole('button',{name:'交给 Agy 接着做'})).toBeEnabled()
+  await material.fill('只带上这一条')
+  await dialog.getByRole('button',{name:'取消',exact:true}).click()
+  await expect(dialog).toHaveCount(0)
+  expect(posts).toEqual([])
+  await expect(handoff).toBeFocused()
+  await expect(reply).toHaveValue('这句话留在原会话')
+  await line.getByRole('button',{name:'发送',exact:true}).click()
+  await expect.poll(()=>posts).toEqual([{session_id:'solo',text:'这句话留在原会话'}])
+})
+
 test('三次会话优先等你定，换会话以及回到原处都可后退；运行中没有窗口时禁用',async({page,shimUrl})=>{
   await mockTerminal(page,{withThree:true})
   await page.goto(shimUrl)
@@ -391,6 +431,61 @@ test('对话里的真实终端引用打开它的地方和会话',async({page,shi
 })
 
 
+test('项目记住上次读到的版本，按小结日期定位出处，后退恢复旧草稿', async ({page, shimUrl}) => {
+  await mockTerminal(page, { withThree: true, waiting: false })
+  const melu = placeItem('melu', {
+    updatedAt: now, matterIds: ['review-40'], sessionIds: ['run', 'new', 'ask'],
+    sessions: [
+      { ...placeSession('new', 'replied', now), matterId: 'review-40', title: '外测送审' },
+      { ...placeSession('ask', 'replied', now - 86400000), title: '上一版审核' },
+    ],
+    recap: { text: 'build 40 等待外测审核', source: 'cc', sessionId: 'new', at: now - 86400000, awayFrom: now - 2 * 86400000 },
+  })
+  await routePlaces(page, [melu, solo])
+  // The matter has two terminals. Its primary binding and its recap intentionally point to different sessions.
+  await page.route('**/v1/matter?id=review-40', route => route.fulfill({json:{
+    matter:{id:'review-40',kind:'terminal',title:'外测送审（协作记录）'},
+    bindings:[{surface:'cli',surfaceKey:'run'},{surface:'cli',surfaceKey:'new'}],
+  }}))
+  // The aggregate view reads a short feed from its primary CLI binding. The
+  // individual source transcript below still exercises the full paged contract.
+  await page.route('**/v1/cli/activity?session_id=run', route => route.fulfill({json:{
+    ok: true, items: [{kind:'said', text:'协作会话的简短动态', at:now}],
+  }}))
+  const deliveries: unknown[] = []
+  await page.route('**/v1/cli/session-say', route => {
+    deliveries.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ok: true, accepted: true } })
+  })
+  await page.goto(shimUrl)
+  await select(page, 'melu')
+  await expect(thread(page).locator('.thing-detail .wb-history-dialog[aria-label="外测送审（协作记录）"]')).toBeVisible()
+  await thread(page).getByRole('button', { name: /上一版审核/ }).click()
+  const input = terminal(page).locator('textarea')
+  await input.fill('build 37 这次的草稿')
+  await select(page, '花园')
+  await select(page, 'melu')
+  await expect(input).toHaveValue('build 37 这次的草稿')
+  const row = placeRow(page, 'melu')
+  await row.locator('.place-row').focus()
+  await page.keyboard.press('Tab')
+  const source = row.getByRole('button', { name: /查看这条小结所在的会话/ })
+  await expect(source).toBeFocused()
+  await source.press('Enter')
+  await expect(terminal(page)).toContainText('new 的原话')
+  await expect(input).toHaveValue('')
+  await input.fill('看看 build 40')
+  await terminal(page).getByRole('button', { name: '发送', exact: true }).click()
+  await expect.poll(() => deliveries).toEqual([{ session_id: 'new', text: '看看 build 40' }])
+  await page.locator('#desk-back').click()
+  await expect(input).toHaveValue('build 37 这次的草稿')
+  await page.locator('#desk-forward').click()
+  await expect(terminal(page)).toContainText('new 的原话')
+  await expect(thread(page).locator('[data-thread-session]')).toHaveCount(2)
+  await page.setViewportSize({ width: 820, height: 820 })
+  await expect(source).toHaveCount(0)
+})
+
 test('小结跟着作者换字体，发话收起便条，偏好关掉后两处都收起', async ({page, shimUrl}) => {
   const cc = { text: '花园的画册排好了。还要选纸。', source: 'cc', at: now, awayFrom: Date.now() - 38 * 60_000 - 15_000 }
   const claude = { text: '备份文件已经清点。等你决定是否读取目录。', source: 'claude', at: now, awayFrom: Date.now() - 38 * 60_000 - 15_000 }
@@ -472,7 +567,7 @@ test('停着的会话可输入；八次会话并排四次、收起四次，选�
   await expect(pausedTab).toHaveText('把这周的记录整理一下 · 昨天')
   await expect(pausedTab).toHaveAttribute('title','Codex · 把这周的记录整理一下 · 昨天')
   await expect(pausedTab).toHaveAccessibleName('Codex，把这周的记录整理一下，昨天，停着')
-  await expect(trigger).toHaveText('更早的 4 次')
+  await expect(trigger).toHaveText('其他会话（4）')
   await expect(thread(page).locator('.thing-state')).toHaveText('停着')
   await terminal(page).locator('textarea').fill('接着做')
   await expect(terminal(page).locator('textarea')).toHaveValue('接着做')

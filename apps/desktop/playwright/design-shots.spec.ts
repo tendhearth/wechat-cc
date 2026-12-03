@@ -1,5 +1,5 @@
 // 设计验收出图(spec 2026-10-01 §7)。只有设了 WECHAT_CC_DESIGN_SHOTS 才跑,CI 跳过。
-import {routeRoster,rosterItem} from './roster-fixture'
+import {placeItem, placeRow, placeSession, routePlaces, routeRoster, rosterItem} from './roster-fixture'
 import { join } from 'node:path'
 import { test, expect, clickNav, clickRevealed } from './fixtures'
 
@@ -96,4 +96,60 @@ test('design shots · away', async ({ page, shimUrl, shim }) => {
   await expect(page.locator('#topbar-cc')).toHaveAttribute('data-cc', 'away', { timeout: 25_000 })
   await settle(page)
     await page.screenshot({ path: join(OUT!, 'd10-now-away-wide.png') })
+})
+
+
+test('项目小结和历史会话各有出处', async ({ page, shimUrl, shim }) => {
+  await page.setViewportSize({ width: 1096, height: 854 })
+  await shim.invoke('demo.seed', { daemonAlive: true })
+  const now = Date.now()
+  const day = 86_400_000
+  const sessions = [
+    { ...placeSession('build-40', 'replied', now - day), agent: 'codex', matterId: 'dead0040', title: '提交外测审核' },
+    { ...placeSession('build-37', 'replied', now - 8 * day), agent: 'claude', title: '看一下上架审核进展' },
+    ...['整理测试反馈', '检查构建设置', '处理旧版截图'].map((title, i) =>
+      ({ ...placeSession('archive-' + i, 'done', now - (i + 2) * day), agent: 'claude', title })),
+  ]
+  await routeRoster(page, [])
+  await routePlaces(page, [placeItem('melu', {
+    updatedAt: now - day, moving: false, status: 'replied', sessions,
+    sessionIds: sessions.map(row => row.sessionId), matterIds: ['dead0040'],
+    recap: { text: 'build 40 已经提交，正在等 Apple 的外测审核。', source: 'cc',
+      at: now - day, awayFrom: now - 2 * day, sessionId: 'build-40' },
+  })])
+  await page.route('**/v1/matter?id=dead0040', route => route.fulfill({ json: {
+    matter: { id: 'dead0040', kind: 'terminal', title: '外测审核' },
+    bindings: ['review-notes', 'build-40'].map(surfaceKey => ({ surface: 'cli', surfaceKey })),
+    items: [], turns: [],
+  } }))
+  await page.route('**/v1/cli/sessions**', route => route.fulfill({ json: { ok: true,
+    sessions: sessions.filter(row => !row.endedAt).map(row => ({
+      session_id: row.sessionId, source: row.agent, status: 'idle', stale: false, live_window: true,
+      pending: null, last_event_at: row.updatedAt,
+    })),
+  } }))
+  await page.route('**/v1/cli/activity**', route => {
+    const old = new URL(route.request().url()).searchParams.get('session_id') === 'build-37'
+    const at = now - (old ? 8 : 1) * day
+    const items = old ? [
+      { id: 'one', kind: 'step', notice: 'claude_compaction', text: 'Claude 恢复了上下文', full: '<system-reminder>已保存的上下文记录</system-reminder>', at },
+      { id: 'two', kind: 'you', text: '看一下上架审核进展', at },
+      { id: 'three', kind: 'said', text: 'build 37 仍在等审核。这次提交选择了审核通过后自动发布。', at },
+    ] : [{ id: 'one', kind: 'said', text: 'build 40 的外测版本已经提交。', at }]
+    return route.fulfill({ json: { ok: true, items, earlier: null } })
+  })
+  await page.goto(shimUrl)
+  const row = placeRow(page, 'melu')
+  await row.locator('.place-row').click()
+  const thread = page.locator('#thing-thread')
+  await thread.getByRole('button', { name: /看一下上架审核进展/ }).click()
+  const folded = thread.locator('.thing-terminal:visible details.thing-context')
+  await expect(folded.locator('summary')).toHaveText('Claude 恢复了上下文')
+  await expect(folded.locator('pre')).toBeHidden()
+  await thread.locator('[data-thread-more]').click()
+  await expect(thread.getByText('处理旧版截图', { exact: true })).toBeVisible()
+  await page.screenshot({ path: join(OUT!, 'desktop-project-history.png') })
+  await page.keyboard.press('Escape')
+  await row.getByRole('button', { name: /查看这条小结所在的会话/ }).click()
+  await expect(thread.locator('.thing-terminal:visible')).toContainText('build 40 的外测版本已经提交。')
 })

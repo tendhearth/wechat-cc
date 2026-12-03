@@ -13,7 +13,7 @@
  * - Cursor:记录里只有文字,没有动作 ⇒ 只出文字。
  */
 import type { CliSource } from '../../app/cli-events'
-import { parseTranscript, redactSecrets } from '../../domain/cli-transcript'
+import { claudeCompactText, parseTranscript, redactSecrets } from '../../domain/cli-transcript'
 import type { TerminalStepPayload, TerminalStepVerb } from '../../ports/terminal-steps'
 
 /** free:这一句是模型自己写的(Claude 给命令写的说明),不是我们拼的固定说法 ⇒ 不拆 verb/target。 */
@@ -293,6 +293,12 @@ export interface ActivitySink<R> {
   take(callId: string): { ref: R; item: TerminalStepPayload; keepOutput: boolean } | null
 }
 
+export function claudeCompaction(record: Record<string, unknown>): TerminalStepPayload | undefined {
+  const text = claudeCompactText(record)
+  return text ? { kind: 'step', notice: 'claude_compaction', text: 'Claude 恢复了上下文',
+    full: clip(redactSecrets(text), ACTIVITY_FULL_MAX), at: tsOf(record) } : undefined
+}
+
 /**
  * 一段完整的记录行喂进 sink。文字走 parseTranscript(同一套过滤 harness / 打码),动作按行插在原位置。
  * 连续同一句动作(比如一串「读 x」)只留一条。lineBase:这段第一行的编号起点(增量读传字节位置,好让每条有稳定的 key)。
@@ -307,8 +313,13 @@ export function feedActivity<R>(jsonl: string, source: CliSource, sink: Activity
     try { d = JSON.parse(line) as Record<string, unknown> } catch { continue }
     const at = tsOf(d)
     let index = 0
+    if (source === 'claude' && d.isCompactSummary === true && d.type === 'user') {
+      const notice = claudeCompaction(d)
+      if (notice) sink.push(notice, { line: here, index: 0 })
+      continue
+    }
     // 文字:复用 parseTranscript 的一行口径(它会过滤 harness、打码)。
-    for (const t of parseTranscript(line, source, ACTIVITY_FULL_MAX)) {
+    for (const t of parseTranscript(line, source, ACTIVITY_FULL_MAX, { ownerActivity: true })) {
       const text = clip(t.text, ACTIVITY_TEXT_MAX)
       sink.push({ kind: t.role === 'user' ? 'you' : 'said', text, at, ...(t.text.length > text.length ? { full: t.text } : {}) }, { line: here, index: index++ })
     }
@@ -318,7 +329,7 @@ export function feedActivity<R>(jsonl: string, source: CliSource, sink: Activity
       const prev = sink.last()
       // 连续同一句、都没有可看的内容 ⇒ 合并成一条(一串「读 x」)。
       let ref: R
-      if (prev && prev.item.kind === 'step' && prev.item.text === text && !prev.item.detail && !detail) {
+      if (prev && prev.item.kind === 'step' && !prev.item.notice && prev.item.text === text && !prev.item.detail && !detail) {
         prev.item.at = at ?? prev.item.at
         sink.update(prev.ref, prev.item)
         ref = prev.ref

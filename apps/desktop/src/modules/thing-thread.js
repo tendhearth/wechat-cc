@@ -16,6 +16,7 @@ const { agentAvatarsHtml, agentName } = createAgentAvatars()
 /** @typedef {import('./thing-thread-model.js').RosterItem} Item */
 /** @typedef {import('./desk-history.js').DeskDetail} Target */
 /** @typedef {import('./terminal-thread.js').Call} Call */
+/** @typedef {(draft:import('./task-entry.js').Draft)=>Promise<import('./task-entry.js').EntryResult|null>} Delegate */
 
 /** @param {Item} item */
 function agentOf(item) {
@@ -31,9 +32,9 @@ function stateOf(item) {
 
 /**
  * @param {{root:HTMLElement,call:Call,openTask:(id:string,host:HTMLElement)=>Promise<void>,closeTask:()=>void,
- * home:()=>void,focusEnabled?:boolean,onLabWrite?:()=>void,onSession:()=>void,onWaiting:(value:{key:string,request?:string}|null)=>void}} options
+ * home:()=>void,focusEnabled?:boolean,onDelegate?:Delegate,onLabWrite?:()=>void,onSession:()=>void,onWaiting:(value:{key:string,request?:string}|null)=>void}} options
  */
-export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled,onLabWrite,onSession,onWaiting}) {
+export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled,onDelegate,onLabWrite,onSession,onWaiting}) {
   const heading = /** @type {HTMLElement} */ (root.querySelector('.thing-name'))
   const status = /** @type {HTMLElement} */ (root.querySelector('.thing-status'))
   const agentLabel = /** @type {HTMLElement} */ (status.querySelector('.thing-agent'))
@@ -69,8 +70,22 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
     decisionToFocus = undefined
   }
   /** @type {AbortController|undefined} */ let menuListeners
-  /** @param {Place} where */
-  const rowsFor = where => placeSessions(where, roster)
+  /** A project tab normally represents its matter, which may have several terminals.
+   * When reading one exact transcript, reuse that tab's title and position, and key its
+   * history, composer and cached view by the terminal it actually addresses.
+   * @param {Place} where @param {string} [selectedKey] @returns {Item[]} */
+  function rowsFor(where, selectedKey) {
+    const rows = placeSessions(where, roster)
+    if (!selectedKey?.startsWith('terminal:')) return rows
+    const id = selectedKey.slice('terminal:'.length)
+    return rows.map(item => item.kind === 'matter' && item.terminal?.sessionId === id
+      ? { ...item, key: selectedKey, kind: 'terminal', id } : item)
+  }
+  /** @param {Place} where @param {string} id */
+  function terminalSource(where, id) {
+    const key = `terminal:${id}`
+    return rowsFor(where, key).find(item => item.key === key)
+  }
   /** @type {{key:string,request?:string}|null} */ let inlineWaiting = null
 
   // 在图上时线是藏着的,那张就地的卡看不见:这时不拦顶上的纸条。
@@ -218,7 +233,7 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
 
   function drawTabs() {
     if (!place) return
-    const items = rowsFor(place)
+    const items = rowsFor(place, selected?.key)
     if (linked && selected?.key === linked.key && !items.some(item => item.key === linked?.key)) items.push(linked)
     tabs.hidden = !!stopMap || items.length < (items[0]?.endedAt != null ? 1 : 2)
     if (tabs.hidden) return
@@ -244,7 +259,7 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
       return `<button type="button" data-thread-session="${esc(item.key)}" data-group="${item.group}"${ended ? ' data-ended' : ''}${accessible ? ` aria-label="${esc(accessible)}"` : ''}${tooltip ? ` title="${esc(tooltip)}"` : ''} aria-pressed="${selected?.key === item.key}">${agentAvatarsHtml([agent?.id])}${body}${ended ? '' : '<i aria-hidden="true"></i>'}</button>`
     }
     const markup = visible.map(item => button(item)).join('') + (earlier.length
-      ? `<details class="thing-session-menu"><summary data-thread-more>更早的 ${earlier.length} 次</summary><div>${earlier.map(item => button(item, true)).join('')}</div></details>`
+      ? `<details class="thing-session-menu"><summary data-thread-more>其他会话（${earlier.length}）</summary><div>${earlier.map(item => button(item, true)).join('')}</div></details>`
       : '')
     if (tabsMarkup === markup) return
     const focus = document.activeElement
@@ -274,11 +289,12 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
       const host = document.createElement('section')
       host.className = 'thing-terminal'
       tray.append(host)
-      const thread = mountTerminalThread({host,call,id,focusEnabled,agent:agentOf(item)?.id ?? '',ended:() => selected?.key === key && selected.endedAt != null,place:() => place?.key === homePlace?.key && place ? place : /** @type {Place} */ (homePlace),
+      const thread = mountTerminalThread({host,call,id,focusEnabled,onDelegate,agent:agentOf(item)?.id ?? '',ended:() => selected?.key === key && selected.endedAt != null,place:() => place?.key === homePlace?.key && place ? place : /** @type {Place} */ (homePlace),
         onStatus: (name,state) => {if (selected?.key === key && place) showStatus(name,state)},
         onWaiting: request => {
           if (selected?.key !== key || !place) return
-          inlineWaiting = request ? {key,request} : null
+          const waiting = place.waiting
+          inlineWaiting = request ? {key:waiting?.sessionId === id ? waiting.itemKey : key,request} : null
           tellWaiting()
         },
       })
@@ -376,8 +392,8 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
     else if (key) linked = undefined
     place = next
     if (heading.textContent !== next.name) heading.textContent = next.name
-    const items = rowsFor(next)
     const wanted = key ?? (changed ? remembered.get(next.key) : selected?.key)
+    const items = rowsFor(next, wanted)
     const item = items.find(candidate => candidate.key === wanted)
       ?? (linked?.key === wanted ? linked : undefined) ?? initialSession(items,wanted)
     if (changed || selected?.key !== item?.key) {
@@ -439,7 +455,13 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
         const canonical = linked?.kind === 'terminal' && rowsFor(place).find(item => item.terminal?.sessionId === linked?.id && item.key !== linked?.key)
         open(place,canonical ? canonical.key : undefined)
       }
-      const active = new Set([...next, ...(place ? rowsFor(place) : [])].map(item => item.key))
+      // A bound matter can be opened either as a group or at its exact source terminal.
+      // Keep both views while the session is listed, including during a poll on another tab.
+      const listed = [...next, ...(place ? rowsFor(place) : [])]
+      const active = new Set(listed.map(item => item.key))
+      for (const item of listed) {
+        if (item.terminal) active.add(`terminal:${item.terminal.sessionId}`)
+      }
       if (selected && linked?.key === selected.key) active.add(selected.key)
       for (const [key,entry] of terminals) {
         if (active.has(key)) continue
@@ -459,6 +481,7 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
         || target.kind === 'terminal' && item.terminal?.sessionId === target.id)
     },
     linkedItem,
+    terminalSource,
     destroy() {
       alive = false
       tabSize?.disconnect()
