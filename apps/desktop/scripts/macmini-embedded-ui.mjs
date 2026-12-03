@@ -160,20 +160,41 @@ async function run() {
     assert.equal(await execute('return document.querySelector(".task-entry-dialog select[name=provider]").value'), 'codex')
     await click('.task-entry-form header [data-entry-action="cancel"]')
     await command('/window/rect', { ...await command('/window/rect'), width: 1096, height: 854 })
-    const recap = '[data-place-recap="qa-review-40"]'
-    await until('Recap source available in the wide desk', () => execute('return Boolean(document.querySelector(arguments[0]))', [recap]))
-    await click('[data-place-key="p:0000000000000001"] .place-row')
-    await click('[data-thread-session="terminal:qa-review-37"]')
-    const context = '.thing-terminal:not([hidden]) .thing-context'
-    await until('Historic Claude context folded', () => execute('const d=document.querySelector(arguments[0]);return d && !d.open && d.textContent.includes("测试恢复记录")', [context]))
-    await screenshot('desktop-project-history')
-    await click(context + ' summary')
-    assert.equal(await execute('return document.querySelector(arguments[0]).open', [context]), true)
-    await click(recap)
-    await until('Recap opened the Codex conversation', () => execute(`
-      return document.querySelector('.thing-terminal:not([hidden])')?.textContent.includes('build 40 已提交。')
-        && document.querySelector('[data-thread-session="terminal:qa-review-40"]')?.getAttribute('aria-pressed') === 'true'
-    `))
+    // A locked mini keeps WebKit hidden. Exercise the foreground reading flow with
+    // synthetic IPC and record the real visibility before simulating that lifecycle.
+    report.projectReading = await execute(`
+      const originalVisibility = document.visibilityState
+      const simulated = originalVisibility === 'hidden'
+      if (simulated) {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+        Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+      return { originalVisibility, simulated, width: innerWidth }
+    `)
+    try {
+      const recap = '[data-place-recap="qa-review-40"]'
+      await until('Recap source available in the wide desk', () => execute('return Boolean(document.querySelector(arguments[0]))', [recap]))
+      await click('[data-place-key="p:0000000000000001"] .place-row')
+      await click('[data-thread-session="terminal:qa-review-37"]')
+      const context = '.thing-terminal:not([hidden]) .thing-context'
+      await until('Historic Claude context folded', () => execute('const d=document.querySelector(arguments[0]);return d && !d.open && d.textContent.includes("测试恢复记录")', [context]))
+      await screenshot('desktop-project-history')
+      await click(context + ' summary')
+      assert.equal(await execute('return document.querySelector(arguments[0]).open', [context]), true)
+      await click(recap)
+      await until('Recap opened the Codex conversation', () => execute(`
+        return document.querySelector('.thing-terminal:not([hidden])')?.textContent.includes('build 40 已提交。')
+          && document.querySelector('[data-thread-session="terminal:qa-review-40"]')?.getAttribute('aria-pressed') === 'true'
+      `))
+    } finally {
+      if (report.projectReading.simulated) await execute(`
+        delete document.visibilityState
+        delete document.hidden
+        document.dispatchEvent(new Event('visibilitychange'))
+        return true
+      `)
+    }
     report.checks.push('historic context opened inline and recap reached the source session in native WebKit')
     report.desk = await execute('return window.__ccDeskQAReceipt()')
     assert.deepEqual(report.desk, { modelChanges: [{ provider: 'agy', model: 'gemini-4-hydrogen-medium' }], entryReads: 2 })
