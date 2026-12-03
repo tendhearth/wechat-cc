@@ -455,7 +455,13 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
         const canonical = linked?.kind === 'terminal' && rowsFor(place).find(item => item.terminal?.sessionId === linked?.id && item.key !== linked?.key)
         open(place,canonical ? canonical.key : undefined)
       }
-      const active = new Set([...next, ...(place ? rowsFor(place, selected?.key) : [])].map(item => item.key))
+      // A bound matter can be opened either as a group or at its exact source terminal.
+      // Keep both views while the session is listed, including during a poll on another tab.
+      const listed = [...next, ...(place ? rowsFor(place) : [])]
+      const active = new Set(listed.map(item => item.key))
+      for (const item of listed) {
+        if (item.terminal) active.add(`terminal:${item.terminal.sessionId}`)
+      }
       if (selected && linked?.key === selected.key) active.add(selected.key)
       for (const [key,entry] of terminals) {
         if (active.has(key)) continue

@@ -323,6 +323,11 @@ it('小结在聚合事项的同一个页签打开指定终端，切回事项仍�
     const input=visible()!.querySelector('textarea')!
     input.value='接着处理'
     input.dispatchEvent(new Event('input'))
+    thread.open(place,'terminal:old')
+    thread.setRoster([])
+    thread.open(place,'terminal:source')
+    expect(visible()?.querySelector('textarea')).toBe(input)
+    expect(input.value).toBe('接着处理')
     visible()!.querySelector('form')!.dispatchEvent(new Event('submit',{cancelable:true}))
     await expect.poll(()=>sent).toEqual([{session_id:'source',text:'接着处理'}])
     expect(detailReads).toBe(1)
