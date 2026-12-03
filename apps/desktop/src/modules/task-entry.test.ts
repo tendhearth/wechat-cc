@@ -58,8 +58,10 @@ it('retries a failed options read in place without sending or discarding the dra
   })})
   void entry.open({text: '原始要求', visibleMessages: [{role: 'user', text: '需要保留的讨论'}]})
   await settle()
-  expect(dialog.innerHTML).toContain('重新读取交办选项')
-  expect(dialog.innerHTML).toContain('<button type="submit" disabled>')
+  const footer = () => dialog.innerHTML.match(/<footer>[\s\S]*?<\/footer>/)?.[0]
+  expect(footer()).toContain('重新读取交办选项')
+  expect(footer()).toContain('要求和材料已保留')
+  expect(dialog.innerHTML).not.toContain('type="submit"')
   dialog.edit('text', '修改后的要求')
   dialog.click('recent')
   dialog.click('retry-options')
@@ -441,6 +443,7 @@ it('keeps the explicitly chosen destination when project options finish loading 
 it.each(['offline', 'invalid_text'])('does not redirect a pending %s request when opening from another project', async failure => {
   const {createTaskEntry} = await import('./task-entry.js')
   const entry = createTaskEntry({storage, invokeWorkbenchApi: api(async (_method, path, body) => {
+    if (failure === 'offline' && drafts.length && path === '/v1/workbench/entry-options') throw Error('offline')
     if (path === '/v1/matter/create') {
       drafts.push(structuredClone(body!))
       if (drafts.length === 1) throw Error(failure)
@@ -457,8 +460,31 @@ it.each(['offline', 'invalid_text'])('does not redirect a pending %s request whe
   expect(restored.pending.input).toEqual(frozen)
   expect(dialog.innerHTML).toContain('上一份交办仍需确认')
   expect(dialog.innerHTML).not.toContain('所选项目暂不可用，请在更多设置里重新选择。')
+  if (failure === 'offline') {
+    const footer = dialog.innerHTML.match(/<footer>[\s\S]*?<\/footer>/)?.[0]
+    expect(footer).toContain('确认结果 / 重试原请求')
+    expect(footer).not.toContain('重新读取交办选项')
+  }
   dialog.submit(); await settle(); await second
   expect(drafts[1]).toEqual(drafts[0])
+})
+
+it('blocks resubmitting a rejected request while options are unavailable', async () => {
+  const {createTaskEntry} = await import('./task-entry.js')
+  const entry = createTaskEntry({storage, invokeWorkbenchApi: api(async (_method, path, body) => {
+    if (path === '/v1/workbench/entry-options' && drafts.length) throw Error('offline')
+    if (path === '/v1/matter/create') {
+      drafts.push(structuredClone(body!))
+      if (drafts.length === 1) throw Error('invalid_text')
+      return result(body!.requestId)
+    }
+  })})
+  const first = entry.open({text: '留住要求'}); await settle()
+  dialog.submit(); await settle(); dialog.click('cancel'); await first
+  const second = entry.open({text: '留住要求'}); await settle()
+  dialog.submit(); await settle()
+  expect(drafts).toHaveLength(1)
+  dialog.click('cancel'); await second
 })
 
 it('requires an explicit executor change when the hinted project executor is unavailable', async () => {
@@ -467,8 +493,10 @@ it('requires an explicit executor change when the hinted project executor is una
     if (path === '/v1/workbench/entry-options') return {...options(), providers: [...options().providers, {id: 'claude', displayName: 'Claude', available: false, unavailableReason: {code: 'quota_exhausted', message: 'Claude 额度暂不可用'}, capabilities}], projects: [{...options().projects[0], providerId: 'claude'}]}
   })})
   const pending = entry.open({text: '沿用项目执行者', projectPath: '/projects/example'}); await settle()
-  expect(dialog.innerHTML).toContain('Claude 额度暂不可用')
-  expect(dialog.innerHTML).toContain('data-entry-action="choose-provider"')
+  const footer = dialog.innerHTML.match(/<footer>[\s\S]*?<\/footer>/)?.[0]
+  expect(footer).toContain('Claude 额度暂不可用')
+  expect(footer).toContain('data-entry-action="choose-provider"')
+  expect(footer).not.toContain('type="submit"')
   expect(JSON.parse(storage.getItem('cc.task-entry.window.v1')!).providerId).toBe('claude')
   dialog.submit(); await settle(); expect(drafts).toHaveLength(0)
   dialog.choose('provider', 'codex'); dialog.submit(); await settle(); await pending

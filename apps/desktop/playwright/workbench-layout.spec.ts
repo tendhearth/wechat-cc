@@ -98,18 +98,24 @@ test('project delegation uses the shared dialog, inherits the project executor, 
 })
 
 test('project delegation recovers a temporary options outage within the same dialog',async({page,shimUrl,shim})=>{
+  await page.setViewportSize({width:1100,height:510})
   await setup(page,shimUrl,shim)
-  await page.route('**/v1/workbench/entry-options',route=>route.fulfill({status:503,json:{error:'temporary outage'}}),{times:1})
+  await page.route('**/v1/workbench/entry-options',route=>route.fulfill({status:503,json:{error:'temporary outage'}}),{times:2})
   await page.getByRole('button',{name:'在 访谈笔记 交办',exact:true}).click()
   const dialog = page.getByRole('dialog',{name:'交给 CC 做',exact:true})
   const draft = dialog.getByRole('textbox',{name:'要求',exact:true})
   const submit = dialog.getByRole('button',{name:'交给 CC 做',exact:true})
-  const retry = dialog.getByRole('button',{name:'重新读取交办选项',exact:true})
-  await expect(retry).toBeVisible()
-  await expect(submit).toBeDisabled()
+  const retry = dialog.locator('footer').getByRole('button',{name:'重新读取交办选项',exact:true})
+  await expect(retry).toBeInViewport({ratio:1})
+  await expect(submit).toHaveCount(0)
   await draft.fill('把摘要再缩短一点')
+  const screenshotDir = process.env.WECHAT_CC_DESIGN_SHOTS
+  if(screenshotDir) await page.screenshot({path:join(screenshotDir,'task-entry-short-recovery.png')})
   await retry.focus()
   await retry.press('Enter')
+  await expect(retry).toBeFocused()
+  await expect(draft).toHaveValue('把摘要再缩短一点')
+  await page.keyboard.press('Enter')
   await expect(dialog.locator('.task-entry-destination')).toHaveText('项目：访谈笔记')
   await expect(dialog.locator('[name="provider"]')).toHaveValue('codex')
   await expect(draft).toHaveValue('把摘要再缩短一点')
@@ -119,6 +125,7 @@ test('project delegation recovers a temporary options outage within the same dia
 })
 
 test('project delegation reveals a connected executor when the old choice is missing',async({page,shimUrl,shim})=>{
+  await page.setViewportSize({width:1100,height:510})
   await setup(page,shimUrl,shim)
   await page.route('**/v1/workbench/entry-options',route=>route.fulfill({json:{
     status:'needs_connection',
@@ -131,9 +138,10 @@ test('project delegation reveals a connected executor when the old choice is mis
   const dialog = page.getByRole('dialog',{name:'交给 CC 做',exact:true})
   const draft = dialog.getByRole('textbox',{name:'要求',exact:true})
   const submit = dialog.getByRole('button',{name:'交给 CC 做',exact:true})
-  const choose = dialog.getByRole('button',{name:'选择执行者',exact:true})
+  const choose = dialog.locator('footer').getByRole('button',{name:'选择执行者',exact:true})
   const executor = dialog.locator('[name="provider"]')
-  await expect(submit).toBeDisabled()
+  await expect(choose).toBeInViewport({ratio:1})
+  await expect(submit).toHaveCount(0)
   await expect(executor).toBeHidden()
   await draft.fill('先整理作品集的图片')
   await choose.press('Enter')
