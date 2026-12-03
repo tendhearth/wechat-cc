@@ -16,6 +16,7 @@ const { agentAvatarsHtml, agentName } = createAgentAvatars()
 /** @typedef {import('./thing-thread-model.js').RosterItem} Item */
 /** @typedef {import('./desk-history.js').DeskDetail} Target */
 /** @typedef {import('./terminal-thread.js').Call} Call */
+/** @typedef {(draft:import('./task-entry.js').Draft)=>Promise<import('./task-entry.js').EntryResult|null>} Delegate */
 
 /** @param {Item} item */
 function agentOf(item) {
@@ -31,9 +32,9 @@ function stateOf(item) {
 
 /**
  * @param {{root:HTMLElement,call:Call,openTask:(id:string,host:HTMLElement)=>Promise<void>,closeTask:()=>void,
- * home:()=>void,focusEnabled?:boolean,onLabWrite?:()=>void,onSession:()=>void,onWaiting:(value:{key:string,request?:string}|null)=>void}} options
+ * home:()=>void,focusEnabled?:boolean,onDelegate?:Delegate,onLabWrite?:()=>void,onSession:()=>void,onWaiting:(value:{key:string,request?:string}|null)=>void}} options
  */
-export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled,onLabWrite,onSession,onWaiting}) {
+export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled,onDelegate,onLabWrite,onSession,onWaiting}) {
   const heading = /** @type {HTMLElement} */ (root.querySelector('.thing-name'))
   const status = /** @type {HTMLElement} */ (root.querySelector('.thing-status'))
   const agentLabel = /** @type {HTMLElement} */ (status.querySelector('.thing-agent'))
@@ -274,7 +275,7 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
       const host = document.createElement('section')
       host.className = 'thing-terminal'
       tray.append(host)
-      const thread = mountTerminalThread({host,call,id,focusEnabled,agent:agentOf(item)?.id ?? '',ended:() => selected?.key === key && selected.endedAt != null,place:() => place?.key === homePlace?.key && place ? place : /** @type {Place} */ (homePlace),
+      const thread = mountTerminalThread({host,call,id,focusEnabled,onDelegate,agent:agentOf(item)?.id ?? '',ended:() => selected?.key === key && selected.endedAt != null,place:() => place?.key === homePlace?.key && place ? place : /** @type {Place} */ (homePlace),
         onStatus: (name,state) => {if (selected?.key === key && place) showStatus(name,state)},
         onWaiting: request => {
           if (selected?.key !== key || !place) return

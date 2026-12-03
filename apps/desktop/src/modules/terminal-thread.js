@@ -7,6 +7,7 @@ import { deskSpeakerHtml, waitingOfflineNoteHtml } from './desk-page.js'
 import { paintConversation, rememberConversationPosition, showConversationLatest, syncConversationLatest } from './converse-reading.js'
 import { escapeWorkbenchHtml as esc, renderWorkbenchMarkdown, renderWorkbenchUserText, captureUserSources, restoreUserSources } from './workbench-markdown.js'
 import { recapMemoHtml, sketchRecap } from './recap-memo.js'
+import { terminalHandoffText } from './terminal-handoff.js'
 import { groupActivity, mergeActivity, terminalInputReason } from './thing-thread-model.js'
 import { permissionActionZh, permissionToolAction } from '../generated/permission-display.js'
 import { renderTerminalPermissionOperation } from './permission-operation.js'
@@ -69,8 +70,8 @@ function updateSteps(row, message) {
   return true
 }
 
-/** @param {{host:HTMLElement,call:Call,id:string,focusEnabled?:boolean,agent:string,place:()=>Place,ended:()=>boolean,onStatus:(name:string,status:string)=>void,onWaiting:(request:string|null)=>void}} options */
-export function mountTerminalThread({host, call, id, focusEnabled = false, agent, place, ended, onStatus, onWaiting}) {
+/** @param {{host:HTMLElement,call:Call,id:string,focusEnabled?:boolean,agent:string,place:()=>Place,ended:()=>boolean,onDelegate?:import('./thing-thread.js').Delegate,onStatus:(name:string,status:string)=>void,onWaiting:(request:string|null)=>void}} options */
+export function mountTerminalThread({host, call, id, focusEnabled = false, agent, place, ended, onDelegate, onStatus, onWaiting}) {
   host.innerHTML = `${focusEnabled ? `<header class="thing-terminal-header" hidden>${terminalFocusHtml(id)}</header>` : ''}<div class="converse-scroll thing-scroll"><button type="button" class="converse-earlier" data-converse-lead hidden>更早的</button></div>
     <button type="button" class="converse-latest" hidden>有新回复 · 回到最新</button>
     <div class="desk-waiting thing-waiting" hidden><div class="desk-waiting-row">${deskSpeakerHtml('cc')}<div class="desk-waiting-card">
@@ -119,12 +120,19 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     decision.focus({ preventScroll: true })
   }
   const endedNote = /** @type {HTMLElement} */ (find('.thing-ended-note'))
+  const handoff = document.createElement('button')
+  handoff.type = 'button'
+  handoff.className = 'desk-text-button thing-handoff'
+  handoff.dataset.terminalHandoff = ''
+  handoff.textContent = '新交办…'
+  handoff.title = '带上这次会话的摘录，选择执行者'
   const saveDraft = bindTerminalDraft(id, input)
   /** @type {Activity[]} */ let items = []
   /** @type {Session|null} */ let session = null
   /** @type {string|null|undefined} */ let before
   /** @type {Map<string,string>} */ let stepKeys = new Map()
   /** @type {{text:string,sentAt:number,after:Set<string>,receipt?:string}|null} */ let outgoing = null
+  let handingOff = false
   let alive = true, polling = false, paging = false, sending = false, deciding = false, stopping = false
   let confirmed = '', answered = '', lastRecipient = '', loaded = false
   let lastOperation = '', lastRequest = ''
@@ -153,6 +161,12 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       form.remove()
       setText(note, '')
     } else if (!form.isConnected) host.append(form)
+    if (onDelegate) {
+      const container = locked ? endedNote : form
+      if (handoff.parentElement !== container) container.insertBefore(handoff, locked ? null : send)
+      handoff.hidden = !items.some(item => (item.kind === 'you' || item.kind === 'said') && (item.full ?? item.text).trim())
+      handoff.disabled = handingOff || document.documentElement.hasAttribute('data-desk-cc-stopped')
+    }
     const request = pending()
     const waiting = place().waiting
     const matched = request?.hash && waiting?.requestId === request.hash && (!waiting.sessionId || waiting.sessionId === id)
@@ -385,6 +399,22 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         draw()
         if (historyChanged) showConversationLatest(scroll, latest)
       }
+    }
+  }
+
+  handoff.onclick = async () => {
+    if (!onDelegate || handoff.disabled || !isVisible()) return
+    const source = place()
+    const text = terminalHandoffText(items, source.name, name())
+    if (!text) return
+    handingOff = handoff.disabled = true
+    try {
+      await onDelegate({ text, terminal: { sessionId: id, placeKey: source.key } })
+    } catch {
+      if (alive) setText(note, '暂时打不开交办预览，请重试')
+    } finally {
+      handingOff = false
+      if (alive) reflect()
     }
   }
 

@@ -2489,7 +2489,7 @@ async function boot() {
     if (threadRoot && matterLayer instanceof HTMLElement) {
       const original = document.createComment('工作台详情原位')
       matterLayer.before(original)
-      thingThread = mountThingThread({root:threadRoot,call:invokeWorkbenchApi,focusEnabled:!mock,
+      thingThread = mountThingThread({root:threadRoot,call:invokeWorkbenchApi,focusEnabled:!mock,onDelegate:deps.onDelegate,
         openTask:async (id,host)=>{
           rosterDock?.close()
           host.append(matterLayer)

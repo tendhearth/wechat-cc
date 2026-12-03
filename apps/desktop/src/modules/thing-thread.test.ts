@@ -221,3 +221,49 @@ it.each([false, true])('桌面终端会话头按宿主与会话位置显示「�
     host.remove()
   }
 })
+
+it.each([true, false])('从终端当前会话主动开新交办，只带已保存的发言（存档=%s）', async archived => {
+  const host = document.createElement('section')
+  document.body.replaceChildren(host)
+  const place: Place = {
+    key: 'p:0000000000000000', name: 'melu', line: null, status: null, waiting: null, unseen: false, moving: false,
+    updatedAt: 100, matterIds: [], messageIds: [], sessionIds: ['old'],
+  }
+  const previews: import('./task-entry.js').Draft[] = []
+  const sent: unknown[] = []
+  const thread = mountTerminalThread({
+    host, id: 'old', agent: 'claude', place: () => place, ended: () => archived, onStatus() {}, onWaiting() {},
+    onDelegate: async draft => { previews.push(draft); return null },
+    call: async (_method, path, body) => {
+      if (path.startsWith('/v1/cli/sessions')) return {sessions: [{session_id:'old', status:'idle', source:'claude', displayName:'Claude'}]}
+      if (path.startsWith('/v1/cli/activity')) return {items: [
+        {kind: 'you', id: '1', text: '查看 build 37'},
+        {kind: 'step', id: '2', text: '执行的命令'},
+        {kind: 'said', id: '3', text: '短句', full: 'build 37 已提交'},
+      ]}
+      if (path.startsWith('/v1/cli/session-say')) { sent.push(body); return {ok:true, accepted:true} }
+      throw Error(path)
+    },
+  })
+  try {
+    await expect.poll(() => host.textContent).toContain('build 37 已提交')
+    const button = host.querySelector<HTMLButtonElement>('[data-terminal-handoff]')
+    expect(button?.hidden).toBe(false)
+    const input = host.querySelector('textarea')
+    if (input) { input.value = '继续原来的会话'; input.dispatchEvent(new Event('input')) }
+    button!.click()
+    button!.click()
+    expect(previews).toHaveLength(1)
+    expect(previews[0]?.terminal).toEqual({sessionId:'old', placeKey:place.key})
+    expect(previews[0]?.text).toMatch(/我：查看 build 37[\s\S]*claude：build 37 已提交/i)
+    expect(previews[0]?.text).not.toMatch(/执行的命令|继续原来的会话|短句/)
+    expect(sent).toHaveLength(0)
+    if (input) {
+      host.querySelector('form')!.dispatchEvent(new Event('submit', {cancelable:true}))
+      await expect.poll(() => sent).toEqual([{session_id:'old', text:'继续原来的会话'}])
+    }
+  } finally {
+    thread.destroy()
+    host.remove()
+  }
+})

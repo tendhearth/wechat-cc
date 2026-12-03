@@ -27,7 +27,8 @@
 .task-entry-more { margin-top:20px; padding:14px 0; border-block:1px solid var(--th-hair); }
 .task-entry-more summary { cursor:pointer; color:var(--th-ink-soft); }
 .task-entry-more label { display:flex; flex-direction:column; gap:5px; margin-top:12px; font-size:12px; }
-.task-entry-more select { min-width:0; width:100%; padding:7px; color:inherit; border:1px solid var(--th-hair); border-radius:7px; background:var(--th-paper); }
+.task-entry-body > .task-entry-provider { display:grid; gap:5px; margin-bottom:16px; }
+.task-entry-provider select,.task-entry-more select { min-width:0; width:100%; padding:7px; color:inherit; border:1px solid var(--th-hair); border-radius:7px; background:var(--th-paper); }
 .task-entry-error { padding:6px 12px; border-left:2px solid var(--th-bad); color:var(--th-bad); overflow-wrap:anywhere; }
 .task-entry-notice { padding:6px 12px; border-left:2px solid var(--th-ok); color:var(--th-ink); }
 .task-entry-form>footer { border-top:1px solid var(--th-hair); }

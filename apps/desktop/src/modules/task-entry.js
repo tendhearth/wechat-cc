@@ -1,5 +1,6 @@
 // @ts-check
 import {createWorkbenchAttachments, renderAttachmentComposer, attachmentSignature} from './workbench-attachments.js'
+import {terminalHandoffProject} from './terminal-handoff.js'
 import {createWorkbenchDraftStore} from './workbench-window-state.js'
 import {createExecutionCatalogs, renderExecutionControls, executionErrorMessage} from './workbench-execution.js'
 import {createWorkbenchThumbnails} from './workbench-thumbnails.js'
@@ -13,7 +14,7 @@ import { V1, v1 } from '../daemon-client.js'
 /** @typedef {import('../../../../src/features/workbench/service').EntryResult} EntryResult */
 /** @typedef {import('../../../../src/adapters/workbench/task-entry').EntryOptions} EntryOptions */
 /** @typedef {{role:'user'|'cc',text:string,pending?:boolean}} Message */
-/** @typedef {{text:string,visibleMessages?:Message[],projectPath?:string}} Draft */
+/** @typedef {{text:string,visibleMessages?:Message[],projectPath?:string,terminal?:{sessionId:string,placeKey:string}}} Draft */
 /** @typedef {{input:EntryInput,signature:string,uncertain:boolean,material:import('./workbench-window-state.js').Draft}} Submission */
 /** @typedef {{sourceText:string,text:string,draftId:string,target:EntryInput['target'],providerId:string,execution:import('./workbench-execution.js').ExecutionChoice,candidates:Message[],selected:number[],pending:Submission|null,untilCommand?:string,untilRounds?:number}} EntryDraft */
 /** @typedef {{invokeWorkbenchApi:(method:'GET'|'POST',path:string,body?:Record<string,unknown>)=>Promise<unknown>,storage?:Pick<Storage,'getItem'|'setItem'|'removeItem'>|null,createAttachments?:typeof createWorkbenchAttachments,onManageProjects?:()=>void,onAccepted?:(result:EntryResult)=>void|Promise<void>}} Deps */
@@ -35,41 +36,64 @@ export function createTaskEntry(deps){
   let storage=deps.storage
   if(storage===undefined){try{storage=window.sessionStorage}catch{storage=null}}
   const drafts=createWorkbenchDraftStore(storage)
-  /** @type {EntryDraft|null} */let retained=null
+  // A private conversation and each terminal have independent drafts and submission receipts.
+  /** @type {Map<string,EntryDraft>} */const retained=new Map()
   /** @type {{promise:Promise<EntryResult|null>,dialog:HTMLDialogElement}|null} */let active=null
-  try{
-    const saved=JSON.parse(storage?.getItem(KEY)??'null')
-    if(saved&&typeof saved.sourceText==='string'&&typeof saved.text==='string'&&uuid(saved.draftId)&&saved.target&&['managed','project'].includes(saved.target.kind)){
-      const candidates=messages(saved.excerpts)
-      retained={sourceText:saved.sourceText,text:saved.text,draftId:saved.draftId,target:saved.target,providerId:typeof saved.providerId==='string'?saved.providerId:'',execution:saved.execution??auto(),candidates,selected:candidates.map((_,i)=>i),pending:null}
-      if(saved.pending&&uuid(saved.pending.input?.requestId)&&typeof saved.pending.input?.text==='string'&&typeof saved.pending.signature==='string')retained.pending=saved.pending
-    }
-  }catch{/* An invalid local draft must never prevent starting a new request. */}
-  /** @param {EntryDraft} state */
-  const persist=state=>{retained=state;try{storage?.setItem(KEY,JSON.stringify({...state,candidates:undefined,selected:undefined,excerpts:state.selected.flatMap(i=>state.candidates[i]?[state.candidates[i]]:[])}))}catch{try{storage?.removeItem(KEY)}catch{/* Keep the current window's draft without resurrecting an older stored one. */}}}
+  /** @param {string} key @returns {EntryDraft|undefined} */
+  function savedDraft(key){
+    if(retained.has(key))return retained.get(key)
+    try{
+      const saved=JSON.parse(storage?.getItem(key)??'null')
+      if(saved&&typeof saved.sourceText==='string'&&typeof saved.text==='string'&&uuid(saved.draftId)&&saved.target&&['managed','project'].includes(saved.target.kind)){
+        const candidates=messages(saved.excerpts)
+        /** @type {EntryDraft} */
+        const state={sourceText:saved.sourceText,text:saved.text,draftId:saved.draftId,target:saved.target,providerId:typeof saved.providerId==='string'?saved.providerId:'',execution:saved.execution??auto(),candidates,selected:candidates.map((_,i)=>i),pending:null}
+        if(saved.pending&&uuid(saved.pending.input?.requestId)&&typeof saved.pending.input?.text==='string'&&typeof saved.pending.signature==='string')state.pending=saved.pending
+        return state
+      }
+    }catch{/* An invalid local draft must never prevent starting a new request. */}
+  }
   return{
     /** @param {Draft} draft @returns {Promise<EntryResult|null>} */
     open(draft){
       if(active)return active.promise
-      const previous=retained
+      const terminal=draft.terminal
+      const key=terminal?`${KEY}:terminal:${terminal.sessionId}`:KEY
+      const previous=savedDraft(key)
+      /** @param {EntryDraft} state */
+      function persist(state){
+        retained.set(key,state)
+        const excerpts=state.selected.flatMap(i=>state.candidates[i]?[state.candidates[i]]:[])
+        try{
+          storage?.setItem(key,JSON.stringify({...state,candidates:undefined,selected:undefined,excerpts}))
+        }catch{
+          // The in-memory draft is newer than a previously persisted one.
+          try{storage?.removeItem(key)}catch{}
+        }
+      }
       const projectPath=typeof draft.projectPath==='string'&&draft.projectPath?draft.projectPath:null
       const recovering=!!previous?.pending
       const same=previous?.sourceText===draft.text||!draft.text.trim()
-      const state=/** @type {EntryDraft} */(previous&&(same||previous.pending||projectPath)?previous:{sourceText:draft.text,text:draft.text,draftId:crypto.randomUUID(),target:{kind:'managed'},providerId:'',execution:auto(),candidates:messages(draft.visibleMessages),selected:[],pending:null})
-      if(previous&&!same&&previous.pending&&!projectPath){state.sourceText=draft.text;state.text=draft.text}
+      // Until a terminal's registered project is known, starting any task requires an explicit destination.
+      const editedTerminal=terminal&&previous&&previous.text!==previous.sourceText
+      const keep=same||previous?.pending||projectPath||editedTerminal
+      const state=/** @type {EntryDraft} */(previous&&keep?previous:{sourceText:draft.text,text:draft.text,draftId:crypto.randomUUID(),
+        target:terminal?{kind:'project',projectId:''}:{kind:'managed'},providerId:'',execution:auto(),candidates:messages(draft.visibleMessages),selected:[],pending:null})
+      if(previous&&!same&&previous.pending&&!projectPath&&!terminal){state.sourceText=draft.text;state.text=draft.text}
       const scope=`entry:${state.draftId}`
       let attachmentDraft=drafts.get(scope);attachmentDraft.draftId=state.draftId;drafts.set(scope,attachmentDraft)
-      const dialog=document.createElement('dialog');dialog.className='task-entry-dialog';dialog.setAttribute('aria-label','交给 CC 做')
+      const dialog=document.createElement('dialog');dialog.className='task-entry-dialog';dialog.setAttribute('aria-label',terminal?'新交办':'交给 CC 做')
       /** @type {EntryOptions|null} */let options=null
       /** @type {EntryResult|null} */let answer=null
       /** @type {EntryResult|null} */let accepted=null
-      let busy=false,alive=true,error='',notice=projectPath&&recovering?'上一份交办仍需确认，已保留原来的项目和执行设置。请先确认结果，再切换项目。':'',more=false,destinationChosen=false
+      let busy=false,alive=true,error='',notice=projectPath&&recovering?'上一份交办仍需确认，已保留原来的项目和执行设置。请先确认结果，再切换项目。':'',more=false
+      let destinationChosen=!!terminal&&state===previous&&(state.target.kind==='managed'||!!state.target.projectId)
       let readingOptions=false,optionsReadFailed=false
       /** @type {(result:EntryResult|null)=>void} */let resolve=()=>{}
       const promise=new Promise(/** @param {(result:EntryResult|null)=>void} done */done=>{resolve=done})
       active={dialog,promise}
       const thumbnails=createWorkbenchThumbnails({invoke:deps.invokeWorkbenchApi})
-      const attachments=(deps.createAttachments??createWorkbenchAttachments)({drafts,invokeWorkbenchApi:deps.invokeWorkbenchApi,preview:thumbnails.local,removePreview:thumbnails.remove,changed:()=>{if(retained===state)persist(state);render()}})
+      const attachments=(deps.createAttachments??createWorkbenchAttachments)({drafts,invokeWorkbenchApi:deps.invokeWorkbenchApi,preview:thumbnails.local,removePreview:thumbnails.remove,changed:()=>{if(retained.get(key)===state)persist(state);render()}})
       const catalogs=createExecutionCatalogs({invokeWorkbenchApi:deps.invokeWorkbenchApi,changed:()=>render()})
       /** @type {(()=>void)|null} */let release=null
       if(state.pending)release=attachments.reserve(scope,state.pending.material??drafts.get(scope))
@@ -101,28 +125,30 @@ export function createTaskEntry(deps){
         const focused=/** @type {HTMLInputElement|null} */(document.activeElement),name=focused?.name,selection=focused?.selectionStart
         const material=drafts.get(scope),p=project(),selectedProvider=provider(),canExecution=selectedProvider?.capabilities.features.executionSettings
         const canChooseProvider=!busy&&!state.pending?.uncertain&&!projectUnavailable()&&!selectedProvider?.available&&options?.providers.some(p=>p.available)
-        const visibleError=error||(projectUnavailable()?'所选项目暂不可用，请在更多设置里重新选择。':options&&!selectedProvider?.available?(selectedProvider?.unavailableReason?.message??options.reason?.message??'所选执行者暂不可用。'):'')
+        const destinationHint=terminal&&state.target.kind==='project'&&!state.target.projectId?'选择新交办的位置':'所选项目暂不可用，请在更多设置里重新选择。'
+        const visibleError=error||(projectUnavailable()?destinationHint:options&&!selectedProvider?.available?(selectedProvider?.unavailableReason?.message??options.reason?.message??'所选执行者暂不可用。'):'')
         const optionsError=optionsReadFailed?'暂时无法读取交办选项，要求和材料已保留。':''
         const retryOptions=optionsReadFailed?`<button type="button" data-entry-action="retry-options"${readingOptions?' disabled':''}>${readingOptions?'正在重新读取…':'重新读取交办选项'}</button>`:''
         // An unconfirmed submission can be looked up even when options are unavailable.
         const recoverOptions=optionsReadFailed&&!state.pending?.uncertain&&!busy
         const recoveryMessage=recoverOptions?optionsError:canChooseProvider?visibleError:''
-        dialog.innerHTML=`<form class="task-entry-form"><header><div><h2>交给 CC 做</h2><p>确认要求和材料后开始；成果会留在这件事里。</p></div><button type="button" data-entry-action="cancel" aria-label="关闭交办预览">×</button></header>
-          <div class="task-entry-body"><label for="task-entry-text">要求</label><textarea id="task-entry-text" name="text" rows="5" maxlength="${ENTRY_LIMITS.text}" placeholder="希望 CC 帮你完成什么？">${esc(state.text)}</textarea>
-          <section class="task-entry-context" aria-label="主人选择的讨论材料"><div class="task-entry-section-head"><h3>讨论材料 <small>默认不带聊天</small></h3>${state.candidates.length?'<button type="button" data-entry-action="recent">带上最近五轮</button>':''}</div>
-          ${state.candidates.length?state.candidates.map((m,i)=>`<div class="task-entry-excerpt"><input id="task-entry-excerpt-${i}" type="checkbox" name="excerpt" value="${i}" aria-label="带上${m.role==='user'?'我':'CC'}的第 ${i+1} 段讨论"${state.selected.includes(i)?' checked':''}><div class="task-entry-excerpt-content"><label class="task-entry-excerpt-author" for="task-entry-excerpt-${i}">${m.role==='user'?'我':'CC'}</label><div class="task-entry-excerpt-body ${m.role==='cc'?'cc-readable-markdown wb-markdown':''}">${m.role==='cc'?renderExcerptMarkdown(m.text):renderWorkbenchUserText(m.text,`entry:${state.draftId}:${i}`)}</div></div></div>`).join(''):'<p class="task-entry-hint">没有选择讨论材料，只会交办上面的要求。</p>'}</section>
+        const providerField=`<label class="task-entry-provider">执行者<select name="provider">${options&&!selectedProvider?'<option value="" selected disabled>请选择执行者</option>':''}${(options?.providers??[]).map(p=>`<option value="${esc(p.id)}"${state.providerId===p.id?' selected':''}${p.available?'':' disabled'}>${esc(p.displayName)}${p.available?'':` · ${esc(p.unavailableReason?.message??'暂不可用')}`}</option>`).join('')}</select></label>`
+        dialog.innerHTML=`<form class="task-entry-form"><header><div><h2>${terminal?'新交办':'交给 CC 做'}</h2><p>${terminal?'确认摘录、执行者和位置后开始。':'确认要求和材料后开始；成果会留在这件事里。'}</p></div><button type="button" data-entry-action="cancel" aria-label="关闭交办预览">×</button></header>
+          <div class="task-entry-body">${terminal?providerField:''}<label for="task-entry-text">${terminal?'要求与会话摘录':'要求'}</label><textarea id="task-entry-text" name="text" rows="5" maxlength="${ENTRY_LIMITS.text}" placeholder="希望 CC 帮你完成什么？">${esc(state.text)}</textarea>
+          ${terminal?'':`<section class="task-entry-context" aria-label="主人选择的讨论材料"><div class="task-entry-section-head"><h3>讨论材料 <small>默认不带聊天</small></h3>${state.candidates.length?'<button type="button" data-entry-action="recent">带上最近五轮</button>':''}</div>
+          ${state.candidates.length?state.candidates.map((m,i)=>`<div class="task-entry-excerpt"><input id="task-entry-excerpt-${i}" type="checkbox" name="excerpt" value="${i}" aria-label="带上${m.role==='user'?'我':'CC'}的第 ${i+1} 段讨论"${state.selected.includes(i)?' checked':''}><div class="task-entry-excerpt-content"><label class="task-entry-excerpt-author" for="task-entry-excerpt-${i}">${m.role==='user'?'我':'CC'}</label><div class="task-entry-excerpt-body ${m.role==='cc'?'cc-readable-markdown wb-markdown':''}">${m.role==='cc'?renderExcerptMarkdown(m.text):renderWorkbenchUserText(m.text,`entry:${state.draftId}:${i}`)}</div></div></div>`).join(''):'<p class="task-entry-hint">没有选择讨论材料，只会交办上面的要求。</p>'}</section>`}
           ${renderAttachmentComposer(material,attachments.error(scope)).replace('id="wb-attachment-files"','id="task-entry-files"')}
-          <details class="task-entry-more"${more?' open':''}><summary>更多：项目和执行设置</summary>${deps.onManageProjects?'<button type="button" data-entry-action="projects">管理项目与文件夹</button>':''}<label>放在哪里<select name="project">${projectUnavailable()?'<option value="" selected disabled>所选项目暂不可用，请重新选择</option>':''}<option value="managed"${state.target.kind==='managed'?' selected':''}>随手交办 · 自动准备独立文件夹</option>${(options?.projects??[]).map(p=>`<option value="${esc(p.id)}"${state.target.kind==='project'&&state.target.projectId===p.id?' selected':''}>${esc(p.name)} · ${esc(p.path)}</option>`).join('')}</select></label>
-          <label>执行者<select name="provider">${options&&!selectedProvider?'<option value="" selected disabled>请选择执行者</option>':''}${(options?.providers??[]).map(p=>`<option value="${esc(p.id)}"${state.providerId===p.id?' selected':''}${p.available?'':' disabled'}>${esc(p.displayName)}${p.available?'':` · ${esc(p.unavailableReason?.message??'暂不可用')}`}</option>`).join('')}</select></label>
+          <details class="task-entry-more"${more?' open':''}><summary>更多：项目和执行设置</summary>${deps.onManageProjects?'<button type="button" data-entry-action="projects">管理项目与文件夹</button>':''}<label>放在哪里<select name="project">${projectUnavailable()?`<option value="" selected disabled>${terminal?'选择新交办的位置':'所选项目暂不可用，请重新选择'}</option>`:''}<option value="managed"${state.target.kind==='managed'?' selected':''}>随手交办 · 自动准备独立文件夹</option>${(options?.projects??[]).map(p=>`<option value="${esc(p.id)}"${state.target.kind==='project'&&state.target.projectId===p.id?' selected':''}>${esc(p.name)} · ${esc(p.path)}</option>`).join('')}</select></label>
+          ${terminal?'':providerField}
           ${canExecution?`<label>默认设置<select name="defaults"><option value="provider"${state.execution.defaults==='provider'?' selected':''}>沿用 CC 设置</option><option value="native"${state.execution.defaults==='native'?' selected':''}>沿用执行者本身设置</option></select></label>${p?renderExecutionControls(state.execution,catalogs.get(state.providerId,p.path)).replaceAll('wb-model','task-entry-model').replaceAll('wb-reasoning-effort','task-entry-effort'):'<p class="task-entry-hint">新事项使用自动模型；选择已有项目后可读取该项目的模型设置。</p>'}`:'<p class="task-entry-hint">这个执行者沿用已连接的设置。</p>'}</details>
-          <p class="task-entry-destination">${projectPath&&!recovering&&!destinationChosen&&!options?'正在确认所选项目…':state.target.kind==='managed'?'随手交办：CC 会为这件事准备独立文件夹。':`项目：${esc(p?.name??'所选项目暂不可用')}`}</p>
+          <p class="task-entry-destination">${(projectPath||terminal)&&!recovering&&!destinationChosen&&!options?'正在确认所选项目…':state.target.kind==='managed'?'随手交办：CC 会为这件事准备独立文件夹。':`项目：${esc(p?.name??(terminal?'请选择位置':'所选项目暂不可用'))}`}</p>
           ${state.target.kind==='project'&&p?`<label class="task-entry-isolate"><input type="checkbox" name="isolation"${state.target.isolation==='worktree'?' checked':''}> 在独立工作区里做 <small>同一个项目可以同时做几件，互不排队。从最新提交开始，不带你还没提交的改动；项目需要是 Git 仓库。.env 这类不进 Git 的文件，列在项目根的 .worktreeinclude 里就会一起带上。</small></label>${state.target.isolation==='worktree'?`<label class="task-entry-base">从分支开始 <span class="task-entry-hint">可选</span><input name="base" maxlength="200" autocomplete="off" spellcheck="false" placeholder="留空 = 最新提交；或写本地或远端跟踪分支名，如 feature/login" value="${esc(state.target.base??'')}"></label><label class="task-entry-until">直到这条命令通过 <span class="task-entry-hint">可选</span><input name="until" maxlength="300" autocomplete="off" spellcheck="false" placeholder="如 bun run test" value="${esc(state.untilCommand??'')}"><select name="untilRounds" aria-label="最多几轮">${[1,2,3,5,10].map(n=>`<option value="${n}"${(state.untilRounds??3)===n?' selected':''}>最多 ${n} 轮</option>`).join('')}</select><small>每轮做完，CC 在这件事自己的独立工作区里跑一次这条命令，没过就接着改。没开放行规则时，执行者每一步照样要你点。</small></label>`:''}`:''}
           ${visibleError&&!canChooseProvider?`<p class="task-entry-error" role="alert">${esc(visibleError)}</p>`:''}${notice?`<p class="task-entry-notice" role="status">${esc(notice)}</p>`:''}
           ${optionsReadFailed&&!recoverOptions?`<p class="task-entry-error" role="alert">${optionsError}</p>${retryOptions}`:''}
           ${accepted?'<button type="button" data-entry-action="accepted">查看已交办任务</button>':''}</div>
           <footer>${recoveryMessage?`<p class="task-entry-error" role="alert">${esc(recoveryMessage)}</p>`:''}
           <div class="task-entry-actions"><button type="button" data-entry-action="cancel">${state.pending?.uncertain?'暂时关闭，保留待确认请求':'取消'}</button>
-          ${recoverOptions?retryOptions:canChooseProvider?'<button type="button" data-entry-action="choose-provider">选择执行者</button>':`<button type="submit"${disabled()?' disabled':''}>${busy?'正在确认…':state.pending?.uncertain?'确认结果 / 重试原请求':'交给 CC 做'}</button>`}</div></footer></form>`
+          ${recoverOptions?retryOptions:canChooseProvider?'<button type="button" data-entry-action="choose-provider">选择执行者</button>':`<button type="submit"${disabled()?' disabled':''}>${busy?'正在确认…':state.pending?.uncertain?'确认结果 / 重试原请求':terminal&&selectedProvider?`交给 ${esc(selectedProvider.displayName)} 接着做`:'交给 CC 做'}</button>`}</div></footer></form>`
         restoreUserSources(dialog,open)
         dialog.querySelector('.task-entry-more')?.addEventListener('toggle',event=>{more=/** @type {HTMLDetailsElement} */(event.target).open;loadModels()})
         thumbnails.mount(dialog)
@@ -135,7 +161,7 @@ export function createTaskEntry(deps){
         const matches=signature()===submission.signature
         state.pending=null;accepted=result;error=''
         release?.();release=null
-        if(matches){drafts.delete(scope);retained=null;try{storage?.removeItem(KEY)}catch{};answer=result;dialog.close();return}
+        if(matches){drafts.delete(scope);retained.delete(key);try{storage?.removeItem(key)}catch{};answer=result;dialog.close();return}
         // Only materials consumed by the accepted request belong to that old draft.
         const current=drafts.get(scope),used=new Set(submission.input.attachmentIds??[])
         current.attachments=current.attachments?.filter(a=>!used.has(a.id));drafts.set(scope,current)
@@ -159,14 +185,21 @@ export function createTaskEntry(deps){
           const loaded=/** @type {EntryOptions} */(await v1(deps.invokeWorkbenchApi, V1.workbench.entryOptions))
           if(!Array.isArray(loaded?.projects)||!Array.isArray(loaded?.providers))throw Error('invalid_options')
           if(!alive)return
+          const sourceProject=terminal&&!recovering&&!destinationChosen
+            ? await terminalHandoffProject(loaded.projects,terminal.placeKey) : undefined
+          if(!alive)return
           options=loaded
           optionsReadFailed=false
+          if(terminal&&!recovering&&!destinationChosen){
+            setDestination({kind:'project',projectId:sourceProject?.id??''},loaded.defaultProviderId)
+          }
           if(projectPath&&!recovering&&!destinationChosen){
             const p=loaded.projects.find(p=>p.path===projectPath)
             setDestination({kind:'project',projectId:p?.id??''},p?.providerId??loaded.defaultProviderId)
             if(!p)more=true
           }
           if(!state.providerId)state.providerId=loaded.defaultProviderId??''
+          if(terminal&&projectUnavailable())more=true
         }catch{optionsReadFailed=true}
         finally{
           readingOptions=false
@@ -224,7 +257,7 @@ export function createTaskEntry(deps){
         // the owner is about to click (including Cancel and Submit).
         if(name==='text')return
         if(name==='excerpt'){const index=Number(field.value);if(state.candidates[index])state.selected=field.checked?[...new Set([...state.selected,index])].sort((a,b)=>a-b):state.selected.filter(i=>i!==index)}
-        else if(name==='project'){const p=options?.projects.find(p=>p.id===field.value);if(field.value!=='managed'&&!p)return;destinationChosen=true;error='';setDestination(p?{kind:'project',projectId:p.id}:{kind:'managed'},p?.providerId??options?.defaultProviderId)}
+        else if(name==='project'){const p=options?.projects.find(p=>p.id===field.value);if(field.value!=='managed'&&!p)return;destinationChosen=true;error='';setDestination(p?{kind:'project',projectId:p.id}:{kind:'managed'},terminal?null:p?.providerId??options?.defaultProviderId)}
         // 独立工作区(2026-10-07):只对项目有效;换项目时 setDestination 换了新对象,自然取消勾选。
         else if(name==='isolation'&&state.target.kind==='project'){const {isolation:_,base:__,...rest}=state.target;state.target=field.checked?{...rest,isolation:'worktree'}:rest;if(!field.checked)state.untilCommand=undefined}
         // 从哪个分支开始(10-08):留空 = 最新提交;名字格式不对时 daemon 拒(invalid_target),这里只去掉首尾空白
@@ -246,7 +279,7 @@ export function createTaskEntry(deps){
         else if(action==='retry-options')void readOptions()
         else if(action==='choose-provider'){
           const details=/** @type {HTMLDetailsElement|null} */(dialog.querySelector('.task-entry-more'))
-          if(details){more=true;details.open=true}
+          if(details&&!terminal){more=true;details.open=true}
           /** @type {HTMLSelectElement|null} */(dialog.querySelector('[name="provider"]'))?.focus()
         }
         else if(action==='recent'){state.selected=state.candidates.map((_,i)=>i);persist(state);render()}

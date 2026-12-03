@@ -109,6 +109,45 @@ test('一次会话直接读原话；重复点击不取消，回 CC 草稿还在�
   await expect(page.locator('#converse-input')).toHaveValue('CC 的未发送草稿')
 })
 
+test('会话里的新交办先看材料、可改执行者，取消后原话仍发给当前会话', async ({page, shimUrl}) => {
+  await mockTerminal(page)
+  const posts: unknown[] = []
+  await page.route('**/v1/workbench/entry-options', route => route.fulfill({json: {
+    status:'ready', defaultProviderId:'codex', projects:[],
+    providers:[['codex','Codex'],['agy','Agy']].map(([id,displayName])=>({id,displayName,available:true,
+      capabilities:{features:{executionSettings:false,modelCatalog:false}}})),
+  }}))
+  await page.route('**/v1/matter/create', route => {
+    posts.push(route.request().postDataJSON())
+    return route.fulfill({status:400,json:{error:'invalid_text'}})
+  })
+  await page.route('**/v1/cli/session-say', route => {
+    posts.push(route.request().postDataJSON())
+    return route.fulfill({json:{ok:true,accepted:true}})
+  })
+  await page.goto(shimUrl)
+  await select(page,'花园')
+  const line = terminal(page)
+  const reply = line.locator('textarea')
+  await reply.fill('这句话留在原会话')
+  const handoff = line.getByRole('button',{name:'新交办…'})
+  await handoff.click()
+  const dialog = page.getByRole('dialog',{name:'新交办',exact:true})
+  const material = dialog.getByRole('textbox',{name:'要求与会话摘录'})
+  await expect(material).toHaveValue(/我：把这周的记录整理一下[\s\S]*Codex：这是 \*\*完整原话\*\*/)
+  await expect(material).not.toHaveValue(/这里是工具输出|这句话留在原会话/)
+  await dialog.locator('[name=project]').selectOption('managed')
+  await dialog.getByRole('combobox',{name:'执行者',exact:true}).selectOption('agy')
+  await expect(dialog.getByRole('button',{name:'交给 Agy 接着做'})).toBeEnabled()
+  await material.fill('只带上这一条')
+  await dialog.getByRole('button',{name:'取消',exact:true}).click()
+  await expect(dialog).toHaveCount(0)
+  expect(posts).toEqual([])
+  await expect(reply).toHaveValue('这句话留在原会话')
+  await line.getByRole('button',{name:'发送',exact:true}).click()
+  await expect.poll(()=>posts).toEqual([{session_id:'solo',text:'这句话留在原会话'}])
+})
+
 test('三次会话优先等你定，换会话以及回到原处都可后退；运行中没有窗口时禁用',async({page,shimUrl})=>{
   await mockTerminal(page,{withThree:true})
   await page.goto(shimUrl)

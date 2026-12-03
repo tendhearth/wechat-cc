@@ -830,6 +830,11 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   font-size: 13px;
 }
 [data-desk-wide] .thing-compose-status button { margin-inline-start: auto; }
+[data-desk-wide] .thing-handoff {
+  order: 2;
+  margin-inline-start: 8px;
+  font: 400 12.5px/1.6 var(--th-font-desk-ui);
+}
 [data-desk-wide] .thing-compose .converse-recipient { display: inline-flex; align-items: center; gap: 6px; }
 [data-desk-wide] .thing-compose textarea {
   min-width: 0;
