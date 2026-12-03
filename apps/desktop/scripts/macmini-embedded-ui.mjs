@@ -130,7 +130,17 @@ async function run() {
     assert.match(daemonRefused.error, /Daemon requests are disabled/)
     await click('.topbar-more > summary')
     await click('#settings-open')
-    await until('Stored Agy model displayed', () => execute('return document.querySelector("#settings-drawer.is-open #settings-model")?.textContent.includes("Carbon")'))
+    await until('Stored Agy model displayed', () => execute(`
+      const drawer = document.querySelector('#settings-drawer.is-open');
+      const model = drawer?.querySelector('#settings-model');
+      if (!model?.textContent.includes('Carbon')) return false;
+      // A locked console can pause WebKit's compositor clock mid-transition.
+      getComputedStyle(drawer).transform;
+      for (const animation of drawer.getAnimations()) animation.finish();
+      model.scrollIntoView({block:'nearest'});
+      const rect = model.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+    `))
     await click('#settings-model')
     await click('#model-menu [data-model="gemini-4-hydrogen-medium"]')
     await until('New default confirmed', () => execute('return document.querySelector("#settings-model")?.textContent.includes("Hydrogen")'))
