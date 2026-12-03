@@ -447,6 +447,11 @@ test('项目记住上次读到的版本，按小结日期定位出处，后退�
     matter:{id:'review-40',kind:'terminal',title:'外测送审（协作记录）'},
     bindings:[{surface:'cli',surfaceKey:'run'},{surface:'cli',surfaceKey:'new'}],
   }}))
+  // The aggregate view reads a short feed from its primary CLI binding. The
+  // individual source transcript below still exercises the full paged contract.
+  await page.route('**/v1/cli/activity?session_id=run', route => route.fulfill({json:{
+    ok: true, items: [{kind:'said', text:'协作会话的简短动态', at:now}],
+  }}))
   const deliveries: unknown[] = []
   await page.route('**/v1/cli/session-say', route => {
     deliveries.push(route.request().postDataJSON())
@@ -454,7 +459,7 @@ test('项目记住上次读到的版本，按小结日期定位出处，后退�
   })
   await page.goto(shimUrl)
   await select(page, 'melu')
-  await expect(thread(page).getByRole('heading',{name:'外测送审（协作记录）'})).toBeVisible()
+  await expect(thread(page).locator('.thing-detail .wb-history-dialog[aria-label="外测送审（协作记录）"]')).toBeVisible()
   await thread(page).getByRole('button', { name: /上一版审核/ }).click()
   const input = terminal(page).locator('textarea')
   await input.fill('build 37 这次的草稿')
