@@ -20,7 +20,8 @@ export function desktopQAConfig(qa, product) {
     app: {
       ...qa.app,
       windows: [{ ...product.app.windows[0], label: 'main', title: 'Tendhearth CC Desktop QA', url: 'index.html' }],
-      security: { ...qa.app.security, assetProtocol: { enable: false, scope: [] } },
+      // Retain the locked Cargo feature while denying access to every host asset.
+      security: { ...qa.app.security, assetProtocol: { enable: true, scope: [] } },
     },
   }
 }
@@ -271,11 +272,17 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
         const receipt = join(root, 'embedded-desk-build.json')
         await rm(receipt, { force: true })
         const qa = JSON.parse(await readFile(join(project, 'apps/desktop/art/cc-v1/native-motion-qa/tauri.qa.json'), 'utf8'))
-        const product = JSON.parse(await readFile(join(project, 'apps/desktop/src-tauri/tauri.conf.json'), 'utf8'))
+        const tauri = join(project, 'apps/desktop/src-tauri')
+        const product = JSON.parse(await readFile(join(tauri, 'tauri.conf.json'), 'utf8'))
         const config = desktopQAConfig(qa, product)
+        const cargoFiles = ['Cargo.toml', 'Cargo.lock'].map(name => join(tauri, name))
+        const original = await Promise.all(cargoFiles.map(path => readFile(path)))
         result = await command('embedded-desk-build', mini.bun, ['run', '--cwd', 'apps/desktop', 'tauri', 'build',
           '--debug', '--features', 'qa-webdriver', '--bundles', 'app', '--no-sign', '--config', JSON.stringify(config), '--', '--locked'],
         { extraEnv: { CI: 'true' } })
+        for (const [i, path] of cargoFiles.entries()) {
+          if (!(await readFile(path)).equals(original[i])) throw Error(`Desktop QA build rewrote ${basename(path)}`)
+        }
         const app = await insideLab(join(root, 'native-target/debug/bundle/macos/Tendhearth CC Motion QA.app'))
         if (!isInsideLab(root, app)) throw Error('Desktop QA bundle leaves its snapshot')
         const executable = textCommand('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', join(app, 'Contents/Info.plist')])
