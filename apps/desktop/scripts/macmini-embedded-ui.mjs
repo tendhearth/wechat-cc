@@ -119,16 +119,16 @@ async function run() {
     return path
   }
   if (desk) {
-    await until('Desktop running in native WebKit', () => api('/wdio/eval', {
-      window_label: 'main', timeout_ms: 5000,
-      script: 'arguments[arguments.length-1]({ok:true,value:document.documentElement.dataset.mode==="dashboard" && Boolean(window.__ccDeskQAReceipt) && Boolean(window.__TAURI__)});',
-    }))
+    await until('Desktop running in native WebKit', () => execute(
+      'return document.documentElement.dataset.mode==="dashboard" && Boolean(window.__ccDeskQAReceipt) && Boolean(window.__TAURI__)',
+    ))
     const refused = await invoke('wechat_cli_json', { args: ['status'] })
     assert.equal(refused.ok, false)
     assert.match(refused.error, /CLI and daemon execution are disabled/)
     const daemonRefused = await invoke('daemon_request', { method: 'GET', path: '/v1/model' })
     assert.equal(daemonRefused.ok, false)
     assert.match(daemonRefused.error, /Daemon requests are disabled/)
+    await click('.topbar-more > summary')
     await click('#settings-open')
     await until('Stored Agy model displayed', () => execute('return document.querySelector("#settings-drawer.is-open #settings-model")?.textContent.includes("Carbon")'))
     await click('#settings-model')

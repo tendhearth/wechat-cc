@@ -12,6 +12,19 @@ import { pathToFileURL } from 'node:url'
 import { isInsideLab, miniConfiguration, assertLoopbackEndpoint, createOfflineSession, validateRequest, assertExpectedSource, usesDeskSnapshot } from './macmini-ui-protocol.mjs'
 
 const textCommand = (file, args) => execFileSync(file, args, { encoding: 'utf8' }).trim()
+
+export function desktopQAConfig(qa, product) {
+  return {
+    ...qa,
+    build: { ...qa.build, beforeBuildCommand: 'bun scripts/prepare-cc-motion-native-qa.mjs --desk' },
+    app: {
+      ...qa.app,
+      windows: [{ ...product.app.windows[0], label: 'main', title: 'Tendhearth CC Desktop QA', url: 'index.html' }],
+      security: { ...qa.app.security, assetProtocol: { enable: false, scope: [] } },
+    },
+  }
+}
+
 export async function runRemote(inputStream, executorDir, lifecycle = jobLifecycle()) {
   lifecycle.onStop(() => inputStream.destroy?.())
   try { return await executeRemote(inputStream, executorDir, lifecycle) }
@@ -258,9 +271,10 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
         const receipt = join(root, 'embedded-desk-build.json')
         await rm(receipt, { force: true })
         const qa = JSON.parse(await readFile(join(project, 'apps/desktop/art/cc-v1/native-motion-qa/tauri.qa.json'), 'utf8'))
-        qa.build.beforeBuildCommand = 'bun scripts/prepare-cc-motion-native-qa.mjs --desk'
+        const product = JSON.parse(await readFile(join(project, 'apps/desktop/src-tauri/tauri.conf.json'), 'utf8'))
+        const config = desktopQAConfig(qa, product)
         result = await command('embedded-desk-build', mini.bun, ['run', '--cwd', 'apps/desktop', 'tauri', 'build',
-          '--debug', '--features', 'qa-webdriver', '--bundles', 'app', '--no-sign', '--config', JSON.stringify(qa), '--', '--locked'])
+          '--debug', '--features', 'qa-webdriver', '--bundles', 'app', '--no-sign', '--config', JSON.stringify(config), '--', '--locked'])
         const app = await insideLab(join(root, 'native-target/debug/bundle/macos/Tendhearth CC Motion QA.app'))
         if (!isInsideLab(root, app)) throw Error('Desktop QA bundle leaves its snapshot')
         const executable = textCommand('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', join(app, 'Contents/Info.plist')])

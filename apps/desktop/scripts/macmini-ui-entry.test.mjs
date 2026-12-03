@@ -3,7 +3,10 @@ import { supportsAppSnapshot } from './macmini-app-snapshot.mjs'
 import { test, expect } from 'vitest'
 import { assertPushedSource, browserHarness, sshInvocation } from './macmini-ui-protocol.mjs'
 import { main } from './macmini-ui.mjs'
+import { desktopQAConfig } from './macmini-ui-remote.mjs'
 import { readdirSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { readJsonFile } from '../../../src/lib/read-json-file'
 
 const jsonBody = input => JSON.parse(input.subarray(4 + input.readUInt32BE(0)))
 
@@ -40,6 +43,17 @@ test('desktop WebKit candidate jobs require an immutable source before contactin
     expect(jsonBody(calls[0][2].input)).toEqual({ command: lane })
     expect(calls[0][1].at(-1)).toContain(`CC_UI_EXPECTED_SOURCE=${'a'.repeat(40)}`)
   }
+})
+
+test('desktop WebKit uses the product geometry with only the isolated QA application and assets', () => {
+  const read = path => readJsonFile(fileURLToPath(new URL(path, import.meta.url)))
+  const product = read('../src-tauri/tauri.conf.json')
+  const qa = read('../art/cc-v1/native-motion-qa/tauri.qa.json')
+  const config = desktopQAConfig(qa, product)
+  expect(config.identifier).toBe('com.tendhearth.cc-motion-qa-20261029')
+  expect(config.app.windows).toEqual([{ ...product.app.windows[0], label: 'main', title: 'Tendhearth CC Desktop QA', url: 'index.html' }])
+  expect(config.app.security.assetProtocol).toEqual({ enable: false, scope: [] })
+  expect(config.bundle.externalBin).toEqual([])
 })
 
 test('remote installed executor blocks verify and gates all CPU dispatch', () => {
