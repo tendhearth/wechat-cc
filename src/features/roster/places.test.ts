@@ -272,7 +272,7 @@ it('地方只返回 operator 行标题所对应会话的小结；关掉后字节
   const get = (reader: ReturnType<typeof makePlacesReader>, origin: 'operator' | 'device') => call({ places: reader }, 'GET /v1/places', null, origin)
   const before = await get(baseline, 'operator')
   const view = await get(reader, 'operator')
-  expect(view.body).toMatchObject({ places: [{ recap }] })
+  expect(PlacesResponse.parse(view.body).places[0]?.recap).toEqual({ ...recap, sessionId: 'head' })
   expect(view.headers).not.toEqual(before.headers)
   expect(read.mock.calls).toEqual([['head']])
   read.mockClear().mockImplementation(() => { throw Error('disabled_read') })

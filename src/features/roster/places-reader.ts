@@ -242,7 +242,7 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
       for (const place of places) {
         const id = heads.get(place.key)
         const recap = id && recaps?.read(id)
-        if (recap) place.recap = recap
+        if (recap) place.recap = { ...recap, sessionId: id }
         const waiting = place.waiting
         if (waiting?.requestId) Object.assign(waiting, deps.opinion?.(waiting.requestId))
         if (!waiting) continue

@@ -391,6 +391,47 @@ test('对话里的真实终端引用打开它的地方和会话',async({page,shi
 })
 
 
+test('项目记住上次读到的版本，按小结日期定位出处，后退恢复旧草稿', async ({page, shimUrl}) => {
+  await mockTerminal(page, { withThree: true, waiting: false })
+  const melu = placeItem('melu', {
+    updatedAt: now,
+    sessions: [
+      { ...placeSession('new', 'replied', now), matterId: 'review-40', title: '外测送审' },
+      { ...placeSession('ask', 'replied', now - 86400000), title: '上一版审核' },
+    ],
+    recap: { text: 'build 40 等待外测审核', source: 'cc', sessionId: 'new', at: now - 86400000, awayFrom: now - 2 * 86400000 },
+  })
+  await routePlaces(page, [melu, solo])
+  const deliveries: unknown[] = []
+  await page.route('**/v1/cli/session-say', route => {
+    deliveries.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ok: true, accepted: true } })
+  })
+  await page.goto(shimUrl)
+  await select(page, 'melu')
+  await thread(page).getByRole('button', { name: /上一版审核/ }).click()
+  const input = terminal(page).locator('textarea')
+  await input.fill('build 37 这次的草稿')
+  await select(page, '花园')
+  await select(page, 'melu')
+  await expect(input).toHaveValue('build 37 这次的草稿')
+  const row = placeRow(page, 'melu')
+  await row.locator('.place-row').focus()
+  await page.keyboard.press('Tab')
+  const source = row.getByRole('button', { name: /查看这条小结所在的会话/ })
+  await expect(source).toBeFocused()
+  await source.press('Enter')
+  await expect(terminal(page)).toContainText('new 的原话')
+  await expect(input).toHaveValue('')
+  await input.fill('看看 build 40')
+  await terminal(page).getByRole('button', { name: '发送', exact: true }).click()
+  await expect.poll(() => deliveries).toEqual([{ session_id: 'new', text: '看看 build 40' }])
+  await page.locator('#desk-back').click()
+  await expect(input).toHaveValue('build 37 这次的草稿')
+  await page.setViewportSize({ width: 820, height: 820 })
+  await expect(source).toHaveCount(0)
+})
+
 test('小结跟着作者换字体，发话收起便条，偏好关掉后两处都收起', async ({page, shimUrl}) => {
   const cc = { text: '花园的画册排好了。还要选纸。', source: 'cc', at: now, awayFrom: Date.now() - 38 * 60_000 - 15_000 }
   const claude = { text: '备份文件已经清点。等你决定是否读取目录。', source: 'claude', at: now, awayFrom: Date.now() - 38 * 60_000 - 15_000 }
