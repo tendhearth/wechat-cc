@@ -279,3 +279,60 @@ it.each([true, false])('从终端当前会话主动开新交办，只带已保�
     host.remove()
   }
 })
+
+it('小结在聚合事项的同一个页签打开指定终端，切回事项仍看聚合；轮询和再次打开保持收件人', async () => {
+  const root = document.createElement('section')
+  root.innerHTML = '<h1 class="thing-name"></h1><div class="thing-status"><span class="thing-agent"></span><span class="thing-state"></span></div><div class="thing-sessions"></div><div class="thing-content"></div>'
+  document.body.replaceChildren(root)
+  const place: Place = {
+    key:'p:0000000000000000',name:'melu',line:null,status:null,waiting:null,moving:false,unseen:false,updatedAt:42,
+    matterIds:['review'],messageIds:[],sessionIds:['primary','source','old'],
+    sessions:[{sessionId:'source',matterId:'review',agent:'codex',status:'replied',updatedAt:42,endedAt:null,title:'审核进展'},
+      {sessionId:'old',agent:'claude',status:'replied',updatedAt:30,endedAt:null}],
+  }
+  const sent: unknown[] = []
+  let detailReads = 0
+  const thread = mountThingThread({root,openTask:async()=>{},closeTask(){},home(){},onSession(){},onWaiting(){},
+    call:async (_method,path,body)=>{
+      if (path.startsWith('/v1/matter?')) {
+        detailReads++
+        return {matter:{id:'review',kind:'terminal',title:'聚合事项'},bindings:[
+          {surface:'cli',surfaceKey:'primary'},{surface:'cli',surfaceKey:'source'},
+        ]}
+      }
+      if (path.startsWith('/v1/cli/sessions?')) return {sessions:['primary','source','old'].map(session_id=>({session_id,source:'codex',status:'idle'}))}
+      if (path.startsWith('/v1/cli/activity?')) return {items:[{id:'1',kind:'said',text:'当前记录来自 '+new URLSearchParams(path.split('?')[1]).get('session_id')}]}
+      if (path==='/v1/cli/session-say') {sent.push(body);return {ok:true,accepted:true}}
+      return {}
+    },
+  })
+  try {
+    thread.open(place)
+    await expect.poll(()=>root.querySelector('.thing-detail')?.textContent).toContain('聚合事项')
+    thread.open(place,'terminal:source')
+    expect(thread.current()?.key).toBe('terminal:source')
+    const visible = () => root.querySelector('.thing-terminal:not([hidden])')
+    await expect.poll(()=>visible()?.textContent).toContain('当前记录来自 source')
+    expect(root.querySelectorAll('[data-thread-session]')).toHaveLength(2)
+    expect(root.querySelectorAll('[aria-pressed="true"]')).toHaveLength(1)
+    expect(root.querySelector('[aria-pressed="true"]')?.textContent).toContain('审核进展')
+    thread.setRoster([])
+    thread.open({...place,recap:{sessionId:'old',source:'cc',text:'另一场的小结',at:50,awayFrom:42}})
+    expect(thread.current()?.key).toBe('terminal:source')
+    expect(thread.terminalSource(place,'absent')).toBeUndefined()
+    const input=visible()!.querySelector('textarea')!
+    input.value='接着处理'
+    input.dispatchEvent(new Event('input'))
+    visible()!.querySelector('form')!.dispatchEvent(new Event('submit',{cancelable:true}))
+    await expect.poll(()=>sent).toEqual([{session_id:'source',text:'接着处理'}])
+    expect(detailReads).toBe(1)
+    thread.open(place,'matter:review')
+    await expect.poll(()=>root.querySelector('.thing-detail')?.textContent).toContain('聚合事项')
+    thread.open(place,'terminal:source')
+    await expect.poll(()=>visible()?.textContent).toContain('当前记录来自 source')
+    thread.close()
+    thread.open(place)
+    expect(thread.current()?.key).toBe('terminal:source')
+    expect(visible()?.textContent).toContain('当前记录来自 source')
+  } finally {thread.destroy();root.remove()}
+})

@@ -70,8 +70,22 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
     decisionToFocus = undefined
   }
   /** @type {AbortController|undefined} */ let menuListeners
-  /** @param {Place} where */
-  const rowsFor = where => placeSessions(where, roster)
+  /** A project tab normally represents its matter, which may have several terminals.
+   * When reading one exact transcript, reuse that tab's title and position, and key its
+   * history, composer and cached view by the terminal it actually addresses.
+   * @param {Place} where @param {string} [selectedKey] @returns {Item[]} */
+  function rowsFor(where, selectedKey) {
+    const rows = placeSessions(where, roster)
+    if (!selectedKey?.startsWith('terminal:')) return rows
+    const id = selectedKey.slice('terminal:'.length)
+    return rows.map(item => item.kind === 'matter' && item.terminal?.sessionId === id
+      ? { ...item, key: selectedKey, kind: 'terminal', id } : item)
+  }
+  /** @param {Place} where @param {string} id */
+  function terminalSource(where, id) {
+    const key = `terminal:${id}`
+    return rowsFor(where, key).find(item => item.key === key)
+  }
   /** @type {{key:string,request?:string}|null} */ let inlineWaiting = null
 
   // 在图上时线是藏着的,那张就地的卡看不见:这时不拦顶上的纸条。
@@ -219,7 +233,7 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
 
   function drawTabs() {
     if (!place) return
-    const items = rowsFor(place)
+    const items = rowsFor(place, selected?.key)
     if (linked && selected?.key === linked.key && !items.some(item => item.key === linked?.key)) items.push(linked)
     tabs.hidden = !!stopMap || items.length < (items[0]?.endedAt != null ? 1 : 2)
     if (tabs.hidden) return
@@ -279,7 +293,8 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
         onStatus: (name,state) => {if (selected?.key === key && place) showStatus(name,state)},
         onWaiting: request => {
           if (selected?.key !== key || !place) return
-          inlineWaiting = request ? {key,request} : null
+          const waiting = place.waiting
+          inlineWaiting = request ? {key:waiting?.sessionId === id ? waiting.itemKey : key,request} : null
           tellWaiting()
         },
       })
@@ -377,8 +392,8 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
     else if (key) linked = undefined
     place = next
     if (heading.textContent !== next.name) heading.textContent = next.name
-    const items = rowsFor(next)
     const wanted = key ?? (changed ? remembered.get(next.key) : selected?.key)
+    const items = rowsFor(next, wanted)
     const item = items.find(candidate => candidate.key === wanted)
       ?? (linked?.key === wanted ? linked : undefined) ?? initialSession(items,wanted)
     if (changed || selected?.key !== item?.key) {
@@ -440,7 +455,7 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
         const canonical = linked?.kind === 'terminal' && rowsFor(place).find(item => item.terminal?.sessionId === linked?.id && item.key !== linked?.key)
         open(place,canonical ? canonical.key : undefined)
       }
-      const active = new Set([...next, ...(place ? rowsFor(place) : [])].map(item => item.key))
+      const active = new Set([...next, ...(place ? rowsFor(place, selected?.key) : [])].map(item => item.key))
       if (selected && linked?.key === selected.key) active.add(selected.key)
       for (const [key,entry] of terminals) {
         if (active.has(key)) continue
@@ -460,6 +475,7 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
         || target.kind === 'terminal' && item.terminal?.sessionId === target.id)
     },
     linkedItem,
+    terminalSource,
     destroy() {
       alive = false
       tabSize?.disconnect()

@@ -83,7 +83,7 @@ it('小结日期打开写下它的会话，项目行仍按原选择打开；刷�
   expect(onSelect).toHaveBeenLastCalledWith(p)
   expect(onOpen).not.toHaveBeenCalled()
   link().click()
-  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'terminal', id: 'build40' })
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'terminal', id: 'build40', recapPlaceKey: p.key })
   link().focus()
   version = '2'
   await strip!.refresh()

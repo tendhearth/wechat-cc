@@ -434,7 +434,7 @@ test('对话里的真实终端引用打开它的地方和会话',async({page,shi
 test('项目记住上次读到的版本，按小结日期定位出处，后退恢复旧草稿', async ({page, shimUrl}) => {
   await mockTerminal(page, { withThree: true, waiting: false })
   const melu = placeItem('melu', {
-    updatedAt: now,
+    updatedAt: now, matterIds: ['review-40'], sessionIds: ['run', 'new', 'ask'],
     sessions: [
       { ...placeSession('new', 'replied', now), matterId: 'review-40', title: '外测送审' },
       { ...placeSession('ask', 'replied', now - 86400000), title: '上一版审核' },
@@ -442,6 +442,11 @@ test('项目记住上次读到的版本，按小结日期定位出处，后退�
     recap: { text: 'build 40 等待外测审核', source: 'cc', sessionId: 'new', at: now - 86400000, awayFrom: now - 2 * 86400000 },
   })
   await routePlaces(page, [melu, solo])
+  // The matter has two terminals. Its primary binding and its recap intentionally point to different sessions.
+  await page.route('**/v1/matter?id=review-40', route => route.fulfill({json:{
+    matter:{id:'review-40',kind:'terminal',title:'外测送审（协作记录）'},
+    bindings:[{surface:'cli',surfaceKey:'run'},{surface:'cli',surfaceKey:'new'}],
+  }}))
   const deliveries: unknown[] = []
   await page.route('**/v1/cli/session-say', route => {
     deliveries.push(route.request().postDataJSON())
@@ -449,6 +454,7 @@ test('项目记住上次读到的版本，按小结日期定位出处，后退�
   })
   await page.goto(shimUrl)
   await select(page, 'melu')
+  await expect(thread(page).getByRole('heading',{name:'外测送审（协作记录）'})).toBeVisible()
   await thread(page).getByRole('button', { name: /上一版审核/ }).click()
   const input = terminal(page).locator('textarea')
   await input.fill('build 37 这次的草稿')
@@ -468,6 +474,9 @@ test('项目记住上次读到的版本，按小结日期定位出处，后退�
   await expect.poll(() => deliveries).toEqual([{ session_id: 'new', text: '看看 build 40' }])
   await page.locator('#desk-back').click()
   await expect(input).toHaveValue('build 37 这次的草稿')
+  await page.locator('#desk-forward').click()
+  await expect(terminal(page)).toContainText('new 的原话')
+  await expect(thread(page).locator('[data-thread-session]')).toHaveCount(2)
   await page.setViewportSize({ width: 820, height: 820 })
   await expect(source).toHaveCount(0)
 })

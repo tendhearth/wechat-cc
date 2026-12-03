@@ -119,7 +119,7 @@ export function renderPlacesHtml(places, { selected, stale, now, popover = true,
  *   root: HTMLElement,
  *   call: (method:any, path:string, body?:any, opts?:any) => Promise<any>,
  *   onSelect: (place: Place | null) => void,
- *   onOpen: (target: {kind:'matter'|'terminal', id:string, requestId?:string}) => unknown,
+ *   onOpen: (target: {kind:'matter'|'terminal', id:string, requestId?:string, recapPlaceKey?:string}) => unknown,
  *   onSituation?: (text:string, stale:boolean) => void,
  *   onPlaceMap?: (enabled: boolean) => void,
  *   onPlaces?: (places: Place[]) => void,
@@ -415,7 +415,7 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     if (source) {
       // A row menu can defer the redraw while polling already has a newer recap.
       if (!stale && recapViewport?.matches && recapSession(place) === source) {
-        await onOpen({ kind: 'terminal', id: source })
+        await onOpen({ kind: 'terminal', id: source, recapPlaceKey: place.key })
       }
       return
     }
