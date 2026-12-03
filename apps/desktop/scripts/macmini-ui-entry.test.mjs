@@ -1,7 +1,7 @@
 import { supportsBrowserSnapshot } from './macmini-browser-snapshot.mjs'
 import { supportsAppSnapshot } from './macmini-app-snapshot.mjs'
 import { test, expect } from 'vitest'
-import { assertPushedSource, browserHarness, sshInvocation } from './macmini-ui-protocol.mjs'
+import { assertPushedSource, browserHarness, sshInvocation, usesBrowserSourceSnapshot } from './macmini-ui-protocol.mjs'
 import { main } from './macmini-ui.mjs'
 import { desktopQAConfig } from './macmini-ui-remote.mjs'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -43,6 +43,16 @@ test('desktop WebKit candidate jobs require an immutable source before contactin
     expect(jsonBody(calls[0][2].input)).toEqual({ command: lane })
     expect(calls[0][1].at(-1)).toContain(`CC_UI_EXPECTED_SOURCE=${'a'.repeat(40)}`)
   }
+})
+
+test('production package requests with an expected commit must use the immutable snapshot', () => {
+  const candidate = 'c'.repeat(40)
+  expect(usesBrowserSourceSnapshot('production-build', candidate)).toBe(true)
+  expect(usesBrowserSourceSnapshot('production-build')).toBe(false)
+  expect(usesBrowserSourceSnapshot('native-smoke', candidate)).toBe(false)
+  expect(sshInvocation('production-build', 'home', undefined, undefined, {
+    CC_UI_EXPECTED_SOURCE: candidate,
+  }).args.at(-1)).toContain(`CC_UI_EXPECTED_SOURCE=${candidate}`)
 })
 
 test('desktop WebKit uses the product geometry with only the isolated QA application and assets', () => {

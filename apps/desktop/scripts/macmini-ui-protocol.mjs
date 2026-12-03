@@ -4,6 +4,8 @@ import path, { posix } from 'node:path'
 const QA_APPS = new Set(['com.tendhearth.cc-motion-qa-20261029', 'com.tendhearth.cc-native-control-20261030'])
 const COMMANDS = new Set(['status', 'doctor', 'native-smoke', 'browser', 'unit', 'full', 'full-platform', 'capture', 'embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build', 'production-build', 'affected', 'app-status', 'app-prepare', 'app-build', 'app-maestro'])
 export const usesDeskSnapshot = command => command === 'embedded-desk' || command === 'embedded-desk-build'
+export const usesBrowserSourceSnapshot = (command, expectedSource) =>
+  command === 'browser' || usesDeskSnapshot(command) || (command === 'production-build' && expectedSource !== undefined)
 
 const MINIS = Object.freeze({
   home: { computerName: 'Home’s Mac mini', homeDir: '/Users/home', labHome: '/Users/home/cc-ui-lab',
