@@ -274,7 +274,8 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
         const product = JSON.parse(await readFile(join(project, 'apps/desktop/src-tauri/tauri.conf.json'), 'utf8'))
         const config = desktopQAConfig(qa, product)
         result = await command('embedded-desk-build', mini.bun, ['run', '--cwd', 'apps/desktop', 'tauri', 'build',
-          '--debug', '--features', 'qa-webdriver', '--bundles', 'app', '--no-sign', '--config', JSON.stringify(config), '--', '--locked'])
+          '--debug', '--features', 'qa-webdriver', '--bundles', 'app', '--no-sign', '--config', JSON.stringify(config), '--', '--locked'],
+        { extraEnv: { CI: 'true' } })
         const app = await insideLab(join(root, 'native-target/debug/bundle/macos/Tendhearth CC Motion QA.app'))
         if (!isInsideLab(root, app)) throw Error('Desktop QA bundle leaves its snapshot')
         const executable = textCommand('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', join(app, 'Contents/Info.plist')])
