@@ -244,7 +244,7 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
       return `<button type="button" data-thread-session="${esc(item.key)}" data-group="${item.group}"${ended ? ' data-ended' : ''}${accessible ? ` aria-label="${esc(accessible)}"` : ''}${tooltip ? ` title="${esc(tooltip)}"` : ''} aria-pressed="${selected?.key === item.key}">${agentAvatarsHtml([agent?.id])}${body}${ended ? '' : '<i aria-hidden="true"></i>'}</button>`
     }
     const markup = visible.map(item => button(item)).join('') + (earlier.length
-      ? `<details class="thing-session-menu"><summary data-thread-more>更早的 ${earlier.length} 次</summary><div>${earlier.map(item => button(item, true)).join('')}</div></details>`
+      ? `<details class="thing-session-menu"><summary data-thread-more>其他会话（${earlier.length}）</summary><div>${earlier.map(item => button(item, true)).join('')}</div></details>`
       : '')
     if (tabsMarkup === markup) return
     const focus = document.activeElement

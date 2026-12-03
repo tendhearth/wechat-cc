@@ -363,7 +363,7 @@ it('页签只取三十天内的活会话，封顶三十次；等你定的在最�
   expect(sessions?.map(row => row.sessionId)).toEqual(['waiting', ...Array.from({ length: 26 }, (_, i) => name(i)), 'working', name(26), name(27)])
 })
 
-it('页签标题取第一句，压成一行并按字符截断，只为桌面查且命中后不重查', async () => {
+it('页签标题取第一句有内容的原话，压成一行并按字符截断，只为桌面查且命中后不重查', async () => {
   const db = openTestDb()
   try {
     const matters = makeMatterStore(db, () => NOW)
@@ -374,6 +374,10 @@ it('页签标题取第一句，压成一行并按字符截断，只为桌面查�
       log.writeItem({ matterId, kind, status: 'completed', payload })
     add(first.id, 'agent_message', { text: '先说的 agent' })
     add(first.id, 'user_message', {})
+    for (const prompt of ['  ', 'Continue!', '继续。', 'go', '好的，继续']) {
+      add(first.id, 'user_message', { text: prompt })
+    }
+    add(empty.id, 'user_message', { text: 'continue' })
     add(first.id, 'user_message', { text: '短摘要', full: '  第一行\n\t第二行   ' + '🐈'.repeat(55) + '末尾' })
     add(first.id, 'user_message', { text: '主人的第二句' })
     const query = vi.fn(makeFirstTerminalMessageReader(db))
@@ -395,9 +399,9 @@ it('页签标题取第一句，压成一行并按字符截断，只为桌面查�
     expect(initialSessions?.find(s => s.matterId === first.id)?.title === '第一行 第二行 ' + '🐈'.repeat(52)).toBe(true)
     expect(initialSessions?.find(s => s.matterId === empty.id)).not.toHaveProperty('title')
     expect(query).toHaveBeenCalledTimes(2)
-    add(empty.id, 'user_message', { text: '现在有了' })
+    add(empty.id, 'user_message', { text: '继续检查 build 40 的审核' })
     const updated = await read('operator')
-    expect(updated.places[0]?.sessions?.find(s => s.matterId === empty.id)?.title === '现在有了').toBe(true)
+    expect(updated.places[0]?.sessions?.find(s => s.matterId === empty.id)?.title === '继续检查 build 40 的审核').toBe(true)
     expect(updated.version).not.toBe(initial.version)
     expect((await read('operator')).version).toBe(updated.version)
     expect((await read('device')).places[0]).not.toHaveProperty('sessions')

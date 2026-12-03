@@ -472,7 +472,7 @@ test('停着的会话可输入；八次会话并排四次、收起四次，选�
   await expect(pausedTab).toHaveText('把这周的记录整理一下 · 昨天')
   await expect(pausedTab).toHaveAttribute('title','Codex · 把这周的记录整理一下 · 昨天')
   await expect(pausedTab).toHaveAccessibleName('Codex，把这周的记录整理一下，昨天，停着')
-  await expect(trigger).toHaveText('更早的 4 次')
+  await expect(trigger).toHaveText('其他会话（4）')
   await expect(thread(page).locator('.thing-state')).toHaveText('停着')
   await terminal(page).locator('textarea').fill('接着做')
   await expect(terminal(page).locator('textarea')).toHaveValue('接着做')

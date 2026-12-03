@@ -136,6 +136,7 @@ it('直接打开页签名单以外的出处时，把它放到并排的最后', (
     thread.open(place)
     const first = keys()
     expect(first.length).toBeGreaterThan(1)
+    expect(root.querySelector('[data-thread-more]')?.textContent).toBe(`其他会话（${sessions.length - first.length}）`)
     const target = thread.linkedItem(place, {kind: 'terminal', id: 'earlier'})!
     thread.open(place, target.key, target)
     expect(keys()).toEqual([...first.slice(0, -1), 'terminal:earlier'])

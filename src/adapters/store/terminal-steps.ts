@@ -7,10 +7,16 @@ import { STEP_KEY_PREFIX, type TerminalReadState, type TerminalStepStore, type T
  * 新的步挂在这件事正在跑的那一轮上(没有就不挂)。apply 一个事务:步和读到哪了一起落,不会读过了却没写上。
  */
 export function makeFirstTerminalMessageReader(db: Db) {
+  // Keep "go test" and "继续检查" as the owner's title. Only whole, standalone
+  // replies are skipped, so the indexed scan stops at the first concrete turn.
   const first = db.query<{ text: string }, [string]>(`
     SELECT COALESCE(json_extract(payload_json, '$.full'), json_extract(payload_json, '$.text')) AS text
     FROM matter_items
     WHERE matter_id=? AND kind='user_message' AND json_type(payload_json, '$.text')='text'
+      AND lower(trim(text, char(9,10,13,32,12288) || '。.!！…')) NOT IN (
+        '', 'continue', 'go', 'ok', 'okay', '继续', '接着做', '好', '好的',
+        '好，做', '好的，做', '好，继续', '好的，继续'
+      )
     ORDER BY seq LIMIT 1
   `)
   return (matterId: string) => first.get(matterId)?.text
