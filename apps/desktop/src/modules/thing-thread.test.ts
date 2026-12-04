@@ -39,6 +39,34 @@ it.each([
   } finally { thread.destroy(); host.remove() }
 })
 
+it('旧的混合记录展开项目说明后仍能阅读和引用原任务', async () => {
+  const host = document.createElement('section')
+  document.body.replaceChildren(host)
+  const source = '# AGENTS.md instructions for /test\n<INSTRUCTIONS>原始说明</INSTRUCTIONS>'
+  const task = '核对一遍菜单'
+  const thread = mountTerminalThread({
+    host, id:'old-codex', agent:'codex', ended:() => true, onWaiting() {}, onStatus() {},
+    place:() => ({
+      key:'p:0000000000000000', name:'菜单', line:null, status:null, waiting:null, unseen:false,
+      moving:false, updatedAt:1, matterIds:[], messageIds:[], sessionIds:['old-codex'],
+    }),
+    call:async () => ({source:'archive', items:[{id:'legacy',kind:'you',text:task,codexInstructions:source}]}),
+  })
+  try {
+    await expect.poll(() => host.querySelector('[data-converse-message="legacy"]')?.textContent).toContain(task)
+    const user = host.querySelector('[data-converse-message="legacy"]')!
+    const note = user.previousElementSibling as HTMLDetailsElement
+    expect(note.tagName).toBe('DETAILS')
+    expect(note.open).toBe(false)
+    expect(note.querySelector('pre')?.textContent).toBe(source)
+    expect(user.textContent).not.toContain('原始说明')
+    note.open = true
+    await thread.refresh()
+    expect(user.previousElementSibling).toBe(note)
+    expect(note.open).toBe(true)
+  } finally { thread.destroy(); host.remove() }
+})
+
 it('终端会话卡在请求补全后把允许这一步放回先不做右边', async () => {
   const host = document.createElement('section')
   document.body.replaceChildren(host)
