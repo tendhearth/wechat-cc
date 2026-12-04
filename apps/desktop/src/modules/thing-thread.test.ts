@@ -4,18 +4,20 @@ import { mountTerminalThread } from './terminal-thread.js'
 import { mountThingThread } from './thing-thread.js'
 import type { Place } from './thing-thread-model.js'
 
-it('恢复摘要独立折叠、只展开已保存的纯文字，轮询后仍展开；同文的主人消息照常出现', async () => {
+it.each([
+  ['claude', 'claude_compaction', 'Claude 恢复了上下文', '<system-reminder>本文 <img src=x></system-reminder>'],
+  ['codex', 'codex_instructions', 'Codex 加载了项目说明', '# AGENTS.md instructions for /test\n<INSTRUCTIONS>本文 <img src=x></INSTRUCTIONS>'],
+])('%s 的执行器说明独立折叠、只展开已保存的纯文字，轮询后仍展开；同文的主人消息照常出现', async (agent, kind, label, body) => {
   const host = document.createElement('section')
   document.body.replaceChildren(host)
-  const body = '<system-reminder>本文 <img src=x></system-reminder>'
   const steps = [
     { id: '1', kind: 'step', text: '读 a.ts', at: 10 },
-    { id: '2', kind: 'step', notice: 'claude_compaction', text: 'Claude 恢复了上下文', full: body, at: 20 },
+    { id: '2', kind: 'step', notice: kind, text: label, full: body, at: 20 },
     { id: '3', kind: 'step', text: '读 b.ts', at: 30 },
     { id: '4', kind: 'you', text: body, at: 40 },
   ]
   const thread = mountTerminalThread({
-    host, id: 'history', agent: 'claude', place: () => ({
+    host, id: 'history', agent, place: () => ({
       key: 'p:0000000000000000', name: 'melu', line: null, status: null, waiting: null, unseen: false, moving: false,
       updatedAt: 100, matterIds: [], messageIds: [], sessionIds: ['history'],
     }), ended: () => true, onStatus() {}, onWaiting() {},
@@ -23,7 +25,7 @@ it('恢复摘要独立折叠、只展开已保存的纯文字，轮询后仍展�
   })
   try {
     const find = () => host.querySelector<HTMLDetailsElement>('details[data-converse-message="2"]')
-    await expect.poll(() => find()?.querySelector('summary')?.textContent).toBe('Claude 恢复了上下文')
+    await expect.poll(() => find()?.querySelector('summary')?.textContent).toBe(label)
     const notice = find()!
     expect(notice.open).toBe(false)
     expect(notice.querySelector('pre')?.textContent).toBe(body)
