@@ -699,6 +699,35 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 }
 [data-desk-wide] .thing-state[data-tone="waiting"] { background: var(--th-desk-accent-wash); color: var(--th-accent); }
 [data-desk-wide] .thing-state[data-tone="waiting"]::before { background: var(--th-accent); }
+[data-desk-wide] .thing-heading .thing-terminal-action {
+  position: relative;
+  z-index: 103;
+  flex: 0 1 auto;
+  min-width: min-content;
+  max-width: 40%;
+  margin-inline-start: auto;
+  text-align: end;
+}
+[data-desk-wide] .thing-thread[data-lab-map] .thing-terminal-action { display: none; }
+[data-desk-wide] .thing-terminal-action .terminal-focus {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+[data-desk-wide] .thing-terminal-action .desk-text-button {
+  min-height: 28px;
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+[data-desk-wide] .thing-terminal-action [role="status"] {
+  max-width: min(18em, 28vw);
+  color: var(--th-ink-soft);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
 [data-desk-wide] .thing-heading .lab-map-seg {
   position: relative;
   z-index: 103; /* 开关的上沿与窗口拖动区重叠。 */

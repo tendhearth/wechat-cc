@@ -146,8 +146,9 @@ export function terminalFocusHtml(sessionId) {
 export async function focusTerminalFromButton(button, call) {
   const sessionId = button.dataset.terminalFocus
   const status = button.parentElement?.querySelector('[role="status"]')
-  if (!sessionId || !status || button.disabled) return
-  button.disabled = true
+  if (!sessionId || !status || button.disabled || button.getAttribute('aria-disabled') === 'true') return
+  // Keep keyboard focus on the button so a failed request can be retried in place.
+  button.setAttribute('aria-disabled', 'true')
   status.textContent = '正在找终端…'
   try {
     const result = await v1(call, V1.cli.focus, { body: { session_id: sessionId } })
@@ -163,6 +164,6 @@ export async function focusTerminalFromButton(button, call) {
   } catch {
     status.textContent = '暂时打不开终端，请重试'
   } finally {
-    button.disabled = false
+    button.removeAttribute('aria-disabled')
   }
 }

@@ -184,7 +184,8 @@ it('直接打开页签名单以外的出处时，把它放到并排的最后', (
 
 it.each([false, true])('桌面终端会话头按宿主与会话位置显示「到终端」(native=%s)', async focusEnabled => {
   const host = document.createElement('section')
-  document.body.replaceChildren(host)
+  const heading = document.createElement('header')
+  document.body.replaceChildren(heading, host)
   const place: Place = {
     key: 'p:0000000000000000', name: '花园', line: null, status: null, waiting: null, unseen: false, moving: false,
     updatedAt: 100, matterIds: [], messageIds: [], sessionIds: ['terminal'],
@@ -203,8 +204,9 @@ it.each([false, true])('桌面终端会话头按宿主与会话位置显示「�
       return { items: [] }
     },
   })
-  const button = () => host.querySelector<HTMLButtonElement>('header:not([hidden]) [data-terminal-focus]')
-  const status = () => host.querySelector('.terminal-focus [role=status]')?.textContent
+  if (thread.focusAction) heading.append(thread.focusAction)
+  const button = () => heading.querySelector<HTMLButtonElement>('.thing-terminal-action:not([hidden]) [data-terminal-focus]')
+  const status = () => heading.querySelector('.terminal-focus [role=status]')?.textContent
   try {
     await thread.refresh()
     expect(button()).toBeNull()
@@ -219,6 +221,7 @@ it.each([false, true])('桌面终端会话头按宿主与会话位置显示「�
   } finally {
     thread.destroy()
     host.remove()
+    heading.remove()
   }
 })
 

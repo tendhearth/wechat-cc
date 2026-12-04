@@ -79,7 +79,7 @@ function updateSteps(row, message) {
 
 /** @param {{host:HTMLElement,call:Call,id:string,focusEnabled?:boolean,agent:string,place:()=>Place,ended:()=>boolean,onDelegate?:import('./thing-thread.js').Delegate,onStatus:(name:string,status:string)=>void,onWaiting:(request:string|null)=>void}} options */
 export function mountTerminalThread({host, call, id, focusEnabled = false, agent, place, ended, onDelegate, onStatus, onWaiting}) {
-  host.innerHTML = `${focusEnabled ? `<header class="thing-terminal-header" hidden>${terminalFocusHtml(id)}</header>` : ''}<div class="converse-scroll thing-scroll"><button type="button" class="converse-earlier" data-converse-lead hidden>更早的</button></div>
+  host.innerHTML = `<div class="converse-scroll thing-scroll"><button type="button" class="converse-earlier" data-converse-lead hidden>更早的</button></div>
     <button type="button" class="converse-latest" hidden>有新回复 · 回到最新</button>
     <div class="desk-waiting thing-waiting" hidden><div class="desk-waiting-row">${deskSpeakerHtml('cc')}<div class="desk-waiting-card">
       <div class="thing-waiting-body">
@@ -96,9 +96,14 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       <textarea rows="1" maxlength="4000" data-terminal-input disabled></textarea><button type="submit" aria-label="发送" disabled>↑</button></form>`
   /** @template {Element} T @param {string} selector @returns {T} */
   const find = selector => /** @type {T} */ (host.querySelector(selector))
-  const focusHeader = host.querySelector('.thing-terminal-header')
-  const focusButton = focusHeader?.querySelector('button')
-  focusButton?.addEventListener('click', () => void focusTerminalFromButton(focusButton, call))
+  // Each cached transcript owns its button and feedback, even while a focus request is in flight.
+  const focusAction = focusEnabled ? document.createElement('span') : null
+  if (focusAction) {
+    focusAction.className = 'thing-terminal-action'
+    focusAction.innerHTML = terminalFocusHtml(id)
+    const button = /** @type {HTMLButtonElement} */ (focusAction.querySelector('button'))
+    button.addEventListener('click', () => void focusTerminalFromButton(button, call))
+  }
   const scroll = /** @type {HTMLElement} */ (find('.thing-scroll'))
   const earlier = /** @type {HTMLButtonElement} */ (find('[data-converse-lead]'))
   const latest = /** @type {HTMLButtonElement} */ (find('.converse-latest'))
@@ -164,7 +169,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     const who = name()
     const locked = readOnly()
     endedNote.hidden = !locked
-    focusHeader?.toggleAttribute('hidden', locked || !canFocusTerminal(session))
+    if (focusAction) focusAction.hidden = locked || !canFocusTerminal(session)
     if (locked) {
       form.remove()
       setText(note, '')
@@ -532,6 +537,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   }
   document.addEventListener('desk-cc-availability', onAvailability)
   return {
+    focusAction,
     reflect() { reflect(); if (readOnly()) draw() },
     refresh,
     /** @param {string} requestId */
@@ -545,6 +551,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     },
     destroy() {
       alive = false
+      focusAction?.remove()
       saveDraft()
       memoSize?.disconnect()
       fonts?.removeEventListener?.('loadingdone', redrawFrame)

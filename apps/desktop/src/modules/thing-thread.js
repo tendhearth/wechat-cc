@@ -302,6 +302,7 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
       terminals.set(key,cached)
     }
     cached.host.hidden = false
+    if (cached.thread.focusAction) heading.closest('.thing-heading')?.append(cached.thread.focusAction)
     cached.thread.reflect()
     applyDecisionFocus()
     void cached.thread.refresh()
@@ -312,6 +313,7 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
     decisionToFocus = undefined
     dispose?.()
     dispose = undefined
+    if (selected) terminals.get(selected.key)?.thread.focusAction?.remove()
     for (const { thread } of terminals.values()) thread.clearDecisionFocus()
     for (const child of [...tray.children]) {
       if (child instanceof HTMLElement && child.classList.contains('thing-terminal')) child.hidden = true
