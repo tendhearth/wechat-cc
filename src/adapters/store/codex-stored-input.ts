@@ -19,9 +19,9 @@ export function makeCodexStoredTaskReader(db: Db) {
   return (matterId: string, sessionId: string) => {
     let reader: ReturnType<typeof makeStoredTerminalRecordReader> | null | undefined
     let remaining = 2
-    return (key: string | null, text: string, authored: number | null): string => {
+    return (key: string | null, text: string, authored: number | null, at: number | null): string => {
       if (authored || !codexContextStart(text)) return text
-      if (remaining > 0 && key?.startsWith('t:')) {
+      if (remaining > 0 && typeof at === 'number' && key?.startsWith('t:')) {
         if (reader === undefined) {
           const state = registration.get(matterId, sessionId, hostname())
           reader = state ? makeStoredTerminalRecordReader(sessionId, { source: 'codex', path: state.path }, () => state) : null
@@ -30,12 +30,12 @@ export function makeCodexStoredTaskReader(db: Db) {
           remaining--
           const record = reader(key)
           const input = record && codexInput(record)
-          if (input && record) {
+          if (input && record && typeof record.timestamp === 'string' && Date.parse(record.timestamp) === at) {
             // Verify the old joined text too: an offset can point at other bytes after a same-path rewrite.
             const payload = record.payload as Record<string, unknown>
             const legacy = { ...record, payload: { ...payload, internal_chat_message_metadata_passthrough: undefined } }
             const prior = parseTranscript(JSON.stringify(legacy), 'codex', 40_000)[0]?.text
-            if (prior === text || (text.endsWith('…') && prior?.startsWith(text.slice(0, -1)))) return redactSecrets(input.user)
+            if (prior === text && !(text.length === 40_000 && text.endsWith('…'))) return redactSecrets(input.user)
           }
         }
       }

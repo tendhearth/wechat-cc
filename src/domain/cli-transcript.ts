@@ -8,7 +8,7 @@
  * 两边都只取文字,工具调用、思考、harness 塞的东西(system-reminder / task-notification /
  * environment_context)全部跳过 —— 主人要看的是对话,不是机器的自言自语。
  */
-import { codexInput } from './codex-input'
+import { codexContextStart, codexInput } from './codex-input'
 import type { CliSource } from '../app/cli-events'
 
 export interface TranscriptTurn { role: 'user' | 'assistant'; text: string }
@@ -141,9 +141,9 @@ export function parseTranscript(jsonl: string, source: CliSource, maxText = TURN
       if (source === 'codex' && codexBrowserCompletion(d)) continue
       role = p.role
       const input = codexInput(d)
-      explicitUserText = ownerActivity && !!input
+      explicitUserText = ownerActivity && !!input && (!!input.context || codexContextStart(input.user))
       text = input ? input.user : textOf(p.content, ['input_text', 'output_text'])
-        .replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '')
+      if (!explicitUserText) text = text.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '')
         .replace(/<\/?(function|parameter)[^>]*>/g, '')
     }
     text = text.trim()

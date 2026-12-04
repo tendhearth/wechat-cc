@@ -68,9 +68,9 @@ export function makeSessionRecaps(deps: {
     const matterId = session.matterId
     const codex = session.source === 'codex' ? storedTask(matterId, session.id) : undefined
     // Fetch a longer prefix only when the original task may follow a Codex wrapper.
-    const rows = db.query<RecapStep & { item_key: string | null; authored: number | null }, [string, number]>(`
+    const rows = db.query<RecapStep & { item_key: string | null; authored: number | null; at: number | null }, [string, number]>(`
       SELECT CASE kind WHEN 'user_message' THEN 'you' ELSE 'said' END AS who,
-        item_key,json_extract(payload_json,'$.codexUserAuthored') AS authored,
+        item_key,json_extract(payload_json,'$.codexUserAuthored') AS authored,json_extract(payload_json,'$.at') AS at,
         substr(coalesce(json_extract(payload_json,'$.full'),json_extract(payload_json,'$.text')),1,
           CASE WHEN ?2 AND kind='user_message' AND (coalesce(json_extract(payload_json,'$.full'),json_extract(payload_json,'$.text')) GLOB '# AGENTS.md instructions for *'
             OR coalesce(json_extract(payload_json,'$.full'),json_extract(payload_json,'$.text')) GLOB '<environment_context>*') THEN 40000 ELSE 1500 END) AS text
@@ -88,7 +88,7 @@ export function makeSessionRecaps(deps: {
     const asks = [ask?.tool, ask?.summary].filter(part => typeof part === 'string' && part.trim()).join(': ')
     if (asks) left -= [...asks].length
     for (const row of rows) {
-      const task = codex && row.who === 'you' ? codex(row.item_key, row.text, row.authored) : row.text
+      const task = codex && row.who === 'you' ? codex(row.item_key, row.text, row.authored, row.at) : row.text
       const text = [...task.trim()].slice(0, Math.min(1500, left)).join('')
       if (!text) continue
       steps.push({ who: row.who, text })
