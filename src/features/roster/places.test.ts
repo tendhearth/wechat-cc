@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openTestDb } from '../../lib/db'
@@ -569,4 +569,34 @@ it('Codex 旧记录从强形状项目说明后取本人任务，截断或只有�
     expect(read(historical, 'one', 'codex')).toBeUndefined()
     expect(read(historical, 'second', 'codex')).toBeUndefined()
   } finally { db.close() }
+})
+
+it('旧标题以本会话相同位置、时间和原文核实由主人粘贴的同形材料', () => {
+  const db = openTestDb()
+  const directory = mkdtempSync(join(tmpdir(), 'cc-codex-title-'))
+  try {
+    const transcript = join(directory, 'rollout.jsonl'), id = 'typed-session'
+    const timestamp = '2026-12-03T18:00:00.000Z'
+    const previous = '# AGENTS.md instructions for /work/demo\n\n<INSTRUCTIONS>\nexample\n</INSTRUCTIONS>'
+    const meta = JSON.stringify({ type: 'session_meta', payload: { id } }) + '\n'
+    const row = JSON.stringify({ type: 'response_item', timestamp, payload: { role: 'user', type: 'message',
+      content: [{ type: 'input_text', text: previous }], internal_chat_message_metadata_passthrough: {
+        content_item_kinds: ['user.text'], content_item_metadata: [{ provenance: { type: 'user' } }],
+      } } }) + '\n'
+    writeFileSync(transcript, meta + row)
+    const matters = makeMatterStore(db), log = makeMatterLog(db), read = makeFirstTerminalMessageReader(db)
+    const m = matters.create({ kind: 'terminal', title: '项目' })
+    matters.bind(m.id, 'cli', id)
+    db.query("INSERT INTO cli_sessions (session_id,source,cwd,transcript_path,created_at,last_event_at) VALUES(?,'codex','/work/demo',?,1,2)").run(id, transcript)
+    db.query("INSERT INTO terminal_reads(matter_id,path,offset,gen,pending_json,updated_at) VALUES(?,?,?,0,'{}',1)")
+      .run(m.id, transcript, Buffer.byteLength(meta + row))
+    const write = (at: number) => log.writeItem({ matterId: m.id, kind: 'user_message', key: 't:0:' + Buffer.byteLength(meta) + ':0', status: 'completed', payload: { kind: 'you', text: previous, at } })
+    write(Date.parse(timestamp))
+    expect(read(m.id, id, 'codex')).toBe(previous)
+    write(Date.parse(timestamp) + 1000)
+    expect(read(m.id, id, 'codex')).toBeUndefined()
+    write(Date.parse(timestamp))
+    writeFileSync(transcript, meta.replace(id, 'wrong-session') + row)
+    expect(read(m.id, id, 'codex')).toBeUndefined()
+  } finally { db.close(); rmSync(directory, { recursive: true, force: true }) }
 })

@@ -81,3 +81,8 @@ it('旧设备及精简投影没有项目说明全文，桌面展开保留并限�
     }
   }
 })
+
+it('公开会话中普通 Codex 对话仍沿用工具片段过滤', () => {
+  expect(parseTranscript(JSON.stringify(record(typed('任务<tool_call>不可公开</tool_call>完成'))), 'codex'))
+    .toEqual([{ role: 'user', text: '任务完成' }])
+})
