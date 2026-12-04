@@ -55,3 +55,29 @@ it('折叠详情沿用打码与长度上限', () => {
   expect(notice?.full).toContain('TOKEN=[已打码]')
   expect(notice?.full).not.toContain('privateABC')
 })
+
+it('旧设备及精简投影没有项目说明全文，桌面展开保留并限制大小', async () => {
+  const { CliActivityPage } = await import('@wechat-cc/protocol')
+  const { routePhone } = await import('../../lib/phone-route-table')
+  const { terminalOwnerHandlers } = await import('./phone-routes')
+  const items = [
+    { id: '7', kind: 'step', text: 'Codex 加载了项目说明', notice: 'codex_instructions', at: null, full: instructions },
+    { id: '8', kind: 'you', text: task, at: null, codexInstructions: env + 'a'.repeat(ACTIVITY_FULL_MAX) },
+    { id: '9', kind: 'you', text: instructions, at: null, codexUserAuthored: true },
+  ] as const
+  const actions = { activity: () => ({ ok: true, items: [...items] }) } as unknown as import('./phone-actions').CliPhoneActions
+  for (const [operator, full] of [[false, true], [true, false], [true, true]] as const) {
+    const url = new URL('http://local/v1/cli/activity?session_id=c&limit=4' + (full ? '&full=1' : ''))
+    const response = await routePhone(terminalOwnerHandlers({ cliActions: actions }), url, new Request(url), { operator })
+    const raw = await response!.json()
+    const [notice, mixed] = CliActivityPage.parse(raw).items
+    expect(raw.items[2]).not.toHaveProperty('codexUserAuthored')
+    if (full && operator) {
+      expect(notice?.full).toBe(instructions)
+      expect(mixed?.codexInstructions).toHaveLength(ACTIVITY_FULL_MAX)
+    } else {
+      expect(raw.items[0]).not.toHaveProperty('full')
+      expect(raw.items[1]).not.toHaveProperty('codexInstructions')
+    }
+  }
+})

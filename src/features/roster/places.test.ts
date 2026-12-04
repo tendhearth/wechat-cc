@@ -370,6 +370,7 @@ it('页签标题取第一句有内容的原话，压成一行并按字符截断�
     const log = makeMatterLog(db)
     const create = () => matters.create({ kind: 'terminal', title: '终端', projectPath: '/w/rici' })
     const first = create(), empty = create()
+    for (const m of [first, empty]) matters.bind(m.id, 'cli', m.id)
     const add = (matterId: string, kind: 'agent_message' | 'user_message', payload: Record<string, unknown>) =>
       log.writeItem({ matterId, kind, status: 'completed', payload })
     add(first.id, 'agent_message', { text: '先说的 agent' })
@@ -540,4 +541,32 @@ it('手机面板在转义后的名单超出帧预算时退回原形状，ETag �
     await api.stop()
     rmSync(stateDir, { recursive: true, force: true })
   }
+})
+
+it('Codex 旧记录从强形状项目说明后取本人任务，截断或只有资料时回落，双绑定不混用标题', () => {
+  const db = openTestDb()
+  try {
+    const matters = makeMatterStore(db, () => NOW), log = makeMatterLog(db)
+    const read = makeFirstTerminalMessageReader(db)
+    const header = '# AGENTS.md instructions for /work/app\n\n<INSTRUCTIONS>\n'
+    const wrapped = header + '规则\n</INSTRUCTIONS>\n<environment_context>\n<cwd>/work/app</cwd>\n</environment_context>'
+    const prepare = (id: string, rows: Array<{ text: string; full?: string; codexUserAuthored?: true }>) => {
+      const m = matters.create({ kind: 'terminal', title: '项目' })
+      matters.bind(m.id, 'cli', id)
+      rows.forEach(payload => log.writeItem({ matterId: m.id, kind: 'user_message', status: 'completed', payload }))
+      return m.id
+    }
+    const historical = prepare('one', [{ text: header + 'a'.repeat(700) + '…' }, { text: wrapped + '\n继续' }, { text: '查看项目架构' }])
+    expect(read(historical, 'one', 'codex')).toBe('查看项目架构')
+    expect(read(prepare('mixed', [{text: '短', full: wrapped + '\n\n保留规则后的任务'}]), 'mixed', 'codex')).toBe('保留规则后的任务')
+    expect(read(prepare('empty', [{text: wrapped}]), 'empty', 'codex')).toBeUndefined()
+    const pasted = prepare('pasted', [{text: wrapped, codexUserAuthored: true}])
+    expect(read(pasted, 'pasted', 'codex')).toBe(wrapped)
+    const discussion = header.split('\n')[0] + '\n请解释这个标题'
+    expect(read(prepare('talk', [{text: discussion}]), 'talk', 'codex')).toBe(discussion)
+    expect(read(prepare('other', [{text: wrapped}]), 'other', 'claude')).toBe(wrapped)
+    matters.bind(historical, 'cli', 'second')
+    expect(read(historical, 'one', 'codex')).toBeUndefined()
+    expect(read(historical, 'second', 'codex')).toBeUndefined()
+  } finally { db.close() }
 })
