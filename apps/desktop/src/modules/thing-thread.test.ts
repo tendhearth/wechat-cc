@@ -420,7 +420,7 @@ it('会话只在可发送时接收手动提交，等候和短暂断线仍可写�
 
 it('迟到的发送失败把原话还给重开的会话，保留后写的内容',async()=>{
   let reject!:()=>void
-  const delivery=new Promise<void>((_resolve,fail)=>{reject=()=>fail(Error('offline'))})
+  const delivery=new Promise<void>((_resolve,fail)=>{reject=()=>fail(Error('cli_session_busy'))})
   const id='late-rejected'
   const place:Place={key:'p:0000000000000021',name:'花园',line:null,status:null,waiting:null,unseen:false,moving:false,updatedAt:1,matterIds:[],messageIds:[],sessionIds:[id]}
   const host=document.createElement('section');document.body.replaceChildren(host)

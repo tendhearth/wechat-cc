@@ -5,6 +5,11 @@ import { workbenchWindowStorage } from './workbench-window-state.js'
 /** @typedef {{text:string,unconfirmed:string,sending:boolean,editors:Set<Editor>,owner?:Editor}} Draft */
 /** @type {Map<string,Draft>} */ const drafts = new Map()
 
+// These daemon replies reject the POST before accepting the message. A transport
+// cancellation (including navigation), timeout, or broken response has no such receipt.
+const refusals = new Set(['cli_session_busy','cli_session_ended','cli_session_remote','not_found','invalid',
+  'method_not_allowed','cli_actions_not_wired','unauthorized','forbidden'])
+
 /** Multiple views of one session share its draft and its single pending POST.
  * @param {string} id @param {HTMLTextAreaElement} input @param {()=>void} reflect @param {()=>void} failed */
 export function bindTerminalDraft(id, input, reflect, failed) {
@@ -49,6 +54,11 @@ export function bindTerminalDraft(id, input, reflect, failed) {
       view.reflect()
     }
   }
+  /** @param {string} text */
+  function restore(text) {
+    for (const view of state.editors) view.failed()
+    save(state.text ? text + '\n' + state.text : text)
+  }
   function forgetPending() {
     try { storage?.removeItem(pendingKey) } catch { /* Optional reload recovery. */ }
   }
@@ -77,13 +87,15 @@ export function bindTerminalDraft(id, input, reflect, failed) {
     },
     finish() {
       state.sending = false
-      forgetPending()
+      if (!state.unconfirmed) forgetPending()
       for (const view of state.editors) view.reflect()
     },
-    /** @param {string} text */
-    restore(text) {
-      for (const view of state.editors) view.failed()
-      save(state.text ? text + '\n' + state.text : text)
+    restore,
+    /** @param {string} text @param {unknown} error */
+    reject(text, error) {
+      const code = error instanceof Error ? error.message : String(error)
+      if (refusals.has(code) || /^HTTP (400|401|403|404|405|409)\b/.test(code)) restore(text)
+      else state.unconfirmed = text
     },
     dispose() {
       input.removeEventListener('input', onInput)

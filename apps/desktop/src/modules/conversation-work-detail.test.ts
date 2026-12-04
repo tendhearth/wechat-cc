@@ -188,22 +188,26 @@ it('a delayed delivery cannot leave a duplicate or clear a new draft in the reop
   expect(posts).toEqual([{session_id:'late-say',text:'第一句'}])
 })
 
-it('reload during delivery keeps the uncertain message separate from the next draft',async()=>{
+it.each([false,true])('reload during delivery keeps the uncertain message separate (cancelled before reload: %s)',async cancelled=>{
+  let disconnect!:()=>void
+  const delivery=new Promise((_resolve,reject)=>{disconnect=()=>reject(new TypeError('Failed to fetch'))})
+  const id='reload-say-'+cancelled
   const posts:unknown[]=[]
   const call=async(method:string,path:string,body?:unknown)=>{
-    if(method==='POST'){posts.push(body);return new Promise(()=>{})}
-    if(path.startsWith('/v1/cli/sessions'))return {sessions:[{session_id:'reload-say',status:'idle'}]}
+    if(method==='POST'){posts.push(body);return delivery}
+    if(path.startsWith('/v1/cli/sessions'))return {sessions:[{session_id:id,status:'idle'}]}
     return {items:[]}
   }
-  await openConversationTerminal(call,'reload-say')
+  await openConversationTerminal(call,id)
   const draft=()=>document.querySelector<HTMLTextAreaElement>('dialog textarea')!
   const send=()=>document.querySelector<HTMLButtonElement>('.terminal-compose button')!
   const write=(text:string)=>{draft().value=text;draft().dispatchEvent(new Event('input'))}
   write('发送中的一句');send().click();write('另外一件事')
+  if(cancelled){disconnect();await Promise.resolve();await Promise.resolve();await Promise.resolve()}
   document.querySelector('dialog')!.dispatchEvent(new Event('close'))
   vi.resetModules()
   const {openConversationTerminal:reloaded}=await import('./conversation-work-detail.js')
-  await reloaded(call,'reload-say')
+  await reloaded(call,id)
   expect(draft().value).toBe('另外一件事')
   const recovery=document.querySelector<HTMLDetailsElement>('.terminal-draft-recovery')
   expect(recovery?.hidden).toBe(false)

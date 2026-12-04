@@ -532,8 +532,11 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       const result = await v1(call,V1.cli.sessionSay,{body:{session_id:id,text}})
       dismissedAt = Date.now()
       if (outgoing === message) Object.assign(outgoing,{receipt:result.say_id})
-    } catch {
-      if (outgoing === message) returnDraft()
+    } catch (error) {
+      if (outgoing === message) {
+        outgoing = null
+        draft.reject(text, error)
+      }
     } finally {
       sending = false
       draft.finish()

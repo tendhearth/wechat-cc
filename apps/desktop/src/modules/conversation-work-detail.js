@@ -179,7 +179,7 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
     try{
       await v1(call,V1.cli.sessionSay,{body:{session_id:sessionId,text}})
       if(alive){note.textContent='已收下';void refresh()}
-    }catch{draft.restore(text)}
+    }catch(error){draft.reject(text,error)}
     finally{draft.finish()}
   }
   const onAvailability=()=>{
