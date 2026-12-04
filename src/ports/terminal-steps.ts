@@ -39,6 +39,7 @@ export interface TerminalStepStore {
   /** 这个终端会话的那件事;还没有(钩子没来过)⇒ null。 */
   matterOf(sessionId: string): string | null
   readState(matterId: string): TerminalReadState | null
+  forwardRead?(matterId: string, older: number, current: number): boolean
   /** 读进来的那一步(key 以 STEP_KEY_PREFIX 开头的);没有 ⇒ null。 */
   item(matterId: string, key: string): Record<string, unknown> | null
   /** 最后读进来的那一步。 */

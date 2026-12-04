@@ -10,13 +10,13 @@
  */
 import { statSync } from 'node:fs'
 import { parseTranscript } from '../../domain/cli-transcript'
-import { makeStoredTerminalRecordReader, readTerminalBytes, TERMINAL_RECORD_BYTES, type LocalTerminalTranscript } from '../../lib/terminal-record'
-import { STEP_KEY_PREFIX, type TerminalReadState, type TerminalStepPayload, type TerminalStepPage, type TerminalStepStore, type TerminalStepWrite } from '../../ports/terminal-steps'
+import { makeStoredTerminalRecordReader, readTerminalBytes, TERMINAL_RECORD_BYTES, TERMINAL_JUMP_BYTES, type LocalTerminalTranscript } from '../../lib/terminal-record'
+import { STEP_KEY_PREFIX, type TerminalStepPayload, type TerminalStepPage, type TerminalStepStore, type TerminalStepWrite } from '../../ports/terminal-steps'
 import type { TerminalEventIn, TerminalTurnLog } from '../../ports/terminal-turns'
 import { ACTIVITY_FULL_MAX, ACTIVITY_TEXT_MAX, claudeCompaction, codexBrowserActivity, codexInstructionActivity, feedActivity } from './cli-activity'
 
 export const STEPS_FIRST_READ = TERMINAL_RECORD_BYTES
-export const STEPS_JUMP = 4 * 1024 * 1024
+export const STEPS_JUMP = TERMINAL_JUMP_BYTES
 
 export interface TerminalSteps {
   /** 读新增的那一段进这件事。这个会话还没有那件事(钩子没来过)⇒ false。读不了文件 ⇒ 抛。 */
@@ -44,8 +44,9 @@ const KIND: Record<TerminalStepPayload['kind'], TerminalStepWrite['kind']> = { y
 
 // Earlier imports stored machine messages as speech. The prefix only locates candidates.
 // Compare the original timestamp and the redacted text exactly as the old importer saved them.
-function recoverSpeech(state: () => TerminalReadState | null, read: typeof readTerminalBytes, sessionId: string, local: LocalTerminalTranscript) {
-  const recordOf = makeStoredTerminalRecordReader(sessionId, local, state, read)
+function recoverSpeech(store: TerminalStepStore, id: string, read: typeof readTerminalBytes, sessionId: string, local: LocalTerminalTranscript) {
+  const recordOf = makeStoredTerminalRecordReader(sessionId, local, () => store.readState(id), read,
+    (older, current) => store.forwardRead?.(id, older, current) ?? false)
   return (key: string, saved: TerminalStepPayload): TerminalStepPayload | undefined => {
     if (saved.at === null) return
     const matchesText = (full: string) => {
@@ -155,14 +156,14 @@ export function makeTerminalSteps(deps: {
     storedPage(sessionId, limit, before, local) {
       const id = store.matterOf(sessionId)
       if (!id) return before === undefined ? { items: [], earlier: null } : null
-      const recover = local ? recoverSpeech(() => store.readState(id), read, sessionId, local) : undefined
+      const recover = local ? recoverSpeech(store, id, read, sessionId, local) : undefined
       return store.page(id, limit, before, true, recover)
     },
     page(s, limit, before) {
       const id = refresh(s)
       if (!id) return before === undefined ? { items: [], earlier: null } : null
       const recover = (s.source === 'claude' || s.source === 'codex') && s.transcript_path
-        ? recoverSpeech(() => store.readState(id), read, s.session_id, { source: s.source, path: s.transcript_path }) : undefined
+        ? recoverSpeech(store, id, read, s.session_id, { source: s.source, path: s.transcript_path }) : undefined
       return store.page(id, limit, before, false, recover)
     },
   }

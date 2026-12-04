@@ -1,5 +1,6 @@
 import { makeCodexStoredTaskReader } from './codex-stored-input'
 import type { Db } from '../../lib/db'
+import { makeTerminalForwardReadCheck } from './terminal-read-ranges'
 import type { MatterLog } from '../../ports/matters'
 import { STEP_KEY_PREFIX, type TerminalReadState, type TerminalStepStore, type TerminalStepPayload } from '../../ports/terminal-steps'
 
@@ -87,6 +88,7 @@ export function makeTerminalStepStore(deps: { db: Db; log: MatterLog; matters: {
   `)
   return {
     matterOf: (sessionId) => matters.findBySurface('cli', sessionId)?.id ?? null,
+    forwardRead: makeTerminalForwardReadCheck(db),
     readState(matterId) {
       const r = db.query<{ path: string; offset: number; gen: number; pending_json: string }, [string]>('SELECT path, offset, gen, pending_json FROM terminal_reads WHERE matter_id=?').get(matterId)
       return r ? { path: r.path, offset: r.offset, gen: r.gen, pending: JSON.parse(r.pending_json) as TerminalReadState['pending'] } : null

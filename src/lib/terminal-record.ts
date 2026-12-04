@@ -2,6 +2,7 @@ import { closeSync, openSync, readSync } from 'node:fs'
 import { basename } from 'node:path'
 
 export const TERMINAL_RECORD_BYTES = 256 * 1024
+export const TERMINAL_JUMP_BYTES = 4 * 1024 * 1024
 export interface LocalTerminalTranscript { source: 'claude' | 'codex'; path: string }
 
 export function readTerminalBytes(path: string, from: number, to: number): Buffer {
@@ -18,11 +19,13 @@ export function readTerminalBytes(path: string, from: number, to: number): Buffe
   } finally { closeSync(fd) }
 }
 
-/** A saved position only identifies a row in the same transcript generation and session. */
+/** A saved position only identifies a row in the same session. An older Codex position additionally needs evidence of uninterrupted forward jumps. */
 export function makeStoredTerminalRecordReader(sessionId: string, local: LocalTerminalTranscript,
-  state: () => { path: string; gen: number; offset: number } | null, read = readTerminalBytes) {
+  state: () => { path: string; gen: number; offset: number } | null, read = readTerminalBytes,
+  forwardRead?: (older: number, current: number) => boolean) {
   let window: { start: number; bytes: Buffer } | undefined
   let codexSession: boolean | undefined
+  const generations = new Map<string, boolean>()
   const recordAt = (offset: number, end: number): Record<string, unknown> | undefined => {
     const start = Math.max(0, offset - 1)
     const skip = offset - start
@@ -42,7 +45,14 @@ export function makeStoredTerminalRecordReader(sessionId: string, local: LocalTe
     if (!position) return
     const source = state()
     const offset = Number(position[2])
-    if (!source || source.path !== local.path || Number(position[1]) !== source.gen || offset >= source.offset) return
+    if (!source || source.path !== local.path || offset >= source.offset) return
+    const gen = Number(position[1])
+    if (gen !== source.gen) {
+      if (local.source !== 'codex' || !forwardRead || !Number.isSafeInteger(gen) || gen > source.gen) return
+      const pair = gen + ':' + source.gen
+      if (!generations.has(pair)) generations.set(pair, forwardRead(gen, source.gen))
+      if (!generations.get(pair)) return
+    }
     try {
       if (local.source === 'codex' && codexSession === undefined) {
         const head = recordAt(0, source.offset)
