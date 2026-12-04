@@ -14,6 +14,7 @@ import { renderTerminalPermissionOperation } from './permission-operation.js'
 import { canFocusTerminal, focusTerminalFromButton, terminalFocusHtml, terminalPendingOperation, terminalTitle } from './terminal-waiting.js'
 
 const { agentAvatarsHtml } = createAgentAvatars()
+const workingInk = '<span class="thing-working-ink">正在做</span>'
 /** @typedef {import('./thing-thread-model.js').Activity} Activity */
 /** @typedef {import('./thing-thread-model.js').Session & {terminal?:object,can_focus?:true}} Session */
 /** @typedef {import('./thing-thread-model.js').Place} Place */
@@ -42,15 +43,40 @@ function updateStepLabel(label, item) {
   label.replaceChildren(item.text.slice(0, -target.length), code)
 }
 
-/** @param {Element} row @param {ThreadRow} message */
-function updateSteps(row, message) {
+/** @param {Selection|null} selection @param {Element} node */
+function selectionTouches(selection, node) {
+  if (!selection || selection.isCollapsed) return false
+  for (let i = 0; i < selection.rangeCount; i++) {
+    if (selection.getRangeAt(i).intersectsNode(node)) return true
+  }
+  return false
+}
+
+/** @param {Element} row @param {ThreadRow} message @param {Selection|null} [selection] @returns {boolean|'defer'} */
+function updateSteps(row, message, selection = null) {
   if (!message.steps) return false
   const list = row.querySelector('ol')
   if (!list) return false
-  setText(/** @type {Element} */ (row.querySelector('.thing-step-summary')), message.text)
+  row.toggleAttribute('data-step-running', !!message.running)
+  const summary = /** @type {Element} */ (row.querySelector('.thing-step-summary'))
   const peek = /** @type {HTMLElement} */ (row.querySelector('.thing-step-peek'))
-  peek.hidden = !message.running
-  setText(peek, message.running ? message.steps.at(-1)?.text ?? '' : '')
+  const keepSummary = selectionTouches(selection, summary)
+  const keepPeek = selectionTouches(selection, peek)
+  if (!keepSummary) {
+    const count = /** @type {Element} */ (summary.querySelector('.thing-step-count'))
+    const ink = summary.querySelector('.thing-working-ink')
+    if (message.running && !ink) count.insertAdjacentHTML('beforebegin', workingInk)
+    else if (!message.running) ink?.remove()
+    setText(count, message.text)
+  }
+  if (!keepPeek) {
+    const lastStep = message.steps.at(-1)
+    const text = message.running && lastStep?.verb !== 'tool' ? lastStep?.text : ''
+    peek.hidden = !text
+    setText(peek, text ?? '')
+  }
+  // Reading a selection inside a tool's output shouldn't freeze its live status or replace the selected nodes.
+  if (selectionTouches(selection, list)) return 'defer'
   const existing = new Map([...list.children].map(node => [node.getAttribute('data-step-id'), node]))
   let cursor = list.firstElementChild
   for (const item of message.steps) {
@@ -67,12 +93,12 @@ function updateSteps(row, message) {
     existing.delete(item.id)
   }
   for (const node of existing.values()) node.remove()
-  return true
+  return keepSummary || keepPeek ? 'defer' : true
 }
 
 /** @param {{host:HTMLElement,call:Call,id:string,focusEnabled?:boolean,agent:string,place:()=>Place,ended:()=>boolean,onDelegate?:import('./thing-thread.js').Delegate,onStatus:(name:string,status:string)=>void,onWaiting:(request:string|null)=>void}} options */
 export function mountTerminalThread({host, call, id, focusEnabled = false, agent, place, ended, onDelegate, onStatus, onWaiting}) {
-  host.innerHTML = `${focusEnabled ? `<header class="thing-terminal-header" hidden>${terminalFocusHtml(id)}</header>` : ''}<div class="converse-scroll thing-scroll"><button type="button" class="converse-earlier" data-converse-lead hidden>更早的</button></div>
+  host.innerHTML = `<div class="converse-scroll thing-scroll"><button type="button" class="converse-earlier" data-converse-lead hidden>更早的</button></div>
     <button type="button" class="converse-latest" hidden>有新回复 · 回到最新</button>
     <div class="desk-waiting thing-waiting" hidden><div class="desk-waiting-row">${deskSpeakerHtml('cc')}<div class="desk-waiting-card">
       <div class="thing-waiting-body">
@@ -89,9 +115,14 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       <textarea rows="1" maxlength="4000" data-terminal-input disabled></textarea><button type="submit" aria-label="发送" disabled>↑</button></form>`
   /** @template {Element} T @param {string} selector @returns {T} */
   const find = selector => /** @type {T} */ (host.querySelector(selector))
-  const focusHeader = host.querySelector('.thing-terminal-header')
-  const focusButton = focusHeader?.querySelector('button')
-  focusButton?.addEventListener('click', () => void focusTerminalFromButton(focusButton, call))
+  // Each cached transcript owns its button and feedback, even while a focus request is in flight.
+  const focusAction = focusEnabled ? document.createElement('span') : null
+  if (focusAction) {
+    focusAction.className = 'thing-terminal-action'
+    focusAction.innerHTML = terminalFocusHtml(id)
+    const button = /** @type {HTMLButtonElement} */ (focusAction.querySelector('button'))
+    button.addEventListener('click', () => void focusTerminalFromButton(button, call))
+  }
   const scroll = /** @type {HTMLElement} */ (find('.thing-scroll'))
   const earlier = /** @type {HTMLButtonElement} */ (find('[data-converse-lead]'))
   const latest = /** @type {HTMLButtonElement} */ (find('.converse-latest'))
@@ -134,7 +165,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   /** @type {{text:string,sentAt:number,after:Set<string>,receipt?:string}|null} */ let outgoing = null
   let handingOff = false
   let alive = true, polling = false, paging = false, sending = false, deciding = false, stopping = false
-  let confirmed = '', answered = '', lastRecipient = '', loaded = false
+  let confirmed = '', answered = '', lastRecipient = '', loaded = false, sessionFresh = false
   let lastOperation = '', lastRequest = ''
   /** @type {import('@wechat-cc/protocol').SessionRecapT|undefined} */ let recap
   /** @type {HTMLElement|null} */ let memo = null
@@ -147,6 +178,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   fonts?.addEventListener?.('loadingdone', redrawFrame)
   let empty = '正在读取…'
   const isVisible = () => document.visibilityState === 'visible' && !host.closest('[hidden], [inert]')
+  const ccStopped = () => document.documentElement.hasAttribute('data-desk-cc-stopped')
   const name = () => session?.displayName || executorName(session?.source || agent) || '终端'
   const archivedInPlaces = ended
   const readOnly = () => archivedInPlaces() || session?.status === 'ended'
@@ -156,7 +188,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     const who = name()
     const locked = readOnly()
     endedNote.hidden = !locked
-    focusHeader?.toggleAttribute('hidden', locked || !canFocusTerminal(session))
+    if (focusAction) focusAction.hidden = locked || !canFocusTerminal(session)
     if (locked) {
       form.remove()
       setText(note, '')
@@ -208,7 +240,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     setText(opinion, ccOpinion ? `我只看了这条请求，意见是：${ccOpinion}` : '')
     setText(reason, questionReason ? `为什么来问你：${questionReason}` : '')
     onWaiting(request?.hash ?? (answered || null))
-    const stopped = document.documentElement.hasAttribute('data-desk-cc-stopped')
+    const stopped = ccStopped()
     offlineNote.hidden = !stopped
     for (const button of card.querySelectorAll('button')) {
       if (button.hasAttribute('data-wake-cc')) continue
@@ -217,8 +249,8 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       else button.removeAttribute('title')
     }
     const state = session?.status
-    if (locked || session || loaded) onStatus(who, locked ? '已经结束' : request || (state === 'waiting' && !answered) ? '等你定'
-      : state === 'ended' ? '已经结束' : state === 'running' ? '正在做' : '停着')
+    if (locked || loaded || stopped) onStatus(who, locked ? '已经结束' : stopped ? 'CC 没在运行' : !sessionFresh ? '尚未同步'
+      : request || (state === 'waiting' && !answered) ? '等你定' : state === 'running' && !session?.stale ? '正在做' : '停着')
     const target = agentAvatarsHtml([session?.source || agent]) + ' 对 ' + esc(who) + ' 说'
     if (lastRecipient !== target) { recipient.innerHTML = target; lastRecipient = target }
     const blocked = !session && !loaded ? '正在读取…' : terminalInputReason(session, who, !!request)
@@ -237,6 +269,8 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   function draw(prepend = false) {
     const groups = groupActivity(items)
     const keys = new Map()
+    const working = sessionFresh && session?.status === 'running' && !session.stale
+      && !ccStopped() && !readOnly() && !pending() && !outgoing
     /** @type {ThreadRow[]} */ const rows = groups.map((group, index) => {
       const item = group[0]
       if (item.notice === 'claude_compaction') return { id: item.id, role: 'context', text: item.full ?? '', at: item.at ?? undefined }
@@ -244,12 +278,14 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       if (steps) {
         const key = steps.map(step => stepKeys.get(step.id)).find(Boolean) ?? item.id
         for (const step of steps) keys.set(step.id, key)
-        const running = !readOnly() && session?.status === 'running' && index === groups.length - 1 && !outgoing
-        return { id:key, role:'step', text:running ? `正在做，已经 ${steps.length} 步` : `做了 ${steps.length} 步`, steps, running, at:item.at ?? steps.find(step => step.at != null)?.at ?? undefined }
+        const running = working && activitySource !== 'archive' && index === groups.length - 1
+        return { id:key, role:'step', text:running ? `· ${steps.length} 步` : `做了 ${steps.length} 步`, steps, running, at:item.at ?? steps.find(step => step.at != null)?.at ?? undefined }
       }
       return {id:item.id, role:item.kind === 'you' ? 'user' : 'cc', text:item.full ?? item.text, at:item.at ?? undefined}
     })
     stepKeys = keys
+    // The session can be working before its first tool call, or after a spoken update.
+    if (working && !rows.at(-1)?.running) rows.push({id:'terminal-working', role:'working', text:'正在做'})
     if (outgoing && !readOnly()) rows.push({id:'pending', role:'user', text:outgoing.text, at:outgoing.sentAt, pending:true})
     if (recap && !readOnly() && recap.at > dismissedAt && !sending && !deciding) {
       rows.push({ id: 'session-recap', role: 'recap', text: recap.text, recap })
@@ -264,15 +300,16 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       },
       update: (node,row) => {
         if (row.recap) return false
+        if (row.role === 'working') return true
         const selection = node.ownerDocument.getSelection()
-        if (selection && !selection.isCollapsed && (node.contains(selection.anchorNode) || node.contains(selection.focusNode))) return 'defer'
+        if (row.steps && node.matches('.thing-steps')) return updateSteps(node, row, selection)
+        if (selectionTouches(selection, node)) return 'defer'
         if (row.role === 'context' || node.matches('.thing-context')) {
           if (row.role !== 'context' || !node.matches('.thing-context')) return false
           const body = node.querySelector('pre')
           if (body) setText(body, row.text)
           return true
         }
-        if (updateSteps(node, row)) return true
         if (node.contains(node.ownerDocument.activeElement)) return 'defer'
         // Retain the reading position inside code blocks when the daemon expands a reply in place.
         const horizontal = [...node.querySelectorAll('pre')].map(pre => pre.scrollLeft)
@@ -296,10 +333,11 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   function render(row) {
     if (row.recap) return recapMemoHtml(row.recap)
     if (row.role === 'context') return `<details class="converse-process thing-context"><summary>Claude 恢复了上下文</summary><pre class="converse-process-lines">${esc(row.text)}</pre></details>`
+    if (row.role === 'working') return `<div class="thing-working-line">${workingInk}</div>`
     if (row.steps) {
       const shell = document.createElement('div')
       shell.className = 'thing-steps'
-      shell.innerHTML = '<details><summary class="thing-step-summary"></summary><ol></ol></details><p class="thing-step-peek"></p>'
+      shell.innerHTML = '<details><summary class="thing-step-summary"><span class="thing-step-count"></span></summary><ol></ol></details><p class="thing-step-peek"></p>'
       updateSteps(shell, row)
       return shell.outerHTML
     }
@@ -341,9 +379,10 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         archived ? Promise.resolve(null) : v1(call,V1.cli.sessions,{query:{owner:1,session_id:id}}), read(),
       ])
       if (!alive) return
+      if (!archived) loaded = true
+      sessionFresh = sessions.status === 'fulfilled' && !!sessions.value && !ccStopped()
       if (sessions.status === 'fulfilled' && sessions.value) {
         session = sessions.value.sessions?.find((/** @type {Session} */ entry) => entry.session_id === id) ?? null
-        loaded = true
         if (session?.pending?.hash && session.pending.hash !== answered) answered = ''
         const receipt = session?.last_say
         if (outgoing?.receipt && receipt?.id === outgoing.receipt && receipt?.state === 'failed') returnDraft()
@@ -506,8 +545,15 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   void refresh()
   const timer = window.setInterval(refresh, 3000)
   document.addEventListener('visibilitychange', refresh)
-  document.addEventListener('desk-cc-availability', reflect)
+  function onAvailability() {
+    if (ccStopped()) sessionFresh = false
+    reflect()
+    draw()
+    if (!ccStopped()) void refresh()
+  }
+  document.addEventListener('desk-cc-availability', onAvailability)
   return {
+    focusAction,
     reflect() { reflect(); if (readOnly()) draw() },
     refresh,
     /** @param {string} requestId */
@@ -521,12 +567,13 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     },
     destroy() {
       alive = false
+      focusAction?.remove()
       saveDraft()
       memoSize?.disconnect()
       fonts?.removeEventListener?.('loadingdone', redrawFrame)
       clearInterval(timer)
       document.removeEventListener('visibilitychange', refresh)
-      document.removeEventListener('desk-cc-availability', reflect)
+      document.removeEventListener('desk-cc-availability', onAvailability)
     },
   }
 }

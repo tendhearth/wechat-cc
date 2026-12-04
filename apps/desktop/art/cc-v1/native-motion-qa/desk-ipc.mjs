@@ -3,6 +3,7 @@ const initialModel = 'gemini-4-carbon-medium'
 const allowedModel = 'gemini-4-hydrogen-medium'
 let model = initialModel
 let entryReads = 0
+let reviewing = true
 const modelChanges = []
 const id = 'qa-owner'
 const day = 86_400_000
@@ -56,7 +57,9 @@ function read(url) {
       } : {}
     case '/v1/cli/sessions':
       return { ok: true, sessions: sessions.map(s => ({ session_id: s.sessionId, source: s.agent,
-        status: 'idle', pending: null, stale: false, live_window: true, last_event_at: s.updatedAt })) }
+        status: s.sessionId === 'qa-review-40' && reviewing ? 'running' : 'idle',
+        ...(s.sessionId === 'qa-review-40' ? { terminal: { term_program: 'Apple_Terminal' }, can_focus: true } : {}),
+        pending: null, stale: false, live_window: true, last_event_at: s.updatedAt })) }
     case '/v1/cli/activity': {
       const source = sessions.find(s => s.sessionId === url.searchParams.get('session_id'))
       if (!source) return { ok: false, error: 'not_found' }
@@ -65,6 +68,10 @@ function read(url) {
         ...(old ? [{ id: 's1', kind: 'step', notice: 'claude_compaction', text: 'Claude 恢复了上下文',
           full: '<system-reminder>测试恢复记录</system-reminder>', at: source.updatedAt }] : []),
         { id: 's2', kind: 'said', text: old ? 'build 37 还在等审核。' : 'build 40 已提交。', at: source.updatedAt },
+        ...(old ? [] : [
+          { id: 's3', kind: 'step', text: '读取提交回执', at: source.updatedAt + 1000 },
+          { id: 's4', kind: 'step', text: '核对外测审核状态', at: source.updatedAt + 2000 },
+        ]),
       ] }
     }
     case '/v1/companion/presence':
@@ -99,3 +106,4 @@ export function formatInvokeError(error) {
 }
 
 window.__ccDeskQAReceipt = () => ({ modelChanges: modelChanges.slice(), entryReads })
+window.__ccDeskQAFinishReview = () => { reviewing = false }
