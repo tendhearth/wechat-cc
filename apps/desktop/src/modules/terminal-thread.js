@@ -18,7 +18,7 @@ const workingInk = '<span class="thing-working-ink">正在做</span>'
 /** @typedef {import('./thing-thread-model.js').Activity} Activity */
 /** @typedef {import('./thing-thread-model.js').Session & {terminal?:object,can_focus?:true}} Session */
 /** @typedef {import('./thing-thread-model.js').Place} Place */
-/** @typedef {Omit<import('./converse.js').ConverseMsg,'id'|'role'> & {id:string,role:string} & {steps?:Activity[],running?:boolean,recap?:import('@wechat-cc/protocol').SessionRecapT}} ThreadRow */
+/** @typedef {Omit<import('./converse.js').ConverseMsg,'id'|'role'> & {id:string,role:string} & {steps?:Activity[],running?:boolean,contextLabel?:string,recap?:import('@wechat-cc/protocol').SessionRecapT}} ThreadRow */
 /** @typedef {(method:any,path:string,body?:any)=>Promise<any>} Call */
 
 /** @param {Element} element @param {string} value */
@@ -271,9 +271,9 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     const keys = new Map()
     const working = sessionFresh && session?.status === 'running' && !session.stale
       && !ccStopped() && !readOnly() && !pending() && !outgoing
-    /** @type {ThreadRow[]} */ const rows = groups.map((group, index) => {
+    /** @type {ThreadRow[]} */ const rows = groups.flatMap((group, index) => {
       const item = group[0]
-      if (item.notice === 'claude_compaction') return { id: item.id, role: 'context', text: item.full ?? '', at: item.at ?? undefined }
+      if (item.notice) return { id: item.id, role: 'context', contextLabel: item.text, text: item.full ?? '', at: item.at ?? undefined }
       const steps = item.kind === 'step' ? group : undefined
       if (steps) {
         const key = steps.map(step => stepKeys.get(step.id)).find(Boolean) ?? item.id
@@ -281,7 +281,13 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         const running = working && activitySource !== 'archive' && index === groups.length - 1
         return { id:key, role:'step', text:running ? `· ${steps.length} 步` : `做了 ${steps.length} 步`, steps, running, at:item.at ?? steps.find(step => step.at != null)?.at ?? undefined }
       }
-      return {id:item.id, role:item.kind === 'you' ? 'user' : 'cc', text:item.full ?? item.text, at:item.at ?? undefined}
+      const speech = { id:item.id, role:item.kind === 'you' ? 'user' : 'cc', text:item.full ?? item.text, at:item.at ?? undefined }
+      if (item.kind === 'you' && item.codexInstructions) {
+        // Older transcripts stored project context and the owner's task under one paging cursor.
+        return [{ id:'context:' + item.id, role:'context', contextLabel:'Codex 加载了项目说明',
+          text:item.codexInstructions, at:speech.at }, speech]
+      }
+      return speech
     })
     stepKeys = keys
     // The session can be working before its first tool call, or after a spoken update.
@@ -294,6 +300,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     earlier.hidden = !before
     paintConversation(scroll, rows, render, `<p class="empty-state">${esc(empty)}</p>`, {
       latest, prepend, decoration: row => {
+        if (row.contextLabel) return row.contextLabel
         if (row.recap) return row.recap
         const {steps, running} = /** @type {ThreadRow} */ (row)
         return steps ? [steps, running] : session?.source || agent
@@ -306,6 +313,8 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         if (selectionTouches(selection, node)) return 'defer'
         if (row.role === 'context' || node.matches('.thing-context')) {
           if (row.role !== 'context' || !node.matches('.thing-context')) return false
+          const summary = node.querySelector('summary')
+          if (summary) setText(summary, row.contextLabel ?? '')
           const body = node.querySelector('pre')
           if (body) setText(body, row.text)
           return true
@@ -332,7 +341,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   /** @param {ThreadRow} row */
   function render(row) {
     if (row.recap) return recapMemoHtml(row.recap)
-    if (row.role === 'context') return `<details class="converse-process thing-context"><summary>Claude 恢复了上下文</summary><pre class="converse-process-lines">${esc(row.text)}</pre></details>`
+    if (row.role === 'context') return `<details class="converse-process thing-context"><summary>${esc(row.contextLabel ?? '')}</summary><pre class="converse-process-lines">${esc(row.text)}</pre></details>`
     if (row.role === 'working') return `<div class="thing-working-line">${workingInk}</div>`
     if (row.steps) {
       const shell = document.createElement('div')
