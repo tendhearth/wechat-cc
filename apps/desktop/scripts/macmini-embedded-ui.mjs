@@ -187,6 +187,64 @@ async function run() {
         return document.querySelector('.thing-terminal:not([hidden])')?.textContent.includes('build 40 已提交。')
           && document.querySelector('[data-thread-session][aria-pressed="true"]')?.textContent.includes('提交外测审核')
       `))
+      const group = '.thing-terminal:not([hidden]) .thing-steps'
+      const ink = group + ' .thing-working-ink'
+      const working = await until('Two live steps in the Codex conversation', () => execute(`
+        const el = document.querySelector(arguments[0]), count = el?.closest('summary')?.querySelector('.thing-step-count');
+        if (!el?.getClientRects().length || !count?.textContent.includes('2')) return null;
+        return { label: el.textContent, countAnimations: count.getAnimations().length,
+          animated: el.getAnimations().length, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+          forced: matchMedia('(forced-colors: active)').matches };
+      `, [ink]))
+      assert.equal(working.label, '正在做')
+      assert.equal(working.countAnimations, 0)
+      assert.equal(working.animated, working.reduced || working.forced ? 0 : 1)
+      const focusedAction = '#thing-thread .thing-heading [data-terminal-focus="qa-review-40"]'
+      assert(await execute('return Boolean(document.querySelector(arguments[0])?.getClientRects().length)', [focusedAction]),
+        'The selected terminal action should appear in the heading')
+      report.workingInk = working
+      // The locked desktop can suspend the compositor clock. Sample the authored
+      // animation at known phases and compare only the pixels inside the label.
+      const samples = []
+      for (const phase of working.animated ? [0.05, 0.47, 0.64] : [0]) {
+        const rect = await execute(`
+          const el = document.querySelector(arguments[0]);
+          el.scrollIntoView({block:'nearest'});
+          const a = el.getAnimations()[0];
+          if (a) { a.pause(); a.currentTime = Number(a.effect.getTiming().duration) * arguments[1]; }
+          const r = el.getBoundingClientRect();
+          return { x:r.x, y:r.y, w:r.width, h:r.height, viewportWidth:innerWidth, viewportHeight:innerHeight,
+            position:getComputedStyle(el).backgroundPosition };
+        `, [ink, phase])
+        const name = 'desktop-working-' + Math.round(100 * phase)
+        const frame = await screenshot(name)
+        const png = await readFile(frame)
+        const sx = png.readUInt32BE(16) / rect.viewportWidth, sy = png.readUInt32BE(20) / rect.viewportHeight
+        const crop = join(output, name + '-ink.png')
+        execFileSync('/usr/bin/sips', ['-c', String(Math.ceil(rect.h * sy)), String(Math.ceil(rect.w * sx)),
+          '--cropOffset', String(Math.floor(rect.y * sy)), String(Math.floor(rect.x * sx)), frame, '--out', crop])
+        samples.push({ phase, crop, position: rect.position })
+      }
+      const images = JSON.parse(execFileSync('/usr/bin/swift',
+        [join(process.cwd(), 'apps/desktop/scripts/fixtures/qa-image-proof.swift'), ...samples.map(s => s.crop)],
+        { encoding: 'utf8', timeout: 90000 }))
+      report.workingInk.samples = samples.map((s, i) => ({ phase: s.phase, position: s.position, ...images[i] }))
+      assert(images.every(i => i.sampledColors > 4), 'Running text must be visible in all WebKit captures')
+      if (working.animated) assert(new Set(images.map(i => i.pixelSHA256)).size > 1, 'Captured ink never changed')
+
+      await click(group + ' .thing-step-summary')
+      assert(await execute(`
+        const el = document.querySelector(arguments[0]);
+        return el.querySelector('details').open && el.querySelector('ol').getClientRects().length > 0
+          && el.querySelector('.thing-step-peek').getClientRects().length === 0;
+      `, [group]), 'Expanded steps should show the list once')
+      await execute('window.__ccDeskQAFinishReview(); document.dispatchEvent(new Event("visibilitychange")); return true')
+      await until('Completed steps remain expanded and static', () => execute(`
+        const el = document.querySelector(arguments[0]), summary = el?.querySelector('summary');
+        return el?.querySelector('details').open && summary?.textContent.includes('做了 2 步')
+          && !el.querySelector('.thing-working-ink')?.getClientRects().length;
+      `, [group]))
+      report.checks.push('running text painted in native WebKit, count stayed static, expanded steps survived completion')
     } finally {
       if (report.projectReading.simulated) await execute(`
         delete document.visibilityState
