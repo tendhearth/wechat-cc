@@ -13,6 +13,7 @@
  * - Cursor:记录里只有文字,没有动作 ⇒ 只出文字。
  */
 import type { CliSource } from '../../app/cli-events'
+import { codexContextStart, codexInput } from '../../domain/codex-input'
 import { claudeCompactText, parseTranscript, redactSecrets } from '../../domain/cli-transcript'
 import type { TerminalStepPayload, TerminalStepVerb } from '../../ports/terminal-steps'
 
@@ -299,6 +300,22 @@ export function claudeCompaction(record: Record<string, unknown>): TerminalStepP
     full: clip(redactSecrets(text), ACTIVITY_FULL_MAX), at: tsOf(record) } : undefined
 }
 
+/** The same projection is used when the archived rollout corroborates an older stored row. */
+export function codexInstructionActivity(record: Record<string, unknown>): TerminalStepPayload[] | undefined {
+  const input = codexInput(record)
+  if (!input || (!input.context && !codexContextStart(input.user))) return
+  const at = tsOf(record)
+  const items: TerminalStepPayload[] = []
+  if (input.context) items.push({ kind: 'step', notice: 'codex_instructions', text: 'Codex 加载了项目说明',
+    full: clip(redactSecrets(input.context), ACTIVITY_FULL_MAX), at })
+  if (input.user) {
+    const full = clip(redactSecrets(input.user), ACTIVITY_FULL_MAX), text = clip(full, ACTIVITY_TEXT_MAX)
+    items.push({ kind: 'you', text, at, ...(full !== text ? { full } : {}),
+      ...(codexContextStart(input.user) ? { codexUserAuthored: true } : {}) })
+  }
+  return items
+}
+
 /**
  * 一段完整的记录行喂进 sink。文字走 parseTranscript(同一套过滤 harness / 打码),动作按行插在原位置。
  * 连续同一句动作(比如一串「读 x」)只留一条。lineBase:这段第一行的编号起点(增量读传字节位置,好让每条有稳定的 key)。
@@ -317,6 +334,13 @@ export function feedActivity<R>(jsonl: string, source: CliSource, sink: Activity
       const notice = claudeCompaction(d)
       if (notice) sink.push(notice, { line: here, index: 0 })
       continue
+    }
+    if (source === 'codex') {
+      const input = codexInstructionActivity(d)
+      if (input) {
+        for (const item of input) sink.push(item, { line: here, index: index++ })
+        continue
+      }
     }
     // 文字:复用 parseTranscript 的一行口径(它会过滤 harness、打码)。
     for (const t of parseTranscript(line, source, ACTIVITY_FULL_MAX, { ownerActivity: true })) {

@@ -8,6 +8,7 @@
  * 两边都只取文字,工具调用、思考、harness 塞的东西(system-reminder / task-notification /
  * environment_context)全部跳过 —— 主人要看的是对话,不是机器的自言自语。
  */
+import { codexInput } from './codex-input'
 import type { CliSource } from '../app/cli-events'
 
 export interface TranscriptTurn { role: 'user' | 'assistant'; text: string }
@@ -103,6 +104,7 @@ export function parseTranscript(jsonl: string, source: CliSource, maxText = TURN
     try { d = JSON.parse(line) as Record<string, unknown> } catch { continue }
     let role: 'user' | 'assistant' | null = null
     let text = ''
+    let explicitUserText = false
     if (source === 'claude') {
       if (d['isMeta'] || (d.type === 'user' && d.isCompactSummary === true)) continue
       if (d['type'] !== 'user' && d['type'] !== 'assistant') continue
@@ -120,14 +122,16 @@ export function parseTranscript(jsonl: string, source: CliSource, maxText = TURN
       const p = d['payload'] as { type?: string; role?: string; content?: unknown } | undefined
       if (!p || p.type !== 'message' || (p.role !== 'user' && p.role !== 'assistant')) continue
       role = p.role
-      text = textOf(p.content, ['input_text', 'output_text'])
+      const input = codexInput(d)
+      explicitUserText = ownerActivity && !!input
+      text = input ? input.user : textOf(p.content, ['input_text', 'output_text'])
         .replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '')
         .replace(/<\/?(function|parameter)[^>]*>/g, '')
     }
     text = text.trim()
     const humanReminder = ownerActivity && source === 'claude' && role === 'user' && text.startsWith('<system-reminder>')
       && (d.origin as { kind?: string } | undefined)?.kind === 'human'
-    if (!text || (!humanReminder && isHarnessText(text))) continue
+    if (!text || (!humanReminder && !explicitUserText && isHarnessText(text))) continue
     text = redactSecrets(text)
     if (text.length > maxText) text = text.slice(0, maxText - 1) + '…'
     turns.push({ role, text })

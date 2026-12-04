@@ -15,7 +15,7 @@ export type TerminalStepVerb = 'run' | 'edit' | 'write' | 'delete' | 'read' | 's
  * detail(只在 step 上):点开这一步能看的 —— 改文件是 diff(`- 旧` / `+ 新`),跑命令是输出尾巴。
  * error:这一步的工具报错了(命令非零退出 / 工具 is_error)。
  */
-export interface TerminalStepPayload { kind: TerminalStepKind; text: string; at: number | null; detail?: string; error?: boolean; verb?: TerminalStepVerb; target?: string; full?: string; notice?: 'claude_compaction' }
+export interface TerminalStepPayload { kind: TerminalStepKind; text: string; at: number | null; detail?: string; error?: boolean; verb?: TerminalStepVerb; target?: string; full?: string; notice?: 'claude_compaction' | 'codex_instructions'; codexInstructions?: string; codexUserAuthored?: true }
 export interface TerminalStepPage {
   items: Array<TerminalStepPayload & { id: string }>
   earlier: string | null
