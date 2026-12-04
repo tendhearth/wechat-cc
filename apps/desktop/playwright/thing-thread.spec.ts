@@ -238,6 +238,41 @@ test('忙碌时的草稿按会话保存，重载和空闲不会代发，并保�
   await expect(input).toHaveValue('另一个会话的草稿')
 })
 
+for(const action of ['放回草稿','已送达'])test(`发送途中重载，待确认的原话可手动${action}`,async({page,shimUrl})=>{
+  await mockTerminal(page)
+  const posted:unknown[]=[]
+  let release!:()=>void
+  const delivery=new Promise<void>(resolve=>{release=resolve})
+  await page.route('**/v1/cli/session-say',async route=>{
+    posted.push(route.request().postDataJSON())
+    await delivery
+    // The old page may already have cancelled this request.
+    await route.fulfill({json:{ok:true}}).catch(()=>{})
+  })
+  try{
+    await page.goto(shimUrl)
+    await select(page,'花园')
+    const pane=terminal(page),input=pane.locator('textarea'),send=pane.getByRole('button',{name:'发送',exact:true})
+    await input.fill('送出的原话');await send.click()
+    await expect.poll(()=>posted).toHaveLength(1)
+    await input.fill('接着写的')
+    await page.reload()
+    release()
+    await select(page,'花园')
+    await expect(input).toHaveValue('接着写的')
+    await expect(send).toBeDisabled()
+    const recovery=pane.locator('.terminal-draft-recovery')
+    await recovery.getByText('上次发送结果待确认',{exact:true}).click()
+    await expect(recovery.locator('p')).toHaveText('送出的原话')
+    await recovery.getByRole('button',{name:action,exact:true}).click()
+    await expect(input).toHaveValue(action==='放回草稿'?'送出的原话\n接着写的':'接着写的')
+    await expect(recovery).toBeHidden()
+    await expect(send).toBeEnabled()
+    await expect(input).toBeFocused()
+    expect(posted).toEqual([{session_id:'solo',text:'送出的原话'}])
+  }finally{release()}
+})
+
 test('没有等你定时默认最近，重进地方恢复上次选择',async({page,shimUrl})=>{
   await mockTerminal(page,{withThree:true,waiting:false})
   await page.goto(shimUrl)

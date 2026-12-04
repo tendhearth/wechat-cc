@@ -240,6 +240,14 @@
 #roster-dock .wb-controls-inner { box-sizing:border-box; }
 
 
+.terminal-draft-recovery {
+  flex:none; margin:0 12px; color:var(--th-ink-soft); font-size:var(--th-size-small);
+}
+.thing-terminal > .terminal-draft-recovery { width:var(--desk-thread-width); margin:0 auto; }
+.terminal-draft-recovery summary { cursor:pointer; }
+.terminal-draft-recovery p { max-height:5em; overflow:auto; overflow-wrap:anywhere; white-space:pre-wrap; }
+.terminal-draft-recovery button { margin-inline-end:12px; }
+
 .terminal-work-detail .terminal-compose {
   display:flex; align-items:end; gap:var(--th-space-s); margin:12px; padding:10px;
   border:1px solid var(--th-hair); border-radius:var(--th-radius-bubble);

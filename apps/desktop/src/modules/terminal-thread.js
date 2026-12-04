@@ -2,7 +2,7 @@
 import { executorName } from './executor-names.js'
 import { V1, v1 } from '../daemon-client.js'
 import { createAgentAvatars } from '../shared/agent-avatars.js'
-import { bindTerminalDraft } from './conversation-work-detail.js'
+import { bindTerminalDraft } from './terminal-draft.js'
 import { deskSpeakerHtml, waitingOfflineNoteHtml } from './desk-page.js'
 import { paintConversation, rememberConversationPosition, showConversationLatest, syncConversationLatest } from './converse-reading.js'
 import { escapeWorkbenchHtml as esc, renderWorkbenchMarkdown, renderWorkbenchUserText, captureUserSources, restoreUserSources } from './workbench-markdown.js'
@@ -158,12 +158,14 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   handoff.dataset.terminalHandoff = ''
   handoff.textContent = '新交办…'
   handoff.title = '带上这次会话的摘录，选择执行者'
-  const saveDraft = bindTerminalDraft(id, input)
+  const draft = bindTerminalDraft(id, input, reflectComposer, () => setText(note, '没送成，请重试'))
+  form.before(draft.recovery)
   /** @type {Activity[]} */ let items = []
   /** @type {Session|null} */ let session = null
   /** @type {string|null|undefined} */ let before
   /** @type {Map<string,string>} */ let stepKeys = new Map()
   /** @type {{text:string,sentAt:number,after:Set<string>,receipt?:string}|null} */ let outgoing = null
+  let connection = 0
   let composing = false, remote = false
   let handingOff = false
   let alive = true, polling = false, paging = false, sending = false, deciding = false, stopping = false
@@ -191,10 +193,11 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   function reflectComposer() {
     const blocked = !session && !loaded && !ccStopped() ? '正在读取…' : inputReason()
     const locked = readOnly()
+    draft.recovery.hidden = locked || !draft.unconfirmed
     input.disabled = locked || !session
     input.ariaLabel = `对 ${name()} 说`
     input.placeholder = blocked || '接着说…'
-    send.disabled = locked || !!blocked || sending || !!outgoing || !input.value.trim()
+    send.disabled = locked || !!blocked || draft.sending || draft.unconfirmed || !!outgoing || !input.value.trim()
     send.title = blocked
     const showHint = !locked && !!input.value && !!blocked && !note.textContent
     input.ariaDescription = showHint ? blocked : null
@@ -384,16 +387,15 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
 
   function returnDraft() {
     if (!outgoing) return
-    input.value = input.value ? outgoing.text + '\n' + input.value : outgoing.text
-    saveDraft()
+    const {text} = outgoing
     outgoing = null
-    setText(note, '没送成，请重试')
+    draft.restore(text)
   }
 
   async function refresh() {
     if (!alive || polling || !isVisible()) return
     polling = true
-    const version = recapVersion
+    const version = recapVersion, readConnection = connection
     // A cached ended status can lock the composer, but only the place list stops status polling.
     const archived = archivedInPlaces()
     let historyChanged = false
@@ -401,7 +403,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       const [sessions, activity] = await Promise.allSettled([
         archived ? Promise.resolve(null) : v1(call,V1.cli.sessions,{query:{owner:1,session_id:id}}), read(),
       ])
-      if (!alive) return
+      if (!alive || readConnection !== connection) return
       if (!archived) loaded = true
       sessionFresh = sessions.status === 'fulfilled' && !!sessions.value && !ccStopped()
       if (sessions.status === 'fulfilled' && sessions.value) {
@@ -430,7 +432,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         let cursor = page.earlier
         while (known.size && fresh.length && !fresh.some(item => known.has(item.id)) && cursor) {
           const bridge = await read(cursor)
-          if (!alive || (bridge.source && bridge.source !== source)) return
+          if (!alive || readConnection !== connection || (bridge.source && bridge.source !== source)) return
           fresh = mergeActivity(fresh, stepsIn(bridge), 'earlier')
           if (bridge.earlier === cursor) break
           cursor = bridge.earlier
@@ -462,6 +464,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         reflect()
         draw()
         if (historyChanged) showConversationLatest(scroll, latest)
+        if (readConnection !== connection && !ccStopped()) void refresh()
       }
     }
   }
@@ -506,7 +509,6 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   }
   scroll.addEventListener('scroll', () => syncConversationLatest(scroll, latest))
   latest.onclick = () => showConversationLatest(scroll, latest)
-  input.addEventListener('input', reflectComposer)
   input.addEventListener('compositionstart', () => { composing = true })
   input.addEventListener('compositionend', () => { composing = false })
   input.addEventListener('blur', () => { composing = false })
@@ -519,12 +521,10 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   form.onsubmit = async event => {
     event.preventDefault()
     const text = input.value.trim()
-    if (!alive || !text || composing || send.disabled || readOnly() || inputReason()) return
+    if (!alive || !isVisible() || !text || composing || send.disabled || readOnly() || inputReason() || !draft.begin(text)) return
     const message = {text, sentAt:Date.now(), after:new Set(items.map(item => item.id))}
     outgoing = message
     sending = true
-    input.value = ''
-    saveDraft()
     setText(note, '')
     reflect()
     draw()
@@ -533,9 +533,10 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       dismissedAt = Date.now()
       if (outgoing === message) Object.assign(outgoing,{receipt:result.say_id})
     } catch {
-      if (alive && outgoing === message) returnDraft()
+      if (outgoing === message) returnDraft()
     } finally {
       sending = false
+      draft.finish()
       if (alive) { reflect(); draw(); void refresh() }
     }
   }
@@ -574,7 +575,8 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   const timer = window.setInterval(refresh, 3000)
   document.addEventListener('visibilitychange', refresh)
   function onAvailability() {
-    if (ccStopped()) sessionFresh = false
+    connection++
+    sessionFresh = false
     reflect()
     draw()
     if (!ccStopped()) void refresh()
@@ -596,7 +598,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     destroy() {
       alive = false
       focusAction?.remove()
-      saveDraft()
+      draft.dispose()
       memoSize?.disconnect()
       fonts?.removeEventListener?.('loadingdone', redrawFrame)
       clearInterval(timer)

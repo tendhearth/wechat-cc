@@ -54,6 +54,10 @@ it('holds a terminal draft until the local session can receive an explicit send'
   expect(posts).toEqual([])
   send.click();await vi.advanceTimersByTimeAsync(0)
   expect(posts).toEqual([{session_id:'busy-direct',text:'手动发给这一场'}])
+  status='waiting';await vi.advanceTimersByTimeAsync(3000)
+  input.value='下一句';input.dispatchEvent(new Event('input'))
+  expect(document.querySelector('dialog p[role="status"]')?.textContent).toBe('')
+  expect(document.querySelector<HTMLElement>('.terminal-draft-hint')?.hidden).toBe(false)
   status='ended';await vi.advanceTimersByTimeAsync(3000)
   expect(input.disabled).toBe(true)
   expect(input.closest<HTMLElement>('.terminal-compose')!.hidden).toBe(true)
@@ -182,4 +186,31 @@ it('a delayed delivery cannot leave a duplicate or clear a new draft in the reop
   await expect.poll(()=>send().disabled).toBe(false)
   expect(draft().value).toBe('第一句')
   expect(posts).toEqual([{session_id:'late-say',text:'第一句'}])
+})
+
+it('reload during delivery keeps the uncertain message separate from the next draft',async()=>{
+  const posts:unknown[]=[]
+  const call=async(method:string,path:string,body?:unknown)=>{
+    if(method==='POST'){posts.push(body);return new Promise(()=>{})}
+    if(path.startsWith('/v1/cli/sessions'))return {sessions:[{session_id:'reload-say',status:'idle'}]}
+    return {items:[]}
+  }
+  await openConversationTerminal(call,'reload-say')
+  const draft=()=>document.querySelector<HTMLTextAreaElement>('dialog textarea')!
+  const send=()=>document.querySelector<HTMLButtonElement>('.terminal-compose button')!
+  const write=(text:string)=>{draft().value=text;draft().dispatchEvent(new Event('input'))}
+  write('发送中的一句');send().click();write('另外一件事')
+  document.querySelector('dialog')!.dispatchEvent(new Event('close'))
+  vi.resetModules()
+  const {openConversationTerminal:reloaded}=await import('./conversation-work-detail.js')
+  await reloaded(call,'reload-say')
+  expect(draft().value).toBe('另外一件事')
+  const recovery=document.querySelector<HTMLDetailsElement>('.terminal-draft-recovery')
+  expect(recovery?.hidden).toBe(false)
+  expect(recovery?.textContent).toContain('发送中的一句')
+  expect(send().disabled).toBe(true)
+  recovery!.querySelector<HTMLButtonElement>('[data-restore-draft]')!.click()
+  expect(draft().value).toBe('发送中的一句\n另外一件事')
+  expect(send().disabled).toBe(false)
+  expect(posts).toHaveLength(1)
 })
