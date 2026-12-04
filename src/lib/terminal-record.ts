@@ -1,0 +1,58 @@
+import { closeSync, openSync, readSync } from 'node:fs'
+import { basename } from 'node:path'
+
+export const TERMINAL_RECORD_BYTES = 256 * 1024
+export interface LocalTerminalTranscript { source: 'claude' | 'codex'; path: string }
+
+export function readTerminalBytes(path: string, from: number, to: number): Buffer {
+  const fd = openSync(path, 'r')
+  try {
+    const buf = Buffer.alloc(to - from)
+    let got = 0
+    while (got < buf.length) {
+      const n = readSync(fd, buf, got, buf.length - got, from + got)
+      if (n <= 0) break
+      got += n
+    }
+    return buf.subarray(0, got)
+  } finally { closeSync(fd) }
+}
+
+/** A saved position only identifies a row in the same transcript generation and session. */
+export function makeStoredTerminalRecordReader(sessionId: string, local: LocalTerminalTranscript,
+  state: () => { path: string; gen: number; offset: number } | null, read = readTerminalBytes) {
+  let window: { start: number; bytes: Buffer } | undefined
+  let codexSession: boolean | undefined
+  const recordAt = (offset: number, end: number): Record<string, unknown> | undefined => {
+    const start = Math.max(0, offset - 1)
+    const skip = offset - start
+    let bytes = window && start >= window.start ? window.bytes.subarray(start - window.start) : undefined
+    if (!bytes?.length || (bytes.indexOf(10, skip) < 0 && start + bytes.length < end)) {
+      bytes = read(local.path, start, Math.min(start + TERMINAL_RECORD_BYTES, end))
+      window = { start, bytes }
+    }
+    if (skip && bytes[0] !== 10) return
+    const newline = bytes.indexOf(10, skip)
+    if (newline < 0 && start + bytes.length !== end) return
+    const value: unknown = JSON.parse(bytes.subarray(skip, newline < 0 ? bytes.length : newline).toString('utf8'))
+    return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+  }
+  return (key: string): Record<string, unknown> | undefined => {
+    const position = /^t:(\d+):(\d+):0$/.exec(key)
+    if (!position) return
+    const source = state()
+    const offset = Number(position[2])
+    if (!source || source.path !== local.path || Number(position[1]) !== source.gen || offset >= source.offset) return
+    try {
+      if (local.source === 'codex' && codexSession === undefined) {
+        const head = recordAt(0, source.offset)
+        codexSession = head?.type === 'session_meta' && (head.payload as { id?: unknown } | null)?.id === sessionId
+      }
+      if (codexSession === false) return
+      const record = recordAt(offset, source.offset)
+      if (record && local.source === 'claude' && (record.sessionId === undefined
+        ? basename(local.path) !== sessionId + '.jsonl' : record.sessionId !== sessionId)) return
+      return record
+    } catch { return undefined }
+  }
+}
