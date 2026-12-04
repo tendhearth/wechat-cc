@@ -420,7 +420,7 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   cursor: pointer;
 }
 [data-desk-wide] .desk-inline-place:hover { text-decoration: underline; }
-[data-desk-wide] :is(.converse-process, .thing-steps) {
+[data-desk-wide] :is(.converse-process, .thing-steps, .thing-working-line) {
   color: var(--th-ink-soft);
   font: 400 12.5px/1.65 var(--th-font-desk-ui);
   overflow-wrap: anywhere;
@@ -794,6 +794,24 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 }
 [data-desk-wide] .thing-context pre { max-height: 16em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 [data-desk-wide] .thing-step-peek { margin: 0; }
+.thing-steps > details[open] + .thing-step-peek { display: none; }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  @supports (background-clip: text) and (color: color-mix(in srgb, black, white)) {
+    [data-desk-wide] :is(.thing-working-line, [data-step-running]) .thing-working-ink {
+      background-image: linear-gradient(100deg, var(--th-ink-soft) 32%,
+        color-mix(in srgb, var(--th-warn) 78%, var(--th-ink)) 50%, var(--th-ink-soft) 68%);
+      background-size: 280% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      animation: thing-working-ink 3.8s ease-in-out infinite;
+    }
+  }
+}
+@keyframes thing-working-ink {
+  0%, 12% { background-position: 100% 0; }
+  80%, 100% { background-position: 0% 0; }
+}
 [data-desk-wide] .thing-waiting:not([hidden]) { max-height: none; padding-block: 4px; }
 [data-desk-wide] .thing-waiting .desk-waiting-card {
   display: flex;
