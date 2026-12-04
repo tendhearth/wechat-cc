@@ -298,6 +298,50 @@ test('对话里的正在做只跟随已确认的当前会话状态', async ({pag
   await expect(summary).toHaveText('做了 1 步')
 })
 
+test('对话里的正在做在选中工具输出时仍随断线、恢复和新回复更新', async ({page,shimUrl}) => {
+  const model = await mockTerminal(page)
+  let failed = false
+  await page.route('**/v1/cli/sessions**', route => failed
+    ? route.fulfill({status:503,json:{error:'offline'}})
+    : route.fulfill({json:{sessions:[session('solo',{status:'running'})]}}))
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  await page.goto(shimUrl)
+  await select(page,'花园')
+  const scroll = terminal(page).locator('.thing-scroll')
+  const group = scroll.locator('.thing-steps > details')
+  const summary = group.locator(':scope > summary')
+  const ink = scroll.getByText('正在做',{exact:true})
+  await expect(ink).toBeVisible()
+  await summary.click()
+  await group.locator('li details summary').click()
+  const output = group.locator('pre')
+  const selected = await output.evaluate(pre => {
+    const range = document.createRange()
+    range.selectNodeContents(pre)
+    const selection = getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    return selection.toString()
+  })
+  expect(selected).toBe('这里是工具输出')
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  failed = true
+  await refresh()
+  await expect(thread(page).locator('.thing-state')).toHaveText('尚未同步')
+  await expect.soft(summary).toHaveText('做了 2 步')
+  failed = false
+  await refresh()
+  await expect(thread(page).locator('.thing-state')).toHaveText('正在做')
+  await expect.soft(ink).not.toHaveCSS('animation-name','none')
+  model.activities.push(step('next','said','目录核对完毕，我继续处理。'))
+  await refresh()
+  await expect(scroll.getByText('目录核对完毕，我继续处理。')).toBeVisible()
+  await expect(ink).toHaveCount(1)
+  await expect(summary).toHaveText('做了 2 步')
+  await expect(output).toBeVisible()
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe(selected)
+})
+
 test('展开两层后重读保持节点，往上读时新回复提示且位置不动',async({page,shimUrl})=>{
   const model=await mockTerminal(page,{long:true})
   await page.goto(shimUrl)
