@@ -374,3 +374,46 @@ it('小结在聚合事项的同一个页签打开指定终端，切回事项仍�
     expect(visible()?.textContent).toContain('当前记录来自 source')
   } finally {thread.destroy();root.remove()}
 })
+
+it('会话只在可发送时接收手动提交，等候和短暂断线仍可写草稿', async () => {
+  const host=document.createElement('section')
+  document.body.replaceChildren(host)
+  const place:Place={key:'p:0000000000000021',name:'花园',line:null,status:null,waiting:null,unseen:false,moving:false,updatedAt:1,matterIds:[],messageIds:[],sessionIds:['draft-test']}
+  let status='running',live=false,unavailable=false
+  const sent:unknown[]=[]
+  const thread=mountTerminalThread({host,agent:'codex',id:'draft-test',ended:()=>false,place:()=>place,onStatus(){},onWaiting(){},
+    call:async(_method,path,body)=>{
+      if (path.startsWith('/v1/cli/sessions')) {
+        if(unavailable)throw Error('offline')
+        return {sessions:[{session_id:'draft-test',source:'codex',status,live_window:live}]}
+      }
+      if(path==='/v1/cli/session-say'){sent.push(body);return {ok:true}}
+      return {items:[]}
+    },
+  })
+  try {
+    const input=host.querySelector('textarea')!
+    const send=host.querySelector<HTMLButtonElement>('button[type=submit]')!
+    const submit=()=>host.querySelector('form')!.dispatchEvent(new Event('submit',{cancelable:true}))
+    await expect.poll(()=>input.disabled).toBe(false)
+    input.focus()
+    input.value='我补充一件事';input.dispatchEvent(new Event('input'))
+    expect(send.disabled).toBe(true)
+    submit()
+    live=true;status='waiting';await thread.refresh()
+    expect(send.disabled).toBe(true)
+    submit()
+    status='running';await thread.refresh()
+    expect(send.disabled).toBe(false)
+    unavailable=true;await thread.refresh()
+    expect(send.disabled).toBe(true)
+    submit()
+    unavailable=false;await thread.refresh()
+    expect(send.disabled).toBe(false)
+    expect(document.activeElement).toBe(input)
+    expect(input.value).toBe('我补充一件事')
+    expect(sent).toEqual([])
+    submit()
+    await expect.poll(()=>sent).toEqual([{session_id:'draft-test',text:'我补充一件事'}])
+  }finally{thread.destroy();host.remove()}
+})
