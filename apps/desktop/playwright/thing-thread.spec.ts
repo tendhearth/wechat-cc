@@ -201,7 +201,7 @@ test('没有等你定时默认最近，重进地方恢复上次选择',async({pa
   await expect(terminal(page)).toContainText('ask 的原话')
 })
 
-test('对话里的正在做只点亮四个字，步骤增加后保留展开和阅读位置', async ({page, shimUrl}) => {
+test('对话里的正在做只点亮状态文字，步骤增加后保留展开和阅读位置', async ({page, shimUrl}) => {
   const model = await mockTerminal(page, {long:true})
   model.activities = model.activities.slice(0, -2)
   await page.route('**/v1/cli/sessions**', route => route.fulfill({json:{sessions:[session('solo',{status:'running'})]}}))
@@ -261,11 +261,15 @@ test('对话里的正在做只跟随已确认的当前会话状态', async ({pag
   await refresh()
   await expect(working).not.toBeVisible()
   needsApproval = false
-  model.activities.push(step('call','step','查看目录'))
+  model.activities.push(step('call','step','用 js',{verb:'tool',target:'js'}))
   await refresh()
   await expect(working).toBeVisible()
   const summary = scroll.locator('.thing-steps > details > summary')
   await expect(summary).toContainText('1 步')
+  await expect(scroll.getByText('用 js',{exact:true}).filter({visible:true})).toHaveCount(0)
+  await summary.click()
+  await expect(summary.locator('..').getByText('用 js',{exact:true})).toBeVisible()
+  await summary.click()
   stale = true
   await refresh()
   await expect(summary).toHaveText('做了 1 步')
