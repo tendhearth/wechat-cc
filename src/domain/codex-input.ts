@@ -31,3 +31,19 @@ export function codexInput(record: Record<string, unknown>): { context: string; 
   }
   return { context: context.join('\n'), user: user.join('\n').trim() }
 }
+
+/** Old projections lost part provenance. Only remove a complete wrapper at the start.
+ * An ellipsis in an unclosed wrapper is the old activity length cap, with no recoverable task. */
+export function legacyCodexTask(text: string): string {
+  let rest = text
+  for (const [start, end] of [
+    [instructionsStart, /^<\/INSTRUCTIONS>[\t ]*\r?$/m],
+    [environmentStart, /^<\/environment_context>[\t ]*\r?$/m],
+  ] as const) {
+    if (!start.test(rest)) continue
+    const close = end.exec(rest)
+    if (!close) return rest.endsWith('…') ? '' : rest
+    rest = rest.slice(close.index + close[0].length).trimStart()
+  }
+  return rest
+}

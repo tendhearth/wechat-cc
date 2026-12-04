@@ -150,7 +150,7 @@ export function makeTerminalSteps(deps: {
     ingest,
     view(s, max) {
       const id = refresh(s)
-      return id ? store.recent(id, max).map(({ full: _full, ...item }) => item as unknown as TerminalStepPayload) : []
+      return id ? store.recent(id, max).map(({ full: _full, codexInstructions: _instructions, codexUserAuthored: _authored, ...item }) => item as unknown as TerminalStepPayload) : []
     },
     storedPage(sessionId, limit, before, local) {
       const id = store.matterOf(sessionId)

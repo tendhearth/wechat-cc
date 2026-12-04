@@ -1,3 +1,4 @@
+import { makeCodexStoredTaskReader } from './codex-stored-input'
 import type { Db } from '../../lib/db'
 import type { MatterLog } from '../../ports/matters'
 import { STEP_KEY_PREFIX, type TerminalReadState, type TerminalStepStore, type TerminalStepPayload } from '../../ports/terminal-steps'
@@ -7,20 +8,34 @@ import { STEP_KEY_PREFIX, type TerminalReadState, type TerminalStepStore, type T
  * 新的步挂在这件事正在跑的那一轮上(没有就不挂)。apply 一个事务:步和读到哪了一起落,不会读过了却没写上。
  */
 export function makeFirstTerminalMessageReader(db: Db) {
-  // Keep "go test" and "继续检查" as the owner's title. Only whole, standalone
-  // replies and the generic heading of old imported summaries make poor titles.
-  const first = db.query<{ text: string }, [string]>(`
-    SELECT COALESCE(json_extract(payload_json, '$.full'), json_extract(payload_json, '$.text')) AS text
+  const accessible = db.query<{ allowed: number }, [string, string]>(`
+    SELECT count(*)=1 AND min(surface_key)=?2
+      AND (SELECT count(*) FROM matter_bindings WHERE surface='cli' AND surface_key=?2)=1 AS allowed
+    FROM matter_bindings WHERE matter_id=?1 AND surface='cli'
+  `)
+  const first = db.query<{ seq: number; text: string; item_key: string | null; authored: number | null }, [string, number]>(`
+    SELECT seq, substr(COALESCE(json_extract(payload_json, '$.full'), json_extract(payload_json, '$.text')),1,40000) AS text,
+      item_key, json_extract(payload_json,'$.codexUserAuthored') AS authored
     FROM matter_items
-    WHERE matter_id=? AND kind='user_message' AND json_type(payload_json, '$.text')='text'
+    WHERE matter_id=?1 AND seq>?2 AND kind='user_message' AND json_type(payload_json, '$.text')='text'
       AND instr(text, 'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion') != 1
       AND lower(trim(text, char(9,10,13,32,12288) || '。.!！…')) NOT IN (
-        '', 'continue', 'go', 'ok', 'okay', '继续', '接着做', '好', '好的',
-        '好，做', '好的，做', '好，继续', '好的，继续'
+        '', 'continue', 'go', 'ok', 'okay', '继续', '接着做', '好', '好的', '好，做', '好的，做', '好，继续', '好的，继续'
       )
     ORDER BY seq LIMIT 1
   `)
-  return (matterId: string) => first.get(matterId)?.text
+  const storedTask = makeCodexStoredTaskReader(db)
+  const generic = /^(?:continue|go|ok|okay|继续|接着做|好|好的|好，做|好的，做|好，继续|好的，继续)?$/i
+  return (matterId: string, sessionId: string, agent: string) => {
+    if (!accessible.get(matterId, sessionId)?.allowed) return
+    const codex = agent === 'codex' ? storedTask(matterId, sessionId) : undefined
+    let row = first.get(matterId, 0)
+    while (row) {
+      const text = codex ? codex(row.item_key, row.text, row.authored) : row.text
+      if (!generic.test(text.replace(/^[\s。.!！…]+|[\s。.!！…]+$/gu, ''))) return text
+      row = first.get(matterId, row.seq)
+    }
+  }
 }
 
 const PENDING_MAX = 500

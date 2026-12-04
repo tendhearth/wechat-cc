@@ -55,11 +55,13 @@ export function terminalOwnerHandlers(deps: TerminalPhoneRoutesDeps): Record<str
         const cut = (t: string, max: number) => (t.length > max ? t.slice(0, max - 1) + '…' : t)
         return fitted(max => ({
           ok: true,
-          items: r.items.map(({ full: stored, id: itemId, ...i }) => {
+          items: r.items.map(({ full: stored, codexInstructions, codexUserAuthored: _authored, id: itemId, ...i }) => {
             const text = cut(i.text, Math.min(ACTIVITY_TEXT_MAX, max))
-            const expanded = full === '1' && (i.kind !== 'step' || i.notice) && stored ? cut(stored, max) : undefined
+            const canExpand = full === '1' && (i.notice !== 'codex_instructions' || ctx?.operator)
+            const expanded = canExpand && (i.kind !== 'step' || i.notice) && stored ? cut(stored, max) : undefined
             return {
               ...i, text,
+              ...(ctx?.operator && full === '1' && codexInstructions ? { codexInstructions: cut(codexInstructions, max) } : {}),
               ...(paged ? { id: itemId } : {}),
               ...(i.detail ? { detail: cut(i.detail, full === '1' ? Math.min(DETAIL_MAX, max * 3) : max * 3) } : {}),
               ...(expanded && (i.notice || expanded.length > text.length) ? { full: expanded } : {}),

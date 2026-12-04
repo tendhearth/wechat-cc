@@ -147,7 +147,7 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
         const result = deps.steps.storedPage?.(sessionId, page?.limit ?? ACTIVITY_MAX_ITEMS, page?.before, local)
         if (!result) return { ok: false, error: 'invalid' }
         return page ? { ok: true, ...result, source: 'archive' }
-          : { ok: true, items: result.items.filter(item => !item.notice).map(({ id: _id, full: _full, ...item }) => item) }
+          : { ok: true, items: result.items.filter(item => !item.notice).map(({ id: _id, full: _full, codexInstructions: _instructions, codexUserAuthored: _authored, ...item }) => item) }
       }
       if (row?.status === 'ended') {
         // Archived rows stay read-only. Only the exact local registration can supply a transcript to corroborate them.
