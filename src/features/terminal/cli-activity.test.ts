@@ -78,12 +78,14 @@ describe('feedActivity 整段解析 —— 看着它跑', () => {
       msg('assistant', 'commentary', '::browser-complete{title="说明" extra="yes"}'),
     ]
     const items = parseAll([verified, ...examples].join('\n'), 'codex')
-    expect(items[0]).toEqual({kind:'step',text:'Opened approval settings',detail:marker,at:Date.parse(T)})
-    expect(items.slice(1).map(row => row.kind)).toEqual(['you', ...Array(examples.length-1).fill('said')])
+    expect(items[0]).toEqual({ kind: 'step', text: 'Opened approval settings', detail: marker, at: Date.parse(T) })
+    expect(items.slice(1).map(row => row.kind)).toEqual(['you', ...Array(examples.length - 1).fill('said')])
     expect(parseTranscript([verified, ...examples].join('\n'), 'codex')).toHaveLength(examples.length)
     const secret = msg('assistant', 'commentary', '::browser-complete{title="Checked TOKEN=abcd1234zz"}')
     expect(JSON.stringify(parseAll(secret, 'codex'))).not.toContain('abcd1234zz')
     expect(parseAll(secret, 'codex')[0]?.text).toBe('Checked TOKEN=[已打码]')
+    const encoded = msg('assistant', 'commentary', '::browser-complete{title=' + JSON.stringify('Checked TOKEN="abcdefgh"') + '}')
+    expect(JSON.stringify(parseAll(encoded, 'codex'))).not.toContain('abcdefgh')
   })
 
   it('codexExecSteps:多行命令只留第一行加省略', () => {

@@ -6,6 +6,7 @@
  * 网络闸门、工作台冲突、busy 登记、10 分钟上限)。结果不回推,而是成为这条会话的下一句
  * last_summary(core 自己记 running → idle)。
  */
+import type { LocalTerminalTranscript } from '../../lib/terminal-record'
 import { randomBytes } from 'node:crypto'
 import type { CliEventHub, CliSessionInfo } from '../../app/cli-events'
 import type { CliSessionView } from '../../ports/cli-session'
@@ -142,16 +143,17 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
       const s = exact ? row && { ...row, machine: row.machine ?? undefined, origin_agent: row.origin_agent ?? undefined }
         : deps.hub.lookup(sessionId)
       if (!s || s.session_id !== sessionId) return { ok: false, error: 'not_found' }
-      const stored = (localClaudePath?: string): CliPhoneActivityResult => {
-        const result = deps.steps.storedPage?.(sessionId, page?.limit ?? ACTIVITY_MAX_ITEMS, page?.before, localClaudePath)
+      const stored = (local?: LocalTerminalTranscript): CliPhoneActivityResult => {
+        const result = deps.steps.storedPage?.(sessionId, page?.limit ?? ACTIVITY_MAX_ITEMS, page?.before, local)
         if (!result) return { ok: false, error: 'invalid' }
         return page ? { ok: true, ...result, source: 'archive' }
           : { ok: true, items: result.items.filter(item => !item.notice).map(({ id: _id, full: _full, ...item }) => item) }
       }
       if (row?.status === 'ended') {
-        // Archived rows stay read-only. Only the exact local Claude registration can supply a transcript to corroborate them.
+        // Archived rows stay read-only. Only the exact local registration can supply a transcript to corroborate them.
         const local = !row.origin_agent && (!row.machine || row.machine === deps.localMachine)
-        return stored(page && local && row.source === 'claude' ? row.transcript_path ?? undefined : undefined)
+        return stored(page && local && row.transcript_path && (row.source === 'claude' || row.source === 'codex')
+          ? { source: row.source, path: row.transcript_path } : undefined)
       }
       // 那边的会话:记录在那台机器上,这里读不到(微信「看 码」会转过去;手机 v1 不转)。
       if (s.origin_agent || (s.machine && deps.localMachine && s.machine !== deps.localMachine)) return { ok: false, error: 'cli_session_remote' }

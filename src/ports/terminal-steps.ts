@@ -49,7 +49,7 @@ export interface TerminalStepStore {
   recent(matterId: string, max: number): Array<Record<string, unknown>>
   /** 按固定的步序号往前读。游标不属于该会话或锚点不存在 ⇒ null。 */
   page(matterId: string, limit: number, before?: string, includeHookMessages?: boolean,
-    recoverPrompt?: (key: string, prompt: TerminalStepPayload) => TerminalStepPayload | undefined): TerminalStepPage | null
+    recoverSpeech?: (key: string, saved: TerminalStepPayload) => TerminalStepPayload | undefined): TerminalStepPage | null
 }
 /** 读进来的步的 key 都以它开头(和钩子写的 user_message / agent_message / 权限卡分开)。 */
 export const STEP_KEY_PREFIX = 't:'

@@ -77,7 +77,7 @@ export function makeTerminalStepStore(deps: { db: Db; log: MatterLog; matters: {
       return r ? { key: r.item_key, payload: JSON.parse(r.payload_json) as Record<string, unknown> } : null
     },
     apply: (matterId, writes, state) => apply(matterId, writes, state),
-    page(matterId, limit, before, includeHookMessages = false, recoverPrompt) {
+    page(matterId, limit, before, includeHookMessages = false, recoverSpeech) {
       const include = Number(includeHookMessages)
       let seq = Number.MAX_SAFE_INTEGER
       if (before !== undefined) {
@@ -91,7 +91,7 @@ export function makeTerminalStepStore(deps: { db: Db; log: MatterLog; matters: {
         const payload = JSON.parse(row.payload_json) as TerminalStepPayload
         const step = !includeHookMessages || payload.kind ? payload : { kind: row.kind === 'user_message' ? 'you' as const : 'said' as const,
           text: payload.text, full: payload.full ?? payload.text, at: row.created_at }
-        const recovered = step.kind === 'you' && row.item_key ? recoverPrompt?.(row.item_key, step) : undefined
+        const recovered = (step.kind === 'you' || step.kind === 'said') && row.item_key ? recoverSpeech?.(row.item_key, step) : undefined
         return { ...(recovered ?? step), id: row.seq.toString(36) }
       }), earlier }
     },

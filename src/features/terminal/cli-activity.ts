@@ -14,7 +14,7 @@
  */
 import type { CliSource } from '../../app/cli-events'
 import { codexContextStart, codexInput } from '../../domain/codex-input'
-import { claudeCompactText, parseTranscript, redactSecrets } from '../../domain/cli-transcript'
+import { claudeCompactText, codexBrowserCompletion, parseTranscript, redactSecrets } from '../../domain/cli-transcript'
 import type { TerminalStepPayload, TerminalStepVerb } from '../../ports/terminal-steps'
 
 /** free:这一句是模型自己写的(Claude 给命令写的说明),不是我们拼的固定说法 ⇒ 不拆 verb/target。 */
@@ -294,6 +294,15 @@ export interface ActivitySink<R> {
   take(callId: string): { ref: R; item: TerminalStepPayload; keepOutput: boolean } | null
 }
 
+export function codexBrowserActivity(record: Record<string, unknown>): TerminalStepPayload | undefined {
+  const completion = codexBrowserCompletion(record)
+  if (!completion) return
+  const title = redactSecrets(completion.title)
+  // JSON escapes can hide a credential in the raw attribute. Re-encode the sanitized title in that case.
+  const detail = title === completion.title ? redactSecrets(completion.raw) : '::browser-complete{title=' + JSON.stringify(title) + '}'
+  return { kind: 'step', text: clip(title, STEP_MAX), detail: clip(detail, DETAIL_MAX), at: tsOf(record) }
+}
+
 export function claudeCompaction(record: Record<string, unknown>): TerminalStepPayload | undefined {
   const text = claudeCompactText(record)
   return text ? { kind: 'step', notice: 'claude_compaction', text: 'Claude 恢复了上下文',
@@ -328,6 +337,10 @@ export function feedActivity<R>(jsonl: string, source: CliSource, sink: Activity
     if (!line.trim()) continue
     let d: Record<string, unknown>
     try { d = JSON.parse(line) as Record<string, unknown> } catch { continue }
+    if (source === 'codex') {
+      const browser = codexBrowserActivity(d)
+      if (browser) { sink.push(browser, { line: here, index: 0 }); continue }
+    }
     const at = tsOf(d)
     let index = 0
     if (source === 'claude' && d.isCompactSummary === true && d.type === 'user') {
