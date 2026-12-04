@@ -1,3 +1,4 @@
+import { makeTerminalForwardReadCheck } from './terminal-read-ranges'
 import { hostname } from 'node:os'
 import { codexContextStart, codexInput, legacyCodexTask } from '../../domain/codex-input'
 import { parseTranscript, redactSecrets } from '../../domain/cli-transcript'
@@ -8,6 +9,7 @@ type State = { path: string; gen: number; offset: number }
 
 /** Most prompts use only the stored projection. Old instruction-shaped imports may have a richer local source. */
 export function makeCodexStoredTaskReader(db: Db) {
+  const forwardRead = makeTerminalForwardReadCheck(db)
   const registration = db.query<State, [string, string, string]>(`
     SELECT r.path,r.gen,r.offset FROM terminal_reads r JOIN cli_sessions c ON c.session_id=?2
     JOIN matter_bindings b ON b.matter_id=r.matter_id AND b.surface='cli' AND b.surface_key=c.session_id
@@ -24,7 +26,8 @@ export function makeCodexStoredTaskReader(db: Db) {
       if (remaining > 0 && typeof at === 'number' && key?.startsWith('t:')) {
         if (reader === undefined) {
           const state = registration.get(matterId, sessionId, hostname())
-          reader = state ? makeStoredTerminalRecordReader(sessionId, { source: 'codex', path: state.path }, () => state) : null
+          reader = state ? makeStoredTerminalRecordReader(sessionId, { source: 'codex', path: state.path }, () => state, undefined,
+            (older, current) => forwardRead(matterId, older, current)) : null
         }
         if (reader) {
           remaining--
