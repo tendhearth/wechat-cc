@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { claudeStep, codexExecSteps, textDiff, DETAIL_MAX } from './cli-activity'
 import { parseAll } from './activity.fixture'
+import { parseTranscript } from '../../domain/cli-transcript'
 
 const L = (o: object) => JSON.stringify(o)
 const T = '2026-10-17T10:00:00.000Z'
@@ -58,6 +59,31 @@ describe('feedActivity 整段解析 —— 看着它跑', () => {
       'you:修一下', 'step:运行 git status', 'step:运行 ls -la', 'step:运行 echo $(date) && rg "x"',
       'step:改 index.html', 'step:写 new.ts', 'step:用 exec', 'step:照看子任务', 'said:好了',
     ])
+  })
+
+  it('Codex 只把独立 commentary 输出中的浏览器完成标记收进步骤，引用与普通回复仍是原话', () => {
+    const marker = '::browser-complete{title="Opened approval settings"}'
+    const msg = (role: string, phase: string | undefined, text: string, type = 'output_text', more: object[] = []) =>
+      L({ type: 'response_item', timestamp: T, payload: { type: 'message', role, phase, content: [{ type, text }, ...more] } })
+    const verified = msg('assistant', 'commentary', marker)
+    const examples = [
+      msg('user', undefined, marker, 'input_text'),
+      msg('assistant', 'final_answer', marker),
+      msg('assistant', undefined, marker),
+      msg('assistant', 'commentary', '使用这个标记：\n' + marker),
+      msg('assistant', 'commentary', '```\n' + marker + '\n```'),
+      msg('assistant', 'commentary', '    ' + marker),
+      msg('assistant', 'commentary', marker, 'input_text'),
+      msg('assistant', 'commentary', marker, 'output_text', [{ type: 'output_text', text: '这是示例' }]),
+      msg('assistant', 'commentary', '::browser-complete{title="说明" extra="yes"}'),
+    ]
+    const items = parseAll([verified, ...examples].join('\n'), 'codex')
+    expect(items[0]).toEqual({kind:'step',text:'Opened approval settings',detail:marker,at:Date.parse(T)})
+    expect(items.slice(1).map(row => row.kind)).toEqual(['you', ...Array(examples.length-1).fill('said')])
+    expect(parseTranscript([verified, ...examples].join('\n'), 'codex')).toHaveLength(examples.length)
+    const secret = msg('assistant', 'commentary', '::browser-complete{title="Checked TOKEN=abcd1234zz"}')
+    expect(JSON.stringify(parseAll(secret, 'codex'))).not.toContain('abcd1234zz')
+    expect(parseAll(secret, 'codex')[0]?.text).toBe('Checked TOKEN=[已打码]')
   })
 
   it('codexExecSteps:多行命令只留第一行加省略', () => {

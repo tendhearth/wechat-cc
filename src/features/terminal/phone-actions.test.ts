@@ -600,6 +600,48 @@ describe('送进窗口的结果(10-20 真机:手机先说「已送进」,其实�
   })
 })
 
+it('旧 Codex 浏览器标记只在该会话原行证实为 commentary 时归入步骤，实时和已结束页使用同一个游标', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cc-codex-browser-'))
+  try {
+    const path = join(dir, 'rollout-bx.jsonl'), session_id = 'browser-id'
+    const base = {source:'codex' as const,session_id,cwd:'/w/bx',machine:'mac',transcript_path:path}
+    const at = Date.now()-1000
+    const marker = '::browser-complete{title="Opened approval settings"}'
+    const meta = (id:string) => JSON.stringify({type:'session_meta',payload:{id}})+'\n'
+    const msg = (phase:string) => JSON.stringify({type:'response_item',timestamp:new Date(at).toISOString(),
+      payload:{type:'message',role:'assistant',phase,content:[{type:'output_text',text:marker}]}})+'\n'
+    const head = meta(session_id), comment = msg('commentary'), final = msg('final_answer')
+    writeFileSync(path,head+comment+final)
+    hub.observe({...base,kind:'prompt'})
+    const matters = makeMatterStore(db), matter = matters.findBySurface('cli',session_id)!
+    const log = makeMatterLog(db), sessions = makeCliSessionStore(db)
+    const stepStore = makeTerminalStepStore({db,log,matters})
+    const state = {path,gen:0,offset:Buffer.byteLength(head+comment+final),pending:{}}
+    stepStore.apply(matter.id,[head,head+comment].map(before=>({key:'t:0:'+Buffer.byteLength(before)+':0',kind:'agent_message',status:'completed',
+      payload:{kind:'said',text:marker,at}})),state)
+    const cli = actions({exactSession:sessions.get})
+    const get = (before?:string) => {
+      const r=cli.activity(session_id,{limit:1,before},true)
+      if(!r.ok) throw Error(r.error)
+      return r
+    }
+    const newest = get()
+    expect(newest.items[0]).toMatchObject({kind:'said',text:marker})
+    const cursor = newest.earlier!
+    const live = get(cursor)
+    expect(live.items[0]).toMatchObject({kind:'step',text:'Opened approval settings',detail:marker})
+    hub.observe({...base,kind:'session_end'})
+    expect(get(cursor)).toMatchObject({items:live.items,source:'archive'})
+    writeFileSync(path,meta('another-id')+comment+final)
+    expect(get(cursor).items[0]).toMatchObject({kind:'said',text:marker})
+    writeFileSync(path,head+comment+final)
+    stepStore.apply(matter.id,[],{...state,gen:1})
+    expect(get(cursor).items[0]).toMatchObject({kind:'said',text:marker})
+    rmSync(path)
+    expect(get(cursor).items[0]).toMatchObject({kind:'said',text:marker})
+  } finally {rmSync(dir,{recursive:true,force:true})}
+})
+
 it('同一条旧恢复摘要从实时翻到归档仍折叠，只核对同机同路径同会话的原行', () => {
   const dir = mkdtempSync(join(tmpdir(), 'cc-ended-compact-'))
   try {
