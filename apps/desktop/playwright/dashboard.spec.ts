@@ -274,7 +274,10 @@ test('「地方」里终端停着问的行亮点，只有可拍板的请求才�
 
   const detail = page.locator('#thing-thread .thing-terminal:visible')
   await answerPlace(page, 'melu')
-  await expect(detail.locator('textarea')).toHaveAttribute('placeholder','先在终端里定下这件，它才往下走')
+  const draft = detail.locator('textarea')
+  await expect(draft).toHaveAttribute('placeholder','可先写草稿，在终端处理请求后再发')
+  await draft.fill('等这步确认后再说')
+  await expect(detail.getByRole('button',{name:'发送',exact:true})).toBeDisabled()
   await expect(detail.locator('.desk-waiting-card')).toBeHidden()
   await page.locator('#topbar-cc').click()
   await expect(detail).toHaveCount(0)
