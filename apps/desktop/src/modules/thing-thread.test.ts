@@ -417,3 +417,54 @@ it('会话只在可发送时接收手动提交，等候和短暂断线仍可写�
     await expect.poll(()=>sent).toEqual([{session_id:'draft-test',text:'我补充一件事'}])
   }finally{thread.destroy();host.remove()}
 })
+
+it('迟到的发送失败把原话还给重开的会话，保留后写的内容',async()=>{
+  let reject!:()=>void
+  const delivery=new Promise<void>((_resolve,fail)=>{reject=()=>fail(Error('offline'))})
+  const id='late-rejected'
+  const place:Place={key:'p:0000000000000021',name:'花园',line:null,status:null,waiting:null,unseen:false,moving:false,updatedAt:1,matterIds:[],messageIds:[],sessionIds:[id]}
+  const host=document.createElement('section');document.body.replaceChildren(host)
+  const mount=()=>mountTerminalThread({host,agent:'codex',id,ended:()=>false,place:()=>place,onStatus(){},onWaiting(){},call:async(method,path)=>{
+    if(method==='POST')return delivery
+    if(path.startsWith('/v1/cli/sessions'))return {sessions:[{session_id:id,source:'codex',status:'idle'}]}
+    return {items:[]}
+  }})
+  let thread=mount()
+  try{
+    const input=()=>host.querySelector('textarea')!
+    const write=(value:string)=>{input().value=value;input().dispatchEvent(new Event('input'))}
+    await expect.poll(()=>input().disabled).toBe(false)
+    write('先说的');host.querySelector('form')!.dispatchEvent(new Event('submit',{cancelable:true}))
+    write('后写的')
+    thread.destroy();thread=mount()
+    await expect.poll(()=>input().disabled).toBe(false)
+    expect(input().value).toBe('后写的')
+    reject()
+    await expect.poll(()=>input().value).toBe('先说的\n后写的')
+  }finally{thread.destroy();host.remove()}
+})
+
+it('断线前的空闲快照不能在重连后解锁发送',async()=>{
+  const id='stale-connection',host=document.createElement('section');document.body.replaceChildren(host)
+  const place:Place={key:'p:0000000000000021',name:'花园',line:null,status:null,waiting:null,unseen:false,moving:false,updatedAt:1,matterIds:[],messageIds:[],sessionIds:[id]}
+  let reads=0,release!:()=>void
+  const oldRead=new Promise<void>(resolve=>{release=resolve})
+  const thread=mountTerminalThread({host,agent:'codex',id,ended:()=>false,place:()=>place,onStatus(){},onWaiting(){},call:async(_method,path)=>{
+    if(!path.startsWith('/v1/cli/sessions'))return {items:[]}
+    const read=++reads;if(read===2)await oldRead
+    return {sessions:[{session_id:id,status:read===2?'idle':'waiting'}]}
+  }})
+  const avail=()=>document.dispatchEvent(new Event('desk-cc-availability'))
+  try{
+    const input=host.querySelector('textarea')!,send=host.querySelector<HTMLButtonElement>('button[type=submit]')!
+    await expect.poll(()=>input.disabled).toBe(false)
+    input.value='重连草稿';input.dispatchEvent(new Event('input'))
+    const old=thread.refresh()
+    document.documentElement.setAttribute('data-desk-cc-stopped','');avail()
+    document.documentElement.removeAttribute('data-desk-cc-stopped');avail()
+    release();await old
+    expect(send.disabled).toBe(true)
+    await expect.poll(()=>reads).toBeGreaterThan(2)
+    expect(input.value).toBe('重连草稿')
+  }finally{document.documentElement.removeAttribute('data-desk-cc-stopped');thread.destroy();host.remove()}
+})

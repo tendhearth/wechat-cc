@@ -159,3 +159,27 @@ it('terminal and act matter ids never enter task APIs; only task dispatches to t
   await openConversationWork(async()=>({matter:{id:'task-id',kind:'task'}}),'task-id',openTask)
   expect(openTask).toHaveBeenCalledWith('task-id')
 })
+
+it('a delayed delivery cannot leave a duplicate or clear a new draft in the reopened detail',async()=>{
+  let acknowledge!:()=>void
+  const delivered=new Promise<void>(resolve=>{acknowledge=resolve})
+  const posts:unknown[]=[]
+  const call=async(method:string,path:string,body?:unknown)=>{
+    if(method==='POST'){posts.push(body);await delivered;return {ok:true}}
+    if(path.startsWith('/v1/cli/sessions'))return {sessions:[{session_id:'late-say',status:'idle'}]}
+    return {items:[]}
+  }
+  await openConversationTerminal(call,'late-say')
+  const draft=()=>document.querySelector<HTMLTextAreaElement>('dialog textarea')!
+  const send=()=>document.querySelector<HTMLButtonElement>('dialog .terminal-compose button')!
+  draft().value='第一句';draft().dispatchEvent(new Event('input'));send().click()
+  document.querySelector('dialog')!.dispatchEvent(new Event('close'))
+  await openConversationTerminal(call,'late-say')
+  expect(draft().value).toBe('')
+  draft().value='第一句';draft().dispatchEvent(new Event('input'))
+  expect(send().disabled).toBe(true);send().click()
+  acknowledge()
+  await expect.poll(()=>send().disabled).toBe(false)
+  expect(draft().value).toBe('第一句')
+  expect(posts).toEqual([{session_id:'late-say',text:'第一句'}])
+})
