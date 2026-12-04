@@ -25,6 +25,40 @@ it('keeps the terminal recipient visible while composing',async()=>{
   expect(input.placeholder).toBe('接着说…')
 })
 
+it('holds a terminal draft until the local session can receive an explicit send',async()=>{
+  vi.useFakeTimers()
+  let status='waiting',remote=false,offline=false
+  const posts:unknown[]=[]
+  const call=async(method:string,path:string,body?:unknown)=>{
+    if(method==='POST'){posts.push(body);return {ok:true}}
+    if(path.startsWith('/v1/cli/sessions')){
+      if(offline)throw Error('offline')
+      return {sessions:[{session_id:'busy-direct',status,live_window:true}]}
+    }
+    if(remote)throw Error('cli_session_remote')
+    return {items:[]}
+  }
+  await openConversationTerminal(call,'busy-direct')
+  const input=document.querySelector<HTMLTextAreaElement>('[data-terminal-input]')!
+  const send=document.querySelector<HTMLButtonElement>('.terminal-compose button')!
+  input.value='手动发给这一场';input.dispatchEvent(new Event('input'))
+  expect(input.disabled).toBe(false);expect(send.disabled).toBe(true)
+  expect(document.querySelector<HTMLElement>('.terminal-draft-hint')?.hidden).toBe(false)
+  status='idle';remote=true;await vi.advanceTimersByTimeAsync(3000)
+  expect(send.disabled).toBe(true);send.click()
+  remote=false;await vi.advanceTimersByTimeAsync(3000)
+  expect(send.disabled).toBe(false)
+  offline=true;await vi.advanceTimersByTimeAsync(3000)
+  expect(send.disabled).toBe(true);send.click()
+  offline=false;await vi.advanceTimersByTimeAsync(3000)
+  expect(posts).toEqual([])
+  send.click();await vi.advanceTimersByTimeAsync(0)
+  expect(posts).toEqual([{session_id:'busy-direct',text:'手动发给这一场'}])
+  status='ended';await vi.advanceTimersByTimeAsync(3000)
+  expect(input.disabled).toBe(true)
+  expect(input.closest<HTMLElement>('.terminal-compose')!.hidden).toBe(true)
+})
+
 it('focuses only the requested terminal decision and retains it during a refresh',async()=>{
   vi.useFakeTimers()
   let pending={actionable:true,hash:'bcdef',tool:'Read',summary:'备份目录'}

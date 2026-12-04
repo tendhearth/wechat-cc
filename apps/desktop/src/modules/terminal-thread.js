@@ -109,7 +109,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       <div class="place-ask"><button type="button" data-place-decision="deny">先不做</button><button type="button" class="place-allow" data-place-decision="allow">允许这一步</button><button type="button" data-place-decision="remember" hidden>以后这类都不用问</button><span class="thing-waiting-note" hidden>这里看不全，请到终端里看全再定。</span></div>
       ${waitingOfflineNoteHtml}
     </div></div></div>
-    <div class="thing-compose-status"><span role="status"></span><button class="desk-text-button" type="button" hidden>停止这一轮</button></div>
+    <div class="thing-compose-status"><span><span role="status"></span><span data-draft-hint hidden></span></span><button class="desk-text-button" type="button" hidden>停止这一轮</button></div>
     <p class="thing-ended-note" hidden>这次会话已经结束了，只能看。</p>
     <form class="converse-compose thing-compose">${deskSpeakerHtml('user')}<span class="converse-recipient"></span>
       <textarea rows="1" maxlength="4000" data-terminal-input disabled></textarea><button type="submit" aria-label="发送" disabled>↑</button></form>`
@@ -140,6 +140,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   const send = /** @type {HTMLButtonElement} */ (find('[type=submit]'))
   const stop = /** @type {HTMLButtonElement} */ (find('.thing-compose-status button'))
   const note = find('.thing-compose-status [role=status]')
+  const draftHint = /** @type {HTMLElement} */ (find('[data-draft-hint]'))
   const recipient = find('.converse-recipient')
   /** @type {string|undefined} */ let decisionToFocus
   function applyDecisionFocus() {
@@ -163,6 +164,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   /** @type {string|null|undefined} */ let before
   /** @type {Map<string,string>} */ let stepKeys = new Map()
   /** @type {{text:string,sentAt:number,after:Set<string>,receipt?:string}|null} */ let outgoing = null
+  let composing = false, remote = false
   let handingOff = false
   let alive = true, polling = false, paging = false, sending = false, deciding = false, stopping = false
   let confirmed = '', answered = '', lastRecipient = '', loaded = false, sessionFresh = false
@@ -183,6 +185,22 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   const archivedInPlaces = ended
   const readOnly = () => archivedInPlaces() || session?.status === 'ended'
   const pending = () => !readOnly() && session?.pending?.actionable && session.pending.hash !== answered ? session.pending : null
+
+  const inputReason = () => terminalInputReason(session, name(), !!pending(), { stopped: ccStopped(), fresh: sessionFresh, remote })
+
+  function reflectComposer() {
+    const blocked = !session && !loaded && !ccStopped() ? '正在读取…' : inputReason()
+    const locked = readOnly()
+    input.disabled = locked || !session
+    input.ariaLabel = `对 ${name()} 说`
+    input.placeholder = blocked || '接着说…'
+    send.disabled = locked || !!blocked || sending || !!outgoing || !input.value.trim()
+    send.title = blocked
+    const showHint = !locked && !!input.value && !!blocked && !note.textContent
+    input.ariaDescription = showHint ? blocked : null
+    draftHint.hidden = !showHint
+    setText(draftHint, showHint ? blocked : '')
+  }
 
   function reflect() {
     const who = name()
@@ -253,11 +271,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       : request || (state === 'waiting' && !answered) ? '等你定' : state === 'running' && !session?.stale ? '正在做' : '停着')
     const target = agentAvatarsHtml([session?.source || agent]) + ' 对 ' + esc(who) + ' 说'
     if (lastRecipient !== target) { recipient.innerHTML = target; lastRecipient = target }
-    const blocked = !session && !loaded ? '正在读取…' : terminalInputReason(session, who, !!request)
-    input.disabled = locked || !!blocked
-    input.ariaLabel = `对 ${who} 说`
-    input.placeholder = stopped ? 'CC 没在运行' : blocked || '接着说…'
-    send.disabled = stopped || !!blocked || sending || !!outgoing || !input.value.trim()
+    reflectComposer()
     stop.hidden = locked || !session?.run_id
     stop.disabled = stopping
     setText(stop, confirmed && confirmed === session?.run_id ? '再点一次，确认停止' : '停止这一轮')
@@ -397,6 +411,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         if (outgoing?.receipt && receipt?.id === outgoing.receipt && receipt?.state === 'failed') returnDraft()
       }
       if (activity.status === 'fulfilled') {
+        remote = false
         const page = activity.value
         if (version === recapVersion) recap = page.recap?.text ? page.recap : undefined
         const source = page.source ?? (archived ? 'archive' : 'live')
@@ -430,6 +445,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         items = mergeActivity(items, fresh, 'latest')
         empty = '这次会话还没有内容。'
       } else {
+        if (/cli_session_remote/.test(String(activity.reason))) remote = true
         // A session without a readable transcript answers 200 only while it has a recap.
         if (version === recapVersion && /no_transcript/.test(String(activity.reason?.message))) recap = undefined
         if (!items.length) empty = '这次会话还没有内容。'
@@ -490,17 +506,20 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   }
   scroll.addEventListener('scroll', () => syncConversationLatest(scroll, latest))
   latest.onclick = () => showConversationLatest(scroll, latest)
-  input.addEventListener('input', reflect)
+  input.addEventListener('input', reflectComposer)
+  input.addEventListener('compositionstart', () => { composing = true })
+  input.addEventListener('compositionend', () => { composing = false })
+  input.addEventListener('blur', () => { composing = false })
   input.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+    if (event.key === 'Enter' && !event.shiftKey && !composing && !event.isComposing && event.keyCode !== 229) {
       event.preventDefault()
-      form.requestSubmit()
+      if (!event.repeat && !send.disabled) form.requestSubmit()
     }
   })
   form.onsubmit = async event => {
     event.preventDefault()
     const text = input.value.trim()
-    if (!text || send.disabled || readOnly()) return
+    if (!alive || !text || composing || send.disabled || readOnly() || inputReason()) return
     const message = {text, sentAt:Date.now(), after:new Set(items.map(item => item.id))}
     outgoing = message
     sending = true

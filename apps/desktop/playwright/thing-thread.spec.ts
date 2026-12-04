@@ -209,6 +209,7 @@ test('忙碌时的草稿按会话保存，重载和空闲不会代发，并保�
   const send=pane.getByRole('button',{name:'发送',exact:true})
   const draft='回头核对版本号'
   await input.fill(draft)
+  await expect(pane.locator('[data-draft-hint]')).toBeVisible()
   await expect(send).toBeDisabled()
   await input.press('Enter')
   expect(posted).toEqual([])
@@ -224,6 +225,7 @@ test('忙碌时的草稿按会话保存，重载和空闲不会代发，并保�
   idle=true
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
   await expect(send).toBeEnabled()
+  await expect(pane.locator('[data-draft-hint]')).toBeHidden()
   await expect(input).toBeFocused()
   await input.dispatchEvent('compositionstart')
   await input.press('Enter')
