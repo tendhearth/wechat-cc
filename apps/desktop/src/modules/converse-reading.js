@@ -4,7 +4,7 @@
 import { deskDate, messageDay } from './desk-page.js'
 
 /** @typedef {Omit<import('./converse.js').ConverseMsg, 'id'|'role'> & {id:number|string,role:string}} Message */
-/** @typedef {{message:Message,signature:string,node:Element}} Row */
+/** @typedef {{message:Message,signature:string|null,node:Element}} Row */
 /** @typedef {{rows:Map<number|string,Row>,unread:boolean,following:boolean,owed:boolean,lastTop:number,empty:string,latest:HTMLButtonElement|null}} ReadingState */
 /** @type {WeakMap<HTMLElement,ReadingState>} */
 const states = new WeakMap()
@@ -118,7 +118,10 @@ export function paintConversation(scroll, messages, render, empty, {follow=false
     const updated = changed ? update?.(previous.node,message) : false
     if(updated === true && previous){
       row={message:{...message},signature,node:previous.node}
-    }else if(!previous || (changed && updated !== 'defer')){
+    }else if(updated==='defer' && previous){
+      // A row may have refreshed its status while protecting selected text. Reconcile it even if the server returns to the earlier snapshot.
+      row={...previous,signature:null}
+    }else if(!previous || changed){
       const template=scroll.ownerDocument.createElement('template')
       template.innerHTML=render(message)
       const node=template.content.firstElementChild

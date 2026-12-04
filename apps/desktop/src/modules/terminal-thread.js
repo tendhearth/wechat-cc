@@ -43,21 +43,40 @@ function updateStepLabel(label, item) {
   label.replaceChildren(item.text.slice(0, -target.length), code)
 }
 
-/** @param {Element} row @param {ThreadRow} message */
-function updateSteps(row, message) {
+/** @param {Selection|null} selection @param {Element} node */
+function selectionTouches(selection, node) {
+  if (!selection || selection.isCollapsed) return false
+  for (let i = 0; i < selection.rangeCount; i++) {
+    if (selection.getRangeAt(i).intersectsNode(node)) return true
+  }
+  return false
+}
+
+/** @param {Element} row @param {ThreadRow} message @param {Selection|null} [selection] @returns {boolean|'defer'} */
+function updateSteps(row, message, selection = null) {
   if (!message.steps) return false
   const list = row.querySelector('ol')
   if (!list) return false
-  const count = /** @type {Element} */ (row.querySelector('.thing-step-count'))
-  const ink = row.querySelector('.thing-working-ink')
-  if (message.running && !ink) count.insertAdjacentHTML('beforebegin', workingInk)
-  else if (!message.running) ink?.remove()
-  setText(count, message.text)
-  const lastStep = message.steps.at(-1)
-  const peekText = message.running && lastStep?.verb !== 'tool' ? lastStep?.text : ''
+  row.toggleAttribute('data-step-running', !!message.running)
+  const summary = /** @type {Element} */ (row.querySelector('.thing-step-summary'))
   const peek = /** @type {HTMLElement} */ (row.querySelector('.thing-step-peek'))
-  peek.hidden = !peekText
-  setText(peek, peekText ?? '')
+  const keepSummary = selectionTouches(selection, summary)
+  const keepPeek = selectionTouches(selection, peek)
+  if (!keepSummary) {
+    const count = /** @type {Element} */ (summary.querySelector('.thing-step-count'))
+    const ink = summary.querySelector('.thing-working-ink')
+    if (message.running && !ink) count.insertAdjacentHTML('beforebegin', workingInk)
+    else if (!message.running) ink?.remove()
+    setText(count, message.text)
+  }
+  if (!keepPeek) {
+    const lastStep = message.steps.at(-1)
+    const text = message.running && lastStep?.verb !== 'tool' ? lastStep?.text : ''
+    peek.hidden = !text
+    setText(peek, text ?? '')
+  }
+  // Reading a selection inside a tool's output shouldn't freeze its live status or replace the selected nodes.
+  if (selectionTouches(selection, list)) return 'defer'
   const existing = new Map([...list.children].map(node => [node.getAttribute('data-step-id'), node]))
   let cursor = list.firstElementChild
   for (const item of message.steps) {
@@ -74,7 +93,7 @@ function updateSteps(row, message) {
     existing.delete(item.id)
   }
   for (const node of existing.values()) node.remove()
-  return true
+  return keepSummary || keepPeek ? 'defer' : true
 }
 
 /** @param {{host:HTMLElement,call:Call,id:string,focusEnabled?:boolean,agent:string,place:()=>Place,ended:()=>boolean,onDelegate?:import('./thing-thread.js').Delegate,onStatus:(name:string,status:string)=>void,onWaiting:(request:string|null)=>void}} options */
@@ -282,17 +301,15 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       update: (node,row) => {
         if (row.recap) return false
         if (row.role === 'working') return true
-        // Stop the ink even if a selection defers the text update until the next poll.
-        if (row.steps) node.toggleAttribute('data-step-running', !!row.running)
         const selection = node.ownerDocument.getSelection()
-        if (selection && !selection.isCollapsed && (node.contains(selection.anchorNode) || node.contains(selection.focusNode))) return 'defer'
+        if (row.steps && node.matches('.thing-steps')) return updateSteps(node, row, selection)
+        if (selectionTouches(selection, node)) return 'defer'
         if (row.role === 'context' || node.matches('.thing-context')) {
           if (row.role !== 'context' || !node.matches('.thing-context')) return false
           const body = node.querySelector('pre')
           if (body) setText(body, row.text)
           return true
         }
-        if (updateSteps(node, row)) return true
         if (node.contains(node.ownerDocument.activeElement)) return 'defer'
         // Retain the reading position inside code blocks when the daemon expands a reply in place.
         const horizontal = [...node.querySelectorAll('pre')].map(pre => pre.scrollLeft)
@@ -320,7 +337,6 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     if (row.steps) {
       const shell = document.createElement('div')
       shell.className = 'thing-steps'
-      shell.toggleAttribute('data-step-running', !!row.running)
       shell.innerHTML = '<details><summary class="thing-step-summary"><span class="thing-step-count"></span></summary><ol></ol></details><p class="thing-step-peek"></p>'
       updateSteps(shell, row)
       return shell.outerHTML
