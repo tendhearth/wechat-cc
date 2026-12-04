@@ -5,6 +5,7 @@ let model = initialModel
 let entryReads = 0
 let reviewing = true
 const modelChanges = []
+const sayAttempts = []
 const id = 'qa-owner'
 const day = 86_400_000
 const now = Date.now()
@@ -59,7 +60,7 @@ function read(url) {
       return { ok: true, sessions: sessions.map(s => ({ session_id: s.sessionId, source: s.agent,
         status: s.sessionId === 'qa-review-40' && reviewing ? 'running' : 'idle',
         ...(s.sessionId === 'qa-review-40' ? { terminal: { term_program: 'Apple_Terminal' }, can_focus: true } : {}),
-        pending: null, stale: false, live_window: true, last_event_at: s.updatedAt })) }
+        pending: null, stale: false, live_window: s.sessionId !== 'qa-review-40', last_event_at: s.updatedAt })) }
     case '/v1/cli/activity': {
       const source = sessions.find(s => s.sessionId === url.searchParams.get('session_id'))
       if (!source) return { ok: false, error: 'not_found' }
@@ -67,10 +68,12 @@ function read(url) {
       return { ok: true, earlier: null, items: [
         ...(old ? [{ id: 's1', kind: 'step', notice: 'claude_compaction', text: 'Claude 恢复了上下文',
           full: '<system-reminder>测试恢复记录</system-reminder>', at: source.updatedAt }] : []),
+        ...(!old ? [{ id:'project-context', kind:'step', notice:'codex_instructions', text:'Codex 加载了项目说明',
+          full:'# AGENTS.md instructions for /qa/melu\n<INSTRUCTIONS>合成项目约定</INSTRUCTIONS>', at:source.updatedAt }] : []),
         { id: 's2', kind: 'said', text: old ? 'build 37 还在等审核。' : 'build 40 已提交。', at: source.updatedAt },
         ...(old ? [] : [
           { id: 's3', kind: 'step', text: '读取提交回执', at: source.updatedAt + 1000 },
-          { id: 's4', kind: 'step', text: '核对外测审核状态', at: source.updatedAt + 2000 },
+          { id: 's4', kind: 'step', text: 'Opened review settings', detail:'::browser-complete{title="Opened review settings"}', at: source.updatedAt + 2000 },
         ]),
       ] }
     }
@@ -98,6 +101,13 @@ export async function invoke(command, args = {}) {
       return { ok: true, provider: 'agy', model }
     }
   }
+  if (args.method === 'POST' && url.pathname === '/v1/cli/session-say') {
+    const reply = JSON.parse(args.body)
+    sayAttempts.push(reply)
+    if (!reviewing && reply.session_id === 'qa-review-40' && reply.text === '请再核对外测状态') {
+      return {ok:true, accepted:true}
+    }
+  }
   throw Error('Write unavailable in desktop QA')
 }
 
@@ -105,5 +115,5 @@ export function formatInvokeError(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
-window.__ccDeskQAReceipt = () => ({ modelChanges: modelChanges.slice(), entryReads })
+window.__ccDeskQAReceipt = () => ({ modelChanges: modelChanges.slice(), entryReads, sayAttempts:sayAttempts.slice() })
 window.__ccDeskQAFinishReview = () => { reviewing = false }

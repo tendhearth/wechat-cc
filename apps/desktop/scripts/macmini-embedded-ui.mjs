@@ -187,6 +187,20 @@ async function run() {
         return document.querySelector('.thing-terminal:not([hidden])')?.textContent.includes('build 40 已提交。')
           && document.querySelector('[data-thread-session][aria-pressed="true"]')?.textContent.includes('提交外测审核')
       `))
+      const projectContext = '.thing-terminal:not([hidden]) .thing-context'
+      assert(await execute(`
+        const info = document.querySelector(arguments[0]);
+        return info && !info.open && info.querySelector('summary').textContent === 'Codex 加载了项目说明'
+          && info.querySelector('pre').textContent.includes('合成项目约定');
+      `, [projectContext]), 'Project instructions must be available as a closed disclosure')
+      const compose = '.thing-terminal:not([hidden]) .thing-compose'
+      const draft = '请再核对外测状态'
+      await execute(`
+        const input = document.querySelector(arguments[0] + ' textarea');
+        if (input.disabled) throw Error('Busy transcript cannot draft');
+        input.value = arguments[1]; input.dispatchEvent(new Event('input',{bubbles:true})); return true;
+      `, [compose, draft])
+      assert(await execute("return document.querySelector(arguments[0] + ' [type=submit]').disabled", [compose]))
       const group = '.thing-terminal:not([hidden]) .thing-steps'
       const ink = group + ' .thing-working-ink'
       const working = await until('Two live steps in the Codex conversation', () => execute(`
@@ -238,12 +252,27 @@ async function run() {
         return el.querySelector('details').open && el.querySelector('ol').getClientRects().length > 0
           && el.querySelector('.thing-step-peek').getClientRects().length === 0;
       `, [group]), 'Expanded steps should show the list once')
+      const browserStep = group + ' li details'
+      await click(browserStep + ' summary')
+      assert(await execute(`
+        const detail = document.querySelector(arguments[0]);
+        return detail.open && detail.querySelector('pre').textContent === '::browser-complete{title="Opened review settings"}';
+      `, [browserStep]), 'Browser completion must keep the original marker inside the step')
+      await screenshot('desktop-project-busy-draft')
       await execute('window.__ccDeskQAFinishReview(); document.dispatchEvent(new Event("visibilitychange")); return true')
       await until('Completed steps remain expanded and static', () => execute(`
         const el = document.querySelector(arguments[0]), summary = el?.querySelector('summary');
         return el?.querySelector('details').open && summary?.textContent.includes('做了 2 步')
           && !el.querySelector('.thing-working-ink')?.getClientRects().length;
       `, [group]))
+      await until('Draft ready for explicit send', () => execute(`
+        const form = document.querySelector(arguments[0]);
+        return !form.querySelector('[type=submit]').disabled && form.querySelector('textarea').value === arguments[1];
+      `, [compose, draft]))
+      assert.deepEqual(await execute('return window.__ccDeskQAReceipt().sayAttempts'), [])
+      await click(compose + ' [type=submit]')
+      await until('Only the explicit click sent the draft', () => execute('return window.__ccDeskQAReceipt().sayAttempts.length === 1'))
+      report.checks.push('project instructions and browser marker folded, busy draft sent once after explicit click')
       report.checks.push('running text painted in native WebKit, count stayed static, expanded steps survived completion')
     } finally {
       if (report.projectReading.simulated) await execute(`
@@ -255,7 +284,8 @@ async function run() {
     }
     report.checks.push('historic context opened inline and recap reached the source session in native WebKit')
     report.desk = await execute('return window.__ccDeskQAReceipt()')
-    assert.deepEqual(report.desk, { modelChanges: [{ provider: 'agy', model: 'gemini-4-hydrogen-medium' }], entryReads: 2 })
+    assert.deepEqual(report.desk, { modelChanges: [{ provider: 'agy', model: 'gemini-4-hydrogen-medium' }], entryReads: 2,
+      sayAttempts: [{session_id:'qa-review-40',text:'请再核对外测状态'}] })
     report.checks.push('native CLI and daemon requests blocked', 'model changed through the real settings', 'options recovered with draft and Codex retained')
     report.ok = true
     return
