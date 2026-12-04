@@ -8,7 +8,7 @@ import { makeMatterLog } from '../../adapters/store/matter-log'
 import { makeTerminalStepStore } from '../../adapters/store/terminal-steps'
 import type { MatterLog, MatterStore } from '../../ports/matters'
 import { parseAll } from './activity.fixture'
-import { makeTerminalSteps, STEPS_FIRST_READ, STOP_SETTLE_MS, withTranscriptSteps, type TerminalSteps } from './terminal-steps'
+import { makeTerminalSteps, STEPS_FIRST_READ, STEPS_JUMP, STOP_SETTLE_MS, withTranscriptSteps, type TerminalSteps } from './terminal-steps'
 import { makeTerminalTurnLog } from '../../adapters/store/terminal-turns'
 
 /** 终端会话记录增量读进这件事的步(M4b):不管分几次读、从哪儿断开,读出来的和整段解析一遍逐字段一样。 */
@@ -71,6 +71,28 @@ describe('terminal-steps', () => {
     file = Buffer.from(first + second)
     store.apply(matterId(), [], {path: session.transcript_path, gen: 1, offset: file.length, pending: {}})
     expect(makeSteps().page(session, 2)?.items.map(row => row.kind)).toEqual(['you', 'you'])
+  })
+
+  it('真实 BX 的代次形状：只跨连续向前大跳，回卷、代次缺口或原文不合照旧', () => {
+    const marker = '::browser-complete{title="Opened settings"}'
+    const head = L({ type: 'session_meta', payload: { id: 'S1' } }) + '\n'
+    const record = L({ type: 'response_item', timestamp: T, payload: { type: 'message', role: 'assistant', phase: 'commentary',
+      content: [{ type: 'output_text', text: marker }] } }) + '\n'
+    const first = Buffer.byteLength(head), middle = first + STEPS_JUMP + 10, latest = middle + STEPS_JUMP + 10
+    file = Buffer.alloc(latest + Buffer.byteLength(record), 10)
+    file.write(head); for (const at of [first, middle, latest]) file.write(record, at)
+    const old = { kind: 'said', text: marker, at: Date.parse(T) }
+    const store = makeTerminalStepStore({ db, log, matters })
+    const state = { path: session.transcript_path, gen: 4, offset: file.length, pending: {} }
+    store.apply(matterId(), [[0, middle], [1, first], [2, first], [3, middle], [4, latest]].map(([gen, at]) => ({
+      key: 't:' + gen + ':' + at + ':0', kind: 'agent_message', status: 'completed', payload: old,
+    })), state)
+    const page = () => makeSteps().page({ ...session, source: 'codex' }, 5)!.items.map(item => item.kind)
+    expect(page()).toEqual(['said', 'said', 'step', 'step', 'step'])
+    file.write(record.replace('Opened settings', 'Closed settings'), middle)
+    expect(page()).toEqual(['said', 'said', 'step', 'said', 'step'])
+    store.apply(matterId(), [], { ...state, gen: 6 })
+    expect(page()).toEqual(Array(5).fill('said'))
   })
 
   it('新导入的 Codex 浏览器操作只写一次，原文件移除后仍可在归档详情查看', () => {
