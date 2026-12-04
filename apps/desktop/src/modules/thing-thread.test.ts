@@ -4,18 +4,20 @@ import { mountTerminalThread } from './terminal-thread.js'
 import { mountThingThread } from './thing-thread.js'
 import type { Place } from './thing-thread-model.js'
 
-it('恢复摘要独立折叠、只展开已保存的纯文字，轮询后仍展开；同文的主人消息照常出现', async () => {
+it.each([
+  ['claude', 'claude_compaction', 'Claude 恢复了上下文', '<system-reminder>本文 <img src=x></system-reminder>'],
+  ['codex', 'codex_instructions', 'Codex 加载了项目说明', '# AGENTS.md instructions for /test\n<INSTRUCTIONS>本文 <img src=x></INSTRUCTIONS>'],
+])('%s 的执行器说明独立折叠、只展开已保存的纯文字，轮询后仍展开；同文的主人消息照常出现', async (agent, kind, label, body) => {
   const host = document.createElement('section')
   document.body.replaceChildren(host)
-  const body = '<system-reminder>本文 <img src=x></system-reminder>'
   const steps = [
     { id: '1', kind: 'step', text: '读 a.ts', at: 10 },
-    { id: '2', kind: 'step', notice: 'claude_compaction', text: 'Claude 恢复了上下文', full: body, at: 20 },
+    { id: '2', kind: 'step', notice: kind, text: label, full: body, at: 20 },
     { id: '3', kind: 'step', text: '读 b.ts', at: 30 },
     { id: '4', kind: 'you', text: body, at: 40 },
   ]
   const thread = mountTerminalThread({
-    host, id: 'history', agent: 'claude', place: () => ({
+    host, id: 'history', agent, place: () => ({
       key: 'p:0000000000000000', name: 'melu', line: null, status: null, waiting: null, unseen: false, moving: false,
       updatedAt: 100, matterIds: [], messageIds: [], sessionIds: ['history'],
     }), ended: () => true, onStatus() {}, onWaiting() {},
@@ -23,7 +25,7 @@ it('恢复摘要独立折叠、只展开已保存的纯文字，轮询后仍展�
   })
   try {
     const find = () => host.querySelector<HTMLDetailsElement>('details[data-converse-message="2"]')
-    await expect.poll(() => find()?.querySelector('summary')?.textContent).toBe('Claude 恢复了上下文')
+    await expect.poll(() => find()?.querySelector('summary')?.textContent).toBe(label)
     const notice = find()!
     expect(notice.open).toBe(false)
     expect(notice.querySelector('pre')?.textContent).toBe(body)
@@ -34,6 +36,34 @@ it('恢复摘要独立折叠、只展开已保存的纯文字，轮询后仍展�
     await thread.refresh()
     expect(find()).toBe(notice)
     expect(notice.open).toBe(true)
+  } finally { thread.destroy(); host.remove() }
+})
+
+it('旧的混合记录展开项目说明后仍能阅读和引用原任务', async () => {
+  const host = document.createElement('section')
+  document.body.replaceChildren(host)
+  const source = '# AGENTS.md instructions for /test\n<INSTRUCTIONS>原始说明</INSTRUCTIONS>'
+  const task = '核对一遍菜单'
+  const thread = mountTerminalThread({
+    host, id:'old-codex', agent:'codex', ended:() => true, onWaiting() {}, onStatus() {},
+    place:() => ({
+      key:'p:0000000000000000', name:'菜单', line:null, status:null, waiting:null, unseen:false,
+      moving:false, updatedAt:1, matterIds:[], messageIds:[], sessionIds:['old-codex'],
+    }),
+    call:async () => ({source:'archive', items:[{id:'legacy',kind:'you',text:task,codexInstructions:source}]}),
+  })
+  try {
+    await expect.poll(() => host.querySelector('[data-converse-message="legacy"]')?.textContent).toContain(task)
+    const user = host.querySelector('[data-converse-message="legacy"]')!
+    const note = user.previousElementSibling as HTMLDetailsElement
+    expect(note.tagName).toBe('DETAILS')
+    expect(note.open).toBe(false)
+    expect(note.querySelector('pre')?.textContent).toBe(source)
+    expect(user.textContent).not.toContain('原始说明')
+    note.open = true
+    await thread.refresh()
+    expect(user.previousElementSibling).toBe(note)
+    expect(note.open).toBe(true)
   } finally { thread.destroy(); host.remove() }
 })
 
@@ -343,4 +373,98 @@ it('小结在聚合事项的同一个页签打开指定终端，切回事项仍�
     expect(thread.current()?.key).toBe('terminal:source')
     expect(visible()?.textContent).toContain('当前记录来自 source')
   } finally {thread.destroy();root.remove()}
+})
+
+it('会话只在可发送时接收手动提交，等候和短暂断线仍可写草稿', async () => {
+  const host=document.createElement('section')
+  document.body.replaceChildren(host)
+  const place:Place={key:'p:0000000000000021',name:'花园',line:null,status:null,waiting:null,unseen:false,moving:false,updatedAt:1,matterIds:[],messageIds:[],sessionIds:['draft-test']}
+  let status='running',live=false,unavailable=false
+  const sent:unknown[]=[]
+  const thread=mountTerminalThread({host,agent:'codex',id:'draft-test',ended:()=>false,place:()=>place,onStatus(){},onWaiting(){},
+    call:async(_method,path,body)=>{
+      if (path.startsWith('/v1/cli/sessions')) {
+        if(unavailable)throw Error('offline')
+        return {sessions:[{session_id:'draft-test',source:'codex',status,live_window:live}]}
+      }
+      if(path==='/v1/cli/session-say'){sent.push(body);return {ok:true}}
+      return {items:[]}
+    },
+  })
+  try {
+    const input=host.querySelector('textarea')!
+    const send=host.querySelector<HTMLButtonElement>('button[type=submit]')!
+    const submit=()=>host.querySelector('form')!.dispatchEvent(new Event('submit',{cancelable:true}))
+    await expect.poll(()=>input.disabled).toBe(false)
+    input.focus()
+    input.value='我补充一件事';input.dispatchEvent(new Event('input'))
+    expect(send.disabled).toBe(true)
+    submit()
+    live=true;status='waiting';await thread.refresh()
+    expect(send.disabled).toBe(true)
+    submit()
+    status='running';await thread.refresh()
+    expect(send.disabled).toBe(false)
+    unavailable=true;await thread.refresh()
+    expect(send.disabled).toBe(true)
+    submit()
+    unavailable=false;await thread.refresh()
+    expect(send.disabled).toBe(false)
+    expect(document.activeElement).toBe(input)
+    expect(input.value).toBe('我补充一件事')
+    expect(sent).toEqual([])
+    submit()
+    await expect.poll(()=>sent).toEqual([{session_id:'draft-test',text:'我补充一件事'}])
+  }finally{thread.destroy();host.remove()}
+})
+
+it('迟到的发送失败把原话还给重开的会话，保留后写的内容',async()=>{
+  let reject!:()=>void
+  const delivery=new Promise<void>((_resolve,fail)=>{reject=()=>fail(Error('cli_session_busy'))})
+  const id='late-rejected'
+  const place:Place={key:'p:0000000000000021',name:'花园',line:null,status:null,waiting:null,unseen:false,moving:false,updatedAt:1,matterIds:[],messageIds:[],sessionIds:[id]}
+  const host=document.createElement('section');document.body.replaceChildren(host)
+  const mount=()=>mountTerminalThread({host,agent:'codex',id,ended:()=>false,place:()=>place,onStatus(){},onWaiting(){},call:async(method,path)=>{
+    if(method==='POST')return delivery
+    if(path.startsWith('/v1/cli/sessions'))return {sessions:[{session_id:id,source:'codex',status:'idle'}]}
+    return {items:[]}
+  }})
+  let thread=mount()
+  try{
+    const input=()=>host.querySelector('textarea')!
+    const write=(value:string)=>{input().value=value;input().dispatchEvent(new Event('input'))}
+    await expect.poll(()=>input().disabled).toBe(false)
+    write('先说的');host.querySelector('form')!.dispatchEvent(new Event('submit',{cancelable:true}))
+    write('后写的')
+    thread.destroy();thread=mount()
+    await expect.poll(()=>input().disabled).toBe(false)
+    expect(input().value).toBe('后写的')
+    reject()
+    await expect.poll(()=>input().value).toBe('先说的\n后写的')
+  }finally{thread.destroy();host.remove()}
+})
+
+it('断线前的空闲快照不能在重连后解锁发送',async()=>{
+  const id='stale-connection',host=document.createElement('section');document.body.replaceChildren(host)
+  const place:Place={key:'p:0000000000000021',name:'花园',line:null,status:null,waiting:null,unseen:false,moving:false,updatedAt:1,matterIds:[],messageIds:[],sessionIds:[id]}
+  let reads=0,release!:()=>void
+  const oldRead=new Promise<void>(resolve=>{release=resolve})
+  const thread=mountTerminalThread({host,agent:'codex',id,ended:()=>false,place:()=>place,onStatus(){},onWaiting(){},call:async(_method,path)=>{
+    if(!path.startsWith('/v1/cli/sessions'))return {items:[]}
+    const read=++reads;if(read===2)await oldRead
+    return {sessions:[{session_id:id,status:read===2?'idle':'waiting'}]}
+  }})
+  const avail=()=>document.dispatchEvent(new Event('desk-cc-availability'))
+  try{
+    const input=host.querySelector('textarea')!,send=host.querySelector<HTMLButtonElement>('button[type=submit]')!
+    await expect.poll(()=>input.disabled).toBe(false)
+    input.value='重连草稿';input.dispatchEvent(new Event('input'))
+    const old=thread.refresh()
+    document.documentElement.setAttribute('data-desk-cc-stopped','');avail()
+    document.documentElement.removeAttribute('data-desk-cc-stopped');avail()
+    release();await old
+    expect(send.disabled).toBe(true)
+    await expect.poll(()=>reads).toBeGreaterThan(2)
+    expect(input.value).toBe('重连草稿')
+  }finally{document.documentElement.removeAttribute('data-desk-cc-stopped');thread.destroy();host.remove()}
 })

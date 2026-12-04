@@ -1,4 +1,6 @@
+import { makeCodexStoredTaskReader } from './codex-stored-input'
 import type { Db } from '../../lib/db'
+import { makeTerminalForwardReadCheck } from './terminal-read-ranges'
 import type { MatterLog } from '../../ports/matters'
 import { STEP_KEY_PREFIX, type TerminalReadState, type TerminalStepStore, type TerminalStepPayload } from '../../ports/terminal-steps'
 
@@ -7,20 +9,42 @@ import { STEP_KEY_PREFIX, type TerminalReadState, type TerminalStepStore, type T
  * 新的步挂在这件事正在跑的那一轮上(没有就不挂)。apply 一个事务:步和读到哪了一起落,不会读过了却没写上。
  */
 export function makeFirstTerminalMessageReader(db: Db) {
-  // Keep "go test" and "继续检查" as the owner's title. Only whole, standalone
-  // replies and the generic heading of old imported summaries make poor titles.
-  const first = db.query<{ text: string }, [string]>(`
-    SELECT COALESCE(json_extract(payload_json, '$.full'), json_extract(payload_json, '$.text')) AS text
+  const accessible = db.query<{ allowed: number; cursor: number }, [string, string]>(`
+    SELECT (SELECT cursor FROM matters WHERE id=?1) AS cursor, count(*)=1 AND min(surface_key)=?2
+      AND (SELECT count(*) FROM matter_bindings WHERE surface='cli' AND surface_key=?2)=1 AS allowed
+    FROM matter_bindings WHERE matter_id=?1 AND surface='cli'
+  `)
+  const first = db.query<{ seq: number; text: string; item_key: string | null; authored: number | null; at: number | null }, [string, number]>(`
+    SELECT seq, substr(COALESCE(json_extract(payload_json, '$.full'), json_extract(payload_json, '$.text')),1,40000) AS text,
+      item_key, json_extract(payload_json,'$.codexUserAuthored') AS authored, json_extract(payload_json,'$.at') AS at
     FROM matter_items
-    WHERE matter_id=? AND kind='user_message' AND json_type(payload_json, '$.text')='text'
+    WHERE matter_id=?1 AND seq>?2 AND kind='user_message' AND json_type(payload_json, '$.text')='text'
       AND instr(text, 'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion') != 1
       AND lower(trim(text, char(9,10,13,32,12288) || '。.!！…')) NOT IN (
-        '', 'continue', 'go', 'ok', 'okay', '继续', '接着做', '好', '好的',
-        '好，做', '好的，做', '好，继续', '好的，继续'
+        '', 'continue', 'go', 'ok', 'okay', '继续', '接着做', '好', '好的', '好，做', '好的，做', '好，继续', '好的，继续'
       )
     ORDER BY seq LIMIT 1
   `)
-  return (matterId: string) => first.get(matterId)?.text
+  const storedTask = makeCodexStoredTaskReader(db)
+  const empty = new Map<string, { cursor: number; until: number }>()
+  const generic = /^(?:continue|go|ok|okay|继续|接着做|好|好的|好，做|好的，做|好，继续|好的，继续)?$/i
+  return (matterId: string, sessionId: string, agent: string) => {
+    const binding = accessible.get(matterId, sessionId)
+    if (!binding?.allowed) return
+    const key = JSON.stringify([sessionId, matterId, agent])
+    const miss = empty.get(key)
+    if (miss?.cursor === binding.cursor && miss.until > Date.now()) return
+    const codex = agent === 'codex' ? storedTask(matterId, sessionId) : undefined
+    let row = first.get(matterId, 0)
+    while (row) {
+      const text = codex ? codex(row.item_key, row.text, row.authored, row.at) : row.text
+      if (!generic.test(text.replace(/^[\s。.!！…]+|[\s。.!！…]+$/gu, ''))) return text
+      row = first.get(matterId, row.seq)
+    }
+    // Empty tabs are polled too. A new turn changes the matter cursor immediately.
+    empty.set(key, { cursor: binding.cursor, until: Date.now() + 30_000 })
+    if (empty.size > 500) empty.delete(empty.keys().next().value!)
+  }
 }
 
 const PENDING_MAX = 500
@@ -64,6 +88,7 @@ export function makeTerminalStepStore(deps: { db: Db; log: MatterLog; matters: {
   `)
   return {
     matterOf: (sessionId) => matters.findBySurface('cli', sessionId)?.id ?? null,
+    forwardRead: makeTerminalForwardReadCheck(db),
     readState(matterId) {
       const r = db.query<{ path: string; offset: number; gen: number; pending_json: string }, [string]>('SELECT path, offset, gen, pending_json FROM terminal_reads WHERE matter_id=?').get(matterId)
       return r ? { path: r.path, offset: r.offset, gen: r.gen, pending: JSON.parse(r.pending_json) as TerminalReadState['pending'] } : null
@@ -77,7 +102,7 @@ export function makeTerminalStepStore(deps: { db: Db; log: MatterLog; matters: {
       return r ? { key: r.item_key, payload: JSON.parse(r.payload_json) as Record<string, unknown> } : null
     },
     apply: (matterId, writes, state) => apply(matterId, writes, state),
-    page(matterId, limit, before, includeHookMessages = false, recoverPrompt) {
+    page(matterId, limit, before, includeHookMessages = false, recoverSpeech) {
       const include = Number(includeHookMessages)
       let seq = Number.MAX_SAFE_INTEGER
       if (before !== undefined) {
@@ -91,7 +116,7 @@ export function makeTerminalStepStore(deps: { db: Db; log: MatterLog; matters: {
         const payload = JSON.parse(row.payload_json) as TerminalStepPayload
         const step = !includeHookMessages || payload.kind ? payload : { kind: row.kind === 'user_message' ? 'you' as const : 'said' as const,
           text: payload.text, full: payload.full ?? payload.text, at: row.created_at }
-        const recovered = step.kind === 'you' && row.item_key ? recoverPrompt?.(row.item_key, step) : undefined
+        const recovered = (step.kind === 'you' || step.kind === 'said') && row.item_key ? recoverSpeech?.(row.item_key, step) : undefined
         return { ...(recovered ?? step), id: row.seq.toString(36) }
       }), earlier }
     },

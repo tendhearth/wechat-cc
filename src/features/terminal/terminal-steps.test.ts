@@ -8,7 +8,7 @@ import { makeMatterLog } from '../../adapters/store/matter-log'
 import { makeTerminalStepStore } from '../../adapters/store/terminal-steps'
 import type { MatterLog, MatterStore } from '../../ports/matters'
 import { parseAll } from './activity.fixture'
-import { makeTerminalSteps, STEPS_FIRST_READ, STOP_SETTLE_MS, withTranscriptSteps, type TerminalSteps } from './terminal-steps'
+import { makeTerminalSteps, STEPS_FIRST_READ, STEPS_JUMP, STOP_SETTLE_MS, withTranscriptSteps, type TerminalSteps } from './terminal-steps'
 import { makeTerminalTurnLog } from '../../adapters/store/terminal-turns'
 
 /** 终端会话记录增量读进这件事的步(M4b):不管分几次读、从哪儿断开,读出来的和整段解析一遍逐字段一样。 */
@@ -71,6 +71,76 @@ describe('terminal-steps', () => {
     file = Buffer.from(first + second)
     store.apply(matterId(), [], {path: session.transcript_path, gen: 1, offset: file.length, pending: {}})
     expect(makeSteps().page(session, 2)?.items.map(row => row.kind)).toEqual(['you', 'you'])
+  })
+
+  it('真实 BX 的代次形状：只跨连续向前大跳，回卷、代次缺口或原文不合照旧', () => {
+    const marker = '::browser-complete{title="Opened settings"}'
+    const head = L({ type: 'session_meta', payload: { id: 'S1' } }) + '\n'
+    const record = L({ type: 'response_item', timestamp: T, payload: { type: 'message', role: 'assistant', phase: 'commentary',
+      content: [{ type: 'output_text', text: marker }] } }) + '\n'
+    const first = Buffer.byteLength(head), middle = first + STEPS_JUMP + 10, latest = middle + STEPS_JUMP + 10
+    file = Buffer.alloc(latest + Buffer.byteLength(record), 10)
+    file.write(head); for (const at of [first, middle, latest]) file.write(record, at)
+    const old = { kind: 'said', text: marker, at: Date.parse(T) }
+    const store = makeTerminalStepStore({ db, log, matters })
+    const state = { path: session.transcript_path, gen: 4, offset: file.length, pending: {} }
+    store.apply(matterId(), [[0, middle], [1, first], [2, first], [3, middle], [4, latest]].map(([gen, at]) => ({
+      key: 't:' + gen + ':' + at + ':0', kind: 'agent_message', status: 'completed', payload: old,
+    })), state)
+    const page = () => makeSteps().page({ ...session, source: 'codex' }, 5)!.items.map(item => item.kind)
+    expect(page()).toEqual(['said', 'said', 'step', 'step', 'step'])
+    file.write(record.replace('Opened settings', 'Closed settings'), middle)
+    expect(page()).toEqual(['said', 'said', 'step', 'said', 'step'])
+    store.apply(matterId(), [], { ...state, gen: 6 })
+    expect(page()).toEqual(Array(5).fill('said'))
+  })
+
+  it('新导入的 Codex 浏览器操作只写一次，原文件移除后仍可在归档详情查看', () => {
+    const marker = '::browser-complete{title="Opened settings"}'
+    file = Buffer.from(L({ type: 'session_meta', payload: { id: 'S1' } }) + '\n' +
+      L({ type: 'response_item', timestamp: T, payload: { type: 'message', role: 'assistant', phase: 'commentary',
+        content: [{ type: 'output_text', text: marker }] } }) + '\n')
+    const steps = makeSteps(), codex = { ...session, source: 'codex' }
+    const live = steps.page(codex, 1)
+    expect(live?.items).toMatchObject([{ kind: 'step', text: 'Opened settings', detail: marker }])
+    expect(steps.page(codex, 1)).toEqual(live)
+    expect(log.items(matterId()).map(item => item.kind)).toEqual(['tool_call'])
+    file = Buffer.alloc(0)
+    expect(steps.storedPage('S1', 1)).toEqual(live)
+  })
+
+  it('旧 Codex 混排记录原位保留主人任务与项目说明；同文粘贴和缺失来源保持原样', () => {
+    const context = '# AGENTS.md instructions for /w/blog\n\n<INSTRUCTIONS>\n项目约定\n</INSTRUCTIONS>'
+    const task = '修一下动画', text = context + '\n' + task
+    const head = L({ type: 'session_meta', payload: { id: session.session_id } }) + '\n'
+    const message = (typed: boolean, metadata = true) => {
+      const parts = typed ? [text] : [context, task]
+      const kinds = typed ? ['user.text'] : ['agents_md.instructions', 'user.text']
+      const sources = typed ? ['user'] : ['agents_md', 'user']
+      return L({ type: 'response_item', timestamp: T, payload: { type: 'message', role: 'user',
+        content: parts.map(value => ({ type: 'input_text', text: value })),
+        ...(metadata && { internal_chat_message_metadata_passthrough: {
+          content_item_kinds: kinds, content_item_metadata: sources.map(type => ({ provenance: { type } })),
+        } }),
+      } }) + '\n'
+    }
+    const records = [message(false), message(true), message(false, false)]
+    file = Buffer.from(head + records.join(''))
+    const old = { kind: 'you', text, at: Date.parse(T) }
+    const store = makeTerminalStepStore({ db, log, matters })
+    let offset = Buffer.byteLength(head)
+    store.apply(matterId(), records.map(record => {
+      const key = 't:0:' + offset + ':0'
+      offset += Buffer.byteLength(record)
+      return { key, kind: 'user_message', status: 'completed', payload: old }
+    }), { path: session.transcript_path, gen: 0, offset: file.length, pending: {} })
+    const actual = makeSteps().page({ ...session, source: 'codex' }, 3)?.items
+    expect(actual).toEqual([
+      { id: '1', kind: 'you', text: task, at: old.at, codexInstructions: context },
+      { id: '2', ...old, codexUserAuthored: true },
+      { id: '3', ...old },
+    ])
+    expect(log.items(matterId()).map(item => item.payload)).toEqual([old, old, old])
   })
 
   it('一次读完 ⇒ 和 parseAll 整段解析逐字段一样(合并「一串读 x」、结果挂回调用、报错、打码)', () => {

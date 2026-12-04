@@ -8,6 +8,7 @@
  * 两边都只取文字,工具调用、思考、harness 塞的东西(system-reminder / task-notification /
  * environment_context)全部跳过 —— 主人要看的是对话,不是机器的自言自语。
  */
+import { codexContextStart, codexInput } from './codex-input'
 import type { CliSource } from '../app/cli-events'
 
 export interface TranscriptTurn { role: 'user' | 'assistant'; text: string }
@@ -75,6 +76,23 @@ function textOf(content: unknown, kinds: string[]): string {
     .join('\n')
 }
 
+/** Codex emits this browser status as its own assistant commentary message. */
+export function codexBrowserCompletion(record: Record<string, unknown>): { title: string; raw: string } | undefined {
+  const payload = record.payload as { type?: unknown; role?: unknown; phase?: unknown; content?: unknown } | null
+  if (record.type !== 'response_item' || payload?.type !== 'message' || payload.role !== 'assistant' || payload.phase !== 'commentary') return
+  const content = payload.content
+  if (!Array.isArray(content) || content.length !== 1 || content[0]?.type !== 'output_text') return
+  const raw: unknown = content[0].text
+  if (typeof raw !== 'string' || raw.length > 1500 || !raw.startsWith('::browser-complete{title="') || !raw.endsWith('"}')) return
+  // A single JSON string is the entire attribute value. Quoted examples, code and extra attributes stay speech.
+  try {
+    const title: unknown = JSON.parse(raw.slice('::browser-complete{title='.length, -1))
+    if (typeof title === 'string' && title.trim() && ![...title].some(char => char < ' ' || char === '\u2028' || char === '\u2029')) {
+      return { title: title.trim(), raw }
+    }
+  } catch { /* Ordinary text resembling a marker. */ }
+}
+
 // Claude Code gives compacted context a user-role envelope with a top-level provenance flag.
 export function claudeCompactText(record: Record<string, unknown>): string | undefined {
   if (record.type !== 'user' || record.isCompactSummary !== true) return undefined
@@ -103,6 +121,7 @@ export function parseTranscript(jsonl: string, source: CliSource, maxText = TURN
     try { d = JSON.parse(line) as Record<string, unknown> } catch { continue }
     let role: 'user' | 'assistant' | null = null
     let text = ''
+    let explicitUserText = false
     if (source === 'claude') {
       if (d['isMeta'] || (d.type === 'user' && d.isCompactSummary === true)) continue
       if (d['type'] !== 'user' && d['type'] !== 'assistant') continue
@@ -119,15 +138,18 @@ export function parseTranscript(jsonl: string, source: CliSource, maxText = TURN
       if (d['type'] !== 'response_item') continue
       const p = d['payload'] as { type?: string; role?: string; content?: unknown } | undefined
       if (!p || p.type !== 'message' || (p.role !== 'user' && p.role !== 'assistant')) continue
+      if (source === 'codex' && codexBrowserCompletion(d)) continue
       role = p.role
-      text = textOf(p.content, ['input_text', 'output_text'])
-        .replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '')
+      const input = codexInput(d)
+      explicitUserText = ownerActivity && !!input && (!!input.context || codexContextStart(input.user))
+      text = input ? input.user : textOf(p.content, ['input_text', 'output_text'])
+      if (!explicitUserText) text = text.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '')
         .replace(/<\/?(function|parameter)[^>]*>/g, '')
     }
     text = text.trim()
     const humanReminder = ownerActivity && source === 'claude' && role === 'user' && text.startsWith('<system-reminder>')
       && (d.origin as { kind?: string } | undefined)?.kind === 'human'
-    if (!text || (!humanReminder && isHarnessText(text))) continue
+    if (!text || (!humanReminder && !explicitUserText && isHarnessText(text))) continue
     text = redactSecrets(text)
     if (text.length > maxText) text = text.slice(0, maxText - 1) + '…'
     turns.push({ role, text })

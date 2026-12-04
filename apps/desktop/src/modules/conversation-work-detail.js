@@ -2,20 +2,8 @@
 import {createAgentAvatars} from '../shared/agent-avatars.js'
 import {renderWorkbenchLedger} from './workbench-ledger.js'
 import { V1,v1 } from '../daemon-client.js'
-/** Session draft belongs to the canonical terminal detail, across dock/fullscreen hosts. @type {Map<string,string>} */
-const terminalDrafts=new Map()
-/** @type {Map<string,symbol>} */
-const terminalDraftOwners=new Map()
-
-/** @param {string} sessionId @param {HTMLTextAreaElement} input */
-export function bindTerminalDraft(sessionId,input){
-  const owner=Symbol(sessionId)
-  terminalDraftOwners.set(sessionId,owner)
-  input.value=terminalDrafts.get(sessionId)??''
-  const save=()=>{if(terminalDraftOwners.get(sessionId)===owner)terminalDrafts.set(sessionId,input.value)}
-  input.addEventListener('input',save)
-  return save
-}
+import { terminalInputReason } from './thing-thread-model.js'
+import { bindTerminalDraft } from './terminal-draft.js'
 
 /** Open the canonical kind first. Terminal/act ids never enter workbench task APIs.
  * @param {(method:any,path:string,body?:any)=>Promise<any>} call @param {string} id @param {(id:string)=>unknown} openTask @param {() => void} [onClose] */
@@ -38,8 +26,9 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
   const note=document.createElement('p');note.role='status'
   dialog.append(title,close,body,note)
   let alive=true,busy=false,confirmed='',timer=0
-  let saveDraft=()=>{}
-  const dispose=()=>{saveDraft();alive=false;clearInterval(timer);dialog.remove()}
+  let closeDraft=()=>{}
+  let unwatchAvailability=()=>{}
+  const dispose=()=>{closeDraft();unwatchAvailability();alive=false;clearInterval(timer);dialog.remove()}
   if(mount){close.hidden=true;mount.append(dialog)}else{dialog.addEventListener('close',()=>{dispose();onClose?.()},{once:true});document.body.append(dialog);if(dialog instanceof HTMLDialogElement)dialog.showModal()}
   if(detail.terminalParticipants?.length){
     const ledger=document.createElement('div')
@@ -59,18 +48,18 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
   const sessionId=detail.bindings?.find((/** @type {any} */ b)=>b.surface==='cli')?.surfaceKey
   if(!sessionId){note.textContent='这条会话尚未同步';return dispose}
   const input=document.createElement('textarea');input.dataset.terminalInput='';input.placeholder='接着说…';input.maxLength=4000
-  saveDraft=bindTerminalDraft(sessionId,input)
   const send=document.createElement('button');send.type='button';send.textContent='发送';send.disabled=true
   const stop=document.createElement('button');stop.type='button';stop.textContent='停止这一轮';stop.hidden=true
   const avatar=document.createElement('span');avatar.setAttribute('aria-hidden','true')
   const recipient=document.createElement('span');recipient.textContent='对终端说'
   const inputName=document.createElement('span');inputName.className='terminal-compose-recipient';inputName.append(avatar,recipient)
   const label=document.createElement('label');label.append(inputName,input)
+  const draftHint=document.createElement('p');draftHint.className='terminal-draft-hint';draftHint.hidden=true
   const composer=document.createElement('div');composer.className='terminal-compose';composer.append(label,send)
   const heading=document.createElement('header');heading.className='terminal-direct-heading';heading.append(title,stop,close)
   const summary=document.createElement('p');summary.className='terminal-work-summary'
   dialog.classList.add('terminal-work-detail')
-  dialog.prepend(heading);body.append(summary);dialog.append(composer)
+  dialog.prepend(heading);body.append(summary);dialog.append(draftHint,composer)
   if(mount){send.ariaLabel='发送';send.textContent='↑'}
   /** @type {any} */ let session=null
   /** @type {string|undefined} */ let shownRequest
@@ -78,6 +67,27 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
   /** @type {string|undefined} */ let answered
   /** @type {string|undefined} */ let deciding
 
+  let sessionFresh=false,remote=false,connection=0
+  const draft=bindTerminalDraft(sessionId,input,reflectComposer,()=>{note.textContent='没送成，请重试'})
+  closeDraft=draft.dispose
+  composer.before(draft.recovery)
+  const stopped=()=>document.documentElement.hasAttribute('data-desk-cc-stopped')
+  const inputReason=()=>terminalInputReason(session,session?.displayName||session?.source||'终端',!!session?.pending?.actionable,
+    {fresh:sessionFresh,remote,stopped:stopped()})
+  function reflectComposer(){
+    const reason=inputReason()
+    if(input.value&&note.textContent==='已收下')note.textContent=''
+    composer.hidden=session?.status==='ended'
+    draft.recovery.hidden=composer.hidden||!draft.unconfirmed
+    input.disabled=composer.hidden||!session
+    input.placeholder=reason||'接着说…'
+    draftHint.hidden=composer.hidden||!input.value||!reason||!!note.textContent
+    const hint=draftHint.hidden?'':reason
+    if(draftHint.textContent!==hint)draftHint.textContent=hint
+    input.ariaDescription=hint||null
+    send.title=reason
+    send.disabled=composer.hidden||!!reason||draft.sending||draft.unconfirmed||!input.value.trim()
+  }
   function renderDecision(){
     const pending=session?.pending
     const hash=pending?.actionable && typeof pending.hash==='string' ? pending.hash : undefined
@@ -126,16 +136,20 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
 
   const refresh=async()=>{
     if(busy||!alive)return;busy=true
+    const readConnection=connection
+    let receivedSession=false
     try{
       const list=await v1(call,V1.cli.sessions,{query:{owner:1,session_id:sessionId}})
-      if(!alive)return;session=list.sessions?.find((/** @type {any} */ s)=>s.session_id===sessionId)
+      if(!alive||readConnection!==connection)return;session=list.sessions?.find((/** @type {any} */ s)=>s.session_id===sessionId)
+      receivedSession=true
+      sessionFresh=!stopped()
       const who=session?.displayName||session?.source
       const target=who?`对 ${who} 说`:'对终端说'
       if(recipient.textContent!==target){
         recipient.textContent=target
         avatar.innerHTML=createAgentAvatars().agentAvatarsHtml(session?.source?[session.source]:[])
       }
-      send.disabled=!session||session.stale||(!session.live_window&&session.status!=='idle')
+      reflectComposer()
       stop.hidden=!session?.run_id
       if(confirmed && confirmed!==session?.run_id){
         confirmed=''
@@ -145,12 +159,38 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
       renderDecision()
       requestId=undefined
       const activity=await v1(call,V1.cli.activity,{query:{session_id:sessionId}})
-      if(!alive)return
+      if(!alive||readConnection!==connection)return
+      remote=false
       let progress=body.querySelector('[data-terminal-progress]');if(!progress){progress=document.createElement('div');progress.setAttribute('data-terminal-progress','');body.prepend(progress)}
       progress.replaceChildren(...(activity.items??[]).map((/** @type {any} */ item)=>{const p=document.createElement('p');p.textContent=item.text;return p}))
-    }catch{if(alive)summary.textContent='暂时读不到终端进展'}finally{busy=false}
+    }catch(error){
+      if(!alive||readConnection!==connection)return
+      if(!receivedSession)sessionFresh=false
+      else if(/cli_session_remote/.test(String(error)))remote=true
+      if(alive)summary.textContent='暂时读不到终端进展'
+    }finally{
+      busy=false
+      if(alive){reflectComposer();if(readConnection!==connection&&!stopped())void refresh()}
+    }
   }
-  send.onclick=async()=>{const text=input.value.trim();if(!text||send.disabled)return;send.disabled=true;try{await v1(call,V1.cli.sessionSay,{body:{session_id:sessionId,text}});if(input.value.trim()===text){input.value='';saveDraft()};note.textContent='已收下';await refresh()}catch{note.textContent='没送成，请重试'}finally{if(alive)send.disabled=!session||session.stale||(!session.live_window&&session.status!=='idle')}}
+  send.onclick=async()=>{
+    const text=input.value.trim()
+    if(!alive||!text||send.disabled||inputReason()||!draft.begin(text))return
+    try{
+      await v1(call,V1.cli.sessionSay,{body:{session_id:sessionId,text}})
+      if(alive){note.textContent='已收下';void refresh()}
+    }catch(error){draft.reject(text,error)}
+    finally{draft.finish()}
+  }
+  const onAvailability=()=>{
+    connection++
+    sessionFresh=false
+    reflectComposer()
+    if(!stopped())void refresh()
+  }
+  document.addEventListener('desk-cc-availability',onAvailability)
+  unwatchAvailability=()=>document.removeEventListener('desk-cc-availability',onAvailability)
+  reflectComposer()
   stop.onclick=async()=>{const run=session?.run_id;if(!run)return;if(confirmed!==run){confirmed=run;stop.textContent='再点一次，确认停止';return}try{await v1(call,V1.cli.stop,{body:{session_id:sessionId,run_id:run,confirmed:true}});confirmed='';stop.textContent='停止这一轮';await refresh()}catch{note.textContent='这一轮已经结束或换了一轮，请刷新'}}
   timer=window.setInterval(()=>{if(document.visibilityState==='visible')void refresh()},3000);await refresh()
   return dispose

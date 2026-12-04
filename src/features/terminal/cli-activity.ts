@@ -13,7 +13,8 @@
  * - Cursor:记录里只有文字,没有动作 ⇒ 只出文字。
  */
 import type { CliSource } from '../../app/cli-events'
-import { claudeCompactText, parseTranscript, redactSecrets } from '../../domain/cli-transcript'
+import { codexContextStart, codexInput } from '../../domain/codex-input'
+import { claudeCompactText, codexBrowserCompletion, parseTranscript, redactSecrets } from '../../domain/cli-transcript'
 import type { TerminalStepPayload, TerminalStepVerb } from '../../ports/terminal-steps'
 
 /** free:这一句是模型自己写的(Claude 给命令写的说明),不是我们拼的固定说法 ⇒ 不拆 verb/target。 */
@@ -293,10 +294,35 @@ export interface ActivitySink<R> {
   take(callId: string): { ref: R; item: TerminalStepPayload; keepOutput: boolean } | null
 }
 
+export function codexBrowserActivity(record: Record<string, unknown>): TerminalStepPayload | undefined {
+  const completion = codexBrowserCompletion(record)
+  if (!completion) return
+  const title = redactSecrets(completion.title)
+  // JSON escapes can hide a credential in the raw attribute. Re-encode the sanitized title in that case.
+  const detail = title === completion.title ? redactSecrets(completion.raw) : '::browser-complete{title=' + JSON.stringify(title) + '}'
+  return { kind: 'step', text: clip(title, STEP_MAX), detail: clip(detail, DETAIL_MAX), at: tsOf(record) }
+}
+
 export function claudeCompaction(record: Record<string, unknown>): TerminalStepPayload | undefined {
   const text = claudeCompactText(record)
   return text ? { kind: 'step', notice: 'claude_compaction', text: 'Claude 恢复了上下文',
     full: clip(redactSecrets(text), ACTIVITY_FULL_MAX), at: tsOf(record) } : undefined
+}
+
+/** The same projection is used when the archived rollout corroborates an older stored row. */
+export function codexInstructionActivity(record: Record<string, unknown>): TerminalStepPayload[] | undefined {
+  const input = codexInput(record)
+  if (!input || (!input.context && !codexContextStart(input.user))) return
+  const at = tsOf(record)
+  const items: TerminalStepPayload[] = []
+  if (input.context) items.push({ kind: 'step', notice: 'codex_instructions', text: 'Codex 加载了项目说明',
+    full: clip(redactSecrets(input.context), ACTIVITY_FULL_MAX), at })
+  if (input.user) {
+    const full = clip(redactSecrets(input.user), ACTIVITY_FULL_MAX), text = clip(full, ACTIVITY_TEXT_MAX)
+    items.push({ kind: 'you', text, at, ...(full !== text ? { full } : {}),
+      ...(codexContextStart(input.user) ? { codexUserAuthored: true } : {}) })
+  }
+  return items
 }
 
 /**
@@ -311,12 +337,23 @@ export function feedActivity<R>(jsonl: string, source: CliSource, sink: Activity
     if (!line.trim()) continue
     let d: Record<string, unknown>
     try { d = JSON.parse(line) as Record<string, unknown> } catch { continue }
+    if (source === 'codex') {
+      const browser = codexBrowserActivity(d)
+      if (browser) { sink.push(browser, { line: here, index: 0 }); continue }
+    }
     const at = tsOf(d)
     let index = 0
     if (source === 'claude' && d.isCompactSummary === true && d.type === 'user') {
       const notice = claudeCompaction(d)
       if (notice) sink.push(notice, { line: here, index: 0 })
       continue
+    }
+    if (source === 'codex') {
+      const input = codexInstructionActivity(d)
+      if (input) {
+        for (const item of input) sink.push(item, { line: here, index: index++ })
+        continue
+      }
     }
     // 文字:复用 parseTranscript 的一行口径(它会过滤 harness、打码)。
     for (const t of parseTranscript(line, source, ACTIVITY_FULL_MAX, { ownerActivity: true })) {

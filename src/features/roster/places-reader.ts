@@ -27,7 +27,7 @@ export const PLACES_WINDOW_MS = 30 * 24 * 3_600_000
 export interface PlacesReaderDeps {
   roster: RosterReaderDeps
   mapWorkbench?: RosterReaderDeps['workbench']
-  firstTerminalMessage?: (matterId: string) => string | undefined
+  firstTerminalMessage?: (matterId: string, sessionId: string, agent: string) => string | undefined
   store: PlacesStore
   labs?: ReturnType<typeof makeLabsSettings>
   outlines?: PlaceOutlineDeps
@@ -65,13 +65,14 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
   const placeMapEnabled = () => deps.labs?.placeMapEnabled() ?? false
   const root = deps.root ?? makeProjectRoot()
   const titles = new Map<string, string>()
-  function sessionTitle(matterId: string) {
-    const cached = titles.get(matterId)
+  function sessionTitle(matterId: string, sessionId: string, agent: string) {
+    const key = JSON.stringify([matterId, sessionId, agent])
+    const cached = titles.get(key)
     if (cached) return cached
-    const text = deps.firstTerminalMessage?.(matterId)?.trim().replace(/\s+/gu, ' ')
+    const text = deps.firstTerminalMessage?.(matterId, sessionId, agent)?.trim().replace(/\s+/gu, ' ')
     if (!text) return undefined
     const title = Array.from(text).slice(0, 60).join('')
-    titles.set(matterId, title)
+    titles.set(key, title)
     if (titles.size > 500) {
       const oldest = titles.keys().next()
       if (!oldest.done) titles.delete(oldest.value)
@@ -147,7 +148,7 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
           .sort((a, b) => rank(a) - rank(b)
             || (rank(a) === 1 ? b.createdAt - a.createdAt : b.updatedAt - a.updatedAt) || byId(a, b))
           .map(({ createdAt: _createdAt, ...session }) => {
-            const title = session.matterId && sessionTitle(session.matterId)
+            const title = session.matterId && sessionTitle(session.matterId, session.sessionId, session.agent)
             return title ? { ...session, title } : session
           })
       }

@@ -1,4 +1,5 @@
 import type { SessionRecapT } from '@wechat-cc/protocol'
+import { makeCodexStoredTaskReader } from '../../adapters/store/codex-stored-input'
 import type { Db } from '../../lib/db'
 import { localTopicContext, topicMatterAccess } from '../../lib/topic-provenance'
 import type { CheapEval } from '../../ports/agent-provider'
@@ -62,15 +63,21 @@ export function makeSessionRecaps(deps: {
     row.prompts >= 3 && !running(row) && at - row.activity >= RECAP_IDLE_MS
     && !deps.seenSince(row.matterId, at - RECAP_IDLE_MS) && saved(row.id)?.position !== position(owner, row)
 
-  function material(matterId: string) {
-    // Fetch at most 1,500 characters per step from SQLite, even if the stored full text is large.
-    const rows = db.query<RecapStep, [string]>(`
+  const storedTask = makeCodexStoredTaskReader(db)
+  function material(session: Session) {
+    const matterId = session.matterId
+    const codex = session.source === 'codex' ? storedTask(matterId, session.id) : undefined
+    // Fetch a longer prefix only when the original task may follow a Codex wrapper.
+    const rows = db.query<RecapStep & { item_key: string | null; authored: number | null; at: number | null }, [string, number]>(`
       SELECT CASE kind WHEN 'user_message' THEN 'you' ELSE 'said' END AS who,
-        substr(coalesce(json_extract(payload_json,'$.full'),json_extract(payload_json,'$.text')),1,1500) AS text
-      FROM matter_items WHERE matter_id=? AND kind IN ('user_message','agent_message')
+        item_key,json_extract(payload_json,'$.codexUserAuthored') AS authored,json_extract(payload_json,'$.at') AS at,
+        substr(coalesce(json_extract(payload_json,'$.full'),json_extract(payload_json,'$.text')),1,
+          CASE WHEN ?2 AND kind='user_message' AND (coalesce(json_extract(payload_json,'$.full'),json_extract(payload_json,'$.text')) GLOB '# AGENTS.md instructions for *'
+            OR coalesce(json_extract(payload_json,'$.full'),json_extract(payload_json,'$.text')) GLOB '<environment_context>*') THEN 40000 ELSE 1500 END) AS text
+      FROM matter_items WHERE matter_id=?1 AND kind IN ('user_message','agent_message')
         AND length(trim(coalesce(json_extract(payload_json,'$.full'),json_extract(payload_json,'$.text'))))>0
       ORDER BY seq DESC LIMIT 6000
-    `).iterate(matterId)
+    `).iterate(matterId, Number(!!codex))
     let left = 6000
     const steps: RecapStep[] = []
     // What it is waiting on may exist only in the request itself; it goes last and is budgeted first.
@@ -81,7 +88,8 @@ export function makeSessionRecaps(deps: {
     const asks = [ask?.tool, ask?.summary].filter(part => typeof part === 'string' && part.trim()).join(': ')
     if (asks) left -= [...asks].length
     for (const row of rows) {
-      const text = [...row.text.trim()].slice(0, left).join('')
+      const task = codex && row.who === 'you' ? codex(row.item_key, row.text, row.authored, row.at) : row.text
+      const text = [...task.trim()].slice(0, Math.min(1500, left)).join('')
       if (!text) continue
       steps.push({ who: row.who, text })
       left -= [...text].length
@@ -126,7 +134,7 @@ export function makeSessionRecaps(deps: {
         if ((quota?.call_count ?? 0) >= CALL_LIMIT) { code = 'quota'; return 'none' }
         const evaluate = deps.evaluator()
         if (!evaluate) { code = 'no_private_model'; return 'none' }
-        const steps = material(row.matterId)
+        const steps = material(row)
         if (!steps.length) { code = 'no_material'; return 'none' }
         const controller = request = new AbortController()
         release = deps.holdBusy('session-recap')

@@ -149,7 +149,7 @@ test('会话里的新交办先看材料、可改执行者，取消后原话仍�
   await expect.poll(()=>posts).toEqual([{session_id:'solo',text:'这句话留在原会话'}])
 })
 
-test('三次会话优先等你定，换会话以及回到原处都可后退；运行中没有窗口时禁用',async({page,shimUrl})=>{
+test('三次会话优先等你定，换会话以及回到原处都可后退；运行中没有窗口时可打草稿',async({page,shimUrl})=>{
   await mockTerminal(page,{withThree:true})
   await page.goto(shimUrl)
   await select(page,'花园')
@@ -177,13 +177,100 @@ test('三次会话优先等你定，换会话以及回到原处都可后退；�
   await expect(state).toHaveText('正在做')
   await expect(state).toHaveAttribute('data-tone','working')
   const input=terminal(page).locator('textarea')
-  await expect(input).toBeDisabled()
-  await expect(input).toHaveAttribute('placeholder','Codex 正在做，等这一轮停了再说')
+  await expect(input).toBeEditable()
+  await expect(input).toHaveAttribute('placeholder',/先写草稿/)
+  await expect(terminal(page).getByRole('button',{name:'发送',exact:true})).toBeDisabled()
   const back=page.locator('#desk-back')
   await back.click()
   await expect(terminal(page)).toContainText('ask 的原话')
   await back.click()
   await expect(thread(page).getByRole('heading',{name:'花园'})).toBeVisible()
+})
+
+test('忙碌时的草稿按会话保存，重载和空闲不会代发，并保留输入法确认',async({page,shimUrl})=>{
+  await mockTerminal(page,{withThree:true})
+  let idle=false
+  const posted:unknown[]=[]
+  await page.route('**/v1/cli/sessions**',route=>{
+    const id=new URL(route.request().url()).searchParams.get('session_id')??'run'
+    return route.fulfill({json:{sessions:[session(id,{status:id==='run'&&!idle?'running':'idle'})]}})
+  })
+  await page.route('**/v1/cli/session-say',route=>{
+    posted.push(route.request().postDataJSON())
+    return route.fulfill({json:{ok:true,accepted:true}})
+  })
+  const openRun=async()=>{
+    await select(page,'备份')
+    await thread(page).locator('[data-thread-session="terminal:run"]').click()
+  }
+  await page.goto(shimUrl)
+  await openRun()
+  const pane=terminal(page),input=pane.locator('textarea')
+  const send=pane.getByRole('button',{name:'发送',exact:true})
+  const draft='回头核对版本号'
+  await input.fill(draft)
+  await expect(pane.locator('[data-draft-hint]')).toBeVisible()
+  await expect(send).toBeDisabled()
+  await input.press('Enter')
+  expect(posted).toEqual([])
+  await input.fill(draft)
+  await thread(page).locator('[data-thread-session="terminal:new"]').click()
+  await expect(input).toHaveValue('')
+  await input.fill('另一个会话的草稿')
+  await page.reload()
+  await openRun()
+  await expect(input).toHaveValue(draft)
+  await expect(send).toBeDisabled()
+  await input.focus()
+  idle=true
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+  await expect(send).toBeEnabled()
+  await expect(pane.locator('[data-draft-hint]')).toBeHidden()
+  await expect(input).toBeFocused()
+  await input.dispatchEvent('compositionstart')
+  await input.press('Enter')
+  await input.dispatchEvent('compositionend')
+  expect(posted).toEqual([])
+  await input.fill(draft)
+  await send.click()
+  await expect.poll(()=>posted).toEqual([{session_id:'run',text:draft}])
+  await thread(page).locator('[data-thread-session="terminal:new"]').click()
+  await expect(input).toHaveValue('另一个会话的草稿')
+})
+
+for(const action of ['放回草稿','已送达'])test(`发送途中重载，待确认的原话可手动${action}`,async({page,shimUrl})=>{
+  await mockTerminal(page)
+  const posted:unknown[]=[]
+  let release!:()=>void
+  const delivery=new Promise<void>(resolve=>{release=resolve})
+  await page.route('**/v1/cli/session-say',async route=>{
+    posted.push(route.request().postDataJSON())
+    await delivery
+    // The old page may already have cancelled this request.
+    await route.fulfill({json:{ok:true}}).catch(()=>{})
+  })
+  try{
+    await page.goto(shimUrl)
+    await select(page,'花园')
+    const pane=terminal(page),input=pane.locator('textarea'),send=pane.getByRole('button',{name:'发送',exact:true})
+    await input.fill('送出的原话');await send.click()
+    await expect.poll(()=>posted).toHaveLength(1)
+    await input.fill('接着写的')
+    await page.reload()
+    release()
+    await select(page,'花园')
+    await expect(input).toHaveValue('接着写的')
+    await expect(send).toBeDisabled()
+    const recovery=pane.locator('.terminal-draft-recovery')
+    await recovery.getByText('上次发送结果待确认',{exact:true}).click()
+    await expect(recovery.locator('p')).toHaveText('送出的原话')
+    await recovery.getByRole('button',{name:action,exact:true}).click()
+    await expect(input).toHaveValue(action==='放回草稿'?'送出的原话\n接着写的':'接着写的')
+    await expect(recovery).toBeHidden()
+    await expect(send).toBeEnabled()
+    await expect(input).toBeFocused()
+    expect(posted).toEqual([{session_id:'solo',text:'送出的原话'}])
+  }finally{release()}
 })
 
 test('没有等你定时默认最近，重进地方恢复上次选择',async({page,shimUrl})=>{
@@ -390,8 +477,10 @@ test('拍板卡在输入区前并显示同一请求的意见，允许后消失',
   await expect(card).toContainText('需要访问另一个目录。')
   await expect(page.locator('#desk-waiting .desk-waiting-card')).toHaveCount(0)
   const input=panel.locator('textarea')
-  await expect(input).toBeDisabled()
-  await expect(input).toHaveAttribute('placeholder','先定上面这件，它才往下走')
+  await expect(input).toBeEditable()
+  await expect(input).toHaveAttribute('placeholder',/先写草稿.*请求/)
+  await input.fill('确认后再说')
+  await expect(panel.getByRole('button',{name:'发送',exact:true})).toBeDisabled()
   expect((await card.boundingBox())!.y).toBeLessThan((await input.boundingBox())!.y)
   await card.getByRole('button',{name:'允许这一步',exact:true}).click()
   expect(decisions).toEqual([{session_id:'ask',hash:'a1234',decision:'allow'}])
@@ -713,7 +802,8 @@ test('停着的会话可输入；八次会话并排四次、收起四次，选�
   await terminal(page).locator('textarea').fill('接着做')
   await expect(terminal(page).locator('textarea')).toHaveValue('接着做')
   liveWindow = false
-  await expect(terminal(page).locator('textarea')).toBeDisabled()
+  await expect(terminal(page).getByRole('button',{name:'发送',exact:true})).toBeDisabled()
+  await expect(terminal(page).locator('textarea')).toBeEditable()
   await expect(terminal(page).locator('textarea')).toHaveAttribute('placeholder','它的窗口不在了，回终端里接着说')
   await expect(visible.nth(1)).toHaveCSS('opacity','0.75')
   await expect(visible.nth(1).locator('i')).toHaveCount(0)

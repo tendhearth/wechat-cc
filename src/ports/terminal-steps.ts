@@ -15,7 +15,7 @@ export type TerminalStepVerb = 'run' | 'edit' | 'write' | 'delete' | 'read' | 's
  * detail(只在 step 上):点开这一步能看的 —— 改文件是 diff(`- 旧` / `+ 新`),跑命令是输出尾巴。
  * error:这一步的工具报错了(命令非零退出 / 工具 is_error)。
  */
-export interface TerminalStepPayload { kind: TerminalStepKind; text: string; at: number | null; detail?: string; error?: boolean; verb?: TerminalStepVerb; target?: string; full?: string; notice?: 'claude_compaction' }
+export interface TerminalStepPayload { kind: TerminalStepKind; text: string; at: number | null; detail?: string; error?: boolean; verb?: TerminalStepVerb; target?: string; full?: string; notice?: 'claude_compaction' | 'codex_instructions'; codexInstructions?: string; codexUserAuthored?: true }
 export interface TerminalStepPage {
   items: Array<TerminalStepPayload & { id: string }>
   earlier: string | null
@@ -39,6 +39,7 @@ export interface TerminalStepStore {
   /** 这个终端会话的那件事;还没有(钩子没来过)⇒ null。 */
   matterOf(sessionId: string): string | null
   readState(matterId: string): TerminalReadState | null
+  forwardRead?(matterId: string, older: number, current: number): boolean
   /** 读进来的那一步(key 以 STEP_KEY_PREFIX 开头的);没有 ⇒ null。 */
   item(matterId: string, key: string): Record<string, unknown> | null
   /** 最后读进来的那一步。 */
@@ -49,7 +50,7 @@ export interface TerminalStepStore {
   recent(matterId: string, max: number): Array<Record<string, unknown>>
   /** 按固定的步序号往前读。游标不属于该会话或锚点不存在 ⇒ null。 */
   page(matterId: string, limit: number, before?: string, includeHookMessages?: boolean,
-    recoverPrompt?: (key: string, prompt: TerminalStepPayload) => TerminalStepPayload | undefined): TerminalStepPage | null
+    recoverSpeech?: (key: string, saved: TerminalStepPayload) => TerminalStepPayload | undefined): TerminalStepPage | null
 }
 /** 读进来的步的 key 都以它开头(和钩子写的 user_message / agent_message / 权限卡分开)。 */
 export const STEP_KEY_PREFIX = 't:'
