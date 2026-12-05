@@ -4,6 +4,7 @@
  * daemon 身份:Ed25519。id = 'r' + base32小写(sha256(公钥原始 32 字节)) 前 26 字符 —— id 由公钥
  * 派生,中继不需要另存「这个 id 属于哪把钥匙」,冒名者拿不出能派生出该 id 的公钥。
  * 登录:房间发 {challenge, ts};daemon 回 {pub, sig},签 UTF-8 `wechat-cc/relay/v2/login:<challenge>:<id>`。
+ * 多机 hub:回 {pub, sig, epoch, hubRole},签 `wechat-cc/relay/v2/login-epoch:<challenge>:<id>:<epoch>:<role>`。
  *
  * 纯净约束(protocol-purity 守卫):不用 Node 模块、TypedArrays 的 buffer 成员、Web Crypto subtle API;随机数走 getRandomValues。
  */
@@ -24,12 +25,37 @@ export function relayKeyPair(seed?: Uint8Array): { seed: Uint8Array; pub: Uint8A
   return { seed: s, pub: ed25519.getPublicKey(s) }
 }
 
-export function relayLoginMessage(challenge: string, daemonId: string): Uint8Array {
-  return new TextEncoder().encode(`wechat-cc/relay/v2/login:${challenge}:${daemonId}`)
+/**
+ * 多机 hub(主 / 备)的角色。主机持有 hub 纪元(epoch,单调递增);中继拒绝纪元比房间记录小的主机登录
+ * (`epoch_stale`),备机登录只旁听主机在不在线,不接手机流。
+ */
+export const HubRole = z.enum(['primary', 'standby'])
+export type HubRoleT = z.infer<typeof HubRole>
+
+/** 带纪元的登录选项。不传 epoch ⇒ 老格式(单机 daemon,字节与以前完全一样)。 */
+export type RelayLoginOpts = { epoch?: number; hubRole?: HubRoleT }
+
+export function relayEpochValid(epoch: unknown): epoch is number {
+  return typeof epoch === 'number' && Number.isSafeInteger(epoch) && epoch >= 1
 }
 
-export function signRelayLogin(seed: Uint8Array, challenge: string, daemonId: string): { pub: string; sig: string } {
-  return signRelayMessage(seed, relayLoginMessage(challenge, daemonId))
+/**
+ * 登录签名的明文。老格式 `wechat-cc/relay/v2/login:<challenge>:<id>`;带纪元时换前缀
+ * `login-epoch`,把纪元和角色也签进去 —— 中间人改不了纪元去顶掉别人。
+ */
+export function relayLoginMessage(challenge: string, daemonId: string, opts?: RelayLoginOpts): Uint8Array {
+  if (opts?.epoch === undefined) return new TextEncoder().encode(`wechat-cc/relay/v2/login:${challenge}:${daemonId}`)
+  if (!relayEpochValid(opts.epoch)) throw new Error('relay_epoch_invalid')
+  const role = opts.hubRole ?? 'primary'
+  if (role !== 'primary' && role !== 'standby') throw new Error('relay_hub_role_invalid')
+  return new TextEncoder().encode(`wechat-cc/relay/v2/login-epoch:${challenge}:${daemonId}:${opts.epoch}:${role}`)
+}
+
+/** 带纪元时回包也带上 epoch / hubRole(房间要拿它们重建签名明文);不带 ⇒ 老的 {pub, sig}。 */
+export function signRelayLogin(seed: Uint8Array, challenge: string, daemonId: string, opts?: RelayLoginOpts): { pub: string; sig: string; epoch?: number; hubRole?: HubRoleT } {
+  const signed = signRelayMessage(seed, relayLoginMessage(challenge, daemonId, opts))
+  if (opts?.epoch === undefined) return signed
+  return { ...signed, epoch: opts.epoch, hubRole: opts.hubRole ?? 'primary' }
 }
 
 export function signAccountJoin(seed: Uint8Array, computerId: string, input: { accountId: string; nonce: string; name: string }) {
@@ -48,17 +74,17 @@ function signRelayMessage(seed: Uint8Array, message: Uint8Array): { pub: string;
   return { pub: b64uEncode(pub), sig: b64uEncode(sig) }
 }
 
-export function verifyRelayLogin(daemonId: string, challenge: string, pub: string, sig: string): boolean {
+export function verifyRelayLogin(daemonId: string, challenge: string, pub: string, sig: string, opts?: RelayLoginOpts): boolean {
   try {
     const pubBytes = b64uDecode(pub)
     if (relayIdFromPub(pubBytes) !== daemonId) return false
-    return ed25519.verify(b64uDecode(sig), relayLoginMessage(challenge, daemonId), pubBytes)
+    return ed25519.verify(b64uDecode(sig), relayLoginMessage(challenge, daemonId, opts), pubBytes)
   } catch {
     return false
   }
 }
 
-export const RELAY_ERRORS = ['daemon_offline', 'frame_too_large', 'rate_limited', 'quota_exceeded', 'too_many_streams', 'login_failed', 'handshake_timeout', 'join_unsupported'] as const
+export const RELAY_ERRORS = ['daemon_offline', 'frame_too_large', 'rate_limited', 'quota_exceeded', 'too_many_streams', 'login_failed', 'handshake_timeout', 'join_unsupported', 'epoch_stale'] as const
 export type RelayError = (typeof RELAY_ERRORS)[number]
 
 /** apns_sandbox:Xcode 调试包拿到的是沙盒 token,要打 api.sandbox.push.apple.com(计划裁决 1)。 */
@@ -87,7 +113,7 @@ export const PUSH_SYNC_MAX_DEVICES = 64
  */
 export const DaemonControl = z.union([
   PhoneJoinCapability, PhoneJoinOut, PhoneJoinClose,
-  z.object({ pub: z.string().max(128), sig: z.string().max(256) }),
+  z.object({ pub: z.string().max(128), sig: z.string().max(256), epoch: z.number().optional(), hubRole: HubRole.optional() }),
   z.object({ push_reg: z.object({ device: Device, platform: PushPlatform, token: z.string().max(4096) }) }),
   z.object({ push_unreg: z.object({ device: Device }) }),
   z.object({ push_sync: z.object({ devices: z.array(Device).max(PUSH_SYNC_MAX_DEVICES) }) }),
@@ -95,8 +121,16 @@ export const DaemonControl = z.union([
 ])
 export type DaemonControlT = z.infer<typeof DaemonControl>
 
+/** 房间 → 备机:主机在不在线、房间记着的纪元(备机登录时发一次,主机上线时再发)。 */
+export const PrimaryStatusFrame = z.object({ primary_status: z.object({ online: z.boolean(), epoch: z.number().int().min(0) }) })
+export type PrimaryStatusFrameT = z.infer<typeof PrimaryStatusFrame>
+/** 房间 → 备机:当前主机断了、没有别的主机(at = 房间时间,毫秒)。 */
+export const PrimaryOfflineFrame = z.object({ primary_offline: z.object({ epoch: z.number().int().min(0), at: z.number() }) })
+export type PrimaryOfflineFrameT = z.infer<typeof PrimaryOfflineFrame>
+
 export const RoomControl = z.union([
   PhoneJoinIn, PhoneJoinClose,
+  PrimaryStatusFrame, PrimaryOfflineFrame,
   z.object({ challenge: z.string(), ts: z.number() }),
   z.object({ login_ok: z.literal(true) }),
   z.object({ push_result: z.object({ device: Device, ok: z.boolean(), code: z.string(), ref: Ref.optional() }) }),

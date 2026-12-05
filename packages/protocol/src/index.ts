@@ -30,8 +30,9 @@ export type { MatterKindT, MatterStateT, MatterOriginT, DeviceRowT, ChatAttachme
 export {
   base32Lower, RELAY_ID_RE, RELAY_SUBPROTOCOL, relayIdProtocol, relayIdFromPub, relayKeyPair, relayLoginMessage, isStrictEd25519PublicKey,
   signRelayLogin, signAccountJoin, verifyRelayLogin, RELAY_ERRORS, PushPlatform, pushTokenValid, PUSH_SEALED_MAX_CHARS, DaemonControl, RoomControl,
+  HubRole, relayEpochValid, PrimaryStatusFrame, PrimaryOfflineFrame,
 } from './relay'
-export type { RelayError, PushPlatformT, DaemonControlT, RoomControlT } from './relay'
+export type { RelayError, PushPlatformT, DaemonControlT, RoomControlT, HubRoleT, RelayLoginOpts, PrimaryStatusFrameT, PrimaryOfflineFrameT } from './relay'
 export { pairCheckCode, PAIR_CHECK_ALPHABET, PAIR_CHECK_RE } from './pair-check'
 export { HomeTopic, ApprovalItem, ApprovalsTopic, AgentsTopic, MatterTopic } from './topics'
 export type { HomeTopicT, ApprovalItemT, AgentsTopicT, MatterTopicT } from './topics'
