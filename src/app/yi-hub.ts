@@ -95,7 +95,7 @@ function outboxToResult(item: YiOutboxItem): HubResult {
 
 export function createYiHub(opts: YiHubOpts = {}): YiHub {
   const graceMs = clampDelay(opts.reconnectGraceMs ?? 0)
-  const defaultCooldownMs = Math.max(0, opts.seatCooldownMs ?? 60_000)
+  const configuredCooldownMs = Math.max(0, opts.seatCooldownMs ?? 60_000)
   const now = opts.now ?? (() => Date.now())
   const hands = new Map<string, HandState>()
   const pending = new Map<number, Pending>()
@@ -169,7 +169,7 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
   }
 
   function markSeatCooldown(seatId: string, ms?: number): void {
-    cooldowns.set(seatId, now() + Math.max(0, ms ?? defaultCooldownMs))
+    cooldowns.set(seatId, now() + Math.max(0, ms ?? configuredCooldownMs))
   }
 
   return {
