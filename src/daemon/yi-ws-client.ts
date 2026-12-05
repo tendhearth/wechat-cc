@@ -24,13 +24,23 @@ export function createYiWsClient(opts: YiWsClientOpts): YiWsClient {
 
   function connect(): void {
     if (stopped) return
-    ws = new WebSocket(opts.brainUrl)
-    ws.onopen = () => { backoff = 1000; ws!.send(hand.helloFrame()) }
+    const sock = new WebSocket(opts.brainUrl)
+    ws = sock
+    ws.onopen = () => {
+      backoff = 1000
+      // Unsolicited frames (task/progress) go out on this live socket.
+      hand.setOutbound((frame) => { try { sock.send(frame) } catch { /* closed */ } })
+      sock.send(hand.helloFrame())
+    }
     ws.onmessage = async (ev) => {
       const out = await hand.onMessage(String(ev.data))
+      // `ws` (not the socket that delivered the request): a result that finishes
+      // after a reconnect goes out on the new socket; while down it stays in the
+      // hand's outbox and is replayed in the next initialize.
       for (const frame of out) { try { ws?.send(frame) } catch { /* closed */ } }
     }
     ws.onclose = () => {
+      hand.setOutbound(null)
       ws = null
       if (stopped) return
       opts.log?.(`yi: disconnected from ${opts.brainUrl}, retry in ${backoff}ms`)

@@ -325,7 +325,7 @@ export function bootstrapModules(outer: { needs?: readonly string[]; lazy?: read
       })
     }),
     // 乙 v2 — ./wire-yi.ts。
-    liftModule({ name: 'yi', needs: ['boot-base', 'boot-core'] }, (up) => yiModule(base(up).configuredAgent, { a2aRegistry: core(up).a2aRegistry, dispatchDelegate: core(up).dispatchDelegate })),
+    liftModule({ name: 'yi', needs: ['boot-base', 'boot-core'] }, (up) => yiModule(base(up).configuredAgent, { a2aRegistry: core(up).a2aRegistry, dispatchDelegate: core(up).dispatchDelegate, stateDir: base(up).deps.stateDir })),
     {
       name: 'bootstrap',
       needs: ['boot-base', 'boot-core'],

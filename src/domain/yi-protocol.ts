@@ -42,3 +42,148 @@ export function parseMessage(raw: string | Buffer): YiParsed {
   if (typeof m.method === 'string') return { kind: 'notification', method: m.method, params: m.params }
   return { kind: 'malformed' }
 }
+
+// ─── 乙 v3 — durable hand / seat routing / progress (pure types + parsers) ────
+//
+// v3 additions ride on the same JSON-RPC wire, all optional (a v2 peer simply
+// omits / ignores them):
+//   - `initialize` params gain { seats?, platform?, inFlightTaskIds?, completedOutbox? }
+//   - `task/dispatch` params gain { seatId?, provider? }
+//   - notification `task/progress` (hand → brain) params YiProgressEvent
+//   - notification `task/ack`      (brain → hand) params { taskIds }
+// Parsers below are total: garbage in ⇒ null / dropped entries, never throw.
+
+export interface YiSeatDescriptor { seatId: string; provider: string; egressTag?: string }
+
+export type YiErrorKind = 'auth_error' | 'rate_limited' | 'quota_exceeded' | 'execution_error'
+export const YI_ERROR_KINDS: readonly YiErrorKind[] = ['auth_error', 'rate_limited', 'quota_exceeded', 'execution_error']
+
+export interface YiOutboxItem {
+  taskId: string
+  requestId?: number
+  ok: boolean
+  response?: string
+  reason?: string
+  errorKind?: YiErrorKind
+  completedAt: number
+}
+
+export type YiProgressKind = 'step' | 'diff' | 'artifact' | 'approval_needed'
+export const YI_PROGRESS_KINDS: readonly YiProgressKind[] = ['step', 'diff', 'artifact', 'approval_needed']
+
+export interface YiProgressEvent {
+  taskId: string
+  seq: number
+  kind: YiProgressKind
+  summary: string
+  data?: Record<string, unknown>
+}
+
+export type YiPlatform = 'darwin' | 'linux' | 'win32'
+export const YI_PLATFORMS: readonly YiPlatform[] = ['darwin', 'linux', 'win32']
+
+export interface YiHandDescriptor {
+  handId: string
+  capabilities: string[]
+  seats?: YiSeatDescriptor[]
+  platform?: YiPlatform
+}
+
+/** What a (re)connecting hand reports about itself in `initialize`. */
+export interface YiReconcileInfo {
+  capabilities?: string[]
+  seats?: YiSeatDescriptor[]
+  platform?: YiPlatform
+  inFlightTaskIds?: string[]
+  completedOutbox?: YiOutboxItem[]
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v)
+}
+function nonEmptyString(v: unknown): v is string {
+  return typeof v === 'string' && v.length > 0
+}
+function stringArray(v: unknown): string[] | undefined {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined
+}
+
+export function isYiErrorKind(v: unknown): v is YiErrorKind {
+  return typeof v === 'string' && (YI_ERROR_KINDS as readonly string[]).includes(v)
+}
+export function isYiPlatform(v: unknown): v is YiPlatform {
+  return typeof v === 'string' && (YI_PLATFORMS as readonly string[]).includes(v)
+}
+
+export function parseSeatDescriptor(v: unknown): YiSeatDescriptor | null {
+  if (!isRecord(v) || !nonEmptyString(v.seatId) || !nonEmptyString(v.provider)) return null
+  return { seatId: v.seatId, provider: v.provider, ...(nonEmptyString(v.egressTag) ? { egressTag: v.egressTag } : {}) }
+}
+
+export function parseSeatList(v: unknown): YiSeatDescriptor[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  return v.map(parseSeatDescriptor).filter((s): s is YiSeatDescriptor => s !== null)
+}
+
+export function parseOutboxItem(v: unknown): YiOutboxItem | null {
+  if (!isRecord(v) || !nonEmptyString(v.taskId) || typeof v.ok !== 'boolean') return null
+  const completedAt = typeof v.completedAt === 'number' && Number.isFinite(v.completedAt) ? v.completedAt : 0
+  return {
+    taskId: v.taskId,
+    ...(typeof v.requestId === 'number' && Number.isFinite(v.requestId) ? { requestId: v.requestId } : {}),
+    ok: v.ok,
+    ...(typeof v.response === 'string' ? { response: v.response } : {}),
+    ...(typeof v.reason === 'string' ? { reason: v.reason } : {}),
+    ...(isYiErrorKind(v.errorKind) ? { errorKind: v.errorKind } : {}),
+    completedAt,
+  }
+}
+
+export function parseOutboxList(v: unknown): YiOutboxItem[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  return v.map(parseOutboxItem).filter((s): s is YiOutboxItem => s !== null)
+}
+
+export function parseProgressEvent(v: unknown): YiProgressEvent | null {
+  if (!isRecord(v) || !nonEmptyString(v.taskId)) return null
+  if (typeof v.seq !== 'number' || !Number.isFinite(v.seq)) return null
+  if (typeof v.kind !== 'string' || !(YI_PROGRESS_KINDS as readonly string[]).includes(v.kind)) return null
+  if (typeof v.summary !== 'string') return null
+  return {
+    taskId: v.taskId, seq: v.seq, kind: v.kind as YiProgressKind, summary: v.summary,
+    ...(isRecord(v.data) ? { data: v.data } : {}),
+  }
+}
+
+export function parseHandDescriptor(v: unknown): YiHandDescriptor | null {
+  if (!isRecord(v) || !nonEmptyString(v.handId)) return null
+  const seats = parseSeatList(v.seats)
+  return {
+    handId: v.handId,
+    capabilities: stringArray(v.capabilities) ?? [],
+    ...(seats ? { seats } : {}),
+    ...(isYiPlatform(v.platform) ? { platform: v.platform } : {}),
+  }
+}
+
+/** Pull the v3 reconcile fields out of `initialize` params; absent fields stay absent. */
+export function parseReconcileInfo(v: unknown): YiReconcileInfo {
+  if (!isRecord(v)) return {}
+  const capabilities = stringArray(v.capabilities)
+  const seats = parseSeatList(v.seats)
+  const inFlightTaskIds = stringArray(v.inFlightTaskIds)
+  const completedOutbox = parseOutboxList(v.completedOutbox)
+  return {
+    ...(capabilities ? { capabilities } : {}),
+    ...(seats ? { seats } : {}),
+    ...(isYiPlatform(v.platform) ? { platform: v.platform } : {}),
+    ...(inFlightTaskIds ? { inFlightTaskIds } : {}),
+    ...(completedOutbox ? { completedOutbox } : {}),
+  }
+}
+
+/** `task/ack` params ⇒ the acked taskIds (empty on garbage). */
+export function parseAckTaskIds(v: unknown): string[] {
+  if (!isRecord(v)) return []
+  return (stringArray(v.taskIds) ?? []).filter((s) => s.length > 0)
+}

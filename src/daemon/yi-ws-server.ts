@@ -5,7 +5,7 @@
  * only — this is the brain's rendezvous (later: behind a cloudflared tunnel).
  */
 import type { YiHub } from '../app/yi-hub'
-import { buildError, buildResponse, parseMessage } from '../domain/yi-protocol'
+import { buildError, buildResponse, parseMessage, parseReconcileInfo } from '../domain/yi-protocol'
 
 export interface YiWsServerOpts {
   host: string
@@ -62,6 +62,10 @@ export function createYiWsServer(opts: YiWsServerOpts): YiWsServer {
                   ws.data.send = send
                   opts.hub.attach(p.handId, send)
                   ws.send(buildResponse(msg.id, { sessionId: `s_${p.handId}` }))
+                  // v3: capabilities / seats / platform + replay of results the
+                  // hand finished while disconnected (absent fields from a v2 hand
+                  // are simply absent).
+                  opts.hub.reconcileHand(p.handId, parseReconcileInfo(msg.params))
                 } else {
                   ws.send(buildError(msg.kind === 'request' ? msg.id : null, -32600, 'unauthorized'))
                   ws.close()
