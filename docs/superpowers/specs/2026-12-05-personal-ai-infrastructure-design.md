@@ -1,0 +1,116 @@
+# Tendhearth CC — 个人 AI 基础设施（Personal AI Infrastructure）架构规格书
+
+> 日期：2026-12-05 · 基线：`origin/dev` (`8d38f60c4`) · 状态：Wave 1 落地中
+>
+> 本文衔接 [Tendhearth 账号设计稿](2026-11-28-tendhearth-account-design.md)（`account.tendhearth.com` 解决「名片与通讯录」）与 [持续目标设计稿](2026-11-30-standing-goals-design.md)（`standing-goals` 解决后台持续推进），补齐最后两块基础设施拼图：**① 个人记忆与主权资产加密容灾 + 24h 主备 Hub 防脑裂**；**② 乙 v3 跨设备断线自治算力网（零 VPN 门槛）**。
+
+---
+
+## 1. 核心定位与设计边界
+
+1. **Tendhearth CC 是唯一核心产品，个人记忆与任务状态是最高主权资产**：模型、订阅账号、CLI、单台机器与网络服务均可随时替换；个人记忆、技能、项目历史和任务状态永远由用户自己掌控。
+2. **零外部网络强绑定（BX / Tailscale 一律可选，不强求）**：
+   - 普通用户无需安装 Tailscale、无需自建代理、无需公网 IP：所有跨设备互联默认复用 CC 现有的 `@wechat-cc/protocol` v2 端到端加密通道经盲转中继（`relay.tendhearth.com`）通信，中继只见密文。
+   - 技术用户若本机已具备 LAN / Tailscale 东西向内网，或已通过 BX / 其它方案固定出口，系统自动探测直连快车道，CC 内核不强依赖任何第三方网络产品。
+3. **「人的日用终端」与「AI 的常驻算力舱」物理分离**：
+   - 不在随时合盖休眠、切 Wi-Fi、混杂日常浏览器的笔记本内核里硬扛 24h 高风控 Agent；
+   - 账号与固定出口绑定为不可拆分的 **`CredentialSeat`（座位）**，任务可跨机器沿 Git 检查点迁移，账号凭证绝不跨出口裸奔。
+4. **单机默认行为 100% 兼容**：单台电脑的普通用户继续默认 `Hub + InProcessHand` 合一运行，零额外配置、零概念负担。
+
+---
+
+## 2. 总体拓扑（Hub-and-Spoke + 三维正交网络）
+
+```text
+           [ 手机微信 · Tendhearth CC 原生 App · 桌面端 · 网页 ]
+                                    │
+          ┌─────────────────────────┴─────────────────────────┐
+          ▼ (默认：零安装 E2E 盲转中继)                          ▼ (可选：LAN / Tailscale 直连)
+    [ relay.tendhearth.com ]                          [ 局域网 / Tailscale 100.x ]
+    (CF Durable Object Room · 世代号仲裁)
+          └─────────────────────────┬─────────────────────────┘
+                                    ▼
+       ╔═════════════════════════════════════════════════════════╗
+       ║       CC Hub（单主 + 温备，共享集群身份 + Epoch 租约）     ║
+       ║  · 个人资产加密热备 (Sovereign Continuity Bundle)        ║
+       ║  · 分级接管 (App 90s 快切 / 微信 20min 或确认慢切)       ║
+       ║  · 意图路由 / Matters / Standing Goals / authorize()     ║
+       ╚════════════════════════════╤════════════════════════════╝
+                                    │ (乙 v3：E2E 中继流 / 直连 WS · 本地 Outbox)
+           ┌────────────────────────┼────────────────────────┐
+           ▼                        ▼                        ▼
+   [ Hand: 海外 Linux VPS ]  [ Hand: 家里 Mac mini ]  [ Hand: 本地 GPU / 第二台电脑 ]
+   · tags: linux,claude,codex · tags: macos,xcode,ios  · tags: gpu,local-llm
+   · 原生纯净海外 IP           · 挂载 devicekit MCP      · 隐私模型本地推理
+```
+
+---
+
+## 3. 子系统一：个人主权资产加密包（Sovereign Continuity Bundle）
+
+弥补 2026-11-28 账号设计稿留下的「电脑丢了/挂了无法恢复」缺口，基于现有 `src/lib/backup.ts`（`VACUUM INTO` 热快照）构建可安全离开本机的端到端加密包。
+
+### 3.1 资产分类规则（`src/domain/continuity-policy.ts`）
+- **纳入导出**：
+  - `wechat-cc.db`（主库：对话、记忆表、事项、事实、定时任务）与 `knowledge/graph.db`（经 `VACUUM INTO` 在线一致性快照）；
+  - `memory/` 与 `memory-archive/`；
+  - `CONFIG_JSON_ALLOWLIST` 业务配置；
+  - **可选集群连续性切片（`includeClusterIdentity: true`）**：`relay-identity.json`、`settings-devices.json`（仅在 AEAD 加密包内显式启用，用于备 Hub 无缝承接已配对手机，免重扫码）。
+- **永久禁止导出（`NEVER_EXPORT_FILES`）**：
+  - `daemon.env`（宿主机绑定的模型 API Key / Seat 凭据——防止误迁到异地出口触发封号）；
+  - `internal-api-info.json`（本机回环令牌）、`daemon.lock`、可重建的 `knowledge/semantic.db` 与 `plugin-data/`。
+
+### 3.2 加密封装与防回滚（`src/adapters/continuity/sealed-bundle.ts`）
+- **密钥派生**：由用户 32 字节主同步密钥 + 随机 32 字节 Salt 经 `HKDF-SHA256(..., "tendhearth/continuity/v1/seal")` 派生 32 字节 AES-256-GCM 密钥。
+- **AAD 绑定**：规范化 JSON 头 `{ v: 1, clusterId, epoch, createdAt, includesClusterIdentity }` 作为 GCM Additional Authenticated Data——篡改 `epoch` 或 `clusterId` 直接鉴权失败。
+- **单调世代水位线（`continuity-epoch.json`）**：恢复前强校验 `incomingEpoch >= currentEpoch`（除非显式 `force: true`），阻止旧快照覆盖新状态；恢复前先做 `daemonRunning` 拒绝检查并保留 `restore-undo-*` 可逆备份。
+
+---
+
+## 4. 子系统二：24h 主备 `CC Hub` 世代防脑裂与分级接管
+
+利用现有 `apps/relay/src/room.ts`（Cloudflare Durable Object `Room`）作为全球单线程强一致的轻量仲裁点，零外部数据库依赖。
+
+### 4.1 中继世代登录协议（`packages/protocol/src/relay.ts` + `apps/relay/src/room.ts`）
+- **完全向后兼容**：现有单机 daemon 不传 `epoch` 时，签名原文仍为 `wechat-cc/relay/v2/login:<challenge>:<daemonId>`，在未启用主备（`hub_epoch === 0`）的房间内行为逐字节不变。
+- **启用主备后**：
+  - 签名绑定世代与角色：`wechat-cc/relay/v2/login-epoch:<challenge>:<daemonId>:<epoch>:<hubRole>`（`hubRole: 'primary' | 'standby'`）；
+  - **`primary` 登录**：若 `epoch < storedEpoch`，房间直接拒绝并返回 `{ error: 'epoch_stale' }`（关闭码 `4009`），**不踢掉当前主节点**；若 `epoch >= storedEpoch`，持久化新 `hub_epoch` 并成为唯一活跃主节点，向所有在线 `standby` 推送 `{ primary_status: { online: true, epoch } }`。
+  - **`standby` 登录**：不抢占活跃主节点、不接管手机流；当活跃主节点断线且无其它主节点在线时，房间向 `standby` 推送 `{ primary_offline: { epoch, at } }`。
+
+### 4.2 Hub 侧分级接管协调器（`src/app/hub-failover.ts`）
+- **防脑裂自封（Fencing）**：任何 `primary` 收到 `epoch_stale` 立即切入 `fenced` 状态并调用 `stopPrimaryDuties()`（立刻停止微信轮询、定时任务与状态写入）。
+- **分级接管策略（`decideGradedFailover`）**：
+  - **CC App / 网页 / 任务调度**：主节点持续失联 **≥ 90 秒**，备机自动拉取最新加密快照恢复并以 `epoch + 1` 接管（零第三方封号风险，手机无感重连）。
+  - **微信 `ilink` 通道**：主节点持续失联 **≥ 20 分钟** 或**收到主人在 App 内的显式确认**才在备机拉起，避免家庭宽带半夜 PPPoE 重拨 2 分钟引发微信账号跨国瞬移风控。
+
+---
+
+## 5. 子系统三：乙 v3（Durable `Hub ↔ Hand` 算力网）
+
+将现有 `src/app/yi-hub.ts` / `yi-hand.ts` 从「断网即失败的裸 WS RPC」升级为断线自治、能力路由、零 VPN 门槛的跨机执行网。
+
+1. **断线宽限期与 Outbox 重放（`yi-hub.ts` / `yi-hand.ts` / `adapters/yi-outbox/`）**：
+   - `createYiHub({ reconnectGraceMs })`（默认 `0` 保持老测试兼容；生产配置 `120_000ms`）：Hand 断线后进入宽限期而非立即判 `hand_offline`。
+   - Hand 按 `taskId` 幂等去重，将已完结未确认结果持久化到 `<stateDir>/yi-hand-outbox.json`（走 `writeJsonAtomic`）；重连握手携带 `inFlightTaskIds` 与 `completedOutbox`，Hub 收到后直接结算或延长租约并回发 `task/ack`。
+2. **流式进度回传**：Hand 在执行中经 `task/progress` 持续上报 `step / diff / artifact / approval_needed`。
+3. **能力标签与 `CredentialSeat` 出口绑定路由（`src/domain/yi-routing.ts`）**：
+   - 按 `requiredCapabilities`（如 `['macos', 'xcode', 'devicekit-ios']`）筛选可用 Hand；
+   - 每个 `seatId` 严锁在所属 Hand 及其固定出口；遇到 `auth_error / rate_limited / quota_exceeded` 时对该 Seat 触发冷却，自动切换到同一任务分支上的备用健康 Seat，绝不把原账号挪去异地出口重试。
+4. **传输无关 + 零 VPN 穿透（`src/daemon/yi-stream-transport.ts`）**：
+   - 抽象双工帧流 `YiFrameStream`：优先探测直连（LAN / Tailscale WS），不可达时自动经 `@wechat-cc/protocol` v2 加密中继流连接，对普通用户零网络配置要求。
+
+---
+
+## 6. 渐进式用户路径与演进路线
+
+| 阶段 | 面向用户 | 运行形态 | 依赖外部网络 |
+|---|---|---|---|
+| Tier 0 | 纯手机普通用户 | 单租户托管沙盒（内置 CC） | 无 |
+| Tier 1 | 单电脑普通用户（当前默认） | `Hub + InProcessHand` 单机合一 + 盲转中继 | 无 |
+| Tier 2 | 多设备进阶用户 | 家里第二台电脑扫码作为 `Hand` 经中继加入 | 无 |
+| Tier 3 | 技术用户 / 极客集群 | 主备 Hub + 国内外 VPS/Mini/GPU + 可选 Tailscale/BX | 可选加速 |
+
+- **Wave 1（本次落地）**：Sovereign Continuity Bundle + Relay `Room` Epoch Fencing + `hub-failover` 协调器 + 乙 v3 断线自治/能力座位路由/双工中继传输层 + 全套单测与守卫回归。
+- **Wave 2**：将 `continuity` 快照同步接入 R2/S3 定时推送与 `wechat-cc backup --sealed` CLI 入口；把 `yi-stream-transport` 接入桌面端「添加第二台电脑」扫码 UI。
+- **Wave 3**：在 `homes-mac-mini`（主）+ 海外 VPS（备 + Coding Hand）上完成真机「合盖 + 拔网线」端到端演练。
