@@ -1,17 +1,47 @@
 /**
- * 乙 v2 BRAIN hub — tracks connected hands and dispatches tasks to them over
+ * 乙 BRAIN hub — tracks connected hands and dispatches tasks to them over
  * the persistent channel, correlating each task/dispatch request with its
  * JSON-RPC response by id. Transport-agnostic: a hand is "attached" with a
  * send(raw) callback; the I/O layer feeds inbound frames via onMessage().
+ *
+ * v3 (durable hand), all opt-in so v2 behaviour is unchanged by default:
+ *  - `reconnectGraceMs > 0`: a detached hand's in-flight tasks are NOT failed at
+ *    once; they survive a per-hand grace window. When the hand re-attaches and
+ *    reports `reconcileHand(...)`, results it finished while offline
+ *    (`completedOutbox`) settle immediately (and are acked with `task/ack`),
+ *    tasks it still runs (`inFlightTaskIds`) stay pending without re-dispatch,
+ *    and tasks it has never heard of settle as `hand_offline`. Grace expires ⇒
+ *    `hand_offline` as in v2. Default 0 = v2 semantics.
+ *  - `task/progress` notifications from the owning hand ⇒ `onProgress` listeners.
+ *  - capability / seat routing (`dispatchByCapability`, domain/yi-routing) with one
+ *    automatic retry on a backup seat after a seat-level failure (the failed seat
+ *    is cooled down first; a pinned seat is never migrated).
  */
-import { buildRequest, parseMessage } from '../domain/yi-protocol'
+import {
+  buildNotification, buildRequest, isYiErrorKind, parseMessage, parseProgressEvent,
+  type YiErrorKind, type YiHandDescriptor, type YiOutboxItem, type YiProgressEvent, type YiReconcileInfo,
+} from '../domain/yi-protocol'
+import {
+  isSeatFailoverReason, selectHandAndSeat, type YiHandCandidate, type YiRouteRequest,
+} from '../domain/yi-routing'
+import { randomUUID } from '../lib/random'
 import type { ExecResult } from '../ports/a2a'
 
 /** `peer` 省略 ⇒ 由**手那一侧**决定用哪个 agent —— 只有那台机器知道自己装了
- *  什么。大脑仍可显式指定(「让 win 用 codex 跑」)。见 delegate.ts。 */
-export interface YiDispatch { peer?: 'claude' | 'codex'; prompt: string; cwd?: string }
+ *  什么。大脑仍可显式指定(「让 win 用 codex 跑」)。见 delegate.ts。
+ *  v3:`seatId` / `provider` 由路由(dispatchByCapability)填,指定手上哪个席位跑。 */
+export interface YiDispatch { peer?: 'claude' | 'codex'; prompt: string; cwd?: string; seatId?: string; provider?: string }
 
-interface Pending { handId: string; resolve: (r: ExecResult) => void; timer: ReturnType<typeof setTimeout> }
+export interface YiHubOpts {
+  /** Keep a detached hand's in-flight tasks alive this long awaiting reconnect. Default 0 (v2: fail at once). */
+  reconnectGraceMs?: number
+  /** Default cooldown for `markSeatCooldown` without an explicit ms. Default 60s. */
+  seatCooldownMs?: number
+  now?: () => number
+}
+
+export type YiDispatchByCapability = YiRouteRequest & { prompt: string; cwd?: string }
+export type YiRoutedResult = ExecResult & { handId?: string; seatId?: string }
 
 export interface YiHub {
   attach(handId: string, send: (raw: string) => void): void
@@ -19,15 +49,66 @@ export interface YiHub {
   isConnected(handId: string): boolean
   onMessage(handId: string, raw: string): void
   dispatchTask(handId: string, task: YiDispatch, timeoutMs: number): Promise<ExecResult>
+  /** After (re)attach: record what the hand reports in `initialize` and reconcile in-flight tasks. */
+  reconcileHand(handId: string, info: YiReconcileInfo): void
+  onProgress(cb: (handId: string, ev: YiProgressEvent) => void): () => void
+  listHands(): YiHandCandidate[]
+  markSeatCooldown(seatId: string, ms?: number): void
+  dispatchByCapability(req: YiDispatchByCapability, timeoutMs: number): Promise<YiRoutedResult>
+  /** Shutdown: cancel grace timers (their tasks settle `hand_offline`); later detaches fail at once. */
+  dispose(): void
 }
 
-export function createYiHub(): YiHub {
-  const conns = new Map<string, (raw: string) => void>()
+const MAX_TIMER_MS = 0x7fffffff
+function clampDelay(ms: number): number {
+  if (!Number.isFinite(ms) || ms < 0) return 0
+  return Math.min(ms, MAX_TIMER_MS)
+}
+
+type HubResult = ExecResult & { errorKind?: YiErrorKind }
+
+interface Pending {
+  handId: string
+  taskId: string
+  /** Connection generation the dispatch went out on. */
+  gen: number
+  resolve: (r: HubResult) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
+interface HandState {
+  send?: (raw: string) => void
+  descriptor: YiHandDescriptor
+  gen: number
+  reconnecting: boolean
+  graceTimer?: ReturnType<typeof setTimeout>
+}
+
+function toExec(r: HubResult): ExecResult {
+  return r.ok ? { ok: true, response: r.response } : { ok: false, reason: r.reason }
+}
+
+function outboxToResult(item: YiOutboxItem): HubResult {
+  if (item.ok) return { ok: true, response: item.response ?? '' }
+  return { ok: false, reason: item.reason ?? item.errorKind ?? 'unknown', ...(item.errorKind ? { errorKind: item.errorKind } : {}) }
+}
+
+export function createYiHub(opts: YiHubOpts = {}): YiHub {
+  const graceMs = clampDelay(opts.reconnectGraceMs ?? 0)
+  const defaultCooldownMs = Math.max(0, opts.seatCooldownMs ?? 60_000)
+  const now = opts.now ?? (() => Date.now())
+  const hands = new Map<string, HandState>()
   const pending = new Map<number, Pending>()
+  const cooldowns = new Map<string, number>()
+  const progressListeners = new Set<(handId: string, ev: YiProgressEvent) => void>()
+  // taskIds must not repeat across brain restarts: a durable hand replays its
+  // outbox by taskId, so a reused `t1` would be answered with a stale result.
+  const epoch = randomUUID().slice(0, 8)
   let nextId = 1
   let nextTask = 1
+  let disposed = false
 
-  function settle(id: number, r: ExecResult): void {
+  function settle(id: number, r: HubResult): void {
     const p = pending.get(id)
     if (!p) return
     clearTimeout(p.timer)
@@ -35,19 +116,123 @@ export function createYiHub(): YiHub {
     p.resolve(r)
   }
 
+  function settleHand(handId: string, reason: string, filter: (p: Pending) => boolean = () => true): void {
+    for (const [id, p] of pending) {
+      if (p.handId === handId && filter(p)) settle(id, { ok: false, reason })
+    }
+  }
+
+  function clearGrace(state: HandState): void {
+    if (state.graceTimer !== undefined) { clearTimeout(state.graceTimer); state.graceTimer = undefined }
+  }
+
+  function sendTo(handId: string, raw: string): void {
+    const send = hands.get(handId)?.send
+    if (!send) return
+    try { send(raw) } catch { /* closed — the hand re-reports on reconnect */ }
+  }
+
+  function ack(handId: string, taskIds: string[]): void {
+    if (taskIds.length > 0) sendTo(handId, buildNotification('task/ack', { taskIds }))
+  }
+
+  function listHands(): YiHandCandidate[] {
+    return [...hands.values()].map((s) => ({
+      ...s.descriptor,
+      capabilities: [...s.descriptor.capabilities],
+      ...(s.descriptor.seats ? { seats: s.descriptor.seats.map((x) => ({ ...x })) } : {}),
+      connected: s.send !== undefined,
+      ...(s.reconnecting ? { reconnecting: true } : {}),
+    }))
+  }
+
+  function dispatchInternal(handId: string, task: YiDispatch, timeoutMs: number): Promise<HubResult> {
+    const state = hands.get(handId)
+    const send = state?.send
+    if (!state || !send) return Promise.resolve<HubResult>({ ok: false, reason: 'hand_offline' })
+    const id = nextId++
+    const taskId = `t${epoch}-${nextTask++}`
+    return new Promise<HubResult>((resolve) => {
+      const timer = setTimeout(() => settle(id, { ok: false, reason: 'timeout' }), clampDelay(timeoutMs))
+      pending.set(id, { handId, taskId, gen: state.gen, resolve, timer })
+      try {
+        send(buildRequest(id, 'task/dispatch', {
+          taskId, peer: task.peer, prompt: task.prompt,
+          ...(task.cwd ? { cwd: task.cwd } : {}),
+          ...(task.seatId ? { seatId: task.seatId } : {}),
+          ...(task.provider ? { provider: task.provider } : {}),
+        }))
+      } catch (err) {
+        settle(id, { ok: false, reason: err instanceof Error ? err.message : String(err) })
+      }
+    })
+  }
+
+  function markSeatCooldown(seatId: string, ms?: number): void {
+    cooldowns.set(seatId, now() + Math.max(0, ms ?? defaultCooldownMs))
+  }
+
   return {
-    attach(handId, send) { conns.set(handId, send) },
+    attach(handId, send) {
+      let state = hands.get(handId)
+      if (!state) { state = { descriptor: { handId, capabilities: [] }, gen: 0, reconnecting: false }; hands.set(handId, state) }
+      clearGrace(state)
+      state.send = send
+      state.gen++
+      state.reconnecting = false
+    },
     detach(handId, send?) {
+      const state = hands.get(handId)
       // If a specific send fn is provided, only evict the slot if the caller
       // still owns it (guard against stale-socket close evicting a newer attach).
-      if (send !== undefined && conns.get(handId) !== send) return
-      conns.delete(handId)
-      // Settle all in-flight tasks for this hand immediately as hand_offline.
-      for (const [id, p] of pending) {
-        if (p.handId === handId) settle(id, { ok: false, reason: 'hand_offline' })
+      if (!state || state.send === undefined) return
+      if (send !== undefined && state.send !== send) return
+      state.send = undefined
+      if (graceMs <= 0 || disposed) {
+        // v2: settle all in-flight tasks for this hand immediately as hand_offline.
+        state.reconnecting = false
+        settleHand(handId, 'hand_offline')
+        return
+      }
+      // v3: give the hand a grace window to come back and reconcile.
+      state.reconnecting = true
+      clearGrace(state)
+      state.graceTimer = setTimeout(() => {
+        state.graceTimer = undefined
+        state.reconnecting = false
+        if (state.send === undefined) settleHand(handId, 'hand_offline')
+      }, graceMs)
+    },
+    isConnected(handId) { return hands.get(handId)?.send !== undefined },
+    reconcileHand(handId, info) {
+      const state = hands.get(handId)
+      if (!state) return
+      clearGrace(state)
+      state.reconnecting = false
+      state.descriptor = {
+        handId,
+        capabilities: info.capabilities ? [...info.capabilities] : state.descriptor.capabilities,
+        ...(info.seats ? { seats: info.seats.map((s) => ({ ...s })) } : state.descriptor.seats ? { seats: state.descriptor.seats } : {}),
+        ...(info.platform ? { platform: info.platform } : state.descriptor.platform ? { platform: state.descriptor.platform } : {}),
+      }
+      const outbox = info.completedOutbox ?? []
+      const done = new Set<string>()
+      for (const item of outbox) {
+        done.add(item.taskId)
+        for (const [id, p] of pending) {
+          if (p.handId === handId && p.taskId === item.taskId) settle(id, outboxToResult(item))
+        }
+      }
+      // Ack everything the hand reported — known or not — so it can drop it.
+      ack(handId, [...done])
+      if (info.inFlightTaskIds) {
+        // A v3 hand told us exactly what it still runs: tasks sent on an older
+        // connection that it neither runs nor finished never reached it (or died
+        // with a hand restart). Fail them now instead of waiting for the timeout.
+        const alive = new Set(info.inFlightTaskIds)
+        settleHand(handId, 'hand_offline', (p) => p.gen < state.gen && !alive.has(p.taskId) && !done.has(p.taskId))
       }
     },
-    isConnected(handId) { return conns.has(handId) },
     onMessage(handId, raw) {
       const msg = parseMessage(raw)
       // Only the hand that OWNS a pending request may settle it. nextId is a
@@ -57,30 +242,74 @@ export function createYiHub(): YiHub {
       const ownsPending = (id: unknown): id is number =>
         typeof id === 'number' && pending.get(id)?.handId === handId
       if (msg.kind === 'response') {
-        if (!ownsPending(msg.id)) return
-        const res = msg.result as { ok?: boolean; response?: unknown; reason?: unknown }
-        settle(msg.id, res && res.ok
-          ? { ok: true, response: String(res.response ?? '') }
-          : { ok: false, reason: String(res?.reason ?? 'unknown') })
+        const res = msg.result as { taskId?: unknown; ok?: boolean; response?: unknown; reason?: unknown; errorKind?: unknown } | null
+        if (ownsPending(msg.id)) {
+          const errorKind = isYiErrorKind(res?.errorKind) ? res.errorKind : undefined
+          settle(msg.id, res && res.ok
+            ? { ok: true, response: String(res.response ?? '') }
+            : { ok: false, reason: String(res?.reason ?? errorKind ?? 'unknown'), ...(errorKind ? { errorKind } : {}) })
+        }
+        // The hand keeps un-acked results in its outbox; tell it this one landed.
+        if (res && typeof res.taskId === 'string' && res.taskId) ack(handId, [res.taskId])
       } else if (msg.kind === 'error') {
         if (!ownsPending(msg.id)) return
         settle(msg.id, { ok: false, reason: msg.error.message })
+      } else if (msg.kind === 'notification' && msg.method === 'task/progress') {
+        const ev = parseProgressEvent(msg.params)
+        if (!ev) return
+        // Same ownership rule: progress only for a task this hand is running.
+        let owned = false
+        for (const p of pending.values()) if (p.handId === handId && p.taskId === ev.taskId) { owned = true; break }
+        if (!owned) return
+        for (const cb of progressListeners) { try { cb(handId, ev) } catch { /* listener bug must not break the hub */ } }
       }
     },
-    dispatchTask(handId, task, timeoutMs) {
-      const send = conns.get(handId)
-      if (!send) return Promise.resolve<ExecResult>({ ok: false, reason: 'hand_offline' })
-      const id = nextId++
-      const taskId = `t${nextTask++}`
-      return new Promise<ExecResult>((resolve) => {
-        const timer = setTimeout(() => settle(id, { ok: false, reason: 'timeout' }), timeoutMs)
-        pending.set(id, { handId, resolve, timer })
-        try {
-          send(buildRequest(id, 'task/dispatch', { taskId, peer: task.peer, prompt: task.prompt, ...(task.cwd ? { cwd: task.cwd } : {}) }))
-        } catch (err) {
-          settle(id, { ok: false, reason: err instanceof Error ? err.message : String(err) })
-        }
+    async dispatchTask(handId, task, timeoutMs) {
+      return toExec(await dispatchInternal(handId, task, timeoutMs))
+    },
+    onProgress(cb) {
+      progressListeners.add(cb)
+      return () => { progressListeners.delete(cb) }
+    },
+    listHands,
+    markSeatCooldown,
+    async dispatchByCapability(req, timeoutMs) {
+      const { prompt, cwd, ...route } = req
+      const attempt = async (r: YiRouteRequest) => {
+        const choice = selectHandAndSeat(listHands(), r, { nowMs: now(), cooldowns })
+        if (!choice) return null
+        const peer = choice.provider === 'claude' || choice.provider === 'codex' ? choice.provider : undefined
+        const res = await dispatchInternal(choice.handId, {
+          prompt, ...(cwd ? { cwd } : {}), ...(peer ? { peer } : {}),
+          ...(choice.seatId ? { seatId: choice.seatId } : {}),
+          ...(choice.provider ? { provider: choice.provider } : {}),
+        }, timeoutMs)
+        return { res, choice }
+      }
+      const shape = (a: { res: HubResult; choice: { handId: string; seatId?: string } }): YiRoutedResult => ({
+        ...toExec(a.res), handId: a.choice.handId, ...(a.choice.seatId ? { seatId: a.choice.seatId } : {}),
       })
+      const first = await attempt(route)
+      if (!first) return { ok: false, reason: 'no_hand_available' }
+      const failedSeat = first.choice.seatId
+      if (!first.res.ok && failedSeat && (isSeatFailoverReason(first.res.reason) || isSeatFailoverReason(first.res.errorKind))) {
+        markSeatCooldown(failedSeat)
+        // A pinned seat is never migrated: report the failure as-is.
+        if (route.pinnedSeatId === undefined) {
+          const second = await attempt({ ...route, excludeSeatIds: [...(route.excludeSeatIds ?? []), failedSeat] })
+          if (second) return shape(second)
+        }
+      }
+      return shape(first)
+    },
+    dispose() {
+      disposed = true
+      for (const [handId, state] of hands) {
+        if (state.graceTimer === undefined) continue
+        clearGrace(state)
+        state.reconnecting = false
+        settleHand(handId, 'hand_offline')
+      }
     },
   }
 }

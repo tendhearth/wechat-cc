@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createYiHub } from './yi-hub'
-import { parseMessage, buildResponse } from '../domain/yi-protocol'
+import { parseMessage, buildResponse, buildNotification, buildError } from '../domain/yi-protocol'
 
 describe('yi-hub', () => {
   it('dispatchTask sends task/dispatch and resolves on the correlated response', async () => {
@@ -85,5 +85,284 @@ describe('yi-hub', () => {
     expect(hub.isConnected('home')).toBe(true)   // newer attach survives
     hub.detach('home', sendNew)
     expect(hub.isConnected('home')).toBe(false)
+  })
+})
+
+/** Attach a fake hand that records frames; returns helpers to read dispatches. */
+function fakeHand(hub: ReturnType<typeof createYiHub>, handId: string) {
+  const sent: string[] = []
+  const send = (raw: string) => { sent.push(raw) }
+  hub.attach(handId, send)
+  const dispatches = () => sent.map((r) => parseMessage(r)).flatMap((m) => m.kind === 'request' && m.method === 'task/dispatch'
+    ? [{ id: m.id, params: m.params as { taskId: string; peer?: string; prompt: string; seatId?: string; provider?: string } }] : [])
+  const acks = () => sent.map((r) => parseMessage(r)).flatMap((m) => m.kind === 'notification' && m.method === 'task/ack'
+    ? [(m.params as { taskIds: string[] }).taskIds] : [])
+  return { sent, send, dispatches, acks }
+}
+
+describe('yi-hub v3 — reconnect grace', () => {
+  it('keeps in-flight tasks alive through a detach, settles them from the completedOutbox on reconcile, and acks', async () => {
+    vi.useFakeTimers()
+    try {
+      const hub = createYiHub({ reconnectGraceMs: 10_000 })
+      const a = fakeHand(hub, 'home')
+      const p = hub.dispatchTask('home', { prompt: 'x' }, 60_000)
+      const { taskId } = a.dispatches()[0]!.params
+      hub.detach('home', a.send)
+      expect(hub.isConnected('home')).toBe(false)
+      expect(hub.listHands()).toEqual([{ handId: 'home', capabilities: [], connected: false, reconnecting: true }])
+      vi.advanceTimersByTime(5_000)
+
+      const b = fakeHand(hub, 'home')
+      hub.reconcileHand('home', { capabilities: ['exec'], inFlightTaskIds: [], completedOutbox: [{ taskId, ok: true, response: 'done offline', completedAt: 1 }] })
+      await expect(p).resolves.toEqual({ ok: true, response: 'done offline' })
+      expect(b.acks()).toEqual([[taskId]])
+      // The grace timer was cancelled: nothing fires later.
+      vi.advanceTimersByTime(60_000)
+      expect(hub.listHands()).toEqual([{ handId: 'home', capabilities: ['exec'], connected: true }])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('a task reported as in-flight stays pending (no re-dispatch) and settles from the later response', async () => {
+    vi.useFakeTimers()
+    try {
+      const hub = createYiHub({ reconnectGraceMs: 10_000 })
+      const a = fakeHand(hub, 'home')
+      const p = hub.dispatchTask('home', { prompt: 'x' }, 60_000)
+      const { id, params: { taskId } } = a.dispatches()[0]!
+      hub.detach('home', a.send)
+      const b = fakeHand(hub, 'home')
+      hub.reconcileHand('home', { inFlightTaskIds: [taskId], completedOutbox: [] })
+      vi.advanceTimersByTime(20_000)   // well past grace
+      expect(b.dispatches()).toEqual([])
+      let settled = false
+      void p.then(() => { settled = true })
+      await Promise.resolve()
+      expect(settled).toBe(false)
+      hub.onMessage('home', buildResponse(id, { taskId, ok: true, response: 'finished' }))
+      await expect(p).resolves.toEqual({ ok: true, response: 'finished' })
+      expect(b.acks()).toEqual([[taskId]])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('a task the reconnected hand neither runs nor finished settles hand_offline at once', async () => {
+    const hub = createYiHub({ reconnectGraceMs: 10_000 })
+    const a = fakeHand(hub, 'home')
+    const lost = hub.dispatchTask('home', { prompt: 'lost' }, 60_000)
+    const kept = hub.dispatchTask('home', { prompt: 'kept' }, 60_000)
+    const keptId = a.dispatches()[1]!.params.taskId
+    hub.detach('home', a.send)
+    fakeHand(hub, 'home')
+    hub.reconcileHand('home', { inFlightTaskIds: [keptId] })
+    await expect(lost).resolves.toEqual({ ok: false, reason: 'hand_offline' })
+    let keptSettled = false
+    void kept.then(() => { keptSettled = true })
+    await Promise.resolve()
+    expect(keptSettled).toBe(false)
+    hub.dispose()
+  })
+
+  it('grace expiry settles in-flight tasks as hand_offline', async () => {
+    vi.useFakeTimers()
+    try {
+      const hub = createYiHub({ reconnectGraceMs: 1_000 })
+      const a = fakeHand(hub, 'home')
+      const p = hub.dispatchTask('home', { prompt: 'x' }, 60_000)
+      hub.detach('home', a.send)
+      vi.advanceTimersByTime(999)
+      let settled = false
+      void p.then(() => { settled = true })
+      await Promise.resolve()
+      expect(settled).toBe(false)
+      vi.advanceTimersByTime(2)
+      await expect(p).resolves.toEqual({ ok: false, reason: 'hand_offline' })
+      expect(hub.listHands()[0]).toMatchObject({ connected: false })
+      expect(hub.listHands()[0]!.reconnecting).toBeUndefined()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('clamps a huge grace to the 32-bit timer max (no immediate fire)', async () => {
+    vi.useFakeTimers()
+    try {
+      const hub = createYiHub({ reconnectGraceMs: Number.MAX_SAFE_INTEGER })
+      const a = fakeHand(hub, 'home')
+      const p = hub.dispatchTask('home', { prompt: 'x' }, Number.MAX_SAFE_INTEGER)
+      hub.detach('home', a.send)
+      vi.advanceTimersByTime(1_000)
+      let settled = false
+      void p.then(() => { settled = true })
+      await Promise.resolve()
+      expect(settled).toBe(false)
+      hub.dispose()
+      await expect(p).resolves.toEqual({ ok: false, reason: 'hand_offline' })
+    } finally { vi.useRealTimers() }
+  })
+
+  it('acks unknown completedOutbox entries too (so the hand can drop them)', () => {
+    const hub = createYiHub({ reconnectGraceMs: 1_000 })
+    const a = fakeHand(hub, 'home')
+    hub.reconcileHand('home', { completedOutbox: [{ taskId: 'old', ok: true, response: 'x', completedAt: 1 }] })
+    expect(a.acks()).toEqual([['old']])
+  })
+
+  it('a completedOutbox entry cannot settle another hand\'s task', async () => {
+    const hub = createYiHub({ reconnectGraceMs: 1_000 })
+    const a = fakeHand(hub, 'handA')
+    fakeHand(hub, 'handB')
+    const pA = hub.dispatchTask('handA', { prompt: 'x' }, 60_000)
+    const { id, params: { taskId } } = a.dispatches()[0]!
+    hub.reconcileHand('handB', { completedOutbox: [{ taskId, ok: true, response: 'HIJACK', completedAt: 1 }] })
+    hub.onMessage('handA', buildResponse(id, { taskId, ok: true, response: 'real' }))
+    await expect(pA).resolves.toEqual({ ok: true, response: 'real' })
+  })
+
+  it('a failed outbox entry surfaces reason (falling back to errorKind)', async () => {
+    const hub = createYiHub({ reconnectGraceMs: 1_000 })
+    const a = fakeHand(hub, 'home')
+    const p = hub.dispatchTask('home', { prompt: 'x' }, 60_000)
+    const { taskId } = a.dispatches()[0]!.params
+    hub.reconcileHand('home', { completedOutbox: [{ taskId, ok: false, errorKind: 'quota_exceeded', completedAt: 1 }] })
+    await expect(p).resolves.toEqual({ ok: false, reason: 'quota_exceeded' })
+  })
+
+  it('taskIds are unique across hub instances (durable outbox replay safety)', () => {
+    const h1 = createYiHub(); const h2 = createYiHub()
+    const a = fakeHand(h1, 'x'); const b = fakeHand(h2, 'x')
+    void h1.dispatchTask('x', { prompt: '1' }, 1_000); void h2.dispatchTask('x', { prompt: '1' }, 1_000)
+    expect(a.dispatches()[0]!.params.taskId).not.toBe(b.dispatches()[0]!.params.taskId)
+    h1.detach('x'); h2.detach('x')
+  })
+})
+
+describe('yi-hub v3 — progress', () => {
+  it('forwards task/progress from the owning hand only; unsubscribe works', async () => {
+    const hub = createYiHub()
+    const a = fakeHand(hub, 'home')
+    fakeHand(hub, 'evil')
+    const events: Array<[string, unknown]> = []
+    const off = hub.onProgress((h, ev) => { events.push([h, ev]) })
+    const p = hub.dispatchTask('home', { prompt: 'x' }, 60_000)
+    const { id, params: { taskId } } = a.dispatches()[0]!
+    hub.onMessage('home', buildNotification('task/progress', { taskId, seq: 1, kind: 'step', summary: 'reading' }))
+    hub.onMessage('evil', buildNotification('task/progress', { taskId, seq: 2, kind: 'step', summary: 'spoof' }))
+    hub.onMessage('home', buildNotification('task/progress', { taskId, seq: 3, kind: 'nonsense', summary: 'bad' }))
+    expect(events).toEqual([['home', { taskId, seq: 1, kind: 'step', summary: 'reading' }]])
+    off()
+    hub.onMessage('home', buildNotification('task/progress', { taskId, seq: 4, kind: 'diff', summary: 'later' }))
+    expect(events).toHaveLength(1)
+    hub.onMessage('home', buildResponse(id, { taskId, ok: true, response: 'ok' }))
+    await p
+  })
+})
+
+describe('yi-hub v3 — capability / seat routing', () => {
+  const seatsHome = [{ seatId: 'home-claude', provider: 'claude' }, { seatId: 'home-codex', provider: 'codex' }]
+
+  it('listHands reports reconciled descriptors', () => {
+    const hub = createYiHub()
+    fakeHand(hub, 'home')
+    hub.reconcileHand('home', { capabilities: ['exec'], seats: seatsHome, platform: 'darwin' })
+    expect(hub.listHands()).toEqual([{ handId: 'home', capabilities: ['exec'], seats: seatsHome, platform: 'darwin', connected: true }])
+  })
+
+  it('routes by capability and passes seat/provider (+ peer) in the dispatch', async () => {
+    const hub = createYiHub()
+    fakeHand(hub, 'office')
+    hub.reconcileHand('office', { capabilities: ['exec'] })
+    const home = fakeHand(hub, 'home')
+    hub.reconcileHand('home', { capabilities: ['exec', 'gpu'], seats: seatsHome })
+    const p = hub.dispatchByCapability({ prompt: 'train', requiredCapabilities: ['gpu'], preferredProvider: 'codex', cwd: '/w' }, 5_000)
+    const d = home.dispatches()[0]!
+    expect(d.params).toMatchObject({ prompt: 'train', cwd: '/w', peer: 'codex', seatId: 'home-codex', provider: 'codex' })
+    hub.onMessage('home', buildResponse(d.id, { taskId: d.params.taskId, ok: true, response: 'trained' }))
+    await expect(p).resolves.toEqual({ ok: true, response: 'trained', handId: 'home', seatId: 'home-codex' })
+  })
+
+  it('no matching hand ⇒ no_hand_available', async () => {
+    const hub = createYiHub()
+    fakeHand(hub, 'home')
+    await expect(hub.dispatchByCapability({ prompt: 'x', requiredCapabilities: ['gpu'] }, 1_000)).resolves.toEqual({ ok: false, reason: 'no_hand_available' })
+  })
+
+  it('retries once on a backup seat after a seat-level failure, cooling the failed seat', async () => {
+    let t = 1_000
+    const hub = createYiHub({ now: () => t, seatCooldownMs: 30_000 })
+    const home = fakeHand(hub, 'home')
+    hub.reconcileHand('home', { capabilities: ['exec'], seats: [{ seatId: 'a', provider: 'claude' }] })
+    const office = fakeHand(hub, 'office')
+    hub.reconcileHand('office', { capabilities: ['exec'], seats: [{ seatId: 'b', provider: 'claude' }] })
+
+    const p = hub.dispatchByCapability({ prompt: 'x', preferredProvider: 'claude' }, 5_000)
+    const d1 = home.dispatches()[0]!
+    expect(d1.params.seatId).toBe('a')
+    hub.onMessage('home', buildResponse(d1.id, { taskId: d1.params.taskId, ok: false, reason: 'claude said 429', errorKind: 'rate_limited' }))
+    await vi.waitFor(() => expect(office.dispatches()).toHaveLength(1))
+    const d2 = office.dispatches()[0]!
+    expect(d2.params.seatId).toBe('b')
+    hub.onMessage('office', buildResponse(d2.id, { taskId: d2.params.taskId, ok: true, response: 'via b' }))
+    await expect(p).resolves.toEqual({ ok: true, response: 'via b', handId: 'office', seatId: 'b' })
+
+    // Seat a is cooling down now ⇒ the next task goes straight to b.
+    const p2 = hub.dispatchByCapability({ prompt: 'y', preferredProvider: 'claude' }, 5_000)
+    expect(home.dispatches()).toHaveLength(1)
+    const d3 = office.dispatches()[1]!
+    hub.onMessage('office', buildResponse(d3.id, { taskId: d3.params.taskId, ok: true, response: 'b again' }))
+    await expect(p2).resolves.toMatchObject({ ok: true, seatId: 'b' })
+    // After the cooldown, a is eligible again.
+    t += 30_001
+    void hub.dispatchByCapability({ prompt: 'z', preferredProvider: 'claude' }, 5_000)
+    expect(home.dispatches()).toHaveLength(2)
+  })
+
+  it('retries at most once', async () => {
+    const hub = createYiHub()
+    const h = fakeHand(hub, 'home')
+    hub.reconcileHand('home', { capabilities: [], seats: [{ seatId: 'a', provider: 'claude' }, { seatId: 'b', provider: 'claude' }, { seatId: 'c', provider: 'claude' }] })
+    const p = hub.dispatchByCapability({ prompt: 'x' }, 5_000)
+    const d1 = h.dispatches()[0]!
+    hub.onMessage('home', buildResponse(d1.id, { taskId: d1.params.taskId, ok: false, reason: 'quota_exceeded' }))
+    await vi.waitFor(() => expect(h.dispatches()).toHaveLength(2))
+    const d2 = h.dispatches()[1]!
+    expect(d2.params.seatId).toBe('b')
+    hub.onMessage('home', buildResponse(d2.id, { taskId: d2.params.taskId, ok: false, reason: 'auth_error' }))
+    await expect(p).resolves.toEqual({ ok: false, reason: 'auth_error', handId: 'home', seatId: 'b' })
+    expect(h.dispatches()).toHaveLength(2)
+  })
+
+  it('does not retry a non-seat failure', async () => {
+    const hub = createYiHub()
+    const h = fakeHand(hub, 'home')
+    hub.reconcileHand('home', { seats: [{ seatId: 'a', provider: 'claude' }, { seatId: 'b', provider: 'claude' }] })
+    const p = hub.dispatchByCapability({ prompt: 'x' }, 5_000)
+    const d1 = h.dispatches()[0]!
+    hub.onMessage('home', buildError(d1.id, -32603, 'tests failed'))
+    await expect(p).resolves.toEqual({ ok: false, reason: 'tests failed', handId: 'home', seatId: 'a' })
+    expect(h.dispatches()).toHaveLength(1)
+  })
+
+  it('a pinned seat is cooled down on failure but never migrated', async () => {
+    const hub = createYiHub()
+    const home = fakeHand(hub, 'home')
+    hub.reconcileHand('home', { seats: [{ seatId: 'a', provider: 'claude' }] })
+    const office = fakeHand(hub, 'office')
+    hub.reconcileHand('office', { seats: [{ seatId: 'b', provider: 'claude' }] })
+    const p = hub.dispatchByCapability({ prompt: 'x', pinnedSeatId: 'a' }, 5_000)
+    const d1 = home.dispatches()[0]!
+    hub.onMessage('home', buildResponse(d1.id, { taskId: d1.params.taskId, ok: false, reason: 'rate_limited' }))
+    await expect(p).resolves.toEqual({ ok: false, reason: 'rate_limited', handId: 'home', seatId: 'a' })
+    expect(office.dispatches()).toHaveLength(0)
+    await expect(hub.dispatchByCapability({ prompt: 'y', pinnedSeatId: 'a' }, 5_000)).resolves.toEqual({ ok: false, reason: 'no_hand_available' })
+  })
+
+  it('markSeatCooldown with explicit ms', async () => {
+    let t = 0
+    const hub = createYiHub({ now: () => t })
+    const h = fakeHand(hub, 'home')
+    hub.reconcileHand('home', { seats: [{ seatId: 'a', provider: 'claude' }] })
+    hub.markSeatCooldown('a', 100)
+    await expect(hub.dispatchByCapability({ prompt: 'x' }, 1_000)).resolves.toEqual({ ok: false, reason: 'no_hand_available' })
+    t = 101
+    void hub.dispatchByCapability({ prompt: 'x' }, 1_000)
+    expect(h.dispatches()).toHaveLength(1)
   })
 })
