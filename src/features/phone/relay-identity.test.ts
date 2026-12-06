@@ -23,6 +23,24 @@ describe('relay-identity', () => {
     const { pub, sig } = a.sign('chal')
     expect(verifyRelayLogin(a.id, 'chal', pub, sig)).toBe(true)
   })
+  it('带纪元 / 角色的登录:签进消息里,原样带回;没带 opts 照旧是老式登录', () => {
+    const a = loadOrCreateRelayIdentity(dir)
+    const primary = a.sign('chal', { epoch: 7, hubRole: 'primary' })
+    expect(primary).toMatchObject({ epoch: 7, hubRole: 'primary' })
+    expect(verifyRelayLogin(a.id, 'chal', primary.pub, primary.sig, { epoch: 7, hubRole: 'primary' })).toBe(true)
+    // 纪元被签进去了:换个纪元 / 角色,或者当老式登录去验,都验不过
+    expect(verifyRelayLogin(a.id, 'chal', primary.pub, primary.sig, { epoch: 8, hubRole: 'primary' })).toBe(false)
+    expect(verifyRelayLogin(a.id, 'chal', primary.pub, primary.sig, { epoch: 7, hubRole: 'standby' })).toBe(false)
+    expect(verifyRelayLogin(a.id, 'chal', primary.pub, primary.sig)).toBe(false)
+
+    const standby = a.sign('chal', { epoch: 3, hubRole: 'standby' })
+    expect(standby).toMatchObject({ epoch: 3, hubRole: 'standby' })
+    expect(verifyRelayLogin(a.id, 'chal', standby.pub, standby.sig, { epoch: 3, hubRole: 'standby' })).toBe(true)
+
+    const legacy = a.sign('chal', undefined)
+    expect(Object.keys(legacy).sort()).toEqual(['pub', 'sig'])
+    expect(verifyRelayLogin(a.id, 'chal', legacy.pub, legacy.sig)).toBe(true)
+  })
   it('exposes only the three protocol-specific signing operations', async () => {
     const identity = loadOrCreateRelayIdentity(dir)
     expect(Object.keys(identity).sort()).toEqual(['id', 'sign', 'signAccountJoin', 'signPhoneJoinHello'])
