@@ -15,11 +15,18 @@
  *    (它们大多 needs 一大串上游,这里不 import,免得成环)。没绑的接管钩子 ⇒ 抛 ⇒ 协调器这次不升、状态不变、
  *    下一拍重试 —— 宁可不接管,也不在没接好的时候自称主机。
  *
- * 纪元不落盘:`initialEpoch` 由主人在配置里给;运行中从中继帧里学到的更高纪元只留在内存(落盘的语义 —— 哪些
- * 纪元算「我拥有的」—— 另立项,不在这一层猜)。
+ * 纪元落盘(Wave 3,`<stateDir>/hub-ha-state.json`,读写在 src/lib/hub-ha-state.ts):
+ *  - 开机:`resolveBootHubHaState(配置, 落盘)` 定身份。接管过的备机重启后仍是那个纪元的主机;被挡下的旧主机重启后
+ *    仍是 fenced(哪怕配置还写着 primary);文件写坏了 ⇒ fenced(fail closed)。要解除走 `wechat-cc cluster reset-fenced`。
+ *  - 只在「权威的」转换时写:接管 App 面成功、接管微信面成功、被 fenced(含 fenced 后又学到更高纪元)、rejoinAsStandby。
+ *    备机旁听到的纪元**不写** —— 那不是它拥有的纪元。写失败只记日志,不改变内存里的决定。
+ *  - 开机就 fenced 时 stopPrimaryDuties 多半还没绑:记下来,等它绑上再补调一次。
  */
 import { join } from 'node:path'
 import { readJsonFile } from '../../lib/read-json-file'
+import {
+  readHubHaState, resolveBootHubHaState, writeHubHaState, type HubHaPersistedRole,
+} from '../../lib/hub-ha-state'
 import {
   createHubFailoverCoordinator,
   type HubFailoverCoordinator, type HubFailoverState, type HubFailoverStep,
@@ -150,19 +157,48 @@ export function hubHaFeature(deps: HubHaFeatureDeps): DaemonModule<HubHaRuntime>
       if (!cfg) throw new Error('hub_ha_not_configured')
       const hooks: Partial<HubHaHooks> = { ...deps.hooks }
       const unbound = (name: keyof HubHaHooks) => new Error(`hub_ha_hook_unbound:${name}`)
+      const read = readHubHaState(stateDir)
+      const boot = resolveBootHubHaState(cfg, read)
+      if (!read.ok) ctx.log(`hub-ha-state.json is unreadable — starting fenced (run \`wechat-cc cluster reset-fenced\` once you know which machine is primary)`)
 
-      const coordinator = createHubFailoverCoordinator({
+      const persist = (role: HubHaPersistedRole, ownedEpoch: number, wechatPromoted: boolean) => {
+        try {
+          writeHubHaState(stateDir, { v: 1, ownedEpoch, role, wechatPromoted, updatedAt: new Date(now()).toISOString() })
+        } catch (err) {
+          ctx.log(`could not persist hub-ha-state.json (${role} @ epoch ${ownedEpoch}): ${errMsg(err)}`)
+        }
+      }
+      // 接管钩子跑完到协调器翻身份之间,可能被 fenced 了:那时 fenced 已经落盘,别拿 primary 盖掉它。
+      const persistPrimaryUnlessFenced = (ownedEpoch: number, wechatPromoted: boolean) => {
+        if (coordinator.state().role !== 'fenced') persist('primary', ownedEpoch, wechatPromoted)
+      }
+      /** fenced 时 stopPrimaryDuties 还没绑(开机就 fenced 最常见):等它绑上再补调。 */
+      let stopPending = false
+      const runStop = (fn: NonNullable<HubHaHooks['stopPrimaryDuties']>) => {
+        try { void Promise.resolve(fn()).catch(err => ctx.log(`stopPrimaryDuties failed: ${errMsg(err)}`)) } catch (err) { ctx.log(`stopPrimaryDuties failed: ${errMsg(err)}`) }
+      }
+
+      const coordinator: HubFailoverCoordinator = createHubFailoverCoordinator({
         stopPrimaryDuties: () => {
           const fn = hooks.stopPrimaryDuties
-          if (!fn) { ctx.log('fenced but stopPrimaryDuties is not bound — nothing stopped'); return }
+          if (!fn) { stopPending = true; ctx.log('fenced but stopPrimaryDuties is not bound yet — will stop primary duties once it is'); return }
+          stopPending = false
           return fn()
         },
         restoreLatestSnapshot: async (next) => { const fn = hooks.restoreLatestSnapshot; if (!fn) throw unbound('restoreLatestSnapshot'); await fn(next) },
-        promoteAppSurface: async (next) => { const fn = hooks.promoteAppSurface; if (!fn) throw unbound('promoteAppSurface'); await fn(next) },
-        promoteWechatSurface: async (epoch) => { const fn = hooks.promoteWechatSurface; if (!fn) throw unbound('promoteWechatSurface'); await fn(epoch) },
+        promoteAppSurface: async (next) => {
+          const fn = hooks.promoteAppSurface; if (!fn) throw unbound('promoteAppSurface')
+          await fn(next)
+          persistPrimaryUnlessFenced(next, false)
+        },
+        promoteWechatSurface: async (epoch) => {
+          const fn = hooks.promoteWechatSurface; if (!fn) throw unbound('promoteWechatSurface')
+          await fn(epoch)
+          persistPrimaryUnlessFenced(epoch, true)
+        },
         now,
-        initialRole: cfg.role,
-        initialEpoch: cfg.initialEpoch,
+        initialRole: boot.initialRole,
+        initialEpoch: boot.initialEpoch,
         ...(cfg.appTakeoverMs !== undefined ? { appTakeoverMs: cfg.appTakeoverMs } : {}),
         ...(cfg.wechatTakeoverMs !== undefined ? { wechatTakeoverMs: cfg.wechatTakeoverMs } : {}),
       })
@@ -183,7 +219,11 @@ export function hubHaFeature(deps: HubHaFeatureDeps): DaemonModule<HubHaRuntime>
           lastTickError = m
         }
       })
-      ctx.log(`configured as ${cfg.role} at epoch ${cfg.initialEpoch} (tick ${tickMs}ms)`)
+      // 开机就 fenced:直接让协调器进 fenced(不经 onRelayControl,所以不落盘 —— 坏文件原样留着给主人看)。
+      if (boot.startFenced) void coordinator.onEpochStale(boot.initialEpoch).catch(err => ctx.log(`stopPrimaryDuties failed: ${errMsg(err)}`))
+      const bootRole = boot.startFenced ? 'fenced' : boot.initialRole
+      const fromDisk = bootRole !== cfg.role || boot.initialEpoch !== cfg.initialEpoch
+      ctx.log(`configured as ${cfg.role} at epoch ${cfg.initialEpoch}; starting as ${bootRole} at epoch ${boot.initialEpoch}${fromDisk ? ' (from hub-ha-state.json)' : ''}${boot.wechatAlreadyPromoted ? ', WeChat surface already taken over' : ''} (tick ${tickMs}ms)`)
 
       return {
         loginOpts: () => {
@@ -191,17 +231,35 @@ export function hubHaFeature(deps: HubHaFeatureDeps): DaemonModule<HubHaRuntime>
           return { epoch: s.epoch, hubRole: s.role === 'primary' ? 'primary' : 'standby' }
         },
         onRelayControl: (msg) => {
-          const wasFenced = coordinator.state().role === 'fenced'
+          const before = coordinator.state()
+          const wasFenced = before.role === 'fenced'
           feedRelayControl(coordinator, msg, now, (err) => ctx.log(`stopPrimaryDuties failed: ${errMsg(err)}`))
-          if (!wasFenced && coordinator.state().role === 'fenced') ctx.log(`fenced by a higher epoch (now ${coordinator.state().epoch})`)
+          const after = coordinator.state()
+          if (after.role !== 'fenced') return
+          // 被挡下(onEpochStale:epoch_stale,或主机看到更高纪元的 primary_status / primary_offline),或 fenced 后又学到
+          // 更高纪元 ⇒ 落盘。协调器已经把纪元取成 max(自己, 对方)。备机旁听不会走到这里。
+          if (!wasFenced || after.epoch > before.epoch) persist('fenced', after.epoch, false)
+          if (!wasFenced) ctx.log(`fenced by a higher epoch (now ${after.epoch})`)
         },
         confirmWechatTakeover: async () => { logSteps('owner confirmed', await coordinator.confirmWechatTakeover()) },
-        rejoinAsStandby: () => { if (coordinator.rejoinAsStandby()) ctx.log(`rejoined as standby at epoch ${coordinator.state().epoch}`) },
+        rejoinAsStandby: () => {
+          if (!coordinator.rejoinAsStandby()) return
+          stopPending = false
+          const epoch = coordinator.state().epoch
+          persist('standby', epoch, false)
+          ctx.log(`rejoined as standby at epoch ${epoch}`)
+        },
         state: () => coordinator.state(),
         bindHooks: (more) => {
           for (const k of ['stopPrimaryDuties', 'restoreLatestSnapshot', 'promoteAppSurface', 'promoteWechatSurface'] as const) {
             const fn = more[k]
             if (typeof fn === 'function') (hooks as Record<string, unknown>)[k] = fn
+          }
+          const stop = hooks.stopPrimaryDuties
+          if (stopPending && stop && coordinator.state().role === 'fenced') {
+            stopPending = false
+            ctx.log('stopPrimaryDuties bound while fenced — stopping primary duties now')
+            runStop(stop)
           }
         },
       }
