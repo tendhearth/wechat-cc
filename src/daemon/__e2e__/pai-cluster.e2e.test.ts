@@ -26,6 +26,14 @@ import { createYiHub } from '../../app/yi-hub'
 import { createYiHand } from '../../app/yi-hand'
 import { attachYiHandStream } from '../yi-stream-transport'
 import { openYiRelayStream } from '../yi-relay-client'
+import { mintRelayHandInvite, acceptRelayHandInvite } from '../../cli/hand-pairing'
+import { loadAgentConfig, saveAgentConfig } from '../../lib/agent-config'
+import { configuredYiHandRecords } from '../bootstrap/wire-yi'
+import { makeDelegateToHand } from '../wiring/pipeline-deps'
+import { createFsSkillsVault } from '../../adapters/skills-vault/fs-skills-vault'
+import { hubHaFeature, type HubHaHooks } from '../hub-ha'
+import { readHubHaState } from '../../lib/hub-ha-state'
+import type { ModuleCtx } from '../modules/container'
 
 type WsHandler = (ev: { data?: unknown }) => void
 
@@ -432,6 +440,213 @@ describe('Personal AI Infrastructure — full cluster E2E (continuity + epoch HA
       stream2.close()
       standbyYiHub!.dispose()
       standbyTunnel!.stop()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 20_000)
+
+  it('Wave 3 turnkey loop: zero-VPN invite URI + Chinese/cap delegation, sovereign skills replication, and reboot-safe epoch fencing', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'wcc-pai-w3-'))
+    const primaryDir = join(root, 'primary-hub')
+    const standbyDir = join(root, 'standby-hub')
+    const handDir = join(root, 'remote-hand')
+    const rawSkillDir = join(root, 'raw-skills', 'deploy-check')
+    const harnessDir = join(root, 'standby-harness-skills')
+    const unmanagedDir = join(harnessDir, 'owner-custom-skill')
+    for (const d of [primaryDir, standbyDir, handDir, rawSkillDir, unmanagedDir]) mkdirSync(d, { recursive: true })
+
+    const masterKey = randomBytes(32)
+
+    try {
+      // 1. Zero-VPN URI pairing: Primary mints wcc-hand://v1#... invite, Hand joins with capabilities + seats
+      const invite = mintRelayHandInvite(primaryDir, {
+        id: 'vps-us',
+        name: '海外机',
+        relayUrl: 'wss://relay.local',
+      })
+      expect(invite.uri.startsWith('wcc-hand://v1#')).toBe(true)
+
+      const joined = acceptRelayHandInvite(handDir, {
+        uri: invite.uri,
+        capabilities: ['linux', 'overseas-coding'],
+        seats: [
+          { seatId: 'seat-claude', provider: 'claude', egressTag: 'us-vps' },
+          { seatId: 'seat-codex', provider: 'codex', egressTag: 'us-vps' },
+        ],
+      })
+      expect(joined.handId).toBe('vps-us')
+      expect(joined.hubId).toBe(invite.hubId)
+
+      const primaryCfg = loadAgentConfig(primaryDir)
+      const handCfg = loadAgentConfig(handDir)
+      expect(configuredYiHandRecords(primaryCfg)).toEqual([
+        { id: 'vps-us', name: '海外机', token: handCfg.yi_brain!.authToken },
+      ])
+
+      // Wire Hub + Hand over in-memory relay using minted credentials and test makeDelegateToHand
+      const relay = createInMemoryEpochRelay(invite.hubId)
+      const hubIdentity = loadOrCreateRelayIdentity(primaryDir)
+      const yiHub = createYiHub({ reconnectGraceMs: 120_000, seatCooldownMs: 60_000 })
+      const hubTunnel = makeTunnelClient({
+        daemonId: hubIdentity.id,
+        relayUrl: 'wss://relay.local/v2/daemon',
+        connect: () => relay.connectDaemon(),
+        handleRequest: async () => new Response('ok'),
+        knownDeviceTokens: () => [],
+        login: hubIdentity,
+        loginOpts: () => ({ epoch: 1, hubRole: 'primary' }),
+        knownHands: () => configuredYiHandRecords(primaryCfg).map((h) => ({ handId: h.id, token: h.token })),
+        onYiHandStream: (handId, stream) => { attachYiHandStream(yiHub, handId, stream) },
+      })
+      hubTunnel.start()
+      await new Promise((r) => setTimeout(r, 40))
+
+      const hand = createYiHand({
+        handId: handCfg.yi_brain!.handId,
+        authToken: handCfg.yi_brain!.authToken,
+        capabilities: handCfg.yi_brain!.capabilities ?? [],
+        seats: handCfg.yi_brain!.seats,
+        platform: 'linux',
+        onExec: async (task) => ({ ok: true, response: `ran:${task.prompt}:${task.peer ?? 'default'}` }),
+      })
+      const handStream = await openYiRelayStream({
+        relayUrl: handCfg.yi_brain!.relay!.relayUrl,
+        hubDaemonId: handCfg.yi_brain!.relay!.hubDaemonId,
+        authToken: handCfg.yi_brain!.authToken,
+        connect: () => relay.connectPhoneOrHand(),
+        keepaliveMs: 0,
+      })
+      handStream.onMessage((raw) => {
+        void hand.onMessage(raw).then((replies) => {
+          for (const r of replies) { try { handStream.send(r) } catch { /* ignore */ } }
+        })
+      })
+      handStream.send(hand.helloFrame())
+      await new Promise((r) => setTimeout(r, 50))
+
+      const delegate = makeDelegateToHand({
+        listHands: () => [],
+        yiHands: () => configuredYiHandRecords(primaryCfg),
+        hub: yiHub,
+        pushDelegate: async () => ({ ok: false, reason: 'unused' }),
+        selfId: invite.hubId,
+        timeoutMs: 5_000,
+      })
+
+      // Route by Chinese display name ("海外机") and by capability tag ("cap:overseas-coding")
+      const byName = await delegate('海外机', 'check-env')
+      expect(byName).toEqual({ ok: true, response: 'ran:check-env:default' })
+
+      const byCap = await delegate('cap:overseas-coding', 'run-tests')
+      expect(byCap).toMatchObject({ ok: true, response: 'ran:run-tests:claude' })
+
+      handStream.close()
+      yiHub.dispose()
+      hubTunnel.stop()
+
+      // 2. Sovereign Skills Vault: import with vendor lock-in stripping → replicate via Sealed Continuity Bundle → materialize safely
+      writeFileSync(
+        join(rawSkillDir, 'SKILL.md'),
+        '---\nname: Deploy Check\ndescription: Pre-deploy verification\naccountUuid: banned-acct-123\n@synced: true\n---\n# Deploy Check\nRun smoke tests before deploy.\n',
+        'utf8',
+      )
+      writeFileSync(join(unmanagedDir, 'SKILL.md'), '# Owner Custom\nDo not touch.\n', 'utf8')
+
+      const primaryVault = createFsSkillsVault(primaryDir)
+      const imported = primaryVault.importSkill({ sourceDir: rawSkillDir })
+      expect(imported.slug).toBe('deploy-check')
+      const sanitizedMd = readFileSync(join(primaryDir, 'skills', 'deploy-check', 'SKILL.md'), 'utf8')
+      expect(sanitizedMd).not.toContain('accountUuid')
+      expect(sanitizedMd).not.toContain('@synced')
+      expect(sanitizedMd).toContain('Run smoke tests before deploy.')
+
+      const bundlePath = join(root, 'skills-epoch-1.wcc-bundle')
+      await exportSealedBundle({
+        stateDir: primaryDir,
+        outPath: bundlePath,
+        masterKey,
+        clusterId: 'w3-cluster',
+        sourceComputerId: hubIdentity.id,
+        epoch: 1,
+        includeClusterIdentity: true,
+      })
+      const restoreRes = await restoreSealedBundle({
+        stateDir: standbyDir,
+        bundlePath,
+        masterKey,
+        daemonRunning: () => false,
+      })
+      expect(restoreRes.ok).toBe(true)
+
+      const standbyVault = createFsSkillsVault(standbyDir)
+      expect(standbyVault.listSkills().map((s) => s.slug)).toEqual(['deploy-check'])
+      const [mat] = standbyVault.materializeToTargets([harnessDir])
+      expect(mat!.synced).toEqual(['deploy-check'])
+      expect(existsSync(join(harnessDir, 'deploy-check', 'SKILL.md'))).toBe(true)
+      expect(existsSync(join(harnessDir, 'deploy-check', '.wcc-managed-skill.json'))).toBe(true)
+      // Owner's unmanaged skill directory is preserved untouched
+      expect(readFileSync(join(unmanagedDir, 'SKILL.md'), 'utf8')).toContain('Do not touch.')
+
+      // 3. Reboot-safe Hub HA epoch persistence:
+      //    - Standby promotes to epoch=2 → rebooting with standby config stays primary at epoch=2
+      //    - Primary gets fenced at epoch=2 → rebooting with primary/epoch=1 config stays fenced (loginOpts.hubRole === 'standby')
+      let clockMs = 1_800_000_000_000
+      const noopHooks: HubHaHooks = {
+        stopPrimaryDuties: () => {},
+        restoreLatestSnapshot: async () => {},
+        promoteAppSurface: async () => {},
+        promoteWechatSurface: async () => {},
+      }
+      const bootHubHa = async (dir: string) => {
+        let tickFn: (() => unknown) | null = null
+        const ctx: ModuleCtx = {
+          get: () => { throw new Error('unused') },
+          maybe: () => null,
+          lazy: () => () => { throw new Error('unused') },
+          late: () => () => null,
+          interval: (_name, _ms, fn) => { tickFn = fn; return () => {} },
+          onStart: () => {},
+          own: () => {},
+          log: () => {},
+        }
+        const mod = hubHaFeature({ stateDir: dir, now: () => clockMs, hooks: noopHooks })
+        const rt = await mod.init(ctx)
+        return { rt, tick: async () => { if (tickFn) await tickFn() } }
+      }
+
+      saveAgentConfig(standbyDir, {
+        ...loadAgentConfig(standbyDir),
+        hub_ha: { role: 'standby', initialEpoch: 1, appTakeoverMs: 1_000, wechatTakeoverMs: 60_000 },
+      })
+      const standby1 = await bootHubHa(standbyDir)
+      standby1.rt.onRelayControl({ primary_offline: { epoch: 1 } })
+      clockMs += 2_000
+      await standby1.tick()
+      expect(standby1.rt.state().role).toBe('primary')
+      expect(standby1.rt.state().epoch).toBe(2)
+
+      const standbyStateRead = readHubHaState(standbyDir)
+      expect(standbyStateRead).toMatchObject({ ok: true, state: { role: 'primary', ownedEpoch: 2 } })
+
+      // Simulate Standby reboot (agent-config still says standby / initialEpoch: 1)
+      const standby2 = await bootHubHa(standbyDir)
+      expect(standby2.rt.state().role).toBe('primary')
+      expect(standby2.rt.state().epoch).toBe(2)
+      expect(standby2.rt.loginOpts()).toEqual({ epoch: 2, hubRole: 'primary' })
+
+      // Simulate Primary getting fenced at epoch=2 and then rebooting
+      saveAgentConfig(primaryDir, {
+        ...loadAgentConfig(primaryDir),
+        hub_ha: { role: 'primary', initialEpoch: 1 },
+      })
+      const primary1 = await bootHubHa(primaryDir)
+      primary1.rt.onRelayControl({ error: 'epoch_stale', currentEpoch: 2 })
+      await new Promise((r) => setTimeout(r, 10))
+      expect(primary1.rt.state().role).toBe('fenced')
+
+      const primary2 = await bootHubHa(primaryDir)
+      expect(primary2.rt.state().role).toBe('fenced')
+      expect(primary2.rt.loginOpts().hubRole).toBe('standby')
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

@@ -44,6 +44,8 @@ import { socialCmd } from './commands/social'
 import { pairCmd } from './commands/pair'
 import { licenseCmd } from './commands/license'
 import { backupCmd } from './commands/backup'
+import { clusterCmd } from './commands/cluster'
+import { skillsCmd } from './commands/skills'
 import { speechCmd } from './commands/speech'
 import { routesCmd } from './commands/routes'
 import { cliCmd } from './commands/cli'
@@ -65,6 +67,8 @@ const SUBCOMMANDS = {
   speech: speechCmd,
   routes: routesCmd,
   backup: backupCmd,
+  cluster: clusterCmd,
+  skills: skillsCmd,
   status: statusCmd,
   plugin: pluginCmd,
   license: licenseCmd,

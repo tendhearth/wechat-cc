@@ -117,11 +117,63 @@
   - CLI 加密命令：`wechat-cc backup keygen | seal | inspect | unseal`；
   - `tunnel-client` 接通 Epoch 登录自封与零 VPN `client: 'yi-hand'` V2 E2E 多路复用，`yi-relay-client` 实现直连优先 + 中继自动回落；
   - `hub-ha` 主备平台模块接入 `daemon-modules.ts` / `wire-phone.ts` / `wire-yi.ts`，并通过 `pai-cluster.e2e.test.ts` 全链路闭环验证。
-- **Wave 3（真机演练）**：在 `homes-mac-mini`（主 Hub）+ 海外 VPS（备 Hub + Coding Hand）上按下方配置落地并完成「合盖 + 拔网线」验收。
+- **Wave 3（已完成）**：
+  - **零 VPN Hand 一键配对与路由委托**：`wcc-hand://v1#...` URI 编解码（`src/lib/yi-hand-uri.ts`）、`wechat-cc hand relay-invite | relay-join | revoke` CLI；对话路由 `delegateToHand` 直接支持按中文别名（`让海外机...`）与按能力标签（`cap:overseas-coding` → `dispatchByCapability` + `CredentialSeat` 故障切换）派活，无需启用 A2A HTTP 端口；
+  - **Hub HA 纪元持久化与 `cluster` CLI**：`<stateDir>/hub-ha-state.json`（`src/lib/hub-ha-state.ts` + `src/daemon/hub-ha/index.ts`）确保备机接管后重启仍为主机、被封旧主机重启后保持 `fenced`（损坏文件 fail-closed）；新增 `wechat-cc cluster status | setup-primary | setup-standby | reset-fenced`；
+  - **个人主权技能库（Sovereign Skills Vault）**：`<stateDir>/skills/<slug>/` 规范库（`src/domain/skills-manifest.ts` + `src/adapters/skills-vault/fs-skills-vault.ts`），导入时自动清洗厂商锁定元数据（`accountUuid`/`@synced`）并拒绝密钥与符号链接，已纳入 `backup.ts` `DIR_COPIES` 随 Continuity Bundle 自动跨 Hub 同步；`wechat-cc skills list | import | sync | remove` 安全投射到 `~/.agents/skills`、`~/.claude/skills`（带 `.wcc-managed-skill.json` 标记，永不覆盖用户手工技能）。
+- **Wave 4（真机演练）**：在 `homes-mac-mini`（主 Hub）+ 海外 VPS（备 Hub + Coding Hand）上按下方一键 CLI 完成「合盖 + 拔网线」验收。
 
 ---
 
-## 7. 典型配置样例（`agent-config.json`）
+## 7. 一键 CLI 操作流（推荐，无需手写 JSON）
+
+### 7.1 主/备 Hub 初始化与状态检查
+```bash
+# 主 Hub（例如 homes-mac-mini）
+wechat-cc cluster setup-primary --cluster my-cc-cluster --sync-dir /Volumes/gyg-nas/cc-continuity
+
+# 备 Hub（例如海外 VPS，将主 Hub 的 continuity.key 安全拷贝过去）
+wechat-cc cluster setup-standby --cluster my-cc-cluster --key-file /path/to/continuity.key --sync-dir /path/to/sync
+
+# 查看集群状态（自动隐藏 S3 密钥） / 解除被封旧主机状态
+wechat-cc cluster status
+wechat-cc cluster reset-fenced --role standby
+```
+
+### 7.2 零 VPN 算力节点（Hand）配对与撤销
+```bash
+# 在主 Hub 生成一次性邀请链接（无需 BX / Tailscale / 公网端口）
+wechat-cc hand relay-invite --id vps-overseas --name 海外机
+
+# 在远端 VPS 上粘贴邀请链接加入，声明能力与账号座位
+wechat-cc hand relay-join "wcc-hand://v1#..." \
+  --capabilities linux,overseas-coding \
+  --seat vps-claude:claude:vps-us-1 \
+  --seat vps-codex:codex:vps-us-1
+
+# 查看 / 吊销
+wechat-cc hand list
+wechat-cc hand revoke vps-overseas
+```
+
+### 7.3 主权技能库（跨厂商、跨 Hub 自动随 Continuity Bundle 同步）
+```bash
+wechat-cc skills import ~/.claude/skills/my-skill   # 自动剥离 accountUuid/@synced，拒绝 .env/*.key
+wechat-cc skills sync --claude --codex               # 安全投射到各 Harness（绝不覆盖未托管技能）
+wechat-cc skills list
+```
+
+### 7.4 加密 Continuity Bundle 手动工具
+```bash
+wechat-cc backup keygen
+wechat-cc backup seal --cluster my-cc-cluster --epoch 1 --out ./epoch-1.wcc-bundle
+wechat-cc backup inspect ./epoch-1.wcc-bundle
+wechat-cc backup unseal ./epoch-1.wcc-bundle
+```
+
+---
+
+## 8. 底层配置参考（`agent-config.json`）
 
 ### 7.1 主 Hub（如 `homes-mac-mini`）
 ```json
