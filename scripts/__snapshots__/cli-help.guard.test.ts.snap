@@ -404,6 +404,39 @@ OPTIONS
 "
 `;
 
+exports[`cli.ts --help 快照(逐字节) > backup --help > backup inspect --help 1`] = `
+"解开看延续包的清单，以及本机能不能按纪元恢复它（只读） (backup inspect)
+
+USAGE backup inspect [OPTIONS] <FILE>
+
+ARGUMENTS
+
+  FILE    .wcc-bundle 文件路径 (Required)
+
+OPTIONS
+
+  --key-file=<key_file>    主密钥文件（默认同 seal）
+                 --json    输出 JSON        
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > backup --help > backup keygen --help 1`] = `
+"生成延续包主密钥（32 字节，base64url，0600；默认写到 STATE_DIR/continuity.key） (backup keygen)
+
+USAGE backup keygen [OPTIONS] 
+
+OPTIONS
+
+  --out=<out>    写到哪（默认 STATE_DIR/continuity.key）
+      --force    已有密钥也覆盖（旧密钥封的包从此打不开）            
+       --json    输出 JSON                         
+
+
+"
+`;
+
 exports[`cli.ts --help 快照(逐字节) > backup --help > backup list --help 1`] = `
 "列出已有备份（新→旧） (backup list)
 
@@ -426,16 +459,57 @@ ARGUMENTS
 "
 `;
 
+exports[`cli.ts --help 快照(逐字节) > backup --help > backup seal --help 1`] = `
+"封一个加密延续包 .wcc-bundle（数据库、记忆、配置；可选集群身份） (backup seal)
+
+USAGE backup seal [OPTIONS] 
+
+OPTIONS
+
+  --key-file=<key_file>    主密钥文件（默认 continuity_sync.keyFile / STATE_DIR/continuity.key / $WECHAT_CONTINUITY_KEY）
+    --cluster=<cluster>    集群 id（默认 continuity_sync.clusterId）                                                  
+        --epoch=<epoch>    纪元，≥ 1 的整数（默认本机 continuity-epoch.json，没有就 1）                                         
+     --include-identity    连同集群身份（relay-identity / 已配对的手机）一起封                                                   
+            --out=<out>    输出路径（默认 STATE_DIR/backups/continuity-<cluster>-epoch-<N>-<时间>.wcc-bundle）            
+                 --json    输出 JSON                                                                              
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > backup --help > backup unseal --help 1`] = `
+"从延续包恢复（需先停掉 daemon；纪元不许回退，除非 --force；被替换的文件存进 restore-undo-*） (backup unseal)
+
+USAGE backup unseal [OPTIONS] <FILE>
+
+ARGUMENTS
+
+  FILE    .wcc-bundle 文件路径 (Required)
+
+OPTIONS
+
+  --key-file=<key_file>    主密钥文件（默认同 seal）
+                --force    允许回退到更旧的纪元     
+                 --json    输出 JSON        
+
+
+"
+`;
+
 exports[`cli.ts --help 快照(逐字节) > backup --help 1`] = `
 "备份/恢复不可再生数据（记忆、事实库、配置） (wechat-cc backup v1.8.14 (dev))
 
-USAGE wechat-cc backup create|list|restore
+USAGE wechat-cc backup create|list|restore|keygen|seal|inspect|unseal
 
 COMMANDS
 
-   create    立即做一次备份快照（仅不可再生数据，约 2MB）                   
-     list    列出已有备份（新→旧）                                
-  restore    从备份恢复（需先停掉 daemon；被替换的文件会存进 restore-undo-*）
+   create    立即做一次备份快照（仅不可再生数据，约 2MB）                                     
+     list    列出已有备份（新→旧）                                                  
+  restore    从备份恢复（需先停掉 daemon；被替换的文件会存进 restore-undo-*）                  
+   keygen    生成延续包主密钥（32 字节，base64url，0600；默认写到 STATE_DIR/continuity.key） 
+     seal    封一个加密延续包 .wcc-bundle（数据库、记忆、配置；可选集群身份）                       
+  inspect    解开看延续包的清单，以及本机能不能按纪元恢复它（只读）                                  
+   unseal    从延续包恢复（需先停掉 daemon；纪元不许回退，除非 --force；被替换的文件存进 restore-undo-*）
 
 Use wechat-cc backup <command> --help for more information about a command.
 

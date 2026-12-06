@@ -592,6 +592,22 @@ describe('loadAgentConfig preserves yi v2 fields', () => {
   })
 })
 
+describe('loadAgentConfig preserves continuity_sync', () => {
+  it('round-trips a dir / s3 block through save+load; a malformed block is dropped whole', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'continuity-cfg-'))
+    try {
+      const s3 = { clusterId: 'home', intervalMinutes: 30, includeClusterIdentity: true, keyFile: 'k.key', target: { kind: 's3' as const, endpoint: 'https://acc.r2.cloudflarestorage.com', bucket: 'b', accessKeyId: 'a', secretAccessKey: 's', prefix: 'p' } }
+      saveAgentConfig(dir, { provider: 'claude', dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false, continuity_sync: s3 })
+      expect(loadAgentConfig(dir).continuity_sync).toEqual(s3)
+      const cfg = loadAgentConfig(dir)
+      saveAgentConfig(dir, { ...cfg, continuity_sync: { clusterId: 'home', target: { kind: 'dir', dirPath: '/mnt/nas' } } })
+      expect(loadAgentConfig(dir).continuity_sync).toEqual({ clusterId: 'home', target: { kind: 'dir', dirPath: '/mnt/nas' } })
+      writeFileSync(join(dir, 'agent-config.json'), JSON.stringify({ provider: 'claude', continuity_sync: { clusterId: 'a/b', target: { kind: 'dir', dirPath: 'x' } } }))
+      expect(loadAgentConfig(dir).continuity_sync).toBeUndefined()
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
 describe('makeMtimeCachedConfigReader', () => {
   const claudeCfg = (model: string): AgentConfig => ({
     provider: 'claude', model, dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false,
