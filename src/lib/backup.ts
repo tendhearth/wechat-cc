@@ -6,7 +6,8 @@
  * What goes in (≈2MB): wechat-cc.db (observations/milestones/threads/
  * events/messages), knowledge/facts.db (LLM-extracted facts — expensive to
  * recompute), knowledge/graph.db (small, saves a rebuild), memory/ +
- * memory-archive/ (the bot's own .md memory), and the root *.json configs.
+ * memory-archive/ (the bot's own .md memory), skills/ (the owner's
+ * vendor-neutral SKILL.md vault), and the root *.json configs.
  *
  * What stays out, deliberately:
  *  - internal-api-info.json — carries the loopback token; a backup that
@@ -41,7 +42,9 @@ const CONFIG_JSON_ALLOWLIST = [
 
 // 联系人事实从架构终态 G7 起在主库(wechat-cc.db)里;knowledge/ 下那份旧的事实库只是导入前的原样留档,不再进每日备份。
 const SQLITE_SNAPSHOTS = ['wechat-cc.db', join('knowledge', 'graph.db')]
-const DIR_COPIES = ['memory', 'memory-archive']
+// skills/ = the owner's sovereign SKILL.md vault (2026-12-06, adapters/skills-vault): rides in every backup and,
+// through createBackup, in every sealed continuity bundle — so skills follow the owner across Hubs.
+const DIR_COPIES = ['memory', 'memory-archive', 'skills']
 
 function stamp(now: Date): string {
   return now.toISOString().replace(/[:]/g, '').replace(/\..+$/, '').replace('T', '-')
