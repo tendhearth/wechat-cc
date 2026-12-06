@@ -7,6 +7,9 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { loadAgentConfig } from '../../lib/agent-config'
+import { readHubHaState } from '../../lib/hub-ha-state'
+import { writeFileAtomic } from '../../lib/json-file'
 import { readJsonFile } from '../../lib/read-json-file'
 import { CONTINUITY_EPOCH_FILENAME } from '../../adapters/continuity/sealed-bundle'
 import type { ContinuityBundlePort, RestoreSealedBundleResult } from '../../ports/continuity'
@@ -21,7 +24,10 @@ export interface ContinuityServiceDeps {
   /** Recorded in the manifest. Default: hostname(). */
   sourceComputerId?: string
   includeClusterIdentity?: boolean
-  /** Epoch to publish at when syncOnce isn't given one (the Hub epoch, once wired). Default: the local continuity-epoch.json, at least 1. */
+  /**
+   * Epoch to publish at when syncOnce isn't given one. Default: the highest of the local continuity-epoch.json, the
+   * persisted Hub HA owned epoch (hub-ha-state.json) and the configured hub_ha.initialEpoch — at least 1.
+   */
   currentEpoch?: () => number
   /** Default true. */
   initiallyPublishing?: boolean
@@ -40,6 +46,13 @@ export interface ContinuityLastSync {
   error?: string
 }
 
+/**
+ * A sealed bundle staged for restore at the next boot, before the db is opened (a running daemon holds the db and
+ * can't restore over itself). Written by {@link ContinuityService.stageLatestForPromotion}, consumed by
+ * applyPendingContinuityRestore.
+ */
+export const PENDING_CONTINUITY_RESTORE_FILE = 'continuity-pending-restore.wcc-bundle'
+
 export interface ContinuityService {
   readonly clusterId: string
   /** Seal now and push. Throws when publishing is disabled or the push fails. */
@@ -49,6 +62,26 @@ export interface ContinuityService {
   setPublishingEnabled(enabled: boolean): void
   publishingEnabled(): boolean
   lastSync(): ContinuityLastSync | null
+  /** Replace the epoch source syncOnce publishes at (e.g. the live Hub HA epoch, once promotion owns a new one). */
+  setEpochSource(fn: () => number): void
+  /**
+   * Promotion, step 1 (the daemon is running, so nothing is restored yet): download the latest bundle, verify it is
+   * this cluster's, decrypts under our key, and may be restored here without an epoch rollback — then stage it as
+   * <stateDir>/{@link PENDING_CONTINUITY_RESTORE_FILE} for applyPendingContinuityRestore on the next boot.
+   * `nextEpoch` (the epoch this Hub is about to own) additionally refuses a snapshot from a *newer* epoch: another
+   * Hub got there first. null ⇒ nothing was ever published. Any verification failure throws; nothing is staged.
+   */
+  stageLatestForPromotion(nextEpoch?: number): Promise<ContinuityRemotePointer | null>
+  /** True while a staged bundle waits to be applied at the next boot. */
+  hasPendingRestore(): boolean
+}
+
+/** The Hub HA epoch this computer has owned (hub-ha-state.json) or was configured with; 0 if neither / unreadable. */
+function hubHaEpoch(stateDir: string): number {
+  const read = readHubHaState(stateDir)
+  const persisted = read.ok && read.state ? read.state.ownedEpoch : 0
+  const configured = loadAgentConfig(stateDir).hub_ha?.initialEpoch ?? 0
+  return Math.max(persisted, configured)
 }
 
 /** Local epoch of this state dir (what the last restore recorded); 1 if never restored. Unreadable ⇒ throws. */
@@ -65,7 +98,8 @@ const errMsg = (err: unknown): string => (err instanceof Error ? err.message : S
 
 export function createContinuityService(d: ContinuityServiceDeps): ContinuityService {
   const clock = d.now ?? (() => new Date())
-  const epochSource = d.currentEpoch ?? (() => localContinuityEpoch(d.stateDir))
+  let epochSource: () => number = d.currentEpoch
+    ?? (() => Math.max(1, localContinuityEpoch(d.stateDir), hubHaEpoch(d.stateDir)))
   let publishing = d.initiallyPublishing !== false
   let last: ContinuityLastSync | null = null
   let queue: Promise<unknown> = Promise.resolve()
@@ -137,5 +171,36 @@ export function createContinuityService(d: ContinuityServiceDeps): ContinuitySer
     setPublishingEnabled(enabled) { publishing = enabled },
     publishingEnabled: () => publishing,
     lastSync: () => last,
+    setEpochSource(fn) { epochSource = fn },
+    stageLatestForPromotion(nextEpoch) {
+      return serial(async () => {
+        if (nextEpoch !== undefined && (!Number.isSafeInteger(nextEpoch) || nextEpoch < 1)) {
+          throw new RangeError(`continuity: invalid promotion epoch ${nextEpoch}`)
+        }
+        const latest = await d.syncTarget.getLatestBundle(d.clusterId)
+        if (!latest) return null
+        const work = mkdtempSync(join(tmpdir(), 'wcc-continuity-stage-'))
+        try {
+          const bundlePath = join(work, 'latest.wcc-bundle')
+          writeFileSync(bundlePath, latest.bundleBytes, { mode: 0o600 })
+          const peek = await d.bundle.inspectSealedBundle({ bundlePath, masterKey: d.masterKey, stateDir: d.stateDir })
+          if (!peek.ok) throw new Error(`continuity: latest snapshot can't be opened (${peek.error}${peek.detail ? `: ${peek.detail}` : ''})`)
+          if (peek.header.clusterId !== d.clusterId || peek.header.epoch !== latest.pointer.epoch) {
+            throw new Error(`continuity: bundle is ${peek.header.clusterId}@${peek.header.epoch}, pointer says ${d.clusterId}@${latest.pointer.epoch}`)
+          }
+          if (peek.epochAllowed === false) {
+            throw new Error(`continuity: latest snapshot epoch ${peek.header.epoch} would roll back local state (epoch ${peek.currentEpoch ?? 'unreadable'})`)
+          }
+          if (nextEpoch !== undefined && peek.header.epoch > nextEpoch) {
+            throw new Error(`continuity: latest snapshot epoch ${peek.header.epoch} is newer than the promotion epoch ${nextEpoch}; another Hub already took over`)
+          }
+          writeFileAtomic(join(d.stateDir, PENDING_CONTINUITY_RESTORE_FILE), latest.bundleBytes, { mode: 0o600 })
+          return latest.pointer
+        } finally {
+          rmSync(work, { recursive: true, force: true })
+        }
+      })
+    },
+    hasPendingRestore: () => existsSync(join(d.stateDir, PENDING_CONTINUITY_RESTORE_FILE)),
   }
 }

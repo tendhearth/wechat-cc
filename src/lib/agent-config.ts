@@ -673,13 +673,90 @@ export function makeMtimeCachedConfigReader(
 }
 
 /**
+ * Every top-level key {@link AgentConfig} owns. Typed as `Record<keyof AgentConfig, true>` so adding a field to the
+ * interface without listing it here is a compile error: a key missing from this table would be treated as "unknown"
+ * by {@link saveAgentConfig} and survive a save that meant to clear it.
+ */
+const AGENT_CONFIG_KEY_TABLE: Record<keyof AgentConfig, true> = {
+  provider: true, checkup: true, model: true, modelContextWindows: true,
+  // `*Model` pins — one per executor (EXECUTOR_FACTS[id].modelField), plus the eval-only openai pin.
+  claudeModel: true, codexModel: true, cursorModel: true, grokModel: true, openaiModel: true, geminiModel: true, agyModel: true,
+  openaiEvalModel: true,
+  grokBin: true, openaiBaseUrl: true, openaiAliases: true, agyBin: true, cursorAgentBin: true, acp_agents: true,
+  remote_tunnel: true, remote_relay_url: true, relay_v2_url: true, account_enabled: true, account_origin: true,
+  ask_opinion: true, turnJudgeProvider: true, cheapEvalProvider: true, trusted_providers: true, cli_auto_upgrade: true,
+  delegateOpenai: true, dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: true, bot_name: true,
+  a2a_listen: true, a2a_agents: true, mailbox_relays: true, dialogue_lock_hash: true,
+  yi_hub_listen: true, yi_hub_relay: true, yi_hands: true, yi_brain: true, yi_reconnect_grace_ms: true,
+  hub_ha: true, continuity_sync: true, social_enabled: true, social_disclosure_policy: true, forward_budget: true,
+  self_agent_id: true, knowledge_enabled: true, knowledge_source_dir: true, knowledge_embed_model: true,
+  knowledge_embed_script: true, knowledge_embed_runtime: true, knowledge_owner: true, day_tz_offset_minutes: true,
+  workbench_unattended_ack_at: true, workbench_retained_idle_close_ms: true, workbench_handoff_grace_ms: true,
+  self_change: true, restart_notice: true,
+}
+
+/**
+ * Retired keys: once owned by AgentConfig, now deliberately dropped on the next save (they are *not* "someone
+ * else's" keys to preserve). `keepAlive` (2026-04-29, crash-respawn is unconditional) and `reply_delivery` (D3).
+ */
+const RETIRED_AGENT_CONFIG_KEYS = ['keepAlive', 'reply_delivery'] as const
+
+/** Reserved names in the agent-config namespace (owned by this build even though no field models them today). */
+const RESERVED_AGENT_CONFIG_KEYS = ['a2a_server'] as const
+
+/** Top-level keys whose value `saveAgentConfig`'s `config` argument is authoritative for (set, or cleared by absence). */
+export const KNOWN_AGENT_CONFIG_KEYS: ReadonlySet<string> = new Set<string>([
+  ...Object.keys(AGENT_CONFIG_KEY_TABLE),
+  // Belt and braces: whatever EXECUTOR_FACTS names as a model field is ours too.
+  ...Object.values(EXECUTOR_FACTS).map(f => f.modelField),
+  ...RETIRED_AGENT_CONFIG_KEYS,
+  ...RESERVED_AGENT_CONFIG_KEYS,
+])
+
+/**
  * 整份写回(调用方都是 load → 改 → save)。旧文件存在但读不出来 ⇒ 抛 UnreadableJsonError、不写:loadAgentConfig 在那种
  * 情况下给的是缺省值,写回去就把主人整份配置换成了缺省(3e,2026-10-22)。写法统一走 lib/json-file。
+ *
+ * Unknown top-level keys already on disk (written by a newer build, a plugin, or by hand) are preserved: load → save
+ * must not silently delete what this build doesn't model. Known keys ({@link KNOWN_AGENT_CONFIG_KEYS}) are entirely
+ * owned by `config` — absent there ⇒ removed from the file.
  */
 export function saveAgentConfig(stateDir: string, config: AgentConfig): void {
   const file = join(stateDir, CONFIG_FILE)
-  if (existsSync(file)) readJsonObject(file)
-  writeJsonAtomic(file, config, { mode: 0o600 })
+  const preserved: Record<string, unknown> = {}
+  if (existsSync(file)) {
+    const existingRaw = readJsonObject(file)
+    for (const [k, v] of Object.entries(existingRaw)) {
+      if (!KNOWN_AGENT_CONFIG_KEYS.has(k)) preserved[k] = v
+    }
+  }
+  writeJsonAtomic(file, { ...preserved, ...config }, { mode: 0o600 })
+}
+
+/**
+ * Keys that describe *this machine's* place in the cluster, never the cluster itself: its HA role/epoch, its sync
+ * target wiring, its hub listener, its own hand→brain link, its own a2a id. A continuity restore carries the
+ * primary's agent-config.json; these keys must stay what the restoring machine (e.g. the standby) had.
+ */
+export const MACHINE_LOCAL_AGENT_CONFIG_KEYS = ['hub_ha', 'continuity_sync', 'yi_hub_listen', 'yi_brain', 'self_agent_id'] as const
+
+/**
+ * Merge a freshly restored agent-config.json with the local one it replaced: everything comes from `incomingRestored`
+ * (cluster-shared: yi_hands, yi_hub_relay, relay_v2_url, remote_tunnel, providers …) except
+ * {@link MACHINE_LOCAL_AGENT_CONFIG_KEYS}, which keep the local value — or stay absent if the local file had none.
+ * No local file (`null`) ⇒ a fresh machine adopting the cluster: take the restored config as-is.
+ */
+export function mergeRestoredAgentConfig(
+  localBeforeRestore: Record<string, unknown> | null,
+  incomingRestored: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!localBeforeRestore) return { ...incomingRestored }
+  const out: Record<string, unknown> = { ...incomingRestored }
+  for (const k of MACHINE_LOCAL_AGENT_CONFIG_KEYS) {
+    if (k in localBeforeRestore) out[k] = localBeforeRestore[k]
+    else delete out[k]
+  }
+  return out
 }
 
 function legacyModelField(provider: string): 'claudeModel' | 'codexModel' | undefined {

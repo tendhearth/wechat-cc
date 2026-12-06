@@ -1,13 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startModules, type ModuleTimers } from '../../daemon/modules/container'
 import { createSealedBundleAdapter } from '../../adapters/continuity/sealed-bundle'
 import { createDirSyncTarget } from '../../adapters/continuity/sync-target'
 import type { ContinuityBundlePort } from '../../ports/continuity'
+import type { ContinuityRemotePointer, ContinuitySyncTargetPort } from '../../ports/continuity-sync'
+import { writeHubHaState } from '../../lib/hub-ha-state'
 import {
+  PENDING_CONTINUITY_RESTORE_FILE,
+  applyPendingContinuityRestore,
   continuityFeature,
   createContinuityService,
   isContinuitySyncConfigured,
@@ -234,5 +238,217 @@ describe('continuityFeature (DaemonModule)', () => {
     await vi.waitFor(() => expect(logs.some(l => l.includes('periodic sync failed: bucket on fire'))).toBe(true), { timeout: 10_000 })
     expect(mods.provided<ContinuityService>('continuity')!.lastSync()).toMatchObject({ ok: false, error: 'bucket on fire' })
     await mods.stopAll()
+  })
+})
+
+describe('promotion: stageLatestForPromotion → applyPendingContinuityRestore', () => {
+  const b64 = (k: Uint8Array) => Buffer.from(k).toString('base64url')
+
+  /** A primary that published `epoch`, and a standby configured for the same cluster with the same key on disk. */
+  async function cluster(opts: { epoch?: number; standbyKey?: Uint8Array } = {}) {
+    const masterKey = key()
+    const remote = tmp('continuity-remote-')
+    const primary = seedStateDir('主机的记忆')
+    writeFileSync(join(primary, 'agent-config.json'), JSON.stringify({
+      provider: 'codex', hub_ha: { role: 'primary', initialEpoch: 1 }, yi_hub_relay: true,
+      continuity_sync: { clusterId: 'home', target: { kind: 'dir', dirPath: remote } },
+    }))
+    const pub = createContinuityService({ stateDir: primary, clusterId: 'home', masterKey, syncTarget: createDirSyncTarget(remote), bundle: createSealedBundleAdapter() })
+    const ptr = await pub.syncOnce({ epoch: opts.epoch ?? 2 })
+
+    const standby = seedStateDir('备机原来的记忆')
+    const standbyCfg = {
+      provider: 'claude', hub_ha: { role: 'standby', initialEpoch: 1 },
+      continuity_sync: { clusterId: 'home', target: { kind: 'dir', dirPath: remote } },
+    }
+    writeFileSync(join(standby, 'agent-config.json'), JSON.stringify(standbyCfg))
+    writeFileSync(join(standby, 'continuity.key'), b64(opts.standbyKey ?? masterKey))
+    const svc = createContinuityService({
+      stateDir: standby, clusterId: 'home', masterKey: opts.standbyKey ?? masterKey, syncTarget: createDirSyncTarget(remote),
+      bundle: createSealedBundleAdapter(), initiallyPublishing: false,
+    })
+    return { masterKey, remote, primary, standby, standbyCfg, svc, ptr }
+  }
+  const pendingOf = (dir: string) => join(dir, PENDING_CONTINUITY_RESTORE_FILE)
+
+  it('exports the pending file name', () => {
+    expect(PENDING_CONTINUITY_RESTORE_FILE).toBe('continuity-pending-restore.wcc-bundle')
+  })
+
+  it('happy path: stages the verified bundle (byte-exact, 0600) without touching state; boot applies it and keeps hub_ha', async () => {
+    const c = await cluster()
+    expect(c.svc.hasPendingRestore()).toBe(false)
+    const staged = await c.svc.stageLatestForPromotion(3)
+    expect(staged).toEqual(c.ptr)
+    expect(c.svc.hasPendingRestore()).toBe(true)
+    expect(readFileSync(pendingOf(c.standby)).equals(readFileSync(join(c.remote, 'home', 'epoch-2.wcc-bundle')))).toBe(true)
+    if (process.platform !== 'win32') expect(statSync(pendingOf(c.standby)).mode & 0o777).toBe(0o600)
+    // staging is not restoring: the running daemon's state is untouched
+    expect(readFileSync(join(c.standby, 'memory', 'chat1', 'profile.md'), 'utf8')).toBe('备机原来的记忆')
+    expect(existsSync(join(c.standby, 'continuity-epoch.json'))).toBe(false)
+
+    const logs: string[] = []
+    expect(await applyPendingContinuityRestore(c.standby, (tag, line) => logs.push(`${tag} ${line}`))).toBe(true)
+    expect(existsSync(pendingOf(c.standby))).toBe(false)
+    expect(c.svc.hasPendingRestore()).toBe(false)
+    expect(logs).toEqual(['CONTINUITY applied staged snapshot (epoch 2) before opening db'])
+    expect(readFileSync(join(c.standby, 'memory', 'chat1', 'profile.md'), 'utf8')).toBe('主机的记忆')
+    expect(JSON.parse(readFileSync(join(c.standby, 'continuity-epoch.json'), 'utf8'))).toMatchObject({ clusterId: 'home', epoch: 2 })
+    const cfg = JSON.parse(readFileSync(join(c.standby, 'agent-config.json'), 'utf8'))
+    expect(cfg.hub_ha).toEqual(c.standbyCfg.hub_ha)                 // machine-local: the standby's own
+    expect(cfg.continuity_sync).toEqual(c.standbyCfg.continuity_sync)
+    expect(cfg.provider).toBe('codex')                              // cluster-shared: the primary's
+    expect(cfg.yi_hub_relay).toBe(true)
+    // a second boot has nothing to apply
+    expect(await applyPendingContinuityRestore(c.standby)).toBe(false)
+  })
+
+  it('nothing published ⇒ null, nothing staged', async () => {
+    const dir = seedStateDir('x')
+    const svc = createContinuityService({ stateDir: dir, clusterId: 'home', masterKey: key(), syncTarget: createDirSyncTarget(tmp('continuity-remote-')), bundle: createSealedBundleAdapter() })
+    expect(await svc.stageLatestForPromotion(2)).toBeNull()
+    expect(svc.hasPendingRestore()).toBe(false)
+  })
+
+  /** Untrusted storage that hands back whatever pointer + bytes it likes (the dir target would catch size/sha itself). */
+  function lyingTarget(pointer: ContinuityRemotePointer, bytes: Uint8Array): ContinuitySyncTargetPort {
+    return { putBundle: async () => { throw new Error('read-only') }, getLatestBundle: async () => ({ pointer, bundleBytes: bytes }) }
+  }
+  function standbyWith(c: Awaited<ReturnType<typeof cluster>>, target: ContinuitySyncTargetPort): ContinuityService {
+    return createContinuityService({ stateDir: c.standby, clusterId: 'home', masterKey: c.masterKey, syncTarget: target, bundle: createSealedBundleAdapter(), initiallyPublishing: false })
+  }
+
+  it('throws on a corrupt bundle; nothing staged', async () => {
+    const c = await cluster()
+    const svc = standbyWith(c, lyingTarget(c.ptr, new TextEncoder().encode('{"header":"garbage"}')))
+    await expect(svc.stageLatestForPromotion(3)).rejects.toThrow(/corrupt_bundle/)
+    expect(svc.hasPendingRestore()).toBe(false)
+  })
+
+  it('throws when the sync target itself rejects the bundle (size / sha mismatch); nothing staged', async () => {
+    const c = await cluster()
+    writeFileSync(join(c.remote, 'home', 'epoch-2.wcc-bundle'), '{"header":"garbage"}')
+    await expect(c.svc.stageLatestForPromotion(3)).rejects.toThrow(/pointer says/)
+    expect(c.svc.hasPendingRestore()).toBe(false)
+  })
+
+  it('throws under the wrong key (auth_failed); nothing staged', async () => {
+    const c = await cluster({ standbyKey: key() })
+    await expect(c.svc.stageLatestForPromotion(3)).rejects.toThrow(/auth_failed/)
+    expect(c.svc.hasPendingRestore()).toBe(false)
+  })
+
+  it('throws on an epoch regression against local state; nothing staged', async () => {
+    const c = await cluster({ epoch: 2 })
+    writeFileSync(join(c.standby, 'continuity-epoch.json'), JSON.stringify({ clusterId: 'home', epoch: 5 }))
+    await expect(c.svc.stageLatestForPromotion(6)).rejects.toThrow(/roll back/)
+    expect(c.svc.hasPendingRestore()).toBe(false)
+  })
+
+  it('throws when the local epoch record is unreadable (epochAllowed false)', async () => {
+    const c = await cluster()
+    writeFileSync(join(c.standby, 'continuity-epoch.json'), '{not json')
+    await expect(c.svc.stageLatestForPromotion(3)).rejects.toThrow(/roll back/)
+    expect(c.svc.hasPendingRestore()).toBe(false)
+  })
+
+  it('throws when the pointer and the bundle disagree (another epoch / cluster grafted in)', async () => {
+    const c = await cluster({ epoch: 2 })
+    const bytes = new Uint8Array(readFileSync(join(c.remote, 'home', 'epoch-2.wcc-bundle')))
+    const wrongEpoch = standbyWith(c, lyingTarget({ ...c.ptr, epoch: 3, key: 'home/epoch-3.wcc-bundle' }, bytes))
+    await expect(wrongEpoch.stageLatestForPromotion(4)).rejects.toThrow(/bundle is home@2, pointer says home@3/)
+    const wrongCluster = createContinuityService({ stateDir: c.standby, clusterId: 'work', masterKey: c.masterKey, syncTarget: lyingTarget({ ...c.ptr, clusterId: 'work' }, bytes), bundle: createSealedBundleAdapter() })
+    await expect(wrongCluster.stageLatestForPromotion(3)).rejects.toThrow(/bundle is home@2, pointer says work@2/)
+    expect(existsSync(join(c.standby, PENDING_CONTINUITY_RESTORE_FILE))).toBe(false)
+  })
+
+  it('throws when the latest snapshot is newer than the epoch being promoted to; refuses a bogus nextEpoch', async () => {
+    const c = await cluster({ epoch: 5 })
+    await expect(c.svc.stageLatestForPromotion(4)).rejects.toThrow(/another Hub already took over/)
+    await expect(c.svc.stageLatestForPromotion(0)).rejects.toThrow(RangeError)
+    expect(c.svc.hasPendingRestore()).toBe(false)
+    expect(await c.svc.stageLatestForPromotion()).toEqual(c.ptr)   // no nextEpoch ⇒ no promotion-epoch check
+  })
+
+  it('a failed stage does not wedge the queue', async () => {
+    const c = await cluster({ standbyKey: key() })
+    await expect(c.svc.stageLatestForPromotion(3)).rejects.toThrow()
+    expect(await c.svc.pullAndRestoreLatest()).toMatchObject({ result: { ok: false, error: 'auth_failed' } })
+  })
+
+  it('applyPendingContinuityRestore: no master key ⇒ throws, pending kept', async () => {
+    const c = await cluster()
+    await c.svc.stageLatestForPromotion(3)
+    rmSync(join(c.standby, 'continuity.key'))
+    await expect(applyPendingContinuityRestore(c.standby)).rejects.toThrow(/no master key/)
+    expect(existsSync(pendingOf(c.standby))).toBe(true)
+    expect(readFileSync(join(c.standby, 'memory', 'chat1', 'profile.md'), 'utf8')).toBe('备机原来的记忆')
+  })
+
+  it('applyPendingContinuityRestore: an unappliable staged bundle ⇒ throws, pending kept, state untouched', async () => {
+    const c = await cluster()
+    await c.svc.stageLatestForPromotion(3)
+    writeFileSync(join(c.standby, 'continuity.key'), b64(key()))
+    await expect(applyPendingContinuityRestore(c.standby)).rejects.toThrow('continuity: failed to apply staged restore: auth_failed')
+    expect(existsSync(pendingOf(c.standby))).toBe(true)
+    expect(readFileSync(join(c.standby, 'memory', 'chat1', 'profile.md'), 'utf8')).toBe('备机原来的记忆')
+  })
+
+  it('applyPendingContinuityRestore honours continuity_sync.keyFile', async () => {
+    const c = await cluster()
+    await c.svc.stageLatestForPromotion(3)
+    const keyText = readFileSync(join(c.standby, 'continuity.key'), 'utf8')
+    rmSync(join(c.standby, 'continuity.key'))
+    writeFileSync(join(c.standby, 'elsewhere.key'), keyText)
+    writeFileSync(join(c.standby, 'agent-config.json'), JSON.stringify({ ...c.standbyCfg, continuity_sync: { ...c.standbyCfg.continuity_sync, keyFile: 'elsewhere.key' } }))
+    expect(await applyPendingContinuityRestore(c.standby)).toBe(true)
+  })
+})
+
+describe('epoch source: setEpochSource + Hub HA fallback', () => {
+  function svcFor(dir: string) {
+    return createContinuityService({ stateDir: dir, clusterId: 'c', masterKey: key(), syncTarget: createDirSyncTarget(tmp('continuity-remote-')), bundle: createSealedBundleAdapter() })
+  }
+  const hubState = (ownedEpoch: number) => ({ v: 1 as const, ownedEpoch, role: 'primary' as const, wechatPromoted: false, updatedAt: '2026-12-06T00:00:00Z' })
+
+  it('falls back to the persisted Hub HA owned epoch when it is the highest', async () => {
+    const dir = seedStateDir('x')
+    writeHubHaState(dir, hubState(7))
+    expect((await svcFor(dir).syncOnce()).epoch).toBe(7)
+  })
+
+  it('falls back to the configured hub_ha.initialEpoch when it is the highest', async () => {
+    const dir = seedStateDir('x')
+    writeHubHaState(dir, hubState(3))
+    writeFileSync(join(dir, 'agent-config.json'), JSON.stringify({ provider: 'claude', hub_ha: { role: 'standby', initialEpoch: 9 } }))
+    expect((await svcFor(dir).syncOnce()).epoch).toBe(9)
+  })
+
+  it('the local continuity epoch still wins when it is the highest; a corrupt hub-ha-state counts as 0', async () => {
+    const dir = seedStateDir('x')
+    writeFileSync(join(dir, 'continuity-epoch.json'), JSON.stringify({ clusterId: 'c', epoch: 11 }))
+    writeFileSync(join(dir, 'hub-ha-state.json'), '{broken')
+    writeFileSync(join(dir, 'agent-config.json'), JSON.stringify({ provider: 'claude', hub_ha: { role: 'primary', initialEpoch: 4 } }))
+    expect((await svcFor(dir).syncOnce()).epoch).toBe(11)
+  })
+
+  it('after a staged promotion is applied, the next publish moves to the Hub epoch, not the restored snapshot epoch', async () => {
+    const dir = seedStateDir('x')
+    writeFileSync(join(dir, 'continuity-epoch.json'), JSON.stringify({ clusterId: 'c', epoch: 2 }))
+    writeHubHaState(dir, hubState(3))
+    expect((await svcFor(dir).syncOnce()).epoch).toBe(3)
+  })
+
+  it('setEpochSource replaces the source for later syncs (default and injected alike)', async () => {
+    const dir = seedStateDir('x')
+    const svc = svcFor(dir)
+    expect((await svc.syncOnce()).epoch).toBe(1)
+    svc.setEpochSource(() => 12)
+    expect((await svc.syncOnce()).epoch).toBe(12)
+    const injected = createContinuityService({ stateDir: dir, clusterId: 'c', masterKey: key(), syncTarget: createDirSyncTarget(tmp('continuity-remote-')), bundle: createSealedBundleAdapter(), currentEpoch: () => 5 })
+    injected.setEpochSource(() => 6)
+    expect((await injected.syncOnce()).epoch).toBe(6)
+    svc.setEpochSource(() => 0)
+    await expect(svc.syncOnce()).rejects.toThrow(/invalid epoch 0/)
   })
 })

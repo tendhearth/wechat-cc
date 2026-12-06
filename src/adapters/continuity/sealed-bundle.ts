@@ -15,22 +15,30 @@
  * Because the header is the AAD, editing its epoch / clusterId in the clear
  * fails authentication exactly like flipping a ciphertext byte: 'auth_failed'.
  *
+ * Cluster identity (opt-in): relay-identity.json, settings-devices.json and, per live WeChat account,
+ * accounts/<botId>/{account.json,token,sync_buf} — so a standby takes over the same bot without a re-scan. Names
+ * are allowlisted on both sides (isAllowedClusterIdentityEntry); symlinks and superseded account dirs never travel.
+ * Restored accounts get a `.multidevice` marker (the account now lives on two computers).
+ *
  * Never-export: daemon.env / internal-api-info.json / daemon.lock are never
  * read here. The backup set is an allowlist, and on top of that the archive
  * listing is checked, so a future allowlist change can't leak them silently.
  */
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto'
-import { copyFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createBackup, restoreBackup } from '../../lib/backup'
 import { writeFileAtomic, writeJsonAtomic } from '../../lib/json-file'
 import { readJsonFile } from '../../lib/read-json-file'
 import { spawnSync } from '../../lib/runtime/process'
 import {
   CLUSTER_IDENTITY_FILES,
+  PORTABLE_ACCOUNT_FILES,
   canRestoreEpoch,
+  isAllowedClusterIdentityEntry,
   isNeverExportFile,
+  isPortableAccountBotId,
   isValidEpoch,
   parseContinuityManifest,
   type ContinuityManifestV1,
@@ -48,6 +56,9 @@ import type {
 } from '../../ports/continuity'
 
 export const CONTINUITY_EPOCH_FILENAME = 'continuity-epoch.json'
+const ACCOUNTS_DIRNAME = 'accounts'
+/** Same marker as cli/account-transfer's MULTIDEVICE_MARKER: the account is shared, so a -14 takeover is a graceful standby. */
+const MULTIDEVICE_MARKER = '.multidevice'
 
 const SEAL_INFO = new TextEncoder().encode('tendhearth/continuity/v1/seal')
 const SALT_BYTES = 32
@@ -101,8 +112,11 @@ function listArchive(archivePath: string): string[] {
   return r.stdout.toString().split(/\r?\n/).map(s => s.trim()).filter(Boolean)
 }
 
-/** Existing cluster identity files as text. Never touches anything outside CLUSTER_IDENTITY_FILES. */
-function readClusterIdentityFiles(stateDir: string): Record<string, string> {
+/**
+ * Existing cluster identity files as text: CLUSTER_IDENTITY_FILES, plus accounts/<botId>/{PORTABLE_ACCOUNT_FILES}
+ * for every live (non-superseded, non-symlinked) account dir. Never touches anything else.
+ */
+export function readClusterIdentityFiles(stateDir: string): Record<string, string> {
   const out: Record<string, string> = {}
   for (const name of CLUSTER_IDENTITY_FILES) {
     const p = join(stateDir, name)
@@ -111,6 +125,29 @@ function readClusterIdentityFiles(stateDir: string): Record<string, string> {
     // A symlink here could point at a secret; only a regular file is sealed.
     if (!st.isFile()) throw new Error(`continuity: ${name} is not a regular file; refusing to seal it`)
     out[name] = readFileSync(p, 'utf8')
+  }
+
+  const accountsDir = join(stateDir, ACCOUNTS_DIRNAME)
+  let accountsSt
+  try { accountsSt = lstatSync(accountsDir) } catch { accountsSt = null }
+  if (accountsSt?.isDirectory()) {
+    for (const botId of readdirSync(accountsDir).sort()) {
+      // Superseded dirs are retired duplicates; odd names can't be a safe path segment on the other side.
+      if (!isPortableAccountBotId(botId)) continue
+      const botDir = join(accountsDir, botId)
+      let dirSt
+      try { dirSt = lstatSync(botDir) } catch { continue }
+      if (!dirSt.isDirectory()) continue   // symlinked account dir ⇒ skipped, never followed
+      for (const file of PORTABLE_ACCOUNT_FILES) {
+        const p = join(botDir, file)
+        let st
+        try { st = lstatSync(p) } catch { continue }
+        if (!st.isFile()) continue       // symlink / dir ⇒ skipped
+        const rel = `${ACCOUNTS_DIRNAME}/${botId}/${file}`
+        if (!isAllowedClusterIdentityEntry(rel)) continue
+        out[rel] = readFileSync(p, 'utf8')
+      }
+    }
   }
   return out
 }
@@ -250,13 +287,21 @@ export function openSealedBundle(bundlePath: string, masterKey: Uint8Array): Ope
   if (!rawFiles || typeof rawFiles !== 'object' || Array.isArray(rawFiles)) return corrupt('clusterIdentityFiles is not an object')
   const clusterIdentityFiles: Record<string, string> = {}
   for (const [name, content] of Object.entries(rawFiles as Record<string, unknown>)) {
-    if (isNeverExportFile(name) || !(CLUSTER_IDENTITY_FILES as readonly string[]).includes(name)) return corrupt(`unexpected identity file: ${name}`)
+    if (!isAllowedClusterIdentityEntry(name)) return corrupt(`unexpected identity file: ${name}`)
     if (typeof content !== 'string') return corrupt(`identity file ${name} is not text`)
     clusterIdentityFiles[name] = content
   }
   if (!manifest.includesClusterIdentity && Object.keys(clusterIdentityFiles).length > 0) return corrupt('identity files present but not declared')
 
   return { ok: true, bundle: { header, manifest, archive, clusterIdentityFiles } }
+}
+
+/** `accounts/<botId>/<file>` ⇒ botId; anything else ⇒ null. */
+function accountBotIdOf(name: string): string | null {
+  const parts = name.split('/')
+  if (parts.length !== 3 || parts[0] !== ACCOUNTS_DIRNAME) return null
+  const botId = parts[1]!
+  return isPortableAccountBotId(botId) && (PORTABLE_ACCOUNT_FILES as readonly string[]).includes(parts[2]!) ? botId : null
 }
 
 type CurrentEpoch = { ok: true; epoch: number } | { ok: false; detail: string }
@@ -304,7 +349,10 @@ export async function restoreSealedBundle(opts: RestoreSealedBundleOpts): Promis
   try {
     const file = join(work, 'archive.tar.gz')
     writeFileSync(file, archive, { mode: 0o600 })
-    const r = await restoreBackup({ stateDir: opts.stateDir, file, now: opts.now, daemonRunning: opts.daemonRunning })
+    const r = await restoreBackup({
+      stateDir: opts.stateDir, file, now: opts.now, daemonRunning: opts.daemonRunning,
+      preserveMachineLocalConfig: opts.preserveMachineLocalConfig !== false,
+    })
     if (!r.ok) {
       if (r.error === 'daemon_running') return { ok: false, error: 'daemon_running' }
       return { ok: false, error: 'corrupt_bundle', detail: r.detail ?? r.error }
@@ -312,13 +360,28 @@ export async function restoreSealedBundle(opts: RestoreSealedBundleOpts): Promis
 
     const restored = [...r.restored]
     if (manifest.includesClusterIdentity) {
-      for (const name of CLUSTER_IDENTITY_FILES) {
+      const restoredBots = new Set<string>()
+      // Every name here already passed isAllowedClusterIdentityEntry in openSealedBundle; re-checked as a last guard
+      // because it becomes a write path.
+      for (const name of Object.keys(clusterIdentityFiles).sort()) {
         const content = clusterIdentityFiles[name]
-        if (content === undefined) continue
-        const target = join(opts.stateDir, name)
-        if (existsSync(target)) copyFileSync(target, join(r.undoDir, name))
+        if (content === undefined || !isAllowedClusterIdentityEntry(name)) continue
+        const target = join(opts.stateDir, ...name.split('/'))
+        mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
+        if (existsSync(target)) {
+          const undo = join(r.undoDir, ...name.split('/'))
+          mkdirSync(dirname(undo), { recursive: true })
+          copyFileSync(target, undo)
+        }
         writeFileAtomic(target, content, { mode: 0o600 })
         restored.push(name)
+        const botId = accountBotIdOf(name)
+        if (botId !== null) restoredBots.add(botId)
+      }
+      // The account now lives on two computers: mark it shared so a -14 session takeover reads as a graceful
+      // standby instead of an expired session (see daemon/polling-lifecycle.ts).
+      for (const botId of restoredBots) {
+        writeFileAtomic(join(opts.stateDir, ACCOUNTS_DIRNAME, botId, MULTIDEVICE_MARKER), '', { mode: 0o600 })
       }
     }
 

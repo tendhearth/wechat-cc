@@ -30,7 +30,7 @@ export interface ExportSealedBundleOpts {
   sourceComputerId: string
   /** Safe integer ≥ 1. Restores refuse to go backwards in epoch without `force`. */
   epoch: number
-  /** Also carry relay-identity.json / settings-devices.json (the cluster's identity). Default false. */
+  /** Also carry relay-identity.json / settings-devices.json and each accounts/<botId>/{account.json,token,sync_buf} (the cluster's identity). Default false. */
   includeClusterIdentity?: boolean
   now?: Date
 }
@@ -75,6 +75,12 @@ export interface RestoreSealedBundleOpts {
   /** Injectable probe — production passes a real daemon liveness check. */
   daemonRunning?: () => boolean
   now?: Date
+  /**
+   * Keep this computer's machine-local agent-config keys (hub_ha, continuity_sync, yi_hub_listen, yi_brain,
+   * self_agent_id) instead of adopting the bundle's. Default true: a standby restoring the primary's snapshot must
+   * not wake up configured as the primary. Pass false to adopt the bundle's config wholesale.
+   */
+  preserveMachineLocalConfig?: boolean
 }
 
 export type RestoreSealedBundleResult =

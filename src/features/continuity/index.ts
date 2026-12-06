@@ -8,23 +8,24 @@
  * 配置在 agent-config.json 的 continuity_sync(没配 ⇒ 模块 off)。可选模块:坏了只降级。
  * 不是主机(备机 / 被纪元挡下)时 setPublishingEnabled(false):绝不能拿旧状态盖掉集群的最新快照。
  *
- *  - service.ts:封包 → 推、拉 → 恢复,串行;
+ *  - service.ts:封包 → 推、拉 → 恢复,串行;升主时 stageLatestForPromotion 把最新一份验过、暂存成
+ *    continuity-pending-restore.wcc-bundle,下次开机(还没开 db)由 applyPendingContinuityRestore 落盘;
  *  - 这个文件:配置 / 主密钥的读法 + 模块清单;module.ts(接进 daemon 的那一份)只有 daemon-modules.ts 引。
  */
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { DaemonModule } from '../../daemon/modules/container'
 import { loadAgentConfig, type ContinuitySyncSettings } from '../../lib/agent-config'
-import { createSealedBundleAdapter } from '../../adapters/continuity/sealed-bundle'
+import { createSealedBundleAdapter, restoreSealedBundle } from '../../adapters/continuity/sealed-bundle'
 import { createDirSyncTarget, createS3SyncTarget } from '../../adapters/continuity/sync-target'
 import { CONTINUITY_KEY_ENV, CONTINUITY_KEY_FILENAME, parseMasterKey, readMasterKeyFile } from '../../adapters/continuity/master-key'
 import type { ContinuityBundlePort } from '../../ports/continuity'
 import type { ContinuitySyncTargetPort } from '../../ports/continuity-sync'
-import { createContinuityService, type ContinuityService } from './service'
+import { PENDING_CONTINUITY_RESTORE_FILE, createContinuityService, type ContinuityService } from './service'
 
 export type ContinuitySyncConfig = ContinuitySyncSettings
 export type { ContinuityService, ContinuityLastSync, PullAndRestoreResult } from './service'
-export { createContinuityService, localContinuityEpoch } from './service'
+export { PENDING_CONTINUITY_RESTORE_FILE, createContinuityService, localContinuityEpoch } from './service'
 export type { ContinuityRemotePointer, ContinuitySyncTargetPort } from '../../ports/continuity-sync'
 
 export const SYNC_INTERVAL_MINUTES_FALLBACK = 60
@@ -52,6 +53,24 @@ export function loadContinuityMasterKey(stateDir: string, keyFile?: string): Uin
   const env = process.env[CONTINUITY_KEY_ENV]
   if (env !== undefined && env.trim() !== '') return parseMasterKey(env, `$${CONTINUITY_KEY_ENV}`)
   return null
+}
+
+/**
+ * Boot step, before anything opens the db: apply a bundle staged by stageLatestForPromotion. Keeps this computer's
+ * machine-local agent-config keys (hub_ha, continuity_sync, …). Nothing staged ⇒ false. A staged bundle that can't
+ * be applied throws and stays on disk — booting on top of a half-decided promotion is worse than not booting.
+ */
+export async function applyPendingContinuityRestore(stateDir: string, log?: (tag: string, line: string) => void): Promise<boolean> {
+  const pendingPath = join(stateDir, PENDING_CONTINUITY_RESTORE_FILE)
+  if (!existsSync(pendingPath)) return false
+  const cfg = readContinuitySyncConfig(stateDir)
+  const masterKey = loadContinuityMasterKey(stateDir, cfg?.keyFile)
+  if (!masterKey) throw new Error(`continuity: a staged restore is pending but there is no master key (set keyFile / $${CONTINUITY_KEY_ENV}, or put continuity.key back)`)
+  const res = await restoreSealedBundle({ stateDir, bundlePath: pendingPath, masterKey, daemonRunning: () => false, preserveMachineLocalConfig: true })
+  if (!res.ok) throw new Error(`continuity: failed to apply staged restore: ${res.error}`)
+  rmSync(pendingPath, { force: true })
+  log?.('CONTINUITY', `applied staged snapshot (epoch ${res.manifest.epoch}) before opening db`)
+  return true
 }
 
 export function syncTargetFromConfig(stateDir: string, target: ContinuitySyncConfig['target']): ContinuitySyncTargetPort {
