@@ -109,6 +109,27 @@ describe('yiModule', () => {
     expect(seen[0]!.seats).toBeUndefined()
     await mods.stopAll()
   })
+  it('hand onExec ⇒ dispatchDelegate:已知的 provider(openai / gemini / grok …)优先于 peer,未知的退回 peer', async () => {
+    const calls: Array<[unknown, unknown, unknown]> = []
+    const dispatchDelegate = (async (peer: unknown, prompt: unknown, cwd: unknown) => { calls.push([peer, prompt, cwd]); return { ok: true, response: 'r' } }) as any
+    const seen: YiRelayHandStartOpts[] = []
+    const startRelayHandClient = (opts: YiRelayHandStartOpts) => { seen.push(opts); return { start() {}, stop() {} } }
+    const mods = await startModules([yiModule({ yi_brain: { relay: { relayUrl: 'wss://r', hubDaemonId: 'hub' }, handId: 'h', authToken: 't'.repeat(16) } } as any, { ...parts, dispatchDelegate, startRelayHandClient })], { log: () => {} })
+    try {
+      const onExec = seen[0]!.onExec
+      for (const provider of ['openai', 'gemini', 'grok', 'cursor', 'agy', 'claude', 'codex']) {
+        await expect(onExec({ peer: 'claude', provider, prompt: `p-${provider}`, cwd: '/w' })).resolves.toEqual({ ok: true, response: 'r' })
+      }
+      await onExec({ peer: 'codex', provider: 'kimi', prompt: 'unknown provider' })
+      await onExec({ peer: 'openai', prompt: 'peer only' })
+      await onExec({ prompt: 'neither' })
+      expect(calls).toEqual([
+        ['openai', 'p-openai', '/w'], ['gemini', 'p-gemini', '/w'], ['grok', 'p-grok', '/w'], ['cursor', 'p-cursor', '/w'],
+        ['agy', 'p-agy', '/w'], ['claude', 'p-claude', '/w'], ['codex', 'p-codex', '/w'],
+        ['codex', 'unknown provider', undefined], ['openai', 'peer only', undefined], [undefined, 'neither', undefined],
+      ])
+    } finally { await mods.stopAll() }
+  })
   it('只配 relay、却没有中继传输 ⇒ degraded(看得见),不是悄悄不连', async () => {
     const r = await wireYi({ yi_brain: { relay: { relayUrl: 'wss://r', hubDaemonId: 'hub' }, handId: 'h', authToken: 't'.repeat(16) } })
     expect(r.state).toBe('degraded')

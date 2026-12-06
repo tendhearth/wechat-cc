@@ -26,6 +26,7 @@ import { createYiHub, type YiHub } from '../../app/yi-hub'
 import { createYiWsServer } from '../yi-ws-server'
 import type { YiHandDeps } from '../../app/yi-hand'
 import { isYiPlatform, parseSeatList, type YiSeatDescriptor } from '../../domain/yi-protocol'
+import { isKnownProviderId } from '../../lib/provider-ids'
 import type { DaemonModule } from '../modules/container'
 import type { DelegateDispatch } from './delegate'
 import type { BootstrapCtx } from './types'
@@ -176,7 +177,11 @@ export function yiModule(
           ...(seats && seats.length ? { seats } : {}),
           ...(isYiPlatform(process.platform) ? { platform: process.platform } : {}),
           ...(outboxStore ? { outboxStore } : {}),
-          onExec: (t: Parameters<YiHandDeps['onExec']>[0]) => parts.dispatchDelegate(t.peer, t.prompt, t.cwd),
+          // The routed seat's provider (any known one — openai / gemini / grok … too) wins over the bare peer.
+          onExec: (t: Parameters<YiHandDeps['onExec']>[0]) => {
+            const peer = t.provider && isKnownProviderId(t.provider) ? t.provider : t.peer
+            return parts.dispatchDelegate(peer, t.prompt, t.cwd)
+          },
         }
         if (relay && parts.startRelayHandClient) {
           const client = parts.startRelayHandClient({

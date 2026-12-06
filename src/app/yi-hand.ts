@@ -16,14 +16,67 @@
  *  - `initialize` also advertises `seats` and `platform` for brain-side routing;
  *  - onExec may take a second `ctx` arg ({ taskId, emitProgress }) — passed only
  *    when onExec declares it (keeps one-arg v2 callers / mocks untouched).
+ *  - failures are tagged `errorKind` via classifyYiErrorReason, so real-shaped
+ *    reasons (`"rate_limited: HTTP 429"`, `"unknown_peer: codex …"`) drive seat failover.
+ *
+ * Relay frame safety (the E2E relay rejects frames over 512 KiB; sealed frames
+ * are base64url, ≈4/3 the plaintext): every frame this hand builds stays small.
+ *  - `response` / `reason` are cut to `maxResponseChars` chars AND to a UTF-8 /
+ *    JSON-escaped byte budget derived from `maxOutboxBatchBytes` (200k CJK chars
+ *    would otherwise be ~600 KB), with a visible truncation marker;
+ *  - `initialize` carries only as many leading outbox items as fit in
+ *    `maxOutboxBatchBytes` (always ≥ 1), listing the rest as `pendingOutboxTaskIds`;
+ *    after each `task/ack` the hand sends the next batch as `outbox/flush` until
+ *    the outbox is empty.
  */
 import {
-  buildRequest, buildResponse, buildNotification, isYiErrorKind, parseAckTaskIds, parseMessage,
+  buildRequest, buildResponse, buildNotification, classifyYiErrorReason, parseAckTaskIds, parseMessage,
   type YiErrorKind, type YiOutboxItem, type YiPlatform, type YiProgressEvent, type YiSeatDescriptor,
 } from '../domain/yi-protocol'
 import type { ExecResult } from '../ports/a2a'
 import type { YiOutboxStore } from '../ports/yi-outbox'
 import type { YiDispatch } from './yi-hub'
+
+/** Default cap on one result's `response` / `reason`, in UTF-16 chars. */
+export const MAX_YI_RESPONSE_CHARS = 200_000
+/** Default cap on one frame carrying outbox items (`initialize` / `outbox/flush`), in UTF-8 bytes. */
+export const MAX_YI_OUTBOX_BATCH_BYTES = 240_000
+export const YI_TRUNCATION_MARKER = '\n…[truncated to fit relay frame limit]'
+
+/** UTF-8 encoded length of `s` (pure JS, no Buffer / TextEncoder). Lone surrogates count as U+FFFD (3 bytes). */
+export function utf8ByteLength(s: string): number {
+  let n = 0
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c < 0x80) n += 1
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { n += 4; i++ }
+    else n += 3
+  }
+  return n
+}
+
+/** Bytes `s` occupies inside a JSON frame (quotes + escapes included). */
+function jsonBytes(s: string): number {
+  return utf8ByteLength(JSON.stringify(s))
+}
+
+/**
+ * `s` unchanged when it fits both caps; otherwise its head + YI_TRUNCATION_MARKER, at most `maxChars` chars
+ * (when maxChars ≥ the marker) and at most `maxJsonBytes` JSON bytes. Never splits a surrogate pair.
+ */
+export function truncateForRelay(s: string, maxChars: number, maxJsonBytes: number): string {
+  if (s.length <= maxChars && jsonBytes(s) <= maxJsonBytes) return s
+  let cut = Math.max(0, Math.min(s.length, maxChars - YI_TRUNCATION_MARKER.length))
+  for (;;) {
+    if (cut > 0 && (s.charCodeAt(cut - 1) & 0xfc00) === 0xd800) cut--
+    const out = s.slice(0, cut) + YI_TRUNCATION_MARKER
+    const bytes = jsonBytes(out)
+    if (bytes <= maxJsonBytes || cut === 0) return out
+    // Shrink proportionally to the overshoot (≥ 1 char per round ⇒ terminates).
+    cut = Math.max(0, Math.min(cut - 1, Math.floor((cut * maxJsonBytes) / bytes)))
+  }
+}
 
 export type YiProgressReport = Omit<YiProgressEvent, 'taskId' | 'seq'>
 export interface YiExecContext {
@@ -43,6 +96,10 @@ export interface YiHandDeps {
   now?: () => number
   /** Upper bound on un-acked results kept (oldest dropped first). Default 500. */
   maxOutbox?: number
+  /** Cap on one result's response / reason in chars. Default MAX_YI_RESPONSE_CHARS. */
+  maxResponseChars?: number
+  /** Cap on one outbox-carrying frame in UTF-8 bytes. Default MAX_YI_OUTBOX_BATCH_BYTES. */
+  maxOutboxBatchBytes?: number
 }
 
 export interface YiHand {
@@ -55,7 +112,9 @@ export interface YiHand {
 type HandResult = ExecResult & { errorKind?: YiErrorKind }
 
 function classify(r: ExecResult): HandResult {
-  return !r.ok && isYiErrorKind(r.reason) ? { ...r, errorKind: r.reason } : r
+  if (r.ok) return r
+  const errorKind = classifyYiErrorReason(r.reason)
+  return errorKind ? { ...r, errorKind } : r
 }
 
 function itemToResult(item: YiOutboxItem): HandResult {
@@ -66,13 +125,26 @@ function itemToResult(item: YiOutboxItem): HandResult {
 export function createYiHand(deps: YiHandDeps): YiHand {
   const now = deps.now ?? (() => Date.now())
   const maxOutbox = Math.max(1, deps.maxOutbox ?? 500)
+  const maxResponseChars = Math.max(1, deps.maxResponseChars ?? MAX_YI_RESPONSE_CHARS)
+  const maxBatchBytes = Math.max(1, deps.maxOutboxBatchBytes ?? MAX_YI_OUTBOX_BATCH_BYTES)
+  // One item's text must leave room for the rest of its frame (taskId, envelope, hello fields)
+  // so that a single-item batch still fits `maxBatchBytes`.
+  const textByteBudget = Math.max(1, maxBatchBytes - Math.min(8_192, Math.floor(maxBatchBytes / 4)))
+  const fit = (text: string) => truncateForRelay(text, maxResponseChars, textByteBudget)
+  const clampResult = (r: HandResult): HandResult => r.ok ? { ...r, response: fit(r.response) } : { ...r, reason: fit(r.reason) }
+  const clampItem = (item: YiOutboxItem): YiOutboxItem => ({
+    ...item,
+    ...(typeof item.response === 'string' ? { response: fit(item.response) } : {}),
+    ...(typeof item.reason === 'string' ? { reason: fit(item.reason) } : {}),
+  })
   const outbox = new Map<string, YiOutboxItem>()
   const inFlight = new Map<string, Promise<HandResult>>()
   const seqs = new Map<string, number>()
   let outbound: ((raw: string) => void) | null = null
 
   try {
-    for (const item of deps.outboxStore?.load().completed ?? []) outbox.set(item.taskId, item)
+    // Clamped on load too: an outbox persisted by an older build may hold oversized results.
+    for (const item of deps.outboxStore?.load().completed ?? []) outbox.set(item.taskId, clampItem(item))
   } catch { /* unreadable outbox ⇒ start empty; worst case one task re-runs */ }
 
   function persist(): void {
@@ -104,10 +176,26 @@ export function createYiHand(deps: YiHandDeps): YiHand {
       const r = deps.onExec.length >= 2 && taskId !== undefined
         ? await deps.onExec(task, { taskId, emitProgress: (ev) => emit(taskId, ev) })
         : await deps.onExec(task)
-      return classify(r)
+      return clampResult(classify(r))
     } catch (err) {
-      return { ok: false, reason: err instanceof Error ? err.message : String(err) }
+      return clampResult(classify({ ok: false, reason: err instanceof Error ? err.message : String(err) }))
     }
+  }
+
+  /**
+   * The leading outbox items whose frame — `emptyFrameBytes` (the frame with `completedOutbox: []`) plus each
+   * item's JSON and separating commas — stays within maxBatchBytes. Always ≥ 1 item when the outbox is non-empty.
+   */
+  function takeBatch(emptyFrameBytes: number): YiOutboxItem[] {
+    const batch: YiOutboxItem[] = []
+    let size = emptyFrameBytes
+    for (const item of outbox.values()) {
+      const add = utf8ByteLength(JSON.stringify(item)) + (batch.length > 0 ? 1 : 0)
+      if (batch.length > 0 && size + add > maxBatchBytes) break
+      batch.push(item)
+      size += add
+    }
+    return batch
   }
 
   function respond(id: number, taskId: unknown, r: HandResult): string {
@@ -116,13 +204,19 @@ export function createYiHand(deps: YiHandDeps): YiHand {
 
   return {
     helloFrame() {
-      return buildRequest(1, 'initialize', {
+      const frame = (completedOutbox: YiOutboxItem[], pendingOutboxTaskIds: string[]) => buildRequest(1, 'initialize', {
         handId: deps.handId, clientName: 'wechat-cc', capabilities: deps.capabilities, authToken: deps.authToken,
         ...(deps.seats ? { seats: deps.seats } : {}),
         ...(deps.platform ? { platform: deps.platform } : {}),
         inFlightTaskIds: [...inFlight.keys()],
-        completedOutbox: [...outbox.values()],
+        completedOutbox,
+        ...(pendingOutboxTaskIds.length ? { pendingOutboxTaskIds } : {}),
       })
+      // Size against the worst case (every outbox id listed as pending) so the real frame,
+      // which lists only the ids left out, can only be smaller.
+      const allIds = [...outbox.keys()]
+      const batch = takeBatch(utf8ByteLength(frame([], allIds)))
+      return frame(batch, allIds.slice(batch.length))
     },
     setOutbound(send) { outbound = send },
     async onMessage(raw) {
@@ -131,10 +225,14 @@ export function createYiHand(deps: YiHandDeps): YiHand {
         let changed = false
         for (const id of parseAckTaskIds(msg.params)) changed = outbox.delete(id) || changed
         if (changed) persist()
-        return []
+        if (outbox.size === 0) return []
+        // Still holding results (the hello carried only the first batch, or more finished meanwhile):
+        // push the next frame-sized batch; the brain's ack for it pulls the one after.
+        const emptyFlushBytes = utf8ByteLength(buildNotification('outbox/flush', { completedOutbox: [] }))
+        return [buildNotification('outbox/flush', { completedOutbox: takeBatch(emptyFlushBytes) })]
       }
       if (msg.kind !== 'request' || msg.method !== 'task/dispatch') return []
-      const p = (msg.params ?? {}) as { taskId?: unknown; peer?: 'claude' | 'codex'; prompt: string; cwd?: string; seatId?: unknown; provider?: unknown }
+      const p = (msg.params ?? {}) as { taskId?: unknown; peer?: unknown; prompt: string; cwd?: string; seatId?: unknown; provider?: unknown }
       const taskId = typeof p.taskId === 'string' && p.taskId ? p.taskId : undefined
 
       if (taskId !== undefined) {
@@ -145,7 +243,7 @@ export function createYiHand(deps: YiHandDeps): YiHand {
       }
 
       const task: YiDispatch = {
-        peer: p.peer, prompt: p.prompt,
+        peer: typeof p.peer === 'string' && p.peer ? p.peer : undefined, prompt: p.prompt,
         ...(p.cwd ? { cwd: p.cwd } : {}),
         ...(typeof p.seatId === 'string' && p.seatId ? { seatId: p.seatId } : {}),
         ...(typeof p.provider === 'string' && p.provider ? { provider: p.provider } : {}),

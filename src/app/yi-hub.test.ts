@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createYiHub } from './yi-hub'
-import { parseMessage, buildResponse, buildNotification, buildError } from '../domain/yi-protocol'
+import { createYiHub, type YiHub } from './yi-hub'
+import { createYiHand, utf8ByteLength, type YiHand } from './yi-hand'
+import { parseMessage, parseReconcileInfo, buildResponse, buildNotification, buildError } from '../domain/yi-protocol'
+import { PROVIDER_IDS } from '../lib/provider-ids'
+import type { ExecResult } from '../ports/a2a'
 
 describe('yi-hub', () => {
   it('dispatchTask sends task/dispatch and resolves on the correlated response', async () => {
@@ -364,5 +367,207 @@ describe('yi-hub v3 — capability / seat routing', () => {
     t = 101
     void hub.dispatchByCapability({ prompt: 'x' }, 1_000)
     expect(h.dispatches()).toHaveLength(1)
+  })
+})
+
+describe('yi-hub — real-shaped seat failures fail over (multi-provider)', () => {
+  it('"rate_limited: HTTP 429" (no errorKind, v2-style) cools the seat and fails over to the openai seat', async () => {
+    let t = 0
+    const hub = createYiHub({ now: () => t, seatCooldownMs: 10_000 })
+    const home = fakeHand(hub, 'home')
+    hub.reconcileHand('home', { capabilities: ['exec'], seats: [{ seatId: 'home-claude', provider: 'claude' }] })
+    const office = fakeHand(hub, 'office')
+    hub.reconcileHand('office', { capabilities: ['exec'], seats: [{ seatId: 'office-openai', provider: 'openai' }] })
+
+    const p = hub.dispatchByCapability({ prompt: 'x' }, 5_000)
+    const d1 = home.dispatches()[0]!
+    expect(d1.params).toMatchObject({ peer: 'claude', seatId: 'home-claude', provider: 'claude' })
+    hub.onMessage('home', buildResponse(d1.id, { taskId: d1.params.taskId, ok: false, reason: 'rate_limited: HTTP 429' }))
+    await vi.waitFor(() => expect(office.dispatches()).toHaveLength(1))
+    const d2 = office.dispatches()[0]!
+    expect(d2.params).toMatchObject({ peer: 'openai', seatId: 'office-openai', provider: 'openai' })
+    hub.onMessage('office', buildResponse(d2.id, { taskId: d2.params.taskId, ok: true, response: 'via openai' }))
+    await expect(p).resolves.toEqual({ ok: true, response: 'via openai', handId: 'office', seatId: 'office-openai' })
+
+    // home-claude is cooling down: the next task skips it; after the cooldown it is eligible again.
+    void hub.dispatchByCapability({ prompt: 'y' }, 5_000)
+    expect(home.dispatches()).toHaveLength(1)
+    expect(office.dispatches()).toHaveLength(2)
+    t = 10_001
+    void hub.dispatchByCapability({ prompt: 'z' }, 5_000)
+    expect(home.dispatches()).toHaveLength(2)
+  })
+
+  it('"unknown_peer: codex …" fails over to the openai seat on the same hand', async () => {
+    const hub = createYiHub()
+    const home = fakeHand(hub, 'home')
+    hub.reconcileHand('home', { seats: [{ seatId: 'home-codex', provider: 'codex' }, { seatId: 'home-openai', provider: 'openai' }] })
+    const p = hub.dispatchByCapability({ prompt: 'x' }, 5_000)
+    const d1 = home.dispatches()[0]!
+    expect(d1.params).toMatchObject({ peer: 'codex', seatId: 'home-codex' })
+    hub.onMessage('home', buildResponse(d1.id, { taskId: d1.params.taskId, ok: false, reason: 'unknown_peer: codex —— 这台机器可用的是 [claude, openai]' }))
+    await vi.waitFor(() => expect(home.dispatches()).toHaveLength(2))
+    const d2 = home.dispatches()[1]!
+    expect(d2.params).toMatchObject({ peer: 'openai', seatId: 'home-openai', provider: 'openai' })
+    hub.onMessage('home', buildResponse(d2.id, { taskId: d2.params.taskId, ok: true, response: 'ok' }))
+    await expect(p).resolves.toEqual({ ok: true, response: 'ok', handId: 'home', seatId: 'home-openai' })
+  })
+
+  it('an ordinary task failure ("command exited with code 1") does not fail over', async () => {
+    const hub = createYiHub()
+    const home = fakeHand(hub, 'home')
+    hub.reconcileHand('home', { seats: [{ seatId: 'a', provider: 'codex' }, { seatId: 'b', provider: 'openai' }] })
+    const p = hub.dispatchByCapability({ prompt: 'x' }, 5_000)
+    const d1 = home.dispatches()[0]!
+    hub.onMessage('home', buildResponse(d1.id, { taskId: d1.params.taskId, ok: false, reason: 'command exited with code 1' }))
+    await expect(p).resolves.toEqual({ ok: false, reason: 'command exited with code 1', handId: 'home', seatId: 'a' })
+    expect(home.dispatches()).toHaveLength(1)
+  })
+
+  it('every known provider is passed as peer; an unknown provider is passed as provider only', async () => {
+    for (const provider of [...PROVIDER_IDS]) {
+      const hub = createYiHub()
+      const h = fakeHand(hub, 'home')
+      hub.reconcileHand('home', { seats: [{ seatId: `s-${provider}`, provider }] })
+      void hub.dispatchByCapability({ prompt: 'x', preferredProvider: provider, strictProvider: true }, 1_000)
+      expect(h.dispatches()[0]!.params, provider).toMatchObject({ peer: provider, seatId: `s-${provider}`, provider })
+      hub.dispose()
+    }
+    const hub = createYiHub()
+    const h = fakeHand(hub, 'home')
+    hub.reconcileHand('home', { seats: [{ seatId: 's-kimi', provider: 'kimi' }] })
+    void hub.dispatchByCapability({ prompt: 'x' }, 1_000)
+    expect(h.dispatches()[0]!.params.provider).toBe('kimi')
+    expect(h.dispatches()[0]!.params.peer).toBeUndefined()
+  })
+})
+
+describe('yi-hub — outbox/flush', () => {
+  it('settles the owning hand\'s pending tasks from the batch and acks every reported taskId', async () => {
+    const hub = createYiHub()
+    const h = fakeHand(hub, 'home')
+    const p1 = hub.dispatchTask('home', { prompt: 'a' }, 5_000)
+    const p2 = hub.dispatchTask('home', { prompt: 'b' }, 5_000)
+    const [t1, t2] = h.dispatches().map((d) => d.params.taskId)
+    hub.onMessage('home', buildNotification('outbox/flush', { completedOutbox: [
+      { taskId: t1, ok: true, response: 'A', completedAt: 1 },
+      { taskId: 'stranger', ok: true, response: '?', completedAt: 1 },
+      { taskId: t2, ok: false, reason: 'quota_exceeded: cap', errorKind: 'quota_exceeded', completedAt: 1 },
+      { garbage: true },
+    ] }))
+    await expect(p1).resolves.toEqual({ ok: true, response: 'A' })
+    await expect(p2).resolves.toEqual({ ok: false, reason: 'quota_exceeded: cap' })
+    expect(h.acks()).toEqual([[t1, 'stranger', t2]])
+  })
+
+  it('cannot settle another hand\'s task; empty / garbage params ack nothing', async () => {
+    vi.useFakeTimers()
+    try {
+      const hub = createYiHub()
+      const a = fakeHand(hub, 'a')
+      const b = fakeHand(hub, 'b')
+      const pa = hub.dispatchTask('a', { prompt: 'x' }, 1_000)
+      const ta = a.dispatches()[0]!.params.taskId
+      hub.onMessage('b', buildNotification('outbox/flush', { completedOutbox: [{ taskId: ta, ok: true, response: 'HIJACK', completedAt: 1 }] }))
+      hub.onMessage('b', buildNotification('outbox/flush', {}))
+      hub.onMessage('b', buildNotification('outbox/flush'))
+      expect(b.acks()).toEqual([[ta]])
+      vi.advanceTimersByTime(1_001)
+      await expect(pa).resolves.toEqual({ ok: false, reason: 'timeout' })
+    } finally { vi.useRealTimers() }
+  })
+
+  it('reconcile keeps pendingOutboxTaskIds pending (they arrive via outbox/flush), not hand_offline', async () => {
+    const hub = createYiHub({ reconnectGraceMs: 10_000 })
+    const a = fakeHand(hub, 'home')
+    const p1 = hub.dispatchTask('home', { prompt: '1' }, 5_000)
+    const p2 = hub.dispatchTask('home', { prompt: '2' }, 5_000)
+    const p3 = hub.dispatchTask('home', { prompt: '3' }, 5_000)
+    const [t1, t2, t3] = a.dispatches().map((d) => d.params.taskId)
+    hub.detach('home', a.send)
+    const b = fakeHand(hub, 'home')
+    hub.reconcileHand('home', { inFlightTaskIds: [], completedOutbox: [{ taskId: t1!, ok: true, response: 'one', completedAt: 1 }], pendingOutboxTaskIds: [t2!] })
+    await expect(p1).resolves.toEqual({ ok: true, response: 'one' })
+    await expect(p3).resolves.toEqual({ ok: false, reason: 'hand_offline' })   // unknown to the hand
+    hub.onMessage('home', buildNotification('outbox/flush', { completedOutbox: [{ taskId: t2, ok: true, response: 'two', completedAt: 2 }] }))
+    await expect(p2).resolves.toEqual({ ok: true, response: 'two' })
+    expect(b.acks()).toEqual([[t1], [t2]])
+    expect(t3).toBeDefined()
+    hub.dispose()
+  })
+})
+
+/** Wire a real hub and a real hand together in memory (what yi-ws-server / yi-ws-client do over a socket). */
+function link(hub: YiHub, handId: string, hand: YiHand, onFrame: (raw: string) => void = () => {}) {
+  const send = (raw: string) => {
+    void hand.onMessage(raw).then((frames) => { for (const f of frames) { onFrame(f); hub.onMessage(handId, f) } })
+  }
+  hub.attach(handId, send)
+  hand.setOutbound((raw) => { onFrame(raw); hub.onMessage(handId, raw) })
+  const hello = hand.helloFrame()
+  onFrame(hello)
+  const m = parseMessage(hello)
+  if (m.kind !== 'request') throw new Error('expected initialize')
+  hub.reconcileHand(handId, parseReconcileInfo(m.params))
+  return send
+}
+
+describe('yi-hub × yi-hand — end to end in memory', () => {
+  it('a hand whose delegate lacks codex reports unknown_peer ⇒ the hub fails over to its openai seat', async () => {
+    const calls: Array<string | undefined> = []
+    // Shaped like dispatchDelegate + wire-yi's onExec (provider wins over peer).
+    const available = ['claude', 'openai']
+    const hand = createYiHand({
+      handId: 'home', authToken: 'k'.repeat(16), capabilities: ['exec'],
+      seats: [{ seatId: 'home-codex', provider: 'codex' }, { seatId: 'home-openai', provider: 'openai' }],
+      onExec: async (t): Promise<ExecResult> => {
+        const peer = t.provider ?? t.peer
+        calls.push(peer)
+        if (!peer || !available.includes(peer)) return { ok: false, reason: `unknown_peer: ${peer} —— 这台机器可用的是 [${available.join(', ')}]` }
+        return { ok: true, response: `${peer} did ${t.prompt}` }
+      },
+    })
+    const hub = createYiHub()
+    link(hub, 'home', hand)
+    await expect(hub.dispatchByCapability({ prompt: 'fix it' }, 5_000)).resolves.toEqual({ ok: true, response: 'openai did fix it', handId: 'home', seatId: 'home-openai' })
+    expect(calls).toEqual(['codex', 'openai'])
+    // The codex seat is cooling down: the next task goes straight to openai.
+    await expect(hub.dispatchByCapability({ prompt: 'again' }, 5_000)).resolves.toMatchObject({ ok: true, seatId: 'home-openai' })
+    expect(calls).toEqual(['codex', 'openai', 'openai'])
+  })
+
+  it('results finished while offline drain across several relay-sized frames on reconnect; every task settles', async () => {
+    const cap = 1_800
+    const hand = createYiHand({
+      handId: 'home', authToken: 'k'.repeat(16), capabilities: ['exec'], maxOutboxBatchBytes: cap,
+      onExec: async (t) => ({ ok: true, response: `done ${t.prompt} ` + 'x'.repeat(500) }),
+    })
+    const hub = createYiHub({ reconnectGraceMs: 30_000 })
+    try {
+      // Connection 1: tasks reach the hand, but every reply is lost (link dies before they get back).
+      const lossy = (raw: string) => { void hand.onMessage(raw) }
+      hub.attach('home', lossy)
+      const prompts = Array.from({ length: 9 }, (_, i) => `job${i}`)
+      const results = prompts.map((p) => hub.dispatchTask('home', { prompt: p }, 10_000))
+      await vi.waitFor(() => {
+        const m = parseMessage(hand.helloFrame())
+        expect(m.kind === 'request' && (m.params as { inFlightTaskIds: string[] }).inFlightTaskIds).toEqual([])
+      })
+      hub.detach('home', lossy)
+
+      // Connection 2: hello carries the first batch, then task/ack ⇒ outbox/flush ⇒ task/ack … until empty.
+      const frames: string[] = []
+      link(hub, 'home', hand, (f) => frames.push(f))
+      const settled = await Promise.all(results)
+      expect(settled).toEqual(prompts.map((p) => ({ ok: true, response: `done ${p} ` + 'x'.repeat(500) })))
+
+      const flushes = frames.filter((f) => { const m = parseMessage(f); return m.kind === 'notification' && m.method === 'outbox/flush' })
+      expect(flushes.length).toBeGreaterThanOrEqual(2)
+      for (const f of frames) expect(utf8ByteLength(f)).toBeLessThanOrEqual(cap)
+      await vi.waitFor(() => {
+        const m = parseMessage(hand.helloFrame())
+        expect(m.kind === 'request' && (m.params as { completedOutbox: unknown[] }).completedOutbox).toEqual([])
+      })
+    } finally { hub.dispose() }
   })
 })

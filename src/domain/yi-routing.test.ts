@@ -16,6 +16,26 @@ describe('isSeatFailoverReason', () => {
     for (const r of ['auth_error', 'rate_limited', 'quota_exceeded', 'overloaded', 'seat_unavailable']) expect(isSeatFailoverReason(r)).toBe(true)
     for (const r of [undefined, '', 'timeout', 'hand_offline', 'execution_error']) expect(isSeatFailoverReason(r)).toBe(false)
   })
+
+  it('recognises real-shaped dispatchDelegate / provider reasons', () => {
+    for (const r of [
+      'rate_limited: HTTP 429',
+      'unknown_peer: codex —— 这台机器可用的是 [claude, openai]',
+      'no_delegate_provider: 这台机器没有任何可用的 delegate provider',
+      'quota_exceeded: monthly cap',
+      'auth_error: token expired',
+      'overloaded_error: busy',
+      'Error: 429 You exceeded your current quota',
+      'Invalid API key provided',
+      'Anthropic API is temporarily overloaded',
+    ]) expect(isSeatFailoverReason(r), r).toBe(true)
+  })
+
+  it('does not fail over on ordinary task / tool errors', () => {
+    for (const r of ['timeout', 'syntax error', 'permission_denied', 'command exited with code 1', 'tests failed', 'no agent']) {
+      expect(isSeatFailoverReason(r), r).toBe(false)
+    }
+  })
 })
 
 describe('isSeatCoolingDown', () => {
