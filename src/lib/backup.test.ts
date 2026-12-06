@@ -95,6 +95,23 @@ describe('backup', () => {
     expect(existsSync(res.undoDir)).toBe(true)
   })
 
+  it('sovereign skills vault (<stateDir>/skills/<slug>/) round-trips through createBackup → restoreBackup', async () => {
+    const skillMd = '---\nname: pdf-tools\ndescription: Work with PDFs\n---\n# PDF\n\nBody.\n'
+    mkdirSync(join(stateDir, 'skills', 'pdf-tools', 'scripts'), { recursive: true })
+    writeFileSync(join(stateDir, 'skills', 'pdf-tools', 'SKILL.md'), skillMd)
+    writeFileSync(join(stateDir, 'skills', 'pdf-tools', 'scripts', 'run.sh'), 'echo hi\n')
+    const r = await createBackup({ stateDir })
+    expect(r.entries).toContain('skills')
+    const listing = spawnSync(['tar', '-tzf', r.path]).stdout.toString()
+    expect(listing).toContain('skills/pdf-tools/SKILL.md')
+    // lose the vault entirely, then restore it
+    rmSync(join(stateDir, 'skills'), { recursive: true, force: true })
+    const res = await restoreBackup({ stateDir, file: r.path })
+    expect(res.ok).toBe(true)
+    expect(readFileSync(join(stateDir, 'skills', 'pdf-tools', 'SKILL.md'), 'utf8')).toBe(skillMd)
+    expect(readFileSync(join(stateDir, 'skills', 'pdf-tools', 'scripts', 'run.sh'), 'utf8')).toBe('echo hi\n')
+  })
+
   it('restoreBackup refuses when the daemon holds the state dir (probe hook)', async () => {
     const r = await createBackup({ stateDir })
     const res = await restoreBackup({ stateDir, file: r.path, daemonRunning: () => true })
