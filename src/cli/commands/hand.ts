@@ -162,13 +162,14 @@ const handRelayInviteCmd = defineCommand({
     const { mintRelayHandInvite } = await import('../hand-pairing.ts')
     const { loadAgentConfig } = await import('../../lib/agent-config.ts')
     try {
+      // 手的流经大脑的中继隧道进来;mintRelayHandInvite 会顺手打开 remote_tunnel —— 原来是关的就说一声。
+      const tunnelWasOn = loadAgentConfig(STATE_DIR).remote_tunnel === true
       const r = mintRelayHandInvite(STATE_DIR, {
         id: args.id,
         ...(args.name ? { name: args.name } : {}),
         ...(args.relay ? { relayUrl: args.relay } : {}),
         ...(args.direct ? { directUrl: args.direct } : {}),
       })
-      // 手的流经大脑的中继隧道进来;隧道只在 remote_tunnel 开着时才连 —— 没开就说出来,别让手悄悄连不上。
       const tunnelOn = loadAgentConfig(STATE_DIR).remote_tunnel === true
       if (args.json) { console.log(JSON.stringify({ ok: true, ...r, tunnelEnabled: tunnelOn })); return }
       console.log(`✅ 已为手「${r.name}」(${r.handId}) 出邀请 —— 中继 ${r.relayUrl},大脑 ${r.hubId}`)
@@ -176,8 +177,8 @@ const handRelayInviteCmd = defineCommand({
       console.log(`  ${r.uri}\n`)
       console.log('在手那台跑:')
       console.log(`  wechat-cc hand relay-join '${r.uri}'`)
+      if (!tunnelWasOn && tunnelOn) console.log('· 已顺手打开中继隧道(agent-config 的 remote_tunnel: true)—— 手的流经它进来。')
       console.log('\n这台要重启 daemon 才开中继 hub:wechat-cc service stop && wechat-cc service start')
-      if (!tunnelOn) console.log('⚠ 这台没开中继隧道(remote_tunnel 不是 true)—— 手连不进来;先在桌面「连接手机」开通,或在 agent-config.json 设 remote_tunnel: true。')
       console.log(`之后微信里说:让${r.name} <任务>`)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)

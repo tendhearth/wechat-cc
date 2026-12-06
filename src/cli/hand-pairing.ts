@@ -264,7 +264,8 @@ export function acceptBrain(stateDir: string, opts: { brainId: string; token: st
 
 // ─── 乙 zero-VPN:经 E2E 中继配对(不开端口、不要 Tailscale) ───────────────────────────────────────
 //
-//   BRAIN:`hand relay-invite <id>` → 打开 yi_hub_relay、把手的凭据写进 yi_hands、出一条 wcc-hand://v1#… 链接;
+//   BRAIN:`hand relay-invite <id>` → 打开 yi_hub_relay(连同它骑的中继隧道 remote_tunnel)、把手的凭据写进 yi_hands、
+//          出一条 wcc-hand://v1#… 链接;
 //   HAND: `hand relay-join <uri>`  → 写 yi_brain(relay = 中继地址 + 大脑的 relay id),daemon 出站连过去。
 //
 // hubId 就是大脑的中继身份(relay-identity.json 里那颗 Ed25519 种子派生的 r…),手拿它在中继上找到这台大脑。
@@ -296,7 +297,8 @@ function loadOrMintRelaySeed(stateDir: string): Uint8Array {
 export interface RelayHandInvite { uri: string; hubId: string; handId: string; name: string; relayUrl: string }
 
 /**
- * Run on the BRAIN: mint a zero-VPN invite for a hand. Enables the relay-only hub (`yi_hub_relay`), records the
+ * Run on the BRAIN: mint a zero-VPN invite for a hand. Enables the relay-only hub (`yi_hub_relay`) together with the
+ * relay tunnel it rides on (`remote_tunnel` + `relay_v2_url`), records the
  * hand's fresh token in `yi_hands` (re-inviting the same id replaces its old token), returns the wcc-hand:// link.
  */
 export function mintRelayHandInvite(
@@ -320,6 +322,8 @@ export function mintRelayHandInvite(
   const entry: YiHandCredential = { handId: opts.id, ...(name ? { name } : {}), authToken }
   saveAgentConfig(stateDir, {
     ...cfg,
+    // 中继 hub 是骑在 v2 隧道(wire-phone 的 v2Tunnel)上的,隧道只在 remote_tunnel 开着时才拨 —— 不一起打开,手永远连不进来。
+    remote_tunnel: true,
     yi_hub_relay: true,
     relay_v2_url: relayUrl,
     yi_hands: [...(cfg.yi_hands ?? []).filter(h => h.handId !== opts.id), entry],

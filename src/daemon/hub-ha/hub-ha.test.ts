@@ -238,9 +238,9 @@ describe('hubHaFeature: hub-ha-state.json 落盘(Wave 3)', () => {
     t = 10
     await tick(a.ticks)
     expect(a.rt!.state()).toMatchObject({ role: 'primary', epoch: 3 })
-    expect(readState(a.dir)).toEqual({ v: 1, ownedEpoch: 3, role: 'primary', wechatPromoted: false, updatedAt: new Date(10).toISOString() })
+    expect(readState(a.dir)).toEqual({ v: 1, ownedEpoch: 3, role: 'primary', appPromoted: true, wechatPromoted: false, primaryOfflineAt: 0, updatedAt: new Date(10).toISOString() })
     await a.rt!.confirmWechatTakeover()
-    expect(readState(a.dir)).toMatchObject({ ownedEpoch: 3, role: 'primary', wechatPromoted: true })
+    expect(readState(a.dir)).toEqual({ v: 1, ownedEpoch: 3, role: 'primary', appPromoted: true, wechatPromoted: true, updatedAt: new Date(10).toISOString() })
     await a.mods.stopAll()
 
     const b = await boot(config, { now: () => t, dir: a.dir })
@@ -357,5 +357,124 @@ describe('hubHaFeature: hub-ha-state.json 落盘(Wave 3)', () => {
     expect(a.rt!.state()).toMatchObject({ role: 'fenced', epoch: 2 })
     expect(a.logs.join('\n')).toMatch(/could not persist hub-ha-state\.json \(fenced @ epoch 2\)/)
     await a.mods.stopAll()
+  })
+})
+
+describe('hubHaFeature: 开机是否按住微信(shouldHoldWechatAtStartup)', () => {
+  it('原生主机(配置 primary、没接管过)⇒ 不按住', async () => {
+    const r = await boot({ hub_ha: { role: 'primary', initialEpoch: 1 } })
+    expect(r.rt!.state()).toMatchObject({ role: 'primary', appPromoted: false })
+    expect(r.rt!.shouldHoldWechatAtStartup()).toBe(false)
+    await r.mods.stopAll()
+  })
+  it('落盘的原生主机(老文件,没有 appPromoted)⇒ 不按住', async () => {
+    const dir = stateDir({ hub_ha: { role: 'primary', initialEpoch: 1 } })
+    writeFileSync(join(dir, STATE_FILE), JSON.stringify({ v: 1, ownedEpoch: 1, role: 'primary', wechatPromoted: false, updatedAt: 'x' }))
+    const r = await boot(undefined, { dir })
+    expect(r.rt!.state()).toMatchObject({ role: 'primary', appPromoted: false })
+    expect(r.rt!.shouldHoldWechatAtStartup()).toBe(false)
+    await r.mods.stopAll()
+  })
+  it('旁听的备机 ⇒ 按住', async () => {
+    const r = await boot({ hub_ha: { role: 'standby', initialEpoch: 0 } })
+    expect(r.rt!.shouldHoldWechatAtStartup()).toBe(true)
+    await r.mods.stopAll()
+  })
+  it('落盘 fenced / 文件写坏了 ⇒ 按住(哪怕配置写着 primary)', async () => {
+    const fencedDir = stateDir({ hub_ha: { role: 'primary', initialEpoch: 1 } })
+    writeFileSync(join(fencedDir, STATE_FILE), JSON.stringify({ v: 1, ownedEpoch: 3, role: 'fenced', wechatPromoted: false, updatedAt: 'x' }))
+    const a = await boot(undefined, { dir: fencedDir })
+    expect(a.rt!.state().role).toBe('fenced')
+    expect(a.rt!.shouldHoldWechatAtStartup()).toBe(true)
+    await a.mods.stopAll()
+
+    const corruptDir = stateDir({ hub_ha: { role: 'primary', initialEpoch: 1 } })
+    writeFileSync(join(corruptDir, STATE_FILE), '{half')
+    const b = await boot(undefined, { dir: corruptDir })
+    expect(b.rt!.shouldHoldWechatAtStartup()).toBe(true)
+    await b.mods.stopAll()
+  })
+  it('运行中的主机被挡下 ⇒ 变成按住', async () => {
+    const r = await boot({ hub_ha: { role: 'primary', initialEpoch: 1 } })
+    r.rt!.bindHooks(hooksSpy().hooks)
+    expect(r.rt!.shouldHoldWechatAtStartup()).toBe(false)
+    r.rt!.onRelayControl({ error: 'epoch_stale', currentEpoch: 2 })
+    expect(r.rt!.shouldHoldWechatAtStartup()).toBe(true)
+    await r.mods.stopAll()
+  })
+
+  it('备机 T+90s 接了 App ⇒ 重启后仍按住微信;T+20m 那一拍接微信并落盘;再重启就不按住', async () => {
+    const T = 1_000_000
+    let t = T
+    const config = { hub_ha: { role: 'standby', initialEpoch: 0, appTakeoverMs: 90_000, wechatTakeoverMs: 1_200_000 } }
+
+    // ① 备机:旧主机在 T 掉线,T+90s 接 App
+    const a = await boot(config, { now: () => t })
+    const first = hooksSpy()
+    a.rt!.bindHooks(first.hooks)
+    expect(a.rt!.shouldHoldWechatAtStartup()).toBe(true)
+    a.rt!.onRelayControl({ primary_status: { online: true, epoch: 1 } })
+    a.rt!.onRelayControl({ primary_offline: { epoch: 1, at: T } })
+    t = T + 90_000
+    await tick(a.ticks)
+    expect(first.calls).toEqual(['restore:2', 'app:2'])
+    expect(a.rt!.state()).toMatchObject({ role: 'primary', epoch: 2, appPromoted: true, wechatPromoted: false })
+    expect(a.rt!.shouldHoldWechatAtStartup()).toBe(true)
+    expect(readState(a.dir)).toEqual({
+      v: 1, ownedEpoch: 2, role: 'primary', appPromoted: true, wechatPromoted: false, primaryOfflineAt: T,
+      updatedAt: new Date(T + 90_000).toISOString(),
+    })
+    await a.mods.stopAll()
+
+    // ② T+5m 重启:仍是 epoch 2 的主机,接管窗口从 T 接着算,微信仍按住
+    t = T + 300_000
+    const b = await boot(config, { now: () => t, dir: a.dir })
+    expect(b.rt!.state()).toMatchObject({ role: 'primary', epoch: 2, appPromoted: true, wechatPromoted: false, primaryOfflineAt: T })
+    expect(b.rt!.loginOpts()).toEqual({ epoch: 2, hubRole: 'primary' })
+    expect(b.rt!.shouldHoldWechatAtStartup()).toBe(true)
+    expect(b.logs.join('\n')).toMatch(/App surface taken over — WeChat held/)
+    const second = hooksSpy()
+    b.rt!.bindHooks(second.hooks)
+    t = T + 1_200_000 - 1
+    await tick(b.ticks)
+    expect(second.calls).toEqual([])
+
+    // ③ T+20m:那一拍只接微信(不再恢复快照 / 接 App),落盘 wechatPromoted
+    t = T + 1_200_000
+    await tick(b.ticks)
+    expect(second.calls).toEqual(['wechat:2'])
+    expect(b.rt!.state()).toMatchObject({ role: 'primary', epoch: 2, appPromoted: true, wechatPromoted: true })
+    expect(b.rt!.shouldHoldWechatAtStartup()).toBe(false)
+    expect(readState(b.dir)).toEqual({
+      v: 1, ownedEpoch: 2, role: 'primary', appPromoted: true, wechatPromoted: true,
+      updatedAt: new Date(T + 1_200_000).toISOString(),
+    })
+    await b.mods.stopAll()
+
+    // ④ 再重启:微信面已接 ⇒ 不按住,也不会再接一次
+    const c = await boot(config, { now: () => t, dir: a.dir })
+    expect(c.rt!.state()).toMatchObject({ role: 'primary', epoch: 2, appPromoted: true, wechatPromoted: true })
+    expect(c.rt!.shouldHoldWechatAtStartup()).toBe(false)
+    expect(c.logs.join('\n')).toMatch(/WeChat surface already taken over/)
+    const third = hooksSpy()
+    c.rt!.bindHooks(third.hooks)
+    t += 10_000_000
+    await tick(c.ticks)
+    expect(third.calls).toEqual([])
+    await c.mods.stopAll()
+  })
+
+  it('接管来的主机重启后主人确认 ⇒ 立刻接微信并落盘,之后不按住', async () => {
+    const dir = stateDir({ hub_ha: { role: 'standby', initialEpoch: 0 } })
+    writeFileSync(join(dir, STATE_FILE), JSON.stringify({ v: 1, ownedEpoch: 2, role: 'primary', appPromoted: true, wechatPromoted: false, primaryOfflineAt: 0, updatedAt: 'x' }))
+    const r = await boot(undefined, { dir, now: () => 1000 })
+    expect(r.rt!.shouldHoldWechatAtStartup()).toBe(true)
+    const { hooks, calls } = hooksSpy()
+    r.rt!.bindHooks(hooks)
+    await r.rt!.confirmWechatTakeover()
+    expect(calls).toEqual(['wechat:2'])
+    expect(r.rt!.shouldHoldWechatAtStartup()).toBe(false)
+    expect(readState(dir)).toMatchObject({ ownedEpoch: 2, role: 'primary', appPromoted: true, wechatPromoted: true })
+    await r.mods.stopAll()
   })
 })

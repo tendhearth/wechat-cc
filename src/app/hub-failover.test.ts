@@ -313,3 +313,57 @@ describe('hub-failover:失败、并发与中途被挡', () => {
     expect(deps.promoteWechatSurface).not.toHaveBeenCalled()
   })
 })
+
+describe('hub-failover:重启后接着微信接管窗口', () => {
+  it('缺省 ⇒ 没接管过;initialPrimaryOfflineAt / initialAppPromoted / initialWechatPromoted 原样带进状态', () => {
+    expect(setup({ initialRole: 'primary', initialEpoch: 2 }).c.state())
+      .toMatchObject({ primaryOfflineAt: null, appPromoted: false, wechatPromoted: false })
+    expect(setup({ initialRole: 'primary', initialEpoch: 2, initialAppPromoted: true, initialWechatPromoted: true, initialPrimaryOfflineAt: 7 }).c.state())
+      .toEqual({ role: 'primary', epoch: 2, primaryOnline: false, primaryOfflineAt: 7, appPromoted: true, wechatPromoted: true })
+  })
+
+  it('接管来的主机重启:t0 + wechatTakeoverMs 之前不接微信,到点 evaluateTick() 接微信(不再接 App)', async () => {
+    let t = 0
+    const t0 = 1_000_000
+    t = t0 + DEFAULT_APP_TAKEOVER_MS + 30_000   // 接了 App 之后过了一会儿重启
+    const { c, calls, deps } = setup({
+      now: () => t,
+      initialRole: 'primary', initialEpoch: 2,
+      initialAppPromoted: true, initialWechatPromoted: false, initialPrimaryOfflineAt: t0,
+    })
+    expect(c.state()).toMatchObject({ role: 'primary', epoch: 2, appPromoted: true, wechatPromoted: false, primaryOfflineAt: t0 })
+    expect(await c.evaluateTick()).toEqual([])
+    t = t0 + DEFAULT_WECHAT_TAKEOVER_MS - 1
+    expect(await c.evaluateTick()).toEqual([])
+    expect(deps.promoteWechatSurface).not.toHaveBeenCalled()
+    t = t0 + DEFAULT_WECHAT_TAKEOVER_MS
+    expect(await c.evaluateTick()).toEqual(['wechat'])
+    expect(calls).toEqual(['wechat:2'])
+    expect(deps.restoreLatestSnapshot).not.toHaveBeenCalled()
+    expect(deps.promoteAppSurface).not.toHaveBeenCalled()
+    expect(c.state()).toMatchObject({ role: 'primary', epoch: 2, appPromoted: true, wechatPromoted: true })
+    t += DEFAULT_WECHAT_TAKEOVER_MS
+    expect(await c.evaluateTick()).toEqual([])
+    expect(calls).toEqual(['wechat:2'])
+  })
+
+  it('接管来的主机重启:主人 confirmWechatTakeover() 立刻接微信(不等窗口、不再接 App)', async () => {
+    const t0 = 1_000_000   // = setup() 的起始时钟:窗口刚开始
+    const { c, calls, at } = setup({
+      initialRole: 'primary', initialEpoch: 2,
+      initialAppPromoted: true, initialWechatPromoted: false, initialPrimaryOfflineAt: t0,
+    })
+    expect(at()).toBe(t0)
+    expect(await c.evaluateTick()).toEqual([])
+    expect(await c.confirmWechatTakeover()).toEqual(['wechat'])
+    expect(calls).toEqual(['wechat:2'])
+    expect(await c.confirmWechatTakeover()).toEqual([])
+  })
+
+  it('接管来的主机重启但没带掉线时刻 ⇒ 不自动接微信(不知道从哪儿算),只等主人确认', async () => {
+    const { c, advance } = setup({ initialRole: 'primary', initialEpoch: 2, initialAppPromoted: true, initialPrimaryOfflineAt: null })
+    advance(DEFAULT_WECHAT_TAKEOVER_MS * 10)
+    expect(await c.evaluateTick()).toEqual([])
+    expect(await c.confirmWechatTakeover()).toEqual(['wechat'])
+  })
+})

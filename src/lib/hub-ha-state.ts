@@ -27,6 +27,13 @@ export interface HubHaPersistedState {
   ownedEpoch: number
   role: HubHaPersistedRole
   wechatPromoted: boolean
+  /**
+   * 这台的主机身份是**接管来的**(备机满 appTakeoverMs 接了 App 面),不是配置的原生主机。缺省 ⇒ false。
+   * 和 `wechatPromoted: false` 一起 ⇒ 还在微信接管窗口里:重启后也不能直接拉微信(会把可能还活着的旧主机挤下线)。
+   */
+  appPromoted?: boolean
+  /** 接管时认定的「旧主机掉线时刻」(本机钟,ms)。重启后接着这个时刻算 wechatTakeoverMs,而不是从开机重新计。 */
+  primaryOfflineAt?: number | null
   updatedAt: string
 }
 
@@ -42,20 +49,36 @@ export interface HubHaBootState {
   startFenced: boolean
   initialEpoch: number
   wechatAlreadyPromoted: boolean
+  /** 落盘的主机身份是接管来的(见 HubHaPersistedState.appPromoted)。 */
+  appPromoted: boolean
+  /** 接管时认定的旧主机掉线时刻;没有 ⇒ null。 */
+  primaryOfflineAt: number | null
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
-/** 形状合格 ⇒ 规整后的状态(多余的键丢掉);不合格 ⇒ null。 */
+/**
+ * 形状合格 ⇒ 规整后的状态(多余的键丢掉);不合格 ⇒ null。
+ * `appPromoted` / `primaryOfflineAt` 是后加的可选键:没写就不出现在结果里(老文件原样读回),写了但形状不对 ⇒ 不合格。
+ */
 export function parseHubHaState(raw: unknown): HubHaPersistedState | null {
   if (!isRecord(raw)) return null
-  const { v, ownedEpoch, role, wechatPromoted, updatedAt } = raw
+  const { v, ownedEpoch, role, wechatPromoted, updatedAt, appPromoted, primaryOfflineAt } = raw
   if (v !== 1) return null
   if (typeof ownedEpoch !== 'number' || !Number.isSafeInteger(ownedEpoch) || ownedEpoch < 0) return null
   if (role !== 'primary' && role !== 'standby' && role !== 'fenced') return null
   if (typeof wechatPromoted !== 'boolean') return null
   if (typeof updatedAt !== 'string') return null
-  return { v: 1, ownedEpoch, role, wechatPromoted, updatedAt }
+  const hasAppPromoted = 'appPromoted' in raw
+  if (hasAppPromoted && typeof appPromoted !== 'boolean') return null
+  const hasOfflineAt = 'primaryOfflineAt' in raw
+  if (hasOfflineAt && !(primaryOfflineAt === null || (typeof primaryOfflineAt === 'number' && Number.isFinite(primaryOfflineAt)))) return null
+  return {
+    v: 1, ownedEpoch, role, wechatPromoted,
+    ...(hasAppPromoted ? { appPromoted: appPromoted as boolean } : {}),
+    ...(hasOfflineAt ? { primaryOfflineAt: primaryOfflineAt as number | null } : {}),
+    updatedAt,
+  }
 }
 
 export function readHubHaState(stateDir: string): HubHaStateRead {
@@ -83,20 +106,29 @@ export function writeHubHaState(stateDir: string, state: HubHaPersistedState): v
  *  - 读不出来 ⇒ fenced(fail closed)。
  *  - 没落过盘 ⇒ 照配置。
  *  - 落盘是 fenced ⇒ 还是 fenced(哪怕配置写着 primary;要解除走 `cluster reset-fenced`)。
- *  - 落盘是 primary 且纪元不比配置旧 ⇒ 以那个纪元当主机(接管过的备机重启后仍是主机)。
+ *  - 落盘是 primary 且纪元不比配置旧 ⇒ 以那个纪元当主机(接管过的备机重启后仍是主机)。接管来的(appPromoted)连同
+ *    旧主机掉线时刻一起带回来:微信接管窗口(wechatTakeoverMs)跨重启接着算,没到点之前重启也不拉微信。
  *  - 落盘是 standby 且纪元不比配置旧 ⇒ 当备机。**不照配置的 primary 起**:中继对「同纪元」的主机登录是顶掉在线的
  *    那台,一台被挡下后回到备机的旧主机若按配置的 primary + 学到的纪元登录,会把真正的主机挤下去。
  *  - 配置的纪元比落盘的新 ⇒ 主人改过配置,照配置(纪元取两者大的)。
  */
 export function resolveBootHubHaState(cfg: HubHaBootConfig, read: HubHaStateRead): HubHaBootState {
-  if (!read.ok) return { initialRole: 'standby', startFenced: true, initialEpoch: cfg.initialEpoch, wechatAlreadyPromoted: false }
+  const plain = { wechatAlreadyPromoted: false, appPromoted: false, primaryOfflineAt: null } as const
+  if (!read.ok) return { initialRole: 'standby', startFenced: true, initialEpoch: cfg.initialEpoch, ...plain }
   const s = read.state
-  if (s === null) return { initialRole: cfg.role, startFenced: false, initialEpoch: cfg.initialEpoch, wechatAlreadyPromoted: false }
+  if (s === null) return { initialRole: cfg.role, startFenced: false, initialEpoch: cfg.initialEpoch, ...plain }
   const epoch = Math.max(cfg.initialEpoch, s.ownedEpoch)
-  if (s.role === 'fenced') return { initialRole: 'standby', startFenced: true, initialEpoch: epoch, wechatAlreadyPromoted: false }
+  if (s.role === 'fenced') return { initialRole: 'standby', startFenced: true, initialEpoch: epoch, ...plain }
   if (s.ownedEpoch >= cfg.initialEpoch) {
-    if (s.role === 'primary') return { initialRole: 'primary', startFenced: false, initialEpoch: s.ownedEpoch, wechatAlreadyPromoted: s.wechatPromoted }
-    return { initialRole: 'standby', startFenced: false, initialEpoch: s.ownedEpoch, wechatAlreadyPromoted: false }
+    if (s.role === 'primary') {
+      return {
+        initialRole: 'primary', startFenced: false, initialEpoch: s.ownedEpoch,
+        wechatAlreadyPromoted: s.wechatPromoted,
+        appPromoted: s.appPromoted === true,
+        primaryOfflineAt: typeof s.primaryOfflineAt === 'number' ? s.primaryOfflineAt : null,
+      }
+    }
+    return { initialRole: 'standby', startFenced: false, initialEpoch: s.ownedEpoch, ...plain }
   }
-  return { initialRole: cfg.role, startFenced: false, initialEpoch: epoch, wechatAlreadyPromoted: false }
+  return { initialRole: cfg.role, startFenced: false, initialEpoch: epoch, ...plain }
 }
