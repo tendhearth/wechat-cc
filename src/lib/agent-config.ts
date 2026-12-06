@@ -134,6 +134,8 @@ export interface AgentConfig {
   yi_hub_listen?: { host: string; port: number }
   // 乙 v2 — HAND side: connect outbound to this brain WebSocket URL.
   yi_brain?: { url: string; handId: string; authToken: string }
+  /** 主权延续(2026-12-06):定期把加密封好的延续包推到目录 / S3 兼容桶(R2、MinIO、S3、B2)。见 src/features/continuity。 */
+  continuity_sync?: ContinuitySyncSettings
   // Agent-social M1: gates the intent-brokering feature (initiating broker +
   // answering judge) off by default. Mirrors `openaiBaseUrl?`'s optional-field
   // shape — absent/false → the feature stays inert even if a2a peers exist.
@@ -278,6 +280,22 @@ export const A2AListen = z.object({
 export const YiHubListen = z.object({ host: z.string(), port: z.number() })
 export const YiBrain = z.object({ url: z.string(), handId: z.string(), authToken: z.string().min(16) })
 
+/** `continuity_sync`(2026-12-06):整块要么合格要么丢掉(读盘时)。clusterId 会变成路径 / 对象键的一段,适配器另外再查一遍。 */
+export const ContinuitySyncSettings = z.object({
+  clusterId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/),
+  intervalMinutes: z.number().positive().optional(),
+  includeClusterIdentity: z.boolean().optional(),
+  keyFile: z.string().min(1).optional(),
+  target: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('dir'), dirPath: z.string().min(1) }),
+    z.object({
+      kind: z.literal('s3'), endpoint: z.string().min(1), bucket: z.string().min(1), region: z.string().optional(),
+      accessKeyId: z.string().min(1), secretAccessKey: z.string().min(1), prefix: z.string().optional(),
+    }),
+  ]),
+})
+export type ContinuitySyncSettings = z.infer<typeof ContinuitySyncSettings>
+
 export const ForwardBudgetConfig = z.object({
   per_sender: z.number().int().positive(),
   window_ms: z.number().int().positive(),
@@ -370,6 +388,7 @@ const AgentConfigSchema = z.object({
   a2a_listen: A2AListen.optional(),
   yi_hub_listen: YiHubListen.optional(),
   yi_brain: YiBrain.optional(),
+  continuity_sync: ContinuitySyncSettings.optional(),
   a2a_agents: z.array(A2AAgentRecord).optional()
     .superRefine((arr, ctx) => {
       const ids = new Set<string>()
@@ -442,6 +461,7 @@ export function loadAgentConfig(stateDir: string): AgentConfig {
       : undefined
     const yiHubListen = parsed.yi_hub_listen != null ? YiHubListen.safeParse(parsed.yi_hub_listen).data : undefined
     const yiBrain = parsed.yi_brain != null ? YiBrain.safeParse(parsed.yi_brain).data : undefined
+    const continuitySync = parsed.continuity_sync != null ? ContinuitySyncSettings.safeParse(parsed.continuity_sync).data : undefined
     // 读盘不经 zod:手改出错的条目(null / 缺字段)逐条丢掉,别让 wire-workbench 在开机时读 agent.id 崩掉(2026-10-10)
     const acpAgents = Array.isArray(parsed.acp_agents)
       ? parsed.acp_agents.flatMap(r => { const result = AcpAgentEntry.safeParse(r); return result.success ? [result.data] : [] }).slice(0, 20)
@@ -522,6 +542,7 @@ export function loadAgentConfig(stateDir: string): AgentConfig {
       ...(a2aListen ? { a2a_listen: a2aListen } : {}),
       ...(yiHubListen ? { yi_hub_listen: yiHubListen } : {}),
       ...(yiBrain ? { yi_brain: yiBrain } : {}),
+      ...(continuitySync ? { continuity_sync: continuitySync } : {}),
       ...(a2aAgents && a2aAgents.length > 0 ? { a2a_agents: a2aAgents } : {}),
       ...(parsed.bot_name === null ? { bot_name: null } : {}),
       ...(typeof parsed.bot_name === 'string' ? { bot_name: parsed.bot_name } : {}),

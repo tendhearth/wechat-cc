@@ -78,7 +78,8 @@ function linkTarget(path: string): string {
   }
 }
 
-export function writeFileAtomic(path: string, data: string, opts: AtomicWriteOptions = {}): void {
+/** `data` may be bytes (sealed continuity bundles are written byte-exact, 2026-12-06). */
+export function writeFileAtomic(path: string, data: string | Uint8Array, opts: AtomicWriteOptions = {}): void {
   if (opts.followSymlink) path = linkTarget(path)
   const dir = dirname(path)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -86,7 +87,8 @@ export function writeFileAtomic(path: string, data: string, opts: AtomicWriteOpt
   const tmp = join(dir, `.${basename(path)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`)
   const fd = openSync(tmp, 'wx', mode)
   try {
-    writeSync(fd, data)
+    if (typeof data === 'string') writeSync(fd, data)
+    else for (let off = 0; off < data.length;) off += writeSync(fd, data, off, data.length - off)
     fsyncSync(fd)
   } catch (err) {
     closeSync(fd)
