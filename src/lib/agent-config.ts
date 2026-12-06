@@ -132,8 +132,17 @@ export interface AgentConfig {
   // not carry /a2a/exec.) The real gap is the missing entry point, not the
   // code. Wire one before assuming nobody wants it.
   yi_hub_listen?: { host: string; port: number }
-  // 乙 v2 — HAND side: connect outbound to this brain WebSocket URL.
-  yi_brain?: { url: string; handId: string; authToken: string }
+  // 乙 Wave 2 — BRAIN side without an open port: create the hub anyway; hands reach it over the E2E relay.
+  yi_hub_relay?: boolean
+  // 乙 Wave 2 — BRAIN side: credentials of hands that connect over the relay.
+  yi_hands?: Array<{ handId: string; authToken: string }>
+  // 乙 v2 — HAND side: connect outbound to this brain WebSocket URL (`url`), over the E2E relay (`relay`),
+  // or both (direct first, relay fallback). Wave 2 adds `relay` / `capabilities` / `seats`; one of url / relay is required.
+  yi_brain?: YiBrain
+  // 乙 v3 — BRAIN side: how long a dropped hand's in-flight tasks wait for it to reconnect (ms; 0 = fail at once).
+  yi_reconnect_grace_ms?: number
+  // 多机 hub 主备(src/daemon/hub-ha)。不写 = 单机(缺省);写坏了也按单机。
+  hub_ha?: HubHaSettings
   // Agent-social M1: gates the intent-brokering feature (initiating broker +
   // answering judge) off by default. Mirrors `openaiBaseUrl?`'s optional-field
   // shape — absent/false → the feature stays inert even if a2a peers exist.
@@ -276,7 +285,23 @@ export const A2AListen = z.object({
 })
 
 export const YiHubListen = z.object({ host: z.string(), port: z.number() })
-export const YiBrain = z.object({ url: z.string(), handId: z.string(), authToken: z.string().min(16) })
+const YiSeat = z.object({ seatId: z.string().min(1), provider: z.string().min(1), egressTag: z.string().min(1).optional() })
+export const YiBrain = z.object({
+  url: z.string().optional(),
+  relay: z.object({ relayUrl: z.string().min(1), hubDaemonId: z.string().min(1) }).optional(),
+  handId: z.string(),
+  authToken: z.string().min(16),
+  capabilities: z.array(z.string().min(1)).optional(),
+  seats: z.array(YiSeat).optional(),
+}).refine(b => b.url !== undefined || b.relay !== undefined, { message: 'yi_brain needs url or relay' })
+export const YiHandCredential = z.object({ handId: z.string().min(1), authToken: z.string().min(16) })
+export const HubHaSettings = z.object({
+  role: z.enum(['primary', 'standby']),
+  initialEpoch: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  appTakeoverMs: z.number().min(0).finite().optional(),
+  wechatTakeoverMs: z.number().min(0).finite().optional(),
+  tickIntervalMs: z.number().positive().finite().optional(),
+})
 
 export const ForwardBudgetConfig = z.object({
   per_sender: z.number().int().positive(),
@@ -321,6 +346,8 @@ export type A2AAgentRecord = z.infer<typeof A2AAgentRecord>
 export type A2AListen = z.infer<typeof A2AListen>
 export type YiHubListen = z.infer<typeof YiHubListen>
 export type YiBrain = z.infer<typeof YiBrain>
+export type YiHandCredential = z.infer<typeof YiHandCredential>
+export type HubHaSettings = z.infer<typeof HubHaSettings>
 export type ForwardBudgetConfig = z.infer<typeof ForwardBudgetConfig>
 
 const AcpAgentEntry = z.object({ id: z.string(), name: z.string(), command: z.string(), args: z.array(z.string()).optional(), auth_method: z.string().max(64).optional() })
@@ -370,6 +397,10 @@ const AgentConfigSchema = z.object({
   a2a_listen: A2AListen.optional(),
   yi_hub_listen: YiHubListen.optional(),
   yi_brain: YiBrain.optional(),
+  yi_hub_relay: z.boolean().optional(),
+  yi_hands: z.array(YiHandCredential).optional(),
+  yi_reconnect_grace_ms: z.number().int().min(0).optional(),
+  hub_ha: HubHaSettings.optional(),
   a2a_agents: z.array(A2AAgentRecord).optional()
     .superRefine((arr, ctx) => {
       const ids = new Set<string>()
@@ -442,6 +473,13 @@ export function loadAgentConfig(stateDir: string): AgentConfig {
       : undefined
     const yiHubListen = parsed.yi_hub_listen != null ? YiHubListen.safeParse(parsed.yi_hub_listen).data : undefined
     const yiBrain = parsed.yi_brain != null ? YiBrain.safeParse(parsed.yi_brain).data : undefined
+    // 逐条挑合格的(跟 a2a_agents 一样):一条写坏了不连累别的手。
+    const yiHands = Array.isArray(parsed.yi_hands)
+      ? parsed.yi_hands.flatMap(r => { const result = YiHandCredential.safeParse(r); return result.success ? [result.data] : [] })
+      : undefined
+    const yiGrace = typeof parsed.yi_reconnect_grace_ms === 'number' && Number.isSafeInteger(parsed.yi_reconnect_grace_ms) && parsed.yi_reconnect_grace_ms >= 0
+      ? parsed.yi_reconnect_grace_ms : undefined
+    const hubHa = parsed.hub_ha != null ? HubHaSettings.safeParse(parsed.hub_ha).data : undefined
     // 读盘不经 zod:手改出错的条目(null / 缺字段)逐条丢掉,别让 wire-workbench 在开机时读 agent.id 崩掉(2026-10-10)
     const acpAgents = Array.isArray(parsed.acp_agents)
       ? parsed.acp_agents.flatMap(r => { const result = AcpAgentEntry.safeParse(r); return result.success ? [result.data] : [] }).slice(0, 20)
@@ -522,6 +560,10 @@ export function loadAgentConfig(stateDir: string): AgentConfig {
       ...(a2aListen ? { a2a_listen: a2aListen } : {}),
       ...(yiHubListen ? { yi_hub_listen: yiHubListen } : {}),
       ...(yiBrain ? { yi_brain: yiBrain } : {}),
+      ...(typeof parsed.yi_hub_relay === 'boolean' ? { yi_hub_relay: parsed.yi_hub_relay } : {}),
+      ...(yiHands && yiHands.length > 0 ? { yi_hands: yiHands } : {}),
+      ...(yiGrace !== undefined ? { yi_reconnect_grace_ms: yiGrace } : {}),
+      ...(hubHa ? { hub_ha: hubHa } : {}),
       ...(a2aAgents && a2aAgents.length > 0 ? { a2a_agents: a2aAgents } : {}),
       ...(parsed.bot_name === null ? { bot_name: null } : {}),
       ...(typeof parsed.bot_name === 'string' ? { bot_name: parsed.bot_name } : {}),

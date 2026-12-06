@@ -590,6 +590,38 @@ describe('loadAgentConfig preserves yi v2 fields', () => {
       expect(loaded.yi_brain).toEqual({ url: 'ws://brain/yi', handId: 'home', authToken: 'k'.repeat(16) })
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
+  it('Wave 2:relay-only yi_brain(含 capabilities / seats)、yi_hub_relay、yi_hands、yi_reconnect_grace_ms、hub_ha 存了读得回来', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yi-cfg-'))
+    try {
+      const brain = { relay: { relayUrl: 'wss://relay.example', hubDaemonId: 'hub-1' }, handId: 'home', authToken: 'k'.repeat(16), capabilities: ['exec', 'gpu'], seats: [{ seatId: 's1', provider: 'claude', egressTag: 'home-ip' }] }
+      saveAgentConfig(dir, {
+        provider: 'claude', dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false,
+        yi_brain: brain, yi_hub_relay: true, yi_hands: [{ handId: 'office', authToken: 't'.repeat(16) }], yi_reconnect_grace_ms: 0,
+        hub_ha: { role: 'standby', initialEpoch: 2, appTakeoverMs: 90_000 },
+      })
+      const loaded = loadAgentConfig(dir)
+      expect(loaded.yi_brain).toEqual(brain)
+      expect(loaded.yi_hub_relay).toBe(true)
+      expect(loaded.yi_hands).toEqual([{ handId: 'office', authToken: 't'.repeat(16) }])
+      expect(loaded.yi_reconnect_grace_ms).toBe(0)
+      expect(loaded.hub_ha).toEqual({ role: 'standby', initialEpoch: 2, appTakeoverMs: 90_000 })
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+  it('Wave 2:yi_brain 既没 url 也没 relay ⇒ 丢掉;坏的 yi_hands 条目 / 坏的 hub_ha ⇒ 丢掉', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yi-cfg-'))
+    try {
+      writeFileSync(join(dir, 'agent-config.json'), JSON.stringify({
+        provider: 'claude',
+        yi_brain: { handId: 'home', authToken: 'k'.repeat(16) },
+        yi_hands: [{ handId: 'ok', authToken: 'x'.repeat(16) }, { handId: 'short', authToken: 'x' }, null],
+        hub_ha: { role: 'boss', initialEpoch: 0 },
+      }))
+      const loaded = loadAgentConfig(dir)
+      expect(loaded.yi_brain).toBeUndefined()
+      expect(loaded.yi_hands).toEqual([{ handId: 'ok', authToken: 'x'.repeat(16) }])
+      expect(loaded.hub_ha).toBeUndefined()
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
 })
 
 describe('makeMtimeCachedConfigReader', () => {
