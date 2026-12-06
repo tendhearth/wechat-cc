@@ -13,20 +13,89 @@
  *  - BRAIN:`yi_reconnect_grace_ms`(缺省 120s)⇒ 手掉线后在途任务先不判失败,等它在宽限期内重连对账
  *    (completedOutbox 补交结果 / inFlightTaskIds 继续等);超时才 hand_offline。配 0 = 回到 v2 行为。
  *  - HAND:给了 stateDir ⇒ 没被大脑确认的结果落盘到 `<stateDir>/yi-outbox.json`(0600),重启也能补交。
+ *
+ * 2026-12 乙 Wave 2(座位 / 中继),全部向后兼容(老配置行为不变):
+ *  - BRAIN:`yi_hub_relay: true` ⇒ 不配 `yi_hub_listen` 也造 YiHub(一个 TCP 端口都不开),手经 E2E 中继流接进来
+ *    (中继那一侧拿到这个 hub 去 attach);`yi_hands` 是这些中继手的凭据表,经 `configuredYiHands` 取。
+ *  - HAND:`yi_brain` 可以给 `url`(直连 ws)、`relay`(经中继,不开端口、不要 VPN)或两者都给(先直连、连不上走中继);
+ *    `capabilities`(缺省 ['exec'])与 `seats` 原样交给 hand,大脑按它们路由。中继那条路由 `parts.startRelayHandClient`
+ *    提供(整合时接 createYiResilientHandClient);没提供又只配了 relay ⇒ init 抛 ⇒ yi 降级(看得见,不是悄悄不连)。
  */
 import type { A2ARegistry } from '../../ports/a2a'
 import { createYiHub, type YiHub } from '../../app/yi-hub'
 import { createYiWsServer } from '../yi-ws-server'
-import { isYiPlatform } from '../../domain/yi-protocol'
+import type { YiHandDeps } from '../../app/yi-hand'
+import { isYiPlatform, parseSeatList, type YiSeatDescriptor } from '../../domain/yi-protocol'
 import type { DaemonModule } from '../modules/container'
 import type { DelegateDispatch } from './delegate'
 import type { BootstrapCtx } from './types'
 
-type YiConfig = {
+export type YiBrainRelay = { relayUrl: string; hubDaemonId: string }
+
+export type YiConfig = {
   yi_hub_listen?: { host: string; port: number }
-  yi_brain?: { url: string; handId: string; authToken: string }
+  /** BRAIN: create the hub even without `yi_hub_listen` — hands reach it over the E2E relay (no open TCP port). */
+  yi_hub_relay?: boolean
+  /** BRAIN: credentials of hands that connect over the relay (see configuredYiHands). */
+  yi_hands?: Array<{ handId: string; authToken: string }>
+  /** HAND: `url` = direct ws, `relay` = via E2E relay, both = direct first with relay fallback. */
+  yi_brain?: {
+    url?: string
+    relay?: YiBrainRelay
+    handId: string
+    authToken: string
+    capabilities?: string[]
+    seats?: YiSeatDescriptor[]
+  }
   /** BRAIN: how long a dropped hand's in-flight tasks wait for it to reconnect. Default 120_000; 0 = v2 (fail at once). */
   yi_reconnect_grace_ms?: number
+}
+
+/** What the relay-capable hand transport gets (integration wires createYiResilientHandClient behind it). */
+export type YiRelayHandStartOpts = Omit<YiHandDeps, 'now' | 'maxOutbox'> & {
+  relay: YiBrainRelay
+  /** Also configured `yi_brain.url` ⇒ try this direct ws first, fall back to the relay. */
+  directUrl?: string
+  log: (msg: string) => void
+}
+
+export type StartRelayHandClient = (opts: YiRelayHandStartOpts) => { start(): void; stop(): void }
+
+const DEFAULT_HAND_CAPABILITIES = ['exec']
+/** Same floor as the agent-config schema for yi_brain.authToken. */
+const MIN_YI_TOKEN_CHARS = 16
+
+const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+/**
+ * BRAIN: the relay hands' credentials from `yi_hands`. Total: malformed entries (no handId, token shorter than
+ * 16 chars, not an object) are dropped; a repeated handId keeps the first entry (never two tokens for one hand).
+ */
+export function configuredYiHands(configuredAgent: unknown): Array<{ handId: string; token: string }> {
+  const list = isRecord(configuredAgent) ? configuredAgent.yi_hands : undefined
+  if (!Array.isArray(list)) return []
+  const seen = new Set<string>()
+  const out: Array<{ handId: string; token: string }> = []
+  for (const e of list) {
+    if (!isRecord(e) || !nonEmpty(e.handId) || typeof e.authToken !== 'string' || e.authToken.length < MIN_YI_TOKEN_CHARS) continue
+    if (seen.has(e.handId)) continue
+    seen.add(e.handId)
+    out.push({ handId: e.handId, token: e.authToken })
+  }
+  return out
+}
+
+/** HAND: configured capabilities (non-empty strings, deduped); none ⇒ ['exec'] (v2 behaviour). */
+function handCapabilities(raw: unknown): string[] {
+  const caps = Array.isArray(raw) ? [...new Set(raw.filter(nonEmpty))] : []
+  return caps.length ? caps : [...DEFAULT_HAND_CAPABILITIES]
+}
+
+function brainRelay(raw: unknown): YiBrainRelay | undefined {
+  return isRecord(raw) && nonEmpty(raw.relayUrl) && nonEmpty(raw.hubDaemonId)
+    ? { relayUrl: raw.relayUrl, hubDaemonId: raw.hubDaemonId }
+    : undefined
 }
 
 /** Default reconnect grace for the production hub (tests / embedders calling createYiHub() directly keep v2's 0). */
@@ -34,59 +103,88 @@ const DEFAULT_RECONNECT_GRACE_MS = 120_000
 
 export function yiModule(
   configuredAgent: BootstrapCtx['configuredAgent'],
-  parts: { a2aRegistry: A2ARegistry; dispatchDelegate: DelegateDispatch; stateDir?: string },
+  parts: {
+    a2aRegistry: A2ARegistry
+    dispatchDelegate: DelegateDispatch
+    stateDir?: string
+    /** Relay-capable hand transport; required only when `yi_brain.relay` is configured. */
+    startRelayHandClient?: StartRelayHandClient
+  },
 ): DaemonModule<YiHub | undefined> {
   const cfg = configuredAgent as YiConfig
   return {
     name: 'yi',
     optional: true,
-    enabled: () => !!cfg.yi_hub_listen || !!cfg.yi_brain,
+    enabled: () => !!cfg.yi_hub_listen || cfg.yi_hub_relay === true || !!cfg.yi_brain,
     async init(ctx) {
       let yiHub: YiHub | undefined
-      // BRAIN side: a WebSocket rendezvous that hands connect to.
-      if (cfg.yi_hub_listen) {
-        const listen = cfg.yi_hub_listen
+      // BRAIN side: the hub; plus a WebSocket rendezvous when yi_hub_listen is set (relay-only ⇒ no TCP port).
+      if (cfg.yi_hub_listen || cfg.yi_hub_relay === true) {
         const hub = createYiHub({ reconnectGraceMs: cfg.yi_reconnect_grace_ms ?? DEFAULT_RECONNECT_GRACE_MS })
         // Registered before the server so it runs after it on shutdown: pending grace timers are
         // cancelled (their tasks settle hand_offline) instead of holding the process for 2 minutes.
         ctx.own('hub grace timers', () => hub.dispose())
-        const server = createYiWsServer({
-          host: listen.host,
-          port: listen.port,
-          hub,
-          verify: (id, tok) => !!parts.a2aRegistry.verifyBearer(id, tok),
-        })
-        ctx.own('hub server', () => server.stop())   // 没 start 过也能停(server?.stop())
-        // 端口在 init 里就占(跟 A2A 服务、internal-api 一样):占不上 ⇒ 在这里抛 ⇒ 只是 yi 降级。放到 onStart 里抛,
-        // 拿了 yi 的 bootstrap(wants)会跟着降级,整个 daemon 跟着倒(架构终态 A2 评审)。
-        await server.start()
-        ctx.log(`hub listening on ws://${listen.host}:${server.port()}`)
+        if (cfg.yi_hub_listen) {
+          const listen = cfg.yi_hub_listen
+          const server = createYiWsServer({
+            host: listen.host,
+            port: listen.port,
+            hub,
+            verify: (id, tok) => !!parts.a2aRegistry.verifyBearer(id, tok),
+          })
+          ctx.own('hub server', () => server.stop())   // 没 start 过也能停(server?.stop())
+          // 端口在 init 里就占(跟 A2A 服务、internal-api 一样):占不上 ⇒ 在这里抛 ⇒ 只是 yi 降级。放到 onStart 里抛,
+          // 拿了 yi 的 bootstrap(wants)会跟着降级,整个 daemon 跟着倒(架构终态 A2 评审)。
+          await server.start()
+          ctx.log(`hub listening on ws://${listen.host}:${server.port()}`)
+        } else {
+          ctx.log('hub in relay-only mode (no TCP listener)')
+        }
         yiHub = hub
       }
-      // HAND side: connect outbound to a brain's rendezvous.
+      // HAND side: connect outbound to a brain — direct ws, the E2E relay, or direct-first with relay fallback.
       if (cfg.yi_brain) {
         const brain = cfg.yi_brain
-        const { createYiWsClient } = await import('../yi-ws-client')
+        const relay = brainRelay(brain.relay)
+        if (brain.relay !== undefined && !relay) ctx.log('yi_brain.relay is malformed (needs relayUrl + hubDaemonId) — ignored')
+        const directUrl = typeof brain.url === 'string' ? brain.url : undefined
+        if (!relay && directUrl === undefined) throw new Error('yi_brain needs url or relay')
+        if (relay && !parts.startRelayHandClient && directUrl === undefined) throw new Error('yi_brain.relay configured but no relay hand transport is available')
+        const seats = parseSeatList(brain.seats)
         let outboxStore: import('../../ports/yi-outbox').YiOutboxStore | undefined
         if (parts.stateDir) {
           const { createFileYiOutboxStore } = await import('../../adapters/yi-outbox/file-outbox')
           const { join } = await import('node:path')
           outboxStore = createFileYiOutboxStore(join(parts.stateDir, 'yi-outbox.json'))
         }
-        const client = createYiWsClient({
-          brainUrl: brain.url,
+        const hand = {
           handId: brain.handId,
           authToken: brain.authToken,
-          capabilities: ['exec'],
+          capabilities: handCapabilities(brain.capabilities),
+          ...(seats && seats.length ? { seats } : {}),
           ...(isYiPlatform(process.platform) ? { platform: process.platform } : {}),
           ...(outboxStore ? { outboxStore } : {}),
-          onExec: (t) => parts.dispatchDelegate(t.peer, t.prompt, t.cwd),
-          log: (m) => ctx.log(m),
-        })
-        ctx.own('hand client', () => client.stop())
-        // 同上:连不上的错(地址畸形)在 init 里抛,只让 yi 降级。
-        client.start()
-        ctx.log(`hand connecting to brain at ${brain.url}`)
+          onExec: (t: Parameters<YiHandDeps['onExec']>[0]) => parts.dispatchDelegate(t.peer, t.prompt, t.cwd),
+        }
+        if (relay && parts.startRelayHandClient) {
+          const client = parts.startRelayHandClient({
+            ...hand,
+            relay,
+            ...(directUrl !== undefined ? { directUrl } : {}),
+            log: (m) => ctx.log(m),
+          })
+          ctx.own('hand client', () => client.stop())
+          client.start()
+          ctx.log(`hand connecting to brain ${directUrl !== undefined ? `at ${directUrl}, falling back to ` : ''}via relay (hub ${relay.hubDaemonId})`)
+        } else {
+          if (relay) ctx.log('yi_brain.relay configured but no relay hand transport is available — direct url only')
+          const { createYiWsClient } = await import('../yi-ws-client')
+          const client = createYiWsClient({ brainUrl: directUrl!, ...hand, log: (m) => ctx.log(m) })
+          ctx.own('hand client', () => client.stop())
+          // 同上:连不上的错(地址畸形)在 init 里抛,只让 yi 降级。
+          client.start()
+          ctx.log(`hand connecting to brain at ${directUrl}`)
+        }
       }
       return yiHub
     },

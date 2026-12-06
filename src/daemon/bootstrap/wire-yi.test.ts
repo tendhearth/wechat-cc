@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import { createServer } from 'node:net'
 import { startModules } from '../modules/container'
-import { yiModule } from './wire-yi'
+import { configuredYiHands, yiModule, type YiRelayHandStartOpts } from './wire-yi'
 import type { YiHub } from '../../app/yi-hub'
+import { createYiHub } from '../../app/yi-hub'
+import { createYiWsServer } from '../yi-ws-server'
 
 const parts = { a2aRegistry: { verifyBearer: () => null } as any, dispatchDelegate: (async () => '') as any }
 /** 起一个只有 yi 的容器:回它提供的 hub、它的状态、容器本身(停它 = 关机)。 */
@@ -64,5 +66,98 @@ describe('yiModule', () => {
     const mods = await startModules([yiModule({ yi_brain: { url: 'ws://127.0.0.1:1', handId: 'h', authToken: 't' } } as any, parts)], { log: (_t, l) => logs.push(l) })
     await mods.stopAll()
     expect(logs.some(l => l.startsWith('stopped yi/'))).toBe(true)
+  })
+
+  it('yi_hub_relay: true、没配 yi_hub_listen ⇒ 造出 YiHub,一个 TCP 端口都不开', async () => {
+    const logs: string[] = []
+    const mods = await startModules([yiModule({ yi_hub_relay: true } as any, parts)], { log: (_t, l) => logs.push(l) })
+    const hub = mods.provided<YiHub | undefined>('yi')
+    expect(mods.status()[0]!.state).toBe('ok')
+    expect(hub).toBeDefined()
+    expect(typeof hub!.attach).toBe('function')
+    expect(logs.some(l => l.includes('relay-only mode'))).toBe(true)
+    expect(logs.some(l => l.includes('listening'))).toBe(false)
+    await mods.stopAll()
+  })
+  it('yi_hub_relay: false 且没别的 ⇒ off(只有显式 true 才开)', async () => {
+    const r = await wireYi({ yi_hub_relay: false })
+    expect(r.state).toBe('off')
+  })
+  it('yi_brain 只配 relay ⇒ 调 startRelayHandClient(带 capabilities / seats / 中继地址),停容器 ⇒ 停它', async () => {
+    const seen: YiRelayHandStartOpts[] = []
+    const events: string[] = []
+    const startRelayHandClient = (opts: YiRelayHandStartOpts) => { seen.push(opts); return { start: () => events.push('start'), stop: () => events.push('stop') } }
+    const relay = { relayUrl: 'wss://relay.example', hubDaemonId: 'hub-1' }
+    const seats = [{ seatId: 's1', provider: 'claude', egressTag: 'home-ip' }, { seatId: '', provider: 'bad' }]
+    const mods = await startModules([yiModule({ yi_brain: { relay, handId: 'h', authToken: 't'.repeat(16), capabilities: ['exec', 'gpu', '', 'gpu'], seats } } as any, { ...parts, startRelayHandClient })], { log: () => {} })
+    expect(mods.status()[0]!.state).toBe('ok')
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({ relay, handId: 'h', authToken: 't'.repeat(16), capabilities: ['exec', 'gpu'], seats: [{ seatId: 's1', provider: 'claude', egressTag: 'home-ip' }] })
+    expect(seen[0]!.directUrl).toBeUndefined()
+    expect(typeof seen[0]!.onExec).toBe('function')
+    expect(events).toEqual(['start'])
+    await mods.stopAll()
+    expect(events).toEqual(['start', 'stop'])
+  })
+  it('yi_brain 同时配 url + relay ⇒ 走 startRelayHandClient,先直连(directUrl)再中继', async () => {
+    const seen: YiRelayHandStartOpts[] = []
+    const startRelayHandClient = (opts: YiRelayHandStartOpts) => { seen.push(opts); return { start() {}, stop() {} } }
+    const mods = await startModules([yiModule({ yi_brain: { url: 'ws://10.0.0.2:8718', relay: { relayUrl: 'wss://r', hubDaemonId: 'hub' }, handId: 'h', authToken: 't'.repeat(16) } } as any, { ...parts, startRelayHandClient })], { log: () => {} })
+    expect(seen).toHaveLength(1)
+    expect(seen[0]!.directUrl).toBe('ws://10.0.0.2:8718')
+    expect(seen[0]!.capabilities).toEqual(['exec'])
+    expect(seen[0]!.seats).toBeUndefined()
+    await mods.stopAll()
+  })
+  it('只配 relay、却没有中继传输 ⇒ degraded(看得见),不是悄悄不连', async () => {
+    const r = await wireYi({ yi_brain: { relay: { relayUrl: 'wss://r', hubDaemonId: 'hub' }, handId: 'h', authToken: 't'.repeat(16) } })
+    expect(r.state).toBe('degraded')
+  })
+  it('yi_brain 既没 url 也没(合格的)relay ⇒ degraded', async () => {
+    const r = await wireYi({ yi_brain: { relay: { relayUrl: '' }, handId: 'h', authToken: 't'.repeat(16) } })
+    expect(r.state).toBe('degraded')
+  })
+  it('直连的 hand 把配置的 capabilities / seats 报给大脑', async () => {
+    const hub = createYiHub()
+    const server = createYiWsServer({ host: '127.0.0.1', port: 0, hub, verify: (id, t) => id === 'h' && t === 't'.repeat(16) })
+    await server.start()
+    const seats = [{ seatId: 'seat-a', provider: 'codex' }]
+    const mods = await startModules([yiModule({ yi_brain: { url: `ws://127.0.0.1:${server.port()}`, handId: 'h', authToken: 't'.repeat(16), capabilities: ['exec', 'browser'], seats } } as any, parts)], { log: () => {} })
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const deadline = Date.now() + 3000
+        const t = setInterval(() => {
+          if (hub.isConnected('h')) { clearInterval(t); resolve() } else if (Date.now() > deadline) { clearInterval(t); reject(new Error('hand never connected')) }
+        }, 5)
+      })
+      const desc = hub.listHands().find(d => d.handId === 'h')
+      expect(desc).toMatchObject({ handId: 'h', capabilities: ['exec', 'browser'], seats })
+    } finally {
+      await mods.stopAll()
+      await server.stop()
+      hub.dispose()
+    }
+  })
+})
+
+describe('configuredYiHands', () => {
+  it('取出合格的 { handId, token },其余安全丢掉', () => {
+    expect(configuredYiHands({})).toEqual([])
+    expect(configuredYiHands(null)).toEqual([])
+    expect(configuredYiHands({ yi_hands: 'nope' })).toEqual([])
+    expect(configuredYiHands({
+      yi_hands: [
+        { handId: 'home', authToken: 'a'.repeat(16) },
+        { handId: 'short', authToken: 'x' },
+        { handId: '', authToken: 'b'.repeat(16) },
+        { authToken: 'c'.repeat(16) },
+        null, 7, ['x'],
+        { handId: 'home', authToken: 'd'.repeat(16) },
+        { handId: 'office', authToken: 'e'.repeat(20), extra: true },
+      ],
+    })).toEqual([
+      { handId: 'home', token: 'a'.repeat(16) },
+      { handId: 'office', token: 'e'.repeat(20) },
+    ])
   })
 })
