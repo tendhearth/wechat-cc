@@ -610,6 +610,8 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     ...(opts.proposals ? { proposals: opts.proposals } : {}),
     ...(opts.hubHa ? { hubHa: opts.hubHa } : {}),
     ...(opts.continuity ? { continuity: opts.continuity } : {}),
+    latePolling: () => late.polling(),
+    ...(opts.requestRestart ? { requestRestart: opts.requestRestart } : {}),
   })
   phoneJoin = phone.phoneJoin
   phoneDevices.current = () => phone.settingsPanel.phoneDevices().length

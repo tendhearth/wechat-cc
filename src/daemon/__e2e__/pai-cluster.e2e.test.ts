@@ -33,6 +33,9 @@ import { makeDelegateToHand } from '../wiring/pipeline-deps'
 import { createFsSkillsVault } from '../../adapters/skills-vault/fs-skills-vault'
 import { hubHaFeature, type HubHaHooks } from '../hub-ha'
 import { readHubHaState } from '../../lib/hub-ha-state'
+import { createContinuityService, applyPendingContinuityRestore } from '../../features/continuity'
+import { createSealedBundleAdapter } from '../../adapters/continuity/sealed-bundle'
+import { writeMasterKeyFile } from '../../adapters/continuity/master-key'
 import type { ModuleCtx } from '../modules/container'
 
 type WsHandler = (ev: { data?: unknown }) => void
@@ -647,6 +650,234 @@ describe('Personal AI Infrastructure — full cluster E2E (continuity + epoch HA
       const primary2 = await bootHubHa(primaryDir)
       expect(primary2.rt.state().role).toBe('fenced')
       expect(primary2.rt.loginOpts().hubRole).toBe('standby')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 20_000)
+
+  it('Wave 3.5 production hardening: pre-boot staged WAL restore + accounts/.multidevice + local config preservation + 20m WeChat reboot window + real error failover + chunked outbox', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'wcc-pai-w35-'))
+    const primaryDir = join(root, 'primary')
+    const standbyDir = join(root, 'standby')
+    const syncDir = join(root, 'sync')
+    for (const d of [primaryDir, standbyDir, syncDir]) mkdirSync(d, { recursive: true })
+
+    const masterKey = randomBytes(32)
+    writeMasterKeyFile(join(primaryDir, 'continuity.key'), masterKey)
+    writeMasterKeyFile(join(standbyDir, 'continuity.key'), masterKey)
+
+    try {
+      // 1. Seed Primary with live WAL DB, WeChat account (account.json + token + sync_buf), relay-invite (sets remote_tunnel: true!), and Primary-specific continuity_sync
+      const invite = mintRelayHandInvite(primaryDir, { id: 'vps-cn', name: '国内机', relayUrl: 'wss://relay.local' })
+      expect(loadAgentConfig(primaryDir).remote_tunnel).toBe(true)
+
+      saveAgentConfig(primaryDir, {
+        ...loadAgentConfig(primaryDir),
+        hub_ha: { role: 'primary', initialEpoch: 1 },
+        continuity_sync: {
+          clusterId: 'w35-cluster',
+          includeClusterIdentity: true,
+          target: { kind: 'dir', dirPath: syncDir },
+        },
+      })
+      mkdirSync(join(primaryDir, 'accounts', 'bot-1'), { recursive: true })
+      writeFileSync(join(primaryDir, 'accounts', 'bot-1', 'account.json'), JSON.stringify({ id: 'bot-1', baseUrl: 'https://ilink.local' }), 'utf8')
+      writeFileSync(join(primaryDir, 'accounts', 'bot-1', 'token'), 'ilink-tok-1', 'utf8')
+      writeFileSync(join(primaryDir, 'accounts', 'bot-1', 'sync_buf'), 'cursor-42', 'utf8')
+
+      const pDb = openSqlite(join(primaryDir, 'wechat-cc.db'))
+      pDb.exec("PRAGMA journal_mode = WAL; CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes (body) VALUES ('primary-wal-live-row');")
+      pDb.close()
+
+      // Seed Standby with its OWN machine-local continuity_sync, hub_ha, custom unknown key, and a stale DB + stale -wal file
+      writeFileSync(
+        join(standbyDir, 'agent-config.json'),
+        JSON.stringify({
+          provider: 'claude',
+          dangerouslySkipPermissions: true,
+          autoStart: true,
+          closeStopsDaemon: false,
+          hub_ha: { role: 'standby', initialEpoch: 1, appTakeoverMs: 1_000, wechatTakeoverMs: 60_000 },
+          continuity_sync: {
+            clusterId: 'w35-cluster',
+            includeClusterIdentity: true,
+            target: { kind: 'dir', dirPath: syncDir },
+          },
+          custom_standby_flag: 'keep-me',
+        }),
+        'utf8',
+      )
+      // Verify saveAgentConfig preserves unknown custom key
+      saveAgentConfig(standbyDir, loadAgentConfig(standbyDir))
+      expect(JSON.parse(readFileSync(join(standbyDir, 'agent-config.json'), 'utf8')).custom_standby_flag).toBe('keep-me')
+
+      const sDb = openSqlite(join(standbyDir, 'wechat-cc.db'))
+      sDb.exec("PRAGMA journal_mode = WAL; CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes (body) VALUES ('stale-standby-row');")
+      // Intentionally leave a dummy -wal file to verify eviction on pre-boot restore
+      writeFileSync(join(standbyDir, 'wechat-cc.db-wal'), 'stale-wal-garbage', 'utf8')
+      sDb.close()
+
+      // Primary seals & pushes epoch 1
+      const syncTarget = createDirSyncTarget(syncDir)
+      const primaryCont = createContinuityService({
+        stateDir: primaryDir,
+        clusterId: 'w35-cluster',
+        masterKey,
+        syncTarget,
+        bundle: createSealedBundleAdapter(),
+        includeClusterIdentity: true,
+        currentEpoch: () => 1,
+      })
+      const pushed1 = await primaryCont.syncOnce()
+      expect(pushed1.epoch).toBe(1)
+
+      // 2. Standby hits T+90s → stages snapshot, persists primary @ epoch 2 (appPromoted: true, wechatPromoted: false), triggers restart
+      let clockMs = 1_900_000_000_000
+      let restartReason: string | null = null
+      let wechatReconciled = false
+
+      const standbyCont1 = createContinuityService({
+        stateDir: standbyDir,
+        clusterId: 'w35-cluster',
+        masterKey,
+        syncTarget,
+        bundle: createSealedBundleAdapter(),
+        includeClusterIdentity: true,
+        initiallyPublishing: false,
+      })
+      const bootHa = async (dir: string, hooks: HubHaHooks) => {
+        let tickFn: (() => unknown) | null = null
+        const ctx: ModuleCtx = {
+          get: () => { throw new Error('unused') },
+          maybe: () => null,
+          lazy: () => () => { throw new Error('unused') },
+          late: () => () => null,
+          interval: (_n, _ms, fn) => { tickFn = fn; return () => {} },
+          onStart: () => {},
+          own: () => {},
+          log: () => {},
+        }
+        const rt = await hubHaFeature({ stateDir: dir, now: () => clockMs, hooks }).init(ctx)
+        return { rt, tick: async () => { if (tickFn) await tickFn() } }
+      }
+
+      const standbyHa1 = await bootHa(standbyDir, {
+        stopPrimaryDuties: () => {},
+        restoreLatestSnapshot: async (nextEpoch) => { await standbyCont1.stageLatestForPromotion(nextEpoch) },
+        promoteAppSurface: async () => {
+          if (standbyCont1.hasPendingRestore()) restartReason = 'hub-ha-promote'
+        },
+        promoteWechatSurface: async () => { wechatReconciled = true },
+      })
+      expect(standbyHa1.rt.shouldHoldWechatAtStartup()).toBe(true)
+
+      standbyHa1.rt.onRelayControl({ primary_offline: { epoch: 1 } })
+      clockMs += 2_000
+      await standbyHa1.tick()
+      expect(restartReason).toBe('hub-ha-promote')
+      expect(standbyCont1.hasPendingRestore()).toBe(true)
+
+      // 3. Simulated process respawn: openFoundation runs applyPendingContinuityRestore BEFORE opening SQLite!
+      const applied = await applyPendingContinuityRestore(standbyDir)
+      expect(applied).toBe(true)
+      expect(existsSync(join(standbyDir, 'wechat-cc.db-wal'))).toBe(false)
+
+      // Verify restored SQLite row, replicated WeChat account + .multidevice, replicated yi_hands, AND preserved Standby hub_ha!
+      const restoredDb = openSqlite(join(standbyDir, 'wechat-cc.db'), { readonly: true })
+      const rows = restoredDb.query('SELECT body FROM notes').all() as Array<{ body: string }>
+      restoredDb.close()
+      expect(rows.map(r => r.body)).toEqual(['primary-wal-live-row'])
+      expect(readFileSync(join(standbyDir, 'accounts', 'bot-1', 'sync_buf'), 'utf8')).toBe('cursor-42')
+      expect(existsSync(join(standbyDir, 'accounts', 'bot-1', '.multidevice'))).toBe(true)
+      const standbyCfgAfter = loadAgentConfig(standbyDir)
+      expect(standbyCfgAfter.hub_ha?.role).toBe('standby') // machine-local preserved!
+      expect(standbyCfgAfter.yi_hands?.map(h => h.handId)).toEqual(['vps-cn']) // cluster-shared carried over!
+
+      // Rebooted promoted Standby at T+5s: STILL holds WeChat, publishes Continuity at epoch=2, then promotes WeChat at T+65s!
+      const standbyHa2 = await bootHa(standbyDir, {
+        stopPrimaryDuties: () => {},
+        restoreLatestSnapshot: async () => {},
+        promoteAppSurface: async () => {},
+        promoteWechatSurface: async () => { wechatReconciled = true },
+      })
+      expect(standbyHa2.rt.state()).toMatchObject({ role: 'primary', epoch: 2, appPromoted: true, wechatPromoted: false })
+      expect(standbyHa2.rt.shouldHoldWechatAtStartup()).toBe(true)
+
+      const standbyCont2 = createContinuityService({
+        stateDir: standbyDir,
+        clusterId: 'w35-cluster',
+        masterKey,
+        syncTarget,
+        bundle: createSealedBundleAdapter(),
+        includeClusterIdentity: true,
+      })
+      standbyCont2.setEpochSource(() => Math.max(1, standbyHa2.rt.state().epoch))
+      const pushed2 = await standbyCont2.syncOnce()
+      expect(pushed2.epoch).toBe(2)
+
+      clockMs += 65_000
+      await standbyHa2.tick()
+      expect(wechatReconciled).toBe(true)
+      expect(standbyHa2.rt.state().wechatPromoted).toBe(true)
+      expect(standbyHa2.rt.shouldHoldWechatAtStartup()).toBe(false)
+
+      // 4. Real-shaped provider error failover ("rate_limited: HTTP 429") → openai seat + chunked outbox under byte cap
+      const hub = createYiHub({ reconnectGraceMs: 60_000, seatCooldownMs: 60_000 })
+      const handFrames: string[] = []
+      const hand = createYiHand({
+        handId: 'vps-cn',
+        authToken: invite.hubId,
+        capabilities: ['domestic'],
+        seats: [
+          { seatId: 'seat-claude', provider: 'claude', egressTag: 'cn' },
+          { seatId: 'seat-openai', provider: 'openai', egressTag: 'cn' },
+        ],
+        maxOutboxBatchBytes: 1_024,
+        onExec: async (task) => {
+          if (task.provider === 'claude') return { ok: false, reason: 'rate_limited: HTTP 429 Too Many Requests' }
+          return { ok: true, response: `ok:${task.provider}:${task.prompt}` }
+        },
+      })
+      const sendToHand = (raw: string) => {
+        void hand.onMessage(raw).then((replies) => {
+          for (const r of replies) { handFrames.push(r); hub.onMessage('vps-cn', r) }
+        })
+      }
+      hub.attach('vps-cn', sendToHand)
+      hub.reconcileHand('vps-cn', {
+        capabilities: ['domestic'],
+        seats: [
+          { seatId: 'seat-claude', provider: 'claude', egressTag: 'cn' },
+          { seatId: 'seat-openai', provider: 'openai', egressTag: 'cn' },
+        ],
+      })
+      const routed = await hub.dispatchByCapability({ requiredCapabilities: ['domestic'], preferredProvider: 'claude', prompt: 'hello' }, 5_000)
+      expect(routed).toMatchObject({ ok: true, response: 'ok:openai:hello', handId: 'vps-cn', seatId: 'seat-openai' })
+
+      // Verify chunked outbox drains cleanly under 1024-byte frame budget
+      const bigBody = 'x'.repeat(280)
+      for (let i = 1; i <= 5; i++) {
+        await hand.onMessage(JSON.stringify({ jsonrpc: '2.0', id: 100 + i, method: 'task/dispatch', params: { taskId: `chunk-${i}`, prompt: bigBody } }))
+      }
+      const hello = hand.helloFrame()
+      expect(Buffer.byteLength(hello, 'utf8')).toBeLessThanOrEqual(1_024)
+      // Simulate Hub acking each batch until outbox is drained
+      const ackLoopFrames: string[] = [hello]
+      let current = JSON.parse(hello) as { params?: { completedOutbox?: Array<{ taskId: string }> } }
+      const drainedIds: string[] = []
+      let guard = 0
+      while ((current.params?.completedOutbox?.length ?? 0) > 0 && guard++ < 10) {
+        const batchIds = current.params!.completedOutbox!.map(x => x.taskId)
+        drainedIds.push(...batchIds)
+        const replies = await hand.onMessage(JSON.stringify({ jsonrpc: '2.0', method: 'task/ack', params: { taskIds: batchIds } }))
+        if (replies.length === 0) break
+        expect(Buffer.byteLength(replies[0]!, 'utf8')).toBeLessThanOrEqual(1_024)
+        ackLoopFrames.push(replies[0]!)
+        current = JSON.parse(replies[0]!) as { params?: { completedOutbox?: Array<{ taskId: string }> } }
+      }
+      expect(drainedIds.filter(id => id.startsWith('chunk-')).length).toBe(5)
+      expect(ackLoopFrames.length).toBeGreaterThanOrEqual(2)
+      hub.dispose()
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

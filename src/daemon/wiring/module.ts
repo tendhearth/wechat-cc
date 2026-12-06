@@ -72,8 +72,11 @@ export function wiredModule(f: Foundation): DaemonModule<WiredDeps> {
       const ingest = ctx.late<LifecycleHolder<ReturnType<typeof registerIngest>>>('companion.ingest')
       const hubHa = ctx.maybe<HubHaRuntime>('hub-ha') ?? undefined
       const continuity = ctx.maybe<ContinuityService>('continuity') ?? undefined
-      if (hubHa && continuity && hubHa.state().role !== 'primary') {
-        continuity.setPublishingEnabled(false)
+      if (hubHa && continuity) {
+        continuity.setEpochSource(() => Math.max(1, hubHa.state().epoch))
+        if (hubHa.state().role !== 'primary') {
+          continuity.setPublishingEnabled(false)
+        }
       }
       const wired = wireMain({
         late: {

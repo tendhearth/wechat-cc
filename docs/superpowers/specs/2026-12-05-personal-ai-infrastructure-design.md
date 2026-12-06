@@ -121,6 +121,10 @@
   - **零 VPN Hand 一键配对与路由委托**：`wcc-hand://v1#...` URI 编解码（`src/lib/yi-hand-uri.ts`）、`wechat-cc hand relay-invite | relay-join | revoke` CLI；对话路由 `delegateToHand` 直接支持按中文别名（`让海外机...`）与按能力标签（`cap:overseas-coding` → `dispatchByCapability` + `CredentialSeat` 故障切换）派活，无需启用 A2A HTTP 端口；
   - **Hub HA 纪元持久化与 `cluster` CLI**：`<stateDir>/hub-ha-state.json`（`src/lib/hub-ha-state.ts` + `src/daemon/hub-ha/index.ts`）确保备机接管后重启仍为主机、被封旧主机重启后保持 `fenced`（损坏文件 fail-closed）；新增 `wechat-cc cluster status | setup-primary | setup-standby | reset-fenced`；
   - **个人主权技能库（Sovereign Skills Vault）**：`<stateDir>/skills/<slug>/` 规范库（`src/domain/skills-manifest.ts` + `src/adapters/skills-vault/fs-skills-vault.ts`），导入时自动清洗厂商锁定元数据（`accountUuid`/`@synced`）并拒绝密钥与符号链接，已纳入 `backup.ts` `DIR_COPIES` 随 Continuity Bundle 自动跨 Hub 同步；`wechat-cc skills list | import | sync | remove` 安全投射到 `~/.agents/skills`、`~/.claude/skills`（带 `.wcc-managed-skill.json` 标记，永不覆盖用户手工技能）。
+- **Wave 3.5（生产加固已完成）**：
+  - **预启动暂存恢复与 WAL 隔离**：备机在 T+90s 接管时经 `stageLatestForPromotion` 严格校验并暂存快照，触发 `requestRestart('hub-ha-promote')` 优雅重启，在 `openFoundation` 打开 `wechat-cc.db` 之前执行 `applyPendingContinuityRestore`（清理旧 `-wal/-shm`、保留本机专属 `hub_ha`/`continuity_sync`/`yi_brain`/`yi_hub_listen` 配置、同步 `accounts/<botId>/{account.json,token,sync_buf}` 并标记 `.multidevice`）；
+  - **微信面主备闸门与无账号纯 Hand 启动**：`hub-ha-state.json` 跨重启保留 `appPromoted` 与 `primaryOfflineAt`（20 分钟微信宽限期重启不丢失），`polling` 按 `shouldHoldWechatAtStartup()` 在备机/fenced/宽限期暂缓开拉，`stopPrimaryDuties` 立即停轮询，`promoteWechatSurface` 经 `polling.reconcile()` 启动拉取；纯 `yi_brain` 算力机与空白备机允许无微信账号启动；
+  - **真实执行器席位切换与 512 KiB 中继安全**：`continuity` 绑定 `hubHa.state().epoch`；`hand relay-invite` 自动开启 `remote_tunnel: true`；`classifyYiErrorReason` 识别真实 `"rate_limited: ..."` / `"unknown_peer: ..."` 等错误并支持多 Provider 席位路由；`YiHand` 响应按 UTF-8 字节截断并通过 `helloFrame` + `outbox/flush` 分批排空，永不触发中继 `frame_too_large`。
 - **Wave 4（真机演练）**：在 `homes-mac-mini`（主 Hub）+ 海外 VPS（备 Hub + Coding Hand）上按下方一键 CLI 完成「合盖 + 拔网线」验收。
 
 ---

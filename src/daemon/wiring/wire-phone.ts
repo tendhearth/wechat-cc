@@ -67,6 +67,10 @@ export interface WirePhoneDeps {
   hubHa?: HubHaRuntime
   /** 主权延续加密快照同步(Wave 2,可选)。 */
   continuity?: ContinuityService
+  /** 晚绑定的微信长轮询生命周期(Wave 3.5:fenced 停拉、微信面接管时 reconcile 开拉)。 */
+  latePolling?: () => import('../polling-lifecycle').PollingLifecycle | null
+  /** 触发优雅重启(Wave 3.5:备机暂存快照后重启,在 openDb 之前干净恢复)。 */
+  requestRestart?: (reason: string) => void
 }
 
 export function wirePhone(d: WirePhoneDeps) {
@@ -251,19 +255,27 @@ if (relay) {
     })
     if (d.hubHa) {
       d.hubHa.bindHooks({
-        stopPrimaryDuties: () => {
+        stopPrimaryDuties: async () => {
           d.continuity?.setPublishingEnabled(false)
+          await d.latePolling?.()?.stop()
         },
-        restoreLatestSnapshot: async () => {
-          await d.continuity?.pullAndRestoreLatest({ daemonRunning: () => false })
+        restoreLatestSnapshot: async (nextEpoch) => {
+          if (d.continuity) {
+            await d.continuity.stageLatestForPromotion(nextEpoch)
+          }
         },
         promoteAppSurface: async () => {
+          if (d.continuity?.hasPendingRestore() && d.requestRestart) {
+            d.requestRestart('hub-ha-promote')
+            return
+          }
           d.continuity?.setPublishingEnabled(true)
           v2Tunnel?.stop()
           v2Tunnel?.start()
         },
         promoteWechatSurface: async () => {
-          log('HUB-HA', 'WeChat surface promoted on standby hub')
+          await d.latePolling?.()?.reconcile()
+          log('HUB-HA', 'WeChat surface promoted on standby hub — polling started')
         },
       })
     }
