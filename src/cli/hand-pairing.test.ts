@@ -49,7 +49,7 @@ describe('listPairings (role classification)', () => {
 
   it('returns empty groups for an empty registry', () => {
     const p = listPairings(stateDir)
-    expect(p).toEqual({ hands: [], brains: [], others: [] })
+    expect(p).toEqual({ hands: [], brains: [], others: [], relayHands: [], relayBrain: null })
   })
 })
 

@@ -607,6 +607,37 @@ describe('loadAgentConfig preserves yi v2 fields', () => {
       expect(loaded.hub_ha).toEqual({ role: 'standby', initialEpoch: 2, appTakeoverMs: 90_000 })
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
+  it('yi_hands 的 name 存了读得回来(trim);写坏的 name 只丢 name、凭据留着', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yi-cfg-'))
+    try {
+      saveAgentConfig(dir, {
+        provider: 'claude', dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false,
+        yi_hub_relay: true,
+        yi_hands: [{ handId: 'home', name: '家里', authToken: 'h'.repeat(16) }, { handId: 'office', authToken: 'o'.repeat(16) }],
+      })
+      expect(loadAgentConfig(dir).yi_hands).toEqual([
+        { handId: 'home', name: '家里', authToken: 'h'.repeat(16) },
+        { handId: 'office', authToken: 'o'.repeat(16) },
+      ])
+      writeFileSync(join(dir, 'agent-config.json'), JSON.stringify({
+        provider: 'claude',
+        yi_hands: [
+          { handId: 'a', name: '  书房  ', authToken: 'a'.repeat(16) },
+          { handId: 'b', name: '   ', authToken: 'b'.repeat(16) },
+          { handId: 'c', name: 'x'.repeat(65), authToken: 'c'.repeat(16) },
+        ],
+      }))
+      const hands = loadAgentConfig(dir).yi_hands!
+      expect(hands).toEqual([
+        { handId: 'a', name: '书房', authToken: 'a'.repeat(16) },
+        { handId: 'b', authToken: 'b'.repeat(16) },
+        { handId: 'c', authToken: 'c'.repeat(16) },
+      ])
+      expect(hands.every(h => h.name !== undefined || !('name' in h))).toBe(true)
+      saveAgentConfig(dir, loadAgentConfig(dir))
+      expect(loadAgentConfig(dir).yi_hands).toEqual(hands)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
   it('Wave 2:yi_brain 既没 url 也没 relay ⇒ 丢掉;坏的 yi_hands 条目 / 坏的 hub_ha ⇒ 丢掉', () => {
     const dir = mkdtempSync(join(tmpdir(), 'yi-cfg-'))
     try {

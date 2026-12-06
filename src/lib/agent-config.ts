@@ -134,8 +134,8 @@ export interface AgentConfig {
   yi_hub_listen?: { host: string; port: number }
   // 乙 Wave 2 — BRAIN side without an open port: create the hub anyway; hands reach it over the E2E relay.
   yi_hub_relay?: boolean
-  // 乙 Wave 2 — BRAIN side: credentials of hands that connect over the relay.
-  yi_hands?: Array<{ handId: string; authToken: string }>
+  // 乙 Wave 2 — BRAIN side: credentials of hands that connect over the relay. `name` = display name (「让<name>…」).
+  yi_hands?: Array<{ handId: string; authToken: string; name?: string }>
   // 乙 v2 — HAND side: connect outbound to this brain WebSocket URL (`url`), over the E2E relay (`relay`),
   // or both (direct first, relay fallback). Wave 2 adds `relay` / `capabilities` / `seats`; one of url / relay is required.
   yi_brain?: YiBrain
@@ -296,7 +296,12 @@ export const YiBrain = z.object({
   capabilities: z.array(z.string().min(1)).optional(),
   seats: z.array(YiSeat).optional(),
 }).refine(b => b.url !== undefined || b.relay !== undefined, { message: 'yi_brain needs url or relay' })
-export const YiHandCredential = z.object({ handId: z.string().min(1), authToken: z.string().min(16) })
+// `name`:显示名(trim 后非空、≤64)。写坏了只丢 name、不丢整条凭据 —— 一个显示名不该让这只手连不上。
+export const YiHandCredential = z.object({
+  handId: z.string().min(1),
+  authToken: z.string().min(16),
+  name: z.string().trim().min(1).max(64).optional().catch(undefined),
+})
 export const HubHaSettings = z.object({
   role: z.enum(['primary', 'standby']),
   initialEpoch: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -495,7 +500,13 @@ export function loadAgentConfig(stateDir: string): AgentConfig {
     const continuitySync = parsed.continuity_sync != null ? ContinuitySyncSettings.safeParse(parsed.continuity_sync).data : undefined
     // 逐条挑合格的(跟 a2a_agents 一样):一条写坏了不连累别的手。
     const yiHands = Array.isArray(parsed.yi_hands)
-      ? parsed.yi_hands.flatMap(r => { const result = YiHandCredential.safeParse(r); return result.success ? [result.data] : [] })
+      ? parsed.yi_hands.flatMap(r => {
+          const result = YiHandCredential.safeParse(r)
+          if (!result.success) return []
+          // 坏掉的 name 被 .catch 成 undefined —— 别留一个 `name: undefined` 键。
+          const { name, ...cred } = result.data
+          return [name !== undefined ? { ...cred, name } : cred]
+        })
       : undefined
     const yiGrace = typeof parsed.yi_reconnect_grace_ms === 'number' && Number.isSafeInteger(parsed.yi_reconnect_grace_ms) && parsed.yi_reconnect_grace_ms >= 0
       ? parsed.yi_reconnect_grace_ms : undefined

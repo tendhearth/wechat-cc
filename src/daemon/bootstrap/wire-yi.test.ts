@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { createServer } from 'node:net'
 import { startModules } from '../modules/container'
-import { configuredYiHands, yiModule, type YiRelayHandStartOpts } from './wire-yi'
+import { configuredYiHands, configuredYiHandRecords, yiModule, type YiRelayHandStartOpts } from './wire-yi'
 import type { YiHub } from '../../app/yi-hub'
 import { createYiHub } from '../../app/yi-hub'
 import { createYiWsServer } from '../yi-ws-server'
@@ -159,5 +159,22 @@ describe('configuredYiHands', () => {
       { handId: 'home', token: 'a'.repeat(16) },
       { handId: 'office', token: 'e'.repeat(20) },
     ])
+  })
+})
+
+describe('configuredYiHandRecords', () => {
+  it('maps valid yi_hands to { id, name, token } with name falling back to handId', () => {
+    expect(configuredYiHandRecords({
+      yi_hands: [
+        { handId: 'home', name: ' 家里 ', authToken: 'h'.repeat(16) },
+        { handId: 'office', authToken: 'o'.repeat(16) },
+        { handId: 'short', name: 'x', authToken: 'x' },
+        { handId: 'home', name: 'dup', authToken: 'd'.repeat(16) },
+      ],
+    })).toEqual([
+      { id: 'home', name: '家里', token: 'h'.repeat(16) },
+      { id: 'office', name: 'office', token: 'o'.repeat(16) },
+    ])
+    expect(configuredYiHandRecords(null)).toEqual([])
   })
 })
