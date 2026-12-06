@@ -149,6 +149,99 @@ const handJoinCmd = defineCommand({
   },
 })
 
+const handRelayInviteCmd = defineCommand({
+  meta: { name: 'relay-invite', description: '零 VPN:给一只手出 wcc-hand:// 邀请链接(经 E2E 中继,不开端口;在 BRAIN 跑)' },
+  args: {
+    id: { type: 'positional', required: true, description: 'Hand id — lowercase slug, e.g. home', valueHint: 'id' },
+    name: { type: 'string', description: '显示名(如 家里)—— 微信里说「让<名字>…」就派给它' },
+    relay: { type: 'string', description: '中继地址(默认 agent-config 的 relay_v2_url,再缺省 wss://relay.tendhearth.com)' },
+    direct: { type: 'string', description: '可选:手先试的直连 ws 地址(连不上再走中继)' },
+    json: { type: 'boolean', description: 'JSON envelope' },
+  },
+  async run({ args }) {
+    const { mintRelayHandInvite } = await import('../hand-pairing.ts')
+    const { loadAgentConfig } = await import('../../lib/agent-config.ts')
+    try {
+      const r = mintRelayHandInvite(STATE_DIR, {
+        id: args.id,
+        ...(args.name ? { name: args.name } : {}),
+        ...(args.relay ? { relayUrl: args.relay } : {}),
+        ...(args.direct ? { directUrl: args.direct } : {}),
+      })
+      // 手的流经大脑的中继隧道进来;隧道只在 remote_tunnel 开着时才连 —— 没开就说出来,别让手悄悄连不上。
+      const tunnelOn = loadAgentConfig(STATE_DIR).remote_tunnel === true
+      if (args.json) { console.log(JSON.stringify({ ok: true, ...r, tunnelEnabled: tunnelOn })); return }
+      console.log(`✅ 已为手「${r.name}」(${r.handId}) 出邀请 —— 中继 ${r.relayUrl},大脑 ${r.hubId}`)
+      console.log('\n邀请链接(带着密钥,只经可信渠道发给手那台):\n')
+      console.log(`  ${r.uri}\n`)
+      console.log('在手那台跑:')
+      console.log(`  wechat-cc hand relay-join '${r.uri}'`)
+      console.log('\n这台要重启 daemon 才开中继 hub:wechat-cc service stop && wechat-cc service start')
+      if (!tunnelOn) console.log('⚠ 这台没开中继隧道(remote_tunnel 不是 true)—— 手连不进来;先在桌面「连接手机」开通,或在 agent-config.json 设 remote_tunnel: true。')
+      console.log(`之后微信里说:让${r.name} <任务>`)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (args.json) { console.log(JSON.stringify({ ok: false, error: msg })); return }
+      console.error(`hand relay-invite failed: ${msg}`); process.exit(1)
+    }
+  },
+})
+
+const handRelayJoinCmd = defineCommand({
+  meta: { name: 'relay-join', description: '零 VPN:用 wcc-hand:// 邀请链接把这台接到大脑(经中继出站连接;在 HAND 跑)' },
+  args: {
+    uri: { type: 'positional', required: true, description: 'The wcc-hand://v1#… link from `hand relay-invite`', valueHint: 'uri' },
+    capabilities: { type: 'string', description: '逗号分隔的能力,如 exec,gpu(缺省 exec)' },
+    seat: { type: 'string', description: '席位 seatId:provider[:egressTag],可重复或逗号分隔' },
+    json: { type: 'boolean', description: 'JSON envelope' },
+  },
+  async run({ args, rawArgs }) {
+    const { acceptRelayHandInvite, collectFlagValues, parseCapabilityList, parseSeatSpecs } = await import('../hand-pairing.ts')
+    try {
+      // --seat 可重复:citty 只留最后一个,所以从原始 argv 收齐。
+      const seatValues = collectFlagValues(rawArgs, 'seat')
+      if (seatValues.length === 0 && args.seat) seatValues.push(args.seat)
+      const capabilities = parseCapabilityList(args.capabilities)
+      const seats = parseSeatSpecs(seatValues)
+      const r = acceptRelayHandInvite(STATE_DIR, {
+        uri: args.uri,
+        ...(capabilities.length ? { capabilities } : {}),
+        ...(seats.length ? { seats } : {}),
+      })
+      if (args.json) { console.log(JSON.stringify({ ok: true, ...r })); return }
+      console.log(`✅ 这台已作为手「${r.handId}」接到大脑 ${r.hubId}(中继 ${r.relayUrl}${r.directUrl ? `,先试直连 ${r.directUrl}` : ''})`)
+      console.log('重启 daemon 生效:wechat-cc service stop && wechat-cc service start')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (args.json) { console.log(JSON.stringify({ ok: false, error: msg })); return }
+      console.error(`hand relay-join failed: ${msg}`); process.exit(1)
+    }
+  },
+})
+
+const handRevokeCmd = defineCommand({
+  meta: { name: 'revoke', description: 'Revoke a hand (relay credential + A2A record) — its token stops working (run on the BRAIN)' },
+  args: {
+    id: { type: 'positional', required: true, description: 'Hand id to revoke', valueHint: 'id' },
+    json: { type: 'boolean', description: 'JSON envelope' },
+  },
+  async run({ args }) {
+    const { revokeHand } = await import('../hand-pairing.ts')
+    try {
+      const r = revokeHand(STATE_DIR, args.id)
+      const found = r.removedFromRelay || r.removedFromA2A
+      if (args.json) { console.log(JSON.stringify({ ok: found, id: args.id, ...r, ...(found ? {} : { error: 'unknown_hand' }) })); if (!found) process.exitCode = 1; return }
+      if (!found) { console.error(`没有叫「${args.id}」的手。`); process.exitCode = 1; return }
+      const where = [r.removedFromRelay ? '中继凭据' : '', r.removedFromA2A ? 'A2A 记录' : ''].filter(Boolean).join(' + ')
+      console.log(`✅ 已撤销手「${args.id}」(${where})`)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (args.json) { console.log(JSON.stringify({ ok: false, error: msg })); return }
+      console.error(`hand revoke failed: ${msg}`); process.exit(1)
+    }
+  },
+})
+
 const handListCmd = defineCommand({
   meta: { name: 'list', description: 'Show paired hands (you can delegate to) and brains (can delegate here)' },
   args: { json: { type: 'boolean', description: 'JSON envelope' } },
@@ -157,11 +250,17 @@ const handListCmd = defineCommand({
     const p = listPairings(STATE_DIR)
     if (args.json) { console.log(JSON.stringify(p)); return }
     console.log('可派活的手 (hands you can delegate to):')
-    if (p.hands.length === 0) console.log('  (无 —— 在手那台跑 wechat-cc hand invite,再在这台 hand join)')
+    if (p.hands.length === 0 && p.relayHands.length === 0) console.log('  (无 —— 在手那台跑 wechat-cc hand invite,再在这台 hand join;或零 VPN:这台 hand relay-invite <id>)')
     for (const h of p.hands) console.log(`  ${h.name}  (${h.id})  →  ${h.url}${h.paused ? '  (paused)' : ''}`)
+    for (const h of p.relayHands) console.log(`  ${h.name}  (${h.id})  →  经中继 (relay)`)
     console.log('\n可向这台派活的大脑 (brains that can delegate here):')
     if (p.brains.length === 0) console.log('  (无)')
     for (const b of p.brains) console.log(`  ${b.name}  (${b.id})`)
+    if (p.relayBrain) {
+      const b = p.relayBrain
+      const via = [b.directUrl ? `直连 ${b.directUrl}` : '', b.hubDaemonId ? `中继 ${b.relayUrl ?? '?'} → ${b.hubDaemonId}` : ''].filter(Boolean).join(',再 ')
+      console.log(`\n这台作为手「${b.handId}」连向的大脑 (relay brain):\n  ${via || '—'}`)
+    }
     if (p.others.length > 0) {
       console.log('\n其他 A2A agents:')
       for (const o of p.others) console.log(`  ${o.name}  (${o.id})  [${o.capabilities.join(', ') || '—'}]`)
@@ -192,5 +291,8 @@ export const handCmd = defineCommand({
   // Smooth path: `hand invite` on the hand → `hand join <code>` on the brain.
   // Manual path (no daemon needed on the hand yet): `hand add` + `hand accept`.
   meta: { name: 'hand', description: 'Multi-machine (一个大脑多手): pair a brain with hands. Smooth: hand invite → hand join <code>' },
-  subCommands: { invite: handInviteCmd, join: handJoinCmd, list: handListCmd, ping: handPingCmd, add: handAddCmd, accept: handAcceptCmd },
+  subCommands: {
+    invite: handInviteCmd, join: handJoinCmd, list: handListCmd, ping: handPingCmd, add: handAddCmd, accept: handAcceptCmd,
+    'relay-invite': handRelayInviteCmd, 'relay-join': handRelayJoinCmd, revoke: handRevokeCmd,
+  },
 })

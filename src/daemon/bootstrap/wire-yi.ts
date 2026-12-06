@@ -37,7 +37,7 @@ export type YiConfig = {
   /** BRAIN: create the hub even without `yi_hub_listen` — hands reach it over the E2E relay (no open TCP port). */
   yi_hub_relay?: boolean
   /** BRAIN: credentials of hands that connect over the relay (see configuredYiHands). */
-  yi_hands?: Array<{ handId: string; authToken: string }>
+  yi_hands?: Array<{ handId: string; authToken: string; name?: string }>
   /** HAND: `url` = direct ws, `relay` = via E2E relay, both = direct first with relay fallback. */
   yi_brain?: {
     url?: string
@@ -73,15 +73,27 @@ const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
  * 16 chars, not an object) are dropped; a repeated handId keeps the first entry (never two tokens for one hand).
  */
 export function configuredYiHands(configuredAgent: unknown): Array<{ handId: string; token: string }> {
+  return validYiHandEntries(configuredAgent).map(e => ({ handId: e.handId, token: e.token }))
+}
+
+/**
+ * BRAIN: the relay hands as delegation targets — same filtering as configuredYiHands, plus the display name
+ * (`name`, falling back to the handId) so 「让<name>…」 resolves a relay hand just like an A2A one.
+ */
+export function configuredYiHandRecords(configuredAgent: unknown): Array<{ id: string; name: string; token: string }> {
+  return validYiHandEntries(configuredAgent).map(e => ({ id: e.handId, name: e.name ?? e.handId, token: e.token }))
+}
+
+function validYiHandEntries(configuredAgent: unknown): Array<{ handId: string; token: string; name?: string }> {
   const list = isRecord(configuredAgent) ? configuredAgent.yi_hands : undefined
   if (!Array.isArray(list)) return []
   const seen = new Set<string>()
-  const out: Array<{ handId: string; token: string }> = []
+  const out: Array<{ handId: string; token: string; name?: string }> = []
   for (const e of list) {
     if (!isRecord(e) || !nonEmpty(e.handId) || typeof e.authToken !== 'string' || e.authToken.length < MIN_YI_TOKEN_CHARS) continue
     if (seen.has(e.handId)) continue
     seen.add(e.handId)
-    out.push({ handId: e.handId, token: e.authToken })
+    out.push({ handId: e.handId, token: e.authToken, ...(nonEmpty(e.name) ? { name: e.name.trim() } : {}) })
   }
   return out
 }
