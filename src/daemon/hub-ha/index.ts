@@ -19,13 +19,15 @@
  *  - 开机:`resolveBootHubHaState(配置, 落盘)` 定身份。接管过的备机重启后仍是那个纪元的主机;被挡下的旧主机重启后
  *    仍是 fenced(哪怕配置还写着 primary);文件写坏了 ⇒ fenced(fail closed)。要解除走 `wechat-cc cluster reset-fenced`。
  *  - 只在「权威的」转换时写:接管 App 面成功、接管微信面成功、被 fenced(含 fenced 后又学到更高纪元)、rejoinAsStandby。
+ *    接管 App 面时连同 `appPromoted: true` 和旧主机掉线时刻一起写:接了 App、微信还在窗口里时重启,窗口接着算
+ *    (不从开机重新计 20 分钟,也不因为「我是主机」就直接拉微信 —— 见 `shouldHoldWechatAtStartup`)。
  *    备机旁听到的纪元**不写** —— 那不是它拥有的纪元。写失败只记日志,不改变内存里的决定。
  *  - 开机就 fenced 时 stopPrimaryDuties 多半还没绑:记下来,等它绑上再补调一次。
  */
 import { join } from 'node:path'
 import { readJsonFile } from '../../lib/read-json-file'
 import {
-  readHubHaState, resolveBootHubHaState, writeHubHaState, type HubHaPersistedRole,
+  readHubHaState, resolveBootHubHaState, writeHubHaState, type HubHaPersistedRole, type HubHaPersistedState,
 } from '../../lib/hub-ha-state'
 import {
   createHubFailoverCoordinator,
@@ -60,6 +62,11 @@ export interface HubHaRuntime {
   rejoinAsStandby(): void
   state(): HubFailoverState
   bindHooks(hooks: Partial<HubHaHooks>): void
+  /**
+   * 开机时该不该先按住微信拉消息:备机 / fenced ⇒ 按住(微信在别的机器上);接管来的主机但微信面还没接
+   * (还在 wechatTakeoverMs 窗口里)⇒ 按住(旧主机可能还活着,抢早了把它挤下线)。原生主机 / 微信面已接 ⇒ 不按。
+   */
+  shouldHoldWechatAtStartup(): boolean
 }
 
 export interface HubHaFeatureDeps {
@@ -161,16 +168,17 @@ export function hubHaFeature(deps: HubHaFeatureDeps): DaemonModule<HubHaRuntime>
       const boot = resolveBootHubHaState(cfg, read)
       if (!read.ok) ctx.log(`hub-ha-state.json is unreadable — starting fenced (run \`wechat-cc cluster reset-fenced\` once you know which machine is primary)`)
 
-      const persist = (role: HubHaPersistedRole, ownedEpoch: number, wechatPromoted: boolean) => {
+      type Takeover = Pick<HubHaPersistedState, 'appPromoted' | 'primaryOfflineAt'>
+      const persist = (role: HubHaPersistedRole, ownedEpoch: number, wechatPromoted: boolean, takeover: Takeover = {}) => {
         try {
-          writeHubHaState(stateDir, { v: 1, ownedEpoch, role, wechatPromoted, updatedAt: new Date(now()).toISOString() })
+          writeHubHaState(stateDir, { v: 1, ownedEpoch, role, ...takeover, wechatPromoted, updatedAt: new Date(now()).toISOString() })
         } catch (err) {
           ctx.log(`could not persist hub-ha-state.json (${role} @ epoch ${ownedEpoch}): ${errMsg(err)}`)
         }
       }
       // 接管钩子跑完到协调器翻身份之间,可能被 fenced 了:那时 fenced 已经落盘,别拿 primary 盖掉它。
-      const persistPrimaryUnlessFenced = (ownedEpoch: number, wechatPromoted: boolean) => {
-        if (coordinator.state().role !== 'fenced') persist('primary', ownedEpoch, wechatPromoted)
+      const persistPrimaryUnlessFenced = (ownedEpoch: number, wechatPromoted: boolean, takeover: Takeover) => {
+        if (coordinator.state().role !== 'fenced') persist('primary', ownedEpoch, wechatPromoted, takeover)
       }
       /** fenced 时 stopPrimaryDuties 还没绑(开机就 fenced 最常见):等它绑上再补调。 */
       let stopPending = false
@@ -189,16 +197,20 @@ export function hubHaFeature(deps: HubHaFeatureDeps): DaemonModule<HubHaRuntime>
         promoteAppSurface: async (next) => {
           const fn = hooks.promoteAppSurface; if (!fn) throw unbound('promoteAppSurface')
           await fn(next)
-          persistPrimaryUnlessFenced(next, false)
+          // 掉线时刻一起落盘:微信接管窗口按它算,重启后接着算。
+          persistPrimaryUnlessFenced(next, false, { appPromoted: true, primaryOfflineAt: coordinator.state().primaryOfflineAt ?? now() })
         },
         promoteWechatSurface: async (epoch) => {
           const fn = hooks.promoteWechatSurface; if (!fn) throw unbound('promoteWechatSurface')
           await fn(epoch)
-          persistPrimaryUnlessFenced(epoch, true)
+          persistPrimaryUnlessFenced(epoch, true, { appPromoted: true })
         },
         now,
         initialRole: boot.initialRole,
         initialEpoch: boot.initialEpoch,
+        initialAppPromoted: boot.appPromoted,
+        initialWechatPromoted: boot.wechatAlreadyPromoted,
+        initialPrimaryOfflineAt: boot.primaryOfflineAt,
         ...(cfg.appTakeoverMs !== undefined ? { appTakeoverMs: cfg.appTakeoverMs } : {}),
         ...(cfg.wechatTakeoverMs !== undefined ? { wechatTakeoverMs: cfg.wechatTakeoverMs } : {}),
       })
@@ -223,7 +235,7 @@ export function hubHaFeature(deps: HubHaFeatureDeps): DaemonModule<HubHaRuntime>
       if (boot.startFenced) void coordinator.onEpochStale(boot.initialEpoch).catch(err => ctx.log(`stopPrimaryDuties failed: ${errMsg(err)}`))
       const bootRole = boot.startFenced ? 'fenced' : boot.initialRole
       const fromDisk = bootRole !== cfg.role || boot.initialEpoch !== cfg.initialEpoch
-      ctx.log(`configured as ${cfg.role} at epoch ${cfg.initialEpoch}; starting as ${bootRole} at epoch ${boot.initialEpoch}${fromDisk ? ' (from hub-ha-state.json)' : ''}${boot.wechatAlreadyPromoted ? ', WeChat surface already taken over' : ''} (tick ${tickMs}ms)`)
+      ctx.log(`configured as ${cfg.role} at epoch ${cfg.initialEpoch}; starting as ${bootRole} at epoch ${boot.initialEpoch}${fromDisk ? ' (from hub-ha-state.json)' : ''}${boot.wechatAlreadyPromoted ? ', WeChat surface already taken over' : boot.appPromoted ? ', App surface taken over — WeChat held until the takeover window ends or the owner confirms' : ''} (tick ${tickMs}ms)`)
 
       return {
         loginOpts: () => {
@@ -250,6 +262,10 @@ export function hubHaFeature(deps: HubHaFeatureDeps): DaemonModule<HubHaRuntime>
           ctx.log(`rejoined as standby at epoch ${epoch}`)
         },
         state: () => coordinator.state(),
+        shouldHoldWechatAtStartup: () => {
+          const st = coordinator.state()
+          return st.role !== 'primary' || (st.appPromoted && !st.wechatPromoted)
+        },
         bindHooks: (more) => {
           for (const k of ['stopPrimaryDuties', 'restoreLatestSnapshot', 'promoteAppSurface', 'promoteWechatSurface'] as const) {
             const fn = more[k]

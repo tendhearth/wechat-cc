@@ -42,6 +42,15 @@ export interface HubFailoverDeps {
   wechatTakeoverMs?: number
   initialRole?: 'primary' | 'standby'
   initialEpoch?: number
+  /**
+   * 重启前已经是接管来的主机(App 面已接)。和 `initialWechatPromoted: false`、`initialPrimaryOfflineAt` 一起,
+   * 让微信接管窗口跨重启接着算:到了 `initialPrimaryOfflineAt + wechatTakeoverMs` 才自动接微信,主人确认则随时可接。
+   */
+  initialAppPromoted?: boolean
+  /** 重启前微信面已经接了。 */
+  initialWechatPromoted?: boolean
+  /** 重启前认定的旧主机掉线时刻(本机钟)。 */
+  initialPrimaryOfflineAt?: number | null
 }
 
 /** 这次调用实际做了哪几级接管。 */
@@ -76,9 +85,9 @@ export function createHubFailoverCoordinator(deps: HubFailoverDeps): HubFailover
     role: deps.initialRole ?? 'standby',
     epoch: initialEpoch,
     primaryOnline: false,
-    primaryOfflineAt: null,
-    appPromoted: false,
-    wechatPromoted: false,
+    primaryOfflineAt: deps.initialPrimaryOfflineAt ?? null,
+    appPromoted: deps.initialAppPromoted === true,
+    wechatPromoted: deps.initialWechatPromoted === true,
   }
   let stopped = false
   let queue: Promise<unknown> = Promise.resolve()

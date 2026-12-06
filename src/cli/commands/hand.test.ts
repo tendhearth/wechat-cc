@@ -44,7 +44,7 @@ describe('hand CLI: subcommand table', () => {
 })
 
 describe('mintRelayHandInvite (BRAIN)', () => {
-  it('mints a relay identity (0600), enables the relay hub, records the hand and returns a decodable uri', () => {
+  it('mints a relay identity (0600), enables the relay hub + the tunnel it rides on, records the hand and returns a decodable uri', () => {
     const dir = tmp()
     const r = mintRelayHandInvite(dir, { id: 'home', name: '家里' })
     const idFile = join(dir, 'relay-identity.json')
@@ -58,6 +58,8 @@ describe('mintRelayHandInvite (BRAIN)', () => {
     expect(p.token.length).toBeGreaterThanOrEqual(32)
     const cfg = loadAgentConfig(dir)
     expect(cfg.yi_hub_relay).toBe(true)
+    // yi_hub_relay rides on the v2 tunnel, which only dials when remote_tunnel is on
+    expect(cfg.remote_tunnel).toBe(true)
     expect(cfg.relay_v2_url).toBe('wss://relay.tendhearth.com')
     expect(cfg.yi_hands).toEqual([{ handId: 'home', name: '家里', authToken: p.token }])
   })
@@ -92,6 +94,14 @@ describe('mintRelayHandInvite (BRAIN)', () => {
     expect(() => mintRelayHandInvite(dir, { id: 'Home' })).toThrow(/slug/)
     expect(() => mintRelayHandInvite(dir, { id: 'home', relayUrl: 'https://x' })).toThrow(/relayUrl/)
     expect(loadAgentConfig(dir).yi_hands).toBeUndefined()
+    expect(loadAgentConfig(dir).remote_tunnel).toBeUndefined()
+  })
+
+  it('keeps unrelated config and leaves an already-on tunnel on', () => {
+    const dir = tmp()
+    writeFileSync(join(dir, 'agent-config.json'), JSON.stringify({ provider: 'claude', remote_tunnel: true }))
+    mintRelayHandInvite(dir, { id: 'home' })
+    expect(loadAgentConfig(dir)).toMatchObject({ provider: 'claude', remote_tunnel: true, yi_hub_relay: true })
   })
 })
 
@@ -175,7 +185,8 @@ describe('hand CLI end-to-end (relay-invite → relay-join → list → revoke)'
     expect(STATE_DIR).not.toContain('.claude')
     await runCommand(handCmd, { rawArgs: ['relay-invite', 'home', '--name', '家里', '--relay', 'wss://relay.example', '--json'] })
     const inv = lastJson()
-    expect(inv).toMatchObject({ ok: true, handId: 'home', name: '家里', relayUrl: 'wss://relay.example', tunnelEnabled: false })
+    expect(inv).toMatchObject({ ok: true, handId: 'home', name: '家里', relayUrl: 'wss://relay.example', tunnelEnabled: true })
+    expect(loadAgentConfig(STATE_DIR).remote_tunnel).toBe(true)
     expect(loadAgentConfig(STATE_DIR).yi_hands).toEqual([{ handId: 'home', name: '家里', authToken: decodeYiHandUri(inv.uri).token }])
 
     await runCommand(handCmd, { rawArgs: ['relay-join', inv.uri, '--capabilities', 'exec, gpu,exec', '--seat', 'a:claude', '--seat', 'b:codex:home-ip', '--json'] })
@@ -206,10 +217,21 @@ describe('hand CLI end-to-end (relay-invite → relay-join → list → revoke)'
     expect(loadAgentConfig(STATE_DIR).yi_brain).toBeUndefined()
   })
 
-  it('relay-invite warns when the relay tunnel is off', async () => {
+  it('relay-invite turns the relay tunnel on (says so once) instead of warning that it is off', async () => {
     await runCommand(handCmd, { rawArgs: ['relay-invite', 'home'] })
     const out = logs.join('\n')
     expect(out).toContain('wechat-cc hand relay-join')
-    expect(out).toContain('remote_tunnel')
+    expect(loadAgentConfig(STATE_DIR).remote_tunnel).toBe(true)
+    expect(out).toContain('已顺手打开中继隧道')
+    expect(out).not.toContain('⚠')
+    expect(out).not.toContain('没开中继隧道')
+
+    // tunnel already on ⇒ nothing to announce
+    logs = []
+    await runCommand(handCmd, { rawArgs: ['relay-invite', 'office'] })
+    const again = logs.join('\n')
+    expect(again).toContain('wechat-cc hand relay-join')
+    expect(again).not.toContain('已顺手打开中继隧道')
+    expect(again).not.toContain('⚠')
   })
 })

@@ -115,6 +115,69 @@ describe('registerPolling', () => {
     }
   })
 
+  it('holdAllAtStartup ⇒ starts no account (single-device too), logs once; reconcile() later starts the on-disk accounts', async () => {
+    // hub-ha 备机 / fenced / 接管来的主机还在微信接管窗口里:开机一个都不拉,等接管微信面时 reconcile 再起。
+    const stateDir = mkdtempSync(join(tmpdir(), 'polling-hold-'))
+    const acctDir = join(stateDir, 'accounts', 'bot-h')
+    mkdirSync(acctDir, { recursive: true })
+    writeFileSync(join(acctDir, 'account.json'), JSON.stringify({ botId: 'bot-h', userId: 'u1', baseUrl: 'http://x' }))
+    writeFileSync(join(acctDir, 'token'), 'tok')
+    const getUpdates = vi.fn(async () => { await new Promise(r => setTimeout(r, 1000)); return { updates: [] } })
+    const logs: string[] = []
+    const lc = registerPolling({
+      stateDir,
+      accounts: [
+        { id: 'bot-h', botId: 'bot-h', userId: 'u1', baseUrl: 'http://x', token: 'tok', syncBuf: '' },
+        { id: 'bot-2', botId: 'bot-2', userId: 'u2', baseUrl: 'http://x', token: 'tok', syncBuf: '' },
+      ],
+      ilink: { getUpdates },
+      parse: () => [],
+      resolveUserName: () => undefined,
+      log: (tag, line) => logs.push(`${tag} ${line}`),
+      runPipeline: async () => {},
+      holdAllAtStartup: true,
+    })
+    try {
+      expect(lc.running()).toEqual([])
+      expect(lc.bootSummary()).toEqual({ eligible: 0, started: 0 })
+      expect(logs).toEqual(['POLL holding 2 account(s) at startup (hub-ha standby/fenced/awaiting WeChat takeover)'])
+      await new Promise(r => setTimeout(r, 20))
+      expect(getUpdates).not.toHaveBeenCalled()
+      // 接管微信面 ⇒ reconcile:按盘上的账号起
+      await lc.reconcile()
+      expect(lc.running()).toEqual(['bot-h'])
+      // 开机快照不变(self deploy 的健康门比的是开机那一刻)
+      expect(lc.bootSummary()).toEqual({ eligible: 0, started: 0 })
+    } finally {
+      await lc.stop()
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
+  it('holdAllAtStartup with no accounts ⇒ no log line; false / omitted ⇒ unchanged behaviour', async () => {
+    const logs: string[] = []
+    const base = {
+      stateDir: '/tmp/wechat-cc',
+      ilink: { getUpdates: async () => { await new Promise(r => setTimeout(r, 1000)); return { updates: [] } } },
+      parse: () => [],
+      resolveUserName: () => undefined,
+      log: (tag: string, line: string) => { logs.push(`${tag} ${line}`) },
+      runPipeline: async () => {},
+    }
+    const empty = registerPolling({ ...base, accounts: [], holdAllAtStartup: true })
+    expect(logs).toEqual([])
+    expect(empty.bootSummary()).toEqual({ eligible: 0, started: 0 })
+    await empty.stop()
+    const live = registerPolling({ ...base, accounts: [{ id: 'bot-z', botId: 'bot-z', userId: 'u', baseUrl: 'http://x', token: 't', syncBuf: '' }], holdAllAtStartup: false })
+    try {
+      expect(live.running()).toEqual(['bot-z'])
+      expect(live.bootSummary()).toEqual({ eligible: 1, started: 1 })
+      expect(logs.some(l => l.includes('holding'))).toBe(false)
+    } finally {
+      await live.stop()
+    }
+  })
+
   it('stop() is idempotent', async () => {
     const lc = registerPolling({
       stateDir: '/tmp/wechat-cc',
