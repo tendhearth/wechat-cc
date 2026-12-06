@@ -574,6 +574,8 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     opts, account: opts.account, stateDir, db, boot, ilink, log, chatPrefs, messagesStore,
     ownerChatId, matterActivity, companionConverse, mattersService, roster, memoryNightly, speech,
     ...(opts.proposals ? { proposals: opts.proposals } : {}),
+    ...(opts.hubHa ? { hubHa: opts.hubHa } : {}),
+    ...(opts.continuity ? { continuity: opts.continuity } : {}),
   })
   phoneJoin = phone.phoneJoin
   phoneDevices.current = () => phone.settingsPanel.phoneDevices().length

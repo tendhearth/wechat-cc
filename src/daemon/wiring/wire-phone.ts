@@ -16,6 +16,10 @@ import type { AccountJoinPort } from '../../features/account'
 import { onWriteHint } from '../../lib/write-hints'
 import { loadAgentConfig } from '../../lib/agent-config'
 import type { Bootstrap } from '../bootstrap'
+import { configuredYiHands } from '../bootstrap/wire-yi'
+import { attachYiHandStream } from '../yi-stream-transport'
+import type { HubHaRuntime } from '../hub-ha'
+import type { ContinuityService } from '../../features/continuity'
 import type { WechatSend } from '../../ports/wechat'
 import type { ChatPrefsStore } from '../chat-prefs'
 import type { makeMessagesStore } from '../../lib/messages-store'
@@ -59,6 +63,10 @@ export interface WirePhoneDeps {
   speech: Pick<import('../speech/policy').SpeechPolicy, 'ask' | 'expired' | 'onFlush'>
   /** 一件事的提议按人在哪选通道(S3b,speech/matter-proposals.ts)。缺省 ⇒ 照旧直接推 App。 */
   proposals?: import('./pipeline-deps-opts').PipelineDepsOpts['proposals']
+  /** 多机 Hub 主备世代仲裁(Wave 2,可选)。 */
+  hubHa?: HubHaRuntime
+  /** 主权延续加密快照同步(Wave 2,可选)。 */
+  continuity?: ContinuityService
 }
 
 export function wirePhone(d: WirePhoneDeps) {
@@ -229,10 +237,36 @@ if (relay) {
       daemonId: relay.identity.id,
       relayUrl: relay.daemonUrl,
       login: relay.identity,
+      ...(d.hubHa ? { loginOpts: () => d.hubHa!.loginOpts() } : {}),
+      ...(boot.yiHub ? {
+        knownHands: () => configuredYiHands(loadAgentConfig(stateDir)),
+        onYiHandStream: (handId, stream) => { attachYiHandStream(boot.yiHub!, handId, stream) },
+      } : {}),
       ...(phoneJoin ? { phoneJoin } : {}),
       onLogin: () => phonePush?.resync(),
-      onControl: (m) => phonePush?.onControl(m),
+      onControl: (m) => {
+        phonePush?.onControl(m)
+        d.hubHa?.onRelayControl(m)
+      },
     })
+    if (d.hubHa) {
+      d.hubHa.bindHooks({
+        stopPrimaryDuties: () => {
+          d.continuity?.setPublishingEnabled(false)
+        },
+        restoreLatestSnapshot: async () => {
+          await d.continuity?.pullAndRestoreLatest({ daemonRunning: () => false })
+        },
+        promoteAppSurface: async () => {
+          d.continuity?.setPublishingEnabled(true)
+          v2Tunnel?.stop()
+          v2Tunnel?.start()
+        },
+        promoteWechatSurface: async () => {
+          log('HUB-HA', 'WeChat surface promoted on standby hub')
+        },
+      })
+    }
     v2Tunnel.start()
     phoneLc.add('v2-tunnel', () => v2Tunnel?.stop())
     if (phonePush && opts.workbench) {

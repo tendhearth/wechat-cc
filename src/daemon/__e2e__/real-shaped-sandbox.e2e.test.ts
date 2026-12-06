@@ -56,7 +56,10 @@ import { makeClaudeGoalTransport } from '../../features/standing-goals/claude'
  * 沙盒里允许不是 ok 的子系统(名字 → 为什么)。空 = 全部 ok。
  * 新加的可选子系统缺省是 off 的话,这里会红:要么在 real-shaped.ts 里把它照真机那样开上,要么在这里写清为什么沙盒开不了。
  */
-const ALLOWED_NOT_OK: Record<string, string> = {}
+const ALLOWED_NOT_OK: Record<string, string> = {
+  continuity: '多机/离机加密热备同步(opt-in, 默认关;单机用户不配 continuity_sync;全链路在 pai-cluster.e2e.test.ts 验)',
+  'hub-ha': '多机 Hub 主备世代仲裁(opt-in, 默认关;单机用户不配 hub_ha;全链路在 pai-cluster.e2e.test.ts 验)',
+}
 
 /** 沙盒专门开上的那几样 —— 它们 ok 才说明沙盒还是「真实形状」(配置漂了、开关改名了,这里先红)。 */
 const MUST_BE_ON = ['knowledge', 'social', 'mailbox-poller', 'pairing', 'a2a-server', 'yi', 'self-restart', 'phone', 'letters', 'companion', 'guard', 'cli-upgrade', 'notebook', 'account']
@@ -1497,7 +1500,7 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
     try {
       d = await boot({ stateDir, agentConfigPatch: { a2a_listen: { host: '127.0.0.1', port: blocker.port } } })
       const h = await d.health()
-      expect(h.subsystems.filter(s => s.state !== 'ok').map(s => `${s.name}=${s.state}`)).toEqual(['a2a-server=degraded'])
+      expect(h.subsystems.filter(s => s.state !== 'ok' && !(s.name in ALLOWED_NOT_OK)).map(s => `${s.name}=${s.state}`)).toEqual(['a2a-server=degraded'])
       for (const m of MUST_BE_ON.filter(n => n !== 'a2a-server')) expect(h.subsystems.find(s => s.name === m)?.state, m).toBe('ok')
       await d.waitForOutbound(m => texts(m, d.owner).some(t => t.includes('没起来')), 15_000)
       expect(texts(d.ilink.outbox(), d.owner).filter(t => t.includes('没起来'))).toEqual(['这次开机有几样没起来：CC 之间的往来。其它功能照常。'])

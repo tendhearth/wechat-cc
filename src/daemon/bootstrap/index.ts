@@ -40,6 +40,7 @@ import { wireInstructions } from './wire-instructions'
 import { wireCoordinator } from './wire-coordinator'
 import { wireA2a } from './wire-a2a'
 import { yiModule } from './wire-yi'
+import { createYiResilientHandClient } from '../yi-relay-client'
 import { resolveClaudeBinary, hydrateClaudeAuthEnvFromUserSettings } from './claude-env'
 import { socialFeature, INERT_SOCIAL, type SocialWiring } from '../../features/social'
 import { a2aServerModule, type A2aServerWiring } from './wire-a2a-server'
@@ -324,8 +325,24 @@ export function bootstrapModules(outer: { needs?: readonly string[]; lazy?: read
         log: b.deps.log,
       })
     }),
-    // 乙 v2 — ./wire-yi.ts。
-    liftModule({ name: 'yi', needs: ['boot-base', 'boot-core'] }, (up) => yiModule(base(up).configuredAgent, { a2aRegistry: core(up).a2aRegistry, dispatchDelegate: core(up).dispatchDelegate, stateDir: base(up).deps.stateDir })),
+    // 乙 v2/v3 — ./wire-yi.ts。
+    liftModule({ name: 'yi', needs: ['boot-base', 'boot-core'] }, (up) => yiModule(base(up).configuredAgent, {
+      a2aRegistry: core(up).a2aRegistry,
+      dispatchDelegate: core(up).dispatchDelegate,
+      stateDir: base(up).deps.stateDir,
+      startRelayHandClient: (opts) => createYiResilientHandClient({
+        handId: opts.handId,
+        authToken: opts.authToken,
+        capabilities: opts.capabilities,
+        ...(opts.seats ? { seats: opts.seats } : {}),
+        ...(opts.platform ? { platform: opts.platform } : {}),
+        ...(opts.outboxStore ? { outboxStore: opts.outboxStore } : {}),
+        onExec: opts.onExec,
+        ...(opts.directUrl ? { directUrl: opts.directUrl } : {}),
+        relay: opts.relay,
+        log: opts.log,
+      }),
+    })),
     {
       name: 'bootstrap',
       needs: ['boot-base', 'boot-core'],

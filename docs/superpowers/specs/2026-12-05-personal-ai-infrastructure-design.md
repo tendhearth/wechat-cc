@@ -111,6 +111,61 @@
 | Tier 2 | 多设备进阶用户 | 家里第二台电脑扫码作为 `Hand` 经中继加入 | 无 |
 | Tier 3 | 技术用户 / 极客集群 | 主备 Hub + 国内外 VPS/Mini/GPU + 可选 Tailscale/BX | 可选加速 |
 
-- **Wave 1（本次落地）**：Sovereign Continuity Bundle + Relay `Room` Epoch Fencing + `hub-failover` 协调器 + 乙 v3 断线自治/能力座位路由/双工中继传输层 + 全套单测与守卫回归。
-- **Wave 2**：将 `continuity` 快照同步接入 R2/S3 定时推送与 `wechat-cc backup --sealed` CLI 入口；把 `yi-stream-transport` 接入桌面端「添加第二台电脑」扫码 UI。
-- **Wave 3**：在 `homes-mac-mini`（主）+ 海外 VPS（备 + Coding Hand）上完成真机「合盖 + 拔网线」端到端演练。
+- **Wave 1（已完成）**：Sovereign Continuity Bundle + Relay `Room` Epoch Fencing + `hub-failover` 协调器 + 乙 v3 断线自治/能力座位路由/双工中继传输层 + 全套单测与守卫回归。
+- **Wave 2（已完成）**：
+  - 远端同步适配器（本地/NAS 目录 + 纯 SigV4 Cloudflare R2/S3）与 `continuity` 定时同步模块（`src/features/continuity/`）；
+  - CLI 加密命令：`wechat-cc backup keygen | seal | inspect | unseal`；
+  - `tunnel-client` 接通 Epoch 登录自封与零 VPN `client: 'yi-hand'` V2 E2E 多路复用，`yi-relay-client` 实现直连优先 + 中继自动回落；
+  - `hub-ha` 主备平台模块接入 `daemon-modules.ts` / `wire-phone.ts` / `wire-yi.ts`，并通过 `pai-cluster.e2e.test.ts` 全链路闭环验证。
+- **Wave 3（真机演练）**：在 `homes-mac-mini`（主 Hub）+ 海外 VPS（备 Hub + Coding Hand）上按下方配置落地并完成「合盖 + 拔网线」验收。
+
+---
+
+## 7. 典型配置样例（`agent-config.json`）
+
+### 7.1 主 Hub（如 `homes-mac-mini`）
+```json
+{
+  "relay_v2_url": "wss://relay.tendhearth.com",
+  "hub_ha": { "role": "primary", "initialEpoch": 1, "appTakeoverMs": 90000, "wechatTakeoverMs": 1200000 },
+  "continuity_sync": {
+    "clusterId": "my-cc-cluster",
+    "intervalMinutes": 5,
+    "includeClusterIdentity": true,
+    "target": { "kind": "dir", "dirPath": "/Volumes/gyg-nas/cc-continuity" }
+  },
+  "yi_hub_relay": true,
+  "yi_reconnect_grace_ms": 120000,
+  "yi_hands": [{ "handId": "vps-overseas", "authToken": "<32+字符随机密钥>" }]
+}
+```
+
+### 7.2 备 Hub（如海外 VPS）
+```json
+{
+  "relay_v2_url": "wss://relay.tendhearth.com",
+  "hub_ha": { "role": "standby", "initialEpoch": 1 },
+  "continuity_sync": {
+    "clusterId": "my-cc-cluster",
+    "includeClusterIdentity": true,
+    "target": { "kind": "s3", "endpoint": "https://<account>.r2.cloudflarestorage.com", "bucket": "cc-continuity", "accessKeyId": "...", "secretAccessKey": "..." }
+  }
+}
+```
+
+### 7.3 远端算力节点 Hand（零 VPN / 零公网端口，支持直连优先 + 中继回落）
+```json
+{
+  "yi_brain": {
+    "handId": "vps-overseas",
+    "authToken": "<与 Hub 一致的密钥>",
+    "url": "ws://100.73.208.36:18900",
+    "relay": { "relayUrl": "wss://relay.tendhearth.com", "hubDaemonId": "r<主Hub的id>" },
+    "capabilities": ["linux", "overseas-coding"],
+    "seats": [
+      { "seatId": "vps-claude", "provider": "claude", "egressTag": "vps-us-1" },
+      { "seatId": "vps-codex", "provider": "codex", "egressTag": "vps-us-1" }
+    ]
+  }
+}
+```

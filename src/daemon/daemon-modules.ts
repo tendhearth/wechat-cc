@@ -45,6 +45,8 @@ import { notebookModule } from '../features/notebook/module'
 import { standingGoalsEnabled } from '../features/standing-goals'
 import { standingGoalsModule } from '../features/standing-goals/module'
 import { checkupModule } from '../features/checkup/module'
+import { continuityModule } from '../features/continuity/module'
+import { hubHaModule } from './hub-ha/module'
 
 export function daemonModules(f: Foundation): DaemonModule[] {
   const devices = makeDeviceStore(f.stateDir)
@@ -90,6 +92,8 @@ export function daemonModules(f: Foundation): DaemonModule[] {
     ownerCommandsModule(f),
     outputEvalModule(f),             // 输出评测(只有整合者手动跑):要 bootstrap 的提示词组装 / registry,可选
     checkupModule(f),                // 本机编造题体检;仅显式触发,可选小探针默认关
+    continuityModule(f),             // 主权延续加密快照同步(默认关:未配 continuity_sync ⇒ off)
+    hubHaModule(f),                  // 多机 Hub 主备世代仲裁(默认关:未配 hub_ha ⇒ off)
 
     // —— wireMain 和入站管道 ——
     wiredModule(f),
