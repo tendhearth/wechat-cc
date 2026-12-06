@@ -15,22 +15,29 @@
  *  - `task/progress` notifications from the owning hand ⇒ `onProgress` listeners.
  *  - capability / seat routing (`dispatchByCapability`, domain/yi-routing) with one
  *    automatic retry on a backup seat after a seat-level failure (the failed seat
- *    is cooled down first; a pinned seat is never migrated).
+ *    is cooled down first; a pinned seat is never migrated). Seat-level is judged
+ *    from `errorKind` or the reason text itself (`"rate_limited: HTTP 429"`,
+ *    `"unknown_peer: codex …"`), so a v2 hand's plain reasons fail over too.
+ *  - `outbox/flush` notifications (a large hand outbox drained in relay-frame-sized
+ *    batches after each `task/ack`) settle the owning hand's pending tasks and are
+ *    acked, exactly like `completedOutbox` in `initialize`.
  */
 import {
-  buildNotification, buildRequest, isYiErrorKind, parseMessage, parseProgressEvent,
+  buildNotification, buildRequest, isYiErrorKind, parseMessage, parseProgressEvent, parseReconcileInfo,
   type YiErrorKind, type YiHandDescriptor, type YiOutboxItem, type YiProgressEvent, type YiReconcileInfo,
 } from '../domain/yi-protocol'
 import {
   isSeatFailoverReason, selectHandAndSeat, type YiHandCandidate, type YiRouteRequest,
 } from '../domain/yi-routing'
+import { isKnownProviderId } from '../lib/provider-ids'
 import { randomUUID } from '../lib/random'
+import type { ProviderId } from '../domain/conversation'
 import type { ExecResult } from '../ports/a2a'
 
 /** `peer` 省略 ⇒ 由**手那一侧**决定用哪个 agent —— 只有那台机器知道自己装了
  *  什么。大脑仍可显式指定(「让 win 用 codex 跑」)。见 delegate.ts。
  *  v3:`seatId` / `provider` 由路由(dispatchByCapability)填,指定手上哪个席位跑。 */
-export interface YiDispatch { peer?: 'claude' | 'codex'; prompt: string; cwd?: string; seatId?: string; provider?: string }
+export interface YiDispatch { peer?: ProviderId; prompt: string; cwd?: string; seatId?: string; provider?: string }
 
 export interface YiHubOpts {
   /** Keep a detached hand's in-flight tasks alive this long awaiting reconnect. Default 0 (v2: fail at once). */
@@ -136,6 +143,18 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
     if (taskIds.length > 0) sendTo(handId, buildNotification('task/ack', { taskIds }))
   }
 
+  /** Settle `handId`'s pending tasks from finished results it reported; returns every reported taskId (to ack). */
+  function settleFromOutbox(handId: string, items: readonly YiOutboxItem[]): Set<string> {
+    const done = new Set<string>()
+    for (const item of items) {
+      done.add(item.taskId)
+      for (const [id, p] of pending) {
+        if (p.handId === handId && p.taskId === item.taskId) settle(id, outboxToResult(item))
+      }
+    }
+    return done
+  }
+
   function listHands(): YiHandCandidate[] {
     return [...hands.values()].map((s) => ({
       ...s.descriptor,
@@ -215,21 +234,16 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
         ...(info.seats ? { seats: info.seats.map((s) => ({ ...s })) } : state.descriptor.seats ? { seats: state.descriptor.seats } : {}),
         ...(info.platform ? { platform: info.platform } : state.descriptor.platform ? { platform: state.descriptor.platform } : {}),
       }
-      const outbox = info.completedOutbox ?? []
-      const done = new Set<string>()
-      for (const item of outbox) {
-        done.add(item.taskId)
-        for (const [id, p] of pending) {
-          if (p.handId === handId && p.taskId === item.taskId) settle(id, outboxToResult(item))
-        }
-      }
+      const done = settleFromOutbox(handId, info.completedOutbox ?? [])
       // Ack everything the hand reported — known or not — so it can drop it.
       ack(handId, [...done])
       if (info.inFlightTaskIds) {
         // A v3 hand told us exactly what it still runs: tasks sent on an older
         // connection that it neither runs nor finished never reached it (or died
         // with a hand restart). Fail them now instead of waiting for the timeout.
-        const alive = new Set(info.inFlightTaskIds)
+        // Results it finished but could not fit in this frame (`pendingOutboxTaskIds`)
+        // arrive next via `outbox/flush` — those stay pending too.
+        const alive = new Set([...info.inFlightTaskIds, ...(info.pendingOutboxTaskIds ?? [])])
         settleHand(handId, 'hand_offline', (p) => p.gen < state.gen && !alive.has(p.taskId) && !done.has(p.taskId))
       }
     },
@@ -262,6 +276,11 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
         for (const p of pending.values()) if (p.handId === handId && p.taskId === ev.taskId) { owned = true; break }
         if (!owned) return
         for (const cb of progressListeners) { try { cb(handId, ev) } catch { /* listener bug must not break the hub */ } }
+      } else if (msg.kind === 'notification' && msg.method === 'outbox/flush') {
+        // Next batch of a draining outbox. Ownership: only this hand's pending tasks
+        // settle; everything reported is acked (that ack pulls the following batch).
+        const done = settleFromOutbox(handId, parseReconcileInfo(msg.params).completedOutbox ?? [])
+        ack(handId, [...done])
       }
     },
     async dispatchTask(handId, task, timeoutMs) {
@@ -278,7 +297,8 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
       const attempt = async (r: YiRouteRequest) => {
         const choice = selectHandAndSeat(listHands(), r, { nowMs: now(), cooldowns })
         if (!choice) return null
-        const peer = choice.provider === 'claude' || choice.provider === 'codex' ? choice.provider : undefined
+        // Any known provider (claude / codex / openai / gemini / grok / cursor / agy) is passed as the hand's peer.
+        const peer = choice.provider && isKnownProviderId(choice.provider) ? choice.provider : undefined
         const res = await dispatchInternal(choice.handId, {
           prompt, ...(cwd ? { cwd } : {}), ...(peer ? { peer } : {}),
           ...(choice.seatId ? { seatId: choice.seatId } : {}),

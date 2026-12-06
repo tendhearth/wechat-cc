@@ -16,7 +16,7 @@
  *    seat, then to a hand that declares no seats (its local default agent).
  * Deterministic: first match in hand order, then seat order.
  */
-import type { YiHandDescriptor } from './yi-protocol'
+import { classifyYiErrorReason, type YiHandDescriptor } from './yi-protocol'
 
 export interface YiRouteRequest {
   requiredCapabilities?: string[]
@@ -36,11 +36,13 @@ export interface YiRouteChoice { handId: string; seatId?: string; provider?: str
 
 export interface YiRouteOpts { nowMs?: number; cooldowns?: SeatCooldownMap }
 
-const FAILOVER_REASONS: ReadonlySet<string> = new Set(['auth_error', 'rate_limited', 'quota_exceeded', 'overloaded', 'seat_unavailable'])
-
-/** Failure reasons that are about the *seat* (credential / quota), not the task — worth trying another seat. */
+/**
+ * Failure reasons that are about the *seat* (credential / quota / capacity), not the task — worth trying another
+ * seat. Accepts a bare kind (`'rate_limited'`) as well as a real-shaped reason (`'rate_limited: HTTP 429 …'`,
+ * `'unknown_peer: codex …'`); see classifyYiErrorReason.
+ */
 export function isSeatFailoverReason(reason?: string): boolean {
-  return typeof reason === 'string' && FAILOVER_REASONS.has(reason)
+  return classifyYiErrorReason(reason) !== undefined
 }
 
 export function isSeatCoolingDown(seatId: string, nowMs: number, cooldowns?: SeatCooldownMap): boolean {
