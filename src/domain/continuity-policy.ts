@@ -21,8 +21,34 @@
 export const CLUSTER_IDENTITY_FILES = ['relay-identity.json', 'settings-devices.json'] as const
 export type ClusterIdentityFile = typeof CLUSTER_IDENTITY_FILES[number]
 
+/**
+ * Per-bot WeChat account files under `accounts/<botId>/` that travel with the cluster identity, so a standby that
+ * takes over WeChat logs in as the same bot without a new QR scan. Nothing else under accounts/ is ever carried.
+ */
+export const PORTABLE_ACCOUNT_FILES = ['account.json', 'token', 'sync_buf'] as const
+
 /** Files that must never be in a bundle, whatever the options: secrets, the loopback API token, the process lock. */
 export const NEVER_EXPORT_FILES = ['daemon.env', 'internal-api-info.json', 'daemon.lock'] as const
+
+const ACCOUNT_ENTRY = /^accounts\/([A-Za-z0-9._@-]{1,128})\/(account\.json|token|sync_buf)$/
+
+/** A bot id that is safe as one path segment under accounts/ (and isn't a retired, superseded account dir). */
+export function isPortableAccountBotId(botId: string): boolean {
+  return /^[A-Za-z0-9._@-]{1,128}$/.test(botId) && !botId.includes('..') && !botId.includes('.superseded.')
+    && botId !== '.'
+}
+
+/**
+ * May `relPath` appear as a key of a bundle's cluster identity files? Exactly the CLUSTER_IDENTITY_FILES, or
+ * `accounts/<botId>/<PORTABLE_ACCOUNT_FILES>` with a safe botId — and never a never-export file.
+ * Exact forward-slash form only: no `./`, no backslashes, no traversal.
+ */
+export function isAllowedClusterIdentityEntry(relPath: string): boolean {
+  if (typeof relPath !== 'string' || isNeverExportFile(relPath)) return false
+  if ((CLUSTER_IDENTITY_FILES as readonly string[]).includes(relPath)) return true
+  const m = ACCOUNT_ENTRY.exec(relPath)
+  return m !== null && isPortableAccountBotId(m[1]!)
+}
 
 export interface ContinuityManifestV1 {
   version: 1

@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   CLUSTER_IDENTITY_FILES,
   NEVER_EXPORT_FILES,
+  PORTABLE_ACCOUNT_FILES,
   canRestoreEpoch,
+  isAllowedClusterIdentityEntry,
+  isPortableAccountBotId,
   decideGradedFailover,
   isNeverExportFile,
   parseContinuityManifest,
@@ -122,5 +125,52 @@ describe('decideGradedFailover', () => {
     expect(decideGradedFailover({ primaryOfflineMs: Number.NaN, surface: 'app' })).toBe('hold')
     expect(decideGradedFailover({ primaryOfflineMs: -1, surface: 'app' })).toBe('hold')
     expect(decideGradedFailover({ primaryOfflineMs: Number.POSITIVE_INFINITY, surface: 'wechat' })).toBe('hold')
+  })
+})
+
+describe('isAllowedClusterIdentityEntry', () => {
+  it('exports the portable per-account file list', () => {
+    expect([...PORTABLE_ACCOUNT_FILES]).toEqual(['account.json', 'token', 'sync_buf'])
+  })
+
+  it('allows exactly the cluster identity files at the root', () => {
+    for (const f of CLUSTER_IDENTITY_FILES) expect(isAllowedClusterIdentityEntry(f), f).toBe(true)
+    expect(isAllowedClusterIdentityEntry('agent-config.json')).toBe(false)
+    expect(isAllowedClusterIdentityEntry('sub/relay-identity.json')).toBe(false)
+    expect(isAllowedClusterIdentityEntry('./relay-identity.json')).toBe(false)
+    expect(isAllowedClusterIdentityEntry('')).toBe(false)
+  })
+
+  it('allows accounts/<botId>/{account.json,token,sync_buf} for safe bot ids', () => {
+    for (const botId of ['abc123', 'b0t@im.bot', 'x_y-z.1', 'a'.repeat(128)]) {
+      for (const f of PORTABLE_ACCOUNT_FILES) expect(isAllowedClusterIdentityEntry(`accounts/${botId}/${f}`), `${botId}/${f}`).toBe(true)
+    }
+  })
+
+  it('refuses anything else under accounts/', () => {
+    for (const p of [
+      'accounts/bot/context_tokens.json', 'accounts/bot/.multidevice', 'accounts/bot/token.bak', 'accounts/bot',
+      'accounts/token', 'accounts/a/b/token', 'accounts//token', 'accounts/bot/', 'accounts/' + 'a'.repeat(129) + '/token',
+      'accounts/bad id/token', 'accounts/bot\\x/token', 'accounts\\bot\\token', '/accounts/bot/token', 'x/accounts/bot/token',
+    ]) expect(isAllowedClusterIdentityEntry(p), p).toBe(false)
+  })
+
+  it('refuses traversal, the "." segment and superseded account dirs', () => {
+    for (const p of [
+      'accounts/../token', 'accounts/..x/token', 'accounts/a..b/account.json', 'accounts/./token', 'accounts/../../daemon.env',
+      'accounts/bot.superseded.2026-01-01T00-00-00Z/token', 'accounts/bot.superseded.x/account.json',
+    ]) expect(isAllowedClusterIdentityEntry(p), p).toBe(false)
+  })
+
+  it('never allows a never-export file, even if it would otherwise match', () => {
+    for (const f of NEVER_EXPORT_FILES) {
+      expect(isAllowedClusterIdentityEntry(f)).toBe(false)
+      expect(isAllowedClusterIdentityEntry(`accounts/bot/${f}`)).toBe(false)
+    }
+  })
+
+  it('isPortableAccountBotId', () => {
+    expect(isPortableAccountBotId('bot-1@im.bot')).toBe(true)
+    for (const bad of ['', '.', '..', 'a..b', 'a/b', 'a b', 'x.superseded.y', 'a'.repeat(129)]) expect(isPortableAccountBotId(bad), bad).toBe(false)
   })
 })

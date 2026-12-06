@@ -4,7 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { PROVIDER_IDS } from './provider-ids'
-import { loadAgentConfig, saveAgentConfig, parseAgentConfig, A2AAgentRecord, makeMtimeCachedConfigReader, activeModel, withActiveModel, modelForProvider, withModelForProvider, resolveForwardBudget, type AgentConfig } from './agent-config'
+import { EXECUTOR_FACTS } from './executor-facts'
+import { loadAgentConfig, saveAgentConfig, parseAgentConfig, A2AAgentRecord, makeMtimeCachedConfigReader, activeModel, withActiveModel, modelForProvider, withModelForProvider, resolveForwardBudget, KNOWN_AGENT_CONFIG_KEYS, MACHINE_LOCAL_AGENT_CONFIG_KEYS, mergeRestoredAgentConfig, type AgentConfig } from './agent-config'
 
 describe('agent-config', () => {
   it('defaults to claude with unattended=true when no config exists', () => {
@@ -1185,4 +1186,139 @@ it('round-trips per-version checkup hard limits and rejects invalid limits',()=>
     expect(loadAgentConfig(dir).checkup).toEqual(settings)
     for(const value of [0,-1,1.5,Infinity])expect(()=>parseAgentConfig({...config,checkup:{short:{maxOutputTokens:value}}})).toThrow()
   }finally{rmSync(dir,{recursive:true,force:true})}
+})
+
+describe('saveAgentConfig — preserves unknown top-level keys (2026-12-06)', () => {
+  const base: AgentConfig = { provider: 'claude', dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false }
+
+  it('keeps keys this build does not model across load → save', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-config-unknown-'))
+    try {
+      const p = join(dir, 'agent-config.json')
+      writeFileSync(p, JSON.stringify({ provider: 'codex', future_feature: { on: true, n: 3 }, plugin_x_token_hint: 'abc' }))
+      const cfg = loadAgentConfig(dir)
+      expect('future_feature' in cfg).toBe(false)
+      saveAgentConfig(dir, { ...cfg, bot_name: '小希' })
+      const raw = JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>
+      expect(raw.future_feature).toEqual({ on: true, n: 3 })
+      expect(raw.plugin_x_token_hint).toBe('abc')
+      expect(raw.provider).toBe('codex')
+      expect(raw.bot_name).toBe('小希')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('config is authoritative for known keys: absent ⇒ removed (model, *Model pins, hub_ha, continuity_sync …)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-config-known-'))
+    try {
+      const p = join(dir, 'agent-config.json')
+      writeFileSync(p, JSON.stringify({
+        provider: 'claude', model: 'claude-opus-4-7', codexModel: 'gpt-5', agyModel: 'g', openaiEvalModel: 'e',
+        hub_ha: { role: 'standby', initialEpoch: 2 },
+        continuity_sync: { clusterId: 'c1', target: { kind: 'dir', dirPath: '/x' } },
+        yi_hands: [{ handId: 'h', authToken: 'x'.repeat(16) }], self_agent_id: 'me', keep_me: 1,
+      }))
+      saveAgentConfig(dir, base)
+      const raw = JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>
+      for (const k of ['model', 'codexModel', 'agyModel', 'openaiEvalModel', 'hub_ha', 'continuity_sync', 'yi_hands', 'self_agent_id']) {
+        expect(k in raw, k).toBe(false)
+      }
+      expect(raw.keep_me).toBe(1)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('a known key explicitly set to undefined (withModelForProvider clearing a pin) is removed, not preserved', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-config-undef-'))
+    try {
+      const p = join(dir, 'agent-config.json')
+      writeFileSync(p, JSON.stringify({ ...base, claudeModel: 'opus' }))
+      saveAgentConfig(dir, withModelForProvider(loadAgentConfig(dir), 'claude', undefined))
+      expect('claudeModel' in (JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>)).toBe(false)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('KNOWN_AGENT_CONFIG_KEYS covers every executor model field and the cluster keys', () => {
+    for (const id of PROVIDER_IDS) {
+      const field = EXECUTOR_FACTS[id].modelField
+      expect(KNOWN_AGENT_CONFIG_KEYS.has(field), `${id} → ${field}`).toBe(true)
+    }
+    for (const k of [
+      'provider', 'model', 'claudeModel', 'codexModel', 'cursorModel', 'grokModel', 'openaiModel', 'geminiModel', 'agyModel',
+      'dangerouslySkipPermissions', 'autoStart', 'closeStopsDaemon', 'self_agent_id', 'knowledge_enabled', 'social_enabled',
+      'mailbox_relays', 'a2a_agents', 'a2a_server', 'a2a_listen', 'yi_hub_listen', 'yi_hub_relay', 'yi_hands',
+      'yi_brain', 'yi_reconnect_grace_ms', 'remote_tunnel', 'remote_relay_url', 'relay_v2_url', 'self_change', 'forward_budget',
+      'continuity_sync', 'hub_ha',
+    ]) expect(KNOWN_AGENT_CONFIG_KEYS.has(k), k).toBe(true)
+    // Every key the zod schema knows is one save owns.
+    for (const k of Object.keys(parseAgentConfig({}))) expect(KNOWN_AGENT_CONFIG_KEYS.has(k), k).toBe(true)
+    expect(KNOWN_AGENT_CONFIG_KEYS.has('some_plugin_key')).toBe(false)
+  })
+
+  it('no existing file ⇒ writes config as-is', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-config-fresh-'))
+    try {
+      saveAgentConfig(dir, base)
+      expect(JSON.parse(readFileSync(join(dir, 'agent-config.json'), 'utf8'))).toEqual(base)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
+describe('mergeRestoredAgentConfig — machine-local keys survive a continuity restore', () => {
+  const primary = {
+    provider: 'codex',
+    hub_ha: { role: 'primary', initialEpoch: 5 },
+    continuity_sync: { clusterId: 'c1', target: { kind: 's3', endpoint: 'https://r2', bucket: 'b', accessKeyId: 'a', secretAccessKey: 's' } },
+    yi_hub_listen: { host: '0.0.0.0', port: 9000 },
+    yi_brain: { relay: { relayUrl: 'wss://r', hubDaemonId: 'p' }, handId: 'h1', authToken: 'x'.repeat(16) },
+    self_agent_id: 'primary-bot',
+    yi_hands: [{ handId: 'h2', authToken: 'y'.repeat(16) }],
+    yi_hub_relay: true,
+    relay_v2_url: 'wss://relay.example',
+    remote_tunnel: true,
+  }
+
+  it('exports the machine-local key list', () => {
+    expect([...MACHINE_LOCAL_AGENT_CONFIG_KEYS]).toEqual(['hub_ha', 'continuity_sync', 'yi_hub_listen', 'yi_brain', 'self_agent_id'])
+  })
+
+  it('null local ⇒ incoming copied as-is (fresh machine adopting the cluster)', () => {
+    const out = mergeRestoredAgentConfig(null, primary)
+    expect(out).toEqual(primary)
+    expect(out).not.toBe(primary)
+  })
+
+  it("standby keeps its own hub_ha / continuity_sync / yi_hub_listen / yi_brain / self_agent_id; cluster-shared keys carry over", () => {
+    const standby = {
+      provider: 'claude',
+      hub_ha: { role: 'standby', initialEpoch: 5 },
+      continuity_sync: { clusterId: 'c1', target: { kind: 'dir', dirPath: '/mnt/sync' } },
+      yi_hub_listen: { host: '127.0.0.1', port: 9100 },
+      yi_brain: { url: 'ws://primary', handId: 'h9', authToken: 'z'.repeat(16) },
+      self_agent_id: 'standby-bot',
+    }
+    const out = mergeRestoredAgentConfig(standby, primary)
+    expect(out.hub_ha).toEqual(standby.hub_ha)
+    expect(out.continuity_sync).toEqual(standby.continuity_sync)
+    expect(out.yi_hub_listen).toEqual(standby.yi_hub_listen)
+    expect(out.yi_brain).toEqual(standby.yi_brain)
+    expect(out.self_agent_id).toBe('standby-bot')
+    expect(out.provider).toBe('codex')
+    expect(out.yi_hands).toEqual(primary.yi_hands)
+    expect(out.yi_hub_relay).toBe(true)
+    expect(out.relay_v2_url).toBe('wss://relay.example')
+    expect(out.remote_tunnel).toBe(true)
+  })
+
+  it('machine-local keys absent locally are dropped from the restored config, never adopted from the primary', () => {
+    const out = mergeRestoredAgentConfig({ provider: 'claude' }, primary)
+    for (const k of MACHINE_LOCAL_AGENT_CONFIG_KEYS) expect(k in out, k).toBe(false)
+    expect(out.yi_hands).toEqual(primary.yi_hands)
+  })
+
+  it('does not mutate its inputs', () => {
+    const local = { hub_ha: { role: 'standby', initialEpoch: 1 } }
+    const incoming = { ...primary }
+    mergeRestoredAgentConfig(local, incoming)
+    expect(incoming).toEqual(primary)
+    expect(local).toEqual({ hub_ha: { role: 'standby', initialEpoch: 1 } })
+  })
 })

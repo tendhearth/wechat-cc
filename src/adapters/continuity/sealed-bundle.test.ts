@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createCipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { gunzipSync } from 'node:zlib'
@@ -8,12 +8,15 @@ import { openSqlite, type SqlDatabase } from '../../lib/runtime/sqlite'
 import { spawnSync } from '../../lib/runtime/process'
 import {
   CONTINUITY_EPOCH_FILENAME,
+  canonicalHeaderJson,
   createSealedBundleAdapter,
   exportSealedBundle,
   inspectSealedBundle,
   openSealedBundle,
+  readClusterIdentityFiles,
   restoreSealedBundle,
 } from './sealed-bundle'
+import type { SealedBundleHeader } from '../../ports/continuity'
 
 const SECRET_ENV = 'ANTHROPIC_API_KEY=sk-never-leave-this-machine'
 const SECRET_TOKEN = 'loopback-token-never-exported'
@@ -354,5 +357,207 @@ describe('sealed continuity bundle', () => {
     await port.exportSealedBundle({ stateDir: src, outPath: out, masterKey, clusterId: 'c', sourceComputerId: 'pc', epoch: 1 })
     const r = await port.inspectSealedBundle({ bundlePath: out, masterKey })
     expect(r.ok && r.manifest.clusterId).toBe('c')
+  })
+})
+
+/** Seal an arbitrary payload exactly like the adapter does (HKDF-SHA256 → AES-256-GCM, header as AAD). */
+function sealPayload(path: string, masterKey: Uint8Array, header: SealedBundleHeader, payload: unknown): void {
+  const salt = randomBytes(32)
+  const nonce = randomBytes(12)
+  const key = Buffer.from(hkdfSync('sha256', masterKey, salt, new TextEncoder().encode('tendhearth/continuity/v1/seal'), 32))
+  const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: 16 })
+  cipher.setAAD(Buffer.from(canonicalHeaderJson(header), 'utf8'))
+  const ct = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(payload), 'utf8')), cipher.final(), cipher.getAuthTag()])
+  writeEnvelope(path, { header, salt: salt.toString('base64url'), nonce: nonce.toString('base64url'), ct: ct.toString('base64url') })
+}
+
+describe('sealed continuity bundle — WeChat accounts as cluster identity', () => {
+  const BOT = 'bot-a@im.bot'
+  let src: string
+  let out: string
+  let masterKey: Uint8Array
+
+  beforeEach(() => {
+    src = seedStateDir()
+    out = join(tmp('continuity-out-'), 'cluster.sealed.json')
+    masterKey = new Uint8Array(randomBytes(32))
+    const a = join(src, 'accounts', BOT)
+    mkdirSync(a, { recursive: true })
+    writeFileSync(join(a, 'account.json'), '{"botId":"bot-a@im.bot","userId":"u1"}')
+    writeFileSync(join(a, 'token'), 'bearer-token-a')
+    writeFileSync(join(a, 'sync_buf'), 'cursor-a')
+    writeFileSync(join(a, 'context_tokens.json'), '{"never":"travels"}')
+    const b = join(src, 'accounts', 'bot-b')
+    mkdirSync(b, { recursive: true })
+    writeFileSync(join(b, 'account.json'), '{"botId":"bot-b"}')
+    // superseded duplicate, an unsafe dir name, a stray root file
+    mkdirSync(join(src, 'accounts', 'bot-old.superseded.2026-11-01T00-00-00Z'), { recursive: true })
+    writeFileSync(join(src, 'accounts', 'bot-old.superseded.2026-11-01T00-00-00Z', 'token'), 'retired-token')
+    mkdirSync(join(src, 'accounts', 'bad id'), { recursive: true })
+    writeFileSync(join(src, 'accounts', 'bad id', 'token'), 'bad-id-token')
+    writeFileSync(join(src, 'accounts', 'README'), 'not an account')
+  })
+  afterEach(() => { for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true }) })
+
+  async function exportAt(epoch: number, extra: Partial<Parameters<typeof exportSealedBundle>[0]> = {}) {
+    return exportSealedBundle({
+      stateDir: src, outPath: out, masterKey, clusterId: 'cluster-a', sourceComputerId: 'mac-mini',
+      epoch, includeClusterIdentity: true, now: new Date('2026-12-05T03:00:00Z'), ...extra,
+    })
+  }
+
+  it('readClusterIdentityFiles carries only the portable files of live, safely named account dirs', () => {
+    const files = readClusterIdentityFiles(src)
+    expect(Object.keys(files).sort()).toEqual([
+      'accounts/bot-a@im.bot/account.json', 'accounts/bot-a@im.bot/sync_buf', 'accounts/bot-a@im.bot/token',
+      'accounts/bot-b/account.json', 'relay-identity.json', 'settings-devices.json',
+    ])
+    expect(files['accounts/bot-a@im.bot/token']).toBe('bearer-token-a')
+  })
+
+  it.skipIf(process.platform === 'win32')('readClusterIdentityFiles never follows symlinked account dirs or files', () => {
+    const outside = tmp('continuity-outside-')
+    writeFileSync(join(outside, 'token'), 'outside-secret')
+    writeFileSync(join(outside, 'account.json'), '{"outside":true}')
+    symlinkSync(outside, join(src, 'accounts', 'bot-linked'))
+    symlinkSync(join(outside, 'token'), join(src, 'accounts', 'bot-b', 'token'))
+    symlinkSync(join(src, 'daemon.env'), join(src, 'accounts', 'bot-b', 'sync_buf'))
+    const files = readClusterIdentityFiles(src)
+    expect(Object.keys(files).filter(k => k.includes('bot-linked'))).toEqual([])
+    expect(files['accounts/bot-b/token']).toBeUndefined()
+    expect(files['accounts/bot-b/sync_buf']).toBeUndefined()
+    expect(JSON.stringify(files)).not.toContain('outside-secret')
+    expect(JSON.stringify(files)).not.toContain(SECRET_ENV)
+  })
+
+  it.skipIf(process.platform === 'win32')('a symlinked accounts/ dir itself is skipped', () => {
+    const elsewhere = tmp('continuity-accounts-elsewhere-')
+    mkdirSync(join(elsewhere, 'bot-z'))
+    writeFileSync(join(elsewhere, 'bot-z', 'token'), 'z')
+    rmSync(join(src, 'accounts'), { recursive: true, force: true })
+    symlinkSync(elsewhere, join(src, 'accounts'))
+    expect(Object.keys(readClusterIdentityFiles(src)).sort()).toEqual(['relay-identity.json', 'settings-devices.json'])
+  })
+
+  it('round-trips accounts through export → restore, marks each restored account .multidevice, backs up what it replaced', async () => {
+    const exp = await exportAt(2)
+    expect(exp.clusterIdentityFiles).toEqual(expect.arrayContaining(['accounts/bot-a@im.bot/token', 'accounts/bot-b/account.json']))
+    expect(readFileSync(out, 'utf8')).not.toContain('bearer-token-a')
+
+    const target = tmp('continuity-dst-')
+    mkdirSync(join(target, 'accounts', BOT), { recursive: true })
+    writeFileSync(join(target, 'accounts', BOT, 'token'), 'standby-old-token')
+    writeFileSync(join(target, 'accounts', BOT, 'context_tokens.json'), '{"local":true}')
+
+    const r = await restoreSealedBundle({ stateDir: target, bundlePath: out, masterKey })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.restored).toEqual(expect.arrayContaining([
+      'accounts/bot-a@im.bot/account.json', 'accounts/bot-a@im.bot/token', 'accounts/bot-a@im.bot/sync_buf', 'accounts/bot-b/account.json',
+    ]))
+    expect(readFileSync(join(target, 'accounts', BOT, 'token'), 'utf8')).toBe('bearer-token-a')
+    expect(readFileSync(join(target, 'accounts', BOT, 'sync_buf'), 'utf8')).toBe('cursor-a')
+    expect(readFileSync(join(target, 'accounts', 'bot-b', 'account.json'), 'utf8')).toBe('{"botId":"bot-b"}')
+    expect(readFileSync(join(target, 'accounts', BOT, 'context_tokens.json'), 'utf8')).toBe('{"local":true}')   // untouched
+    expect(readFileSync(join(r.undoDir, 'accounts', BOT, 'token'), 'utf8')).toBe('standby-old-token')
+    for (const bot of [BOT, 'bot-b']) {
+      expect(readFileSync(join(target, 'accounts', bot, '.multidevice'), 'utf8')).toBe('')
+      if (process.platform !== 'win32') expect(statSync(join(target, 'accounts', bot, '.multidevice')).mode & 0o777).toBe(0o600)
+    }
+    if (process.platform !== 'win32') {
+      for (const f of ['accounts/bot-a@im.bot/account.json', 'accounts/bot-a@im.bot/token', 'accounts/bot-a@im.bot/sync_buf', 'accounts/bot-b/account.json']) {
+        expect(statSync(join(target, f)).mode & 0o777, f).toBe(0o600)
+      }
+    }
+    expect(existsSync(join(target, 'accounts', 'bot-old.superseded.2026-11-01T00-00-00Z'))).toBe(false)
+    expect(existsSync(join(target, 'accounts', 'bad id'))).toBe(false)
+  })
+
+  it('without includeClusterIdentity, accounts stay home and no .multidevice marker appears', async () => {
+    await exportAt(1, { includeClusterIdentity: false })
+    const target = tmp('continuity-dst-')
+    expect((await restoreSealedBundle({ stateDir: target, bundlePath: out, masterKey })).ok).toBe(true)
+    expect(existsSync(join(target, 'accounts'))).toBe(false)
+  })
+
+  describe('openSealedBundle refuses identity entries outside the allowlist (authenticated but hostile payload)', () => {
+    for (const name of [
+      'accounts/../daemon.env', 'accounts/../../etc/passwd', 'accounts/bot/../../x/token', 'accounts/bot/context_tokens.json',
+      'accounts/bot.superseded.1/token', 'accounts/bot/.multidevice', 'accounts/bot/daemon.env', 'agent-config.json',
+      '../relay-identity.json', '/abs/token', 'accounts\\bot\\token', 'accounts/./token',
+    ]) {
+      it(name, async () => {
+        await exportAt(1)
+        const opened = openSealedBundle(out, masterKey)
+        if (!opened.ok) throw new Error('setup')
+        const { header, manifest, archive } = opened.bundle
+        sealPayload(out, masterKey, header, { manifest, archiveBase64: archive.toString('base64'), clusterIdentityFiles: { [name]: 'pwned' } })
+        expect(openSealedBundle(out, masterKey)).toMatchObject({ ok: false, error: 'corrupt_bundle' })
+
+        const target = tmp('continuity-dst-')
+        const before = snapshotTree(target)
+        expect(await restoreSealedBundle({ stateDir: target, bundlePath: out, masterKey })).toMatchObject({ ok: false, error: 'corrupt_bundle' })
+        expect(snapshotTree(target)).toEqual(before)
+      })
+    }
+
+    it('a crafted but allowlisted account entry is accepted', async () => {
+      await exportAt(1)
+      const opened = openSealedBundle(out, masterKey)
+      if (!opened.ok) throw new Error('setup')
+      const { header, manifest, archive } = opened.bundle
+      sealPayload(out, masterKey, header, { manifest, archiveBase64: archive.toString('base64'), clusterIdentityFiles: { 'accounts/bot-c/token': 'c' } })
+      const again = openSealedBundle(out, masterKey)
+      expect(again.ok && again.bundle.clusterIdentityFiles).toEqual({ 'accounts/bot-c/token': 'c' })
+    })
+  })
+})
+
+describe('sealed continuity bundle — machine-local agent-config survives restore', () => {
+  let src: string
+  let out: string
+  let masterKey: Uint8Array
+  const primaryCfg = {
+    provider: 'codex',
+    hub_ha: { role: 'primary', initialEpoch: 3 },
+    continuity_sync: { clusterId: 'cluster-a', target: { kind: 'dir', dirPath: '/primary' } },
+    self_agent_id: 'primary-bot',
+    yi_hands: [{ handId: 'h1', authToken: 'x'.repeat(16) }],
+  }
+  const standbyCfg = {
+    provider: 'claude',
+    hub_ha: { role: 'standby', initialEpoch: 3 },
+    continuity_sync: { clusterId: 'cluster-a', target: { kind: 'dir', dirPath: '/standby' } },
+    self_agent_id: 'standby-bot',
+  }
+
+  beforeEach(async () => {
+    src = seedStateDir()
+    writeFileSync(join(src, 'agent-config.json'), JSON.stringify(primaryCfg))
+    out = join(tmp('continuity-out-'), 'cluster.sealed.json')
+    masterKey = new Uint8Array(randomBytes(32))
+    await exportSealedBundle({ stateDir: src, outPath: out, masterKey, clusterId: 'cluster-a', sourceComputerId: 'primary', epoch: 3 })
+  })
+  afterEach(() => { for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true }) })
+
+  it('defaults to preserving the restoring computer\'s hub_ha / continuity_sync / self_agent_id', async () => {
+    const target = tmp('continuity-dst-')
+    writeFileSync(join(target, 'agent-config.json'), JSON.stringify(standbyCfg))
+    const r = await restoreSealedBundle({ stateDir: target, bundlePath: out, masterKey })
+    expect(r.ok).toBe(true)
+    const cfg = JSON.parse(readFileSync(join(target, 'agent-config.json'), 'utf8'))
+    expect(cfg.hub_ha).toEqual(standbyCfg.hub_ha)
+    expect(cfg.continuity_sync).toEqual(standbyCfg.continuity_sync)
+    expect(cfg.self_agent_id).toBe('standby-bot')
+    expect(cfg.provider).toBe('codex')
+    expect(cfg.yi_hands).toEqual(primaryCfg.yi_hands)
+  })
+
+  it('preserveMachineLocalConfig: false adopts the bundle config wholesale', async () => {
+    const target = tmp('continuity-dst-')
+    writeFileSync(join(target, 'agent-config.json'), JSON.stringify(standbyCfg))
+    const r = await restoreSealedBundle({ stateDir: target, bundlePath: out, masterKey, preserveMachineLocalConfig: false })
+    expect(r.ok).toBe(true)
+    expect(JSON.parse(readFileSync(join(target, 'agent-config.json'), 'utf8'))).toEqual(primaryCfg)
   })
 })

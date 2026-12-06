@@ -23,7 +23,9 @@
  */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
+import { mergeRestoredAgentConfig } from './agent-config'
+import { readJsonObject, writeJsonAtomic } from './json-file'
 import { openSqlite } from './runtime/sqlite'
 import { spawnSync } from './runtime/process'
 
@@ -42,6 +44,8 @@ const CONFIG_JSON_ALLOWLIST = [
 
 // 联系人事实从架构终态 G7 起在主库(wechat-cc.db)里;knowledge/ 下那份旧的事实库只是导入前的原样留档,不再进每日备份。
 const SQLITE_SNAPSHOTS = ['wechat-cc.db', join('knowledge', 'graph.db')]
+const SQLITE_SIDECAR_SUFFIXES = ['-wal', '-shm']
+const CONFIG_FILENAME = 'agent-config.json'
 // skills/ = the owner's sovereign SKILL.md vault (2026-12-06, adapters/skills-vault): rides in every backup and,
 // through createBackup, in every sealed continuity bundle — so skills follow the owner across Hubs.
 const DIR_COPIES = ['memory', 'memory-archive', 'skills']
@@ -154,6 +158,12 @@ export async function restoreBackup(opts: {
   now?: Date
   /** Injectable probe — production passes a real internal-api liveness check. */
   daemonRunning?: () => boolean
+  /**
+   * Keep this machine's {@link MACHINE_LOCAL_AGENT_CONFIG_KEYS} (hub_ha, continuity_sync, …) in agent-config.json
+   * instead of adopting the archive's. Continuity restores set it: a standby restoring the primary's snapshot must
+   * not come up believing it is the primary.
+   */
+  preserveMachineLocalConfig?: boolean
 }): Promise<RestoreResult> {
   if (opts.daemonRunning?.()) return { ok: false, error: 'daemon_running' }
   if (!existsSync(opts.file)) return { ok: false, error: 'bad_archive', detail: 'file not found' }
@@ -166,14 +176,49 @@ export async function restoreBackup(opts: {
     }
     const undoDir = join(opts.stateDir, BACKUP_DIRNAME, `restore-undo-${stamp(opts.now ?? new Date())}`)
     mkdirSync(undoDir, { recursive: true })
-    const restored: string[] = []
-    for (const name of readdirSync(staging)) {
+
+    const cfgPath = join(opts.stateDir, CONFIG_FILENAME)
+    let localCfgBefore: Record<string, unknown> | null = null
+    if (opts.preserveMachineLocalConfig && existsSync(cfgPath)) {
+      try { localCfgBefore = readJsonObject(cfgPath) } catch { localCfgBefore = null }
+    }
+
+    const names = readdirSync(staging)
+    // 1. Set aside everything about to be replaced.
+    for (const name of names) {
       const target = join(opts.stateDir, name)
-      if (existsSync(target)) {
-        renameSync(target, join(undoDir, name))
+      if (existsSync(target)) renameSync(target, join(undoDir, name))
+    }
+    // 2. Evict stale WAL / SHM sidecars of every db being restored. A VACUUM INTO snapshot is a self-contained db;
+    //    SQLite would otherwise replay the old -wal frames over it on first open (wrong data, or "malformed").
+    //    Sidecars inside a directory set aside in step 1 already moved with it; this catches the rest.
+    for (const rel of SQLITE_SNAPSHOTS) {
+      if (!existsSync(join(staging, rel))) continue
+      for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+        const side = join(opts.stateDir, `${rel}${suffix}`)
+        if (!existsSync(side)) continue
+        const dest = join(undoDir, `${rel}${suffix}`)
+        mkdirSync(dirname(dest), { recursive: true })
+        renameSync(side, dest)
       }
-      cpSync(join(staging, name), target, { recursive: true })
+    }
+    // 3. Bring the archive in.
+    const restored: string[] = []
+    for (const name of names) {
+      cpSync(join(staging, name), join(opts.stateDir, name), { recursive: true })
       restored.push(name)
+    }
+
+    if (opts.preserveMachineLocalConfig && localCfgBefore && existsSync(cfgPath)) {
+      let merged: Record<string, unknown>
+      try {
+        merged = mergeRestoredAgentConfig(localCfgBefore, readJsonObject(cfgPath))
+      } catch {
+        // The archive's config is unreadable: keep this machine's own config rather than boot on garbage
+        // (the restored copy is gone, but the archive itself still holds it).
+        merged = localCfgBefore
+      }
+      writeJsonAtomic(cfgPath, merged, { mode: 0o600 })
     }
     return { ok: true, undoDir, restored }
   } finally {
