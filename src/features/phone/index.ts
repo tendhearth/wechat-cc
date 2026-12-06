@@ -40,14 +40,14 @@ export { makeProgressSummarizer } from './phone-progress'
 export { currentPhoneClient, surfaceOrigin } from './phone-client'
 export { makeRemoteToggle, relayV2Configured } from './remote-toggle'
 export { resolveRemoteRelay, phoneJoinRelaySupported } from './remote-relay-config'
-export { loadOrCreateRelayIdentity } from './relay-identity'
+export { loadOrCreateRelayIdentity, type RelayLoginSignOpts } from './relay-identity'
 export { makePhonePush, type PushPayload } from './phone-push'
 export { fanoutPush, makePhoneNotifier } from './phone-notifier'
 export { makePhoneJoin, type PendingPhoneJoin, type PhoneJoin, type PhoneJoinApprovals, type PhoneJoinDecision } from './phone-join'
 export { deviceIdOf, makeDeviceStore } from './device-store'
 export { makePhoneEventsWiring } from './phone-topic-sources'
 export type { PhoneEvents } from './phone-events'
-export type { TunnelClient } from './tunnel-client'
+export type { TunnelClient, TunnelLoginOpts, TunnelWS, TunnelYiFrameStream } from './tunnel-client'
 /** 隧道客户端只在开了远程时才加载(以前 wire-phone 里就是动态 import)。 */
 export const loadTunnelClient = () => import('./tunnel-client')
 
