@@ -8,6 +8,9 @@
  *  4. Remote CC Hand connects SOLELY over the v2 E2E Relay Tunnel (zero BX, zero Tailscale, zero open TCP port),
  *     survives a mid-task disconnect via disk outbox + 120s reconnect grace, and fails over from a quota-exhausted
  *     CredentialSeat to a healthy backup seat.
+ *  5. Wave 5: `cluster setup-primary` on an R2 target from env credentials (secret never echoed), `sync-now` /
+ *     `doctor --probe` / `pull-latest` across two hubs sharing one sync dir, live `task/progress` from a relay Hand into
+ *     `YiHub.recentProgress()`, and the /set skills-vault sync op (lan-only) materializing into a sandboxed home.
  */
 import { describe, expect, it } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -24,13 +27,13 @@ import { makeTunnelClient, type TunnelWS } from '../../features/phone/tunnel-cli
 import { createHubFailoverCoordinator } from '../../app/hub-failover'
 import { createYiHub } from '../../app/yi-hub'
 import { createYiHand } from '../../app/yi-hand'
-import { attachYiHandStream } from '../yi-stream-transport'
+import { attachYiHandStream, connectYiHandTransport } from '../yi-stream-transport'
 import { openYiRelayStream } from '../yi-relay-client'
 import { mintRelayHandInvite, acceptRelayHandInvite } from '../../cli/hand-pairing'
 import { loadAgentConfig, saveAgentConfig } from '../../lib/agent-config'
 import { configuredYiHandRecords } from '../bootstrap/wire-yi'
 import { makeDelegateToHand } from '../wiring/pipeline-deps'
-import { createFsSkillsVault } from '../../adapters/skills-vault/fs-skills-vault'
+import { createFsSkillsVault, MANAGED_MARKER_FILE } from '../../adapters/skills-vault/fs-skills-vault'
 import { hubHaFeature, type HubHaHooks } from '../hub-ha'
 import { readHubHaState } from '../../lib/hub-ha-state'
 import { createContinuityService, applyPendingContinuityRestore } from '../../features/continuity'
@@ -40,6 +43,10 @@ import { makeSettingsPanel } from '../../features/phone'
 import { buildConnections } from '../connections'
 import { inspectMacosQuietState, applyMacosQuietDefaults, setDarwinBackgroundQos, QUIET_SUBPROCESS_ENV } from '../../lib/macos-quiet'
 import type { ModuleCtx } from '../modules/container'
+import { runClusterDoctor, runClusterPullLatest, runClusterSetupPrimary, runClusterSetupStandby, runClusterSyncNow, type ClusterCliIo } from '../../cli/commands/cluster'
+import { makeDelegateProgressTap } from '../bootstrap/delegate'
+import { collectTurn, type AgentEvent } from '../../ports/agent-provider'
+import { makePaiSkillsProgress, paiSkillsVaultTargets } from '../wiring/pai-skills-progress'
 
 type WsHandler = (ev: { data?: unknown }) => void
 
@@ -1006,6 +1013,235 @@ describe('Personal AI Infrastructure — full cluster E2E (continuity + epoch HA
       expect(QUIET_SUBPROCESS_ENV.GIT_TERMINAL_PROMPT).toBe('0')
 
       await panel.stop()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 20_000)
+  it('Wave 5: R2 setup-primary (secret redacted) + doctor --probe + sync-now/pull-latest, live hand task/progress into YiHub, and lan-only /set skills vault sync', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'wcc-pai-w5-'))
+    const hubA = join(root, 'hub-a')
+    const hubB = join(root, 'hub-b')
+    const handDir = join(root, 'remote-hand')
+    // Stands in for the R2 bucket: hub A's S3 target is redirected here; hub B points at it as a plain dir target.
+    const bucketDir = join(root, 'r2-bucket')
+    const rawSkill = join(root, 'raw-skills', 'release-notes')
+    const homeB = join(root, 'home-b')
+    for (const d of [hubA, hubB, handDir, bucketDir, rawSkill, homeB]) mkdirSync(d, { recursive: true })
+
+    const R2_SECRET = `r2-secret-${randomBytes(12).toString('hex')}`
+    const r2Env = { CONTINUITY_S3_ACCESS_KEY_ID: 'r2-access-key-id', CONTINUITY_S3_SECRET_ACCESS_KEY: R2_SECRET } as NodeJS.ProcessEnv
+    const capture = () => {
+      const lines: string[] = []
+      const io: ClusterCliIo = { log: l => lines.push(l), error: l => lines.push(l) }
+      return { io, lines, json: () => JSON.parse(lines.at(-1)!) as Record<string, unknown> }
+    }
+    const notRunning = () => false
+    const toBucket = () => createDirSyncTarget(bucketDir)
+
+    try {
+      // ── 1. Hub A: setup-primary on Cloudflare R2 with creds from env only ──────────────────────────────
+      const setupA = capture()
+      expect(await runClusterSetupPrimary({
+        stateDir: hubA, json: true, daemonRunning: notRunning, env: r2Env, platform: 'linux',
+        cluster: 'w5-cluster', relay: 'wss://relay.example',
+        s3Endpoint: 'https://acct123.r2.cloudflarestorage.com', s3Bucket: 'cc-continuity', s3Prefix: 'hubs',
+      }, setupA.io)).toBe(0)
+      expect(setupA.lines.join('\n')).not.toContain(R2_SECRET)
+      expect(setupA.json()).toMatchObject({
+        ok: true, role: 'primary', clusterId: 'w5-cluster', epoch: 1,
+        continuitySync: { target: { kind: 's3', endpoint: 'https://acct123.r2.cloudflarestorage.com', bucket: 'cc-continuity', region: 'auto', prefix: 'hubs', secretAccessKey: '***' } },
+      })
+      const cfgA = loadAgentConfig(hubA)
+      expect(cfgA.hub_ha).toMatchObject({ role: 'primary', initialEpoch: 1 })
+      expect(cfgA.continuity_sync?.target).toMatchObject({ kind: 's3', accessKeyId: 'r2-access-key-id', secretAccessKey: R2_SECRET })
+      expect(existsSync(join(hubA, 'continuity.key'))).toBe(true)
+
+      // Owner's sovereign skill + a memory note on hub A — both travel in the sealed bundle.
+      writeFileSync(join(rawSkill, 'SKILL.md'), '---\nname: Release Notes\ndescription: Draft release notes\n---\n# Release Notes\n', 'utf8')
+      writeFileSync(join(rawSkill, 'template.md'), '## Changes\n', 'utf8')
+      createFsSkillsVault(hubA).importSkill({ sourceDir: rawSkill })
+      mkdirSync(join(hubA, 'memory'), { recursive: true })
+      writeFileSync(join(hubA, 'memory', 'owner.md'), 'prefers concise release notes\n', 'utf8')
+
+      // doctor --probe before any push: config / key / relay / skills fine, bucket reachable but empty (warn, still passes).
+      const doctorA = capture()
+      expect(await runClusterDoctor({ stateDir: hubA, json: true, probe: true, env: {}, platform: 'linux', makeSyncTarget: toBucket }, doctorA.io)).toBe(0)
+      const checksA = (doctorA.json() as { checks: Array<{ name: string; level: string; detail: string }> }).checks
+      expect(Object.fromEntries(checksA.map(c => [c.name, c.level]))).toMatchObject({
+        'agent-config': 'ok', 'continuity-sync': 'ok', 'continuity-key': 'ok', relay: 'ok', skills: 'ok', 'sync-target': 'warn',
+      })
+      expect(checksA.find(c => c.name === 'skills')?.detail).toContain('1')
+      expect(doctorA.lines.join('\n')).not.toContain(R2_SECRET)
+
+      // sync-now: seal + push to the (mock) R2 bucket.
+      const syncA = capture()
+      expect(await runClusterSyncNow({ stateDir: hubA, json: true, makeSyncTarget: toBucket }, syncA.io)).toBe(0)
+      const pushed = syncA.json() as { ok: boolean; target: { secretAccessKey: string }; pointer: { epoch: number; sha256: string } }
+      expect(pushed.ok).toBe(true)
+      expect(pushed.pointer.epoch).toBe(1)
+      expect(pushed.target.secretAccessKey).toBe('***')
+      expect(syncA.lines.join('\n')).not.toContain(R2_SECRET)
+
+      // ── 2. Hub B: standby on the same bucket as a plain dir target; doctor --probe hits the real dir target ──
+      const setupB = capture()
+      expect(await runClusterSetupStandby({
+        stateDir: hubB, json: true, daemonRunning: notRunning, platform: 'linux',
+        cluster: 'w5-cluster', relay: 'wss://relay.example', syncDir: bucketDir, keyFile: join(hubA, 'continuity.key'),
+      }, setupB.io)).toBe(0)
+      expect(setupB.json()).toMatchObject({ ok: true, role: 'standby', key: { status: 'imported' } })
+
+      const doctorB = capture()
+      expect(await runClusterDoctor({ stateDir: hubB, json: true, probe: true, env: {}, platform: 'linux' }, doctorB.io)).toBe(0)
+      const probeB = (doctorB.json() as { checks: Array<{ name: string; level: string; detail: string }> }).checks.find(c => c.name === 'sync-target')
+      expect(probeB?.level).toBe('ok')
+      expect(probeB?.detail).toContain('epoch 1')
+      expect(probeB?.detail).toContain(pushed.pointer.sha256.slice(0, 12))
+
+      // A standby never pushes (it would overwrite the cluster's latest with stale state).
+      const syncB = capture()
+      expect(await runClusterSyncNow({ stateDir: hubB, json: true }, syncB.io)).toBe(1)
+      expect(syncB.json()).toMatchObject({ ok: false, error: 'not_primary' })
+
+      // pull-latest: refused while the daemon runs, then restores memory + skills vault, keeping B's own hub_ha.
+      const busyB = capture()
+      expect(await runClusterPullLatest({ stateDir: hubB, json: true, daemonRunning: () => true }, busyB.io)).toBe(1)
+      expect(busyB.json()).toMatchObject({ ok: false, error: 'daemon_running' })
+      const pullB = capture()
+      expect(await runClusterPullLatest({ stateDir: hubB, json: true, daemonRunning: notRunning }, pullB.io)).toBe(0)
+      expect(pullB.json()).toMatchObject({ ok: true, clusterId: 'w5-cluster', epoch: 1 })
+      expect(readFileSync(join(hubB, 'memory', 'owner.md'), 'utf8')).toBe('prefers concise release notes\n')
+      expect(createFsSkillsVault(hubB).listSkills().map(x => x.slug)).toEqual(['release-notes'])
+      expect(loadAgentConfig(hubB).hub_ha?.role).toBe('standby')
+      expect(loadAgentConfig(hubB).continuity_sync?.target).toEqual({ kind: 'dir', dirPath: bucketDir })
+
+      // ── 3. Live task/progress: relay Hand → hub B's YiHub ring buffer ─────────────────────────────────
+      const invite = mintRelayHandInvite(hubB, { id: 'la-builder', name: '洛杉矶编译机', relayUrl: 'wss://relay.local' })
+      const joined = acceptRelayHandInvite(handDir, { uri: invite.uri, capabilities: ['linux'], seats: [{ seatId: 'seat-claude', provider: 'claude' }] })
+      const handCfg = loadAgentConfig(handDir).yi_brain!
+      const relay = createInMemoryEpochRelay(invite.hubId)
+      const hubIdentity = loadOrCreateRelayIdentity(hubB)
+      const yiHub = createYiHub({ reconnectGraceMs: 60_000, seatCooldownMs: 60_000 })
+      const live: string[] = []
+      const unsubscribe = yiHub.onProgress((handId, ev) => live.push(`${handId}:${ev.seq}:${ev.summary}`))
+      const hubTunnel = makeTunnelClient({
+        daemonId: hubIdentity.id,
+        relayUrl: 'wss://relay.local/v2/daemon',
+        connect: () => relay.connectDaemon(),
+        handleRequest: async () => new Response('ok'),
+        knownDeviceTokens: () => [],
+        login: hubIdentity,
+        loginOpts: () => ({ epoch: 1, hubRole: 'primary' }),
+        knownHands: () => configuredYiHandRecords(loadAgentConfig(hubB)).map(h => ({ handId: h.id, token: h.token })),
+        onYiHandStream: (handId, stream) => { attachYiHandStream(yiHub, handId, stream) },
+      })
+      hubTunnel.start()
+      await new Promise(r => setTimeout(r, 40))
+
+      // The Hand's onExec mirrors wire-yi: a delegated turn's AgentEvents → makeDelegateProgressTap → emitProgress.
+      const turn: AgentEvent[] = [
+        { kind: 'init', sessionId: 's1' },
+        { kind: 'tool_call', tool: 'Bash', activity: { id: 'a1', type: 'command', status: 'running', label: 'npm test -- --secret-flag' } },
+        { kind: 'tool_call', tool: 'Edit', activity: { id: 'a2', type: 'edit', status: 'completed', label: '/home/owner/private/CHANGELOG.md' } },
+        { kind: 'text', text: 'Drafted the release notes.' },
+        { kind: 'result', sessionId: 's1', numTurns: 1, durationMs: 5 },
+      ]
+      async function* stream(): AsyncIterable<AgentEvent> { for (const ev of turn) yield ev }
+      const hand = createYiHand({
+        handId: joined.handId,
+        authToken: handCfg.authToken,
+        capabilities: handCfg.capabilities ?? [],
+        seats: handCfg.seats,
+        platform: 'linux',
+        onExec: async (task, execCtx) => {
+          const tap = makeDelegateProgressTap(ev => execCtx?.emitProgress({ kind: ev.kind, summary: ev.summary }), { minIntervalMs: 0 })
+          const summary = await collectTurn(stream(), { onEvent: tap })
+          return { ok: true, response: `${task.prompt}: ${summary.assistantText.join(' ')}` }
+        },
+      })
+      const conn = await connectYiHandTransport({
+        hand,
+        openRelay: () => openYiRelayStream({
+          relayUrl: handCfg.relay!.relayUrl, hubDaemonId: handCfg.relay!.hubDaemonId, authToken: handCfg.authToken,
+          connect: () => relay.connectPhoneOrHand(), keepaliveMs: 0,
+        }),
+      })
+      expect(conn.via).toBe('relay')
+      await new Promise(r => setTimeout(r, 50))
+      expect(yiHub.isConnected('la-builder')).toBe(true)
+
+      const res = await yiHub.dispatchTask('la-builder', { prompt: 'write release notes' }, 5_000)
+      expect(res).toEqual({ ok: true, response: 'write release notes: Drafted the release notes.' })
+      await new Promise(r => setTimeout(r, 20))
+      expect(live).toEqual([
+        'la-builder:1:tool: Bash',
+        'la-builder:2:edit: Edit',
+        'la-builder:3:Drafted the release notes.',
+      ])
+      const recent = yiHub.recentProgress()
+      expect(recent.map(e => [e.seq, e.kind, e.summary])).toEqual([
+        [3, 'step', 'Drafted the release notes.'],
+        [2, 'artifact', 'edit: Edit'],
+        [1, 'step', 'tool: Bash'],
+      ])
+      expect(new Set(recent.map(e => e.taskId)).size).toBe(1)
+      // Only tool NAMES leave the Hand — never the command line or file path from the activity label.
+      expect(JSON.stringify(recent)).not.toContain('secret-flag')
+      expect(JSON.stringify(recent)).not.toContain('/home/owner')
+      expect(yiHub.recentProgress('someone-else')).toEqual([])
+
+      // ── 4. /set on hub B: state shows the restored skills + live progress; vault sync is lan-only ────
+      const ownClaudeSkill = join(homeB, '.claude', 'skills', 'release-notes')
+      mkdirSync(ownClaudeSkill, { recursive: true })
+      writeFileSync(join(ownClaudeSkill, 'SKILL.md'), '# mine — hands off\n', 'utf8')
+      const paiSkills = makePaiSkillsProgress({ stateDir: hubB, home: () => homeB, yiHub })
+      const panel = makeSettingsPanel({
+        stateDir: hubB,
+        ownerChatId: () => 'owner-1',
+        chatPrefs: { get: () => ({}), set: () => ({}) },
+        getUserName: () => 'Owner',
+        setUserName: async () => {},
+        log: () => {},
+        pai: {
+          readState: () => ({
+            hubHa: null,
+            continuity: null,
+            hands: [],
+            ...(paiSkills.skills() ? { skills: paiSkills.skills() } : {}),
+            ...(paiSkills.recentProgress() ? { recentProgress: paiSkills.recentProgress() } : {}),
+          }),
+          syncSkillsVault: () => paiSkills.syncSkillsVault(),
+        },
+      })
+      const token = panel.issueToken()
+      const st = await (await panel.handleRequest(new Request(`http://127.0.0.1/set/api/state?t=${encodeURIComponent(token)}`))).json() as {
+        pai?: { skills?: unknown[]; recentProgress?: Array<{ handId: string; kind: string; summary: string }> }
+      }
+      expect(st.pai?.skills).toEqual([{ slug: 'release-notes', name: 'Release Notes', filesCount: 2 }])
+      expect(st.pai?.recentProgress?.map(p => `${p.handId}/${p.kind}/${p.summary}`)).toEqual([
+        'la-builder/step/Drafted the release notes.',
+        'la-builder/artifact/edit: Edit',
+        'la-builder/step/tool: Bash',
+      ])
+
+      const apply = (via: string) => panel.handleRequest(new Request(`http://127.0.0.1/set/api/apply?t=${encodeURIComponent(token)}${via}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'sync_skills_vault' }),
+      }))
+      const [agentsSkills, claudeSkills] = paiSkillsVaultTargets(homeB)
+      expect(await (await apply('&_via=tunnel')).json()).toEqual({ ok: false, error: 'lan_only' })
+      expect(existsSync(agentsSkills!)).toBe(false)
+
+      expect(await (await apply('')).json()).toEqual({ ok: true, synced: ['release-notes'], skippedUnmanaged: ['release-notes'] })
+      expect(existsSync(join(agentsSkills!, 'release-notes', MANAGED_MARKER_FILE))).toBe(true)
+      expect(readFileSync(join(agentsSkills!, 'release-notes', 'template.md'), 'utf8')).toBe('## Changes\n')
+      // The owner's own same-name skill under ~/.claude/skills is never overwritten.
+      expect(readFileSync(join(claudeSkills!, 'release-notes', 'SKILL.md'), 'utf8')).toBe('# mine — hands off\n')
+      expect(existsSync(join(claudeSkills!, 'release-notes', MANAGED_MARKER_FILE))).toBe(false)
+
+      await panel.stop()
+      unsubscribe()
+      conn.close()
+      yiHub.dispose()
+      hubTunnel.stop()
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

@@ -671,6 +671,34 @@ Use wechat-cc cli <command> --help for more information about a command.
 "
 `;
 
+exports[`cli.ts --help 快照(逐字节) > cluster --help > cluster doctor --help 1`] = `
+"PAI 体检:配置、纪元状态、主密钥(0600)、中继、技能库、macOS 静音;--probe 再只读地摸一下同步目标 (cluster doctor)
+
+USAGE cluster doctor [OPTIONS] 
+
+OPTIONS
+
+  --probe    只读地读一下同步目标的 latest(看连不连得上、最新纪元)
+   --json    输出 JSON                        
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > cluster --help > cluster pull-latest --help 1`] = `
+"把同步目标上最新的延续包拉回来恢复(先停 daemon;本机的 hub_ha / 同步设置保留) (cluster pull-latest)
+
+USAGE cluster pull-latest [OPTIONS] 
+
+OPTIONS
+
+  --force    远端纪元比本机旧(或本机纪元记录读不了)也恢复
+   --json    输出 JSON                
+
+
+"
+`;
+
 exports[`cli.ts --help 快照(逐字节) > cluster --help > cluster reset-fenced --help 1`] = `
 "解除 fenced(或修好写坏的 hub-ha-state.json):明说这台接下来是备机(默认)还是主机 (cluster reset-fenced)
 
@@ -693,12 +721,17 @@ USAGE cluster setup-primary [OPTIONS] --cluster=<cluster>
 
 OPTIONS
 
-            --cluster=<cluster>    集群 id(两台一致) (Required)                      
-                --epoch=<epoch>    起始纪元,≥ 0 的整数(默认 max(1, 已有的))                
-                --relay=<relay>    中继 v2 地址 wss://host(写入 relay_v2_url 并打开远程隧道)
-          --sync-dir=<sync_dir>    延续包同步目录(两台都能访问的共享目录)                        
-  --interval-min=<interval_min>    延续包同步间隔(分钟,默认 60)                           
-                         --json    输出 JSON                                     
+              --cluster=<cluster>    集群 id(两台一致) (Required)                                                                                                
+                  --epoch=<epoch>    起始纪元,≥ 0 的整数(默认 max(1, 已有的))                                                                                          
+                  --relay=<relay>    中继 v2 地址 wss://host(写入 relay_v2_url 并打开远程隧道)                                                                          
+            --sync-dir=<sync_dir>    延续包同步目录(两台都能访问的共享目录;与 --s3-* 二选一)                                                                                     
+      --s3-endpoint=<s3_endpoint>    S3 兼容桶的地址 https://…(Cloudflare R2:https://<account>.r2.cloudflarestorage.com)                                         
+          --s3-bucket=<s3_bucket>    桶名                                                                                                                    
+          --s3-region=<s3_region>    SigV4 区域(默认 auto,R2 就用它)                                                                                              
+          --s3-prefix=<s3_prefix>    桶里的键前缀,如 tendhearth/continuity(可选)                                                                                    
+  --s3-creds-file=<s3_creds_file>    JSON 凭据文件 { accessKeyId, secretAccessKey };不给就读 CONTINUITY_S3_ACCESS_KEY_ID / CONTINUITY_S3_SECRET_ACCESS_KEY(或 AWS_*)
+    --interval-min=<interval_min>    延续包同步间隔(分钟,默认 60)                                                                                                     
+                           --json    输出 JSON                                                                                                               
 
 
 "
@@ -711,12 +744,17 @@ USAGE cluster setup-standby [OPTIONS] --cluster=<cluster>
 
 OPTIONS
 
-    --cluster=<cluster>    集群 id(与主机一致) (Required)               
-  --key-file=<key_file>    主机的主密钥文件(导入成 STATE_DIR/continuity.key)
-        --epoch=<epoch>    起始纪元,≥ 0 的整数(默认 max(1, 已有的))          
-        --relay=<relay>    中继 v2 地址 wss://host(与主机一致)            
-  --sync-dir=<sync_dir>    延续包同步目录(与主机一致)                        
-                 --json    输出 JSON                               
+              --cluster=<cluster>    集群 id(与主机一致) (Required)                                                                                               
+            --key-file=<key_file>    主机的主密钥文件(导入成 STATE_DIR/continuity.key)                                                                                
+                  --epoch=<epoch>    起始纪元,≥ 0 的整数(默认 max(1, 已有的))                                                                                          
+                  --relay=<relay>    中继 v2 地址 wss://host(与主机一致)                                                                                            
+            --sync-dir=<sync_dir>    延续包同步目录(与主机一致;与 --s3-* 二选一)                                                                                           
+      --s3-endpoint=<s3_endpoint>    S3 兼容桶的地址 https://…(Cloudflare R2:https://<account>.r2.cloudflarestorage.com)                                         
+          --s3-bucket=<s3_bucket>    桶名                                                                                                                    
+          --s3-region=<s3_region>    SigV4 区域(默认 auto,R2 就用它)                                                                                              
+          --s3-prefix=<s3_prefix>    桶里的键前缀,如 tendhearth/continuity(可选)                                                                                    
+  --s3-creds-file=<s3_creds_file>    JSON 凭据文件 { accessKeyId, secretAccessKey };不给就读 CONTINUITY_S3_ACCESS_KEY_ID / CONTINUITY_S3_SECRET_ACCESS_KEY(或 AWS_*)
+                           --json    输出 JSON                                                                                                               
 
 
 "
@@ -735,10 +773,24 @@ OPTIONS
 "
 `;
 
-exports[`cli.ts --help 快照(逐字节) > cluster --help 1`] = `
-"多机集群:hub 主备 + 主权延续(status / setup-primary / setup-standby / reset-fenced) (wechat-cc cluster v1.8.14 (dev))
+exports[`cli.ts --help 快照(逐字节) > cluster --help > cluster sync-now --help 1`] = `
+"现在就封一份延续包推到同步目标(只有主机 / 单机能推) (cluster sync-now)
 
-USAGE wechat-cc cluster status|setup-primary|setup-standby|reset-fenced
+USAGE cluster sync-now [OPTIONS] 
+
+OPTIONS
+
+  --epoch=<epoch>    纪元,≥ 1 的整数(默认本机已知的最大纪元)
+           --json    输出 JSON                
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > cluster --help 1`] = `
+"多机集群:hub 主备 + 主权延续(status / setup-primary / setup-standby / reset-fenced / sync-now / pull-latest / doctor) (wechat-cc cluster v1.8.14 (dev))
+
+USAGE wechat-cc cluster status|setup-primary|setup-standby|reset-fenced|sync-now|pull-latest|doctor
 
 COMMANDS
 
@@ -746,6 +798,9 @@ COMMANDS
   setup-primary    把这台配成集群主机(确保主密钥、写 hub_ha / 中继 / 同步目录、落盘 primary;重启 daemon 生效)   
   setup-standby    把这台配成集群备机(导入主机的主密钥、写 hub_ha / 中继 / 同步目录、落盘 standby;重启 daemon 生效)
    reset-fenced    解除 fenced(或修好写坏的 hub-ha-state.json):明说这台接下来是备机(默认)还是主机          
+       sync-now    现在就封一份延续包推到同步目标(只有主机 / 单机能推)                                    
+    pull-latest    把同步目标上最新的延续包拉回来恢复(先停 daemon;本机的 hub_ha / 同步设置保留)                
+         doctor    PAI 体检:配置、纪元状态、主密钥(0600)、中继、技能库、macOS 静音;--probe 再只读地摸一下同步目标    
 
 Use wechat-cc cluster <command> --help for more information about a command.
 

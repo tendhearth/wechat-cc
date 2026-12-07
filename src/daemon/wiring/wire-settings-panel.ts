@@ -30,6 +30,7 @@ import { makeEventsStore } from '../events/store'
 import { hasLlmKey } from '../llm-keys'
 import { configuredYiHandRecords } from '../bootstrap/wire-yi'
 import { mintRelayHandInvite, revokeHand } from '../../cli/hand-pairing'
+import { makePaiSkillsProgress } from './pai-skills-progress'
 
 export interface WireSettingsPanelDeps {
   /** 面板直接读的那几项 opts(只有这些)。 */
@@ -61,6 +62,8 @@ export interface WireSettingsPanelDeps {
 export function wireSettingsPanel(d: WireSettingsPanelDeps) {
   const { opts, stateDir, db, boot, ilink, log, chatPrefs, messagesStore, ownerChatId, mattersService, memoryNightly } = d
   const { remoteCfg, remoteTunnel, push: phonePush, owner: phoneOwner, chat: phoneChat } = d.phone
+  // Wave 5:主权技能库(createFsSkillsVault(stateDir))+ 远程手最近几步(boot.yiHub.recentProgress(undefined, 10))。
+  const paiSkills = makePaiSkillsProgress({ stateDir, ...(boot.yiHub ? { yiHub: boot.yiHub } : {}), log })
 return makeSettingsPanel({
   // 执行者叫什么(收敛清单 ⑥):唯一出处 registry;App 读行里的 displayName,不存名字表。
   executorName: (id: string) => boot.registry.namesOf(id).name,
@@ -249,7 +252,13 @@ return makeSettingsPanel({
           seats: live?.seats ?? [],
         }
       })
-      return { hubHa: hubHaState, continuity: continuityState, hands }
+      const skills = paiSkills.skills()
+      const recentProgress = paiSkills.recentProgress()
+      return {
+        hubHa: hubHaState, continuity: continuityState, hands,
+        ...(skills ? { skills } : {}),
+        ...(recentProgress ? { recentProgress } : {}),
+      }
     },
     confirmWechatTakeover: async () => {
       if (!d.phone.hubHa) return { ok: false, error: 'unavailable' }
@@ -269,6 +278,8 @@ return makeSettingsPanel({
       revokeHand(stateDir, id)
       return { ok: true }
     },
+    // 只在家做(面板在 apply 处理器里挡 _via=tunnel):铺到 ~/.agents/skills 与 ~/.claude/skills,不是我们铺的同名目录不动。
+    syncSkillsVault: () => paiSkills.syncSkillsVault(),
   },
 })
 }
