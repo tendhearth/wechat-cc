@@ -28,6 +28,8 @@ import { letterDeliveries, letterPagePath, listLetters, mobileLettersRoutes } fr
 import { ccActsFor } from '../../adapters/store/cc-acts'
 import { makeEventsStore } from '../events/store'
 import { hasLlmKey } from '../llm-keys'
+import { configuredYiHandRecords } from '../bootstrap/wire-yi'
+import { mintRelayHandInvite, revokeHand } from '../../cli/hand-pairing'
 
 export interface WireSettingsPanelDeps {
   /** 面板直接读的那几项 opts(只有这些)。 */
@@ -51,6 +53,8 @@ export interface WireSettingsPanelDeps {
     push: Parameters<typeof makeSettingsPanel>[0]['push'] | null
     owner: ReturnType<typeof makePhoneOwner> | null
     chat: ReturnType<typeof makePhoneChat> | null
+    hubHa?: import('../hub-ha').HubHaRuntime
+    continuity?: import('../../features/continuity').ContinuityService
   }
 }
 
@@ -196,5 +200,75 @@ return makeSettingsPanel({
   ...(opts.panelTokens ? { tokens: opts.panelTokens } : {}),
   // `/v1/*` 交给内部 API 同一个分发(P3b);没接上(测试)⇒ 面板上的 `/v1` 一律 404。
   ...(opts.panelDispatch ? { v1: opts.panelDispatch } : {}),
+  // 「多机协同与容灾」(Wave 4A):主备状态、加密延续快照、已配对中继手与一键邀请/接管微信。
+  pai: {
+    readState: () => {
+      const cfg = loadAgentConfig(stateDir)
+      const st = d.phone.hubHa?.state()
+      const hubHaState = st
+        ? {
+          configured: true,
+          role: st.role,
+          epoch: st.epoch,
+          primaryOnline: st.primaryOnline,
+          appPromoted: st.appPromoted,
+          wechatPromoted: st.wechatPromoted,
+          canConfirmWechatTakeover: st.role === 'standby' || (st.role === 'primary' && st.appPromoted && !st.wechatPromoted),
+        }
+        : null
+      const cs = cfg.continuity_sync
+      const cont = d.phone.continuity
+      const ls = cont?.lastSync() ?? null
+      const continuityState = cont && cs
+        ? {
+          configured: true,
+          clusterId: cont.clusterId,
+          targetSummary: cs.target.kind === 'dir'
+            ? `目录 ${cs.target.dirPath}`
+            : `S3 ${cs.target.endpoint}/${cs.target.bucket}${cs.target.prefix ? `/${cs.target.prefix}` : ''}`,
+          publishingEnabled: cont.publishingEnabled(),
+          lastSync: ls
+            ? {
+              at: ls.at,
+              ok: ls.ok,
+              ...(ls.pointer ? { epoch: ls.pointer.epoch } : {}),
+              ...(ls.error ? { error: ls.error } : {}),
+            }
+            : null,
+        }
+        : null
+      const liveHands = new Map((boot.yiHub?.listHands() ?? []).map(h => [h.handId, h]))
+      const hands = configuredYiHandRecords(cfg).map(r => {
+        const live = liveHands.get(r.id)
+        return {
+          id: r.id,
+          name: r.name,
+          online: live?.connected ?? (boot.yiHub?.isConnected(r.id) ?? false),
+          ...(live?.reconnecting ? { reconnecting: true } : {}),
+          capabilities: live?.capabilities ?? [],
+          seats: live?.seats ?? [],
+        }
+      })
+      return { hubHa: hubHaState, continuity: continuityState, hands }
+    },
+    confirmWechatTakeover: async () => {
+      if (!d.phone.hubHa) return { ok: false, error: 'unavailable' }
+      await d.phone.hubHa.confirmWechatTakeover()
+      return { ok: true, steps: d.phone.hubHa.state().wechatPromoted ? ['wechat'] : [] }
+    },
+    syncContinuityNow: async () => {
+      if (!d.phone.continuity) return { ok: false, error: 'unavailable' }
+      const ptr = await d.phone.continuity.syncOnce()
+      return { ok: true, epoch: ptr.epoch }
+    },
+    mintHandInvite: async (o) => {
+      const inv = mintRelayHandInvite(stateDir, o)
+      return { ok: true, uri: inv.uri, handId: inv.handId }
+    },
+    revokeHand: async (id) => {
+      revokeHand(stateDir, id)
+      return { ok: true }
+    },
+  },
 })
 }

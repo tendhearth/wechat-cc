@@ -125,7 +125,10 @@
   - **预启动暂存恢复与 WAL 隔离**：备机在 T+90s 接管时经 `stageLatestForPromotion` 严格校验并暂存快照，触发 `requestRestart('hub-ha-promote')` 优雅重启，在 `openFoundation` 打开 `wechat-cc.db` 之前执行 `applyPendingContinuityRestore`（清理旧 `-wal/-shm`、保留本机专属 `hub_ha`/`continuity_sync`/`yi_brain`/`yi_hub_listen` 配置、同步 `accounts/<botId>/{account.json,token,sync_buf}` 并标记 `.multidevice`）；
   - **微信面主备闸门与无账号纯 Hand 启动**：`hub-ha-state.json` 跨重启保留 `appPromoted` 与 `primaryOfflineAt`（20 分钟微信宽限期重启不丢失），`polling` 按 `shouldHoldWechatAtStartup()` 在备机/fenced/宽限期暂缓开拉，`stopPrimaryDuties` 立即停轮询，`promoteWechatSurface` 经 `polling.reconcile()` 启动拉取；纯 `yi_brain` 算力机与空白备机允许无微信账号启动；
   - **真实执行器席位切换与 512 KiB 中继安全**：`continuity` 绑定 `hubHa.state().epoch`；`hand relay-invite` 自动开启 `remote_tunnel: true`；`classifyYiErrorReason` 识别真实 `"rate_limited: ..."` / `"unknown_peer: ..."` 等错误并支持多 Provider 席位路由；`YiHand` 响应按 UTF-8 字节截断并通过 `helloFrame` + `outbox/flush` 分批排空，永不触发中继 `frame_too_large`。
-- **Wave 4（真机演练）**：在 `homes-mac-mini`（主 Hub）+ 海外 VPS（备 Hub + Coding Hand）上按下方一键 CLI 完成「合盖 + 拔网线」验收。
+- **Wave 4A（macOS 静默算力手 + `/set` 图形化多机容灾面板，已完成）**：
+  - **macOS 共享机无感静默手**：新增 `src/lib/macos-quiet.ts` 与 `wechat-cc hand quiet-macos [--apply]` / `hand relay-join --quiet`，一键关闭 macOS `CrashReporter` 的 `[Ignore / Report...]` 弹窗（`DialogType=none`）、启动时经 `/usr/sbin/taskpolicy -b` 切入 Darwin Background QoS 不卡前台用户、并在委派子进程中注入 `QUIET_SUBPROCESS_ENV`（`CI=1`、`GIT_TERMINAL_PROMPT=0`、`SSH_ASKPASS=/usr/bin/false` 等）；
+  - **`/set` 设置面板与连接卡可视化**：`GET /set/api/state` 与 `POST /set/api/apply` 接入「多机协同与容灾」卡片（主备状态、加密快照时间与一键备份、已配对算力手列表与零 VPN 一键生成 `wcc-hand://` 口令，以及主脑离线时手机远程一键「立即接管微信收发」）；`GET /v1/connections` 的 `computers` 同步展示已配对中继手在线状态。
+- **Wave 4B（真机演练）**：等本机 Claude API 额度用完并换好 `199` 新 IP 后，在 `homes-mac-mini` / `homebot` / `xgz-mini` / `199` 上按一键 CLI 落地验收。
 
 ---
 

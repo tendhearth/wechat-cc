@@ -32,7 +32,7 @@ export { ownsMethod, type PhoneHandler, type PhoneRouteTable } from '../../lib/p
 export { framedTooLarge } from './mobile-matter-response'
 export { fileChunkResponse, makePhoneChatId, makePhoneOwner } from './mobile-chat'
 export type { MobileActivityDeps } from './mobile-activity'
-export { makeSettingsPanel, phoneMayOpenMatter } from './settings-panel'
+export { makeSettingsPanel, phoneMayOpenMatter, type SettingsPanelPaiDeps, type SettingsPanelPaiState } from './settings-panel'
 export { makePhoneChat, type PhoneChat } from './phone-chat'
 export { makePhoneInsight } from './phone-insight'
 export { makeApprovalExplainer } from './phone-explain'

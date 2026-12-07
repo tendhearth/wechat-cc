@@ -36,6 +36,9 @@ import { readHubHaState } from '../../lib/hub-ha-state'
 import { createContinuityService, applyPendingContinuityRestore } from '../../features/continuity'
 import { createSealedBundleAdapter } from '../../adapters/continuity/sealed-bundle'
 import { writeMasterKeyFile } from '../../adapters/continuity/master-key'
+import { makeSettingsPanel } from '../../features/phone'
+import { buildConnections } from '../connections'
+import { inspectMacosQuietState, applyMacosQuietDefaults, setDarwinBackgroundQos, QUIET_SUBPROCESS_ENV } from '../../lib/macos-quiet'
 import type { ModuleCtx } from '../modules/container'
 
 type WsHandler = (ev: { data?: unknown }) => void
@@ -878,6 +881,131 @@ describe('Personal AI Infrastructure — full cluster E2E (continuity + epoch HA
       expect(drainedIds.filter(id => id.startsWith('chunk-')).length).toBe(5)
       expect(ackLoopFrames.length).toBeGreaterThanOrEqual(2)
       hub.dispose()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 20_000)
+
+  it('Wave 4A: /set PAI state & LAN/tunnel ops + connections extraComputers + macOS quiet hand', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'wcc-pai-w4a-'))
+    const stateDir = join(root, 'hub')
+    mkdirSync(stateDir, { recursive: true })
+
+    try {
+      let wechatConfirmed = false
+      const panel = makeSettingsPanel({
+        stateDir,
+        ownerChatId: () => 'owner-1',
+        chatPrefs: { get: () => ({}), set: () => ({}) },
+        getUserName: () => 'Owner',
+        setUserName: async () => {},
+        log: () => {},
+        pai: {
+          readState: () => ({
+            hubHa: {
+              configured: true,
+              role: 'primary',
+              epoch: 2,
+              primaryOnline: false,
+              appPromoted: true,
+              wechatPromoted: wechatConfirmed,
+              canConfirmWechatTakeover: !wechatConfirmed,
+            },
+            continuity: {
+              configured: true,
+              clusterId: 'w4a-cluster',
+              targetSummary: 'S3 https://r2.example/cc-continuity',
+              publishingEnabled: true,
+              lastSync: { at: '2026-12-06T12:00:00.000Z', ok: true, epoch: 2 },
+            },
+            hands: [
+              { id: 'la209', name: '海外机', online: true, capabilities: ['linux', 'overseas-coding'], seats: [{ seatId: 's1', provider: 'claude', egressTag: 'us-la' }] },
+            ],
+          }),
+          confirmWechatTakeover: async () => { wechatConfirmed = true; return { ok: true, steps: ['wechat'] } },
+          mintHandInvite: async (o) => {
+            const inv = mintRelayHandInvite(stateDir, o)
+            return { ok: true, uri: inv.uri, handId: inv.handId }
+          },
+          revokeHand: async () => ({ ok: true }),
+        },
+      })
+
+      const token = panel.issueToken()
+      const stateRes = await panel.handleRequest(new Request(`http://127.0.0.1/set/api/state?t=${encodeURIComponent(token)}`))
+      expect(stateRes.status).toBe(200)
+      const stateJson = await stateRes.json() as { pai?: { hubHa?: { canConfirmWechatTakeover?: boolean }; continuity?: { targetSummary?: string }; hands?: Array<{ id: string }> } }
+      expect(stateJson.pai?.hubHa?.canConfirmWechatTakeover).toBe(true)
+      expect(stateJson.pai?.continuity?.targetSummary).toBe('S3 https://r2.example/cc-continuity')
+      expect(stateJson.pai?.hands?.map(h => h.id)).toEqual(['la209'])
+
+      // Over tunnel: confirm_wechat_takeover succeeds, mint_hand_invite is rejected with lan_only
+      const takeoverRes = await panel.handleRequest(new Request(`http://127.0.0.1/set/api/apply?t=${encodeURIComponent(token)}&_via=tunnel`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ op: 'confirm_wechat_takeover' }),
+      }))
+      expect(await takeoverRes.json()).toMatchObject({ ok: true, steps: ['wechat'] })
+      expect(wechatConfirmed).toBe(true)
+
+      const tunnelMintRes = await panel.handleRequest(new Request(`http://127.0.0.1/set/api/apply?t=${encodeURIComponent(token)}&_via=tunnel`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ op: 'mint_hand_invite', id: 'mac-mini', name: '家里编译机' }),
+      }))
+      expect(await tunnelMintRes.json()).toEqual({ ok: false, error: 'lan_only' })
+
+      // On LAN: mint_hand_invite succeeds and returns a wcc-hand://v1# URI
+      const lanMintRes = await panel.handleRequest(new Request(`http://127.0.0.1/set/api/apply?t=${encodeURIComponent(token)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ op: 'mint_hand_invite', id: 'mac-mini', name: '家里编译机' }),
+      }))
+      const lanMintJson = await lanMintRes.json() as { ok: boolean; uri?: string; handId?: string }
+      expect(lanMintJson.ok).toBe(true)
+      expect(lanMintJson.handId).toBe('mac-mini')
+      expect(lanMintJson.uri?.startsWith('wcc-hand://v1#')).toBe(true)
+
+      // buildConnections includes extraComputers (paired relay hands)
+      const conn = buildConnections({
+        plugins: () => null,
+        wechatSyncedAt: () => null,
+        knowledge: () => ({ enabled: false, built: false, latestAt: null, syncedAt: null }),
+        computer: () => ({ label: '主脑', since: 1_000, version: '1.0.0' }),
+        extraComputers: () => [{ id: 'hand:mac-mini', label: '家里编译机', online: true, since: null, version: null }],
+      })
+      expect(conn.computers).toEqual([
+        { id: 'home', online: true, label: '主脑', since: 1_000, version: '1.0.0' },
+        { id: 'hand:mac-mini', online: true, label: '家里编译机', since: null, version: null },
+      ])
+
+      // macOS quiet mode primitives (injected runner, zero host side effects)
+      let dialogType = ''
+      const calls: string[][] = []
+      const fakeDeps = {
+        platform: 'darwin' as NodeJS.Platform,
+        run: (cmd: string[]) => {
+          calls.push(cmd)
+          if (cmd[0] === 'defaults' && cmd[1] === 'read') {
+            return dialogType ? { exitCode: 0, stdout: `${dialogType}\n`, stderr: '' } : { exitCode: 1, stdout: '', stderr: 'not found' }
+          }
+          if (cmd[0] === 'defaults' && cmd[1] === 'write') {
+            dialogType = cmd[4] ?? ''
+            return { exitCode: 0, stdout: '', stderr: '' }
+          }
+          return { exitCode: 0, stdout: '', stderr: '' }
+        },
+      }
+      expect(inspectMacosQuietState(fakeDeps).crashDialogSuppressed).toBe(false)
+      const applied = applyMacosQuietDefaults(fakeDeps)
+      expect(applied.ok).toBe(true)
+      expect(applied.state.crashDialogSuppressed).toBe(true)
+      expect(setDarwinBackgroundQos(12345, true, fakeDeps).ok).toBe(true)
+      expect(calls).toContainEqual(['/usr/sbin/taskpolicy', '-b', '-p', '12345'])
+      expect(QUIET_SUBPROCESS_ENV.CI).toBe('1')
+      expect(QUIET_SUBPROCESS_ENV.GIT_TERMINAL_PROMPT).toBe('0')
+
+      await panel.stop()
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

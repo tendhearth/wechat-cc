@@ -177,7 +177,7 @@ if (phoneOwner) {
 let phoneJoin: import('../../features/phone').PhoneJoin | null = null
 const settingsPanel = wireSettingsPanel({
   opts, stateDir, db, boot, ilink, log, chatPrefs, messagesStore, ownerChatId, mattersService, memoryNightly,
-  phone: { remoteCfg, remoteTunnel, push: phonePush, owner: phoneOwner, chat: phoneChat, joinApprovals: () => phoneJoin?.approvals },
+  phone: { remoteCfg, remoteTunnel, push: phonePush, owner: phoneOwner, chat: phoneChat, joinApprovals: () => phoneJoin?.approvals, ...(d.hubHa ? { hubHa: d.hubHa } : {}), ...(d.continuity ? { continuity: d.continuity } : {}) },
 })
 late.panel = settingsPanel
 phoneJoin = relay && d.account?.enabled && phoneJoinRelaySupported(relay.daemonUrl, UNDER_TEST_RUNNER)

@@ -1366,6 +1366,20 @@ OPTIONS
 "
 `;
 
+exports[`cli.ts --help 快照(逐字节) > hand --help > hand quiet-macos --help 1`] = `
+"静音后台手(macOS):不弹崩溃对话框 / 凭据窗口、不抢前台 CPU。默认只查看;--apply 才改 (hand quiet-macos)
+
+USAGE hand quiet-macos [OPTIONS] 
+
+OPTIONS
+
+  --apply    关掉崩溃对话框(defaults write com.apple.CrashReporter DialogType none),并给 yi_brain 打开 quiet
+   --json    JSON envelope                                                                       
+
+
+"
+`;
+
 exports[`cli.ts --help 快照(逐字节) > hand --help > hand relay-invite --help 1`] = `
 "零 VPN:给一只手出 wcc-hand:// 邀请链接(经 E2E 中继,不开端口;在 BRAIN 跑) (hand relay-invite)
 
@@ -1397,9 +1411,10 @@ ARGUMENTS
 
 OPTIONS
 
-  --capabilities=<capabilities>    逗号分隔的能力,如 exec,gpu(缺省 exec)            
-                  --seat=<seat>    席位 seatId:provider[:egressTag],可重复或逗号分隔
-                         --json    JSON envelope                          
+  --capabilities=<capabilities>    逗号分隔的能力,如 exec,gpu(缺省 exec)                                
+                  --seat=<seat>    席位 seatId:provider[:egressTag],可重复或逗号分隔                    
+                        --quiet    静音后台手:后台 QoS + 非交互委派环境;macOS 上顺手关掉崩溃对话框(见 hand quiet-macos)
+                         --json    JSON envelope                                              
 
 
 "
@@ -1425,7 +1440,7 @@ OPTIONS
 exports[`cli.ts --help 快照(逐字节) > hand --help 1`] = `
 "Multi-machine (一个大脑多手): pair a brain with hands. Smooth: hand invite → hand join <code> (wechat-cc hand v1.8.14 (dev))
 
-USAGE wechat-cc hand invite|join|list|ping|add|accept|relay-invite|relay-join|revoke
+USAGE wechat-cc hand invite|join|list|ping|add|accept|relay-invite|relay-join|revoke|quiet-macos
 
 COMMANDS
 
@@ -1438,6 +1453,7 @@ COMMANDS
   relay-invite    零 VPN:给一只手出 wcc-hand:// 邀请链接(经 E2E 中继,不开端口;在 BRAIN 跑)                                     
     relay-join    零 VPN:用 wcc-hand:// 邀请链接把这台接到大脑(经中继出站连接;在 HAND 跑)                                         
         revoke    Revoke a hand (relay credential + A2A record) — its token stops working (run on the BRAIN)
+   quiet-macos    静音后台手(macOS):不弹崩溃对话框 / 凭据窗口、不抢前台 CPU。默认只查看;--apply 才改                                     
 
 Use wechat-cc hand <command> --help for more information about a command.
 
