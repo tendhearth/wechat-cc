@@ -404,6 +404,39 @@ OPTIONS
 "
 `;
 
+exports[`cli.ts --help 快照(逐字节) > backup --help > backup inspect --help 1`] = `
+"解开看延续包的清单，以及本机能不能按纪元恢复它（只读） (backup inspect)
+
+USAGE backup inspect [OPTIONS] <FILE>
+
+ARGUMENTS
+
+  FILE    .wcc-bundle 文件路径 (Required)
+
+OPTIONS
+
+  --key-file=<key_file>    主密钥文件（默认同 seal）
+                 --json    输出 JSON        
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > backup --help > backup keygen --help 1`] = `
+"生成延续包主密钥（32 字节，base64url，0600；默认写到 STATE_DIR/continuity.key） (backup keygen)
+
+USAGE backup keygen [OPTIONS] 
+
+OPTIONS
+
+  --out=<out>    写到哪（默认 STATE_DIR/continuity.key）
+      --force    已有密钥也覆盖（旧密钥封的包从此打不开）            
+       --json    输出 JSON                         
+
+
+"
+`;
+
 exports[`cli.ts --help 快照(逐字节) > backup --help > backup list --help 1`] = `
 "列出已有备份（新→旧） (backup list)
 
@@ -426,16 +459,57 @@ ARGUMENTS
 "
 `;
 
+exports[`cli.ts --help 快照(逐字节) > backup --help > backup seal --help 1`] = `
+"封一个加密延续包 .wcc-bundle（数据库、记忆、配置；可选集群身份） (backup seal)
+
+USAGE backup seal [OPTIONS] 
+
+OPTIONS
+
+  --key-file=<key_file>    主密钥文件（默认 continuity_sync.keyFile / STATE_DIR/continuity.key / $WECHAT_CONTINUITY_KEY）
+    --cluster=<cluster>    集群 id（默认 continuity_sync.clusterId）                                                  
+        --epoch=<epoch>    纪元，≥ 1 的整数（默认本机 continuity-epoch.json，没有就 1）                                         
+     --include-identity    连同集群身份（relay-identity / 已配对的手机）一起封                                                   
+            --out=<out>    输出路径（默认 STATE_DIR/backups/continuity-<cluster>-epoch-<N>-<时间>.wcc-bundle）            
+                 --json    输出 JSON                                                                              
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > backup --help > backup unseal --help 1`] = `
+"从延续包恢复（需先停掉 daemon；纪元不许回退，除非 --force；被替换的文件存进 restore-undo-*） (backup unseal)
+
+USAGE backup unseal [OPTIONS] <FILE>
+
+ARGUMENTS
+
+  FILE    .wcc-bundle 文件路径 (Required)
+
+OPTIONS
+
+  --key-file=<key_file>    主密钥文件（默认同 seal）
+                --force    允许回退到更旧的纪元     
+                 --json    输出 JSON        
+
+
+"
+`;
+
 exports[`cli.ts --help 快照(逐字节) > backup --help 1`] = `
 "备份/恢复不可再生数据（记忆、事实库、配置） (wechat-cc backup v1.8.14 (dev))
 
-USAGE wechat-cc backup create|list|restore
+USAGE wechat-cc backup create|list|restore|keygen|seal|inspect|unseal
 
 COMMANDS
 
-   create    立即做一次备份快照（仅不可再生数据，约 2MB）                   
-     list    列出已有备份（新→旧）                                
-  restore    从备份恢复（需先停掉 daemon；被替换的文件会存进 restore-undo-*）
+   create    立即做一次备份快照（仅不可再生数据，约 2MB）                                     
+     list    列出已有备份（新→旧）                                                  
+  restore    从备份恢复（需先停掉 daemon；被替换的文件会存进 restore-undo-*）                  
+   keygen    生成延续包主密钥（32 字节，base64url，0600；默认写到 STATE_DIR/continuity.key） 
+     seal    封一个加密延续包 .wcc-bundle（数据库、记忆、配置；可选集群身份）                       
+  inspect    解开看延续包的清单，以及本机能不能按纪元恢复它（只读）                                  
+   unseal    从延续包恢复（需先停掉 daemon；纪元不许回退，除非 --force；被替换的文件存进 restore-undo-*）
 
 Use wechat-cc backup <command> --help for more information about a command.
 
@@ -593,6 +667,142 @@ COMMANDS
        acp    自定义 ACP 执行者:任何会说 ACP 的 CLI(Gemini CLI / OpenCode / Goose …)接进一起做
 
 Use wechat-cc cli <command> --help for more information about a command.
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > cluster --help > cluster doctor --help 1`] = `
+"PAI 体检:配置、纪元状态、主密钥(0600)、中继、技能库、macOS 静音;--probe 再只读地摸一下同步目标 (cluster doctor)
+
+USAGE cluster doctor [OPTIONS] 
+
+OPTIONS
+
+  --probe    只读地读一下同步目标的 latest(看连不连得上、最新纪元)
+   --json    输出 JSON                        
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > cluster --help > cluster pull-latest --help 1`] = `
+"把同步目标上最新的延续包拉回来恢复(先停 daemon;本机的 hub_ha / 同步设置保留) (cluster pull-latest)
+
+USAGE cluster pull-latest [OPTIONS] 
+
+OPTIONS
+
+  --force    远端纪元比本机旧(或本机纪元记录读不了)也恢复
+   --json    输出 JSON                
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > cluster --help > cluster reset-fenced --help 1`] = `
+"解除 fenced(或修好写坏的 hub-ha-state.json):明说这台接下来是备机(默认)还是主机 (cluster reset-fenced)
+
+USAGE cluster reset-fenced [OPTIONS] 
+
+OPTIONS
+
+    --role=<role>    standby(默认)或 primary
+  --epoch=<epoch>    纪元(默认这台已知的最大纪元)     
+           --json    输出 JSON             
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > cluster --help > cluster setup-primary --help 1`] = `
+"把这台配成集群主机(确保主密钥、写 hub_ha / 中继 / 同步目录、落盘 primary;重启 daemon 生效) (cluster setup-primary)
+
+USAGE cluster setup-primary [OPTIONS] --cluster=<cluster>
+
+OPTIONS
+
+              --cluster=<cluster>    集群 id(两台一致) (Required)                                                                                                
+                  --epoch=<epoch>    起始纪元,≥ 0 的整数(默认 max(1, 已有的))                                                                                          
+                  --relay=<relay>    中继 v2 地址 wss://host(写入 relay_v2_url 并打开远程隧道)                                                                          
+            --sync-dir=<sync_dir>    延续包同步目录(两台都能访问的共享目录;与 --s3-* 二选一)                                                                                     
+      --s3-endpoint=<s3_endpoint>    S3 兼容桶的地址 https://…(Cloudflare R2:https://<account>.r2.cloudflarestorage.com)                                         
+          --s3-bucket=<s3_bucket>    桶名                                                                                                                    
+          --s3-region=<s3_region>    SigV4 区域(默认 auto,R2 就用它)                                                                                              
+          --s3-prefix=<s3_prefix>    桶里的键前缀,如 tendhearth/continuity(可选)                                                                                    
+  --s3-creds-file=<s3_creds_file>    JSON 凭据文件 { accessKeyId, secretAccessKey };不给就读 CONTINUITY_S3_ACCESS_KEY_ID / CONTINUITY_S3_SECRET_ACCESS_KEY(或 AWS_*)
+    --interval-min=<interval_min>    延续包同步间隔(分钟,默认 60)                                                                                                     
+                           --json    输出 JSON                                                                                                               
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > cluster --help > cluster setup-standby --help 1`] = `
+"把这台配成集群备机(导入主机的主密钥、写 hub_ha / 中继 / 同步目录、落盘 standby;重启 daemon 生效) (cluster setup-standby)
+
+USAGE cluster setup-standby [OPTIONS] --cluster=<cluster>
+
+OPTIONS
+
+              --cluster=<cluster>    集群 id(与主机一致) (Required)                                                                                               
+            --key-file=<key_file>    主机的主密钥文件(导入成 STATE_DIR/continuity.key)                                                                                
+                  --epoch=<epoch>    起始纪元,≥ 0 的整数(默认 max(1, 已有的))                                                                                          
+                  --relay=<relay>    中继 v2 地址 wss://host(与主机一致)                                                                                            
+            --sync-dir=<sync_dir>    延续包同步目录(与主机一致;与 --s3-* 二选一)                                                                                           
+      --s3-endpoint=<s3_endpoint>    S3 兼容桶的地址 https://…(Cloudflare R2:https://<account>.r2.cloudflarestorage.com)                                         
+          --s3-bucket=<s3_bucket>    桶名                                                                                                                    
+          --s3-region=<s3_region>    SigV4 区域(默认 auto,R2 就用它)                                                                                              
+          --s3-prefix=<s3_prefix>    桶里的键前缀,如 tendhearth/continuity(可选)                                                                                    
+  --s3-creds-file=<s3_creds_file>    JSON 凭据文件 { accessKeyId, secretAccessKey };不给就读 CONTINUITY_S3_ACCESS_KEY_ID / CONTINUITY_S3_SECRET_ACCESS_KEY(或 AWS_*)
+                           --json    输出 JSON                                                                                                               
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > cluster --help > cluster status --help 1`] = `
+"看这台在集群里的样子:hub 主备配置、落盘的纪元、下次启动的身份、延续同步、乙(密钥不打印) (cluster status)
+
+USAGE cluster status [OPTIONS] 
+
+OPTIONS
+
+  --json    输出 JSON
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > cluster --help > cluster sync-now --help 1`] = `
+"现在就封一份延续包推到同步目标(只有主机 / 单机能推) (cluster sync-now)
+
+USAGE cluster sync-now [OPTIONS] 
+
+OPTIONS
+
+  --epoch=<epoch>    纪元,≥ 1 的整数(默认本机已知的最大纪元)
+           --json    输出 JSON                
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > cluster --help 1`] = `
+"多机集群:hub 主备 + 主权延续(status / setup-primary / setup-standby / reset-fenced / sync-now / pull-latest / doctor) (wechat-cc cluster v1.8.14 (dev))
+
+USAGE wechat-cc cluster status|setup-primary|setup-standby|reset-fenced|sync-now|pull-latest|doctor
+
+COMMANDS
+
+         status    看这台在集群里的样子:hub 主备配置、落盘的纪元、下次启动的身份、延续同步、乙(密钥不打印)                 
+  setup-primary    把这台配成集群主机(确保主密钥、写 hub_ha / 中继 / 同步目录、落盘 primary;重启 daemon 生效)   
+  setup-standby    把这台配成集群备机(导入主机的主密钥、写 hub_ha / 中继 / 同步目录、落盘 standby;重启 daemon 生效)
+   reset-fenced    解除 fenced(或修好写坏的 hub-ha-state.json):明说这台接下来是备机(默认)还是主机          
+       sync-now    现在就封一份延续包推到同步目标(只有主机 / 单机能推)                                    
+    pull-latest    把同步目标上最新的延续包拉回来恢复(先停 daemon;本机的 hub_ha / 同步设置保留)                
+         doctor    PAI 体检:配置、纪元状态、主密钥(0600)、中继、技能库、macOS 静音;--probe 再只读地摸一下同步目标    
+
+Use wechat-cc cluster <command> --help for more information about a command.
 
 "
 `;
@@ -1211,19 +1421,94 @@ OPTIONS
 "
 `;
 
+exports[`cli.ts --help 快照(逐字节) > hand --help > hand quiet-macos --help 1`] = `
+"静音后台手(macOS):不弹崩溃对话框 / 凭据窗口、不抢前台 CPU。默认只查看;--apply 才改 (hand quiet-macos)
+
+USAGE hand quiet-macos [OPTIONS] 
+
+OPTIONS
+
+  --apply    关掉崩溃对话框(defaults write com.apple.CrashReporter DialogType none),并给 yi_brain 打开 quiet
+   --json    JSON envelope                                                                       
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > hand --help > hand relay-invite --help 1`] = `
+"零 VPN:给一只手出 wcc-hand:// 邀请链接(经 E2E 中继,不开端口;在 BRAIN 跑) (hand relay-invite)
+
+USAGE hand relay-invite [OPTIONS] <ID>
+
+ARGUMENTS
+
+  ID=<id>    Hand id — lowercase slug, e.g. home (Required)
+
+OPTIONS
+
+      --name=<name>    显示名(如 家里)—— 微信里说「让<名字>…」就派给它                                       
+    --relay=<relay>    中继地址(默认 agent-config 的 relay_v2_url,再缺省 wss://relay.tendhearth.com)
+  --direct=<direct>    可选:手先试的直连 ws 地址(连不上再走中继)                                           
+             --json    JSON envelope                                                      
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > hand --help > hand relay-join --help 1`] = `
+"零 VPN:用 wcc-hand:// 邀请链接把这台接到大脑(经中继出站连接;在 HAND 跑) (hand relay-join)
+
+USAGE hand relay-join [OPTIONS] <URI>
+
+ARGUMENTS
+
+  URI=<uri>    The wcc-hand://v1#… link from \`hand relay-invite\` (Required)
+
+OPTIONS
+
+  --capabilities=<capabilities>    逗号分隔的能力,如 exec,gpu(缺省 exec)                                
+                  --seat=<seat>    席位 seatId:provider[:egressTag],可重复或逗号分隔                    
+                        --quiet    静音后台手:后台 QoS + 非交互委派环境;macOS 上顺手关掉崩溃对话框(见 hand quiet-macos)
+                         --json    JSON envelope                                              
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > hand --help > hand revoke --help 1`] = `
+"Revoke a hand (relay credential + A2A record) — its token stops working (run on the BRAIN) (hand revoke)
+
+USAGE hand revoke [OPTIONS] <ID>
+
+ARGUMENTS
+
+  ID=<id>    Hand id to revoke (Required)
+
+OPTIONS
+
+  --json    JSON envelope
+
+
+"
+`;
+
 exports[`cli.ts --help 快照(逐字节) > hand --help 1`] = `
 "Multi-machine (一个大脑多手): pair a brain with hands. Smooth: hand invite → hand join <code> (wechat-cc hand v1.8.14 (dev))
 
-USAGE wechat-cc hand invite|join|list|ping|add|accept
+USAGE wechat-cc hand invite|join|list|ping|add|accept|relay-invite|relay-join|revoke|quiet-macos
 
 COMMANDS
 
-  invite    一条命令把这台配成「手」:自动开 A2A 监听 + 重启 + 出配对码(在 HAND 那台跑)                                  
-    join    Join a hand using its pairing code — auto-registers both sides (run on the BRAIN)
-    list    Show paired hands (you can delegate to) and brains (can delegate here)           
-    ping    Check whether paired hands are reachable (fetches each hand's Agent Card)        
-     add    Register a hand the brain can delegate tasks to (run on the BRAIN)               
-  accept    Accept a brain that may delegate tasks to THIS machine (run on the HAND)         
+        invite    一条命令把这台配成「手」:自动开 A2A 监听 + 重启 + 出配对码(在 HAND 那台跑)                                           
+          join    Join a hand using its pairing code — auto-registers both sides (run on the BRAIN)         
+          list    Show paired hands (you can delegate to) and brains (can delegate here)                    
+          ping    Check whether paired hands are reachable (fetches each hand's Agent Card)                 
+           add    Register a hand the brain can delegate tasks to (run on the BRAIN)                        
+        accept    Accept a brain that may delegate tasks to THIS machine (run on the HAND)                  
+  relay-invite    零 VPN:给一只手出 wcc-hand:// 邀请链接(经 E2E 中继,不开端口;在 BRAIN 跑)                                     
+    relay-join    零 VPN:用 wcc-hand:// 邀请链接把这台接到大脑(经中继出站连接;在 HAND 跑)                                         
+        revoke    Revoke a hand (relay credential + A2A record) — its token stops working (run on the BRAIN)
+   quiet-macos    静音后台手(macOS):不弹崩溃对话框 / 凭据窗口、不抢前台 CPU。默认只查看;--apply 才改                                     
 
 Use wechat-cc hand <command> --help for more information about a command.
 
@@ -2249,15 +2534,18 @@ More subcommands (each has its own --help):
   wechat-cc avatar info|set|remove  Avatar metadata + binary (per chat / bot / user key)
   wechat-cc backup create|list|restore  备份/恢复不可再生数据(记忆、事实库、配置)
   wechat-cc cli status|upgrade|rollback  外部 agent CLI(claude/codex/cursor/agy)版本与自动升级
+  wechat-cc cluster status|setup-primary|setup-standby|reset-fenced|sync-now|pull-latest|doctor  多机 Hub 主备 + 加密延续同步(目录 / R2 / S3)
   wechat-cc connection probe        Inspect this machine's WeChat connection
   wechat-cc conversations list      Per-chat conversation modes (RFC 03)
   wechat-cc dialogue <timeline|threads|search|thread-detail|backfill|lock|unlock>
   wechat-cc dialogue cleanup-topic-noise --db <file> --chat-id <id> [--apply|--rollback --journal <file>]  默认只预览,标错可回滚
   wechat-cc guard status|enable|disable  Network-guard config + live probe
   wechat-cc hand add|accept|invite|join|list|ping  一个大脑多手: hand invite → hand join <code>
+  wechat-cc hand relay-invite|relay-join|revoke|quiet-macos  零 VPN 经中继配对算力手 / 吊销 / macOS 静默手
   wechat-cc license status|activate|deactivate  Manage the Pro license
   wechat-cc mode set …              Conversation mode management (via running daemon)
   wechat-cc rules list|add|rm|enable|disable|review  放行规则:哪些权限请求 CC 可以替你批
+  wechat-cc skills list|import|sync|remove  主权技能库(SKILL.md):导入、投射到 ~/.agents/skills 与 ~/.claude/skills
   wechat-cc jobs list|add|rm|pause|resume  定时任务(同微信「定时」;只读,没新东西不吭声)
   wechat-cc pair [<6-digit code>]   配对码 — 和朋友的 bot 建边(需运行中的 daemon)
   wechat-cc install-progress        Read service-install progress (JSON; desktop wizard polls it)
@@ -2839,6 +3127,90 @@ OPTIONS
 
   --json    JSON envelope (vs single-line text)
 
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > skills --help > skills import --help 1`] = `
+"把一个技能目录(含 SKILL.md)收进技能库;默认去掉厂商绑定的 frontmatter (skills import)
+
+USAGE skills import [OPTIONS] <DIR>
+
+ARGUMENTS
+
+  DIR    技能目录(里面要有 SKILL.md) (Required)
+
+OPTIONS
+
+  --slug=<slug>    在技能库里的名字(默认取目录名,转小写)                                          
+     --sanitize    去掉厂商绑定字段(accountUuid / oauthToken / @synced …) (Default: true)
+  --no-sanitize    原样保留 SKILL.md,不去厂商绑定字段                                        
+    --overwrite    同名技能已存在时替换                                                    
+         --json    输出 JSON                                                       
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > skills --help > skills list --help 1`] = `
+"列出技能库里的技能(STATE_DIR/skills) (skills list)
+
+USAGE skills list [OPTIONS] 
+
+OPTIONS
+
+  --json    输出 JSON
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > skills --help > skills remove --help 1`] = `
+"从技能库删除一个技能(之后 sync 会清掉铺过的副本) (skills remove)
+
+USAGE skills remove [OPTIONS] <SLUG>
+
+ARGUMENTS
+
+  SLUG    技能名(skills list 里的第一列) (Required)
+
+OPTIONS
+
+  --json    输出 JSON
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > skills --help > skills sync --help 1`] = `
+"把技能库铺到 harness 目录(默认 ~/.agents/skills);不碰主人自己放的同名目录 (skills sync)
+
+USAGE skills sync [OPTIONS] 
+
+OPTIONS
+
+  --target=<target>    自定义目录,逗号分隔         
+           --claude    铺到 ~/.claude/skills
+            --codex    铺到 ~/.agents/skills
+             --json    输出 JSON            
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > skills --help 1`] = `
+"主人自己的技能库(SKILL.md):收进、列出、铺到各家 harness、删除 (wechat-cc skills v1.8.14 (dev))
+
+USAGE wechat-cc skills list|import|sync|remove
+
+COMMANDS
+
+    list    列出技能库里的技能(STATE_DIR/skills)                        
+  import    把一个技能目录(含 SKILL.md)收进技能库;默认去掉厂商绑定的 frontmatter     
+    sync    把技能库铺到 harness 目录(默认 ~/.agents/skills);不碰主人自己放的同名目录
+  remove    从技能库删除一个技能(之后 sync 会清掉铺过的副本)                       
+
+Use wechat-cc skills <command> --help for more information about a command.
 
 "
 `;

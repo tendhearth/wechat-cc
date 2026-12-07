@@ -37,6 +37,8 @@ export interface LifecycleDepsOpts {
   /** 网络守护运行时(2026-10-02):后台 tick 不安全就跳过;probe 来源连续两次不安全时暂停需要保护的工作台执行者。 */
   guardRuntime?: import('../guard/runtime').GuardRuntime
   workbench?: Pick<import('../../features/workbench').WorkbenchService, 'suspendForNetwork' | 'resumeFromNetwork' | 'stopSuspendedForNetwork'>
+  /** 多机 Hub 主备(Wave 3.5):备机 / fenced / App 已接管但仍在微信宽限期时开机不自动拉微信。 */
+  hubHa?: Pick<import('../hub-ha').HubHaRuntime, 'shouldHoldWechatAtStartup'>
   /**
    * Optional override for both push + introspect scheduler intervals.
    * When set, both schedulers use this value instead of their defaults.
@@ -160,6 +162,7 @@ export function buildLifecycleDeps(opts: LifecycleDepsOpts, ticks: TickBodies, s
     pollingDeps: {
       stateDir,
       accounts,
+      ...(opts.hubHa?.shouldHoldWechatAtStartup() ? { holdAllAtStartup: true } : {}),
       ilink: {
         getUpdates: (id, base, tok, sb) =>
           ilink.getUpdatesForLoop(id, base, tok, sb ?? '') as ReturnType<PollingDeps['ilink']['getUpdates']>,

@@ -86,6 +86,24 @@ ${MOBILE_TOKENS_CSS}
   #tp-list input { width:20px; height:20px; margin:0; flex:none; accent-color:var(--accent) }
   .row > button { flex-shrink:0; white-space:nowrap }
   .row, .hint, .say, summary { overflow-wrap:anywhere }
+  /* 多机协同与容灾(PAI) */
+  .pai-banner { display:block; border:1px solid var(--accent); background:var(--card); border-radius:var(--r-m); padding:14px 16px; margin:0 0 18px }
+  .pai-banner b { display:block; font-size:16px; color:var(--ink) }
+  .pai-banner small { display:block; color:var(--soft); font-size:12.5px; margin-top:4px }
+  .pai-banner .save { width:100% }
+  .pai-btn { font:inherit; font-size:12.5px; padding:5px 12px; border:1px solid var(--line); border-radius:var(--r-pill); background:var(--card); color:var(--accent); cursor:pointer }
+  .pai-btn:disabled { opacity:.5; cursor:default }
+  .pai-dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--faint); margin-right:6px; vertical-align:middle }
+  .pai-dot.on { background:var(--accent) }
+  .pai-dot.warn { background:var(--dot) }
+  .pai-box { border:1px solid var(--line-soft); border-radius:var(--r-s); background:var(--card); padding:12px; margin-top:10px }
+  .pai-box textarea { height:72px; font-size:12.5px; word-break:break-all }
+  .pai-box code { display:block; font-size:12px; color:var(--soft); overflow-wrap:anywhere; margin-top:6px }
+  .pai-form { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:8px }
+  .pai-form input[type=text] { flex:1 1 120px; width:auto }
+  .pai-step { padding:6px 0; border-top:1px solid var(--line-soft); font-size:13px; color:var(--ink); overflow-wrap:anywhere }
+  .pai-step:first-of-type { border-top:0 }
+  .pai-step small { display:block; color:var(--soft); font-size:12px }
   @media(max-width:420px) { body { padding-left:22px; padding-right:22px } .seg { gap:2px } .seg button { padding:8px } .row { gap:10px } }
   @media(prefers-reduced-motion:reduce) { .switch, .switch::after, #toast { transition:none } }
 </style></head><body>
@@ -95,6 +113,11 @@ ${MOBILE_TOKENS_CSS}
 <p id="settings-status" role="status" aria-live="polite">正在读取设置…</p>
 <button type="button" id="settings-retry" class="save" hidden>重试</button>
 <fieldset id="settings-fields" disabled hidden>
+<div id="pai-takeover" class="pai-banner" role="alert" hidden>
+  <b>主机联系不上了，这台电脑可以接管</b>
+  <small>确认主机真的不在了（关机、断网或坏了），再把微信收发接过来 —— 免得两台电脑同时回微信。</small>
+  <button type="button" class="save" id="pai-takeover-btn">立即接管微信收发</button>
+</div>
 <section id="sec-persona">
   <h2>称呼与性格</h2>
   <p class="hint">CC 是谁、该怎么叫你</p>
@@ -155,6 +178,35 @@ ${MOBILE_TOKENS_CSS}
     <div id="tp-list" style="margin-top:6px"></div>
   </div>
   <div class="say">也可以直接跟 CC 说：「换成 DeepSeek」「用 opus 5」「你现在是哪个模型」</div>
+</section>
+
+<section id="sec-pai" hidden>
+  <h2>多机协同与容灾</h2>
+  <p class="hint">几台电脑一起干活，一台出事另一台顶上。数据只在你自己的电脑和你配的存储里</p>
+  <div id="pai-compact" hidden>
+    <div class="row"><span><b>添加算力电脑（零 VPN）</b><small>家里还有别的电脑？配对后 CC 能把活儿分给它跑 —— 不开端口、不用 VPN</small></span><button type="button" class="pai-btn" id="pai-add-open">添加</button></div>
+  </div>
+  <div id="pai-full" hidden>
+    <div id="pai-status"></div>
+    <div class="row" style="display:block">
+      <b>算力电脑</b><small style="color:var(--soft)">配对过的电脑，CC 按它们会的活儿分派</small>
+      <div id="pai-hands"></div>
+    </div>
+  </div>
+  <div id="pai-skills" hidden></div>
+  <div id="pai-progress" hidden></div>
+  <div id="pai-form" hidden>
+    <b>添加一台</b><small style="color:var(--soft);display:block" id="pai-form-hint">给那台电脑起个编号（小写字母、数字和 -），生成口令后到那台电脑上运行下面的命令</small>
+    <div class="pai-form"><input type="text" id="pai-hand-id" aria-label="电脑编号" placeholder="win-desktop" autocomplete="off" autocapitalize="off"><input type="text" id="pai-hand-name" aria-label="显示名" placeholder="显示名，比如 书房台式机" maxlength="64"><button type="button" class="pai-btn" id="pai-mint">生成零 VPN 配对口令</button></div>
+    <div class="pai-box" id="pai-invite" hidden>
+      <small style="color:var(--soft)">配对口令（等同一把钥匙，只发给你自己的电脑）</small>
+      <textarea id="pai-invite-uri" readonly aria-label="配对口令"></textarea>
+      <button type="button" class="pai-btn" id="pai-copy-uri">复制口令</button>
+      <small style="color:var(--soft);display:block;margin-top:8px">在那台电脑的终端里运行：</small>
+      <code id="pai-invite-cmd"></code>
+      <button type="button" class="pai-btn" id="pai-copy-cmd" style="margin-top:6px">复制命令</button>
+    </div>
+  </div>
 </section>
 
 <section>
@@ -314,6 +366,150 @@ $("f-default-provider").addEventListener("change", async function (e) {
   if (!ok) reloadModels()
 })
 
+// ── 多机协同与容灾(PAI)───────────────────────────────────────────────
+// 动态文字一律经 esc() 或 textContent;口令只放进 textarea.value / textContent,不拼 HTML。
+var PAI_ROLE = { primary: "主机", standby: "备机", fenced: "已隔离" };
+var PAI_HAND_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+var paiFormOpen = false;
+function paiAway() { return !!(window.__CC_SHELL__ || preferTunnel) }
+function paiStatusHtml(h, c) {
+  var st = ""
+  if (h && h.configured) {
+    var meta = "第 " + h.epoch + " 任"
+    if (h.role === "standby") meta += h.primaryOnline ? " · 主机在线" : " · 主机联系不上"
+    if (h.appPromoted) meta += " · 已接管 App"
+    if (h.wechatPromoted) meta += " · 已接管微信"
+    st += '<div class="row"><span><b>这台电脑是' + esc(PAI_ROLE[h.role] || h.role) + '</b><small>' + esc(meta) + '</small></span></div>'
+  }
+  if (c && c.configured) {
+    var ls = c.lastSync, last = "还没备份过"
+    if (ls) last = ls.ok
+      ? "上次备份 " + mobileTime(ls.at) + (ls.epoch != null ? "（第 " + ls.epoch + " 任）" : "")
+      : "上次备份没成：" + (ls.error || "未知原因") + " · " + mobileTime(ls.at)
+    st += '<div class="row"><span><b>容灾备份</b><small>' + esc((c.targetSummary || "已配置") + (c.publishingEnabled ? "" : " · 这台不上传")) + '</small><small>' + esc(last) + '</small></span><button type="button" class="pai-btn" id="pai-sync">立即备份一次</button></div>'
+  }
+  return st
+}
+function paiHandsHtml(hands) {
+  var hl = ""
+  for (var i = 0; i < hands.length; i++) {
+    var d = hands[i], seats = Array.isArray(d.seats) ? d.seats : [], caps = Array.isArray(d.capabilities) ? d.capabilities : []
+    var seatText = seats.map(function (x) { return x.provider + (x.egressTag ? "@" + x.egressTag : "") }).join("、")
+    var meta = (d.online ? "在线" : d.reconnecting ? "正在重连" : "离线") + (caps.length ? " · " + caps.join("、") : "")
+    hl += '<div class="row"><span><b><i class="pai-dot' + (d.online ? " on" : d.reconnecting ? " warn" : "") + '" aria-hidden="true"></i>' + esc(d.name || d.id) + '</b><small>' + esc(meta) + '</small>' + (seatText ? '<small>席位：' + esc(seatText) + '</small>' : "") + '</span><button type="button" class="pai-btn" data-revoke-hand="' + esc(d.id) + '" data-hand-name="' + esc(d.name || d.id) + '">移除</button></div>'
+  }
+  return hl || '<small style="color:var(--soft)">还没有配对的算力电脑</small>'
+}
+var PAI_SYNC_SKILLS_LABEL = "同步技能到本机 Claude / Codex";
+var PAI_SKILL_SLUGS_SHOWN = 20;
+// 主权技能库:一行数量 + 技能名(slug),配一个只在家能点的「同步到本机 CLI」。没有 skills 字段(老 daemon)⇒ 不出。
+function paiSkillsHtml(skills) {
+  var slugs = skills.map(function (x) { return x.slug || x.name || "" }).filter(function (x) { return !!x })
+  var shown = slugs.slice(0, PAI_SKILL_SLUGS_SHOWN).join("、") + (slugs.length > PAI_SKILL_SLUGS_SHOWN ? " 等" : "")
+  var files = skills.reduce(function (n, x) { return n + (typeof x.filesCount === "number" ? x.filesCount : 0) }, 0)
+  var meta = skills.length ? skills.length + " 个技能 · " + files + " 个文件" : "技能库还是空的"
+  return '<div class="row"><span><b>主权技能库</b><small>' + esc(meta) + '</small>' + (shown ? '<small class="pai-skill-slugs">' + esc(shown) + '</small>' : "") + '</span><button type="button" class="pai-btn" id="pai-sync-skills">' + esc(PAI_SYNC_SKILLS_LABEL) + '</button></div>'
+}
+// 远程手最近几步:哪台、什么活、到哪了。手的编号尽量换成配对时起的名字。
+function paiProgressHtml(steps, hands) {
+  var names = {}
+  for (var i = 0; i < hands.length; i++) if (hands[i] && hands[i].id) names[hands[i].id] = hands[i].name || hands[i].id
+  var pl = ""
+  for (var j = 0; j < steps.length; j++) {
+    var x = steps[j] || {}
+    var meta = [names[x.handId] || x.handId, x.kind, mobileTime(x.at)].filter(function (v) { return !!v }).join(" · ")
+    pl += '<div class="pai-step" data-task-id="' + esc(x.taskId) + '"><small>' + esc(meta) + '</small>' + esc(x.summary) + '</div>'
+  }
+  return '<div class="row" style="display:block"><b>远程电脑最近在做</b>' + pl + '</div>'
+}
+function renderPai(p) {
+  var sec = $("sec-pai"), banner = $("pai-takeover")
+  if (!p) { sec.hidden = true; banner.hidden = true; return }
+  var h = p.hubHa, c = p.continuity, hands = Array.isArray(p.hands) ? p.hands : []
+  var skills = Array.isArray(p.skills) ? p.skills : null, progress = Array.isArray(p.recentProgress) ? p.recentProgress : []
+  $("pai-skills").innerHTML = skills ? paiSkillsHtml(skills) : ""
+  $("pai-skills").hidden = !skills
+  $("pai-progress").innerHTML = progress.length ? paiProgressHtml(progress, hands) : ""
+  $("pai-progress").hidden = !progress.length
+  banner.hidden = !(h && h.canConfirmWechatTakeover)
+  // 单机、什么都没配:只给一张「添加算力电脑」的小卡
+  var configured = !!((h && h.configured) || (c && c.configured) || hands.length > 0)
+  $("pai-compact").hidden = configured
+  $("pai-full").hidden = !configured
+  $("pai-status").innerHTML = paiStatusHtml(h, c)
+  $("pai-hands").innerHTML = paiHandsHtml(hands)
+  $("pai-form").hidden = !configured && !paiFormOpen
+  if (paiAway()) $("pai-form-hint").textContent = "出门在外不能生成配对口令、也不能移除电脑 —— 回家（和电脑同一网络）再做"
+  sec.hidden = false
+}
+async function reloadPai() { var s = await sapi("/set/api/state"); if (s.ok) renderPai(s.pai) }
+function paiCopy(text) {
+  function fallback() {
+    var ta = document.createElement("textarea")
+    ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0"
+    document.body.appendChild(ta); ta.select()
+    var ok = false
+    try { ok = document.execCommand("copy") } catch (e) { ok = false }
+    ta.remove()
+    toast(ok ? "已复制 ✓" : "复制不了，长按上面的文字手动复制")
+  }
+  try {
+    if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text).then(function () { toast("已复制 ✓") }, fallback); return }
+  } catch (e) {}
+  fallback()
+}
+$("pai-takeover-btn").addEventListener("click", async function () {
+  var btn = $("pai-takeover-btn")
+  if (!confirm("确认主机真的不在了，由这台电脑接管微信收发？")) return
+  btn.disabled = true
+  var ok = await apply("confirm_wechat_takeover", {}, "微信收发已由这台电脑接管 ✓")
+  btn.disabled = false
+  if (ok) reloadPai()
+})
+$("pai-status").addEventListener("click", async function (e) {
+  var b = e.target.closest("#pai-sync"); if (!b) return
+  b.disabled = true; b.textContent = "备份中…"
+  var ok = await apply("sync_continuity_now", {}, "备份好了 ✓")
+  b.disabled = false; b.textContent = "立即备份一次"
+  if (ok) reloadPai()
+})
+$("pai-hands").addEventListener("click", async function (e) {
+  var b = e.target.closest("button[data-revoke-hand]"); if (!b) return
+  if (!confirm("移除「" + b.dataset.handName + "」？它会立刻断开，以后要用得重新配对。")) return
+  if (await apply("revoke_relay_hand", { id: b.dataset.revokeHand }, "已移除 ✓")) reloadPai()
+})
+$("pai-skills").addEventListener("click", async function (e) {
+  var b = e.target.closest("#pai-sync-skills"); if (!b) return
+  b.disabled = true; b.textContent = "同步中…"
+  var r = null
+  try { r = await sapi("/set/api/apply", { op: "sync_skills_vault" }) } catch (err) { r = null }
+  b.disabled = false; b.textContent = PAI_SYNC_SKILLS_LABEL
+  if (!r) { toast("没连上 — 待在家里（和电脑同一网络）再试"); return }
+  if (!r.ok) { toast(r.error === "lan_only" ? "同步技能要在家里（和电脑同一网络）做" : "没同步成：" + (r.error || "unknown")); return }
+  var n = Array.isArray(r.synced) ? r.synced.length : 0, skipped = Array.isArray(r.skippedUnmanaged) ? r.skippedUnmanaged.length : 0
+  toast("已同步 " + n + " 个技能 ✓" + (skipped ? "（" + skipped + " 个是本机自己装的，没动）" : ""))
+  reloadPai()
+})
+$("pai-add-open").addEventListener("click", function () { paiFormOpen = true; $("pai-form").hidden = false; $("pai-hand-id").focus() })
+$("pai-mint").addEventListener("click", async function () {
+  var id = $("pai-hand-id").value.trim().toLowerCase(), name = $("pai-hand-name").value.trim()
+  if (!PAI_HAND_ID_RE.test(id)) { toast("编号只能用小写字母、数字和 -，比如 win-desktop"); return }
+  if (name.length > 64) { toast("显示名太长了（最多 64 个字）"); return }
+  var btn = $("pai-mint"), r
+  btn.disabled = true
+  try { r = await sapi("/set/api/apply", { op: "mint_hand_invite", id: id, name: name }) }
+  catch (err) { btn.disabled = false; toast("没连上 — 待在家里（和电脑同一网络）再试"); return }
+  btn.disabled = false
+  if (!r.ok || !r.uri) { toast(r.error === "lan_only" ? "生成配对口令要在家里（和电脑同一网络）做" : "没生成：" + (r.error || "unknown")); return }
+  $("pai-invite-uri").value = r.uri
+  $("pai-invite-cmd").textContent = 'wechat-cc hand relay-join "' + r.uri + '" --quiet'
+  $("pai-invite").hidden = false
+  toast("口令生成好了 ✓")
+  reloadPai()
+})
+$("pai-copy-uri").addEventListener("click", function () { paiCopy($("pai-invite-uri").value) })
+$("pai-copy-cmd").addEventListener("click", function () { paiCopy($("pai-invite-cmd").textContent) })
+
 // 读到一半抛错时,已经填好的「随身 CC」(忘掉设备)照常可用;别的段落没读全,先收起来,免得把空值写回去。
 var remoteReady = false
 function settingsUnavailable() {
@@ -362,6 +558,7 @@ async function load() {
   const ast = s.atelier && s.atelier.model_status; showAtelier(ast)
   const ar = atelierLabel(ast); if ($("f-atelier").checked && !ar.done && !ar.failed) startAtelierPoll()
   for (const sec of $("settings-fields").querySelectorAll("section[data-unloaded]")) { sec.hidden = false; delete sec.dataset.unloaded }
+  renderPai(s.pai)   // 放在上面那行之后:读不到一半时收起过的这一节,按这次的状态重新决定藏不藏
   $("settings-fields").disabled = false; $("settings-fields").hidden = false
   $("settings-status").hidden = true; $("settings-retry").hidden = true
 }

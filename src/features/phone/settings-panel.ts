@@ -73,6 +73,81 @@ const ALIAS_RE = /^[A-Za-z0-9._-]{1,32}$/
 const MODEL_NAME_RE = /^[A-Za-z0-9._/:-]{1,100}$/
 
 const PREF_KEYS = new Set(['split', 'care', 'stickers', 'hunt'])
+/** 中继手 id(与 `wechat-cc hand invite` 同一条规矩):小写字母数字开头,最长 64。 */
+const HAND_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
+const HAND_NAME_MAX = 64
+/**
+ * 「多机协同与容灾」里只在家做的三个操作:生成配对口令(口令就是一把接进大脑的钥匙)、移除一台手(会把它锁在门外)、
+ * 把主权技能库同步进这台电脑的 Claude / Codex CLI(会改本机 CLI 的技能目录)。
+ * 路由表(packages/protocol/src/routes.ts)的 lanOnlyOps 是冻结的快照,这几条不进那张表 —— 在 apply 处理器里另挡一道。
+ */
+const PAI_LAN_ONLY_OPS: ReadonlySet<string> = new Set(['mint_hand_invite', 'revoke_relay_hand', 'sync_skills_vault'])
+/** 技能库 / 远程手进度在 state 里最多带几条(页面只给人扫一眼,不是全量导出)。 */
+const PAI_SKILLS_MAX = 200
+const PAI_PROGRESS_MAX = 20
+
+/**
+ * 设置页「多机协同与容灾」的只读状态(PAI,2026-12)。全是给人看的字段:S3 密钥、手的令牌一律不在这里
+ * (面板按这个形状逐字段抄一遍,deps 多给的字段不会漏进 /set/api/state)。
+ */
+export interface SettingsPanelPaiState {
+  hubHa: {
+    configured: boolean
+    role: 'primary' | 'standby' | 'fenced'
+    epoch: number
+    primaryOnline: boolean
+    appPromoted: boolean
+    wechatPromoted: boolean
+    canConfirmWechatTakeover: boolean
+  } | null
+  continuity: {
+    configured: boolean
+    clusterId: string
+    targetSummary: string
+    publishingEnabled: boolean
+    lastSync: { at: string; ok: boolean; epoch?: number; error?: string } | null
+  } | null
+  hands: Array<{
+    id: string
+    name: string
+    online: boolean
+    reconnecting?: boolean
+    capabilities: string[]
+    seats: Array<{ seatId: string; provider: string; egressTag?: string }>
+  }>
+  /** 主权技能库(Sovereign Skills Vault)里的技能:只有名字和文件数,不带技能正文。 */
+  skills?: Array<{ slug: string; name: string; filesCount: number }>
+  /** 远程手最近几步(活儿跑到哪了):给人看的短摘要。 */
+  recentProgress?: Array<{ handId: string; taskId: string; kind: string; summary: string; at: number }>
+}
+
+/** 「多机协同与容灾」的读与四个动作(组装的地方注入;面板不 import daemon 那边的主备 / 容灾 / 乙)。缺哪个动作 ⇒ 那个 op 回 unavailable。 */
+export interface SettingsPanelPaiDeps {
+  readState(): SettingsPanelPaiState
+  /** 备机:主人确认接管微信收发(主机真的不在了)。 */
+  confirmWechatTakeover?(): Promise<{ ok: boolean; steps?: string[]; error?: string }>
+  /** 立即备份一次(容灾快照)。 */
+  syncContinuityNow?(): Promise<{ ok: boolean; epoch?: number; error?: string }>
+  /** 生成零 VPN 配对口令(wcc-hand://…),给另一台电脑 `wechat-cc hand relay-join`。 */
+  mintHandInvite?(o: { id: string; name?: string }): Promise<{ ok: boolean; uri?: string; handId?: string; error?: string }>
+  /** 移除一台配对过的中继手(吊销它的令牌)。 */
+  revokeHand?(id: string): Promise<{ ok: boolean; error?: string }>
+  /** 把主权技能库同步到这台电脑的 Claude / Codex CLI(只在家做)。 */
+  syncSkillsVault?(): Promise<{ ok: boolean; synced?: string[]; skippedUnmanaged?: string[]; error?: string }>
+}
+
+/** apply 的回包:老几个 op 只有 ok / error / restart;PAI 那几个多带结果字段。 */
+export interface SettingsPanelApplyResult {
+  ok: boolean
+  error?: string
+  restart?: 'requested' | 'required'
+  steps?: string[]
+  epoch?: number
+  uri?: string
+  handId?: string
+  synced?: string[]
+  skippedUnmanaged?: string[]
+}
 const PERSONA_MAX_CHARS = 8000
 
 export interface SettingsPanelDeps {
@@ -195,6 +270,8 @@ export interface SettingsPanelDeps {
    * `/m/api/*` 照旧走面板自己的处理器表;手机独有的 `/v1` 行(只有 `phone` 块,P3d 起)处理器也在这张表里,不交给分发。
    */
   v1?: import('../../daemon/internal-api/types').PanelDispatch
+  /** 「多机协同与容灾」(PAI,2026-12):主备 / 容灾快照 / 配对过的中继手。缺省 ⇒ state.pai 为 null,页面不出这一节。 */
+  pai?: SettingsPanelPaiDeps
 }
 
 export interface SettingsPanel {
@@ -209,7 +286,7 @@ export interface SettingsPanel {
   noteDeviceBuild(token: string, build: string): void
   /** `currentToken`:调用者自己的令牌,用来在设备列表里标「这台」。 */
   state(currentToken?: string | null): object
-  apply(op: unknown): Promise<{ ok: boolean; error?: string; restart?: 'requested' | 'required' }>
+  apply(op: unknown): Promise<SettingsPanelApplyResult>
   /** Start the HTTP server (idempotent). port 0 = ephemeral. */
   start(port?: number): Promise<{ port: number }>
   stop(): Promise<void>
@@ -269,6 +346,75 @@ import { isShareToken, shareRequest, shareUrl, type ShareLinkResult, type ShareP
 
 /** 手机能看哪几件(P3c-1 起规矩在 domain/matters/phone-scope.ts,`/v1/matters`、`/v1/matter` 按 caller 用它)。 */
 export { phoneMayOpenMatter } from '../../domain/matters/phone-scope'
+
+const str = (v: unknown, max = 200): string => (typeof v === 'string' ? v.slice(0, max) : '')
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map(x => x.slice(0, 64)) : [])
+const HUB_ROLES: ReadonlySet<string> = new Set(['primary', 'standby', 'fenced'])
+
+/**
+ * 把注入的 PAI 状态按声明的形状逐字段抄一遍:deps 那边多带的字段(S3 secretAccessKey、手的 authToken……)
+ * 进不了 /set/api/state;类型不对的字段落成安全的空值。
+ */
+export function projectPaiState(raw: SettingsPanelPaiState): SettingsPanelPaiState {
+  const h = raw?.hubHa
+  const c = raw?.continuity
+  const ls = c?.lastSync
+  return {
+    hubHa: h ? {
+      configured: h.configured === true,
+      role: HUB_ROLES.has(h.role) ? h.role : 'fenced',
+      epoch: num(h.epoch),
+      primaryOnline: h.primaryOnline === true,
+      appPromoted: h.appPromoted === true,
+      wechatPromoted: h.wechatPromoted === true,
+      canConfirmWechatTakeover: h.canConfirmWechatTakeover === true,
+    } : null,
+    continuity: c ? {
+      configured: c.configured === true,
+      clusterId: str(c.clusterId, 128),
+      targetSummary: str(c.targetSummary),
+      publishingEnabled: c.publishingEnabled === true,
+      lastSync: ls ? {
+        at: str(ls.at, 64),
+        ok: ls.ok === true,
+        ...(typeof ls.epoch === 'number' && Number.isFinite(ls.epoch) ? { epoch: ls.epoch } : {}),
+        ...(typeof ls.error === 'string' ? { error: ls.error.slice(0, 160) } : {}),
+      } : null,
+    } : null,
+    hands: (Array.isArray(raw?.hands) ? raw.hands : []).map(x => ({
+      id: str(x.id, 64),
+      name: str(x.name, HAND_NAME_MAX),
+      online: x.online === true,
+      ...(x.reconnecting === true ? { reconnecting: true } : {}),
+      capabilities: strList(x.capabilities),
+      seats: (Array.isArray(x.seats) ? x.seats : []).map(seat => ({
+        seatId: str(seat.seatId, 64),
+        provider: str(seat.provider, 64),
+        ...(typeof seat.egressTag === 'string' ? { egressTag: seat.egressTag.slice(0, 64) } : {}),
+      })),
+    })),
+    ...(Array.isArray(raw?.skills) ? {
+      skills: raw.skills.filter(x => x !== null && typeof x === 'object').slice(0, PAI_SKILLS_MAX).map(x => ({
+        slug: str(x.slug, 64),
+        name: str(x.name, 120),
+        filesCount: Math.max(0, Math.floor(num(x.filesCount))),
+      })),
+    } : {}),
+    ...(Array.isArray(raw?.recentProgress) ? {
+      recentProgress: raw.recentProgress.filter(x => x !== null && typeof x === 'object').slice(0, PAI_PROGRESS_MAX).map(x => ({
+        handId: str(x.handId, 64),
+        taskId: str(x.taskId, 64),
+        kind: str(x.kind, 32),
+        summary: str(x.summary, 200),
+        at: num(x.at),
+      })),
+    } : {}),
+  }
+}
+
+/** 动作回包里的错误只带一行短的(不把堆栈 / 路径整段搬给手机)。 */
+const paiError = (e: unknown): string => (typeof e === 'string' && e ? e.slice(0, 160) : 'failed')
 
 export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
   const now = deps.now ?? (() => Date.now())
@@ -347,6 +493,75 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
       // 从 providerDenialFor 推出来,不另抄一遍规矩:面板说的和分派时真挡的永远是同一个判断。
       guest_blocked: PANEL_PROVIDERS.filter(id => providerDenialFor(id, 'guest', undefined) !== null),
     }
+  }
+
+  /** 「多机协同与容灾」:没接 ⇒ null(页面不出这一节);读的时候抛 ⇒ 也是 null,不让整页设置读不出来。 */
+  const paiState = (): SettingsPanelPaiState | null => {
+    if (!deps.pai) return null
+    try { return projectPaiState(deps.pai.readState()) } catch (e) {
+      deps.log('SETTINGS', `pai state 读不到: ${e instanceof Error ? e.message : e}`)
+      return null
+    }
+  }
+
+  /** PAI 的五个动作。不是这五个 op ⇒ null(交回给 apply 往下走)。 */
+  const applyPai = async (b: Record<string, unknown>): Promise<SettingsPanelApplyResult | null> => {
+    const pai = deps.pai
+    if (b.op === 'confirm_wechat_takeover') {
+      if (!pai?.confirmWechatTakeover) return { ok: false, error: 'unavailable' }
+      deps.audit?.('主备接管:主人手动确认接管微信面')
+      const r = await pai.confirmWechatTakeover()
+      return r.ok
+        ? { ok: true, ...(Array.isArray(r.steps) ? { steps: strList(r.steps) } : {}) }
+        : { ok: false, error: paiError(r.error) }
+    }
+    if (b.op === 'sync_continuity_now') {
+      if (!pai?.syncContinuityNow) return { ok: false, error: 'unavailable' }
+      const r = await pai.syncContinuityNow()
+      deps.audit?.(`容灾:主人手动备份一次 — ${r.ok ? '成功' : '没成'}`)
+      return r.ok
+        ? { ok: true, ...(typeof r.epoch === 'number' && Number.isFinite(r.epoch) ? { epoch: r.epoch } : {}) }
+        : { ok: false, error: paiError(r.error) }
+    }
+    if (b.op === 'mint_hand_invite') {
+      if (!pai?.mintHandInvite) return { ok: false, error: 'unavailable' }
+      const id = typeof b.id === 'string' ? b.id.trim() : ''
+      if (!HAND_ID_RE.test(id)) return { ok: false, error: 'invalid_id' }
+      let name: string | undefined
+      if (b.name !== undefined && b.name !== null && b.name !== '') {
+        if (typeof b.name !== 'string') return { ok: false, error: 'invalid_name' }
+        name = b.name.trim()
+        // eslint-disable-next-line no-control-regex
+        if (name.length > HAND_NAME_MAX || /[\u0000-\u001f\u007f]/.test(name)) return { ok: false, error: 'invalid_name' }
+        if (!name) name = undefined
+      }
+      const r = await pai.mintHandInvite({ id, ...(name ? { name } : {}) })
+      if (!r.ok || typeof r.uri !== 'string' || !r.uri) return { ok: false, error: paiError(r.error) }
+      // 口令本身只回给这一次请求的主人(要抄到另一台电脑上),不进审计、不进日志。
+      deps.audit?.(`多机:生成中继手配对口令(${id}${name ? `,「${name}」` : ''})— 设置面板`)
+      return { ok: true, uri: r.uri, handId: typeof r.handId === 'string' && r.handId ? r.handId : id }
+    }
+    if (b.op === 'revoke_relay_hand') {
+      if (!pai?.revokeHand) return { ok: false, error: 'unavailable' }
+      const id = typeof b.id === 'string' ? b.id.trim() : ''
+      if (!HAND_ID_RE.test(id)) return { ok: false, error: 'invalid_id' }
+      const r = await pai.revokeHand(id)
+      if (!r.ok) return { ok: false, error: paiError(r.error) }
+      deps.audit?.(`多机:移除中继手 ${id} — 设置面板`)
+      return { ok: true }
+    }
+    if (b.op === 'sync_skills_vault') {
+      if (!pai?.syncSkillsVault) return { ok: false, error: 'unavailable' }
+      deps.audit?.('主权技能库:同步到本机 CLI')
+      const r = await pai.syncSkillsVault()
+      if (!r.ok) return { ok: false, error: paiError(r.error) }
+      return {
+        ok: true,
+        ...(Array.isArray(r.synced) ? { synced: strList(r.synced).slice(0, PAI_SKILLS_MAX) } : {}),
+        ...(Array.isArray(r.skippedUnmanaged) ? { skippedUnmanaged: strList(r.skippedUnmanaged).slice(0, PAI_SKILLS_MAX) } : {}),
+      }
+    }
+    return null
   }
 
   const FEED_WINDOW_DAYS = 14
@@ -492,6 +707,7 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
         // after the owner flips the switch; the download itself runs on the Mac.
         atelier: { model_status: readModelStatus(deps.stateDir) },
         models: modelsState(),
+        pai: paiState(),
       }
     },
 
@@ -500,6 +716,8 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
       if (!owner) return { ok: false, error: 'no_owner' }
       const b = (raw ?? {}) as Record<string, unknown>
       try {
+        const pai = await applyPai(b)
+        if (pai) return pai
         if (b.op === 'set_name') {
           const name = typeof b.name === 'string' ? normalizeUserName(b.name).trim() : ''
           if (!name || name.length > 32) return { ok: false, error: 'invalid_name' }
@@ -727,7 +945,8 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
       // able to flip config + force restarts remotely.
       // LAN_ONLY_OPS(phone-routes.ts):开关远程访问、撤销 / 全忘设备 —— 只在家做。
       const op = (body as { op?: unknown })?.op
-      if (typeof op === 'string' && LAN_ONLY_OPS.has(op) && url.searchParams.get('_via') === 'tunnel') {
+      // PAI 那三条(生成配对口令、移除中继手、同步技能库到本机 CLI)不在路由表的 lanOnlyOps 里(那张表冻结着),这里一并挡。
+      if (typeof op === 'string' && (LAN_ONLY_OPS.has(op) || PAI_LAN_ONLY_OPS.has(op)) && url.searchParams.get('_via') === 'tunnel') {
         return json({ ok: false, error: 'lan_only' })
       }
       // 手机 app「解除配对」(spec 2026-09-30-tendhearth-app-v1 §6):只撤调用者自己这台,经隧道也行 ——

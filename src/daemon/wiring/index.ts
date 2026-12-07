@@ -27,6 +27,8 @@ import { makeAtelierTick } from '../../features/atelier'
 
 export interface WireMainOpts {
   account?: PipelineDepsOpts['account']
+  hubHa?: PipelineDepsOpts['hubHa']
+  continuity?: PipelineDepsOpts['continuity']
   notebookTick?: () => Promise<void>
   rosterTerminals?: (options?: { includeEnded?: boolean }) => import('../../ports/cli-session').CliSessionView[]
   /** 项目登记(别名 → 文件夹),伙伴那一拍选文件夹用。 */

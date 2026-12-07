@@ -15,8 +15,13 @@
  * the record shapes here are the final ones.
  */
 import { randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { b64uDecode, b64uEncode, relayIdFromPub, relayKeyPair } from '@wechat-cc/protocol'
 import { readJsonFile } from '../lib/read-json-file'
+import { writeJsonAtomic } from '../lib/json-file'
+import { loadAgentConfig, saveAgentConfig, type YiHandCredential } from '../lib/agent-config'
+import { decodeYiHandUri, encodeYiHandUri } from '../lib/yi-hand-uri'
 import { createA2ARegistry } from '../adapters/a2a/a2a-registry'
 import { createA2AClient } from '../adapters/a2a/a2a-client'
 import { decodeInvite, pairUrl, slugifyHandName } from '../lib/a2a-pairing'
@@ -102,6 +107,10 @@ export interface Pairings {
   brains: Array<{ id: string; name: string }>
   /** Any other registered A2A agents (e.g. notify-only), for completeness. */
   others: Array<{ id: string; name: string; capabilities: string[] }>
+  /** 乙 zero-VPN: hands that reach THIS brain over the E2E relay (`yi_hands`). */
+  relayHands: Array<{ id: string; name: string; transport: 'relay' }>
+  /** 乙 zero-VPN: the brain THIS machine (as a hand) connects out to (`yi_brain`), or null. */
+  relayBrain: { handId: string; hubDaemonId?: string; relayUrl?: string; directUrl?: string } | null
 }
 
 /**
@@ -111,7 +120,19 @@ export interface Pairings {
  *   - other → everything else (notify agents, etc.)
  */
 export function listPairings(stateDir: string): Pairings {
-  const result: Pairings = { hands: [], brains: [], others: [] }
+  const cfg = loadAgentConfig(stateDir)
+  const brain = cfg.yi_brain
+  const result: Pairings = {
+    hands: [], brains: [], others: [],
+    relayHands: (cfg.yi_hands ?? []).map(h => ({ id: h.handId, name: h.name ?? h.handId, transport: 'relay' as const })),
+    relayBrain: brain
+      ? {
+          handId: brain.handId,
+          ...(brain.relay ? { hubDaemonId: brain.relay.hubDaemonId, relayUrl: brain.relay.relayUrl } : {}),
+          ...(brain.url !== undefined ? { directUrl: brain.url } : {}),
+        }
+      : null,
+  }
   for (const a of createA2ARegistry({ stateDir }).list()) {
     // 乙 (yi) hand delegation is push-only (the brain POSTs the hand's
     // /a2a/exec) — a url-less mailbox peer (pairing-code feature) can't
@@ -240,3 +261,154 @@ export function acceptBrain(stateDir: string, opts: { brainId: string; token: st
     may_exec: true,
   })
 }
+
+// ─── 乙 zero-VPN:经 E2E 中继配对(不开端口、不要 Tailscale) ───────────────────────────────────────
+//
+//   BRAIN:`hand relay-invite <id>` → 打开 yi_hub_relay(连同它骑的中继隧道 remote_tunnel)、把手的凭据写进 yi_hands、
+//          出一条 wcc-hand://v1#… 链接;
+//   HAND: `hand relay-join <uri>`  → 写 yi_brain(relay = 中继地址 + 大脑的 relay id),daemon 出站连过去。
+//
+// hubId 就是大脑的中继身份(relay-identity.json 里那颗 Ed25519 种子派生的 r…),手拿它在中继上找到这台大脑。
+
+export const DEFAULT_RELAY_URL = 'wss://relay.tendhearth.com'
+const RELAY_IDENTITY_FILE = 'relay-identity.json'
+
+/**
+ * 读大脑的中继身份种子;没有就铸一颗存下(0600)。文件在但读不出 ⇒ **抛**,绝不悄悄换一颗:换种子 = 换 relay id,
+ * 已配对的手机 / 手全部失联(与 features/phone/relay-identity.ts 同一条规矩,同一个文件格式)。
+ */
+function loadOrMintRelaySeed(stateDir: string): Uint8Array {
+  const path = join(stateDir, RELAY_IDENTITY_FILE)
+  if (existsSync(path)) {
+    let raw: { v?: unknown; seed?: unknown }
+    try { raw = readJsonFile<{ v?: unknown; seed?: unknown }>(path) } catch { raw = {} }
+    if (raw.v === 1 && typeof raw.seed === 'string') {
+      let seed: Uint8Array | undefined
+      try { seed = b64uDecode(raw.seed) } catch { /* 落到下面的抛 */ }
+      if (seed?.length === 32) return seed
+    }
+    throw new Error(`${path} is unreadable (relay_identity_corrupt) — fix or remove it deliberately; not replacing it silently`)
+  }
+  const seed = relayKeyPair().seed
+  writeJsonAtomic(path, { v: 1, seed: b64uEncode(seed) }, { mode: 0o600 })
+  return seed
+}
+
+export interface RelayHandInvite { uri: string; hubId: string; handId: string; name: string; relayUrl: string }
+
+/**
+ * Run on the BRAIN: mint a zero-VPN invite for a hand. Enables the relay-only hub (`yi_hub_relay`) together with the
+ * relay tunnel it rides on (`remote_tunnel` + `relay_v2_url`), records the
+ * hand's fresh token in `yi_hands` (re-inviting the same id replaces its old token), returns the wcc-hand:// link.
+ */
+export function mintRelayHandInvite(
+  stateDir: string,
+  opts: { id: string; name?: string; relayUrl?: string; directUrl?: string },
+): RelayHandInvite {
+  assertSlug('hand id', opts.id)
+  const name = opts.name?.trim() || undefined
+  const seed = loadOrMintRelaySeed(stateDir)
+  const hubId = relayIdFromPub(relayKeyPair(seed).pub)
+  const authToken = randomBytes(32).toString('base64url')
+  const cfg = loadAgentConfig(stateDir)
+  const relayUrl = opts.relayUrl ?? cfg.relay_v2_url ?? DEFAULT_RELAY_URL
+  // 先编码(会校验):relayUrl / directUrl / name 不合法就在写配置之前抛,不留半截。
+  const uri = encodeYiHandUri({
+    v: 1, hubId, relayUrl, handId: opts.id,
+    ...(name ? { name } : {}),
+    token: authToken,
+    ...(opts.directUrl ? { directUrl: opts.directUrl } : {}),
+  })
+  const entry: YiHandCredential = { handId: opts.id, ...(name ? { name } : {}), authToken }
+  saveAgentConfig(stateDir, {
+    ...cfg,
+    // 中继 hub 是骑在 v2 隧道(wire-phone 的 v2Tunnel)上的,隧道只在 remote_tunnel 开着时才拨 —— 不一起打开,手永远连不进来。
+    remote_tunnel: true,
+    yi_hub_relay: true,
+    relay_v2_url: relayUrl,
+    yi_hands: [...(cfg.yi_hands ?? []).filter(h => h.handId !== opts.id), entry],
+  })
+  return { uri, hubId, handId: opts.id, name: name ?? opts.id, relayUrl }
+}
+
+export interface RelaySeat { seatId: string; provider: string; egressTag?: string }
+
+/**
+ * Run on the HAND: accept a wcc-hand:// invite — saves `yi_brain` so the daemon connects out to the brain via the
+ * relay (direct ws first when the invite carries one). Replaces any previous yi_brain.
+ * `quiet` ⇒ `yi_brain.quiet: true`(静音后台手:后台 QoS + 非交互的委派子进程环境,见 lib/macos-quiet.ts)。
+ */
+export function acceptRelayHandInvite(
+  stateDir: string,
+  opts: { uri: string; capabilities?: string[]; seats?: RelaySeat[]; quiet?: boolean },
+): { handId: string; hubId: string; relayUrl: string; directUrl?: string } {
+  const p = decodeYiHandUri(opts.uri)
+  const cfg = loadAgentConfig(stateDir)
+  saveAgentConfig(stateDir, {
+    ...cfg,
+    yi_brain: {
+      handId: p.handId,
+      authToken: p.token,
+      relay: { relayUrl: p.relayUrl, hubDaemonId: p.hubId },
+      ...(p.directUrl ? { url: p.directUrl } : {}),
+      ...(opts.capabilities?.length ? { capabilities: opts.capabilities } : {}),
+      ...(opts.seats?.length ? { seats: opts.seats } : {}),
+      ...(opts.quiet === true ? { quiet: true } : {}),
+    },
+  })
+  return { handId: p.handId, hubId: p.hubId, relayUrl: p.relayUrl, ...(p.directUrl ? { directUrl: p.directUrl } : {}) }
+}
+
+/** Parse `seatId:provider[:egressTag]` (repeatable flag values, each possibly comma-separated). */
+export function parseSeatSpecs(values: readonly string[]): RelaySeat[] {
+  const seats: RelaySeat[] = []
+  for (const spec of values.flatMap(v => v.split(',')).map(v => v.trim()).filter(Boolean)) {
+    const [seatId, provider, egressTag, ...rest] = spec.split(':').map(x => x.trim())
+    if (!seatId || !provider || rest.length > 0 || egressTag === '') {
+      throw new Error(`bad --seat "${spec}" — expected seatId:provider[:egressTag]`)
+    }
+    seats.push({ seatId, provider, ...(egressTag ? { egressTag } : {}) })
+  }
+  return seats
+}
+
+/**
+ * Every value of a repeatable `--<flag> v` / `--<flag>=v` in raw argv (citty keeps only the last one).
+ * Stops at `--` (end of options).
+ */
+export function collectFlagValues(rawArgs: readonly string[], flag: string): string[] {
+  const out: string[] = []
+  const long = `--${flag}`
+  for (let i = 0; i < rawArgs.length; i++) {
+    const a = rawArgs[i]!
+    if (a === '--') break
+    if (a === long && i + 1 < rawArgs.length) out.push(rawArgs[++i]!)
+    else if (a.startsWith(`${long}=`)) out.push(a.slice(long.length + 1))
+  }
+  return out
+}
+
+/** Parse a comma-separated capability list (deduped, empties dropped). */
+export function parseCapabilityList(value: string | undefined): string[] {
+  return value ? [...new Set(value.split(',').map(c => c.trim()).filter(Boolean))] : []
+}
+
+/**
+ * Run on the BRAIN: revoke a hand everywhere it could be registered — the relay credential (`yi_hands`) and the
+ * A2A registry. Its token stops working at once (the relay checks yi_hands live; the registry has no cache).
+ */
+export function revokeHand(stateDir: string, id: string): { removedFromRelay: boolean; removedFromA2A: boolean } {
+  const cfg = loadAgentConfig(stateDir)
+  const before = cfg.yi_hands ?? []
+  const kept = before.filter(h => h.handId !== id)
+  const removedFromRelay = kept.length !== before.length
+  if (removedFromRelay) {
+    const { yi_hands: _drop, ...rest } = cfg
+    saveAgentConfig(stateDir, kept.length > 0 ? { ...rest, yi_hands: kept } : rest)
+  }
+  const registry = createA2ARegistry({ stateDir })
+  const removedFromA2A = registry.get(id) !== null
+  if (removedFromA2A) registry.remove(id)
+  return { removedFromRelay, removedFromA2A }
+}
+

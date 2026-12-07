@@ -4,7 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { PROVIDER_IDS } from './provider-ids'
-import { loadAgentConfig, saveAgentConfig, parseAgentConfig, A2AAgentRecord, makeMtimeCachedConfigReader, activeModel, withActiveModel, modelForProvider, withModelForProvider, resolveForwardBudget, type AgentConfig } from './agent-config'
+import { EXECUTOR_FACTS } from './executor-facts'
+import { loadAgentConfig, saveAgentConfig, parseAgentConfig, A2AAgentRecord, makeMtimeCachedConfigReader, activeModel, withActiveModel, modelForProvider, withModelForProvider, resolveForwardBudget, KNOWN_AGENT_CONFIG_KEYS, MACHINE_LOCAL_AGENT_CONFIG_KEYS, mergeRestoredAgentConfig, type AgentConfig } from './agent-config'
 
 describe('agent-config', () => {
   it('defaults to claude with unattended=true when no config exists', () => {
@@ -590,6 +591,108 @@ describe('loadAgentConfig preserves yi v2 fields', () => {
       expect(loaded.yi_brain).toEqual({ url: 'ws://brain/yi', handId: 'home', authToken: 'k'.repeat(16) })
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
+  it('Wave 2:relay-only yi_brain(含 capabilities / seats)、yi_hub_relay、yi_hands、yi_reconnect_grace_ms、hub_ha 存了读得回来', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yi-cfg-'))
+    try {
+      const brain = { relay: { relayUrl: 'wss://relay.example', hubDaemonId: 'hub-1' }, handId: 'home', authToken: 'k'.repeat(16), capabilities: ['exec', 'gpu'], seats: [{ seatId: 's1', provider: 'claude', egressTag: 'home-ip' }] }
+      saveAgentConfig(dir, {
+        provider: 'claude', dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false,
+        yi_brain: brain, yi_hub_relay: true, yi_hands: [{ handId: 'office', authToken: 't'.repeat(16) }], yi_reconnect_grace_ms: 0,
+        hub_ha: { role: 'standby', initialEpoch: 2, appTakeoverMs: 90_000 },
+      })
+      const loaded = loadAgentConfig(dir)
+      expect(loaded.yi_brain).toEqual(brain)
+      expect(loaded.yi_hub_relay).toBe(true)
+      expect(loaded.yi_hands).toEqual([{ handId: 'office', authToken: 't'.repeat(16) }])
+      expect(loaded.yi_reconnect_grace_ms).toBe(0)
+      expect(loaded.hub_ha).toEqual({ role: 'standby', initialEpoch: 2, appTakeoverMs: 90_000 })
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+  it('Wave 4A-1:yi_brain.quiet 存了读得回来;没写就没有这个键;写坏了只丢 quiet、凭据留着', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yi-cfg-'))
+    try {
+      const brain = { relay: { relayUrl: 'wss://relay.example', hubDaemonId: 'hub-1' }, handId: 'home', authToken: 'k'.repeat(16), quiet: true }
+      saveAgentConfig(dir, { provider: 'claude', dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false, yi_brain: brain })
+      expect(loadAgentConfig(dir).yi_brain).toEqual(brain)
+      expect(JSON.parse(readFileSync(join(dir, 'agent-config.json'), 'utf8')).yi_brain.quiet).toBe(true)
+      saveAgentConfig(dir, loadAgentConfig(dir))
+      expect(loadAgentConfig(dir).yi_brain).toEqual(brain)
+
+      saveAgentConfig(dir, { provider: 'claude', dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false, yi_brain: { ...brain, quiet: false } })
+      expect(loadAgentConfig(dir).yi_brain?.quiet).toBe(false)
+
+      const { quiet: _q, ...plain } = brain
+      saveAgentConfig(dir, { provider: 'claude', dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false, yi_brain: plain })
+      expect('quiet' in loadAgentConfig(dir).yi_brain!).toBe(false)
+
+      writeFileSync(join(dir, 'agent-config.json'), JSON.stringify({ provider: 'claude', yi_brain: { ...plain, quiet: 'yes' } }))
+      const loaded = loadAgentConfig(dir).yi_brain!
+      expect(loaded).toEqual(plain)
+      expect('quiet' in loaded).toBe(false)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+  it('yi_hands 的 name 存了读得回来(trim);写坏的 name 只丢 name、凭据留着', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yi-cfg-'))
+    try {
+      saveAgentConfig(dir, {
+        provider: 'claude', dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false,
+        yi_hub_relay: true,
+        yi_hands: [{ handId: 'home', name: '家里', authToken: 'h'.repeat(16) }, { handId: 'office', authToken: 'o'.repeat(16) }],
+      })
+      expect(loadAgentConfig(dir).yi_hands).toEqual([
+        { handId: 'home', name: '家里', authToken: 'h'.repeat(16) },
+        { handId: 'office', authToken: 'o'.repeat(16) },
+      ])
+      writeFileSync(join(dir, 'agent-config.json'), JSON.stringify({
+        provider: 'claude',
+        yi_hands: [
+          { handId: 'a', name: '  书房  ', authToken: 'a'.repeat(16) },
+          { handId: 'b', name: '   ', authToken: 'b'.repeat(16) },
+          { handId: 'c', name: 'x'.repeat(65), authToken: 'c'.repeat(16) },
+        ],
+      }))
+      const hands = loadAgentConfig(dir).yi_hands!
+      expect(hands).toEqual([
+        { handId: 'a', name: '书房', authToken: 'a'.repeat(16) },
+        { handId: 'b', authToken: 'b'.repeat(16) },
+        { handId: 'c', authToken: 'c'.repeat(16) },
+      ])
+      expect(hands.every(h => h.name !== undefined || !('name' in h))).toBe(true)
+      saveAgentConfig(dir, loadAgentConfig(dir))
+      expect(loadAgentConfig(dir).yi_hands).toEqual(hands)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+  it('Wave 2:yi_brain 既没 url 也没 relay ⇒ 丢掉;坏的 yi_hands 条目 / 坏的 hub_ha ⇒ 丢掉', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yi-cfg-'))
+    try {
+      writeFileSync(join(dir, 'agent-config.json'), JSON.stringify({
+        provider: 'claude',
+        yi_brain: { handId: 'home', authToken: 'k'.repeat(16) },
+        yi_hands: [{ handId: 'ok', authToken: 'x'.repeat(16) }, { handId: 'short', authToken: 'x' }, null],
+        hub_ha: { role: 'boss', initialEpoch: 0 },
+      }))
+      const loaded = loadAgentConfig(dir)
+      expect(loaded.yi_brain).toBeUndefined()
+      expect(loaded.yi_hands).toEqual([{ handId: 'ok', authToken: 'x'.repeat(16) }])
+      expect(loaded.hub_ha).toBeUndefined()
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
+describe('loadAgentConfig preserves continuity_sync', () => {
+  it('round-trips a dir / s3 block through save+load; a malformed block is dropped whole', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'continuity-cfg-'))
+    try {
+      const s3 = { clusterId: 'home', intervalMinutes: 30, includeClusterIdentity: true, keyFile: 'k.key', target: { kind: 's3' as const, endpoint: 'https://acc.r2.cloudflarestorage.com', bucket: 'b', accessKeyId: 'a', secretAccessKey: 's', prefix: 'p' } }
+      saveAgentConfig(dir, { provider: 'claude', dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false, continuity_sync: s3 })
+      expect(loadAgentConfig(dir).continuity_sync).toEqual(s3)
+      const cfg = loadAgentConfig(dir)
+      saveAgentConfig(dir, { ...cfg, continuity_sync: { clusterId: 'home', target: { kind: 'dir', dirPath: '/mnt/nas' } } })
+      expect(loadAgentConfig(dir).continuity_sync).toEqual({ clusterId: 'home', target: { kind: 'dir', dirPath: '/mnt/nas' } })
+      writeFileSync(join(dir, 'agent-config.json'), JSON.stringify({ provider: 'claude', continuity_sync: { clusterId: 'a/b', target: { kind: 'dir', dirPath: 'x' } } }))
+      expect(loadAgentConfig(dir).continuity_sync).toBeUndefined()
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
 })
 
 describe('makeMtimeCachedConfigReader', () => {
@@ -1106,4 +1209,139 @@ it('round-trips per-version checkup hard limits and rejects invalid limits',()=>
     expect(loadAgentConfig(dir).checkup).toEqual(settings)
     for(const value of [0,-1,1.5,Infinity])expect(()=>parseAgentConfig({...config,checkup:{short:{maxOutputTokens:value}}})).toThrow()
   }finally{rmSync(dir,{recursive:true,force:true})}
+})
+
+describe('saveAgentConfig — preserves unknown top-level keys (2026-12-06)', () => {
+  const base: AgentConfig = { provider: 'claude', dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false }
+
+  it('keeps keys this build does not model across load → save', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-config-unknown-'))
+    try {
+      const p = join(dir, 'agent-config.json')
+      writeFileSync(p, JSON.stringify({ provider: 'codex', future_feature: { on: true, n: 3 }, plugin_x_token_hint: 'abc' }))
+      const cfg = loadAgentConfig(dir)
+      expect('future_feature' in cfg).toBe(false)
+      saveAgentConfig(dir, { ...cfg, bot_name: '小希' })
+      const raw = JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>
+      expect(raw.future_feature).toEqual({ on: true, n: 3 })
+      expect(raw.plugin_x_token_hint).toBe('abc')
+      expect(raw.provider).toBe('codex')
+      expect(raw.bot_name).toBe('小希')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('config is authoritative for known keys: absent ⇒ removed (model, *Model pins, hub_ha, continuity_sync …)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-config-known-'))
+    try {
+      const p = join(dir, 'agent-config.json')
+      writeFileSync(p, JSON.stringify({
+        provider: 'claude', model: 'claude-opus-4-7', codexModel: 'gpt-5', agyModel: 'g', openaiEvalModel: 'e',
+        hub_ha: { role: 'standby', initialEpoch: 2 },
+        continuity_sync: { clusterId: 'c1', target: { kind: 'dir', dirPath: '/x' } },
+        yi_hands: [{ handId: 'h', authToken: 'x'.repeat(16) }], self_agent_id: 'me', keep_me: 1,
+      }))
+      saveAgentConfig(dir, base)
+      const raw = JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>
+      for (const k of ['model', 'codexModel', 'agyModel', 'openaiEvalModel', 'hub_ha', 'continuity_sync', 'yi_hands', 'self_agent_id']) {
+        expect(k in raw, k).toBe(false)
+      }
+      expect(raw.keep_me).toBe(1)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('a known key explicitly set to undefined (withModelForProvider clearing a pin) is removed, not preserved', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-config-undef-'))
+    try {
+      const p = join(dir, 'agent-config.json')
+      writeFileSync(p, JSON.stringify({ ...base, claudeModel: 'opus' }))
+      saveAgentConfig(dir, withModelForProvider(loadAgentConfig(dir), 'claude', undefined))
+      expect('claudeModel' in (JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>)).toBe(false)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('KNOWN_AGENT_CONFIG_KEYS covers every executor model field and the cluster keys', () => {
+    for (const id of PROVIDER_IDS) {
+      const field = EXECUTOR_FACTS[id].modelField
+      expect(KNOWN_AGENT_CONFIG_KEYS.has(field), `${id} → ${field}`).toBe(true)
+    }
+    for (const k of [
+      'provider', 'model', 'claudeModel', 'codexModel', 'cursorModel', 'grokModel', 'openaiModel', 'geminiModel', 'agyModel',
+      'dangerouslySkipPermissions', 'autoStart', 'closeStopsDaemon', 'self_agent_id', 'knowledge_enabled', 'social_enabled',
+      'mailbox_relays', 'a2a_agents', 'a2a_server', 'a2a_listen', 'yi_hub_listen', 'yi_hub_relay', 'yi_hands',
+      'yi_brain', 'yi_reconnect_grace_ms', 'remote_tunnel', 'remote_relay_url', 'relay_v2_url', 'self_change', 'forward_budget',
+      'continuity_sync', 'hub_ha',
+    ]) expect(KNOWN_AGENT_CONFIG_KEYS.has(k), k).toBe(true)
+    // Every key the zod schema knows is one save owns.
+    for (const k of Object.keys(parseAgentConfig({}))) expect(KNOWN_AGENT_CONFIG_KEYS.has(k), k).toBe(true)
+    expect(KNOWN_AGENT_CONFIG_KEYS.has('some_plugin_key')).toBe(false)
+  })
+
+  it('no existing file ⇒ writes config as-is', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-config-fresh-'))
+    try {
+      saveAgentConfig(dir, base)
+      expect(JSON.parse(readFileSync(join(dir, 'agent-config.json'), 'utf8'))).toEqual(base)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
+describe('mergeRestoredAgentConfig — machine-local keys survive a continuity restore', () => {
+  const primary = {
+    provider: 'codex',
+    hub_ha: { role: 'primary', initialEpoch: 5 },
+    continuity_sync: { clusterId: 'c1', target: { kind: 's3', endpoint: 'https://r2', bucket: 'b', accessKeyId: 'a', secretAccessKey: 's' } },
+    yi_hub_listen: { host: '0.0.0.0', port: 9000 },
+    yi_brain: { relay: { relayUrl: 'wss://r', hubDaemonId: 'p' }, handId: 'h1', authToken: 'x'.repeat(16) },
+    self_agent_id: 'primary-bot',
+    yi_hands: [{ handId: 'h2', authToken: 'y'.repeat(16) }],
+    yi_hub_relay: true,
+    relay_v2_url: 'wss://relay.example',
+    remote_tunnel: true,
+  }
+
+  it('exports the machine-local key list', () => {
+    expect([...MACHINE_LOCAL_AGENT_CONFIG_KEYS]).toEqual(['hub_ha', 'continuity_sync', 'yi_hub_listen', 'yi_brain', 'self_agent_id'])
+  })
+
+  it('null local ⇒ incoming copied as-is (fresh machine adopting the cluster)', () => {
+    const out = mergeRestoredAgentConfig(null, primary)
+    expect(out).toEqual(primary)
+    expect(out).not.toBe(primary)
+  })
+
+  it("standby keeps its own hub_ha / continuity_sync / yi_hub_listen / yi_brain / self_agent_id; cluster-shared keys carry over", () => {
+    const standby = {
+      provider: 'claude',
+      hub_ha: { role: 'standby', initialEpoch: 5 },
+      continuity_sync: { clusterId: 'c1', target: { kind: 'dir', dirPath: '/mnt/sync' } },
+      yi_hub_listen: { host: '127.0.0.1', port: 9100 },
+      yi_brain: { url: 'ws://primary', handId: 'h9', authToken: 'z'.repeat(16) },
+      self_agent_id: 'standby-bot',
+    }
+    const out = mergeRestoredAgentConfig(standby, primary)
+    expect(out.hub_ha).toEqual(standby.hub_ha)
+    expect(out.continuity_sync).toEqual(standby.continuity_sync)
+    expect(out.yi_hub_listen).toEqual(standby.yi_hub_listen)
+    expect(out.yi_brain).toEqual(standby.yi_brain)
+    expect(out.self_agent_id).toBe('standby-bot')
+    expect(out.provider).toBe('codex')
+    expect(out.yi_hands).toEqual(primary.yi_hands)
+    expect(out.yi_hub_relay).toBe(true)
+    expect(out.relay_v2_url).toBe('wss://relay.example')
+    expect(out.remote_tunnel).toBe(true)
+  })
+
+  it('machine-local keys absent locally are dropped from the restored config, never adopted from the primary', () => {
+    const out = mergeRestoredAgentConfig({ provider: 'claude' }, primary)
+    for (const k of MACHINE_LOCAL_AGENT_CONFIG_KEYS) expect(k in out, k).toBe(false)
+    expect(out.yi_hands).toEqual(primary.yi_hands)
+  })
+
+  it('does not mutate its inputs', () => {
+    const local = { hub_ha: { role: 'standby', initialEpoch: 1 } }
+    const incoming = { ...primary }
+    mergeRestoredAgentConfig(local, incoming)
+    expect(incoming).toEqual(primary)
+    expect(local).toEqual({ hub_ha: { role: 'standby', initialEpoch: 1 } })
+  })
 })

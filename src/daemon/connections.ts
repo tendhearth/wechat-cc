@@ -33,6 +33,11 @@ export interface ConnectionsDeps {
     detail(id: string): { artifacts: Array<{ name: string; mime: string; createdAt: number }> }
   }
   capabilities?: () => Capability[]
+  /**
+   * 别的电脑(PAI 多机,2026-12):配对过的中继手等,排在本机 'home' 之后。抛错 ⇒ 当没有(只列本机),不让整张卡挂掉。
+   * 只放给人看的字段 —— 令牌之类绝不进来(手机快照原样带着 computers)。
+   */
+  extraComputers?: () => ReadonlyArray<ConnectionsSnapshot['computers'][number]>
   /** How many recent matters get a detail() call for outputs (default 5; the wiring caller passes 3 — cost cap). */
   detailLimit?: number
   now?: () => number
@@ -102,7 +107,13 @@ export function buildConnections(d: ConnectionsDeps): ConnectionsSnapshot {
 
   let capabilities: Capability[] | undefined
   try { capabilities = d.capabilities?.() } catch { capabilities = undefined }
-  return { generatedAt: now, starting: !h, sources, computers: [{ id: 'home', online: true, ...d.computer() }], recent, outputs, ...(capabilities ? { capabilities } : {}) }
+  const computers: ConnectionsSnapshot['computers'] = [{ id: 'home', online: true, ...d.computer() }]
+  try {
+    // 先整份读完再并进来:读到一半抛错也不留半张表。只挑这五个字段(多带的字段不进快照)。
+    const extra = (d.extraComputers?.() ?? []).map(c => ({ id: c.id, label: c.label, online: c.online === true, since: c.since, version: c.version }))
+    computers.push(...extra.filter(c => c.id !== 'home'))
+  } catch { /* 读不到别的电脑:只列本机 */ }
+  return { generatedAt: now, starting: !h, sources, computers, recent, outputs, ...(capabilities ? { capabilities } : {}) }
 }
 
 export function redactConnections(s: ConnectionsSnapshot): ConnectionsSnapshot {

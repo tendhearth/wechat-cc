@@ -43,6 +43,12 @@ export interface PollingDeps {
    * 不再整轮内联,回答一到就放开在等它的那一轮;没消费的照普通消息排队(poll-loop.ts 的 fastLane)。
    */
   consumePermissionAnswer?: (msg: InboundMsg) => boolean | Promise<boolean>
+  /**
+   * 多机 hub 主备(hub-ha)说这台开机时不该拉微信:备机 / fenced(微信在别的机器上),或接管来的主机还在微信接管窗口里
+   * (旧主机可能还活着,ilink 会把会话交给最新那个拉消息的,抢早了就把它挤下线)。true ⇒ 一个账号都不起;
+   * 之后经 `reconcile()`(接管微信面 / 主人 takeover)再起。缺省 ⇒ 照旧。
+   */
+  holdAllAtStartup?: boolean
 }
 
 export interface PollingLifecycle extends Lifecycle {
@@ -79,12 +85,20 @@ export function registerPolling(deps: PollingDeps): PollingLifecycle {
   // activate explicitly via `account takeover` (SIGUSR1 → reconcile), matching
   // the "switch to the machine you're at" model. Single-device accounts
   // (never shared) auto-poll as before.
-  const startupAccounts = deps.accounts.filter(
-    a => !existsSync(join(deps.stateDir, 'accounts', a.id, '.multidevice')),
-  )
-  const heldBack = deps.accounts.length - startupAccounts.length
-  if (heldBack > 0) {
-    deps.log('POLL', `${heldBack} multi-device account(s) in standby at startup — run \`account takeover\` to drive a bot from this machine`)
+  let startupAccounts: IlinkAccount[]
+  if (deps.holdAllAtStartup === true) {
+    startupAccounts = []
+    if (deps.accounts.length > 0) {
+      deps.log('POLL', `holding ${deps.accounts.length} account(s) at startup (hub-ha standby/fenced/awaiting WeChat takeover)`)
+    }
+  } else {
+    startupAccounts = deps.accounts.filter(
+      a => !existsSync(join(deps.stateDir, 'accounts', a.id, '.multidevice')),
+    )
+    const heldBack = deps.accounts.length - startupAccounts.length
+    if (heldBack > 0) {
+      deps.log('POLL', `${heldBack} multi-device account(s) in standby at startup — run \`account takeover\` to drive a bot from this machine`)
+    }
   }
 
   const handle = startLongPollLoops({

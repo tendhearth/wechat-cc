@@ -6,6 +6,7 @@ import { makeFirstTerminalMessageReader } from '../../adapters/store/terminal-st
 import { makePlacesStore } from '../../adapters/store/places-store'
 import { ownerLedgerConversation } from '../../lib/matter-ledger-access'
 import { wrapCheapEvalWithAuthFailCheck } from '../bootstrap/wire-coordinator'
+import { configuredYiHandRecords } from '../bootstrap/wire-yi'
 import { projectActivities } from '../../features/memory'
 import { makeMatterSeen } from '../../adapters/store/matter-seen'
 import { turnJudge } from '../../app/turn-judge'
@@ -81,7 +82,10 @@ import { surfaceOrigin, fileChunkResponse } from '../../features/phone'
 
 export interface DelegateDeps {
   listHands: () => readonly A2AAgentRecord[]
-  hub: Pick<YiHub, 'dispatchTask' | 'isConnected'>
+  /** dispatchByCapability / listHands are optional so a stub hub (no yi configured) still fits. */
+  hub: Pick<YiHub, 'dispatchTask' | 'isConnected'> & Partial<Pick<YiHub, 'dispatchByCapability' | 'listHands'>>
+  /** 乙 zero-VPN relay hands configured on this brain (`yi_hands`): resolved by id or display name. */
+  yiHands?: () => ReadonlyArray<{ id: string; name: string }>
   pushDelegate: (hand: A2AAgentRecord, task: YiDispatch, selfId: string, timeoutMs: number) => Promise<ExecResult>
   selfId: string
   timeoutMs: number
@@ -91,9 +95,26 @@ export { resolveOwnerSessionKey, type OwnerSessionKeyDeps } from './owner-sessio
 
 export function makeDelegateToHand(deps: DelegateDeps) {
   return async (handName: string, task: string): Promise<ExecResult & { knownHands?: string[] }> => {
+    // 「cap:<能力>」⇒ 不点名,交给 hub 按能力 / 座位挑一只连着的手(domain/yi-routing)。
+    if (handName.startsWith('cap:')) {
+      const cap = handName.slice(4).trim()
+      if (cap && deps.hub.dispatchByCapability) {
+        return deps.hub.dispatchByCapability({ requiredCapabilities: [cap], prompt: task }, deps.timeoutMs)
+      }
+    }
+    // 乙 zero-VPN 中继手(yi_hands,按 id 或显示名认),以及 hub 上此刻连着的手(按 handId 认):都走 hub。
+    const relayHands = deps.yiHands?.() ?? []
+    const relayMatch = relayHands.find(h => h.id === handName || h.name === handName)
+    const liveMatch = relayMatch ? undefined : deps.hub.listHands?.().find(h => h.handId === handName)
+    const matchedId = relayMatch?.id ?? liveMatch?.handId
+    if (matchedId !== undefined) return deps.hub.dispatchTask(matchedId, { prompt: task }, deps.timeoutMs)
+
     const hands = deps.listHands().filter(a => a.capabilities?.includes('exec'))
     const hand = hands.find(a => a.id === handName || a.name === handName)
-    if (!hand) return { ok: false, reason: 'unknown_hand', knownHands: hands.map(a => a.name || a.id) }
+    if (!hand) {
+      const known = [...hands.map(a => a.name || a.id), ...relayHands.map(h => h.name || h.id)]
+      return { ok: false, reason: 'unknown_hand', knownHands: [...new Set(known)] }
+    }
     // **不指定 peer**:哪个 agent 跑在那台机器上,只有那台机器知道。
     // 2026-09-02 真机实验:一台只跑 openai-compatible(Kimi)、没装 claude
     // CLI 的机器配成 hand 之后,委派永远失败,因为这里替它选了 claude ——
@@ -392,19 +413,30 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     // matchDelegate。id 和 name 都给,两种叫法都能触发。
     knownHandNames: () => {
       const a2a = boot.a2aDeps
-      if (!a2a) return []
-      try {
-        return a2a.registry.list()
-          .filter(h => h.capabilities?.includes('exec'))
-          .flatMap(h => (h.name && h.name !== h.id ? [h.id, h.name] : [h.id]))
-      } catch { return [] }
+      const names: string[] = []
+      if (a2a) {
+        try {
+          names.push(...a2a.registry.list()
+            .filter(h => h.capabilities?.includes('exec'))
+            .flatMap(h => (h.name && h.name !== h.id ? [h.id, h.name] : [h.id])))
+        } catch { /* 列不出 a2a 手不连累中继手 */ }
+      }
+      // 乙 zero-VPN 中继手(yi_hands):有 hub 才派得出去,才算「认得的手」。
+      if (boot.yiHub) {
+        try {
+          names.push(...configuredYiHandRecords(loadAgentConfig(stateDir))
+            .flatMap(h => (h.name !== h.id ? [h.id, h.name] : [h.id])))
+        } catch { /* 同上 */ }
+      }
+      return [...new Set(names)]
     },
     // Delegate a task to a registered "hand" (another machine running wechat-cc
     // with A2A exec). Resolves the hand by id or name, routes ws hands through
     // the hub and push hands via HTTP /a2a/exec (one-brain-many-hands).
     delegateToHand: async (handName, task) => {
       const a2a = boot.a2aDeps
-      if (!a2a) return { ok: false as const, reason: 'A2A 未启用(agent-config 没配 a2a_listen / 没注册手)' }
+      const yiHub = boot.yiHub
+      if (!a2a && !yiHub) return { ok: false as const, reason: 'A2A 未启用(agent-config 没配 a2a_listen / 没注册手)' }
       // T2 review finding (split identity) — this used to independently
       // resolve `process.env.WECHAT_A2A_SELF_ID || 'wechat-cc'`, so a
       // slug-minting daemon (spec §2) broadcast one identity via
@@ -413,15 +445,17 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
       // every outbound seam — see Bootstrap['selfId']'s doc comment.
       const selfId = boot.selfId
       const timeoutMs = Number(process.env.WECHAT_A2A_EXEC_TIMEOUT_MS) || DEFAULT_DELEGATE_TIMEOUT_MS
-      // Stub hub: when Part B hasn't wired yiHub yet, ws hands fall back to
+      // Stub hub: when yi isn't configured (no yiHub), ws hands fall back to
       // a graceful offline error rather than crashing.
       const stubHub: Pick<YiHub, 'dispatchTask' | 'isConnected'> = {
         dispatchTask: () => Promise.resolve({ ok: false, reason: 'ws_hub_unavailable' }),
         isConnected: () => false,
       }
-      const hub = (boot as { yiHub?: Pick<YiHub, 'dispatchTask' | 'isConnected'> }).yiHub ?? stubHub
+      const hub = yiHub ?? stubHub
       return makeDelegateToHand({
-        listHands: () => a2a.registry.list(),
+        listHands: () => a2a?.registry.list() ?? [],
+        // 乙 zero-VPN:`hand relay-invite` 写进 yi_hands 的中继手 —— 现读配置,新配的不用重启就认得。
+        yiHands: () => configuredYiHandRecords(loadAgentConfig(stateDir)),
         hub,
         pushDelegate: async (hand, dispatch, sid, tms) => {
           const { delegateToHand: doDelegate } = await import('../../app/a2a-delegate')
@@ -574,6 +608,10 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     opts, account: opts.account, stateDir, db, boot, ilink, log, chatPrefs, messagesStore,
     ownerChatId, matterActivity, companionConverse, mattersService, roster, memoryNightly, speech,
     ...(opts.proposals ? { proposals: opts.proposals } : {}),
+    ...(opts.hubHa ? { hubHa: opts.hubHa } : {}),
+    ...(opts.continuity ? { continuity: opts.continuity } : {}),
+    latePolling: () => late.polling(),
+    ...(opts.requestRestart ? { requestRestart: opts.requestRestart } : {}),
   })
   phoneJoin = phone.phoneJoin
   phoneDevices.current = () => phone.settingsPanel.phoneDevices().length

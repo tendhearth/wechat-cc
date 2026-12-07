@@ -185,15 +185,18 @@ More subcommands (each has its own --help):
   wechat-cc avatar info|set|remove  Avatar metadata + binary (per chat / bot / user key)
   wechat-cc backup create|list|restore  备份/恢复不可再生数据(记忆、事实库、配置)
   wechat-cc cli status|upgrade|rollback  外部 agent CLI(claude/codex/cursor/agy)版本与自动升级
+  wechat-cc cluster status|setup-primary|setup-standby|reset-fenced|sync-now|pull-latest|doctor  多机 Hub 主备 + 加密延续同步(目录 / R2 / S3)
   wechat-cc connection probe        Inspect this machine's WeChat connection
   wechat-cc conversations list      Per-chat conversation modes (RFC 03)
   wechat-cc dialogue <timeline|threads|search|thread-detail|backfill|lock|unlock>
   wechat-cc dialogue cleanup-topic-noise --db <file> --chat-id <id> [--apply|--rollback --journal <file>]  默认只预览,标错可回滚
   wechat-cc guard status|enable|disable  Network-guard config + live probe
   wechat-cc hand add|accept|invite|join|list|ping  一个大脑多手: hand invite → hand join <code>
+  wechat-cc hand relay-invite|relay-join|revoke|quiet-macos  零 VPN 经中继配对算力手 / 吊销 / macOS 静默手
   wechat-cc license status|activate|deactivate  Manage the Pro license
   wechat-cc mode set …              Conversation mode management (via running daemon)
   wechat-cc rules list|add|rm|enable|disable|review  放行规则:哪些权限请求 CC 可以替你批
+  wechat-cc skills list|import|sync|remove  主权技能库(SKILL.md):导入、投射到 ~/.agents/skills 与 ~/.claude/skills
   wechat-cc jobs list|add|rm|pause|resume  定时任务(同微信「定时」;只读,没新东西不吭声)
   wechat-cc pair [<6-digit code>]   配对码 — 和朋友的 bot 建边(需运行中的 daemon)
   wechat-cc install-progress        Read service-install progress (JSON; desktop wizard polls it)

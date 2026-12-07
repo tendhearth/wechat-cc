@@ -16,6 +16,10 @@ import type { AccountJoinPort } from '../../features/account'
 import { onWriteHint } from '../../lib/write-hints'
 import { loadAgentConfig } from '../../lib/agent-config'
 import type { Bootstrap } from '../bootstrap'
+import { configuredYiHands } from '../bootstrap/wire-yi'
+import { attachYiHandStream } from '../yi-stream-transport'
+import type { HubHaRuntime } from '../hub-ha'
+import type { ContinuityService } from '../../features/continuity'
 import type { WechatSend } from '../../ports/wechat'
 import type { ChatPrefsStore } from '../chat-prefs'
 import type { makeMessagesStore } from '../../lib/messages-store'
@@ -59,6 +63,14 @@ export interface WirePhoneDeps {
   speech: Pick<import('../speech/policy').SpeechPolicy, 'ask' | 'expired' | 'onFlush'>
   /** 一件事的提议按人在哪选通道(S3b,speech/matter-proposals.ts)。缺省 ⇒ 照旧直接推 App。 */
   proposals?: import('./pipeline-deps-opts').PipelineDepsOpts['proposals']
+  /** 多机 Hub 主备世代仲裁(Wave 2,可选)。 */
+  hubHa?: HubHaRuntime
+  /** 主权延续加密快照同步(Wave 2,可选)。 */
+  continuity?: ContinuityService
+  /** 晚绑定的微信长轮询生命周期(Wave 3.5:fenced 停拉、微信面接管时 reconcile 开拉)。 */
+  latePolling?: () => import('../polling-lifecycle').PollingLifecycle | null
+  /** 触发优雅重启(Wave 3.5:备机暂存快照后重启,在 openDb 之前干净恢复)。 */
+  requestRestart?: (reason: string) => void
 }
 
 export function wirePhone(d: WirePhoneDeps) {
@@ -165,7 +177,7 @@ if (phoneOwner) {
 let phoneJoin: import('../../features/phone').PhoneJoin | null = null
 const settingsPanel = wireSettingsPanel({
   opts, stateDir, db, boot, ilink, log, chatPrefs, messagesStore, ownerChatId, mattersService, memoryNightly,
-  phone: { remoteCfg, remoteTunnel, push: phonePush, owner: phoneOwner, chat: phoneChat, joinApprovals: () => phoneJoin?.approvals },
+  phone: { remoteCfg, remoteTunnel, push: phonePush, owner: phoneOwner, chat: phoneChat, joinApprovals: () => phoneJoin?.approvals, ...(d.hubHa ? { hubHa: d.hubHa } : {}), ...(d.continuity ? { continuity: d.continuity } : {}) },
 })
 late.panel = settingsPanel
 phoneJoin = relay && d.account?.enabled && phoneJoinRelaySupported(relay.daemonUrl, UNDER_TEST_RUNNER)
@@ -229,10 +241,44 @@ if (relay) {
       daemonId: relay.identity.id,
       relayUrl: relay.daemonUrl,
       login: relay.identity,
+      ...(d.hubHa ? { loginOpts: () => d.hubHa!.loginOpts() } : {}),
+      ...(boot.yiHub ? {
+        knownHands: () => configuredYiHands(loadAgentConfig(stateDir)),
+        onYiHandStream: (handId, stream) => { attachYiHandStream(boot.yiHub!, handId, stream) },
+      } : {}),
       ...(phoneJoin ? { phoneJoin } : {}),
       onLogin: () => phonePush?.resync(),
-      onControl: (m) => phonePush?.onControl(m),
+      onControl: (m) => {
+        phonePush?.onControl(m)
+        d.hubHa?.onRelayControl(m)
+      },
     })
+    if (d.hubHa) {
+      d.hubHa.bindHooks({
+        stopPrimaryDuties: async () => {
+          d.continuity?.setPublishingEnabled(false)
+          await d.latePolling?.()?.stop()
+        },
+        restoreLatestSnapshot: async (nextEpoch) => {
+          if (d.continuity) {
+            await d.continuity.stageLatestForPromotion(nextEpoch)
+          }
+        },
+        promoteAppSurface: async () => {
+          if (d.continuity?.hasPendingRestore() && d.requestRestart) {
+            d.requestRestart('hub-ha-promote')
+            return
+          }
+          d.continuity?.setPublishingEnabled(true)
+          v2Tunnel?.stop()
+          v2Tunnel?.start()
+        },
+        promoteWechatSurface: async () => {
+          await d.latePolling?.()?.reconcile()
+          log('HUB-HA', 'WeChat surface promoted on standby hub — polling started')
+        },
+      })
+    }
     v2Tunnel.start()
     phoneLc.add('v2-tunnel', () => v2Tunnel?.stop())
     if (phonePush && opts.workbench) {

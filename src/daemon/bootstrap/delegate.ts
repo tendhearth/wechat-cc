@@ -17,12 +17,13 @@ import { createCodexChatProvider } from '../../adapters/executors/codex/codex-ch
 import { createOpenAiAgentProvider } from '../../adapters/executors/openai/openai-agent-provider'
 import { createApiModel } from '../../adapters/executors/openai/api-model'
 import { createMcpToolBridge } from '../../adapters/executors/openai/openai-mcp-bridge'
-import { collectTurn, type AgentProvider } from '../../ports/agent-provider'
+import { collectTurn, type AgentEvent, type AgentProvider } from '../../ports/agent-provider'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import { executorCredential, executorMissingConfig } from '../../lib/executor-detect'
 import type { ProviderId } from '../../domain/conversation'
 import { loadAgentConfig, modelForProvider } from '../../lib/agent-config'
 import { TIER_PROFILES, type TierProfile } from '../../domain/user-tier'
+import { QUIET_SUBPROCESS_ENV } from '../../lib/macos-quiet'
 
 export interface DelegateBuildDeps {
   /** State dir — used as the default cwd when caller doesn't pass one. */
@@ -68,6 +69,115 @@ export interface DelegateBuildDeps {
   holdBusy?: (label: string) => () => void
   /** 诊断采集(可选):一次 one-shot delegate 失败时交出真实形状。 */
   onProviderFailure?: (info: { provider: string; op: 'delegate'; errorCode: string | null; message: string }) => void
+  /**
+   * 静音后台手(Wave 4A-1):委派子进程走非交互环境({@link QUIET_SUBPROCESS_ENV}:要密码 ⇒ 立刻失败,不弹窗挂着)。
+   * 不给 ⇒ 跟着 agent-config 的 `yi_brain.quiet === true`。
+   *
+   * 只接到 claude 的 delegate:codex(CodexChatProviderOptions)和 openai(OpenAiAgentProviderOptions)的工厂都没有
+   * env 选项 —— codex 子进程的环境在 provider 里由 sessionSubprocessEnv() 定,openai 是进程内的 HTTP 调用。
+   */
+  quietSubprocess?: boolean
+}
+
+/**
+ * delegate 的 claude Options(纯函数,便于断言)。`quiet` ⇒ 子进程环境 = daemon 的环境 + QUIET_SUBPROCESS_ENV。
+ * 不 quiet ⇒ 不写 env(SDK 照旧继承 process.env,跟以前一字不差)。
+ */
+export function delegateClaudeOptions(input: { path: string; claudeModel?: string; claudeBin?: string; quiet: boolean }): Options {
+  return {
+    cwd: input.path,
+    ...(input.claudeModel ? { model: input.claudeModel } : {}),
+    // Plain claude_code preset — no wechat-specific append. Peer
+    // doesn't see wechat conversation history; it's a clean slate.
+    systemPrompt: { type: 'preset', preset: 'claude_code' },
+    // Same rationale as bootstrap/index.ts: don't inherit user-global
+    // ~/.claude/settings.json into the daemon-spawned subprocess.
+    settingSources: ['project', 'local'],
+    // Safer than bypassPermissions: delegate is read-mostly. Skip
+    // the permission relay too — there's no human to ask, and
+    // delegated peers shouldn't be writing to disk anyway.
+    permissionMode: 'default',
+    ...(input.claudeBin ? { pathToClaudeCodeExecutable: input.claudeBin } : {}),
+    ...(input.quiet ? { env: { ...process.env, ...QUIET_SUBPROCESS_ENV } } : {}),
+  }
+}
+
+/** One live progress note from a delegated run (mapped 1:1 onto a 乙 `task/progress` by wire-yi). */
+export interface DelegateProgressEvent { kind: 'step' | 'artifact'; summary: string }
+export interface DelegateDispatchOpts {
+  /** Called synchronously while the turn streams; a throw is swallowed (never breaks the run). */
+  onProgress?: (ev: DelegateProgressEvent) => void
+}
+
+/** Cap on one progress summary, in UTF-16 chars (ellipsis included). */
+export const DELEGATE_PROGRESS_MAX_CHARS = 160
+/** At most one progress note per this window — except when the tool being used changes. */
+export const DELEGATE_PROGRESS_MIN_INTERVAL_MS = 500
+
+/** Whitespace collapsed to single spaces, trimmed, cut to `maxChars` with a trailing `…`. Never splits a surrogate pair. */
+export function clipProgressSummary(text: string, maxChars: number = DELEGATE_PROGRESS_MAX_CHARS): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  const max = Math.max(1, Math.floor(maxChars))
+  if (flat.length <= max) return flat
+  let cut = max - 1
+  if (cut > 0 && (flat.charCodeAt(cut - 1) & 0xfc00) === 0xd800) cut--
+  return `${flat.slice(0, cut)}…`
+}
+
+export interface DelegateProgressTapOpts {
+  now?: () => number
+  minIntervalMs?: number
+  maxChars?: number
+}
+
+/**
+ * Turns a delegated turn's AgentEvent stream into concise, throttled progress notes (fed via collectTurn's
+ * `onEvent`, so the turn aggregation itself is untouched):
+ *  - `tool_call` ⇒ `tool: <name>` (`edit: <name>` as kind `artifact` when the activity is a file edit). Only the
+ *    tool NAME — never its input / activity label (paths, commands, search terms stay on the hand, same rule as
+ *    TurnSummary.toolCalls). A tool different from the previous one is always reported, even inside the window;
+ *  - `text` ⇒ the assistant's current message (streamed `append` deltas of one item accumulate) as a `step`;
+ *  - everything else (init / result / error) is not progress — the final result travels in the task response.
+ * Throttle: at most one note per `minIntervalMs` (tool changes excepted); an identical consecutive note is dropped.
+ * A throwing `onProgress` is swallowed.
+ */
+export function makeDelegateProgressTap(
+  onProgress: (ev: DelegateProgressEvent) => void,
+  opts: DelegateProgressTapOpts = {},
+): (ev: AgentEvent) => void {
+  const now = opts.now ?? (() => Date.now())
+  const minIntervalMs = Math.max(0, opts.minIntervalMs ?? DELEGATE_PROGRESS_MIN_INTERVAL_MS)
+  const maxChars = opts.maxChars ?? DELEGATE_PROGRESS_MAX_CHARS
+  let lastAt = Number.NEGATIVE_INFINITY
+  let lastSummary: string | undefined
+  let lastTool: string | undefined
+  let text = ''
+  let textItem: string | undefined
+
+  const emit = (ev: DelegateProgressEvent, force: boolean): void => {
+    if (ev.summary === '' || ev.summary === lastSummary) return
+    const t = now()
+    if (!force && t - lastAt < minIntervalMs) return
+    lastAt = t
+    lastSummary = ev.summary
+    try { onProgress(ev) } catch { /* a progress sink must never break the delegated run */ }
+  }
+
+  return (ev) => {
+    if (ev.kind === 'tool_call') {
+      const name = ev.server ? `${ev.server}/${ev.tool}` : ev.tool
+      const changed = name !== lastTool
+      lastTool = name
+      text = ''
+      textItem = undefined
+      const edit = ev.activity?.type === 'edit'
+      emit({ kind: edit ? 'artifact' : 'step', summary: clipProgressSummary(`${edit ? 'edit' : 'tool'}: ${name}`, maxChars) }, changed)
+    } else if (ev.kind === 'text') {
+      text = ev.textMode === 'append' && ev.itemId === textItem ? text + ev.text : ev.text
+      textItem = ev.itemId
+      emit({ kind: 'step', summary: clipProgressSummary(text, maxChars) }, false)
+    }
+  }
 }
 
 export type DelegateDispatch = (
@@ -82,6 +192,8 @@ export type DelegateDispatch = (
   peer: ProviderId | undefined,
   prompt: string,
   cwd?: string,
+  /** 可选(Wave 5B):`onProgress` ⇒ 跑的过程中按节流吐简短进度(见 makeDelegateProgressTap)。3 参调用方不受影响。 */
+  opts?: DelegateDispatchOpts,
 ) =>
   Promise<
     | { ok: true; response: string; num_turns?: number; duration_ms?: number }
@@ -94,25 +206,17 @@ export function buildDelegateDispatch(deps: DelegateBuildDeps): DelegateDispatch
   const claudeModel = modelForProvider(configuredAgent, 'claude')
   const codexModel = modelForProvider(configuredAgent, 'codex') || process.env.CODEX_MODEL
 
+  // 静音后台手:显式给了就听显式的,否则看这只手的配置。
+  const quietSubprocess = deps.quietSubprocess ?? configuredAgent.yi_brain?.quiet === true
+
   const delegateClaude = createClaudeAgentProvider({
-    sdkOptionsForProject: (_alias: string, path: string, _tierProfile: TierProfile, _chatId: string): Options => {
-      const o: Options = {
-        cwd: path,
-        ...(claudeModel ? { model: claudeModel } : {}),
-        // Plain claude_code preset — no wechat-specific append. Peer
-        // doesn't see wechat conversation history; it's a clean slate.
-        systemPrompt: { type: 'preset', preset: 'claude_code' },
-        // Same rationale as bootstrap/index.ts: don't inherit user-global
-        // ~/.claude/settings.json into the daemon-spawned subprocess.
-        settingSources: ['project', 'local'],
-        // Safer than bypassPermissions: delegate is read-mostly. Skip
-        // the permission relay too — there's no human to ask, and
-        // delegated peers shouldn't be writing to disk anyway.
-        permissionMode: 'default',
-        ...(deps.claudeBin ? { pathToClaudeCodeExecutable: deps.claudeBin } : {}),
-      }
-      return o
-    },
+    sdkOptionsForProject: (_alias: string, path: string, _tierProfile: TierProfile, _chatId: string): Options =>
+      delegateClaudeOptions({
+        path,
+        ...(claudeModel ? { claudeModel } : {}),
+        ...(deps.claudeBin ? { claudeBin: deps.claudeBin } : {}),
+        quiet: quietSubprocess,
+      }),
   })
 
   // Bug #86 — mirror the openai branch below: only build the codex delegate
@@ -205,7 +309,7 @@ export function buildDelegateDispatch(deps: DelegateBuildDeps): DelegateDispatch
     return own && built.includes(own) ? [own, ...built.filter(id => id !== own)] : built
   }
 
-  return async function dispatchDelegate(peer, prompt, cwd) {
+  return async function dispatchDelegate(peer, prompt, cwd, opts) {
     const available = availablePeers()
     // peer 省略 ⇒ 用本机自己的默认(配置的 provider 优先,否则任何一个建成的)。
     // 有手总比没手好:配了 agy 但 agy 的 delegate 没建成时,回落到建成的那个,
@@ -262,7 +366,11 @@ export function buildDelegateDispatch(deps: DelegateBuildDeps): DelegateDispatch
           chatId: '_delegate',
         },
       )
-      const result = await collectTurn(session.dispatch(prompt))
+      // Wave 5B:有 onProgress ⇒ 边收边吐进度(collectTurn 的 onEvent 观察者,不改聚合);没有 ⇒ 跟以前一字不差。
+      const onProgress = opts?.onProgress
+      const result = onProgress
+        ? await collectTurn(session.dispatch(prompt), { onEvent: makeDelegateProgressTap(onProgress) })
+        : await collectTurn(session.dispatch(prompt))
       if (result.error) {
         return { ok: false, reason: result.errorCode ? `${result.errorCode}: ${result.error}` : result.error }
       }

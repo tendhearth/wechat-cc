@@ -16,6 +16,7 @@ import { maxDecryptedMtime } from '../../features/companion'
 import { APP_VERSION } from '../../lib/app-version'
 import { loadAgentConfig } from '../../lib/agent-config'
 import { loadCompanionConfig } from '../../lib/companion-config'
+import { configuredYiHandRecords } from '../bootstrap/wire-yi'
 import { ownerModeProvider, resolveOwnerSessionKey } from './owner-session-key'
 
 export interface WireConnectionsDeps {
@@ -55,6 +56,10 @@ const read = cacheConnections(() => buildConnections({
   knowledge: () => ({ enabled: (loadAgentConfig(stateDir) as { knowledge_enabled?: boolean }).knowledge_enabled === true, built: !!boot.knowledge, latestAt: boot.knowledge?.store.latestMessageAtMs() ?? null, syncedAt: boot.knowledge?.store.lastSyncAtMs() ?? null }),
   computer: () => ({ label: computerName ??= localComputerName(), since: startedAt, version: APP_VERSION }),
   detailLimit: 3,
+  // PAI 多机(2026-12):配对过的中继手跟在本机后面。只给 id / 名字 / 在不在线 —— 令牌不出这里。
+  extraComputers: () => configuredYiHandRecords(loadAgentConfig(stateDir)).map(h => ({
+    id: `hand:${h.id}`, label: h.name, online: boot.yiHub?.isConnected(h.id) ?? false, since: null, version: null,
+  })),
   ...(d.workbench ? { workbench: d.workbench.connectionsRead } : {}),
   // 「CC 现在怎么样」(2026-10-06):现有信号拼成四态能力表(capabilities.ts);任何一路读不到就当没有,不让整张卡挂掉。
   capabilities: () => {

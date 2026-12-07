@@ -80,6 +80,35 @@ export function connectionsView(s, opts = {}) {
   }
 }
 
+const REMOTE_PREFIX = 'hand:'
+/** @param {string} id 配对过的远程电脑(CC Hand)在 /v1/connections 里的 id 是 `hand:<编号>`;家里这台是 home。 */
+const isRemoteComputer = id => id.startsWith(REMOTE_PREFIX)
+
+/**
+ * 概览里「电脑」那几行(PAI 多机,2026-12):
+ *   - 只有一台(或没有)⇒ 和以前一模一样:「家里的电脑 · 名字 · 在线」,不加点;
+ *   - 不止一台(家里这台 + 配对过的算力电脑 hand:<id>)⇒ 家里的排第一,每台各带一个在线 / 不在线的点,
+ *     远程那几台标「算力电脑」,没起名字的照写编号。stale ⇒ 点变灰、状态只说「上次所知」(不冒充在线)。
+ * @param {Array<{id:string,label:string,dot:Dot,detail:string}>} computers connectionsView 的 computers
+ * @param {{stale?:boolean}} [opts]
+ * @returns {Array<{id:string,kind:string,name:string,state:string,dot:Dot|null,remote:boolean}>}
+ */
+export function computerRows(computers, opts = {}) {
+  const multi = computers.length > 1
+  const ordered = multi ? [...computers.filter(c => !isRemoteComputer(c.id)), ...computers.filter(c => isRemoteComputer(c.id))] : computers
+  return ordered.map(c => {
+    const remote = multi && isRemoteComputer(c.id)
+    return {
+      id: c.id,
+      kind: remote ? '算力电脑' : '家里的电脑',
+      name: c.label || (isRemoteComputer(c.id) ? c.id.slice(REMOTE_PREFIX.length) : ''),
+      state: opts.stale ? '上次所知' : c.dot === 'ok' ? '在线' : '不在线',
+      dot: multi ? (opts.stale ? /** @type {Dot} */ ('unknown') : c.dot) : null,
+      remote,
+    }
+  })
+}
+
 /** @param {string} tag @param {string} [cls] @param {string} [text] */
 function el(tag, cls, text) {
   const n = document.createElement(tag)
@@ -197,10 +226,14 @@ export function mountNowConnections({ host, call, now = () => Date.now(), openUr
       if (attentionLabel) attentionLabel.textContent = v.headline.text
       if (needsYou) parts.push(needsAttention)
       else if (host.contains(needsAttention) && needsAttention.hasAttribute('open')) diagnostics.setAttribute('open', '')
-      for (const computer of v.computers) {
-        const state = stale ? '上次所知' : computer.dot === 'ok' ? '在线' : '不在线'
-        const online = el('span', 'nc-detail', state)
-        parts.push(overviewRow('nc-computer', '家里的电脑', computer.label, online))
+      for (const computer of computerRows(v.computers, { stale })) {
+        const online = el('span', 'nc-detail', computer.state)
+        const line = overviewRow(computer.remote ? 'nc-computer nc-computer-remote' : 'nc-computer', computer.kind, computer.name, online)
+        if (computer.dot) {
+          line.dataset.computerId = computer.id
+          line.querySelector('.nc-value')?.before(dot(computer.dot))
+        }
+        parts.push(line)
       }
       const brain = data?.brain
       if (brain) {
