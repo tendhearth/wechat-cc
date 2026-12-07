@@ -1,6 +1,6 @@
 # Tendhearth CC — 个人 AI 基础设施（Personal AI Infrastructure）架构规格书
 
-> 日期：2026-12-05 · 基线：`origin/dev` (`8d38f60c4`) · 状态：Wave 1 落地中
+> 日期：2026-12-05（更新于 2026-12-06）· 基线：`origin/dev` (`8d38f60c4`) · 状态：Wave 1–4A 已完成（101 files，全量单测 / 49 项 Repo Guard / 核心 E2E / 5 项目 Typecheck 通过）
 >
 > 本文衔接 [Tendhearth 账号设计稿](2026-11-28-tendhearth-account-design.md)（`account.tendhearth.com` 解决「名片与通讯录」）与 [持续目标设计稿](2026-11-30-standing-goals-design.md)（`standing-goals` 解决后台持续推进），补齐最后两块基础设施拼图：**① 个人记忆与主权资产加密容灾 + 24h 主备 Hub 防脑裂**；**② 乙 v3 跨设备断线自治算力网（零 VPN 门槛）**。
 
@@ -128,7 +128,7 @@
 - **Wave 4A（macOS 静默算力手 + `/set` 图形化多机容灾面板，已完成）**：
   - **macOS 共享机无感静默手**：新增 `src/lib/macos-quiet.ts` 与 `wechat-cc hand quiet-macos [--apply]` / `hand relay-join --quiet`，一键关闭 macOS `CrashReporter` 的 `[Ignore / Report...]` 弹窗（`DialogType=none`）、启动时经 `/usr/sbin/taskpolicy -b` 切入 Darwin Background QoS 不卡前台用户、并在委派子进程中注入 `QUIET_SUBPROCESS_ENV`（`CI=1`、`GIT_TERMINAL_PROMPT=0`、`SSH_ASKPASS=/usr/bin/false` 等）；
   - **`/set` 设置面板与连接卡可视化**：`GET /set/api/state` 与 `POST /set/api/apply` 接入「多机协同与容灾」卡片（主备状态、加密快照时间与一键备份、已配对算力手列表与零 VPN 一键生成 `wcc-hand://` 口令，以及主脑离线时手机远程一键「立即接管微信收发」）；`GET /v1/connections` 的 `computers` 同步展示已配对中继手在线状态。
-- **Wave 4B（真机演练）**：等本机 Claude API 额度用完并换好 `199` 新 IP 后，在 `homes-mac-mini` / `homebot` / `xgz-mini` / `199` 上按一键 CLI 落地验收。
+- **Wave 4B（真机演练）**：在常驻主 Hub + 异地备 Hub / 算力手 + 静默 macOS 编译机上按一键 CLI 落地验收。
 
 ---
 
@@ -136,8 +136,8 @@
 
 ### 7.1 主/备 Hub 初始化与状态检查
 ```bash
-# 主 Hub（例如 homes-mac-mini）
-wechat-cc cluster setup-primary --cluster my-cc-cluster --sync-dir /Volumes/gyg-nas/cc-continuity
+# 主 Hub（例如家里常驻 Mac mini）
+wechat-cc cluster setup-primary --cluster my-cc-cluster --sync-dir /mnt/nas/cc-continuity
 
 # 备 Hub（例如海外 VPS，将主 Hub 的 continuity.key 安全拷贝过去）
 wechat-cc cluster setup-standby --cluster my-cc-cluster --key-file /path/to/continuity.key --sync-dir /path/to/sync
@@ -178,11 +178,25 @@ wechat-cc backup inspect ./epoch-1.wcc-bundle
 wechat-cc backup unseal ./epoch-1.wcc-bundle
 ```
 
+### 7.5 macOS 共享机静默算力手与图形化设置面板
+```bash
+# 检查 / 一键开启 macOS 静默模式（关闭 CrashReporter [Ignore] 弹窗 + 标记 yi_brain.quiet）
+wechat-cc hand quiet-macos
+wechat-cc hand quiet-macos --apply
+
+# 加入共享 Mac 作为静默编译手（自动启用 taskpolicy -b 后台 QoS + 防弹窗子进程环境变量）
+wechat-cc hand relay-join "wcc-hand://v1#..." --capabilities macos,xcode --quiet
+```
+- 打开 `/set` 设置面板即可看到 **「多机协同与容灾」** 卡片：
+  - 局域网内可一键生成零 VPN `wcc-hand://` 配对口令、查看/移除算力手；
+  - 查看主备角色、Epoch、加密延续快照状态与「立即备份一次」；
+  - 主脑失联备机接管 App 面后，手机经中继即可一键点击 **「立即接管微信收发」**（无需苦等 20 分钟）。
+
 ---
 
 ## 8. 底层配置参考（`agent-config.json`）
 
-### 7.1 主 Hub（如 `homes-mac-mini`）
+### 8.1 主 Hub（例如常驻 Mac mini）
 ```json
 {
   "relay_v2_url": "wss://relay.tendhearth.com",
@@ -191,15 +205,15 @@ wechat-cc backup unseal ./epoch-1.wcc-bundle
     "clusterId": "my-cc-cluster",
     "intervalMinutes": 5,
     "includeClusterIdentity": true,
-    "target": { "kind": "dir", "dirPath": "/Volumes/gyg-nas/cc-continuity" }
+    "target": { "kind": "dir", "dirPath": "/mnt/nas/cc-continuity" }
   },
   "yi_hub_relay": true,
   "yi_reconnect_grace_ms": 120000,
-  "yi_hands": [{ "handId": "vps-overseas", "authToken": "<32+字符随机密钥>" }]
+  "yi_hands": [{ "handId": "vps-overseas", "name": "海外机", "authToken": "<32+字符随机密钥>" }]
 }
 ```
 
-### 7.2 备 Hub（如海外 VPS）
+### 8.2 备 Hub（例如海外 VPS）
 ```json
 {
   "relay_v2_url": "wss://relay.tendhearth.com",
@@ -212,14 +226,15 @@ wechat-cc backup unseal ./epoch-1.wcc-bundle
 }
 ```
 
-### 7.3 远端算力节点 Hand（零 VPN / 零公网端口，支持直连优先 + 中继回落）
+### 8.3 远端算力节点 Hand（零 VPN / 零公网端口，支持直连优先 + 中继回落）
 ```json
 {
   "yi_brain": {
     "handId": "vps-overseas",
     "authToken": "<与 Hub 一致的密钥>",
-    "url": "ws://100.73.208.36:18900",
+    "url": "ws://100.x.y.z:18900",
     "relay": { "relayUrl": "wss://relay.tendhearth.com", "hubDaemonId": "r<主Hub的id>" },
+    "quiet": true,
     "capabilities": ["linux", "overseas-coding"],
     "seats": [
       { "seatId": "vps-claude", "provider": "claude", "egressTag": "vps-us-1" },
