@@ -20,11 +20,15 @@
  *  - HAND:`yi_brain` 可以给 `url`(直连 ws)、`relay`(经中继,不开端口、不要 VPN)或两者都给(先直连、连不上走中继);
  *    `capabilities`(缺省 ['exec'])与 `seats` 原样交给 hand,大脑按它们路由。中继那条路由 `parts.startRelayHandClient`
  *    提供(整合时接 createYiResilientHandClient);没提供又只配了 relay ⇒ init 抛 ⇒ yi 降级(看得见,不是悄悄不连)。
+ *
+ * 2026-12 乙 Wave 5B(进度直播):hand 的 onExec 声明两个参数 ⇒ YiHand 把 YiExecContext 交进来,委派的过程
+ * (dispatchDelegate 的 onProgress:用了什么工具、说到哪了,节流、≤160 字)经 emitProgress 变成 `task/progress`
+ * 发给大脑;大脑的 YiHub 把最近 50 条存进环形缓冲(recentProgress)。
  */
 import type { A2ARegistry } from '../../ports/a2a'
 import { createYiHub, type YiHub } from '../../app/yi-hub'
 import { createYiWsServer } from '../yi-ws-server'
-import type { YiHandDeps } from '../../app/yi-hand'
+import type { YiExecContext, YiHandDeps } from '../../app/yi-hand'
 import { isYiPlatform, parseSeatList, type YiSeatDescriptor } from '../../domain/yi-protocol'
 import { isKnownProviderId } from '../../lib/provider-ids'
 import { inspectMacosQuietState, setDarwinBackgroundQos, type MacosQuietDeps } from '../../lib/macos-quiet'
@@ -195,9 +199,13 @@ export function yiModule(
           ...(isYiPlatform(process.platform) ? { platform: process.platform } : {}),
           ...(outboxStore ? { outboxStore } : {}),
           // The routed seat's provider (any known one — openai / gemini / grok … too) wins over the bare peer.
-          onExec: (t: Parameters<YiHandDeps['onExec']>[0]) => {
+          // Two declared params on purpose: YiHand passes its YiExecContext only when `onExec.length >= 2`, and with it
+          // the delegated run's throttled progress streams to the brain as `task/progress` (direct ws or E2E relay).
+          onExec: (t: Parameters<YiHandDeps['onExec']>[0], execCtx?: YiExecContext) => {
             const peer = t.provider && isKnownProviderId(t.provider) ? t.provider : t.peer
-            return parts.dispatchDelegate(peer, t.prompt, t.cwd)
+            return parts.dispatchDelegate(peer, t.prompt, t.cwd, execCtx
+              ? { onProgress: (ev) => execCtx.emitProgress({ kind: ev.kind, summary: ev.summary }) }
+              : undefined)
           },
         }
         if (relay && parts.startRelayHandClient) {

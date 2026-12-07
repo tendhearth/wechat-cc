@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createYiHub, type YiHub } from './yi-hub'
+import { createYiHub, YI_HUB_PROGRESS_BUFFER_SIZE, YI_HUB_PROGRESS_SUMMARY_MAX_CHARS, type YiHub } from './yi-hub'
 import { createYiHand, utf8ByteLength, type YiHand } from './yi-hand'
 import { parseMessage, parseReconcileInfo, buildResponse, buildNotification, buildError } from '../domain/yi-protocol'
 import { PROVIDER_IDS } from '../lib/provider-ids'
@@ -255,6 +255,131 @@ describe('yi-hub v3 — progress', () => {
     expect(events).toHaveLength(1)
     hub.onMessage('home', buildResponse(id, { taskId, ok: true, response: 'ok' }))
     await p
+  })
+})
+
+describe('yi-hub Wave 5B — recentProgress ring buffer', () => {
+  const progress = (taskId: string, seq: number, summary: string, kind = 'step') =>
+    buildNotification('task/progress', { taskId, seq, kind, summary })
+
+  it('records accepted progress newest-first with the hub clock; skips spoofed / malformed / unowned frames', async () => {
+    let t = 1_000
+    const hub = createYiHub({ now: () => t })
+    const home = fakeHand(hub, 'home')
+    fakeHand(hub, 'evil')
+    expect(hub.recentProgress()).toEqual([])
+    const p = hub.dispatchTask('home', { prompt: 'x' }, 60_000)
+    const { id, params: { taskId } } = home.dispatches()[0]!
+    hub.onMessage('home', progress(taskId, 1, 'tool: Read'))
+    t = 1_500
+    hub.onMessage('home', progress(taskId, 2, 'edit: Write', 'artifact'))
+    hub.onMessage('evil', progress(taskId, 3, 'spoof'))                 // not the owner
+    hub.onMessage('home', progress(taskId, 4, 'bad', 'nonsense'))        // malformed kind
+    hub.onMessage('home', progress('t-unknown', 5, 'stray'))             // not a pending task
+    hub.onMessage('home', 'not json at all')
+    expect(hub.recentProgress()).toEqual([
+      { handId: 'home', taskId, seq: 2, kind: 'artifact', summary: 'edit: Write', at: 1_500 },
+      { handId: 'home', taskId, seq: 1, kind: 'step', summary: 'tool: Read', at: 1_000 },
+    ])
+    hub.onMessage('home', buildResponse(id, { taskId, ok: true, response: 'ok' }))
+    await p
+    // After the task settles further progress for it is no longer owned ⇒ not recorded.
+    hub.onMessage('home', progress(taskId, 6, 'late'))
+    expect(hub.recentProgress()).toHaveLength(2)
+  })
+
+  it(`keeps only the last ${YI_HUB_PROGRESS_BUFFER_SIZE} entries across all hands (oldest evicted first)`, () => {
+    const hub = createYiHub()
+    const a = fakeHand(hub, 'a')
+    const b = fakeHand(hub, 'b')
+    void hub.dispatchTask('a', { prompt: 'x' }, 60_000)
+    void hub.dispatchTask('b', { prompt: 'y' }, 60_000)
+    const ta = a.dispatches()[0]!.params.taskId
+    const tb = b.dispatches()[0]!.params.taskId
+    for (let i = 1; i <= 70; i++) {
+      if (i % 2) hub.onMessage('a', progress(ta, i, `a${i}`))
+      else hub.onMessage('b', progress(tb, i, `b${i}`))
+    }
+    const all = hub.recentProgress()
+    expect(all).toHaveLength(YI_HUB_PROGRESS_BUFFER_SIZE)
+    expect(all[0]!.seq).toBe(70)
+    expect(all.at(-1)!.seq).toBe(70 - YI_HUB_PROGRESS_BUFFER_SIZE + 1)
+    expect(all.map(e => e.seq)).toEqual([...all.map(e => e.seq)].sort((x, y) => y - x))
+    hub.dispose()
+  })
+
+  it('filters by handId and honours limit (floored; ≤ 0 / NaN ⇒ none; larger than the buffer ⇒ all)', () => {
+    const hub = createYiHub()
+    const a = fakeHand(hub, 'a')
+    const b = fakeHand(hub, 'b')
+    void hub.dispatchTask('a', { prompt: 'x' }, 60_000)
+    void hub.dispatchTask('b', { prompt: 'y' }, 60_000)
+    const ta = a.dispatches()[0]!.params.taskId
+    const tb = b.dispatches()[0]!.params.taskId
+    hub.onMessage('a', progress(ta, 1, 'a1'))
+    hub.onMessage('b', progress(tb, 1, 'b1'))
+    hub.onMessage('a', progress(ta, 2, 'a2'))
+    hub.onMessage('b', progress(tb, 2, 'b2'))
+    hub.onMessage('a', progress(ta, 3, 'a3'))
+    expect(hub.recentProgress('a').map(e => e.summary)).toEqual(['a3', 'a2', 'a1'])
+    expect(hub.recentProgress('b').map(e => e.summary)).toEqual(['b2', 'b1'])
+    expect(hub.recentProgress('ghost')).toEqual([])
+    expect(hub.recentProgress(undefined, 2).map(e => e.summary)).toEqual(['a3', 'b2'])
+    expect(hub.recentProgress('a', 2.9).map(e => e.summary)).toEqual(['a3', 'a2'])
+    expect(hub.recentProgress('a', 0)).toEqual([])
+    expect(hub.recentProgress('a', -1)).toEqual([])
+    expect(hub.recentProgress('a', Number.NaN)).toEqual([])
+    expect(hub.recentProgress(undefined, 1_000)).toHaveLength(5)
+    hub.dispose()
+  })
+
+  it('returns copies (mutating them never touches the buffer) and caps oversized summaries; listeners still get the full event', () => {
+    const hub = createYiHub()
+    const a = fakeHand(hub, 'a')
+    void hub.dispatchTask('a', { prompt: 'x' }, 60_000)
+    const ta = a.dispatches()[0]!.params.taskId
+    const live: string[] = []
+    hub.onProgress((_h, ev) => { live.push(ev.summary) })
+    const huge = 'z'.repeat(YI_HUB_PROGRESS_SUMMARY_MAX_CHARS * 3)
+    hub.onMessage('a', progress(ta, 1, huge))
+    expect(live).toEqual([huge])
+    const [entry] = hub.recentProgress('a')
+    expect(entry!.summary).toHaveLength(YI_HUB_PROGRESS_SUMMARY_MAX_CHARS)
+    expect(entry!.summary.endsWith('…')).toBe(true)
+    ;(entry as { summary: string }).summary = 'mutated'
+    expect(hub.recentProgress('a')[0]!.summary).not.toBe('mutated')
+    hub.dispose()
+  })
+
+  it('a throwing progress listener does not stop the entry from being buffered', () => {
+    const hub = createYiHub()
+    const a = fakeHand(hub, 'a')
+    void hub.dispatchTask('a', { prompt: 'x' }, 60_000)
+    hub.onProgress(() => { throw new Error('listener bug') })
+    hub.onMessage('a', progress(a.dispatches()[0]!.params.taskId, 1, 'tool: Bash'))
+    expect(hub.recentProgress('a').map(e => e.summary)).toEqual(['tool: Bash'])
+    hub.dispose()
+  })
+
+  it('Hub ⇄ Hand integration: a two-arg onExec streams emitProgress into the hub buffer before the result settles', async () => {
+    const hub = createYiHub()
+    let resultSeenProgress = -1
+    const hand = createYiHand({
+      handId: 'home', authToken: '', capabilities: ['exec'],
+      onExec: async (_task, ctx) => {
+        ctx!.emitProgress({ kind: 'step', summary: 'tool: Read' })
+        ctx!.emitProgress({ kind: 'artifact', summary: 'edit: Write' })
+        resultSeenProgress = hub.recentProgress('home').length
+        return { ok: true, response: 'done' }
+      },
+    })
+    const toHub = (raw: string) => hub.onMessage('home', raw)
+    hand.setOutbound(toHub)
+    hub.attach('home', (raw) => { void hand.onMessage(raw).then((frames) => frames.forEach(toHub)) })
+    await expect(hub.dispatchTask('home', { prompt: 'go' }, 5_000)).resolves.toEqual({ ok: true, response: 'done' })
+    expect(resultSeenProgress).toBe(2)   // live: buffered while the task was still running
+    expect(hub.recentProgress('home').map(e => [e.seq, e.kind, e.summary])).toEqual([[2, 'artifact', 'edit: Write'], [1, 'step', 'tool: Read']])
+    hub.dispose()
   })
 })
 

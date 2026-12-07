@@ -21,6 +21,8 @@
  *  - `outbox/flush` notifications (a large hand outbox drained in relay-frame-sized
  *    batches after each `task/ack`) settle the owning hand's pending tasks and are
  *    acked, exactly like `completedOutbox` in `initialize`.
+ *  - Wave 5B: every accepted `task/progress` (owning hand, well-formed) also lands in a bounded ring buffer
+ *    (last YI_HUB_PROGRESS_BUFFER_SIZE = 50 entries across all hands) read via `recentProgress` — newest first.
  */
 import {
   buildNotification, buildRequest, isYiErrorKind, parseMessage, parseProgressEvent, parseReconcileInfo,
@@ -50,6 +52,21 @@ export interface YiHubOpts {
 export type YiDispatchByCapability = YiRouteRequest & { prompt: string; cwd?: string }
 export type YiRoutedResult = ExecResult & { handId?: string; seatId?: string }
 
+/** Ring-buffer capacity of `recentProgress` (entries across all hands; oldest evicted first). */
+export const YI_HUB_PROGRESS_BUFFER_SIZE = 50
+/** A buffered summary is cut to this many chars — 50 relay-sized summaries must not pin megabytes. Listeners get the full event. */
+export const YI_HUB_PROGRESS_SUMMARY_MAX_CHARS = 1_000
+
+/** One `task/progress` accepted from the hand that owns the task. `at` = hub clock (`opts.now`) on receipt. */
+export interface YiHubProgressEntry {
+  handId: string
+  taskId: string
+  seq: number
+  kind: YiProgressEvent['kind']
+  summary: string
+  at: number
+}
+
 export interface YiHub {
   attach(handId: string, send: (raw: string) => void): void
   detach(handId: string, send?: (raw: string) => void): void
@@ -59,6 +76,12 @@ export interface YiHub {
   /** After (re)attach: record what the hand reports in `initialize` and reconcile in-flight tasks. */
   reconcileHand(handId: string, info: YiReconcileInfo): void
   onProgress(cb: (handId: string, ev: YiProgressEvent) => void): () => void
+  /**
+   * Recent accepted `task/progress`, **newest first** (most recent at index 0). `handId` ⇒ only that hand's.
+   * `limit` ⇒ at most that many (floored; ≤ 0 ⇒ none); omitted ⇒ everything buffered (≤ YI_HUB_PROGRESS_BUFFER_SIZE).
+   * Returns fresh copies — mutating them never touches the buffer.
+   */
+  recentProgress(handId?: string, limit?: number): ReadonlyArray<YiHubProgressEntry>
   listHands(): YiHandCandidate[]
   markSeatCooldown(seatId: string, ms?: number): void
   dispatchByCapability(req: YiDispatchByCapability, timeoutMs: number): Promise<YiRoutedResult>
@@ -108,6 +131,8 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
   const pending = new Map<number, Pending>()
   const cooldowns = new Map<string, number>()
   const progressListeners = new Set<(handId: string, ev: YiProgressEvent) => void>()
+  /** Chronological (oldest first); capped at YI_HUB_PROGRESS_BUFFER_SIZE. */
+  const progressLog: YiHubProgressEntry[] = []
   // taskIds must not repeat across brain restarts: a durable hand replays its
   // outbox by taskId, so a reused `t1` would be answered with a stale result.
   const epoch = randomUUID().slice(0, 8)
@@ -185,6 +210,25 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
         settle(id, { ok: false, reason: err instanceof Error ? err.message : String(err) })
       }
     })
+  }
+
+  function recordProgress(handId: string, ev: YiProgressEvent): void {
+    const summary = ev.summary.length > YI_HUB_PROGRESS_SUMMARY_MAX_CHARS
+      ? `${ev.summary.slice(0, YI_HUB_PROGRESS_SUMMARY_MAX_CHARS - 1)}…`
+      : ev.summary
+    progressLog.push({ handId, taskId: ev.taskId, seq: ev.seq, kind: ev.kind, summary, at: now() })
+    if (progressLog.length > YI_HUB_PROGRESS_BUFFER_SIZE) progressLog.splice(0, progressLog.length - YI_HUB_PROGRESS_BUFFER_SIZE)
+  }
+
+  function recentProgress(handId?: string, limit?: number): YiHubProgressEntry[] {
+    const max = limit === undefined ? Number.POSITIVE_INFINITY : Math.floor(limit)
+    const out: YiHubProgressEntry[] = []
+    if (!(max > 0)) return out
+    for (let i = progressLog.length - 1; i >= 0 && out.length < max; i--) {
+      const e = progressLog[i]!
+      if (handId === undefined || e.handId === handId) out.push({ ...e })
+    }
+    return out
   }
 
   function markSeatCooldown(seatId: string, ms?: number): void {
@@ -275,6 +319,7 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
         let owned = false
         for (const p of pending.values()) if (p.handId === handId && p.taskId === ev.taskId) { owned = true; break }
         if (!owned) return
+        recordProgress(handId, ev)
         for (const cb of progressListeners) { try { cb(handId, ev) } catch { /* listener bug must not break the hub */ } }
       } else if (msg.kind === 'notification' && msg.method === 'outbox/flush') {
         // Next batch of a draining outbox. Ownership: only this hand's pending tasks
@@ -290,6 +335,7 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
       progressListeners.add(cb)
       return () => { progressListeners.delete(cb) }
     },
+    recentProgress,
     listHands,
     markSeatCooldown,
     async dispatchByCapability(req, timeoutMs) {
