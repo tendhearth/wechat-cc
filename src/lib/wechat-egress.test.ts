@@ -1,33 +1,38 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { WECHAT_EGRESS_PROXY_ENV, describeWechatEgress, wechatEgressProxy, wechatFetch } from './wechat-egress'
 import { ilinkPost } from './ilink'
 
-// 真 HTTP,不打桩:一台「腾讯」(target)和一台「国内代理」(proxy),都是本机 Bun.serve。
+// 真 HTTP,不打桩:一台「腾讯」(target)和一台「国内代理」(proxy),都是本机 node:http(Bun 和 Node 下都能跑)。
 // 要证明的是:配了代理时请求真的从代理走、代理不通时绝不退回直连。
+// 经代理转发靠 Bun fetch 的 proxy 选项,只在 Bun 下测;Node 下测的是「配了代理就报错、不直连」。
 
-type Server = ReturnType<typeof Bun.serve>
+const isBun = typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined'
 let target: Server
 let proxy: Server
 let targetHits = 0
 let proxySeen: string[] = []
 
-beforeAll(() => {
-  target = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch() { targetHits++; return new Response('direct') } })
-  proxy = Bun.serve({
-    hostname: '127.0.0.1', port: 0,
-    async fetch(req) { proxySeen.push(`${req.method} ${req.url}`); return new Response('via-proxy') },
-  })
+const portOf = (s: Server) => (s.address() as AddressInfo).port
+const listen = (s: Server) => new Promise<void>(r => s.listen(0, '127.0.0.1', () => r()))
+
+beforeAll(async () => {
+  target = createServer((_req, res) => { targetHits++; res.end('direct') })
+  proxy = createServer((req, res) => { proxySeen.push(`${req.method} ${req.url}`); res.end('via-proxy') })
+  await Promise.all([listen(target), listen(proxy)])
 })
-afterAll(() => { target.stop(true); proxy.stop(true) })
+afterAll(() => { target.close(); proxy.close() })
 afterEach(() => { delete process.env[WECHAT_EGRESS_PROXY_ENV]; targetHits = 0; proxySeen = [] })
 
-const targetUrl = () => `http://127.0.0.1:${target.port}/ilink/bot/getupdates`
+const targetUrl = () => `http://127.0.0.1:${portOf(target)}/ilink/bot/getupdates`
 
 /** 一个确定没人听的端口:起一个服务拿到端口再关掉。 */
-function closedPort(): number {
-  const s = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') })
-  const port = s.port!
-  s.stop(true)
+async function closedPort(): Promise<number> {
+  const s = createServer()
+  await listen(s)
+  const port = portOf(s)
+  await new Promise<void>(r => s.close(() => r()))
   return port
 }
 
@@ -56,17 +61,17 @@ describe('wechatFetch(真 HTTP)', () => {
     expect(proxySeen).toEqual([])
   })
 
-  it('配了代理:请求经代理出去,目标机器看不到直连', async () => {
-    process.env[WECHAT_EGRESS_PROXY_ENV] = `http://127.0.0.1:${proxy.port}`
+  it.skipIf(!isBun)('配了代理:请求经代理出去,目标机器看不到直连', async () => {
+    process.env[WECHAT_EGRESS_PROXY_ENV] = `http://127.0.0.1:${portOf(proxy)}`
     const res = await wechatFetch(targetUrl(), { method: 'POST', body: '{}' })
     expect(await res.text()).toBe('via-proxy')
     expect(proxySeen).toHaveLength(1)
-    expect(proxySeen[0]).toContain(`127.0.0.1:${target.port}/ilink/bot/getupdates`)
+    expect(proxySeen[0]).toContain(`127.0.0.1:${portOf(target)}/ilink/bot/getupdates`)
     expect(targetHits).toBe(0)
   })
 
   it('代理连不上:报错,绝不退回直连', async () => {
-    process.env[WECHAT_EGRESS_PROXY_ENV] = `http://127.0.0.1:${closedPort()}`
+    process.env[WECHAT_EGRESS_PROXY_ENV] = `http://127.0.0.1:${await closedPort()}`
     await expect(wechatFetch(targetUrl())).rejects.toThrow()
     expect(targetHits).toBe(0)
   })
@@ -77,12 +82,21 @@ describe('wechatFetch(真 HTTP)', () => {
     expect(targetHits).toBe(0)
   })
 
-  it('ilinkPost 真的走这条出口', async () => {
-    process.env[WECHAT_EGRESS_PROXY_ENV] = `http://127.0.0.1:${proxy.port}`
-    const body = await ilinkPost(`http://127.0.0.1:${target.port}`, 'ilink/bot/getconfig', { a: 1 }, 'tok')
+  it.skipIf(!isBun)('ilinkPost 真的走这条出口', async () => {
+    process.env[WECHAT_EGRESS_PROXY_ENV] = `http://127.0.0.1:${portOf(proxy)}`
+    const body = await ilinkPost(`http://127.0.0.1:${portOf(target)}`, 'ilink/bot/getconfig', { a: 1 }, 'tok')
     expect(body).toBe('via-proxy')
     expect(proxySeen[0]).toMatch(/^POST .*\/ilink\/bot\/getconfig$/)
     expect(targetHits).toBe(0)
+  })
+})
+
+describe('不在 Bun 上(Node 的 fetch 会默默忽略 proxy)', () => {
+  it.skipIf(isBun)('配了代理就报错,目标零直连', async () => {
+    process.env[WECHAT_EGRESS_PROXY_ENV] = `http://127.0.0.1:${portOf(proxy)}`
+    await expect(wechatFetch(targetUrl())).rejects.toThrow(/需要在 Bun 上运行/)
+    expect(targetHits).toBe(0)
+    expect(proxySeen).toEqual([])
   })
 })
 
