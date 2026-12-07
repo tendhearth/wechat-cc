@@ -26,7 +26,7 @@ const targetUrl = () => `http://127.0.0.1:${target.port}/ilink/bot/getupdates`
 /** 一个确定没人听的端口:起一个服务拿到端口再关掉。 */
 function closedPort(): number {
   const s = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') })
-  const port = s.port
+  const port = s.port!
   s.stop(true)
   return port
 }
