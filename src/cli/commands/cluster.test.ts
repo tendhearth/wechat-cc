@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { writeFileAtomic, writeJsonAtomic } from '../../lib/json-file'
 import { readJsonFile } from '../../lib/read-json-file'
 import { createDirSyncTarget, createS3SyncTarget } from '../../adapters/continuity/sync-target'
@@ -373,7 +373,7 @@ function credsFile(dir: string, body: unknown, mode = 0o600): string {
 
 describe('parseSyncTargetArgs', () => {
   it('--sync-dir ⇒ dir 目标;什么都没给 ⇒ undefined', () => {
-    expect(parseSyncTargetArgs({ syncDir: '/mnt/nas/wcc' }, {}, 'linux')).toEqual({ ok: true, value: { kind: 'dir', dirPath: '/mnt/nas/wcc' } })
+    expect(parseSyncTargetArgs({ syncDir: '/mnt/nas/wcc' }, {}, 'linux')).toEqual({ ok: true, value: { kind: 'dir', dirPath: resolve('/mnt/nas/wcc') } })
     expect(parseSyncTargetArgs({}, r2Env, 'linux')).toEqual({ ok: true, value: undefined })
   })
 

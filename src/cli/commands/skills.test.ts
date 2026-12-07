@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { parseArgs } from 'citty'
 import { resolveSyncTargets, runSkillsImport, runSkillsList, runSkillsRemove, runSkillsSync, skillsCmd, type SkillsCliIo } from './skills'
 
@@ -120,8 +120,8 @@ describe('skills sync', () => {
     expect(resolveSyncTargets({ home, cwd, claude: true })).toEqual([join(home, '.claude', 'skills')])
     expect(resolveSyncTargets({ home, cwd, codex: true })).toEqual([join(home, '.agents', 'skills')])
     expect(resolveSyncTargets({ home, cwd, claude: true, codex: true })).toEqual([join(home, '.claude', 'skills'), join(home, '.agents', 'skills')])
-    expect(resolveSyncTargets({ home, cwd, target: '/a, rel/b ,~/c,,/a' })).toEqual(['/a', join(cwd, 'rel', 'b'), join(home, 'c')].map(p => join(p)))
-    expect(resolveSyncTargets({ home, cwd, target: ['/x', '/y'], codex: true })).toEqual([join(home, '.agents', 'skills'), '/x', '/y'].map(p => join(p)))
+    expect(resolveSyncTargets({ home, cwd, target: '/a, rel/b ,~/c,,/a' })).toEqual(['/a', join(cwd, 'rel', 'b'), join(home, 'c')].map(p => resolve(p)))
+    expect(resolveSyncTargets({ home, cwd, target: ['/x', '/y'], codex: true })).toEqual([join(home, '.agents', 'skills'), resolve('/x'), resolve('/y')])
   })
 
   it('defaults to ~/.agents/skills under the given home and never touches unmanaged dirs', async () => {

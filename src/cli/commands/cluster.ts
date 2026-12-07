@@ -164,7 +164,9 @@ function readS3CredsFile(path: string, platform: NodeJS.Platform, warnings: stri
   const id = typeof r.accessKeyId === 'string' ? r.accessKeyId.trim() : ''
   const secret = typeof r.secretAccessKey === 'string' ? r.secretAccessKey.trim() : ''
   if (id === '' || secret === '') return { ok: false, message: `--s3-creds-file 里要有非空的 accessKeyId 和 secretAccessKey:${p}` }
-  if (platform !== 'win32') {
+  // 权限位是这台机器真实文件系统的属性:看真正在跑的系统(process.platform),不看模拟用的 platform 参数。
+  // Windows 上 stat 的 mode 是拼出来的(恒为 0o666),没有意义。
+  if (platform !== 'win32' && process.platform !== 'win32') {
     try { if ((statSync(p).mode & 0o077) !== 0) warnings.push(`${p} 别人也读得到 — chmod 600 它`) } catch { /* 读得出来就够了 */ }
   }
   return { ok: true, value: { accessKeyId: id, secretAccessKey: secret } }
@@ -781,7 +783,7 @@ export async function collectClusterDoctor(o: ClusterDoctorOpts): Promise<Doctor
     let level: DoctorLevel = 'ok'
     let detail = `${keyPath} 合格`
     try { readMasterKeyFile(keyPath) } catch { level = 'fail'; detail = `${keyPath} 不是 32 字节的 base64url 主密钥` }
-    if (level === 'ok' && platform !== 'win32') {
+    if (level === 'ok' && platform !== 'win32' && process.platform !== 'win32') {   // 同 readS3CredsFile:Windows 的 mode 位没有意义
       try {
         const mode = statSync(keyPath).mode & 0o777
         if ((mode & 0o077) !== 0) { level = 'fail'; detail = `${keyPath} 权限是 0${mode.toString(8)},别人也读得到 — chmod 600 它` }
