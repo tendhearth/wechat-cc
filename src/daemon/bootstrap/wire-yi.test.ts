@@ -9,7 +9,8 @@ import { makeFakeSession } from '../../test-support/test-helpers'
 import type { AgentEvent, AgentProvider } from '../../ports/agent-provider'
 import type { YiProgressEvent } from '../../domain/yi-protocol'
 import { startModules } from '../modules/container'
-import { configuredYiHands, configuredYiHandRecords, yiModule, type YiRelayHandStartOpts } from './wire-yi'
+import { configuredYiHands, configuredYiHandRecords, verifyYiHandToken, yiModule, type YiRelayHandStartOpts } from './wire-yi'
+import { saveAgentConfig } from '../../lib/agent-config'
 import type { YiHub } from '../../app/yi-hub'
 import { createYiHub } from '../../app/yi-hub'
 import { createYiWsServer } from '../yi-ws-server'
@@ -387,6 +388,83 @@ describe('yiModule: live task/progress streaming (Wave 5B)', () => {
       await mods.stopAll()
       await server.stop()
       hub.dispose()
+    }
+  })
+})
+
+describe('yiModule: direct rendezvous accepts relay-invited hands (adversarial review 2026-12-06)', () => {
+  const TOKEN = 'relay-invite-token-0123456789'
+
+  it('verifyYiHandToken: A2A bearer OR a live yi_hands credential; wrong / empty / throwing ⇒ false', () => {
+    const a2aRegistry = { verifyBearer: (id: string, tok: string) => (id === 'a2a-hand' && tok === 'a'.repeat(16) ? ({ id } as any) : null) }
+    const relayHands = () => [{ handId: 'mini', token: TOKEN }]
+    expect(verifyYiHandToken('a2a-hand', 'a'.repeat(16), { a2aRegistry, relayHands })).toBe(true)
+    expect(verifyYiHandToken('mini', TOKEN, { a2aRegistry, relayHands })).toBe(true)
+    expect(verifyYiHandToken('mini', `${TOKEN}x`, { a2aRegistry, relayHands })).toBe(false)
+    expect(verifyYiHandToken('other', TOKEN, { a2aRegistry, relayHands })).toBe(false)
+    expect(verifyYiHandToken('mini', '', { a2aRegistry, relayHands: () => [{ handId: 'mini', token: '' }] })).toBe(false)
+    expect(verifyYiHandToken('mini', TOKEN, { a2aRegistry, relayHands: () => { throw new Error('config unreadable') } })).toBe(false)
+  })
+
+  it('`hand relay-invite --direct` hand authenticates on yi_hub_listen with its yi_hands token; a revoke cuts it off', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'wire-yi-direct-'))
+    const probe = createServer()
+    await new Promise<void>(r => probe.listen(0, '127.0.0.1', r))
+    const port = (probe.address() as { port: number }).port
+    await new Promise<void>(r => probe.close(() => r()))
+    saveAgentConfig(stateDir, { yi_hands: [{ handId: 'mini', authToken: TOKEN }] } as any)
+    const cfg = { yi_hub_listen: { host: '127.0.0.1', port }, yi_hands: [{ handId: 'mini', authToken: TOKEN }] }
+    const mods = await startModules([yiModule(cfg as any, { ...parts, stateDir })], { log: () => {} })
+    const hub = mods.provided<YiHub | undefined>('yi')!
+    const prompts: string[] = []
+    try {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}`)
+      await new Promise<void>((r) => { ws.onopen = () => r() })
+      const replies: unknown[] = []
+      ws.onmessage = (ev) => {
+        const m = JSON.parse(String(ev.data))
+        replies.push(m)
+        if (m.method === 'task/dispatch') {
+          prompts.push(m.params.prompt)
+          ws.send(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { taskId: m.params.taskId, ok: true, response: 'ran' } }))
+        }
+      }
+      const closed = new Promise<void>((r) => { ws.onclose = () => r() })
+      ws.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { handId: 'mini', clientName: 'x', capabilities: ['exec'], authToken: TOKEN } }))
+      await new Promise<void>((r, j) => { const t0 = Date.now(); const t = setInterval(() => { if (hub.isConnected('mini')) { clearInterval(t); r() } else if (Date.now() - t0 > 2000) { clearInterval(t); j(new Error(`not attached: ${JSON.stringify(replies)}`)) } }, 5) })
+      await expect(hub.dispatchTask('mini', { prompt: 'p1' }, 3000)).resolves.toEqual({ ok: true, response: 'ran' })
+
+      // Owner revokes it (panel / `hand revoke`): yi_hands is read live, so the open socket is cut on the next frame.
+      saveAgentConfig(stateDir, {} as any)
+      const r2 = await hub.dispatchTask('mini', { prompt: 'p2-after-revoke' }, 3000)
+      expect(r2.ok).toBe(false)
+      await closed
+      expect(prompts).toEqual(['p1'])
+    } finally {
+      await mods.stopAll()
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
+  it('a token that is not in yi_hands (nor A2A) is still refused on the direct path', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'wire-yi-direct-'))
+    const probe = createServer()
+    await new Promise<void>(r => probe.listen(0, '127.0.0.1', r))
+    const port = (probe.address() as { port: number }).port
+    await new Promise<void>(r => probe.close(() => r()))
+    saveAgentConfig(stateDir, { yi_hands: [{ handId: 'mini', authToken: TOKEN }] } as any)
+    const mods = await startModules([yiModule({ yi_hub_listen: { host: '127.0.0.1', port } } as any, { ...parts, stateDir })], { log: () => {} })
+    const hub = mods.provided<YiHub | undefined>('yi')!
+    try {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}`)
+      await new Promise<void>((r) => { ws.onopen = () => r() })
+      const got = new Promise<string>((r) => { ws.onmessage = (ev) => r(String(ev.data)) })
+      ws.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { handId: 'mini', clientName: 'x', capabilities: ['exec'], authToken: 'not-the-token-xxxxxxxx' } }))
+      expect(await got).toContain('unauthorized')
+      expect(hub.isConnected('mini')).toBe(false)
+    } finally {
+      await mods.stopAll()
+      rmSync(stateDir, { recursive: true, force: true })
     }
   })
 })

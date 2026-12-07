@@ -25,7 +25,9 @@
  * (dispatchDelegate 的 onProgress:用了什么工具、说到哪了,节流、≤160 字)经 emitProgress 变成 `task/progress`
  * 发给大脑;大脑的 YiHub 把最近 50 条存进环形缓冲(recentProgress)。
  */
+import { createHash, timingSafeEqual } from 'node:crypto'
 import type { A2ARegistry } from '../../ports/a2a'
+import { loadAgentConfig } from '../../lib/agent-config'
 import { createYiHub, type YiHub } from '../../app/yi-hub'
 import { createYiWsServer } from '../yi-ws-server'
 import type { YiExecContext, YiHandDeps } from '../../app/yi-hand'
@@ -106,6 +108,30 @@ function validYiHandEntries(configuredAgent: unknown): Array<{ handId: string; t
   return out
 }
 
+/** Constant-time string compare (digest first, so unequal lengths don't short-circuit either). */
+function tokenEquals(a: string, b: string): boolean {
+  if (!a || !b) return false
+  return timingSafeEqual(createHash('sha256').update(a, 'utf8').digest(), createHash('sha256').update(b, 'utf8').digest())
+}
+
+/**
+ * BRAIN direct rendezvous (`yi_hub_listen`) auth: a hand may present its A2A bearer (v2 `hand invite`) OR the
+ * relay-invite credential recorded in `yi_hands` (`hand relay-invite --direct …` tells the hand to try this direct
+ * ws first — before this check it was always refused here and, since the socket did open, never fell back to the
+ * relay). `relayHands` is read on every call so a revoke / re-invite bites at once.
+ */
+export function verifyYiHandToken(
+  handId: string,
+  token: string,
+  d: { a2aRegistry: Pick<A2ARegistry, 'verifyBearer'>; relayHands: () => ReadonlyArray<{ handId: string; token: string }> },
+): boolean {
+  if (!handId || !token) return false
+  try { if (d.a2aRegistry.verifyBearer(handId, token)) return true } catch { /* fall through to the relay credentials */ }
+  let hands: ReadonlyArray<{ handId: string; token: string }>
+  try { hands = d.relayHands() } catch { return false }
+  return hands.some(h => h.handId === handId && tokenEquals(h.token, token))
+}
+
 /** HAND: configured capabilities (non-empty strings, deduped); none ⇒ ['exec'] (v2 behaviour). */
 function handCapabilities(raw: unknown): string[] {
   const caps = Array.isArray(raw) ? [...new Set(raw.filter(nonEmpty))] : []
@@ -152,7 +178,12 @@ export function yiModule(
             host: listen.host,
             port: listen.port,
             hub,
-            verify: (id, tok) => !!parts.a2aRegistry.verifyBearer(id, tok),
+            // A2A bearer, or the relay-invite credential in yi_hands (live from disk when we know stateDir, so a
+            // revoke from the panel / CLI takes effect without a restart; the ws server re-checks per frame).
+            verify: (id, tok) => verifyYiHandToken(id, tok, {
+              a2aRegistry: parts.a2aRegistry,
+              relayHands: () => configuredYiHands(parts.stateDir ? loadAgentConfig(parts.stateDir) : configuredAgent),
+            }),
           })
           ctx.own('hub server', () => server.stop())   // 没 start 过也能停(server?.stop())
           // 端口在 init 里就占(跟 A2A 服务、internal-api 一样):占不上 ⇒ 在这里抛 ⇒ 只是 yi 降级。放到 onStart 里抛,

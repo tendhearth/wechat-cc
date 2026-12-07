@@ -320,6 +320,30 @@ describe('乙 v3 over relay v2 — end-to-end encrypted hand stream', () => {
     hub.dispose()
   })
 
+  it('an IDLE hand revoked mid-stream never receives the next prompt (checked before sealing, not only on inbound frames)', async () => {
+    // 手的保活 ping 由中继边缘直接回、到不了大脑:只在收帧时核对,闲着的手被撤后大脑仍会把新任务封进旧流发过去。
+    const pipe = relayPipe()
+    let hands = [{ handId: 'home', token: HAND_TOKEN }]
+    const { hub, tunnel, logs } = brain(pipe, { knownHands: () => hands })
+    const ran: string[] = []
+    const conn = await connectYiHandTransport({ hand: newHand(async (t) => { ran.push(t.prompt); return { ok: true, response: 'ran' } }), openRelay: relayOpen(pipe) })
+    await until(() => hub.isConnected('home'))
+    await expect(hub.dispatchTask('home', { prompt: 'before-revoke' }, 2000)).resolves.toEqual({ ok: true, response: 'ran' })
+    await new Promise(r => setTimeout(r, 30))   // let the task/ack for it drain through the pipe
+    const sealedToHand = pipe.phoneReceived.length
+
+    hands = []   // owner revokes it (panel / `hand revoke`) while it sits idle
+    const p = hub.dispatchTask('home', { prompt: 'SECRET-after-revoke' }, 300)
+    await conn.closed
+    await expect(p).resolves.toMatchObject({ ok: false })
+    expect(ran).toEqual(['before-revoke'])
+    // Nothing sealed went to the hand after the revoke — only the plaintext auth_failed.
+    expect(pipe.phoneReceived.slice(sealedToHand).map(r => JSON.parse(r.raw))).toEqual([{ error: 'auth_failed' }])
+    expect(logs.some(l => l.includes('no longer paired — closing stream'))).toBe(true)
+    tunnel.stop()
+    hub.dispose()
+  })
+
   it('a hand claiming a different handId inside initialize is refused (stream is bound by its token)', async () => {
     const pipe = relayPipe()
     const { hub, tunnel } = brain(pipe)

@@ -1,6 +1,6 @@
 # Tendhearth CC — 个人 AI 基础设施（Personal AI Infrastructure）架构规格书
 
-> 日期：2026-12-05（更新于 2026-12-06）· 基线：`origin/dev` (`8d38f60c4`) · 状态：Wave 1–4A 已完成（101 files，全量单测 / 49 项 Repo Guard / 核心 E2E / 5 项目 Typecheck 通过）
+> 日期：2026-12-05（更新于 2026-12-06）· 基线：`origin/dev` (`8d38f60c4`) · 状态：Wave 1–5 已完成，并通过一轮对抗式安全 / 分布式评审加固（全量单测 / 49 项 Repo Guard / 核心 E2E / Relay / 桌面单测 / depcheck / Typecheck 通过）
 >
 > 本文衔接 [Tendhearth 账号设计稿](2026-11-28-tendhearth-account-design.md)（`account.tendhearth.com` 解决「名片与通讯录」）与 [持续目标设计稿](2026-11-30-standing-goals-design.md)（`standing-goals` 解决后台持续推进），补齐最后两块基础设施拼图：**① 个人记忆与主权资产加密容灾 + 24h 主备 Hub 防脑裂**；**② 乙 v3 跨设备断线自治算力网（零 VPN 门槛）**。
 
@@ -54,7 +54,8 @@
 - **纳入导出**：
   - `wechat-cc.db`（主库：对话、记忆表、事项、事实、定时任务）与 `knowledge/graph.db`（经 `VACUUM INTO` 在线一致性快照）；
   - `memory/` 与 `memory-archive/`；
-  - `CONFIG_JSON_ALLOWLIST` 业务配置；
+  - `CONFIG_JSON_ALLOWLIST` 业务配置（`agent-config.json` 进包前经 `redactAgentConfigForBackup` 剥掉 `continuity_sync.target.secretAccessKey`——普通 `backup create` 的明文 tar.gz 与加密包都不带 R2/S3 secret；普通恢复到同一目标（endpoint + bucket + accessKeyId 一致）时自动沿用本机原 secret，延续恢复本就保留本机 `continuity_sync`）；
+  - `skills/`（主权技能库，Wave 3 起）；
   - **可选集群连续性切片（`includeClusterIdentity: true`）**：`relay-identity.json`、`settings-devices.json`（仅在 AEAD 加密包内显式启用，用于备 Hub 无缝承接已配对手机，免重扫码）。
 - **永久禁止导出（`NEVER_EXPORT_FILES`）**：
   - `daemon.env`（宿主机绑定的模型 API Key / Seat 凭据——防止误迁到异地出口触发封号）；
@@ -93,12 +94,14 @@
 1. **断线宽限期与 Outbox 重放（`yi-hub.ts` / `yi-hand.ts` / `adapters/yi-outbox/`）**：
    - `createYiHub({ reconnectGraceMs })`（默认 `0` 保持老测试兼容；生产配置 `120_000ms`）：Hand 断线后进入宽限期而非立即判 `hand_offline`。
    - Hand 按 `taskId` 幂等去重，将已完结未确认结果持久化到 `<stateDir>/yi-hand-outbox.json`（走 `writeJsonAtomic`）；重连握手携带 `inFlightTaskIds` 与 `completedOutbox`，Hub 收到后直接结算或延长租约并回发 `task/ack`。
-2. **流式进度回传**：Hand 在执行中经 `task/progress` 持续上报 `step / diff / artifact / approval_needed`。
+2. **流式进度回传（Wave 5B 落地）**：Hand 在执行中经 `task/progress` 持续上报 `step / diff / artifact / approval_needed`；委派执行经 `makeDelegateProgressTap` 把 `AgentEvent` 流压成短摘要（工具只报名字、绝不带参数/路径；≤ 160 字；500ms 节流，换工具时立即报），Hub 只接受**拥有该任务**的 Hand 上报的进度，存入 50 条环形缓冲（`recentProgress`，单条摘要 ≤ 1000 字）。
 3. **能力标签与 `CredentialSeat` 出口绑定路由（`src/domain/yi-routing.ts`）**：
    - 按 `requiredCapabilities`（如 `['macos', 'xcode', 'devicekit-ios']`）筛选可用 Hand；
    - 每个 `seatId` 严锁在所属 Hand 及其固定出口；遇到 `auth_error / rate_limited / quota_exceeded` 时对该 Seat 触发冷却，自动切换到同一任务分支上的备用健康 Seat，绝不把原账号挪去异地出口重试。
 4. **传输无关 + 零 VPN 穿透（`src/daemon/yi-stream-transport.ts`）**：
    - 抽象双工帧流 `YiFrameStream`：优先探测直连（LAN / Tailscale WS），不可达时自动经 `@wechat-cc/protocol` v2 加密中继流连接，对普通用户零网络配置要求。
+   - **直连 rendezvous 鉴权（评审加固）**：`yi_hub_listen` 的 `verify` 经 `verifyYiHandToken` 同时接受 A2A bearer 与 `yi_hands` 里的中继邀请凭据（每次现读 `agent-config.json`、常量时间比较）——`hand relay-invite --direct …` 的手先走直连不再被拒后卡死在直连重试。
+5. **撤销即时生效（评审加固）**：吊销 / 换令牌后，Hub 在**每一次发帧之前**（中继流 `tunnel-client` 与直连 `yi-ws-server` 两条路）与每一次收帧时都重新核对凭据；不在册即关流、不再把新任务提示词封进旧流（手的保活 ping 由中继边缘直接回、到不了 Hub，只靠收帧核对会让闲着的已撤销手继续收到任务）。
 
 ---
 
@@ -128,7 +131,16 @@
 - **Wave 4A（macOS 静默算力手 + `/set` 图形化多机容灾面板，已完成）**：
   - **macOS 共享机无感静默手**：新增 `src/lib/macos-quiet.ts` 与 `wechat-cc hand quiet-macos [--apply]` / `hand relay-join --quiet`，一键关闭 macOS `CrashReporter` 的 `[Ignore / Report...]` 弹窗（`DialogType=none`）、启动时经 `/usr/sbin/taskpolicy -b` 切入 Darwin Background QoS 不卡前台用户、并在委派子进程中注入 `QUIET_SUBPROCESS_ENV`（`CI=1`、`GIT_TERMINAL_PROMPT=0`、`SSH_ASKPASS=/usr/bin/false` 等）；
   - **`/set` 设置面板与连接卡可视化**：`GET /set/api/state` 与 `POST /set/api/apply` 接入「多机协同与容灾」卡片（主备状态、加密快照时间与一键备份、已配对算力手列表与零 VPN 一键生成 `wcc-hand://` 口令，以及主脑离线时手机远程一键「立即接管微信收发」）；`GET /v1/connections` 的 `computers` 同步展示已配对中继手在线状态。
-- **Wave 4B（真机演练）**：在常驻主 Hub + 异地备 Hub / 算力手 + 静默 macOS 编译机上按一键 CLI 落地验收。
+- **Wave 5（R2/S3 一键集群、实时进度、多机桌面 UI，已完成）**：
+  - **5A · `cluster` CLI 补齐 R2/S3 与运维三件套**（`src/cli/commands/cluster.ts`）：
+    - `setup-primary` / `setup-standby` 新增 `--s3-endpoint`（只许 `https://`，`http://` 仅限 localhost MinIO；拒绝 userinfo / query / fragment）、`--s3-bucket`、`--s3-region`（缺省 `auto`，适配 Cloudflare R2）、`--s3-prefix`、`--s3-creds-file <json>`；**secret 不收命令行参数**（`ps` 可见 argv），只从凭据文件或 `CONTINUITY_S3_ACCESS_KEY_ID` / `CONTINUITY_S3_SECRET_ACCESS_KEY`（回落 `AWS_*`）读取；所有输出（含 `--json`、错误原文）经 `redactContinuityTarget` / `scrubSecret` 把 secret 显示为 `***`；
+    - `cluster sync-now [--epoch n]`：立即封包推送，**只有主机（或未配 hub_ha 的单机）能推**，备机 / fenced 一律拒绝，防止旧状态覆盖集群最新快照；
+    - `cluster pull-latest [--force]`：daemon 运行中拒绝；拉取最新包后先校验 clusterId / epoch 与指针一致、拒绝纪元回退（`--force` 才允许），保留本机 `hub_ha` / `continuity_sync` 等机器专属配置；
+    - `cluster doctor [--probe] [--json]`：只读体检 `agent-config` schema、`hub-ha-state.json`、延续纪元、`continuity.key`（存在、32 字节、POSIX `0600`）、中继 + `remote_tunnel`、技能库、macOS 静音；`--probe` 再只读拉取同步目标的最新指针，报告最新 epoch 与是否落后本机。
+  - **5B · 实时 `task/progress`**：Hand 侧 `wire-yi` 的 `onExec` 声明第二个参数以接收 `YiExecContext`，把委派过程经 `emitProgress` 直播回 Hub（直连 WS 与 E2E 中继同样适用）；Hub `recentProgress(handId?, limit?)` 新到在前。
+  - **5C · 桌面多电脑与 `/set` 技能库**：桌面 `now-connections.js` 的 `computerRows` 在多于一台时把「家里的电脑」排第一、配对的 `hand:<id>` 标「算力电脑」并各带在线点（离线快照时只说「上次所知」）；`/v1/connections` 的 `extraComputers` 只投影 `id / label / online / since / version` 五个字段。`/set`「多机协同与容灾」新增**主权技能库**（只列 slug / 名字 / 文件数，不带正文）与「同步到本机 CLI」（`sync_skills_vault`，铺到 `~/.agents/skills` 与 `~/.claude/skills`，realpath 防软链绕回库本身，不覆盖无 `.wcc-managed-skill.json` 标记的目录，只回错误码不回本机路径），以及「远程手最近几步」（最近 10 条进度）。`mint_hand_invite` / `revoke_relay_hand` / `sync_skills_vault` 三个操作经隧道（`_via=tunnel`）一律 `lan_only`。
+  - **对抗式评审加固（2026-12-06）**：① R2/S3 secret 不再进入任何备份 / 延续包；② 直连 rendezvous 认 `yi_hands` 凭据，`relay-invite --direct` 的手不再卡死；③ 已吊销 / 换令牌的手在 Hub 发帧前即被切断（中继流与直连两条路），不会再收到新任务提示词。均附回归测试。
+- **Wave 6（真机演练）**：在常驻主 Hub + 异地备 Hub（R2）/ 算力手 + 静默 macOS 编译机上按一键 CLI 落地验收（`cluster doctor --probe` 作为验收入口）。
 
 ---
 
@@ -142,9 +154,21 @@ wechat-cc cluster setup-primary --cluster my-cc-cluster --sync-dir /mnt/nas/cc-c
 # 备 Hub（例如海外 VPS，将主 Hub 的 continuity.key 安全拷贝过去）
 wechat-cc cluster setup-standby --cluster my-cc-cluster --key-file /path/to/continuity.key --sync-dir /path/to/sync
 
+# 用 Cloudflare R2 / S3 作同步目标（secret 只从凭据文件或环境变量读，绝不走命令行参数）
+export CONTINUITY_S3_ACCESS_KEY_ID=...  CONTINUITY_S3_SECRET_ACCESS_KEY=...
+wechat-cc cluster setup-primary --cluster my-cc-cluster \
+  --s3-endpoint https://<account>.r2.cloudflarestorage.com --s3-bucket cc-continuity --s3-prefix tendhearth
+wechat-cc cluster setup-standby --cluster my-cc-cluster --key-file /path/to/continuity.key \
+  --s3-endpoint https://<account>.r2.cloudflarestorage.com --s3-bucket cc-continuity --s3-creds-file ~/r2-creds.json
+
 # 查看集群状态（自动隐藏 S3 密钥） / 解除被封旧主机状态
 wechat-cc cluster status
 wechat-cc cluster reset-fenced --role standby
+
+# 运维三件套（Wave 5A）
+wechat-cc cluster sync-now                 # 主机立即封包推送（备机 / fenced 拒绝）
+wechat-cc cluster pull-latest              # 新电脑 / 手动接管：先停 daemon，拒绝纪元回退（--force 才允许）
+wechat-cc cluster doctor --probe --json    # 只读体检 + 摸一下同步目标的最新 epoch
 ```
 
 ### 7.2 零 VPN 算力节点（Hand）配对与撤销
@@ -190,6 +214,7 @@ wechat-cc hand relay-join "wcc-hand://v1#..." --capabilities macos,xcode --quiet
 - 打开 `/set` 设置面板即可看到 **「多机协同与容灾」** 卡片：
   - 局域网内可一键生成零 VPN `wcc-hand://` 配对口令、查看/移除算力手；
   - 查看主备角色、Epoch、加密延续快照状态与「立即备份一次」；
+  - 查看主权技能库并一键「同步到本机 CLI」（仅局域网）、查看远程手最近 10 步实时进度；
   - 主脑失联备机接管 App 面后，手机经中继即可一键点击 **「立即接管微信收发」**（无需苦等 20 分钟）。
 
 ---

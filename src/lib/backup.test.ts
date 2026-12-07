@@ -215,6 +215,63 @@ describe('backup', () => {
       expect(JSON.parse(readFileSync(join(stateDir, 'agent-config.json'), 'utf8'))).toEqual(primaryCfg)
     })
 
+    describe('S3 / R2 sync secret never rides in a backup (adversarial review 2026-12-06)', () => {
+      const SECRET = 'r2-SECRET-do-not-leak-0123456789abcdef'
+      const s3Cfg = (secret: string | undefined, bucket = 'wcc') => ({
+        provider: 'claude',
+        continuity_sync: {
+          clusterId: 'c1',
+          target: { kind: 's3', endpoint: 'https://acct.r2.cloudflarestorage.com', bucket, accessKeyId: 'AKID1', ...(secret !== undefined ? { secretAccessKey: secret } : {}) },
+        },
+      })
+      const extract = (archive: string): string => {
+        const out = mkdtempSync(join(tmpdir(), 'backup-x-'))
+        expect(spawnSync(['tar', '-xzf', archive, '-C', out]).exitCode).toBe(0)
+        return out
+      }
+
+      it('createBackup strips continuity_sync.target.secretAccessKey (and nothing else) from agent-config.json', async () => {
+        writeFileSync(join(stateDir, 'agent-config.json'), JSON.stringify(s3Cfg(SECRET)))
+        const r = await createBackup({ stateDir })
+        expect(readFileSync(r.path).includes(Buffer.from(SECRET))).toBe(false)   // not even in the gzip stream
+        const out = extract(r.path)
+        try {
+          const raw = readFileSync(join(out, 'agent-config.json'), 'utf8')
+          expect(raw).not.toContain(SECRET)
+          expect(JSON.parse(raw)).toEqual(s3Cfg(undefined))
+        } finally { rmSync(out, { recursive: true, force: true }) }
+        // the live config is untouched
+        expect(JSON.parse(readFileSync(join(stateDir, 'agent-config.json'), 'utf8'))).toEqual(s3Cfg(SECRET))
+      })
+
+      it('plain restore over the same S3 target puts this machine\'s own secret back', async () => {
+        writeFileSync(join(stateDir, 'agent-config.json'), JSON.stringify(s3Cfg(SECRET)))
+        const r = await createBackup({ stateDir })
+        writeFileSync(join(stateDir, 'agent-config.json'), JSON.stringify({ ...s3Cfg(SECRET), provider: 'codex' }))
+        const res = await restoreBackup({ stateDir, file: r.path })
+        expect(res.ok).toBe(true)
+        expect(JSON.parse(readFileSync(join(stateDir, 'agent-config.json'), 'utf8'))).toEqual(s3Cfg(SECRET))
+      })
+
+      it('plain restore over a different S3 target does not graft the local secret onto it', async () => {
+        writeFileSync(join(stateDir, 'agent-config.json'), JSON.stringify(s3Cfg(SECRET, 'archive-bucket')))
+        const r = await createBackup({ stateDir })
+        writeFileSync(join(stateDir, 'agent-config.json'), JSON.stringify(s3Cfg('other-secret-xxxxxxxx', 'local-bucket')))
+        const res = await restoreBackup({ stateDir, file: r.path })
+        expect(res.ok).toBe(true)
+        expect(JSON.parse(readFileSync(join(stateDir, 'agent-config.json'), 'utf8'))).toEqual(s3Cfg(undefined, 'archive-bucket'))
+      })
+
+      it('continuity restore (preserveMachineLocalConfig) keeps the local continuity_sync with its secret', async () => {
+        writeFileSync(join(stateDir, 'agent-config.json'), JSON.stringify(s3Cfg(SECRET)))
+        const r = await createBackup({ stateDir })
+        writeFileSync(join(stateDir, 'agent-config.json'), JSON.stringify(s3Cfg('standby-secret-xxxxxxxx')))
+        const res = await restoreBackup({ stateDir, file: r.path, preserveMachineLocalConfig: true })
+        expect(res.ok).toBe(true)
+        expect(JSON.parse(readFileSync(join(stateDir, 'agent-config.json'), 'utf8'))).toEqual(s3Cfg('standby-secret-xxxxxxxx'))
+      })
+    })
+
     it('no local config before restore ⇒ the archive config is taken as-is', async () => {
       writeFileSync(join(stateDir, 'agent-config.json'), JSON.stringify(primaryCfg))
       const r = await createBackup({ stateDir })

@@ -8,6 +8,7 @@
  *   - response (to task/dispatch) result { taskId, ok, response? , reason? }
  * Pure: build + parse only. No I/O.
  */
+import { AUTH_CODE } from '../lib/auth-failure'
 export type YiParsed =
   | { kind: 'request'; id: number; method: string; params: unknown }
   | { kind: 'response'; id: number; result: unknown }
@@ -121,32 +122,35 @@ export function isYiErrorKind(v: unknown): v is YiErrorKind {
 }
 
 /**
- * Seat-level error patterns, checked in order. `code` matches the leading error
- * code of a `dispatchDelegate` failure (`"${errorCode}: ${detail}"`); `text`
- * matches unambiguous provider error wording anywhere in the string.
+ * Seat-level error **codes**: the leading token of a `dispatchDelegate` failure (`"${errorCode}: ${detail}"`).
+ * A table of structured codes, not prose — the auth codes start from lib/auth-failure's AUTH_CODE (the repo's
+ * canonical `auth_failed`) plus the provider / HTTP-layer codes that mean the same thing for a seat.
  */
-const ERROR_KIND_PATTERNS: ReadonlyArray<{ kind: YiErrorKind; code: RegExp; text?: RegExp }> = [
-  {
-    kind: 'quota_exceeded',
-    code: /^(quota_exceeded|insufficient_quota|billing_error)\b/i,
-    text: /\b(quota[_ -]?exceeded|insufficient[_ -]?quota|credit balance is too low|exceeded your current quota)\b/i,
-  },
-  {
-    kind: 'rate_limited',
-    code: /^(rate_limited|rate_limit_error|too_many_requests)\b/i,
-    text: /\b(http 429|status 429|rate[_ -]?limit|too many requests)\b/i,
-  },
-  {
-    kind: 'auth_error',
-    code: /^(auth_error|auth_failed|authentication_error|invalid_api_key|unauthorized)\b/i,
-    text: /\b(invalid[_ -]?api[_ -]?key|authentication[_ -]?failed|http 401|http 403)\b/i,
-  },
-  {
-    kind: 'overloaded',
-    code: /^(overloaded|overloaded_error|server_overloaded)\b/i,
-    text: /\b(http 529|overloaded_error|api is temporarily overloaded)\b/i,
-  },
-  { kind: 'seat_unavailable', code: /^(seat_unavailable|unknown_peer|no_delegate_provider)\b/i },
+const ERROR_KIND_BY_CODE: ReadonlyMap<string, YiErrorKind> = new Map<string, YiErrorKind>([
+  ...(['quota_exceeded', 'insufficient_quota', 'billing_error'] as const).map(c => [c, 'quota_exceeded'] as const),
+  ...(['rate_limited', 'rate_limit_error', 'too_many_requests'] as const).map(c => [c, 'rate_limited'] as const),
+  ...([AUTH_CODE, 'auth_error', 'authentication_error', 'invalid_api_key', 'unauthorized'] as const).map(c => [c, 'auth_error'] as const),
+  ...(['overloaded', 'overloaded_error', 'server_overloaded'] as const).map(c => [c, 'overloaded'] as const),
+  ...(['seat_unavailable', 'unknown_peer', 'no_delegate_provider'] as const).map(c => [c, 'seat_unavailable'] as const),
+])
+
+/** The leading `code` token (`[A-Za-z_]+` up to a word boundary), lower-cased; none ⇒ undefined. */
+function leadingCode(r: string): string | undefined {
+  const m = /^([A-Za-z_]+)\b/.exec(r)
+  return m ? m[1]!.toLowerCase() : undefined
+}
+
+/**
+ * Unambiguous provider error **wording** anywhere in the text, checked in order. Deliberately narrower than
+ * lib/auth-failure's looksLikeAuthFailure: a seat-level verdict cools the seat down and RE-RUNS the task on another
+ * one, so an ordinary tool failure that merely mentions a credential / 401 / 403 (a failing git push, a test that
+ * asserts on a status code) must stay a task failure — only provider-shaped phrases count.
+ */
+const ERROR_KIND_TEXT: ReadonlyArray<{ kind: YiErrorKind; text: RegExp }> = [
+  { kind: 'quota_exceeded', text: /\b(quota[_ -]?exceeded|insufficient[_ -]?quota|credit balance is too low|exceeded your current quota)\b/i },
+  { kind: 'rate_limited', text: /\b(http 429|status 429|rate[_ -]?limit|too many requests)\b/i },
+  { kind: 'auth_error', text: /\b(invalid[_ -]?api[_ -]?key|authentication[_ -]?failed|http 401|http 403)\b/i },
+  { kind: 'overloaded', text: /\b(http 529|overloaded_error|api is temporarily overloaded)\b/i },
 ]
 
 /**
@@ -160,8 +164,10 @@ export function classifyYiErrorReason(reason?: string): YiErrorKind | undefined 
   const r = reason.trim()
   if (r.length === 0) return undefined
   if (isYiErrorKind(r)) return r
-  for (const p of ERROR_KIND_PATTERNS) if (p.code.test(r)) return p.kind
-  for (const p of ERROR_KIND_PATTERNS) if (p.text?.test(r)) return p.kind
+  const code = leadingCode(r)
+  const byCode = code !== undefined ? ERROR_KIND_BY_CODE.get(code) : undefined
+  if (byCode) return byCode
+  for (const p of ERROR_KIND_TEXT) if (p.text.test(r)) return p.kind
   return undefined
 }
 

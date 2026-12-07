@@ -410,6 +410,13 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
     const yiStream: TunnelYiFrameStream = {
       send(raw) {
         if (!live()) throw new Error('yi_stream_closed')
+        // 发之前也核一次在不在册:手的保活 ping 由中继边缘直接回、到不了这里,一只闲着的手被撤销 / 换了令牌后
+        // 只靠「收帧时核对」永远发现不了 —— 大脑还会把新任务(连同提示词)封进这条旧流发给它。
+        if (!handStillPaired(handId, token)) {
+          log('TUNNEL', `yi hand ${handId} no longer paired — closing stream ${stream} instead of sending`)
+          rejectStream(stream)
+          throw new Error('yi_hand_revoked')
+        }
         sendToStream(stream, channel.seal(utf8.encode(raw)))
       },
       close() {
