@@ -55,7 +55,7 @@ export async function downloadCdnMedia(media: CDNMedia, aesKeyHexOverride?: stri
   const timer = setTimeout(() => ctrl.abort(), CDN_DOWNLOAD_TIMEOUT_MS)
   let encrypted: Buffer
   try {
-    const res = await fetch(url, { signal: ctrl.signal })
+    const res = await wechatFetch(url, { signal: ctrl.signal })
     if (!res.ok) throw new Error(`CDN download ${res.status}: ${res.statusText}`)
     const declared = Number(res.headers?.get?.('content-length') ?? NaN)
     if (Number.isFinite(declared) && declared > MAX_INBOUND_MEDIA_BYTES) {
@@ -238,6 +238,7 @@ export async function materializeAttachments(
 import type { MessageItem } from '../lib/ilink'
 import type {WorkbenchMediaItem} from '../lib/ilink-workbench'
 import { ILINK_BASE_INFO, ilinkPost } from '../lib/ilink'
+import { wechatFetch } from '../lib/wechat-egress'
 import { log } from '../lib/log'
 import { open, readFile } from 'node:fs/promises'
 
@@ -339,7 +340,7 @@ async function uploadWorkbenchBytes(params:{bytes:Uint8Array;toUserId:string;bas
   if(!uploadUrl)throw Error('getuploadurl returned no upload URL')
   if(params.signal.aborted)throw new DOMException('aborted','AbortError')
   const ciphertext=encryptAesEcb(plaintext,aeskey)
-  const response=await fetch(uploadUrl,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:new Uint8Array(ciphertext)})
+  const response=await wechatFetch(uploadUrl,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:new Uint8Array(ciphertext)})
   if(!response.ok)throw Error(`CDN upload ${response.status}: ${await response.text()}`)
   const downloadParam=response.headers.get('x-encrypted-param');if(!downloadParam)throw Error('CDN response missing x-encrypted-param header')
   return{downloadParam,aeskey:aeskey.toString('hex'),fileSize:rawsize,fileSizeCiphertext:filesize}
@@ -505,7 +506,7 @@ export async function uploadToCdnOnce(params: {
   // forever — race a timer instead (same shape as logicalUpload); the
   // orphaned fetch is left to finish or die on its own. AbortError name ⇒
   // uploadToCdn's retry predicate treats it as transient.
-  const cdnFetch = fetch(uploadUrl, {
+  const cdnFetch = wechatFetch(uploadUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
     body: new Uint8Array(ciphertext),

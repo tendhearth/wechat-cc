@@ -9,6 +9,7 @@
 import { randomBytes } from 'crypto'
 import { ILINK_APP_ID, LONG_POLL_TIMEOUT_MS } from './config.ts'
 import { log } from './log.ts'
+import { wechatFetch } from './wechat-egress.ts'
 
 // ── Per-file constants (see config.ts for why these aren't shared) ────────
 const ILINK_CLIENT_VERSION = '131335' // 2.1.7 → 0x00020107
@@ -101,7 +102,7 @@ export async function ilinkPost(baseUrl: string, endpoint: string, body: object,
     else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
   }
   try {
-    const res = await fetch(url.toString(), {
+    const res = await wechatFetch(url.toString(), {
       method: 'POST',
       headers: { ...buildHeaders(token), 'Content-Length': String(Buffer.byteLength(json, 'utf-8')) },
       body: json,
