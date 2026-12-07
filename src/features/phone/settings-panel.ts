@@ -77,10 +77,14 @@ const PREF_KEYS = new Set(['split', 'care', 'stickers', 'hunt'])
 const HAND_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
 const HAND_NAME_MAX = 64
 /**
- * 「多机协同与容灾」里只在家做的两个操作:生成配对口令(口令就是一把接进大脑的钥匙)、移除一台手(会把它锁在门外)。
- * 路由表(packages/protocol/src/routes.ts)的 lanOnlyOps 是冻结的快照,这两条不进那张表 —— 在 apply 处理器里另挡一道。
+ * 「多机协同与容灾」里只在家做的三个操作:生成配对口令(口令就是一把接进大脑的钥匙)、移除一台手(会把它锁在门外)、
+ * 把主权技能库同步进这台电脑的 Claude / Codex CLI(会改本机 CLI 的技能目录)。
+ * 路由表(packages/protocol/src/routes.ts)的 lanOnlyOps 是冻结的快照,这几条不进那张表 —— 在 apply 处理器里另挡一道。
  */
-const PAI_LAN_ONLY_OPS: ReadonlySet<string> = new Set(['mint_hand_invite', 'revoke_relay_hand'])
+const PAI_LAN_ONLY_OPS: ReadonlySet<string> = new Set(['mint_hand_invite', 'revoke_relay_hand', 'sync_skills_vault'])
+/** 技能库 / 远程手进度在 state 里最多带几条(页面只给人扫一眼,不是全量导出)。 */
+const PAI_SKILLS_MAX = 200
+const PAI_PROGRESS_MAX = 20
 
 /**
  * 设置页「多机协同与容灾」的只读状态(PAI,2026-12)。全是给人看的字段:S3 密钥、手的令牌一律不在这里
@@ -111,6 +115,10 @@ export interface SettingsPanelPaiState {
     capabilities: string[]
     seats: Array<{ seatId: string; provider: string; egressTag?: string }>
   }>
+  /** 主权技能库(Sovereign Skills Vault)里的技能:只有名字和文件数,不带技能正文。 */
+  skills?: Array<{ slug: string; name: string; filesCount: number }>
+  /** 远程手最近几步(活儿跑到哪了):给人看的短摘要。 */
+  recentProgress?: Array<{ handId: string; taskId: string; kind: string; summary: string; at: number }>
 }
 
 /** 「多机协同与容灾」的读与四个动作(组装的地方注入;面板不 import daemon 那边的主备 / 容灾 / 乙)。缺哪个动作 ⇒ 那个 op 回 unavailable。 */
@@ -124,6 +132,8 @@ export interface SettingsPanelPaiDeps {
   mintHandInvite?(o: { id: string; name?: string }): Promise<{ ok: boolean; uri?: string; handId?: string; error?: string }>
   /** 移除一台配对过的中继手(吊销它的令牌)。 */
   revokeHand?(id: string): Promise<{ ok: boolean; error?: string }>
+  /** 把主权技能库同步到这台电脑的 Claude / Codex CLI(只在家做)。 */
+  syncSkillsVault?(): Promise<{ ok: boolean; synced?: string[]; skippedUnmanaged?: string[]; error?: string }>
 }
 
 /** apply 的回包:老几个 op 只有 ok / error / restart;PAI 那几个多带结果字段。 */
@@ -135,6 +145,8 @@ export interface SettingsPanelApplyResult {
   epoch?: number
   uri?: string
   handId?: string
+  synced?: string[]
+  skippedUnmanaged?: string[]
 }
 const PERSONA_MAX_CHARS = 8000
 
@@ -382,6 +394,22 @@ export function projectPaiState(raw: SettingsPanelPaiState): SettingsPanelPaiSta
         ...(typeof seat.egressTag === 'string' ? { egressTag: seat.egressTag.slice(0, 64) } : {}),
       })),
     })),
+    ...(Array.isArray(raw?.skills) ? {
+      skills: raw.skills.filter(x => x !== null && typeof x === 'object').slice(0, PAI_SKILLS_MAX).map(x => ({
+        slug: str(x.slug, 64),
+        name: str(x.name, 120),
+        filesCount: Math.max(0, Math.floor(num(x.filesCount))),
+      })),
+    } : {}),
+    ...(Array.isArray(raw?.recentProgress) ? {
+      recentProgress: raw.recentProgress.filter(x => x !== null && typeof x === 'object').slice(0, PAI_PROGRESS_MAX).map(x => ({
+        handId: str(x.handId, 64),
+        taskId: str(x.taskId, 64),
+        kind: str(x.kind, 32),
+        summary: str(x.summary, 200),
+        at: num(x.at),
+      })),
+    } : {}),
   }
 }
 
@@ -476,7 +504,7 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
     }
   }
 
-  /** PAI 的四个动作。不是这四个 op ⇒ null(交回给 apply 往下走)。 */
+  /** PAI 的五个动作。不是这五个 op ⇒ null(交回给 apply 往下走)。 */
   const applyPai = async (b: Record<string, unknown>): Promise<SettingsPanelApplyResult | null> => {
     const pai = deps.pai
     if (b.op === 'confirm_wechat_takeover') {
@@ -521,6 +549,17 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
       if (!r.ok) return { ok: false, error: paiError(r.error) }
       deps.audit?.(`多机:移除中继手 ${id} — 设置面板`)
       return { ok: true }
+    }
+    if (b.op === 'sync_skills_vault') {
+      if (!pai?.syncSkillsVault) return { ok: false, error: 'unavailable' }
+      deps.audit?.('主权技能库:同步到本机 CLI')
+      const r = await pai.syncSkillsVault()
+      if (!r.ok) return { ok: false, error: paiError(r.error) }
+      return {
+        ok: true,
+        ...(Array.isArray(r.synced) ? { synced: strList(r.synced).slice(0, PAI_SKILLS_MAX) } : {}),
+        ...(Array.isArray(r.skippedUnmanaged) ? { skippedUnmanaged: strList(r.skippedUnmanaged).slice(0, PAI_SKILLS_MAX) } : {}),
+      }
     }
     return null
   }
@@ -906,7 +945,7 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
       // able to flip config + force restarts remotely.
       // LAN_ONLY_OPS(phone-routes.ts):开关远程访问、撤销 / 全忘设备 —— 只在家做。
       const op = (body as { op?: unknown })?.op
-      // PAI 那两条(生成配对口令、移除中继手)不在路由表的 lanOnlyOps 里(那张表冻结着),这里一并挡。
+      // PAI 那三条(生成配对口令、移除中继手、同步技能库到本机 CLI)不在路由表的 lanOnlyOps 里(那张表冻结着),这里一并挡。
       if (typeof op === 'string' && (LAN_ONLY_OPS.has(op) || PAI_LAN_ONLY_OPS.has(op)) && url.searchParams.get('_via') === 'tunnel') {
         return json({ ok: false, error: 'lan_only' })
       }

@@ -101,6 +101,9 @@ ${MOBILE_TOKENS_CSS}
   .pai-box code { display:block; font-size:12px; color:var(--soft); overflow-wrap:anywhere; margin-top:6px }
   .pai-form { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:8px }
   .pai-form input[type=text] { flex:1 1 120px; width:auto }
+  .pai-step { padding:6px 0; border-top:1px solid var(--line-soft); font-size:13px; color:var(--ink); overflow-wrap:anywhere }
+  .pai-step:first-of-type { border-top:0 }
+  .pai-step small { display:block; color:var(--soft); font-size:12px }
   @media(max-width:420px) { body { padding-left:22px; padding-right:22px } .seg { gap:2px } .seg button { padding:8px } .row { gap:10px } }
   @media(prefers-reduced-motion:reduce) { .switch, .switch::after, #toast { transition:none } }
 </style></head><body>
@@ -190,6 +193,8 @@ ${MOBILE_TOKENS_CSS}
       <div id="pai-hands"></div>
     </div>
   </div>
+  <div id="pai-skills" hidden></div>
+  <div id="pai-progress" hidden></div>
   <div id="pai-form" hidden>
     <b>添加一台</b><small style="color:var(--soft);display:block" id="pai-form-hint">给那台电脑起个编号（小写字母、数字和 -），生成口令后到那台电脑上运行下面的命令</small>
     <div class="pai-form"><input type="text" id="pai-hand-id" aria-label="电脑编号" placeholder="win-desktop" autocomplete="off" autocapitalize="off"><input type="text" id="pai-hand-name" aria-label="显示名" placeholder="显示名，比如 书房台式机" maxlength="64"><button type="button" class="pai-btn" id="pai-mint">生成零 VPN 配对口令</button></div>
@@ -395,10 +400,37 @@ function paiHandsHtml(hands) {
   }
   return hl || '<small style="color:var(--soft)">还没有配对的算力电脑</small>'
 }
+var PAI_SYNC_SKILLS_LABEL = "同步技能到本机 Claude / Codex";
+var PAI_SKILL_SLUGS_SHOWN = 20;
+// 主权技能库:一行数量 + 技能名(slug),配一个只在家能点的「同步到本机 CLI」。没有 skills 字段(老 daemon)⇒ 不出。
+function paiSkillsHtml(skills) {
+  var slugs = skills.map(function (x) { return x.slug || x.name || "" }).filter(function (x) { return !!x })
+  var shown = slugs.slice(0, PAI_SKILL_SLUGS_SHOWN).join("、") + (slugs.length > PAI_SKILL_SLUGS_SHOWN ? " 等" : "")
+  var files = skills.reduce(function (n, x) { return n + (typeof x.filesCount === "number" ? x.filesCount : 0) }, 0)
+  var meta = skills.length ? skills.length + " 个技能 · " + files + " 个文件" : "技能库还是空的"
+  return '<div class="row"><span><b>主权技能库</b><small>' + esc(meta) + '</small>' + (shown ? '<small class="pai-skill-slugs">' + esc(shown) + '</small>' : "") + '</span><button type="button" class="pai-btn" id="pai-sync-skills">' + esc(PAI_SYNC_SKILLS_LABEL) + '</button></div>'
+}
+// 远程手最近几步:哪台、什么活、到哪了。手的编号尽量换成配对时起的名字。
+function paiProgressHtml(steps, hands) {
+  var names = {}
+  for (var i = 0; i < hands.length; i++) if (hands[i] && hands[i].id) names[hands[i].id] = hands[i].name || hands[i].id
+  var pl = ""
+  for (var j = 0; j < steps.length; j++) {
+    var x = steps[j] || {}
+    var meta = [names[x.handId] || x.handId, x.kind, mobileTime(x.at)].filter(function (v) { return !!v }).join(" · ")
+    pl += '<div class="pai-step" data-task-id="' + esc(x.taskId) + '"><small>' + esc(meta) + '</small>' + esc(x.summary) + '</div>'
+  }
+  return '<div class="row" style="display:block"><b>远程电脑最近在做</b>' + pl + '</div>'
+}
 function renderPai(p) {
   var sec = $("sec-pai"), banner = $("pai-takeover")
   if (!p) { sec.hidden = true; banner.hidden = true; return }
   var h = p.hubHa, c = p.continuity, hands = Array.isArray(p.hands) ? p.hands : []
+  var skills = Array.isArray(p.skills) ? p.skills : null, progress = Array.isArray(p.recentProgress) ? p.recentProgress : []
+  $("pai-skills").innerHTML = skills ? paiSkillsHtml(skills) : ""
+  $("pai-skills").hidden = !skills
+  $("pai-progress").innerHTML = progress.length ? paiProgressHtml(progress, hands) : ""
+  $("pai-progress").hidden = !progress.length
   banner.hidden = !(h && h.canConfirmWechatTakeover)
   // 单机、什么都没配:只给一张「添加算力电脑」的小卡
   var configured = !!((h && h.configured) || (c && c.configured) || hands.length > 0)
@@ -445,6 +477,18 @@ $("pai-hands").addEventListener("click", async function (e) {
   var b = e.target.closest("button[data-revoke-hand]"); if (!b) return
   if (!confirm("移除「" + b.dataset.handName + "」？它会立刻断开，以后要用得重新配对。")) return
   if (await apply("revoke_relay_hand", { id: b.dataset.revokeHand }, "已移除 ✓")) reloadPai()
+})
+$("pai-skills").addEventListener("click", async function (e) {
+  var b = e.target.closest("#pai-sync-skills"); if (!b) return
+  b.disabled = true; b.textContent = "同步中…"
+  var r = null
+  try { r = await sapi("/set/api/apply", { op: "sync_skills_vault" }) } catch (err) { r = null }
+  b.disabled = false; b.textContent = PAI_SYNC_SKILLS_LABEL
+  if (!r) { toast("没连上 — 待在家里（和电脑同一网络）再试"); return }
+  if (!r.ok) { toast(r.error === "lan_only" ? "同步技能要在家里（和电脑同一网络）做" : "没同步成：" + (r.error || "unknown")); return }
+  var n = Array.isArray(r.synced) ? r.synced.length : 0, skipped = Array.isArray(r.skippedUnmanaged) ? r.skippedUnmanaged.length : 0
+  toast("已同步 " + n + " 个技能 ✓" + (skipped ? "（" + skipped + " 个是本机自己装的，没动）" : ""))
+  reloadPai()
 })
 $("pai-add-open").addEventListener("click", function () { paiFormOpen = true; $("pai-form").hidden = false; $("pai-hand-id").focus() })
 $("pai-mint").addEventListener("click", async function () {
