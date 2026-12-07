@@ -1433,4 +1433,84 @@ describe('settings panel — 多机协同与容灾(PAI)', () => {
     const r = await make().apply({ op: 'sync_continuity_now' })
     expect(r).toEqual({ ok: false, error: 'internal' })
   })
+
+  it('state.pai.skills / recentProgress:逐字段抄,多带的字段(技能正文、令牌)不出去;类型不对落成安全值;没给 ⇒ 不出这两个键', async () => {
+    const raw = {
+      hubHa: null, continuity: null, hands: [],
+      skills: [
+        { slug: 'pdf-tools', name: 'PDF 工具', filesCount: 3, body: `SKILL BODY ${SECRET}`, path: '/Users/x/.claude/skills/pdf-tools' },
+        { slug: 42, name: null, filesCount: 'many' },
+        { slug: 'neg', name: 'Neg', filesCount: -5.7 },
+        null, 'junk',
+      ],
+      recentProgress: [
+        { handId: 'win', taskId: 't-1', kind: 'step', summary: '跑完单元测试', at: 1765000000000, authToken: HAND_TOKEN, raw: { secret: SECRET } },
+        { handId: 'win', taskId: 't-2', kind: 'step', summary: 'x'.repeat(500), at: 'yesterday' },
+      ],
+    }
+    const p = make({ pai: { readState: () => raw as never } })
+    const got = (p.state() as { pai: Record<string, unknown> }).pai
+    expect(got.skills).toEqual([
+      { slug: 'pdf-tools', name: 'PDF 工具', filesCount: 3 },
+      { slug: '', name: '', filesCount: 0 },
+      { slug: 'neg', name: 'Neg', filesCount: 0 },
+    ])
+    expect(got.recentProgress).toEqual([
+      { handId: 'win', taskId: 't-1', kind: 'step', summary: '跑完单元测试', at: 1765000000000 },
+      { handId: 'win', taskId: 't-2', kind: 'step', summary: 'x'.repeat(200), at: 0 },
+    ])
+    const text = await (await p.handleRequest(new Request(`http://127.0.0.1/set/api/state?t=${p.issueToken()}`))).text()
+    expect(text).toContain('pdf-tools')
+    expect(text).toContain('跑完单元测试')
+    expect(text).not.toContain(SECRET)
+    expect(text).not.toContain(HAND_TOKEN)
+    expect(text).not.toMatch(/SKILL BODY|\.claude\/skills|authToken/)
+    // 老 deps 不给这两个字段 ⇒ state.pai 里也不出现(页面就不画那两块)
+    expect(Object.keys((make().state() as { pai: object }).pai).sort()).toEqual(['continuity', 'hands', 'hubHa'])
+    // 不是数组 ⇒ 当没给
+    const odd = make({ pai: { readState: () => ({ hubHa: null, continuity: null, hands: [], skills: 'x', recentProgress: { a: 1 } }) as never } })
+    expect(Object.keys((odd.state() as { pai: object }).pai).sort()).toEqual(['continuity', 'hands', 'hubHa'])
+  })
+
+  it('state.pai:技能最多 200 个、进度最多 20 条', () => {
+    const raw = {
+      hubHa: null, continuity: null, hands: [],
+      skills: Array.from({ length: 250 }, (_, i) => ({ slug: `s${i}`, name: `S${i}`, filesCount: 1 })),
+      recentProgress: Array.from({ length: 40 }, (_, i) => ({ handId: 'win', taskId: `t${i}`, kind: 'step', summary: `#${i}`, at: i })),
+    }
+    const got = (make({ pai: { readState: () => raw } }).state() as { pai: { skills: unknown[]; recentProgress: Array<{ taskId: string }> } }).pai
+    expect(got.skills).toHaveLength(200)
+    expect(got.recentProgress).toHaveLength(20)
+    expect(got.recentProgress[0]!.taskId).toBe('t0')
+  })
+
+  it('sync_skills_vault:局域网同步并审计,回同步 / 跳过的清单;经隧道 lan_only 且不碰 deps', async () => {
+    const syncSkillsVault = vi.fn(async () => ({ ok: true, synced: ['pdf-tools', 'git-flow'], skippedUnmanaged: ['my-own'], extra: SECRET }))
+    const p = make({ pai: { ...pai, syncSkillsVault } as never })
+    expect(await httpApply(p, { op: 'sync_skills_vault' })).toEqual({ ok: true, synced: ['pdf-tools', 'git-flow'], skippedUnmanaged: ['my-own'] })
+    expect(syncSkillsVault).toHaveBeenCalledTimes(1)
+    expect(audit).toHaveBeenCalledWith('主权技能库:同步到本机 CLI')
+    syncSkillsVault.mockClear(); audit.mockClear()
+    expect(await httpApply(p, { op: 'sync_skills_vault' }, 'tunnel')).toEqual({ ok: false, error: 'lan_only' })
+    expect(syncSkillsVault).not.toHaveBeenCalled()
+    expect(audit).not.toHaveBeenCalled()
+  })
+
+  it('sync_skills_vault:没给清单就不带;失败回短错误;抛错 ⇒ internal;没接 ⇒ unavailable', async () => {
+    const syncSkillsVault = vi.fn(async (): Promise<{ ok: boolean; synced?: string[]; error?: string }> => ({ ok: true }))
+    const p = make({ pai: { ...pai, syncSkillsVault } })
+    expect(await p.apply({ op: 'sync_skills_vault' })).toEqual({ ok: true })
+    syncSkillsVault.mockResolvedValueOnce({ ok: false, error: `vault_unreadable ${'y'.repeat(300)}` })
+    const failed = await p.apply({ op: 'sync_skills_vault' })
+    expect(failed.ok).toBe(false)
+    expect(failed.error!.length).toBeLessThanOrEqual(160)
+    syncSkillsVault.mockResolvedValueOnce({ ok: false })
+    expect(await p.apply({ op: 'sync_skills_vault' })).toEqual({ ok: false, error: 'failed' })
+    syncSkillsVault.mockRejectedValueOnce(new Error(`boom ${SECRET}`))
+    expect(await p.apply({ op: 'sync_skills_vault' })).toEqual({ ok: false, error: 'internal' })
+    audit.mockClear()
+    expect(await make().apply({ op: 'sync_skills_vault' })).toEqual({ ok: false, error: 'unavailable' })
+    expect(await make({ pai: undefined }).apply({ op: 'sync_skills_vault' })).toEqual({ ok: false, error: 'unavailable' })
+    expect(audit).not.toHaveBeenCalled()
+  })
 })

@@ -35,11 +35,15 @@ describe('网页设置的入口说明', () => {
 describe('「多机协同与容灾」一节(静态)', () => {
   const html = pageHtml('token')
   it('四个动作都走设置页已有的 apply 那一条(不加新路径)', () => {
-    for (const op of ['confirm_wechat_takeover', 'sync_continuity_now', 'mint_hand_invite', 'revoke_relay_hand']) expect(html).toContain(`"${op}"`)
+    for (const op of ['confirm_wechat_takeover', 'sync_continuity_now', 'mint_hand_invite', 'revoke_relay_hand', 'sync_skills_vault']) expect(html).toContain(`"${op}"`)
     expect(html).not.toMatch(/\/set\/api\/(pai|hands|takeover|continuity)/)
   })
   it('有接管横幅、备份按钮、配对表单、命令提示、单机小卡', () => {
     for (const text of ['多机协同与容灾', '立即接管微信收发', '立即备份一次', '生成零 VPN 配对口令', 'wechat-cc hand relay-join "', '--quiet', '添加算力电脑（零 VPN）', '移除']) expect(html).toContain(text)
+  })
+  it('技能库与远程手进度有自己的容器,同步按钮的字样在页面里', () => {
+    for (const text of ['id="pai-skills"', 'id="pai-progress"', '同步技能到本机 Claude / Codex', '主权技能库', '远程电脑最近在做']) expect(html).toContain(text)
+    expect(html).toContain('{ op: "sync_skills_vault" }')
   })
 })
 
@@ -131,5 +135,63 @@ describe('「多机协同与容灾」一节(页面行为)', () => {
     expect(($('pai-invite-uri') as HTMLTextAreaElement).value).toBe(URI)
     expect($('pai-invite-cmd').textContent).toBe(`wechat-cc hand relay-join "${URI}" --quiet`)
     expect($('pai-invite').querySelector('b')).toBeNull()
+  })
+
+  const VAULT = {
+    ...FULL,
+    skills: [{ slug: 'pdf-tools', name: 'PDF', filesCount: 3 }, { slug: '<script>x</script>', name: 'evil', filesCount: 2 }],
+    recentProgress: [
+      { handId: 'win', taskId: 't-1', kind: 'step', summary: '跑完 <b>单元测试</b>', at: Date.now() },
+      { handId: 'ghost', taskId: 't"2', kind: 'done', summary: '交付了', at: Date.now() },
+    ],
+  }
+
+  it('老 daemon / 没给 skills、recentProgress ⇒ 技能库和进度两块都不出', async () => {
+    const { shown } = await boot(FULL)
+    expect(shown('sec-pai')).toBe(true)
+    expect(shown('pai-skills')).toBe(false)
+    expect(shown('pai-progress')).toBe(false)
+  })
+
+  it('技能库:数量 + 文件数 + slug(转义);进度:手的名字、摘要(转义);进度为空 ⇒ 不出', async () => {
+    const { $, shown } = await boot(VAULT)
+    expect(shown('pai-skills')).toBe(true)
+    const sk = $('pai-skills')
+    expect(sk.textContent).toContain('主权技能库')
+    expect(sk.textContent).toContain('2 个技能 · 5 个文件')
+    expect(sk.textContent).toContain('pdf-tools')
+    expect(sk.textContent).toContain('<script>x</script>')
+    expect(sk.querySelector('script')).toBeNull()
+    expect(sk.querySelector('#pai-sync-skills')!.textContent).toBe('同步技能到本机 Claude / Codex')
+    expect(shown('pai-progress')).toBe(true)
+    const pr = $('pai-progress')
+    expect(pr.textContent).toContain('远程电脑最近在做')
+    expect(pr.querySelectorAll('.pai-step')).toHaveLength(2)
+    expect(pr.textContent).toContain('跑完 <b>单元测试</b>')
+    expect(pr.querySelector('.pai-step b')).toBeNull()
+    // 配对过的手用名字(FULL 里 win 的名字本身带 <img>,也得只是文字),不认识的手照写编号
+    expect(pr.textContent).toContain('<img src=x onerror=alert(1)>书房 · step')
+    expect(pr.querySelector('img')).toBeNull()
+    expect(pr.textContent).toContain('ghost · done')
+    expect(pr.querySelectorAll('.pai-step')[1]!.getAttribute('data-task-id')).toBe('t"2')
+
+    window.close(); vi.unstubAllGlobals()
+    const empty = await boot({ ...FULL, skills: [], recentProgress: [] })
+    expect(empty.shown('pai-skills')).toBe(true)
+    expect(empty.$('pai-skills').textContent).toContain('技能库还是空的')
+    expect(empty.shown('pai-progress')).toBe(false)
+  })
+
+  it('点「同步技能到本机 Claude / Codex」⇒ 发 sync_skills_vault;成功报数量,经隧道报要回家', async () => {
+    let reply: Record<string, unknown> = { ok: true, synced: ['pdf-tools', 'git'], skippedUnmanaged: ['mine'] }
+    const { $, posts } = await boot(VAULT, b => b.op === 'sync_skills_vault' ? reply : { ok: true })
+    ;($('pai-skills').querySelector('#pai-sync-skills') as HTMLElement).click(); await flush()
+    expect(posts).toContainEqual({ op: 'sync_skills_vault' })
+    expect($('toast').textContent).toContain('已同步 2 个技能')
+    expect($('toast').textContent).toContain('1 个是本机自己装的')
+    reply = { ok: false, error: 'lan_only' }
+    ;($('pai-skills').querySelector('#pai-sync-skills') as HTMLElement).click(); await flush()
+    expect($('toast').textContent).toContain('同步技能要在家里')
+    expect(($('pai-skills').querySelector('#pai-sync-skills') as HTMLButtonElement).disabled).toBe(false)
   })
 })
