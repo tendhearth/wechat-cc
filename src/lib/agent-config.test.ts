@@ -608,6 +608,29 @@ describe('loadAgentConfig preserves yi v2 fields', () => {
       expect(loaded.hub_ha).toEqual({ role: 'standby', initialEpoch: 2, appTakeoverMs: 90_000 })
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
+  it('Wave 4A-1:yi_brain.quiet 存了读得回来;没写就没有这个键;写坏了只丢 quiet、凭据留着', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'yi-cfg-'))
+    try {
+      const brain = { relay: { relayUrl: 'wss://relay.example', hubDaemonId: 'hub-1' }, handId: 'home', authToken: 'k'.repeat(16), quiet: true }
+      saveAgentConfig(dir, { provider: 'claude', dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false, yi_brain: brain })
+      expect(loadAgentConfig(dir).yi_brain).toEqual(brain)
+      expect(JSON.parse(readFileSync(join(dir, 'agent-config.json'), 'utf8')).yi_brain.quiet).toBe(true)
+      saveAgentConfig(dir, loadAgentConfig(dir))
+      expect(loadAgentConfig(dir).yi_brain).toEqual(brain)
+
+      saveAgentConfig(dir, { provider: 'claude', dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false, yi_brain: { ...brain, quiet: false } })
+      expect(loadAgentConfig(dir).yi_brain?.quiet).toBe(false)
+
+      const { quiet: _q, ...plain } = brain
+      saveAgentConfig(dir, { provider: 'claude', dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false, yi_brain: plain })
+      expect('quiet' in loadAgentConfig(dir).yi_brain!).toBe(false)
+
+      writeFileSync(join(dir, 'agent-config.json'), JSON.stringify({ provider: 'claude', yi_brain: { ...plain, quiet: 'yes' } }))
+      const loaded = loadAgentConfig(dir).yi_brain!
+      expect(loaded).toEqual(plain)
+      expect('quiet' in loaded).toBe(false)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
   it('yi_hands 的 name 存了读得回来(trim);写坏的 name 只丢 name、凭据留着', () => {
     const dir = mkdtempSync(join(tmpdir(), 'yi-cfg-'))
     try {

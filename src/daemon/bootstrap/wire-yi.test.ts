@@ -199,3 +199,76 @@ describe('configuredYiHandRecords', () => {
     expect(configuredYiHandRecords(null)).toEqual([])
   })
 })
+
+describe('yiModule: quiet hand (Wave 4A-1, macOS silent background hand)', () => {
+  const relay = { relayUrl: 'wss://relay.example', hubDaemonId: 'hub-1' }
+  const relayClient = () => ({ start: () => {}, stop: () => {} })
+  /** 假的 taskpolicy / defaults:记命令、按脚本回。绝不碰真的。 */
+  function fakeQuiet(opts: { platform?: NodeJS.Platform; dialogType?: string | null; qosFails?: boolean } = {}) {
+    const calls: string[][] = []
+    const quietDeps = {
+      platform: opts.platform ?? 'darwin',
+      run: (cmd: string[]) => {
+        calls.push(cmd)
+        if (cmd[0] === '/usr/sbin/taskpolicy') return opts.qosFails ? { exitCode: 1, stdout: '', stderr: 'nope' } : { exitCode: 0, stdout: '', stderr: '' }
+        const dt = opts.dialogType === undefined ? 'none' : opts.dialogType
+        return dt === null ? { exitCode: 1, stdout: '', stderr: 'does not exist' } : { exitCode: 0, stdout: `${dt}\n`, stderr: '' }
+      },
+    }
+    return { calls, quietDeps }
+  }
+  async function start(brain: Record<string, unknown>, quietDeps: unknown) {
+    const logs: string[] = []
+    const mods = await startModules(
+      [yiModule({ yi_brain: { relay, handId: 'h', authToken: 't'.repeat(16), ...brain } } as any, { ...parts, startRelayHandClient: relayClient, quietDeps: quietDeps as any })],
+      { log: (_t, l) => logs.push(l) },
+    )
+    return { mods, logs }
+  }
+  const qos = (calls: string[][]) => calls.filter(c => c[0] === '/usr/sbin/taskpolicy')
+
+  it('quiet: true ⇒ taskpolicy -b on this pid at init, -B on shutdown; no hint when dialogs are already off', async () => {
+    const f = fakeQuiet({ dialogType: 'none' })
+    const { mods, logs } = await start({ quiet: true }, f.quietDeps)
+    expect(mods.status()[0]!.state).toBe('ok')
+    expect(qos(f.calls)).toEqual([['/usr/sbin/taskpolicy', '-b', '-p', String(process.pid)]])
+    expect(logs.join('\n')).toContain('background QoS on')
+    expect(logs.join('\n')).not.toContain('hand quiet-macos --apply')
+    await mods.stopAll()
+    expect(qos(f.calls)).toEqual([
+      ['/usr/sbin/taskpolicy', '-b', '-p', String(process.pid)],
+      ['/usr/sbin/taskpolicy', '-B', '-p', String(process.pid)],
+    ])
+  })
+
+  it('quiet: true and crash dialogs still on ⇒ logs the `hand quiet-macos --apply` hint', async () => {
+    const f = fakeQuiet({ dialogType: null })
+    const { mods, logs } = await start({ quiet: true }, f.quietDeps)
+    expect(logs.some(l => l.includes('wechat-cc hand quiet-macos --apply'))).toBe(true)
+    await mods.stopAll()
+  })
+
+  it('a taskpolicy failure is logged, not fatal (the hand still connects)', async () => {
+    const f = fakeQuiet({ qosFails: true })
+    const { mods, logs } = await start({ quiet: true }, f.quietDeps)
+    expect(mods.status()[0]!.state).toBe('ok')
+    expect(logs.some(l => l.includes('background QoS failed') && l.includes('nope'))).toBe(true)
+    await mods.stopAll()
+  })
+
+  it('non-darwin ⇒ runs nothing, no hint', async () => {
+    const f = fakeQuiet({ platform: 'linux', dialogType: null })
+    const { mods, logs } = await start({ quiet: true }, f.quietDeps)
+    await mods.stopAll()
+    expect(f.calls).toEqual([])
+    expect(logs.join('\n')).not.toContain('quiet hand')
+  })
+
+  it.each([[{}], [{ quiet: false }]])('quiet absent / false (%j) ⇒ no QoS, no defaults read', async (brain) => {
+    const f = fakeQuiet({ dialogType: null })
+    const { mods, logs } = await start(brain, f.quietDeps)
+    await mods.stopAll()
+    expect(f.calls).toEqual([])
+    expect(logs.join('\n')).not.toContain('quiet hand')
+  })
+})

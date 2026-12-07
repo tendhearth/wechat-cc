@@ -8,10 +8,34 @@ import { RELAY_ID_RE } from '@wechat-cc/protocol'
 // Real module, no mock: under the test runner STATE_DIR is a per-process temp sandbox (lib/config.ts),
 // so the commands run end-to-end against it; we wipe it around each test.
 import { STATE_DIR } from '../../lib/config'
-import { handCmd } from './hand'
+import { createHandQuietMacosCmd, createHandRelayJoinCmd, handCmd } from './hand'
+import type { MacosQuietDeps } from '../../lib/macos-quiet'
 import { acceptRelayHandInvite, addHand, collectFlagValues, listPairings, mintRelayHandInvite, parseSeatSpecs, revokeHand } from '../hand-pairing'
 import { decodeYiHandUri } from '../../lib/yi-hand-uri'
 import { loadAgentConfig } from '../../lib/agent-config'
+
+// 静音后台手:命令经工厂参数拿到**假的命令执行器**(平台固定 darwin)—— 测试里绝不跑真的 `defaults write`,
+// 也不随跑测试的机器变。生产的 handCmd 用的是不带参数的工厂。
+const quietFake = { dialogType: null as string | null, failWrite: false, calls: [] as string[][] }
+const quietDeps: MacosQuietDeps = {
+  platform: 'darwin',
+  run: (cmd: string[]) => {
+    quietFake.calls.push(cmd)
+    if (cmd[0] === 'defaults' && cmd[1] === 'write') {
+      if (quietFake.failWrite) return { exitCode: 1, stdout: '', stderr: 'write denied' }
+      quietFake.dialogType = cmd[4]!
+      return { exitCode: 0, stdout: '', stderr: '' }
+    }
+    if (cmd[0] === 'defaults' && cmd[1] === 'read') {
+      return quietFake.dialogType === null
+        ? { exitCode: 1, stdout: '', stderr: 'does not exist' }
+        : { exitCode: 0, stdout: `${quietFake.dialogType}\n`, stderr: '' }
+    }
+    throw new Error(`unexpected command in test: ${cmd.join(' ')}`)
+  },
+}
+const relayJoinCmd = createHandRelayJoinCmd(quietDeps)
+const quietMacosCmd = createHandQuietMacosCmd(quietDeps)
 
 const temps: string[] = []
 function tmp(prefix = 'hand-cli-'): string {
@@ -24,6 +48,9 @@ const resetStateDir = () => { rmSync(STATE_DIR, { recursive: true, force: true }
 beforeEach(() => {
   resetStateDir()
   logs = []
+  quietFake.dialogType = null
+  quietFake.failWrite = false
+  quietFake.calls = []
   vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => { logs.push(a.join(' ')) })
   vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => { logs.push(a.join(' ')) })
 })
@@ -37,9 +64,9 @@ afterEach(() => {
 const lastJson = () => JSON.parse(logs[logs.length - 1]!)
 
 describe('hand CLI: subcommand table', () => {
-  it('keeps the old subcommands and adds relay-invite / relay-join / revoke', async () => {
+  it('keeps the old subcommands and adds relay-invite / relay-join / revoke / quiet-macos', async () => {
     const sub = typeof handCmd.subCommands === 'function' ? await handCmd.subCommands() : await handCmd.subCommands
-    expect(Object.keys(sub ?? {})).toEqual(['invite', 'join', 'list', 'ping', 'add', 'accept', 'relay-invite', 'relay-join', 'revoke'])
+    expect(Object.keys(sub ?? {})).toEqual(['invite', 'join', 'list', 'ping', 'add', 'accept', 'relay-invite', 'relay-join', 'revoke', 'quiet-macos'])
   })
 })
 
@@ -119,6 +146,17 @@ describe('acceptRelayHandInvite (HAND)', () => {
       capabilities: ['exec', 'gpu'],
       seats: [{ seatId: 's1', provider: 'claude', egressTag: 'home-ip' }],
     })
+  })
+
+  it('quiet ⇒ yi_brain.quiet: true; absent ⇒ no quiet key', () => {
+    const brain = tmp(), hand = tmp()
+    const inv = mintRelayHandInvite(brain, { id: 'home' })
+    acceptRelayHandInvite(hand, { uri: inv.uri })
+    expect('quiet' in loadAgentConfig(hand).yi_brain!).toBe(false)
+    acceptRelayHandInvite(hand, { uri: inv.uri, quiet: true })
+    expect(loadAgentConfig(hand).yi_brain).toMatchObject({ handId: 'home', quiet: true })
+    acceptRelayHandInvite(hand, { uri: inv.uri, quiet: false })
+    expect('quiet' in loadAgentConfig(hand).yi_brain!).toBe(false)
   })
 
   it('throws on a malformed uri and leaves config untouched', () => {
@@ -233,5 +271,90 @@ describe('hand CLI end-to-end (relay-invite → relay-join → list → revoke)'
     expect(again).toContain('wechat-cc hand relay-join')
     expect(again).not.toContain('已顺手打开中继隧道')
     expect(again).not.toContain('⚠')
+  })
+})
+
+describe('hand CLI: quiet mode (relay-join --quiet, quiet-macos)', () => {
+  it('relay-join --quiet saves yi_brain.quiet and turns the crash dialog off (fake runner)', async () => {
+    const inv = mintRelayHandInvite(tmp(), { id: 'home' })
+    await runCommand(relayJoinCmd, { rawArgs: [inv.uri, '--quiet', '--json'] })
+    expect(lastJson()).toMatchObject({
+      ok: true, handId: 'home', quiet: true,
+      quietMacos: { ok: true, state: { supported: true, crashDialogSuppressed: true, dialogType: 'none' } },
+    })
+    expect(loadAgentConfig(STATE_DIR).yi_brain).toMatchObject({ handId: 'home', quiet: true })
+    expect(quietFake.calls[0]).toEqual(['defaults', 'write', 'com.apple.CrashReporter', 'DialogType', 'none'])
+  })
+
+  it('relay-join without --quiet touches neither the quiet flag nor defaults', async () => {
+    const inv = mintRelayHandInvite(tmp(), { id: 'home' })
+    await runCommand(relayJoinCmd, { rawArgs: [inv.uri, '--json'] })
+    expect(lastJson()).toEqual({ ok: true, handId: 'home', hubId: inv.hubId, relayUrl: inv.relayUrl })
+    expect('quiet' in loadAgentConfig(STATE_DIR).yi_brain!).toBe(false)
+    expect(quietFake.calls).toEqual([])
+  })
+
+  it('relay-join --quiet still pairs when defaults write fails, and says how to retry', async () => {
+    quietFake.failWrite = true
+    const inv = mintRelayHandInvite(tmp(), { id: 'home' })
+    await runCommand(relayJoinCmd, { rawArgs: [inv.uri, '--quiet'] })
+    const out = logs.join('\n')
+    expect(out).toContain('这台已作为手「home」')
+    expect(out).toContain('write denied')
+    expect(out).toContain('wechat-cc hand quiet-macos --apply')
+    expect(loadAgentConfig(STATE_DIR).yi_brain?.quiet).toBe(true)
+  })
+
+  it('quiet-macos (no --apply) only inspects: prints status + the four protections, writes nothing', async () => {
+    await runCommand(quietMacosCmd, { rawArgs: [] })
+    const out = logs.join('\n')
+    expect(out).toContain('崩溃对话框还会弹')
+    expect(out).toContain('DialogType=none')
+    expect(out).toContain('taskpolicy -b')
+    expect(out).toContain('QUIET_SUBPROCESS_ENV')
+    expect(out).toContain('127.0.0.1')
+    expect(out).toContain('wechat-cc hand quiet-macos --apply')
+    expect(quietFake.calls).toEqual([['defaults', 'read', 'com.apple.CrashReporter', 'DialogType']])
+    expect(existsSync(join(STATE_DIR, 'agent-config.json'))).toBe(false)
+
+    logs = []
+    await runCommand(quietMacosCmd, { rawArgs: ['--json'] })
+    expect(lastJson()).toMatchObject({
+      ok: true, applied: false, supported: true, crashDialogSuppressed: false, dialogType: null,
+      isHand: false, handQuiet: false, handQuietUpdated: false,
+    })
+    expect(lastJson().protections).toHaveLength(4)
+  })
+
+  it('quiet-macos --apply writes DialogType none and sets yi_brain.quiet on a hand', async () => {
+    const inv = mintRelayHandInvite(tmp(), { id: 'home' })
+    acceptRelayHandInvite(STATE_DIR, { uri: inv.uri })
+    await runCommand(quietMacosCmd, { rawArgs: ['--apply', '--json'] })
+    expect(lastJson()).toMatchObject({
+      ok: true, applied: true, supported: true, crashDialogSuppressed: true, dialogType: 'none',
+      isHand: true, handQuiet: true, handQuietUpdated: true,
+    })
+    expect(loadAgentConfig(STATE_DIR).yi_brain).toMatchObject({ handId: 'home', quiet: true })
+    expect(quietFake.calls[0]).toEqual(['defaults', 'write', 'com.apple.CrashReporter', 'DialogType', 'none'])
+
+    // second run: already quiet ⇒ nothing to update
+    await runCommand(quietMacosCmd, { rawArgs: ['--apply', '--json'] })
+    expect(lastJson()).toMatchObject({ ok: true, handQuiet: true, handQuietUpdated: false })
+  })
+
+  it('quiet-macos --apply without a yi_brain does not invent one', async () => {
+    await runCommand(quietMacosCmd, { rawArgs: ['--apply'] })
+    expect(logs.join('\n')).toContain('崩溃对话框已关')
+    expect(loadAgentConfig(STATE_DIR).yi_brain).toBeUndefined()
+  })
+
+  it('quiet-macos --apply failure ⇒ ok false, exit code 1, error surfaced; quiet flag still set', async () => {
+    quietFake.failWrite = true
+    const inv = mintRelayHandInvite(tmp(), { id: 'home' })
+    acceptRelayHandInvite(STATE_DIR, { uri: inv.uri })
+    await runCommand(quietMacosCmd, { rawArgs: ['--apply', '--json'] })
+    expect(lastJson()).toMatchObject({ ok: false, applied: true, crashDialogSuppressed: false, error: expect.stringContaining('write denied') })
+    expect(process.exitCode).toBe(1)
+    expect(loadAgentConfig(STATE_DIR).yi_brain?.quiet).toBe(true)
   })
 })
