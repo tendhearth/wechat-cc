@@ -17,7 +17,7 @@ import { createCodexChatProvider } from '../../adapters/executors/codex/codex-ch
 import { createOpenAiAgentProvider } from '../../adapters/executors/openai/openai-agent-provider'
 import { createApiModel } from '../../adapters/executors/openai/api-model'
 import { createMcpToolBridge } from '../../adapters/executors/openai/openai-mcp-bridge'
-import { collectTurn, type AgentProvider } from '../../ports/agent-provider'
+import { collectTurn, type AgentEvent, type AgentProvider } from '../../ports/agent-provider'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import { executorCredential, executorMissingConfig } from '../../lib/executor-detect'
 import type { ProviderId } from '../../domain/conversation'
@@ -102,6 +102,84 @@ export function delegateClaudeOptions(input: { path: string; claudeModel?: strin
   }
 }
 
+/** One live progress note from a delegated run (mapped 1:1 onto a 乙 `task/progress` by wire-yi). */
+export interface DelegateProgressEvent { kind: 'step' | 'artifact'; summary: string }
+export interface DelegateDispatchOpts {
+  /** Called synchronously while the turn streams; a throw is swallowed (never breaks the run). */
+  onProgress?: (ev: DelegateProgressEvent) => void
+}
+
+/** Cap on one progress summary, in UTF-16 chars (ellipsis included). */
+export const DELEGATE_PROGRESS_MAX_CHARS = 160
+/** At most one progress note per this window — except when the tool being used changes. */
+export const DELEGATE_PROGRESS_MIN_INTERVAL_MS = 500
+
+/** Whitespace collapsed to single spaces, trimmed, cut to `maxChars` with a trailing `…`. Never splits a surrogate pair. */
+export function clipProgressSummary(text: string, maxChars: number = DELEGATE_PROGRESS_MAX_CHARS): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  const max = Math.max(1, Math.floor(maxChars))
+  if (flat.length <= max) return flat
+  let cut = max - 1
+  if (cut > 0 && (flat.charCodeAt(cut - 1) & 0xfc00) === 0xd800) cut--
+  return `${flat.slice(0, cut)}…`
+}
+
+export interface DelegateProgressTapOpts {
+  now?: () => number
+  minIntervalMs?: number
+  maxChars?: number
+}
+
+/**
+ * Turns a delegated turn's AgentEvent stream into concise, throttled progress notes (fed via collectTurn's
+ * `onEvent`, so the turn aggregation itself is untouched):
+ *  - `tool_call` ⇒ `tool: <name>` (`edit: <name>` as kind `artifact` when the activity is a file edit). Only the
+ *    tool NAME — never its input / activity label (paths, commands, search terms stay on the hand, same rule as
+ *    TurnSummary.toolCalls). A tool different from the previous one is always reported, even inside the window;
+ *  - `text` ⇒ the assistant's current message (streamed `append` deltas of one item accumulate) as a `step`;
+ *  - everything else (init / result / error) is not progress — the final result travels in the task response.
+ * Throttle: at most one note per `minIntervalMs` (tool changes excepted); an identical consecutive note is dropped.
+ * A throwing `onProgress` is swallowed.
+ */
+export function makeDelegateProgressTap(
+  onProgress: (ev: DelegateProgressEvent) => void,
+  opts: DelegateProgressTapOpts = {},
+): (ev: AgentEvent) => void {
+  const now = opts.now ?? (() => Date.now())
+  const minIntervalMs = Math.max(0, opts.minIntervalMs ?? DELEGATE_PROGRESS_MIN_INTERVAL_MS)
+  const maxChars = opts.maxChars ?? DELEGATE_PROGRESS_MAX_CHARS
+  let lastAt = Number.NEGATIVE_INFINITY
+  let lastSummary: string | undefined
+  let lastTool: string | undefined
+  let text = ''
+  let textItem: string | undefined
+
+  const emit = (ev: DelegateProgressEvent, force: boolean): void => {
+    if (ev.summary === '' || ev.summary === lastSummary) return
+    const t = now()
+    if (!force && t - lastAt < minIntervalMs) return
+    lastAt = t
+    lastSummary = ev.summary
+    try { onProgress(ev) } catch { /* a progress sink must never break the delegated run */ }
+  }
+
+  return (ev) => {
+    if (ev.kind === 'tool_call') {
+      const name = ev.server ? `${ev.server}/${ev.tool}` : ev.tool
+      const changed = name !== lastTool
+      lastTool = name
+      text = ''
+      textItem = undefined
+      const edit = ev.activity?.type === 'edit'
+      emit({ kind: edit ? 'artifact' : 'step', summary: clipProgressSummary(`${edit ? 'edit' : 'tool'}: ${name}`, maxChars) }, changed)
+    } else if (ev.kind === 'text') {
+      text = ev.textMode === 'append' && ev.itemId === textItem ? text + ev.text : ev.text
+      textItem = ev.itemId
+      emit({ kind: 'step', summary: clipProgressSummary(text, maxChars) }, false)
+    }
+  }
+}
+
 export type DelegateDispatch = (
   /**
    * 省略 ⇒ **由本机自己决定**用哪个 agent(见 dispatchDelegate 的实现)。
@@ -114,6 +192,8 @@ export type DelegateDispatch = (
   peer: ProviderId | undefined,
   prompt: string,
   cwd?: string,
+  /** 可选(Wave 5B):`onProgress` ⇒ 跑的过程中按节流吐简短进度(见 makeDelegateProgressTap)。3 参调用方不受影响。 */
+  opts?: DelegateDispatchOpts,
 ) =>
   Promise<
     | { ok: true; response: string; num_turns?: number; duration_ms?: number }
@@ -229,7 +309,7 @@ export function buildDelegateDispatch(deps: DelegateBuildDeps): DelegateDispatch
     return own && built.includes(own) ? [own, ...built.filter(id => id !== own)] : built
   }
 
-  return async function dispatchDelegate(peer, prompt, cwd) {
+  return async function dispatchDelegate(peer, prompt, cwd, opts) {
     const available = availablePeers()
     // peer 省略 ⇒ 用本机自己的默认(配置的 provider 优先,否则任何一个建成的)。
     // 有手总比没手好:配了 agy 但 agy 的 delegate 没建成时,回落到建成的那个,
@@ -286,7 +366,11 @@ export function buildDelegateDispatch(deps: DelegateBuildDeps): DelegateDispatch
           chatId: '_delegate',
         },
       )
-      const result = await collectTurn(session.dispatch(prompt))
+      // Wave 5B:有 onProgress ⇒ 边收边吐进度(collectTurn 的 onEvent 观察者,不改聚合);没有 ⇒ 跟以前一字不差。
+      const onProgress = opts?.onProgress
+      const result = onProgress
+        ? await collectTurn(session.dispatch(prompt), { onEvent: makeDelegateProgressTap(onProgress) })
+        : await collectTurn(session.dispatch(prompt))
       if (result.error) {
         return { ok: false, reason: result.errorCode ? `${result.errorCode}: ${result.error}` : result.error }
       }

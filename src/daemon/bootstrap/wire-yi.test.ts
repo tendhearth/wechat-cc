@@ -1,5 +1,13 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import { createServer } from 'node:net'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createYiHand, type YiExecContext } from '../../app/yi-hand'
+import { buildDelegateDispatch, type DelegateDispatch } from './delegate'
+import { makeFakeSession } from '../../test-support/test-helpers'
+import type { AgentEvent, AgentProvider } from '../../ports/agent-provider'
+import type { YiProgressEvent } from '../../domain/yi-protocol'
 import { startModules } from '../modules/container'
 import { configuredYiHands, configuredYiHandRecords, yiModule, type YiRelayHandStartOpts } from './wire-yi'
 import type { YiHub } from '../../app/yi-hub'
@@ -270,5 +278,115 @@ describe('yiModule: quiet hand (Wave 4A-1, macOS silent background hand)', () =>
     await mods.stopAll()
     expect(f.calls).toEqual([])
     expect(logs.join('\n')).not.toContain('quiet hand')
+  })
+})
+
+describe('yiModule: live task/progress streaming (Wave 5B)', () => {
+  const relay = { relayUrl: 'wss://r', hubDaemonId: 'hub' }
+  const token = 't'.repeat(16)
+  const dirs: string[] = []
+  afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
+
+  /** The real buildDelegateDispatch, with a fake claude provider that streams these events (no CLI / model). */
+  function realDelegate(events: AgentEvent[]): DelegateDispatch {
+    const dir = mkdtempSync(join(tmpdir(), 'wire-yi-progress-'))
+    dirs.push(dir)
+    const claude: AgentProvider = { spawn: async () => makeFakeSession({ events }) }
+    return buildDelegateDispatch({ stateDir: dir, claudeAvailable: false, delegateProviders: { claude } })
+  }
+  const turn: AgentEvent[] = [
+    { kind: 'tool_call', tool: 'Read', activity: { id: 'a', type: 'read', status: 'running', label: 'Read /private/notes.md' } },
+    { kind: 'tool_call', tool: 'Write', activity: { id: 'b', type: 'edit', status: 'running', label: 'Write out.md' } },
+    { kind: 'text', text: 'done: wrote out.md' },
+    { kind: 'result', sessionId: 's', numTurns: 1, durationMs: 1 },
+  ]
+
+  async function relayHandOpts(dispatchDelegate: DelegateDispatch) {
+    const seen: YiRelayHandStartOpts[] = []
+    const startRelayHandClient = (opts: YiRelayHandStartOpts) => { seen.push(opts); return { start() {}, stop() {} } }
+    const mods = await startModules([yiModule({ yi_brain: { relay, handId: 'h', authToken: token } } as any, { ...parts, dispatchDelegate, startRelayHandClient })], { log: () => {} })
+    return { opts: seen[0]!, mods }
+  }
+
+  it('onExec declares two params, so YiHand hands it a YiExecContext', async () => {
+    const { opts, mods } = await relayHandOpts(parts.dispatchDelegate)
+    try { expect(opts.onExec.length).toBeGreaterThanOrEqual(2) } finally { await mods.stopAll() }
+  })
+
+  it('with an exec ctx ⇒ dispatchDelegate gets opts.onProgress forwarding to emitProgress; without ⇒ undefined 4th arg', async () => {
+    const calls: unknown[][] = []
+    const dispatchDelegate: DelegateDispatch = async (...args) => {
+      calls.push(args)
+      args[3]?.onProgress?.({ kind: 'step', summary: 'tool: Read' })
+      args[3]?.onProgress?.({ kind: 'artifact', summary: 'edit: Write' })
+      return { ok: true, response: 'r' }
+    }
+    const { opts, mods } = await relayHandOpts(dispatchDelegate)
+    try {
+      const emitted: unknown[] = []
+      const ctx: YiExecContext = { taskId: 't1', emitProgress: (ev) => { emitted.push(ev) } }
+      await expect(opts.onExec({ peer: 'claude', provider: 'codex', prompt: 'p', cwd: '/w' }, ctx)).resolves.toEqual({ ok: true, response: 'r' })
+      expect(calls[0]!.slice(0, 3)).toEqual(['codex', 'p', '/w'])
+      expect(typeof (calls[0]![3] as { onProgress?: unknown }).onProgress).toBe('function')
+      expect(emitted).toEqual([{ kind: 'step', summary: 'tool: Read' }, { kind: 'artifact', summary: 'edit: Write' }])
+
+      await opts.onExec({ prompt: 'no ctx' })
+      expect(calls[1]).toEqual([undefined, 'no ctx', undefined, undefined])
+    } finally { await mods.stopAll() }
+  })
+
+  it('relay-shaped hand ⇄ hub (in-memory frames): delegated progress reaches hub listeners and recentProgress', async () => {
+    const hub = createYiHub()
+    const { opts, mods } = await relayHandOpts(realDelegate(turn))
+    try {
+      // What the relay client does with these opts: createYiHand(opts), frames both ways.
+      const hand = createYiHand(opts)
+      const toHub = (raw: string) => hub.onMessage('h', raw)
+      hand.setOutbound(toHub)
+      hub.attach('h', (raw) => { void hand.onMessage(raw).then((frames) => frames.forEach(toHub)) })
+      const live: Array<[string, YiProgressEvent]> = []
+      hub.onProgress((h, ev) => { live.push([h, ev]) })
+
+      const r = await hub.dispatchTask('h', { peer: 'claude', prompt: 'write out.md' }, 5_000)
+      expect(r).toEqual({ ok: true, response: 'done: wrote out.md' })
+      expect(live.slice(0, 2).map(([h, ev]) => [h, ev.seq, ev.kind, ev.summary])).toEqual([
+        ['h', 1, 'step', 'tool: Read'], ['h', 2, 'artifact', 'edit: Write'],
+      ])
+      const recent = hub.recentProgress('h')
+      expect(recent.length).toBe(live.length)
+      // newest first
+      expect(recent.at(-1)).toMatchObject({ handId: 'h', seq: 1, kind: 'step', summary: 'tool: Read' })
+      expect(recent.at(-2)).toMatchObject({ handId: 'h', seq: 2, kind: 'artifact', summary: 'edit: Write' })
+      expect(JSON.stringify(recent)).not.toContain('/private/notes.md')   // tool names only, never inputs
+    } finally {
+      await mods.stopAll()
+      hub.dispose()
+    }
+  })
+
+  it('direct ws hand ⇄ real hub server: progress streams live as task/progress and lands in the ring buffer', async () => {
+    const hub = createYiHub()
+    const server = createYiWsServer({ host: '127.0.0.1', port: 0, hub, verify: (id, t) => id === 'h' && t === token })
+    await server.start()
+    const mods = await startModules([yiModule({ yi_brain: { url: `ws://127.0.0.1:${server.port()}`, handId: 'h', authToken: token } } as any, { ...parts, dispatchDelegate: realDelegate(turn) })], { log: () => {} })
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const deadline = Date.now() + 3000
+        const t = setInterval(() => {
+          if (hub.isConnected('h')) { clearInterval(t); resolve() } else if (Date.now() > deadline) { clearInterval(t); reject(new Error('hand never connected')) }
+        }, 5)
+      })
+      const live: YiProgressEvent[] = []
+      hub.onProgress((_h, ev) => { live.push(ev) })
+      const r = await hub.dispatchTask('h', { prompt: 'write out.md' }, 5_000)
+      expect(r).toEqual({ ok: true, response: 'done: wrote out.md' })
+      expect(live.slice(0, 2).map(ev => [ev.kind, ev.summary])).toEqual([['step', 'tool: Read'], ['artifact', 'edit: Write']])
+      expect(hub.recentProgress('h', 2).map(e => e.seq)).toEqual(live.slice(-2).map(e => e.seq).reverse())
+      expect(hub.recentProgress('someone-else')).toEqual([])
+    } finally {
+      await mods.stopAll()
+      await server.stop()
+      hub.dispose()
+    }
   })
 })
