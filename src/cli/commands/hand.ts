@@ -2,6 +2,7 @@
 import { defineCommand } from 'citty'
 import { STATE_DIR } from '../../lib/config'
 import { restartDaemonAndWait } from '../daemon-restart'
+import type { MacosQuietDeps } from '../../lib/macos-quiet'
 const handAddCmd = defineCommand({
   meta: { name: 'add', description: 'Register a hand the brain can delegate tasks to (run on the BRAIN)' },
   args: {
@@ -188,37 +189,51 @@ const handRelayInviteCmd = defineCommand({
   },
 })
 
-const handRelayJoinCmd = defineCommand({
-  meta: { name: 'relay-join', description: '零 VPN:用 wcc-hand:// 邀请链接把这台接到大脑(经中继出站连接;在 HAND 跑)' },
-  args: {
-    uri: { type: 'positional', required: true, description: 'The wcc-hand://v1#… link from `hand relay-invite`', valueHint: 'uri' },
-    capabilities: { type: 'string', description: '逗号分隔的能力,如 exec,gpu(缺省 exec)' },
-    seat: { type: 'string', description: '席位 seatId:provider[:egressTag],可重复或逗号分隔' },
-    json: { type: 'boolean', description: 'JSON envelope' },
-  },
-  async run({ args, rawArgs }) {
-    const { acceptRelayHandInvite, collectFlagValues, parseCapabilityList, parseSeatSpecs } = await import('../hand-pairing.ts')
-    try {
-      // --seat 可重复:citty 只留最后一个,所以从原始 argv 收齐。
-      const seatValues = collectFlagValues(rawArgs, 'seat')
-      if (seatValues.length === 0 && args.seat) seatValues.push(args.seat)
-      const capabilities = parseCapabilityList(args.capabilities)
-      const seats = parseSeatSpecs(seatValues)
-      const r = acceptRelayHandInvite(STATE_DIR, {
-        uri: args.uri,
-        ...(capabilities.length ? { capabilities } : {}),
-        ...(seats.length ? { seats } : {}),
-      })
-      if (args.json) { console.log(JSON.stringify({ ok: true, ...r })); return }
-      console.log(`✅ 这台已作为手「${r.handId}」接到大脑 ${r.hubId}(中继 ${r.relayUrl}${r.directUrl ? `,先试直连 ${r.directUrl}` : ''})`)
-      console.log('重启 daemon 生效:wechat-cc service stop && wechat-cc service start')
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      if (args.json) { console.log(JSON.stringify({ ok: false, error: msg })); return }
-      console.error(`hand relay-join failed: ${msg}`); process.exit(1)
-    }
-  },
-})
+/** `quietDeps` 是测试接缝(假的 `defaults` 执行器 / 平台);生产不传 ⇒ 真的 `defaults`、真的 process.platform。 */
+export function createHandRelayJoinCmd(quietDeps?: MacosQuietDeps) {
+  return defineCommand({
+    meta: { name: 'relay-join', description: '零 VPN:用 wcc-hand:// 邀请链接把这台接到大脑(经中继出站连接;在 HAND 跑)' },
+    args: {
+      uri: { type: 'positional', required: true, description: 'The wcc-hand://v1#… link from `hand relay-invite`', valueHint: 'uri' },
+      capabilities: { type: 'string', description: '逗号分隔的能力,如 exec,gpu(缺省 exec)' },
+      seat: { type: 'string', description: '席位 seatId:provider[:egressTag],可重复或逗号分隔' },
+      quiet: { type: 'boolean', description: '静音后台手:后台 QoS + 非交互委派环境;macOS 上顺手关掉崩溃对话框(见 hand quiet-macos)' },
+      json: { type: 'boolean', description: 'JSON envelope' },
+    },
+    async run({ args, rawArgs }) {
+      const { acceptRelayHandInvite, collectFlagValues, parseCapabilityList, parseSeatSpecs } = await import('../hand-pairing.ts')
+      try {
+        // --seat 可重复:citty 只留最后一个,所以从原始 argv 收齐。
+        const seatValues = collectFlagValues(rawArgs, 'seat')
+        if (seatValues.length === 0 && args.seat) seatValues.push(args.seat)
+        const capabilities = parseCapabilityList(args.capabilities)
+        const seats = parseSeatSpecs(seatValues)
+        const r = acceptRelayHandInvite(STATE_DIR, {
+          uri: args.uri,
+          ...(capabilities.length ? { capabilities } : {}),
+          ...(seats.length ? { seats } : {}),
+          ...(args.quiet ? { quiet: true } : {}),
+        })
+        // --quiet:配置里的 yi_brain.quiet 已经写好;macOS 上再把崩溃对话框关掉(别的平台 apply 本身就是 no-op)。
+        // 失败不让配对失败 —— 配对已经成了,只是少一层保护,说清楚怎么补。
+        const quietMacos = args.quiet ? (await import('../../lib/macos-quiet.ts')).applyMacosQuietDefaults(quietDeps) : undefined
+        if (args.json) { console.log(JSON.stringify({ ok: true, ...r, ...(quietMacos ? { quiet: true, quietMacos } : {}) })); return }
+        console.log(`✅ 这台已作为手「${r.handId}」接到大脑 ${r.hubId}(中继 ${r.relayUrl}${r.directUrl ? `,先试直连 ${r.directUrl}` : ''})`)
+        if (quietMacos) {
+          console.log('· 静音后台手已开(yi_brain.quiet: true):daemon 后台 QoS,委派子进程不弹凭据窗口')
+          if (!quietMacos.state.supported) console.log('· 这台不是 macOS —— 崩溃对话框 / taskpolicy 不适用,非交互环境照样生效')
+          else if (quietMacos.ok) console.log('· 已关掉 macOS 崩溃对话框(CrashReporter DialogType=none)')
+          else console.log(`· ⚠ 没能关掉 macOS 崩溃对话框:${quietMacos.error ?? '未知错误'} —— 稍后再跑 wechat-cc hand quiet-macos --apply`)
+        }
+        console.log('重启 daemon 生效:wechat-cc service stop && wechat-cc service start')
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        if (args.json) { console.log(JSON.stringify({ ok: false, error: msg })); return }
+        console.error(`hand relay-join failed: ${msg}`); process.exit(1)
+      }
+    },
+  })
+}
 
 const handRevokeCmd = defineCommand({
   meta: { name: 'revoke', description: 'Revoke a hand (relay credential + A2A record) — its token stops working (run on the BRAIN)' },
@@ -288,12 +303,73 @@ const handPingCmd = defineCommand({
   },
 })
 
+/** 同上:`quietDeps` 只给测试用。 */
+export function createHandQuietMacosCmd(quietDeps?: MacosQuietDeps) {
+  return defineCommand({
+    meta: { name: 'quiet-macos', description: '静音后台手(macOS):不弹崩溃对话框 / 凭据窗口、不抢前台 CPU。默认只查看;--apply 才改' },
+    args: {
+      apply: { type: 'boolean', description: '关掉崩溃对话框(defaults write com.apple.CrashReporter DialogType none),并给 yi_brain 打开 quiet' },
+      json: { type: 'boolean', description: 'JSON envelope' },
+    },
+    async run({ args }) {
+      const { applyMacosQuietDefaults, inspectMacosQuietState, MACOS_QUIET_PROTECTIONS } = await import('../../lib/macos-quiet.ts')
+      const { loadAgentConfig, saveAgentConfig } = await import('../../lib/agent-config.ts')
+      try {
+        let applied: ReturnType<typeof applyMacosQuietDefaults> | undefined
+        let handQuietUpdated = false
+        if (args.apply) {
+          applied = applyMacosQuietDefaults(quietDeps)
+          // quiet 本身(后台 QoS + 非交互环境)跟崩溃对话框是两回事:对话框没关掉也照样打开它。
+          const cfg = loadAgentConfig(STATE_DIR)
+          if (cfg.yi_brain && cfg.yi_brain.quiet !== true) {
+            saveAgentConfig(STATE_DIR, { ...cfg, yi_brain: { ...cfg.yi_brain, quiet: true } })
+            handQuietUpdated = true
+          }
+        }
+        const state = applied ? applied.state : inspectMacosQuietState(quietDeps)
+        const cfg = loadAgentConfig(STATE_DIR)
+        const isHand = cfg.yi_brain !== undefined
+        const handQuiet = cfg.yi_brain?.quiet === true
+        const ok = applied ? applied.ok : true
+        if (applied && !applied.ok) process.exitCode = 1
+        if (args.json) {
+          console.log(JSON.stringify({
+            ok, applied: !!applied, ...state, isHand, handQuiet, handQuietUpdated,
+            ...(applied?.error ? { error: applied.error } : {}),
+            protections: MACOS_QUIET_PROTECTIONS,
+          }))
+          return
+        }
+        if (!state.supported) {
+          console.log('这台不是 macOS —— 崩溃对话框 / taskpolicy 两项不适用;非交互的委派环境照样生效。')
+        } else if (state.crashDialogSuppressed) {
+          console.log(`✅ 崩溃对话框已关(CrashReporter DialogType=${state.dialogType})`)
+        } else {
+          console.log(`✗ 崩溃对话框还会弹(CrashReporter DialogType=${state.dialogType ?? '未设置'})`)
+        }
+        if (applied && !applied.ok) console.error(`✗ 关崩溃对话框失败:${applied.error ?? '未知错误'}`)
+        if (!isHand) console.log('· 这台还不是手(没有 yi_brain)—— 用 wechat-cc hand relay-join <uri> --quiet 接到大脑')
+        else if (handQuietUpdated) console.log('· 已给这只手打开 quiet(yi_brain.quiet: true)—— 重启 daemon 生效:wechat-cc service stop && wechat-cc service start')
+        else console.log(handQuiet ? '· 这只手已是 quiet(yi_brain.quiet: true)' : '· 这只手还没开 quiet —— wechat-cc hand quiet-macos --apply')
+        console.log('\n静音后台手的四件保护:')
+        MACOS_QUIET_PROTECTIONS.forEach((p, i) => console.log(`  ${i + 1}. ${p}`))
+        if (!applied && state.supported && !state.crashDialogSuppressed) console.log('\n要打开:wechat-cc hand quiet-macos --apply')
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        if (args.json) { console.log(JSON.stringify({ ok: false, error: msg })); process.exitCode = 1; return }
+        console.error(`hand quiet-macos failed: ${msg}`); process.exit(1)
+      }
+    },
+  })
+}
+
 export const handCmd = defineCommand({
   // Smooth path: `hand invite` on the hand → `hand join <code>` on the brain.
   // Manual path (no daemon needed on the hand yet): `hand add` + `hand accept`.
   meta: { name: 'hand', description: 'Multi-machine (一个大脑多手): pair a brain with hands. Smooth: hand invite → hand join <code>' },
   subCommands: {
     invite: handInviteCmd, join: handJoinCmd, list: handListCmd, ping: handPingCmd, add: handAddCmd, accept: handAcceptCmd,
-    'relay-invite': handRelayInviteCmd, 'relay-join': handRelayJoinCmd, revoke: handRevokeCmd,
+    'relay-invite': handRelayInviteCmd, 'relay-join': createHandRelayJoinCmd(), revoke: handRevokeCmd,
+    'quiet-macos': createHandQuietMacosCmd(),
   },
 })

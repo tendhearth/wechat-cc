@@ -295,6 +295,9 @@ export const YiBrain = z.object({
   authToken: z.string().min(16),
   capabilities: z.array(z.string().min(1)).optional(),
   seats: z.array(YiSeat).optional(),
+  /** 静音后台手(macOS,Wave 4A-1):daemon 降到后台 QoS、委派子进程走非交互环境。见 lib/macos-quiet.ts。
+   *  写坏了(非布尔)只丢这一项 —— 一个开关不该让这只手连不上。 */
+  quiet: z.boolean().optional().catch(undefined),
 }).refine(b => b.url !== undefined || b.relay !== undefined, { message: 'yi_brain needs url or relay' })
 // `name`:显示名(trim 后非空、≤64)。写坏了只丢 name、不丢整条凭据 —— 一个显示名不该让这只手连不上。
 export const YiHandCredential = z.object({
@@ -496,7 +499,11 @@ export function loadAgentConfig(stateDir: string): AgentConfig {
       ? A2AListen.safeParse(parsed.a2a_listen).data
       : undefined
     const yiHubListen = parsed.yi_hub_listen != null ? YiHubListen.safeParse(parsed.yi_hub_listen).data : undefined
-    const yiBrain = parsed.yi_brain != null ? YiBrain.safeParse(parsed.yi_brain).data : undefined
+    const yiBrainParsed = parsed.yi_brain != null ? YiBrain.safeParse(parsed.yi_brain).data : undefined
+    // 坏掉的 quiet 被 .catch 成 undefined —— 别留一个 `quiet: undefined` 键(同 yi_hands 的 name)。
+    const yiBrain = yiBrainParsed && yiBrainParsed.quiet === undefined
+      ? (({ quiet: _drop, ...rest }) => rest)(yiBrainParsed)
+      : yiBrainParsed
     const continuitySync = parsed.continuity_sync != null ? ContinuitySyncSettings.safeParse(parsed.continuity_sync).data : undefined
     // 逐条挑合格的(跟 a2a_agents 一样):一条写坏了不连累别的手。
     const yiHands = Array.isArray(parsed.yi_hands)

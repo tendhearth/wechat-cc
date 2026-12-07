@@ -336,10 +336,11 @@ export interface RelaySeat { seatId: string; provider: string; egressTag?: strin
 /**
  * Run on the HAND: accept a wcc-hand:// invite — saves `yi_brain` so the daemon connects out to the brain via the
  * relay (direct ws first when the invite carries one). Replaces any previous yi_brain.
+ * `quiet` ⇒ `yi_brain.quiet: true`(静音后台手:后台 QoS + 非交互的委派子进程环境,见 lib/macos-quiet.ts)。
  */
 export function acceptRelayHandInvite(
   stateDir: string,
-  opts: { uri: string; capabilities?: string[]; seats?: RelaySeat[] },
+  opts: { uri: string; capabilities?: string[]; seats?: RelaySeat[]; quiet?: boolean },
 ): { handId: string; hubId: string; relayUrl: string; directUrl?: string } {
   const p = decodeYiHandUri(opts.uri)
   const cfg = loadAgentConfig(stateDir)
@@ -352,6 +353,7 @@ export function acceptRelayHandInvite(
       ...(p.directUrl ? { url: p.directUrl } : {}),
       ...(opts.capabilities?.length ? { capabilities: opts.capabilities } : {}),
       ...(opts.seats?.length ? { seats: opts.seats } : {}),
+      ...(opts.quiet === true ? { quiet: true } : {}),
     },
   })
   return { handId: p.handId, hubId: p.hubId, relayUrl: p.relayUrl, ...(p.directUrl ? { directUrl: p.directUrl } : {}) }

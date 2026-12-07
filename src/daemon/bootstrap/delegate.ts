@@ -23,6 +23,7 @@ import { executorCredential, executorMissingConfig } from '../../lib/executor-de
 import type { ProviderId } from '../../domain/conversation'
 import { loadAgentConfig, modelForProvider } from '../../lib/agent-config'
 import { TIER_PROFILES, type TierProfile } from '../../domain/user-tier'
+import { QUIET_SUBPROCESS_ENV } from '../../lib/macos-quiet'
 
 export interface DelegateBuildDeps {
   /** State dir — used as the default cwd when caller doesn't pass one. */
@@ -68,6 +69,37 @@ export interface DelegateBuildDeps {
   holdBusy?: (label: string) => () => void
   /** 诊断采集(可选):一次 one-shot delegate 失败时交出真实形状。 */
   onProviderFailure?: (info: { provider: string; op: 'delegate'; errorCode: string | null; message: string }) => void
+  /**
+   * 静音后台手(Wave 4A-1):委派子进程走非交互环境({@link QUIET_SUBPROCESS_ENV}:要密码 ⇒ 立刻失败,不弹窗挂着)。
+   * 不给 ⇒ 跟着 agent-config 的 `yi_brain.quiet === true`。
+   *
+   * 只接到 claude 的 delegate:codex(CodexChatProviderOptions)和 openai(OpenAiAgentProviderOptions)的工厂都没有
+   * env 选项 —— codex 子进程的环境在 provider 里由 sessionSubprocessEnv() 定,openai 是进程内的 HTTP 调用。
+   */
+  quietSubprocess?: boolean
+}
+
+/**
+ * delegate 的 claude Options(纯函数,便于断言)。`quiet` ⇒ 子进程环境 = daemon 的环境 + QUIET_SUBPROCESS_ENV。
+ * 不 quiet ⇒ 不写 env(SDK 照旧继承 process.env,跟以前一字不差)。
+ */
+export function delegateClaudeOptions(input: { path: string; claudeModel?: string; claudeBin?: string; quiet: boolean }): Options {
+  return {
+    cwd: input.path,
+    ...(input.claudeModel ? { model: input.claudeModel } : {}),
+    // Plain claude_code preset — no wechat-specific append. Peer
+    // doesn't see wechat conversation history; it's a clean slate.
+    systemPrompt: { type: 'preset', preset: 'claude_code' },
+    // Same rationale as bootstrap/index.ts: don't inherit user-global
+    // ~/.claude/settings.json into the daemon-spawned subprocess.
+    settingSources: ['project', 'local'],
+    // Safer than bypassPermissions: delegate is read-mostly. Skip
+    // the permission relay too — there's no human to ask, and
+    // delegated peers shouldn't be writing to disk anyway.
+    permissionMode: 'default',
+    ...(input.claudeBin ? { pathToClaudeCodeExecutable: input.claudeBin } : {}),
+    ...(input.quiet ? { env: { ...process.env, ...QUIET_SUBPROCESS_ENV } } : {}),
+  }
 }
 
 export type DelegateDispatch = (
@@ -94,25 +126,17 @@ export function buildDelegateDispatch(deps: DelegateBuildDeps): DelegateDispatch
   const claudeModel = modelForProvider(configuredAgent, 'claude')
   const codexModel = modelForProvider(configuredAgent, 'codex') || process.env.CODEX_MODEL
 
+  // 静音后台手:显式给了就听显式的,否则看这只手的配置。
+  const quietSubprocess = deps.quietSubprocess ?? configuredAgent.yi_brain?.quiet === true
+
   const delegateClaude = createClaudeAgentProvider({
-    sdkOptionsForProject: (_alias: string, path: string, _tierProfile: TierProfile, _chatId: string): Options => {
-      const o: Options = {
-        cwd: path,
-        ...(claudeModel ? { model: claudeModel } : {}),
-        // Plain claude_code preset — no wechat-specific append. Peer
-        // doesn't see wechat conversation history; it's a clean slate.
-        systemPrompt: { type: 'preset', preset: 'claude_code' },
-        // Same rationale as bootstrap/index.ts: don't inherit user-global
-        // ~/.claude/settings.json into the daemon-spawned subprocess.
-        settingSources: ['project', 'local'],
-        // Safer than bypassPermissions: delegate is read-mostly. Skip
-        // the permission relay too — there's no human to ask, and
-        // delegated peers shouldn't be writing to disk anyway.
-        permissionMode: 'default',
-        ...(deps.claudeBin ? { pathToClaudeCodeExecutable: deps.claudeBin } : {}),
-      }
-      return o
-    },
+    sdkOptionsForProject: (_alias: string, path: string, _tierProfile: TierProfile, _chatId: string): Options =>
+      delegateClaudeOptions({
+        path,
+        ...(claudeModel ? { claudeModel } : {}),
+        ...(deps.claudeBin ? { claudeBin: deps.claudeBin } : {}),
+        quiet: quietSubprocess,
+      }),
   })
 
   // Bug #86 — mirror the openai branch below: only build the codex delegate

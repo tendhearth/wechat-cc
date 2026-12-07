@@ -27,6 +27,7 @@ import { createYiWsServer } from '../yi-ws-server'
 import type { YiHandDeps } from '../../app/yi-hand'
 import { isYiPlatform, parseSeatList, type YiSeatDescriptor } from '../../domain/yi-protocol'
 import { isKnownProviderId } from '../../lib/provider-ids'
+import { inspectMacosQuietState, setDarwinBackgroundQos, type MacosQuietDeps } from '../../lib/macos-quiet'
 import type { DaemonModule } from '../modules/container'
 import type { DelegateDispatch } from './delegate'
 import type { BootstrapCtx } from './types'
@@ -47,6 +48,8 @@ export type YiConfig = {
     authToken: string
     capabilities?: string[]
     seats?: YiSeatDescriptor[]
+    /** 静音后台手(Wave 4A-1):daemon 降到后台 QoS(macOS taskpolicy -b),委派子进程走非交互环境。 */
+    quiet?: boolean
   }
   /** BRAIN: how long a dropped hand's in-flight tasks wait for it to reconnect. Default 120_000; 0 = v2 (fail at once). */
   yi_reconnect_grace_ms?: number
@@ -122,6 +125,8 @@ export function yiModule(
     stateDir?: string
     /** Relay-capable hand transport; required only when `yi_brain.relay` is configured. */
     startRelayHandClient?: StartRelayHandClient
+    /** 静音后台手的外部命令接缝(taskpolicy / defaults);测试注入假的。生产不传。 */
+    quietDeps?: MacosQuietDeps
   },
 ): DaemonModule<YiHub | undefined> {
   const cfg = configuredAgent as YiConfig
@@ -158,6 +163,18 @@ export function yiModule(
       // HAND side: connect outbound to a brain — direct ws, the E2E relay, or direct-first with relay fallback.
       if (cfg.yi_brain) {
         const brain = cfg.yi_brain
+        // 静音后台手:整个 daemon(连同它之后 spawn 的每个子进程)降到后台 QoS,关机时还原。非 darwin 是 no-op。
+        // 失败只记一行 —— 少一层保护不该让这只手连不上大脑。
+        if (brain.quiet === true) {
+          const qos = setDarwinBackgroundQos(process.pid, true, parts.quietDeps)
+          ctx.own('quiet background qos', () => setDarwinBackgroundQos(process.pid, false, parts.quietDeps))
+          const quiet = inspectMacosQuietState(parts.quietDeps)
+          if (!qos.ok) ctx.log(`quiet hand: background QoS failed — ${qos.error ?? 'unknown error'}`)
+          else if (quiet.supported) ctx.log('quiet hand: background QoS on (taskpolicy -b)')
+          if (quiet.supported && !quiet.crashDialogSuppressed) {
+            ctx.log(`quiet hand: macOS crash dialogs are still on (CrashReporter DialogType=${quiet.dialogType ?? 'unset'}) — run \`wechat-cc hand quiet-macos --apply\``)
+          }
+        }
         const relay = brainRelay(brain.relay)
         if (brain.relay !== undefined && !relay) ctx.log('yi_brain.relay is malformed (needs relayUrl + hubDaemonId) — ignored')
         const directUrl = typeof brain.url === 'string' ? brain.url : undefined
