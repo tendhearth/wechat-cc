@@ -5,7 +5,7 @@ import { mkdtempSync, openSync, closeSync, constants, readFileSync, readdirSync,
 import { promises as fsPromises } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createFsAccessMonitor } from './fs-access'
+import { createFsAccessMonitor, describeFsAccess } from './fs-access'
 
 // 2026-12-07 homes 真机:launchd 起的 daemon 读 ~/Documents 时,系统弹权限框,那次 openat 一直等到有人点。
 // 同步探针放在主线程 ⇒ 一次 /v1/health 冻住整个 daemon。这里证明新探针:不卡调用方、限时、卡住的那次不重复发。
@@ -36,7 +36,18 @@ describe('createFsAccessMonitor —— daemon 用的异步文件夹权限探针'
     const docs = r.folders.find(f => f.folder === 'documents')!
     expect(docs.state).toBe('unknown')
     expect(docs.error).toContain('权限框')
+    expect(docs.waiting).toBe(true)
+    expect(r.anyWaiting).toBe(true)
+    expect(r.folders.find(f => f.folder === 'desktop')!.waiting).toBeUndefined()
     expect(r.folders.find(f => f.folder === 'desktop')!.state).toBe('ok')
+    expect(describeFsAccess(r)).toBe('Tendhearth CC 在等这台电脑上有人点「允许」(想读「Documents」)—— 点完就好,不用重启')
+  })
+
+  it('还没探完(unknown 但不是在等人点)⇒ 提示说「还在检查」,不说「正常」', () => {
+    const m = createFsAccessMonitor({ home: '/Users/x', platform: 'darwin', readdir: () => never() })
+    const r = m.snapshot()
+    expect(r.anyWaiting).toBe(false)
+    expect(describeFsAccess(r)).toBe('文件访问还在检查')
   })
 
   it('卡住的那次没返回之前,再探也不会再发一个 readdir(线程池不越积越多);返回之后才重新探', async () => {

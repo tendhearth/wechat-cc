@@ -1618,6 +1618,15 @@ describe('loadFsAccess —— daemon 自己读不到主人的文件夹时要说�
     els['dash-fs-access-open']!._click!()
     expect(ipc).toHaveBeenCalledWith('open_url', { url: expect.stringContaining('Privacy_AllFiles') })
   })
+  it('any_waiting(权限框在等人点)→ 显示提示,但藏起「去设置」按钮(去设置没用,要点那个框)', async () => {
+    const els = mk()
+    await loadFsAccess({ invokeApi: async () => ({ fs_access: { any_denied: false, any_waiting: true, hint: 'Tendhearth CC 在等这台电脑上有人点「允许」' } }) })
+    expect(els['dash-fs-access']!.hidden).toBe(false)
+    expect(els['dash-fs-access-text']!.textContent).toContain('点「允许」')
+    expect(els['dash-fs-access-open']!.hidden).toBe(true)
+    await loadFsAccess({ invokeApi: async () => ({ fs_access: { any_denied: true, hint: '系统没给…' } }) })
+    expect(els['dash-fs-access-open']!.hidden).toBe(false)
+  })
   it('权限正常 / 老 daemon 没这个字段 / 读不到 → 都不显示(不制造假警报)', async () => {
     const els = mk()
     await loadFsAccess({ invokeApi: async () => ({ fs_access: { any_denied: false } }) }); expect(els['dash-fs-access']!.hidden).toBe(true)
