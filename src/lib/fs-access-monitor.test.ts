@@ -1,3 +1,4 @@
+// @repo-guard daemon 代码里不许调同步的文件夹权限探针(权限框没人点时会冻住整个 daemon)
 import { afterAll, describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, openSync, closeSync, constants, readFileSync, readdirSync, rmSync } from 'node:fs'
