@@ -32,6 +32,7 @@ import { phoneModule } from '../features/phone/module'
 import { makeDeviceStore } from '../features/phone'
 import { ownerChatIdOf } from './owner-chat'
 import { stickersModule } from '../features/stickers/module'
+import { stallWatchdogModule } from './stall-watchdog/module'
 import { terminalModule } from '../features/terminal/module'
 import { accountModule } from '../features/account/module'
 import { calendarModule } from '../features/calendar/module'
@@ -58,6 +59,8 @@ export function daemonModules(f: Foundation): DaemonModule[] {
     return !!owner && pairedDevice(id, owner)
   }
   return [
+    // —— 主线程卡死看门狗:最先起,后面任何模块开机时卡住也报(另一个线程直接给主人发微信)——
+    stallWatchdogModule(f),
     // —— 微信那一侧和网络守护:别的几乎都接它们,所以最先有 ——
     networkGateModule(f),
     ilinkAdapterModule(f),           // 只造,不拉消息;别的模块只 needs 它交出的窄口(src/ports/wechat.ts)

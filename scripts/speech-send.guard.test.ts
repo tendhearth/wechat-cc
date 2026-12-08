@@ -41,6 +41,9 @@ const BASELINE: Record<string, [Tag, number]> = {
   'src/daemon/companion/app-channel.ts': ['primitive', 1],
   'src/daemon/internal-api/types.ts': ['primitive', 1],
   'src/lib/send-reply.ts': ['primitive', 1],
+  // 卡死看门狗的投递出口(设计稿 2026-12-07-hub-watchdog-and-screen-design.md §2):主线程卡死时 policy.say 所在的主线程
+  // 动不了,这是唯一还能开口的路 —— 只说「卡住了 / 恢复了」两句,只发给主人,两次至少隔 30 分钟。不许拿它说别的。
+  'src/daemon/stall-watchdog/stall-worker.ts': ['primitive', 1],
   'src/daemon/bootstrap/wire-coordinator.ts': ['primitive', 1],
   'src/daemon/bootstrap/fallback-reply.ts': ['primitive', 1],
   'src/app/coordinator/types.ts': ['primitive', 1],   // 只是 deps 注释里提到 sendAssistantText( —— 搬家前在 conversation-coordinator.ts
