@@ -19,6 +19,10 @@ owner 的决定（2026-12-07）：**所有系统权限都在 Tendhearth 安装 /
 1. **设置时**：引导页（桌面版）和 `wechat-cc service install`（源码版）把本功能要的权限和已有的文件夹权限一起请求，**必须从 daemon 自己的进程里触发**——权限记在「责任进程」上，终端 / SSH 里授权过不代表 launchd 起的 daemon 有权限（homes 上就是这样：SSH 里读 `~/Documents` 正常，launchd 起的 bun 卡死）。
 2. **运行时**：daemon 只做**静默检查**（不会弹框的 API），从不调用会弹框的请求 API。检查结果是「没权限」时，功能降级并**用消息告诉 owner 去哪里打开**，而不是去碰会弹框的路径。
 3. 用 repo guard 钉住：daemon 代码里不许出现会弹框的权限请求调用（见 §5）。
+4. **向系统要权限的永远是「Tendhearth CC」**（owner 2026-12-07）：用户在弹框里和 系统设置 › 隐私与安全性 的列表里只应看到「Tendhearth CC」和我们自己写的用途说明，点「允许」就完事，绝不出现 `bun`、`node`、`tendhearth-cc-cli` 这类名字。
+   - 做法：daemon 一律由签名的 App 本体启动——LaunchAgent 跑的是 `Tendhearth CC.app/Contents/MacOS/Tendhearth CC --daemon run`（现行桌面版已是如此，bundle id `com.tendhearth.wechat-cc`，Developer ID 签名）。系统按这个可执行文件把权限记在 App 上，用 Info.plist 里的用途说明；daemon 派生的子进程（`screencapture`、`sample`、bundle 里的 `tendhearth-cc-cli`）继承同一个责任进程，权限框也显示 Tendhearth CC。
+   - Developer ID 签名保持稳定（同一个 Team ID），升级后授权不失效——2026-09 从 ad-hoc 换签名导致完全磁盘访问作废的事不再发生。
+   - **源码版（裸 `bun cli.ts run`）只给开发者用**：它的权限记在 `bun` 上，弹框写的是「bun」，不是给用户的路径。daemon 启动时检测自己不在 App 包里运行，就在日志和 `doctor` 里明确提示「权限会记在 bun 上，正式使用请装 Tendhearth CC」。本功能的权限步骤只在 App 模式下提供；源码版跳过并提示。
 
 ---
 
@@ -75,8 +79,8 @@ daemon 是单主线程。主线程一卡（同步系统调用、死循环、权�
 
 ### 3.1 设置时（新增「屏幕录制」一步）
 
-- **桌面版引导页**：在已有的文件夹授权步骤旁加一步「允许看屏幕（出问题时给你截图）」，点按钮时由 **daemon** 调 `CGRequestScreenCaptureAccess()`（经 bun FFI 调 CoreGraphics），系统设置面板打开、owner 勾选。Info.plist 不需要新增用途说明键（屏幕录制没有对应的 `NS...UsageDescription`），但引导页文案要说清楚用途：「只在你让它截屏、或者它卡住需要给你看现场时才截。」
-- **源码版 `wechat-cc service install`**：服务起来后，CLI 调内部 API 新增的 `POST /v1/permissions/request`（只接受本机 operator token），由 daemon 进程依次触发文件夹和屏幕录制的授权，CLI 提示「请到这台电脑屏幕前点『允许』」并等待结果（每项限时 2 分钟）。在 SSH 里执行、屏幕前没人时，结果记为「待授权」，并打印用屏幕共享完成的办法。
+- **桌面版引导页**：在已有的文件夹授权步骤旁加一步「允许看屏幕（出问题时给你截图）」，点按钮时由 **daemon**（即 Tendhearth CC 进程，见 §0 第 4 条）调 `CGRequestScreenCaptureAccess()`，系统弹出「Tendhearth CC 想录制这台电脑的屏幕」，owner 点允许 / 在设置里打开即可。Info.plist 不需要新增用途说明键（屏幕录制没有对应的 `NS...UsageDescription`），但引导页文案要说清楚用途：「只在你让它截屏、或者它卡住需要给你看现场时才截。」
+- **命令行装服务（`wechat-cc service install`，装的是 App 本体那条 LaunchAgent）**：服务起来后，CLI 调内部 API 新增的 `POST /v1/permissions/request`（只接受本机 operator token），由 daemon 进程依次触发文件夹和屏幕录制的授权，CLI 提示「请到这台电脑屏幕前点『允许』」并等待结果（每项限时 2 分钟）。在 SSH 里执行、屏幕前没人时，结果记为「待授权」，并打印用屏幕共享完成的办法。源码版（裸 bun）不提供这一步，只提示改用 App。
 - 设置结果写进 `<stateDir>/permissions.json`（每项：granted / denied / pending + 时间），`doctor` 和 `/v1/health` 读它。
 
 ### 3.2 运行时（只做静默检查）
