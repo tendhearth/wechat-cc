@@ -201,6 +201,9 @@ export async function startRealShapedDaemon(opts: RealShapedOpts = {}): Promise<
   // 它要重启时走 process.exit —— 在测试进程里那就是把 vitest 杀了,所以这里接住、记一行、不退。
   const origSupervised = process.env.WECHAT_CC_SUPERVISED
   process.env.WECHAT_CC_SUPERVISED = '1'
+  // 主线程卡死看门狗:真机缺省开(30 秒);测试进程里缺省关(stall-watchdog/index.ts 的 resolveStallMs),沙盒照真机打开。
+  const origStallMs = process.env.WECHAT_STALL_WATCHDOG_MS
+  process.env.WECHAT_STALL_WATCHDOG_MS = '30000'
   const origExit = process.exit
   process.exit = ((code?: number) => { lines.push(`[SANDBOX] process.exit(${code ?? ''}) intercepted`); return undefined as never }) as typeof process.exit
 
@@ -210,6 +213,8 @@ export async function startRealShapedDaemon(opts: RealShapedOpts = {}): Promise<
     process.exit = origExit
     if (origSupervised === undefined) delete process.env.WECHAT_CC_SUPERVISED
     else process.env.WECHAT_CC_SUPERVISED = origSupervised
+    if (origStallMs === undefined) delete process.env.WECHAT_STALL_WATCHDOG_MS
+    else process.env.WECHAT_STALL_WATCHDOG_MS = origStallMs
     process.stderr.write = origWrite as typeof process.stderr.write
   }
   const stopFakes = () => { internet.stop(); mailbox.stop(); phoneRelay.stop() }
