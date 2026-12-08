@@ -53,7 +53,7 @@ export function captureMainThreadStack(pid: number, opts: { platform?: NodeJS.Pl
   const dir = mkdtempSync(join(tmpdir(), 'wcc-stall-'))
   const file = join(dir, 'sample.txt')
   try {
-    const r = spawnSync('/usr/bin/sample', [String(pid), String(opts.seconds ?? 1), '-file', file], { timeout: opts.timeoutMs ?? 20_000, stdio: 'ignore' })
+    const r = spawnSync('/usr/bin/sample', [String(pid), String(opts.seconds ?? 1), '-file', file], { timeout: opts.timeoutMs ?? 20_000, stdio: 'ignore', windowsHide: true })
     if (r.status !== 0) return null
     return parseSampleMainThread(readFileSync(file, 'utf8'))
   } catch {

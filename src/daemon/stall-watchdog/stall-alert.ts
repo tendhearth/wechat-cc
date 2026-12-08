@@ -33,7 +33,7 @@ export function recoveredText(input: { machine: string; stalledForMs: number }):
 export function machineName(platform: NodeJS.Platform = process.platform): string {
   if (platform === 'darwin') {
     try {
-      const r = spawnSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8', timeout: 3_000 })
+      const r = spawnSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8', timeout: 3_000, windowsHide: true })
       const name = r.status === 0 ? r.stdout.trim() : ''
       if (name) return name
     } catch { /* fall through */ }

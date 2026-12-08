@@ -18,7 +18,7 @@ describe('stall watchdog —— 主线程真卡住时,另一个线程照样报�
     const fifo = join(dir, 'fifo'), outbox = join(dir, 'outbox.jsonl'), events = join(dir, 'events.jsonl')
     execFileSync('mkfifo', [fifo])
     // Worker + SharedArrayBuffer 走的是 Bun 的实现(daemon 跑在 Bun 上);vitest 若跑在 Node 下,子进程仍用 bun
-    const child = spawn(process.versions.bun ? process.execPath : 'bun', [join(__dirname, '__fixtures__', 'stall-harness.ts'), dir, outbox, events, fifo], { stdio: 'ignore', env: { ...process.env, WECHAT_STATE_DIR: dir } })
+    const child = spawn(process.versions.bun ? process.execPath : 'bun', [join(__dirname, '__e2e__', 'stall-harness.ts'), dir, outbox, events, fifo], { stdio: 'ignore', env: { ...process.env, WECHAT_STATE_DIR: dir } })
     const exited = new Promise<number | null>(r => child.on('exit', code => r(code)))
     try {
       // 主线程卡着:只有看门狗线程自己写的东西(报警、事故流水)会出现;主线程那边的事件要等它放开才收得到
