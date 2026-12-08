@@ -1267,9 +1267,11 @@ export async function loadFsAccess(deps) {
   if (!card || !text) return
   const h = await v1(deps.invokeApi, V1.health.get).catch(() => null)
   const fs = h && h.fs_access
-  if (!fs || !fs.any_denied) { card.hidden = true; return }
-  text.textContent = String(fs.hint ?? "系统没给 Tendhearth CC 读文件夹的权限")
+  if (!fs || (!fs.any_denied && !fs.any_waiting)) { card.hidden = true; return }
+  text.textContent = String(fs.hint ?? (fs.any_denied ? "系统没给 Tendhearth CC 读文件夹的权限" : "Tendhearth CC 在等这台电脑上有人点「允许」"))
   card.hidden = false
+  // 只是权限框在等人点:去系统设置没用,按钮藏起来;真被拒了才给「去设置」。
+  if (btn) btn.hidden = !fs.any_denied
   if (btn && !btn.dataset.wired) {
     btn.dataset.wired = "1"
     btn.addEventListener("click", () => {

@@ -132,7 +132,10 @@ export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRout
           // 完全磁盘访问(不弹框的探针):没有它,后台 wxvault 同步会暂停(见 lib/fs-access.ts)。
           const fda = hasFullDiskAccess()
           return {
-            any_denied: r.anyDenied, folders: r.folders.map(f => ({ folder: f.folder, path: f.path, state: f.state })), settings_url: r.settingsUrl, hint: describeFsAccess(r),
+            // waiting:探测卡在系统权限框上(state 仍是 unknown)。原因文字只给 admin / trusted(本机桌面的文件令牌是 trusted),和 provider_probes 的 last_error 同一档。
+            any_denied: r.anyDenied, any_waiting: r.anyWaiting,
+            folders: r.folders.map(f => ({ folder: f.folder, path: f.path, state: f.state, ...(f.waiting ? { waiting: true } : {}), ...(f.error && (caller?.tier === 'admin' || caller?.tier === 'trusted') ? { error: f.error } : {}) })),
+            settings_url: r.settingsUrl, hint: describeFsAccess(r),
             full_disk_access: fda,
             ...(fda === false ? { fda_hint: FDA_MISSING_HINT } : {}),
           }

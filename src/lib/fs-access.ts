@@ -31,6 +31,8 @@ export interface FolderAccess {
   /** 'ok' 能列目录;'denied' EPERM(TCC);'missing' 目录不存在;'unknown' 别的错。 */
   state: 'ok' | 'denied' | 'missing' | 'unknown'
   error?: string
+  /** 限时内没返回:多半是系统权限框正弹着、等人在这台电脑上点(state 仍是 unknown)。 */
+  waiting?: true
 }
 
 export interface FsAccessReport {
@@ -39,6 +41,8 @@ export interface FsAccessReport {
   folders: FolderAccess[]
   /** 任一受保护目录 denied ⇒ true。 */
   anyDenied: boolean
+  /** 任一目录的探测卡在系统权限框上、等人点 ⇒ true。 */
+  anyWaiting: boolean
   /** 系统设置里对应的面板(macOS 13+ 的 deep link)。 */
   settingsUrl: string
 }
@@ -61,6 +65,7 @@ function fsAccessReport(platform: NodeJS.Platform, folders: FolderAccess[]): FsA
     platform,
     folders,
     anyDenied: folders.some(f => f.state === 'denied'),
+    anyWaiting: folders.some(f => f.waiting === true),
     settingsUrl: 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles',
   }
 }
@@ -113,7 +118,7 @@ export function createFsAccessMonitor(opts: { home?: string; platform?: NodeJS.P
     }
     const pending = attempt
     return new Promise<FolderAccess>(resolve => {
-      const timer = setTimeout(() => resolve({ folder, path, state: 'unknown', error: `${timeoutMs}ms 内没返回(多半是系统权限框在等人点)` }), timeoutMs)
+      const timer = setTimeout(() => resolve({ folder, path, state: 'unknown', waiting: true, error: `${timeoutMs}ms 内没返回(多半是系统权限框在等人点)` }), timeoutMs)
       ;(timer as { unref?: () => void }).unref?.()
       void pending.then(r => { clearTimeout(timer); resolve(r) })
     })
@@ -132,7 +137,12 @@ export function createFsAccessMonitor(opts: { home?: string; platform?: NodeJS.P
 /** 给人看的一句。 */
 export function describeFsAccess(r: FsAccessReport): string {
   const denied = r.folders.filter(f => f.state === 'denied').map(f => FOLDERS[f.folder])
-  if (denied.length === 0) return '文件访问正常'
+  if (denied.length === 0) {
+    const waiting = r.folders.filter(f => f.waiting).map(f => FOLDERS[f.folder])
+    if (waiting.length > 0) return `Tendhearth CC 在等这台电脑上有人点「允许」(想读「${waiting.join('」「')}」)—— 点完就好,不用重启`
+    if (r.folders.some(f => f.state === 'unknown')) return '文件访问还在检查'
+    return '文件访问正常'
+  }
   return `系统没给 Tendhearth CC 读「${denied.join('」「')}」的权限 —— 去 系统设置 › 隐私与安全性 › 完全磁盘访问 勾上 Tendhearth CC,然后重启 Tendhearth CC`
 }
 
