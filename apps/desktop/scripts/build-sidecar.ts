@@ -60,7 +60,8 @@ const buildSha = (() => {
 
 // 用 Bun.build 而不是 CLI:要插件(见 sidecar-native.ts —— onnxruntime 从 sidecar 旁边载入、sharp 换空壳)。
 const compiled = await Bun.build({
-  entrypoints: [join(root, 'cli.ts')],
+  // 第二个入口:daemon 的卡死看门狗线程(src/daemon/stall-watchdog/index.ts 按 './src/daemon/stall-watchdog/stall-worker.ts' 找它)
+  entrypoints: [join(root, 'cli.ts'), join(root, 'src', 'daemon', 'stall-watchdog', 'stall-worker.ts')],
   compile: { target: target.bunTarget as Bun.Build.CompileTarget, outfile: output, ...(process.platform === 'win32' ? { windows: { hideConsole: true } } : {}) },
   define: { __BUILD_SHA__: JSON.stringify(buildSha) },
   plugins: [sidecarNativePlugin(process.platform)],

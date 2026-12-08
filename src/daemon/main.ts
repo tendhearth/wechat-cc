@@ -22,6 +22,7 @@ import { reportBoot } from './runtime/boot-report'
 import { reportVoidedCards } from './pending-cards'
 import { installCrashGuards } from './runtime/crash-guards'
 import { loadDaemonEnv } from './runtime/daemon-env'
+import { startStallWatchdog } from './stall-watchdog'
 import { waitAfterBootFailure, clearBootFailures } from './runtime/boot-backoff'
 import { installOperatorSignals } from './runtime/operator-signals'
 import { defaultLocalRoots } from './local-import'
@@ -80,6 +81,9 @@ export async function bootDaemon(opts: BootDaemonOpts): Promise<DaemonHandle> {
 async function bootDaemonInner(opts: BootDaemonOpts, undo: Array<() => void>): Promise<DaemonHandle> {
   const { stateDir, dangerously } = opts
   const base = await openFoundation({ stateDir }, undo)
+  // 主线程卡死看门狗(stall-watchdog/):另一个线程盯着心跳,卡住就直接给主人发微信。尽早起,开机阶段卡住也算。
+  const stopStallWatchdog = startStallWatchdog({ stateDir, log: (t, l) => log(t, l) })
+  undo.push(stopStallWatchdog)
   let stopping = false
   const scheduleRestart = makeRequestRestart(stateDir, () => shutdown())
   const requestRestart = (reason: string) => { stopping = true; scheduleRestart(reason) }
@@ -90,7 +94,7 @@ async function bootDaemonInner(opts: BootDaemonOpts, undo: Array<() => void>): P
   // 收尾(runtime/shutdown.ts):不管启动有没有走完,都停已经起了的 —— 容器逆序、agy 配置、db、锁。
   const stop = makeDaemonShutdown({
     log: (t, l) => log(t, l),
-    stopHeartbeat: base.stopHeartbeat,
+    stopHeartbeat: () => { stopStallWatchdog(); base.stopHeartbeat() },
     modules,
     boot: () => modules.provided<Bootstrap>('bootstrap') ?? null,
     removeAgyGlobalMcp: () => removeAgyGlobalMcp({ log }),
