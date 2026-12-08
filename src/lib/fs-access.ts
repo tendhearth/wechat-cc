@@ -12,8 +12,14 @@
  * 顺带:LaunchAgent 起的 daemon 第一次读受保护目录会触发系统弹框(如果它的
  * 责任进程有 Info.plist 用途说明,见 apps/desktop/src-tauri/Info.plist)——
  * 所以这个探针也是引导页「授权文件访问」按钮背后的动作。
+ *
+ * 但弹框期间那次 readdir 会**一直等到有人点**(2026-12-07 homes 真机:launchd 起的 bun,
+ * fs_usage 实测 `openat ~/Documents` 卡 43.9 秒,SIGTERM 才以 EINTR 返回)。同步版放在
+ * daemon 主线程上,一次 /v1/health 就把整个 daemon 冻住:微信轮询、中继隧道、内部 API 全停。
+ * 所以 daemon 里只用 createFsAccessMonitor(异步、带超时、卡住的那次不重复发);
+ * 同步的 probeFsAccess 只给前台 CLI(doctor)用 —— 那边弹框就在主人眼前。
  */
-import { closeSync, openSync, readdirSync } from 'node:fs'
+import { closeSync, openSync, readdirSync, promises as fsPromises } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -47,21 +53,80 @@ export function classifyFsError(err: unknown): FolderAccess['state'] {
   return 'unknown'
 }
 
-export function probeFsAccess(opts: { home?: string; platform?: NodeJS.Platform; readdir?: (p: string) => unknown } = {}): FsAccessReport {
-  const home = opts.home ?? homedir()
-  const platform = opts.platform ?? process.platform
-  const readdir = opts.readdir ?? ((p: string) => readdirSync(p))
-  const folders: FolderAccess[] = (Object.keys(FOLDERS) as FolderKey[]).map(folder => {
-    const path = join(home, FOLDERS[folder])
-    try { readdir(path); return { folder, path, state: 'ok' as const } }
-    catch (err) { return { folder, path, state: classifyFsError(err), error: err instanceof Error ? err.message : String(err) } }
-  })
+const FOLDER_KEYS = Object.keys(FOLDERS) as FolderKey[]
+const errorText = (err: unknown) => err instanceof Error ? err.message : String(err)
+
+function fsAccessReport(platform: NodeJS.Platform, folders: FolderAccess[]): FsAccessReport {
   return {
     platform,
     folders,
     anyDenied: folders.some(f => f.state === 'denied'),
     settingsUrl: 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles',
   }
+}
+
+/** 同步探针:只给前台 CLI 用(见文件头)。daemon 里用 createFsAccessMonitor。 */
+export function probeFsAccess(opts: { home?: string; platform?: NodeJS.Platform; readdir?: (p: string) => unknown } = {}): FsAccessReport {
+  const home = opts.home ?? homedir()
+  const platform = opts.platform ?? process.platform
+  const readdir = opts.readdir ?? ((p: string) => readdirSync(p))
+  const folders: FolderAccess[] = FOLDER_KEYS.map(folder => {
+    const path = join(home, FOLDERS[folder])
+    try { readdir(path); return { folder, path, state: 'ok' as const } }
+    catch (err) { return { folder, path, state: classifyFsError(err), error: errorText(err) } }
+  })
+  return fsAccessReport(platform, folders)
+}
+
+export const FS_PROBE_TIMEOUT_MS = 3_000
+
+export interface FsAccessMonitor {
+  /** 上一次探完的结果(还没探完 ⇒ 各目录 unknown),同时在后台再探一次。从不等、从不卡调用方。 */
+  snapshot(): FsAccessReport
+  /** 探一次,等它出结果(最多 timeoutMs;卡住的目录记 unknown)。 */
+  refresh(): Promise<FsAccessReport>
+}
+
+/**
+ * daemon 用的文件夹权限探针:异步 readdir(跑在运行时的线程池上,不在主线程),每个目录限时
+ * timeoutMs,超时记 unknown 并写明原因。某个目录的 readdir 还没返回(多半是系统权限框在等人点)
+ * 时,下一次探测复用那一次,不会再发一个 —— 线程池里最多卡住三个线程,不会越积越多。
+ */
+export function createFsAccessMonitor(opts: { home?: string; platform?: NodeJS.Platform; readdir?: (p: string) => Promise<unknown>; timeoutMs?: number } = {}): FsAccessMonitor {
+  const home = opts.home ?? homedir()
+  const platform = opts.platform ?? process.platform
+  const readdir = opts.readdir ?? ((p: string) => fsPromises.readdir(p))
+  const timeoutMs = opts.timeoutMs ?? FS_PROBE_TIMEOUT_MS
+  const unsettled = new Map<string, Promise<FolderAccess>>()
+  let inflight: Promise<FsAccessReport> | null = null
+  let last = fsAccessReport(platform, FOLDER_KEYS.map(folder => ({ folder, path: join(home, FOLDERS[folder]), state: 'unknown' as const, error: '还没探完' })))
+
+  const probeFolder = (folder: FolderKey): Promise<FolderAccess> => {
+    const path = join(home, FOLDERS[folder])
+    let attempt = unsettled.get(path)
+    if (!attempt) {
+      attempt = Promise.resolve()
+        .then(() => readdir(path))
+        .then((): FolderAccess => ({ folder, path, state: 'ok' }), (err): FolderAccess => ({ folder, path, state: classifyFsError(err), error: errorText(err) }))
+        .finally(() => { unsettled.delete(path) })
+      unsettled.set(path, attempt)
+    }
+    const pending = attempt
+    return new Promise<FolderAccess>(resolve => {
+      const timer = setTimeout(() => resolve({ folder, path, state: 'unknown', error: `${timeoutMs}ms 内没返回(多半是系统权限框在等人点)` }), timeoutMs)
+      ;(timer as { unref?: () => void }).unref?.()
+      void pending.then(r => { clearTimeout(timer); resolve(r) })
+    })
+  }
+
+  const refresh = (): Promise<FsAccessReport> => {
+    inflight ??= Promise.all(FOLDER_KEYS.map(probeFolder))
+      .then(folders => (last = fsAccessReport(platform, folders)))
+      .finally(() => { inflight = null })
+    return inflight
+  }
+
+  return { snapshot: () => { void refresh(); return last }, refresh }
 }
 
 /** 给人看的一句。 */

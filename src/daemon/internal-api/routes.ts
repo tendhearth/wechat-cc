@@ -30,7 +30,7 @@ import { normalizeUserName } from '../../lib/user-name'
 import type { Mode } from '../../domain/conversation'
 import { pluginsHealthForTier } from '../plugins/health'
 import { a2aRoutes } from './routes-a2a'
-import { probeFsAccess, describeFsAccess, hasFullDiskAccess, FDA_MISSING_HINT } from '../../lib/fs-access'
+import { createFsAccessMonitor, describeFsAccess, hasFullDiskAccess, FDA_MISSING_HINT } from '../../lib/fs-access'
 import { presenceRoutes } from './routes-presence'
 import { petRoutes } from './routes-pet'
 import { phoneJoinRoutes } from './routes-phone-joins'
@@ -76,6 +76,8 @@ function toWireOutbound(h: import('../ilink/outbound-health').OutboundHealth) {
 }
 
 export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRoutesContext): RouteTable {
+  // 文件夹权限探针:异步、带超时,health 只拿上一次的结果(见 lib/fs-access.ts 文件头 —— 同步版曾把整个 daemon 冻住)。
+  const fsAccess = deps.fsAccess ?? createFsAccessMonitor()
   const table: RouteTable = {
     // 回复交付(spec 2026-10-03 §4.5 / §4.6):附件登记 + admin 往别处发。表情 / 语音附件交付时复用老路由
     // (表情由 stickers 模块、语音由 voice 模块挂上来)。
@@ -124,9 +126,9 @@ export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRout
         // 档:admin 以下只给计数和缺了哪些名字,不给绝对路径与 not-ready 原因。
         ...(deps.plugins ? { plugins: (() => { const h = deps.plugins!(); return h ? pluginsHealthForTier(h, caller?.tier === 'admin') : null })() } : {}),
         // 在 daemon 进程里探(权限记在责任进程上,CLI 能读不代表 daemon 能读)。
-        // 三次 readdir,便宜;每次 health 都重探,这样勾完权限刷新就变绿。
+        // 每次 health 都在后台重探、返回上一次的结果:勾完权限,下一次刷新就变绿;弹框没人点也不会卡住 health。
         fs_access: (() => {
-          const r = probeFsAccess()
+          const r = fsAccess.snapshot()
           // 完全磁盘访问(不弹框的探针):没有它,后台 wxvault 同步会暂停(见 lib/fs-access.ts)。
           const fda = hasFullDiskAccess()
           return {
