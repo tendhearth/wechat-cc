@@ -29,7 +29,7 @@ describe('/v1/health × 权限框在等人点', () => {
     const docs = fs.folders.find(f => f.folder === 'documents')!
     expect(docs).toMatchObject({ state: 'unknown', waiting: true })
     expect(docs.error).toContain('权限框')
-    expect(fs.folders.find(f => f.folder === 'desktop')).toEqual({ folder: 'desktop', path: '/Users/x/Desktop', state: 'ok' })
+    expect(fs.folders.find(f => f.folder === 'desktop')).toEqual({ folder: 'desktop', path: join('/Users/x', 'Desktop'), state: 'ok' })
     expect(fs.hint).toContain('点「允许」')
     expect(fs.hint).toContain('Documents')
     expect(fs.hint).not.toBe('文件访问正常')
