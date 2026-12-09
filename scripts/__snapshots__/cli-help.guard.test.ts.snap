@@ -2123,6 +2123,48 @@ OPTIONS
 "
 `;
 
+exports[`cli.ts --help 快照(逐字节) > permissions --help > permissions request --help 1`] = `
+"叫 Tendhearth CC 弹出系统授权框(屏幕录制、文稿 / 桌面 / 下载文件夹),等你在这台电脑屏幕前点「允许」 (permissions request)
+
+USAGE permissions request [OPTIONS] 
+
+OPTIONS
+
+  --items=<items>    只要这几项,逗号分隔:screen,documents,desktop,downloads(缺省全部)
+           --json    JSON 输出                                            
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > permissions --help > permissions status --help 1`] = `
+"看 Tendhearth CC 现在有哪些系统权限(只查,从不弹框) (permissions status)
+
+USAGE permissions status [OPTIONS] 
+
+OPTIONS
+
+  --json    JSON 输出
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > permissions --help 1`] = `
+"系统权限(屏幕录制、文件夹):设置时一次要完,用的时候只查不问 (wechat-cc permissions v1.8.14 (dev))
+
+USAGE wechat-cc permissions request|status
+
+COMMANDS
+
+  request    叫 Tendhearth CC 弹出系统授权框(屏幕录制、文稿 / 桌面 / 下载文件夹),等你在这台电脑屏幕前点「允许」
+   status    看 Tendhearth CC 现在有哪些系统权限(只查,从不弹框)                           
+
+Use wechat-cc permissions <command> --help for more information about a command.
+
+"
+`;
+
 exports[`cli.ts --help 快照(逐字节) > plugin --help > plugin disable --help 1`] = `
 "Disable a plugin (plugin disable)
 
@@ -2371,6 +2413,9 @@ Usage:
   wechat-cc status      Show daemon status + accounts
   wechat-cc list        List bound accounts
   wechat-cc doctor [--json]        Diagnose install/setup state
+  wechat-cc permissions request [--items screen,documents,desktop,downloads] [--json]
+                        叫 Tendhearth CC 弹出系统授权框(屏幕录制、文件夹),在这台电脑屏幕前点「允许」。
+  wechat-cc permissions status [--json]   现在有哪些系统权限(只查,从不弹框)
   wechat-cc setup-status [--json]  Machine-readable setup status for desktop UI
   wechat-cc service <status|install|start|stop|uninstall> [--json] [--unattended true|false] [--auto-start true|false]
                         --unattended: persist into agent-config and re-write plist.

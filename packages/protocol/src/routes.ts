@@ -129,6 +129,10 @@ export interface RouteSpec {
  * 单独读取 admin 待批详情，拿到详情前不能批准。FILE / trusted 和链接令牌仍不可读。
  *   → GET /v1/permissions/pending, POST /v1/permissions/resolve
  *
+ * 设置时的系统权限(2026-12-08):CLI 的 `permissions request|status`、`service install` 收尾那一步、
+ * 桌面引导页「允许看屏幕」都用这个凭据叫 daemon 去要权限(弹框记在 Tendhearth CC 名下)。
+ *   → GET /v1/permissions, POST /v1/permissions/request
+ *
  * hearth federation mint (grant-gated, see routes-federation.ts) —
  * the operator token alone is not enough; readGrant(stateDir) must
  * also be non-null (explicit owner authorization, design option B).
@@ -511,6 +515,11 @@ const ROUTE_TABLE = {
   // 任何 trusted 联系人的事。微信侧的对应面是「y/n <hash>」,只认 admin 主人。
   'GET /v1/permissions/pending': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/permissions/resolve': { desktop: { tier: 'admin', tokens: ['operator'] } },
+  // admin — 设置时的系统权限(2026-12-08,设计稿 2026-12-07-hub-watchdog-and-screen-design §3):和上面的「待批」无关,
+  // 是 macOS 给 Tendhearth CC 的屏幕录制 / 文件夹权限。只有本机 operator 凭据(CLI `permissions request`、
+  // `service install`、桌面引导页经宿主)能叫 daemon 弹授权框;处理器里再认一次 origin,主人自己会话的 admin 令牌也不行。
+  'GET /v1/permissions': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
+  'POST /v1/permissions/request': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   // admin — 自改流水线的三个抓手(spec 2026-09-18-self-change-pipeline)。
   // notice 往主人微信里发字,ask 替主人开一张 y/n 卡片,decision 读主人拍了什么:
   // 三条都是「代表主人」,和上面两条权限面同一档。调用方是 operator 凭据。

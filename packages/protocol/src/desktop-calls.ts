@@ -16,7 +16,7 @@ import type { LabsRequestT, PlaceMapPinRequestT } from './places'
 import type { CliActivityQuery } from './api'
 import type { NotebookPageQueryT, NotebookPaperT } from './notebook'
 import type { DeclaredRouteKey } from './routes'
-import type { CalendarEnabledRequestT } from './desktop-api'
+import type { CalendarEnabledRequestT, SetupPermissionsRequestRequestT } from './desktop-api'
 import { callSpec, makeApi, t, type CallArgs, type CallRequest, type CallSpec } from './calls'
 
 /** 路由表里 `/v1` 那半的键。 */
@@ -87,7 +87,12 @@ export const DESKTOP_CALLS = {
     strike: call('POST /v1/notebook/strike', { body: t<{ id: string; struck: boolean }>() }),
     paper: call('POST /v1/notebook/paper', { body: t<{ paper: NotebookPaperT }>() }),
   },
-  permissions: { pending: call('GET /v1/permissions/pending') },
+  permissions: {
+    pending: call('GET /v1/permissions/pending'),
+    // 设置时的系统权限(屏幕录制 / 文件夹):读状态、叫 daemon 弹授权框
+    setup: call('GET /v1/permissions'),
+    request: call('POST /v1/permissions/request', { body: t<SetupPermissionsRequestRequestT>() }),
+  },
   conversation: {
     events: call('GET /v1/matter/owner-chat/events', {query:t<{since?:number}>()}),
     stop: call('POST /v1/matter/owner-chat/stop', {body:t<{turnId:string}>()}),
