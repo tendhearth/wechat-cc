@@ -12,6 +12,8 @@ const MATTER_ACTION_PATHS:readonly string[] = [...new Set(WORKBENCH_ROUTES.devPr
 /** EventKit can spend 15s checking permission, then 130s waiting for the user. */
 export function calendarProxyTimeoutMs(method: string, path: string): number | undefined {
   if (method === 'POST' && path === '/v1/calendar/enabled') return 160_000
+  // 设置时的系统权限:每项最多等 ~2 分钟有人点「允许」(和 lib.rs 同一个上限)。
+  if (method === 'POST' && path === '/v1/permissions/request') return 160_000
   if (method === 'GET' && path === '/v1/calendar/status') return 30_000
 }
 interface Options {

@@ -49,6 +49,7 @@ import { skillsCmd } from './commands/skills'
 import { speechCmd } from './commands/speech'
 import { routesCmd } from './commands/routes'
 import { cliCmd } from './commands/cli'
+import { permissionsCmd } from './commands/permissions'
 
 // PR4 batch 3c: parseCliArgs + CliArgs union deleted. All subcommands now
 // flow through citty (see `cittyRoot` below). The previous gate
@@ -114,6 +115,8 @@ const SUBCOMMANDS = {
   // AI 输出回归评测 — `eval run|diff`(设计稿 docs/design/2026-10-29-output-eval.md)。
   eval: evalCmd,
   checkup: checkupCmd,
+  // 系统权限(屏幕录制、文件夹)—— 设置时一次要完(设计稿 2026-12-07-hub-watchdog-and-screen-design §3)。
+  permissions: permissionsCmd,
   // CI 信号面 — `ci triage` (spec 2026-09-18-ci-triage §3);「看 CI」不再是人的判断。
   ci: ciCmd,
   'install-progress': installProgressCmd,

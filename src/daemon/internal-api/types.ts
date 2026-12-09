@@ -103,6 +103,8 @@ export type PetTurnDep = () => Promise<import('../../domain/pet-turn').PetTurnPa
 export interface InternalApiDeps {
   /** 文件夹权限探针(测试注入;缺省 createFsAccessMonitor())。 */
   fsAccess?: import('../../lib/fs-access').FsAccessMonitor
+  /** 设置时的系统权限(屏幕录制 / 文件夹;测试注入;缺省按 fsAccess 现造一个,见 setup-permissions/service.ts)。 */
+  setupPermissions?: import('../setup-permissions/service').SetupPermissions
   /** State directory; the token file is written under here. */
   stateDir: string
   /** Optional instance supplied by an isolated harness; defaults to the real registry. */

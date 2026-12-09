@@ -5015,6 +5015,14 @@ b, strong { font-weight: 500; }
 .onboard-terminal .hooks-buttons { justify-content: center; }
 .onboard-terminal .hooks-detail > summary { margin: 0 auto; }
 .onboard-terminal[hidden] { display: none; }
+.onboard-permissions { display: flex; flex-direction: column; gap: var(--th-space-s); padding: var(--th-space-l) 0; border-top: 1px solid var(--th-hair); }
+.onboard-permissions[hidden] { display: none; }
+.onboard-permissions h3 { margin: 0; font-size: var(--th-size-item); line-height: var(--th-lh-item); font-weight: 500; color: var(--th-ink); text-align: center; }
+.onboard-permissions .onboard-permissions-note { margin: 0; font-size: var(--th-size-small); color: var(--th-ink-soft); text-align: center; }
+.onboard-permissions-row { display: flex; align-items: center; justify-content: space-between; gap: var(--th-space-m); }
+.onboard-permissions-row .lab { color: var(--th-ink); }
+.onboard-permissions-row .sub, .onboard-permissions-status, .onboard-permissions-ok { margin: 0; font-size: var(--th-size-small); color: var(--th-ink-soft); }
+.onboard-permissions-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--th-space-s); max-width: 60%; }
 .onboard-terminal h3 { margin: 0; font-size: var(--th-size-item); line-height: var(--th-lh-item); font-weight: 500; color: var(--th-ink); }
 .onboard-terminal .onboard-terminal-note { margin: 0; font-size: var(--th-size-small); color: var(--th-ink-soft); }
 .onboard-phone h3 { margin: 0; font-size: var(--th-size-item); line-height: var(--th-lh-item); font-weight: 500; color: var(--th-ink); }

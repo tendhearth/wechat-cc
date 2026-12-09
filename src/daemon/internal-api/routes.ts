@@ -31,6 +31,9 @@ import type { Mode } from '../../domain/conversation'
 import { pluginsHealthForTier } from '../plugins/health'
 import { a2aRoutes } from './routes-a2a'
 import { createFsAccessMonitor, describeFsAccess, hasFullDiskAccess, FDA_MISSING_HINT } from '../../lib/fs-access'
+import { createSetupPermissions, describeScreenAccess, SOURCE_MODE_HINT, type SetupPermissions } from '../setup-permissions/service'
+import { makeScreenChildRunner } from '../setup-permissions/screen-child'
+import { setupPermissionsRoutes } from './routes-setup-permissions'
 import { presenceRoutes } from './routes-presence'
 import { petRoutes } from './routes-pet'
 import { phoneJoinRoutes } from './routes-phone-joins'
@@ -78,6 +81,17 @@ function toWireOutbound(h: import('../ilink/outbound-health').OutboundHealth) {
 export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRoutesContext): RouteTable {
   // 文件夹权限探针:异步、带超时,health 只拿上一次的结果(见 lib/fs-access.ts 文件头 —— 同步版曾把整个 daemon 冻住)。
   const fsAccess = deps.fsAccess ?? createFsAccessMonitor()
+  // 设置时的系统权限:请求只在子进程里弹框,状态只做静默检查(见 setup-permissions/service.ts)。第一次用到才造。
+  let setupPermissionsInstance: SetupPermissions | null = deps.setupPermissions ?? null
+  const setupPermissions = (): SetupPermissions => {
+    if (setupPermissionsInstance) return setupPermissionsInstance
+    const sp = createSetupPermissions({
+      stateDir: deps.stateDir, fsAccess, screenChild: makeScreenChildRunner({ ...(deps.log ? { log: deps.log } : {}) }),
+      ...(deps.log ? { log: deps.log } : {}),
+    })
+    if (sp.runtime === 'source') deps.log?.('PERMS', SOURCE_MODE_HINT)
+    return (setupPermissionsInstance = sp)
+  }
   const table: RouteTable = {
     // 回复交付(spec 2026-10-03 §4.5 / §4.6):附件登记 + admin 往别处发。表情 / 语音附件交付时复用老路由
     // (表情由 stickers 模块、语音由 voice 模块挂上来)。
@@ -91,6 +105,7 @@ export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRout
     ...matterActionRoutes(deps),
     ...connectionsRoutes(deps),
     ...cliSetupRoutes(deps),
+    ...setupPermissionsRoutes(setupPermissions),
     'GET /v1/health': (q, _body, caller) => ({
       status: 200,
       body: {
@@ -139,6 +154,12 @@ export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRout
             full_disk_access: fda,
             ...(fda === false ? { fda_hint: FDA_MISSING_HINT } : {}),
           }
+        })(),
+        // 屏幕录制(设置时要过的权限):只读缓存,过期才在后台起子进程「只查」—— health 从不弹框、从不等。
+        screen_access: (() => {
+          const v = setupPermissions().snapshot()
+          const state = v.items.screen.state
+          return { state, runtime: v.runtime, settings_url: v.settingsUrls.screen, hint: describeScreenAccess(state, v.runtime) }
         })(),
       },
     }),

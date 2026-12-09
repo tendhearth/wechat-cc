@@ -22,6 +22,9 @@ Usage:
   wechat-cc status      Show daemon status + accounts
   wechat-cc list        List bound accounts
   wechat-cc doctor [--json]        Diagnose install/setup state
+  wechat-cc permissions request [--items screen,documents,desktop,downloads] [--json]
+                        叫 Tendhearth CC 弹出系统授权框(屏幕录制、文件夹),在这台电脑屏幕前点「允许」。
+  wechat-cc permissions status [--json]   现在有哪些系统权限(只查,从不弹框)
   wechat-cc setup-status [--json]  Machine-readable setup status for desktop UI
   wechat-cc service <status|install|start|stop|uninstall> [--json] [--unattended true|false] [--auto-start true|false]
                         --unattended: persist into agent-config and re-write plist.
@@ -31,6 +34,9 @@ Usage:
                                       schtasks ONLOGON). Default false: opt-in.
                         Crash-respawn (macOS KeepAlive / systemd Restart=always)
                         is always on — no longer a user-facing flag.
+                        --no-permissions: install on the macOS app normally asks for
+                                      screen recording / folder access right after the
+                                      service is up (在屏幕前点「允许」); this skips it.
   wechat-cc account <status|login|logout>
                         Manage Tendhearth sign-in on this computer.
   wechat-cc account remove <bot-id> [--json]

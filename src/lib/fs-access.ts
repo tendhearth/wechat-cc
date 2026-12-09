@@ -90,6 +90,8 @@ export interface FsAccessMonitor {
   snapshot(): FsAccessReport
   /** 探一次,等它出结果(最多 timeoutMs;卡住的目录记 unknown)。 */
   refresh(): Promise<FsAccessReport>
+  /** 上一次探完的结果,**不**触发新的探测(读目录可能弹框:只想看看的地方用它)。 */
+  peek(): FsAccessReport
 }
 
 /**
@@ -131,7 +133,7 @@ export function createFsAccessMonitor(opts: { home?: string; platform?: NodeJS.P
     return inflight
   }
 
-  return { snapshot: () => { void refresh(); return last }, refresh }
+  return { snapshot: () => { void refresh(); return last }, refresh, peek: () => last }
 }
 
 /** 给人看的一句。 */

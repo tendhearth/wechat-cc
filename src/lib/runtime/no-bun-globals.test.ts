@@ -12,6 +12,15 @@ const ALLOW: Record<string, string> = {
   'src/daemon/yi-ws-server.ts': 'WebSocket 服务端:Node 没有原生实现,换运行时时要引 ws 包;先留 Bun.serve。',
 }
 
+/**
+ * FFI 禁令(2026-12-01)的例外,每条写清为什么。禁令的起因是工作台的锚定文件访问靠 FFI 调 openat / 编 C:
+ * Windows 没有、`cc()` 编译要 Xcode 命令行工具、出事只能查 Bun 的怪癖 —— 那些都换成了纯 JS。
+ */
+const FFI_ALLOW: Record<string, string> = {
+  'src/lib/runtime/native-bool.ts': '屏幕录制权限的「只查不问」/「请求」只有 CoreGraphics 的 C 接口(JXA 调不到,2026-12-08 实测),'
+    + '没有纯 JS 的路。只 dlopen 系统框架里现成的无参函数、不编译 C;只在 macOS 懒加载,失败记「不知道」(lib/screen-access.ts)。',
+}
+
 function* sources(dir: string, all = false): Generator<string> {
   for (const name of readdirSync(dir)) {
     const path = join(dir, name)
@@ -36,8 +45,9 @@ describe('Bun globals stay inside src/lib/runtime', () => {
   })
   it('bans the Bun FFI module throughout src, including runtime', () => {
     const offenders = [...sources(join(root, 'src'), true)]
-      .filter(file => /bun\x3affi/.test(readFileSync(file, 'utf8')))
       .map(file => relative(root, file).split('\\').join('/'))
+      .filter(rel => !FFI_ALLOW[rel])
+      .filter(rel => /bun\x3affi/.test(readFileSync(join(root, rel), 'utf8')))
     expect(offenders).toEqual([])
   })
 })
