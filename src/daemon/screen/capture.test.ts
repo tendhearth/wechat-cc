@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
-import { captureScreensProbeFirst, SCREENCAPTURE_BIN, SCREENS_DIR, type ScreencaptureSpawn } from './capture'
+import { CAFFEINATE_BIN, captureScreensProbeFirst, SCREENCAPTURE_BIN, SCREENS_DIR, type ScreencaptureSpawn } from './capture'
 
 let dir = ''
 afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = '' })
@@ -25,7 +25,7 @@ function fakeScreencapture(displays: number, opts: { hang?: boolean } = {}) {
   return { spawn, calls }
 }
 
-const base = () => { dir = mkdtempSync(join(tmpdir(), 'screen-cap-')); return { stateDir: dir, reason: 'command' as const, platform: 'darwin' as const, now: () => new Date('2026-12-08T06:03:05Z') } }
+const base = () => { dir = mkdtempSync(join(tmpdir(), 'screen-cap-')); return { stateDir: dir, reason: 'command' as const, platform: 'darwin' as const, now: () => new Date('2026-12-08T06:03:05Z'), wake: async () => {} } }
 
 describe('截屏:先在新进程里静默查权限,只有允许了才截', () => {
   it('没允许 ⇒ 一次 screencapture 都不起', async () => {
@@ -100,5 +100,25 @@ describe('截屏:先在新进程里静默查权限,只有允许了才截', () =>
       '[SCREEN] capture by=o@im.wechat reason=command files=0 screen=not_granted',
       '[SCREEN] capture by=watchdog reason=watchdog files=1',
     ])
+  })
+
+  it('截之前先叫醒显示器(睡着时截出来是全黑的):caffeinate -u 在第一次 screencapture 之前;没允许就不叫', async () => {
+    const order: string[] = []
+    const fake = fakeScreencapture(1)
+    const spawn = ((cmd: string, args: string[], o: unknown) => {
+      order.push(cmd)
+      if (cmd === CAFFEINATE_BIN) {
+        expect(args).toEqual(['-u', '-t', '5'])
+        return Object.assign(new EventEmitter(), { unref: () => {} })
+      }
+      return (fake.spawn as unknown as (c: string, a: string[], o: unknown) => unknown)(cmd, args, o)
+    }) as unknown as ScreencaptureSpawn
+    const { wake: _noWake, ...noWake } = base()
+    const r = await captureScreensProbeFirst({ ...noWake, probe: async () => 'granted', spawn, wakeSettleMs: 0 })
+    expect(r.kind === 'captured' && r.files.length).toBe(1)
+    expect(order).toEqual([CAFFEINATE_BIN, SCREENCAPTURE_BIN, SCREENCAPTURE_BIN])
+    order.length = 0
+    await captureScreensProbeFirst({ ...noWake, probe: async () => 'not_granted', spawn, wakeSettleMs: 0 })
+    expect(order).toEqual([])
   })
 })

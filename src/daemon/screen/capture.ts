@@ -10,6 +10,10 @@
  *     可能弹框的路径。
  *   - 全程异步 spawn、每块屏限时,超时杀掉 —— 主线程只异步等,绝不阻塞。
  *
+ * 先叫醒显示器(2026-12-08 homes 真机):无人值守的主脑显示器 10 分钟就睡了,睡着时 screencapture 照样退出 0,
+ * 但图是全黑的 —— 截了等于没截。所以允许了以后、截之前先起 `caffeinate -u -t 5`(声明「有人在用」,把显示器点亮,
+ * 5 秒后自己退出、不改任何设置),等 ~1.5 秒亮起来再截。锁着屏的机器叫醒后看到的是锁屏界面,那也比黑图有用。
+ *
  * 多块屏:`-D 1`、`-D 2`… 逐个截,哪一块截不出来(退出码非 0 / 没写出文件)就停,最多 MAX_DISPLAYS 块。这比先跑
  * system_profiler 数屏幕快得多(单屏机器只多起一次进程)。
  *
@@ -25,6 +29,9 @@ export const SCREENS_DIR = 'screens'
 export const SCREENCAPTURE_BIN = '/usr/sbin/screencapture'
 export const MAX_DISPLAYS = 8
 export const CAPTURE_TIMEOUT_MS = 15_000
+export const CAFFEINATE_BIN = '/usr/bin/caffeinate'
+/** 显示器从睡眠到亮起、能截到内容要等的时间。 */
+export const WAKE_SETTLE_MS = 1_500
 
 export type CaptureReason = 'command' | 'watchdog'
 export type ScreencaptureSpawn = typeof nodeSpawn
@@ -47,6 +54,9 @@ export interface CaptureOptions {
   now?: () => Date
   timeoutMs?: number
   maxDisplays?: number
+  /** 截之前把显示器叫醒;缺省 = 起 caffeinate -u 再等 wakeSettleMs。 */
+  wake?: () => Promise<void>
+  wakeSettleMs?: number
   log?: (tag: string, line: string) => void
 }
 
@@ -75,6 +85,16 @@ function runScreencapture(spawn: ScreencaptureSpawn, args: string[], timeoutMs: 
   })
 }
 
+/** 点亮显示器:`caffeinate -u -t 5` 不等它退出(它 5 秒后自己走),只等显示器亮起来。从不抛。 */
+export async function wakeDisplay(spawn: ScreencaptureSpawn, settleMs: number = WAKE_SETTLE_MS): Promise<void> {
+  try {
+    const child = spawn(CAFFEINATE_BIN, ['-u', '-t', '5'], { stdio: 'ignore', windowsHide: true, detached: true })
+    child.on('error', () => { /* 没有 caffeinate 就当没叫醒,照截 */ })
+    child.unref?.()
+  } catch { /* 同上 */ }
+  if (settleMs > 0) await new Promise<void>(r => { const t = setTimeout(r, settleMs); (t as { unref?: () => void }).unref?.() })
+}
+
 async function nonEmptyFile(path: string): Promise<boolean> {
   try { const st = await stat(path); return st.isFile() && st.size > 0 } catch { return false }
 }
@@ -98,6 +118,7 @@ export async function captureScreensProbeFirst(opts: CaptureOptions): Promise<Ca
   const max = opts.maxDisplays ?? MAX_DISPLAYS
   const dir = screensDir(opts.stateDir)
   const files: string[] = []
+  await (opts.wake ?? (() => wakeDisplay(spawn, opts.wakeSettleMs)))().catch(() => {})
   try {
     await mkdir(dir, { recursive: true, mode: 0o700 })
     await chmod(dir, 0o700)
