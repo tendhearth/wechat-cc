@@ -44,6 +44,7 @@ import {
 import { refreshQr, stopQr } from "./modules/qr.js"
 import { mountPhoneConnect, mountOnboardPhone } from "./modules/phone-connect.js"
 import { mountOnboardTerminal } from "./modules/terminal-hooks.js"
+import { mountOnboardPermissions } from "./modules/onboard-permissions.js"
 import { toggleDecisionDisclosure } from "./modules/decisions.js"
 import { serviceAction, forceKillDaemon } from "./modules/service.js"
 import { renderDashboard, renderRestartButton, setPending, setLastProbe, restartDaemon, stopDaemon, handleAccountRowClick, toggleProviderMenu, toggleUserProviderMenu, closeProviderMenu, checkIncidentsOnPoll, checkFsAccessOnPoll, checkGuardOnPoll, checkBrainHealthOnPoll, loadBrainHealth, runTroubleshoot, runBrainDial, closeTroubleshoot, renderNoBrain, openBrainSetup, saveBrainKey } from "./modules/dashboard.js"
@@ -715,10 +716,13 @@ function setMode(mode) {
 /** @type {ReturnType<typeof mountOnboardPhone> | null} */ let onboardPhone = null
 // 同一步里可选的「接上终端里的 Claude Code / Codex」(2026-10-14):同样只在这一步且 daemon 活着时去问。
 /** @type {ReturnType<typeof mountOnboardTerminal> | null} */ let onboardTerminal = null
+// 同一步里的「系统权限」(2026-12-08):屏幕录制 / 文件夹只在设置时要一次,由后台的 Tendhearth CC 自己弹框。
+/** @type {ReturnType<typeof mountOnboardPermissions> | null} */ let onboardPermissions = null
 function syncOnboardPhone(report = doctorPoller.current) {
   const active = document.documentElement.dataset.mode === "wizard" && !!document.getElementById("screen-service")?.classList.contains("active")
   onboardPhone?.sync({ active, alive: !!report?.checks?.daemon?.alive })
   onboardTerminal?.sync({ active, alive: !!report?.checks?.daemon?.alive })
+  onboardPermissions?.sync({ active, alive: !!report?.checks?.daemon?.alive })
 }
 
 /** @param {string} name */
@@ -1123,6 +1127,12 @@ function wireEvents() {
   })
   const onboardTerminalHost = document.getElementById("onboard-terminal")
   if (onboardTerminalHost) onboardTerminal = mountOnboardTerminal({ host: onboardTerminalHost, call: (method, path, body) => invokeWorkbenchApi(method, path, body) })
+  const onboardPermissionsHost = document.getElementById("onboard-permissions")
+  if (onboardPermissionsHost) onboardPermissions = mountOnboardPermissions({
+    host: onboardPermissionsHost,
+    call: (method, path, body) => invokeWorkbenchApi(method, path, body),
+    openUrl: url => { void Promise.resolve(invoke("open_url", { url })).catch(() => {}) },
+  })
 
   // 大脑卡交互:测试连接(唯一的真实拨号入口)/ 接入表单 / 复制命令 / 保存 key / 重启
   document.getElementById("brain-selfcheck")?.addEventListener("click", () => {

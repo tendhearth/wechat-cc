@@ -232,6 +232,8 @@
               <a id="onboard-phone-privacy" class="qr-sub" href="https://cc.tendhearth.com/privacy/" hidden></a>
               <p id="onboard-phone-later" class="qr-sub"></p>
             </div>
+            <!-- 系统权限(2026-12-08,modules/onboard-permissions.js):屏幕录制 / 文件夹只在设置时要一次,由后台的 Tendhearth CC 弹框。只在 macOS 的 Tendhearth CC 上出现。 -->
+            <div id="onboard-permissions" class="onboard-permissions" hidden></div>
             <!-- 可选:接上终端里的 Claude Code / Codex(2026-10-14,modules/terminal-hooks.js mountOnboardTerminal)。没装 / 已接上 ⇒ 不出现。 -->
             <div id="onboard-terminal" class="onboard-terminal" hidden></div>
             <div class="wz-foot" style="border:0; padding: 4px 0 0;">

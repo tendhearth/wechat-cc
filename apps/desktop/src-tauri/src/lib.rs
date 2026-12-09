@@ -1423,7 +1423,8 @@ async fn workbench_call_conditional(method: String, path: String, body: Option<S
     let token = daemon.operator_token;
     let terminal_search = path.split('?').next() == Some("/v1/terminal/search");
     // EventKit can spend 15s checking permission, then 130s waiting for the user.
-    let timeout_secs = if method == "POST" && path == "/v1/calendar/enabled" { 160 } else { 35 };
+    // Setup permissions (screen recording / folders) wait up to ~2 minutes for someone to click 允许.
+    let timeout_secs = if method == "POST" && (path == "/v1/calendar/enabled" || path == "/v1/permissions/request") { 160 } else { 35 };
     let url = format!("{base_url}{path}");
     let response = timeout(Duration::from_secs(timeout_secs), async {
         let client = reqwest::Client::new();
