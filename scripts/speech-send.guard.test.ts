@@ -27,7 +27,7 @@ function ilinkSendMethods(): string[] {
   return [...new Set([...body.matchAll(/^\s+(send[A-Za-z]*)\??\(/gm)].map(m => m[1]!))].filter(n => !NOT_SPEECH.has(n))
 }
 /** 包在 ilink 外面的几层(回复兜底、伙伴通道、App 推送)。 */
-const WRAPPERS = ['sendReplyOnce', 'sendWechat', 'sendAssistantText', 'fanoutPush', 'sendOnce']
+const WRAPPERS = ['sendReplyOnce', 'sendImageOnce', 'sendWechat', 'sendAssistantText', 'fanoutPush', 'sendOnce']
 const PRIMITIVES = [...ilinkSendMethods(), ...WRAPPERS]
 const SEND = new RegExp(`\\b(?:${PRIMITIVES.join('|')})\\(`, 'g')
 
@@ -43,7 +43,9 @@ const BASELINE: Record<string, [Tag, number]> = {
   'src/lib/send-reply.ts': ['primitive', 1],
   // 卡死看门狗的投递出口(设计稿 2026-12-07-hub-watchdog-and-screen-design.md §2):主线程卡死时 policy.say 所在的主线程
   // 动不了,这是唯一还能开口的路 —— 只说「卡住了 / 恢复了」两句,只发给主人,两次至少隔 30 分钟。不许拿它说别的。
-  'src/daemon/stall-watchdog/stall-worker.ts': ['primitive', 1],
+  // 截图(第 3 步):同一个出口再发卡住那一刻的屏幕截图(sendImageOnce,从磁盘读 token 自己上传),同样只发给主人、只跟着那句「卡住了」。
+  'src/daemon/stall-watchdog/stall-worker.ts': ['primitive', 2],
+  'src/daemon/screen/send-image-once.ts': ['primitive', 1],   // sendImageOnce 的定义(只给看门狗线程发截图用)
   'src/daemon/bootstrap/wire-coordinator.ts': ['primitive', 1],
   'src/daemon/bootstrap/fallback-reply.ts': ['primitive', 1],
   'src/app/coordinator/types.ts': ['primitive', 1],   // 只是 deps 注释里提到 sendAssistantText( —— 搬家前在 conversation-coordinator.ts
@@ -72,9 +74,9 @@ const BASELINE: Record<string, [Tag, number]> = {
   'src/features/letters/module.ts': ['primitive', 2],
   'src/features/stickers/module.ts': ['primitive', 1],
   // pipeline-deps 剩下的全是接线:回话出口、proactive 的微信出口(发字 / 发文件)、给访客的回话、llm-health 的回话;访客申请已走门(10-21)
-  'src/daemon/wiring/pipeline-deps.ts': ['primitive', 7],   // S2c +1:给门补发明信片的 sendFile 出口(同 proactive 那一处)
+  'src/daemon/wiring/pipeline-deps.ts': ['primitive', 8],   // S2c +1:给门补发明信片的 sendFile 出口(同 proactive 那一处);+1 2026-12-08「截个屏」的发图出口(主人当面要的)
   // —— 回答对方刚发来的那一句 ——
-  'src/daemon/admin-commands.ts': ['reply', 70], // +1 2026-10-23「放行规则关掉 / 打开」:回主人当面那一句
+  'src/daemon/admin-commands.ts': ['reply', 72], // +1 2026-10-23「放行规则关掉 / 打开」:回主人当面那一句;+2 2026-12-08「截个屏」:群里拒绝 / 这台没接
   'src/daemon/onboarding.ts': ['reply', 16],
   'src/daemon/inbound/mw-task-reference.ts': ['reply', 11],
   // 主人当前这句的选答话者/纠正回话；只在入站 consume 内同步回答，不主动开口。

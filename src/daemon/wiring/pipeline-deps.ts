@@ -25,6 +25,8 @@ import { choiceTakes, type OpenChoice } from '../inbound/mw-task-reference'
 import { taskHandoffNames, answerTargetProviders, unavailableAnswerNames } from '../task-handoff-names'
 import { matterAnswerTarget, recordAnswerTarget } from '../inbound/answer-target'
 import { makeTaskCommand } from '../commands/task-command'
+import { makeScreenCommand } from '../screen/command'
+import { makeScreenChildRunner } from '../setup-permissions/screen-child'
 import { join } from 'node:path'
 import { memoryFactsFor, recallFromMemory } from '../../features/memory'
 import { randomBytes } from 'node:crypto'
@@ -338,6 +340,15 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
       allow: (code, authorized) => phoneJoin?.allowCode(code, authorized),
     },
     stateDir, isAdmin,
+    // 「截个屏」:截之前新起子进程静默查权限(不用进程里缓存的答案);图走微信的出站图片路径,不报给媒体镜像(不进 App 消息库、
+    // 不进对话);只发给主人私聊(群里由 admin-commands 那一行拒掉)。
+    screen: makeScreenCommand({
+      stateDir,
+      probe: () => makeScreenChildRunner({ log })('probe'),
+      sendImage: (c, p) => ilink.sendFile(c, p, { mirror: false }),
+      sendText: (c, t) => send(c, t),
+      log,
+    }),
     sessionState: ilink.sessionState,
     pollHandle: {
       stopAccount: (id) => late.polling()?.stopAccount(id) ?? Promise.resolve(),
