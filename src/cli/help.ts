@@ -34,6 +34,9 @@ Usage:
                                       schtasks ONLOGON). Default false: opt-in.
                         Crash-respawn (macOS KeepAlive / systemd Restart=always)
                         is always on — no longer a user-facing flag.
+                        --no-permissions: install on the macOS app normally asks for
+                                      screen recording / folder access right after the
+                                      service is up (在屏幕前点「允许」); this skips it.
   wechat-cc account <status|login|logout>
                         Manage Tendhearth sign-in on this computer.
   wechat-cc account remove <bot-id> [--json]

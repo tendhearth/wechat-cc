@@ -2425,6 +2425,9 @@ Usage:
                                       schtasks ONLOGON). Default false: opt-in.
                         Crash-respawn (macOS KeepAlive / systemd Restart=always)
                         is always on — no longer a user-facing flag.
+                        --no-permissions: install on the macOS app normally asks for
+                                      screen recording / folder access right after the
+                                      service is up (在屏幕前点「允许」); this skips it.
   wechat-cc account <status|login|logout>
                         Manage Tendhearth sign-in on this computer.
   wechat-cc account remove <bot-id> [--json]
@@ -3023,10 +3026,12 @@ ARGUMENTS
 
 OPTIONS
 
-                     --json    JSON envelope                                                                           
-  --unattended=<unattended>    true | false | yes | no | on | off — persist into agent-config (omit to leave unchanged)
-  --auto-start=<auto_start>    true | false | yes | no | on | off — register for boot/login auto-start                 
-                --no-reload    repair: rewrite the LaunchAgent file but do not bootout/bootstrap it                    
+                     --json    JSON envelope                                                                                                                         
+  --unattended=<unattended>    true | false | yes | no | on | off — persist into agent-config (omit to leave unchanged)                                              
+  --auto-start=<auto_start>    true | false | yes | no | on | off — register for boot/login auto-start                                                               
+                --no-reload    repair: rewrite the LaunchAgent file but do not bootout/bootstrap it                                                                  
+              --permissions    install (macOS app): ask for screen recording / folder access right after the service is up; --no-permissions skips it (Default: true)
+           --no-permissions                                                                                                                                          
 
 
 "
