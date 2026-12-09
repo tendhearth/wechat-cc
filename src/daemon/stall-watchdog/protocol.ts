@@ -12,9 +12,11 @@ export interface StallWorkerInit {
   outboxPath?: string
   /** 测试用:固定机器名,不去问系统。 */
   machineName?: string
+  /** 报警时附屏幕截图(先静默查权限,允许了才截)。缺省 false。 */
+  screen?: boolean
 }
 
 export type StallWorkerEvent =
   | { type: 'ready' }
-  | { type: 'stalled'; stalledForMs: number; waitingOnFile: boolean; frames: string[]; notified: number }
+  | { type: 'stalled'; stalledForMs: number; waitingOnFile: boolean; frames: string[]; notified: number; screens?: number }
   | { type: 'recovered'; stalledForMs: number; notified: number }

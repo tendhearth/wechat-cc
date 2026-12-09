@@ -91,21 +91,15 @@ export function chunk(text: string, limit: number): string[] {
   return out
 }
 
-/**
- * Send a text reply. Shared by MCP `reply` and `wechat-cc reply`.
- *
- * `stateDir` exists only for tests — the production callers always use the
- * compile-time STATE_DIR; the override matches the same convention as
- * defaultTerminalChatId() since bun test shares one process and env-based
- * overrides don't reliably reach this module.
- */
-export async function sendReplyOnce(
-  chatId: string,
-  text: string,
-  stateDir: string = STATE_DIR,
-): Promise<SendReplyResult> {
-  if (!text) return { ok: false, error: 'empty text' }
+export type ReplyRoute =
+  | { ok: true; account: MinimalAccount; contextToken: string }
+  | { ok: false; error: string }
 
+/**
+ * 发给这个 chat 该用哪个账号、哪个 context_token —— 全从磁盘读,不靠 daemon 进程里的状态
+ * (sendReplyOnce 和卡死看门狗线程发截图的 sendImageOnce 共用)。
+ */
+export function resolveReplyRoute(chatId: string, stateDir: string = STATE_DIR): ReplyRoute {
   const accounts = loadAccounts(stateDir)
   if (accounts.length === 0) {
     return { ok: false, error: 'no accounts configured — run: wechat-cc setup' }
@@ -137,6 +131,26 @@ export async function sendReplyOnce(
       error: persistedAccountId ? missingContextTokenError(chatId) : unknownChatIdError(chatId),
     }
   }
+  return { ok: true, account, contextToken: ctxToken }
+}
+
+/**
+ * Send a text reply. Shared by MCP `reply` and `wechat-cc reply`.
+ *
+ * `stateDir` exists only for tests — the production callers always use the
+ * compile-time STATE_DIR; the override matches the same convention as
+ * defaultTerminalChatId() since bun test shares one process and env-based
+ * overrides don't reliably reach this module.
+ */
+export async function sendReplyOnce(
+  chatId: string,
+  text: string,
+  stateDir: string = STATE_DIR,
+): Promise<SendReplyResult> {
+  if (!text) return { ok: false, error: 'empty text' }
+  const route = resolveReplyRoute(chatId, stateDir)
+  if (!route.ok) return route
+  const { account, contextToken: ctxToken } = route
 
   try {
     const chunks = chunk(text, MAX_TEXT_CHUNK)

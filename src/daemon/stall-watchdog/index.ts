@@ -9,6 +9,7 @@
  * 关掉:环境变量 WECHAT_STALL_WATCHDOG_MS=0。模块接线见 module.ts。
  */
 import type { StallWorkerEvent, StallWorkerInit } from './protocol'
+import { resolveStallScreen } from './stall-screen'
 
 export const DEFAULT_STALL_MS = 30_000
 export const BEAT_MS = 1_000
@@ -43,6 +44,8 @@ export interface StallWatchdogOptions {
   machineName?: string
   tickMs?: number
   onEvent?: (e: StallWorkerEvent) => void
+  /** 报警附屏幕截图(stall-screen.ts)。缺省:真机开(WECHAT_STALL_SCREEN=0 关);写 outbox 的测试模式和测试进程里关。 */
+  screen?: boolean
 }
 
 export interface StallWatchdog {
@@ -86,6 +89,7 @@ export function createStallWatchdog(opts: StallWatchdogOptions): StallWatchdog |
         sab, stateDir: opts.stateDir, pid: process.pid, stallMs, tickMs: opts.tickMs ?? TICK_MS, platform: process.platform,
         ...(opts.outboxPath ? { outboxPath: opts.outboxPath } : {}),
         ...(opts.machineName ? { machineName: opts.machineName } : {}),
+        screen: opts.screen ?? (!opts.outboxPath && resolveStallScreen()),
       }
       worker.postMessage(init)
     },

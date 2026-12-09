@@ -57,8 +57,8 @@ describe('screencapture 只经「先查权限再截」的那一个口子', () =>
     expect(calls[0]!.index!).toBeGreaterThan(gate)
   })
 
-  it('daemon 里调 captureScreensProbeFirst 的只有按需截图这一处', () => {
+  it('daemon 里调 captureScreensProbeFirst 的只有按需截图和看门狗这两处', () => {
     const callers = sources.filter(s => s.path !== OWNER && /\bcaptureScreensProbeFirst\(/.test(s.code)).map(s => s.path).sort()
-    expect(callers).toEqual(['src/daemon/screen/command.ts'])
+    expect(callers).toEqual(['src/daemon/screen/command.ts', 'src/daemon/stall-watchdog/stall-screen.ts'])
   })
 })

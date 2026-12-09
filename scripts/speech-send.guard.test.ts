@@ -27,7 +27,7 @@ function ilinkSendMethods(): string[] {
   return [...new Set([...body.matchAll(/^\s+(send[A-Za-z]*)\??\(/gm)].map(m => m[1]!))].filter(n => !NOT_SPEECH.has(n))
 }
 /** 包在 ilink 外面的几层(回复兜底、伙伴通道、App 推送)。 */
-const WRAPPERS = ['sendReplyOnce', 'sendWechat', 'sendAssistantText', 'fanoutPush', 'sendOnce']
+const WRAPPERS = ['sendReplyOnce', 'sendImageOnce', 'sendWechat', 'sendAssistantText', 'fanoutPush', 'sendOnce']
 const PRIMITIVES = [...ilinkSendMethods(), ...WRAPPERS]
 const SEND = new RegExp(`\\b(?:${PRIMITIVES.join('|')})\\(`, 'g')
 
@@ -43,7 +43,9 @@ const BASELINE: Record<string, [Tag, number]> = {
   'src/lib/send-reply.ts': ['primitive', 1],
   // 卡死看门狗的投递出口(设计稿 2026-12-07-hub-watchdog-and-screen-design.md §2):主线程卡死时 policy.say 所在的主线程
   // 动不了,这是唯一还能开口的路 —— 只说「卡住了 / 恢复了」两句,只发给主人,两次至少隔 30 分钟。不许拿它说别的。
-  'src/daemon/stall-watchdog/stall-worker.ts': ['primitive', 1],
+  // 截图(第 3 步):同一个出口再发卡住那一刻的屏幕截图(sendImageOnce,从磁盘读 token 自己上传),同样只发给主人、只跟着那句「卡住了」。
+  'src/daemon/stall-watchdog/stall-worker.ts': ['primitive', 2],
+  'src/daemon/screen/send-image-once.ts': ['primitive', 1],   // sendImageOnce 的定义(只给看门狗线程发截图用)
   'src/daemon/bootstrap/wire-coordinator.ts': ['primitive', 1],
   'src/daemon/bootstrap/fallback-reply.ts': ['primitive', 1],
   'src/app/coordinator/types.ts': ['primitive', 1],   // 只是 deps 注释里提到 sendAssistantText( —— 搬家前在 conversation-coordinator.ts

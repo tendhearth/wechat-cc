@@ -17,12 +17,12 @@ export function formatDuration(ms: number): string {
   return `约 ${Math.round(s / 60)} 分钟`
 }
 
-export function stalledText(input: { machine: string; stalledForMs: number; waitingOnFile: boolean }): string {
+export function stalledText(input: { machine: string; stalledForMs: number; waitingOnFile: boolean; /** 截图那半句(stall-screen.ts),可省。 */ screenNote?: string }): string {
   const head = `「${input.machine}」上的 Tendhearth CC 卡住了,已经 ${formatDuration(input.stalledForMs)}没反应,微信和手机 App 暂时不会回你。`
   const why = input.waitingOnFile
     ? '看起来它在等这台电脑屏幕上的一个系统权限框 —— 到屏幕前点「允许」就会恢复。'
     : '原因还不清楚,现场已经记下来了。'
-  return `${head}${why}恢复了我再告诉你。`
+  return `${head}${why}${input.screenNote ?? ''}恢复了我再告诉你。`
 }
 
 export function recoveredText(input: { machine: string; stalledForMs: number }): string {
@@ -60,6 +60,8 @@ export interface StallIncidentRecord {
   frames?: string[]
   waitingOnFile?: boolean
   notified: number
+  /** 附了几张屏幕截图(送出去的张数)。 */
+  screens?: number
 }
 
 /** 事故流水:一行一条,看门狗线程自己追加(主线程卡着,不能指望它写)。 */
