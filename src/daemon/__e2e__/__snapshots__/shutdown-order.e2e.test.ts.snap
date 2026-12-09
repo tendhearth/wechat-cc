@@ -5,6 +5,7 @@ exports[`daemon shutdown order (snapshot) > stops every subsystem in the recorde
   "module startup-sweeps/autoship",
   "module startup-sweeps/dependency-prewarm",
   "module startup-sweeps/dependency-cache",
+  "module screens/retention",
   "module reports/stop",
   "module scheduled-jobs/stop",
   "module reminders/stop",

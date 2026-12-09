@@ -72,9 +72,9 @@ const BASELINE: Record<string, [Tag, number]> = {
   'src/features/letters/module.ts': ['primitive', 2],
   'src/features/stickers/module.ts': ['primitive', 1],
   // pipeline-deps 剩下的全是接线:回话出口、proactive 的微信出口(发字 / 发文件)、给访客的回话、llm-health 的回话;访客申请已走门(10-21)
-  'src/daemon/wiring/pipeline-deps.ts': ['primitive', 7],   // S2c +1:给门补发明信片的 sendFile 出口(同 proactive 那一处)
+  'src/daemon/wiring/pipeline-deps.ts': ['primitive', 8],   // S2c +1:给门补发明信片的 sendFile 出口(同 proactive 那一处);+1 2026-12-08「截个屏」的发图出口(主人当面要的)
   // —— 回答对方刚发来的那一句 ——
-  'src/daemon/admin-commands.ts': ['reply', 70], // +1 2026-10-23「放行规则关掉 / 打开」:回主人当面那一句
+  'src/daemon/admin-commands.ts': ['reply', 72], // +1 2026-10-23「放行规则关掉 / 打开」:回主人当面那一句;+2 2026-12-08「截个屏」:群里拒绝 / 这台没接
   'src/daemon/onboarding.ts': ['reply', 16],
   'src/daemon/inbound/mw-task-reference.ts': ['reply', 11],
   // 主人当前这句的选答话者/纠正回话；只在入站 consume 内同步回答，不主动开口。

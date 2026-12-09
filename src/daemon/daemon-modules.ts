@@ -33,6 +33,7 @@ import { makeDeviceStore } from '../features/phone'
 import { ownerChatIdOf } from './owner-chat'
 import { stickersModule } from '../features/stickers/module'
 import { stallWatchdogModule } from './stall-watchdog/module'
+import { screensModule } from './screen/module'
 import { terminalModule } from '../features/terminal/module'
 import { accountModule } from '../features/account/module'
 import { calendarModule } from '../features/calendar/module'
@@ -119,6 +120,7 @@ export function daemonModules(f: Foundation): DaemonModule[] {
     remindersModule(f),
     scheduledJobsModule(),
     reportsModule(),
+    screensModule(f),                // 截图只留 24 小时:开机扫一次,之后每小时一次
     startupSweepsModule(f),          // 开机的最后一步:一次性清扫(含「CC 回来了」),然后才开动工作台的通知 / 成果
   ]
 }

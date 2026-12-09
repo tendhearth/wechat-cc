@@ -23,6 +23,7 @@ const CORPUS = [
   '/botname', '/botname 小助手', '/botname 跳过',
   '允许 PAB2CD', '允许 pab2cd', '允许 123456', '允许 AB2CD',
   '放行规则关掉', '放行规则打开。', '放行规则关闭', '放行规则开启',
+  '截个屏', '/屏幕', '看看屏幕', '看一下屏幕?', '截屏吧', '/screen',
   // 日常话 / 别的命令
   '今天天气怎么样', '你好', '放行规则是什么', '把放行规则关掉吧', '放行规则关掉了吗', '/cc', '/codex', '/help', '/set visit', '任务 3 停', '同意 07', '记忆', '整理一下房间', '我的背包丢了',
 ]
@@ -30,7 +31,7 @@ const CORPUS = [
 describe('admin rows', () => {
   it('every row id is distinct and the table keeps today\'s order', () => {
     expect(new Set(ADMIN_ROW_IDS).size).toBe(ADMIN_ROW_IDS.length)
-    expect(ADMIN_ROW_IDS).toEqual(['hand.join', 'hands.list', 'bag', 'health', 'health.ai', 'reset', 'update', 'selfchange.status', 'selfchange.start', 'memory.show', 'memory.synthesize', 'delegate', 'cleanup', 'hearth.ingest', 'hearth.list', 'hearth.show', 'hearth.apply', 'hearth.help', 'rules.toggle', 'phone-join-allow', 'botname'])
+    expect(ADMIN_ROW_IDS).toEqual(['hand.join', 'hands.list', 'bag', 'health', 'health.ai', 'reset', 'update', 'selfchange.status', 'selfchange.start', 'memory.show', 'memory.synthesize', 'delegate', 'cleanup', 'hearth.ingest', 'hearth.list', 'hearth.show', 'hearth.apply', 'hearth.help', 'rules.toggle', 'phone-join-allow', 'screen', 'botname'])
   })
 
   // 整合者审稿:「最多一行认领」和「顺序就是优先级」不能同时成立 —— 选互斥。以前「自改 状态」要排在「自改 <需求>」前面才不被当成需求,
@@ -47,6 +48,12 @@ describe('admin rows', () => {
     for (const t of ['放行规则是什么', '把放行规则关掉吧', '放行规则关掉了吗', '放行规则']) expect(adminRowsMatching(t, HANDS), t).toEqual([])
   })
 
+  it('截屏只认整句;日常句子不认(交给模型,模型那边拿不到截图)', () => {
+    for (const t of ['截个屏', ' 截个屏。', '/屏幕', '/截屏', '/screen', '/SCREEN', '截屏', '截一下屏', '截张屏!', '看看屏幕', '看一下屏幕?', '看下屏幕', '截个屏吧'])
+      expect(adminRowsMatching(t, HANDS), t).toEqual(['screen'])
+    for (const t of ['帮我截个屏发给老板', '看看屏幕上那个按钮是啥', '屏幕', '你能截屏吗', '截个屏看看天气', '/屏幕 2', '屏幕坏了', '看看'])
+      expect(adminRowsMatching(t, HANDS), t).toEqual([])
+  })
 })
 
 describe('admin commands() in the registry', () => {
@@ -100,6 +107,27 @@ describe('admin commands() in the registry', () => {
     expect(await row.handle(msg('允许 pab2cd'))).toBe(true)
     expect(allow).toHaveBeenCalledWith('PAB2CD', expect.any(Function))
     expect(sent).toEqual([['owner', '已允许连接 新手机']])
+  })
+
+  it('截屏:主人私聊交给 screen.capture;群里拒绝且不截;App 那一轮不认;非主人的斜杠写法回「只有主人能用」', async () => {
+    const capture = vi.fn(async () => {})
+    const { cmds, sent } = make({ screen: { capture } } as Partial<AdminCommandsDeps>)
+    const row = cmds.find(c => c.id === 'admin.screen')!
+    expect(claimers(cmds, msg('截个屏'))).toEqual(['admin.screen'])
+    expect(await row.handle({ ...msg('截个屏'), wechatChatType: 'direct' })).toBe(true)
+    await vi.waitFor(() => expect(capture).toHaveBeenCalledWith('owner'))
+    expect(await row.handle({ ...msg('/屏幕'), wechatChatType: 'group' })).toBe(true)
+    await vi.waitFor(() => expect(sent).toEqual([['owner', '截图只在私聊里给']]))
+    expect(capture).toHaveBeenCalledTimes(1)
+    expect(await row.handle(msg('看看屏幕'), { origin: null })).toBe(false)
+    expect(capture).toHaveBeenCalledTimes(1)
+    expect(claimers(cmds, msg('/屏幕', 'guest'))).toEqual(['admin.owner-only'])
+    expect(claimers(cmds, msg('截个屏', 'guest'))).toEqual([])
+  })
+  it('截屏没接(非 daemon 场景)⇒ 老实说没接', async () => {
+    const { cmds, sent } = make()
+    await cmds.find(c => c.id === 'admin.screen')!.handle(msg('截个屏'))
+    await vi.waitFor(() => expect(sent).toEqual([['owner', '这台机器还没接截屏。']]))
   })
 
   // 整合者审稿:后台那两行 handle 要立刻回,活在后台跑(合成、派活都是慢的模型 / agent 调用)

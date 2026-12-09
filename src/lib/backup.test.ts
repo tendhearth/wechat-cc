@@ -34,6 +34,9 @@ function seedStateDir(): string {
   sem.close()
   mkdirSync(join(dir, 'plugin-data', 'wxvault'), { recursive: true })
   writeFileSync(join(dir, 'plugin-data', 'wxvault', 'huge.bin'), 'x'.repeat(1000))
+  // 屏幕截图(设计稿 2026-12-07 §1.2 / §4):只在本机留 24 小时,不进备份 / 延续包 / 迁移
+  mkdirSync(join(dir, 'screens'), { recursive: true })
+  writeFileSync(join(dir, 'screens', '20261208T060305Z-command-abc123-d1.png'), 'png')
   return dir
 }
 
@@ -58,6 +61,7 @@ describe('backup', () => {
     expect(listing).toContain('access.json')
     expect(listing).not.toContain('internal-api-info.json')   // token — never in a backup
     expect(listing).not.toContain('semantic.db')              // derivable, 240MB
+    expect(listing).not.toContain('screens')                  // 屏幕截图:只留本机 24 小时,从不导出
     expect(listing).not.toContain('plugin-data')              // derivable, ~1GB
   })
 
