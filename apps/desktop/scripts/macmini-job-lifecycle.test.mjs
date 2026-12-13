@@ -63,8 +63,8 @@ test('late tracked child during stop cleanup is terminated and closed before rel
 })
 
 // 2026-12-12 xgz 上跑 App 全套:每条流程结束后都留下一个 `simctl spawn … log stream`(Maestro 起的,ppid 变成 1),
-// 跑到第 31 条时攒了 30 个;还有一个 `simctl io recordVideo` 连任务结束、模拟器关机后都还活着。
-// 第 31 条的测试驱动进程退出后,Maestro 空等了 13 分钟没人管,家族锁一直被占着。
+// 跑到第 30 条(pair-link)时攒了 30 个;还有一个 `simctl io recordVideo` 连任务结束、模拟器关机后都还活着。
+// 那一条的测试驱动进程退出后,Maestro 空等了 13 分钟没人管,家族锁一直被占着。
 const alive = pid => { try { process.kill(pid, 0); return true } catch (error) { return error.code !== 'ESRCH' } }
 const gone = async pid => { for (let i = 0; i < 100 && alive(pid); i++) await new Promise(resolve => setTimeout(resolve, 20)); return !alive(pid) }
 const spawned = []
