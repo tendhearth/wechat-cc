@@ -222,6 +222,10 @@ export async function runApp({ request, config, insideLab, labHome, run, command
           await execute(`simulator-restart-ready-${name}`, '/usr/bin/xcrun', [...sim, 'bootstatus', udid, '-b'])
           restart = false
         }
+        // 流程开头的 `launchApp: clearState` 清不到钥匙串,而 App 把一部分偏好放在那里(设置里选的语言)。
+        // 2026-12-13:demo-walkthrough 修好后会把语言切成中文留在钥匙串里,后面按英文界面写的 compose、goals-edit 就红了。
+        // 上一条过没过都重置:带东西过来的可以是一条通过的流程,也可以是上一次运行。
+        await execute(`keychain-reset-${name}`, '/usr/bin/xcrun', [...sim, 'keychain', udid, 'reset'])
         const controller = new AbortController()
         const debug = join(run, name, 'debug')
         const capture = name === 'cc-motion' ? captureSimulatorFrames({ execute, sim, udid, directory: join(run, 'native-keyframes'), signal: controller.signal }) : Promise.resolve()

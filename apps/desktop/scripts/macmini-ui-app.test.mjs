@@ -115,6 +115,40 @@ test('a simulator that will not restart fails the next flow instead of running i
   expect(calls.at(-1).label).toBe('simulator-shutdown')
 })
 
+// 2026-12-13 xgz 上跑全套,`compose` 和 `goals-edit` 红了,单独重跑也红:App 把「设置里选的语言」存在钥匙串里,
+// 流程开头的 `launchApp: clearState` 清不到钥匙串。`demo-walkthrough` 修好(#1207)以后会真的把语言切成中文并留在那里,
+// 之后每一条都在中文界面下跑 —— 这两条的断言和手势是按英文界面写的。把设备的钥匙串重置一次,两条立刻恢复通过。
+// 所以不管上一条过没过,每条流程开始前都把自有模拟器的钥匙串重置一遍:流程之间、两次运行之间都不许带东西过来。
+test('every flow starts from an empty keychain on the owned simulator, after any restart and before Maestro', async () => {
+  await expect(runApp(context)).rejects.toThrow('Maestro failed')
+  const labels = calls.map(call => call.label)
+  for (const flow of ['cc-acts', 'push-open', 'terminal-sessions']) {
+    const at = labels.indexOf(`keychain-reset-${flow}`)
+    expect(at, flow).toBeGreaterThan(-1)
+    expect(at, flow).toBeLessThan(labels.indexOf(`maestro-${flow}`))
+    expect(calls[at].file).toBe('/usr/bin/xcrun')
+    expect(calls[at].args).toEqual(['simctl', '--set', join(root, 'simulators'), 'keychain', 'lab-udid', 'reset'])
+  }
+  expect(labels.filter(label => label.startsWith('keychain-reset-'))).toHaveLength(3)
+  // 重启之后钥匙串服务才是新的,重置要排在重启后面。
+  expect(labels.indexOf('keychain-reset-terminal-sessions')).toBeGreaterThan(labels.indexOf('simulator-restart-ready-terminal-sessions'))
+})
+
+test('a keychain that cannot be reset fails that flow instead of running it on leftover state', async () => {
+  const command = context.command
+  context.command = async (label, ...rest) => {
+    const result = await command(label, ...rest)
+    if (label === 'keychain-reset-cc-acts') throw Error('fixture: keychain reset failed')
+    return result
+  }
+  await expect(runApp(context)).rejects.toThrow('Maestro failed')
+  const receipt = JSON.parse(await readFile(join(context.run, 'app-results.json'), 'utf8'))
+  expect(receipt.results.map(result => [result.flow, result.ok])).toEqual([['cc-acts', false], ['push-open', false], ['terminal-sessions', true]])
+  expect(receipt.results[0].error).toContain('keychain reset failed')
+  expect(calls.map(call => call.label)).not.toContain('maestro-cc-acts')
+  expect(calls.at(-1).label).toBe('simulator-shutdown')
+})
+
 // 2026-12-12 xgz 上跑完 app-status,那个账号的主目录里多出 ~/.maestro:JVM 的 user.home 不看 $HOME,
 // 看的是 CFFIXED_USER_HOME(没有就取账号真实主目录)。只读探测也不许往别人的主目录写东西。
 test('the read-only Maestro probe keeps the JVM home inside the lab tools, like the test run does', async () => {
