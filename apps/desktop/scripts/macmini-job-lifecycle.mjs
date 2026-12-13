@@ -61,6 +61,9 @@ export function jobLifecycle({ processRef = process, setTimer = setTimeout, clea
     handlers.push([signal, handler])
     processRef.on(signal, handler)
   }
+  // 客户端没了(SSH 断线)之后往 stdout/stderr 写会 EPIPE;这个 error 没人接,Node 当场崩,锁和自有模拟器都留在机器上。
+  // 当成挂断:整组结束、收尾、放锁,退出码和 SIGHUP 一样。监听一直留着,收尾途中再写也不会崩。
+  for (const stream of [processRef.stdout, processRef.stderr]) stream?.on?.('error', () => { void requestStop(129) })
   const deadline = performance.now() + timeoutMs
   const armWatchdog = ms => {
     const slice = Math.min(ms, 2147483647)
