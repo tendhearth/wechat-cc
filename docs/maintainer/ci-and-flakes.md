@@ -59,7 +59,10 @@ bun 版本在 workflow 里**钉死**(`bun-version: 1.3.14`),不用 `latest` —�
 | `probe-binary-version` | `probeBinaryVersion` | 探测外部 CLI 版本有 3s 上限,runner 负载高时探不完 |
 | `econnreset-chunked` | `ECONNRESET`(限 `src/features/workbench/routes*.test.ts`) | 分块上传那条 socket 测试偶发 |
 | `node-no-summary` | 作业红了但日志里既没有 FAIL 块也没有 `Test Files` 汇总行(限 `node · core suite`) | 进程收尾丢了汇总 |
-| `win-fetch-stage-left` | `expected [ 'cc-fetch-xxxxxx' ] to deeply equal []`(限 `build · windows-latest`、`src/adapters/git/worktree-security.test.ts`) | 超大 fetch 被丢弃后隔离目录还在。见过三次(2026-11-20、12-09、12-13)。11-30(#1171)按「句柄没放 / delete-pending」猜着修过,之后又红了两次,原因没找对或不全;12-13 那次用例 6.86 秒 = 平时 1.7 秒 + 测试里等的 5 秒,收尾本身没变慢。**12-13 起失败时报错里带一段「现场」**(残留目录的 stat、内容、当场能不能删、活着的 git 进程):下次红先读它,不要再猜着修 |
+
+**查到原因、修掉以后就从表里摘掉**,不留着当免责。摘掉的:
+
+- `win-fetch-stage-left`(2026-11-20 登记,12-13 摘掉):Windows 上超大 fetch 被丢弃后隔离目录 `cc-fetch-*` 还留在 `.git/objects`,红过四次。原因是两层叠在一起:被中止的 fetch 只杀进程树、不等它死,没死透的 `index-pack`(多半卡在给 pack 落盘的 fsync 里)开着的临时文件在 Windows 上删不掉;而 11-30(#1171)加的 `fs.rm` `maxRetries` 在 Bun 上不起作用(1.3.14 解析了这个选项却从不使用,只删一次)。现在重试写在产品里(`removeFetchStage`,最多等 5 秒)。**这条用例再红就是真的**:报错里带「现场」(残留目录的内容、当场能不能删、活着的 git 进程、每一次删除的结果),怎么读写在用例旁边的注释里。教训:运行时的选项先实测再依赖 —— 同一行代码在 Node 上会重试 6 秒,在 Bun 上 1 毫秒就抛。
 
 ## 处置
 
