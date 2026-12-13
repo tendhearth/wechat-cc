@@ -278,10 +278,27 @@ export function startFakePhoneRelay(): FakePhoneRelay {
   }
 }
 
-/** 拿一个此刻空着的本机端口(A2A / 乙 hub 要配死端口,配置里不接受 0)。 */
-export function freePort(): number {
-  const s = serve({ port: 0, fetch: () => new Response('') })
-  const p = s.port
-  s.stop(true)
-  return p
+/** 三个平台的自动分配范围(Linux 32768–60999,macOS / Windows 49152–65535)之外的一段。 */
+export const FIXED_PORT_MIN = 20000, FIXED_PORT_MAX = 32767
+const handedOut = new Set<number>()
+const bindOnce = (port: number): void => { serve({ port, hostname: '127.0.0.1', fetch: () => new Response('') }).stop(true) }
+
+/**
+ * 给配置里必须写死端口的监听挑一个端口(A2A / 乙 hub 不接受 0)。
+ *
+ * 不能「绑 0、读出端口、关掉」:那样拿到的是系统自动分配范围里的端口,关掉以后内核随时会把它再发给别人 ——
+ * 任何一条往外的连接、任何一个绑 0 的监听(internal-api 就绑 0)。沙盒一轮要重启 daemon 几十次,
+ * 每次重启这个端口都要空出来再占回去;2026-12-13 合并队列里撞上了(乙 hub:`Is port 35705 in use?`)。
+ * 所以从自动分配范围之外随机取一个,真绑一下确认此刻空着;同一进程里发过的不再发。
+ */
+export function freePort(random: () => number = Math.random, probe: (port: number) => void = bindOnce): number {
+  let last: unknown
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const port = FIXED_PORT_MIN + Math.floor(random() * (FIXED_PORT_MAX - FIXED_PORT_MIN + 1))
+    if (handedOut.has(port)) continue
+    try { probe(port) } catch (error) { last = error; continue }
+    handedOut.add(port)
+    return port
+  }
+  throw new Error(`freePort: ${FIXED_PORT_MIN}–${FIXED_PORT_MAX} 里连试 200 次都没拿到端口(最后一次:${last === undefined ? '都是发过的' : String(last)})`)
 }
