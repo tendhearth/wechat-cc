@@ -35,7 +35,8 @@ wechat-cc ci triage --wait --rerun --sha <合入提交>
 
 # 以下由整合者在已验证的 dev 版本上串行执行
 wechat-cc self ship                                            # 负载 → 网络守护 → 构建 → self deploy → 两条自检(红了回滚)
-# self ship 更新的是跑命令的这台;日常主脑在另一台机器上时(2026-12-07 起是 homes-mac-mini)见 deploy.md「主脑在另一台机器上」
+# self ship 更新的是跑命令的这台;日常主脑在另一台机器上时(2026-12-07 起是 homes-mac-mini)用 self ship-to,见 deploy.md「主脑在另一台机器上」
+wechat-cc self ship-to homes-mac-mini                          # 这台签好整包 → 传过去 → 那头验 → 换包 → 健康门(红了自动换回);先 --dry-run
 # 部署后主动自检:selftest phone / chat / workbench + 新路由闭环
 # 4h soak 后台跑;只有改开机/关机/重启顺序才等它(--min-restarts 1)
 wechat-cc self soak

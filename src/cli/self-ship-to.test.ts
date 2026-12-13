@@ -115,7 +115,7 @@ it('顺序、严格 SSH、引用路径、脱离会话、断线重读', async () 
   }
   const r = await runShipTo(deps,opts)
   expect(r).toMatchObject({ ok: true, oldVersion: '1', newVersion: version })
-  expect(calls.slice(9)).toEqual(['构建','复制','库','库','签名','探测','封包','验签','清单','传','--verify-only','nohup','cat ','cat ','cat '])
+  expect(calls.slice(9)).toEqual(['构建','复制','库','库','签名','探测','封包','验签','清单','传','--verify-only','nohup','cat ','cat ','cat ','rm -rf'])
   for (const command of commands) expect(command).toEqual(expect.arrayContaining(['BatchMode=yes','StrictHostKeyChecking=yes','ConnectTimeout=10','ServerAliveInterval=15','ServerAliveCountMax=3']))
   const scripts = commands.flat().join(' ')
   expect(scripts).toContain(String.raw`'/远 端/CC'\''s.app'`)
@@ -124,11 +124,12 @@ it('顺序、严格 SSH、引用路径、脱离会话、断线重读', async () 
   expect(scripts).toContain('</dev/null')
   expect(deps.remove).toHaveBeenCalledWith('/临时')
 })
-it('五分钟无结果只报未知', async () => {
-  const { deps, replies } = fixture()
+it('五分钟无结果只报未知，也不清暂存（换包可能还在进行）', async () => {
+  const { deps, replies, calls } = fixture()
   replies['cat '] = bad
   const r = await runShipTo(deps,opts)
   expect(r.exitCode).toBe(8)
+  expect(calls).not.toContain('rm -rf')
   expect(JSON.stringify(r)).toContain('--status')
   expect(deps.now()).toBe(300000)
 })
@@ -166,6 +167,18 @@ it('丢失随包原生库也不能把底包旧库当成本次构建结果', asyn
   expect((await runShipTo(deps,opts)).ok).toBe(false)
   expect(calls).not.toContain('传')
 })
+it.each([true,false])('那头拒绝换包时清掉留在暂存目录的整包；清得掉为 %s，结论都不变', async cleanable => {
+  const { deps, replies, calls, commands } = fixture()
+  const refused = { ok: false, exitCode: 3, rolledBack: false, steps: [{ name: '交办', ok: false, detail: '有 1 件在跑' }] }
+  replies['cat '] = ok(JSON.stringify(refused))
+  if (!cleanable) replies['rm -rf'] = bad
+  const r = await runShipTo(deps, opts)
+  expect(r).toMatchObject({ ok: false, exitCode: 3, rolledBack: false })
+  expect(calls.slice(-2)).toEqual(['cat ','rm -rf'])
+  expect(commands.at(-1)!.at(-1)).toContain(String.raw`rm -rf '/远 端/.tendhearth-cc-ship/2.0 (abcdef123)-aaaaaaaaaaaa'`)
+  expect(r.steps.some(s => s.name === '清暂存')).toBe(!cleanable)
+  expect(r.steps.at(-1)).toMatchObject({ name: '交办', ok: false })
+})
 it('远端返回自动回滚时保留结论、退出码和日志', async () => {
   const { deps, replies } = fixture()
   const rolled = { ...result, ok: false, rolledBack: true, exitCode: 1, diagnostics: '日志' }
@@ -176,7 +189,7 @@ it('脱离会话以后清理本机临时目录失败仍轮询', async () => {
   const { deps, calls } = fixture()
   deps.remove = () => { throw Error('删除失败') }
   const r = await runShipTo(deps,opts)
-  expect(calls.at(-1)).toBe('cat ')
+  expect(calls.slice(-2)).toEqual(['cat ','rm -rf'])
   expect(r.ok).toBe(true)
   expect(JSON.stringify(r)).toContain('删除失败')
 })

@@ -60,6 +60,7 @@ export async function runShipTo(deps: ShipToDeps, opts: Options): Promise<Bundle
       return last
     }
     let path: string
+    let staged: ReturnType<typeof remote.staging> | undefined
     if (opts.rollback) {
       name = '启动回滚'
       path = remote.start(deps.id())
@@ -171,6 +172,7 @@ export async function runShipTo(deps: ShipToDeps, opts: Options): Promise<Bundle
           return { ...result, ok: true, exitCode: SHIP_EXIT.shipped }
         }
         name = '启动换包'
+        staged = stage
         path = remote.start(deps.id(), stage)
       } finally {
         // nohup 一旦发出，本地清理失败也不能把远端结论遮掉。
@@ -188,7 +190,16 @@ export async function runShipTo(deps: ShipToDeps, opts: Options): Promise<Bundle
       if (remaining <= 0) break
       try {
         const done = remote.result(path, Math.min(15_000, remaining))
-        if (done) return { ...result, ...done, steps: [...steps, ...done.steps] }
+        if (done) {
+          // 换包进程写下结论才会走到这里:暂存目录要么已经空了(包改名进去了,或留成了 .failed-<时间>),
+          // 要么是那头拒绝换包后原样留下的整包。两种都清掉,不让被拒的包一份份攒在 /Applications 旁边。
+          // 结果未知(超时)时不清:换包可能还在进行。
+          if (staged) {
+            try { remote.clean(staged) }
+            catch (err) { steps.push({ name: '清暂存', ok: true, detail: `没清掉 ${staged.dir}:${String(err)}` }) }
+          }
+          return { ...result, ...done, steps: [...steps, ...done.steps] }
+        }
       } catch { /* 连接中断时不能假定远端换包失败。 */ }
     }
     throw Error('五分钟未读到结果，换包状态未知，请用 --status 查询')
