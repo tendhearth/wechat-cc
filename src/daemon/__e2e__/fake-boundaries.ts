@@ -278,10 +278,48 @@ export function startFakePhoneRelay(): FakePhoneRelay {
   }
 }
 
-/** 拿一个此刻空着的本机端口(A2A / 乙 hub 要配死端口,配置里不接受 0)。 */
-export function freePort(): number {
-  const s = serve({ port: 0, fetch: () => new Response('') })
-  const p = s.port
-  s.stop(true)
-  return p
+/** 三个平台的自动分配范围(Linux 32768–60999,macOS / Windows 49152–65535)之外的一段。 */
+export const FIXED_PORT_MIN = 20000, FIXED_PORT_MAX = 32767
+const handedOut = new Set<number>()
+const bindOnce = (port: number): void => { serve({ port, hostname: '127.0.0.1', fetch: () => new Response('') }).stop(true) }
+
+/**
+ * 给配置里必须写死端口的监听挑一个端口(A2A / 乙 hub 不接受 0)。
+ *
+ * 不能「绑 0、读出端口、关掉」:那样拿到的是系统自动分配范围里的端口,关掉以后内核随时会把它再发给别人 ——
+ * 任何一条往外的连接、任何一个绑 0 的监听(internal-api 就绑 0)。沙盒一轮要重启 daemon 几十次,
+ * 每次重启这个端口都要空出来再占回去;2026-12-13 合并队列里撞上了(乙 hub:`Is port 35705 in use?`)。
+ * 所以从自动分配范围之外随机取一个,真绑一下确认此刻空着;同一进程里发过的不再发。
+ */
+export function freePort(random: () => number = Math.random, probe: (port: number) => void = bindOnce): number {
+  let last: unknown
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const port = FIXED_PORT_MIN + Math.floor(random() * (FIXED_PORT_MAX - FIXED_PORT_MIN + 1))
+    if (handedOut.has(port)) continue
+    try { probe(port) } catch (error) { last = error; continue }
+    handedOut.add(port)
+    return port
+  }
+  throw new Error(`freePort: ${FIXED_PORT_MIN}–${FIXED_PORT_MAX} 里连试 200 次都没拿到端口(最后一次:${last === undefined ? '都是发过的' : String(last)})`)
 }
+
+/**
+ * 沙盒里「等一条外发消息」超时的时候,daemon 那段时间在干什么。
+ *
+ * 光有 outbox 只知道哪条没发出来,不知道卡在哪。2026-12-13 Windows 上两次(同一天、两个不相干的 PR)卡在同一步:
+ * 主人批准访客后,给访客的那句「主人同意啦!」没到假微信,此后 30 秒 daemon 对主人的下一条消息也没有回应;
+ * 当时的失败输出里没有 daemon 日志,定位不了。所以超时的时候把日志带出来:等待开始前的几行(卡住之前在做什么)
+ * 和等待期间的全部(上限 `max` 行,超了留头留尾 —— 头是卡住的那一步,尾是最后还在动的东西)。
+ * 只在失败时跑;日志里只有沙盒的假数据。
+ */
+export function stallEvidence(lines: readonly string[], from: number, failedSends: readonly unknown[] = [], max = 120): string {
+  const clip = (line: string) => line.length > 400 ? `${line.slice(0, 400)}…(共 ${line.length} 字)` : line
+  const during = lines.slice(from), head = Math.ceil(max / 3)
+  const shown = during.length <= max ? during : [...during.slice(0, head), `…(中间略去 ${during.length - max} 行)`, ...during.slice(-(max - head))]
+  return [
+    `--- daemon 日志:等待开始前 ${Math.min(from, 15)} 行 ---`, ...lines.slice(Math.max(0, from - 15), from).map(clip),
+    `--- daemon 日志:等待期间 ${during.length} 行${during.length ? '' : '(一行都没有:daemon 这段时间没有任何动静)'} ---`, ...shown.map(clip),
+    `--- 假微信拒掉的发送:${failedSends.length} 条${failedSends.length ? ',最后几条 ' + JSON.stringify(failedSends.slice(-5)) : ''} ---`,
+  ].join('\n')
+}
+
