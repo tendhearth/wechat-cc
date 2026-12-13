@@ -6,36 +6,51 @@ appId: com.tendhearth.app
     id: welcome-pair
 - assertVisible:
     id: pair-steps
-# 输入框可能在滚动区屏幕外；先居中，避免误点固定位置上的扫码按钮。
+# 扫码和输入框一起滚动。单行输入用回车收键盘，避免 iOS hideKeyboard 从屏幕中心短滑误触扫码。
 - scrollUntilVisible:
     element:
       id: pair-paste-input
     direction: DOWN
-    centerElement: true
+    visibilityPercentage: 100
 - tapOn:
     id: pair-paste-input
 - inputText: "https://example.com/"
-- hideKeyboard
-# 按钮可能被折在屏幕底边(只露一半),先滚到底再点。
-- scroll
+- pressKey: Enter
+- waitForAnimationToEnd
+- assertVisible:
+    id: pair-paste-input
+    text: "^https://example[.]com/$"
+- scrollUntilVisible:
+    element:
+      id: pair-use-pasted
+    direction: DOWN
+    visibilityPercentage: 100
 - tapOn:
     id: pair-use-pasted
 - assertVisible:
     id: pair-error
 - assertVisible: ".*Tendhearth.*配对码.*|.*isn’t a Tendhearth pairing code.*"
-# 输入框可能在滚动区屏幕外；先居中，避免误点固定位置上的扫码按钮。
+# 错误提示插在表单上方，等布局稳定后重新定位输入框。
+- waitForAnimationToEnd
 - scrollUntilVisible:
     element:
       id: pair-paste-input
     direction: DOWN
-    centerElement: true
+    visibilityPercentage: 100
 - tapOn:
     id: pair-paste-input
 - eraseText: 40
 - inputText: "http://192.168.1.5:51234/set?t=t0123456789abcdef0123456789abcdef"
-- hideKeyboard
-# 按钮可能被折在屏幕底边(只露一半),先滚到底再点。
-- scroll
+- pressKey: Enter
+- waitForAnimationToEnd
+- assertVisible:
+    id: pair-paste-input
+    text: "^http://192[.]168[.]1[.]5:51234/set[?]t=.*$"
+- scrollUntilVisible:
+    element:
+      id: pair-use-pasted
+    direction: DOWN
+    visibilityPercentage: 100
 - tapOn:
     id: pair-use-pasted
 - extendedWaitUntil:
