@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn() }))
 import { execFileSync } from 'node:child_process'
 import { isInsideLab } from './macmini-ui-protocol.mjs'
-import { runApp, waitForMaestroPort } from './macmini-ui-app.mjs'
+import { FLOW_TIMEOUT_MS, runApp, waitForMaestroPort } from './macmini-ui-app.mjs'
 
 let lab, root, context, calls
 beforeEach(async () => {
@@ -72,6 +72,9 @@ test('all flows retain individual failures, continue the suite and shut down onl
     expect(call.options.extraEnv.HOME).toBe(join(root, 'home'))
     // Maestro 是个 JVM 程序:不许它初始化图形界面,否则有人在用的那台机器的 Dock 上会冒出一个 java 图标。
     expect(call.options.extraEnv.MAESTRO_OPTS).toBe('-Djava.awt.headless=true')
+    // 没人看着的时候,一条卡住的流程不能把整台机器的锁占上几个小时:到点记成这条失败,接着跑下一条。
+    expect(call.options.timeoutMs).toBe(FLOW_TIMEOUT_MS)
+    expect(FLOW_TIMEOUT_MS).toBe(10 * 60 * 1000)
     expect(call.options.extraEnv).not.toHaveProperty('SSH_AUTH_SOCK')
     expect(call.options).not.toHaveProperty('offline', false)
   }

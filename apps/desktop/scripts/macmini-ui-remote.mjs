@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { lstat, mkdir, readFile, writeFile, realpath, rm } from 'node:fs/promises'
 import { createWriteStream, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { jobLifecycle } from './macmini-job-lifecycle.mjs'
+import { jobLifecycle, waitForStep } from './macmini-job-lifecycle.mjs'
 import { acquireMachineLock, machineGateOptions } from './macmini-machine-lock.mjs'
 import { labHealth } from './macmini-lab-health.mjs'
 import { createServer } from 'node:net'
@@ -168,7 +168,7 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
     WECHAT_STATE_DIR: join(temporaryRoot, 'daemon'), WECHAT_CC_WORKBENCH_STATE_DIR: join(temporaryRoot, 'workbench') })
   let sequence = 0
 
-  async function command(label, file, args, { offline = true, cwd = project, extraEnv = {} } = {}) {
+  async function command(label, file, args, { offline = true, cwd = project, extraEnv = {}, timeoutMs } = {}) {
     lifecycle.assertRunning()
     const log = join(run, `${++sequence}-${label}.log`)
     console.log(JSON.stringify({ step: label, log, offline }))
@@ -181,11 +181,13 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
       : spawn(file, args, { cwd, env: { ...environment, ...extraEnv }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
     lifecycle.track(child)
     for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { chunks.push(chunk); logStream.write(chunk) })
-    let code
-    try { code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve) }) }
+    let code, timedOut
+    // 一步结束就把它那一组剩下的进程收掉;带了时限的(App 的单条流程)到点整组结束。
+    try { ({ code, timedOut } = await waitForStep(child, { timeoutMs })) }
     finally { await new Promise(resolve => logStream.end(resolve)) }
     if (logError) throw logError
     console.log(Buffer.concat(chunks).toString().split('\n').slice(-18).join('\n'))
+    if (timedOut) throw Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s and was stopped; see ${log}`)
     if (code !== 0) throw Error(`${label} failed (${code}); see ${log}`)
     return { label, exitCode: code, log }
   }

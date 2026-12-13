@@ -1,3 +1,26 @@
+// 等一步跑完,再把它留在同一进程组里的后台进程收掉;给了 timeoutMs 就到点把整组结束。
+// child 必须是 detached 起的(自己一个进程组)。主进程退出后还活着的那些不该拖到下一步:
+// Maestro 每条流程留一个 `simctl spawn … log stream`,录屏留一个 `simctl io recordVideo`,后者连模拟器关机都不退。
+export async function waitForStep(child, { timeoutMs, kill = (pid, signal) => process.kill(pid, signal),
+  setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  const signalGroup = signal => { if (child.pid) try { kill(-child.pid, signal) } catch {} }
+  let timedOut = false
+  let escalation
+  const budget = timeoutMs === undefined ? undefined : setTimer(() => {
+    timedOut = true
+    signalGroup('SIGTERM')
+    escalation = setTimer(() => signalGroup('SIGKILL'), 5000)
+  }, timeoutMs)
+  try {
+    const code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
+    return { code, timedOut }
+  } finally {
+    clearTimer(budget)
+    clearTimer(escalation)
+    signalGroup('SIGTERM')
+  }
+}
+
 // Keep the machine lock until owned process groups have stopped, including on signals.
 export function jobLifecycle({ processRef = process, setTimer = setTimeout, clearTimer = clearTimeout,
   timeoutMs = Number(process.env.CC_UI_JOB_TIMEOUT_MS ?? 14400000) } = {}) {

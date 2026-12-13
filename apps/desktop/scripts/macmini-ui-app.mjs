@@ -6,6 +6,10 @@ import { join, dirname } from 'node:path'
 import { createRequire } from 'node:module'
 import { APP_FLOWS, appFlow } from './macmini-ui-protocol.mjs'
 
+// 单条 Maestro 流程的时限。正常一条一两分钟;测试驱动没起来时 Maestro 会一直空等(2026-12-12 xgz 上等了 13 分钟没完),
+// 没人看着就会把整台测试机的锁占到任务总时限(4 小时)。到点记成这一条失败,接着跑下一条。
+export const FLOW_TIMEOUT_MS = 10 * 60 * 1000
+
 /** Native pixels for sub-second poses. execute remains the parent's offline, tracked lab command. */
 export async function captureSimulatorFrames({ execute, sim, udid, directory, signal, delay = ms => new Promise(resolve => setTimeout(resolve, ms)), maxFrames = 300 }) {
   await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -207,7 +211,7 @@ process.exit(result.status ?? 1);
         const debug = join(run, name, 'debug')
         const capture = name === 'cc-motion' ? captureSimulatorFrames({ execute, sim, udid, directory: join(run, 'native-keyframes'), signal: controller.signal }) : Promise.resolve()
         const maestro = execute(`maestro-${name}`, join(tools, 'maestro/bin/maestro'), ['--device', udid, 'test',
-          '--test-output-dir', join(run, name), '--debug-output', debug, `.maestro/${name}.yaml`])
+          '--test-output-dir', join(run, name), '--debug-output', debug, `.maestro/${name}.yaml`], { timeoutMs: FLOW_TIMEOUT_MS })
           .finally(() => controller.abort())
         const runner = waitForDriverPort(debug, udid, controller.signal).then(port =>
           execute(`maestro-runner-launch-${name}`, '/usr/bin/xcrun', [...sim, 'launch', '--terminate-running-process', udid, 'dev.mobile.maestro-driver-iosUITests.xctrunner'], {
