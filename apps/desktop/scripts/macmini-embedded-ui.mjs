@@ -5,10 +5,12 @@ import { mkdir, readFile, writeFile, realpath } from 'node:fs/promises'
 import { createWriteStream } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
-import { assertExpectedSource, isInsideLab, miniConfiguration, assertEmbeddedEndpoint, createOfflineSession } from './macmini-ui-protocol.mjs'
+import { assertExpectedSource, assertLaneAllowed, isInsideLab, miniConfiguration, assertEmbeddedEndpoint, createOfflineSession } from './macmini-ui-protocol.mjs'
 
 const mini = miniConfiguration({ computerName: execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8' }).trim(),
   homeDir: homedir(), platformName: process.platform })
+// 这份脚本会开出真实的 QA 窗口:有人在用的那台机器上直接拒绝,不管是谁、从哪条路调起来的。
+assertLaneAllowed(mini, 'embedded')
 const endpoint = assertEmbeddedEndpoint('http://127.0.0.1:4199')
 const lab = await realpath(mini.labHome)
 const desk = process.argv[2] === '--desk'

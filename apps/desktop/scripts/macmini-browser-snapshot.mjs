@@ -7,7 +7,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { jobLifecycle } from './macmini-job-lifecycle.mjs'
 import { acquireMachineLock, machineGateOptions } from './macmini-machine-lock.mjs'
-import { assertPushedSource, browserHarness, isInsideLab, miniConfiguration, snapshotRefName } from './macmini-ui-protocol.mjs'
+import { assertPushedSource, browserHarness, defaultTarget, isInsideLab, miniConfiguration, snapshotRefName } from './macmini-ui-protocol.mjs'
 import { PUBLIC_CACHE_COMMIT, sha256, gitObject, verifySourceManifest, sourcePath, removeInactiveSnapshot } from './macmini-source-manifest.mjs'
 import { pruneInactiveSnapshots } from './macmini-snapshot-retention.mjs'
 const finished = child => new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',code=>code===0?resolve():reject(Error(`Snapshot process exited ${code}`)))})
@@ -78,7 +78,7 @@ export async function receiveBrowserSnapshot({mini,sha,target='browser',harnessR
    harnessFiles.push({ path, sha256: sha256(bytes) })
   }
   const profile=await readFile(join(base,'offline-tests.sb'));await writeFile(join(root,'offline-tests.sb'),profile)
-  const env={PATH:`${mini.homeDir}/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin`,HOME:join(root,'home'),BUN_INSTALL_CACHE_DIR:join(mini.homeDir,'.bun/install/cache')};await mkdir(env.HOME,{mode:0o700})
+  const env={PATH:`${mini.homeDir}/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin`,HOME:join(root,'home'),BUN_INSTALL_CACHE_DIR:mini.bunCache??join(mini.homeDir,'.bun/install/cache')};await mkdir(env.HOME,{mode:0o700})
   lifecycle.assertRunning()
   const install=spawnProcess('/usr/bin/sandbox-exec',['-f',join(root,'offline-tests.sb'),mini.bun,'install','--frozen-lockfile','--ignore-scripts'],{cwd:project,env,detached:true,stdio:'inherit'});lifecycle.track(install);await finished(install);lifecycle.assertRunning()
   const resolveFromProject=createRequire(join(project,'package.json'))
@@ -123,7 +123,7 @@ export async function main() {
  const payload=verifiedSourcePayload({repo,sha,phase})
  const { executorInvocation, sendSnapshot } = await import('./macmini-lab-client.mjs')
  const env = process.env
- const transport = executorInvocation('browser', process.argv[3] ?? 'home', undefined, env, { kind: 'browser-snapshot', sha })
+ const transport = executorInvocation('browser', process.argv[3] ?? defaultTarget('browser'), undefined, env, { kind: 'browser-snapshot', sha })
  return sendSnapshot({ transport, payload, env })
 }
 }

@@ -23,7 +23,38 @@ test('fake SSH carries gate limits to both remote lanes and propagates failure',
     expect(args.at(-1)).toContain('/macmini-lab-bootstrap.mjs')
     expect(jsonBody(options.input).command).toBe(lane)
     expect(options.env.PATH).toBe('/fake-ssh')
+    // 没点名机器时:不开窗口的去默认测试机,要开窗口的去没人用的那台;哪条道都不再去大脑那台。
+    const windowLane = ['doctor', 'native-smoke', 'capture', 'embedded', 'embedded-build'].includes(lane)
+    expect(args).toContain(windowLane ? 'homebot-mac-mini' : 'xgz-mac-mini')
+    expect(args).not.toContain('homes-mac-mini')
   }
+})
+
+test('a lane that opens a real window is refused for the shared machine before SSH is contacted', () => {
+  for (const lane of ['doctor', 'native-smoke', 'capture', 'embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build']) {
+    expect(() => main(['node', 'entry', lane, 'xgz'], { CC_UI_EXPECTED_SOURCE: 'a'.repeat(40) }, () => { throw Error('SSH called') })).toThrow(/WINDOW_BLOCKED/)
+  }
+  expect(() => main(['node', 'entry', 'browser', 'home'], {}, () => { throw Error('SSH called') })).toThrow(/target/)
+})
+
+test('the receiver refuses window lanes on the shared machine before queueing, locking or creating output', () => {
+  const remote = readFileSync(new URL('./macmini-ui-remote.mjs', import.meta.url), 'utf8')
+  const gate = remote.indexOf('assertLaneAllowed(mini, request.command)')
+  expect(gate).toBeGreaterThan(remote.indexOf('validateRequest(request)'))
+  for (const later of ['readFile(configPath', 'await acquireMachineLock', 'await mkdir(run', "request.command === 'status'"]) expect(gate).toBeLessThan(remote.indexOf(later))
+  // 与 NATIVE_BLOCKED / APP_BLOCKED 一样退出 2:是「这台机器不做这件事」,不是测试失败。
+  expect(remote).toContain('try { assertLaneAllowed(mini, request.command) } catch (error) { console.error(error.message); return 2 }')
+  // 驱动真实窗口的脚本自己也查一遍:就算有人绕开执行器直接跑它,也开不出窗口。
+  const embedded = readFileSync(new URL('./macmini-embedded-ui.mjs', import.meta.url), 'utf8')
+  expect(embedded.indexOf("assertLaneAllowed(mini, 'embedded')")).toBeGreaterThan(embedded.indexOf('const mini = miniConfiguration('))
+  expect(embedded.indexOf("assertLaneAllowed(mini, 'embedded')")).toBeLessThan(embedded.indexOf('const lab = await realpath(mini.labHome)'))
+})
+
+test('status on the shared machine never contacts a UI driver and does not need one to be healthy', () => {
+  const remote = readFileSync(new URL('./macmini-ui-remote.mjs', import.meta.url), 'utf8')
+  expect(remote).toContain("const endpoint = mini.windows ? assertLoopbackEndpoint(config.endpoint) : null")
+  expect(remote).toContain("if (!mini.windows) controller = { ready: false, message: 'headless-only machine: no UI driver is installed or contacted here' }")
+  expect(remote).toContain('return controller.ready || !mini.windows ? 0 : 1')
 })
 
 test('invalid limits fail before fake SSH executes', () => {
@@ -50,7 +81,7 @@ test('production package requests with an expected commit must use the immutable
   expect(usesBrowserSourceSnapshot('production-build', candidate)).toBe(true)
   expect(usesBrowserSourceSnapshot('production-build')).toBe(false)
   expect(usesBrowserSourceSnapshot('native-smoke', candidate)).toBe(false)
-  expect(sshInvocation('production-build', 'home', undefined, undefined, {
+  expect(sshInvocation('production-build', 'xgz', undefined, undefined, {
     CC_UI_EXPECTED_SOURCE: candidate,
   }).args.at(-1)).toContain(`CC_UI_EXPECTED_SOURCE=${candidate}`)
 })
@@ -123,13 +154,17 @@ test('mini 浏览器道只跑出截图的 spec:恰好是会往 WECHAT_CC_DESIGN_
  expect(JSON.parse(suites[1].replaceAll("'",'"').replace(/\s+/g,''))).toEqual(['design-unify-shots.spec.ts','cc-alive-shots.spec.ts'])
 })
 
-test('browser launch uses the known lab Chromium without changing product or App launchers',()=>{
+test('browser launch uses the lab-owned public Chromium cache, checked to be inside the lab, never a personal one',()=>{
  const remote=readFileSync(new URL('./macmini-ui-remote.mjs',import.meta.url),'utf8')
- expect(remote).toContain("await insideLab(join(config.browserRuntimeRoot??config.root,'browser-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell'))")
- expect(remote).toContain('CC_UI_BROWSER_EXECUTABLE:browserExecutable')
+ expect(remote).toContain("const browsers=await insideLab(join(config.browserRuntimeRoot??config.root,'cache/browser'))")
+ expect(remote).toContain('PLAYWRIGHT_BROWSERS_PATH:browsers')
+ // 大脑那台退役后,只有它用过的那两条路一起退:固定的 browser-1228 可执行文件、账号自己的 Playwright 缓存。
+ expect(remote).not.toContain('Library/Caches/ms-playwright')
+ expect(remote).not.toContain('browser-1228')
+ expect(remote).not.toContain('CC_UI_BROWSER_EXECUTABLE')
  const config=readFileSync(new URL('../playwright.config.ts',import.meta.url),'utf8')
- expect(config).toContain('process.env.CC_UI_BROWSER_EXECUTABLE')
- expect(config).toContain('Lab browser must remain inside the dedicated mini lab')
+ expect(config).not.toContain('CC_UI_BROWSER_EXECUTABLE')
+ expect(config).toContain('headless: true')
 })
 
 test('snapshot modules expose an explicit entry for trusted import wrappers and browser caches stay separate',()=>{
@@ -164,7 +199,7 @@ test('reply speaker transports the registered App flow', () => {
   expect(main(['node', 'entry', 'app-maestro', 'reply-speaker'], {}, (...args) => { calls.push(args); return { status: 0 } })).toBe(0)
   expect(calls).toHaveLength(1)
   expect(calls[0][1].at(-1)).toContain('/macmini-lab-bootstrap.mjs')
-  expect(sshInvocation('app-maestro', 'home', undefined, 'reply-speaker').args.at(-1)).toContain('/app-run.mjs')
+  expect(sshInvocation('app-maestro', 'xgz', undefined, 'reply-speaker').args.at(-1)).toContain('/app-run.mjs')
   expect(jsonBody(calls[0][2].input)).toEqual({ command: 'app-maestro', flow: 'reply-speaker' })
 })
 

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { jobLifecycle } from './macmini-job-lifecycle.mjs'
 import { acquireMachineLock as defaultAcquireMachineLock, machineGateOptions } from './macmini-machine-lock.mjs'
 import {removeInactiveSnapshot} from './macmini-source-manifest.mjs'
-import { assertPushedSource, isInsideLab, miniConfiguration, snapshotRefName } from './macmini-ui-protocol.mjs'
+import { assertPushedSource, defaultTarget, isInsideLab, miniConfiguration, snapshotRefName } from './macmini-ui-protocol.mjs'
 import { receiveBrowserSnapshot, verifiedSourcePayload } from './macmini-browser-snapshot.mjs'
 import { pruneInactiveSnapshots } from './macmini-snapshot-retention.mjs'
 
@@ -78,7 +78,7 @@ export async function main() {
   const verified = !FULL_ARCHIVE_REFS.has(ref)
   const { executorInvocation, sendSnapshot } = await import('./macmini-lab-client.mjs')
   const env = process.env
-  const transport = executorInvocation('app-status', process.argv[3] ?? 'home', undefined, env,
+  const transport = executorInvocation('app-status', process.argv[3] ?? defaultTarget('app-status'), undefined, env,
     { kind: verified ? 'app-verified-snapshot' : 'app-snapshot', sha })
   if (verified) return sendSnapshot({ transport, payload: verifiedSourcePayload({ repo, sha }), env })
   return sendSnapshot({ transport, archiveArgs: ['-C', repo, 'archive', '--format=tar', sha], env })

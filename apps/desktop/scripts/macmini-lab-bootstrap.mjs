@@ -17,7 +17,8 @@ export function sshLab() {
   if (process.platform !== 'darwin' || !process.env.SSH_CONNECTION) throw Error('UI lab requires an SSH session on a configured mini')
   const home = homedir()
   const name = execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8' }).trim()
-  if (home === '/Users/home' && name === 'Home’s Mac mini') return { home, labHome: join(home, 'cc-ui-lab') }
+  // 与 macmini-ui-protocol.mjs 的 MINIS 同一份名单(这份启动器单独装在测试机上,不能 import 它;测试核对两边一致)。
+  if (home === '/Users/xgz' && name === 'xgz’s Mac Mini') return { home, labHome: join(home, 'ci/cc-ui-lab') }
   if (home === '/Users/homebot' && name === 'Homebot’s Mac mini') return { home, labHome: join(home, 'ci/cc-ui-lab') }
   throw Error('UI lab requires a configured mini')
 }
