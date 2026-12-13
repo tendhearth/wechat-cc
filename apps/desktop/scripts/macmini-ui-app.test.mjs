@@ -231,7 +231,8 @@ test.skipIf(process.platform === 'win32')('the simctl wrapper replaces itself wi
     const wrapper = join(directory, 'xcrun')
     await writeFile(wrapper, simctlWrapper(devices, fake), { mode: 0o700 })
     child = spawn(wrapper, ['simctl', 'spawn', 'lab-udid', 'log', 'stream'], { stdio: 'ignore' })
-    for (let i = 0; i < 100 && !real; i++) {
+    // macOS 第一次执行刚写出来的脚本要先过一遍系统检查,机器忙的时候不止两秒(verify 并行跑时就撞到过),所以等得宽一些。
+    for (let i = 0; i < 1000 && !real; i++) {
       try { real = Number((await readFile(`${record}.pid`, 'utf8')).trim()) || undefined } catch {}
       if (!real) await new Promise(resolve => setTimeout(resolve, 20))
     }
@@ -246,7 +247,7 @@ test.skipIf(process.platform === 'win32')('the simctl wrapper replaces itself wi
     for (const pid of [child?.pid, real]) if (pid) try { process.kill(pid, 'SIGKILL') } catch {}
     await rm(directory, { recursive: true, force: true })
   }
-})
+}, 30000)
 
 test.skipIf(process.platform === 'win32')('the simctl wrapper passes other xcrun requests through untouched', async () => {
   const { execFileSync: run } = await vi.importActual('node:child_process')
@@ -261,4 +262,4 @@ test.skipIf(process.platform === 'win32')('the simctl wrapper passes other xcrun
     expect(failure.status).toBe(7)
     expect(failure.stdout).toBe('xcodebuild|-version|')
   } finally { await rm(directory, { recursive: true, force: true }) }
-})
+}, 30000)
