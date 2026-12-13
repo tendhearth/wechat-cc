@@ -1,0 +1,88 @@
+import { posix } from 'node:path'
+import { APP_BUNDLE_NAME, SIDECAR_NAMES } from '../lib/app-identity'
+import type { SelfDeployDeps } from './self-deploy'
+import type { BundleResult } from './adopt-staged'
+
+const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'"
+const sshOptions = ['BatchMode=yes', 'StrictHostKeyChecking=yes', 'ConnectTimeout=10',
+  'ServerAliveInterval=15', 'ServerAliveCountMax=3'].flatMap(value => ['-o', value])
+
+// 老包仍可能沿用旧文件名，选择顺序与 planSelfDeploy 一致。
+function selectCli(app: string) {
+  const paths = SIDECAR_NAMES.map(name => quote(posix.join(app, 'Contents/MacOS', name)))
+  return `for cli in ${paths.join(' ')}; do if [ -x "$cli" ]; then break; fi; done`
+}
+
+export function shipTransport(spawn: SelfDeployDeps['spawnSync'], host: string, app: string) {
+  if (!/^[A-Za-z0-9._-]+$/.test(host) || host.startsWith('-')) throw Error('SSH 主机名不合法')
+  if (!app.startsWith('/') || !app.endsWith('.app') || /[\r\n\0]/.test(app) || posix.normalize(app) !== app) throw Error('请指定 .app 的绝对路径')
+  const parent = posix.dirname(app)
+  const root = posix.join(parent, '.tendhearth-cc-ship')
+  const latest = posix.join(root, 'latest.json')
+  const args = [...sshOptions, '--', host]
+  const ssh = (script: string, timeoutMs = 120_000) => spawn('ssh', [...args, script], { timeoutMs })
+  function read(script: string) {
+    const r = ssh(script)
+    if (r.status !== 0) throw Error(r.stderr || '远端命令失败')
+    return r.stdout.trim()
+  }
+  function result(path = latest, timeoutMs = 15_000): BundleResult | null {
+    const r = ssh('cat ' + quote(path), timeoutMs)
+    if (r.status !== 0) return null
+    const data = JSON.parse(r.stdout)
+    if (typeof data?.ok !== 'boolean' || ![0,1,3].includes(data.exitCode) ||
+        data.ok !== (data.exitCode === 0) || !Array.isArray(data.steps)) throw Error('结果文件格式错误')
+    return data
+  }
+  function staging(version: string, hash: string) {
+    if (!/^[\w.+() -]+$/.test(version) || !/^[0-9a-f]{64}$/.test(hash)) throw Error('版本或清单格式错误')
+    const dir = posix.join(root, version + '-' + hash.slice(0,12))
+    const staged = posix.join(dir, APP_BUNDLE_NAME)
+    const flags = `--staged ${quote(staged)} --expect-version ${quote(version)} --manifest-sha ${quote(hash)}`
+    return { dir, staged, flags, version }
+  }
+  type Stage = ReturnType<typeof staging>
+  const common = `self adopt-staged --app ${quote(app)} --json`
+  return {
+    staging, result,
+    arch: () => read('uname -m'),
+    exists: () => read(`test -d ${quote(app)} && test ! -L ${quote(app)}`),
+    program: () => read('plutil -extract ProgramArguments.0 raw -o - "$HOME/Library/LaunchAgents/com.wechat-cc.daemon.plist"'),
+    team: () => read('codesign -dv ' + quote(app) + ' 2>&1').match(/^TeamIdentifier=(.+)$/m)?.[1],
+    volumes: () => read(`d=${quote(root)}; test ! -L "$d" || exit 1; if [ ! -d "$d" ]; then d=${quote(parent)}; fi; stat -f %d ${quote(app)} "$d"`).split('\n'),
+    free: () => Number(read(`df -kP ${quote(app)} | awk 'NR==2 {print $4}'`)),
+    load() {
+      const raw = read('sysctl -n vm.loadavg && sysctl -n hw.logicalcpu')
+      const match = /^\{\s*([\d.]+)\s+[^}]+\}\s+(\d+)$/.exec(raw)
+      if (!match || !Number(match[2]) || !Number.isFinite(Number(match[1]))) throw Error('读不到远端负载')
+      return { load1: Number(match[1]), cpus: Number(match[2]) }
+    },
+    version: () => read(selectCli(app) + '; "$cli" --version'),
+    send(local: string, stage: Stage) {
+      const dir = quote(stage.dir)
+      const command = `set -e; umask 077; mkdir -p ${quote(root)}; rm -rf ${dir}; mkdir ${dir}; COPYFILE_DISABLE=1 tar -xpf - -C ${dir}`
+      // 本地路径与 SSH 参数全走位置参数。管道任一端失败都不能继续验包。
+      const pipe = 'COPYFILE_DISABLE=1 tar -cf - -C "$1" "$2" | ssh "${@:3}"'
+      const r = spawn('/bin/bash', ['-o','pipefail','-c',pipe,'ship-to',local,APP_BUNDLE_NAME,...args,command], { timeoutMs: 600_000 })
+      if (r.status !== 0) throw Error('传包失败：' + r.stderr)
+    },
+    clean: (stage: Stage) => read('rm -rf ' + quote(stage.dir)),
+    verify(stage: Stage) {
+      const r = ssh(`${selectCli(stage.staged)}; "$cli" ${common} ${stage.flags} --verify-only`)
+      if (r.status !== 0) throw Error(r.stdout || r.stderr || '远端验包失败')
+      const verified: BundleResult = JSON.parse(r.stdout)
+      if (!verified.ok || verified.exitCode !== 0 || verified.newVersion !== stage.version) throw Error(r.stdout)
+      return verified.steps
+    },
+    start(id: string, stage?: Stage) {
+      // 最近一次指针可供人查询；轮询只认本次唯一文件，不能误读并发部署的成功。
+      const path = posix.join(root, id + '.json')
+      const cmd = `nohup "$cli" ${common} ${stage?.flags ?? '--rollback'} --result ${quote(path)} </dev/null >${quote(path + '.log')} 2>&1 &`
+      const script = `set -e; umask 077; mkdir -p ${quote(root)}; ${selectCli(stage?.staged ?? app)}; ln -sfn ${quote(path)} ${quote(latest)}; ${cmd}`
+      const r = ssh(script)
+      // 会话中断可能发生在 nohup 之后，仍要按本次路径轮询。
+      if (r.status !== 0 && r.status !== 255 && r.status !== null) throw Error(r.stderr || '远端未能启动换包')
+      return path
+    },
+  }
+}

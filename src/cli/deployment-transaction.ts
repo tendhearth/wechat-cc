@@ -66,11 +66,13 @@ export function deploymentTransactions(lockPath: string, stateDir: string) {
   const path = lockPath + '.transaction.json'
   const legacy = join(stateDir, 'self-change', 'autoship-transaction.json')
   const recovery = '请核对安装和备份，必要时用 self deploy --binary 指定记录中的备份回滚，确认处理后运行 self autoship --unhalt。'
+  // self ship-to 换的是整个 .app,备份也是一整包(<包>.prev / <包>.failed-<时间>),--binary 那条路用不上。
+  const bundleRecovery = '这是一次整包换包（self ship-to）。请在这台机器上核对已装的包和记录中的备份：要换回上一版，把备份整包改名回已装包的路径再重启 daemon，或在发起的机器上跑 self ship-to <主机> --rollback；确认处理后运行 self autoship --unhalt。'
   function read(file: string): Pending | null {
     try {
       const transaction = transactionShape.parse(readJsonFile(file))
       const { sha, targetVersion, startedAt, previousVersion, backupPath } = transaction
-      return { transaction, message: `发现未完成的部署事务 ${sha ?? targetVersion ?? '版本未知'}（${startedAt}）。上一版 ${previousVersion}，备份 ${backupPath}。${recovery}` }
+      return { transaction, message: `发现未完成的部署事务 ${sha ?? targetVersion ?? '版本未知'}（${startedAt}）。上一版 ${previousVersion}，备份 ${backupPath}。${/\.app\.(prev|failed-\d+)$/.test(backupPath) ? bundleRecovery : recovery}` }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
       return { message: `部署事务记录无法读取（${file}）。请核对安装和备份后运行 self autoship --unhalt。` }
