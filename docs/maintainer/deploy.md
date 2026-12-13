@@ -155,7 +155,16 @@ wechat-cc self ship-to homes-mac-mini --rollback  # 换回 <包>.prev
 
 换完在主脑上看:`--version` 是新提交;日志里轮询起来了,中继登录成功,有 `[STALL] watchdog armed`;插件是 enabled + ready;「手」连回来了;`/v1/health` 正常。
 
-2026-12-13 演练(`--dry-run`)对 `homes-mac-mini` 全程通过:签名团队一致,整包验签过,传过去的清单哈希一致,暂存包自己的 CLI 在那头报出的版本正确;清掉暂存后主脑原样在跑。
+**第一次真换(2026-12-13,`homes-mac-mini`,`303ccdac0` → `7e1fb7de9`)**:先从 dev 演练一遍(`--dry-run`,全过),紧接着真换(`--skip-build`,用演练刚打的 sidecar),从敲命令到读回结果 2 分 18 秒,退出 0。事后在主脑上另外核对的:
+
+- `--version` 和 `/v1/health` 都报 `1.8.14 (7e1fb7de9)`;整包验签过,Team 没变;launchd 里是新的 pid
+- 插件 7/7 ready,轮询 1/1;日志里旧进程停轮询到新进程起轮询隔了半秒;中继登录成功、「手」连回、`[STALL] watchdog armed` 都在启动后 4 秒内
+- 启动通知按计划内重启跳过了(`skip startup notify: planned restart (self-deploy)`),没有给微信发消息
+- **屏幕录制和文件夹权限换包后仍是「已允许」**(同一个 Team、同一个 bundle id 重签,系统授权跟着走;这也是第 2 步要核对签名团队的原因)
+- 旧包在 `/Applications/Tendhearth CC.app.prev`;暂存包清掉了,`.tendhearth-cc-ship/` 里只剩这次的结果 JSON、日志和 `latest.json`;没有遗留事务
+- 换包后两个半小时复查:版本没变;daemon 里每半小时一次的自检会话照常出现(换包后 5 次);日志里没有换包带来的新错误
+
+没验的:没有让主人发一条微信看它回(那次没人在场);`--rollback` 和「健康门红了自动换回」只有单测,没有在真机上走过。
 
 ### 命令用不了时的手工步骤(12-07 到 12-09 这样做了五次)
 
@@ -168,7 +177,7 @@ wechat-cc self ship-to homes-mac-mini --rollback  # 换回 <包>.prev
 5. **验。** `--version` 是新提交;日志里轮询起来了、中继登录成功、`[STALL] watchdog armed`;插件是 enabled + ready;「手」连回来了;`/v1/health` 正常。再让主人发一条微信看它回。
 6. **回滚。** 把 `.prev` 换回 `/Applications` 再重启。整台搬回 MacBook 的退路(主脑那台 `service stop` 并 `launchctl disable`,MacBook 上 `launchctl enable` 再 `bootstrap`)也还在。
 
-2026-12-13 核对:主脑跑的是 `1.8.14 (303ccdac0)`,Team `9Y6JAPDP7A`,`.prev` 在 `/tmp/Tendhearth CC.app.prev`。
+2026-12-13 核对(`self ship-to` 第一次真换之前):主脑跑的是 `1.8.14 (303ccdac0)`,Team `9Y6JAPDP7A`,`.prev` 在 `/tmp/Tendhearth CC.app.prev`。当天换到 `7e1fb7de9` 以后,`.prev` 在 `/Applications/Tendhearth CC.app.prev`;`/tmp` 里那份是更早的包,机器重启后就没了。
 
 ### 手工这条路比 `self deploy` 少了什么
 

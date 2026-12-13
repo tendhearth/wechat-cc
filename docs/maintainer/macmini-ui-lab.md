@@ -87,6 +87,7 @@ Host homebot homebot-mac-mini
 - 任务跑到 25 秒时杀掉本机的 SSH 连接。测试机上任务照跑，家族锁还在它手里；这时 `jobs` 0.7 秒返回，显示 `running`。客户端提示连接断了，自己重连接着看，最后退出码 0；本机收到的 stdout 4430 字节，和测试机上 `out.log` 逐字节相同，不重不漏。
 - 任务结束后 `attach <id>` 从头回放出同样的 4430 字节，退出码 0；对不存在的 ID 退出 66。
 - 发起命令收到两次 SIGINT（模拟连按两次 Ctrl-C，第二次落在取消请求送出的途中）：4 秒后以 130 退出，测试机上任务的回执是 143，家族锁放了，没有残留的 Maestro、录屏进程，执行器 pin 也清了。取消请求自己一个进程组，就是为了第二次 Ctrl-C 打不到它。
+- 同一天用它跑了两次 App 全套（各 45 分钟）。第一次在第 10 分钟杀掉本机的 SSH 连接：客户端提示后每 5 秒重连，接上以后一直跟到结束，退出码和测试机上的回执一致（1，那一趟有两条流程红，原因见下面「流程之间经钥匙串串味」）；本机收到的 stdout 133307 字节，和测试机上 `out.log` 的 sha256 相同。第二次没掐线，37 条全过，退出码 0。被杀的那条连接会在测试机上留下一个指向死进程的执行器 pin，不占缓存，下一次请求交付时由启动器清掉。**真的合盖、睡眠没有试过**，只模拟了连接被杀。
 
 ### xgz-mini 的环境（2026-12-12 装）
 
@@ -107,6 +108,8 @@ Host homebot homebot-mac-mini
 | `app-tools/gems` | CocoaPods 1.16.2 |
 
 还没装的：Rust（`unit` 的原生单测和 `production-build` 要用，登记的位置是 `rust/toolchains/stable-aarch64-apple-darwin`）和 `production-build` 要的 `public-inputs/sd-cli`。这两条道在这台上还没跑过。
+
+Rust 是有意没装的（2026-12-13 定）：`unit` 道里的原生单测跑的是 lab 的底座源码，不是当前提交（见下面「homes 那台当测试机时的环境」里讲各条道的那一段），装了也验不到你的改动。当前提交的 Rust 单测 2026-12-13 起由 CI 的 `desktop · rust tests` 跑（见 [ci-and-flakes.md](ci-and-flakes.md)）。等哪天要在这台上跑 `production-build` 再装。
 
 **依赖变了要重新预热，这一步现在还得人来做。** 快照接收和测试都是断网的：`bun.lock` 里出现缓存没有的包，或者 Playwright 升级后要换浏览器版本，`macmini-browser-snapshot.mjs` 或 `browser` 会失败。预热的做法是在测试机的 lab 里取一份目标提交，联网跑一次 `bun install --frozen-lockfile --ignore-scripts`（`BUN_INSTALL_CACHE_DIR` 指到 `bun-cache`）和 `playwright install --only-shell chromium`（`PLAYWRIGHT_BROWSERS_PATH` 指到 `cache/browser`）。homebot 那台同理（它的依赖缓存还停在 11 月 13 日）。App 道已经有 `app-prepare` 做这件事；桌面浏览器道缺一个对应的登记入口，是欠的账。
 
@@ -285,6 +288,8 @@ node apps/desktop/scripts/macmini-ui.mjs production-build
 ```
 
 `unit` 检查远端执行边界、拖动控制器与真实页面接线、QA 边界、状态目录/桌面模拟接口的测试环境，以及 Rust 原生单测；`browser` 运行陪伴控制、此刻、状态和动作实验室的 26 条无界面浏览器用例。`affected`、`full`、`full-platform` 已停用，远端直接拒绝；verify 请在主 Mac 运行。入口在 mini 的 `labHome/macmini-lab-bootstrap.mjs`，数据配置在同目录 `active.json`。更换测试快照时由整合者使用对应接收入口。
+
+**`unit` 跑的是 lab 里的底座源码，不是你当前的提交**（2026-12-13 核对：两台上的底座都是 2026-11-06 的 `486f654`）。它和 `browser`、`embedded*`、App 那几条道不一样，不走快照。所以它通过只说明测试机这套环境还能用，不能当成对当前改动的验收：当前提交的 JS 单测看 CI 的 `build`，桌面壳的 Rust 单测看 CI 的 `desktop · rust tests`（2026-12-13 起；在那之前这一百来条 Rust 单测没有任何地方在当前提交上跑）。
 
 一次只允许一组测试。mini 的 `~/ci/lock/info` 记录所属进程；意外退出时按上述家族规则回收过期锁，不能抢占另一个执行者。每轮日志和结果位于 lab 下 `artifacts/<时间>-<命令>/`。
 
