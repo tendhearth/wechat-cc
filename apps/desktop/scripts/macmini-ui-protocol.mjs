@@ -3,6 +3,9 @@ import path, { posix } from 'node:path'
 
 const QA_APPS = new Set(['com.tendhearth.cc-motion-qa-20261029', 'com.tendhearth.cc-native-control-20261030'])
 const COMMANDS = new Set(['status', 'doctor', 'native-smoke', 'browser', 'unit', 'full', 'full-platform', 'capture', 'embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build', 'production-build', 'affected', 'app-status', 'app-prepare', 'app-build', 'app-maestro'])
+const LONG_COMMANDS = new Set(['browser', 'unit', 'production-build', 'app-prepare', 'app-build', 'app-maestro'])
+export const isLongJob = command => LONG_COMMANDS.has(command) || /^embedded.*-build$/.test(command)
+export const validJobId = id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id)
 export const LANES = Object.freeze([...COMMANDS])
 // 会在屏幕上开出真实窗口的道(QA 的 Tauri 窗口、Appium 控制的原生窗口),以及只为它们存在的构建和自检。
 // 新加的道默认算「不开窗口」会被 macmini-ui-protocol.test.mjs 的分类测试拦下:先在这里归好类。
@@ -119,7 +122,7 @@ export function sshInvocation(command, target = defaultTarget(command), sshConfi
   assertLaneAllowed(MINIS[target], command)
   if (sshConfig !== undefined && (typeof sshConfig !== 'string' || !posix.isAbsolute(sshConfig) || sshConfig.includes('\0'))) throw Error('SSH config must be an absolute local path')
   if (usesDeskSnapshot(command) && gateEnv.CC_UI_EXPECTED_SOURCE === undefined) throw Error('Desktop WebKit acceptance requires CC_UI_EXPECTED_SOURCE')
-  const settings = []
+  const settings = bootstrapMode === 'job' ? ['CC_UI_JOB_TRANSPORT=1'] : []
   if (gateEnv.CC_UI_BROWSER_SUITE !== undefined) {
     if (gateEnv.CC_UI_BROWSER_SUITE !== 'mini-ui-acceptance') throw Error('Invalid browser suite')
     settings.push('CC_UI_BROWSER_SUITE=mini-ui-acceptance')
@@ -138,7 +141,7 @@ export function sshInvocation(command, target = defaultTarget(command), sshConfi
   const entry = bootstrapMode ? 'macmini-lab-bootstrap.mjs'
     : command.startsWith('app-') ? 'app-run.mjs' : command === 'browser' ? 'browser-run.mjs' : 'run.mjs'
   const entryPath = `${mini.labHome}/${entry}`
-  const checkBootstrap = bootstrapMode === 'run'
+  const checkBootstrap = bootstrapMode === 'run' || bootstrapMode === 'job'
     ? `if [ ! -f '${entryPath}' ]; then printf '%s\\n' '这台 mini 还没装 lab 启动器，先跑 \`node apps/desktop/scripts/macmini-ui.mjs lab-install ${target}\`' >&2; exit ${BOOTSTRAP_MISSING_EXIT}; fi; `
     : ''
   return { file: 'ssh', args: [...(sshConfig ? ['-F', sshConfig] : []), '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=6',
