@@ -302,3 +302,24 @@ export function freePort(random: () => number = Math.random, probe: (port: numbe
   }
   throw new Error(`freePort: ${FIXED_PORT_MIN}–${FIXED_PORT_MAX} 里连试 200 次都没拿到端口(最后一次:${last === undefined ? '都是发过的' : String(last)})`)
 }
+
+/**
+ * 沙盒里「等一条外发消息」超时的时候,daemon 那段时间在干什么。
+ *
+ * 光有 outbox 只知道哪条没发出来,不知道卡在哪。2026-12-13 Windows 上两次(同一天、两个不相干的 PR)卡在同一步:
+ * 主人批准访客后,给访客的那句「主人同意啦!」没到假微信,此后 30 秒 daemon 对主人的下一条消息也没有回应;
+ * 当时的失败输出里没有 daemon 日志,定位不了。所以超时的时候把日志带出来:等待开始前的几行(卡住之前在做什么)
+ * 和等待期间的全部(上限 `max` 行,超了留头留尾 —— 头是卡住的那一步,尾是最后还在动的东西)。
+ * 只在失败时跑;日志里只有沙盒的假数据。
+ */
+export function stallEvidence(lines: readonly string[], from: number, failedSends: readonly unknown[] = [], max = 120): string {
+  const clip = (line: string) => line.length > 400 ? `${line.slice(0, 400)}…(共 ${line.length} 字)` : line
+  const during = lines.slice(from), head = Math.ceil(max / 3)
+  const shown = during.length <= max ? during : [...during.slice(0, head), `…(中间略去 ${during.length - max} 行)`, ...during.slice(-(max - head))]
+  return [
+    `--- daemon 日志:等待开始前 ${Math.min(from, 15)} 行 ---`, ...lines.slice(Math.max(0, from - 15), from).map(clip),
+    `--- daemon 日志:等待期间 ${during.length} 行${during.length ? '' : '(一行都没有:daemon 这段时间没有任何动静)'} ---`, ...shown.map(clip),
+    `--- 假微信拒掉的发送:${failedSends.length} 条${failedSends.length ? ',最后几条 ' + JSON.stringify(failedSends.slice(-5)) : ''} ---`,
+  ].join('\n')
+}
+

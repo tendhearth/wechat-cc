@@ -24,7 +24,7 @@ import { writeJsonAtomic } from '../../lib/json-file'
 import { openKnowledge } from '../../adapters/knowledge/store'
 import { migrations as factsMigrations } from '../../adapters/knowledge/migrations/facts'
 import { startTestDaemon, type DaemonHandle, type TestDaemonOpts } from './harness'
-import { fenceNetwork, freePort, startFakeInternet, startFakeMailboxRelay, startFakePhoneRelay, type FakeInternet, type FakeMailboxRelay, type FakePhoneRelay, type NetworkFence } from './fake-boundaries'
+import { fenceNetwork, freePort, stallEvidence, startFakeInternet, startFakeMailboxRelay, startFakePhoneRelay, type FakeInternet, type FakeMailboxRelay, type FakePhoneRelay, type NetworkFence } from './fake-boundaries'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const MEMORY_FIXTURES = join(HERE, '..', '..', 'test-support', 'fixtures', 'memory')
@@ -253,6 +253,12 @@ export async function startRealShapedDaemon(opts: RealShapedOpts = {}): Promise<
     guest: SANDBOX_GUEST,
     internet, mailbox, phoneRelay, fence,
     log: () => lines,
+    // 等消息超时:把 daemon 这段时间的日志带出来(见 stallEvidence)。
+    async waitForOutbound(predicate, timeoutMs) {
+      const from = lines.length
+      try { return await daemon.waitForOutbound(predicate, timeoutMs) }
+      catch (error) { throw new Error(`${(error as Error).message}\n${stallEvidence(lines, from, daemon.ilink.failedSends())}`, { cause: error }) }
+    },
     health,
     async moduleProblems() {
       const h = await health()

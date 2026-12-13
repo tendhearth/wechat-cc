@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { serve } from '../../lib/runtime/http'
-import { FIXED_PORT_MAX, FIXED_PORT_MIN, freePort } from './fake-boundaries'
+import { FIXED_PORT_MAX, FIXED_PORT_MIN, freePort, stallEvidence } from './fake-boundaries'
 
 const bind = (port: number) => serve({ port, hostname: '127.0.0.1', fetch: () => new Response('') })
 
@@ -44,3 +44,32 @@ describe('freePort —— 配死端口用的', () => {
     expect(() => freePort(() => 0, () => { throw new Error('EADDRINUSE') })).toThrow(/freePort.*EADDRINUSE/)
   })
 })
+
+// 取证的函数自己得靠得住:它只在别处红的时候才跑,平时没人看见它坏没坏。
+describe('stallEvidence —— 等消息超时时带出来的 daemon 日志', () => {
+  const log = (n: number, tag = 'L') => Array.from({ length: n }, (_, i) => `${tag}${i}`)
+  it('分开给出等待开始前的 15 行和等待期间的全部', () => {
+    const lines = [...log(40, 'before'), ...log(3, 'during')]
+    const text = stallEvidence(lines, 40)
+    expect(text).toContain('等待开始前 15 行')
+    expect(text).not.toContain('before24\n')
+    expect(text).toContain('before25\nbefore26')
+    expect(text).toContain('等待期间 3 行 ---\nduring0\nduring1\nduring2\n')
+    expect(text).toContain('假微信拒掉的发送:0 条')
+  })
+  it('等待期间一行日志都没有时直说;被拒的发送带最后几条', () => {
+    const text = stallEvidence(log(4), 4, [{ chatId: 'a', text: '1' }, { chatId: 'b', text: '2' }])
+    expect(text).toContain('等待期间 0 行(一行都没有:daemon 这段时间没有任何动静)')
+    expect(text).toContain('假微信拒掉的发送:2 条,最后几条 [{"chatId":"a","text":"1"},{"chatId":"b","text":"2"}]')
+  })
+  it('太长时留头留尾,单行截短,不把报错撑爆', () => {
+    const text = stallEvidence([...log(500, 'd'), 'x'.repeat(5000)], 0, [], 30)
+    const rows = text.split('\n')
+    expect(rows.length).toBeLessThan(40)
+    expect(text).toContain('d0\n')
+    expect(text).toContain('…(中间略去 471 行)')
+    expect(text).not.toContain('d250\n')
+    expect(text).toContain(`${'x'.repeat(400)}…(共 5000 字)`)
+  })
+})
+
