@@ -6,7 +6,7 @@
 
 只讲 macOS。Windows / Linux 没有 `self deploy`,那边照旧手工装包。
 
-**这些命令更新的是跑命令的这台机器。** 2026-12-07 起日常主脑在另一台机器(`homes-mac-mini`)上,整合者手边这台的 daemon 是停用的,`self ship` 更新不到主脑。给主脑更新见下文[主脑在另一台机器上](#主脑在另一台机器上2026-12-07-起手工)。
+**这些命令更新的是跑命令的这台机器。** 2026-12-07 起日常主脑在另一台机器(`homes-mac-mini`)上,整合者手边这台的 daemon 是停用的,`self ship` 更新不到主脑。给主脑更新用 `self ship-to`,见下文[主脑在另一台机器上](#主脑在另一台机器上2026-12-07-起)。
 
 ## 正常流程
 
@@ -101,7 +101,7 @@ wechat-cc self deploy --json     # 机器可读
 - 日志轮转掉了部署那一行 ⇒ 判红并让你 `--since <ISO>`。
 - 风险大的一步要更久,就 `--min-hours 24`;时长只是其中一条。
 
-## 主脑在另一台机器上(2026-12-07 起,手工)
+## 主脑在另一台机器上(2026-12-07 起)
 
 日常主脑 2026-12-07 从主人的 MacBook 搬到了 `homes-mac-mini`。那台跑的是签名的 `Tendhearth CC.app`(LaunchAgent 指 `/Applications/Tendhearth CC.app/Contents/MacOS/Tendhearth CC --daemon run --dangerously`),不是源码。要这样的原因见[设计稿](../superpowers/specs/2026-12-07-hub-watchdog-and-screen-design.md)(#1198、#1199):权限框和系统设置里只该出现「Tendhearth CC」;launchd 起的裸 `bun` 没有文件夹权限,12-07 就是卡在一个没人点的权限框上整台停摆。
 
@@ -111,9 +111,55 @@ wechat-cc self deploy --json     # 机器可读
 - **主脑那台没有签名证书。** Developer ID 证书只在 MacBook 的钥匙串里,所以包要在 MacBook 上打好、签好,再传过去。
 - **主脑那台的自动部署是关的**(`<stateDir>/self-change/autoship-config.json` 里 `auto_ship: false`)。没有证书,自动轮只会被「不签却往 Developer ID 封好的包里换」那道闸拒掉。
 
-### 现在怎么更新(12-07 到 12-09 这样做了五次)
+### 现在怎么更新:`self ship-to`(2026-12-13 起)
 
-没有命令,整合者照下面的顺序手工做。顺序来自当时的运维记录(步骤 2 里的那次探测是记录里没写、但该做的);具体命令行没有留档,以 `src/cli/self-deploy.ts` 里 sign / seal 两步的参数为准(见下文[签名](#签名换完-inode-顺手用-developer-id-重签2026-09-28))。
+整合者在有证书的那台(现在是 MacBook)上,站在已验证的 `origin/dev` 提交的 detached 工作树里跑:
+
+```bash
+wechat-cc self ship-to homes-mac-mini --dry-run   # 演练:打包、签名、传过去、在那头验完就清掉,不换包
+wechat-cc self ship-to homes-mac-mini             # 真换
+wechat-cc self ship-to homes-mac-mini --status    # 读那台最近一次换包的结果
+wechat-cc self ship-to homes-mac-mini --rollback  # 换回 <包>.prev
+```
+
+它依次做:
+
+1. **本机把关。** 工作树干净,HEAD 就是刚 fetch 的 `origin/dev`(试分支加 `--allow-off-dev`;fetch 失败按取不到算,不拿缓存的 dev 冒充)。本机要有 Developer ID 证书和 `entitlements.plist`,这条命令没有 `--no-sign`。
+2. **只读摸底那台。** 同架构;已装包在,不是链接;LaunchAgent 指进这个包;签名团队和本机证书一致(不一致换过去会丢系统权限);暂存目录和已装包同卷;可用空间不少于 1 GB;一分钟负载不超过核数 × `--max-load`(缺省 1.0);读出现在的版本。
+3. **打包。** `build-sidecar`(`--skip-build` 用已有的)。把本机已装的 `.app` 复制到临时目录当底包(`--base-app` 另指),换进新 sidecar 和两个 onnx 动态库,签名,探 `--version`(必须带 HEAD 的短提交号),重封,整包 `codesign --verify --deep --strict`。签名和重封跟 `self deploy` 是同一份代码。
+4. **传。** 算整包清单哈希(每个文件的路径、权限、sha256,链接记目标),`tar` 经 SSH 传到已装包旁边的 `.tendhearth-cc-ship/<版本>-<哈希前 12 位>/`。
+5. **在那头验。** 用暂存包自己的 CLI 重算清单哈希、验签、探版本,三样都对才往下。`--dry-run` 到这里为止,清掉暂存,退出 0。
+6. **换包。** 由那头一个脱离 SSH 会话的进程做(`self adopt-staged`,隐藏命令,别手工跑):拿部署锁(和那台的 `self deploy`、自动部署是同一把);有遗留事务就拒绝;有在跑的交办任务就拒绝;写事务记录;已装包改名成 `<包>.prev`(原来的 `.prev` 先挪成 `.prev.old`,新包健康后才删);暂存包改名进来;留「计划内重启」纸条后 `launchctl kickstart -k`。
+7. **健康门。** 和 `self deploy` 是同一个,另外要求健康接口报的版本正好是这次的版本;插件、轮询也要过。**红了自动换回**:新包留成 `<包>.failed-<时间>`,`.prev` 换回来,再重启,再过一遍健康门。
+8. **回报。** 结果原子写进那台的 `.tendhearth-cc-ship/<本次 id>.json`(`latest.json` 指向最近一次,同名 `.log` 是换包进程的输出)。本机每 2 秒经新的 SSH 连接读一次,最多等 5 分钟;这期间连接断了不算失败。读到结论后把暂存目录清掉。
+
+退出码:
+
+| 码 | 意思 |
+|---|---|
+| 0 | 换好了(或演练通过) |
+| 1 | 换包失败。多半已经自动换回,看输出里的 `rolledBack` 和 `rollback_health` |
+| 3 | 那台忙:负载高、有交办任务在跑,或另一条部署持着锁。什么都没换 |
+| 4 | 构建失败 |
+| 6 | 工作树不合适(脏,或不在 `origin/dev` 上) |
+| 7 | 摸底没过。什么都没动 |
+| 8 | 结果未知:5 分钟没读到结论。换包可能还在进行,也可能已经做完,用 `--status` 查,别急着重跑 |
+
+和 `self ship` 不一样的地方:
+
+- **不跑两条自检,也不等 soak。** `selftest` 和 `self soak` 看的是跑命令的这台。换完以后在主脑上按下面那几项看。
+- **不查网络守护。** `self ship` 查它是因为部署后的自检要调模型;这里没有自检。
+- **底包取自本机已装的 `.app`**,所以主程序(Tauri 壳)也会换成本机这一份。2026-12-13 核对:两台的主程序去掉签名后逐字节相同,换过去变的只有 sidecar 和两个动态库。本机的桌面 app 升级以后,壳会跟着换过去;不想带过去就用 `--base-app` 指一份和主脑相同的包。
+- **`.prev` 留在 `/Applications` 旁边**,重启不会丢;每次成功只留上一包。`.failed-<时间>` 不会自动清,核对完手工删。
+- **遗留事务**的提示会写明这是整包换包:在那台把备份整包改名回去再重启,或在这台 `--rollback`;处理完跑 `self autoship --unhalt`。
+
+换完在主脑上看:`--version` 是新提交;日志里轮询起来了,中继登录成功,有 `[STALL] watchdog armed`;插件是 enabled + ready;「手」连回来了;`/v1/health` 正常。
+
+2026-12-13 演练(`--dry-run`)对 `homes-mac-mini` 全程通过:签名团队一致,整包验签过,传过去的清单哈希一致,暂存包自己的 CLI 在那头报出的版本正确;清掉暂存后主脑原样在跑。
+
+### 命令用不了时的手工步骤(12-07 到 12-09 这样做了五次)
+
+`self ship-to` 出来以前,整合者照下面的顺序手工做;命令自己坏了的时候还可以照这个来。顺序来自当时的运维记录(步骤 2 里的那次探测是记录里没写、但该做的);具体命令行没有留档,以 `src/cli/self-deploy.ts` 里 sign / seal 两步的参数为准(见下文[签名](#签名换完-inode-顺手用-developer-id-重签2026-09-28))。
 
 1. **在有证书的机器上打包。** 在站在已验证的 `origin/dev` 提交上的 detached 工作树里跑 `cd apps/desktop && bun run build-sidecar`。
 2. **拼包并签名。** 复制一份已装的 `Tendhearth CC.app`,把新 sidecar(`tendhearth-cc-cli`)和两个 onnx 动态库(`libonnxruntime*.dylib`、`libonnxruntime_binding.dylib`)换进去,用和 `self deploy` 一样的参数给 sidecar 签名、再重封整个 `.app`。签完要在本机探一次 `--version`(`self deploy` 自己会探,手工时靠人记得):hardened runtime 下缺 entitlement 的 sidecar 会被内核直接杀掉,一行日志都没有。
@@ -124,9 +170,9 @@ wechat-cc self deploy --json     # 机器可读
 
 2026-12-13 核对:主脑跑的是 `1.8.14 (303ccdac0)`,Team `9Y6JAPDP7A`,`.prev` 在 `/tmp/Tendhearth CC.app.prev`。
 
-### 这条路比 `self deploy` 少了什么
+### 手工这条路比 `self deploy` 少了什么
 
-`self deploy` 的保护是一次次事故换来的,手工这条路一样都没有:
+`self deploy` 的保护是一次次事故换来的,手工这条路一样都没有(`self ship-to` 补上了前四条,以及最后一条里的负载和交办任务两道门;自检、soak 和网络守护它也没有,原因见上):
 
 - 没有部署锁和事务记录,两个人同时换包不会互相拦。
 - 没有健康门,也不会在健康门红了以后自动换回 `.prev`。
@@ -134,10 +180,6 @@ wechat-cc self deploy --json     # 机器可读
 - `.prev` 放在 `/tmp`:机器一重启就没了。**下次换包前先确认 `.prev` 还在,最好挪到 `/Applications` 旁边。**
 - `selftest phone / chat / workbench` 和 `self soak` 看的是跑命令的那台,不是主脑。
 - 负载、网络守护、在跑的交办任务这三道「现在能不能动」的门都没查。
-
-### 要补的:做成一条命令(未做)
-
-整合者在有证书的机器上跑一条命令,它做完上面六步,并把 `self deploy` 的保护带过去。至少要有:打包和签名复用 `self-deploy.ts` 的 sign / seal;传完比哈希;在主脑那台先用新包里的 CLI 探 `--version` 再换;`.prev` 放在不会被清掉的地方;换完跑健康门,红了自动换回;一个只做到「传完、探完、不换」的演练开关,用来在不碰主脑的情况下验证前半段。第一次真换要有人在场。
 
 ## 签名:换完 inode 顺手用 Developer ID 重签(2026-09-28)
 

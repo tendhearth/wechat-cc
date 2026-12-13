@@ -738,5 +738,8 @@ const selfAskCmd = defineCommand({
 
 export const selfCmd = defineCommand({
   meta: { name: 'self', description: '自维护:部署自身、让 CC 自己改自己（仅 macOS launchd；见 docs/maintainer/deploy.md 与 self-change.md）' },
-  subCommands: { change: selfChangeCmd, deploy: selfDeployCmd, ship: selfShipCmd, autoship: selfAutoshipCmd, soak: selfSoakCmd, discover: selfDiscoverCmd, plan: selfPlanCmd, ask: selfAskCmd },
+  subCommands: {
+    'ship-to': async () => (await import('./ship-to')).shipToCmd,
+    'adopt-staged': async () => (await import('./ship-to')).adoptStagedCmd,
+    change: selfChangeCmd, deploy: selfDeployCmd, ship: selfShipCmd, autoship: selfAutoshipCmd, soak: selfSoakCmd, discover: selfDiscoverCmd, plan: selfPlanCmd, ask: selfAskCmd },
 })

@@ -61,3 +61,24 @@ it('returns busy across concurrent processes and releases the same lock when its
     rmSync(dir, { recursive: true, force: true })
   }
 }, 10_000)
+
+it('整包换包留下的事务指向整包回滚,sidecar 的事务仍指向 self deploy --binary', async () => {
+  const { deploymentTransactions } = await import('./deployment-transaction')
+  const dir = mkdtempSync(join(tmpdir(), 'cc-deploy-journal-'))
+  try {
+    const journal = deploymentTransactions(join(dir, 'lock.sqlite'), join(dir, 'state'))
+    const base = { previousVersion: '1.8.14 (303ccdac0)', targetVersion: '1.8.14 (9aae7a411)', startedAt: '2026-12-13T16:00:00.000Z' }
+    for (const backupPath of ['/Applications/Tendhearth CC.app.prev', '/Applications/Tendhearth CC.app.failed-1797180000000']) {
+      journal.begin({ ...base, backupPath })
+      const message = journal.pending()!.message
+      expect(message).toContain(backupPath)
+      expect(message).toContain('self ship-to <主机> --rollback')
+      expect(message).not.toContain('self deploy --binary')
+    }
+    journal.begin({ ...base, backupPath: '/Applications/Tendhearth CC.app/Contents/MacOS/tendhearth-cc-cli.prev' })
+    expect(journal.pending()!.message).toContain('self deploy --binary')
+    expect(journal.pending()!.message).not.toContain('self ship-to')
+    journal.finish()
+    expect(journal.pending()).toBeNull()
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})

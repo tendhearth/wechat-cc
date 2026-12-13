@@ -2896,6 +2896,31 @@ OPTIONS
 "
 `;
 
+exports[`cli.ts --help 快照(逐字节) > self --help > self ship-to --help 1`] = `
+"在本机签好整包，经 SSH 更新远端主脑（macOS） (self ship-to)
+
+USAGE self ship-to [OPTIONS] <SSH-HOST>
+
+ARGUMENTS
+
+  SSH-HOST    SSH 主机名 (Required)
+
+OPTIONS
+
+                  --dry-run    传包并验证后清理，不换包               
+                   --status    读取远端最近一次换包结果               
+  --remote-app=<remote_app>    远端已装 .app 的绝对路径            
+      --base-app=<base_app>    本机底包路径，默认从 LaunchAgent 推导  
+               --skip-build    用已构建的 sidecar              
+            --allow-off-dev    允许 HEAD 偏离 origin/dev，仍拒绝脏树
+      --max-load=<max_load>    远端一分钟负载除以核数的上限（默认 1.0）     
+                 --rollback    换回已装包旁边的 .prev             
+                     --json    输出 JSON 结果                 
+
+
+"
+`;
+
 exports[`cli.ts --help 快照(逐字节) > self --help > self soak --help 1`] = `
 "这次部署在真机上稳不稳:从最后一次 self deploy 算起看日志里的意外重启 / 模块失败 / 崩溃,和健康接口;只读 (self soak)
 
@@ -2915,10 +2940,11 @@ OPTIONS
 exports[`cli.ts --help 快照(逐字节) > self --help 1`] = `
 "自维护:部署自身、让 CC 自己改自己（仅 macOS launchd；见 docs/maintainer/deploy.md 与 self-change.md） (wechat-cc self v1.8.14 (dev))
 
-USAGE wechat-cc self change|deploy|ship|autoship|soak|discover|plan|ask
+USAGE wechat-cc self ship-to|change|deploy|ship|autoship|soak|discover|plan|ask
 
 COMMANDS
 
+   ship-to    在本机签好整包，经 SSH 更新远端主脑（macOS）                                                       
     change    自改流水线:执行者在专用克隆里实现 → 测试/评审/CI/主人拍板/合 dev → 部署 + 自检,不过就回滚(仅 macOS)                  
     deploy    原子换 sidecar 进 .app、重启 daemon(launchd)、健康门,失败自动回滚(仅 macOS)                         
       ship    部署门:负载 → 网络守护 → 构建 sidecar → self deploy → 自检(红了回滚);之后看 self soak(仅 macOS 源码模式)   
