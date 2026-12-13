@@ -80,6 +80,34 @@ test('all flows retain individual failures, continue the suite and shut down onl
   }
 })
 
+// 2026-12-12/13 xgz 上跑全套,两次都卡在同一处:`pair-invalid` 误触扫码按钮后失败,模拟手机上留着「允许使用相机?」的系统框;
+// 下一条流程的测试驱动起来后退不到后台(XCTest:Failed to background test runner within 30.0s)就退出了,
+// Maestro 等不到驱动。流程自己的开头(launchApp)轮不到执行,所以得由执行器先把上一条留下的 App 结束掉 —— 框跟着它消失。
+test('each flow first ends the app the previous flow left running, so a system alert it left cannot block the next runner', async () => {
+  await expect(runApp(context)).rejects.toThrow('Maestro failed')
+  const labels = calls.map(call => call.label)
+  for (const name of ['cc-acts', 'push-open', 'terminal-sessions']) {
+    const stop = calls.find(call => call.label === `app-stop-${name}`)
+    expect(stop.file).toBe('/usr/bin/xcrun')
+    expect(stop.args).toEqual(['simctl', '--set', join(root, 'simulators'), 'terminate', 'lab-udid', 'com.tendhearth.app'])
+    expect(labels.indexOf(`app-stop-${name}`)).toBeLessThan(labels.indexOf(`maestro-${name}`))
+    expect(labels.indexOf(`app-stop-${name}`)).toBeLessThan(labels.indexOf(`maestro-runner-launch-${name}`))
+  }
+})
+
+test('having no app to end before a flow is not that flow failing', async () => {
+  const command = context.command
+  context.command = async (label, ...rest) => {
+    const result = await command(label, ...rest)
+    // simctl terminate 在 App 没在跑时退出码非 0(第一条流程之前总是这样)。
+    if (label.startsWith('app-stop-')) throw Error('found nothing to terminate')
+    return result
+  }
+  await expect(runApp(context)).rejects.toThrow('Maestro failed')
+  const receipt = JSON.parse(await readFile(join(context.run, 'app-results.json'), 'utf8'))
+  expect(receipt.results.map(result => [result.flow, result.ok])).toEqual([['cc-acts', true], ['push-open', false], ['terminal-sessions', true]])
+})
+
 // 2026-12-12 xgz 上跑完 app-status,那个账号的主目录里多出 ~/.maestro:JVM 的 user.home 不看 $HOME,
 // 看的是 CFFIXED_USER_HOME(没有就取账号真实主目录)。只读探测也不许往别人的主目录写东西。
 test('the read-only Maestro probe keeps the JVM home inside the lab tools, like the test run does', async () => {
