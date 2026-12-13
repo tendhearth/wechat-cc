@@ -1,4 +1,4 @@
-import { test, expect, vi } from 'vitest'
+import { test, expect, vi, afterEach } from 'vitest'
 import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { jobLifecycle, waitForStep } from './macmini-job-lifecycle.mjs'
@@ -65,7 +65,10 @@ test('late tracked child during stop cleanup is terminated and closed before rel
 // 第 31 条的测试驱动进程退出后,Maestro 空等了 13 分钟没人管,家族锁一直被占着。
 const alive = pid => { try { process.kill(pid, 0); return true } catch (error) { return error.code !== 'ESRCH' } }
 const gone = async pid => { for (let i = 0; i < 100 && alive(pid); i++) await new Promise(resolve => setTimeout(resolve, 20)); return !alive(pid) }
-const detachedShell = script => spawn('/bin/sh', ['-c', script], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] })
+const spawned = []
+const detachedShell = script => { const child = spawn('/bin/sh', ['-c', script], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] }); spawned.push(child.pid); return child }
+// 断言没过也不把 sleep 留在跑测试的机器上。
+afterEach(() => { for (const pid of spawned.splice(0)) try { process.kill(-pid, 'SIGKILL') } catch {} })
 
 test.skipIf(process.platform === 'win32')('a finished step takes the background processes it left in its group with it', async () => {
   const child = detachedShell('sleep 300 >/dev/null 2>&1 & echo $!')

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn() }))
 import { execFileSync } from 'node:child_process'
 import { isInsideLab } from './macmini-ui-protocol.mjs'
-import { FLOW_TIMEOUT_MS, runApp, waitForMaestroPort } from './macmini-ui-app.mjs'
+import { FLOW_TIMEOUT_MS, runApp, waitForMaestroPort, simctlWrapper } from './macmini-ui-app.mjs'
 
 let lab, root, context, calls
 beforeEach(async () => {
@@ -186,4 +186,51 @@ test('interruption cleanup shuts down only the validated owned simulator', async
   execFileSync.mockClear()
   await cleanup()
   expect(execFileSync).toHaveBeenCalledWith('/usr/bin/xcrun', ['simctl', '--set', join(root, 'simulators'), 'shutdown', 'lab-udid'], expect.objectContaining({ timeout: 20000, stdio: 'ignore' }))
+})
+
+// Maestro 经 PATH 调 `xcrun`,我们垫一层把每条 simctl 请求圈进 lab 自己的设备集。这一层原来是 node 脚本(spawnSync):
+// Maestro 结束它起的那个进程时只杀到垫层,真正的 simctl 变成孤儿 —— 2026-12-12 xgz 上每条流程留一个 `log stream`,
+// homes 上有一个 `io recordVideo` 活了 13 天(录屏靠 SIGINT 收尾,信号根本没送到)。垫层必须 exec,自己不留进程。
+test.skipIf(process.platform === 'win32')('the simctl wrapper replaces itself with the real command, so stopping it stops simctl', async () => {
+  const { spawn } = await vi.importActual('node:child_process')
+  const directory = await mkdtemp(join(tmpdir(), 'cc wrapper '))
+  let child, real
+  try {
+    const record = join(directory, 'seen')
+    const fake = join(directory, 'fake-xcrun')
+    await writeFile(fake, `#!/bin/sh\necho "$$" > '${record}.pid'\nprintf '%s\\n' "$@" > '${record}.args'\nexec /bin/sleep 300\n`, { mode: 0o700 })
+    const devices = join(directory, "it's a set")
+    const wrapper = join(directory, 'xcrun')
+    await writeFile(wrapper, simctlWrapper(devices, fake), { mode: 0o700 })
+    child = spawn(wrapper, ['simctl', 'spawn', 'lab-udid', 'log', 'stream'], { stdio: 'ignore' })
+    for (let i = 0; i < 100 && !real; i++) {
+      try { real = Number((await readFile(`${record}.pid`, 'utf8')).trim()) || undefined } catch {}
+      if (!real) await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    expect(real).toBe(child.pid)
+    expect((await readFile(`${record}.args`, 'utf8')).trim().split('\n')).toEqual(['simctl', '--set', devices, 'spawn', 'lab-udid', 'log', 'stream'])
+    const closed = new Promise(resolve => child.once('close', (code, signal) => resolve(signal)))
+    child.kill('SIGINT')
+    expect(await closed).toBe('SIGINT')
+    expect(() => process.kill(real, 0)).toThrow()
+  } finally {
+    // 断言没过也不把假 simctl 留在跑测试的机器上。
+    for (const pid of [child?.pid, real]) if (pid) try { process.kill(pid, 'SIGKILL') } catch {}
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test.skipIf(process.platform === 'win32')('the simctl wrapper passes other xcrun requests through untouched', async () => {
+  const { execFileSync: run } = await vi.importActual('node:child_process')
+  const directory = await mkdtemp(join(tmpdir(), 'cc-wrapper-'))
+  try {
+    const fake = join(directory, 'fake-xcrun')
+    await writeFile(fake, `#!/bin/sh\nprintf '%s|' "$@"\nexit 7\n`, { mode: 0o700 })
+    const wrapper = join(directory, 'xcrun')
+    await writeFile(wrapper, simctlWrapper(join(directory, 'set'), fake), { mode: 0o700 })
+    let failure
+    try { run(wrapper, ['xcodebuild', '-version'], { encoding: 'utf8' }) } catch (error) { failure = error }
+    expect(failure.status).toBe(7)
+    expect(failure.stdout).toBe('xcodebuild|-version|')
+  } finally { await rm(directory, { recursive: true, force: true }) }
 })

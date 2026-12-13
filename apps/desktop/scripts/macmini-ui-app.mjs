@@ -10,6 +10,17 @@ import { APP_FLOWS, appFlow } from './macmini-ui-protocol.mjs'
 // 没人看着就会把整台测试机的锁占到任务总时限(4 小时)。到点记成这一条失败,接着跑下一条。
 export const FLOW_TIMEOUT_MS = 10 * 60 * 1000
 
+// Maestro 经 PATH 调 `xcrun`;垫这一层把每条 simctl 请求圈进 lab 自己的设备集。
+// 必须 exec、自己不留进程:Maestro 结束它起的那个 xcrun 时(日志流直接杀,录屏用 SIGINT 收尾),信号要落在真正的 simctl 上。
+// 原来是 node 脚本起子进程,信号只杀到垫层,simctl 成了孤儿(每条流程留一个 log stream,homes 上一个 recordVideo 活了 13 天)。
+export function simctlWrapper(devices, xcrun = '/usr/bin/xcrun') {
+  const quote = value => `'${value.replaceAll("'", `'\\''`)}'`
+  return `#!/bin/sh
+if [ "$1" = simctl ]; then shift; exec ${quote(xcrun)} simctl --set ${quote(devices)} "$@"; fi
+exec ${quote(xcrun)} "$@"
+`
+}
+
 /** Native pixels for sub-second poses. execute remains the parent's offline, tracked lab command. */
 export async function captureSimulatorFrames({ execute, sim, udid, directory, signal, delay = ms => new Promise(resolve => setTimeout(resolve, ms)), maxFrames = 300 }) {
   await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -154,12 +165,7 @@ export async function runApp({ request, config, insideLab, labHome, run, command
   const bin = join(root, 'maestro-bin')
   await mkdir(bin, { recursive: true, mode: 0o700 })
   const wrapper = join(bin, 'xcrun')
-  await writeFile(wrapper, `#!/opt/homebrew/bin/node
-const { spawnSync } = require('node:child_process');
-const args = process.argv.slice(2);
-const result = spawnSync('/usr/bin/xcrun', args[0] === 'simctl' ? ['simctl', '--set', ${JSON.stringify(devices)}, ...args.slice(1)] : args, { stdio: 'inherit' });
-process.exit(result.status ?? 1);
-`)
+  await writeFile(wrapper, simctlWrapper(devices))
   await chmod(wrapper, 0o700)
   extraEnv.PATH = `${bin}:${extraEnv.PATH}`
   const sim = ['simctl', '--set', devices]
