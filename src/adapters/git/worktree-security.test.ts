@@ -288,7 +288,45 @@ it('[P1-3] oversized fetch objects are discarded before remote refs are publishe
   expect(result.notices).toHaveLength(1)
   expect(git(source,'rev-parse','refs/remotes/origin/main')).toBe(old)
   // Windows 上删除可能短暂处于 delete-pending,目录还看得见(CI 11-30 发版 PR 上红过):等它消失
-  await expect.poll(()=>readdirSync(join(source,'.git/objects')).filter(n=>n.startsWith('cc-fetch-')),{timeout:5000}).toEqual([])
+  const objects=join(source,'.git/objects'), leftovers=()=>readdirSync(objects).filter(n=>n.startsWith('cc-fetch-'))
+  try { await expect.poll(leftovers,{timeout:5000}).toEqual([]) }
+  catch (error) { throw new Error(`${(error as Error).message}\n现场: ${JSON.stringify(stageEvidence(objects,leftovers()))}`,{cause:error}) }
+})
+
+// 上面那条在 Windows 上偶发红(登记为 win-fetch-stage-left):2026-11-20、12-09、12-13 各一次。11-30(#1171)按「句柄没放 / delete-pending」
+// 猜着修过 —— 产品删目录带重试、测试等 5 秒 —— 之后又红了两次,而且 12-13 那次整条用例 6.86 秒 = 平时的 1.7 秒 + 这 5 秒等待:
+// 收尾本身没变慢,目录在整个等待期间一直看得见。是哪一种还没有直接证据,所以失败时把现场带出来,不再猜:
+//   - stat / 列目录报 EPERM、EBUSY ⇒ 删除挂起,有人还开着里面的句柄(看 git 进程那一栏是谁)
+//   - 列得出内容、这里一删就掉 ⇒ 产品压根没删(收尾里的 git 出错走了 keepStage,或删的那一步没执行)
+//   - 列得出内容、这里也删不掉 ⇒ 句柄还被占着,重试 1.5 秒不够
+// 只在失败时跑,任何一步出错都记进结果,不盖住原来的断言失败。
+function stageEvidence(objects: string, names: string[]) {
+  const attempt = <T>(read: () => T) => { try { return read() } catch (error) { return { error: (error as NodeJS.ErrnoException).code ?? String(error) } } }
+  const stages = names.map(name => {
+    const path = join(objects, name)
+    return { name,
+      stat: attempt(() => { const s = statSync(path); return { directory: s.isDirectory(), mtimeAgoMs: Math.round(Date.now() - s.mtimeMs) } }),
+      entries: attempt(() => (readdirSync(path, { recursive: true }) as string[]).slice(0, 40)),
+      removeNow: attempt(() => { rmSync(path, { recursive: true, force: true }); return 'removed' }),
+      visibleAfterRemove: attempt(() => readdirSync(objects).includes(name)) }
+  })
+  const gitProcesses = attempt(() => process.platform === 'win32'
+    ? execFileSync('tasklist', ['/FO','CSV','/NH'], { encoding: 'utf8', timeout: 10_000 }).split(/\r?\n/).filter(line => /^"git/i.test(line)).slice(0, 20)
+    : execFileSync('ps', ['-axo','pid=,etime=,comm='], { encoding: 'utf8', timeout: 10_000 }).split('\n').filter(line => /(^|[\/ ])git(-[a-z-]+)?$/.test(line.trim())).slice(0, 20))
+  return { platform: process.platform, stages, gitProcesses }
+}
+
+// 取证的函数自己得靠得住:它只在别处红的时候才跑,平时没人看见它坏没坏。
+it('[P1-3] the leftover-stage evidence describes a stage that is still there, and never throws', () => {
+  const objects=join(area(),'objects'), stage=join(objects,'cc-fetch-abc123')
+  mkdirSync(join(stage,'pack'),{recursive:true});writeFileSync(join(stage,'pack','tmp_pack_x'),'partial')
+  const evidence=stageEvidence(objects,['cc-fetch-abc123','cc-fetch-gone00'])
+  expect(evidence.platform).toBe(process.platform)
+  expect(evidence.stages[0]).toMatchObject({name:'cc-fetch-abc123',stat:{directory:true},removeNow:'removed',visibleAfterRemove:false})
+  expect((evidence.stages[0]!.entries as string[]).map(entry=>entry.replaceAll('\\','/')).sort()).toEqual(['pack','pack/tmp_pack_x'])
+  // 已经不在的:stat 记下错误码而不是抛出来;force 删除不报错。
+  expect(evidence.stages[1]).toMatchObject({name:'cc-fetch-gone00',stat:{error:'ENOENT'},entries:{error:'ENOENT'},removeNow:'removed',visibleAfterRemove:false})
+  expect(Array.isArray(evidence.gitProcesses)).toBe(true)
 })
 
 
