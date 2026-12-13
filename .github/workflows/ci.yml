@@ -44,6 +44,7 @@ jobs:
       app: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.app }}
       app_native: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.app_native }}
       migrations: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.migrations }}
+      desktop_native: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.desktop_native }}
       code: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.code.outputs.code }}
     steps:
       - uses: actions/checkout@v4
@@ -107,6 +108,9 @@ jobs:
             migrations:
               - 'src/lib/db/migrations/**'
               - 'src/adapters/knowledge/migrations/**'
+            desktop_native:
+              - 'apps/desktop/src-tauri/**'
+              - '.github/workflows/ci.yml'
       # 只改了 Markdown(设计稿、手册、roadmap)⇒ code=false,构建和测试整块跳过。
       # 单独一步:`every` 是整个过滤器的量词,放进上面那份会把 relay 这种多条路径的过滤器变成「同时匹配」。
       # 没有测试读仓库里的 .md;以后有了,把那份文件从这里的排除里拿出来。
@@ -398,6 +402,38 @@ jobs:
       # 真实形状沙盒在上面 build 的三平台矩阵里跑过了,这里不再跑第二遍
       - run: bun --bun vitest run -c vitest.e2e.config.ts --exclude 'src/daemon/__e2e__/real-shaped-sandbox.e2e.test.ts'
 
+  # 桌面壳(apps/desktop/src-tauri)的 Rust 单测,一百来条:导航守卫、整包迁移、daemon 模式、工作台代理的路由表……
+  # 2026-12-13 之前没有任何自动的地方跑它们:Rust 只在发版的 desktop.yml 里编(tauri build,不跑测试),
+  # 测试机的 `unit` 道跑的是 lab 里那份 2026-11-06 的底座源码,不是当前提交。
+  #
+  # PR 和推送上按路径跑(壳的 Rust 源码或这份工作流动过);队列里和别的作业一样照规矩全跑。
+  # 代价不大:2026-12-13 在一台 M 系列 mini 上从空的 target 目录编完加跑完是 42 秒(依赖已在本地),这里有缓存。
+  #
+  # 用生产配置,只把 externalBin 清掉 —— sidecar 二进制这里没编,tauri-build 找不到会直接失败。
+  # cargo test 是 dev 构建,不嵌前端资源,所以前端改动不影响它。macOS:壳的主平台,另有几条只在 macOS 上编的测试。
+  desktop-rust:
+    name: desktop · rust tests
+    needs: changes
+    if: needs.changes.outputs.desktop_native == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/src-tauri/target
+          key: desktop-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            desktop-rust-${{ runner.os }}-${{ runner.arch }}-
+      - name: Rust unit tests (lib)
+        working-directory: apps/desktop/src-tauri
+        env:
+          TAURI_CONFIG: '{"bundle":{"externalBin":[]}}'
+        run: cargo test --locked --lib
+
   desktop-e2e:
     # Desktop GUI Playwright suite (apps/desktop) — wizard, dashboard panes,
     # CSP, attachment path-guard. The spec fixture spawns its own DRY_RUN
@@ -426,7 +462,7 @@ jobs:
   gate:
     name: ci · gate
     if: always()
-    needs: [changes, build, node, migrations, pr-rules, relay, account, app, app-native, e2e, desktop-e2e]
+    needs: [changes, build, node, migrations, pr-rules, relay, account, app, app-native, e2e, desktop-e2e, desktop-rust]
     runs-on: ubuntu-latest
     steps:
       - name: Every needed job passed or was skipped

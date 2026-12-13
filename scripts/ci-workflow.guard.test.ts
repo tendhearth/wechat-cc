@@ -162,6 +162,7 @@ describe('ci.yml —— Tendhearth 账号服务作业', () => {
   it.each([
     ['scripts/task-cache-paths.ts', 'all=true\n'],
     ['docs/maintainer/account.md', ''],
+    ['apps/desktop/src-tauri/src/nav_guard.rs', 'all=true\n'],
   ])('执行队列步骤，仅改 %s 时检查实际输出', (file, expected) => {
     const queue = jobs.changes!.steps?.find(s => s.id === 'queue') as { run?: string }
     expect(queue.run).toBeTruthy()
@@ -217,6 +218,30 @@ describe('ci.yml —— Tendhearth 手机 app 作业', () => {
     const text = JSON.stringify(native)
     expect(text).toContain('swift test')
     expect(text).toContain('android-push/test.sh')
+  })
+})
+
+// 2026-12-13:桌面壳的一百来条 Rust 单测此前没有任何自动的地方跑(发版工作流只编不测,测试机的 unit 道跑的是旧底座)。
+// 这份作业安静地没了、不进 gate、或者忘了清 externalBin(编不过)都不会在别处红,钉在这里。
+describe('ci.yml —— desktop-rust(桌面壳的 Rust 单测)', () => {
+  const job = jobs['desktop-rust'] as { name?: string; needs?: string; if?: string; 'runs-on'?: string
+    steps?: Array<{ uses?: string; run?: string; env?: Record<string, string>; 'working-directory'?: string }> } | undefined
+  it('PR / 推送按路径跑(壳的 Rust 源码或工作流动过),队列里照规矩全跑', () => {
+    const changes = jobs.changes!
+    expect(changes.outputs?.desktop_native).toBe('${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.desktop_native }}')
+    const filter = parse(changes.steps?.find(s => s.id === 'filter')?.with?.filters as string) as Record<string, string[]>
+    expect(filter.desktop_native).toEqual(['apps/desktop/src-tauri/**', '.github/workflows/ci.yml'])
+    expect(job, 'jobs.desktop-rust 不见了').toBeTruthy()
+    expect(job!.needs).toBe('changes')
+    expect(job!.if).toBe("needs.changes.outputs.desktop_native == 'true'")
+  })
+  it('在 macOS 上用锁定的依赖跑 lib 测试,清掉 externalBin,结果进 gate', () => {
+    expect(job!['runs-on']).toBe('macos-latest')
+    const test = job!.steps?.find(s => s.run?.includes('cargo test'))
+    expect(test?.run).toBe('cargo test --locked --lib')
+    expect(test?.['working-directory']).toBe('apps/desktop/src-tauri')
+    expect(JSON.parse(test!.env!.TAURI_CONFIG!)).toEqual({ bundle: { externalBin: [] } })
+    expect(jobs.gate?.needs).toContain('desktop-rust')
   })
 })
 
