@@ -78,9 +78,10 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
   for (const name of ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'SHELL', 'LANG', 'LC_ALL']) {
     if (process.env[name]) environment[name] = process.env[name]
   }
-  // 工具链都在 lab 里或登记的固定位置:lab 自己的 bun、登记的那份 Rust(tauri build 从 PATH 找 cargo)、系统自带的。
+  // 子进程从 PATH 找 bun / cargo(浏览器夹具起 bun,tauri build 起 cargo):登记的那两份排在账号主目录的前面,
+  // 账号下没装也能跑 —— xgz 那台就没装,第一次真跑 30 条 `spawn bun ENOENT`。
   Object.assign(environment, {
-    PATH: `${nativeToolsRoot}/toolchain/bin:${dirname(mini.cargo)}:${mini.homeDir}/.cargo/bin:${mini.homeDir}/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
+    PATH: `${nativeToolsRoot}/toolchain/bin:${dirname(mini.bun)}:${dirname(mini.cargo)}:${mini.homeDir}/.cargo/bin:${mini.homeDir}/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
     ...(runtime ? { APPIUM_HOME: join(runtime, 'extensions') } : {}), CARGO_HOME: join(nativeToolsRoot, 'cargo-cache'),
     CARGO_TARGET_DIR: join(root, 'native-target'), CARGO_BUILD_JOBS: '2', CARGO_NET_OFFLINE: 'true',
     WECHAT_CC_NO_BUNDLE_MIGRATE: '1', PLAYWRIGHT_SHIM_PORT: '4198', CI: '1',

@@ -50,6 +50,15 @@ test('the receiver refuses window lanes on the shared machine before queueing, l
   expect(embedded.indexOf("assertLaneAllowed(mini, 'embedded')")).toBeLessThan(embedded.indexOf('const lab = await realpath(mini.labHome)'))
 })
 
+// 2026-12-12 xgz 上第一次真跑 browser:30 条里 `Error: spawn bun ENOENT`。浏览器夹具从 PATH 起 bun,而 PATH 里只有
+// 快照自己的 toolchain(不存在)和账号主目录的 ~/.bun/bin —— 那台机器的 bun 登记在 lab 里,账号下根本没装。
+test('child processes find the registered Bun and Rust on PATH, without relying on tools installed in the account', () => {
+  const remote = readFileSync(new URL('./macmini-ui-remote.mjs', import.meta.url), 'utf8')
+  const path = remote.match(/PATH: `([^`]+)`/)[1].split(':')
+  expect(path.slice(0, 3)).toEqual(['${nativeToolsRoot}/toolchain/bin', '${dirname(mini.bun)}', '${dirname(mini.cargo)}'])
+  expect(path.indexOf('${dirname(mini.bun)}')).toBeLessThan(path.indexOf('${mini.homeDir}/.bun/bin'))
+})
+
 test('status on the shared machine never contacts a UI driver and does not need one to be healthy', () => {
   const remote = readFileSync(new URL('./macmini-ui-remote.mjs', import.meta.url), 'utf8')
   expect(remote).toContain("const endpoint = mini.windows ? assertLoopbackEndpoint(config.endpoint) : null")
