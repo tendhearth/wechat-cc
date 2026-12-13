@@ -1,6 +1,7 @@
 pub(crate) fn validate(debug: bool, identifier: &str, home: &str, computer: &str) -> Result<(), String> {
-    let allowed_mini = (home == "/Users/home" && computer == "Home’s Mac mini")
-        || (home == "/Users/homebot" && computer == "Homebot’s Mac mini");
+    // 只有没人用的那台测试机可以开 QA 窗口:与 apps/desktop/scripts/macmini-ui-protocol.mjs 里 windows: true 的机器一致。
+    // 大脑那台(Home’s Mac mini)2026-12-12 起不跑测试;有人在用的那台(xgz’s Mac Mini)不许弹窗,所以都不在这里。
+    let allowed_mini = home == "/Users/homebot" && computer == "Homebot’s Mac mini";
     if debug && identifier == "com.tendhearth.cc-motion-qa-20261029" && allowed_mini {
         Ok(())
     } else {

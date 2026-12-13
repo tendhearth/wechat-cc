@@ -3,20 +3,42 @@ import path, { posix } from 'node:path'
 
 const QA_APPS = new Set(['com.tendhearth.cc-motion-qa-20261029', 'com.tendhearth.cc-native-control-20261030'])
 const COMMANDS = new Set(['status', 'doctor', 'native-smoke', 'browser', 'unit', 'full', 'full-platform', 'capture', 'embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build', 'production-build', 'affected', 'app-status', 'app-prepare', 'app-build', 'app-maestro'])
+export const LANES = Object.freeze([...COMMANDS])
+// 会在屏幕上开出真实窗口的道(QA 的 Tauri 窗口、Appium 控制的原生窗口),以及只为它们存在的构建和自检。
+// 新加的道默认算「不开窗口」会被 macmini-ui-protocol.test.mjs 的分类测试拦下:先在这里归好类。
+const WINDOW_COMMANDS = new Set(['doctor', 'native-smoke', 'capture', 'embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build'])
+export const opensWindow = command => WINDOW_COMMANDS.has(command)
 export const usesDeskSnapshot = command => command === 'embedded-desk' || command === 'embedded-desk-build'
 export const usesBrowserSourceSnapshot = (command, expectedSource) =>
   command === 'browser' || usesDeskSnapshot(command) || (command === 'production-build' && expectedSource !== undefined)
 
+// 登记在册的测试机(主人 2026-12-12 定)。homes-mac-mini 是大脑,跑着微信中枢,只当 SSH 跳板,不在这张表里。
+// windows:这台机器上能不能开真实窗口。xgz 那台有人天天在用,而且任务多半没人看着:
+// 不能弹窗、不能抢焦点、不能等人点,所以只跑不开窗口的道。homebot 是没人用的专用账号,开窗口的道归它。
 const MINIS = Object.freeze({
-  home: { computerName: 'Home’s Mac mini', homeDir: '/Users/home', labHome: '/Users/home/cc-ui-lab',
-    root: '/Users/home/cc-ui-lab/cc-motion-drag-20261030', host: 'homes-mac-mini', sharedLock: '/Users/home/ci/lock',
-    bun: '/Users/home/.bun/bin/bun', cargo: '/Users/home/cc-ui-lab/cc-motion-drag-20261030/toolchain/bin/cargo' },
+  xgz: { computerName: 'xgz’s Mac Mini', homeDir: '/Users/xgz', labHome: '/Users/xgz/ci/cc-ui-lab',
+    root: '/Users/xgz/ci/cc-ui-lab/base-20261212', host: 'xgz-mac-mini', sharedLock: '/Users/xgz/ci/lock',
+    bun: '/Users/xgz/ci/cc-ui-lab/base-20261212/toolchain/bin/bun',
+    cargo: '/Users/xgz/ci/cc-ui-lab/rust/toolchains/stable-aarch64-apple-darwin/bin/cargo',
+    rustc: '/Users/xgz/ci/cc-ui-lab/rust/toolchains/stable-aarch64-apple-darwin/bin/rustc',
+    bunCache: '/Users/xgz/ci/cc-ui-lab/bun-cache', windows: false },
   homebot: { computerName: 'Homebot’s Mac mini', homeDir: '/Users/homebot', labHome: '/Users/homebot/ci/cc-ui-lab',
     root: '/Users/homebot/ci/cc-ui-lab/cc-pet-feel-20261101', host: 'homebot-mac-mini', sharedLock: '/Users/homebot/ci/lock',
     bun: '/Users/homebot/ci/cc-ui-lab/cc-pet-feel-20261101/toolchain/bin/bun',
     cargo: '/Users/homebot/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo',
-    rustc: '/Users/homebot/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc' },
+    rustc: '/Users/homebot/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc',
+    bunCache: '/Users/homebot/.bun/install/cache', windows: true },
 })
+
+// 没点名机器时去哪台:不开窗口的去默认测试机,开窗口的去没人用的那台。
+export const defaultTarget = command => opensWindow(command) ? 'homebot' : 'xgz'
+
+// 两头都查:本机发请求前、测试机收到请求后。被拒时什么都还没排队、没拿锁、没建目录。
+export function assertLaneAllowed(mini, command) {
+  if (opensWindow(command) && !mini.windows) {
+    throw Error(`WINDOW_BLOCKED: ${command} opens a real window; ${mini.computerName} is in daily use and runs headless lanes only. Use homebot for this lane.`)
+  }
+}
 
 export function miniConfiguration({ computerName, homeDir, platformName }) {
   const mini = platformName === 'darwin' && Object.values(MINIS).find(value => value.computerName === computerName && value.homeDir === homeDir)
@@ -44,7 +66,7 @@ export function assertEmbeddedEndpoint(value) {
 }
 
 function labPath(value) {
-  const mini = typeof value === 'string' && Object.values(MINIS).find(mini => value.startsWith(mini.labHome + '/'))
+  const mini = typeof value === 'string' && Object.values(MINIS).find(mini => mini.windows && value.startsWith(mini.labHome + '/'))
   if (!mini || value.includes('\0') || posix.normalize(value) !== value) {
     throw Error('QA paths must remain inside the dedicated UI lab')
   }
@@ -91,9 +113,10 @@ export function validateRequest(request) {
 
 export const BOOTSTRAP_MISSING_EXIT = 69
 
-export function sshInvocation(command, target = 'home', sshConfig, flow, gateEnv = {}, bootstrapMode) {
+export function sshInvocation(command, target = defaultTarget(command), sshConfig, flow, gateEnv = {}, bootstrapMode) {
   if (!COMMANDS.has(command)) throw Error('Unsupported UI lab command')
   if (!Object.hasOwn(MINIS, target)) throw Error('Unsupported UI lab target')
+  assertLaneAllowed(MINIS[target], command)
   if (sshConfig !== undefined && (typeof sshConfig !== 'string' || !posix.isAbsolute(sshConfig) || sshConfig.includes('\0'))) throw Error('SSH config must be an absolute local path')
   if (usesDeskSnapshot(command) && gateEnv.CC_UI_EXPECTED_SOURCE === undefined) throw Error('Desktop WebKit acceptance requires CC_UI_EXPECTED_SOURCE')
   const settings = []

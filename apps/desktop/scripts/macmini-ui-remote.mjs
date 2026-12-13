@@ -3,13 +3,13 @@ import { execFileSync, spawn } from 'node:child_process'
 import { lstat, mkdir, readFile, writeFile, realpath, rm } from 'node:fs/promises'
 import { createWriteStream, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { jobLifecycle } from './macmini-job-lifecycle.mjs'
+import { jobLifecycle, waitForStep } from './macmini-job-lifecycle.mjs'
 import { acquireMachineLock, machineGateOptions } from './macmini-machine-lock.mjs'
 import { labHealth } from './macmini-lab-health.mjs'
 import { createServer } from 'node:net'
-import { basename, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { isInsideLab, miniConfiguration, assertLoopbackEndpoint, createOfflineSession, validateRequest, assertExpectedSource, usesDeskSnapshot, usesBrowserSourceSnapshot } from './macmini-ui-protocol.mjs'
+import { isInsideLab, miniConfiguration, assertLaneAllowed, assertLoopbackEndpoint, createOfflineSession, validateRequest, assertExpectedSource, usesDeskSnapshot, usesBrowserSourceSnapshot } from './macmini-ui-protocol.mjs'
 
 const textCommand = (file, args) => execFileSync(file, args, { encoding: 'utf8' }).trim()
 
@@ -24,6 +24,15 @@ export function desktopQAConfig(qa, product) {
       security: { ...qa.app.security, assetProtocol: { enable: true, scope: [] } },
     },
   }
+}
+
+/** 底座源码的提交号。lab 的底座可以是带 snapshot.json 的归档(homebot、xgz),也可以是 git 浅克隆;先认回执,没有才问 git。 */
+export async function baseSourceCommit(root, { git = args => textCommand('/usr/bin/git', args) } = {}) {
+  try {
+    const { commit } = JSON.parse(await readFile(join(root, 'snapshot.json'), 'utf8'))
+    if (typeof commit === 'string' && /^[a-f0-9]{40}$/.test(commit)) return commit
+  } catch (error) { if (error.code !== 'ENOENT') throw error }
+  return git(['-C', join(root, 'project'), 'rev-parse', 'HEAD'])
 }
 
 export async function runRemote(inputStream, executorDir, lifecycle = jobLifecycle()) {
@@ -48,8 +57,11 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
   validateRequest(request)
   if (['affected', 'full', 'full-platform'].includes(request.command)) throw Error('bun run verify runs on the primary Mac, never on mini')
   // Reuse the same command allowlist at the receiving boundary.
+  // 有人在用的那台机器不开窗口:在读配置、排队、拿锁、建目录之前就拒绝,和 NATIVE_BLOCKED 一样退出 2。
+  try { assertLaneAllowed(mini, request.command) } catch (error) { console.error(error.message); return 2 }
   const config = JSON.parse(await readFile(configPath, 'utf8'))
-  const endpoint = assertLoopbackEndpoint(config.endpoint)
+  // 不开窗口的机器上没有、也不去连 UI 驱动(Appium):它的 active.json 不需要 endpoint 和 runtime。
+  const endpoint = mini.windows ? assertLoopbackEndpoint(config.endpoint) : null
   const realLabHome = await realpath(labHome)
 
   async function insideLab(path) {
@@ -57,7 +69,7 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
     if (!isInsideLab(realLabHome, resolved)) throw Error('Configured path leaves the dedicated UI lab')
     return resolved
   }
-  // Appium and Playwright identify the lab by its configured prefix.
+  // Appium identifies the lab by its configured prefix.
   const legacyLabPath = resolved => join(labHome, relative(realLabHome, resolved))
   const desk = usesDeskSnapshot(request.command)
   const expectedSource = process.env.CC_UI_EXPECTED_SOURCE
@@ -70,21 +82,20 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
   const nativeToolsRoot = desk || candidateBuild ? await insideLab(config.root) : root
   const browserSnapshot = usesBrowserRoot && config.browserRoot ? JSON.parse(await readFile(join(root, 'snapshot.json'), 'utf8')) : null
   const project = await insideLab(join(root, 'project'))
-  const runtime = await insideLab(config.runtime)
+  const runtime = mini.windows ? await insideLab(config.runtime) : null
   const environment = {}
   for (const name of ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'SHELL', 'LANG', 'LC_ALL']) {
     if (process.env[name]) environment[name] = process.env[name]
   }
+  // 子进程从 PATH 找 bun / cargo(浏览器夹具起 bun,tauri build 起 cargo):登记的那两份排在账号主目录的前面,
+  // 账号下没装也能跑 —— xgz 那台就没装,第一次真跑 30 条 `spawn bun ENOENT`。
   Object.assign(environment, {
-    PATH: `${nativeToolsRoot}/toolchain/bin:${mini.homeDir}/.cargo/bin:${mini.homeDir}/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
-    APPIUM_HOME: join(runtime, 'extensions'), CARGO_HOME: join(nativeToolsRoot, 'cargo-cache'),
+    PATH: `${nativeToolsRoot}/toolchain/bin:${dirname(mini.bun)}:${dirname(mini.cargo)}:${mini.homeDir}/.cargo/bin:${mini.homeDir}/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
+    ...(runtime ? { APPIUM_HOME: join(runtime, 'extensions') } : {}), CARGO_HOME: join(nativeToolsRoot, 'cargo-cache'),
     CARGO_TARGET_DIR: join(root, 'native-target'), CARGO_BUILD_JOBS: '2', CARGO_NET_OFFLINE: 'true',
     WECHAT_CC_NO_BUNDLE_MIGRATE: '1', PLAYWRIGHT_SHIM_PORT: '4198', CI: '1',
+    PLAYWRIGHT_BROWSERS_PATH: join(root, 'cache/browser'), RUSTC: mini.rustc,
   })
-  if (mini.rustc) {
-    environment.PLAYWRIGHT_BROWSERS_PATH = join(root, 'cache/browser')
-    environment.RUSTC = mini.rustc
-  }
 
   async function api(path, body, method = body ? 'POST' : 'GET') {
     const response = await fetch(endpoint + path, {
@@ -112,13 +123,17 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
 
   if (request.command === 'status') {
     let controller
-    try { controller = await api('/status') } catch (error) { controller = { ready: false, message: error.message } }
-    console.log(JSON.stringify({ identity, root, sourceCommit: browserSnapshot?.commit ?? textCommand('/usr/bin/git', ['-C', project, 'rev-parse', 'HEAD']),
+    if (!mini.windows) controller = { ready: false, message: 'headless-only machine: no UI driver is installed or contacted here' }
+    else try { controller = await api('/status') } catch (error) { controller = { ready: false, message: error.message } }
+    console.log(JSON.stringify({ identity, root, sourceCommit: browserSnapshot?.commit ?? await baseSourceCommit(root),
       console: consoleState(), endpoint, controller,
       health: await labHealth({ labHome, lockPath: join(mini.homeDir, 'ci/lock') }),
-      nativeAcceptance: 'requires an unlocked mini and its system UI Automation authorization; status does not prove either',
+      windows: mini.windows,
+      nativeAcceptance: mini.windows
+        ? 'requires an unlocked mini and its system UI Automation authorization; status does not prove either'
+        : 'never on this machine: it is in daily use and runs headless lanes only (window lanes go to homebot)',
       productionAccess: false, localDesktopFallback: false }, null, 2))
-    return controller.ready ? 0 : 1
+    return controller.ready || !mini.windows ? 0 : 1
   }
 
   const executionRoot = request.command.startsWith('app-')
@@ -132,7 +147,7 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
   await acquireMachineLock({ path: join(mini.homeDir, 'ci/lock'), lane: request.command,
     sha: request.command.startsWith('app-')
       ? JSON.parse(await readFile(join(executionRoot, 'snapshot.json'), 'utf8')).commit
-      : browserSnapshot?.commit ?? textCommand('/usr/bin/git', ['-C', project, 'rev-parse', 'HEAD']),
+      : browserSnapshot?.commit ?? await baseSourceCommit(root),
     ...machineGateOptions(), onAcquired: lifecycle.acquired, assertRunning: lifecycle.assertRunning })
   // A queued job must never execute a snapshot superseded while it waited.
   const selected = JSON.parse(await readFile(configPath, 'utf8'))
@@ -153,7 +168,7 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
     WECHAT_STATE_DIR: join(temporaryRoot, 'daemon'), WECHAT_CC_WORKBENCH_STATE_DIR: join(temporaryRoot, 'workbench') })
   let sequence = 0
 
-  async function command(label, file, args, { offline = true, cwd = project, extraEnv = {} } = {}) {
+  async function command(label, file, args, { offline = true, cwd = project, extraEnv = {}, timeoutMs } = {}) {
     lifecycle.assertRunning()
     const log = join(run, `${++sequence}-${label}.log`)
     console.log(JSON.stringify({ step: label, log, offline }))
@@ -166,11 +181,13 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
       : spawn(file, args, { cwd, env: { ...environment, ...extraEnv }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
     lifecycle.track(child)
     for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { chunks.push(chunk); logStream.write(chunk) })
-    let code
-    try { code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve) }) }
+    let code, timedOut
+    // 一步结束就把它那一组剩下的进程收掉;带了时限的(App 的单条流程)到点整组结束。
+    try { ({ code, timedOut } = await waitForStep(child, { timeoutMs })) }
     finally { await new Promise(resolve => logStream.end(resolve)) }
     if (logError) throw logError
     console.log(Buffer.concat(chunks).toString().split('\n').slice(-18).join('\n'))
+    if (timedOut) throw Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s and was stopped; see ${log}`)
     if (code !== 0) throw Error(`${label} failed (${code}); see ${log}`)
     return { label, exitCode: code, log }
   }
@@ -201,14 +218,15 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
     const optionalSpecs=new Set(['account-setting.spec.ts','phone-join.spec.ts','butler-checkup.spec.ts','design-shots.spec.ts','converse-reply-extras.spec.ts','now-minimal-requests.spec.ts','workbench-preview.spec.ts','workbench-origin.spec.ts'])
     const presentSpecs=specs.filter(spec=>!optionalSpecs.has(spec)||existsSync(join(project,'apps/desktop/playwright',spec)))
     const home=join(run,'home');await mkdir(home,{mode:0o700})
-    const browserExecutable=mini.rustc?undefined:legacyLabPath(await insideLab(join(config.browserRuntimeRoot??config.root,'browser-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell')))
+    // lab 自己那份公开 Chromium(chrome-headless-shell,没有界面),不用账号自己的 Playwright 缓存。
+    const browsers=await insideLab(join(config.browserRuntimeRoot??config.root,'cache/browser'))
     const acceptance=process.env.CC_UI_BROWSER_SUITE==='mini-ui-acceptance'
     const selectedSpecs=acceptance?(phase==='before'?['task-detail-minimal.spec.ts','--grep','ordinary single-executor']:['task-detail-minimal.spec.ts','butler-checkup.spec.ts']):presentSpecs
     const result=await command('browser',mini.bun,['x','--no-install','playwright','test','-c','playwright.config.ts',...selectedSpecs],{
-      cwd:join(project,'apps/desktop'),extraEnv:{...(browserExecutable?{CC_UI_BROWSER_EXECUTABLE:browserExecutable}:{}),HOME:home,WECHAT_CC_INJECT_CSP:'1',WECHAT_CC_DESIGN_SHOTS:join(run,'design-shots'),CC_UI_CAPTURE_PHASE:phase,
-        PLAYWRIGHT_BROWSERS_PATH:mini.rustc?join(config.root,'cache/browser'):join(mini.homeDir,'Library/Caches/ms-playwright')},
+      cwd:join(project,'apps/desktop'),extraEnv:{HOME:home,WECHAT_CC_INJECT_CSP:'1',WECHAT_CC_DESIGN_SHOTS:join(run,'design-shots'),CC_UI_CAPTURE_PHASE:phase,
+        PLAYWRIGHT_BROWSERS_PATH:browsers},
     })
-    return {...result,snapshot:browserSnapshot,browserExecutable}
+    return {...result,snapshot:browserSnapshot,browsers}
   }
 
   async function native() {

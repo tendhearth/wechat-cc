@@ -78,7 +78,7 @@ wechat-cc self change "<需求>"       # --no-deploy 只合 dev;--list / --resum
 | [verify.md](verify.md) | `selftest` 三种用法(workbench / chat / phone)、两种 token 分别够得着什么、必须主人在场的检查清单 |
 | [butler-checkup.md](butler-checkup.md) | 本机编造题体检、成本估计、档案、探针与下步上下文预算接口；原生后端隔离限制 |
 | [task-permissions.md](task-permissions.md) | 当前任务的同命令批准、脚本指纹与快照全文、微信 `yt` 码和失效边界 |
-| [macmini-ui-lab.md](macmini-ui-lab.md) | 双 Mac 测试分工、离线验证入口、远端原生输入与系统授权的实际边界 |
+| [macmini-ui-lab.md](macmini-ui-lab.md) | 测试放哪台机器（xgz-mini 只跑不开窗口的、homebot 开窗口、homes 不跑）、离线验证入口、远端原生输入与系统授权的实际边界 |
 | [desktop-notification-click.md](desktop-notification-click.md) | 桌面通知事项回跳、seen、平台限制与离线测试边界 |
 | [notebook.md](notebook.md) | 本子的划掉、删除、离线缓存和备份边界 |
 | [mobile-presence.md](mobile-presence.md) | 手机此刻、待处理入口、成果与回忆,断线提交和冻结资产的接线边界 |

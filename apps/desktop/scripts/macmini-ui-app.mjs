@@ -6,6 +6,21 @@ import { join, dirname } from 'node:path'
 import { createRequire } from 'node:module'
 import { APP_FLOWS, appFlow } from './macmini-ui-protocol.mjs'
 
+// 单条 Maestro 流程的时限。正常一条一两分钟;测试驱动没起来时 Maestro 会一直空等(2026-12-12 xgz 上等了 13 分钟没完),
+// 没人看着就会把整台测试机的锁占到任务总时限(4 小时)。到点记成这一条失败,接着跑下一条。
+export const FLOW_TIMEOUT_MS = 10 * 60 * 1000
+
+// Maestro 经 PATH 调 `xcrun`;垫这一层把每条 simctl 请求圈进 lab 自己的设备集。
+// 必须 exec、自己不留进程:Maestro 结束它起的那个 xcrun 时(日志流直接杀,录屏用 SIGINT 收尾),信号要落在真正的 simctl 上。
+// 原来是 node 脚本起子进程,信号只杀到垫层,simctl 成了孤儿(每条流程留一个 log stream,homes 上一个 recordVideo 活了 13 天)。
+export function simctlWrapper(devices, xcrun = '/usr/bin/xcrun') {
+  const quote = value => `'${value.replaceAll("'", `'\\''`)}'`
+  return `#!/bin/sh
+if [ "$1" = simctl ]; then shift; exec ${quote(xcrun)} simctl --set ${quote(devices)} "$@"; fi
+exec ${quote(xcrun)} "$@"
+`
+}
+
 /** Native pixels for sub-second poses. execute remains the parent's offline, tracked lab command. */
 export async function captureSimulatorFrames({ execute, sim, udid, directory, signal, delay = ms => new Promise(resolve => setTimeout(resolve, ms)), maxFrames = 300 }) {
   await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -41,7 +56,7 @@ export async function waitForMaestroPort(directory, udid, signal) {
 
 export async function appStatus({ config, insideLab, labHome, bun }) {
   const probe = (file, args, env = {}) => {
-    try { return execFileSync(file, args, { encoding: 'utf8', timeout: 20000, env: { PATH: '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', MAESTRO_CLI_NO_ANALYTICS: 'true', MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true', ...env } }).trim() }
+    try { return execFileSync(file, args, { encoding: 'utf8', timeout: 20000, env: { PATH: '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', MAESTRO_CLI_NO_ANALYTICS: 'true', MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true', MAESTRO_OPTS: '-Djava.awt.headless=true', ...env } }).trim() }
     catch (error) { return { missing: true, detail: error.message } }
   }
   const tools = join(labHome, 'app-tools')
@@ -56,7 +71,7 @@ export async function appStatus({ config, insideLab, labHome, bun }) {
     simulators: probe('/usr/bin/xcrun', ['simctl', 'list', 'devices', '-j']),
     node: probe('/opt/homebrew/bin/node', ['--version']),
     java: probe(join(tools, 'java/Contents/Home/bin/java'), ['--version']),
-    maestro: probe(join(tools, 'maestro/bin/maestro'), ['--version'], { HOME: join(tools, 'home'), JAVA_HOME: join(tools, 'java/Contents/Home') }),
+    maestro: probe(join(tools, 'maestro/bin/maestro'), ['--version'], { HOME: join(tools, 'home'), CFFIXED_USER_HOME: join(tools, 'home'), JAVA_HOME: join(tools, 'java/Contents/Home') }),
     pods: probe(join(tools, 'gems/bin/pod'), ['--version'], { HOME: join(tools, 'home'), GEM_HOME: join(tools, 'gems'), GEM_PATH: join(tools, 'gems'), PATH: `${tools}/ruby/bin:/usr/bin:/bin` }),
     tools, productionAccess: false, localFallback: false,
     note: 'Requires app-tools/{maestro,java,gems}, prepared Expo dependencies and Pods. Status never boots a simulator.' }
@@ -78,6 +93,8 @@ export async function runApp({ request, config, insideLab, labHome, run, command
     PATH: `${tools}/ruby/bin:${tools}/gems/bin:${java}/bin:${tools}/maestro/bin:${dirname(bun)}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
     GEM_SPEC_CACHE: join(tools, 'gem-spec-cache'), BUN_INSTALL_CACHE_DIR: join(root, 'cache/bun'),
     COCOAPODS_DISABLE_STATS: 'true', EXPO_NO_TELEMETRY: '1', EXPO_OFFLINE: '1', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', MAESTRO_CLI_NO_ANALYTICS: 'true', MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true',
+    // JVM 不初始化图形界面:不上 Dock、不抢焦点(测试机上可能有人在用)。Maestro 的启动脚本认 MAESTRO_OPTS。
+    MAESTRO_OPTS: '-Djava.awt.headless=true',
     TENDHEARTH_UITESTS: '1', TENDHEARTH_ACCOUNT_ENABLED: accountEnabled ? '1' : '0', NODE_BINARY: '/opt/homebrew/bin/node', RCT_NO_LAUNCH_PACKAGER: '1' }
   const execute = (label, file, args, options = {}) => command(label, file, args, { cwd, extraEnv, ...options })
   const jsiTemp = join(root, 'cache/swiftpm-tmp')
@@ -148,12 +165,7 @@ export async function runApp({ request, config, insideLab, labHome, run, command
   const bin = join(root, 'maestro-bin')
   await mkdir(bin, { recursive: true, mode: 0o700 })
   const wrapper = join(bin, 'xcrun')
-  await writeFile(wrapper, `#!/opt/homebrew/bin/node
-const { spawnSync } = require('node:child_process');
-const args = process.argv.slice(2);
-const result = spawnSync('/usr/bin/xcrun', args[0] === 'simctl' ? ['simctl', '--set', ${JSON.stringify(devices)}, ...args.slice(1)] : args, { stdio: 'inherit' });
-process.exit(result.status ?? 1);
-`)
+  await writeFile(wrapper, simctlWrapper(devices))
   await chmod(wrapper, 0o700)
   extraEnv.PATH = `${bin}:${extraEnv.PATH}`
   const sim = ['simctl', '--set', devices]
@@ -199,13 +211,22 @@ process.exit(result.status ?? 1);
     await execute('maestro-runner-install', '/usr/bin/xcrun', [...sim, 'install', udid, runner])
     extraEnv.USE_XCODE_TEST_RUNNER = '1'
 
+    // 一条流程失败以后,设备上可能留着任何东西 —— 2026-12-13 是 pair-invalid 留下的相机授权框(系统的,结束 App 也不走),
+    // 它让后面每一条的测试驱动都起不来。所以失败之后先把自有模拟器重启一遍,再跑下一条;没失败不重启。
+    let restart = false
     for (const name of flows) {
       try {
+        if (restart) {
+          await execute(`simulator-restart-shutdown-${name}`, '/usr/bin/xcrun', [...sim, 'shutdown', udid])
+          await execute(`simulator-restart-boot-${name}`, '/usr/bin/xcrun', [...sim, 'boot', udid])
+          await execute(`simulator-restart-ready-${name}`, '/usr/bin/xcrun', [...sim, 'bootstatus', udid, '-b'])
+          restart = false
+        }
         const controller = new AbortController()
         const debug = join(run, name, 'debug')
         const capture = name === 'cc-motion' ? captureSimulatorFrames({ execute, sim, udid, directory: join(run, 'native-keyframes'), signal: controller.signal }) : Promise.resolve()
         const maestro = execute(`maestro-${name}`, join(tools, 'maestro/bin/maestro'), ['--device', udid, 'test',
-          '--test-output-dir', join(run, name), '--debug-output', debug, `.maestro/${name}.yaml`])
+          '--test-output-dir', join(run, name), '--debug-output', debug, `.maestro/${name}.yaml`], { timeoutMs: FLOW_TIMEOUT_MS })
           .finally(() => controller.abort())
         const runner = waitForDriverPort(debug, udid, controller.signal).then(port =>
           execute(`maestro-runner-launch-${name}`, '/usr/bin/xcrun', [...sim, 'launch', '--terminate-running-process', udid, 'dev.mobile.maestro-driver-iosUITests.xctrunner'], {
@@ -216,7 +237,7 @@ process.exit(result.status ?? 1);
         const failed = settled.find(result => result.status === 'rejected')
         if (failed) throw failed.reason
         results.push({ flow: name, ok: true })
-      } catch (error) { results.push({ flow: name, ok: false, error: error.message }) }
+      } catch (error) { results.push({ flow: name, ok: false, error: error.message }); restart = true }
     }
     await writeFile(join(run, 'app-results.json'), JSON.stringify({ source, udid, results }, null, 2))
     if (results.some(result => !result.ok)) throw Error(`Maestro failed: ${JSON.stringify(results)}`)
