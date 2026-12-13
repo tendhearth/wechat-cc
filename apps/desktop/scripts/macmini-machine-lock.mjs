@@ -46,7 +46,19 @@ async function reclaim(path, info, before, now, isAlive, assertRunning) {
   return true
 }
 
-export async function acquireMachineLock({ path, lane, sha, pid = process.pid,
+// Bootstrap v1 imports this module from the request before loading the executor.
+// Delivery must serialize cache publication/pruning even while a UI job owns ci/lock.
+export async function acquireMachineLock(options) {
+  if (options.lane !== 'lab-executor') return acquire(options)
+  const family = process.env.CC_UI_JOB_TRANSPORT === '1' ? null : await acquire(options)
+  try {
+    const cache = await acquire({ ...options, path: join(dirname(options.path), 'cc-ui-lab', 'executor.lock'),
+      pollMs: 100, log: () => {} })
+    return async () => { try { await cache() } finally { await family?.() } }
+  } catch (error) { await family?.(); throw error }
+}
+
+async function acquire({ path, lane, sha, pid = process.pid,
   now = () => Date.now(), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
   isAlive = alive, load = () => loadavg()[0], cores = cpus().length, log = console.log,
   onAcquired = () => {}, assertRunning = () => {}, waitMs = 4 * 60 * 60 * 1000, loadWaitMs = 30 * 60 * 1000, pollMs = 5000 }) {

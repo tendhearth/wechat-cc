@@ -74,7 +74,19 @@ Host xgz-mac-mini
 Host homebot homebot-mac-mini
 ```
 
-连接中途断了怎么办（发起测试的笔记本合盖、换网络、线路超时都算）：这一趟的结果就没了，要重跑；测试机上的任务下一次输出时发现客户端没了，按挂断处理，整组结束、关自有模拟器、放锁再退出（退出码 129）。2026-12-13 在 xgz-mini 上掐过一次线，30 秒内锁就放了；同一晚 03:12 线路真断了一次，也是这样收的尾。修之前不是这样：00:40 笔记本合盖，测试机上的任务当场崩溃，一个死进程占着家族锁两个小时。任务正卡在一步里、没有输出时，要等到这一步结束（App 的单条流程最多 10 分钟）才会发现。任务的寿命绑在这条连接上，所以四十分钟的 App 全套别从一台随时会合盖的笔记本上发起；这是现在这套设计的限制，见「xgz-mini 的环境」末尾的欠账。
+**连接中途断了怎么办？** 长任务在测试机上独立运行。合盖、睡眠、换网络只会中断跟随。客户端发现 SSH 断开后每 5 秒重连一次，按已经收到的 stdout 和 stderr 字节数分别补发，最后返回原任务的退出码。重连预算 `CC_UI_REATTACH_MS` 默认沿用 `CC_UI_JOB_TIMEOUT_MS`（缺省 4 小时）。超时后可用下方的 `jobs` 和 `attach` 找回结果。首次重连查不到任务就返回原连接失败，不自动重跑。短任务和快照仍随原连接运行。
+
+**Ctrl-C 会停任务，合盖不会。** 发起长任务的那条命令收到 SIGINT / SIGTERM 时，客户端会请求取消一次，分别以 130 / 143 退出。断网时取消可能送不到，恢复连接后用 `jobs` 核对，必要时再发 `cancel`。手动 `attach` 不一样：在那里按 Ctrl-C 只是不看了，任务照跑，要停它得明说 `cancel`。
+
+**短任务和快照还是老样子。** `status`、`doctor`、开真实窗口的验收本身、三种快照接收仍随发起它的那条连接运行：连接一断，测试机上的进程下一次输出时发现客户端没了，按挂断处理，整组结束、关自有模拟器、放锁再退出（退出码 129）。
+
+**以前不是这样（2026-12-13 以前）。** 所有任务的寿命都绑在发起它的那条 SSH 连接上，结果只经这条连接回来，连接一断这一趟就白跑。四十分钟的 App 全套从笔记本上发起，12-13 一晚上断了两次：00:40 笔记本合盖，当时测试机上的任务当场崩溃，一个死进程占着家族锁两个小时（#1205 修成干净收尾：掐线后 30 秒内放锁）；03:12 线路真断了一次，任务按挂断收了尾，但那一趟还是白跑。所以才把长任务改成脱离连接运行。
+
+**2026-12-13 在 xgz-mini 上验过**（`app-maestro pair-invalid`，执行器随请求下发，启动器没换）：
+
+- 任务跑到 25 秒时杀掉本机的 SSH 连接。测试机上任务照跑，家族锁还在它手里；这时 `jobs` 0.7 秒返回，显示 `running`。客户端提示连接断了，自己重连接着看，最后退出码 0；本机收到的 stdout 4430 字节，和测试机上 `out.log` 逐字节相同，不重不漏。
+- 任务结束后 `attach <id>` 从头回放出同样的 4430 字节，退出码 0；对不存在的 ID 退出 66。
+- 发起命令收到两次 SIGINT（模拟连按两次 Ctrl-C，第二次落在取消请求送出的途中）：4 秒后以 130 退出，测试机上任务的回执是 143，家族锁放了，没有残留的 Maestro、录屏进程，执行器 pin 也清了。取消请求自己一个进程组，就是为了第二次 Ctrl-C 打不到它。
 
 ### xgz-mini 的环境（2026-12-12 装）
 
@@ -98,7 +110,19 @@ Host homebot homebot-mac-mini
 
 **依赖变了要重新预热，这一步现在还得人来做。** 快照接收和测试都是断网的：`bun.lock` 里出现缓存没有的包，或者 Playwright 升级后要换浏览器版本，`macmini-browser-snapshot.mjs` 或 `browser` 会失败。预热的做法是在测试机的 lab 里取一份目标提交，联网跑一次 `bun install --frozen-lockfile --ignore-scripts`（`BUN_INSTALL_CACHE_DIR` 指到 `bun-cache`）和 `playwright install --only-shell chromium`（`PLAYWRIGHT_BROWSERS_PATH` 指到 `cache/browser`）。homebot 那台同理（它的依赖缓存还停在 11 月 13 日）。App 道已经有 `app-prepare` 做这件事；桌面浏览器道缺一个对应的登记入口，是欠的账。
 
-**长任务的寿命绑在发起它的那条 SSH 连接上，这是欠账。** 结果只经这条连接回到发起方，连接一断这一趟就白跑（测试机会自己收尾，见上面「SSH 别名」）。四十分钟的 App 全套从笔记本上发起，2026-12-13 一晚上断了两次。要根治得让任务在测试机上脱离连接跑、发起方回头来取结果，这次没做。
+### 查看和取消长任务
+
+`browser`、`unit`、`production-build`、`app-prepare`、`app-build`、`app-maestro` 和 `embedded` 系列的 `-build` 构建都脱离 SSH 运行。真实窗口验收本身仍沿用原路径。以下命令默认查 xgz，任务在 homebot 上时要在末尾加 `homebot`。
+
+```bash
+node apps/desktop/scripts/macmini-ui.mjs jobs [xgz|homebot]
+node apps/desktop/scripts/macmini-ui.mjs attach <id> [xgz|homebot]
+node apps/desktop/scripts/macmini-ui.mjs cancel <id> [xgz|homebot]
+```
+
+`jobs` 每行列出一项任务的 ID、命令、开始时间、状态和已知退出码。手动 `attach` 从头回放两份日志，追到任务结束，找不到 ID 时退出 66。`cancel` 向任务进程组发 SIGTERM，等它收尾、放锁并写出结果，最多等 60 秒。对已结束的任务再次取消也会成功。
+
+任务目录是测试机上的 `~/ci/cc-ui-lab/jobs/<id>/`（0700）。里面有原始请求 `body`、进程信息 `state.json`、`out.log`、`err.log` 和退出回执 `result.json`。每次新建任务时删除已结束超过 7 天的目录。运行中或缺回执的目录保留。进程消失但没有回执时，`jobs` 显示 `lost`，`attach` 报错并退出 1。任务自己的退出码恰好是 255 时，回执里照实记 255，跟随和 `attach` 按 1 报告：255 是 SSH 报「连接没了」的码，原样交回去客户端会把一个已经结束的任务当成断线，一直重连。
 
 ### 2026-12-12 在 xgz-mini 上实际跑过的
 
@@ -138,7 +162,15 @@ App 全套一共发起了七次才跑完，前六次每次撞出一个问题，�
 
 homes 上最后一次跑全套是 2026-11-06（那时只有 16 条流程，全过），之后 App 和流程都改了很多，没有人再跑过全套；CI 不跑这些流程。
 
-homebot 这次做了的：装上启动器；修好 `status`（它的源码底座是归档不是 git 克隆，原来一问提交号就崩）。`status homebot` 现在出报告，退出码仍是 1，因为那台没装 Appium，`native-smoke`、`capture`、`doctor` 本来就跑不了（见下面「外部桌面控制仍缺系统授权」）。**开窗口的 `embedded*` 这次没有在 homebot 上重跑**，上一次跑通是 2026-11-01；重跑之前要先给它预热依赖缓存和 Cargo 缓存。
+homebot 这次做了的：装上启动器；修好 `status`（它的源码底座是归档不是 git 克隆，原来一问提交号就崩）。`status homebot` 现在出报告，退出码仍是 1，因为那台没装 Appium，`native-smoke`、`capture`、`doctor` 本来就跑不了（见下面「外部桌面控制仍缺系统授权」）。**开窗口的 `embedded*` 当时没有在 homebot 上重跑**（文档里写的「上一次跑通是 2026-11-01」其实是 homes 那台的证据，homebot 这条道此前没跑通过）。
+
+**2026-12-13 在 homebot 上跑通了**（dev `9aae7a411`）：`embedded-desk-build` 离线编译 1 分 36 秒出包，`embedded-desk` 开真实窗口验收通过。为此补了三样东西，换提交、换依赖时照这个来：
+
+- **依赖缓存**：`~/.bun/install/cache` 联网预热到 dev `9aae7a411`（1732 个包，2.7 GB）。那台 lab 里的 bun 是 1.3.12，CI 是 1.3.14，目前没出过差异。
+- **Cargo 缓存**：`cc-pet-feel-20261101/cargo-cache`（606 个 crate，1.0 GB）。那台连不上 crates.io 的索引（`index.crates.io` 超时），所以在这个 Cargo home 里放了 `config.toml`，把 crates.io 换成 USTC 的 sparse 镜像。包的完整性仍由 `Cargo.lock` 里的 checksum 把关，构建照旧 `--offline --locked`。预热做法：拿目标提交的 `apps/desktop/src-tauri`（`Cargo.toml`、`Cargo.lock`、`build.rs`、`src/`）到 lab 里的临时目录，`CARGO_HOME` 指到这个缓存跑一次 `cargo fetch --locked`，再 `cargo fetch --locked --offline` 确认离线能过，删掉临时目录。持家族锁做。
+- **快照要从有名字的分支上送**：`macmini-browser-snapshot.mjs` 在 detached HEAD 上会拒绝（`Check out a named branch…`）。整合者的主工作区常常是 detached 的，这时另起一个站在 `origin/dev` 上的有名分支工作区来送。
+
+没补的：那台仍没装 Appium，`native-smoke`、`capture`、`doctor` 还是跑不了。
 
 ## mini 做什么、不做什么（2026-11-27 主人同意）
 
@@ -165,9 +197,9 @@ homebot 这次做了的：装上启动器；修好 `status`（它的源码底座
 
 维护者对每台已登记的测试机手动运行一次 `node apps/desktop/scripts/macmini-ui.mjs lab-install [xgz|homebot]`，默认 xgz（两台都在 2026-12-12 装过，版本 1）。安装走原 SSH 目标，先检查机器身份，持家族 `~/ci/lock`，打印现有启动器和新启动器的版本、摘要，再在 lab 真实目录内原子替换 `macmini-lab-bootstrap.mjs`。更换前保留上一版的内容摘要备份。这份启动器只负责交付协议，日常执行器改动随客户端生效。
 
-客户端从当前工作树取明确登记的 Node 模块与 browser harness，按文件名排序，将文件字节编码为确定性的 JSON 小包。SSH stdin 依次传 4 字节大端头长度、带协议版本及 SHA-256 的 JSON 头（含包）、原请求正文。启动器限制头大小，检查机器与 SSH 会话，拒绝不支持的协议、摘要不符及非法文件名。持家族锁核验已有缓存或在同一文件系统发布完整的只读 `executors/<sha256>/`；相同摘要复用目录，命中时也逐文件验字节。lab 顶层可按既有规则是外置盘链接，缓存及其条目必须在 lab 的真实目录内。哈希用于完整性校验；执行客户端提交的代码仍以受信任的 SSH 账号为权限边界。
+客户端从当前工作树取明确登记的 Node 模块与 browser harness，按文件名排序，将文件字节编码为确定性的 JSON 小包。SSH stdin 依次传 4 字节大端头长度、带协议版本及 SHA-256 的 JSON 头（含包）、原请求正文。启动器限制头大小，检查机器与 SSH 会话，拒绝不支持的协议、摘要不符及非法文件名。随请求交付的锁模块用 lab 下的 `executor.lock` 串行保护缓存。短任务和快照交付时仍先拿家族锁。长任务和管理请求交付时只拿缓存锁，确保任务持有家族锁时仍可查询、跟随和取消。启动器持缓存锁核验已有缓存或在同一文件系统发布完整的只读 `executors/<sha256>/`；相同摘要复用目录，命中时也逐文件验字节。lab 顶层可按既有规则是外置盘链接，缓存及其条目必须在 lab 的真实目录内。哈希用于完整性校验；执行客户端提交的代码仍以受信任的 SSH 账号为权限边界。
 
-发布后启动器在缓存中登记当前进程，释放锁，再从固定入口 import 执行。因此运行、准备和快照仍用原来的家族锁、离线限制与源码检查，启动器不会递归持锁。App 完整 Git archive 与已验证增量均沿原正文格式流式交给接收器；browser 接收器从请求包取三份规格、Playwright 配置与名单夹具，并把覆盖摘要写进快照回执。测试使用这份快照内的 harness，修改 harness 后要重新接收快照。产品源码仍只取目标 Git 提交。每次请求（含快照接收）顺手整理执行器缓存，保留最近用过的三份和仍被进程使用的全部版本。快照接收器继续独立执行原有快照保留规则。
+发布后启动器在缓存中登记当前进程，释放锁，再从固定入口 import 执行。长任务子进程以自己的 PID 另登记一份 pin，退出时同步写回执并移除 pin。运行、准备和快照仍用原来的家族锁、离线限制与源码检查，启动器不会递归持锁。App 完整 Git archive 与已验证增量均沿原正文格式流式交给接收器；browser 接收器从请求包取三份规格、Playwright 配置与名单夹具，并把覆盖摘要写进快照回执。测试使用这份快照内的 harness，修改 harness 后要重新接收快照。产品源码仍只取目标 Git 提交。每次请求（含快照接收）顺手整理执行器缓存，保留最近用过的三份和仍被进程使用的全部版本。快照接收器继续独立执行原有快照保留规则。
 
 旧客户端继续使用 lab 里的 `run.mjs`、`app-run.mjs`、`browser-run.mjs`、`app-snapshot.mjs` 和 `browser-snapshot.mjs` 及其旧目录；安装不动这些文件。新客户端固定调用启动器，版本不兼容时明确失败。多个工作树的执行器按哈希并存，`active.json` 的当前快照选择仍是共用的；验收应设置 `CC_UI_EXPECTED_SOURCE` 防止其他任务切换快照。确认没有旧客户端后再另行退役旧入口及其副本。第一次安装失败时可直接回到旧客户端；升级失败时可持家族锁把打印出的启动器备份原子换回原名。
 
