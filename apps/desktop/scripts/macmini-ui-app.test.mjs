@@ -70,9 +70,19 @@ test('all flows retain individual failures, continue the suite and shut down onl
   for (const call of calls.filter(call => call.file.endsWith('/bin/maestro'))) {
     expect(call.args.slice(0, 3)).toEqual(['--device', 'lab-udid', 'test'])
     expect(call.options.extraEnv.HOME).toBe(join(root, 'home'))
+    // Maestro 是个 JVM 程序:不许它初始化图形界面,否则有人在用的那台机器的 Dock 上会冒出一个 java 图标。
+    expect(call.options.extraEnv.MAESTRO_OPTS).toBe('-Djava.awt.headless=true')
     expect(call.options.extraEnv).not.toHaveProperty('SSH_AUTH_SOCK')
     expect(call.options).not.toHaveProperty('offline', false)
   }
+})
+
+// 2026-12-12 xgz 上跑完 app-status,那个账号的主目录里多出 ~/.maestro:JVM 的 user.home 不看 $HOME,
+// 看的是 CFFIXED_USER_HOME(没有就取账号真实主目录)。只读探测也不许往别人的主目录写东西。
+test('the read-only Maestro probe keeps the JVM home inside the lab tools, like the test run does', async () => {
+  const source = await readFile(new URL('./macmini-ui-app.mjs', import.meta.url), 'utf8')
+  expect(source).toContain("probe(join(tools, 'maestro/bin/maestro'), ['--version'], { HOME: join(tools, 'home'), CFFIXED_USER_HOME: join(tools, 'home'),")
+  expect(source).toContain('const extraEnv = { HOME: home, CFFIXED_USER_HOME: home,')
 })
 
 test('a stale build receipt or unregistered flow fails before boot or installation', async () => {

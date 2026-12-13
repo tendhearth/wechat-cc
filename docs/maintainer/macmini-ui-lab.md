@@ -1,6 +1,112 @@
 # Mac mini 离线 UI 测试
 
-主人日常使用的 Mac 不运行图形测试，不接管鼠标、键盘、焦点或窗口，也不运行重型原生构建。`bun run verify` 在主 Mac 跑，不上 mini；主 Mac 1 分钟负载 ≥ 8 时不跑全量验证。UI 测试与重型原生构建在下述明确登记的 Mac mini 上执行，默认仍为 `homes-mac-mini` 对应的 `Home’s Mac mini`，没有本机回退。根目录 `AGENTS.md` 是协作规则入口。
+主人日常使用的 Mac 不运行图形测试，不接管鼠标、键盘、焦点或窗口，也不运行重型原生构建。`bun run verify` 在主 Mac 跑，不上测试机；主 Mac 1 分钟负载 ≥ 8 时不跑全量验证。UI 测试与重型原生构建在下面登记的两台 Mac mini 上执行，没有本机回退。根目录 `AGENTS.md` 是协作规则入口。
+
+## 现在用哪两台（主人 2026-12-12 改定）
+
+| | xgz-mini（默认） | homebot（备选） |
+|---|---|---|
+| 入口里的名字 | `xgz` | `homebot` |
+| SSH 别名 | `xgz-mac-mini` | `homebot-mac-mini` |
+| 机器名 + 账号 | `xgz’s Mac Mini` + `/Users/xgz` | `Homebot’s Mac mini` + `/Users/homebot` |
+| 谁在用 | 有人天天在用 | 没人用的专用账号 |
+| 能不能开真实窗口 | **不能** | 能 |
+| 不开窗口的道：`status` `browser` `unit` `production-build` `app-status` `app-prepare` `app-build` `app-maestro` | 跑，不点名机器时默认来这台 | 点名才来 |
+| 开窗口的道：`embedded` `embedded-build` `embedded-desk` `embedded-desk-build` `native-smoke` `capture` `doctor` | **拒绝** | 跑，不点名机器时默认来这台 |
+| lab 在哪 | `/Users/xgz/ci/cc-ui-lab` | `/Users/homebot/ci/cc-ui-lab`（实际在外置盘 `/Volumes/Build`） |
+
+**homes-mac-mini 不再跑任何测试。** 它是大脑，跑着微信中枢和 brain 会话，只当 SSH 跳板。入口的机器名单（`apps/desktop/scripts/macmini-ui-protocol.mjs` 的 `MINIS`）里已经没有它，`home` 这个名字会被当成未知机器拒绝。
+
+机器名单只有 `MINIS` 这一处是事实源。另外两处必须跟它一致，各有测试盯着：单独装在测试机上的启动器 `macmini-lab-bootstrap.mjs`（它不能 import 别的文件），和 Rust 里决定 QA 窗口包能不能启动的 `apps/desktop/src-tauri/src/qa_webdriver.rs`。
+
+### xgz-mini 上的规矩：不弹窗、不抢焦点、不用人点
+
+主人 2026-12-12 的原话：「测试弹窗在 xgz 上不行。应该不要去影响使用的人，而且大部分是无人值守，不可能弹窗还要点击。」
+
+所以会开出真实窗口的道在这台上跑不起来，四处各拦一次：
+
+1. 本机入口发 SSH 之前就报 `WINDOW_BLOCKED`，不连机器。
+2. 测试机收到请求后，在读配置、排队、拿锁、建目录之前再查一遍，退出 2（和 `NATIVE_BLOCKED`、`APP_BLOCKED` 一样，意思是「这台机器不做这件事」，不是测试失败）。
+3. 驱动 QA 窗口的 `macmini-embedded-ui.mjs` 自己开头再查一遍，绕开执行器直接跑它也没用。
+4. QA 窗口包本身只认 homebot 那一对机器名和账号，在别的机器上启动就退出。
+
+新加一条道时，先在 `macmini-ui-protocol.mjs` 的 `WINDOW_COMMANDS` 里归好类；`macmini-ui-protocol.test.mjs` 有一条测试要求每条道都分过类，漏了会红。
+
+不开窗口的道在这台上实际是什么样（2026-12-12 实跑时每 10 到 20 秒看一次那台机器的应用登记表）：
+
+- 浏览器道用的是 `chrome-headless-shell`，没有界面代码。它会出现在系统的应用登记表里，类型是 `UIElement`：不上 Dock、没有菜单栏、不会变成前台应用。跑的全程前台应用没变过。
+- App 道的模拟器用 `simctl --set <lab 里的设备集>` 启动，不打开 Simulator.app，也看不到、碰不到那个账号自己的模拟器。Maestro 是 JVM 程序，入口给它加了 `-Djava.awt.headless=true`，不初始化图形界面。
+- 不用 sudo，不跑 `osascript`，不读写 `~/Documents`、`~/Desktop`、`~/Downloads`（经 SSH 起的进程碰这几个目录会在屏幕上弹权限框）。工具链、依赖缓存、快照、产物全在 `~/ci/cc-ui-lab` 里，那个账号下没有 `~/.bun`、`~/.cargo`、`~/.rustup`。
+- 那台机器的系统防火墙是关着的，测试服务又只监听回环地址，不会出「是否允许接入网络连接」的框。防火墙以后要是打开了，先重看这一条。
+- 占用：构建限两路并行（`CARGO_BUILD_JOBS=2`、`xcodebuild -jobs 2`），Playwright 单 worker；每个任务先拿家族锁 `~/ci/lock`，再等 1 分钟负载降到核数 × 1.5 以下才开始。
+
+### 不点名机器时去哪台
+
+```sh
+node apps/desktop/scripts/macmini-ui.mjs status                 # xgz
+node apps/desktop/scripts/macmini-ui.mjs browser                # xgz
+node apps/desktop/scripts/macmini-ui.mjs app-maestro chat       # xgz
+node apps/desktop/scripts/macmini-ui.mjs embedded-desk          # homebot（开窗口）
+node apps/desktop/scripts/macmini-ui.mjs browser homebot        # 点名：xgz 连不上时
+node apps/desktop/scripts/macmini-ui.mjs app-maestro chat homebot
+node apps/desktop/scripts/macmini-browser-snapshot.mjs after            # 快照送到 xgz
+node apps/desktop/scripts/macmini-browser-snapshot.mjs after homebot    # embedded-desk 要用的快照得送到 homebot
+```
+
+一台连不上时入口直接失败，不会自己换到另一台。
+
+### SSH 别名
+
+仓库只认两个别名：`xgz-mac-mini`、`homebot-mac-mini`；实际地址、走哪条路、私钥都不进仓库，由发起测试的那台机器自己的 `~/.ssh/config` 决定。入口强制 `BatchMode`、已知主机校验、6 秒连接超时，关掉 agent 和端口转发。
+
+xgz-mini 从外网要经 homes 跳一下（homes 只转发连接，不跑东西），在同一个局域网可以直连。主工作 Mac 上现在是这样配的：
+
+```
+Host xgz-homes xgz-mac-mini      # 经 homes 跳，哪儿都能用
+  ProxyJump homes-mac-mini
+Host homebot homebot-mac-mini
+```
+
+### xgz-mini 的环境（2026-12-12 装）
+
+全部在 `/Users/xgz/ci/cc-ui-lab` 里，没用 sudo，没用 brew 装东西，没改任何 shell 配置：
+
+| 路径 | 是什么 |
+|---|---|
+| `active.json` | `root`、`browserSourceRoot`、`browserRuntimeRoot` 都指向 `base-20261212`；接收快照后多出 `browserRoot`、`appRoot`。这台不装 UI 驱动，所以没有 `endpoint` 和 `runtime` |
+| `macmini-lab-bootstrap.mjs` | 启动器，`lab-install` 装的，版本 1 |
+| `base-20261212/project` + `snapshot.json` | 公开源码缓存，`486f6547` 的单提交浅克隆，直接从 GitHub 取 |
+| `base-20261212/toolchain/bin/bun` | Bun 1.3.14（与 CI 同版本），核对过官方 SHASUMS256 |
+| `base-20261212/cache/browser` | Playwright 1.61.1 配的 `chromium_headless_shell-1228` 和 `ffmpeg-1011` |
+| `base-20261212/offline-tests.sb` | 断网规则，与 homebot 那份逐字节相同（sha256 `c3255e9f…f75d7`） |
+| `bun-cache` | 公开 JS 依赖缓存。快照接收时断网安装依赖，全靠它 |
+| `app-tools/java` | Temurin JRE 21.0.13.1，核对过 Adoptium 给的 sha256 |
+| `app-tools/maestro` | Maestro 2.12.1（发布包 sha256 `54dbb071…dd9d7`） |
+| `app-tools/ruby`、`app-tools/libyaml` | Ruby 3.3.6、libyaml 0.2.5，源码编译，各自核对过 sha256。系统自带的 Ruby 2.6 装不了现在的 CocoaPods（依赖要 ≥ 3.3）。OpenSSL 用的是那台机器 brew 里已有的 `openssl@3` |
+| `app-tools/gems` | CocoaPods 1.16.2 |
+
+还没装的：Rust（`unit` 的原生单测和 `production-build` 要用，登记的位置是 `rust/toolchains/stable-aarch64-apple-darwin`）和 `production-build` 要的 `public-inputs/sd-cli`。这两条道在这台上还没跑过。
+
+**依赖变了要重新预热，这一步现在还得人来做。** 快照接收和测试都是断网的：`bun.lock` 里出现缓存没有的包，或者 Playwright 升级后要换浏览器版本，`macmini-browser-snapshot.mjs` 或 `browser` 会失败。预热的做法是在测试机的 lab 里取一份目标提交，联网跑一次 `bun install --frozen-lockfile --ignore-scripts`（`BUN_INSTALL_CACHE_DIR` 指到 `bun-cache`）和 `playwright install --only-shell chromium`（`PLAYWRIGHT_BROWSERS_PATH` 指到 `cache/browser`）。homebot 那台同理（它的依赖缓存还停在 11 月 13 日）。App 道已经有 `app-prepare` 做这件事；桌面浏览器道缺一个对应的登记入口，是欠的账。
+
+### 2026-12-12 在 xgz-mini 上实际跑过的
+
+都经仓库入口、拿家族锁，源码是本分支已推送的提交 `3b0f50f8f`：
+
+| 道 | 结果 |
+|---|---|
+| `lab-install` | 装上启动器（排在别的家族检查后面等到锁才装） |
+| `status` | 退出 0；`windows: false`，不连 UI 驱动 |
+| `macmini-browser-snapshot.mjs after` | 通过：增量源码核对、断网安装 1732 个包 |
+| `browser` | 第一次 30 条失败，全是 `spawn bun ENOENT`：夹具从 PATH 起 bun，而 PATH 里只有账号主目录的 `~/.bun/bin`，这台账号下没装。把登记的那份 Bun 放进 PATH 后 **90 条全过**，出了 96 张截图 |
+| `macmini-app-snapshot.mjs` | 通过（核验过的增量） |
+| `app-status` | 工具齐：Bun 1.3.14、Expo 57.0.26、Xcode 27.2、Java 21、Maestro 2.12.1、CocoaPods 1.16.2。第一次跑完那个账号主目录里多出 `~/.maestro`（JVM 的主目录不看 `$HOME`），已改成落在 lab 里并删掉了那个目录 |
+| `app-prepare` | 通过 |
+| `app-build` | 通过：断网沙盒内 Release 构建 `BUILD SUCCEEDED`，约 4 分钟 |
+| `app-maestro chat` | 通过。模拟器全程没有窗口：系统登记表里多出的只有 CoreSimulator 自己的渲染服务（`SimMetalHost`、`SimRenderServer`），前台应用没变，结束后自有设备关机 |
+| `app-maestro all` | APP_MAESTRO_ALL_RESULT |
+
+homebot 这次做了的：装上启动器；修好 `status`（它的源码底座是归档不是 git 克隆，原来一问提交号就崩）。`status homebot` 现在出报告，退出码仍是 1，因为那台没装 Appium，`native-smoke`、`capture`、`doctor` 本来就跑不了（见下面「外部桌面控制仍缺系统授权」）。**开窗口的 `embedded*` 这次没有在 homebot 上重跑**，上一次跑通是 2026-11-01；重跑之前要先给它预热依赖缓存和 Cargo 缓存。
 
 ## mini 做什么、不做什么（2026-11-27 主人同意）
 
@@ -25,7 +131,7 @@
 
 ## 执行器随请求交付
 
-维护者对每台已登记的 mini 手动运行一次 `node apps/desktop/scripts/macmini-ui.mjs lab-install [home|homebot]`，默认 home。安装走原 SSH 目标，先检查机器身份，持家族 `~/ci/lock`，打印现有启动器和新启动器的版本、摘要，再在 lab 真实目录内原子替换 `macmini-lab-bootstrap.mjs`。更换前保留上一版的内容摘要备份。这份启动器只负责交付协议，日常执行器改动随客户端生效。
+维护者对每台已登记的测试机手动运行一次 `node apps/desktop/scripts/macmini-ui.mjs lab-install [xgz|homebot]`，默认 xgz（两台都在 2026-12-12 装过，版本 1）。安装走原 SSH 目标，先检查机器身份，持家族 `~/ci/lock`，打印现有启动器和新启动器的版本、摘要，再在 lab 真实目录内原子替换 `macmini-lab-bootstrap.mjs`。更换前保留上一版的内容摘要备份。这份启动器只负责交付协议，日常执行器改动随客户端生效。
 
 客户端从当前工作树取明确登记的 Node 模块与 browser harness，按文件名排序，将文件字节编码为确定性的 JSON 小包。SSH stdin 依次传 4 字节大端头长度、带协议版本及 SHA-256 的 JSON 头（含包）、原请求正文。启动器限制头大小，检查机器与 SSH 会话，拒绝不支持的协议、摘要不符及非法文件名。持家族锁核验已有缓存或在同一文件系统发布完整的只读 `executors/<sha256>/`；相同摘要复用目录，命中时也逐文件验字节。lab 顶层可按既有规则是外置盘链接，缓存及其条目必须在 lab 的真实目录内。哈希用于完整性校验；执行客户端提交的代码仍以受信任的 SSH 账号为权限边界。
 
@@ -40,6 +146,8 @@
 - 现场保留的旧 browser 包装器仍可能在 `design-unify-b1` 和 `design-unify-b1-fixes` 的旧提交上缺少 `roster-fixture.ts`，导致 Playwright 收集规格失败。新请求包随规格提供该夹具。
 
 ## lab 放外置盘
+
+> homebot 的 lab 现在就在外置盘上（`~/ci` 整个在 `/Volumes/Build`），`status homebot` 会报 `lab_on_external_volume`。它不装 Appium、不跑模拟器，经 SSH 起的进程读外置盘不受限制，所以能用。下面是 homes 那台当测试机时的记录，那台 2026-12-12 起不再跑测试。
 
 **2026-11-27 实测：Home’s mini 上暂时不能搬。** macOS 不让图形会话里的 launchd 任务读外置盘（`/Volumes/*` 报 `Operation not permitted`），Appium 的 LaunchAgent 和模拟器服务都属于这类；经 SSH 跑的命令不受影响，所以复制、核对都正常，换成链接后 Appium 却起不来（`spawn failed`，退出码 78）。要搬，得先有人在 mini 自己的屏幕上到「系统设置 › 隐私与安全性」给 node 和模拟器服务开外置盘访问，再用临时 LaunchAgent 读一下外置盘确认。没开之前 lab 留在内置盘，靠下面的自动清理控制占用。`status` 的 `health` 在 lab 真实路径落在 `/Volumes/` 下时会报 `lab_on_external_volume`。
 
@@ -57,9 +165,9 @@ App（完整归档或校验增量）和 browser 快照在原子更新 `active.js
 
 `status` 的输出带 `health`：lab 所在盘的剩余空间、`~/ci/lock` 有没有人拿着（拿了多久、持有进程还在不在）、App 和 browser 快照各几份、lab 的真实路径。每个要排队的任务拿锁之前也看一遍，有问题打一行 `{"step":"lab-health","warnings":[…]}`，只提醒、不拦。会报的：剩余不足 20 GiB（`disk_low`）、持有进程已死（`lock_stale`，下一个任务会收回）、活着但拿了两小时以上（`lock_held_long`）、某种快照超过 4 份（`snapshots_piling_up`，说明自动清理没起作用）、lab 在外置盘上（`lab_on_external_volume`）。读不到的部分记成 `*_unknown`，检查本身不会让任务失败。
 
-## 次级 Mini 的隔离入口（2026-11-01）
+## homebot 的隔离入口（2026-11-01 加入，2026-12-12 起是开窗口的道唯一能跑的机器）
 
-Home’s Mini 网络不可达时，可显式选择已信任的家族检查机 `Homebot’s Mac mini`。只接受 `/Users/homebot` 与该机器名的精确组合；不能交换两台机器的用户名，也不接受主人的 Mac。新环境限定为 `/Users/homebot/ci/cc-ui-lab/cc-pet-feel-20261101`，与其他项目分开。
+`Homebot’s Mac mini` 是家族检查机，没人用的专用账号。只接受 `/Users/homebot` 与该机器名的精确组合；不能交换两台机器的用户名，也不接受主人的 Mac。环境限定为 `/Users/homebot/ci/cc-ui-lab/cc-pet-feel-20261101`，与其他项目分开。
 
 ```sh
 node apps/desktop/scripts/macmini-ui.mjs status homebot
@@ -67,13 +175,15 @@ node apps/desktop/scripts/macmini-ui.mjs embedded-build homebot
 node apps/desktop/scripts/macmini-ui.mjs embedded homebot
 ```
 
-该目标使用 `homebot-mac-mini` SSH 别名；实际地址与私钥不进仓库。需要任务自己的 SSH 配置时，可通过 `CC_UI_SSH_CONFIG` 指向主机上的绝对文件路径，仍强制已知主机校验、关闭代理和 X11 转发。未指定目标时保持原来的 Home’s 入口，不自动切换机器。
+该目标使用 `homebot-mac-mini` SSH 别名；实际地址与私钥不进仓库。需要任务自己的 SSH 配置时，可通过 `CC_UI_SSH_CONFIG` 指向主机上的绝对文件路径，仍强制已知主机校验、关闭代理和 X11 转发。一台连不上时入口直接失败，不会自己换到另一台；要换就点名。
 
 两台 mini 的入口统一持有家族 `~/ci/lock`。已有检查锁时排队；结束时核对自己写入的拥有权内容，只释放本次锁。公开 Bun/Cargo/浏览器依赖放在新 lab；安装阶段可以下载公开依赖，测试与 UI 构建仍使用拒绝外连的限制和空状态。原 Home’s lab、全局检查配置、家庭数据、relay 与其他项目不修改。
 
-两台机器使用相同的 QA identifier、debug/production 编译限制与回环4199驱动；新增测试机不放宽生产应用或后台执行限制。具体新环境的安装、离线探针和验收状态以每批回执为准，入口存在本身不代表原生验收通过。
+QA identifier、debug/production 编译限制与回环 4199 驱动不因换机器而放宽；QA 窗口包现在只认 homebot 这一对身份。具体新环境的安装、离线探针和验收状态以每批回执为准，入口存在本身不代表原生验收通过。
 
-## 已准备的环境
+## homes 那台当测试机时的环境（历史，2026-10-30 至 2026-12-12）
+
+> 这一节往下到文末，凡是写着 Home’s mini、`/Users/home/cc-ui-lab` 的，都是那台机器当测试机时的做法和证据，留着备查。命令本身还在用：不带机器名时，现在不开窗口的去 xgz、开窗口的去 homebot。
 
 - 测试源码：`/Users/home/cc-ui-lab/cc-motion-drag-20261030/project`。起点为 `a4b8b254` 的单提交浅克隆，没有原仓库历史、忽略文件或账号目录。
 - 工具：Bun 1.3.13、Node 26.0.0、Xcode 27.1；专用 Appium 3.9.0 与 Mac2 4.5.1 安装于 `/Users/home/cc-ui-lab/runtime-20261030`。编译器、Cargo registry 和 Chromium 1228 都是公开工具缓存，没有复制签名私钥或 Cargo 凭据。
@@ -109,7 +219,7 @@ node apps/desktop/scripts/macmini-ui.mjs production-build
 
 ## Tauri 应用内测试已跑通
 
-主人后续指定优先应用内驱动。`embedded` 只运行 mini 上的独立 QA 包，使用已发布的 `tauri-plugin-wdio-webdriver =1.5.1`，通过标准 HTTP 协议直接驱动，无需 npm 测试客户端。显式 Cargo feature `qa-webdriver` 只允许 debug、专属 QA identifier，以及 `/Users/home` + `Home’s Mac mini` 或 `/Users/homebot` + `Homebot’s Mac mini` 两对精确身份；发布构建启用该 feature 会编译报错。普通构建不注册驱动，测试服务固定监听 `127.0.0.1:4199`。QA 模式同时拒绝 CLI/daemon 参数和 native CLI 执行。
+主人后续指定优先应用内驱动。`embedded` 只运行 mini 上的独立 QA 包，使用已发布的 `tauri-plugin-wdio-webdriver =1.5.1`，通过标准 HTTP 协议直接驱动，无需 npm 测试客户端。显式 Cargo feature `qa-webdriver` 只允许 debug、专属 QA identifier，以及 `/Users/homebot` + `Homebot’s Mac mini` 这一对精确身份（2026-12-12 前还认 `/Users/home` + `Home’s Mac mini`；有人在用的 xgz 那台不在其中，QA 窗口在那里起不来）；发布构建启用该 feature 会编译报错。普通构建不注册驱动，测试服务固定监听 `127.0.0.1:4199`。QA 模式同时拒绝 CLI/daemon 参数和 native CLI 执行。
 
 2026-10-30 在 mini 锁屏状态下，已实际验证真实 WebKit 页面、改变后的非空 PNG 截图、原生后台命令拒绝，以及真实浮窗 240×300 → 269×336 → 240×300 的尺寸变化。截图来自 `WKWebView.takeSnapshot`，不是桌面截屏；像素解码证明存在多种颜色，界面变化后像素摘要不同。整个进程树使用现有离线限制和独立空状态目录，没有系统鼠标输入或 XCTest 授权。
 
@@ -163,7 +273,7 @@ App 的新客户端与快照发送器共用启动器，并与桌面共享 `activ
 ```sh
 # 在主机调用；只传源码，接收器在 mini 持锁创建新目录并原子更新 appRoot。
 node apps/desktop/scripts/macmini-app-snapshot.mjs app-maestro-build3
-# 也可选择 origin/dev；可选第三参数 homebot，绝不自动切换。
+# 也可选择 origin/dev；不写机器名去 xgz，可选第三参数 homebot，绝不自动切换。
 node apps/desktop/scripts/macmini-ui.mjs app-status
 node apps/desktop/scripts/macmini-ui.mjs app-prepare  # 只准备公开依赖，允许下载
 node apps/desktop/scripts/macmini-ui.mjs app-build
@@ -176,9 +286,9 @@ node apps/desktop/scripts/macmini-ui.mjs app-maestro cc-acts
 node apps/desktop/scripts/macmini-ui.mjs app-maestro all
 ```
 
-`app-maestro [flow|all] [home|homebot]` 只接受协议中登记的流程名称，不接受文件路径、选项或任意命令。`all` 枚举快照中所有顶层 YAML，遇到未登记流程拒绝运行；子流程不单独作为套件。每条流程独立保存结果，全套中某条失败不吞掉其余结果。退出非零时看 `app-results.json` 与每步日志；构建失败时流程尚未执行，不能记成断言失败。
+`app-maestro [flow|all] [xgz|homebot]` 只接受协议中登记的流程名称，不接受文件路径、选项或任意命令。`all` 枚举快照中所有顶层 YAML，遇到未登记流程拒绝运行；子流程不单独作为套件。每条流程独立保存结果，全套中某条失败不吞掉其余结果。退出非零时看 `app-results.json` 与每步日志；构建失败时流程尚未执行，不能记成断言失败。
 
-首次准备由整合者在 mini 的 lab 内下载公开工具：`app-tools/maestro/bin/maestro`、`app-tools/java/Contents/Home`（Java 21 runtime）及 `app-tools/gems/bin/pod`（需要时将 Ruby 与 libyaml 同样装在 app-tools 内）。不要运行会修改全局 shell 配置的安装器，不用 sudo。`app-status` 只读，不启动模拟器。工具、Expo/Bun 和 Pods 的公开依赖下载是准备阶段；先用 `app-prepare` 在 App 快照中安装锁定的 JS 依赖并缓存 CocoaPods 所需公开资源，prebuild 与 Pods 均在此显式准备阶段完成（Hermes 的 podspec 即便已有缓存也会查询远端元数据）。准备回执记录快照与 Podfile.lock 摘要；之后 `app-build` 的 Release 构建与 Maestro 子进程沿用拒绝外连、允许回环的 `offline-tests.sb`。缺缓存时明确失败，不在测试命令中隐式联网。
+首次准备由整合者在测试机的 lab 内下载公开工具（xgz 那台 2026-12-12 装的版本和校验值见上面「xgz-mini 的环境」）：`app-tools/maestro/bin/maestro`、`app-tools/java/Contents/Home`（Java 21 runtime）及 `app-tools/gems/bin/pod`（需要时将 Ruby 与 libyaml 同样装在 app-tools 内）。不要运行会修改全局 shell 配置的安装器，不用 sudo。`app-status` 只读，不启动模拟器。工具、Expo/Bun 和 Pods 的公开依赖下载是准备阶段；先用 `app-prepare` 在 App 快照中安装锁定的 JS 依赖并缓存 CocoaPods 所需公开资源，prebuild 与 Pods 均在此显式准备阶段完成（Hermes 的 podspec 即便已有缓存也会查询远端元数据）。准备回执记录快照与 Podfile.lock 摘要；之后 `app-build` 的 Release 构建与 Maestro 子进程沿用拒绝外连、允许回环的 `offline-tests.sb`。缺缓存时明确失败，不在测试命令中隐式联网。
 
 构建使用模拟器 SDK、仅模拟器 ad-hoc 签名、Release 内嵌 JS，带 `TENDHEARTH_UITESTS=1` 的模拟器验收标记以支持开发深链，不运行真机脚本或真实配对；不需要 Metro、Apple 账号、设备注册或生产凭据。`app-build` 写与快照对应的构建回执；更换快照必须重新构建。模拟器 device set 与 App 的 HOME 均位于 `appRoot` 下，只选择命名为 `CC UI Lab App` 的自有设备；不选择或清空已有个人模拟器。Maestro 的 PATH 中放置 lab 内 `xcrun` 包装器，所有 `simctl` 子命令显式添加同一个 `--set`；只改 HOME 无法改变 CoreSimulator 默认设备集。Xcode 27 的 xcodebuild 目的地枚举不包含自定义设备集，因此 lane 解压 Maestro 官方 JAR 中的模拟器 runner，通过同一 `simctl --set` 安装与启动，再用 Maestro 自带的 `USE_XCODE_TEST_RUNNER=1` 连接该 runner。Maestro 2.12 每条流程先选择空闲端口；执行器读取该轮 debug 日志中与自有 UDID 对应的端口，再以 `SIMCTL_CHILD_PORT` 启动 runner。HTTP 只监听回环；不能预先启动固定 22087 的 runner，否则 CLI 会选择另一端口。这只接管 runner 生命周期，不修改系统授权。每轮显式安装该快照生成的包，指定 UDID 运行 Maestro，并在结束后关闭自有设备。
 

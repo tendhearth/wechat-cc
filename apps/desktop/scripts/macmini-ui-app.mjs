@@ -41,7 +41,7 @@ export async function waitForMaestroPort(directory, udid, signal) {
 
 export async function appStatus({ config, insideLab, labHome, bun }) {
   const probe = (file, args, env = {}) => {
-    try { return execFileSync(file, args, { encoding: 'utf8', timeout: 20000, env: { PATH: '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', MAESTRO_CLI_NO_ANALYTICS: 'true', MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true', ...env } }).trim() }
+    try { return execFileSync(file, args, { encoding: 'utf8', timeout: 20000, env: { PATH: '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', MAESTRO_CLI_NO_ANALYTICS: 'true', MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true', MAESTRO_OPTS: '-Djava.awt.headless=true', ...env } }).trim() }
     catch (error) { return { missing: true, detail: error.message } }
   }
   const tools = join(labHome, 'app-tools')
@@ -56,7 +56,7 @@ export async function appStatus({ config, insideLab, labHome, bun }) {
     simulators: probe('/usr/bin/xcrun', ['simctl', 'list', 'devices', '-j']),
     node: probe('/opt/homebrew/bin/node', ['--version']),
     java: probe(join(tools, 'java/Contents/Home/bin/java'), ['--version']),
-    maestro: probe(join(tools, 'maestro/bin/maestro'), ['--version'], { HOME: join(tools, 'home'), JAVA_HOME: join(tools, 'java/Contents/Home') }),
+    maestro: probe(join(tools, 'maestro/bin/maestro'), ['--version'], { HOME: join(tools, 'home'), CFFIXED_USER_HOME: join(tools, 'home'), JAVA_HOME: join(tools, 'java/Contents/Home') }),
     pods: probe(join(tools, 'gems/bin/pod'), ['--version'], { HOME: join(tools, 'home'), GEM_HOME: join(tools, 'gems'), GEM_PATH: join(tools, 'gems'), PATH: `${tools}/ruby/bin:/usr/bin:/bin` }),
     tools, productionAccess: false, localFallback: false,
     note: 'Requires app-tools/{maestro,java,gems}, prepared Expo dependencies and Pods. Status never boots a simulator.' }
@@ -78,6 +78,8 @@ export async function runApp({ request, config, insideLab, labHome, run, command
     PATH: `${tools}/ruby/bin:${tools}/gems/bin:${java}/bin:${tools}/maestro/bin:${dirname(bun)}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
     GEM_SPEC_CACHE: join(tools, 'gem-spec-cache'), BUN_INSTALL_CACHE_DIR: join(root, 'cache/bun'),
     COCOAPODS_DISABLE_STATS: 'true', EXPO_NO_TELEMETRY: '1', EXPO_OFFLINE: '1', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', MAESTRO_CLI_NO_ANALYTICS: 'true', MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true',
+    // JVM 不初始化图形界面:不上 Dock、不抢焦点(测试机上可能有人在用)。Maestro 的启动脚本认 MAESTRO_OPTS。
+    MAESTRO_OPTS: '-Djava.awt.headless=true',
     TENDHEARTH_UITESTS: '1', TENDHEARTH_ACCOUNT_ENABLED: accountEnabled ? '1' : '0', NODE_BINARY: '/opt/homebrew/bin/node', RCT_NO_LAUNCH_PACKAGER: '1' }
   const execute = (label, file, args, options = {}) => command(label, file, args, { cwd, extraEnv, ...options })
   const jsiTemp = join(root, 'cache/swiftpm-tmp')

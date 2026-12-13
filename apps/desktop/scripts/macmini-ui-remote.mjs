@@ -26,6 +26,15 @@ export function desktopQAConfig(qa, product) {
   }
 }
 
+/** 底座源码的提交号。lab 的底座可以是带 snapshot.json 的归档(homebot、xgz),也可以是 git 浅克隆;先认回执,没有才问 git。 */
+export async function baseSourceCommit(root, { git = args => textCommand('/usr/bin/git', args) } = {}) {
+  try {
+    const { commit } = JSON.parse(await readFile(join(root, 'snapshot.json'), 'utf8'))
+    if (typeof commit === 'string' && /^[a-f0-9]{40}$/.test(commit)) return commit
+  } catch (error) { if (error.code !== 'ENOENT') throw error }
+  return git(['-C', join(root, 'project'), 'rev-parse', 'HEAD'])
+}
+
 export async function runRemote(inputStream, executorDir, lifecycle = jobLifecycle()) {
   lifecycle.onStop(() => inputStream.destroy?.())
   try { return await executeRemote(inputStream, executorDir, lifecycle) }
@@ -116,7 +125,7 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
     let controller
     if (!mini.windows) controller = { ready: false, message: 'headless-only machine: no UI driver is installed or contacted here' }
     else try { controller = await api('/status') } catch (error) { controller = { ready: false, message: error.message } }
-    console.log(JSON.stringify({ identity, root, sourceCommit: browserSnapshot?.commit ?? textCommand('/usr/bin/git', ['-C', project, 'rev-parse', 'HEAD']),
+    console.log(JSON.stringify({ identity, root, sourceCommit: browserSnapshot?.commit ?? await baseSourceCommit(root),
       console: consoleState(), endpoint, controller,
       health: await labHealth({ labHome, lockPath: join(mini.homeDir, 'ci/lock') }),
       windows: mini.windows,
@@ -138,7 +147,7 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
   await acquireMachineLock({ path: join(mini.homeDir, 'ci/lock'), lane: request.command,
     sha: request.command.startsWith('app-')
       ? JSON.parse(await readFile(join(executionRoot, 'snapshot.json'), 'utf8')).commit
-      : browserSnapshot?.commit ?? textCommand('/usr/bin/git', ['-C', project, 'rev-parse', 'HEAD']),
+      : browserSnapshot?.commit ?? await baseSourceCommit(root),
     ...machineGateOptions(), onAcquired: lifecycle.acquired, assertRunning: lifecycle.assertRunning })
   // A queued job must never execute a snapshot superseded while it waited.
   const selected = JSON.parse(await readFile(configPath, 'utf8'))

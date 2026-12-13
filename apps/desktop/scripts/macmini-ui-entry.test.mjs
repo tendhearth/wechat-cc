@@ -3,8 +3,10 @@ import { supportsAppSnapshot } from './macmini-app-snapshot.mjs'
 import { test, expect } from 'vitest'
 import { assertPushedSource, browserHarness, sshInvocation, usesBrowserSourceSnapshot } from './macmini-ui-protocol.mjs'
 import { main } from './macmini-ui.mjs'
-import { desktopQAConfig } from './macmini-ui-remote.mjs'
-import { readdirSync, readFileSync } from 'node:fs'
+import { baseSourceCommit, desktopQAConfig } from './macmini-ui-remote.mjs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readJsonFile } from '../../../src/lib/read-json-file'
 
@@ -57,6 +59,25 @@ test('child processes find the registered Bun and Rust on PATH, without relying 
   const path = remote.match(/PATH: `([^`]+)`/)[1].split(':')
   expect(path.slice(0, 3)).toEqual(['${nativeToolsRoot}/toolchain/bin', '${dirname(mini.bun)}', '${dirname(mini.cargo)}'])
   expect(path.indexOf('${dirname(mini.bun)}')).toBeLessThan(path.indexOf('${mini.homeDir}/.bun/bin'))
+})
+
+// 2026-12-12 `status homebot` 直接崩:那台 lab 的底座源码是归档(带 snapshot.json),不是 git 克隆,
+// 而 status 和排队用的提交号只会问 git。embedded、unit 这些不走快照的道同样在拿锁前就倒。
+test('the base source commit comes from the lab base receipt, and from git only when there is none', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cc-lab-base-'))
+  try {
+    const git = args => { throw Error('git asked: ' + args.join(' ')) }
+    writeFileSync(join(root, 'snapshot.json'), JSON.stringify({ commit: 'c'.repeat(40) }))
+    expect(await baseSourceCommit(root, { git })).toBe('c'.repeat(40))
+    for (const bad of ['{"commit":"HEAD"}', '{}', '{"commit":"' + 'c'.repeat(39) + '"}']) {
+      writeFileSync(join(root, 'snapshot.json'), bad)
+      await expect(baseSourceCommit(root, { git })).rejects.toThrow('git asked: -C ' + join(root, 'project') + ' rev-parse HEAD')
+    }
+    rmSync(join(root, 'snapshot.json'))
+    expect(await baseSourceCommit(root, { git: args => 'd'.repeat(40) + ' via ' + args[0] })).toBe('d'.repeat(40) + ' via -C')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+  const remote = readFileSync(new URL('./macmini-ui-remote.mjs', import.meta.url), 'utf8')
+  expect(remote.match(/rev-parse/g)).toHaveLength(1)
 })
 
 test('status on the shared machine never contacts a UI driver and does not need one to be healthy', () => {
