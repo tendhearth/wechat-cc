@@ -17,6 +17,8 @@
 
 **homes-mac-mini 不再跑任何测试。** 它是大脑，跑着微信中枢和 brain 会话，只当 SSH 跳板。入口的机器名单（`apps/desktop/scripts/macmini-ui-protocol.mjs` 的 `MINIS`）里已经没有它，`home` 这个名字会被当成未知机器拒绝。
 
+那台上的旧 lab 2026-12-13 已停用:常驻的 Appium LaunchAgent(`com.tendhearth.cc-ui-lab.appium`)已卸掉,目录改名为 `/Users/home/cc-ui-lab.retired-20261213`。可以重新下载或重新构建的东西(依赖缓存、工具链、构建产物、模拟器、源码快照,共 66.7 GB)已删;各次运行的证据(截图、录像、日志、回执)、配置、脚本和 Appium 运行目录留着,约 12 GB,要不要删由主人定。原路径 `/Users/home/cc-ui-lab` 下只剩几个同名的桩脚本:还停在旧提交上的会话连过去,会得到一句「这台不再跑测试,同步到 dev 后用 xgz-mini / homebot」并以 2 退出。
+
 机器名单只有 `MINIS` 这一处是事实源。另外两处必须跟它一致，各有测试盯着：单独装在测试机上的启动器 `macmini-lab-bootstrap.mjs`（它不能 import 别的文件），和 Rust 里决定 QA 窗口包能不能启动的 `apps/desktop/src-tauri/src/qa_webdriver.rs`。
 
 ### xgz-mini 上的规矩：不弹窗、不抢焦点、不用人点

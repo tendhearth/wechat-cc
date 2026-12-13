@@ -6,6 +6,8 @@
 
 只讲 macOS。Windows / Linux 没有 `self deploy`,那边照旧手工装包。
 
+**这些命令更新的是跑命令的这台机器。** 2026-12-07 起日常主脑在另一台机器(`homes-mac-mini`)上,整合者手边这台的 daemon 是停用的,`self ship` 更新不到主脑。给主脑更新见下文[主脑在另一台机器上](#主脑在另一台机器上2026-12-07-起手工)。
+
 ## 正常流程
 
 ```bash
@@ -98,6 +100,44 @@ wechat-cc self deploy --json     # 机器可读
 - 改到开机 / 关机顺序的(核心链那几步):`--min-restarts 1`,要求部署后至少优雅重启过一次 —— 没重启过,关机那条路这一版就没走过。手动走一次:`launchctl kickstart -k gui/$(id -u)/<label>`(整合者做,别的执行者不碰真机 daemon)。
 - 日志轮转掉了部署那一行 ⇒ 判红并让你 `--since <ISO>`。
 - 风险大的一步要更久,就 `--min-hours 24`;时长只是其中一条。
+
+## 主脑在另一台机器上(2026-12-07 起,手工)
+
+日常主脑 2026-12-07 从主人的 MacBook 搬到了 `homes-mac-mini`。那台跑的是签名的 `Tendhearth CC.app`(LaunchAgent 指 `/Applications/Tendhearth CC.app/Contents/MacOS/Tendhearth CC --daemon run --dangerously`),不是源码。要这样的原因见[设计稿](../superpowers/specs/2026-12-07-hub-watchdog-and-screen-design.md)(#1198、#1199):权限框和系统设置里只该出现「Tendhearth CC」;launchd 起的裸 `bun` 没有文件夹权限,12-07 就是卡在一个没人点的权限框上整台停摆。
+
+三件事因此和上文不一样:
+
+- **`self ship` / `self deploy` 更新不到主脑。** 它们换的是跑命令那台机器上的 sidecar。MacBook 上的 `com.wechat-cc.daemon` 已经 `launchctl disable`。
+- **主脑那台没有签名证书。** Developer ID 证书只在 MacBook 的钥匙串里,所以包要在 MacBook 上打好、签好,再传过去。
+- **主脑那台的自动部署是关的**(`<stateDir>/self-change/autoship-config.json` 里 `auto_ship: false`)。没有证书,自动轮只会被「不签却往 Developer ID 封好的包里换」那道闸拒掉。
+
+### 现在怎么更新(12-07 到 12-09 这样做了五次)
+
+没有命令,整合者照下面的顺序手工做。顺序来自当时的运维记录(步骤 2 里的那次探测是记录里没写、但该做的);具体命令行没有留档,以 `src/cli/self-deploy.ts` 里 sign / seal 两步的参数为准(见下文[签名](#签名换完-inode-顺手用-developer-id-重签2026-09-28))。
+
+1. **在有证书的机器上打包。** 在站在已验证的 `origin/dev` 提交上的 detached 工作树里跑 `cd apps/desktop && bun run build-sidecar`。
+2. **拼包并签名。** 复制一份已装的 `Tendhearth CC.app`,把新 sidecar(`tendhearth-cc-cli`)和两个 onnx 动态库(`libonnxruntime*.dylib`、`libonnxruntime_binding.dylib`)换进去,用和 `self deploy` 一样的参数给 sidecar 签名、再重封整个 `.app`。签完要在本机探一次 `--version`(`self deploy` 自己会探,手工时靠人记得):hardened runtime 下缺 entitlement 的 sidecar 会被内核直接杀掉,一行日志都没有。
+3. **传过去并核对。** 整包经 SSH 传到主脑那台(直连超时就走 NAS 那条 rsync 路),两头比 sha256。包是 128 MB 左右。经 SSH 传的包不带隔离属性;没有公证,launchd 启动不受影响。
+4. **留旧包、换包、重启。** 把正在跑的包挪成 `.prev`,新包放进 `/Applications`,重启 daemon。重启要从脱离当前 SSH 会话的进程里发,否则连接一断命令跟着没了。停机 3 到 20 秒。
+5. **验。** `--version` 是新提交;日志里轮询起来了、中继登录成功、`[STALL] watchdog armed`;插件是 enabled + ready;「手」连回来了;`/v1/health` 正常。再让主人发一条微信看它回。
+6. **回滚。** 把 `.prev` 换回 `/Applications` 再重启。整台搬回 MacBook 的退路(主脑那台 `service stop` 并 `launchctl disable`,MacBook 上 `launchctl enable` 再 `bootstrap`)也还在。
+
+2026-12-13 核对:主脑跑的是 `1.8.14 (303ccdac0)`,Team `9Y6JAPDP7A`,`.prev` 在 `/tmp/Tendhearth CC.app.prev`。
+
+### 这条路比 `self deploy` 少了什么
+
+`self deploy` 的保护是一次次事故换来的,手工这条路一样都没有:
+
+- 没有部署锁和事务记录,两个人同时换包不会互相拦。
+- 没有健康门,也不会在健康门红了以后自动换回 `.prev`。
+- 没有换包前的那次 `--version` 探测把关(步骤 2 的探测靠人记得做)。
+- `.prev` 放在 `/tmp`:机器一重启就没了。**下次换包前先确认 `.prev` 还在,最好挪到 `/Applications` 旁边。**
+- `selftest phone / chat / workbench` 和 `self soak` 看的是跑命令的那台,不是主脑。
+- 负载、网络守护、在跑的交办任务这三道「现在能不能动」的门都没查。
+
+### 要补的:做成一条命令(未做)
+
+整合者在有证书的机器上跑一条命令,它做完上面六步,并把 `self deploy` 的保护带过去。至少要有:打包和签名复用 `self-deploy.ts` 的 sign / seal;传完比哈希;在主脑那台先用新包里的 CLI 探 `--version` 再换;`.prev` 放在不会被清掉的地方;换完跑健康门,红了自动换回;一个只做到「传完、探完、不换」的演练开关,用来在不碰主脑的情况下验证前半段。第一次真换要有人在场。
 
 ## 签名:换完 inode 顺手用 Developer ID 重签(2026-09-28)
 
