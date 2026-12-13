@@ -104,7 +104,6 @@ Host homebot homebot-mac-mini
 | `app-prepare` | 通过 |
 | `app-build` | 通过：断网沙盒内 Release 构建 `BUILD SUCCEEDED`，约 4 分钟 |
 | `app-maestro chat` | 通过。模拟器全程没有窗口：系统登记表里多出的只有 CoreSimulator 自己的渲染服务（`SimMetalHost`、`SimRenderServer`），前台应用没变，结束后自有设备关机 |
-| `app-maestro all` | APP_MAESTRO_ALL_RESULT |
 
 homebot 这次做了的：装上启动器；修好 `status`（它的源码底座是归档不是 git 克隆，原来一问提交号就崩）。`status homebot` 现在出报告，退出码仍是 1，因为那台没装 Appium，`native-smoke`、`capture`、`doctor` 本来就跑不了（见下面「外部桌面控制仍缺系统授权」）。**开窗口的 `embedded*` 这次没有在 homebot 上重跑**，上一次跑通是 2026-11-01；重跑之前要先给它预热依赖缓存和 Cargo 缓存。
 
