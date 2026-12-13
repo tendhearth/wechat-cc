@@ -80,32 +80,39 @@ test('all flows retain individual failures, continue the suite and shut down onl
   }
 })
 
-// 2026-12-12/13 xgz 上跑全套,两次都卡在同一处:`pair-invalid` 误触扫码按钮后失败,模拟手机上留着「允许使用相机?」的系统框;
-// 下一条流程的测试驱动起来后退不到后台(XCTest:Failed to background test runner within 30.0s)就退出了,
-// Maestro 等不到驱动。流程自己的开头(launchApp)轮不到执行,所以得由执行器先把上一条留下的 App 结束掉 —— 框跟着它消失。
-test('each flow first ends the app the previous flow left running, so a system alert it left cannot block the next runner', async () => {
+// 2026-12-12/13 xgz 上跑全套,三次都卡在同一处:`pair-invalid` 误触扫码按钮后失败,模拟手机上留着「允许使用相机?」的系统框;
+// 下一条流程的测试驱动起来后退不到后台(XCTest:Failed to background test runner within 30.0s)就退出了,Maestro 等不到驱动。
+// 先试过「下一条开始前把 App 结束掉」:框是系统的,App 没了它还留在主屏上(截图为证),没用。
+// 一条流程失败以后设备上可能留着任何东西,所以把自有模拟器重启一遍再跑下一条;没失败就不重启。
+test('after a failed flow the owned simulator is restarted before the next flow, and only then', async () => {
   await expect(runApp(context)).rejects.toThrow('Maestro failed')
   const labels = calls.map(call => call.label)
-  for (const name of ['cc-acts', 'push-open', 'terminal-sessions']) {
-    const stop = calls.find(call => call.label === `app-stop-${name}`)
-    expect(stop.file).toBe('/usr/bin/xcrun')
-    expect(stop.args).toEqual(['simctl', '--set', join(root, 'simulators'), 'terminate', 'lab-udid', 'com.tendhearth.app'])
-    expect(labels.indexOf(`app-stop-${name}`)).toBeLessThan(labels.indexOf(`maestro-${name}`))
-    expect(labels.indexOf(`app-stop-${name}`)).toBeLessThan(labels.indexOf(`maestro-runner-launch-${name}`))
-  }
+  const restart = ['simulator-restart-shutdown-terminal-sessions', 'simulator-restart-boot-terminal-sessions', 'simulator-restart-ready-terminal-sessions']
+  // push-open 是夹具里失败的那一条,排在它后面的是 terminal-sessions。
+  const at = labels.indexOf(restart[0])
+  expect(labels.slice(at, at + 3)).toEqual(restart)
+  expect(at).toBeGreaterThan(labels.indexOf('maestro-push-open'))
+  expect(at).toBeLessThan(labels.indexOf('maestro-terminal-sessions'))
+  const device = ['simctl', '--set', join(root, 'simulators')]
+  expect(calls[at].args).toEqual([...device, 'shutdown', 'lab-udid'])
+  expect(calls[at + 1].args).toEqual([...device, 'boot', 'lab-udid'])
+  expect(calls[at + 2].args).toEqual([...device, 'bootstatus', 'lab-udid', '-b'])
+  for (const call of calls.slice(at, at + 3)) expect(call.file).toBe('/usr/bin/xcrun')
+  expect(labels.filter(label => label.startsWith('simulator-restart-'))).toEqual(restart)
 })
 
-test('having no app to end before a flow is not that flow failing', async () => {
+test('a simulator that will not restart fails the next flow instead of running it on an unknown screen', async () => {
   const command = context.command
   context.command = async (label, ...rest) => {
     const result = await command(label, ...rest)
-    // simctl terminate 在 App 没在跑时退出码非 0(第一条流程之前总是这样)。
-    if (label.startsWith('app-stop-')) throw Error('found nothing to terminate')
+    if (label === 'simulator-restart-boot-terminal-sessions') throw Error('fixture: boot failed')
     return result
   }
   await expect(runApp(context)).rejects.toThrow('Maestro failed')
   const receipt = JSON.parse(await readFile(join(context.run, 'app-results.json'), 'utf8'))
-  expect(receipt.results.map(result => [result.flow, result.ok])).toEqual([['cc-acts', true], ['push-open', false], ['terminal-sessions', true]])
+  expect(receipt.results.map(result => [result.flow, result.ok])).toEqual([['cc-acts', true], ['push-open', false], ['terminal-sessions', false]])
+  expect(calls.map(call => call.label)).not.toContain('maestro-terminal-sessions')
+  expect(calls.at(-1).label).toBe('simulator-shutdown')
 })
 
 // 2026-12-12 xgz 上跑完 app-status,那个账号的主目录里多出 ~/.maestro:JVM 的 user.home 不看 $HOME,

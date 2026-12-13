@@ -9,8 +9,6 @@ import { APP_FLOWS, appFlow } from './macmini-ui-protocol.mjs'
 // 单条 Maestro 流程的时限。正常一条一两分钟;测试驱动没起来时 Maestro 会一直空等(2026-12-12 xgz 上等了 13 分钟没完),
 // 没人看着就会把整台测试机的锁占到任务总时限(4 小时)。到点记成这一条失败,接着跑下一条。
 export const FLOW_TIMEOUT_MS = 10 * 60 * 1000
-// 被测 App 的包名,和 .maestro/*.yaml 里的 appId 是同一个。
-const APP_ID = 'com.tendhearth.app'
 
 // Maestro 经 PATH 调 `xcrun`;垫这一层把每条 simctl 请求圈进 lab 自己的设备集。
 // 必须 exec、自己不留进程:Maestro 结束它起的那个 xcrun 时(日志流直接杀,录屏用 SIGINT 收尾),信号要落在真正的 simctl 上。
@@ -213,11 +211,17 @@ export async function runApp({ request, config, insideLab, labHome, run, command
     await execute('maestro-runner-install', '/usr/bin/xcrun', [...sim, 'install', udid, runner])
     extraEnv.USE_XCODE_TEST_RUNNER = '1'
 
+    // 一条流程失败以后,设备上可能留着任何东西 —— 2026-12-13 是 pair-invalid 留下的相机授权框(系统的,结束 App 也不走),
+    // 它让后面每一条的测试驱动都起不来。所以失败之后先把自有模拟器重启一遍,再跑下一条;没失败不重启。
+    let restart = false
     for (const name of flows) {
       try {
-        // 上一条流程留下的 App 先结束掉,它名下的系统框(相机授权之类)跟着消失;不然下一条的测试驱动退不到后台、起不来,
-        // 流程自己开头的 launchApp 根本轮不到。App 没在跑时 simctl terminate 退出码非 0,那不算这条流程失败。
-        await execute(`app-stop-${name}`, '/usr/bin/xcrun', [...sim, 'terminate', udid, APP_ID]).catch(() => {})
+        if (restart) {
+          await execute(`simulator-restart-shutdown-${name}`, '/usr/bin/xcrun', [...sim, 'shutdown', udid])
+          await execute(`simulator-restart-boot-${name}`, '/usr/bin/xcrun', [...sim, 'boot', udid])
+          await execute(`simulator-restart-ready-${name}`, '/usr/bin/xcrun', [...sim, 'bootstatus', udid, '-b'])
+          restart = false
+        }
         const controller = new AbortController()
         const debug = join(run, name, 'debug')
         const capture = name === 'cc-motion' ? captureSimulatorFrames({ execute, sim, udid, directory: join(run, 'native-keyframes'), signal: controller.signal }) : Promise.resolve()
@@ -233,7 +237,7 @@ export async function runApp({ request, config, insideLab, labHome, run, command
         const failed = settled.find(result => result.status === 'rejected')
         if (failed) throw failed.reason
         results.push({ flow: name, ok: true })
-      } catch (error) { results.push({ flow: name, ok: false, error: error.message }) }
+      } catch (error) { results.push({ flow: name, ok: false, error: error.message }); restart = true }
     }
     await writeFile(join(run, 'app-results.json'), JSON.stringify({ source, udid, results }, null, 2))
     if (results.some(result => !result.ok)) throw Error(`Maestro failed: ${JSON.stringify(results)}`)
