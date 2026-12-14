@@ -29,6 +29,7 @@ wrangler 会在 `apps/relay/.wrangler/` 留临时目录,已在 `.gitignore`。
 - dev 推了 `apps/relay/**`、`packages/protocol/**` 或 `relay/pset.src.html` ⇒ `Relay deploy` 工作流自动部署 **staging**(环境 `relay-staging`)。
 - 生产:GitHub Actions → Relay deploy → Run workflow → `target: production` → 在 `relay-production` 环境批准。
 - 部署前跑 typecheck + 单测;部署后轮询 `https://<host>/healthz`,直到返回的 `version` 等于本次提交前 8 位(`RELAY_VERSION`)。
+- 健康检查之后,工作流自己再跑一遍冒烟(`scripts/relay-smoke.ts`,见第 5 节):拿一个现造的身份经刚部署的那台中继走一个真来回。连不上会重试,三次都没过这一轮就红。**红了不会自动回滚** —— 部署已经生效,要不要退由人定(下一条)。回滚之后也跑同一遍,看的是「现在的客户端和换回去的中继对不对得上」。
 - 回滚:GitHub Actions → Relay deploy → Run workflow → `target: production`、`action: rollback` → 在 `relay-production` 环境批准。它不构建、不跑测试,让 Cloudflare 把流量切回最新版本的前一个版本(要指定版本就填 `version`,版本 id 在那次部署的日志里),然后等 `/healthz` 正常、且 `version` 确实换了才算成。和部署过同一道审批,所以能批准上线的人就能回滚,不用找一台登录过 Cloudflare 的电脑。
   - 在登录过 Cloudflare 的电脑上也可以手敲:`cd apps/relay && bunx wrangler rollback --env production`。
   - `wrangler.toml` 的 `[[migrations]]`(Durable Object 迁移)变过的两个版本之间换不回去,wrangler 会直接拒绝;改迁移的那次上线没有这条退路。
@@ -78,7 +79,7 @@ wechat-cc selftest phone --executor cursor --relay v2
 
 在**日常那台 daemon 所在的机器**上跑(2026-12-07 起是主脑,用装好的包里的 CLI;`--executor` 取那台配了的执行者)。它配一台一次性设备经真中继连回 daemon,走完配对、订阅、推送凭据、撤销,收尾会撤销这台设备;日志里最后那行 `frame auth failed … dropped` 是「撤销后的令牌连不上」那一项,是预期的。中继部署后要跑两遍:马上一遍,满 5 分钟再一遍(原因见第 3 节)。
 
-不想动日常那台 daemon、或者要在上线**之前**看 staging 时,用冒烟脚本:
+冒烟脚本在每次部署和回滚之后由工作流自动跑(2026-12-14 起);不想动日常那台 daemon、或者要在上线**之前**看 staging 时,也可以手动跑:
 
 ```bash
 bun scripts/relay-smoke.ts wss://relay-staging.tendhearth.com

@@ -17,7 +17,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -316,6 +316,25 @@ describe('relay.yml —— 部署和回滚是同一个作业的两条路', () =>
     const run = step('Health after rollback')?.run ?? ''
     expect(run).toContain('"ok":true')
     expect(run).toContain('"$now" != "$BEFORE"')
+  })
+  // /healthz 只说明入口活着。部署和回滚之后都再走一个真来回:电脑登录、手机请求往返、不认识的令牌被拒。
+  it('部署和回滚之后都跑冒烟:排在两条路各自的健康检查之后,不分 deploy / rollback', () => {
+    const names = job.steps.map(s => s.name)
+    const smoke = names.indexOf('Smoke')
+    expect(smoke).toBeGreaterThan(names.indexOf('Health'))
+    expect(smoke).toBeGreaterThan(names.indexOf('Health after rollback'))
+    // 不写 if ⇒ 两条路都跑;前面任何一步红了它就不跑(缺省的 success())。
+    expect(step('Smoke')?.if).toBeUndefined()
+  })
+  it('冒烟对着这次动的那台中继跑,连不上重试两次,三次都没过才红', () => {
+    const run = step('Smoke')?.run ?? ''
+    expect(run).toContain('[ "$TARGET" = production ] && echo relay.tendhearth.com || echo relay-staging.tendhearth.com')
+    expect(run).toContain('bun scripts/relay-smoke.ts "wss://$host"')
+    expect(run).toContain('for i in 1 2 3')
+    expect(run).toMatch(/exit 1\s*$/)
+  })
+  it('冒烟脚本在仓库里', () => {
+    expect(existsSync(join(HERE, 'relay-smoke.ts'))).toBe(true)
   })
 })
 
