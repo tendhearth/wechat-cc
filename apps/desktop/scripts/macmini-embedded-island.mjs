@@ -43,6 +43,15 @@ export function expectedCentre(screen) {
   return safeTop > 0 && auxLeft > 0 && auxRight > 0 && notch >= 1 ? frame.x + auxLeft + notch / 2 : frame.x + frame.width / 2
 }
 
+/**
+ * 小岛开着的时候,除了面板以外新显示出来的窗口。Tauri 自己建的那个窗口只是网页的户口,一直不该显示。
+ * @param {{ number: number, visible: boolean }[]} windows 此刻 app 的全部窗口
+ * @param {number} islandNumber 面板的窗口号
+ * @param {Set<number>} visibleBefore 打开小岛之前就显示着的窗口号
+ */
+export const strayWindows = (windows, islandNumber, visibleBefore) =>
+  (Array.isArray(windows) ? windows : []).filter(window => window.visible && window.number !== islandNumber && !visibleBefore.has(window.number))
+
 /** 观察还登记着,观察用的那层子类却不在了。 @param {any} appkit */
 export const observersLostTheirSubclass = appkit => Array.isArray(appkit?.observedKeyPaths) && appkit.observedKeyPaths.length > 0 && appkit.keyValueObserved === false
 
@@ -60,10 +69,13 @@ export function islandNativeFailures(native, asked) {
   const chain = Array.isArray(a.classChain) ? a.classChain : []
   expect(a.isPanel === true && chain.includes('NSPanel'), `not an NSPanel: ${JSON.stringify(chain)}`)
   expect(chain.includes(ISLAND_PANEL_CLASS), `class chain ${JSON.stringify(chain)} has no ${ISLAND_PANEL_CLASS}`)
-  // 装着网页的窗口被 WebKit 键值观察着,系统给它套一层观察用的子类:那一层得在面板类外面。观察还登记着、那一层却没了,
-  // 就是换类时把它换掉了 —— 关窗口时 WebKit 注销观察会抛异常。
+  // 显示着的窗口都被系统键值观察着(装着网页的还多 WebKit 的两样),系统给它套一层观察用的子类:那一层得在面板类外面。
+  // 观察还登记着、那一层却没了,就是有人直接给窗口对象换了类 —— 对方注销观察时会出错。
   expect(!observersLostTheirSubclass(a), `key-value observers ${JSON.stringify(a.observedKeyPaths)} are registered but the observing subclass is gone: ${JSON.stringify(chain)}`)
   expect(a.nonactivatingPanel === true && (a.styleMask & NONACTIVATING_PANEL) !== 0, `style mask ${a.styleMask} lacks the non-activating bit`)
+  // 页面自己画那块黑底圆角:窗口没有标题栏、不是不透明的、底色全透明。
+  expect(a.borderless === true, `style mask ${a.styleMask} has a title bar`)
+  expect(a.opaque === false && a.backgroundAlpha === 0, `the island window is not see-through (opaque ${a.opaque}, background alpha ${a.backgroundAlpha})`)
   expect(a.canBecomeKey === false, 'canBecomeKeyWindow is true')
   expect(a.canBecomeMain === false, 'canBecomeMainWindow is true')
   expect(a.key === false && a.main === false, 'the island is the key or main window')
@@ -225,6 +237,7 @@ export async function islandAcceptance(driver, section = {}) {
       'switching Spaces and full-screen apps; several displays',
     ] })
   const fail = (stage, sentences) => { for (const sentence of sentences) section.failures.push(`${stage}: ${sentence}`) }
+  let visibleBefore = new Set()
   // 等到原生窗口变成页面要的大小再判;等不到也把最后读到的那一份留在回执里。
   const settle = async (stage, asked) => {
     let last
@@ -236,6 +249,8 @@ export async function islandAcceptance(driver, section = {}) {
     } catch (error) { if (!last) throw error }
     if (last?.ok !== true) { fail(stage, [`native read failed: ${last?.error}`]); return null }
     fail(stage, islandNativeFailures(last.native, asked))
+    const strays = strayWindows(last.native.appkit?.app?.windows, last.native.appkit?.windowNumber, visibleBefore)
+    if (strays.length) fail(stage, [`windows besides the island became visible: ${JSON.stringify(strays)}`])
     return last.native
   }
   // 主窗口里那个真的开关听宿主的 island://status:两个入口要对得上。
@@ -257,6 +272,8 @@ export async function islandAcceptance(driver, section = {}) {
   assert.equal(absent.ok, false, 'The native reader found an island before it was opened')
   const mainBefore = await readMain('before')
   section.before = { status: statusBefore.value, nativeReadError: absent.error, main: mainBefore }
+  visibleBefore = new Set(mainBefore.appkit.app.windows.filter(window => window.visible).map(window => window.number))
+  const numbersBefore = new Set(mainBefore.appkit.app.windows.map(window => window.number))
   const keyUnchanged = (stage, now) => {
     if (now.appkit.key !== mainBefore.appkit.key) fail(stage, [`main window key state changed from ${mainBefore.appkit.key} to ${now.appkit.key}`])
     if (now.appkit.app.keyWindowNumber !== mainBefore.appkit.app.keyWindowNumber) {
@@ -369,7 +386,7 @@ export async function islandAcceptance(driver, section = {}) {
   const gone = await read('island')
   assert.equal(gone.ok, false, 'The native reader still finds an island after it was turned off')
   const mainAfterClose = await readMain('island closed')
-  // 换回原来的类之后才销毁,所以 app 里不该再有面板类的窗口;原来那个窗口号也不该还显示着。
+  // 面板关掉、网页还给 Tauri 的那个窗口之后才销毁,所以 app 里不该再有面板类的窗口;原来那个窗口号也不该还显示着。
   const islandNumber = section.collapsed.native?.appkit?.windowNumber
   const leftover = mainAfterClose.appkit.app.windows.filter(window => window.class.includes(ISLAND_PANEL_CLASS) || (window.number === islandNumber && window.visible))
   if (leftover.length) fail('closed', [`windows left behind: ${JSON.stringify(leftover)}`])
@@ -381,8 +398,11 @@ export async function islandAcceptance(driver, section = {}) {
   if (mainAfterClose.appkit.visible !== true) fail('closed', ['the main window is no longer visible'])
   section.settingsAfterDisable = await readSettings()
   assert.deepEqual(section.settingsAfterDisable, { enabled: false })
+  const strays = strayWindows(mainAfterClose.appkit.app.windows, -1, visibleBefore)
+  if (strays.length) fail('closed', [`windows that were not visible before are visible after the island closed: ${JSON.stringify(strays)}`])
   section.closed = { status: closed.value, nativeReadError: gone.error, mainWindow: keyUnchanged('closed', mainAfterClose),
-    appWindows: mainAfterClose.appkit.app.windows, mainSwitch: await mainSwitch('closed', 'false') }
+    appWindows: mainAfterClose.appkit.app.windows, mainSwitch: await mainSwitch('closed', 'false'),
+    windowsNotThereBefore: mainAfterClose.appkit.app.windows.filter(window => !numbersBefore.has(window.number)) }
   // 主窗口还能用:真的走一遍「更多 → 设置 → 关上」,和这条道开头走过的是同一条路。
   await switchWindow('main')
   await click('.topbar-more > summary')
@@ -413,7 +433,8 @@ export async function islandQuit(driver, result = {}) {
     const receipt = await nativeRead(driver, 'island')
     return receipt?.ok === true && receipt.native.appkit?.visible === true ? receipt.native : null
   })
-  result.openAtQuit = { classChain: shown.appkit.classChain, visible: shown.appkit.visible, frame: shown.appkit.frame }
+  result.openAtQuit = { classChain: shown.appkit.classChain, visible: shown.appkit.visible, frame: shown.appkit.frame,
+    appWindows: shown.appkit.app.windows }
   // 进程可能在这条请求回来之前就走了:连接断掉不算错,只看进程自己的退出结果。
   await switchWindow('main')
   await command('/execute/async', { script: EMIT, args: ['cc-motion-qa-quit', 'quit-like-the-menu'] }).catch(error => { result.quitRequest = String(error.message) })

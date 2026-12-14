@@ -1,6 +1,6 @@
 //! 屏幕顶上的小岛:开关、窗口、和页面之间的那几样(设计稿 docs/superpowers/specs/2026-12-14-island-design.md §5)。
 //!
-//! 原生的那一小块在 `island_native.m`(把窗口换成不激活的面板、读屏幕、报鼠标和最前面的 app),位置怎么算在
+//! 原生的那一小块在 `island_native.m`(建一个不激活的面板、把网页搬进去、读屏幕、报鼠标和最前面的 app),位置怎么算在
 //! `island_geometry.rs`。这里管三件事:这台电脑上开没开(`<app 数据目录>/ui/island-v1.json`,默认关)、窗口的开和关、
 //! 把原生那边报上来的东西变成页面听的事件。只在 macOS 上有;别的系统上开关报「没有」,别的都不做。
 //!
@@ -258,7 +258,7 @@ mod mac {
     }
 
     pub(crate) fn close(app: &AppHandle) {
-        // 先把窗口换回原来的类、停掉监听,再销毁。
+        // 先把网页还给这个窗口、关掉面板、停掉监听,再销毁。
         unsafe { cc_island_release(); }
         *live() = Live::default();
         if let Some(window) = app.get_webview_window(LABEL) { let _ = window.destroy(); }
@@ -324,7 +324,7 @@ pub(crate) async fn set_enabled(app: &AppHandle, enabled: bool) -> Result<Status
     Ok(status(app))
 }
 
-/// 桌面 app 退出前调:把窗口换回原来的类,它自己的收尾才照常跑。
+/// 桌面 app 退出前调:把网页还给 Tauri 的那个窗口、关掉面板,它自己的收尾才照常跑。
 pub(crate) fn shutdown() {
     #[cfg(target_os = "macos")]
     mac::release();

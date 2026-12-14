@@ -12,7 +12,7 @@ import { CUE_HEIGHT, CUE_WIDTH, PANEL_WIDTH, WING_CALM, WING_COUNT, windowSize }
 import { V1, v1 } from '../src/daemon-client.js'
 import {
   CLICK, ISLAND_PANEL_CLASS, NONACTIVATING_PANEL, PAGE_STATE, QA_IDENTIFIER,
-  askedSize, expectedCentre, islandLogLines, islandNativeFailures, islandSettingsPath, newCrashReports, resetIslandSetting,
+  askedSize, expectedCentre, islandLogLines, islandNativeFailures, islandSettingsPath, newCrashReports, resetIslandSetting, strayWindows,
 } from './macmini-embedded-island.mjs'
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -24,7 +24,8 @@ const screen = { frame: { x: 0, y: 0, width: 1920, height: 1080 }, visibleFrame:
 const good = (over = {}) => ({ appkit: {
   classChain: ['NSKVONotifying_CCIslandPanel', ISLAND_PANEL_CLASS, 'NSPanel', 'NSWindow', 'NSResponder', 'NSObject'], isPanel: true,
   keyValueObserved: true, observedKeyPaths: ['contentLayoutRect', 'titlebarAppearsTransparent'],
-  styleMask: NONACTIVATING_PANEL, nonactivatingPanel: true, canBecomeKey: false, canBecomeMain: false, key: false, main: false,
+  styleMask: NONACTIVATING_PANEL, nonactivatingPanel: true, borderless: true, opaque: false, backgroundAlpha: 0,
+  canBecomeKey: false, canBecomeMain: false, key: false, main: false,
   level: 26, levels: { normal: 0, floating: 3, mainMenu: 24, status: 25, popUpMenu: 101 }, visible: true, windowNumber: 41,
   frame: { x: 892, y: 1055, width: 136, height: 25 }, screen, collectionBehavior: 337, canJoinAllSpaces: true, fullScreenAuxiliary: true,
   hidesOnDeactivate: false, hasShadow: false, movable: false, trackingAreas: 1, app: { keyWindowNumber: 40 }, ...over,
@@ -42,10 +43,14 @@ test('a non-activating panel that hugs the screen top, centred, at the asked siz
     expect(failures[0]).toContain(sentence)
   }
   one({ classChain: ['TaoWindow', 'NSPanel', 'NSWindow'] }, `no ${ISLAND_PANEL_CLASS}`)
-  // 换类时把观察用的那层子类换掉了:观察还登记着,类链上却没有那一层。
+  // 有人直接给窗口对象换了类,把观察用的那层子类换掉了:观察还登记着,类链上却没有那一层。
   one({ classChain: [ISLAND_PANEL_CLASS, 'NSPanel', 'NSWindow'], keyValueObserved: false }, 'the observing subclass is gone')
   one({ styleMask: 0 }, 'lacks the non-activating bit')
   one({ nonactivatingPanel: false }, 'lacks the non-activating bit')
+  one({ borderless: false }, 'has a title bar')
+  one({ opaque: true }, 'not see-through')
+  one({ backgroundAlpha: 1 }, 'not see-through')
+  one({ backgroundAlpha: undefined }, 'not see-through')
   one({ canBecomeKey: true }, 'canBecomeKeyWindow is true')
   one({ canBecomeMain: true }, 'canBecomeMainWindow is true')
   one({ key: true }, 'is the key or main window')
@@ -61,11 +66,22 @@ test('a non-activating panel that hugs the screen top, centred, at the asked siz
   one({ frame: { x: 892, y: 1030, width: 136, height: 25 } }, 'is not the screen top 1080')
   one({ frame: { x: 890, y: 1055, width: 136, height: 25 } }, 'centre 958 is not 960')
   one({ screen: null }, 'on no screen')
-  // 普通窗口(换类没成)一条都过不了:不是面板、没有面板类。
+  // 普通窗口(网页没搬进面板)过不了:不是面板、没有面板类。
   expect(islandNativeFailures(good({ classChain: ['TaoWindow', 'NSWindow'], isPanel: false }), asked)).toHaveLength(2)
   expect(islandNativeFailures({ appkit: null }, asked)).toEqual(['no AppKit facts for the island window'])
   expect(islandNativeFailures({ appkit: { error: 'boom' } }, asked)).toEqual(['AppKit facts failed: boom'])
   expect(islandNativeFailures(undefined, asked)).toEqual(['no AppKit facts for the island window'])
+})
+
+test('only windows that became visible while the island is open, other than the island itself, are strays', () => {
+  const windows = [{ number: 40, visible: true, class: 'NSKVONotifying_TaoWindow' }, { number: 41, visible: true, class: 'NSKVONotifying_CCIslandPanel' },
+    { number: 42, visible: false, class: 'NSKVONotifying_TaoWindow' }]
+  expect(strayWindows(windows, 41, new Set([40]))).toEqual([])
+  // Tauri 给小岛建的那个窗口露了面。
+  expect(strayWindows([...windows.slice(0, 2), { ...windows[2], visible: true }], 41, new Set([40]))).toEqual([{ ...windows[2], visible: true }])
+  // 关掉以后面板还显示着。
+  expect(strayWindows(windows, -1, new Set([40]))).toEqual([windows[1]])
+  expect(strayWindows(undefined, 41, new Set())).toEqual([])
 })
 
 test('the island centres on the notch when the screen has one, on the screen otherwise', () => {
@@ -109,21 +125,32 @@ test('the receipt keeps what the QA application said about the island, and its l
   } finally { await fs.rm(output, { recursive: true, force: true }) }
 })
 
-// 2026-12-14 homebot 第一次真窗口验收:island_set_enabled(true) 回「the island window could not become a non-activating panel」,
-// 主窗口的类是 NSKVONotifying_TaoWindow。装着网页的窗口都被 WebKit 键值观察着,原来的「套着观察子类就不换」等于永远不换。
-// 真正的红/绿在测试机那一趟(换类成不成、关掉和退出崩不崩);这里守住写法:换类只有一处,而且是在内容请出窗口之后。
-test('the island changes its window class only while the web content is out of the window, on the way in and on the way back', () => {
+// 2026-12-14 homebot 头两次真窗口验收:island_set_enabled(true) 都回「the island window could not become a non-activating panel」。
+// 原来的做法是拿 Tauri 的窗口对象换成面板类,见到键值观察用的那层子类就不换;可那一层永远在 —— 主窗口的类是
+// NSKVONotifying_TaoWindow,把网页请出窗口以后也还在(系统自己观察着标题栏和底色那几样)。所以小岛改成自己建一个面板、
+// 把网页搬进去。真正的红/绿在测试机那一趟;这里守住写法:不再给任何对象换类,面板建的时候就带着「不激活」,网页有去有回。
+test('the island is a panel of its own that borrows the web content, and gives it back before it closes', () => {
   const native = code(source('../src-tauri/src/island_native.m'))
-  expect(native.match(/object_setClass\(/g)).toHaveLength(1)
-  const helper = native.slice(native.indexOf('static Class cc_island_swap_class('), native.indexOf('bool cc_island_adopt('))
-  const order = ['window.contentView = [[NSView alloc] initWithFrame:NSZeroRect]',
-    'object_getClass(window) == [window class] ? object_setClass(window, target) : Nil', 'window.contentView = content'].map(text => helper.indexOf(text))
-  expect(order.every(index => index > -1), helper).toBe(true)
-  expect(order).toEqual([...order].sort((a, b) => a - b))
-  expect(native.match(/cc_island_swap_class\(window, /g)).toHaveLength(2)
-  expect(native).toContain('Class original = cc_island_swap_class(window, CCIslandPanel.class);')
-  expect(native).toContain('if (!cc_island_swap_class(window, islandOriginalClass))')
-  expect(native).not.toContain('if (object_getClass(window) != [window class]) return;')
+  for (const forbidden of [/object_setClass/, /objc\/runtime\.h/, /class_getInstanceSize/, /_setPreventsActivation/, /methodForSelector/, /NSSelectorFromString/]) {
+    expect(native, String(forbidden)).not.toMatch(forbidden)
+  }
+  const adopt = native.slice(native.indexOf('bool cc_island_adopt('), native.indexOf('void cc_island_release('))
+  const release = native.slice(native.indexOf('void cc_island_release('))
+  const inOrder = (text, parts) => {
+    const at = parts.map(part => text.indexOf(part))
+    expect(at.every(index => index > -1), JSON.stringify(parts.filter((_, index) => at[index] < 0))).toBe(true)
+    expect(at).toEqual([...at].sort((x, y) => x - y))
+  }
+  inOrder(adopt, ['NSView *content = host.contentView;', '[[CCIslandPanel alloc] initWithContentRect:host.frame',
+    'styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel', 'panel.opaque = NO;', 'panel.backgroundColor = NSColor.clearColor;',
+    'panel.level = NSMainMenuWindowLevel + 2;', 'host.contentView = [[NSView alloc] initWithFrame:NSZeroRect];', 'panel.contentView = content;',
+    'islandWindow = window;', 'addTrackingArea:islandTrackingArea'])
+  inOrder(release, ['cc_island_stop_watching();', 'NSView *content = panel.contentView;', 'panel.contentView = [[NSView alloc] initWithFrame:NSZeroRect];',
+    'host.contentView = content;', '[panel close];', 'islandWindow = nil;'])
+  // Tauri 的那个窗口从头到尾不显示:这个文件里显示窗口只有一处,显示的是面板。
+  expect(native.match(/orderFront|makeKeyAndOrderFront|orderOut/g)).toEqual(['orderFront'])
+  expect(native).toContain('[islandWindow orderFrontRegardless];')
+  expect(native).toMatch(/@interface CCIslandPanel : NSPanel[\s\S]*?- \(BOOL\)canBecomeKeyWindow \{ return NO; \}\s*- \(BOOL\)canBecomeMainWindow \{ return NO; \}/)
 })
 
 test('resetting the remembered switch touches only the QA application file, and never creates one', async () => {

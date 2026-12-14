@@ -1,13 +1,20 @@
 // 屏幕顶上的小岛:macOS 原生的那一小块(设计稿 docs/superpowers/specs/2026-12-14-island-design.md §5)。
 //
-// Tauri 的窗口是普通窗口:一点它,Tendhearth CC 就变成最前面的 app,正在打字的终端丢键盘。小岛不许这样,所以窗口建好以后
-// 在这里把它换成一个「不激活」的面板:点它不换前台 app,也不拿键盘。别的都很薄:读屏幕(有没有刘海、顶上那一条多高)、
-// 放窗口、把鼠标位置和最前面的 app 报给 Rust(src/island.rs)。算不算「在小岛上」由 Rust 那边判,这里不做判断。
+// Tauri 的窗口是普通窗口:一点它,Tendhearth CC 就变成最前面的 app,正在打字的终端丢键盘。小岛不许这样,所以屏幕上
+// 看到的那一块是这里另建的一个「不激活」的面板:点它不换前台 app,也不拿键盘。Tauri 建的那个窗口一直不显示,
+// 只是网页在 Tauri 那边的户口;网页连同它外面那层视图搬进面板,收尾时再还回去。别的都很薄:读屏幕(有没有刘海、
+// 顶上那一条多高)、放窗口、把鼠标位置和最前面的 app 报给 Rust(src/island.rs)。算不算「在小岛上」由 Rust 那边判。
 // 这几样读的都是系统现成的状态,不需要辅助功能、屏幕录制之类的权限。
+//
+// 为什么不拿 Tauri 的窗口对象直接换成面板类(2026-12-14 以前的做法):被键值观察的对象已经套着一层观察用的子类,
+// 套着那一层换类,对方日后注销观察时会出错,所以原来的代码见到那一层就不换。可是 Tauri 建的窗口从建出来起就被观察着:
+// 那天在测试机上第一次开真窗口,主窗口的类是 NSKVONotifying_TaoWindow,被观察的有 backgroundColor、opaque、
+// contentLayoutRect、titlebarAppearsTransparent 等十几项(系统自己的视图和 WebKit 都在看);小岛那个还没显示过的窗口,
+// 把网页请出去以后那一层也还在。换类一次也没成,island_set_enabled 回的是「could not become a non-activating panel」。
+// 自己建的面板从一开始就是面板,没有这回事;「不激活」这个样式也本来就该在建面板的时候给。
 //
 // 所有函数都可以从任何线程调:不在主线程就同步切过去。回调(cc_island_pointer 等)都在主线程上发。
 #import <AppKit/AppKit.h>
-#import <objc/runtime.h>
 
 // Rust 那一侧实现(src/island.rs)。
 extern bool cc_island_pointer(double x, double y); // 鼠标此刻的位置(AppKit 全局坐标);返回它算不算在小岛上
@@ -45,8 +52,8 @@ static void cc_island_report_pointer(void);
 - (void)mouseMoved:(NSEvent *)event { cc_island_report_pointer(); }
 @end
 
-static __weak NSWindow *islandWindow;
-static Class islandOriginalClass;
+static NSWindow *islandWindow;        // 我们建的面板:屏幕上看到的那一块
+static __weak NSWindow *islandHost;   // Tauri 建的那个窗口:不显示,收尾时把网页还给它
 static CCIslandTracker *islandTracker;
 static NSTrackingArea *islandTrackingArea;
 static NSTimer *islandWatch;
@@ -148,58 +155,43 @@ static void cc_island_stop_watching(void) {
     islandScreenObserver = nil;
 }
 
-// 给窗口换类。返回换之前的类;没换成返回 Nil。
-//
-// 装着网页的窗口,系统都已经给它套了一层「键值观察」用的子类:WKWebView 一进窗口,WebKit 就观察这个窗口
-// (contentLayoutRect、titlebarAppearsTransparent)。套着那一层直接换类,观察登记在原来的类名下就对不上了,
-// WebKit 收尾注销时会抛异常。所以先把内容请出窗口(WebKit 随即注销,窗口回到它自己的类),换完再放回去
-// (WebKit 重新登记,这回套在换好的类外面)。内容请走以后还套着那一层 ⇒ 另有别人在观察这个窗口:不换。
-// 2026-12-14 以前这里是「套着就不换」。Tauri 的窗口建出来就装着网页、已经套着那一层,所以换不成:
-// 那天在测试机上第一次开真窗口,island_set_enabled 回的就是「could not become a non-activating panel」。
-static Class cc_island_swap_class(NSWindow *window, Class target) {
-    NSView *content = window.contentView;
-    if (content) window.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
-    Class previous = object_getClass(window) == [window class] ? object_setClass(window, target) : Nil;
-    if (content) window.contentView = content;
-    return previous;
-}
-
-// 把 Tauri 建好的窗口换成不激活的面板,并开始听鼠标、最前面的 app、屏幕变化。窗口此时还没显示。
+// 建一个不激活的面板,把 Tauri 建好的那个窗口里的网页搬进去,并开始听鼠标、最前面的 app、屏幕变化。面板此时还没显示。
 bool cc_island_adopt(void *ns_window) {
     if (!ns_window) return false;
     __block bool ok = false;
     cc_island_on_main(^{
-        NSWindow *window = (__bridge NSWindow *)ns_window;
-        if (![window isKindOfClass:NSWindow.class] || islandWindow) return;
-        // 换类只换「它是谁」,不许动到原来那个类自己多出来的存储(Tauri 的窗口类带着自己的字段,排在 NSWindow 之后)。
-        // NSPanel 比 NSWindow 没有多出字段时才换;哪天系统变了就不换,宁可没有小岛。
-        if (class_getInstanceSize(CCIslandPanel.class) != class_getInstanceSize(NSWindow.class)) {
-            NSLog(@"island: NSPanel and NSWindow differ in size on this system; the window was left as it is");
+        NSWindow *host = (__bridge NSWindow *)ns_window;
+        if (![host isKindOfClass:NSWindow.class] || islandWindow) return;
+        NSView *content = host.contentView;
+        if (!content) {
+            NSLog(@"island: the window Tauri built has no content view to move into the panel");
             return;
         }
-        Class original = cc_island_swap_class(window, CCIslandPanel.class);
-        if (!original) {
-            NSLog(@"island: the window is still key-value observed with its content removed; its class was left as it is. %@", (__bridge id)window.observationInfo);
-            return;
-        }
-        islandOriginalClass = original;
-        window.styleMask |= NSWindowStyleMaskNonactivatingPanel;
-        // 样式是建好以后才加上的,窗口服务器那边「点它不激活 app」的标记不一定跟着改;系统自己用来改这个标记的方法在就调一下。
-        SEL prevents = NSSelectorFromString(@"_setPreventsActivation:");
-        if ([window respondsToSelector:prevents]) ((void (*)(id, SEL, BOOL))[window methodForSelector:prevents])(window, prevents, YES);
-        NSPanel *panel = (NSPanel *)window;
+        // 「不激活」这个样式只对面板有效,而且要建的时候就给。大小先和 Tauri 的窗口一样,搬过来的内容不用变形。
+        CCIslandPanel *panel = [[CCIslandPanel alloc] initWithContentRect:host.frame
+            styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+        panel.releasedWhenClosed = NO;
+        panel.title = host.title;
+        // 页面自己画那块黑底圆角,窗口本身是透明的。
+        panel.opaque = NO;
+        panel.backgroundColor = NSColor.clearColor;
         panel.floatingPanel = YES;
         panel.becomesKeyOnlyIfNeeded = YES;
         panel.hidesOnDeactivate = NO;
         // 菜单栏之上(刘海两侧就是菜单栏),系统自己的弹出菜单之下。
-        window.level = NSMainMenuWindowLevel + 2;
-        window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary
+        panel.level = NSMainMenuWindowLevel + 2;
+        panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary
             | NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
-        window.hasShadow = NO;
-        window.movable = NO;
-        window.movableByWindowBackground = NO;
-        window.excludedFromWindowsMenu = YES;
-        window.animationBehavior = NSWindowAnimationBehaviorNone;
+        panel.hasShadow = NO;
+        panel.movable = NO;
+        panel.movableByWindowBackground = NO;
+        panel.excludedFromWindowsMenu = YES;
+        panel.animationBehavior = NSWindowAnimationBehaviorNone;
+        // 网页连同它外面那层视图搬进面板;Tauri 的窗口留一个空视图,一直不显示。
+        host.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
+        panel.contentView = content;
+        NSWindow *window = panel;
+        islandHost = host;
         islandWindow = window;
 
         islandTracker = [CCIslandTracker new];
@@ -221,18 +213,19 @@ bool cc_island_adopt(void *ns_window) {
     return ok;
 }
 
-// 关窗口之前调:停掉表和监听,把窗口换回原来的类(它自己的收尾才会照常跑)。
+// 关窗口之前调:停掉表和监听,把网页还给 Tauri 的那个窗口(它自己的收尾才会照常跑),关掉面板。
 void cc_island_release(void) {
     cc_island_on_main(^{
         cc_island_stop_watching();
-        NSWindow *window = islandWindow;
-        if (window && islandOriginalClass) {
-            window.styleMask &= ~NSWindowStyleMaskNonactivatingPanel;
-            // 换不回去(这期间另有别人观察了这个窗口)就留着面板类:硬换回去,对方注销观察时会抛异常。
-            // 留着的代价是 Tauri 那个类自己的收尾不跑(它记的那点状态不释放),窗口本身照样销毁。
-            if (!cc_island_swap_class(window, islandOriginalClass)) NSLog(@"island: the window is key-value observed by someone else; it keeps the panel class until it is destroyed");
+        NSWindow *panel = islandWindow;
+        NSWindow *host = islandHost;
+        if (panel) {
+            NSView *content = panel.contentView;
+            panel.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
+            if (host && content) host.contentView = content;
+            [panel close];
         }
         islandWindow = nil;
-        islandOriginalClass = Nil;
+        islandHost = nil;
     });
 }

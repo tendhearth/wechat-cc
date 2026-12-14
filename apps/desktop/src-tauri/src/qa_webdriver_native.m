@@ -67,8 +67,9 @@ static NSDictionary *cc_qa_app(void) {
     };
 }
 
-// Which key paths of this window are key-value observed right now (WebKit observes the window of every web view).
-// An observed object carries a system-made subclass, which matters to anything that changes a window's class.
+// Which key paths of this window are key-value observed right now. AppKit's own views and WebKit observe the windows
+// Tauri builds (background, title bar, content layout), so those windows carry the system-made observing subclass
+// and their class cannot be swapped for another one, which is why the island is a panel of its own.
 static NSArray *cc_qa_observed_key_paths(NSWindow *window) {
     void *info = window.observationInfo;
     if (!info) return @[];
@@ -80,6 +81,16 @@ static NSArray *cc_qa_observed_key_paths(NSWindow *window) {
         [paths addObject:[text substringWithRange:[match rangeAtIndex:1]]];
     }
     return paths;
+}
+
+// Some colours (patterns) have no alpha to read and raise instead; that must not cost the rest of the facts.
+static id cc_qa_background_alpha(NSWindow *window) {
+    @try {
+        NSColor *colour = window.backgroundColor;
+        return colour ? @(colour.alphaComponent) : (id)NSNull.null;
+    } @catch (NSException *exception) {
+        return NSNull.null;
+    }
 }
 
 static NSDictionary *cc_qa_facts(NSWindow *window) {
@@ -121,6 +132,9 @@ static NSDictionary *cc_qa_facts(NSWindow *window) {
     out[@"hidesOnDeactivate"] = cc_qa_bool(window.hidesOnDeactivate);
     out[@"hasShadow"] = cc_qa_bool(window.hasShadow);
     out[@"opaque"] = cc_qa_bool(window.isOpaque);
+    // 0 for a window whose page draws its own shape on a clear background.
+    out[@"backgroundAlpha"] = cc_qa_background_alpha(window);
+    out[@"contentViewClass"] = cc_qa_or_null(window.contentView ? NSStringFromClass(object_getClass(window.contentView)) : nil);
     out[@"movable"] = cc_qa_bool(window.isMovable);
     out[@"ignoresMouseEvents"] = cc_qa_bool(window.ignoresMouseEvents);
     out[@"alpha"] = @(window.alphaValue);
@@ -131,7 +145,8 @@ static NSDictionary *cc_qa_facts(NSWindow *window) {
         out[@"floatingPanel"] = cc_qa_bool(panel.isFloatingPanel);
         out[@"becomesKeyOnlyIfNeeded"] = cc_qa_bool(panel.becomesKeyOnlyIfNeeded);
     }
-    // Whether this macOS has the setter the island uses to tell the window server "a click here does not activate the app".
+    // Whether this macOS has the private setter for "a click here does not activate the app". The island does not call it:
+    // its panel is created with the non-activating style. Kept as a fact about the system.
     out[@"hasPreventsActivationSetter"] = cc_qa_bool([window respondsToSelector:NSSelectorFromString(@"_setPreventsActivation:")]);
     // The topmost window (of any app) at this window's centre, as the window server orders them. On a locked console
     // that is the lock screen, so a caller can only use it when the console is unlocked.
