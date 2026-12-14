@@ -29,7 +29,10 @@ wrangler 会在 `apps/relay/.wrangler/` 留临时目录,已在 `.gitignore`。
 - dev 推了 `apps/relay/**`、`packages/protocol/**` 或 `relay/pset.src.html` ⇒ `Relay deploy` 工作流自动部署 **staging**(环境 `relay-staging`)。
 - 生产:GitHub Actions → Relay deploy → Run workflow → `target: production` → 在 `relay-production` 环境批准。
 - 部署前跑 typecheck + 单测;部署后轮询 `https://<host>/healthz`,直到返回的 `version` 等于本次提交前 8 位(`RELAY_VERSION`)。
-- 回滚:`cd apps/relay && bunx wrangler rollback --env production`。
+- 回滚:GitHub Actions → Relay deploy → Run workflow → `target: production`、`action: rollback` → 在 `relay-production` 环境批准。它不构建、不跑测试,让 Cloudflare 把流量切回最新版本的前一个版本(要指定版本就填 `version`,版本 id 在那次部署的日志里),然后等 `/healthz` 正常、且 `version` 确实换了才算成。和部署过同一道审批,所以能批准上线的人就能回滚,不用找一台登录过 Cloudflare 的电脑。
+  - 在登录过 Cloudflare 的电脑上也可以手敲:`cd apps/relay && bunx wrangler rollback --env production`。
+  - `wrangler.toml` 的 `[[migrations]]`(Durable Object 迁移)变过的两个版本之间换不回去,wrangler 会直接拒绝;改迁移的那次上线没有这条退路。
+  - 同一个提交部署过两次时,换回去以后 `version` 不变,工作流的最后一步会红;这时以 wrangler 那一步的输出为准。
 - 手动部署一律带 `--env staging` / `--env production`。`wrangler.toml` 顶层 `name` 是 `wechat-cc-relay-dev`,不带 `--env` 的裸 `wrangler deploy` 只会建出一个无路由的 dev worker,覆盖不了生产。
 - **按 IP 限速(Worker 内,随部署生效,不用手动配)**:spec §6「按 IP 限制连接尝试」落在 Worker 里——Workers Rate Limiting 绑定 `IP_LIMIT`(`wrangler.toml` 的 `ratelimits`,staging `namespace_id = "1101"`、production `"1001"`,各自计数),按 `CF-Connecting-IP` 计 **60 次 / 10 秒**,只管 `/v2/` 路径;超了回 **429** + `Retry-After: 10` + `{"error":"rate_limited"}`。代码 `apps/relay/src/ip-limit.ts`。房间里的限额只管已知 id 的单个房间,挡不住一个 IP 狂开连接 / 扫 id,这一层就是补这个的。
   - 不记 IP、不记 `?id=`(spec §7):超限只打一个不带标识的 Analytics 计数 `ip_rate_limited`。
