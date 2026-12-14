@@ -48,7 +48,7 @@ async function open(page: Page, shimUrl: string, sessions: Row[], query = 'notch
 
 const shot = async (page: Page, name: string) => {
   const out = process.env.WECHAT_CC_DESIGN_SHOTS
-  // 展开时列表有一小段淡入;截图等它走完,不然同一个状态每次截出来深浅不一样
+  // 展开时列表有一小段动画(往下落 3 像素);截图不带动画,不然同一个状态每次截出来差一点
   if (out) await page.screenshot({ path: join(out, `island-${name}.png`), animations: 'disabled' })
 }
 

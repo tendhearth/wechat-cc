@@ -176,6 +176,17 @@ export const PAGE_STATE = `
       note: node.querySelector('.island-row-note')?.textContent ?? null,
       hover: node.querySelector('.island-row-main')?.getAttribute('data-hover') ?? null })),
     footer: root.querySelector('.island-footer-count')?.textContent ?? null,
+    // 第一行实际画出来有多不透明:从它一路乘到最外层。字在页面里、画出来却是透明的,这里是 0。
+    painted: (() => {
+      const row = root.querySelector('.island-row-main');
+      if (!row) return null;
+      let opacity = 1;
+      for (let node = row; node && node !== document.documentElement; node = node.parentElement) {
+        const own = Number.parseFloat(getComputedStyle(node).opacity);
+        if (Number.isFinite(own)) opacity *= own;
+      }
+      return { opacity, pageVisibility: document.visibilityState };
+    })(),
     vars: { notch: px('--island-notch'), bar: px('--island-bar'), wing: px('--island-wing'), panel: px('--island-panel'),
       panelWidth: px('--island-panel-width'), cueWidth: px('--island-cue-width'), cueHeight: px('--island-cue') },
     viewport: { width: innerWidth, height: innerHeight },
@@ -359,6 +370,14 @@ export async function islandAcceptance(driver, section = {}) {
   assert(section.expanded.asked.height > section.collapsed.asked.height && section.expanded.asked.width > section.collapsed.asked.width,
     'The expanded size is not larger than the collapsed size')
   section.expanded.native = await settle('expanded', section.expanded.asked)
+  // 列表不光要在页面里,还得画得出来。页面被系统当成不可见时动画不走(锁屏下就是这样),从透明开始的动画会让它一直是空的。
+  await switchWindow('island')
+  const painted = await until('Island list painted', async () => {
+    const state = await page()
+    return state?.painted?.opacity === 1 ? state.painted : null
+  }, 3000).catch(async () => (await page())?.painted ?? null)
+  section.expanded.painted = painted
+  assert.equal(painted?.opacity, 1, `The expanded list is in the page but not painted: ${JSON.stringify(painted)}`)
   section.expanded.mainWindow = keyUnchanged('expanded', await readMain('island expanded'))
   // 鼠标底下那一行的底色:宿主报位置,页面自己标。这里只记下来,不当成原生鼠标的证据。
   await switchWindow('island')

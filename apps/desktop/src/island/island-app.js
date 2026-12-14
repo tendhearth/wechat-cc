@@ -57,7 +57,7 @@ export function mountIsland({ root, feed, host, focus, now = () => Date.now(), s
   const countEl = /** @type {HTMLElement} */ (root.querySelector('#island-count'))
   const cueEl = /** @type {HTMLElement} */ (root.querySelector('#island-cue'))
   const panel = /** @type {HTMLElement} */ (root.querySelector('#island-panel'))
-  // 列表每次重画都换掉里面的元素;外面这一层不换,展开时的淡入挂在它身上,才不会每重画一次就再闪一下。
+  // 列表每次重画都换掉里面的元素;外面这一层不换,展开时那一小段动画挂在它身上,才不会每重画一次就再动一下。
   const panelBody = /** @type {HTMLElement} */ (panel.querySelector('.island-panel-body'))
 
   /** undefined = 还没拿到过;null = 联系不上。 @type {IslandSession[] | null | undefined} */ let rows

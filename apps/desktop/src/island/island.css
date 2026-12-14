@@ -45,9 +45,11 @@ button { font: inherit; }
 .island-panel { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; padding: 0 8px 8px; background: var(--island-black); border-radius: 0 0 18px 18px; overflow: hidden; }
 .island-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; }
 .island-list::-webkit-scrollbar { display: none; }
-/* 淡入只在展开那一下:挂在不随重画更换的这一层上(列表里的元素每次重画都是新的,挂在它们身上会每画一次闪一次)。 */
+/* 展开那一下只往下落 3 像素,不从透明开始。页面被系统当成不可见时(锁屏、窗口还没露面)动画是不走的,会停在第一帧;
+   第一帧要是透明的,列表就一直是空的 —— 2026-12-14 测试机锁屏下的真窗口快照就是黑黑的一块,字都在页面里,画出来是透明的。
+   挂在不随重画更换的这一层上(列表里的元素每次重画都是新的,挂在它们身上会每画一次动一次)。 */
 .island-panel-body { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; animation: island-open 140ms ease-out both; }
-@keyframes island-open { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+@keyframes island-open { from { transform: translateY(-3px); } to { transform: none; } }
 
 .island-group { display: flex; align-items: flex-end; height: var(--island-group); margin: 0; padding: 0 8px 5px; font-size: 11px; font-weight: 400; line-height: 1; color: var(--island-soft); }
 .island-group[data-group="waiting"] { color: var(--th-warn); }
