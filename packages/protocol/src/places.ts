@@ -58,7 +58,8 @@ export const Place = z.object({
   /** line 那件事现在的状态(端上查 STATUS_TABLE 出词);line 为 null 时也为 null。 */
   status: z.enum(STATUS_KEYS).nullable(),
   waiting: PlaceWaiting.nullable(),
-  recap: SessionRecap.optional(),
+  /** 小结属于一次会话；旧 daemon 的小结只有文字和时间。 */
+  recap: SessionRecap.extend({ sessionId: z.string().min(1).optional() }).optional(),
   /** 有至少一件在干。 */
   moving: z.boolean(),
   /** 带回来了、哪一端都还没看过。 */
@@ -87,6 +88,7 @@ export const LabsResponse = LabsRequest.extend({ ok: z.literal(true) })
 export type LabsRequestT = z.infer<typeof LabsRequest>
 
 export const PlacesResponse = z.object({
+  standingGoals: z.literal(true).optional(),
   places: z.array(Place),
   hidden: z.array(Place.pick({ key: true, name: true })).optional(),
   version: z.string(),

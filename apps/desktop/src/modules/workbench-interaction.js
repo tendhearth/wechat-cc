@@ -1,4 +1,5 @@
 // @ts-check
+import {permissionControlId} from './workbench-permission-focus.js'
 import {executionSignature} from './workbench-execution.js'
 /** @typedef {import('./workbench-execution.js').ExecutionChoice} ExecutionChoice */
 import {attachmentSignature,renderMessageAttachments} from './workbench-attachments.js'
@@ -184,7 +185,7 @@ export function renderWorkbenchQuestions(taskId, requests, interactions) {
   if (!own.length) return ''
   return `<section class="wb-questions" aria-label="等待回答的问题"><header><h3>有问题想问你</h3><span>${own.length} 项</span></header>${own.map(request => {
     const state = interactions?.questionState(taskId, request.id), draft = interactions?.getDraft(taskId, request.id) ?? {}
-    return `<form class="wb-question-form" data-action="answer-question" data-owner-task="${escape(taskId)}" data-request-id="${escape(request.id)}">${request.questions.map(question => {
+    return `<form class="wb-question-form" id="${permissionControlId(taskId,request.id,'question')}" tabindex="-1" data-action="answer-question" data-owner-task="${escape(taskId)}" data-request-id="${escape(request.id)}">${request.questions.map(question => {
       const id = fieldId(request.id, question.id), value = draft[question.id]
       const other = question.allowOther !== false || !question.options.length
       return `<fieldset data-question-id="${escape(question.id)}"><legend><span>${escape(question.header)}</span>${escape(question.question)}</legend>${question.multiSelect ? '<small>可选择多项</small>' : ''}<div class="wb-question-options">${question.options.map((option, index) => `<label for="${escape(id)}-${index}"><input id="${escape(id)}-${index}" name="${escape(id)}" type="${question.multiSelect ? 'checkbox' : 'radio'}" value="${escape(option.label)}"${value?.selected.includes(option.label) ? ' checked' : ''}><span>${escape(option.label)}${option.description ? `<small>${escape(option.description)}</small>` : ''}</span></label>`).join('')}</div>${other ? `<label class="wb-question-other" for="${escape(id)}-other">${question.options.length ? question.multiSelect ? '也可以补充' : '或自行填写（填写后使用这段回答）' : '你的回答'}<textarea id="${escape(id)}-other" data-question-other rows="2" maxlength="4000">${escape(value?.other ?? '')}</textarea></label>` : ''}</fieldset>`

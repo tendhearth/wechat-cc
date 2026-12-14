@@ -1,3 +1,4 @@
+import { GoalListSchema, StandingGoalSchema } from './standing-goals'
 import { TerminalLocationSchema, terminalLocationWire } from './terminal-location'
 import { permissionCwdWire, permissionDisplayWire } from './permission-display'
 import { NotebookDeleteRequest, NotebookDeleteResponse, NotebookDeletionsResponse, NotebookChatReadRequest, NotebookChatReadResponse, NotebookJotRequest, NotebookJotResponse, NotebookPageResponse, NotebookUnseenResponse, NotebookSeenRequest, NotebookSeenResponse, NotebookPaperRequest, NotebookPaperResponse, NotebookStrikeRequest, NotebookStrikeResponse, NotebookWriteRequest, NotebookWriteResponse } from './notebook'
@@ -94,6 +95,13 @@ export const HealthResponse = z.object({
     // 完全磁盘访问(2026-10-04):null = 非 macOS / 说不清;false 时后台 wxvault 同步暂停。
     full_disk_access: z.boolean().nullable().optional(),
     fda_hint: z.string().optional(),
+  }).optional(),
+  // 屏幕录制(2026-12-08,设置时权限):只读缓存,从不弹框。老 daemon 没有。
+  screen_access: z.object({
+    state: z.enum(['granted', 'denied', 'pending', 'unsupported']),
+    runtime: z.enum(['app', 'source', 'unsupported']),
+    settings_url: z.string(),
+    hint: z.string(),
   }).optional(),
   // 启动时实际加载的插件(2026-09-30)。null = bootstrap 还在接线;老 daemon 没有这个字段。
   plugins: z.object({
@@ -1742,6 +1750,11 @@ export const DaemonSessionsReleaseResponse = z.object({
 export const DaemonModelGetResponse = z.object({
   provider: z.string(), model: z.string().nullable(),
   catalog: EntryModelCatalog.optional(), cliLabel: z.string().optional(), canClear: z.literal(false).optional(),
+  providers: z.array(z.string()).optional(), manual: z.literal(true).optional(),
+  scope: z.enum(['conversation', 'owner-provider']).optional(), chatId: z.string().optional(),
+  providerModel: z.string().nullable().optional(),
+  defaultSource: z.literal('CODEX_MODEL').optional(), defaultModel: z.string().optional(),
+  change: z.union([z.object({ pending: z.literal(true) }), z.object({ error: z.literal('model_resume_clear_failed') })]).optional(),
 })
 
 // ── POST /v1/model ──
@@ -1749,9 +1762,10 @@ export const DaemonModelSetResponse = z.object({
   ok: z.literal(true),
   provider: z.string(),
   model: z.string().nullable(),
-  released: z.number(),
-  forgotten: z.number(),
-})
+}).and(z.union([
+  z.object({ pending: z.literal(true) }),
+  z.object({ released: z.number(), forgotten: z.number() }),
+]))
 
 // ── POST /v1/daemon/restart ──
 export const DaemonRestartResponse = z.object({ ok: z.literal(true), restarting: z.literal(true) })
@@ -2366,6 +2380,36 @@ export const SocialIntroOffersResponse = z.object({
   })),
 })
 
+// ══ 设置时的系统权限(daemon/setup-permissions,设计稿 2026-12-07-hub-watchdog-and-screen-design §3)══
+// 和下面的「待批」(工具调用批准)不是一回事:这里是 macOS 给 Tendhearth CC 的权限(屏幕录制、文件夹),只在设置时请求。
+export const SETUP_PERMISSION_ITEMS = ['screen', 'documents', 'desktop', 'downloads'] as const
+export const SetupPermissionItem = z.enum(SETUP_PERMISSION_ITEMS)
+export type SetupPermissionItemT = z.infer<typeof SetupPermissionItem>
+/** granted 已允许;denied 被拒(文件夹能分辨);pending 待授权(没问过、或问了没人点);unsupported 这台电脑用不上。 */
+export const SetupPermissionState = z.enum(['granted', 'denied', 'pending', 'unsupported'])
+export type SetupPermissionStateT = z.infer<typeof SetupPermissionState>
+export const SetupPermissionEntry = z.object({ state: SetupPermissionState, requestedAt: z.string().optional(), checkedAt: z.string().optional() }).strict()
+/** app:签名的 Tendhearth CC;source:源码版(权限会记在运行时上,不提供设置步骤);unsupported:非 macOS。 */
+export const SetupPermissionsRuntime = z.enum(['app', 'source', 'unsupported'])
+export const SetupPermissionsView = z.object({
+  ok: z.literal(true),
+  runtime: SetupPermissionsRuntime,
+  items: z.object({ screen: SetupPermissionEntry, documents: SetupPermissionEntry, desktop: SetupPermissionEntry, downloads: SetupPermissionEntry }).strict(),
+  settingsUrls: z.object({ screen: z.string(), folders: z.string() }).strict(),
+  hint: z.string().optional(),
+}).strict()
+export type SetupPermissionsViewT = z.infer<typeof SetupPermissionsView>
+// ── GET /v1/permissions ── 存下的结果 + 一次静默的屏幕检查(从不弹框)
+export const SetupPermissionsResponse = SetupPermissionsView
+// ── POST /v1/permissions/request ── 由 daemon 触发授权框,每项最多等约 2 分钟
+export const SetupPermissionsRequestRequest = z.object({ items: z.array(SetupPermissionItem).min(1).max(SETUP_PERMISSION_ITEMS.length).optional() }).strict()
+export type SetupPermissionsRequestRequestT = z.infer<typeof SetupPermissionsRequestRequest>
+export const SetupPermissionsRequestResponse = z.union([
+  SetupPermissionsView,
+  z.object({ ok: z.literal(false), skipped: z.literal('source_mode'), runtime: z.literal('source'), hint: z.string() }).strict(),
+])
+export type SetupPermissionsRequestResponseT = z.infer<typeof SetupPermissionsRequestResponse>
+
 // ── GET /v1/permissions/pending ── daemon/pending-permissions.ts PendingPermissionView
 const PermissionsPendingItemShape = z.object({
   hash: z.string(),
@@ -2554,6 +2598,7 @@ export const REQUEST_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/labs': LabsRequest,
   'POST /v1/settings/recap': RecapSettingsRequest,
   'POST /v1/calendar/enabled': CalendarEnabledRequest,
+  'POST /v1/permissions/request': SetupPermissionsRequestRequest,
   'POST /v1/places/map/pin': PlaceMapPinRequest,
   'POST /v1/places/map/outline': PlaceOutlineRequest,
   // atelier
@@ -2783,6 +2828,13 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/notebook/paper': NotebookPaperResponse,
   'POST /v1/notebook/chat/jot': NotebookJotResponse,
   'POST /v1/notebook/chat/read': NotebookChatReadResponse,
+  'GET /v1/standing-goals': GoalListSchema.or(z.object({goals:z.array(StandingGoalSchema),nextCursor:z.number().nullable()})),
+  'GET /v1/standing-goal': PHONE_API_SCHEMAS['GET /v1/standing-goal'],
+  'POST /v1/standing-goal/draft': PHONE_API_SCHEMAS['POST /v1/standing-goal/draft'],
+  'POST /v1/standing-goal/create': PHONE_API_SCHEMAS['POST /v1/standing-goal/create'],
+  'POST /v1/standing-goal/update': PHONE_API_SCHEMAS['POST /v1/standing-goal/update'],
+  'POST /v1/standing-goal/control': PHONE_API_SCHEMAS['POST /v1/standing-goal/control'],
+  'POST /v1/standing-goal/decide': PHONE_API_SCHEMAS['POST /v1/standing-goal/decide'],
   'GET /v1/places': PlacesResponse,
   'GET /v1/terminal/search': TerminalSearchResponse,
   'GET /v1/places/map': PlaceMapResponse,
@@ -2922,6 +2974,8 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/social/intro/decline': SocialIntroDeclineResponse,
   'GET /v1/social/intro/offers': SocialIntroOffersResponse,
   'GET /v1/permissions/pending': PermissionsPendingResponse,
+  'GET /v1/permissions': SetupPermissionsResponse,
+  'POST /v1/permissions/request': SetupPermissionsRequestResponse,
   'POST /v1/permissions/resolve': PermissionsResolveResponse,
   'POST /v1/self-change/notice': SelfChangeNoticeResponse,
   'POST /v1/self-change/ask': SelfChangeAskResponse,

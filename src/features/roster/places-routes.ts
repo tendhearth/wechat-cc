@@ -2,7 +2,7 @@ import { RecapSettingsRequest, PlaceOutlineRequest, LabsRequest, PlaceMapPinRequ
 import type { InternalApiDeps, RouteTable } from '../../daemon/internal-api/types'
 import { readFailure } from './routes'
 
-export function placesRoutes(deps: Pick<InternalApiDeps, 'places' | 'log'>): RouteTable {
+export function placesRoutes(deps: Pick<InternalApiDeps, 'places' | 'log' | 'standingGoalsForDevice'>): RouteTable {
   const unavailable = { status: 503, body: { error: 'unavailable' } }
   const labOff = { status: 409, body: { error: 'lab_off' } }
   return {
@@ -82,7 +82,10 @@ export function placesRoutes(deps: Pick<InternalApiDeps, 'places' | 'log'>): Rou
       if (caller?.origin !== 'operator' && caller?.origin !== 'device') return { status: 403, body: { error: 'forbidden' } }
       try {
         if (!deps.places) return unavailable
-        const body = deps.places.read(caller.origin, caller.frameBudget)
+        const places = deps.places.read(caller.origin, caller.frameBudget)
+        const body = caller.origin === 'device' && caller.deviceId && deps.standingGoalsForDevice?.(caller.deviceId)
+          ? { ...places, version: places.version + '-goals', standingGoals: true }
+          : places
         const headers = { etag: body.version }
         return ctx?.headers?.get('if-none-match') === body.version ? { status: 304, body: null, headers } : { status: 200, body, headers }
       } catch (error) {

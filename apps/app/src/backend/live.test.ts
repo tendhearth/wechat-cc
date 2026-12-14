@@ -1133,3 +1133,19 @@ describe('phone join approval snapshots', () => {
     b.dispose()
   })
 })
+
+it('standing goals: checks the switch before any goal route, including after it turns off', async () => {
+  let enabled = false
+  const {b,reqs} = harness({
+    'GET /v1/places': () => ok({places:[],version:'fixture',...(enabled ? {standingGoals:true} : {})}),
+    'GET /v1/standing-goals': ok({goals:[],nextCursor:null}),
+  }, 'v1')
+  await expect(b.goals!.list({})).rejects.toMatchObject({code:'standing_goals_off'})
+  expect(reqs.map(r => r.key)).toEqual(['GET /v1/places'])
+  enabled = true
+  await expect(b.goals!.list({})).resolves.toEqual({goals:[],nextCursor:null})
+  enabled = false
+  await expect(b.goals!.read('matter')).rejects.toMatchObject({code:'standing_goals_off'})
+  expect(reqs.filter(r => r.key.includes('standing-goal')).map(r => r.key)).toEqual(['GET /v1/standing-goals'])
+  b.dispose()
+})

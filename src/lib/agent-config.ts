@@ -132,8 +132,19 @@ export interface AgentConfig {
   // not carry /a2a/exec.) The real gap is the missing entry point, not the
   // code. Wire one before assuming nobody wants it.
   yi_hub_listen?: { host: string; port: number }
-  // 乙 v2 — HAND side: connect outbound to this brain WebSocket URL.
-  yi_brain?: { url: string; handId: string; authToken: string }
+  // 乙 Wave 2 — BRAIN side without an open port: create the hub anyway; hands reach it over the E2E relay.
+  yi_hub_relay?: boolean
+  // 乙 Wave 2 — BRAIN side: credentials of hands that connect over the relay. `name` = display name (「让<name>…」).
+  yi_hands?: Array<{ handId: string; authToken: string; name?: string }>
+  // 乙 v2 — HAND side: connect outbound to this brain WebSocket URL (`url`), over the E2E relay (`relay`),
+  // or both (direct first, relay fallback). Wave 2 adds `relay` / `capabilities` / `seats`; one of url / relay is required.
+  yi_brain?: YiBrain
+  // 乙 v3 — BRAIN side: how long a dropped hand's in-flight tasks wait for it to reconnect (ms; 0 = fail at once).
+  yi_reconnect_grace_ms?: number
+  // 多机 hub 主备(src/daemon/hub-ha)。不写 = 单机(缺省);写坏了也按单机。
+  hub_ha?: HubHaSettings
+  /** 主权延续(2026-12-06):定期把加密封好的延续包推到目录 / S3 兼容桶(R2、MinIO、S3、B2)。见 src/features/continuity。 */
+  continuity_sync?: ContinuitySyncSettings
   // Agent-social M1: gates the intent-brokering feature (initiating broker +
   // answering judge) off by default. Mirrors `openaiBaseUrl?`'s optional-field
   // shape — absent/false → the feature stays inert even if a2a peers exist.
@@ -276,7 +287,47 @@ export const A2AListen = z.object({
 })
 
 export const YiHubListen = z.object({ host: z.string(), port: z.number() })
-export const YiBrain = z.object({ url: z.string(), handId: z.string(), authToken: z.string().min(16) })
+const YiSeat = z.object({ seatId: z.string().min(1), provider: z.string().min(1), egressTag: z.string().min(1).optional() })
+export const YiBrain = z.object({
+  url: z.string().optional(),
+  relay: z.object({ relayUrl: z.string().min(1), hubDaemonId: z.string().min(1) }).optional(),
+  handId: z.string(),
+  authToken: z.string().min(16),
+  capabilities: z.array(z.string().min(1)).optional(),
+  seats: z.array(YiSeat).optional(),
+  /** 静音后台手(macOS,Wave 4A-1):daemon 降到后台 QoS、委派子进程走非交互环境。见 lib/macos-quiet.ts。
+   *  写坏了(非布尔)只丢这一项 —— 一个开关不该让这只手连不上。 */
+  quiet: z.boolean().optional().catch(undefined),
+}).refine(b => b.url !== undefined || b.relay !== undefined, { message: 'yi_brain needs url or relay' })
+// `name`:显示名(trim 后非空、≤64)。写坏了只丢 name、不丢整条凭据 —— 一个显示名不该让这只手连不上。
+export const YiHandCredential = z.object({
+  handId: z.string().min(1),
+  authToken: z.string().min(16),
+  name: z.string().trim().min(1).max(64).optional().catch(undefined),
+})
+export const HubHaSettings = z.object({
+  role: z.enum(['primary', 'standby']),
+  initialEpoch: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  appTakeoverMs: z.number().min(0).finite().optional(),
+  wechatTakeoverMs: z.number().min(0).finite().optional(),
+  tickIntervalMs: z.number().positive().finite().optional(),
+})
+
+/** `continuity_sync`(2026-12-06):整块要么合格要么丢掉(读盘时)。clusterId 会变成路径 / 对象键的一段,适配器另外再查一遍。 */
+export const ContinuitySyncSettings = z.object({
+  clusterId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/),
+  intervalMinutes: z.number().positive().optional(),
+  includeClusterIdentity: z.boolean().optional(),
+  keyFile: z.string().min(1).optional(),
+  target: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('dir'), dirPath: z.string().min(1) }),
+    z.object({
+      kind: z.literal('s3'), endpoint: z.string().min(1), bucket: z.string().min(1), region: z.string().optional(),
+      accessKeyId: z.string().min(1), secretAccessKey: z.string().min(1), prefix: z.string().optional(),
+    }),
+  ]),
+})
+export type ContinuitySyncSettings = z.infer<typeof ContinuitySyncSettings>
 
 export const ForwardBudgetConfig = z.object({
   per_sender: z.number().int().positive(),
@@ -321,6 +372,8 @@ export type A2AAgentRecord = z.infer<typeof A2AAgentRecord>
 export type A2AListen = z.infer<typeof A2AListen>
 export type YiHubListen = z.infer<typeof YiHubListen>
 export type YiBrain = z.infer<typeof YiBrain>
+export type YiHandCredential = z.infer<typeof YiHandCredential>
+export type HubHaSettings = z.infer<typeof HubHaSettings>
 export type ForwardBudgetConfig = z.infer<typeof ForwardBudgetConfig>
 
 const AcpAgentEntry = z.object({ id: z.string(), name: z.string(), command: z.string(), args: z.array(z.string()).optional(), auth_method: z.string().max(64).optional() })
@@ -370,6 +423,11 @@ const AgentConfigSchema = z.object({
   a2a_listen: A2AListen.optional(),
   yi_hub_listen: YiHubListen.optional(),
   yi_brain: YiBrain.optional(),
+  continuity_sync: ContinuitySyncSettings.optional(),
+  yi_hub_relay: z.boolean().optional(),
+  yi_hands: z.array(YiHandCredential).optional(),
+  yi_reconnect_grace_ms: z.number().int().min(0).optional(),
+  hub_ha: HubHaSettings.optional(),
   a2a_agents: z.array(A2AAgentRecord).optional()
     .superRefine((arr, ctx) => {
       const ids = new Set<string>()
@@ -441,7 +499,25 @@ export function loadAgentConfig(stateDir: string): AgentConfig {
       ? A2AListen.safeParse(parsed.a2a_listen).data
       : undefined
     const yiHubListen = parsed.yi_hub_listen != null ? YiHubListen.safeParse(parsed.yi_hub_listen).data : undefined
-    const yiBrain = parsed.yi_brain != null ? YiBrain.safeParse(parsed.yi_brain).data : undefined
+    const yiBrainParsed = parsed.yi_brain != null ? YiBrain.safeParse(parsed.yi_brain).data : undefined
+    // 坏掉的 quiet 被 .catch 成 undefined —— 别留一个 `quiet: undefined` 键(同 yi_hands 的 name)。
+    const yiBrain = yiBrainParsed && yiBrainParsed.quiet === undefined
+      ? (({ quiet: _drop, ...rest }) => rest)(yiBrainParsed)
+      : yiBrainParsed
+    const continuitySync = parsed.continuity_sync != null ? ContinuitySyncSettings.safeParse(parsed.continuity_sync).data : undefined
+    // 逐条挑合格的(跟 a2a_agents 一样):一条写坏了不连累别的手。
+    const yiHands = Array.isArray(parsed.yi_hands)
+      ? parsed.yi_hands.flatMap(r => {
+          const result = YiHandCredential.safeParse(r)
+          if (!result.success) return []
+          // 坏掉的 name 被 .catch 成 undefined —— 别留一个 `name: undefined` 键。
+          const { name, ...cred } = result.data
+          return [name !== undefined ? { ...cred, name } : cred]
+        })
+      : undefined
+    const yiGrace = typeof parsed.yi_reconnect_grace_ms === 'number' && Number.isSafeInteger(parsed.yi_reconnect_grace_ms) && parsed.yi_reconnect_grace_ms >= 0
+      ? parsed.yi_reconnect_grace_ms : undefined
+    const hubHa = parsed.hub_ha != null ? HubHaSettings.safeParse(parsed.hub_ha).data : undefined
     // 读盘不经 zod:手改出错的条目(null / 缺字段)逐条丢掉,别让 wire-workbench 在开机时读 agent.id 崩掉(2026-10-10)
     const acpAgents = Array.isArray(parsed.acp_agents)
       ? parsed.acp_agents.flatMap(r => { const result = AcpAgentEntry.safeParse(r); return result.success ? [result.data] : [] }).slice(0, 20)
@@ -522,6 +598,11 @@ export function loadAgentConfig(stateDir: string): AgentConfig {
       ...(a2aListen ? { a2a_listen: a2aListen } : {}),
       ...(yiHubListen ? { yi_hub_listen: yiHubListen } : {}),
       ...(yiBrain ? { yi_brain: yiBrain } : {}),
+      ...(continuitySync ? { continuity_sync: continuitySync } : {}),
+      ...(typeof parsed.yi_hub_relay === 'boolean' ? { yi_hub_relay: parsed.yi_hub_relay } : {}),
+      ...(yiHands && yiHands.length > 0 ? { yi_hands: yiHands } : {}),
+      ...(yiGrace !== undefined ? { yi_reconnect_grace_ms: yiGrace } : {}),
+      ...(hubHa ? { hub_ha: hubHa } : {}),
       ...(a2aAgents && a2aAgents.length > 0 ? { a2a_agents: a2aAgents } : {}),
       ...(parsed.bot_name === null ? { bot_name: null } : {}),
       ...(typeof parsed.bot_name === 'string' ? { bot_name: parsed.bot_name } : {}),
@@ -599,13 +680,90 @@ export function makeMtimeCachedConfigReader(
 }
 
 /**
+ * Every top-level key {@link AgentConfig} owns. Typed as `Record<keyof AgentConfig, true>` so adding a field to the
+ * interface without listing it here is a compile error: a key missing from this table would be treated as "unknown"
+ * by {@link saveAgentConfig} and survive a save that meant to clear it.
+ */
+const AGENT_CONFIG_KEY_TABLE: Record<keyof AgentConfig, true> = {
+  provider: true, checkup: true, model: true, modelContextWindows: true,
+  // `*Model` pins — one per executor (EXECUTOR_FACTS[id].modelField), plus the eval-only openai pin.
+  claudeModel: true, codexModel: true, cursorModel: true, grokModel: true, openaiModel: true, geminiModel: true, agyModel: true,
+  openaiEvalModel: true,
+  grokBin: true, openaiBaseUrl: true, openaiAliases: true, agyBin: true, cursorAgentBin: true, acp_agents: true,
+  remote_tunnel: true, remote_relay_url: true, relay_v2_url: true, account_enabled: true, account_origin: true,
+  ask_opinion: true, turnJudgeProvider: true, cheapEvalProvider: true, trusted_providers: true, cli_auto_upgrade: true,
+  delegateOpenai: true, dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: true, bot_name: true,
+  a2a_listen: true, a2a_agents: true, mailbox_relays: true, dialogue_lock_hash: true,
+  yi_hub_listen: true, yi_hub_relay: true, yi_hands: true, yi_brain: true, yi_reconnect_grace_ms: true,
+  hub_ha: true, continuity_sync: true, social_enabled: true, social_disclosure_policy: true, forward_budget: true,
+  self_agent_id: true, knowledge_enabled: true, knowledge_source_dir: true, knowledge_embed_model: true,
+  knowledge_embed_script: true, knowledge_embed_runtime: true, knowledge_owner: true, day_tz_offset_minutes: true,
+  workbench_unattended_ack_at: true, workbench_retained_idle_close_ms: true, workbench_handoff_grace_ms: true,
+  self_change: true, restart_notice: true,
+}
+
+/**
+ * Retired keys: once owned by AgentConfig, now deliberately dropped on the next save (they are *not* "someone
+ * else's" keys to preserve). `keepAlive` (2026-04-29, crash-respawn is unconditional) and `reply_delivery` (D3).
+ */
+const RETIRED_AGENT_CONFIG_KEYS = ['keepAlive', 'reply_delivery'] as const
+
+/** Reserved names in the agent-config namespace (owned by this build even though no field models them today). */
+const RESERVED_AGENT_CONFIG_KEYS = ['a2a_server'] as const
+
+/** Top-level keys whose value `saveAgentConfig`'s `config` argument is authoritative for (set, or cleared by absence). */
+export const KNOWN_AGENT_CONFIG_KEYS: ReadonlySet<string> = new Set<string>([
+  ...Object.keys(AGENT_CONFIG_KEY_TABLE),
+  // Belt and braces: whatever EXECUTOR_FACTS names as a model field is ours too.
+  ...Object.values(EXECUTOR_FACTS).map(f => f.modelField),
+  ...RETIRED_AGENT_CONFIG_KEYS,
+  ...RESERVED_AGENT_CONFIG_KEYS,
+])
+
+/**
  * 整份写回(调用方都是 load → 改 → save)。旧文件存在但读不出来 ⇒ 抛 UnreadableJsonError、不写:loadAgentConfig 在那种
  * 情况下给的是缺省值,写回去就把主人整份配置换成了缺省(3e,2026-10-22)。写法统一走 lib/json-file。
+ *
+ * Unknown top-level keys already on disk (written by a newer build, a plugin, or by hand) are preserved: load → save
+ * must not silently delete what this build doesn't model. Known keys ({@link KNOWN_AGENT_CONFIG_KEYS}) are entirely
+ * owned by `config` — absent there ⇒ removed from the file.
  */
 export function saveAgentConfig(stateDir: string, config: AgentConfig): void {
   const file = join(stateDir, CONFIG_FILE)
-  if (existsSync(file)) readJsonObject(file)
-  writeJsonAtomic(file, config, { mode: 0o600 })
+  const preserved: Record<string, unknown> = {}
+  if (existsSync(file)) {
+    const existingRaw = readJsonObject(file)
+    for (const [k, v] of Object.entries(existingRaw)) {
+      if (!KNOWN_AGENT_CONFIG_KEYS.has(k)) preserved[k] = v
+    }
+  }
+  writeJsonAtomic(file, { ...preserved, ...config }, { mode: 0o600 })
+}
+
+/**
+ * Keys that describe *this machine's* place in the cluster, never the cluster itself: its HA role/epoch, its sync
+ * target wiring, its hub listener, its own hand→brain link, its own a2a id. A continuity restore carries the
+ * primary's agent-config.json; these keys must stay what the restoring machine (e.g. the standby) had.
+ */
+export const MACHINE_LOCAL_AGENT_CONFIG_KEYS = ['hub_ha', 'continuity_sync', 'yi_hub_listen', 'yi_brain', 'self_agent_id'] as const
+
+/**
+ * Merge a freshly restored agent-config.json with the local one it replaced: everything comes from `incomingRestored`
+ * (cluster-shared: yi_hands, yi_hub_relay, relay_v2_url, remote_tunnel, providers …) except
+ * {@link MACHINE_LOCAL_AGENT_CONFIG_KEYS}, which keep the local value — or stay absent if the local file had none.
+ * No local file (`null`) ⇒ a fresh machine adopting the cluster: take the restored config as-is.
+ */
+export function mergeRestoredAgentConfig(
+  localBeforeRestore: Record<string, unknown> | null,
+  incomingRestored: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!localBeforeRestore) return { ...incomingRestored }
+  const out: Record<string, unknown> = { ...incomingRestored }
+  for (const k of MACHINE_LOCAL_AGENT_CONFIG_KEYS) {
+    if (k in localBeforeRestore) out[k] = localBeforeRestore[k]
+    else delete out[k]
+  }
+  return out
 }
 
 function legacyModelField(provider: string): 'claudeModel' | 'codexModel' | undefined {

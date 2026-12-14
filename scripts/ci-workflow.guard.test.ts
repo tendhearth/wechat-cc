@@ -17,7 +17,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -162,6 +162,7 @@ describe('ci.yml —— Tendhearth 账号服务作业', () => {
   it.each([
     ['scripts/task-cache-paths.ts', 'all=true\n'],
     ['docs/maintainer/account.md', ''],
+    ['apps/desktop/src-tauri/src/nav_guard.rs', 'all=true\n'],
   ])('执行队列步骤，仅改 %s 时检查实际输出', (file, expected) => {
     const queue = jobs.changes!.steps?.find(s => s.id === 'queue') as { run?: string }
     expect(queue.run).toBeTruthy()
@@ -220,6 +221,30 @@ describe('ci.yml —— Tendhearth 手机 app 作业', () => {
   })
 })
 
+// 2026-12-13:桌面壳的一百来条 Rust 单测此前没有任何自动的地方跑(发版工作流只编不测,测试机的 unit 道跑的是旧底座)。
+// 这份作业安静地没了、不进 gate、或者忘了清 externalBin(编不过)都不会在别处红,钉在这里。
+describe('ci.yml —— desktop-rust(桌面壳的 Rust 单测)', () => {
+  const job = jobs['desktop-rust'] as { name?: string; needs?: string; if?: string; 'runs-on'?: string
+    steps?: Array<{ uses?: string; run?: string; env?: Record<string, string>; 'working-directory'?: string }> } | undefined
+  it('PR / 推送按路径跑(壳的 Rust 源码或工作流动过),队列里照规矩全跑', () => {
+    const changes = jobs.changes!
+    expect(changes.outputs?.desktop_native).toBe('${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.desktop_native }}')
+    const filter = parse(changes.steps?.find(s => s.id === 'filter')?.with?.filters as string) as Record<string, string[]>
+    expect(filter.desktop_native).toEqual(['apps/desktop/src-tauri/**', '.github/workflows/ci.yml'])
+    expect(job, 'jobs.desktop-rust 不见了').toBeTruthy()
+    expect(job!.needs).toBe('changes')
+    expect(job!.if).toBe("needs.changes.outputs.desktop_native == 'true'")
+  })
+  it('在 macOS 上用锁定的依赖跑 lib 测试,清掉 externalBin,结果进 gate', () => {
+    expect(job!['runs-on']).toBe('macos-latest')
+    const test = job!.steps?.find(s => s.run?.includes('cargo test'))
+    expect(test?.run).toBe('cargo test --locked --lib')
+    expect(test?.['working-directory']).toBe('apps/desktop/src-tauri')
+    expect(JSON.parse(test!.env!.TAURI_CONFIG!)).toEqual({ bundle: { externalBin: [] } })
+    expect(jobs.gate?.needs).toContain('desktop-rust')
+  })
+})
+
 // 2026-10-27:测试只增不减 + 修 bug 要有红/绿。这道闸门安静地没了(作业改成也在 push 上跑 ⇒ 读不到描述、
 // 浅克隆 ⇒ 找不到 merge-base、标题插进 run ⇒ 能被注入)都不会当场红,钉在这里。
 describe('ci.yml —— pr-rules(测试只增不减 + 红/绿)', () => {
@@ -251,6 +276,65 @@ describe('中继工作流 —— 未配置 Cloudflare 时整体跳过', () => {
     expect(wf.jobs.watch!.if).toContain("vars.RELAY_WATCH == 'on'")
     const on = (wf.on ?? (wf as Record<string, unknown>)[true as unknown as string]) as { schedule: Array<{ cron: string }> }
     expect(on.schedule[0]!.cron).toBe('0 * * * *')
+  })
+})
+
+// 2026-12-13:正式中继要上线时发现回滚只有一条路 —— 在装了 Cloudflare 登录的电脑上手敲 `wrangler rollback`。
+// 能批准上线的人不一定在那台电脑前,所以回滚也进同一个工作流、过同一道环境门。
+describe('relay.yml —— 部署和回滚是同一个作业的两条路', () => {
+  type Step = { name?: string; if?: string; run?: string; env?: Record<string, string> }
+  const wf = parse(readFileSync(join(HERE, '..', '.github', 'workflows', 'relay.yml'), 'utf8')) as Record<string, unknown>
+  const trigger = (wf.on ?? (wf as Record<string | number, unknown>)[true as unknown as string]) as {
+    workflow_dispatch: { inputs: Record<string, { type?: string; default?: string; options?: string[]; required?: boolean }> }
+  }
+  const job = (wf.jobs as Record<string, { environment: string; env: Record<string, string>; steps: Step[] }>).deploy!
+  const step = (name: string) => job.steps.find(s => s.name === name)
+
+  it('手动触发可选 deploy / rollback,缺省 deploy;dev 推送没有输入,也算 deploy', () => {
+    expect(trigger.workflow_dispatch.inputs.action).toMatchObject({ type: 'choice', default: 'deploy', options: ['deploy', 'rollback'] })
+    expect(job.env.ACTION).toBe("${{ github.event.inputs.action || 'deploy' }}")
+  })
+  it('回滚和部署过同一道环境门:production 仍要 relay-production 审批', () => {
+    expect(job.environment).toBe("${{ github.event.inputs.target == 'production' && 'relay-production' || 'relay-staging' }}")
+  })
+  it('测试、部署、部署后的健康检查只在 deploy 时跑;回滚的两步只在 rollback 时跑', () => {
+    for (const name of ['Test before deploy', 'Deploy', 'Health']) expect(step(name)?.if, name).toBe("env.ACTION == 'deploy'")
+    for (const name of ['Rollback', 'Health after rollback']) expect(step(name)?.if, name).toBe("env.ACTION == 'rollback'")
+  })
+  it('回滚一律带 --env 和 --yes:裸 wrangler 动的是没有路由的 dev worker,少了 --yes 会停在确认上', () => {
+    const run = step('Rollback')?.run ?? ''
+    expect(run).toContain('wrangler rollback')
+    expect(run).toContain('--env "$TARGET"')
+    expect(run).toContain('--yes')
+  })
+  it('要换回的版本 id 经 env 传,脚本里先验成 UUID;run 里一概不插值', () => {
+    expect(step('Rollback')?.env).toEqual({ VERSION_ID: '${{ github.event.inputs.version }}' })
+    expect(step('Rollback')?.run).toContain("grep -Eq '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'")
+    for (const s of job.steps) if (s.run) expect(s.run, s.name).not.toContain('${{')
+  })
+  it('回滚后要看到 healthz 正常、版本确实换了才算成', () => {
+    const run = step('Health after rollback')?.run ?? ''
+    expect(run).toContain('"ok":true')
+    expect(run).toContain('"$now" != "$BEFORE"')
+  })
+  // /healthz 只说明入口活着。部署和回滚之后都再走一个真来回:电脑登录、手机请求往返、不认识的令牌被拒。
+  it('部署和回滚之后都跑冒烟:排在两条路各自的健康检查之后,不分 deploy / rollback', () => {
+    const names = job.steps.map(s => s.name)
+    const smoke = names.indexOf('Smoke')
+    expect(smoke).toBeGreaterThan(names.indexOf('Health'))
+    expect(smoke).toBeGreaterThan(names.indexOf('Health after rollback'))
+    // 不写 if ⇒ 两条路都跑;前面任何一步红了它就不跑(缺省的 success())。
+    expect(step('Smoke')?.if).toBeUndefined()
+  })
+  it('冒烟对着这次动的那台中继跑,连不上重试两次,三次都没过才红', () => {
+    const run = step('Smoke')?.run ?? ''
+    expect(run).toContain('[ "$TARGET" = production ] && echo relay.tendhearth.com || echo relay-staging.tendhearth.com')
+    expect(run).toContain('bun scripts/relay-smoke.ts "wss://$host"')
+    expect(run).toContain('for i in 1 2 3')
+    expect(run).toMatch(/exit 1\s*$/)
+  })
+  it('冒烟脚本在仓库里', () => {
+    expect(existsSync(join(HERE, 'relay-smoke.ts'))).toBe(true)
   })
 })
 

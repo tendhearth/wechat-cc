@@ -29,7 +29,8 @@ it('does not invent selectable services when the registry cannot be read',async(
  const {toggleProviderMenu,__resetDashboardState}=await import('./dashboard.js')
  __resetDashboardState()
  const menu={innerHTML:'',style:{},hidden:true,querySelectorAll:()=>[]}
- vi.stubGlobal('document',{getElementById:()=>menu,querySelector:()=>({getBoundingClientRect:()=>({bottom:10,left:10})}),addEventListener:()=>{}})
+ const anchor={getBoundingClientRect:()=>({bottom:10,left:10})}
+ vi.stubGlobal('document',{getElementById:(id:string)=>id==='settings-brain'?anchor:menu,addEventListener:()=>{}})
  try{
  await toggleProviderMenu({invokeApi:vi.fn().mockRejectedValue(new Error('offline'))},{checks:{provider:{provider:'claude'}}})
  expect(menu.innerHTML).not.toContain('data-provider=')
@@ -42,7 +43,9 @@ it('menu connection action opens a form that survives health polling',async()=>{
  let add:any
  const panel={innerHTML:'',hidden:true}
  const menu={innerHTML:'',style:{},hidden:true,querySelector:()=>({addEventListener:(_n:string,f:any)=>{add=f}}),querySelectorAll:()=>[]}
- vi.stubGlobal('document',{getElementById:(id:string)=>id==='provider-menu'?menu:panel,querySelector:()=>({getBoundingClientRect:()=>({bottom:10,left:10})}),addEventListener:()=>{},removeEventListener:()=>{}})
+ const anchor={getBoundingClientRect:()=>({bottom:10,left:10})}
+ const elements: Record<string, unknown>={'settings-brain':anchor,'provider-menu':menu,'brain-health':panel}
+ vi.stubGlobal('document',{getElementById:(id:string)=>elements[id]??null,addEventListener:()=>{},removeEventListener:()=>{}})
  try{
  const deps={invokeApi:vi.fn(async()=>({ok:true,registered:['claude'],default_provider:'claude',results:[]}))}
  await toggleProviderMenu(deps,{checks:{provider:{provider:'claude'}}})

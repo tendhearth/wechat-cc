@@ -24,7 +24,7 @@ import { writeJsonAtomic } from '../../lib/json-file'
 import { openKnowledge } from '../../adapters/knowledge/store'
 import { migrations as factsMigrations } from '../../adapters/knowledge/migrations/facts'
 import { startTestDaemon, type DaemonHandle, type TestDaemonOpts } from './harness'
-import { fenceNetwork, freePort, startFakeInternet, startFakeMailboxRelay, startFakePhoneRelay, type FakeInternet, type FakeMailboxRelay, type FakePhoneRelay, type NetworkFence } from './fake-boundaries'
+import { fenceNetwork, freePort, stallEvidence, startFakeInternet, startFakeMailboxRelay, startFakePhoneRelay, type FakeInternet, type FakeMailboxRelay, type FakePhoneRelay, type NetworkFence } from './fake-boundaries'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const MEMORY_FIXTURES = join(HERE, '..', '..', 'test-support', 'fixtures', 'memory')
@@ -33,9 +33,10 @@ const MEMORY_FIXTURES = join(HERE, '..', '..', 'test-support', 'fixtures', 'memo
 export const SANDBOX_OWNER = 'o9fixture-owner@im.wechat'
 export const SANDBOX_GUEST = 'o9fixture-guest@im.wechat'
 
-export interface RealShapedOpts extends Pick<TestDaemonOpts, 'terminalTranscriptRoots' | 'claudeScript' | 'codexScript' | 'cursorScript' | 'moderatorScript' | 'recordSessionAuth' | 'recordClaudeSpawnOptions' | 'recordCodexSpawnOptions' | 'modes' | 'seedFiles' | 'speechFlushIntervalMs' | 'scheduledJobsIntervalMs' | 'reminderIntervalMs' | 'ilinkFailSendMessage' | 'machineIdleS' | 'escalateAfterMs'> {
+export interface RealShapedOpts extends Pick<TestDaemonOpts, 'terminalTranscriptRoots' | 'claudeScript' | 'codexScript' | 'cursorScript' | 'moderatorScript' | 'recordSessionAuth' | 'recordClaudeSpawnOptions' | 'recordCodexSpawnOptions' | 'modes' | 'seedFiles' | 'speechFlushIntervalMs' | 'scheduledJobsIntervalMs' | 'reminderIntervalMs' | 'ilinkFailSendMessage' | 'machineIdleS' | 'escalateAfterMs' | 'standingGoalTransport' | 'standingGoalsIntervalMs' | 'standingGoalsNow' | 'standingGoalsSampleLoad'> {
   /** 复用上一次的 stateDir(重启场景):不再播种记忆 / 知识库 / 对话,只把指向替身的 URL 换成这次的端口。 */
   stateDir?: string
+  probeReachable?: boolean
   /** 盖在 agent-config.json 上的几项(这次开机的「机器上变了什么」,比如 a2a 端口被别的程序占了)。 */
   agentConfigPatch?: Record<string, unknown>
 }
@@ -179,7 +180,7 @@ const LOG_PREFIX = 'wechat channel: '
 export async function startRealShapedDaemon(opts: RealShapedOpts = {}): Promise<RealShapedDaemon> {
   const fresh = !opts.stateDir
   const stateDir = opts.stateDir ?? mkdtempSync(join(tmpdir(), 'wechat-cc-sandbox-'))
-  const internet = startFakeInternet(), mailbox = startFakeMailboxRelay(), phoneRelay = startFakePhoneRelay()
+  const internet = startFakeInternet({probeReachable:opts.probeReachable}), mailbox = startFakeMailboxRelay(), phoneRelay = startFakePhoneRelay()
   if (fresh) seedMachine(stateDir)
   writeConfig(stateDir, { internet, mailbox, phoneRelay }, opts.agentConfigPatch)
 
@@ -200,6 +201,9 @@ export async function startRealShapedDaemon(opts: RealShapedOpts = {}): Promise<
   // 它要重启时走 process.exit —— 在测试进程里那就是把 vitest 杀了,所以这里接住、记一行、不退。
   const origSupervised = process.env.WECHAT_CC_SUPERVISED
   process.env.WECHAT_CC_SUPERVISED = '1'
+  // 主线程卡死看门狗:真机缺省开(30 秒);测试进程里缺省关(stall-watchdog/index.ts 的 resolveStallMs),沙盒照真机打开。
+  const origStallMs = process.env.WECHAT_STALL_WATCHDOG_MS
+  process.env.WECHAT_STALL_WATCHDOG_MS = '30000'
   const origExit = process.exit
   process.exit = ((code?: number) => { lines.push(`[SANDBOX] process.exit(${code ?? ''}) intercepted`); return undefined as never }) as typeof process.exit
 
@@ -209,6 +213,8 @@ export async function startRealShapedDaemon(opts: RealShapedOpts = {}): Promise<
     process.exit = origExit
     if (origSupervised === undefined) delete process.env.WECHAT_CC_SUPERVISED
     else process.env.WECHAT_CC_SUPERVISED = origSupervised
+    if (origStallMs === undefined) delete process.env.WECHAT_STALL_WATCHDOG_MS
+    else process.env.WECHAT_STALL_WATCHDOG_MS = origStallMs
     process.stderr.write = origWrite as typeof process.stderr.write
   }
   const stopFakes = () => { internet.stop(); mailbox.stop(); phoneRelay.stop() }
@@ -247,6 +253,12 @@ export async function startRealShapedDaemon(opts: RealShapedOpts = {}): Promise<
     guest: SANDBOX_GUEST,
     internet, mailbox, phoneRelay, fence,
     log: () => lines,
+    // 等消息超时:把 daemon 这段时间的日志带出来(见 stallEvidence)。
+    async waitForOutbound(predicate, timeoutMs) {
+      const from = lines.length
+      try { return await daemon.waitForOutbound(predicate, timeoutMs) }
+      catch (error) { throw new Error(`${(error as Error).message}\n${stallEvidence(lines, from, daemon.ilink.failedSends())}`, { cause: error }) }
+    },
     health,
     async moduleProblems() {
       const h = await health()

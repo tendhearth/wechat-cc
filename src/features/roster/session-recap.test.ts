@@ -332,3 +332,18 @@ it('小结设置默认打开，关掉后新实例仍读到关闭', () => {
   setting.setEnabled(false)
   expect(makeRecapSettings(dir).enabled()).toBe(false)
 })
+
+it('旧 Codex 项目说明不占小结材料；保留混排任务和讨论说明的原话', async () => {
+  const t = setup()
+  const session = t.add('old-codex')
+  const rules = '# AGENTS.md instructions for /work/app\n\n<INSTRUCTIONS>\n' + 'fixture-autoloaded '.repeat(100) + '\n</INSTRUCTIONS>'
+  session.write('user_message', rules)
+  session.write('user_message', '短摘要', rules + '\n\n保留这句混排任务')
+  session.write('user_message', '请帮我看看 AGENTS.md')
+  t.advance()
+  await t.service.check()
+  const prompt = t.evaluate.mock.calls[0]?.[0]
+  expect(prompt).toContain('保留这句混排任务')
+  expect(prompt).toContain('请帮我看看 AGENTS.md')
+  expect(prompt).not.toContain('fixture-autoloaded')
+})

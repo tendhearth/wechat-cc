@@ -21,3 +21,15 @@ export function restorePermissionFocus(root,focus){
   const next=target??/** @type {HTMLElement|null} */(root.querySelector('#wb-followup-text'))??/** @type {HTMLElement|null} */(root.querySelector('.wb-content'))
   if(next){if(!target&&next.classList.contains('wb-content'))next.tabIndex=-1;next.focus({preventScroll:true})}
 }
+
+/** @param {HTMLElement} root @param {string} taskId @param {string} requestId */
+export function focusWorkbenchDecision(root, taskId, requestId) {
+  const target = [...root.querySelectorAll('[data-action="deny-permission"], form[data-action="answer-question"]')]
+    .find(node => node instanceof HTMLElement && node.dataset.ownerTask === taskId && node.dataset.requestId === requestId)
+  const card = target?.closest('.wb-permission, .wb-question-form')
+  if (!(card instanceof HTMLElement) || card.closest('[hidden]')) return false
+  card.tabIndex = -1
+  card.scrollIntoView({ block: 'nearest' })
+  card.focus({ preventScroll: true })
+  return true
+}

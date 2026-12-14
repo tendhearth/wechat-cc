@@ -132,6 +132,15 @@ describe('matter list loading evidence', () => {
     expect(el('all-empty')).not.toBeNull()
   })
 
+  it('lists existing standing goals in work search without a creation form', async () => {
+    const backend = makeDemoBackend({ lang: 'en' })
+    backend.seedGoalsFixture!('edit')
+    await mount(backend, createElement(All))
+    expect(el('row-matter-demo-goal-1')).not.toBeNull()
+    expect(el('goals-create')).toBeNull()
+    expect(el('goal-original')).toBeNull()
+  })
+
   it('retains known rows and marks them stale when a later read fails', async () => {
     let fail = false
     const matter: MatterT = { id: 'c0ffee42', kind: 'task', title: 'Keep this task', projectPath: null, status: 'open', ownerChatId: null, originMatterId: null, originMessageId: null, createdAt: 1, updatedAt: 1 }

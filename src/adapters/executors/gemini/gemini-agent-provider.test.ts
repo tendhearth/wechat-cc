@@ -570,7 +570,7 @@ describe('makeGeminiToolGate', () => {
   })
 })
 
-it('keeps ordinary constructor model selection and boundary cancellation identical to production',async()=>{
+it('uses the session model while keeping ordinary boundary cancellation',async()=>{
   let request:any,finish!:(value:any)=>void,started!:()=>void
   const ready=new Promise<void>(r=>started=r)
   const provider=createGeminiAgentProvider({model:'production-model',systemInstruction:'production',genai:{models:{generateContent:async req=>{
@@ -579,13 +579,13 @@ it('keeps ordinary constructor model selection and boundary cancellation identic
   }}},mcpConnect:async()=>({listTools:async()=>[],callTool:async()=>({content:[]}),close:async()=>{}}),buildGate:()=>async()=>({allow:true})})
   const ctx={tierProfile:TIER_PROFILES.admin,permissionMode:'strict' as const,chatId:'offline',model:'spawn-model'}
   const session=await provider.spawn({alias:'offline',path:'/tmp'},ctx)
-  expect(provider.callTarget?.('session',ctx)?.model).toBe('production-model')
+  expect(provider.callTarget?.('session',ctx)?.model).toBe('spawn-model')
   const pending=collectTurn(session.dispatch('hello'))
   await ready
   await session.cancel?.()
   finish({functionCalls:[{name:'reply',args:{text:'never send'}}]})
   const turn=await pending
-  expect(request.model).toBe('production-model')
+  expect(request.model).toBe('spawn-model')
   expect(request.config.abortSignal).toBeUndefined()
   expect(turn.error).toBeUndefined()
   expect(turn.result).toBeDefined()

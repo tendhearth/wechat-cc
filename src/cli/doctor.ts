@@ -782,6 +782,21 @@ export async function probeOutboundWarning(
   }
 }
 
+/** /v1/health 的 screen_access(2026-12-08,设置时权限):daemon 只读缓存给的,从不弹框。 */
+export interface ScreenAccessWire { state?: string; runtime?: string; settings_url?: string; hint?: string }
+
+/**
+ * 屏幕录制那几行:没允许 ⇒ 一句白话 + 系统设置的链接;源码版 ⇒ 提示权限会记在 bun 上。允许了 / 非 macOS ⇒ 不说话。
+ */
+export function screenAccessLines(sa: ScreenAccessWire | undefined): string[] {
+  if (!sa || !sa.hint) return []
+  if (sa.runtime === 'source') return [`ℹ️ ${sa.hint}`]
+  if (sa.state === 'pending' || sa.state === 'denied') {
+    return [`⚠️ ${sa.hint}${sa.settings_url ? `\n   打开设置:open "${sa.settings_url}"` : ''}\n   或者在这台电脑屏幕前运行 wechat-cc permissions request`]
+  }
+  return []
+}
+
 /**
  * 文件访问(macOS TCC,2026-09-04)。问的是 **daemon 进程**的视角 —— 权限记在
  * 责任进程上,终端里的 CLI 能读不代表 daemon 能读;daemon 没跑就在本进程探一次,
@@ -801,12 +816,13 @@ export async function probeFsAccessWarning(
           headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(3000),
         })
         if (res.ok) {
-          const body = await res.json() as { fs_access?: { any_denied?: boolean; hint?: string; full_disk_access?: boolean | null; fda_hint?: string } }
+          const body = await res.json() as { fs_access?: { any_denied?: boolean; hint?: string; full_disk_access?: boolean | null; fda_hint?: string }; screen_access?: ScreenAccessWire }
           if (body.fs_access) {
             const lines = [
               ...(body.fs_access.any_denied ? [`⚠️ ${body.fs_access.hint}`] : []),
               // 没有完全磁盘访问 ⇒ 后台微信记录同步暂停(否则每次重启都弹「访问其他 App 的数据」)。
               ...(body.fs_access.full_disk_access === false && body.fs_access.fda_hint ? [`⚠️ ${body.fs_access.fda_hint}`] : []),
+              ...screenAccessLines(body.screen_access),
             ]
             return lines.length > 0 ? lines.join('\n') : null
           }

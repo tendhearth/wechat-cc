@@ -3,7 +3,7 @@
  * 此前五份结构等同的定义(bootstrap/mcp-specs、openai-mcp-bridge、cursor、
  * gemini、codex)收敛于此;全部是结构赋值互通,调用点零改动。
  */
-import { sessionSubprocessEnv } from './subprocess-env'
+import { childEnvironment, isGoalKeyName } from '../../lib/child-environment'
 
 export interface McpStdioSpec {
   command: string
@@ -15,14 +15,12 @@ export interface McpStdioSpec {
  * 子进程 env 合并的唯一出口:继承宿主 env(PATH/HOME —— gemini 曾因缺这层
  * 而拿不到 PATH),叠加 spec 自带 env,最后叠加会话级 mcpEnv
  * (WECHAT_SESSION_TOKEN/_TIER —— gemini 曾因缺这层而绕过 tier 鉴权)。
- * 合并顺序即优先级:mcpEnv > spec.env > process.env。
+ * 宿主只继承系统环境和 MCP 专用配置。优先级:mcpEnv > spec.env > 宿主。
  */
 export function childEnvFor(spec: McpStdioSpec, mcpEnv?: Record<string, string>): Record<string, string> {
-  const base: Record<string, string> = {}
-  for (const [k, v] of Object.entries(sessionSubprocessEnv())) {
-    if (typeof v === 'string') base[k] = v
-  }
-  return { ...base, ...(spec.env ?? {}), ...(mcpEnv ?? {}) }
+  const base = childEnvironment(process.env,name=>name.startsWith('MCP_'))
+  const explicit = Object.entries({...spec.env,...mcpEnv}).filter(([key])=>!isGoalKeyName(key))
+  return {...base,...Object.fromEntries(explicit)}
 }
 
 /**

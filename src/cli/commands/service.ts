@@ -34,6 +34,8 @@ export const serviceCmd = defineCommand({
     unattended: { type: 'string', description: 'true | false | yes | no | on | off — persist into agent-config (omit to leave unchanged)' },
     'auto-start': { type: 'string', description: 'true | false | yes | no | on | off — register for boot/login auto-start' },
     'no-reload': { type: 'boolean', description: 'repair: rewrite the LaunchAgent file but do not bootout/bootstrap it' },
+    // 设置时一次要完系统权限(设计稿 2026-12-07 §3.1):macOS 的 Tendhearth CC、有人在终端前时,装好后接着请求。
+    permissions: { type: 'boolean', default: true, description: 'install (macOS app): ask for screen recording / folder access right after the service is up; --no-permissions skips it' },
   },
   async run({ args }) {
     const validActions = ['status', 'install', 'start', 'stop', 'uninstall', 'repair'] as const
@@ -158,5 +160,41 @@ export const serviceCmd = defineCommand({
       : ServiceUninstallOutput
     if (json) console.log(JSON.stringify(serviceActionSchema.parse(out), null, 2))
     else console.log(`service ${action}: ok${dryRun ? ' (dry-run)' : ''}`)
+    if (action === 'install') {
+      const optOut = (args as Record<string, unknown>).permissions === false || (args as Record<string, unknown>)['no-permissions'] === true
+      await offerPermissionStep({ appMode: Boolean(appBinaryPath), json, dryRun, optOut })
+    }
   },
 })
+
+/**
+ * `service install` 收尾:服务起来后由 daemon(Tendhearth CC 本体)弹系统授权框,人在屏幕前点「允许」。
+ * 只在 macOS 的 Tendhearth CC、有人在终端前时做;源码版只提示;服务没起来就说怎么补。从不让 install 失败。
+ */
+async function offerPermissionStep(o: { appMode: boolean; json: boolean; dryRun: boolean; optOut: boolean }): Promise<void> {
+  const sp = await import('../setup-permissions')
+  const decision = sp.shouldOfferPermissionStep({
+    platform: process.platform, appMode: o.appMode, json: o.json, dryRun: o.dryRun, optOut: o.optOut,
+    interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  })
+  if (decision === 'skip') return
+  if (decision === 'source') { console.log(sp.SOURCE_MODE_SKIP); return }
+  const { readApiInfo } = await import('../../lib/api-info')
+  const up = await sp.waitForDaemon({
+    ready: async () => {
+      const api = readApiInfo(STATE_DIR)
+      if (!api) return false
+      const res = await fetch(`${api.baseUrl}/v1/health`, { headers: { authorization: `Bearer ${api.token}` }, signal: AbortSignal.timeout(3_000) })
+      return res.ok
+    },
+    sleep: ms => new Promise(r => setTimeout(r, ms)),
+    now: Date.now,
+  })
+  if (!up) { console.log(sp.DAEMON_NOT_UP); return }
+  try {
+    const { permissionsCliDeps } = await import('./permissions')
+    await sp.runPermissionsRequest(permissionsCliDeps)
+  } catch (err) {
+    console.log(`${sp.DAEMON_NOT_UP}(${err instanceof Error ? err.message : String(err)})`)
+  }
+}

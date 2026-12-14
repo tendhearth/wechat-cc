@@ -16,7 +16,7 @@ const FILE = 'relay-identity.json'
 
 export interface RelayIdentity {
   id: string
-  sign(challenge: string): { pub: string; sig: string }
+  sign(challenge: string, opts?: RelayLoginSignOpts): { pub: string; sig: string; epoch?: number; hubRole?: 'primary' | 'standby' }
   signPhoneJoinHello(hello: JoinHello, eph: string, ts: number): JoinHelloOk
   signAccountJoin(input: { accountId: string; nonce: string; name: string }): { pub: string; sig: string }
 }
@@ -50,8 +50,11 @@ export function loadOrCreateRelayIdentity(stateDir: string): RelayIdentity {
   const id = relayIdFromPub(relayKeyPair(seed).pub)
   return {
     id,
-    sign: challenge => signRelayLogin(seed, challenge, id),
+    sign: (challenge, opts) => signRelayLogin(seed, challenge, id, opts),
     signPhoneJoinHello: (hello, eph, ts) => signPhoneJoinHello(seed, hello, eph, ts),
     signAccountJoin: input => signAccountJoin(seed, id, input),
   }
 }
+
+/** 中继 v2 登录时带的 hub 纪元 / 角色(packages/protocol relay.ts 主备护栏);不带 ⇒ 老式单机登录。 */
+export interface RelayLoginSignOpts { epoch?: number; hubRole?: 'primary' | 'standby' }

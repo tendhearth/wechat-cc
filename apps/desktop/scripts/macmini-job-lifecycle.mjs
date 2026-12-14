@@ -1,3 +1,26 @@
+// 等一步跑完,再把它留在同一进程组里的后台进程收掉;给了 timeoutMs 就到点把整组结束。
+// child 必须是 detached 起的(自己一个进程组)。主进程退出后还活着的那些不该拖到下一步:
+// Maestro 每条流程留一个 `simctl spawn … log stream`,录屏留一个 `simctl io recordVideo`,后者连模拟器关机都不退。
+export async function waitForStep(child, { timeoutMs, kill = (pid, signal) => process.kill(pid, signal),
+  setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  const signalGroup = signal => { if (child.pid) try { kill(-child.pid, signal) } catch {} }
+  let timedOut = false
+  let escalation
+  const budget = timeoutMs === undefined ? undefined : setTimer(() => {
+    timedOut = true
+    signalGroup('SIGTERM')
+    escalation = setTimer(() => signalGroup('SIGKILL'), 5000)
+  }, timeoutMs)
+  try {
+    const code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
+    return { code, timedOut }
+  } finally {
+    clearTimer(budget)
+    clearTimer(escalation)
+    signalGroup('SIGTERM')
+  }
+}
+
 // Keep the machine lock until owned process groups have stopped, including on signals.
 export function jobLifecycle({ processRef = process, setTimer = setTimeout, clearTimer = clearTimeout,
   timeoutMs = Number(process.env.CC_UI_JOB_TIMEOUT_MS ?? 14400000) } = {}) {
@@ -38,6 +61,9 @@ export function jobLifecycle({ processRef = process, setTimer = setTimeout, clea
     handlers.push([signal, handler])
     processRef.on(signal, handler)
   }
+  // 客户端没了(SSH 断线)之后往 stdout/stderr 写会 EPIPE;这个 error 没人接,Node 当场崩,锁和自有模拟器都留在机器上。
+  // 当成挂断:整组结束、收尾、放锁,退出码和 SIGHUP 一样。监听一直留着,收尾途中再写也不会崩。
+  for (const stream of [processRef.stdout, processRef.stderr]) stream?.on?.('error', () => { void requestStop(129) })
   const deadline = performance.now() + timeoutMs
   const armWatchdog = ms => {
     const slice = Math.min(ms, 2147483647)

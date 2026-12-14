@@ -4,8 +4,8 @@ import CoreGraphics
 import ImageIO
 import CryptoKit
 
+// 只有开窗口的那台测试机会用到这份脚本(QA 窗口的截图);与 macmini-ui-protocol.mjs 里 windows: true 的机器一致。
 let labRoots = [
-  "/Users/home": "/Users/home/cc-ui-lab/",
   "/Users/homebot": "/Users/homebot/ci/cc-ui-lab/",
 ]
 guard let labRoot = labRoots[NSHomeDirectory()] else {

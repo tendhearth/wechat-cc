@@ -20,6 +20,7 @@ describe('phoneRouteAllowed', () => {
   it('链接令牌与设备令牌同一套(裁决 1),但终端会话的「接着说」「拍板」(评审 10-15 #3)与「CC 的信」(2026-10-18,私事;连同能读出信页的 chat/file)只给配好的设备;只允局域网的三条', () => {
     // chat/file:信的每一页也镜像进对话,链接令牌不能从这里读出信(评审 10-19 #1)
     const deviceOnly = [
+      'GET /v1/standing-goals', 'GET /v1/standing-goal', 'POST /v1/standing-goal/draft', 'POST /v1/standing-goal/create', 'POST /v1/standing-goal/update', 'POST /v1/standing-goal/control', 'POST /v1/standing-goal/decide',
       'POST /v1/phone/joins/resolve',
       // 配对手机就是主人：设备令牌可以读记录本，链接令牌不能。
       'GET /v1/matter/notes',

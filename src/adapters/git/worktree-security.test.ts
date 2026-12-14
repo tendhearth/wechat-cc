@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url'
 import { copyWorkspaceDependencies, DEPENDENCY_COPY_NOTICE, DEPENDENCY_NOTICE } from './worktree-dependencies'
 import { copyIncludedFiles, ensureWorktree, planWorktree, prepareWorktreeStart, removeWorktree, reopenWorktree } from './worktree-workspaces'
 import { Preparation } from './worktree-preparation'
-import { refreshWorktreeRemotes } from './worktree-fetch'
+import { refreshWorktreeRemotes, removeFetchStage } from './worktree-fetch'
 import { removeTempDir, writeWarmExecFixture } from '../../lib/test-temp'
 
 vi.mock('node:fs/promises', async importOriginal => { const actual = await importOriginal<typeof import('node:fs/promises')>(); return { ...actual, copyFile: vi.fn(actual.copyFile) } })
@@ -284,10 +284,101 @@ it('[P1-3] oversized fetch objects are discarded before remote refs are publishe
   git(source,'remote','add','origin',remote);git(source,'fetch','origin')
   const old=git(source,'rev-parse','refs/remotes/origin/main')
   writeFileSync(join(remote,'new-data'),'changed data');git(remote,'add','new-data');git(remote,'commit','-qm','new data')
+  const removals=await recordStageRemovals()
   const result=await prepareWorktreeStart(source,'main',{maxFetchBytes:1})
   expect(result.notices).toHaveLength(1)
   expect(git(source,'rev-parse','refs/remotes/origin/main')).toBe(old)
+  // 产品返回时目录就该没了(删不掉会自己重试,见 removeFetchStage)。5 秒是留给现场的:真留下了,看它过后能不能删。
+  const objects=join(source,'.git/objects'), leftovers=()=>readdirSync(objects).filter(n=>n.startsWith('cc-fetch-'))
+  try { await expect.poll(leftovers,{timeout:5000}).toEqual([]) }
+  catch (error) { throw new Error(`${(error as Error).message}\n现场: ${JSON.stringify({...stageEvidence(objects,leftovers()),removals})}`,{cause:error}) }
+})
+
+// 被中止的 fetch 的进程树只杀不等。Windows 上还没死透的 index-pack(多半卡在给 pack 落盘的 fsync 里)开着 pack/tmp_pack_*,
+// 开着的文件那里删不掉。这里照那样让头三次删除失败:产品得自己等它松手,而且报给调用方的还是原来的原因。
+it('[P1-3] a stage the dying git tree still holds is removed once it lets go, and the fetch still fails for its own reason', async () => {
+  const remote=repo(), source=repo()
+  git(source,'remote','add','origin',remote);git(source,'fetch','origin')
+  const old=git(source,'rev-parse','refs/remotes/origin/main')
+  writeFileSync(join(remote,'new-data'),'changed data');git(remote,'add','new-data');git(remote,'commit','-qm','new data')
+  const actual=await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  let attempts=0
+  vi.spyOn(fs,'rm').mockImplementation((async (path: string,...args: unknown[])=>{
+    if (String(path).includes('cc-fetch-') && ++attempts<=3) throw Object.assign(Error('EBUSY: resource busy or locked, rm'),{code:'EBUSY'})
+    return (actual.rm as Function)(path,...args)
+  }) as typeof fs.rm)
+  await expect(refreshWorktreeRemotes(source,{maxFetchBytes:1})).rejects.toThrow(/^(fetch_byte_budget|worktree_preparation_cancelled)$/)
+  expect(attempts).toBeGreaterThanOrEqual(4)
   expect(readdirSync(join(source,'.git/objects')).filter(n=>n.startsWith('cc-fetch-'))).toEqual([])
+  expect(git(source,'rev-parse','refs/remotes/origin/main')).toBe(old)
+  expect(privateRefs(source)).toEqual([])
+})
+
+it('[P1-3] removing a stage waits out a holder with growing pauses, and stops at its budget with the last failure', async () => {
+  const busy=()=>Object.assign(Error('EBUSY: resource busy or locked, rm'),{code:'EBUSY'})
+  // 松手之前失败三次:第四次删掉,中间停了三回。
+  let calls=0; const started=Date.now()
+  await removeFetchStage('stage-a',5000,async path=>{ expect(path).toBe('stage-a'); if(++calls<=3) throw busy() })
+  expect(calls).toBe(4)
+  expect(Date.now()-started).toBeGreaterThanOrEqual(25+50+100-15)
+  // 一直不松手:到预算就停,把最后一次的错误交出去,不无限转。
+  let stuck=0; const from=Date.now()
+  await expect(removeFetchStage('stage-b',120,async()=>{ stuck++; throw busy() })).rejects.toMatchObject({code:'EBUSY'})
+  expect(stuck).toBeGreaterThanOrEqual(2)
+  expect(Date.now()-from).toBeLessThan(1000)
+  // 预算为零:只试一次。
+  let once=0
+  await expect(removeFetchStage('stage-c',0,async()=>{ once++; throw busy() })).rejects.toMatchObject({code:'EBUSY'})
+  expect(once).toBe(1)
+})
+
+// 「oversized fetch objects are discarded」那条在 Windows 上偶发红过四次(2026-11-20、12-09、12-13 两次)。11-30(#1171)按
+// 「句柄没放 / delete-pending」猜着修过(删目录带 maxRetries、测试等 5 秒),没修好。12-13 第二次红带回了现场:
+//   残留目录里是 pack/tmp_pack_* 和 pack/tmp_idx_*(index-pack 写完索引、正给 pack 落盘),5 秒后一删就掉,没有活着的 git 进程。
+// 原因有两层:被中止的 fetch 只杀不等,index-pack 没死透时它开着的文件删不掉;而 #1171 加的 maxRetries 在 Bun 上不起作用
+// (1.3.14 解析了这个选项却从不使用,只删一次),所以那一次失败就直接留下了目录。重试现在写在产品里(removeFetchStage)。
+// 取证留着。再红时先看这一段:
+//   - removals 为空 ⇒ 产品压根没去删(收尾里的 git 出错走了 keepStage)
+//   - removals 全是失败 ⇒ 等了 5 秒它还没松手(看 git 进程那一栏是谁;stat / 列目录报 EPERM、EBUSY 也是这一种)
+//   - removals 最后一次是 ok、目录却还在 ⇒ 删掉以后又被还活着的 git 建了回来
+// 只在失败时跑,任何一步出错都记进结果,不盖住原来的断言失败。
+/** 照常删,只是把对隔离目录的每一次删除记下来('ok' 或错误码)。 */
+async function recordStageRemovals(): Promise<string[]> {
+  const actual=await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises'), removals: string[]=[]
+  vi.spyOn(fs,'rm').mockImplementation((async (path: string,...args: unknown[])=>{
+    const stage=String(path).includes('cc-fetch-')
+    try { await (actual.rm as Function)(path,...args); if(stage) removals.push('ok') }
+    catch (error) { if(stage) removals.push(String((error as NodeJS.ErrnoException).code ?? error)); throw error }
+  }) as typeof fs.rm)
+  return removals
+}
+function stageEvidence(objects: string, names: string[]) {
+  const attempt = <T>(read: () => T) => { try { return read() } catch (error) { return { error: (error as NodeJS.ErrnoException).code ?? String(error) } } }
+  const stages = names.map(name => {
+    const path = join(objects, name)
+    return { name,
+      stat: attempt(() => { const s = statSync(path); return { directory: s.isDirectory(), mtimeAgoMs: Math.round(Date.now() - s.mtimeMs) } }),
+      entries: attempt(() => (readdirSync(path, { recursive: true }) as string[]).slice(0, 40)),
+      removeNow: attempt(() => { rmSync(path, { recursive: true, force: true }); return 'removed' }),
+      visibleAfterRemove: attempt(() => readdirSync(objects).includes(name)) }
+  })
+  const gitProcesses = attempt(() => process.platform === 'win32'
+    ? execFileSync('tasklist', ['/FO','CSV','/NH'], { encoding: 'utf8', timeout: 10_000 }).split(/\r?\n/).filter(line => /^"git/i.test(line)).slice(0, 20)
+    : execFileSync('ps', ['-axo','pid=,etime=,comm='], { encoding: 'utf8', timeout: 10_000 }).split('\n').filter(line => /(^|[\/ ])git(-[a-z-]+)?$/.test(line.trim())).slice(0, 20))
+  return { platform: process.platform, stages, gitProcesses }
+}
+
+// 取证的函数自己得靠得住:它只在别处红的时候才跑,平时没人看见它坏没坏。
+it('[P1-3] the leftover-stage evidence describes a stage that is still there, and never throws', () => {
+  const objects=join(area(),'objects'), stage=join(objects,'cc-fetch-abc123')
+  mkdirSync(join(stage,'pack'),{recursive:true});writeFileSync(join(stage,'pack','tmp_pack_x'),'partial')
+  const evidence=stageEvidence(objects,['cc-fetch-abc123','cc-fetch-gone00'])
+  expect(evidence.platform).toBe(process.platform)
+  expect(evidence.stages[0]).toMatchObject({name:'cc-fetch-abc123',stat:{directory:true},removeNow:'removed',visibleAfterRemove:false})
+  expect((evidence.stages[0]!.entries as string[]).map(entry=>entry.replaceAll('\\','/')).sort()).toEqual(['pack','pack/tmp_pack_x'])
+  // 已经不在的:stat 记下错误码而不是抛出来;force 删除不报错。
+  expect(evidence.stages[1]).toMatchObject({name:'cc-fetch-gone00',stat:{error:'ENOENT'},entries:{error:'ENOENT'},removeNow:'removed',visibleAfterRemove:false})
+  expect(Array.isArray(evidence.gitProcesses)).toBe(true)
 })
 
 

@@ -51,8 +51,8 @@ export function mountAccountSetting({ host, call, isOpen, openUrl, writeClipboar
   const line = (/** @type {string} */ text) => `<p class="drawer-section-help">${text}</p>`
   const button = (/** @type {string} */ action, /** @type {string} */ label, secondary = false) =>
     `<button type="button" data-account-action="${action}" class="btn${secondary ? ' ghost' : ''}">${label}</button>`
-  /** @param {...string} buttons */
-  const row = (...buttons) => `<div class="account-setting-actions">${buttons.join('')}</div>`
+  /** @param {string} details @param {...string} buttons */
+  const row = (details, ...buttons) => `<div class="drawer-row"><div>${details}</div><div class="account-setting-actions drawer-row-end">${buttons.join('')}</div></div>`
 
   function render() {
     let next
@@ -62,19 +62,21 @@ export function mountAccountSetting({ host, call, isOpen, openUrl, writeClipboar
         next = ''
         break
       case 'pending':
-        next = `<p class="account-setting-code"><code>${escapeHtml(current.userCode)}</code></p>` + line(t.instructions)
-          + row(button('browser', t.browser), button('copy', t.copy, true), button('cancel', t.cancel, true))
+        next = row(`<p class="account-setting-code"><code>${escapeHtml(current.userCode)}</code></p>` + line(t.instructions),
+          button('browser', t.browser), button('copy', t.copy, true), button('cancel', t.cancel, true))
         break
       case 'signed_in':
-        next = line(escapeHtml(current.email ?? t.signedIn)) + line(current.joining ? t.joining : current.joined ? t.joined : t.notJoined)
-          + row(...(!current.joining && (!current.joined || !current.email)
+        next = row(line(escapeHtml(current.email ?? t.signedIn)) + line(current.joining ? t.joining : current.joined ? t.joined : t.notJoined),
+          ...(!current.joining && (!current.joined || !current.email)
             ? [button('join', current.joined ? t.retryEmail : t.retry)] : []), button('logout', t.logout, true))
         break
       case 'signed_out':
       case 'reauth_required':
-        next = line(current.state === 'reauth_required' ? t.reauth : t.intro) + row(button('login', t.login))
+        next = row(line(current.state === 'reauth_required' ? t.reauth : t.intro), button('login', t.login))
         break
-      default: next = line(t.unavailable)
+      default:
+        if (host.hidden) return
+        next = line(t.unavailable)
     }
     host.hidden = current?.state === 'disabled'
     if (!host.hidden) next = `<h3>${t.title}</h3>` + next

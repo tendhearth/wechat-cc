@@ -39,6 +39,10 @@ export const SUBSCRIPTION_USAGE_DISPLAY_JS = join(ROOT, 'apps', 'desktop', 'src'
 export const renderSubscriptionUsageDisplay = () => '// Generated from packages/protocol/src/subscription-usage-display.js; bun run gen:routes\n'
   + readFileSync(join(ROOT, 'packages', 'protocol', 'src', 'subscription-usage-display.js'), 'utf8')
 
+export const GOAL_DEADLINE_JS = join(ROOT, 'apps', 'desktop', 'src', 'generated', 'goal-deadline.js')
+export const renderGoalDeadline = () => '// Generated from packages/protocol/src/goal-deadline.js; bun run gen:routes\n'
+  + readFileSync(join(ROOT, 'packages', 'protocol', 'src', 'goal-deadline.js'), 'utf8').replace(/\r\n/g, '\n')
+
 export const PERMISSION_DISPLAY_JS = join(ROOT, 'apps', 'desktop', 'src', 'generated', 'permission-display.js')
 export function renderPermissionDisplay(): string {
   const protocolRequire = createRequire(join(ROOT, 'packages', 'protocol', 'package.json'))
@@ -158,6 +162,11 @@ export function writeWorkbenchRoutes(path = WORKBENCH_ROUTES_JSON): boolean {
       writeFileSync(SUBSCRIPTION_USAGE_DISPLAY_JS, usageDisplay)
       changed = true
     }
+    const goalDeadline = renderGoalDeadline()
+    if (!existsSync(GOAL_DEADLINE_JS) || readFileSync(GOAL_DEADLINE_JS, 'utf8').replace(/\r\n/g, '\n') !== goalDeadline) {
+      writeFileSync(GOAL_DEADLINE_JS, goalDeadline)
+      changed = true
+    }
     const permissionDisplay = renderPermissionDisplay()
     if (!existsSync(PERMISSION_DISPLAY_JS) || readFileSync(PERMISSION_DISPLAY_JS, 'utf8') !== permissionDisplay) {
       writeFileSync(PERMISSION_DISPLAY_JS, permissionDisplay)
@@ -182,6 +191,10 @@ if (import.meta.main) {
     }
     if (!existsSync(SUBSCRIPTION_USAGE_DISPLAY_JS) || readFileSync(SUBSCRIPTION_USAGE_DISPLAY_JS, 'utf8') !== renderSubscriptionUsageDisplay()) {
       console.error('桌面额度展示生成物已过期:跑 bun run gen:routes')
+      process.exit(1)
+    }
+    if (!existsSync(GOAL_DEADLINE_JS) || readFileSync(GOAL_DEADLINE_JS, 'utf8').replace(/\r\n/g, '\n') !== renderGoalDeadline()) {
+      console.error('桌面目标截止生成物已过期:跑 bun run gen:routes')
       process.exit(1)
     }
     console.log('桌面生成物已是最新')

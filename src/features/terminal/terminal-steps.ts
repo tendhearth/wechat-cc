@@ -8,13 +8,15 @@
  * 第一次读(或者文件被截短 / 一下子多出 4MB 以上):从尾巴 256KB 开始,丢掉被截断的第一行 —— 和「看着它跑」以前读的那一截一样,
  * 不把几十 MB 的老记录整份导进来(钩子的回包有时限)。
  */
-import { closeSync, openSync, readSync, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
+import { parseTranscript } from '../../domain/cli-transcript'
+import { makeStoredTerminalRecordReader, readTerminalBytes, TERMINAL_RECORD_BYTES, TERMINAL_JUMP_BYTES, type LocalTerminalTranscript } from '../../lib/terminal-record'
 import { STEP_KEY_PREFIX, type TerminalStepPayload, type TerminalStepPage, type TerminalStepStore, type TerminalStepWrite } from '../../ports/terminal-steps'
 import type { TerminalEventIn, TerminalTurnLog } from '../../ports/terminal-turns'
-import { feedActivity } from './cli-activity'
+import { ACTIVITY_FULL_MAX, ACTIVITY_TEXT_MAX, claudeCompaction, codexBrowserActivity, codexInstructionActivity, feedActivity } from './cli-activity'
 
-export const STEPS_FIRST_READ = 256 * 1024
-export const STEPS_JUMP = 4 * 1024 * 1024
+export const STEPS_FIRST_READ = TERMINAL_RECORD_BYTES
+export const STEPS_JUMP = TERMINAL_JUMP_BYTES
 
 export interface TerminalSteps {
   /** 读新增的那一段进这件事。这个会话还没有那件事(钩子没来过)⇒ false。读不了文件 ⇒ 抛。 */
@@ -27,27 +29,57 @@ export interface TerminalSteps {
    */
   view(s: TerminalSessionRef, max: number): TerminalStepPayload[]
   page(s: TerminalSessionRef, limit: number, before?: string): TerminalStepPage | null
-  storedPage(sessionId: string, limit: number, before?: string): TerminalStepPage | null
+  storedPage(sessionId: string, limit: number, before?: string, local?: LocalTerminalTranscript): TerminalStepPage | null
 }
 
 /** 看的时候要的那几样(登记处的 CliSessionInfo 都有):建那件事要 source / cwd / 机器。 */
 export type TerminalSessionRef = { session_id: string; transcript_path?: string | null; source: string } & Partial<Pick<TerminalEventIn, 'cwd' | 'machine' | 'origin_agent'>>
 
-const readBytes = (path: string, from: number, to: number): Buffer => {
-  const fd = openSync(path, 'r')
-  try {
-    const buf = Buffer.alloc(to - from)
-    let got = 0
-    while (got < buf.length) { const n = readSync(fd, buf, got, buf.length - got, from + got); if (n <= 0) break; got += n }
-    return buf.subarray(0, got)
-  } finally { closeSync(fd) }
-}
 const wholeLine = (b: Buffer): boolean => {
   const t = b.toString('utf8').trim()
   if (!t.startsWith('{') || !t.endsWith('}')) return false
   try { return typeof JSON.parse(t) === 'object' } catch { return false }
 }
 const KIND: Record<TerminalStepPayload['kind'], TerminalStepWrite['kind']> = { you: 'user_message', said: 'agent_message', step: 'tool_call' }
+
+// Earlier imports stored machine messages as speech. The prefix only locates candidates.
+// Compare the original timestamp and the redacted text exactly as the old importer saved them.
+function recoverSpeech(store: TerminalStepStore, id: string, read: typeof readTerminalBytes, sessionId: string, local: LocalTerminalTranscript) {
+  const recordOf = makeStoredTerminalRecordReader(sessionId, local, () => store.readState(id), read,
+    (older, current) => store.forwardRead?.(id, older, current) ?? false)
+  return (key: string, saved: TerminalStepPayload): TerminalStepPayload | undefined => {
+    if (saved.at === null) return
+    const matchesText = (full: string) => {
+      const short = full.length > ACTIVITY_TEXT_MAX ? full.slice(0, ACTIVITY_TEXT_MAX - 1) + '…' : full
+      return saved.text === short && (saved.full === undefined || saved.full === full)
+    }
+    if (local.source === 'claude') {
+      if (saved.kind !== 'you' || !saved.text.startsWith('This session is being continued from a previous conversation')) return
+      const record = recordOf(key)
+      const notice = record && claudeCompaction(record)
+      if (notice?.full && notice.at === saved.at && matchesText(notice.full)) return { ...notice, full: saved.full ?? saved.text }
+      return
+    }
+    const browser = saved.kind === 'said' && saved.text.startsWith('::browser-complete{')
+    const instructions = saved.kind === 'you' && saved.text.startsWith('# AGENTS.md instructions for ')
+    if (!browser && !instructions) return
+    const record = recordOf(key)
+    if (!record) return
+    const activity = browser ? codexBrowserActivity(record) : undefined
+    const parts = instructions ? codexInstructionActivity(record) : undefined
+    const first = activity ?? parts?.[0]
+    if (!first || first.at !== saved.at) return
+    // The previous importer joined all text blocks and ignored both phase and block provenance.
+    const payload = { ...(record.payload as Record<string, unknown>), phase: undefined, internal_chat_message_metadata_passthrough: undefined }
+    const prior = parseTranscript(JSON.stringify({ ...record, payload }), 'codex', ACTIVITY_FULL_MAX)[0]
+    if (!prior || !matchesText(prior.text) || (saved.full ?? saved.text) !== prior.text) return
+    if (instructions && prior.text.length === ACTIVITY_FULL_MAX && prior.text.endsWith('…')) return
+    if (activity || parts?.length === 1) return first
+    const human = parts?.[1]
+    if (parts?.length === 2 && human?.kind === 'you' && first.full) return { ...human, codexInstructions: first.full }
+    return
+  }
+}
 
 export function makeTerminalSteps(deps: {
   store: TerminalStepStore
@@ -58,7 +90,7 @@ export function makeTerminalSteps(deps: {
 }): TerminalSteps {
   const { store, turns } = deps
   const sizeOf = deps.size ?? ((p: string) => statSync(p).size)
-  const read = deps.read ?? readBytes
+  const read = deps.read ?? readTerminalBytes
   const ingest = (sessionId: string, path: string, source: string): boolean => {
     const matterId = store.matterOf(sessionId)
     if (!matterId) return false
@@ -99,7 +131,7 @@ export function makeTerminalSteps(deps: {
         return item ? { ref: p[0], item, keepOutput: p[1] } : null
       },
     }, from)
-    const writes: TerminalStepWrite[] = [...dirty].map(([key, item]) => ({ key, kind: KIND[item.kind], status: item.error ? 'failed' : 'completed', payload: item as unknown as Record<string, unknown> }))
+    const writes: TerminalStepWrite[] = [...dirty].map(([key, item]) => ({ key, kind: item.notice ? 'system' : KIND[item.kind], status: item.error ? 'failed' : 'completed', payload: item as unknown as Record<string, unknown> }))
     store.apply(matterId, writes, { path, offset: Math.min(size, from + lastNl + 1), gen, pending })
     return true
   }
@@ -119,15 +151,20 @@ export function makeTerminalSteps(deps: {
     ingest,
     view(s, max) {
       const id = refresh(s)
-      return id ? store.recent(id, max).map(({ full: _full, ...item }) => item as unknown as TerminalStepPayload) : []
+      return id ? store.recent(id, max).map(({ full: _full, codexInstructions: _instructions, codexUserAuthored: _authored, ...item }) => item as unknown as TerminalStepPayload) : []
     },
-    storedPage(sessionId, limit, before) {
+    storedPage(sessionId, limit, before, local) {
       const id = store.matterOf(sessionId)
-      return id ? store.page(id, limit, before, true) : before === undefined ? { items: [], earlier: null } : null
+      if (!id) return before === undefined ? { items: [], earlier: null } : null
+      const recover = local ? recoverSpeech(store, id, read, sessionId, local) : undefined
+      return store.page(id, limit, before, true, recover)
     },
     page(s, limit, before) {
       const id = refresh(s)
-      return id ? store.page(id, limit, before) : before === undefined ? { items: [], earlier: null } : null
+      if (!id) return before === undefined ? { items: [], earlier: null } : null
+      const recover = (s.source === 'claude' || s.source === 'codex') && s.transcript_path
+        ? recoverSpeech(store, id, read, s.session_id, { source: s.source, path: s.transcript_path }) : undefined
+      return store.page(id, limit, before, false, recover)
     },
   }
 }

@@ -76,8 +76,8 @@ export interface ModuleCtx {
    * 应该得到「还没有」(503 / 空),不是一个异常。
    */
   late<T>(name: string): () => T | null
-  /** 登记一个定时器:start 段才开始计时,关机自动 clear。fn 抛错 / reject 只记一行。 */
-  interval(name: string, ms: number, fn: () => unknown): void
+  /** start 段才计时，关机自动清理。可从关闭状态登记，再按配置启停。 */
+  interval(name: string, ms: number, fn: () => unknown, initiallyEnabled?: boolean): (enabled: boolean) => void
   /** 登记「开动」:起服务、开始拉消息……start 段按登记顺序 await。要停的东西另用 own 登记。 */
   onStart(name: string, fn: () => unknown): void
   /** 登记一个要停的资源(连接、服务):init 里造好就登记,关机逆序停。 */
@@ -100,9 +100,11 @@ export interface StartedModules {
 export const STOP_TIMEOUT_MS = 5_000
 
 type Reg =
-  | { kind: 'interval'; name: string; ms: number; fn: () => unknown; handle?: unknown; busy?: boolean }
+  | { kind: 'interval'; name: string; ms: number; fn: () => unknown; enabled: boolean; ready?: boolean; handle?: unknown; busy?: boolean }
   | { kind: 'onStart'; name: string; fn: () => unknown }
   | { kind: 'own'; name: string; stop: () => unknown }
+
+type IntervalReg = Extract<Reg, {kind: 'interval'}>
 
 interface Slot { mod: DaemonModule; status: SubsystemStatus; value?: unknown; /** init 已经走完(late 从这一刻起拿得到)。 */ ready?: boolean; regs: Reg[]; started: Reg[]; /** init 时经 maybe 真拿到了的 wants(之后上游坏了,它也跟着)。 */ took: Set<string> }
 
@@ -201,9 +203,24 @@ export function createModules(mods: readonly DaemonModule[], opts: ModuleOpts): 
   /** 读当前阶段(跨 await 时 TS 会按旧值收窄,这里要的是真值)。 */
   const stopped = (): boolean => phase === 'stopped'
 
+  function startInterval(slot: Slot, r: IntervalReg) {
+    if (r.handle !== undefined) return
+    r.handle = timers.setInterval(() => {
+      if (r.busy) return   // 上一次还没跑完 ⇒ 这一拍跳过,不叠
+      r.busy = true
+      const done = (): void => { r.busy = false }
+      try {
+        void Promise.resolve(r.fn())
+          .catch(err => opts.log('MODULES', `${slot.mod.name}/${r.name} tick failed: ${errMsg(err)}`))
+          .finally(done)
+      } catch (err) { done(); opts.log('MODULES', `${slot.mod.name}/${r.name} tick failed: ${errMsg(err)}`) }
+    }, r.ms)
+  }
+
   const stopOne = async (slot: Slot, r: Reg): Promise<void> => {
     if (r.kind === 'onStart') return
     if (r.kind === 'interval') {
+      r.ready = false
       if (r.handle !== undefined) { timers.clearInterval(r.handle); r.handle = undefined; opts.log('MODULES', `stopped ${slot.mod.name}/${r.name}`) }
       return
     }
@@ -222,7 +239,7 @@ export function createModules(mods: readonly DaemonModule[], opts: ModuleOpts): 
   }
   /** 停一个模块:已经开动的 interval + 全部 own,逆登记序。 */
   const stopSlot = async (slot: Slot): Promise<void> => {
-    const live = slot.regs.filter(r => r.kind === 'own' || (r.kind === 'interval' && r.handle !== undefined))
+    const live = slot.regs.filter(r => r.kind === 'own' || (r.kind === 'interval' && r.ready))
     for (const r of live.reverse()) await stopOne(slot, r)
   }
   const stopAllSlots = async (): Promise<void> => {
@@ -297,7 +314,16 @@ export function createModules(mods: readonly DaemonModule[], opts: ModuleOpts): 
             return s && s.ready && s.status.state === 'ok' ? (valueOf(n) as T) : null
           }
         },
-        interval: (name, ms, fn) => { slot.regs.push({ kind: 'interval', name, ms, fn }) },
+        interval: (name, ms, fn, initiallyEnabled = true) => {
+          const r: IntervalReg = {kind:'interval', name, ms, fn, enabled:initiallyEnabled}
+          slot.regs.push(r)
+          return enabled => {
+            r.enabled = enabled
+            if (!r.ready || stopRequested) return
+            if (enabled) startInterval(slot, r)
+            else if (r.handle !== undefined) { timers.clearInterval(r.handle); r.handle = undefined }
+          }
+        },
         onStart: (name, fn) => { slot.regs.push({ kind: 'onStart', name, fn }) },
         own: (name, stop) => { slot.regs.push({ kind: 'own', name, stop }) },
         log: (line) => opts.log('MODULES', `${mod.name}: ${line}`),
@@ -333,16 +359,8 @@ export function createModules(mods: readonly DaemonModule[], opts: ModuleOpts): 
       try {
         for (const r of slot.regs) {
           if (r.kind === 'interval') {
-            r.handle = timers.setInterval(() => {
-              if (r.busy) return   // 上一次还没跑完 ⇒ 这一拍跳过,不叠
-              r.busy = true
-              const done = (): void => { r.busy = false }
-              try {
-                void Promise.resolve(r.fn())
-                  .catch(err => opts.log('MODULES', `${mod.name}/${r.name} tick failed: ${errMsg(err)}`))
-                  .finally(done)
-              } catch (err) { done(); opts.log('MODULES', `${mod.name}/${r.name} tick failed: ${errMsg(err)}`) }
-            }, r.ms)
+            r.ready = true
+            if (r.enabled) startInterval(slot, r)
           } else if (r.kind === 'onStart') {
             await r.fn()
           }

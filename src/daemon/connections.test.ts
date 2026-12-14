@@ -127,3 +127,28 @@ describe('capabilities (2026-10-06)', () => {
     expect(buildConnections(deps()).capabilities).toBeUndefined()
   })
 })
+
+describe('extraComputers (PAI 多机,2026-12)', () => {
+  it('配对过的中继手排在本机后面;只带五个字段(令牌之类不进快照)', () => {
+    const s = buildConnections(deps({ extraComputers: () => [
+      { id: 'hand:win', label: 'Win 台式机', online: true, since: null, version: null, token: 'secret-token-0123456789' } as never,
+      { id: 'hand:nas', label: 'NAS', online: false, since: null, version: null },
+    ] }))
+    expect(s.computers).toEqual([
+      { id: 'home', label: 'Nate-Mac', online: true, since: NOW - 7_200_000, version: '1.7.1' },
+      { id: 'hand:win', label: 'Win 台式机', online: true, since: null, version: null },
+      { id: 'hand:nas', label: 'NAS', online: false, since: null, version: null },
+    ])
+    expect(JSON.stringify(redactConnections(s))).not.toContain('secret-token')
+  })
+  it('抛错 ⇒ 只列本机,整张卡照常', () => {
+    const s = buildConnections(deps({ extraComputers: () => { throw new Error('config unreadable') } }))
+    expect(s.computers.map(c => c.id)).toEqual(['home'])
+    expect(s.sources.length).toBeGreaterThan(0)
+  })
+  it('没接 / 空 ⇒ 只有本机;冒充 home 的不收', () => {
+    expect(buildConnections(deps()).computers.map(c => c.id)).toEqual(['home'])
+    expect(buildConnections(deps({ extraComputers: () => [] })).computers.map(c => c.id)).toEqual(['home'])
+    expect(buildConnections(deps({ extraComputers: () => [{ id: 'home', label: 'x', online: false, since: null, version: null }] })).computers).toHaveLength(1)
+  })
+})

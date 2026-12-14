@@ -55,7 +55,7 @@ test('bundles deterministic, unmodified bytes for the executor and test harness'
   expect([...files.keys()]).toEqual([
     'cc-alive-shots.spec.ts', 'design-unify-shots.spec.ts', 'macmini-app-snapshot.mjs',
     'macmini-browser-snapshot.mjs', 'macmini-embedded-ui.mjs', 'macmini-job-lifecycle.mjs',
-    'macmini-lab-executor.mjs', 'macmini-lab-health.mjs', 'macmini-machine-lock.mjs', 'macmini-snapshot-retention.mjs',
+    'macmini-lab-executor.mjs', 'macmini-lab-health.mjs', 'macmini-lab-jobs.mjs', 'macmini-machine-lock.mjs', 'macmini-snapshot-retention.mjs',
     'macmini-source-manifest.mjs', 'macmini-ui-app.mjs', 'macmini-ui-protocol.mjs', 'macmini-ui-remote.mjs',
     'playwright.config.ts', 'roster-fixture.ts', 'task-detail-minimal.spec.ts',
   ])
@@ -226,7 +226,22 @@ test('lab-install targets only a known mini and sends the checked bootstrap via 
   const payload = JSON.parse(spawn.mock.calls[0][2].input)
   expect(digest(Buffer.from(payload.bootstrap, 'base64'))).toBe(payload.sha256)
   expect(() => main(['node', 'entry', 'lab-install', 'localhost'], {}, spawn)).toThrow('target')
+  expect(() => main(['node', 'entry', 'lab-install', 'home'], {}, spawn)).toThrow('target')
   expect(spawn).toHaveBeenCalledTimes(1)
+  // 不点名时装到默认测试机。
+  expect(main(['node', 'entry', 'lab-install'], {}, spawn)).toBe(0)
+  expect(spawn.mock.calls[1][1]).toContain('xgz-mac-mini')
+  expect(spawn.mock.calls[1][1].at(-1)).toContain('installFromStdin')
+})
+
+test('the standalone launcher knows exactly the machines the protocol lists, and not the brain machine', async () => {
+  const source = await fs.readFile(new URL('./macmini-lab-bootstrap.mjs', import.meta.url), 'utf8')
+  const { miniConfiguration } = await import('./macmini-ui-protocol.mjs')
+  const pairs = [...source.matchAll(/if \(home === '([^']+)' && name === '([^']+)'\) return \{ home, labHome: join\(home, '([^']+)'\) \}/g)]
+    .map(([, homeDir, computerName, lab]) => ({ homeDir, computerName, labHome: homeDir + '/' + lab }))
+  expect(pairs.map(pair => pair.homeDir).sort()).toEqual(['/Users/homebot', '/Users/xgz'])
+  for (const pair of pairs) expect(miniConfiguration({ ...pair, platformName: 'darwin' }).labHome).toBe(pair.labHome)
+  expect(source).not.toContain("'/Users/home'")
 })
 
 test.skipIf(process.platform === 'win32')('new UI clients show the selected install command when the launcher file is missing', () => fixture(async ({ labHome }) => {
@@ -243,7 +258,7 @@ test.skipIf(process.platform === 'win32')('new UI clients show the selected inst
 
 test('a snapshot sender preserves the missing launcher exit even if SSH closes stdin first', async () => {
   const env = {}
-  const transport = executorInvocation('browser', 'home', undefined, env)
+  const transport = executorInvocation('browser', 'xgz', undefined, env)
   const kill = vi.fn()
   const spawnProcess = () => {
     const stdin = new Writable({ write(_chunk, _encoding, done) {
@@ -259,7 +274,7 @@ test('a snapshot sender preserves the missing launcher exit even if SSH closes s
 test.each(['browser-snapshot', 'app-verified-snapshot', 'app-snapshot'])('snapshot sender frames %s and preserves its existing payload', async kind => {
   const env = { PATH: '/fake' }
   const request = { kind, sha: 'b'.repeat(40) }
-  const transport = executorInvocation('browser', 'home', undefined, env, request)
+  const transport = executorInvocation('browser', 'xgz', undefined, env, request)
   const bytes = Buffer.from([0, 1, 98, 255])
   const chunks = []
   const spawnProcess = vi.fn(file => {

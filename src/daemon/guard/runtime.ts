@@ -12,7 +12,7 @@ import { isNetworkUnprotectedError, type NetworkGate, type NetworkGateVerdict } 
 import type { CallClass, CallTarget } from '../../lib/call-classifier'
 import { makeMtimeCachedConfigReader, type AgentConfig } from '../../lib/agent-config'
 import { findBx, readBxStatus } from './bx'
-import { createNetworkGate } from './gate'
+import { BX_READING_MAX_AGE_MS, createNetworkGate } from './gate'
 import type { GuardLifecycle } from './lifecycle'
 import { probeReachable } from './probe'
 import { DEFAULT_PROBE_TTL_MS } from './scheduler'
@@ -23,6 +23,8 @@ import type { GuardHealth } from '../internal-api/types'
 export interface GuardRuntime {
   gate: NetworkGate & { classify(t: CallTarget): CallClass }
   health(): GuardHealth
+  /** Uses only the scheduler's current reading. Never refreshes or runs a probe. */
+  cachedSafe(): boolean
   /** 已配置 / 在用的 provider 各自的分类。 */
   classifyInUse(): Array<ProviderInUse & { cls: CallClass }>
   /**
@@ -146,7 +148,19 @@ export function makeGuardRuntime(deps: GuardRuntimeDeps): GuardRuntime {
     }
   }
 
+  function cachedSafe(): boolean {
+    try {
+      if (!isEnabled()) return false
+      const source = find() ? 'bx' : 'probe'
+      const state = lifecycle()?.current()
+      if (!state?.safe || state.source !== source || !state.lastChecked) return false
+      const age = Date.now() - Date.parse(state.lastChecked)
+      return age >= 0 && age < (source === 'bx' ? BX_READING_MAX_AGE_MS : DEFAULT_PROBE_TTL_MS)
+    } catch { return false }
+  }
+
   return {
+    cachedSafe,
     gate: { check: () => gate.check(), classify: (t) => gate.classify(t) },
     health,
     classifyInUse,

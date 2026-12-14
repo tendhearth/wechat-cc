@@ -6,10 +6,11 @@
 // 一行三样:名字、一句现状、时间。不给状态起名字,只用三样人人会读的:
 //   圆点 = 它在等你;没看过的那一句用墨色,看过后用次墨色;时间「现在」= 在干。
 // 等你批准的,窄窗在行上答,宽窗在置顶卡片答;「去回答」打开那一件。
-// 点一行 = 把下面的说话筛成这个地方;再点一次回到全部。
+// 点待定行直达原请求，其他行打开这个地方。
 import {V1,v1} from '../daemon-client.js'
-import {escapeHtml} from '../view.js'
+import {escapeHtml, showToast} from '../view.js'
 import {deskSituation, deskSpeakerHtml, waitingOfflineNoteHtml} from './desk-page.js'
+import {DESK_EXPANDED_RAIL_QUERY} from './desk-layout.js'
 import {focusTerminalFromButton, terminalFocusHtml} from './terminal-waiting.js'
 import {permissionCwd} from '../generated/permission-display.js'
 import {renderCompactPermissionOperation, renderPermissionText} from './permission-operation.js'
@@ -77,14 +78,21 @@ function isQuiet(place, selected, now) {
     && (place.updatedAt == null || now - place.updatedAt >= WEEK_MS)
 }
 
-/** @param {Place[]} places @param {{selected:string|null,stale:boolean,now:number,popover?:boolean}} o */
-export function renderPlacesHtml(places, { selected, stale, now, popover = true }) {
+/** @param {Place} place */
+function recapSession(place) {
+  const id = place.recap?.sessionId
+  return id && place.sessions?.some(session => session.sessionId === id) ? id : null
+}
+
+/** @param {Place[]} places @param {{selected:string|null,stale:boolean,now:number,popover?:boolean,recapDates?:boolean}} o */
+export function renderPlacesHtml(places, { selected, stale, now, popover = true, recapDates = false }) {
   const notice = stale ? '<p class="places-stale" role="status">家里的电脑暂时连不上,下面是上一次的样子</p>' : ''
   if (!places.length) return `${notice}<p class="places-empty">交代给 CC 的事，会按项目一行一行排在这里。</p>`
   const rows = places.map((p, i) => {
-    const time = placeTime(p, now)
     const quiet = isQuiet(p, selected, now)
     const recap = p.recap
+    const time = recap && recapDates ? placeTime({ moving: false, updatedAt: recap.at }, now) : placeTime(p, now)
+    const sourceId = recapDates && !stale ? recapSession(p) : null
     const actionsId = `place-actions-${i}`
     const control = popover ? `popovertarget="${actionsId}"` : `aria-controls="${actionsId}" aria-expanded="false"`
     return `<li class="place" data-place-key="${escapeHtml(p.key)}" data-quiet="${quiet}" data-waiting="${!!p.waiting}" data-unseen="${p.unseen}" data-moving="${p.moving}"${p.status === 'working' ? ' data-working' : ''} data-selected="${p.key === selected}">
@@ -92,8 +100,9 @@ export function renderPlacesHtml(places, { selected, stale, now, popover = true 
         <span class="place-dot" aria-hidden="true"></span>
         <span class="place-name">${escapeHtml(p.name)}</span>
         <span class="place-line"${recap ? ` data-recap-source="${recap.source === 'cc' ? 'cc' : 'claude'}"` : ''}>${escapeHtml(recap?.text ?? placeLine(p))}</span>
-        <span class="place-time">${escapeHtml(time)}</span>
+        <span class="place-time"${sourceId ? ' aria-hidden="true"' : ''}>${escapeHtml(time)}</span>
       </button>
+      ${sourceId ? `<button class="place-recap-link" type="button" data-place-recap="${escapeHtml(sourceId)}" title="查看这条小结所在的会话" aria-label="${escapeHtml(p.name)}，${escapeHtml(time)}，查看这条小结所在的会话">${escapeHtml(time)}</button>` : ''}
       <button class="place-more" type="button" ${control} aria-label="${escapeHtml(p.name)} 的更多操作">⋯</button>
       <div class="place-actions" id="${actionsId}" ${popover ? "popover" : "hidden"}>
         ${i > 0 ? '<button type="button" data-place-move="up">往上挪</button>' : ''}
@@ -110,7 +119,7 @@ export function renderPlacesHtml(places, { selected, stale, now, popover = true 
  *   root: HTMLElement,
  *   call: (method:any, path:string, body?:any, opts?:any) => Promise<any>,
  *   onSelect: (place: Place | null) => void,
- *   onOpen: (target: {kind:'matter'|'terminal', id:string}) => unknown,
+ *   onOpen: (target: {kind:'matter'|'terminal', id:string, requestId?:string, recapPlaceKey?:string}) => unknown,
  *   onSituation?: (text:string, stale:boolean) => void,
  *   onPlaceMap?: (enabled: boolean) => void,
  *   onPlaces?: (places: Place[]) => void,
@@ -126,6 +135,7 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
   let hiddenOpen = false
   let writingHidden = false
   /** @type {string|null} */ let selected = null
+  const recapViewport = root.ownerDocument.defaultView?.matchMedia(DESK_EXPANDED_RAIL_QUERY)
   const supportsPopover = typeof root.showPopover === 'function'
   const openActions = supportsPopover ? '.place-actions:popover-open' : '.place-actions[data-open]'
   let quietOpen = false, waitingOpen = false
@@ -222,10 +232,10 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     }
     redrawPending = false
     const active = root.ownerDocument.activeElement
-    const focused = active?.closest('.place-row, .place-more')
+    const focused = active?.closest('.place-row, .place-more, .place-recap-link')
     const focusKey = focused?.closest('[data-place-key]')?.getAttribute('data-place-key')
     const at = now()
-    root.innerHTML = renderPlacesHtml(places, { selected, stale, now: at, popover: supportsPopover })
+    root.innerHTML = renderPlacesHtml(places, { selected, stale, now: at, popover: supportsPopover, recapDates: recapViewport?.matches })
     const count = root.querySelectorAll('[data-quiet="true"]').length
     root.toggleAttribute('data-quiet-expanded', quietOpen)
     if (count) root.insertAdjacentHTML('beforeend', `<button class="desk-text-button desk-quiet-toggle" type="button" data-quiet-toggle aria-expanded="${quietOpen}">${quietOpen ? '收起这周没动的' : `这周没动的 ${count} 处`}</button>`)
@@ -235,8 +245,11 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
           `<li><span>${escapeHtml(name)}</span><button class="desk-text-button" type="button" data-place-restore="${escapeHtml(key)}">放回来</button></li>`).join('')}</ul>`)
     }
     if (focusKey) {
-      const control = focused?.classList.contains('place-more') ? '.place-more' : '.place-row'
-      root.querySelector(`[data-place-key="${CSS.escape(focusKey)}"] ${control}`)?.closest('button')?.focus({ preventScroll: true })
+      const row = root.querySelector(`[data-place-key="${CSS.escape(focusKey)}"]`)
+      const source = focused?.getAttribute('data-place-recap')
+      const selector = source ? `[data-place-recap="${CSS.escape(source)}"]` : focused?.classList.contains('place-more') ? '.place-more' : '.place-row'
+      const control = row?.querySelector(selector) ?? row?.querySelector('.place-row')
+      control?.closest('button')?.focus({ preventScroll: true })
     }
     reflectOverflow()
   }
@@ -274,7 +287,13 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
         else {
           const at = now()
           const list = root.querySelectorAll('.place')
-          if (places.some((p, i) => isQuiet(p, selected, at) && list[i]?.getAttribute('data-quiet') === 'false')) draw()
+          const needsDraw = places.some((p, i) => {
+            const row = list[i]
+            if (isQuiet(p, selected, at) && row?.getAttribute('data-quiet') === 'false') return true
+            return recapViewport?.matches && p.recap
+              && placeTime({ moving: false, updatedAt: p.recap.at }, at) !== row?.querySelector('.place-time')?.textContent
+          })
+          if (needsDraw) draw()
         }
         return
       }
@@ -317,6 +336,16 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     if (place) markSeen(place, true)
     // 主人看了这个地方的说话,就算看过了:没看过的那几件记一下(那一句恢复次墨色)。
     if (place?.unseen) for (const id of place.matterIds.slice(0, 20)) void v1(call, V1.matter.seen, { body: { id, surface: 'desktop' } }).catch(() => {})
+  }
+
+  /** @param {Place} place */
+  function waitingTarget(place) {
+    const waiting = place.waiting
+    if (!waiting) return
+    const request = waiting.requestId ? { requestId: waiting.requestId } : {}
+    if (waiting.kind === 'terminal' && waiting.sessionId) return { kind: /** @type {const} */ ('terminal'), id: waiting.sessionId, ...request }
+    if (waiting.matterId) return { kind: /** @type {const} */ ('matter'), id: waiting.matterId, ...request }
+    if (waiting.sessionId) return { kind: /** @type {const} */ ('terminal'), id: waiting.sessionId, ...request }
   }
 
   /** @param {Event} event */
@@ -382,7 +411,23 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
       if (target.closest('.place-actions')) closeActions()
       return
     }
-    if (target.closest('.place-row')) { select(place); return }
+    const source = target.closest('[data-place-recap]')?.getAttribute('data-place-recap')
+    if (source) {
+      // A row menu can defer the redraw while polling already has a newer recap.
+      if (!stale && recapViewport?.matches && recapSession(place) === source) {
+        await onOpen({ kind: 'terminal', id: source, recapPlaceKey: place.key })
+      }
+      return
+    }
+    if (target.closest('.place-row')) {
+      const waiting = stale ? undefined : waitingTarget(place)
+      const linked = waiting && (waiting.kind === 'matter' ? place.matterIds : place.sessionIds).includes(waiting.id)
+      if (waiting && linked) {
+        markSeen(place)
+        await onOpen(waiting)
+      } else select(place)
+      return
+    }
     if (waitingRoot?.contains(target) && target.closest('.place-ask, .approval-more')
       && root.ownerDocument.documentElement.hasAttribute('data-desk-cc-stopped')) return
     const decision = target.closest('[data-place-decision]')?.getAttribute('data-place-decision')
@@ -392,9 +437,16 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
         return
       }
       acting = true
+      const pane = root.ownerDocument.body.dataset.pane, selectedAtClick = selected
+      const stillViewing = () => alive && root.ownerDocument.body.dataset.pane === pane && selected === selectedAtClick
       waitingRoot?.querySelectorAll('[data-place-decision]').forEach(b => b.setAttribute('disabled', ''))
-      try { await v1(call, V1.workbench.permission, { body: { id: place.waiting.matterId, requestId: place.waiting.requestId, decision } }) }
-      catch { /* 下次刷新照旧 */ } finally {
+      try {
+        const receipt = await v1(call, V1.workbench.permission, { body: { id: place.waiting.matterId, requestId: place.waiting.requestId, decision } })
+        if (receipt?.ok !== true) throw Error('permission_receipt_unknown')
+        if (stillViewing()) showToast(decision === 'allow' ? '已允许这一步' : '已选择先不做', 'decision')
+      } catch {
+        if (stillViewing()) showToast('暂时确认不了这一步的处理结果', 'decision')
+      } finally {
         await refreshAfterWrite()
         acting = false
         reflectWaitingAvailability()
@@ -403,9 +455,8 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     }
     if (target.closest('[data-place-open]') && place.waiting) {
       markSeen(place)
-      const w = place.waiting
-      if (w.matterId) await onOpen({ kind: 'matter', id: w.matterId })
-      else if (w.sessionId) await onOpen({ kind: 'terminal', id: w.sessionId })
+      const waiting = waitingTarget(place)
+      if (waiting) await onOpen(waiting)
       return
     }
     const move = target.closest('[data-place-move]')?.getAttribute('data-place-move')
@@ -504,6 +555,7 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     root.ownerDocument.addEventListener('keydown', dismissOnEscape)
   }
   const visibility = () => { if (root.ownerDocument.visibilityState === 'visible') void refresh() }
+  recapViewport?.addEventListener('change', drawRows)
   root.addEventListener('click', click)
   waitingRoot?.addEventListener('click', click)
   if (waitingRoot) root.ownerDocument.addEventListener('desk-cc-availability', reflectWaitingAvailability)
@@ -546,6 +598,7 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
       railScroll?.removeEventListener('scroll', scroll)
       root.removeEventListener('toggle', onActionsToggle, true)
       root.ownerDocument.defaultView?.removeEventListener('resize', scroll)
+      recapViewport?.removeEventListener('change', drawRows)
       root.removeEventListener('click', click)
       waitingRoot?.removeEventListener('click', click)
       if (waitingRoot) root.ownerDocument.removeEventListener('desk-cc-availability', reflectWaitingAvailability)

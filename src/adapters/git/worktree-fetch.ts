@@ -142,6 +142,29 @@ async function fetchRemotes(repo: string, objects: string, budget: Preparation, 
       if (refs.length) await cleanup.git(repo, ['update-ref','--no-deref','--stdin'], refs.map(ref => `delete ${ref}`).join('\n') + '\n', env)
     } catch { keepStage = true }
     if (!published && !keepStage) for (const path of installed.reverse()) await fs.unlink(path)
-    if (!keepStage) await fs.rm(stage, { recursive: true, force: true })
+    if (!keepStage) await removeFetchStage(stage)
+  }
+}
+
+/** Remove a fetch's private stage, waiting out a git process tree that is still dying.
+ *
+ * An aborted fetch kills its tree without waiting for it (Preparation.run never waits for close). On Windows the
+ * dying `git index-pack` still holds `pack/tmp_pack_*` open, typically blocked in the fsync that finishes a pack,
+ * and an open file cannot be deleted there. CI evidence, 2026-12-13: the stage was left holding `pack/tmp_pack_*`
+ * and `pack/tmp_idx_*`; five seconds later no git process was alive and one delete removed it.
+ *
+ * `fs.rm`'s own `maxRetries` is not a retry on Bun: 1.3.14 parses the option and never uses it, so the directory
+ * gets one attempt (and the error code is not dependable either: an undeletable file reports EFAULT). The retry
+ * therefore lives here and applies to any failure. Pauses double from 25ms to 400ms; past the budget the last
+ * failure is thrown, as a single failed attempt was before. */
+export async function removeFetchStage(stage: string, budgetMs = 5000,
+  remove: (path: string) => Promise<void> = path => fs.rm(path, { recursive: true, force: true })): Promise<void> {
+  const deadline = Date.now() + budgetMs
+  for (let pause = 25; ; pause = Math.min(pause * 2, 400)) {
+    try { return await remove(stage) }
+    catch (error) {
+      if (Date.now() + pause > deadline) throw error
+      await new Promise(resolve => setTimeout(resolve, pause))
+    }
   }
 }

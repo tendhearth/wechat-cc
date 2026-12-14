@@ -384,7 +384,7 @@ export function createInternalApi(deps: InternalApiDeps, options: InternalApiOpt
     })
     const turnChatId = sharedTurn?.kind === 'bound' ? sharedTurn.chatId : undefined
     // Pairing registers the stable device ID as `device:<id>` on the authenticated token.
-    const deviceId = isNotebook && caller.origin === 'device' && caller.sessionKey?.startsWith('device:')
+    const deviceId = (isNotebook || routeKey === 'GET /v1/places' || moduleFor(routeKey) === 'standing-goals') && caller.origin === 'device' && caller.sessionKey?.startsWith('device:')
       ? caller.sessionKey.slice('device:'.length)
       : undefined
     const callerInfo = {

@@ -86,7 +86,7 @@ test('设置抽屉进入已有账号登录仍能到接入服务页',async({page,
  await page.goto(shimUrl);await clickRevealed(page, '#settings-open')
  await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
  // This existing route must remain reachable after topbar replacement.
- await page.locator('#accounts-current .provider-switch').click()
+ await page.locator('#settings-brain').click()
  await page.locator('#provider-menu [data-action="connect-ai"]').click()
  await page.locator('#brain-health').getByRole('button',{name:'登录已有账号'}).click()
  await expect(page.locator('#brain-setup')).toBeVisible()

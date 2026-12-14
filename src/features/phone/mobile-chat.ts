@@ -85,6 +85,7 @@ export interface MobileChatDeps {
   transcribeStatus?(): { configured: boolean }
   /** 主人对话用哪个后端 / 模型(2026-10-06,与微信 `/api <模型>` 同一处:按对话钉 Mode.solo)。没接 ⇒ 503。 */
   model?: {
+    ownerChatId(): string | null
     current(chatId: string): ChatModelView
     set(chatId: string, provider: string, model: string | null): void
   }
@@ -108,8 +109,9 @@ export function makePhoneOwner(d: {
   matters: Pick<MatterStore, 'findChat' | 'ensureChat' | 'bind'>
   /** 主人对话要是在手机上首建:出生地(原生 App / 浏览器,按传输判)。没给 / 不知道 ⇒ 不写。 */
   origin?: () => MatterOrigin | null
-}): { peek(): { matterId: string; chatId: string; title: string } | null; ensure(): string | null } {
+}): { chatId(): string | null; peek(): { matterId: string; chatId: string; title: string } | null; ensure(): string | null } {
   return {
+    chatId: d.ownerChatId,
     peek() {
       const chatId = d.ownerChatId()
       if (!chatId) return null
@@ -203,11 +205,11 @@ export function mobileChatRoutes(deps: MobileChatDeps | undefined): PhoneRouteTa
     // 这条对话用哪个后端 / 模型(2026-10-06,对标 Paseo / Orca 手机上换模型):读 + 钉(只影响主人这条对话,下一句生效)。
     ...sharedRoute(['GET', 'POST'], '/v1/matter/owner-chat/model', ownsMethod(async (url: URL, req: Request) => {
       if (!deps?.model) return err('model_not_wired', 503)
-      let owner: ReturnType<MobileChatDeps['owner']>
-      try { owner = deps.owner() } catch { return err('unavailable', 503) }
-      if (!owner) return err('no_owner_chat', 404)
+      let chatId: string | null
+      try { chatId = deps.model.ownerChatId() } catch { return err('unavailable', 503) }
+      if (!chatId) return err('no_owner_chat', 404)
       if (req.method === 'GET') {
-        try { return json({ ok: true, ...deps.model.current(owner.chatId) }) } catch { return err('unavailable', 503) }
+        try { return json({ ok: true, ...deps.model.current(chatId) }) } catch { return err('unavailable', 503) }
       }
       if (req.method !== 'POST') return err('method_not_allowed', 405)
       let body: unknown
@@ -217,10 +219,13 @@ export function mobileChatRoutes(deps: MobileChatDeps | undefined): PhoneRouteTa
       if (Object.keys(b).some(k => k !== 'provider' && k !== 'model')) return err('invalid', 400)
       if (typeof b.provider !== 'string' || (b.model !== null && b.model !== undefined && (typeof b.model !== 'string' || !MODEL_ID.test(b.model)))) return err('invalid', 400)
       let view: ChatModelView
-      try { view = deps.model.current(owner.chatId) } catch { return err('unavailable', 503) }
+      try { view = deps.model.current(chatId) } catch { return err('unavailable', 503) }
       if (!view.providers.some(p => p.id === b.provider)) return err('unknown_provider', 400)
-      try { deps.model.set(owner.chatId, b.provider, typeof b.model === 'string' ? b.model : null) } catch { return err('unavailable', 503) }
-      return json({ ok: true, ...deps.model.current(owner.chatId) })
+      try {
+        if (deps.model.ownerChatId() !== chatId) return err('no_owner_chat', 404)
+        deps.model.set(chatId, b.provider, typeof b.model === 'string' ? b.model : null)
+        return json({ ok: true, ...deps.model.current(chatId) })
+      } catch { return err('unavailable', 503) }
     })),
     'GET /v1/matter/owner-chat/voice': ownsMethod(async (url: URL, req: Request) => {
       if (req.method !== 'GET') return err('method_not_allowed', 405)

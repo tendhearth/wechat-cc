@@ -79,7 +79,7 @@ export interface PanelSurface {
  * 表里标了 `module: X` 的路由:daemon 的路由层按 X 此刻的状态判能不能走(关着 ⇒ module_off、坏了 ⇒ module_degraded、
  * 还没挂上 ⇒ module_starting);处理器由模块 X 自己挂(`internalApi.mount`),不在 internal-api 的总表里。
  */
-export const MODULE_NAMES = ['social', 'calendar', 'reminders', 'letters', 'atelier', 'stickers', 'journal', 'voice', 'terminal', 'memory', 'phone', 'workbench', 'companion', 'console', 'output-eval', 'checkup', 'notebook', 'account'] as const
+export const MODULE_NAMES = ['social', 'calendar', 'reminders', 'letters', 'atelier', 'stickers', 'journal', 'voice', 'terminal', 'memory', 'phone', 'workbench', 'companion', 'console', 'output-eval', 'checkup', 'notebook', 'account', 'standing-goals'] as const
 export type ModuleName = (typeof MODULE_NAMES)[number]
 
 /**
@@ -128,6 +128,10 @@ export interface RouteSpec {
  * Critical #1)。presence / pet 只给安全元数据；批准卡通过宿主使用 operator
  * 单独读取 admin 待批详情，拿到详情前不能批准。FILE / trusted 和链接令牌仍不可读。
  *   → GET /v1/permissions/pending, POST /v1/permissions/resolve
+ *
+ * 设置时的系统权限(2026-12-08):CLI 的 `permissions request|status`、`service install` 收尾那一步、
+ * 桌面引导页「允许看屏幕」都用这个凭据叫 daemon 去要权限(弹框记在 Tendhearth CC 名下)。
+ *   → GET /v1/permissions, POST /v1/permissions/request
  *
  * hearth federation mint (grant-gated, see routes-federation.ts) —
  * the operator token alone is not enough; readGrant(stateDir) must
@@ -203,6 +207,13 @@ const ROUTE_TABLE = {
   // ── 内部 API(/v1/*)。注释原样搬自 route-tiers.ts 的 ROUTE_MIN_TIER ─────────────────────
   // Owner Workbench: task instructions and generated artifacts are private.
   // P3c-4(手机原 /m/api/entry/options):手机令牌也走这一条,同一份选项、按手机表面问;只给设备。
+  'GET /v1/standing-goals': { module: 'standing-goals', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'GET /v1/standing-goal': { module: 'standing-goals', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'POST /v1/standing-goal/create': { module: 'standing-goals', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'POST /v1/standing-goal/update': { module: 'standing-goals', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'POST /v1/standing-goal/control': { module: 'standing-goals', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'POST /v1/standing-goal/draft': { module: 'standing-goals', desktop: { tier: 'admin' }, phone: { link: 'none' } },
+  'POST /v1/standing-goal/decide': { module: 'standing-goals', desktop: { tier: 'admin' }, phone: { link: 'none' } },
   'GET /v1/workbench/entry-options': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/workbench/create-entry': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'GET /v1/workbench/entry-receipt': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
@@ -504,6 +515,11 @@ const ROUTE_TABLE = {
   // 任何 trusted 联系人的事。微信侧的对应面是「y/n <hash>」,只认 admin 主人。
   'GET /v1/permissions/pending': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/permissions/resolve': { desktop: { tier: 'admin', tokens: ['operator'] } },
+  // admin — 设置时的系统权限(2026-12-08,设计稿 2026-12-07-hub-watchdog-and-screen-design §3):和上面的「待批」无关,
+  // 是 macOS 给 Tendhearth CC 的屏幕录制 / 文件夹权限。只有本机 operator 凭据(CLI `permissions request`、
+  // `service install`、桌面引导页经宿主)能叫 daemon 弹授权框;处理器里再认一次 origin,主人自己会话的 admin 令牌也不行。
+  'GET /v1/permissions': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
+  'POST /v1/permissions/request': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   // admin — 自改流水线的三个抓手(spec 2026-09-18-self-change-pipeline)。
   // notice 往主人微信里发字,ask 替主人开一张 y/n 卡片,decision 读主人拍了什么:
   // 三条都是「代表主人」,和上面两条权限面同一档。调用方是 operator 凭据。

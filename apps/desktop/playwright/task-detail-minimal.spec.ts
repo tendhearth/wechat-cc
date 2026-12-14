@@ -38,7 +38,8 @@ for(const size of [{width:1400,height:850},{width:900,height:650},{width:390,hei
  await page.goto('http://127.0.0.1:4211')
  const composer=page.locator('#wb-followup-text'),help=page.locator('#wb-input-help')
  await expect(composer).toBeVisible()
- await expect(composer).toHaveAttribute('placeholder','对 Codex 说…')
+ await expect(composer).toHaveAccessibleName('对 Codex 说')
+ await expect(composer).toHaveAttribute('placeholder','写下补充…')
  await expect(page.locator('.wb-followup .th-agent')).toHaveAttribute('data-agent','codex')
  await expect(help).toHaveCount(1)
  await page.locator('.wb-followup [data-action="cancel"]').focus()
@@ -259,6 +260,28 @@ test('ordinary single-executor detail has no added executor or notebook sections
  })
  await page.goto('http://127.0.0.1:4211')
  await expect(page.locator('#wb-followup-text')).toBeVisible()
+ const search=page.locator('#wb-search')
+ const project=page.getByRole('combobox',{name:'项目',exact:true})
+ const status=page.getByRole('combobox',{name:'状态',exact:true})
+ const [searchBox,projectBox,statusBox]=await Promise.all([search,project,status].map(field=>field.boundingBox()))
+ expect(searchBox!.y+searchBox!.height).toBeLessThan(projectBox!.y)
+ expect(projectBox!.y).toBe(statusBox!.y)
+ for(const filter of [project,status]){
+  expect(await filter.evaluate((select:HTMLSelectElement)=>{
+   const style=getComputedStyle(select)
+   const text=document.createElement('canvas').getContext('2d')!
+   text.font=style.font
+   const available=select.clientWidth-parseFloat(style.paddingInlineStart)-parseFloat(style.paddingInlineEnd)
+   return text.measureText(select.selectedOptions[0].text).width<=available
+  })).toBe(true)
+ }
+ await search.press('Tab')
+ await expect(page.getByRole('button',{name:'搜索任务',exact:true})).toBeFocused()
+ await page.keyboard.press('Tab')
+ await expect(project).toBeFocused()
+ await page.keyboard.press('Tab')
+ await expect(status).toBeFocused()
+ await status.blur()
  await expect(page.locator('.wb-ledger')).toHaveCount(0)
  await expect(page.locator('#wb-ledger-notes')).toHaveCount(0)
  await expect(page.locator('.wb-content')).not.toContainText('执行者')

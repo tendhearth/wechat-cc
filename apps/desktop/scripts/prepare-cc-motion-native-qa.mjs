@@ -70,4 +70,15 @@ export const invoke = createQAInvoke((command,args) => window.__TAURI__.core.inv
   return output
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) console.log(prepareMotionNativeQA())
+// Keep the production dashboard and replace its transport at the IPC boundary.
+export function prepareDeskNativeQA(options = {}) {
+  const source = options.source ?? join(desktop, 'src')
+  const output = prepareMotionNativeQA(options)
+  for (const name of ['index.html', 'api.js']) cpSync(join(source, name), join(output, name))
+  cpSync(join(qa, 'desk-ipc.mjs'), join(output, 'ipc.js'))
+  return output
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  console.log(process.argv[2] === '--desk' ? prepareDeskNativeQA() : prepareMotionNativeQA())
+}

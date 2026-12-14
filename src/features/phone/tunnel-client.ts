@@ -27,7 +27,8 @@
  * auth still applies: the synthesized request carries the phone's `d=` token in its URL, so an
  * un-paired phone's requests 401 exactly as on the LAN.
  */
-import { PhoneJoinToDaemon, RELAY_SUBPROTOCOL, relayIdProtocol, b64uDecode, b64uEncode, x25519KeyPair, x25519Shared } from '@wechat-cc/protocol'
+import { PhoneJoinToDaemon, RELAY_SUBPROTOCOL, SealedV2Frame, relayIdProtocol, b64uDecode, b64uEncode, x25519KeyPair, x25519Shared } from '@wechat-cc/protocol'
+import type { V2Channel } from '@wechat-cc/protocol'
 import type { PhoneJoin } from './phone-join'
 import type { PhoneEvents } from './phone-events'
 import { identifyV2, makeV2Stream, type V2Stream } from './tunnel-v2-stream'
@@ -39,6 +40,21 @@ export interface TunnelWS {
   addEventListener(type: 'message' | 'close' | 'open' | 'error', handler: (ev: { data?: unknown }) => void): void
   readyState: number
 }
+
+/**
+ * 乙 v3 手(yi-hand)经中继连进来的那条流,解密后的文本帧双工。形状与 `src/daemon/yi-stream-transport.ts` 的
+ * `YiFrameStream` 一模一样(结构类型,装配处直接交给 attachYiHandStream);这里本地定义,是因为功能目录不往
+ * daemon 里伸。中继只见密文:密钥是每流 X25519 + 该手配对令牌 HKDF 绑定的 v2 通道,令牌永不上线。
+ */
+export interface TunnelYiFrameStream {
+  send(raw: string): void
+  close(): void
+  onMessage(cb: (raw: string) => void): void
+  onClose(cb: () => void): void
+}
+
+/** 中继 v2 登录时带的 hub 纪元 / 角色(packages/protocol relay.ts 主备护栏)。 */
+export interface TunnelLoginOpts { epoch?: number; hubRole?: 'primary' | 'standby' }
 
 export interface TunnelClientDeps {
   daemonId: string
@@ -72,10 +88,17 @@ export interface TunnelClientDeps {
   log?: (tag: string, line: string) => void
   /** v2 订阅的事件集线器。没有 ⇒ v2 的 `sub` 一律回 `err subscriptions_unavailable`。 */
   events?: PhoneEvents
-  /** 中继 v2 登录:id 放子协议,收到 {challenge} 用它签名回复。 */
-  login: { sign(challenge: string): { pub: string; sig: string } }
-  /** v2 非流控制帧:push_result / push_invalid / error。 */
+  /** 中继 v2 登录:id 放子协议,收到 {challenge} 用它签名回复(带 `loginOpts()` 给的纪元 / 角色)。 */
+  login: { sign(challenge: string, opts?: TunnelLoginOpts): Record<string, unknown> }
+  /** 每次登录现取的 hub 纪元 / 角色;没有(或返回 undefined)⇒ 老式单机登录。 */
+  loginOpts?: () => TunnelLoginOpts | undefined
+  /** v2 非流控制帧:push_result / push_invalid / primary_status / primary_offline / error。
+   *  `error:'epoch_stale'` ⇒ 这台主机被更高纪元顶掉了:回调之后隧道自己停(不再重连),直到调用方再 start()。 */
   onControl?: (msg: Record<string, unknown>) => void
+  /** 已配对的乙手:握手自报 `client:'yi-hand'` 的流只拿这些令牌去认首帧(与手机令牌分开,互不通用)。 */
+  knownHands?: () => ReadonlyArray<{ handId: string; token: string }>
+  /** 一条乙手流认出来了:交给装配处(attachYiHandStream)。没给它或 knownHands ⇒ 这种流一律 auth_failed。 */
+  onYiHandStream?: (handId: string, stream: TunnelYiFrameStream) => void
   /** v2 登录成功(每次重连后都会再来一次)。 */
   onLogin?: () => void
   phoneJoin?: Pick<PhoneJoin, 'connect'>
@@ -91,9 +114,26 @@ function wantsV2(frame: unknown): boolean {
   return Array.isArray(v) && v.includes(2)
 }
 
-/** 浏览器 /m 页在握手里自报 `client:'web'`(packages/protocol ClientOpts.client);不带 ⇒ 原生 App。 */
-function handshakeClient(frame: unknown): 'app' | 'web' {
-  return (frame as { client?: unknown }).client === 'web' ? 'web' : 'app'
+/** 浏览器 /m 页在握手里自报 `client:'web'`(packages/protocol ClientOpts.client);乙手报 `client:'yi-hand'`;不带 ⇒ 原生 App。 */
+function handshakeClient(frame: unknown): 'app' | 'web' | 'yi-hand' {
+  const c = (frame as { client?: unknown }).client
+  return c === 'web' ? 'web' : c === 'yi-hand' ? 'yi-hand' : 'app'
+}
+
+const utf8 = new TextEncoder()
+const utf8d = new TextDecoder()
+
+/** 一条已认出的乙手流:通道 + 交出去的双工 + 往里喂明文 / 关掉它的两个口子。 */
+interface YiHandLink {
+  handId: string
+  token: string
+  channel: V2Channel
+  stream: TunnelYiFrameStream
+  deliver(raw: string): void
+  /** 触发 onClose 监听(只一次);不碰中继。 */
+  fireClose(): void
+  /** 已报过一次坏帧(重放 / 篡改)就不再刷日志。 */
+  warned: boolean
 }
 
 /** App 在握手里自报的构建号(M6b,ClientHello.build):短的、只含构建号常见字符才认,否则当没报。 */
@@ -137,7 +177,7 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
   // Per-stream ephemeral state: the raw ECDH shared secret, who the handshake said it was
   // (app / web), and — once the first sealed frame identifies the device — that device
   // token + its V2Stream.
-  type StreamState = { shared: Uint8Array; client: 'app' | 'web'; build?: string; device?: string; v2s?: V2Stream }
+  type StreamState = { shared: Uint8Array; client: 'app' | 'web' | 'yi-hand'; build?: string; device?: string; v2s?: V2Stream; yi?: YiHandLink }
   const streams = new Map<string, StreamState>()
   // One promise chain per stream for the ordering-sensitive work (handshake, identification
   // + open). req handling is dispatched off it.
@@ -159,9 +199,14 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
     chains.set(stream, next)
     void next.then(() => { if (chains.get(stream) === next) chains.delete(stream) })
   }
+  /** 释放一条流的状态:退订、乙手流触发 onClose(都幂等)。 */
+  function closeState(st: StreamState | undefined): void {
+    st?.v2s?.close()
+    st?.yi?.fireClose()
+  }
   /** Forget a stream: drop its keys and unsubscribe everything it held. */
   function forgetStream(stream: string): void {
-    streams.get(stream)?.v2s?.close()
+    closeState(streams.get(stream))
     streams.delete(stream)
     queueWarnedAt.delete(stream)
   }
@@ -238,7 +283,7 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
       // reply with our pubkey. The channel keys aren't derivable yet — they're HKDF-bound to
       // the device token, which we learn by trial-opening the first sealed frame below.
       // A re-handshake on the same stream id drops the old keys + subscriptions.
-      streams.get(stream)?.v2s?.close()
+      closeState(streams.get(stream))
       streams.delete(stream)
       if (!wantsV2(frame)) {
         // v1 退休了(2026-10-25):明文说清楚,老页面据此提示「重新扫码配对」,别让它卡在「连回你的电脑…」。
@@ -268,6 +313,8 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
   }
 
   async function onV2Frame(stream: string, st: StreamState, frame: unknown): Promise<void> {
+    const client = st.client
+    if (client === 'yi-hand') { onYiHandFrame(stream, st, frame); return }
     if (st.v2s) { await st.v2s.onFrame(frame); return }
     // First sealed frame: identify the device by which token's channel opens it.
     const hit = identifyV2(st.shared, candidateTokens(), frame)
@@ -279,11 +326,11 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
     const token = hit.token
     st.device = token
     // 认出是哪台之后才记它报的构建号(握手那一刻还不知道是谁);记不下来不挡这条流。
-    if (st.client === 'app' && st.build && st.build !== 'selftest-P3d' && deps.onDeviceBuild) { try { deps.onDeviceBuild(token, st.build) } catch { /* 只少一次记录 */ } }
+    if (client === 'app' && st.build && st.build !== 'selftest-P3d' && deps.onDeviceBuild) { try { deps.onDeviceBuild(token, st.build) } catch { /* 只少一次记录 */ } }
     st.v2s = makeV2Stream({
-      stream, channel: hit.channel, token, client: st.client, build: st.build,
+      stream, channel: hit.channel, token, client, build: st.build,
       // 合伙人打开分享页不算主人的手机网页在用(那份用量是给「老路由还有没有人走」看的)。
-      onActivity: () => { if (token.charAt(0) !== 's') deps.onClientActivity?.(st.client, st.build) },
+      onActivity: () => { if (token.charAt(0) !== 's') deps.onClientActivity?.(client, st.build) },
       send: (f) => { if (streams.get(stream) === st) sendToStream(stream, f) },
       handleRequest: deps.handleRequest,
       events: deps.events,
@@ -299,6 +346,106 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
       log,
     })
     await st.v2s.onPlaintext(hit.plaintext)
+  }
+
+  /** 这只手此刻还在册(令牌没换、没撤)? */
+  function handStillPaired(handId: string, token: string): boolean {
+    try { return (deps.knownHands?.() ?? []).some(h => h.handId === handId && h.token === token) } catch { return false }
+  }
+
+  /**
+   * 乙手流(`client:'yi-hand'`):首帧只拿已配对手的令牌去认 —— 认出来就是那只手,装配处把它绑到 hub 上
+   * (attachYiHandStream 仍核对 initialize 里的 handId)。之后每帧在本流串行链上按序开封(计数器防重放),
+   * 明文 UTF-8 交给监听者;坏帧(篡改 / 重放 / 不是密封帧)丢掉、流不断,只记一次。
+   */
+  function onYiHandFrame(stream: string, st: StreamState, frame: unknown): void {
+    if (st.yi) {
+      const link = st.yi
+      if (!handStillPaired(link.handId, link.token)) {
+        log('TUNNEL', `yi hand ${link.handId} no longer paired — closing stream ${stream}`)
+        rejectStream(stream)
+        return
+      }
+      const sealed = SealedV2Frame.safeParse(frame)
+      let pt: Uint8Array | null = null
+      if (sealed.success) { try { pt = link.channel.open(sealed.data) } catch { /* 篡改 / 重放:下面丢 */ } }
+      if (!pt) {
+        if (!link.warned) { link.warned = true; log('TUNNEL', `yi hand stream ${stream}: dropped a bad frame (tampered / replayed / unsealed)`) }
+        return
+      }
+      link.deliver(utf8d.decode(pt))
+      return
+    }
+    if (!deps.knownHands || !deps.onYiHandStream) {
+      log('TUNNEL', `yi-hand stream ${stream} but no hands are wired — rejected`)
+      rejectStream(stream)
+      return
+    }
+    let hands: ReadonlyArray<{ handId: string; token: string }>
+    try { hands = deps.knownHands() } catch { hands = [] }
+    const hit = identifyV2(st.shared, hands.map(h => h.token), frame)
+    const hand = hit ? hands.find(h => h.token === hit.token) : undefined
+    if (!hit || !hand) {
+      log('TUNNEL', `yi-hand frame auth failed on ${stream} (unpaired hand / MITM) — dropped`)
+      rejectStream(stream)
+      return
+    }
+    const link = makeYiHandLink(stream, st, hand.handId, hit.token, hit.channel)
+    st.yi = link
+    try { deps.onYiHandStream(hand.handId, link.stream) } catch (e) {
+      log('TUNNEL', `onYiHandStream threw: ${String(e)}`)
+      rejectStream(stream)
+      return
+    }
+    if (streams.get(stream) !== st) return   // 装配处同步就关掉了它
+    log('TUNNEL', `yi hand ${hand.handId} connected on ${stream}`)
+    link.deliver(utf8d.decode(hit.plaintext))
+  }
+
+  function makeYiHandLink(stream: string, st: StreamState, handId: string, token: string, channel: V2Channel): YiHandLink {
+    const msgListeners: Array<(raw: string) => void> = []
+    const closeListeners: Array<() => void> = []
+    let closed = false
+    const live = () => !closed && streams.get(stream) === st
+    const yiStream: TunnelYiFrameStream = {
+      send(raw) {
+        if (!live()) throw new Error('yi_stream_closed')
+        // 发之前也核一次在不在册:手的保活 ping 由中继边缘直接回、到不了这里,一只闲着的手被撤销 / 换了令牌后
+        // 只靠「收帧时核对」永远发现不了 —— 大脑还会把新任务(连同提示词)封进这条旧流发给它。
+        if (!handStillPaired(handId, token)) {
+          log('TUNNEL', `yi hand ${handId} no longer paired — closing stream ${stream} instead of sending`)
+          rejectStream(stream)
+          throw new Error('yi_hand_revoked')
+        }
+        sendToStream(stream, channel.seal(utf8.encode(raw)))
+      },
+      close() {
+        if (closed) return
+        // 本端主动关(attachYiHandStream 的 shutdown):让中继关流、腾名额,再触发 onClose。
+        if (streams.get(stream) === st) {
+          try { ws?.send(JSON.stringify({ stream, close: true })) } catch { /* 连接断了也一样关 */ }
+          forgetStream(stream)
+        } else {
+          link.fireClose()
+        }
+      },
+      onMessage(cb) { msgListeners.push(cb) },
+      // 关了之后才登记的监听也要听到(装配处慢一步登记,不能把一条已断的流当活的)
+      onClose(cb) { if (closed) queueMicrotask(cb); else closeListeners.push(cb) },
+    }
+    const link: YiHandLink = {
+      handId, token, channel, stream: yiStream, warned: false,
+      deliver(raw) {
+        if (closed) return
+        for (const cb of [...msgListeners]) { try { cb(raw) } catch (e) { log('TUNNEL', `yi hand listener threw: ${String(e)}`) } }
+      },
+      fireClose() {
+        if (closed) return
+        closed = true
+        for (const cb of [...closeListeners]) { try { cb() } catch (e) { log('TUNNEL', `yi hand onClose threw: ${String(e)}`) } }
+      },
+    }
+    return link
   }
 
   function open(): void {
@@ -332,7 +479,10 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
       awaitingPong = false
       if (msg.pong !== undefined) return   // 纯心跳回执,不是数据帧
       if (typeof (msg as { challenge?: unknown }).challenge === 'string') {
-        try { ws?.send(JSON.stringify(deps.login.sign((msg as { challenge: string }).challenge))) } catch { /* close 会接手 */ }
+        try {
+          const challenge = (msg as { challenge: string }).challenge
+          ws?.send(JSON.stringify(deps.login.sign(challenge, deps.loginOpts?.())))
+        } catch (e) { log('TUNNEL', `relay login sign failed: ${String(e)}`) /* 签不出 ⇒ 中继超时关连接,close 接手重连 */ }
         return
       }
       if ((msg as { login_ok?: unknown }).login_ok === true) {
@@ -355,7 +505,14 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
           return
         }
         if (typeof m.error === 'string') log('TUNNEL', `relay error ${m.error}`)
-        if (m.push_result !== undefined || m.push_invalid !== undefined || typeof m.error === 'string') {
+        if (m.error === 'epoch_stale') {
+          // 被更高纪元的主机顶掉了(中继随后以 4009 关连接):别再重连 —— 重连只会再拿一次 epoch_stale,
+          // 还会跟新主机抢。停到调用方显式 start() 为止。
+          stopped = true
+          if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
+          log('TUNNEL', 'relay says epoch_stale — this hub was superseded; reconnect halted until start()')
+        }
+        if (m.push_result !== undefined || m.push_invalid !== undefined || m.primary_status !== undefined || m.primary_offline !== undefined || typeof m.error === 'string') {
           try { deps.onControl?.(m) } catch (e) { log('TUNNEL', `onControl threw: ${String(e)}`) }
         }
         return
@@ -370,13 +527,14 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
       join?.close()
       if (ws !== socket) return
       stopHeartbeat()
-      for (const st of streams.values()) st.v2s?.close()
+      const dropped = [...streams.values()]
       streams.clear()
       chains.clear()
       queued.clear()
       queueWarnedAt.clear()
       loggedIn = false
       ws = null
+      for (const st of dropped) closeState(st)
       if (stopped) return
       // 指数退避:min·2^n,封顶 max。只在首次断开记一条,后续静默重试
       // (避免网络抖动时每 15s 刷一行)—— 恢复时 markConnected 的摘要报清总账(login_ok 时)。
@@ -389,7 +547,13 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
   }
 
   return {
-    start() { stopped = false; open() },
+    start() {
+      // 先清掉排着的重连:start() 两次(或被 epoch_stale 停下后再 start)不能叠出两条连接
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
+      if (ws) { stopped = false; return }
+      stopped = false
+      open()
+    },
     sendControl(msg) {
       if (!ws || !loggedIn) return false
       try { ws.send(JSON.stringify(msg)); return true } catch { return false }
@@ -405,9 +569,10 @@ export function makeTunnelClient(deps: TunnelClientDeps): TunnelClient {
     stop() {
       stopped = true
       stopHeartbeat()
-      if (reconnectTimer) clearTimeout(reconnectTimer)
-      for (const st of streams.values()) st.v2s?.close()
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
+      const dropped = [...streams.values()]
       streams.clear()
+      for (const st of dropped) closeState(st)
       try { ws?.close() } catch { /* noop */ }
       ws = null
     },

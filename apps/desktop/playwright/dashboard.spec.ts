@@ -8,7 +8,7 @@
 // DOM (CSS shows/hides via data-mode); tests that need the dashboard
 // visible switch data-mode via page.evaluate.
 
-import { test, expect, clickNav, clickRevealed } from './fixtures'
+import { test, expect, clickNav, clickRevealed, WORKBENCH_ROUTES } from './fixtures'
 import { REPORTS } from './reports'
 import { answerPlace, placeItem, placeRow, terminalPlace } from './roster-fixture'
 
@@ -26,6 +26,42 @@ async function bootIntoDashboard(page: import('@playwright/test').Page, shimUrl:
   })
   await expect(page.locator('main.dashboard')).toBeVisible({ timeout: 5_000 })
 }
+
+test('a task with rejected provider credentials opens connection checks and preserves the draft', async ({ page, shimUrl, shim }) => {
+  const task = { id: 'deadbeef', title: '继续核对访谈', path: '/demo/portfolio', providerId: 'claude',
+    status: 'failed', error: 'provider_auth_rejected', pendingPermissionCount: 0, pendingQuestionCount: 0, createdAt: 1, updatedAt: 2 }
+  const detail = { task, events: [], permissions: [], questions: [], artifacts: [], continuation: { mode: 'continue' } }
+  const writes: string[] = []
+  await shim.invoke('demo.seed', { daemonAlive: true })
+  await page.route(WORKBENCH_ROUTES, route => {
+    const path = new URL(route.request().url()).pathname
+    if (route.request().method() === 'POST' && path !== '/v1/matter/seen') writes.push(path)
+    if (path === '/v1/workbench/task') return route.fulfill({ json: detail })
+    if (path === '/v1/workbench') return route.fulfill({ json: {
+      tasks: [task], providers: [{ id: 'claude', displayName: 'Claude' }], defaultProvider: 'claude', projects: [], canWechat: false,
+    } })
+    if (path === '/v1/workbench/attention') return route.fulfill({ json: { tasks: [] } })
+    return route.fulfill({ json: { ok: true, reviews: [] } })
+  })
+  await page.route('**/v1/matter?id=*', route => route.fulfill({ json: { matter: { ...task, kind: 'task' }, ...detail } }))
+  await bootIntoDashboard(page, shimUrl)
+  await clickNav(page, 'workbench')
+  await page.locator('.wb-task[data-task-id="deadbeef"]').click()
+  const draft = page.locator('#wb-followup-text:visible')
+  await draft.fill('留着这段补充')
+  const recovery = page.getByRole('button', { name: '打开连接检查' })
+  await recovery.focus()
+  await page.keyboard.press('Enter')
+  const drawer = page.locator('#settings-drawer')
+  await expect(drawer).toHaveClass(/is-open/)
+  await expect(drawer.locator('.connection-checks > summary')).toBeFocused()
+  await expect(drawer.getByRole('button', { name: '状态自检' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(drawer).not.toHaveClass(/is-open/)
+  await expect(recovery).toBeFocused()
+  await expect(draft).toHaveValue('留着这段补充')
+  expect(writes).toEqual([])
+})
 
 // ── Pane registry + skeleton presence ───────────────────────────────────
 
@@ -95,7 +131,7 @@ test('round-trip: overview → memory → overview restores initial state', asyn
 
 // ── Per-pane DOM contract ───────────────────────────────────────────────
 
-test('页头 has the connections card + 浮到桌面; no aquarium anywhere; verdict + users + reconnect in 连接与设置', async ({ page, shimUrl, shim }) => {
+test('页头 has the connections card + 浮到桌面; no aquarium anywhere; settings group their connection, brain, phone and people controls', async ({ page, shimUrl, shim }) => {
   await shim.invoke('demo.seed', { chat_id: 'test_chat' })
   await bootIntoDashboard(page, shimUrl)
   const now = page.locator('article.dash-pane[data-pane="overview"]')
@@ -106,11 +142,19 @@ test('页头 has the connections card + 浮到桌面; no aquarium anywhere; verd
   await expect(page.locator('[data-pane="aquarium"]')).toHaveCount(0)
   await expect(page.locator('#companion-stage')).toHaveCount(0)
   await expect(page.locator('#companion-immersive-start')).toHaveCount(0)
-  // 当前用户 + 子用户 + 重连 / 断开 在「连接与设置」抽屉的「连接」段
-  const conn = page.locator('#settings-drawer .drawer-connection')
+  await clickRevealed(page, '#settings-open')
+  const drawer = page.locator('#settings-drawer')
+  await expect(drawer).toHaveClass(/is-open/)
+  const conn = drawer.getByRole('region', { name: '微信', exact: true })
   await expect(conn.locator('#hero-card #hero-headline')).toBeAttached()
-  await expect(conn.locator('#accounts-current')).toBeAttached()
-  await expect(conn.locator('#accounts-body')).toBeAttached()
+  const people = drawer.getByRole('region', { name: '谁能找 CC' })
+  await expect(people.locator('#accounts-current')).toBeAttached()
+  await expect(people.locator('#accounts-body')).toBeAttached()
+  const brain = drawer.getByRole('region', { name: 'CC 用什么' })
+  await expect(brain.locator('#settings-brain')).toBeAttached()
+  await expect(brain.locator('#settings-model')).toBeAttached()
+  const phone = drawer.getByRole('region', { name: '手机', exact: true })
+  await expect(phone.locator('#open-phone-settings')).toBeAttached()
   await expect(conn.locator('#dash-restart')).toBeAttached()
   await expect(conn.locator('#dash-stop')).toBeAttached()
   await expect(conn.locator('#brain-selfcheck')).toBeAttached()
@@ -230,7 +274,10 @@ test('「地方」里终端停着问的行亮点，只有可拍板的请求才�
 
   const detail = page.locator('#thing-thread .thing-terminal:visible')
   await answerPlace(page, 'melu')
-  await expect(detail.locator('textarea')).toHaveAttribute('placeholder','先在终端里定下这件，它才往下走')
+  const draft = detail.locator('textarea')
+  await expect(draft).toHaveAttribute('placeholder','可先写草稿，在终端处理请求后再发')
+  await draft.fill('等这步确认后再说')
+  await expect(detail.getByRole('button',{name:'发送',exact:true})).toBeDisabled()
   await expect(detail.locator('.desk-waiting-card')).toBeHidden()
   await page.locator('#topbar-cc').click()
   await expect(detail).toHaveCount(0)
@@ -436,8 +483,8 @@ test.describe('provider-switch dropdown', () => {
     await bootIntoDashboard(page,shimUrl)
     await clickRevealed(page, '#settings-open')
     await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
-    await expect(page.locator('#accounts-current .provider-switch')).toBeVisible()
-    await page.locator('#accounts-current .provider-switch').click()
+    await expect(page.locator('#settings-brain')).toBeVisible()
+    await page.locator('#settings-brain').click()
     await page.locator('#provider-menu [data-action="connect-ai"]').click()
     await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
     await expect(page.locator('#brain-health')).toBeVisible()
@@ -447,17 +494,13 @@ test.describe('provider-switch dropdown', () => {
     await shim.invoke('demo.seed', { chat_id: 'test_chat' })
     await bootIntoDashboard(page, shimUrl)
 
-    // Force-render the current-user card — the doctor poller runs on a 5s
-    // interval; we need the card in the DOM NOW. Trigger a doctor refresh.
-    // The shim seeds provider=claude, so the chip shows "claude".
     await shim.invoke('mock.reset-service-invokes')
 
-    // Wait for the current-user card to have a .provider-switch button.
-    // It's rendered on the first doctor poll which completes during boot.
-    await expect(page.locator('#accounts-current .provider-switch')).toBeAttached({ timeout: 8000 })
+    // The first doctor report enables the brain picker.
+    await expect(page.locator('#settings-brain')).toBeEnabled({ timeout: 8000 })
 
     // Click the provider-switch button to open the dropdown
-    await clickRevealed(page, '#accounts-current .provider-switch')
+    await clickRevealed(page, '#settings-brain')
 
     // Menu should now be visible with 3 option buttons
     await expect(page.locator('#provider-menu')).toBeVisible({ timeout: 3000 })
@@ -637,17 +680,33 @@ test('CC is lit and shows it is home when presence answers', async ({ page, shim
   await expect(page.locator('#desk-cc-presence')).toHaveText('CC 在家')
 })
 
-test('connection brain opens the owner Codex model menu, keeps the global Claude pin separate, and saves or clears the conversation pin', async ({ page, shimUrl, shim }) => {
+test('connection shortcut opens the conversation model; settings list other defaults by service', async ({ page, shimUrl, shim }) => {
   let model: string | null = 'owner-1'
   const changes: unknown[] = []
+  let agyModel = 'gemini-4-carbon-medium'
+  const agyQueries: string[] = []
   const fixture = disconnectedTerminalConnections()
   await shim.invoke('demo.seed', { chat_id: 'test_chat', connections: {
     ...fixture, brain: { provider: 'codex', name: 'Codex', model: 'reported-2' },
   } })
   await page.route(/\/v1\/model\?/, async route => {
     if (route.request().method() === 'GET') {
-      if (new URL(route.request().url()).searchParams.get('scope') !== 'owner') {
-        return route.fulfill({ json: { provider: 'claude', model: 'claude-1', cliLabel: 'Claude Code' } })
+      const query = new URL(route.request().url()).searchParams
+      const providers = ['claude', 'codex', 'agy']
+      if (query.get('provider') === 'agy') {
+        agyQueries.push(query.get('status') ?? 'catalog')
+        if (!query.has('status') && agyQueries.filter(value => value === 'catalog').length === 1) {
+          return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+        }
+        return route.fulfill({ json: {
+          provider: 'agy', model: agyModel, providers, canClear: false,
+          ...(query.has('status') ? {} : { catalog: { source: 'native', models: [
+            { id: 'gemini-4-hydrogen-medium', displayName: 'Gemini 4 Hydrogen (Medium)', reasoningEfforts: [] },
+          ] } }),
+        } })
+      }
+      if (query.get('scope') !== 'owner') {
+        return route.fulfill({ json: { provider: query.get('provider') ?? 'claude', model: query.get('provider') === 'codex' ? 'codex-1' : 'claude-1', cliLabel: 'Claude Code', providers } })
       }
       return route.fulfill({ json: { provider: 'codex', scope: 'conversation', chatId: 'test_chat', model, providerModel: 'codex-1',
         cliLabel: 'Codex', catalog: { source: 'native', models: [
@@ -656,6 +715,10 @@ test('connection brain opens the owner Codex model menu, keeps the global Claude
     }
     const change = route.request().postDataJSON()
     changes.push(change)
+    if (change.scope === 'provider') {
+      agyModel = change.model
+      return route.fulfill({ json: { ok: true, provider: 'agy', model: agyModel, released: 0, forgotten: 0 } })
+    }
     model = change.model
     return route.fulfill({ json: { ok: true, provider: 'codex', model, released: 1, forgotten: 1 } })
   })
@@ -666,6 +729,10 @@ test('connection brain opens the owner Codex model menu, keeps the global Claude
   await brain.getByRole('button', { name: '换模型' }).click()
   await expect(page.getByRole('region', { name: 'CC 的连接' })).toBeHidden()
   await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
+  const menu = page.locator('#owner-model-menu')
+  await expect(menu.getByRole('menuitemradio', { name: 'owner-1' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#settings-owner-model')).toBeFocused()
   const global = page.locator('#settings-model')
   await expect(global).toContainText('claude-1')
   await global.click()
@@ -673,11 +740,18 @@ test('connection brain opens the owner Codex model menu, keeps the global Claude
   await page.keyboard.press('Escape')
   await expect(global).toBeFocused()
   const trigger = page.locator('#settings-owner-model')
-  const menu = page.locator('#owner-model-menu')
   await expect(trigger).toContainText('owner-1')
+  const defaults = page.locator('#provider-model-settings')
+  await expect(defaults).not.toHaveAttribute('open', '')
+  const columns = await page.getByRole('region', { name: 'CC 用什么' }).evaluate(group =>
+    [...group.querySelectorAll(':scope > .model-setting button.provider-switch')].map(button => {
+      const label = group.querySelector(`#${button.getAttribute('aria-labelledby')!.split(' ')[0]}`)!
+      return [label.getBoundingClientRect().left, button.getBoundingClientRect().right]
+    }))
+  expect(columns).toEqual([columns[0], columns[0], columns[0]])
   await expect(page.locator('#settings-owner-model-description')).toHaveText('这段对话固定用 owner-1')
   await trigger.click()
-  await expect(menu.getByRole('menuitemradio', { name: /跟随执行者默认/ })).toContainText('当前默认是 codex-1')
+  await expect(menu.getByRole('menuitemradio', { name: /跟随大脑的默认模型/ })).toContainText('当前默认是 codex-1')
   await expect(menu.getByRole('menuitemradio', { name: 'owner-1' })).toHaveAttribute('aria-checked', 'true')
   const native = menu.getByRole('menuitemradio', { name: /CLI model name/ })
   await expect(native.locator('small')).toHaveText('CLI model description')
@@ -685,12 +759,31 @@ test('connection brain opens the owner Codex model menu, keeps the global Claude
   await expect(trigger).toContainText('CLI model name')
   await trigger.click()
   await expect(native).toHaveAttribute('aria-checked', 'true')
-  await menu.getByRole('menuitemradio', { name: /跟随执行者默认/ }).click()
+  await menu.getByRole('menuitemradio', { name: /跟随大脑的默认模型/ }).click()
   await expect(page.locator('#settings-owner-model-status')).toContainText('已保存')
   await expect(page.locator('#settings-model')).toContainText('claude-1')
+  expect(agyQueries).toEqual([])
+  await defaults.getByText('各服务的默认模型').click()
+  const agy = defaults.locator('button[aria-controls="provider-model-agy-menu"]')
+  await expect(agy).toContainText('Gemini 4 Carbon · Medium')
+  expect(agyQueries).toEqual(['1'])
+  await agy.click()
+  const retry = defaults.getByRole('button', { name: '重试', exact: true })
+  await expect(retry).toBeVisible()
+  await expect(agy).toContainText('Gemini 4 Carbon · Medium')
+  await expect(agy).toBeEnabled()
+  await retry.focus()
+  await page.keyboard.press('Enter')
+  await expect(defaults.getByRole('menuitemradio', { name: 'Gemini 4 Carbon · Medium' })).toBeFocused()
+  await defaults.getByRole('menuitemradio', { name: 'Gemini 4 Hydrogen · Medium' }).click()
+  await expect(agy).toContainText('Gemini 4 Hydrogen · Medium')
+  expect(agyQueries).toEqual(['1', 'catalog', 'catalog'])
+  await expect(global).toContainText('claude-1')
+  await expect(trigger).toContainText('跟随大脑的默认模型')
   expect(changes).toEqual([
     { provider: 'codex', scope: 'conversation', chatId: 'test_chat', model: 'native-3' },
     { provider: 'codex', scope: 'conversation', chatId: 'test_chat', model: null },
+    { provider: 'agy', scope: 'provider', model: 'gemini-4-hydrogen-medium' },
   ])
 })
 

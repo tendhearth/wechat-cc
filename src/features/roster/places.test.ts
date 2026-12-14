@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openTestDb } from '../../lib/db'
@@ -68,6 +68,24 @@ describe('地方:读', () => {
     expect(reader.read('operator').places[0]?.waiting).toMatchObject({
       kind: 'terminal', summary: '想看一个文件：读备份目录？', tool: 'Read',
     })
+  })
+
+  it('preserves the active terminal request identity for desktop navigation', () => {
+    const term = { session_id: 'sess-1', code: 'sess', source: 'codex', status: 'waiting', project: '/w/backup',
+      last_event_at: NOW, pending: { tool: 'Read', summary: '读备份目录？', since: NOW } }
+    let hash: string | null = 'active1'
+    const terminalRequestId = vi.fn(id => id === 'sess-1' ? hash : null)
+    const { reader } = setup([], [term], () => NOW, { terminalRequestId })
+    const before = reader.read('operator')
+    expect(before.places[0]?.waiting).toMatchObject({ sessionId: 'sess-1', requestId: 'active1' })
+    expect(reader.read('device').places[0]?.waiting?.requestId).toBeUndefined()
+    expect(terminalRequestId).toHaveBeenCalledExactlyOnceWith('sess-1')
+    hash = 'active2'
+    const after = reader.read('operator')
+    expect(after.places[0]?.waiting?.requestId).toBe('active2')
+    expect(after.version).not.toBe(before.version)
+    hash = null
+    expect(reader.read('operator').places[0]?.waiting?.requestId).toBeUndefined()
   })
 
   it.each(['operator', 'device'] as const)('等待中的终端名单行和纸片都显示当前请求 (%s)', scope => {
@@ -254,7 +272,7 @@ it('地方只返回 operator 行标题所对应会话的小结；关掉后字节
   const get = (reader: ReturnType<typeof makePlacesReader>, origin: 'operator' | 'device') => call({ places: reader }, 'GET /v1/places', null, origin)
   const before = await get(baseline, 'operator')
   const view = await get(reader, 'operator')
-  expect(view.body).toMatchObject({ places: [{ recap }] })
+  expect(PlacesResponse.parse(view.body).places[0]?.recap).toEqual({ ...recap, sessionId: 'head' })
   expect(view.headers).not.toEqual(before.headers)
   expect(read.mock.calls).toEqual([['head']])
   read.mockClear().mockImplementation(() => { throw Error('disabled_read') })
@@ -345,17 +363,25 @@ it('页签只取三十天内的活会话，封顶三十次；等你定的在最�
   expect(sessions?.map(row => row.sessionId)).toEqual(['waiting', ...Array.from({ length: 26 }, (_, i) => name(i)), 'working', name(26), name(27)])
 })
 
-it('页签标题取第一句，压成一行并按字符截断，只为桌面查且命中后不重查', async () => {
+it('页签标题取第一句有内容的原话，压成一行并按字符截断，只为桌面查且命中后不重查', async () => {
   const db = openTestDb()
   try {
     const matters = makeMatterStore(db, () => NOW)
     const log = makeMatterLog(db)
     const create = () => matters.create({ kind: 'terminal', title: '终端', projectPath: '/w/rici' })
     const first = create(), empty = create()
+    for (const m of [first, empty]) matters.bind(m.id, 'cli', m.id)
     const add = (matterId: string, kind: 'agent_message' | 'user_message', payload: Record<string, unknown>) =>
       log.writeItem({ matterId, kind, status: 'completed', payload })
     add(first.id, 'agent_message', { text: '先说的 agent' })
     add(first.id, 'user_message', {})
+    for (const prompt of ['  ', 'Continue!', '继续。', 'go', '好的，继续']) {
+      add(first.id, 'user_message', { text: prompt })
+    }
+    add(first.id, 'user_message', {
+      text: 'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\nSummary: an old session',
+    })
+    add(empty.id, 'user_message', { text: 'continue' })
     add(first.id, 'user_message', { text: '短摘要', full: '  第一行\n\t第二行   ' + '🐈'.repeat(55) + '末尾' })
     add(first.id, 'user_message', { text: '主人的第二句' })
     const query = vi.fn(makeFirstTerminalMessageReader(db))
@@ -377,9 +403,9 @@ it('页签标题取第一句，压成一行并按字符截断，只为桌面查�
     expect(initialSessions?.find(s => s.matterId === first.id)?.title === '第一行 第二行 ' + '🐈'.repeat(52)).toBe(true)
     expect(initialSessions?.find(s => s.matterId === empty.id)).not.toHaveProperty('title')
     expect(query).toHaveBeenCalledTimes(2)
-    add(empty.id, 'user_message', { text: '现在有了' })
+    add(empty.id, 'user_message', { text: '继续检查 build 40 的审核' })
     const updated = await read('operator')
-    expect(updated.places[0]?.sessions?.find(s => s.matterId === empty.id)?.title === '现在有了').toBe(true)
+    expect(updated.places[0]?.sessions?.find(s => s.matterId === empty.id)?.title === '继续检查 build 40 的审核').toBe(true)
     expect(updated.version).not.toBe(initial.version)
     expect((await read('operator')).version).toBe(updated.version)
     expect((await read('device')).places[0]).not.toHaveProperty('sessions')
@@ -515,4 +541,62 @@ it('手机面板在转义后的名单超出帧预算时退回原形状，ETag �
     await api.stop()
     rmSync(stateDir, { recursive: true, force: true })
   }
+})
+
+it('Codex 旧记录从强形状项目说明后取本人任务，截断或只有资料时回落，双绑定不混用标题', () => {
+  const db = openTestDb()
+  try {
+    const matters = makeMatterStore(db, () => NOW), log = makeMatterLog(db)
+    const read = makeFirstTerminalMessageReader(db)
+    const header = '# AGENTS.md instructions for /work/app\n\n<INSTRUCTIONS>\n'
+    const wrapped = header + '规则\n</INSTRUCTIONS>\n<environment_context>\n<cwd>/work/app</cwd>\n</environment_context>'
+    const prepare = (id: string, rows: Array<{ text: string; full?: string; codexUserAuthored?: true }>) => {
+      const m = matters.create({ kind: 'terminal', title: '项目' })
+      matters.bind(m.id, 'cli', id)
+      rows.forEach(payload => log.writeItem({ matterId: m.id, kind: 'user_message', status: 'completed', payload }))
+      return m.id
+    }
+    const historical = prepare('one', [{ text: header + 'a'.repeat(700) + '…' }, { text: wrapped + '\n继续' }, { text: '查看项目架构' }])
+    expect(read(historical, 'one', 'codex')).toBe('查看项目架构')
+    expect(read(prepare('mixed', [{text: '短', full: wrapped + '\n\n保留规则后的任务'}]), 'mixed', 'codex')).toBe('保留规则后的任务')
+    expect(read(prepare('empty', [{text: wrapped}]), 'empty', 'codex')).toBeUndefined()
+    const pasted = prepare('pasted', [{text: wrapped, codexUserAuthored: true}])
+    expect(read(pasted, 'pasted', 'codex')).toBe(wrapped)
+    const discussion = header.split('\n')[0] + '\n请解释这个标题'
+    expect(read(prepare('talk', [{text: discussion}]), 'talk', 'codex')).toBe(discussion)
+    expect(read(prepare('other', [{text: wrapped}]), 'other', 'claude')).toBe(wrapped)
+    matters.bind(historical, 'cli', 'second')
+    expect(read(historical, 'one', 'codex')).toBeUndefined()
+    expect(read(historical, 'second', 'codex')).toBeUndefined()
+  } finally { db.close() }
+})
+
+it('旧标题以本会话相同位置、时间和原文核实由主人粘贴的同形材料', () => {
+  const db = openTestDb()
+  const directory = mkdtempSync(join(tmpdir(), 'cc-codex-title-'))
+  try {
+    const transcript = join(directory, 'rollout.jsonl'), id = 'typed-session'
+    const timestamp = '2026-12-03T18:00:00.000Z'
+    const previous = '# AGENTS.md instructions for /work/demo\n\n<INSTRUCTIONS>\nexample\n</INSTRUCTIONS>'
+    const meta = JSON.stringify({ type: 'session_meta', payload: { id } }) + '\n'
+    const row = JSON.stringify({ type: 'response_item', timestamp, payload: { role: 'user', type: 'message',
+      content: [{ type: 'input_text', text: previous }], internal_chat_message_metadata_passthrough: {
+        content_item_kinds: ['user.text'], content_item_metadata: [{ provenance: { type: 'user' } }],
+      } } }) + '\n'
+    writeFileSync(transcript, meta + row)
+    const matters = makeMatterStore(db), log = makeMatterLog(db), read = makeFirstTerminalMessageReader(db)
+    const m = matters.create({ kind: 'terminal', title: '项目' })
+    matters.bind(m.id, 'cli', id)
+    db.query("INSERT INTO cli_sessions (session_id,source,cwd,transcript_path,created_at,last_event_at) VALUES(?,'codex','/work/demo',?,1,2)").run(id, transcript)
+    db.query("INSERT INTO terminal_reads(matter_id,path,offset,gen,pending_json,updated_at) VALUES(?,?,?,0,'{}',1)")
+      .run(m.id, transcript, Buffer.byteLength(meta + row))
+    const write = (at: number) => log.writeItem({ matterId: m.id, kind: 'user_message', key: 't:0:' + Buffer.byteLength(meta) + ':0', status: 'completed', payload: { kind: 'you', text: previous, at } })
+    write(Date.parse(timestamp))
+    expect(read(m.id, id, 'codex')).toBe(previous)
+    write(Date.parse(timestamp) + 1000)
+    expect(read(m.id, id, 'codex')).toBeUndefined()
+    write(Date.parse(timestamp))
+    writeFileSync(transcript, meta.replace(id, 'wrong-session') + row)
+    expect(read(m.id, id, 'codex')).toBeUndefined()
+  } finally { db.close(); rmSync(directory, { recursive: true, force: true }) }
 })

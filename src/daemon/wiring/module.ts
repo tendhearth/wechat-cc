@@ -3,6 +3,8 @@
  * 会话起停 `sessions`、开机最后一步 `startup-sweeps`。只有模块表 daemon-modules.ts(和别的平台 module.ts 引类型)引这个文件。
  */
 import type { AccountJoinPort } from '../../features/account'
+import type { ContinuityService } from '../../features/continuity'
+import type { HubHaRuntime } from '../hub-ha'
 import { loadAutoshipConfig } from '../../lib/autoship-config'
 import { makeAutoshipTick } from '../autoship-timer'
 import { defaultSelfChangeSpawner } from '../self-change-spawn'
@@ -47,7 +49,7 @@ export function wiredModule(f: Foundation): DaemonModule<WiredDeps> {
   return {
     name: 'wired',
     needs: ['bootstrap', 'boot-api', 'terminal', 'owner-commands', 'activity', 'workbench', W.send, W.accounts, W.contacts, W.pages, W.permissions, W.link, W.voice, W.polling, 'reply-delivery', 'internal-api', 'network-gate', 'stickers'],
-    wants: ['notebook', 'account.joined'],
+    wants: ['notebook', 'account.joined', 'hub-ha', 'continuity'],
     lazy: ['pipeline', 'polling', 'companion.ingest'],
     init(ctx): WiredDeps {
       const boot = ctx.get<Bootstrap>('bootstrap')
@@ -68,6 +70,14 @@ export function wiredModule(f: Foundation): DaemonModule<WiredDeps> {
       const pipeline = ctx.late<PipelineModule>('pipeline')
       const polling = ctx.late<LifecycleHolder<PollingLifecycle>>('polling')
       const ingest = ctx.late<LifecycleHolder<ReturnType<typeof registerIngest>>>('companion.ingest')
+      const hubHa = ctx.maybe<HubHaRuntime>('hub-ha') ?? undefined
+      const continuity = ctx.maybe<ContinuityService>('continuity') ?? undefined
+      if (hubHa && continuity) {
+        continuity.setEpochSource(() => Math.max(1, hubHa.state().epoch))
+        if (hubHa.state().role !== 'primary') {
+          continuity.setPublishingEnabled(false)
+        }
+      }
       const wired = wireMain({
         late: {
           polling: () => polling()?.current() ?? null,
@@ -78,6 +88,8 @@ export function wiredModule(f: Foundation): DaemonModule<WiredDeps> {
         },
         workbench,
         account: ctx.maybe<AccountJoinPort>('account.joined') ?? undefined,
+        ...(hubHa ? { hubHa } : {}),
+        ...(continuity ? { continuity } : {}),
         notebookTick: ctx.maybe<Notebook>('notebook')?.tick,
         activity: ctx.get<Activity>('activity').activity, activityLog: ctx.get<Activity>('activity').activityLog,
         terminalHooks: cli.terminalHooks,

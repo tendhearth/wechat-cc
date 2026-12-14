@@ -171,9 +171,27 @@ it('offers a profile retry after the computer has joined without an email', asyn
 
 it('uses Chinese for the account heading and read failure under an English system language', async () => {
   const { host, refresh, call } = setup({ state: 'signed_out' }, 'en-US')
+  await refresh()
   call.mockRejectedValueOnce(new Error('offline'))
   await refresh()
   expect(host.lang).toBe('zh')
   expect(host.querySelector('h3')?.textContent).toBe('账号')
   expect(host.textContent).toContain('暂时读不到账号状态。')
+  expect(host.querySelectorAll('.drawer-section-help')).toHaveLength(1)
+})
+
+it('recovers from an initial failed read without showing an unconfirmed account section', async () => {
+  const { host, setStatus, refresh, call } = setup({ state: 'disabled' })
+  call.mockRejectedValueOnce(new Error('offline'))
+  await refresh()
+  expect(host.hidden).toBe(true)
+  expect(host.textContent).toBe('')
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(call).toHaveBeenCalledTimes(2)
+  expect(host.hidden).toBe(true)
+
+  setStatus(signedIn)
+  await refresh()
+  expect(host.hidden).toBe(false)
+  expect(host.textContent).toContain('me@example.test')
 })

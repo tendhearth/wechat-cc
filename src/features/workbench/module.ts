@@ -21,11 +21,12 @@ import type { ReportsFeature } from '../reports'
 import { workbenchFeature, workbenchNotificationsFeature, workbenchArtifactsFeature, type WorkbenchService } from './index'
 
 /** 桌面路由自己挂,这里只填它要的东西。 */
-export function workbenchModule(f: Foundation): DaemonModule<WorkbenchService> {
+export function workbenchModule(f: Foundation, standingGoalsEnabled: () => boolean): DaemonModule<WorkbenchService> {
   const { stateDir, db } = f
   return workbenchFeature({
     needs: ['bootstrap', 'terminal', 'jobs', W.permissions, 'internal-api', 'network-gate', 'report-outbox'],
     lazy: ['cli-upgrade', 'wired'],
+    standingGoalsEnabled,
     resolveAdminChatId: () => ownerChatIdOf(stateDir),
     // 桌面 app 开着没有 / 在电脑上看过哪件(S3b):一件事的提议读
     desktop: { notePoll: (progress) => f.desktopSurface.notePoll(progress), seen: (id) => { f.desktopSurface.noteSeen(id); hintWrite(f.db, { kind: 'matter', matterId: id }) } },

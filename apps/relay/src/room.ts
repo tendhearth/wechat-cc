@@ -10,14 +10,23 @@
  *
  * 僵尸 socket(老中继的 bug,spec §2 #2):关闭处理只在「关掉的正是当前 daemon、且没有别的当前 daemon」
  * 时才清手机流;被替换的、没登录的 socket 断开什么也不动。
+ *
+ * 多机 hub 的纪元护栏(epoch fencing):房间在 storage 记 `hub_epoch`(没有 ⇒ 0,单机老 daemon 一切照旧)。
+ * 带纪元的主机登录:纪元 < 记录 ⇒ `epoch_stale`(4009),不动在线的主机;≥ 记录 ⇒ 落盘、顶掉旧主机。
+ * 备机(hubRole=standby)登录后只旁听:不顶主机、不接手机流、不发流帧,房间给它发 primary_status /
+ * primary_offline。记录 ≥ 1 之后,不带纪元的老登录一律 `epoch_stale` —— 降级回单机的老进程不能把主机挤掉。
  */
 import { DurableObject } from 'cloudflare:workers'
-import { b64uEncode, DaemonControl, JOIN_MAX_FRAME_BYTES, PhoneJoinFromDaemon, PhoneJoinInputFrame, pushTokenValid, RELAY_SUBPROTOCOL, verifyRelayLogin, type PushPlatformT, type RelayError, type SealedPush } from '@wechat-cc/protocol'
+import { b64uEncode, DaemonControl, JOIN_MAX_FRAME_BYTES, PhoneJoinFromDaemon, PhoneJoinInputFrame, pushTokenValid, RELAY_SUBPROTOCOL, relayEpochValid, verifyRelayLogin, type PushPlatformT, type RelayError, type SealedPush } from '@wechat-cc/protocol'
 import { limitsFrom, makeBucket, utcDay, utf8Len, type Limits, type TokenBucket } from './limits'
 import { count } from './metrics'
 import { sendPush, type PushOutcome } from './push'
 
-export type DaemonAtt = { role: 'daemon'; id: string; challenge: string; openedAt: number; authed: boolean; authedAt: number; replaced: boolean; generation?: string; join?: boolean }
+export type DaemonAtt = {
+  role: 'daemon'; id: string; challenge: string; openedAt: number; authed: boolean; authedAt: number; replaced: boolean; generation?: string; join?: boolean
+  /** 多机 hub:登录时签进去的纪元与角色。老 daemon 没有。 */
+  epoch?: number; hubRole?: 'primary' | 'standby'
+}
 /** openedAt / established:daemon 往这条流回过一帧 = 握手完成;没完成的流到 phoneHandshakeMs 就关(2026-10-10)。 */
 export type PhoneAtt = { role: 'phone'; stream: string; rejected?: boolean; openedAt?: number; established?: boolean }
 type JoinAtt = {
@@ -27,6 +36,9 @@ type JoinAtt = {
 }
 type JoinBudget = { tokens: number; at: number }
 export type Att = DaemonAtt | PhoneAtt | JoinAtt
+
+/** storage 里房间记着的 hub 纪元;没有 ⇒ 0(从没有带纪元的主机登录过)。 */
+const HUB_EPOCH_KEY = 'hub_epoch'
 
 const JOIN_LIMIT = 4
 const JOIN_OPENS_PER_MINUTE = 30
@@ -86,17 +98,33 @@ export class Room extends DurableObject<Env> {
     try { ws.close(closeCode, code) } catch { /* 已经关了 */ }
   }
 
-  /** 当前 daemon:已认证、未被替换、authedAt 最大的那条(可排除一条正在关的)。 */
+  /** 当前 daemon:已认证、未被替换、不是备机、authedAt 最大的那条(可排除一条正在关的)。 */
   protected currentDaemon(exclude?: WebSocket): WebSocket | null {
     let best: WebSocket | null = null
     let bestAt = -1
     for (const ws of this.ctx.getWebSockets('daemon')) {
       if (ws === exclude) continue
       const a = this.att(ws)
-      if (a?.role !== 'daemon' || !a.authed || a.replaced) continue
+      if (a?.role !== 'daemon' || !a.authed || a.replaced || a.hubRole === 'standby') continue
       if (a.authedAt > bestAt) { best = ws; bestAt = a.authedAt }
     }
     return best
+  }
+
+  protected async hubEpoch(): Promise<number> {
+    return (await this.ctx.storage.get<number>(HUB_EPOCH_KEY)) ?? 0
+  }
+
+  /** 已认证、没被关掉的备机 socket。 */
+  protected standbySockets(): WebSocket[] {
+    return this.ctx.getWebSockets('daemon').filter(ws => {
+      const a = this.att(ws)
+      return a?.role === 'daemon' && a.authed && !a.replaced && a.hubRole === 'standby'
+    })
+  }
+
+  protected notifyStandbys(frame: unknown): void {
+    for (const ws of this.standbySockets()) this.sendJson(ws, frame)
   }
 
   async fetch(req: Request): Promise<Response> {
@@ -182,33 +210,65 @@ export class Room extends DurableObject<Env> {
     if (typeof message !== 'string') return   // 协议全是 JSON 文本
     if (message === '{"ping":1}') { this.sendJson(ws, { pong: 1 }); return }
     if (a.role === 'phone') { await this.onPhoneMessage(ws, a, message); return }
-    if (!a.authed) { if (!a.replaced) this.onLogin(ws, a, message); return }   // 被挤掉的未登录 socket:什么也不做
+    if (!a.authed) { if (!a.replaced) await this.onLogin(ws, a, message); return }   // 被挤掉的未登录 socket:什么也不做
+    if (a.hubRole === 'standby') { this.onStandbyData(ws, message); return }
     await this.onDaemonData(ws, message)
   }
 
-  private onLogin(ws: WebSocket, a: DaemonAtt, raw: string): void {
+  private async onLogin(ws: WebSocket, a: DaemonAtt, raw: string): Promise<void> {
     let obj: unknown
     try { obj = JSON.parse(raw) } catch { this.fail(ws, 'login_failed', 4001); return }
     const m = DaemonControl.safeParse(obj)
-    if (!m.success || !('pub' in m.data) || !verifyRelayLogin(a.id, a.challenge, m.data.pub, m.data.sig)) {
+    if (!m.success || !('pub' in m.data)) { this.fail(ws, 'login_failed', 4001); return }
+    const { pub, sig, epoch, hubRole } = m.data
+    // 纪元只能是 ≥ 1 的安全整数;角色不带纪元没有意义(签名里也没它)⇒ 当坏登录。
+    if (epoch !== undefined ? !relayEpochValid(epoch) : hubRole !== undefined) { this.fail(ws, 'login_failed', 4001); return }
+    if (!verifyRelayLogin(a.id, a.challenge, pub, sig, epoch !== undefined ? { epoch, hubRole } : undefined)) {
       this.fail(ws, 'login_failed', 4001)
       return
     }
-    // 新的已认证连接替换旧的:先把旧的标成 replaced 再关,它的 close 回调就什么也不动。
+    const storedEpoch = await this.hubEpoch()
+    // 已认证的 socket 在等 storage 的时候不会被别的事件插进来(输入闸),但被挤掉的未登录 socket 要再看一眼。
+    const cur = this.att(ws)
+    if (cur?.role !== 'daemon' || cur.replaced || cur.authed) return
+
+    if (epoch !== undefined && hubRole === 'standby') {
+      ws.serializeAttachment({ ...a, authed: true, authedAt: Date.now(), challenge: '', epoch, hubRole: 'standby' } satisfies DaemonAtt)
+      count(this.env, 'daemon_login_standby')
+      this.sendJson(ws, { login_ok: true })
+      this.sendJson(ws, { primary_status: { online: !!this.currentDaemon(ws), epoch: storedEpoch } })
+      return
+    }
+    // 主机(或老 daemon):纪元比房间记着的小 ⇒ 拒;在线的主机原样不动。
+    if ((epoch ?? 0) < storedEpoch) { this.fail(ws, 'epoch_stale', 4009); return }
+    const nextEpoch = epoch ?? storedEpoch
+    if (nextEpoch !== storedEpoch) await this.ctx.storage.put(HUB_EPOCH_KEY, nextEpoch)
+    // 新的已认证连接替换旧的:先把旧的标成 replaced 再关,它的 close 回调就什么也不动。备机不动。
     for (const old of this.ctx.getWebSockets('daemon')) {
       if (old === ws) continue
       const oa = this.att(old)
-      if (oa?.role === 'daemon' && oa.authed && !oa.replaced) {
+      if (oa?.role === 'daemon' && oa.authed && !oa.replaced && oa.hubRole !== 'standby') {
         for (const [join, ja] of this.joinSockets()) {
           if (ja.daemon === oa.generation) this.closeJoin(join, ja, null, 'daemon_offline')
         }
         old.serializeAttachment({ ...oa, replaced: true, join: false })
-        try { old.close(4000, 'replaced') } catch { /* 已经关了 */ }
+        // 被更高纪元顶掉的旧主机直接收到 epoch_stale(它重连也只会拿到这个),好立刻停手;同纪元重连照旧 replaced。
+        if (nextEpoch > (oa.epoch ?? 0)) this.fail(old, 'epoch_stale', 4009)
+        else { try { old.close(4000, 'replaced') } catch { /* 已经关了 */ } }
       }
     }
-    ws.serializeAttachment({ ...a, authed: true, authedAt: Date.now(), challenge: '', generation: this.joinId() })
+    const fields = epoch !== undefined ? { epoch, hubRole: 'primary' as const } : {}
+    ws.serializeAttachment({ ...a, authed: true, authedAt: Date.now(), challenge: '', generation: this.joinId(), ...fields } satisfies DaemonAtt)
     count(this.env, 'daemon_login')
     this.sendJson(ws, { login_ok: true })
+    this.notifyStandbys({ primary_status: { online: true, epoch: nextEpoch } })
+  }
+
+  /** 备机只旁听:除了心跳一概不理(不许它往手机流里写、不许动推送登记)。 */
+  private onStandbyData(ws: WebSocket, raw: string): void {
+    let msg: unknown
+    try { msg = JSON.parse(raw) } catch { return }
+    if (msg && typeof msg === 'object' && 'ping' in msg) this.sendJson(ws, { pong: (msg as { ping: unknown }).ping })
   }
 
   async webSocketClose(ws: WebSocket, code: number): Promise<void> {
@@ -217,9 +277,10 @@ export class Room extends DurableObject<Env> {
     if (!a) return
     if (a.role === 'phone') { this.onPhoneClose(ws, a); return }
     if (a.role === 'join') { this.closeJoin(ws, a, this.currentDaemon()); return }
-    if (a.authed && !a.replaced && !this.currentDaemon(ws)) {
+    if (a.authed && !a.replaced && a.hubRole !== 'standby' && !this.currentDaemon(ws)) {
       for (const [join, ja] of this.joinSockets()) this.closeJoin(join, ja, null, 'daemon_offline')
       this.onDaemonGone()
+      if (this.standbySockets().length) this.notifyStandbys({ primary_offline: { epoch: await this.hubEpoch(), at: Date.now() } })
     }
   }
 

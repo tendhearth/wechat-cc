@@ -2,7 +2,17 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import { ORT_FRAMEWORK_FILES, ORT_VERSION, rewriteOrtBinding } from './sidecar-native'
+import { ORT_FRAMEWORK_FILES, ORT_VERSION, rewriteOrtBinding, sidecarBuildCommit } from './sidecar-native'
+
+it('records the verified archive commit without replacing a real checkout commit', () => {
+  const verified = '1234567890abcdef1234567890abcdef12345678'
+  expect(sidecarBuildCommit('', verified)).toBe('1234567890ab')
+  expect(sidecarBuildCommit('1234567', verified)).toBe('1234567')
+  expect(sidecarBuildCommit('abcdef1')).toBe('abcdef1')
+  expect(sidecarBuildCommit('')).toBe('unknown')
+  expect(() => sidecarBuildCommit('abcdef1', verified)).toThrow(/does not match/)
+  expect(() => sidecarBuildCommit('', 'not-a-commit')).toThrow(/Invalid verified/)
+})
 
 describe('sidecar-native (2026-10-06)', () => {
   // 用装着的那份 onnxruntime-node:升级后 binding.js 换了形状,这里先红,而不是等发版构建或用户机上才发现。

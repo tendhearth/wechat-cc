@@ -2,21 +2,23 @@
 import { executorName } from './executor-names.js'
 import { V1, v1 } from '../daemon-client.js'
 import { createAgentAvatars } from '../shared/agent-avatars.js'
-import { bindTerminalDraft } from './conversation-work-detail.js'
+import { bindTerminalDraft } from './terminal-draft.js'
 import { deskSpeakerHtml, waitingOfflineNoteHtml } from './desk-page.js'
 import { paintConversation, rememberConversationPosition, showConversationLatest, syncConversationLatest } from './converse-reading.js'
 import { escapeWorkbenchHtml as esc, renderWorkbenchMarkdown, renderWorkbenchUserText, captureUserSources, restoreUserSources } from './workbench-markdown.js'
 import { recapMemoHtml, sketchRecap } from './recap-memo.js'
+import { terminalHandoffText } from './terminal-handoff.js'
 import { groupActivity, mergeActivity, terminalInputReason } from './thing-thread-model.js'
 import { permissionActionZh, permissionToolAction } from '../generated/permission-display.js'
 import { renderTerminalPermissionOperation } from './permission-operation.js'
 import { canFocusTerminal, focusTerminalFromButton, terminalFocusHtml, terminalPendingOperation, terminalTitle } from './terminal-waiting.js'
 
 const { agentAvatarsHtml } = createAgentAvatars()
+const workingInk = '<span class="thing-working-ink">正在做</span>'
 /** @typedef {import('./thing-thread-model.js').Activity} Activity */
 /** @typedef {import('./thing-thread-model.js').Session & {terminal?:object,can_focus?:true}} Session */
 /** @typedef {import('./thing-thread-model.js').Place} Place */
-/** @typedef {Omit<import('./converse.js').ConverseMsg,'id'|'role'> & {id:string,role:string} & {steps?:Activity[],running?:boolean,recap?:import('@wechat-cc/protocol').SessionRecapT}} ThreadRow */
+/** @typedef {Omit<import('./converse.js').ConverseMsg,'id'|'role'> & {id:string,role:string} & {steps?:Activity[],running?:boolean,contextLabel?:string,recap?:import('@wechat-cc/protocol').SessionRecapT}} ThreadRow */
 /** @typedef {(method:any,path:string,body?:any)=>Promise<any>} Call */
 
 /** @param {Element} element @param {string} value */
@@ -41,15 +43,40 @@ function updateStepLabel(label, item) {
   label.replaceChildren(item.text.slice(0, -target.length), code)
 }
 
-/** @param {Element} row @param {ThreadRow} message */
-function updateSteps(row, message) {
+/** @param {Selection|null} selection @param {Element} node */
+function selectionTouches(selection, node) {
+  if (!selection || selection.isCollapsed) return false
+  for (let i = 0; i < selection.rangeCount; i++) {
+    if (selection.getRangeAt(i).intersectsNode(node)) return true
+  }
+  return false
+}
+
+/** @param {Element} row @param {ThreadRow} message @param {Selection|null} [selection] @returns {boolean|'defer'} */
+function updateSteps(row, message, selection = null) {
   if (!message.steps) return false
   const list = row.querySelector('ol')
   if (!list) return false
-  setText(/** @type {Element} */ (row.querySelector('.thing-step-summary')), message.text)
+  row.toggleAttribute('data-step-running', !!message.running)
+  const summary = /** @type {Element} */ (row.querySelector('.thing-step-summary'))
   const peek = /** @type {HTMLElement} */ (row.querySelector('.thing-step-peek'))
-  peek.hidden = !message.running
-  setText(peek, message.running ? message.steps.at(-1)?.text ?? '' : '')
+  const keepSummary = selectionTouches(selection, summary)
+  const keepPeek = selectionTouches(selection, peek)
+  if (!keepSummary) {
+    const count = /** @type {Element} */ (summary.querySelector('.thing-step-count'))
+    const ink = summary.querySelector('.thing-working-ink')
+    if (message.running && !ink) count.insertAdjacentHTML('beforebegin', workingInk)
+    else if (!message.running) ink?.remove()
+    setText(count, message.text)
+  }
+  if (!keepPeek) {
+    const lastStep = message.steps.at(-1)
+    const text = message.running && lastStep?.verb !== 'tool' ? lastStep?.text : ''
+    peek.hidden = !text
+    setText(peek, text ?? '')
+  }
+  // Reading a selection inside a tool's output shouldn't freeze its live status or replace the selected nodes.
+  if (selectionTouches(selection, list)) return 'defer'
   const existing = new Map([...list.children].map(node => [node.getAttribute('data-step-id'), node]))
   let cursor = list.firstElementChild
   for (const item of message.steps) {
@@ -66,12 +93,12 @@ function updateSteps(row, message) {
     existing.delete(item.id)
   }
   for (const node of existing.values()) node.remove()
-  return true
+  return keepSummary || keepPeek ? 'defer' : true
 }
 
-/** @param {{host:HTMLElement,call:Call,id:string,focusEnabled?:boolean,agent:string,place:()=>Place,ended:()=>boolean,onStatus:(name:string,status:string)=>void,onWaiting:(request:string|null)=>void}} options */
-export function mountTerminalThread({host, call, id, focusEnabled = false, agent, place, ended, onStatus, onWaiting}) {
-  host.innerHTML = `${focusEnabled ? `<header class="thing-terminal-header" hidden>${terminalFocusHtml(id)}</header>` : ''}<div class="converse-scroll thing-scroll"><button type="button" class="converse-earlier" data-converse-lead hidden>更早的</button></div>
+/** @param {{host:HTMLElement,call:Call,id:string,focusEnabled?:boolean,agent:string,place:()=>Place,ended:()=>boolean,onDelegate?:import('./thing-thread.js').Delegate,onStatus:(name:string,status:string)=>void,onWaiting:(request:string|null)=>void}} options */
+export function mountTerminalThread({host, call, id, focusEnabled = false, agent, place, ended, onDelegate, onStatus, onWaiting}) {
+  host.innerHTML = `<div class="converse-scroll thing-scroll"><button type="button" class="converse-earlier" data-converse-lead hidden>更早的</button></div>
     <button type="button" class="converse-latest" hidden>有新回复 · 回到最新</button>
     <div class="desk-waiting thing-waiting" hidden><div class="desk-waiting-row">${deskSpeakerHtml('cc')}<div class="desk-waiting-card">
       <div class="thing-waiting-body">
@@ -82,15 +109,20 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       <div class="place-ask"><button type="button" data-place-decision="deny">先不做</button><button type="button" class="place-allow" data-place-decision="allow">允许这一步</button><button type="button" data-place-decision="remember" hidden>以后这类都不用问</button><span class="thing-waiting-note" hidden>这里看不全，请到终端里看全再定。</span></div>
       ${waitingOfflineNoteHtml}
     </div></div></div>
-    <div class="thing-compose-status"><span role="status"></span><button class="desk-text-button" type="button" hidden>停止这一轮</button></div>
+    <div class="thing-compose-status"><span><span role="status"></span><span data-draft-hint hidden></span></span><button class="desk-text-button" type="button" hidden>停止这一轮</button></div>
     <p class="thing-ended-note" hidden>这次会话已经结束了，只能看。</p>
     <form class="converse-compose thing-compose">${deskSpeakerHtml('user')}<span class="converse-recipient"></span>
       <textarea rows="1" maxlength="4000" data-terminal-input disabled></textarea><button type="submit" aria-label="发送" disabled>↑</button></form>`
   /** @template {Element} T @param {string} selector @returns {T} */
   const find = selector => /** @type {T} */ (host.querySelector(selector))
-  const focusHeader = host.querySelector('.thing-terminal-header')
-  const focusButton = focusHeader?.querySelector('button')
-  focusButton?.addEventListener('click', () => void focusTerminalFromButton(focusButton, call))
+  // Each cached transcript owns its button and feedback, even while a focus request is in flight.
+  const focusAction = focusEnabled ? document.createElement('span') : null
+  if (focusAction) {
+    focusAction.className = 'thing-terminal-action'
+    focusAction.innerHTML = terminalFocusHtml(id)
+    const button = /** @type {HTMLButtonElement} */ (focusAction.querySelector('button'))
+    button.addEventListener('click', () => void focusTerminalFromButton(button, call))
+  }
   const scroll = /** @type {HTMLElement} */ (find('.thing-scroll'))
   const earlier = /** @type {HTMLButtonElement} */ (find('[data-converse-lead]'))
   const latest = /** @type {HTMLButtonElement} */ (find('.converse-latest'))
@@ -108,16 +140,36 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   const send = /** @type {HTMLButtonElement} */ (find('[type=submit]'))
   const stop = /** @type {HTMLButtonElement} */ (find('.thing-compose-status button'))
   const note = find('.thing-compose-status [role=status]')
+  const draftHint = /** @type {HTMLElement} */ (find('[data-draft-hint]'))
   const recipient = find('.converse-recipient')
+  /** @type {string|undefined} */ let decisionToFocus
+  function applyDecisionFocus() {
+    if (!decisionToFocus || pending()?.hash !== decisionToFocus || card.hidden || host.hidden) return
+    decisionToFocus = undefined
+    const decision = /** @type {HTMLElement} */ (find('.desk-waiting-card'))
+    decision.tabIndex = -1
+    decision.scrollIntoView({ block: 'nearest' })
+    decision.focus({ preventScroll: true })
+  }
   const endedNote = /** @type {HTMLElement} */ (find('.thing-ended-note'))
-  const saveDraft = bindTerminalDraft(id, input)
+  const handoff = document.createElement('button')
+  handoff.type = 'button'
+  handoff.className = 'desk-text-button thing-handoff'
+  handoff.dataset.terminalHandoff = ''
+  handoff.textContent = '新交办…'
+  handoff.title = '带上这次会话的摘录，选择执行者'
+  const draft = bindTerminalDraft(id, input, reflectComposer, () => setText(note, '没送成，请重试'))
+  form.before(draft.recovery)
   /** @type {Activity[]} */ let items = []
   /** @type {Session|null} */ let session = null
   /** @type {string|null|undefined} */ let before
   /** @type {Map<string,string>} */ let stepKeys = new Map()
   /** @type {{text:string,sentAt:number,after:Set<string>,receipt?:string}|null} */ let outgoing = null
+  let connection = 0
+  let composing = false, remote = false
+  let handingOff = false
   let alive = true, polling = false, paging = false, sending = false, deciding = false, stopping = false
-  let confirmed = '', answered = '', lastRecipient = '', loaded = false
+  let confirmed = '', answered = '', lastRecipient = '', loaded = false, sessionFresh = false
   let lastOperation = '', lastRequest = ''
   /** @type {import('@wechat-cc/protocol').SessionRecapT|undefined} */ let recap
   /** @type {HTMLElement|null} */ let memo = null
@@ -130,20 +182,44 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   fonts?.addEventListener?.('loadingdone', redrawFrame)
   let empty = '正在读取…'
   const isVisible = () => document.visibilityState === 'visible' && !host.closest('[hidden], [inert]')
+  const ccStopped = () => document.documentElement.hasAttribute('data-desk-cc-stopped')
   const name = () => session?.displayName || executorName(session?.source || agent) || '终端'
   const archivedInPlaces = ended
   const readOnly = () => archivedInPlaces() || session?.status === 'ended'
   const pending = () => !readOnly() && session?.pending?.actionable && session.pending.hash !== answered ? session.pending : null
 
+  const inputReason = () => terminalInputReason(session, name(), !!pending(), { stopped: ccStopped(), fresh: sessionFresh, remote })
+
+  function reflectComposer() {
+    const blocked = !session && !loaded && !ccStopped() ? '正在读取…' : inputReason()
+    const locked = readOnly()
+    draft.recovery.hidden = locked || !draft.unconfirmed
+    input.disabled = locked || !session
+    input.ariaLabel = `对 ${name()} 说`
+    input.placeholder = blocked || '接着说…'
+    send.disabled = locked || !!blocked || draft.sending || draft.unconfirmed || !!outgoing || !input.value.trim()
+    send.title = blocked
+    const showHint = !locked && !!input.value && !!blocked && !note.textContent
+    input.ariaDescription = showHint ? blocked : null
+    draftHint.hidden = !showHint
+    setText(draftHint, showHint ? blocked : '')
+  }
+
   function reflect() {
     const who = name()
     const locked = readOnly()
     endedNote.hidden = !locked
-    focusHeader?.toggleAttribute('hidden', locked || !canFocusTerminal(session))
+    if (focusAction) focusAction.hidden = locked || !canFocusTerminal(session)
     if (locked) {
       form.remove()
       setText(note, '')
     } else if (!form.isConnected) host.append(form)
+    if (onDelegate) {
+      const container = locked ? endedNote : form
+      if (handoff.parentElement !== container) container.insertBefore(handoff, locked ? null : send)
+      handoff.hidden = !items.some(item => (item.kind === 'you' || item.kind === 'said') && (item.full ?? item.text).trim())
+      handoff.disabled = handingOff || document.documentElement.hasAttribute('data-desk-cc-stopped')
+    }
     const request = pending()
     const waiting = place().waiting
     const matched = request?.hash && waiting?.requestId === request.hash && (!waiting.sessionId || waiting.sessionId === id)
@@ -185,7 +261,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     setText(opinion, ccOpinion ? `我只看了这条请求，意见是：${ccOpinion}` : '')
     setText(reason, questionReason ? `为什么来问你：${questionReason}` : '')
     onWaiting(request?.hash ?? (answered || null))
-    const stopped = document.documentElement.hasAttribute('data-desk-cc-stopped')
+    const stopped = ccStopped()
     offlineNote.hidden = !stopped
     for (const button of card.querySelectorAll('button')) {
       if (button.hasAttribute('data-wake-cc')) continue
@@ -194,37 +270,45 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       else button.removeAttribute('title')
     }
     const state = session?.status
-    if (locked || session || loaded) onStatus(who, locked ? '已经结束' : request || (state === 'waiting' && !answered) ? '等你定'
-      : state === 'ended' ? '已经结束' : state === 'running' ? '正在做' : '停着')
-    const target = agentAvatarsHtml([session?.source || agent]) + ' ' + esc(who) + ' ›'
+    if (locked || loaded || stopped) onStatus(who, locked ? '已经结束' : stopped ? 'CC 没在运行' : !sessionFresh ? '尚未同步'
+      : request || (state === 'waiting' && !answered) ? '等你定' : state === 'running' && !session?.stale ? '正在做' : '停着')
+    const target = agentAvatarsHtml([session?.source || agent]) + ' 对 ' + esc(who) + ' 说'
     if (lastRecipient !== target) { recipient.innerHTML = target; lastRecipient = target }
-    const blocked = !session && !loaded ? '正在读取…' : terminalInputReason(session, who, !!request)
-    input.disabled = locked || !!blocked
-    input.ariaLabel = `对 ${who} 说`
-    input.placeholder = stopped ? 'CC 没在运行' : blocked || `接着对 ${who} 说…`
-    send.disabled = stopped || !!blocked || sending || !!outgoing || !input.value.trim()
+    reflectComposer()
     stop.hidden = locked || !session?.run_id
     stop.disabled = stopping
     setText(stop, confirmed && confirmed === session?.run_id ? '再点一次，确认停止' : '停止这一轮')
     restore()
+    applyDecisionFocus()
   }
 
   /** @param {boolean} prepend */
   function draw(prepend = false) {
     const groups = groupActivity(items)
     const keys = new Map()
-    /** @type {ThreadRow[]} */ const rows = groups.map((group, index) => {
+    const working = sessionFresh && session?.status === 'running' && !session.stale
+      && !ccStopped() && !readOnly() && !pending() && !outgoing
+    /** @type {ThreadRow[]} */ const rows = groups.flatMap((group, index) => {
       const item = group[0]
+      if (item.notice) return { id: item.id, role: 'context', contextLabel: item.text, text: item.full ?? '', at: item.at ?? undefined }
       const steps = item.kind === 'step' ? group : undefined
       if (steps) {
         const key = steps.map(step => stepKeys.get(step.id)).find(Boolean) ?? item.id
         for (const step of steps) keys.set(step.id, key)
-        const running = !readOnly() && session?.status === 'running' && index === groups.length - 1 && !outgoing
-        return { id:key, role:'step', text:running ? `正在做，已经 ${steps.length} 步` : `做了 ${steps.length} 步`, steps, running, at:item.at ?? steps.find(step => step.at != null)?.at ?? undefined }
+        const running = working && activitySource !== 'archive' && index === groups.length - 1
+        return { id:key, role:'step', text:running ? `· ${steps.length} 步` : `做了 ${steps.length} 步`, steps, running, at:item.at ?? steps.find(step => step.at != null)?.at ?? undefined }
       }
-      return {id:item.id, role:item.kind === 'you' ? 'user' : 'cc', text:item.full ?? item.text, at:item.at ?? undefined}
+      const speech = { id:item.id, role:item.kind === 'you' ? 'user' : 'cc', text:item.full ?? item.text, at:item.at ?? undefined }
+      if (item.kind === 'you' && item.codexInstructions) {
+        // Older transcripts stored project context and the owner's task under one paging cursor.
+        return [{ id:'context:' + item.id, role:'context', contextLabel:'Codex 加载了项目说明',
+          text:item.codexInstructions, at:speech.at }, speech]
+      }
+      return speech
     })
     stepKeys = keys
+    // The session can be working before its first tool call, or after a spoken update.
+    if (working && !rows.at(-1)?.running) rows.push({id:'terminal-working', role:'working', text:'正在做'})
     if (outgoing && !readOnly()) rows.push({id:'pending', role:'user', text:outgoing.text, at:outgoing.sentAt, pending:true})
     if (recap && !readOnly() && recap.at > dismissedAt && !sending && !deciding) {
       rows.push({ id: 'session-recap', role: 'recap', text: recap.text, recap })
@@ -233,15 +317,25 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     earlier.hidden = !before
     paintConversation(scroll, rows, render, `<p class="empty-state">${esc(empty)}</p>`, {
       latest, prepend, decoration: row => {
+        if (row.contextLabel) return row.contextLabel
         if (row.recap) return row.recap
         const {steps, running} = /** @type {ThreadRow} */ (row)
         return steps ? [steps, running] : session?.source || agent
       },
       update: (node,row) => {
         if (row.recap) return false
+        if (row.role === 'working') return true
         const selection = node.ownerDocument.getSelection()
-        if (selection && !selection.isCollapsed && (node.contains(selection.anchorNode) || node.contains(selection.focusNode))) return 'defer'
-        if (updateSteps(node, row)) return true
+        if (row.steps && node.matches('.thing-steps')) return updateSteps(node, row, selection)
+        if (selectionTouches(selection, node)) return 'defer'
+        if (row.role === 'context' || node.matches('.thing-context')) {
+          if (row.role !== 'context' || !node.matches('.thing-context')) return false
+          const summary = node.querySelector('summary')
+          if (summary) setText(summary, row.contextLabel ?? '')
+          const body = node.querySelector('pre')
+          if (body) setText(body, row.text)
+          return true
+        }
         if (node.contains(node.ownerDocument.activeElement)) return 'defer'
         // Retain the reading position inside code blocks when the daemon expands a reply in place.
         const horizontal = [...node.querySelectorAll('pre')].map(pre => pre.scrollLeft)
@@ -264,10 +358,12 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   /** @param {ThreadRow} row */
   function render(row) {
     if (row.recap) return recapMemoHtml(row.recap)
+    if (row.role === 'context') return `<details class="converse-process thing-context"><summary>${esc(row.contextLabel ?? '')}</summary><pre class="converse-process-lines">${esc(row.text)}</pre></details>`
+    if (row.role === 'working') return `<div class="thing-working-line">${workingInk}</div>`
     if (row.steps) {
       const shell = document.createElement('div')
       shell.className = 'thing-steps'
-      shell.innerHTML = '<details><summary class="thing-step-summary"></summary><ol></ol></details><p class="thing-step-peek"></p>'
+      shell.innerHTML = '<details><summary class="thing-step-summary"><span class="thing-step-count"></span></summary><ol></ol></details><p class="thing-step-peek"></p>'
       updateSteps(shell, row)
       return shell.outerHTML
     }
@@ -291,16 +387,15 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
 
   function returnDraft() {
     if (!outgoing) return
-    input.value = input.value ? outgoing.text + '\n' + input.value : outgoing.text
-    saveDraft()
+    const {text} = outgoing
     outgoing = null
-    setText(note, '没送成，请重试')
+    draft.restore(text)
   }
 
   async function refresh() {
     if (!alive || polling || !isVisible()) return
     polling = true
-    const version = recapVersion
+    const version = recapVersion, readConnection = connection
     // A cached ended status can lock the composer, but only the place list stops status polling.
     const archived = archivedInPlaces()
     let historyChanged = false
@@ -308,15 +403,17 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       const [sessions, activity] = await Promise.allSettled([
         archived ? Promise.resolve(null) : v1(call,V1.cli.sessions,{query:{owner:1,session_id:id}}), read(),
       ])
-      if (!alive) return
+      if (!alive || readConnection !== connection) return
+      if (!archived) loaded = true
+      sessionFresh = sessions.status === 'fulfilled' && !!sessions.value && !ccStopped()
       if (sessions.status === 'fulfilled' && sessions.value) {
         session = sessions.value.sessions?.find((/** @type {Session} */ entry) => entry.session_id === id) ?? null
-        loaded = true
         if (session?.pending?.hash && session.pending.hash !== answered) answered = ''
         const receipt = session?.last_say
         if (outgoing?.receipt && receipt?.id === outgoing.receipt && receipt?.state === 'failed') returnDraft()
       }
       if (activity.status === 'fulfilled') {
+        remote = false
         const page = activity.value
         if (version === recapVersion) recap = page.recap?.text ? page.recap : undefined
         const source = page.source ?? (archived ? 'archive' : 'live')
@@ -335,7 +432,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         let cursor = page.earlier
         while (known.size && fresh.length && !fresh.some(item => known.has(item.id)) && cursor) {
           const bridge = await read(cursor)
-          if (!alive || (bridge.source && bridge.source !== source)) return
+          if (!alive || readConnection !== connection || (bridge.source && bridge.source !== source)) return
           fresh = mergeActivity(fresh, stepsIn(bridge), 'earlier')
           if (bridge.earlier === cursor) break
           cursor = bridge.earlier
@@ -350,6 +447,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         items = mergeActivity(items, fresh, 'latest')
         empty = '这次会话还没有内容。'
       } else {
+        if (/cli_session_remote/.test(String(activity.reason))) remote = true
         // A session without a readable transcript answers 200 only while it has a recap.
         if (version === recapVersion && /no_transcript/.test(String(activity.reason?.message))) recap = undefined
         if (!items.length) empty = '这次会话还没有内容。'
@@ -366,6 +464,30 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         reflect()
         draw()
         if (historyChanged) showConversationLatest(scroll, latest)
+        if (readConnection !== connection && !ccStopped()) void refresh()
+      }
+    }
+  }
+
+  handoff.onclick = async () => {
+    if (!onDelegate || handoff.disabled || !isVisible()) return
+    const source = place()
+    const text = terminalHandoffText(items, source.name, name())
+    if (!text) return
+    handingOff = handoff.disabled = true
+    let cancelled = false
+    try {
+      const result = await onDelegate({ text, terminal: { sessionId: id, placeKey: source.key } })
+      cancelled = result === null
+    } catch {
+      if (alive) setText(note, '暂时打不开交办预览，请重试')
+    } finally {
+      handingOff = false
+      if (alive) {
+        reflect()
+        if (cancelled && isVisible() && !handoff.hidden && !handoff.disabled && document.activeElement === document.body && !document.querySelector('dialog[open]')) {
+          handoff.focus({ preventScroll: true })
+        }
       }
     }
   }
@@ -387,22 +509,22 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   }
   scroll.addEventListener('scroll', () => syncConversationLatest(scroll, latest))
   latest.onclick = () => showConversationLatest(scroll, latest)
-  input.addEventListener('input', reflect)
+  input.addEventListener('compositionstart', () => { composing = true })
+  input.addEventListener('compositionend', () => { composing = false })
+  input.addEventListener('blur', () => { composing = false })
   input.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+    if (event.key === 'Enter' && !event.shiftKey && !composing && !event.isComposing && event.keyCode !== 229) {
       event.preventDefault()
-      form.requestSubmit()
+      if (!event.repeat && !send.disabled) form.requestSubmit()
     }
   })
   form.onsubmit = async event => {
     event.preventDefault()
     const text = input.value.trim()
-    if (!text || send.disabled || readOnly()) return
+    if (!alive || !isVisible() || !text || composing || send.disabled || readOnly() || inputReason() || !draft.begin(text)) return
     const message = {text, sentAt:Date.now(), after:new Set(items.map(item => item.id))}
     outgoing = message
     sending = true
-    input.value = ''
-    saveDraft()
     setText(note, '')
     reflect()
     draw()
@@ -410,10 +532,14 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       const result = await v1(call,V1.cli.sessionSay,{body:{session_id:id,text}})
       dismissedAt = Date.now()
       if (outgoing === message) Object.assign(outgoing,{receipt:result.say_id})
-    } catch {
-      if (alive && outgoing === message) returnDraft()
+    } catch (error) {
+      if (outgoing === message) {
+        outgoing = null
+        draft.reject(text, error)
+      }
     } finally {
       sending = false
+      draft.finish()
       if (alive) { reflect(); draw(); void refresh() }
     }
   }
@@ -430,8 +556,8 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       if (!alive) return
       answered = hash
       dismissedAt = Date.now()
-      setText(note, receipt.rule ? `好，${receipt.rule}。` : '')
-    } catch { if (alive && !readOnly()) setText(note, '尚未同步，请重试') }
+      setText(note, receipt.rule ? `好，${receipt.rule}。` : button.dataset.placeDecision === 'deny' ? '已选择先不做' : '已允许这一步')
+    } catch { if (alive && !readOnly()) setText(note, '暂时确认不了这一步的处理结果') }
     finally { deciding = false; if (alive) { reflect(); draw(); void refresh() } }
   }
   stop.onclick = async () => {
@@ -451,10 +577,21 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   void refresh()
   const timer = window.setInterval(refresh, 3000)
   document.addEventListener('visibilitychange', refresh)
-  document.addEventListener('desk-cc-availability', reflect)
+  function onAvailability() {
+    connection++
+    sessionFresh = false
+    reflect()
+    draw()
+    if (!ccStopped()) void refresh()
+  }
+  document.addEventListener('desk-cc-availability', onAvailability)
   return {
+    focusAction,
     reflect() { reflect(); if (readOnly()) draw() },
     refresh,
+    /** @param {string} requestId */
+    focusDecision(requestId) { decisionToFocus = requestId; applyDecisionFocus() },
+    clearDecisionFocus() { decisionToFocus = undefined },
     refreshRecap() {
       recapVersion++
       recap = undefined
@@ -463,12 +600,13 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     },
     destroy() {
       alive = false
-      saveDraft()
+      focusAction?.remove()
+      draft.dispose()
       memoSize?.disconnect()
       fonts?.removeEventListener?.('loadingdone', redrawFrame)
       clearInterval(timer)
       document.removeEventListener('visibilitychange', refresh)
-      document.removeEventListener('desk-cc-availability', reflect)
+      document.removeEventListener('desk-cc-availability', onAvailability)
     },
   }
 }

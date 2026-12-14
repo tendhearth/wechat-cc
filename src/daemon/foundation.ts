@@ -37,6 +37,8 @@ import { makeProviderRefusals } from './provider-refusals'
 import { SubsystemSupervisor } from './subsystems'
 import { makeProjects } from './projects'
 import { makePendingCardsStore, takeVoidedCards } from './pending-cards'
+import { applyPendingContinuityRestore } from '../features/continuity'
+import { loadAgentConfig } from '../lib/agent-config'
 
 export async function openFoundation(opts: { stateDir: string }, undo: Array<() => void>) {
   const { stateDir } = opts
@@ -86,6 +88,9 @@ export async function openFoundation(opts: { stateDir: string }, undo: Array<() 
   writeHeartbeat(HEARTBEAT_PATH)
   const stopHeartbeat = startHeartbeatTicker(HEARTBEAT_PATH)
   undo.push(stopHeartbeat)
+  // Wave 3.5: if a Standby Hub staged a sealed continuity snapshot before restarting to promote,
+  // apply it BEFORE opening accounts or SQLite so the new Primary boots cleanly on the restored DB.
+  await applyPendingContinuityRestore(stateDir, (t, l) => log(t, l))
   // v0.5.6: collapse duplicate ilink bot bindings to one per wechat userId
   // BEFORE loading accounts. ilink only allows one active bot per user — when
   // the user re-scans, the old bot's session is invalidated server-side. The
@@ -103,7 +108,12 @@ export async function openFoundation(opts: { stateDir: string }, undo: Array<() 
     throw err
   }
   const accounts: IlinkAccount[] = await loadAllAccounts(stateDir)
-  if (accounts.length === 0) throw new Error('[wechat-cc] no accounts bound. Run `wechat-cc setup` first.')
+  if (accounts.length === 0) {
+    const bootCfg = loadAgentConfig(stateDir)
+    const allowAccountless = !!bootCfg.yi_brain || bootCfg.hub_ha?.role === 'standby'
+    if (!allowAccountless) throw new Error('[wechat-cc] no accounts bound. Run `wechat-cc setup` first.')
+    log('DAEMON', 'no WeChat accounts bound — booting in headless hand / standby mode')
+  }
   const db: Db = openDb({ path: join(stateDir, 'wechat-cc.db') })
   undo.push(() => db.close())
   // 上一个进程留下的拍板卡(pending-cards.ts):在任何模块开新卡之前取,开机走完由 main.ts 告诉主人「作废了」。
@@ -187,6 +197,10 @@ export type Foundation = Awaited<ReturnType<typeof openFoundation>> & {
   /** 测试缝:「待说」补说那一拍的间隔(main.ts BootDaemonOpts.speechFlushIntervalMs)。 */
   speechFlushIntervalMs?: number
   /** 测试缝:定时任务 / 提醒的调度间隔(main.ts BootDaemonOpts)。 */
+  standingGoalTransport?: import('../features/standing-goals').StandingGoalTransport
+  standingGoalsIntervalMs?: number
+  standingGoalsNow?: () => number
+  standingGoalsSampleLoad?: () => { load: number; cores: number }
   scheduledJobsIntervalMs?: number
   reminderIntervalMs?: number
   /** 测试缝(S3b):本机空闲秒数的探针(缺省 lib/machine-idle)与「先只在桌面提示」之后推 App 的等待(缺省 10 分钟)。 */

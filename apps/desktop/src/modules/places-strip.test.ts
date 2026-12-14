@@ -66,6 +66,71 @@ it('点一行打开它并记成看过，再点仍选中同一地方', async () =
   expect(row().getAttribute('aria-pressed')).toBe('true')
 })
 
+it('小结日期打开写下它的会话，项目行仍按原选择打开；刷新保留键盘焦点', async () => {
+  const recap = { source: 'cc', text: 'build 40 等待审核', at: NOW - 2 * 86400000, awayFrom: NOW - 3 * 86400000, sessionId: 'build40' }
+  const sessions = ['build37', 'build40'].map(sessionId => ({ sessionId, agent: 'codex', status: 'replied', updatedAt: NOW, endedAt: null }))
+  const p = place('melu', { moving: true, sessions, recap })
+  let version = '1'
+  const { onSelect, onOpen } = mount(() => ({ places: [p], version }))
+  await strip!.refresh()
+  const link = () => document.querySelector<HTMLButtonElement>('button[data-place-recap]')!
+  const row = () => document.querySelector<HTMLButtonElement>('.place-row')!
+  expect(link()).not.toBeNull()
+  expect(link().closest('.place-row')).toBeNull()
+  expect(link().textContent).toBe('周一')
+  expect(link().title).toBe('查看这条小结所在的会话')
+  row().click()
+  expect(onSelect).toHaveBeenLastCalledWith(p)
+  expect(onOpen).not.toHaveBeenCalled()
+  link().click()
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'terminal', id: 'build40', recapPlaceKey: p.key })
+  link().focus()
+  version = '2'
+  await strip!.refresh()
+  expect(document.activeElement).toBe(link())
+
+  p.sessions = [sessions[0]]
+  version = '3'
+  await strip!.refresh()
+  expect(link()).toBeNull()
+  expect(document.activeElement).toBe(row())
+  expect(row().querySelector('.place-time')?.textContent).toBe('周一')
+})
+
+it('小结不变时，隔天再看仍显示正确的日期', async () => {
+  const at = new Date('2026-11-16T15:00:00').getTime()
+  let now = new Date('2026-11-17T20:00:00').getTime()
+  const p = place('melu', {
+    recap: { source:'cc', text:'在等审核', at, awayFrom:at, sessionId:'review' },
+    sessions: [{ sessionId:'review', agent:'codex', status:'replied', updatedAt:at, endedAt:null }],
+  })
+  let changed = true
+  mount(() => changed ? { places:[p], version:'v1' } : { notModified:true }, { now:() => now })
+  await strip!.refresh()
+  expect(document.querySelector('[data-place-recap]')?.textContent).toBe('昨天')
+  changed = false
+  now += 86400000
+  await strip!.refresh()
+  expect(document.querySelector('[data-place-recap]')?.textContent).toBe('周一')
+})
+
+it('小结没有可确认的出处或快照离线时只读；窄窗保留原来的项目时间', () => {
+  const recap = { source: 'cc', text: '在等审核', at: NOW - 2 * 86400000, awayFrom: NOW }
+  const s = { sessionId:'source', agent:'codex', status:'replied', updatedAt:NOW, endedAt:null }
+  const render = (source: string | undefined, sessions: typeof s[], stale = false, recapDates = true) => {
+    const p = place('melu', { moving:true, sessions, recap:{ ...recap, sessionId:source } })
+    document.body.innerHTML = renderPlacesHtml([p], { selected:p.key, stale, now:NOW, recapDates })
+  }
+  for (const [id, list, stale] of [[undefined, [s], false], ['source', [], false], ['source', [s], true]] as const) {
+    render(id, [...list], stale)
+    expect(document.querySelector('[data-place-recap]')).toBeNull()
+    expect(document.querySelector('.place-time')?.textContent).toBe('周一')
+  }
+  render('source', [s], false, false)
+  expect(document.querySelector('[data-place-recap]')).toBeNull()
+  expect(document.querySelector('.place-time')?.textContent).toBe('现在')
+})
+
 it('坐回来:点一行记成看过这个地方;选着时它又动了再记一次;没动不重复记', async () => {
   let data = { places: [place('rici'), place('melu')], version: 'v1' }
   const { calls } = mount(() => data)
@@ -369,7 +434,7 @@ it.each([
   const open = waitingRoot.querySelector<HTMLButtonElement>('.place-ask [data-place-open]')!
   expect(open.textContent).toBe('打开看全再定')
   open.click()
-  expect(onOpen).toHaveBeenCalledWith(fields.kind === 'terminal' ? { kind: 'terminal', id: 't1' } : { kind: 'matter', id: 'a' })
+  expect(onOpen).toHaveBeenCalledWith(fields.kind === 'terminal' ? { kind: 'terminal', id: 't1' } : { kind: 'matter', id: 'a', requestId: 'req-1' })
   expect(calls.some(call => call[1] === '/v1/matter/permission')).toBe(false)
   if (fields.showSnapshotNotice)
     expect(waitingRoot.querySelector('.wb-permission-snapshot')?.textContent).toBe('预览是批准时的快照，运行以当时内容为准。允许仅限本请求、本轮和这一次调用；脚本及运行时依赖可能变化。')
@@ -441,7 +506,7 @@ it('紧凑操作块的命令和路径都是文字，剩余行打开原事项', a
   const more = waitingRoot.querySelector<HTMLButtonElement>('.approval-more')!
   expect(more.textContent).toBe('还有 1 行')
   more.click()
-  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'matter', id: 'a' })
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'matter', id: 'a', requestId: 'req-1' })
 })
 
 it.each([
@@ -494,4 +559,76 @@ it('终端等待卡只给可聚焦的本机会话显示「到终端」，窗口�
   await expect.poll(() => waitingRoot.querySelector('.terminal-focus [role=status]')?.textContent).toBe('找不到那个窗口了')
   expect(call.mock.calls).toContainEqual(['POST', '/v1/cli/focus', { session_id: 't1' }])
   expect(button()?.disabled).toBe(false)
+})
+
+
+it('opens the waiting request from its sidebar row, rather than selecting the last session', async () => {
+  const { onOpen } = mount({ places: [place('a', { matterIds: ['a'], waiting: compactPermission })], version: 'v1' })
+  await strip!.refresh()
+  document.querySelector<HTMLButtonElement>('.place-row')!.click()
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'matter', id: 'a', requestId: 'req-1' })
+})
+
+it('keeps the sidebar row usable when the waiting item is missing from the project membership', async () => {
+  const project = place('a', { waiting: compactPermission })
+  const { onOpen, onSelect } = mount({ places: [project], version: 'v1' })
+  await strip!.refresh()
+  document.querySelector<HTMLButtonElement>('.place-row')!.click()
+  expect(onSelect).toHaveBeenLastCalledWith(project)
+  expect(onOpen).not.toHaveBeenCalled()
+})
+
+it('opens the waiting terminal session without a relay hash, and ignores the target when the list is stale', async () => {
+  const waiting = { kind: 'terminal', itemKey: 'terminal:waiting', sessionId: 'waiting', summary: '在原窗口等你', count: 1 }
+  const project = place('a', { waiting, sessionIds: ['previous', 'waiting'] })
+  let online = true
+  const { onOpen, onSelect } = mount(([method]: [string]) => {
+    if (method === 'GET' && !online) throw Error('offline')
+    return { places: [project], version: 'v1' }
+  })
+  await strip!.refresh()
+  const row = () => document.querySelector<HTMLButtonElement>('.place-row')!
+  row().click()
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'terminal', id: 'waiting' })
+  online = false
+  await strip!.refresh()
+  row().click()
+  expect(onOpen).toHaveBeenCalledTimes(1)
+  expect(onSelect).toHaveBeenLastCalledWith(project)
+})
+
+it.each([true, false])('reports whether the inline permission decision was confirmed (ok=%s)', async ok => {
+  const waitingRoot = document.createElement('div')
+  mount(([, path]: unknown[]) => {
+    if (path === '/v1/matter/permission') {
+      if (!ok) throw new Error('offline')
+      return { ok: true }
+    }
+    return { places: [place('a', { waiting: { ...compactPermission, display: shortDisplay } })], version: 'v1' }
+  }, { waitingRoot })
+  await strip!.refresh()
+  waitingRoot.querySelector<HTMLButtonElement>('[data-place-decision="allow"]')!.click()
+  await expect.poll(() => document.getElementById('app-toast')?.textContent).toBe(ok ? '已允许这一步' : '暂时确认不了这一步的处理结果')
+})
+
+it('does not display a late decision receipt on a different page', async () => {
+  const waitingRoot = document.createElement('div')
+  let confirm!: () => void
+  const receipt = new Promise(resolve => { confirm = () => resolve({ ok: true }) })
+  mount(([, path]: unknown[]) => path === '/v1/matter/permission' ? receipt
+    : { places: [place('a', { waiting: { ...compactPermission, display: shortDisplay } })], version: 'v1' }, { waitingRoot })
+  await strip!.refresh()
+  const original = document.body.dataset.pane
+  document.body.dataset.pane = 'overview'
+  try {
+    const allow = waitingRoot.querySelector<HTMLButtonElement>('[data-place-decision="allow"]')!
+    allow.click()
+    document.body.dataset.pane = 'thing'
+    confirm()
+    await vi.waitFor(() => expect(allow.disabled).toBe(false))
+    expect(document.getElementById('app-toast')).toBeNull()
+  } finally {
+    if (original === undefined) delete document.body.dataset.pane
+    else document.body.dataset.pane = original
+  }
 })

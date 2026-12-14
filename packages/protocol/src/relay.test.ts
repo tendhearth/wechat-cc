@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   base32Lower, relayIdFromPub, relayKeyPair, signRelayLogin, verifyRelayLogin, RELAY_ID_RE,
   pushTokenValid, DaemonControl, RoomControl, relayIdProtocol, RELAY_SUBPROTOCOL,
+  relayLoginMessage, RELAY_ERRORS, HubRole, PrimaryStatusFrame, PrimaryOfflineFrame,
 } from './relay'
 
 describe('base32Lower', () => {
@@ -56,6 +57,60 @@ describe('登录签名', () => {
   })
 })
 
+describe('带纪元的登录签名(多机 hub)', () => {
+  const { seed, pub } = relayKeyPair()
+  const id = relayIdFromPub(pub)
+  const text = (b: Uint8Array) => new TextDecoder().decode(b)
+
+  it('不带 epoch ⇒ 老格式字节一字不差', () => {
+    const legacy = new TextEncoder().encode(`wechat-cc/relay/v2/login:c1:${id}`)
+    expect(relayLoginMessage('c1', id)).toEqual(legacy)
+    expect(relayLoginMessage('c1', id, {})).toEqual(legacy)
+    expect(relayLoginMessage('c1', id, { hubRole: 'standby' })).toEqual(legacy)
+  })
+  it('带 epoch ⇒ login-epoch 前缀,角色默认 primary', () => {
+    expect(text(relayLoginMessage('c1', id, { epoch: 3 }))).toBe(`wechat-cc/relay/v2/login-epoch:c1:${id}:3:primary`)
+    expect(text(relayLoginMessage('c1', id, { epoch: 7, hubRole: 'standby' }))).toBe(`wechat-cc/relay/v2/login-epoch:c1:${id}:7:standby`)
+  })
+  it('epoch 非法 ⇒ 抛', () => {
+    for (const epoch of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => relayLoginMessage('c', id, { epoch })).toThrow()
+      expect(() => signRelayLogin(seed, 'c', id, { epoch })).toThrow()
+    }
+    expect(() => relayLoginMessage('c', id, { epoch: 1, hubRole: 'boss' as never })).toThrow()
+  })
+  it('老调用(3 参 / 4 参)不变:回包只有 pub / sig', () => {
+    const r = signRelayLogin(seed, 'c', id)
+    expect(Object.keys(r).sort()).toEqual(['pub', 'sig'])
+    expect(verifyRelayLogin(id, 'c', r.pub, r.sig)).toBe(true)
+  })
+  it('带纪元签、带同样纪元验 ⇒ 通过;回包带 epoch / hubRole', () => {
+    const r = signRelayLogin(seed, 'c', id, { epoch: 2 })
+    expect(r).toMatchObject({ epoch: 2, hubRole: 'primary' })
+    expect(verifyRelayLogin(id, 'c', r.pub, r.sig, { epoch: 2 })).toBe(true)
+    expect(verifyRelayLogin(id, 'c', r.pub, r.sig, { epoch: 2, hubRole: 'primary' })).toBe(true)
+    const s = signRelayLogin(seed, 'c', id, { epoch: 2, hubRole: 'standby' })
+    expect(verifyRelayLogin(id, 'c', s.pub, s.sig, { epoch: 2, hubRole: 'standby' })).toBe(true)
+  })
+  it('纪元 / 角色 / 格式对不上 ⇒ 不通过', () => {
+    const r = signRelayLogin(seed, 'c', id, { epoch: 2 })
+    expect(verifyRelayLogin(id, 'c', r.pub, r.sig, { epoch: 3 })).toBe(false)
+    expect(verifyRelayLogin(id, 'c', r.pub, r.sig, { epoch: 2, hubRole: 'standby' })).toBe(false)
+    expect(verifyRelayLogin(id, 'c', r.pub, r.sig)).toBe(false)   // 带纪元的签名当老格式验
+    const legacy = signRelayLogin(seed, 'c', id)
+    expect(verifyRelayLogin(id, 'c', legacy.pub, legacy.sig, { epoch: 1 })).toBe(false)
+  })
+  it('验签时纪元非法 ⇒ false,不抛', () => {
+    const r = signRelayLogin(seed, 'c', id, { epoch: 1 })
+    expect(verifyRelayLogin(id, 'c', r.pub, r.sig, { epoch: 0 })).toBe(false)
+  })
+  it('epoch_stale 在错误表里;HubRole 只有 primary / standby', () => {
+    expect(RELAY_ERRORS).toContain('epoch_stale')
+    expect(HubRole.options).toEqual(['primary', 'standby'])
+    expect(HubRole.safeParse('fenced').success).toBe(false)
+  })
+})
+
 describe('推送 token 校验', () => {
   it('APNs:64–200 位十六进制', () => {
     expect(pushTokenValid('apns', 'a'.repeat(64))).toBe(true)
@@ -84,6 +139,20 @@ describe('控制帧 schema', () => {
     expect(DaemonControl.safeParse({ push_sync: { devices: Array.from({ length: 64 }, (_, i) => `d${i}`) } }).success).toBe(true)
     expect(DaemonControl.safeParse({ push_sync: { devices: Array.from({ length: 65 }, (_, i) => `d${i}`) } }).success).toBe(false)
     expect(DaemonControl.safeParse({ push_sync: {} }).success).toBe(false)
+  })
+  it('daemon → 房间:登录帧可带 epoch / hubRole(不会被剥掉)', () => {
+    const m = DaemonControl.safeParse({ pub: 'p', sig: 's', epoch: 3, hubRole: 'standby' })
+    expect(m.success && m.data).toEqual({ pub: 'p', sig: 's', epoch: 3, hubRole: 'standby' })
+    expect(DaemonControl.safeParse({ pub: 'p', sig: 's', hubRole: 'boss' }).success).toBe(false)
+  })
+  it('房间 → 备机:primary_status / primary_offline', () => {
+    expect(PrimaryStatusFrame.safeParse({ primary_status: { online: true, epoch: 2 } }).success).toBe(true)
+    expect(PrimaryStatusFrame.safeParse({ primary_status: { online: false, epoch: 0 } }).success).toBe(true)
+    expect(PrimaryStatusFrame.safeParse({ primary_status: { online: 'yes', epoch: 2 } }).success).toBe(false)
+    expect(PrimaryOfflineFrame.safeParse({ primary_offline: { epoch: 2, at: 1_700_000_000_000 } }).success).toBe(true)
+    expect(PrimaryOfflineFrame.safeParse({ primary_offline: { epoch: 2 } }).success).toBe(false)
+    expect(RoomControl.safeParse({ primary_status: { online: true, epoch: 2 } }).success).toBe(true)
+    expect(RoomControl.safeParse({ primary_offline: { epoch: 2, at: 1 } }).success).toBe(true)
   })
   it('房间 → daemon', () => {
     expect(RoomControl.safeParse({ challenge: 'c', ts: 1 }).success).toBe(true)

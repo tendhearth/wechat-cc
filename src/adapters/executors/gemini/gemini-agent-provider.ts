@@ -373,7 +373,7 @@ export function createGeminiAgentProvider(opts: GeminiAgentProviderOptions): Age
     },
     supportsIsolatedEvaluation: true,
     // 守护(评审 #193 P1-1):API key 直连 Google;模型和 spawn / cheapEval 用的是同一份。
-    callTarget: (kind, ctx) => ({ provider: 'gemini', model: kind === 'cheapEval' ? opts.cheapModel ?? opts.model : ctx?.evaluation ? ctx.model ?? opts.model : opts.model }),
+    callTarget: (kind, ctx) => ({ provider: 'gemini', model: kind === 'cheapEval' ? opts.cheapModel ?? opts.model : ctx?.model ?? opts.model }),
     async spawn(_project: AgentProject, ctx: SpawnContext): Promise<AgentSession> {
       const fake = ctx.evaluation?.tools
       const conn: McpConnection = fake ? {
@@ -413,7 +413,7 @@ export function createGeminiAgentProvider(opts: GeminiAgentProviderOptions): Age
             genai: opts.genai.models,
             mcp: { callTool: (n, a) => conn.callTool(n, a) },
             gate: fake ? gate : opts.buildGate(ctx),
-            model: ctx.evaluation ? ctx.model ?? opts.model : opts.model,
+            model: ctx.model ?? opts.model,
             // Per-spawn prompt from the daemon (persona / core memory / care /
             // sticker / knowledge sections + the model line — the SAME text
             // every other provider gets). The construction-time

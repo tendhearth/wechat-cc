@@ -11,6 +11,7 @@
 - **pr · 测试只增不减 + 红/绿** —— 只在 PR 上跑:测试变少/变松要在描述里写理由,修 bug 的 PR 描述里要有 `## 红/绿`。规矩和判法见 [verify.md](verify.md#测试只增不减)。
 - **e2e**(vitest e2e 配置)所有 PR 和 master 推送都跑,dev 的日常推送不跑。
 - **desktop-e2e**(Playwright)master / PR 照旧跑;**dev 推送里只要动过 `apps/desktop/**` 也跑**(靠上面那个 `changes` 输出)。没动桌面的推送仍然跳过。本地要先跑一遍就是 `cd apps/desktop && bun x playwright test`,注意 4176 端口别被占。
+- **desktop · rust tests**(2026-12-13 加)—— 桌面壳 `apps/desktop/src-tauri` 的 Rust 单测(`cargo test --locked --lib`,一百来条:导航守卫、整包迁移、daemon 模式、工作台代理的路由表),`macos-latest`。PR 和推送里只在壳的 Rust 源码或 `ci.yml` 动过时跑,合并队列里照规矩每次都跑。在这之前没有任何自动的地方跑它们:发版的 `desktop.yml` 只编不测,测试机的 `unit` 道跑的是 lab 里那份旧底座源码,不是当前提交。用生产配置,只用 `TAURI_CONFIG` 把 `externalBin` 清掉(sidecar 二进制这里没编);`cargo test` 是 dev 构建,不嵌前端资源。本地复现:`cd apps/desktop/src-tauri && TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo test --locked --lib`(要编 Rust,按「测试放哪台机器」别在主 Mac 上跑,放测试机)。
 
 ## 一次 PR CI 就算数
 
@@ -58,7 +59,14 @@ bun 版本在 workflow 里**钉死**(`bun-version: 1.3.14`),不用 `latest` —�
 | `probe-binary-version` | `probeBinaryVersion` | 探测外部 CLI 版本有 3s 上限,runner 负载高时探不完 |
 | `econnreset-chunked` | `ECONNRESET`(限 `src/features/workbench/routes*.test.ts`) | 分块上传那条 socket 测试偶发 |
 | `node-no-summary` | 作业红了但日志里既没有 FAIL 块也没有 `Test Files` 汇总行(限 `node · core suite`) | 进程收尾丢了汇总 |
-| `win-fetch-stage-left` | `expected [ 'cc-fetch-xxxxxx' ] to deeply equal []`(限 `build · windows-latest`、`src/adapters/git/worktree-security.test.ts`) | 超大 fetch 被丢弃后隔离目录还在:收尾的 5 秒上限在慢机器上用完,按设计保留隔离目录。只见过一次(2026-11-20,那条用例 5.95 秒,平时 1.7 秒),原因是按用时推的、没有直接证据 |
+
+**查到原因、修掉以后就从表里摘掉**,不留着当免责。摘掉的:
+
+- `win-fetch-stage-left`(2026-11-20 登记,12-13 摘掉):Windows 上超大 fetch 被丢弃后隔离目录 `cc-fetch-*` 还留在 `.git/objects`,红过四次。原因是两层叠在一起:被中止的 fetch 只杀进程树、不等它死,没死透的 `index-pack`(多半卡在给 pack 落盘的 fsync 里)开着的临时文件在 Windows 上删不掉;而 11-30(#1171)加的 `fs.rm` `maxRetries` 在 Bun 上不起作用(1.3.14 解析了这个选项却从不使用,只删一次)。现在重试写在产品里(`removeFetchStage`,最多等 5 秒)。**这条用例再红就是真的**:报错里带「现场」(残留目录的内容、当场能不能删、活着的 git 进程、每一次删除的结果),怎么读写在用例旁边的注释里。教训:运行时的选项先实测再依赖 —— 同一行代码在 Node 上会重试 6 秒,在 Bun 上 1 毫秒就抛。
+
+没登记过、第一次红就查到原因的,也记在这里:
+
+- **沙盒「开机只把先前开着的会话放进显式列表」**(2026-12-13 合并队列的 Windows 轮红了一次,`expected undefined to match object`):启动扫描的 750ms 预算原来从发起那一刻按墙上时间算。扫描一发起,排在后面的模块还在同步地启动,事件循环被占住;等循环空出来,到点的定时器先于「文件读完了」被处理,扫描在一个文件都没读到的时候被判超时,那个会话就认不出来,之后也不会再扫。不只是测试:主脑 12-09 的日志里有一行 `[CLI_PRESESSION] scan incomplete: timeout=true`,那台只有两百来个记录文件。现在预算只扣事件循环轮得到扫描的时间(`presession.ts`)。本机复现:扫描发起后同步占住 900ms,修之前红成同一个样子,修之后绿。Windows 那一轮当时的 daemon 日志没有留下,所以「那次就是这个原因」是按症状和复现对上的,没有当场的日志作证。**这条再红就是真的**:失败输出里现在带 daemon 自己的 `CLI_PRESESSION` 日志,先看它说的是超时、读不出来,还是一行都没有。
 
 ## 处置
 

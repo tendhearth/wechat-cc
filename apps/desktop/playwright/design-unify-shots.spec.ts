@@ -163,9 +163,9 @@ test('B3 closeout keeps one full-row disclosure and the group hierarchy', async 
  await page.goto(shimUrl)
  await reveal(page, '#autostart-toggle')
  const groups = page.locator('#settings-drawer .drawer-section > h3')
- const account = page.locator('.moment-users h3')
+ const people = page.getByRole('region', { name: '谁能找 CC' }).getByRole('heading', { name: '谁能找 CC', exact: true })
  for (const property of ['font-size', 'line-height', 'font-weight']) {
-  await expect(account).toHaveCSS(property, await groups.first().evaluate((el, name) => getComputedStyle(el).getPropertyValue(name), property))
+  await expect(people).toHaveCSS(property, await groups.first().evaluate((el, name) => getComputedStyle(el).getPropertyValue(name), property))
  }
  const check = page.locator('.connection-checks > summary')
  await expect(check).toHaveCSS('list-style-type', 'none')

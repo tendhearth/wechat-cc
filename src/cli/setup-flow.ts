@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { ILINK_APP_ID, ILINK_BASE_URL, ILINK_BOT_TYPE } from '../lib/config'
 import { dedupeAccountsByUserId } from '../lib/dedupe-accounts'
 import { readJsonFile } from '../lib/read-json-file'
+import { wechatFetch } from '../lib/wechat-egress'
 import { readJsonObject, UnreadableJsonError, writeFileAtomic, writeJsonAtomic } from '../lib/json-file'
 
 const ILINK_CLIENT_VERSION = '131335'
@@ -70,7 +71,7 @@ export async function ilinkGet(baseUrl: string, endpoint: string, timeoutMs = 15
   const ctrl = new AbortController()
   const t = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
-    const res = await fetch(url.toString(), {
+    const res = await wechatFetch(url.toString(), {
       method: 'GET',
       headers: { 'iLink-App-Id': ILINK_APP_ID, 'iLink-App-ClientVersion': ILINK_CLIENT_VERSION },
       signal: ctrl.signal,
@@ -202,7 +203,7 @@ export async function defaultFetchBinary(url: string, timeoutMs = 10_000): Promi
   const ctrl = new AbortController()
   const t = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
-    const res = await fetch(url, { signal: ctrl.signal })
+    const res = await wechatFetch(url, { signal: ctrl.signal })
     if (!res.ok) throw new Error(`avatar ${res.status}: ${await res.text()}`)
     const buf = Buffer.from(await res.arrayBuffer())
     return buf

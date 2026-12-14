@@ -5,13 +5,17 @@ import { mkdir, readFile, writeFile, realpath } from 'node:fs/promises'
 import { createWriteStream } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
-import { isInsideLab, miniConfiguration, assertEmbeddedEndpoint, createOfflineSession } from './macmini-ui-protocol.mjs'
+import { assertExpectedSource, assertLaneAllowed, isInsideLab, miniConfiguration, assertEmbeddedEndpoint, createOfflineSession } from './macmini-ui-protocol.mjs'
 
 const mini = miniConfiguration({ computerName: execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8' }).trim(),
   homeDir: homedir(), platformName: process.platform })
+// 这份脚本会开出真实的 QA 窗口:有人在用的那台机器上直接拒绝,不管是谁、从哪条路调起来的。
+assertLaneAllowed(mini, 'embedded')
 const endpoint = assertEmbeddedEndpoint('http://127.0.0.1:4199')
 const lab = await realpath(mini.labHome)
-const root = await realpath(mini.root)
+const desk = process.argv[2] === '--desk'
+if (desk && (!process.env.CC_UI_DESK_ROOT || !process.env.CC_UI_DESK_SOURCE)) throw Error('Desktop QA snapshot identity is required')
+const root = await realpath(desk ? process.env.CC_UI_DESK_ROOT : mini.root)
 assert(isInsideLab(lab, root))
 const output = await realpath(process.env.CC_UI_ARTIFACT_DIR)
 assert(isInsideLab(join(root, 'artifacts'), output))
@@ -24,6 +28,15 @@ const name = info('CFBundleExecutable')
 assert(name && !name.includes('/') && name !== '.' && name !== '..')
 const executable = await realpath(join(app, 'Contents/MacOS', name))
 assert(isInsideLab(join(app, 'Contents/MacOS'), executable))
+const snapshot = desk ? JSON.parse(await readFile(join(root, 'snapshot.json'), 'utf8')) : null
+if (desk) {
+  const receipt = JSON.parse(await readFile(join(root, 'embedded-desk-build.json'), 'utf8'))
+  assertExpectedSource(process.env.CC_UI_DESK_SOURCE, snapshot.commit)
+  assert.equal(receipt.commit, snapshot.commit)
+  assert.equal(receipt.tree, snapshot.sourceTree)
+  const binaryHash = execFileSync('/usr/bin/shasum', ['-a', '256', executable], { encoding: 'utf8' }).split(/\s+/)[0]
+  assert.equal(receipt.binaryHash, binaryHash)
+}
 const stateRoot = join(output, 'app-state')
 const environment = { ...process.env, ...createOfflineSession({
   bundleId: info('CFBundleIdentifier'),
@@ -48,8 +61,8 @@ child.stdout.pipe(log, { end: false }); child.stderr.pipe(log, { end: false })
 let exit, spawnError, session
 child.once('exit', (code, signal) => { exit = { code, signal } })
 child.once('error', error => { spawnError = error })
-const report = { sourceCommit: execFileSync('/usr/bin/git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-  sourceDirty: Boolean(execFileSync('/usr/bin/git', ['status', '--porcelain'], { encoding: 'utf8' }).trim()),
+const report = { sourceCommit: snapshot?.commit ?? execFileSync('/usr/bin/git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+  ...(snapshot ? { sourceTree: snapshot.sourceTree } : { sourceDirty: Boolean(execFileSync('/usr/bin/git', ['status', '--porcelain'], { encoding: 'utf8' }).trim()) }),
   app, identifier: info('CFBundleIdentifier'), pid: child.pid, endpoint,
   input: 'synthetic WebKit DOM events and HTMLElement.click(); no hardware hit testing or global mouse input', checks: [] }
 
@@ -65,7 +78,7 @@ async function until(label, callback, timeout = 20000) {
   throw Error(`${label} timed out${failure ? ': ' + failure.message : ''}`)
 }
 
-try {
+async function run() {
   await until('Embedded service', async () => (await api('/status')).ready)
   const created = await api('/session', { capabilities: { alwaysMatch: {
     browserName: 'tauri', 'wdio:tauriServiceOptions': { windowLabel: 'main' },
@@ -106,6 +119,178 @@ try {
     const path = join(output, name + '.png')
     await writeFile(path, Buffer.from(await command('/screenshot'), 'base64'))
     return path
+  }
+  if (desk) {
+    await until('Desktop running in native WebKit', () => execute(
+      'return document.documentElement.dataset.mode==="dashboard" && Boolean(window.__ccDeskQAReceipt) && Boolean(window.__TAURI__)',
+    ))
+    const refused = await invoke('wechat_cli_json', { args: ['status'] })
+    assert.equal(refused.ok, false)
+    assert.match(refused.error, /CLI and daemon execution are disabled/)
+    const daemonRefused = await invoke('daemon_request', { method: 'GET', path: '/v1/model' })
+    assert.equal(daemonRefused.ok, false)
+    assert.match(daemonRefused.error, /Daemon requests are disabled/)
+    await click('.topbar-more > summary')
+    await click('#settings-open')
+    await until('Stored Agy model displayed', () => execute(`
+      const drawer = document.querySelector('#settings-drawer.is-open');
+      const model = drawer?.querySelector('#settings-model');
+      if (!model?.textContent.includes('Carbon')) return false;
+      // A locked console can pause WebKit's compositor clock mid-transition.
+      getComputedStyle(drawer).transform;
+      for (const animation of drawer.getAnimations()) animation.finish();
+      model.scrollIntoView({block:'nearest'});
+      const rect = model.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+    `))
+    await click('#settings-model')
+    await click('#model-menu [data-model="gemini-4-hydrogen-medium"]')
+    await until('New default confirmed', () => execute('return document.querySelector("#settings-model")?.textContent.includes("Hydrogen")'))
+    await screenshot('desktop-model')
+    await click('#settings-close')
+
+    await click('.conversation-add summary')
+    await click('.conversation-add-items button:first-child')
+    const retry = '.task-entry-dialog [data-entry-action="retry-options"]'
+    await until('Temporary entry outage can be retried', () => execute('return Boolean(document.querySelector(arguments[0]))', [retry]))
+    const original = '保留这份交办要求'
+    await execute('const input=document.querySelector(".task-entry-dialog textarea");input.value=arguments[0];input.dispatchEvent(new Event("input",{bubbles:true}));return true', [original])
+    await screenshot('desktop-entry-recovery')
+    await click(retry)
+    await until('Options reloaded and submission available', () => execute('const send=document.querySelector(".task-entry-dialog button[type=submit]");return Boolean(send && !send.disabled)'))
+    assert.equal(await execute('return document.querySelector(".task-entry-dialog textarea").value'), original)
+    assert.equal(await execute('return document.querySelector(".task-entry-dialog select[name=provider]").value'), 'codex')
+    await click('.task-entry-form header [data-entry-action="cancel"]')
+    await command('/window/rect', { ...await command('/window/rect'), width: 1096, height: 854 })
+    // A locked mini keeps WebKit hidden. Exercise the foreground reading flow with
+    // synthetic IPC and record the real visibility before simulating that lifecycle.
+    report.projectReading = await execute(`
+      const originalVisibility = document.visibilityState
+      const simulated = originalVisibility === 'hidden'
+      if (simulated) {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+        Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+      return { originalVisibility, simulated, width: innerWidth }
+    `)
+    try {
+      const recap = '[data-place-recap="qa-review-40"]'
+      await until('Recap source available in the wide desk', () => execute('return Boolean(document.querySelector(arguments[0]))', [recap]))
+      await click('[data-place-key="p:0000000000000001"] .place-row')
+      await click('[data-thread-session="terminal:qa-review-37"]')
+      const context = '.thing-terminal:not([hidden]) .thing-context'
+      await until('Historic Claude context folded', () => execute('const d=document.querySelector(arguments[0]);return d && !d.open && d.textContent.includes("测试恢复记录")', [context]))
+      await screenshot('desktop-project-history')
+      await click(context + ' summary')
+      assert.equal(await execute('return document.querySelector(arguments[0]).open', [context]), true)
+      await click(recap)
+      await until('Recap opened the Codex conversation', () => execute(`
+        return document.querySelector('.thing-terminal:not([hidden])')?.textContent.includes('build 40 已提交。')
+          && document.querySelector('[data-thread-session][aria-pressed="true"]')?.textContent.includes('提交外测审核')
+      `))
+      const projectContext = '.thing-terminal:not([hidden]) .thing-context'
+      assert(await execute(`
+        const info = document.querySelector(arguments[0]);
+        return info && !info.open && info.querySelector('summary').textContent === 'Codex 加载了项目说明'
+          && info.querySelector('pre').textContent.includes('合成项目约定');
+      `, [projectContext]), 'Project instructions must be available as a closed disclosure')
+      const compose = '.thing-terminal:not([hidden]) .thing-compose'
+      const draft = '请再核对外测状态'
+      await execute(`
+        const input = document.querySelector(arguments[0] + ' textarea');
+        if (input.disabled) throw Error('Busy transcript cannot draft');
+        input.value = arguments[1]; input.dispatchEvent(new Event('input',{bubbles:true})); return true;
+      `, [compose, draft])
+      assert(await execute("return document.querySelector(arguments[0] + ' [type=submit]').disabled", [compose]))
+      const group = '.thing-terminal:not([hidden]) .thing-steps'
+      const ink = group + ' .thing-working-ink'
+      const working = await until('Two live steps in the Codex conversation', () => execute(`
+        const el = document.querySelector(arguments[0]), count = el?.closest('summary')?.querySelector('.thing-step-count');
+        if (!el?.getClientRects().length || !count?.textContent.includes('2')) return null;
+        return { label: el.textContent, countAnimations: count.getAnimations().length,
+          animated: el.getAnimations().length, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+          forced: matchMedia('(forced-colors: active)').matches };
+      `, [ink]))
+      assert.equal(working.label, '正在做')
+      assert.equal(working.countAnimations, 0)
+      assert.equal(working.animated, working.reduced || working.forced ? 0 : 1)
+      const focusedAction = '#thing-thread .thing-heading [data-terminal-focus="qa-review-40"]'
+      assert(await execute('return Boolean(document.querySelector(arguments[0])?.getClientRects().length)', [focusedAction]),
+        'The selected terminal action should appear in the heading')
+      report.workingInk = working
+      // The locked desktop can suspend the compositor clock. Sample the authored
+      // animation at known phases and compare only the pixels inside the label.
+      const samples = []
+      for (const phase of working.animated ? [0.05, 0.47, 0.64] : [0]) {
+        const rect = await execute(`
+          const el = document.querySelector(arguments[0]);
+          el.scrollIntoView({block:'nearest'});
+          const a = el.getAnimations()[0];
+          if (a) { a.pause(); a.currentTime = Number(a.effect.getTiming().duration) * arguments[1]; }
+          const r = el.getBoundingClientRect();
+          return { x:r.x, y:r.y, w:r.width, h:r.height, viewportWidth:innerWidth, viewportHeight:innerHeight,
+            position:getComputedStyle(el).backgroundPosition };
+        `, [ink, phase])
+        const name = 'desktop-working-' + Math.round(100 * phase)
+        const frame = await screenshot(name)
+        const png = await readFile(frame)
+        const sx = png.readUInt32BE(16) / rect.viewportWidth, sy = png.readUInt32BE(20) / rect.viewportHeight
+        const crop = join(output, name + '-ink.png')
+        execFileSync('/usr/bin/sips', ['-c', String(Math.ceil(rect.h * sy)), String(Math.ceil(rect.w * sx)),
+          '--cropOffset', String(Math.floor(rect.y * sy)), String(Math.floor(rect.x * sx)), frame, '--out', crop])
+        samples.push({ phase, crop, position: rect.position })
+      }
+      const images = JSON.parse(execFileSync('/usr/bin/swift',
+        [join(process.cwd(), 'apps/desktop/scripts/fixtures/qa-image-proof.swift'), ...samples.map(s => s.crop)],
+        { encoding: 'utf8', timeout: 90000 }))
+      report.workingInk.samples = samples.map((s, i) => ({ phase: s.phase, position: s.position, ...images[i] }))
+      assert(images.every(i => i.sampledColors > 4), 'Running text must be visible in all WebKit captures')
+      if (working.animated) assert(new Set(images.map(i => i.pixelSHA256)).size > 1, 'Captured ink never changed')
+
+      await click(group + ' .thing-step-summary')
+      assert(await execute(`
+        const el = document.querySelector(arguments[0]);
+        return el.querySelector('details').open && el.querySelector('ol').getClientRects().length > 0
+          && el.querySelector('.thing-step-peek').getClientRects().length === 0;
+      `, [group]), 'Expanded steps should show the list once')
+      const browserStep = group + ' li details'
+      await click(browserStep + ' summary')
+      assert(await execute(`
+        const detail = document.querySelector(arguments[0]);
+        return detail.open && detail.querySelector('pre').textContent === '::browser-complete{title="Opened review settings"}';
+      `, [browserStep]), 'Browser completion must keep the original marker inside the step')
+      await screenshot('desktop-project-busy-draft')
+      await execute('window.__ccDeskQAFinishReview(); document.dispatchEvent(new Event("visibilitychange")); return true')
+      await until('Completed steps remain expanded and static', () => execute(`
+        const el = document.querySelector(arguments[0]), summary = el?.querySelector('summary');
+        return el?.querySelector('details').open && summary?.textContent.includes('做了 2 步')
+          && !el.querySelector('.thing-working-ink')?.getClientRects().length;
+      `, [group]))
+      await until('Draft ready for explicit send', () => execute(`
+        const form = document.querySelector(arguments[0]);
+        return !form.querySelector('[type=submit]').disabled && form.querySelector('textarea').value === arguments[1];
+      `, [compose, draft]))
+      assert.deepEqual(await execute('return window.__ccDeskQAReceipt().sayAttempts'), [])
+      await click(compose + ' [type=submit]')
+      await until('Only the explicit click sent the draft', () => execute('return window.__ccDeskQAReceipt().sayAttempts.length === 1'))
+      report.checks.push('project instructions and browser marker folded, busy draft sent once after explicit click')
+      report.checks.push('running text painted in native WebKit, count stayed static, expanded steps survived completion')
+    } finally {
+      if (report.projectReading.simulated) await execute(`
+        delete document.visibilityState
+        delete document.hidden
+        document.dispatchEvent(new Event('visibilitychange'))
+        return true
+      `)
+    }
+    report.checks.push('historic context opened inline and recap reached the source session in native WebKit')
+    report.desk = await execute('return window.__ccDeskQAReceipt()')
+    assert.deepEqual(report.desk, { modelChanges: [{ provider: 'agy', model: 'gemini-4-hydrogen-medium' }], entryReads: 2,
+      sayAttempts: [{session_id:'qa-review-40',text:'请再核对外测状态'}] })
+    report.checks.push('native CLI and daemon requests blocked', 'model changed through the real settings', 'options recovered with draft and Codex retained')
+    report.ok = true
+    return
   }
   await ready('main')
   report.startupRect = await command('/window/rect')
@@ -732,6 +917,9 @@ try {
   await until('Companion close control', async () => !(await command('/window/handles')).includes('companion'))
   for(const clip of ['celebrate','curiosity'])assert.equal(report.performances.visuals[clip]?.ok,true,report.performances.visuals[clip]?.error)
   report.ok = true
+}
+try {
+  await run()
 } catch (error) {
   report.ok = false; report.error = error.stack
   throw error

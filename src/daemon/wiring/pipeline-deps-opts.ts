@@ -20,6 +20,8 @@ export type PipelineWechat =
 
 export interface PipelineDepsOpts {
   account?: import('../../features/account').AccountJoinPort
+  hubHa?: import('../hub-ha').HubHaRuntime
+  continuity?: import('../../features/continuity').ContinuityService
   rosterTerminals?: (options?: { includeEnded?: boolean }) => import('../../ports/cli-session').CliSessionView[]
   workbench?: import('../../features/workbench').WorkbenchService
   /** 「CC 做过的事」(B9):main 拼好来源,这里只透传给手机面板。 */

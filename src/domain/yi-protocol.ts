@@ -8,6 +8,7 @@
  *   - response (to task/dispatch) result { taskId, ok, response? , reason? }
  * Pure: build + parse only. No I/O.
  */
+import { AUTH_CODE } from '../lib/auth-failure'
 export type YiParsed =
   | { kind: 'request'; id: number; method: string; params: unknown }
   | { kind: 'response'; id: number; result: unknown }
@@ -41,4 +42,210 @@ export function parseMessage(raw: string | Buffer): YiParsed {
   if (typeof m.method === 'string' && typeof m.id === 'number') return { kind: 'request', id: m.id, method: m.method, params: m.params }
   if (typeof m.method === 'string') return { kind: 'notification', method: m.method, params: m.params }
   return { kind: 'malformed' }
+}
+
+// ─── 乙 v3 — durable hand / seat routing / progress (pure types + parsers) ────
+//
+// v3 additions ride on the same JSON-RPC wire, all optional (a v2 peer simply
+// omits / ignores them):
+//   - `initialize` params gain { seats?, platform?, inFlightTaskIds?, completedOutbox? }
+//   - `task/dispatch` params gain { seatId?, provider? }
+//   - notification `task/progress` (hand → brain) params YiProgressEvent
+//   - notification `task/ack`      (brain → hand) params { taskIds }
+//   - notification `outbox/flush`  (hand → brain) params { completedOutbox } — the next
+//     relay-frame-sized batch of un-acked results, sent after each `task/ack` while the
+//     hand's outbox is non-empty (a big outbox drains over several frames, never one huge one)
+//   - `initialize` params gain { pendingOutboxTaskIds? } — finished results NOT in this frame's
+//     `completedOutbox` (they follow via `outbox/flush`); the brain keeps those tasks pending
+// Parsers below are total: garbage in ⇒ null / dropped entries, never throw.
+
+export interface YiSeatDescriptor { seatId: string; provider: string; egressTag?: string }
+
+/** Seat-level failures (credential / quota / capacity of one seat, not the task) — worth failing over to another seat. */
+export type YiErrorKind = 'auth_error' | 'rate_limited' | 'quota_exceeded' | 'overloaded' | 'seat_unavailable'
+export const YI_ERROR_KINDS: readonly YiErrorKind[] = ['auth_error', 'rate_limited', 'quota_exceeded', 'overloaded', 'seat_unavailable']
+
+export interface YiOutboxItem {
+  taskId: string
+  requestId?: number
+  ok: boolean
+  response?: string
+  reason?: string
+  errorKind?: YiErrorKind
+  completedAt: number
+}
+
+export type YiProgressKind = 'step' | 'diff' | 'artifact' | 'approval_needed'
+export const YI_PROGRESS_KINDS: readonly YiProgressKind[] = ['step', 'diff', 'artifact', 'approval_needed']
+
+export interface YiProgressEvent {
+  taskId: string
+  seq: number
+  kind: YiProgressKind
+  summary: string
+  data?: Record<string, unknown>
+}
+
+export type YiPlatform = 'darwin' | 'linux' | 'win32'
+export const YI_PLATFORMS: readonly YiPlatform[] = ['darwin', 'linux', 'win32']
+
+export interface YiHandDescriptor {
+  handId: string
+  capabilities: string[]
+  seats?: YiSeatDescriptor[]
+  platform?: YiPlatform
+}
+
+/** What a (re)connecting hand reports about itself in `initialize`. */
+export interface YiReconcileInfo {
+  capabilities?: string[]
+  seats?: YiSeatDescriptor[]
+  platform?: YiPlatform
+  inFlightTaskIds?: string[]
+  completedOutbox?: YiOutboxItem[]
+  /** Finished on the hand but not carried in this frame (frame-size cap) — delivered next via `outbox/flush`. */
+  pendingOutboxTaskIds?: string[]
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v)
+}
+function nonEmptyString(v: unknown): v is string {
+  return typeof v === 'string' && v.length > 0
+}
+function stringArray(v: unknown): string[] | undefined {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined
+}
+
+export function isYiErrorKind(v: unknown): v is YiErrorKind {
+  return typeof v === 'string' && (YI_ERROR_KINDS as readonly string[]).includes(v)
+}
+
+/**
+ * Seat-level error **codes**: the leading token of a `dispatchDelegate` failure (`"${errorCode}: ${detail}"`).
+ * A table of structured codes, not prose — the auth codes start from lib/auth-failure's AUTH_CODE (the repo's
+ * canonical `auth_failed`) plus the provider / HTTP-layer codes that mean the same thing for a seat.
+ */
+const ERROR_KIND_BY_CODE: ReadonlyMap<string, YiErrorKind> = new Map<string, YiErrorKind>([
+  ...(['quota_exceeded', 'insufficient_quota', 'billing_error'] as const).map(c => [c, 'quota_exceeded'] as const),
+  ...(['rate_limited', 'rate_limit_error', 'too_many_requests'] as const).map(c => [c, 'rate_limited'] as const),
+  ...([AUTH_CODE, 'auth_error', 'authentication_error', 'invalid_api_key', 'unauthorized'] as const).map(c => [c, 'auth_error'] as const),
+  ...(['overloaded', 'overloaded_error', 'server_overloaded'] as const).map(c => [c, 'overloaded'] as const),
+  ...(['seat_unavailable', 'unknown_peer', 'no_delegate_provider'] as const).map(c => [c, 'seat_unavailable'] as const),
+])
+
+/** The leading `code` token (`[A-Za-z_]+` up to a word boundary), lower-cased; none ⇒ undefined. */
+function leadingCode(r: string): string | undefined {
+  const m = /^([A-Za-z_]+)\b/.exec(r)
+  return m ? m[1]!.toLowerCase() : undefined
+}
+
+/**
+ * Unambiguous provider error **wording** anywhere in the text, checked in order. Deliberately narrower than
+ * lib/auth-failure's looksLikeAuthFailure: a seat-level verdict cools the seat down and RE-RUNS the task on another
+ * one, so an ordinary tool failure that merely mentions a credential / 401 / 403 (a failing git push, a test that
+ * asserts on a status code) must stay a task failure — only provider-shaped phrases count.
+ */
+const ERROR_KIND_TEXT: ReadonlyArray<{ kind: YiErrorKind; text: RegExp }> = [
+  { kind: 'quota_exceeded', text: /\b(quota[_ -]?exceeded|insufficient[_ -]?quota|credit balance is too low|exceeded your current quota)\b/i },
+  { kind: 'rate_limited', text: /\b(http 429|status 429|rate[_ -]?limit|too many requests)\b/i },
+  { kind: 'auth_error', text: /\b(invalid[_ -]?api[_ -]?key|authentication[_ -]?failed|http 401|http 403)\b/i },
+  { kind: 'overloaded', text: /\b(http 529|overloaded_error|api is temporarily overloaded)\b/i },
+]
+
+/**
+ * Map a task failure reason to a seat-level error kind, or `undefined` when it
+ * is an ordinary task / tool failure (timeout, syntax error, non-zero exit …).
+ * Precedence: exact kind ⇒ leading error code (authoritative, e.g. from
+ * `dispatchDelegate`) ⇒ provider error wording in the text.
+ */
+export function classifyYiErrorReason(reason?: string): YiErrorKind | undefined {
+  if (typeof reason !== 'string') return undefined
+  const r = reason.trim()
+  if (r.length === 0) return undefined
+  if (isYiErrorKind(r)) return r
+  const code = leadingCode(r)
+  const byCode = code !== undefined ? ERROR_KIND_BY_CODE.get(code) : undefined
+  if (byCode) return byCode
+  for (const p of ERROR_KIND_TEXT) if (p.text.test(r)) return p.kind
+  return undefined
+}
+
+export function isYiPlatform(v: unknown): v is YiPlatform {
+  return typeof v === 'string' && (YI_PLATFORMS as readonly string[]).includes(v)
+}
+
+export function parseSeatDescriptor(v: unknown): YiSeatDescriptor | null {
+  if (!isRecord(v) || !nonEmptyString(v.seatId) || !nonEmptyString(v.provider)) return null
+  return { seatId: v.seatId, provider: v.provider, ...(nonEmptyString(v.egressTag) ? { egressTag: v.egressTag } : {}) }
+}
+
+export function parseSeatList(v: unknown): YiSeatDescriptor[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  return v.map(parseSeatDescriptor).filter((s): s is YiSeatDescriptor => s !== null)
+}
+
+export function parseOutboxItem(v: unknown): YiOutboxItem | null {
+  if (!isRecord(v) || !nonEmptyString(v.taskId) || typeof v.ok !== 'boolean') return null
+  const completedAt = typeof v.completedAt === 'number' && Number.isFinite(v.completedAt) ? v.completedAt : 0
+  return {
+    taskId: v.taskId,
+    ...(typeof v.requestId === 'number' && Number.isFinite(v.requestId) ? { requestId: v.requestId } : {}),
+    ok: v.ok,
+    ...(typeof v.response === 'string' ? { response: v.response } : {}),
+    ...(typeof v.reason === 'string' ? { reason: v.reason } : {}),
+    ...(isYiErrorKind(v.errorKind) ? { errorKind: v.errorKind } : {}),
+    completedAt,
+  }
+}
+
+export function parseOutboxList(v: unknown): YiOutboxItem[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  return v.map(parseOutboxItem).filter((s): s is YiOutboxItem => s !== null)
+}
+
+export function parseProgressEvent(v: unknown): YiProgressEvent | null {
+  if (!isRecord(v) || !nonEmptyString(v.taskId)) return null
+  if (typeof v.seq !== 'number' || !Number.isFinite(v.seq)) return null
+  if (typeof v.kind !== 'string' || !(YI_PROGRESS_KINDS as readonly string[]).includes(v.kind)) return null
+  if (typeof v.summary !== 'string') return null
+  return {
+    taskId: v.taskId, seq: v.seq, kind: v.kind as YiProgressKind, summary: v.summary,
+    ...(isRecord(v.data) ? { data: v.data } : {}),
+  }
+}
+
+export function parseHandDescriptor(v: unknown): YiHandDescriptor | null {
+  if (!isRecord(v) || !nonEmptyString(v.handId)) return null
+  const seats = parseSeatList(v.seats)
+  return {
+    handId: v.handId,
+    capabilities: stringArray(v.capabilities) ?? [],
+    ...(seats ? { seats } : {}),
+    ...(isYiPlatform(v.platform) ? { platform: v.platform } : {}),
+  }
+}
+
+/** Pull the v3 reconcile fields out of `initialize` params; absent fields stay absent. */
+export function parseReconcileInfo(v: unknown): YiReconcileInfo {
+  if (!isRecord(v)) return {}
+  const capabilities = stringArray(v.capabilities)
+  const seats = parseSeatList(v.seats)
+  const inFlightTaskIds = stringArray(v.inFlightTaskIds)
+  const completedOutbox = parseOutboxList(v.completedOutbox)
+  const pendingOutboxTaskIds = stringArray(v.pendingOutboxTaskIds)?.filter((s) => s.length > 0)
+  return {
+    ...(capabilities ? { capabilities } : {}),
+    ...(seats ? { seats } : {}),
+    ...(isYiPlatform(v.platform) ? { platform: v.platform } : {}),
+    ...(inFlightTaskIds ? { inFlightTaskIds } : {}),
+    ...(completedOutbox ? { completedOutbox } : {}),
+    ...(pendingOutboxTaskIds ? { pendingOutboxTaskIds } : {}),
+  }
+}
+
+/** `task/ack` params ⇒ the acked taskIds (empty on garbage). */
+export function parseAckTaskIds(v: unknown): string[] {
+  if (!isRecord(v)) return []
+  return (stringArray(v.taskIds) ?? []).filter((s) => s.length > 0)
 }

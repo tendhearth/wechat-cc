@@ -8,6 +8,24 @@ appId: com.tendhearth.app
     visible:
       id: chat-input
     timeout: 10000
+- tapOn:
+    id: topbar-settings
+- extendedWaitUntil:
+    visible:
+      id: settings-chat-model
+    timeout: 5000
+- tapOn:
+    id: settings-chat-model
+- extendedWaitUntil:
+    visible:
+      id: chat-model-default
+    timeout: 5000
+- tapOn:
+    id: topbar-back
+- assertVisible:
+    id: settings-chat-model
+- tapOn:
+    id: topbar-back
 - extendedWaitUntil:
     visible:
       id: chat-input
@@ -60,3 +78,41 @@ appId: com.tendhearth.app
 - assertNotVisible:
     id: chat-att-voice-failed
 - runFlow: subflows/_topics.yaml
+- tapOn:
+    id: chat-model-open
+- scrollUntilVisible:
+    element:
+      id: chat-model-custom
+    direction: DOWN
+- tapOn:
+    id: chat-model-custom
+- inputText: demo-conversation-medium
+- scrollUntilVisible:
+    element:
+      id: chat-model-save
+    direction: DOWN
+- assertVisible:
+    id: chat-model-save
+    enabled: true
+- tapOn:
+    id: chat-model-save
+- extendedWaitUntil:
+    visible:
+      id: chat-model-note
+    timeout: 5000
+- assertVisible:
+    id: chat-model-save
+    enabled: false
+- scrollUntilVisible:
+    element:
+      id: chat-model-demo-conversation-medium
+    direction: UP
+- tapOn:
+    id: topbar-back
+- tapOn:
+    id: chat-model-open
+- scrollUntilVisible:
+    element:
+      id: chat-model-demo-conversation-medium
+    direction: DOWN
+- takeScreenshot: chat-model-saved-custom

@@ -90,8 +90,8 @@ test('一次会话直接读原话；重复点击不取消，回 CC 草稿还在�
   await expect(thread(page).locator('.thing-agent')).toHaveText('Codex')
   await expect(thread(page).locator('.thing-state')).toHaveText('停着')
   await expect(page.getByRole('button',{name:'回到全部',exact:true})).toHaveCount(0)
-  await expect(terminal(page).locator('.converse-recipient')).toHaveText('Codex ›')
-  await expect(terminal(page).locator('textarea')).toHaveAttribute('placeholder','接着对 Codex 说…')
+  await expect(terminal(page).locator('.converse-recipient')).toHaveText('对 Codex 说')
+  await expect(terminal(page).locator('textarea')).toHaveAttribute('placeholder','接着说…')
   await select(page,'花园')
   await expect(thread(page)).toBeVisible()
   await page.locator('#desk-rail-toggle').click()
@@ -109,7 +109,47 @@ test('一次会话直接读原话；重复点击不取消，回 CC 草稿还在�
   await expect(page.locator('#converse-input')).toHaveValue('CC 的未发送草稿')
 })
 
-test('三次会话优先等你定，换会话以及回到原处都可后退；运行中没有窗口时禁用',async({page,shimUrl})=>{
+test('会话里的新交办先看材料、可改执行者，取消后原话仍发给当前会话', async ({page, shimUrl}) => {
+  await mockTerminal(page)
+  const posts: unknown[] = []
+  await page.route('**/v1/workbench/entry-options', route => route.fulfill({json: {
+    status:'ready', defaultProviderId:'codex', projects:[],
+    providers:[['codex','Codex'],['agy','Agy']].map(([id,displayName])=>({id,displayName,available:true,
+      capabilities:{features:{executionSettings:false,modelCatalog:false}}})),
+  }}))
+  await page.route('**/v1/matter/create', route => {
+    posts.push(route.request().postDataJSON())
+    return route.fulfill({status:400,json:{error:'invalid_text'}})
+  })
+  await page.route('**/v1/cli/session-say', route => {
+    posts.push(route.request().postDataJSON())
+    return route.fulfill({json:{ok:true,accepted:true}})
+  })
+  await page.goto(shimUrl)
+  await select(page,'花园')
+  const line = terminal(page)
+  const reply = line.locator('textarea')
+  await reply.fill('这句话留在原会话')
+  const handoff = line.getByRole('button',{name:'新交办…'})
+  await handoff.click()
+  const dialog = page.getByRole('dialog',{name:'新交办',exact:true})
+  const material = dialog.getByRole('textbox',{name:'要求与会话摘录'})
+  await expect(material).toHaveValue(/我：把这周的记录整理一下[\s\S]*Codex：这是 \*\*完整原话\*\*/)
+  await expect(material).not.toHaveValue(/这里是工具输出|这句话留在原会话/)
+  await dialog.locator('[name=project]').selectOption('managed')
+  await dialog.getByRole('combobox',{name:'执行者',exact:true}).selectOption('agy')
+  await expect(dialog.getByRole('button',{name:'交给 Agy 接着做'})).toBeEnabled()
+  await material.fill('只带上这一条')
+  await dialog.getByRole('button',{name:'取消',exact:true}).click()
+  await expect(dialog).toHaveCount(0)
+  expect(posts).toEqual([])
+  await expect(handoff).toBeFocused()
+  await expect(reply).toHaveValue('这句话留在原会话')
+  await line.getByRole('button',{name:'发送',exact:true}).click()
+  await expect.poll(()=>posts).toEqual([{session_id:'solo',text:'这句话留在原会话'}])
+})
+
+test('三次会话优先等你定，换会话以及回到原处都可后退；运行中没有窗口时可打草稿',async({page,shimUrl})=>{
   await mockTerminal(page,{withThree:true})
   await page.goto(shimUrl)
   await select(page,'花园')
@@ -137,13 +177,100 @@ test('三次会话优先等你定，换会话以及回到原处都可后退；�
   await expect(state).toHaveText('正在做')
   await expect(state).toHaveAttribute('data-tone','working')
   const input=terminal(page).locator('textarea')
-  await expect(input).toBeDisabled()
-  await expect(input).toHaveAttribute('placeholder','Codex 正在做，等这一轮停了再说')
+  await expect(input).toBeEditable()
+  await expect(input).toHaveAttribute('placeholder',/先写草稿/)
+  await expect(terminal(page).getByRole('button',{name:'发送',exact:true})).toBeDisabled()
   const back=page.locator('#desk-back')
   await back.click()
   await expect(terminal(page)).toContainText('ask 的原话')
   await back.click()
   await expect(thread(page).getByRole('heading',{name:'花园'})).toBeVisible()
+})
+
+test('忙碌时的草稿按会话保存，重载和空闲不会代发，并保留输入法确认',async({page,shimUrl})=>{
+  await mockTerminal(page,{withThree:true})
+  let idle=false
+  const posted:unknown[]=[]
+  await page.route('**/v1/cli/sessions**',route=>{
+    const id=new URL(route.request().url()).searchParams.get('session_id')??'run'
+    return route.fulfill({json:{sessions:[session(id,{status:id==='run'&&!idle?'running':'idle'})]}})
+  })
+  await page.route('**/v1/cli/session-say',route=>{
+    posted.push(route.request().postDataJSON())
+    return route.fulfill({json:{ok:true,accepted:true}})
+  })
+  const openRun=async()=>{
+    await select(page,'备份')
+    await thread(page).locator('[data-thread-session="terminal:run"]').click()
+  }
+  await page.goto(shimUrl)
+  await openRun()
+  const pane=terminal(page),input=pane.locator('textarea')
+  const send=pane.getByRole('button',{name:'发送',exact:true})
+  const draft='回头核对版本号'
+  await input.fill(draft)
+  await expect(pane.locator('[data-draft-hint]')).toBeVisible()
+  await expect(send).toBeDisabled()
+  await input.press('Enter')
+  expect(posted).toEqual([])
+  await input.fill(draft)
+  await thread(page).locator('[data-thread-session="terminal:new"]').click()
+  await expect(input).toHaveValue('')
+  await input.fill('另一个会话的草稿')
+  await page.reload()
+  await openRun()
+  await expect(input).toHaveValue(draft)
+  await expect(send).toBeDisabled()
+  await input.focus()
+  idle=true
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+  await expect(send).toBeEnabled()
+  await expect(pane.locator('[data-draft-hint]')).toBeHidden()
+  await expect(input).toBeFocused()
+  await input.dispatchEvent('compositionstart')
+  await input.press('Enter')
+  await input.dispatchEvent('compositionend')
+  expect(posted).toEqual([])
+  await input.fill(draft)
+  await send.click()
+  await expect.poll(()=>posted).toEqual([{session_id:'run',text:draft}])
+  await thread(page).locator('[data-thread-session="terminal:new"]').click()
+  await expect(input).toHaveValue('另一个会话的草稿')
+})
+
+for(const action of ['放回草稿','已送达'])test(`发送途中重载，待确认的原话可手动${action}`,async({page,shimUrl})=>{
+  await mockTerminal(page)
+  const posted:unknown[]=[]
+  let release!:()=>void
+  const delivery=new Promise<void>(resolve=>{release=resolve})
+  await page.route('**/v1/cli/session-say',async route=>{
+    posted.push(route.request().postDataJSON())
+    await delivery
+    // The old page may already have cancelled this request.
+    await route.fulfill({json:{ok:true}}).catch(()=>{})
+  })
+  try{
+    await page.goto(shimUrl)
+    await select(page,'花园')
+    const pane=terminal(page),input=pane.locator('textarea'),send=pane.getByRole('button',{name:'发送',exact:true})
+    await input.fill('送出的原话');await send.click()
+    await expect.poll(()=>posted).toHaveLength(1)
+    await input.fill('接着写的')
+    await page.reload()
+    release()
+    await select(page,'花园')
+    await expect(input).toHaveValue('接着写的')
+    await expect(send).toBeDisabled()
+    const recovery=pane.locator('.terminal-draft-recovery')
+    await recovery.getByText('上次发送结果待确认',{exact:true}).click()
+    await expect(recovery.locator('p')).toHaveText('送出的原话')
+    await recovery.getByRole('button',{name:action,exact:true}).click()
+    await expect(input).toHaveValue(action==='放回草稿'?'送出的原话\n接着写的':'接着写的')
+    await expect(recovery).toBeHidden()
+    await expect(send).toBeEnabled()
+    await expect(input).toBeFocused()
+    expect(posted).toEqual([{session_id:'solo',text:'送出的原话'}])
+  }finally{release()}
 })
 
 test('没有等你定时默认最近，重进地方恢复上次选择',async({page,shimUrl})=>{
@@ -159,6 +286,147 @@ test('没有等你定时默认最近，重进地方恢复上次选择',async({pa
   await select(page,'备份')
   await expect(tabs.last()).toHaveAttribute('aria-pressed','true')
   await expect(terminal(page)).toContainText('ask 的原话')
+})
+
+test('对话里的正在做只点亮状态文字，步骤增加后保留展开和阅读位置', async ({page, shimUrl}) => {
+  const model = await mockTerminal(page, {long:true})
+  model.activities = model.activities.slice(0, -2)
+  await page.route('**/v1/cli/sessions**', route => route.fulfill({json:{sessions:[session('solo',{status:'running'})]}}))
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  await page.goto(shimUrl)
+  await select(page,'花园')
+  const scroll = terminal(page).locator('.thing-scroll')
+  const working = scroll.getByText('正在做',{exact:true})
+  await expect(working).toBeVisible()
+  await expect(working).toHaveCSS('background-image', /linear-gradient/)
+  await expect(working).not.toHaveCSS('animation-name','none')
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await expect(working).toHaveCSS('animation-name','none')
+  await page.emulateMedia({reducedMotion:'no-preference',forcedColors:'active'})
+  await expect(working).toHaveCSS('background-image','none')
+  await expect(working).toHaveCSS('animation-name','none')
+  await page.emulateMedia({forcedColors:'none'})
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  model.activities.push(step('first','step','读 records.md'), step('second','step','核对目录'))
+  await refresh()
+  const group = scroll.locator('.thing-steps > details')
+  const summary = group.locator(':scope > summary')
+  await expect(summary).toContainText('2 步')
+  await expect(summary.getByText('正在做',{exact:true})).toBeVisible()
+  await expect(summary).toHaveCSS('animation-name','none')
+  await expect(scroll.getByText('核对目录',{exact:true}).last()).toBeVisible()
+  await summary.click()
+  await expect(scroll.getByText('核对目录',{exact:true}).filter({visible:true})).toHaveCount(1)
+  await working.evaluate(node => node.setAttribute('data-test-same-node','yes'))
+  await summary.focus()
+  await scroll.evaluate(node => { node.scrollTop = 100 })
+  const top = await scroll.evaluate(node => node.scrollTop)
+  model.activities.push(step('third','step','保存目录'))
+  await refresh()
+  await expect(summary).toContainText('3 步')
+  await expect(working).toHaveAttribute('data-test-same-node','yes')
+  await expect(summary).toBeFocused()
+  await expect(group).toHaveAttribute('open','')
+  expect(await scroll.evaluate(node => node.scrollTop)).toBe(top)
+  await expect(terminal(page).locator('.converse-latest')).toBeHidden()
+})
+
+test('对话里的正在做只跟随已确认的当前会话状态', async ({page, shimUrl}) => {
+  const model = await mockTerminal(page)
+  model.activities = []
+  let status = 'running', stale = false, failed = false, needsApproval = false
+  await page.route('**/v1/cli/sessions**', route => failed
+    ? route.fulfill({status:503,json:{error:'offline'}})
+    : route.fulfill({json:{sessions:[session('solo',{status,stale,pending:needsApproval ? approval : null})]}}))
+  await page.goto(shimUrl)
+  await select(page,'花园')
+  const scroll = terminal(page).locator('.thing-scroll')
+  const working = scroll.getByText('正在做',{exact:true})
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect(working).toBeVisible()
+  needsApproval = true
+  await refresh()
+  await expect(working).not.toBeVisible()
+  needsApproval = false
+  model.activities.push(step('call','step','用 js',{verb:'tool',target:'js'}))
+  await refresh()
+  await expect(working).toBeVisible()
+  const summary = scroll.locator('.thing-steps > details > summary')
+  await expect(summary).toContainText('1 步')
+  await expect(scroll.getByText('用 js',{exact:true}).filter({visible:true})).toHaveCount(0)
+  await summary.click()
+  await expect(summary.locator('..').getByText('用 js',{exact:true})).toBeVisible()
+  await summary.click()
+  stale = true
+  await refresh()
+  await expect(summary).toHaveText('做了 1 步')
+  stale = false
+  await refresh()
+  await expect(working).toBeVisible()
+  failed = true
+  await refresh()
+  await expect(working).not.toBeVisible()
+  failed = false
+  await refresh()
+  await expect(working).toBeVisible()
+  await page.evaluate(() => {
+    document.documentElement.setAttribute('data-desk-cc-stopped','')
+    document.dispatchEvent(new Event('desk-cc-availability'))
+  })
+  await expect(working).not.toBeVisible()
+  status = 'ended'
+  await page.evaluate(() => {
+    document.documentElement.removeAttribute('data-desk-cc-stopped')
+    document.dispatchEvent(new Event('desk-cc-availability'))
+  })
+  await refresh()
+  await expect(terminal(page).getByText('这次会话已经结束了，只能看。')).toBeVisible()
+  await expect(working).not.toBeVisible()
+  await expect(summary).toHaveText('做了 1 步')
+})
+
+test('对话里的正在做在选中工具输出时仍随断线、恢复和新回复更新', async ({page,shimUrl}) => {
+  const model = await mockTerminal(page)
+  let failed = false
+  await page.route('**/v1/cli/sessions**', route => failed
+    ? route.fulfill({status:503,json:{error:'offline'}})
+    : route.fulfill({json:{sessions:[session('solo',{status:'running'})]}}))
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  await page.goto(shimUrl)
+  await select(page,'花园')
+  const scroll = terminal(page).locator('.thing-scroll')
+  const group = scroll.locator('.thing-steps > details')
+  const summary = group.locator(':scope > summary')
+  const ink = scroll.getByText('正在做',{exact:true})
+  await expect(ink).toBeVisible()
+  await summary.click()
+  await group.locator('li details summary').click()
+  const output = group.locator('pre')
+  const selected = await output.evaluate(pre => {
+    const range = document.createRange()
+    range.selectNodeContents(pre)
+    const selection = getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    return selection.toString()
+  })
+  expect(selected).toBe('这里是工具输出')
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  failed = true
+  await refresh()
+  await expect(thread(page).locator('.thing-state')).toHaveText('尚未同步')
+  await expect.soft(summary).toHaveText('做了 2 步')
+  failed = false
+  await refresh()
+  await expect(thread(page).locator('.thing-state')).toHaveText('正在做')
+  await expect.soft(ink).not.toHaveCSS('animation-name','none')
+  model.activities.push(step('next','said','目录核对完毕，我继续处理。'))
+  await refresh()
+  await expect(scroll.getByText('目录核对完毕，我继续处理。')).toBeVisible()
+  await expect(ink).toHaveCount(1)
+  await expect(summary).toHaveText('做了 2 步')
+  await expect(output).toBeVisible()
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe(selected)
 })
 
 test('展开两层后重读保持节点，往上读时新回复提示且位置不动',async({page,shimUrl})=>{
@@ -209,8 +477,10 @@ test('拍板卡在输入区前并显示同一请求的意见，允许后消失',
   await expect(card).toContainText('需要访问另一个目录。')
   await expect(page.locator('#desk-waiting .desk-waiting-card')).toHaveCount(0)
   const input=panel.locator('textarea')
-  await expect(input).toBeDisabled()
-  await expect(input).toHaveAttribute('placeholder','先定上面这件，它才往下走')
+  await expect(input).toBeEditable()
+  await expect(input).toHaveAttribute('placeholder',/先写草稿.*请求/)
+  await input.fill('确认后再说')
+  await expect(panel.getByRole('button',{name:'发送',exact:true})).toBeDisabled()
   expect((await card.boundingBox())!.y).toBeLessThan((await input.boundingBox())!.y)
   await card.getByRole('button',{name:'允许这一步',exact:true}).click()
   expect(decisions).toEqual([{session_id:'ask',hash:'a1234',decision:'allow'}])
@@ -267,6 +537,7 @@ for (const {label, options} of [
     }
     const card = terminal(page).locator('.thing-waiting')
     await expect(card.locator('.approval-command')).toBeVisible()
+    await expect(card.locator('.desk-waiting-card')).toBeFocused()
     await expect(card.getByRole('button',{name:'允许这一步',exact:true})).toHaveCount(0)
     await expect(card.getByText(needsTerminal,{exact:true})).toBeVisible()
     // 原因写在「不允许」旁边,不用在卡片里滚就看得见。
@@ -390,6 +661,61 @@ test('对话里的真实终端引用打开它的地方和会话',async({page,shi
 })
 
 
+test('项目记住上次读到的版本，按小结日期定位出处，后退恢复旧草稿', async ({page, shimUrl}) => {
+  await mockTerminal(page, { withThree: true, waiting: false })
+  const melu = placeItem('melu', {
+    updatedAt: now, matterIds: ['review-40'], sessionIds: ['run', 'new', 'ask'],
+    sessions: [
+      { ...placeSession('new', 'replied', now), matterId: 'review-40', title: '外测送审' },
+      { ...placeSession('ask', 'replied', now - 86400000), title: '上一版审核' },
+    ],
+    recap: { text: 'build 40 等待外测审核', source: 'cc', sessionId: 'new', at: now - 86400000, awayFrom: now - 2 * 86400000 },
+  })
+  await routePlaces(page, [melu, solo])
+  // The matter has two terminals. Its primary binding and its recap intentionally point to different sessions.
+  await page.route('**/v1/matter?id=review-40', route => route.fulfill({json:{
+    matter:{id:'review-40',kind:'terminal',title:'外测送审（协作记录）'},
+    bindings:[{surface:'cli',surfaceKey:'run'},{surface:'cli',surfaceKey:'new'}],
+  }}))
+  // The aggregate view reads a short feed from its primary CLI binding. The
+  // individual source transcript below still exercises the full paged contract.
+  await page.route('**/v1/cli/activity?session_id=run', route => route.fulfill({json:{
+    ok: true, items: [{kind:'said', text:'协作会话的简短动态', at:now}],
+  }}))
+  const deliveries: unknown[] = []
+  await page.route('**/v1/cli/session-say', route => {
+    deliveries.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ok: true, accepted: true } })
+  })
+  await page.goto(shimUrl)
+  await select(page, 'melu')
+  await expect(thread(page).locator('.thing-detail .wb-history-dialog[aria-label="外测送审（协作记录）"]')).toBeVisible()
+  await thread(page).getByRole('button', { name: /上一版审核/ }).click()
+  const input = terminal(page).locator('textarea')
+  await input.fill('build 37 这次的草稿')
+  await select(page, '花园')
+  await select(page, 'melu')
+  await expect(input).toHaveValue('build 37 这次的草稿')
+  const row = placeRow(page, 'melu')
+  await row.locator('.place-row').focus()
+  await page.keyboard.press('Tab')
+  const source = row.getByRole('button', { name: /查看这条小结所在的会话/ })
+  await expect(source).toBeFocused()
+  await source.press('Enter')
+  await expect(terminal(page)).toContainText('new 的原话')
+  await expect(input).toHaveValue('')
+  await input.fill('看看 build 40')
+  await terminal(page).getByRole('button', { name: '发送', exact: true }).click()
+  await expect.poll(() => deliveries).toEqual([{ session_id: 'new', text: '看看 build 40' }])
+  await page.locator('#desk-back').click()
+  await expect(input).toHaveValue('build 37 这次的草稿')
+  await page.locator('#desk-forward').click()
+  await expect(terminal(page)).toContainText('new 的原话')
+  await expect(thread(page).locator('[data-thread-session]')).toHaveCount(2)
+  await page.setViewportSize({ width: 820, height: 820 })
+  await expect(source).toHaveCount(0)
+})
+
 test('小结跟着作者换字体，发话收起便条，偏好关掉后两处都收起', async ({page, shimUrl}) => {
   const cc = { text: '花园的画册排好了。还要选纸。', source: 'cc', at: now, awayFrom: Date.now() - 38 * 60_000 - 15_000 }
   const claude = { text: '备份文件已经清点。等你决定是否读取目录。', source: 'claude', at: now, awayFrom: Date.now() - 38 * 60_000 - 15_000 }
@@ -471,12 +797,13 @@ test('停着的会话可输入；八次会话并排四次、收起四次，选�
   await expect(pausedTab).toHaveText('把这周的记录整理一下 · 昨天')
   await expect(pausedTab).toHaveAttribute('title','Codex · 把这周的记录整理一下 · 昨天')
   await expect(pausedTab).toHaveAccessibleName('Codex，把这周的记录整理一下，昨天，停着')
-  await expect(trigger).toHaveText('更早的 4 次')
+  await expect(trigger).toHaveText('其他会话（4）')
   await expect(thread(page).locator('.thing-state')).toHaveText('停着')
   await terminal(page).locator('textarea').fill('接着做')
   await expect(terminal(page).locator('textarea')).toHaveValue('接着做')
   liveWindow = false
-  await expect(terminal(page).locator('textarea')).toBeDisabled()
+  await expect(terminal(page).getByRole('button',{name:'发送',exact:true})).toBeDisabled()
+  await expect(terminal(page).locator('textarea')).toBeEditable()
   await expect(terminal(page).locator('textarea')).toHaveAttribute('placeholder','它的窗口不在了，回终端里接着说')
   await expect(visible.nth(1)).toHaveCSS('opacity','0.75')
   await expect(visible.nth(1).locator('i')).toHaveCount(0)

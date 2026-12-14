@@ -24,6 +24,14 @@ export const ORT_VERSION = '1.24.3'
 /** .app 里的两个文件名(Contents/MacOS 下)。绑定也用 .dylib 后缀:dlopen 不看后缀,统一好认。 */
 export const ORT_FRAMEWORK_FILES = { binding: 'libonnxruntime_binding.dylib', runtime: `libonnxruntime.${ORT_VERSION}.dylib` } as const
 
+/** Archive builds receive an exact commit from the source-verifying lab. */
+export function sidecarBuildCommit(gitOutput: string, verifiedSource?: string): string {
+  const checkout = /^[0-9a-f]{7,40}$/.test(gitOutput) ? gitOutput : undefined
+  if (verifiedSource !== undefined && !/^[0-9a-f]{40}$/.test(verifiedSource)) throw new Error('Invalid verified build commit')
+  if (checkout && verifiedSource && !verifiedSource.startsWith(checkout)) throw new Error('Checkout does not match verified build commit')
+  return checkout ?? verifiedSource?.slice(0, 12) ?? 'unknown'
+}
+
 const BINDING_REQUIRE = /require\(`\.\.\/bin\/napi-v6\/\$\{process\.platform\}\/\$\{process\.arch\}\/onnxruntime_binding\.node`\)/
 const FRAMEWORKS_LOAD = `(()=>{const p=require("node:path");const m={exports:{}};process.dlopen(m,p.join(process.env.WECHAT_CC_ORT_DIR||p.dirname(process.execPath),${JSON.stringify(ORT_FRAMEWORK_FILES.binding)}));return m.exports})()`
 

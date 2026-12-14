@@ -12,7 +12,7 @@
  */
 import { compilePolicy } from '../../../domain/policy'
 import { tmpdir } from 'node:os'
-import { assertNotAuthFailed, normalizeWechatMcpServer, type AgentEvent, type AgentProject, type AgentProvider, type AgentSession, type CheapEval, type CheapEvalOptions, type SpawnContext } from '../../../ports/agent-provider'
+import { assertNotAuthFailed, normalizeWechatMcpServer, type AgentEvent, type AgentExecutionModel, type AgentProject, type AgentProvider, type AgentSession, type CheapEval, type CheapEvalOptions, type SpawnContext } from '../../../ports/agent-provider'
 import { makeAgyStreamParser } from './agy-stream'
 import { makeTurnEmitter } from '../turn-emitter'
 import { agyErrorCode } from './agy-errors'
@@ -22,7 +22,7 @@ import { wrapForProcessTree } from '../../../lib/jobspawn'
 import { sessionSubprocessEnv } from '../subprocess-env'
 
 /** agyModel 没设时的兜底。 */
-export const DEFAULT_AGY_MODEL = 'gemini-3.8-flash-medium'
+export const DEFAULT_AGY_MODEL = 'gemini-4-hydrogen-medium'
 
 export { AGY_CAPABILITIES } from '../../../domain/provider-capabilities'
 
@@ -296,10 +296,14 @@ export function pickReplacementModel(current: string, listing: string): string |
 }
 async function listAgyModels(spawnFn: AgySpawnFn): Promise<string> {
   const proc = spawnFn(['models'], { cwd: tmpdir() })
-  const lines: string[] = []
-  for await (const line of readLines(proc.stdout, new AbortController().signal)) lines.push(line)
-  await proc.exited
-  return lines.join('\n')
+  const controller = new AbortController()
+  const timeout = setTimeout(() => { controller.abort(); proc.kill() }, 10_000)
+  try {
+    const lines: string[] = []
+    for await (const line of readLines(proc.stdout, controller.signal)) lines.push(line)
+    if (await raceAbort(proc.exited, controller.signal) !== 0) throw new Error('agy model catalog unavailable')
+    return lines.join('\n')
+  } finally { clearTimeout(timeout) }
 }
 
 export function createAgyAgentProvider(opts: AgyAgentProviderOptions): AgentProvider {
@@ -324,6 +328,18 @@ export function createAgyAgentProvider(opts: AgyAgentProviderOptions): AgentProv
   const turnTimeoutMs = opts.turnTimeoutMs && opts.turnTimeoutMs > 0 ? opts.turnTimeoutMs : DEFAULT_TURN_TIMEOUT_MS
 
   return {
+    async modelCatalog() {
+      const models = new Map<string, AgentExecutionModel>()
+      for (const line of (await listAgyModels(spawnFn)).split('\n')) {
+        const match = /^([a-z0-9][a-z0-9._:/-]*)\t(.+)$/i.exec(line.trim())
+        if (match) {
+          const [, id, name] = match
+          models.set(id!, { id: id!, displayName: name!.trim(), reasoningEfforts: [] })
+        }
+      }
+      if (!models.size) throw new Error('agy model catalog empty')
+      return { source: 'native', models: [...models.values()] }
+    },
     // 守护(评审 #193 P1-1):agy 永远连 Google;模型和下面 spawn / oneShotEval 用的是同一份。
     callTarget: (kind, ctx) => ({ provider: 'agy', model: kind === 'cheapEval' ? modelFor(CHEAP_EVAL_MODEL) : kind === 'strongEval' ? modelFor(opts.model) : ctx?.model ?? opts.model }),
     async spawn(project: AgentProject, ctx: SpawnContext): Promise<AgentSession> {

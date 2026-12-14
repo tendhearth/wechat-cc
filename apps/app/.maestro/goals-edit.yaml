@@ -1,0 +1,65 @@
+appId: com.tendhearth.app
+---
+- runFlow:
+    file: subflows/_goals-demo.yaml
+    env:
+      GOALS_OP: goals-edit
+- extendedWaitUntil:
+    visible:
+      id: row-matter-demo-goal-1
+    timeout: 10000
+- tapOn:
+    id: row-matter-demo-goal-1
+- extendedWaitUntil:
+    visible:
+      id: goal-status
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: goal-definition
+    direction: DOWN
+- tapOn:
+    id: goal-definition
+- waitForAnimationToEnd:
+    timeout: 3000
+- scrollUntilVisible:
+    element:
+      id: goal-understanding
+    direction: DOWN
+# 点在输入框右下角,光标落到文末(点中间会落在字中间,eraseText 只删光标前的字);
+# 再从末尾删够字数清空(原文远短于 200 字)。模拟器上长按出「全选」菜单不稳。
+- tapOn:
+    id: goal-understanding
+    point: "97%,85%"
+- eraseText: 200
+- inputText: Keep the navigation inside the screen
+- hideKeyboard
+- waitForAnimationToEnd:
+    timeout: 3000
+- assertVisible:
+    id: goal-understanding
+    text: "^Keep the navigation inside the screen$"
+- scrollUntilVisible:
+    element:
+      id: goal-save
+    direction: DOWN
+- extendedWaitUntil:
+    visible:
+      id: goal-save
+      enabled: true
+    timeout: 10000
+- tapOn:
+    id: goal-save
+- scrollUntilVisible:
+    element:
+      id: goal-conflict
+    direction: UP
+- assertVisible:
+    id: goal-conflict
+- scrollUntilVisible:
+    element:
+      id: goal-understanding
+    direction: DOWN
+- assertVisible:
+    id: goal-understanding
+    text: Keep the navigation inside the screen

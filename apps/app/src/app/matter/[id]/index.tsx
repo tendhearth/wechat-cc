@@ -1,8 +1,10 @@
+import { StandingGoalMatter } from '../../../ui/StandingGoalMatter'
+import { useGoalAvailability } from '../../../state/useStandingGoals'
 import { taskDetailLabel } from '../../../view/status'
 import { STATUS_TABLE } from '@wechat-cc/protocol'
 import { rememberReference } from '../../../state/conversation-references'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Redirect, useLocalSearchParams, useRouter } from 'expo-router'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useFocusEffect, Redirect, useLocalSearchParams, useRouter } from 'expo-router'
 import { KeyboardAvoidingView, Platform, Modal, Pressable, ScrollView, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import type { ChatModelViewT, MatterInputT } from '../../../backend/types'
@@ -69,6 +71,21 @@ export default function Matter() {
   const id = Array.isArray(params.id) ? params.id[0] : params.id
   // 打开就拉新:有缓存也重拉详情与概括(旧缓存先摆着,拿到新的再换)。
   const detail = useQuery(`matter:${id}`, l => backend.matter(id, l), { refreshOnMount: true })
+  const capability = useGoalAvailability()
+  const isTask = detail.data?.matter.kind === 'task'
+  const goal = useQuery(`standing-goal:${id}`, () => backend.goals!.read(id), {
+    enabled:!!backend.goals && capability.enabled && capability.online && (isTask || !detail.data), refreshOnMount:true,
+  })
+  useFocusEffect(useCallback(() => {
+    if (!backend.goals || !capability.online) return
+    const refresh = () => {
+      void capability.refresh()
+      if (capability.enabled && (isTask || !detail.data)) void goal.refresh()
+    }
+    refresh()
+    const timer = setInterval(refresh, 15_000)
+    return () => clearInterval(timer)
+  }, [backend, capability.online, capability.enabled, capability.refresh, goal.refresh, isTask, !!detail.data]))
   const chatModel = useQuery('chatModel', () => backend.chatModel(), { refreshOnMount: true })
   useEffect(() => { if (detail.data?.matter.kind === 'task') rememberReference(backend, id) }, [backend, id, detail.data?.matter.kind])
   const localInputs = useMatterInputs(id, detail.data?.inputs ?? NO_INPUTS)
@@ -142,6 +159,8 @@ export default function Matter() {
       <View style={{ paddingHorizontal: space.xl }}><ConnectionNotice /></View>
     </>
   )
+  if (capability.enabled && goal.data?.goal) return <StandingGoalMatter key={id} detail={{...goal.data, goal:goal.data.goal}}
+    online={capability.online} fresh={goal.fresh && !goal.error} refresh={goal.refresh} />
   const ownerChatId = ownerChat.data?.matterId ?? null
   if (detail.data && isOwnerChatMatter(detail.data.matter, ownerChatId)) return <Redirect href="/chat" />
   // 终端会话的那件事(M4c):同一个详情页,按 kind 画终端那一份(最后一句 / 等批准 / 看着它跑 / 说一句,都按会话 id 走)

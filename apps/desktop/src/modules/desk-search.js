@@ -86,6 +86,7 @@ export function createDeskSearch({ call, openProject, openTerminal, openMessage 
     for (const row of rows) {
       if (!row.id) row.id = 'desk-search-task-' + encodeURIComponent(row.dataset.taskId ?? '')
       row.setAttribute('role', 'option')
+      row.tabIndex = -1
       row.setAttribute('aria-selected', String(row.id === active))
     }
     if (!rows.some(row => row.id === active)) active = ''

@@ -11,11 +11,12 @@
  * 返回形状桌面还没用上(`desktop-api.ts` 的 `RESPONSE_SCHEMAS` 键是 string,推不出来),`makeDesktopApi` 先回 unknown。
  * 桌面加一条调用 = 在这里加一行,跑 `bun run gen:routes`。
  */
+import type { StandingGoalDefinition, StandingGoalAction } from './standing-goals'
 import type { LabsRequestT, PlaceMapPinRequestT } from './places'
 import type { CliActivityQuery } from './api'
 import type { NotebookPageQueryT, NotebookPaperT } from './notebook'
 import type { DeclaredRouteKey } from './routes'
-import type { CalendarEnabledRequestT } from './desktop-api'
+import type { CalendarEnabledRequestT, SetupPermissionsRequestRequestT } from './desktop-api'
 import { callSpec, makeApi, t, type CallArgs, type CallRequest, type CallSpec } from './calls'
 
 /** 路由表里 `/v1` 那半的键。 */
@@ -30,8 +31,15 @@ const body = () => ({ body: t<Body>() })
 
 export const DESKTOP_CALLS = {
   model: {
-    get: call('GET /v1/model', { query: t<{ catalog?: '1'; scope?: 'owner'; status?: '1' }>() }),
-    set: call('POST /v1/model', { query: t<{ settings: '1' }>(), body: t<{ provider: string; model: string | null; scope?: 'conversation' | 'owner-provider'; chatId?: string }>() }),
+    get: call('GET /v1/model', { query: t<{ catalog?: '1'; scope?: 'owner'; status?: '1'; provider?: string }>() }),
+    set: call('POST /v1/model', { query: t<{ settings: '1' }>(), body: t<{ provider: string; model: string | null; scope?: 'conversation' | 'owner-provider' | 'provider'; chatId?: string }>() }),
+  },
+  standingGoals: {
+    list: call('GET /v1/standing-goals', {query:t<{cursor?:number; projectId?:string; state?:string}>()}),
+    read: call('GET /v1/standing-goal', {query:t<{id:number;requestId?:string}|{matterId:string}>()}),
+    create: call('POST /v1/standing-goal/create', {body:t<{requestId:string; original:string; definition:StandingGoalDefinition; projectId:string}>()}),
+    update: call('POST /v1/standing-goal/update', {body:t<{id:number; expectedVersion:number; requestId:string; patch:Partial<StandingGoalDefinition>}>()}),
+    control: call('POST /v1/standing-goal/control', {body:t<{id:number; expectedVersion:number; requestId:string; action:StandingGoalAction; roundRequestId?:string; writerExited?:boolean; fingerprint?:string}>()}),
   },
   roster: { get: call('GET /v1/roster') },
   account: {
@@ -79,7 +87,12 @@ export const DESKTOP_CALLS = {
     strike: call('POST /v1/notebook/strike', { body: t<{ id: string; struck: boolean }>() }),
     paper: call('POST /v1/notebook/paper', { body: t<{ paper: NotebookPaperT }>() }),
   },
-  permissions: { pending: call('GET /v1/permissions/pending') },
+  permissions: {
+    pending: call('GET /v1/permissions/pending'),
+    // 设置时的系统权限(屏幕录制 / 文件夹):读状态、叫 daemon 弹授权框
+    setup: call('GET /v1/permissions'),
+    request: call('POST /v1/permissions/request', { body: t<SetupPermissionsRequestRequestT>() }),
+  },
   conversation: {
     events: call('GET /v1/matter/owner-chat/events', {query:t<{since?:number}>()}),
     stop: call('POST /v1/matter/owner-chat/stop', {body:t<{turnId:string}>()}),

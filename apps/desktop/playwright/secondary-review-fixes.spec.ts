@@ -91,18 +91,18 @@ test('phone renew focus is rehomed during replacement without moving a still-val
 })
 
 async function menuFixture(page: Page, shimUrl: string) {
-  await page.route('**/review-menu.html', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body><button id="previous">Previous</button><button id="opener" class="provider-switch">AI 服务</button><button id="next">Next</button><div id="provider-menu" hidden></div><button id="last">Last</button></body></html>' }))
+  await page.route('**/review-menu.html', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body><button id="previous">Previous</button><button id="settings-brain" class="provider-switch">AI 服务</button><button id="next">Next</button><div id="provider-menu" hidden></div><button id="last">Last</button></body></html>' }))
   await page.goto(new URL('/review-menu.html', shimUrl).href)
   await page.evaluate(async () => {
     const { toggleProviderMenu } = await import('/modules/dashboard.js')
-    document.getElementById('opener')!.addEventListener('click', () => {
+    document.getElementById('settings-brain')!.addEventListener('click', () => {
       void toggleProviderMenu({ invokeApi: async () => ({ ok: true, registered: ['claude', 'codex'] }) }, { checks: { provider: { provider: 'claude' } } })
     })
   })
 }
 for (const key of ['Tab', 'Shift+Tab']) test(`portalled service menu ${key} follows the opener's document order`, async ({ page, shimUrl }) => {
   await menuFixture(page, shimUrl)
-  await page.locator('#opener').focus()
+  await page.locator('#settings-brain').focus()
   await page.keyboard.press('Enter')
   await expect(page.locator('#provider-menu button').first()).toBeFocused()
   await page.keyboard.press(key)
@@ -111,12 +111,12 @@ for (const key of ['Tab', 'Shift+Tab']) test(`portalled service menu ${key} foll
 })
 test('keyboard selecting the active service restores entry focus', async ({ page, shimUrl }) => {
   await menuFixture(page, shimUrl)
-  await page.locator('#opener').focus()
+  await page.locator('#settings-brain').focus()
   await page.keyboard.press('Enter')
   await expect(page.locator('#provider-menu [data-provider="claude"]')).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.locator('#provider-menu')).toBeHidden()
-  await expect(page.locator('#opener')).toBeFocused()
+  await expect(page.locator('#settings-brain')).toBeFocused()
 })
 
 test('memory and plugin static copy is concise Chinese while English record data is preserved', async ({ page, shimUrl, shim }) => {

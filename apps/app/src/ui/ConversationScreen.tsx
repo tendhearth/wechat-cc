@@ -1,3 +1,4 @@
+import { StandingGoalWaiting } from './StandingGoalRows'
 import { useOptionalSession } from '../state/session'
 import { useConversationStream } from '../state/useConversationStream'
 import { useCompanion } from '../state/useCompanion'
@@ -226,6 +227,7 @@ export default function Chat() {
           disabled={session.pairingTransition} onPress={() => router.push('/computers')} />
         <PhoneJoinEntry />
       </View> : null}
+      <StandingGoalWaiting />
       <PlacesStrip places={places.places} stale={places.stale} selected={place?.key ?? null} onSelect={p => setPlaceKey(p?.key ?? null)} onOpen={(href, p) => { places.seen(p); router.push(href as never) }} />
       <View style={{ paddingHorizontal: space.xl }}><ConnectionNotice />{backend.mode === 'demo' ? <DemoBanner /> : null}</View>
       {stream?.running&&backend.stopConversation?<Button testID="conversation-stop" kind="secondary" label={t(lang,stopTurn===stream.running.turnId?'progress.stopConfirm':'progress.stop')} onPress={()=>void stopConversation()} />:null}

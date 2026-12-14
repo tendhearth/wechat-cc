@@ -57,6 +57,8 @@ const BOUNDARY: Record<string, string> = {
   defaultBxExec: 'spawns `bx status --json` (execFile + timeout) for the network guard (src/daemon/guard/bx.ts; driven against a stand-in script, never the real bx)',
   defaultProviderProbes: 'reads server.pid / internal-api-info.json and GETs the running daemon\'s /v1/health over loopback (src/cli/cli-status.ts; the real default is driven by cli-status.test.ts \'prints "running"\' with node:fs mocked)',
   defaultCursorSpawnFn: 'spawns the cursor-agent CLI child process for a one-shot cheapEval/strongEval print-mode call (src/adapters/executors/acp/cursor-eval.ts, used from src/adapters/executors/acp/acp-cursor-chat.ts)',
+  defaultLoadScreenCaptureApi: 'dlopens CoreGraphics through the runtime FFI layer for the screen-recording preflight (src/lib/screen-access.ts; screen-access.test.ts drives the real loader, preflight only — it never prompts)',
+  defaultScreenChildSpawn: 'spawns the daemon\'s own CLI (`permissions _probe-screen`) to read screen-recording access in a fresh process (src/daemon/setup-permissions/screen-child.ts; screen-child.test.ts runs the real CLI)',
 }
 
 /** Seams whose default is a plain value or a pure computation — injecting one

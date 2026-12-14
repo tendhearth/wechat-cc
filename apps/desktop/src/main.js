@@ -32,7 +32,7 @@ import { invokeApi, invokeWorkbenchApi } from "./api.js"
 import { mountNotebookMail } from "./modules/notebook-mail.js"
 import { mountNotebook } from "./modules/notebook.js"
 import { V1, v1 } from "./daemon-client.js"
-import { initialMode, restartButtonState, afterScanTarget , showToast, guardLine, guardRowVisible, hasUsableProvider, providerReady } from "./view.js"
+import { initialMode, restartButtonState, afterScanTarget , showToast, dismissDecisionToast, guardLine, guardRowVisible, hasUsableProvider, providerReady } from "./view.js"
 import { createDoctorPoller } from "./doctor-poller.js"
 import { createPresencePoller } from "./presence-poller.js"
 import { createConversationsPoller } from "./conversations-poller.js"
@@ -44,6 +44,7 @@ import {
 import { refreshQr, stopQr } from "./modules/qr.js"
 import { mountPhoneConnect, mountOnboardPhone } from "./modules/phone-connect.js"
 import { mountOnboardTerminal } from "./modules/terminal-hooks.js"
+import { mountOnboardPermissions } from "./modules/onboard-permissions.js"
 import { toggleDecisionDisclosure } from "./modules/decisions.js"
 import { serviceAction, forceKillDaemon } from "./modules/service.js"
 import { renderDashboard, renderRestartButton, setPending, setLastProbe, restartDaemon, stopDaemon, handleAccountRowClick, toggleProviderMenu, toggleUserProviderMenu, closeProviderMenu, checkIncidentsOnPoll, checkFsAccessOnPoll, checkGuardOnPoll, checkBrainHealthOnPoll, loadBrainHealth, runTroubleshoot, runBrainDial, closeTroubleshoot, renderNoBrain, openBrainSetup, saveBrainKey } from "./modules/dashboard.js"
@@ -64,6 +65,7 @@ import { mountMemoryTopics } from './modules/conversation-topics.js'
 import { updateConversationMatters, updateConversationAttention } from './modules/conversation-matters.js'
 import { mountNowHero } from "./modules/now-hero.js"
 import { mountModelSetting } from "./modules/model-setting.js"
+import { mountProviderModelSettings } from "./modules/provider-model-settings.js"
 import { mountNowConnections } from "./modules/now-connections.js"
 import { nowStatusLine } from "./modules/now-home.js"
 import { initA2AAgentsTab, refresh as refreshA2AAgents, deactivateA2AAgentsTab } from "./modules/a2a-agents.js"
@@ -74,7 +76,7 @@ import { initPluginsTab, refresh as refreshPlugins } from "./modules/plugins.js"
 import { initLicense, refreshLicense } from "./modules/license.js"
 import { loadUpdateProbe, applyUpdate } from "./modules/update.js"
 import { mountAccountSetting } from "./modules/account-setting.js"
-import { wireSettingsDrawer, openSettingsDrawer } from "./modules/settings-drawer.js"
+import { wireSettingsDrawer, openSettingsDrawer, openSettingsConnectionChecks } from "./modules/settings-drawer.js"
 import { wireCalendarSetting } from "./modules/calendar-setting.js"
 import { mountHugeicons } from "./modules/icons.js"
 import { pingHealth, fetchDaemonVersion } from "./health-probe.js"
@@ -86,6 +88,7 @@ import { createTaskListReader } from "./modules/task-list-reader.js"
 import { createTaskEntry } from "./modules/task-entry.js"
 import { refreshPostcardAlbum } from "./modules/postcard-album.js"
 import { createDeskSearch } from './modules/desk-search.js'
+import { focusWorkbenchDecision } from "./modules/workbench-permission-focus.js"
 import { initWorkbenchPage, stopWorkbenchPolling, openWorkbenchTask, getViewedWorkbenchTaskId, setWorkbenchDocked } from "./modules/workbench.js"
 import { isCurrentWorkbenchPane } from "./modules/workbench-navigation.js"
 import { createWorkbenchAttentionPoller } from "./modules/workbench-attention.js"
@@ -149,6 +152,7 @@ function searchTerminalDestination(target, hint) {
 
 /** @param {NonNullable<ReturnType<typeof findThing>>} destination @param {SearchTerminal} [terminal] */
 function openThing({place,item,direct}, terminal) {
+  dismissDecisionToast()
   rosterDock?.close()
   if (document.body.dataset.pane !== 'thing') switchPane('thing')
   searchTerminal = terminal
@@ -165,23 +169,34 @@ function openThing({place,item,direct}, terminal) {
 let preserveNavigationFocus = false
 /** @type {(() => void)|undefined} */ let restoreDeskConversation
 
-/** @param {DeskDetail} item */
-async function openDeskDetail(item) {
-  const destination = findThing(item)
+/** @param {DeskDetail} item @param {string} [requestId] @param {string} [recapPlaceKey] */
+async function openDeskDetail(item, requestId, recapPlaceKey) {
+  const place = recapPlaceKey && deskPlaces?.places().find(p => p.key === recapPlaceKey && p.recap?.sessionId === item.id)
+  const source = place && thingThread?.terminalSource(place,item.id)
+  if (recapPlaceKey && !source) return
+  const destination = place && source ? {place,item:source} : findThing(item)
   if (destination) {
     openThing(destination)
     document.getElementById('thing-name')?.focus({preventScroll:true})
+    if (requestId) thingThread?.focusDecision(requestId)
     recordDeskNavigation?.()
     return
   }
+  dismissDecisionToast()
   if (document.body.dataset.pane === 'thing') switchPane('overview')
-  if (await rosterDock?.open(item)) recordDeskNavigation?.()
+  if (await rosterDock?.open(item.kind === 'terminal' && requestId ? { ...item, requestId } : item)) {
+    if (requestId && item.kind === 'matter' && getViewedWorkbenchTaskId() === item.id) {
+      const workbench = document.getElementById('conversation-matter-layer')
+      if (workbench) focusWorkbenchDecision(workbench, item.id, requestId)
+    }
+    recordDeskNavigation?.()
+  }
 }
 
-/** @param {string} id */
-async function openDeskTask(id) {
+/** @param {string} id @param {boolean} [standingGoal] */
+async function openDeskTask(id, standingGoal = false) {
   switchPane('workbench')
-  await openWorkbenchTask(id)
+  await openWorkbenchTask(id,standingGoal)
   if (document.body.dataset.pane === 'workbench' && getViewedWorkbenchTaskId() === id) recordDeskNavigation?.()
 }
 
@@ -311,11 +326,29 @@ const connectionDetails = document.querySelector('details.cc-home-details')
 const statusButton = document.getElementById('desk-cc-status')
 const globalModelHost = document.getElementById('model-setting')
 const ownerModelHost = document.getElementById('owner-model-setting')
+const providerModelsHost = document.getElementById('provider-model-settings')
 const isSettingsOpen = () => !!document.getElementById('settings-drawer')?.classList.contains('is-open')
+/** @type {string|undefined} */ let defaultModelProvider
 const modelSetting = globalModelHost && mountModelSetting({ host: globalModelHost, call: invokeWorkbenchApi, isOpen: isSettingsOpen,
-  onSaved: () => { void nowConnections?.refresh(); void ownerModelSetting?.refresh(ownerModelProvider) } })
+  onLoaded: data => {
+    defaultModelProvider = data.provider
+    providerModels?.update(data.providers ?? [])
+  },
+  onSaved: provider => {
+    providerModels?.refresh(provider)
+    void nowConnections?.refresh()
+    void ownerModelSetting?.refresh(ownerModelProvider)
+  } })
 const ownerModelSetting = ownerModelHost && mountModelSetting({ host: ownerModelHost, call: invokeWorkbenchApi, owner: true, isOpen: isSettingsOpen,
   onSaved: () => { void nowConnections?.refresh() } })
+const providerModels = providerModelsHost instanceof HTMLDetailsElement ? mountProviderModelSettings({
+  host: providerModelsHost, call: invokeWorkbenchApi, isOpen: isSettingsOpen,
+  onSaved: provider => {
+    if (provider === defaultModelProvider) void modelSetting?.refresh()
+    void nowConnections?.refresh()
+    void ownerModelSetting?.refresh(ownerModelProvider)
+  },
+}) : null
 /** @type {string|undefined} */ let ownerModelProvider
 /** @type {string|undefined} */ let openingModelProvider
 /** @type {HTMLElement|null} */ let connectionsOpener = null
@@ -329,8 +362,6 @@ const nowConnections = nowConnectionsHost ? mountNowConnections({
     if (connectionDetails instanceof HTMLDetailsElement) connectionDetails.open = false
     openingModelProvider = provider
     openSettingsDrawer()
-    ownerModelHost?.scrollIntoView({ block: 'nearest' })
-    ownerModelHost?.focus()
   },
   modelName: (provider, id) => {
     const ownerName = ownerModelSetting?.modelName(provider, id)
@@ -491,10 +522,11 @@ const deps = {
   invokeWorkbenchApi,
   preserveNavigationFocus: () => preserveNavigationFocus,
   onTaskNavigation: () => recordDeskNavigation?.(),
+  onOpenConnectionChecks: openSettingsConnectionChecks,
   deskSearch,
-  onOpenSearchTask: (/** @type {string} */ id) => {
+  onOpenSearchTask: (/** @type {string} */ id, standingGoal = false) => {
     recordDeskNavigation?.()
-    return openDeskTask(id)
+    return openDeskTask(id,standingGoal)
   },
   onMatterViewed: (/** @type {import('./modules/workbench.js').Task} */ task) => { addConversationMatter(task.id,task.title); updateConversationMatters([task]) },
   onOpenMatter: (/** @type {string} */ id) => openDeskDetail({kind:'matter',id}),
@@ -684,10 +716,13 @@ function setMode(mode) {
 /** @type {ReturnType<typeof mountOnboardPhone> | null} */ let onboardPhone = null
 // 同一步里可选的「接上终端里的 Claude Code / Codex」(2026-10-14):同样只在这一步且 daemon 活着时去问。
 /** @type {ReturnType<typeof mountOnboardTerminal> | null} */ let onboardTerminal = null
+// 同一步里的「系统权限」(2026-12-08):屏幕录制 / 文件夹只在设置时要一次,由后台的 Tendhearth CC 自己弹框。
+/** @type {ReturnType<typeof mountOnboardPermissions> | null} */ let onboardPermissions = null
 function syncOnboardPhone(report = doctorPoller.current) {
   const active = document.documentElement.dataset.mode === "wizard" && !!document.getElementById("screen-service")?.classList.contains("active")
   onboardPhone?.sync({ active, alive: !!report?.checks?.daemon?.alive })
   onboardTerminal?.sync({ active, alive: !!report?.checks?.daemon?.alive })
+  onboardPermissions?.sync({ active, alive: !!report?.checks?.daemon?.alive })
 }
 
 /** @param {string} name */
@@ -903,6 +938,7 @@ function reflectWorkbenchSearchRole() {
 
 /** @param {string} name @param {string} [notebookDay] */
 function switchPane(name, notebookDay) {
+  dismissDecisionToast()
   const searchRequested = name === 'all' || name === 'together'
   if(searchRequested)name='workbench'
   const focusConversation = name === "converse" || name === 'chat'
@@ -1091,6 +1127,12 @@ function wireEvents() {
   })
   const onboardTerminalHost = document.getElementById("onboard-terminal")
   if (onboardTerminalHost) onboardTerminal = mountOnboardTerminal({ host: onboardTerminalHost, call: (method, path, body) => invokeWorkbenchApi(method, path, body) })
+  const onboardPermissionsHost = document.getElementById("onboard-permissions")
+  if (onboardPermissionsHost) onboardPermissions = mountOnboardPermissions({
+    host: onboardPermissionsHost,
+    call: (method, path, body) => invokeWorkbenchApi(method, path, body),
+    openUrl: url => { void Promise.resolve(invoke("open_url", { url })).catch(() => {}) },
+  })
 
   // 大脑卡交互:测试连接(唯一的真实拨号入口)/ 接入表单 / 复制命令 / 保存 key / 重启
   document.getElementById("brain-selfcheck")?.addEventListener("click", () => {
@@ -1287,7 +1329,15 @@ function wireEvents() {
       ownerModelProvider = openingModelProvider
       openingModelProvider = undefined
       void modelSetting?.refresh()
-      void ownerModelSetting?.refresh(ownerModelProvider)
+      providerModels?.refresh()
+      const ownerRead = ownerModelSetting?.refresh(ownerModelProvider)
+      if (ownerModelProvider && ownerModelHost) {
+        ownerModelHost.scrollIntoView({ block: 'nearest' })
+        ownerModelHost.focus()
+        void ownerRead?.then(ready => {
+          if (ready && document.activeElement === ownerModelHost) void ownerModelSetting?.open()
+        })
+      }
       void refreshGuardStatus()
       void refreshCalendarSetting()
       if (refreshAccountSetting) void refreshAccountSetting()
@@ -1625,20 +1675,13 @@ function wireEvents() {
     toggleUserProviderMenu(deps, btn, doctorPoller.current)
   })
 
-  // Provider-switch dropdown. The .provider-switch button lives inside
-  // #accounts-current which is re-rendered on every doctor poll, so we
-  // use event delegation on its container (2026-10-01 起在「连接与设置」抽屉的「连接」段)。
-  // Escape-key and outside-click are handled inside toggleProviderMenu itself.
-  document.querySelector('#settings-drawer .drawer-connection')?.addEventListener("click", ev => {
-    const target = ev.target instanceof HTMLElement ? ev.target : null
-    const addSubUser = target?.closest("[data-action='add-sub-user']")
-    if (addSubUser) {
-      setMode("wizard")
-      showStep("wechat")
-      return
-    }
-    const btn = target?.closest("#accounts-current .provider-switch")
-    if (!btn) return
+  document.getElementById("accounts-body")?.addEventListener("click", ev => {
+    if (!(ev.target instanceof HTMLElement) || !ev.target.closest("[data-action='add-sub-user']")) return
+    setMode("wizard")
+    showStep("wechat")
+  })
+
+  document.getElementById("settings-brain")?.addEventListener("click", ev => {
     ev.stopPropagation()
     toggleProviderMenu(deps, doctorPoller.current)
   })
@@ -2034,7 +2077,7 @@ function mountDeskHistory(strip, signal) {
       }
       const next = strip.places().find(p => p.key === place)
       if (!next) return false
-      const item = detail && thingThread?.find(next,detail)
+      const item = detail?.kind === 'terminal' ? thingThread?.terminalSource(next,detail.id) : detail && thingThread?.find(next,detail)
       if (detail && !item) return false
       thingThread?.forgetView(next.key)
       if (item) openThing({place:next,item})
@@ -2150,7 +2193,7 @@ function mountDeskHistory(strip, signal) {
     }, { signal })
   }
   document.addEventListener('keydown', event => {
-    if (!available()) return
+    if (!available() || (event.key === 'Escape' && isSettingsOpen())) return
     if (!event.defaultPrevented && !event.isComposing && event.keyCode !== 229) {
       const shortcut = !event.altKey && !event.shiftKey && event.metaKey === mac && event.ctrlKey === !mac
         && event.key.toLowerCase() === 'k'
@@ -2392,7 +2435,7 @@ async function boot() {
         recordDeskNavigation?.()
       }
       const result = item.kind === 'terminal'
-        ? await openConversationTerminal(invokeWorkbenchApi, item.id, close)
+        ? await openConversationTerminal(invokeWorkbenchApi, item.id, close, item.requestId)
         : await openConversationWork(invokeWorkbenchApi, item.id, async id => {
           switchPane('workbench')
           await openWorkbenchTask(id)
@@ -2400,7 +2443,7 @@ async function boot() {
         }, close)
       if (typeof result !== 'function') return result === true
       if (closed) return false
-      expandedDetail = item
+      expandedDetail = { kind: item.kind, id: item.id }
       disposeExpandedDetail = /** @type {() => void} */ (result)
       return true
     }})
@@ -2440,7 +2483,7 @@ async function boot() {
         if (document.body.dataset.pane !== 'thing') { rosterDock?.close(); switchPane('thing') }
         thingThread?.open(place)
       },
-      onOpen:target=>target.kind==='terminal'?deps.onOpenTerminal(target.id):deps.onOpenMatter(target.id),
+      onOpen:({kind,id,requestId,recapPlaceKey})=>openDeskDetail({kind,id},requestId,recapPlaceKey),
       // 左栏和收起按钮共用 CC 的等待计数。
       onPlaces:places=>{
         updateConversationPlaces(places)
@@ -2459,7 +2502,7 @@ async function boot() {
     if (threadRoot && matterLayer instanceof HTMLElement) {
       const original = document.createComment('工作台详情原位')
       matterLayer.before(original)
-      thingThread = mountThingThread({root:threadRoot,call:invokeWorkbenchApi,focusEnabled:!mock,
+      thingThread = mountThingThread({root:threadRoot,call:invokeWorkbenchApi,focusEnabled:!mock,onDelegate:deps.onDelegate,
         openTask:async (id,host)=>{
           rosterDock?.close()
           host.append(matterLayer)

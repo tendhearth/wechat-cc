@@ -14,6 +14,7 @@ import {
   PhoneJoinsSnapshot, HomeTopic, ApprovalsTopic, AgentsTopic, MatterTopic, TopicsSnapshot, Matter,
   type ClientOpts, type ProtocolClient, type ProtocolSocket, type PhoneTransport,
 } from '@wechat-cc/protocol'
+import type { GoalBackend } from './types'
 import { resolvePhoneJoin } from '../account/join-approval'
 import { INITIAL_CONNECTION, reduceConnection, type ConnEvent } from '../net/connection'
 import { mapPhoneError, transportErrorCode } from '../net/errors'
@@ -221,6 +222,35 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     return phone.data
   }
   const api = makePhoneApi(send)
+  let capability: ReturnType<typeof api.places.get> | undefined
+  const places = () => capability ??= api.places.get().finally(() => { capability = undefined })
+  // Recheck before dispatch, including revalidation of old query slots on reconnect.
+  const goalOnly = async <T>(run: () => Promise<T>): Promise<T> => {
+    if (!(await places()).standingGoals) throw new BackendError('standing_goals_off')
+    return run()
+  }
+  const goals: GoalBackend = {
+    list: query => goalOnly(() => api.goals.list({query})),
+    async read(matterId) {
+      try { return await goalOnly(() => api.goals.read({query:{matterId}})) }
+      catch (error) {
+        if (error instanceof BackendError && error.code === 'not_found') return {goal:null}
+        throw error
+      }
+    },
+    draft: (original, projectId) => goalOnly(() => api.goals.draft({body:{original, projectId}, retry:false})),
+    write: attempt => goalOnly(async () => {
+      switch (attempt.kind) {
+        case 'create': return (await api.goals.create({body:attempt.body, retry:false})).goal
+        case 'update': return (await api.goals.update({body:attempt.body, retry:false})).goal
+        case 'control': return (await api.goals.control({body:attempt.body, retry:false})).goal
+        case 'decide': return (await api.goals.decide({body:attempt.body, retry:false})).goal
+      }
+    }),
+    receipt: attempt => goalOnly(async () => (await api.goals.read({query:{
+      id: attempt.kind === 'create' ? undefined : attempt.body.id, requestId: attempt.body.requestId,
+    }})).goal),
+  }
   // 已配对设备走共同路由。目前 PHONE_CALLS 还没有本子的声明。
   async function notebookResult<T>(call: WireCall, schema: { safeParse(input: unknown): { success: true; data: T } | { success: false } }): Promise<T> {
     const { json } = await requestJson(() => call)
@@ -239,6 +269,7 @@ export function makeLiveBackend(d: LiveDeps): Backend {
 
   const backend: Backend = {
     mode: 'live',
+    goals,
     connection: () => conn,
     onConnection(cb) { connLs.add(cb); cb(conn); return () => { connLs.delete(cb) } },
     subscribe<T>(topic: Topic, cb: (data: T) => void): Unsubscribe {
@@ -267,7 +298,7 @@ export function makeLiveBackend(d: LiveDeps): Backend {
       return at === gen && connection().epoch === epoch ? result : 'unavailable'
     },
     async roster(_signal) { return api.roster.get() },
-    async places(_signal) { return api.places.get() },
+    places,
     async placeSeen(key) { await api.places.seen({ body: { key } }) },
     async topics(p) { return api.topics.list({ query: p }) },
     async topicDetail(p) { return api.topics.detail({ query: p }) },

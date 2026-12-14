@@ -113,8 +113,14 @@ appId: com.tendhearth.app
     element:
       id: settings-language-toggle
     direction: DOWN
+    centerElement: true
 - tapOn:
     id: settings-language-toggle
+# 选项在开关下方就地展开，开关可见时选项可能还在屏幕外。
+- scrollUntilVisible:
+    element:
+      id: settings-language-en
+    direction: DOWN
 - tapOn:
     id: settings-language-en
 - assertVisible: "Settings"
@@ -132,6 +138,10 @@ appId: com.tendhearth.app
     direction: DOWN
 - tapOn:
     id: settings-privacy-toggle
+- scrollUntilVisible:
+    element:
+      id: settings-privacy
+    direction: DOWN
 - assertVisible:
     id: settings-privacy
 - scrollUntilVisible:

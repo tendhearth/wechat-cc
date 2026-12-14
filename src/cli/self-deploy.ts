@@ -683,7 +683,7 @@ function checkSigningRequired(plan: SelfDeployPlan, deps: SelfDeployDeps): SelfD
   return { name: 'signing', ok: false, detail: `${plan.appPath} is Developer ID signed (team ${team}) but this deploy would not sign the sidecar — an ad-hoc sidecar in a sealed app gets the daemon stuck on a TCC prompt. Fix the signing identity / entitlements, or pass --allow-unsigned.` }
 }
 
-function stageBinary(deps: SelfDeployDeps, source: string, tmpPath: string): void {
+export function stageBinary(deps: SelfDeployDeps, source: string, tmpPath: string): void {
   deps.fs.copyFile(source, tmpPath)
   deps.fs.chmod(tmpPath, 0o755)
 }
@@ -709,7 +709,7 @@ const CODESIGN_TIMEOUT_MS = 60_000
 const SIGNED_PROBE_TIMEOUT_MS = 30_000
 
 /** codesign the staged sidecar, then prove it still runs (`--version`). */
-function signSidecar(plan: SelfDeployPlan, deps: SelfDeployDeps): SelfDeployStep {
+export function signSidecar(plan: SelfDeployPlan, deps: SelfDeployDeps, onVersion?: (version: string) => void): SelfDeployStep {
   const { identity, identityHash, entitlementsPath } = plan.signing!
   const r = deps.spawnSync('codesign', [
     '--force', '--sign', identityHash, '--options', 'runtime',
@@ -718,11 +718,12 @@ function signSidecar(plan: SelfDeployPlan, deps: SelfDeployDeps): SelfDeployStep
   if (r.status !== 0) return { name: 'sign', ok: false, detail: `codesign exited ${r.status ?? 'null'}: ${(r.stderr || r.stdout).trim()}` }
   const probe = deps.spawnSync(plan.tmpPath, ['--version'], { timeoutMs: SIGNED_PROBE_TIMEOUT_MS, windowsHide: true })
   if (probe.status !== 0) return { name: 'sign', ok: false, detail: `signed binary fails --version (exit ${probe.status ?? `null — killed or timed out after ${SIGNED_PROBE_TIMEOUT_MS / 1000}s`}): ${(probe.stderr || probe.stdout).trim()}` }
+  onVersion?.(probe.stdout.trim())
   return { name: 'sign', ok: true, detail: identity }
 }
 
 /** 每个库:拷到 `<目标>.new` → 签名(有身份 ⇒ Developer ID + runtime;没有 ⇒ ad-hoc)→ rename(新 inode,同 sidecar)。 */
-function stageCompanions(plan: SelfDeployPlan, deps: SelfDeployDeps) {
+export function stageCompanions(plan: SelfDeployPlan, deps: SelfDeployDeps) {
   const staged: Array<{ tmp: string; to: string }> = []
   const problems: string[] = []
   for (const { from, to } of plan.companions ?? []) {
@@ -743,12 +744,13 @@ function stageCompanions(plan: SelfDeployPlan, deps: SelfDeployDeps) {
   }
   return {
     discard() { for (const { tmp } of staged) deps.fs.unlink(tmp) },
-    install(): SelfDeployStep {
+    install(strict = false): SelfDeployStep {
       const installed: string[] = []
       for (const { tmp, to } of staged) {
         try { deps.fs.rename(tmp, to); installed.push(basename(to)) }
         catch (err) { deps.fs.unlink(tmp); problems.push(`${basename(to)}: ${errMsg(err)}`) }
       }
+      if (strict && problems.length) return { name: 'native', ok: false, detail: problems.join('、') }
       if (problems.length) deps.log(`native libraries not installed (knowledge embedding falls back): ${problems.join('; ')}`)
       return { name: 'native', ok: true, detail: problems.length ? `partial: ${problems.join('; ')}` : installed.length ? installed.join(', ') : 'none built' }
     },
@@ -756,7 +758,7 @@ function stageCompanions(plan: SelfDeployPlan, deps: SelfDeployDeps) {
 }
 
 /** Re-sign the .app bundle (main binary + resource seal). No `--deep`: nested binaries carry their own signatures. */
-function sealApp(signing: SelfDeploySigning, deps: SelfDeployDeps): SelfDeployStep {
+export function sealApp(signing: SelfDeploySigning, deps: SelfDeployDeps): SelfDeployStep {
   const r = deps.spawnSync('codesign', [
     '--force', '--sign', signing.identityHash, '--options', 'runtime',
     '--entitlements', signing.entitlementsPath, signing.appPath,
@@ -765,7 +767,7 @@ function sealApp(signing: SelfDeploySigning, deps: SelfDeployDeps): SelfDeploySt
   return { name: 'seal', ok: true }
 }
 
-function kickstart(deps: SelfDeployDeps, plan: SelfDeployPlan, reason: string): SelfDeployStep {
+export function kickstart(deps: SelfDeployDeps, plan: SelfDeployPlan, reason: string): SelfDeployStep {
   // 先留「计划内重启」纸条再 kickstart:部署/回滚是维护者故意的,新 daemon
   // 开机读到它就不在微信里播报(daemon/notify-startup.ts)。状态目录就是
   // internal-api-info.json 所在的目录。用 node 的 dirname 而不是 posixDirname:
@@ -810,7 +812,7 @@ interface HealthPlugins {
   pointer_broken: boolean
 }
 
-async function waitForHealth(plan: SelfDeployPlan, deps: SelfDeployDeps, sinceMs: number, timeoutMs: number, expectedVersion: string): Promise<HealthGate> {
+export async function waitForHealth(plan: SelfDeployPlan, deps: SelfDeployDeps, sinceMs: number, timeoutMs: number, expectedVersion: string, strictVersion = false): Promise<HealthGate> {
   const deadline = deps.now() + timeoutMs
   for (;;) {
     const mtime = deps.fs.mtimeMs(plan.infoPath)
@@ -856,6 +858,9 @@ async function waitForHealth(plan: SelfDeployPlan, deps: SelfDeployDeps, sinceMs
             // 源码跑出来的产物 sha 是 'dev',那种情况下不比 —— 比了永远不相等。
             const shaBad = !!wantSha && wantSha !== 'dev' && !!head && head !== wantSha
             const seen = `${cliVersion ?? '?'}${head ? ` (${head})` : ''}`
+            if (strictVersion && seen !== expectedVersion) {
+              return { step: { name: 'health', ok: false, detail: `期望 ${expectedVersion}，实际 ${seen}` } }
+            }
             const step = { name: 'health', ok: true, detail: versionBad || shaBad ? `version mismatch: preflight=${expectedVersion} health=${seen}` : seen }
             return { step, ...(body.plugins ? { plugins: body.plugins } : {}), ...(body.polling ? { polling: body.polling } : {}) }
           }
@@ -890,12 +895,12 @@ function ensurePluginsSource(src: { stateDir: string; candidates: string[] }): S
  * explicitly enabled — was not even discovered, or the registered source holds
  * nothing any more.
  */
-function judgePolling(p: HealthPolling): SelfDeployStep {
+export function judgePolling(p: HealthPolling): SelfDeployStep {
   if (p.started < p.eligible) return { name: 'polling', ok: false, detail: `only ${p.started} of ${p.eligible} account poll loop(s) started — this build would not receive WeChat messages` }
   return { name: 'polling', ok: true, detail: p.eligible === 0 ? 'no account to poll at boot (none bound, or all multi-device standby)' : `${p.started}/${p.eligible} account poll loop(s) started` }
 }
 
-function judgePlugins(p: HealthPlugins): SelfDeployStep {
+export function judgePlugins(p: HealthPlugins): SelfDeployStep {
   const from = p.via ? `via ${p.via}` : 'no bundled plugins dir'
   const problems: string[] = []
   if (p.pointer_broken) problems.push('registered plugins source holds no plugins any more')
@@ -932,7 +937,7 @@ async function performRollback(plan: SelfDeployPlan, deps: SelfDeployDeps, expec
   return { steps, rolledBack: true, healthy: health.ok }
 }
 
-function collectDiagnostics(deps: SelfDeployDeps, plan: SelfDeployPlan): string {
+export function collectDiagnostics(deps: SelfDeployDeps, plan: SelfDeployPlan): string {
   const printed = deps.spawnSync('launchctl', ['print', plan.serviceTarget], { timeoutMs: 5000, windowsHide: true })
   const relevant = (printed.stdout || '')
     .split('\n')

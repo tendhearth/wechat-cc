@@ -101,9 +101,12 @@ describe('从路由表推出来的名单与改造前快照逐条一致', () => {
     const APPROVED_ADDITIONS: Record<'operator' | 'federation' | 'selftest' | 'link', string[]> = { operator: [
       // 主人 2026-11-16 授权桌面一键接入：只新增元数据/白名单计划，终端仍由原生打开；不开放 phone/link/session。
       'GET /v1/llm/setup', 'POST /v1/llm/setup',
+      // 持续目标第 1 步(2026-11-30):主人可在本机桌面查看和控制；第二步加已配对 App，链接与模型会话仍无权访问。
+      'GET /v1/standing-goals', 'GET /v1/standing-goal', 'POST /v1/standing-goal/create', 'POST /v1/standing-goal/update', 'POST /v1/standing-goal/control',
       'GET /v1/roster', // 名单只给 operator 与配对设备。
       'GET /v1/settings/recap', 'POST /v1/settings/recap', // 桌面偏好。
       'GET /v1/calendar/status', 'POST /v1/calendar/enabled', // 桌面日历偏好。
+      'GET /v1/permissions', 'POST /v1/permissions/request', // 设置时的系统权限(屏幕录制 / 文件夹,2026-12-08):只给本机 operator,会话令牌一律不行。
       // Tendhearth 账号 B 步:邮箱和设备确认码只给本机 operator,手机和聊天会话都不开放。
       'GET /v1/account/phone-joins', 'POST /v1/account/phone-joins/resolve', // C1b:核对码与拍板只给本机 operator。
       'GET /v1/account', 'POST /v1/account/login', 'POST /v1/account/login/cancel', 'POST /v1/account/join', 'POST /v1/account/logout',

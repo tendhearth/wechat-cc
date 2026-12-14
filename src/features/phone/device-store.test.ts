@@ -154,3 +154,21 @@ describe('makeDeviceCredentials', () => {
     expect(creds.list()).toEqual([])
   })
 })
+
+it('binds existing and new paired devices to the owner without transferring them when the owner changes', () => {
+  const d = mkdtempSync(join(tmpdir(), 'paired-owner-'))
+  try {
+    const old = makeDeviceStore(d).pair()!
+    let owner = 'first-owner'
+    const live = makeDeviceStore(d, Date.now, () => owner)
+    expect(live.belongsTo(old.id, owner)).toBe(true)
+    const paired = live.pair()!
+    expect(live.belongsTo(paired.id, owner)).toBe(true)
+    owner = 'second-owner'
+    expect(live.belongsTo(old.id, owner)).toBe(false)
+    expect(live.belongsTo(paired.id, owner)).toBe(false)
+    expect(live.belongsTo(live.pair()!.id, owner)).toBe(true)
+    live.revoke(old.id)
+    expect(live.belongsTo(old.id, 'first-owner')).toBe(false)
+  } finally { removeTempDir(d) }
+})

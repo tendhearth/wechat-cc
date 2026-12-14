@@ -23,6 +23,7 @@
 .now-connections .nc-overview-label { flex: 0 0 5em; font-size: var(--th-size-caption); color: var(--th-ink-soft); }
 .now-connections .nc-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .now-connections .nc-computer .nc-detail { flex: none; }
+.now-connections .nc-computer .dot { flex: none; }
 .now-connections .nc-link { flex: none; border: 0; background: transparent; color: var(--th-accent); font: inherit; cursor: pointer; padding: 3px var(--th-space-xs); }
 .now-connections .nc-link:hover { text-decoration: underline; }
 .now-connections .nc-link:focus-visible { outline: 2px solid var(--th-accent); }

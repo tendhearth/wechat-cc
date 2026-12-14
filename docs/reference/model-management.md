@@ -15,7 +15,7 @@
 | `gemini` | 自跑循环,`@google/genai` | API key(`GEMINI_API_KEY`) | **deprecated**(2026-09-27):被 agy 取代,保留给已配 key 的用户,不加功能 |
 | `agy` | 外挂 Antigravity CLI | 订阅(Google AI Pro) | 订阅版 Gemini;所有对话共用一把钥匙,guest 不可用;真 `--conversation` resume |
 
-## 三个入口
+## 操作入口
 
 1. **提示词身份行**:每轮系统提示写「你是 <provider>(当前模型 <model>)」,问「你是哪个模型」如实答,零工具零权限。
 2. **微信 `/set` 与斜杠**(`src/daemon/mode-commands.ts`):
@@ -25,6 +25,8 @@
    - `/api list`(拉网关 `GET {base}/models`,主人主动触发才拨,60s 缓存)、`/api <别名|模型>`(只对本对话)、`/api alias ds=DeepSeek` / `/api unalias ds`、裸 `/api` 回全局默认;
    - `/cc <model>` 等按对话钉模型,同时忘掉该对话在这家的会话存档,下一句按新模型冷启动。
 3. **面板「模型与后端」**(`/set` 图形面板,`src/features/phone/settings-panel*.ts`):六家一行(注册 / 体检缓存 / 模型 / 未接入提示)、自配 API 表单(地址 / 默认模型 / key —— key 走 `llm-keys.ts`,不进日志)、短名增删、后台评估下拉。面板**绝不主动外呼体检**(封号红线)。
+
+4. **桌面设置「CC 用什么」**：「默认大脑」和「默认模型」用于日常设置，展开「各服务的默认模型」后可逐家调整已接入的服务。Claude、Codex 和 Antigravity CLI 提供可选列表，其余支持手填模型 ID。各服务的默认模型独立保存。当前对话固定的模型仍在「对话模型」里设置。
 
 ## bot 自己能换
 

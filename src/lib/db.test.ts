@@ -1788,3 +1788,31 @@ it('v127 replays v126 write IDs into deletion sync without touching surviving en
     expect(db.query('SELECT id, body FROM notebook_entries').all()).toEqual([{ id: 'survivor', body: 'present' }])
   } finally { db.close() }
 })
+
+it('v128 adds empty standing goals without promoting existing matters', () => {
+  const db = migratedTo(127)
+  try {
+    db.query("INSERT INTO matters(id,kind,title,owner_chat_id,created_at,updated_at) VALUES('deadbeef','task','旧事项','owner',1,2)").run()
+    runMigrations(db,migrations)
+    expect(db.query('SELECT id,title FROM matters WHERE id=?').get('deadbeef')).toEqual({id:'deadbeef',title:'旧事项'})
+    expect(db.query('SELECT * FROM standing_goals').all()).toEqual([])
+    expect(db.query('SELECT * FROM standing_goal_rounds').all()).toEqual([])
+    expect(db.query('PRAGMA foreign_key_check').all()).toEqual([])
+  } finally { db.close() }
+})
+
+it('v129 preserves existing goal rounds without giving them a pending request or grant', () => {
+  const db = migratedTo(128)
+  try {
+    db.exec(`INSERT INTO matters(id,kind,title,owner_chat_id,created_at,updated_at) VALUES('cafefeed','task','旧目标','owner',1,2);
+      INSERT INTO standing_goals(id,matter_id,owner,source,original,definition,project_id,project_path,time_zone,next_at,updated_at)
+      VALUES(1,'cafefeed','owner','desktop','改首页','{}','repo','/repo','UTC',0,0);
+      INSERT INTO standing_goal_rounds(request_id,goal_id,version,sequence,day,machine_day,reserved_ms,started_at,settled_at,outcome,receipt)
+      VALUES('old-round',1,1,1,'2026-11-30','2026-11-30',1,1,2,'decision','old receipt');`)
+    runMigrations(db,migrations)
+    migrations[128]!(db)
+    expect(db.query('SELECT request_id,receipt,decision,approved_version,consumed_by FROM standing_goal_rounds').all()).toEqual([
+      {request_id:'old-round',receipt:'old receipt',decision:null,approved_version:null,consumed_by:null},
+    ])
+  } finally { db.close() }
+})

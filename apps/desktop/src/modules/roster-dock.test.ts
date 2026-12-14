@@ -121,7 +121,7 @@ it('终端事项也按事保留直通草稿，⌘2 聚焦终端说话框',async(
  let input=document.querySelector('[data-terminal-input]') as HTMLTextAreaElement
  input.value='终端草稿';dock!.close();await dock!.open({kind:'matter',id:'old'})
  input=document.querySelector('[data-terminal-input]') as HTMLTextAreaElement
- expect(input.value).toBe('终端草稿');expect(input.placeholder).toBe('对 Codex 说…')
+ expect(input.value).toBe('终端草稿');expect(input.labels?.[0]?.textContent).toBe('对 Codex 说')
  document.dispatchEvent(new KeyboardEvent('keydown',{key:'2',metaKey:true,bubbles:true}))
  expect(document.activeElement).toBe(input)
 })

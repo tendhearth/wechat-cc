@@ -27,7 +27,7 @@ export const PLACES_WINDOW_MS = 30 * 24 * 3_600_000
 export interface PlacesReaderDeps {
   roster: RosterReaderDeps
   mapWorkbench?: RosterReaderDeps['workbench']
-  firstTerminalMessage?: (matterId: string) => string | undefined
+  firstTerminalMessage?: (matterId: string, sessionId: string, agent: string) => string | undefined
   store: PlacesStore
   labs?: ReturnType<typeof makeLabsSettings>
   outlines?: PlaceOutlineDeps
@@ -35,6 +35,7 @@ export interface PlacesReaderDeps {
   noteDesktopSeen?: (id: string) => void
   mapTopics?: { db: Db; owner: () => string | null; makeResolver: MapTopicResolver }
   opinion?: (requestId: string) => PlaceOpinionT | undefined
+  terminalRequestId?: (sessionId: string) => string | null
   root?: (path: string | null | undefined) => string | null
 }
 
@@ -64,13 +65,14 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
   const placeMapEnabled = () => deps.labs?.placeMapEnabled() ?? false
   const root = deps.root ?? makeProjectRoot()
   const titles = new Map<string, string>()
-  function sessionTitle(matterId: string) {
-    const cached = titles.get(matterId)
+  function sessionTitle(matterId: string, sessionId: string, agent: string) {
+    const key = JSON.stringify([matterId, sessionId, agent])
+    const cached = titles.get(key)
     if (cached) return cached
-    const text = deps.firstTerminalMessage?.(matterId)?.trim().replace(/\s+/gu, ' ')
+    const text = deps.firstTerminalMessage?.(matterId, sessionId, agent)?.trim().replace(/\s+/gu, ' ')
     if (!text) return undefined
     const title = Array.from(text).slice(0, 60).join('')
-    titles.set(matterId, title)
+    titles.set(key, title)
     if (titles.size > 500) {
       const oldest = titles.keys().next()
       if (!oldest.done) titles.delete(oldest.value)
@@ -146,7 +148,7 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
           .sort((a, b) => rank(a) - rank(b)
             || (rank(a) === 1 ? b.createdAt - a.createdAt : b.updatedAt - a.updatedAt) || byId(a, b))
           .map(({ createdAt: _createdAt, ...session }) => {
-            const title = session.matterId && sessionTitle(session.matterId)
+            const title = session.matterId && sessionTitle(session.matterId, session.sessionId, session.agent)
             return title ? { ...session, title } : session
           })
       }
@@ -241,11 +243,14 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
       for (const place of places) {
         const id = heads.get(place.key)
         const recap = id && recaps?.read(id)
-        if (recap) place.recap = recap
+        if (recap) place.recap = { ...recap, sessionId: id }
         const waiting = place.waiting
         if (waiting?.requestId) Object.assign(waiting, deps.opinion?.(waiting.requestId))
         if (!waiting) continue
         const pending = waiting.kind === 'terminal' && waiting.sessionId ? waitingSources.sessions.get(waiting.sessionId)?.pending : undefined
+        const terminalRequestId = scope === 'operator' && pending && waiting.sessionId
+          ? deps.terminalRequestId?.(waiting.sessionId) : null
+        if (terminalRequestId) waiting.requestId = terminalRequestId
         if (typeof pending?.tool === 'string' && permissionToolAction(pending.tool, 'zh-Hans')) {
           place.line = waiting.summary = permissionWaitingTitle(PermissionDisplaySchema.safeParse(pending.display).data, pending.tool, pending.summary, 'zh-Hans')
         }

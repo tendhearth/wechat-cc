@@ -30,7 +30,10 @@ import { normalizeUserName } from '../../lib/user-name'
 import type { Mode } from '../../domain/conversation'
 import { pluginsHealthForTier } from '../plugins/health'
 import { a2aRoutes } from './routes-a2a'
-import { probeFsAccess, describeFsAccess, hasFullDiskAccess, FDA_MISSING_HINT } from '../../lib/fs-access'
+import { createFsAccessMonitor, describeFsAccess, hasFullDiskAccess, FDA_MISSING_HINT } from '../../lib/fs-access'
+import { createSetupPermissions, describeScreenAccess, SOURCE_MODE_HINT, type SetupPermissions } from '../setup-permissions/service'
+import { makeScreenChildRunner } from '../setup-permissions/screen-child'
+import { setupPermissionsRoutes } from './routes-setup-permissions'
 import { presenceRoutes } from './routes-presence'
 import { petRoutes } from './routes-pet'
 import { phoneJoinRoutes } from './routes-phone-joins'
@@ -76,6 +79,19 @@ function toWireOutbound(h: import('../ilink/outbound-health').OutboundHealth) {
 }
 
 export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRoutesContext): RouteTable {
+  // 文件夹权限探针:异步、带超时,health 只拿上一次的结果(见 lib/fs-access.ts 文件头 —— 同步版曾把整个 daemon 冻住)。
+  const fsAccess = deps.fsAccess ?? createFsAccessMonitor()
+  // 设置时的系统权限:请求只在子进程里弹框,状态只做静默检查(见 setup-permissions/service.ts)。第一次用到才造。
+  let setupPermissionsInstance: SetupPermissions | null = deps.setupPermissions ?? null
+  const setupPermissions = (): SetupPermissions => {
+    if (setupPermissionsInstance) return setupPermissionsInstance
+    const sp = createSetupPermissions({
+      stateDir: deps.stateDir, fsAccess, screenChild: makeScreenChildRunner({ ...(deps.log ? { log: deps.log } : {}) }),
+      ...(deps.log ? { log: deps.log } : {}),
+    })
+    if (sp.runtime === 'source') deps.log?.('PERMS', SOURCE_MODE_HINT)
+    return (setupPermissionsInstance = sp)
+  }
   const table: RouteTable = {
     // 回复交付(spec 2026-10-03 §4.5 / §4.6):附件登记 + admin 往别处发。表情 / 语音附件交付时复用老路由
     // (表情由 stickers 模块、语音由 voice 模块挂上来)。
@@ -89,6 +105,7 @@ export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRout
     ...matterActionRoutes(deps),
     ...connectionsRoutes(deps),
     ...cliSetupRoutes(deps),
+    ...setupPermissionsRoutes(setupPermissions),
     'GET /v1/health': (q, _body, caller) => ({
       status: 200,
       body: {
@@ -124,16 +141,25 @@ export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRout
         // 档:admin 以下只给计数和缺了哪些名字,不给绝对路径与 not-ready 原因。
         ...(deps.plugins ? { plugins: (() => { const h = deps.plugins!(); return h ? pluginsHealthForTier(h, caller?.tier === 'admin') : null })() } : {}),
         // 在 daemon 进程里探(权限记在责任进程上,CLI 能读不代表 daemon 能读)。
-        // 三次 readdir,便宜;每次 health 都重探,这样勾完权限刷新就变绿。
+        // 每次 health 都在后台重探、返回上一次的结果:勾完权限,下一次刷新就变绿;弹框没人点也不会卡住 health。
         fs_access: (() => {
-          const r = probeFsAccess()
+          const r = fsAccess.snapshot()
           // 完全磁盘访问(不弹框的探针):没有它,后台 wxvault 同步会暂停(见 lib/fs-access.ts)。
           const fda = hasFullDiskAccess()
           return {
-            any_denied: r.anyDenied, folders: r.folders.map(f => ({ folder: f.folder, path: f.path, state: f.state })), settings_url: r.settingsUrl, hint: describeFsAccess(r),
+            // waiting:探测卡在系统权限框上(state 仍是 unknown)。原因文字只给 admin / trusted(本机桌面的文件令牌是 trusted),和 provider_probes 的 last_error 同一档。
+            any_denied: r.anyDenied, any_waiting: r.anyWaiting,
+            folders: r.folders.map(f => ({ folder: f.folder, path: f.path, state: f.state, ...(f.waiting ? { waiting: true } : {}), ...(f.error && (caller?.tier === 'admin' || caller?.tier === 'trusted') ? { error: f.error } : {}) })),
+            settings_url: r.settingsUrl, hint: describeFsAccess(r),
             full_disk_access: fda,
             ...(fda === false ? { fda_hint: FDA_MISSING_HINT } : {}),
           }
+        })(),
+        // 屏幕录制(设置时要过的权限):只读缓存,过期才在后台起子进程「只查」—— health 从不弹框、从不等。
+        screen_access: (() => {
+          const v = setupPermissions().snapshot()
+          const state = v.items.screen.state
+          return { state, runtime: v.runtime, settings_url: v.settingsUrls.screen, hint: describeScreenAccess(state, v.runtime) }
         })(),
       },
     }),

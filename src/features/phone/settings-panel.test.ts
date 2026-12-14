@@ -1286,3 +1286,231 @@ describe('phone curated memory', () => {
   })
 
 })
+
+describe('settings panel — 多机协同与容灾(PAI)', () => {
+  let stateDir: string
+  const audit = vi.fn()
+  const SECRET = 'S3-SECRET-ACCESS-KEY-do-not-leak'
+  const HAND_TOKEN = 'hand-auth-token-0123456789abcdef'
+  /** deps 故意多带秘密字段:面板得逐字段抄,一个都不许漏进 state。 */
+  const leakyState = () => ({
+    hubHa: { configured: true, role: 'standby', epoch: 7, primaryOnline: false, appPromoted: true, wechatPromoted: false, canConfirmWechatTakeover: true, leaseToken: HAND_TOKEN },
+    continuity: {
+      configured: true, clusterId: 'home-cluster', targetSummary: 's3://bucket/prefix (r2)', publishingEnabled: true,
+      lastSync: { at: '2026-12-06T08:00:00.000Z', ok: true, epoch: 7 },
+      target: { kind: 's3', accessKeyId: 'AKIA', secretAccessKey: SECRET }, masterKey: SECRET,
+    },
+    hands: [{ id: 'win', name: '书房台式机', online: true, capabilities: ['exec', 'gpu'], seats: [{ seatId: 's1', provider: 'claude', egressTag: 'jp', apiKey: SECRET }], authToken: HAND_TOKEN, token: HAND_TOKEN }],
+  }) as never
+  const paiDeps = () => ({
+    readState: vi.fn(leakyState),
+    confirmWechatTakeover: vi.fn(async () => ({ ok: true, steps: ['fenced primary', 'wechat polling on'] })),
+    syncContinuityNow: vi.fn(async () => ({ ok: true, epoch: 8 })),
+    mintHandInvite: vi.fn(async (o: { id: string; name?: string }) => ({ ok: true, uri: `wcc-hand://v1?h=${o.id}&k=${HAND_TOKEN}`, handId: o.id })),
+    revokeHand: vi.fn(async () => ({ ok: true })),
+  })
+  let pai: ReturnType<typeof paiDeps>
+  const make = (over: Partial<Parameters<typeof makePanel>[0]> = {}) => makeSettingsPanel({
+    stateDir, ownerChatId: () => OWNER, chatPrefs: { get: () => ({}), set: () => ({}) },
+    getUserName: () => '大人', setUserName: async () => {}, audit, log: () => {}, pai, ...over,
+  })
+  beforeEach(() => { stateDir = seedStateDir(); pai = paiDeps(); audit.mockClear() })
+  afterEach(() => rmSync(stateDir, { recursive: true, force: true }))
+
+  /** 经面板的 HTTP 处理器发 apply(不起监听);`via` = 'tunnel' 就带上隧道那个查询参数。 */
+  const httpApply = async (p: SettingsPanel, body: unknown, via?: 'tunnel') => {
+    const r = await p.handleRequest(new Request(`http://127.0.0.1/set/api/apply?t=${p.issueToken()}${via ? `&_via=${via}` : ''}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }))
+    return await r.json() as Record<string, unknown>
+  }
+
+  it('state.pai:按声明的形状抄一遍,秘密字段(S3 密钥、手的令牌)一个都不出去', async () => {
+    const p = make()
+    const s = p.state() as { pai: unknown }
+    expect(s.pai).toEqual({
+      hubHa: { configured: true, role: 'standby', epoch: 7, primaryOnline: false, appPromoted: true, wechatPromoted: false, canConfirmWechatTakeover: true },
+      continuity: { configured: true, clusterId: 'home-cluster', targetSummary: 's3://bucket/prefix (r2)', publishingEnabled: true, lastSync: { at: '2026-12-06T08:00:00.000Z', ok: true, epoch: 7 } },
+      hands: [{ id: 'win', name: '书房台式机', online: true, capabilities: ['exec', 'gpu'], seats: [{ seatId: 's1', provider: 'claude', egressTag: 'jp' }] }],
+    })
+    // 经 HTTP 读到的整份 state 也一样干净
+    const res = await p.handleRequest(new Request(`http://127.0.0.1/set/api/state?t=${p.issueToken()}`))
+    const text = await res.text()
+    expect(text).toContain('书房台式机')
+    expect(text).not.toContain(SECRET)
+    expect(text).not.toContain(HAND_TOKEN)
+    expect(text).not.toMatch(/secretAccessKey|authToken|masterKey|leaseToken/)
+  })
+
+  it('state.pai:没接 ⇒ null;readState 抛 ⇒ null,整页设置照常', () => {
+    expect((make({ pai: undefined }).state() as { ok: boolean; pai: unknown })).toMatchObject({ ok: true, pai: null })
+    const broken = make({ pai: { readState: () => { throw new Error('hub-ha state unreadable') } } })
+    expect(broken.state()).toMatchObject({ ok: true, name: '大人', pai: null })
+  })
+
+  it('state.pai:单机什么都没配 ⇒ 两块都是 null、手是空表(页面只出「添加算力电脑」小卡)', () => {
+    const p = make({ pai: { readState: () => ({ hubHa: null, continuity: null, hands: [] }) } })
+    expect((p.state() as { pai: unknown }).pai).toEqual({ hubHa: null, continuity: null, hands: [] })
+  })
+
+  it('confirm_wechat_takeover:成功带 steps 并审计;经隧道也能做(手机一键接管)', async () => {
+    const p = make()
+    expect(await p.apply({ op: 'confirm_wechat_takeover' })).toEqual({ ok: true, steps: ['fenced primary', 'wechat polling on'] })
+    expect(audit).toHaveBeenCalledWith('主备接管:主人手动确认接管微信面')
+    expect(await httpApply(p, { op: 'confirm_wechat_takeover' }, 'tunnel')).toEqual({ ok: true, steps: ['fenced primary', 'wechat polling on'] })
+    expect(pai.confirmWechatTakeover).toHaveBeenCalledTimes(2)
+    pai.confirmWechatTakeover.mockResolvedValueOnce({ ok: false, error: 'primary_still_online' } as never)
+    expect(await p.apply({ op: 'confirm_wechat_takeover' })).toEqual({ ok: false, error: 'primary_still_online' })
+  })
+
+  it('sync_continuity_now:成功带 epoch;经隧道也能做', async () => {
+    const p = make()
+    expect(await p.apply({ op: 'sync_continuity_now' })).toEqual({ ok: true, epoch: 8 })
+    expect(await httpApply(p, { op: 'sync_continuity_now' }, 'tunnel')).toEqual({ ok: true, epoch: 8 })
+    pai.syncContinuityNow.mockResolvedValueOnce({ ok: false, error: 'target_unreachable' } as never)
+    expect(await p.apply({ op: 'sync_continuity_now' })).toEqual({ ok: false, error: 'target_unreachable' })
+  })
+
+  it('mint_hand_invite:局域网回口令;口令不进审计;经隧道 lan_only 且不铸', async () => {
+    const p = make()
+    const r = await httpApply(p, { op: 'mint_hand_invite', id: 'win-desktop', name: ' 书房台式机 ' })
+    expect(r).toEqual({ ok: true, uri: `wcc-hand://v1?h=win-desktop&k=${HAND_TOKEN}`, handId: 'win-desktop' })
+    expect(pai.mintHandInvite).toHaveBeenCalledWith({ id: 'win-desktop', name: '书房台式机' })
+    expect(JSON.stringify(audit.mock.calls)).not.toContain(HAND_TOKEN)
+    expect(JSON.stringify(audit.mock.calls)).toContain('win-desktop')
+    // 没给显示名也行
+    expect(await p.apply({ op: 'mint_hand_invite', id: 'nas' })).toMatchObject({ ok: true, handId: 'nas' })
+    expect(pai.mintHandInvite).toHaveBeenLastCalledWith({ id: 'nas' })
+    pai.mintHandInvite.mockClear()
+    expect(await httpApply(p, { op: 'mint_hand_invite', id: 'win-desktop' }, 'tunnel')).toEqual({ ok: false, error: 'lan_only' })
+    expect(pai.mintHandInvite).not.toHaveBeenCalled()
+  })
+
+  it('mint_hand_invite:坏 id / 坏显示名 ⇒ 拒,不碰 deps', async () => {
+    const p = make()
+    for (const id of ['', 'Win', '-win', 'win_desktop', 'a'.repeat(65), '../x', 'win desktop', 7, undefined]) {
+      expect(await p.apply({ op: 'mint_hand_invite', id }), String(id)).toEqual({ ok: false, error: 'invalid_id' })
+    }
+    expect(await p.apply({ op: 'mint_hand_invite', id: 'a'.repeat(64) })).toMatchObject({ ok: true })
+    pai.mintHandInvite.mockClear()
+    for (const name of ['名'.repeat(65), 42, 'bad\u0000name', 'line\nbreak']) {
+      expect(await p.apply({ op: 'mint_hand_invite', id: 'win', name }), String(name)).toEqual({ ok: false, error: 'invalid_name' })
+    }
+    expect(pai.mintHandInvite).not.toHaveBeenCalled()
+    pai.mintHandInvite.mockResolvedValueOnce({ ok: false, error: 'relay_not_configured' } as never)
+    expect(await p.apply({ op: 'mint_hand_invite', id: 'win' })).toEqual({ ok: false, error: 'relay_not_configured' })
+  })
+
+  it('revoke_relay_hand:局域网成功并审计;经隧道 lan_only;坏 id 拒', async () => {
+    const p = make()
+    expect(await httpApply(p, { op: 'revoke_relay_hand', id: 'win' })).toEqual({ ok: true })
+    expect(pai.revokeHand).toHaveBeenCalledWith('win')
+    expect(audit).toHaveBeenCalledWith(expect.stringContaining('移除中继手 win'))
+    pai.revokeHand.mockClear()
+    expect(await httpApply(p, { op: 'revoke_relay_hand', id: 'win' }, 'tunnel')).toEqual({ ok: false, error: 'lan_only' })
+    for (const id of ['WIN', '', '../etc', 'x'.repeat(65), null]) {
+      expect(await p.apply({ op: 'revoke_relay_hand', id }), String(id)).toEqual({ ok: false, error: 'invalid_id' })
+    }
+    expect(pai.revokeHand).not.toHaveBeenCalled()
+    pai.revokeHand.mockResolvedValueOnce({ ok: false, error: 'unknown_hand' } as never)
+    expect(await p.apply({ op: 'revoke_relay_hand', id: 'ghost' })).toEqual({ ok: false, error: 'unknown_hand' })
+  })
+
+  it('缺哪个动作 ⇒ 那个 op 回 unavailable(没接 pai 也一样)', async () => {
+    const bare = make({ pai: { readState: leakyState } })
+    const none = make({ pai: undefined })
+    for (const p of [bare, none]) {
+      expect(await p.apply({ op: 'confirm_wechat_takeover' })).toEqual({ ok: false, error: 'unavailable' })
+      expect(await p.apply({ op: 'sync_continuity_now' })).toEqual({ ok: false, error: 'unavailable' })
+      expect(await p.apply({ op: 'mint_hand_invite', id: 'win' })).toEqual({ ok: false, error: 'unavailable' })
+      expect(await p.apply({ op: 'revoke_relay_hand', id: 'win' })).toEqual({ ok: false, error: 'unavailable' })
+    }
+    expect(audit).not.toHaveBeenCalled()
+  })
+
+  it('动作抛错 ⇒ internal(不把异常原文给手机)', async () => {
+    pai.syncContinuityNow.mockRejectedValueOnce(new Error(`boom ${SECRET}`))
+    const r = await make().apply({ op: 'sync_continuity_now' })
+    expect(r).toEqual({ ok: false, error: 'internal' })
+  })
+
+  it('state.pai.skills / recentProgress:逐字段抄,多带的字段(技能正文、令牌)不出去;类型不对落成安全值;没给 ⇒ 不出这两个键', async () => {
+    const raw = {
+      hubHa: null, continuity: null, hands: [],
+      skills: [
+        { slug: 'pdf-tools', name: 'PDF 工具', filesCount: 3, body: `SKILL BODY ${SECRET}`, path: '/Users/x/.claude/skills/pdf-tools' },
+        { slug: 42, name: null, filesCount: 'many' },
+        { slug: 'neg', name: 'Neg', filesCount: -5.7 },
+        null, 'junk',
+      ],
+      recentProgress: [
+        { handId: 'win', taskId: 't-1', kind: 'step', summary: '跑完单元测试', at: 1765000000000, authToken: HAND_TOKEN, raw: { secret: SECRET } },
+        { handId: 'win', taskId: 't-2', kind: 'step', summary: 'x'.repeat(500), at: 'yesterday' },
+      ],
+    }
+    const p = make({ pai: { readState: () => raw as never } })
+    const got = (p.state() as { pai: Record<string, unknown> }).pai
+    expect(got.skills).toEqual([
+      { slug: 'pdf-tools', name: 'PDF 工具', filesCount: 3 },
+      { slug: '', name: '', filesCount: 0 },
+      { slug: 'neg', name: 'Neg', filesCount: 0 },
+    ])
+    expect(got.recentProgress).toEqual([
+      { handId: 'win', taskId: 't-1', kind: 'step', summary: '跑完单元测试', at: 1765000000000 },
+      { handId: 'win', taskId: 't-2', kind: 'step', summary: 'x'.repeat(200), at: 0 },
+    ])
+    const text = await (await p.handleRequest(new Request(`http://127.0.0.1/set/api/state?t=${p.issueToken()}`))).text()
+    expect(text).toContain('pdf-tools')
+    expect(text).toContain('跑完单元测试')
+    expect(text).not.toContain(SECRET)
+    expect(text).not.toContain(HAND_TOKEN)
+    expect(text).not.toMatch(/SKILL BODY|\.claude\/skills|authToken/)
+    // 老 deps 不给这两个字段 ⇒ state.pai 里也不出现(页面就不画那两块)
+    expect(Object.keys((make().state() as { pai: object }).pai).sort()).toEqual(['continuity', 'hands', 'hubHa'])
+    // 不是数组 ⇒ 当没给
+    const odd = make({ pai: { readState: () => ({ hubHa: null, continuity: null, hands: [], skills: 'x', recentProgress: { a: 1 } }) as never } })
+    expect(Object.keys((odd.state() as { pai: object }).pai).sort()).toEqual(['continuity', 'hands', 'hubHa'])
+  })
+
+  it('state.pai:技能最多 200 个、进度最多 20 条', () => {
+    const raw = {
+      hubHa: null, continuity: null, hands: [],
+      skills: Array.from({ length: 250 }, (_, i) => ({ slug: `s${i}`, name: `S${i}`, filesCount: 1 })),
+      recentProgress: Array.from({ length: 40 }, (_, i) => ({ handId: 'win', taskId: `t${i}`, kind: 'step', summary: `#${i}`, at: i })),
+    }
+    const got = (make({ pai: { readState: () => raw } }).state() as { pai: { skills: unknown[]; recentProgress: Array<{ taskId: string }> } }).pai
+    expect(got.skills).toHaveLength(200)
+    expect(got.recentProgress).toHaveLength(20)
+    expect(got.recentProgress[0]!.taskId).toBe('t0')
+  })
+
+  it('sync_skills_vault:局域网同步并审计,回同步 / 跳过的清单;经隧道 lan_only 且不碰 deps', async () => {
+    const syncSkillsVault = vi.fn(async () => ({ ok: true, synced: ['pdf-tools', 'git-flow'], skippedUnmanaged: ['my-own'], extra: SECRET }))
+    const p = make({ pai: { ...pai, syncSkillsVault } as never })
+    expect(await httpApply(p, { op: 'sync_skills_vault' })).toEqual({ ok: true, synced: ['pdf-tools', 'git-flow'], skippedUnmanaged: ['my-own'] })
+    expect(syncSkillsVault).toHaveBeenCalledTimes(1)
+    expect(audit).toHaveBeenCalledWith('主权技能库:同步到本机 CLI')
+    syncSkillsVault.mockClear(); audit.mockClear()
+    expect(await httpApply(p, { op: 'sync_skills_vault' }, 'tunnel')).toEqual({ ok: false, error: 'lan_only' })
+    expect(syncSkillsVault).not.toHaveBeenCalled()
+    expect(audit).not.toHaveBeenCalled()
+  })
+
+  it('sync_skills_vault:没给清单就不带;失败回短错误;抛错 ⇒ internal;没接 ⇒ unavailable', async () => {
+    const syncSkillsVault = vi.fn(async (): Promise<{ ok: boolean; synced?: string[]; error?: string }> => ({ ok: true }))
+    const p = make({ pai: { ...pai, syncSkillsVault } })
+    expect(await p.apply({ op: 'sync_skills_vault' })).toEqual({ ok: true })
+    syncSkillsVault.mockResolvedValueOnce({ ok: false, error: `vault_unreadable ${'y'.repeat(300)}` })
+    const failed = await p.apply({ op: 'sync_skills_vault' })
+    expect(failed.ok).toBe(false)
+    expect(failed.error!.length).toBeLessThanOrEqual(160)
+    syncSkillsVault.mockResolvedValueOnce({ ok: false })
+    expect(await p.apply({ op: 'sync_skills_vault' })).toEqual({ ok: false, error: 'failed' })
+    syncSkillsVault.mockRejectedValueOnce(new Error(`boom ${SECRET}`))
+    expect(await p.apply({ op: 'sync_skills_vault' })).toEqual({ ok: false, error: 'internal' })
+    audit.mockClear()
+    expect(await make().apply({ op: 'sync_skills_vault' })).toEqual({ ok: false, error: 'unavailable' })
+    expect(await make({ pai: undefined }).apply({ op: 'sync_skills_vault' })).toEqual({ ok: false, error: 'unavailable' })
+    expect(audit).not.toHaveBeenCalled()
+  })
+})

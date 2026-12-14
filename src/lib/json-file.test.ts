@@ -18,6 +18,15 @@ it('exclusive rollback journal is private and never replaces an existing file', 
   expect(readdirSync(d)).toEqual(['journal.json'])
 })
 
+it('writeFileAtomic writes bytes byte-exact (non-UTF-8 included), no tmp left behind', () => {
+  const d = fresh(), p = join(d, 'b.bin')
+  const bytes = new Uint8Array(70_000).map((_, i) => (i * 131 + 7) & 0xff)
+  bytes[0] = 0xff; bytes[1] = 0xfe; bytes[2] = 0xc3
+  writeFileAtomic(p, bytes, { mode: 0o600 })
+  expect(Buffer.compare(readFileSync(p), Buffer.from(bytes))).toBe(0)
+  expect(readdirSync(d)).toEqual(['b.bin'])
+})
+
 describe('writeJsonAtomic', () => {
   it('writes pretty JSON with a trailing newline and leaves no tmp file behind', () => {
     const d = fresh(), p = join(d, 'a.json')

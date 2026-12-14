@@ -84,8 +84,7 @@ function failedDeploy(err: unknown): SelfDeployResult {
   return { ok: false, exitCode: 1, steps: [], diagnostics: err instanceof Error ? err.message : String(err) }
 }
 
-export async function runShip(deps: ShipDeps, opts: ShipOpts = {}): Promise<ShipResult> {
-  const tree = deps.tree()
+export function checkShipTree(tree: ShipTree, opts: ShipOpts, log: ShipDeps['log']): ShipResult | null {
   if (tree.dirty.trim()) {
     const files = tree.dirty.trim().split('\n').slice(0, 10).join('\n')
     return { exitCode: SHIP_EXIT.tree_unfit, message: `工作区有未提交的改动,不装(装上去的就不是任何一个提交了):\n${files}\n什么都没动。` }
@@ -94,8 +93,16 @@ export async function runShip(deps: ShipDeps, opts: ShipOpts = {}): Promise<Ship
   if (tree.head !== tree.devHead) {
     const where = `HEAD ${short(tree.head)},origin/dev ${short(tree.devHead)}`
     if (!opts.allowOffDev) return { exitCode: SHIP_EXIT.tree_unfit, message: `要装的不是 origin/dev(${where}):soak 会把它当 dev 报。真要试一条分支加 --allow-off-dev。什么都没动。` }
-    deps.log(`注意:装的不是 origin/dev(${where}),按 --allow-off-dev 照装`)
+    log(`注意:装的不是 origin/dev(${where}),按 --allow-off-dev 照装`)
   }
+
+  return null
+}
+
+export async function runShip(deps: ShipDeps, opts: ShipOpts = {}): Promise<ShipResult> {
+  const tree = deps.tree()
+  const rejected = checkShipTree(tree, opts, deps.log)
+  if (rejected) return rejected
 
   const busy = await waitForQuietMachine(deps, { waitMin: opts.waitMin ?? 0, maxLoadPerCpu: opts.maxLoadPerCpu ?? DEFAULT_MAX_LOAD_PER_CPU })
   if (busy) return { exitCode: SHIP_EXIT.busy, message: `${busy}。什么都没动。` }

@@ -4,6 +4,7 @@
  *   清理 <bot-id>               — remove one expired bot
  *   清理所有过期                 — remove every bot currently flagged expired
  *   整理记忆 / 重新整理你对我的理解  — re-synthesize the overview memory from local Claude memory
+ *   截个屏 / 看看屏幕 / /屏幕     — 截主脑这台电脑的屏幕发回主人私聊(不经过模型;群里拒绝)
  *
  * Non-admin senders get silently dropped (matches the /project command
  * behaviour in the legacy server.ts). Admin check goes through
@@ -120,6 +121,11 @@ export interface AdminCommandsDeps {
    * 缺省(没接)⇒ 「自改」命令老实说这台机器没接,而不是假装在跑。
    */
   selfChange?: SelfChangeSpawner
+  /**
+   * 「截个屏」(设计稿 2026-12-07 §1):截这台电脑的屏幕发给主人私聊(daemon/screen/command.ts)。截之前先新起子进程
+   * 静默查权限,没允许只回文字;截图不经过模型、不进对话。缺省(没接)⇒ 老实说这台没接。
+   */
+  screen?: { capture(chatId: string): Promise<void> }
   phoneJoin?: {
     authorized(msg: InboundMsg): boolean
     allow(code: string, authorized: () => boolean): Promise<import('../features/phone').PhoneJoinDecision> | undefined
@@ -164,6 +170,9 @@ const BAG_RE = /^\s*(?:\/(?:bag|背包)|背包|打猎背包|猎物|战利品|打
 // 教训:触发面越窄,和日常汉语抢词的机会越少)。
 const SELF_CHANGE_RE = /^\s*自改\s+([\s\S]+)$/
 const SELF_CHANGE_STATUS_RE = /^\s*自改\s*(?:状态|列表)\s*$/
+// 截屏(设计稿 2026-12-07 §1):整句就是这几种说法,前后只许空白和标点 —— 「帮我截个屏发给老板」「看看屏幕上那个按钮是啥」
+// 这类日常句子不劫(交给模型;模型那边拿不到截图)。
+export const SCREEN_RE = /^\s*(?:\/(?:屏幕|截屏|screen)|截个屏|截屏|截一下屏|截张屏|截下屏|看看屏幕|看一下屏幕|看下屏幕)\s*(?:吧)?\s*[。.!！?？~～]?\s*$/i
 
 /**
  * 明确的命令写法:斜杠命令、手的配对码、「自改 …」—— 不会和日常聊天撞。非主人发来 ⇒ 回一句「只有主人能用」。
@@ -348,6 +357,8 @@ const ADMIN_ROWS: readonly AdminRow[] = [
   { id: 'rules.toggle', match: t => { const m = RULES_TOGGLE_RE.exec(t); return m ? { on: /打开|开启/.test(m[1]!) } : null }, run: (d, msg, m: { on: boolean }) => runRulesToggle(d, msg.chatId, m.on) },
   { id: 'phone-join-allow', wechatOnly: true, match: t => /^允许[ \t]+(P[A-HJ-NP-Z2-9]{5})$/i.exec(t.trim())?.[1]?.toUpperCase() ?? null,
     authorized: (d, msg) => d.phoneJoin?.authorized(msg) ?? false, run: runPhoneJoinAllow },
+  // 截屏:后台跑(查权限、截、上传要几秒;run 里自己持 holdBusy)。只在微信私聊:App 那一轮不认(手机 App 的发图那条路 v1 不做)
+  { id: 'screen', background: true, wechatOnly: true, match: t => SCREEN_RE.test(t) || null, run: (d, msg) => runScreen(d, msg) },
   { id: 'botname', match: t => { const m = t.match(BOTNAME_RE); return m ? { arg: m[1]?.trim() ?? '' } : null }, run: (d, msg, m: { arg: string }) => runBotname(d, msg.chatId, m.arg) },
 ]
 /** 给测试:行 id 与先后。 */
@@ -419,6 +430,24 @@ async function runPhoneJoinAllow(deps: AdminCommandsDeps, msg: InboundMsg, code:
   await replyAdmin(deps, msg.chatId, result?.ok
     ? `已允许连接 ${result.phoneName}`
     : '码不对、请求已处理或已过期')
+}
+
+/** 「截个屏」:群里一律拒绝;私聊交给 screen.capture(它先查权限,没允许只回文字)。截图不经过模型。 */
+async function runScreen(deps: AdminCommandsDeps, msg: InboundMsg): Promise<void> {
+  if (msg.wechatChatType === 'group' || msg.chatId !== msg.userId) {
+    deps.log('SCREEN', `refused in group chat=${msg.chatId}`)
+    await deps.sendMessage(msg.chatId, '截图只在私聊里给').catch(() => {})
+    return
+  }
+  if (!deps.screen) {
+    await deps.sendMessage(msg.chatId, '这台机器还没接截屏。').catch(() => {})
+    return
+  }
+  let release: (() => void) | undefined
+  try { release = deps.holdBusy?.('admin-screen') } catch { release = undefined }
+  try { await deps.screen.capture(msg.chatId) }
+  catch (err) { deps.log('SCREEN', `capture failed: ${err instanceof Error ? err.message : String(err)}`) }
+  finally { release?.() }
 }
 
 async function replyAdmin(deps: AdminCommandsDeps, chatId: string, text: string) {
