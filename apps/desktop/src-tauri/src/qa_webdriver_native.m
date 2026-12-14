@@ -67,6 +67,21 @@ static NSDictionary *cc_qa_app(void) {
     };
 }
 
+// Which key paths of this window are key-value observed right now (WebKit observes the window of every web view).
+// An observed object carries a system-made subclass, which matters to anything that changes a window's class.
+static NSArray *cc_qa_observed_key_paths(NSWindow *window) {
+    void *info = window.observationInfo;
+    if (!info) return @[];
+    NSString *text = [(__bridge id)info description];
+    NSRegularExpression *pattern = [NSRegularExpression regularExpressionWithPattern:@"Key path: ([^,>\\s]+)" options:0 error:NULL];
+    NSMutableArray *paths = [NSMutableArray array];
+    for (NSTextCheckingResult *match in [pattern matchesInString:text options:0 range:NSMakeRange(0, text.length)]) {
+        if (paths.count >= 32) break;
+        [paths addObject:[text substringWithRange:[match rangeAtIndex:1]]];
+    }
+    return paths;
+}
+
 static NSDictionary *cc_qa_facts(NSWindow *window) {
     NSMutableArray *chain = [NSMutableArray array];
     for (Class c = object_getClass(window); c; c = class_getSuperclass(c)) [chain addObject:NSStringFromClass(c)];
@@ -76,6 +91,10 @@ static NSDictionary *cc_qa_facts(NSWindow *window) {
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
     out[@"classChain"] = chain;
     out[@"isPanel"] = cc_qa_bool([window isKindOfClass:NSPanel.class]);
+    out[@"declaredClass"] = NSStringFromClass([window class]);
+    out[@"keyValueObserved"] = cc_qa_bool(object_getClass(window) != [window class]);
+    out[@"observedKeyPaths"] = cc_qa_observed_key_paths(window);
+    out[@"panelSizeMatchesWindow"] = cc_qa_bool(class_getInstanceSize(NSPanel.class) == class_getInstanceSize(NSWindow.class));
     out[@"styleMask"] = @((unsigned long long)style);
     out[@"nonactivatingPanel"] = cc_qa_bool((style & NSWindowStyleMaskNonactivatingPanel) != 0);
     out[@"borderless"] = cc_qa_bool((style & NSWindowStyleMaskTitled) == 0);

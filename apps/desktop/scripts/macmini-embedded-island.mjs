@@ -43,6 +43,9 @@ export function expectedCentre(screen) {
   return safeTop > 0 && auxLeft > 0 && auxRight > 0 && notch >= 1 ? frame.x + auxLeft + notch / 2 : frame.x + frame.width / 2
 }
 
+/** 观察还登记着,观察用的那层子类却不在了。 @param {any} appkit */
+export const observersLostTheirSubclass = appkit => Array.isArray(appkit?.observedKeyPaths) && appkit.observedKeyPaths.length > 0 && appkit.keyValueObserved === false
+
 /**
  * 一个小岛窗口该有的原生事实。返回没对上的那几条(每条一句话);空数组 = 全对上。
  * @param {any} native qa_webdriver_native 的一份回执里的 native
@@ -57,6 +60,9 @@ export function islandNativeFailures(native, asked) {
   const chain = Array.isArray(a.classChain) ? a.classChain : []
   expect(a.isPanel === true && chain.includes('NSPanel'), `not an NSPanel: ${JSON.stringify(chain)}`)
   expect(chain.includes(ISLAND_PANEL_CLASS), `class chain ${JSON.stringify(chain)} has no ${ISLAND_PANEL_CLASS}`)
+  // 装着网页的窗口被 WebKit 键值观察着,系统给它套一层观察用的子类:那一层得在面板类外面。观察还登记着、那一层却没了,
+  // 就是换类时把它换掉了 —— 关窗口时 WebKit 注销观察会抛异常。
+  expect(!observersLostTheirSubclass(a), `key-value observers ${JSON.stringify(a.observedKeyPaths)} are registered but the observing subclass is gone: ${JSON.stringify(chain)}`)
   expect(a.nonactivatingPanel === true && (a.styleMask & NONACTIVATING_PANEL) !== 0, `style mask ${a.styleMask} lacks the non-activating bit`)
   expect(a.canBecomeKey === false, 'canBecomeKeyWindow is true')
   expect(a.canBecomeMain === false, 'canBecomeMainWindow is true')
@@ -91,6 +97,35 @@ const reportsDirectory = () => join(homedir(), 'Library/Logs/DiagnosticReports')
 async function listCrashReports() {
   try { return (await readdir(reportsDirectory())).sort() }
   catch (error) { if (error.code === 'ENOENT') return []; throw error }
+}
+
+/**
+ * 从现在起盯着系统的崩溃报告目录(只读)。collect 等到出现 QA 包的新报告或者等满 waitMs,把报告抄进这一趟的产物目录。
+ * 崩溃报告是系统另一个进程写的,进程没了以后晚几秒才落盘。
+ */
+export async function watchCrashReports(processName, output) {
+  const before = await listCrashReports()
+  return {
+    async collect(waitMs) {
+      const deadline = Date.now() + waitMs
+      let reports
+      do {
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        reports = newCrashReports(before, await listCrashReports(), processName)
+      } while (!reports.ours.length && Date.now() < deadline)
+      for (const [index, name] of reports.ours.entries()) {
+        const text = await readFile(join(reportsDirectory(), name), 'utf8').catch(error => `unreadable: ${error.message}`)
+        await writeFile(join(output, `island-crash-${index}.ips`), text)
+      }
+      return reports
+    },
+  }
+}
+
+/** QA 包自己的输出里和小岛有关的话(island.rs / island_native.m 出错时写一行 "island: …")、以及崩溃前的最后几句。 */
+export async function islandLogLines(output) {
+  const log = await readFile(join(output, 'qa-app.log'), 'utf8').catch(() => '')
+  return log.split('\n').filter(line => /island|panic|abort|exception|terminating/i.test(line)).slice(-40)
 }
 
 async function readSettings(path = islandSettingsPath()) {
@@ -339,6 +374,10 @@ export async function islandAcceptance(driver, section = {}) {
   const leftover = mainAfterClose.appkit.app.windows.filter(window => window.class.includes(ISLAND_PANEL_CLASS) || (window.number === islandNumber && window.visible))
   if (leftover.length) fail('closed', [`windows left behind: ${JSON.stringify(leftover)}`])
   if (mainAfterClose.appkit.classChain.includes(ISLAND_PANEL_CLASS)) fail('closed', ['the main window carries the island class'])
+  if (observersLostTheirSubclass(mainAfterClose.appkit)) fail('closed', ['the main window lost its key-value observing subclass'])
+  if (JSON.stringify(mainAfterClose.appkit.classChain) !== JSON.stringify(mainBefore.appkit.classChain)) {
+    fail('closed', [`the main window class chain changed from ${JSON.stringify(mainBefore.appkit.classChain)} to ${JSON.stringify(mainAfterClose.appkit.classChain)}`])
+  }
   if (mainAfterClose.appkit.visible !== true) fail('closed', ['the main window is no longer visible'])
   section.settingsAfterDisable = await readSettings()
   assert.deepEqual(section.settingsAfterDisable, { enabled: false })
@@ -360,13 +399,12 @@ export async function islandAcceptance(driver, section = {}) {
 /**
  * 最后一步:再打开小岛,带着它退出(和菜单里的「退出」同一条路:NSApp terminate:),看进程是不是干净地走了。
  * 调完以后 QA 包已经不在,后面不能再发任何驱动命令。
- * @param {IslandDriver & { exited: () => ({ code: number | null, signal: string | null } | undefined), processName: string, output: string }} driver
+ * @param {IslandDriver & { exited: () => ({ code: number | null, signal: string | null } | undefined), crashes: Awaited<ReturnType<typeof watchCrashReports>> }} driver
  * @param {Record<string, any>} result
  */
 export async function islandQuit(driver, result = {}) {
-  const { command, invoke, switchWindow, until, exited, processName, output } = driver
+  const { command, invoke, switchWindow, until, exited, crashes } = driver
   result.how = 'NSApp terminate: (what the menu Quit item sends), requested through the QA-only cc-motion-qa-quit event'
-  const before = await listCrashReports()
   await switchWindow('main')
   const opened = await invoke('island_set_enabled', { enabled: true })
   if (!opened.ok) throw Error(`island_set_enabled(true) was refused before the quit check: ${opened.error}`)
@@ -383,22 +421,9 @@ export async function islandQuit(driver, result = {}) {
   while (!exited() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100))
   result.exit = exited() ?? null
   result.settingsAtExit = await readSettings()
-  // 崩溃报告是系统另一个进程写的,晚几秒才落盘;不干净的退出多等一会儿,把报告留下。
+  // 不干净的退出多等一会儿,把崩溃报告留下。
   const clean = result.exit?.code === 0 && result.exit.signal === null
-  const waitUntil = Date.now() + (clean ? 6000 : 30000)
-  let reports
-  do {
-    await new Promise(resolve => setTimeout(resolve, 1000))
-    reports = newCrashReports(before, await listCrashReports(), processName)
-  } while (!reports.ours.length && Date.now() < waitUntil)
-  result.crashReports = reports
-  for (const [index, name] of reports.ours.entries()) {
-    const text = await readFile(join(reportsDirectory(), name), 'utf8').catch(error => `unreadable: ${error.message}`)
-    await writeFile(join(output, `island-crash-${index}.ips`), text)
-  }
-  // QA 包自己的输出里小岛说过的话(island.rs 出错时写一行 "island: …")。
-  const log = await readFile(join(output, 'qa-app.log'), 'utf8').catch(() => '')
-  result.logLines = log.split('\n').filter(line => /island|panic|abort|exception/i.test(line)).slice(0, 40)
+  const reports = result.crashReports = await crashes.collect(clean ? 6000 : 30000)
   assert(result.exit, 'The QA application did not exit within 15 seconds of the quit request')
   assert.deepEqual(result.exit, { code: 0, signal: null }, `Quitting with the island open did not exit cleanly: ${JSON.stringify(result.exit)}`)
   assert.deepEqual(reports.ours, [], `Crash report written for the QA application: ${reports.ours.join(', ')}`)

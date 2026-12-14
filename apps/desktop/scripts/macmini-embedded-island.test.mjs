@@ -12,7 +12,7 @@ import { CUE_HEIGHT, CUE_WIDTH, PANEL_WIDTH, WING_CALM, WING_COUNT, windowSize }
 import { V1, v1 } from '../src/daemon-client.js'
 import {
   CLICK, ISLAND_PANEL_CLASS, NONACTIVATING_PANEL, PAGE_STATE, QA_IDENTIFIER,
-  askedSize, expectedCentre, islandNativeFailures, islandSettingsPath, newCrashReports, resetIslandSetting,
+  askedSize, expectedCentre, islandLogLines, islandNativeFailures, islandSettingsPath, newCrashReports, resetIslandSetting,
 } from './macmini-embedded-island.mjs'
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -22,7 +22,8 @@ const code = text => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/
 const screen = { frame: { x: 0, y: 0, width: 1920, height: 1080 }, visibleFrame: { x: 0, y: 0, width: 1920, height: 1055 }, backingScale: 1, first: true, safeTop: 0, auxLeft: 0, auxRight: 0 }
 /** 一份对得上的回执:136x25 的面板贴着 1920x1080 的屏幕顶边居中。 */
 const good = (over = {}) => ({ appkit: {
-  classChain: [ISLAND_PANEL_CLASS, 'NSPanel', 'NSWindow', 'NSResponder', 'NSObject'], isPanel: true,
+  classChain: ['NSKVONotifying_CCIslandPanel', ISLAND_PANEL_CLASS, 'NSPanel', 'NSWindow', 'NSResponder', 'NSObject'], isPanel: true,
+  keyValueObserved: true, observedKeyPaths: ['contentLayoutRect', 'titlebarAppearsTransparent'],
   styleMask: NONACTIVATING_PANEL, nonactivatingPanel: true, canBecomeKey: false, canBecomeMain: false, key: false, main: false,
   level: 26, levels: { normal: 0, floating: 3, mainMenu: 24, status: 25, popUpMenu: 101 }, visible: true, windowNumber: 41,
   frame: { x: 892, y: 1055, width: 136, height: 25 }, screen, collectionBehavior: 337, canJoinAllSpaces: true, fullScreenAuxiliary: true,
@@ -32,14 +33,17 @@ const asked = { width: 136, height: 25 }
 
 test('a non-activating panel that hugs the screen top, centred, at the asked size passes; every single deviation is named', () => {
   expect(islandNativeFailures(good(), asked)).toEqual([])
-  // 系统给被观察的对象套一层子类时,面板类排在第二个:照样认。
-  expect(islandNativeFailures(good({ classChain: ['NSKVONotifying_CCIslandPanel', ISLAND_PANEL_CLASS, 'NSPanel', 'NSWindow'] }), asked)).toEqual([])
+  // 没人观察的面板(没有那层子类)也算对上;旧的 QA 包不报观察这两项,也不因此判错。
+  expect(islandNativeFailures(good({ classChain: [ISLAND_PANEL_CLASS, 'NSPanel', 'NSWindow'], keyValueObserved: false, observedKeyPaths: [] }), asked)).toEqual([])
+  expect(islandNativeFailures(good({ keyValueObserved: undefined, observedKeyPaths: undefined }), asked)).toEqual([])
   const one = (over, sentence) => {
     const failures = islandNativeFailures(good(over), asked)
     expect(failures, JSON.stringify(over)).toHaveLength(1)
     expect(failures[0]).toContain(sentence)
   }
   one({ classChain: ['TaoWindow', 'NSPanel', 'NSWindow'] }, `no ${ISLAND_PANEL_CLASS}`)
+  // 换类时把观察用的那层子类换掉了:观察还登记着,类链上却没有那一层。
+  one({ classChain: [ISLAND_PANEL_CLASS, 'NSPanel', 'NSWindow'], keyValueObserved: false }, 'the observing subclass is gone')
   one({ styleMask: 0 }, 'lacks the non-activating bit')
   one({ nonactivatingPanel: false }, 'lacks the non-activating bit')
   one({ canBecomeKey: true }, 'canBecomeKeyWindow is true')
@@ -92,6 +96,34 @@ test('only crash reports that appeared during the run and carry the QA process n
     added: after.slice(2), ours: ['Tendhearth CC Motion QA-2026-12-14-121212.ips'],
   })
   expect(newCrashReports(before, before, 'Tendhearth CC Motion QA')).toEqual({ added: [], ours: [] })
+})
+
+test('the receipt keeps what the QA application said about the island, and its last words', async () => {
+  const output = await fs.mkdtemp(join(tmpdir(), 'cc-island-log-'))
+  try {
+    expect(await islandLogLines(output)).toEqual([])
+    await fs.writeFile(join(output, 'qa-app.log'), ['embedded driver ready', 'island: the island window could not become a non-activating panel',
+      'unrelated line', "*** Terminating app due to uncaught exception 'NSRangeException'", "thread 'main' panicked at src/lib.rs"].join('\n'))
+    expect(await islandLogLines(output)).toEqual(['island: the island window could not become a non-activating panel',
+      "*** Terminating app due to uncaught exception 'NSRangeException'", "thread 'main' panicked at src/lib.rs"])
+  } finally { await fs.rm(output, { recursive: true, force: true }) }
+})
+
+// 2026-12-14 homebot 第一次真窗口验收:island_set_enabled(true) 回「the island window could not become a non-activating panel」,
+// 主窗口的类是 NSKVONotifying_TaoWindow。装着网页的窗口都被 WebKit 键值观察着,原来的「套着观察子类就不换」等于永远不换。
+// 真正的红/绿在测试机那一趟(换类成不成、关掉和退出崩不崩);这里守住写法:换类只有一处,而且是在内容请出窗口之后。
+test('the island changes its window class only while the web content is out of the window, on the way in and on the way back', () => {
+  const native = code(source('../src-tauri/src/island_native.m'))
+  expect(native.match(/object_setClass\(/g)).toHaveLength(1)
+  const helper = native.slice(native.indexOf('static Class cc_island_swap_class('), native.indexOf('bool cc_island_adopt('))
+  const order = ['window.contentView = [[NSView alloc] initWithFrame:NSZeroRect]',
+    'object_getClass(window) == [window class] ? object_setClass(window, target) : Nil', 'window.contentView = content'].map(text => helper.indexOf(text))
+  expect(order.every(index => index > -1), helper).toBe(true)
+  expect(order).toEqual([...order].sort((a, b) => a - b))
+  expect(native.match(/cc_island_swap_class\(window, /g)).toHaveLength(2)
+  expect(native).toContain('Class original = cc_island_swap_class(window, CCIslandPanel.class);')
+  expect(native).toContain('if (!cc_island_swap_class(window, islandOriginalClass))')
+  expect(native).not.toContain('if (object_getClass(window) != [window class]) return;')
 })
 
 test('resetting the remembered switch touches only the QA application file, and never creates one', async () => {

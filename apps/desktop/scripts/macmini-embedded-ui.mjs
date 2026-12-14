@@ -6,7 +6,7 @@ import { createWriteStream } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
 import { assertExpectedSource, assertLaneAllowed, isInsideLab, miniConfiguration, assertEmbeddedEndpoint, createOfflineSession } from './macmini-ui-protocol.mjs'
-import { islandAcceptance, islandQuit, resetIslandSetting } from './macmini-embedded-island.mjs'
+import { islandAcceptance, islandLogLines, islandQuit, resetIslandSetting, watchCrashReports } from './macmini-embedded-island.mjs'
 
 const mini = miniConfiguration({ computerName: execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8' }).trim(),
   homeDir: homedir(), platformName: process.platform })
@@ -295,16 +295,23 @@ async function run() {
     // 屏幕顶上的小岛:真窗口里开、读原生事实、展开、点一行、关;最后带着它退出。细节和没验到的写在 macmini-embedded-island.mjs。
     const locked = /"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(execFileSync('/usr/sbin/ioreg', ['-n','Root','-d1'], {encoding:'utf8'}))
     const islandDriver = { command, execute, invoke, click, switchWindow, until, screenshot, consoleLocked: locked }
-    // 回执边验边写:中途失败时,已经读到的原生事实照样留在 embedded-report.json 里。
+    // 回执边验边写:中途失败时,已经读到的原生事实、QA 包说过的话、崩溃报告照样留在 embedded-report.json 里。
     report.island = {}
-    await islandAcceptance(islandDriver, report.island)
-    assert.deepEqual(report.island.failures, [], 'Island native facts did not hold')
-    report.checks.push('island opened as a non-activating panel above the menu bar, hugging the screen top, centred, at the size its page asked for',
-      'island never became key and the main window key state did not change; expanded and collapsed frames followed the page',
-      'island page read only the offline terminal topic; a row click reached the fake focus route once; turning it off removed the window')
-    report.island.quit = {}
-    await islandQuit({ ...islandDriver, exited: () => exit, processName: name, output }, report.island.quit)
-    report.checks.push('quitting with the island open exited 0 with no crash report')
+    const crashes = await watchCrashReports(name, output)
+    try {
+      await islandAcceptance(islandDriver, report.island)
+      assert.deepEqual(report.island.failures, [], 'Island native facts did not hold')
+      report.checks.push('island opened as a non-activating panel above the menu bar, hugging the screen top, centred, at the size its page asked for',
+        'island never became key and the main window key state did not change; expanded and collapsed frames followed the page',
+        'island page read only the offline terminal topic; a row click reached the fake focus route once; turning it off removed the window')
+      report.island.quit = {}
+      await islandQuit({ ...islandDriver, exited: () => exit, crashes }, report.island.quit)
+      report.checks.push('quitting with the island open exited 0 with no crash report')
+    } finally {
+      // QA 包中途没了(不是最后那一步自己退的):等崩溃报告落盘,抄进产物目录。
+      if (exit && !report.island.quit?.crashReports) report.island.crashReports = await crashes.collect(30000).catch(error => String(error))
+      report.island.appLog = await islandLogLines(output)
+    }
     report.ok = true
     return
   }
