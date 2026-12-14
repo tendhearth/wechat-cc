@@ -6,7 +6,7 @@
 
 - **build · ${{ matrix.os }}** —— 仓库变量 `MERGE_QUEUE=on` 时,进 `dev` 的 PR 只跑 `ubuntu-latest`(只限这个矩阵:动了原生代码的 `app · native push vectors` 照旧在 macOS 上跑);删掉变量就回到 PR 三平台(关队列、用 `ci land --direct` 时一起关);合并队列、推送、进 `master` 的发版 PR、叠起来的 PR 跑 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台,`fail-fast: false`(一条红不该让另外两条看不见)。每平台:`bun run typecheck` → `bun run depcheck` → 编译 `cli.ts` / `docs.ts` / `setup.ts` → 编译版 sidecar smoke → `bun run test`。
 - **node · core suite** —— `npm run test:node`,同一套源码在 node 下再跑一遍。这条不是冗余:`bun:sqlite` 的 URI 打开方式、`bun:test` 的 import,在 Mac 上看着好好的,换个运行时就炸。本地复现就是 `npm run test:node`。
-- **ci · gate** —— 汇总:上面任何一个作业红了 / 取消了就红,跳过的不算。dev 的规则集只要求这一条(不直接要求 `build · <os>`:矩阵作业被跳过时只报一条名字没展开的检查,只改文档的 PR 会永远等着)。
+- **ci · gate** —— 汇总:上面每个作业的结果不是 `success` 就得是 `skipped`,别的一律红(2026-12-14 起只认这两个词)。dev 的规则集只要求这一条(不直接要求 `build · <os>`:矩阵作业被跳过时只报一条名字没展开的检查,只改文档的 PR 会永远等着)。原来的写法是「有 `failure` 或 `cancelled` 就红」,2026-12-14 合并队列里 `build · macos-latest` 等了 15 分钟没有机器接单,矩阵报上来的结果是 `abandoned`(GitHub 文档里没有这个词),它不认识就放行了:#1223 进 `dev` 时队列里那条 macOS 构建其实没跑(之后 `dev` 推送那一轮补跑是绿的)。现在这种情形 gate 会红,PR 被队列踢出来,重跑 `ci land <PR>` 再排一次就行;不是测试红。
 - **changes · paths** —— 一个只算一件事的小作业(`dorny/paths-filter`):这一推里 `apps/desktop/**` 动没动过。
 - **pr · 测试只增不减 + 红/绿** —— 只在 PR 上跑:测试变少/变松要在描述里写理由,修 bug 的 PR 描述里要有 `## 红/绿`。规矩和判法见 [verify.md](verify.md#测试只增不减)。
 - **e2e**(vitest e2e 配置)所有 PR 和 master 推送都跑,dev 的日常推送不跑。

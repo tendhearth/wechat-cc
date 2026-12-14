@@ -1276,9 +1276,22 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
       const row = CliSessionRow.parse((await asking).sessions.find(row => row.session_id === session_id))
       expect(row.pending?.tool).toBe('Bash')
       expect(row.pending?.summary).toContain('printf island-topic')
-      // 没变就挂着:拿着最新的 cursor、只等 300 毫秒,回来的还是同一个数。
-      const latest = (await subscribe()).body
-      expect((await subscribe(`?since=${latest.cursor}&wait_ms=300`)).body.cursor).toBe(latest.cursor)
+      // 没变就挂着:拿着最新的 cursor、只等 300 毫秒,回来的还是同一个数,而且是挂满了才回的。
+      // 「等你」之后这一行还会再变一次:微信里那张卡发出去才有两位数的回复码(pending.reply_code),比登记晚一拍。
+      // 本机上晚 30 毫秒,Windows 的 CI 上能晚到落进这 300 毫秒里(2026-12-14 红过:cursor 多了 1)。
+      // 所以先等到它不再变,再断言;一直在变是另一回事,5 秒封顶。
+      let latest = (await subscribe()).body
+      let hung = 0
+      const settleBy = Date.now() + 5_000
+      for (;;) {
+        const asked = Date.now()
+        const next = (await subscribe(`?since=${latest.cursor}&wait_ms=300`)).body
+        hung = Date.now() - asked
+        if (next.cursor === latest.cursor) break
+        expect(Date.now()).toBeLessThan(settleBy)
+        latest = next
+      }
+      expect(hung).toBeGreaterThanOrEqual(250)
       expect((await desktop('GET', '/v1/subscribe/terminal', undefined, 'trusted')).status).toBe(403)
     } finally {
       await desktop('POST', '/v1/cli/decide', { session_id, decision: 'deny' })

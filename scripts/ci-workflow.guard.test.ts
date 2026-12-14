@@ -363,14 +363,38 @@ describe('ci.yml —— 提速的边界', () => {
     // 只在仓库变量 MERGE_QUEUE=on 时缩:变量删掉就回到 PR 三平台(队列关掉时 ci land --direct 才走得通)。
     expect(os).toBe(`\${{ (github.event_name == 'pull_request' && github.base_ref == 'dev' && vars.MERGE_QUEUE == 'on') && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest","macos-latest","windows-latest"]') }}`)
   })
-  it('ci · gate 是唯一的必过检查:always 跑、needs 全部作业、红或取消就红', () => {
+  it('ci · gate 是唯一的必过检查:always 跑、needs 全部作业', () => {
     const gate = jobs.gate as { name?: string; if?: string; needs?: string[]; steps?: Array<{ run?: string; env?: Record<string, string> }> }
     expect(gate.name).toBe('ci · gate')
     expect(gate.if).toBe('always()')
     const others = Object.keys(jobs).filter(k => k !== 'gate')
     expect([...(gate.needs ?? [])].sort()).toEqual(others.sort())
     expect(gate.steps?.[0]?.env?.RESULTS).toBe('${{ join(needs.*.result, \' \') }}')
-    expect(gate.steps?.[0]?.run).toMatch(/failure.*cancelled/)
+    expect(gate.steps).toHaveLength(1)
+  })
+  // 把那一步的脚本真跑一遍(只读环境变量,不碰别的):只认 success / skipped,别的词一律红。
+  // 2026-12-14:macOS 的机器没人接单,矩阵报 abandoned,原来只挡 failure / cancelled 的写法放行了它。
+  it.skipIf(process.platform === 'win32')('ci · gate:每个结果不是 success 就得是 skipped;红、取消、没人接单、不认识的词、一个结果都没有 ⇒ 红', () => {
+    const script = (jobs.gate as { steps?: Array<{ run?: string }> }).steps?.[0]?.run ?? ''
+    const gate = (results: string) => spawnSync('bash', ['-e', '-c', script], { env: { PATH: process.env.PATH ?? '', RESULTS: results }, encoding: 'utf8' })
+    for (const green of ['success', 'success skipped', 'skipped skipped', 'success success success skipped skipped success']) {
+      expect(gate(green).status, green).toBe(0)
+    }
+    for (const red of [
+      'success failure success',
+      'success cancelled',
+      // 当天那一轮的原样
+      'success abandoned success skipped skipped success success success success success success success',
+      'success neutral',
+      'success timed_out skipped',
+      'success successful',
+      'skipped SUCCESS',
+      '',
+    ]) {
+      const ran = gate(red)
+      expect(ran.status, `[${red}]`).toBe(1)
+    }
+    expect(gate('success abandoned').stdout).toContain('not green: abandoned')
   })
   it('队列里不按路径挑作业(全跑),只有整组只改 Markdown 才跳过', () => {
     const queue = jobs.changes!.steps?.find(s => s.id === 'queue') as { if?: string; run?: string; env?: Record<string, string> }
