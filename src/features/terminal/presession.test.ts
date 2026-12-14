@@ -1,9 +1,18 @@
 import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import type { Dir } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PRESESSION_RECENT_MS } from '../../domain/presession'
 import { discoverPresessions } from './presession'
+
+// 「真的读不完」用一个永远读不出下一项的目录来造:名字里带 never-lists 的目录,opendir 给回一个不出结果的迭代器;
+// 别的目录照常走真文件系统。
+vi.mock('node:fs/promises', async importOriginal => {
+  const real = await importOriginal<typeof import('node:fs/promises')>()
+  const hung = { [Symbol.asyncIterator]: () => ({ next: () => new Promise<never>(() => {}) }) } as unknown as Dir
+  return { ...real, opendir: ((path: string) => String(path).includes('never-lists') ? Promise.resolve(hung) : real.opendir(path)) as typeof real.opendir }
+})
 
 const now = 1_800_000_000_000
 let home: string
@@ -59,3 +68,31 @@ it('到时停止并只记一行，根目录读不出来也只记一行', async (
   await scan(log)
   expect(log).toHaveBeenCalledExactlyOnceWith('scan incomplete: timeout=false unreadable=1')
 })
+
+// 2026-12-13 合并队列的 Windows 轮红过一次:沙盒里开机前就开着的那个会话没被认出来。主脑 12-09 的日志里也有一行
+// `scan incomplete: timeout=true`,那台只有两百来个记录文件,读一遍用不了几十毫秒。
+// 原因:预算原来是从发起扫描那一刻按墙上时间算的。daemon 启动时扫描一发起,后面别的模块还在同步地启动,
+// 事件循环被占住;等它空出来,到点的定时器先于「文件读完了」被处理,扫描就在一个文件都没读到的时候被判了超时。
+it('事件循环被别的事占住的时间不算进预算:发起以后卡住比预算还久,照样读得出来', async () => {
+  fixture('.claude/projects/work/a.jsonl', [claude('open-before-hook')])
+  const log = vi.fn()
+  const pending = scan(log, 60)
+  const until = performance.now() + 200
+  while (performance.now() < until) { /* 同步占住事件循环,像启动时排在后面的模块那样 */ }
+  expect((await pending).map(s => s.sessionId)).toEqual(['open-before-hook'])
+  expect(log).not.toHaveBeenCalled()
+})
+
+it('事件循环空着、真的读不完时,仍然按预算停下并记一行', async () => {
+  fixture('.claude/projects/work/a.jsonl', [claude('readable')])
+  mkdirSync(join(home, '.codex/sessions/never-lists'), { recursive: true })
+  const log = vi.fn()
+  const started = performance.now()
+  const found = await scan(log, 80)
+  const took = performance.now() - started
+  expect(found.map(s => s.sessionId)).toEqual(['readable'])
+  expect(log).toHaveBeenCalledExactlyOnceWith('scan incomplete: timeout=true unreadable=0')
+  expect(took).toBeGreaterThanOrEqual(70)
+  expect(took).toBeLessThan(1500)
+})
+
