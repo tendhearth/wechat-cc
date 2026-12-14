@@ -59,6 +59,9 @@ import type { Bootstrap } from '../../daemon/bootstrap/index'
 import type { NetworkGate } from '../../lib/network-gate'
 import { makeProjectMemory, type ProjectMemoryRequest } from './project-memory'
 import { makeTerminalFocus } from './focus'
+import { makeSessionTopic } from './session-topic'
+import { matterFeed } from '../../adapters/store/matter-feed'
+import { onWriteHint } from '../../lib/write-hints'
 import type { CliSessionIdentity } from '../../ports/cli-session'
 import { discoverPresessions } from './presession'
 import type { LocalHistoryRoots } from '../../daemon/local-import'
@@ -94,6 +97,9 @@ export interface WireTerminalDeps {
   /** 「今天」里定时那一节(定时的存储归 jobs 那块,这里只读汇总)。 */
   jobsSince(since: number): TodayJobs
 }
+
+/** 小岛一次最多画这么多条会话(设计稿 §4.2)。 */
+export const ISLAND_SESSION_LIMIT = 30
 
 export function wireTerminal(d: WireTerminalDeps) {
   let sweepCredentials:(()=>void)|undefined
@@ -439,7 +445,16 @@ export function wireTerminal(d: WireTerminalDeps) {
     }
     return projectMemory(request)
   }
-  const routes: TerminalRoutesDeps = { scanPresessions, projectMemory: sessionStart, terminalFocus, cliEvents: cliEventsRoute, cliPermissions: cliPermissionsRoute, terminalSay: terminalSayRoute, cliHooks: terminalHooks, overseerToday, phoneSessions, ownerActions:phoneActions, recap: id => d.places?.()?.recap?.(id) }
+  // 小岛订的主题:行就是桌面读登记处那一份(带能不能跳回终端)。登记处的行、终端那件事的轮和步有写入就戳一下。
+  const sessionTopic = makeSessionTopic<object>({
+    list: () => cliEventsRoute.list({ limit: ISLAND_SESSION_LIMIT }).map(row => ({ ...row, ...terminalFocus.metadata(row.session_id) })),
+  })
+  const topicOffs = [
+    onWriteHint(db, hint => { if (hint.kind === 'cli' || hint.kind === 'matter') sessionTopic.poke() }),
+    matterFeed(db).onChange(() => sessionTopic.poke()),
+  ]
+  own('terminal-session-topic', () => { for (const off of topicOffs) off(); sessionTopic.dispose() })
+  const routes: TerminalRoutesDeps = { sessionTopic, scanPresessions, projectMemory: sessionStart, terminalFocus, cliEvents: cliEventsRoute, cliPermissions: cliPermissionsRoute, terminalSay: terminalSayRoute, cliHooks: terminalHooks, overseerToday, phoneSessions, ownerActions:phoneActions, recap: id => d.places?.()?.recap?.(id) }
   return {
     cliEvents, cliPermissions, replyCore, permissionDecisions, permissionGate, cliSessionViews, terminalSay,
     participationConflict:(path:string)=>participations.conflicts(path),

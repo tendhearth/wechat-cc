@@ -262,7 +262,11 @@ export const DESKTOP_CALLS = {
     wishes: call('GET /v1/social/wishes'),
   },
   // 桌宠订的 presence 主题(S5):since=<cursor>&wait_ms= 长轮询,和一起做详情同一种传输。
-  subscribe: { presence: call('GET /v1/subscribe/presence', { query: t<{ since?: number; wait_ms?: number }>() }) },
+  // 小岛订的终端会话主题(2026-12-14):同一种传输,行是终端会话登记处桌面口径的那一份。
+  subscribe: {
+    presence: call('GET /v1/subscribe/presence', { query: t<{ since?: number; wait_ms?: number }>() }),
+    terminal: call('GET /v1/subscribe/terminal', { query: t<{ since?: number; wait_ms?: number }>() }),
+  },
   // 一件事上的动作(停下、批准、回答、成果、交给另一位、工作区、撤掉 / 回到某一轮、改动与审阅、交办与回执)P3e-3 起调 /v1/matter/*
   // (同一个处理器;旧的 /v1/workbench/* 是 daemon 那边的别名,给还装着上一版的 .app)。方法名不变,桌面代码不用改。
   workbench: {

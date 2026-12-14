@@ -1247,6 +1247,45 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
     }
   })
 
+  it('小岛订的终端会话主题:终端事件一进来,挂着的订阅马上回;等批准的那一项带得出来;文件令牌读不到', async () => {
+    type Topic = { cursor: number; sessions: CliSessionRowT[] }
+    const session_id = 'sandbox-island-topic'
+    const subscribe = (query = '') => desktop<Topic>('GET', `/v1/subscribe/terminal${query}`)
+    const event = (kind: 'prompt' | 'session_end') => desktop('POST', '/v1/cli/event', { source: 'claude', kind, session_id, cwd: project, machine: hostname(), idle_s: 0 }, 'trusted')
+    // 挂到这条会话变成想要的状态为止;每一次都挂 20 秒 —— 推送不灵的话第一次就超过下面的 5 秒。
+    const until = async (from: Topic, status: string) => {
+      const started = Date.now()
+      let current = from
+      while (current.sessions.find(row => row.session_id === session_id)?.status !== status && Date.now() - started < 5_000) {
+        current = (await subscribe(`?since=${current.cursor}&wait_ms=20000`)).body
+      }
+      expect(Date.now() - started).toBeLessThan(5_000)
+      return current
+    }
+    const first = await subscribe()
+    expect(first.status).toBe(200)
+    expect(first.body.sessions.some(row => row.session_id === session_id)).toBe(false)
+    try {
+      const parked = until(first.body, 'running')
+      expect((await event('prompt')).status).toBe(200)
+      const running = await parked
+      expect(running.cursor).toBeGreaterThan(first.body.cursor)
+      const req = parsePermissionRequest('claude', { hook_event_name: 'PermissionRequest', session_id, cwd: project, tool_name: 'Bash', tool_input: { command: 'printf island-topic' } })
+      const asking = until(running, 'waiting')
+      expect((await desktop('POST', '/v1/cli/permission', { ...req, idle_s: 3600, machine: hostname() }, 'trusted')).status).toBe(200)
+      const row = CliSessionRow.parse((await asking).sessions.find(row => row.session_id === session_id))
+      expect(row.pending?.tool).toBe('Bash')
+      expect(row.pending?.summary).toContain('printf island-topic')
+      // 没变就挂着:拿着最新的 cursor、只等 300 毫秒,回来的还是同一个数。
+      const latest = (await subscribe()).body
+      expect((await subscribe(`?since=${latest.cursor}&wait_ms=300`)).body.cursor).toBe(latest.cursor)
+      expect((await desktop('GET', '/v1/subscribe/terminal', undefined, 'trusted')).status).toBe(403)
+    } finally {
+      await desktop('POST', '/v1/cli/decide', { session_id, decision: 'deny' })
+      await event('session_end')
+    }
+  })
+
   const askAboutPrivateCard = async (question: string, card: string, evidence: string[]) => {
     d.sendText(d.owner, question, { quote: card })
     await expect.poll(() => Boolean(privateCardFollowUps.get(question)), { timeout: 15_000 }).toBe(true)
