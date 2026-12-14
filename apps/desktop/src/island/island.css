@@ -45,7 +45,8 @@ button { font: inherit; }
 .island-panel { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; padding: 0 8px 8px; background: var(--island-black); border-radius: 0 0 18px 18px; overflow: hidden; }
 .island-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; }
 .island-list::-webkit-scrollbar { display: none; }
-.island-list > *, .island-footer { animation: island-open 140ms ease-out both; }
+/* 淡入只在展开那一下:挂在不随重画更换的这一层上(列表里的元素每次重画都是新的,挂在它们身上会每画一次闪一次)。 */
+.island-panel-body { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; animation: island-open 140ms ease-out both; }
 @keyframes island-open { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 
 .island-group { display: flex; align-items: flex-end; height: var(--island-group); margin: 0; padding: 0 8px 5px; font-size: 11px; font-weight: 400; line-height: 1; color: var(--island-soft); }
@@ -53,7 +54,8 @@ button { font: inherit; }
 .island-rows { margin: 0; padding: 0; list-style: none; }
 
 .island-row-main { display: flex; align-items: center; gap: 8px; width: 100%; height: var(--island-row); padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; text-align: left; cursor: default; }
-.island-row-main:hover { background: var(--island-hover); }
+/* 不用 :hover:小岛不是键盘窗口,浏览器不替它更新悬停;鼠标在哪由宿主报,页面自己标(island-app.js applyHover)。 */
+.island-row-main[data-hover="true"] { background: var(--island-hover); }
 .island-row-main:focus-visible { outline: 1px solid var(--th-paper); outline-offset: -1px; }
 .island-row-project { flex: 0 1 auto; max-width: 42%; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .island-row-where { flex: none; padding: 0 4px; border: 1px solid var(--island-hair); border-radius: 4px; font-size: 10px; line-height: 14px; color: var(--island-soft); }
@@ -68,9 +70,9 @@ button { font: inherit; }
 
 .island-footer { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: var(--island-footer); padding: 0 2px 0 8px; border-top: 1px solid var(--island-hair); font-size: 11px; color: var(--island-soft); }
 .island-quiet { padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--island-soft); cursor: default; }
-.island-quiet:hover, .island-quiet[aria-pressed="true"] { color: var(--th-paper); }
+.island-quiet[data-hover="true"], .island-quiet[aria-pressed="true"] { color: var(--th-paper); }
 .island-quiet:focus-visible { outline: 1px solid var(--th-paper); outline-offset: -1px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .island[data-tone="waiting"] .island-dot, .island-list > *, .island-footer { animation: none; }
+  .island[data-tone="waiting"] .island-dot, .island-panel-body { animation: none; }
 }

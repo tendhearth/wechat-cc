@@ -19,13 +19,13 @@ const asking = (id: string, over: Row = {}): Row => row({
   can_focus: true, terminal_app: ITERM, ...over,
 })
 
-function setup(opts: { storage?: Map<string, string> } = {}) {
+function setup(opts: { storage?: Map<string, string>, lateLayout?: boolean } = {}) {
   const root = document.createElement('main')
   document.body.replaceChildren(root)
   const subs = new Set<(rows: any) => void>()
   const feed = { subscribe: (cb: (rows: any) => void) => { subs.add(cb); return () => { subs.delete(cb) } }, start: vi.fn(), stop: vi.fn() }
   let handlers!: IslandHostHandlers
-  const host = { preview: false, connect: vi.fn(async (h: IslandHostHandlers) => { handlers = h; h.onLayout({ notchWidth: 200, barHeight: 32 }) }), setSize: vi.fn() }
+  const host = { preview: false, connect: vi.fn(async (h: IslandHostHandlers) => { handlers = h; if (!opts.lateLayout) h.onLayout({ notchWidth: 200, barHeight: 32 }) }), setSize: vi.fn() }
   const focus = vi.fn(async (_id: string): Promise<any> => ({ ok: true, method: 'select' }))
   const store = opts.storage ?? new Map<string, string>()
   const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v) }, removeItem: (k: string) => { store.delete(k) } }
@@ -34,7 +34,7 @@ function setup(opts: { storage?: Map<string, string> } = {}) {
   return {
     root, feed, host, focus, store, island, $,
     emit: (rows: Row[] | null) => { for (const cb of [...subs]) cb(rows) },
-    pointer: (inside: boolean) => handlers.onPointer(inside),
+    pointer: (inside: boolean, at?: { x: number, y: number }) => handlers.onPointer(inside, at),
     front: (bundleId: string | null) => handlers.onFrontmost(bundleId),
     layout: (notchWidth: number, barHeight: number) => handlers.onLayout({ notchWidth, barHeight }),
     count: () => root.querySelector('.island-count')?.textContent ?? '',
@@ -115,7 +115,9 @@ describe('小岛', () => {
     t.pointer(false)
     await vi.advanceTimersByTimeAsync(COLLAPSE_DELAY_MS)
     expect(t.root.dataset.expanded).toBe('false')
-    expect(t.$('#island-panel').innerHTML).toBe('')
+    // 收起以后列表不留在页面里(外面那一层壳还在,里面是空的)
+    expect(t.$('#island-panel .island-panel-body').innerHTML).toBe('')
+    expect(t.$('#island-panel').textContent).toBe('')
   })
 
   it('点一行:跳回那条会话,这一问不再计数,小岛收起;鼠标离开过一次才会再展开', async () => {
@@ -235,6 +237,41 @@ describe('小岛', () => {
     t.emit([asking('x', { project: '<img src=x onerror=alert(1)>' })])
     expect(t.root.querySelector('.island-row img')).toBeNull()
     expect(t.$('.island-row-project').textContent).toBe('<img src=x onerror=alert(1)>')
+  })
+
+  it('鼠标底下那一行有底色:位置是宿主报的,列表重画以后还在;移开就没了', async () => {
+    const t = setup(); await vi.advanceTimersByTimeAsync(0)
+    t.emit([asking('a'), asking('b', { project: 'aimeter' })])
+    // happy-dom 不排版:假装每一行高 34、从 56 往下排,按 y 找元素。
+    const at = (_x: number, y: number) => {
+      const mains = [...t.root.querySelectorAll('.island-row-main')]
+      return y >= 300 ? t.root.querySelector('.island-quiet') : mains[Math.floor((y - 56) / 34)]?.querySelector('.island-row-project') ?? null
+    }
+    ;(document as any).elementFromPoint = at
+    const hovered = () => [...t.root.querySelectorAll('[data-hover="true"]')].map(el => el.getAttribute('data-session') ?? el.className)
+    t.pointer(true, { x: 200, y: 16 })
+    expect(hovered()).toEqual([])
+    t.pointer(true, { x: 200, y: 60 })
+    expect(hovered()).toEqual(['a'])
+    t.pointer(true, { x: 200, y: 95 })
+    expect(hovered()).toEqual(['b'])
+    // 后台推来新的一份,列表整个重画:底色跟着鼠标的位置重新标上
+    t.emit([asking('a'), asking('b', { project: 'aimeter', last_event_at: NOW + 1 })])
+    expect(hovered()).toEqual(['b'])
+    t.pointer(true, { x: 380, y: 310 })
+    expect(hovered()).toEqual(['island-quiet'])
+    t.pointer(false)
+    expect(hovered()).toEqual([])
+    delete (document as any).elementFromPoint
+  })
+
+  it('宿主还没说刘海多宽之前不报大小(真窗口头一次报大小才露面,不拿默认的数先露一下)', async () => {
+    const t = setup({ lateLayout: true }); await vi.advanceTimersByTimeAsync(0)
+    t.emit([asking('a')])
+    expect(t.host.setSize).not.toHaveBeenCalled()
+    t.layout(185, 32)
+    expect(t.host.setSize).toHaveBeenCalledTimes(1)
+    expect(t.lastSize()).toEqual({ width: 185 + 2 * WING_COUNT, height: 32 })
   })
 
   it('同一个大小不重复告诉宿主;destroy 之后不再动', async () => {

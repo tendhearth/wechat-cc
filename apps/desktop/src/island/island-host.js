@@ -5,7 +5,8 @@
 // 宿主管窗口(不激活的面板、贴着屏幕顶边对着刘海居中)、鼠标在不在小岛上、此刻最前面的 app 是哪个;页面管画什么、窗口该多大。
 //   命令  island_layout              → { notch_width, bar_height, inside, frontmost }(页面听好事件以后来要一份现成的)
 //   命令  island_set_size {width,height}
-//   事件  island://pointer   { inside }      鼠标进出小岛(app 不在最前面时网页收不到鼠标移动,所以由宿主看)
+//   事件  island://pointer   { inside, x?, y? }   鼠标进出小岛、在上面挪动(x、y 是它在窗口里的位置)。小岛不是键盘窗口,
+//                                            网页收不到鼠标移动、:hover 也不会动,所以由宿主看,页面自己给鼠标底下那一行加底色
 //   事件  island://frontmost { bundle_id }   最前面的 app 换了
 //   事件  island://layout    { notch_width, bar_height }   换了屏幕 / 分辨率
 //
@@ -13,7 +14,8 @@
 // 刘海大小从地址栏读(?notch=200&bar=32),最前面的 app 由测试经 window.__islandLab.front() 给。
 
 /** @typedef {{ notchWidth: number, barHeight: number }} IslandLayout */
-/** @typedef {{ onPointer: (inside: boolean) => void, onFrontmost: (bundleId: string | null) => void, onLayout: (layout: IslandLayout) => void }} IslandHostHandlers */
+/** @typedef {{ x: number, y: number }} IslandPoint */
+/** @typedef {{ onPointer: (inside: boolean, at?: IslandPoint | null) => void, onFrontmost: (bundleId: string | null) => void, onLayout: (layout: IslandLayout) => void }} IslandHostHandlers */
 /** @typedef {{ connect: (handlers: IslandHostHandlers) => Promise<void>, setSize: (size: { width: number, height: number }) => void, preview: boolean }} IslandHost */
 
 export const DEFAULT_LAYOUT = Object.freeze({ notchWidth: 200, barHeight: 32 })
@@ -27,6 +29,12 @@ export function readLayout(raw) {
   return { notchWidth: px(r.notch_width, DEFAULT_LAYOUT.notchWidth, 600), barHeight: Math.max(px(r.bar_height, DEFAULT_LAYOUT.barHeight, 80), 20) }
 }
 
+/** 宿主报的鼠标位置;不在小岛上、或者数不像样 ⇒ null。 @param {unknown} raw @returns {IslandPoint | null} */
+export function readPoint(raw) {
+  const r = /** @type {Record<string, unknown>} */ (raw && typeof raw === 'object' ? raw : {})
+  return typeof r.x === 'number' && typeof r.y === 'number' && Number.isFinite(r.x) && Number.isFinite(r.y) ? { x: r.x, y: r.y } : null
+}
+
 /** @param {any} win @param {HTMLElement} root @returns {IslandHost} */
 export function createIslandHost(win, root) {
   const tauri = win.__TAURI__
@@ -36,7 +44,7 @@ export function createIslandHost(win, root) {
     async connect(handlers) {
       // 先听好再要现成的那一份:顺序反了,中间发生的那一次进出就丢了。
       await Promise.all([
-        tauri.event.listen('island://pointer', (/** @type {any} */ e) => handlers.onPointer(e?.payload?.inside === true)),
+        tauri.event.listen('island://pointer', (/** @type {any} */ e) => handlers.onPointer(e?.payload?.inside === true, e?.payload?.inside === true ? readPoint(e.payload) : null)),
         tauri.event.listen('island://frontmost', (/** @type {any} */ e) => handlers.onFrontmost(typeof e?.payload?.bundle_id === 'string' ? e.payload.bundle_id : null)),
         tauri.event.listen('island://layout', (/** @type {any} */ e) => handlers.onLayout(readLayout(e?.payload))),
       ])
@@ -57,17 +65,18 @@ function previewHost(win, root) {
   const num = (/** @type {string} */ key) => (query.has(key) ? Number(query.get(key)) : undefined)
   const lab = { size: { width: 0, height: 0 }, front: (/** @type {string | null} */ _bundleId) => {} }
   win.__islandLab = lab
-  /** @type {{ x: number, y: number } | null} */ let mouse = null
-  let inside = false
-  /** @type {(inside: boolean) => void} */ let report = () => {}
-  // 和宿主一个办法:拿鼠标位置跟小岛那一块比,变了才说。不能靠 mouseenter / mouseleave ——
+  /** @type {IslandPoint | null} */ let mouse = null
+  /** 鼠标在那一块里的位置(左上角为原点);不在上面 ⇒ null。 @type {IslandPoint | null} */ let at = null
+  /** @type {IslandHostHandlers['onPointer']} */ let report = () => {}
+  // 和宿主一个办法:拿鼠标位置跟小岛那一块比,进出变了、在上面挪了地方才说。不能靠 mouseenter / mouseleave ——
   // 点一行以后列表整个拆掉、那一块缩回去,鼠标底下的元素没了,浏览器不保证补一次「离开」,小岛就以为鼠标一直没走。
   const check = () => {
     const box = root.getBoundingClientRect()
-    const next = !!mouse && mouse.x >= box.left && mouse.x < box.right && mouse.y >= box.top && mouse.y < box.bottom
-    if (next === inside) return
-    inside = next
-    report(inside)
+    const hit = !!mouse && mouse.x >= box.left && mouse.x < box.right && mouse.y >= box.top && mouse.y < box.bottom
+    const next = hit && mouse ? { x: Math.round(mouse.x - box.left), y: Math.round(mouse.y - box.top) } : null
+    if (next?.x === at?.x && next?.y === at?.y) return
+    at = next
+    report(at !== null, at)
   }
   return {
     preview: true,

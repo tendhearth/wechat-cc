@@ -48,7 +48,8 @@ async function open(page: Page, shimUrl: string, sessions: Row[], query = 'notch
 
 const shot = async (page: Page, name: string) => {
   const out = process.env.WECHAT_CC_DESIGN_SHOTS
-  if (out) await page.screenshot({ path: join(out, `island-${name}.png`) })
+  // 展开时列表有一小段淡入;截图等它走完,不然同一个状态每次截出来深浅不一样
+  if (out) await page.screenshot({ path: join(out, `island-${name}.png`), animations: 'disabled' })
 }
 
 test('收起只说有几条在等你;移上去展开成三组;点一行跳回终端,那一问不再计数', async ({ page, shimUrl }) => {
@@ -79,6 +80,12 @@ test('收起只说有几条在等你;移上去展开成三组;点一行跳回终
   await expect(page.locator('.island-footer-count')).toHaveText('2 条在等你,1 条在做')
   // 行高是定死的:算出来的高度装得下整张列表,不出滚动条
   expect(await page.locator('.island-list').evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true)
+  // 鼠标底下那一行有底色(页面按宿主报的位置自己标的,不靠浏览器的 :hover),挪到别的行跟着换
+  await page.locator('[data-session="b"]').hover()
+  await expect(page.locator('[data-session="b"]')).toHaveAttribute('data-hover', 'true')
+  await page.locator('[data-session="a"]').hover()
+  await expect(page.locator('[data-session="a"]')).toHaveAttribute('data-hover', 'true')
+  await expect(page.locator('[data-hover="true"]')).toHaveCount(1)
   await shot(page, 'expanded')
 
   await page.locator('[data-session="a"]').click()

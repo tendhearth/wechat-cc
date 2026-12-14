@@ -19,6 +19,8 @@ mod companion_drag;
 mod html_preview;
 mod nav_guard;
 mod main_navigation;
+mod island;
+mod island_geometry;
 #[cfg(any(test, feature = "qa-webdriver"))]
 mod qa_webdriver;
 
@@ -552,6 +554,49 @@ async fn reset_companion_position(app: AppHandle) -> Result<(), String> {
         .ok_or_else(|| "cannot resolve companion monitor".to_string())?;
     apply_companion_confirmed(&window, &layout, false).await?;
     adopt_companion_layout(&window,true); Ok(())
+}
+
+// —— 屏幕顶上的小岛(src/island.rs)。开关归主窗口,排版和大小归小岛自己;别的窗口调一律拒绝。——
+#[tauri::command]
+fn island_status(window: WebviewWindow) -> Result<island::Status, String> {
+    island::only_from(window.label(), "main")?;
+    Ok(island::status(window.app_handle()))
+}
+
+#[tauri::command]
+async fn island_set_enabled(window: WebviewWindow, enabled: bool) -> Result<island::Status, String> {
+    island::only_from(window.label(), "main")?;
+    let result = island::set_enabled(window.app_handle(), enabled).await;
+    announce_island_status(window.app_handle());
+    result
+}
+
+/// 开关有两个入口(主窗口「更多 › 实验」、macOS 应用菜单),哪边改了都让另一边跟上:菜单项的勾按记下来的设置打,
+/// 主窗口开着就告诉它一声。
+fn announce_island_status(app: &AppHandle) {
+    let status = island::status(app);
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::menu::MenuItemKind;
+        let app_submenu = app.menu().and_then(|menu| menu.items().ok()).and_then(|items| items.into_iter().next());
+        if let Some(MenuItemKind::Submenu(app_submenu)) = app_submenu {
+            if let Some(MenuItemKind::Check(item)) = app_submenu.get(island::MENU_ID) { let _ = item.set_checked(status.enabled); }
+        }
+    }
+    let _ = app.emit_to("main", "island://status", status);
+}
+
+#[tauri::command]
+fn island_layout(window: WebviewWindow) -> Result<island::LayoutReply, String> {
+    island::only_from(window.label(), island::LABEL)?;
+    Ok(island::layout_reply())
+}
+
+#[tauri::command]
+fn island_set_size(window: WebviewWindow, width: f64, height: f64) -> Result<(), String> {
+    island::only_from(window.label(), island::LABEL)?;
+    island::set_size(width, height);
+    Ok(())
 }
 
 // Spawn the bundled sidecar and collect its stdout. Stderr is forwarded as
@@ -1814,6 +1859,11 @@ fn app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         )?;
         app_submenu.remove_at(0)?;
         app_submenu.insert(&about, 0)?;
+        // 屏幕顶上的小岛的开关也放一份在这里(「关于」和它后面那条分隔线之后):没绑微信账号的电脑打开主窗口只有安装向导,
+        // 进不到「更多 › 实验」;主窗口关掉、只剩小岛时,点 Dock 图标再从这里也能关。默认关,勾按记下来的设置打。
+        let island_item = tauri::menu::CheckMenuItem::with_id(app, island::MENU_ID, "屏幕顶上的小岛", true, island::status(app).enabled, None::<&str>)?;
+        app_submenu.insert(&island_item, 2)?;
+        app_submenu.insert(&PredefinedMenuItem::separator(app)?, 3)?;
     }
     Ok(menu)
 }
@@ -1830,6 +1880,17 @@ pub fn run() {
         .setup(|app, _| { qa_webdriver::native::install(app); Ok(()) }).build());
     #[cfg(target_os = "macos")]
     let builder = builder.menu(app_menu);
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_menu_event(|app, event| {
+        if event.id().as_ref() != island::MENU_ID { return; }
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            // 以记下来的设置为准取反,不看菜单项自己翻过去的勾;做完再把勾打成真实的样子(没开成就还是不勾)。
+            let wanted = !island::status(&app).enabled;
+            if let Err(err) = island::set_enabled(&app, wanted).await { eprintln!("island: {err}"); }
+            announce_island_status(&app);
+        });
+    });
     builder
         .manage(PendingNavigate(Mutex::new(main_navigation::NavigationInbox::default())))
         .manage(html_preview::HtmlPreviewStore::default())
@@ -1865,6 +1926,10 @@ pub fn run() {
             finish_companion_drag,
             resize_companion_window,
             reset_companion_position,
+            island_status,
+            island_set_enabled,
+            island_layout,
+            island_set_size,
             show_main_window,
             take_pending_navigate,
             wechat_daemon_pid,
@@ -1891,6 +1956,8 @@ pub fn run() {
                 let _ = NOTIFICATION_APP.set(app.handle().clone());
                 unsafe { cc_install_notifications(); }
             }
+            // 这台电脑上开着小岛就建出来(默认关;开关在主窗口「更多 › 实验」)。
+            island::start(app.handle());
             Ok(())
         })
         .build(context)
@@ -1905,11 +1972,20 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) && !COMPANION_PLACING.load(Ordering::SeqCst) {
                 if let Some(companion) = app.get_webview_window("companion") { remember_companion_placement(&companion); }
             }
+            if matches!(event, tauri::RunEvent::Exit) { island::shutdown(); }
             #[cfg(target_os = "macos")]
             if matches!(event, tauri::RunEvent::Reopen { .. }) {
                 if let Some(main) = app.get_webview_window("main") {
                     let _ = main.show();
                     let _ = main.set_focus();
+                } else {
+                    // 主窗口关了(= 销毁了),进程被小岛或桌宠吊着:点 Dock 图标要把主窗口建回来。
+                    // 小岛自己没有「打开主窗口」的入口,没有这一段就只剩退出重开一条路。
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let pending = app.state::<PendingNavigate>();
+                        let _ = show_main_window(app.clone(), None, None, pending).await;
+                    });
                 }
             }
         });

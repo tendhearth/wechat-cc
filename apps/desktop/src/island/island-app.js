@@ -52,11 +52,13 @@ export function mountIsland({ root, feed, host, focus, now = () => Date.now(), s
     + '<span class="island-wing island-wing-right" id="island-count"></span>'
     + '</div>'
     + '<p class="island-cue" id="island-cue" aria-live="polite" hidden></p>'
-    + '<section class="island-panel" id="island-panel" aria-label="终端会话" hidden></section>'
+    + '<section class="island-panel" id="island-panel" aria-label="终端会话" hidden><div class="island-panel-body"></div></section>'
   const bar = /** @type {HTMLElement} */ (root.querySelector('#island-bar'))
   const countEl = /** @type {HTMLElement} */ (root.querySelector('#island-count'))
   const cueEl = /** @type {HTMLElement} */ (root.querySelector('#island-cue'))
   const panel = /** @type {HTMLElement} */ (root.querySelector('#island-panel'))
+  // 列表每次重画都换掉里面的元素;外面这一层不换,展开时的淡入挂在它身上,才不会每重画一次就再闪一下。
+  const panelBody = /** @type {HTMLElement} */ (panel.querySelector('.island-panel-body'))
 
   /** undefined = 还没拿到过;null = 联系不上。 @type {IslandSession[] | null | undefined} */ let rows
   /** 提示的基线:上一份。刚打开、断线刚恢复 ⇒ null(不补报)。 @type {IslandSession[] | null} */ let prev = null
@@ -73,11 +75,30 @@ export function mountIsland({ root, feed, host, focus, now = () => Date.now(), s
   /** @type {unknown} */ let ackTimer = null
   /** @type {unknown} */ let tickTimer = null
   let lastSize = ''
+  // 宿主说了刘海多宽、顶上那一条多高以后才报大小:真窗口是头一次报大小才露面的,拿默认的数先露一下再改会闪。
+  let layoutKnown = false
+  /** 鼠标在小岛窗口里的位置(宿主报的);不在上面 ⇒ null。 @type {import('./island-host.js').IslandPoint | null} */ let pointerAt = null
+  /** @type {Element | null} */ let hovered = null
   let quietUntil = 0
   try { quietUntil = Number(storage?.getItem(QUIET_KEY)) || 0 } catch { /* 读不到就当没安静过 */ }
 
   const groupsNow = () => (rows ? groupSessions(rows, now()) : null)
   const isQuiet = () => quietUntil > now()
+
+  // 鼠标底下能点的那一样(一行、或者页脚的按钮)加底色。小岛不是键盘窗口,网页自己的 :hover 不会动,
+  // 所以按宿主报的位置自己找;列表每次重画都是新的元素,画完要重新找一遍。
+  function applyHover() {
+    const doc = root.ownerDocument
+    let next = null
+    if (pointerAt && expanded && typeof doc.elementFromPoint === 'function') {
+      const box = root.getBoundingClientRect()
+      next = doc.elementFromPoint(box.left + pointerAt.x, box.top + pointerAt.y)?.closest('.island-row-main, .island-quiet') ?? null
+    }
+    if (next === hovered) return
+    hovered?.removeAttribute('data-hover')
+    next?.setAttribute('data-hover', 'true')
+    hovered = next
+  }
 
   function render() {
     const groups = groupsNow()
@@ -93,7 +114,7 @@ export function mountIsland({ root, feed, host, focus, now = () => Date.now(), s
     cueEl.textContent = cue ? cueText(cue) : ''
     cueEl.dataset.kind = cue?.kind ?? ''
     panel.hidden = !expanded
-    panel.innerHTML = expanded ? panelHtml(rows === undefined ? EMPTY_GROUPS : groups, { acked, notes, now: now(), quiet: isQuiet() }) : ''
+    panelBody.innerHTML = expanded ? panelHtml(rows === undefined ? EMPTY_GROUPS : groups, { acked, notes, now: now(), quiet: isQuiet() }) : ''
     const height = expanded ? panelHeight(rows === undefined ? EMPTY_GROUPS : groups, notes.size) : 0
     const size = windowSize({ notchWidth: layout.notchWidth, barHeight: layout.barHeight, wing, expanded, cue: showCue, panel: height })
     const vars = {
@@ -103,7 +124,8 @@ export function mountIsland({ root, feed, host, focus, now = () => Date.now(), s
     }
     for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, `${value}px`)
     const key = `${size.width}x${size.height}`
-    if (key !== lastSize) { lastSize = key; host.setSize(size) }
+    if (layoutKnown && key !== lastSize) { lastSize = key; host.setSize(size) }
+    applyHover()
   }
 
   function clearCue() {
@@ -196,21 +218,24 @@ export function mountIsland({ root, feed, host, focus, now = () => Date.now(), s
   })
 
   void host.connect({
-    onPointer(inside) {
+    onPointer(inside, at) {
+      pointerAt = inside ? at ?? null : null
       if (!inside) {
         waitForLeave = false
         if (expanded && collapseTimer === null) collapseTimer = setTimer(() => { collapseTimer = null; setExpanded(false) }, COLLAPSE_DELAY_MS)
+        applyHover()
         return
       }
       if (collapseTimer !== null) { clearTimer(collapseTimer); collapseTimer = null }
       if (!waitForLeave) setExpanded(true)
+      applyHover()
     },
     onFrontmost(bundleId) {
       if (front?.bundleId === bundleId) return
       front = { bundleId, since: now() }
       if (checkFrontAcks()) render()
     },
-    onLayout(next) { layout = next; render() },
+    onLayout(next) { layout = next; layoutKnown = true; render() },
   }).catch(err => console.warn('island host connect failed', err))
 
   render()
