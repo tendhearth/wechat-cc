@@ -279,6 +279,46 @@ describe('中继工作流 —— 未配置 Cloudflare 时整体跳过', () => {
   })
 })
 
+// 2026-12-13:正式中继要上线时发现回滚只有一条路 —— 在装了 Cloudflare 登录的电脑上手敲 `wrangler rollback`。
+// 能批准上线的人不一定在那台电脑前,所以回滚也进同一个工作流、过同一道环境门。
+describe('relay.yml —— 部署和回滚是同一个作业的两条路', () => {
+  type Step = { name?: string; if?: string; run?: string; env?: Record<string, string> }
+  const wf = parse(readFileSync(join(HERE, '..', '.github', 'workflows', 'relay.yml'), 'utf8')) as Record<string, unknown>
+  const trigger = (wf.on ?? (wf as Record<string | number, unknown>)[true as unknown as string]) as {
+    workflow_dispatch: { inputs: Record<string, { type?: string; default?: string; options?: string[]; required?: boolean }> }
+  }
+  const job = (wf.jobs as Record<string, { environment: string; env: Record<string, string>; steps: Step[] }>).deploy!
+  const step = (name: string) => job.steps.find(s => s.name === name)
+
+  it('手动触发可选 deploy / rollback,缺省 deploy;dev 推送没有输入,也算 deploy', () => {
+    expect(trigger.workflow_dispatch.inputs.action).toMatchObject({ type: 'choice', default: 'deploy', options: ['deploy', 'rollback'] })
+    expect(job.env.ACTION).toBe("${{ github.event.inputs.action || 'deploy' }}")
+  })
+  it('回滚和部署过同一道环境门:production 仍要 relay-production 审批', () => {
+    expect(job.environment).toBe("${{ github.event.inputs.target == 'production' && 'relay-production' || 'relay-staging' }}")
+  })
+  it('测试、部署、部署后的健康检查只在 deploy 时跑;回滚的两步只在 rollback 时跑', () => {
+    for (const name of ['Test before deploy', 'Deploy', 'Health']) expect(step(name)?.if, name).toBe("env.ACTION == 'deploy'")
+    for (const name of ['Rollback', 'Health after rollback']) expect(step(name)?.if, name).toBe("env.ACTION == 'rollback'")
+  })
+  it('回滚一律带 --env 和 --yes:裸 wrangler 动的是没有路由的 dev worker,少了 --yes 会停在确认上', () => {
+    const run = step('Rollback')?.run ?? ''
+    expect(run).toContain('wrangler rollback')
+    expect(run).toContain('--env "$TARGET"')
+    expect(run).toContain('--yes')
+  })
+  it('要换回的版本 id 经 env 传,脚本里先验成 UUID;run 里一概不插值', () => {
+    expect(step('Rollback')?.env).toEqual({ VERSION_ID: '${{ github.event.inputs.version }}' })
+    expect(step('Rollback')?.run).toContain("grep -Eq '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'")
+    for (const s of job.steps) if (s.run) expect(s.run, s.name).not.toContain('${{')
+  })
+  it('回滚后要看到 healthz 正常、版本确实换了才算成', () => {
+    const run = step('Health after rollback')?.run ?? ''
+    expect(run).toContain('"ok":true')
+    expect(run).toContain('"$now" != "$BEFORE"')
+  })
+})
+
 // 2026-10-23:一次 CI 约 20 分钟,开发一直在等。三处提速,各自的边界钉在这里 —— 放宽一步就是安静地少一道闸。
 describe('ci.yml —— 提速的边界', () => {
   const codeStep = jobs.changes!.steps?.find(s => s.id === 'code')
