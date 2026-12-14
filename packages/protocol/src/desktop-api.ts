@@ -1445,6 +1445,16 @@ export const CliSessionsResponse = z.union([
   z.object({ ok: z.literal(true), sessions: z.array(CliSessionRow.extend({ terminal: TerminalLocationSchema.optional(), can_focus: z.literal(true).optional() })) }),
 ])
 
+// ── GET /v1/subscribe/terminal ── 小岛订的终端会话主题(2026-12-14):since=<cursor>&wait_ms= 长轮询
+// 行就是上面桌面口径的那一份,多一个名字表里的 displayName。读不出来回 503,不回空表。
+export const TerminalTopicQuery = z.object({
+  since: z.coerce.number().optional(),
+  wait_ms: z.coerce.number().int().min(0).max(60_000).optional(),
+})
+export const TerminalTopicRow = CliSessionsRowShape.extend({ displayName: z.string().optional() })
+export type TerminalTopicRowT = z.infer<typeof TerminalTopicRow>
+export const TerminalTopicResponse = z.object({ cursor: z.number(), sessions: z.array(TerminalTopicRow) })
+
 // ── POST /v1/cli/say ──
 // TerminalSayStart 的 ok:true 分支;ok:false 一律走 4xx(workbench-errors 表)。
 export const CliSayStartResponse = z.object({
@@ -2654,6 +2664,7 @@ export const REQUEST_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/cli/say': CliSayRequest,
   'GET /v1/cli/say': CliSayQuery,
   'GET /v1/subscribe/presence': PresenceTopicQuery,
+  'GET /v1/subscribe/terminal': TerminalTopicQuery,
   'POST /v1/cli/hooks/install': CliHooksRequest,
   'POST /v1/cli/hooks/uninstall': CliHooksRequest,
 
@@ -2959,6 +2970,7 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   // 桌宠 / A2A / 社交 / 权限 / 自改 / 手帐 / 配对 / 笔友
   'GET /v1/companion/pet': PetTurnResponse,
   'GET /v1/subscribe/presence': PresenceTopicResponse,
+  'GET /v1/subscribe/terminal': TerminalTopicResponse,
   'GET /v1/a2a/list': A2AListResponse,
   'GET /v1/a2a/info': A2AInfoResponse,
   'GET /v1/a2a/activity': A2AActivityResponse,

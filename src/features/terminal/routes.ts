@@ -23,6 +23,7 @@ import { TERMINAL_SAY_POLL_CAP_MS, type TerminalSay } from './terminal-say'
 import type { TerminalHooksService } from './hooks'
 import type { makeTerminalFocus } from './focus'
 import type { ProjectMemoryRequest } from './project-memory'
+import type { SessionTopic } from './session-topic'
 
 /** 这几条路由要的(以前是 InternalApiDeps 的 cliEvents / cliPermissions / terminalSay / cliHooks / overseerToday)。 */
 export interface TerminalRoutesDeps {
@@ -56,6 +57,8 @@ export interface TerminalRoutesDeps {
    */
   phoneSessions?: (sessionId?:string, frameBudget?:number, includeUnhooked?:boolean) => object[]
   ownerActions?: CliPhoneActions
+  /** 屏幕顶上的小岛订的主题(session-topic.ts):登记处变了才回。缺 ⇒ 503。 */
+  sessionTopic?: Pick<SessionTopic<object>, 'wait'>
   recap?: (id: string) => import('@wechat-cc/protocol').SessionRecapT | undefined
 }
 
@@ -64,6 +67,9 @@ export const CLI_SESSIONS_DEFAULT_LIMIT = 100
 
 /** 一次 GET 最多等这么久再回;hook 那头自己循环。 */
 export const CLI_PERMISSION_POLL_CAP_MS = 25_000
+
+/** 小岛的一次长轮询最多挂这么久(桌面宿主代理 35 秒超时,桌面用 20 秒)。 */
+export const TERMINAL_TOPIC_WAIT_CAP_MS = 25_000
 
 /** 手机设置面板那一口的令牌(设备 / 链接)。 */
 const fromPhone = (caller: Parameters<RouteHandler>[2]): boolean => caller?.origin === 'device' || caller?.origin === 'link'
@@ -160,6 +166,19 @@ export function terminalRoutes(deps: TerminalRoutesDeps): RouteTable {
       let extra: Record<string, { live_window: boolean; now_step: string | null }> = {}
       try { extra = deps.cliEvents.detail(sessions.filter(s => !s.unhooked).map(s => s.session_id)) } catch { extra = {} }
       return { status: 200, body: { ok: true, sessions: sessions.map(s => extra[s.session_id] ? { ...s, ...extra[s.session_id] } : s) } }
+    },
+    // 小岛订的主题(设计稿 2026-12-14-island-design §4.2):行和上面桌面那一份一样(不含已结束 / 没接 hook 的,最多 30 条)。
+    // since 不给 ⇒ 马上回;给了 ⇒ 登记处变了才回,最多挂 wait_ms。读不出来回 503,不拿旧的一份顶。
+    'GET /v1/subscribe/terminal': async (q, _body, _caller, ctx) => {
+      if (!deps.sessionTopic) return { status: 503, body: { error: 'unavailable' } }
+      const sinceRaw = q.get('since')
+      const since = sinceRaw === null || sinceRaw === '' ? null : Number(sinceRaw)
+      if (since !== null && !Number.isFinite(since)) return { status: 400, body: { error: 'since must be a number' } }
+      const waitRaw = Number(q.get('wait_ms') ?? '0')
+      const waitMs = Math.max(0, Math.min(Number.isFinite(waitRaw) ? waitRaw : 0, TERMINAL_TOPIC_WAIT_CAP_MS))
+      const { cursor, sessions } = await deps.sessionTopic.wait(since, waitMs, ctx?.signal)
+      if (!sessions) return { status: 503, body: { error: 'unavailable' } }
+      return { status: 200, body: { cursor, sessions } }
     },
     // CC 代主人对终端会话说一句(terminal_say,2026-10-24):送话走「@码」同一个 core,回一张票;GET 带票等回话。
     // 档位 admin(路由表),再加一道:只认主人自己那条聊天的会话令牌 —— admin 档的别的聊天、file / operator 令牌都不行。
