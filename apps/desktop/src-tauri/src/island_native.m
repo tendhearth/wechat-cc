@@ -148,6 +148,22 @@ static void cc_island_stop_watching(void) {
     islandScreenObserver = nil;
 }
 
+// 给窗口换类。返回换之前的类;没换成返回 Nil。
+//
+// 装着网页的窗口,系统都已经给它套了一层「键值观察」用的子类:WKWebView 一进窗口,WebKit 就观察这个窗口
+// (contentLayoutRect、titlebarAppearsTransparent)。套着那一层直接换类,观察登记在原来的类名下就对不上了,
+// WebKit 收尾注销时会抛异常。所以先把内容请出窗口(WebKit 随即注销,窗口回到它自己的类),换完再放回去
+// (WebKit 重新登记,这回套在换好的类外面)。内容请走以后还套着那一层 ⇒ 另有别人在观察这个窗口:不换。
+// 2026-12-14 以前这里是「套着就不换」。Tauri 的窗口建出来就装着网页、已经套着那一层,所以换不成:
+// 那天在测试机上第一次开真窗口,island_set_enabled 回的就是「could not become a non-activating panel」。
+static Class cc_island_swap_class(NSWindow *window, Class target) {
+    NSView *content = window.contentView;
+    if (content) window.contentView = [[NSView alloc] initWithFrame:NSZeroRect];
+    Class previous = object_getClass(window) == [window class] ? object_setClass(window, target) : Nil;
+    if (content) window.contentView = content;
+    return previous;
+}
+
 // 把 Tauri 建好的窗口换成不激活的面板,并开始听鼠标、最前面的 app、屏幕变化。窗口此时还没显示。
 bool cc_island_adopt(void *ns_window) {
     if (!ns_window) return false;
@@ -157,11 +173,16 @@ bool cc_island_adopt(void *ns_window) {
         if (![window isKindOfClass:NSWindow.class] || islandWindow) return;
         // 换类只换「它是谁」,不许动到原来那个类自己多出来的存储(Tauri 的窗口类带着自己的字段,排在 NSWindow 之后)。
         // NSPanel 比 NSWindow 没有多出字段时才换;哪天系统变了就不换,宁可没有小岛。
-        if (class_getInstanceSize(CCIslandPanel.class) != class_getInstanceSize(NSWindow.class)) return;
-        // 已经有人给这个窗口对象换过类(系统的键值观察就是这么做的)时也不换:叠着换,对方收尾时会出错。
-        if (object_getClass(window) != [window class]) return;
-        islandOriginalClass = object_getClass(window);
-        object_setClass(window, CCIslandPanel.class);
+        if (class_getInstanceSize(CCIslandPanel.class) != class_getInstanceSize(NSWindow.class)) {
+            NSLog(@"island: NSPanel and NSWindow differ in size on this system; the window was left as it is");
+            return;
+        }
+        Class original = cc_island_swap_class(window, CCIslandPanel.class);
+        if (!original) {
+            NSLog(@"island: the window is still key-value observed with its content removed; its class was left as it is. %@", (__bridge id)window.observationInfo);
+            return;
+        }
+        islandOriginalClass = original;
         window.styleMask |= NSWindowStyleMaskNonactivatingPanel;
         // 样式是建好以后才加上的,窗口服务器那边「点它不激活 app」的标记不一定跟着改;系统自己用来改这个标记的方法在就调一下。
         SEL prevents = NSSelectorFromString(@"_setPreventsActivation:");
@@ -207,7 +228,9 @@ void cc_island_release(void) {
         NSWindow *window = islandWindow;
         if (window && islandOriginalClass) {
             window.styleMask &= ~NSWindowStyleMaskNonactivatingPanel;
-            object_setClass(window, islandOriginalClass);
+            // 换不回去(这期间另有别人观察了这个窗口)就留着面板类:硬换回去,对方注销观察时会抛异常。
+            // 留着的代价是 Tauri 那个类自己的收尾不跑(它记的那点状态不释放),窗口本身照样销毁。
+            if (!cc_island_swap_class(window, islandOriginalClass)) NSLog(@"island: the window is key-value observed by someone else; it keeps the panel class until it is destroyed");
         }
         islandWindow = nil;
         islandOriginalClass = Nil;
