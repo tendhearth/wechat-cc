@@ -127,6 +127,20 @@ test('desktop WebKit uses the product geometry with only the isolated QA applica
   expect(config.bundle.externalBin).toEqual([])
 })
 
+// 小岛的真窗口验收要它的页面听得到宿主的事件:QA 包只多带正式那一份 island 权限(一条 core:event:default),别的一样不加。
+test('the QA application grants the island window only the product island capability', () => {
+  const read = path => readJsonFile(fileURLToPath(new URL(path, import.meta.url)))
+  const qa = read('../art/cc-v1/native-motion-qa/tauri.qa.json')
+  const [inline, ...references] = qa.app.security.capabilities
+  expect(references).toEqual(['island'])
+  expect(inline.identifier).toBe('cc-motion-native-qa')
+  expect(inline.windows).toEqual(['main', 'companion'])
+  expect(inline.permissions.filter(permission => !permission.startsWith('core:'))).toEqual([])
+  expect(read('../src-tauri/capabilities/island.json')).toMatchObject({ identifier: 'island', windows: ['island'], permissions: ['core:event:default'] })
+  // 桌面那条道的配置原样带着这份名单。
+  expect(desktopQAConfig(qa, read('../src-tauri/tauri.conf.json')).app.security.capabilities).toEqual(qa.app.security.capabilities)
+})
+
 test('remote installed executor blocks verify and gates all CPU dispatch', () => {
   const remote = readFileSync(new URL('./macmini-ui-remote.mjs', import.meta.url), 'utf8')
   expect(remote).toContain("['affected', 'full', 'full-platform'].includes(request.command)")
