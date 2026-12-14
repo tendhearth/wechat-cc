@@ -79,6 +79,8 @@ export function mountIsland({ root, feed, host, focus, now = () => Date.now(), s
   let layoutKnown = false
   /** 鼠标在小岛窗口里的位置(宿主报的);不在上面 ⇒ null。 @type {import('./island-host.js').IslandPoint | null} */ let pointerAt = null
   /** @type {Element | null} */ let hovered = null
+  /** 这台电脑上哪几家的额度快用完了(宿主读的)。每展开一次读一次,收起时不读。 @type {string[]} */ let quota = []
+  let quotaAsked = 0
   let quietUntil = 0
   try { quietUntil = Number(storage?.getItem(QUIET_KEY)) || 0 } catch { /* 读不到就当没安静过 */ }
 
@@ -114,7 +116,7 @@ export function mountIsland({ root, feed, host, focus, now = () => Date.now(), s
     cueEl.textContent = cue ? cueText(cue) : ''
     cueEl.dataset.kind = cue?.kind ?? ''
     panel.hidden = !expanded
-    panelBody.innerHTML = expanded ? panelHtml(rows === undefined ? EMPTY_GROUPS : groups, { acked, notes, now: now(), quiet: isQuiet() }) : ''
+    panelBody.innerHTML = expanded ? panelHtml(rows === undefined ? EMPTY_GROUPS : groups, { acked, notes, now: now(), quiet: isQuiet(), quota }) : ''
     const height = expanded ? panelHeight(rows === undefined ? EMPTY_GROUPS : groups, notes.size) : 0
     const size = windowSize({ notchWidth: layout.notchWidth, barHeight: layout.barHeight, wing, expanded, cue: showCue, panel: height })
     const vars = {
@@ -151,6 +153,18 @@ export function mountIsland({ root, feed, host, focus, now = () => Date.now(), s
     return result.acked.length > 0
   }
 
+  /** 展开时问一次宿主。回来得晚的旧答案不算数(又展开过一次了);读不到就是没有。 */
+  function refreshQuota() {
+    const asked = ++quotaAsked
+    void Promise.resolve().then(() => host.quota()).catch(() => []).then(next => {
+      if (asked !== quotaAsked) return
+      const list = Array.isArray(next) ? next : []
+      if (list.join('\n') === quota.join('\n')) return
+      quota = list
+      if (expanded) render()
+    })
+  }
+
   /** @param {boolean} next */
   function setExpanded(next) {
     if (collapseTimer !== null) { clearTimer(collapseTimer); collapseTimer = null }
@@ -160,6 +174,7 @@ export function mountIsland({ root, feed, host, focus, now = () => Date.now(), s
     if (expanded) {
       const tick = () => { tickTimer = setTimer(() => { render(); tick() }, TICK_MS) }
       tick()
+      refreshQuota()
     } else {
       notes.clear()
     }

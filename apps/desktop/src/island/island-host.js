@@ -5,18 +5,20 @@
 // 宿主管窗口(不激活的面板、贴着屏幕顶边对着刘海居中)、鼠标在不在小岛上、此刻最前面的 app 是哪个;页面管画什么、窗口该多大。
 //   命令  island_layout              → { notch_width, bar_height, inside, frontmost }(页面听好事件以后来要一份现成的)
 //   命令  island_set_size {width,height}
+//   命令  island_quota               → { critical: [家的 id…] }(这台电脑上哪几家的额度快用完了;宿主只带出是哪几家)
 //   事件  island://pointer   { inside, x?, y? }   鼠标进出小岛、在上面挪动(x、y 是它在窗口里的位置)。小岛不是键盘窗口,
 //                                            网页收不到鼠标移动、:hover 也不会动,所以由宿主看,页面自己给鼠标底下那一行加底色
 //   事件  island://frontmost { bundle_id }   最前面的 app 换了
 //   事件  island://layout    { notch_width, bar_height }   换了屏幕 / 分辨率
 //
 // 浏览器里(开发预览、Playwright)没有宿主:鼠标在不在小岛上照宿主的办法算(鼠标位置落没落在那一块里),
-// 刘海大小从地址栏读(?notch=200&bar=32),最前面的 app 由测试经 window.__islandLab.front() 给。
+// 刘海大小从地址栏读(?notch=200&bar=32),额度快用完的是哪几家也从地址栏读(?quota=claude,codex),
+// 最前面的 app 由测试经 window.__islandLab.front() 给。
 
 /** @typedef {{ notchWidth: number, barHeight: number }} IslandLayout */
 /** @typedef {{ x: number, y: number }} IslandPoint */
 /** @typedef {{ onPointer: (inside: boolean, at?: IslandPoint | null) => void, onFrontmost: (bundleId: string | null) => void, onLayout: (layout: IslandLayout) => void }} IslandHostHandlers */
-/** @typedef {{ connect: (handlers: IslandHostHandlers) => Promise<void>, setSize: (size: { width: number, height: number }) => void, preview: boolean }} IslandHost */
+/** @typedef {{ connect: (handlers: IslandHostHandlers) => Promise<void>, setSize: (size: { width: number, height: number }) => void, quota: () => Promise<string[]>, preview: boolean }} IslandHost */
 
 export const DEFAULT_LAYOUT = Object.freeze({ notchWidth: 200, barHeight: 32 })
 
@@ -33,6 +35,25 @@ export function readLayout(raw) {
 export function readPoint(raw) {
   const r = /** @type {Record<string, unknown>} */ (raw && typeof raw === 'object' ? raw : {})
   return typeof r.x === 'number' && typeof r.y === 'number' && Number.isFinite(r.x) && Number.isFinite(r.y) ? { x: r.x, y: r.y } : null
+}
+
+const QUOTA_ID = /^[a-z0-9_-]{1,32}$/
+const QUOTA_MAX = 16
+
+/**
+ * 宿主说的「哪几家的额度快用完了」→ 一串家的 id(和会话的 source 是同一套写法)。读不懂就是没有。
+ * @param {unknown} raw @returns {string[]}
+ */
+export function readQuota(raw) {
+  const list = /** @type {{ critical?: unknown } | null} */ (raw && typeof raw === 'object' ? raw : null)?.critical
+  if (!Array.isArray(list)) return []
+  /** @type {string[]} */ const out = []
+  for (const id of list) {
+    if (typeof id !== 'string' || !QUOTA_ID.test(id) || out.includes(id)) continue
+    out.push(id)
+    if (out.length === QUOTA_MAX) break
+  }
+  return out
 }
 
 /** @param {any} win @param {HTMLElement} root @returns {IslandHost} */
@@ -55,6 +76,10 @@ export function createIslandHost(win, root) {
     },
     setSize(size) {
       void Promise.resolve(tauri.core.invoke('island_set_size', size)).catch((/** @type {unknown} */ err) => console.warn('island resize failed', err))
+    },
+    // 问不到(旧的宿主没有这条命令、文件读不了)就是没有:红点是锦上添花,不该让列表出不来。
+    async quota() {
+      try { return readQuota(await tauri.core.invoke('island_quota')) } catch { return [] }
     },
   }
 }
@@ -97,5 +122,6 @@ function previewHost(win, root) {
       // 那一块变了大小,鼠标没动也可能已经不在上面了(真窗口那边是宿主定时看出来的)。
       check()
     },
+    async quota() { return readQuota({ critical: (query.get('quota') ?? '').split(',') }) },
   }
 }

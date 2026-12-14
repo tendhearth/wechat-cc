@@ -204,6 +204,7 @@ GET /v1/subscribe/terminal?since=<cursor>&wait_ms=<毫秒>
 |---|---|---|
 | 页面 → 宿主 | 命令 `island_layout` | 页面听好事件以后要一份现成的：`{ notch_width, bar_height, inside, frontmost }` |
 | 页面 → 宿主 | 命令 `island_set_size` | `{ width, height }` |
+| 页面 → 宿主 | 命令 `island_quota` | 这台电脑上哪几家的额度快用完了：`{ critical: ["codex", …] }`。宿主只带出是哪几家，账号、文字、数字都不出宿主（§8） |
 | 宿主 → 页面 | 事件 `island://pointer` | `{ inside, x?, y? }`，进出变了、在上面挪了地方才发；`x`、`y` 是鼠标在窗口里的位置 |
 | 宿主 → 页面 | 事件 `island://frontmost` | `{ bundle_id }`，最前面的 app 换了才发 |
 | 宿主 → 页面 | 事件 `island://layout` | `{ notch_width, bar_height }`，换了屏幕或分辨率 |
@@ -265,7 +266,13 @@ GET /v1/subscribe/terminal?since=<cursor>&wait_ms=<毫秒>
 
 ## 8. 其余
 
-- **额度红点。** AI Meter 把各家额度写在 `~/Library/Application Support/aimeter/state.json`，里面有一份按严重程度排好的 `alerts`。小岛只读 `level == "critical"` 的那几条，对上会话的来源，在那一行画一个红点。文件不在或读不懂就什么都不画。排在最后做。
+- **额度红点。** AI Meter 把各家额度写在 `~/Library/Application Support/aimeter/state.json`，里面有一份按严重程度排好的 `alerts`。宿主（`island_quota.rs`）只看 `level == "critical"` 的那几条是哪几家，把这一串 id 交给页面；账号、提醒的文字、数字都留在宿主里。页面在展开的列表里，给来源对得上的那几行的图标右上角压一个小点（色板里「坏了」那一色）。几条规矩：
+  - 只在展开时读，每展开一次读一次；收起时不读、不画（收起时只有图标、项目名和数字，§2）。
+  - 别的电脑转过来的会话不画：额度是这台电脑上的账号的事，那边用的是那边的账号。
+  - 文件不在、读不懂、超过 2 MB、半小时没更新过（AI Meter 没在跑，里面的提醒还作不作数没人知道），一律当没有。
+  - 小点不占位置，行高和窗口大小不变。
+  - 那份文件在普通的应用数据目录里，不在别的 app 的沙盒容器里，读它不经过系统的权限询问（会弹「想访问其他 App 的数据」的是 `~/Library/Containers/` 底下的东西）。
+  - AI Meter 现在管 Claude、Codex、Gemini 三家；终端会话的来源是 Claude、Codex、Cursor。对得上的是前两家，Cursor 的会话不会有点。
 - **和桌宠批准卡的关系。** 没有代码关系，先并存。桌宠批准卡走通用队列（交办、自改、聊天工具的审批都在里面），小岛走终端会话。
 - **clawd-pet。** 12-14 已撤。从它借鉴的三条已经写进上面：刚打开时不补报（§4.3）、只带状态不带内容（§1.1）、状态过期由读的一方按时间判断而不是等会话自己来说。
 
@@ -292,7 +299,7 @@ GET /v1/subscribe/terminal?since=<cursor>&wait_ms=<毫秒>
 | 3 | 原生：`island` 窗口、位置、鼠标与最前 app、开关 | 位置、鼠标进出、开关文件的纯函数单测；开关的界面测试；homebot 上离线构建（默认测试机没装 Rust，macOS 那部分代码在 homebot 和 CI 的 `desktop · rust tests`（macOS）上编）；homebot 上真窗口验收（2026-12-14 跑通：是不激活的面板、贴顶居中、跟着页面变大小、关掉与带着它退出；真鼠标展开和「点了不抢键盘」那里验不到，见下面「验收的限制」） |
 | 4 | 文档：不是主脑的电脑怎么开（含当过主脑的电脑） | 只改文档；每条事实回代码核过，整套步骤还没在真机上走过（文档里写明了） |
 | 5 | 登录后自动出现 | homebot |
-| 6 | 额度红点 | 单测 |
+| 6 | 额度红点 | 读文件那一段的 Rust 单测（只带出是哪几家、过期不认、读不懂当没有、超大不读）；页面和宿主两头的单测；Playwright 开 `island.html?lab&quota=codex` 看小点压在图标上、不挤开项目名。**真机上没验过**：测试机上没有 AI Meter，真窗口验收里这条命令回的是空 |
 | — | 在岛上批准（§7） | 等主人定 |
 
 验收的限制：

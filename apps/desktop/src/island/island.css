@@ -3,7 +3,8 @@
    所以这里的黑色那一块永远铺满窗口的宽,高度都是定死的(行高、组名、底栏的数由 island-app.js 写进变量,和算窗口用的是同一组数)。
 
    底色是纯黑:和刘海是同一块黑,这是它能「长在刘海上」的前提 —— 全桌面只有这一处不用色板,字面色值就这一个。
-   别的颜色都从色板来:字是纸色,在等你是警示色(琥珀),没有第二个强调色。没有暗色模式分支(它本来就只有这一种样子)。 */
+   别的颜色都从色板来:字是纸色,在等你是警示色(琥珀),没有第二个强调色;额度快用完的那个小点用色板里的「坏了」那一色。
+   没有暗色模式分支(它本来就只有这一种样子)。 */
 :root { color-scheme: light; --island-black: #000; }
 * { box-sizing: border-box; }
 html, body { width: 100%; height: 100%; margin: 0; background: transparent; overflow: hidden; }
@@ -55,10 +56,12 @@ button { font: inherit; }
 .island-group[data-group="waiting"] { color: var(--th-warn); }
 .island-rows { margin: 0; padding: 0; list-style: none; }
 
-.island-row-main { display: flex; align-items: center; gap: 8px; width: 100%; height: var(--island-row); padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; text-align: left; cursor: default; }
+.island-row-main { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; height: var(--island-row); padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; text-align: left; cursor: default; }
 /* 不用 :hover:小岛不是键盘窗口,浏览器不替它更新悬停;鼠标在哪由宿主报,页面自己标(island-app.js applyHover)。 */
 .island-row-main[data-hover="true"] { background: var(--island-hover); }
 .island-row-main:focus-visible { outline: 1px solid var(--th-paper); outline-offset: -1px; }
+/* 这一家的额度快用完了:压在来源图标右上角的一个小点,外面一圈黑把它和图标分开。不占位置,行高和窗口大小都不变。 */
+.island-row-quota { position: absolute; left: 21px; top: calc((var(--island-row) - 18px) / 2 - 2px); z-index: 10; width: 7px; height: 7px; border-radius: 50%; background: var(--th-bad); box-shadow: 0 0 0 2px var(--island-black); }
 .island-row-project { flex: 0 1 auto; max-width: 42%; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .island-row-where { flex: none; padding: 0 4px; border: 1px solid var(--island-hair); border-radius: 4px; font-size: 10px; line-height: 14px; color: var(--island-soft); }
 .island-row-what { flex: 1 1 0; min-width: 0; color: var(--island-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

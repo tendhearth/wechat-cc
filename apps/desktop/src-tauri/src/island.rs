@@ -7,6 +7,7 @@
 //! 页面和这里之间(`apps/desktop/src/island/island-host.js` 是另一头):
 //!   命令 `island_layout` → `{ notch_width, bar_height, inside, frontmost }`
 //!   命令 `island_set_size { width, height }`(头一次调才把窗口显示出来:页面排好了再露面)
+//!   命令 `island_quota` → `{ critical: [家的 id…] }`(在 `island_quota.rs`:这台电脑上哪几家的额度快用完了)
 //!   事件 `island://pointer { inside, x?, y? }`、`island://frontmost { bundle_id }`、`island://layout { notch_width, bar_height }`
 
 // 别的系统上只有开关那一小截用得着;其余留着是为了测试在哪个系统上都跑。

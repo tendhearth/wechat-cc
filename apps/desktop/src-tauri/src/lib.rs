@@ -21,6 +21,7 @@ mod nav_guard;
 mod main_navigation;
 mod island;
 mod island_geometry;
+mod island_quota;
 #[cfg(any(test, feature = "qa-webdriver"))]
 mod qa_webdriver;
 
@@ -597,6 +598,13 @@ fn island_set_size(window: WebviewWindow, width: f64, height: f64) -> Result<(),
     island::only_from(window.label(), island::LABEL)?;
     island::set_size(width, height);
     Ok(())
+}
+
+/// 这台电脑上哪几家的额度快用完了(src/island_quota.rs)。读文件,所以不在主线程上做。
+#[tauri::command(async)]
+fn island_quota(window: WebviewWindow) -> Result<island_quota::Reply, String> {
+    island::only_from(window.label(), island::LABEL)?;
+    Ok(island_quota::reply(window.app_handle()))
 }
 
 // Spawn the bundled sidecar and collect its stdout. Stderr is forwarded as
@@ -1930,6 +1938,7 @@ pub fn run() {
             island_set_enabled,
             island_layout,
             island_set_size,
+            island_quota,
             show_main_window,
             take_pending_navigate,
             wechat_daemon_pid,

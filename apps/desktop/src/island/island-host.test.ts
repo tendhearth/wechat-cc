@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest'
-import { DEFAULT_LAYOUT, createIslandHost, readLayout } from './island-host.js'
+import { DEFAULT_LAYOUT, createIslandHost, readLayout, readQuota } from './island-host.js'
 import type { IslandHostHandlers } from './island-host.js'
 
 type Seen = boolean | [number, number]
@@ -18,6 +18,16 @@ describe('readLayout', () => {
     expect(readLayout({ notch_width: 9000, bar_height: 2 })).toEqual({ notchWidth: 600, barHeight: 20 })
     // 没有刘海:宽度是 0,不是默认值
     expect(readLayout({ notch_width: 0, bar_height: 24 })).toEqual({ notchWidth: 0, barHeight: 24 })
+  })
+})
+
+describe('readQuota', () => {
+  it('只认一串家的 id;读不懂、不像 id 的、重复的都不要', () => {
+    expect(readQuota({ critical: ['claude', 'codex'] })).toEqual(['claude', 'codex'])
+    expect(readQuota({ critical: ['claude', 'claude', 7, null, '', 'Claude', 'a b', '<img>', 'x'.repeat(33)] })).toEqual(['claude'])
+    for (const junk of [null, undefined, 'claude', ['claude'], {}, { critical: 'claude' }, { critical: { 0: 'claude' } }]) expect(readQuota(junk)).toEqual([])
+    // 再多也只留前 16 家
+    expect(readQuota({ critical: Array.from({ length: 40 }, (_, i) => `p${i}`) })).toHaveLength(16)
   })
 })
 
@@ -45,6 +55,12 @@ describe('浏览器预览里的宿主', () => {
     expect(h.layouts).toEqual([{ notchWidth: 180, barHeight: 30 }])
     p.win.__islandLab.front('com.googlecode.iterm2')
     expect(h.front).toEqual(['com.googlecode.iterm2'])
+  })
+
+  it('哪几家额度快用完了从地址栏读(?quota=claude,codex);没写就是没有', async () => {
+    expect(await preview('?notch=200&bar=32&quota=claude,codex').host.quota()).toEqual(['claude', 'codex'])
+    expect(await preview('?quota=CLAUDE,,ok').host.quota()).toEqual(['ok'])
+    expect(await preview().host.quota()).toEqual([])
   })
 
   it('鼠标落进那一块才算在上面,进出各说一次', async () => {
@@ -115,5 +131,16 @@ describe('桌面宿主', () => {
 
     host.setSize({ width: 336, height: 32 })
     expect(invoke).toHaveBeenLastCalledWith('island_set_size', { width: 336, height: 32 })
+  })
+
+  it('哪几家额度快用完了问宿主(island_quota);问不到、回得不像样都当没有', async () => {
+    const replies: unknown[] = [{ critical: ['codex', 'codex', 'gemini'] }, { critical: 'codex' }]
+    const invoke = vi.fn(async (_cmd: string) => { if (!replies.length) throw new Error('no such command'); return replies.shift() })
+    const host = createIslandHost({ __TAURI__: { core: { invoke }, event: { listen: async () => {} } } }, document.createElement('main'))
+    expect(await host.quota()).toEqual(['codex', 'gemini'])
+    expect(invoke).toHaveBeenLastCalledWith('island_quota')
+    expect(await host.quota()).toEqual([])
+    expect(await host.quota()).toEqual([])
+    expect(invoke).toHaveBeenCalledTimes(3)
   })
 })

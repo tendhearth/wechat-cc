@@ -101,6 +101,32 @@ test('收起只说有几条在等你;移上去展开成三组;点一行跳回终
   await shot(page, 'seen')
 })
 
+test('额度快用完的那一家:展开的列表里,那几行的来源图标上多一个小点;收起时没有', async ({ page, shimUrl }) => {
+  // 预览里「哪几家快用完了」从地址栏给(真窗口里是宿主从这台电脑上读的)。
+  await open(page, shimUrl, [
+    asking('a', 'wechat-cc', 'bun run verify', 2 * 60_000),
+    asking('b', 'aimeter', 'git push origin main', 20_000, { source: 'codex', displayName: 'Codex' }),
+    row({ session_id: 'c', project: 'notes', source: 'codex', displayName: 'Codex' }),
+    row({ session_id: 'd', project: 'far-away', source: 'codex', displayName: 'Codex', origin_agent: 'desk', machine: 'desk' }),
+  ], 'notch=200&bar=32&quota=codex')
+  const island = page.locator('#island')
+  await expect(page.locator('.island-count')).toHaveText('2')
+  await expect(page.locator('.island-row-quota')).toHaveCount(0)
+  await island.hover()
+  await expect(island).toHaveAttribute('data-expanded', 'true')
+  // 这台电脑上的两条 Codex 会话有;Claude 那条没有;别的电脑转过来的那条 Codex 也没有(那边用的是那边的账号)
+  await expect(page.locator('.island-row-quota')).toHaveCount(2)
+  await expect(page.locator('[data-session="b"] .island-row-quota')).toHaveCount(1)
+  await expect(page.locator('[data-session="c"] .island-row-quota')).toHaveCount(1)
+  const box = (selector: string) => page.locator(selector).evaluate(el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom } })
+  // 小点压在图标上,不占位置:有点的行和没点的行,项目名从同一个位置开始;列表也没有因此多出滚动条
+  const dot = await box('[data-session="b"] .island-row-quota'), avatar = await box('[data-session="b"] .th-agent')
+  expect(dot.left < avatar.right && dot.right > avatar.left && dot.top < avatar.bottom && dot.bottom > avatar.top).toBe(true)
+  expect((await box('[data-session="b"] .island-row-project')).left).toBe((await box('[data-session="a"] .island-row-project')).left)
+  expect(await page.locator('.island-list').evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true)
+  await shot(page, 'quota')
+})
+
 test('新来一问提示几秒;会话所在的终端在最前面待满五秒,数字熄掉;没有刘海的屏是个小胶囊', async ({ page, shimUrl }) => {
   const first = [row({ session_id: 'a' })]
   await open(page, shimUrl, first, 'notch=0&bar=24')
