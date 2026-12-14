@@ -13,6 +13,18 @@
  * 不撒谎:读不出来给 null(路由回 503,小岛画成「联系不上」),不拿旧的一份顶。
  * cursor 从开机那一刻的毫秒数起跳:daemon 重启后,读的人手里旧的 cursor 一定对不上,马上拿到新内容。
  */
+import { terminalBundle, type TerminalLocation } from '@wechat-cc/protocol'
+
+/**
+ * 小岛的一行 = 登记处的一行 + 能不能跳回终端 + 这条会话在哪个 app 里(terminal_app,包名)。
+ * 小岛拿包名和「此刻最前面的 app」比:会话所在的终端被切到前面待了一会儿,那一问就算主人去看过了(设计稿 §3)。
+ * 包名怎么认只有 protocol 的 terminalBundle 一处,页面那边不再抄一份对照表。
+ */
+export function islandRow<Row extends object>(row: Row, focus: { terminal?: TerminalLocation; can_focus?: true }): Row & { terminal?: TerminalLocation; can_focus?: true; terminal_app?: string } {
+  const app = focus.terminal ? terminalBundle(focus.terminal) : undefined
+  return { ...row, ...focus, ...(app ? { terminal_app: app } : {}) }
+}
+
 export interface SessionTopicPayload<Row> {
   cursor: number
   /** 读不出来 ⇒ null。 */

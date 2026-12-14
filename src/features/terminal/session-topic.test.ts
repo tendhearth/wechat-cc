@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeSessionTopic } from './session-topic'
+import { islandRow, makeSessionTopic } from './session-topic'
 
 type Row = { session_id: string; status: string; last_event_at: number }
 const row = (over: Partial<Row> = {}): Row => ({ session_id: 'abc123', status: 'running', last_event_at: 1, ...over })
@@ -113,5 +113,17 @@ describe('终端会话主题(小岛订的那一条)', () => {
     const got = await after.topic.wait(before.cursor, 20_000)
     expect(got.cursor).toBeGreaterThan(before.cursor)
     expect(got.sessions).toEqual([row()])
+  })
+})
+
+describe('小岛的一行:登记处的一行 + 能不能跳回终端 + 在哪个 app 里', () => {
+  it('包名直接报上来的照用;只报了终端程序名的按对照认出来', () => {
+    expect(islandRow({ session_id: 'a' }, { terminal: { bundle_id: 'dev.warp.Warp-Stable' }, can_focus: true }))
+      .toEqual({ session_id: 'a', terminal: { bundle_id: 'dev.warp.Warp-Stable' }, can_focus: true, terminal_app: 'dev.warp.Warp-Stable' })
+    expect(islandRow({ session_id: 'b' }, { terminal: { term_program: 'iTerm.app' } }).terminal_app).toBe('com.googlecode.iterm2')
+  })
+  it('没报过位置、或者认不出是哪个 app ⇒ 不带 terminal_app(小岛就不会拿它算「去看过」)', () => {
+    expect(islandRow({ session_id: 'a' }, {})).toEqual({ session_id: 'a' })
+    expect(islandRow({ session_id: 'b' }, { terminal: { tty: '/dev/ttys003' } })).toEqual({ session_id: 'b', terminal: { tty: '/dev/ttys003' } })
   })
 })

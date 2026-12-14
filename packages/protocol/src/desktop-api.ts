@@ -1451,7 +1451,8 @@ export const TerminalTopicQuery = z.object({
   since: z.coerce.number().optional(),
   wait_ms: z.coerce.number().int().min(0).max(60_000).optional(),
 })
-export const TerminalTopicRow = CliSessionsRowShape.extend({ displayName: z.string().optional() })
+// terminal_app:这条会话所在的 app 的包名(terminalBundle 认出来的),小岛拿它和「此刻最前面的 app」比。
+export const TerminalTopicRow = CliSessionsRowShape.extend({ displayName: z.string().optional(), terminal_app: z.string().max(200).optional() })
 export type TerminalTopicRowT = z.infer<typeof TerminalTopicRow>
 export const TerminalTopicResponse = z.object({ cursor: z.number(), sessions: z.array(TerminalTopicRow) })
 
