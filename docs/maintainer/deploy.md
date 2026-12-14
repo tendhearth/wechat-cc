@@ -164,7 +164,14 @@ wechat-cc self ship-to homes-mac-mini --rollback  # 换回 <包>.prev
 - 旧包在 `/Applications/Tendhearth CC.app.prev`;暂存包清掉了,`.tendhearth-cc-ship/` 里只剩这次的结果 JSON、日志和 `latest.json`;没有遗留事务
 - 换包后两个半小时复查:版本没变;daemon 里每半小时一次的自检会话照常出现(换包后 5 次);日志里没有换包带来的新错误
 
-没验的:没有让主人发一条微信看它回(那次没人在场);`--rollback` 和「健康门红了自动换回」只有单测,没有在真机上走过。
+没验的:没有让主人发一条微信看它回(那次没人在场);「健康门红了自动换回」只有单测,没有在真机上触发过(要先送一个起不来的包过去)。
+
+**回滚演练(2026-12-14 01:10 UTC,第一次真换的同一天晚些时候,同一台,`7e1fb7de9` → `303ccdac0` → `6ea7cb1e4`)**:`--rollback` 从敲命令到读回结果 6 秒,退出 0,`rollback_health` / `rollback_plugins`(7/7)/ `rollback_polling`(1/1)都过;轮询停了不到半秒,启动通知同样按计划内重启跳过,系统权限还是「已允许」。随后照常 `self ship-to` 换到当时的 dev(3 分 41 秒,含构建),主脑回到最新。演练里看清的几件事:
+
+- **回滚不过交办门、不看负载**,是有意的(救援通道不该被任务挡住)。所以**演练**之前要自己先看:主脑上没有在跑的会话和交办(`/v1/health` 的 `sessions_live`、`/v1/workbench` 里没有 queued / running),两个版本之间没有数据库迁移(`git diff --stat <旧> <新> -- src/lib/db/migrations`)。
+- **回滚以后没有 `.prev` 了**:被换下来的那一包改名成 `<包>.failed-<毫秒时间戳>` 留在 `/Applications`,没有东西会自动清它。下一次 `self ship-to` 会用当时装着的包重新做一份 `.prev`。那次把 `.failed-…` 挪进了主脑上的 `~/tendhearth-cc-rollback/`(和更早那包放一起),`/Applications` 里只留 `.prev`。
+- **回滚后的包自己起不来,不会再自动换一次**:结果里 `ok: false`,事务留着。那时把 `.failed-<时间戳>` 手工改名换回去再重启(上面手工步骤的第 6 步),处理完跑 `self autoship --unhalt`。
+- 回滚用的是主脑上**已装的** CLI 里的 `self adopt-staged`,所以装着的那包得有这个命令(`7e1fb7de9` 起有);往前更新用的是新包自带的 CLI,不受这个限制 —— 回滚到没有这个命令的老包以后,照样能用 `self ship-to` 更新回来。
 
 ### 命令用不了时的手工步骤(12-07 到 12-09 这样做了五次)
 
