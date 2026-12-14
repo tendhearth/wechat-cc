@@ -403,7 +403,12 @@ afterAll(async () => { try { await d?.stop() } finally { removeTempDir(project);
 describe('real-shaped sandbox: the full daemon, configured like the owner\'s machine', { timeout: 60_000 }, () => {
   it('开机只把先前开着的会话放进显式列表，SessionStart 接手后仍无 matter', async () => {
     const rows = async (query: string) => (await desktop<{ sessions: CliSessionRowT[] }>('GET', `/v1/cli/sessions${query}`)).body.sessions
+    // 没认出来时把启动扫描自己说的话带出来:12-13 Windows 上红的那次,失败输出里看不出扫描是超时了、读不出来、还是根本没跑。
     await expect.poll(async () => (await rows('?unhooked=1')).find(s => s.session_id === presessionID)).toMatchObject({ status: 'idle', unhooked: true, pending: null })
+      .catch((cause: unknown) => {
+        const said = d.log().filter(line => line.includes('CLI_PRESESSION'))
+        throw new Error(`启动扫描没有认出开机前就开着的会话。daemon 的 CLI_PRESESSION 日志:${said.length ? said.join(' | ') : '一行都没有(扫描没有报超时,也没有报读不出来)'}`, { cause })
+      })
     expect((await rows('')).some(s => s.session_id === presessionID)).toBe(false)
     const say = await desktop('POST', '/v1/cli/session-say', { session_id: presessionID, text: '不能送进未接上的终端' })
     expect(say.body).toMatchObject({ ok: false, error: 'not_found' })

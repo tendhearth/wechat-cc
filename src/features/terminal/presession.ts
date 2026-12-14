@@ -7,6 +7,7 @@ import type { LocalHistoryRoots } from '../../daemon/local-import'
 
 const SLICE_BYTES = 32 * 1024
 export const PRESESSION_SCAN_MS = 750
+const BUDGET_TICK_MS = 25
 
 function transcriptMetadata(source: SessionTranscript['source'], head: string, tail: string) {
   let sessionId: string | null = null
@@ -85,7 +86,7 @@ export async function discoverPresessions(deps: {
       }
     } catch (error) { failed(error) }
   }
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let timer: ReturnType<typeof setInterval> | undefined
   const budget = deps.timeoutMs ?? PRESESSION_SCAN_MS
   // 预算为 0(或负)就是「不扫」:直接算超时。以前靠 setTimeout(0) 和读文件赛跑,快机器上读先完成,
   // 「到时停止」那条测试偶发红(CI 11-30)。
@@ -93,9 +94,22 @@ export async function discoverPresessions(deps: {
   try {
     await Promise.race([
       Promise.all([walk(deps.roots.claudeProjectsRoot, 'claude', 1), walk(deps.roots.codexRoot, 'codex', 3)]),
-      new Promise<void>(resolve => { timer = setTimeout(() => { abort.abort(); resolve() }, Math.max(0, budget)) }),
+      // 预算只扣事件循环轮得到扫描的时间,不按「发起以后过了多久」算。daemon 启动时扫描一发起,排在后面的模块
+      // 还在同步地启动;一次性的定时器会在循环空出来的那一刻先于「文件读完了」被处理,一个文件都没读到就判超时
+      // (2026-12-09 主脑、12-13 Windows CI 各一次)。所以改成小步计时:每一步最多扣两步的量,循环被占住多久都只算这么多。
+      new Promise<void>(resolve => {
+        const tick = Math.max(1, Math.min(BUDGET_TICK_MS, budget))
+        let spent = 0
+        let last = performance.now()
+        timer = setInterval(() => {
+          const at = performance.now()
+          spent += Math.min(at - last, tick * 2)
+          last = at
+          if (spent >= budget) { abort.abort(); resolve() }
+        }, tick)
+      }),
     ])
-  } finally { clearTimeout(timer) }
+  } finally { clearInterval(timer) }
   if (abort.signal.aborted || unreadable) deps.log(`scan incomplete: timeout=${abort.signal.aborted} unreadable=${unreadable}`)
   return selectPresessions(files, deps.registered, now())
 }
