@@ -93,3 +93,15 @@ jobs:
           done
           # 版本号是部署时写进去的提交前 8 位:同一个提交部署过两次,换回去以后版本号本来就不变。
           echo "healthz is not serving a different healthy version (before: ${BEFORE:-unknown}, now: ${now:-none})"; exit 1
+      # 部署和回滚之后都跑:/healthz 只说明入口活着,这一步拿一个现造的身份经这台中继走一个真来回
+      # (电脑登录、手机请求往返、不认识的令牌被拒),用的是这次检出的 daemon 隧道客户端和手机侧协议库。
+      # 它新建的房间一上来就是新代码;老房间最多 5 分钟后才换,那一项要在日常那台 daemon 上跑 selftest phone。
+      # 红了不会自动回滚:部署已经生效,要不要退由人定(action: rollback)。
+      - name: Smoke
+        run: |
+          host=$([ "$TARGET" = production ] && echo relay.tendhearth.com || echo relay-staging.tendhearth.com)
+          for i in 1 2 3; do
+            if bun scripts/relay-smoke.ts "wss://$host"; then exit 0; fi
+            sleep 10
+          done
+          echo "relay smoke did not pass in 3 tries against $host"; exit 1
