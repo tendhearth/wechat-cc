@@ -37,6 +37,7 @@ const NOT_LIFECYCLE: Record<string, string> = {
   // 下面两处随工作台搬进 src/features/workbench(架构终态 A5;以前在 src/core,这个守卫没扫到):
   'src/features/workbench/script-runner.ts': '一次脚本运行结束后盯孤儿进程组,组空了自己停,跟模块启停无关',
   'src/features/workbench/service/lifecycle.ts': '等写手退出的证据:有要等的才起、等完自己停(shutdown 也停),跟模块启停无关',
+  'src/features/terminal/presession.ts': '一次扫描期间给预算计时(只扣事件循环轮得到扫描的时间),扫描结束在 finally 里清掉,最长就是预算那么久,跟模块启停无关',
   'src/daemon/stall-watchdog/stall-worker.ts': '跑在看门狗 Worker 线程里(主线程卡死时它得照常转),不在模块容器所在的主线程;线程本身由 stall-watchdog 模块经 ctx.own 停',
 }
 /** 容器自己:定义 ctx.interval 的地方。 */
