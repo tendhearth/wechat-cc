@@ -272,6 +272,8 @@ export async function islandAcceptance(driver, section = {}) {
   assert.equal(absent.ok, false, 'The native reader found an island before it was opened')
   const mainBefore = await readMain('before')
   section.before = { status: statusBefore.value, nativeReadError: absent.error, main: mainBefore }
+  // 主窗口的页面此刻算不算「看得见」:锁屏时两个页面都是 hidden,拿它和小岛的页面对照。
+  section.before.mainPage = await execute('return { visibility: document.visibilityState, focused: document.hasFocus() }')
   visibleBefore = new Set(mainBefore.appkit.app.windows.filter(window => window.visible).map(window => window.number))
   const numbersBefore = new Set(mainBefore.appkit.app.windows.map(window => window.number))
   const keyUnchanged = (stage, now) => {
@@ -304,6 +306,13 @@ export async function islandAcceptance(driver, section = {}) {
     throw error
   }
   Object.assign(section.collapsed, { page: collapsed, asked: askedSize(collapsed) })
+  // 主窗口的页面看得见、小岛的页面却算看不见 ⇒ WebKit 会把小岛的定时器和动画压慢。两边都看不见(锁屏)时这一条验不到。
+  if (section.before.mainPage?.visibility === 'visible' && collapsed.visibility !== 'visible') {
+    fail('collapsed', [`the island page is ${collapsed.visibility} to WebKit while the main window page is visible`])
+  }
+  if (section.before.mainPage?.visibility !== 'visible') {
+    section.notExercised.push('whether WebKit treats the island page as visible: the console was locked, so the main window page and the island page both report hidden')
+  }
   assert.equal(collapsed.barLabel, '1 条终端会话在等你')
   assert.equal(collapsed.panelHidden, true)
   assert.equal(collapsed.showsCommand, false, 'The collapsed island shows command text')
