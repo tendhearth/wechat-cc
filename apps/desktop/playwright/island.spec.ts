@@ -48,7 +48,8 @@ async function open(page: Page, shimUrl: string, sessions: Row[], query = 'notch
 
 const shot = async (page: Page, name: string) => {
   const out = process.env.WECHAT_CC_DESIGN_SHOTS
-  if (out) await page.screenshot({ path: join(out, `island-${name}.png`) })
+  // 展开时列表有一小段动画(往下落 3 像素);截图不带动画,不然同一个状态每次截出来差一点
+  if (out) await page.screenshot({ path: join(out, `island-${name}.png`), animations: 'disabled' })
 }
 
 test('收起只说有几条在等你;移上去展开成三组;点一行跳回终端,那一问不再计数', async ({ page, shimUrl }) => {
@@ -79,6 +80,12 @@ test('收起只说有几条在等你;移上去展开成三组;点一行跳回终
   await expect(page.locator('.island-footer-count')).toHaveText('2 条在等你,1 条在做')
   // 行高是定死的:算出来的高度装得下整张列表,不出滚动条
   expect(await page.locator('.island-list').evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true)
+  // 鼠标底下那一行有底色(页面按宿主报的位置自己标的,不靠浏览器的 :hover),挪到别的行跟着换
+  await page.locator('[data-session="b"]').hover()
+  await expect(page.locator('[data-session="b"]')).toHaveAttribute('data-hover', 'true')
+  await page.locator('[data-session="a"]').hover()
+  await expect(page.locator('[data-session="a"]')).toHaveAttribute('data-hover', 'true')
+  await expect(page.locator('[data-hover="true"]')).toHaveCount(1)
   await shot(page, 'expanded')
 
   await page.locator('[data-session="a"]').click()
@@ -92,6 +99,32 @@ test('收起只说有几条在等你;移上去展开成三组;点一行跳回终
   await expect(island).toHaveAttribute('data-expanded', 'true')
   await expect(rows.nth(0)).toContainText('你去看过了')
   await shot(page, 'seen')
+})
+
+test('额度快用完的那一家:展开的列表里,那几行的来源图标上多一个小点;收起时没有', async ({ page, shimUrl }) => {
+  // 预览里「哪几家快用完了」从地址栏给(真窗口里是宿主从这台电脑上读的)。
+  await open(page, shimUrl, [
+    asking('a', 'wechat-cc', 'bun run verify', 2 * 60_000),
+    asking('b', 'aimeter', 'git push origin main', 20_000, { source: 'codex', displayName: 'Codex' }),
+    row({ session_id: 'c', project: 'notes', source: 'codex', displayName: 'Codex' }),
+    row({ session_id: 'd', project: 'far-away', source: 'codex', displayName: 'Codex', origin_agent: 'desk', machine: 'desk' }),
+  ], 'notch=200&bar=32&quota=codex')
+  const island = page.locator('#island')
+  await expect(page.locator('.island-count')).toHaveText('2')
+  await expect(page.locator('.island-row-quota')).toHaveCount(0)
+  await island.hover()
+  await expect(island).toHaveAttribute('data-expanded', 'true')
+  // 这台电脑上的两条 Codex 会话有;Claude 那条没有;别的电脑转过来的那条 Codex 也没有(那边用的是那边的账号)
+  await expect(page.locator('.island-row-quota')).toHaveCount(2)
+  await expect(page.locator('[data-session="b"] .island-row-quota')).toHaveCount(1)
+  await expect(page.locator('[data-session="c"] .island-row-quota')).toHaveCount(1)
+  const box = (selector: string) => page.locator(selector).evaluate(el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom } })
+  // 小点压在图标上,不占位置:有点的行和没点的行,项目名从同一个位置开始;列表也没有因此多出滚动条
+  const dot = await box('[data-session="b"] .island-row-quota'), avatar = await box('[data-session="b"] .th-agent')
+  expect(dot.left < avatar.right && dot.right > avatar.left && dot.top < avatar.bottom && dot.bottom > avatar.top).toBe(true)
+  expect((await box('[data-session="b"] .island-row-project')).left).toBe((await box('[data-session="a"] .island-row-project')).left)
+  expect(await page.locator('.island-list').evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true)
+  await shot(page, 'quota')
 })
 
 test('新来一问提示几秒;会话所在的终端在最前面待满五秒,数字熄掉;没有刘海的屏是个小胶囊', async ({ page, shimUrl }) => {

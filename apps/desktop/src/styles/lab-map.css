@@ -28,6 +28,8 @@
   color: var(--th-accent);
 }
 [data-desk-wide] .desk-labs p { margin: 0; }
+/* 这台电脑上没有的那一样(比如别的系统上的小岛)整个不出现;上面给开关定了 display,得压过去。 */
+.desk-labs [hidden] { display: none !important; }
 
 .lab-map-seg {
   display: inline-flex;

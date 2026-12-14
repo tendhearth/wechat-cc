@@ -51,7 +51,7 @@ function whenText(row, group, seen, now) {
 
 /**
  * @param {IslandSession} row @param {'waiting' | 'running' | 'done'} group
- * @param {{ acked: ReadonlySet<string>, notes: ReadonlyMap<string, string>, now: number, rows: readonly IslandSession[] }} ctx
+ * @param {{ acked: ReadonlySet<string>, notes: ReadonlyMap<string, string>, now: number, quota: readonly string[], rows: readonly IslandSession[] }} ctx
  */
 function rowHtml(row, group, ctx) {
   const key = askKey(row)
@@ -59,9 +59,12 @@ function rowHtml(row, group, ctx) {
   const tone = group === 'waiting' ? (seen ? 'seen' : 'waiting') : group
   const note = ctx.notes.get(row.session_id)
   const where = isRemote(row) ? '<span class="island-row-where">那边</span>' : ''
+  // 额度是这台电脑上的账号的事:别的电脑转过来的会话用的是那边的账号,不画。
+  const quota = !isRemote(row) && ctx.quota.includes(row.source)
+    ? '<span class="island-row-quota" role="img" aria-label="这一家的额度快用完了"></span>' : ''
   return `<li class="island-row" data-tone="${tone}">`
     + `<button type="button" class="island-row-main" data-session="${escapeHtml(row.session_id)}">`
-    + avatars.agentAvatarsHtml([row.source], { nameOf: nameOf(ctx.rows) })
+    + avatars.agentAvatarsHtml([row.source], { nameOf: nameOf(ctx.rows) }) + quota
     + `<span class="island-row-project">${escapeHtml(row.project)}</span>${where}`
     + `<span class="island-row-what">${escapeHtml(whatText(row, group))}</span>`
     + `<span class="island-row-when">${escapeHtml(whenText(row, group, seen, ctx.now))}</span>`
@@ -75,12 +78,12 @@ const GROUP_TITLE = Object.freeze({ waiting: '在等你', running: '在做', don
 /**
  * 展开的那一块。groups 是 null ⇒ 联系不上后台,不画上一次的那几行。
  * @param {IslandGroups | null} groups
- * @param {{ acked: ReadonlySet<string>, notes: ReadonlyMap<string, string>, now: number, quiet: boolean }} opts
+ * @param {{ acked: ReadonlySet<string>, notes: ReadonlyMap<string, string>, now: number, quiet: boolean, quota?: readonly string[] }} opts
  */
 export function panelHtml(groups, opts) {
   if (!groups) return '<p class="island-empty">联系不上 CC。它回来以后这里会自己恢复。</p>'
   const rows = [...groups.waiting, ...groups.running, ...groups.done]
-  const ctx = { ...opts, rows }
+  const ctx = { ...opts, quota: opts.quota ?? [], rows }
   const body = /** @type {const} */ (['waiting', 'running', 'done']).filter(group => groups[group].length).map(group =>
     `<h2 class="island-group" data-group="${group}">${GROUP_TITLE[group]}</h2>`
     + `<ul class="island-rows">${groups[group].map(row => rowHtml(row, group, ctx)).join('')}</ul>`).join('')

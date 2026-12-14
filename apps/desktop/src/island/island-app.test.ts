@@ -19,13 +19,13 @@ const asking = (id: string, over: Row = {}): Row => row({
   can_focus: true, terminal_app: ITERM, ...over,
 })
 
-function setup(opts: { storage?: Map<string, string> } = {}) {
+function setup(opts: { storage?: Map<string, string>, lateLayout?: boolean, quota?: () => Promise<string[]> } = {}) {
   const root = document.createElement('main')
   document.body.replaceChildren(root)
   const subs = new Set<(rows: any) => void>()
   const feed = { subscribe: (cb: (rows: any) => void) => { subs.add(cb); return () => { subs.delete(cb) } }, start: vi.fn(), stop: vi.fn() }
   let handlers!: IslandHostHandlers
-  const host = { preview: false, connect: vi.fn(async (h: IslandHostHandlers) => { handlers = h; h.onLayout({ notchWidth: 200, barHeight: 32 }) }), setSize: vi.fn() }
+  const host = { preview: false, connect: vi.fn(async (h: IslandHostHandlers) => { handlers = h; if (!opts.lateLayout) h.onLayout({ notchWidth: 200, barHeight: 32 }) }), setSize: vi.fn(), quota: vi.fn(opts.quota ?? (async () => [])) }
   const focus = vi.fn(async (_id: string): Promise<any> => ({ ok: true, method: 'select' }))
   const store = opts.storage ?? new Map<string, string>()
   const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v) }, removeItem: (k: string) => { store.delete(k) } }
@@ -34,7 +34,7 @@ function setup(opts: { storage?: Map<string, string> } = {}) {
   return {
     root, feed, host, focus, store, island, $,
     emit: (rows: Row[] | null) => { for (const cb of [...subs]) cb(rows) },
-    pointer: (inside: boolean) => handlers.onPointer(inside),
+    pointer: (inside: boolean, at?: { x: number, y: number }) => handlers.onPointer(inside, at),
     front: (bundleId: string | null) => handlers.onFrontmost(bundleId),
     layout: (notchWidth: number, barHeight: number) => handlers.onLayout({ notchWidth, barHeight }),
     count: () => root.querySelector('.island-count')?.textContent ?? '',
@@ -115,7 +115,9 @@ describe('小岛', () => {
     t.pointer(false)
     await vi.advanceTimersByTimeAsync(COLLAPSE_DELAY_MS)
     expect(t.root.dataset.expanded).toBe('false')
-    expect(t.$('#island-panel').innerHTML).toBe('')
+    // 收起以后列表不留在页面里(外面那一层壳还在,里面是空的)
+    expect(t.$('#island-panel .island-panel-body').innerHTML).toBe('')
+    expect(t.$('#island-panel').textContent).toBe('')
   })
 
   it('点一行:跳回那条会话,这一问不再计数,小岛收起;鼠标离开过一次才会再展开', async () => {
@@ -235,6 +237,88 @@ describe('小岛', () => {
     t.emit([asking('x', { project: '<img src=x onerror=alert(1)>' })])
     expect(t.root.querySelector('.island-row img')).toBeNull()
     expect(t.$('.island-row-project').textContent).toBe('<img src=x onerror=alert(1)>')
+  })
+
+  it('鼠标底下那一行有底色:位置是宿主报的,列表重画以后还在;移开就没了', async () => {
+    const t = setup(); await vi.advanceTimersByTimeAsync(0)
+    t.emit([asking('a'), asking('b', { project: 'aimeter' })])
+    // happy-dom 不排版:假装每一行高 34、从 56 往下排,按 y 找元素。
+    const at = (_x: number, y: number) => {
+      const mains = [...t.root.querySelectorAll('.island-row-main')]
+      return y >= 300 ? t.root.querySelector('.island-quiet') : mains[Math.floor((y - 56) / 34)]?.querySelector('.island-row-project') ?? null
+    }
+    ;(document as any).elementFromPoint = at
+    const hovered = () => [...t.root.querySelectorAll('[data-hover="true"]')].map(el => el.getAttribute('data-session') ?? el.className)
+    t.pointer(true, { x: 200, y: 16 })
+    expect(hovered()).toEqual([])
+    t.pointer(true, { x: 200, y: 60 })
+    expect(hovered()).toEqual(['a'])
+    t.pointer(true, { x: 200, y: 95 })
+    expect(hovered()).toEqual(['b'])
+    // 后台推来新的一份,列表整个重画:底色跟着鼠标的位置重新标上
+    t.emit([asking('a'), asking('b', { project: 'aimeter', last_event_at: NOW + 1 })])
+    expect(hovered()).toEqual(['b'])
+    t.pointer(true, { x: 380, y: 310 })
+    expect(hovered()).toEqual(['island-quiet'])
+    t.pointer(false)
+    expect(hovered()).toEqual([])
+    delete (document as any).elementFromPoint
+  })
+
+  it('额度快用完的那一家:展开时那几行多一个红点;别的电脑上的会话不画,收起时不画,窗口大小不变', async () => {
+    let critical = ['codex']
+    const t = setup({ quota: async () => critical }); await vi.advanceTimersByTimeAsync(0)
+    t.emit([asking('a'), asking('b', { source: 'codex', displayName: 'Codex', project: 'api' }), row({ session_id: 'c', source: 'codex', project: 'web' }),
+      row({ session_id: 'd', source: 'codex', project: 'far', origin_agent: 'desk', machine: 'desk' })])
+    const dotted = () => [...t.root.querySelectorAll('.island-row')].filter(li => li.querySelector('.island-row-quota')).map(li => li.querySelector('.island-row-project')!.textContent)
+    // 收起:没问过宿主,也没有红点
+    expect(t.host.quota).not.toHaveBeenCalled()
+    expect(t.root.querySelector('.island-row-quota')).toBeNull()
+    t.pointer(true)
+    const size = t.lastSize()
+    expect(dotted()).toEqual([])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(t.host.quota).toHaveBeenCalledTimes(1)
+    expect(dotted()).toEqual(['api', 'web'])
+    expect(t.$('.island-row-quota').getAttribute('aria-label')).toBe('这一家的额度快用完了')
+    expect(t.lastSize()).toEqual(size)
+    // 展开着的时候不反复去读;收起再展开才读下一次,这回没有提醒了
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(t.host.quota).toHaveBeenCalledTimes(1)
+    t.pointer(false); await vi.advanceTimersByTimeAsync(COLLAPSE_DELAY_MS)
+    expect(t.root.querySelector('.island-row-quota')).toBeNull()
+    critical = []
+    t.pointer(true); await vi.advanceTimersByTimeAsync(0)
+    expect(t.host.quota).toHaveBeenCalledTimes(2)
+    expect(dotted()).toEqual([])
+  })
+
+  it('读额度读不到(宿主报错):什么都不画,列表照常;慢回来的旧答案不盖掉新的', async () => {
+    const t = setup({ quota: async () => { throw new Error('unreadable') } }); await vi.advanceTimersByTimeAsync(0)
+    t.emit([asking('a')])
+    t.pointer(true); await vi.advanceTimersByTimeAsync(0)
+    expect(t.rowsText()).toHaveLength(1)
+    expect(t.root.querySelector('.island-row-quota')).toBeNull()
+
+    const answers: Array<(list: string[]) => void> = []
+    const slow = setup({ quota: () => new Promise<string[]>(resolve => { answers.push(resolve) }) }); await vi.advanceTimersByTimeAsync(0)
+    slow.emit([asking('a')])
+    slow.pointer(true); await vi.advanceTimersByTimeAsync(0)
+    slow.pointer(false); await vi.advanceTimersByTimeAsync(COLLAPSE_DELAY_MS)
+    slow.pointer(true); await vi.advanceTimersByTimeAsync(0)
+    expect(answers).toHaveLength(2)
+    answers[1]!([]); await vi.advanceTimersByTimeAsync(0)
+    answers[0]!(['claude']); await vi.advanceTimersByTimeAsync(0)
+    expect(slow.root.querySelector('.island-row-quota')).toBeNull()
+  })
+
+  it('宿主还没说刘海多宽之前不报大小(真窗口头一次报大小才露面,不拿默认的数先露一下)', async () => {
+    const t = setup({ lateLayout: true }); await vi.advanceTimersByTimeAsync(0)
+    t.emit([asking('a')])
+    expect(t.host.setSize).not.toHaveBeenCalled()
+    t.layout(185, 32)
+    expect(t.host.setSize).toHaveBeenCalledTimes(1)
+    expect(t.lastSize()).toEqual({ width: 185 + 2 * WING_COUNT, height: 32 })
   })
 
   it('同一个大小不重复告诉宿主;destroy 之后不再动', async () => {

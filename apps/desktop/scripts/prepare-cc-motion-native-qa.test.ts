@@ -10,7 +10,8 @@ it('stages the original dashboard and model client with a synthetic IPC boundary
   const destination = mkdtempSync(join(tmpdir(), 'cc-desk-qa-test-'))
   try {
     prepareDeskNativeQA({ destination })
-    for (const name of ['index.html', 'api.js', 'main.js', 'modules/task-entry.js']) {
+    // 小岛那一页(island.html)和主窗口用的是同一份分发目录:原样进去,只有 ipc.js 被换掉。
+    for (const name of ['index.html', 'api.js', 'main.js', 'modules/task-entry.js', 'island.html', 'island/island.js', 'island/island-host.js', 'island/island-app.js', 'island/island.css']) {
       const original = readFileSync(new URL('../src/' + name, import.meta.url))
       expect(readFileSync(join(destination, name)).equals(original), name).toBe(true)
     }
@@ -30,6 +31,54 @@ it('answers only the local synthetic model write and fails the first options rea
     await expect(invoke('daemon_request', { method: 'GET', path: 'https://example.invalid/v1/model' })).rejects.toThrow('origin')
     await expect(invoke('daemon_request', { method: 'POST', path: '/v1/model?settings=1', body: '{"provider":"agy","model":"gemini-4-hydrogen-medium"}' })).resolves.toMatchObject({ ok: true })
     await expect(invoke('daemon_request', { method: 'GET', path: '/v1/model?catalog=1' })).resolves.toMatchObject({ model: 'gemini-4-hydrogen-medium' })
+  } finally { vi.unstubAllGlobals() }
+})
+
+// 小岛真窗口验收用的两条假路由(终端主题、跳回终端)。真的后台请求在 QA 包的宿主那一侧是关死的,页面只到得了这里。
+it('serves the island a canned terminal topic with the daemon long-poll contract, and records focus requests without focusing anything', async () => {
+  const stub: Record<string, any> = {}
+  vi.stubGlobal('window', stub)
+  // 这份模块的状态挂在它自己身上:重新装一份,和上面那条用例互不相干。
+  vi.resetModules()
+  try {
+    const { invoke } = await import('../art/cc-v1/native-motion-qa/desk-ipc.mjs')
+    const topic = (query: string) => invoke('daemon_request', { method: 'GET', path: '/v1/subscribe/terminal' + query }) as Promise<any>
+    const first = await topic('?wait_ms=0')
+    expect(first.cursor).toBe(1)
+    expect(first.sessions.map((row: any) => [row.session_id, row.status])).toEqual([['qa-island-wait', 'waiting'], ['qa-island-run', 'running']])
+    expect(first.sessions[0]).toMatchObject({ pending: { tool: 'Bash', summary: 'bun run qa-island-probe' }, can_focus: true, origin_agent: null })
+    // 合成数据:会话号、项目、目录、电脑名、终端 app 都不是真的。
+    for (const row of first.sessions) {
+      expect([row.session_id, row.project, row.cwd, row.machine].every((value: string) => /^\/?qa(?:\b|[-/])/.test(value)), JSON.stringify(row)).toBe(true)
+      expect(typeof row.last_event_at).toBe('number')
+    }
+    expect(first.sessions[0].terminal_app).toBe('qa.island.no-such-terminal')
+    expect(stub.__ccDeskQAIsland.command).toBe('bun run qa-island-probe')
+    expect(stub.__ccDeskQAIsland.receipt()).toEqual({ cursor: 1, reads: 1, focus: [], sessions: ['qa-island-wait', 'qa-island-run'] })
+    // 没变:挂满 wait_ms 才回,原样回来。
+    const started = Date.now()
+    expect((await topic('?since=1&wait_ms=150')).cursor).toBe(1)
+    expect(Date.now() - started).toBeGreaterThanOrEqual(120)
+    // 旧的 cursor、不带 since:马上回。
+    const quick = Date.now()
+    await topic('?since=0&wait_ms=5000'); await topic('?wait_ms=5000')
+    expect(Date.now() - quick).toBeLessThan(1000)
+    // 变了:挂着的那一次立刻带着新的一份回来。
+    const waiting = topic('?since=1&wait_ms=5000')
+    stub.__ccDeskQAIsland.setSessions([{ ...first.sessions[1], status: 'idle' }])
+    expect(await waiting).toMatchObject({ cursor: 2, sessions: [{ session_id: 'qa-island-run', status: 'idle' }] })
+    for (const bad of [null, {}, [null], ['row'], [[]], Array.from({ length: 31 }, () => ({}))]) expect(() => stub.__ccDeskQAIsland.setSessions(bad)).toThrow('Invalid QA island sessions')
+    expect(stub.__ccDeskQAIsland.receipt().cursor).toBe(2)
+
+    const focus = (body: string, path = '/v1/cli/focus') => invoke('daemon_request', { method: 'POST', path, body })
+    stub.__ccDeskQAIsland.setSessions(first.sessions)
+    await expect(focus('{"session_id":"qa-island-wait"}')).resolves.toEqual({ ok: true, method: 'select' })
+    await expect(focus('{"session_id":"qa-island-run"}')).resolves.toEqual({ ok: false, method: 'none', reason: 'not_found' })
+    await expect(focus('{"session_id":7}')).rejects.toThrow('unavailable')
+    await expect(focus('{"session_id":"qa-island-wait"}', '/v1/cli/focus?force=1')).rejects.toThrow('unavailable')
+    expect(stub.__ccDeskQAIsland.receipt().focus).toEqual([{ session_id: 'qa-island-wait' }, { session_id: 'qa-island-run' }])
+    // 别的写操作照旧一律拒绝。
+    for (const path of ['/v1/cli/session-reply', '/v1/cli/prompt', '/v1/subscribe/terminal']) await expect(focus('{"session_id":"qa-island-wait"}', path)).rejects.toThrow('unavailable')
   } finally { vi.unstubAllGlobals() }
 })
 

@@ -1,4 +1,7 @@
 // Synthetic IPC for the isolated WebKit desk acceptance. This module never calls the native host.
+// Every page of the staged desk imports it as ./ipc.js, so the island window (island.html) gets its two daemon
+// routes from here too: GET /v1/subscribe/terminal and POST /v1/cli/focus, both canned. The island's own native
+// commands (island_layout, island_set_size) do not pass through this file; the page sends those to the host itself.
 const initialModel = 'gemini-4-carbon-medium'
 const allowedModel = 'gemini-4-hydrogen-medium'
 let model = initialModel
@@ -13,6 +16,38 @@ const sessions = [
   { sessionId: 'qa-review-40', matterId: 'dead0040', agent: 'codex', title: '提交外测审核', updatedAt: now - day },
   { sessionId: 'qa-review-37', agent: 'claude', title: '查询审核', updatedAt: now - 9 * day },
 ].map(session => ({ ...session, status: 'replied', endedAt: null }))
+
+// —— The island's terminal topic. Two sessions, one waiting. Nothing here is a real session, command or machine. ——
+// terminal_app names no real app, so "the terminal was in front for five seconds" can never acknowledge the ask by accident.
+const ISLAND_COMMAND = 'bun run qa-island-probe'
+const islandDefaults = () => [
+  { session_id: 'qa-island-wait', code: 'qa-island-wait', source: 'claude', displayName: 'Claude Code', status: 'waiting', stale: false,
+    project: 'qa-island-project', cwd: '/qa/island-project', machine: 'qa', origin_agent: null, last_summary: null,
+    last_event_at: now - 2 * 60_000, last_prompt_at: now - 5 * 60_000, created_at: now - 3_600_000,
+    pending: { tool: 'Bash', summary: ISLAND_COMMAND, since: now - 2 * 60_000 }, can_focus: true, terminal_app: 'qa.island.no-such-terminal' },
+  { session_id: 'qa-island-run', code: 'qa-island-run', source: 'codex', displayName: 'Codex', status: 'running', stale: false,
+    project: 'qa-island-other', cwd: '/qa/island-other', machine: 'qa', origin_agent: null, last_summary: null,
+    last_event_at: now - 60_000, last_prompt_at: now - 3 * 60_000, created_at: now - 3_600_000, pending: null },
+]
+const island = { cursor: 1, sessions: islandDefaults(), reads: 0, focus: [] }
+
+// Same contract as the daemon's topic: no `since` answers at once; an unchanged cursor waits for a change, at most wait_ms.
+async function islandTopic(query) {
+  island.reads++
+  const since = query.get('since')
+  const deadline = Date.now() + Math.min(Number(query.get('wait_ms') ?? 0) || 0, 25_000)
+  while (since !== null && Number(since) === island.cursor && Date.now() < deadline) await new Promise(done => setTimeout(done, 50))
+  return { cursor: island.cursor, sessions: island.sessions.map(row => ({ ...row })) }
+}
+
+function islandFocus(body) {
+  const request = JSON.parse(body)
+  if (typeof request?.session_id !== 'string') throw Error('Write unavailable in desktop QA')
+  island.focus.push({ session_id: request.session_id })
+  const row = island.sessions.find(candidate => candidate.session_id === request.session_id)
+  // Nothing is focused: there is no terminal here. The reply only has the shape the daemon gives.
+  return row?.can_focus ? { ok: true, method: 'select' } : { ok: false, method: 'none', reason: 'not_found' }
+}
 
 const doctor = {
   ready: true, runtime: 'source', wslDetected: false, stateDir: '/qa/synthetic',
@@ -79,6 +114,8 @@ function read(url) {
     }
     case '/v1/companion/presence':
       return { presence: 'ok', activity: { kind: 'idle' }, news: { unread: 0 } }
+    case '/v1/subscribe/terminal':
+      return islandTopic(url.searchParams)
     default:
       return {}
   }
@@ -101,6 +138,7 @@ export async function invoke(command, args = {}) {
       return { ok: true, provider: 'agy', model }
     }
   }
+  if (args.method === 'POST' && url.pathname === '/v1/cli/focus' && url.search === '') return islandFocus(args.body)
   if (args.method === 'POST' && url.pathname === '/v1/cli/session-say') {
     const reply = JSON.parse(args.body)
     sayAttempts.push(reply)
@@ -117,3 +155,14 @@ export function formatInvokeError(error) {
 
 window.__ccDeskQAReceipt = () => ({ modelChanges: modelChanges.slice(), entryReads, sayAttempts:sayAttempts.slice() })
 window.__ccDeskQAFinishReview = () => { reviewing = false }
+// The island acceptance reads what the page asked of the fake daemon, and can stage the next state of the topic.
+window.__ccDeskQAIsland = {
+  command: ISLAND_COMMAND,
+  receipt: () => ({ cursor: island.cursor, reads: island.reads, focus: island.focus.slice(), sessions: island.sessions.map(row => row.session_id) }),
+  /** Replace the canned sessions; the topic's cursor moves, so the page's waiting request returns with them. */
+  setSessions(rows) {
+    if (!Array.isArray(rows) || rows.length > 30 || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) throw Error('Invalid QA island sessions')
+    island.sessions = rows.map(row => ({ ...row }))
+    island.cursor++
+  },
+}
