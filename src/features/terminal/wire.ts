@@ -59,7 +59,7 @@ import type { Bootstrap } from '../../daemon/bootstrap/index'
 import type { NetworkGate } from '../../lib/network-gate'
 import { makeProjectMemory, type ProjectMemoryRequest } from './project-memory'
 import { makeTerminalFocus } from './focus'
-import { makeSessionTopic } from './session-topic'
+import { islandRow, makeSessionTopic } from './session-topic'
 import { matterFeed } from '../../adapters/store/matter-feed'
 import { onWriteHint } from '../../lib/write-hints'
 import type { CliSessionIdentity } from '../../ports/cli-session'
@@ -447,7 +447,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   }
   // 小岛订的主题:行就是桌面读登记处那一份(带能不能跳回终端)。登记处的行、终端那件事的轮和步有写入就戳一下。
   const sessionTopic = makeSessionTopic<object>({
-    list: () => cliEventsRoute.list({ limit: ISLAND_SESSION_LIMIT }).map(row => ({ ...row, ...terminalFocus.metadata(row.session_id) })),
+    list: () => cliEventsRoute.list({ limit: ISLAND_SESSION_LIMIT }).map(row => islandRow(row, terminalFocus.metadata(row.session_id))),
   })
   const topicOffs = [
     onWriteHint(db, hint => { if (hint.kind === 'cli' || hint.kind === 'matter') sessionTopic.poke() }),

@@ -1,0 +1,92 @@
+// @ts-check
+/// <reference lib="dom" />
+// island-host.js — 小岛和桌面宿主之间的那几样(设计稿 2026-12-14-island-design §5)。
+//
+// 宿主管窗口(不激活的面板、贴着屏幕顶边对着刘海居中)、鼠标在不在小岛上、此刻最前面的 app 是哪个;页面管画什么、窗口该多大。
+//   命令  island_layout              → { notch_width, bar_height, inside, frontmost }(页面听好事件以后来要一份现成的)
+//   命令  island_set_size {width,height}
+//   事件  island://pointer   { inside }      鼠标进出小岛(app 不在最前面时网页收不到鼠标移动,所以由宿主看)
+//   事件  island://frontmost { bundle_id }   最前面的 app 换了
+//   事件  island://layout    { notch_width, bar_height }   换了屏幕 / 分辨率
+//
+// 浏览器里(开发预览、Playwright)没有宿主:鼠标在不在小岛上照宿主的办法算(鼠标位置落没落在那一块里),
+// 刘海大小从地址栏读(?notch=200&bar=32),最前面的 app 由测试经 window.__islandLab.front() 给。
+
+/** @typedef {{ notchWidth: number, barHeight: number }} IslandLayout */
+/** @typedef {{ onPointer: (inside: boolean) => void, onFrontmost: (bundleId: string | null) => void, onLayout: (layout: IslandLayout) => void }} IslandHostHandlers */
+/** @typedef {{ connect: (handlers: IslandHostHandlers) => Promise<void>, setSize: (size: { width: number, height: number }) => void, preview: boolean }} IslandHost */
+
+export const DEFAULT_LAYOUT = Object.freeze({ notchWidth: 200, barHeight: 32 })
+
+/** @param {unknown} v @param {number} fallback @param {number} max */
+const px = (v, fallback, max) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(Math.round(v), max) : fallback)
+
+/** 宿主给的一份 → 页面用的。读不懂的数退回默认,不让窗口变成零宽或者大得离谱。 @param {unknown} raw @returns {IslandLayout} */
+export function readLayout(raw) {
+  const r = /** @type {Record<string, unknown>} */ (raw && typeof raw === 'object' ? raw : {})
+  return { notchWidth: px(r.notch_width, DEFAULT_LAYOUT.notchWidth, 600), barHeight: Math.max(px(r.bar_height, DEFAULT_LAYOUT.barHeight, 80), 20) }
+}
+
+/** @param {any} win @param {HTMLElement} root @returns {IslandHost} */
+export function createIslandHost(win, root) {
+  const tauri = win.__TAURI__
+  if (!tauri?.core?.invoke || !tauri?.event?.listen) return previewHost(win, root)
+  return {
+    preview: false,
+    async connect(handlers) {
+      // 先听好再要现成的那一份:顺序反了,中间发生的那一次进出就丢了。
+      await Promise.all([
+        tauri.event.listen('island://pointer', (/** @type {any} */ e) => handlers.onPointer(e?.payload?.inside === true)),
+        tauri.event.listen('island://frontmost', (/** @type {any} */ e) => handlers.onFrontmost(typeof e?.payload?.bundle_id === 'string' ? e.payload.bundle_id : null)),
+        tauri.event.listen('island://layout', (/** @type {any} */ e) => handlers.onLayout(readLayout(e?.payload))),
+      ])
+      const now = await tauri.core.invoke('island_layout')
+      handlers.onLayout(readLayout(now))
+      handlers.onFrontmost(typeof now?.frontmost === 'string' ? now.frontmost : null)
+      handlers.onPointer(now?.inside === true)
+    },
+    setSize(size) {
+      void Promise.resolve(tauri.core.invoke('island_set_size', size)).catch((/** @type {unknown} */ err) => console.warn('island resize failed', err))
+    },
+  }
+}
+
+/** @param {any} win @param {HTMLElement} root @returns {IslandHost} */
+function previewHost(win, root) {
+  const query = new URLSearchParams(win.location?.search ?? '')
+  const num = (/** @type {string} */ key) => (query.has(key) ? Number(query.get(key)) : undefined)
+  const lab = { size: { width: 0, height: 0 }, front: (/** @type {string | null} */ _bundleId) => {} }
+  win.__islandLab = lab
+  /** @type {{ x: number, y: number } | null} */ let mouse = null
+  let inside = false
+  /** @type {(inside: boolean) => void} */ let report = () => {}
+  // 和宿主一个办法:拿鼠标位置跟小岛那一块比,变了才说。不能靠 mouseenter / mouseleave ——
+  // 点一行以后列表整个拆掉、那一块缩回去,鼠标底下的元素没了,浏览器不保证补一次「离开」,小岛就以为鼠标一直没走。
+  const check = () => {
+    const box = root.getBoundingClientRect()
+    const next = !!mouse && mouse.x >= box.left && mouse.x < box.right && mouse.y >= box.top && mouse.y < box.bottom
+    if (next === inside) return
+    inside = next
+    report(inside)
+  }
+  return {
+    preview: true,
+    async connect(handlers) {
+      report = handlers.onPointer
+      const doc = root.ownerDocument
+      doc.addEventListener('mousemove', (/** @type {MouseEvent} */ e) => { mouse = { x: e.clientX, y: e.clientY }; check() })
+      doc.documentElement.addEventListener('mouseleave', () => { mouse = null; check() })
+      lab.front = bundleId => handlers.onFrontmost(bundleId)
+      handlers.onLayout(readLayout({ notch_width: num('notch'), bar_height: num('bar') }))
+    },
+    // 没有宿主替它改窗口大小:把那一块自己收成算出来的大小、靠上居中,预览里看到的就和真窗口一样。
+    setSize(size) {
+      lab.size = size
+      root.style.width = `${size.width}px`
+      root.style.height = `${size.height}px`
+      root.style.margin = '0 auto'
+      // 那一块变了大小,鼠标没动也可能已经不在上面了(真窗口那边是宿主定时看出来的)。
+      check()
+    },
+  }
+}

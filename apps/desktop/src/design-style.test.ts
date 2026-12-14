@@ -23,6 +23,8 @@ export const HEX_BUDGET: Record<string, number> = {
   'cc-surfaces.css': 0,
   'companion-window.css': 16,
   'fonts.css': 0,
+  // 屏幕顶上的小岛(2026-12-14):纯黑一处,和刘海是同一块黑;别的颜色都从色板来。
+  'island/island.css': 1,
   'postcard-album.css': 0,
   // styles.css 剩下的全是「复刻微信聊天」那一段(iPhone 框、绿气泡)的内容色,见该段上方注释。
   'styles.css': 36,
