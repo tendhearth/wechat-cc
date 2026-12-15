@@ -6,7 +6,7 @@
 
 只讲 macOS。Windows / Linux 没有 `self deploy`,那边照旧手工装包。
 
-**这些命令更新的是跑命令的这台机器。** 2026-12-07 起日常主脑在另一台机器(`homes-mac-mini`)上,整合者手边这台的 daemon 是停用的,`self ship` 更新不到主脑。给主脑更新用 `self ship-to`,见下文[主脑在另一台机器上](#主脑在另一台机器上2026-12-07-起)。
+**这些命令更新的是跑命令的这台机器。** 2026-12-07 起日常主脑在另一台机器上,整合者手边这台的 daemon 是停用的,`self ship` 更新不到主脑。给主脑更新用 `self ship-to`,见下文[主脑在另一台机器上](#主脑在另一台机器上2026-12-07-起)。
 
 ## 正常流程
 
@@ -103,7 +103,7 @@ wechat-cc self deploy --json     # 机器可读
 
 ## 主脑在另一台机器上(2026-12-07 起)
 
-日常主脑 2026-12-07 从主人的 MacBook 搬到了 `homes-mac-mini`。那台跑的是签名的 `Tendhearth CC.app`(LaunchAgent 指 `/Applications/Tendhearth CC.app/Contents/MacOS/Tendhearth CC --daemon run --dangerously`),不是源码。要这样的原因见[设计稿](../superpowers/specs/2026-12-07-hub-watchdog-and-screen-design.md)(#1198、#1199):权限框和系统设置里只该出现「Tendhearth CC」;launchd 起的裸 `bun` 没有文件夹权限,12-07 就是卡在一个没人点的权限框上整台停摆。
+日常主脑 2026-12-07 从主人的 MacBook 搬到了另一台 Mac。那台跑的是签名的 `Tendhearth CC.app`(LaunchAgent 指 `/Applications/Tendhearth CC.app/Contents/MacOS/Tendhearth CC --daemon run --dangerously`),不是源码。要这样的原因见[设计稿](../superpowers/specs/2026-12-07-hub-watchdog-and-screen-design.md)(#1198、#1199):权限框和系统设置里只该出现「Tendhearth CC」;launchd 起的裸 `bun` 没有文件夹权限,12-07 就是卡在一个没人点的权限框上整台停摆。
 
 三件事因此和上文不一样:
 
@@ -113,13 +113,13 @@ wechat-cc self deploy --json     # 机器可读
 
 ### 现在怎么更新:`self ship-to`(2026-12-13 起)
 
-整合者在有证书的那台(现在是 MacBook)上,站在已验证的 `origin/dev` 提交的 detached 工作树里跑:
+整合者在有证书的那台(现在是 MacBook)上,站在已验证的 `origin/dev` 提交的 detached 工作树里跑。把 `$brain` 设为主脑的 SSH 别名。
 
 ```bash
-wechat-cc self ship-to homes-mac-mini --dry-run   # 演练:打包、签名、传过去、在那头验完就清掉,不换包
-wechat-cc self ship-to homes-mac-mini             # 真换
-wechat-cc self ship-to homes-mac-mini --status    # 读那台最近一次换包的结果
-wechat-cc self ship-to homes-mac-mini --rollback  # 换回 <包>.prev
+wechat-cc self ship-to "$brain" --dry-run   # 演练:打包、签名、传过去、在那头验完就清掉,不换包
+wechat-cc self ship-to "$brain"             # 真换
+wechat-cc self ship-to "$brain" --status    # 读那台最近一次换包的结果
+wechat-cc self ship-to "$brain" --rollback  # 换回 <包>.prev
 ```
 
 它依次做:
@@ -155,7 +155,7 @@ wechat-cc self ship-to homes-mac-mini --rollback  # 换回 <包>.prev
 
 换完在主脑上看:`--version` 是新提交;日志里轮询起来了,中继登录成功,有 `[STALL] watchdog armed`;插件是 enabled + ready;「手」连回来了;`/v1/health` 正常。
 
-**第一次真换(2026-12-13,`homes-mac-mini`,`303ccdac0` → `7e1fb7de9`)**:先从 dev 演练一遍(`--dry-run`,全过),紧接着真换(`--skip-build`,用演练刚打的 sidecar),从敲命令到读回结果 2 分 18 秒,退出 0。事后在主脑上另外核对的:
+**第一次真换(2026-12-13,`303ccdac0` → `7e1fb7de9`)**:先从 dev 演练一遍(`--dry-run`,全过),紧接着真换(`--skip-build`,用演练刚打的 sidecar),从敲命令到读回结果 2 分 18 秒,退出 0。事后在主脑上另外核对的:
 
 - `--version` 和 `/v1/health` 都报 `1.8.14 (7e1fb7de9)`;整包验签过,Team 没变;launchd 里是新的 pid
 - 插件 7/7 ready,轮询 1/1;日志里旧进程停轮询到新进程起轮询隔了半秒;中继登录成功、「手」连回、`[STALL] watchdog armed` 都在启动后 4 秒内
@@ -207,7 +207,7 @@ wechat-cc self ship-to homes-mac-mini --rollback  # 换回 <包>.prev
 
 - **没绑微信账号的后台只有两种情形肯启动**:配置里有 `yi_brain`(作为手接到了主脑),或者是主备里的备机。别的情形报 `no accounts bound` 退出(`src/daemon/foundation.ts` 里 `accounts.length === 0` 那一段)。
 - **普通启动时,目录里有微信账号就会收微信,即使配了 `yi_brain`。** 新版的 `--hand-only` 和退役标记能挡住这件事,见下文。账号在 `<状态目录>/accounts/<botId>/`(`src/daemon/ilink-glue.ts`)。
-- **`wechat-cc service start` 不是「试一下」。** `kickstart` 不成时它会退回到完整的 bootstrap + enable(`src/cli/service-manager.ts`),之前 `launchctl disable` 掉的任务会被重新打开。
+- **别用 `wechat-cc service start` 试探。** `kickstart` 不成时它会先 `enable` 再 `bootstrap`(`src/cli/service-manager.ts`),之前 `launchctl disable` 掉的任务会被重新打开。
 
 手的后台照常装载终端模块(它在无条件装载的那一组里,`src/daemon/daemon-modules.ts`),所以 hook 报得进来、登记处在本机。手不会把终端事件转给主脑:那条转发只在 A2A 配对的路上有(`src/features/terminal/brain-forward.ts`),中继这条路上没有。小岛不需要它。
 
@@ -221,7 +221,7 @@ wechat-cc self ship-to homes-mac-mini --rollback  # 换回 <包>.prev
 1. 装桌面 app,它带着 `wechat-cc` 命令行。打开以后是安装向导,别扫微信二维码。
 2. 在**主脑**上出邀请:`wechat-cc hand relay-invite <id> --name <显示名>`,得到一条 `wcc-hand://v1#…` 链接(id 是位置参数,不是 `--id`)。命令会提示主脑重启一次。
 3. 在**这台**上:`wechat-cc hand relay-join "<链接>"`。它只往 `<状态目录>/agent-config.json` 写 `yi_brain`,不装、不启动后台(`src/cli/hand-pairing.ts`)。
-4. 在这台上用新版 `wechat-cc service install --hand-only --unattended false`。写 `~/Library/LaunchAgents/com.wechat-cc.daemon.plist` 并启动。顺序不能反:没有第 3 步,这一步起来的后台会因为没账号直接退出。
+4. 在这台上用新版 `wechat-cc service install --hand-only --unattended false --no-permissions`。写 `~/Library/LaunchAgents/com.wechat-cc.daemon.plist` 并启动。没有第 3 步的 `yi_brain` 配置,安装前的检查就过不了。
 5. 在这台电脑上跑 `wechat-cc hook install`。它往 `~/.claude/settings.json` 和 Codex 的 `hooks.json` 里加自己的条目,别人的条目不动。用 Codex 还得在 Codex 里输入 `/hooks`,审阅并信任 `wechat-cc`。做完后**新开的**会话才会报进来(`src/cli/hook.ts`、`src/cli/codex-hook-trust.ts`)。
 6. 在屏幕左上角的应用菜单(「Tendhearth CC」)里勾上「屏幕顶上的小岛」。装好服务后重新打开新版桌面 app,也能在主界面的「更多 › 实验」里勾上。打开后 app 把 `{"enabled":true}` 记在 `~/Library/Application Support/com.tendhearth.wechat-cc/ui/island-v1.json`,下次启动时读(`apps/desktop/src-tauri/src/island.rs`)。
 
@@ -262,7 +262,7 @@ wechat-cc hook status             # 分来源看装没装,再看 Codex 的信任
    if [ -f "$plist" ]; then cp -p "$plist" ~/wechat-cc-before-hand.plist; fi
    ```
 
-   标记只拦 `run`,原来的定时同步照常。以后确实要重新启用这份状态,确认不会有两个主脑后再手动删标记。
+   标记拦住后台启动和在这个目录安装只当手的服务,原来的定时同步照常。以后确实要重新启用这份状态,确认不会有两个主脑后再手动删标记。
 
 2. 在**主脑**上运行 `wechat-cc hand relay-invite <id> --name <显示名>`,按输出提示重启主脑。邀请链接里有密钥,只交给要接的这台电脑。
 3. 回到**这台电脑**,选一个全新的目录。两条命令用同一个绝对路径,把第二行的 `<链接>` 换成刚才的邀请链接。第一条命令成功后再安装服务。
@@ -270,20 +270,30 @@ wechat-cc hook status             # 分来源看装没装,再看 Codex 的信任
    ```bash
    hand=~/.claude/channels/wechat-hand
    WECHAT_STATE_DIR="$hand" wechat-cc hand relay-join "<链接>"
-   WECHAT_STATE_DIR="$hand" wechat-cc service install --state-dir "$hand" --hand-only --unattended false
+   WECHAT_STATE_DIR="$hand" wechat-cc service install --state-dir "$hand" --hand-only --unattended false --no-permissions
    ```
 
-   `--unattended false` 让主脑交办的任务照常等你确认权限。`--hand-only` 要求有有效的 `yi_brain`,没有微信账号、主脑配置或待恢复的延续包。以后即便目录里出现账号,也不会开始轮询微信。执行者命令行默认不自动升级,在配置里明确打开才升。
+   - `--unattended false` 让这只手的后台启动时不带 `--dangerously`,全局权限模式是 `strict`。主脑交办的任务固定用 `trusted` 和 `strict`,不会逐项等人点头。Codex 可以直接写工作目录里的文件。
+   - 不加 `--no-permissions`,在交互式终端里用桌面版命令行安装时,收尾会主动申请屏幕录制和文件夹权限,弹出系统对话框。
+   - `--hand-only` 在安装和启动时都要检查。目录里要有合法的 `yi_brain`,不能有微信账号、主脑配置、待恢复的延续包或退役标记。启动后即便出现账号也不会轮询微信。执行者命令行默认不自动升级,在配置里明确打开才升。
 
-4. 已装好的 hook 不用重装,原有的 Codex 信任也不用重做。没装的运行 `wechat-cc hook install`,Codex 还没信任的去 `/hooks` 确认。
+   **`--hand-only` 管的是不接微信,不隔离文件。** 后台还会读 `~/.claude/settings.json` 和近期终端会话文件的头尾,可能清理 `~/.cursor/mcp.json` 里的遗留项,也可能在 `~/.gemini/config/mcp_config.json` 里登记服务。
+
+4. 已装好的 hook 不用重装,原有的 Codex 信任也不用重做。没装的运行 `WECHAT_STATE_DIR="$hand" wechat-cc hook install`,Codex 还没信任的去 `/hooks` 确认。
 5. 打开桌面 app。主界面顶上应有「这台是手，连着主脑」。在「更多 › 实验」里勾上「屏幕顶上的小岛」。
 
 #### 验收和撤回
 
-- 运行 `wechat-cc service status`,看它提示的后台目录。普通命令行仍看旧目录,要看手的运行状态,用 `WECHAT_STATE_DIR="$hand" wechat-cc service status`。日志也在新目录。终端 hook 和桌面会自己跟着服务定义走,进程里显式给的 `WECHAT_STATE_DIR` 优先。手动重装也要带同一个 `WECHAT_STATE_DIR` 和 `--unattended false`,免得读到旧目录里的权限设置。别在整个终端环境里改默认目录。
-- 运行 `wechat-cc hook status`,新开一条终端会话,让它做一件要你点头的事,看小岛亮起来。
+- 运行 `wechat-cc service status`,看它提示的后台目录。普通命令行仍看旧目录,要看手的运行状态,用 `WECHAT_STATE_DIR="$hand" wechat-cc service status`。日志也在新目录。终端 hook 和桌面会自己跟着服务定义走,进程里显式给的 `WECHAT_STATE_DIR` 优先。手动重装或修复也要带同一个 `WECHAT_STATE_DIR`。目录不一致时命令会停在写配置和更换服务之前。别在整个终端环境里改默认目录。
+- 运行 `WECHAT_STATE_DIR="$hand" wechat-cc hook status`,新开一条终端会话,让它做一件要你点头的事,看小岛亮起来。
 - **等第 2 步随主脑和桌面一起更新后再验微信。** 离开座位,等到系统判定你不在,让新会话请求批准。微信应收到卡片,回 `y NN`(换成卡片上的码)后会话继续。
-- 要撤回,在这台运行 `wechat-cc service uninstall`,确认后台已停,只删这次新建的手目录。在主脑上运行 `wechat-cc hand revoke <id>`。有旧 plist 备份就放回原位,不要启动旧服务。旧目录里的退役标记保留。
+
+**撤回时先停用服务,再放回旧 plist。** `service uninstall` 不会替你执行 `launchctl disable`。
+
+1. 退出桌面 app。运行 `WECHAT_STATE_DIR="$hand" wechat-cc service uninstall`,再用 `WECHAT_STATE_DIR="$hand" wechat-cc service status` 确认后台进程已退出。
+2. 运行 `launchctl disable gui/$(id -u)/com.wechat-cc.daemon`。用 `launchctl print-disabled gui/$(id -u)` 核对 `com.wechat-cc.daemon` 已停用。
+3. 有备份就把旧 plist 放回 `~/Library/LaunchAgents/com.wechat-cc.daemon.plist`。保留旧目录里的退役标记,不要启动旧服务。
+4. 在主脑上运行 `wechat-cc hand revoke <id>`。最后只删这台新建的手目录。
 
 ## 签名:换完 inode 顺手用 Developer ID 重签(2026-09-28)
 

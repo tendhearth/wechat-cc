@@ -35,11 +35,12 @@
 
 ### 2.1 谁说了算
 
-**这台电脑的后台在哪,由服务定义说了算。** `wechat-cc service install --state-dir <绝对路径> --hand-only` 把 `WECHAT_STATE_DIR` 写进 launchd 的 plist(`~/Library/LaunchAgents/com.wechat-cc.daemon.plist`),日志也放进这个目录。
+**这台电脑的后台在哪,由服务定义说了算。** §5 的安装命令把 `WECHAT_STATE_DIR` 写进 launchd 的 plist(`~/Library/LaunchAgents/com.wechat-cc.daemon.plist`),日志也放进这个目录。
 
 - `--state-dir` 必须和 `--hand-only` 一起给。主脑住在非默认目录不支持(手机、插件有好几处写死了默认路径)。
 - 只支持 macOS。别的系统给这个参数直接报错,说明还不支持。
 - **重装、修复都原样带上。** 已有的 plist 里有 `WECHAT_STATE_DIR` 或 `--hand-only` 时,不带参数的 `service install`(桌面里的「安装并启动」调的就是它)必须保留这两样,只有显式给 `--state-dir` 才改。少了这一条,点一下按钮后台就回到默认目录,在一台当过主脑的电脑上那就是第二个主脑。
+- **命令行和服务要用同一个目录。** 安装和修复先核对目录,不一致就停下,提示在命令前加 `WECHAT_STATE_DIR=<目录>`。桌面的安装按钮和启动时的修复都会带上服务定义里的目录。
 
 ### 2.2 谁跟着它走
 
@@ -59,12 +60,13 @@ TypeScript 和 Rust 各有一份「读服务定义」的实现,用同一组样�
 
 ### 2.3 `--hand-only`
 
-`wechat-cc run --hand-only`(由 plist 带上)。在读完账号和配置之后、任何东西启动之前检查,不满足就带着清楚的话退出:
+安装带 `--hand-only` 的服务时,先检查目标目录,通过了才写配置、换服务。后台启动时(`wechat-cc run --hand-only`)再查一遍:
 
 - 状态目录里没有微信账号;
 - 配置里有合法的 `yi_brain`;
 - 配置里没有主脑才有的东西:`remote_tunnel`、`yi_hub_listen`、`yi_hub_relay`、`yi_hands`、`a2a_listen`、`hub_ha`;
-- 没有等着恢复的延续包(它会把账号和身份恢复回来)。
+- 没有等着恢复的延续包(它会把账号和身份恢复回来);
+- 没有退役标记。
 
 运行中也守着:带 `--hand-only` 的后台,之后目录里冒出账号也不起微信轮询。
 
@@ -74,9 +76,9 @@ TypeScript 和 Rust 各有一份「读服务定义」的实现,用同一组样�
 
 ### 2.4 退役标记
 
-状态目录里有 `brain-retired.json` 时,`wechat-cc run`(不管带不带参数)拒绝启动,说明这份状态已经退役、主脑在别处,要重新启用就删掉这个文件。只有 `run` 看它;`plugin sync` 之类照常。
+状态目录里有 `brain-retired.json` 时,`wechat-cc run`(不管带不带参数)拒绝启动,说明这份状态已经退役、主脑在别处,要重新启用就删掉这个文件。安装只当手的服务也会检查它。`plugin sync` 之类照常。
 
-用处:一台当过主脑的电脑,旧目录还留着微信账号。`launchctl disable` 挡不住 `service start`(它会退回到 bootstrap + enable)和 `service install`。这个文件是最后一道闸,不依赖谁记得别点哪个按钮。文件由人手工放(内容随意,建议写上日期和主脑搬去了哪),不加命令。
+用处:一台当过主脑的电脑,旧目录还留着微信账号。`launchctl disable` 挡不住 `service start`(兜底时先 enable 再 bootstrap)和 `service install`。这个文件是最后一道闸,不依赖谁记得别点哪个按钮。文件由人手工放(内容随意,建议写上日期和主脑搬去了哪),不加命令。
 
 ## 3. 手上的桌面
 
@@ -109,20 +111,33 @@ TypeScript 和 Rust 各有一份「读服务定义」的实现,用同一组样�
 
 ## 5. 一台当过主脑、旧目录还在用的电脑怎么接
 
-写进 `docs/maintainer/deploy.md`,替换 2026-12-14 那段「还没有稳妥的办法」:
-
-1. 旧目录不动。先在里面放 `brain-retired.json`。备份旧的 plist。
+1. 确认旧后台已停,主脑已在别处运行。旧目录留在原处,放入 `brain-retired.json`。把旧 plist 备份到 LaunchAgents 外面。
 2. 主脑上出邀请:`wechat-cc hand relay-invite <id> --name <显示名>`。
-3. 这台上(下面两条都带同一个目录,例如 `~/.claude/channels/wechat-hand`):
-   `WECHAT_STATE_DIR=<目录> wechat-cc hand relay-join "<链接>"`
-   `WECHAT_STATE_DIR=<目录> wechat-cc service install --state-dir <目录> --hand-only --unattended false`
-   (`--unattended false`:有人坐着用的电脑上,主脑交办过来的任务不跳过权限确认。)
-4. hook 已经装着的不用动;没装的 `wechat-cc hook install`。
+3. 这台上选一个新目录。接上主脑后再安装服务。
+
+   ```bash
+   hand=~/.claude/channels/wechat-hand
+   WECHAT_STATE_DIR="$hand" wechat-cc hand relay-join "<链接>"
+   WECHAT_STATE_DIR="$hand" wechat-cc service install --state-dir "$hand" --hand-only --unattended false --no-permissions
+   ```
+
+   `--unattended false` 让这只手的后台启动时不带 `--dangerously`,全局权限模式是 `strict`。主脑交办的任务固定用 `trusted` 和 `strict`,不会逐项等人点头。Codex 可以直接写工作目录里的文件。
+
+   不加 `--no-permissions`,在交互式终端里用桌面版命令行安装时,收尾会主动申请屏幕录制和文件夹权限,弹出系统对话框。
+
+4. hook 已装好的不用动。没装的运行 `WECHAT_STATE_DIR="$hand" wechat-cc hook install`。
 5. 打开桌面 app,勾上小岛。
 
-验:`service status` 那一行提示、`hook status`、新开一条会话后小岛亮起来。离开座位(或把在场判断的空闲阈值等过去)让一条会话要点头,微信里收到卡片,回 `y NN`,会话继续。
+`--hand-only` 只管不接微信,不隔离文件。后台还会读 `~/.claude/settings.json` 和近期终端会话文件的头尾,可能清理 `~/.cursor/mcp.json` 里的遗留项,也可能在 `~/.gemini/config/mcp_config.json` 里登记服务。
 
-撤:`service uninstall`,删掉新目录,主脑上 `hand revoke`,把旧 plist 放回去。旧目录从头到尾没动过(除了那个标记文件)。
+验:`service status` 那一行提示、`WECHAT_STATE_DIR="$hand" wechat-cc hook status`、新开一条会话后小岛亮起来。离开座位(或把在场判断的空闲阈值等过去)让一条会话要点头,微信里收到卡片,回 `y NN`,会话继续。
+
+撤回时按以下顺序做。
+
+1. 先退出桌面 app。运行 `WECHAT_STATE_DIR="$hand" wechat-cc service uninstall`,再用 `WECHAT_STATE_DIR="$hand" wechat-cc service status` 确认后台进程已退出。
+2. 卸载不会替你停用服务。运行 `launchctl disable gui/$(id -u)/com.wechat-cc.daemon`,用 `launchctl print-disabled gui/$(id -u)` 核对 `com.wechat-cc.daemon` 已停用。
+3. 再把备份的旧 plist 放回原位,保留旧目录里的退役标记。
+4. 在主脑上运行 `wechat-cc hand revoke <id>`。最后只删这台新建的手目录。
 
 ## 6. 以后:记性跟着人走(方向,没做)
 

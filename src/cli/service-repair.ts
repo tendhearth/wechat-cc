@@ -31,7 +31,7 @@ export interface ServiceRepairDeps {
   writeFileAtomic: (p: string, content: string, mode?: number) => void
   hookStatus: (file: string, source: HookSource) => { installed: boolean; command: string | null }
   installHook: (file: string, source: HookSource, selfSidecar: string) => void
-  /** bootout(容忍失败)+ bootstrap + enable + kickstart;返回失败信息或 null。 */
+  /** bootout(容忍失败)后依次 enable、bootstrap、kickstart。返回失败信息或 null。 */
   reloadLaunchAgent: () => string | null
   dryRun: boolean
   reload: boolean

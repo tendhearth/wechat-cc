@@ -82,15 +82,18 @@ export function buildServicePlan(input: ServicePlanInput): ServicePlan {
     const serviceFile = launchAgentPath(homeDir)
     const logDir = input.stateDir ?? posix.join(homeDir, '.claude', 'channels', 'wechat')
     const gui = `gui/${input.uid ?? (typeof process.getuid === 'function' ? process.getuid() : 501)}`
-    // autoStart=false: bootstrap+enable+kickstart still runs the daemon now
-    // (user clicked "install AND start"), but plist omits RunAtLoad+KeepAlive
-    // so it won't auto-start at next login or auto-restart on crash.
+    // 旧服务可能被 disable 过。先启用，否则 launchd 会拒绝加载。
+    // autoStart=false 只关掉 RunAtLoad，本次仍要启动。
     return {
       kind: 'launchagent',
       serviceName,
       serviceFile,
       fileContent: launchAgentPlist({ bunPath, binaryPath, appBinaryPath: input.appBinaryPath, cwd: input.cwd, runArgs, runAtLoad: autoStart, logDir, stateDir: input.stateDir, bundledPluginsDir }),
-      installCommands: [['launchctl', 'bootstrap', gui, serviceFile], ['launchctl', 'enable', `${gui}/com.wechat-cc.daemon`], ['launchctl', 'kickstart', '-k', `${gui}/com.wechat-cc.daemon`]],
+      installCommands: [
+        ['launchctl', 'enable', `${gui}/com.wechat-cc.daemon`],
+        ['launchctl', 'bootstrap', gui, serviceFile],
+        ['launchctl', 'kickstart', '-k', `${gui}/com.wechat-cc.daemon`],
+      ],
       startCommands: [['launchctl', 'kickstart', '-k', `${gui}/com.wechat-cc.daemon`]],
       stopCommands: [['launchctl', 'bootout', gui, serviceFile]],
       uninstallCommands: [['launchctl', 'bootout', gui, serviceFile]],
@@ -248,7 +251,7 @@ export function startService(plan: ServicePlan, opts: ServiceSideEffectOpts = {}
   // launchctl kickstart fails (exit 113 on darwin) when the service isn't
   // currently registered in the user's GUI domain — typical right after
   // `service stop` (which boots out the plist) or after launchd dropped the
-  // service for any reason. Re-run the full bootstrap+enable+kickstart from
+  // service for any reason. Re-run the full enable+bootstrap+kickstart from
   // installCommands so a "stop → start" round-trip self-heals instead of
   // dead-ending with "Could not find service" until the user reinstalls.
   if (plan.kind === 'launchagent') {
