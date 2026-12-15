@@ -28,7 +28,8 @@
 import { markPlannedRestart } from '../lib/restart-markers'
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, readFileSync, renameSync, statSync, unlinkSync } from 'node:fs'
-import { basename, dirname, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
 import { readApiInfo } from '../lib/api-info'
 import { dirHasPlugins, readPluginsSourcePointer, writePluginsSourcePointer } from '../lib/plugins-source'
 import { SIDECAR_NAMES } from '../lib/app-identity'
@@ -708,7 +709,7 @@ const CODESIGN_TIMEOUT_MS = 60_000
  */
 const SIGNED_PROBE_TIMEOUT_MS = 30_000
 
-/** codesign the staged sidecar, then prove it still runs (`--version`). */
+/** codesign the staged sidecar, then prove it still runs (`--version`) —— 探的是包外的一份复制件,见函数里的注释。 */
 export function signSidecar(plan: SelfDeployPlan, deps: SelfDeployDeps, onVersion?: (version: string) => void): SelfDeployStep {
   const { identity, identityHash, entitlementsPath } = plan.signing!
   const r = deps.spawnSync('codesign', [
@@ -716,7 +717,21 @@ export function signSidecar(plan: SelfDeployPlan, deps: SelfDeployDeps, onVersio
     '--entitlements', entitlementsPath, '--identifier', SIDECAR_CODE_IDENTIFIER, plan.tmpPath,
   ], { timeoutMs: CODESIGN_TIMEOUT_MS, windowsHide: true })
   if (r.status !== 0) return { name: 'sign', ok: false, detail: `codesign exited ${r.status ?? 'null'}: ${(r.stderr || r.stdout).trim()}` }
-  const probe = deps.spawnSync(plan.tmpPath, ['--version'], { timeoutMs: SIGNED_PROBE_TIMEOUT_MS, windowsHide: true })
+  // 探测在包外面跑(2026-12-15)。`<sidecar>.new` 躺在 `.app/Contents/MacOS/` 里,这一刻整包的封条是破的
+  // (多了它;ship-to 还换了原生库)。从那里执行,Gatekeeper 评估的是整个包:底包是公证过的发行版时,它按
+  // 「公证过的 app 被改动了」处理 —— macOS 27.2.1 上直接弹确认框、让进程等人点,探测 30 秒超时,屏幕上留下
+  // 一个要人点的系统弹窗。12-13、12-14 两次没撞上,是因为那时的底包是本机重封过、没公证的。
+  // 签名在 Mach-O 里,复制件和原件是同一份代码;包外的单个可执行文件只按它自己评估(实测 0.7 秒,不弹框)。
+  const probePath = join(tmpdir(), `${basename(plan.tmpPath)}.probe-${process.pid}-${deps.now()}`)
+  let probe: { status: number | null; stdout: string; stderr: string }
+  try {
+    stageBinary(deps, plan.tmpPath, probePath)
+    probe = deps.spawnSync(probePath, ['--version'], { timeoutMs: SIGNED_PROBE_TIMEOUT_MS, windowsHide: true })
+  } catch (err) {
+    return { name: 'sign', ok: false, detail: `cannot copy the signed binary out of the bundle for its --version probe: ${err instanceof Error ? err.message : String(err)}` }
+  } finally {
+    try { deps.fs.unlink(probePath) } catch { /* best-effort: 没复制成就没有它 */ }
+  }
   if (probe.status !== 0) return { name: 'sign', ok: false, detail: `signed binary fails --version (exit ${probe.status ?? `null — killed or timed out after ${SIGNED_PROBE_TIMEOUT_MS / 1000}s`}): ${(probe.stderr || probe.stdout).trim()}` }
   onVersion?.(probe.stdout.trim())
   return { name: 'sign', ok: true, detail: identity }

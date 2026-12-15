@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import {
   defaultSelfDeployDeps,
   detectDeveloperIdIdentity,
@@ -408,8 +408,10 @@ function makeHarness(): Harness {
       // The staged copy, probed again AFTER codesign: a hardened-runtime
       // binary missing its JIT entitlements is SIGKILLed right here, before
       // anything goes live.
-      if (cmd === `${sidecarPath}.new` && args[0] === '--version') {
+      // 探的是包外的一份复制件(2026-12-15):从包里执行会让 Gatekeeper 按「被改动的 app」弹框。
+      if (basename(cmd).startsWith(`${basename(sidecarPath)}.new.probe-`) && args[0] === '--version') {
         signedProbeTimeouts.push(opts?.timeoutMs)
+        signedProbes.push({ path: cmd, content: readFileSync(cmd, 'utf8') })
         if (signedSidecarDies) return { status: null, stdout: '', stderr: 'Killed: 9' }
         return { status: 0, stdout: 'wechat-cc-cli 9.9.9-test\n', stderr: '' }
       }
@@ -485,6 +487,7 @@ function makeHarness(): Harness {
 
 const harnesses: string[] = []
 const signedProbeTimeouts: Array<number | undefined> = []
+const signedProbes: Array<{ path: string; content: string }> = []
 afterEach(() => {
   for (const d of harnesses.splice(0)) rmSync(d, { recursive: true, force: true })
 })
@@ -781,6 +784,38 @@ describe('executeSelfDeploy', () => {
     ])
     expect(app!.sidecarContentAtCall).toBe('NEW_BINARY_CONTENT')
     expect(h.kickstartCalls).toBe(1)
+  })
+
+  // 2026-12-15 真机:底包是公证过的发行版时,从 `.app` 里执行刚签的 `<sidecar>.new`(这一刻整包封条是破的)
+  // 会让 Gatekeeper 弹确认框、进程一直等人点 —— 探测 30 秒超时,主人屏幕上留下一个系统弹窗。
+  it('签完的探测在包外面跑:执行的是 <sidecar>.new 的一份复制件,不在 .app 里,探完就删', async () => {
+    const h = harness()
+    h.enableSigning()
+    const before = signedProbes.length
+
+    const result = await executeSelfDeploy(h.plan, h.deps)
+
+    expect(result.ok).toBe(true)
+    expect(signedProbes.length).toBe(before + 1)
+    const probe = signedProbes.at(-1)!
+    expect(probe.path).not.toBe(h.plan.tmpPath)
+    expect(probe.path.startsWith(h.plan.signing!.appPath)).toBe(false)
+    // 复制的就是签过的那一份,不是构建产物或现役 sidecar
+    expect(probe.content).toBe('NEW_BINARY_CONTENT')
+    expect(existsSync(probe.path)).toBe(false)
+  })
+
+  it('探测失败(签过的二进制跑不起来)时,包外的复制件也删掉', async () => {
+    const h = harness()
+    h.enableSigning()
+    h.killSignedSidecar()
+    const before = signedProbes.length
+
+    const result = await executeSelfDeploy(h.plan, h.deps)
+
+    expect(result.ok).toBe(false)
+    expect(signedProbes.length).toBe(before + 1)
+    expect(existsSync(signedProbes.at(-1)!.path)).toBe(false)
   })
 
   // 评审(2026-09-28):回滚装的是 `.prev` —— 它已经活过,带什么签名都能跑。再给它

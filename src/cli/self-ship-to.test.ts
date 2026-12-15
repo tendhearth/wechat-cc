@@ -106,6 +106,18 @@ it.each([true,false])('演练为 %s，演练成功或清单失败都清暂存', 
   expect(calls).not.toContain('构建')
   expect(calls).not.toContain('nohup')
 })
+// 2026-12-15:底包换成公证过的发行版以后,包里钉着的票据说的是改动前的代码。
+it.each([true,false])('重封之前摘掉钉在底包上的公证票据(底包有票据=%s)', async stapled => {
+  const { deps, calls } = fixture()
+  const ticket = '/临时/Tendhearth CC.app/Contents/CodeResources'
+  deps.fs.exists = p => p !== ticket || stapled
+  deps.fs.unlink = p => { if (p === ticket) calls.push('摘票据') }
+  expect((await runShipTo(deps, { ...opts, dryRun: true, skipBuild: true })).ok).toBe(true)
+  const seal = calls.indexOf('封包')
+  expect(seal).toBeGreaterThan(-1)
+  if (stapled) expect(calls.slice(seal - 1, seal + 1)).toEqual(['摘票据','封包'])
+  else expect(calls).not.toContain('摘票据')
+})
 it('顺序、严格 SSH、引用路径、脱离会话、断线重读', async () => {
   const { deps, calls, commands, replies } = fixture()
   replies['cat '] = bad
