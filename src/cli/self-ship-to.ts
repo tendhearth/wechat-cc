@@ -146,6 +146,11 @@ export async function runShipTo(deps: ShipToDeps, opts: Options): Promise<Bundle
         result.newVersion = version
         pass(version)
         deps.fs.rename(plan.tmpPath, plan.sidecarPath)
+        // 底包是公证过的发行版时,包里钉着一张公证票据(Contents/CodeResources)。它证明的是改动前的那份代码,
+        // 换了 sidecar 再重封以后就对不上了。摘掉,传过去的就是一个普通的 Developer ID 包 ——
+        // 和 12-13、12-14 两次真换过去的是同一种(那两次的底包本来就没有票据)。这个文件不在封条里,摘掉不影响验签。
+        const ticket = posix.join(local, 'Contents', 'CodeResources')
+        if (deps.fs.exists(ticket)) deps.fs.unlink(ticket)
         checked(sealApp(plan.signing!, deps))
         name = '整包验签'
         verifyBundle(deps, local)

@@ -126,7 +126,7 @@ wechat-cc self ship-to "$brain" --rollback  # 换回 <包>.prev
 
 1. **本机把关。** 工作树干净,HEAD 就是刚 fetch 的 `origin/dev`(试分支加 `--allow-off-dev`;fetch 失败按取不到算,不拿缓存的 dev 冒充)。本机要有 Developer ID 证书和 `entitlements.plist`,这条命令没有 `--no-sign`。
 2. **只读摸底那台。** 同架构;已装包在,不是链接;LaunchAgent 指进这个包;签名团队和本机证书一致(不一致换过去会丢系统权限);暂存目录和已装包同卷;可用空间不少于 1 GB;一分钟负载不超过核数 × `--max-load`(缺省 1.0);读出现在的版本。
-3. **打包。** `build-sidecar`(`--skip-build` 用已有的)。把本机已装的 `.app` 复制到临时目录当底包(`--base-app` 另指),换进新 sidecar 和两个 onnx 动态库,签名,探 `--version`(必须带 HEAD 的短提交号),重封,整包 `codesign --verify --deep --strict`。签名和重封跟 `self deploy` 是同一份代码。
+3. **打包。** `build-sidecar`(`--skip-build` 用已有的)。把本机已装的 `.app` 复制到临时目录当底包(`--base-app` 另指),换进新 sidecar 和两个 onnx 动态库,签名,把签好的 sidecar 复制到包外面探 `--version`(必须带 HEAD 的短提交号;不从包里执行,原因见下文「2026-12-15」),摘掉底包上钉着的公证票据(`Contents/CodeResources`,有才摘),重封,整包 `codesign --verify --deep --strict`。签名和重封跟 `self deploy` 是同一份代码。
 4. **传。** 算整包清单哈希(每个文件的路径、权限、sha256,链接记目标),`tar` 经 SSH 传到已装包旁边的 `.tendhearth-cc-ship/<版本>-<哈希前 12 位>/`。
 5. **在那头验。** 用暂存包自己的 CLI 重算清单哈希、验签、探版本,三样都对才往下。`--dry-run` 到这里为止,清掉暂存,退出 0。
 6. **换包。** 由那头一个脱离 SSH 会话的进程做(`self adopt-staged`,隐藏命令,别手工跑):拿部署锁(和那台的 `self deploy`、自动部署是同一把);有遗留事务就拒绝;有在跑的交办任务就拒绝;写事务记录;已装包改名成 `<包>.prev`(原来的 `.prev` 先挪成 `.prev.old`,新包健康后才删);暂存包改名进来;留「计划内重启」纸条后 `launchctl kickstart -k`。
@@ -162,6 +162,15 @@ wechat-cc self ship-to "$brain" --rollback  # 换回 <包>.prev
 - 启动通知按计划内重启跳过了(`skip startup notify: planned restart (self-deploy)`),没有给微信发消息
 - **屏幕录制和文件夹权限换包后仍是「已允许」**(同一个 Team、同一个 bundle id 重签,系统授权跟着走;这也是第 2 步要核对签名团队的原因)
 - 旧包在 `/Applications/Tendhearth CC.app.prev`;暂存包清掉了,`.tendhearth-cc-ship/` 里只剩这次的结果 JSON、日志和 `latest.json`;没有遗留事务
+
+**2026-12-15,演练停在本机打包那一步,主脑没动,但整合者那台的屏幕上弹了系统确认框**:
+
+- 现象:`✗ sign … signed binary fails --version (exit null — killed or timed out after 30s)`。同一个签好的文件放在包外面,0.7 秒就返回。
+- 原因:探测是从临时底包的 `Contents/MacOS/` 里执行 `<sidecar>.new`。那一刻整包的封条是破的(多了 `.new`,原生库也换了)。系统日志里 `syspolicyd` 依次记了 `SecCSResourceAdded`(-67054)、`GK evaluateScanResult: 3`、`Prompt shown … waiting for response`,`CoreServicesUIAgent` 弹出确认框,进程停在加载阶段等人点。
+- 为什么 12-13、12-14 没撞上:那两次的底包是本机重封过、没公证的(`spctl` 报 Unnotarized Developer ID,没有钉票据);这一次整合者那台装的是公证过的发行版。公证过的包封条破了,系统才弹框。这一条是对照两份底包得出的,没有做过只改这一个变量的实验。
+- 改法:签完的 sidecar 复制到包外面再探(签名在二进制里,复制件是同一份代码);重封前摘掉底包上已经对不上的公证票据,传过去的就和前两次是同一种包。
+- 弹出来的框关不掉:结束 `CoreServicesUIAgent` 后系统会把它重新弹出来,只能由坐在那台电脑前的人点掉。所以**不要从封条破着的 `.app` 里执行任何东西**,在有人用的电脑上尤其如此。
+- **`self deploy` 还有同样的隐患,没改**:它把 `<sidecar>.new` 暂存在已装的包里,备份那一步紧接着在封条破着的时候探现役 sidecar 的 `--version`。已装的包是公证过的发行版时,可能弹同样的框。现在没有哪台机器走这条路(主脑用 `self ship-to`,整包换);要在装着发行版的机器上跑 `self deploy` 之前,先把这一处改掉。
 - 换包后两个半小时复查:版本没变;daemon 里每半小时一次的自检会话照常出现(换包后 5 次);日志里没有换包带来的新错误
 
 没验的:没有让主人发一条微信看它回(那次没人在场);「健康门红了自动换回」只有单测,没有在真机上触发过(要先送一个起不来的包过去)。
