@@ -7,10 +7,11 @@ import { homedir, platform, userInfo } from 'node:os'
 import { SOURCE_REPO_ROOT } from '../repo-root'
 import { STATE_DIR } from '../../lib/config'
 import { loadAgentConfig, saveAgentConfig } from '../../lib/agent-config'
+import { checkStartup } from '../../lib/startup-check'
 import { appMainBinaryPath, compiledBinaryPath, compiledRepoRoot } from '../../lib/runtime-info'
 import { defaultDoctorDeps, serviceStatus } from '../doctor'
 import { buildServicePlan, installService, reloadService, startService, stopService, uninstallService } from '../service-manager'
-import { plistStateDir, printServiceStateHint, readServicePlist } from '../service-state'
+import { plistStateDir, printServiceStateHint, readServicePlist, serviceStateHint } from '../service-state'
 import { parseBoolValue } from '../flags'
 import { ServiceStatusOutput, ServiceInstallOutput, ServiceStartOutput, ServiceStopOutput, ServiceUninstallOutput, ServiceRepairOutput } from '../schema'
 import { runServiceRepair } from '../service-repair'
@@ -65,7 +66,26 @@ export const serviceCmd = defineCommand({
       console.error(`service action must be one of ${validActions.join(' | ')} (got: ${args.action})`)
       process.exit(2)
     }
-    const install = action === 'install' ? installOptions(args['state-dir'], !!args['hand-only']) : {}
+    const json = Boolean(args.json)
+    const install = action === 'install' ? installOptions(args['state-dir'], !!args['hand-only'])
+      : action === 'repair' ? installOptions(undefined, false) : {}
+    // 修复沿用原服务的目录。写配置和卸载旧服务之前，先确认命令行和后台用的是同一份状态。
+    if ((action === 'install' || action === 'repair') && platform() === 'darwin') {
+      const dir = install.stateDir ?? join(homedir(), '.claude', 'channels', 'wechat')
+      try {
+        // 只在服务另选了目录时核对。服务用默认目录的照旧：桌面的测试替身就是拿临时目录空跑安装的。
+        const hint = install.stateDir
+          && serviceStateHint(STATE_DIR, dir, action === 'install' && args['state-dir'] ? '--state-dir 指定的' : undefined)
+        if (hint) throw new Error(hint)
+        if (action === 'install' && install.handOnly) checkStartup(dir, true)
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err)
+        if (json) console.log(JSON.stringify({ ok: false, error }))
+        else console.error(error)
+        process.exitCode = 1
+        return
+      }
+    }
     const unattended = parseBoolValue(args.unattended)
     const autoStart = parseBoolValue(args['auto-start'])
     // If the caller passed --unattended or --auto-start, persist them into
@@ -96,7 +116,6 @@ export const serviceCmd = defineCommand({
       ...(binaryPath ? { binaryPath } : {}),
       ...(appBinaryPath ? { appBinaryPath } : {}),
     })
-    const json = Boolean(args.json)
     if (action === 'status') {
       const status = serviceStatus(defaultDoctorDeps())
       if (json) console.log(JSON.stringify(ServiceStatusOutput.parse({ ...status, plan, agentConfig: config }), null, 2))

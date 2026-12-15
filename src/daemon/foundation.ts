@@ -11,8 +11,7 @@ import { makeSpeechLedgerStore } from './speech/ledger-store'
 import { makeDesktopSurface } from './desktop-surface'
 import { makeMemoryFactsStore } from '../adapters/store/memory-facts'
 import { join } from 'node:path'
-import { existsSync } from 'node:fs'
-import { readJsonFile } from '../lib/read-json-file'
+import { checkStartup } from '../lib/startup-check'
 import { acquireInstanceLockWaitingForShutdown, releaseInstanceLock, isHeartbeatFresh, writeHeartbeat, startHeartbeatTicker, HEARTBEAT_FILE, HEARTBEAT_STALE_MS, LOCK_WAIT_FOR_SHUTDOWN_MS } from './single-instance'
 import { openDb, type Db } from '../lib/db'
 import { log } from '../lib/log'
@@ -39,34 +38,12 @@ import { makeProviderRefusals } from './provider-refusals'
 import { SubsystemSupervisor } from './subsystems'
 import { makeProjects } from './projects'
 import { makePendingCardsStore, takeVoidedCards } from './pending-cards'
-import { applyPendingContinuityRestore, PENDING_CONTINUITY_RESTORE_FILE } from '../features/continuity'
-import { loadAgentConfig, YiBrain } from '../lib/agent-config'
-
-// 在抢锁、恢复延续包、整理账号之前验。失败和没绑账号一样，交给 main 退避后退出。
-async function checkStartup(stateDir: string, handOnly: boolean): Promise<void> {
-  if (existsSync(join(stateDir, 'brain-retired.json'))) {
-    throw new Error('这份状态已经退役，主脑在别处。要重新启用，请删掉这个目录里的 brain-retired.json。')
-  }
-  if (!handOnly) return
-  if (existsSync(join(stateDir, PENDING_CONTINUITY_RESTORE_FILE))) {
-    throw new Error('--hand-only 不能启动，这里有待恢复的延续包，会把主脑的账号和身份带回来。')
-  }
-  const accounts = await loadAllAccounts(stateDir)
-  if (accounts.length) throw new Error('--hand-only 不能启动，这个目录里已有微信账号。')
-  // loadAgentConfig 会丢掉空的 yi_hands 和不合格的字段。这里只要写了主脑的设置就要提醒。
-  let config: Record<string, unknown> | undefined
-  try { config = readJsonFile(join(stateDir, 'agent-config.json')) } catch { /* 和缺少配置一样拒绝启动 */ }
-  if (!config || !YiBrain.safeParse(config.yi_brain).success) {
-    throw new Error('--hand-only 需要有效的 yi_brain 配置，请先把这台电脑接到主脑。')
-  }
-  for (const key of ['remote_tunnel', 'yi_hub_listen', 'yi_hub_relay', 'yi_hands', 'a2a_listen', 'hub_ha']) {
-    if (key in config) throw new Error(`--hand-only 不能启动，配置里有主脑才用的 ${key}。`)
-  }
-}
+import { applyPendingContinuityRestore } from '../features/continuity'
+import { loadAgentConfig } from '../lib/agent-config'
 
 export async function openFoundation(opts: { stateDir: string; handOnly?: boolean }, undo: Array<() => void>) {
   const { stateDir, handOnly = false } = opts
-  await checkStartup(stateDir, handOnly)
+  checkStartup(stateDir, handOnly)
   const PID_PATH = join(stateDir, 'server.pid')
   const HEARTBEAT_PATH = join(stateDir, HEARTBEAT_FILE)
   // Health-aware lock: refuse only if the existing holder is alive AND its
@@ -105,7 +82,7 @@ export async function openFoundation(opts: { stateDir: string; handOnly?: boolea
   const releaseLock = () => releaseInstanceLock(PID_PATH)
   undo.push(releaseLock)
   // 旧后台收尾最多要等 30 秒，这期间可能刚退役或改过配置。
-  if (waited) await checkStartup(stateDir, handOnly)
+  if (waited) checkStartup(stateDir, handOnly)
   // 上一个进程是怎么停的(计划内纸条 / 优雅退出纸条 / 最后一跳心跳)——
   // **必须**在写本进程第一跳心跳之前读,否则停机时长就量成了 0。
   // 读完就删,结果交给 notify-startup 决定要不要在微信里说话。

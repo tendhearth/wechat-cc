@@ -74,6 +74,8 @@ describe('phone web page: T5 device conversation and restricted LINK status',()=
     detail.permissions=[{id:'p1',taskId:TASK,tool:'Bash',description:'rm -rf tmp',cwd:'/fixture/project',createdAt:1}]
     detail.questions=[{id:'q1',taskId:TASK,questions:[{id:'choice',header:'选择',question:'继续吗？',options:[{label:'继续',description:'继续处理'}],multiSelect:false,allowOther:true}]}]
     await open(true)
+    // 事项详情是另一条请求：open() 只等到对话，对话到了不等于详情也到了。先等回应区画出来，再逐项看。
+    await expect.poll(()=>page.locator('#m-response [data-decision="allow"]').isVisible()).toBe(true)
     // T5 决策 4：批准/拒绝及问题回答是设备网页已批准支持的响应类型。
     for(const decision of ['allow','deny'])expect(await page.locator('#m-response [data-decision="'+decision+'"]').isVisible()).toBe(true)
     expect(await page.locator('#m-response').textContent()).toContain('rm -rf tmp')

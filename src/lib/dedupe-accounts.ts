@@ -48,6 +48,14 @@ export interface DedupeResult {
 /** Filename infix that marks a dir as archived; loadAllAccounts skips these. */
 export const SUPERSEDED_INFIX = '.superseded.'
 
+// 启动预检和微信轮询认同一批账号。预检只看文件在不在，不读 token。
+export function activeAccountIds(stateDir: string): string[] {
+  const dir = join(stateDir, 'accounts')
+  if (!existsSync(dir)) return []
+  return readdirSync(dir).filter(id => !id.includes(SUPERSEDED_INFIX)
+    && existsSync(join(dir, id, 'account.json')) && existsSync(join(dir, id, 'token')))
+}
+
 /**
  * Scan `<stateDir>/accounts/`, group by userId, archive duplicates.
  *

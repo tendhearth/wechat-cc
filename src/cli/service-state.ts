@@ -1,7 +1,7 @@
 // hook 启动只有 650 毫秒。只读一次小文件，不引入服务管理或命令登记表。
 import { readFileSync } from 'node:fs'
 import { homedir, platform } from 'node:os'
-import { posix } from 'node:path'
+import { posix, resolve } from 'node:path'
 
 export function launchAgentPath(home: string): string {
   return posix.join(home, 'Library', 'LaunchAgents', 'com.wechat-cc.daemon.plist')
@@ -22,9 +22,15 @@ export function plistStateDir(xml: string | undefined): string | undefined {
   return value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
 }
 
+export function serviceStateHint(current: string, dir: string, source = '服务定义里写的'): string | undefined {
+  // resolve 同时去掉末尾的斜杠，保留目录名里的空格。
+  if (resolve(dir) === resolve(current)) return
+  const arg = /^[\w./-]+$/.test(dir) ? dir : `'${dir.replace(/'/g, "'\\''")}'`
+  return `这台的后台用的是 ${dir}(${source})。要对它用命令行,前面加 WECHAT_STATE_DIR=${arg}。`
+}
+
 export function printServiceStateHint(current: string): void {
   const dir = plistStateDir(readServicePlist())
-  if (!dir || posix.resolve(dir) === posix.resolve(current)) return
-  const arg = /^[\w./-]+$/.test(dir) ? dir : `'${dir.replace(/'/g, "'\\''")}'`
-  console.log(`这台的后台用的是 ${dir}(服务定义里写的)。要对它用命令行,前面加 WECHAT_STATE_DIR=${arg}。`)
+  const hint = dir && serviceStateHint(current, dir)
+  if (hint) console.log(hint)
 }

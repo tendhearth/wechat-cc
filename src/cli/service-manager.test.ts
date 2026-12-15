@@ -18,7 +18,11 @@ describe('service-manager', () => {
 
     expect(plan.kind).toBe('launchagent')
     expect(plan.serviceFile).toBe('/Users/alice/Library/LaunchAgents/com.wechat-cc.daemon.plist')
-    expect(plan.installCommands[0]).toEqual(['launchctl', 'bootstrap', 'gui/501', plan.serviceFile])
+    expect(plan.installCommands).toEqual([
+      ['launchctl', 'enable', 'gui/501/com.wechat-cc.daemon'],
+      ['launchctl', 'bootstrap', 'gui/501', plan.serviceFile],
+      ['launchctl', 'kickstart', '-k', 'gui/501/com.wechat-cc.daemon'],
+    ])
   })
 
   it('macOS 打包版:LaunchAgent 指向 app 主二进制 + --daemon,而不是 sidecar', () => {
