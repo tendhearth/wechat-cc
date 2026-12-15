@@ -148,7 +148,7 @@
 </details>
 
 <details class="sec">
-  <summary>教训(过程性收获,防止重犯) <span class="count">20</span></summary>
+  <summary>教训(过程性收获,防止重犯) <span class="count">21</span></summary>
   <ul><li><b>E2E 要测到用户真正走的第一步</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>远程隧道我只测了数据接口就宣布「出门可用」,review 抓出:真手机在外网连不上 LAN 源,页面本身加载不出来。测试的起点是「用户打开它」,不是「API 返回 200」</span></li>
 <li><b>review 用双维度并行(安全 + 正确性)</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>同一批代码,安全 review 抓到 MITM,正确性 review 抓到 Service Worker 缺失——两个红线互不重叠,单一维度必漏其一</span></li>
 <li><b>打包 resources 通配符会吞掉符号链接指向的仓库外数据</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>tauri resources 原本通配整个 plugins/;plugins/wxvault 是指向另一个仓库(105MB 解密私人微信库)的符号链接。mac 打包不跟随符号链接侥幸只打了 README;Windows 上手动解析符号链接后 105MB 私密数据被打进给别人的安装包——数据泄露级。修:resources 收窄到只打确需的文件,别用目录通配。已加构建期硬 guard(build-sidecar 断言 resources 无目录通配/符号链接/巨文件,危险配置直接构建失败)——从「靠人盯」升级为「靠断言」。教训扩展:凡「打给别人的产物」引用符号链接/外部路径,必须核对实际进包内容</span></li>
@@ -168,7 +168,8 @@
 <li><b>假件的「故意不实现」会随产品演进变成谎</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>codex 的 e2e 假件当初故意不实现 `thread.run`,注释还写着理由;首次使用探测一改成走 `run`,这个「故意」就变成了假,8 条 e2e 里 5 条同源。假件里每一处「故意不做」都该写清它依赖产品的哪个事实</span></li>
 <li><b>CI 的 job 条件比路径过滤更容易骗人</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>e2e 挡在 `base_ref == 'master'` 后面,dev 上推送从来不跑——于是积压的红会在开 PR 到 master 那一刻一次性砸下来(这次 8 条)。「CI 绿」要先确认哪些 job 真的跑了,跳过的 job 在汇总里和通过的长得一样</span></li>
 <li><b>CI 的必过检查写成「只认这几个结果」,不写成「不许这几个结果」</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>门原来只拒 `failure` / `cancelled`。2026-12-14 macOS 构建没人接单,矩阵报的是文档里没有的 `abandoned`,门放行了,一个 PR 没编 macOS 就合进了 dev。结果的写法以后还会多,列不全的那一边要放在「拒」上</span></li>
-<li><b>动原生窗口的改动,合之前要开一次真窗口</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>小岛头一版单测全绿、三个平台都编得过,真机上一次也打不开(窗口换不成面板);展开的列表在锁屏的测试机上是透明的(动画从透明开始,页面不可见时不走)。两件都是备选测试机上的真窗口验收查出来的</span></li></ul>
+<li><b>动原生窗口的改动,合之前要开一次真窗口</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>小岛头一版单测全绿、三个平台都编得过,真机上一次也打不开(窗口换不成面板);展开的列表在锁屏的测试机上是透明的(动画从透明开始,页面不可见时不走)。两件都是备选测试机上的真窗口验收查出来的</span></li>
+<li><b>挪目录前先查谁在用,确认没人用再照手册做</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>2026-12-14 为了验小岛,第一次在当过主脑的电脑上试着接成手,第一步就停了。手册是照代码写的,没料到还有定时任务在用旧状态目录,仓库里也还登记着这个目录里的工作树。查 launchd 的定时任务,用 `lsof` 看谁开着文件,再到原仓库用 `git worktree list` 查工作树</span></li></ul>
 </details>
 <footer>事实源:docs/全景导图.md · 生成:bun scripts/build-map.ts</footer>
 </body></html>
