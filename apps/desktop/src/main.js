@@ -33,7 +33,7 @@ import { invokeApi, invokeWorkbenchApi } from "./api.js"
 import { mountNotebookMail } from "./modules/notebook-mail.js"
 import { mountNotebook } from "./modules/notebook.js"
 import { V1, v1 } from "./daemon-client.js"
-import { initialMode, restartButtonState, afterScanTarget , showToast, dismissDecisionToast, guardLine, guardRowVisible, hasUsableProvider, providerReady } from "./view.js"
+import { initialMode, isInstalledHand, restartButtonState, afterScanTarget , showToast, dismissDecisionToast, guardLine, guardRowVisible, hasUsableProvider, providerReady } from "./view.js"
 import { createDoctorPoller } from "./doctor-poller.js"
 import { createPresencePoller } from "./presence-poller.js"
 import { createConversationsPoller } from "./conversations-poller.js"
@@ -749,6 +749,10 @@ function wireDoctorSubscribers() {
   doctorPoller.subscribe(report => syncOnboardPhone(report))
   doctorPoller.subscribe(refreshEnterDashboardButton)
   doctorPoller.subscribe(report => { lastDaemon = report.checks.daemon; renderRail() })
+  doctorPoller.subscribe(report => {
+    const banner = document.getElementById('hand-banner')
+    if (banner) banner.hidden = !isInstalledHand(report)
+  })
   doctorPoller.subscribe(renderDashboardIfActive)
   doctorPoller.subscribe(renderRestartButtonIfActive)
   doctorPoller.subscribe(checkExpiredDiff)

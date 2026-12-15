@@ -152,6 +152,12 @@ export function providerReady(report, id) {
 
 // ─── dashboard / mode-routing helpers ─────────────────────────────────
 
+// 手不用在本机绑微信。服务装好就进主界面，免得向导去取二维码。
+/** @param {DoctorReportLike} report */
+export function isInstalledHand(report) {
+  return !!report.hand && !!report.checks.service?.installed
+}
+
 // Boot routing: dashboard once everything is set up — provider OK, an
 // account is bound, AND the service is installed. Wizard otherwise,
 // parked at the first unfinished step so power users don't redo work.
@@ -162,6 +168,7 @@ export function providerReady(report, id) {
 // a stopped daemon and no obvious way forward.
 /** @param {DoctorReportLike} report */
 export function initialMode(report) {
+  if (isInstalledHand(report)) return { mode: "dashboard" }
   const hasAccount = report.checks.accounts.count > 0
   const serviceInstalled = !!report.checks.service?.installed
   if (hasAccount && report.checks.provider.ok && serviceInstalled) return { mode: "dashboard" }

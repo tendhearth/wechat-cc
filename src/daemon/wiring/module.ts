@@ -116,6 +116,7 @@ export function wiredModule(f: Foundation): DaemonModule<WiredDeps> {
           ...pick(wxPolling, 'getUpdatesForLoop', 'flush'),
           voice: wxVoice,
         },
+        handOnly: f.handOnly,
         stateDir, db, projects: f.projects, accounts: f.accounts, boot, dangerously, chatPrefs: f.chatPrefs, careLedger: f.careLedger, replySinks: f.replySinks,
         outboundTaps: f.outboundTaps, journal: f.journal, petSignals: f.petSignals, replyDelivery: ctx.get('reply-delivery'),
         // 随身 CC 首屏:聊天日摘要读 turn_records;presence 走 internal-api 的共用入口。

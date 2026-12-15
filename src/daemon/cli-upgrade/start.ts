@@ -17,6 +17,7 @@ import type { Lifecycle } from '../../lib/lifecycle'
 export interface CliUpgradeModule { upgrader(): CliUpgrader | null }
 
 export interface StartCliUpgradeDeps {
+  handOnly?: boolean
   stateDir: string
   sessionManager: { anyInFlight(): boolean; list(): Array<{ providerId: string }> }
   busyLabels: () => string[]
@@ -36,6 +37,7 @@ export interface StartCliUpgradeDeps {
 export function startCliUpgrade(d: StartCliUpgradeDeps): { upgrader: CliUpgrader; lifecycle: Lifecycle } {
   return wireCliUpgrade({
     stateDir: d.stateDir,
+    handOnly: d.handOnly,
     anyInFlight: () => d.sessionManager.anyInFlight(),
     liveSessionProviders: () => d.sessionManager.list().map(s => s.providerId),
     busyLabels: d.busyLabels,

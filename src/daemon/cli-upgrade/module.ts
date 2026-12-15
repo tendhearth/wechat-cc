@@ -30,6 +30,7 @@ export function cliUpgradeModule(f: Foundation): DaemonModule<CliUpgradeModule> 
       let lc: Lifecycle | null = null
       ctx.onStart('start', () => {
         const started = startCliUpgrade({
+          handOnly: f.handOnly,
           stateDir, sessionManager: boot.sessionManager, busyLabels: () => boot.busyLabels(), holdBusy: (l) => boot.holdBusy(l),
           registry: boot.registry, networkGate: ctx.get<GuardRuntime>('network-gate').gate,
           // 开机探测失败、正在重探的 provider:升完立刻重探一次,注册上再自检(#211)。

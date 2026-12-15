@@ -9,6 +9,8 @@ import type { PipelineRun } from './inbound/types'
 import { writeFileAtomic } from '../lib/json-file'
 
 export interface PollingDeps {
+  /** 只当手时，即使又绑了账号或收到接管信号，也不拉微信。 */
+  handOnly?: boolean
   stateDir: string
   accounts: IlinkAccount[]
   ilink: {
@@ -86,7 +88,9 @@ export function registerPolling(deps: PollingDeps): PollingLifecycle {
   // the "switch to the machine you're at" model. Single-device accounts
   // (never shared) auto-poll as before.
   let startupAccounts: IlinkAccount[]
-  if (deps.holdAllAtStartup === true) {
+  if (deps.handOnly) {
+    startupAccounts = []
+  } else if (deps.holdAllAtStartup === true) {
     startupAccounts = []
     if (deps.accounts.length > 0) {
       deps.log('POLL', `holding ${deps.accounts.length} account(s) at startup (hub-ha standby/fenced/awaiting WeChat takeover)`)
@@ -152,7 +156,7 @@ export function registerPolling(deps: PollingDeps): PollingLifecycle {
       // takeover, a queued reconcile) would otherwise addAccount() on the
       // already-stopped handle, spinning a poll loop nothing will ever stop
       // (leaked sockets + multi-device session theft past shutdown).
-      if (stopped) return
+      if (stopped || deps.handOnly) return
       const latest = await loadAllAccounts(deps.stateDir)
       const known = new Set(handle.running())
       const fresh = latest.filter(a => !known.has(a.id))
@@ -166,7 +170,7 @@ export function registerPolling(deps: PollingDeps): PollingLifecycle {
     stopAccount: (id) => { handle.stopAccount(id); return Promise.resolve() },
     stopAccountAndWait: (id) => handle.stopAccountAndWait(id),
     running: () => handle.running(),
-    addAccount: (a) => handle.addAccount(a),
+    addAccount: (a) => { if (!deps.handOnly) handle.addAccount(a) },
     bootSummary: () => ({ ...boot }),
   }
 }
