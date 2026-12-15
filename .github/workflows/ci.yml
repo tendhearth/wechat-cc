@@ -457,7 +457,9 @@ jobs:
         working-directory: apps/desktop
         run: bun x playwright test
 
-  # 唯一的必过检查(dev 的规则集只要求这一条):上面任何一个作业红了 / 取消了就红,跳过的不算红。
+  # 唯一的必过检查(dev 的规则集只要求这一条):上面每个作业不是 success 就得是 skipped,别的一律红。
+  # 只认这两个词,不是「挡住 failure / cancelled」:2026-12-14 合并队列里 macOS 的机器 15 分钟没人接单,
+  # 矩阵报上来的是 abandoned(文档里没有的词),原来的写法不认识它,就放行了 —— #1223 进 dev 时队列里那条 macOS 构建其实没跑。
   # 不直接要求 build · <os>:矩阵作业被 if 跳过时只报一条名字没展开的检查,要求具体名字会让只改文档的 PR 永远等着。
   gate:
     name: ci · gate
@@ -470,4 +472,10 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "results: $RESULTS"
-          case " $RESULTS " in *" failure "*|*" cancelled "*) exit 1;; esac
+          [ -n "$RESULTS" ] || { echo "no results at all"; exit 1; }
+          for result in $RESULTS; do
+            case "$result" in
+              success|skipped) ;;
+              *) echo "not green: $result"; exit 1 ;;
+            esac
+          done

@@ -1,0 +1,83 @@
+/* 屏幕顶上的小岛(设计稿 docs/superpowers/specs/2026-12-14-island-design.md §1、§5.5)。
+   窗口是透明的,贴着屏幕顶边、对着刘海居中;窗口多大由页面算好告诉宿主(island-model.js 的 windowSize),
+   所以这里的黑色那一块永远铺满窗口的宽,高度都是定死的(行高、组名、底栏的数由 island-app.js 写进变量,和算窗口用的是同一组数)。
+
+   底色是纯黑:和刘海是同一块黑,这是它能「长在刘海上」的前提 —— 全桌面只有这一处不用色板,字面色值就这一个。
+   别的颜色都从色板来:字是纸色,在等你是警示色(琥珀),没有第二个强调色;额度快用完的那个小点用色板里的「坏了」那一色。
+   没有暗色模式分支(它本来就只有这一种样子)。 */
+:root { color-scheme: light; --island-black: #000; }
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; background: transparent; overflow: hidden; }
+body { font-family: var(--th-font-sans); font-size: 12px; line-height: 1.4; color: var(--th-paper); -webkit-user-select: none; user-select: none; cursor: default; }
+button { font: inherit; }
+[hidden] { display: none !important; }
+
+.island {
+  --island-soft: color-mix(in srgb, var(--th-paper) 62%, transparent);
+  --island-hair: color-mix(in srgb, var(--th-paper) 14%, transparent);
+  --island-hover: color-mix(in srgb, var(--th-paper) 10%, transparent);
+  display: flex; flex-direction: column; width: 100%; height: 100%;
+}
+
+/* 顶上那一条:左边一个点,中间是刘海(没有刘海的屏宽度是 0),右边是来源图标和数字。两边的东西都贴着刘海放。 */
+.island-bar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) var(--island-notch) minmax(0, 1fr); height: var(--island-bar); background: var(--island-black); border-radius: 0 0 12px 12px; }
+.island[data-expanded="true"] .island-bar, .island[data-cue="true"] .island-bar { border-radius: 0; }
+.island-wing { display: flex; align-items: center; min-width: 0; }
+.island-wing-left { justify-content: flex-end; padding-right: 11px; }
+.island-wing-right { justify-content: flex-start; padding-left: 8px; gap: 5px; }
+
+.island-dot { width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--th-paper) 34%, transparent); }
+.island[data-tone="waiting"] .island-dot { background: var(--th-warn); animation: island-breathe 2.4s ease-in-out infinite; }
+/* 联系不上:空心的点,不留上一次的颜色。 */
+.island[data-tone="down"] .island-dot { background: transparent; border: 1px solid color-mix(in srgb, var(--th-paper) 46%, transparent); }
+@keyframes island-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--th-warn) 34%, transparent); }
+}
+
+.island-count { font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.island .th-agents { --th-agent-size: 18px; --th-agent-ring: var(--island-black); --th-agent-fill: color-mix(in srgb, var(--th-paper) 16%, var(--island-black)); padding: 0; }
+.island .th-agent { border-color: transparent; color: var(--th-paper); }
+
+/* 提示那一行:只有项目名和一个状态词,几秒后收回。 */
+.island-cue { flex: none; height: var(--island-cue); margin: 0; padding: 0 14px; background: var(--island-black); border-radius: 0 0 12px 12px; line-height: calc(var(--island-cue) - 6px); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 展开的那一块。 */
+.island-panel { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; padding: 0 8px 8px; background: var(--island-black); border-radius: 0 0 18px 18px; overflow: hidden; }
+.island-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.island-list::-webkit-scrollbar { display: none; }
+/* 展开那一下只往下落 3 像素,不从透明开始。页面被系统当成不可见时(锁屏、窗口还没露面)动画是不走的,会停在第一帧;
+   第一帧要是透明的,列表就一直是空的 —— 2026-12-14 测试机锁屏下的真窗口快照就是黑黑的一块,字都在页面里,画出来是透明的。
+   挂在不随重画更换的这一层上(列表里的元素每次重画都是新的,挂在它们身上会每画一次动一次)。 */
+.island-panel-body { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; animation: island-open 140ms ease-out both; }
+@keyframes island-open { from { transform: translateY(-3px); } to { transform: none; } }
+
+.island-group { display: flex; align-items: flex-end; height: var(--island-group); margin: 0; padding: 0 8px 5px; font-size: 11px; font-weight: 400; line-height: 1; color: var(--island-soft); }
+.island-group[data-group="waiting"] { color: var(--th-warn); }
+.island-rows { margin: 0; padding: 0; list-style: none; }
+
+.island-row-main { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; height: var(--island-row); padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; text-align: left; cursor: default; }
+/* 不用 :hover:小岛不是键盘窗口,浏览器不替它更新悬停;鼠标在哪由宿主报,页面自己标(island-app.js applyHover)。 */
+.island-row-main[data-hover="true"] { background: var(--island-hover); }
+.island-row-main:focus-visible { outline: 1px solid var(--th-paper); outline-offset: -1px; }
+/* 这一家的额度快用完了:压在来源图标右上角的一个小点,外面一圈黑把它和图标分开。不占位置,行高和窗口大小都不变。 */
+.island-row-quota { position: absolute; left: 21px; top: calc((var(--island-row) - 18px) / 2 - 2px); z-index: 10; width: 7px; height: 7px; border-radius: 50%; background: var(--th-bad); box-shadow: 0 0 0 2px var(--island-black); }
+.island-row-project { flex: 0 1 auto; max-width: 42%; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.island-row-where { flex: none; padding: 0 4px; border: 1px solid var(--island-hair); border-radius: 4px; font-size: 10px; line-height: 14px; color: var(--island-soft); }
+.island-row-what { flex: 1 1 0; min-width: 0; color: var(--island-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.island-row-when { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--island-soft); }
+/* 在等你、还没去看过:它问的那一项用纸色,等了多久用琥珀色。去看过了就和别的行一样。 */
+.island-row[data-tone="waiting"] .island-row-what { color: var(--th-paper); }
+.island-row[data-tone="waiting"] .island-row-when { color: var(--th-warn); }
+.island-row-note { height: var(--island-note); margin: 0; padding: 0 8px 0 34px; font-size: 11px; line-height: var(--island-note); color: var(--island-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.island-empty { display: flex; align-items: center; height: var(--island-empty); margin: 0; padding: 0 8px; line-height: 1.5; color: var(--island-soft); }
+
+.island-footer { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: var(--island-footer); padding: 0 2px 0 8px; border-top: 1px solid var(--island-hair); font-size: 11px; color: var(--island-soft); }
+.island-quiet { padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--island-soft); cursor: default; }
+.island-quiet[data-hover="true"], .island-quiet[aria-pressed="true"] { color: var(--th-paper); }
+.island-quiet:focus-visible { outline: 1px solid var(--th-paper); outline-offset: -1px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .island[data-tone="waiting"] .island-dot, .island-panel-body { animation: none; }
+}

@@ -14,7 +14,7 @@ const local = name => readFileSync(new URL(name, import.meta.url))
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 
 export function executorBundle(read = readFileSync) {
-  const modules = ['app-snapshot', 'browser-snapshot', 'embedded-ui', 'job-lifecycle',
+  const modules = ['app-snapshot', 'browser-snapshot', 'embedded-island', 'embedded-ui', 'job-lifecycle',
     'lab-executor', 'lab-jobs', 'machine-lock', 'lab-health', 'snapshot-retention', 'source-manifest',
     'ui-app', 'ui-protocol', 'ui-remote'].map(name => `macmini-${name}.mjs`)
   const paths = new Map([...modules.map(name => [name, 'apps/desktop/scripts/' + name]), ...browserHarness])

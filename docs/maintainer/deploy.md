@@ -197,6 +197,65 @@ wechat-cc self ship-to homes-mac-mini --rollback  # 换回 <包>.prev
 - `selftest phone / chat / workbench` 和 `self soak` 看的是跑命令的那台,不是主脑。
 - 负载、网络守护、在跑的交办任务这三道「现在能不能动」的门都没查。
 
+## 不是主脑的电脑上也跑一个后台(小岛要用,2026-12-14)
+
+屏幕顶上的小岛([设计稿](../superpowers/specs/2026-12-14-island-design.md))画的是**这台电脑自己的后台**登记的终端会话。主脑在另一台机器上时,人坐着的这台要有自己的后台,终端的 hook 报给它,小岛才有东西画。做法是把这台作为「手」接到主脑,不需要新的运行模式。
+
+> **这一节是照代码写的预案,还没有在真机上从头走过一遍。** 下面每条事实后面带着代码位置;标了「没核到」的是读代码定不下来的,第一次真做的人要留意,走完请把这段话换成日期和结果。
+
+### 先知道的三件事(都对着代码核过)
+
+- **没绑微信账号的后台只有两种情形肯启动**:配置里有 `yi_brain`(作为手接到了主脑),或者是主备里的备机。别的情形报 `no accounts bound` 退出(`src/daemon/foundation.ts` 里 `accounts.length === 0` 那一段)。
+- **只要状态目录里有微信账号,后台就按主脑启动,不管有没有 `yi_brain`。** 上面那个判断只在账号数为 0 时才走。账号在 `<状态目录>/accounts/<botId>/`(`src/daemon/ilink-glue.ts`)。
+- **`wechat-cc service start` 不是「试一下」。** `kickstart` 不成时它会退回到完整的 bootstrap + enable(`src/cli/service-manager.ts`),之前 `launchctl disable` 掉的任务会被重新打开。
+
+手的后台照常装载终端模块(它在无条件装载的那一组里,`src/daemon/daemon-modules.ts`),所以 hook 报得进来、登记处在本机。手不会把终端事件转给主脑:那条转发只在 A2A 配对的路上有(`src/features/terminal/brain-forward.ts`),中继这条路上没有。小岛不需要它。
+
+### 一台从没装过 CC 的电脑
+
+1. 装桌面 app,它带着 `wechat-cc` 命令行。打开以后是安装向导,不用绑微信。
+2. 在**主脑**上出邀请:`wechat-cc hand relay-invite <id> --name <显示名>`,得到一条 `wcc-hand://v1#…` 链接(id 是位置参数,不是 `--id`)。命令会提示主脑重启一次。
+3. 在**这台**上:`wechat-cc hand relay-join "<链接>"`。它只往 `<状态目录>/agent-config.json` 写 `yi_brain`,不装、不启动后台(`src/cli/hand-pairing.ts`)。
+4. 在这台上:`wechat-cc service install`。写 `~/Library/LaunchAgents/com.wechat-cc.daemon.plist` 并启动。顺序不能反:没有第 3 步,这一步起来的后台会因为没账号直接退出。
+5. 在这台上:`wechat-cc hook install`。往 `~/.claude/settings.json` 和 Codex 的 `hooks.json` 里加它自己的条目,别人的条目不动(`src/cli/hook.ts`)。**之后新开的** Claude Code / Codex 会话才会报进来;已经开着的不会。
+6. 打开小岛:屏幕左上角应用菜单(「Tendhearth CC」)里勾上「屏幕顶上的小岛」。这台没绑账号,主窗口只有安装向导,进不到「更多 › 实验」,所以用菜单里这一份。
+
+验:
+
+```bash
+wechat-cc service status          # 后台在跑
+wechat-cc hook status             # 两家的 hook 都装上了
+```
+
+然后新开一条 Claude Code 会话,让它做一件要你点头的事:小岛上的数字亮起来,鼠标移上去能看到这一条。没有列出本机终端会话的命令行,小岛自己就是那个读数。
+
+小岛左边那个点是空心的,就是它问不到本机的后台:先看 `service status`。
+
+没核到的:
+
+- 没账号的后台在「手」模式下,微信那一块是不是完全安静(只读了启动判断,没有跟到运行时)。
+- 桌面 app 的安装向导在没账号时会不会自己去取二维码。
+
+### 一台以前当过主脑的电脑
+
+状态目录里还留着微信账号和中继身份(`accounts/`、`relay-identity.json`,`agent-config.json` 里的 `yi_hub_relay`、`yi_hands` 等)。照上面第二件事,这样的目录一启动就是第二个主脑,会和现在的主脑同时收同一批微信消息。
+
+**所以不要在旧状态目录上启动后台,也不要先 `service start` 看看**(第三件事)。没有「主脑降成手」的命令,也没有归档状态目录的命令,要手工做。动手前由人确认,一步一步来:
+
+1. 确认现在的主脑在另一台上正常。确认这台的后台没在跑:`wechat-cc service status`,以及 `launchctl print gui/$(id -u)/com.wechat-cc.daemon`(找不到,或者是 disabled)。
+2. 把旧状态目录整个挪开留档,原来的路径上不留东西:
+
+   ```bash
+   mv ~/.claude/channels/wechat ~/.claude/channels/wechat.brain-$(date +%Y%m%d)
+   ```
+
+   - 为什么是挪开,而不是另指一个新目录:后台、hook、桌面 app 三处各自按 `WECHAT_STATE_DIR`(没设就是 `~/.claude/channels/wechat`)找状态目录。launchd 的 plist 不带这个环境变量,hook 只看它自己那个进程的环境,三处很容易指岔;让默认路径就是对的那一个最稳。
+   - 状态目录底下的 `worktrees/` 是交办任务建的 git 工作树。挪走以后,原仓库的 `git worktree list` 会把它们标成可清理;里面还有要留的改动,先处理完再挪。
+   - 留档的目录里有微信登录和中继私钥,别进备份盘、别传走。确认新主脑稳定一段时间以后再决定删不删。
+3. 之后同上一节第 2 到 6 步。
+
+装新版桌面 app 本身不会把后台启动起来:它只在点「安装并启动」、几处「重启」按钮时才动服务。唯一的例外是 app 改名后的第一次启动,会跑一次 `service repair`,已有 plist 时会重装并启动(`apps/desktop/src-tauri/src/bundle_migrate.rs`);改名那一版早就过去了,这里记一笔备查。
+
 ## 签名:换完 inode 顺手用 Developer ID 重签(2026-09-28)
 
 公司的 `Developer ID Application: Nate Gu & Co LLC (9Y6JAPDP7A)` 证书到手之后,`self deploy` 在本机钥匙串里探到它(`security find-identity -v -p codesigning`)就多做两步,否则一切照旧(build-sidecar 打的 ad-hoc):

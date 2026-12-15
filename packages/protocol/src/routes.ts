@@ -418,6 +418,8 @@ const ROUTE_TABLE = {
   'GET /v1/companion/pet': { desktop: { tier: 'trusted' } },
   // 桌宠订的 presence 主题(S5,骨架设计稿 §3.3):处境 + 在做什么,since=<cursor> 长轮询。档位同上两条。
   'GET /v1/subscribe/presence': { desktop: { tier: 'trusted' } },
+  // 屏幕顶上的小岛订的终端会话主题(2026-12-14):行里有命令原文,和 GET /v1/cli/sessions 同档,只给桌面宿主。
+  'GET /v1/subscribe/terminal': { module: 'terminal', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/conversation/set-mode': { desktop: { tier: 'trusted' } },
   'GET /v1/projects/list': { desktop: { tier: 'trusted' } },
   'POST /v1/projects/add': { desktop: { tier: 'trusted' } },

@@ -9,6 +9,7 @@ import { isDeskCollapseShortcut, readDeskCollapsed, writeDeskCollapsed } from '.
 import { DESK_EXPANDED_RAIL_QUERY, DESK_OVERLAY_RAIL_QUERY } from './modules/desk-layout.js'
 import { mountPlacesStrip } from './modules/places-strip.js'
 import { mountThingThread } from './modules/thing-thread.js'
+import { mountIslandSwitch } from './modules/island-switch.js'
 import { rememberConversationPosition } from './modules/converse-reading.js'
 import { openCliChoices, startCliSetup, recheckCliSetup } from './modules/cli-setup.js'
 import { openConversationWork, openConversationTerminal } from './modules/conversation-work-detail.js'
@@ -1712,6 +1713,15 @@ function wireEvents() {
       companionDesktopStart.disabled = false
     }
   })
+
+  // 「屏幕顶上的小岛」的开关(更多 › 实验)。问的是桌面宿主,不是后台;浏览器预览里没有宿主,开关一直藏着。
+  if (!mock) {
+    const hostEvents = /** @type {any} */ (window).__TAURI__?.event
+    mountIslandSwitch({
+      toggle: document.getElementById("desk-lab-island"), note: document.getElementById("desk-lab-island-note"), invoke,
+      listen: hostEvents?.listen ? (name, callback) => hostEvents.listen(name, callback) : null,
+    })
+  }
 
   document.querySelectorAll(".dash-nav-link[data-pane]").forEach(btn => {
     const el = /** @type {HTMLElement} */ (btn)

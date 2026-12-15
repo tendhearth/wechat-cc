@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { terminalRoutes, CLI_PERMISSION_POLL_CAP_MS, type TerminalRoutesDeps } from './routes'
+import { terminalRoutes, CLI_PERMISSION_POLL_CAP_MS, TERMINAL_TOPIC_WAIT_CAP_MS, type TerminalRoutesDeps } from './routes'
 import { minTierFor } from '../../daemon/internal-api/route-tiers'
 import { REQUEST_SCHEMAS, RESPONSE_SCHEMAS } from '../../daemon/internal-api/schema'
 import { hostname } from 'node:os'
@@ -111,6 +111,40 @@ describe('GET /v1/cli/sessions(终端会话登记处,v76)', () => {
     expect(s.safeParse({ ended: '1', limit: '20' }).success).toBe(true)
     expect(s.safeParse({ ended: 'yes' }).success).toBe(false)
     expect(s.safeParse({ limit: '0' }).success).toBe(false)
+  })
+})
+
+describe('GET /v1/subscribe/terminal(小岛订的终端会话主题,2026-12-14)', () => {
+  const topicDeps = (wait: NonNullable<TerminalRoutesDeps['sessionTopic']>['wait']) => ({ ...deps(), sessionTopic: { wait } }) as TerminalRoutesDeps
+  it('since / wait_ms 转给主题;wait_ms 封顶 25 秒;请求断了的 signal 一起带过去', async () => {
+    const row = { session_id: 'abc123', status: 'waiting' }
+    const wait = vi.fn(async () => ({ cursor: 42, sessions: [row] }))
+    const on = terminalRoutes(topicDeps(wait))['GET /v1/subscribe/terminal']!
+    expect(await on(qs(), undefined)).toEqual({ status: 200, body: { cursor: 42, sessions: [row] } })
+    expect(wait).toHaveBeenLastCalledWith(null, 0, undefined)
+    const signal = new AbortController().signal
+    await on(new URLSearchParams({ since: '41', wait_ms: '999999' }), undefined, undefined, { signal } as never)
+    expect(wait).toHaveBeenLastCalledWith(41, TERMINAL_TOPIC_WAIT_CAP_MS, signal)
+    expect(TERMINAL_TOPIC_WAIT_CAP_MS).toBe(25_000)
+  })
+  it('since 不是数 ⇒ 400;读不出来(sessions 是 null)或没接线 ⇒ 503,不回空表', async () => {
+    const wait = vi.fn(async () => ({ cursor: 7, sessions: null }))
+    const on = terminalRoutes(topicDeps(wait))['GET /v1/subscribe/terminal']!
+    expect((await on(new URLSearchParams({ since: 'abc' }), undefined)).status).toBe(400)
+    expect(wait).not.toHaveBeenCalled()
+    expect(await on(qs(), undefined)).toEqual({ status: 503, body: { error: 'unavailable' } })
+    const unwired = terminalRoutes(deps())['GET /v1/subscribe/terminal']!
+    expect(await unwired(qs(), undefined)).toEqual({ status: 503, body: { error: 'unavailable' } })
+  })
+  it('admin 档(行里有命令原文,和登记处列表同档);query / 响应 schema', () => {
+    expect(minTierFor('GET /v1/subscribe/terminal')).toBe('admin')
+    const q = REQUEST_SCHEMAS['GET /v1/subscribe/terminal']!
+    expect(q.safeParse({}).success).toBe(true)
+    expect(q.safeParse({ since: '12', wait_ms: '20000' }).success).toBe(true)
+    expect(q.safeParse({ wait_ms: '-1' }).success).toBe(false)
+    const r = RESPONSE_SCHEMAS['GET /v1/subscribe/terminal']!
+    expect(r.safeParse({ cursor: 1, sessions: [] }).success).toBe(true)
+    expect(r.safeParse({ cursor: 1, sessions: null }).success).toBe(false)
   })
 })
 

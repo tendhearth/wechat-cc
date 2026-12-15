@@ -127,14 +127,17 @@
 </details>
 
 <details class="sec">
-  <summary>外部集成(把别家 Agent 接进来) <span class="count">7</span></summary>
+  <summary>外部集成(把别家 Agent 接进来) <span class="count">10</span></summary>
   <ul><li>做 <b>openai-compatible 当外部 Agent 的官方接入路径</b> <span class="badge done">定</span> · 不做 <b>再造一套自有 HTTP provider 协议</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>外部集成反馈 #1 (2026-08-26):本地 Agent 想接成 provider,此前只能 fork 源码或"假装成 OpenAI 端点但带副作用"。修掉两个副作用(cheap_eval_provider 显式指定防劫持、delegateOpenai:false 关 delegate peer)后,包一层 OpenAI 兼容端点就是干净的接入路径——这是生态标准做法(ollama/vllm 皆然),比自造 JSON 协议少一份文档、多一片生态</span></li>
 <li><span class="badge todo">待</span> <b>动态 provider 注册机制(不改源码挂 out-of-tree provider)</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>插件系统目前只能加 MCP 工具不能加 provider。等 openai-compatible 路径被外部集成者实际用起来、暴露出它覆盖不了的需求,再决定要不要做</span></li>
 <li>做 <b>cheapEval 显式指定(cheap_eval_provider)</b> · 不做 <b>openai 注册即静默承接全部后台评估</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>反馈 #2:偏好序 openai 第一,配置即劫持记忆整理/moderator/introspect——端点是特化服务时得到无意义回答或意外账单。显式指定优先;未指定时注册日志明示这个副作用</span></li>
 <li>做 <b>信封带 msg_id</b> · 不做 <b>provider 只能信任上游去重</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>反馈 #4:&lt;wechat&gt; 信封原本没有微信消息 id,provider 侧无法端到端幂等。有才渲染,老 provider 无感</span></li>
 <li>做 <b>codex-autofix 对 git checkout 默认关</b> · 不做 <b>后台悄悄改源码用户的 node_modules</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>反馈 #7:daemon 启动后自动 bun add 弄脏 git 状态,出乎意料。检测到 .git 即跳过,WECHAT_CC_FORCE_CODEX_AUTOFIX=1 自愿打开</span></li>
 <li>做 <b>access list/remove CLI</b> · 不做 <b>移除 allowlist 靠手编 JSON</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>反馈 #5:只有加人路径。移除拒绝 admin(防自锁),5s TTL 缓存内生效免重启</span></li>
-<li><span class="badge todo">待</span> <b>dangerously 按会话生效</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>反馈 #6:flag 语义像"跳过工具确认",实际把所有 allowlist 会话提为 admin(全局提权)。已在启动日志明示 blast radius;按会话生效是权限模型改造,等真实需求</span></li></ul>
+<li><span class="badge todo">待</span> <b>dangerously 按会话生效</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>反馈 #6:flag 语义像"跳过工具确认",实际把所有 allowlist 会话提为 admin(全局提权)。已在启动日志明示 blast radius;按会话生效是权限模型改造,等真实需求</span></li>
+<li>做 <b>屏幕顶上的小岛只读 CC 已有的终端会话登记处</b>(实验,默认关) [定 2026-12-14] · 不做 <b>另起一套 hook 和另一份状态</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>clawd-pet 是后者:自己的 hook、自己的状态文件,和 CC 登记的终端会话是两本账。12-14 撤掉,只留下借鉴的三条:刚打开时不补报、收起时只带状态不带内容、状态过期由读的一方按时间判断</span></li>
+<li>做 <b>小岛另建一个不激活的面板,把网页搬进去</b> [定 2026-12-14] · 不做 <b>给 Tauri 建好的窗口换类</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>Tauri 的窗口从建出来起就被系统的键值观察套着一层,换类一次也没成</span></li>
+<li><span class="badge todo">待</span> <b>在小岛上直接批准</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>主人 2026-12-14:批不批再说,先把整套做完善。要改哪些地方记在小岛设计稿 §7</span></li></ul>
 </details>
 
 <details class="sec">
@@ -145,7 +148,7 @@
 </details>
 
 <details class="sec">
-  <summary>教训(过程性收获,防止重犯) <span class="count">18</span></summary>
+  <summary>教训(过程性收获,防止重犯) <span class="count">20</span></summary>
   <ul><li><b>E2E 要测到用户真正走的第一步</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>远程隧道我只测了数据接口就宣布「出门可用」,review 抓出:真手机在外网连不上 LAN 源,页面本身加载不出来。测试的起点是「用户打开它」,不是「API 返回 200」</span></li>
 <li><b>review 用双维度并行(安全 + 正确性)</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>同一批代码,安全 review 抓到 MITM,正确性 review 抓到 Service Worker 缺失——两个红线互不重叠,单一维度必漏其一</span></li>
 <li><b>打包 resources 通配符会吞掉符号链接指向的仓库外数据</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>tauri resources 原本通配整个 plugins/;plugins/wxvault 是指向另一个仓库(105MB 解密私人微信库)的符号链接。mac 打包不跟随符号链接侥幸只打了 README;Windows 上手动解析符号链接后 105MB 私密数据被打进给别人的安装包——数据泄露级。修:resources 收窄到只打确需的文件,别用目录通配。已加构建期硬 guard(build-sidecar 断言 resources 无目录通配/符号链接/巨文件,危险配置直接构建失败)——从「靠人盯」升级为「靠断言」。教训扩展:凡「打给别人的产物」引用符号链接/外部路径,必须核对实际进包内容</span></li>
@@ -163,7 +166,9 @@
 <li><b>删一套机器时,要专门找它顺带提供的守卫</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>删掉回合租约那套时,连带删掉了 `submitInput` 落笔前的「run 还活着吗」复查——那道守卫当初是为另一个理由加的。于是 await 差异快照的十几秒里,计时器关掉会话、文件夹交给下一件事,而它醒来照旧投递:两个写手同处一个文件夹。删代码要先列出「这套东西顺手挡住了什么」</span></li>
 <li><b>`setTimeout` 把超过 2³¹−1 的毫秒钳成 1 毫秒</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>旋钮文档三处都写着「填个很大的数就几乎不自动关」,实际行为反转成「一答复就立刻收工」,还附一条「空闲 9000000000 秒后自动收工」的系统事件。凡是进 `setTimeout` 的可配置数值都要封顶,并让文案说真话</span></li>
 <li><b>假件的「故意不实现」会随产品演进变成谎</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>codex 的 e2e 假件当初故意不实现 `thread.run`,注释还写着理由;首次使用探测一改成走 `run`,这个「故意」就变成了假,8 条 e2e 里 5 条同源。假件里每一处「故意不做」都该写清它依赖产品的哪个事实</span></li>
-<li><b>CI 的 job 条件比路径过滤更容易骗人</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>e2e 挡在 `base_ref == 'master'` 后面,dev 上推送从来不跑——于是积压的红会在开 PR 到 master 那一刻一次性砸下来(这次 8 条)。「CI 绿」要先确认哪些 job 真的跑了,跳过的 job 在汇总里和通过的长得一样</span></li></ul>
+<li><b>CI 的 job 条件比路径过滤更容易骗人</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>e2e 挡在 `base_ref == 'master'` 后面,dev 上推送从来不跑——于是积压的红会在开 PR 到 master 那一刻一次性砸下来(这次 8 条)。「CI 绿」要先确认哪些 job 真的跑了,跳过的 job 在汇总里和通过的长得一样</span></li>
+<li><b>CI 的必过检查写成「只认这几个结果」,不写成「不许这几个结果」</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>门原来只拒 `failure` / `cancelled`。2026-12-14 macOS 构建没人接单,矩阵报的是文档里没有的 `abandoned`,门放行了,一个 PR 没编 macOS 就合进了 dev。结果的写法以后还会多,列不全的那一边要放在「拒」上</span></li>
+<li><b>动原生窗口的改动,合之前要开一次真窗口</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>小岛头一版单测全绿、三个平台都编得过,真机上一次也打不开(窗口换不成面板);展开的列表在锁屏的测试机上是透明的(动画从透明开始,页面不可见时不走)。两件都是备选测试机上的真窗口验收查出来的</span></li></ul>
 </details>
 <footer>事实源:docs/全景导图.md · 生成:bun scripts/build-map.ts</footer>
 </body></html>

@@ -113,6 +113,7 @@ describe('从路由表推出来的名单与改造前快照逐条一致', () => {
       'POST /v1/labs', 'GET /v1/places/map', 'POST /v1/places/map/pin', 'POST /v1/places/map/outline', // 桌面导图实验。
       'GET /v1/terminal/search', // 本机终端发言搜索，仅桌面 operator。
       'POST /v1/cli/focus', // 本机终端聚焦，仅原生宿主的 operator。
+      'GET /v1/subscribe/terminal', // 屏幕顶上的小岛订的终端会话主题(2026-12-14):行同 GET /v1/cli/sessions 桌面那一份,只给本机 operator。
       'GET /v1/places', 'POST /v1/places/move', 'POST /v1/places/hide', // 地方:读同名单;顺序 / 收起只给 operator(2026-11-18)。
       'POST /v1/places/seen', // 坐回来:看过这一行,桌面和配好的手机都能记(2026-11-18)。
       'GET /v1/notebook', 'GET /v1/notebook/unseen', 'GET /v1/notebook/deletions', 'POST /v1/notebook/seen', 'POST /v1/notebook/write', 'POST /v1/notebook/strike', 'POST /v1/notebook/paper', 'POST /v1/notebook/delete',

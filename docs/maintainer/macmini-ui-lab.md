@@ -323,6 +323,10 @@ CC_UI_EXPECTED_SOURCE="$(git rev-parse HEAD)" node apps/desktop/scripts/macmini-
 
 这条路径在快照里构建，复用 lab 的公共工具与 Cargo 缓存，运行前核对源码提交、tree 和二进制。真实桌面页面使用合成 IPC，走一遍选择 Agy 模型和读取失败后重试交办选项。回执和截图位于该快照的 `artifacts`。覆盖的是原生 WKWebView 中的页面与 DOM 交互，锁屏时系统鼠标和键盘验收仍需另行执行。
 
+`embedded-desk` 的最后一段验屏幕顶上的小岛（`macmini-embedded-island.mjs`，2026-12-14 在 homebot 上跑通）。它用主窗口那个开关背后的同一条命令 `island_set_enabled` 打开小岛；小岛页面的数据来自合成 IPC 里两条假的后台路由（`GET /v1/subscribe/terminal` 回两条写死的会话，其中一条在等；`POST /v1/cli/focus` 只记下被问了什么）。原生事实经 `qa_webdriver_native` 读 AppKit（只读）：类链里有 `CCIslandPanel` 和 `NSPanel`、样式带「不激活」、不能成为键盘窗口和主窗口、层级高于主菜单、显示着、无边框且底色全透明、贴着屏幕顶边居中、大小等于页面要的大小；展开和点一行收起以后再各读一遍。然后关掉（窗口没了、app 里没有多出来的窗口、主窗口还能开关设置），再打开并带着它退出（QA 包里一条只认固定口令的事件，走的是菜单「退出」那条路），看退出码是 0、系统没有给 QA 包写崩溃报告。回执在 `embedded-report.json` 的 `island` 一段，失败时还带 QA 包输出里和小岛有关的行。
+
+这一段同样不发系统级输入：展开是往页面发一条宿主 → 页面的 `island://pointer` 事件，点一行是 `HTMLElement.click()`。所以系统的鼠标跟踪、「真点一下不激活 app」、刘海屏、切桌面空间和多块屏都没验到，回执的 `notExercised` 逐条列着。锁屏时 app 不在最前面、没有键盘窗口，「键盘窗口没变」验到的是开之前、开之后都没有。QA 包的小岛开关记在它自己的数据目录里（`ui/island-v1.json`），每趟起包之前和收尾时都写回「关」。
+
 ## 外部桌面控制仍缺系统授权
 
 2026-10-30：Appium 服务与 WDA 构建成功，但实际 XCTest 会话被 macOS 的 **Enable UI Automation** 系统身份确认阻止；系统同时报告 mini 的图形会话锁定。开机、SSH 在线、屏幕共享服务在线，都不能证明桌面已解锁或输入自动化已获准。主人目前不会远程桌面过去或手动确认，因此真实鼠标测试仍受阻。
