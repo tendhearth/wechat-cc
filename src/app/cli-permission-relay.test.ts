@@ -64,6 +64,21 @@ describe('CliPermissionRelay(spec 2026-09-09-cli-hook-push §6.3)', () => {
     expect(await late).toBe('deny')
   })
 
+  it('手只能查自己开的码，拍板以后也不能查另一只手或本机的结果', async () => {
+    const { relay } = harness()
+    const opened = await relay.open(req({ origin_agent: 'home' }), { forwarded: true, owner: 'yi:home' })
+    const local = await relay.open(req({ session_id: 'local' }))
+    if (opened.status !== 'pending' || local.status !== 'pending') throw Error('没有开出待批码')
+    const other = relay.wait(opened.hash, 20_000, 'yi:office')
+    const own = relay.wait(opened.hash, 20_000, 'yi:home')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await other).toBe('unknown')
+    expect(await own).toBe('allow')
+    expect(await relay.wait(opened.hash, 0, 'a2a:home')).toBe('unknown')
+    expect(await relay.wait(local.hash, 0, 'yi:home')).toBe('unknown')
+    expect(await relay.wait(opened.hash, 0, 'yi:home')).toBe('allow')
+  })
+
   it('timeout / undelivered 原样透出;不认识的 hash → unknown;ask 抛错 → undelivered', async () => {
     const a = harness({ answer: 'timeout' })
     const { hash } = await a.relay.open(req()) as { hash: string }

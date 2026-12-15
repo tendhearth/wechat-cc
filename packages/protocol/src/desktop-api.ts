@@ -773,11 +773,15 @@ export const CliPermissionRequest = z.object({
   machine: z.string().max(200).optional(),
   deadline_at: z.number().int().nonnegative().optional(),
 })
+export type CliPermissionRequestT = z.infer<typeof CliPermissionRequest>
 export const CliPermissionQuery = z.object({
   hash: z.string().min(1).max(16),
   abandon: z.literal('1').optional(),
   wait_ms: z.coerce.number().int().min(0).max(60_000).optional(),
 })
+// 手只能登记和轮询。放弃等待是本机钩子的操作。
+export const CliPermissionPoll = CliPermissionQuery.pick({ hash: true, wait_ms: true })
+export type CliPermissionPollT = z.infer<typeof CliPermissionPoll>
 // ── GET /v1/cli/sessions(终端会话登记处,v76)──────────────────────────────
 // ended=1 连已结束的也列;limit 默认 100,封顶 500(= 登记处的行数上限)。
 export const CliFocusRequest = z.object({ session_id: z.string().min(1).max(200) })

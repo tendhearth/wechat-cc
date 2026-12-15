@@ -2,6 +2,10 @@ import { describe, it, expect, vi } from 'vitest'
 import { makeBrainForwarder } from './brain-forward'
 import type { A2AAgentRecord } from '../../lib/agent-config'
 import { PRESENT_IDLE_S } from '../../app/cli-events'
+import { createA2AClient } from '../../adapters/a2a/a2a-client'
+import { RELAY_POLL_MS } from '../../cli/hook'
+import { createYiHand } from '../../app/yi-hand'
+import { buildResponse } from '../../domain/yi-protocol'
 
 const rec = (over: Partial<A2AAgentRecord> = {}): A2AAgentRecord => ({
   id: 'brain', name: 'brain', url: 'http://10.0.0.2:8717/a2a', inbound_api_key: 'x'.repeat(16), outbound_api_key: 'k'.repeat(16),
@@ -24,7 +28,84 @@ function harness(records: A2AAgentRecord[], responses: Record<string, unknown> =
 
 const ev = { source: 'claude' as const, kind: 'stop' as const, session_id: 'abc123', cwd: '/w', text: 'done', idle_s: 900, machine: 'win-test' }
 
+describe('手经中继转发终端消息', () => {
+  const req = { source: 'claude' as const, session_id: 'abc123', cwd: '/w', tool_name: 'Bash', idle_s: 900 }
+  async function relay() {
+    const frames: string[] = [], desktop: string[] = []
+    const hand = createYiHand({ handId: 'home', authToken: '', capabilities: [], onExec: async () => ({ ok: true, response: '' }) })
+    hand.setOutbound(raw => frames.push(raw), 'relay')
+    await hand.onMessage(buildResponse(1, { sessionId: 's_home', cli: true }))
+    const a2a: unknown[] = []
+    const fwd = makeBrainForwarder({
+      registry: { list: () => [rec()] }, selfId: 'win-test',
+      client: { send: async r => { a2a.push(r); return { ok: false } } },
+      relay: hand.cli, notifyDesktop: async t => { desktop.push(t); return true },
+      projectName: cwd => cwd, log: () => {},
+    })
+    return { fwd, frames, desktop, hand, a2a }
+  }
+
+  it('人在工位上时完成通知只在本机弹，批准也交给终端自己问', async () => {
+    const { fwd, frames, desktop } = await relay()
+    expect(await fwd.event({ ...ev, idle_s: 1 })).toBe('noop')
+    expect(desktop[0]).toContain('Claude 完成了')
+    expect(await fwd.permissionOpen({ ...req, idle_s: 1 })).toEqual({ status: 'owner_present' })
+    expect(frames).toHaveLength(0)
+    await fwd.event(ev)
+    expect(frames).toHaveLength(1)
+    expect(JSON.parse(frames[0]!).method).toBe('cli/event')
+  })
+
+  it('主脑不回话时，登记在钩子的五秒内退回本机，轮询只等这一轮', async () => {
+    vi.useFakeTimers()
+    try {
+      const { fwd, frames } = await relay()
+      const open = fwd.permissionOpen(req)
+      await vi.advanceTimersByTimeAsync(4999)
+      expect(await open).toBeNull()
+      const poll = fwd.permissionWait('ab123', 3000)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(await poll).toBe('unknown')
+      expect(frames).toHaveLength(2)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('中继断开时不转发也不等重连', async () => {
+    const { fwd, frames, hand, a2a } = await relay()
+    hand.setOutbound(null)
+    expect(await fwd.permissionOpen(req)).toBeNull()
+    expect(await fwd.permissionWait('ab123', 20_000)).toBe('unknown')
+    expect(await fwd.event(ev)).toBe('noop')
+    expect(frames).toHaveLength(0)
+    expect(a2a).toHaveLength(0)
+    expect(fwd.ready()).toBe(false)
+  })
+})
+
 describe('brain forwarder(手侧)', () => {
+  it('A2A 跟着钩子等一整轮，第 15 秒的批准仍能送回终端', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', (_url: string, { signal, body }: RequestInit) => {
+        const { wait_ms } = JSON.parse(String(body))
+        return new Promise<Response>((resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason))
+          setTimeout(() => resolve(Response.json({ hash: 'k3x9z', status: wait_ms >= 15_000 ? 'allow' : 'pending' })), 15_000)
+        })
+      })
+      const fwd = makeBrainForwarder({
+        registry: { list: () => [rec()] }, client: createA2AClient(), selfId: 'home',
+        projectName: cwd => cwd, log: () => {},
+      })
+      const decision = fwd.permissionWait('k3x9z', RELAY_POLL_MS)
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(await decision).toBe('allow')
+    } finally {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
   it('没有能叫回去的脑(占位 url / unused key / 没 may_exec / paused)→ brain() null,event noop', async () => {
     expect(harness([rec({ url: 'http://brain.local/a2a' })]).fwd.brain()).toBeNull()
     expect(harness([rec({ outbound_api_key: 'unused' })]).fwd.brain()).toBeNull()

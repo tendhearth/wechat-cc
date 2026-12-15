@@ -25,7 +25,7 @@
  *    (last YI_HUB_PROGRESS_BUFFER_SIZE = 50 entries across all hands) read via `recentProgress` — newest first.
  */
 import {
-  buildNotification, buildRequest, isYiErrorKind, parseMessage, parseProgressEvent, parseReconcileInfo,
+  buildNotification, buildRequest, buildResponse, buildError, isYiErrorKind, parseMessage, parseProgressEvent, parseReconcileInfo,
   type YiErrorKind, type YiHandDescriptor, type YiOutboxItem, type YiProgressEvent, type YiReconcileInfo,
 } from '../domain/yi-protocol'
 import {
@@ -67,11 +67,17 @@ export interface YiHubProgressEntry {
   at: number
 }
 
+export interface YiCliHandlers {
+  onEvent(handId: string, params: unknown): Promise<unknown>
+  onPermission(handId: string, params: unknown): Promise<unknown>
+}
+
 export interface YiHub {
   attach(handId: string, send: (raw: string) => void): void
   detach(handId: string, send?: (raw: string) => void): void
   isConnected(handId: string): boolean
-  onMessage(handId: string, raw: string): void
+  onMessage(handId: string, raw: string, relaySend?: (raw: string) => void): void
+  setCliHandlers(handlers: YiCliHandlers): void
   dispatchTask(handId: string, task: YiDispatch, timeoutMs: number): Promise<ExecResult>
   /** After (re)attach: record what the hand reports in `initialize` and reconcile in-flight tasks. */
   reconcileHand(handId: string, info: YiReconcileInfo): void
@@ -139,6 +145,7 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
   let nextId = 1
   let nextTask = 1
   let disposed = false
+  let cli: YiCliHandlers | undefined
 
   function settle(id: number, r: HubResult): void {
     const p = pending.get(id)
@@ -291,8 +298,26 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
         settleHand(handId, 'hand_offline', (p) => p.gen < state.gen && !alive.has(p.taskId) && !done.has(p.taskId))
       }
     },
-    onMessage(handId, raw) {
+    setCliHandlers(handlers) { cli = handlers },
+    onMessage(handId, raw, relaySend) {
       const msg = parseMessage(raw)
+      if ((msg.kind === 'notification' && msg.method === 'cli/event') ||
+          (msg.kind === 'request' && msg.method === 'cli/permission')) {
+        // 只有加密流才传来自己的发送口。身份取自这条流，旧连接的答复也不能串到新连接。
+        if (!relaySend || hands.get(handId)?.send !== relaySend) return
+        if (msg.kind === 'notification') {
+          void cli?.onEvent(handId, msg.params).catch(() => { /* 通知失败就丢掉 */ })
+        } else if (!cli) {
+          relaySend(buildError(msg.id, -32601, '没有这个方法'))
+        } else {
+          const reply = (frame: string) => { if (hands.get(handId)?.send === relaySend) relaySend(frame) }
+          void cli.onPermission(handId, msg.params).then(
+            result => reply(buildResponse(msg.id, result)),
+            () => reply(buildError(msg.id, -32603, '没能处理终端权限请求')),
+          )
+        }
+        return
+      }
       // Only the hand that OWNS a pending request may settle it. nextId is a
       // small global monotonic counter, so without this check a buggy/malicious
       // hand could settle (hijack) another hand's in-flight task by replaying
