@@ -6,30 +6,50 @@
  * 权限交给终端自己问 —— 不用绕到脑。人不在,才转。
  */
 import type { A2AAgentRecord } from '../../lib/agent-config'
+import type { A2AClient } from '../../ports/a2a'
+import type { YiCliClient } from '../../app/yi-hand'
+import { CliEventResponse, CliPermissionOpenResponse, CliPermissionStatusResponse } from '@wechat-cc/protocol/desktop-api'
 import type { CliEvent, CliEventAction } from '../../app/cli-events'
 import { PRESENT_IDLE_S, formatCliHeader, stripMarkdown, summarizeOneLine } from '../../app/cli-events'
-import type { CliPermissionRequest, CliPermissionOpen, CliPermissionStatus } from '../../app/cli-permission-relay'
+import { CLI_PERMISSION_WAIT_MS, type CliPermissionRequest, type CliPermissionOpen, type CliPermissionStatus } from '../../app/cli-permission-relay'
 
 export interface BrainLink { id: string; url: string; key: string }
 
-export interface BrainForwarderDeps {
+interface A2aDeps {
   registry: { list(): readonly A2AAgentRecord[] }
-  client: { send(req: { url: string; bearer: string; body: unknown }): Promise<{ ok: boolean; response?: unknown; error?: string; http_status?: number }> }
+  client: Pick<A2AClient, 'send'>
   /** 本机在脑那里登记的 id(agent_id)。 */
   selfId: string
+}
+
+interface LocalDeps {
+  onSettled?: (sessionId: string, status: CliPermissionStatus) => void
   notifyDesktop?: (title: string, body: string) => Promise<boolean>
   projectName: (cwd: string) => string
   log: (tag: string, line: string) => void
 }
 
+/** 配了中继但没连上时也不把终端内容改送 A2A。 */
+export type BrainForwarderDeps = LocalDeps & (A2aDeps | { relay: YiCliClient | null })
+
+interface BrainTransport {
+  ready(): boolean
+  event(ev: CliEvent): Promise<CliEventAction> | void
+  permission(req: CliPermissionRequest | { hash: string; wait_ms: number }, timeoutMs: number): Promise<unknown>
+}
+
 export interface BrainForwarder {
-  /** 有没有一只能叫回去的脑(配对时带了 url + key 的)。 */
+  /** 给 A2A 的 /notify 用，和终端消息走哪条路无关。 */
   brain(): BrainLink | null
+  ready(): boolean
   event(ev: CliEvent): Promise<CliEventAction>
   permissionOpen(req: CliPermissionRequest): Promise<CliPermissionOpen | null>
   permissionWait(hash: string, waitMs: number): Promise<CliPermissionStatus>
   /** 这个 hash 是不是在脑那边开的(轮询要去脑那儿问)。 */
   ownsHash(hash: string): boolean
+  expire(hash: string): void
+  expireSession(sessionId: string): void
+  dispose(): void
 }
 
 const PLACEHOLDER_URL = 'http://brain.local/a2a'
@@ -39,9 +59,7 @@ function baseOf(url: string): string {
   return url.replace(/\/+$/, '').replace(/\/a2a$/, '')
 }
 
-export function makeBrainForwarder(deps: BrainForwarderDeps): BrainForwarder {
-  const remoteHashes = new Set<string>()
-
+function a2aTransport(deps: A2aDeps & LocalDeps) {
   function brain(): BrainLink | null {
     for (const a of deps.registry.list()) {
       if (!a.may_exec || a.paused) continue
@@ -52,47 +70,85 @@ export function makeBrainForwarder(deps: BrainForwarderDeps): BrainForwarder {
     return null
   }
 
-  async function post(link: BrainLink, path: string, body: Record<string, unknown>): Promise<Record<string, unknown> | null> {
-    const r = await deps.client.send({ url: `${link.url}${path}`, bearer: link.key, body: { ...body, agent_id: deps.selfId } })
-    if (!r.ok) { deps.log('CLI_FORWARD', `${path} → ${link.id} failed: ${r.error ?? `http_${r.http_status ?? '?'}`}`); return null }
-    return (r.response && typeof r.response === 'object') ? r.response as Record<string, unknown> : {}
+  async function post(path: string, body: object, timeoutMs?: number) {
+    const link = brain()
+    if (!link) return null
+    const r = await deps.client.send({ url: `${link.url}${path}`, bearer: link.key, body: { ...body, agent_id: deps.selfId }, timeoutMs })
+    if (!r.ok) { deps.log('CLI_FORWARD', `发往 ${link.id} 的 ${path} 失败了（${r.error ?? r.http_status ?? '?'}）`); return null }
+    return r.response
   }
 
   return {
     brain,
+    ready: () => brain() !== null,
+    async event(ev: CliEvent): Promise<CliEventAction> {
+      const result = CliEventResponse.safeParse(await post('/a2a/cli/event', ev))
+      return result.success ? result.data.action : 'noop'
+    },
+    permission: (params: object, ms: number) => post('/a2a/cli/permission', params, ms),
+  }
+}
+
+export function makeBrainForwarder(deps: BrainForwarderDeps): BrainForwarder {
+  const remoteHashes = new Map<string, { sessionId: string; timer: ReturnType<typeof setTimeout> }>()
+  function finish(hash: string, status: CliPermissionStatus) {
+    const entry = remoteHashes.get(hash)
+    if (!entry) return
+    clearTimeout(entry.timer)
+    remoteHashes.delete(hash)
+    deps.onSettled?.(entry.sessionId, status)
+  }
+  const a2a = 'registry' in deps ? a2aTransport(deps) : null
+  const transport: BrainTransport | null = 'relay' in deps ? deps.relay : a2a
+  return {
+    brain: () => a2a?.brain() ?? null,
+    ready: () => transport?.ready() ?? false,
     async event(ev) {
-      const link = brain()
-      if (!link) return 'noop'
+      if (!transport?.ready()) return 'noop'
       // 人就在这只手前:本机桌面说一声就够,不必惊动脑(脑也够不着这块屏幕)。
       if (ev.kind === 'stop' && typeof ev.idle_s === 'number' && ev.idle_s < PRESENT_IDLE_S) {
         const body = ev.text ? summarizeOneLine(stripMarkdown(ev.text), 120) : ''
         const ok = deps.notifyDesktop ? await deps.notifyDesktop(formatCliHeader(ev, safeName(deps.projectName, ev.cwd)), body).catch(() => false) : false
-        deps.log('CLI_FORWARD', `${ok ? 'desktop' : 'skip'} stop ${ev.session_id.slice(0, 6)}: owner at this machine (idle ${Math.round(ev.idle_s)}s)`)
+        deps.log('CLI_FORWARD', `主人在这台电脑前，${ev.session_id.slice(0, 6)} 完成了，${ok ? '已在桌面提醒' : '跳过提醒'}`)
         return 'noop'
       }
-      const r = await post(link, '/a2a/cli/event', { ...ev })
-      const action = r && typeof r['action'] === 'string' ? r['action'] as CliEventAction : null
-      return action ?? 'noop'
+      return (await transport.event(ev)) ?? 'noop'
     },
     async permissionOpen(req) {
-      const link = brain()
-      if (!link) return null
+      if (!transport?.ready()) return null
       if (typeof req.idle_s === 'number' && req.idle_s < PRESENT_IDLE_S) return { status: 'owner_present' }
-      const r = await post(link, '/a2a/cli/permission', { ...req })
-      if (!r) return null
-      if (r['status'] === 'pending' && typeof r['hash'] === 'string') { remoteHashes.add(r['hash']); return { status: 'pending', hash: r['hash'] } }
-      if (r['status'] === 'owner_present') return { status: 'owner_present' }
-      return null
+      // 钩子只给登记五秒，留一秒给本机接手。
+      const ms = Math.min(4000, (req.deadline_at ?? Infinity) - Date.now())
+      if (ms <= 0) return null
+      const result = CliPermissionOpenResponse.safeParse(await transport.permission(req, ms))
+      if (!result.success) return null
+      if (result.data.status === 'pending') {
+        // 钩子可能在下一次轮询之前退出，工位的待批项也要按原定期限收掉。
+        const hash = result.data.hash
+        const remaining = Math.min(CLI_PERMISSION_WAIT_MS, (req.deadline_at ?? Infinity) - Date.now())
+        const timer = setTimeout(() => finish(hash, 'unknown'), Math.max(0, remaining))
+        timer.unref?.()
+        remoteHashes.set(hash, { sessionId: req.session_id, timer })
+      }
+      return result.data
     },
     async permissionWait(hash, waitMs) {
-      const link = brain()
-      if (!link) return 'unknown'
-      const r = await post(link, '/a2a/cli/permission', { hash, wait_ms: waitMs })
-      if (!r) return 'unknown'
-      const st = r['status']
-      return (st === 'pending' || st === 'allow' || st === 'deny' || st === 'timeout' || st === 'undelivered') ? st : 'unknown'
+      // 主脑等满一轮才回 pending，给往返留一秒，仍在钩子留的五秒内。
+      const reply = transport?.ready() ? await transport.permission({ hash, wait_ms: waitMs }, waitMs + 1000) : null
+      const result = CliPermissionStatusResponse.safeParse(reply)
+      const status = result.success && result.data.hash === hash ? result.data.status : 'unknown'
+      if (status !== 'pending') finish(hash, status)
+      return status
     },
     ownsHash(hash) { return remoteHashes.has(hash) },
+    expire(hash) { finish(hash, 'unknown') },
+    expireSession(sessionId) {
+      for (const [hash, entry] of remoteHashes) if (entry.sessionId === sessionId) finish(hash, 'unknown')
+    },
+    dispose() {
+      for (const entry of remoteHashes.values()) clearTimeout(entry.timer)
+      remoteHashes.clear()
+    },
   }
 }
 

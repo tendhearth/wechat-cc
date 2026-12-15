@@ -88,11 +88,11 @@ export interface CliPermissionRelayDeps {
 }
 
 export interface CliPermissionRelay {
-  /** forwarded = 经 a2a 从别的机器转进来的 —— 不进放行规则(只认本机主人的会话)。 */
-  open(req: CliPermissionRequest, opts?: { forwarded?: boolean; ownerHook?: boolean }): Promise<CliPermissionOpen>
+  /** 转来的请求不进本机放行规则。owner 由接入处按通道和认证身份填写。 */
+  open(req: CliPermissionRequest, opts?: { forwarded?: boolean; ownerHook?: boolean; owner?: string }): Promise<CliPermissionOpen>
   status(hash: string): CliPermissionStatus
   /** 等到状态离开 pending 或 maxMs 到点;返回当时的状态。 */
-  wait(hash: string, maxMs: number): Promise<CliPermissionStatus>
+  wait(hash: string, maxMs: number, owner?: string): Promise<CliPermissionStatus>
   /**
    * 这条会话现在挂着的、由本中继开出去的待批码(还在 pending)。没有 ⇒ null —— 主人在场时
    * 留给终端自己问(owner_present)、或这只手把请求转给了脑,都没有码,手机上也就拍不了。
@@ -104,11 +104,11 @@ export interface CliPermissionRelay {
   /** Hook 已经退出这次请求。 */
   expire(hash: string): void
   /** 这条会话还挂着的码全部以 timeout 落定(会话又有了事件 ⇒ 终端已经自己答过)。 */
-  expireSession(sessionId: string): void
+  expireSession(sessionId: string, owner?: string): void
   dispose(): void
 }
 
-interface Entry { sessionId: string; status: CliPermissionStatus; rememberRule?: string; waiters: (() => void)[]; polling: number; lastPollAt: number; timer?: ReturnType<typeof setTimeout>; retain?: ReturnType<typeof setTimeout> }
+interface Entry { sessionId: string; owner?: string; status: CliPermissionStatus; rememberRule?: string; waiters: (() => void)[]; polling: number; lastPollAt: number; timer?: ReturnType<typeof setTimeout>; retain?: ReturnType<typeof setTimeout> }
 
 /** 5 位小写字母数字 —— PERMISSION_REPLY_RE 只认恰好 5 位。 */
 export function newPermissionHash(): string {
@@ -168,7 +168,7 @@ export function makeCliPermissionRelay(deps: CliPermissionRelayDeps): CliPermiss
       try { deps.onAsked?.(req) } catch { /* 登记处出错不影响中继 */ }
       let hash = newPermissionHash()
       while (entries.has(hash)) hash = newPermissionHash()
-      const entry: Entry = { sessionId: req.session_id, status: 'pending', waiters: [], polling: 0, lastPollAt: received }
+      const entry: Entry = { sessionId: req.session_id, owner: opts?.owner, status: 'pending', waiters: [], polling: 0, lastPollAt: received }
       entries.set(hash, entry)
       entry.timer = setTimeout(() => expire(hash), Math.max(0, expiresAt - Date.now()))
       entry.timer.unref?.()
@@ -233,9 +233,9 @@ export function makeCliPermissionRelay(deps: CliPermissionRelayDeps): CliPermiss
     status(hash) {
       return entries.get(hash)?.status ?? 'unknown'
     },
-    wait(hash, maxMs) {
+    wait(hash, maxMs, owner) {
       const e = entries.get(hash)
-      if (!e) return Promise.resolve('unknown')
+      if (!e || e.owner !== owner) return Promise.resolve('unknown')
       if (e.status !== 'pending') return Promise.resolve(e.status)
       e.polling++
       e.lastPollAt = Date.now()
@@ -258,10 +258,10 @@ export function makeCliPermissionRelay(deps: CliPermissionRelayDeps): CliPermiss
     },
     rememberRule(hash) { const e = entries.get(hash); return e?.status === 'pending' ? e.rememberRule : undefined },
     expire,
-    expireSession(sessionId) {
+    expireSession(sessionId, owner) {
       // 这条会话又有了动静(Stop / 新 prompt / 结束):终端那头已经自己答过了,
       // 还挂着的码作废 —— 否则手机点「允许」会回 ok,其实没人在等(评审 10-15 #5)。
-      for (const [h, e] of entries) if (e.sessionId === sessionId && e.status === 'pending') expire(h)
+      for (const [h, e] of entries) if (e.sessionId === sessionId && e.owner === owner && e.status === 'pending') expire(h)
     },
     dispose() {
       for (const e of entries.values()) { clearTimeout(e.timer); if (e.retain) clearTimeout(e.retain); for (const w of e.waiters) w() }

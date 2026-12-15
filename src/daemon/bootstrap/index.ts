@@ -201,6 +201,8 @@ type BootCore = Awaited<ReturnType<typeof bootCore>>
  * ilink、CC 开口那道门 ……),所以给的是一个函数;`outer` 是它算 deps 要用到的外面模块(needs / lazy)。
  */
 export function bootstrapModules(outer: { needs?: readonly string[]; lazy?: readonly string[]; deps: (ctx: ModuleCtx) => BootstrapDeps }): DaemonModule[] {
+  // 只配了手时 yi 模块照旧不提供主脑。终端借用这只手的连接，重连也由它管。
+  let yiCli: Bootstrap['yiCli']
   const base = (c: { get<T>(n: string): T }) => c.get<BootBase>('boot-base')
   const core = (c: { get<T>(n: string): T }) => c.get<BootCore>('boot-core')
   // 生产里(bootstrap/module.ts)外面这一层 needs internal-api;只有这一组的测试容器(buildBootstrap)里没有。
@@ -330,18 +332,11 @@ export function bootstrapModules(outer: { needs?: readonly string[]; lazy?: read
       a2aRegistry: core(up).a2aRegistry,
       dispatchDelegate: core(up).dispatchDelegate,
       stateDir: base(up).deps.stateDir,
-      startRelayHandClient: (opts) => createYiResilientHandClient({
-        handId: opts.handId,
-        authToken: opts.authToken,
-        capabilities: opts.capabilities,
-        ...(opts.seats ? { seats: opts.seats } : {}),
-        ...(opts.platform ? { platform: opts.platform } : {}),
-        ...(opts.outboxStore ? { outboxStore: opts.outboxStore } : {}),
-        onExec: opts.onExec,
-        ...(opts.directUrl ? { directUrl: opts.directUrl } : {}),
-        relay: opts.relay,
-        log: opts.log,
-      }),
+      startRelayHandClient: opts => {
+        const client = createYiResilientHandClient(opts)
+        yiCli = client.hand.cli
+        return client
+      },
     })),
     {
       name: 'bootstrap',
@@ -354,6 +349,7 @@ export function bootstrapModules(outer: { needs?: readonly string[]; lazy?: read
         a2a: ctx.maybe<A2aServerWiring>('a2a-server'),
         pairing: ctx.maybe<PairingEngine>('pairing') ?? undefined,
         yiHub: ctx.maybe<YiHub | undefined>('yi') ?? undefined,
+        yiCli,
       }),
     } satisfies DaemonModule<Bootstrap>,
   ]
@@ -366,6 +362,7 @@ function assemble(b: BootBase, c: BootCore, opt: {
   a2a: A2aServerWiring | null
   pairing: PairingEngine | undefined
   yiHub: YiHub | undefined
+  yiCli: Bootstrap['yiCli']
 }): Bootstrap {
   const a2aDeps = opt.a2a?.a2aDeps
   const marker = opt.selfRestart?.marker ?? null
@@ -393,6 +390,7 @@ function assemble(b: BootBase, c: BootCore, opt: {
     ...(a2aDeps ? { a2aDeps } : {}),
     a2aServer: opt.a2a?.a2aServer ?? null,
     yiHub: opt.yiHub,
+    ...(opt.yiCli ? { yiCli: opt.yiCli } : {}),
     agentConfig: b.configuredAgent,
     sendAssistantText: c.sendAssistantText,
     selfId: b.selfId,

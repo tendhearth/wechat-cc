@@ -62,11 +62,11 @@ export function attachYiHandStream(hub: YiHub, handId: string, stream: YiFrameSt
       }
       attached = true
       hub.attach(handId, send)
-      send(buildResponse(msg.id, { sessionId: `s_${handId}` }))
+      send(buildResponse(msg.id, { sessionId: `s_${handId}`, cli: true }))
       hub.reconcileHand(handId, parseReconcileInfo(msg.params))
       return
     }
-    hub.onMessage(handId, raw)
+    hub.onMessage(handId, raw, send)
   })
   stream.onClose(() => {
     if (closed) return
@@ -132,6 +132,11 @@ function runHandOverStream(hand: YiHand, stream: YiFrameStream, via: YiTransport
     resolveClosed()
   }
   stream.onMessage((raw) => {
+    // 旧连接的握手和权限答复不能给新连接用。断线前已发出的交办和确认仍照常收。
+    if (liveSend.get(hand) !== send) {
+      const { kind } = parseMessage(raw)
+      if (kind === 'response' || kind === 'error') return
+    }
     void hand.onMessage(raw).then((frames) => {
       const out = liveSend.get(hand)
       if (out) for (const f of frames) out(f)
@@ -139,7 +144,8 @@ function runHandOverStream(hand: YiHand, stream: YiFrameStream, via: YiTransport
   })
   stream.onClose(markClosed)
   liveSend.set(hand, send)
-  hand.setOutbound(send)
+  // 让手知道写入失败，权限请求就能立刻退回终端。交办进度在手里照旧尽力发送。
+  hand.setOutbound(raw => stream.send(raw), via)
   send(hand.helloFrame())
   return {
     via,

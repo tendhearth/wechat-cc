@@ -23,9 +23,9 @@ export interface A2AClientOpts {
 export function createA2AClient(opts: A2AClientOpts = {}): A2AClient {
   const timeoutMs = opts.timeoutMs ?? 10_000
 
-  async function withTimeout<T>(p: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  async function withTimeout<T>(p: (signal: AbortSignal) => Promise<T>, ms = timeoutMs): Promise<T> {
     const ac = new AbortController()
-    const t = setTimeout(() => ac.abort(new Error('timeout')), timeoutMs)
+    const t = setTimeout(() => ac.abort(new Error('timeout')), ms)
     try { return await p(ac.signal) }
     finally { clearTimeout(t) }
   }
@@ -46,7 +46,7 @@ export function createA2AClient(opts: A2AClientOpts = {}): A2AClient {
       })
     },
 
-    async send({ url, bearer, body }) {
+    async send({ url, bearer, body, timeoutMs }) {
       try {
         return await withTimeout(async (signal) => {
           const res = await fetch(url, {
@@ -68,7 +68,7 @@ export function createA2AClient(opts: A2AClientOpts = {}): A2AClient {
             return { ok: false, http_status: res.status, response, error: `http_${res.status}` }
           }
           return { ok: true, http_status: res.status, response }
-        })
+        }, timeoutMs)
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }

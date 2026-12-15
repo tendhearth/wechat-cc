@@ -24,6 +24,8 @@ export interface SendRequest {
   url: string
   bearer: string
   body: unknown
+  /** 只有长轮询需要单独指定这一趟等多久。 */
+  timeoutMs?: number
 }
 
 export interface SendResult {
