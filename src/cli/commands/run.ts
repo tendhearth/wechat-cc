@@ -26,6 +26,7 @@ import { defineCommand } from 'citty'
 export const runCmd = defineCommand({
   meta: { name: 'run', description: 'Start the daemon (foreground). --dangerously skips permission prompts.' },
   args: {
+    'hand-only': { type: 'boolean', description: '只当手，不接管微信，也不自动升级执行者命令行（除非配置里明确打开）' },
     dangerously: { type: 'boolean', description: 'Skip permission prompts (matches claude --dangerously-skip-permissions)' },
     // Legacy v0.x flags. Kept declared so citty doesn't reject them; warned
     // in run() to nudge users toward the new daemon model. Without these
@@ -52,7 +53,7 @@ export const runCmd = defineCommand({
       process.argv.push('--dangerously')
     }
     const { main: runDaemon } = await import('../../daemon/main.ts')
-    await runDaemon()
+    await runDaemon({ handOnly: !!args['hand-only'] })
     // main() returns after attaching signal handlers; the daemon's lifecycle
     // (HTTP server, polling intervals) keeps the event loop alive. Block here
     // so cli.ts's caller doesn't see a premature resolve.

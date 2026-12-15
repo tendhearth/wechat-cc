@@ -1,0 +1,12 @@
+[
+  ["普通目录", "<dict><key>WECHAT_STATE_DIR</key><string>/tmp/手</string></dict>", "/tmp/手"],
+  ["空白和五种转义只解一次", "<key> WECHAT_STATE_DIR </key>\n  <string>/tmp/A &amp; &lt;&gt;&quot;&apos;&amp;lt;</string>", "/tmp/A & <>\"'&lt;"],
+  ["保留目录名末尾的空格", "<key>WECHAT_STATE_DIR</key><string>/tmp/手 </string>", "/tmp/手 "],
+  ["转义没写完", "<key>WECHAT_STATE_DIR</key><string>/tmp/A&amp</string>", null],
+  ["空值", "<key>WECHAT_STATE_DIR</key><string></string>", null],
+  ["没有这个键", "<key>PATH</key><string>/tmp/别处</string>", null],
+  ["字符串没写完", "<key>WECHAT_STATE_DIR</key><string>/tmp/手", null],
+  ["不能串到下一个键", "<key>WECHAT_STATE_DIR</key><true/><key>PATH</key><string>/tmp/别处</string>", null],
+  ["标签嵌错", "<key>WECHAT_STATE_DIR</key><string>/tmp/手<key>PATH</key><string>/tmp/别处</string>", null],
+  ["相对路径", "<key>WECHAT_STATE_DIR</key><string>手</string>", null]
+]

@@ -1,8 +1,7 @@
 // Existing permission/event relay, loaded only after the native startup path is excluded.
-import { STATE_DIR } from '../lib/config'
 import type { HookSource } from './hook'
 
-export async function relayHookPayload(source: HookSource, parsed: unknown): Promise<void> {
+export async function relayHookPayload(source: HookSource, parsed: unknown, stateDir: string): Promise<void> {
   const { normalizeHookPayload, postCliEvent, parsePermissionRequest, relayPermission, permissionDecisionOutput, withMachineContext, withTerminalLocation, cursorPermissionOutput, cursorEventOutput, withCursorStopText } = await import('./hook')
   const debug = process.env['WECHAT_CC_HOOK_DEBUG'] === '1'
   try {
@@ -13,11 +12,11 @@ export async function relayHookPayload(source: HookSource, parsed: unknown): Pro
     const perm = parsePermissionRequest(source, parsed)
     if (perm) {
       const located = await withTerminalLocation(perm)
-      const r = await relayPermission(STATE_DIR, await withMachineContext(located))
+      const r = await relayPermission(stateDir, await withMachineContext(located))
       if (debug) console.error(`hook: permission ${JSON.stringify(r)}`)
       if (source === 'cursor') process.stdout.write(cursorPermissionOutput(r.decision) + '\n')
       if (r.decision) { if (source !== 'cursor') process.stdout.write(permissionDecisionOutput(r.decision) + '\n'); return }
-      await postCliEvent(STATE_DIR, await withMachineContext({ source, machine: located.machine, terminal: located.terminal, kind: 'permission' as const, session_id: perm.session_id, cwd: perm.cwd, text: perm.summary ? `${perm.tool_name}: ${perm.summary}` : perm.tool_name }))
+      await postCliEvent(stateDir, await withMachineContext({ source, machine: located.machine, terminal: located.terminal, kind: 'permission' as const, session_id: perm.session_id, cwd: perm.cwd, text: perm.summary ? `${perm.tool_name}: ${perm.summary}` : perm.tool_name }))
       return
     }
     // Cursor 的其余事件先回放行,再报 daemon(不让主人的提交卡在 daemon 上)。
@@ -26,7 +25,7 @@ export async function relayHookPayload(source: HookSource, parsed: unknown): Pro
     if (!norm) { if (debug) console.error('hook: event ignored'); return }
     const ev = await withTerminalLocation(withCursorStopText(norm))
     // prompt / session_end 不用探空闲(它们本身就说明有人在);stop / permission 要。
-    const r = await postCliEvent(STATE_DIR, ev.kind === 'stop' || ev.kind === 'permission' ? await withMachineContext(ev) : ev)
+    const r = await postCliEvent(stateDir, ev.kind === 'stop' || ev.kind === 'permission' ? await withMachineContext(ev) : ev)
     if (debug) console.error(`hook: ${JSON.stringify(r)}`)
   } catch (err) {
     if (debug) console.error(`hook: ${err instanceof Error ? err.message : String(err)}`)

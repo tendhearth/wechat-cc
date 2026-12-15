@@ -3,6 +3,7 @@ import { homedir, platform, userInfo } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { findOnPath } from '../lib/util'
+import { launchAgentPath } from './service-state'
 import { SUPERVISED_ENV } from '../domain/supervised-env'
 
 export type ServicePlatform = 'darwin' | 'win32' | 'linux'
@@ -11,6 +12,8 @@ export type ServiceKind = 'launchagent' | 'scheduled-task' | 'systemd-user'
 export interface ServicePlanInput {
   platform?: NodeJS.Platform
   homeDir?: string
+  stateDir?: string
+  handOnly?: boolean
   cwd: string
   bunPath?: string
   // Path to a self-contained wechat-cc binary (produced by `bun build
@@ -75,8 +78,9 @@ export function buildServicePlan(input: ServicePlanInput): ServicePlan {
     // Windows test harness (CI cross-platform sweep). The darwin plist path
     // is consumed by launchctl on macOS and must be POSIX regardless of where
     // buildServicePlan() runs.
-    const serviceFile = posix.join(homeDir, 'Library', 'LaunchAgents', 'com.wechat-cc.daemon.plist')
-    const logDir = posix.join(homeDir, '.claude', 'channels', 'wechat')
+    if (input.handOnly) runArgs.push('--hand-only')
+    const serviceFile = launchAgentPath(homeDir)
+    const logDir = input.stateDir ?? posix.join(homeDir, '.claude', 'channels', 'wechat')
     const gui = `gui/${input.uid ?? (typeof process.getuid === 'function' ? process.getuid() : 501)}`
     // autoStart=false: bootstrap+enable+kickstart still runs the daemon now
     // (user clicked "install AND start"), but plist omits RunAtLoad+KeepAlive
@@ -85,7 +89,7 @@ export function buildServicePlan(input: ServicePlanInput): ServicePlan {
       kind: 'launchagent',
       serviceName,
       serviceFile,
-      fileContent: launchAgentPlist({ bunPath, binaryPath, appBinaryPath: input.appBinaryPath, cwd: input.cwd, runArgs, runAtLoad: autoStart, logDir, bundledPluginsDir }),
+      fileContent: launchAgentPlist({ bunPath, binaryPath, appBinaryPath: input.appBinaryPath, cwd: input.cwd, runArgs, runAtLoad: autoStart, logDir, stateDir: input.stateDir, bundledPluginsDir }),
       installCommands: [['launchctl', 'bootstrap', gui, serviceFile], ['launchctl', 'enable', `${gui}/com.wechat-cc.daemon`], ['launchctl', 'kickstart', '-k', `${gui}/com.wechat-cc.daemon`]],
       startCommands: [['launchctl', 'kickstart', '-k', `${gui}/com.wechat-cc.daemon`]],
       stopCommands: [['launchctl', 'bootout', gui, serviceFile]],
@@ -438,7 +442,7 @@ function tryRunCommands(commands: string[][]): { ok: true } | { ok: false; exitC
  */
 export const DESKTOP_APP_BUNDLE_ID = 'com.tendhearth.wechat-cc'
 
-function launchAgentPlist(opts: { bunPath: string; binaryPath?: string; appBinaryPath?: string; cwd: string; runArgs: string[]; runAtLoad: boolean; logDir: string; bundledPluginsDir?: string }): string {
+function launchAgentPlist(opts: { bunPath: string; binaryPath?: string; appBinaryPath?: string; cwd: string; runArgs: string[]; runAtLoad: boolean; logDir: string; stateDir?: string; bundledPluginsDir?: string }): string {
   // 优先级:app 主二进制(--daemon)> sidecar > bun + cli.ts(开发模式)。
   const argv = opts.appBinaryPath
     ? [opts.appBinaryPath, '--daemon', ...opts.runArgs]
@@ -470,6 +474,7 @@ function launchAgentPlist(opts: { bunPath: string; binaryPath?: string; appBinar
   // available: a daemon that exits cleanly with no supervisor stays dead, and
   // by design says nothing about it.
   const envEntries = [
+    ...(opts.stateDir ? [`<key>WECHAT_STATE_DIR</key><string>${escapeXml(opts.stateDir)}</string>`] : []),
     `<key>${SUPERVISED_ENV}</key><string>1</string>`,
     // launchd does not inherit the interactive shell PATH. The compiled
     // daemon's Codex provider still spawns the platform `node` executable,

@@ -653,6 +653,11 @@ async fn run_sidecar(app: &AppHandle, args: Vec<String>) -> Result<String, Strin
         .sidecar(sidecar_name)
         .map_err(|err| format!("failed to resolve wechat-cc-cli sidecar: {err}"))?;
 
+    let sidecar = match daemon_info::sidecar_state_dir() {
+        Some(dir) => sidecar.env("WECHAT_STATE_DIR", dir.to_string_lossy().to_string()),
+        None => sidecar,
+    };
+
     // Point the sidecar at the bundled plugins dir (see bundled_plugins_dir).
     let sidecar = match bundled_plugins_dir(app) {
         Some(dir) => sidecar.env(
@@ -737,7 +742,11 @@ async fn run_dev_bun(root: &std::path::Path, args: Vec<String>) -> Result<String
     let cli = root.join("cli.ts");
     // wait_with_output drains stdout+stderr concurrently and waits — no
     // risk of pipe-buffer deadlock on chatty subcommands.
-    let output = Command::new("bun")
+    let mut command = Command::new("bun");
+    if let Some(dir) = daemon_info::sidecar_state_dir() {
+        command.env("WECHAT_STATE_DIR", dir);
+    }
+    let output = command
         .arg(cli)
         .args(&args)
         .current_dir(root)

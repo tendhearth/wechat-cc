@@ -2399,7 +2399,7 @@ Usage:
   wechat-cc speech <backfill|audit> [--db PATH] [--days 7] [--json]
   wechat-cc setup [--qr-json] Scan QR + bind a WeChat bot
   wechat-cc setup-poll --qrcode TOKEN [--base-url URL] [--json]
-  wechat-cc run [--dangerously]   Start the daemon (foreground)
+  wechat-cc run [--dangerously] [--hand-only]   Start the daemon (foreground)
                         --dangerously: skip permission prompts
                         (matches claude --dangerously-skip-permissions)
   wechat-cc install [--user]   Register the MCP plugin entry for claude
@@ -2419,6 +2419,7 @@ Usage:
   wechat-cc permissions status [--json]   现在有哪些系统权限(只查,从不弹框)
   wechat-cc setup-status [--json]  Machine-readable setup status for desktop UI
   wechat-cc service <status|install|start|stop|uninstall> [--json] [--unattended true|false] [--auto-start true|false]
+                        安装手时可加 --state-dir <绝对路径> --hand-only（仅 macOS）
                         --unattended: persist into agent-config and re-write plist.
                                       Idempotent: install replaces any existing daemon.
                         --auto-start: register for boot/login auto-start
@@ -2741,6 +2742,7 @@ USAGE wechat-cc run [OPTIONS]
 
 OPTIONS
 
+                --hand-only    只当手，不接管微信，也不自动升级执行者命令行（除非配置里明确打开）                                      
               --dangerously    Skip permission prompts (matches claude --dangerously-skip-permissions)
                     --fresh    Legacy v0.x flag (ignored)                                             
                  --continue    Legacy v0.x flag (ignored)                                             
@@ -3054,6 +3056,8 @@ ARGUMENTS
 OPTIONS
 
                      --json    JSON envelope                                                                                                                         
+    --state-dir=<state_dir>    安装时指定手的状态目录，限 macOS 绝对路径，须同时给 --hand-only                                                                                             
+                --hand-only    安装时限定后台只当手，不接管微信                                                                                                                      
   --unattended=<unattended>    true | false | yes | no | on | off — persist into agent-config (omit to leave unchanged)                                              
   --auto-start=<auto_start>    true | false | yes | no | on | off — register for boot/login auto-start                                                               
                 --no-reload    repair: rewrite the LaunchAgent file but do not bootout/bootstrap it                                                                  

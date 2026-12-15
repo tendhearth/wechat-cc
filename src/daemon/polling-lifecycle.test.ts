@@ -252,3 +252,30 @@ describe('registerPolling', () => {
     }
   }, 5000)
 })
+
+it('只当手时，开机、重新扫到账号、直接加账号都不起微信轮询', async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'cc-hand-poll-'))
+  const account = { id: 'bot', botId: 'bot', userId: 'id', baseUrl: '', token: '测试', syncBuf: '' }
+  const getUpdates = vi.fn(async () => {
+    await new Promise(resolve => setTimeout(resolve, 20))
+    return { updates: [] }
+  })
+  const lc = registerPolling({
+    stateDir, handOnly: true, accounts: [account], ilink: { getUpdates },
+    parse: () => [], resolveUserName: () => undefined, log: () => {}, runPipeline: async () => {},
+  })
+  try {
+    const dir = join(stateDir, 'accounts', '后来')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'account.json'), JSON.stringify({ ...account, botId: '后来' }))
+    writeFileSync(join(dir, 'token'), '测试')
+    await lc.reconcile()
+    lc.addAccount({ ...account, id: '新绑' })
+    expect(lc.running()).toEqual([])
+    expect(lc.bootSummary()).toEqual({ eligible: 0, started: 0 })
+    expect(getUpdates).not.toHaveBeenCalled()
+  } finally {
+    await lc.stop()
+    rmSync(stateDir, { recursive: true, force: true })
+  }
+})

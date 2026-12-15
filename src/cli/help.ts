@@ -7,7 +7,7 @@ Usage:
   wechat-cc speech <backfill|audit> [--db PATH] [--days 7] [--json]
   wechat-cc setup [--qr-json] Scan QR + bind a WeChat bot
   wechat-cc setup-poll --qrcode TOKEN [--base-url URL] [--json]
-  wechat-cc run [--dangerously]   Start the daemon (foreground)
+  wechat-cc run [--dangerously] [--hand-only]   Start the daemon (foreground)
                         --dangerously: skip permission prompts
                         (matches claude --dangerously-skip-permissions)
   wechat-cc install [--user]   Register the MCP plugin entry for claude
@@ -27,6 +27,7 @@ Usage:
   wechat-cc permissions status [--json]   现在有哪些系统权限(只查,从不弹框)
   wechat-cc setup-status [--json]  Machine-readable setup status for desktop UI
   wechat-cc service <status|install|start|stop|uninstall> [--json] [--unattended true|false] [--auto-start true|false]
+                        安装手时可加 --state-dir <绝对路径> --hand-only（仅 macOS）
                         --unattended: persist into agent-config and re-write plist.
                                       Idempotent: install replaces any existing daemon.
                         --auto-start: register for boot/login auto-start
