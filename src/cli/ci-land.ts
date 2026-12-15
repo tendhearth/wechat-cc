@@ -55,6 +55,8 @@ export interface CiLandOpts {
   parentOld?: string
   /** target 开着合并队列:进队列、等合,不要求跟 target 同步、不要求 PR 上三平台(见文件头)。 */
   queue?: boolean
+  /** PR 重跑失败作业和合并队列重排共用,整串缺省最多 3 次,0 关闭。 */
+  requeueUnclaimed?: number
 }
 
 /** 0 全部合完 / 1 CI 红 / 2 前提不满足或 gh 出错 / 3 head 或 dev 被人动过 / 4 rebase 冲突 / 5 等超时。 */
@@ -183,6 +185,23 @@ const GATE_CHECK = 'ci · gate'
 const QUEUE_ENTER_GRACE_MS = 3 * 60_000
 const QUEUE_POLL_MS = 60_000
 
+interface RunJob { name: string; conclusion: string | null; steps?: unknown[] | null }
+
+/** 只判已经结束的一轮。gate 跟着红不算,但只有 gate 红也不能重试。 */
+export function classifyRunJobs(jobs: readonly RunJob[]): 'green' | 'unclaimed' | 'red' {
+  if (!Array.isArray(jobs) || !jobs.length) return 'red'
+  let unclaimed = false
+  let gateRed = false
+  for (const job of jobs) {
+    if (typeof job?.name !== 'string' || !job.name) return 'red'
+    if (job.conclusion === 'success' || job.conclusion === 'skipped') continue
+    if (job.name === GATE_CHECK) { gateRed = true; continue }
+    if (job.conclusion !== 'cancelled' || !Array.isArray(job.steps) || job.steps.length !== 0) return 'red'
+    unclaimed = true
+  }
+  return unclaimed ? 'unclaimed' : gateRed ? 'red' : 'green'
+}
+
 export interface QueueState { state: string; headRefOid: string; isInMergeQueue: boolean; autoMerge: boolean; mergeCommit?: string; baseRefName?: string; gate?: string }
 
 /**
@@ -310,6 +329,7 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
     return done(CI_LAND_EXIT.landed, `预演:${resume}会等 #${topLayer.number} 的 CI(至少 ${minChecks} 条非 skipped 全绿),然后从下往上合 ${stack.length} 层`)
   }
 
+  const reopenedAt = new Map<number, number>()
   /**
    * 把第 i 层放到 `onto` 上(缺省 dev):rebase --onto(起点 = 下层旧 head;最下层叠在已合 PR 上时自己找)→ install + tsc
    * → 带租约推 → 放到 dev 上时改 base。回新 head;停下来就回结果。
@@ -351,6 +371,7 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
       // 推送那一轮可能还是按旧 base 跑的,改 base 本身又不触发新一轮(pull_request 缺省不含 edited)⇒ 关了再开,
       // 让 ci · gate 对着「这个 head + dev」跑一遍,--auto 等的就是它。先推后改 base:推失败时 base 没动,重跑照旧能接上(#1119 复审)。
       const closed = (await net(() => gh('pr', 'close', String(layer.number)))).code === 0
+      reopenedAt.set(layer.number, deps.now())
       const reopened = closed && (await net(() => gh('pr', 'reopen', String(layer.number)))).code === 0
       if (!reopened) return fail(CI_LAND_EXIT.precondition, `#${layer.number} 改 base 后重触发 CI 没成${closed ? '(关了没开回来,PR 现在是关着的:gh pr reopen ' + layer.number + ')' : ''}:重跑 ci land ${opts.top} 接着来`)
     }
@@ -381,6 +402,55 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
     deps.log(`接着来:整串已重新放到 ${target} 上(${stack.map(l => `#${l.number}@${l.oldHead.slice(0, 8)}`).join(' → ')}),等 #${stack[stack.length - 1]!.number} 的新 CI`)
   }
   const pinnedTop = stack[stack.length - 1]!.oldHead
+
+  const cap = opts.requeueUnclaimed ?? 3
+  let retries = 0
+  // 重跑 PR 沿用 run ID,重排队列换一个 ID。GitHub 还挂着旧结果时,同一轮不能重试两次。
+  const retried = new Map<number, number>()
+  type RunRow = { databaseId: number; headBranch: string; workflowName: string; createdAt: string }
+  type RunView = { status: string; attempt: number; jobs: RunJob[] }
+  // 没跑完就回外层接着等,照旧查 head、base 和总期限。查不到、认不准都走原来的报红。
+  const retryUnclaimed = (layer: Layer, head: string, queueSince?: number): 'red' | 'wait' | 'requeue' | CiLandResult => {
+    if (!cap) return 'red'
+    const queue = queueSince !== undefined
+    const rows = ghJson<RunRow[]>('run', 'list', ...(queue
+      ? ['--event', 'merge_group', '--limit', '100']
+      : ['--event', 'pull_request', '--commit', head, '--limit', '10']),
+      '--json', 'databaseId,headBranch,workflowName,createdAt')
+    if (!Array.isArray(rows)) return 'red'
+    const prefix = `gh-readonly-queue/${target}/pr-${layer.number}-`
+    const matches = rows.filter(r => {
+      if (r?.workflowName !== 'CI' || typeof r.headBranch !== 'string') return false
+      if (!queue) return r.headBranch === layer.headRefName
+      return r.headBranch.startsWith(prefix) && /^[0-9a-f]+$/i.test(r.headBranch.slice(prefix.length))
+    })
+    const row = matches.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.databaseId - a.databaseId)[0]
+    if (!row || !Number.isSafeInteger(row.databaseId) || row.databaseId <= 0) return 'red'
+    // 刚排队或改了 base 后刚关了再开,不能拿上一次的红来重试。GitHub 的时间只到秒。
+    const since = queueSince ?? reopenedAt.get(layer.number) ?? 0
+    const created = Date.parse(row.createdAt)
+    if (!Number.isFinite(created) || created < Math.floor(since / 1000) * 1000) return 'red'
+    const id = row.databaseId
+    const previous = retried.get(id)
+    if (queue && previous !== undefined) return 'red'
+    const view = ghJson<RunView>('run', 'view', String(id), '--json', 'status,attempt,jobs')
+    if (!view?.status) return 'red'
+    if (view.status !== 'completed') return 'wait'
+    if (!Number.isSafeInteger(view.attempt) || view.attempt < 1) return 'red'
+    if (previous !== undefined && view.attempt <= previous) return 'wait'
+    const verdict = classifyRunJobs(view.jobs)
+    if (verdict === 'green' && previous !== undefined) return 'wait'
+    if (verdict !== 'unclaimed') return 'red'
+    const names = view.jobs.filter(j => j.name !== GATE_CHECK && j.conclusion === 'cancelled').map(j => j.name).join('、')
+    if (retries >= cap) return done(CI_LAND_EXIT.red, `#${layer.number} 这次合入共 ${retries + 1} 次没人接单(${names}),不是测试红。已自动重试 ${retries} 次,到上限了`)
+    retried.set(id, view.attempt)
+    retries++
+    deps.log(`#${layer.number} ${names} 没人接单,一步都没跑,${queue ? '重新排队' : '只重跑失败作业'}(${retries}/${cap})`)
+    if (queue) return 'requeue'
+    const rerun = gh('run', 'rerun', String(id), '--failed')
+    if (rerun.code !== 0) return done(CI_LAND_EXIT.precondition, `#${layer.number} 重跑失败作业没成:${lastLine(rerun)}`)
+    return 'wait'
+  }
 
   /** 队列那条路:从下往上,每层 `--auto` 进队列、等它合;上层先放到 dev 上再进。 */
   const queueState = (n: number): QueueState | null => {
@@ -418,11 +488,17 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
       // 已经在队列里 / 已开自动合并(上一次回应丢了、或上一次等超时了)⇒ 直接接着等,不再请求一次(gh 会报 already in queue)。
       const before = queueState(layer.number)
       const active = (q: QueueState | null) => !!q && q.headRefOid === head && (q.state === 'MERGED' || q.isInMergeQueue || q.autoMerge)
-      if (!active(before)) {
+      let queueSince = 0
+      const enqueue = async (): Promise<CiLandResult | undefined> => {
+        queueSince = deps.now()
         const enq = await net(() => gh('pr', 'merge', String(layer.number), '--auto', '--match-head-commit', head))
         if (enq.code !== 0 && !active(queueState(layer.number))) {
           return done(CI_LAND_EXIT.moved, `#${layer.number} 进不了合并队列:${lastLine(enq)}(重跑 ci land ${opts.top} 接着来)`)
         }
+      }
+      if (!active(before)) {
+        const error = await enqueue()
+        if (error) return error
         deps.log(`#${layer.number} 已排进 ${target} 的合并队列(PR 自己的检查过了就进),等它合`)
       } else deps.log(`#${layer.number} 已经在队列里 / 开着自动合并,接着等`)
       let lastActive = deps.now()
@@ -448,6 +524,18 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
         if (v === 'moved') return done(CI_LAND_EXIT.moved, q.headRefOid !== head
           ? `#${layer.number} 的 head 不是钉住的那一版(${head.slice(0, 8)} → ${q.headRefOid.slice(0, 8)})${q.state === 'MERGED' ? ',而且已经被合进去了 —— 合进去的不是这次看过的版本,人看一眼' : ':没看过的版本不合,重新跑一次'}`
           : `#${layer.number} 的 base 变成了 ${q.baseRefName}(不是 ${target}):重新跑一次`)
+        // gate_red 是自动合并等的 PR 自己那一轮。被踢出队列才看 merge_group。
+        if (q.state === 'OPEN' && (v === 'dequeued' || v === 'gate_red')) {
+          const action = retryUnclaimed(layer, head, v === 'dequeued' ? queueSince : undefined)
+          if (typeof action !== 'string') return action
+          if (action === 'requeue') {
+            const error = await enqueue()
+            if (error) return error
+            lastActive = deps.now()
+            continue
+          }
+          if (action === 'wait') { await deps.sleep(QUEUE_POLL_MS); continue }
+        }
         if (v === 'dequeued') return done(CI_LAND_EXIT.red, `#${layer.number} 离开了合并队列却没合:多半是队列那一轮(三平台)红了,也可能和排在前面的冲突、或被人移出。看 gh pr view ${layer.number} 的时间线和 Actions 里 merge_group 那一轮`)
         // 叠起来的上层刚关了再开:新一轮 gate 还没上报时读到的可能是旧 base 那一轮的红 ⇒ 这一层不提前判红,交给队列 / 超时。
         if (v === 'gate_red' && i === 0) return done(CI_LAND_EXIT.red, `#${layer.number} 自己的 ${GATE_CHECK} 红了(${q.gate}):进不了队列。自动合并还开着,修好推上去会自己进;不要了就 gh pr merge ${layer.number} --disable-auto。看是不是 flake:wechat-cc ci triage --sha ${head}`)
@@ -497,7 +585,15 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
         verdict = { kind: 'too_few', counted: verdict.counted }
       }
     }
-    if (verdict.kind === 'red') return done(CI_LAND_EXIT.red, `#${topLayer.number} 的 CI 红了:${verdict.failed.join('、')}(看是不是 flake:wechat-cc ci triage --sha ${pinnedTop})`)
+    if (verdict.kind === 'red') {
+      // rollup 里还有别的工作流。哪怕 CI 没人接单,也不能带着别的红重跑。
+      const others = latestRuns(v.statusCheckRollup ?? []).filter(c =>
+        !c.status || (c.workflowName && c.workflowName !== 'CI') || (c.name !== GATE_CHECK && c.conclusion !== 'CANCELLED'))
+      const action = judgeRollup(others, 0).kind === 'red' ? 'red' : retryUnclaimed(topLayer, pinnedTop)
+      if (typeof action !== 'string') return action
+      if (action === 'wait') { await deps.sleep(QUEUE_POLL_MS); continue }
+      return done(CI_LAND_EXIT.red, `#${topLayer.number} 的 CI 红了:${verdict.failed.join('、')}(看是不是 flake:wechat-cc ci triage --sha ${pinnedTop})`)
+    }
     if (verdict.kind === 'green') { deps.log(`#${topLayer.number} 的 CI 绿了(${verdict.counted} 条)`); break }
     const sig = JSON.stringify(v.statusCheckRollup ?? [])
     if (sig !== lastSig) { lastSig = sig; sigSince = deps.now() }
