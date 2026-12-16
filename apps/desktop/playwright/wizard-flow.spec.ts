@@ -11,6 +11,25 @@ async function boot(page:any,shim:any,shimUrl:string,doctor=report()){
   await page.goto(shimUrl)
   await page.waitForFunction(()=>document.documentElement.dataset.mode==='wizard')
 }
+test('已装服务的手直接进主界面，不取微信二维码', async ({ page, shim, shimUrl }) => {
+  await shim.invoke('demo.seed')
+  await shim.invoke('mock.doctor', { report: {
+    ...report({ service: { installed: true, kind: 'launchagent' } }), hand: { brain: 'id' },
+  } })
+  let scans = 0
+  await page.route('**/__invoke', async route => {
+    const body = route.request().postDataJSON()
+    if (body.command === 'wechat_cli_json' && body.args?.args?.[0] === 'setup') {
+      scans++
+      await route.fulfill({ json: { error: '手不需要扫码' } })
+    } else await route.fallback()
+  })
+  await page.goto(shimUrl)
+  await expect(page.locator('html')).toHaveAttribute('data-mode', 'dashboard')
+  await expect(page.getByText('这台是手，连着主脑', { exact: true })).toBeVisible()
+  expect(scans).toBe(0)
+})
+
 test('first setup reaches AI choice, waits for saving, and keeps the old choice on failure',async({page,shim,shimUrl})=>{
   await boot(page,shim,shimUrl)
   await expect(page.locator('#screen-provider')).toBeVisible()

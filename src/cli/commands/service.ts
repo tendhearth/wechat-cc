@@ -1,20 +1,39 @@
 // 从 cli.ts 逐字搬出(2026-09-27 cli 拆分,spec 2026-09-27-cli-split-design);行为、参数、文案不变。
 import { writeFileAtomic as atomicWrite } from '../../lib/json-file'
 import { defineCommand } from 'citty'
-import { join } from 'node:path'
+import { dirname, join, posix } from 'node:path'
 import { mkdirSync, rmSync, readFileSync, existsSync } from 'node:fs'
-import { dirname } from 'node:path'
-import { homedir, userInfo } from 'node:os'
+import { homedir, platform, userInfo } from 'node:os'
 import { SOURCE_REPO_ROOT } from '../repo-root'
 import { STATE_DIR } from '../../lib/config'
 import { loadAgentConfig, saveAgentConfig } from '../../lib/agent-config'
+import { checkStartup } from '../../lib/startup-check'
 import { appMainBinaryPath, compiledBinaryPath, compiledRepoRoot } from '../../lib/runtime-info'
 import { defaultDoctorDeps, serviceStatus } from '../doctor'
 import { buildServicePlan, installService, reloadService, startService, stopService, uninstallService } from '../service-manager'
+import { plistStateDir, printServiceStateHint, readServicePlist, serviceStateHint } from '../service-state'
 import { parseBoolValue } from '../flags'
 import { ServiceStatusOutput, ServiceInstallOutput, ServiceStartOutput, ServiceStopOutput, ServiceUninstallOutput, ServiceRepairOutput } from '../schema'
 import { runServiceRepair } from '../service-repair'
 import { claudeSettingsPath, codexHooksPath, cursorHooksPath, hookCommandLine, hookStatus, installHooks } from '../hook'
+
+// 重装会先卸载旧服务。趁文件还在，分别保留目录和只当手的约束，别把后台装回旧主脑。
+function installOptions(dir: string | undefined, handOnly: boolean) {
+  if (platform() !== 'darwin') {
+    if (dir !== undefined || handOnly) throw new Error('这个系统暂不支持指定手的服务，只能在 macOS 上安装。')
+    return {}
+  }
+  if (dir !== undefined) {
+    if (!handOnly) throw new Error('--state-dir 必须和 --hand-only 一起用。')
+    if (!posix.isAbsolute(dir)) throw new Error('--state-dir 要用绝对路径。')
+    // 后台会去掉环境变量两头的空白。给这种目录补一个斜杠，保住名字里的空格。
+    return { stateDir: /\s$/.test(dir) ? dir + '/' : dir, handOnly }
+  }
+  const xml = readServicePlist()
+  const args = xml && /<key>\s*ProgramArguments\s*<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(xml)?.[1]
+  return { stateDir: plistStateDir(xml), handOnly: handOnly || /<string>--hand-only<\/string>/.test(args ?? '') }
+}
+
 export const serviceCmd = defineCommand({
   meta: {
     name: 'service',
@@ -28,6 +47,8 @@ export const serviceCmd = defineCommand({
       valueHint: 'status|install|start|stop|uninstall|repair',
     },
     json: { type: 'boolean', description: 'JSON envelope' },
+    'state-dir': { type: 'string', description: '安装时指定手的状态目录，限 macOS 绝对路径，须同时给 --hand-only' },
+    'hand-only': { type: 'boolean', description: '安装时限定后台只当手，不接管微信' },
     // Tri-state strings (parseBoolValue inside run): true / false / undefined.
     // Citty's boolean type can't distinguish "absent" from "explicit false",
     // and service install treats omission as "leave existing config alone".
@@ -44,6 +65,26 @@ export const serviceCmd = defineCommand({
     if (!validActions.includes(action)) {
       console.error(`service action must be one of ${validActions.join(' | ')} (got: ${args.action})`)
       process.exit(2)
+    }
+    const json = Boolean(args.json)
+    const install = action === 'install' ? installOptions(args['state-dir'], !!args['hand-only'])
+      : action === 'repair' ? installOptions(undefined, false) : {}
+    // 修复沿用原服务的目录。写配置和卸载旧服务之前，先确认命令行和后台用的是同一份状态。
+    if ((action === 'install' || action === 'repair') && platform() === 'darwin') {
+      const dir = install.stateDir ?? join(homedir(), '.claude', 'channels', 'wechat')
+      try {
+        // 只在服务另选了目录时核对。服务用默认目录的照旧：桌面的测试替身就是拿临时目录空跑安装的。
+        const hint = install.stateDir
+          && serviceStateHint(STATE_DIR, dir, action === 'install' && args['state-dir'] ? '--state-dir 指定的' : undefined)
+        if (hint) throw new Error(hint)
+        if (action === 'install' && install.handOnly) checkStartup(dir, true)
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err)
+        if (json) console.log(JSON.stringify({ ok: false, error }))
+        else console.error(error)
+        process.exitCode = 1
+        return
+      }
     }
     const unattended = parseBoolValue(args.unattended)
     const autoStart = parseBoolValue(args['auto-start'])
@@ -69,16 +110,19 @@ export const serviceCmd = defineCommand({
     const planCwd = compiledRepoRoot() ?? SOURCE_REPO_ROOT
     const plan = buildServicePlan({
       cwd: planCwd,
+      ...install,
       dangerouslySkipPermissions: config.dangerouslySkipPermissions,
       autoStart: config.autoStart,
       ...(binaryPath ? { binaryPath } : {}),
       ...(appBinaryPath ? { appBinaryPath } : {}),
     })
-    const json = Boolean(args.json)
     if (action === 'status') {
       const status = serviceStatus(defaultDoctorDeps())
       if (json) console.log(JSON.stringify(ServiceStatusOutput.parse({ ...status, plan, agentConfig: config }), null, 2))
-      else console.log(`service: ${status.state}${status.installed ? ' [installed]' : ''}${status.pid ? ` pid=${status.pid}` : ''}`)
+      else {
+        console.log(`service: ${status.state}${status.installed ? ' [installed]' : ''}${status.pid ? ` pid=${status.pid}` : ''}`)
+        printServiceStateHint(STATE_DIR)
+      }
       return
     }
     // WECHAT_CC_DRY_RUN=1 makes install/uninstall/start/stop a no-op (still

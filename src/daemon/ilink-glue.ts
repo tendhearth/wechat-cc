@@ -8,7 +8,7 @@
  * (RFC 02 §8.4). The split is a pure refactor — same public surface,
  * same tests — but gives Task 3 (MCP tool split) cleaner module seams.
  */
-import { readdirSync, readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { WECHAT_PORTS, WECHAT_PERMISSION_INCOMPLETE, type WechatSend, type WechatVoice, type WechatCompanionControls, type WechatAccounts, type WechatContacts, type WechatPages, type WechatPermissions, type WechatLinkStatus, type WechatWorkbenchTransport, type WechatPolling, type WechatReplyRoute } from '../ports/wechat'
 import { isPermissionCardQuote, isSummarizedWorkbenchQuote, parsePermissionReply } from './pending-permissions'
@@ -32,6 +32,7 @@ import type { Db } from '../lib/db'
 import type { ConversationStore } from '../ports/conversation-store'
 import { makeMessagesStore } from '../lib/messages-store'
 import { readJsonFile } from '../lib/read-json-file'
+import { activeAccountIds } from '../lib/dedupe-accounts'
 import { isAdmin } from '../lib/access'
 import { EXPIRED_NOTIFY_TEXT, expiredNoticeRecipients } from './ilink/expired-notice'
 import type { SentMedia } from './companion/media-mirror'
@@ -74,18 +75,11 @@ export const ILINK_PORTS = {
 }
 
 export async function loadAllAccounts(stateDir: string): Promise<Account[]> {
-  const dir = join(stateDir, 'accounts')
-  if (!existsSync(dir)) return []
   const out: Account[] = []
-  for (const id of readdirSync(dir)) {
-    // v0.5.6 — skip dedupe-archived dirs. The archiver renames any
-    // duplicate-userId account dir to `<botId>.superseded.<iso>` so the
-    // poll loop ignores it without losing the audit trail.
-    if (id.includes('.superseded.')) continue
-    const acctDir = join(dir, id)
+  for (const id of activeAccountIds(stateDir)) {
+    const acctDir = join(stateDir, 'accounts', id)
     const metaPath = join(acctDir, 'account.json')
     const tokenPath = join(acctDir, 'token')
-    if (!existsSync(metaPath) || !existsSync(tokenPath)) continue
     // BOM 容忍:PowerShell 的 Set-Content -Encoding UTF8 默认写 BOM,而裸
     // JSON.parse 会因此抛 SyntaxError 让整个 daemon fatal 退出(2026-09-01
     // Windows 真机实测)。见 lib/read-json-file.ts。

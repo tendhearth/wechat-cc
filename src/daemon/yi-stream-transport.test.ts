@@ -2,26 +2,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { createYiHub } from '../app/yi-hub'
 import { createYiHand } from '../app/yi-hand'
 import type { ExecResult } from '../ports/a2a'
-import { buildRequest, parseMessage } from '../domain/yi-protocol'
+import { buildRequest, buildResponse, parseMessage } from '../domain/yi-protocol'
 import { attachYiHandStream, connectYiHandTransport, type YiFrameStream } from './yi-stream-transport'
-
-/** An in-memory duplex: what one end sends, the other receives (async, like a socket). */
-function streamPair(): [YiFrameStream & { closedFlag: () => boolean }, YiFrameStream & { closedFlag: () => boolean }] {
-  type End = { msg: Array<(raw: string) => void>; close: Array<() => void>; closed: boolean }
-  const a: End = { msg: [], close: [], closed: false }
-  const b: End = { msg: [], close: [], closed: false }
-  const closeBoth = () => {
-    for (const e of [a, b]) { if (!e.closed) { e.closed = true; queueMicrotask(() => e.close.forEach((cb) => cb())) } }
-  }
-  const mk = (self: End, peer: End) => ({
-    send(raw: string) { if (self.closed) throw new Error('closed'); queueMicrotask(() => peer.msg.forEach((cb) => cb(raw))) /* frames sent before close still arrive, like a socket */ },
-    close: closeBoth,
-    onMessage(cb: (raw: string) => void) { self.msg.push(cb) },
-    onClose(cb: () => void) { self.close.push(cb) },
-    closedFlag: () => self.closed,
-  })
-  return [mk(a, b), mk(b, a)]
-}
+import { streamPair } from '../test-support/yi-stream'
 
 function deferred<T>() {
   let resolve!: (v: T) => void
@@ -32,6 +15,73 @@ function deferred<T>() {
 const until = (cond: () => boolean) => vi.waitFor(() => { if (!cond()) throw new Error('not yet') }, { timeout: 2000, interval: 2 })
 
 describe('attachYiHandStream + connectYiHandTransport', () => {
+  it('关流前已发出的交办即使迟到也要执行，结果照常进发件箱', async () => {
+    const [b, h] = streamPair()
+    const hand = createYiHand({ handId: 'home', authToken: '', capabilities: [], onExec: async () => ({ ok: true, response: '完成' }) })
+    const conn = await connectYiHandTransport({ hand, openRelay: async () => h })
+    b.send(buildRequest(7, 'task/dispatch', { taskId: 'late', prompt: '继续' }))
+    conn.close()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(JSON.parse(hand.helloFrame()).params.completedOutbox).toMatchObject([{ taskId: 'late', response: '完成' }])
+  })
+
+  it('中继上能接终端请求，主脑没接好权限入口时回没有这个方法', async () => {
+    const hub = createYiHub()
+    const [brainEnd, handEnd] = streamPair()
+    const replies: string[] = []
+    handEnd.onMessage(raw => replies.push(raw))
+    attachYiHandStream(hub, 'home', brainEnd)
+    const hand = createYiHand({ handId: 'home', authToken: '', capabilities: [], onExec: vi.fn() })
+    const conn = await connectYiHandTransport({ hand, openRelay: async () => handEnd })
+    try {
+      await until(() => replies.length > 0)
+      expect(hand.cli.ready()).toBe(true)
+      expect(await hand.cli.permission({ hash: 'h1234', wait_ms: 0 }, 500)).toBeNull()
+      expect(parseMessage(replies[1]!)).toMatchObject({ kind: 'error', error: { code: -32601 } })
+      expect(hand.cli.ready()).toBe(false)
+    } finally { conn.close() }
+  })
+
+  it('直连即使声称支持终端转发也不能收到命令，切回加密流才可以', async () => {
+    const hand = createYiHand({ handId: 'home', authToken: '', capabilities: [], onExec: vi.fn() })
+    const frames: string[] = []
+    const connect = async (direct: boolean) => {
+      const [b, h] = streamPair()
+      b.onMessage(raw => {
+        if (JSON.parse(raw).method === 'initialize') b.send(buildResponse(1, { sessionId: 's_home', cli: true }))
+        else frames.push(raw)
+      })
+      const conn = await connectYiHandTransport({ hand, openDirect: direct ? async () => h : undefined, openRelay: async () => h })
+      await Promise.resolve()
+      await Promise.resolve()
+      return conn
+    }
+    const first = await connect(true)
+    const req = { source: 'codex' as const, session_id: 's', cwd: '/work', tool_name: 'Bash', command: 'pwd' }
+    expect(await hand.cli.permission(req, 50)).toBeNull()
+    first.close()
+    expect(frames).toHaveLength(0)
+    const second = await connect(false)
+    expect(hand.cli.ready()).toBe(true)
+    const pending = hand.cli.permission(req, 5000)
+    second.close()
+    expect(await pending).toBeNull()
+    expect(frames).toHaveLength(1)
+  })
+
+  it('流写不进去时立即还给终端，不等整轮轮询', async () => {
+    const [b, h] = streamPair()
+    const hand = createYiHand({ handId: 'home', authToken: '', capabilities: [], onExec: vi.fn() })
+    attachYiHandStream(createYiHub(), 'home', b)
+    const conn = await connectYiHandTransport({ hand, openRelay: async () => h })
+    try {
+      await until(() => hand.cli.ready())
+      h.send = () => { throw Error('写不进去了') }
+      const wait = hand.cli.permission({ hash: 'ab123', wait_ms: 20_000 }, 21_000)
+      expect(await wait).toBeNull()
+    } finally { conn.close() }
+  })
+
   it('a hand over a relay stream serves a dispatched task, with progress forwarded', async () => {
     const hub = createYiHub()
     const [brainEnd, handEnd] = streamPair()

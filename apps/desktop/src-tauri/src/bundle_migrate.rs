@@ -92,12 +92,21 @@ pub fn find_sidecar(macos_dir: &Path) -> Option<PathBuf> {
     SIDECAR_NAMES.iter().map(|n| macos_dir.join(n)).find(|p| p.is_file())
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn repair_command(sidecar: &Path, state_dir: Option<PathBuf>) -> std::process::Command {
+    let mut command = std::process::Command::new(sidecar);
+    command.args(["service", "repair", "--json"]);
+    if let Some(dir) = state_dir {
+        command.env("WECHAT_STATE_DIR", dir);
+    }
+    command
+}
+
 #[cfg(target_os = "macos")]
 #[allow(dead_code)] // only reached from release builds
 fn run_repair_blocking(macos_dir: &Path) -> Result<String, String> {
     let sidecar = find_sidecar(macos_dir).ok_or_else(|| format!("no sidecar in {}", macos_dir.display()))?;
-    let out = std::process::Command::new(&sidecar)
-        .args(["service", "repair", "--json"])
+    let out = repair_command(&sidecar, crate::daemon_info::sidecar_state_dir())
         .output()
         .map_err(|e| format!("spawn {}: {e}", sidecar.display()))?;
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
@@ -160,6 +169,19 @@ mod tests {
     use std::fs;
 
     fn p(s: &str) -> PathBuf { PathBuf::from(s) }
+
+    #[test]
+    fn repair_uses_the_service_directory_only_when_supplied() {
+        let sidecar = Path::new("tendhearth-cc-cli");
+        let dir = p("/tmp/A & B");
+        let command = repair_command(sidecar, Some(dir.clone()));
+        assert_eq!(command.get_args().collect::<Vec<_>>(), ["service", "repair", "--json"]);
+        assert_eq!(
+            command.get_envs().collect::<Vec<_>>(),
+            [(std::ffi::OsStr::new("WECHAT_STATE_DIR"), Some(dir.as_os_str()))],
+        );
+        assert!(repair_command(sidecar, None).get_envs().next().is_none());
+    }
 
     #[test]
     fn renames_only_legacy_names_in_applications() {

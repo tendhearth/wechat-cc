@@ -87,6 +87,8 @@ pub fn run(args: Vec<String>) -> ! {
         }
     };
     let mut cmd = Command::new(&sidecar);
+    // 这里只转交调用方的环境，不替它补状态目录。后台由 launchd 传入目录，
+    // 定时的 --daemon plugin sync 也走这里，必须让它继续用原来的目录。
     cmd.args(&args);
     // An explicit value from the LaunchAgent plist wins; otherwise only pass a
     // dir that really holds plugins. With neither, the sidecar resolves on its

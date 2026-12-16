@@ -49,11 +49,11 @@ import { makeTerminalSay } from './terminal-say'
 import { currentStepOf, makeCliPhoneActions } from './phone-actions'
 import { phoneCliSessionRows } from './phone-sessions'
 import { makeRemoteReply } from './remote-reply'
-import type { TerminalRoutesDeps } from './routes'
+import { CLI_PERMISSION_POLL_CAP_MS, type TerminalRoutesDeps } from './routes'
 import { scopedSend } from '../../daemon/inbound/reply-scope'
 import { makeCliHubAppPush, makeCliPermissionAsk, type AppPushOutlet } from './app-push'
 import { makeBrainForwarder } from './brain-forward'
-import { CliEventRequest, CliPermissionRequest } from '../../daemon/internal-api/schema'
+import { CliEventRequest, CliPermissionPoll, CliPermissionRequest } from '../../daemon/internal-api/schema'
 import type { WechatLinkStatus, WechatPages, WechatPermissions, WechatSend } from '../../ports/wechat'
 import type { Bootstrap } from '../../daemon/bootstrap/index'
 import type { NetworkGate } from '../../lib/network-gate'
@@ -230,16 +230,18 @@ export function wireTerminal(d: WireTerminalDeps) {
     decide: makeTerminalDecide(permissionGate),
   })
   own('cli-permissions', async () => cliPermissions.dispose())
-  // 这边 / 那边(§6.5)。手侧:配对时脑留了回叫的 url + key ⇒ 本机终端事件与权限请求
-  // 转给脑,由脑决定发不发、发到哪;人就在这只手前的除外(本机桌面说一声)。
-  // 脑侧:a2a 服务多三条路 —— 收手的事件 / 权限、把「看 / 说」派给手。
+  // 配了主脑就只走手的加密流。没配才用 A2A 留下的回叫地址。
   const a2a = boot.a2aDeps
-  const forwarder = a2a ? makeBrainForwarder({
-    registry: a2a.registry, client: a2a.client, selfId: boot.selfId,
+  const callback = a2a ? { registry: a2a.registry, client: a2a.client, selfId: boot.selfId } : null
+  const transport = boot.agentConfig?.yi_brain ? { ...callback, relay: boot.yiCli ?? null } : callback
+  const forwarder = transport ? makeBrainForwarder({
+    ...transport,
+    onSettled: (id, status) => cliEvents.permissionSettled(id, status),
     notifyDesktop: (t, b) => notifyDesktop(t, b),
     projectName: makeProjectNamer(() => d.projects.list()),
     log: (t, l) => log(t, l),
   }) : null
+  if (forwarder) own('cli-forward', () => forwarder.dispose())
   // 登记处列表 + 等批准那一项在微信里怎么回(中继开的 5 位码与卡片上的两位数码)。微信「终端」、
   // GET /v1/cli/sessions(桌面「此刻」、CC 的只读工具 terminal_sessions)都读这一份。
   const cliSessionViews = (opts?: import('../../ports/cli-session').CliSessionListOptions) =>
@@ -253,11 +255,14 @@ export function wireTerminal(d: WireTerminalDeps) {
       let handed = false
       try { handed = terminalSay?.noteEvent(ev) ?? false } catch (err) { log('TERMINAL_SAY', `noteEvent failed: ${err instanceof Error ? err.message : String(err)}`) }
       // 会话又有了动静(Stop / 新 prompt / 结束)⇒ 终端已自己答过,挂着的码作废(评审 10-15 #5)。
-      if (ev.kind === 'stop' || ev.kind === 'prompt' || ev.kind === 'session_end') cliPermissions.expireSession(ev.session_id)
+      if (ev.kind === 'stop' || ev.kind === 'prompt' || ev.kind === 'session_end') {
+        cliPermissions.expireSession(ev.session_id)
+        forwarder?.expireSession(ev.session_id)
+      }
       // 这个 Stop 正是 CC 在等的回话,CC 这就转给主人 ⇒ 只登记、不再照常推一遍「做完了」(否则主人同一句收两次)。
       // CC 已经不等了(工具超时)⇒ handed=false,照常推。
       if (handed) { cliEvents.observe(ev); return 'noop' }
-      if (!forwarder?.brain()) {
+      if (!forwarder?.ready()) {
         const action = cliEvents.ingest(ev)
         // 这个 Stop 照常排了终端完成推送 ⇒ 记下主人会收到它,CC 之后再看到这份回话就别重复转述(评审 #662 二轮 #3)
         if (ev.kind === 'stop' && action === 'scheduled') { try { terminalSay?.markPushed(ev.session_id) } catch { /* 只少一句提示 */ } }
@@ -285,7 +290,7 @@ export function wireTerminal(d: WireTerminalDeps) {
     open: async (req, opts) => {
       rememberLocation(req)
       if (opts?.ownerHook) req = { ...req, deadline_at: Math.min(req.deadline_at ?? Infinity, Date.now() + CLI_PERMISSION_WAIT_MS) }
-      if (!forwarder?.brain()) return cliPermissions.open(req, opts)
+      if (!forwarder?.ready()) return cliPermissions.open(req, opts)
       const fwd = await forwarder.permissionOpen(req)
       if (!fwd) return cliPermissions.open(req, opts)
       // 只有脑那边真开了码才记 waiting;主人在场(owner_present)就留给终端,不挂「等你批准」(评审 10-15 #1)。
@@ -293,7 +298,7 @@ export function wireTerminal(d: WireTerminalDeps) {
       return fwd
     },
     status: (h) => cliPermissions.status(h),
-    expire: (h) => cliPermissions.expire(h),
+    expire: (h) => forwarder?.ownsHash(h) ? forwarder.expire(h) : cliPermissions.expire(h),
     wait: (h, ms) => forwarder?.ownsHash(h) ? forwarder.permissionWait(h, ms) : cliPermissions.wait(h, ms),
   }
   const legacyClaims=makeExecutionClaims()
@@ -348,22 +353,50 @@ export function wireTerminal(d: WireTerminalDeps) {
     },
     log: (t, l) => log(t, l),
   })
-  boot.a2aServer?.setCliHandlers({
-    onEvent: async (agent, raw) => {
+  // 两条路共用校验、登记和待批码。只认接入处验过的身份，报文里自称是谁不算。
+  type Origin = { id: string; name: string }
+  // 登记处按会话号存，同号的另一只手不能换掉卡片内容或收掉原来的卡。
+  const accepts = (agent: Origin, sessionId: string) => {
+    const row = cliSessionStore.get(sessionId)
+    return !row || row.origin_agent === agent.id
+  }
+  const incoming = (via: 'yi' | 'a2a') => ({
+    onEvent: async (agent: Origin, raw: unknown) => {
       const parsed = CliEventRequest.safeParse(raw)
-      if (!parsed.success) return { ok: false, error: 'invalid_body' }
+      if (!parsed.success || !accepts(agent, parsed.data.session_id)) return { ok: false, error: 'invalid_body' }
       const ev: CliEvent = { ...parsed.data, origin_agent: agent.id, machine: parsed.data.machine || agent.name }
+      if (ev.kind === 'stop' || ev.kind === 'prompt' || ev.kind === 'session_end') {
+        cliPermissions.expireSession(ev.session_id, `${via}:${agent.id}`)
+      }
       return { ok: true, action: cliEvents.ingest(ev) }
     },
-    onPermissionOpen: async (agent, raw) => {
+    onPermissionOpen: async (agent: Origin, raw: unknown) => {
       const parsed = CliPermissionRequest.safeParse(raw)
-      if (!parsed.success) return { error: 'invalid_body' }
+      if (!parsed.success || !accepts(agent, parsed.data.session_id)) return { error: 'invalid_body' }
       const req: CliPermissionRequestT = { ...parsed.data, origin_agent: agent.id, machine: parsed.data.machine || agent.name }
-      rememberLocation(req)
-      return cliPermissions.open(req, { forwarded: true })
+      // 判在场要等一下。先登记来源，即使没带终端位置，同时到的另一只手也不能抢同一个会话号。
+      cliSessionStore.touch(req, Date.now())
+      return cliPermissions.open(req, { forwarded: true, owner: `${via}:${agent.id}` })
     },
-    onPermissionWait: async (_agent, hash, waitMs) => ({ hash, status: await cliPermissions.wait(hash, waitMs) }),
+    onPermissionWait: async (agent: Origin, hash: string, waitMs: number) =>
+      ({ hash, status: await cliPermissions.wait(hash, waitMs, `${via}:${agent.id}`) }),
+  })
+  boot.a2aServer?.setCliHandlers({
+    ...incoming('a2a'),
     onReply: async (_agent, req) => handExecutor(req),
+  })
+  const fromHand = incoming('yi')
+  const origin = (id: string) => ({ id, name: boot.agentConfig?.yi_hands?.find(h => h.handId === id)?.name || id })
+  boot.yiHub?.setCliHandlers({
+    onEvent: (id, raw) => fromHand.onEvent(origin(id), raw),
+    async onPermission(id, raw) {
+      if (!raw || typeof raw !== 'object' || !('hash' in raw)) return fromHand.onPermissionOpen(origin(id), raw)
+      const poll = CliPermissionPoll.safeParse(raw)
+      if (!poll.success) return { error: 'invalid_body' }
+      const { hash, wait_ms = 0 } = poll.data
+      const { status } = await fromHand.onPermissionWait(origin(id), hash, Math.min(wait_ms, CLI_PERMISSION_POLL_CAP_MS))
+      return { hash, status: status === 'timeout' || status === 'undelivered' ? 'unknown' : status }
+    },
   })
   // 「今天」一眼看完(2026-10-14):终端登记处 + 一起做,过去 24 小时。微信「日报」、GET /v1/overseer/today、
   // 手机 /m/api/today 读同一个函数。工作台在下面才建 ⇒ 晚绑定(调用时它早已就绪)。只读,只在被问时算。

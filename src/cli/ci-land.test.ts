@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { judgeRollup, judgeQueue, hasMergeQueueRule, resolveStack, runCiLand, isNetworkError, CI_LAND_EXIT, type PrInfo, type CiLandDeps } from './ci-land'
+import { classifyRunJobs, judgeRollup, judgeQueue, hasMergeQueueRule, resolveStack, runCiLand, isNetworkError, CI_LAND_EXIT, type PrInfo, type CiLandDeps } from './ci-land'
 import type { ExecResult } from './ci-triage-run'
 
 const pr = (number: number, base: string, head: string, sha: string, isDraft = true): PrInfo =>
@@ -7,6 +7,31 @@ const pr = (number: number, base: string, head: string, sha: string, isDraft = t
 
 const ok = (name: string) => ({ name, status: 'COMPLETED', conclusion: 'SUCCESS' })
 const skip = (name: string) => ({ name, status: 'COMPLETED', conclusion: 'SKIPPED' })
+
+const mac = { name: 'build · macos-latest', conclusion: 'cancelled', steps: [] }
+const gate = { name: 'ci · gate', conclusion: 'failure', steps: [{}] }
+const failed = { name: 'e2e', conclusion: 'failure', steps: [{}] }
+
+describe('判一轮 CI 有没有作业没人接单', () => {
+  it('全是成功或跳过才绿', () => {
+    expect(classifyRunJobs([{ ...mac, conclusion: 'success' }, { ...failed, conclusion: 'skipped' }])).toBe('green')
+  })
+  it('只有一步没跑的取消算没人接单,汇总的 gate 跟着红不算', () => {
+    expect(classifyRunJobs([mac])).toBe('unclaimed')
+    expect(classifyRunJobs([gate, mac, { ...failed, conclusion: 'success' }])).toBe('unclaimed')
+  })
+  it('没有作业、只有 gate 红或只有 gate 被取消都不能重试', () => {
+    expect(classifyRunJobs([])).toBe('red')
+    expect(classifyRunJobs([gate])).toBe('red')
+    expect(classifyRunJobs([{ ...mac, name: gate.name }])).toBe('red')
+  })
+  it('跑过一步才取消、没拿到步骤、超时或混着真红的都算红', () => {
+    expect(classifyRunJobs([{ ...mac, steps: [{}] }])).toBe('red')
+    expect(classifyRunJobs([{ ...mac, steps: undefined }])).toBe('red')
+    expect(classifyRunJobs([{ ...mac, conclusion: 'timed_out' }])).toBe('red')
+    expect(classifyRunJobs([mac, failed, gate])).toBe('red')
+  })
+})
 
 describe('judgeRollup', () => {
   // 2026-10-27 #747:同一提交上 pr-rules 跑了两次(旧一轮读的是改之前的描述 ⇒ 红,新一轮 ⇒ 绿),只认最近那一次
@@ -73,10 +98,21 @@ describe('resolveStack', () => {
   })
 })
 
+type FakeRun = {
+  databaseId: number
+  headBranch: string
+  afterEnqueues?: number
+  workflowName?: string
+  createdAt?: string
+  // 依次回给 run view,最后一份一直用下去。
+  views: Array<{ status: string; jobs?: unknown[]; attempt?: number }>
+}
+
 /** 假的 git / gh:按命令前缀回结果,记录调用顺序。 */
 function fakeDeps(script: {
   open: PrInfo[]
   views: Array<{ headRefOid: string; statusCheckRollup: unknown[] } | null>
+  runs?: FakeRun[]
   rebaseFailsFor?: string
   moveWhileWaiting?: boolean
   behind?: boolean
@@ -92,7 +128,7 @@ function fakeDeps(script: {
   /** gh pr merge 报网络错、但其实已经合了的 PR。 */
   mergedDespiteError?: number[]
   /** 合并队列:进队列后第几次查状态时合进去;'dequeue' ⇒ 被踢出来;'move' ⇒ head 被人推了。 */
-  queue?: { mergeAfterPolls?: number; outcome?: 'merge' | 'dequeue' | 'move' | 'merged-other-head' | 'auto-only'; noRule?: boolean; preEnqueued?: number[]
+  queue?: { outcomes?: Array<'dequeue' | 'merge' | 'auto-only'>; mergeAfterPolls?: number; outcome?: 'merge' | 'dequeue' | 'move' | 'merged-other-head' | 'auto-only'; noRule?: boolean; preEnqueued?: number[]
     /** 这个 head 上 ci · gate 的结论;otherRed = 另一条非必过检查红了。 */ gate?: string; otherRed?: boolean; noMergeCommitPolls?: number }
 }) {
   const calls: string[] = []
@@ -108,6 +144,22 @@ function fakeDeps(script: {
     const line = `${cmd} ${args.join(' ')}`
     calls.push(line)
     const r = (stdout = '', code = 0, stderr = ''): ExecResult => ({ code, stdout, stderr })
+    if (line.startsWith('gh run list')) {
+      const queue = args.includes('merge_group')
+      const count = calls.filter(c => c.startsWith('gh pr merge')).length
+      const runs = script.runs?.filter(run => (run.afterEnqueues ?? 0) <= count && run.headBranch.startsWith('gh-readonly-queue/') === queue)
+      return r(JSON.stringify(runs?.map(({ views, ...run }) => ({ workflowName: 'CI', createdAt: new Date(t).toISOString(), ...run })) ?? []))
+    }
+    if (line.startsWith('gh run view')) {
+      const views = script.runs?.find(run => run.databaseId === Number(args[2]))?.views
+      if (!views?.length) return r('', 1)
+      return r(JSON.stringify({ attempt: 1, ...(views.length > 1 ? views.shift() : views[0]) }))
+    }
+    if (line.startsWith('gh run rerun') && script.queue?.outcome === 'auto-only') {
+      script.queue.outcome = 'merge'
+      script.queue.gate = 'SUCCESS'
+      return r()
+    }
     if (line === 'git symbolic-ref -q HEAD') return r('', 1)
     if (line === 'git status --porcelain') return r('')
     if (line.startsWith('gh pr list') && args.includes('merged')) return r(JSON.stringify(script.merged ?? []))
@@ -149,6 +201,7 @@ function fakeDeps(script: {
     }
     if (line.startsWith('gh api graphql')) return r(JSON.stringify(script.forcePushBefores ?? []))
     if (line.startsWith('gh pr merge') && args.includes('--auto')) {
+      if (script.queue?.outcomes?.length) script.queue.outcome = script.queue.outcomes.shift()
       enqueued.set(Number(args[2]), { head: args[args.indexOf('--match-head-commit') + 1]!, polls: 0 })
       return r()
     }
@@ -227,6 +280,143 @@ describe('judgeQueue', () => {
 })
 
 const linuxOnly = (sha: string) => ({ headRefOid: sha, statusCheckRollup: [ok('changes · paths'), ok('build · ubuntu-latest'), ok('node · core suite'), ok('e2e'), ok('ci · gate'), skip('desktop-e2e')] })
+
+describe('ci land 遇到没人接单的作业', () => {
+  const open = [pr(7, 'dev', 'x', 'sx', false)]
+  const opts = { top: 7, queue: true, skipTypecheck: true }
+  const cancelled = { status: 'completed', jobs: [mac, gate] }
+  const queueRun = (databaseId: number, n = 7): FakeRun => ({
+    databaseId, headBranch: `gh-readonly-queue/dev/pr-${n}-abc123`, views: [cancelled],
+  })
+  const prRed = { headRefOid: 'sx', statusCheckRollup: [
+    { ...ok(mac.name), workflowName: 'CI', conclusion: 'CANCELLED' },
+    { ...ok(gate.name), workflowName: 'CI', conclusion: 'FAILURE' },
+  ] }
+
+  it('被踢出来只看这个 base 和 PR 的最新一轮 CI,等跑完才点名、用原 head 重排', async () => {
+    const runs = [
+      queueRun(15, 70), { ...queueRun(14), headBranch: 'gh-readonly-queue/master/pr-7-abc' },
+      { ...queueRun(13), workflowName: '别的工作流' },
+      { ...queueRun(12), views: [{ status: 'in_progress' }, cancelled] }, queueRun(11),
+    ]
+    const { deps, calls } = fakeDeps({ open, views: [linuxOnly('sx')], queue: { outcomes: ['dequeue', 'merge'] }, runs })
+    const logs: string[] = []
+    deps.log = line => logs.push(line)
+    expect(await runCiLand(deps, opts)).toMatchObject({ exitCode: CI_LAND_EXIT.landed, merged: [7] })
+    expect(calls.filter(c => c.startsWith('gh run view')).map(c => c.split(' ')[3])).toEqual(['12', '12'])
+    expect(calls.filter(c => c.startsWith('gh pr merge'))).toEqual(Array(2).fill('gh pr merge 7 --auto --match-head-commit sx'))
+    expect(logs.filter(l => l.includes('没人接单') && l.includes(mac.name))).toHaveLength(1)
+    expect(calls.some(c => c.startsWith('gh run rerun'))).toBe(false)
+  })
+
+  it('队列里混着真红,照旧退出 1,不重排', async () => {
+    const runs = [{ ...queueRun(12), views: [{ status: 'completed', jobs: [mac, failed, gate] }] }]
+    const { deps, calls } = fakeDeps({ open, views: [linuxOnly('sx')], queue: { outcome: 'dequeue' }, runs })
+    const res = await runCiLand(deps, opts)
+    expect(res.exitCode).toBe(CI_LAND_EXIT.red)
+    expect(res.message).toContain('merge_group')
+    expect(calls.some(c => c.startsWith('gh run view 12 '))).toBe(true)
+    expect(calls.filter(c => c.startsWith('gh pr merge'))).toHaveLength(1)
+  })
+
+  it('每轮都没人接单,缺省最多重排三次,第四次说明不是测试红', async () => {
+    const runs = [4, 3, 2, 1].map(i => ({ ...queueRun(i), afterEnqueues: i }))
+    const { deps, calls } = fakeDeps({ open, views: [linuxOnly('sx')], queue: { outcome: 'dequeue' }, runs })
+    const res = await runCiLand(deps, opts)
+    expect(res.exitCode).toBe(CI_LAND_EXIT.red)
+    expect(res.message).toMatch(/4 次.*没人接单.*不是测试红.*3 次/)
+    expect(calls.filter(c => c.startsWith('gh pr merge'))).toHaveLength(4)
+  })
+
+  it('重排后只查到上一次的运行,不能拿它再排一次', async () => {
+    const { deps, calls } = fakeDeps({ open, views: [linuxOnly('sx')], queue: { outcome: 'dequeue' }, runs: [queueRun(12)] })
+    expect((await runCiLand(deps, opts)).exitCode).toBe(CI_LAND_EXIT.red)
+    expect(calls.filter(c => c.startsWith('gh pr merge'))).toHaveLength(2)
+  })
+
+  it('--requeue-unclaimed 0 照旧报红,连运行都不查', async () => {
+    const { deps, calls } = fakeDeps({ open, views: [linuxOnly('sx')], queue: { outcome: 'dequeue' }, runs: [queueRun(12)] })
+    expect((await runCiLand(deps, { ...opts, requeueUnclaimed: 0 })).exitCode).toBe(CI_LAND_EXIT.red)
+    expect(calls.some(c => c.startsWith('gh run'))).toBe(false)
+    expect(calls.filter(c => c.startsWith('gh pr merge'))).toHaveLength(1)
+  })
+
+  it('PR 自己那一轮没人接单,只重跑失败作业,旧结果还挂着也不重复发,绿了才排队', async () => {
+    const runs = [{ databaseId: 21, headBranch: 'x', views: [cancelled] }]
+    const { deps, calls } = fakeDeps({ open, views: [prRed, prRed, linuxOnly('sx')], runs })
+    expect((await runCiLand(deps, opts)).exitCode).toBe(CI_LAND_EXIT.landed)
+    expect(calls.find(c => c.startsWith('gh run list'))).toContain('--event pull_request --commit sx')
+    expect(calls.filter(c => /^gh (run rerun|pr merge)/.test(c))).toEqual([
+      'gh run rerun 21 --failed', 'gh pr merge 7 --auto --match-head-commit sx',
+    ])
+    expect(calls.filter(c => c.startsWith('gh pr view'))).toHaveLength(3)
+  })
+
+  it('同一个 PR 重跑后真有作业失败,停在这一轮', async () => {
+    const runs = [{ databaseId: 21, headBranch: 'x', views: [cancelled, { status: 'completed', attempt: 2, jobs: [failed, gate] }] }]
+    const { deps, calls } = fakeDeps({ open, views: [prRed], runs })
+    expect((await runCiLand(deps, opts)).exitCode).toBe(CI_LAND_EXIT.red)
+    expect(calls.filter(c => /^gh (run rerun|pr merge)/.test(c))).toEqual(['gh run rerun 21 --failed'])
+  })
+
+  it('PR 重跑又没人接单,同一个 run 的新一轮才算下一次', async () => {
+    const runs = [{ databaseId: 21, headBranch: 'x', views: [cancelled, cancelled, { ...cancelled, attempt: 2 }] }]
+    const { deps, calls } = fakeDeps({ open, views: [prRed], runs })
+    const res = await runCiLand(deps, { ...opts, requeueUnclaimed: 1 })
+    expect(res.exitCode).toBe(CI_LAND_EXIT.red)
+    expect(res.message).toMatch(/2 次.*没人接单/)
+    expect(calls.filter(c => c.startsWith('gh run view'))).toHaveLength(3)
+    expect(calls.filter(c => c.startsWith('gh run rerun'))).toEqual(['gh run rerun 21 --failed'])
+  })
+
+  it('PR 运行没给第几次,不能认准是哪一轮就不重跑', async () => {
+    const runs = [{ databaseId: 21, headBranch: 'x', views: [{ ...cancelled, attempt: undefined }] }]
+    const { deps, calls } = fakeDeps({ open, views: [prRed], runs })
+    expect((await runCiLand(deps, opts)).exitCode).toBe(CI_LAND_EXIT.red)
+    expect(calls.some(c => c.startsWith('gh run rerun'))).toBe(false)
+  })
+
+  it('CI 没人接单,但另一个工作流也红了,不重跑', async () => {
+    const runs = [{ databaseId: 21, headBranch: 'x', views: [cancelled] }]
+    const other = { ...ok('别的检查'), workflowName: '别的工作流', conclusion: 'CANCELLED' }
+    const views = [{ ...prRed, statusCheckRollup: [...prRed.statusCheckRollup, other] }]
+    const { deps, calls } = fakeDeps({ open, views, runs })
+    expect((await runCiLand(deps, opts)).exitCode).toBe(CI_LAND_EXIT.red)
+    expect(calls.some(c => c.startsWith('gh run rerun'))).toBe(false)
+  })
+
+  it('改 base 之前的旧 gate 红了,等新一轮,不重跑旧作业', async () => {
+    const stack = [pr(1, 'dev', 'a', 'sa', false), pr(2, 'a', 'b', 'sb', false)]
+    const runs = [{ databaseId: 22, headBranch: 'b', createdAt: new Date(0).toISOString(), views: [cancelled] }]
+    const { deps, calls } = fakeDeps({ open: stack, views: [linuxOnly('sb')], queue: { outcomes: ['merge', 'auto-only'], gate: 'FAILURE' }, runs })
+    const res = await runCiLand(deps, { ...opts, top: 2, timeoutMin: 5 })
+    expect(res).toMatchObject({ exitCode: CI_LAND_EXIT.timeout, merged: [1] })
+    expect(calls.some(c => c.startsWith('gh run rerun'))).toBe(false)
+  })
+
+  it('上层换了 head 后开着自动合并,自己的 gate 红了也能重跑,不用再推一次', async () => {
+    const stack = [pr(1, 'dev', 'a', 'sa', false), pr(2, 'a', 'b', 'sb', false)]
+    const runs = [{ databaseId: 22, headBranch: 'b', views: [cancelled] }]
+    const { deps, calls } = fakeDeps({ open: stack, views: [linuxOnly('sb')], queue: { outcomes: ['merge', 'auto-only'], gate: 'FAILURE' }, runs })
+    expect(await runCiLand(deps, { ...opts, top: 2 })).toMatchObject({ exitCode: CI_LAND_EXIT.landed, merged: [1, 2] })
+    expect(calls.find(c => c.startsWith('gh run list'))).toContain('--commit sb-rebased')
+    expect(calls.filter(c => c.startsWith('gh run rerun'))).toEqual(['gh run rerun 22 --failed'])
+    expect(calls.filter(c => c.startsWith('git push'))).toHaveLength(1)
+  })
+
+  it('PR 重跑和各层重排共用次数,下层合了就不再动它', async () => {
+    const stack = [pr(1, 'dev', 'a', 'sa', false), pr(7, 'a', 'x', 'sx', false)]
+    const runs = [{ databaseId: 21, headBranch: 'x', views: [cancelled] }, queueRun(22, 1), queueRun(23)]
+    const { deps, calls } = fakeDeps({ open: stack, views: [prRed, linuxOnly('sx')], queue: { outcomes: ['dequeue', 'merge', 'dequeue'] }, runs })
+    const res = await runCiLand(deps, { ...opts, requeueUnclaimed: 2 })
+    expect(res).toMatchObject({ exitCode: CI_LAND_EXIT.red, merged: [1] })
+    expect(res.message).toContain('没人接单')
+    expect(calls.filter(c => /^gh (run rerun|pr merge)/.test(c))).toEqual([
+      'gh run rerun 21 --failed', 'gh pr merge 1 --auto --match-head-commit sa',
+      'gh pr merge 1 --auto --match-head-commit sa', 'gh pr merge 7 --auto --match-head-commit sx-rebased',
+    ])
+  })
+})
 
 describe('runCiLand —— 合并队列', () => {
   const one = [pr(7, 'dev', 'x', 'sx', false)]

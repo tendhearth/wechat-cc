@@ -6,7 +6,7 @@
 
 - **build · ${{ matrix.os }}** —— 仓库变量 `MERGE_QUEUE=on` 时,进 `dev` 的 PR 只跑 `ubuntu-latest`(只限这个矩阵:动了原生代码的 `app · native push vectors` 照旧在 macOS 上跑);删掉变量就回到 PR 三平台(关队列、用 `ci land --direct` 时一起关);合并队列、推送、进 `master` 的发版 PR、叠起来的 PR 跑 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台,`fail-fast: false`(一条红不该让另外两条看不见)。每平台:`bun run typecheck` → `bun run depcheck` → 编译 `cli.ts` / `docs.ts` / `setup.ts` → 编译版 sidecar smoke → `bun run test`。
 - **node · core suite** —— `npm run test:node`,同一套源码在 node 下再跑一遍。这条不是冗余:`bun:sqlite` 的 URI 打开方式、`bun:test` 的 import,在 Mac 上看着好好的,换个运行时就炸。本地复现就是 `npm run test:node`。
-- **ci · gate** —— 汇总:上面每个作业的结果不是 `success` 就得是 `skipped`,别的一律红(2026-12-14 起只认这两个词)。dev 的规则集只要求这一条(不直接要求 `build · <os>`:矩阵作业被跳过时只报一条名字没展开的检查,只改文档的 PR 会永远等着)。原来的写法是「有 `failure` 或 `cancelled` 就红」,2026-12-14 合并队列里 `build · macos-latest` 等了 15 分钟没有机器接单,矩阵报上来的结果是 `abandoned`(GitHub 文档里没有这个词),它不认识就放行了:#1223 进 `dev` 时队列里那条 macOS 构建其实没跑(之后 `dev` 推送那一轮补跑是绿的)。现在这种情形 gate 会红,PR 被队列踢出来,重跑 `ci land <PR>` 再排一次就行;不是测试红。
+- **ci · gate** —— 汇总:上面每个作业的结果不是 `success` 就得是 `skipped`,别的一律红(2026-12-14 起只认这两个词)。dev 的规则集只要求这一条(不直接要求 `build · <os>`:矩阵作业被跳过时只报一条名字没展开的检查,只改文档的 PR 会永远等着)。原来的写法是「有 `failure` 或 `cancelled` 就红」,2026-12-14 合并队列里 `build · macos-latest` 等了 15 分钟没有机器接单,矩阵报上来的结果是 `abandoned`(GitHub 文档里没有这个词),它不认识就放行了:#1223 进 `dev` 时队列里那条 macOS 构建其实没跑(之后 `dev` 推送那一轮补跑是绿的)。现在这种情形 gate 会红,PR 被队列踢出来,`ci land` 会查这一轮有没有作业没人接单。
 - **changes · paths** —— 一个只算一件事的小作业(`dorny/paths-filter`):这一推里 `apps/desktop/**` 动没动过。
 - **pr · 测试只增不减 + 红/绿** —— 只在 PR 上跑:测试变少/变松要在描述里写理由,修 bug 的 PR 描述里要有 `## 红/绿`。规矩和判法见 [verify.md](verify.md#测试只增不减)。
 - **e2e**(vitest e2e 配置)所有 PR 和 master 推送都跑,dev 的日常推送不跑。
@@ -23,11 +23,17 @@
 
 同 PR 的新运行仍取消旧运行;`ci land` 按 workflow/作业名和运行时间或 run ID 取最新检查,无 startedAt 的 cancelled 也可用 run ID 比较。`ci triage` 取同 SHA 最新运行,同一轮里有更新成功同名 job 才忽略旧 cancelled;新失败不能被旧成功掩盖。
 
-`wechat-cc ci land <最上层 PR>` 等 PR 的 CI 绿了用 `gh pr merge --auto` 排进合并队列,等到合进去;离开队列又没合 ⇒ 队列那一轮红了(退出码 1)。不要求 PR 先跟 dev 同步,等待期间 dev 被合了别的也不停 —— 组合起来对不对,队列那一轮会测。叠加分支照旧支持:下层合进去以后上层 rebase 到 dev、推上去,再用新 head 排进队列(`--auto` 会等它的新 CI)。`--direct` 不走队列、照老办法:要求跟 dev 同步、PR 上三平台绿,等待期间 dev 变了就停 —— 只在队列关掉时用。空 rollup 不算绿,默认至少 5 条非 skipped 检查;纯文档给 `--min-checks 1`。串内下层 squash 后上层仍按旧 head rebase,最终是否复用由 tree 回执决定,不同就完整跑。合并仍带 `--match-head-commit`,由指定整合者在自己的 detached worktree 串行执行。
+`wechat-cc ci land <最上层 PR>` 等 PR 的 CI 绿了用 `gh pr merge --auto` 排进合并队列,等到合进去;离开队列又没合 ⇒ 查队列那一轮,除了下面说的「没人接单」都停下来(退出码 1)。不要求 PR 先跟 dev 同步,等待期间 dev 被合了别的也不停 —— 组合起来对不对,队列那一轮会测。叠加分支照旧支持:下层合进去以后上层 rebase 到 dev、推上去,再用新 head 排进队列(`--auto` 会等它的新 CI)。`--direct` 不走队列、照老办法:要求跟 dev 同步、PR 上三平台绿,等待期间 dev 变了就停 —— 只在队列关掉时用。空 rollup 不算绿,默认至少 5 条非 skipped 检查;纯文档给 `--min-checks 1`。串内下层 squash 后上层仍按旧 head rebase,最终是否复用由 tree 回执决定,不同就完整跑。合并仍带 `--match-head-commit`,由指定整合者在自己的 detached worktree 串行执行。
 
 PR 标题/正文由 `test-shrink-check.ts` 用 GITHUB_TOKEN (`GH_TOKEN`) 调 `gh api repos/{repo}/pulls/{n}` 读取当前值;API 失败才退回事件 env。改正文后直接 rerun,无需空提交或 close/reopen。
 
 bun 版本在 workflow 里**钉死**(`bun-version: 1.3.14`),不用 `latest` —— 上游发新版能让 CI 在没有任何提交的情况下自己变红。升 bun 该是一件有人盯着的事。
+
+## 作业没人接单
+
+GitHub 的机器不够时,作业排了约 15 分钟还没人接单就会被取消。看 `gh run view <id> --json jobs`,这条作业的 `conclusion` 是 `cancelled`,`steps` 是空数组。等整轮结束,除去汇总的 `ci · gate`,至少有一条这样的作业,其余全是 `success` 或 `skipped`,`ci land` 才会重试。跑过一步才取消、混着失败或超时、拿不到作业,都照真红处理。
+
+PR 自己那一轮只重跑失败作业(`gh run rerun <id> --failed`),合并队列那一轮就把这一层重新排队。一次 `ci land` 缺省总共最多重试 3 次,叠起来的各层也共用这 3 次。`--requeue-unclaimed N` 改上限,给 0 关闭。用完还没人接单会说清楚次数,退出码 1。
 
 ## 合并队列的开关(2026-11-27)
 
@@ -67,6 +73,8 @@ bun 版本在 workflow 里**钉死**(`bun-version: 1.3.14`),不用 `latest` —�
 没登记过、第一次红就查到原因的,也记在这里:
 
 - **沙盒「开机只把先前开着的会话放进显式列表」**(2026-12-13 合并队列的 Windows 轮红了一次,`expected undefined to match object`):启动扫描的 750ms 预算原来从发起那一刻按墙上时间算。扫描一发起,排在后面的模块还在同步地启动,事件循环被占住;等循环空出来,到点的定时器先于「文件读完了」被处理,扫描在一个文件都没读到的时候被判超时,那个会话就认不出来,之后也不会再扫。不只是测试:主脑 12-09 的日志里有一行 `[CLI_PRESESSION] scan incomplete: timeout=true`,那台只有两百来个记录文件。现在预算只扣事件循环轮得到扫描的时间(`presession.ts`)。本机复现:扫描发起后同步占住 900ms,修之前红成同一个样子,修之后绿。Windows 那一轮当时的 daemon 日志没有留下,所以「那次就是这个原因」是按症状和复现对上的,没有当场的日志作证。**这条再红就是真的**:失败输出里现在带 daemon 自己的 `CLI_PRESESSION` 日志,先看它说的是超时、读不出来,还是一行都没有。
+
+- **手机网页「device exposes the approved permission and question responses」**(2026-12-15 一个 PR 的 `e2e` 红了一次,`expected false to be true`,那个 PR 没碰手机网页):用例的 `open(true)` 只等对话那条请求(`#chat-messages` 里出现回复),而批准/拒绝按钮要等事项详情(`/v1/matter`)那条请求回来才画;用例紧接着不等就看按钮在不在,详情晚到一步就红。同文件别的用例都是先轮询等到详情里的东西再逐项看,只有这条漏了。现在它先等回应区画出来。这是用例的毛病,产品没改。本机不跑浏览器测试,所以没有在本机造出同样的红;依据是用例和页面代码的写法,以及改完后 CI 的结果。
 
 ## 处置
 

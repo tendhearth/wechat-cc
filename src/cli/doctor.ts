@@ -135,6 +135,7 @@ export interface DoctorCheckBase {
 }
 
 export interface DoctorReport {
+  hand?: { brain?: string }
   terminalHooks?: HookSourceState[]
   ready: boolean
   stateDir: string
@@ -421,6 +422,8 @@ export function analyzeDoctor(deps: DoctorDeps): DoctorReport {
       && checks.provider.ok
       && daemon.alive,
     stateDir: deps.stateDir,
+    // 桌面只用它判断这台是不是手。直连时没有主脑 ID，也不把地址和密钥带出去。
+    ...(agent.yi_brain ? { hand: agent.yi_brain.relay ? { brain: agent.yi_brain.relay.hubDaemonId } : {} } : {}),
     runtime,
     wslDetected,
     checks,

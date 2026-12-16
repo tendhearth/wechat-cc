@@ -73,6 +73,7 @@ const AccessSnapshot = z.object({
 // ── wechat-cc doctor --json ───────────────────────────────────────────────────
 
 export const DoctorOutput = z.object({
+  hand: z.object({ brain: z.string().optional() }).optional(),
   ready: z.boolean(),
   stateDir: z.string(),
   runtime: Runtime,

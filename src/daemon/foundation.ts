@@ -11,6 +11,7 @@ import { makeSpeechLedgerStore } from './speech/ledger-store'
 import { makeDesktopSurface } from './desktop-surface'
 import { makeMemoryFactsStore } from '../adapters/store/memory-facts'
 import { join } from 'node:path'
+import { checkStartup } from '../lib/startup-check'
 import { acquireInstanceLockWaitingForShutdown, releaseInstanceLock, isHeartbeatFresh, writeHeartbeat, startHeartbeatTicker, HEARTBEAT_FILE, HEARTBEAT_STALE_MS, LOCK_WAIT_FOR_SHUTDOWN_MS } from './single-instance'
 import { openDb, type Db } from '../lib/db'
 import { log } from '../lib/log'
@@ -40,8 +41,9 @@ import { makePendingCardsStore, takeVoidedCards } from './pending-cards'
 import { applyPendingContinuityRestore } from '../features/continuity'
 import { loadAgentConfig } from '../lib/agent-config'
 
-export async function openFoundation(opts: { stateDir: string }, undo: Array<() => void>) {
-  const { stateDir } = opts
+export async function openFoundation(opts: { stateDir: string; handOnly?: boolean }, undo: Array<() => void>) {
+  const { stateDir, handOnly = false } = opts
+  checkStartup(stateDir, handOnly)
   const PID_PATH = join(stateDir, 'server.pid')
   const HEARTBEAT_PATH = join(stateDir, HEARTBEAT_FILE)
   // Health-aware lock: refuse only if the existing holder is alive AND its
@@ -67,14 +69,20 @@ export async function openFoundation(opts: { stateDir: string }, undo: Array<() 
   const heartbeatStaleMs = Math.max(HEARTBEAT_STALE_MS, turnTimeoutMs + 60_000)
   // 撞上「上一个还在收尾」(launchctl kickstart -k:旧的还在停,新的已经起来)⇒ 等它退,最多 30 秒,别直接判失败
   // (以前每次都要退避 10 秒才起来)。判据是它开始优雅退出时自己写的纸条:pid 对得上、是这一分钟内写的。
+  let waited = false
   const lock = await acquireInstanceLockWaitingForShutdown(PID_PATH, {
     isHealthy: () => isHeartbeatFresh(HEARTBEAT_PATH, heartbeatStaleMs),
     holderShuttingDown: (pid) => { const m = peekCleanShutdown(stateDir); return !!m && m.pid === pid && Date.now() - m.ts < 2 * LOCK_WAIT_FOR_SHUTDOWN_MS },
-    onWait: (pid) => log('DAEMON', `previous daemon pid=${pid} is still shutting down — waiting for it to exit (up to ${LOCK_WAIT_FOR_SHUTDOWN_MS / 1000}s)`),
+    onWait: (pid) => {
+      waited = true
+      log('DAEMON', `previous daemon pid=${pid} is still shutting down — waiting for it to exit (up to ${LOCK_WAIT_FOR_SHUTDOWN_MS / 1000}s)`)
+    },
   })
   if (!lock.ok) throw new Error(`[wechat-cc] ${lock.reason} (pid=${lock.pid})`)
   const releaseLock = () => releaseInstanceLock(PID_PATH)
   undo.push(releaseLock)
+  // 旧后台收尾最多要等 30 秒，这期间可能刚退役或改过配置。
+  if (waited) checkStartup(stateDir, handOnly)
   // 上一个进程是怎么停的(计划内纸条 / 优雅退出纸条 / 最后一跳心跳)——
   // **必须**在写本进程第一跳心跳之前读,否则停机时长就量成了 0。
   // 读完就删,结果交给 notify-startup 决定要不要在微信里说话。
@@ -90,13 +98,13 @@ export async function openFoundation(opts: { stateDir: string }, undo: Array<() 
   undo.push(stopHeartbeat)
   // Wave 3.5: if a Standby Hub staged a sealed continuity snapshot before restarting to promote,
   // apply it BEFORE opening accounts or SQLite so the new Primary boots cleanly on the restored DB.
-  await applyPendingContinuityRestore(stateDir, (t, l) => log(t, l))
+  if (!handOnly) await applyPendingContinuityRestore(stateDir, (t, l) => log(t, l))
   // v0.5.6: collapse duplicate ilink bot bindings to one per wechat userId
   // BEFORE loading accounts. ilink only allows one active bot per user — when
   // the user re-scans, the old bot's session is invalidated server-side. The
   // dedupe archives stale dirs to `<botId>.superseded.<iso>` and loadAllAccounts
   // skips that infix. Idempotent on already-clean state.
-  dedupeAccountsByUserId(join(stateDir, 'accounts'), {}, { log: (t, l) => log(t, l) })
+  if (!handOnly) dedupeAccountsByUserId(join(stateDir, 'accounts'), {}, { log: (t, l) => log(t, l) })
   // Validate access.json eagerly. If the file is unparseable we refuse
   // to boot — through the typed exception so tests can catch it.
   try { initializeAccess() }
@@ -107,8 +115,8 @@ export async function openFoundation(opts: { stateDir: string }, undo: Array<() 
     }
     throw err
   }
-  const accounts: IlinkAccount[] = await loadAllAccounts(stateDir)
-  if (accounts.length === 0) {
+  const accounts: IlinkAccount[] = handOnly ? [] : await loadAllAccounts(stateDir)
+  if (!handOnly && accounts.length === 0) {
     const bootCfg = loadAgentConfig(stateDir)
     const allowAccountless = !!bootCfg.yi_brain || bootCfg.hub_ha?.role === 'standby'
     if (!allowAccountless) throw new Error('[wechat-cc] no accounts bound. Run `wechat-cc setup` first.')
@@ -138,6 +146,7 @@ export async function openFoundation(opts: { stateDir: string }, undo: Array<() 
 
   return {
     stateDir,
+    handOnly,
     heartbeatPath: HEARTBEAT_PATH,
     stopHeartbeat,
     releaseLock,

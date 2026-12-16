@@ -11,6 +11,7 @@ import { loadAgentConfig } from '../../lib/agent-config'
 import { readHubHaState } from '../../lib/hub-ha-state'
 import { writeFileAtomic } from '../../lib/json-file'
 import { readJsonFile } from '../../lib/read-json-file'
+import { PENDING_CONTINUITY_RESTORE_FILE } from '../../lib/startup-check'
 import { CONTINUITY_EPOCH_FILENAME } from '../../adapters/continuity/sealed-bundle'
 import type { ContinuityBundlePort, RestoreSealedBundleResult } from '../../ports/continuity'
 import type { ContinuityRemotePointer, ContinuitySyncTargetPort } from '../../ports/continuity-sync'
@@ -51,7 +52,7 @@ export interface ContinuityLastSync {
  * can't restore over itself). Written by {@link ContinuityService.stageLatestForPromotion}, consumed by
  * applyPendingContinuityRestore.
  */
-export const PENDING_CONTINUITY_RESTORE_FILE = 'continuity-pending-restore.wcc-bundle'
+export { PENDING_CONTINUITY_RESTORE_FILE }
 
 export interface ContinuityService {
   readonly clusterId: string

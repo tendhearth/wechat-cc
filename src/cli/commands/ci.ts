@@ -64,6 +64,7 @@ const ciLandCmd = defineCommand({
     pr: { type: 'positional', required: true, description: '最上面那个 PR 的编号' },
     'min-checks': { type: 'string', description: '非 skipped 的检查至少几条才算 CI 真跑了(缺省 5;只改文档的串给 1)' },
     'timeout-min': { type: 'string', description: '等 CI 的总上限,分钟(缺省 120)' },
+    'requeue-unclaimed': { type: 'string', valueHint: 'n', description: '作业没人接单、一步没跑就被取消时,只重跑 PR 失败作业或重新排队(整串缺省最多 3 次,0 关闭)' },
     'dry-run': { type: 'boolean', description: '只认出这一串、打印计划,不动任何东西' },
     'skip-typecheck': { type: 'boolean', description: '每层 rebase 后不跑 tsc(缺省会跑)' },
     'parent-old': { type: 'string', description: '接着上一次、最下面那层叠在已合 PR 上且自动找不到时:它当初叠在下层的哪个提交上' },
@@ -75,8 +76,9 @@ const ciLandCmd = defineCommand({
     const top = Number(args.pr)
     const minChecks = parseCountFlag(args['min-checks'], 0)
     const timeoutMin = parseCountFlag(args['timeout-min'], 1)
-    if (!Number.isInteger(top) || top <= 0 || !minChecks.ok || !timeoutMin.ok) {
-      console.error('ci land: 用法 wechat-cc ci land <PR 编号> [--min-checks N] [--timeout-min N] [--dry-run] [--skip-typecheck]')
+    const requeueUnclaimed = parseCountFlag(args['requeue-unclaimed'], 0)
+    if (!requeueUnclaimed.ok || !Number.isInteger(top) || top <= 0 || !minChecks.ok || !timeoutMin.ok) {
+      console.error('ci land: 用法 wechat-cc ci land <PR 编号> [--min-checks N] [--timeout-min N] [--requeue-unclaimed N] [--dry-run] [--skip-typecheck]')
       process.exit(CI_LAND_EXIT.precondition)
       return
     }
@@ -85,6 +87,7 @@ const ciLandCmd = defineCommand({
       top,
       ...(minChecks.value !== undefined ? { minChecks: minChecks.value } : {}),
       ...(timeoutMin.value !== undefined ? { timeoutMin: timeoutMin.value } : {}),
+      ...(requeueUnclaimed.value !== undefined ? { requeueUnclaimed: requeueUnclaimed.value } : {}),
       dryRun: Boolean(args['dry-run']),
       skipTypecheck: Boolean(args['skip-typecheck']),
       ...(args['parent-old'] ? { parentOld: String(args['parent-old']) } : {}),

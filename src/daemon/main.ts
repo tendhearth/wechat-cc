@@ -28,6 +28,7 @@ import { defaultLocalRoots } from './local-import'
 import { resolveDaemonStateDir } from './resolve-state-dir'
 
 export interface BootDaemonOpts {
+  handOnly?: boolean
   stateDir: string
   dangerously: boolean
   /** CLI 入口给生产记录目录，隔离验收可传临时目录。 */
@@ -79,7 +80,7 @@ export async function bootDaemon(opts: BootDaemonOpts): Promise<DaemonHandle> {
 
 async function bootDaemonInner(opts: BootDaemonOpts, undo: Array<() => void>): Promise<DaemonHandle> {
   const { stateDir, dangerously } = opts
-  const base = await openFoundation({ stateDir }, undo)
+  const base = await openFoundation(opts, undo)
   let stopping = false
   const scheduleRestart = makeRequestRestart(stateDir, () => shutdown())
   const requestRestart = (reason: string) => { stopping = true; scheduleRestart(reason) }
@@ -133,7 +134,7 @@ async function bootDaemonInner(opts: BootDaemonOpts, undo: Array<() => void>): P
  * CLI 入口:装信号、开机、等着。导出给 cli.ts 的 `run` 显式调 —— 编译出来的 `wechat-cc-cli.exe run` 里 import.meta.main 是 false,
  * 靠 import 的副作用起 daemon 会悄悄什么都不做(v0.5.0 的坑,main.exports.test.ts 钉着)。
  */
-export async function main() {
+export async function main({ handOnly = false }: { handOnly?: boolean } = {}) {
   const stateDir = resolveDaemonStateDir()
   await loadDaemonEnv(stateDir)
   const dangerously = process.argv.includes('--dangerously')
@@ -154,7 +155,7 @@ export async function main() {
   process.on('SIGTERM', () => void cliShutdown('SIGTERM'))
   let handleReady = false
   let handle: DaemonHandle
-  try { handle = await bootDaemon({ stateDir, dangerously, terminalTranscriptRoots: defaultLocalRoots(), onShutdownReady: (fn) => { shutdownFn = fn } }) } catch (err) {
+  try { handle = await bootDaemon({ stateDir, dangerously, handOnly, terminalTranscriptRoots: defaultLocalRoots(), onShutdownReady: (fn) => { shutdownFn = fn } }) } catch (err) {
     console.error('[wechat-cc] fatal:', err)
     // 指数退避(重构第二批步 6a):确定性的启动失败(配置坏了、迁移失败)不该变成 launchd / systemd 的重启风暴。
     await waitAfterBootFailure(stateDir, err)
@@ -169,5 +170,5 @@ export async function main() {
 
 // 直接跑 `bun src/daemon/main.ts`(开发)。编译产物的入口是 cli.ts,它 import 再显式调 main()。
 if (import.meta.main) {
-  main().catch((err) => { console.error('[wechat-cc] fatal:', err); process.exit(1) })
+  main({ handOnly: process.argv.includes('--hand-only') }).catch((err) => { console.error('[wechat-cc] fatal:', err); process.exit(1) })
 }

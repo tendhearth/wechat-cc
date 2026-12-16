@@ -1,10 +1,109 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createYiHand, utf8ByteLength, truncateForRelay, MAX_YI_RESPONSE_CHARS, MAX_YI_OUTBOX_BATCH_BYTES, YI_TRUNCATION_MARKER } from './yi-hand'
-import { parseMessage, buildResponse, buildRequest, buildNotification, type YiOutboxItem } from '../domain/yi-protocol'
+import { parseMessage, buildResponse, buildRequest, buildNotification, buildError, type YiOutboxItem } from '../domain/yi-protocol'
 import type { YiOutboxState, YiOutboxStore } from '../ports/yi-outbox'
 import type { ExecResult } from '../ports/a2a'
 
 const base = { handId: 'home', authToken: 'k'.repeat(16), capabilities: ['exec'] }
+
+describe('手把终端的消息送给主脑', () => {
+  const session = { source: 'claude' as const, session_id: 'abc123', cwd: '/work' }
+  const request = { ...session, tool_name: 'Bash', command: 'pwd', idle_s: 900 }
+  const event = { ...session, kind: 'permission' as const }
+  function setup() {
+    const logs: string[] = [], frames: string[] = []
+    const hand = createYiHand({ ...base, onExec: async () => ({ ok: true, response: '好了' }), log: m => logs.push(m) })
+    const send = (raw: string) => { frames.push(raw) }
+    hand.setOutbound(send, 'relay')
+    return { hand, frames, logs, send }
+  }
+  const hello = buildResponse(1, { sessionId: 's_home', cli: true })
+
+  it('事件不带请求号，登记和轮询按各自的请求号收答复，只带 A2A 原有字段', async () => {
+    const { hand, frames } = setup()
+    await hand.onMessage(hello)
+    expect(hand.cli?.ready()).toBe(true)
+    hand.cli.event({ ...event, origin_agent: '伪造' } as typeof event)
+    const open = hand.cli.permission(request, 4000)
+    const poll = hand.cli.permission({ hash: 'abc12', wait_ms: 20_000 }, 21_000)
+    const [notice, a, b] = frames.map(raw => JSON.parse(raw))
+    expect(notice).toEqual({ jsonrpc: '2.0', method: 'cli/event', params: { ...event, agent_id: 'home' } })
+    expect(a).toEqual({ jsonrpc: '2.0', method: 'cli/permission', id: expect.any(Number), params: { ...request, agent_id: 'home' } })
+    expect(b).toEqual({ jsonrpc: '2.0', method: 'cli/permission', id: expect.any(Number), params: { hash: 'abc12', wait_ms: 20_000, agent_id: 'home' } })
+    expect(a.id).not.toBe(b.id)
+    await hand.onMessage(buildResponse(b.id, { hash: 'abc12', status: 'deny' }))
+    await hand.onMessage(buildResponse(a.id, { hash: 'def34', status: 'pending' }))
+    expect(await poll).toEqual({ hash: 'abc12', status: 'deny' })
+    expect(await open).toEqual({ hash: 'def34', status: 'pending' })
+  })
+
+  it('主脑说没有这个方法时只记一次，同一条流不再发，交办照常', async () => {
+    const { hand, frames, logs } = setup()
+    await hand.onMessage(hello)
+    expect(hand.cli?.ready()).toBe(true)
+    const opening = hand.cli.permission(request, 4000)
+    const error = buildError(JSON.parse(frames[0]!).id, -32601, '没有这个方法')
+    await hand.onMessage(error)
+    await hand.onMessage(error)
+    expect(await opening).toBeNull()
+    expect(hand.cli.ready()).toBe(false)
+    hand.cli.event(event)
+    expect(await hand.cli.permission(request, 4000)).toBeNull()
+    expect(frames).toHaveLength(1)
+    expect(logs).toHaveLength(1)
+    const reply = await hand.onMessage(buildRequest(2, 'task/dispatch', { taskId: 't', prompt: '继续' }))
+    expect(parseMessage(reply[0]!)).toMatchObject({ kind: 'response', result: { ok: true, response: '好了' } })
+  })
+
+  it('旧主脑握手时没说能接终端消息，也留在本机', async () => {
+    const { hand, frames, logs } = setup()
+    await hand.onMessage(buildResponse(1, { sessionId: 's_home' }))
+    expect(hand.cli?.ready()).toBe(false)
+    hand.cli.event(event)
+    expect(await hand.cli.permission(request, 4000)).toBeNull()
+    expect(frames).toHaveLength(0)
+    expect(logs).toHaveLength(1)
+  })
+
+  it('没有这个方法的答复晚于登记超时，仍要停发，直到下一次握手', async () => {
+    vi.useFakeTimers()
+    try {
+      const { hand, frames, send, logs } = setup()
+      await hand.onMessage(hello)
+      const opening = hand.cli.permission(request, 4000)
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(await opening).toBeNull()
+      await hand.onMessage(buildError(JSON.parse(frames[0]!).id, -32601, '没有这个方法'))
+      hand.cli.event(event)
+      expect(frames).toHaveLength(1)
+      hand.setOutbound(send, 'relay')
+      await hand.onMessage(hello)
+      hand.cli.event(event)
+      expect(frames).toHaveLength(2)
+      await hand.onMessage(buildError(null, -32601, '没有这个方法'))
+      expect(hand.cli.ready()).toBe(false)
+      expect(logs).toHaveLength(1)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('断线立即结束等待，断线期间的消息不进发件箱，重连不补发', async () => {
+    const { hand, frames, send } = setup()
+    await hand.onMessage(hello)
+    expect(hand.cli?.ready()).toBe(true)
+    const poll = hand.cli.permission({ hash: 'abc12', wait_ms: 20_000 }, 21_000)
+    hand.setOutbound(null)
+    expect(await poll).toBeNull()
+    hand.cli.event(event)
+    expect(await hand.cli.permission(request, 4000)).toBeNull()
+    hand.setOutbound(send, 'relay')
+    expect(hand.cli.ready()).toBe(false)
+    expect(hand.helloFrame()).not.toContain('abc123')
+    await hand.onMessage(hello)
+    expect(frames).toHaveLength(1)
+    hand.cli.event(event)
+    expect(frames).toHaveLength(2)
+  })
+})
 
 describe('yi-hand', () => {
   it('helloFrame is an initialize request carrying handId + authToken', () => {

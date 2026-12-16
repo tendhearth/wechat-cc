@@ -26,6 +26,7 @@ import { makeMemoryLlmOps } from '../../features/memory'
 import { makeAtelierTick } from '../../features/atelier'
 
 export interface WireMainOpts {
+  handOnly?: boolean
   account?: PipelineDepsOpts['account']
   hubHa?: PipelineDepsOpts['hubHa']
   continuity?: PipelineDepsOpts['continuity']

@@ -9,6 +9,23 @@
  * Pure: build + parse only. No I/O.
  */
 import { AUTH_CODE } from '../lib/auth-failure'
+import {
+  CliEventRequest, CliPermissionPoll, CliPermissionRequest,
+  type CliEventRequestT, type CliPermissionPollT, type CliPermissionRequestT,
+} from '@wechat-cc/protocol/desktop-api'
+
+// 和 A2A 一样，带 hash 是轮询，不带是登记。只让原有字段出这台电脑。
+export type YiCliPermission = CliPermissionRequestT | CliPermissionPollT
+
+export function buildCliEvent(handId: string, event: CliEventRequestT): string {
+  return buildNotification('cli/event', { ...CliEventRequest.parse(event), agent_id: handId })
+}
+
+export function buildCliPermission(id: number, handId: string, params: YiCliPermission): string {
+  const body = 'hash' in params ? CliPermissionPoll.parse(params) : CliPermissionRequest.parse(params)
+  return buildRequest(id, 'cli/permission', { ...body, agent_id: handId })
+}
+
 export type YiParsed =
   | { kind: 'request'; id: number; method: string; params: unknown }
   | { kind: 'response'; id: number; result: unknown }

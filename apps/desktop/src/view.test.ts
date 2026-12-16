@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   doctorRows, pollAdvance, daemonStatusLine, escapeHtml,
-  initialMode, afterScanTarget, dashboardHero, accountRows, formatRelativeTime,
+  initialMode, isInstalledHand, afterScanTarget, dashboardHero, accountRows, formatRelativeTime,
   hasUsableProvider, providerReady,
   updateProbeLine, updateApplyLine, restartButtonState, deleteAccountConfirmCopy,
   UPDATE_REASON_COPY, modeBadge, conversationRows, diagnose, guardLine, guardRowVisible,
@@ -287,6 +287,18 @@ describe('deleteAccountConfirmCopy', () => {
 })
 
 describe('initialMode', () => {
+  it('已装服务的手不用绑微信，也不用先选执行者', () => {
+    const r = fakeReport({ hand: {}, checks: { provider: { ok: false } } })
+    expect(initialMode(r)).toEqual({ mode: 'dashboard' })
+    expect(isInstalledHand(r)).toBe(true)
+  })
+  it('没装服务的手仍走向导，普通电脑也不显示手的提示', () => {
+    const r = fakeReport({ hand: { brain: 'id' }, checks: { service: { installed: false } } })
+    expect(initialMode(r).mode).toBe('wizard')
+    expect(isInstalledHand(r)).toBe(false)
+    expect(isInstalledHand(fakeReport())).toBe(false)
+  })
+
   it('recognizes Cursor and Gemini as available providers without installed Claude or Codex',()=>{
     for(const provider of ['cursor','gemini']){
       const r=fakeReport({runtime:'compiled-bundle',checks:{claude:{ok:false},codex:{ok:false},[provider]:{ok:true},provider:{ok:true,provider},accounts:{count:0}}})

@@ -53,6 +53,7 @@
 | Windows 进程树清理(**已落地** dev 2026-09-24,`src/lib/jobspawn.ts`) | [superpowers/reports/2026-09-24-windows-process-tree-landing.md](superpowers/reports/2026-09-24-windows-process-tree-landing.md) | `superpowers/specs/2026-09-23-windows-process-tree-spike.md` |
 | 终端会话 ↔ 微信(`wechat-cc hook`) | [reference/features.md §10](reference/features.md) | `superpowers/specs/2026-09-09-cli-hook-push-design.md` |
 | 屏幕顶上的小岛(哪条终端会话在等你、点一下跳回去;实验,默认关,只在 macOS;登录后自动出现、在岛上批准还没做) | 设计稿就是现状(§10 记着每一步做到哪、怎么验的);不是主脑的电脑怎么接上见 [deploy.md](maintainer/deploy.md);真窗口验收见 [macmini-ui-lab.md](maintainer/macmini-ui-lab.md) | [2026-12-14-island-design.md](superpowers/specs/2026-12-14-island-design.md) |
+| 工位(把人坐的电脑接成手,旧目录留给原来的任务) | 第 1 步已实现,未发版、未走真机。接入、验收和撤回见 [deploy.md](maintainer/deploy.md#一台以前当过主脑的电脑) | [2026-12-15-seat-design.md](superpowers/specs/2026-12-15-seat-design.md) |
 | 多agent分工、消息与交接（调研，未实现协调层） | [现有协作约定](maintainer/README.md#多-agent-协作) | [业内模式与CC建议](superpowers/reports/2026-09-27-agent-coordination-research.md)；[后续交付计划](superpowers/plans/2026-09-27-cc-coordination-delivery.md)；[本次双方分工](superpowers/plans/2026-09-26-cc-agent-coordination.md) |
 | 模型与后端管理 | [reference/model-management.md](reference/model-management.md) | `superpowers/specs/2026-09-08-model-management-design.md` |
 | 每晚整理记忆 / 记忆视图 | [reference/architecture-companion-2026-07.md §2.4](reference/architecture-companion-2026-07.md) | `superpowers/specs/2026-09-25-memory-nightly-design.md` + `2026-09-26-memory-view-design.md` |

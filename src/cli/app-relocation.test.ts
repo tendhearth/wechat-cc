@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { forwarderAction, forwarderScript, planLaunchAgentRepair, staleHookProgram, unsafeSelfLocation } from './app-relocation'
 import { runServiceRepair, type ServiceRepairDeps } from './service-repair'
+import { buildServicePlan } from './service-manager'
 import { ServiceRepairOutput } from './schema'
 
 const OLD_APP = '/Applications/wechat-cc.app'
@@ -155,6 +156,19 @@ describe('runServiceRepair —— 三样东西一次改完,输出过 schema', ()
     }
     return { deps, fs, writes, hooksInstalled, reloads: () => reloads }
   }
+
+  it('手的服务搬家后修复，目录、日志和只当手的参数都还在', () => {
+    const xml = buildServicePlan({
+      platform: 'darwin', homeDir: '/tmp', cwd: OLD_APP, appBinaryPath: OLD_PROGRAM[0],
+      stateDir: '/tmp/A & B', handOnly: true,
+    }).fileContent!
+    const h = harness({ plistPath: '旧服务' }, { 旧服务: xml })
+    expect(runServiceRepair(h.deps).launchAgent.action).toBe('rewrite')
+    const repaired = h.fs.get('旧服务')
+    expect(repaired).toContain('<key>WECHAT_STATE_DIR</key><string>/tmp/A &amp; B</string>')
+    expect(repaired).toContain('/tmp/A &amp; B/launchd.out.log')
+    expect(repaired).toContain('<string>--hand-only</string>')
+  })
 
   it('旧包路径都不在了:改 plist(0600)+ 重载 + 改 claude hook + 写转发脚本(0755)', () => {
     const h = harness({}, { '/Users/u/Library/LaunchAgents/com.wechat-cc.daemon.plist': plist(OLD_PROGRAM) })

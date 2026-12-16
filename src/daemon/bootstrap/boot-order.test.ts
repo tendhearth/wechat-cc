@@ -3,12 +3,18 @@
  * 模块表的顺序 = 开机顺序 = 关机的倒序,也就是 supervisor 收养的那一组的名字序列。多一块、少一块、换位都在这里红。
  */
 import { describe, it, expect, vi } from 'vitest'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openTestDb } from '../../lib/db'
 import { SubsystemSupervisor } from '../subsystems'
-import { buildBootstrap } from './index'
+import { bootstrapModules, buildBootstrap, type Bootstrap } from './index'
+import { removeTempDir } from '../../lib/test-temp'
+import { streamPair } from '../../test-support/yi-stream'
+import { createYiHub } from '../../app/yi-hub'
+import { startModules } from '../modules/container'
+import { attachYiHandStream } from '../yi-stream-transport'
+import * as relay from '../yi-relay-client'
 
 function ilinkStub() {
   return {
@@ -24,6 +30,38 @@ function ilinkStub() {
 }
 
 describe('buildBootstrap boot order', () => {
+  it('只配了中继的手，终端出口用的是后台已连上的那条流', async () => {
+    const db = openTestDb(), stateDir = mkdtempSync(join(tmpdir(), 'boot-yi-cli-'))
+    const [b, h] = streamPair()
+    const hub = createYiHub()
+    const close = attachYiHandStream(hub, 'home', b)
+    const frames: string[] = []
+    b.onMessage(raw => frames.push(JSON.parse(raw).method))
+    const create = relay.createYiResilientHandClient
+    const factory = vi.spyOn(relay, 'createYiResilientHandClient').mockImplementation(opts =>
+      create({ ...opts, openRelay: async () => h }))
+    writeFileSync(join(stateDir, 'agent-config.json'), JSON.stringify({
+      yi_brain: { relay: { relayUrl: 'wss://relay.test', hubDaemonId: 'test' }, handId: 'home', authToken: 'k'.repeat(16) },
+    }))
+    const mods = await startModules(bootstrapModules({ deps: () => ({
+      db, stateDir, ilink: ilinkStub() as any, log: () => {}, lastActiveChatId: () => null,
+      loadProjects: () => ({ projects: { P: { path: '/p', last_active: 0 } }, current: 'P' }),
+    }) }), { log: () => {} })
+    try {
+      const boot = mods.provided<Bootstrap>('bootstrap')!
+      expect(hub.isConnected('home')).toBe(true)
+      boot.yiCli?.event({ source: 'claude', session_id: 's', cwd: '/work', kind: 'prompt' })
+      await Promise.resolve()
+      expect(frames).toEqual(['initialize', 'cli/event'])
+    } finally {
+      await mods.stopAll()
+      factory.mockRestore()
+      close()
+      db.close()
+      removeTempDir(stateDir)
+    }
+  }, 20_000)
+
   it('模块序列 == boot-base → knowledge → boot-core → self-restart → idle-sweep → social → mailbox-poller → a2a-server → pairing → yi → bootstrap', async () => {
     const sup = new SubsystemSupervisor(() => {})
     const boot = await buildBootstrap({

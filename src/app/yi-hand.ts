@@ -30,12 +30,14 @@
  *    the outbox is empty.
  */
 import {
-  buildRequest, buildResponse, buildNotification, classifyYiErrorReason, parseAckTaskIds, parseMessage,
+  buildRequest, buildResponse, buildNotification, buildCliEvent, buildCliPermission, classifyYiErrorReason, parseAckTaskIds, parseMessage,
+  type YiCliPermission,
   type YiErrorKind, type YiOutboxItem, type YiPlatform, type YiProgressEvent, type YiSeatDescriptor,
 } from '../domain/yi-protocol'
 import type { ExecResult } from '../ports/a2a'
 import type { YiOutboxStore } from '../ports/yi-outbox'
 import type { YiDispatch } from './yi-hub'
+import type { CliEventRequestT } from '@wechat-cc/protocol/desktop-api'
 
 /** Default cap on one result's `response` / `reason`, in UTF-16 chars. */
 export const MAX_YI_RESPONSE_CHARS = 200_000
@@ -85,6 +87,7 @@ export interface YiExecContext {
 }
 
 export interface YiHandDeps {
+  log?: (line: string) => void
   handId: string
   authToken: string
   capabilities: string[]
@@ -102,11 +105,18 @@ export interface YiHandDeps {
   maxOutboxBatchBytes?: number
 }
 
+export interface YiCliClient {
+  ready(): boolean
+  event(ev: CliEventRequestT): void
+  permission(params: YiCliPermission, timeoutMs: number): Promise<unknown>
+}
+
 export interface YiHand {
+  cli: YiCliClient
   helloFrame(): string
   onMessage(raw: string): Promise<string[]>
   /** The live connection's send (or null when down) — used for task/progress. */
-  setOutbound(send: ((raw: string) => void) | null): void
+  setOutbound(send: ((raw: string) => void) | null, via?: 'relay' | 'direct'): void
 }
 
 type HandResult = ExecResult & { errorKind?: YiErrorKind }
@@ -141,6 +151,45 @@ export function createYiHand(deps: YiHandDeps): YiHand {
   const inFlight = new Map<string, Promise<HandResult>>()
   const seqs = new Map<string, number>()
   let outbound: ((raw: string) => void) | null = null
+
+  // 终端请求只活在本次加密连接里，断线就交还终端，不进交办任务的发件箱。
+  let cliState: 'off' | 'handshake' | 'ready' = 'off'
+  let warned = false
+  let nextRequest = 2 // 1 留给握手
+  let firstRequest = nextRequest
+  const waiting = new Map<number, (result: unknown) => void>()
+  function stopCli() {
+    cliState = 'off'
+    for (const finish of waiting.values()) finish(null)
+  }
+  function unsupported() {
+    stopCli()
+    if (warned) return
+    warned = true
+    deps.log?.('主脑还不支持转发终端消息，这次连接留在本机处理。')
+  }
+  const cli: YiCliClient = {
+    ready: () => cliState === 'ready',
+    event(ev) {
+      if (!outbound || !cli.ready()) return
+      try { outbound(buildCliEvent(deps.handId, ev)) } catch { /* 发不出去就丢掉 */ }
+    },
+    async permission(params, timeoutMs) {
+      const send = outbound
+      if (!send || !cli.ready()) return null
+      const id = nextRequest++
+      return new Promise(resolve => {
+        const finish = (result: unknown) => {
+          clearTimeout(timer)
+          waiting.delete(id)
+          resolve(result)
+        }
+        const timer = setTimeout(() => finish(null), timeoutMs)
+        waiting.set(id, finish)
+        try { send(buildCliPermission(id, deps.handId, params)) } catch { finish(null) }
+      })
+    },
+  }
 
   try {
     // Clamped on load too: an outbox persisted by an older build may hold oversized results.
@@ -203,6 +252,7 @@ export function createYiHand(deps: YiHandDeps): YiHand {
   }
 
   return {
+    cli,
     helloFrame() {
       const frame = (completedOutbox: YiOutboxItem[], pendingOutboxTaskIds: string[]) => buildRequest(1, 'initialize', {
         handId: deps.handId, clientName: 'wechat-cc', capabilities: deps.capabilities, authToken: deps.authToken,
@@ -218,9 +268,26 @@ export function createYiHand(deps: YiHandDeps): YiHand {
       const batch = takeBatch(utf8ByteLength(frame([], allIds)))
       return frame(batch, allIds.slice(batch.length))
     },
-    setOutbound(send) { outbound = send },
+    setOutbound(send, via) {
+      stopCli()
+      outbound = send
+      firstRequest = nextRequest
+      if (send && via === 'relay') cliState = 'handshake'
+    },
     async onMessage(raw) {
       const msg = parseMessage(raw)
+      if (msg.kind === 'response' && msg.id === 1 && cliState === 'handshake') {
+        // 老主脑会默默丢掉不认识的请求，握手时就得知道它能不能接。
+        if ((msg.result as { cli?: unknown } | null)?.cli === true) cliState = 'ready'
+        else unsupported()
+      } else if (msg.kind === 'response') {
+        waiting.get(msg.id)?.(msg.result)
+      } else if (msg.kind === 'error' && cli.ready() &&
+          (msg.id === null || (msg.id >= firstRequest && msg.id < nextRequest))) {
+        // 即使钩子已超时，也记住这条连接不认终端请求。
+        if (msg.error.code === -32601) unsupported()
+        else if (msg.id !== null) waiting.get(msg.id)?.(null)
+      }
       if (msg.kind === 'notification' && msg.method === 'task/ack') {
         let changed = false
         for (const id of parseAckTaskIds(msg.params)) changed = outbox.delete(id) || changed

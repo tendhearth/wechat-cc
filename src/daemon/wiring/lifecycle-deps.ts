@@ -26,6 +26,7 @@ import { makeSessionStateStore } from '../../adapters/store/session-state'
 import type { TickBodies } from './tick-bodies'
 
 export interface LifecycleDepsOpts {
+  handOnly?: boolean
   stateDir: string
   db: Db
   /** 拉消息与关机冲盘(polling / ilink 两个生命周期)、拉消息时给对方起名字。 */
@@ -160,6 +161,7 @@ export function buildLifecycleDeps(opts: LifecycleDepsOpts, ticks: TickBodies, s
     },
     ilinkDeps: { ilink: { flush: () => ilink.flush() } },
     pollingDeps: {
+      handOnly: opts.handOnly,
       stateDir,
       accounts,
       ...(opts.hubHa?.shouldHoldWechatAtStartup() ? { holdAllAtStartup: true } : {}),

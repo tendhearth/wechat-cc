@@ -47,6 +47,7 @@ export function makeIdleCheck(d: IdleDeps): (spec: CliSpec) => IdleVerdict {
 }
 
 export interface WireCliUpgradeDeps extends IdleDeps {
+  handOnly?: boolean
   stateDir: string
   holdBusy: (label: string) => () => void
   verify: (spec: CliSpec) => Promise<VerifyResult>
@@ -60,7 +61,7 @@ export interface WireCliUpgradeDeps extends IdleDeps {
 export function wireCliUpgrade(d: WireCliUpgradeDeps): { upgrader: CliUpgrader; lifecycle: Lifecycle } {
   const upgrader = makeCliUpgrader({
     specs: CLI_SPECS,
-    config: () => resolveCliUpgradeConfig(loadAgentConfig(d.stateDir).cli_auto_upgrade),
+    config: () => resolveCliUpgradeConfig(loadAgentConfig(d.stateDir).cli_auto_upgrade, !d.handOnly),
     locate: (id) => {
       const cfg = loadAgentConfig(d.stateDir)
       return defaultLocate(id, { ...(cfg.cursorAgentBin ? { cursorAgentBin: cfg.cursorAgentBin } : {}), ...(cfg.agyBin ? { agyBin: cfg.agyBin } : {}) })
