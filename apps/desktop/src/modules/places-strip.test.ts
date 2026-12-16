@@ -538,7 +538,7 @@ it.each([
   expect(open.hidden).toBe(true)
 })
 
-it('终端等待卡只给可聚焦的本机会话显示「到终端」，窗口找不到时就地提示', async () => {
+it('等待卡只在跳回按钮上显示程序名，窗口找不到时就地提示', async () => {
   const { terminalWaitingRows } = await import('./terminal-waiting.js')
   const waitingRoot = document.createElement('div')
   const waiting = { kind: 'terminal', itemKey: 'terminal:t1', sessionId: 't1', summary: '确认一下', count: 1 }
@@ -550,15 +550,36 @@ it('终端等待卡只给可聚焦的本机会话显示「到终端」，窗口�
   const button = () => waitingRoot.querySelector<HTMLButtonElement>('[data-terminal-focus]')
   const session = { session_id: 't1', source: 'claude', project: 'a', status: 'waiting', pending: { tool: 'Read', summary: '', since: 1 } }
   for (const data of [{}, { terminal: { bundle_id: 'com.apple.Terminal' } }, { can_focus: true }]) {
-    strip!.setTerminalWaitingRows(terminalWaitingRows([{ ...session, ...data }]))
+    strip!.setTerminalWaitingRows(terminalWaitingRows([{ ...session, ...data, host: { kind: 'app', name: 'Example' } }]))
     expect(button()).toBeNull()
+    expect(waitingRoot.textContent).not.toContain('Example')
   }
-  strip!.setTerminalWaitingRows(terminalWaitingRows([{ ...session, terminal: { bundle_id: 'com.apple.Terminal' }, can_focus: true }]))
+  const located = { ...session, terminal: { bundle_id: 'com.apple.Terminal' }, can_focus: true }
+  strip!.setTerminalWaitingRows(terminalWaitingRows([located]))
+  expect(button()?.textContent).toBe('回到会话')
+  strip!.setTerminalWaitingRows(terminalWaitingRows([{ ...located, host: { kind: 'terminal' } }]))
   expect(button()?.textContent).toBe('到终端')
+  strip!.setTerminalWaitingRows(terminalWaitingRows([{ ...located, host: { kind: 'terminal', name: 'Terminal' } }]))
+  expect(button()?.textContent).toBe('回到 Terminal')
+  expect(waitingRoot.querySelector('.desk-waiting-label')?.textContent).not.toContain('Terminal')
   button()!.click()
-  await expect.poll(() => waitingRoot.querySelector('.terminal-focus [role=status]')?.textContent).toBe('找不到那个窗口了')
+  const status = () => waitingRoot.querySelector('.terminal-focus [role=status]')?.textContent
+  expect(status()).toBe('正在回到 Terminal…')
+  await expect.poll(status).toBe('找不到那个窗口了')
   expect(call.mock.calls).toContainEqual(['POST', '/v1/cli/focus', { session_id: 't1' }])
   expect(button()?.disabled).toBe(false)
+  const app = { ...session, terminal: { bundle_id: 'com.example.agentapp' }, can_focus: true }
+  strip!.setTerminalWaitingRows(terminalWaitingRows([{ ...app, host: { kind: 'app' } }]))
+  expect(button()?.textContent).toBe('回到会话')
+  const action = button()!
+  action.focus()
+  action.click()
+  strip!.setTerminalWaitingRows(terminalWaitingRows([{ ...app, host: { kind: 'app', name: '<Example>' } }]))
+  expect(button()).toBe(action)
+  expect(document.activeElement).toBe(action)
+  expect(button()?.textContent).toBe('回到 <Example>')
+  expect(waitingRoot.querySelector('example')).toBeNull()
+  await expect.poll(status).toBe('找不到那个窗口了')
 })
 
 

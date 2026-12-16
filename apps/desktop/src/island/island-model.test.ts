@@ -80,6 +80,15 @@ describe('收起时的数字:在等你、而且还没去看过的', () => {
 
 describe('去看过:会话所在的终端 app 在最前面待满 5 秒', () => {
   const iterm = 'com.googlecode.iterm2'
+  it.each([['app', 'com.example.agentapp'], ['editor', 'com.microsoft.VSCode']] as const)(
+    '%s 连续在前台 5 秒才算看过，按包名匹配，不依赖程序名', (kind, bundleId) => {
+      const session = asking('s', NOW - MIN, { terminal_app: bundleId, host: { kind } })
+      const front = { bundleId, since: NOW }
+      expect(frontAcks([session], new Set(), { bundleId: iterm, since: NOW - MIN }, NOW).acked).toEqual([])
+      expect(frontAcks([session], new Set(), front, NOW + 4999)).toEqual({ acked: [], nextAt: NOW + 5000 })
+      expect(frontAcks([session], new Set(), front, NOW + 5000)).toEqual({ acked: [askKey(session)], nextAt: null })
+    },
+  )
   it('问的时候终端已经在最前面 ⇒ 从那一问算起 5 秒', () => {
     const a = asking('a', NOW)
     const front = { bundleId: iterm, since: NOW - 10 * MIN }

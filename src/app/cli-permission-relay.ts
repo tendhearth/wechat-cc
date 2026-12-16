@@ -118,13 +118,15 @@ export function newPermissionHash(): string {
   return out
 }
 
+export const CLI_PERMISSION_EXPIRY = '过期后，请回到原程序处理。'
+
 export function formatCliPermissionPrompt(req: CliPermissionRequest, projectName: string, hash: string, waitMs: number, localMachine?: string): string {
   const remote = req.machine && localMachine && req.machine !== localMachine ? ` · 那边(${req.machine})` : ''
   const head = `${cliSourceLabel(req.source)} 等你批准${remote} · ${projectName} · 码 ${req.session_id.slice(0, 6)}`
   const what = req.summary ? `${req.tool_name}: ${req.summary}` : req.tool_name
   // 「怎么回」那一行由 ilink-glue.askUser 统一加(两位数码在那里分配);这里只说过期后会怎样。
   void hash; void waitMs
-  return `${head}\n${what}\n过期终端自己会问。`
+  return `${head}\n${what}\n${CLI_PERMISSION_EXPIRY}`
 }
 
 export function makeCliPermissionRelay(deps: CliPermissionRelayDeps): CliPermissionRelay {

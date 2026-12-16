@@ -97,6 +97,9 @@ describe('POST /v1/cli/hooks/install|uninstall', () => {
     const first = await r['POST /v1/cli/hooks/install']!(q, {}) as Res
     expect(first.status).toBe(200)
     expect(first.body.ok).toBe(true)
+    expect(RESPONSE_SCHEMAS['POST /v1/cli/hooks/install']!.parse(first.body)).toMatchObject({
+      status: expect.arrayContaining([expect.objectContaining({ source: 'codex', trust: expect.objectContaining({ state: 'unknown' }) })]),
+    })
     expect(first.body.results.map(x => [x.source, x.changed])).toEqual([['claude', true], ['codex', true], ['cursor', true]])
     expect(first.body.status.map(s => s.health)).toEqual(['ok', 'ok', 'ok'])
     expect(existsSync(join(home, '.cursor', 'hooks.json'))).toBe(true)   // 临时 HOME 里的,不是主人的

@@ -1,7 +1,7 @@
 // @ts-check
 import { escapeHtml } from '../view.js'
 import { STATUS_WORDS } from '../generated/status-table.js'
-/** @typedef {{session_id:string,status:string,project?:string,source?:string,displayName?:string,last_summary?:string|null,last_event_at?:number,stale?:boolean,unhooked?:true,now?:{text?:string}|null}} Session */
+/** @typedef {{session_id:string,status:string,project?:string,source?:string,displayName?:string,host?:import('./terminal-waiting.js').SessionHost,last_summary?:string|null,last_event_at?:number,stale?:boolean,unhooked?:true,now?:{text?:string}|null}} Session */
 /** @type {Map<string,Session>} */ let current=new Map()
 let actionsSupported=false
 const UNHOOKED_NOTE='开 hook 之前开的，重开这个会话才能接上'
@@ -26,7 +26,7 @@ export function paintTerminalReferences(){
     const note=row.querySelector('.converse-terminal-note');if(note&&session?.unhooked)note.textContent=UNHOOKED_NOTE
     else if(note&&actionsSupported&&!note.querySelector('[data-open-terminal]')){const button=document.createElement('button');button.type='button';button.dataset.openTerminal=id;button.textContent='看过程、接着说或停止';note.replaceChildren(button)}
     if(!session)continue
-    const title=row.querySelector('[data-terminal-title]');if(title)title.textContent=session.project||'终端会话'
+    const title=row.querySelector('[data-terminal-title]');if(title)title.textContent=session.project||'电脑上的会话'
     const step=row.querySelector('[data-terminal-step]');if(step)step.textContent=session.now?.text||session.last_summary||''
     const source=row.querySelector('[data-terminal-source]');if(source)source.textContent=[session.displayName||session.source||'claude',typeof session.last_event_at==='number'?new Date(session.last_event_at).toLocaleString():''].filter(Boolean).join(' · ')
   }
@@ -40,14 +40,18 @@ export function openComputerSessions(sessions,select,history){
   const header=document.createElement('header');header.append(title,close);close.className='wb-new'
   const body=document.createElement('div');body.className='wb-handoff-body';dialog.append(header,body)
   for(const session of sessions()){
+    const name=document.createElement(session.unhooked?'div':'span');name.textContent=session.project||'电脑上的会话'
+    if(session.host?.name){
+      const program=document.createElement('small');program.className='session-host';program.textContent=` · ${session.host.name}`
+      name.append(program)
+    }
     if(session.unhooked){
       const row=document.createElement('div')
-      const name=document.createElement('div');name.textContent=session.project||'终端会话'
       const note=document.createElement('small');note.className='converse-terminal-note';note.textContent=UNHOOKED_NOTE
       row.append(name,note);body.append(row)
       continue
     }
-    const button=document.createElement('button');button.type='button';button.className='wb-btn';button.textContent=`${session.project||'终端会话'} · ${terminalWord(session)}`
+    const button=document.createElement('button');button.type='button';button.className='wb-btn';button.append(name,` · ${terminalWord(session)}`)
     button.onclick=()=>{const latest=sessions().find(s=>s.session_id===session.session_id);if(latest){dialog.close();select(latest)}else button.textContent='这段会话暂时读不到，请重新打开'}
     body.append(button)
   }

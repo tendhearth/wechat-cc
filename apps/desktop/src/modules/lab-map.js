@@ -11,7 +11,7 @@ import { mapCardTitle, mapFitButton, mapJumpButton, mapStatusChip, mountOutlineM
 /** @typedef {import('../vendor/mind-elixir/MindElixir.js').default} Mind */
 
 const kinds = { decision:'决定', commitment:'说好要做的', progress:'进展', conclusion:'结果', fact:'记下的事', session:'会话', task:'任务', ask:'等你定' }
-const sources = { chat:'和 CC 聊的', work:'交办的活', delegate:'交办的活', task:'交办的活', terminal:'终端会话' }
+const sources = { chat:'和 CC 聊的', work:'交办的活', delegate:'交办的活', task:'交办的活', terminal:'电脑上的会话' }
 const deny = () => /** @type {const} */ (false)
 /** @param {Topic} topic */
 const isLeaf = topic => topic.nodeObj.id.startsWith('l:')

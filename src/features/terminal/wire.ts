@@ -122,9 +122,12 @@ export function wireTerminal(d: WireTerminalDeps) {
   let lookupSession: (id: string) => CliSessionInfo | null = () => null
   const turnsWithSteps = withTranscriptSteps({ turns: terminalTurns, steps: terminalSteps, localMachine: osHostname(), lookup: (id) => lookupSession(id), log: (l) => log('CLI_TURNS', l) })
   const cliSessionStore = makeCliSessionStore(db)
-  const terminalFocus = makeTerminalFocus({ lookup: id => db.query<
-    Pick<NonNullable<ReturnType<typeof readCliSession>>, 'machine' | 'cwd' | 'terminal_json' | 'origin_agent'>, [string]
-  >('SELECT machine, cwd, terminal_json, origin_agent FROM cli_sessions WHERE session_id = ?').get(id) })
+  const terminalFocus = makeTerminalFocus({
+    lookup: id => db.query<
+      Pick<NonNullable<ReturnType<typeof readCliSession>>, 'machine' | 'cwd' | 'terminal_json' | 'origin_agent'>, [string]
+    >('SELECT machine, cwd, terminal_json, origin_agent FROM cli_sessions WHERE session_id = ?').get(id),
+    onHostName: () => sessionTopic.poke(),
+  })
   const rememberLocation = (event: CliSessionIdentity) => {
     if (!event.terminal) return
     try { cliSessionStore.touch(event, Date.now()) }

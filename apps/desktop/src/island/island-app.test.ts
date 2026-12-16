@@ -53,13 +53,15 @@ describe('小岛', () => {
     expect(t.feed.start).toHaveBeenCalledTimes(1)
     t.emit([row()])
     expect(t.root.dataset.tone).toBe('calm')
+    expect(t.$('#island-bar').getAttribute('aria-label')).toBe('没有会话在等你')
+    expect(t.$('#island-panel').getAttribute('aria-label')).toBe('会话')
     expect(t.count()).toBe('')
     expect(t.lastSize()).toEqual({ width: 200 + 2 * WING_CALM, height: 32 })
     t.emit([row(), asking('a'), asking('b', { source: 'codex', displayName: 'Codex' })])
     expect(t.root.dataset.tone).toBe('waiting')
     expect(t.count()).toBe('2')
     expect([...t.root.querySelectorAll('#island-count [data-agent]')].map(el => el.getAttribute('data-agent'))).toEqual(['claude', 'codex'])
-    expect(t.$('#island-bar').getAttribute('aria-label')).toBe('2 条终端会话在等你')
+    expect(t.$('#island-bar').getAttribute('aria-label')).toBe('2 条会话在等你')
   })
 
   it('收起时不出现任何命令或对话内容:只有图标、项目名和数字(提示那一行也一样)', async () => {
@@ -137,10 +139,41 @@ describe('小岛', () => {
     expect(t.root.querySelector('.island-row')?.getAttribute('data-tone')).toBe('seen')
   })
 
-  it('跳不过去就照实说,不假装跳了:别的电脑上的、没报过位置的、终端找不到的', async () => {
+  it('展开的三组都显示程序名，名称按纯文本处理，未查到时不留空位', () => {
+    const t = setup()
+    t.emit([
+      asking('ask', { host: { kind: 'terminal', name: 'Warp' } }),
+      row({ session_id: 'run', host: { kind: 'editor', name: 'VS Code' } }),
+      row({ session_id: 'done', status: 'idle', host: { kind: 'app', name: '<Example>' } }),
+      row({ session_id: 'unknown', host: { kind: 'app' } }),
+    ])
+    expect(t.root.textContent).not.toContain('Warp')
+    t.pointer(true)
+    expect([...t.root.querySelectorAll('.island-row-host')].map(el => el.textContent)).toEqual(['Warp', 'VS Code', '<Example>'])
+    expect(t.root.querySelector('example')).toBeNull()
+  })
+
+  it.each([
+    ['Example', 'app_unavailable', '暂时打不开 Example，请重试'],
+    ['Example', 'no_location', '这条会话没报过它在哪，跳不过去'],
+    ['Terminal', 'automation_denied', '请在系统设置的「自动化」里允许 CC 控制 Terminal'],
+    [undefined, 'automation_denied', '请在系统设置的「自动化」里允许 CC 控制那个程序'],
+  ])('跳回时按程序名说明进度和结果 (%s, %s)', async (name, reason, expected) => {
+    const t = setup()
+    t.emit([asking('ask', { host: { kind: 'app', name } })])
+    t.pointer(true)
+    t.focus.mockResolvedValueOnce({ ok: reason === 'automation_denied', reason })
+    t.click('[data-session="ask"]')
+    expect(t.$('.island-row-note').textContent).toBe(name ? `正在回到 ${name}…` : '正在找这条会话…')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(t.$('.island-row-note').textContent).toBe(expected)
+    expect(t.root.dataset.expanded).toBe('true')
+  })
+
+  it('跳不过去就照实说,不假装跳了:别的电脑上的、没报过位置的、找不到的', async () => {
     const t = setup(); await vi.advanceTimersByTimeAsync(0)
     t.emit([
-      asking('remote', { origin_agent: 'office-mac', machine: 'office-mac', can_focus: undefined }),
+      asking('remote', { origin_agent: 'remote', machine: '远端', can_focus: undefined }),
       asking('nowhere', { can_focus: undefined, terminal_app: undefined }),
       asking('gone'),
     ])
@@ -152,12 +185,12 @@ describe('小岛', () => {
     t.focus.mockResolvedValueOnce({ ok: false, method: 'none', reason: 'not_found' })
     t.click('[data-session="gone"]'); await vi.advanceTimersByTimeAsync(0)
     const notes = [...t.root.querySelectorAll('.island-row-note')].map(p => p.textContent)
-    expect(notes).toEqual(['这条会话在另一台电脑上(office-mac)', '这条会话没报过它在哪个终端,跳不过去', '找不到那个窗口了'])
+    expect(notes).toEqual(['这条会话在另一台电脑上(远端)', '这条会话没报过它在哪，跳不过去', '找不到那个窗口了'])
     expect(t.root.dataset.expanded).toBe('true')
     // 接口本身炸了也有话说
     t.focus.mockRejectedValueOnce(new Error('daemon_down'))
     t.click('[data-session="gone"]'); await vi.advanceTimersByTimeAsync(0)
-    expect(t.root.querySelectorAll('.island-row-note')[2]?.textContent).toBe('暂时打不开终端,请重试')
+    expect(t.root.querySelectorAll('.island-row-note')[2]?.textContent).toBe('暂时回不去，请重试')
   })
 
   it('会话所在的终端被切到最前面待满 5 秒:那一问算去看过,数字熄掉;别的 app 在前面不算', async () => {
@@ -233,7 +266,7 @@ describe('小岛', () => {
     const t = setup(); await vi.advanceTimersByTimeAsync(0)
     t.emit([])
     t.pointer(true)
-    expect(t.$('.island-empty').textContent).toContain('在终端里开一条 Claude Code 或 Codex')
+    expect(t.$('.island-empty').textContent).toBe('现在没有会话在跑。在终端或 app 里开一条 Claude Code 或 Codex，它会出现在这里。')
     t.emit([asking('x', { project: '<img src=x onerror=alert(1)>' })])
     expect(t.root.querySelector('.island-row img')).toBeNull()
     expect(t.$('.island-row-project').textContent).toBe('<img src=x onerror=alert(1)>')

@@ -3,7 +3,7 @@ import { placeItem, placeRow, placeSession, routePlaces, routeRoster } from './r
 
 test.use({viewport: {width: 1100, height: 760}})
 
-test('到终端属于当前会话标题，键盘可用，迟到的结果不会盖住别的会话', async ({page, shim, shimUrl}) => {
+test('跳回按钮属于当前会话标题，键盘可用，迟到的结果不会盖住别的会话', async ({page, shim, shimUrl}) => {
   const name = '构建验证与真机测试记录'
   const sessions = ['first', 'second', 'remote'].map((id, i) => placeSession(id, 'replied', 100 - i))
   const sent: string[] = []
@@ -13,7 +13,7 @@ test('到终端属于当前会话标题，键盘可用，迟到的结果不会�
   await routeRoster(page, [])
   await page.route('**/v1/cli/sessions**', route => route.fulfill({json: {sessions: sessions.map(s => ({
     session_id: s.sessionId, source: 'codex', displayName: 'Codex', status: 'idle',
-    ...(s.sessionId === 'remote' ? {} : {can_focus: true, terminal: {bundle_id: 'com.apple.Terminal'}}),
+    ...(s.sessionId === 'remote' ? {} : {can_focus: true, host: {kind: 'terminal', name: 'Terminal'}, terminal: {bundle_id: 'com.apple.Terminal'}}),
   }))}}))
   await page.route('**/v1/cli/activity**', route => route.fulfill({json: {items: []}}))
   await page.route('**/v1/cli/focus', async route => {
@@ -27,8 +27,12 @@ test('到终端属于当前会话标题，键盘可用，迟到的结果不会�
   await placeRow(page, name).locator('.place-row').click()
   const pane = page.locator('#thing-thread')
   const heading = pane.locator('.thing-heading')
-  const action = heading.getByRole('button', {name: '到终端', exact: true})
+  const action = heading.getByRole('button', {name: '回到 Terminal', exact: true})
   await expect(action).toHaveAttribute('data-terminal-focus', 'first')
+  const tab = pane.locator('[data-thread-session="terminal:first"]')
+  await expect(tab).not.toContainText('Terminal')
+  await expect(tab).not.toHaveAttribute('title', /Terminal/)
+  await expect(tab).not.toHaveAccessibleName(/Terminal/)
   await expect(pane.locator('.thing-content [data-terminal-focus]')).toHaveCount(0)
   await action.focus()
   await page.keyboard.press('Enter')

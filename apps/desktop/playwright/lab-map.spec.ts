@@ -156,7 +156,7 @@ test('默认不加载，开启后可看出处、跳回线，可拖放并记住�
 
   await leaf(page,'Codex · 正在核对目录').click()
   await expect(statusChip(page)).toHaveText('在做的')
-  await expect(actions(page)).toContainText('会话，终端会话，')
+  await expect(actions(page)).toContainText('会话，电脑上的会话，')
   await diagram(page).getByRole('button',{name:'去线上看'}).press('Enter')
   await expect(diagram(page)).toBeHidden()
   await expect(line).toContainText('two 的原话')
@@ -379,7 +379,7 @@ test('地方读回的开关决定图入口，写失败保持原值并在开关�
   await expect(view(page,'图')).toBeVisible()
   await menu(page).click()
   await expect(toggle(page)).toHaveAttribute('aria-checked','true')
-  await expect(page.locator('#desk-lab-map-note')).toHaveText('还在试。关掉就没有，不影响别的。开着时，你在图上摆过的，CC 说话和终端里的 agent 开场时会知道。')
+  await expect(page.locator('#desk-lab-map-note')).toHaveText('还在试。关掉就没有，不影响别的。开着时，你在图上摆过的，CC 说话和其他程序里的 agent 开场时会知道。')
   await toggle(page).click()
   await expect(menu(page).locator('..')).not.toHaveAttribute('open','')
   await menu(page).click()

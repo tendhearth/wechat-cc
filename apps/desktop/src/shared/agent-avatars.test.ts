@@ -69,7 +69,7 @@ describe('出生地小字形(2026-10-19)', () => {
   it('六种出生地各一个单色线条字形,读屏 / title 念「从哪来的」', () => {
     expect(A.MATTER_ORIGINS).toEqual(['wechat', 'desktop', 'app', 'web', 'cli', 'companion'])
     const labels = Object.fromEntries(A.MATTER_ORIGINS.map(o => [o, A.originLabel(o)]))
-    expect(labels).toEqual({ wechat: '从微信来的', desktop: '从电脑来的', app: '从手机 App 来的', web: '从浏览器来的', cli: '从终端来的', companion: 'CC 自己起的' })
+    expect(labels).toEqual({ wechat: '从微信来的', desktop: '从电脑来的', app: '从手机 App 来的', web: '从浏览器来的', cli: '从电脑上的会话来的', companion: 'CC 自己起的' })
     for (const o of A.MATTER_ORIGINS) {
       const html = A.originMarkHtml(o)
       expect(html).toContain(`role="img" aria-label="${A.originLabel(o)}" title="${A.originLabel(o)}" data-origin="${o}"`)

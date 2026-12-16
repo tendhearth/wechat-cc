@@ -217,12 +217,14 @@ it('focus is mounted only for admin/operator and terminal metadata stays off the
   expect(await (await post('sess-3')).json()).toEqual({ ok: true, method: 'app' })
   expect(focusRun).toHaveBeenCalledTimes(1)
   const desktop = (await (await viaOperator('/v1/cli/sessions')).json()).sessions as Row[]
-  expect(desktop.find(row => row.session_id === 'sess-3')).toMatchObject({ terminal, can_focus: true })
+  const host = { kind: 'terminal', name: 'Warp' }
+  expect(desktop.find(row => row.session_id === 'sess-3')).toMatchObject({ terminal, can_focus: true, host })
   expect(desktop.find(row => row.session_id === 'sess-5')).toHaveProperty('terminal', terminal)
   expect(desktop.find(row => row.session_id === 'sess-5')).not.toHaveProperty('can_focus')
   const detail = await (await viaOperator('/v1/cli/sessions?owner=1&session_id=sess-3')).json()
-  expect(detail.sessions[0]).toMatchObject({ terminal, can_focus: true })
+  expect(detail.sessions[0]).toMatchObject({ terminal, can_focus: true, host })
   const phone = await (await viaPanel('/v1/cli/sessions?session_id=sess-3', device)).json()
   expect(phone.sessions[0]).not.toHaveProperty('terminal')
   expect(phone.sessions[0]).not.toHaveProperty('can_focus')
+  expect(phone.sessions[0]).not.toHaveProperty('host')
 })

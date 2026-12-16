@@ -181,6 +181,7 @@
 :is(:where(#converse-earlier), .converse-earlier):disabled { cursor:wait; }
 .converse-terminal p { white-space:pre-wrap; overflow-wrap:anywhere; }
 .converse-terminal-note, .converse-terminal small { color:var(--th-ink-soft); font-size:var(--th-size-small); }
+.session-host { color:var(--th-ink-soft); font-size:var(--th-size-small); font-weight:400; overflow-wrap:anywhere; }
 
 /* These are toolbar menus; content disclosures keep their native affordance. */
 .conversation-tools summary { list-style:none; }

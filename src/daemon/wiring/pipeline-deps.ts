@@ -605,7 +605,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
   // 没填 ⇒ 0(不靠 try/catch 吞 TDZ,catch 只留给真的读失败,#488 评审)。
   const phoneDevices: { current: (() => number) | null } = { current: null }
   const connections = wireConnections({
-    stateDir, boot, ilink, ownerChatId,
+    stateDir, boot, ilink, ownerChatId, handOnly: !!opts.handOnly,
     phoneDevices: () => phoneDevices.current?.() ?? 0,
     ...(opts.workbench ? { workbench: opts.workbench } : {}),
     ...(opts.guardRuntime ? { guardRuntime: opts.guardRuntime } : {}),

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { terminalPendingOperation, terminalWaitingRows, terminalTitle, createTerminalWaitingPoller } from './terminal-waiting.js'
+import { terminalPendingOperation, terminalWaitingRows, terminalTitle, createTerminalWaitingPoller, focusFeedback } from './terminal-waiting.js'
 import { renderTerminalPermissionOperation } from './permission-operation.js'
 
 const s = (over: Record<string, unknown> = {}) => ({
@@ -98,14 +98,39 @@ describe('terminalPendingOperation', () => {
     const operation = terminalPendingOperation({ project: 'sample', cwd: '/project', pending: { ...common, ...fields } })
     const { html, needsFullView } = renderTerminalPermissionOperation(operation)
     expect(!needsFullView).toBe(allow)
-    expect(html.includes('这里不是全部内容，完整的请在终端里看。')).toBe(!allow)
+    expect(html.includes('这里不是全部内容，完整的请回到原程序查看。')).toBe(!allow)
     expect(html.includes('approval-compact')).toBe(false)
     for (const fragment of includes) expect(html.includes(fragment)).toBe(true)
   })
 })
 
+it('程序已激活但没找到窗口也要说明，已知原因优先于 method=none', () => {
+  expect(focusFeedback({ ok: true, method: 'app', reason: 'not_found' }, 'Warp')).toBe('找不到那个窗口了')
+  expect(focusFeedback({ method: 'none' })).toBe('找不到那个窗口了')
+  expect(focusFeedback({ method: 'none', reason: 'no_location' })).toBe('这条会话没报过它在哪，跳不过去')
+  expect(focusFeedback({ method: 'none', reason: 'other_machine' })).toBe('这条会话在另一台电脑上')
+  expect(focusFeedback({ method: 'none', reason: 'automation_denied' })).toContain('自动化')
+  expect(focusFeedback({ ok: true, method: 'exact' })).toBe('')
+})
+
 describe('createTerminalWaitingPoller', () => {
   afterEach(() => { vi.useRealTimers() })
+
+  it('只补上程序名时也更新会话列表和等待卡', async () => {
+    const session = s({ host: { kind: 'app' } })
+    const call = vi.fn().mockResolvedValueOnce({ sessions: [session] })
+      .mockResolvedValue({ sessions: [{ ...session, host: { kind: 'app', name: 'Example' } }] })
+    const onChange = vi.fn(), onSessions = vi.fn()
+    const poller = createTerminalWaitingPoller({ call, onChange, onSessions })
+    await poller.refresh()
+    await poller.refresh()
+    await poller.refresh()
+    for (const update of [onChange, onSessions]) {
+      expect(update).toHaveBeenCalledTimes(2)
+      expect(update.mock.calls[0]?.[0][0].host).toEqual({ kind: 'app' })
+      expect(update.mock.calls[1]?.[0][0].host).toEqual({ kind: 'app', name: 'Example' })
+    }
+  })
 
   it('读 /v1/cli/sessions;只在变化时通知;读不到 ⇒ 空列表(不留旧行)', async () => {
     vi.useFakeTimers()
@@ -138,6 +163,7 @@ describe('createTerminalWaitingPoller', () => {
     const p = createTerminalWaitingPoller({ call, onChange: vi.fn(), onSessions, intervalMs: 1000 })
     p.start()
     await vi.advanceTimersByTimeAsync(0)
+    expect(call).toHaveBeenCalledWith('GET', '/v1/cli/sessions?limit=20')
     expect(onSessions).toHaveBeenCalledTimes(1)
     expect(onSessions.mock.calls[0]![0].map((x: any) => x.session_id)).toEqual(['ab12c3-full', 'run'])
     await vi.advanceTimersByTimeAsync(1000)

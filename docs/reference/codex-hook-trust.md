@@ -2,11 +2,11 @@
 
 CC 安装用户级 `hooks.json`，只读 Codex 的信任记录，不代用户确认。用户在 Codex 输入 `/hooks`，审阅并信任 wechat-cc。Claude Code 维持现状。
 
-检测入口共用 `src/cli/terminal-hooks.ts`：CLI status、doctor、daemon 能力表。接线健康与信任分开；Codex 的三态是 `untrusted`、`trusted`、`changed`。连接区未确认/变更时显示具体下一步，无重装按钮。App 与桌面打开连接区时每 30 秒重读；Codex 确认后自动恢复。
+检测入口共用 `src/cli/terminal-hooks.ts`：CLI status、doctor、daemon 能力表。接线健康与信任分开；Codex 的状态是 `untrusted`、`trusted`、`changed`，再加上认不出版本时的 `unknown`（灰点，不算连接问题，不催主人确认）。连接区未确认/变更时显示具体下一步，无重装按钮。App 与桌面打开连接区时每 30 秒重读；Codex 确认后自动恢复。
 
 ## 对应源码
 
-仓库锁定 `@openai/codex@0.144.4`，本批用户 Codex 为 0.167.0。信任来自 `$CODEX_HOME/config.toml` 的 `hooks.state`：key 是 `<hooks.json绝对路径>:<snake_case事件>:<groupIndex>:<handlerIndex>`；值含 `trusted_hash`、可选 `enabled`。
+仓库锁定 `@openai/codex@0.144.4`，写这份文档时用户的 Codex 是 0.167.0；2026-12-15 补上 0.177.4。只认这三个版本号，别的版本一律按未知。信任来自 `$CODEX_HOME/config.toml` 的 `hooks.state`：key 是 `<hooks.json绝对路径>:<snake_case事件>:<groupIndex>:<handlerIndex>`；值含 `trusted_hash`、可选 `enabled`。
 
 显式非空 `CODEX_HOME` 按 Codex 的 home-dir 实现先解析为绝对目录并 canonicalize，再拼接 `hooks.json`。默认 `~/.codex`（含空环境变量）不 canonicalize；`hooks.json` 文件本身是符号链接也不解析到目标文件名。目录不存在时安装器仍可创建，检测不能凭不存在目录确认信任。
 
@@ -16,9 +16,10 @@ CC 安装用户级 `hooks.json`，只读 Codex 的信任记录，不代用户确
 - [0.167.0 发现、归一化与信任](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/hooks/src/engine/discovery.rs)
 - [0.167.0 哈希算法](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/config/src/fingerprint.rs#L54)
 - [0.167.0 CODEX_HOME 解析](https://github.com/openai/codex/blob/086ccc833bc9cf01024ad2dd6af7dbd421b6bf9a/codex-rs/utils/home-dir/src/lib.rs#L13-L61)
+- [0.177.4 发现、归一化与信任](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/hooks/src/engine/discovery.rs)
 - [0.144.4 发现逻辑](https://github.com/openai/codex/blob/rust-v0.144.4/codex-rs/hooks/src/engine/discovery.rs#L469)
 
-0.144.4 跳过 async，尚无 SessionEnd；仅要求该版本实际发现的 SessionStart、PermissionRequest 两条。0.167.0 要求五条；SessionEnd timeout 规范化到 1–3 秒，其余默认600、最小1。版本探针使用异步 `--version`，三秒超时、64KiB 输出上限、缓存五分钟（失败也缓存），最多一个在途探针。状态读取只取缓存并发起后台刷新，冷缓存或更换二进制时先按未知版本处理；刷新期间不阻塞开工回应。未知版本不猜新哈希规则。
+0.144.4 跳过 async，尚无 SessionEnd；仅要求该版本实际发现的 SessionStart、PermissionRequest 两条。0.167.0 要求五条；SessionEnd timeout 规范化到 1–3 秒，其余默认600、最小1。版本探针使用异步 `--version`，三秒超时、64KiB 输出上限、缓存五分钟（失败也缓存），最多一个在途探针。状态读取只取缓存并发起后台刷新，冷缓存或更换二进制时先按未知版本处理；刷新期间不阻塞开工回应。0.177.4 的规则和 0.167.0 相同，另外把 handler 的 `onFailure`（字符串）算进哈希。未知版本不猜新哈希规则，报 `unknown`：2026-12-15 之前报的是 `untrusted`，主人把 Codex 升到 0.177.4 以后，已经信任过的五条 hook 被报成「还差一步」（那天在真机上用同一份文件复算，五条记录全部对得上）。明确禁用（`enabled = false`）不看版本，照旧提示。每出一个改了规则的 Codex 版本，这里都要补一条，在补之前那个版本的用户看到的是灰点。
 
 短命的 `hook status` / `hook install` 等待一次有界异步版本探针后输出完整快照；doctor 复用本轮已经探到的版本。daemon 能力轮询不等待探针，避免每个新 CLI 进程因冷缓存一直误报待确认。
 

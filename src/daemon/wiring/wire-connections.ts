@@ -10,7 +10,7 @@ import type { WechatLinkStatus } from '../../ports/wechat'
 import { buildConnections, cacheConnections } from '../connections'
 import { buildCapabilities } from '../capabilities'
 import { hasFullDiskAccess } from '../../lib/fs-access'
-import { readNightlyState } from '../../features/memory'
+import { ownerMemoryRoot, readNightlyState } from '../../features/memory'
 import { relayV2Configured } from '../../features/phone'
 import { maxDecryptedMtime } from '../../features/companion'
 import { APP_VERSION } from '../../lib/app-version'
@@ -21,6 +21,9 @@ import { ownerModeProvider, resolveOwnerSessionKey } from './owner-session-key'
 
 export interface WireConnectionsDeps {
   stateDir: string
+  handOnly: boolean
+  /** 「完全磁盘访问」读到的结果;缺省去问系统(只在 macOS)。测试从这里给定值,不碰真实系统状态。 */
+  fullDiskAccess?: () => boolean | null
   boot: Bootstrap
   ilink: Pick<WechatLinkStatus, 'outboundHealth' | 'sessionState' | 'proactiveClosedSince'>
   ownerChatId(): string | null
@@ -63,31 +66,33 @@ const read = cacheConnections(() => buildConnections({
   ...(d.workbench ? { workbench: d.workbench.connectionsRead } : {}),
   // 「CC 现在怎么样」(2026-10-06):现有信号拼成四态能力表(capabilities.ts);任何一路读不到就当没有,不让整张卡挂掉。
   capabilities: () => {
-    const cfg = loadAgentConfig(stateDir) as { provider?: string; knowledge_enabled?: boolean }
+    const cfg = loadAgentConfig(stateDir)
     const provider = cfg.provider ?? 'claude'
     const probe = (boot.providerProbes?.() ?? []).find(p => p.id === provider)
     const agent = boot.registry.get(provider)?.provider
     const firstUse: ProbeStatus | undefined = agent && 'probeStatus' in agent && typeof agent.probeStatus === 'function'
       ? agent.probeStatus() : undefined
-    const outbound = ilink.outboundHealth()
+    const outbound = d.handOnly ? null : ilink.outboundHealth()
     const guard = d.guardRuntime?.health()
-    const fda = process.platform === 'darwin' ? hasFullDiskAccess() : null
-    const nightly = readNightlyState(stateDir)
-    let devices = 0
-    try { devices = d.phoneDevices() } catch { /* 读不到就当没配对 */ }
+    const fda = d.fullDiskAccess ? d.fullDiskAccess() : process.platform === 'darwin' ? hasFullDiskAccess() : null
+    // 手也挂着定时器，但没有主人对话时 runMemoryNightly 会直接跳过。
+    const companion = loadCompanionConfig(stateDir)
+    const nightly = companion.memory_nightly_enabled && (!d.handOnly || ownerMemoryRoot(stateDir, companion.default_chat_id ?? ''))
+      ? readNightlyState(stateDir) : null
     return buildCapabilities({
-      wechat: { outbound: outbound.state, expired: ilink.sessionState.listExpired().length, lastError: outbound.lastError ?? null, ownerWindowClosedSince: (() => { const o = ownerChatId(); return o ? ilink.proactiveClosedSince(o) : null })() },
+      wechat: outbound && { outbound: outbound.state, expired: ilink.sessionState.listExpired().length, lastError: outbound.lastError ?? null, ownerWindowClosedSince: (() => { const o = ownerChatId(); return o ? ilink.proactiveClosedSince(o) : null })() },
       brain: { provider, name: boot.registry.namesOf(provider).name, registered: boot.registry.has(provider), retrying: probe?.state === 'retrying', lastError: probe?.last_error ?? null, refused: d.providerRefusals?.()[provider] ?? null, ...(firstUse ? { firstUse } : {}) },
       guard: guard?.enabled ? { safe: guard.safe, paused: !!guard.paused, detail: guard.detail ?? null } : null,
       fullDiskAccess: fda === null ? null : { granted: fda, settingsUrl: 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles' },
       knowledge: cfg.knowledge_enabled === true ? { built: !!boot.knowledge, embed: boot.knowledge?.embedStatus?.() ?? (boot.knowledge?.embedder ? 'python' : 'none') } : null,
-      memory: loadCompanionConfig(stateDir).memory_nightly_enabled ? { failures: nightly.failures, firstRunDone: nightly.firstRunDone } : null,
+      memory: nightly && { failures: nightly.failures, firstRunDone: nightly.firstRunDone },
       background: (() => { const h = boot.registry.cheapEvalHealth?.(); return h ? { failures: h.consecutiveFailures, lastError: h.lastError } : null })(),
-      phone: (() => {
+      phone: d.handOnly ? null : (() => {
+        let devices = 0
+        try { devices = d.phoneDevices() } catch { /* 读不到就当没配对 */ }
         const relay = relayV2Configured(stateDir)
         // 老中继那一套还在配置里(远程开着,或指着自建的老中继),却没有 relay_v2_url:随 v1 退休,远程这次没开。
-        const old = loadAgentConfig(stateDir) as { remote_tunnel?: boolean; remote_relay_url?: unknown }
-        const legacyRelay = !relay && (old.remote_tunnel === true || (typeof old.remote_relay_url === 'string' && old.remote_relay_url.trim() !== ''))
+        const legacyRelay = !relay && (cfg.remote_tunnel === true || (typeof cfg.remote_relay_url === 'string' && cfg.remote_relay_url.trim() !== ''))
         return { relay, devices, legacyRelay }
       })(),
       terminal: (() => { try { return d.terminalHooks?.capabilityInput() ?? null } catch { return null } })(),

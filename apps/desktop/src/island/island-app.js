@@ -11,6 +11,7 @@ import {
 } from './island-model.js'
 import { barLabel, countHtml, panelHtml } from './island-view.js'
 import { DEFAULT_LAYOUT } from './island-host.js'
+import { focusFeedback, focusProgress } from '../modules/terminal-waiting.js'
 
 /** @typedef {import('./island-model.js').IslandSession} IslandSession */
 /** @typedef {import('./island-model.js').IslandCue} IslandCue */
@@ -23,15 +24,6 @@ export const COLLAPSE_DELAY_MS = 600
 const TICK_MS = 30_000
 const QUIET_KEY = 'tendhearth.island.quiet-until'
 const EMPTY_GROUPS = Object.freeze({ waiting: [], running: [], done: [] })
-
-/** 跳不过去时那一行底下写什么(和桌面「到终端」按钮同一套话)。 @param {FocusResult} result */
-function focusFailure(result) {
-  if (result?.ok) return ''
-  if (result?.reason === 'automation_denied') return '请在系统设置的「自动化」里允许 CC 控制终端'
-  if (result?.reason === 'other_machine') return '这条会话在另一台电脑上'
-  if (result?.reason === 'not_found' || result?.method === 'none') return '找不到那个窗口了'
-  return '暂时打不开终端,请重试'
-}
 
 /**
  * @param {{
@@ -52,7 +44,7 @@ export function mountIsland({ root, feed, host, focus, now = () => Date.now(), s
     + '<span class="island-wing island-wing-right" id="island-count"></span>'
     + '</div>'
     + '<p class="island-cue" id="island-cue" aria-live="polite" hidden></p>'
-    + '<section class="island-panel" id="island-panel" aria-label="终端会话" hidden><div class="island-panel-body"></div></section>'
+    + '<section class="island-panel" id="island-panel" aria-label="会话" hidden><div class="island-panel-body"></div></section>'
   const bar = /** @type {HTMLElement} */ (root.querySelector('#island-bar'))
   const countEl = /** @type {HTMLElement} */ (root.querySelector('#island-count'))
   const cueEl = /** @type {HTMLElement} */ (root.querySelector('#island-cue'))
@@ -189,12 +181,12 @@ export function mountIsland({ root, feed, host, focus, now = () => Date.now(), s
     const key = askKey(row)
     if (key) acked.add(key)
     if (isRemote(row)) { notes.set(sessionId, `这条会话在另一台电脑上${row.machine ? `(${row.machine})` : ''}`); render(); return }
-    if (!row.can_focus) { notes.set(sessionId, '这条会话没报过它在哪个终端,跳不过去'); render(); return }
-    notes.set(sessionId, '正在找终端…')
+    if (!row.can_focus) { notes.set(sessionId, focusFeedback({ reason: 'no_location' })); render(); return }
+    notes.set(sessionId, focusProgress(row.host?.name))
     render()
     /** @type {FocusResult} */ let result = null
     try { result = await focus(sessionId) } catch { result = null }
-    const failure = focusFailure(result)
+    const failure = focusFeedback(result, row.host?.name)
     if (failure) { notes.set(sessionId, failure); render(); return }
     notes.delete(sessionId)
     waitForLeave = true

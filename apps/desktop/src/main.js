@@ -406,7 +406,7 @@ const conversationsPoller = createConversationsPoller({ call: (method, path) => 
 /** @type {ReturnType<typeof createWorkbenchAttentionPoller>|null} */
 let workbenchAttention = null
 /** @type {any[]} */ let homeTasksSnapshot = []
-/** @type {any[]} */ let terminalSessions = []
+/** @type {import('./modules/terminal-waiting.js').CliSession[]} */ let terminalSessions = []
 /** @type {import('./modules/terminal-waiting.js').TerminalRow[]} */ let terminalWaitingRows = []
 const homeTasks = createTaskListReader({
   call: invokeWorkbenchApi,

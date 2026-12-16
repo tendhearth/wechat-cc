@@ -62,7 +62,7 @@ test('收起只说有几条在等你;移上去展开成三组;点一行跳回终
   const island = page.locator('#island')
   await expect(island).toHaveAttribute('data-tone', 'waiting')
   await expect(page.locator('.island-count')).toHaveText('2')
-  await expect(page.locator('#island-bar')).toHaveAttribute('aria-label', '2 条终端会话在等你')
+  await expect(page.locator('#island-bar')).toHaveAttribute('aria-label', '2 条会话在等你')
   // 收起时页面里没有任何命令原文
   expect(await island.innerHTML()).not.toContain('bun run verify')
   expect(await page.evaluate(() => (window as any).__islandLab.size)).toEqual({ width: 200 + 2 * 68, height: 32 })
