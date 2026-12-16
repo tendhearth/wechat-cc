@@ -6,7 +6,7 @@
 
 只讲 macOS。Windows / Linux 没有 `self deploy`,那边照旧手工装包。
 
-**这些命令更新的是跑命令的这台机器。** 2026-12-07 起日常主脑在另一台机器上,整合者手边这台的 daemon 是停用的,`self ship` 更新不到主脑。给主脑更新用 `self ship-to`,见下文[主脑在另一台机器上](#主脑在另一台机器上2026-12-07-起)。
+**这些命令更新的是跑命令的这台机器。** 2026-12-07 起日常主脑在另一台机器上,`self ship` 更新不到主脑。给主脑更新用 `self ship-to`,见下文[主脑在另一台机器上](#主脑在另一台机器上2026-12-07-起)。
 
 ## 正常流程
 
@@ -107,7 +107,7 @@ wechat-cc self deploy --json     # 机器可读
 
 三件事因此和上文不一样:
 
-- **`self ship` / `self deploy` 更新不到主脑。** 它们换的是跑命令那台机器上的 sidecar。MacBook 上的 `com.wechat-cc.daemon` 已经 `launchctl disable`。
+- **`self ship` / `self deploy` 更新不到主脑。** 它们换的是跑命令那台机器上的 sidecar。
 - **主脑那台没有签名证书。** Developer ID 证书只在 MacBook 的钥匙串里,所以包要在 MacBook 上打好、签好,再传过去。
 - **主脑那台的自动部署是关的**(`<stateDir>/self-change/autoship-config.json` 里 `auto_ship: false`)。没有证书,自动轮只会被「不签却往 Developer ID 封好的包里换」那道闸拒掉。
 
@@ -162,15 +162,6 @@ wechat-cc self ship-to "$brain" --rollback  # 换回 <包>.prev
 - 启动通知按计划内重启跳过了(`skip startup notify: planned restart (self-deploy)`),没有给微信发消息
 - **屏幕录制和文件夹权限换包后仍是「已允许」**(同一个 Team、同一个 bundle id 重签,系统授权跟着走;这也是第 2 步要核对签名团队的原因)
 - 旧包在 `/Applications/Tendhearth CC.app.prev`;暂存包清掉了,`.tendhearth-cc-ship/` 里只剩这次的结果 JSON、日志和 `latest.json`;没有遗留事务
-
-**2026-12-15,演练停在本机打包那一步,主脑没动,但整合者那台的屏幕上弹了系统确认框**:
-
-- 现象:`✗ sign … signed binary fails --version (exit null — killed or timed out after 30s)`。同一个签好的文件放在包外面,0.7 秒就返回。
-- 原因:探测是从临时底包的 `Contents/MacOS/` 里执行 `<sidecar>.new`。那一刻整包的封条是破的(多了 `.new`,原生库也换了)。系统日志里 `syspolicyd` 依次记了 `SecCSResourceAdded`(-67054)、`GK evaluateScanResult: 3`、`Prompt shown … waiting for response`,`CoreServicesUIAgent` 弹出确认框,进程停在加载阶段等人点。
-- 为什么 12-13、12-14 没撞上:那两次的底包是本机重封过、没公证的(`spctl` 报 Unnotarized Developer ID,没有钉票据);这一次整合者那台装的是公证过的发行版。公证过的包封条破了,系统才弹框。这一条是对照两份底包得出的,没有做过只改这一个变量的实验。
-- 改法:签完的 sidecar 复制到包外面再探(签名在二进制里,复制件是同一份代码);重封前摘掉底包上已经对不上的公证票据,传过去的就和前两次是同一种包。
-- 弹出来的框关不掉:结束 `CoreServicesUIAgent` 后系统会把它重新弹出来,只能由坐在那台电脑前的人点掉。所以**不要从封条破着的 `.app` 里执行任何东西**,在有人用的电脑上尤其如此。
-- **`self deploy` 还有同样的隐患,没改**:它把 `<sidecar>.new` 暂存在已装的包里,备份那一步紧接着在封条破着的时候探现役 sidecar 的 `--version`。已装的包是公证过的发行版时,可能弹同样的框。现在没有哪台机器走这条路(主脑用 `self ship-to`,整包换);要在装着发行版的机器上跑 `self deploy` 之前,先把这一处改掉。
 - 换包后两个半小时复查:版本没变;daemon 里每半小时一次的自检会话照常出现(换包后 5 次);日志里没有换包带来的新错误
 
 没验的:没有让主人发一条微信看它回(那次没人在场);「健康门红了自动换回」只有单测,没有在真机上触发过(要先送一个起不来的包过去)。
@@ -182,6 +173,21 @@ wechat-cc self ship-to "$brain" --rollback  # 换回 <包>.prev
 - **回滚后的包自己起不来,不会再自动换一次**:结果里 `ok: false`,事务留着。那时把 `.failed-<时间戳>` 手工改名换回去再重启(上面手工步骤的第 6 步),处理完跑 `self autoship --unhalt`。
 - 回滚用的是主脑上**已装的** CLI 里的 `self adopt-staged`,所以装着的那包得有这个命令(`7e1fb7de9` 起有);往前更新用的是新包自带的 CLI,不受这个限制 —— 回滚到没有这个命令的老包以后,照样能用 `self ship-to` 更新回来。
 
+**2026-12-15,演练停在本机打包那一步,主脑没动,但整合者那台的屏幕上弹了系统确认框**:
+
+- 现象:`✗ sign … signed binary fails --version (exit null — killed or timed out after 30s)`。同一个签好的文件放在包外面,0.7 秒就返回。
+- 原因:探测是从临时底包的 `Contents/MacOS/` 里执行 `<sidecar>.new`。那一刻整包的封条是破的(多了 `.new`,原生库也换了)。系统日志里 `syspolicyd` 依次记了 `SecCSResourceAdded`(-67054)、`GK evaluateScanResult: 3`、`Prompt shown … waiting for response`,`CoreServicesUIAgent` 弹出确认框,进程停在加载阶段等人点。
+- 为什么 12-13、12-14 没撞上:那两次的底包是本机重封过、没公证的(`spctl` 报 Unnotarized Developer ID,没有钉票据);这一次整合者那台装的是公证过的发行版。公证过的包封条破了,系统才弹框。这一条是对照两份底包得出的,没有做过只改这一个变量的实验。
+- 改法:签完的 sidecar 复制到包外面再探(签名在二进制里,复制件是同一份代码);重封前摘掉底包上已经对不上的公证票据,传过去的就和前两次是同一种包。
+- 弹出来的框关不掉:结束 `CoreServicesUIAgent` 后系统会把它重新弹出来,只能由坐在那台电脑前的人点掉。所以**不要从封条破着的 `.app` 里执行任何东西**,在有人用的电脑上尤其如此。
+- **`self deploy` 还有同样的隐患,没改**:它把 `<sidecar>.new` 暂存在已装的包里,备份那一步紧接着在封条破着的时候探现役 sidecar 的 `--version`。已装的包是公证过的发行版时,可能弹同样的框。现在没有哪台机器走这条路(主脑用 `self ship-to`,整包换);要在装着发行版的机器上跑 `self deploy` 之前,先把这一处改掉。
+
+**2026-12-15,演练时传包传到一半,笔记本睡着了。** 整合者的笔记本在用电池,`caffeinate -s` 这时拦不住睡眠。SSH 断了,清暂存那一步也连不上主脑。连接恢复后,在主脑上手工删掉这次只传了一半的 `.tendhearth-cc-ship/<版本>-<哈希>/` 目录,再重跑演练。这次失败和代码无关。建议接上电源再跑,或者跑的时候别合盖。
+
+**2026-12-15,主脑换到 1.8.17。** 这是第一次用公证过的发行版作底包,整合者的笔记本上装的是 1.8.16。上文「演练停在本机打包那一步」的问题修好后(#1237),从修复分支演练一次通过。合入后从 dev 的 `e46d7cc76` 再演练一次、真换一次,都通过了。本机系统日志里没有 `Prompt shown`。
+
+换包后主脑报 1.8.17,整包验签通过,签名团队没变。插件 7/7 ready,轮询 1/1,中继登录成功,已接的手连回来了。日志里有 `[STALL] watchdog armed`,启动通知按计划内重启跳过。**这次没复查屏幕录制和文件夹权限。**
+
 ### 命令用不了时的手工步骤(12-07 到 12-09 这样做了五次)
 
 `self ship-to` 出来以前,整合者照下面的顺序手工做;命令自己坏了的时候还可以照这个来。顺序来自当时的运维记录(步骤 2 里的那次探测是记录里没写、但该做的);具体命令行没有留档,以 `src/cli/self-deploy.ts` 里 sign / seal 两步的参数为准(见下文[签名](#签名换完-inode-顺手用-developer-id-重签2026-09-28))。
@@ -191,7 +197,7 @@ wechat-cc self ship-to "$brain" --rollback  # 换回 <包>.prev
 3. **传过去并核对。** 整包经 SSH 传到主脑那台(直连超时就走 NAS 那条 rsync 路),两头比 sha256。包是 128 MB 左右。经 SSH 传的包不带隔离属性;没有公证,launchd 启动不受影响。
 4. **留旧包、换包、重启。** 把正在跑的包挪成 `.prev`,新包放进 `/Applications`,重启 daemon。重启要从脱离当前 SSH 会话的进程里发,否则连接一断命令跟着没了。停机 3 到 20 秒。
 5. **验。** `--version` 是新提交;日志里轮询起来了、中继登录成功、`[STALL] watchdog armed`;插件是 enabled + ready;「手」连回来了;`/v1/health` 正常。再让主人发一条微信看它回。
-6. **回滚。** 把 `.prev` 换回 `/Applications` 再重启。整台搬回 MacBook 的退路(主脑那台 `service stop` 并 `launchctl disable`,MacBook 上 `launchctl enable` 再 `bootstrap`)也还在。
+6. **回滚。** 把 `.prev` 换回 `/Applications` 再重启。当时还留着把主脑搬回 MacBook 的退路(主脑那台 `service stop` 并 `launchctl disable`,MacBook 上 `launchctl enable` 再 `bootstrap`)。这套做法不适用于下文[已接成手的电脑](#一台以前当过主脑的电脑)。
 
 2026-12-13 核对(`self ship-to` 第一次真换之前):主脑跑的是 `1.8.14 (303ccdac0)`,Team `9Y6JAPDP7A`,`.prev` 在 `/tmp/Tendhearth CC.app.prev`。当天换到 `7e1fb7de9` 以后,`.prev` 在 `/Applications/Tendhearth CC.app.prev`;`/tmp` 里那份是更早的包,机器重启后就没了。
 
@@ -211,6 +217,7 @@ wechat-cc self ship-to "$brain" --rollback  # 换回 <包>.prev
 屏幕顶上的小岛([设计稿](../superpowers/specs/2026-12-14-island-design.md))画的是**这台电脑自己的后台**登记的终端会话。主脑在另一台机器上时,人坐着的这台要有自己的后台,终端的 hook 报给它,小岛才有东西画。做法是把这台作为「手」接到主脑,不需要新的运行模式。
 
 > **2026-12-14 第一次在当过主脑的 MacBook 上试,停在原来的第 2 步(挪旧状态目录)之前。** 目录还有别的任务在用。没挪东西,没出邀请,主脑没动。这台电脑只把桌面 app 从 1.8.14 换到 1.8.16,旧包留作备份,没开桌面窗口。从没装过 CC 的那条路还没在真机上走过。
+> 12-15 给手另用一个新目录,接上了。见下文[一台以前当过主脑的电脑](#一台以前当过主脑的电脑)。
 
 ### 先知道的三件事(都对着代码核过)
 
@@ -218,9 +225,9 @@ wechat-cc self ship-to "$brain" --rollback  # 换回 <包>.prev
 - **普通启动时,目录里有微信账号就会收微信,即使配了 `yi_brain`。** 新版的 `--hand-only` 和退役标记能挡住这件事,见下文。账号在 `<状态目录>/accounts/<botId>/`(`src/daemon/ilink-glue.ts`)。
 - **别用 `wechat-cc service start` 试探。** `kickstart` 不成时它会先 `enable` 再 `bootstrap`(`src/cli/service-manager.ts`),之前 `launchctl disable` 掉的任务会被重新打开。
 
-手的后台照常装载终端模块(它在无条件装载的那一组里,`src/daemon/daemon-modules.ts`),所以 hook 报得进来、登记处在本机。手不会把终端事件转给主脑:那条转发只在 A2A 配对的路上有(`src/features/terminal/brain-forward.ts`),中继这条路上没有。小岛不需要它。
+手的后台照常装载终端模块(`src/daemon/daemon-modules.ts`),hook 把会话登记在本机,小岛读的就是这份记录。1.8.17 起,经中继接上的手也能把终端事件转给主脑(#1233)。人在这台电脑前时,提醒和批准请求留在本机。人不在时才转给主脑,这时可以在微信里批。
 
-微信这两件事是 12-14 读代码核到的,没在真机上验过。
+微信这两件事是 12-14 读代码核到的。12-15 在真机上查到手的微信轮询数是 0。
 
 - **手没绑微信账号时,后台不会向微信发请求。** 收消息是一个账号起一个轮询,没账号就一个也不起。发消息找不到账号凭据就返回(`src/daemon/foundation.ts`、`src/daemon/polling-lifecycle.ts`、`src/daemon/poll-loop.ts`、`src/daemon/ilink-glue.ts`、`src/lib/send-reply.ts`)。
 - 桌面 app 的安装向导一进微信那一步就会自己取二维码。只显示二维码不会绑定账号。**在手上别扫这个码。** 扫码并在手机上确认后就绑上了,普通后台下次会按主脑启动,带 `--hand-only` 的后台会拒绝启动(`apps/desktop/src/main.js`、`apps/desktop/src/modules/qr.js`、`src/cli/setup-flow.ts`)。
@@ -249,7 +256,9 @@ wechat-cc hook status             # 分来源看装没装,再看 Codex 的信任
 
 ### 一台以前当过主脑的电脑
 
-**照代码写的,还没在真机上走过。** 只适用于 macOS,要用带[工位设计](../superpowers/specs/2026-12-15-seat-design.md)第 1 步的桌面 app 和命令行。旧版不认退役标记,不要用它启动旧后台。
+**2026-12-15 在一台以前当过主脑的 MacBook 上走到了第 5 步。** 手连上了主脑,终端会话登记在本机,人在电脑前时提醒也留在本机。打开桌面 app 后查了窗口列表,没人看着屏幕确认界面内容。全程没弹系统权限框或确认框。离开座位后在微信里批、Codex 的 hook 信任和从没装过 CC 的电脑那条路都还没验。
+
+这套做法只适用于 macOS。真机用的是 macOS 27.2.1 和 1.8.17 发版草稿里的桌面包,安装前核对了公证、签名团队和包标识。要用带[工位设计](../superpowers/specs/2026-12-15-seat-design.md)第 1 步的桌面 app 和命令行。旧版不认退役标记,不要用它启动旧后台。
 
 旧目录里还有微信账号和中继身份(`accounts/`、`relay-identity.json`、`agent-config.json` 里的 `yi_hub_relay` 和 `yi_hands` 等)。启动它会和现任主脑抢微信。**旧目录留在原处,手另用一个新目录。**
 
@@ -263,7 +272,7 @@ wechat-cc hook status             # 分来源看装没装,再看 Codex 的信任
 
 #### 接上
 
-1. 确认主脑已在别处正常运行,这台的旧后台已停。可以看 `wechat-cc service status` 和 `launchctl print gui/$(id -u)/com.wechat-cc.daemon`,别用 `service start` 试。在旧目录放退役标记,再把旧 plist 备份到 LaunchAgents 外面。标记只看文件在不在,可以记下日期和主脑搬去了哪。
+1. 确认主脑已在别处正常运行,这台的旧后台已停。可以看 `wechat-cc service status` 和 `launchctl print gui/$(id -u)/com.wechat-cc.daemon`,别用 `service start` 试。在旧目录放退役标记,再把旧 plist 备份到 LaunchAgents 外面。标记只看文件在不在,这次在里面写了日期和一句说明。
 
    ```bash
    touch ~/.claude/channels/wechat/brain-retired.json
@@ -273,13 +282,21 @@ wechat-cc hook status             # 分来源看装没装,再看 Codex 的信任
 
    标记拦住后台启动和在这个目录安装只当手的服务,原来的定时同步照常。以后确实要重新启用这份状态,确认不会有两个主脑后再手动删标记。
 
-2. 在**主脑**上运行 `wechat-cc hand relay-invite <id> --name <显示名>`,按输出提示重启主脑。邀请链接里有密钥,只交给要接的这台电脑。
-3. 回到**这台电脑**,选一个全新的目录。两条命令用同一个绝对路径,把第二行的 `<链接>` 换成刚才的邀请链接。第一条命令成功后再安装服务。
+2. 在**主脑**上运行 `wechat-cc hand relay-invite <id> --name <显示名>`。邀请链接里有密钥,只交给要接的这台电脑。命令会提示重启主脑的后台。先看日志,确认没有正在进行的对话轮次,再运行 `launchctl kickstart -k gui/$(id -u)/com.wechat-cc.daemon`。
+
+   后台正常停止再起来,不会在微信里播报。这次日志里是 `skip startup notify: planned restart (shutdown:SIGTERM)`。重启后轮询、插件、中继登录都恢复了,已接的手也连回来了。
+
+3. 回到**这台电脑**,选一个全新的目录。把 `<链接>` 换成刚才的邀请链接。
 
    ```bash
    hand=~/.claude/channels/wechat-hand
    WECHAT_STATE_DIR="$hand" wechat-cc hand relay-join "<链接>"
-   WECHAT_STATE_DIR="$hand" wechat-cc service install --state-dir "$hand" --hand-only --unattended false --no-permissions
+   ```
+
+   `relay-join` 成功后再用同一个目录安装服务。这次安装前,新目录里只有 `agent-config.json`。想先看计划,在下面的安装命令前加 `WECHAT_CC_DRY_RUN=1`,就能看到要写的 plist 和要跑的 `launchctl` 命令,什么都不改。
+
+   ```bash
+   WECHAT_STATE_DIR="$hand" wechat-cc service install --state-dir "$hand" --hand-only --unattended false --no-permissions --json
    ```
 
    - `--unattended false` 让这只手的后台启动时不带 `--dangerously`,全局权限模式是 `strict`。主脑交办的任务固定用 `trusted` 和 `strict`,不会逐项等人点头。Codex 可以直接写工作目录里的文件。
@@ -288,14 +305,28 @@ wechat-cc hook status             # 分来源看装没装,再看 Codex 的信任
 
    **`--hand-only` 管的是不接微信,不隔离文件。** 后台还会读 `~/.claude/settings.json` 和近期终端会话文件的头尾,可能清理 `~/.cursor/mcp.json` 里的遗留项,也可能在 `~/.gemini/config/mcp_config.json` 里登记服务。
 
-4. 已装好的 hook 不用重装,原有的 Codex 信任也不用重做。没装的运行 `WECHAT_STATE_DIR="$hand" wechat-cc hook install`,Codex 还没信任的去 `/hooks` 确认。
-5. 打开桌面 app。主界面顶上应有「这台是手，连着主脑」。在「更多 › 实验」里勾上「屏幕顶上的小岛」。
+   **这次标准错误里的 `Boot-out failed: 5: Input/output error` 不代表安装失败。** 旧服务已用 `launchctl disable` 停用。`launchctl bootout` 报这行是因为服务没加载。安装命令退出码是 0,装完核对了三处。
+
+   - 服务标签变回 enabled,launchd 报 `state = running`。两个进程是 `<主程序> --daemon run --hand-only` 和 `<sidecar> run --hand-only`。
+   - 手的日志有 `started pid=… accounts=0 mode=strict` 和 `yi: connected to brain via relay transport`,主脑的日志有 `yi hand <id> connected`。
+   - 手的 `/v1/health` 报 `polling: {eligible: 0, started: 0}`。
+
+4. 用 `WECHAT_STATE_DIR="$hand" wechat-cc hook status` 查 hook。这次 Claude Code 和 Codex 的 hook 都在,不用重装。没装的运行 `WECHAT_STATE_DIR="$hand" wechat-cc hook install`。原有的 Codex 信任不用重做,还没信任的要主人在 Codex 里用 `/hooks` 确认。
+
+   **后台起来之前就开着的 Claude Code 会话,要等下一次提交提示或停下才登记。** Claude 的 hook 只挂在 `SessionStart`、`UserPromptSubmit`、`Stop`、`PermissionRequest`、`SessionEnd` 五个事件上。这次一条开着的会话停下来后,手的 `/v1/cli/sessions` 里有了 1 条记录。手的日志里有 `[CLI_FORWARD] 主人在这台电脑前，… 完成了，已在桌面提醒`,主脑没收到这条事件。
+
+5. 打开桌面 app,在「更多 › 实验」里勾上「屏幕顶上的小岛」。主界面顶上应有「这台是手，连着主脑」。
+
+   也可以在 app 没开时先把 `{"enabled":true}` 写进 `~/Library/Application Support/com.tendhearth.wechat-cc/ui/island-v1.json`。这台电脑原来没有这个目录,这次先建目录、写文件,再用 `open -g -a "Tendhearth CC"` 打开 app。
+
+   打开后,launchd 的 `runs` 和 `pid` 都没变,后台没重启。屏幕上的窗口列表多了两个窗口,顶部正中是小岛(245×32),左下角是按默认设置出现的桌面小人(121×168)。主窗口不在这个列表里。
 
 #### 验收和撤回
 
-- 运行 `wechat-cc service status`,看它提示的后台目录。普通命令行仍看旧目录,要看手的运行状态,用 `WECHAT_STATE_DIR="$hand" wechat-cc service status`。日志也在新目录。终端 hook 和桌面会自己跟着服务定义走,进程里显式给的 `WECHAT_STATE_DIR` 优先。手动重装或修复也要带同一个 `WECHAT_STATE_DIR`。目录不一致时命令会停在写配置和更换服务之前。别在整个终端环境里改默认目录。
-- 运行 `WECHAT_STATE_DIR="$hand" wechat-cc hook status`,新开一条终端会话,让它做一件要你点头的事,看小岛亮起来。
-- **等第 2 步随主脑和桌面一起更新后再验微信。** 离开座位,等到系统判定你不在,让新会话请求批准。微信应收到卡片,回 `y NN`(换成卡片上的码)后会话继续。
+- 这次 `WECHAT_STATE_DIR="$hand" wechat-cc service status` 报 running,日志也在新目录。直接运行 `wechat-cc service status` 查的是旧目录,报 stopped,同时提示后台用的是哪个目录、命令前要加什么。终端 hook 和桌面会自己跟着服务定义走,进程里显式给的 `WECHAT_STATE_DIR` 优先。手动重装或修复也要带同一个 `WECHAT_STATE_DIR`。目录不一致时命令会停在写配置和更换服务之前。别在整个终端环境里改默认目录。
+- 如果旧目录还有定时任务,也要查它们有没有照常跑。这台电脑每 10 分钟同步一次,放标记后、装好手后、打开桌面 app 后各查了一次,都是 `success`。
+- 新开一条终端会话,让它做一件要你点头的事,看小岛亮起来。这次只核对了窗口,还没看过小岛显示的内容。
+- **主脑和手都已是 1.8.17,还没人走过微信批准这一步。** 离开座位,等到系统判定你不在,让新会话请求批准。微信应收到卡片,回 `y NN`(换成卡片上的码)后会话继续。
 
 **撤回时先停用服务,再放回旧 plist。** `service uninstall` 不会替你执行 `launchctl disable`。
 

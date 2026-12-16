@@ -76,6 +76,8 @@ PR 自己那一轮只重跑失败作业(`gh run rerun <id> --failed`),合并队�
 
 - **手机网页「device exposes the approved permission and question responses」**(2026-12-15 一个 PR 的 `e2e` 红了一次,`expected false to be true`,那个 PR 没碰手机网页):用例的 `open(true)` 只等对话那条请求(`#chat-messages` 里出现回复),而批准/拒绝按钮要等事项详情(`/v1/matter`)那条请求回来才画;用例紧接着不等就看按钮在不在,详情晚到一步就红。同文件别的用例都是先轮询等到详情里的东西再逐项看,只有这条漏了。现在它先等回应区画出来。这是用例的毛病,产品没改。本机不跑浏览器测试,所以没有在本机造出同样的红;依据是用例和页面代码的写法,以及改完后 CI 的结果。
 
+- **`cc-asset-kit` 在 macOS 上超时**(2026-12-15)。#1235 只改了版本号和发版说明。第一轮合并队列的 `build · macos-latest` 上,`apps/desktop/src/pet/assets/cc-asset-kit.test.ts` 里「ships every required state/view/frame with verified paths, bytes and shared vector geometry」这条用例跑到 30 秒超时。那轮整个文件跑了 92 秒,其他轮次是 32–48 秒。这条用例用纯 JS 解码约 50 张 512×512 的 PNG。旁边的注释记着,10-21 已经因为同样的原因把时限从 20 秒放到 30 秒。重新排队后绿了。**没改用例,也没登记成 flake**(`win-test-timeout` 只管 Windows)。在 macOS 上再红一次就该处理,可以缓存解码结果,或者登记。
+
 ## 处置
 
 ```bash

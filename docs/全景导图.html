@@ -127,7 +127,7 @@
 </details>
 
 <details class="sec">
-  <summary>外部集成(把别家 Agent 接进来) <span class="count">10</span></summary>
+  <summary>外部集成(把别家 Agent 接进来) <span class="count">11</span></summary>
   <ul><li>做 <b>openai-compatible 当外部 Agent 的官方接入路径</b> <span class="badge done">定</span> · 不做 <b>再造一套自有 HTTP provider 协议</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>外部集成反馈 #1 (2026-08-26):本地 Agent 想接成 provider,此前只能 fork 源码或"假装成 OpenAI 端点但带副作用"。修掉两个副作用(cheap_eval_provider 显式指定防劫持、delegateOpenai:false 关 delegate peer)后,包一层 OpenAI 兼容端点就是干净的接入路径——这是生态标准做法(ollama/vllm 皆然),比自造 JSON 协议少一份文档、多一片生态</span></li>
 <li><span class="badge todo">待</span> <b>动态 provider 注册机制(不改源码挂 out-of-tree provider)</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>插件系统目前只能加 MCP 工具不能加 provider。等 openai-compatible 路径被外部集成者实际用起来、暴露出它覆盖不了的需求,再决定要不要做</span></li>
 <li>做 <b>cheapEval 显式指定(cheap_eval_provider)</b> · 不做 <b>openai 注册即静默承接全部后台评估</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>反馈 #2:偏好序 openai 第一,配置即劫持记忆整理/moderator/introspect——端点是特化服务时得到无意义回答或意外账单。显式指定优先;未指定时注册日志明示这个副作用</span></li>
@@ -137,7 +137,8 @@
 <li><span class="badge todo">待</span> <b>dangerously 按会话生效</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>反馈 #6:flag 语义像"跳过工具确认",实际把所有 allowlist 会话提为 admin(全局提权)。已在启动日志明示 blast radius;按会话生效是权限模型改造,等真实需求</span></li>
 <li>做 <b>屏幕顶上的小岛只读 CC 已有的终端会话登记处</b>(实验,默认关) [定 2026-12-14] · 不做 <b>另起一套 hook 和另一份状态</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>clawd-pet 是后者:自己的 hook、自己的状态文件,和 CC 登记的终端会话是两本账。12-14 撤掉,只留下借鉴的三条:刚打开时不补报、收起时只带状态不带内容、状态过期由读的一方按时间判断</span></li>
 <li>做 <b>小岛另建一个不激活的面板,把网页搬进去</b> [定 2026-12-14] · 不做 <b>给 Tauri 建好的窗口换类</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>Tauri 的窗口从建出来起就被系统的键值观察套着一层,换类一次也没成</span></li>
-<li><span class="badge todo">待</span> <b>在小岛上直接批准</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>主人 2026-12-14:批不批再说,先把整套做完善。要改哪些地方记在小岛设计稿 §7</span></li></ul>
+<li><span class="badge todo">待</span> <b>在小岛上直接批准</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>主人 2026-12-14:批不批再说,先把整套做完善。要改哪些地方记在小岛设计稿 §7</span></li>
+<li>做 <b>主脑在别处时,把工位接成手,另用一个状态目录</b> <span class="badge done">定</span> · 不做 <b>挪走旧目录</b> <button class="why" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">why</button><span class="why-body" hidden>旧目录还有定时任务在用。新后台只当手、旧目录标成已退役,这两道闸防止再起一个主脑。2026-12-15 随 1.8.17 发布,真机上接通了一台以前当过主脑的电脑</span></li></ul>
 </details>
 
 <details class="sec">
