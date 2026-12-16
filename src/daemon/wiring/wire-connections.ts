@@ -14,7 +14,7 @@ import { ownerMemoryRoot, readNightlyState } from '../../features/memory'
 import { relayV2Configured } from '../../features/phone'
 import { maxDecryptedMtime } from '../../features/companion'
 import { APP_VERSION } from '../../lib/app-version'
-import { loadAgentConfig } from '../../lib/agent-config'
+import { isConfiguredHand, loadAgentConfig } from '../../lib/agent-config'
 import { loadCompanionConfig } from '../../lib/companion-config'
 import { configuredYiHandRecords } from '../bootstrap/wire-yi'
 import { ownerModeProvider, resolveOwnerSessionKey } from './owner-session-key'
@@ -107,11 +107,21 @@ return () => {
     resolveProject: boot.resolve, getMode: id => boot.coordinator.getMode(id), defaultProviderId: boot.defaultProviderId,
   }) : null
   const mode = chatId ? boot.coordinator.getMode(chatId) : null
-  const provider = mode ? ownerModeProvider(mode, boot.defaultProviderId) : loadAgentConfig(stateDir).provider
+  const cfg = loadAgentConfig(stateDir)
+  const provider = mode ? ownerModeProvider(mode, boot.defaultProviderId) : cfg.provider
   const pin = mode?.kind === 'solo' ? mode.model : undefined
   const model = key && chatId
     ? boot.sessionManager.reportedModel({ ...key, chatId }) ?? boot.sessionManager.effectiveTarget({ ...key, chatId }, pin).model ?? null
     : null
-  return { ...snapshot, brain: { provider, name: boot.registry.namesOf(provider).name, model } }
+  // 只有手带这个字段。A2A 配对只说明可以回叫，不能证明现在连着。实时信号不进上面的快照缓存。
+  const brain = cfg.yi_brain
+  const active = boot.agentConfig?.yi_brain
+  const sameTarget = brain && active && brain.handId === active.handId && brain.authToken === active.authToken &&
+    brain.url === active.url && brain.relay?.hubDaemonId === active.relay?.hubDaemonId && brain.relay?.relayUrl === active.relay?.relayUrl
+  const homeConnection = sameTarget && boot.homeConnection ? boot.homeConnection() : 'unknown'
+  return {
+    ...snapshot, brain: { provider, name: boot.registry.namesOf(provider).name, model },
+    ...(isConfiguredHand(cfg) ? { homeConnection } : {}),
+  }
 }
 }

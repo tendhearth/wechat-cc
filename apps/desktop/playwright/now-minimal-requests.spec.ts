@@ -60,6 +60,6 @@ for(const width of [1440,900])test(`places keep request purpose, answer in place
  await expect(detail).toHaveCount(0)
  // 连不上:保留上一次的行,说一句。
  unreadable=true
- await expect(page.locator('#places-root')).toContainText('家里的电脑暂时连不上',{timeout:12000})
+ await expect(page.locator('#places-root')).toContainText('暂时读不到任务列表',{timeout:12000})
  await expect(placeRow(page,'portfolio')).toContainText('Bash: bun run test')
 })

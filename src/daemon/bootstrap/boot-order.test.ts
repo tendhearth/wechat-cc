@@ -14,6 +14,7 @@ import { streamPair } from '../../test-support/yi-stream'
 import { createYiHub } from '../../app/yi-hub'
 import { startModules } from '../modules/container'
 import { attachYiHandStream } from '../yi-stream-transport'
+import { wireConnections } from '../wiring/wire-connections'
 import * as relay from '../yi-relay-client'
 
 function ilinkStub() {
@@ -50,9 +51,21 @@ describe('buildBootstrap boot order', () => {
     try {
       const boot = mods.provided<Bootstrap>('bootstrap')!
       expect(hub.isConnected('home')).toBe(true)
+      const read = wireConnections({ stateDir, boot, ilink: ilinkStub() as any, ownerChatId: () => null, phoneDevices: () => 0, handOnly: false, fullDiskAccess: () => null })
+      const connected = read()
+      expect(connected.homeConnection).toBe('connected')
       boot.yiCli?.event({ source: 'claude', session_id: 's', cwd: '/work', kind: 'prompt' })
       await Promise.resolve()
       expect(frames).toEqual(['initialize', 'cli/event'])
+      close()
+      await vi.waitFor(() => expect(read().homeConnection).toBe('disconnected'))
+      expect(read().generatedAt).toBe(connected.generatedAt)
+      // 改为只有 A2A 配对，旧连接的状态也不能带过去。
+      const peer = { id: 'peer', name: '电脑', url: 'http://127.0.0.1/a2a', capabilities: [], inbound_api_key: 'k'.repeat(16), outbound_api_key: 'v'.repeat(16) }
+      for (const may_exec of [true, false]) {
+        writeFileSync(join(stateDir, 'agent-config.json'), JSON.stringify({ a2a_agents: [{ ...peer, may_exec }] }))
+        expect(read().homeConnection).toBe(may_exec ? 'unknown' : undefined)
+      }
     } finally {
       await mods.stopAll()
       factory.mockRestore()

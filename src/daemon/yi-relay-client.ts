@@ -17,12 +17,14 @@ import {
 import type { V2Channel } from '@wechat-cc/protocol'
 import type { TunnelWS } from '../features/phone'
 import { createYiHand, type YiHand, type YiHandDeps } from '../app/yi-hand'
+import { parseMessage } from '../domain/yi-protocol'
 import { connectYiHandTransport, type YiFrameStream, type YiHandConnection } from './yi-stream-transport'
 
 const MAX_TIMER_MS = 0x7fffffff
 const clampTimer = (ms: number): number => Math.min(Math.max(0, ms), MAX_TIMER_MS)
 /** 中继边缘直接回 pong 的固定串(apps/relay room.ts 的 auto-response),不唤醒房间、不进隧道。 */
 const PING_FRAME = '{"ping":1}'
+const KEEPALIVE_MS = 25_000
 
 export type YiWsConnect = (url: string, protocols?: string[]) => TunnelWS
 
@@ -73,7 +75,7 @@ export function openYiRelayStream(opts: OpenYiRelayStreamOpts): Promise<YiFrameS
     try { url = yiRelayPhoneUrl(opts.relayUrl, opts.hubDaemonId) } catch (e) { reject(e instanceof Error ? e : new Error(String(e))); return }
     const connect = opts.connect ?? globalConnect
     const configuredHandshakeMs = opts.handshakeTimeoutMs ?? 15_000
-    const configuredKeepaliveMs = opts.keepaliveMs ?? 25_000
+    const configuredKeepaliveMs = opts.keepaliveMs ?? KEEPALIVE_MS
 
     let ws: TunnelWS
     try { ws = connect(url, [RELAY_SUBPROTOCOL, relayIdProtocol(opts.hubDaemonId)]) } catch (e) { reject(e instanceof Error ? e : new Error(String(e))); return }
@@ -233,6 +235,7 @@ export interface YiResilientHandClient {
   start(): void
   stop(): void
   hand: YiHand
+  homeConnection(): 'connected' | 'disconnected' | 'unknown'
 }
 
 /** HAND 侧总装:一只手 + 直连优先 / 中继兜底 + 断线指数退避重连。 */
@@ -257,23 +260,44 @@ export function createYiResilientHandClient(opts: YiResilientHandClientOpts): Yi
   let attempts = 0
   let conn: YiHandConnection | null = null
   let retryTimer: ReturnType<typeof setTimeout> | null = null
+  // 直连和中继都从本流 initialize 成功算到关流。手经中继走 /v2/phone，主机离线时
+  // room.ts 的 onDaemonGone 会关流，热替换却只关旧代 join。热替换后或主机卡死但
+  // 连接未断时，空闲的手仍可能显示连着。保活只到中继，不另发会唤醒房间的探测。
+  let link: ReturnType<YiResilientHandClient['homeConnection']> = 'unknown'
 
-  /** 流上收到过 Hub 的帧才算真连上了(退避清零);握手过了却立刻被拒(令牌错)不清零,免得 1s 一次打转。 */
-  function tracked(open: () => Promise<YiFrameStream>, onHealthy: () => void): () => Promise<YiFrameStream> {
+  function tracked(open: () => Promise<YiFrameStream>, myGen: number): () => Promise<YiFrameStream> {
     return async () => {
       const s = await open()
-      let seen = false
+      let first = true
+      let closed = false
+      function onFrame(raw: string) {
+        if (closed || myGen !== gen) return
+        // 退避仍在收到 Hub 首帧时清零，令牌被拒直接关流时继续退避。
+        if (first) { first = false; attempts = 0 }
+        if (link === 'connected') return
+        const msg = parseMessage(raw)
+        if (msg.kind !== 'response' || msg.id !== 1) return
+        if ((msg.result as { sessionId?: unknown } | null)?.sessionId === `s_${opts.handId}`) link = 'connected'
+      }
       return {
         send: raw => s.send(raw),
         close: () => s.close(),
-        onMessage(cb) { s.onMessage(raw => { if (!seen) { seen = true; onHealthy() } cb(raw) }) },
-        onClose: cb => s.onClose(cb),
+        onMessage(cb) { s.onMessage(raw => { onFrame(raw); cb(raw) }) },
+        onClose(cb) {
+          s.onClose(() => {
+            if (closed) return
+            closed = true
+            if (myGen === gen) link = 'disconnected'
+            cb()
+          })
+        },
       }
     }
   }
 
   function scheduleRetry(myGen: number): void {
     if (stopped || myGen !== gen || retryTimer) return
+    link = 'disconnected'
     const delay = Math.min(maxMs, minMs * 2 ** Math.min(attempts, 30))
     attempts++
     log(`yi: hand ${opts.handId} reconnecting in ${delay}ms`)
@@ -282,13 +306,12 @@ export function createYiResilientHandClient(opts: YiResilientHandClientOpts): Yi
 
   async function attempt(myGen: number): Promise<void> {
     if (stopped || myGen !== gen) return
-    const healthy = () => { if (myGen === gen) attempts = 0 }
     let c: YiHandConnection
     try {
       c = await connectYiHandTransport({
         hand,
-        ...(directOpener ? { openDirect: tracked(directOpener, healthy) } : {}),
-        openRelay: tracked(relayOpener, healthy),
+        ...(directOpener ? { openDirect: tracked(directOpener, myGen) } : {}),
+        openRelay: tracked(relayOpener, myGen),
         ...(opts.directTimeoutMs !== undefined ? { directTimeoutMs: opts.directTimeoutMs } : {}),
         log,
       })
@@ -300,8 +323,8 @@ export function createYiResilientHandClient(opts: YiResilientHandClientOpts): Yi
     if (stopped || myGen !== gen) { c.close(); return }
     conn = c
     void c.closed.then(() => {
-      if (conn === c) conn = null
-      if (stopped || myGen !== gen) return
+      if (stopped || myGen !== gen || conn !== c) return
+      conn = null
       log(`yi: hand ${opts.handId} lost its ${c.via} link to the brain`)
       scheduleRetry(myGen)
     })
@@ -309,6 +332,7 @@ export function createYiResilientHandClient(opts: YiResilientHandClientOpts): Yi
 
   return {
     hand,
+    homeConnection: () => link,
     start() {
       if (!stopped) return
       stopped = false
@@ -317,6 +341,7 @@ export function createYiResilientHandClient(opts: YiResilientHandClientOpts): Yi
     },
     stop() {
       stopped = true
+      link = 'unknown'
       gen++
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null }
       const c = conn

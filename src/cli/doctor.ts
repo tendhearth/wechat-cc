@@ -8,7 +8,7 @@ import { STATE_DIR } from '../lib/config'
 import { findOnPath, probeBinaryVersion } from '../lib/util'
 import { findCodexBinary } from '../lib/find-codex-binary'
 import { cursorSdkFallback, executorBinary, executorCredential, executorMissingConfig } from '../lib/executor-detect'
-import { activeModel, loadAgentConfig, type AgentConfig } from '../lib/agent-config'
+import { activeModel, isConfiguredHand, loadAgentConfig, type AgentConfig } from '../lib/agent-config'
 import { buildServicePlan, isServiceInstalled, type ServiceKind } from './service-manager'
 import { appMainBinaryPath, compiledBinaryPath, compiledRepoRoot, isCompiledBundle } from '../lib/runtime-info'
 import { probeFsAccess, describeFsAccess } from '../lib/fs-access'
@@ -423,7 +423,7 @@ export function analyzeDoctor(deps: DoctorDeps): DoctorReport {
       && daemon.alive,
     stateDir: deps.stateDir,
     // 桌面只用它判断这台是不是手。直连时没有主脑 ID，也不把地址和密钥带出去。
-    ...(agent.yi_brain ? { hand: agent.yi_brain.relay ? { brain: agent.yi_brain.relay.hubDaemonId } : {} } : {}),
+    ...(isConfiguredHand(agent) ? { hand: agent.yi_brain?.relay ? { brain: agent.yi_brain.relay.hubDaemonId } : {} } : {}),
     runtime,
     wslDetected,
     checks,

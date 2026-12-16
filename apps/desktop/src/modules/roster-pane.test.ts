@@ -27,7 +27,7 @@ it('断网保留上一份和时间，304 不重绘，点击返回原始条目',a
  expect(call.mock.calls.at(-1)).toEqual(['GET','/v1/roster',undefined,{ifNoneMatch:'"one"'}])
  response=Error('503');await pane.refresh()
  expect(pane.items()).toEqual([item()])
- expect(document.body.textContent).toContain('家里的电脑暂时连不上')
+ expect(document.body.textContent).toContain('暂时读不到任务列表')
  expect(document.body.textContent).toContain('你看到的是')
  expect(document.body.textContent).toContain('备份')
 })

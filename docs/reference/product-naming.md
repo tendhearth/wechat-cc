@@ -14,6 +14,16 @@
 
 中文介绍：住在你自己电脑上的个人 AI。找 CC 说一句话，在桌面、手机和微信里接着做。
 
+### 几台电脑怎么叫（2026-12-15 定）
+
+| 说的是 | 界面上叫 | 图标 | 文档和命令行里 |
+|---|---|---|---|
+| CC 住的那台电脑 | 家里的电脑 | 整只 CC，身体亮、尾巴淡（`cc-home`） | 主脑 |
+| CC 够得着的另一台电脑 | 手 | 整只 CC，尾巴亮、身体淡（`cc-hand`） | 手 |
+| 用哪一家的哪个模型 | 大脑 | 那一家的头像 | 供应商、模型 |
+
+界面上不出现「主脑」：它和「大脑」放在一起分不清，而「家里的电脑」是连接面板里本来就有的叫法。两个图标是把冻结的标志 `apps/desktop/art/cc-brand/cc-mark.svg` 沿肩线拆成身体和尾巴两段，画的都是整只 CC，只是亮的部位不同；标志改了，`apps/desktop/src/modules/icons.test.ts` 里有一条测试会红。
+
 English: Your personal AI companion, at home on your own computer. Talk to CC, follow your work, and make decisions across desktop, mobile and WeChat.
 
 用户先认识 CC，再按需要了解执行者、模型与工程设置。Claude Code、Codex 等是接入的执行者，不是产品名称。

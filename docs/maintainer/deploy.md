@@ -315,7 +315,7 @@ wechat-cc hook status             # 分来源看装没装,再看 Codex 的信任
 
    **后台起来之前就开着的 Claude Code 会话,要等下一次提交提示或停下才登记。** Claude 的 hook 只挂在 `SessionStart`、`UserPromptSubmit`、`Stop`、`PermissionRequest`、`SessionEnd` 五个事件上。这次一条开着的会话停下来后,手的 `/v1/cli/sessions` 里有了 1 条记录。手的日志里有 `[CLI_FORWARD] 主人在这台电脑前，… 完成了，已在桌面提醒`,主脑没收到这条事件。
 
-5. 打开桌面 app,在「更多 › 实验」里勾上「屏幕顶上的小岛」。主界面顶上应有「这台是手，连着主脑」。
+5. 打开桌面 app,在「更多 › 实验」里勾上「屏幕顶上的小岛」。主界面顶上应有一组小图：尾巴亮着的 CC 和「这台是手」，一小段连线，身体亮着的 CC 和「连着家里的电脑」。连不上时后半句是「现在连不上家里的电脑」，还不知道时只写「家里的电脑」。（1.8.17 这里是一行字「这台是手，连着主脑」。）
 
    也可以在 app 没开时先把 `{"enabled":true}` 写进 `~/Library/Application Support/com.tendhearth.wechat-cc/ui/island-v1.json`。这台电脑原来没有这个目录,这次先建目录、写文件,再用 `open -g -a "Tendhearth CC"` 打开 app。
 

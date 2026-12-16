@@ -10,6 +10,7 @@ export type SourceState = 'ready' | 'behind' | 'not_loaded' | 'unknown'
 export interface ConnectionSource { id: string; kind: 'wechat_history' | 'knowledge' | 'plugin'; name: string; /** 给人看的名字(插件清单里的 displayName,去掉重复英文目录名的括号);没有就用 name。 */ label?: string; state: SourceState; latestAt: number | null; syncedAt: number | null; detail?: { reason?: string; dir?: string | null } }
 export interface ConnectionsSnapshot {
   brain?: { provider: string; name: string; model: string | null }
+  homeConnection?: import('@wechat-cc/protocol').ConnectionsT['homeConnection']
   generatedAt: number
   /** 插件快照还没出来 = daemon 真的还在启动(手机只在这时说「电脑还在启动」;别的 unknown 用中性措辞)。 */
   starting?: boolean
@@ -117,7 +118,7 @@ export function buildConnections(d: ConnectionsDeps): ConnectionsSnapshot {
 }
 
 export function redactConnections(s: ConnectionsSnapshot): ConnectionsSnapshot {
-  const { brain: _brain, ...phone } = s
+  const { brain: _brain, homeConnection: _homeConnection, ...phone } = s
   return { ...phone, sources: s.sources.map(({ detail: _detail, ...rest }) => rest), ...(s.capabilities ? { capabilities: s.capabilities.map(({ detail: _detail, ...rest }) => rest) } : {}) }
 }
 

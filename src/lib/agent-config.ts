@@ -281,6 +281,12 @@ export const A2AAgentRecord = z.object({
   }
 })
 
+/** 与 hand list 一致。配对只确定本机角色，不能用来判断家里的电脑是否在线。 */
+export function isConfiguredHand(config: AgentConfig): boolean {
+  return !!config.yi_brain || !!config.a2a_agents?.some(a =>
+    !(a.url && a.capabilities.includes('exec')) && (a.may_exec || a.outbound_api_key === 'unused'))
+}
+
 export const A2AListen = z.object({
   host: z.string().default('127.0.0.1'),
   port: z.number().int().min(1).max(65535),
