@@ -338,6 +338,8 @@ export interface Bootstrap {
   yiHub?: YiHub
   /** 手端复用交办任务的加密连接，只有握手成功后才能发终端消息。 */
   yiCli?: import('../../app/yi-hand').YiCliClient
+  /** 手和家里那台的连接现在通不通。类型写在这里,不从 yi-relay-client 引:那样会绕成循环依赖。 */
+  homeConnection?: () => 'connected' | 'disconnected' | 'unknown'
   /**
    * Loaded agent config — the same in-memory reference used by wiring closures.
    * Mutations (e.g. setBotName) are visible to all closures that hold this ref.

@@ -33,7 +33,7 @@ describe('PR #888: requests cannot vouch for loaded Codex definitions', () => {
     await f.invoke()
     expect(f.trust().state).toBe('untrusted')
   })
-  it.each(['definition', 'position', 'version'])('an old session cannot undo %s invalidation', async change => {
+  it.each(['definition', 'position', 'version', 'unknown version'])('an old session cannot undo %s invalidation', async change => {
     const f = fixture()
     // A pre-fix daemon could have persisted this receipt. It is observation, not proof.
     writeFileSync(f.evidenceFile, JSON.stringify({ fingerprint: f.oldFingerprint, version: '0.167.0', observedAt: 1 }))
@@ -43,10 +43,12 @@ describe('PR #888: requests cannot vouch for loaded Codex definitions', () => {
       cfg.hooks.SessionStart.unshift({ hooks: [{ type: 'command', command: 'other' }] })
       writeFileSync(f.file, JSON.stringify(cfg))
     }
-    if (change === 'version') f.version('0.168.0')
-    expect(f.trust().state).toBe('changed')
+    if (change === 'version') f.version('0.177.4')
+    if (change === 'unknown version') f.version('0.168.0')
+    const expected = change === 'unknown version' ? 'unknown' : 'changed'
+    expect(f.trust().state).toBe(expected)
     await f.invoke()
-    expect(f.trust().state).toBe('changed')
+    expect(f.trust().state).toBe(expected)
   })
   it('a matching legacy receipt with a fresh timestamp is still insufficient proof after invalidation', async () => {
     const f = fixture()

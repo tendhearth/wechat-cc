@@ -11,7 +11,7 @@ import {V1,v1} from '../daemon-client.js'
 import {escapeHtml, showToast} from '../view.js'
 import {deskSituation, deskSpeakerHtml, waitingOfflineNoteHtml} from './desk-page.js'
 import {DESK_EXPANDED_RAIL_QUERY} from './desk-layout.js'
-import {focusTerminalFromButton, terminalFocusHtml} from './terminal-waiting.js'
+import {focusTerminalFromButton, terminalFocusHtml, updateTerminalFocus} from './terminal-waiting.js'
 import {permissionCwd} from '../generated/permission-display.js'
 import {renderCompactPermissionOperation, renderPermissionText} from './permission-operation.js'
 
@@ -86,7 +86,7 @@ function recapSession(place) {
 
 /** @param {Place[]} places @param {{selected:string|null,stale:boolean,now:number,popover?:boolean,recapDates?:boolean}} o */
 export function renderPlacesHtml(places, { selected, stale, now, popover = true, recapDates = false }) {
-  const notice = stale ? '<p class="places-stale" role="status">家里的电脑暂时连不上,下面是上一次的样子</p>' : ''
+  const notice = stale ? '<p class="places-stale" role="status">暂时读不到任务列表，下面是上一次的样子</p>' : ''
   if (!places.length) return `${notice}<p class="places-empty">交代给 CC 的事，会按项目一行一行排在这里。</p>`
   const rows = places.map((p, i) => {
     const quiet = isQuiet(p, selected, now)
@@ -120,7 +120,7 @@ export function renderPlacesHtml(places, { selected, stale, now, popover = true,
  *   call: (method:any, path:string, body?:any, opts?:any) => Promise<any>,
  *   onSelect: (place: Place | null) => void,
  *   onOpen: (target: {kind:'matter'|'terminal', id:string, requestId?:string, recapPlaceKey?:string}) => unknown,
- *   onSituation?: (text:string, stale:boolean) => void,
+ *   onSituation?: (text:string, stale:boolean, idle:boolean) => void,
  *   onPlaceMap?: (enabled: boolean) => void,
  *   onPlaces?: (places: Place[]) => void,
  *   waitingRoot?: HTMLElement,
@@ -144,7 +144,7 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
   /** @type {{mark:string}|undefined} */ let seenAttempt
   /** @type {{key:string,request?:string}|null} */ let inlineWaiting = null
   let waitingMarkup = ''
-  /** @type {Set<string>} */ let focusableSessions = new Set()
+  /** @type {Map<string,import('./terminal-waiting.js').TerminalRow>} */ let waitingSessions = new Map()
   /** @type {Promise<void>|null} */ let inFlight = null
   const reflectOverflow = () => {
     const moreBelow = root.scrollHeight - root.clientHeight - root.scrollTop > 1
@@ -176,6 +176,7 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     const visibleWaiting = waiting.slice(0, waitingOpen ? waiting.length : 2)
     const cards = visibleWaiting.map(p => {
       const note = p.waiting
+      const session = note?.sessionId ? waitingSessions.get(note.sessionId) : undefined
       const cwd = permissionCwd(note?.cwd)
       const operation = note?.display && renderCompactPermissionOperation(note.display, {
         cwd, showSnapshotNotice: note.showSnapshotNotice, hasScriptPreview: note.hasScriptPreview,
@@ -190,7 +191,7 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
           <div class="desk-waiting-question${operation ? ' desk-waiting-question-compact' : ''}">${escapeHtml(question ?? '')}</div>
           ${operation?.html ?? directory}
           ${askHtml(p, !!needsFullView)}
-          ${note?.sessionId && focusableSessions.has(note.sessionId) ? terminalFocusHtml(note.sessionId) : ''}
+          ${session?.canFocus ? terminalFocusHtml(session.id) : ''}
           ${waitingOfflineNoteHtml}
         </div>
       </div>`
@@ -203,6 +204,8 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     // Opinions can arrive on a later poll. Keep the card controls mounted.
     waitingRoot.querySelectorAll('.desk-waiting-card').forEach((card, index) => {
       const note = visibleWaiting[index]?.waiting
+      const focus = card.querySelector('[data-terminal-focus]')
+      if (focus instanceof HTMLButtonElement && note?.sessionId) updateTerminalFocus(focus, waitingSessions.get(note.sessionId)?.host)
       for (const [className, text] of Object.entries({
         'desk-waiting-opinion': note?.ccOpinion && `我只看了这条请求，意见是：${note.ccOpinion}`,
         'desk-waiting-reason': note?.questionReason && `为什么来问你：${note.questionReason}`,
@@ -254,12 +257,16 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     reflectOverflow()
   }
 
+  const reportSituation = () => {
+    const waitingCount = places.reduce((sum, p) => sum + (p.waiting?.count ?? 0), 0)
+    const movingCount = places.filter(p => p.moving || p.status === 'working').length
+    const ready = !!version && !stale
+    onSituation?.(ready ? deskSituation(waitingCount, movingCount) : '', stale, ready && !waitingCount && !movingCount)
+  }
   const draw = () => {
     drawRows()
     drawWaiting()
-    const waitingCount = places.reduce((sum, p) => sum + (p.waiting?.count ?? 0), 0)
-    const movingCount = places.filter(p => p.moving || p.status === 'working').length
-    onSituation?.(version && !stale ? deskSituation(waitingCount, movingCount) : '', stale)
+    reportSituation()
     onCurrent?.(places.find(p => p.key === selected) ?? null)
   }
   const placeOf = (/** @type {Element|null} */ el) => places.find(p => p.key === el?.closest('[data-place-key]')?.getAttribute('data-place-key'))
@@ -380,9 +387,7 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     if (target.closest('[data-waiting-toggle]')) {
       waitingOpen = !waitingOpen
       drawWaiting()
-    const waitingCount = places.reduce((sum, p) => sum + (p.waiting?.count ?? 0), 0)
-    const movingCount = places.filter(p => p.moving || p.status === 'working').length
-    onSituation?.(version && !stale ? deskSituation(waitingCount, movingCount) : '', stale)
+      reportSituation()
       const toggle = waitingRoot?.querySelector('button[data-waiting-toggle]')
       if (toggle instanceof HTMLButtonElement) toggle.focus()
       return
@@ -570,7 +575,7 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     selected: () => selected,
     /** @param {import('./terminal-waiting.js').TerminalRow[]} rows */
     setTerminalWaitingRows(rows) {
-      focusableSessions = new Set(rows.filter(row => row.canFocus).map(row => row.id))
+      waitingSessions = new Map(rows.map(row => [row.id, row]))
       drawWaiting()
     },
     /** @param {{key:string,request?:string}|null} value */

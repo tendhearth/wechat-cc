@@ -16,7 +16,7 @@
  * 失败只记日志、丢弃 —— 断线不重试。
  */
 import type { CliPushItem } from '../../app/cli-events'
-import type { CliPermissionCardContext, CliPermissionRequest } from '../../app/cli-permission-relay'
+import { CLI_PERMISSION_EXPIRY, type CliPermissionCardContext, type CliPermissionRequest } from '../../app/cli-permission-relay'
 import type { PendingPermissionMeta, PermissionDecision } from '../../daemon/pending-permissions'
 import { permissionCwd, type PushPlaintextT } from '@wechat-cc/protocol'
 import { redactSecrets } from '../../domain/cli-transcript'
@@ -60,7 +60,7 @@ export function buildCliPushPayload(items: readonly CliPushItem[]): PushPayload 
   }
   return {
     kind,
-    title: anyPermission ? '终端会话等你' : `${items.length} 个终端会话完成了`,
+    title: anyPermission ? '电脑上的会话等你' : `${items.length} 个电脑上的会话完成了`,
     body: clip(items.map(i => (i.summary ? `${where(i)}:${i.summary}` : where(i))).join(' / ')),
     taskId: CLI_PUSH_TASK_PREFIX,
   }
@@ -140,7 +140,7 @@ export function makeCliPermissionAsk(deps: CliPermissionAskDeps): (prompt: strin
       const details = input === undefined ? req.summary ?? '' : JSON.stringify(input, null, 2)
       const safeDetails = redactSecrets(details)
       const header = prompt.split('\n')[0]
-      const wechatPrompt = [header, req.tool_name, safeDetails, cwd && `目录：${JSON.stringify(cwd)}`, '过期终端自己会问。'].filter(Boolean).join('\n')
+      const wechatPrompt = [header, req.tool_name, safeDetails, cwd && `目录：${JSON.stringify(cwd)}`, CLI_PERMISSION_EXPIRY].filter(Boolean).join('\n')
       return deps.askUser(owner, prompt, hash, timeoutMs, {
         keepOnUndelivered: phone,
         ...(ctx.deadline ? { deadline: ctx.deadline } : {}),

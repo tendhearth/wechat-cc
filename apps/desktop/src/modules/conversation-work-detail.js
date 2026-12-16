@@ -37,7 +37,7 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
       const button=event.target instanceof Element?event.target.closest('button[data-participation-id]'):null
       if(!(button instanceof HTMLButtonElement))return
       button.disabled=true
-      try{await v1(call,V1.cli.detach,{body:{participationId:button.dataset.participationId}});button.textContent='已摘下';note.textContent='终端已摘下'}catch{button.disabled=false;note.textContent='没摘下，请重试'}
+      try{await v1(call,V1.cli.detach,{body:{participationId:button.dataset.participationId}});button.textContent='已摘下';note.textContent='会话已摘下'}catch{button.disabled=false;note.textContent='没摘下，请重试'}
     })
     body.append(ledger)
   }
@@ -51,7 +51,7 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
   const send=document.createElement('button');send.type='button';send.textContent='发送';send.disabled=true
   const stop=document.createElement('button');stop.type='button';stop.textContent='停止这一轮';stop.hidden=true
   const avatar=document.createElement('span');avatar.setAttribute('aria-hidden','true')
-  const recipient=document.createElement('span');recipient.textContent='对终端说'
+  const recipient=document.createElement('span');recipient.textContent='对这条会话说'
   const inputName=document.createElement('span');inputName.className='terminal-compose-recipient';inputName.append(avatar,recipient)
   const label=document.createElement('label');label.append(inputName,input)
   const draftHint=document.createElement('p');draftHint.className='terminal-draft-hint';draftHint.hidden=true
@@ -72,7 +72,7 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
   closeDraft=draft.dispose
   composer.before(draft.recovery)
   const stopped=()=>document.documentElement.hasAttribute('data-desk-cc-stopped')
-  const inputReason=()=>terminalInputReason(session,session?.displayName||session?.source||'终端',!!session?.pending?.actionable,
+  const inputReason=()=>terminalInputReason(session,session?.displayName||session?.source||'这个执行者',!!session?.pending?.actionable,
     {fresh:sessionFresh,remote,stopped:stopped()})
   function reflectComposer(){
     const reason=inputReason()
@@ -144,7 +144,7 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
       receivedSession=true
       sessionFresh=!stopped()
       const who=session?.displayName||session?.source
-      const target=who?`对 ${who} 说`:'对终端说'
+      const target=who?`对 ${who} 说`:'对这条会话说'
       if(recipient.textContent!==target){
         recipient.textContent=target
         avatar.innerHTML=createAgentAvatars().agentAvatarsHtml(session?.source?[session.source]:[])
@@ -155,7 +155,7 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
         confirmed=''
         stop.textContent='停止这一轮'
       }
-      summary.textContent=session?.pending&&!session.pending.actionable?'这一步在原终端等你':session?.last_summary??'尚未同步'
+      summary.textContent=session?.pending&&!session.pending.actionable?'这一步在原程序里等你':session?.last_summary??'尚未同步'
       renderDecision()
       requestId=undefined
       const activity=await v1(call,V1.cli.activity,{query:{session_id:sessionId}})
@@ -167,7 +167,7 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
       if(!alive||readConnection!==connection)return
       if(!receivedSession)sessionFresh=false
       else if(/cli_session_remote/.test(String(error)))remote=true
-      if(alive)summary.textContent='暂时读不到终端进展'
+      if(alive)summary.textContent='暂时读不到会话进展'
     }finally{
       busy=false
       if(alive){reflectComposer();if(readConnection!==connection&&!stopped())void refresh()}

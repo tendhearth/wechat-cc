@@ -11,12 +11,12 @@ import { terminalHandoffText } from './terminal-handoff.js'
 import { groupActivity, mergeActivity, terminalInputReason } from './thing-thread-model.js'
 import { permissionActionZh, permissionToolAction } from '../generated/permission-display.js'
 import { renderTerminalPermissionOperation } from './permission-operation.js'
-import { canFocusTerminal, focusTerminalFromButton, terminalFocusHtml, terminalPendingOperation, terminalTitle } from './terminal-waiting.js'
+import { canFocusTerminal, focusTerminalFromButton, terminalFocusHtml, updateTerminalFocus, terminalPendingOperation, terminalTitle } from './terminal-waiting.js'
 
 const { agentAvatarsHtml } = createAgentAvatars()
 const workingInk = '<span class="thing-working-ink">正在做</span>'
 /** @typedef {import('./thing-thread-model.js').Activity} Activity */
-/** @typedef {import('./thing-thread-model.js').Session & {terminal?:object,can_focus?:true}} Session */
+/** @typedef {import('./thing-thread-model.js').Session & {terminal?:object,can_focus?:true,host?:import('./terminal-waiting.js').SessionHost}} Session */
 /** @typedef {import('./thing-thread-model.js').Place} Place */
 /** @typedef {Omit<import('./converse.js').ConverseMsg,'id'|'role'> & {id:string,role:string} & {steps?:Activity[],running?:boolean,contextLabel?:string,recap?:import('@wechat-cc/protocol').SessionRecapT}} ThreadRow */
 /** @typedef {(method:any,path:string,body?:any)=>Promise<any>} Call */
@@ -106,7 +106,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         <div class="thing-waiting-operation"></div><p data-remember-rule hidden></p>
         <div class="desk-waiting-opinion" hidden></div><div class="desk-waiting-reason" hidden></div>
       </div>
-      <div class="place-ask"><button type="button" data-place-decision="deny">先不做</button><button type="button" class="place-allow" data-place-decision="allow">允许这一步</button><button type="button" data-place-decision="remember" hidden>以后这类都不用问</button><span class="thing-waiting-note" hidden>这里看不全，请到终端里看全再定。</span></div>
+      <div class="place-ask"><button type="button" data-place-decision="deny">先不做</button><button type="button" class="place-allow" data-place-decision="allow">允许这一步</button><button type="button" data-place-decision="remember" hidden>以后这类都不用问</button><span class="thing-waiting-note" hidden>这里看不全，请回到原程序看全再定。</span></div>
       ${waitingOfflineNoteHtml}
     </div></div></div>
     <div class="thing-compose-status"><span><span role="status"></span><span data-draft-hint hidden></span></span><button class="desk-text-button" type="button" hidden>停止这一轮</button></div>
@@ -120,9 +120,9 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   if (focusAction) {
     focusAction.className = 'thing-terminal-action'
     focusAction.innerHTML = terminalFocusHtml(id)
-    const button = /** @type {HTMLButtonElement} */ (focusAction.querySelector('button'))
-    button.addEventListener('click', () => void focusTerminalFromButton(button, call))
   }
+  const focusButton = focusAction?.querySelector('button')
+  focusButton?.addEventListener('click', () => void focusTerminalFromButton(focusButton, call))
   const scroll = /** @type {HTMLElement} */ (find('.thing-scroll'))
   const earlier = /** @type {HTMLButtonElement} */ (find('[data-converse-lead]'))
   const latest = /** @type {HTMLButtonElement} */ (find('.converse-latest'))
@@ -183,7 +183,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   let empty = '正在读取…'
   const isVisible = () => document.visibilityState === 'visible' && !host.closest('[hidden], [inert]')
   const ccStopped = () => document.documentElement.hasAttribute('data-desk-cc-stopped')
-  const name = () => session?.displayName || executorName(session?.source || agent) || '终端'
+  const name = () => session?.displayName || executorName(session?.source || agent) || '这个执行者'
   const archivedInPlaces = ended
   const readOnly = () => archivedInPlaces() || session?.status === 'ended'
   const pending = () => !readOnly() && session?.pending?.actionable && session.pending.hash !== answered ? session.pending : null
@@ -210,6 +210,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     const locked = readOnly()
     endedNote.hidden = !locked
     if (focusAction) focusAction.hidden = locked || !canFocusTerminal(session)
+    if (focusButton) updateTerminalFocus(focusButton, session?.host)
     if (locked) {
       form.remove()
       setText(note, '')

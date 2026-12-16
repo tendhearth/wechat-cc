@@ -197,7 +197,7 @@ test('the offline fake drives the real island page, and the acceptance reads wha
   try {
     await vi.waitFor(() => expect(state().count).toBe('1'))
     const collapsed = state()
-    expect(collapsed).toMatchObject({ tone: 'waiting', expanded: 'false', cue: 'false', barLabel: '1 条终端会话在等你', panelHidden: true, showsCommand: false, rows: [] })
+    expect(collapsed).toMatchObject({ tone: 'waiting', expanded: 'false', cue: 'false', barLabel: '1 条会话在等你', panelHidden: true, showsCommand: false, rows: [] })
     expect(collapsed.command).toBe('bun run qa-island-probe')
     expect(root.innerHTML).not.toContain('qa-island-probe')
     expect(askedSize(collapsed)).toEqual({ width: 2 * WING_COUNT, height: 24 })

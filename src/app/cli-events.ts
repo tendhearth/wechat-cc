@@ -481,7 +481,7 @@ export function formatCliPush(ev: CliEvent, projectName: string, opts: { localMa
   if (ev.kind === 'permission') {
     const lines = [head]
     if (ev.text) lines.push(summarizeOneLine(stripMarkdown(ev.text), 200))
-    lines.push('(回终端处理;这一类微信里暂时答不了)')
+    lines.push('这类请求暂时不能在微信里答，请回到原程序处理。')
     return lines.join('\n')
   }
   if (!ev.text) return head

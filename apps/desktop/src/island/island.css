@@ -63,6 +63,8 @@ button { font: inherit; }
 /* 这一家的额度快用完了:压在来源图标右上角的一个小点,外面一圈黑把它和图标分开。不占位置,行高和窗口大小都不变。 */
 .island-row-quota { position: absolute; left: 21px; top: calc((var(--island-row) - 18px) / 2 - 2px); z-index: 10; width: 7px; height: 7px; border-radius: 50%; background: var(--th-bad); box-shadow: 0 0 0 2px var(--island-black); }
 .island-row-project { flex: 0 1 auto; max-width: 42%; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.island-row-host { flex: 0 1 auto; max-width: 24%; font-size: 11px; font-weight: 400; color: var(--island-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.island-row-host + .island-row-what { min-width: 4em; }
 .island-row-where { flex: none; padding: 0 4px; border: 1px solid var(--island-hair); border-radius: 4px; font-size: 10px; line-height: 14px; color: var(--island-soft); }
 .island-row-what { flex: 1 1 0; min-width: 0; color: var(--island-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .island-row-when { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--island-soft); }

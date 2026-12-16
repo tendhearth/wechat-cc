@@ -21,7 +21,7 @@ const time = (at, now) => at !== undefined ? placeTime({ moving: false, updatedA
 /** 第一处出处那一行带上「CC 梳理的」;后面几处只写出自哪。 @param {Source} source @param {boolean} canJump @param {number} now @param {boolean} [first] */
 export function outlineSource(source, canJump, now, first = true) {
   const entry = source.kind === 'entry'
-  const from = entry ? '出自 CC 记下的一条' : source.agent ? `出自 ${source.agent} 的会话` : '出自终端会话'
+  const from = entry ? '出自 CC 记下的一条' : source.agent ? `出自 ${source.agent} 的会话` : '出自电脑上的会话'
   return {
     text: [...(first ? ['CC 梳理的'] : []), from, time(source.at, now)].filter(Boolean).join('，'),
     jump: !entry && canJump,

@@ -26,7 +26,10 @@ test('已装服务的手直接进主界面，不取微信二维码', async ({ pa
   })
   await page.goto(shimUrl)
   await expect(page.locator('html')).toHaveAttribute('data-mode', 'dashboard')
-  await expect(page.getByText('这台是手，连着主脑', { exact: true })).toBeVisible()
+  const banner = page.getByRole('group', { name: '这台是 CC 的手，家里的电脑' })
+  await expect(banner).toBeVisible()
+  await expect(banner).toHaveText('这台是手 家里的电脑')
+  await expect(banner.locator('svg[aria-hidden="true"]')).toHaveCount(2)
   expect(scans).toBe(0)
 })
 

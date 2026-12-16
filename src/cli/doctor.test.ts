@@ -42,7 +42,7 @@ describe('doctor installer JSON', () => {
     }
   })
   it('preserves Codex confirmation states in doctor JSON without gating daemon readiness', () => {
-    for (const state of ['untrusted', 'trusted', 'changed'] as const) {
+    for (const state of ['untrusted', 'trusted', 'changed', 'unknown'] as const) {
       const report = analyzeDoctor({ stateDir: '/test', findOnPath: () => '/bin/test',
         probeBinaryVersion: () => '0.167.0',
         readAccounts: () => [{ id: 'a', botId: 'b', userId: 'u', baseUrl: 'https://example.test' }], readAccess: () => ({ dmPolicy: 'allowlist', allowFrom: ['u'], admins: ['u'] }),

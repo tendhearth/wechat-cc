@@ -6,7 +6,7 @@ import {
 import type { TunnelWS } from '../features/phone'
 import { createYiHub } from '../app/yi-hub'
 import type { ExecResult } from '../ports/a2a'
-import { parseMessage } from '../domain/yi-protocol'
+import { buildNotification, buildResponse, parseMessage } from '../domain/yi-protocol'
 import { attachYiHandStream, type YiFrameStream } from './yi-stream-transport'
 import { createYiResilientHandClient, openYiDirectStream, openYiRelayStream, yiRelayPhoneUrl } from './yi-relay-client'
 
@@ -205,6 +205,93 @@ function deferred<T>() {
 }
 
 describe('createYiResilientHandClient', () => {
+  it('中继只认本次 initialize 成功响应，空闲时只有 pong 也保持连着，断流后要重新握手', async () => {
+    vi.useFakeTimers()
+    const first = fakeWs(), second = fakeWs()
+    const client = createYiResilientHandClient({
+      handId: 'h', authToken: TOKEN, capabilities: [], onExec: async () => ({ ok: true, response: '' }),
+      relay: { relayUrl: 'ws://127.0.0.1', hubDaemonId: HUB_ID },
+      connect: vi.fn().mockReturnValueOnce(first.ws).mockReturnValueOnce(second.ws),
+    })
+    try {
+      client.start()
+      expect(client.homeConnection()).toBe('unknown')
+      first.open()
+      const server = serverHello(first)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(first.sent).toHaveLength(2)
+      const deliver = (frame: string) => first.deliver(server.seal(new TextEncoder().encode(frame)))
+      const hello = buildResponse(1, { sessionId: 's_h' })
+      const ack = buildNotification('task/ack', { taskIds: [] })
+      first.deliver({ pong: 1 })
+      deliver('invalid')
+      deliver(buildResponse(2, { sessionId: 's_h' }))
+      deliver(buildResponse(1, { sessionId: 's_other' }))
+      deliver(ack)
+      expect(client.homeConnection()).toBe('unknown')
+      deliver(hello)
+      expect(client.homeConnection()).toBe('connected')
+      expect(client.hand.cli.ready()).toBe(false) // 旧脑没有终端能力
+      for (let i = 0; i < 4; i++) {
+        await vi.advanceTimersByTimeAsync(25_000)
+        expect(client.homeConnection()).toBe('connected')
+        first.deliver({ pong: 1 })
+      }
+      expect(first.sent.slice(2)).toEqual(Array(4).fill('{"ping":1}'))
+      first.dropFromServer()
+      expect(client.homeConnection()).toBe('disconnected')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(client.homeConnection()).toBe('disconnected')
+      second.open()
+      const next = serverHello(second)
+      await vi.advanceTimersByTimeAsync(0)
+      deliver(hello)
+      expect(client.homeConnection()).toBe('disconnected')
+      second.deliver(next.seal(new TextEncoder().encode(hello)))
+      expect(client.homeConnection()).toBe('connected')
+      client.stop()
+      expect(client.homeConnection()).toBe('unknown')
+    } finally { client.stop(); vi.useRealTimers() }
+  })
+
+  it.each(['断流重连', '停止后再启动'])('直连空闲一小时仍连着，%s后旧流迟到的关闭不影响新流', async mode => {
+    vi.useFakeTimers()
+    const [first, hand] = streamPair(), [second, nextHand] = streamPair()
+    let oldClose!: () => void
+    const client = createYiResilientHandClient({
+      handId: 'h', authToken: TOKEN, capabilities: [], onExec: async () => ({ ok: true, response: '' }),
+      openDirect: vi.fn()
+        .mockResolvedValueOnce({ ...hand, onClose(cb: () => void) { oldClose = cb } })
+        .mockResolvedValueOnce(nextHand),
+    })
+    try {
+      const hello = buildResponse(1, { sessionId: 's_h' })
+      client.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(client.homeConnection()).toBe('unknown')
+      first.send(hello)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(client.homeConnection()).toBe('connected')
+      await vi.advanceTimersByTimeAsync(3_600_000)
+      expect(client.homeConnection()).toBe('connected')
+      if (mode === '断流重连') {
+        oldClose()
+        expect(client.homeConnection()).toBe('disconnected')
+        await vi.advanceTimersByTimeAsync(1_000)
+      } else {
+        client.stop()
+        client.start()
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      second.send(hello)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(client.homeConnection()).toBe('connected')
+      oldClose()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(client.homeConnection()).toBe('connected')
+    } finally { client.stop(); vi.useRealTimers() }
+  })
+
   it('falls back to the relay when direct fails, and serves tasks over it', async () => {
     const hub = createYiHub()
     const logs: string[] = []
@@ -217,6 +304,7 @@ describe('createYiResilientHandClient', () => {
     })
     client.start()
     await until(() => hub.isConnected('home'))
+    expect(client.homeConnection()).toBe('connected')
     expect(openDirect).toHaveBeenCalledTimes(1)
     expect(openRelay).toHaveBeenCalledTimes(1)
     expect(logs.some(l => l.includes('ECONNREFUSED') && l.includes('falling back to relay'))).toBe(true)
@@ -272,6 +360,7 @@ describe('createYiResilientHandClient', () => {
       client.start()
       await vi.advanceTimersByTimeAsync(0)
       expect(openRelay).toHaveBeenCalledTimes(1)
+      expect(client.homeConnection()).toBe('disconnected')
       await vi.advanceTimersByTimeAsync(99); expect(openRelay).toHaveBeenCalledTimes(1)
       await vi.advanceTimersByTimeAsync(1); expect(openRelay).toHaveBeenCalledTimes(2)    // 100
       await vi.advanceTimersByTimeAsync(200); expect(openRelay).toHaveBeenCalledTimes(3)  // 200

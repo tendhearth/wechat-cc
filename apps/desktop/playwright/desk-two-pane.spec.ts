@@ -349,7 +349,7 @@ test('CC 用新鲜数据说现状，状态点和选中行跟随列表', async ({
   await expect(situation).toHaveText('都安静，没有要你管的。', { timeout: 10_000 })
   places = {status:503}
   await expect(situation).toBeHidden({ timeout: 10_000 })
-  await expect(page.locator('#desk-cc-presence')).toHaveText('家里的电脑暂时连不上')
+  await expect(page.locator('#desk-cc-presence')).toHaveText('暂时读不到任务列表')
 })
 
 test('地方名与正文同起一行，跨天有日期，输入工具留在线上', async ({ page, shimUrl }) => {

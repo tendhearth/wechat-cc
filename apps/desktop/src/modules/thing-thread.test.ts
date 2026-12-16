@@ -93,6 +93,7 @@ it('终端会话卡在请求补全后把允许这一步放回先不做右边', a
   const labels = () => [...host.querySelectorAll('.thing-waiting:not([hidden]) .place-ask button')].map(button => button.textContent)
   try {
     await expect.poll(labels).toEqual(['先不做'])
+    expect(host.querySelector('.thing-waiting-note')?.textContent).toBe('这里看不全，请回到原程序看全再定。')
     truncated = false
     await thread.refresh()
     expect(labels()).toEqual(['先不做', '允许这一步'])
@@ -212,7 +213,7 @@ it('直接打开页签名单以外的出处时，把它放到并排的最后', (
   }
 })
 
-it.each([false, true])('桌面终端会话头按宿主与会话位置显示「到终端」(native=%s)', async focusEnabled => {
+it.each([false, true])('会话标题旁只在跳回按钮上显示程序名 (native=%s)', async focusEnabled => {
   const host = document.createElement('section')
   const heading = document.createElement('header')
   document.body.replaceChildren(heading, host)
@@ -220,12 +221,13 @@ it.each([false, true])('桌面终端会话头按宿主与会话位置显示「�
     key: 'p:0000000000000000', name: '花园', line: null, status: null, waiting: null, unseen: false, moving: false,
     updatedAt: 100, matterIds: [], messageIds: [], sessionIds: ['terminal'],
   }
-  let pos: object = { terminal: { bundle_id: 'com.googlecode.iterm2' } }
+  let pos: object = { terminal: { bundle_id: 'com.googlecode.iterm2' }, host: { kind: 'terminal', name: 'iTerm2' } }
+  let headingName = ''
   let denied = false
   const thread = mountTerminalThread({
-    host, focusEnabled, id: 'terminal', agent: 'claude', place: () => place, ended: () => false, onStatus() {}, onWaiting() {},
+    host, focusEnabled, id: 'terminal', agent: 'claude', place: () => place, ended: () => false, onStatus(name) { headingName = name }, onWaiting() {},
     call: async (_method, path, body) => {
-      if (path.startsWith('/v1/cli/sessions')) return { sessions: [{ session_id: 'terminal', status: 'idle', ...pos }] }
+      if (path.startsWith('/v1/cli/sessions')) return { sessions: [{ session_id: 'terminal', displayName: 'Claude Code', status: 'idle', ...pos }] }
       if (path === '/v1/cli/focus') {
         expect(body).toEqual({ session_id: 'terminal' })
         if (!denied) throw Error('offline')
@@ -240,14 +242,32 @@ it.each([false, true])('桌面终端会话头按宿主与会话位置显示「�
   try {
     await thread.refresh()
     expect(button()).toBeNull()
-    pos = { ...pos, can_focus: true }
+    await expect.poll(() => headingName).toBe('Claude Code')
+    pos = { ...pos, can_focus: true, host: undefined }
     await expect.poll(async () => { await thread.refresh(); return !!button() }).toBe(focusEnabled)
     if (!focusEnabled) return
-    button()!.click()
-    await expect.poll(status).toBe('暂时打不开终端，请重试')
+    const action = button()!
+    expect(action.textContent).toBe('回到会话')
+    action.click()
+    expect(status()).toBe('正在找这条会话…')
+    await expect.poll(status).toBe('暂时回不去，请重试')
     denied = true
-    button()!.click()
-    await expect.poll(status).toContain('自动化')
+    action.click()
+    await expect.poll(status).toBe('请在系统设置的「自动化」里允许 CC 控制那个程序')
+    pos = { ...pos, host: { kind: 'terminal', name: 'iTerm2' } }
+    await thread.refresh()
+    expect(button()).toBe(action)
+    expect(action.textContent).toBe('回到 iTerm2')
+    expect(headingName).toBe('Claude Code')
+    action.click()
+    await expect.poll(status).toBe('请在系统设置的「自动化」里允许 CC 控制 iTerm2')
+    pos = { can_focus: true, terminal: { bundle_id: 'com.microsoft.VSCode' }, host: { kind: 'editor', name: 'VS Code' } }
+    await thread.refresh()
+    expect(action.textContent).toBe('回到 VS Code')
+    denied = false
+    action.click()
+    expect(status()).toBe('正在回到 VS Code…')
+    await expect.poll(status).toBe('暂时打不开 VS Code，请重试')
   } finally {
     thread.destroy()
     host.remove()

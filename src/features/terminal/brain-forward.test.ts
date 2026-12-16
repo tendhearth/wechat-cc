@@ -56,6 +56,17 @@ describe('手经中继转发终端消息', () => {
     expect(JSON.parse(frames[0]!).method).toBe('cli/event')
   })
 
+  it('人不在时，只报了 app 的会话照常转发完成和权限请求', async () => {
+    const { fwd, frames, hand } = await relay()
+    const terminal = { bundle_id: 'com.example.agentapp' }
+    await fwd.event({ ...ev, terminal })
+    const open = fwd.permissionOpen({ ...req, terminal })
+    const sent = frames.map(frame => JSON.parse(frame))
+    expect(sent).toMatchObject([{ method: 'cli/event', params: { terminal } }, { method: 'cli/permission', params: { terminal } }])
+    await hand.onMessage(buildResponse(sent[1].id, { status: 'owner_present' }))
+    await expect(open).resolves.toEqual({ status: 'owner_present' })
+  })
+
   it('主脑不回话时，登记在钩子的五秒内退回本机，轮询只等这一轮', async () => {
     vi.useFakeTimers()
     try {

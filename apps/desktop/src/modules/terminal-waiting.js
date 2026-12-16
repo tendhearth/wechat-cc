@@ -11,9 +11,10 @@ import { escapeHtml } from '../view.js'
 import { V1, v1 } from '../daemon-client.js'
 import { permissionTextSegments, permissionCwd, PermissionDisplaySchema, permissionDisplay, permissionOperationSource, permissionToolAction, permissionWaitingTitle } from '../generated/permission-display.js'
 
-/** @typedef {{session_id:string,code:string,source:string,displayName?:string,unhooked?:true,status:string,project:string,cwd?:string,machine?:string|null,terminal?:object,can_focus?:true,pending:{tool:string,summary:string|null,since:number,hash?:string|null,display?:unknown,cwd?:unknown,truncated?:boolean,showSnapshotNotice?:boolean,hasScriptPreview?:boolean}|null}} CliSession */
+/** @typedef {import('@wechat-cc/protocol/desktop-api').CliSessionHostT} SessionHost */
+/** @typedef {{session_id:string,code:string,source:string,displayName?:string,unhooked?:true,status:string,project:string,cwd?:string,machine?:string|null,terminal?:object,can_focus?:true,host?:SessionHost,pending:{tool:string,summary:string|null,since:number,hash?:string|null,display?:unknown,cwd?:unknown,truncated?:boolean,showSnapshotNotice?:boolean,hasScriptPreview?:boolean}|null}} CliSession */
 /** @typedef {import('./permission-operation.js').TerminalOperation} TerminalOperation */
-/** @typedef {{id:string,title:string,detail:string,agent:string,source:string,hash:string|null,canFocus?:true} & TerminalOperation} TerminalRow */
+/** @typedef {{id:string,title:string,detail:string,agent:string,source:string,hash:string|null,canFocus?:true,host?:SessionHost} & TerminalOperation} TerminalRow */
 
 const TITLE_MAX = 120
 const SUMMARY_LIMIT = 200
@@ -85,6 +86,7 @@ export function terminalWaitingRows(sessions) {
       title: terminalTitle(operation.tool, titleSummary, source, operation.summaryOnly ? undefined : operation.display),
       detail, agent, source,
       hash, ...operation,
+      ...(s.host ? { host: s.host } : {}),
       ...(canFocusTerminal(s) ? { canFocus: true } : {}),
     })
   }
@@ -139,7 +141,31 @@ export function canFocusTerminal(session) {
 
 /** @param {string} sessionId */
 export function terminalFocusHtml(sessionId) {
-  return `<span class="terminal-focus"><button type="button" class="desk-text-button" data-terminal-focus="${escapeHtml(sessionId)}">到终端</button> <small role="status"></small></span>`
+  return `<span class="terminal-focus"><button type="button" class="desk-text-button" data-terminal-focus="${escapeHtml(sessionId)}">回到会话</button> <small role="status"></small></span>`
+}
+
+/** 名字可能在跳回途中才到。保留同一个按钮和它的反馈。 @param {HTMLButtonElement} button @param {SessionHost} [host] */
+export function updateTerminalFocus(button, host) {
+  const label = host?.name ? `回到 ${host.name}` : host?.kind === 'terminal' ? '到终端' : '回到会话'
+  if (button.textContent !== label) button.textContent = label
+  if (host?.name) button.dataset.hostName = host.name
+  else delete button.dataset.hostName
+}
+
+/** @param {string} [name] */
+export function focusProgress(name) {
+  return name ? `正在回到 ${name}…` : '正在找这条会话…'
+}
+
+/** @param {{ok?:boolean,reason?:string,method?:string}|null|undefined} result @param {string} [name] */
+export function focusFeedback(result, name) {
+  // 即使程序已到前台，选标签页也可能被拒或没找到原窗口。
+  if (result?.reason === 'automation_denied') return `请在系统设置的「自动化」里允许 CC 控制${name ? ' ' + name : '那个程序'}`
+  if (result?.reason === 'other_machine') return '这条会话在另一台电脑上'
+  if (result?.reason === 'no_location') return '这条会话没报过它在哪，跳不过去'
+  if (result?.reason === 'not_found' || result?.method === 'none') return '找不到那个窗口了'
+  if (result?.ok) return ''
+  return name ? `暂时打不开 ${name}，请重试` : '暂时回不去，请重试'
 }
 
 /** @param {HTMLButtonElement} button @param {(method:any,path:string,body?:any)=>Promise<any>} call */
@@ -149,20 +175,12 @@ export async function focusTerminalFromButton(button, call) {
   if (!sessionId || !status || button.disabled || button.getAttribute('aria-disabled') === 'true') return
   // Keep keyboard focus on the button so a failed request can be retried in place.
   button.setAttribute('aria-disabled', 'true')
-  status.textContent = '正在找终端…'
+  status.textContent = focusProgress(button.dataset.hostName)
   try {
     const result = await v1(call, V1.cli.focus, { body: { session_id: sessionId } })
-    if (result?.reason === 'automation_denied') {
-      status.textContent = '请在系统设置的「自动化」里允许 CC 控制终端'
-    } else if (result?.reason === 'other_machine') {
-      status.textContent = '这次会话在另一台电脑上'
-    } else if (result?.reason === 'not_found' || result?.method === 'none') {
-      status.textContent = '找不到那个窗口了'
-    } else {
-      status.textContent = result?.ok ? '' : '暂时打不开终端，请重试'
-    }
+    status.textContent = focusFeedback(result, button.dataset.hostName)
   } catch {
-    status.textContent = '暂时打不开终端，请重试'
+    status.textContent = focusFeedback(null, button.dataset.hostName)
   } finally {
     button.removeAttribute('aria-disabled')
   }

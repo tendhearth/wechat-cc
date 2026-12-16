@@ -29,7 +29,7 @@ export function countHtml(view, rows) {
 /** 读屏念的那一句。 @param {{ tone: 'down' | 'waiting' | 'calm', count: number }} view */
 export function barLabel(view) {
   if (view.tone === 'down') return '联系不上 CC'
-  return view.count ? `${view.count} 条终端会话在等你` : '没有终端会话在等你'
+  return view.count ? `${view.count} 条会话在等你` : '没有会话在等你'
 }
 
 /** 这一行中间写什么。 @param {IslandSession} row @param {'waiting' | 'running' | 'done'} group */
@@ -58,6 +58,7 @@ function rowHtml(row, group, ctx) {
   const seen = group === 'waiting' && key !== null && ctx.acked.has(key)
   const tone = group === 'waiting' ? (seen ? 'seen' : 'waiting') : group
   const note = ctx.notes.get(row.session_id)
+  const host = row.host?.name ? `<span class="island-row-host">${escapeHtml(row.host.name)}</span>` : ''
   const where = isRemote(row) ? '<span class="island-row-where">那边</span>' : ''
   // 额度是这台电脑上的账号的事:别的电脑转过来的会话用的是那边的账号,不画。
   const quota = !isRemote(row) && ctx.quota.includes(row.source)
@@ -65,7 +66,7 @@ function rowHtml(row, group, ctx) {
   return `<li class="island-row" data-tone="${tone}">`
     + `<button type="button" class="island-row-main" data-session="${escapeHtml(row.session_id)}">`
     + avatars.agentAvatarsHtml([row.source], { nameOf: nameOf(ctx.rows) }) + quota
-    + `<span class="island-row-project">${escapeHtml(row.project)}</span>${where}`
+    + `<span class="island-row-project">${escapeHtml(row.project)}</span>${where}${host}`
     + `<span class="island-row-what">${escapeHtml(whatText(row, group))}</span>`
     + `<span class="island-row-when">${escapeHtml(whenText(row, group, seen, ctx.now))}</span>`
     + '</button>'
@@ -87,7 +88,7 @@ export function panelHtml(groups, opts) {
   const body = /** @type {const} */ (['waiting', 'running', 'done']).filter(group => groups[group].length).map(group =>
     `<h2 class="island-group" data-group="${group}">${GROUP_TITLE[group]}</h2>`
     + `<ul class="island-rows">${groups[group].map(row => rowHtml(row, group, ctx)).join('')}</ul>`).join('')
-  const empty = '<p class="island-empty">现在没有终端会话在跑。在终端里开一条 Claude Code 或 Codex,它会出现在这里。</p>'
+  const empty = '<p class="island-empty">现在没有会话在跑。在终端或 app 里开一条 Claude Code 或 Codex，它会出现在这里。</p>'
   return `<div class="island-list">${body || empty}</div>`
     + '<footer class="island-footer">'
     + `<span class="island-footer-count">${escapeHtml(footerText(groups))}</span>`

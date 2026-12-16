@@ -67,8 +67,8 @@ import { updateConversationMatters, updateConversationAttention } from './module
 import { mountNowHero } from "./modules/now-hero.js"
 import { mountModelSetting } from "./modules/model-setting.js"
 import { mountProviderModelSettings } from "./modules/provider-model-settings.js"
-import { mountNowConnections } from "./modules/now-connections.js"
-import { nowStatusLine } from "./modules/now-home.js"
+import { connectionTitle, mountNowConnections } from "./modules/now-connections.js"
+import { nowStatusLine, renderHandBanner } from "./modules/now-home.js"
 import { initA2AAgentsTab, refresh as refreshA2AAgents, deactivateA2AAgentsTab } from "./modules/a2a-agents.js"
 import { markJournalSeen, activateHuntBag, deactivateHuntBag } from "./modules/journal.js"
 import { deactivatePeople } from "./modules/people.js"
@@ -311,17 +311,27 @@ function reflectDeskConnection() {
   document.dispatchEvent(new Event('desk-cc-availability'))
 }
 
+let lastSituation = { text: '', stale: false, idle: false }
+let connectionIssues = 0
+/** @type {import('@wechat-cc/protocol').ConnectionsT['homeConnection']} */ let homeConnection
+const handBanner = document.getElementById('hand-banner')
 function renderRail() {
-  const line = nowStatusLine(lastDaemon, lastPresence)
+  const line = nowStatusLine(lastDaemon, lastPresence, lastSituation, connectionIssues)
   reflectDeskConnection()
+  const report = doctorPoller.current
+  const hand = !!report && isInstalledHand(report)
+  if (handBanner) renderHandBanner(handBanner, hand, homeConnection)
+  const title = connectionTitle(hand)
   const deskLabel = document.getElementById('desk-cc-presence')
   const situation = document.getElementById('desk-cc-situation')
-  const stale = situation?.hasAttribute('data-stale')
-  if (deskLabel) deskLabel.textContent = line.cls === 'ok' ? (stale ? '家里的电脑暂时连不上' : 'CC 在家') : line.text
-  if (situation) situation.hidden = line.cls !== 'ok' || !situation.textContent || stale === true
+  if (deskLabel) deskLabel.textContent = line.cls === 'ok' ? title : line.cls === 'warn' ? `${title} · ${line.text}` : line.text
+  if (situation) {
+    situation.textContent = line.cls === 'ok' ? line.text : line.railText ?? ''
+    situation.hidden = !situation.textContent
+  }
+  nowConnections?.setStatus({ hand, text: line.panelText ?? line.text, provider: doctorPoller.lastError ? undefined : report?.checks.provider })
   const cc = document.getElementById('topbar-cc'); if (cc) cc.dataset.cc = lastPresence?.presence === 'down' || !lastPresence ? 'away' : 'here'
 }
-presencePoller.subscribe(p => { lastPresence = p; renderRail() })
 // Two controls share the same connection panel and refresh cycle.
 const connectionDetails = document.querySelector('details.cc-home-details')
 const statusButton = document.getElementById('desk-cc-status')
@@ -330,6 +340,10 @@ const ownerModelHost = document.getElementById('owner-model-setting')
 const providerModelsHost = document.getElementById('provider-model-settings')
 const isSettingsOpen = () => !!document.getElementById('settings-drawer')?.classList.contains('is-open')
 /** @type {string|undefined} */ let defaultModelProvider
+function refreshModelOverview() {
+  if (doctorPoller.current && isInstalledHand(doctorPoller.current)) void doctorPoller.refresh()
+  void nowConnections?.refresh()
+}
 const modelSetting = globalModelHost && mountModelSetting({ host: globalModelHost, call: invokeWorkbenchApi, isOpen: isSettingsOpen,
   onLoaded: data => {
     defaultModelProvider = data.provider
@@ -337,7 +351,7 @@ const modelSetting = globalModelHost && mountModelSetting({ host: globalModelHos
   },
   onSaved: provider => {
     providerModels?.refresh(provider)
-    void nowConnections?.refresh()
+    refreshModelOverview()
     void ownerModelSetting?.refresh(ownerModelProvider)
   } })
 const ownerModelSetting = ownerModelHost && mountModelSetting({ host: ownerModelHost, call: invokeWorkbenchApi, owner: true, isOpen: isSettingsOpen,
@@ -346,22 +360,26 @@ const providerModels = providerModelsHost instanceof HTMLDetailsElement ? mountP
   host: providerModelsHost, call: invokeWorkbenchApi, isOpen: isSettingsOpen,
   onSaved: provider => {
     if (provider === defaultModelProvider) void modelSetting?.refresh()
-    void nowConnections?.refresh()
+    refreshModelOverview()
     void ownerModelSetting?.refresh(ownerModelProvider)
   },
 }) : null
 /** @type {string|undefined} */ let ownerModelProvider
-/** @type {string|undefined} */ let openingModelProvider
+/** @type {{provider:string,scope:'default'|'owner'}|undefined} */ let openingModel
 /** @type {HTMLElement|null} */ let connectionsOpener = null
 const nowConnectionsHost = document.getElementById('now-connections')
 const nowConnections = nowConnectionsHost ? mountNowConnections({
   host: nowConnectionsHost, call: invokeWorkbenchApi,
+  onSummary: (needsYou, connection) => {
+    connectionIssues = needsYou
+    homeConnection = connection
+    renderRail()
+  },
   openUrl: url => { if (!mock) void Promise.resolve(invoke('open_url', { url })).catch(err => showToast(`打不开：${formatInvokeError(err)}`)) },
   openPlace: openCapabilityPlace,
-  statusLine: () => [...(statusButton?.children ?? [])].filter(node => !node.hasAttribute('hidden')).map(node => node.textContent).filter(Boolean).join(' · '),
-  openModel: provider => {
+  openModel: (provider, scope) => {
     if (connectionDetails instanceof HTMLDetailsElement) connectionDetails.open = false
-    openingModelProvider = provider
+    openingModel = { provider, scope }
     openSettingsDrawer()
   },
   modelName: (provider, id) => {
@@ -369,9 +387,9 @@ const nowConnections = nowConnectionsHost ? mountNowConnections({
     return ownerName && ownerName !== id ? ownerName : modelSetting?.modelName(provider, id) ?? id
   },
 }) : null
+presencePoller.subscribe(p => { lastPresence = p; renderRail() })
 if (connectionDetails instanceof HTMLDetailsElement) {
   const summary = connectionDetails.querySelector('summary')
-  /** @type {ReturnType<typeof setInterval>|null} */ let timer = null
   statusButton?.addEventListener('click', () => {
     connectionsOpener = statusButton
     connectionDetails.open = !connectionDetails.open
@@ -379,10 +397,7 @@ if (connectionDetails instanceof HTMLDetailsElement) {
   summary?.addEventListener('click', () => { connectionsOpener = summary })
   connectionDetails.addEventListener('toggle', () => {
     statusButton?.setAttribute('aria-expanded', String(connectionDetails.open))
-    if (timer) { clearInterval(timer); timer = null }
-    if (!connectionDetails.open || !nowConnections) return
-    void nowConnections.open()
-    timer = setInterval(() => { void nowConnections.refresh() }, 30_000)
+    if (connectionDetails.open) void nowConnections?.open()
   })
 }
 window.addEventListener('pagehide',()=>{closeRecordReader({restoreFocus:false});deactivateAtelierGallery();deactivateTodosPage();deactivateHuntBag();deactivatePeople();deactivateWishes();deactivateA2AAgentsTab()})
@@ -406,7 +421,7 @@ const conversationsPoller = createConversationsPoller({ call: (method, path) => 
 /** @type {ReturnType<typeof createWorkbenchAttentionPoller>|null} */
 let workbenchAttention = null
 /** @type {any[]} */ let homeTasksSnapshot = []
-/** @type {any[]} */ let terminalSessions = []
+/** @type {import('./modules/terminal-waiting.js').CliSession[]} */ let terminalSessions = []
 /** @type {import('./modules/terminal-waiting.js').TerminalRow[]} */ let terminalWaitingRows = []
 const homeTasks = createTaskListReader({
   call: invokeWorkbenchApi,
@@ -687,6 +702,7 @@ function setMode(mode) {
   syncNotebookMail()
   syncOnboardPhone()
   if (mode === "dashboard") {
+    nowConnections?.start()
     doctorPoller.start()
     conversationsPoller.start()
     if (!state.updateProbed) {
@@ -699,6 +715,7 @@ function setMode(mode) {
     // while the owner is parked on a non-overview pane, not just on
     // dashboard entry.
   } else {
+    nowConnections?.stop()
     if (mode === 'wizard' && state.currentStep === 'service') doctorPoller.start()
     else doctorPoller.stop()
     conversationsPoller.stop()
@@ -749,10 +766,6 @@ function wireDoctorSubscribers() {
   doctorPoller.subscribe(report => syncOnboardPhone(report))
   doctorPoller.subscribe(refreshEnterDashboardButton)
   doctorPoller.subscribe(report => { lastDaemon = report.checks.daemon; renderRail() })
-  doctorPoller.subscribe(report => {
-    const banner = document.getElementById('hand-banner')
-    if (banner) banner.hidden = !isInstalledHand(report)
-  })
   doctorPoller.subscribe(renderDashboardIfActive)
   doctorPoller.subscribe(renderRestartButtonIfActive)
   doctorPoller.subscribe(checkExpiredDiff)
@@ -1331,16 +1344,18 @@ function wireEvents() {
   wireSettingsDrawer({
     deps: { invokeWorkbenchApi },
     onOpen: () => {
-      ownerModelProvider = openingModelProvider
-      openingModelProvider = undefined
-      void modelSetting?.refresh()
+      const openDefault = openingModel?.scope === 'default'
+      ownerModelProvider = openingModel?.scope === 'owner' ? openingModel.provider : undefined
+      openingModel = undefined
+      const defaultRead = modelSetting?.refresh()
       providerModels?.refresh()
       const ownerRead = ownerModelSetting?.refresh(ownerModelProvider)
-      if (ownerModelProvider && ownerModelHost) {
-        ownerModelHost.scrollIntoView({ block: 'nearest' })
-        ownerModelHost.focus()
-        void ownerRead?.then(ready => {
-          if (ready && document.activeElement === ownerModelHost) void ownerModelSetting?.open()
+      const target = openDefault ? globalModelHost : ownerModelProvider ? ownerModelHost : null
+      if (target) {
+        target.scrollIntoView({ block: 'nearest' })
+        target.focus()
+        void (openDefault ? defaultRead : ownerRead)?.then(ready => {
+          if (ready && document.activeElement === target) void (openDefault ? modelSetting : ownerModelSetting)?.open()
         })
       }
       void refreshGuardStatus()
@@ -2475,7 +2490,6 @@ async function boot() {
   const placesRoot=document.getElementById('places-root')
   if(placesRoot){
     const waitingRoot = document.getElementById('desk-waiting')
-    const situation = document.getElementById('desk-cc-situation')
     const homeButton = document.getElementById('topbar-cc')
     const strip=mountPlacesStrip({root:placesRoot,call:invokeWorkbenchApi,waitingRoot:waitingRoot ?? undefined,
       onPlaceMap: enabled => thingThread?.setPlaceMap(enabled),
@@ -2483,10 +2497,8 @@ async function boot() {
         homeButton?.toggleAttribute('data-place-selected', !!place)
         reflectTopbarWaiting()
       },
-      onSituation: (text, stale) => {
-        if (!situation) return
-        situation.textContent = text
-        situation.toggleAttribute('data-stale', stale)
+      onSituation: (text, stale, idle) => {
+        lastSituation = { text, stale, idle }
         renderRail()
       },
       onSelect:place=>{

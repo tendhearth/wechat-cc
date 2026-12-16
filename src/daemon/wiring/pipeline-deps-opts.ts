@@ -19,6 +19,7 @@ export type PipelineWechat =
   & { voice: WechatVoice }
 
 export interface PipelineDepsOpts {
+  handOnly?: boolean
   account?: import('../../features/account').AccountJoinPort
   hubHa?: import('../hub-ha').HubHaRuntime
   continuity?: import('../../features/continuity').ContinuityService

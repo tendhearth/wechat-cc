@@ -4,7 +4,8 @@ import { openComputerSessions,terminalReferenceHtml,updateTerminalReferences } f
 it('preserves the existing read-only terminal projection in a stable conversation reference',()=>{
   document.body.innerHTML=terminalReferenceHtml('session','<backup>')
   const row=document.querySelector('details')!;row.open=true
-  updateTerminalReferences([{session_id:'session',project:'<backup>',source:'codex',status:'running',last_summary:'核对中',last_event_at:1}])
+  updateTerminalReferences([{session_id:'session',project:'<backup>',source:'codex',status:'running',last_summary:'核对中',last_event_at:1,host:{kind:'editor',name:'VS Code'}}])
+  expect(row.textContent).not.toContain('VS Code')
   expect(row.textContent).toContain('在做');expect(row.textContent).toContain('核对中');expect(row.textContent).toContain('只读')
   expect(row.querySelector('backup')).toBeNull();expect(row.open).toBe(true)
   updateTerminalReferences([])
@@ -21,7 +22,7 @@ it('resource selection uses the current session identity; history remains an exp
 })
 
 it('在电脑上的会话列表里用淡字提醒重开，只给已接上的行入口', () => {
-  const connected = { session_id: 'connected', status: 'idle', project: '已接上的项目' }
+  const connected = { session_id: 'connected', status: 'idle', project: '已接上的项目', host: { kind: 'app' as const, name: '<Example>' } }
   const unhooked = { session_id: 'unhooked', status: 'idle', project: '还没接上的项目', unhooked: true as const }
   const select = vi.fn()
   openComputerSessions(() => [unhooked, connected], select, vi.fn())
@@ -29,8 +30,11 @@ it('在电脑上的会话列表里用淡字提醒重开，只给已接上的行�
   try {
     const note = dialog.querySelector('small.converse-terminal-note')
     expect(note?.textContent).toBe('开 hook 之前开的，重开这个会话才能接上')
+    expect(note?.previousElementSibling?.tagName).toBe('DIV')
     expect(note?.parentElement?.querySelector('button')).toBeNull()
     const connectedButton = Array.from(dialog.querySelectorAll('button')).find(button => button.textContent?.startsWith(connected.project))
+    expect(connectedButton?.querySelector('small')?.textContent).toContain('<Example>')
+    expect(connectedButton?.querySelector('example')).toBeNull()
     connectedButton?.click()
     expect(select).toHaveBeenCalledExactlyOnceWith(connected)
   } finally { dialog.remove() }

@@ -35,7 +35,7 @@ it('出处和状态行覆盖条目、会话、有无名字和可跳与不可跳'
   })
   expect(outlineSource(first.sources[1]!, true, now, false).text).toBe('出自 Codex 的会话，刚刚')
   expect(outlineSource({kind:'session'}, false, now)).toEqual({
-    text:'CC 梳理的，出自终端会话', jump:false, missing:true,
+    text:'CC 梳理的，出自电脑上的会话', jump:false, missing:true,
   })
   expect(outlineNotice({state:'ready', at:now, stale:true, canRun:true},now)).toEqual({text:'CC 今天梳理的',action:'重新梳理'})
   expect(outlineNotice({state:'ready', at:now, stale:true, canRun:false},now).text).toContain('今天梳理过了。')

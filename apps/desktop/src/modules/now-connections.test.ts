@@ -163,7 +163,8 @@ it('B3 names the connection overview and reads computer, capabilities, sources, 
   const h = document.getElementById('b3')!
   const data = snap([src('wechat', 'ready')], { capabilities: [{ id: 'brain', name: '大脑', state: 'off', code: 'off', reason: '没有开启' }], recent: [{ matterId: 'r', title: '检查备份', phase: 'running', at: NOW }], outputs: [{ matterId: 'r', name: '备份记录', mime: 'text/plain', at: NOW }] })
   await mountNowConnections({ host: h, call: vi.fn().mockResolvedValue(data), now: () => NOW }).refresh()
-  expect(h.querySelector('h2')!.textContent).toBe('CC 的连接')
+  expect(h.querySelector('h2')!.textContent).toBe('CC 在家')
+  expect(h.querySelector('.nc-header svg.cc-home[width="20"][aria-hidden=true]')).not.toBeNull()
   expect(h.querySelector('.nc-computer')?.textContent).toBe('家里的电脑Mac在线')
   expect([...h.querySelectorAll('details > summary')].map(node => node.textContent)).toEqual(['体检', '连接详情'])
   expect([...h.querySelectorAll('h3')].map(node => node.textContent)).toEqual(['CC 现在怎么样', '来源', '最近在做', '成果'])
@@ -195,18 +196,24 @@ it('shows the native session report, falls back to Claude default, and links to 
   const host = document.createElement('div')
   const brain = { provider: 'claude', name: 'Claude', model: null as string | null }
   const openModel = vi.fn()
-  const ui = mountNowConnections({ host, openModel, statusLine: () => 'CC 在家 · 两件在做。',
+  host.innerHTML = '<button id="companion-desktop-start">浮到桌面</button>'
+  const float = host.firstElementChild
+  const ui = mountNowConnections({ host, openModel,
     call: vi.fn().mockImplementation(async () => snap([], { brain })),
   })
+  ui.setStatus({ hand: false, text: '两件在做。' })
   await ui.refresh()
-  expect(host.querySelector('.nc-title')?.textContent).toBe('CC 在家 · 两件在做')
+  expect(host.querySelector('.nc-title')?.textContent).toBe('CC 在家')
+  expect(host.querySelector('.nc-status')?.textContent).toBe('两件在做。')
+  expect(host.querySelector('.nc-facts + .nc-actions > .nc-checkup + .nc-diagnostics + button')).toBe(float)
+  expect(host.querySelector('.nc-brain .nc-icon svg')).not.toBeNull()
   expect(host.querySelector('.nc-brain .nc-value')?.textContent).toBe('Claude 默认模型')
   expect(host.querySelector('.nc-checkup')?.hasAttribute('open')).toBe(false)
   brain.model = 'sdk-reported-model'
   await ui.refresh()
   expect(host.querySelector('.nc-brain .nc-value')?.textContent).toBe('Claude · sdk-reported-model')
   host.querySelector<HTMLButtonElement>('.nc-brain button')!.click()
-  expect(openModel).toHaveBeenCalledWith('claude')
+  expect(openModel).toHaveBeenCalledWith('claude', 'owner')
 })
 
 it('puts only owner actions under the attention count and keeps healthy sources in connection details', async () => {

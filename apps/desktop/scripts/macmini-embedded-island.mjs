@@ -324,7 +324,7 @@ export async function islandAcceptance(driver, section = {}) {
   if (section.before.mainPage?.visibility !== 'visible') {
     section.notExercised.push('whether WebKit treats the island page as visible: the console was locked, so the main window page and the island page both report hidden')
   }
-  assert.equal(collapsed.barLabel, '1 条终端会话在等你')
+  assert.equal(collapsed.barLabel, '1 条会话在等你')
   assert.equal(collapsed.panelHidden, true)
   assert.equal(collapsed.showsCommand, false, 'The collapsed island shows command text')
   assert(collapsed.command?.includes(COMMAND_WORD) && !collapsed.text.includes(COMMAND_WORD), 'The collapsed island shows command text')

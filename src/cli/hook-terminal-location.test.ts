@@ -32,6 +32,13 @@ it('takes only validated values from the environment without a process probe for
   }, 'darwin')).toEqual({ wezterm_pane: '13', wezterm_socket: '/tmp/wez.socket', kitty_window_id: '14' })
 })
 
+it('keeps an app bundle without probing for a tty', async () => {
+  const probe = vi.fn()
+  const env = { __CFBundleIdentifier: 'com.example.agentapp' }
+  expect(await hookTerminalLocation({ env, platform: 'darwin', probe })).toEqual({ bundle_id: 'com.example.agentapp' })
+  expect(probe).not.toHaveBeenCalled()
+})
+
 it('walks past a detached parent for Terminal.app and only accepts a tty device', async () => {
   const probe = vi.fn().mockResolvedValueOnce('90 ??\n').mockResolvedValueOnce('7 ttys004\n')
   const options = { env: { TERM_PROGRAM: 'Apple_Terminal' }, platform: 'darwin' as const, ppid: 101, probe }
