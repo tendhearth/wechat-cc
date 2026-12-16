@@ -715,6 +715,9 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   align-items: flex-end;
 }
 [data-desk-wide] .thing-terminal-action .desk-text-button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   min-height: 28px;
   padding: 2px 6px;
   font: inherit;

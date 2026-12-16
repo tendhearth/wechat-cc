@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { stringify } from 'smol-toml'
 import { createHash } from 'node:crypto'
 import { installHooks, ownedHookDefinitions } from './hook'
-import { codexHookDefinitions, readCodexHookTrust } from './codex-hook-trust'
+import { codexHookDefinitions, codexTrustMessage, readCodexHookTrust } from './codex-hook-trust'
 
 const dirs: string[] = []
 afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })))
@@ -100,11 +100,52 @@ describe('Codex trust, isolated CODEX_HOME; only Codex writes trust', () => {
     writeFileSync(f.file, JSON.stringify(cfg))
     expect(codexHookDefinitions(f.file, '0.167.0').find(d => d.event === 'SessionEnd')!.hash).not.toBe(absent)
   })
+  it('0.177.4 matches existing approvals at the original group indices, including empty groups', () => {
+    const f = fixture(), cfg = JSON.parse(readFileSync(f.file, 'utf8'))
+    cfg.hooks.Stop.unshift({ hooks: [] })
+    writeFileSync(f.file, JSON.stringify(cfg))
+    const state = f.states()
+    expect(Object.keys(state)).toHaveLength(5)
+    expect(state[`${f.file}:stop:1:0`]).toBeDefined()
+    f.save(state)
+    const before = readFileSync(f.config, 'utf8')
+    const trust = () => readCodexHookTrust(f.file, { version: 'codex-cli 0.177.4' })
+    expect(trust()).toMatchObject({ state: 'trusted', evidence: 'config' })
+    cfg.hooks.Stop[1].hooks[0].command = 'other hook codex'
+    writeFileSync(f.file, JSON.stringify(cfg))
+    expect(trust().state).toBe('changed')
+    expect(readFileSync(f.config, 'utf8')).toBe(before)
+  })
+  it('includes the 0.177.4 onFailure setting in the approval identity', () => {
+    const f = fixture(), cfg = JSON.parse(readFileSync(f.file, 'utf8'))
+    f.options.version = '0.177.4'
+    f.save(f.states())
+    cfg.hooks.PermissionRequest[0].hooks[0].onFailure = 'block'
+    writeFileSync(f.file, JSON.stringify(cfg))
+    expect(f.trust().state).toBe('changed')
+    f.save(f.states())
+    expect(f.trust().state).toBe('trusted')
+  })
+  it.each([null, 'codex-cli 0.177.5', 'codex-cli 0.177.4-alpha.1'])('does not guess trust while the version is unknown (%s)', version => {
+    const f = fixture(), state = f.states()
+    const trust = () => readCodexHookTrust(f.file, { version, evidenceFile: f.evidenceFile })
+    f.save(state)
+    expect(trust()).toMatchObject({ state: 'unknown', evidence: 'none' })
+    expect(codexTrustMessage(trust())).toContain('不确定')
+    expect(codexTrustMessage(trust())).not.toMatch(/已连接|\/hooks/)
+    f.save({})
+    expect(trust().state).toBe('unknown')
+    f.save({ [Object.keys(state)[0]!]: { enabled: false } })
+    expect(trust()).toMatchObject({ state: 'untrusted', disabled: true })
+    f.save(state, { features: { hooks: false } })
+    expect(trust()).toMatchObject({ state: 'untrusted', disabled: true })
+  })
   it('an upgrade cannot reuse invocation evidence from an earlier Codex version', () => {
     const f = fixture(); legacyReceipt(f.file, f.evidenceFile, 'codex-cli 0.167.0')
     expect(f.trust().state).toBe('untrusted')
-    expect(readCodexHookTrust(f.file, { evidenceFile: f.evidenceFile, version: 'codex-cli 0.168.0' }).state).toBe('changed')
+    expect(readCodexHookTrust(f.file, { evidenceFile: f.evidenceFile, version: 'codex-cli 0.177.4' }).state).toBe('changed')
+    expect(readCodexHookTrust(f.file, { evidenceFile: f.evidenceFile, version: 'codex-cli 0.168.0' }).state).toBe('unknown')
     legacyReceipt(f.file, f.evidenceFile, 'codex-cli 0.168.0')
-    expect(readCodexHookTrust(f.file, { evidenceFile: f.evidenceFile, version: '0.168.0' }).state).toBe('untrusted')
+    expect(readCodexHookTrust(f.file, { evidenceFile: f.evidenceFile, version: '0.168.0' }).state).toBe('unknown')
   })
 })

@@ -492,7 +492,7 @@ const commandApproval = (command:string, options:{cwd?:string,truncated?:boolean
   display:{body:{kind:'command', command}, truncated:options.truncated},
 })
 const sampleCwd = '/sample/work'
-const needsTerminal = '这里不是全部内容，完整的请在终端里看。'
+const needsTerminal = '这里不是全部内容，完整的请回到原程序查看。'
 
 test('会话卡画出短命令和执行目录，允许提交本次请求',async({page,shimUrl})=>{
   const command = 'printf example'
@@ -541,7 +541,7 @@ for (const {label, options} of [
     await expect(card.getByRole('button',{name:'允许这一步',exact:true})).toHaveCount(0)
     await expect(card.getByText(needsTerminal,{exact:true})).toBeVisible()
     // 原因写在「不允许」旁边,不用在卡片里滚就看得见。
-    await expect(card.locator('.thing-waiting-note')).toHaveText('这里看不全，请到终端里看全再定。')
+    await expect(card.locator('.thing-waiting-note')).toHaveText('这里看不全，请回到原程序看全再定。')
     await expect(card.locator('.thing-waiting-note')).toBeInViewport({ratio:1})
     if (options.truncated) {
       await card.getByText('还有 2 行 · 展开收到的部分',{exact:true}).click()
@@ -804,7 +804,7 @@ test('停着的会话可输入；八次会话并排四次、收起四次，选�
   liveWindow = false
   await expect(terminal(page).getByRole('button',{name:'发送',exact:true})).toBeDisabled()
   await expect(terminal(page).locator('textarea')).toBeEditable()
-  await expect(terminal(page).locator('textarea')).toHaveAttribute('placeholder','它的窗口不在了，回终端里接着说')
+  await expect(terminal(page).locator('textarea')).toHaveAttribute('placeholder','它的窗口不在了，回到原程序接着说')
   await expect(visible.nth(1)).toHaveCSS('opacity','0.75')
   await expect(visible.nth(1).locator('i')).toHaveCount(0)
   await trigger.click()

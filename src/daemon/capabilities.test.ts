@@ -27,6 +27,23 @@ describe('buildCapabilities (2026-10-06)', () => {
     expect(rows.map(r => [r.id, r.state])).toEqual([['wechat', 'ok'], ['brain', 'ok'], ['phone', 'ok']])
     expect(worstCapability(rows)).toBeNull()
   })
+  it('未知 Codex 版本只给中性说明，不提示重新信任或重装', () => {
+    const rows = buildCapabilities(base({ terminal: { sources: [{ source: 'codex', health: 'ok', trust: { state: 'unknown', evidence: 'none' } }], sessions7d: 1 } }))
+    const row = rows.find(r => r.id === 'terminal')!
+    expect(row).toMatchObject({ state: 'off', code: 'terminal.codex_unknown' })
+    expect(row.reason).toContain('不确定')
+    expect(row.reason).not.toMatch(/已接上|\/hooks/)
+    expect(row.action).toBeUndefined()
+    expect(worstCapability(rows)).toBeNull()
+  })
+  it('Codex 版本未知时，其他程序缺接线仍能接上，失效仍提示修复', () => {
+    const row = (health: 'missing' | 'stale') => buildCapabilities(base({ terminal: { sources: [
+      { source: 'codex', health: 'ok', trust: { state: 'unknown', evidence: 'none' } },
+      { source: 'claude', health },
+    ], sessions7d: 0 } })).find(r => r.id === 'terminal')
+    expect(row('missing')).toMatchObject({ code: 'terminal.codex_unknown', reason: expect.stringContaining('Claude Code 还没接上'), action: { label: '接上' } })
+    expect(row('stale')).toMatchObject({ state: 'needs_you', code: 'terminal.stale', action: { label: '修复' } })
+  })
   it('owner-fixable problems are needs_you with one action; raw errors only in detail', () => {
     const rows = buildCapabilities(base({
       wechat: { outbound: 'degraded', expired: 1, lastError: 'errcode=-14' },
@@ -81,7 +98,7 @@ describe('buildCapabilities (2026-10-06)', () => {
   })
 })
 
-describe('终端里的 Claude Code / Codex(2026-10-14)', () => {
+describe('Claude Code / Codex 的会话(2026-10-14)', () => {
   const term = (sources: NonNullable<CapabilityInputs['terminal']>['sources'], sessions7d = 0) => buildCapabilities(base({ terminal: { sources, sessions7d } })).find(r => r.id === 'terminal')
   it('这台机上一家都没有 ⇒ 不出现', () => {
     expect(term([])).toBeUndefined()
@@ -90,7 +107,7 @@ describe('终端里的 Claude Code / Codex(2026-10-14)', () => {
   })
   it('装了没接 ⇒ off + 「接上」(没开不是故障,不进 worst)', () => {
     const r = term([{ source: 'claude', health: 'missing' }, { source: 'codex', health: 'missing' }])!
-    expect(r).toMatchObject({ name: '终端里的 Claude Code / Codex', state: 'off', code: 'terminal.not_connected', params: { names: 'Claude Code / Codex' }, action: { label: '接上', where: 'desktop', run: 'cli_hooks_install' } })
+    expect(r).toMatchObject({ name: 'Claude Code / Codex 的会话', state: 'off', code: 'terminal.not_connected', params: { names: 'Claude Code / Codex' }, action: { label: '接上', where: 'desktop', run: 'cli_hooks_install' } })
     expect(worstCapability([r])).toBeNull()
   })
   it('接线指向不在的位置 ⇒ needs_you + 「修复」,点名坏的那家', () => {
@@ -99,15 +116,15 @@ describe('终端里的 Claude Code / Codex(2026-10-14)', () => {
     expect(worstCapability([r])?.id).toBe('terminal')
   })
   it('接了一部分 ⇒ ok,带「接上」把剩下的接上', () => {
-    expect(term([{ source: 'claude', health: 'ok' }, { source: 'codex', health: 'missing' }], 4)).toMatchObject({ state: 'ok', code: 'terminal.partial', params: { n: 4, names: 'Codex' }, reason: '已接上，最近 7 天 4 个终端会话；Codex 还没接上。', action: { label: '接上' } })
+    expect(term([{ source: 'claude', health: 'ok' }, { source: 'codex', health: 'missing' }], 4)).toMatchObject({ state: 'ok', code: 'terminal.partial', params: { n: 4, names: 'Codex' }, reason: '已接上，最近 7 天 4 条会话。Codex 还没接上。', action: { label: '接上' } })
   })
   it('都接上 ⇒ ok + 最近 7 天几个会话,没有动作;只装了一家就只说那一家', () => {
-    expect(term([{ source: 'claude', health: 'ok' }], 12)).toEqual({ id: 'terminal', name: '终端里的 Claude Code', state: 'ok', code: 'terminal.ok', params: { n: 12 }, reason: '已接上，最近 7 天 12 个终端会话。' })
+    expect(term([{ source: 'claude', health: 'ok' }], 12)).toEqual({ id: 'terminal', name: 'Claude Code 的会话', state: 'ok', code: 'terminal.ok', params: { n: 12 }, reason: '已接上，最近 7 天 12 条会话。' })
   })
   it('Cursor 一起列:名字是「Cursor」,没接上的那家点名', () => {
     expect(term([{ source: 'claude', health: 'ok' }, { source: 'codex', health: 'ok' }, { source: 'cursor', health: 'missing' }], 3))
-      .toMatchObject({ name: '终端里的 Claude Code / Codex / Cursor', state: 'ok', code: 'terminal.partial', params: { n: 3, names: 'Cursor' }, action: { label: '接上', run: 'cli_hooks_install' } })
-    expect(term([{ source: 'cursor', health: 'stale' }])).toMatchObject({ name: '终端里的 Cursor', state: 'needs_you', code: 'terminal.stale', params: { names: 'Cursor' } })
+      .toMatchObject({ name: 'Claude Code / Codex / Cursor 的会话', state: 'ok', code: 'terminal.partial', params: { n: 3, names: 'Cursor' }, action: { label: '接上', run: 'cli_hooks_install' } })
+    expect(term([{ source: 'cursor', health: 'stale' }])).toMatchObject({ name: 'Cursor 的会话', state: 'needs_you', code: 'terminal.stale', params: { names: 'Cursor' } })
   })
 })
 

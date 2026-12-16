@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { islandRow, makeSessionTopic } from './session-topic'
+import { makeTerminalFocus } from './focus'
 
 type Row = { session_id: string; status: string; last_event_at: number }
 const row = (over: Partial<Row> = {}): Row => ({ session_id: 'abc123', status: 'running', last_event_at: 1, ...over })
@@ -8,6 +9,24 @@ const T0 = Date.parse('2026-12-14T10:00:00Z')
 describe('终端会话主题(小岛订的那一条)', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(T0) })
   afterEach(() => { vi.useRealTimers() })
+
+  it('先给 app 行，名字查到后唤醒订阅，不用再等 hook 事件', async () => {
+    const terminal = { bundle_id: 'com.example.agentapp' }
+    const lookup = () => ({ machine: '', origin_agent: null, cwd: '/work', terminal_json: JSON.stringify(terminal) })
+    const name = Promise.withResolvers<string>()
+    const resolveAppName = vi.fn(() => name.promise)
+    const focus = makeTerminalFocus({ lookup, platform: 'darwin', machine: '', resolveAppName, onHostName: () => topic.poke() })
+    const topic = makeSessionTopic({ list: () => [islandRow(row(), focus.metadata('abc123'))] })
+    const first = await topic.wait(null, 0)
+    expect(first.sessions?.[0]).toMatchObject({ terminal_app: terminal.bundle_id, can_focus: true, host: { kind: 'app' } })
+    const next = topic.wait(first.cursor, 20_000)
+    name.resolve('Example')
+    await vi.advanceTimersByTimeAsync(100)
+    expect((await next).sessions?.[0]?.host).toEqual({ kind: 'app', name: 'Example' })
+    expect(first.sessions?.[0]?.host).toEqual({ kind: 'app' })
+    expect(resolveAppName).toHaveBeenCalledExactlyOnceWith(terminal.bundle_id)
+    topic.dispose()
+  })
 
   function setup(initial: Row[] = [row()]) {
     let rows: Row[] | Error = initial

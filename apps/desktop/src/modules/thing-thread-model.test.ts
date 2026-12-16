@@ -49,9 +49,10 @@ describe('桌面一件事', () => {
     expect(terminalInputReason({...session,status:'running',live_window:true},'Codex',false)).toBe('')
     expect(terminalInputReason({...session,status:'running'},'Codex',false)).toBe('可先写草稿，等 Codex 这一轮结束再发')
     expect(terminalInputReason({...session,status:'waiting'},'Codex',true)).toBe('可先写草稿，处理上面的请求后再发')
+    expect(terminalInputReason({...session,status:'waiting'},'Codex',false)).toBe('可先写草稿，在原程序处理请求后再发')
     expect(terminalInputReason({...session,stale:true,live_window:true},'Codex',false)).toBe('')
-    expect(terminalInputReason({...session,stale:true,live_window:false},'Codex',false)).toBe('它的窗口不在了，回终端里接着说')
-    expect(terminalInputReason({...session,status:'ended'},'Codex',false)).toBe('这次会话已经结束，接着做要在终端里重新打开')
+    expect(terminalInputReason({...session,stale:true,live_window:false},'Codex',false)).toBe('它的窗口不在了，回到原程序接着说')
+    expect(terminalInputReason({...session,status:'ended'},'Codex',false)).toBe('这次会话已经结束，接着做要在原程序里重新打开')
   })
 
   it('翻页加在前面，最新页接在后面，重叠的 ID 原位更新', () => {

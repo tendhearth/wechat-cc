@@ -1420,6 +1420,13 @@ export const CliPermissionStatusResponse = z.object({
 })
 
 // ── GET /v1/cli/sessions ──
+const CliSessionHost = z.object({ kind: z.enum(['terminal', 'editor', 'app']), name: z.string().optional() })
+export type CliSessionHostT = z.infer<typeof CliSessionHost>
+const desktopFocusFields = {
+  terminal: TerminalLocationSchema.optional(),
+  can_focus: z.literal(true).optional(),
+  host: CliSessionHost.optional(),
+}
 // core/cli-session-store 的 CliSessionView(桌面口径带 cwd / origin_agent);detail=1 时补 live_window + now_step。
 const CliSessionsRowShape = z.object({
   session_id: z.string(),
@@ -1429,8 +1436,7 @@ const CliSessionsRowShape = z.object({
   stale: z.boolean(),
   project: z.string(),
   cwd: z.string(),
-  terminal: TerminalLocationSchema.optional(),
-  can_focus: z.literal(true).optional(),
+  ...desktopFocusFields,
   machine: z.string().nullable(),
   origin_agent: z.string().nullable(),
   last_summary: z.string().nullable(),
@@ -1446,7 +1452,7 @@ const CliSessionsRowShape = z.object({
 // 带拍板的码、此刻那一步、displayName)—— 处理器按 caller 选,一次回包里只会是其中一种。
 export const CliSessionsResponse = z.union([
   z.object({ ok: z.literal(true), sessions: z.array(CliSessionsRowShape) }),
-  z.object({ ok: z.literal(true), sessions: z.array(CliSessionRow.extend({ terminal: TerminalLocationSchema.optional(), can_focus: z.literal(true).optional() })) }),
+  z.object({ ok: z.literal(true), sessions: z.array(CliSessionRow.extend(desktopFocusFields)) }),
 ])
 
 // ── GET /v1/subscribe/terminal ── 小岛订的终端会话主题(2026-12-14):since=<cursor>&wait_ms= 长轮询
@@ -1523,7 +1529,7 @@ const CliHooksSourceStateShape = z.object({
   health: z.enum(['missing', 'stale', 'ok']),
   matchesSelf: z.boolean(),
   trust: z.object({
-    state: z.enum(['untrusted', 'trusted', 'changed']), evidence: z.enum(['config', 'invocation', 'none']),
+    state: z.enum(['untrusted', 'trusted', 'changed', 'unknown']), evidence: z.enum(['config', 'invocation', 'none']),
     disabled: z.boolean().optional(), version: z.string().nullable().optional(),
   }).optional(),
 })

@@ -310,7 +310,7 @@ describe('措辞', () => {
   })
   it('permission:等你批准 + 工具摘要 + 回终端提示', () => {
     const s = formatCliPush(ev({ source: 'codex', kind: 'permission', session_id: '9f0e1d22', text: 'Bash: rm -rf ./tmp' }), 'tendhearth')
-    expect(s).toBe('Codex 等你批准 · tendhearth · 码 9f0e1d\nBash: rm -rf ./tmp\n(回终端处理;这一类微信里暂时答不了)')
+    expect(s).toBe('Codex 等你批准 · tendhearth · 码 9f0e1d\nBash: rm -rf ./tmp\n这类请求暂时不能在微信里答，请回到原程序处理。')
   })
   it('summarizeOneLine 压空白、截到上限加省略号;stripMarkdown 不吃普通星号乘法', () => {
     expect(summarizeOneLine(' a \n b\t\tc ')).toBe('a b c')

@@ -3,6 +3,7 @@ import { terminalRoutes, CLI_PERMISSION_POLL_CAP_MS, TERMINAL_TOPIC_WAIT_CAP_MS,
 import { minTierFor } from '../../daemon/internal-api/route-tiers'
 import { REQUEST_SCHEMAS, RESPONSE_SCHEMAS } from '../../daemon/internal-api/schema'
 import { hostname } from 'node:os'
+import { makeTerminalFocus } from './focus'
 
 const qs = () => new URLSearchParams()
 // 只给用到的那一项:没接线的分支已经没有了(模块门在 internal-api 那一层回 module_starting,见 say-route.test.ts)
@@ -95,6 +96,35 @@ describe('/v1/cli/permission(spec §6.3)', () => {
 })
 
 describe('GET /v1/cli/sessions(终端会话登记处,v76)', () => {
+  it('只有桌面列表和桌面 owner 详情附加程序信息', async () => {
+    const row = { session_id: 'abc123' }
+    const terminal = { bundle_id: 'com.microsoft.VSCode' }
+    const terminalFocus = makeTerminalFocus({ platform: 'darwin', machine: '', run: vi.fn(),
+      lookup: () => ({ machine: '', origin_agent: null, cwd: '/test', terminal_json: JSON.stringify(terminal) }) })
+    const get = terminalRoutes({ ...deps({ list: () => [row] as never }), phoneSessions: () => [row], terminalFocus })['GET /v1/cli/sessions']!
+    for (const query of [qs(), new URLSearchParams({ owner: '1' })]) {
+      expect((await get(query, undefined, { origin: 'operator', tier: 'admin' })).body).toEqual({
+        ok: true, sessions: [{ ...row, terminal, can_focus: true, host: { kind: 'editor', name: 'VS Code' } }],
+      })
+      expect((await get(query, undefined, { origin: 'device', tier: 'admin' })).body).toEqual({ ok: true, sessions: [row] })
+    }
+  })
+
+  it('普通列表、owner 详情和小岛都保留可选的 host，也能读旧行', () => {
+    const row = { session_id: 'abc123', code: 'abc123', source: 'codex', status: 'running', stale: false,
+      project: 'test', machine: null, last_summary: null, last_event_at: 5, last_prompt_at: 4, created_at: 1, pending: null }
+    const full = { ...row, cwd: '/test', origin_agent: null }
+    for (const host of [undefined, { kind: 'app' }, { kind: 'editor', name: 'VS Code' }]) {
+      const fields = host ? { host } : {}
+      for (const base of [row, full]) {
+        const list = { ok: true, sessions: [{ ...base, ...fields }] }
+        expect(RESPONSE_SCHEMAS['GET /v1/cli/sessions']!.parse(list)).toEqual(list)
+      }
+      const topic = { cursor: 1, sessions: [{ ...full, ...fields }] }
+      expect(RESPONSE_SCHEMAS['GET /v1/subscribe/terminal']!.parse(topic)).toEqual(topic)
+    }
+  })
+
   it('转给 hub.list(默认 100 条、不含已结束;ended=1 / limit 封顶 500)', async () => {
     const view = { session_id: 'abc123', code: 'abc123', status: 'waiting' }
     const list = vi.fn(() => [view] as never)

@@ -1163,7 +1163,7 @@ export async function openConversationDelegation(deps){
 
 /** @param {import('./conversation-sessions.js').Session} session */
 export function addConversationTerminal(session){
-  if(!messages.some(message=>message.terminalId===session.session_id))messages.push({id:nextId++,role:'cc',text:session.project||'终端会话',terminalId:session.session_id})
+  if(!messages.some(message=>message.terminalId===session.session_id))messages.push({id:nextId++,role:'cc',text:session.project||'电脑上的会话',terminalId:session.session_id})
   renderMessages()
   document.querySelector(`[data-terminal-reference="${CSS.escape(session.session_id)}"]`)?.scrollIntoView({block:'nearest'})
 }

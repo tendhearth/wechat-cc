@@ -11,7 +11,7 @@
  * 后台 GET /v1/subscribe/terminal 给的一行(终端会话登记处桌面口径)。
  * @typedef {{session_id:string,source:string,displayName?:string,status:'running'|'waiting'|'idle'|'ended',stale?:boolean,project:string,cwd?:string,
  *   machine?:string|null,origin_agent?:string|null,last_summary:string|null,last_event_at:number,last_prompt_at:number|null,
- *   pending:IslandPending|null,unhooked?:true,can_focus?:true,terminal_app?:string}} IslandSession
+ *   pending:IslandPending|null,unhooked?:true,can_focus?:true,terminal_app?:string,host?:import('../modules/terminal-waiting.js').SessionHost}} IslandSession
  */
 /** @typedef {{waiting:IslandSession[],running:IslandSession[],done:IslandSession[]}} IslandGroups */
 /** @typedef {{kind:'asked'|'done',session_id:string,project:string,source:string}} IslandCue */

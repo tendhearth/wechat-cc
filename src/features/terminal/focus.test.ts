@@ -9,6 +9,8 @@ const terminal = { bundle_id: 'com.apple.Terminal', tty }
 
 it.each([
   ['old session', null, [], undefined],
+  ['empty location', {}, [], undefined],
+  ['app without a tty or a pane', { bundle_id: 'com.example.agentapp' }, [], app('com.example.agentapp')],
   ['unknown terminal', { term_program: 'other' }, [], undefined],
   ['Warp', { bundle_id: 'dev.warp.Warp-Stable' }, [], app('dev.warp.Warp-Stable')],
   ['VS Code', { bundle_id: 'com.microsoft.VSCode' }, [], app('com.microsoft.VSCode', '/my repo')],
@@ -48,6 +50,93 @@ it.each([
 })
 
 const current = { machine: 'here', origin_agent: null, cwd: '/work', terminal_json: JSON.stringify(terminal) }
+const located = (location: object) => ({ ...current, terminal_json: JSON.stringify(location) })
+it.each([
+  [{ term_program: 'Apple_Terminal' }, { kind: 'terminal', name: 'Terminal' }],
+  [{ term_program: 'iTerm.app' }, { kind: 'terminal', name: 'iTerm2' }],
+  [{ term_program: 'ghostty' }, { kind: 'terminal', name: 'Ghostty' }],
+  [{ wezterm_pane: '6' }, { kind: 'terminal', name: 'WezTerm' }],
+  [{ kitty_window_id: '3' }, { kind: 'terminal', name: 'kitty' }],
+  [{ bundle_id: 'dev.warp.Warp-Stable' }, { kind: 'terminal', name: 'Warp' }],
+  [{ bundle_id: 'com.microsoft.VSCode', tty }, { kind: 'editor', name: 'VS Code' }],
+  [{ bundle_id: 'com.todesktop.230313mzl4w4u92' }, { kind: 'editor', name: 'Cursor' }],
+  [{ tmux: '/tmp/s,1,0', tmux_pane: '%1' }, { kind: 'terminal' }],
+  [{ tty }, { kind: 'terminal' }],
+] as const)('identifies %o without querying the system', async (location, host) => {
+  const run = vi.fn()
+  const focus = makeTerminalFocus({ lookup: () => located(location), platform: 'darwin', machine: current.machine, run })
+  expect(focus.metadata('s')).toMatchObject({ host })
+  await Promise.resolve()
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('leaves missing, invalid and unrecognized locations unnamed', () => {
+  const run = vi.fn()
+  const focus = makeTerminalFocus({ lookup: id => located(JSON.parse(id)), platform: 'darwin', machine: current.machine, run })
+  for (const raw of [{}, { bundle_id: 'invalid"query' }, { term_program: 'unknown' }]) {
+    expect(focus.metadata(JSON.stringify(raw))).not.toHaveProperty('host')
+  }
+  expect(run).not.toHaveBeenCalled()
+})
+
+const agentApp = { bundle_id: 'com.example.agentapp' }
+it('activates an app with the bundle alone, without waiting for a name or selecting a window', async () => {
+  const run = vi.fn(async () => ({ ok: true }))
+  const resolveAppName = vi.fn()
+  const focus = makeTerminalFocus({ lookup: () => located(agentApp), platform: 'darwin', machine: current.machine, run, resolveAppName })
+  await expect(focus.focus('s')).resolves.toEqual({ ok: true, method: 'app' })
+  expect(run).toHaveBeenCalledExactlyOnceWith(app('com.example.agentapp'), 1500)
+  expect(resolveAppName).not.toHaveBeenCalled()
+})
+
+it('does not use Spotlight on a non-macOS daemon', async () => {
+  const run = vi.fn()
+  const focus = makeTerminalFocus({ lookup: () => located(agentApp), platform: 'linux', machine: current.machine, run })
+  expect(focus.metadata('s')).toEqual({ terminal: agentApp, host: { kind: 'app' } })
+  await Promise.resolve()
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('keeps distinct bundle results separate after a failed lookup', async () => {
+  const resolveAppName = vi.fn().mockRejectedValueOnce(Error('missing')).mockResolvedValueOnce('Second')
+  const focus = makeTerminalFocus({ lookup: id => located({ bundle_id: id }), platform: 'darwin', machine: current.machine, resolveAppName })
+  for (const id of ['com.example.first', 'com.example.second']) expect(focus.metadata(id).host).toEqual({ kind: 'app' })
+  await vi.waitFor(() => expect(focus.metadata('com.example.second').host).toEqual({ kind: 'app', name: 'Second' }))
+  expect(focus.metadata('com.example.first').host).toEqual({ kind: 'app' })
+  expect(resolveAppName.mock.calls).toEqual([['com.example.first'], ['com.example.second']])
+})
+
+it('uses one bounded Spotlight query per local bundle and only exposes the app filename', async () => {
+  const run = vi.fn(async () => ({ ok: true, stdout: '/tmp/other.txt\0/Applications/Example Preview.app\0' }))
+  const focus = makeTerminalFocus({ lookup: () => located(agentApp), platform: 'darwin', machine: current.machine, run })
+  expect(focus.metadata('one')).toEqual({ terminal: agentApp, can_focus: true, host: { kind: 'app' } })
+  expect(focus.metadata('two').host).toEqual({ kind: 'app' })
+  await vi.waitFor(() => expect(focus.metadata('one').host).toEqual({ kind: 'app', name: 'Example Preview' }))
+  expect(run).toHaveBeenCalledExactlyOnceWith({
+    command: '/usr/bin/mdfind', args: ['-0', 'kMDItemCFBundleIdentifier == "com.example.agentapp"'],
+  }, 1000)
+})
+
+it.each([{ ok: true, stdout: '/tmp/result.txt\0' }, { ok: false, stdout: '/tmp/Partial.app\0' }, null])(
+  'caches a failed or empty lookup without guessing a name (%o)', async result => {
+    const run = vi.fn(async () => { if (!result) throw Error('timeout'); return result })
+    const focus = makeTerminalFocus({ lookup: () => located(agentApp), platform: 'darwin', machine: current.machine, run })
+    expect(focus.metadata('s').host).toEqual({ kind: 'app' })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(focus.metadata('s').host).toEqual({ kind: 'app' })
+    expect(run).toHaveBeenCalledTimes(1)
+  },
+)
+
+it('never uses local app names or focus actions for a forwarded bundle', async () => {
+  const run = vi.fn()
+  const lookup = () => ({ ...located(agentApp), origin_agent: 'remote' })
+  const focus = makeTerminalFocus({ lookup, platform: 'darwin', machine: current.machine, run })
+  expect(focus.metadata('s')).toEqual({ terminal: agentApp, host: { kind: 'app' } })
+  await expect(focus.focus('s')).resolves.toMatchObject({ ok: false, reason: 'other_machine' })
+  expect(run).not.toHaveBeenCalled()
+})
+
 it.each([
   [current, { ok: true, stdout: 'focused\n' }, { ok: true, method: 'exact' }, 1],
   [current, { ok: false, stderr: 'AppleEvents (-1743)' }, { ok: true, method: 'app', reason: 'automation_denied' }, 2],

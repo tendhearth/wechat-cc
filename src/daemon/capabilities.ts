@@ -33,8 +33,8 @@ export interface Capability {
 }
 
 export interface CapabilityInputs {
-  /** ownerWindowClosedSince:主人那一路的主动推送窗口关着(errcode=-2)的起始时间。 */
-  wechat: { outbound: 'unknown' | 'ok' | 'degraded'; expired: number; lastError?: string | null; ownerWindowClosedSince?: string | null }
+  /** 只当手时为 null。ownerWindowClosedSince 是主动推送窗口关闭(errcode=-2)的起始时间。 */
+  wechat: { outbound: 'unknown' | 'ok' | 'degraded'; expired: number; lastError?: string | null; ownerWindowClosedSince?: string | null } | null
   /** refused:真回合里被这一家拒着(provider-refusals.ts;目前只有地区不可用)。注册上了也可能被拒 —— 开机探测只跑 --version。 */
   brain: { provider: string; name: string; registered: boolean; retrying: boolean; lastError?: string | null; refused?: { code: string; since: string } | null; firstUse?: ProbeStatus }
   /** null = 没开网络守护(不出现)。 */
@@ -43,13 +43,13 @@ export interface CapabilityInputs {
   fullDiskAccess: { granted: boolean; settingsUrl: string } | null
   /** null = 没开知识库(不出现)。embed:实际在用的那条路。 */
   knowledge: { built: boolean; embed: 'js' | 'python' | 'js_fell_back' | 'none' } | null
-  /** null = 关了每晚整理(不出现)。 */
+  /** null = 关了每晚整理，或手上没有可整理的主人对话。 */
   memory: { failures: number; firstRunDone: boolean } | null
   /** 后台判断(便宜模型)连续真失败的次数;null = 读不到(不出现)。 */
   background?: { failures: number; lastError: string | null } | null
-  /** legacyRelay:配置里还是老中继那一套(remote_tunnel / remote_relay_url,没有 relay_v2_url)——随 v1 在 2026-10-25 退休,
+  /** 只当手时为 null。legacyRelay:配置里还是老中继那一套(remote_tunnel / remote_relay_url,没有 relay_v2_url)——随 v1 在 2026-10-25 退休,
    *  daemon 不再开远程,只记一行日志;这里让主人在「CC 的连接」里看得见。 */
-  phone: { relay: boolean; devices: number; legacyRelay?: boolean }
+  phone: { relay: boolean; devices: number; legacyRelay?: boolean } | null
   /**
    * 终端里的 Claude Code / Codex(2026-10-14):只有接了 hooks,终端会话才到得了 CC。
    * sources 只列这台机上有的那几家(CLI 找得到或已装过 hook);空 / null ⇒ 不出现。
@@ -71,10 +71,12 @@ export function buildCapabilities(i: CapabilityInputs): Capability[] {
   const out: Capability[] = []
 
   // 微信:登录失效只有主人能修(重新扫码);外发失败多半是网络,CC 在重试。
-  if (i.wechat.expired > 0) out.push({ id: 'wechat', name: '微信', state: 'needs_you', code: 'wechat.expired', reason: '微信登录失效了，CC 收不到也发不出消息。', action: { label: '重新扫码绑定', where: 'desktop' } })
-  else if (i.wechat.outbound === 'degraded') out.push({ id: 'wechat', name: '微信', state: 'fallback', code: 'wechat.degraded', reason: '最近发微信消息失败，CC 在自动重试。', ...(i.wechat.lastError ? { detail: i.wechat.lastError } : {}) })
-  else if (i.wechat.ownerWindowClosedSince) out.push({ id: 'wechat', name: '微信', state: 'needs_you', code: 'wechat.window_closed', reason: '你有一阵没在微信里跟 CC 说话，微信暂时不让 CC 主动发消息，完成通知和提醒会收不到。', action: { label: '在微信里随便回 CC 一句', where: 'wechat' } })
-  else out.push({ id: 'wechat', name: '微信', state: 'ok', code: i.wechat.outbound === 'ok' ? 'wechat.ok' : 'wechat.idle', reason: i.wechat.outbound === 'ok' ? '收发正常。' : '已连上，还没发过消息。' })
+  if (i.wechat) {
+    if (i.wechat.expired > 0) out.push({ id: 'wechat', name: '微信', state: 'needs_you', code: 'wechat.expired', reason: '微信登录失效了，CC 收不到也发不出消息。', action: { label: '重新扫码绑定', where: 'desktop' } })
+    else if (i.wechat.outbound === 'degraded') out.push({ id: 'wechat', name: '微信', state: 'fallback', code: 'wechat.degraded', reason: '最近发微信消息失败，CC 在自动重试。', ...(i.wechat.lastError ? { detail: i.wechat.lastError } : {}) })
+    else if (i.wechat.ownerWindowClosedSince) out.push({ id: 'wechat', name: '微信', state: 'needs_you', code: 'wechat.window_closed', reason: '你有一阵没在微信里跟 CC 说话，微信暂时不让 CC 主动发消息，完成通知和提醒会收不到。', action: { label: '在微信里随便回 CC 一句', where: 'wechat' } })
+    else out.push({ id: 'wechat', name: '微信', state: 'ok', code: i.wechat.outbound === 'ok' ? 'wechat.ok' : 'wechat.idle', reason: i.wechat.outbound === 'ok' ? '收发正常。' : '已连上，还没发过消息。' })
+  }
 
   // 大脑:当前选的后端注册上没有。
   if (i.brain.registered && i.brain.refused?.code === 'region_unavailable') out.push({ id: 'brain', name: '大脑', state: 'needs_you', code: 'brain.region_unavailable', params: { name: i.brain.name }, reason: `${i.brain.name} 说你现在的网络出口所在地区用不了它(不是登录问题)。`, action: { label: '换一个出口地区,或在设置里换一个大脑', where: 'settings' }, detail: `从 ${i.brain.refused.since} 起;之后有一轮真的答上来了就恢复` })
@@ -130,10 +132,12 @@ export function buildCapabilities(i: CapabilityInputs): Capability[] {
 
   if (i.terminal && i.terminal.sources.length > 0) out.push(terminalCapability(i.terminal))
 
-  if (!i.phone.relay && i.phone.legacyRelay) out.push({ id: 'phone', name: '手机', state: 'needs_you', code: 'phone.relay_retired', reason: '手机连接要换新中继，在「连接手机」里重新配对。', action: { label: '在电脑上连接手机', where: 'desktop' }, detail: 'agent-config.json 里只有老中继(remote_tunnel / remote_relay_url),没有 relay_v2_url;老中继随协议 v1 在 2026-10-25 退休' })
-  else if (!i.phone.relay) out.push({ id: 'phone', name: '手机', state: 'off', code: 'phone.relay_off', reason: '没开手机连接。' })
-  else if (i.phone.devices === 0) out.push({ id: 'phone', name: '手机', state: 'off', code: 'phone.no_device', reason: '还没连接手机。', action: { label: '在电脑上连接手机', where: 'desktop' } })
-  else out.push({ id: 'phone', name: '手机', state: 'ok', code: 'phone.ok', params: { n: i.phone.devices }, reason: `已连接 ${i.phone.devices} 台。` })
+  if (i.phone) {
+    if (!i.phone.relay && i.phone.legacyRelay) out.push({ id: 'phone', name: '手机', state: 'needs_you', code: 'phone.relay_retired', reason: '手机连接要换新中继，在「连接手机」里重新配对。', action: { label: '在电脑上连接手机', where: 'desktop' }, detail: 'agent-config.json 里只有老中继(remote_tunnel / remote_relay_url),没有 relay_v2_url;老中继随协议 v1 在 2026-10-25 退休' })
+    else if (!i.phone.relay) out.push({ id: 'phone', name: '手机', state: 'off', code: 'phone.relay_off', reason: '没开手机连接。' })
+    else if (i.phone.devices === 0) out.push({ id: 'phone', name: '手机', state: 'off', code: 'phone.no_device', reason: '还没连接手机。', action: { label: '在电脑上连接手机', where: 'desktop' } })
+    else out.push({ id: 'phone', name: '手机', state: 'ok', code: 'phone.ok', params: { n: i.phone.devices }, reason: `已连接 ${i.phone.devices} 台。` })
+  }
 
   for (const s of i.subsystems) {
     if (s.state !== 'degraded') continue
@@ -151,16 +155,25 @@ const TERMINAL_RUN = 'cli_hooks_install' as const
  */
 function terminalCapability(t: NonNullable<CapabilityInputs['terminal']>): Capability {
   const names = (list: typeof t.sources) => list.map(s => CLI_NAME[s.source]).join(' / ')
-  const name = `终端里的 ${names(t.sources)}`
+  const name = `${names(t.sources)} 的会话`
   const stale = t.sources.filter(s => s.health === 'stale')
   const missing = t.sources.filter(s => s.health === 'missing')
   const base = { id: 'terminal', name }
-  if (stale.length > 0) return { ...base, state: 'needs_you', code: 'terminal.stale', params: { names: names(stale) }, reason: `${names(stale)} 的接线指向一个已经不在的位置（多半是 CC 换过位置），终端里的会话报不到 CC。`, action: { label: '修复', where: 'desktop', run: TERMINAL_RUN } }
+  if (stale.length > 0) return { ...base, state: 'needs_you', code: 'terminal.stale', params: { names: names(stale) }, reason: `${names(stale)} 的接线指向一个已经不在的位置（多半是 CC 换过位置），会话报不到 CC。`, action: { label: '修复', where: 'desktop', run: TERMINAL_RUN } }
   const codex = t.sources.find(s => s.source === 'codex' && s.health === 'ok')
+  // 四态里 off 对应灰点，不计为故障。只给确实缺接线的其他程序保留「接上」。
+  if (codex?.trust?.state === 'unknown') {
+    const reason = codexTrustMessage(codex.trust)
+    return {
+      ...base, state: 'off', code: 'terminal.codex_unknown',
+      reason: missing.length ? `${reason}${names(missing)} 还没接上。` : reason,
+      ...(missing.length ? { action: { label: '接上', where: 'desktop' as const, run: TERMINAL_RUN } } : {}),
+    }
+  }
   if (codex?.trust && codex.trust.state !== 'trusted') return { ...base, state: 'needs_you', code: codex.trust.disabled ? 'terminal.codex_disabled' : `terminal.codex_${codex.trust.state}`, reason: codexTrustMessage(codex.trust) }
-  if (missing.length === t.sources.length) return { ...base, state: 'off', code: 'terminal.not_connected', params: { names: names(missing) }, reason: `装了 ${names(missing)}，还没接上：终端里的会话 CC 看不到，做完、等你批准也不会通知你。`, action: { label: '接上', where: 'desktop', run: TERMINAL_RUN } }
-  if (missing.length > 0) return { ...base, state: 'ok', code: 'terminal.partial', params: { n: t.sessions7d, names: names(missing) }, reason: `已接上，最近 7 天 ${t.sessions7d} 个终端会话；${names(missing)} 还没接上。`, action: { label: '接上', where: 'desktop', run: TERMINAL_RUN } }
-  return { ...base, state: 'ok', code: 'terminal.ok', params: { n: t.sessions7d }, reason: `已接上，最近 7 天 ${t.sessions7d} 个终端会话。` }
+  if (missing.length === t.sources.length) return { ...base, state: 'off', code: 'terminal.not_connected', params: { names: names(missing) }, reason: `装了 ${names(missing)}，还没接上。CC 看不到这些会话，做完、等你批准也不会通知你。`, action: { label: '接上', where: 'desktop', run: TERMINAL_RUN } }
+  if (missing.length > 0) return { ...base, state: 'ok', code: 'terminal.partial', params: { n: t.sessions7d, names: names(missing) }, reason: `已接上，最近 7 天 ${t.sessions7d} 条会话。${names(missing)} 还没接上。`, action: { label: '接上', where: 'desktop', run: TERMINAL_RUN } }
+  return { ...base, state: 'ok', code: 'terminal.ok', params: { n: t.sessions7d }, reason: `已接上，最近 7 天 ${t.sessions7d} 条会话。` }
 }
 
 const RANK: Record<CapabilityState, number> = { needs_you: 3, fallback: 2, off: 1, ok: 0 }

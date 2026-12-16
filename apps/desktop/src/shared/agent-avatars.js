@@ -131,7 +131,7 @@ export function createAgentAvatars() {
   })
   /** 读屏与 title 念的那一句。 @type {Readonly<Record<string,string>>} */
   const ORIGIN_LABELS = Object.freeze({
-    wechat: '从微信来的', desktop: '从电脑来的', app: '从手机 App 来的', web: '从浏览器来的', cli: '从终端来的', companion: 'CC 自己起的',
+    wechat: '从微信来的', desktop: '从电脑来的', app: '从手机 App 来的', web: '从浏览器来的', cli: '从电脑上的会话来的', companion: 'CC 自己起的',
   })
   const MATTER_ORIGINS = Object.freeze(Object.keys(ORIGIN_GLYPHS))
   /** 认得的出生地才算;别的(空的 / 未来的新值)当不知道。 @param {unknown} origin @returns {string|null} */

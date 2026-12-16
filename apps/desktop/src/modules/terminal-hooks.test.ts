@@ -59,6 +59,17 @@ describe('makeHooksAction —— 先确认,点了确定才调路由', () => {
 })
 
 describe('「CC 现在怎么样」里的终端那一行', () => {
+  it('信任状态不确定时显示灰点，既不报连接问题也不让人重装', async () => {
+    const h = host()
+    const call = vi.fn().mockResolvedValue(snap([termCap({ state: 'off', code: 'terminal.codex_unknown', reason: '还不确定', action: undefined })]))
+    const c = mountNowConnections({ host: h, call, now: () => 1 })
+    await c.refresh()
+    const row = h.querySelector('.nc-capability')!
+    expect(row.querySelector('.dot.unknown')).not.toBeNull()
+    expect(row.textContent).toContain('还不确定')
+    expect(row.querySelector('button, .nc-action-hint')).toBeNull()
+    expect(h.textContent).not.toContain('连接问题')
+  })
   it('接上之后重拉一次,行变成已接上;30 秒刷新不会冲掉「确认中」', async () => {
     const h = host()
     const call = vi.fn(async (method: string, path: string) => {
@@ -91,6 +102,19 @@ describe('「CC 现在怎么样」里的终端那一行', () => {
 })
 
 describe('mountOnboardTerminal(引导页最后一步,可选)', () => {
+  it.each([false, true])('版本还没探到时不催确认，探到后仍能提示未信任的连接（另有程序待接入 %s）', async missing => {
+    const h = host()
+    const call = vi.fn().mockResolvedValueOnce(snap([termCap({ state: 'off', code: 'terminal.codex_unknown', reason: '还不确定', ...(missing ? {} : { action: undefined }) })]))
+      .mockResolvedValue(snap([termCap({ state: 'needs_you', code: 'terminal.codex_untrusted', reason: '输入 /hooks', action: undefined })]))
+    const m = mountOnboardTerminal({ host: h, call })
+    m.sync({ active: true, alive: true }); await settle()
+    expect(h.hidden).toBe(!missing)
+    if (missing) expect(h.querySelector('button')?.textContent).toBe('接上')
+    m.sync({ active: true, alive: true }); await settle()
+    expect(h.hidden).toBe(false)
+    expect(h.textContent).toContain('/hooks')
+    expect(h.querySelector('button')).toBeNull()
+  })
   it('pending Codex review stays visible and updates on the existing doctor poll', async () => {
     const h = host()
     const call = vi.fn().mockResolvedValueOnce(snap([termCap({ state: 'needs_you', code: 'terminal.codex_untrusted', reason: 'Codex 还差一步：输入 /hooks，信任 wechat-cc。', action: undefined })]))
@@ -114,10 +138,10 @@ describe('mountOnboardTerminal(引导页最后一步,可选)', () => {
     m.sync({ active: true, alive: true })
     await settle()
     expect(h.hidden).toBe(false)
-    expect(h.textContent).toContain('可选')
+    expect(h.textContent).toContain('也接上电脑上的会话（可选）')
     click(h, '接上'); click(h, '确定接上')
     await settle()
-    expect(h.textContent).toContain('接上了')
+    expect(h.textContent).toContain('接上了。之后会话做完、等你批准，CC 都会告诉你。')
     m.sync({ active: false, alive: true })
     expect(h.hidden).toBe(true)
   })

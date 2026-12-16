@@ -11,7 +11,7 @@ import {V1,v1} from '../daemon-client.js'
 import {escapeHtml, showToast} from '../view.js'
 import {deskSituation, deskSpeakerHtml, waitingOfflineNoteHtml} from './desk-page.js'
 import {DESK_EXPANDED_RAIL_QUERY} from './desk-layout.js'
-import {focusTerminalFromButton, terminalFocusHtml} from './terminal-waiting.js'
+import {focusTerminalFromButton, terminalFocusHtml, updateTerminalFocus} from './terminal-waiting.js'
 import {permissionCwd} from '../generated/permission-display.js'
 import {renderCompactPermissionOperation, renderPermissionText} from './permission-operation.js'
 
@@ -144,7 +144,7 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
   /** @type {{mark:string}|undefined} */ let seenAttempt
   /** @type {{key:string,request?:string}|null} */ let inlineWaiting = null
   let waitingMarkup = ''
-  /** @type {Set<string>} */ let focusableSessions = new Set()
+  /** @type {Map<string,import('./terminal-waiting.js').TerminalRow>} */ let waitingSessions = new Map()
   /** @type {Promise<void>|null} */ let inFlight = null
   const reflectOverflow = () => {
     const moreBelow = root.scrollHeight - root.clientHeight - root.scrollTop > 1
@@ -176,6 +176,7 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     const visibleWaiting = waiting.slice(0, waitingOpen ? waiting.length : 2)
     const cards = visibleWaiting.map(p => {
       const note = p.waiting
+      const session = note?.sessionId ? waitingSessions.get(note.sessionId) : undefined
       const cwd = permissionCwd(note?.cwd)
       const operation = note?.display && renderCompactPermissionOperation(note.display, {
         cwd, showSnapshotNotice: note.showSnapshotNotice, hasScriptPreview: note.hasScriptPreview,
@@ -190,7 +191,7 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
           <div class="desk-waiting-question${operation ? ' desk-waiting-question-compact' : ''}">${escapeHtml(question ?? '')}</div>
           ${operation?.html ?? directory}
           ${askHtml(p, !!needsFullView)}
-          ${note?.sessionId && focusableSessions.has(note.sessionId) ? terminalFocusHtml(note.sessionId) : ''}
+          ${session?.canFocus ? terminalFocusHtml(session.id) : ''}
           ${waitingOfflineNoteHtml}
         </div>
       </div>`
@@ -203,6 +204,8 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     // Opinions can arrive on a later poll. Keep the card controls mounted.
     waitingRoot.querySelectorAll('.desk-waiting-card').forEach((card, index) => {
       const note = visibleWaiting[index]?.waiting
+      const focus = card.querySelector('[data-terminal-focus]')
+      if (focus instanceof HTMLButtonElement && note?.sessionId) updateTerminalFocus(focus, waitingSessions.get(note.sessionId)?.host)
       for (const [className, text] of Object.entries({
         'desk-waiting-opinion': note?.ccOpinion && `我只看了这条请求，意见是：${note.ccOpinion}`,
         'desk-waiting-reason': note?.questionReason && `为什么来问你：${note.questionReason}`,
@@ -570,7 +573,7 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     selected: () => selected,
     /** @param {import('./terminal-waiting.js').TerminalRow[]} rows */
     setTerminalWaitingRows(rows) {
-      focusableSessions = new Set(rows.filter(row => row.canFocus).map(row => row.id))
+      waitingSessions = new Map(rows.map(row => [row.id, row]))
       drawWaiting()
     },
     /** @param {{key:string,request?:string}|null} value */

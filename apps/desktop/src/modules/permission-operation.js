@@ -27,7 +27,7 @@ export function renderPermissionText(value, onMarked) {
 }
 
 const SUMMARY_WHITESPACE = '摘要里的换行和连续空格可能被并掉了。'
-const TERMINAL_FULL_VIEW = '这里不是全部内容，完整的请在终端里看。'
+const TERMINAL_FULL_VIEW = '这里不是全部内容，完整的请回到原程序查看。'
 
 /** @param {PermissionDisplay} display @param {{cwd?:string, summaryTruncated?:boolean} & SnapshotOptions} options */
 export function renderCompactPermissionOperation(display, options) {

@@ -34,7 +34,8 @@ describe('buildCliPushPayload —— 一批一条,深链到会话', () => {
   })
   it('多条 ⇒ 一条汇总,taskId 只有前缀(app 去终端列表);有等批准的就是 permission', () => {
     const p = buildCliPushPayload([item(), item({ session_id: 'S-2', projectName: 'b', kind: 'permission', summary: 'Bash' })])!
-    expect(p).toMatchObject({ kind: 'permission', taskId: 'cli:', body: 'proj:改完了 / b:Bash' })
+    expect(p).toMatchObject({ kind: 'permission', title: '电脑上的会话等你', taskId: 'cli:', body: 'proj:改完了 / b:Bash' })
+    expect(buildCliPushPayload([item(), item({ session_id: 'S-2' })])).toMatchObject({ kind: 'task_done', title: '2 个电脑上的会话完成了', taskId: 'cli:' })
     expect(buildCliPushPayload([])).toBeNull()
   })
   it('会话 id 不像样(太长 / 怪字符)⇒ 只给前缀,不把它塞进深链', () => {
@@ -157,9 +158,9 @@ describe('权限中继:先推手机,微信拒了码也不作废', () => {
   let pushWired: boolean
 
   /** 同 ilink.askUser:先登记,再发卡;没送到 ⇒ 默认 fail(hash),keepOnUndelivered 则留着。 */
-  const askUser = (chatId: string, prompt: string, hash: string, ms: number, o?: { keepOnUndelivered?: boolean }) => {
+  const askUser = (chatId: string, prompt: string, hash: string, ms: number, o?: { keepOnUndelivered?: boolean; wechatPrompt?: string }) => {
     const r = pending.register(hash, ms, { chatId, prompt })
-    cards.push(prompt)
+    cards.push(o?.wechatPrompt ?? '')
     void Promise.resolve().then(() => { if (wechat === 'refused' && !o?.keepOnUndelivered) pending.fail(hash) })
     return r
   }
@@ -196,6 +197,7 @@ describe('权限中继:先推手机,微信拒了码也不作废', () => {
     expect(r.status).toBe('pending')
     const hash = (r as { hash: string }).hash
     expect(cards).toHaveLength(1)
+    expect(cards[0]).toContain('过期后，请回到原程序处理。')
     expect(fp.pushed).toEqual([{ kind: 'permission', title: 'claude 等你批准', body: 'proj:Bash: rm -rf ./tmp', taskId: 'cli:S1', requestId: hash }])
     // 微信 y/n 照旧
     expect(pending.consume(hash, 'allow')).toBe(true)

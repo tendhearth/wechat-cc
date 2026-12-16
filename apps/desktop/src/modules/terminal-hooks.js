@@ -109,9 +109,9 @@ export function mountOnboardTerminal(deps) {
   function render() {
     if (!started || (!row && !done)) { host.hidden = true; return }
     /** @type {HTMLElement[]} */
-    const parts = [el('h3', 'onboard-terminal-title', '也接上终端里的会话（可选）')]
-    if (row?.pending) parts.push(el('p', 'onboard-terminal-note', row.reason))
-    else if (done) parts.push(el('p', 'onboard-terminal-note', '接上了。之后终端里的会话做完、等你批准，CC 都会告诉你。'))
+    const parts = [el('h3', 'onboard-terminal-title', '也接上电脑上的会话（可选）')]
+    if (row?.pending && (!row.label || done)) parts.push(el('p', 'onboard-terminal-note', row.reason))
+    else if (done) parts.push(el('p', 'onboard-terminal-note', '接上了。之后会话做完、等你批准，CC 都会告诉你。'))
     else if (row) parts.push(el('p', 'onboard-terminal-note', row.reason), ...(row.label ? [action.node(row.label)] : []))
     host.replaceChildren(...parts)
     host.hidden = false
@@ -122,6 +122,10 @@ export function mountOnboardTerminal(deps) {
       const r = /** @type {{ capabilities?: Array<{ id: string, name: string, reason: string, state: string, code?: string, action?: { label: string, run?: string } }> } | null} */ (await v1(deps.call, V1.connections.get))
       if (mine !== seq || !started) return
       const cap = (r?.capabilities ?? []).find(c => c.id === 'terminal')
+      // 版本探测还没给出结论时不催确认，下一次同步再看。
+      if (cap?.code === 'terminal.codex_unknown' && !cap.action && !done) {
+        row = null; started = false; host.hidden = true; return
+      }
       const pending = !!cap?.code?.startsWith('terminal.codex_')
       row = cap && (pending || cap.action?.run === HOOKS_RUN) ? { name: cap.name, reason: cap.reason, label: cap.action?.label ?? null, pending } : null
     } catch {
@@ -136,7 +140,7 @@ export function mountOnboardTerminal(deps) {
     /** @param {{ active: boolean, alive: boolean }} s */
     sync(s) {
       if (!s.active) { if (started) { started = false; seq++ } host.hidden = true; return }
-      if (s.alive && (!started || row?.pending)) { started = true; void load() }
+      if (s.alive && (!started || (row?.pending && action.state.phase === 'idle'))) { started = true; void load() }
     },
   }
 }

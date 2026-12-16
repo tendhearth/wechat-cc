@@ -16,10 +16,11 @@ it('puts the secondary terminal decision before the primary decision',async()=>{
 
 it('keeps the terminal recipient visible while composing',async()=>{
   const call=async(_method:string,path:string)=>path.startsWith('/v1/cli/sessions')
-    ? {sessions:[{session_id:'named',source:'codex',displayName:'Codex 本机',status:'idle'}]}
+    ? {sessions:[{session_id:'named',source:'codex',displayName:'Codex 本机',status:'idle',host:{kind:'terminal',name:'Warp'}}]}
     : {items:[]}
   await openConversationTerminal(call,'named')
   const input=document.querySelector<HTMLTextAreaElement>('[data-terminal-input]')!
+  expect(document.querySelector('.terminal-direct-heading')?.textContent).not.toContain('Warp')
   input.value='这句话只发给这里'
   expect(input.labels?.[0]?.textContent).toBe('对 Codex 本机 说')
   expect(input.placeholder).toBe('接着说…')
@@ -118,7 +119,7 @@ it('keeps the confirmed decision visible when later reads of terminal progress f
   progressReadable=false
   await vi.advanceTimersByTimeAsync(3000)
   expect(note.textContent).toBe('已允许这一步')
-  expect(document.querySelector('.terminal-work-summary')?.textContent).toBe('暂时读不到终端进展')
+  expect(document.querySelector('.terminal-work-summary')?.textContent).toBe('暂时读不到会话进展')
 })
 
 it('starts a new confirmation when the terminal switches to a different run',async()=>{

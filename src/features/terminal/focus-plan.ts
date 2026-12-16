@@ -1,4 +1,20 @@
 import { terminalBundle, terminalLocation } from '@wechat-cc/protocol'
+import type { CliSessionHostT } from '@wechat-cc/protocol/desktop-api'
+
+const knownHosts = new Map<string, CliSessionHostT>([
+  ['com.apple.Terminal', { kind: 'terminal', name: 'Terminal' }],
+  ['com.googlecode.iterm2', { kind: 'terminal', name: 'iTerm2' }],
+  ['com.mitchellh.ghostty', { kind: 'terminal', name: 'Ghostty' }],
+  ['com.github.wez.wezterm', { kind: 'terminal', name: 'WezTerm' }],
+  ['net.kovidgoyal.kitty', { kind: 'terminal', name: 'kitty' }],
+  ['dev.warp.Warp-Stable', { kind: 'terminal', name: 'Warp' }],
+  ['com.microsoft.VSCode', { kind: 'editor', name: 'VS Code' }],
+  ['com.todesktop.230313mzl4w4u92', { kind: 'editor', name: 'Cursor' }],
+])
+
+export function knownSessionHost(bundle: string) {
+  return knownHosts.get(bundle)
+}
 
 export interface FocusCommand {
   command: string
@@ -23,7 +39,7 @@ export function terminalFocusPlan(raw: unknown, directory?: string): FocusPlan {
   const location = terminalLocation(raw)
   if (!location) return { select: [] }
   const bundle = terminalBundle(location)
-  const editor = bundle === 'com.microsoft.VSCode' || bundle === 'com.todesktop.230313mzl4w4u92'
+  const editor = bundle && knownSessionHost(bundle)?.kind === 'editor'
   const activate = bundle ? app(bundle, editor && directory?.startsWith('/') && !directory.includes('\0') ? directory : undefined) : undefined
   const select: FocusCommand[] = []
   if (location.tmux && location.tmux_pane) {
