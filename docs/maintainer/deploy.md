@@ -326,7 +326,7 @@ wechat-cc hook status             # 分来源看装没装,再看 Codex 的信任
 - 这次 `WECHAT_STATE_DIR="$hand" wechat-cc service status` 报 running,日志也在新目录。直接运行 `wechat-cc service status` 查的是旧目录,报 stopped,同时提示后台用的是哪个目录、命令前要加什么。终端 hook 和桌面会自己跟着服务定义走,进程里显式给的 `WECHAT_STATE_DIR` 优先。手动重装或修复也要带同一个 `WECHAT_STATE_DIR`。目录不一致时命令会停在写配置和更换服务之前。别在整个终端环境里改默认目录。
 - 如果旧目录还有定时任务,也要查它们有没有照常跑。这台电脑每 10 分钟同步一次,放标记后、装好手后、打开桌面 app 后各查了一次,都是 `success`。
 - 新开一条终端会话,让它做一件要你点头的事,看小岛亮起来。这次只核对了窗口,还没看过小岛显示的内容。
-- **主脑和手都已是 1.8.17,还没人走过微信批准这一步。** 离开座位,等到系统判定你不在,让新会话请求批准。微信应收到卡片,回 `y NN`(换成卡片上的码)后会话继续。
+- **主脑和手 12-15 就都是 1.8.17 了(12-16 起是 1.8.18),还没人走过微信批准这一步。** 离开座位,等到系统判定你不在,让新会话请求批准。微信应收到卡片,回 `y NN`(换成卡片上的码)后会话继续。
 
 **撤回时先停用服务,再放回旧 plist。** `service uninstall` 不会替你执行 `launchctl disable`。
 
@@ -334,6 +334,27 @@ wechat-cc hook status             # 分来源看装没装,再看 Codex 的信任
 2. 运行 `launchctl disable gui/$(id -u)/com.wechat-cc.daemon`。用 `launchctl print-disabled gui/$(id -u)` 核对 `com.wechat-cc.daemon` 已停用。
 3. 有备份就把旧 plist 放回 `~/Library/LaunchAgents/com.wechat-cc.daemon.plist`。保留旧目录里的退役标记,不要启动旧服务。
 4. 在主脑上运行 `wechat-cc hand revoke <id>`。最后只删这台新建的手目录。
+
+#### 手换新版本(2026-12-16 做过一次,1.8.17 → 1.8.18)
+
+手没有 `self ship-to` 那样的一条命令(那条是给主脑的)。也别在手上跑 `self deploy`:它会从封条破着的包里执行新程序。手用发行包换,下面每一步那次都这样做了。
+
+1. **主脑先换,手后换。** 新旧两头混着也连得上,新功能要两头都到才齐。
+2. 从 Release(草稿也行)把 dmg 下到一个空目录,只读挂上、不开访达窗口:`hdiutil attach <dmg> -nobrowse -readonly -noautoopen -mountpoint <空目录>`。核对三样,**不执行包里任何东西**:`xcrun stapler validate <dmg>`;`spctl -a -vv "<挂载点>/Tendhearth CC.app"` 要报 `Notarized Developer ID`;`Info.plist` 里的版本号。
+3. 旧状态目录还有定时任务的话,等它这一轮跑完再动手。
+4. 关桌面窗口,停后台,确认 `/Applications/Tendhearth CC.app/` 下一个进程都不剩:
+   - 桌面窗口:给不带参数的那个 `Tendhearth CC` 进程发 TERM。别用 AppleScript 让它退出,那会要「自动化」权限。
+   - 后台:`launchctl bootout gui/$(id -u)/com.wechat-cc.daemon`。
+   - **为什么窗口也要先关。** 旧包接下来会被整个挪进备份目录,还开着的旧窗口就跟着在备份目录里跑。它之后检查更新、或者下次启动时修复服务,对着的都是备份目录里那一份。
+5. 旧包整个挪去备份(名字带版本和日期),`ditto` 新包到 `/Applications`。拷贝失败:删掉半截的,把旧包挪回来,`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.wechat-cc.daemon.plist` 把后台装载回去。
+6. 对装好的包再过一遍 `codesign --verify --deep --strict` 和 `spctl -a -vv`,然后同一条 `launchctl bootstrap` 起后台。plist 不用改:程序路径、`--hand-only`、状态目录都没变。
+7. 核对后台:`launchctl print gui/$(id -u)/com.wechat-cc.daemon` 是 running;本机接口 `/v1/health` 报新版本;`/v1/connections` 的 `homeConnection` 是 `connected`;手的日志里有 `connected to brain via relay transport`。
+8. `open -g -a "/Applications/Tendhearth CC.app"` 把桌面窗口开回来,`-g` 不抢焦点。再看一眼后台的 pid 没变,打开桌面不该重启后台。
+9. 卸载镜像。等旧目录的定时任务再跑一轮,确认还是成功。查这段时间系统有没有弹过确认框:`log show --start "<开始时间>" --predicate 'process == "syspolicyd" AND eventMessage CONTAINS "Prompt shown"'`,该是 0 条。
+
+那次的数:从停下到新后台连回主脑 9 秒;下一轮定时同步成功;没有系统确认框。这 9 秒里终端的 hook 连不上后台,设计上不拦会话,那次没有专门验。
+
+撤回:同样的步骤,把备份挪回来。
 
 ## 签名:换完 inode 顺手用 Developer ID 重签(2026-09-28)
 
