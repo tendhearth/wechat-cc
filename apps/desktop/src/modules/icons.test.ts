@@ -9,6 +9,25 @@ import { icon } from './icons.js'
 const iconSources = (root: string) => readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(file => !isTaskCachePath(file) && /\.(?:html|js)$/.test(file))
 
 describe('desktop icon references', () => {
+  it.each(['cc-home', 'cc-hand'])('%s 只减淡一段，拼回去仍是冻结的 CC 标志', name => {
+    const mark = readFileSync(new URL('../../art/cc-brand/cc-mark.svg', import.meta.url), 'utf8')
+    expect(mark.match(/<path\b/g)).toHaveLength(1)
+    expect(mark).toContain('viewBox="100 96 312 380"')
+    const svg = icon(name, { size: 16 })
+    expect(svg).toContain('viewBox="0 0 24 24"')
+    expect(svg).toContain('fill="currentColor"')
+    expect(svg).not.toContain('stroke=')
+    const paths = [...svg.matchAll(/<path [^>]*?\bd="([^"]+)"[^>]*>/g)]
+    expect(paths).toHaveLength(2)
+    const [tail, body] = paths
+    expect(paths.map(path => path[0].includes('opacity=".28"'))).toEqual([name === 'cc-home', name === 'cc-hand'])
+    expect(body![0]).toContain('fill-rule="evenodd"')
+    expect(tail![1]).toMatch(/238 236Z$/)
+    expect(body![1]).toMatch(/^M238 236C/)
+    const joined = tail![1]!.slice(0, -1) + body![1]!.slice('M238 236'.length)
+    expect(joined).toBe(mark.match(/<path [^>]*\bd="([^"]+)"/)?.[1])
+  })
+
   it('resolves every static data-hg-icon reference to an SVG', () => {
     const root = fileURLToPath(new URL('../', import.meta.url))
     const missing: string[] = []

@@ -34,6 +34,12 @@ it('归档后的 404 返回名单并说明原因',async()=>{
  await vi.advanceTimersByTimeAsync(3000)
  expect(dock!.current()).toBeNull();expect(document.body.textContent).toContain('这件事已经不在了')
 })
+it('本机读取失败只说明这件事读不到，保留重试按钮',async()=>{
+ const {aside}=setup(async()=>{throw Error('503')})
+ await dock!.open({kind:'matter',id:'old'})
+ expect(aside.querySelector('#roster-dock p')?.textContent).toBe('暂时读不到这件事')
+ expect(aside.querySelector('#roster-dock > button')?.textContent).toBe('重试')
+})
 it('窄窗口直接用原来的全屏入口',async()=>{
  const {expand,openTask}=setup(undefined,()=>false)
  await dock!.open({kind:'matter',id:'old'})

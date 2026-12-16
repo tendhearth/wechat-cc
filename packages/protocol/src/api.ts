@@ -575,6 +575,8 @@ export const ChatPage = z.object({ receipt: z.object({requestId:z.string(),statu
 export const ConnectionSource = z.object({ id: z.string(), kind: z.enum(['wechat_history', 'knowledge', 'plugin']), name: z.string(), label: z.string().optional(), state: z.enum(['ready', 'behind', 'not_loaded', 'unknown']), latestAt: z.number().nullable(), syncedAt: z.number().nullable() })
 export const Connections = z.object({
   brain: z.object({ provider: z.string(), name: z.string(), model: z.string().nullable() }).optional(),
+  // 手到家里电脑的连接。旧后台缺省时，手上按 unknown 画。
+  homeConnection: z.enum(['connected', 'disconnected', 'unknown']).optional(),
   subscriptionUsage: z.array(z.object({
     providerId: z.enum(['claude', 'codex']),
     displayName: z.string(),

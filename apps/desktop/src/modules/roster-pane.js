@@ -12,7 +12,7 @@ export function rosterAvatars(agents) {
 }
 /** @param {RosterItem[]} items @param {{stale:boolean,staleAt:number|null,agentAvatars?:(agents:RosterItem['agents'])=>string}} opts */
 export function renderRosterHtml(items,{stale,staleAt,agentAvatars=rosterAvatars}) {
- const notice=stale?`<p role="status">家里的电脑暂时连不上${staleAt!==null?`<small>你看到的是 ${new Date(staleAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})} 的样子</small>`:''}</p>`:''
+ const notice=stale?`<p role="status">暂时读不到任务列表${staleAt!==null?`<small>你看到的是 ${new Date(staleAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})} 的样子</small>`:''}</p>`:''
  if(!items.length)return notice+'<div class="roster-empty"><img src="./assets/pet/cc-v1/attention/lit/read-down/000.png" alt="" /><p>都歇着</p></div>'
  return notice+/** @type {const} */(['waiting','working','back']).map(group=>{
   const rows=items.filter(i=>i.group===group)

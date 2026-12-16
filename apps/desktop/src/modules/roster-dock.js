@@ -55,7 +55,7 @@ export function createRosterDock({aside,layer,call,openTask,wide,onExpand,onChan
   }catch(error){
    if(!alive||generation!==ticket)return
    if(/404|not_found/.test(String(error)))missing()
-   else{loading.textContent='家里的电脑暂时连不上';const retry=doc.createElement('button');retry.textContent='重试';retry.onclick=()=>void open(item);dock.append(retry)}
+   else{loading.textContent='暂时读不到这件事';const retry=doc.createElement('button');retry.textContent='重试';retry.onclick=()=>void open(item);dock.append(retry)}
   }
  }
  // Use canonical existence, never infer deletion from absence in the 24-hour roster.

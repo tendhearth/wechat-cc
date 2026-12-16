@@ -39,7 +39,7 @@ it('坐回来:上次看过以后另有几件也动过 ⇒ 现状后面补一句'
 
 it('空 / 连不上:一句说明,不画空表格;名字转义', () => {
   expect(renderPlacesHtml([], { selected: null, stale: false, now: NOW })).toContain('按项目一行一行排在这里')
-  expect(renderPlacesHtml([], { selected: null, stale: true, now: NOW })).toContain('暂时连不上')
+  expect(renderPlacesHtml([], { selected: null, stale: true, now: NOW })).toContain('暂时读不到任务列表，下面是上一次的样子')
   expect(renderPlacesHtml([place('<b>')], { selected: null, stale: false, now: NOW })).not.toContain('<b>')
 })
 
@@ -51,6 +51,24 @@ function mount(response: any, extra: any = {}) {
   strip = mountPlacesStrip({ root: document.getElementById('p')!, call, onSelect, onOpen, now: () => NOW, intervalMs: 60_000, ...extra })
   return { call, calls, onSelect, onOpen }
 }
+
+it('只在最新的任务列表没有待定和在做的事时报告空闲', async () => {
+  const onSituation = vi.fn()
+  const replies = [
+    { places: [place('整理', { waiting: { count: 1 } })], version: '1' },
+    { places: [place('整理', { moving: true })], version: '2' },
+    { places: [place('整理')], version: '3' },
+  ]
+  mount(() => replies.shift(), { onSituation })
+  await strip!.refresh()
+  expect(onSituation).toHaveBeenLastCalledWith('一件要你定。', false, false)
+  await strip!.refresh()
+  expect(onSituation).toHaveBeenLastCalledWith('一件在做。', false, false)
+  await strip!.refresh()
+  expect(onSituation).toHaveBeenLastCalledWith('都安静，没有要你管的。', false, true)
+  await strip!.refresh()
+  expect(onSituation).toHaveBeenLastCalledWith('', true, false)
+})
 
 it('点一行打开它并记成看过，再点仍选中同一地方', async () => {
   const data = { places: [place('rici', { unseen: true }), place('melu')], version: 'v1' }

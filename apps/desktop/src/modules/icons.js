@@ -1,14 +1,25 @@
 // @ts-check
 /// <reference lib="dom" />
-// Local subset of Hugeicons (MIT via Iconify hugeicons collection).
+// Local subset of Hugeicons (MIT via Iconify hugeicons collection) and CC marks.
 // Source: https://icon-sets.iconify.design/hugeicons/
 // Keep this file small: add only icons actually used by the desktop app.
+
+// 自家图形，取自 apps/desktop/art/cc-brand/cc-mark.svg。沿肩线分开，只改变明暗。
+const ccTail = 'M159 266C145 240 139 202 151 169C166 127 198 104 243 104C275 104 299 121 300 148C302 174 285 190 262 190C252 190 246 186 239 186C226 187 222 207 224 219C225 229 230 236 238 236Z'
+const ccBody = 'M238 236C285 231 331 245 364 280C391 308 405 342 403 373C403 397 395 417 380 430C389 439 390 451 380 458C367 468 341 468 328 454C290 462 257 464 218 459C208 469 188 474 175 464C169 460 167 454 165 446C146 442 131 435 123 422C110 402 107 376 109 352C111 321 129 286 159 266ZM248 362C248 357 251 354 256 354C261 354 265 357 265 362V384C265 389 261 392 256 392C251 392 248 389 248 384ZM317 360C317 355 320 352 325 352C330 352 334 355 334 360V382C334 387 330 390 325 390C320 390 317 387 317 382Z'
+function ccMark(/** @type {boolean} */ hand) {
+  const dim = ' opacity=".28"'
+  return `<g transform="translate(12 12) scale(.058) translate(-256 -286)" fill="currentColor"><path d="${ccTail}"${hand ? '' : dim}/><path fill-rule="evenodd" d="${ccBody}"${hand ? dim : ''}/></g>`
+}
 
 const page = 'M8 3h6l4 4v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm6 0v5h4'
 const paperIcon = (/** @type {string} */ lines) => `<path d="${page}${lines}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`
 
 /** @type {Record<string, string>} */
 const ICONS = {
+  "cc-home": ccMark(false),
+  "cc-hand": ccMark(true),
+
   "file": paperIcon(''),
   "file-lines": paperIcon('M9 12h6m-6 4h6'),
   "brush": '<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7.495 13.753c3.088-3.589 10.084-10.598 13.044-10.749c1.83-.175-1.817 6.321-10.46 13.43m1.38-6.39l2.257 2.28M3 20.855c.71-2.507.262-1.275.504-4.162c.13-.428.389-1.754 2.01-2.415c1.842-.752 3.193.384 3.542.918c1.029 1.115 1.148 2.5 0 4.082S4.504 21.253 3 20.855"/>',

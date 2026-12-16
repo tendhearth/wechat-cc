@@ -202,7 +202,7 @@ type BootCore = Awaited<ReturnType<typeof bootCore>>
  */
 export function bootstrapModules(outer: { needs?: readonly string[]; lazy?: readonly string[]; deps: (ctx: ModuleCtx) => BootstrapDeps }): DaemonModule[] {
   // 只配了手时 yi 模块照旧不提供主脑。终端借用这只手的连接，重连也由它管。
-  let yiCli: Bootstrap['yiCli']
+  let yiClient: ReturnType<typeof createYiResilientHandClient> | undefined
   const base = (c: { get<T>(n: string): T }) => c.get<BootBase>('boot-base')
   const core = (c: { get<T>(n: string): T }) => c.get<BootCore>('boot-core')
   // 生产里(bootstrap/module.ts)外面这一层 needs internal-api;只有这一组的测试容器(buildBootstrap)里没有。
@@ -333,9 +333,8 @@ export function bootstrapModules(outer: { needs?: readonly string[]; lazy?: read
       dispatchDelegate: core(up).dispatchDelegate,
       stateDir: base(up).deps.stateDir,
       startRelayHandClient: opts => {
-        const client = createYiResilientHandClient(opts)
-        yiCli = client.hand.cli
-        return client
+        yiClient = createYiResilientHandClient(opts)
+        return yiClient
       },
     })),
     {
@@ -349,7 +348,7 @@ export function bootstrapModules(outer: { needs?: readonly string[]; lazy?: read
         a2a: ctx.maybe<A2aServerWiring>('a2a-server'),
         pairing: ctx.maybe<PairingEngine>('pairing') ?? undefined,
         yiHub: ctx.maybe<YiHub | undefined>('yi') ?? undefined,
-        yiCli,
+        yiClient,
       }),
     } satisfies DaemonModule<Bootstrap>,
   ]
@@ -362,7 +361,7 @@ function assemble(b: BootBase, c: BootCore, opt: {
   a2a: A2aServerWiring | null
   pairing: PairingEngine | undefined
   yiHub: YiHub | undefined
-  yiCli: Bootstrap['yiCli']
+  yiClient: ReturnType<typeof createYiResilientHandClient> | undefined
 }): Bootstrap {
   const a2aDeps = opt.a2a?.a2aDeps
   const marker = opt.selfRestart?.marker ?? null
@@ -390,7 +389,7 @@ function assemble(b: BootBase, c: BootCore, opt: {
     ...(a2aDeps ? { a2aDeps } : {}),
     a2aServer: opt.a2a?.a2aServer ?? null,
     yiHub: opt.yiHub,
-    ...(opt.yiCli ? { yiCli: opt.yiCli } : {}),
+    ...(opt.yiClient ? { yiCli: opt.yiClient.hand.cli, homeConnection: opt.yiClient.homeConnection } : {}),
     agentConfig: b.configuredAgent,
     sendAssistantText: c.sendAssistantText,
     selfId: b.selfId,

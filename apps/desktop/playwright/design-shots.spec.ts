@@ -2,11 +2,71 @@
 import {placeItem, placeRow, placeSession, routePlaces, routeRoster, rosterItem} from './roster-fixture'
 import { join } from 'node:path'
 import { test, expect, clickNav, clickRevealed } from './fixtures'
+import { REPORTS } from './reports'
 
 const OUT = process.env.WECHAT_CC_DESIGN_SHOTS
 // 面板 / 抽屉有滑入动画,等它停稳再拍,别拍到半路。
 const settle = (page: any) => page.waitForTimeout(700)
 test.skip(!OUT, 'set WECHAT_CC_DESIGN_SHOTS=<dir> to capture design screenshots')
+
+for (const scene of ['home', 'hand', 'hand-issue', 'hand-disconnected'] as const) {
+  test(`连接面板 · ${scene}`, async ({ page, shimUrl, shim }) => {
+    const hand = scene !== 'home'
+    const issue = scene === 'hand-issue'
+    const disconnected = scene === 'hand-disconnected'
+    const local = { id: 'home', label: hand ? '笔记本' : '台式机', online: true, since: null, version: null }
+    await page.setViewportSize({ width: 1200, height: 800 })
+    await shim.invoke('demo.seed', { daemonAlive: true, connections: {
+      generatedAt: Date.now(), sources: [], recent: [], outputs: [],
+      computers: hand ? [local] : [local, { ...local, id: 'hand:1', label: '笔记本' }],
+      ...(hand && !issue ? { homeConnection: disconnected ? 'disconnected' : 'connected' } : {}),
+      brain: { provider: 'claude', name: 'Claude', model: null },
+      capabilities: issue ? [{ id: 'terminal', name: '终端会话', state: 'needs_you', code: 'terminal.confirm', reason: '需要重新确认一次。' }] : [],
+    } })
+    const report = REPORTS.allGreen
+    await shim.invoke('mock.doctor', { report: hand ? {
+      ...report, hand: {}, checks: { ...report.checks, accounts: { ok: false, count: 0, items: [] } },
+    } : report })
+    try {
+      await routeRoster(page, [])
+      await routePlaces(page, issue ? [] : [placeItem('整理照片')])
+      await page.goto(shimUrl)
+      await expect(page.locator('html')).toHaveAttribute('data-mode', 'dashboard')
+      const status = page.locator('#desk-cc-situation')
+      await expect(status).toBeVisible()
+      await expect(status).toHaveText(issue ? '1 个连接问题要你看一下。' : '一件在做。')
+      const banner = page.locator('#hand-banner')
+      await expect(banner).toBeVisible({ visible: hand })
+      if (hand) {
+        const text = issue ? '家里的电脑' : disconnected ? '现在连不上家里的电脑' : '连着家里的电脑'
+        await expect(banner.locator('svg')).toHaveCount(2)
+        await expect(banner.locator('.hand-home')).toHaveText(text)
+        await expect(banner).toHaveAttribute('aria-label', `这台是 CC 的手，${text}`)
+      }
+      if (scene === 'hand') {
+        await settle(page)
+        await page.screenshot({ path: join(OUT!, 'desktop-hand.png') })
+      }
+      await page.locator('#desk-cc-status').click()
+      const panel = page.locator('#now-connections')
+      await expect(panel.locator('.nc-title')).toHaveText(hand ? '这台是 CC 的手' : 'CC 在家')
+      if (issue) await expect(panel.locator('.nc-status')).toBeHidden()
+      else await expect(panel.locator('.nc-status')).toHaveText(await status.innerText())
+      await expect(panel.locator('.nc-computer')).toHaveText(hand
+        ? ['这台笔记本', issue ? '家里的电脑' : disconnected ? '家里的电脑连不上' : '家里的电脑连着']
+        : ['家里的电脑台式机在线', '手笔记本在线'])
+      await expect(panel.locator('.nc-computer .dot.ok')).toHaveCount(!hand ? 2 : scene === 'hand' ? 1 : 0)
+      await expect(panel.locator('.nc-computer .dot.bad')).toHaveCount(disconnected ? 1 : 0)
+      await expect(panel.locator('.nc-brain')).toBeVisible()
+      if (issue) await expect(panel.locator('.nc-needs-you > summary')).toHaveText('1 个连接问题')
+      else await expect(panel.locator('.nc-needs-you')).toHaveCount(0)
+      await settle(page)
+      await page.screenshot({ path: join(OUT!, `desktop-connections-${scene}.png`) })
+    } finally {
+      await shim.invoke('mock.doctor')
+    }
+  })
+}
 
 async function boot(page: any, shimUrl: string) {
   await page.goto(shimUrl)

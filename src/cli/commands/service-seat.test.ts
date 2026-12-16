@@ -238,8 +238,8 @@ it.each(['doctor', 'service status'])('%s 只在目录不同的文字输出里�
 
 it('doctor 的 JSON 能认出手，不带出连接地址和密钥', async () => {
   const { doctorCmd } = await import('./doctor')
-  const report = async (yi_brain: unknown) => {
-    writeFileSync(join(root, 'agent-config.json'), JSON.stringify({ yi_brain }))
+  const report = async (yi_brain: unknown, a2a_agents?: unknown[]) => {
+    writeFileSync(join(root, 'agent-config.json'), JSON.stringify({ yi_brain, a2a_agents }))
     lines.length = 0
     await runCommand(doctorCmd, { rawArgs: ['--json'] })
     expect(lines[0]).not.toContain(brain.authToken)
@@ -248,4 +248,9 @@ it('doctor 的 JSON 能认出手，不带出连接地址和密钥', async () => 
   expect((await report(brain)).hand).toEqual({ brain: 'id' })
   expect((await report({ ...brain, relay: undefined, url: '直连' })).hand).toEqual({})
   expect((await report({})).hand).toBeUndefined()
+  const peer = { id: 'peer', name: '电脑', url: 'http://127.0.0.1/a2a', capabilities: [], inbound_api_key: brain.authToken, outbound_api_key: 'v'.repeat(16) }
+  expect((await report(undefined, [{ ...peer, may_exec: true }])).hand).toEqual({})
+  expect((await report(undefined, [{ ...peer, outbound_api_key: 'unused' }])).hand).toEqual({})
+  expect((await report(undefined, [peer])).hand).toBeUndefined()
+  expect((await report(undefined, [{ ...peer, capabilities: ['exec'] }])).hand).toBeUndefined()
 })

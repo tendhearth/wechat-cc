@@ -86,7 +86,7 @@ function recapSession(place) {
 
 /** @param {Place[]} places @param {{selected:string|null,stale:boolean,now:number,popover?:boolean,recapDates?:boolean}} o */
 export function renderPlacesHtml(places, { selected, stale, now, popover = true, recapDates = false }) {
-  const notice = stale ? '<p class="places-stale" role="status">家里的电脑暂时连不上,下面是上一次的样子</p>' : ''
+  const notice = stale ? '<p class="places-stale" role="status">暂时读不到任务列表，下面是上一次的样子</p>' : ''
   if (!places.length) return `${notice}<p class="places-empty">交代给 CC 的事，会按项目一行一行排在这里。</p>`
   const rows = places.map((p, i) => {
     const quiet = isQuiet(p, selected, now)
@@ -120,7 +120,7 @@ export function renderPlacesHtml(places, { selected, stale, now, popover = true,
  *   call: (method:any, path:string, body?:any, opts?:any) => Promise<any>,
  *   onSelect: (place: Place | null) => void,
  *   onOpen: (target: {kind:'matter'|'terminal', id:string, requestId?:string, recapPlaceKey?:string}) => unknown,
- *   onSituation?: (text:string, stale:boolean) => void,
+ *   onSituation?: (text:string, stale:boolean, idle:boolean) => void,
  *   onPlaceMap?: (enabled: boolean) => void,
  *   onPlaces?: (places: Place[]) => void,
  *   waitingRoot?: HTMLElement,
@@ -257,12 +257,16 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     reflectOverflow()
   }
 
+  const reportSituation = () => {
+    const waitingCount = places.reduce((sum, p) => sum + (p.waiting?.count ?? 0), 0)
+    const movingCount = places.filter(p => p.moving || p.status === 'working').length
+    const ready = !!version && !stale
+    onSituation?.(ready ? deskSituation(waitingCount, movingCount) : '', stale, ready && !waitingCount && !movingCount)
+  }
   const draw = () => {
     drawRows()
     drawWaiting()
-    const waitingCount = places.reduce((sum, p) => sum + (p.waiting?.count ?? 0), 0)
-    const movingCount = places.filter(p => p.moving || p.status === 'working').length
-    onSituation?.(version && !stale ? deskSituation(waitingCount, movingCount) : '', stale)
+    reportSituation()
     onCurrent?.(places.find(p => p.key === selected) ?? null)
   }
   const placeOf = (/** @type {Element|null} */ el) => places.find(p => p.key === el?.closest('[data-place-key]')?.getAttribute('data-place-key'))
@@ -383,9 +387,7 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     if (target.closest('[data-waiting-toggle]')) {
       waitingOpen = !waitingOpen
       drawWaiting()
-    const waitingCount = places.reduce((sum, p) => sum + (p.waiting?.count ?? 0), 0)
-    const movingCount = places.filter(p => p.moving || p.status === 'working').length
-    onSituation?.(version && !stale ? deskSituation(waitingCount, movingCount) : '', stale)
+      reportSituation()
       const toggle = waitingRoot?.querySelector('button[data-waiting-toggle]')
       if (toggle instanceof HTMLButtonElement) toggle.focus()
       return

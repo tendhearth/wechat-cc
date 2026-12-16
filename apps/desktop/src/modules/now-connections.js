@@ -1,5 +1,5 @@
 // @ts-check
-// now-connections.js — 「此刻」右上角状态行打开的「CC 的连接」浮层(spec 2026-10-01)。
+// now-connections.js — 左栏头像旁的「CC 的连接」浮层。
 // 数据来自 GET /v1/connections(admin 全量)。规则与手机 /connections 一致
 // (apps/app/src/view/connections.ts,那边是 TS + i18n,桌面不打包,所以在这里照抄成 JS + 中文):
 //   - headline 取最坏的状态;任何「不知道」都是灰,绝不默认绿;
@@ -15,12 +15,18 @@ import { HOOKS_RUN, makeHooksAction } from './terminal-hooks.js'
 import { V1, v1 } from '../daemon-client.js'
 import { usageWindowDisplay } from '../generated/subscription-usage-display.js'
 import { mountButlerStatus } from './butler-status.js'
+import { icon } from './icons.js'
+import { createAgentAvatars } from '../shared/agent-avatars.js'
+import { executorName } from './executor-names.js'
+
+const { agentAvatarHtml } = createAgentAvatars()
 
 /** @typedef {'ok'|'warn'|'bad'|'unknown'} Dot */
 /** @typedef {'ready'|'behind'|'not_loaded'|'unknown'} State */
 /** @typedef {{id:string,name:string,state:'ok'|'fallback'|'needs_you'|'off',code:string,reason:string,action?:{label:string,where:string,url?:string,run?:string}}} Capability */
 /** @typedef {{id:string,kind:string,name:string,label?:string,state:State,latestAt:number|null,syncedAt:number|null}} Source */
-/** @typedef {{brain?:import('@wechat-cc/protocol').ConnectionsT['brain'],generatedAt:number,sources:Source[],starting?:boolean,computers:Array<{id:string,label:string,online:boolean,since:number|null,version:string|null}>,recent:Array<{matterId:string,title:string,phase:string,at:number}>,outputs:Array<{matterId:string,name:string,mime:string,at:number}>,capabilities?:Capability[],subscriptionUsage?:import('@wechat-cc/protocol').ConnectionsT['subscriptionUsage']}} Connections */
+/** @typedef {import('@wechat-cc/protocol').ConnectionsT['homeConnection']} HomeConnection */
+/** @typedef {{homeConnection?:HomeConnection,brain?:import('@wechat-cc/protocol').ConnectionsT['brain'],generatedAt:number,sources:Source[],starting?:boolean,computers:Array<{id:string,label:string,online:boolean,since:number|null,version:string|null}>,recent:Array<{matterId:string,title:string,phase:string,at:number}>,outputs:Array<{matterId:string,name:string,mime:string,at:number}>,capabilities?:Capability[],subscriptionUsage?:import('@wechat-cc/protocol').ConnectionsT['subscriptionUsage']}} Connections */
 
 const STALE_AFTER_MS = 30_000
 /** @param {number} ms */
@@ -46,7 +52,7 @@ export function connectionsView(s, opts = {}) {
   })
   // 「CC 现在怎么样」(2026-10-06):能力四态 —— 要你动手的排第一,退路(凑合着用)其次,没开的不算问题。
   const capabilities = (s.capabilities ?? []).map(c => ({ id: c.id, needsYou: c.state === 'needs_you', name: c.name, dot: CAP_DOT[c.state] ?? /** @type {Dot} */ ('unknown'), label: c.reason, action: c.action && (c.state !== 'ok' || c.action.run === HOOKS_RUN) ? c.action : null }))
-  const needsYou = (s.capabilities ?? []).filter(c => c.state === 'needs_you').length
+  const needsYou = opts.stale ? 0 : capabilities.filter(c => c.needsYou).length
   const fallback = (s.capabilities ?? []).filter(c => c.state === 'fallback').length
   const offline = s.computers.filter(c => !c.online).length
   const worst = SEVERITY.find(d => sources.some(x => x.dot === d) || (d === 'bad' && offline > 0)) ?? 'unknown'
@@ -64,6 +70,8 @@ export function connectionsView(s, opts = {}) {
     detail: !c.online ? '不在线' : opts.stale ? '上次连上时在线' : c.since === null ? '在线' : `在线 · 自 ${shortDate(c.since)}`,
   }))
   const view = {
+    needsYou,
+    homeConnection: opts.stale && s.homeConnection ? /** @type {const} */ ('unknown') : s.homeConnection,
     headline: { dot: /** @type {Dot} */ (capWorst ?? worst), text },
     capabilities, sources, computers,
     recent: s.recent.map(r => ({ matterId: r.matterId, title: r.title, when: shortDate(r.at) })),
@@ -81,29 +89,36 @@ export function connectionsView(s, opts = {}) {
 }
 
 const REMOTE_PREFIX = 'hand:'
-/** @param {string} id 配对过的远程电脑(CC Hand)在 /v1/connections 里的 id 是 `hand:<编号>`;家里这台是 home。 */
+/** @param {string} id 配对过的手在 /v1/connections 里的 id 是 `hand:<编号>`。 */
 const isRemoteComputer = id => id.startsWith(REMOTE_PREFIX)
 
 /**
- * 概览里「电脑」那几行(PAI 多机,2026-12):
- *   - 只有一台(或没有)⇒ 和以前一模一样:「家里的电脑 · 名字 · 在线」,不加点;
- *   - 不止一台(家里这台 + 配对过的算力电脑 hand:<id>)⇒ 家里的排第一,每台各带一个在线 / 不在线的点,
- *     远程那几台标「算力电脑」,没起名字的照写编号。stale ⇒ 点变灰、状态只说「上次所知」(不冒充在线)。
+ * home 始终是提供快照的本机。手到家里的连接单独上报，不能从本机 online 推断。
  * @param {Array<{id:string,label:string,dot:Dot,detail:string}>} computers connectionsView 的 computers
- * @param {{stale?:boolean}} [opts]
+ * @param {{stale?:boolean,hand?:boolean,homeConnection?:HomeConnection}} [opts]
  * @returns {Array<{id:string,kind:string,name:string,state:string,dot:Dot|null,remote:boolean}>}
  */
 export function computerRows(computers, opts = {}) {
-  const multi = computers.length > 1
-  const ordered = multi ? [...computers.filter(c => !isRemoteComputer(c.id)), ...computers.filter(c => isRemoteComputer(c.id))] : computers
+  const local = computers.find(c => c.id === 'home')
+  if (opts.hand) {
+    const connection = opts.stale ? undefined : opts.homeConnection
+    const rows = local?.label?.trim() ? [{ id: local.id, kind: '这台', name: local.label, state: '', dot: null, remote: false }] : []
+    return [...rows, {
+      id: 'brain', kind: '家里的电脑', name: '', remote: true,
+      state: connection === 'connected' ? '连着' : connection === 'disconnected' ? '连不上' : '',
+      dot: connection === 'connected' ? 'ok' : connection === 'disconnected' ? 'bad' : null,
+    }]
+  }
+  const hands = computers.filter(c => isRemoteComputer(c.id))
+  const ordered = local ? [local, ...hands] : hands
   return ordered.map(c => {
-    const remote = multi && isRemoteComputer(c.id)
+    const remote = isRemoteComputer(c.id)
     return {
       id: c.id,
-      kind: remote ? '算力电脑' : '家里的电脑',
-      name: c.label || (isRemoteComputer(c.id) ? c.id.slice(REMOTE_PREFIX.length) : ''),
+      kind: remote ? '手' : '家里的电脑',
+      name: c.label || (remote ? c.id.slice(REMOTE_PREFIX.length) : ''),
       state: opts.stale ? '上次所知' : c.dot === 'ok' ? '在线' : '不在线',
-      dot: multi ? (opts.stale ? /** @type {Dot} */ ('unknown') : c.dot) : null,
+      dot: ordered.length > 1 ? (opts.stale ? 'unknown' : c.dot) : null,
       remote,
     }
   })
@@ -148,12 +163,23 @@ function disclosure(cls, label) {
   return details
 }
 
-/** @param {string} cls @param {string} label @param {string} text @param {HTMLElement} [action] */
-function overviewRow(cls, label, text, action) {
+/** @param {boolean} hand */
+export const connectionTitle = hand => hand ? '这台是 CC 的手' : 'CC 在家'
+
+/** @param {boolean} hand @param {number} size */
+function computerIcon(hand, size) {
+  const name = hand ? 'cc-hand' : 'cc-home'
+  return icon(name, { size, className: name })
+}
+
+/** @param {string} cls @param {string} label @param {string} glyph @param {string} text @param {HTMLElement} [action] */
+function overviewRow(cls, label, glyph, text, action) {
   const n = el('div', `nc-overview-row ${cls}`)
+  const mark = el('span', 'nc-icon')
+  mark.innerHTML = glyph
   const value = el('span', 'nc-value', text)
   value.title = text
-  n.append(el('span', 'nc-overview-label', label), value)
+  n.append(el('span', 'nc-overview-label', label), mark, value)
   if (action) n.append(action)
   return n
 }
@@ -177,11 +203,11 @@ function usageRow(usage, now) {
 }
 
 /**
- * @param {{host:HTMLElement, call:(method:'GET'|'POST', path:string, body?:Record<string, unknown>)=>Promise<unknown>, now?:()=>number, openUrl?:(url:string)=>void, openPlace?:(capabilityId:string, where:string)=>boolean, statusLine?:()=>string, openModel?:(provider:string)=>void, modelName?:(provider:string, model:string)=>string}} o
+ * @param {{host:HTMLElement, call:(method:'GET'|'POST', path:string, body?:Record<string, unknown>)=>Promise<unknown>, now?:()=>number, onSummary?:(needsYou:number, homeConnection:HomeConnection)=>void, openUrl?:(url:string)=>void, openPlace?:(capabilityId:string, where:string)=>boolean, openModel?:(provider:string,scope:'default'|'owner')=>void, modelName?:(provider:string, model:string)=>string}} o
  *   openPlace:能把人带到那个地方 ⇒ 带过去并返回 true;认不出 ⇒ false(这一行照旧只写提示)。
  */
-export function mountNowConnections({ host, call, now = () => Date.now(), openUrl, openPlace, statusLine, openModel, modelName }) {
-  // 「接上」/「修复」的确认状态放在浮层外面:30 秒一次的刷新整块重画,也不会把「确认中」冲掉。
+export function mountNowConnections({ host, call, now = () => Date.now(), onSummary, openUrl, openPlace, openModel, modelName }) {
+  // 「接上」/「修复」的确认状态放在浮层外面，定时刷新也不会把「确认中」冲掉。
   const hooks = makeHooksAction({ call, rerender: () => render(), onDone: () => { void refresh() } })
   const butlerHost = el('section')
   const butler = mountButlerStatus({ host: butlerHost, call })
@@ -194,11 +220,39 @@ export function mountNowConnections({ host, call, now = () => Date.now(), openUr
   const diagnostics = disclosure('nc-diagnostics', '连接详情')
   const diagnosticsBody = el('div', 'nc-diagnostics-body')
   diagnostics.append(diagnosticsBody)
+  const header = el('div', 'nc-header')
+  const mark = el('span', 'nc-icon')
+  const title = el('h2', 'nc-title')
+  const status = el('p', 'nc-status')
+  header.append(mark, title, status)
+  const facts = el('div', 'nc-facts')
+  const actions = el('div', 'nc-actions')
+  actions.append(checkup, diagnostics)
+  const float = host.querySelector('#companion-desktop-start')
+  if (float) actions.append(float)
+  host.replaceChildren(header, facts, actions)
+  let hand = false
+  /** @type {{provider:string,model?:string}|undefined} */ let localProvider
   /** @type {Connections|null} */ let data = null
   /** @type {number|null} */ let fetchedAt = null
   let failed = false
-  let aging = false // 浮层重新打开、上次拉取已超过 30 秒:新结果回来前只当「上次所知」
+  let aging = false
   let ticket = 0
+  let running = false
+  let lastCheckupAt = 0
+  /** @type {ReturnType<typeof setTimeout>|undefined} */ let timer
+  /** @type {ReturnType<typeof setTimeout>|undefined} */ let expiry
+
+  // 左栏收到任务更新就同步这句话。只有角色或本机默认模型变了才需要重画事实。
+  /** @param {{hand:boolean,text:string,provider?:{provider:string,model?:string,ok:boolean}}} next */
+  function setStatus(next) {
+    if (status.textContent !== next.text) status.textContent = next.text
+    const provider = next.hand && next.provider?.ok ? next.provider : undefined
+    if (hand === next.hand && localProvider?.provider === provider?.provider && localProvider?.model === provider?.model) return
+    hand = next.hand
+    localProvider = provider
+    render()
+  }
 
   function render() {
     const focused = document.activeElement
@@ -210,11 +264,11 @@ export function mountNowConnections({ host, call, now = () => Date.now(), openUr
     const v = data ? connectionsView(data, { stale }) : null
     const head = el('p', 'nc-headline')
     head.append(dot(v ? v.headline.dot : 'unknown'), el('span', 'nc-headline-text', v ? v.headline.text : '暂时不知道连接情况'))
-    const status = statusLine?.().replace(/。$/, '') || 'CC 的连接'
-    const atHome = el('h2', 'nc-title', status)
-    atHome.title = status
+    mark.innerHTML = computerIcon(hand, 20)
+    title.textContent = connectionTitle(hand)
     /** @type {HTMLElement[]} */
-    const parts = [atHome]
+    const parts = []
+    diagnostics.hidden = !v
     if (!v) parts.push(head)
     if (stale && fetchedAt !== null) {
       const d = new Date(fetchedAt)
@@ -222,20 +276,26 @@ export function mountNowConnections({ host, call, now = () => Date.now(), openUr
       parts.push(el('p', 'nc-stale', failed ? `现在读不到连接情况，下面是 ${hm} 时的情况` : `正在更新，下面是 ${hm} 时的情况`))
     }
     if (v) {
-      const needsYou = v.capabilities.some(x => x.needsYou) && !stale
       if (attentionLabel) attentionLabel.textContent = v.headline.text
-      if (needsYou) parts.push(needsAttention)
+      if (v.needsYou) parts.push(needsAttention)
       else if (host.contains(needsAttention) && needsAttention.hasAttribute('open')) diagnostics.setAttribute('open', '')
-      for (const computer of computerRows(v.computers, { stale })) {
-        const online = el('span', 'nc-detail', computer.state)
-        const line = overviewRow(computer.remote ? 'nc-computer nc-computer-remote' : 'nc-computer', computer.kind, computer.name, online)
-        if (computer.dot) {
-          line.dataset.computerId = computer.id
-          line.querySelector('.nc-value')?.before(dot(computer.dot))
-        }
-        parts.push(line)
-      }
-      const brain = data?.brain
+    }
+    const computers = computerRows(v?.computers ?? [], { stale, hand, homeConnection: v?.homeConnection })
+    for (const computer of computers) {
+      const line = overviewRow(computer.remote ? 'nc-computer nc-computer-remote' : 'nc-computer',
+        computer.kind, computerIcon(hand ? !computer.remote : computer.remote, 16), computer.name)
+      if (computer.dot) line.append(dot(computer.dot))
+      if (computer.state) line.append(el('span', 'nc-detail', computer.state))
+      if (computers.length > 1) line.dataset.computerId = computer.id
+      parts.push(line)
+    }
+    if (v) {
+      const { needsYou } = v
+      // 家里显示主人对话的模型。手上未指定执行者的委派优先用本机默认服务。
+      const owner = data?.brain
+      const brain = hand ? localProvider && {
+        ...localProvider, name: owner?.provider === localProvider.provider ? owner.name : executorName(localProvider.provider),
+      } : owner
       if (brain) {
         const model = stale ? '上次所知' : brain.model ? modelName?.(brain.provider, brain.model) ?? brain.model
           : brain.provider === 'claude' ? `${brain.name} 默认模型` : '型号待确认'
@@ -243,11 +303,10 @@ export function mountNowConnections({ host, call, now = () => Date.now(), openUr
         change.setAttribute('type', 'button')
         change.setAttribute('aria-label', '换模型')
         change.dataset.connectionFocus = 'model'
-        change.addEventListener('click', ev => { ev.stopPropagation(); openModel?.(brain.provider) })
-        parts.push(overviewRow('nc-brain', '大脑', brain.model || brain.provider !== 'claude' || stale ? `${brain.name} · ${model}` : model, openModel ? change : undefined))
+        change.addEventListener('click', ev => { ev.stopPropagation(); openModel?.(brain.provider, hand ? 'default' : 'owner') })
+        parts.push(overviewRow('nc-brain', '大脑', agentAvatarHtml(brain.provider, () => brain.name),
+          brain.model || brain.provider !== 'claude' || stale ? `${brain.name} · ${model}` : model, openModel ? change : undefined))
       }
-      parts.push(checkup)
-      parts.push(diagnostics)
       const diagnosticParts = needsYou ? [] : [head]
       /** @param {typeof v.capabilities[number]} x */
       const capabilityRow = x => {
@@ -279,17 +338,35 @@ export function mountNowConnections({ host, call, now = () => Date.now(), openUr
       if (v.outputs.length) diagnosticParts.push(section('成果', v.outputs.map(x => row('nc-output', null, x.name, x.when))))
       diagnosticsBody.replaceChildren(...diagnosticParts)
     }
-    host.replaceChildren(...parts)
+    facts.replaceChildren(...parts)
     if (focusKey && document.activeElement !== focused) {
       const control = [...host.querySelectorAll('[data-connection-focus], [data-checkup]')].find(node =>
         node instanceof HTMLElement && (node.dataset.connectionFocus ?? `checkup:${node.dataset.checkup}`) === focusKey)
       if (control instanceof HTMLElement) control.focus({ preventScroll: true })
       else if (focusKey === 'nc-needs-you') diagnostics.querySelector('summary')?.focus({ preventScroll: true })
+      else if (focusKey === 'model') checkup.querySelector('summary')?.focus({ preventScroll: true })
     }
+    return v
+  }
+
+  function update() {
+    const view = render()
+    onSummary?.(view?.needsYou ?? 0, view?.homeConnection)
+  }
+
+  function expire() {
+    if (failed || aging || fetchedAt === null) return
+    aging = true
+    update()
   }
 
   async function refresh(refreshUsage = false) {
-    void butler.refresh()
+    clearTimeout(timer)
+    if (refreshUsage || !running || (host.closest('details[open]') && now() - lastCheckupAt >= 30_000)) {
+      lastCheckupAt = now()
+      void butler.refresh()
+    }
+    if (fetchedAt !== null && now() - fetchedAt > STALE_AFTER_MS) expire()
     const mine = ++ticket
     try {
       const r = /** @type {Connections} */ (await v1(call, V1.connections.get, refreshUsage ? { query: { usage: 'refresh' } } : undefined))
@@ -303,15 +380,28 @@ export function mountNowConnections({ host, call, now = () => Date.now(), openUr
       if (mine !== ticket) return
       failed = true
     }
-    render()
+    clearTimeout(expiry)
+    if (running) {
+      // 从本次读取结束后再计时，避免定时读取覆盖打开面板时的额度刷新。
+      timer = setTimeout(() => { void refresh() }, STALE_AFTER_MS / 2)
+      if (!failed) expiry = setTimeout(expire, STALE_AFTER_MS)
+    }
+    update()
   }
 
-  /** 浮层打开时调:上次拉取超过 30 秒 ⇒ 先压灰再拉(终审 M2:别让上次的绿冒充现在)。 */
-  function open() {
-    if (data !== null && fetchedAt !== null && now() - fetchedAt > STALE_AFTER_MS) { aging = true; render() }
-    return refresh(true)
+  // 面板收起时，头像和横幅也需要这份数据。打开面板才主动刷新额度。
+  function start() {
+    if (running) return
+    running = true
+    void refresh()
+  }
+  function stop() {
+    running = false
+    clearTimeout(timer)
+    clearTimeout(expiry)
+    ++ticket
   }
 
   render()
-  return { refresh, open, destroy: () => butler.destroy() }
+  return { start, stop, refresh, open: () => refresh(true), setStatus, destroy() { stop(); butler.destroy() } }
 }

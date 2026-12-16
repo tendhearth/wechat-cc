@@ -1,10 +1,25 @@
 import { describe, expect, it, vi } from 'vitest'
+import { ConnectionsResponse } from '@wechat-cc/protocol/desktop-api'
 import { makeUsageMonitor, parseClaudeUsage, parseCodexRateLimits, type UsageSnapshot } from '../../domain/subscription-usage'
 import { connectionsRoutes } from './routes-connections'
 import { minTierFor } from './route-tiers'
 import type { InternalApiDeps } from './types'
 
 describe('GET /v1/connections', () => {
+  it('手到家里的三态是桌面可选字段，旧快照仍合法，手机响应不带', async () => {
+    const snap = { generatedAt: 1, sources: [], computers: [], recent: [], outputs: [] }
+    expect(ConnectionsResponse.parse(snap)).toEqual(snap)
+    expect(ConnectionsResponse.safeParse({ ...snap, homeConnection: true }).success).toBe(false)
+    for (const homeConnection of ['connected', 'disconnected', 'unknown'] as const) {
+      const data = { ...snap, homeConnection }
+      const route = connectionsRoutes({ stateDir: '.', daemonPid: 1, connections: () => data })['GET /v1/connections']!
+      const desktop = await route(new URLSearchParams(), undefined, { tier: 'admin', origin: 'operator' })
+      expect(ConnectionsResponse.parse(desktop.body)).toEqual(data)
+      const phone = await route(new URLSearchParams(), undefined, { tier: 'admin', origin: 'device' })
+      expect(phone.body).toEqual(snap)
+    }
+  })
+
   it('admin 档;带 detail 的全量;没接 503;抛 503(裁定 7)', async () => {
     expect(minTierFor('GET /v1/connections')).toBe('admin')
     const snap = { generatedAt: 1, sources: [{ id: 'wechat_history', detail: { dir: '/x' } }], computers: [], recent: [], outputs: [] }
