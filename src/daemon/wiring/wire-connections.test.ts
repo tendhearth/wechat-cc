@@ -5,8 +5,6 @@ import { join } from 'node:path'
 import { defaultCompanionConfig, saveCompanionConfig } from '../../lib/companion-config'
 import { wireConnections, type WireConnectionsDeps } from './wire-connections'
 
-vi.mock('../../lib/fs-access', () => ({ hasFullDiskAccess: () => null }))
-
 const dirs: string[] = []
 afterEach(() => dirs.splice(0).forEach(dir => rmSync(dir, { recursive: true, force: true })))
 
@@ -16,7 +14,7 @@ function fixture() {
   const outboundHealth = vi.fn(() => ({ state: 'unknown' }))
   const phoneDevices = vi.fn(() => 0)
   const read = (handOnly: boolean) => wireConnections({
-    stateDir, handOnly, phoneDevices, ownerChatId: () => null,
+    stateDir, handOnly, phoneDevices, ownerChatId: () => null, fullDiskAccess: () => null,
     ilink: { outboundHealth, sessionState: { listExpired: () => [] } } as unknown as WireConnectionsDeps['ilink'],
     boot: {
       registry: {

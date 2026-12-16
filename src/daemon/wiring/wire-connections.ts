@@ -22,6 +22,8 @@ import { ownerModeProvider, resolveOwnerSessionKey } from './owner-session-key'
 export interface WireConnectionsDeps {
   stateDir: string
   handOnly: boolean
+  /** 「完全磁盘访问」读到的结果;缺省去问系统(只在 macOS)。测试从这里给定值,不碰真实系统状态。 */
+  fullDiskAccess?: () => boolean | null
   boot: Bootstrap
   ilink: Pick<WechatLinkStatus, 'outboundHealth' | 'sessionState' | 'proactiveClosedSince'>
   ownerChatId(): string | null
@@ -72,7 +74,7 @@ const read = cacheConnections(() => buildConnections({
       ? agent.probeStatus() : undefined
     const outbound = d.handOnly ? null : ilink.outboundHealth()
     const guard = d.guardRuntime?.health()
-    const fda = process.platform === 'darwin' ? hasFullDiskAccess() : null
+    const fda = d.fullDiskAccess ? d.fullDiskAccess() : process.platform === 'darwin' ? hasFullDiskAccess() : null
     // 手也挂着定时器，但没有主人对话时 runMemoryNightly 会直接跳过。
     const companion = loadCompanionConfig(stateDir)
     const nightly = companion.memory_nightly_enabled && (!d.handOnly || ownerMemoryRoot(stateDir, companion.default_chat_id ?? ''))
