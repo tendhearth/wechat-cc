@@ -20,7 +20,7 @@ export function nowStatusLine(daemon, presence, situation, needsYou = 0) {
   if (situation?.stale) return { cls: /** @type {'unknown'} */ ('unknown'), text: '暂时读不到任务列表' }
   // 面板标题下面紧跟着连接问题的入口，不重复报数。
   const issuesOnly = situation?.idle && needsYou > 0
-  const text = issuesOnly ? `${needsYou} 个连接问题要你看一下。` : situation?.text || '运行中'
+  const text = issuesOnly ? `有 ${needsYou} 个连接问题。` : situation?.text || '运行中'
   if (warning) return { cls: /** @type {'warn'} */ ('warn'), text: warning, railText: text, panelText: issuesOnly ? '' : text }
   return { cls: /** @type {'ok'} */ ('ok'), text, ...(issuesOnly ? { panelText: '' } : {}) }
 }

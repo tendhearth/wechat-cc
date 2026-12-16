@@ -34,7 +34,7 @@ for (const scene of ['home', 'hand', 'hand-issue', 'hand-disconnected'] as const
       await expect(page.locator('html')).toHaveAttribute('data-mode', 'dashboard')
       const status = page.locator('#desk-cc-situation')
       await expect(status).toBeVisible()
-      await expect(status).toHaveText(issue ? '1 个连接问题要你看一下。' : '一件在做。')
+      await expect(status).toHaveText(issue ? '有 1 个连接问题。' : '一件在做。')
       const banner = page.locator('#hand-banner')
       await expect(banner).toBeVisible({ visible: hand })
       if (hand) {
