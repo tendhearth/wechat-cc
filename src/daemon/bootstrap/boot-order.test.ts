@@ -51,7 +51,7 @@ describe('buildBootstrap boot order', () => {
     try {
       const boot = mods.provided<Bootstrap>('bootstrap')!
       expect(hub.isConnected('home')).toBe(true)
-      const read = wireConnections({ stateDir, boot, ilink: ilinkStub() as any, ownerChatId: () => null, phoneDevices: () => 0 })
+      const read = wireConnections({ stateDir, boot, ilink: ilinkStub() as any, ownerChatId: () => null, phoneDevices: () => 0, handOnly: false, fullDiskAccess: () => null })
       const connected = read()
       expect(connected.homeConnection).toBe('connected')
       boot.yiCli?.event({ source: 'claude', session_id: 's', cwd: '/work', kind: 'prompt' })
