@@ -6,6 +6,7 @@
  *  - `reply-handler.ts`:微信「终端 / 看 码 / @码 / y 码」和「接着跑」的 core;`terminal-say.ts`:CC 代主人说一句、等回话;
  *  - `live-window.ts`:开在电脑窗口里的 Claude 会话(话送进窗口,不另起 resume);`phone-actions.ts`:手机拍板 / 说一句;
  *  - `app-push.ts`:终端会话的事推到手机 App;`brain-forward.ts` / `remote-reply.ts`:这边 / 那边(手把事转给脑、脑把「看 / 说」派给手);
+ *  - `follow-hand.ts` / `follow-home.ts`:主人自己的电脑之间,会话跟到家里(这边送 / 家里收);
  *  - `hooks.ts`:接上 / 撤掉终端里的 hooks(只在主人点了确认时写);`today.ts`:「今天」一眼看完的两路来源;
  *  - `routes.ts`:`/v1/cli/event|permission|sessions|say|hooks/*`、`/v1/overseer/today`(路由表标了 module: 'terminal');
  *  - 这个文件:模块清单。它要的东西(`WireTerminalDeps`)由同目录的 `module.ts`(接进 daemon 的那一份)从上游模块里填。
@@ -19,6 +20,8 @@
  */
 import type { DaemonModule, ModuleCtx } from '../../daemon/modules/container'
 import type { InternalApiLifecycle } from '../../daemon/internal-api/lifecycle'
+import { FOLLOW_SWEEP_MS } from './follow-hand'
+export { folderFacts, keepFolder } from './keeps-local'
 import { wireTerminal, type WireTerminalDeps } from './wire'
 import { terminalRoutes } from './routes'
 
@@ -43,6 +46,7 @@ export function terminalFeature(o: { needs: readonly string[]; lazy?: readonly s
     init(ctx) {
       const terminal = wireTerminal(o.deps(ctx))
       ctx.get<InternalApiLifecycle>('internal-api').mount('terminal', terminalRoutes({...terminal.routes,participation:terminal.participation(ctx.get<InternalApiLifecycle>('internal-api'))}))
+      if (terminal.followSweep) ctx.interval('follow-home', FOLLOW_SWEEP_MS, terminal.followSweep)
       ctx.onStart('presession-scan', () => { void terminal.scanPresessions() })
       return terminal
     },

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openTestDb } from '../../lib/db'
 import { makeThreadsStore } from '../../lib/threads-store'
@@ -243,4 +243,53 @@ it('owner maps topic names and recalls chat despite a deleted-matter work entry'
     const get = makeProjectMemory({ db, config: () => ({ enabled: true, owner: 'owner' }), identity: async () => repo, log: () => {} })
     expect(await get({ source: 'codex', session_id: 'owner-project', cwd: repo.roots[0]! })).toMatchObject({ reason: 'name', context: expect.stringContaining('主人决定保留离线模式') })
   } finally { db.close() }
+})
+
+describe('同一个仓库在两台电脑上', () => {
+  const laptop = '/.cc-computers/repo/github.com/me/garden'
+  async function fixture() {
+    const d = mkdtempSync(join(homedir(), '.cc-project-memory-')); dirs.push(d)
+    const clone = (name: string, url: string) => {
+      mkdirSync(join(d, name, '.git'), { recursive: true })
+      writeFileSync(join(d, name, '.git', 'config'), `[remote "origin"]\n url = ${url}\n`)
+      return realpathSync.native(join(d, name))
+    }
+    const db = openTestDb(), threads = makeThreadsStore(db), matters = makeMatterStore(db), log = makeMatterLog(db)
+    const id = await threads.create({ chatId: 'owner', title: '种花的事', private: false, summary: '', facets: [], tags: [], episodes: [] })
+    const work = async (cwd: string, hand?: string) => {
+      const m = matters.create({ kind: 'terminal', title: 'x', projectPath: cwd, origin: 'cli' })
+      matters.bind(m.id, 'cli', m.id)
+      if (hand) db.query('INSERT INTO followed_matters VALUES(?,?,?)').run(m.id, hand, '笔记本')
+      log.startTurn({ matterId: m.id, executor: 'claude', policy: { cwd, ...(hand ? { originAgent: hand, machine: '笔记本' } : {}) } })
+      await threads.addEntry({ threadId: id, kind: 'decision', line: '定了', source: 'work', matterId: m.id })
+    }
+    const resolver = () => makeProjectTopicResolver(db, 'owner', [{ ...topic(id, '种花的事', []), entries: [] }])
+    return { db, clone, id, work, resolver }
+  }
+  it('笔记本上的事认得出家里的克隆,反过来也一样;别的仓库不认', async () => {
+    const f = await fixture()
+    try {
+      const here = f.clone('local-name', 'git@github.com:Me/Garden.git'), other = f.clone('other', 'git@github.com:you/garden.git')
+      await f.work(laptop, 'laptop')
+      expect(await f.resolver()(here)).toMatchObject({ topicId: f.id, reason: 'history' })
+      expect(await f.resolver()(other)).toMatchObject({ topicId: null })
+    } finally { f.db.close() }
+    const g = await fixture()
+    try {
+      await g.work(g.clone('local-name', 'https://github.com/me/garden'))
+      expect(await g.resolver()(laptop)).toMatchObject({ topicId: g.id, reason: 'history' })
+      expect(await g.resolver()('/.cc-computers/repo/github.com/you/garden')).toMatchObject({ topicId: null })
+    } finally { g.db.close() }
+  })
+  it('不是同步写进来的那台的事,不能当证据', async () => {
+    const f = await fixture()
+    try {
+      const here = f.clone('local-name', 'git@github.com:me/garden.git')
+      await f.work(laptop, 'laptop')
+      f.db.query('DELETE FROM followed_matters').run()
+      expect(await f.resolver()(here)).toMatchObject({ topicId: null })
+      f.db.query("INSERT INTO followed_matters SELECT id,'someone-else','x' FROM matters").run()
+      expect(await f.resolver()(here)).toMatchObject({ topicId: null })
+    } finally { f.db.close() }
+  })
 })

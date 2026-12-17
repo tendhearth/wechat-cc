@@ -10,6 +10,7 @@ import type { A2AClient } from '../../ports/a2a'
 import type { YiCliClient } from '../../app/yi-hand'
 import { CliEventResponse, CliPermissionOpenResponse, CliPermissionStatusResponse } from '@wechat-cc/protocol/desktop-api'
 import type { CliEvent, CliEventAction } from '../../app/cli-events'
+import { redactSecrets } from '../../domain/cli-transcript'
 import { PRESENT_IDLE_S, formatCliHeader, stripMarkdown, summarizeOneLine } from '../../app/cli-events'
 import { CLI_PERMISSION_WAIT_MS, type CliPermissionRequest, type CliPermissionOpen, type CliPermissionStatus } from '../../app/cli-permission-relay'
 
@@ -26,6 +27,8 @@ interface LocalDeps {
   onSettled?: (sessionId: string, status: CliPermissionStatus) => void
   notifyDesktop?: (title: string, body: string) => Promise<boolean>
   projectName: (cwd: string) => string
+  /** 主人说「只留在这台」的项目:停下的通知和权限请求也不出这台电脑。查不出来 ⇒ 当是。没有这种项目时当场回 false。 */
+  keepsLocal?: (cwd: string) => boolean | Promise<boolean>
   log: (tag: string, line: string) => void
 }
 
@@ -98,6 +101,9 @@ export function makeBrainForwarder(deps: BrainForwarderDeps): BrainForwarder {
     remoteHashes.delete(hash)
     deps.onSettled?.(entry.sessionId, status)
   }
+  const stays = (cwd: string): boolean | Promise<boolean> => {
+    try { const kept = deps.keepsLocal?.(cwd) ?? false; return typeof kept === 'boolean' ? kept : kept.catch(() => true) } catch { return true }
+  }
   const a2a = 'registry' in deps ? a2aTransport(deps) : null
   const transport: BrainTransport | null = 'relay' in deps ? deps.relay : a2a
   return {
@@ -112,11 +118,21 @@ export function makeBrainForwarder(deps: BrainForwarderDeps): BrainForwarder {
         deps.log('CLI_FORWARD', `主人在这台电脑前，${ev.session_id.slice(0, 6)} 完成了，${ok ? '已在桌面提醒' : '跳过提醒'}`)
         return 'noop'
       }
-      return (await transport.event(ev)) ?? 'noop'
+      // 人在这台前,批准在终端里点:那条「等你批准」带着命令原文,没有理由送出去。
+      if (ev.kind === 'permission' && typeof ev.idle_s === 'number' && ev.idle_s < PRESENT_IDLE_S) return 'noop'
+      const kept = stays(ev.cwd)
+      if (kept && await kept) return 'noop'
+      // 记录文件在这台电脑上,那边打不开,不用说在哪
+      const { transcript_path: _here, ...rest } = ev
+      // 说不清人在不在:只说要用哪个工具
+      if (rest.kind === 'permission' && typeof rest.idle_s !== 'number' && rest.text) rest.text = rest.text.split(':')[0]!
+      return (await transport.event(rest.text ? { ...rest, text: redactSecrets(rest.text) } : rest)) ?? 'noop'
     },
     async permissionOpen(req) {
       if (!transport?.ready()) return null
       if (typeof req.idle_s === 'number' && req.idle_s < PRESENT_IDLE_S) return { status: 'owner_present' }
+      const kept = stays(req.cwd)
+      if (kept && await kept) return null
       // 钩子只给登记五秒，留一秒给本机接手。
       const ms = Math.min(4000, (req.deadline_at ?? Infinity) - Date.now())
       if (ms <= 0) return null

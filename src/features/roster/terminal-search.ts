@@ -2,7 +2,7 @@ import { basename } from 'node:path'
 import type { Db } from '../../lib/db'
 import { isScratchMatter, temporary } from '../../lib/topic-provenance'
 import { placeKey } from './places-reader'
-import { makeProjectRoot, SCRATCH_PREFIX } from './project-root'
+import { localRootOf, makeProjectRoot, makeRepoOf, SCRATCH_PREFIX } from './project-root'
 
 export const TERMINAL_SEARCH_SCAN_LIMIT = 20_000
 export const TERMINAL_SEARCH_DEFAULT_LIMIT = 20
@@ -10,6 +10,7 @@ export const TERMINAL_SEARCH_MAX_LIMIT = 50
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 const projectRoot = makeProjectRoot()
+const repoOf = makeRepoOf()
 
 /** Offsets are UTF-16 for String.slice. Both edges of the highlight and excerpt are grapheme boundaries. */
 function excerpt(text: string, start: number, length: number) {
@@ -36,6 +37,7 @@ interface Session {
   source: string
   machine: string | null
   origin: string | null
+  followed: string | null
   title: string
   path: string | null
 }
@@ -49,6 +51,7 @@ export function searchTerminalSpeech(db: Db, owner: string | null, machine: stri
   )
   const session = db.query<Session, [string, string | null]>(`
     SELECT c.session_id AS sessionId, c.cwd, c.source, c.machine, c.origin_agent AS origin,
+           (SELECT hand_id FROM followed_matters WHERE matter_id=m.id) AS followed,
            m.title, m.project_path AS path
     FROM matters m JOIN matter_bindings b ON b.matter_id=m.id AND b.surface='cli'
     JOIN cli_sessions c ON c.session_id=b.surface_key
@@ -56,6 +59,7 @@ export function searchTerminalSpeech(db: Db, owner: string | null, machine: stri
       AND m.archived_at IS NULL AND (m.owner_chat_id=? OR m.owner_chat_id IS NULL)
     ORDER BY b.last_seen_at DESC, c.session_id LIMIT 1
   `)
+  const placeRoots = () => db.query<{ root: string }, []>('SELECT root FROM places ORDER BY position, key').all().map(r => r.root)
   const found = new Map<string, (Pick<Session, 'sessionId' | 'source'> & { placeKey: string; project: string }) | null>()
   const counts = new Map<string, number>()
   const hits = []
@@ -72,8 +76,9 @@ export function searchTerminalSpeech(db: Db, owner: string | null, machine: stri
     let details: NonNullable<typeof known> | null | undefined = known
     if (!details) {
       const row = session.get(step.matter_id, owner)
-      const path = row && !row.origin && (!row.machine || row.machine === machine) &&
-        !isScratchMatter(row.title, row.path) && !temporary(row.cwd) ? root(row.cwd) : null
+      const ours = row && (row.followed ? row.origin === row.followed : !row.origin && (!row.machine || row.machine === machine))
+      const own = row && ours && !isScratchMatter(row.title, row.path) && !temporary(row.cwd) ? root(row.cwd) : null
+      const path = own && row?.followed ? localRootOf(own, placeRoots(), repoOf) : own
       details = row && path && !path.startsWith(SCRATCH_PREFIX) && !temporary(path)
         ? { sessionId: row.sessionId, source: row.source, placeKey: placeKey(path), project: basename(path) || path }
         : null

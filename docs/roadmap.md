@@ -138,6 +138,8 @@
 |---|---|---|
 | Codex 0.178.0 的 hook 信任认得出了:规则和 0.177.4 相同,多出的可选项 `includeWorkspaceRoots` 只有设成 `true` 才算进哈希 | #1243 | 1.8.18 发版当天 Codex 自己升到 0.178.0,刚修好的那台手又成了灰点「不确定」。用那台的真实文件只读复算:0.178.0 下五条记录对得上。为什么不拿旧规则猜新版本、以及要摆脱逐版本追该怎么做,见 [codex-hook-trust.md](reference/codex-hook-trust.md) |
 
+| **主人自己另一台电脑上的终端会话跟到家里**,进同一套记忆;有远端仓库的项目跨电脑认成同一个。默认关,在家里那台用 `hand mine <id>` 打开;项目可以用 `hand keep-local` 设成只留在那台 | #1245 | [一个 CC,几台电脑](superpowers/specs/2026-12-17-one-cc-many-computers-design.md)第 1 步,和设计稿的出入见它的 §13。只有命令行开关,界面上还没有 |
+
 ## 1.8.17 之后、已随 1.8.18 发出的(2026-12-16)
 
 **desktop v1.8.18**([发版说明](releases/desktop-v1.8.18.md))已发。#1241 做发版准备,#1242 从 dev squash 合进 master。`latest.json` 已指向 1.8.18。主脑用 `self ship-to` 从 `b8135639b` 换到这一版,那台接成手的 MacBook 装了发行包。
@@ -465,7 +467,8 @@ CC 要取代的是 **Paseo / Orca 这一层**(agent 之上的编排 + 多端),�
 - ~~**纯 JS 的锚定文件访问**(评审 #3)—— 去 ffi 之后没有 `openat`,逐级 lstat 是多个时刻的观察;两条路(写清威胁模型 + 目录替换回归测试,或 macOS/Linux 恢复原生 openat),安全边界取舍等 owner。~~ **2026-10-01 owner 选 (a)**:保留纯 JS,威胁模型写进 [reference/workbench-file-guard.md](reference/workbench-file-guard.md)(防失误与项目内路径把戏,不防并发换目录的恶意本机进程),`anchored-fs.threat-model.test.ts` 钉住;顺手修了附件落盘从深层路径开文件、`mkdirAnchored` 逐级只 lstat 叶子两个洞。
 - ~~**给另一台机器上的主脑更新做成一条命令**(2026-12-13 记)—— 主脑 12-07 搬到 `homes-mac-mini` 后,`self ship` 更新不到它;现在是整合者在有证书的机器上手工打包、签名、传过去、换包,没有部署锁、健康门和自动回滚,`.prev` 还放在 `/tmp`。手工步骤和这条命令至少要有什么,见 deploy.md。~~ **2026-12-13 当天做成 `self ship-to <主机>`(#1208)**:在有证书的机器上签好整包,传到主脑旁边的暂存目录,用暂存包自己的 CLI 验完再换;部署锁、事务记录、交办任务门和健康门都带过去了,红了自动换回,`.prev` 留在 `/Applications` 旁边。演练(`--dry-run`)对 `homes-mac-mini` 全程通过。用法和它没有的东西(自检、soak、网络守护)见 [deploy.md](maintainer/deploy.md#主脑在另一台机器上2026-12-07-起)。**第一次真换 12-13 当天做了**(主人说不用等他在场):`homes-mac-mini` 从 `303ccdac0` 换到 `7e1fb7de9`,健康门绿,事后核对的项目记在 deploy.md 同一节。
 - ~~**两条 App 流程在 xgz-mini 上是红的**(`demo-walkthrough`、`pair-invalid`,2026-12-13 记)—— CI 不跑 Maestro,上一次全套是 11-06,不知道哪天坏的;修好前 `app-maestro all` 退出码一直是 1,新的回归会被盖住。~~ **2026-12-13 当天修好**:两条都是流程自己的问题(选项展开在屏幕外没滚;收键盘的手势点到了屏幕正中的扫码按钮),产品代码没动,在 xgz-mini 上各跑两遍都过。**没变的是 CI 仍不跑 Maestro**,流程再坏还是要等下一次有人跑全套才知道。
-- **工位下一步**(2026-12-15)—— [工位设计](superpowers/specs/2026-12-15-seat-design.md)第 1、2 步已随 1.8.17 发布。接下来是 §6 记忆跟着人走、§7 手上的桌面能看到主脑。这两步只定了方向。
+- **工位下一步**(2026-12-15)—— [工位设计](superpowers/specs/2026-12-15-seat-design.md)第 1、2 步已随 1.8.17 发布。§6、§7 已由下一条取代。
+- **一个 CC,几台电脑**(2026-12-17)—— [设计稿](superpowers/specs/2026-12-17-one-cc-many-computers-design.md) §10 分五步。第 1 步(会话跟到家里)写了代码。1b 是补 12-07 到 12-15 之间没送到家里的会话,**要在 2027-01-02 前做**(Claude Code 的会话记录默认约 30 天后清理),先列清单给主人点头。再往后是手上新开的会话知道项目近况、手上的桌面就是同一个 CC。
 - **装着公证发行版的机器上跑 `self deploy` 仍可能弹系统确认框**(2026-12-15)。#1237 只改了 `self ship-to`。在这样的机器上跑 `self deploy` 前要先修,见[部署手册](maintainer/deploy.md#现在怎么更新self-ship-to2026-12-13-起)。
 - **`cc-asset-kit` 在慢的 macOS runner 上超时**(2026-12-15)。#1235 第一轮合并队列超时,重排后绿。没改用例、没登记成 flake。在 macOS 上再红一次就该处理,可以缓存解码结果或登记,见 [ci-and-flakes.md](maintainer/ci-and-flakes.md)。
 - **小岛:登录后自动出现**(设计稿第 5 步,2026-12-14 记)—— 现在小岛随桌面 app 活着,app 没开它就没有。要做的是桌面 app 登录后自己起来、而且不弹主窗口;登记登录项时系统会通知一次,要在真机上登出登入验。

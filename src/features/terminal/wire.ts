@@ -59,6 +59,12 @@ import type { Bootstrap } from '../../daemon/bootstrap/index'
 import type { NetworkGate } from '../../lib/network-gate'
 import { makeProjectMemory, type ProjectMemoryRequest } from './project-memory'
 import { makeTerminalFocus } from './focus'
+import { makeFollowHome } from './follow-home'
+import { makeFollowHand } from './follow-hand'
+import { makeHoldOf, makeLookAt } from './keeps-local'
+import { makeKeptLocal } from '../../adapters/store/kept-local'
+import { makeOwnComputers } from '../../adapters/store/own-computers'
+import { loadAgentConfig } from '../../lib/agent-config'
 import { islandRow, makeSessionTopic } from './session-topic'
 import { matterFeed } from '../../adapters/store/matter-feed'
 import { onWriteHint } from '../../lib/write-hints'
@@ -122,6 +128,13 @@ export function wireTerminal(d: WireTerminalDeps) {
   let lookupSession: (id: string) => CliSessionInfo | null = () => null
   const turnsWithSteps = withTranscriptSteps({ turns: terminalTurns, steps: terminalSteps, localMachine: osHostname(), lookup: (id) => lookupSession(id), log: (l) => log('CLI_TURNS', l) })
   const cliSessionStore = makeCliSessionStore(db)
+  const follow = makeFollowHome({ db, own: makeOwnComputers(db), sessions: cliSessionStore, credential: (id) => {
+    const hand = loadAgentConfig(stateDir).yi_hands?.find(h => h.handId === id)
+    return hand ? { token: hand.authToken, name: hand.name?.trim() || id } : null
+  }, known: (id) => {
+    const cfg = loadAgentConfig(stateDir)
+    return !!cfg.yi_hands?.some(h => h.handId === id) || !!cfg.a2a_agents?.some(a => a.id === id)
+  } })
   const terminalFocus = makeTerminalFocus({
     lookup: id => db.query<
       Pick<NonNullable<ReturnType<typeof readCliSession>>, 'machine' | 'cwd' | 'terminal_json' | 'origin_agent'>, [string]
@@ -212,7 +225,8 @@ export function wireTerminal(d: WireTerminalDeps) {
     presence: (s, idle) => cliEvents.presence(s, idle),
     projectName: makeProjectNamer(() => d.projects.list()),
     onRelayed: (s) => cliEvents.notePermissionRelay(s),
-    onAsked: (req) => cliEvents.permissionAsked(req),
+    // 卡片和放行规则照用那台电脑报来的路径;落进登记处和那件事的换成家里的说法
+    onAsked: (req) => { const shown = follow.relabel(req); if (shown) cliEvents.permissionAsked(shown) },
     onExpired: () => ilink.sweepPendingPermissions(),
     onRuleAdded: (sessionId, line) => {
       const matter = matterStore.findBySurface('cli', sessionId)
@@ -237,14 +251,23 @@ export function wireTerminal(d: WireTerminalDeps) {
   const a2a = boot.a2aDeps
   const callback = a2a ? { registry: a2a.registry, client: a2a.client, selfId: boot.selfId } : null
   const transport = boot.agentConfig?.yi_brain ? { ...callback, relay: boot.yiCli ?? null } : callback
+  const look = makeLookAt(), holdOf = makeHoldOf(makeKeptLocal(db), look)
   const forwarder = transport ? makeBrainForwarder({
     ...transport,
+    keepsLocal: (cwd) => { const hold = holdOf(cwd); return hold instanceof Promise ? hold.then(h => !!h?.active) : !!hold?.active },
     onSettled: (id, status) => cliEvents.permissionSettled(id, status),
     notifyDesktop: (t, b) => notifyDesktop(t, b),
     projectName: makeProjectNamer(() => d.projects.list()),
     log: (t, l) => log(t, l),
   }) : null
   if (forwarder) own('cli-forward', () => forwarder.dispose())
+  // 主人自己的电脑:会话跟到家里。家里没点头就一条不送(follow-hand.ts)。
+  let followSweep: (() => Promise<void>) | null = null
+  if (boot.agentConfig?.yi_brain && boot.yiCli) {
+    const followHand = makeFollowHand({ db, client: boot.yiCli, machine: osHostname(), holdOf, look, log: l => log('FOLLOW', l) })
+    own('follow-hand', () => followHand.dispose())
+    followSweep = followHand.flush
+  }
   // 登记处列表 + 等批准那一项在微信里怎么回(中继开的 5 位码与卡片上的两位数码)。微信「终端」、
   // GET /v1/cli/sessions(桌面「此刻」、CC 的只读工具 terminal_sessions)都读这一份。
   const cliSessionViews = (opts?: import('../../ports/cli-session').CliSessionListOptions) =>
@@ -361,13 +384,14 @@ export function wireTerminal(d: WireTerminalDeps) {
   // 登记处按会话号存，同号的另一只手不能换掉卡片内容或收掉原来的卡。
   const accepts = (agent: Origin, sessionId: string) => {
     const row = cliSessionStore.get(sessionId)
-    return !row || row.origin_agent === agent.id
+    return row ? row.origin_agent === agent.id : follow.ownsUnregistered(agent.id, sessionId)
   }
   const incoming = (via: 'yi' | 'a2a') => ({
     onEvent: async (agent: Origin, raw: unknown) => {
       const parsed = CliEventRequest.safeParse(raw)
       if (!parsed.success || !accepts(agent, parsed.data.session_id)) return { ok: false, error: 'invalid_body' }
-      const ev: CliEvent = { ...parsed.data, origin_agent: agent.id, machine: parsed.data.machine || agent.name }
+      const ev: CliEvent | null = follow.relabel<CliEvent>({ ...parsed.data, origin_agent: agent.id, machine: parsed.data.machine || agent.name })
+      if (!ev) return { ok: false, error: 'invalid_body' }
       if (ev.kind === 'stop' || ev.kind === 'prompt' || ev.kind === 'session_end') {
         cliPermissions.expireSession(ev.session_id, `${via}:${agent.id}`)
       }
@@ -378,7 +402,9 @@ export function wireTerminal(d: WireTerminalDeps) {
       if (!parsed.success || !accepts(agent, parsed.data.session_id)) return { error: 'invalid_body' }
       const req: CliPermissionRequestT = { ...parsed.data, origin_agent: agent.id, machine: parsed.data.machine || agent.name }
       // 判在场要等一下。先登记来源，即使没带终端位置，同时到的另一只手也不能抢同一个会话号。
-      cliSessionStore.touch(req, Date.now())
+      const shown = follow.relabel(req)
+      if (!shown) return { error: 'invalid_body' }
+      cliSessionStore.touch(shown, Date.now())
       return cliPermissions.open(req, { forwarded: true, owner: `${via}:${agent.id}` })
     },
     onPermissionWait: async (agent: Origin, hash: string, waitMs: number) =>
@@ -392,6 +418,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   const origin = (id: string) => ({ id, name: boot.agentConfig?.yi_hands?.find(h => h.handId === id)?.name || id })
   boot.yiHub?.setCliHandlers({
     onEvent: (id, raw) => fromHand.onEvent(origin(id), raw),
+    onSync: async (id, raw) => follow.apply(id, raw),
     async onPermission(id, raw) {
       if (!raw || typeof raw !== 'object' || !('hash' in raw)) return fromHand.onPermissionOpen(origin(id), raw)
       const poll = CliPermissionPoll.safeParse(raw)
@@ -492,6 +519,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   own('terminal-session-topic', () => { for (const off of topicOffs) off(); sessionTopic.dispose() })
   const routes: TerminalRoutesDeps = { sessionTopic, scanPresessions, projectMemory: sessionStart, terminalFocus, cliEvents: cliEventsRoute, cliPermissions: cliPermissionsRoute, terminalSay: terminalSayRoute, cliHooks: terminalHooks, overseerToday, phoneSessions, ownerActions:phoneActions, recap: id => d.places?.()?.recap?.(id) }
   return {
+    followSweep,
     cliEvents, cliPermissions, replyCore, permissionDecisions, permissionGate, cliSessionViews, terminalSay,
     participationConflict:(path:string)=>participations.conflicts(path),
     legacyClaims, executionConflict, reserveExecution, liveWindow, startCwd, overseerToday, terminalHooks,

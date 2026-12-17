@@ -49,6 +49,13 @@ describe('地方:读', () => {
     expect(out.version).toMatch(/^[a-f0-9]{16}$/)
   })
 
+  it('笔记本上的同一个仓库并进家里那一行;家里没有的自己一行,只露出名字', () => {
+    const there = (id: string, repo: string) => ({ session_id: id, code: id, source: 'claude', status: 'running', project: `/.cc-computers/repo/github.com/me/${repo}`,
+      last_summary: '在写', last_event_at: NOW, pending: null, machine: '笔记本', origin_agent: 'laptop' })
+    const { reader } = setup([m('aaaa0001')], [there('s-rici', 'rici'), there('s-melon', 'melon')], undefined, { repoOf: r => r === '/w/rici' ? 'github.com/me/rici' : null })
+    expect(Object.fromEntries(reader.read('operator').places.map(p => [p.name, [...p.matterIds, ...p.sessionIds]]))).toEqual({ rici: ['aaaa0001', 's-rici'], melon: ['s-melon'] })
+  })
+
   it('往回看 30 天:3 天前做完的还在那一行上,40 天前的不读', () => {
     const { reader } = setup([m('bbbb0001', { state: 'done', updatedAt: NOW - 3 * DAY }), m('bbbb0002', { state: 'done', projectPath: '/w/old', updatedAt: NOW - 40 * DAY })])
     expect(reader.read('operator').places.map(p => [p.name, p.status, p.line])).toEqual([['rici', 'done', '事 bbbb0001']])

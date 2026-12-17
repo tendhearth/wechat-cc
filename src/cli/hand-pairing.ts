@@ -412,3 +412,15 @@ export function revokeHand(stateDir: string, id: string): { removedFromRelay: bo
   return { removedFromRelay, removedFromA2A }
 }
 
+
+/**
+ * Run on the BRAIN: 把一只手设成主人自己的电脑(会话跟到家里、进记忆),或者撤回。认的是它现在的凭据,重新配对后要再设一次。
+ * 只写家里这台的库 —— 那只手没有办法给自己升。
+ */
+export function setOwnComputer(stateDir: string, own: { add(id: string, token: string): void; remove(id: string): boolean }, id: string, on: boolean): { changed: boolean; name: string } {
+  const hand = loadAgentConfig(stateDir).yi_hands?.find(h => h.handId === id)
+  if (!on) return { changed: own.remove(id), name: hand?.name ?? id }
+  if (!hand) throw new Error(`没有叫「${id}」的手(只认经加密中继接上的;wechat-cc hand list 看看)`)
+  own.add(id, hand.authToken)
+  return { changed: true, name: hand.name ?? id }
+}

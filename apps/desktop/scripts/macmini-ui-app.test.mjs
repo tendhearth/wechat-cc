@@ -267,7 +267,8 @@ test.skipIf(process.platform === 'win32')('the simctl wrapper replaces itself wi
   try {
     const record = join(directory, 'seen')
     const fake = join(directory, 'fake-xcrun')
-    await writeFile(fake, `#!/bin/sh\necho "$$" > '${record}.pid'\nprintf '%s\\n' "$@" > '${record}.args'\nexec /bin/sleep 300\n`, { mode: 0o700 })
+    // 下面看到 .pid 就去读 .args,所以 .args 要先写好
+    await writeFile(fake, `#!/bin/sh\nprintf '%s\\n' "$@" > '${record}.args'\necho "$$" > '${record}.pid'\nexec /bin/sleep 300\n`, { mode: 0o700 })
     const devices = join(directory, "it's a set")
     const wrapper = join(directory, 'xcrun')
     await writeFile(wrapper, simctlWrapper(devices, fake), { mode: 0o700 })

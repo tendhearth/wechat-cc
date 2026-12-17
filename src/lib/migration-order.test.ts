@@ -198,6 +198,7 @@ const RELEASED: Record<number, string> = {
   127: 'e57d0ed7d93e4cd3',
   128: 'd754ad8099ad8358',
   129: 'c0a5347b84ff8d41',
+  130: '9c8f448ee97bd956',
 
 }
 
