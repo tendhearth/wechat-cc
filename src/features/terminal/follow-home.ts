@@ -15,6 +15,8 @@ import type { MatterItemKind } from '../../ports/matters'
 import { ACTIVITY_TEXT_MAX, stepText } from './cli-activity'
 
 const KIND: Record<CliSyncSessionT['steps'][number]['who'], MatterItemKind> = { you: 'user_message', said: 'agent_message', step: 'tool_call' }
+/** 一张批准卡最多等这么久(中继那头 2 分钟左右就落定)。 */
+const CARD_MS = 10 * 60_000
 type Incoming = { session_id: string; source: CliSyncSessionT['source']; cwd: string; machine?: string | undefined; origin_agent?: string | undefined; transcript_path?: string | undefined }
 
 export function makeFollowHome(deps: {
@@ -48,15 +50,16 @@ export function makeFollowHome(deps: {
     if (running(matterId).length || db.query("SELECT 1 FROM matter_items WHERE matter_id=? AND kind='permission' AND status='started'").get(matterId)) return
     if (['working', 'waiting'].includes(log.state(matterId)?.state ?? '')) log.setState(matterId, 'open')
   }
-  const openSessions = (handId: string) => db.query<{ id: string; session: string }, [string]>(`SELECT DISTINCT f.matter_id AS id, b.surface_key AS session FROM followed_matters f
-    JOIN matter_bindings b ON b.matter_id=f.matter_id AND b.surface='cli' JOIN matter_turns t ON t.matter_id=f.matter_id AND t.status='running' WHERE f.hand_id=? LIMIT 200`).all(handId)
+  const openSessions = (handId: string) => db.query<{ id: string; session: string }, [string]>(`SELECT f.matter_id AS id, b.surface_key AS session FROM followed_matters f
+    JOIN matter_bindings b ON b.matter_id=f.matter_id AND b.surface='cli' JOIN matters m ON m.id=f.matter_id WHERE f.hand_id=? AND m.state IN ('working','waiting') LIMIT 200`).all(handId)
   /** 那台不再送这些会话了(主人关了开关、设成只留在那台):在跑的收掉,不然一直显示在做。 */
   function letGo(handId: string, sessions?: string[]): void {
     for (const m of openSessions(handId)) {
       if (sessions && !sessions.includes(m.session)) continue
       clock = now()
       for (const t of running(m.id)) log.finishTurn(t.id, { status: 'interrupted', errorCode: 'not_following' })
-      closeCards(m.id, clock, 'not_following')
+      // 关了开关以后,离开座位时的批准还照旧走:刚开的卡留给它自己落定
+      closeCards(m.id, sessions ? clock : clock - CARD_MS, 'not_following')
       rest(m.id)
     }
   }
@@ -85,6 +88,8 @@ export function makeFollowHome(deps: {
       db.query("DELETE FROM matter_bindings WHERE surface='cli' AND surface_key=?").run(s.session_id)
       matters.setLifecycle(bound.id, 'archived')
     }
+    // 升级前登记的带着那台的记录路径,家里打不开,也不留
+    if (row) db.query('UPDATE cli_sessions SET transcript_path=NULL WHERE session_id=?').run(s.session_id)
     clock = s.at
     const m = matters.create({ kind: 'terminal', title: s.title, projectPath: s.path, origin: 'cli' })
     matters.bind(m.id, 'cli', s.session_id)
@@ -172,7 +177,9 @@ export function makeFollowHome(deps: {
     /** 登记清掉了、事还在的老会话:只有一直是那只手送来的才能接着写。 */
     ownsUnregistered(handId: string, sessionId: string): boolean {
       const bound = matters.findBySurface('cli', sessionId)
-      return !bound || followedBy(bound.id) === handId || log.turns(bound.id).every(t => t.policy?.['originAgent'] === handId)
+      if (!bound || followedBy(bound.id) === handId) return true
+      const turns = log.turns(bound.id)
+      return turns.length > 0 && turns.every(t => t.policy?.['originAgent'] === handId)
     },
     /**
      * 钩子事件 / 权限请求落登记处之前换个说法:路径换成家里的虚拟路径,不带记录路径。

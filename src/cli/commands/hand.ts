@@ -307,8 +307,9 @@ const handKeepLocalCmd = defineCommand({
       if (!args.list) {
         const path = resolve(args.path ?? process.cwd())
         if (args.off) {
-          const changed = kept.release(await folderFacts(path))
-          if (!args.json) console.log(changed ? `✅ 从现在起,在 ${path} 说的话照常送回家;关着期间说的不补送` : `${path} 本来就没设`)
+          const { released, still } = kept.release(await folderFacts(path))
+          if (still.length) throw new Error(`${path} 还在只留在这台的文件夹里:${still.join('、')}。要放开就对那一个跑 --off`)
+          if (!args.json) console.log(released.length ? `✅ 从现在起,在 ${released.join('、')} 说的话照常送回家;关着期间说的、正在做的这一轮都不补送` : `${path} 本来就没设`)
         } else {
           if (!existsSync(path)) throw new Error(`没有这个文件夹:${path}`)
           const { key } = await keepFolder(kept, path)

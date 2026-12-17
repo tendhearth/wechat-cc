@@ -15,7 +15,7 @@ import { removeTempDir } from '../../lib/test-temp'
 import { localTopicContext, topicMatterAccess } from '../../lib/topic-provenance'
 import { makeFollowHand, readFollowBatch } from './follow-hand'
 import { makeFollowHome } from './follow-home'
-import { folderFacts, keepFolder, makeKeptUntil, makeLookAt, type KeptUntil, type LookAt } from './keeps-local'
+import { folderFacts, keepFolder, makeHoldOf, makeLookAt, type HoldOf, type LookAt } from './keeps-local'
 import { feedActivity } from './cli-activity'
 import { makeBrainForwarder } from './brain-forward'
 
@@ -23,7 +23,7 @@ const OLD = Date.parse('2026-12-10T08:00:00Z')
 const TOKEN = 'token-of-the-laptop-0000'
 const ID = { key: '/w/app/.git', roots: ['/w/app'], names: ['app'], repo: 'github.com/me/app' }
 const identify = async (path: string) => path.startsWith('/w/app') ? ID : path.startsWith('/w/other') ? { key: '/w/other/.git', roots: [], names: ['other'], repo: 'github.com/me/other' } : null
-const look = makeLookAt(identify), free = () => 0
+const look = makeLookAt(identify), free = () => null, HELD = { active: true, cursor: 0, at: 0 }
 const stops: Array<() => unknown> = []
 afterEach(async () => { while (stops.length) await stops.pop()!() })
 const open = () => { const db = openTestDb(); stops.push(() => db.close()); return db }
@@ -46,7 +46,7 @@ function laptop(db: Db = open()) {
     return matterId
   }
   const say = (id: string, ask: string, reply: string, cwd = '/w/app/src') => talk(id, cwd, [['user_message', { kind: 'you', text: ask }], ['agent_message', { kind: 'said', text: reply }]])
-  return { db, log, matters, turns, talk, say }
+  return { db, log, matters, turns, talk, say, jump() { now = Date.now() + 1 } }
 }
 
 function home(opts: { own?: boolean } = {}) {
@@ -63,7 +63,7 @@ function home(opts: { own?: boolean } = {}) {
 }
 
 /** 一条直通的线;onSend 可以在中间弄断它。 */
-function link(hand: ReturnType<typeof laptop>, house: ReturnType<typeof home>, opts: { as?: string; keptUntil?: KeptUntil; look?: LookAt; onSend?: (p: CliSyncRequestT) => 'drop' | 'lose-reply' | void } = {}) {
+function link(hand: ReturnType<typeof laptop>, house: ReturnType<typeof home>, opts: { as?: string; holdOf?: HoldOf; look?: LookAt; onSend?: (p: CliSyncRequestT) => 'drop' | 'lose-reply' | void } = {}) {
   const sent: CliSyncRequestT[] = [], lines: string[] = []
   let now = Date.now()
   const client = {
@@ -78,7 +78,7 @@ function link(hand: ReturnType<typeof laptop>, house: ReturnType<typeof home>, o
     }),
   }
   const start = () => {
-    const f = makeFollowHand({ db: hand.db, client, machine: hostname(), keptUntil: opts.keptUntil ?? free, look: opts.look ?? look, log: l => lines.push(l), now: () => now })
+    const f = makeFollowHand({ db: hand.db, client, machine: hostname(), holdOf: opts.holdOf ?? free, look: opts.look ?? look, log: l => lines.push(l), now: () => now })
     stops.push(() => f.dispose())
     return f
   }
@@ -245,7 +245,7 @@ describe('会话跟到家里', () => {
   it('临时目录和自检的会话不送', async () => {
     const hand = laptop()
     hand.say('tmp', '一', '二', '/private/tmp/x'); hand.say('real', '一', '二')
-    const batch = await readFollowBatch(hand.db, 0, { machine: hostname(), keptUntil: free, look })
+    const batch = await readFollowBatch(hand.db, 0, { machine: hostname(), holdOf: free, look })
     expect(batch.sessions.map(s => s.session_id)).toEqual(['real'])
   })
 })
@@ -257,14 +257,14 @@ describe('只留在这台', () => {
     for (const name of ['private', 'public', 'private/.git/worktrees/w', 'wt', 'public/.git']) mkdirSync(join(dir, name), { recursive: true })
     writeFileSync(join(dir, 'wt/.git'), `gitdir: ${join(dir, 'private/.git/worktrees/w')}\n`)
     writeFileSync(join(dir, 'private/.git/worktrees/w/commondir'), '../..\n')
-    const hand = laptop(), kept = makeKeptLocal(hand.db), keptUntil = makeKeptUntil(kept, makeLookAt())
-    expect(keptUntil(join(dir, 'private'))).toBe(0)
+    const hand = laptop(), kept = makeKeptLocal(hand.db), holdOf = makeHoldOf(kept, makeLookAt())
+    expect(holdOf(join(dir, 'private'))).toBeNull()
     await keepFolder(kept, join(dir, 'private'))
     for (const name of ['private', 'wt', 'public', 'deleted']) hand.say(name, '一', '二', join(dir, name))
-    const batch = await readFollowBatch(hand.db, 0, { machine: hostname(), keptUntil, look })
+    const batch = await readFollowBatch(hand.db, 0, { machine: hostname(), holdOf, look })
     expect(batch.sessions.map(s => s.session_id)).toEqual(['public']) // deleted:说不清是不是它的工作副本
-    await expect(readFollowBatch(hand.db, 0, { machine: hostname(), keptUntil: async () => { throw new Error('broken') }, look })).rejects.toThrow()
-    const house = home(), line = link(hand, house, { keptUntil: async () => { throw new Error('broken') } })
+    await expect(readFollowBatch(hand.db, 0, { machine: hostname(), holdOf: async () => { throw new Error('broken') }, look })).rejects.toThrow()
+    const house = home(), line = link(hand, house, { holdOf: async () => { throw new Error('broken') } })
     await line.flush()
     expect(line.sent.every(p => !p.batch)).toBe(true)
   })
@@ -288,11 +288,11 @@ describe('认项目', () => {
       expect(house.of('s1')!.projectPath).toMatch(/^\/\.cc-computers\/at\/laptop\/\w+\/stuck$/)
       // 有「只留在这台」的名单时,一直认不出 ⇒ 当它在名单里
       const kept = makeKeptLocal(hand.db)
-      kept.add('/elsewhere', { key: '/elsewhere/.git', repo: null }, [])
-      expect(await wait(Promise.resolve(makeKeptUntil(kept, stuckLook)('/w/stuck')))).toBe(Infinity)
-      const never = makeKeptUntil(kept, makeLookAt(() => new Promise<never>(() => {})))
+      kept.add('/elsewhere', { key: '/elsewhere/.git', repo: null, own: [] })
+      expect(await wait(Promise.resolve(makeHoldOf(kept, stuckLook)('/w/stuck')))).toMatchObject({ active: true })
+      const never = makeHoldOf(kept, makeLookAt(() => new Promise<never>(() => {})))
       for (const want of ['rejected', 'rejected', 'fulfilled']) {
-        expect((await wait(Promise.allSettled([never('/w/x')])))[0]).toMatchObject(want === 'fulfilled' ? { status: want, value: Infinity } : { status: want })
+        expect((await wait(Promise.allSettled([never('/w/x')])))[0]).toMatchObject(want === 'fulfilled' ? { status: want, value: { active: true } } : { status: want })
       }
     } finally { vi.useRealTimers() }
   })
@@ -327,6 +327,8 @@ describe('评审找出来的(2026-12-17)', () => {
     const key = 'sk-ant-api03-' + 'a1B2'.repeat(22)
     await fwd.event({ ...base, kind: 'stop', text: `钥匙 ${key}`, idle_s: 900 })
     expect(event).toHaveBeenCalledOnce()
+    await fwd.event({ ...base, kind: 'permission', text: 'Bash: rm CANARY' }) // 说不清人在不在
+    expect(event).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'Bash' }))
     expect(JSON.stringify(event.mock.calls)).not.toContain(key)
     expect(JSON.stringify(event.mock.calls)).not.toContain('secret-path')
   })
@@ -349,11 +351,11 @@ describe('评审找出来的(2026-12-17)', () => {
   }
 
   it('做到一半设成只留在这台:家里不再显示在做;没送过的会话连会话号都不说', async () => {
-    const hand = laptop(), house = home(); let held = 0
-    const line = link(hand, house, { keptUntil: () => held })
+    const hand = laptop(), house = home(); let held: typeof HELD | null = null
+    const line = link(hand, house, { holdOf: () => held })
     midTurn(hand, 's1'); await line.flush()
     expect(house.of('s1')!.state).toBe('working')
-    held = Infinity
+    held = HELD
     finish(hand, 's1'); hand.say('never-sent', '一', '二'); await line.flush()
     expect(house.of('s1')!.state).toBe('open')
     expect(house.said('s1')).toEqual(['开始'])
@@ -371,25 +373,78 @@ describe('评审找出来的(2026-12-17)', () => {
 
   it('关着期间说的话,取消以后也不补送;之后说的照送', async () => {
     const dir = real(), hand = laptop(), house = home(), kept = makeKeptLocal(hand.db)
-    const keptUntil = makeKeptUntil(kept, makeLookAt())
+    const holdOf = makeHoldOf(kept, makeLookAt())
     await keepFolder(kept, dir)
-    hand.say('s1', '私密', '私密', dir); await link(hand, house, { keptUntil }).flush()
-    expect(kept.release(await folderFacts(dir))).toBe(true)
+    hand.say('s1', '私密', '私密', dir); await link(hand, house, { holdOf }).flush()
+    expect(kept.release(await folderFacts(dir))).toEqual({ released: [dir], still: [] })
     expect(kept.list()).toEqual([])
-    hand.say('s1', '以后', '照常', dir); await link(hand, house, { keptUntil }).flush()
+    hand.jump(); hand.say('s1', '以后', '照常', dir); await link(hand, house, { holdOf }).flush()
     expect(house.said('s1')).toEqual(['以后', '照常'])
   })
 
+  it('只取消点名的那一个:在里面的子文件夹取消不了上级,也放不开旁边的', async () => {
+    const dir = real(), kept = makeKeptLocal(open())
+    mkdirSync(join(dir, 'blog/.git'), { recursive: true }); mkdirSync(join(dir, 'diary'))
+    await keepFolder(kept, dir); await keepFolder(kept, join(dir, 'blog'))
+    expect(kept.release(await folderFacts(join(dir, 'diary')))).toEqual({ released: [], still: [dir] })
+    expect(kept.release(await folderFacts(join(dir, 'blog')))).toEqual({ released: [join(dir, 'blog')], still: [dir] })
+    expect((await makeHoldOf(kept, makeLookAt())(join(dir, 'diary')))?.active).toBe(true)
+  })
+
+  it('做到一半取消:这一轮后来才读进库的话也不送;家里原来显示在做的那一轮收掉', async () => {
+    const dir = real(), hand = laptop(), house = home(), kept = makeKeptLocal(hand.db), holdOf = makeHoldOf(kept, makeLookAt())
+    const at = Date.now() - 60_000, id = () => hand.matters.findBySurface('cli', 's1')!.id
+    const ev = (kind: 'prompt' | 'stop', t: number) => hand.turns.event({ source: 'claude', session_id: 's1', cwd: dir, machine: hostname(), kind, transcribed: true }, t)
+    const step = (n: number, text: string, t: number) => hand.log.writeItem({ matterId: id(), turnId: hand.log.turns(id()).at(-1)!.id, kind: 'agent_message', status: 'completed', key: `t:8:${n}:0`, payload: { text, at: t } })
+    ev('prompt', at); step(1, '公开', at); await link(hand, house, { holdOf }).flush()
+    expect(house.of('s1')!.state).toBe('working')
+    await keepFolder(kept, dir)
+    kept.release(await folderFacts(dir))
+    step(2, '私密问', at + 1); step(3, '私密答', Date.now() + 5_000); ev('stop', Date.now())
+    const line = link(hand, house, { holdOf }); await line.flush()
+    expect(JSON.stringify(line.sent)).not.toContain('私密')
+    expect(house.said('s1')).toEqual(['公开'])
+    expect(house.of('s1')!.state).toBe('open')
+    expect(house.log.turns(house.of('s1')!.id)).toMatchObject([{ status: 'completed' }])
+  })
+
+  it('临时目录里的工作副本属于只留在这台的项目:整条不送', async () => {
+    const hand = laptop(), house = home(), line = link(hand, house, { holdOf: p => p.startsWith('/private/tmp/') ? HELD : null })
+    hand.say('s1', '一', '二'); hand.say('s1', '私密', '私密', '/private/tmp/secret-wt'); await line.flush()
+    expect(house.of('s1')).toBeNull()
+  })
+
+  it('做完就删掉的工作副本:删之前认出过的,最后的话照样送', async () => {
+    const dir = real(), hand = laptop(), house = home(), kept = makeKeptLocal(hand.db), seen = makeLookAt()
+    for (const n of ['secret/.git', 'wt/.git']) mkdirSync(join(dir, n), { recursive: true })
+    await keepFolder(kept, join(dir, 'secret'))
+    const line = link(hand, house, { holdOf: makeHoldOf(kept, seen), look: seen })
+    hand.say('s1', '一', '二', join(dir, 'wt')); await line.flush()
+    renameSync(join(dir, 'wt'), join(dir, 'secret/moved'))
+    hand.say('s1', '三', '已合入', join(dir, 'wt')); await line.flush()
+    expect(house.said('s1')).toEqual(['一', '二', '三', '已合入'])
+  })
+
+  it('关了开关以后又批过一张卡:不会一直停在在做', async () => {
+    const hand = laptop(), house = home(), line = link(hand, house)
+    hand.say('s1', '一', '二'); await line.flush(); house.own.remove('laptop')
+    house.turns.permissionAsked({ source: 'claude', session_id: 's1', cwd: '/x', tool_name: 'Bash' }, Date.now())
+    house.follow.apply('laptop', { source: 'x' })
+    expect(house.of('s1')!.state).toBe('waiting') // 刚开的卡还等着批
+    house.turns.permissionSettled('s1', 'allow'); house.follow.apply('laptop', { source: 'x' })
+    expect(house.of('s1')!.state).toBe('open')
+  })
+
   it('改名、挪走、第二份克隆、符号链接:还是只留在这台', async () => {
-    const dir = real(), kept = makeKeptLocal(open()), until = (name: string) => makeKeptUntil(kept, makeLookAt())(join(dir, name))
+    const dir = real(), kept = makeKeptLocal(open()), until = async (name: string) => !!(await makeHoldOf(kept, makeLookAt())(join(dir, name)))?.active
     const clone = (name: string, url?: string) => { mkdirSync(join(dir, name, '.git/worktrees/w'), { recursive: true }); if (url) writeFileSync(join(dir, name, '.git/config'), `[remote "origin"]\n url = ${url}\n`) }
     clone('a', 'git@github.com:me/a.git'); clone('a2', 'https://github.com/me/a'); clone('b'); clone('free')
     mkdirSync(join(dir, 'plain/sub'), { recursive: true }); symlinkSync(join(dir, 'plain'), join(dir, 'alias'))
     mkdirSync(join(dir, 'wt')); writeFileSync(join(dir, 'wt/.git'), `gitdir: ${join(dir, 'b/.git/worktrees/w')}\n`); writeFileSync(join(dir, 'b/.git/worktrees/w/commondir'), '../..\n')
     for (const name of ['a', 'b', 'plain']) await keepFolder(kept, join(dir, name))
-    expect(await Promise.all(['a2', 'alias/sub', 'wt', 'free'].map(until))).toEqual([Infinity, Infinity, Infinity, 0])
+    expect(await Promise.all(['a2', 'alias/sub', 'wt', 'free'].map(until))).toEqual([true, true, true, false])
     renameSync(join(dir, 'b'), join(dir, 'b-renamed')); renameSync(join(dir, 'plain'), join(dir, 'plain-renamed'))
-    expect(await Promise.all(['b-renamed', 'wt', 'plain-renamed/sub', 'free'].map(until))).toEqual([Infinity, Infinity, Infinity, 0])
+    expect(await Promise.all(['b-renamed', 'wt', 'plain-renamed/sub', 'free'].map(until))).toEqual([true, true, true, false])
   })
 
   it('换了名字重新配对:老会话接着写同一件事,还进得了记忆;那台还接着时不能接管', async () => {
@@ -451,7 +506,8 @@ describe('评审找出来的(2026-12-17)', () => {
     const house = home()
     house.turns.event({ source: 'claude', session_id: 'mine', cwd: '/home/x', kind: 'prompt' }, 1)
     house.turns.event({ source: 'claude', session_id: 'theirs', cwd: '/srv', kind: 'prompt', origin_agent: 'vps' }, 1)
-    expect(['mine', 'theirs', 'brand-new'].map(id => house.follow.ownsUnregistered('vps', id))).toEqual([false, true, true])
+    house.turns.ensure({ source: 'claude', session_id: 'quiet', cwd: '/home/x' })
+    expect(['mine', 'theirs', 'brand-new', 'quiet'].map(id => house.follow.ownsUnregistered('vps', id))).toEqual([false, true, true, false])
   })
 })
 

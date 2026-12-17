@@ -61,7 +61,7 @@ import { makeProjectMemory, type ProjectMemoryRequest } from './project-memory'
 import { makeTerminalFocus } from './focus'
 import { makeFollowHome } from './follow-home'
 import { makeFollowHand } from './follow-hand'
-import { makeKeptUntil, makeLookAt } from './keeps-local'
+import { makeHoldOf, makeLookAt } from './keeps-local'
 import { makeKeptLocal } from '../../adapters/store/kept-local'
 import { makeOwnComputers } from '../../adapters/store/own-computers'
 import { loadAgentConfig } from '../../lib/agent-config'
@@ -251,10 +251,10 @@ export function wireTerminal(d: WireTerminalDeps) {
   const a2a = boot.a2aDeps
   const callback = a2a ? { registry: a2a.registry, client: a2a.client, selfId: boot.selfId } : null
   const transport = boot.agentConfig?.yi_brain ? { ...callback, relay: boot.yiCli ?? null } : callback
-  const look = makeLookAt(), keptUntil = makeKeptUntil(makeKeptLocal(db), look)
+  const look = makeLookAt(), holdOf = makeHoldOf(makeKeptLocal(db), look)
   const forwarder = transport ? makeBrainForwarder({
     ...transport,
-    keepsLocal: (cwd) => { const until = keptUntil(cwd); return typeof until === 'number' ? until === Infinity : until.then(n => n === Infinity) },
+    keepsLocal: (cwd) => { const hold = holdOf(cwd); return hold instanceof Promise ? hold.then(h => !!h?.active) : !!hold?.active },
     onSettled: (id, status) => cliEvents.permissionSettled(id, status),
     notifyDesktop: (t, b) => notifyDesktop(t, b),
     projectName: makeProjectNamer(() => d.projects.list()),
@@ -264,7 +264,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   // 主人自己的电脑:会话跟到家里。家里没点头就一条不送(follow-hand.ts)。
   let followSweep: (() => Promise<void>) | null = null
   if (boot.agentConfig?.yi_brain && boot.yiCli) {
-    const followHand = makeFollowHand({ db, client: boot.yiCli, machine: osHostname(), keptUntil, look, log: l => log('FOLLOW', l) })
+    const followHand = makeFollowHand({ db, client: boot.yiCli, machine: osHostname(), holdOf, look, log: l => log('FOLLOW', l) })
     own('follow-hand', () => followHand.dispose())
     followSweep = followHand.flush
   }

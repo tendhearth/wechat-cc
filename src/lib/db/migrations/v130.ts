@@ -18,12 +18,13 @@ export const migration: Migration = db => {
       hand_id TEXT NOT NULL,
       computer TEXT NOT NULL
     );
-    -- 手上用:只留在这台的项目。released_at:取消时全库游标走到第几号,在那之前的以后也不送。
+    -- 手上用:只留在这台的项目。released_*:取消时全库游标走到第几号、几点,在那之前的以后也不送。
     CREATE TABLE IF NOT EXISTS kept_local (
       root TEXT PRIMARY KEY,
       project_key TEXT,
       repo TEXT,
       marks TEXT NOT NULL,
+      released_cursor INTEGER,
       released_at INTEGER,
       added_at INTEGER NOT NULL
     );

@@ -124,6 +124,8 @@ export function makeBrainForwarder(deps: BrainForwarderDeps): BrainForwarder {
       if (kept && await kept) return 'noop'
       // 记录文件在这台电脑上,那边打不开,不用说在哪
       const { transcript_path: _here, ...rest } = ev
+      // 说不清人在不在:只说要用哪个工具
+      if (rest.kind === 'permission' && typeof rest.idle_s !== 'number' && rest.text) rest.text = rest.text.split(':')[0]!
       return (await transport.event(rest.text ? { ...rest, text: redactSecrets(rest.text) } : rest)) ?? 'noop'
     },
     async permissionOpen(req) {
