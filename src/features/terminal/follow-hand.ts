@@ -14,6 +14,7 @@ import { truncateForRelay, utf8ByteLength, type YiCliClient } from '../../app/yi
 import { redactSecrets } from '../../domain/cli-transcript'
 import type { ProjectRef } from '../../domain/remote-project'
 import { STEP_KEY_PREFIX } from '../../ports/terminal-steps'
+import type { Hold } from '../../adapters/store/kept-local'
 import type { Folder, HoldOf, LookAt } from './keeps-local'
 
 /** 一批的大小:整帧要留在中继上限(240 KB)以内。 */
@@ -67,7 +68,7 @@ export async function readFollowBatch(db: Db, from: number, opts: {
 
   const sessions = new Map<string, CliSyncSessionT>(), kept: string[] = []
   /** 关着期间说的不送;每一轮在哪个项目里做的(只记和会话不一样的)。 */
-  const holds = new Map<string, { cursor: number; at: number }>(), turnProject = new Map<string, ProjectRef>()
+  const holds = new Map<string, { cursor: number; at: number }>(), lostTurns = new Set<string>(), turnProject = new Map<string, ProjectRef>()
   const refs = new Map<string, Promise<ProjectRef>>()
   const refOf = (path: string) => refs.get(path) ?? refs.set(path, opts.look(path).then(f => projectRef(path, f))).get(path)!
   for (const m of matters.values()) {
@@ -78,7 +79,13 @@ export async function readFollowBatch(db: Db, from: number, opts: {
     const local = !m.origin && sameTopicMachine(m.machine, opts.machine) && policies.every(p => !p.originAgent && sameTopicMachine(p.machine, opts.machine))
     if (m.bindings !== 1 || !local || !SOURCES.has(source) || !cwds.length || isScratchMatter(m.title, null)) continue
     // 中途换过文件夹的会话:只要有一处不许送,整条都不送
-    const held = (await Promise.all(been.map(opts.holdOf))).filter(h => h !== null)
+    const held: Hold[] = []
+    for (const path of been) {
+      const h = await opts.holdOf(path)
+      // 去过的临时目录删了,说不清它是哪个项目:只扣下在那里做的那几轮,不扣整条会话
+      if (h?.active && h.guess && temporary(path)) policies.forEach(p => { if (p.cwd === path) lostTurns.add(p.turn) })
+      else if (h) held.push(h)
+    }
     if (held.some(h => h.active)) { kept.push(m.session); continue }
     if (held.length) holds.set(m.id, { cursor: Math.max(...held.map(h => h.cursor)), at: Math.max(...held.map(h => h.at)) })
     const project = await refOf(cwds[0]!)
@@ -117,6 +124,9 @@ export async function readFollowBatch(db: Db, from: number, opts: {
     return text ? { ...base, who: row.kind === 'user_message' ? 'you' : 'said', text } : null
   }
 
+  const spokeAgain = (turnId: string, after: number) => db.query<{ at: number | null }, [string, number]>(
+    "SELECT MIN(json_extract(payload_json,'$.at')) AS at FROM matter_items WHERE turn_id=? AND kind='user_message' AND json_extract(payload_json,'$.at')>?").get(turnId, after)?.at ?? null
+
   let bytes = 2_000, last = from
   const used = new Set<string>(), sentTurns = new Set<string>()
   for (const c of changed) {
@@ -125,8 +135,9 @@ export async function readFollowBatch(db: Db, from: number, opts: {
       const row = c.item === null ? null : items.get(c.item)!
       let step = row && stepOf(row, m, s.source), turn = turns.get(c.turn ?? row?.turn_id ?? '')
       const hold = holds.get(m.id)
-      // 关着期间说的、和取消时正在做的那一轮,都不送
-      if (hold && (c.cursor <= hold.cursor || (turn && turn.started_at <= hold.at) || (step && step.at <= hold.at))) {
+      // 关着期间说的、和取消时正在做的那一轮,都不送。那一轮里主人后来又开口(比如先按 Esc 打断过)⇒ 从那句起照常
+      const again = hold && turn && turn.started_at <= hold.at ? spokeAgain(turn.id, hold.at) : 0
+      if ((turn && lostTurns.has(turn.id)) || (hold && (c.cursor <= hold.cursor || again === null || (step && (step.at <= hold.at || step.at < again))))) {
         step = null
         // 只有家里还显示在做、这边其实做完了,才说一声做完了(不带内容)
         if (c.item !== null || turn?.status === 'running' || !opts.open?.has(m.session)) turn = undefined

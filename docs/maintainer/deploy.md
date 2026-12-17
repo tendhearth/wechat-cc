@@ -330,7 +330,7 @@ wechat-cc hook status             # 分来源看装没装,再看 Codex 的信任
 ```bash
 cd <项目文件夹> && wechat-cc hand keep-local    # 整个仓库、它的工作副本和别的克隆都算
 wechat-cc hand keep-local --list
-wechat-cc hand keep-local <路径> --off          # 关着期间说的、取消时正在做的那一轮,都不补送
+wechat-cc hand keep-local <路径> --off          # 关着期间说的、取消时正在做的那一轮,都不补送(主人再开口就照常)
 ```
 
 设了以后,这个项目的会话、停下的提醒和批准请求都只留在那台,离开座位后也不能在微信里批。文件夹改名、挪走以后照样认得。认不出一个文件夹是哪个项目时(比如早就删了),只要有名单就不送。取消只认点名的那一个:在子文件夹里取消不了上级,命令会说还被哪个管着。

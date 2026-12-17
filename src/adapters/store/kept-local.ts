@@ -21,8 +21,8 @@ export interface FolderFacts {
   unclear: boolean
 }
 interface Row { root: string; key: string | null; repo: string | null; marks: string; until: number | null; at: number | null }
-/** active ⇒ 现在就只留在这台;否则到第几号、几点为止的不送。 */
-export interface Hold { active: boolean; cursor: number; at: number }
+/** active ⇒ 现在就只留在这台;否则到第几号、几点为止的不送。guess ⇒ 认不出是哪个文件夹,只是保险起见。 */
+export interface Hold { active: boolean; cursor: number; at: number; guess?: boolean }
 const inside = (path: string, root: string) => { const r = relative(root, path); return r === '' || (!isAbsolute(r) && !/^\.\.(?:[\\/]|$)/.test(r)) }
 
 export function makeKeptLocal(db: Db, now: () => number = () => Date.now()) {
@@ -48,8 +48,8 @@ export function makeKeptLocal(db: Db, now: () => number = () => Date.now()) {
     },
     /** f 是 null ⇒ 认不出是哪个文件夹,按在名单里算。没设过 ⇒ null。 */
     hold(f: FolderFacts | null): Hold | null {
-      const hit = rows().filter(r => !f || f.unclear || covers(r, f))
-      return hit.length ? { active: hit.some(r => r.until === null), cursor: Math.max(...hit.map(r => r.until ?? 0)), at: Math.max(...hit.map(r => r.at ?? 0)) } : null
+      const all = rows(), sure = f ? all.filter(r => covers(r, f)) : [], guess = !sure.length && (!f || f.unclear), hit = guess ? all : sure
+      return hit.length ? { ...(guess ? { guess } : {}), active: hit.some(r => r.until === null), cursor: Math.max(...hit.map(r => r.until ?? 0)), at: Math.max(...hit.map(r => r.at ?? 0)) } : null
     },
   }
 }

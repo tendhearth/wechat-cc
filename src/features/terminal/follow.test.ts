@@ -414,6 +414,31 @@ describe('评审找出来的(2026-12-17)', () => {
     expect(house.of('s1')).toBeNull()
   })
 
+  it('去过的临时目录删了、又有不相干的名单:只扣那一轮,别的照送', async () => {
+    const dir = real(), hand = laptop(), house = home(), kept = makeKeptLocal(hand.db), seen = makeLookAt()
+    for (const n of ['secret', 'open/.git']) mkdirSync(join(dir, n), { recursive: true })
+    await keepFolder(kept, join(dir, 'secret'))
+    const open_ = join(dir, 'open')
+    hand.say('s1', '一', '二', open_); hand.say('s1', '临时', '临时', '/private/tmp/cc-follow-gone'); hand.say('s1', '三', '重要结论', open_)
+    await link(hand, house, { holdOf: makeHoldOf(kept, seen), look: seen }).flush()
+    expect(house.said('s1')).toEqual(['一', '二', '三', '重要结论'])
+  })
+
+  it('打断以后取消,再问新的(并进了旧的那一轮):新问题照送,之前的不送', async () => {
+    const dir = real(), hand = laptop(), house = home(), kept = makeKeptLocal(hand.db)
+    await keepFolder(kept, dir)
+    const ev = (kind: 'prompt' | 'stop', t: number) => hand.turns.event({ source: 'claude', session_id: 's1', cwd: dir, machine: hostname(), kind, transcribed: true }, t)
+    ev('prompt', Date.now() - 60_000)
+    const m = hand.matters.findBySurface('cli', 's1')!.id, turnId = hand.log.turns(m)[0]!.id
+    const step = (n: number, kind: 'user_message' | 'agent_message', text: string, at: number) => hand.log.writeItem({ matterId: m, turnId, kind, status: 'completed', key: `t:8:${n}:0`, payload: { text, at } })
+    kept.release(await folderFacts(dir))
+    const t = Date.now()
+    step(1, 'user_message', '私密问', t - 50_000); step(2, 'agent_message', '私密答', t + 1_000)
+    step(3, 'user_message', '新问题', t + 2_000); step(4, 'agent_message', '新决定', t + 3_000); ev('stop', t + 4_000)
+    await link(hand, house, { holdOf: makeHoldOf(kept, makeLookAt()) }).flush()
+    expect(house.said('s1')).toEqual(['新问题', '新决定'])
+  })
+
   it('做完就删掉的工作副本:删之前认出过的,最后的话照样送', async () => {
     const dir = real(), hand = laptop(), house = home(), kept = makeKeptLocal(hand.db), seen = makeLookAt()
     for (const n of ['secret/.git', 'wt/.git']) mkdirSync(join(dir, n), { recursive: true })
