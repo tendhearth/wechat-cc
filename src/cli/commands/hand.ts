@@ -299,7 +299,9 @@ const handKeepLocalCmd = defineCommand({
     const { openWechatDb } = await import('../../lib/db')
     const { makeKeptLocal } = await import('../../adapters/store/kept-local')
     const { projectIdentity } = await import('../../features/terminal/index')
-    const db = openWechatDb(STATE_DIR)
+    const { plistStateDir, readServicePlist } = await import('../service-state')
+    // 要写进后台正在用的那份库(hook 也这样认):写错了地方会说「已生效」却照样送出去
+    const db = openWechatDb(process.env.WECHAT_STATE_DIR || plistStateDir(readServicePlist()) || STATE_DIR)
     try {
       const kept = makeKeptLocal(db)
       if (!args.list) {

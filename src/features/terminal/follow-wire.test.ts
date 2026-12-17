@@ -16,6 +16,7 @@ import { openTestDb } from '../../lib/db'
 import { OPEN_NETWORK_GATE } from '../../lib/network-gate'
 import { removeTempDir } from '../../lib/test-temp'
 import { streamPair } from '../../test-support/yi-stream'
+import { FOLLOW_SWEEP_MS } from './follow-hand'
 import { wireTerminal } from './wire'
 
 // 两台真接起来的后台:钩子事件、权限、会话三条路走同一条加密流。
@@ -46,6 +47,8 @@ function terminal(boot: Partial<Bootstrap>) {
       pendingPermissionCodeOf: hash => pending.codeOf(hash), sweepPendingPermissions: () => pending.sweep(),
     },
   })
+  // 模块容器里的 ctx.interval(index.ts)
+  if (t.followSweep) { const h = setInterval(() => void t.followSweep!(), FOLLOW_SWEEP_MS); stops.push(() => clearInterval(h)) }
   return { ...t, db, stateDir, push, matters: makeMatterStore(db), log: makeMatterLog(db) }
 }
 const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms)

@@ -14,6 +14,7 @@ import { acceptRelayHandInvite, addHand, collectFlagValues, listPairings, mintRe
 import { decodeYiHandUri } from '../../lib/yi-hand-uri'
 import { loadAgentConfig } from '../../lib/agent-config'
 import { openWechatDb } from '../../lib/db'
+import { makeKeptLocal } from '../../adapters/store/kept-local'
 import { makeOwnComputers } from '../../adapters/store/own-computers'
 
 // 静音后台手:命令经工厂参数拿到**假的命令执行器**(平台固定 darwin)—— 测试里绝不跑真的 `defaults write`,
@@ -362,6 +363,9 @@ describe('hand CLI: quiet mode (relay-join --quiet, quiet-macos)', () => {
 })
 
 describe('hand mine / keep-local', () => {
+  // 别读到跑测试这台机器真的服务定义
+  beforeEach(() => { vi.stubEnv('WECHAT_STATE_DIR', ''); vi.stubEnv('WECHAT_CC_SERVICE_PLIST', join(tmp(), 'none.plist')) })
+  afterEach(() => { vi.unstubAllEnvs() })
   const ownRow = (token: string) => {
     const db = openWechatDb(STATE_DIR)
     try { return makeOwnComputers(db).active('laptop', token) } finally { db.close() }
@@ -390,5 +394,14 @@ describe('hand mine / keep-local', () => {
     expect(lastJson()).toEqual({ ok: true, kept: [] })
     await runCommand(handCmd, { rawArgs: ['keep-local', join(dir, 'nope'), '--json'] })
     expect(lastJson()).toMatchObject({ ok: false })
+  })
+  it('后台用的是另一个目录时,keep-local 记进后台那份库', async () => {
+    const used = realpathSync.native(tmp()), dir = realpathSync.native(tmp()), plist = join(used, 'service.plist')
+    writeFileSync(plist, `<key>WECHAT_STATE_DIR</key><string>${used}</string>`)
+    vi.stubEnv('WECHAT_CC_SERVICE_PLIST', plist)
+    await runCommand(handCmd, { rawArgs: ['keep-local', dir] })
+    const roots = (at: string) => { const db = openWechatDb(at); try { return makeKeptLocal(db).list().map(r => r.root) } finally { db.close() } }
+    expect(roots(used)).toEqual([realpathSync(dir)])
+    expect(roots(STATE_DIR)).toEqual([])
   })
 })

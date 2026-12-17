@@ -147,7 +147,9 @@ export async function readFollowBatch(db: Db, from: number, opts: {
 
 const REPLY_MS = 20_000
 /** 家里说这台不是主人的电脑 / 没回话:过一会儿再问。升级以后不用重连也接得上。 */
-const ASK_AGAIN_MS = 5 * 60_000, RETRY_MS = 30_000, SWEEP_MS = 60_000, SETTLE_MS = 1_000
+const ASK_AGAIN_MS = 5 * 60_000, RETRY_MS = 30_000, SETTLE_MS = 1_000
+/** 没有新动静也隔一会儿看一眼(刚连上、刚点头、上次没送成);由模块的 ctx.interval 来拍。 */
+export const FOLLOW_SWEEP_MS = 60_000
 
 export function makeFollowHand(deps: {
   db: Db
@@ -209,7 +211,5 @@ export function makeFollowHand(deps: {
     timer.unref?.()
   }
   const off = matterFeed(db).onChange(poke)
-  const sweep = setInterval(() => { void flush() }, SWEEP_MS)
-  sweep.unref?.()
-  return { flush, dispose() { stopped = true; off(); clearTimeout(timer); clearInterval(sweep) } }
+  return { flush, dispose() { stopped = true; off(); clearTimeout(timer) } }
 }

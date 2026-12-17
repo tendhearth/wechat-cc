@@ -258,9 +258,11 @@ export function wireTerminal(d: WireTerminalDeps) {
   }) : null
   if (forwarder) own('cli-forward', () => forwarder.dispose())
   // 主人自己的电脑:会话跟到家里。家里没点头就一条不送(follow-hand.ts)。
+  let followSweep: (() => Promise<void>) | null = null
   if (boot.agentConfig?.yi_brain && boot.yiCli) {
     const followHand = makeFollowHand({ db, client: boot.yiCli, machine: osHostname(), keepsLocal, log: l => log('FOLLOW', l) })
     own('follow-hand', () => followHand.dispose())
+    followSweep = followHand.flush
   }
   // 登记处列表 + 等批准那一项在微信里怎么回(中继开的 5 位码与卡片上的两位数码)。微信「终端」、
   // GET /v1/cli/sessions(桌面「此刻」、CC 的只读工具 terminal_sessions)都读这一份。
@@ -513,6 +515,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   own('terminal-session-topic', () => { for (const off of topicOffs) off(); sessionTopic.dispose() })
   const routes: TerminalRoutesDeps = { sessionTopic, scanPresessions, projectMemory: sessionStart, terminalFocus, cliEvents: cliEventsRoute, cliPermissions: cliPermissionsRoute, terminalSay: terminalSayRoute, cliHooks: terminalHooks, overseerToday, phoneSessions, ownerActions:phoneActions, recap: id => d.places?.()?.recap?.(id) }
   return {
+    followSweep,
     cliEvents, cliPermissions, replyCore, permissionDecisions, permissionGate, cliSessionViews, terminalSay,
     participationConflict:(path:string)=>participations.conflicts(path),
     legacyClaims, executionConflict, reserveExecution, liveWindow, startCwd, overseerToday, terminalHooks,
