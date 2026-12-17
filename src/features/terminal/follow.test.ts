@@ -165,6 +165,22 @@ describe('会话跟到家里', () => {
     expect(house.said('n1')).toEqual(['新', '库'])
   })
 
+  it('笔记本的库退回旧备份(同一个编号,号变小了):换编号从头对', async () => {
+    const hand = laptop(), house = home()
+    hand.say('s1', '一', '二'); await link(hand, house).flush()
+    house.db.query('UPDATE own_computers SET through=through+1000').run()
+    hand.say('s1', '三', '四'); await link(hand, house).flush()
+    expect(house.said('s1')).toEqual(['一', '二', '三', '四'])
+  })
+
+  it('接不上的那一批不收,告诉手从哪里接;不会跳过中间没收到的', () => {
+    const house = home()
+    expect(house.follow.apply('laptop', { source: 'x', batch: { from: 0, through: 10, sessions: [] } })).toEqual({ ok: true, through: 10 })
+    for (const from of [0, 15]) expect(house.follow.apply('laptop', { source: 'x', batch: { from, through: 20, sessions: [] } })).toEqual({ ok: false, error: 'out_of_step', through: 10 })
+    expect(house.follow.apply('laptop', { source: 'x', batch: { from: 10, through: 5, sessions: [] } })).toMatchObject({ ok: false })
+    expect(house.follow.apply('laptop', { source: 'x' })).toEqual({ ok: true, through: 10 })
+  })
+
   it('补送几天前的:时间是当时的,钟走快了也不写出未来', async () => {
     const hand = laptop(), house = home(), line = link(hand, house)
     const m = hand.say('s1', '一', '二')
