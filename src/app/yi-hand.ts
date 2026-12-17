@@ -30,14 +30,14 @@
  *    the outbox is empty.
  */
 import {
-  buildRequest, buildResponse, buildNotification, buildCliEvent, buildCliPermission, classifyYiErrorReason, parseAckTaskIds, parseMessage,
+  buildRequest, buildResponse, buildNotification, buildCliEvent, buildCliPermission, buildCliSync, classifyYiErrorReason, parseAckTaskIds, parseMessage,
   type YiCliPermission,
   type YiErrorKind, type YiOutboxItem, type YiPlatform, type YiProgressEvent, type YiSeatDescriptor,
 } from '../domain/yi-protocol'
 import type { ExecResult } from '../ports/a2a'
 import type { YiOutboxStore } from '../ports/yi-outbox'
 import type { YiDispatch } from './yi-hub'
-import type { CliEventRequestT } from '@wechat-cc/protocol/desktop-api'
+import type { CliEventRequestT, CliSyncRequestT } from '@wechat-cc/protocol/desktop-api'
 
 /** Default cap on one result's `response` / `reason`, in UTF-16 chars. */
 export const MAX_YI_RESPONSE_CHARS = 200_000
@@ -109,6 +109,8 @@ export interface YiCliClient {
   ready(): boolean
   event(ev: CliEventRequestT): void
   permission(params: YiCliPermission, timeoutMs: number): Promise<unknown>
+  /** 把这台电脑上的会话送回家。老主脑不认这个请求,不回话 ⇒ 到时回 null,别的终端消息照转。 */
+  sync(params: CliSyncRequestT, timeoutMs: number): Promise<unknown>
 }
 
 export interface YiHand {
@@ -174,21 +176,23 @@ export function createYiHand(deps: YiHandDeps): YiHand {
       if (!outbound || !cli.ready()) return
       try { outbound(buildCliEvent(deps.handId, ev)) } catch { /* 发不出去就丢掉 */ }
     },
-    async permission(params, timeoutMs) {
-      const send = outbound
-      if (!send || !cli.ready()) return null
-      const id = nextRequest++
-      return new Promise(resolve => {
-        const finish = (result: unknown) => {
-          clearTimeout(timer)
-          waiting.delete(id)
-          resolve(result)
-        }
-        const timer = setTimeout(() => finish(null), timeoutMs)
-        waiting.set(id, finish)
-        try { send(buildCliPermission(id, deps.handId, params)) } catch { finish(null) }
-      })
-    },
+    permission: (params, timeoutMs) => ask(id => buildCliPermission(id, deps.handId, params), timeoutMs),
+    sync: (params, timeoutMs) => ask(id => buildCliSync(id, deps.handId, params), timeoutMs),
+  }
+  async function ask(build: (id: number) => string, timeoutMs: number): Promise<unknown> {
+    const send = outbound
+    if (!send || !cli.ready()) return null
+    const id = nextRequest++
+    return new Promise(resolve => {
+      const finish = (result: unknown) => {
+        clearTimeout(timer)
+        waiting.delete(id)
+        resolve(result)
+      }
+      const timer = setTimeout(() => finish(null), timeoutMs)
+      waiting.set(id, finish)
+      try { send(build(id)) } catch { finish(null) }
+    })
   }
 
   try {

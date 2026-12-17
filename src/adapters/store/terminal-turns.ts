@@ -49,6 +49,12 @@ export function makeTerminalTurnLog(deps: { db: Db; log: MatterLog; matters: Pic
     event(ev, at) {
       const matterId = matterOf(ev)
       const turnId = runningTurn(matterId)
+      if (ev.mirrored && ev.kind !== 'permission') {
+        if (ev.kind === 'session_end') closeCards(matterId, 'failed', 'session_end')
+        else if (!ev.automated) closeCards(matterId, 'completed', 'answered_in_terminal')
+        if (!turnId && ev.kind !== 'prompt') log.setState(matterId, ev.kind === 'session_end' ? 'done' : 'open')
+        return
+      }
       switch (ev.kind) {
         case 'prompt': {
           // harness 自己塞的(后台任务回报之类):也是开始干活了 ⇒ 没轮在跑就开一轮(policy.automated,不算主人发问,

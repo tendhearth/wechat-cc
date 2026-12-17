@@ -45,6 +45,8 @@ export interface CliEvent {
   machine?: string
   /** 经 A2A 从哪只手转来的(脑侧由已验证的 agent id 填,永远不信 body 里的)。 */
   origin_agent?: string
+  /** 这条会话的轮和步由那台电脑送来(features/terminal/follow-home.ts);这里照常登记和推送,不再各写一份。 */
+  mirrored?: boolean
 }
 
 export type CliEventAction = 'scheduled' | 'cancelled' | 'cleared' | 'noop'

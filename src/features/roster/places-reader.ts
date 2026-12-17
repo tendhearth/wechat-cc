@@ -20,7 +20,7 @@ import type { PlacesReader } from '../../ports/places'
 import { makePlaceOutlines, type PlaceOutlineDeps } from './place-outline'
 import { readOutlineInput } from './place-outline-input'
 import type { SessionRecaps } from './session-recap'
-import { claudeProjectSlug, makeProjectRoot, SCRATCH_PREFIX } from './project-root'
+import { claudeProjectSlug, localRootOf, makeProjectRoot, makeRepoOf, SCRATCH_PREFIX } from './project-root'
 
 export const PLACES_WINDOW_MS = 30 * 24 * 3_600_000
 
@@ -37,6 +37,7 @@ export interface PlacesReaderDeps {
   opinion?: (requestId: string) => PlaceOpinionT | undefined
   terminalRequestId?: (sessionId: string) => string | null
   root?: (path: string | null | undefined) => string | null
+  repoOf?: (root: string) => string | null
 }
 
 
@@ -64,6 +65,7 @@ function waitingOperation(waiting: PlaceWaitingT, { permissions, sessions }: Pic
 export function makePlacesReader(deps: PlacesReaderDeps) {
   const placeMapEnabled = () => deps.labs?.placeMapEnabled() ?? false
   const root = deps.root ?? makeProjectRoot()
+  const repoOf = deps.repoOf ?? makeRepoOf()
   const titles = new Map<string, string>()
   function sessionTitle(matterId: string, sessionId: string, agent: string) {
     const key = JSON.stringify([matterId, sessionId, agent])
@@ -98,11 +100,10 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
     // Claude Code 临时目录的名字编码了原项目,只对回已经认出的项目根。
     const resolver = (rows: RosterItemT[]) => {
       const bySlug = new Map<string, string>()
-      for (const r of [...saved.map(x => x.root), ...rows.map(item => raw.get(item.key))]) {
-        if (r && !r.startsWith(SCRATCH_PREFIX)) bySlug.set(claudeProjectSlug(r), r)
-      }
+      const roots = new Set([...saved.map(x => x.root), ...rows.map(item => raw.get(item.key))].filter((r): r is string => !!r))
+      for (const r of roots) if (!r.startsWith(SCRATCH_PREFIX)) bySlug.set(claudeProjectSlug(r), r)
       return (r: string | null | undefined) => r?.startsWith(SCRATCH_PREFIX)
-        ? bySlug.get(r.slice(SCRATCH_PREFIX.length)) ?? null : r ?? null
+        ? bySlug.get(r.slice(SCRATCH_PREFIX.length)) ?? null : r ? localRootOf(r, roots, repoOf) : null
     }
     const resolved = resolver(items)
     const placeInput = {

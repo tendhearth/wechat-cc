@@ -258,6 +258,73 @@ const handRevokeCmd = defineCommand({
   },
 })
 
+const handMineCmd = defineCommand({
+  meta: { name: 'mine', description: '把一只手设成「我的电脑」:那台终端里说过的话会跟到家里、进记忆(在家里那台跑)' },
+  args: {
+    id: { type: 'positional', required: true, description: 'Hand id', valueHint: 'id' },
+    off: { type: 'boolean', description: '撤回:不再收那台的会话(已经记下的留着)' },
+    json: { type: 'boolean', description: 'JSON envelope' },
+  },
+  async run({ args }) {
+    const { setOwnComputer } = await import('../hand-pairing.ts')
+    const { openWechatDb } = await import('../../lib/db')
+    const { makeOwnComputers } = await import('../../adapters/store/own-computers')
+    const db = openWechatDb(STATE_DIR)
+    try {
+      const r = setOwnComputer(STATE_DIR, makeOwnComputers(db), args.id, !args.off)
+      if (args.json) { console.log(JSON.stringify({ ok: true, id: args.id, mine: !args.off, ...r })); return }
+      if (args.off) { console.log(r.changed ? `✅ 「${r.name}」不再是你的电脑:之后的会话不收,已经记下的留着` : `「${r.name}」本来就不是`); return }
+      console.log(`✅ 「${r.name}」是你的电脑了:那台终端里说过的话会跟到这里,几分钟内开始`)
+      console.log('· 送的是双方说的话、步骤类型和文件名;命令、代码改动、输出不送。密钥会先过滤,但可能有漏')
+      console.log('· 哪个项目不想送:在那台电脑的项目文件夹里跑 wechat-cc hand keep-local')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (args.json) { console.log(JSON.stringify({ ok: false, error: msg })); process.exitCode = 1; return }
+      console.error(`hand mine failed: ${msg}`); process.exitCode = 1
+    } finally { db.close() }
+  },
+})
+
+const handKeepLocalCmd = defineCommand({
+  meta: { name: 'keep-local', description: '把一个项目设成「只留在这台」:它的会话、通知、权限请求都不送回家(在干活的那台跑)' },
+  args: {
+    path: { type: 'positional', required: false, description: '项目文件夹,不写就是当前文件夹', valueHint: 'path' },
+    off: { type: 'boolean', description: '取消' },
+    list: { type: 'boolean', description: '看看有哪些' },
+    json: { type: 'boolean', description: 'JSON envelope' },
+  },
+  async run({ args }) {
+    const { resolve } = await import('node:path')
+    const { realpathSync } = await import('node:fs')
+    const { openWechatDb } = await import('../../lib/db')
+    const { makeKeptLocal } = await import('../../adapters/store/kept-local')
+    const { projectIdentity } = await import('../../features/terminal/index')
+    const db = openWechatDb(STATE_DIR)
+    try {
+      const kept = makeKeptLocal(db)
+      if (!args.list) {
+        let root = resolve(args.path ?? process.cwd())
+        try { root = realpathSync(root) } catch { if (!args.off) throw new Error(`没有这个文件夹:${root}`) }
+        const key = (await projectIdentity(root))?.key ?? null
+        if (args.off) {
+          const changed = kept.remove(root, key)
+          if (!args.json) console.log(changed ? `✅ 以后在 ${root} 说的话照常送回家` : `${root} 本来就没设`)
+        } else {
+          kept.add(root, key)
+          if (!args.json) console.log(`✅ ${root} 只留在这台,马上生效${key ? '(同一个仓库的其他工作副本也算)' : ''}\n· 之前已经送回家的不会撤回`)
+        }
+      }
+      const rows = kept.list().map(r => r.root)
+      if (args.json) console.log(JSON.stringify({ ok: true, kept: rows }))
+      else if (args.list) console.log(rows.length ? rows.join('\n') : '没有。')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (args.json) { console.log(JSON.stringify({ ok: false, error: msg })); process.exitCode = 1; return }
+      console.error(`hand keep-local failed: ${msg}`); process.exitCode = 1
+    } finally { db.close() }
+  },
+})
+
 const handListCmd = defineCommand({
   meta: { name: 'list', description: 'Show paired hands (you can delegate to) and brains (can delegate here)' },
   args: { json: { type: 'boolean', description: 'JSON envelope' } },
@@ -370,6 +437,7 @@ export const handCmd = defineCommand({
   subCommands: {
     invite: handInviteCmd, join: handJoinCmd, list: handListCmd, ping: handPingCmd, add: handAddCmd, accept: handAcceptCmd,
     'relay-invite': handRelayInviteCmd, 'relay-join': createHandRelayJoinCmd(), revoke: handRevokeCmd,
+    mine: handMineCmd, 'keep-local': handKeepLocalCmd,
     'quiet-macos': createHandQuietMacosCmd(),
   },
 })

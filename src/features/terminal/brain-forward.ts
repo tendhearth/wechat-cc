@@ -26,6 +26,8 @@ interface LocalDeps {
   onSettled?: (sessionId: string, status: CliPermissionStatus) => void
   notifyDesktop?: (title: string, body: string) => Promise<boolean>
   projectName: (cwd: string) => string
+  /** 主人说「只留在这台」的项目:停下的通知和权限请求也不出这台电脑。查不出来 ⇒ 当是。没有这种项目时当场回 false。 */
+  keepsLocal?: (cwd: string) => boolean | Promise<boolean>
   log: (tag: string, line: string) => void
 }
 
@@ -98,6 +100,9 @@ export function makeBrainForwarder(deps: BrainForwarderDeps): BrainForwarder {
     remoteHashes.delete(hash)
     deps.onSettled?.(entry.sessionId, status)
   }
+  const stays = (cwd: string): boolean | Promise<boolean> => {
+    try { const kept = deps.keepsLocal?.(cwd) ?? false; return typeof kept === 'boolean' ? kept : kept.catch(() => true) } catch { return true }
+  }
   const a2a = 'registry' in deps ? a2aTransport(deps) : null
   const transport: BrainTransport | null = 'relay' in deps ? deps.relay : a2a
   return {
@@ -112,11 +117,15 @@ export function makeBrainForwarder(deps: BrainForwarderDeps): BrainForwarder {
         deps.log('CLI_FORWARD', `主人在这台电脑前，${ev.session_id.slice(0, 6)} 完成了，${ok ? '已在桌面提醒' : '跳过提醒'}`)
         return 'noop'
       }
+      const kept = stays(ev.cwd)
+      if (kept && await kept) return 'noop'
       return (await transport.event(ev)) ?? 'noop'
     },
     async permissionOpen(req) {
       if (!transport?.ready()) return null
       if (typeof req.idle_s === 'number' && req.idle_s < PRESENT_IDLE_S) return { status: 'owner_present' }
+      const kept = stays(req.cwd)
+      if (kept && await kept) return null
       // 钩子只给登记五秒，留一秒给本机接手。
       const ms = Math.min(4000, (req.deadline_at ?? Infinity) - Date.now())
       if (ms <= 0) return null

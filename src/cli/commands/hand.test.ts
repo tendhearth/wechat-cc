@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runCommand } from 'citty'
@@ -13,6 +13,8 @@ import type { MacosQuietDeps } from '../../lib/macos-quiet'
 import { acceptRelayHandInvite, addHand, collectFlagValues, listPairings, mintRelayHandInvite, parseSeatSpecs, revokeHand } from '../hand-pairing'
 import { decodeYiHandUri } from '../../lib/yi-hand-uri'
 import { loadAgentConfig } from '../../lib/agent-config'
+import { openWechatDb } from '../../lib/db'
+import { makeOwnComputers } from '../../adapters/store/own-computers'
 
 // 静音后台手:命令经工厂参数拿到**假的命令执行器**(平台固定 darwin)—— 测试里绝不跑真的 `defaults write`,
 // 也不随跑测试的机器变。生产的 handCmd 用的是不带参数的工厂。
@@ -66,7 +68,7 @@ const lastJson = () => JSON.parse(logs[logs.length - 1]!)
 describe('hand CLI: subcommand table', () => {
   it('keeps the old subcommands and adds relay-invite / relay-join / revoke / quiet-macos', async () => {
     const sub = typeof handCmd.subCommands === 'function' ? await handCmd.subCommands() : await handCmd.subCommands
-    expect(Object.keys(sub ?? {})).toEqual(['invite', 'join', 'list', 'ping', 'add', 'accept', 'relay-invite', 'relay-join', 'revoke', 'quiet-macos'])
+    expect(Object.keys(sub ?? {})).toEqual(['invite', 'join', 'list', 'ping', 'add', 'accept', 'relay-invite', 'relay-join', 'revoke', 'mine', 'keep-local', 'quiet-macos'])
   })
 })
 
@@ -356,5 +358,37 @@ describe('hand CLI: quiet mode (relay-join --quiet, quiet-macos)', () => {
     expect(lastJson()).toMatchObject({ ok: false, applied: true, crashDialogSuppressed: false, error: expect.stringContaining('write denied') })
     expect(process.exitCode).toBe(1)
     expect(loadAgentConfig(STATE_DIR).yi_brain?.quiet).toBe(true)
+  })
+})
+
+describe('hand mine / keep-local', () => {
+  const ownRow = (token: string) => {
+    const db = openWechatDb(STATE_DIR)
+    try { return makeOwnComputers(db).active('laptop', token) } finally { db.close() }
+  }
+  it('只有配置里有的手才能设;撤回马上生效;重新配对后要再设一次', async () => {
+    await runCommand(handCmd, { rawArgs: ['mine', 'laptop', '--json'] })
+    expect(lastJson()).toMatchObject({ ok: false }); expect(process.exitCode).toBe(1)
+    const token = () => loadAgentConfig(STATE_DIR).yi_hands![0]!.authToken
+    mintRelayHandInvite(STATE_DIR, { id: 'laptop', name: '笔记本' })
+    expect(ownRow(token())).toBeNull() // 默认是帮手
+    await runCommand(handCmd, { rawArgs: ['mine', 'laptop', '--json'] })
+    expect(lastJson()).toMatchObject({ ok: true, mine: true, name: '笔记本' })
+    expect(ownRow(token())).not.toBeNull()
+    mintRelayHandInvite(STATE_DIR, { id: 'laptop' })
+    expect(ownRow(token())).toBeNull()
+    await runCommand(handCmd, { rawArgs: ['mine', 'laptop'] })
+    await runCommand(handCmd, { rawArgs: ['mine', 'laptop', '--off', '--json'] })
+    expect(lastJson()).toMatchObject({ ok: true, mine: false, changed: true })
+    expect(ownRow(token())).toBeNull()
+  })
+  it('keep-local 记下和取消一个文件夹', async () => {
+    const dir = realpathSync.native(tmp())
+    await runCommand(handCmd, { rawArgs: ['keep-local', dir, '--json'] })
+    expect(lastJson()).toEqual({ ok: true, kept: [realpathSync(dir)] })
+    await runCommand(handCmd, { rawArgs: ['keep-local', dir, '--off', '--json'] })
+    expect(lastJson()).toEqual({ ok: true, kept: [] })
+    await runCommand(handCmd, { rawArgs: ['keep-local', join(dir, 'nope'), '--json'] })
+    expect(lastJson()).toMatchObject({ ok: false })
   })
 })

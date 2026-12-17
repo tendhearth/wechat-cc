@@ -170,7 +170,7 @@ async function extract(deps: ExtractorDeps): Promise<{ applied: number; skipped:
         entries: (entries.get(t.id) ?? []).filter(e => !isRoutineTopicEntry(e)).slice(0, ENTRIES_PER_TOPIC).map(e => ({ id: e.id, kind: e.kind, line: e.line, due: e.due })),
       })),
       tagVocabulary: await deps.threads.tagVocabulary(30, deps.chatId),
-      ...(work.length > 0 ? { workResults: work.map(w => ({ matterId: w.matterId, title: w.title, project: w.project, state: w.state, ask: w.ask, result: w.result, at: w.at })) } : {}),
+      ...(work.length > 0 ? { workResults: work.map(w => ({ matterId: w.matterId, title: w.title, project: w.project, ...(w.computer ? { computer: w.computer } : {}), state: w.state, ask: w.ask, result: w.result, at: w.at })) } : {}),
     })
     rounds++
     const raw = await evalWithRetry(deps.sdkEval, prompt, deps.log, () => work.every(w => !!deps.workAllowed?.(w.matterId)) && contextAllowed())

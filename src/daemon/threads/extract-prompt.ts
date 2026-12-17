@@ -43,6 +43,8 @@ export interface PromptWork {
   matterId: string
   title: string
   project: string | null
+  /** 在主人的另一台电脑上做的 ⇒ 那台的名字。 */
+  computer?: string
   state: string
   ask: string | null
   result: string
@@ -87,7 +89,7 @@ export function renderMessage(m: PromptMessage, contextOnly = false): string {
 }
 
 export function renderWork(w: PromptWork): string {
-  const where = [w.project ? `📁 ${w.project}` : '', w.title].filter(Boolean).join(' · ')
+  const where = [w.project ? `📁 ${w.project}` : '', w.title, w.computer ? `在「${w.computer}」这台电脑上做的` : ''].filter(Boolean).join(' · ')
   return [`[${w.at}] 事 ${w.matterId}(${where},${w.state})`, w.ask ? `  要求: ${w.ask}` : '', `  结论: ${w.result}`].filter(Boolean).join('\n')
 }
 
@@ -123,6 +125,7 @@ const TASK = `你是 CC,在整理和主人聊过的「话题」。话题是记�
 - 已经记过的事不要重复记(看已有话题下的条目)。
 - 不记密码、密钥、令牌原文;写「密码在 X 处」。
 - agent 的活只记结论(改了什么、结果是什么、卡在哪、下一步),不记过程;结论条目写 "matter":"事的编号"。
+  标了「在「某台」这台电脑上做的」,就在 line 或 body 里带上是哪台。
 - 新条目依据已有条目时,用 "derivedFrom":["ent_xxx"] 列出实际引用的条目 id(只能引用下方展示的 id)。纯新增聊天事实写 derivedFrom:[],不要继承无关话题或整段上下文。
 
 ## 时间戳
