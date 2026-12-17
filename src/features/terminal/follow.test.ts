@@ -275,11 +275,13 @@ describe('认项目', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const hand = laptop(), house = home()
-      const stuckLook = makeLookAt(async p => p.startsWith('/w/stuck') ? new Promise<never>(() => {}) : identify(p))
+      const rawLook = makeLookAt(async p => p.startsWith('/w/stuck') ? new Promise<never>(() => {}) : identify(p))
+      let reading = 0
+      const stuckLook: LookAt = async p => { if (p.startsWith('/w/stuck')) return rawLook(p); reading++; try { return await rawLook(p) } finally { reading-- } }
       const line = link(hand, house, { look: stuckLook })
       hand.say('s1', '一', '二', '/w/stuck'); hand.say('s2', '三', '四')
-      // 磁盘是真的,钟是假的:每拨一点都让磁盘先读完
-      const wait = async <T>(work: Promise<T>) => { let done = false; void work.then(() => { done = true }, () => { done = true }); while (!done) { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); await vi.advanceTimersByTimeAsync(100) } return work }
+      // 磁盘是真的,钟是假的:读得完的都读完了才拨钟,不然机器一慢,正常的项目也会算成超时
+      const wait = async <T>(work: Promise<T>) => { let done = false; void work.then(() => { done = true }, () => { done = true }); while (!done) { for (let i = 0; i < 20 || reading; i++) await new Promise(r => setImmediate(r)); await vi.advanceTimersByTimeAsync(100) } return work }
       const go = async () => { await wait(line.flush()); line.later(31_000) }
       await go(); await go()
       expect(house.of('s2')).toBeNull()
