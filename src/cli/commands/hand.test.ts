@@ -395,7 +395,8 @@ describe('hand mine / keep-local', () => {
     await runCommand(handCmd, { rawArgs: ['keep-local', join(dir, 'nope'), '--json'] })
     expect(lastJson()).toMatchObject({ ok: false })
   })
-  it('后台用的是另一个目录时,keep-local 记进后台那份库', async () => {
+  // 服务文件(plist)只有 macOS 有,里面的路径要以 / 开头才认
+  it.skipIf(process.platform === 'win32')('后台用的是另一个目录时,keep-local 记进后台那份库', async () => {
     const used = realpathSync.native(tmp()), dir = realpathSync.native(tmp()), plist = join(used, 'service.plist')
     writeFileSync(plist, `<key>WECHAT_STATE_DIR</key><string>${used}</string>`)
     vi.stubEnv('WECHAT_CC_SERVICE_PLIST', plist)
