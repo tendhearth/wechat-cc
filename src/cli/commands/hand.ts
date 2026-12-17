@@ -273,8 +273,8 @@ const handMineCmd = defineCommand({
     try {
       const r = setOwnComputer(STATE_DIR, makeOwnComputers(db), args.id, !args.off)
       if (args.json) { console.log(JSON.stringify({ ok: true, id: args.id, mine: !args.off, ...r })); return }
-      if (args.off) { console.log(r.changed ? `✅ 「${r.name}」不再是你的电脑:之后的会话不收,已经记下的留着` : `「${r.name}」本来就不是`); return }
-      console.log(`✅ 「${r.name}」是你的电脑了:那台终端里说过的话会跟到这里,几分钟内开始`)
+      if (args.off) { console.log(r.changed ? `✅ 「${r.name}」不再是你的电脑:之后的会话不收,已经记下的留着\n· 以后重新打开,会把中间说过的补上。哪个项目不想补,先在那台跑 wechat-cc hand keep-local` : `「${r.name}」本来就不是`); return }
+      console.log(`✅ 「${r.name}」是你的电脑了:那台终端里说过的话会跟到这里,几分钟内开始,那台记着的旧会话也一起来`)
       console.log('· 送的是双方说的话、步骤类型和文件名;命令、代码改动、输出不送。密钥会先过滤,但可能有漏')
       console.log('· 哪个项目不想送:在那台电脑的项目文件夹里跑 wechat-cc hand keep-local')
     } catch (err) {
@@ -295,28 +295,27 @@ const handKeepLocalCmd = defineCommand({
   },
   async run({ args }) {
     const { resolve } = await import('node:path')
-    const { realpathSync } = await import('node:fs')
+    const { existsSync } = await import('node:fs')
     const { openWechatDb } = await import('../../lib/db')
     const { makeKeptLocal } = await import('../../adapters/store/kept-local')
-    const { projectIdentity } = await import('../../features/terminal/index')
+    const { folderFacts, keepFolder } = await import('../../features/terminal/index')
     const { plistStateDir, readServicePlist } = await import('../service-state')
     // 要写进后台正在用的那份库(hook 也这样认):写错了地方会说「已生效」却照样送出去
     const db = openWechatDb(process.env.WECHAT_STATE_DIR || plistStateDir(readServicePlist()) || STATE_DIR)
     try {
       const kept = makeKeptLocal(db)
       if (!args.list) {
-        let root = resolve(args.path ?? process.cwd())
-        try { root = realpathSync(root) } catch { if (!args.off) throw new Error(`没有这个文件夹:${root}`) }
-        const key = (await projectIdentity(root))?.key ?? null
+        const path = resolve(args.path ?? process.cwd())
         if (args.off) {
-          const changed = kept.remove(root, key)
-          if (!args.json) console.log(changed ? `✅ 以后在 ${root} 说的话照常送回家` : `${root} 本来就没设`)
+          const changed = kept.release(await folderFacts(path))
+          if (!args.json) console.log(changed ? `✅ 从现在起,在 ${path} 说的话照常送回家;关着期间说的不补送` : `${path} 本来就没设`)
         } else {
-          kept.add(root, key)
-          if (!args.json) console.log(`✅ ${root} 只留在这台,马上生效${key ? '(同一个仓库的其他工作副本也算)' : ''}\n· 之前已经送回家的不会撤回`)
+          if (!existsSync(path)) throw new Error(`没有这个文件夹:${path}`)
+          const { key } = await keepFolder(kept, path)
+          if (!args.json) console.log(`✅ ${path} 只留在这台,马上生效${key ? '(整个仓库和它的其他工作副本都算)' : ''}\n· 停下的提醒和批准请求也不送,离开座位后不能在微信里批\n· 之前已经送回家的不会撤回`)
         }
       }
-      const rows = kept.list().map(r => r.root)
+      const rows = kept.list()
       if (args.json) console.log(JSON.stringify({ ok: true, kept: rows }))
       else if (args.list) console.log(rows.length ? rows.join('\n') : '没有。')
     } catch (err) {

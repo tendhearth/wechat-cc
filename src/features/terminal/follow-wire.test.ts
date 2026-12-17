@@ -17,6 +17,7 @@ import { OPEN_NETWORK_GATE } from '../../lib/network-gate'
 import { removeTempDir } from '../../lib/test-temp'
 import { streamPair } from '../../test-support/yi-stream'
 import { FOLLOW_SWEEP_MS } from './follow-hand'
+import { keepFolder } from './keeps-local'
 import { wireTerminal } from './wire'
 
 // 两台真接起来的后台:钩子事件、权限、会话三条路走同一条加密流。
@@ -121,7 +122,7 @@ it('帮手:和以前一样只有钩子那一份,进不了记忆', async () => {
 
 it('只留在这台的项目:话、停下的通知、权限请求都不出去', async () => {
   const { brain, desk, project, session } = await pair(true)
-  makeKeptLocal(desk.db).add(project, join(project, '.git'))
+  await keepFolder(makeKeptLocal(desk.db), project)
   await desk.routes.cliEvents.ingest({ ...session, kind: 'prompt' })
   void desk.routes.cliPermissions.open({ ...session, idle_s: 900, tool_name: 'Bash', command: 'pwd', summary: 'pwd' })
   // 同一时间还有一个照常送的会话:它到了,说明这一趟真的送过
@@ -134,6 +135,9 @@ it('只留在这台的项目:话、停下的通知、权限请求都不出去', 
   await stopped
   await tick(400_000)
   expect(brain.db.query('SELECT session_id FROM cli_sessions').all()).toEqual([{ session_id: 's2' }])
-  expect(brain.db.query('SELECT count(*) AS n FROM matters').get()).toEqual({ n: 1 })
+  // s2 的钩子赶在第一次接上之前到:先按老办法记了一份,接上后收起来换成完整的。哪一份都和只留在这台的项目无关
+  const all = brain.db.query<{ title: string; archived: number }, []>('SELECT title, archived_at IS NOT NULL AS archived FROM matters ORDER BY archived').all()
+  expect(all.filter(m => !m.archived)).toHaveLength(1)
+  expect(new Set(all.map(m => m.title))).toEqual(new Set(['open']))
   expect(brain.push).not.toHaveBeenCalled()
 })

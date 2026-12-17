@@ -15,35 +15,43 @@ const SyncStep = z.object({
   target: z.string().max(200).optional(),
   error: z.boolean().optional(),
 })
+const SyncProject = z.object({ repo: z.string().max(400).optional(), folder: z.string().max(200), folderId: z.string().max(64).optional() })
 const SyncTurn = z.object({
   id,
   status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted']),
   started_at: at,
   ended_at: at.nullable(),
   automated: z.boolean().optional(),
+  /** 这一轮在别的文件夹里做的(会话中途换过);不带 ⇒ 就是会话的那个。 */
+  project: SyncProject.optional(),
 })
-const SyncSession = z.object({
+export const CliSyncSession = z.object({
   session_id: id,
   source: z.enum(['claude', 'codex', 'cursor']),
   title: z.string().max(200),
-  project: z.object({ repo: z.string().max(400).optional(), folder: z.string().max(200), folderId: z.string().max(64).optional() }),
+  project: SyncProject,
   created_at: at,
   active_at: at,
   ended: z.boolean(),
   turns: z.array(SyncTurn).max(1000),
   steps: z.array(SyncStep).max(1000),
 })
-export type CliSyncSessionT = z.infer<typeof SyncSession>
+export type CliSyncSessionT = z.infer<typeof CliSyncSession>
 
-const SyncBatch = z.object({ from: at, through: at, sessions: z.array(SyncSession).max(500) })
+/**
+ * withdrawn:家里说还在做、而这台从此不送的会话(中途设成只留在这台)。只有会话号,家里据此收尾。
+ * mark:这一批的记号,家里和进度一起记下;下次接上时手拿它核对自己的库有没有退回过旧备份。
+ */
+const SyncBatch = z.object({ from: at, through: at, mark: z.string().max(64).optional(), sessions: z.array(CliSyncSession).max(500), withdrawn: z.array(id).max(500).optional() })
 export type CliSyncBatchT = z.infer<typeof SyncBatch>
 
 /** source:手那份库的编号。不带 batch ⇒ 只问收到第几号了。 */
 export const CliSyncRequest = z.object({ source: z.string().min(1).max(64), batch: SyncBatch.optional() })
 export type CliSyncRequestT = z.infer<typeof CliSyncRequest>
 
+/** open:家里还显示在做的;skipped:这一批里没收的(会话号在家里是别人的)。 */
 export const CliSyncResponse = z.union([
-  z.object({ ok: z.literal(true), through: at }),
+  z.object({ ok: z.literal(true), through: at, mark: z.string().nullish(), open: z.array(z.string()).optional(), skipped: z.array(z.string()).optional() }),
   z.object({ ok: z.literal(false), error: z.string().max(100), through: at.optional() }),
 ])
 export type CliSyncResponseT = z.infer<typeof CliSyncResponse>

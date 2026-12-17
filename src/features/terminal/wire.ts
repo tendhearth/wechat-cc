@@ -60,7 +60,8 @@ import type { NetworkGate } from '../../lib/network-gate'
 import { makeProjectMemory, type ProjectMemoryRequest } from './project-memory'
 import { makeTerminalFocus } from './focus'
 import { makeFollowHome } from './follow-home'
-import { makeFollowHand, makeKeepsLocal } from './follow-hand'
+import { makeFollowHand } from './follow-hand'
+import { makeKeptUntil, makeLookAt } from './keeps-local'
 import { makeKeptLocal } from '../../adapters/store/kept-local'
 import { makeOwnComputers } from '../../adapters/store/own-computers'
 import { loadAgentConfig } from '../../lib/agent-config'
@@ -130,6 +131,9 @@ export function wireTerminal(d: WireTerminalDeps) {
   const follow = makeFollowHome({ db, own: makeOwnComputers(db), sessions: cliSessionStore, credential: (id) => {
     const hand = loadAgentConfig(stateDir).yi_hands?.find(h => h.handId === id)
     return hand ? { token: hand.authToken, name: hand.name?.trim() || id } : null
+  }, known: (id) => {
+    const cfg = loadAgentConfig(stateDir)
+    return !!cfg.yi_hands?.some(h => h.handId === id) || !!cfg.a2a_agents?.some(a => a.id === id)
   } })
   const terminalFocus = makeTerminalFocus({
     lookup: id => db.query<
@@ -247,10 +251,10 @@ export function wireTerminal(d: WireTerminalDeps) {
   const a2a = boot.a2aDeps
   const callback = a2a ? { registry: a2a.registry, client: a2a.client, selfId: boot.selfId } : null
   const transport = boot.agentConfig?.yi_brain ? { ...callback, relay: boot.yiCli ?? null } : callback
-  const keepsLocal = makeKeepsLocal(makeKeptLocal(db))
+  const look = makeLookAt(), keptUntil = makeKeptUntil(makeKeptLocal(db), look)
   const forwarder = transport ? makeBrainForwarder({
     ...transport,
-    keepsLocal,
+    keepsLocal: (cwd) => { const until = keptUntil(cwd); return typeof until === 'number' ? until === Infinity : until.then(n => n === Infinity) },
     onSettled: (id, status) => cliEvents.permissionSettled(id, status),
     notifyDesktop: (t, b) => notifyDesktop(t, b),
     projectName: makeProjectNamer(() => d.projects.list()),
@@ -260,7 +264,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   // 主人自己的电脑:会话跟到家里。家里没点头就一条不送(follow-hand.ts)。
   let followSweep: (() => Promise<void>) | null = null
   if (boot.agentConfig?.yi_brain && boot.yiCli) {
-    const followHand = makeFollowHand({ db, client: boot.yiCli, machine: osHostname(), keepsLocal, log: l => log('FOLLOW', l) })
+    const followHand = makeFollowHand({ db, client: boot.yiCli, machine: osHostname(), keptUntil, look, log: l => log('FOLLOW', l) })
     own('follow-hand', () => followHand.dispose())
     followSweep = followHand.flush
   }
@@ -380,7 +384,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   // 登记处按会话号存，同号的另一只手不能换掉卡片内容或收掉原来的卡。
   const accepts = (agent: Origin, sessionId: string) => {
     const row = cliSessionStore.get(sessionId)
-    return !row || row.origin_agent === agent.id
+    return row ? row.origin_agent === agent.id : follow.ownsUnregistered(agent.id, sessionId)
   }
   const incoming = (via: 'yi' | 'a2a') => ({
     onEvent: async (agent: Origin, raw: unknown) => {

@@ -4,51 +4,30 @@
  * 只送双方说的话、步骤类型和文件名;命令、参数、diff、输出、路径都不送。送之前过一遍 redactSecrets。
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { stat } from 'node:fs/promises'
-import { basename, dirname, resolve } from 'node:path'
-import { CliSyncResponse, type CliSyncBatchT, type CliSyncSessionT } from '@wechat-cc/protocol/desktop-api'
+import { basename, dirname } from 'node:path'
+import { CliSyncResponse, CliSyncSession, type CliSyncBatchT, type CliSyncSessionT } from '@wechat-cc/protocol/desktop-api'
 import type { Db } from '../../lib/db'
 import { isScratchMatter, sameTopicMachine, temporary } from '../../lib/topic-provenance'
 import { makeCodexStoredTaskReader } from '../../adapters/store/codex-stored-input'
 import { matterFeed } from '../../adapters/store/matter-feed'
-import type { KeptLocal } from '../../adapters/store/kept-local'
 import { truncateForRelay, utf8ByteLength, type YiCliClient } from '../../app/yi-hand'
 import { redactSecrets } from '../../domain/cli-transcript'
 import type { ProjectRef } from '../../domain/remote-project'
 import { STEP_KEY_PREFIX } from '../../ports/terminal-steps'
-import { stepPhrase } from './cli-activity'
-import { projectIdentity, type ProjectIdentity } from './project-memory'
+import type { Folder, KeptUntil, LookAt } from './keeps-local'
 
 /** 一批的大小:整帧要留在中继上限(240 KB)以内。 */
 const BATCH_BYTES = 200_000, STEP_BYTES = 150_000, TEXT_MAX = 40_000
 const ROWS = 400
 const FILE_VERBS = new Set(['edit', 'write', 'delete', 'read'])
 
-type Identify = (path: string) => Promise<ProjectIdentity | null>
 const shortHash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 12)
-const gone = async (path: string) => { try { await stat(path); return false } catch { return true } }
 
-/** 超时不等于「不是仓库」:当成不是,会认错项目,也会漏过「只留在这台」。所以到点就抛,这一趟先不送。 */
-async function identityOf(identify: Identify, path: string): Promise<ProjectIdentity | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try { return await Promise.race([identify(path), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('认项目超时')), 2_000) })]) }
-  finally { clearTimeout(timer) }
-}
-
-/** 这个文件夹是不是「只留在这台」。 */
-export function makeKeepsLocal(kept: KeptLocal, identify: Identify = projectIdentity) {
-  const check = async (path: string): Promise<boolean> => {
-    const identity = await identityOf(identify, path)
-    return kept.has(resolve(path), identity?.key ?? null, !identity && await gone(path))
-  }
-  return (path: string): boolean | Promise<boolean> => kept.list().length > 0 && check(path)
-}
-
-async function projectRef(path: string, identify: Identify): Promise<ProjectRef> {
-  const identity = await identityOf(identify, path)
-  if (!identity) return { folder: basename(path) || 'project', folderId: shortHash(path) }
+function projectRef(path: string, folder: Folder | null): ProjectRef {
+  const identity = folder?.identity
+  if (!identity) return { folder: basename(path).slice(0, 100) || 'project', folderId: shortHash(path) }
   const root = basename(identity.key) === '.git' ? dirname(identity.key) : identity.key
-  return { folder: basename(root), folderId: shortHash(identity.key), ...(identity.repo ? { repo: identity.repo } : {}) }
+  return { folder: basename(root).slice(0, 100), folderId: shortHash(identity.key), ...(identity.repo && identity.repo.length <= 400 ? { repo: identity.repo } : {}) }
 }
 
 type TurnRow = { id: string; matter_id: string; executor: string; status: CliSyncSessionT['turns'][number]['status']; policy_json: string | null; started_at: number; ended_at: number | null }
@@ -56,13 +35,15 @@ type StepRow = { id: number; matter_id: string; turn_id: string | null; kind: st
 type MatterRow = { id: string; title: string; state: string; path: string | null; created_at: number; updated_at: number; session: string; bindings: number; source: string | null; cwd: string | null; machine: string | null; origin: string | null; active: number | null; speech: number }
 const SOURCES = new Set(['claude', 'codex', 'cursor'])
 
-/** `from` 之后的下一批;这一段里没有要送的 ⇒ sessions 为空,through 照样往前走。 */
+/**
+ * `from` 之后的下一批;这一段里没有要送的 ⇒ sessions 为空,through 照样往前走。
+ * kept:这一段里动过、但只留在这台的会话号。bad:自己就过不了格式检查的(送过去会把整批堵住),跳过。
+ */
 export async function readFollowBatch(db: Db, from: number, opts: {
   machine: string
-  keepsLocal: (path: string) => boolean | Promise<boolean>
-  identify?: Identify
-}): Promise<CliSyncBatchT> {
-  const identify = opts.identify ?? projectIdentity
+  keptUntil: KeptUntil
+  look: LookAt
+}): Promise<CliSyncBatchT & { kept: string[]; bad: string[] }> {
   // 先同步读完这一批要的行,再去问文件系统
   const top = db.query<{ value: number }, []>('SELECT value FROM matter_log_cursor WHERE id=1').get()?.value ?? 0
   const changed = db.query<{ cursor: number; matter: string; turn: string | null; item: number | null }, [number, number]>(`
@@ -82,19 +63,31 @@ export async function readFollowBatch(db: Db, from: number, opts: {
   const items = new Map(db.query<StepRow, [string]>('SELECT id,matter_id,turn_id,kind,item_key,payload_json,created_at,status FROM matter_items WHERE id IN (SELECT value FROM json_each(?))')
     .all(JSON.stringify(changed.flatMap(c => c.item ?? []))).map(i => [i.id, i]))
 
-  const sessions = new Map<string, CliSyncSessionT>()
+  const sessions = new Map<string, CliSyncSessionT>(), kept: string[] = []
+  /** 到第几号为止的不送;每一轮在哪个项目里做的(只记和会话不一样的)。 */
+  const heldUntil = new Map<string, number>(), turnProject = new Map<string, ProjectRef>()
+  const refs = new Map<string, Promise<ProjectRef>>()
+  const refOf = (path: string) => refs.get(path) ?? refs.set(path, opts.look(path).then(f => projectRef(path, f))).get(path)!
   for (const m of matters.values()) {
-    const policies = [...turns.values()].filter(t => t.matter_id === m.id).map(t => ({ executor: t.executor, ...(JSON.parse(t.policy_json ?? '{}') as { cwd?: string; machine?: string; originAgent?: string }) }))
+    const policies = [...turns.values()].filter(t => t.matter_id === m.id).map(t => ({ turn: t.id, executor: t.executor, ...(JSON.parse(t.policy_json ?? '{}') as { cwd?: string; machine?: string; originAgent?: string }) }))
     const source = m.source ?? policies.at(-1)?.executor ?? ''
-    const cwds = [m.cwd, ...policies.map(p => p.cwd).reverse(), m.path].filter((p): p is string => !!p)
+    // 会话算在它开始的那个项目里(和本机一样);中途去过临时目录不算换项目,全程都在临时目录里的不送
+    const cwds = [...new Set([m.path, ...policies.map(p => p.cwd), m.cwd])].filter((p): p is string => !!p && !temporary(p))
     const local = !m.origin && sameTopicMachine(m.machine, opts.machine) && policies.every(p => !p.originAgent && sameTopicMachine(p.machine, opts.machine))
-    if (m.bindings !== 1 || !local || !SOURCES.has(source) || !cwds.length || isScratchMatter(m.title, null) || cwds.some(temporary)) continue
+    if (m.bindings !== 1 || !local || !SOURCES.has(source) || !cwds.length || isScratchMatter(m.title, null)) continue
     // 中途换过文件夹的会话:只要有一处不许送,整条都不送
-    const keeps = await Promise.all([...new Set(cwds)].map(opts.keepsLocal))
-    if (keeps.some(Boolean)) continue
+    const until = Math.max(...await Promise.all(cwds.map(opts.keptUntil)))
+    if (until === Infinity) { kept.push(m.session); continue }
+    heldUntil.set(m.id, until)
+    const project = await refOf(cwds[0]!)
+    for (const p of policies) {
+      if (!p.cwd || temporary(p.cwd)) continue
+      const ref = await refOf(p.cwd)
+      if ((ref.repo ?? ref.folderId) !== (project.repo ?? project.folderId)) turnProject.set(p.turn, ref)
+    }
     sessions.set(m.id, {
       session_id: m.session, source: source as CliSyncSessionT['source'], title: redactSecrets(m.title).slice(0, 160),
-      project: await projectRef(cwds[0]!, identify),
+      project,
       created_at: m.created_at, active_at: m.active ?? m.updated_at, ended: m.state === 'done', turns: [], steps: [],
     })
   }
@@ -107,11 +100,11 @@ export async function readFollowBatch(db: Db, from: number, opts: {
     if (!keyed && (row.item_key || m.speech || row.kind === 'tool_call')) return null
     const base = { key: keyed ? row.item_key! : `${STEP_KEY_PREFIX}hook:${row.id}`, at: typeof p.at === 'number' ? Math.max(0, Math.floor(p.at)) : row.created_at, ...(row.turn_id ? { turn: row.turn_id } : {}) }
     if (row.kind === 'tool_call') {
-      const phrase = typeof p.verb === 'string' ? { verb: p.verb, target: typeof p.target === 'string' ? p.target : '' } : stepPhrase(typeof p.text === 'string' ? p.text : '')
-      const named = phrase && (FILE_VERBS.has(phrase.verb) || phrase.verb === 'tool')
-      const target = named ? redactSecrets(phrase.target.split(/[\\/]/).pop()!).slice(0, 120) : ''
-      // 认不出的多半是模型给命令写的说明:只说跑了一条命令
-      return { ...base, who: 'step', verb: phrase?.verb ?? 'run', ...(target ? { target } : {}), ...(p.error ? { error: true } : {}) }
+      // 没记动作的是模型给命令写的说明,里面什么都可能有:不按字面猜,只说跑了一条命令
+      const verb = typeof p.verb === 'string' ? p.verb : 'run'
+      const named = typeof p.target === 'string' && (FILE_VERBS.has(verb) || verb === 'tool')
+      const target = named ? redactSecrets((p.target as string).split(/[\\/]/).pop()!).slice(0, 120) : ''
+      return { ...base, who: 'step', verb, ...(target ? { target } : {}), ...(p.error ? { error: true } : {}) }
     }
     let text = typeof p.full === 'string' && p.full ? p.full : typeof p.text === 'string' ? p.text : ''
     if (row.kind === 'user_message' && source === 'codex') {
@@ -126,7 +119,7 @@ export async function readFollowBatch(db: Db, from: number, opts: {
   const used = new Set<string>(), sentTurns = new Set<string>()
   for (const c of changed) {
     const m = matters.get(c.matter), s = sessions.get(c.matter)
-    if (m && s) {
+    if (m && s && c.cursor > heldUntil.get(c.matter)!) {
       const step = c.item === null ? null : stepOf(items.get(c.item)!, m, s.source)
       const turn = turns.get(c.turn ?? step?.turn ?? '')
       if (step && !turn) delete step.turn
@@ -136,13 +129,16 @@ export async function readFollowBatch(db: Db, from: number, opts: {
       if (turn && !sentTurns.has(turn.id)) {
         sentTurns.add(turn.id)
         const automated = !!(JSON.parse(turn.policy_json ?? '{}') as { automated?: boolean }).automated
-        s.turns.push({ id: turn.id, status: turn.status, started_at: turn.started_at, ended_at: turn.ended_at, ...(automated ? { automated } : {}) })
+        const project = turnProject.get(turn.id)
+        s.turns.push({ id: turn.id, status: turn.status, started_at: turn.started_at, ended_at: turn.ended_at, ...(automated ? { automated } : {}), ...(project ? { project } : {}) })
       }
       if (step) s.steps.push(step)
     }
     last = c.cursor
   }
-  return { from, through, sessions: [...sessions].filter(([id]) => used.has(id)).map(([, s]) => s) }
+  const ready: CliSyncSessionT[] = [], bad: string[] = []
+  for (const [id, s] of sessions) if (used.has(id)) { if (CliSyncSession.safeParse(s).success) ready.push(s); else bad.push(s.session_id) }
+  return { from, through, sessions: ready, kept, bad }
 }
 
 const REPLY_MS = 20_000
@@ -155,14 +151,16 @@ export function makeFollowHand(deps: {
   db: Db
   client: Pick<YiCliClient, 'ready' | 'sync'>
   machine: string
-  keepsLocal: (path: string) => boolean | Promise<boolean>
-  identify?: Identify
+  keptUntil: KeptUntil
+  look: LookAt
   log: (line: string) => void
   now?: () => number
 }) {
   const { db, client, log } = deps
   const now = deps.now ?? (() => Date.now())
   let acked: number | null = null, scanned = 0, pausedUntil = 0, stopped = false, said = ''
+  /** 家里还显示在做的会话;家里最后收下的那一批的记号。 */
+  let open = new Set<string>(), mark: string | null = null
   let busy: Promise<void> | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -172,6 +170,7 @@ export function makeFollowHand(deps: {
     db.query('INSERT OR IGNORE INTO follow_source(id,token) VALUES(1,?)').run(randomBytes(16).toString('hex'))
     return db.query<{ token: string }, []>('SELECT token FROM follow_source WHERE id=1').get()!.token
   }
+  const sentMarks = () => JSON.parse(db.query<{ marks: string }, []>('SELECT marks FROM follow_source WHERE id=1').get()?.marks ?? '[]') as string[]
   // 同一种情况只说一次
   const note = (line: string) => { if (said !== line) { said = line; log(line) } }
   const pause = (ms: number) => { acked = null; pausedUntil = now() + ms }
@@ -185,16 +184,29 @@ export function makeFollowHand(deps: {
       const r = await ask()
       if (!r) { pause(ASK_AGAIN_MS); return false }
       if (!r.ok) { note(r.error === 'not_own' ? '家里没把这台设成「我的电脑」,会话不送' : `家里没收:${r.error}`); pause(ASK_AGAIN_MS); return false }
-      // 家里收到的比这份库还靠后:库换过或退回过旧备份,换个编号从头对(重复的不会多一份)
-      if (r.through > top()) { source(true); return true }
+      // 家里收到的比这份库还靠后、或者那一批不是这份库送的:库换过或退回过旧备份,换个编号从头对(重复的不会多一份)
+      if (r.through > top() || (r.mark && !sentMarks().includes(r.mark))) { source(true); return true }
       acked = scanned = r.through
+      mark = r.mark ?? null
+      open = new Set(r.open)
       note('这台的终端会话会跟到家里')
     }
-    const batch = await readFollowBatch(db, scanned, { machine: deps.machine, keepsLocal: deps.keepsLocal, ...(deps.identify ? { identify: deps.identify } : {}) })
-    if (!batch.sessions.length) { const more = batch.through < top(); scanned = batch.through; return more }
+    const { kept, bad, ...batch } = await readFollowBatch(db, scanned, { machine: deps.machine, keptUntil: deps.keptUntil, look: deps.look })
+    if (bad.length) log(`${bad.length} 条会话格式不对,跳过:${bad.map(id => id.slice(0, 8)).join(' ')}`)
+    const withdrawn = kept.filter(id => open.has(id))
+    if (!batch.sessions.length && !withdrawn.length) { const more = batch.through < top(); scanned = batch.through; return more }
     if (stopped) return false
-    const r = await ask({ ...batch, from: acked })
-    if (r?.ok) { acked = scanned = r.through; return true }
+    // 先记下再送:回执丢了也认得出家里记的是哪一批
+    const next = randomBytes(8).toString('hex')
+    db.query('UPDATE follow_source SET marks=? WHERE id=1').run(JSON.stringify(mark ? [mark, next] : [next]))
+    const r = await ask({ ...batch, from: acked, mark: next, ...(withdrawn.length ? { withdrawn } : {}) })
+    if (r?.ok) {
+      acked = scanned = r.through
+      mark = next
+      open = new Set(r.open)
+      if (r.skipped?.length) log(`${r.skipped.length} 条会话家里没收,同一个会话号在家里是别的电脑的:${r.skipped.map(id => id.slice(0, 8)).join(' ')}`)
+      return true
+    }
     if (r && r.error === 'out_of_step') { acked = null; return true }
     if (r) log(`这一批没送成:${r.error}`)
     pause(r ? ASK_AGAIN_MS : RETRY_MS)
@@ -204,7 +216,7 @@ export function makeFollowHand(deps: {
     // 上限只防来回打转;没送完的下一次接着送
     for (let i = 0; i < 1000 && !stopped && client.ready() && now() >= pausedUntil; i++) if (!await step()) return
   }
-  const flush = (): Promise<void> => busy ??= run().catch(err => { pause(ASK_AGAIN_MS); log(`出错了,稍后再试:${err instanceof Error ? err.message : String(err)}`) }).finally(() => { busy = null })
+  const flush = (): Promise<void> => busy ??= run().catch(err => { pause(RETRY_MS); log(`出错了,稍后再试:${err instanceof Error ? err.message : String(err)}`) }).finally(() => { busy = null })
   const poke = () => {
     if (timer || stopped) return
     timer = setTimeout(() => { timer = undefined; void flush() }, SETTLE_MS)

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 import type { CliSyncRequestT } from '@wechat-cc/protocol/desktop-api'
@@ -13,13 +13,17 @@ import { readWorkResults } from '../../daemon/threads/work-results'
 import { openTestDb, type Db } from '../../lib/db'
 import { removeTempDir } from '../../lib/test-temp'
 import { localTopicContext, topicMatterAccess } from '../../lib/topic-provenance'
-import { makeFollowHand, makeKeepsLocal, readFollowBatch } from './follow-hand'
+import { makeFollowHand, readFollowBatch } from './follow-hand'
 import { makeFollowHome } from './follow-home'
+import { folderFacts, keepFolder, makeKeptUntil, makeLookAt, type KeptUntil, type LookAt } from './keeps-local'
+import { feedActivity } from './cli-activity'
+import { makeBrainForwarder } from './brain-forward'
 
 const OLD = Date.parse('2026-12-10T08:00:00Z')
 const TOKEN = 'token-of-the-laptop-0000'
 const ID = { key: '/w/app/.git', roots: ['/w/app'], names: ['app'], repo: 'github.com/me/app' }
-const identify = async (path: string) => path.startsWith('/w/app') ? ID : null
+const identify = async (path: string) => path.startsWith('/w/app') ? ID : path.startsWith('/w/other') ? { key: '/w/other/.git', roots: [], names: ['other'], repo: 'github.com/me/other' } : null
+const look = makeLookAt(identify), free = () => 0
 const stops: Array<() => unknown> = []
 afterEach(async () => { while (stops.length) await stops.pop()!() })
 const open = () => { const db = openTestDb(); stops.push(() => db.close()); return db }
@@ -49,7 +53,7 @@ function home(opts: { own?: boolean } = {}) {
   const db = open(), own = makeOwnComputers(db), sessions = makeCliSessionStore(db)
   const hands = new Map([['laptop', { token: TOKEN, name: '笔记本' }], ['vps', { token: 'token-of-the-vps-000000', name: '海外' }]])
   if (opts.own !== false) own.add('laptop', TOKEN)
-  const follow = makeFollowHome({ db, own, sessions, credential: id => hands.get(id) ?? null })
+  const follow = makeFollowHome({ db, own, sessions, credential: id => hands.get(id) ?? null, known: id => hands.has(id) })
   const matters = makeMatterStore(db), log = makeMatterLog(db)
   const turns = makeTerminalTurnLog({ db, log, matters })
   const of = (session: string) => matters.findBySurface('cli', session)
@@ -59,7 +63,7 @@ function home(opts: { own?: boolean } = {}) {
 }
 
 /** 一条直通的线;onSend 可以在中间弄断它。 */
-function link(hand: ReturnType<typeof laptop>, house: ReturnType<typeof home>, opts: { as?: string; keepsLocal?: (p: string) => boolean | Promise<boolean>; onSend?: (p: CliSyncRequestT) => 'drop' | 'lose-reply' | void } = {}) {
+function link(hand: ReturnType<typeof laptop>, house: ReturnType<typeof home>, opts: { as?: string; keptUntil?: KeptUntil; look?: LookAt; onSend?: (p: CliSyncRequestT) => 'drop' | 'lose-reply' | void } = {}) {
   const sent: CliSyncRequestT[] = [], lines: string[] = []
   let now = Date.now()
   const client = {
@@ -74,7 +78,7 @@ function link(hand: ReturnType<typeof laptop>, house: ReturnType<typeof home>, o
     }),
   }
   const start = () => {
-    const f = makeFollowHand({ db: hand.db, client, machine: hostname(), keepsLocal: opts.keepsLocal ?? (() => false), identify, log: l => lines.push(l), now: () => now })
+    const f = makeFollowHand({ db: hand.db, client, machine: hostname(), keptUntil: opts.keptUntil ?? free, look: opts.look ?? look, log: l => lines.push(l), now: () => now })
     stops.push(() => f.dispose())
     return f
   }
@@ -175,10 +179,10 @@ describe('会话跟到家里', () => {
 
   it('接不上的那一批不收,告诉手从哪里接;不会跳过中间没收到的', () => {
     const house = home()
-    expect(house.follow.apply('laptop', { source: 'x', batch: { from: 0, through: 10, sessions: [] } })).toEqual({ ok: true, through: 10 })
+    expect(house.follow.apply('laptop', { source: 'x', batch: { from: 0, through: 10, sessions: [] } })).toMatchObject({ ok: true, through: 10 })
     for (const from of [0, 15]) expect(house.follow.apply('laptop', { source: 'x', batch: { from, through: 20, sessions: [] } })).toEqual({ ok: false, error: 'out_of_step', through: 10 })
     expect(house.follow.apply('laptop', { source: 'x', batch: { from: 10, through: 5, sessions: [] } })).toMatchObject({ ok: false })
-    expect(house.follow.apply('laptop', { source: 'x' })).toEqual({ ok: true, through: 10 })
+    expect(house.follow.apply('laptop', { source: 'x' })).toMatchObject({ ok: true, through: 10 })
   })
 
   it('补送几天前的:时间是当时的,钟走快了也不写出未来', async () => {
@@ -241,7 +245,7 @@ describe('会话跟到家里', () => {
   it('临时目录和自检的会话不送', async () => {
     const hand = laptop()
     hand.say('tmp', '一', '二', '/private/tmp/x'); hand.say('real', '一', '二')
-    const batch = await readFollowBatch(hand.db, 0, { machine: hostname(), keepsLocal: () => false, identify })
+    const batch = await readFollowBatch(hand.db, 0, { machine: hostname(), keptUntil: free, look })
     expect(batch.sessions.map(s => s.session_id)).toEqual(['real'])
   })
 })
@@ -253,30 +257,202 @@ describe('只留在这台', () => {
     for (const name of ['private', 'public', 'private/.git/worktrees/w', 'wt', 'public/.git']) mkdirSync(join(dir, name), { recursive: true })
     writeFileSync(join(dir, 'wt/.git'), `gitdir: ${join(dir, 'private/.git/worktrees/w')}\n`)
     writeFileSync(join(dir, 'private/.git/worktrees/w/commondir'), '../..\n')
-    const hand = laptop(), kept = makeKeptLocal(hand.db), keepsLocal = makeKeepsLocal(kept)
-    expect(keepsLocal(join(dir, 'private'))).toBe(false)
-    kept.add(join(dir, 'private'), join(dir, 'private/.git'))
+    const hand = laptop(), kept = makeKeptLocal(hand.db), keptUntil = makeKeptUntil(kept, makeLookAt())
+    expect(keptUntil(join(dir, 'private'))).toBe(0)
+    await keepFolder(kept, join(dir, 'private'))
     for (const name of ['private', 'wt', 'public', 'deleted']) hand.say(name, '一', '二', join(dir, name))
-    const batch = await readFollowBatch(hand.db, 0, { machine: hostname(), keepsLocal })
+    const batch = await readFollowBatch(hand.db, 0, { machine: hostname(), keptUntil, look })
     expect(batch.sessions.map(s => s.session_id)).toEqual(['public']) // deleted:说不清是不是它的工作副本
-    await expect(readFollowBatch(hand.db, 0, { machine: hostname(), keepsLocal: async () => { throw new Error('broken') } })).rejects.toThrow()
-    const house = home(), line = link(hand, house, { keepsLocal: async () => { throw new Error('broken') } })
+    await expect(readFollowBatch(hand.db, 0, { machine: hostname(), keptUntil: async () => { throw new Error('broken') }, look })).rejects.toThrow()
+    const house = home(), line = link(hand, house, { keptUntil: async () => { throw new Error('broken') } })
     await line.flush()
     expect(line.sent.every(p => !p.batch)).toBe(true)
   })
 })
 
-it('认项目卡住:不当成「没设过」,也不当成普通文件夹送出去', async () => {
-  vi.useFakeTimers()
-  try {
-    const hand = laptop(), kept = makeKeptLocal(hand.db), stuck = () => new Promise<never>(() => {})
-    kept.add('/elsewhere', '/elsewhere/.git')
-    hand.say('s1', '一', '二')
-    const checks = [makeKeepsLocal(kept, stuck)('/w/app') as Promise<boolean>, readFollowBatch(hand.db, 0, { machine: hostname(), keepsLocal: () => false, identify: stuck })]
-    const results = Promise.allSettled(checks)
-    await vi.advanceTimersByTimeAsync(3_000)
-    expect((await results).map(r => r.status)).toEqual(['rejected', 'rejected'])
-  } finally { vi.useRealTimers() }
+describe('认项目', () => {
+  it('磁盘一时没回话:这一趟不送;一直不回话:只搁置认不出的,不堵住别的', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const hand = laptop(), house = home()
+      const stuckLook = makeLookAt(async p => p.startsWith('/w/stuck') ? new Promise<never>(() => {}) : identify(p))
+      const line = link(hand, house, { look: stuckLook })
+      hand.say('s1', '一', '二', '/w/stuck'); hand.say('s2', '三', '四')
+      // 磁盘是真的,钟是假的:每拨一点都让磁盘先读完
+      const wait = async <T>(work: Promise<T>) => { let done = false; void work.then(() => { done = true }, () => { done = true }); while (!done) { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); await vi.advanceTimersByTimeAsync(100) } return work }
+      const go = async () => { await wait(line.flush()); line.later(31_000) }
+      await go(); await go()
+      expect(house.of('s2')).toBeNull()
+      await go()
+      expect(house.said('s2')).toEqual(['三', '四'])
+      expect(house.of('s1')!.projectPath).toMatch(/^\/\.cc-computers\/at\/laptop\/\w+\/stuck$/)
+      // 有「只留在这台」的名单时,一直认不出 ⇒ 当它在名单里
+      const kept = makeKeptLocal(hand.db)
+      kept.add('/elsewhere', { key: '/elsewhere/.git', repo: null }, [])
+      expect(await wait(Promise.resolve(makeKeptUntil(kept, stuckLook)('/w/stuck')))).toBe(Infinity)
+      const never = makeKeptUntil(kept, makeLookAt(() => new Promise<never>(() => {})))
+      for (const want of ['rejected', 'rejected', 'fulfilled']) {
+        expect((await wait(Promise.allSettled([never('/w/x')])))[0]).toMatchObject(want === 'fulfilled' ? { status: want, value: Infinity } : { status: want })
+      }
+    } finally { vi.useRealTimers() }
+  })
+
+  it('文件夹名特别长也送得过去,不会把后面的堵住', async () => {
+    const hand = laptop(), house = home(), line = link(hand, house)
+    hand.say('long', '一', '二', '/w/' + '长'.repeat(240)); hand.say('s2', '三', '四'); await line.flush()
+    expect(house.said('long')).toEqual(['一', '二']); expect(house.said('s2')).toEqual(['三', '四'])
+  })
+})
+
+describe('评审找出来的(2026-12-17)', () => {
+  const real = () => { const dir = realpathSync.native(mkdtempSync(join(homedir(), '.cc-follow-test-'))); stops.push(() => removeTempDir(dir)); return dir }
+
+  it('模型给命令写的说明,不管怎么开头都不送', async () => {
+    const hand = laptop(), house = home(), line = link(hand, house), steps: Array<Record<string, unknown>> = []
+    const jsonl = ['用 ssh 登录 prod-db-7', '读 客户张三的合同', '改 hosts 指向 10.1.2.3', '写 CANARY'].map((description, i) => JSON.stringify({ type: 'assistant', timestamp: `2026-12-10T01:00:0${i}Z`, message: { content: [{ type: 'tool_use', id: `x${i}`, name: 'Bash', input: { command: 'CMD', description } }] } })).join('\n')
+    feedActivity(jsonl, 'claude', { last: () => null, push: (it: object) => { steps.push({ ...it }); return 1 }, update() {}, claim() {}, take: () => null } as never)
+    expect(steps).toHaveLength(4)
+    hand.talk('s1', '/w/app', steps.map(s => ['tool_call', s]))
+    await line.flush()
+    expect(house.said('s1')).toEqual(Array(4).fill('运行命令'))
+    for (const leak of ['prod-db-7', '张三', '10.1.2.3', 'CANARY', 'CMD']) expect(JSON.stringify(line.sent)).not.toContain(leak)
+  })
+
+  it('人在座时权限提示一个字不出去;不在时送出的话先打码,也不说记录文件在哪', async () => {
+    const event = vi.fn(async () => 'scheduled' as const)
+    const fwd = makeBrainForwarder({ relay: { ready: () => true, event, permission: vi.fn() } as never, projectName: () => 'app', log: () => {} })
+    const base = { source: 'claude' as const, session_id: 's1', cwd: '/w/app', transcript_path: '/w/secret-path.jsonl', machine: 'mac' }
+    expect(await fwd.event({ ...base, kind: 'permission', text: 'Bash: mysql -pHUNTER2', idle_s: 1 })).toBe('noop')
+    expect(event).not.toHaveBeenCalled()
+    const key = 'sk-ant-api03-' + 'a1B2'.repeat(22)
+    await fwd.event({ ...base, kind: 'stop', text: `钥匙 ${key}`, idle_s: 900 })
+    expect(event).toHaveBeenCalledOnce()
+    expect(JSON.stringify(event.mock.calls)).not.toContain(key)
+    expect(JSON.stringify(event.mock.calls)).not.toContain('secret-path')
+  })
+
+  it('中途去过临时目录的会话,话照样送,算在原来的项目里', async () => {
+    const hand = laptop(), house = home(), line = link(hand, house)
+    hand.say('s1', '一', '二'); hand.say('s1', '三', '定了:SQLite', '/private/tmp/x'); await line.flush()
+    expect(house.said('s1')).toEqual(['一', '二', '三', '定了:SQLite'])
+    expect(house.remembered('s1')).toBe(true)
+  })
+
+  function midTurn(hand: ReturnType<typeof laptop>, id: string) {
+    const at = Date.now()
+    hand.turns.event({ source: 'claude', session_id: id, cwd: '/w/app', machine: hostname(), kind: 'prompt', transcribed: true }, at)
+    hand.log.writeItem({ matterId: hand.matters.findBySurface('cli', id)!.id, kind: 'user_message', status: 'completed', key: 't:9:1:0', payload: { text: '开始', at } })
+  }
+  const finish = (hand: ReturnType<typeof laptop>, id: string) => {
+    hand.log.writeItem({ matterId: hand.matters.findBySurface('cli', id)!.id, kind: 'agent_message', status: 'completed', key: 't:9:2:0', payload: { text: '私密', at: Date.now() } })
+    hand.turns.event({ source: 'claude', session_id: id, cwd: '/w/app', machine: hostname(), kind: 'stop', transcribed: true }, Date.now())
+  }
+
+  it('做到一半设成只留在这台:家里不再显示在做;没送过的会话连会话号都不说', async () => {
+    const hand = laptop(), house = home(); let held = 0
+    const line = link(hand, house, { keptUntil: () => held })
+    midTurn(hand, 's1'); await line.flush()
+    expect(house.of('s1')!.state).toBe('working')
+    held = Infinity
+    finish(hand, 's1'); hand.say('never-sent', '一', '二'); await line.flush()
+    expect(house.of('s1')!.state).toBe('open')
+    expect(house.said('s1')).toEqual(['开始'])
+    expect(JSON.stringify(line.sent)).not.toContain('never-sent')
+  })
+
+  it('做到一半关了「我的电脑」:家里不再显示在做,之后的话不收', async () => {
+    const hand = laptop(), house = home(), line = link(hand, house)
+    midTurn(hand, 's1'); midTurn(hand, 's2'); await line.flush()
+    house.own.remove('laptop')
+    const shown = house.follow.relabel({ source: 'claude', session_id: 's1', cwd: '/w/app', origin_agent: 'laptop' })!
+    house.turns.event({ ...shown, kind: 'stop', text: '私密' }, Date.now())
+    for (const id of ['s1', 's2']) { expect(house.of(id)!.state).toBe('open'); expect(house.said(id)).toEqual(['开始']) }
+  })
+
+  it('关着期间说的话,取消以后也不补送;之后说的照送', async () => {
+    const dir = real(), hand = laptop(), house = home(), kept = makeKeptLocal(hand.db)
+    const keptUntil = makeKeptUntil(kept, makeLookAt())
+    await keepFolder(kept, dir)
+    hand.say('s1', '私密', '私密', dir); await link(hand, house, { keptUntil }).flush()
+    expect(kept.release(await folderFacts(dir))).toBe(true)
+    expect(kept.list()).toEqual([])
+    hand.say('s1', '以后', '照常', dir); await link(hand, house, { keptUntil }).flush()
+    expect(house.said('s1')).toEqual(['以后', '照常'])
+  })
+
+  it('改名、挪走、第二份克隆、符号链接:还是只留在这台', async () => {
+    const dir = real(), kept = makeKeptLocal(open()), until = (name: string) => makeKeptUntil(kept, makeLookAt())(join(dir, name))
+    const clone = (name: string, url?: string) => { mkdirSync(join(dir, name, '.git/worktrees/w'), { recursive: true }); if (url) writeFileSync(join(dir, name, '.git/config'), `[remote "origin"]\n url = ${url}\n`) }
+    clone('a', 'git@github.com:me/a.git'); clone('a2', 'https://github.com/me/a'); clone('b'); clone('free')
+    mkdirSync(join(dir, 'plain/sub'), { recursive: true }); symlinkSync(join(dir, 'plain'), join(dir, 'alias'))
+    mkdirSync(join(dir, 'wt')); writeFileSync(join(dir, 'wt/.git'), `gitdir: ${join(dir, 'b/.git/worktrees/w')}\n`); writeFileSync(join(dir, 'b/.git/worktrees/w/commondir'), '../..\n')
+    for (const name of ['a', 'b', 'plain']) await keepFolder(kept, join(dir, name))
+    expect(await Promise.all(['a2', 'alias/sub', 'wt', 'free'].map(until))).toEqual([Infinity, Infinity, Infinity, 0])
+    renameSync(join(dir, 'b'), join(dir, 'b-renamed')); renameSync(join(dir, 'plain'), join(dir, 'plain-renamed'))
+    expect(await Promise.all(['b-renamed', 'wt', 'plain-renamed/sub', 'free'].map(until))).toEqual([Infinity, Infinity, Infinity, 0])
+  })
+
+  it('换了名字重新配对:老会话接着写同一件事,还进得了记忆;那台还接着时不能接管', async () => {
+    const hand = laptop(), house = home()
+    hand.say('s1', '一', '二'); await link(hand, house).flush()
+    house.hands.set('mbp', { token: 'another-token-00000', name: '新笔记本' }); house.own.add('mbp', 'another-token-00000')
+    hand.say('s1', '三', '四')
+    const early = link(hand, house, { as: 'mbp' }); await early.flush()
+    expect(house.said('s1')).toEqual(['一', '二'])
+    expect(early.lines.join()).toContain('没收')
+    house.hands.delete('laptop'); house.db.query("UPDATE own_computers SET through=0 WHERE hand_id='mbp'").run()
+    await link(hand, house, { as: 'mbp' }).flush()
+    expect(house.said('s1')).toEqual(['一', '二', '三', '四'])
+    expect(house.remembered('s1')).toBe(true)
+    expect(house.sessions.get('s1')).toMatchObject({ origin_agent: 'mbp', machine: '新笔记本' })
+  })
+
+  it('库退回旧备份以后又说了很多(号已经超过家里记的):也认得出,不漏', async () => {
+    const hand = laptop(), house = home()
+    hand.say('s1', '一', '二'); await link(hand, house).flush()
+    const old = hand.db.query<{ token: string; marks: string }, []>('SELECT token, marks FROM follow_source').get()!
+    hand.say('s1', '三', '四'); await link(hand, house).flush()
+    // 另一份从备份恢复的库:同一个编号,只记得退回之前送的那批
+    const back = laptop()
+    back.db.query('INSERT INTO follow_source(id,token,marks) VALUES(1,?,?)').run(old.token, old.marks)
+    for (let i = 0; i < 4; i++) back.say(`n${i}`, '新说的', `决定 ${i}`)
+    await link(back, house).flush()
+    for (let i = 0; i < 4; i++) expect(house.said(`n${i}`)).toEqual(['新说的', `决定 ${i}`])
+  })
+
+  it('中途换了项目:每一轮算在它自己的项目里', async () => {
+    const hand = laptop(), house = home(), line = link(hand, house)
+    hand.say('s1', 'app 的事', '定了 A'); hand.say('s1', 'other 的事', '定了 B', '/w/other'); await line.flush()
+    const at = (name: string) => `/.cc-computers/repo/github.com/me/${name}`
+    expect(house.log.turns(house.of('s1')!.id).map(t => t.policy?.['cwd'])).toEqual([at('app'), at('other')])
+    expect(house.of('s1')!.projectPath).toBe(at('app'))
+    expect(house.sessions.get('s1')!.cwd).toBe(at('other'))
+  })
+
+  it('家里重启后第一个新会话,钩子先到:路径照样不进来', async () => {
+    const hand = laptop(), house = home()
+    await link(hand, house).flush()
+    const again = makeFollowHome({ db: house.db, own: house.own, sessions: house.sessions, credential: id => house.hands.get(id) ?? null, known: id => house.hands.has(id) })
+    expect(JSON.stringify(again.relabel({ source: 'claude', session_id: 'new', cwd: '/w/app', origin_agent: 'laptop', transcript_path: '/w/x.jsonl' }))).not.toContain('"/w/')
+  })
+
+  it('批准卡比那一轮先到:那一轮做完就收掉,不一直「等你」;下一轮的卡不动', async () => {
+    const hand = laptop(), house = home(), line = link(hand, house); await line.flush()
+    const ask = (at: number) => { const shown = house.follow.relabel({ source: 'claude', session_id: 's1', cwd: '/w/app', origin_agent: 'laptop' })!; house.sessions.touch(shown, at); house.turns.permissionAsked({ ...shown, tool_name: 'Bash' }, at) }
+    ask(OLD); house.db.query("UPDATE matter_items SET created_at=? WHERE kind='permission'").run(OLD)
+    expect(house.of('s1')!.state).toBe('waiting')
+    hand.say('s1', '一', '二'); await line.flush()
+    expect(house.of('s1')!.state).toBe('open')
+    ask(Date.now()); hand.say('s1', '三', '四'); await line.flush()
+    expect(house.of('s1')!.state).toBe('waiting')
+  })
+
+  it('登记清掉以后,帮手不能往家里本机的老会话里写', () => {
+    const house = home()
+    house.turns.event({ source: 'claude', session_id: 'mine', cwd: '/home/x', kind: 'prompt' }, 1)
+    house.turns.event({ source: 'claude', session_id: 'theirs', cwd: '/srv', kind: 'prompt', origin_agent: 'vps' }, 1)
+    expect(['mine', 'theirs', 'brand-new'].map(id => house.follow.ownsUnregistered('vps', id))).toEqual([false, true, true])
+  })
 })
 
 describe('钩子和同步写的是同一件事', () => {

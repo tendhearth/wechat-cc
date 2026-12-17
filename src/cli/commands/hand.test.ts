@@ -400,7 +400,7 @@ describe('hand mine / keep-local', () => {
     writeFileSync(plist, `<key>WECHAT_STATE_DIR</key><string>${used}</string>`)
     vi.stubEnv('WECHAT_CC_SERVICE_PLIST', plist)
     await runCommand(handCmd, { rawArgs: ['keep-local', dir] })
-    const roots = (at: string) => { const db = openWechatDb(at); try { return makeKeptLocal(db).list().map(r => r.root) } finally { db.close() } }
+    const roots = (at: string) => { const db = openWechatDb(at); try { return makeKeptLocal(db).list() } finally { db.close() } }
     expect(roots(used)).toEqual([realpathSync(dir)])
     expect(roots(STATE_DIR)).toEqual([])
   })

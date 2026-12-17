@@ -7,7 +7,8 @@ import type { Db } from '../../lib/db'
  */
 const hashOf = (token: string) => createHash('sha256').update(token).digest('hex')
 
-export interface OwnComputer { handId: string; source: string | null; through: number }
+/** source:那台的库编号,没接上过 ⇒ null;mark:最后收下的那一批的记号。 */
+export interface OwnComputer { handId: string; source: string | null; through: number; mark: string | null }
 
 export function makeOwnComputers(db: Db, now: () => number = () => Date.now()) {
   return {
@@ -22,11 +23,11 @@ export function makeOwnComputers(db: Db, now: () => number = () => Date.now()) {
     /** token:配置里这只手现在的凭据;已经撤销 ⇒ undefined。 */
     active(handId: string, token: string | undefined): OwnComputer | null {
       if (!token) return null
-      const r = db.query<{ token_hash: string; source: string | null; through: number }, [string]>('SELECT token_hash,source,through FROM own_computers WHERE hand_id=?').get(handId)
-      return r && r.token_hash === hashOf(token) ? { handId, source: r.source, through: r.through } : null
+      const r = db.query<{ token_hash: string; source: string | null; through: number; mark: string | null }, [string]>('SELECT token_hash,source,through,mark FROM own_computers WHERE hand_id=?').get(handId)
+      return r && r.token_hash === hashOf(token) ? { handId, source: r.source, through: r.through, mark: r.mark } : null
     },
-    advance(handId: string, source: string, through: number): void {
-      db.query('UPDATE own_computers SET source=?, through=? WHERE hand_id=?').run(source, through, handId)
+    advance(handId: string, source: string, through: number, mark: string | null): void {
+      db.query('UPDATE own_computers SET source=?, through=?, mark=? WHERE hand_id=?').run(source, through, mark, handId)
     },
   }
 }

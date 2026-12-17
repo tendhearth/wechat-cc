@@ -21,6 +21,7 @@
 import type { DaemonModule, ModuleCtx } from '../../daemon/modules/container'
 import type { InternalApiLifecycle } from '../../daemon/internal-api/lifecycle'
 import { FOLLOW_SWEEP_MS } from './follow-hand'
+export { folderFacts, keepFolder } from './keeps-local'
 import { wireTerminal, type WireTerminalDeps } from './wire'
 import { terminalRoutes } from './routes'
 
