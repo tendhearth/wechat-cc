@@ -3,7 +3,7 @@ import { placedPastEntryIds, renderPlacedItems } from '../../domain/place-map-pr
 import type { PlaceMapPromptReader, PlacesReader } from '../../ports/places'
 import { allowedTopicEntryIds, localTopicContext, sameTopicMachine, readableTopicMetadata } from '../../lib/topic-provenance'
 /** SessionStart memory: local evidence only, no model calls or production-state reads in the hook. */
-import { readFile, realpath, stat, readdir } from 'node:fs/promises'
+import { open, readFile, realpath, stat, readdir } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { Db } from '../../lib/db'
 import { makeThreadsStore } from '../../lib/threads-store'
@@ -29,6 +29,21 @@ async function smallFile(path: string): Promise<string> {
   const s = await stat(path)
   if (!s.isFile() || s.size > 65536) throw new Error('not_small_file')
   return readFile(path, 'utf8')
+}
+
+/**
+ * 文件的开头一段。.git/config 会因为记了几百个分支长到几百 KB,origin 一般在最前面:
+ * 只读前 64 KB,读不完时丢掉最后那半行,免得把截断的地址当成真的。
+ */
+async function headOf(path: string, max = 65536): Promise<string> {
+  const file = await open(path, 'r')
+  try {
+    if (!(await file.stat()).isFile()) throw new Error('not_a_file')
+    const buf = Buffer.alloc(max + 1), { bytesRead } = await file.read(buf, 0, max + 1, 0)
+    if (bytesRead <= max) return buf.subarray(0, bytesRead).toString('utf8')
+    const text = buf.subarray(0, max).toString('utf8')
+    return text.slice(0, text.lastIndexOf('\n') + 1)
+  } finally { await file.close() }
 }
 
 /** Resolve .git/commondir, including linked worktrees. No wt-* heuristics or git subprocesses. */
@@ -59,7 +74,7 @@ export async function projectIdentity(cwd: string): Promise<ProjectIdentity | nu
         // Linked worktrees' folder names are arbitrary; only the main repository and remote name identify a project.
         if (gitDir === marker) names.add(basename(root))
         try {
-          const cfg = await smallFile(join(common, 'config'))
+          const cfg = await headOf(join(common, 'config'))
           const url = originUrl(cfg)
           repo = url ? normalizeRemote(url) : null
           const remote = url?.replace(/[?#].*$/, '').replace(/\/+$/, '').split(/[/:\\]/).pop()?.replace(/\.git$/, '')
