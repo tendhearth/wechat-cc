@@ -196,6 +196,32 @@ describe('threads extractor (话题 T1)', () => {
   })
 })
 
+describe('threads extractor · 活的条目要写 matter', () => {
+  const run = async (results: WorkResult[], ops: unknown[]) => {
+    const { db, messages, threads } = setup()
+    for (const r of results) db.query("INSERT INTO matters(id,kind,title,project_path,state,owner_chat_id,created_at,updated_at) VALUES(?,'terminal','x','/p','done','c1',0,0)").run(r.matterId)
+    let prompt = ''
+    await runThreadsExtraction({ chatId: 'c1', messages, threads, ...quiet, workAllowed: () => true,
+      work: after => (after < 50 ? { results, nextCursor: 50 } : { results: [], nextCursor: after }),
+      sdkEval: async p => { prompt ||= p; return JSON.stringify({ ops }) } })
+    const all = await Promise.all((await threads.list('c1')).map(t => threads.entries(t.id)))
+    return { prompt, entries: all.flat() }
+  }
+  const w = (id: string, cursor: number): WorkResult => ({ matterId: id, kind: 'terminal', title: 'x', project: 'cc', state: 'done', ask: '定一下', result: '定了:都送', at: '2026-12-18T04:00:00Z', cursor })
+  const topic = (entries: object[]) => ({ op: 'create_topic', title: 'cc', summary: '', facets: ['task'], tags: [], aliases: [], private: false, entries })
+
+  it('没写 matter 的条目照旧丢掉,写了的留下(不猜是哪件)', async () => {
+    const { entries } = await run([w('m1', 42), w('m2', 43)], [topic([{ kind: 'decision', line: '都送回家', matter: 'm2' }]), topic([{ kind: 'decision', line: '不知道是哪件' }])])
+    expect(entries.map(e => [e.line, e.matterId])).toEqual([['都送回家', 'm2']])
+  })
+
+  it('提示词在活的旁边讲明每一条都要写 matter,并给出带编号的例子', async () => {
+    const { prompt } = await run([w('m1', 42)], [])
+    expect(prompt).toContain('这一批的每一条新条目')
+    expect(prompt).toContain('"matter":"m1"')
+  })
+})
+
 // 原有用例搬到新的操作形状和新水位上(T1)
 describe('threads extractor · 原有用例', () => {
   const ts = (h: number) => `2026-06-11T0${h}:00:00Z`
