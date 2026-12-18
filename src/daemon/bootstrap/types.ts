@@ -22,6 +22,8 @@ export interface BootstrapDeps {
   makeContextRotation?: (parts: {resolve(chatId:string):{alias:string;path:string}|null;registry:ProviderRegistry; getMode(chatId:string):Mode|undefined;holdBusy(label:string):()=>void;effectiveTarget(key:import('../../app/session-manager').InFlightKey,model?:string):import('../../lib/network-gate').CallTarget}) => import('../../app/context-rotation').ContextRotation
 
   stateDir: string
+  /** 只当手(--hand-only):不接微信、不向全局 CLI 注入指向本机空壳库的 wechat MCP。 */
+  handOnly?: boolean
   /**
    * 网络闸门(2026-10-02,main.ts 建):provider registry / SessionManager / 协调器都接它。
    * 缺省 = 不拦(测试 / 最小嵌入)。

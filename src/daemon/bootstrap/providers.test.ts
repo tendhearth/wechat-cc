@@ -911,6 +911,33 @@ describe('registerProviders — agy (fix round 1: test-runner guard)', () => {
       expect(mintSessionToken).not.toHaveBeenCalled()
       expect(logs.some(([tag, line]) => tag === 'agy-mcp' && line.includes('skipped under test runner'))).toBe(true)
     })
+
+    it('handOnly=true ⇒ registers agy, skips writing wechat-cc-wechat, and removes any stale entry while preserving other MCP servers', async () => {
+      const binDir = mkdtempSync(join(tmpdir(), 'providers-test-bin-'))
+      const agyBin = makeFakeAgyBin(binDir)
+      const geminiConfigDir = mkdtempSync(join(tmpdir(), 'providers-test-gemini-config-'))
+      writeFileSync(join(geminiConfigDir, 'mcp_config.json'), JSON.stringify({
+        mcpServers: {
+          Queue: { command: 'python3', args: ['queue.py'] },
+          [AGY_WECHAT_MCP_NAMESPACE_ID]: { command: 'old', args: [], env: { WECHAT_INTERNAL_API: 'http://127.0.0.1:1' } },
+        },
+      }, null, 2))
+      const mintSessionToken = vi.fn((_tier: string, _key: string) => 'tok-agy-static')
+      const { deps, logs } = baseDepsWithLogs({
+        configuredAgent: baseConfig({ agyBin }),
+        wechatStdioForAgy: fakeWechatSpec,
+        handOnly: true,
+        mintSessionToken: mintSessionToken as unknown as ProviderDeps['mintSessionToken'],
+        agyGeminiConfigDir: geminiConfigDir,
+      })
+      const { registry } = await registerProviders(deps)
+
+      expect(registry.has('agy')).toBe(true)
+      expect(mintSessionToken).not.toHaveBeenCalled()
+      const parsed = JSON.parse(readFileSync(join(geminiConfigDir, 'mcp_config.json'), 'utf8'))
+      expect(Object.keys(parsed.mcpServers)).toEqual(['Queue'])
+      expect(logs.some(([tag, line]) => tag === 'BOOT' && line.includes('hand-only mode — global wechat MCP skipped'))).toBe(true)
+    })
   })
 })
 

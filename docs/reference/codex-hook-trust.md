@@ -6,7 +6,7 @@ CC 安装用户级 `hooks.json`，只读 Codex 的信任记录，不代用户确
 
 ## 对应源码
 
-仓库锁定 `@openai/codex@0.144.4`，写这份文档时用户的 Codex 是 0.167.0；2026-12-15 补上 0.177.4，12-16 补上 0.178.0。只认这四个版本号，别的版本一律按未知。信任来自 `$CODEX_HOME/config.toml` 的 `hooks.state`：key 是 `<hooks.json绝对路径>:<snake_case事件>:<groupIndex>:<handlerIndex>`；值含 `trusted_hash`、可选 `enabled`。
+仓库锁定 `@openai/codex@0.144.4`，写这份文档时用户的 Codex 是 0.167.0；2026-12-15 补上 0.177.4，12-16 补上 0.178.0，12-18 核对 `rust-v0.178.0...rust-v0.179.0`（`codex-rs/hooks` 零改动，真机 5 条哈希全中）后补上 0.179.0。只认这五个版本号，别的版本一律按未知。信任来自 `$CODEX_HOME/config.toml` 的 `hooks.state`：key 是 `<hooks.json绝对路径>:<snake_case事件>:<groupIndex>:<handlerIndex>`；值含 `trusted_hash`、可选 `enabled`。
 
 显式非空 `CODEX_HOME` 按 Codex 的 home-dir 实现先解析为绝对目录并 canonicalize，再拼接 `hooks.json`。默认 `~/.codex`（含空环境变量）不 canonicalize；`hooks.json` 文件本身是符号链接也不解析到目标文件名。目录不存在时安装器仍可创建，检测不能凭不存在目录确认信任。
 
@@ -16,6 +16,7 @@ CC 安装用户级 `hooks.json`，只读 Codex 的信任记录，不代用户确
 - [0.167.0 发现、归一化与信任](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/hooks/src/engine/discovery.rs)
 - [0.167.0 哈希算法](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/config/src/fingerprint.rs#L54)
 - [0.167.0 CODEX_HOME 解析](https://github.com/openai/codex/blob/086ccc833bc9cf01024ad2dd6af7dbd421b6bf9a/codex-rs/utils/home-dir/src/lib.rs#L13-L61)
+- [0.179.0 发现、归一化与信任](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/hooks/src/engine/discovery.rs)
 - [0.178.0 发现、归一化与信任](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/hooks/src/engine/discovery.rs)
 - [0.177.4 发现、归一化与信任](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/hooks/src/engine/discovery.rs)
 - [0.144.4 发现逻辑](https://github.com/openai/codex/blob/rust-v0.144.4/codex-rs/hooks/src/engine/discovery.rs#L469)

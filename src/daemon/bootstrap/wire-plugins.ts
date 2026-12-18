@@ -41,7 +41,7 @@ export interface PluginsSlice {
 }
 
 export function wirePlugins(
-  deps: Pick<BootstrapDeps, 'internalApi'>,
+  deps: Pick<BootstrapDeps, 'internalApi' | 'handOnly'>,
   ctx: Pick<BootstrapCtx, 'stateDir' | 'log'>,
   /** Injectable for tests: the live resolver reads env + the real repo's plugins/. */
   resolve: (stateDir: string) => BundledPluginsResolution | null = resolveBundledPlugins,
@@ -74,7 +74,7 @@ export function wirePlugins(
   const delegateStdioForOpenai: McpStdioSpec | null = delegateStdioByProvider.openai ?? null
   const wechatStdioForOpenai: McpStdioSpec | null = deps.internalApi ? wechatStdioMcpSpec(deps.internalApi, 'openai') : null
   const wechatStdioForGemini: McpStdioSpec | null = deps.internalApi ? wechatStdioMcpSpec(deps.internalApi, 'gemini') : null
-  const wechatStdioForAgy: McpStdioSpec | null = deps.internalApi ? wechatStdioMcpSpec(deps.internalApi, 'agy') : null
+  const wechatStdioForAgy: McpStdioSpec | null = deps.internalApi && !deps.handOnly ? wechatStdioMcpSpec(deps.internalApi, 'agy') : null
 
   // Decoupled plugin lane — third-party MCP tool providers
   // spawned as stdio children exactly like wechat/delegate, but discovered
