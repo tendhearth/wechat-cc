@@ -79,3 +79,44 @@ describe('订阅额度字段', () => {
     } finally { vi.useRealTimers() }
   })
 })
+
+describe('POST /v1/hands/own 与 homeEntry / computers[].own 投影', () => {
+  it('桌面拿到 homeEntry 与 computers[].own；手机拿到 computers[].own 但不带 homeEntry', async () => {
+    const snap = {
+      generatedAt: 1,
+      sources: [],
+      computers: [
+        { id: 'home', label: '家里', online: true, since: null, version: '1.8.18' },
+        { id: 'hand:h1', label: '笔记本', online: true, since: 100, version: '1.8.18', own: true },
+      ],
+      recent: [],
+      outputs: [],
+      homeConnection: 'connected' as const,
+      homeEntry: 'ready' as const,
+    }
+    const route = connectionsRoutes({ stateDir: '.', daemonPid: 1, connections: () => snap })['GET /v1/connections']!
+    const desktop = await route(new URLSearchParams(), undefined, { tier: 'admin', origin: 'operator' })
+    expect(ConnectionsResponse.parse(desktop.body)).toMatchObject({ homeEntry: 'ready', homeConnection: 'connected' })
+    expect((desktop.body as typeof snap).computers[1]?.own).toBe(true)
+
+    const phone = await route(new URLSearchParams(), undefined, { tier: 'admin', origin: 'device' })
+    expect(phone.body).not.toHaveProperty('homeEntry')
+    expect(phone.body).not.toHaveProperty('homeConnection')
+    expect((phone.body as typeof snap).computers[1]?.own).toBe(true)
+  })
+
+  it('POST /v1/hands/own 允许本机 operator 与真实配对 device；拒绝手代理身份(sessionKey=hand)与别的 origin', async () => {
+    const setOwn = vi.fn((_id: string, active: boolean) => ({ ok: true as const, id: 'h1', name: '笔记本', active, online: true }))
+    const route = connectionsRoutes({ stateDir: '.', daemonPid: 1, setOwnComputer: setOwn })['POST /v1/hands/own']!
+
+    expect(await route(new URLSearchParams(), { id: 'h1', active: true }, { tier: 'admin', origin: 'operator' }))
+      .toEqual({ status: 200, body: { ok: true, id: 'h1', active: true, online: true } })
+    expect(await route(new URLSearchParams(), { id: 'h1', active: false }, { tier: 'admin', origin: 'device', sessionKey: 'device:dev1' }))
+      .toEqual({ status: 200, body: { ok: true, id: 'h1', active: false, online: true } })
+    expect(await route(new URLSearchParams(), { id: 'h1', active: true }, { tier: 'admin', origin: 'device', sessionKey: 'hand' }))
+      .toEqual({ status: 403, body: { error: 'forbidden' } })
+    expect(await route(new URLSearchParams(), { id: 'h1', active: true }, { tier: 'admin', origin: 'link' }))
+      .toEqual({ status: 403, body: { error: 'forbidden' } })
+    expect(setOwn).toHaveBeenCalledTimes(2)
+  })
+})

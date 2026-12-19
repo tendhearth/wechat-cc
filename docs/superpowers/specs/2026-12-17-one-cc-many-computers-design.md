@@ -198,3 +198,12 @@
 - 迁移 `v131` 在手上建只读缓存表 `followed_project_memory`(上限 200 项,7 天过期不用)。在线时 `SessionStart` 最多等 `250ms`(总上限 `400ms`,守住 CLI `650ms` 预算)拿最新近况;超时或离线立刻回退 7 天内缓存,在途刷新继续在后台落库。
 - `keep-local` 项目绝不向家里发近况请求并清除既有缓存;家里撤销「我的电脑」后,`cli/sync` 或 `cli/project-memory` 收到 `not_own` 立即清空整张缓存表,且旧连接迟到数据不落库。
 - 没有远端仓库的远端文件夹(`/.cc-computers/at/...`)在家里只按精确历史匹配,不靠裸文件夹名误撞同名话题。
+
+## 15. 第 3 步做出来的样子
+
+- **现有乙流复用**：在乙握手 `initialize` 回应里新增能力标志 `desk: true`，并新增 `desk/http` 请求-响应 RPC（单帧请求与响应载荷上限 `1_500_000` 字节，支持文本与二进制 `bodyBase64`）。没有新表、不改 CSP、不建新配对，旧主脑省略 `desk: true` 时手里立刻零往返判定 `unsupported`。
+- **家里侧主入口闸与四端开关**：`makeHandEntryHome` 接管 `desk/http`，在调用 `settingsPanel.handleHandRequest` 前后与读取流后各查一次 `isOwnActive(handId)`，帮手电脑与异步撤销在落网前一律回 `not_own` 并丢弃在途响应；强制 `_via=tunnel`，走 `HAND_ALLOWED_ROUTES`（禁用 `POST /v1/hands/own`、`/set`、`/m`、`POST /set/api/pair`、`LAN_ONLY_OPS`、`set_own_computer` 等提权/配对/局域网操作）。四处可改「这是我用的电脑」：家里桌面连接面板（`POST /v1/hands/own`）、手机 App 连接页开关（带离线清缓存提示）、手机网页 `/set` 面板、微信 `/hand own`（及自然语言说法）与 `/hands` 标注；关闭在线手时 `yiHub.disconnect(handId)` 立即踢掉实时流。
+- **手上主入口代理与如实降级**：`createHandProxy`（无 `yiHand` 的单机零改动）让主人桌面请求按三类走：
+  1. 主入口透传与桥接（如 `POST /v1/companion/converse` 先分块上传图片再到 `owner-chat/say` + 轮询 `owner-chat/page`；`GET /v1/memory/files|file` 只读桥接整理好的记忆，`POST /v1/memory/file/write` 回 `403 home_only`；`GET /v1/workbench` 桥接 `/v1/matters?taskState=1&exclude=chat,act,terminal`；`GET /v1/subscribe/topics` 将 `wait_ms` 上限压到 `12_000`ms）；
+  2. 混合降级：`GET /v1/places`、`GET /v1/roster` 用 `home:`/`local:` ETag 命名空间防断线切换串缓存；`GET /v1/cli/sessions` 合并家里会话与本机 `focusMetadata`；
+  3. 状态如实传达：`GET /v1/connections` 传回桌面专属三态 `homeEntry`（`ready` / `not_own` / `unsupported` / `disconnected` / `unknown`），手里桌面按状态在对话区与顶栏提示并禁止误发送，重连恢复 `ready` 时自动重拉共享对话流。

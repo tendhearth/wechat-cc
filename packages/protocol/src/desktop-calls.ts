@@ -148,6 +148,7 @@ export const DESKTOP_CALLS = {
     thoughts: call('GET /v1/companion/thoughts'),
   },
   connections: { get: call('GET /v1/connections') },
+  hands: { setOwn: call('POST /v1/hands/own', { body: t<{ id: string; active: boolean }>() }) },
 
   conversations: { list: call('GET /v1/conversations/list') },
   dialogue: {

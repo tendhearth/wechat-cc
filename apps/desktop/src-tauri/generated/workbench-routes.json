@@ -1,6 +1,6 @@
 {
   "_comment": "生成物,别手改:改 packages/protocol/src/routes.ts 后跑 bun run gen:routes",
-  "version": 38,
+  "version": 39,
   "tauri": [
     "GET /v1/access/list",
     "GET /v1/account",
@@ -89,6 +89,7 @@
     "POST /v1/cli/session-say",
     "POST /v1/cli/session-stop",
     "POST /v1/dialogue/unlock",
+    "POST /v1/hands/own",
     "POST /v1/labs",
     "POST /v1/llm/setup",
     "POST /v1/matter/answer",
@@ -243,6 +244,7 @@
     "POST /v1/cli/session-say",
     "POST /v1/cli/session-stop",
     "POST /v1/dialogue/unlock",
+    "POST /v1/hands/own",
     "POST /v1/labs",
     "POST /v1/llm/setup",
     "POST /v1/matter/answer",

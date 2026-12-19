@@ -92,8 +92,10 @@ export interface AdminCommandsDeps {
   joinHandByCode?: (code: string) => Promise<
     { ok: true; id: string; name: string; url: string } | { ok: false; error: string }
   >
-  /** 列出已注册的手(名字 + 地址),给发现性用。 */
-  listHands?: () => readonly { id: string; name: string; url?: string }[]
+  /** 列出已注册的手(名字 + 地址 + 是否我的电脑),给发现性用。 */
+  listHands?: () => readonly { id: string; name: string; url?: string; own?: boolean }[]
+  /** 切换某台配对过的中继手是否为「这是我用的电脑」。 */
+  setOwnComputer?: (idOrName: string, active: boolean) => { ok: true; id: string; name?: string; active: boolean; online: boolean } | { ok: false; error: string }
   /** 伙伴日志(journal,v40)。缺失 ⇒ 「背包」命令说功能没接,而不是说空。 */
   huntBag?: () => readonly { title: string; url: string | null; ts: string; status: string }[]
   /**
@@ -161,6 +163,9 @@ const RESET_RE = /^\s*\/(?:reset|重置)\s*$/
 const HAND_JOIN_RE = /^\s*(?:\/(?:hand|配对)\s+)?(WCCP1[A-Za-z0-9_\-\s]+)$/
 /** 列出已注册的手。补回上一轮为了精确性删掉的发现性(见 matchDelegate)。 */
 const HANDS_LIST_RE = /^\s*(?:\/hands|有哪些手|手列表|看看有哪些手)\s*[?？]?\s*$/
+const HAND_OWN_SLASH_RE = /^\s*\/hand\s+own\s+(\S+)\s+(on|off|开|关)\s*$/i
+const HAND_OWN_ON_RE = /^\s*(?:把)?(\S+?)(?:设为|改成|标记为)我的电脑\s*[。！!]?\s*$/
+const HAND_OWN_OFF_RE = /^\s*(?:取消|关闭)(\S+?)的?我的电脑\s*[。！!]?\s*$/
 // 打猎战利品的微信入口(2026-09-03)。打猎的消息本来就发在微信里,能在同一
 // 个地方回头翻是最自然的;桌面端那个「🎒 打猎背包」是同一份数据的可编辑版。
 const BAG_RE = /^\s*(?:\/(?:bag|背包)|背包|打猎背包|猎物|战利品|打到了什么|打到什么了)\s*[?？]?\s*$/
@@ -182,6 +187,16 @@ export const SCREEN_RE = /^\s*(?:\/(?:屏幕|截屏|screen)|截个屏|截屏|截
  * 显式的管理员命令写法(斜杠开头、配对码、「自改」):非主人发这些 ⇒ 回一句「只有主人能用」;日常说法(「看看有哪些手」
  * 「背包」…)不认领,交给模型。由行表推出来:斜杠开头,或者命中标了 explicit 的那几行。
  */
+function matchHandOwn(text: string): { target: string; active: boolean } | null {
+  const slash = HAND_OWN_SLASH_RE.exec(text)
+  if (slash) return { target: slash[1]!, active: /^(?:on|开)$/i.test(slash[2]!) }
+  const on = HAND_OWN_ON_RE.exec(text)
+  if (on && !HANDS_LIST_RE.test(text)) return { target: on[1]!, active: true }
+  const off = HAND_OWN_OFF_RE.exec(text)
+  if (off && !HANDS_LIST_RE.test(text)) return { target: off[1]!, active: false }
+  return null
+}
+
 export function isExplicitAdminCommand(text: string): boolean {
   return text.startsWith('/') || ADMIN_ROWS.some(r => r.explicit && r.match(text, { handNames: [] }) != null)
 }
@@ -334,6 +349,7 @@ interface AdminRow {
 
 const ADMIN_ROWS: readonly AdminRow[] = [
   { id: 'hand.join', explicit: true, match: t => matchHandJoin(t), run: (d, msg, code: string) => runHandJoin(d, msg.chatId, code) },
+  { id: 'hand.own', match: t => matchHandOwn(t), run: (d, msg, m: { target: string; active: boolean }) => runHandOwn(d, msg.chatId, m.target, m.active) },
   { id: 'hands.list', match: t => HANDS_LIST_RE.test(t) || null, run: (d, msg) => sendHandsList(d, msg.chatId) },
   { id: 'bag', match: t => BAG_RE.test(t) || null, run: (d, msg) => sendHuntBag(d, msg.chatId) },
   { id: 'health', match: t => t === '/health' || null, run: (d, msg) => sendHealthReport(d, msg.chatId) },
@@ -460,8 +476,32 @@ async function replyAdmin(deps: AdminCommandsDeps, chatId: string, text: string)
 async function sendHandsList(deps: AdminCommandsDeps, chatId: string): Promise<void> {
   const hands = deps.listHands?.() ?? []
   await replyAdmin(deps, chatId, hands.length
-    ? `已配对的手:\n${hands.map(h => `· ${h.name}${h.name === h.id ? '' : `(${h.id})`} → ${h.url ?? '没有地址'}`).join('\n')}\n\n说「让${hands[0]!.name} 看看…」就派给它。`
+    ? `已配对的手:\n${hands.map(h => `· ${h.name}${h.name === h.id ? '' : `(${h.id})`}${h.own ? ' · 我的电脑' : ''} → ${h.url ?? '没有地址'}`).join('\n')}\n\n说「让${hands[0]!.name} 看看…」就派给它；说「/hand own <名> on/off」可开关「这是我用的电脑」。`
     : '还没配对任何手。在那台机器上跑 `wechat-cc hand invite`,把它给出的码粘到这里。')
+}
+
+async function runHandOwn(deps: AdminCommandsDeps, chatId: string, target: string, active: boolean): Promise<void> {
+  if (!deps.setOwnComputer) {
+    await replyAdmin(deps, chatId, '这台机器没有开启中继手主入口控制。')
+    return
+  }
+  const r = deps.setOwnComputer(target, active)
+  if (!r.ok) {
+    await replyAdmin(deps, chatId, r.error === 'unknown_hand' ? `没找到叫「${target}」的中继手（发送 /hands 查看）。` : `没改成功：${r.error}`)
+    return
+  }
+  const label = r.name ?? r.id
+  if (!r.active) {
+    await replyAdmin(
+      deps,
+      chatId,
+      r.online
+        ? `✅ 已关闭「${label}」的「这是我用的电脑」，并已立刻断开它的连接。`
+        : `✅ 已关闭「${label}」的「这是我用的电脑」；这台电脑现在离线，本机缓存会在下次连上时清掉。`,
+    )
+    return
+  }
+  await replyAdmin(deps, chatId, `✅ 已把「${label}」设为「这是我用的电脑」，打开它上面的 CC 桌面就会直接连到这里。`)
 }
 
 /** 「放行规则关掉 / 打开」:主人当面点的操作,回的是这一句(speech-send 守卫里算 reply)。 */

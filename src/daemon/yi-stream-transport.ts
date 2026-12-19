@@ -61,8 +61,8 @@ export function attachYiHandStream(hub: YiHub, handId: string, stream: YiFrameSt
         return
       }
       attached = true
-      hub.attach(handId, send)
-      send(buildResponse(msg.id, { sessionId: `s_${handId}`, cli: true }))
+      hub.attach(handId, send, shutdown)
+      send(buildResponse(msg.id, { sessionId: `s_${handId}`, cli: true, desk: true }))
       hub.reconcileHand(handId, parseReconcileInfo(msg.params))
       return
     }

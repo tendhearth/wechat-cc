@@ -318,10 +318,9 @@ export function createInternalApi(deps: InternalApiDeps, options: InternalApiOpt
     // 不让「模块关着」变成探测装了什么功能的口子。主人关的 ⇒ module_off;开着却没起来 ⇒ module_degraded
     // 带原因 —— 别把坏了说成关了。subsystems 里找不到这个模块(测试 / 还没登记)⇒ 放给处理器,它自己的兜底照旧。
     const mod = moduleFor(routeKey)
-    // 搬家前客户端就认得的「没准备好」码(MODULE_UNAVAILABLE_CODE,现在只有工作台的 workbench_not_wired):
-    // 这个模块不是 ok 或还没挂上 ⇒ 原样回 503 { error: 那个码 },跟搬家前处理器里写的一字不差。
     const legacy = mod ? MODULE_UNAVAILABLE_CODE[mod] : undefined
-    if (mod) {
+    const proxyHandlesOperator = entry === 'local' && caller.origin === 'operator' && !!deps.handProxy?.isHomeOnly(routeKey)
+    if (mod && !proxyHandlesOperator) {
       const st = deps.subsystems?.().find(s => s.name === mod)
       if (st && st.state !== 'ok') {
         const code = st.state === 'off' ? 'module_off' : 'module_degraded'
@@ -332,7 +331,7 @@ export function createInternalApi(deps: InternalApiDeps, options: InternalApiOpt
     }
 
     // 表里有、模块也没说关着 / 坏了,只是处理器还没挂上来:开机途中(模块还没 init 到)。
-    if (!route) return { status: 503, body: legacy ? { error: legacy } : { error: 'module_starting', module: mod } }
+    if (!route && !proxyHandlesOperator) return { status: 503, body: legacy ? { error: legacy } : { error: 'module_starting', module: mod } }
 
     let body: unknown = null
     if (method === 'POST') {
@@ -440,12 +439,22 @@ export function createInternalApi(deps: InternalApiDeps, options: InternalApiOpt
       // onSent:回包真写出去了才调 —— terminal_say 据此才算「回话被领走」;没写出去就留给它自己的兜底(告诉主人),评审 #662 二轮 #1。
       // 怎么判「断开」「写出去了」是传输层的事(见下面 handleRequest / panelDispatch)。
       const signal = inp.io.signal()
-      const onSent: Array<() => void> = []
-      const out = await route(url.searchParams, body, callerInfo, { headers: inp.headers, signal, onSent: (cb) => { onSent.push(cb) } })
-      // 契约(架构终态 F1):测试里每个 2xx 回包都对着响应契约核一遍 —— 契约写错了、处理器回的形状变了,测试当场红;
-      // 生产里不核(不为契约多花一次 parse,也不因契约漏写一个可选字段就让主人的请求失败)。
-      if (UNDER_TEST_RUNNER && options.responseContracts !== false && out.status >= 200 && out.status < 300) assertResponseContract(routeKey, out.body)
-      return { status: out.status, body: out.body, headers: out.headers, onSent, ...(typeof out.cause === 'string' ? { cause: out.cause } : {}) }
+      const callLocal = async (overrideHeaders?: Headers) => {
+        if (!route) return { status: 503, body: legacy ? { error: legacy } : { error: 'module_starting', module: mod } }
+        const onSent: Array<() => void> = []
+        const out = await route(url.searchParams, body, callerInfo, { headers: overrideHeaders ?? inp.headers, signal, onSent: (cb) => { onSent.push(cb) } })
+        return { status: out.status, body: out.body, headers: out.headers, onSent, ...(typeof out.cause === 'string' ? { cause: out.cause } : {}) }
+      }
+      if (entry === 'local' && caller.origin === 'operator' && deps.handProxy) {
+        const proxied = await deps.handProxy.handle({ method, url, body, headers: inp.headers, signal, callLocal })
+        if (proxied !== null) {
+          if (UNDER_TEST_RUNNER && options.responseContracts !== false && proxied.status >= 200 && proxied.status < 300) assertResponseContract(routeKey, proxied.body)
+          return proxied
+        }
+      }
+      const localResult = await callLocal()
+      if (UNDER_TEST_RUNNER && options.responseContracts !== false && localResult.status >= 200 && localResult.status < 300) assertResponseContract(routeKey, localResult.body)
+      return localResult
     } catch (err) {
       // 配置文件读不出来 / 刚被别处改过 ⇒ lib/json-file 拒写(3e,2026-10-22)。任何路由碰上都回一个看得懂的码,
       // 不是 500,daemon 也不退。

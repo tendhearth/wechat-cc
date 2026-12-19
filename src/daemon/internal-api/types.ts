@@ -126,6 +126,10 @@ export interface InternalApiDeps {
   /** 「CC 的连接」(spec 2026-10-01);main.ts 在 pipeline 接好后 setConnections。 */
   connections?: () => import('../connections').ConnectionsSnapshot
   connectionUsage?: Pick<import('../../domain/subscription-usage').UsageMonitor, 'get' | 'peek'>
+  /** 切换某台配对过的中继手是否为「这是我用的电脑」(POST /v1/hands/own)。 */
+  setOwnComputer?: (id: string, active: boolean) => { ok: true; id: string; active: boolean; online: boolean } | { ok: false; error: string }
+  /** 手侧桌面主入口代理（Step 3）：仅在 hand daemon 上注入。 */
+  handProxy?: HandProxyPort
   // 桌面「连接手机」(phoneConnect)归手机功能(src/features/phone),`/v1/phone/*` 由 phone 模块自己挂。
   // 记忆(memory / memoryProjectsRoot / memoryLlm / memoryNightly)归记忆功能(src/features/memory),路由由 memory 模块自己挂。
   /**
@@ -555,11 +559,37 @@ export interface InternalApiDeps {
   }) => Promise<import('../selftest').SelftestConverseResult | null>
 }
 
+export type HomeEntryState = NonNullable<import('@wechat-cc/protocol').ConnectionsT['homeEntry']>
+
+export interface HandProxyResult {
+  status: number
+  body: unknown
+  headers?: Record<string, string>
+  onSent?: Array<() => void>
+  cause?: string
+}
+
+export interface HandProxyContext {
+  method: string
+  url: URL
+  body: unknown
+  headers?: Headers
+  signal?: AbortSignal
+  callLocal(overrideHeaders?: Headers): Promise<HandProxyResult>
+}
+
+export interface HandProxyPort {
+  getHomeEntry(): HomeEntryState
+  isHomeOnly(routeKey: string): boolean
+  handle(ctx: HandProxyContext): Promise<HandProxyResult | null>
+  dispose(): void
+}
+
 /** 可以晚绑定的那些依赖 —— 只有这里列的键能经 `provide` 交进来。 */
 export const LATE_KEYS = [
   'delegate', 'conversation', 'a2a', 'socialView', 'knowledge', 'pairing', 'incidents',
   'cliSetup', 'llmRefreshProvider', 'llmHealth', 'llmRegistered', 'llmNames', 'llmEndpoints',
-  'workbenchSuspended', 'desktopSeen', 'matters', 'roster', 'places', 'companionConverse', 'petTurn', 'settingsLink', 'connections', 'connectionUsage',
+  'workbenchSuspended', 'desktopSeen', 'matters', 'roster', 'places', 'companionConverse', 'petTurn', 'settingsLink', 'connections', 'connectionUsage', 'setOwnComputer', 'handProxy',
   'cliUpgrade',
 ] as const satisfies readonly (keyof InternalApiDeps)[]
 export type LateKey = typeof LATE_KEYS[number]

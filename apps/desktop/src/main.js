@@ -56,7 +56,7 @@ import { rerenderLogs, loadLogsPane, startLogsAutoRefresh, stopLogsAutoRefresh }
 import { initDialoguePage, stopDialogueAutoRefresh } from "./modules/dialogue-page.js"
 import { initTodosPage, deactivateTodosPage } from "./modules/todos.js"
 import { startAppUpdateChecks } from "./modules/app-update.js"
-import { reflectConversationAvailability, initConversePage, addConversationMatter, addConversationTerminal, openConversationDelegation, locateConversationMessage, subscribeConverse, subscribeConverseActivity, addImages as addConverseImages, connectConversationPlaces, updateConversationPlaces } from "./modules/converse.js"
+import { reflectConversationAvailability, refreshSharedConversation, initConversePage, addConversationMatter, addConversationTerminal, openConversationDelegation, locateConversationMessage, subscribeConverse, subscribeConverseActivity, addImages as addConverseImages, connectConversationPlaces, updateConversationPlaces } from "./modules/converse.js"
 import { openComputerSessions, updateTerminalReferences } from './modules/conversation-sessions.js'
 import { wireDeskDisclosure } from './modules/desk-disclosure.js'
 import { hideDeskWakeFailures, wireDeskWake } from './modules/desk-wake.js'
@@ -300,27 +300,50 @@ function syncNotebookMail() {
     && lastDaemon?.alive === true && !!lastPresence && lastPresence.presence !== 'down')
 }
 
-function reflectDeskConnection() {
-  syncNotebookMail()
-  const root = document.documentElement
-  const stopped = !!lastPresence && lastDaemon?.alive === false
-  if (stopped === root.hasAttribute('data-desk-cc-stopped')) return
-  root.toggleAttribute('data-desk-cc-stopped', stopped)
-  if (!stopped) hideDeskWakeFailures()
-  reflectConversationAvailability()
-  document.dispatchEvent(new Event('desk-cc-availability'))
-}
-
 let lastSituation = { text: '', stale: false, idle: false }
 let connectionIssues = 0
 /** @type {import('@wechat-cc/protocol').ConnectionsT['homeConnection']} */ let homeConnection
+/** @type {import('@wechat-cc/protocol').ConnectionsT['homeEntry']} */ let homeEntry
 const handBanner = document.getElementById('hand-banner')
+/** @param {boolean} hand */
+function currentHomeUnavailableReason(hand) {
+  if (!hand || lastDaemon?.alive !== true) return ''
+  if (homeEntry === 'not_own') return 'not_own'
+  if (homeEntry === 'unsupported') return 'unsupported'
+  if (homeEntry === 'disconnected' || (homeConnection === 'disconnected' && homeEntry !== 'ready')) return 'disconnected'
+  return ''
+}
+function reflectDeskConnection(hand = !!(doctorPoller.current && isInstalledHand(doctorPoller.current))) {
+  syncNotebookMail()
+  const root = document.documentElement
+  const stopped = !!lastPresence && lastDaemon?.alive === false
+  const stoppedChanged = stopped !== root.hasAttribute('data-desk-cc-stopped')
+  if (stoppedChanged) {
+    root.toggleAttribute('data-desk-cc-stopped', stopped)
+    if (!stopped) hideDeskWakeFailures()
+  }
+  const prevHomeReason = root.getAttribute('data-desk-home-unavailable') ?? ''
+  const nextHomeReason = stopped ? '' : currentHomeUnavailableReason(hand)
+  const homeChanged = prevHomeReason !== nextHomeReason
+  if (homeChanged) {
+    if (nextHomeReason) root.setAttribute('data-desk-home-unavailable', nextHomeReason)
+    else root.removeAttribute('data-desk-home-unavailable')
+  }
+  if (!stoppedChanged && !homeChanged) return
+  reflectConversationAvailability()
+  document.dispatchEvent(new Event('desk-cc-availability'))
+  if (prevHomeReason && !nextHomeReason) {
+    refreshSharedConversation()
+    void deskPlaces?.refresh?.()
+    syncNotebookMail()
+  }
+}
 function renderRail() {
   const line = nowStatusLine(lastDaemon, lastPresence, lastSituation, connectionIssues)
-  reflectDeskConnection()
   const report = doctorPoller.current
   const hand = !!report && isInstalledHand(report)
-  if (handBanner) renderHandBanner(handBanner, hand, homeConnection)
+  reflectDeskConnection(hand)
+  if (handBanner) renderHandBanner(handBanner, hand, homeConnection, homeEntry)
   const title = connectionTitle(hand)
   const deskLabel = document.getElementById('desk-cc-presence')
   const situation = document.getElementById('desk-cc-situation')
@@ -370,9 +393,10 @@ const providerModels = providerModelsHost instanceof HTMLDetailsElement ? mountP
 const nowConnectionsHost = document.getElementById('now-connections')
 const nowConnections = nowConnectionsHost ? mountNowConnections({
   host: nowConnectionsHost, call: invokeWorkbenchApi,
-  onSummary: (needsYou, connection) => {
+  onSummary: (needsYou, connection, entry) => {
     connectionIssues = needsYou
     homeConnection = connection
+    homeEntry = entry
     renderRail()
   },
   openUrl: url => { if (!mock) void Promise.resolve(invoke('open_url', { url })).catch(err => showToast(`打不开：${formatInvokeError(err)}`)) },

@@ -11,11 +11,12 @@ export interface ConnectionSource { id: string; kind: 'wechat_history' | 'knowle
 export interface ConnectionsSnapshot {
   brain?: { provider: string; name: string; model: string | null }
   homeConnection?: import('@wechat-cc/protocol').ConnectionsT['homeConnection']
+  homeEntry?: import('@wechat-cc/protocol').ConnectionsT['homeEntry']
   generatedAt: number
   /** 插件快照还没出来 = daemon 真的还在启动(手机只在这时说「电脑还在启动」;别的 unknown 用中性措辞)。 */
   starting?: boolean
   sources: ConnectionSource[]
-  computers: Array<{ id: string; label: string; online: boolean; since: number | null; version: string | null }>
+  computers: Array<{ id: string; label: string; online: boolean; since: number | null; version: string | null; own?: boolean }>
   recent: Array<{ matterId: string; title: string; phase: string; at: number }>
   outputs: Array<{ matterId: string; name: string; mime: string; at: number }>
   /** 「CC 现在怎么样」(2026-10-06):各项能力的四态 + 人话 + 一个动作(见 capabilities.ts)。没接 ⇒ 不出现。 */
@@ -110,15 +111,18 @@ export function buildConnections(d: ConnectionsDeps): ConnectionsSnapshot {
   try { capabilities = d.capabilities?.() } catch { capabilities = undefined }
   const computers: ConnectionsSnapshot['computers'] = [{ id: 'home', online: true, ...d.computer() }]
   try {
-    // 先整份读完再并进来:读到一半抛错也不留半张表。只挑这五个字段(多带的字段不进快照)。
-    const extra = (d.extraComputers?.() ?? []).map(c => ({ id: c.id, label: c.label, online: c.online === true, since: c.since, version: c.version }))
+    // 先整份读完再并进来:读到一半抛错也不留半张表。只挑这几个给人看的字段(多带的字段不进快照)。
+    const extra = (d.extraComputers?.() ?? []).map(c => ({
+      id: c.id, label: c.label, online: c.online === true, since: c.since, version: c.version,
+      ...(typeof c.own === 'boolean' ? { own: c.own } : {}),
+    }))
     computers.push(...extra.filter(c => c.id !== 'home'))
   } catch { /* 读不到别的电脑:只列本机 */ }
   return { generatedAt: now, starting: !h, sources, computers, recent, outputs, ...(capabilities ? { capabilities } : {}) }
 }
 
 export function redactConnections(s: ConnectionsSnapshot): ConnectionsSnapshot {
-  const { brain: _brain, homeConnection: _homeConnection, ...phone } = s
+  const { brain: _brain, homeConnection: _homeConnection, homeEntry: _homeEntry, ...phone } = s
   return { ...phone, sources: s.sources.map(({ detail: _detail, ...rest }) => rest), ...(s.capabilities ? { capabilities: s.capabilities.map(({ detail: _detail, ...rest }) => rest) } : {}) }
 }
 

@@ -442,9 +442,9 @@ function reflectMic() {
     resizeDraft(input)
   }
   const send = document.getElementById("converse-send")
-  if (send) send.toggleAttribute("disabled", busy || sending || delegating || ccIsStopped())
+  if (send) send.toggleAttribute("disabled", busy || sending || delegating || ccChatUnavailable())
   const delegate = document.getElementById("converse-delegate")
-  if (delegate) delegate.toggleAttribute("disabled", busy || sending || delegating || ccIsStopped() || !input?.value.trim())
+  if (delegate) delegate.toggleAttribute("disabled", busy || sending || delegating || ccChatUnavailable() || !input?.value.trim())
 }
 
 /** 等系统麦克风授权的上限:系统弹框等人点,给足时间;超时就说清楚去哪儿看。 */
@@ -620,11 +620,40 @@ function resizeDraft(input) {
 }
 
 const ccIsStopped = () => document.documentElement.hasAttribute('data-desk-cc-stopped')
+const homeUnavailableReason = () => document.documentElement.getAttribute('data-desk-home-unavailable') ?? ''
+const ccChatUnavailable = () => ccIsStopped() || !!homeUnavailableReason()
+
+/** @param {string} reason */
+function unavailableCopy(reason) {
+  if (reason === 'not_own') {
+    return {
+      title: '这台电脑还没设为「这是我用的电脑」',
+      body: '在家里或手机的「连接」里把这台电脑打开后，这里就能和 CC 说话。',
+      placeholder: '这台电脑还没设为「这是我用的电脑」',
+      note: '这台电脑还没设为「这是我用的电脑」，现在只能看本机这边，话送不出去。',
+    }
+  }
+  if (reason === 'unsupported') {
+    return {
+      title: '家里这台 CC 版本还比较旧',
+      body: '升级家里那台 CC 后，这台电脑就能直接和 CC 说话。',
+      placeholder: '家里这台 CC 版本还比较旧',
+      note: '家里这台 CC 版本还比较旧，暂时接不上家里的对话。',
+    }
+  }
+  return {
+    title: '现在连不到家里的 CC',
+    body: '等重新连上家里，这里就能继续说话。',
+    placeholder: '现在连不到家里的 CC',
+    note: '现在连不到家里的 CC，等连上再说。',
+  }
+}
 
 function reflectComposerPlaceholder() {
   const input = /** @type {HTMLTextAreaElement|null} */ (document.getElementById('converse-input'))
   if (!input) return
-  input.placeholder = ccIsStopped() ? 'CC 没在运行' : '随便说，CC 自己分得清'
+  const homeReason = homeUnavailableReason()
+  input.placeholder = ccIsStopped() ? 'CC 没在运行' : homeReason ? unavailableCopy(homeReason).placeholder : '随便说，CC 自己分得清'
   resizeDraft(input)
 }
 
@@ -636,11 +665,14 @@ export function reflectConversationAvailability() {
 
 function emptyStateHtml() {
   const stopped = ccIsStopped()
+  const homeReason = homeUnavailableReason()
+  const unavailable = stopped || !!homeReason
+  const copy = homeReason ? unavailableCopy(homeReason) : null
   return `<div class="converse-empty">
-    <img class="converse-empty-art" src="./assets/pet/cc-v1/canonical/${stopped ? "unlit" : "lit"}/front.png" alt="CC" width="190" height="190" />
-    <h2>${stopped ? 'CC 没在运行' : 'CC 在这儿'}</h2>
-    <p>${stopped ? '它起来之前，这里说的话送不出去。' : '想说什么都可以。'}</p>
-    ${stopped ? '<button class="btn primary" type="button" data-wake-cc>叫 CC 起来</button>' : `<div class="converse-starters">
+    <img class="converse-empty-art" src="./assets/pet/cc-v1/canonical/${unavailable ? "unlit" : "lit"}/front.png" alt="CC" width="190" height="190" />
+    <h2>${stopped ? 'CC 没在运行' : copy ? copy.title : 'CC 在这儿'}</h2>
+    <p>${stopped ? '它起来之前，这里说的话送不出去。' : copy ? copy.body : '想说什么都可以。'}</p>
+    ${stopped ? '<button class="btn primary" type="button" data-wake-cc>叫 CC 起来</button>' : homeReason ? '' : `<div class="converse-starters">
       ${STARTERS.map(t => `<button class="converse-starter" type="button" data-starter="${escapeHtml(t)}">${escapeHtml(t)}</button>`).join("")}
     </div>`}
   </div>`
@@ -700,7 +732,14 @@ function renderReading({ follow = false, prepend = false, preserve = false } = {
   const scroll = document.getElementById("converse-scroll")
   if (scroll) {
     const offlineNote = document.getElementById('converse-offline-note')
-    if (offlineNote) offlineNote.hidden = !ccIsStopped() || !messages.length
+    if (offlineNote) {
+      const homeReason = !ccIsStopped() ? homeUnavailableReason() : ''
+      offlineNote.hidden = !ccChatUnavailable() || !messages.length
+      if (!offlineNote.hidden) {
+        if (homeReason) offlineNote.textContent = unavailableCopy(homeReason).note
+        else offlineNote.innerHTML = 'CC 没在运行，现在说的话送不出去。 <button class="desk-text-button" type="button" data-wake-cc>叫它起来</button>'
+      }
+    }
     paintConversation(scroll,messages,messageHtml,emptyStateHtml(),{
       follow, prepend, preserve, decoration:placeLabelHtml,
       latest:/** @type {HTMLButtonElement|null} */(document.getElementById("converse-latest"))
@@ -731,7 +770,7 @@ export function subscribeConverseActivity(cb) { activityListeners.add(cb); cb(cu
 
 /** @param {Deps} deps */
 async function sendMessage(deps) {
-  if (ccIsStopped() || sending || delegating || recording || transcribing || requestingMic) return
+  if (ccChatUnavailable() || sending || delegating || recording || transcribing || requestingMic) return
   const input = /** @type {HTMLTextAreaElement|null} */ (document.getElementById("converse-input"))
   const sendBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById("converse-send"))
   if (!input || !sendBtn) return
@@ -863,7 +902,7 @@ export async function addImages(files) {
 /** Offer visible public discussion as unchecked preview candidates.
  * @param {Deps} deps */
 async function delegateDraft(deps) {
-  if (ccIsStopped() || !deps.onDelegate || sending || delegating || recording || transcribing || requestingMic) return
+  if (ccChatUnavailable() || !deps.onDelegate || sending || delegating || recording || transcribing || requestingMic) return
   const input = /** @type {HTMLTextAreaElement|null} */ (document.getElementById("converse-input"))
   if (!input?.value.trim()) return
   const draft = input.value
@@ -1084,6 +1123,19 @@ function wireEvents(root, deps) {
 
 // ── entry point ────────────────────────────────────────────────────────
 
+/** @type {Deps|null} */ let lastInitDeps = null
+
+/** 重新拉取共享对话（如手从离线/未开通切回可连家里）。 */
+export function refreshSharedConversation() {
+  const root = document.getElementById("converse-root")
+  if (!lastInitDeps || !root || root.dataset.ready !== "true") return
+  ownerReader?.destroy()
+  ownerReader = null
+  sharedSupported = false
+  streamRows.clear()
+  sharedHistoryReady = loadSharedHistory(lastInitDeps)
+}
+
 /**
  * Initialise the "跟 CC 说" pane. Idempotent — guarded by root.dataset.ready
  * so re-entry (pane re-switch) doesn't double-wire or wipe the in-memory
@@ -1099,9 +1151,10 @@ export function initConversePage(deps, { focus = true } = {}) {
     return
   }
   root.dataset.ready = "true"
+  lastInitDeps = deps
   renderSkeleton(root, deps)
   wireEvents(root, deps)
-  if (ccIsStopped()) reflectConversationAvailability()
+  if (ccChatUnavailable()) reflectConversationAvailability()
   root.querySelector('#converse-earlier')?.addEventListener('click', async () => {
     if (!ownerReader || !earlierCursor) return
     try { await ownerReader.read({before: earlierCursor}) } catch { /* Keep the cursor for retry. */ }
@@ -1155,7 +1208,7 @@ export async function locateConversationMessage(messageId, reveal) {
 /** The plus menu is the visible home of delegation; retain the same draft/receipt logic.
  * @param {Deps} deps */
 export async function openConversationDelegation(deps){
-  if(sending||delegating||recording||transcribing||requestingMic)return
+  if(ccChatUnavailable()||sending||delegating||recording||transcribing||requestingMic)return
   const input=/** @type {HTMLTextAreaElement|null} */(document.getElementById('converse-input'))
   if(input?.value.trim())return delegateDraft(deps)
   return deps.onDelegate?.({text:'',visibleMessages:messages.flatMap(message=>(message.role==='user'||message.role==='cc')&&!message.matterId&&!message.terminalId&&!message.pending&&message.text.trim()?[{role:message.role,text:message.text}]:[])})

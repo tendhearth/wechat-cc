@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createYiHub, YI_HUB_PROGRESS_BUFFER_SIZE, YI_HUB_PROGRESS_SUMMARY_MAX_CHARS, type YiHub } from './yi-hub'
 import { createYiHand, utf8ByteLength, type YiHand } from './yi-hand'
-import { parseMessage, parseReconcileInfo, buildResponse, buildNotification, buildError } from '../domain/yi-protocol'
+import { parseMessage, parseReconcileInfo, buildRequest, buildResponse, buildNotification, buildError } from '../domain/yi-protocol'
 import { PROVIDER_IDS } from '../lib/provider-ids'
 import type { ExecResult } from '../ports/a2a'
 
@@ -694,5 +694,46 @@ describe('yi-hub × yi-hand — end to end in memory', () => {
         expect(m.kind === 'request' && (m.params as { completedOutbox: unknown[] }).completedOutbox).toEqual([])
       })
     } finally { hub.dispose() }
+  })
+
+  it('desk/http routes from hand to home handler; drops stale connection replies; unsupported when unset; disconnect closes socket', async () => {
+    const hub = createYiHub()
+    const replies1: string[] = []
+    const replies2: string[] = []
+    const close1 = vi.fn()
+    const out1 = (raw: string) => replies1.push(raw)
+    hub.attach('h1', out1, close1)
+
+    // Without handler set, desk/http fails fast with unsupported.
+    hub.onMessage('h1', buildRequest(10, 'desk/http', { method: 'GET', path: '/v1/places' }), out1)
+    await vi.waitFor(() => expect(replies1).toHaveLength(1))
+    expect(parseMessage(replies1[0]!)).toEqual({ kind: 'response', id: 10, result: { ok: false, error: 'unsupported' } })
+
+    let resolveSlow!: () => void
+    hub.setDeskHttpHandler(async (_handId, req) => {
+      if (req.path === '/slow') await new Promise<void>(r => { resolveSlow = r })
+      return { ok: true, status: 200, body: JSON.stringify({ path: req.path }) }
+    })
+
+    // Start a slow request on connection 1, then replace with connection 2 before it settles.
+    hub.onMessage('h1', buildRequest(11, 'desk/http', { method: 'GET', path: '/slow' }), out1)
+    const out2 = (raw: string) => replies2.push(raw)
+    hub.attach('h1', out2)
+    hub.onMessage('h1', buildRequest(12, 'desk/http', { method: 'GET', path: '/fast' }), out2)
+    resolveSlow()
+    await vi.waitFor(() => expect(replies2).toHaveLength(1))
+    expect(parseMessage(replies2[0]!)).toEqual({ kind: 'response', id: 12, result: { ok: true, status: 200, body: '{"path":"/fast"}' } })
+    // Connection 1's stale reply must not leak onto connection 1 or 2.
+    expect(replies1).toHaveLength(1)
+    expect(replies2).toHaveLength(1)
+
+    const close2 = vi.fn()
+    hub.attach('h1', out2, close2)
+    expect(hub.isConnected('h1')).toBe(true)
+    expect(hub.disconnect('h1')).toBe(true)
+    expect(close2).toHaveBeenCalledOnce()
+    expect(hub.isConnected('h1')).toBe(false)
+    expect(hub.disconnect('h1')).toBe(false)
+    hub.dispose()
   })
 })

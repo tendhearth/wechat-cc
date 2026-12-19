@@ -30,8 +30,8 @@
  *    the outbox is empty.
  */
 import {
-  buildRequest, buildResponse, buildNotification, buildCliEvent, buildCliPermission, buildCliProjectMemory, buildCliSync, classifyYiErrorReason, parseAckTaskIds, parseMessage,
-  type YiCliPermission,
+  buildRequest, buildResponse, buildNotification, buildCliEvent, buildCliPermission, buildCliProjectMemory, buildCliSync, buildDeskHttp, classifyYiErrorReason, DESK_HTTP_MAX_BYTES, parseAckTaskIds, parseMessage,
+  type DeskHttpHandResult, type DeskHttpRequest, type DeskHttpResponse, type YiCliPermission,
   type YiErrorKind, type YiOutboxItem, type YiPlatform, type YiProgressEvent, type YiSeatDescriptor,
 } from '../domain/yi-protocol'
 import type { ExecResult } from '../ports/a2a'
@@ -115,8 +115,14 @@ export interface YiCliClient {
   projectMemory?(params: CliProjectContextRequestT, timeoutMs: number): Promise<unknown>
 }
 
+export type DeskEntryState = 'off' | 'handshake' | 'ready' | 'unsupported'
+
 export interface YiHand {
   cli: YiCliClient
+  connected(): boolean
+  deskReady(): boolean
+  http(req: DeskHttpRequest, opts?: { timeoutMs?: number }): Promise<DeskHttpHandResult>
+  onDeskStateChange(cb: (state: DeskEntryState) => void): () => void
   helloFrame(): string
   onMessage(raw: string): Promise<string[]>
   /** The live connection's send (or null when down) — used for task/progress. */
@@ -159,12 +165,24 @@ export function createYiHand(deps: YiHandDeps): YiHand {
   // 终端请求只活在本次加密连接里，断线就交还终端，不进交办任务的发件箱。
   let cliState: 'off' | 'handshake' | 'ready' = 'off'
   let warned = false
+  let deskState: DeskEntryState = 'off'
+  const deskWaiting = new Map<number, (result: DeskHttpHandResult) => void>()
+  const deskListeners = new Set<(state: DeskEntryState) => void>()
   let nextRequest = 2 // 1 留给握手
   let firstRequest = nextRequest
   const waiting = new Map<number, (result: unknown) => void>()
+  function notifyDesk(next: DeskEntryState) {
+    if (deskState === next) return
+    deskState = next
+    for (const cb of deskListeners) { try { cb(next) } catch { /* listener bug must not break hand */ } }
+  }
   function stopCli() {
     cliState = 'off'
     for (const finish of waiting.values()) finish(null)
+  }
+  function stopDesk(next: DeskEntryState = 'off') {
+    for (const finish of deskWaiting.values()) finish({ ok: false, error: 'disconnected' })
+    notifyDesk(next)
   }
   function unsupported() {
     stopCli()
@@ -260,6 +278,33 @@ export function createYiHand(deps: YiHandDeps): YiHand {
 
   return {
     cli,
+    connected: () => outbound !== null,
+    deskReady: () => outbound !== null && deskState === 'ready',
+    onDeskStateChange(cb) {
+      deskListeners.add(cb)
+      return () => { deskListeners.delete(cb) }
+    },
+    async http(req, opts) {
+      const send = outbound
+      if (!send) return { ok: false, error: 'disconnected' }
+      if (deskState === 'unsupported') return { ok: false, error: 'unsupported' }
+      if (deskState !== 'ready') return { ok: false, error: 'disconnected' }
+      const bodyBytes = req.body !== undefined ? utf8ByteLength(req.body)
+        : req.bodyBase64 !== undefined ? utf8ByteLength(req.bodyBase64) : 0
+      if (bodyBytes > DESK_HTTP_MAX_BYTES) return { ok: false, error: 'payload_too_large' }
+      const id = nextRequest++
+      const timeoutMs = Math.max(100, opts?.timeoutMs ?? 25_000)
+      return new Promise<DeskHttpHandResult>(resolve => {
+        const finish = (result: DeskHttpHandResult) => {
+          clearTimeout(timer)
+          deskWaiting.delete(id)
+          resolve(result)
+        }
+        const timer = setTimeout(() => finish({ ok: false, error: 'timeout' }), timeoutMs)
+        deskWaiting.set(id, finish)
+        try { send(buildDeskHttp(id, req)) } catch { finish({ ok: false, error: 'disconnected' }) }
+      })
+    },
     helloFrame() {
       const frame = (completedOutbox: YiOutboxItem[], pendingOutboxTaskIds: string[]) => buildRequest(1, 'initialize', {
         handId: deps.handId, clientName: 'wechat-cc', capabilities: deps.capabilities, authToken: deps.authToken,
@@ -277,23 +322,41 @@ export function createYiHand(deps: YiHandDeps): YiHand {
     },
     setOutbound(send, via) {
       stopCli()
+      stopDesk(send ? 'handshake' : 'off')
       outbound = send
       firstRequest = nextRequest
       if (send && via === 'relay') cliState = 'handshake'
     },
     async onMessage(raw) {
       const msg = parseMessage(raw)
-      if (msg.kind === 'response' && msg.id === 1 && cliState === 'handshake') {
-        // 老主脑会默默丢掉不认识的请求，握手时就得知道它能不能接。
-        if ((msg.result as { cli?: unknown } | null)?.cli === true) cliState = 'ready'
-        else unsupported()
+      if (msg.kind === 'response' && msg.id === 1 && (cliState === 'handshake' || deskState === 'handshake')) {
+        const res = msg.result as { cli?: unknown; desk?: unknown } | null
+        if (cliState === 'handshake') {
+          // 老主脑会默默丢掉不认识的请求，握手时就得知道它能不能接。
+          if (res?.cli === true) cliState = 'ready'
+          else unsupported()
+        }
+        if (deskState === 'handshake') {
+          if (res?.desk === true) notifyDesk('ready')
+          else notifyDesk('unsupported')
+        }
       } else if (msg.kind === 'response') {
-        waiting.get(msg.id)?.(msg.result)
-      } else if (msg.kind === 'error' && cli.ready() &&
-          (msg.id === null || (msg.id >= firstRequest && msg.id < nextRequest))) {
-        // 即使钩子已超时，也记住这条连接不认终端请求。
-        if (msg.error.code === -32601) unsupported()
-        else if (msg.id !== null) waiting.get(msg.id)?.(null)
+        if (deskWaiting.has(msg.id)) {
+          const r = msg.result as DeskHttpResponse | null
+          deskWaiting.get(msg.id)!(r && typeof r === 'object' && 'ok' in r ? r : { ok: false, error: 'internal' })
+        } else {
+          waiting.get(msg.id)?.(msg.result)
+        }
+      } else if (msg.kind === 'error') {
+        if (deskWaiting.has(msg.id!)) {
+          const isUnsupported = msg.error.code === -32601
+          if (isUnsupported) notifyDesk('unsupported')
+          deskWaiting.get(msg.id!)!({ ok: false, error: isUnsupported ? 'unsupported' : 'internal' })
+        } else if (cli.ready() && (msg.id === null || (msg.id >= firstRequest && msg.id < nextRequest))) {
+          // 即使钩子已超时，也记住这条连接不认终端请求。
+          if (msg.error.code === -32601) unsupported()
+          else if (msg.id !== null) waiting.get(msg.id)?.(null)
+        }
       }
       if (msg.kind === 'notification' && msg.method === 'task/ack') {
         let changed = false

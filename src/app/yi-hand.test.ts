@@ -471,3 +471,52 @@ describe('yi-hand — relay frame size safety', () => {
     expect(out.map((f) => parseMessage(f))).toMatchObject([{ kind: 'notification', method: 'outbox/flush', params: { completedOutbox: [{ taskId: 'b', ok: true, response: 'b' }] } }])
   })
 })
+
+describe('yi-hand desk/http client', () => {
+  it('negotiates desk: true, round-trips desk/http, fast-fails unsupported on old brain, and settles disconnected on stream drop', async () => {
+    const hand = createYiHand({ ...base, onExec: async () => ({ ok: true, response: 'ok' }) })
+    const states: string[] = []
+    hand.onDeskStateChange(s => states.push(s))
+
+    // Disconnected initially.
+    await expect(hand.http({ method: 'GET', path: '/v1/places' })).resolves.toEqual({ ok: false, error: 'disconnected' })
+
+    const sent: string[] = []
+    hand.setOutbound(raw => sent.push(raw))
+    expect(hand.deskReady()).toBe(false)
+
+    // Old brain omits desk: true ⇒ fast-fail unsupported with zero outbound traffic.
+    await hand.onMessage(buildResponse(1, { sessionId: 's1', cli: true }))
+    expect(hand.deskReady()).toBe(false)
+    expect(sent).toHaveLength(0)
+    await expect(hand.http({ method: 'GET', path: '/v1/places' })).resolves.toEqual({ ok: false, error: 'unsupported' })
+    expect(sent).toHaveLength(0)
+
+    // Reconnect to a brain supporting desk: true.
+    hand.setOutbound(null)
+    hand.setOutbound(raw => sent.push(raw))
+    await hand.onMessage(buildResponse(1, { sessionId: 's2', cli: true, desk: true }))
+    expect(hand.deskReady()).toBe(true)
+
+    // Normal request-response.
+    const pending = hand.http({ method: 'POST', path: '/v1/matter/owner-chat/say', body: '{"text":"hi"}' })
+    const frame = parseMessage(sent[0]!)
+    expect(frame.kind).toBe('request')
+    if (frame.kind !== 'request') throw new Error('expected request')
+    expect(frame.method).toBe('desk/http')
+    await hand.onMessage(buildResponse(frame.id, { ok: true, status: 200, body: '{"accepted":true}' }))
+    await expect(pending).resolves.toEqual({ ok: true, status: 200, body: '{"accepted":true}' })
+
+    // Oversized body rejected before hitting the wire.
+    await expect(hand.http({ method: 'POST', path: '/v1/big', body: 'x'.repeat(1_600_000) })).resolves.toEqual({ ok: false, error: 'payload_too_large' })
+
+    // In-flight request settles as disconnected when stream drops.
+    const inFlight = hand.http({ method: 'GET', path: '/v1/workbench' })
+    hand.setOutbound(null)
+    await expect(inFlight).resolves.toEqual({ ok: false, error: 'disconnected' })
+    expect(states).toContain('handshake')
+    expect(states).toContain('unsupported')
+    expect(states).toContain('ready')
+    expect(states[states.length - 1]).toBe('off')
+  })
+})

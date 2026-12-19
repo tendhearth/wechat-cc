@@ -156,4 +156,22 @@ describe('capabilities in the connections view (2026-10-06)', () => {
     const partialEn = connectionsView(snap([{ id: 'terminal', name: 'x', state: 'ok', code: 'terminal.partial', params: { n: 3, names: 'Codex' }, reason: 'x', action: run }]), 1, 'en')
     expect(partialEn.capabilities[0]).toMatchObject({ action: 'On your computer: Connect' })
   })
+
+  it('远端电脑带 own 时透传 own/online，演示模式与未带时保持原字段集合', () => {
+    const withOwn = {
+      generatedAt: NOW,
+      sources: [],
+      recent: [],
+      outputs: [],
+      computers: [
+        { id: 'home', label: 'Mac', online: true, since: null, version: '1.8.18' },
+        { id: 'hand:h1', label: 'Book', online: false, since: null, version: '1.8.18', own: true },
+      ],
+    }
+    const v = connectionsView(withOwn, NOW, 'zh-Hans')
+    expect(v.computers[0]).not.toHaveProperty('own')
+    expect(v.computers[1]).toMatchObject({ id: 'hand:h1', own: true, online: false })
+    const demo = connectionsView(withOwn, NOW, 'zh-Hans', { demo: true })
+    expect(demo.computers[1]).not.toHaveProperty('own')
+  })
 })

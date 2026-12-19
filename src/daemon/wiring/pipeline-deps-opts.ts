@@ -20,6 +20,8 @@ export type PipelineWechat =
 
 export interface PipelineDepsOpts {
   handOnly?: boolean
+  /** 手侧读到的家里桌面主入口状态（仅 hand daemon 传入，供 GET /v1/connections 返回）。 */
+  homeEntry?: () => import('@wechat-cc/protocol').ConnectionsT['homeEntry']
   account?: import('../../features/account').AccountJoinPort
   hubHa?: import('../hub-ha').HubHaRuntime
   continuity?: import('../../features/continuity').ContinuityService

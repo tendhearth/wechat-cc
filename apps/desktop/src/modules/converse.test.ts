@@ -472,3 +472,25 @@ it('uses exact message identity on a legacy daemon and reveals only a loaded hit
   expect(scrollOwner).not.toHaveBeenCalled()
   expect(scrollCC).toHaveBeenCalledExactlyOnceWith({ block: 'center' })
 })
+
+it('手上主入口不可用(not_own / unsupported)时禁用发送且不画叫 CC 起来按钮', async () => {
+  const { reflectConversationAvailability } = await import('./converse.js')
+  dom.document.documentElement.removeAttribute('data-desk-cc-stopped')
+  dom.document.documentElement.setAttribute('data-desk-home-unavailable', 'not_own')
+  reflectConversationAvailability()
+  const input = els['converse-input']! as unknown as { placeholder?: string }
+  const send = els['converse-send']!
+  expect(send.disabled).toBe(true)
+  expect(input.placeholder).toContain('这是我用的电脑')
+  expect(els['converse-scroll']!.innerHTML).not.toContain('data-wake-cc')
+  send.handlers.click!()
+  await settle()
+  expect(invoke).not.toHaveBeenCalledWith('agent_converse', expect.anything())
+
+  dom.document.documentElement.setAttribute('data-desk-home-unavailable', 'unsupported')
+  reflectConversationAvailability()
+  expect(input.placeholder).toContain('版本还比较旧')
+  dom.document.documentElement.removeAttribute('data-desk-home-unavailable')
+  reflectConversationAvailability()
+  expect(send.disabled).toBe(false)
+})

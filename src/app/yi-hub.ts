@@ -25,8 +25,8 @@
  *    (last YI_HUB_PROGRESS_BUFFER_SIZE = 50 entries across all hands) read via `recentProgress` — newest first.
  */
 import {
-  buildNotification, buildRequest, buildResponse, buildError, isYiErrorKind, parseMessage, parseProgressEvent, parseReconcileInfo,
-  type YiErrorKind, type YiHandDescriptor, type YiOutboxItem, type YiProgressEvent, type YiReconcileInfo,
+  buildNotification, buildRequest, buildResponse, buildError, isYiErrorKind, parseDeskHttpRequest, parseMessage, parseProgressEvent, parseReconcileInfo,
+  type DeskHttpRequest, type DeskHttpResponse, type YiErrorKind, type YiHandDescriptor, type YiOutboxItem, type YiProgressEvent, type YiReconcileInfo,
 } from '../domain/yi-protocol'
 import {
   isSeatFailoverReason, selectHandAndSeat, type YiHandCandidate, type YiRouteRequest,
@@ -76,12 +76,16 @@ export interface YiCliHandlers {
   onProjectMemory?(handId: string, params: unknown): Promise<unknown>
 }
 
+export type DeskHttpHandler = (handId: string, req: DeskHttpRequest) => Promise<DeskHttpResponse>
+
 export interface YiHub {
-  attach(handId: string, send: (raw: string) => void): void
+  attach(handId: string, send: (raw: string) => void, close?: () => void): void
   detach(handId: string, send?: (raw: string) => void): void
+  disconnect(handId: string): boolean
   isConnected(handId: string): boolean
   onMessage(handId: string, raw: string, relaySend?: (raw: string) => void): void
   setCliHandlers(handlers: YiCliHandlers): void
+  setDeskHttpHandler(handler: DeskHttpHandler | null): void
   dispatchTask(handId: string, task: YiDispatch, timeoutMs: number): Promise<ExecResult>
   /** After (re)attach: record what the hand reports in `initialize` and reconcile in-flight tasks. */
   reconcileHand(handId: string, info: YiReconcileInfo): void
@@ -118,6 +122,7 @@ interface Pending {
 
 interface HandState {
   send?: (raw: string) => void
+  close?: () => void
   descriptor: YiHandDescriptor
   gen: number
   reconnecting: boolean
@@ -150,6 +155,7 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
   let nextTask = 1
   let disposed = false
   let cli: YiCliHandlers | undefined
+  let deskHttp: DeskHttpHandler | null = null
 
   function settle(id: number, r: HubResult): void {
     const p = pending.get(id)
@@ -246,36 +252,52 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
     cooldowns.set(seatId, now() + Math.max(0, ms ?? configuredCooldownMs))
   }
 
+  function detachInternal(handId: string, send?: (raw: string) => void): boolean {
+    const state = hands.get(handId)
+    // If a specific send fn is provided, only evict the slot if the caller
+    // still owns it (guard against stale-socket close evicting a newer attach).
+    if (!state || state.send === undefined) return false
+    if (send !== undefined && state.send !== send) return false
+    state.send = undefined
+    state.close = undefined
+    if (graceMs <= 0 || disposed) {
+      // v2: settle all in-flight tasks for this hand immediately as hand_offline.
+      state.reconnecting = false
+      settleHand(handId, 'hand_offline')
+      return true
+    }
+    // v3: give the hand a grace window to come back and reconcile.
+    state.reconnecting = true
+    clearGrace(state)
+    state.graceTimer = setTimeout(() => {
+      state.graceTimer = undefined
+      state.reconnecting = false
+      if (state.send === undefined) settleHand(handId, 'hand_offline')
+    }, graceMs)
+    return true
+  }
+
   return {
-    attach(handId, send) {
+    attach(handId, send, close) {
       let state = hands.get(handId)
       if (!state) { state = { descriptor: { handId, capabilities: [] }, gen: 0, reconnecting: false }; hands.set(handId, state) }
       clearGrace(state)
       state.send = send
+      state.close = close
       state.gen++
       state.reconnecting = false
     },
     detach(handId, send?) {
+      detachInternal(handId, send)
+    },
+    disconnect(handId) {
       const state = hands.get(handId)
-      // If a specific send fn is provided, only evict the slot if the caller
-      // still owns it (guard against stale-socket close evicting a newer attach).
-      if (!state || state.send === undefined) return
-      if (send !== undefined && state.send !== send) return
-      state.send = undefined
-      if (graceMs <= 0 || disposed) {
-        // v2: settle all in-flight tasks for this hand immediately as hand_offline.
-        state.reconnecting = false
-        settleHand(handId, 'hand_offline')
-        return
-      }
-      // v3: give the hand a grace window to come back and reconcile.
-      state.reconnecting = true
-      clearGrace(state)
-      state.graceTimer = setTimeout(() => {
-        state.graceTimer = undefined
-        state.reconnecting = false
-        if (state.send === undefined) settleHand(handId, 'hand_offline')
-      }, graceMs)
+      if (!state || state.send === undefined) return false
+      const send = state.send
+      const close = state.close
+      detachInternal(handId, send)
+      try { close?.() } catch { /* already closed */ }
+      return true
     },
     isConnected(handId) { return hands.get(handId)?.send !== undefined },
     reconcileHand(handId, info) {
@@ -303,8 +325,19 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
       }
     },
     setCliHandlers(handlers) { cli = handlers },
+    setDeskHttpHandler(handler) { deskHttp = handler },
     onMessage(handId, raw, relaySend) {
       const msg = parseMessage(raw)
+      if (msg.kind === 'request' && msg.method === 'desk/http') {
+        const out = relaySend ?? hands.get(handId)?.send
+        if (!out || hands.get(handId)?.send !== out) return
+        const reply = (result: DeskHttpResponse) => { if (hands.get(handId)?.send === out) out(buildResponse(msg.id, result)) }
+        if (!deskHttp) { reply({ ok: false, error: 'unsupported' }); return }
+        const req = parseDeskHttpRequest(msg.params)
+        if (!req) { reply({ ok: false, error: 'bad_request' }); return }
+        void deskHttp(handId, req).then(reply, () => reply({ ok: false, error: 'internal' }))
+        return
+      }
       if ((msg.kind === 'notification' && msg.method === 'cli/event') ||
           (msg.kind === 'request' && (msg.method === 'cli/permission' || msg.method === 'cli/sync' || msg.method === 'cli/project-memory'))) {
         // 只有加密流才传来自己的发送口。身份取自这条流，旧连接的答复也不能串到新连接。

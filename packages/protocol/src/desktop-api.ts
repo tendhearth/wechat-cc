@@ -1315,6 +1315,14 @@ export const MatterSayResponse = MatterSayResult
 // 全量快照:sources 里比手机多一个 detail(不校验,透传)。
 export const ConnectionsResponse = Connections
 
+// ── POST /v1/hands/own ──
+export const HandsOwnRequest = z.object({ id: z.string().trim().min(1).max(64), active: z.boolean() }).strict()
+export const HandsOwnResponse = z.union([
+  z.object({ ok: z.literal(true), id: z.string(), active: z.boolean(), online: z.boolean() }),
+  z.object({ ok: z.literal(false).optional(), error: z.string() }),
+])
+export type HandsOwnResponseT = z.infer<typeof HandsOwnResponse>
+
 // ══ 连接手机(routes-phone.ts)══════════════════════════════════════════
 
 // ── POST /v1/phone/link ──
@@ -2700,6 +2708,7 @@ export const REQUEST_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/license/activate': LicenseActivateRequest,
   'POST /v1/cli/upgrade': CliUpgradeRequest,
   'POST /v1/cli/rollback': CliRollbackRequest,
+  'POST /v1/hands/own': HandsOwnRequest,
 
   // reminders
   'POST /v1/reminders/schedule': ReminderScheduleRequest,
@@ -2876,6 +2885,7 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/matter/seen': z.object({ ok: z.literal(true) }),
   'POST /v1/matter/say': MatterSayResponse,
   'GET /v1/connections': ConnectionsResponse,
+  'POST /v1/hands/own': HandsOwnResponse,
   'POST /v1/phone/link': PhoneLinkResponse,
   'POST /v1/phone/enable-relay': PhoneLinkResponse,
   'GET /v1/phone/devices': PhoneDevicesResponse,

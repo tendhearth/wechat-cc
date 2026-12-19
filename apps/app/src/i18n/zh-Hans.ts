@@ -738,6 +738,8 @@ const zh: Record<keyof typeof en, string> = {
   'links.computerOnlineNow': '在线',
   'links.computerLastKnownOnline': '上次连上时在线',
   'links.computerOffline': '不在线',
+  'links.ownComputer': '这是我用的电脑',
+  'links.ownComputerOfflineNotice': '这台电脑现在离线，本机缓存会在下次连上时清掉',
   'links.demoComputer': '演示电脑',
   'links.demoComputerDetail': '示例',
   'links.recent': '最近在做',

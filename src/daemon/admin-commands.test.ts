@@ -984,6 +984,37 @@ describe('admin-commands', () => {
       await flush()
       expect(sentBody(0)).toContain('hand invite')
     })
+
+    it('/hands 标出「我的电脑」，/hand own 与自然说法可开关并在离线撤销时提示缓存', async () => {
+      const setOwnComputer = vi.fn((idOrName: string, active: boolean) =>
+        idOrName === 'unknown'
+          ? { ok: false as const, error: 'unknown_hand' }
+          : { ok: true as const, id: 'mbp', name: 'MacBook', active, online: active })
+      const cmds = make({
+        listHands: () => [{ id: 'mbp', name: 'MacBook', url: 'relay://mbp', own: true }],
+        setOwnComputer,
+      })
+      await cmds.handle(msg('/hands'))
+      await flush()
+      expect(sentBody(0)).toContain('我的电脑')
+
+      expect(await cmds.handle(msg('/hand own mbp off'))).toBe(true)
+      await flush()
+      expect(setOwnComputer).toHaveBeenCalledWith('mbp', false)
+      expect(sentBody(1)).toContain('离线')
+
+      expect(await cmds.handle(msg('把MacBook设为我的电脑'))).toBe(true)
+      await flush()
+      expect(setOwnComputer).toHaveBeenLastCalledWith('MacBook', true)
+
+      expect(await cmds.handle(msg('取消mbp的我的电脑'))).toBe(true)
+      await flush()
+      expect(setOwnComputer).toHaveBeenLastCalledWith('mbp', false)
+
+      expect(await cmds.handle(msg('/hand own unknown on'))).toBe(true)
+      await flush()
+      expect(sentBody(4)).toContain('没找到')
+    })
   })
 })
 
