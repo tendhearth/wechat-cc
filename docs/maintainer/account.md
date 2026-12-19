@@ -29,6 +29,18 @@ iOS 用 `expo-apple-authentication` 插件声明 Sign in with Apple 能力。发
 - **多电脑与推送**。App 开启账号开关后迁移旧单条配对，在手机上按电脑保存和切换。推送按电脑登记和解密。验收点击通知是否选中来源电脑，再打开对应事项或加入审批。取消配对时清理对应电脑的凭证和推送登记。
 - **iOS 通知扩展**。扩展 `com.tendhearth.app.notify` 从现有共享钥匙串读取推送解密密钥。开关开启时，扩展还用 `group.com.tendhearth.app` 写送达记录，由主 App 读取并路由通知点击。检查主 App 与通知扩展的签名描述文件均带同一 App Group，并且扩展仍具备共享钥匙串权限。分享扩展沿用同一 App Group。
 
+## 部署
+
+走 GitHub 的 `Account deploy` 工作流(`.github/workflows/account.yml`),照中继那条:不需要登录过 Cloudflare 的电脑,用仓库的 `CLOUDFLARE_API_TOKEN`。
+
+- 总开关是仓库变量 `ACCOUNT_DEPLOY`,设成 `on` 才会跑。打开后,`apps/account/**` 的改动推到 dev 就部署 staging。
+- 手动运行时选 `target` 和 `action`:
+  - `check` 只核对两样:Worker secrets 是否齐(只看名字,不读值),D1 还有哪些迁移没应用。不改任何东西。生产首次上线前先跑这一项。
+  - `deploy` 依次做测试、核对 secrets、应用 D1 迁移、部署 Worker,最后核对健康:`/.well-known/jwks.json` 有签名公钥,`/login` 返回 200。
+  - `rollback` 把 Worker 换回上一个版本。D1 迁移不会回退。
+- `production` 要过 `account-production` 环境审批,由主人在 GitHub 上点批准。`staging` 只允许 dev 分支部署。
+- 生产必需的 secrets:`JWT_SIGNING_KEYS`、`EMAIL_CODE_SECRET`、`TURNSTILE_SECRET`、`GOOGLE_CLIENT_SECRET`、`APPLE_PRIVATE_KEY`、`APPLE_TOKEN_ENCRYPTION_KEY`、`RESEND_API_KEY`(生产只用 Resend 发信)。
+
 ## 本地运行
 
 先在仓库根目录执行 `bun install --frozen-lockfile`，再运行以下命令。测试在本地 workerd 中通过正式迁移建 D1，Apple、Google、Resend、SES 和 Turnstile Siteverify 都由假服务响应。

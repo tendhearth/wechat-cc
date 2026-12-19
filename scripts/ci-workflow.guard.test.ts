@@ -100,9 +100,9 @@ describe('ci.yml —— e2e 作业要装 Playwright chromium', () => {
 })
 
 describe('三个 workflow —— bun 版本钉死', () => {
-  it('ci.yml / desktop.yml / publish-update.yml / relay.yml 每一处 setup-bun 都是 1.3.14(2026-09-15 bun 1.4.2 把 CI 弄红;发版链此前仍是 latest,2026-09-27 一并钉住)', () => {
+  it('ci.yml / desktop.yml / publish-update.yml / relay.yml / account.yml 每一处 setup-bun 都是 1.3.14(2026-09-15 bun 1.4.2 把 CI 弄红;发版链此前仍是 latest,2026-09-27 一并钉住)', () => {
     const pins: string[] = []
-    for (const file of ['ci.yml', 'desktop.yml', 'publish-update.yml', 'relay.yml']) {
+    for (const file of ['ci.yml', 'desktop.yml', 'publish-update.yml', 'relay.yml', 'account.yml']) {
       const wf = parse(readFileSync(join(HERE, '..', '.github', 'workflows', file), 'utf8')) as { jobs: Record<string, { steps?: Array<{ uses?: string; with?: Record<string, unknown> }> }> }
       for (const job of Object.values(wf.jobs)) {
         for (const step of job.steps ?? []) {
@@ -441,5 +441,37 @@ describe('ci.yml —— 提速的边界', () => {
     expect(stack?.if).toBe("github.event_name == 'pull_request' && github.base_ref != 'dev' && github.base_ref != 'master'")
     expect(stack?.run).toContain('all=true')
     for (const [k, v] of Object.entries(jobs.changes!.outputs ?? {})) expect(v, k).toMatch(/^\$\{\{ steps\.stack\.outputs\.all \|\| /)
+  })
+})
+
+// 2026-12-19:账号服务的正式部署原来只能在登录过 Cloudflare 的电脑上手敲。照中继那条进工作流,正式环境过主人审批。
+describe('account.yml —— 账号服务的部署通道', () => {
+  type Step = { name?: string; if?: string; run?: string }
+  const wf = parse(readFileSync(join(HERE, '..', '.github', 'workflows', 'account.yml'), 'utf8')) as Record<string, unknown>
+  const trigger = (wf.on ?? (wf as Record<string | number, unknown>)[true as unknown as string]) as {
+    workflow_dispatch: { inputs: Record<string, { type?: string; default?: string; options?: string[] }> }
+  }
+  const job = (wf.jobs as Record<string, { if: string; environment: string; env: Record<string, string>; steps: Step[] }>).deploy!
+  const step = (name: string) => job.steps.find(s => s.name === name)!
+
+  it('受 ACCOUNT_DEPLOY 开关控制;production 过 account-production 审批', () => {
+    expect(job.if).toContain("vars.ACCOUNT_DEPLOY == 'on'")
+    expect(job.environment).toBe("${{ github.event.inputs.target == 'production' && 'account-production' || 'account-staging' }}")
+  })
+  it('手动触发缺省是只核对的 check;dev 推送没有输入,算部署 staging', () => {
+    expect(trigger.workflow_dispatch.inputs.action).toMatchObject({ type: 'choice', default: 'check', options: ['check', 'deploy', 'rollback'] })
+    expect(job.env.ACTION).toBe("${{ github.event.inputs.action || 'deploy' }}")
+    expect(job.env.TARGET).toBe("${{ github.event.inputs.target || 'staging' }}")
+  })
+  it('check 不改任何东西:迁移、部署只在 deploy 时跑,回滚只在 rollback 时跑', () => {
+    for (const name of ['Test before deploy', 'Migrate', 'Deploy']) expect(step(name).if).toBe("env.ACTION == 'deploy'")
+    expect(step('Rollback').if).toBe("env.ACTION == 'rollback'")
+    expect(step('Health').if).toBe("env.ACTION != 'check'")
+  })
+  it('核对 secrets 只看名字:用 secret list,不出现 secret put / 读值', () => {
+    const run = step('Secrets present').run!
+    expect(run).toContain('wrangler secret list')
+    expect(job.steps.map(s => s.run ?? '').join('\n')).not.toMatch(/secret (put|bulk)/)
+    for (const name of ['JWT_SIGNING_KEYS', 'EMAIL_CODE_SECRET', 'TURNSTILE_SECRET', 'GOOGLE_CLIENT_SECRET', 'APPLE_PRIVATE_KEY', 'APPLE_TOKEN_ENCRYPTION_KEY', 'RESEND_API_KEY']) expect(run).toContain(name)
   })
 })
