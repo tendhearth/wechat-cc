@@ -1558,7 +1558,8 @@ export const AccountStatusResponse = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('disabled') }),
   z.strictObject({ state: z.literal('signed_out'), error: z.string().optional() }),
   z.strictObject({ state: z.literal('pending'), attemptId: z.string(), userCode: z.string(), verificationUri: z.url(), expiresAt: z.number() }),
-  z.strictObject({ state: z.literal('signed_in'), email: z.string().optional(), joined: z.boolean(), joining: z.literal(true).optional(), error: z.string().optional() }),
+  z.strictObject({ state: z.literal('signed_in'), email: z.string().optional(), joined: z.boolean(), joining: z.literal(true).optional(),
+    remoteEnabled: z.boolean().optional(), error: z.string().optional() }),
   z.strictObject({ state: z.literal('reauth_required'), error: z.string().optional() }),
 ])
 export type AccountStatus = z.infer<typeof AccountStatusResponse>

@@ -8,6 +8,8 @@
 import { phoneCopy as c } from './phone-connect-copy.js'
 import { V1, v1 } from '../daemon-client.js'
 
+export const PHONE_START_TIMEOUT_MS = 45_000
+
 /** @typedef {'ready'|'starting'|'remote_off'|'relay_not_configured'|'relay_unavailable'|'no_owner'} LinkState */
 /** @typedef {{ ok: true, state: 'ready', url: string, expires_at: number, check_code?: string } | { ok: false, state: Exclude<LinkState, 'ready'> }} LinkResult */
 /** @typedef {{ id: string, label?: string, created_at: string, last_seen_at: string }} Device */
@@ -54,6 +56,21 @@ export function pairedLine(d) {
 const why = err => (err instanceof Error ? err.message : String(err))
 
 /**
+ * 设置抽屉和账号卡片共用第一步。先确认可以连接手机，缺配置时才按主人的选择开通。
+ * @param {{ call: Call, enableRemote?: boolean, enableRelay?: boolean }} deps
+ * @param {() => boolean} alive
+ * @returns {Promise<LinkResult>}
+ */
+export async function startPhoneLink(deps, alive = () => true) {
+  const body = { enable_remote: deps.enableRemote !== false }
+  const result = /** @type {LinkResult} */ (await v1(deps.call, V1.phone.link, { body }))
+  if (result.state === 'relay_not_configured' && deps.enableRelay && alive()) {
+    return /** @type {LinkResult} */ (await v1(deps.call, V1.phone.enableRelay))
+  }
+  return result
+}
+
+/**
  * 一次「连接手机」:要码(必要时等 daemon 重启)→ 出码 → 盯设备列表 → 连上 / 过期。
  * start() 重入即重来(旧的那一轮自动作废);stop() 之后不再回调。
  * @param {{ call: Call, onView: (v: View) => void } & FlowTuning} deps
@@ -62,7 +79,7 @@ export function makePhoneLinkFlow(deps) {
   const now = deps.now ?? (() => Date.now())
   const sleep = deps.sleep ?? (ms => new Promise(r => setTimeout(r, ms)))
   const pollMs = deps.pollMs ?? 2000
-  const startTimeoutMs = deps.startTimeoutMs ?? 45_000
+  const startTimeoutMs = deps.startTimeoutMs ?? PHONE_START_TIMEOUT_MS
   let run = 0
   /** @returns {Promise<Device[] | null>} */
   const devices = async () => {
@@ -85,26 +102,18 @@ export function makePhoneLinkFlow(deps) {
     /** @type {{ ok: true, state: 'ready', url: string, expires_at: number, check_code?: string } | null} */
     let ready = null
     // 只有每轮 start() 的第一次 POST 带 enable_remote:之后的轮询只是问状态,不能每 2 秒再要求一次开隧道 / 重启(I1)。
-    let firstPost = true
-    let enableAttempted = false
     while (alive()) {
       /** @type {LinkResult} */
       let r
       try {
-        const body = firstPost ? { enable_remote: deps.enableRemote !== false } : {}
-        firstPost = false
-        r = /** @type {LinkResult} */ (await v1(deps.call, V1.phone.link, { body }))
+        r = sawStarting
+          ? /** @type {LinkResult} */ (await v1(deps.call, V1.phone.link, { body: {} }))
+          : await startPhoneLink(deps, alive)
       } catch (err) {
         if (!sawStarting) { show({ kind: 'error', text: c.error.replace('{why}', why(err)) }); return }
         r = { ok: false, state: 'starting' }   // daemon 正在重启:连不上是预期的(Review Focus 2)
       }
       if (!alive()) return
-      if (r.state === 'relay_not_configured' && deps.enableRelay && !enableAttempted) {
-        enableAttempted = true
-        try { r = /** @type {LinkResult} */ (await v1(deps.call, V1.phone.enableRelay)) }
-        catch (err) { show({ kind: 'error', text: c.error.replace('{why}', why(err)) }); return }
-        if (!alive()) return
-      }
       if (r.ok) { ready = r; break }
       if (r.state !== 'starting') { show(linkView(r)); return }
       sawStarting = true

@@ -287,6 +287,11 @@ export function isConfiguredHand(config: AgentConfig): boolean {
     !(a.url && a.capabilities.includes('exec')) && (a.may_exec || a.outbound_api_key === 'unused'))
 }
 
+/** 「连接手机」是否已打开。只看配置，不受这次启动时网络状态影响。 */
+export function isPhoneRemoteEnabled(config: Pick<AgentConfig, 'remote_tunnel' | 'relay_v2_url'>): boolean {
+  return config.remote_tunnel === true && typeof config.relay_v2_url === 'string' && config.relay_v2_url.trim() !== ''
+}
+
 export const A2AListen = z.object({
   host: z.string().default('127.0.0.1'),
   port: z.number().int().min(1).max(65535),

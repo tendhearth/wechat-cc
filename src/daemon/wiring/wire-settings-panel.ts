@@ -6,7 +6,7 @@
 import { join } from 'node:path'
 import type { Db } from '../../lib/db'
 import { loadAccess } from '../../lib/access'
-import { loadAgentConfig, modelForProvider } from '../../lib/agent-config'
+import { isPhoneRemoteEnabled, loadAgentConfig, modelForProvider } from '../../lib/agent-config'
 import { isKnownProviderId } from '../../lib/provider-ids'
 import type { Bootstrap } from '../bootstrap'
 import type { WechatContacts, WechatVoice } from '../../ports/wechat'
@@ -77,7 +77,7 @@ return makeSettingsPanel({
   ownerChatId,
   phoneJoinApprovals: d.phone.joinApprovals,
   relayV2Configured: () => relayV2Configured(stateDir),
-  remoteAtBoot: remoteCfg.remote_tunnel === true && typeof remoteCfg.relay_v2_url === 'string' && remoteCfg.relay_v2_url.trim() !== '',
+  remoteAtBoot: isPhoneRemoteEnabled(remoteCfg),
   // 手机洞察(批准说明 + 进展概括):explainer / summarizer 各建一个实例(内含缓存),不是每请求一建。
   ...(mattersService ? (() => {
     const cheap = () => wrapCheapEvalWithAuthFailCheck(boot.registry.getCheapEval(), (tag, line) => log(tag, line)) ?? null
