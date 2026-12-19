@@ -1,4 +1,4 @@
-import { phoneJoinDeviceId, phoneJoinRequestHash, type JoinHello, type PhoneJoinReply, type PhoneJoinRequest } from '@wechat-cc/protocol'
+import { phoneJoinDeviceId, phoneJoinRequestHash, relayIdFromPub, relayKeyPair, type JoinHello, type PhoneJoinReply, type PhoneJoinRequest } from '@wechat-cc/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { memSecureStore } from '../push/mem-secure-store'
 import type { JoinAuthentication } from './join-auth'
@@ -193,6 +193,40 @@ describe('App phone join', () => {
     expect(await f.storage.load()).toEqual({ pending: [] })
   })
 
+  it('A 离线改选 B 只向 B 申请', async () => {
+    const f = fixture()
+    const seed = new Uint8Array(32).fill(8)
+    const a = { ...computer, computerId: relayIdFromPub(relayKeyPair(seed).pub), name: 'A' }
+    const b = { ...computer, name: 'B' }
+    let offline = true
+    const recipients: string[] = []
+    const client = new PhoneJoinClient({
+      relayOrigin, storage: f.storage, authenticate: f.authenticate,
+      open(url) {
+        const isA = url === relayOrigin + '/v2/join?id=' + a.computerId
+        return joinFixtureSocket({
+          seed: isA ? seed : undefined,
+          helloReply: reply => isA && offline ? { error: 'daemon_offline' } : reply,
+          onRequest(request, reply) {
+            if (request.type === 'resume') reply({ type: 'status', requestId: request.requestId, state: 'failed', error: 'not_found' })
+            if (request.type === 'begin') recipients.push(isA ? 'A' : 'B')
+          },
+        }).socket
+      },
+    })
+    client.bind(f.account, f.commit)
+    await client.enter(a, true)
+    await tick()
+    expect(client.getSnapshot()).toMatchObject({ phase: 'error', problem: 'offline' })
+    client.setForeground(false)
+    offline = false
+    await client.enter(b, true)
+    await tick()
+    expect(recipients).toEqual(['B'])
+    expect((await f.storage.load()).attempt?.computerId).toBe(b.computerId)
+    expect(client.getSnapshot()).toMatchObject({ computerId: b.computerId, label: 'B' })
+  })
+
   it('resumes after loss before the first status and reuses begin only after authenticated not_found', async () => {
     const f = fixture()
     const begin = await f.start()
@@ -333,6 +367,43 @@ describe('App phone join', () => {
     await tick()
     expect(f.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ deviceToken: nextToken }), expect.any(Function))
     expect(await f.storage.load()).toEqual({ pending: [] })
+  })
+
+  it('无参重试提示重选', async () => {
+    const f = fixture()
+    const begin = await f.start()
+    begin.reply(offer(begin))
+    await tick()
+    f.client.setForeground(false)
+    await tick(600_000)
+    f.authenticate.mockResolvedValue('unknown')
+    const resumed = f.make()
+    await resumed.enter(undefined, true)
+    await resumed.enter()
+    expect(resumed.getSnapshot()).toMatchObject({ phase: 'error', problem: 'gone' })
+    expect(f.peers).toHaveLength(1)
+    await resumed.enter(computer)
+    await tick()
+    expect(f.messages.at(-1)?.request.type).toBe('begin')
+  })
+
+  it('激活后只重试认证', async () => {
+    const f = fixture()
+    const begin = await f.start()
+    const issued = offer(begin)
+    begin.reply(issued)
+    await tick()
+    f.authenticate.mockResolvedValue('unknown')
+    begin.reply({ type: 'status', state: 'paired', requestId: issued.requestId })
+    await tick()
+    const resumed = f.make()
+    await resumed.enter(computer, true)
+    await resumed.enter(computer)
+    await tick()
+    expect(f.peers).toHaveLength(1)
+    f.authenticate.mockResolvedValue('accepted')
+    await resumed.enter(computer)
+    expect(resumed.getSnapshot().phase).toBe('connected')
   })
 
   it('checks ordinary authentication when cancel loses to activation', async () => {
