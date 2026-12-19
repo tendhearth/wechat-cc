@@ -103,4 +103,35 @@ describe('resolveCodexCheapModel — PR F resolution chain', () => {
     const got = resolveCodexCheapModel({ cachePath, env: { WECHAT_CODEX_CHEAP_MODEL: '' } })
     expect(got).toBe('gpt-5.4-mini')
   })
+
+  describe('1b. codex 配到官方以外的端点', () => {
+    const cache = () => writeFileSync(cachePath, JSON.stringify({ models: [{ slug: 'gpt-5.4-mini', visibility: 'list', supported_in_api: true, priority: 4 }] }))
+    const cfg = (toml: string) => writeFileSync(join(dir, 'config.toml'), toml)
+    const got = () => resolveCodexCheapModel({ cachePath, env: {}, systemDir: null })
+
+    it('自建网关:用配置里的 model,不用官方清单里的 -mini(12-08 家里那台)', () => {
+      cache(); cfg('model_provider = "llmgw"\nmodel = "DeepSeek"\n[model_providers.llmgw]\nbase_url = "https://gw.example/v1"\n')
+      expect(got()).toBe('DeepSeek')
+    })
+    it('自建网关没写 model:不指定,交给 codex 自己的缺省', () => {
+      cache(); cfg('model_provider = "llmgw"\n[model_providers.llmgw]\nbase_url = "https://gw.example/v1"\n')
+      expect(got()).toBeUndefined()
+    })
+    it('内置 openai 但改了 openai_base_url:同样跟配置走', () => {
+      cache(); cfg('model = "qwen-plus"\nopenai_base_url = "https://gw.example/v1"\n')
+      expect(got()).toBe('qwen-plus')
+    })
+    it('官方端点(配置里写了 model 也一样):照旧挑 -mini', () => {
+      cache(); cfg('model = "gpt-5.5"\n')
+      expect(got()).toBe('gpt-5.4-mini')
+    })
+    it('配置读不准(坏 TOML):照旧挑 -mini', () => {
+      cache(); cfg('model_provider = [\n')
+      expect(got()).toBe('gpt-5.4-mini')
+    })
+    it('环境变量指定的仍然最优先', () => {
+      cache(); cfg('model_provider = "llmgw"\nmodel = "DeepSeek"\n[model_providers.llmgw]\nbase_url = "https://gw.example/v1"\n')
+      expect(resolveCodexCheapModel({ cachePath, env: { WECHAT_CODEX_CHEAP_MODEL: 'x' }, systemDir: null })).toBe('x')
+    })
+  })
 })
