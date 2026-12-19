@@ -35,9 +35,10 @@ iOS 用 `expo-apple-authentication` 插件声明 Sign in with Apple 能力。发
 
 - 总开关是仓库变量 `ACCOUNT_DEPLOY`,设成 `on` 才会跑。打开后,`apps/account/**` 的改动推到 dev 就部署 staging。
 - 手动运行时选 `target` 和 `action`:
-  - `check` 只核对两样:Worker secrets 是否齐(只看名字,不读值),D1 还有哪些迁移没应用。不改任何东西。生产首次上线前先跑这一项。
+  - `check` 只核对两样:Worker secrets 是否齐(只看名字,不读值;Worker 还没建时按一个也没有算),D1 还有哪些迁移没应用。不改任何东西。生产首次上线前先跑这一项。
   - `deploy` 依次做测试、核对 secrets、应用 D1 迁移、部署 Worker,最后核对健康:`/.well-known/jwks.json` 有签名公钥,`/login` 返回 200。
   - `rollback` 把 Worker 换回上一个版本。D1 迁移不会回退。
+  - `generate-secrets` 只补「随机生成就行」的三把:`APPLE_TOKEN_ENCRYPTION_KEY`、`EMAIL_CODE_SECRET`、`JWT_SIGNING_KEYS`(kid 取这个环境的 `JWT_ACTIVE_KID`)。已有的一把不碰(换钥要先迁移),值在 GitHub 的机器上生成、直接交给 Cloudflare,不打印。服务商发的 `TURNSTILE_SECRET`、`GOOGLE_CLIENT_SECRET`、`APPLE_PRIVATE_KEY`、`RESEND_API_KEY` 只能去对应后台拿。脚本在 `scripts/account-generate-secrets.ts`。
 - `production` 要过 `account-production` 环境审批,由主人在 GitHub 上点批准。`staging` 只允许 dev 分支部署。
 - 生产必需的 secrets:`JWT_SIGNING_KEYS`、`EMAIL_CODE_SECRET`、`TURNSTILE_SECRET`、`GOOGLE_CLIENT_SECRET`、`APPLE_PRIVATE_KEY`、`APPLE_TOKEN_ENCRYPTION_KEY`、`RESEND_API_KEY`(生产只用 Resend 发信)。
 
