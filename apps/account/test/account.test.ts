@@ -23,7 +23,7 @@ beforeAll(async () => {
 })
 beforeEach(async () => {
   config = { ...providers.config }
-  await env.DB.batch(['accounts', 'email_codes', 'oauth_requests', 'native_challenges', 'device_auth',
+  await env.DB.batch(['accounts', 'email_codes', 'email_send_limits', 'oauth_requests', 'native_challenges', 'device_auth',
     'mail_usage', 'mail_reservations', 'mail_daily_usage', 'provider_jwks_refresh', 'provider_jwks_sets', 'deletion_receipts', 'apple_revocations'].map(table => env.DB.prepare('DELETE FROM ' + table)))
   fake = fakeServices(providers, config)
 })
@@ -208,6 +208,27 @@ describe('邮箱登录', () => {
     expect(other.filter(res => res.status === 200)).toHaveLength(10)
     expect(other.filter(res => res.status === 429)).toHaveLength(1)
     expect(fake.deliveries).toHaveLength(15)
+  })
+
+  it('明确未发出不占小时限额，发满一小时后释放并清理限流记录', async () => {
+    const email = 'owner@example.test'
+    const start = Date.now()
+    vi.setSystemTime(start)
+    try {
+      const { browser } = await emailLogin(email)
+      const send = (settings = config) => form(settings, '/login/email', { email }, browser)
+      expect((await send({ ...config, MAIL_PROVIDERS: '' })).status).toBe(503)
+      for (let i = 1; i < 5; i++) expect((await send()).status).toBe(200)
+      vi.setSystemTime(start + 3_599_000)
+      await worker.scheduled({} as ScheduledController, config)
+      expect((await send()).status).toBe(429)
+      vi.setSystemTime(start + 3_600_000)
+      expect((await send()).status).toBe(200)
+      await worker.scheduled({} as ScheduledController, config)
+      expect(await env.DB.prepare('SELECT count(*) AS n FROM email_send_limits').first('n')).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('链接 GET 可预取，只有原浏览器发起的同源 POST 能兑换一次', async () => {
@@ -1357,6 +1378,33 @@ describe('设备重认证', () => {
     expect((await request(config, callback, { headers })).status).toBe(401)
     const fresh = await (await poll(reauth, tokens)).json<DeleteGrant>()
     expect(fresh.account_id).toBe(owner.id)
+  })
+
+  it.each(['过期', '登出', '删号'])('%s清理重认证后仍受每小时发码限额约束', async reason => {
+    const tokens = await nativeSession()
+    const headers = bearer(tokens.access_token)
+    const next = await loginTarget(await makeReauth(tokens))
+    const email = 'other@example.test'
+    const { browser, link } = await emailLogin(email, next)
+    for (let i = 1; i < 5; i++) {
+      expect((await form(config, '/login/email', { email, next }, browser)).status).toBe(200)
+    }
+    const send = (cookie?: string) => form(config, '/login/email', { email }, cookie)
+    expect((await send(browser)).status).toBe(429)
+
+    if (reason === '过期') {
+      await env.DB.prepare('UPDATE device_auth SET expires_at = unixepoch()').run()
+      await worker.scheduled({} as ScheduledController, config)
+    } else if (reason === '登出') {
+      expect((await post(config, '/v1/logout', {}, headers)).status).toBe(204)
+    } else {
+      expect((await removeAccount(config, headers, await deleteGrant(headers))).status).toBe(204)
+    }
+    expect((await redeemLink(link, browser)).status).toBe(401)
+    expect.soft((await send(browser)).status).toBe(429)
+    for (let i = 5; i < 15; i++) expect((await send()).status).toBe(200)
+    expect((await send()).status).toBe(429)
+    expect(fake.deliveries).toHaveLength(15)
   })
 
   it.each(['过期', '发起会话撤销'])('%s后，已发送的验证邮件和设备码都不能再使用', async reason => {

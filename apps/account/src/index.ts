@@ -2,7 +2,7 @@ import { computerJoinChallenge, joinComputer, listComputers, removeComputer } fr
 import { revokeAppleCredentials } from './apple'
 import { deleteAccount, deletionResult } from './deletion'
 import { activate, deviceCode, deviceToken, requirePendingReauth } from './device'
-import { prepareEmailBrowser, sendCode, verifyCode, verifyLink } from './email'
+import { EMAIL_LIMIT_WINDOW, prepareEmailBrowser, sendCode, verifyCode, verifyLink } from './email'
 import type { AccountEnv } from './env'
 import { continuation, fields, HttpError, json, now, param, reauthTarget, redirect, TTL } from './http'
 import { appleNative, finishOAuth, nativeChallenge, nativeDeleteChallenge, startOAuth } from './oauth'
@@ -146,7 +146,8 @@ export default {
       ...expiry,
       env.DB.prepare('DELETE FROM provider_jwks_refresh WHERE refresh_after <= ?').bind(time),
       env.DB.prepare('DELETE FROM mail_daily_usage WHERE day < ?').bind(new Date(time * 1000).toISOString().slice(0, 10)),
-      env.DB.prepare('DELETE FROM email_codes WHERE created_at <= ?').bind(time - 3600),
+      env.DB.prepare('DELETE FROM email_codes WHERE created_at <= ?').bind(time - EMAIL_LIMIT_WINDOW),
+      env.DB.prepare('DELETE FROM email_send_limits WHERE created_at <= ?').bind(time - EMAIL_LIMIT_WINDOW),
     ])
     await revokeAppleCredentials(env)
   },
