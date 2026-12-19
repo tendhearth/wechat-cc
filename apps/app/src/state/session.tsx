@@ -4,7 +4,7 @@ import { LangOverrideCtx } from '../i18n/useLang'
 import type { CredentialStore } from '../net/credentials'
 import { MAX_COMPUTERS, PairingCommitUncertain, sameCredential, type ComputerPairing, type ComputerPairings, type PairingSnapshot } from '../net/computer-pairings'
 import { PairingChangedBeforeSave, type PairingRecord } from '../net/pairing'
-import { clearStored, clearStoredIfRevoked, loadSession, quietly } from './session-store'
+import { clearStored, clearStoredIfRevoked, devLog, loadSession, quietly } from './session-store'
 import { matterInputState } from './matter-inputs'
 import { inputPairingScope, type InputJournal } from './input-journal'
 import { discardPairingDrafts, invalidateDraftCallbacks, pairingScopeKey, setPairingScope } from './drafts'
@@ -177,7 +177,10 @@ export function SessionProvider({ children, store, push, inputs, multi, onRemove
     quietly(scopeFor(captured).then(key => removeLocal(captured, key)), 'removePairingData')
     return true
   })
-  const revokedComputer = (captured: PairingRecord) => quietly(removeComputer(captured), 'removeComputer')
+  // 收到「电脑不认这台手机」(明文 auth_failed,中继转来、没法验真)⇒ 不删这台电脑的配对和草稿:
+  // 可能是假的或一时的(换主脑时两台用同一个中继身份、另一台不认这条令牌)。页面照样显示「重新连接」,
+  // 下次打开再试;真被撤了,主人重新配对会换掉它,或者自己移除。12-19 评审:原来一收到就删,手机静静断开。
+  const revokedComputer = (_captured: PairingRecord) => devLog('revoked: kept this computer and its drafts until the owner re-pairs or removes it')
   const isCurrent = useCallback((epoch: number) => !blockedEpoch.current && operation.current === epoch, [])
   const value = useMemo<Session>(() => ({
     ready, pairing, inputScope, loadError, pairingEpoch, pairingTransition,
@@ -243,10 +246,9 @@ export function SessionProvider({ children, store, push, inputs, multi, onRemove
     dropStoredPairing(captured = intendedPairing.current, epoch = operation.current) {
       if (multi) { if (captured) revokedComputer(captured); return }
       if (captured !== intendedPairing.current || epoch !== operation.current || pairingTransition) return
-      const at = ++operation.current
+      ++operation.current
       setPairingScope('revoked'); setInputScope(null)
-      // 只清被撤的那份:钥匙串里已经换成别的配对 ⇒ 不碰,那份配对下没发出去的草稿也留着(见 clearStoredIfRevoked)
-      quietly(serialize(async () => { if (operation.current === at && await clearStoredIfRevoked(store, push, captured) === 'cleared') await matterInputState.clear() }), 'clear')
+      // 钥匙串里的配对和没发出去的草稿都留着(见上面 revokedComputer):下次打开 App 会再连一次。
     },
     async forgetPairing(captured = intendedPairing.current, onRemoved) {
       if (multi) {
