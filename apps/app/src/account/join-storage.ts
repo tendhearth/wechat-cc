@@ -12,10 +12,12 @@ const owner = z.object({
 })
 const pending = owner.extend({
   deviceId: z.string().regex(/^[a-f0-9]{8}$/), deviceToken: z.string().regex(/^d[a-f0-9]{48}$/),
+  paired: z.boolean().optional(),
 }).refine(p => phoneJoinDeviceId(p.deviceToken) === p.deviceId)
 const attempt = owner.extend({
   requestId: bytes(16), requestHash: bytes(32), privateKey: bytes(32), phoneName: z.string(),
   expiresAt: z.number().int().positive(), accepted: z.boolean(), cancelled: z.boolean().optional(),
+  replacing: z.boolean().optional(),
 })
 const journal = z.object({ attempt: attempt.optional(), pending: z.array(pending) })
 export type JoinAttempt = z.infer<typeof attempt>

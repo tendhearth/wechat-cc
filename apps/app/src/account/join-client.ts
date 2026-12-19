@@ -145,13 +145,22 @@ export class PhoneJoinClient {
     return this.serial(async () => {
       if (!account || account.signal.aborted || account !== this.account) return
       if (computer && !RELAY_ID_RE.test(computer.computerId)) return
-      if (computer && !this.flow && this.state.phase !== 'pending') this.publish({ phase: 'opening', computerId: computer.computerId, label: computer.name })
+      const retryId = this.state.phase === 'error' && (this.state.problem === 'offline' || this.state.problem === 'gone')
+        ? this.state.computerId : undefined
+      const switching = computer && this.state.phase !== 'idle' && this.state.computerId !== computer.computerId
+      if (computer && (switching || (!this.flow && this.state.phase !== 'pending'))) {
+        this.publish({ phase: 'opening', computerId: computer.computerId, label: computer.name })
+      }
       let saved = await this.read()
       if (account.signal.aborted || account !== this.account) return
       let attempt = saved.attempt
-      if (attempt && (!this.scopeMatches(attempt) || !this.allowed(attempt))) {
+      // 只有「继续连接」或选回同一台才恢复。改选时停掉旧重试，保留可能已经激活的凭证。
+      if (attempt && (!this.scopeMatches(attempt) || !this.allowed(attempt) || (computer && computer.computerId !== attempt.computerId))) {
+        this.disconnect()
+        if (this.cancelIntent?.requestId === attempt.requestId) this.cancelIntent = undefined
         saved = { pending: saved.pending }
         await this.save(saved)
+        this.clearDeadline()
         attempt = undefined
       }
       if (account.signal.aborted || account !== this.account) return
@@ -164,8 +173,14 @@ export class PhoneJoinClient {
       const pending = saved.pending.find(p => this.scopeMatches(p) && this.allowed(p) && (!computer || p.computerId === computer.computerId))
       if (pending) {
         this.publish({ phase: 'saving', computerId: pending.computerId, label: pending.label })
-        if (this.foreground) await this.confirm(pending, 'gone')
-        return
+        // 激活前电脑重启，明文 auth_failed 和断网一样无法判定。用户明确重试时再验一次，
+        // 仍无结论才重新申请。保留旧凭证，直到电脑在新请求的加密通道里发来新凭证。
+        const retry = !pending.paired && pending.computerId === retryId
+        if (!this.foreground || await this.confirm(pending, 'gone', retry) !== 'retry') return
+        if (account.signal.aborted || account !== this.account || !this.foreground) return
+        // 从「继续连接」进来没选电脑，提示回目录重选，不能替用户决定向谁重新申请。
+        if (!computer) { this.problem(pending, 'gone'); return }
+        this.publish({ phase: 'opening', computerId: pending.computerId, label: pending.label })
       }
       if (!computer) { this.publish(initial); return }
       const { computerId, name } = computer
@@ -177,6 +192,7 @@ export class PhoneJoinClient {
         requestId, privateKey: b64uEncode(key.priv), phoneName,
         requestHash: phoneJoinRequestHash({ accountId: account.accountId, computerId, requestId, phonePub: b64uEncode(key.pub), phoneName }),
         expiresAt: seconds(this.now()) + JOIN_LIFETIME_SECONDS, accepted: false,
+        ...(pending && { replacing: true }),
       }
       this.armDeadline(account, attempt)
       await this.save({ ...saved, attempt })
@@ -452,8 +468,9 @@ export class PhoneJoinClient {
         const { deviceId, deviceToken } = reply
         const pending = { accountId, origin, computerId, relayUrl, label, deviceId, deviceToken }
         const previous = saved.pending.find(p => p.computerId === computerId && this.scopeMatches(p))
-        if (previous && previous.deviceToken !== deviceToken) { await this.finish(attempt, 'identity'); return }
-        await this.save({ attempt: current, pending: previous ? saved.pending : [...saved.pending, pending] })
+        if (previous && !current.replacing && previous.deviceToken !== deviceToken) { await this.finish(attempt, 'identity'); return }
+        // 同一请求重发 offer 时仍须核对令牌，只能在首次落盘时替换一次。
+        await this.save({ attempt: { ...current, replacing: false }, pending: [...saved.pending.filter(p => p !== previous), pending] })
       } else if (!attempt.accepted) {
         await this.save({ ...saved, attempt: current })
       }
@@ -511,6 +528,7 @@ export class PhoneJoinClient {
   }
 
   private pendingFor(saved: JoinJournal, attempt: JoinAttempt) {
+    if (attempt.replacing) return
     return saved.pending.find(p => p.computerId === attempt.computerId && this.ownedBy(p, attempt) && this.allowed(p))
   }
 
@@ -520,16 +538,18 @@ export class PhoneJoinClient {
     clearTimeout(this.retry)
     this.retry = undefined
     const pending = this.journal!.pending
+    const device = this.pendingFor({ pending }, attempt)
+    // 电脑已经确认激活，普通隧道暂时不通也只重试认证，避免给同一台手机再发一枚令牌。
+    if (device && paired) device.paired = true
     await this.save({ pending })
     this.clearDeadline()
     if (this.account !== account || account.signal.aborted) return
-    const device = this.pendingFor({ pending }, attempt)
     if (device && this.foreground) await this.confirm(device, reason)
     else if (device && paired) this.publish({ phase: 'saving', computerId: device.computerId, label: device.label })
     else this.problem(attempt, reason)
   }
 
-  private async confirm(pending: PendingJoinDevice, reason: JoinProblem) {
+  private async confirm(pending: PendingJoinDevice, reason: JoinProblem, retry = false) {
     if (this.probe || !this.foreground || !this.commit) return
     const account = this.account!
     const probe = new AbortController()
@@ -543,7 +563,11 @@ export class PhoneJoinClient {
       }
       const result = await this.d.authenticate(record, probe.signal).catch(() => 'unknown')
       if (!current()) return
-      if (result === 'unknown') { this.problem(pending, 'offline'); return }
+      if (result === 'unknown') {
+        if (retry) return 'retry'
+        this.problem(pending, 'offline')
+        return
+      }
       if (result === 'accepted') await this.commit(record, current)
       if (!current()) return
       await this.save({ pending: this.journal!.pending.filter(p => p !== pending) })

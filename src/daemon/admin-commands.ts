@@ -128,7 +128,7 @@ export interface AdminCommandsDeps {
   screen?: { capture(chatId: string): Promise<void> }
   phoneJoin?: {
     authorized(msg: InboundMsg): boolean
-    allow(code: string, authorized: () => boolean): Promise<import('../features/phone').PhoneJoinDecision> | undefined
+    allow(code: string, authorized: () => boolean): ReturnType<import('../features/phone').PhoneJoin['allowCode']> | undefined
   }
 }
 
@@ -429,7 +429,9 @@ async function runPhoneJoinAllow(deps: AdminCommandsDeps, msg: InboundMsg, code:
   const result = await deps.phoneJoin?.allow(code, () => deps.phoneJoin?.authorized(msg) ?? false)
   await replyAdmin(deps, msg.chatId, result?.ok
     ? `已允许连接 ${result.phoneName}`
-    : '码不对、请求已处理或已过期')
+    : result?.error === 'too_many_attempts'
+      ? '核对码已输错 5 次，连接请求已作废。请在手机上重新申请。'
+      : '码不对、请求已处理或已过期')
 }
 
 /** 「截个屏」:群里一律拒绝;私聊交给 screen.capture(它先查权限,没允许只回文字)。截图不经过模型。 */

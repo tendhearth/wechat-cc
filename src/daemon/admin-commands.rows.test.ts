@@ -109,6 +109,15 @@ describe('admin commands() in the registry', () => {
     expect(sent).toEqual([['owner', '已允许连接 新手机']])
   })
 
+  it('通知主人重新申请', async () => {
+    const { cmds, sent } = make({
+      phoneJoin: { authorized: () => true, allow: async () => ({ ok: false, error: 'too_many_attempts' }) },
+    })
+    const row = cmds.find(c => c.id === 'admin.phone-join-allow')!
+    await row.handle(msg('允许 PAB2CD'))
+    expect(sent).toEqual([['owner', '核对码已输错 5 次，连接请求已作废。请在手机上重新申请。']])
+  })
+
   it('截屏:主人私聊交给 screen.capture;群里拒绝且不截;App 那一轮不认;非主人的斜杠写法回「只有主人能用」', async () => {
     const capture = vi.fn(async () => {})
     const { cmds, sent } = make({ screen: { capture } } as Partial<AdminCommandsDeps>)
