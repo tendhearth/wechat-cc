@@ -459,19 +459,24 @@ describe('account.yml —— 账号服务的部署通道', () => {
     expect(job.environment).toBe("${{ github.event.inputs.target == 'production' && 'account-production' || 'account-staging' }}")
   })
   it('手动触发缺省是只核对的 check;dev 推送没有输入,算部署 staging', () => {
-    expect(trigger.workflow_dispatch.inputs.action).toMatchObject({ type: 'choice', default: 'check', options: ['check', 'deploy', 'rollback'] })
+    expect(trigger.workflow_dispatch.inputs.action).toMatchObject({ type: 'choice', default: 'check', options: ['check', 'deploy', 'rollback', 'generate-secrets'] })
     expect(job.env.ACTION).toBe("${{ github.event.inputs.action || 'deploy' }}")
     expect(job.env.TARGET).toBe("${{ github.event.inputs.target || 'staging' }}")
   })
   it('check 不改任何东西:迁移、部署只在 deploy 时跑,回滚只在 rollback 时跑', () => {
     for (const name of ['Test before deploy', 'Migrate', 'Deploy']) expect(step(name).if).toBe("env.ACTION == 'deploy'")
     expect(step('Rollback').if).toBe("env.ACTION == 'rollback'")
-    expect(step('Health').if).toBe("env.ACTION != 'check'")
+    expect(step('Health').if).toBe("env.ACTION == 'deploy' || env.ACTION == 'rollback'")
+    expect(step('Generate missing secrets').if).toBe("env.ACTION == 'generate-secrets'")
   })
-  it('核对 secrets 只看名字:用 secret list,不出现 secret put / 读值', () => {
+  it('核对 secrets 只看名字:用 secret list;写 secret 只有 generate-secrets 这一步,只写脚本生成的、缺的那几把', () => {
+    expect(step('Secret names').run).toContain('wrangler secret list')
     const run = step('Secrets present').run!
-    expect(run).toContain('wrangler secret list')
-    expect(job.steps.map(s => s.run ?? '').join('\n')).not.toMatch(/secret (put|bulk)/)
+    const writers = job.steps.filter(s => /secret (put|bulk)/.test(s.run ?? ''))
+    expect(writers.map(s => s.name)).toEqual(['Generate missing secrets'])
+    expect(writers[0]!.run).toContain('bun scripts/account-generate-secrets.ts "$TARGET" "$SECRET_NAMES"')
+    expect(writers[0]!.run).toMatch(/trap 'rm -f "\$f"' EXIT/)
+    expect(writers[0]!.run).not.toMatch(/cat "\$f"|echo .*\$f|::set-output/)
     for (const name of ['JWT_SIGNING_KEYS', 'EMAIL_CODE_SECRET', 'TURNSTILE_SECRET', 'GOOGLE_CLIENT_SECRET', 'APPLE_PRIVATE_KEY', 'APPLE_TOKEN_ENCRYPTION_KEY', 'RESEND_API_KEY']) expect(run).toContain(name)
   })
 })
