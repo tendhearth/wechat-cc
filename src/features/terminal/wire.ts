@@ -27,7 +27,7 @@ import { loadAccess } from '../../lib/access'
 import type { Db } from '../../lib/db'
 import { machineIdleSeconds } from '../../lib/machine-idle'
 import { notifyDesktop } from '../../lib/desktop-notify'
-import { makeCliEventHub, makeProjectNamer, type CliEvent, type CliSessionInfo } from '../../app/cli-events'
+import { formatMissedCliItem, makeCliEventHub, makeProjectNamer, type CliEvent, type CliSessionInfo } from '../../app/cli-events'
 import { makeCliSessionStore } from '../../adapters/store/cli-session-store'
 import { CLI_PERMISSION_WAIT_MS, makeCliPermissionRelay, type CliPermissionRequest as CliPermissionRequestT } from '../../app/cli-permission-relay'
 import { withReplyRefs } from '../../domain/cli-session-digest'
@@ -73,6 +73,8 @@ import type { CliSessionIdentity } from '../../ports/cli-session'
 import { discoverPresessions } from './presession'
 import type { LocalHistoryRoots } from '../../daemon/local-import'
 
+const MISSED_HINT = '这几条当时微信发不出去,手机 App 也没连上,所以没送到你那儿。在 App 里重新连一下,以后就能及时收到。'
+
 /** 工作台里这一块用到的两样:有没有跟外部会话撞文件夹、「今天」里那一节。 */
 export type CliSessionsWorkbench = TodayWorkbench & {matterApprovalStatus?(tool:string,input:unknown,caller:import('../../adapters/workbench/matter-plan-input').PlanCaller):boolean;matterApprovalConsume?(tool:string,input:unknown,caller:import('../../adapters/workbench/matter-plan-input').PlanCaller):void} & { conflictsExternal(cwd: string, source: string, sessionId: string): boolean }
 
@@ -95,7 +97,7 @@ export interface WireTerminalDeps {
   resolvePermission(hash: string, decision: 'allow' | 'deny' | 'allow_always'): boolean | string
   boot: Bootstrap
   /** CC 开口那道门(第三批 3a),懒取(这里比门早接线)。取不到 ⇒ 终端汇总不发微信(桌面 / App 照旧),规则通知不发。 */
-  speech: () => Pick<import('../../daemon/speech/policy').SpeechPolicy, 'tell'> | null
+  speech: () => Pick<import('../../daemon/speech/policy').SpeechPolicy, 'tell' | 'keep'> | null
   networkGate: NetworkGate
   /** 工作台在后面才建:调用时取,没就绪 ⇒ null。 */
   workbench(): CliSessionsWorkbench | null
@@ -165,6 +167,14 @@ export function wireTerminal(d: WireTerminalDeps) {
       const speech = d.speech()
       if (!speech) return 'rejected'
       return await speech.tell('cli_session', owner, text, (c, t) => sat(c, t)) ? 'sent' : 'rejected'
+    },
+    // 微信拒了、手机也没收到:去掉码、一条一行进待说队列,主人那边能收到时补说;这一段先说一次为什么。
+    keepMissed: (items, episode) => {
+      const owner = resolveAdminChatId(loadAccess(), loadCompanionConfig(stateDir), null)
+      const speech = d.speech()
+      if (!owner || !speech) return
+      if (episode.first) speech.keep({ kind: 'cli_missed', chatId: owner, text: MISSED_HINT })
+      for (const item of items) speech.keep({ kind: 'cli_missed', chatId: owner, text: formatMissedCliItem(item) })
     },
     // 第二个出口:同一批、同一套在场判断,微信拒了手机照样收到。
     pushApp: makeCliHubAppPush({ push: cliAppPush, log: (t, l) => log(t, l) }),

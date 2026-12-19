@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
-  makeCliEventHub, formatCliPush, makeProjectNamer, summarizeOneLine, stripMarkdown,
+  makeCliEventHub, formatCliPush, formatMissedCliItem, makeProjectNamer, summarizeOneLine, stripMarkdown,
   STOP_HOLD_MS, PERMISSION_HOLD_MS, MAX_TRACKED_SESSIONS, MIN_TURN_MS, PRESENT_WINDOW_MS, RELAY_SUPPRESS_MS,
   DIGEST_WINDOW_MS, INLINE_MAX, PRESENT_IDLE_S, IDLE_FRESH_MS, type CliEvent,
 } from './cli-events'
@@ -335,5 +335,50 @@ describe('makeProjectNamer', () => {
     const name = makeProjectNamer(() => { throw new Error('db busy') })
     expect(name('/tmp/scratch')).toBe('scratch')
     expect(name('C:\\Users\\u\\proj\\')).toBe('proj')
+  })
+})
+
+describe('两头都没送到:交给 keepMissed 补说(12-16~18 真机丢了约百条)', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+  const run = async (o: { result?: 'sent' | 'rejected' | 'skipped'; throws?: boolean; app?: boolean }) => {
+    const kept: unknown[][] = []
+    const hub = makeCliEventHub({
+      send: async () => { if (o.throws) throw new Error('ilink down'); return o.result ?? 'sent' },
+      pushApp: () => o.app === true,
+      keepMissed: items => { kept.push(items) },
+      projectName: cwd => cwd.split('/').pop() ?? cwd,
+      log: () => {},
+    })
+    hub.ingest(ev())
+    await settle()
+    return kept
+  }
+  it('微信拒了、手机也没交出去 ⇒ 这一批交给 keepMissed', async () => {
+    expect(await run({ result: 'rejected' })).toEqual([[expect.objectContaining({ kind: 'stop', source: 'claude', projectName: 'wechat-cc', summary: '搞定了' })]])
+  })
+  it('微信那一层抛了、手机也没交出去 ⇒ 同样交给 keepMissed', async () => {
+    expect(await run({ throws: true })).toHaveLength(1)
+  })
+  it('手机交出去了,或者微信送到了 ⇒ 不补说', async () => {
+    expect(await run({ result: 'rejected', app: true })).toEqual([])
+    expect(await run({ result: 'skipped', app: true })).toEqual([])
+    expect(await run({ result: 'sent' })).toEqual([])
+  })
+  it('一段没送到里只有第一批标 first;微信再送到一次,下一段重新算', async () => {
+    let result: 'sent' | 'rejected' = 'rejected'
+    const firsts: boolean[] = []
+    const hub = makeCliEventHub({ send: async () => result, keepMissed: (_i, e) => { firsts.push(e.first) }, projectName: c => c, log: () => {} })
+    const once = async (id: string) => { hub.ingest(ev({ session_id: id })); await settle() }
+    await once('s1'); await once('s2')
+    result = 'sent'; await once('s3')
+    result = 'rejected'; await once('s4')
+    expect(firsts).toEqual([true, false, true])
+  })
+  it('补说的一行不带码;等批准的那张写明已作废', () => {
+    expect(formatMissedCliItem({ kind: 'stop', source: 'codex', session_id: 'a1b2c3d4', projectName: 'bx', summary: '修好了 DNS' })).toBe('Codex 做完了 · bx:修好了 DNS')
+    const ask = formatMissedCliItem({ kind: 'permission', source: 'claude', session_id: 'a1b2c3d4', projectName: 'bx', remoteMachine: 'mbp', summary: '' })
+    expect(ask).toBe('Claude 要过你批准(那张卡已经作废) · bx · 那边(mbp)')
+    expect(ask).not.toContain('a1b2c3')
   })
 })
