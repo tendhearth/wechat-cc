@@ -4,7 +4,7 @@
  * - 数据和「收到第几号」在同一个事务里落:断在哪里都能从家里记的那一号接着送,重复送到不多一份。
  * - 那边的路径不进来,项目用虚拟路径表示(domain/remote-project.ts);不推通知,不经过 cliEvents。
  */
-import { CliSyncRequest, type CliSyncResponseT, type CliSyncSessionT } from '@wechat-cc/protocol/desktop-api'
+import { CliProjectContextRequest, CliProjectContextResponse, CliSyncRequest, type CliProjectContextResponseT, type CliSyncResponseT, type CliSyncSessionT } from '@wechat-cc/protocol/desktop-api'
 import type { Db } from '../../lib/db'
 import { makeMatterLog } from '../../adapters/store/matter-log'
 import { makeMatterStore } from '../../adapters/store/matters-store'
@@ -13,6 +13,7 @@ import { parseVirtualProject, virtualProjectPath } from '../../domain/remote-pro
 import type { CliSessionStore } from '../../ports/cli-session'
 import type { MatterItemKind } from '../../ports/matters'
 import { ACTIVITY_TEXT_MAX, stepText } from './cli-activity'
+import type { ProjectMemoryRequest } from './project-memory'
 
 const KIND: Record<CliSyncSessionT['steps'][number]['who'], MatterItemKind> = { you: 'user_message', said: 'agent_message', step: 'tool_call' }
 /** 一张批准卡最多等这么久(中继那头 2 分钟左右就落定)。 */
@@ -27,6 +28,8 @@ export function makeFollowHome(deps: {
   credential: (handId: string) => { token: string; name: string } | null
   /** 这个名字还是不是一台接着的电脑(不论走哪条路接的)。已经撤掉的那台的会话,可以由主人自己的电脑接过去。 */
   known: (id: string) => boolean
+  /** 家里本机同一套项目近况查询(只读);缺省 ⇒ 返回 unavailable。 */
+  projectMemory?: (req: ProjectMemoryRequest) => Promise<{ context: string; reason: string }>
   now?: () => number
 }) {
   const { db, own, sessions } = deps
@@ -173,6 +176,21 @@ export function makeFollowHome(deps: {
         own.advance(handId, source, batch.through, batch.mark ?? null)
       })()
       return { ok: true, through: batch.through, open: open(), ...(skipped.length ? { skipped } : {}) }
+    },
+    /** 主人自己的电脑按项目向家里要项目近况(②);帮手电脑与已撤销的手一律回 not_own。 */
+    async projectMemory(handId: string, raw: unknown): Promise<CliProjectContextResponseT> {
+      const cred = deps.credential(handId), mine = own.active(handId, cred?.token)
+      if (!cred || !mine) { db.transaction(() => letGo(handId))(); return { ok: false, error: 'not_own' } }
+      const parsed = CliProjectContextRequest.safeParse(raw)
+      if (!parsed.success) return { ok: false, error: 'invalid_body' }
+      if (!deps.projectMemory) return { ok: false, error: 'unavailable' }
+      const cwd = virtualProjectPath(parsed.data.project, handId)
+      const res = await deps.projectMemory({ source: 'claude', session_id: `follow:${handId}`, cwd })
+      // await 期间主人可能已撤销这台电脑:返回前再验一次,绝不把近况发给已撤销的手。
+      const after = deps.credential(handId)
+      if (!after || !own.active(handId, after.token)) return { ok: false, error: 'not_own' }
+      const checked = CliProjectContextResponse.safeParse({ ok: true, context: res.context, reason: res.reason })
+      return checked.success ? checked.data : { ok: false, error: 'failed' }
     },
     /** 登记清掉了、事还在的老会话:只有一直是那只手送来的才能接着写。 */
     ownsUnregistered(handId: string, sessionId: string): boolean {

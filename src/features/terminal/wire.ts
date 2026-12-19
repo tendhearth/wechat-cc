@@ -61,6 +61,7 @@ import { makeProjectMemory, type ProjectMemoryRequest } from './project-memory'
 import { makeTerminalFocus } from './focus'
 import { makeFollowHome } from './follow-home'
 import { makeFollowHand } from './follow-hand'
+import { makeHandProjectMemory } from './follow-memory'
 import { makeHoldOf, makeLookAt } from './keeps-local'
 import { makeKeptLocal } from '../../adapters/store/kept-local'
 import { makeOwnComputers } from '../../adapters/store/own-computers'
@@ -127,8 +128,12 @@ export function wireTerminal(d: WireTerminalDeps) {
   const terminalSteps = makeTerminalSteps({ store: makeTerminalStepStore({ db, log: matterLog, matters: matterStore }), turns: terminalTurns })
   let lookupSession: (id: string) => CliSessionInfo | null = () => null
   const turnsWithSteps = withTranscriptSteps({ turns: terminalTurns, steps: terminalSteps, localMachine: osHostname(), lookup: (id) => lookupSession(id), log: (l) => log('CLI_TURNS', l) })
+  const localProjectMemory = makeProjectMemory({ db, places: d.places, config: () => {
+    const cfg = loadCompanionConfig(stateDir)
+    return { enabled: cfg.project_memory_into_sessions !== false, owner: cfg.default_chat_id }
+  }, log: line => log('PROJECT_MEMORY', line) })
   const cliSessionStore = makeCliSessionStore(db)
-  const follow = makeFollowHome({ db, own: makeOwnComputers(db), sessions: cliSessionStore, credential: (id) => {
+  const follow = makeFollowHome({ db, own: makeOwnComputers(db), sessions: cliSessionStore, projectMemory: localProjectMemory, credential: (id) => {
     const hand = loadAgentConfig(stateDir).yi_hands?.find(h => h.handId === id)
     return hand ? { token: hand.authToken, name: hand.name?.trim() || id } : null
   }, known: (id) => {
@@ -251,7 +256,8 @@ export function wireTerminal(d: WireTerminalDeps) {
   const a2a = boot.a2aDeps
   const callback = a2a ? { registry: a2a.registry, client: a2a.client, selfId: boot.selfId } : null
   const transport = boot.agentConfig?.yi_brain ? { ...callback, relay: boot.yiCli ?? null } : callback
-  const look = makeLookAt(), holdOf = makeHoldOf(makeKeptLocal(db), look)
+  const keptLocal = makeKeptLocal(db)
+  const look = makeLookAt(), holdOf = makeHoldOf(keptLocal, look)
   const forwarder = transport ? makeBrainForwarder({
     ...transport,
     keepsLocal: (cwd) => { const hold = holdOf(cwd); return hold instanceof Promise ? hold.then(h => !!h?.active) : !!hold?.active },
@@ -261,10 +267,35 @@ export function wireTerminal(d: WireTerminalDeps) {
     log: (t, l) => log(t, l),
   }) : null
   if (forwarder) own('cli-forward', () => forwarder.dispose())
-  // 主人自己的电脑:会话跟到家里。家里没点头就一条不送(follow-hand.ts)。
+  // 主人自己的电脑:会话跟到家里(①),项目近况从家里回流到本机只读缓存(②)。家里没点头就一条不送、一份不给。
   let followSweep: (() => Promise<void>) | null = null
+  const handProjectMemory = boot.agentConfig?.yi_brain
+    ? makeHandProjectMemory({
+      db,
+      client: boot.yiCli ?? null,
+      config: () => ({ enabled: loadCompanionConfig(stateDir).project_memory_into_sessions !== false }),
+      holdOf,
+      look,
+      hasKeptLocal: () => !keptLocal.empty(),
+      isProjectHeld: (project) => {
+        if (!keptLocal.list().length) return false
+        if (!project.repo) return true
+        return !!keptLocal.hold({ paths: [], key: null, repo: project.repo, marks: [], own: [], unclear: false })?.active
+      },
+      log: line => log('PROJECT_MEMORY', line),
+    })
+    : null
   if (boot.agentConfig?.yi_brain && boot.yiCli) {
-    const followHand = makeFollowHand({ db, client: boot.yiCli, machine: osHostname(), holdOf, look, log: l => log('FOLLOW', l) })
+    const followHand = makeFollowHand({
+      db,
+      client: boot.yiCli,
+      machine: osHostname(),
+      holdOf,
+      look,
+      onNotOwn: () => handProjectMemory?.revoke(),
+      onConnected: () => { void handProjectMemory?.refreshRecent() },
+      log: l => log('FOLLOW', l),
+    })
     own('follow-hand', () => followHand.dispose())
     followSweep = followHand.flush
   }
@@ -419,6 +450,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   boot.yiHub?.setCliHandlers({
     onEvent: (id, raw) => fromHand.onEvent(origin(id), raw),
     onSync: async (id, raw) => follow.apply(id, raw),
+    onProjectMemory: (id, raw) => follow.projectMemory(id, raw),
     async onPermission(id, raw) {
       if (!raw || typeof raw !== 'object' || !('hash' in raw)) return fromHand.onPermissionOpen(origin(id), raw)
       const poll = CliPermissionPoll.safeParse(raw)
@@ -484,10 +516,7 @@ export function wireTerminal(d: WireTerminalDeps) {
     actions: phoneActions,
     executorName: (id: string) => boot.registry.namesOf(id).name,
   })
-  const projectMemory = makeProjectMemory({ db, places: d.places, config: () => {
-    const cfg = loadCompanionConfig(stateDir)
-    return { enabled: cfg.project_memory_into_sessions !== false, owner: cfg.default_chat_id }
-  }, log: line => log('PROJECT_MEMORY', line) })
+  const projectMemory = handProjectMemory ? handProjectMemory.read : localProjectMemory
   const scanPresessions = async () => {
     if (!d.transcriptRoots) return
     try {

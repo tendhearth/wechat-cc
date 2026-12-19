@@ -51,7 +51,7 @@ export async function projectIdentity(cwd: string): Promise<ProjectIdentity | nu
   try {
     if (!isAbsolute(cwd)) return null
     const elsewhere = parseVirtualProject(cwd)
-    if (elsewhere) return { key: elsewhere.repo ? `repo:${elsewhere.repo}` : cwd, roots: [cwd], names: [norm(elsewhere.name)], remote: true, ...(elsewhere.repo ? { repo: elsewhere.repo } : {}) }
+    if (elsewhere) return { key: elsewhere.repo ? `repo:${elsewhere.repo}` : cwd, roots: [cwd], names: elsewhere.repo ? [norm(elsewhere.name)] : [], remote: true, ...(elsewhere.repo ? { repo: elsewhere.repo } : {}) }
     let root = await realpath(cwd)
     for (let depth = 0; depth < 64; depth++) {
       const marker = join(root, '.git')

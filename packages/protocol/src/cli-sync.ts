@@ -55,3 +55,18 @@ export const CliSyncResponse = z.union([
   z.object({ ok: z.literal(false), error: z.string().max(100), through: at.optional() }),
 ])
 export type CliSyncResponseT = z.infer<typeof CliSyncResponse>
+
+// 手 → 家里:主人自己的电脑按项目向家里要项目近况(设计稿 2026-12-17-one-cc-many-computers-design.md ②)。
+// 只带 ProjectRef(远端仓库地址 / 文件夹名与哈希),绝不带那台电脑上的路径;帮手电脑一律回 not_own。
+export const CliProjectContextRequest = z.object({ project: SyncProject })
+export type CliProjectContextRequestT = z.infer<typeof CliProjectContextRequest>
+
+export const CliProjectContextResponse = z.union([
+  z.object({
+    ok: z.literal(true),
+    context: z.string().max(2400).refine(s => [...s].length <= 1200),
+    reason: z.string().max(100),
+  }),
+  z.object({ ok: z.literal(false), error: z.string().max(100) }),
+])
+export type CliProjectContextResponseT = z.infer<typeof CliProjectContextResponse>

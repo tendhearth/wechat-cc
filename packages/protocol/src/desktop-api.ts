@@ -757,7 +757,7 @@ export const CliEventRequest = z.object({
 export type CliEventRequestT = z.infer<typeof CliEventRequest>
 
 export { CliProjectMemoryRequest } from './cli-project-memory'
-export { CliSyncRequest, CliSyncResponse, CliSyncSession, type CliSyncBatchT, type CliSyncRequestT, type CliSyncResponseT, type CliSyncSessionT } from './cli-sync'
+export { CliProjectContextRequest, CliProjectContextResponse, CliSyncRequest, CliSyncResponse, CliSyncSession, type CliProjectContextRequestT, type CliProjectContextResponseT, type CliSyncBatchT, type CliSyncRequestT, type CliSyncResponseT, type CliSyncSessionT } from './cli-sync'
 
 export const CliPermissionRequest = z.object({
   source: z.enum(['claude', 'codex', 'cursor']),

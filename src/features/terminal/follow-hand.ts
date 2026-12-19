@@ -24,9 +24,12 @@ const FILE_VERBS = new Set(['edit', 'write', 'delete', 'read'])
 
 const shortHash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 12)
 
-function projectRef(path: string, folder: Folder | null): ProjectRef {
+export function projectRefOf(path: string, folder: Folder | null): ProjectRef {
   const identity = folder?.identity
-  if (!identity) return { folder: basename(path).slice(0, 100) || 'project', folderId: shortHash(path) }
+  if (!identity) {
+    const resolved = folder?.paths.at(-1) ?? path
+    return { folder: basename(resolved).slice(0, 100) || 'project', folderId: shortHash(resolved) }
+  }
   const root = basename(identity.key) === '.git' ? dirname(identity.key) : identity.key
   return { folder: basename(root).slice(0, 100), folderId: shortHash(identity.key), ...(identity.repo && identity.repo.length <= 400 ? { repo: identity.repo } : {}) }
 }
@@ -70,7 +73,7 @@ export async function readFollowBatch(db: Db, from: number, opts: {
   /** 关着期间说的不送;每一轮在哪个项目里做的(只记和会话不一样的)。 */
   const holds = new Map<string, { cursor: number; at: number }>(), lostTurns = new Set<string>(), turnProject = new Map<string, ProjectRef>()
   const refs = new Map<string, Promise<ProjectRef>>()
-  const refOf = (path: string) => refs.get(path) ?? refs.set(path, opts.look(path).then(f => projectRef(path, f))).get(path)!
+  const refOf = (path: string) => refs.get(path) ?? refs.set(path, opts.look(path).then(f => projectRefOf(path, f))).get(path)!
   for (const m of matters.values()) {
     const policies = [...turns.values()].filter(t => t.matter_id === m.id).map(t => ({ turn: t.id, executor: t.executor, ...(JSON.parse(t.policy_json ?? '{}') as { cwd?: string; machine?: string; originAgent?: string }) }))
     const source = m.source ?? policies.at(-1)?.executor ?? ''
@@ -174,6 +177,10 @@ export function makeFollowHand(deps: {
   holdOf: HoldOf
   look: LookAt
   log: (line: string) => void
+  /** 家里明确拒绝(not_own)时回调:立刻清掉手上缓存的项目近况。 */
+  onNotOwn?: () => void
+  /** 握手确认这台是「我的电脑」时回调:后台刷新最近用过的项目近况缓存。 */
+  onConnected?: () => void
   now?: () => number
 }) {
   const { db, client, log } = deps
@@ -203,13 +210,19 @@ export function makeFollowHand(deps: {
     if (acked === null) {
       const r = await ask()
       if (!r) { pause(ASK_AGAIN_MS); return false }
-      if (!r.ok) { note(r.error === 'not_own' ? '家里没把这台设成「我的电脑」,会话不送' : `家里没收:${r.error}`); pause(ASK_AGAIN_MS); return false }
+      if (!r.ok) {
+        if (r.error === 'not_own') deps.onNotOwn?.()
+        note(r.error === 'not_own' ? '家里没把这台设成「我的电脑」,会话不送' : `家里没收:${r.error}`)
+        pause(ASK_AGAIN_MS)
+        return false
+      }
       // 家里收到的比这份库还靠后、或者那一批不是这份库送的:库换过或退回过旧备份,换个编号从头对(重复的不会多一份)
       if (r.through > top() || (r.mark && !sentMarks().includes(r.mark))) { source(true); return true }
       acked = scanned = r.through
       mark = r.mark ?? null
       open = new Set(r.open)
       note('这台的终端会话会跟到家里')
+      deps.onConnected?.()
     }
     const { kept, bad, ...batch } = await readFollowBatch(db, scanned, { machine: deps.machine, holdOf: deps.holdOf, look: deps.look, open })
     if (bad.length) log(`${bad.length} 条会话格式不对,跳过:${bad.map(id => id.slice(0, 8)).join(' ')}`)
@@ -228,6 +241,7 @@ export function makeFollowHand(deps: {
       return true
     }
     if (r && r.error === 'out_of_step') { acked = null; return true }
+    if (r && r.error === 'not_own') deps.onNotOwn?.()
     if (r) log(`这一批没送成:${r.error}`)
     pause(r ? ASK_AGAIN_MS : RETRY_MS)
     return false
