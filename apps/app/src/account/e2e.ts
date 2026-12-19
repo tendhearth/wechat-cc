@@ -1,5 +1,5 @@
 import { b64uEncode } from '@wechat-cc/protocol'
-import { makeAccountClient, resolveAccountOrigin, type AccountFetch } from './client'
+import { makeAccountClient, resolveAccountOrigin, type AccountFetch, type Computer } from './client'
 import type { AccountSurface } from './native'
 import { PhoneJoinClient } from './join-client'
 import { JOIN_FIXTURE_COMPUTER, offlineWaitingSocket } from './join-fixture'
@@ -12,7 +12,7 @@ export function accountFixture(op: unknown): AccountFixture | undefined {
   if (op === 'account-list' || op === 'account-empty' || op === 'account-relogin' || op === 'account-join-waiting' || op === 'account-delete') return op
 }
 
-export function makeAccountFixture(fixture: AccountFixture): AccountSurface {
+export function makeAccountFixture(fixture: AccountFixture, directory?: () => readonly Computer[]): AccountSurface {
   const origin = resolveAccountOrigin('http://127.0.0.1', true)
   const accountId = 'u_example'
   const computerId = fixture === 'account-join-waiting' ? JOIN_FIXTURE_COMPUTER : 'r' + 'a'.repeat(26)
@@ -64,9 +64,11 @@ export function makeAccountFixture(fixture: AccountFixture): AccountSurface {
           return new Response(null, { status: 204 })
         }
         return json({ id: accountId, email: 'owner@example.test' })
-      case '/v1/computers': return json({ computers: fixture === 'account-empty' ? [] : [
+      case '/v1/computers': return json({ computers: directory?.() ?? (fixture === 'account-empty' ? [] : [
         { computerId, name: 'Mac mini', added_at: time, last_seen_at: time },
-      ] })
+        // 等待页的 Maestro 流程覆盖手选电脑，单台自动连接由 AccountPath 覆盖。
+        ...(fixture === 'account-join-waiting' ? [{ computerId: 'r' + 'b'.repeat(26), name: 'Studio', added_at: time, last_seen_at: time }] : []),
+      ]) })
       case '/v1/logout':
         if (JSON.parse(String(request.body)).refresh_token !== refreshToken) throw new Error('fixture_logout')
         return new Response(null, { status: 204 })

@@ -1,8 +1,8 @@
-import { useRouter } from 'expo-router'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useIsFocused, useRouter } from 'expo-router'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Alert, AppState, Linking, Platform, View } from 'react-native'
 import { alignComputers } from '../account/client'
-import { useAccountSurface } from '../account/native'
+import { ACCOUNT_ENABLED, useAccountSurface } from '../account/native'
 import type { PhoneJoinClient } from '../account/join-client'
 import { formatCodeRemaining, type AccountSession } from '../account/session'
 import { t, type Lang } from '../i18n'
@@ -45,6 +45,19 @@ function AccountContents({ session, openBrowser, join, deleteEnabled, approveDel
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [computerId, setComputerId] = useState<string>()
   const [hasRecovery, setHasRecovery] = useState(false)
+  const focused = useIsFocused()
+  // 只看这次登录后第一份非空目录。欢迎页也可以沿用登录，但要等本次刷新，不能拿旧目录申请。
+  const initialDirectory = useRef(state.computers)
+  const autoConnect = useRef(welcome)
+  useEffect(() => {
+    if (state.phase === 'signedOut') autoConnect.current = true
+    if (!ACCOUNT_ENABLED || !join || !multiComputer || !focused || !autoConnect.current ||
+        state.phase !== 'signedIn' || !state.computers?.length || state.computers === initialDirectory.current) return
+    autoConnect.current = false
+    const only = state.computers.length === 1 ? state.computers[0] : undefined
+    if (!only || !session.joinScope() || !canPair(only.computerId) || computers.some(p => p.daemonId === only.computerId)) return
+    router.push({ pathname: '/account-join', params: { computerId: only.computerId } })
+  }, [state.phase, state.computers, focused, join, multiComputer, session, canPair, computers, router])
   useEffect(() => {
     if (!join || !multiComputer || state.phase !== 'signedIn') { setHasRecovery(false); return }
     const account = session.joinScope()
