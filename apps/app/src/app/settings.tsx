@@ -1,6 +1,6 @@
 import Constants from 'expo-constants'
 import { ACCOUNT_ENABLED, ACCOUNT_SURFACE_ENABLED } from '../account/native'
-import { AccountPanel } from '../ui/AccountPanel'
+import { AccountPanel, useAccountRefreshControl } from '../ui/AccountPanel'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useCallback, useRef, useState } from 'react'
 import { Alert, Pressable, ScrollView, View } from 'react-native'
@@ -31,6 +31,7 @@ export default function Settings() {
   const { backend, resetDemo } = useBackendCtx()
   const { langOverride, setLangOverride, setSeenWelcome, forgetPairing, pairing, multiComputer, pairingEpoch, isCurrent } = useSession()
   const [panel, setPanel] = useState<'language' | 'notifications' | 'privacy' | 'about' | 'account' | null>(null)
+  const refreshControl = useAccountRefreshControl(panel === 'account')
   const [unpairing, setUnpairing] = useState(false)
   const push = usePush()
   const [testing, setTesting] = useState(false)
@@ -109,7 +110,7 @@ export default function Settings() {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: c.paper }}>
       <TopBar title={t(lang, 'settings.title')} onBack={() => (router.canGoBack() ? router.back() : router.replace('/'))} />
-      <ScrollView contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xxl }}>
+      <ScrollView refreshControl={refreshControl} contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xxl }}>
         {demo || conn.state !== 'revoked' ? <>
           {heading(st(lang, 'withCC'))}
           <LinkRow style={rowStyle} icon="message" testID="settings-chat-model" label={t(lang, 'settings.chatModel')} onPress={() => router.push('/chat-model')} />

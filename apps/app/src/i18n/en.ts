@@ -365,6 +365,7 @@ const en = {
   'account.computers': 'Computers in your account',
   'account.yourComputers': 'Your computers',
   'account.empty': 'Sign in on your computer and add it to your account.',
+  'account.emptySteps': 'Open Tendhearth CC on your computer. Go to Settings → Tendhearth account → Sign in. Use the same account as on your phone.',
   'account.paired': 'Paired with this phone',
   'account.unpaired': 'Pairing needed',
   'account.added': 'Added on {date}',

@@ -1,6 +1,6 @@
 import { useIsFocused, useRouter } from 'expo-router'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Alert, AppState, Linking, Platform, View } from 'react-native'
+import { Alert, AppState, Linking, Platform, RefreshControl, View } from 'react-native'
 import { alignComputers } from '../account/client'
 import { ACCOUNT_ENABLED, useAccountSurface } from '../account/native'
 import type { PhoneJoinClient } from '../account/join-client'
@@ -14,6 +14,25 @@ import { space } from './tokens'
 import { Txt } from './Txt'
 
 type Apple = typeof import('expo-apple-authentication')
+
+const noSubscription = () => () => {}
+const noAccount = () => undefined
+
+// 下拉手势属于外层 ScrollView。iOS 留出首个子节点，Android 保留外层控件，
+// 否则切换登录状态会重挂内容，触发面板卸载时的 cancelLogin。
+export function useAccountRefreshControl(open: boolean) {
+  const { session } = useAccountSurface(ACCOUNT_ENABLED && open)
+  const state = useSyncExternalStore(session?.subscribe ?? noSubscription, session?.getSnapshot ?? noAccount)
+  const [refreshing, setRefreshing] = useState(false)
+  const enabled = state?.phase === 'signedIn' && !state.deletionUnconfirmed
+  if (!ACCOUNT_ENABLED) return undefined
+  if (!enabled && Platform.OS !== 'android') return <></>
+  return <RefreshControl enabled={enabled} refreshing={enabled && refreshing} onRefresh={() => {
+    if (!enabled || !session) return
+    setRefreshing(true)
+    void session.reload().finally(() => setRefreshing(false))
+  }} />
+}
 
 export function AccountPanel({ welcome = false }: { welcome?: boolean }) {
   const lang = useLang()
@@ -45,19 +64,26 @@ function AccountContents({ session, openBrowser, join, deleteEnabled, approveDel
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [computerId, setComputerId] = useState<string>()
   const [hasRecovery, setHasRecovery] = useState(false)
-  const focused = useIsFocused()
+  const focused = useIsFocused() || !ACCOUNT_ENABLED
+  const [active, setActive] = useState(AppState.currentState === 'active')
+  const empty = state.phase === 'signedIn' && state.computers?.length === 0 && !confirmDelete && !state.deletionUnconfirmed
+  useEffect(() => {
+    if (!ACCOUNT_ENABLED || !empty || !focused || !active) return
+    const timer = setInterval(() => void session.reload(), 15_000)
+    return () => clearInterval(timer)
+  }, [session, empty, focused, active])
   // 只看这次登录后第一份非空目录。欢迎页也可以沿用登录，但要等本次刷新，不能拿旧目录申请。
   const initialDirectory = useRef(state.computers)
   const autoConnect = useRef(welcome)
   useEffect(() => {
     if (state.phase === 'signedOut') autoConnect.current = true
-    if (!ACCOUNT_ENABLED || !join || !multiComputer || !focused || !autoConnect.current ||
+    if (!ACCOUNT_ENABLED || !join || !multiComputer || !focused || !active || !autoConnect.current ||
         state.phase !== 'signedIn' || !state.computers?.length || state.computers === initialDirectory.current) return
     autoConnect.current = false
     const only = state.computers.length === 1 ? state.computers[0] : undefined
     if (!only || !session.joinScope() || !canPair(only.computerId) || computers.some(p => p.daemonId === only.computerId)) return
     router.push({ pathname: '/account-join', params: { computerId: only.computerId } })
-  }, [state.phase, state.computers, focused, join, multiComputer, session, canPair, computers, router])
+  }, [state.phase, state.computers, focused, active, join, multiComputer, session, canPair, computers, router])
   useEffect(() => {
     if (!join || !multiComputer || state.phase !== 'signedIn') { setHasRecovery(false); return }
     const account = session.joinScope()
@@ -71,16 +97,19 @@ function AccountContents({ session, openBrowser, join, deleteEnabled, approveDel
     return () => { mounted = false; off() }
   }, [join, multiComputer, session, state.phase])
   useEffect(() => {
-    const update = (status: string | null) => session.setForeground(status === 'active')
+    const update = (status: string | null) => {
+      setActive(status === 'active')
+      session.setForeground(status === 'active' && focused)
+    }
     const changes = AppState.addEventListener('change', update)
     update(AppState.currentState)
     void session.initialize()
     return () => {
       changes.remove()
       session.setForeground(false)
-      session.cancelLogin()
     }
-  }, [session])
+  }, [session, focused])
+  useEffect(() => () => session.cancelLogin(), [session])
   useEffect(() => {
     if (Platform.OS !== 'ios' || openBrowser) return
     let alive = true
@@ -166,7 +195,10 @@ function AccountContents({ session, openBrowser, join, deleteEnabled, approveDel
       {!selected && hasRecovery ? <Button kind="secondary" testID="account-resume-join"
         label={t(lang, 'join.resume')} onPress={() => router.push('/account-join')} /> : null}
       {state.loadingDirectory && !state.computers ? <Txt role="meta" tone="inkSoft">{t(lang, 'account.loading')}</Txt> : null}
-      {state.computers?.length === 0 ? <Txt testID="account-computers-empty" role="body">{t(lang, 'account.empty')}</Txt> : null}
+      {state.computers?.length === 0 ? <>
+        <Txt testID="account-computers-empty" role="body">{t(lang, welcome ? 'account.emptySteps' : 'account.empty')}</Txt>
+        {ACCOUNT_ENABLED && !welcome ? <Txt role="meta" tone="inkSoft">{t(lang, 'account.emptySteps')}</Txt> : null}
+      </> : null}
       {selected ? <View testID="account-computer-detail" style={{ gap: space.s }}>
         <Txt role="body" content="user">{selected.name}</Txt>
         <Txt role="meta" tone="inkSoft">{t(lang, computers.some(p => p.daemonId === selected.computerId) || selected.computerId === pairing?.daemonId ? 'account.paired' : 'account.unpaired')}</Txt>

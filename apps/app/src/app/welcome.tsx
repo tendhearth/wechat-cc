@@ -9,7 +9,7 @@ import { secondaryText as st } from '../i18n/minimal-secondary'
 import { useBackendCtx } from '../state/BackendProvider'
 import { useConnection } from '../state/hooks'
 import { useSession } from '../state/session'
-import { AccountPanel } from '../ui/AccountPanel'
+import { AccountPanel, useAccountRefreshControl } from '../ui/AccountPanel'
 import { Button } from '../ui/Button'
 import { CCFigure } from '../ui/CCFigure'
 import { TopBar } from '../ui/TopBar'
@@ -27,6 +27,7 @@ export default function Welcome() {
   const demo = useBackendCtx().backend.mode === 'demo'
   const { markWelcomeSeen, staleNotice } = useSession()
   const [account, setAccount] = useState(false)
+  const refreshControl = useAccountRefreshControl(account)
   useFocusEffect(useCallback(() => {
     if (!account || Platform.OS !== 'android') return
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { setAccount(false); return true })
@@ -35,7 +36,7 @@ export default function Welcome() {
   if (account) return (
     <SafeAreaView style={{ flex: 1, backgroundColor: c.paper }}>
       <TopBar title={t(lang, 'account.title')} onBack={() => setAccount(false)} />
-      <ScrollView contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xxl }}>
+      <ScrollView refreshControl={refreshControl} contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xxl }}>
         <AccountPanel welcome />
       </ScrollView>
     </SafeAreaView>

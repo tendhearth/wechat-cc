@@ -367,6 +367,7 @@ const zh: Record<keyof typeof en, string> = {
   'account.computers': '账号里的电脑',
   'account.yourComputers': '你的电脑',
   'account.empty': '在电脑上登录并加入账号。',
+  'account.emptySteps': '打开电脑上的 Tendhearth CC，依次点「设置」→「Tendhearth 账号」→「登录」。请用和手机同一个账号。',
   'account.paired': '已配对',
   'account.unpaired': '还需要配对',
   'account.added': '加入日期 {date}',
