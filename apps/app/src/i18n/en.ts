@@ -327,7 +327,6 @@ const en = {
   'join.pending': "Check that the codes match, then click “Allow” in the prompt on your computer.",
   'join.saving': "Confirming the connection…",
   'join.connected': "Connected",
-  'join.done': "Go to CC",
   'join.remaining': "{time} remaining",
   'join.wechat': "Or send “允许 {code}” to CC in WeChat.",
   'join.relogin': "Sign in to your account again to connect.",

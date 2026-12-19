@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { JOIN_FIXTURE_COMPUTER } from '../account/join-fixture'
+import { phoneJoinDeviceId, phoneJoinRequestHash, type JoinHello, type PhoneJoinReply, type PhoneJoinRequest } from '@wechat-cc/protocol'
+import { PhoneJoinClient } from '../account/join-client'
+import { makeJoinStorage } from '../account/join-storage'
+import { JOIN_FIXTURE_COMPUTER, joinFixtureSocket } from '../account/join-fixture'
 import AccountJoin from '../app/account-join'
 import { testPairing } from '../net/computer-pairings.test-support'
 import { AccountPanel } from './AccountPanel'
@@ -135,4 +138,74 @@ it.each(['zh-Hans', 'en'] as const)('电脑和微信批准指引 %s', async lang
   const message = ui.byId('account-join-wechat').textContent
   expect(message).toContain(lang === 'en' ? 'to CC in WeChat' : '微信里给 CC 发')
   expect(message).toContain(`允许 ${code}`)
+})
+
+type Application = {
+  request: Extract<PhoneJoinRequest, { type: 'begin' }>
+  reply: (message: PhoneJoinReply) => void
+  hello: JoinHello
+  expiresAt: number
+}
+
+async function waiting() {
+  const applications: Application[] = []
+  const surface = makeAccountFixture('account-join-waiting', () => [home])
+  surface.join = new PhoneJoinClient({
+    relayOrigin: 'wss://offline.example.test', storage: makeJoinStorage(memSecureStore().ss, {}),
+    authenticate: async () => 'accepted',
+    open: () => joinFixtureSocket({
+      onRequest(request, reply, hello) {
+        if (request.type === 'ping') return reply({ type: 'pong' })
+        if (request.type !== 'begin') return
+        const expiresAt = Math.floor(Date.now() / 1000) + 600
+        applications.push({ request, reply, hello, expiresAt })
+        reply({ type: 'status', requestId: request.requestId, state: 'pending', expiresAt,
+          checkCode: applications.length === 1 ? 'PAB2CD' : 'PXY3EF' })
+      },
+    }).socket,
+  })
+  const ui = await screen(surface)
+  await ui.click('welcome-account')
+  await ui.login()
+  await ui.openJoin()
+  expect(ui.byId('account-join-code')?.textContent).toBe('PAB2CD')
+  return { ...ui, applications }
+}
+
+it('批准后进目标聊天', async () => {
+  const ui = await waiting()
+  const { request: { requestId, phoneName }, reply, hello, expiresAt } = ui.applications[0]!
+  const deviceToken = 'd' + 'a'.repeat(48)
+  reply({ type: 'offer', requestId, expiresAt, deviceToken, deviceId: phoneJoinDeviceId(deviceToken),
+    requestHash: phoneJoinRequestHash({ ...hello, accountId: 'u_example', requestId, phoneName }) })
+  await advance(0)
+  expect(ui.byId('account-join-saving')).not.toBeNull()
+  expect(route.replace).not.toHaveBeenCalled()
+  reply({ type: 'status', requestId, state: 'paired' })
+  await advance(0)
+  expect((await ui.multi.load()).active?.daemonId).toBe(home.computerId)
+  expect(route.dismissAll).toHaveBeenCalledOnce()
+  expect(route.replace).toHaveBeenCalledExactlyOnceWith('/')
+  expect(ui.container.textContent).not.toContain('回到 CC')
+  await ui.show(null)
+  await ui.show(createElement(AccountJoin))
+  expect(route.replace).toHaveBeenCalledTimes(1)
+})
+
+it('恢复时切回目标电脑', async () => {
+  const surface = makeAccountFixture('account-join-waiting', () => [home, studio])
+  const storage = makeJoinStorage(memSecureStore().ss, {})
+  const { relayUrl, deviceToken } = testPairing('a')
+  await storage.save({ pending: [{
+    computerId: studio.computerId, label: studio.name, origin: 'http://127.0.0.1', accountId: 'u_example',
+    relayUrl, deviceToken, deviceId: phoneJoinDeviceId(deviceToken), paired: true,
+  }] })
+  surface.join = new PhoneJoinClient({ relayOrigin: 'wss://example.test', storage,
+    authenticate: async () => 'accepted', open: () => { throw new Error('unexpected connection') } })
+  const ui = await screen(surface, createElement(AccountPanel), ['a', 'b'])
+  await ui.login()
+  await ui.click('account-resume-join')
+  await ui.openJoin()
+  expect((await ui.multi.load()).active?.daemonId).toBe(studio.computerId)
+  expect(route.replace).toHaveBeenCalledExactlyOnceWith('/')
 })

@@ -1,12 +1,13 @@
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { AppState, Platform, View } from 'react-native'
+import { AppState, Platform } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import type { PhoneJoinClient } from '../account/join-client'
 import { ACCOUNT_ENABLED, useAccountSurface } from '../account/native'
 import type { AccountSession } from '../account/session'
 import { t } from '../i18n'
 import { useLang } from '../i18n/useLang'
+import { sameCredential } from '../net/computer-pairings'
 import { useSession } from '../state/session'
 import { Button } from '../ui/Button'
 import { space } from '../ui/tokens'
@@ -36,13 +37,19 @@ function Waiting({ session, join }: { session: AccountSession; join: PhoneJoinCl
     : undefined
   const request = useRef(requested)
   request.current = requested
+  const handled = useRef(state)
 
   useEffect(() => {
     if (!focused || !latest.current.multiComputer) return
     const account = session.joinScope()
     if (!account) return
+    // 客户端跨页面共享，刚进来时的 connected 可能属于上一次连接。
+    handled.current = join.getSnapshot()
     join.bind(account, async (record, current) => {
-      if (latest.current.computers.some(p => p.daemonId === record.daemonId && p.deviceToken === record.deviceToken)) return
+      if (latest.current.computers.some(p => sameCredential(p, record))) {
+        if (!await latest.current.selectComputer(record.daemonId)) throw new Error('pairing_changed')
+        return
+      }
       await latest.current.setPaired(record, undefined, current)
     })
     const update = (status: string | null) => {
@@ -59,6 +66,16 @@ function Waiting({ session, join }: { session: AccountSession; join: PhoneJoinCl
       join.setForeground(false)
     }
   }, [focused, accountState.phase, join, session, computerId])
+
+  useEffect(() => {
+    if (!focused || accountState.phase !== 'signedIn' || state.phase !== 'connected' || handled.current === state ||
+        pairing.pairingTransition || pairing.pairing?.daemonId !== state.computerId ||
+        (computerId && computerId !== state.computerId)) return
+    handled.current = state
+    // 首次连接时栈底是欢迎页，返回键不应再回到登录流程。
+    router.dismissAll()
+    router.replace('/')
+  }, [focused, accountState.phase, state, pairing.pairingTransition, pairing.pairing, computerId, router])
 
   const remaining = state.phase === 'pending' ? Math.max(0, state.expiresAt - Math.floor(now / 1000)) : 0
   const resumable = state.phase === 'error' && ['offline', 'storage', 'limited', 'identity'].includes(state.problem)
@@ -77,14 +94,11 @@ function Waiting({ session, join }: { session: AccountSession; join: PhoneJoinCl
     {state.phase === 'opening' || state.phase === 'pending' || state.phase === 'saving' || resumable
       ? <Button kind="secondary" label={t(lang, 'common.cancel')} onPress={() => void join.cancel()} />
       : null}
-    <Button kind={state.phase === 'connected' ? 'primary' : 'secondary'}
-      label={t(lang, state.phase === 'connected' ? 'join.done' : state.phase === 'error' && state.problem === 'relogin' ? 'join.signInAgain' : 'account.backToComputers')}
+    <Button kind="secondary"
+      label={t(lang, state.phase === 'error' && state.problem === 'relogin' ? 'join.signInAgain' : 'account.backToComputers')}
       onPress={() => {
-        if (state.phase === 'connected') router.dismissTo('/')
-        else if (state.phase === 'error' && state.problem === 'relogin') {
-          void session.joinScope()?.requireLogin()
-          router.back()
-        } else router.back()
+        if (state.phase === 'error' && state.problem === 'relogin') void session.joinScope()?.requireLogin()
+        router.back()
       }} />
   </SafeAreaView>
 }

@@ -329,7 +329,6 @@ const zh: Record<keyof typeof en, string> = {
   'join.pending': "核对这组码后，在电脑上弹出的提示里点「允许」。",
   'join.saving': "正在确认连接…",
   'join.connected': "已连接",
-  'join.done': "回到 CC",
   'join.remaining': "还剩 {time}",
   'join.wechat': "也可以在微信里给 CC 发「允许 {code}」。",
   'join.relogin': "请重新登录账号后再连接。",
