@@ -296,6 +296,45 @@ describe('App phone join', () => {
     expect(f.commit).not.toHaveBeenCalled()
   })
 
+  it('电脑激活前重启后可重新申请', async () => {
+    const f = fixture()
+    const begin = await f.start()
+    const issued = offer(begin)
+    begin.reply(issued)
+    await tick()
+    expect(f.messages.at(-1)?.request.type).toBe('received')
+    f.peers[0]!.disconnect()
+    await tick(1000)
+    const resume = f.messages.at(-1)!
+    expect(resume.request.type).toBe('resume')
+    // 重启后只剩重放记录。普通隧道的明文 auth_failed 不能证明旧令牌未激活。
+    f.authenticate.mockResolvedValue('unknown')
+    resume.reply({ type: 'status', state: 'failed', error: 'request_gone', requestId: issued.requestId })
+    await tick()
+    expect(f.commit).not.toHaveBeenCalled()
+    expect((await f.storage.load()).pending).toMatchObject([{ deviceToken }])
+
+    await f.client.enter(computer)
+    await tick()
+    const fresh = f.messages.at(-1)!
+    expect(fresh.request.type).toBe('begin')
+    const nextToken = 'd' + 'e'.repeat(48)
+    const next = { ...offer(fresh), deviceToken: nextToken, deviceId: phoneJoinDeviceId(nextToken) }
+    expect(next.requestId).not.toBe(issued.requestId)
+    expect((await f.storage.load()).pending).toMatchObject([{ deviceToken }])
+    pending(fresh)
+    await tick()
+    fresh.reply(next)
+    await tick()
+    expect(f.messages.at(-1)?.request).toMatchObject({ type: 'received', deviceId: next.deviceId })
+    expect((await f.storage.load()).pending).toMatchObject([{ deviceToken: nextToken }])
+    f.authenticate.mockResolvedValue('accepted')
+    fresh.reply({ type: 'status', state: 'paired', requestId: next.requestId })
+    await tick()
+    expect(f.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ deviceToken: nextToken }), expect.any(Function))
+    expect(await f.storage.load()).toEqual({ pending: [] })
+  })
+
   it('checks ordinary authentication when cancel loses to activation', async () => {
     const f = fixture()
     const begin = await f.start()

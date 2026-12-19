@@ -145,6 +145,7 @@ export class PhoneJoinClient {
     return this.serial(async () => {
       if (!account || account.signal.aborted || account !== this.account) return
       if (computer && !RELAY_ID_RE.test(computer.computerId)) return
+      const retry = this.state.phase === 'error' && this.state.problem === 'offline' && this.state.computerId === computer?.computerId
       if (computer && !this.flow && this.state.phase !== 'pending') this.publish({ phase: 'opening', computerId: computer.computerId, label: computer.name })
       let saved = await this.read()
       if (account.signal.aborted || account !== this.account) return
@@ -164,8 +165,11 @@ export class PhoneJoinClient {
       const pending = saved.pending.find(p => this.scopeMatches(p) && this.allowed(p) && (!computer || p.computerId === computer.computerId))
       if (pending) {
         this.publish({ phase: 'saving', computerId: pending.computerId, label: pending.label })
-        if (this.foreground) await this.confirm(pending, 'gone')
-        return
+        // 激活前电脑重启，明文 auth_failed 和断网一样无法判定。用户明确重试时再验一次，
+        // 仍无结论才重新申请。保留旧凭证，直到电脑在新请求的加密通道里发来新凭证。
+        if (!this.foreground || await this.confirm(pending, 'gone', retry) !== 'retry') return
+        if (account.signal.aborted || account !== this.account || !this.foreground) return
+        this.publish({ phase: 'opening', computerId: pending.computerId, label: pending.label })
       }
       if (!computer) { this.publish(initial); return }
       const { computerId, name } = computer
@@ -177,6 +181,7 @@ export class PhoneJoinClient {
         requestId, privateKey: b64uEncode(key.priv), phoneName,
         requestHash: phoneJoinRequestHash({ accountId: account.accountId, computerId, requestId, phonePub: b64uEncode(key.pub), phoneName }),
         expiresAt: seconds(this.now()) + JOIN_LIFETIME_SECONDS, accepted: false,
+        ...(pending && { replacing: true }),
       }
       this.armDeadline(account, attempt)
       await this.save({ ...saved, attempt })
@@ -452,8 +457,9 @@ export class PhoneJoinClient {
         const { deviceId, deviceToken } = reply
         const pending = { accountId, origin, computerId, relayUrl, label, deviceId, deviceToken }
         const previous = saved.pending.find(p => p.computerId === computerId && this.scopeMatches(p))
-        if (previous && previous.deviceToken !== deviceToken) { await this.finish(attempt, 'identity'); return }
-        await this.save({ attempt: current, pending: previous ? saved.pending : [...saved.pending, pending] })
+        if (previous && !current.replacing && previous.deviceToken !== deviceToken) { await this.finish(attempt, 'identity'); return }
+        // 同一请求重发 offer 时仍须核对令牌，只能在首次落盘时替换一次。
+        await this.save({ attempt: { ...current, replacing: false }, pending: [...saved.pending.filter(p => p !== previous), pending] })
       } else if (!attempt.accepted) {
         await this.save({ ...saved, attempt: current })
       }
@@ -511,6 +517,7 @@ export class PhoneJoinClient {
   }
 
   private pendingFor(saved: JoinJournal, attempt: JoinAttempt) {
+    if (attempt.replacing) return
     return saved.pending.find(p => p.computerId === attempt.computerId && this.ownedBy(p, attempt) && this.allowed(p))
   }
 
@@ -529,7 +536,7 @@ export class PhoneJoinClient {
     else this.problem(attempt, reason)
   }
 
-  private async confirm(pending: PendingJoinDevice, reason: JoinProblem) {
+  private async confirm(pending: PendingJoinDevice, reason: JoinProblem, retry = false) {
     if (this.probe || !this.foreground || !this.commit) return
     const account = this.account!
     const probe = new AbortController()
@@ -543,7 +550,11 @@ export class PhoneJoinClient {
       }
       const result = await this.d.authenticate(record, probe.signal).catch(() => 'unknown')
       if (!current()) return
-      if (result === 'unknown') { this.problem(pending, 'offline'); return }
+      if (result === 'unknown') {
+        if (retry) return 'retry'
+        this.problem(pending, 'offline')
+        return
+      }
       if (result === 'accepted') await this.commit(record, current)
       if (!current()) return
       await this.save({ pending: this.journal!.pending.filter(p => p !== pending) })
