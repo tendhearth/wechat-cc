@@ -99,6 +99,11 @@ export interface CliEventHubDeps {
    */
   /** 回 true = 至少有一台手机交给了推送中继(不是手机确认收到);没接 / 没设备 / 没交出去 ⇒ false。 */
   pushApp?: (items: CliPushItem[]) => boolean | void
+  /**
+   * 微信拒了(或抛了)、手机也没交出去 ⇒ 这一批当时谁也没收到。交给调用方记下,等主人那边能收到时补说
+   * (不带码:码会过期)。12-16~18 真机:手机 App 断着,两天丢了约百条,主人不知道。缺席 ⇒ 照旧只记日志。
+   */
+  keepMissed?: (items: CliPushItem[], episode: { first: boolean }) => void
   projectName: (cwd: string) => string
   log: (tag: string, line: string) => void
   /** 人在电脑前时的面。缺席 ⇒ 在场时干脆不发(人就在终端前)。 */
@@ -249,6 +254,9 @@ export function makeCliEventHub(deps: CliEventHubDeps): CliEventHub {
     return null
   }
 
+  /** 这一段「两头都没送到」已经开始了:微信再送到一次才算结束。 */
+  let missedEpisode = false
+
   async function flush(): Promise<void> {
     if (flushTimer) { clearTimeout(flushTimer); flushTimer = null }
     if (outbox.length === 0) return
@@ -261,8 +269,17 @@ export function makeCliEventHub(deps: CliEventHubDeps): CliEventHub {
       catch (err) { deps.log('CLI_PUSH', `app push failed (${batch.length} item(s)): ${err instanceof Error ? err.message : String(err)}`) }
     }
     const text = batch.length === 1 ? batch[0]!.text : batch.map(b => b.text).join('\n\n— — —\n\n')
+    const missed = () => {
+      if (appDelivered || !deps.keepMissed) return
+      const first = !missedEpisode
+      missedEpisode = true
+      try { deps.keepMissed(batch.map(b => b.item), { first }) }
+      catch (err) { deps.log('CLI_PUSH', `keep missed failed: ${err instanceof Error ? err.message : String(err)}`) }
+    }
     try {
       const outcome = await deps.send(text, { appDelivered })
+      if (outcome === 'rejected') missed()
+      else if (outcome === 'sent') missedEpisode = false
       // 服务端拒了(如 ilink errcode=-2)不能记成「已发」:那正是「出了错但没人知道」。
       deps.log('CLI_PUSH', outcome === 'sent' ? `sent ${batch.length} item(s) to wechat`
         : outcome === 'rejected' ? `not delivered (${batch.length} item(s)): wechat refused the send`
@@ -271,6 +288,7 @@ export function makeCliEventHub(deps: CliEventHubDeps): CliEventHub {
     } catch (err) {
       // 不重试:外发那一层自己有退避;这里排队只会在断线时堆成风暴。
       deps.log('CLI_PUSH', `send failed (${batch.length} item(s)): ${err instanceof Error ? err.message : String(err)}`)
+      missed()
     }
   }
 
@@ -468,6 +486,15 @@ export function summarizeOneLine(text: string, max = DESKTOP_BODY_MAX): string {
 export { stripMarkdown }
 
 /** 标题行:哪家 · 干了什么 · 哪台机(非本机才写)· 项目 · 会话短码。 */
+/** 没送到的一条,事后补说用:不带码(早过期了),一行。 */
+export function formatMissedCliItem(item: CliPushItem): string {
+  const verb = item.kind === 'permission' ? '要过你批准(那张卡已经作废)' : '做完了'
+  const where = item.remoteMachine ? ` · 那边(${item.remoteMachine})` : ''
+  const said = item.summary ? `:${summarizeOneLine(item.summary, MISSED_SUMMARY_MAX)}` : ''
+  return `${cliSourceLabel(item.source)} ${verb} · ${item.projectName}${where}${said}`
+}
+const MISSED_SUMMARY_MAX = 60
+
 export function formatCliHeader(ev: CliEvent, projectName: string, localMachine?: string): string {
   const verb = ev.kind === 'permission' ? '等你批准' : '完成了'
   const remote = ev.machine && localMachine && ev.machine !== localMachine ? ` · 那边(${ev.machine})` : ''
