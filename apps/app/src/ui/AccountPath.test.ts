@@ -9,6 +9,7 @@ import { makeAccountFixture } from '../account/e2e'
 import { installAccountFixture, type AccountSurface } from '../account/native'
 import Welcome from '../app/welcome'
 import { makeDemoBackend } from '../backend/demo'
+import type { Lang } from '../i18n'
 import { makeComputerPairings } from '../net/computer-pairings'
 import { makeCredentialStore } from '../net/credentials'
 import { memSecureStore } from '../push/mem-secure-store'
@@ -32,15 +33,15 @@ vi.mock('react-native', async () => ({
 beforeEach(() => { resetHost(); route.params = {}; vi.useFakeTimers() })
 afterEach(async () => { await cleanup(); vi.clearAllMocks() })
 
-async function screen(surface: AccountSurface, node: ReactNode = createElement(Welcome), paired: string[] = []) {
+async function screen(surface: AccountSurface, node: ReactNode = createElement(Welcome), paired: string[] = [], lang: Lang = 'zh-Hans') {
   installAccountFixture(surface)
   const { ss } = memSecureStore()
   const store = makeCredentialStore(ss)
   const multi = makeComputerPairings(ss)
   for (const letter of paired) await multi.save(testPairing(letter))
-  const backend = makeDemoBackend({ lang: 'zh-Hans' })
+  const backend = makeDemoBackend({ lang })
   const wrap = (page: ReactNode) => createElement(SessionProvider, {
-    store, multi, push: { clear: async () => {} }, children: withProviders(page, { backend }),
+    store, multi, push: { clear: async () => {} }, children: withProviders(page, { backend, lang }),
   })
   const ui = await mount(wrap(node))
   const click = (id: string) => act(async () => ui.byId(id).click())
@@ -121,4 +122,17 @@ it('设置只在登录后申请', async () => {
   // 重新展开设置时，已有登录状态不应再次触发连接。
   await ui.show(createElement(AccountPanel))
   expect(route.push).toHaveBeenCalledTimes(1)
+})
+
+it.each(['zh-Hans', 'en'] as const)('电脑和微信批准指引 %s', async lang => {
+  const ui = await screen(makeAccountFixture('account-join-waiting', () => [home]), createElement(Welcome), [], lang)
+  await ui.click('welcome-account')
+  await ui.login()
+  await ui.openJoin()
+  const code = ui.byId('account-join-code').textContent
+  expect(code).toBe('PAB2CD')
+  expect(ui.byId('account-join-pending').textContent).toMatch(lang === 'en' ? /Allow.*prompt.*computer/ : /电脑上弹出的提示.*点「允许」/)
+  const message = ui.byId('account-join-wechat').textContent
+  expect(message).toContain(lang === 'en' ? 'to CC in WeChat' : '微信里给 CC 发')
+  expect(message).toContain(`允许 ${code}`)
 })
