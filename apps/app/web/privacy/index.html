@@ -25,6 +25,7 @@ main{max-width:680px;margin:0 auto;padding:40px 22px 60px}h1{font-size:26px}h2{f
 <p>用 Apple 登录时，Apple 会收到登录请求和 App 标识，用网页登录时还会收到回调地址和授权码，以确认你的身份。用 Google 登录时，Google 会收到网页登录请求、App 标识、回调地址和授权码，以确认你的身份。</p>
 <p>用邮箱登录时，Resend 会收到你的邮箱和包含验证码、登录链接的邮件，以便把邮件发给你。Cloudflare Turnstile 会收到验证凭据和可取得的 IP 地址，用来拦住自动发码请求。</p>
 <p data-privacy="providerKeys">我们会暂存 Apple 和 Google 的公钥，用来核验登录结果。</p>
+<p data-privacy="appleRevoke">用 Apple 登录时，我们加密保存 Apple 发来的授权凭据，只用来在你删除账号时撤销 Tendhearth 的 Apple 授权。删号后，撤销请求最多保留 1 天，撤销成功就删除。</p>
 <p data-privacy="pairing">通过账号连接新手机时，需要你在电脑、已配对手机或微信里允许。加入消息是加密的，中继看不到里面的账号访问令牌、配对令牌或核对码。</p>
 <p>你可以在 App 的账号设置里删除账号，也可以写信给 <a href="mailto:developer@nateguco.com">developer@nateguco.com</a>。</p>
 </section>
@@ -85,6 +86,7 @@ main{max-width:680px;margin:0 auto;padding:40px 22px 60px}h1{font-size:26px}h2{f
 <p>If you sign in with Apple, Apple gets the sign-in request and app identifier, plus the callback address and authorization code on the web, to confirm your identity. If you sign in with Google, Google gets the web sign-in request, app identifier, callback address and authorization code to confirm your identity.</p>
 <p>If you sign in by email, Resend gets your address and the message containing your code and sign-in link so it can deliver the email. Cloudflare Turnstile receives the verification token and your IP address when available to block automated requests for codes.</p>
 <p data-privacy="providerKeys">We briefly keep Apple’s and Google’s public keys to verify sign-ins.</p>
+<p data-privacy="appleRevoke">When you sign in with Apple, we keep the authorization credential Apple issues in encrypted form, only to revoke Tendhearth’s Apple authorization when you delete your account. After deletion, the revocation request is kept for at most one day and removed once it succeeds.</p>
 <p data-privacy="pairing">To connect a new phone through your account, you need to approve it on your computer, on a paired phone or in WeChat. The relay cannot read your account access token, pairing token or check code in the encrypted join message.</p>
 <p>You can delete your account in the app’s account settings, or email <a href="mailto:developer@nateguco.com">developer@nateguco.com</a>.</p>
 </section>
