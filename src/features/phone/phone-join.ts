@@ -24,6 +24,7 @@ function randomCheckCode(): string {
 const KEEP_SECONDS = 1200
 const FLOW_SECONDS = 660
 const MAX_QUEUE = 8
+const MAX_WRONG_CODES = 5
 const unauthorizedCode = workbenchErrorHttp('phone_join_unauthorized', 'phoneJoin').error
 const expiredCode = workbenchErrorHttp('phone_join_expired', 'phoneJoin').error
 
@@ -31,6 +32,7 @@ type RequestState = PendingPhoneJoin & {
   binding: JoinedBinding
   phonePub: string
   requestHash: string
+  wrongCodes: number
   state: PhoneJoinStatus
   error?: string
   flow?: Flow
@@ -219,7 +221,7 @@ export function makePhoneJoin(d: {
       }
       if (admission.error !== undefined) { reject(flow, requestId, admission.error); return }
       const request: RequestState = { binding: active, requestId, requestHash, computerId, phonePub, phoneName, code: admission.code, createdAt,
-        expiresAt: createdAt + JOIN_LIFETIME_SECONDS, state: 'pending' }
+        expiresAt: createdAt + JOIN_LIFETIME_SECONDS, state: 'pending', wrongCodes: 0 }
       requests.set(requestId, request)
       attach(flow, request)
       report(request)
@@ -338,7 +340,16 @@ export function makePhoneJoin(d: {
     allowCode: (code: string, authorized: () => boolean) => d.account.withJoinedBinding(binding => {
       if (!authorized()) return { ok: false, error: 'join_unavailable' } satisfies PhoneJoinDecision
       sweep(binding)
-      return decide([...requests.values()].find(request => request.code === code && request.state === 'pending'), 'allow', binding)
+      const match = [...requests.values()].find(request => request.code === code)
+      if (!binding || match) return decide(match?.state === 'pending' ? match : undefined, 'allow', binding)
+      // 微信只带码，猜一次就试到了当时所有待批请求。各自累计，正确码和重复回复都不牵连别的请求。
+      let invalidated = false
+      for (const request of requests.values()) {
+        if (request.state !== 'pending' || ++request.wrongCodes < MAX_WRONG_CODES) continue
+        finish(request, 'failed', 'too_many_attempts')
+        invalidated = true
+      }
+      return { ok: false, error: invalidated ? 'too_many_attempts' : 'not_found' } as const
     }),
     connect(sendControl: RelayConnection['send']) {
       const local: RelayConnection = { send: sendControl }
