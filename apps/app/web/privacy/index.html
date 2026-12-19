@@ -13,9 +13,22 @@ main{max-width:680px;margin:0 auto;padding:40px 22px 60px}h1{font-size:26px}h2{f
 <body>
 <main>
 <h1>Tendhearth CC · 隐私说明</h1>
-<p class="muted">Nate Gu &amp; Co LLC · 更新于 2026-10-24<br>联系：<a href="mailto:developer@nateguco.com">developer@nateguco.com</a></p>
+<p class="muted">Nate Gu &amp; Co LLC · 更新于 2026-11-29<br>联系：<a href="mailto:developer@nateguco.com">developer@nateguco.com</a></p>
 
-<p>Tendhearth CC 是住在你自己电脑上的个人 AI。iPhone 上的 App 只是它的一个入口：你在手机上说的话、发的图和批准，都送到你自己的电脑，由那台电脑处理。App 没有账号，不需要手机号或邮箱。</p>
+<p>Tendhearth CC 是住在你自己电脑上的个人 AI。iPhone 上的 App 只是它的一个入口：你在手机上说的话、发的图和批准，都送到你自己的电脑，由那台电脑处理。Tendhearth 账号是可选的。你可以直接扫码连接电脑。登录后可以找到账号里的电脑，换手机时也能申请连接。</p>
+
+<section lang="zh-Hans" data-account-privacy>
+<h2>账号服务</h2>
+<p>我们保存<span data-privacy="account">你的邮箱和登录方式</span>、<span data-privacy="computers">你名下电脑的名字、加入时间和最近在线时间</span>，以及<span data-privacy="sessions">最长有效 30 天的登录会话</span>。账号服务不保存你的对话、记忆、文件、配对令牌或推送解密密钥。</p>
+<p data-privacy="shortLived">为了登录和防滥用，我们会短暂保存一次性的验证记录，按类型在约 10 分钟到 1 小时后定时清理。</p>
+<p data-privacy="mailCounts">发信统计只记每天和每月发了多少封，不记收件人，月度总数目前不会自动删除。</p>
+<p>用 Apple 登录时，Apple 会收到登录请求和 App 标识，用网页登录时还会收到回调地址和授权码，以确认你的身份。用 Google 登录时，Google 会收到网页登录请求、App 标识、回调地址和授权码，以确认你的身份。</p>
+<p>用邮箱登录时，Resend 会收到你的邮箱和包含验证码、登录链接的邮件，以便把邮件发给你。Cloudflare Turnstile 会收到验证凭据和可取得的 IP 地址，用来拦住自动发码请求。</p>
+<p data-privacy="providerKeys">我们会暂存 Apple 和 Google 的公钥，用来核验登录结果。</p>
+<p data-privacy="appleRevoke">用 Apple 登录时，我们加密保存 Apple 发来的授权凭据，只用来在你删除账号时撤销 Tendhearth 的 Apple 授权。删号后，撤销请求最多保留 1 天，撤销成功就删除。</p>
+<p data-privacy="pairing">通过账号连接新手机时，需要你在电脑、已配对手机或微信里允许。加入消息是加密的，中继看不到里面的账号访问令牌、配对令牌或核对码。</p>
+<p>你可以在 App 的账号设置里删除账号，也可以写信给 <a href="mailto:developer@nateguco.com">developer@nateguco.com</a>。</p>
+</section>
 
 <h2>配对与中继</h2>
 <ul>
@@ -48,7 +61,7 @@ main{max-width:680px;margin:0 auto;padding:40px 22px 60px}h1{font-size:26px}h2{f
 
 <h2>手机上存了什么</h2>
 <ul>
-<li>配对凭据和推送解密用的密钥，保存在系统钥匙串里。</li>
+<li>配对凭据和推送解密密钥保存在系统钥匙串里。登录后的账号会话保存在 App 私有的安全存储里。</li>
 <li>最近发出或还没送达的回复文字，用来在断线后重发。</li>
 <li>界面语言、上次离开 App 的时间，以及打开过的文件、语音的临时缓存。</li>
 <li>演示模式（「先看看」）的内容是 App 自带的示例，不连接任何服务器。</li>
@@ -58,10 +71,43 @@ main{max-width:680px;margin:0 auto;padding:40px 22px 60px}h1{font-size:26px}h2{f
 <p>没有广告，没有第三方统计、崩溃上报或追踪，不跨 App 或网站追踪你。</p>
 
 <h2>删除</h2>
+<p>确认删除账号后，账号服务会立即从账号数据库移除账号、登录方式、电脑目录、会话和与账号关联的验证记录。已有配对仍可使用。要撤销配对，请在电脑上移除对应的手机。</p>
 <p>在 App 的设置里取消配对，会清掉手机上的配对凭据和推送密钥，并让电脑通知中继删除这台手机的推送登记；如果当时电脑离线，它下次上线时会补删。删除 App 会移除它在手机上的数据，钥匙串里的条目可能由系统保留。你电脑上的数据由你电脑上的 Tendhearth CC 管理。其他删除请求或隐私问题，请联系 <a href="mailto:developer@nateguco.com">developer@nateguco.com</a>。</p>
 
-<h2 lang="en">English summary</h2>
-<p lang="en">The Tendhearth CC iPhone app is a front end for the Tendhearth CC that runs on your own computer. There is no account. Everything between your phone and your computer — chat, pictures, files, voice and approvals — is end-to-end encrypted; our relay at relay.tendhearth.com (on Cloudflare) only forwards it, cannot read it and does not queue messages. The relay sees forwarding metadata: your computer's relay ID, a random device ID, push tokens, connection times, data sizes and IP addresses. Our code does not log IPs or IDs; Cloudflare keeps short-lived per-IP counters for abuse protection. The relay stores push registrations until you unpair, plus per-computer daily counts of bytes and pushes (no content), which are currently kept indefinitely, and anonymous totals. Notifications go through Apple Push Notification service: Apple and the relay only see the generic text “CC 有新动态” and a random item ID; the real content is encrypted and decrypted on your phone. Your computer then sends your requests to the AI, speech-to-text and summarisation services you chose there, under their own policies. Camera is used only to scan the pairing code, Photos only for pictures you pick, the microphone only while you hold to talk. Shared items go to your computer. The phone keeps pairing credentials and the push key in the Keychain, recent replies for resending, and temporary caches; demo mode uses no network. No ads, no third-party analytics, crash reporting or tracking. Unpairing in Settings removes the phone's credentials and its relay push registration. For other requests, contact developer@nateguco.com.</p>
+<section lang="en">
+<h2>Privacy in English</h2>
+<p>Tendhearth CC runs on your own computer. The iPhone app gives you another way to use it. A Tendhearth account is optional. Scan a code to pair, or sign in to find your computers and request a connection from a new phone.</p>
+
+<section lang="en" data-account-privacy>
+<h2>Your account</h2>
+<p>We keep <span data-privacy="account">your email address and sign-in methods</span>, <span data-privacy="computers">your computers’ names, when you added them and when they were last seen online</span>, and <span data-privacy="sessions">sign-in sessions that last up to 30 days</span>. The account service does not store your chats, memories, files, pairing tokens or push decryption keys.</p>
+<p data-privacy="shortLived">To sign you in and prevent abuse, we keep one-time verification records and clear them on a schedule after about 10 minutes to an hour, depending on the record.</p>
+<p data-privacy="mailCounts">Our email statistics keep daily and monthly totals without recipient addresses, and we don’t automatically delete the monthly totals.</p>
+<p>If you sign in with Apple, Apple gets the sign-in request and app identifier, plus the callback address and authorization code on the web, to confirm your identity. If you sign in with Google, Google gets the web sign-in request, app identifier, callback address and authorization code to confirm your identity.</p>
+<p>If you sign in by email, Resend gets your address and the message containing your code and sign-in link so it can deliver the email. Cloudflare Turnstile receives the verification token and your IP address when available to block automated requests for codes.</p>
+<p data-privacy="providerKeys">We briefly keep Apple’s and Google’s public keys to verify sign-ins.</p>
+<p data-privacy="appleRevoke">When you sign in with Apple, we keep the authorization credential Apple issues in encrypted form, only to revoke Tendhearth’s Apple authorization when you delete your account. After deletion, the revocation request is kept for at most one day and removed once it succeeds.</p>
+<p data-privacy="pairing">To connect a new phone through your account, you need to approve it on your computer, on a paired phone or in WeChat. The relay cannot read your account access token, pairing token or check code in the encrypted join message.</p>
+<p>You can delete your account in the app’s account settings, or email <a href="mailto:developer@nateguco.com">developer@nateguco.com</a>.</p>
+</section>
+
+<h2>Pairing and relay</h2>
+<p>Chat, pictures, files, voice and approvals travel between your phone and computer with end-to-end encryption. Our relay at relay.tendhearth.com runs on Cloudflare. It forwards encrypted messages and has no offline queue.</p>
+<p>The relay sees your computer’s relay ID, a random phone device ID, push tokens, connection times, data sizes and IP addresses. Our code keeps IP addresses and IDs out of logs. Cloudflare keeps short-lived per-IP counts to prevent abuse. The relay keeps push registrations until you unpair, and keeps daily usage counts per computer and anonymous totals. Daily per-computer counts currently have no automatic expiry. If you scan a code for a relay you run yourself, the app shows its address before pairing.</p>
+
+<h2>Notifications and your computer</h2>
+<p>Apple Push Notification service delivers your notifications. Apple and the relay see the generic text “CC 有新动态” and a random item ID that groups updates. Your phone decrypts the title and content.</p>
+<p>Your computer sends requests to the AI, speech-to-text and summarisation services you chose there. Those services handle the data under their own policies and your agreements with them.</p>
+
+<h2>Permissions and phone storage</h2>
+<p>The camera scans pairing codes. The app reads only the photos you choose and uses the microphone only while you hold to talk. Notifications tell you when CC has an update or needs your approval. Text, links and pictures you share to CC pass through the app’s shared storage before going to your computer encrypted.</p>
+<p>The phone keeps pairing credentials and push decryption keys in the Keychain. Your account session stays in app-private secure storage. The app saves recent replies for resending, your language choice, the last time you left the app and temporary file and audio caches. Demo mode works offline.</p>
+<p>The app has no ads, third-party analytics, crash reporting or tracking across apps or websites.</p>
+
+<h2>Deletion</h2>
+<p>When the service confirms account deletion, it immediately removes the account, sign-in methods, computer directory, sessions and associated verification records from the account database. Existing pairings keep working. To revoke a pairing, remove that phone on your computer.</p>
+<p>Unpairing in Settings removes the phone’s pairing credentials and push keys. The computer tells the relay to remove that phone’s push registration, or does so next time it comes online. Deleting the app removes its phone data. The system may retain Keychain entries. Tendhearth CC on your computer manages the data stored there. For other privacy requests, contact <a href="mailto:developer@nateguco.com">developer@nateguco.com</a>.</p>
+</section>
 </main>
 </body>
 </html>
