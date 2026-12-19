@@ -571,7 +571,8 @@ export class PhoneJoinClient {
       if (result === 'accepted') await this.commit(record, current)
       if (!current()) return
       await this.save({ pending: this.journal!.pending.filter(p => p !== pending) })
-      if (!current()) return
+      // 已经清掉恢复记录。此时切到微信也要保留结果，否则回前台会一直停在确认中。
+      if (this.account !== account || account.signal.aborted) return
       if (result === 'accepted') this.publish({ phase: 'connected', computerId: pending.computerId, label: pending.label })
       else this.problem(pending, reason)
     } finally {

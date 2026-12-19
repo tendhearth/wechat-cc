@@ -263,3 +263,17 @@ it.each(['denied', 'granted'])('notification details preserve the %s permission 
     expect(send).toHaveBeenCalledTimes(1)
   }
 })
+
+it('账号关闭只留扫码和示例', async () => {
+  const store = makeCredentialStore(memSecureStore().ss)
+  const backend = makeDemoBackend({ lang: 'zh-Hans' })
+  const ui = await mount(createElement(SessionProvider, {
+    store, push: { clear: async () => {} }, children: withProviders(createElement(Welcome), { backend }),
+  }))
+  expect(ui.byId('welcome-account')).toBeNull()
+  expect(ui.container.textContent).not.toContain('用账号登录')
+  await act(() => ui.byId('welcome-pair').click())
+  expect(route.push).toHaveBeenCalledExactlyOnceWith('/pair')
+  await act(() => ui.byId('welcome-look-first').click())
+  expect(route.replace).toHaveBeenCalledExactlyOnceWith('/')
+})

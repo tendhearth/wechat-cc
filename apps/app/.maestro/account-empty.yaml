@@ -8,4 +8,7 @@ env:
     element:
       id: account-computers-empty
 - assertVisible: "在电脑上登录并加入账号。|Sign in on your computer and add it to your account\\."
+- scrollUntilVisible:
+    element: ".*Tendhearth CC.*→.*"
+- assertVisible: '打开电脑上的 Tendhearth CC，依次点「设置」→「Tendhearth 账号」→「登录」。请用和手机同一个账号。|Open Tendhearth CC on your computer\. Go to Settings → Tendhearth account → Sign in\. Use the same account as on your phone\.'
 - takeScreenshot: account-computers-empty

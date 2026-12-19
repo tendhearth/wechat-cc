@@ -193,6 +193,30 @@ describe('App phone join', () => {
     expect(await f.storage.load()).toEqual({ pending: [] })
   })
 
+  it('保存后切后台不丢批准', async () => {
+    const f = fixture()
+    const begin = await f.start()
+    const issued = offer(begin)
+    begin.reply(issued)
+    await tick()
+    const cleanup = deferred<void>()
+    f.ss.deleteItemAsync.mockImplementationOnce(async key => {
+      await cleanup.promise
+      f.m.delete('app/' + key)
+    })
+    begin.reply({ type: 'status', requestId: issued.requestId, state: 'paired' })
+    await tick()
+    expect(f.commit).toHaveBeenCalledOnce()
+    expect(f.ss.deleteItemAsync).toHaveBeenCalledOnce()
+    f.client.setForeground(false)
+    cleanup.finish()
+    await tick()
+    await f.client.setForeground(true)
+    expect(await f.storage.load()).toEqual({ pending: [] })
+    expect(f.client.getSnapshot()).toMatchObject({ phase: 'connected', computerId: computer.computerId })
+    expect(f.commit).toHaveBeenCalledOnce()
+  })
+
   it('A 离线改选 B 只向 B 申请', async () => {
     const f = fixture()
     const seed = new Uint8Array(32).fill(8)
