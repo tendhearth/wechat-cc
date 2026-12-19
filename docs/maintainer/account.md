@@ -77,7 +77,7 @@ bun x wrangler dev --local --port 8787
 | Secret | 格式 |
 | --- | --- |
 | `JWT_SIGNING_KEYS` | 一或两把 Ed25519 私钥 JWK 的 JSON 数组。每项包括 `kty=OKP`、`crv=Ed25519`、`x` 和唯一的 `kid`。签名用的私钥项还须包括 `d`。 |
-| `EMAIL_CODE_SECRET` | 独立随机 secret，用 HMAC 保护六位验证码。 |
+| `EMAIL_CODE_SECRET` | 独立随机 secret，分别为六位验证码和限流用的邮箱地址计算 HMAC。 |
 | `TURNSTILE_SECRET` | 与站点公钥配对的 Siteverify 密钥。staging 和 production 都必须配置。 |
 | `GOOGLE_CLIENT_SECRET` | Google Web OAuth 客户端 secret。 |
 | `APPLE_PRIVATE_KEY` | Sign in with Apple 私钥，PKCS#8 PEM（保留换行）。用同一私钥分别为 Bundle ID 和 Services ID 签 client secret。 |
@@ -97,7 +97,7 @@ bun x wrangler dev --local --port 8787
 - 桌面退出先清本地，再提交 `POST /v1/logout` 和 JSON `{refresh_token}`，访问令牌过期时也可用，无需刷新。服务端按 IP 限流，撤销该令牌所属的整条会话，未知或已撤销的令牌同样返回 204。只带有效 Bearer 的用法及网页 `POST /logout` 仍可用。网络中断或服务端返回失败时，桌面和 CLI 会提示本机已退出、服务端未确认，CLI 以非零状态退出。
 - 电脑加入的两次请求均携带访问令牌。先 POST `/v1/computers/join/challenge`，提交 `{computerId}`，取得绑定当前账号和该电脑的 `{nonce, expires_in}`。挑战 5 分钟有效。签发分别按账号和 IP 限流，每个账号最多保留 10 个有效挑战，超限返回 429 `rate_limited`。
 - 用电脑的 Ed25519 私钥签名 UTF-8 字符串 `tendhearth/account/v1/join:<accountId>:<computerId>:<nonce>:<sha256(name)>`。最后一段为请求中 `name` 原样以 UTF-8 编码的 SHA-256 小写十六进制。POST `/v1/computers/join` 传 `{computerId, name, nonce, pub, sig}`，其中 `pub` 和 `sig` 用无填充的 base64url。加入与兑换挑战在同一事务中完成。更新名称或重试加入需取得新挑战，成功时刷新 `last_seen_at`。移除电脑会作废该电脑已发出且尚未使用的挑战。
-- 验证短码须提交发送表单返回的 `challenge`。每封邮件只能兑换一次，短码的 5 次尝试用尽后仍可用链接。链接在发码浏览器中打开确认页，提交同源表单后才兑换。每个邮箱加发码浏览器组合每小时最多发 5 封，同邮箱合计最多 15 封。发码记录保留一小时用于限流。
+- 验证短码须提交发送表单返回的 `challenge`。每封邮件只能兑换一次，短码的 5 次尝试用尽后仍可用链接。链接在发码浏览器中打开确认页，提交同源表单后才兑换。每个邮箱加发码浏览器组合每小时最多发 5 封，同邮箱合计最多 15 封。发码记录保留一小时用于限流。`email_send_limits` 只存随机挑战 ID、邮箱 HMAC、浏览器摘要和发码时间。重认证过期、登出或删号会清除关联的验证凭据，限流记录仍按原发码时间定时清理。明确未发出时退还小时额度。
 - 首次发码和重发均须通过 Turnstile。Siteverify 校验通过后才计入 IP 限流、创建验证码并扣发信额度。
 - 邮件服务商返回完整的 4xx 时退该服务商月度额度并换下一家。本地配置导致未出站时直接换下一家。遇到 5xx、超时、网络中断或截断时保留额度和验证码，显示已发送并结束本次发码。所有候选均拒绝、未出站或额度不足时显示邮件暂时发不出去。
 
@@ -116,7 +116,9 @@ bun x wrangler dev --local --port 8787
 3. 填写各环境变量并为各环境上传独立 secrets。以下以 staging 为例，对表中启用的 secrets 逐项执行上传。
 4. 先在 staging 应用 D1 迁移并部署，确认自定义域名、真实 OAuth 回调、发信和 JWKS。验收后按同样顺序处理 production。
 
-已有环境也按顺序配置 Worker secrets、应用 `0006_device_reauthentication.sql` 和 `0007_account_deletion.sql`、部署新 Worker，再发布 App 并打开账号开关。先演练 staging。Worker 升级期间保持 App 账号开关关闭，`0007` 会清理旧流程的未完成重认证。
+已有环境也按顺序配置 Worker secrets、应用迁移至 `0008_email_send_limits.sql`、部署新 Worker，再发布 App 并打开账号开关。先演练 staging。Worker 升级期间保持 App 账号开关关闭，`0007` 会清理旧流程的未完成重认证。
+
+`0008` 无法在 SQL 里用 Worker secret 回填邮箱 HMAC。新 Worker 会合并计算旧版仍在 `email_codes` 中的发码记录。若旧环境已开放重认证，可提前一小时设置 `ACCOUNT_REAUTH_DISABLED=true`，让旧版重认证邮件先走完限流窗口，再升级并重新开放。
 
 ```sh
 cd apps/account
@@ -137,7 +139,7 @@ Apple 换码校验签名、client 与 subject 后，在 D1 的 `apple_credential
 回滚顺序：
 
 1. 用支持本流程的 Worker 设置 `ACCOUNT_REAUTH_DISABLED=true`，等配置全量生效，并关闭 App 删号入口。已完成操作仍可查询回执。
-2. 在对应 D1 事务中清除 `native_delete_challenges`、`deletion_grants`，以及 `device_auth WHERE reauth_session_id IS NOT NULL`。关联 OAuth 和邮件记录由触发器清理。保留 `0006`、`0007` 及撤销队列，保留能运行撤销 cron 的 Worker。
+2. 在对应 D1 事务中清除 `native_delete_challenges`、`deletion_grants`，以及 `device_auth WHERE reauth_session_id IS NOT NULL`。关联 OAuth 和邮件验证凭据由触发器清理。保留 `0006` 至 `0008` 及撤销队列，保留能运行撤销任务和定时清理 `email_send_limits` 的 Worker。
 3. 回滚到保留上述拒绝逻辑的 Worker。普通激活和兑换应排除重认证行。即使更早的普通激活 SQL 忽略标记，D1 也会拒绝把重认证行设成普通的 `approved` 状态。避免回到旧版 DELETE 仍接受普通登录会话的 Worker。
 
 ## 已知限制

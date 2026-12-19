@@ -10,7 +10,7 @@ import { turnstileSiteKey } from './turnstile'
 import { codePage, linkPage } from './views'
 
 const BROWSER = '__Host-account-email'
-const HOUR = 3600
+export const EMAIL_LIMIT_WINDOW = 3600
 
 function existingBrowser(req: Request) {
   const browser = cookie(req, BROWSER)
@@ -18,7 +18,7 @@ function existingBrowser(req: Request) {
 }
 
 export function prepareEmailBrowser(req: Request, response: Response) {
-  if (!existingBrowser(req)) response.headers.append('set-cookie', setCookie(BROWSER, randomToken(), HOUR))
+  if (!existingBrowser(req)) response.headers.append('set-cookie', setCookie(BROWSER, randomToken(), EMAIL_LIMIT_WINDOW))
   return response
 }
 
@@ -29,9 +29,13 @@ function sixDigits(): string {
   return String(sample[0]! % 1_000_000).padStart(6, '0')
 }
 
-async function codeHash(env: AccountEnv, id: string, code: string) {
+async function emailHmac(env: AccountEnv, value: string) {
   if (!env.EMAIL_CODE_SECRET) throw new Error('email_secret_missing')
-  return b64uEncode(await hmac(utf8(env.EMAIL_CODE_SECRET), `email-code:${id}:${code}`))
+  return b64uEncode(await hmac(utf8(env.EMAIL_CODE_SECRET), value))
+}
+
+function codeHash(env: AccountEnv, id: string, code: string) {
+  return emailHmac(env, `email-code:${id}:${code}`)
 }
 
 export async function sendCode(req: Request, env: AccountEnv, body: Record<string, unknown>) {
@@ -49,17 +53,27 @@ export async function sendCode(req: Request, env: AccountEnv, body: Record<strin
   const configured = env.MAIL_DAILY_BUDGET ?? ''
   const budget = /^\d+$/.test(configured) && Number.isSafeInteger(Number(configured)) ? Number(configured) : 500
   const browserHash = await hash(browser)
-  const [codeDigest, linkDigest] = await Promise.all([codeHash(env, id, code), hash(token)])
-  const [created, , daily] = await db.batch<{ sent: number }>([
+  const [codeDigest, linkDigest, emailHash] = await Promise.all([
+    codeHash(env, id, code), hash(token), emailHmac(env, 'email-limit:' + email),
+  ])
+  const cutoff = time - EMAIL_LIMIT_WINDOW
+  // UNION counts codes issued by older Workers while counting each new send only once.
+  const [created, , , daily] = await db.batch<{ sent: number }>([
     db.prepare(`INSERT INTO email_codes
       (id, email, account_id, code_hash, link_hash, browser_hash, next, created_at, expires_at)
       SELECT ?, ?, (SELECT id FROM accounts WHERE merge_email = ?), ?, ?, ?, ?, ?, ?
       WHERE (SELECT COUNT(*) < 15 AND COUNT(CASE WHEN browser_hash = ? THEN 1 END) < 5
-        FROM email_codes WHERE email = ? AND created_at > ?) AND
+        FROM (
+          SELECT id, browser_hash FROM email_send_limits WHERE email_hash = ? AND created_at > ?
+          UNION
+          SELECT id, browser_hash FROM email_codes WHERE email = ? AND created_at > ?
+        )) AND
         COALESCE((SELECT sent FROM mail_daily_usage WHERE day = ?), 0) < ?
         AND (? IS NULL OR EXISTS (${pendingReauth}))`)
       .bind(id, email, email, codeDigest, linkDigest, browserHash, next, time, time + TTL,
-        browserHash, email, time - HOUR, day, budget, target ?? null, target ?? null),
+        browserHash, emailHash, cutoff, email, cutoff, day, budget, target ?? null, target ?? null),
+    db.prepare(`INSERT INTO email_send_limits(id, email_hash, browser_hash, created_at)
+      SELECT id, ?, browser_hash, created_at FROM email_codes WHERE id = ?`).bind(emailHash, id),
     db.prepare(`INSERT INTO mail_daily_usage(day, sent)
       SELECT ?, 1 WHERE EXISTS (SELECT 1 FROM email_codes WHERE id = ?)
       ON CONFLICT(day) DO UPDATE SET sent = sent + 1`).bind(day, id),
@@ -68,7 +82,7 @@ export async function sendCode(req: Request, env: AccountEnv, body: Record<strin
   if (!created?.meta.changes) {
     await requirePendingReauth(env, next)
     if (Number(daily?.results[0]?.sent ?? 0) >= budget) throw new HttpError('mail_unavailable', 503)
-    throw new HttpError('rate_limited', 429, HOUR)
+    throw new HttpError('rate_limited', 429, EMAIL_LIMIT_WINDOW)
   }
   const link = new URL('/login/email/link', env.ACCOUNT_ORIGIN)
   link.searchParams.set('t', token)
@@ -76,12 +90,15 @@ export async function sendCode(req: Request, env: AccountEnv, body: Record<strin
     await sendMail(env, loginMessage(email, code, link.toString(), language(req)))
   } catch (error) {
     if (error instanceof HttpError && error.code === 'mail_unavailable') {
-      await db.prepare('DELETE FROM email_codes WHERE id = ?').bind(id).run()
+      await db.batch([
+        db.prepare('DELETE FROM email_codes WHERE id = ?').bind(id),
+        db.prepare('DELETE FROM email_send_limits WHERE id = ?').bind(id),
+      ])
     }
     throw error
   }
   const response = codePage(req, email, next, false, id, turnstileSiteKey(env))
-  response.headers.append('set-cookie', setCookie(BROWSER, browser, HOUR))
+  response.headers.append('set-cookie', setCookie(BROWSER, browser, EMAIL_LIMIT_WINDOW))
   return response
 }
 
