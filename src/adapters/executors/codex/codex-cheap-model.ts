@@ -9,6 +9,9 @@
  *
  * Resolution chain (first hit wins):
  *   1. WECHAT_CODEX_CHEAP_MODEL env (explicit override; trust the user)
+ *   1b. codex 自己的配置指到官方以外(自建网关 / ollama / openai_base_url):用配置里的 model,没写就不指定。
+ *      models_cache.json 列的是官方模型,网关上多半没有 —— 12-08 起家里那台(llmgw 网关、model=DeepSeek)
+ *      整理聊天一直要 gpt-5.4-mini,被网关拒了。配置读不准(unresolved)时照旧往下走。
  *   2. `-mini` variant from cache (every recent codex family ships one;
  *      it's reliably cheaper than the non-mini sibling)
  *   3. Highest-priority eligible model from cache (codex's `priority`
@@ -22,9 +25,10 @@
  * they restart the daemon and the resolver picks them up.
  */
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { readJsonFile } from '../../../lib/read-json-file'
+import { codexHomeOf, resolveCodexTarget } from '../../../lib/codex-target'
 
 interface CodexModelCacheEntry {
   slug: string
@@ -47,16 +51,25 @@ export interface ResolveCodexCheapModelDeps {
   cachePath?: string
   /** Override env reader — tests inject a controlled record. */
   env?: NodeJS.ProcessEnv
+  /** 读 config.toml 的 CODEX_HOME;缺省:给了 cachePath 就用它所在目录,否则按 env。 */
+  codexHome?: string
+  /** 系统层配置目录(缺省 /etc/codex);测试传 null。 */
+  systemDir?: string | null
 }
 
-export function resolveCodexCheapModel(deps: ResolveCodexCheapModelDeps = {}): string {
+export function resolveCodexCheapModel(deps: ResolveCodexCheapModelDeps = {}): string | undefined {
   const env = deps.env ?? process.env
   // 1. env override
   const envModel = env['WECHAT_CODEX_CHEAP_MODEL']
   if (envModel && envModel.length > 0) return envModel
 
+  // 1b. 不是官方端点:官方模型清单不作数,跟着 codex 自己配的 model 走
+  const home = deps.codexHome ?? (deps.cachePath ? dirname(deps.cachePath) : codexHomeOf({ ...env, HOME: env.HOME ?? homedir() }))
+  const target = resolveCodexTarget({ env: { ...env, CODEX_HOME: home }, ...(deps.systemDir !== undefined ? { systemDir: deps.systemDir } : {}) })
+  if (!('unresolved' in target) && (target.providerId !== 'openai' || target.baseUrl !== null)) return target.model
+
   // 2 + 3. parse models_cache.json
-  const path = deps.cachePath ?? join(homedir(), '.codex', 'models_cache.json')
+  const path = deps.cachePath ?? join(home, 'models_cache.json')
   if (existsSync(path)) {
     try {
       const cache = readJsonFile(path) as CodexModelsCache
