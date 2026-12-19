@@ -15,11 +15,12 @@ import { Txt } from './Txt'
 
 type Apple = typeof import('expo-apple-authentication')
 
-export function AccountPanel() {
+export function AccountPanel({ welcome = false }: { welcome?: boolean }) {
   const lang = useLang()
   const { session, openBrowser, join, deleteEnabled, approveDeletionInFixture } = useAccountSurface()
   if (!session) return <Txt role="meta" tone="inkSoft">{t(lang, 'account.unavailable')}</Txt>
-  return <AccountContents session={session} openBrowser={openBrowser} join={join} deleteEnabled={deleteEnabled}
+  return <AccountContents session={session} openBrowser={openBrowser} join={join} deleteEnabled={!welcome && deleteEnabled}
+    welcome={welcome}
     approveDeletionInFixture={approveDeletionInFixture} />
 }
 
@@ -31,7 +32,8 @@ function CodeCountdown({ expiresAt, lang }: { expiresAt: number; lang: Lang }) {
   return <Txt testID="account-code-expires" role="meta" tone="inkSoft">{t(lang, 'account.codeExpires', { time: formatCodeRemaining(expiresAt - now) })}</Txt>
 }
 
-function AccountContents({ session, openBrowser, join, deleteEnabled, approveDeletionInFixture }: {
+function AccountContents({ session, openBrowser, join, deleteEnabled, approveDeletionInFixture, welcome }: {
+  welcome: boolean
   session: AccountSession; openBrowser?: (url: string) => Promise<unknown>; join?: PhoneJoinClient; deleteEnabled?: boolean
   approveDeletionInFixture?: () => void
 }) {
@@ -147,7 +149,7 @@ function AccountContents({ session, openBrowser, join, deleteEnabled, approveDel
 
     {state.phase === 'signedIn' && !confirmDelete ? <>
       {state.email ? <Txt testID="account-email" role="meta" tone="inkSoft" selectable>{state.email}</Txt> : null}
-      <Txt role="meta" tone="inkSoft" accessibilityRole="header">{t(lang, 'account.computers')}</Txt>
+      <Txt role={welcome ? 'item' : 'meta'} tone={welcome ? 'ink' : 'inkSoft'} accessibilityRole="header">{t(lang, welcome ? 'account.yourComputers' : 'account.computers')}</Txt>
       {!selected && hasRecovery ? <Button kind="secondary" testID="account-resume-join"
         label={t(lang, 'join.resume')} onPress={() => router.push('/account-join')} /> : null}
       {state.loadingDirectory && !state.computers ? <Txt role="meta" tone="inkSoft">{t(lang, 'account.loading')}</Txt> : null}
