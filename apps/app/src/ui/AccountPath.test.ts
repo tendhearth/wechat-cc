@@ -18,12 +18,12 @@ import { makeCredentialStore } from '../net/credentials'
 import { memSecureStore } from '../push/mem-secure-store'
 import { withProviders } from '../state/providers.test-support'
 import { SessionProvider } from '../state/session'
-import { advance, cleanup, mount, resetHost } from './native-motion.test-support'
+import { advance, cleanup, host, mount, resetHost } from './native-motion.test-support'
 
 const route = vi.hoisted(() => ({ params: {} as { computerId?: string }, push: vi.fn(), replace: vi.fn(), back: vi.fn(), dismissAll: vi.fn(), dismissTo: vi.fn() }))
 vi.mock('expo-router', async () => ({
   ...await (await import('./native-motion.test-support')).routerBoundary(),
-  useRouter: () => route, useLocalSearchParams: () => route.params, useIsFocused: () => true,
+  useRouter: () => route, useLocalSearchParams: () => route.params, useIsFocused: () => host.focused,
 }))
 vi.mock('expo-constants', () => ({ default: { expoConfig: { extra: { accountEnabled: true, e2eBuild: true } } } }))
 vi.mock('expo-secure-store', () => ({}))
@@ -208,4 +208,42 @@ it('恢复时切回目标电脑', async () => {
   await ui.openJoin()
   expect((await ui.multi.load()).active?.daemonId).toBe(studio.computerId)
   expect(route.replace).toHaveBeenCalledExactlyOnceWith('/')
+})
+
+it.each(['expired', 'denied', 'gone', 'cancelled'] as const)('原地重申 %s', async problem => {
+  const ui = await waiting()
+  const { request: { requestId }, reply } = ui.applications[0]!
+  if (problem === 'expired') await advance(600_000)
+  else {
+    reply(problem === 'gone'
+      ? { type: 'status', requestId, state: 'failed', error: 'request_gone' }
+      : { type: 'status', requestId, state: problem })
+    await advance(0)
+  }
+  expect(ui.byId('account-join-code')).toBeNull()
+  expect(ui.byId('account-join-reapply')?.textContent).toBe('重新申请')
+  expect(ui.applications).toHaveLength(1)
+  await ui.click('account-join-reapply')
+  await advance(0)
+  expect(ui.applications).toHaveLength(2)
+  expect(ui.applications[1]!.request.requestId).not.toBe(requestId)
+  expect(ui.applications[1]!.hello.computerId).toBe(home.computerId)
+  expect(ui.byId('account-join-code').textContent).toBe('PXY3EF')
+  expect(ui.byId('account-join-wechat').textContent).toContain('允许 PXY3EF')
+  expect(route.back).not.toHaveBeenCalled()
+  expect(route.push).toHaveBeenCalledTimes(1)
+})
+
+it('切回页面不重申', async () => {
+  const ui = await waiting()
+  const { request: { requestId }, reply } = ui.applications[0]!
+  reply({ type: 'status', requestId, state: 'denied' })
+  await advance(0)
+  host.focused = false
+  await ui.show(createElement(AccountJoin))
+  host.focused = true
+  await ui.show(createElement(AccountJoin))
+  await advance(0)
+  expect(ui.applications).toHaveLength(1)
+  expect(ui.byId('account-join-reapply')).not.toBeNull()
 })

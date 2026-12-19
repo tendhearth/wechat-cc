@@ -31,12 +31,15 @@ function Waiting({ session, join }: { session: AccountSession; join: PhoneJoinCl
   const latest = useRef(pairing)
   latest.current = pairing
   const [now, setNow] = useState(Date.now)
-  const computer = accountState.computers?.find(p => p.computerId === computerId)
-  const requested = computer && pairing.canPair(computer.computerId) && !pairing.computers.some(p => p.daemonId === computerId)
+  // 从「继续连接」进来时没有路由参数。重新申请仍要找回原电脑，核对目录和本机配对。
+  const targetId = computerId ?? (state.phase === 'error' ? state.computerId : undefined)
+  const computer = accountState.computers?.find(p => p.computerId === targetId)
+  const requested = computer && pairing.canPair(computer.computerId) && !pairing.computers.some(p => p.daemonId === targetId)
     ? { ...computer, phoneName: Platform.OS === 'ios' ? 'Tendhearth · iPhone' : 'Tendhearth · Android' }
     : undefined
   const request = useRef(requested)
   request.current = requested
+  const entry = useRef<{ signal: AbortSignal; computerId?: string } | null>(null)
   const handled = useRef(state)
 
   useEffect(() => {
@@ -58,7 +61,14 @@ function Waiting({ session, join }: { session: AccountSession; join: PhoneJoinCl
     }
     const listener = AppState.addEventListener('change', update)
     setNow(Date.now())
-    void join.enter(request.current, AppState.currentState === 'active')
+    // 返回本页只恢复已有申请，拒绝或过期后等用户明确点「重新申请」。
+    const active = AppState.currentState === 'active'
+    if (entry.current?.signal === account.signal && entry.current.computerId === computerId) {
+      void join.setForeground(active)
+    } else {
+      entry.current = { signal: account.signal, computerId }
+      void join.enter(computerId ? request.current : undefined, active)
+    }
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => {
       listener.remove()
@@ -79,6 +89,8 @@ function Waiting({ session, join }: { session: AccountSession; join: PhoneJoinCl
 
   const remaining = state.phase === 'pending' ? Math.max(0, state.expiresAt - Math.floor(now / 1000)) : 0
   const resumable = state.phase === 'error' && ['offline', 'storage', 'limited', 'identity'].includes(state.problem)
+  const reapply = state.phase === 'error' && state.computerId === targetId &&
+    ['expired', 'denied', 'gone', 'cancelled'].includes(state.problem) && requested
 
   return <SafeAreaView style={{ flex: 1, justifyContent: 'center', backgroundColor: c.paper, padding: space.xl, gap: space.m }}>
     <Txt role="item" content="user">{state.phase === 'idle' ? computer?.name : state.label}</Txt>
@@ -90,6 +102,8 @@ function Waiting({ session, join }: { session: AccountSession; join: PhoneJoinCl
       <Txt role="meta" tone="inkSoft">{t(lang, 'join.remaining', { time: `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}` })}</Txt>
       <Txt role="meta" tone="inkSoft" testID="account-join-wechat">{t(lang, 'join.wechat', { code: state.code })}</Txt>
     </> : null}
+    {reapply ? <Button kind="primary" testID="account-join-reapply" label={t(lang, 'join.reapply')}
+      onPress={() => void join.enter(reapply)} /> : null}
     {resumable ? <Button kind="primary" label={t(lang, 'common.retry')} onPress={() => void join.enter(request.current)} /> : null}
     {state.phase === 'opening' || state.phase === 'pending' || state.phase === 'saving' || resumable
       ? <Button kind="secondary" label={t(lang, 'common.cancel')} onPress={() => void join.cancel()} />

@@ -16,12 +16,15 @@ export function makeAccountFixture(fixture: AccountFixture, directory?: () => re
   const origin = resolveAccountOrigin('http://127.0.0.1', true)
   const accountId = 'u_example'
   const computerId = fixture === 'account-join-waiting' ? JOIN_FIXTURE_COMPUTER : 'r' + 'a'.repeat(26)
-  const refreshToken = 'r'.repeat(43)
+  let refreshToken = 'r'.repeat(43)
   const loginCode = 'ABCD-EFGH'
   const deleteCode = 'JKLM-NPQR'
   const time = Math.floor(Date.now() / 1000)
-  const payload = b64uEncode(new TextEncoder().encode(JSON.stringify({ sub: accountId, exp: time + 900 })))
-  const token = 'header.' + payload + '.signature'
+  const issueToken = () => {
+    const payload = { sub: accountId, exp: Math.floor(Date.now() / 1000) + 900 }
+    return 'header.' + b64uEncode(new TextEncoder().encode(JSON.stringify(payload))) + '.signature'
+  }
+  let token = issueToken()
   const reauthToken = 't'.repeat(43)
   let reauthBrowserOpened = false
   let reauth = false
@@ -51,7 +54,14 @@ export function makeAccountFixture(fixture: AccountFixture, directory?: () => re
             ? json({ account_id: accountId, deletion_token: reauthToken, expires_in: 300 })
             : json({ access_token: token, refresh_token: refreshToken, token_type: 'Bearer', expires_in: 900 })
           : json({ error: 'authorization_pending' }, 400)
-      case '/v1/token/refresh': return json({ error: 'invalid_grant' }, 400)
+      case '/v1/token/refresh':
+        // 核对码过期后重新申请时，会先续期登录。
+        if (fixture !== 'account-join-waiting' || JSON.parse(String(request.body)).refresh_token !== refreshToken) {
+          return json({ error: 'invalid_grant' }, 400)
+        }
+        token = issueToken()
+        refreshToken = refreshToken.startsWith('r') ? 's'.repeat(43) : 'r'.repeat(43)
+        return json({ access_token: token, refresh_token: refreshToken, token_type: 'Bearer', expires_in: 900 })
       case '/v1/me':
         if (deleted) return json({ error: 'unauthorized' }, 401)
         if (request.method === 'DELETE') {
