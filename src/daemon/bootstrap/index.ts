@@ -117,6 +117,7 @@ async function bootCore(b: BootBase, parts: { knowledge: Bootstrap['knowledge'];
   const { registry, defaultProviderId, codexBinary, codexVersionCheck, providerNotes: baseProviderNotes, providerProbes, stopProviderProbes, reprobeProvider, refreshInstalledProvider } = await registerProviders({
     log: deps.log, networkGate: deps.networkGate,
     stateDir: deps.stateDir,
+    handOnly: deps.handOnly,
     db: deps.db,
     ilink: deps.ilink,
     agentProviderKind: deps.agentProviderKind,

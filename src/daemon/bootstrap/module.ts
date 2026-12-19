@@ -95,7 +95,7 @@ export function bootstrapDependencies(f: Foundation, ctx: ModuleCtx): BootstrapD
       if(!service)throw Error('entry_not_wired')
       return service.matterPlanPreview(input as Parameters<WorkbenchService['matterPlanPreview']>[0],{chatId,provider})
     },
-    stateDir, db, loadProjects: () => f.projects.load(), networkGate: guardRt.gate,
+    stateDir, handOnly: f.handOnly, db, loadProjects: () => f.projects.load(), networkGate: guardRt.gate,
     ilink: { ...pick(wxSend, 'sendMessage', 'sendFile'), ...pick(wxPerm, 'askUser', 'resolvePermission'), companion: wxCompanion },
     // CC 开口那道门在 wired 里才造;bootstrap 里的社交通知比它早接线、晚发 ⇒ 现取。
     speech: () => wired()?.speech ?? null,
