@@ -2,10 +2,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { makeFollowedProjectMemory } from '../../adapters/store/followed-project-memory'
 import { makeKeptLocal } from '../../adapters/store/kept-local'
 import { makeMatterLog } from '../../adapters/store/matter-log'
 import { makeMatterStore } from '../../adapters/store/matters-store'
 import { makeOwnComputers } from '../../adapters/store/own-computers'
+import { saveCompanionConfig } from '../../lib/companion-config'
+import { makeThreadsStore } from '../../lib/threads-store'
 import { createYiHand } from '../../app/yi-hand'
 import { createYiHub } from '../../app/yi-hub'
 import type { Bootstrap } from '../../daemon/bootstrap'
@@ -140,4 +143,32 @@ it('只留在这台的项目:话、停下的通知、权限请求都不出去', 
   expect(all.filter(m => !m.archived)).toHaveLength(1)
   expect(new Set(all.map(m => m.title))).toEqual(new Set(['open']))
   expect(brain.push).not.toHaveBeenCalled()
+})
+
+it('我的电脑项目近况回流:微信定下的事,笔记本开 Claude 和 Codex 都知道;断线读缓存;撤销后重连清缓存', async () => {
+  const { brain, desk, project, conn } = await pair(true)
+  saveCompanionConfig(brain.stateDir, { default_chat_id: 'owner' } as never)
+  const threads = makeThreadsStore(brain.db)
+  const tid = await threads.create({ chatId: 'owner', title: 'garden', aliases: [], summary: '', facets: [], tags: [], private: false, episodes: [] })
+  await threads.addEntry({ threadId: tid, kind: 'decision', line: '定了:先种番茄' })
+
+  const r1 = await desk.routes.projectMemory({ source: 'claude', session_id: 'c1', cwd: project })
+  expect(r1.context).toContain('先种番茄')
+  const r2 = await desk.routes.projectMemory({ source: 'codex', session_id: 'c2', cwd: project })
+  expect(r2.context).toContain('先种番茄')
+
+  // 断线后离线再开:仍从本地只读缓存拿到
+  conn.close()
+  const r3 = await desk.routes.projectMemory({ source: 'claude', session_id: 'c3', cwd: project })
+  expect(r3).toMatchObject({ reason: 'cache', context: expect.stringContaining('先种番茄') })
+
+  // 帮手电脑:家里拒绝,拿不到近况
+  const helper = await pair(false)
+  saveCompanionConfig(helper.brain.stateDir, { default_chat_id: 'owner' } as never)
+  const ht = makeThreadsStore(helper.brain.db)
+  const htid = await ht.create({ chatId: 'owner', title: 'garden', aliases: [], summary: '', facets: [], tags: [], private: false, episodes: [] })
+  await ht.addEntry({ threadId: htid, kind: 'decision', line: '帮手不该看到' })
+  const r4 = await helper.desk.routes.projectMemory({ source: 'claude', session_id: 'h1', cwd: helper.project })
+  expect(r4).toEqual({ context: '', reason: 'not_own' })
+  expect(makeFollowedProjectMemory(helper.desk.db).listRecent(10)).toEqual([])
 })

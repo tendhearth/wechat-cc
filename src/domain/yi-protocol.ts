@@ -10,8 +10,8 @@
  */
 import { AUTH_CODE } from '../lib/auth-failure'
 import {
-  CliEventRequest, CliPermissionPoll, CliPermissionRequest, CliSyncRequest,
-  type CliEventRequestT, type CliPermissionPollT, type CliPermissionRequestT, type CliSyncRequestT,
+  CliEventRequest, CliPermissionPoll, CliPermissionRequest, CliProjectContextRequest, CliSyncRequest,
+  type CliEventRequestT, type CliPermissionPollT, type CliPermissionRequestT, type CliProjectContextRequestT, type CliSyncRequestT,
 } from '@wechat-cc/protocol/desktop-api'
 
 // 和 A2A 一样，带 hash 是轮询，不带是登记。只让原有字段出这台电脑。
@@ -28,6 +28,10 @@ export function buildCliPermission(id: number, handId: string, params: YiCliPerm
 
 export function buildCliSync(id: number, handId: string, params: CliSyncRequestT): string {
   return buildRequest(id, 'cli/sync', { ...CliSyncRequest.parse(params), agent_id: handId })
+}
+
+export function buildCliProjectMemory(id: number, handId: string, params: CliProjectContextRequestT): string {
+  return buildRequest(id, 'cli/project-memory', { ...CliProjectContextRequest.parse(params), agent_id: handId })
 }
 
 export type YiParsed =

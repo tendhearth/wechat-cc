@@ -30,14 +30,14 @@
  *    the outbox is empty.
  */
 import {
-  buildRequest, buildResponse, buildNotification, buildCliEvent, buildCliPermission, buildCliSync, classifyYiErrorReason, parseAckTaskIds, parseMessage,
+  buildRequest, buildResponse, buildNotification, buildCliEvent, buildCliPermission, buildCliProjectMemory, buildCliSync, classifyYiErrorReason, parseAckTaskIds, parseMessage,
   type YiCliPermission,
   type YiErrorKind, type YiOutboxItem, type YiPlatform, type YiProgressEvent, type YiSeatDescriptor,
 } from '../domain/yi-protocol'
 import type { ExecResult } from '../ports/a2a'
 import type { YiOutboxStore } from '../ports/yi-outbox'
 import type { YiDispatch } from './yi-hub'
-import type { CliEventRequestT, CliSyncRequestT } from '@wechat-cc/protocol/desktop-api'
+import type { CliEventRequestT, CliProjectContextRequestT, CliSyncRequestT } from '@wechat-cc/protocol/desktop-api'
 
 /** Default cap on one result's `response` / `reason`, in UTF-16 chars. */
 export const MAX_YI_RESPONSE_CHARS = 200_000
@@ -111,6 +111,8 @@ export interface YiCliClient {
   permission(params: YiCliPermission, timeoutMs: number): Promise<unknown>
   /** 把这台电脑上的会话送回家。老主脑不认这个请求,不回话 ⇒ 到时回 null,别的终端消息照转。 */
   sync(params: CliSyncRequestT, timeoutMs: number): Promise<unknown>
+  /** 向家里要这个项目的近况。老主脑不认这个请求,不回话 ⇒ 到时回 null,别的终端消息照转。 */
+  projectMemory?(params: CliProjectContextRequestT, timeoutMs: number): Promise<unknown>
 }
 
 export interface YiHand {
@@ -178,6 +180,7 @@ export function createYiHand(deps: YiHandDeps): YiHand {
     },
     permission: (params, timeoutMs) => ask(id => buildCliPermission(id, deps.handId, params), timeoutMs),
     sync: (params, timeoutMs) => ask(id => buildCliSync(id, deps.handId, params), timeoutMs),
+    projectMemory: (params, timeoutMs) => ask(id => buildCliProjectMemory(id, deps.handId, params), timeoutMs),
   }
   async function ask(build: (id: number) => string, timeoutMs: number): Promise<unknown> {
     const send = outbound

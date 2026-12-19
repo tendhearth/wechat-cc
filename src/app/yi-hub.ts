@@ -72,6 +72,8 @@ export interface YiCliHandlers {
   onPermission(handId: string, params: unknown): Promise<unknown>
   /** 主人自己另一台电脑上的会话。收不收由处理的那一头按家里的登记定。 */
   onSync?(handId: string, params: unknown): Promise<unknown>
+  /** 主人自己另一台电脑向家里要项目近况。只给「我的电脑」,帮手一律拒绝。 */
+  onProjectMemory?(handId: string, params: unknown): Promise<unknown>
 }
 
 export interface YiHub {
@@ -304,15 +306,16 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
     onMessage(handId, raw, relaySend) {
       const msg = parseMessage(raw)
       if ((msg.kind === 'notification' && msg.method === 'cli/event') ||
-          (msg.kind === 'request' && (msg.method === 'cli/permission' || msg.method === 'cli/sync'))) {
+          (msg.kind === 'request' && (msg.method === 'cli/permission' || msg.method === 'cli/sync' || msg.method === 'cli/project-memory'))) {
         // 只有加密流才传来自己的发送口。身份取自这条流，旧连接的答复也不能串到新连接。
         if (!relaySend || hands.get(handId)?.send !== relaySend) return
         if (msg.kind === 'notification') {
           void cli?.onEvent(handId, msg.params).catch(() => { /* 通知失败就丢掉 */ })
-        } else if (msg.method === 'cli/sync') {
+        } else if (msg.method === 'cli/sync' || msg.method === 'cli/project-memory') {
           // 回的是结果不是错误:-32601 会让手把整条连接的终端转发都关掉。
           const reply = (result: unknown) => { if (hands.get(handId)?.send === relaySend) relaySend(buildResponse(msg.id, result)) }
-          void (cli?.onSync?.(handId, msg.params) ?? Promise.resolve({ ok: false, error: 'unavailable' }))
+          const handler = msg.method === 'cli/sync' ? cli?.onSync : cli?.onProjectMemory
+          void (handler?.(handId, msg.params) ?? Promise.resolve({ ok: false, error: 'unavailable' }))
             .then(reply, () => reply({ ok: false, error: 'failed' }))
         } else if (!cli) {
           relaySend(buildError(msg.id, -32601, '没有这个方法'))
