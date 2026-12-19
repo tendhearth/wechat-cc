@@ -1,6 +1,7 @@
 import { Window, type HTMLButtonElement } from 'happy-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mountAccountSetting } from './account-setting.js'
+import type { LinkResult } from './phone-connect.js'
 import type { AccountAction, AccountStatus } from '@wechat-cc/protocol/desktop-api'
 
 let window: Window
@@ -22,7 +23,7 @@ function setup(initial: AccountStatus, language = 'zh-CN') {
   const host = window.document.createElement('section')
   let status = initial
   let visible = true
-  const call = vi.fn(async (_method: string, path: string): Promise<AccountAction | AccountStatus> => {
+  const call = vi.fn(async (_method: string, path: string, _body?: unknown): Promise<AccountAction | AccountStatus | LinkResult> => {
     switch (path.split('?')[0]) {
       case '/v1/account/login': status = pending; break
       case '/v1/account/login/cancel':
@@ -97,6 +98,73 @@ it('polls pending progress and stops polling after the drawer closes', async () 
   close()
   await vi.advanceTimersByTimeAsync(6000)
   expect(call).toHaveBeenCalledTimes(count)
+})
+
+it('仅加入后且手机连接关闭时提示', async () => {
+  const { host, refresh, setStatus, call } = setup({ state: 'signed_out' })
+  const off = { ...signedIn, remoteEnabled: false }
+  const hint = '手机要靠它找到这台电脑。'
+  for (const status of [{ state: 'signed_out' }, pending, { ...off, joined: false }, { ...off, joining: true },
+    signedIn, { ...signedIn, remoteEnabled: true }] as const) {
+    setStatus(status)
+    await refresh()
+    expect(host.textContent).not.toContain(hint)
+    expect(host.querySelector('[data-account-action="phone"]')).toBeNull()
+  }
+  setStatus(off)
+  await vi.advanceTimersByTimeAsync(5000)
+  const button = host.querySelector('[data-account-action="phone"]')
+  expect(button?.textContent).toBe('打开')
+  expect(button?.closest('.drawer-row')?.textContent).toContain(hint)
+  setStatus({ ...signedIn, remoteEnabled: true })
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(host.textContent).not.toContain(hint)
+  expect(call.mock.calls.every(([method, path]) => method === 'GET' && path === '/v1/account')).toBe(true)
+})
+
+it('点击才开通，重启时收起提示', async () => {
+  const { host, refresh, click, call, setStatus } = setup({ ...signedIn, remoteEnabled: false })
+  await refresh()
+  expect(call).toHaveBeenCalledExactlyOnceWith('GET', '/v1/account')
+  call.mockResolvedValueOnce({ ok: false, state: 'relay_not_configured' })
+    .mockResolvedValueOnce({ ok: false, state: 'starting' })
+  await click('phone')
+  expect(call.mock.calls.slice(1)).toEqual([
+    ['POST', '/v1/phone/link', { enable_remote: true }],
+    ['POST', '/v1/phone/enable-relay'],
+  ])
+  expect(host.textContent).not.toContain('手机要靠它找到这台电脑。')
+  expect(host.querySelector('[data-account-action="phone"]')).toBeNull()
+  expect(host.textContent).toContain('这台电脑已加入')
+  expect(host.textContent).toContain('CC 会重启一下')
+
+  call.mockRejectedValueOnce(new Error('restarting'))
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(host.textContent).toContain('CC 会重启一下')
+  expect(host.textContent).not.toContain('暂时读不到账号状态')
+  setStatus({ ...signedIn, remoteEnabled: true })
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(host.textContent).toContain('这台电脑已加入')
+  expect(host.textContent).not.toContain('CC 会重启一下')
+  expect(host.textContent).not.toContain('手机要靠它找到这台电脑。')
+  expect(call.mock.calls.slice(3)).toEqual([['GET', '/v1/account'], ['GET', '/v1/account']])
+})
+
+it('未打开可重试，就绪后收起提示', async () => {
+  const { host, refresh, click, call } = setup({ ...signedIn, remoteEnabled: false })
+  await refresh()
+  call.mockResolvedValueOnce({ ok: false, state: 'no_owner' })
+  await click('phone')
+  expect(host.textContent).toContain('先用微信扫码登录')
+  expect(host.textContent).toContain('手机要靠它找到这台电脑。')
+  call.mockResolvedValueOnce({ ok: true, state: 'ready', url: 'https://example.test/pset/', expires_at: 1_800_000_000_000 })
+  await click('phone')
+  expect(call.mock.calls.slice(1)).toEqual([
+    ['POST', '/v1/phone/link', { enable_remote: true }],
+    ['POST', '/v1/phone/link', { enable_remote: true }],
+  ])
+  expect(host.textContent).not.toContain('先用微信扫码登录')
+  expect(host.textContent).not.toContain('手机要靠它找到这台电脑。')
 })
 
 it('shows the email and join retry, then lets the operator sign out', async () => {

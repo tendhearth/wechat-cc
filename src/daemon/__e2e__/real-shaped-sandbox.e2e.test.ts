@@ -448,7 +448,7 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
       verificationUri: d.internet.baseUrl + '/activate?code=' + FAKE_USER_CODE } })
     try {
       await expect.poll(async () => (await desktop('GET', '/v1/account')).body, { timeout: 5000 }).toEqual({
-        state: 'signed_in', joined: true, email: FAKE_ACCOUNT_EMAIL,
+        state: 'signed_in', joined: true, email: FAKE_ACCOUNT_EMAIL, remoteEnabled: true,
       })
       expect(d.internet.hits('/v1/device/token')).toBe(1)
       expect(d.internet.hits('/v1/computers/join')).toBe(1)

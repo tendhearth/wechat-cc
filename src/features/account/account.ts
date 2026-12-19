@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import z from 'zod'
 import type { AccountAction, AccountStatus } from '@wechat-cc/protocol/desktop-api'
 import type { JoinedAccount, JoinedBinding } from '../../ports/joined-account'
+import { isPhoneRemoteEnabled, loadAgentConfig } from '../../lib/agent-config'
 import { readJsonFile } from '../../lib/read-json-file'
 import { writeJsonAtomic } from '../../lib/json-file'
 import { accountClient, AccountServiceError, accountEmail, resolveAccountOrigin } from './client'
@@ -125,6 +126,7 @@ export function makeAccount(d: {
     if (flow?.pending) return flow.pending
     const failure = error ? { error } : {}
     if (session) return { state: 'signed_in', email: session.email, joined: session.joined,
+      ...(session.joined ? { remoteEnabled: isPhoneRemoteEnabled(loadAgentConfig(d.stateDir)) } : {}),
       ...(joining ? { joining: true } as const : {}), ...failure }
     return { state: reauth ? 'reauth_required' : 'signed_out', ...failure }
   }
