@@ -1,0 +1,27 @@
+appId: com.tendhearth.app
+---
+- runFlow: subflows/_start.yaml
+- openLink: "tendhearth://dev-e2e?op=account-join-single"
+- runFlow: subflows/_open-link-guard.yaml
+- extendedWaitUntil:
+    visible:
+      id: dev-e2e-account-ready
+    timeout: 10000
+- tapOn:
+    id: dev-e2e-account-ready
+- tapOn:
+    id: welcome-account
+- runFlow: subflows/_account-browser-login.yaml
+# 登录后应自动向唯一的电脑申请连接，无需点选电脑。
+- extendedWaitUntil:
+    visible:
+      id: account-join-code
+    timeout: 10000
+- assertVisible: "Mac mini"
+- assertVisible:
+    id: account-join-code
+    text: "PAB2CD"
+- assertVisible:
+    id: account-join-wechat
+    text: '也可以在微信里给 CC 发「允许 PAB2CD」。|Or send “允许 PAB2CD” to CC in WeChat\.'
+- takeScreenshot: account-welcome

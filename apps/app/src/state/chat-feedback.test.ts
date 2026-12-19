@@ -71,14 +71,19 @@ describe('native chat feedback', () => {
       expect(route.keychainDelete).not.toHaveBeenCalled()
     } finally { vi.unstubAllGlobals() }
   })
-  it('acknowledges the offline account fixture before returning from its test deep link', async () => {
-    route.params = { op: 'account-empty' }
+  it.each([
+    ['account-empty', '/settings'],
+    ['account-join-waiting', '/settings'],
+    ['account-join-single', '/welcome'],
+  ])('acknowledges %s before returning from its test deep link to %s', async (op, destination) => {
+    route.params = { op }
     vi.stubGlobal('__DEV__', false)
     try {
       await act(() => root.render(withLang('en', createElement(DevE2E)))); await flush()
       expect(route.dismissTo).not.toHaveBeenCalled()
+      expect(byId('dev-e2e-account-ready')).not.toBeNull()
       await click('dev-e2e-account-ready')
-      expect(route.dismissTo).toHaveBeenCalledExactlyOnceWith('/settings')
+      expect(route.dismissTo).toHaveBeenCalledExactlyOnceWith(destination)
       expect(route.keychainRead).not.toHaveBeenCalled()
       expect(route.keychainWrite).not.toHaveBeenCalled()
       expect(route.keychainDelete).not.toHaveBeenCalled()

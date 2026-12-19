@@ -169,6 +169,13 @@ test('a snapshot with an unknown flow never boots a simulator', async () => {
   expect(calls).toEqual([])
 })
 
+test.each(['account-welcome', 'account-empty'])('%s requires an account-enabled build before boot', async flow => {
+  await writeFile(join(root, 'project/apps/app/.maestro', flow + '.yaml'), '')
+  context.request.flow = flow
+  await expect(runApp(context)).rejects.toThrow('appAccountEnabled')
+  expect(calls).toEqual([])
+})
+
 test('an App snapshot is required and paths cannot escape the lab', async () => {
   await expect(runApp({ ...context, config: {} })).rejects.toThrow('APP_BLOCKED')
   await expect(runApp({ ...context, config: { appRoot: '/' } })).rejects.toThrow('outside lab')

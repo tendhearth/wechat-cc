@@ -6,16 +6,20 @@ import { JOIN_FIXTURE_COMPUTER, offlineWaitingSocket } from './join-fixture'
 import { makeJoinStorage } from './join-storage'
 import { AccountSession } from './session'
 
-export type AccountFixture = 'account-list' | 'account-empty' | 'account-relogin' | 'account-join-waiting' | 'account-delete'
+const accountFixtures = [
+  'account-list', 'account-empty', 'account-relogin', 'account-join-waiting', 'account-join-single', 'account-delete',
+] as const
+export type AccountFixture = typeof accountFixtures[number]
 
 export function accountFixture(op: unknown): AccountFixture | undefined {
-  if (op === 'account-list' || op === 'account-empty' || op === 'account-relogin' || op === 'account-join-waiting' || op === 'account-delete') return op
+  return accountFixtures.find(fixture => fixture === op)
 }
 
 export function makeAccountFixture(fixture: AccountFixture, directory?: () => readonly Computer[]): AccountSurface {
   const origin = resolveAccountOrigin('http://127.0.0.1', true)
   const accountId = 'u_example'
-  const computerId = fixture === 'account-join-waiting' ? JOIN_FIXTURE_COMPUTER : 'r' + 'a'.repeat(26)
+  const withJoin = fixture === 'account-join-waiting' || fixture === 'account-join-single'
+  const computerId = withJoin ? JOIN_FIXTURE_COMPUTER : 'r' + 'a'.repeat(26)
   let refreshToken = 'r'.repeat(43)
   const loginCode = 'ABCD-EFGH'
   const deleteCode = 'JKLM-NPQR'
@@ -56,7 +60,7 @@ export function makeAccountFixture(fixture: AccountFixture, directory?: () => re
           : json({ error: 'authorization_pending' }, 400)
       case '/v1/token/refresh':
         // 核对码过期后重新申请时，会先续期登录。
-        if (fixture !== 'account-join-waiting' || JSON.parse(String(request.body)).refresh_token !== refreshToken) {
+        if (!withJoin || JSON.parse(String(request.body)).refresh_token !== refreshToken) {
           return json({ error: 'invalid_grant' }, 400)
         }
         token = issueToken()
@@ -76,7 +80,7 @@ export function makeAccountFixture(fixture: AccountFixture, directory?: () => re
         return json({ id: accountId, email: 'owner@example.test' })
       case '/v1/computers': return json({ computers: directory?.() ?? (fixture === 'account-empty' ? [] : [
         { computerId, name: 'Mac mini', added_at: time, last_seen_at: time },
-        // 等待页的 Maestro 流程覆盖手选电脑，单台自动连接由 AccountPath 覆盖。
+        // 两台电脑保留手选流程，欢迎页用单台触发自动申请。
         ...(fixture === 'account-join-waiting' ? [{ computerId: 'r' + 'b'.repeat(26), name: 'Studio', added_at: time, last_seen_at: time }] : []),
       ]) })
       case '/v1/logout':
@@ -91,7 +95,7 @@ export function makeAccountFixture(fixture: AccountFixture, directory?: () => re
     deleteItemAsync: async () => { stored = null },
   }, {})
   let joinStored: string | null = null
-  const join = fixture === 'account-join-waiting' ? new PhoneJoinClient({
+  const join = withJoin ? new PhoneJoinClient({
     relayOrigin: 'wss://offline.example.test', open: offlineWaitingSocket, authenticate: async () => 'unknown',
     storage: makeJoinStorage({
       getItemAsync: async () => joinStored,
