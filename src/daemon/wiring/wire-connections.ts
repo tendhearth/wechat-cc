@@ -22,6 +22,10 @@ import { ownerModeProvider, resolveOwnerSessionKey } from './owner-session-key'
 export interface WireConnectionsDeps {
   stateDir: string
   handOnly: boolean
+  /** 某台配对过的中继手当前是不是「这是我用的电脑」。缺省 ⇒ 不附 `own` 字段。 */
+  isOwnComputer?: (handId: string) => boolean
+  /** 手侧读到的家里桌面主入口状态（仅 hand daemon 使用）。 */
+  homeEntry?: () => import('@wechat-cc/protocol').ConnectionsT['homeEntry']
   /** 「完全磁盘访问」读到的结果;缺省去问系统(只在 macOS)。测试从这里给定值,不碰真实系统状态。 */
   fullDiskAccess?: () => boolean | null
   boot: Bootstrap
@@ -59,9 +63,10 @@ const read = cacheConnections(() => buildConnections({
   knowledge: () => ({ enabled: (loadAgentConfig(stateDir) as { knowledge_enabled?: boolean }).knowledge_enabled === true, built: !!boot.knowledge, latestAt: boot.knowledge?.store.latestMessageAtMs() ?? null, syncedAt: boot.knowledge?.store.lastSyncAtMs() ?? null }),
   computer: () => ({ label: computerName ??= localComputerName(), since: startedAt, version: APP_VERSION }),
   detailLimit: 3,
-  // PAI 多机(2026-12):配对过的中继手跟在本机后面。只给 id / 名字 / 在不在线 —— 令牌不出这里。
+  // PAI 多机(2026-12):配对过的中继手跟在本机后面。只给 id / 名字 / 在不在线 / 是否我的电脑 —— 令牌不出这里。
   extraComputers: () => configuredYiHandRecords(loadAgentConfig(stateDir)).map(h => ({
     id: `hand:${h.id}`, label: h.name, online: boot.yiHub?.isConnected(h.id) ?? false, since: null, version: null,
+    ...(d.isOwnComputer ? { own: d.isOwnComputer(h.id) } : {}),
   })),
   ...(d.workbench ? { workbench: d.workbench.connectionsRead } : {}),
   // 「CC 现在怎么样」(2026-10-06):现有信号拼成四态能力表(capabilities.ts);任何一路读不到就当没有,不让整张卡挂掉。
@@ -119,9 +124,10 @@ return () => {
   const sameTarget = brain && active && brain.handId === active.handId && brain.authToken === active.authToken &&
     brain.url === active.url && brain.relay?.hubDaemonId === active.relay?.hubDaemonId && brain.relay?.relayUrl === active.relay?.relayUrl
   const homeConnection = sameTarget && boot.homeConnection ? boot.homeConnection() : 'unknown'
+  const entry = d.homeEntry?.()
   return {
     ...snapshot, brain: { provider, name: boot.registry.namesOf(provider).name, model },
-    ...(isConfiguredHand(cfg) ? { homeConnection } : {}),
+    ...(isConfiguredHand(cfg) ? { homeConnection, ...(entry ? { homeEntry: entry } : {}) } : {}),
   }
 }
 }

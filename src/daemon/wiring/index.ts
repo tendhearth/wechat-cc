@@ -158,6 +158,7 @@ export interface WiredDeps {
   settingsPanelLink: () => Promise<string | null>
   /** 「CC 的连接」快照(缓存 10 s);main.ts setConnections 到 internal-api。 */
   connections: () => import('../connections').ConnectionsSnapshot
+  setOwnComputer?: import('./wire-own-computers').OwnComputerControls['setOwn']
   /** 桌面「连接手机」;main.ts setPhoneConnect 到 internal-api。 */
   phoneConnect: import('../../features/phone').PhoneConnectDep
   /** 手机 app 原生推送出口(pipeline-deps 造);main.ts 接给终端会话推送。 */
@@ -213,7 +214,7 @@ export function wireMain(opts: WireMainOpts): WiredDeps {
     log: (tag, line) => opts.log(tag, line),
   })
   // pipeline-deps 先造:App 那条路(companionApp)在它里面,伙伴的 tick 要用。buildTickBodies 构造时只是闭包。
-  const { appPush, companionApp, proactive, speech, pipelineDeps, companionConverse, petTurn, settingsPanelLink, mattersService, roster, places, memoryNightly, recaps, stopMatterActivity, stopPhone, connections, phoneConnect, phoneJoin } = buildPipelineDeps(opts, opts.late)
+  const { appPush, companionApp, proactive, speech, pipelineDeps, companionConverse, petTurn, settingsPanelLink, mattersService, roster, places, memoryNightly, recaps, stopMatterActivity, stopPhone, connections, setOwnComputer, phoneConnect, phoneJoin } = buildPipelineDeps(opts, opts.late)
   const ticks = buildTickBodies({
     ...opts,
     proactive,
@@ -239,6 +240,7 @@ export function wireMain(opts: WireMainOpts): WiredDeps {
     petTurn,
     settingsPanelLink,
     connections,
+    ...(setOwnComputer ? { setOwnComputer } : {}),
     phoneConnect,
     mattersService,
     roster,

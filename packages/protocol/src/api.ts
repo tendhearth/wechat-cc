@@ -577,6 +577,8 @@ export const Connections = z.object({
   brain: z.object({ provider: z.string(), name: z.string(), model: z.string().nullable() }).optional(),
   // 手到家里电脑的连接。旧后台缺省时，手上按 unknown 画。
   homeConnection: z.enum(['connected', 'disconnected', 'unknown']).optional(),
+  // 手上的桌面主入口状态（第 3 步）：ready = 这台是「我的电脑」且主脑支持桌面入口；not_own = 帮手电脑；unsupported = 主脑版本较旧；disconnected = 没连上。
+  homeEntry: z.enum(['ready', 'not_own', 'unsupported', 'disconnected', 'unknown']).optional(),
   subscriptionUsage: z.array(z.object({
     providerId: z.enum(['claude', 'codex']),
     displayName: z.string(),
@@ -585,7 +587,7 @@ export const Connections = z.object({
   generatedAt: z.number(), sources: z.array(ConnectionSource),
   // 插件快照还没出来 ⇒ daemon 真的还在启动。可选:老 daemon 不带(手机当不知道是否在启动)。
   starting: z.boolean().optional(),
-  computers: z.array(z.object({ id: z.string(), label: z.string(), online: z.boolean(), since: z.number().nullable(), version: z.string().nullable() })),
+  computers: z.array(z.object({ id: z.string(), label: z.string(), online: z.boolean(), since: z.number().nullable(), version: z.string().nullable(), own: z.boolean().optional() })),
   recent: z.array(z.object({ matterId: z.string(), title: z.string(), phase: z.string(), at: z.number() })),
   outputs: z.array(z.object({ matterId: z.string(), name: z.string(), mime: z.string(), at: z.number() })),
   // 「CC 现在怎么样」(2026-10-06):各项能力四态 + 原因码 + 人话 + 至多一个动作。可选:老 daemon 不带。

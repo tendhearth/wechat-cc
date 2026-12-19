@@ -75,8 +75,8 @@ export function createYiWsServer(opts: YiWsServerOpts): YiWsServer {
                     try { ws.send(out) } catch { /* closed */ }
                   }
                   ws.data.send = send
-                  opts.hub.attach(p.handId, send)
-                  ws.send(buildResponse(msg.id, { sessionId: `s_${p.handId}` }))
+                  opts.hub.attach(p.handId, send, () => { try { ws.close() } catch { /* closed */ } })
+                  ws.send(buildResponse(msg.id, { sessionId: `s_${p.handId}`, desk: true }))
                   // v3: capabilities / seats / platform + replay of results the
                   // hand finished while disconnected (absent fields from a v2 hand
                   // are simply absent).
@@ -92,7 +92,7 @@ export function createYiWsServer(opts: YiWsServerOpts): YiWsServer {
               return
             }
             if (!stillAuthorized(ws.data.handId, ws.data.token ?? '')) { try { ws.close() } catch { /* closed */ } return }
-            opts.hub.onMessage(ws.data.handId, typeof raw === 'string' ? raw : Buffer.from(raw).toString('utf8'))
+            opts.hub.onMessage(ws.data.handId, typeof raw === 'string' ? raw : Buffer.from(raw).toString('utf8'), ws.data.send)
           },
           close(ws) {
             if (ws.data.handshakeTimer) { clearTimeout(ws.data.handshakeTimer); ws.data.handshakeTimer = undefined }

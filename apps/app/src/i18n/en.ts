@@ -736,6 +736,8 @@ const en = {
   'links.computerOnlineNow': 'Online',
   'links.computerLastKnownOnline': 'Online when last reached',
   'links.computerOffline': 'Offline',
+  'links.ownComputer': 'This is my computer',
+  'links.ownComputerOfflineNotice': 'This computer is offline; its local cache will clear next time it reconnects',
   'links.demoComputer': 'Demo computer',
   'links.demoComputerDetail': 'Example',
   'links.recent': 'Recently',

@@ -30,6 +30,7 @@ import { makeEventsStore } from '../events/store'
 import { hasLlmKey } from '../llm-keys'
 import { configuredYiHandRecords } from '../bootstrap/wire-yi'
 import { mintRelayHandInvite, revokeHand } from '../../cli/hand-pairing'
+import type { OwnComputerControls } from './wire-own-computers'
 import { makePaiSkillsProgress } from './pai-skills-progress'
 
 export interface WireSettingsPanelDeps {
@@ -56,6 +57,7 @@ export interface WireSettingsPanelDeps {
     chat: ReturnType<typeof makePhoneChat> | null
     hubHa?: import('../hub-ha').HubHaRuntime
     continuity?: import('../../features/continuity').ContinuityService
+    ownComputers?: OwnComputerControls
   }
 }
 
@@ -248,6 +250,7 @@ return makeSettingsPanel({
           name: r.name,
           online: live?.connected ?? (boot.yiHub?.isConnected(r.id) ?? false),
           ...(live?.reconnecting ? { reconnecting: true } : {}),
+          ...(d.phone.ownComputers ? { own: d.phone.ownComputers.isActive(r.id) } : {}),
           capabilities: live?.capabilities ?? [],
           seats: live?.seats ?? [],
         }
@@ -278,6 +281,7 @@ return makeSettingsPanel({
       revokeHand(stateDir, id)
       return { ok: true }
     },
+    ...(d.phone.ownComputers ? { setOwnComputer: (id: string, active: boolean) => d.phone.ownComputers!.setOwn(id, active) } : {}),
     // 只在家做(面板在 apply 处理器里挡 _via=tunnel):铺到 ~/.agents/skills 与 ~/.claude/skills,不是我们铺的同名目录不动。
     syncSkillsVault: () => paiSkills.syncSkillsVault(),
   },

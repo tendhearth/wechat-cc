@@ -25,11 +25,15 @@ export function nowStatusLine(daemon, presence, situation, needsYou = 0) {
   return { cls: /** @type {'ok'} */ ('ok'), text, ...(issuesOnly ? { panelText: '' } : {}) }
 }
 
-/** @param {HTMLElement} banner @param {boolean} hand @param {import('@wechat-cc/protocol').ConnectionsT['homeConnection']} connection */
-export function renderHandBanner(banner, hand, connection) {
+/** @param {HTMLElement} banner @param {boolean} hand @param {import('@wechat-cc/protocol').ConnectionsT['homeConnection']} connection @param {import('@wechat-cc/protocol').ConnectionsT['homeEntry']} [homeEntry] */
+export function renderHandBanner(banner, hand, connection, homeEntry) {
   banner.hidden = !hand
   if (!hand) return
-  const text = connection === 'connected' ? '连着家里的电脑' : connection === 'disconnected' ? '现在连不上家里的电脑' : '家里的电脑'
+  const text = homeEntry === 'not_own' ? '未设为我的电脑'
+    : homeEntry === 'unsupported' ? '家里版本较旧'
+    : connection === 'connected' ? '连着家里的电脑'
+    : connection === 'disconnected' ? '现在连不上家里的电脑'
+    : '家里的电脑'
   const label = banner.querySelector('.hand-home')
   if (label && label.textContent !== text) label.textContent = text
   banner.setAttribute('aria-label', `这台是 CC 的手，${text}`)

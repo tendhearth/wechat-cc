@@ -48,5 +48,19 @@ export function connectionsRoutes(deps: InternalApiDeps): RouteTable {
         return { status: 200, body: subscriptionUsage.length ? { ...base, subscriptionUsage } : base }
       } catch { return { status: 503, body: { error: 'unavailable' } } }
     },
+    'POST /v1/hands/own': async (_q, body, caller) => {
+      // 只认本机桌面 operator 与家里配对过的手机设备；链接令牌、聊天会话、以及手本身一律拒。
+      if (!caller || caller.sessionKey === 'hand' || (caller.origin !== 'operator' && caller.origin !== 'device')) {
+        return { status: 403, body: { error: 'forbidden' } }
+      }
+      const b = body as { id?: unknown; active?: unknown } | undefined
+      if (!b || typeof b.id !== 'string' || !b.id.trim() || typeof b.active !== 'boolean') {
+        return { status: 400, body: { error: 'invalid_body' } }
+      }
+      if (!deps.setOwnComputer) return { status: 503, body: { error: 'not_wired' } }
+      const r = deps.setOwnComputer(b.id.trim(), b.active)
+      if (!r.ok) return { status: r.error === 'unknown_hand' ? 404 : 400, body: { ok: false, error: r.error } }
+      return { status: 200, body: { ok: true, id: r.id, active: r.active, online: r.online } }
+    },
   }
 }
