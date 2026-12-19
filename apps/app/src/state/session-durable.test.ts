@@ -88,6 +88,21 @@ describe('real Session + credential store + durable journal transitions', () => 
     f.failLoad(false); await act(async () => { session.retryLoad(); await new Promise(r => setTimeout(r,0)) }); await act(async () => { await new Promise(r => setTimeout(r,0)) })
     expect(session.ready).toBe(true); expect(session.pairing).toEqual(A); expect(matterInputState.all()[0]).toMatchObject({ requestId: row.requestId, rawText: row.rawText, status: 'uncertain' })
   })
+  it('「电脑不认这台手机」(明文 auth_failed,没法验真)不删配对和没发出去的原文;冷启动后照样在,再连一次', async () => {
+    const f = fixture(), row = await seed(f), root = await mount(f)
+    await act(() => session.dropStoredPairing(session.pairing, session.pairingEpoch))
+    expect(f.deleted).not.toContain(PAIRING_KEY); expect(push.clear).not.toHaveBeenCalled()
+    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+    expect(f.deleted).not.toContain(PAIRING_KEY)
+    await coldClose(root); await mount(f)
+    expect(session.pairing).toEqual(A); expect(matterInputState.all()[0]).toMatchObject({ requestId: row.requestId, rawText: row.rawText })
+  })
+  it('几台电脑时:一台说不认,也不从列表里删它', async () => {
+    const f = fixture(), multi = makeComputerPairings(f.ss), other = testPairing('c')
+    await multi.save(other); await multi.select(A.daemonId); await mount(f, multi)
+    await act(async () => { session.dropStoredPairing(session.pairing, session.pairingEpoch); await new Promise(r => setTimeout(r, 0)) })
+    expect((await multi.load()).computers.map(c => c.daemonId).sort()).toEqual([A.daemonId, other.daemonId].sort())
+  })
   it('old A revocation after B credential bytes were written cannot delete B; B survives a cold reopen', async () => {
     const f = fixture(); await seed(f); const root = await mount(f)
     const capturedA = session.pairing, epochA = session.pairingEpoch, reached = gate(), release = gate()
