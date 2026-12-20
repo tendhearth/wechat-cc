@@ -155,10 +155,10 @@ Google Workspace 地址被回收再分配时，签名的 `hd` 无法区分前后
 - [x] R2 设备授权先显示短码对应的目标设备名，再要求确认。R3 发码和重发均经 Turnstile。R7 短码依赖原发码页面的挑战 ID，保留现有限制。
 - [x] D 步更新 App 隐私说明、设置文案与守卫。
 - [x] App 内删号已接入单用途重认证凭据,删号时撤销 Apple 授权(#1160)。R4 的刷新结果不明时，客户端仍需要重新登录来恢复会话。
-- [ ] 核对或上传 production 独立 secrets，按上面的变量表核对启用项。给 production D1 应用全部迁移，部署 production Worker，核对自定义域名、JWKS、Turnstile、Resend 和真实 OAuth 回调。先核对已有回执，避免重复部署。
+- [x] 核对或上传 production 独立 secrets，按上面的变量表核对启用项。给 production D1 应用全部迁移，部署 production Worker，核对自定义域名、JWKS、Turnstile、Resend 和真实 OAuth 回调。(2026-12-20:随机三把由 `generate-secrets` 生成;服务商四把从部署机钥匙串 `tendhearth-account-*` 与 Sign in with Apple 的 p8 写入;GitHub 令牌补了 D1 Write;0001–0008 已应用,版本 ddd4c4d4,`/login` 200、JWKS 1 把。Turnstile、Resend 和真实登录随真机验收。)
 - [ ] 生产中继 12-14 已更新到 `a73cd056`(#1216,含 `/v2/join`)。确认当前在线 daemon 能声明加入能力并完成端到端加入。核对 APNs 和生产中继监控。
-- [ ] 将 Google Web OAuth 发布给生产用户，核对生产回调。核对 Apple Web Services ID、原生 Sign in with Apple 能力与签名描述文件。
-- [ ] 将通知扩展 App ID `com.tendhearth.app.notify` 加入 `group.com.tendhearth.app`，刷新描述文件并检查签名产物的 entitlements。
+- [x] 将 Google Web OAuth 发布给生产用户，核对生产回调。核对 Apple Web Services ID、原生 Sign in with Apple 能力与签名描述文件。(2026-12-20:Google 后台 In production、External;两个环境的 Google 与 Apple 回调都被接受,对照的未登记回调 Apple 回 403;`com.tendhearth.app` 有 Sign in with Apple。Xcode 托管的描述文件在出包时重新生成。)
+- [ ] 将通知扩展 App ID `com.tendhearth.app.notify` 加入 `group.com.tendhearth.app`，刷新描述文件并检查签名产物的 entitlements。(2026-12-20 主人已在开发者后台勾上 App Groups;签名产物的 entitlements 待 build 10 核对。)
 - [x] 删号请求(主人 2026-12-19 定):主人处理;写信删号只受理从账号邮箱发来的请求;30 天内答复并完成删除。隐私页中英文已写明,送审说明照此填。R4 服务端另要求十分钟内直接登录才可在 App 内删号。
-- [ ] 随 D 步发布中英文隐私页。用 `TENDHEARTH_ACCOUNT_ENABLED=1` 构建 TestFlight 验收包，再按发布安排开放桌面开关。
+- [ ] 随 D 步发布中英文隐私页。用 `TENDHEARTH_ACCOUNT_ENABLED=1` 构建 TestFlight 验收包，再按发布安排开放桌面开关。(2026-12-20:隐私页已发布到 `cc.tendhearth.com/privacy/`,tendhearth-pages 版本 6540c157;TestFlight build 10 在出。)
 - [ ] 真机验收。跑 Apple、Google、邮箱三种登录和重新登录。升级时验证旧扫码配对，退出或删号后验证旧配对与单独撤销。分别从桌面、已配对手机、主人微信允许新手机，并核对拒绝、过期及断线恢复。连接两台电脑，切换后验证会话和通知归属。用生产 APNs 检查通知扩展在后台解密，点普通通知和加入审批通知都进入正确的电脑。最后再用关闭开关的构建验扫码。

@@ -13,7 +13,7 @@
     },
     "ios": {
       "bundleIdentifier": "com.tendhearth.app",
-      "buildNumber": "9",
+      "buildNumber": "10",
       "usesAppleSignIn": true,
       "config": { "usesNonExemptEncryption": false }
     },
