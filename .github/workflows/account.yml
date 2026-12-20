@@ -110,8 +110,9 @@ jobs:
         if: env.ACTION == 'deploy' || env.ACTION == 'rollback'
         run: |
           for i in 1 2 3 4 5 6; do
-            keys=$(curl -fsS --max-time 15 "https://$HOST/.well-known/jwks.json" | bun -e 'try { console.log(JSON.parse(await Bun.stdin.text()).keys.length) } catch { console.log(0) }')
-            login=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "https://$HOST/login")
+            # 第一次部署时自定义域名刚建,头几轮可能解析不到;curl 失败不能让 bash -e 跳出重试
+            keys=$( (curl -fsS --max-time 15 "https://$HOST/.well-known/jwks.json" || true) | bun -e 'try { console.log(JSON.parse(await Bun.stdin.text()).keys.length) } catch { console.log(0) }')
+            login=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "https://$HOST/login" || true)
             echo "jwks keys=$keys login=$login"
             if [ "${keys:-0}" -ge 1 ] && [ "$login" = 200 ]; then exit 0; fi
             sleep 10
