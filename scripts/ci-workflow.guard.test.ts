@@ -479,4 +479,30 @@ describe('account.yml —— 账号服务的部署通道', () => {
     expect(writers[0]!.run).not.toMatch(/cat "\$f"|echo .*\$f|::set-output/)
     for (const name of ['JWT_SIGNING_KEYS', 'EMAIL_CODE_SECRET', 'TURNSTILE_SECRET', 'GOOGLE_CLIENT_SECRET', 'APPLE_PRIVATE_KEY', 'APPLE_TOKEN_ENCRYPTION_KEY', 'RESEND_API_KEY']) expect(run).toContain(name)
   })
+  // 2026-12-20 production 第一次部署:自定义域名刚建,GitHub 机器第一轮解析不到(curl 退出 6),
+  // `bash -e` 下 login=$(curl …) 直接把脚本带走,重试循环一轮没跑,服务好好的却报红。
+  it('Health 在 bash -e 下真跑:第一轮域名还解析不到,也要等到下一轮', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'account-health-guard-'))
+    try {
+      const bash = process.platform === 'win32'
+        ? join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe')
+        : 'bash'
+      const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-c', `
+curl() {
+  case "$*" in
+    *jwks*) if [ -f second ]; then echo '{"keys":[{}]}'; else return 6; fi ;;
+    *login*) if [ -f second ]; then printf 200; else printf 000; touch second; return 6; fi ;;
+    *) return 2 ;;
+  esac
+}
+bun() { input=$(cat); case "$input" in *keys*) echo 1 ;; *) echo 0 ;; esac; }
+sleep() { :; }
+${step('Health').run}`], { cwd: dir, encoding: 'utf8', env: { ...process.env, HOST: 'account.example.test' } })
+      expect(result.error).toBeUndefined()
+      expect(result.status, result.stdout + result.stderr).toBe(0)
+      expect(result.stdout).toContain('jwks keys=1 login=200')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
