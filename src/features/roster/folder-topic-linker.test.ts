@@ -6,7 +6,7 @@ import { makePlaceMerges } from '../../adapters/store/place-merges'
 import { makeFolderTopics, topicRoot } from '../../adapters/store/folder-topics'
 import { virtualIdentity } from '../../domain/remote-project'
 import { placeKey } from './places-reader'
-import { makeFolderTopicLinker } from './folder-topic-linker'
+import { linkerRoots, makeFolderTopicLinker } from './folder-topic-linker'
 
 const RANU = '/.cc-computers/repo/github.com/me/ranu'
 
@@ -110,12 +110,24 @@ describe('挂账:能确定的文件夹挂到话题上', () => {
     expect(f.folderTopics.list().map(l => l.root)).toEqual([RANU])
   })
 
-  it('「地方」里没存过的文件夹(只有指纹)先不挂:没有撤销编号的账不记', async () => {
+  it('「地方」里没存过的文件夹(会话都结束了的那种)也挂上;places unlink 以后不再挂', async () => {
     const f = await setup([{ title: 'ranu' }], [])
     const linker = makeFolderTopicLinker({ db: f.db, owner: () => 'owner', folderTopics: f.folderTopics, merges: f.merges,
       roots: () => [RANU], now: () => 100 })
+    expect(await linker.run()).toEqual({ linked: 1, merged: 0 })
+    expect(f.folderTopics.list().map(l => l.root)).toEqual([RANU])
+    expect(f.merges.unlinkFolder(RANU, 200)).toBe(true)
     expect(await linker.run()).toEqual({ linked: 0, merged: 0 })
     expect(f.folderTopics.list()).toEqual([])
+    expect(f.merges.unlinkFolder(RANU, 300)).toBe(false)
+  })
+
+  it('places unlink 一个已经并进话题行的文件夹 ⇒ 文件夹行回来,话题行空了就没了', async () => {
+    const f = await setup([{ title: 'ranu' }])
+    await f.linker().run()
+    expect(f.merges.unlinkFolder(RANU, 200)).toBe(true)
+    expect(f.places.list().map(r => r.root)).toEqual([RANU])
+    expect(await f.linker().run()).toEqual({ linked: 0, merged: 0 })
   })
 
   it('话题合掉以后:旧话题行并进存活的那行,会话跟过去;存活的再设私人 ⇒ 两个文件夹都回来', async () => {
@@ -130,6 +142,14 @@ describe('挂账:能确定的文件夹挂到话题上', () => {
     await f.linker().run()
     expect(f.places.list().map(r => r.root).sort()).toEqual([RANU, SHOU].sort())
     expect(f.folderTopics.list()).toEqual([])
+  })
+
+  it('挂账看的文件夹:地方里存着的、指纹、事项里手送来的虚拟根(不含 /-/ 和话题根)', async () => {
+    const f = await setup([], ['/w/local'])
+    f.db.query("INSERT INTO project_fingerprints (folder_id, root, hand_id, seen_at) VALUES ('aaaaaaaaaaaa', '/.cc-computers/at/mbp/aaaaaaaaaaaa/z', 'mbp', 1)").run()
+    for (const [id, path] of [['m1', RANU], ['m2', '/.cc-computers/at/mbp/-/xgz'], ['m3', '/Users/x/elsewhere']] as const)
+      f.db.query("INSERT INTO matters (id, kind, title, state, project_path, created_at, updated_at) VALUES (?, 'task', 't', 'working', ?, 1, 1)").run(id, path)
+    expect(linkerRoots(f.db).sort()).toEqual(['/.cc-computers/at/mbp/aaaaaaaaaaaa/z', RANU, '/w/local'].sort())
   })
 })
 

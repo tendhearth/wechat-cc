@@ -18,4 +18,22 @@ describe('wechat-cc places links', () => {
     await runCommand(placesCmd, { rawArgs: ['links', '--json'] })
     expect(JSON.parse(out.join(''))).toEqual({ ok: true, links: [{ root: '/w/ranu', topicId: 't1', title: '随身手帐', how: 'auto' }] })
   })
+
+  it('places unlink <文件夹>:摘下来、以后不再挂;没挂着 ⇒ 退出码 1', async () => {
+    const db = openWechatDb(STATE_DIR)
+    makeFolderTopics(db).link({ root: '/w/x', topicId: 't9', title: '个人', private: false, how: 'auto', at: 1 })
+    db.close()
+    const out: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((line: string) => { out.push(line) })
+    await runCommand(placesCmd, { rawArgs: ['unlink', '/w/x', '--json'] })
+    expect(JSON.parse(out.pop()!)).toEqual({ ok: true, root: '/w/x' })
+    const check = openWechatDb(STATE_DIR)
+    expect(makeFolderTopics(check).list().some(l => l.root === '/w/x')).toBe(false)
+    expect(makeFolderTopics(check).refused('/w/x', 't9')).toBe(true)
+    check.close()
+    await runCommand(placesCmd, { rawArgs: ['unlink', '/w/x', '--json'] })
+    expect(JSON.parse(out.pop()!)).toEqual({ ok: false, root: '/w/x' })
+    process.exitCode = 0
+  })
 })
+

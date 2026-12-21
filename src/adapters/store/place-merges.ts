@@ -35,12 +35,16 @@ export interface PlaceMerges {
   list(): PlaceMergeT[]
   /** 钩子先到时建的 /.cc-computers/at/<手>/-/<名字> 行:同一台、同名的带哈希的根正好一个 ⇒ 并过去。 */
   adoptUnlabeled(now: number): PlaceMergeT[]
+  /** 一个 /-/ 根(不管存没存过)该归到的那个带哈希的根:同一台、同名、正好一个、主人没撤销过这一对;否则 null。 */
+  unlabeledTarget(root: string): string | null
   /** 把存着的 fromRoot 那一行并进 intoRoot;没存这一行 ⇒ null。 */
   mergeInto(fromRoot: string, intoRoot: string, reason: Exclude<PlaceMergeReason, 'legacy'>, now: number): PlaceMergeT | null
   /** 没撤销的合并:from_root → 一路跟到底的 into_root。读「地方」时,被合过的根先换过去。 */
   active(): Map<string, string>
   /** 撤销一次合并:旧的那行照原样放回,新的那行恢复合并前的样子。没有这一条或已经撤销过 ⇒ false。 */
   undo(id: number, now: number): boolean
+  /** 把一个文件夹从它挂的话题上摘下来(places unlink):并进话题行的那次合并撤掉,这一对记下不再挂。没挂着 ⇒ false。 */
+  unlinkFolder(root: string, now: number): boolean
 }
 
 const VIRTUAL = '/.cc-computers/'
@@ -112,6 +116,17 @@ export function makePlaceMerges(db: Db, keyOf: (root: string) => string): PlaceM
     list() {
       return db.query<MergeRow, []>('SELECT * FROM place_merges ORDER BY id').all().map(toMerge)
     },
+    unlabeledTarget(root) {
+      const m = /^\/\.cc-computers\/at\/([^/]+)\/-\/([^/]+)$/.exec(root)
+      if (!m) return null
+      const [, hand, name] = m
+      const roots = db.query<{ root: string }, [string, string]>(
+        "SELECT DISTINCT root FROM project_fingerprints WHERE hand_id = ? AND root LIKE '/.cc-computers/at/' || ? || '/%' AND root NOT LIKE '%/-/%'")
+        .all(hand!, hand!).map(r => r.root).filter(r => r.split('/').pop() === name)
+      if (roots.length !== 1) return null
+      const undone = db.query<{ one: number }, [string, string]>('SELECT 1 AS one FROM place_merges WHERE from_root = ? AND into_root = ? AND undone_at IS NOT NULL').get(root, roots[0]!)
+      return undone ? null : roots[0]!
+    },
     adoptUnlabeled(now) {
       const bare = /^\/\.cc-computers\/at\/([^/]+)\/-\/([^/]+)$/
       const rows = db.query<PlaceRow, []>(`SELECT key, root, name, position, hidden, seen_at FROM places
@@ -149,6 +164,18 @@ export function makePlaceMerges(db: Db, keyOf: (root: string) => string): PlaceM
         if (at !== from) out.set(from, at)
       }
       return out
+    },
+    unlinkFolder(root, now) {
+      const folderTopics = makeFolderTopics(db)
+      const link = folderTopics.list().find(l => l.root === root)
+      if (!link) return false
+      db.transaction(() => {
+        const ids = db.query<{ id: number }, [string]>("SELECT id FROM place_merges WHERE from_root = ? AND reason = 'topic' AND undone_at IS NULL").all(root)
+        for (const { id } of ids) this.undo(id, now)
+        folderTopics.refuse(root, link.topicId, now)
+        folderTopics.unlink(root)
+      })()
+      return true
     },
     undo(id, now) {
       const m = db.query<MergeRow, [number]>('SELECT * FROM place_merges WHERE id = ? AND undone_at IS NULL').get(id)

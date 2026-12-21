@@ -9,7 +9,7 @@ import { configuredOwnerChatId } from '../companion/resolve-admin'
 import { makeFolderTopics } from '../../adapters/store/folder-topics'
 import { makePlaceMerges } from '../../adapters/store/place-merges'
 import { virtualIdentity } from '../../domain/remote-project'
-import { makeFolderTopicLinker, placeKey } from '../../features/roster'
+import { linkerRoots, makeFolderTopicLinker, placeKey } from '../../features/roster'
 import { projectIdentity } from '../../features/terminal'
 
 export const PLACES_LINK_MS = 10 * 60_000
@@ -24,7 +24,7 @@ export function placesLinkerModule(f: Pick<Foundation, 'db' | 'stateDir'>): Daem
         owner: () => configuredOwnerChatId(f.stateDir),
         folderTopics: makeFolderTopics(f.db),
         merges: makePlaceMerges(f.db, placeKey),
-        roots: () => f.db.query<{ root: string }, []>('SELECT root FROM places UNION SELECT root FROM project_fingerprints').all().map(r => r.root),
+        roots: () => linkerRoots(f.db),
         identify: async p => virtualIdentity(p) ?? projectIdentity(p),
         log: line => log('PLACES', line),
       })
