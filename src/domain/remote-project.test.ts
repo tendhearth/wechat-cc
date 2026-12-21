@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeRemote, originUrl, parseVirtualProject, virtualProjectPath } from './remote-project'
+import { normalizeRemote, originUrl, parseVirtualProject, virtualIdentity, virtualProjectPath } from './remote-project'
 
 describe('normalizeRemote', () => {
   it.each([
@@ -46,4 +46,12 @@ describe('virtual project path', () => {
 it('reads only the origin section', () => {
   expect(originUrl('[remote "fork"]\n url = a\n[remote "origin"]\n\turl = git@h:o/r.git\n[branch "x"]\n url = b\n')).toBe('git@h:o/r.git')
   expect(originUrl('[core]\n bare = false\n')).toBeNull()
+})
+
+describe('virtualIdentity', () => {
+  it('虚拟根 ⇒ 名字和仓库;本机路径 ⇒ null', () => {
+    expect(virtualIdentity('/.cc-computers/repo/github.com/me/ranu')).toEqual({ key: 'virtual:/.cc-computers/repo/github.com/me/ranu', roots: ['/.cc-computers/repo/github.com/me/ranu'], names: ['ranu'], repo: 'github.com/me/ranu' })
+    expect(virtualIdentity('/.cc-computers/at/mbp/aaaaaaaaaaaa/z')).toEqual({ key: 'virtual:/.cc-computers/at/mbp/aaaaaaaaaaaa/z', roots: ['/.cc-computers/at/mbp/aaaaaaaaaaaa/z'], names: ['z'] })
+    expect(virtualIdentity('/Users/x')).toBeNull()
+  })
 })
