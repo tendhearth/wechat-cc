@@ -118,6 +118,7 @@ export function makePlaceMerges(db: Db, keyOf: (root: string) => string): PlaceM
         WHERE root LIKE '/.cc-computers/at/%/-/%' ORDER BY position, key`).all()
       const candidates = db.query<{ root: string }, [string, string]>(
         "SELECT DISTINCT root FROM project_fingerprints WHERE hand_id = ? AND root LIKE '/.cc-computers/at/' || ? || '/%' AND root NOT LIKE '%/-/%'")
+      const undoneBefore = db.query<{ one: number }, [string, string]>('SELECT 1 AS one FROM place_merges WHERE from_root = ? AND into_root = ? AND undone_at IS NOT NULL')
       const done: PlaceMergeT[] = []
       db.transaction(() => {
         for (const row of rows) {
@@ -125,7 +126,7 @@ export function makePlaceMerges(db: Db, keyOf: (root: string) => string): PlaceM
           if (!m) continue
           const [, hand, name] = m
           const roots = candidates.all(hand!, hand!).map(r => r.root).filter(r => r.split('/').pop() === name)
-          if (roots.length !== 1) continue
+          if (roots.length !== 1 || undoneBefore.get(row.root, roots[0]!)) continue  // 主人撤销过这一对 ⇒ 不再合
           done.push(merge(row, roots[0]!, now, 'unlabeled'))
         }
       })()

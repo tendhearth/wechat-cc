@@ -109,5 +109,27 @@ describe('挂账:能确定的文件夹挂到话题上', () => {
     expect(await linker.run()).toEqual({ linked: 1, merged: 1 })
     expect(f.folderTopics.list().map(l => l.root)).toEqual([RANU])
   })
+
+  it('「地方」里没存过的文件夹(只有指纹)先不挂:没有撤销编号的账不记', async () => {
+    const f = await setup([{ title: 'ranu' }], [])
+    const linker = makeFolderTopicLinker({ db: f.db, owner: () => 'owner', folderTopics: f.folderTopics, merges: f.merges,
+      roots: () => [RANU], now: () => 100 })
+    expect(await linker.run()).toEqual({ linked: 0, merged: 0 })
+    expect(f.folderTopics.list()).toEqual([])
+  })
+
+  it('话题合掉以后:旧话题行并进存活的那行,会话跟过去;存活的再设私人 ⇒ 两个文件夹都回来', async () => {
+    const SHOU = '/w/手帐'
+    const f = await setup([{ title: 'ranu' }, { title: '手帐' }], [RANU, SHOU])
+    await f.linker().run()
+    expect(await f.threads.merge('owner', f.ids[0]!, f.ids[1]!)).toBe(true)
+    await f.linker().run()
+    expect(f.places.list().map(r => r.root)).toEqual([topicRoot(f.ids[1]!)])
+    expect(f.merges.active().get(RANU)).toBe(topicRoot(f.ids[1]!))
+    await f.threads.update(f.ids[1]!, { private: true })
+    await f.linker().run()
+    expect(f.places.list().map(r => r.root).sort()).toEqual([RANU, SHOU].sort())
+    expect(f.folderTopics.list()).toEqual([])
+  })
 })
 

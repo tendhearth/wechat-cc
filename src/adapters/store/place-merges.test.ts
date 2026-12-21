@@ -155,4 +155,17 @@ describe('place-merges(v132):旧大脑留下的「地方」并进手送来的那
     expect(merges.adoptUnlabeled(10)).toEqual([])
     expect(places.list()).toHaveLength(1)
   })
+
+  it('/-/ 合并撤销过 ⇒ 下一次不再自动合回', () => {
+    const { places, merges, add } = setup()
+    const tagged = '/.cc-computers/at/mbp/aaaaaaaaaaaa/x'
+    add('/.cc-computers/at/mbp/-/x', 5)
+    add(tagged, 3)
+    merges.noteFingerprint(tagged, 'aaaaaaaaaaaa', 'mbp', 1)
+    const [m] = merges.adoptUnlabeled(10)
+    merges.undo(m!.id, 20)
+    expect(merges.adoptUnlabeled(30)).toEqual([])
+    expect(places.list()).toHaveLength(2)
+  })
 })
+

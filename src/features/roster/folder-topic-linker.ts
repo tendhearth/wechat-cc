@@ -53,8 +53,10 @@ export function makeFolderTopicLinker(deps: FolderTopicLinkerDeps) {
         const threads = makeThreadsStore(deps.db, { filterSources: true })
         const all = await threads.list(owner)
         const byId = new Map(all.map(t => [t.id, t]))
-        const survivor = (id: string) => deps.db.query<{ surviving_id: string }, [string, string]>(
-          'SELECT surviving_id FROM topic_merge_aliases WHERE chat_id = ? AND old_id = ?').get(owner, id)?.surviving_id
+        const aliasOf = deps.db.query<{ surviving_id: string }, [string, string]>('SELECT surviving_id FROM topic_merge_aliases WHERE chat_id = ? AND old_id = ?')
+        const survivor = (id: string) => { let at = id; for (let hops = 0; hops < 16; hops++) { const next = aliasOf.get(owner, at)?.surviving_id; if (!next) break; at = next } return at === id ? undefined : at }
+        // 这个文件夹现在并进哪个话题行(撤销时按这一条撤)
+        const topicMergesFrom = (root: string) => deps.merges.list().filter(m => !m.undoneAt && m.reason === 'topic' && m.fromRoot === root)
         const existing = deps.folderTopics.list()
         const linkedRoots = new Set(existing.map(l => l.root))
         const candidates = all.filter(t => !t.private && t.status !== 'done')
@@ -70,23 +72,29 @@ export function makeFolderTopicLinker(deps: FolderTopicLinkerDeps) {
           fresh.push({ root, topicId: t.id, title: t.title, private: false, how: 'auto', at: now })
         }
         return deps.db.transaction(() => {
+          // 话题被合掉:文件夹从旧话题行撤出来,改挂存活的话题(下面再并进它那一行);旧话题行空了由撤销删掉
           for (const l of existing) {
             if (byId.has(l.topicId)) continue
             const to = survivor(l.topicId)
-            if (to && byId.has(to)) deps.folderTopics.repoint(l.topicId, to)
-            else deps.folderTopics.unlink(l.root)
+            for (const m of topicMergesFrom(l.root)) deps.merges.undo(m.id, now)
+            deps.folderTopics.unlink(l.root)
+            if (to && byId.has(to)) deps.folderTopics.link({ ...l, topicId: to, title: byId.get(to)!.title, at: now })
           }
           for (const t of all) deps.folderTopics.retitle(t.id, t.title, t.private)
-          for (const l of fresh) deps.folderTopics.link(l)
           // 后来设成私人的话题:并进去的文件夹行拆回来(撤销会记下这一对,不再挂)
           for (const l of deps.folderTopics.list().filter(l => l.private)) {
-            const into = topicRoot(l.topicId)
-            for (const m of deps.merges.list()) if (!m.undoneAt && m.reason === 'topic' && m.intoRoot === into && m.fromRoot === l.root) deps.merges.undo(m.id, now)
+            for (const m of topicMergesFrom(l.root)) deps.merges.undo(m.id, now)
             deps.folderTopics.unlink(l.root)
           }
-          let merged = 0
+          let merged = 0, linked = 0
           for (const l of deps.folderTopics.list()) if (deps.merges.mergeInto(l.root, topicRoot(l.topicId), 'topic', now)) merged++
-          return { linked: fresh.length, merged }
+          // 新挂的账必须真的并上了一行(有撤销编号);「地方」里还没存过这个文件夹 ⇒ 这次不挂,等它存进来
+          for (const l of fresh) {
+            deps.folderTopics.link(l)
+            if (deps.merges.mergeInto(l.root, topicRoot(l.topicId), 'topic', now)) { merged++; linked++ }
+            else deps.folderTopics.unlink(l.root)
+          }
+          return { linked, merged }
         })()
       } catch (err) {
         deps.log?.(`folder-topic link failed: ${err instanceof Error ? err.message : String(err)}`)

@@ -1,3 +1,4 @@
+import { TOPIC_ROOT } from '../../adapters/store/folder-topics'
 import type { PlaceMapItemT, PlaceT, RosterItemT } from '@wechat-cc/protocol'
 import type { Db } from '../../lib/db'
 import { allowedTopicEntryIds, localTopicContext, readableTopicMetadata } from '../../lib/topic-provenance'
@@ -60,7 +61,9 @@ export async function placeMapEntries(
   `).all(owner)
   let rows = readEntries()
   let chatTopic: string | null = null
-  if (rows.some(row => !row.matterId && row.source === 'chat')) {
+  // 话题行(/.cc-topics/<话题>,只有公开挂账才会出现):微信里聊出来的条目就是这个话题的
+  if (root.startsWith(TOPIC_ROOT)) chatTopic = root.slice(TOPIC_ROOT.length)
+  else if (rows.some(row => !row.matterId && row.source === 'chat')) {
     const topics = readTopics().map(t => ({
       ...t, aliases: JSON.parse(t.aliases) as string[], tags: [], lastActive: '', entries: [],
     }))

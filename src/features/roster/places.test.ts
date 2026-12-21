@@ -176,6 +176,33 @@ describe('地方:读', () => {
     expect(reader.read('operator').places.map(p => p.name)).toEqual(['随身手帐'])
   })
 
+  it('存着的话题行,话题已经没有公开挂账(比如设成私人)⇒ 不上正面,不露话题名', () => {
+    const db = openTestDb()
+    const store = makePlacesStore(db), folderTopics = makeFolderTopics(db)
+    store.add([{ key: placeKey(topicRoot('t1')), root: topicRoot('t1'), name: '个人关系', position: 0, hidden: false }], 1)
+    folderTopics.link({ root: '/w/x', topicId: 't1', title: '个人关系', private: true, how: 'auto', at: 1 })
+    const reader = makePlacesReader({
+      roster: { matters: { list: () => [m('aaaa0001', { projectPath: '/w/x' })], get: () => null }, terminals: () => [], seen: () => null, now: () => NOW },
+      store, folderTopics, root: p => p ?? null, repoOf: () => null,
+    })
+    expect(reader.read('operator').places.map(p => p.name)).toEqual(['x'])
+  })
+
+  it('挂进话题以后,Claude 临时目录里的会话还对得回来', () => {
+    const db = openTestDb()
+    const store = makePlacesStore(db), folderTopics = makeFolderTopics(db), merges = makePlaceMerges(db, placeKey)
+    store.add([{ key: placeKey('/w/1in8b'), root: '/w/1in8b', name: '1in8b', position: 0, hidden: false }], 1)
+    folderTopics.link({ root: '/w/1in8b', topicId: 't1', title: 'lifelot', private: false, how: 'auto', at: 1 })
+    merges.mergeInto('/w/1in8b', topicRoot('t1'), 'topic', 2)
+    const term = { session_id: 's1', code: 's1', source: 'claude', status: 'running', project: '/private/tmp/claude-501/-w-1in8b/sess/scratchpad', last_summary: '在查', last_event_at: NOW, pending: null }
+    const reader = makePlacesReader({
+      roster: { matters: { list: () => [], get: () => null }, terminals: () => [term] as never, seen: () => null, now: () => NOW },
+      store, merges, folderTopics, localExists: () => true, repoOf: () => null,
+      root: p => (p ? (p.startsWith('/private/tmp/claude-') ? `claude-scratch:${p.split('/')[4]}` : p) : null),
+    })
+    expect(reader.read('operator').places.map(p => [p.name, p.sessionIds])).toEqual([['lifelot', ['s1']]])
+  })
+
   it('Claude Code 临时目录里的会话:对回编码相同的已知项目;对不上的不成行', () => {
     const term = (id: string, project: string) => ({ session_id: id, code: id, source: 'claude', status: 'running', project, last_summary: '在查', last_event_at: NOW, pending: null })
     const { reader } = setup([m('gggg0001', { projectPath: '/w/1in8b' })], [
