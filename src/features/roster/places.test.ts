@@ -128,6 +128,22 @@ describe('地方:读', () => {
     expect(merged).toHaveBeenCalledTimes(1)
   })
 
+  it('合并以后才来的会话也进同一行(/-/ 的事项还挂在旧根上)', () => {
+    const db = openTestDb()
+    const store = makePlacesStore(db)
+    const merges = makePlaceMerges(db, placeKey)
+    const bare = '/.cc-computers/at/mbp/-/x', tagged = '/.cc-computers/at/mbp/aaaaaaaaaaaa/x'
+    store.add([{ key: placeKey(bare), root: bare, name: 'x', position: 0, hidden: false }], 1)
+    noteProjectFingerprint(db, tagged, 'aaaaaaaaaaaa', 'mbp', 1)
+    const reader = makePlacesReader({
+      roster: { matters: { list: () => [m('aaaa0001', { projectPath: bare }), m('aaaa0002', { projectPath: tagged })], get: () => null },
+        terminals: () => [], seen: () => null, now: () => NOW },
+      store, merges, localExists: () => false, root: p => p ?? null, repoOf: () => null,
+    })
+    const out = reader.read('operator')
+    expect(out.places.map(p => [p.name, [...p.matterIds].sort()])).toEqual([['x', ['aaaa0001', 'aaaa0002']]])
+  })
+
   it('Claude Code 临时目录里的会话:对回编码相同的已知项目;对不上的不成行', () => {
     const term = (id: string, project: string) => ({ session_id: id, code: id, source: 'claude', status: 'running', project, last_summary: '在查', last_event_at: NOW, pending: null })
     const { reader } = setup([m('gggg0001', { projectPath: '/w/1in8b' })], [

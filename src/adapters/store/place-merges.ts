@@ -33,6 +33,8 @@ export interface PlaceMerges {
   /** 把能确定的旧「地方」并进新的那一行;返回这一次合了哪些。 */
   adoptLegacy(opts: { localExists: (path: string) => boolean; now: number }): PlaceMergeT[]
   list(): PlaceMergeT[]
+  /** 钩子先到时建的 /.cc-computers/at/<手>/-/<名字> 行:同一台、同名的带哈希的根正好一个 ⇒ 并过去。 */
+  adoptUnlabeled(now: number): PlaceMergeT[]
   /** 把存着的 fromRoot 那一行并进 intoRoot;没存这一行 ⇒ null。 */
   mergeInto(fromRoot: string, intoRoot: string, reason: Exclude<PlaceMergeReason, 'legacy'>, now: number): PlaceMergeT | null
   /** 没撤销的合并:from_root → 一路跟到底的 into_root。读「地方」时,被合过的根先换过去。 */
@@ -109,6 +111,25 @@ export function makePlaceMerges(db: Db, keyOf: (root: string) => string): PlaceM
     },
     list() {
       return db.query<MergeRow, []>('SELECT * FROM place_merges ORDER BY id').all().map(toMerge)
+    },
+    adoptUnlabeled(now) {
+      const bare = /^\/\.cc-computers\/at\/([^/]+)\/-\/([^/]+)$/
+      const rows = db.query<PlaceRow, []>(`SELECT key, root, name, position, hidden, seen_at FROM places
+        WHERE root LIKE '/.cc-computers/at/%/-/%' ORDER BY position, key`).all()
+      const candidates = db.query<{ root: string }, [string, string]>(
+        "SELECT DISTINCT root FROM project_fingerprints WHERE hand_id = ? AND root LIKE '/.cc-computers/at/' || ? || '/%' AND root NOT LIKE '%/-/%'")
+      const done: PlaceMergeT[] = []
+      db.transaction(() => {
+        for (const row of rows) {
+          const m = bare.exec(row.root)
+          if (!m) continue
+          const [, hand, name] = m
+          const roots = candidates.all(hand!, hand!).map(r => r.root).filter(r => r.split('/').pop() === name)
+          if (roots.length !== 1) continue
+          done.push(merge(row, roots[0]!, now, 'unlabeled'))
+        }
+      })()
+      return done
     },
     mergeInto(fromRoot, intoRoot, reason, now) {
       if (fromRoot === intoRoot) return null

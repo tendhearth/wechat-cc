@@ -41,7 +41,7 @@ export interface PlacesReaderDeps {
   root?: (path: string | null | undefined) => string | null
   repoOf?: (root: string) => string | null
   /** 旧大脑留下的「地方」并进手送来的那一行(v132);每次读之前先合能确定的。 */
-  merges?: Pick<PlaceMerges, 'adoptLegacy'>
+  merges?: Pick<PlaceMerges, 'adoptLegacy' | 'adoptUnlabeled' | 'active'>
   localExists?: (path: string) => boolean
   onMerged?: (merged: PlaceMergeT[]) => void
 }
@@ -101,7 +101,10 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
       return item.terminal ? g.sessions.get(item.terminal.sessionId)?.project ?? null : null
     }
     const saved = deps.store.list()
-    const raw = new Map(items.map(item => [item.key, root(pathOf(item))]))
+    // 合并过的根先换成合并后的根:合并以后新来的会话也落在同一行
+    const aliases = deps.merges?.active() ?? new Map<string, string>()
+    const aliased = (r: string | null) => r ? aliases.get(r) ?? r : r
+    const raw = new Map(items.map(item => [item.key, aliased(root(pathOf(item)))]))
     const sessionOf = (item: RosterItemT) => item.terminal && g.sessions.get(item.terminal.sessionId)
     // Claude Code 临时目录的名字编码了原项目,只对回已经认出的项目根。
     const resolver = (rows: RosterItemT[]) => {
@@ -241,7 +244,8 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
     recap: (id: string) => deps.recaps?.enabled() ? deps.recaps.read(id) : undefined,
     read(scope, frameBudget?: number) {
       if (deps.merges) {
-        const merged = deps.merges.adoptLegacy({ localExists: deps.localExists ?? existsSync, now: deps.roster.now?.() ?? Date.now() })
+        const at = deps.roster.now?.() ?? Date.now()
+        const merged = [...deps.merges.adoptLegacy({ localExists: deps.localExists ?? existsSync, now: at }), ...deps.merges.adoptUnlabeled(at)]
         if (merged.length) deps.onMerged?.(merged)
       }
       const heads = new Map<string, string>()

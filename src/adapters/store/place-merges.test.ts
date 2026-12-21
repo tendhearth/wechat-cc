@@ -134,4 +134,25 @@ describe('place-merges(v132):旧大脑留下的「地方」并进手送来的那
     merges.noteFingerprint(REPO, sha(`${OLD}/.git`).slice(0, 12), 'mbp', 10)
     expect(merges.adoptLegacy({ localExists: nowhere, now: 100 }).map(m => m.reason)).toEqual(['legacy'])
   })
+
+  it('/-/ 行并进同一台、同名、唯一的那一行;别的手也有同名的 ⇒ 仍然唯一(按手分)', () => {
+    const { places, merges, add } = setup()
+    const tagged = '/.cc-computers/at/mbp/aaaaaaaaaaaa/now-dint'
+    add('/.cc-computers/at/mbp/-/now-dint', 21)
+    add(tagged, 3)
+    merges.noteFingerprint(tagged, 'aaaaaaaaaaaa', 'mbp', 1)
+    merges.noteFingerprint('/.cc-computers/at/us1/bbbbbbbbbbbb/now-dint', 'bbbbbbbbbbbb', 'us1', 1)
+
+    expect(merges.adoptUnlabeled(10).map(m => [m.reason, m.intoRoot])).toEqual([['unlabeled', tagged]])
+    expect(places.list().map(r => [r.root, r.position])).toEqual([[tagged, 3]])
+  })
+
+  it('/-/ 行:同一台有两个同名的 ⇒ 不动', () => {
+    const { places, merges, add } = setup()
+    add('/.cc-computers/at/mbp/-/x', 0)
+    merges.noteFingerprint('/.cc-computers/at/mbp/aaaaaaaaaaaa/x', 'aaaaaaaaaaaa', 'mbp', 1)
+    merges.noteFingerprint('/.cc-computers/at/mbp/cccccccccccc/x', 'cccccccccccc', 'mbp', 1)
+    expect(merges.adoptUnlabeled(10)).toEqual([])
+    expect(places.list()).toHaveLength(1)
+  })
 })
