@@ -1,21 +1,21 @@
 /**
  * folder-topic-linker.ts —— 挂账:能确定属于哪个话题的文件夹自动挂上(设计稿 2026-12-20-topics-as-backbone-design.md §1、§2)。
- * 「确定」= makeProjectTopicResolver 对这个根只给出一个候选(名字 / 别名、仓库、历史 cwd),不调模型。
+ * 「确定」= 文件夹名(仓库名)正好等于一个话题的标题或别名。不调模型。
+ * 不用「在这个文件夹里聊过哪个话题」(历史 cwd):杂事文件夹里聊过很多话题,2026-12-21 拿大脑库预演时
+ * gemini_杂事 → bx、codex_杂事 → Compass 都是这么挂错的。也不走 makeProjectTopicResolver 的「同名两个文件夹就不认名字」:
+ * 旧本机路径和手送来的根还没并上时同名,但两边该挂的是同一个话题。
  * 挂上以后,「地方」里存着的文件夹行并进话题行(place_merges reason = topic),撤销过的那一对不再挂。
  */
 import type { Db } from '../../lib/db'
 import { makeThreadsStore } from '../../lib/threads-store'
 import { virtualIdentity } from '../../domain/remote-project'
-import type { MatchTopic } from '../../domain/topic-match'
 import { topicRoot, TOPIC_ROOT, type FolderTopicLink, type FolderTopics } from '../../adapters/store/folder-topics'
 import type { PlaceMerges } from '../../adapters/store/place-merges'
 
 type Identity = { key: string; roots: string[]; names: string[]; repo?: string }
-/** makeProjectTopicResolver 的形状(由接线处传入,功能目录之间不互相 import)。 */
-export type TopicResolverFactory = (db: Db, owner: string, topics: readonly MatchTopic[], identify: (path: string) => Promise<Identity | null>, knownPaths: readonly string[]) => (path: string) => Promise<{ topicId: string | null; reason: string }>
+const norm = (s: string) => s.normalize('NFKC').trim().toLowerCase()
 
 export interface FolderTopicLinkerDeps {
-  makeResolver: TopicResolverFactory
   db: Db
   owner: () => string | null
   folderTopics: FolderTopics
@@ -28,7 +28,20 @@ export interface FolderTopicLinkerDeps {
 }
 
 export function makeFolderTopicLinker(deps: FolderTopicLinkerDeps) {
-  const identify = deps.identify ?? (async (p: string) => virtualIdentity(p))
+  const given = deps.identify ?? (async (p: string) => virtualIdentity(p))
+  // 认不出的路径(比如旧大脑留下、这台上不存在的本机路径)⇒ 用文件夹名当名字
+  const byPath = async (p: string) => (await given(p)) ?? { key: `path:${p}`, roots: [p], names: [p.split('/').filter(Boolean).pop() ?? p] }
+  /** 并过的文件夹(旧本机路径 → 手送来的那个根、/-/ → 带哈希的)按存活的那个认:否则同名会被 resolver 当成两个项目而不认名字。 */
+  const folderAliases = () => {
+    const step = new Map(deps.merges.list().filter(m => !m.undoneAt && m.reason !== 'topic').map(m => [m.fromRoot, m.intoRoot]))
+    const out = new Map<string, string>()
+    for (const from of step.keys()) {
+      let to = step.get(from)!, hops = 0
+      while (step.has(to) && hops++ < 16) to = step.get(to)!
+      out.set(from, to)
+    }
+    return out
+  }
   return {
     async run(): Promise<{ linked: number; merged: number }> {
       const none = { linked: 0, merged: 0 }
@@ -45,12 +58,14 @@ export function makeFolderTopicLinker(deps: FolderTopicLinkerDeps) {
         const existing = deps.folderTopics.list()
         const linkedRoots = new Set(existing.map(l => l.root))
         const candidates = all.filter(t => !t.private && t.status !== 'done')
-        const roots = [...new Set(deps.roots())].filter(r => r && !r.startsWith(TOPIC_ROOT) && !linkedRoots.has(r))
-        const resolve = deps.makeResolver(deps.db, owner, candidates.map(t => ({ id: t.id, title: t.title, summary: '', aliases: t.aliases, tags: [], lastActive: '', entries: [] })), identify, roots)
+        const aliases = folderAliases()
+        const identify = (p: string) => byPath(aliases.get(p) ?? p)
+        const roots = [...new Set(deps.roots())].filter(r => r && !r.startsWith(TOPIC_ROOT) && !aliases.has(r) && !linkedRoots.has(r))
         const fresh: FolderTopicLink[] = []
         for (const root of roots) {
-          const { topicId } = await resolve(root)
-          const t = topicId ? byId.get(topicId) : undefined
+          const names = new Set((await identify(root))?.names.map(norm) ?? [])
+          const named = candidates.filter(c => [c.title, ...c.aliases].some(k => names.has(norm(k))))
+          const t = named.length === 1 ? named[0] : undefined
           if (!t || deps.folderTopics.refused(root, t.id)) continue
           fresh.push({ root, topicId: t.id, title: t.title, private: false, how: 'auto', at: now })
         }

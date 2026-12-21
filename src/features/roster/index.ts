@@ -6,4 +6,4 @@ export { makeProjectRoot } from './project-root'
 export { makeSessionRecaps, RECAP_INTERVAL_MS, type SessionRecaps } from './session-recap'
 
 export { searchTerminalSpeech, TERMINAL_SEARCH_DEFAULT_LIMIT, TERMINAL_SEARCH_MAX_LIMIT } from './terminal-search'
-export { makeFolderTopicLinker, type FolderTopicLinkerDeps, type TopicResolverFactory } from './folder-topic-linker'
+export { makeFolderTopicLinker, type FolderTopicLinkerDeps } from './folder-topic-linker'
