@@ -15,6 +15,14 @@ import type { PlaceMerges } from '../../adapters/store/place-merges'
 type Identity = { key: string; roots: string[]; names: string[]; repo?: string }
 const norm = (s: string) => s.normalize('NFKC').trim().toLowerCase()
 
+/** 挂账要看的文件夹:「地方」里存着的、指纹、事项里手送来的虚拟根(会话都结束了的那种不会存进「地方」)。
+ *  不含话题根和 /-/ 那种(读的时候归到同名的带哈希的那一行)。 */
+export function linkerRoots(db: Db): string[] {
+  return db.query<{ root: string }, []>(`SELECT root FROM places UNION SELECT root FROM project_fingerprints
+    UNION SELECT project_path FROM matters WHERE project_path LIKE '/.cc-computers/%'`).all()
+    .map(r => r.root).filter(r => !!r && !r.startsWith(TOPIC_ROOT) && !r.includes('/-/'))
+}
+
 export interface FolderTopicLinkerDeps {
   db: Db
   owner: () => string | null
@@ -88,11 +96,12 @@ export function makeFolderTopicLinker(deps: FolderTopicLinkerDeps) {
           }
           let merged = 0, linked = 0
           for (const l of deps.folderTopics.list()) if (deps.merges.mergeInto(l.root, topicRoot(l.topicId), 'topic', now)) merged++
-          // 新挂的账必须真的并上了一行(有撤销编号);「地方」里还没存过这个文件夹 ⇒ 这次不挂,等它存进来
+          // 新挂的账:「地方」里存过这个文件夹就把那一行并进话题行;没存过(会话都结束了的那种,读的时候只显示不存)也挂,
+          // 读的时候直接归到话题行。撤销统一走 places unlink <文件夹>(unlinkFolder),不靠合并编号。
           for (const l of fresh) {
             deps.folderTopics.link(l)
-            if (deps.merges.mergeInto(l.root, topicRoot(l.topicId), 'topic', now)) { merged++; linked++ }
-            else deps.folderTopics.unlink(l.root)
+            linked++
+            if (deps.merges.mergeInto(l.root, topicRoot(l.topicId), 'topic', now)) merged++
           }
           return { linked, merged }
         })()

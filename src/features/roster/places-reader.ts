@@ -42,7 +42,7 @@ export interface PlacesReaderDeps {
   root?: (path: string | null | undefined) => string | null
   repoOf?: (root: string) => string | null
   /** 旧大脑留下的「地方」并进手送来的那一行(v132);每次读之前先合能确定的。 */
-  merges?: Pick<PlaceMerges, 'adoptLegacy' | 'adoptUnlabeled' | 'active'>
+  merges?: Pick<PlaceMerges, 'adoptLegacy' | 'adoptUnlabeled' | 'active' | 'unlabeledTarget'>
   localExists?: (path: string) => boolean
   onMerged?: (merged: PlaceMergeT[]) => void
   /** 文件夹挂在哪个话题上(v133);有就按话题归行。 */
@@ -105,7 +105,15 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
     }
     // 合并过的根换成合并后的根:合并以后新来的会话也落在同一行
     const aliases = deps.merges?.active() ?? new Map<string, string>()
-    const aliased = (r: string | null) => r ? aliases.get(r) ?? r : r
+    // 没存过的 /-/ 根(会话都结束了的那种)也归到同一台、同名、唯一的那一行
+    const unlabeled = new Map<string, string | null>()
+    const viaUnlabeled = (r: string) => {
+      if (!r.includes('/-/') || !deps.merges) return null
+      if (!unlabeled.has(r)) unlabeled.set(r, deps.merges.unlabeledTarget(r))
+      const t = unlabeled.get(r)
+      return t ? aliases.get(t) ?? t : null
+    }
+    const aliased = (r: string | null) => r ? aliases.get(r) ?? viaUnlabeled(r) ?? r : r
     // 挂在非私人话题上的文件夹 ⇒ 归到话题那一行(/.cc-topics/<话题>),名字用话题名(设计稿 2026-12-20 §5)
     const links = new Map((deps.folderTopics?.list() ?? []).filter(l => !l.private).map(l => [l.root, l]))
     const titles = new Map([...links.values()].map(l => [topicRoot(l.topicId), l.title]))

@@ -203,7 +203,7 @@ More subcommands (each has its own --help):
   wechat-cc hand relay-invite|relay-join|revoke|quiet-macos  零 VPN 经中继配对算力手 / 吊销 / macOS 静默手
   wechat-cc hand mine <id> [--off]  把一只手设成「我的电脑」:那台终端里说过的话跟到家里(在家里那台跑)
   wechat-cc hand keep-local [path] [--off|--list]  这个项目只留在这台,不送回家(在干活的那台跑)
-  wechat-cc places merges | unmerge <编号> | links  看 / 撤销「地方」的自动合并;文件夹挂在哪个话题上(在家里那台跑)
+  wechat-cc places merges | unmerge <编号> | links | unlink <文件夹>  看 / 撤销「地方」的自动合并;文件夹挂在哪个话题上、摘下来(在家里那台跑)
   wechat-cc license status|activate|deactivate  Manage the Pro license
   wechat-cc mode set …              Conversation mode management (via running daemon)
   wechat-cc rules list|add|rm|enable|disable|review  放行规则:哪些权限请求 CC 可以替你批

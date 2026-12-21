@@ -41,6 +41,21 @@ export const placesUnmergeCmd = defineCommand({
   },
 })
 
+export const placesUnlinkCmd = defineCommand({
+  meta: { name: 'unlink', description: '把一个文件夹从它挂的话题上摘下来:回到自己那一行,以后不再自动挂到这个话题' },
+  args: {
+    root: { type: 'positional', required: true, description: '文件夹(places links 里箭头左边那一列)', valueHint: 'path' },
+    json: { type: 'boolean', description: 'JSON envelope' },
+  },
+  async run({ args }) {
+    const root = String(args.root)
+    const ok = await withMerges(m => m.unlinkFolder(root, Date.now()))
+    if (args.json) { console.log(JSON.stringify({ ok, root })); if (!ok) process.exitCode = 1; return }
+    if (!ok) { console.error(`${root} 没挂在话题上(places links 看看)`); process.exitCode = 1; return }
+    console.log(`✅ ${root} 摘下来了:回到自己那一行,以后不会再自动挂到这个话题`)
+  },
+})
+
 export const placesLinksCmd = defineCommand({
   meta: { name: 'links', description: '列出文件夹挂在哪个话题上(auto = 证据唯一自动挂;owner = 主人定的)' },
   args: { json: { type: 'boolean', description: 'JSON envelope' } },
@@ -53,11 +68,11 @@ export const placesLinksCmd = defineCommand({
     if (args.json) { console.log(JSON.stringify({ ok: true, links: links.map(l => ({ root: l.root, topicId: l.topicId, title: l.title, how: l.how })) })); return }
     if (!links.length) { console.log('还没有文件夹挂到话题上'); return }
     for (const l of links) console.log(`${l.root}  →  ${l.title}${l.private ? '(私人,不上正面)' : ''}  [${l.how}]`)
-    console.log('挂错了:wechat-cc places merges 找到那一条 [topic],再 places unmerge <编号>')
+    console.log('挂错了:wechat-cc places unlink <文件夹>')
   },
 })
 
 export const placesCmd = defineCommand({
   meta: { name: 'places', description: '「地方」(项目那几行):查看 / 撤销自动合并,看文件夹挂在哪个话题上' },
-  subCommands: { merges: placesMergesCmd, unmerge: placesUnmergeCmd, links: placesLinksCmd },
+  subCommands: { merges: placesMergesCmd, unmerge: placesUnmergeCmd, links: placesLinksCmd, unlink: placesUnlinkCmd },
 })
