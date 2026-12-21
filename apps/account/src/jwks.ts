@@ -116,7 +116,7 @@ async function readShared(db: D1Database, cacheKey: string) {
 
 async function fetchKeys(source: string): Promise<KeySet> {
   try {
-    const response = await fetch(source, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000) })
+    const response = await fetch(source, { cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(5000) })
     if (!response.ok) {
       void response.body?.cancel().catch(() => {})
       throw new Error('jwks_http_error')

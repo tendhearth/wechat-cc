@@ -130,6 +130,9 @@ export function fakeServices(p: Providers, config: AccountEnv) {
     result: { success: true, hostname: new URL(config.ACCOUNT_ORIGIN).hostname, action: 'login_email' },
   }
   const fetchFake = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    // 先让真运行时按同样的参数建一次请求:运行时不认的选项(2026-12-20 的 redirect: 'error')在这里就抛,
+    // 不会因为 fetch 是假的而在测试里一路绿、到生产才挂。
+    new Request(input, init)
     const url = String(input)
     if (url === config.TURNSTILE_VERIFY_URL) {
       turnstile.requests.push({ method: init?.method, body: Object.fromEntries(new URLSearchParams(String(init?.body))) })

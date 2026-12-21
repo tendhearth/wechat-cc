@@ -29,7 +29,7 @@ export async function verifyTurnstile(env: AccountEnv, token: unknown, ip: strin
   if (ip) body.set('remoteip', ip)
   try {
     const response = await fetch(url, {
-      method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(5000),
+      method: 'POST', body, redirect: 'manual', signal: AbortSignal.timeout(5000),
     })
     if (!response.ok) return 'turnstile_unavailable'
     const result = await response.json<{ success?: unknown; hostname?: unknown; action?: unknown } | null>()

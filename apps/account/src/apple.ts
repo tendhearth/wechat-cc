@@ -47,7 +47,7 @@ async function revoke(env: AccountEnv, job: Revocation) {
       client_id: client, client_secret: await appleSecret(env, client),
       token: new TextDecoder().decode(token), token_type_hint: 'refresh_token',
     }),
-    redirect: 'error', signal: AbortSignal.timeout(5000),
+    redirect: 'manual', signal: AbortSignal.timeout(5000),
   })
   return response.ok
 }
