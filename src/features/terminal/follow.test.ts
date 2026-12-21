@@ -15,6 +15,9 @@ import { removeTempDir } from '../../lib/test-temp'
 import { localTopicContext, topicMatterAccess } from '../../lib/topic-provenance'
 import { makeFollowHand, readFollowBatch } from './follow-hand'
 import { makeFollowHome } from './follow-home'
+import { makePlacesStore } from '../../adapters/store/places-store'
+import { makePlaceMerges } from '../../adapters/store/place-merges'
+import { placeKey } from '../roster'
 import { folderFacts, keepFolder, makeHoldOf, makeLookAt, type HoldOf, type LookAt } from './keeps-local'
 import { feedActivity } from './cli-activity'
 import { makeBrainForwarder } from './brain-forward'
@@ -95,6 +98,16 @@ describe('会话跟到家里', () => {
     expect(house.log.turns(house.of('s1')!.id)).toMatchObject([{ status: 'completed', policy: { machine: '笔记本', originAgent: 'laptop' } }])
     expect(house.remembered('s1')).toBe(true)
     expect(readWorkResults(house.db, 0, localTopicContext('owner')).results).toMatchObject([{ project: 'app', computer: '笔记本', ask: '数据库用哪个', result: '定了:用 SQLite' }])
+  })
+
+  it('旧大脑在笔记本上时存下的「地方」(本地路径),笔记本送来同一个仓库以后认得出是同一个、并成一行', async () => {
+    const hand = laptop(), house = home(), line = link(hand, house)
+    const places = makePlacesStore(house.db)
+    places.add([{ key: placeKey('/w/app'), root: '/w/app', name: 'app', position: 0, hidden: false }], 1)
+    hand.say('s1', '数据库用哪个', '定了:用 SQLite')
+    await line.flush()
+    makePlaceMerges(house.db, placeKey).adoptLegacy({ localExists: () => false, now: 2 })
+    expect(places.list().map(r => [r.root, r.position])).toEqual([['/.cc-computers/repo/github.com/me/app', 0]])
   })
 
   it('帮手电脑送来的一行不收,也没有留下痕迹', async () => {
