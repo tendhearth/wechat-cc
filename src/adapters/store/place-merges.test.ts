@@ -4,6 +4,7 @@ import { openTestDb } from '../../lib/db'
 import { migration as v132 } from '../../lib/db/migrations/v132'
 import { makePlaceMerges } from './place-merges'
 import { makePlacesStore } from './places-store'
+import { makeFolderTopics, topicRoot } from './folder-topics'
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const keyOf = (root: string) => `p:${sha(root).slice(0, 16)}`
@@ -94,5 +95,43 @@ describe('place-merges(v132):旧大脑留下的「地方」并进手送来的那
     merges.noteFingerprint(REPO, 'nothex', 'mbp', 1)
     merges.noteFingerprint('/Users/me/x', 'abcdefabcdef', 'mbp', 1)
     expect(db.query('SELECT COUNT(*) AS n FROM project_fingerprints').get()).toEqual({ n: 0 })
+  })
+
+  it('并进话题的那次撤销:文件夹行回来,挂账解除并拒绝', () => {
+    const { db, places, merges, add } = setup()
+    const topics = makeFolderTopics(db)
+    add('/x', 3)
+    topics.link({ root: '/x', topicId: 't1', title: 'x', private: false, how: 'auto', at: 1 })
+    const m = merges.mergeInto('/x', topicRoot('t1'), 'topic', 10)
+    expect(m).toMatchObject({ reason: 'topic', fromRoot: '/x', intoRoot: topicRoot('t1') })
+    expect(places.list().map(r => r.root)).toEqual([topicRoot('t1')])
+    expect(merges.mergeInto('/nope', topicRoot('t1'), 'topic', 11)).toBeNull()
+
+    expect(merges.undo(m!.id, 20)).toBe(true)
+    // 话题行里只剩它一个 ⇒ 撤销以后话题行也不留(不留空行)
+    expect(places.list().map(r => r.root)).toEqual(['/x'])
+    expect(topics.list()).toEqual([])
+    expect(topics.refused('/x', 't1')).toBe(true)
+  })
+
+  it('active() 跟着链走;撤销后退一格', () => {
+    const { places, merges, add } = setup()
+    add('/a', 0)
+    const ab = merges.mergeInto('/a', '/b', 'unlabeled', 1)!
+    const bc = merges.mergeInto('/b', '/c', 'unlabeled', 2)!
+    expect(ab.reason).toBe('unlabeled')
+    expect(merges.active().get('/a')).toBe('/c')
+    expect(merges.active().get('/b')).toBe('/c')
+    merges.undo(bc.id, 3)
+    expect(merges.active().get('/a')).toBe('/b')
+    expect(merges.active().has('/b')).toBe(false)
+    expect(places.list().length).toBeGreaterThan(0)
+  })
+
+  it('自动合的旧行记原因 legacy', () => {
+    const { merges, add } = setup()
+    add(OLD, 2)
+    merges.noteFingerprint(REPO, sha(`${OLD}/.git`).slice(0, 12), 'mbp', 10)
+    expect(merges.adoptLegacy({ localExists: nowhere, now: 100 }).map(m => m.reason)).toEqual(['legacy'])
   })
 })
