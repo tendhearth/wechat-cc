@@ -7,6 +7,8 @@ import { makeMatterLog } from '../../adapters/store/matter-log'
 import { makeMatterStore } from '../../adapters/store/matters-store'
 import { makeFirstTerminalMessageReader } from '../../adapters/store/terminal-steps'
 import { makePlacesStore } from '../../adapters/store/places-store'
+import { makePlaceMerges, noteProjectFingerprint } from '../../adapters/store/place-merges'
+import { createHash } from 'node:crypto'
 import type { CliSessionView } from '../../ports/cli-session'
 import type { Matter } from '../../ports/matters'
 import type { InternalApiDeps } from '../../daemon/internal-api/types'
@@ -101,6 +103,29 @@ describe('地方:读', () => {
     const { reader } = setup([], [term])
     const title = '想看一个文件：读备份目录？'
     expect(reader.read(scope).places[0]).toMatchObject({ line: title, waiting: { summary: title } })
+  })
+
+  it('旧大脑留下的那行(本地路径,空的)并进手送来的那行:只剩一行,在主人原来排的位置,里面是那台的会话', () => {
+    const db = openTestDb()
+    const store = makePlacesStore(db)
+    const merges = makePlaceMerges(db, placeKey)
+    const old = '/Users/me/Documents/ranu', repo = '/.cc-computers/repo/github.com/me/ranu'
+    store.add([{ key: placeKey('/w/melu'), root: '/w/melu', name: 'melu', position: 0, hidden: false },
+      { key: placeKey(old), root: old, name: 'ranu', position: 1, hidden: false }], 1)
+    noteProjectFingerprint(db, repo, createHash('sha256').update(`${old}/.git`).digest('hex').slice(0, 12), 'mbp', 1)
+    const merged = vi.fn()
+    const reader = makePlacesReader({
+      roster: { matters: { list: () => [m('aaaa0001', { projectPath: '/w/melu' })], get: () => null }, seen: () => null, now: () => NOW,
+        terminals: () => [{ session_id: 's-ranu', code: 's-ranu', source: 'codex', status: 'running', project: repo, last_summary: '在写',
+          last_event_at: NOW, pending: null, machine: '笔记本', origin_agent: 'mbp', stale: false, cwd: repo, last_prompt_at: NOW, created_at: NOW }] },
+      store, merges, localExists: () => false, onMerged: merged, root: p => p ?? null, repoOf: () => null,
+    })
+    const out = reader.read('operator')
+    expect(out.places.map(p => [p.name, [...p.matterIds, ...p.sessionIds]])).toEqual([['melu', ['aaaa0001']], ['ranu', ['s-ranu']]])
+    expect(store.list().map(r => r.root)).toEqual(['/w/melu', repo])
+    expect(merged).toHaveBeenCalledTimes(1)
+    reader.read('operator')
+    expect(merged).toHaveBeenCalledTimes(1)
   })
 
   it('Claude Code 临时目录里的会话:对回编码相同的已知项目;对不上的不成行', () => {

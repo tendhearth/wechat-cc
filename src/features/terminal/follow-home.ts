@@ -10,6 +10,7 @@ import { makeMatterLog } from '../../adapters/store/matter-log'
 import { makeMatterStore } from '../../adapters/store/matters-store'
 import type { OwnComputers } from '../../adapters/store/own-computers'
 import { parseVirtualProject, virtualProjectPath } from '../../domain/remote-project'
+import { noteProjectFingerprint } from '../../adapters/store/place-merges'
 import type { CliSessionStore } from '../../ports/cli-session'
 import type { MatterItemKind } from '../../ports/matters'
 import { ACTIVITY_TEXT_MAX, stepText } from './cli-activity'
@@ -107,6 +108,8 @@ export function makeFollowHome(deps: {
     const title = s.title.trim() || parseVirtualProject(path)!.name
     const id = adopt(handId, computer, { session_id: s.session_id, source: s.source, title, path, at: past(s.created_at) })
     if (!id) return false
+    // 指纹:大脑还在那台电脑上时存下的「地方」靠它认出是同一个项目(place-merges.ts)
+    for (const ref of [s.project, ...s.turns.map(t => t.project)]) if (ref) noteProjectFingerprint(db, virtualProjectPath(ref, handId), ref.folderId, handId, now())
     let cwd = registered(s.session_id)?.cwd || path, ended = 0
     // 钩子先到时建的那件事只知道文件夹名;第一批内容到了再换成认得出的项目
     db.query('UPDATE matters SET project_path=?, title=? WHERE id=? AND project_path<>? AND NOT EXISTS (SELECT 1 FROM matter_turns WHERE matter_id=matters.id)').run(path, title, id, path)
@@ -185,6 +188,7 @@ export function makeFollowHome(deps: {
       if (!parsed.success) return { ok: false, error: 'invalid_body' }
       if (!deps.projectMemory) return { ok: false, error: 'unavailable' }
       const cwd = virtualProjectPath(parsed.data.project, handId)
+      noteProjectFingerprint(db, cwd, parsed.data.project.folderId, handId, now())
       const res = await deps.projectMemory({ source: 'claude', session_id: `follow:${handId}`, cwd })
       // await 期间主人可能已撤销这台电脑:返回前再验一次,绝不把近况发给已撤销的手。
       const after = deps.credential(handId)

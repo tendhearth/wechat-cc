@@ -1,9 +1,10 @@
 import { makeLabsSettings } from '../../adapters/store/labs-settings'
 import { makeProjectTopicResolver } from '../../features/terminal'
 import { makeRecapSettings } from '../../adapters/store/recap-settings'
-import { makeSessionRecaps, type SessionRecaps, makePlacesReader, makeRosterReader, type RosterReaderDeps } from '../../features/roster'
+import { makeSessionRecaps, type SessionRecaps, makePlacesReader, makeRosterReader, placeKey, type RosterReaderDeps } from '../../features/roster'
 import { makeFirstTerminalMessageReader } from '../../adapters/store/terminal-steps'
 import { makePlacesStore } from '../../adapters/store/places-store'
+import { makePlaceMerges } from '../../adapters/store/place-merges'
 import { ownerLedgerConversation } from '../../lib/matter-ledger-access'
 import { wrapCheapEvalWithAuthFailCheck } from '../bootstrap/wire-coordinator'
 import { configuredYiHandRecords } from '../bootstrap/wire-yi'
@@ -556,6 +557,8 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
   // 「地方」:同一份名单数据,往回看 30 天、按项目归拢;顺序存在 places 表(v117)。
   const places = rosterDeps ? makePlacesReader({
     roster: rosterDeps, store: makePlacesStore(db), labs: makeLabsSettings(stateDir), opinion: opts.workbench?.waitingOpinion,
+    merges: makePlaceMerges(db, placeKey),
+    onMerged: merged => { for (const m of merged) log('PLACES', `merged #${m.id} ${m.fromKey} → ${m.intoKey} (${m.fromName})`) },
     terminalRequestId: opts.cliActions?.pendingHash,
     mapWorkbench: opts.workbench?.rosterRead,
     firstTerminalMessage: makeFirstTerminalMessageReader(db),

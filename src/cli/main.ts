@@ -7,6 +7,7 @@ import { memoryCmd } from './commands/memory'
 import { selfCmd } from './commands/self'
 import { pluginCmd } from './commands/plugin'
 import { handCmd } from './commands/hand'
+import { placesCmd } from './commands/places'
 import { sessionsCmd } from './commands/sessions'
 import { dialogueCmd } from './commands/dialogue'
 import { statusCmd, listCmd } from './commands/status'
@@ -74,6 +75,8 @@ const SUBCOMMANDS = {
   plugin: pluginCmd,
   license: licenseCmd,
   hand: handCmd,
+  // 「地方」新旧两份自动合并的查看与撤销(v132)。
+  places: placesCmd,
   list: listCmd,
   install: installCmd,
   doctor: doctorCmd,

@@ -94,6 +94,7 @@ describe('citty migrated commands', () => {
       'observations',
       'pair',
       'permissions',
+      'places',
       'plugin',
       'provider',
       'reply',

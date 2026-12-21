@@ -2205,6 +2205,51 @@ Use wechat-cc permissions <command> --help for more information about a command.
 "
 `;
 
+exports[`cli.ts --help 快照(逐字节) > places --help > places merges --help 1`] = `
+"列出自动合并过的「地方」(旧大脑留下的那行并进了手送来的那行) (places merges)
+
+USAGE places merges [OPTIONS] 
+
+OPTIONS
+
+  --json    JSON envelope
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > places --help > places unmerge --help 1`] = `
+"撤销一次自动合并:旧的那行放回,新的那行恢复原样;这一对以后不再自动合 (places unmerge)
+
+USAGE places unmerge [OPTIONS] <ID>
+
+ARGUMENTS
+
+  ID=<id>    编号(places merges 里的 #) (Required)
+
+OPTIONS
+
+  --json    JSON envelope
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > places --help 1`] = `
+"「地方」(项目那几行):查看 / 撤销自动合并 (wechat-cc places v1.8.18 (dev))
+
+USAGE wechat-cc places merges|unmerge
+
+COMMANDS
+
+   merges    列出自动合并过的「地方」(旧大脑留下的那行并进了手送来的那行)    
+  unmerge    撤销一次自动合并:旧的那行放回,新的那行恢复原样;这一对以后不再自动合
+
+Use wechat-cc places <command> --help for more information about a command.
+
+"
+`;
+
 exports[`cli.ts --help 快照(逐字节) > plugin --help > plugin disable --help 1`] = `
 "Disable a plugin (plugin disable)
 

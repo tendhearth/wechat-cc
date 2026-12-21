@@ -16,6 +16,8 @@ import { buildPlaces } from '../../domain/places'
 import { framedTooLargeFor } from '../../domain/matters/phone-scope'
 import { gatherRoster, type RosterGathered, type RosterReaderDeps } from './reader'
 import type { PlacesStore } from '../../adapters/store/places-store'
+import type { PlaceMerges, PlaceMergeT } from '../../adapters/store/place-merges'
+import { existsSync } from 'node:fs'
 import type { PlacesReader } from '../../ports/places'
 import { makePlaceOutlines, type PlaceOutlineDeps } from './place-outline'
 import { readOutlineInput } from './place-outline-input'
@@ -38,6 +40,10 @@ export interface PlacesReaderDeps {
   terminalRequestId?: (sessionId: string) => string | null
   root?: (path: string | null | undefined) => string | null
   repoOf?: (root: string) => string | null
+  /** 旧大脑留下的「地方」并进手送来的那一行(v132);每次读之前先合能确定的。 */
+  merges?: Pick<PlaceMerges, 'adoptLegacy'>
+  localExists?: (path: string) => boolean
+  onMerged?: (merged: PlaceMergeT[]) => void
 }
 
 
@@ -234,6 +240,10 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
     setRecapEnabled: deps.recaps?.setEnabled,
     recap: (id: string) => deps.recaps?.enabled() ? deps.recaps.read(id) : undefined,
     read(scope, frameBudget?: number) {
+      if (deps.merges) {
+        const merged = deps.merges.adoptLegacy({ localExists: deps.localExists ?? existsSync, now: deps.roster.now?.() ?? Date.now() })
+        if (merged.length) deps.onMerged?.(merged)
+      }
       const heads = new Map<string, string>()
       const recaps = scope === 'operator' && deps.recaps?.enabled() ? deps.recaps : undefined
       const { places, hidden, added, now, waitingSources } = collect(scope, deps.roster, recaps && ((key, item) => {
