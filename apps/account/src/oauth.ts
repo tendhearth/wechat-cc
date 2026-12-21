@@ -85,7 +85,7 @@ function loginIdentity(provider: OAuthProvider, claims: Awaited<ReturnType<typeo
 async function exchangeCode(url: string, body: URLSearchParams) {
   let tokens: { id_token?: unknown; refresh_token?: unknown } | undefined
   try {
-    const response = await fetch(url, { method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(5000) })
+    const response = await fetch(url, { method: 'POST', body, redirect: 'manual', signal: AbortSignal.timeout(5000) })
     if (response.ok) tokens = await response.json()
   } catch { /* Don't expose an upstream response or transport error. */ }
   if (typeof tokens?.id_token !== 'string') throw new HttpError('oauth_exchange_failed', 502)
