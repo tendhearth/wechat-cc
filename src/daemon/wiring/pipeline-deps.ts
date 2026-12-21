@@ -6,7 +6,6 @@ import { makeFirstTerminalMessageReader } from '../../adapters/store/terminal-st
 import { makePlacesStore } from '../../adapters/store/places-store'
 import { makePlaceMerges } from '../../adapters/store/place-merges'
 import { makeFolderTopics } from '../../adapters/store/folder-topics'
-import { makeFolderTopicLinker } from '../../features/roster/folder-topic-linker'
 import { ownerLedgerConversation } from '../../lib/matter-ledger-access'
 import { wrapCheapEvalWithAuthFailCheck } from '../bootstrap/wire-coordinator'
 import { configuredYiHandRecords } from '../bootstrap/wire-yi'
@@ -557,18 +556,8 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     evaluator: () => boot.registry.getCheapEval({ private: true }), holdBusy: boot.holdBusy, log,
   }) : undefined
   // 「地方」:同一份名单数据,往回看 30 天、按项目归拢;顺序存在 places 表(v117)。
-  // 话题当骨架 3a(设计稿 2026-12-20):文件夹挂话题的账 + 挂账那一趟(起来 30 秒后一次,之后每 10 分钟)
+  // 话题当骨架 3a(设计稿 2026-12-20):读「地方」时按文件夹挂的话题归行;挂账那一趟在 daemon/places-linker 模块
   const placeMerges = makePlaceMerges(db, placeKey), folderTopics = makeFolderTopics(db)
-  if (rosterDeps) {
-    const linker = makeFolderTopicLinker({
-      db, owner: ownerChatId, folderTopics, merges: placeMerges,
-      roots: () => db.query<{ root: string }, []>('SELECT root FROM places UNION SELECT root FROM project_fingerprints').all().map(r => r.root),
-      log: line => log('PLACES', line),
-    })
-    const tick = () => { void linker.run().then(r => { if (r.linked || r.merged) log('PLACES', `linked ${r.linked}, merged ${r.merged}`) }) }
-    setTimeout(tick, 30_000).unref?.()
-    setInterval(tick, 10 * 60_000).unref?.()
-  }
   const places = rosterDeps ? makePlacesReader({
     roster: rosterDeps, store: makePlacesStore(db), labs: makeLabsSettings(stateDir), opinion: opts.workbench?.waitingOpinion,
     merges: placeMerges, folderTopics,

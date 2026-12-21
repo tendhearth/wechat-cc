@@ -5,25 +5,30 @@
  */
 import type { Db } from '../../lib/db'
 import { makeThreadsStore } from '../../lib/threads-store'
-import { toMatchTopic } from '../../daemon/threads/recall'
 import { virtualIdentity } from '../../domain/remote-project'
-import { makeProjectTopicResolver, projectIdentity, type ProjectIdentity } from '../terminal/project-memory'
+import type { MatchTopic } from '../../domain/topic-match'
 import { topicRoot, TOPIC_ROOT, type FolderTopicLink, type FolderTopics } from '../../adapters/store/folder-topics'
 import type { PlaceMerges } from '../../adapters/store/place-merges'
 
+type Identity = { key: string; roots: string[]; names: string[]; repo?: string }
+/** makeProjectTopicResolver 的形状(由接线处传入,功能目录之间不互相 import)。 */
+export type TopicResolverFactory = (db: Db, owner: string, topics: readonly MatchTopic[], identify: (path: string) => Promise<Identity | null>, knownPaths: readonly string[]) => (path: string) => Promise<{ topicId: string | null; reason: string }>
+
 export interface FolderTopicLinkerDeps {
+  makeResolver: TopicResolverFactory
   db: Db
   owner: () => string | null
   folderTopics: FolderTopics
   merges: Pick<PlaceMerges, 'mergeInto' | 'active' | 'list' | 'undo'>
   roots: () => string[]
-  identify?: (path: string) => Promise<ProjectIdentity | null>
+  /** 缺省:虚拟路径按 virtualIdentity,别的认不出(由接线处换成真的 projectIdentity)。 */
+  identify?: (path: string) => Promise<Identity | null>
   now?: () => number
   log?: (line: string) => void
 }
 
 export function makeFolderTopicLinker(deps: FolderTopicLinkerDeps) {
-  const identify = deps.identify ?? (async (p: string) => virtualIdentity(p) ?? projectIdentity(p))
+  const identify = deps.identify ?? (async (p: string) => virtualIdentity(p))
   return {
     async run(): Promise<{ linked: number; merged: number }> {
       const none = { linked: 0, merged: 0 }
@@ -40,9 +45,8 @@ export function makeFolderTopicLinker(deps: FolderTopicLinkerDeps) {
         const existing = deps.folderTopics.list()
         const linkedRoots = new Set(existing.map(l => l.root))
         const candidates = all.filter(t => !t.private && t.status !== 'done')
-        const entries = await threads.entriesByThread(owner, { live: true })
         const roots = [...new Set(deps.roots())].filter(r => r && !r.startsWith(TOPIC_ROOT) && !linkedRoots.has(r))
-        const resolve = makeProjectTopicResolver(deps.db, owner, candidates.map(t => toMatchTopic(t, entries.get(t.id) ?? [])), identify, roots)
+        const resolve = deps.makeResolver(deps.db, owner, candidates.map(t => ({ id: t.id, title: t.title, summary: '', aliases: t.aliases, tags: [], lastActive: '', entries: [] })), identify, roots)
         const fresh: FolderTopicLink[] = []
         for (const root of roots) {
           const { topicId } = await resolve(root)

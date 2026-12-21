@@ -7,6 +7,7 @@ import { makeFolderTopics, topicRoot } from '../../adapters/store/folder-topics'
 import { virtualIdentity } from '../../domain/remote-project'
 import { placeKey } from './places-reader'
 import { makeFolderTopicLinker } from './folder-topic-linker'
+import { makeProjectTopicResolver } from '../terminal/project-memory'
 
 const RANU = '/.cc-computers/repo/github.com/me/ranu'
 
@@ -19,7 +20,7 @@ async function setup(topics: Array<{ title: string; aliases?: string[]; private?
   const places = makePlacesStore(db), folderTopics = makeFolderTopics(db), merges = makePlaceMerges(db, placeKey)
   roots.forEach((root, i) => places.add([{ key: placeKey(root), root, name: root.split('/').pop()!, position: i + 2, hidden: false }], 1))
   let identify = async (p: string) => virtualIdentity(p)
-  const linker = () => makeFolderTopicLinker({ db, owner: () => 'owner', folderTopics, merges, roots: () => roots, identify: p => identify(p), now: () => 100 })
+  const linker = () => makeFolderTopicLinker({ makeResolver: makeProjectTopicResolver, db, owner: () => 'owner', folderTopics, merges, roots: () => roots, identify: p => identify(p), now: () => 100 })
   return { db, threads, ids, places, folderTopics, merges, linker, setIdentify: (f: typeof identify) => { identify = f } }
 }
 
@@ -79,7 +80,7 @@ describe('挂账:能确定的文件夹挂到话题上', () => {
     const f = await setup([{ title: 'ranu' }])
     const broken = { ...f.merges, mergeInto: () => { throw new Error('disk') } }
     const logs: string[] = []
-    const linker = makeFolderTopicLinker({ db: f.db, owner: () => 'owner', folderTopics: f.folderTopics, merges: broken, roots: () => [RANU],
+    const linker = makeFolderTopicLinker({ makeResolver: makeProjectTopicResolver, db: f.db, owner: () => 'owner', folderTopics: f.folderTopics, merges: broken, roots: () => [RANU],
       identify: async p => virtualIdentity(p), now: () => 100, log: l => logs.push(l) })
     expect(await linker.run()).toEqual({ linked: 0, merged: 0 })
     expect(f.folderTopics.list()).toEqual([])
