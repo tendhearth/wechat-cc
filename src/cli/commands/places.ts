@@ -20,7 +20,7 @@ export const placesMergesCmd = defineCommand({
     if (args.json) { console.log(JSON.stringify({ ok: true, merges: list })); return }
     if (!list.length) { console.log('没有合并过的地方'); return }
     for (const m of list) {
-      console.log(`#${m.id}  ${m.fromName}  ${m.fromRoot} → ${m.intoRoot}  ${when(m.mergedAt)}${m.undoneAt ? `  (已撤销 ${when(m.undoneAt)})` : ''}`)
+      console.log(`#${m.id}  [${m.reason}]  ${m.fromName}  ${m.fromRoot} → ${m.intoRoot}  ${when(m.mergedAt)}${m.undoneAt ? `  (已撤销 ${when(m.undoneAt)})` : ''}`)
     }
     console.log('撤销:wechat-cc places unmerge <编号>')
   },
@@ -41,7 +41,23 @@ export const placesUnmergeCmd = defineCommand({
   },
 })
 
+export const placesLinksCmd = defineCommand({
+  meta: { name: 'links', description: '列出文件夹挂在哪个话题上(auto = 证据唯一自动挂;owner = 主人定的)' },
+  args: { json: { type: 'boolean', description: 'JSON envelope' } },
+  async run({ args }) {
+    const { openWechatDb } = await import('../../lib/db')
+    const { makeFolderTopics } = await import('../../adapters/store/folder-topics')
+    const db = openWechatDb(STATE_DIR)
+    let links
+    try { links = makeFolderTopics(db).list() } finally { db.close() }
+    if (args.json) { console.log(JSON.stringify({ ok: true, links: links.map(l => ({ root: l.root, topicId: l.topicId, title: l.title, how: l.how })) })); return }
+    if (!links.length) { console.log('还没有文件夹挂到话题上'); return }
+    for (const l of links) console.log(`${l.root}  →  ${l.title}${l.private ? '(私人,不上正面)' : ''}  [${l.how}]`)
+    console.log('挂错了:wechat-cc places merges 找到那一条 [topic],再 places unmerge <编号>')
+  },
+})
+
 export const placesCmd = defineCommand({
-  meta: { name: 'places', description: '「地方」(项目那几行):查看 / 撤销自动合并' },
-  subCommands: { merges: placesMergesCmd, unmerge: placesUnmergeCmd },
+  meta: { name: 'places', description: '「地方」(项目那几行):查看 / 撤销自动合并,看文件夹挂在哪个话题上' },
+  subCommands: { merges: placesMergesCmd, unmerge: placesUnmergeCmd, links: placesLinksCmd },
 })

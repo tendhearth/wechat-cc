@@ -17,6 +17,7 @@ import { framedTooLargeFor } from '../../domain/matters/phone-scope'
 import { gatherRoster, type RosterGathered, type RosterReaderDeps } from './reader'
 import type { PlacesStore } from '../../adapters/store/places-store'
 import type { PlaceMerges, PlaceMergeT } from '../../adapters/store/place-merges'
+import { TOPIC_ROOT, topicRoot, type FolderTopics } from '../../adapters/store/folder-topics'
 import { existsSync } from 'node:fs'
 import type { PlacesReader } from '../../ports/places'
 import { makePlaceOutlines, type PlaceOutlineDeps } from './place-outline'
@@ -41,9 +42,11 @@ export interface PlacesReaderDeps {
   root?: (path: string | null | undefined) => string | null
   repoOf?: (root: string) => string | null
   /** 旧大脑留下的「地方」并进手送来的那一行(v132);每次读之前先合能确定的。 */
-  merges?: Pick<PlaceMerges, 'adoptLegacy'>
+  merges?: Pick<PlaceMerges, 'adoptLegacy' | 'adoptUnlabeled' | 'active'>
   localExists?: (path: string) => boolean
   onMerged?: (merged: PlaceMergeT[]) => void
+  /** 文件夹挂在哪个话题上(v133);有就按话题归行。 */
+  folderTopics?: Pick<FolderTopics, 'list'>
 }
 
 
@@ -100,13 +103,24 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
       if (m?.projectPath) return m.projectPath
       return item.terminal ? g.sessions.get(item.terminal.sessionId)?.project ?? null : null
     }
-    const saved = deps.store.list()
+    // 合并过的根换成合并后的根:合并以后新来的会话也落在同一行
+    const aliases = deps.merges?.active() ?? new Map<string, string>()
+    const aliased = (r: string | null) => r ? aliases.get(r) ?? r : r
+    // 挂在非私人话题上的文件夹 ⇒ 归到话题那一行(/.cc-topics/<话题>),名字用话题名(设计稿 2026-12-20 §5)
+    const links = new Map((deps.folderTopics?.list() ?? []).filter(l => !l.private).map(l => [l.root, l]))
+    const titles = new Map([...links.values()].map(l => [topicRoot(l.topicId), l.title]))
+    const toTopic = (r: string | null) => { const l = r ? links.get(r) : undefined; return l ? topicRoot(l.topicId) : r }
+    // 先认出真实的项目根(临时目录对回项目、本机克隆对回仓库),最后再换成合并后的根、话题行
+    const settle = (r: string | null) => toTopic(aliased(r))
+    // 存着的话题行,话题已经没有公开挂账(设成私人、撤销了)⇒ 不上正面,不露缓存的话题名
+    const saved = deps.store.list().filter(row => !row.root.startsWith(TOPIC_ROOT) || titles.has(row.root))
     const raw = new Map(items.map(item => [item.key, root(pathOf(item))]))
     const sessionOf = (item: RosterItemT) => item.terminal && g.sessions.get(item.terminal.sessionId)
     // Claude Code 临时目录的名字编码了原项目,只对回已经认出的项目根。
     const resolver = (rows: RosterItemT[]) => {
       const bySlug = new Map<string, string>()
-      const roots = new Set([...saved.map(x => x.root), ...rows.map(item => raw.get(item.key))].filter((r): r is string => !!r))
+      // 并走的 / 挂进话题的原文件夹也算候选:它们已经不在存着的行里了
+      const roots = new Set([...saved.map(x => x.root), ...aliases.keys(), ...links.keys(), ...rows.map(item => raw.get(item.key))].filter((r): r is string => !!r && !r.startsWith(TOPIC_ROOT)))
       for (const r of roots) if (!r.startsWith(SCRATCH_PREFIX)) bySlug.set(claudeProjectSlug(r), r)
       return (r: string | null | undefined) => r?.startsWith(SCRATCH_PREFIX)
         ? bySlug.get(r.slice(SCRATCH_PREFIX.length)) ?? null : r ? localRootOf(r, roots, repoOf) : null
@@ -114,23 +128,26 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
     const resolved = resolver(items)
     const placeInput = {
       items, onHead, saved,
-      rootOf: (item: RosterItemT) => resolved(raw.get(item.key)),
+      rootOf: (item: RosterItemT) => settle(resolved(raw.get(item.key))),
       originOf: (id: string) => g.matters.get(id)?.originMessageId ?? null,
       keyOf: placeKey,
-      nameOf: (r: string) => basename(r) || r,
+      nameOf: (r: string) => titles.get(r) ?? (basename(r) || r),
     }
     // Shared settings keep the original discovery order and roots, including on a phone's first read.
     const sharedItems = includeEnded ? items.filter(item => sessionOf(item)?.status !== 'ended') : items
     const hasHistory = sharedItems.length !== items.length
     const sharedRoot = hasHistory ? resolver(sharedItems) : resolved
     const shared = hasHistory ? buildPlaces({ ...placeInput, items: sharedItems,
-      rootOf: item => sharedRoot(raw.get(item.key)), onHead: undefined }).added : []
+      rootOf: item => settle(sharedRoot(raw.get(item.key))), onHead: undefined }).added : []
     const result = buildPlaces({ ...placeInput, saved: [...saved, ...shared], fillOpenPositions: hasHistory })
+    // 存着的话题行名字可能还是并进来时的文件夹名;话题改名以后也跟着变
+    const titleByKey = new Map([...titles].map(([r, title]) => [placeKey(r), title]))
+    for (const place of result.places) { const title = titleByKey.get(place.key); if (title) place.name = title }
     if (includeSessions) {
       type Tab = NonNullable<PlaceT['sessions']>[number] & { createdAt: number }
       const sessionsByPlace = new Map<string, Tab[]>()
       for (const item of items) {
-        const r = resolved(raw.get(item.key))
+        const r = settle(resolved(raw.get(item.key)))
         if (!r) continue
         const key = placeKey(r)
         const s = sessionOf(item)
@@ -161,7 +178,7 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
       }
     }
     return { ...result, added: hasHistory ? shared : result.added, records: [...saved, ...shared, ...result.added], saved, now, items,
-      waitingSources: g, rootOf: (path: string | null) => resolved(root(path)) }
+      waitingSources: g, rootOf: (path: string | null) => settle(resolved(root(path))) }
   }
 
   const collectMapPlaces = (includeEnded = false) =>
@@ -241,7 +258,8 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
     recap: (id: string) => deps.recaps?.enabled() ? deps.recaps.read(id) : undefined,
     read(scope, frameBudget?: number) {
       if (deps.merges) {
-        const merged = deps.merges.adoptLegacy({ localExists: deps.localExists ?? existsSync, now: deps.roster.now?.() ?? Date.now() })
+        const at = deps.roster.now?.() ?? Date.now()
+        const merged = [...deps.merges.adoptLegacy({ localExists: deps.localExists ?? existsSync, now: at }), ...deps.merges.adoptUnlabeled(at)]
         if (merged.length) deps.onMerged?.(merged)
       }
       const heads = new Map<string, string>()

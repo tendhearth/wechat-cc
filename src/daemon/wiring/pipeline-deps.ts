@@ -5,6 +5,7 @@ import { makeSessionRecaps, type SessionRecaps, makePlacesReader, makeRosterRead
 import { makeFirstTerminalMessageReader } from '../../adapters/store/terminal-steps'
 import { makePlacesStore } from '../../adapters/store/places-store'
 import { makePlaceMerges } from '../../adapters/store/place-merges'
+import { makeFolderTopics } from '../../adapters/store/folder-topics'
 import { ownerLedgerConversation } from '../../lib/matter-ledger-access'
 import { wrapCheapEvalWithAuthFailCheck } from '../bootstrap/wire-coordinator'
 import { configuredYiHandRecords } from '../bootstrap/wire-yi'
@@ -555,9 +556,11 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     evaluator: () => boot.registry.getCheapEval({ private: true }), holdBusy: boot.holdBusy, log,
   }) : undefined
   // 「地方」:同一份名单数据,往回看 30 天、按项目归拢;顺序存在 places 表(v117)。
+  // 话题当骨架 3a(设计稿 2026-12-20):读「地方」时按文件夹挂的话题归行;挂账那一趟在 daemon/places-linker 模块
+  const placeMerges = makePlaceMerges(db, placeKey), folderTopics = makeFolderTopics(db)
   const places = rosterDeps ? makePlacesReader({
     roster: rosterDeps, store: makePlacesStore(db), labs: makeLabsSettings(stateDir), opinion: opts.workbench?.waitingOpinion,
-    merges: makePlaceMerges(db, placeKey),
+    merges: placeMerges, folderTopics,
     onMerged: merged => { for (const m of merged) log('PLACES', `merged #${m.id} ${m.fromKey} → ${m.intoKey} (${m.fromName})`) },
     terminalRequestId: opts.cliActions?.pendingHash,
     mapWorkbench: opts.workbench?.rosterRead,

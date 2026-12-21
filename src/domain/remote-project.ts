@@ -56,6 +56,13 @@ export function parseVirtualProject(path: string): { repo?: string; name: string
   return kind === 'at' && rest.length === 3 ? { name } : null
 }
 
+/** 虚拟路径当成一个项目身份(给按名字 / 仓库认话题用,形状同 project-memory 的 ProjectIdentity);不是虚拟路径 ⇒ null。 */
+export function virtualIdentity(root: string): { key: string; roots: string[]; names: string[]; repo?: string } | null {
+  const parsed = parseVirtualProject(root)
+  if (!parsed) return null
+  return { key: `virtual:${root}`, roots: [root], names: [parsed.name], ...(parsed.repo ? { repo: parsed.repo } : {}) }
+}
+
 /** .git/config 的内容 → origin 的地址。 */
 export function originUrl(config: string): string | null {
   const section = config.match(/^\s*\[remote\s+"origin"\]\s*$([\s\S]*?)(?=^\s*\[|$(?![\s\S]))/m)?.[1]

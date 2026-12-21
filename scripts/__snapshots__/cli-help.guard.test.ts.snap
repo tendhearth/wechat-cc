@@ -2205,6 +2205,19 @@ Use wechat-cc permissions <command> --help for more information about a command.
 "
 `;
 
+exports[`cli.ts --help 快照(逐字节) > places --help > places links --help 1`] = `
+"列出文件夹挂在哪个话题上(auto = 证据唯一自动挂;owner = 主人定的) (places links)
+
+USAGE places links [OPTIONS] 
+
+OPTIONS
+
+  --json    JSON envelope
+
+
+"
+`;
+
 exports[`cli.ts --help 快照(逐字节) > places --help > places merges --help 1`] = `
 "列出自动合并过的「地方」(旧大脑留下的那行并进了手送来的那行) (places merges)
 
@@ -2236,14 +2249,15 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > places --help 1`] = `
-"「地方」(项目那几行):查看 / 撤销自动合并 (wechat-cc places v1.8.18 (dev))
+"「地方」(项目那几行):查看 / 撤销自动合并,看文件夹挂在哪个话题上 (wechat-cc places v1.8.18 (dev))
 
-USAGE wechat-cc places merges|unmerge
+USAGE wechat-cc places merges|unmerge|links
 
 COMMANDS
 
-   merges    列出自动合并过的「地方」(旧大脑留下的那行并进了手送来的那行)    
-  unmerge    撤销一次自动合并:旧的那行放回,新的那行恢复原样;这一对以后不再自动合
+   merges    列出自动合并过的「地方」(旧大脑留下的那行并进了手送来的那行)          
+  unmerge    撤销一次自动合并:旧的那行放回,新的那行恢复原样;这一对以后不再自动合      
+    links    列出文件夹挂在哪个话题上(auto = 证据唯一自动挂;owner = 主人定的)
 
 Use wechat-cc places <command> --help for more information about a command.
 
@@ -2679,7 +2693,7 @@ More subcommands (each has its own --help):
   wechat-cc hand relay-invite|relay-join|revoke|quiet-macos  零 VPN 经中继配对算力手 / 吊销 / macOS 静默手
   wechat-cc hand mine <id> [--off]  把一只手设成「我的电脑」:那台终端里说过的话跟到家里(在家里那台跑)
   wechat-cc hand keep-local [path] [--off|--list]  这个项目只留在这台,不送回家(在干活的那台跑)
-  wechat-cc places merges | unmerge <编号>  看 / 撤销「地方」的自动合并(旧大脑留下的那行并进手送来的那行;在家里那台跑)
+  wechat-cc places merges | unmerge <编号> | links  看 / 撤销「地方」的自动合并;文件夹挂在哪个话题上(在家里那台跑)
   wechat-cc license status|activate|deactivate  Manage the Pro license
   wechat-cc mode set …              Conversation mode management (via running daemon)
   wechat-cc rules list|add|rm|enable|disable|review  放行规则:哪些权限请求 CC 可以替你批
