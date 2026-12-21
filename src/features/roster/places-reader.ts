@@ -17,6 +17,7 @@ import { framedTooLargeFor } from '../../domain/matters/phone-scope'
 import { gatherRoster, type RosterGathered, type RosterReaderDeps } from './reader'
 import type { PlacesStore } from '../../adapters/store/places-store'
 import type { PlaceMerges, PlaceMergeT } from '../../adapters/store/place-merges'
+import { topicRoot, type FolderTopics } from '../../adapters/store/folder-topics'
 import { existsSync } from 'node:fs'
 import type { PlacesReader } from '../../ports/places'
 import { makePlaceOutlines, type PlaceOutlineDeps } from './place-outline'
@@ -44,6 +45,8 @@ export interface PlacesReaderDeps {
   merges?: Pick<PlaceMerges, 'adoptLegacy' | 'adoptUnlabeled' | 'active'>
   localExists?: (path: string) => boolean
   onMerged?: (merged: PlaceMergeT[]) => void
+  /** 文件夹挂在哪个话题上(v133);有就按话题归行。 */
+  folderTopics?: Pick<FolderTopics, 'list'>
 }
 
 
@@ -104,6 +107,10 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
     // 合并过的根先换成合并后的根:合并以后新来的会话也落在同一行
     const aliases = deps.merges?.active() ?? new Map<string, string>()
     const aliased = (r: string | null) => r ? aliases.get(r) ?? r : r
+    // 挂在非私人话题上的文件夹 ⇒ 归到话题那一行(/.cc-topics/<话题>),名字用话题名(设计稿 2026-12-20 §5)
+    const links = new Map((deps.folderTopics?.list() ?? []).filter(l => !l.private).map(l => [l.root, l]))
+    const titles = new Map([...links.values()].map(l => [topicRoot(l.topicId), l.title]))
+    const toTopic = (r: string | null) => { const l = r ? links.get(r) : undefined; return l ? topicRoot(l.topicId) : r }
     const raw = new Map(items.map(item => [item.key, aliased(root(pathOf(item)))]))
     const sessionOf = (item: RosterItemT) => item.terminal && g.sessions.get(item.terminal.sessionId)
     // Claude Code 临时目录的名字编码了原项目,只对回已经认出的项目根。
@@ -117,23 +124,26 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
     const resolved = resolver(items)
     const placeInput = {
       items, onHead, saved,
-      rootOf: (item: RosterItemT) => resolved(raw.get(item.key)),
+      rootOf: (item: RosterItemT) => toTopic(resolved(raw.get(item.key))),
       originOf: (id: string) => g.matters.get(id)?.originMessageId ?? null,
       keyOf: placeKey,
-      nameOf: (r: string) => basename(r) || r,
+      nameOf: (r: string) => titles.get(r) ?? (basename(r) || r),
     }
     // Shared settings keep the original discovery order and roots, including on a phone's first read.
     const sharedItems = includeEnded ? items.filter(item => sessionOf(item)?.status !== 'ended') : items
     const hasHistory = sharedItems.length !== items.length
     const sharedRoot = hasHistory ? resolver(sharedItems) : resolved
     const shared = hasHistory ? buildPlaces({ ...placeInput, items: sharedItems,
-      rootOf: item => sharedRoot(raw.get(item.key)), onHead: undefined }).added : []
+      rootOf: item => toTopic(sharedRoot(raw.get(item.key))), onHead: undefined }).added : []
     const result = buildPlaces({ ...placeInput, saved: [...saved, ...shared], fillOpenPositions: hasHistory })
+    // 存着的话题行名字可能还是并进来时的文件夹名;话题改名以后也跟着变
+    const titleByKey = new Map([...titles].map(([r, title]) => [placeKey(r), title]))
+    for (const place of result.places) { const title = titleByKey.get(place.key); if (title) place.name = title }
     if (includeSessions) {
       type Tab = NonNullable<PlaceT['sessions']>[number] & { createdAt: number }
       const sessionsByPlace = new Map<string, Tab[]>()
       for (const item of items) {
-        const r = resolved(raw.get(item.key))
+        const r = toTopic(resolved(raw.get(item.key)))
         if (!r) continue
         const key = placeKey(r)
         const s = sessionOf(item)
@@ -164,7 +174,7 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
       }
     }
     return { ...result, added: hasHistory ? shared : result.added, records: [...saved, ...shared, ...result.added], saved, now, items,
-      waitingSources: g, rootOf: (path: string | null) => resolved(root(path)) }
+      waitingSources: g, rootOf: (path: string | null) => toTopic(resolved(aliased(root(path)))) }
   }
 
   const collectMapPlaces = (includeEnded = false) =>

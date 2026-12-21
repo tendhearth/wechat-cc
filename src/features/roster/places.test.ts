@@ -8,6 +8,7 @@ import { makeMatterStore } from '../../adapters/store/matters-store'
 import { makeFirstTerminalMessageReader } from '../../adapters/store/terminal-steps'
 import { makePlacesStore } from '../../adapters/store/places-store'
 import { makePlaceMerges, noteProjectFingerprint } from '../../adapters/store/place-merges'
+import { makeFolderTopics, topicRoot } from '../../adapters/store/folder-topics'
 import { createHash } from 'node:crypto'
 import type { CliSessionView } from '../../ports/cli-session'
 import type { Matter } from '../../ports/matters'
@@ -142,6 +143,37 @@ describe('地方:读', () => {
     })
     const out = reader.read('operator')
     expect(out.places.map(p => [p.name, [...p.matterIds].sort()])).toEqual([['x', ['aaaa0001', 'aaaa0002']]])
+  })
+
+  it('同一话题的两个文件夹并成一行,名字是话题名;私人话题的文件夹各回各的行;没挂账的照旧', () => {
+    for (const isPrivate of [false, true]) {
+      const db = openTestDb()
+      const store = makePlacesStore(db), folderTopics = makeFolderTopics(db)
+      const lifelot = '/.cc-computers/at/mbp/aaaaaaaaaaaa/lifelot'
+      for (const root of ['/w/1in8b', lifelot]) folderTopics.link({ root, topicId: 't1', title: 'lifelot', private: isPrivate, how: 'auto', at: 1 })
+      const reader = makePlacesReader({
+        roster: { matters: { list: () => [m('aaaa0001', { projectPath: '/w/1in8b' }), m('aaaa0002', { projectPath: lifelot }), m('aaaa0003', { projectPath: '/w/melu' })], get: () => null },
+          terminals: () => [], seen: () => null, now: () => NOW },
+        store, folderTopics, root: p => p ?? null, repoOf: () => null,
+      })
+      const rows = reader.read('operator').places.map(p => [p.name, [...p.matterIds].sort(), p.key])
+      if (!isPrivate) expect(rows).toEqual(expect.arrayContaining([['lifelot', ['aaaa0001', 'aaaa0002'], placeKey(topicRoot('t1'))], ['melu', ['aaaa0003'], placeKey('/w/melu')]]))
+      else expect(rows.map(r => r[0]).sort()).toEqual(['1in8b', 'lifelot', 'melu'].sort())
+      if (!isPrivate) expect(rows).toHaveLength(2)
+      else expect(rows.some(r => r[2] === placeKey(topicRoot('t1')))).toBe(false)
+    }
+  })
+
+  it('存着的话题行(由文件夹行改成的)名字也用话题名', () => {
+    const db = openTestDb()
+    const store = makePlacesStore(db), folderTopics = makeFolderTopics(db)
+    store.add([{ key: placeKey(topicRoot('t1')), root: topicRoot('t1'), name: 'ranu', position: 0, hidden: false }], 1)
+    folderTopics.link({ root: '/w/ranu', topicId: 't1', title: '随身手帐', private: false, how: 'auto', at: 1 })
+    const reader = makePlacesReader({
+      roster: { matters: { list: () => [m('aaaa0001', { projectPath: '/w/ranu' })], get: () => null }, terminals: () => [], seen: () => null, now: () => NOW },
+      store, folderTopics, root: p => p ?? null, repoOf: () => null,
+    })
+    expect(reader.read('operator').places.map(p => p.name)).toEqual(['随身手帐'])
   })
 
   it('Claude Code 临时目录里的会话:对回编码相同的已知项目;对不上的不成行', () => {
