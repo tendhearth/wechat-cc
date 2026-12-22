@@ -67,6 +67,15 @@ function askHtml(p, needsFullView) {
   return `<div class="place-ask">${open}${more}</div>`
 }
 
+/** 话题当骨架 3c:拿不准的归属问一下;文案和选项都是 daemon 给的。第一个选项是推荐的那个。 @param {Place} p */
+function questionHtml(p) {
+  const q = p.question
+  if (!q) return ''
+  const buttons = q.choices.map((c, i) =>
+    `<button type="button"${i === 0 ? ' class="place-allow"' : ''} data-place-answer="${escapeHtml(c.answer)}">${escapeHtml(c.label)}</button>`).join('')
+  return `<div class="place-ask place-question" role="group" aria-label="${escapeHtml(q.text)}" data-question-id="${q.id}"><span class="place-question-text">${escapeHtml(q.text)}</span>${buttons}</div>`
+}
+
 /** @param {Element|null} card */
 function operationClipped(card) {
   return [...(card?.querySelectorAll('[data-approval-fit]') ?? [])].some(part => part.scrollWidth > part.clientWidth)
@@ -74,7 +83,7 @@ function operationClipped(card) {
 
 /** @param {Place} place @param {string|null} selected @param {number} now */
 function isQuiet(place, selected, now) {
-  return place.key !== selected && !place.waiting && !place.unseen && !place.alsoChanged && !place.moving
+  return place.key !== selected && !place.waiting && !place.question && !place.unseen && !place.alsoChanged && !place.moving
     && (place.updatedAt == null || now - place.updatedAt >= WEEK_MS)
 }
 
@@ -103,6 +112,8 @@ export function renderPlacesHtml(places, { selected, stale, now, popover = true,
         <span class="place-time"${sourceId ? ' aria-hidden="true"' : ''}>${escapeHtml(time)}</span>
       </button>
       ${sourceId ? `<button class="place-recap-link" type="button" data-place-recap="${escapeHtml(sourceId)}" title="查看这条小结所在的会话" aria-label="${escapeHtml(p.name)}，${escapeHtml(time)}，查看这条小结所在的会话">${escapeHtml(time)}</button>` : ''}
+      ${p.formerly ? `<p class="place-formerly">原来叫 ${escapeHtml(p.formerly)}</p>` : ''}
+      ${questionHtml(p)}
       <button class="place-more" type="button" ${control} aria-label="${escapeHtml(p.name)} 的更多操作">⋯</button>
       <div class="place-actions" id="${actionsId}" ${popover ? "popover" : "hidden"}>
         ${i > 0 ? '<button type="button" data-place-move="up">往上挪</button>' : ''}
@@ -415,6 +426,14 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
     if (!place) {
       if (target.closest('.place-actions')) closeActions()
       return
+    }
+    const answer = target.closest('[data-place-answer]')?.getAttribute('data-place-answer')
+    if (answer && place.question) {
+      const group = target.closest('.place-question')
+      if (group?.querySelector('[data-place-answer][disabled]')) return
+      group?.querySelectorAll('[data-place-answer]').forEach(b => b.setAttribute('disabled', ''))
+      try { await v1(call, V1.places.answer, { body: { id: place.question.id, answer } }) } catch { showToast('暂时没记上,等一下再点', 'decision') }
+      await refreshAfterWrite(); return
     }
     const source = target.closest('[data-place-recap]')?.getAttribute('data-place-recap')
     if (source) {
