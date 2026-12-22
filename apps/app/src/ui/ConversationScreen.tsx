@@ -228,7 +228,7 @@ export default function Chat() {
         <PhoneJoinEntry />
       </View> : null}
       <StandingGoalWaiting />
-      <PlacesStrip places={places.places} stale={places.stale} selected={place?.key ?? null} onSelect={p => setPlaceKey(p?.key ?? null)} onOpen={(href, p) => { places.seen(p); router.push(href as never) }} onAnswer={places.answer} />
+      <PlacesStrip places={places.places} stale={places.stale} selected={place?.key ?? null} onSelect={p => setPlaceKey(p?.key ?? null)} onOpen={(href, p) => { places.seen(p); router.push(href as never) }} onAnswer={places.answer} answering={places.answering} />
       <View style={{ paddingHorizontal: space.xl }}><ConnectionNotice />{backend.mode === 'demo' ? <DemoBanner /> : null}</View>
       {stream?.running&&backend.stopConversation?<Button testID="conversation-stop" kind="secondary" label={t(lang,stopTurn===stream.running.turnId?'progress.stopConfirm':'progress.stop')} onPress={()=>void stopConversation()} />:null}
       {stopError?<Txt role="meta" tone="inkSoft">{t(lang,'progress.stopFailed')}</Txt>:null}

@@ -1,5 +1,6 @@
 // 话题当骨架 3c:问题挂到正面那一行上、回答接口、「原来叫」灰字(设计稿 2026-12-20-topics-as-backbone-design.md §3、§5)。
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { onWriteHint } from '../../lib/write-hints'
 import { openTestDb } from '../../lib/db'
 import { makeThreadsStore } from '../../lib/threads-store'
 import { makePlacesStore } from '../../adapters/store/places-store'
@@ -105,6 +106,7 @@ describe('回答', () => {
 
   it('改名答「改」⇒ 改名;答过的再答 404;不认识的答案 400;link 端 403;手机能答', async () => {
     const f = await setup([m('a1', '/w/lifelot')])
+    f.folderTopics.link({ root: '/w/lifelot', topicId: f.t1, title: '1in8b', private: false, how: 'owner', at: 1 })   // 改名只问挂着的文件夹
     f.questions.ask({ root: '/w/lifelot', kind: 'rename', topicId: f.t1, proposedTitle: 'lifelot' }, 1)
     const id = f.questions.open()[0]!.id
     expect((await call(f.reader, { id, answer: 'yes' }, 'link')).status).toBe(403)
@@ -121,5 +123,72 @@ describe('回答', () => {
     expect(row(f.reader, placeKey(topicRoot(f.t1)))!.formerly).toBeUndefined()
     f.db.query("INSERT INTO topic_renames(topic_id, old_title, new_title, at) VALUES (?, '1in8b', 'zzz', ?)").run(f.t1, NOW - DAY)
     expect(row(f.reader, placeKey(topicRoot(f.t1)))!.formerly).toBeUndefined()
+  })
+})
+
+describe('评审修正', () => {
+  it('回答时再核一遍:文件夹已挂到别处 ⇒ 404、问题撤掉、不动它的挂账', async () => {
+    const f = await setup([m('a1', '/w/lifelot')])
+    const other = await f.threads.create({ chatId: 'owner', title: '别的', summary: '', facets: [], tags: [], private: false, episodes: [] })
+    f.questions.ask({ root: '/w/lifelot', kind: 'link', topicId: f.t1, proposedTitle: 'lifelot' }, 1)
+    const id = f.questions.open()[0]!.id
+    f.folderTopics.link({ root: '/w/lifelot', topicId: other, title: '别的', private: false, how: 'auto', at: 1 })
+    expect((await call(f.reader, { id, answer: 'yes_rename' })).status).toBe(404)
+    expect((await f.threads.get(f.t1))!.title).toBe('1in8b')
+    expect(f.folderTopics.list()).toMatchObject([{ root: '/w/lifelot', topicId: other }])
+    expect(f.questions.get(id)).toBeNull()
+  })
+
+  it('回答时再核一遍:改名问题的文件夹已经不挂在这个话题上 ⇒ 404、不改名', async () => {
+    const f = await setup([m('a1', '/w/lifelot')])
+    f.questions.ask({ root: '/w/lifelot', kind: 'rename', topicId: f.t1, proposedTitle: 'lifelot' }, 1)
+    expect((await call(f.reader, { id: f.questions.open()[0]!.id, answer: 'yes' })).status).toBe(404)
+    expect((await f.threads.get(f.t1))!.title).toBe('1in8b')
+  })
+
+  it('话题做完了 ⇒ 不问,答了 404', async () => {
+    const f = await setup([m('a1', '/w/lifelot')])
+    f.questions.ask({ root: '/w/lifelot', kind: 'link', topicId: f.t1, proposedTitle: 'lifelot' }, 1)
+    const id = f.questions.open()[0]!.id
+    await f.threads.update(f.t1, { status: 'done' })
+    expect((await call(f.reader, { id, answer: 'yes' })).status).toBe(404)
+    expect(f.folderTopics.list()).toEqual([])
+  })
+
+  it('名字一样只给「是」;改名问题答 yes_rename ⇒ 404', async () => {
+    const f = await setup([m('a1', '/w/1in8b')])
+    f.questions.ask({ root: '/w/1in8b', kind: 'link', topicId: f.t1, proposedTitle: '1in8b' }, 1)
+    expect(row(f.reader, placeKey('/w/1in8b'))!.question!.choices.map(c => c.answer)).toEqual(['yes', 'no', 'later'])
+    const g = await setup([m('a1', '/w/lifelot')])
+    g.folderTopics.link({ root: '/w/lifelot', topicId: g.t1, title: '1in8b', private: false, how: 'owner', at: 1 })
+    g.questions.ask({ root: '/w/lifelot', kind: 'rename', topicId: g.t1, proposedTitle: 'lifelot' }, 1)
+    expect((await call(g.reader, { id: g.questions.open()[0]!.id, answer: 'yes_rename' })).status).toBe(404)
+  })
+
+  it('答「是,以后叫 X」⇒ 话题列表收到改动提示', async () => {
+    const f = await setup([m('a1', '/w/lifelot')])
+    const hints: unknown[] = []
+    onWriteHint(f.db, h => hints.push(h))
+    f.questions.ask({ root: '/w/lifelot', kind: 'link', topicId: f.t1, proposedTitle: 'lifelot' }, 1)
+    await call(f.reader, { id: f.questions.open()[0]!.id, answer: 'yes_rename' })
+    await vi.waitFor(() => expect(hints).toContainEqual(expect.objectContaining({ kind: 'topics', chatId: 'owner' })))
+  })
+
+  it('合并带新名字时,改名流水用合并给的时间;私人话题改名不记流水', async () => {
+    const f = await setup([])
+    const b = await f.threads.create({ chatId: 'owner', title: 'b', summary: '', facets: [], tags: [], private: false, episodes: [] })
+    await f.threads.merge('owner', b, f.t1, { how: 'owner', title: 'lifelot', now: 12345 })
+    expect(f.db.query<{ at: number }, [string]>('SELECT at FROM topic_renames WHERE topic_id = ?').all(f.t1)).toEqual([{ at: 12345 }])
+    await f.threads.update(f.secret, { title: '不该留下' })
+    expect(f.db.query('SELECT * FROM topic_renames WHERE topic_id = ?').all(f.secret)).toEqual([])
+  })
+
+  it('删掉话题 ⇒ 它的问题和改名流水一起没了', async () => {
+    const f = await setup([m('a1', '/w/lifelot')])
+    f.questions.ask({ root: '/w/lifelot', kind: 'link', topicId: f.t1, proposedTitle: 'lifelot' }, 1)
+    await f.threads.update(f.t1, { title: 'x' })
+    f.db.query('DELETE FROM threads WHERE id = ?').run(f.t1)
+    expect(f.db.query('SELECT COUNT(*) AS n FROM place_questions').get()).toEqual({ n: 0 })
+    expect(f.db.query('SELECT COUNT(*) AS n FROM topic_renames').get()).toEqual({ n: 0 })
   })
 })

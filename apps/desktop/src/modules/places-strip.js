@@ -113,7 +113,7 @@ export function renderPlacesHtml(places, { selected, stale, now, popover = true,
       </button>
       ${sourceId ? `<button class="place-recap-link" type="button" data-place-recap="${escapeHtml(sourceId)}" title="查看这条小结所在的会话" aria-label="${escapeHtml(p.name)}，${escapeHtml(time)}，查看这条小结所在的会话">${escapeHtml(time)}</button>` : ''}
       ${p.formerly ? `<p class="place-formerly">原来叫 ${escapeHtml(p.formerly)}</p>` : ''}
-      ${questionHtml(p)}
+      ${stale ? '' : questionHtml(p)}
       <button class="place-more" type="button" ${control} aria-label="${escapeHtml(p.name)} 的更多操作">⋯</button>
       <div class="place-actions" id="${actionsId}" ${popover ? "popover" : "hidden"}>
         ${i > 0 ? '<button type="button" data-place-move="up">往上挪</button>' : ''}
@@ -432,7 +432,8 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
       const group = target.closest('.place-question')
       if (group?.querySelector('[data-place-answer][disabled]')) return
       group?.querySelectorAll('[data-place-answer]').forEach(b => b.setAttribute('disabled', ''))
-      try { await v1(call, V1.places.answer, { body: { id: place.question.id, answer } }) } catch { showToast('暂时没记上,等一下再点', 'decision') }
+      const id = Number(group?.getAttribute('data-question-id')) || place.question.id   // 屏幕上的那一个(重绘可能被菜单推迟)
+      try { await v1(call, V1.places.answer, { body: { id, answer } }) } catch { showToast('暂时没记上,等一下再点', 'decision') }
       await refreshAfterWrite(); return
     }
     const source = target.closest('[data-place-recap]')?.getAttribute('data-place-recap')

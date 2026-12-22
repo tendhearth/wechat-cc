@@ -10,7 +10,7 @@ export const migration: Migration = db => {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       root TEXT NOT NULL,
       kind TEXT NOT NULL CHECK(kind IN ('link','rename')),
-      topic_id TEXT NOT NULL,
+      topic_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
       proposed_title TEXT NOT NULL,
       state TEXT NOT NULL CHECK(state IN ('open','later','no','yes')),
       asked_at INTEGER NOT NULL,
@@ -18,11 +18,13 @@ export const migration: Migration = db => {
       UNIQUE(root, kind, topic_id)
     ) STRICT;
     CREATE TABLE IF NOT EXISTS topic_renames (
-      topic_id TEXT NOT NULL,
+      topic_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
       old_title TEXT NOT NULL,
       new_title TEXT NOT NULL,
       at INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS topic_renames_topic ON topic_renames(topic_id, at);
+    CREATE INDEX IF NOT EXISTS topic_renames_at ON topic_renames(at);
+    CREATE INDEX IF NOT EXISTS place_questions_open ON place_questions(id) WHERE state = 'open';
   `)
 }
