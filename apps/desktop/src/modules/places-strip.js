@@ -130,6 +130,7 @@ export function renderPlacesHtml(places, { selected, stale, now, popover = true,
  *   root: HTMLElement,
  *   call: (method:any, path:string, body?:any, opts?:any) => Promise<any>,
  *   onSelect: (place: Place | null) => void,
+ *   onOpenTopic?: (topicId: string) => void,
  *   onOpen: (target: {kind:'matter'|'terminal', id:string, requestId?:string, recapPlaceKey?:string}) => unknown,
  *   onSituation?: (text:string, stale:boolean, idle:boolean) => void,
  *   onPlaceMap?: (enabled: boolean) => void,
@@ -140,7 +141,7 @@ export function renderPlacesHtml(places, { selected, stale, now, popover = true,
  *   intervalMs?: number,
  * }} o
  */
-export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPlaceMap, onSituation, waitingRoot, onCurrent, now = Date.now, intervalMs = 3000 }) {
+export function mountPlacesStrip({ root, call, onSelect, onOpenTopic, onOpen, onPlaces, onPlaceMap, onSituation, waitingRoot, onCurrent, now = Date.now, intervalMs = 3000 }) {
   /** @type {Place[]} */ let places = []
   /** @type {Pick<Place, 'key' | 'name'>[]} */ let hidden = []
   let hiddenOpen = false
@@ -345,6 +346,8 @@ export function mountPlacesStrip({ root, call, onSelect, onOpen, onPlaces, onPla
 
   /** @param {Place|null} place */
   function select(place) {
+    // 没有文件夹的话题那一行:点开是话题详情(设计稿 2026-12-20 §5 末条)
+    if (place?.opensTopic && onOpenTopic) { onOpenTopic(place.opensTopic); return }
     if (place?.key === selected) { onSelect(place); return }
     selected = place?.key ?? null
     waitingOpen = false

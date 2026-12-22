@@ -40,6 +40,8 @@ describe('places view', () => {
   it('「›」打开:等你的那件 > 最近的事 > 最近的会话', () => {
     expect(placeHref(place({ waiting: { itemKey: 'k', kind: 'terminal', sessionId: 's/1', summary: 's', count: 1 } }))).toBe('/terminal/s%2F1')
     expect(placeHref(place({ waiting: { itemKey: 'k', kind: 'question', matterId: 'w1', summary: 's', count: 1 } }))).toBe('/matter/w1')
+    // 没有文件夹的话题那一行:去话题详情
+    expect(placeHref(place({ opensTopic: 'T/1', matterIds: ['chat-1'] }))).toBe('/topic?id=T%2F1&open=1')
     expect(placeHref(place())).toBe('/matter/m1')
     expect(placeHref(place({ matterIds: [], sessionIds: ['s2'] }))).toBe('/terminal/s2')
     expect(placeHref(place({ matterIds: [] }))).toBeNull()

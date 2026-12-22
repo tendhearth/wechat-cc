@@ -32,7 +32,7 @@ export function PlacesStrip({ places, stale, selected, onSelect, onOpen, onAnswe
          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <Pressable testID={`place-row-${i}`} accessibilityRole="button" accessibilityState={{ selected: isOn }}
             accessibilityLabel={`${p.name}${waiting ? (zh ? ',在等你' : ', waiting for you') : ''}${line ? `,${line}` : ''}`}
-            onPress={() => onSelect(isOn ? null : p)}
+            onPress={() => p.opensTopic && href ? onOpen(href, p) : onSelect(isOn ? null : p)}
             style={{ flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: space.m, paddingLeft: space.l }}>
             <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: waiting ? c.accent : 'transparent' }} />
             <Txt role="item" numberOfLines={1} style={{ maxWidth: '35%' }}>{p.name}</Txt>

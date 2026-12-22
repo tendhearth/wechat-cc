@@ -729,3 +729,15 @@ it('读不到最新(stale)时不画问题;送的是屏幕上那个问题的 id',
   document.querySelector<HTMLButtonElement>('[data-place-answer="later"]')!.click()
   await vi.waitFor(() => expect(calls.find(c => c[1] === '/v1/places/answer')?.[2]).toEqual({ id: 9, answer: 'later' }))
 })
+
+it('没有文件夹的话题那一行:点了打开话题详情,不进那件事', async () => {
+  const onOpenTopic = vi.fn()
+  const data = { places: [place('公司', { opensTopic: 'T1' }), place('melu')], version: 'v1' }
+  const { onSelect } = mount(data, { onOpenTopic })
+  await strip!.refresh()
+  document.querySelector<HTMLButtonElement>('[data-place-key="p:公司00000000000000"] .place-row, [data-place-key^="p:公司"] .place-row')!.click()
+  expect(onOpenTopic).toHaveBeenCalledWith('T1')
+  expect(onSelect).not.toHaveBeenCalled()
+  document.querySelector<HTMLButtonElement>('[data-place-key^="p:melu"] .place-row')!.click()
+  expect(onSelect).toHaveBeenLastCalledWith(data.places[1])
+})
