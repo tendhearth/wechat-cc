@@ -13,10 +13,10 @@ const WHY: Record<string, string> = {
 /** 主人:--chat-id,或 access.json 里唯一的那个管理员(和 memory profile 一样;CLI 不链接 daemon)。 */
 async function ownerOf(given: unknown): Promise<string | null> {
   if (typeof given === 'string' && given) return given
-  const { readFileSync } = await import('node:fs')
   const { join } = await import('node:path')
+  const { readJsonFile } = await import('../../lib/read-json-file')
   try {
-    const admins = (JSON.parse(readFileSync(join(STATE_DIR, 'access.json'), 'utf8')) as { admins?: string[] }).admins ?? []
+    const admins = (readJsonFile(join(STATE_DIR, 'access.json')) as { admins?: string[] }).admins ?? []
     return admins.length === 1 ? admins[0]! : null
   } catch { return null }
 }
