@@ -48,7 +48,7 @@ export function makePlaceAsker(deps: PlaceAskerDeps) {
         const linked = new Set(links.map(l => l.root))
         const merged = new Set(db.query<{ from_root: string }, []>('SELECT from_root FROM place_merges WHERE undone_at IS NULL').all().map(r => r.from_root))
         const display = (root: string, names: string[]) =>
-          db.query<{ name: string }, [string]>('SELECT name FROM places WHERE root = ?').get(root)?.name ?? names[0] ?? root.split('/').filter(Boolean).pop() ?? root
+          db.query<{ name: string }, [string]>('SELECT name FROM places WHERE root = ?').get(root)?.name?.trim() || names[0] || root.split('/').filter(Boolean).pop() || root
         let asked = 0
 
         // 挂过去?
@@ -56,15 +56,18 @@ export function makePlaceAsker(deps: PlaceAskerDeps) {
           if (!root || root.startsWith(TOPIC_ROOT) || root.includes('/-/') || linked.has(root) || merged.has(root)) continue
           let id: Identity = null
           try { id = await deps.identify(root) } catch { /* 认不出就用文件夹名 */ }
-          const names = (id?.names.length ? id.names : [root.split('/').filter(Boolean).pop() ?? '']).map(norm).filter(Boolean)
+          const raw = (id?.names.length ? id.names : [root.split('/').filter(Boolean).pop() ?? '']).map(n => n.trim()).filter(Boolean)
+          const names = raw.map(norm).filter(Boolean)
           if (!names.length) continue
           const allowed = topics.filter(t => !deps.folderTopics.refused(root, t.id) && !said(root, 'link', t.id))
           const exact = allowed.filter(t => keys(t).some(k => names.includes(k)))
+          // 挂账那一趟只在「拒过的也算上」时名字恰好对上一个话题才自己挂;对上好几个它就不动,得这里问
+          const linkerTakes = topics.filter(t => keys(t).some(k => names.includes(k))).length === 1
           const like = exact.length ? [] : allowed.filter(t => names.some(n => n.length >= MIN && (
             keys(t).some(k => k.length >= MIN && (k.includes(n) || n.includes(k))) || norm(`${t.summary}\n${t.description}`).includes(n))))
           // 名字只对上一个话题时挂账那一趟会自动挂,这里不问
-          const pick = exact.length >= 2 ? recent(exact) : exact.length === 1 ? undefined : recent(like)
-          if (pick && deps.questions.ask({ root, kind: 'link', topicId: pick.id, proposedTitle: display(root, names) }, now)) asked++
+          const pick = exact.length >= 2 ? recent(exact) : exact.length === 1 ? (linkerTakes ? undefined : exact[0]) : recent(like)
+          if (pick && deps.questions.ask({ root, kind: 'link', topicId: pick.id, proposedTitle: display(root, raw) }, now)) asked++
         }
 
         // 改名?

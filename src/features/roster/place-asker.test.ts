@@ -99,3 +99,18 @@ describe('改名记账', () => {
       .toEqual([{ old_title: '1in8b', new_title: 'lifelot' }, { old_title: 'lifelot', new_title: 'x' }])
   })
 })
+
+describe('评审修正', () => {
+  it('同名两个话题,对其中一个答过「不是」⇒ 问剩下那个(挂账那一趟看到两个同名不会自己挂)', async () => {
+    const f = await setup([{ title: 'ranu', lastActive: '2026-11-01T00:00:00Z' }, { title: '手帐', aliases: ['ranu'], lastActive: '2026-12-10T00:00:00Z' }], ['/w/ranu'])
+    f.folderTopics.refuse('/w/ranu', f.ids[1]!, 1)
+    await f.asker().run()
+    expect(f.questions.open()).toMatchObject([{ root: '/w/ranu', topicId: f.ids[0] }])
+  })
+
+  it('建议的名字保留文件夹原来的大小写', async () => {
+    const f = await setup([{ title: '1in8b', summary: '后来改在 LifeLot 里做' }], ['/w/LifeLot'])
+    await f.asker().run()
+    expect(f.questions.open()).toMatchObject([{ root: '/w/LifeLot', proposedTitle: 'LifeLot' }])
+  })
+})

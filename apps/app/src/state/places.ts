@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PlaceT, PlacesResponseT } from '@wechat-cc/protocol'
 import { useBackendCtx } from './BackendProvider'
 import { useConnection, useQuery } from './hooks'
@@ -43,12 +43,17 @@ export function usePlaces() {
     void backend.placeSeen(place.key).then(() => q.refresh(), () => { marked.current = '' })
   }, [backend, online, q.refresh])
   // 3c:回答那一行上的问题;答完重读(那一行可能已经并进话题行、改了名)。
-  const answering = useRef(false)
+  // 送的时候按钮锁住;没送到不抛出去(下次刷新还是那个问题,再点就是)。
+  const answering = useRef(false), [busy, setBusy] = useState(false)
   const answer = useCallback(async (place: PlaceT, choice: 'yes' | 'yes_rename' | 'no' | 'later') => {
     const id = place.question?.id
     if (!backend.placeAnswer || !online || id === undefined || answering.current) return
     answering.current = true
-    try { await backend.placeAnswer(id, choice) } finally { answering.current = false; await q.refresh() }
+    setBusy(true)
+    try {
+      await backend.placeAnswer(id, choice)
+      await q.refresh()
+    } catch { /* 没送到:按钮放开,主人可以再点 */ } finally { answering.current = false; setBusy(false) }
   }, [backend, online, q.refresh])
-  return { seen, answer, places: q.data?.places ?? EMPTY, stale: !online || !!q.error || q.data === undefined || (q.syncedAt ?? 0) < since, error: q.error, refresh: q.refresh }
+  return { seen, answer, answering: busy, places: q.data?.places ?? EMPTY, stale: !online || !!q.error || q.data === undefined || (q.syncedAt ?? 0) < since, error: q.error, refresh: q.refresh }
 }

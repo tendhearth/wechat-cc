@@ -708,3 +708,24 @@ it('有问题的那一行不算安静(很久没动也不淡下去)', () => {
   document.body.innerHTML = renderPlacesHtml([place('lifelot', { question, updatedAt: NOW - 30 * 86_400_000 })], { selected: null, stale: false, now: NOW })
   expect(document.querySelector('.place')?.getAttribute('data-quiet')).toBe('false')
 })
+
+it('回答没送到 ⇒ 按钮重新能点(不会一直锁着)', async () => {
+  mount(([method, path]: [string, string]) => {
+    if (method === 'POST' && path === '/v1/places/answer') throw Error('offline')
+    return { places: [place('lifelot', { question })], hidden: [], version: 'same' }
+  })
+  await strip!.refresh()
+  document.querySelector<HTMLButtonElement>('[data-place-answer="no"]')!.click()
+  await vi.waitFor(() => expect([...document.querySelectorAll<HTMLButtonElement>('[data-place-answer]')].every(b => !b.disabled)).toBe(true))
+})
+
+it('读不到最新(stale)时不画问题;送的是屏幕上那个问题的 id', async () => {
+  document.body.innerHTML = renderPlacesHtml([place('lifelot', { question })], { selected: null, stale: true, now: NOW })
+  expect(document.querySelector('.place-question')).toBeNull()
+  const { calls } = mount(([method, path]: [string, string]) => method === 'POST' && path === '/v1/places/answer'
+    ? { ok: true } : { places: [place('lifelot', { question })], hidden: [], version: 'v' })
+  await strip!.refresh()
+  document.querySelector('.place-question')!.setAttribute('data-question-id', '9')
+  document.querySelector<HTMLButtonElement>('[data-place-answer="later"]')!.click()
+  await vi.waitFor(() => expect(calls.find(c => c[1] === '/v1/places/answer')?.[2]).toEqual({ id: 9, answer: 'later' }))
+})

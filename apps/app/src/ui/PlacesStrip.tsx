@@ -13,11 +13,11 @@ import { useTheme } from './useTheme'
 
 type Answer = NonNullable<PlaceT['question']>['choices'][number]['answer']
 
-export function PlacesStrip({ places, stale, selected, onSelect, onOpen, onAnswer, now = Date.now() }: {
+export function PlacesStrip({ places, stale, selected, onSelect, onOpen, onAnswer, answering = false, now = Date.now() }: {
   places: PlaceT[]; stale: boolean; selected: string | null
   onSelect: (place: PlaceT | null) => void; onOpen: (href: string, place: PlaceT) => void
   /** 话题当骨架 3c:回答那一行上的「这是 X 吗?」;不给就不画问题。 */
-  onAnswer?: (place: PlaceT, answer: Answer) => void | Promise<void>; now?: number
+  onAnswer?: (place: PlaceT, answer: Answer) => void | Promise<void>; answering?: boolean; now?: number
 }) {
   const lang = useLang(), { c } = useTheme(), zh = lang === 'zh-Hans'
   if (!places.length) return null
@@ -47,6 +47,7 @@ export function PlacesStrip({ places, stale, selected, onSelect, onOpen, onAnswe
             style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.s, paddingLeft: space.l + 8 + space.m, paddingRight: space.l, paddingBottom: space.s }}>
             <Txt role="small">{q.text}</Txt>
             {q.choices.map((choice, n) => <Pressable key={choice.answer} testID={`place-answer-${i}-${choice.answer}`} accessibilityRole="button" accessibilityLabel={choice.label}
+              disabled={answering} accessibilityState={{ disabled: answering }}
               onPress={() => { void onAnswer!(p, choice.answer) }}
               style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: space.m, borderRadius: 8, borderWidth: 1, borderColor: n === 0 ? c.accent : c.hair, backgroundColor: n === 0 ? c.accent : c.paper }}>
               <Txt role="small" style={n === 0 ? { color: c.onAccent } : undefined}>{choice.label}</Txt>

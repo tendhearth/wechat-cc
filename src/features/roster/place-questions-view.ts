@@ -6,6 +6,7 @@
 import type { Db } from '../../lib/db'
 import type { PlaceQuestionT, PlaceT } from '@wechat-cc/protocol'
 import { recordRename } from '../../lib/topic-merges'
+import { hintWrite } from '../../lib/write-hints'
 import { topicRoot, type FolderTopics } from '../../adapters/store/folder-topics'
 import type { PlaceMerges } from '../../adapters/store/place-merges'
 import type { PlaceQuestion, PlaceQuestions } from '../../adapters/store/place-questions'
@@ -23,8 +24,15 @@ export interface PlaceAsksDeps {
 type Topic = { id: string; title: string; aliases: string }
 const norm = (s: string) => s.normalize('NFKC').trim().toLowerCase()
 const topicOf = (db: Db, owner: string, id: string) =>
-  db.query<Topic, [string, string]>('SELECT id, title, aliases FROM threads WHERE id = ? AND chat_id = ? AND private = 0').get(id, owner)
+  db.query<Topic, [string, string]>("SELECT id, title, aliases FROM threads WHERE id = ? AND chat_id = ? AND private = 0 AND status <> 'done'").get(id, owner)
 const linkedTo = (db: Db, root: string) => db.query<{ topic_id: string }, [string]>('SELECT topic_id FROM folder_topics WHERE root = ?').get(root)?.topic_id
+/** 问题还成立吗:话题还在、公开、没做完;挂过去? = 文件夹还没挂;改名? = 文件夹还挂在它上面、名字还不一样。成立 ⇒ 话题。 */
+function stillAsks(db: Db, owner: string, q: PlaceQuestion): Topic | undefined {
+  const topic = topicOf(db, owner, q.topicId)
+  if (!topic) return
+  if (q.kind === 'link') return linkedTo(db, q.root) === undefined ? topic : undefined
+  return norm(topic.title) !== norm(q.proposedTitle) && linkedTo(db, q.root) === q.topicId ? topic : undefined
+}
 
 function present(q: PlaceQuestion, topic: Topic): PlaceQuestionT {
   if (q.kind === 'rename') return {
@@ -61,10 +69,8 @@ export function attachQuestions(places: PlaceT[], deps: PlaceAsksDeps, keyOf: (r
   // 问题:不成立的悄悄撤掉;成立的挑那一行最近有动静的一件
   let best: { row: PlaceT; q: PlaceQuestion; topic: Topic } | undefined
   for (const q of deps.questions.open()) {
-    const topic = topicOf(deps.db, owner, q.topicId)
-    const gone = !topic || (q.kind === 'link' && linkedTo(deps.db, q.root) !== undefined)
-      || (q.kind === 'rename' && (norm(topic.title) === norm(q.proposedTitle) || linkedTo(deps.db, q.root) !== q.topicId))
-    if (gone) { deps.questions.drop(q.id); continue }
+    const topic = stillAsks(deps.db, owner, q)
+    if (!topic) { deps.questions.drop(q.id); continue }
     const row = byKey.get(keyOf(q.kind === 'link' ? q.root : topicRoot(q.topicId)))
     if (!row) continue   // 那一行现在不在正面:等它回来再问
     if (!best || (row.updatedAt ?? 0) > (best.row.updatedAt ?? 0)) best = { row, q, topic }
@@ -86,7 +92,7 @@ export function answerPlaceQuestion(deps: PlaceAnswerDeps, id: number, answer: P
   return db.transaction((): boolean => {
     const q = deps.questions.get(id)
     if (!q || q.state !== 'open') return false
-    const topic = topicOf(db, owner, q.topicId)
+    const topic = stillAsks(db, owner, q)
     if (!topic) { deps.questions.drop(id); return false }
     if (answer === 'later') return deps.questions.answer(id, 'later', now)
     if (answer === 'no') {
@@ -101,6 +107,7 @@ export function answerPlaceQuestion(deps: PlaceAnswerDeps, id: number, answer: P
       db.query('UPDATE threads SET title = ?, aliases = ? WHERE id = ?').run(title, JSON.stringify(aliases), topic.id)
       recordRename(db, topic.id, topic.title, title, now)
       deps.folderTopics.retitle(topic.id, title, false)
+      hintWrite(db, { kind: 'topics', chatId: owner, topicId: topic.id })
     }
     if (q.kind === 'link') {
       deps.folderTopics.link({ root: q.root, topicId: q.topicId, title, private: false, how: 'owner', at: now })

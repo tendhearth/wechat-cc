@@ -7,7 +7,7 @@ test.beforeEach(async ({ page, shim }) => {
   await page.route('**/v1/protocol/capabilities', route => route.fulfill({ json: { routes: 'v1', topics: 'v1' } }))
 })
 
-test('问题一行画在那一行下面,点推荐的那个 ⇒ 送回答、按钮锁住、刷新后变成「原来叫」', async ({ page, shimUrl }) => {
+test('问题一行画在那一行下面,点推荐的那个 ⇒ 送回答、刷新后变成「原来叫」(锁按钮见单测)', async ({ page, shimUrl }) => {
   const question = { id: 3, text: '这是 1in8b 吗?', choices: [
     { answer: 'yes_rename', label: '是,以后叫 lifelot' }, { answer: 'yes', label: '是,还叫 1in8b' },
     { answer: 'no', label: '不是' }, { answer: 'later', label: '先不管' }] }
