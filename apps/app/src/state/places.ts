@@ -42,5 +42,13 @@ export function usePlaces() {
     marked.current = mark
     void backend.placeSeen(place.key).then(() => q.refresh(), () => { marked.current = '' })
   }, [backend, online, q.refresh])
-  return { seen, places: q.data?.places ?? EMPTY, stale: !online || !!q.error || q.data === undefined || (q.syncedAt ?? 0) < since, error: q.error, refresh: q.refresh }
+  // 3c:回答那一行上的问题;答完重读(那一行可能已经并进话题行、改了名)。
+  const answering = useRef(false)
+  const answer = useCallback(async (place: PlaceT, choice: 'yes' | 'yes_rename' | 'no' | 'later') => {
+    const id = place.question?.id
+    if (!backend.placeAnswer || !online || id === undefined || answering.current) return
+    answering.current = true
+    try { await backend.placeAnswer(id, choice) } finally { answering.current = false; await q.refresh() }
+  }, [backend, online, q.refresh])
+  return { seen, answer, places: q.data?.places ?? EMPTY, stale: !online || !!q.error || q.data === undefined || (q.syncedAt ?? 0) < since, error: q.error, refresh: q.refresh }
 }
