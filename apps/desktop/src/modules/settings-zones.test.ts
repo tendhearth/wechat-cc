@@ -73,3 +73,40 @@ describe('设置的四个区', () => {
     expect(document.getElementById('projects-admin-list')).toBeNull()
   })
 })
+
+describe('每一行', () => {
+  it('每个区只有短行名,开关说明藏起来但留作悬停和读屏', async () => {
+    await load()
+    const labels = (z: string) => [...document.querySelectorAll(`#settings-zone-${z} .settings-label`)].filter(e => !e.closest('.settings-group[hidden]')).map(e => e.textContent!.trim())
+    expect(labels('cc')).toEqual(['AI', '谁能找 CC'])
+    expect(labels('conn')).toEqual(['微信', '手机', '连不上时'])
+    expect(labels('pref')).toEqual(['开机启动', '自动同意', '网络守护', '小结', '日历'])
+    // 「账号」那一行由 account-setting.js 在账号功能开着时画(见 account-setting.test.ts)。
+    expect(labels('acct')).toEqual(['会员', '关于'])
+    for (const row of document.querySelectorAll('#settings-drawer .toggle-row')) {
+      const sub = row.querySelector('.sub')!
+      expect(sub.classList.contains('settings-hint'), row.outerHTML.slice(0, 80)).toBe(true)
+      expect(row.querySelector('.settings-label')!.getAttribute('title')).toBe(sub.textContent!.replace(/\s+/g, ' ').trim())
+    }
+    for (const row of document.querySelectorAll('#settings-drawer .settings-row'))
+      expect(row.querySelector('.settings-ic[data-hg-icon]'), row.outerHTML.slice(0, 80)).not.toBeNull()
+  })
+
+  it('一个能做的事都没少', () => {
+    for (const id of ['dash-restart', 'dash-rebind', 'dash-test-conn', 'brain-selfcheck', 'dash-stop', 'settings-brain', 'settings-model', 'settings-owner-model', 'provider-model-settings', 'accounts-body', 'open-phone-settings', 'account-setting', 'license-key-input', 'license-activate-btn', 'license-upgrade-link', 'license-deactivate-btn', 'autostart-toggle', 'unattended-toggle', 'guard-toggle', 'recap-toggle', 'calendar-toggle', 'settings-version'])
+      expect(document.querySelector(`#settings-drawer #${id}`), id).not.toBeNull()
+    expect(document.getElementById('settings-drawer')!.textContent).not.toContain('插件给 CC 加能力')
+  })
+
+  it('重新连接和重新扫码不藏进折叠,检查类按钮在「连不上时」里', () => {
+    for (const id of ['dash-restart', 'dash-rebind']) expect(document.getElementById(id)!.closest('details'), id).toBeNull()
+    for (const id of ['dash-test-conn', 'brain-selfcheck', 'dash-connection-options'])
+      expect(document.getElementById(id)!.closest('#settings-connection-checks'), id).not.toBeNull()
+  })
+
+  it('每个图标名都在图标表里', async () => {
+    const { icon } = await import('./icons.js')
+    for (const el of document.querySelectorAll('#settings-drawer [data-hg-icon]'))
+      expect(icon(el.getAttribute('data-hg-icon')!), el.getAttribute('data-hg-icon')!).not.toBe('')
+  })
+})

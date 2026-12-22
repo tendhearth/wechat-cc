@@ -1381,6 +1381,11 @@ function wireEvents() {
           if (ready && document.activeElement === target) void (openDefault ? modelSetting : ownerModelSetting)?.open()
         })
       }
+      void deps.healthVersion().then(v => {
+        const el = document.getElementById('settings-version')
+        const version = v?.expected ?? v?.running?.cli
+        if (el) el.textContent = version ? `v${version}` : '—'
+      })
       void refreshGuardStatus()
       void refreshCalendarSetting()
       if (refreshAccountSetting) void refreshAccountSetting()

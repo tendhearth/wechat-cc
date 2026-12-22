@@ -20,8 +20,11 @@ describe('B3 setting and memory contract', () => {
     expect(root.textContent).toContain('最近的决定')
     expect(root.textContent).not.toContain('Claude 的最近决策')
     const drawer = doc.querySelector('#settings-drawer')!
-    expect([...drawer.querySelectorAll('.drawer-body > .drawer-section')].map(node => node.querySelector('h3')?.textContent ?? node.id))
-      .toEqual(['微信', 'CC 用什么', '手机', '谁能找 CC', 'account-setting', '偏好', '实验', '项目管理', 'Pro 会员'])
+    // 2026-12-21 设置重排:左边四个区,右边一区一屏(项目管理去掉)。
+    expect([...drawer.querySelectorAll('.drawer-body > .settings-zone')].map(node => node.id))
+      .toEqual(['settings-zone-cc', 'settings-zone-conn', 'settings-zone-pref', 'settings-zone-acct'])
+    expect([...drawer.querySelectorAll('.settings-rail [role="tab"]')].map(node => node.textContent?.trim()))
+      .toEqual(['和 CC', '连接', '偏好', '账号'])
     expect(drawer.querySelector('#account-setting')!.hasAttribute('hidden')).toBe(true)
     const confirm = drawer.querySelector('.settings-confirm')!
     expect(confirm.textContent).toContain('停止这台电脑上的 CC')
@@ -76,11 +79,11 @@ describe('B3 setting and memory contract', () => {
     const template = document.createElement('template')
     template.innerHTML = html
     expect(template.content.querySelector('.memory-facts-head p')).toBeNull()
-    const group = (id: string) => template.content.querySelector(`[aria-labelledby="${id}"]`)!
-    expect(group('settings-people-heading').querySelector('#accounts-current + #accounts-subhead + #accounts-body')).not.toBeNull()
-    expect(group('settings-brain-heading').querySelectorAll('.drawer-row .provider-switch')).toHaveLength(3)
-    expect(group('settings-phone-heading').querySelector('.drawer-row #open-phone-settings')).not.toBeNull()
-    expect(group('settings-wechat-heading').querySelector('.connection-checks + #dash-connection-options')).not.toBeNull()
+    const group = (id: string) => template.content.getElementById(id)!
+    expect(group('settings-people').querySelector('#accounts-current + #accounts-subhead + #accounts-body')).not.toBeNull()
+    expect(group('settings-ai').querySelectorAll('.drawer-row .provider-switch')).toHaveLength(3)
+    expect(group('settings-zone-conn').querySelector('.drawer-row #open-phone-settings')).not.toBeNull()
+    expect(group('settings-connection-checks').querySelector('#dash-connection-options')).not.toBeNull()
   })
   it('loads its scoped stylesheet and resolves every appearance variable from the generated B1 contract', () => {
     expect(html).toContain('./styles/settings-memory.css')

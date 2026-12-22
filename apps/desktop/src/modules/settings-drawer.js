@@ -34,6 +34,7 @@ export function openSettingsDrawer(zone) {
   if (!drawer) return
   selectSettingsZone(zone ?? lastZone ?? "cc")
   drawer.classList.add("is-open")
+  syncSettingsHints()
   // 网络守护那一行每次打开都重读(装没装 bx / 开没开决定它显不显示)。
   if (onDrawerOpen) onDrawerOpen()
 }
@@ -46,6 +47,28 @@ export function openSettingsConnectionChecks(returnToTask) {
   checks.open = true
   connectionChecksReturn = returnToTask
   checks.querySelector("summary")?.focus()
+}
+
+/** 开关行的说明不显示,原文给行名当悬停文字(读屏仍走 aria-describedby)。说明会被改写(如小结),打开时重设一次。 */
+export function syncSettingsHints() {
+  const rows = document.getElementById("settings-drawer")?.querySelectorAll(".toggle-row") ?? []
+  for (const row of rows) {
+    const sub = row.querySelector(".sub")
+    const label = row.querySelector(".settings-label")
+    if (sub && label) label.setAttribute("title", (sub.textContent ?? "").replace(/\s+/g, " ").trim())
+  }
+}
+
+/** 折起来的行右边显示一个值(AI 用哪家、几个使用者):`data-mirror="<id>"` 跟着那个元素的文字走。 */
+function mirrorSettingsValues() {
+  const targets = document.getElementById("settings-drawer")?.querySelectorAll("[data-mirror]") ?? []
+  for (const target of targets) {
+    const source = document.getElementById(target.getAttribute("data-mirror") ?? "")
+    if (!source) continue
+    const copy = () => { target.textContent = (source.textContent ?? "").trim() || "—" }
+    copy()
+    if (typeof MutationObserver === "function") new MutationObserver(copy).observe(source, { childList: true, characterData: true, subtree: true })
+  }
 }
 
 export function closeSettingsDrawer() {
@@ -67,6 +90,8 @@ export function wireSettingsDrawer(opts) {
   if (listenersAttached) return
   listenersAttached = true
   onDrawerOpen = opts.onOpen ?? null
+  syncSettingsHints()
+  mirrorSettingsValues()
 
   // 左栏:点一个区就切过去;上下键在区之间移动(到头绕回)。
   const rail = document.getElementById("settings-drawer")?.querySelector(".settings-rail")
