@@ -6,7 +6,12 @@ import { hintWrite, onWriteHint } from '../../lib/write-hints'
 import { matterFeed } from '../../adapters/store/matter-feed'
 import { makeTopicBubbles } from '../../lib/topic-bubbles'
 import { framedTooLargeFor } from '../../domain/matters/phone-scope'
-import { TopicDetailQuery, TopicOpenRequest, TopicRenameRequest, TopicMergeRequest, TopicDeleteRequest, TopicWrongRequest, TopicsListQuery, TopicsSubscribeQuery } from '../../../packages/protocol/src/topic-bubbles'
+import { TopicDetailQuery, TopicOpenRequest, TopicRenameRequest, TopicMergeRequest, TopicDeleteRequest, TopicWrongRequest, TopicsListQuery, TopicsSubscribeQuery, TopicUnmergeRequest, TopicFolderMoveRequest } from '../../../packages/protocol/src/topic-bubbles'
+import { topicMerges } from '../../lib/topic-merges'
+import { makeFolderTopics } from '../../adapters/store/folder-topics'
+import { makePlaceMerges } from '../../adapters/store/place-merges'
+import { placeKey } from '../roster/places-reader'
+import { moveFolderTopic, unmergeTopic } from '../roster/topic-merge-service'
 import type { MatterSeen } from '../../adapters/store/matter-seen'
 import type { ProjectTaskActivitySource } from '../../ports/topic-activity'
 import { topicDetailPage, topicsProjection } from './topic-projection'
@@ -32,6 +37,14 @@ function offsetOf(cursor: string | undefined, scope: string): number {
 export function bubbleRoutes(d: { db: Db; ownerChatId(): string | null; seen?: MatterSeen; taskActivity?:ProjectTaskActivitySource; executorName?: (id:string)=>string }): RouteTable {
   const threads = makeThreadsStore(d.db, { filterSources: true })
   const bubbles = makeTopicBubbles(d.db)
+  const folderTopics = makeFolderTopics(d.db)
+  const placeMerges = makePlaceMerges(d.db, placeKey)
+  /** 详情里改错用的两份:并进这个话题、还没拆开的合并;挂在这个话题上的文件夹。 */
+  const corrections = (owner: string, id: string) => ({
+    merges: topicMerges(d.db).list(owner).filter(m => m.intoId === id && m.undoneAt === null).reverse()
+      .map(m => ({ id: m.id, title: m.fromTitle, at: m.mergedAt, how: m.how })),
+    folders: folderTopics.list().filter(l => l.topicId === id).map(l => ({ root: l.root, name: l.root.split(/[\\/]/).filter(Boolean).pop() ?? l.root })),
+  })
   const wrap = (run: (q: URLSearchParams, body: unknown, owner: string, caller: NonNullable<Caller>, ctx: Parameters<RouteHandler>[3]) => ReturnType<RouteHandler>): RouteHandler => async (q, body, caller, ctx) => {
     if (!isTopicOwnerSurface(caller)) return err(403, 'forbidden')
     const owner = d.ownerChatId()
@@ -103,7 +116,7 @@ export function bubbleRoutes(d: { db: Db; ownerChatId(): string | null; seen?: M
         const data = await topicDetailPage(d.db, owner, p.id, offsets, budgets, d.seen, snapshot)
         if (!data) return null
         const page = (section: typeof sections[number]) => ({ total: data.totals[section], nextCursor: offsets[section] + budgets[section] < data.totals[section] ? cursorFor(scope(section), offsets[section] + budgets[section]) : null })
-        return { topic: { ...data.topic, mergedInto: alias?.surviving_id ?? null }, entries: data.entries, matters: data.matters, messages: data.messages, pages: { entries: page('entries'), matters: page('matters'), messages: page('messages') }, revision }
+        return { topic: { ...data.topic, mergedInto: alias?.surviving_id ?? null }, entries: data.entries, matters: data.matters, messages: data.messages, pages: { entries: page('entries'), matters: page('matters'), messages: page('messages') }, revision, ...corrections(owner, p.id) }
       }
       let body = await build()
       if (!body) return err(404, 'not_found')
@@ -119,6 +132,24 @@ export function bubbleRoutes(d: { db: Db; ownerChatId(): string | null; seen?: M
     'POST /v1/memory/topics/merge': edit('merge'),
     'POST /v1/memory/topics/delete': edit('delete'),
     'POST /v1/memory/topics/entry/wrong': edit('entry/wrong'),
+    'POST /v1/memory/topics/unmerge': wrap(async (_q, body, owner) => {
+      const parsed = TopicUnmergeRequest.safeParse(body)
+      if (!parsed.success) return err(400, 'invalid_params')
+      const r = unmergeTopic({ db: d.db, owner, id: parsed.data.id, now: Date.now(), folderTopics, merges: placeMerges })
+      if (!r.ok) return r.why === 'not_found' ? err(404, 'not_found') : err(409, r.why)
+      hintWrite(d.db, { kind: 'topics', chatId: owner })
+      return { status: 200, body: { ok: true } }
+    }),
+    'POST /v1/memory/topics/folder/move': wrap(async (_q, body, owner) => {
+      const parsed = TopicFolderMoveRequest.safeParse(body)
+      if (!parsed.success) return err(400, 'invalid_params')
+      const { id, root, to } = parsed.data
+      if (!d.db.query('SELECT 1 FROM threads WHERE id = ? AND chat_id = ?').get(id, owner)) return err(404, 'not_found')
+      const r = moveFolderTopic({ db: d.db, owner, folderTopics, merges: placeMerges, root, from: id, to, now: Date.now() })
+      if (!r.ok) return r.error === 'same' ? err(400, 'invalid_params') : err(404, 'not_found')
+      hintWrite(d.db, { kind: 'topics', chatId: owner })
+      return { status: 200, body: { ok: true } }
+    }),
     'POST /v1/memory/topics/open': wrap(async (_q, body, owner) => {
       const parsed = TopicOpenRequest.safeParse(body)
       if (!parsed.success) return err(400, 'invalid_params')

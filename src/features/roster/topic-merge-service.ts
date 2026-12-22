@@ -109,3 +109,33 @@ export function unmergeTopic(d: UnmergeTopicDeps): UndoTopicMergeResult {
     return r
   })()
 }
+
+export interface MoveFolderTopicDeps {
+  db: Db
+  owner: string
+  folderTopics: FolderTopics
+  merges: Pick<PlaceMerges, 'list' | 'undo' | 'mergeInto'>
+  root: string
+  from: string
+  to: string
+  now: number
+}
+
+/** 主人把一个文件夹从这个话题挪到另一个:撤掉它并进旧话题行的「地方」合并,改挂(主人定的),
+ *  旧那一对记成「不再挂」(挂账不会再挂回去),马上并进新话题那一行。 */
+export function moveFolderTopic(d: MoveFolderTopicDeps): { ok: true } | { ok: false; error: 'not_found' | 'same' } {
+  if (d.from === d.to) return { ok: false, error: 'same' }
+  return d.db.transaction((): { ok: true } | { ok: false; error: 'not_found' | 'same' } => {
+    const link = d.folderTopics.list().find(l => l.root === d.root)
+    if (!link || link.topicId !== d.from) return { ok: false, error: 'not_found' }
+    const to = d.db.query<{ title: string; private: number }, [string, string]>('SELECT title, private FROM threads WHERE id = ? AND chat_id = ?').get(d.to, d.owner)
+    if (!to) return { ok: false, error: 'not_found' }
+    const old = `${TOPIC_ROOT}${d.from}`
+    for (const m of d.merges.list().filter(m => !m.undoneAt && m.reason === 'topic' && m.fromRoot === d.root && m.intoRoot === old)) d.merges.undo(m.id, d.now)
+    d.folderTopics.refuse(d.root, d.from, d.now)
+    d.db.query('DELETE FROM folder_topic_refusals WHERE root = ? AND topic_id = ?').run(d.root, d.to)
+    d.folderTopics.link({ root: d.root, topicId: d.to, title: to.title, private: to.private === 1, how: 'owner', at: d.now })
+    d.merges.mergeInto(d.root, `${TOPIC_ROOT}${d.to}`, 'topic', d.now)
+    return { ok: true }
+  })()
+}
