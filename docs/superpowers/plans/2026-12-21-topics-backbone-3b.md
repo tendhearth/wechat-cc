@@ -31,7 +31,7 @@
 
 ### Task 1: 合并留记录(v134 + threads-store)
 
-**Files:** Create `src/lib/db/migrations/v134.ts`、`src/lib/topic-merges.ts`、`src/lib/topic-merges.test.ts`;Modify `src/lib/db/migrations/index.ts`、`src/lib/threads-store.ts`(`merge` 签名加可选第 4 参,接口加 `unmerge` / `merges`)。
+**Files:** Create `src/lib/db/migrations/v134.ts`、`src/lib/topic-merges.ts`、`src/lib/topic-merges.test.ts`;Modify `src/lib/db/migrations/index.ts`、`src/lib/threads-store.ts`(`merge` 签名加可选第 4 参)。查看 / 拆开不挂在 `ThreadsStore` 上,直接用 `topicMerges` / `undoTopicMerge`(拆开要连带挂账,上层走 `unmergeTopic`)。
 
 **Interfaces — Produces:**
 - `merge(owner, from, into, opts?: { how?: 'auto'|'owner'; reason?: string; title?: string; now?: number }): Promise<boolean>` —— `title` 给出时留下的话题改叫它,原名进别名。

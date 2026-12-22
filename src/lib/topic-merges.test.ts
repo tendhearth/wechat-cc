@@ -122,3 +122,51 @@ describe('话题合并有记录、能拆开', () => {
     expect(topicMerges(db).list('someone-else')).toEqual([])
   })
 })
+
+describe('评审修正(2026-12-21)', () => {
+  const mk = (s: ReturnType<typeof makeThreadsStore>, title: string, priv = false) => s.create({ chatId: OWNER, title, summary: `${title} 摘要`, facets: ['task'], tags: [], private: priv, episodes: [] })
+
+  it('C2 合并期间摘要改过 ⇒ 拆开后仍私人', async () => {
+    const { db, s } = setup()
+    const p = await mk(s, '私', true), q = await mk(s, '公')
+    await s.merge(OWNER, p, q)
+    await s.update(q, { summary: '写进了私事的新摘要' })
+    expect(undoTopicMerge(db, OWNER, topicMerges(db).list(OWNER)[0]!.id, 1).ok).toBe(true)
+    expect((await s.get(q))!.private).toBe(true)
+  })
+
+  it('I3 链式合并中间没跑挂账:后一次的记录也带上前一次被合话题的文件夹', async () => {
+    const { db, s } = setup()
+    const a = await mk(s, 'A'), b = await mk(s, 'B'), c = await mk(s, 'C')
+    db.query("INSERT INTO folder_topics(root,topic_id,topic_title,topic_private,how,at) VALUES('/repo/a',?, 'A',0,'auto',1)").run(a)
+    await s.merge(OWNER, a, b); await s.merge(OWNER, b, c)
+    expect(topicMerges(db).list(OWNER).find(m => m.fromId === b)!.roots).toEqual(['/repo/a'])
+  })
+
+  it('I4 合并时两边都没有气泡,合并后留下的话题自己起的气泡拆开时不删', async () => {
+    const { db, s } = setup()
+    const a = await mk(s, 'a'), b = await mk(s, 'b')
+    await s.merge(OWNER, a, b)
+    db.query("INSERT INTO topic_bubbles(thread_id,state) VALUES(?, 'open')").run(b)
+    expect(undoTopicMerge(db, OWNER, topicMerges(db).list(OWNER)[0]!.id, 1).ok).toBe(true)
+    expect(db.query<{ state: string }, [string]>('SELECT state FROM topic_bubbles WHERE thread_id=?').get(b)?.state).toBe('open')
+  })
+
+  it('I6 自动合遇到私人话题(哪一边都算)⇒ 不合', async () => {
+    const { s } = setup()
+    const a = await mk(s, 'a', true), b = await mk(s, 'b')
+    expect(await s.merge(OWNER, a, b, { how: 'auto' })).toBe(false)
+    expect(await s.merge(OWNER, b, a, { how: 'auto' })).toBe(false)
+    expect(await s.get(a)).not.toBeNull()
+  })
+
+  it('I7 同一个话题吃进过两个:先拆晚的那次,早的那次要等晚的拆了才能拆', async () => {
+    const { db, s } = setup()
+    const a = await mk(s, 'A'), b = await mk(s, 'B'), c = await mk(s, 'C')
+    await s.merge(OWNER, a, c); await s.merge(OWNER, b, c)
+    const ac = topicMerges(db).list(OWNER).find(m => m.fromId === a)!, bc = topicMerges(db).list(OWNER).find(m => m.fromId === b)!
+    expect(undoTopicMerge(db, OWNER, ac.id, 1)).toEqual({ ok: false, why: 'later_merge' })
+    expect(undoTopicMerge(db, OWNER, bc.id, 2).ok).toBe(true)
+    expect(undoTopicMerge(db, OWNER, ac.id, 3).ok).toBe(true)
+  })
+})

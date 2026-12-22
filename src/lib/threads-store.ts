@@ -379,6 +379,8 @@ export function makeThreadsStore(db: Db, opts?: { filterSources?: boolean; allow
         const source=db.query<ThreadRow,[string,string]>('SELECT * FROM threads WHERE id=? AND chat_id=?').get(from,owner)
         const target=db.query<ThreadRow,[string,string]>('SELECT * FROM threads WHERE id=? AND chat_id=?').get(into,owner)
         if(!source||!target)return false
+        // 自动合不碰私人话题:在事务里按现在的值再看一遍(调用方读到的可能已经过时)
+        if(opts?.how==='auto'&&(source.private||target.private))return false
         // 动手前记下会改 / 会被级联删的东西,拆开时按它还原
         const snap=snapshotMerge(db,owner,from,into)!
         const union = (a: string, b: string, extra: string[] = []) => JSON.stringify([...new Set([...safeJsonArray<string>(a), ...safeJsonArray<string>(b), ...extra])])

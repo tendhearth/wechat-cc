@@ -50,7 +50,7 @@ export interface TopicMergeT {
 
 export type UndoTopicMergeResult =
   | { ok: true; fromId: string; intoId: string; roots: string[] }
-  | { ok: false; why: 'not_found' | 'undone' | 'into_gone' | 'from_exists' }
+  | { ok: false; why: 'not_found' | 'undone' | 'into_gone' | 'from_exists' | 'later_merge' }
 
 const ids = (rows: { id: string }[]) => rows.map(r => r.id)
 const arr = <T>(v: unknown): T[] => { try { const x = JSON.parse(String(v ?? '[]')); return Array.isArray(x) ? x : [] } catch { return [] } }
@@ -69,6 +69,7 @@ export function snapshotMerge(db: Db, owner: string, from: string, into: string)
   if (!source || !target) return null
   const recall = db.query<Row, [string]>('SELECT * FROM topic_recall_refs WHERE thread_id=?')
   const sourceRecall = recall.all(from)
+  const aliasChain = db.query<{ old_id: string }, [string, string]>('SELECT old_id FROM topic_merge_aliases WHERE chat_id=? AND surviving_id=?').all(owner, from).map(r => r.old_id)
   const requestIds = new Set(sourceRecall.map(r => String(r.request_id)))
   return {
     source, target,
@@ -80,8 +81,9 @@ export function snapshotMerge(db: Db, owner: string, from: string, into: string)
     targetBubble: db.query<Row, [string]>('SELECT * FROM topic_bubbles WHERE thread_id=?').get(into) ?? null,
     sourceRecall,
     targetRecall: recall.all(into).filter(r => requestIds.has(String(r.request_id))),
-    aliasChain: db.query<{ old_id: string }, [string, string]>('SELECT old_id FROM topic_merge_aliases WHERE chat_id=? AND surviving_id=?').all(owner, from).map(r => r.old_id),
-    roots: tableExists(db, 'folder_topics') ? db.query<{ root: string }, [string]>('SELECT root FROM folder_topics WHERE topic_id=? ORDER BY root').all(from).map(r => r.root) : [],
+    aliasChain,
+    // 挂账还没跟过来时,先前并进 from 的话题的文件夹还挂在旧 id 上:一起算 from 的
+    roots: tableExists(db, 'folder_topics') ? db.query<{ root: string }, string[]>(`SELECT root FROM folder_topics WHERE topic_id IN (${placeholders(aliasChain.length + 1)}) ORDER BY root`).all(from, ...aliasChain).map(r => r.root) : [],
   }
 }
 
@@ -118,18 +120,20 @@ export function mergeRefused(db: Db, owner: string, a: string, b: string): boole
 
 /** 拆开一次合并。调用方可以包在自己的事务里(bun:sqlite 嵌套事务走 savepoint)。 */
 export function undoTopicMerge(db: Db, owner: string, id: number, now: number): UndoTopicMergeResult {
-  const rec = db.query<MergeRow, [number, string]>('SELECT * FROM topic_merges WHERE id=? AND chat_id=?').get(id, owner)
-  if (!rec) return { ok: false, why: 'not_found' }
-  if (rec.undone_at != null) return { ok: false, why: 'undone' }
-  const from = rec.from_id, into = rec.into_id
-  const thread = db.query<Row, [string, string]>('SELECT * FROM threads WHERE id=? AND chat_id=?')
-  const current = thread.get(into, owner)
-  if (!current) return { ok: false, why: 'into_gone' }
-  if (thread.get(from, owner)) return { ok: false, why: 'from_exists' }
-  const snap = JSON.parse(rec.snapshot_json) as MergeSnapshot
-  const S = snap.source, B = snap.target
-
+  // 检查和改写在同一个事务里:读到的 into 不会在动手前被别处改掉
   return db.transaction((): UndoTopicMergeResult => {
+    const rec = db.query<MergeRow, [number, string]>('SELECT * FROM topic_merges WHERE id=? AND chat_id=?').get(id, owner)
+    if (!rec) return { ok: false, why: 'not_found' }
+    if (rec.undone_at != null) return { ok: false, why: 'undone' }
+    const from = rec.from_id, into = rec.into_id
+    const thread = db.query<Row, [string, string]>('SELECT * FROM threads WHERE id=? AND chat_id=?')
+    const current = thread.get(into, owner)
+    if (!current) return { ok: false, why: 'into_gone' }
+    if (thread.get(from, owner)) return { ok: false, why: 'from_exists' }
+    // 留下的话题后来又吃进过别的:按快照还原会把那一次带来的也抹掉,先拆晚的那次
+    if (db.query('SELECT 1 FROM topic_merges WHERE chat_id=? AND into_id=? AND id>? AND undone_at IS NULL').get(owner, into, id)) return { ok: false, why: 'later_merge' }
+    const snap = JSON.parse(rec.snapshot_json) as MergeSnapshot
+    const S = snap.source, B = snap.target
     // 1. 被合话题整行回来
     insertRow(db, 'threads', S, 'INSERT')
     // 2. 合并时搬过去的条目搬回来
@@ -153,11 +157,20 @@ export function undoTopicMerge(db: Db, owner: string, id: number, now: number): 
     // 4. 被级联删掉的行回来;合并抄到 into 的 matter_topics 撤掉
     for (const r of snap.sourceMatterTopics) insertRow(db, 'matter_topics', r, 'INSERT OR IGNORE')
     for (const m of sourceMatterIds) if (!targetMatterIds.has(m)) db.query('DELETE FROM matter_topics WHERE matter_id=? AND thread_id=?').run(m, into)
-    // 5. 气泡
-    if (snap.sourceBubble) insertRow(db, 'topic_bubbles', snap.sourceBubble)
-    const rev = db.query<{ r: number }, [string]>('SELECT activity_revision AS r FROM topic_bubbles WHERE thread_id=?').get(into)?.r ?? 0
-    if (snap.targetBubble) insertRow(db, 'topic_bubbles', { ...snap.targetBubble, activity_revision: Math.max(rev, Number(snap.targetBubble.activity_revision ?? 0)) + 1 })
-    else db.query('DELETE FROM topic_bubbles WHERE thread_id=?').run(into)
+    // 合并之后留下的话题自己有没有新动静(新条目、不在文件夹上的新事项、摘要 / 描述改过)
+    const quiet = !db.query<{ id: string }, [string]>('SELECT id FROM topic_entries WHERE thread_id=?').all(into).some(e => !snap.targetEntries.includes(e.id) && !moved.includes(e.id) && !lateFolder.some(l => l.id === e.id))
+      && !db.query<{ matter_id: string }, [string]>('SELECT matter_id FROM matter_topics WHERE thread_id=?').all(into).some(r => !targetMatterIds.has(r.matter_id) && !sourceMatterIds.has(r.matter_id))
+    const untouched = quiet && current.summary === B.summary && current.description === B.description
+    // 5. 气泡:被合话题的放回;留下的那个只在合并后没动静时才回到合并前(合并后它自己的进展不抹)
+    if (snap.sourceBubble) insertRow(db, 'topic_bubbles', snap.sourceBubble, 'INSERT OR IGNORE')
+    if (quiet && snap.targetBubble) {
+      const rev = db.query<{ r: number }, [string]>('SELECT activity_revision AS r FROM topic_bubbles WHERE thread_id=?').get(into)?.r ?? 0
+      const cols = Object.keys(snap.targetBubble).filter(c => c !== 'thread_id' && c !== 'activity_revision')
+      if (cols.length) db.query(`UPDATE topic_bubbles SET ${cols.map(c => `${c}=?`).join(',')}, activity_revision=? WHERE thread_id=?`)
+        .run(...(cols.map(c => snap.targetBubble![c]) as never[]), Math.max(rev, Number(snap.targetBubble.activity_revision ?? 0)) + 1, into)
+    } else if (quiet && snap.sourceBubble) {
+      db.query('DELETE FROM topic_bubbles WHERE thread_id=?').run(into)   // 是合并抄过来的
+    }
     // 6. 召回记录
     for (const r of snap.sourceRecall) {
       insertRow(db, 'topic_recall_refs', r)
@@ -179,9 +192,8 @@ export function undoTopicMerge(db: Db, owner: string, id: number, now: number): 
     const broughtAliases: unknown[] = [...arr(S.aliases), S.title, ...(renamed ? [B.title] : [])]
     let aliases = without(current.aliases, B.aliases, broughtAliases)
     if (renamed) aliases = JSON.stringify(arr<string>(aliases).filter(a => a !== title))
-    const quiet = !db.query<{ id: string }, [string]>('SELECT id FROM topic_entries WHERE thread_id=?').all(into).some(e => !snap.targetEntries.includes(e.id) && !moved.includes(e.id) && !lateFolder.some(l => l.id === e.id))
-    // 只有能证明私人标记是合并带来的(合并前公开、被合的私人)且合并后没有新条目,才回到公开
-    const priv = Number(current.private) === 1 && Number(B.private) === 0 && Number(S.private) === 1 && quiet ? 0 : Number(current.private)
+    // 只有能证明私人标记是合并带来的(合并前公开、被合的私人),且合并后没新条目、没新事项、摘要描述没改过,才回到公开
+    const priv = Number(current.private) === 1 && Number(B.private) === 0 && Number(S.private) === 1 && untouched ? 0 : Number(current.private)
     db.query('UPDATE threads SET title=?, aliases=?, tags=?, facets=?, episodes=?, private=?, status=?, last_active=? WHERE id=?').run(
       title, aliases,
       without(current.tags, B.tags, arr(S.tags)),

@@ -73,3 +73,18 @@ describe('同一仓库的两个话题自动合', () => {
     expect(await (await setup({ repos: {} })).merger().run()).toEqual({ merged: 0 })
   })
 })
+
+it('C1 一个话题挂着两个仓库:前一组合掉它,后一组照样合,不出错', async () => {
+  const db = openTestDb()
+  const threads = makeThreadsStore(db)
+  const mk = (title: string) => threads.create({ chatId: 'owner', title, summary: '', facets: [], tags: [], private: false, episodes: [] })
+  const t1 = await mk('t1'), t2 = await mk('t2'), t3 = await mk('t3')
+  for (const [i, t] of [t1, t1, t1, t3, t3].entries()) db.query("INSERT INTO topic_entries(id,thread_id,kind,line,source,created_ts,updated_ts) VALUES(?,?,'fact','x','chat','2026-12-01','2026-12-01')").run(`c${i}`, t)
+  const folderTopics = makeFolderTopics(db)
+  const link = (root: string, topicId: string) => folderTopics.link({ root, topicId, title: '', private: false, how: 'auto', at: 1 })
+  link('/r1/x', t1); link('/r1/y', t2); link('/r2/y', t2); link('/r2/z', t3)
+  const repo = (p: string) => p.startsWith('/r1/') ? 'h/o/r1' : 'h/o/r2'
+  const merger = makeTopicRepoMerger({ db, owner: () => 'owner', folderTopics, identify: async p => ({ key: p, repo: repo(p) }), now: () => 1 })
+  expect(await merger.run()).toEqual({ merged: 2 })
+  expect((await threads.list('owner')).map(t => t.id)).toEqual([t1])
+})

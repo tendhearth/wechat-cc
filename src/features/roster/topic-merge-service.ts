@@ -36,6 +36,7 @@ export function makeTopicRepoMerger(deps: TopicRepoMergerDeps) {
       const owner = deps.owner()
       if (!owner) return { merged: 0 }
       const now = deps.now?.() ?? Date.now()
+      let merged = 0
       try {
         const db = deps.db
         type T = { id: string; title: string; private: number; created_ts: string; last_active: string; n: number }
@@ -54,10 +55,11 @@ export function makeTopicRepoMerger(deps: TopicRepoMergerDeps) {
           groups.get(key)!.add(t.id)
         }
         const threads = makeThreadsStore(db)
-        let merged = 0
         for (const [key, set] of groups) {
-          if (set.size < 2) continue
-          const order = [...set].map(id => topics.get(id)!).sort((x, y) => y.n - x.n || x.created_ts.localeCompare(y.created_ts) || x.id.localeCompare(y.id))
+          // 前一组可能已经把这一组里的某个话题合掉了:按现在存活的那个认,去重
+          const live = [...new Set([...set].map(id => alive(id)).filter((t): t is T => !!t && !t.private).map(t => t.id))]
+          if (live.length < 2) continue
+          const order = live.map(id => topics.get(id)!).sort((x, y) => y.n - x.n || x.created_ts.localeCompare(y.created_ts) || x.id.localeCompare(y.id))
           const keep = order[0]!
           for (const other of order.slice(1)) {
             if (mergeRefused(db, owner, other.id, keep.id)) continue
@@ -74,7 +76,7 @@ export function makeTopicRepoMerger(deps: TopicRepoMergerDeps) {
         return { merged }
       } catch (err) {
         deps.log?.(`topic repo merge failed: ${err instanceof Error ? err.message : String(err)}`)
-        return { merged: 0 }
+        return { merged }   // 前面已经合了的照实报,好让挂账再跑一趟
       }
     },
   }

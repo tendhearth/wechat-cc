@@ -8,6 +8,7 @@ const WHY: Record<string, string> = {
   undone: '这一次已经拆开过了',
   into_gone: '留下的那个话题后来又并进了别的话题:先拆那一次(topics merges 里更晚的那条)',
   from_exists: '被合的那个话题已经在了,不用拆',
+  later_merge: '留下的那个话题后来又吃进过别的话题:先拆更晚的那一次(topics merges 里同一个 → 后面的那条)',
 }
 
 /** 主人:--chat-id,或 access.json 里唯一的那个管理员(和 memory profile 一样;CLI 不链接 daemon)。 */
