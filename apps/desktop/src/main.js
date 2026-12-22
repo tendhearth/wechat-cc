@@ -77,7 +77,7 @@ import { initPluginsTab, refresh as refreshPlugins } from "./modules/plugins.js"
 import { initLicense, refreshLicense } from "./modules/license.js"
 import { loadUpdateProbe, applyUpdate } from "./modules/update.js"
 import { mountAccountSetting } from "./modules/account-setting.js"
-import { wireSettingsDrawer, openSettingsDrawer, openSettingsAt, openSettingsConnectionChecks } from "./modules/settings-drawer.js"
+import { wireSettingsDrawer, openSettingsDrawer, openSettingsAt, openSettingsConnectionChecks, closeSettingsDrawer } from "./modules/settings-drawer.js"
 import { wireCalendarSetting } from "./modules/calendar-setting.js"
 import { mountHugeicons } from "./modules/icons.js"
 import { pingHealth, fetchDaemonVersion } from "./health-probe.js"
@@ -615,6 +615,7 @@ const deps = {
   isDisconnectedIntent: () => state.connectionIntent === "disconnected",
   // Reconnect failure details stay in the existing logs pane.
   routeToLogsPane: () => {
+    closeSettingsDrawer()
     switchPane("logs")
   },
   // Recovery callbacks open the settings drawer at the relevant section.

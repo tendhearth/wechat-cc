@@ -32,16 +32,16 @@ export async function refreshLicense() {
     const s = /** @type {Record<string, any>} */ (await v1(invokeApi, V1.license.status))
     if (s?.pro) {
       el.innerHTML = `★ <strong>Pro</strong>${s.expires_at ? ` · 有效期至 ${escapeHtml(String(s.expires_at))}` : ''}`
-      el.className = 'license-status pro'
+      el.classList.add('pro')
       if (deact) deact.hidden = false
     } else {
       el.textContent = '· Free'
-      el.className = 'license-status'
+      el.classList.remove('pro')
       if (deact) deact.hidden = true
     }
   } catch {
     el.textContent = '现在看不到（CC 可能没在运行）'
-    el.className = 'license-status'
+    el.classList.remove('pro')
   }
 }
 

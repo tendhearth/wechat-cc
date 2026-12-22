@@ -268,6 +268,7 @@
          IDs. wireSettingsDrawer scopes its querySelector to #settings-drawer so it
          only binds the drawer copies; the wizard's [data-toggle] handler is scoped
          to #screen-service and matches the screen-* IDs. -->
+    <div id="settings-backdrop" class="settings-backdrop" hidden></div>
     <aside id="settings-drawer" class="settings-drawer">
       <header class="drawer-head">
         <h2>设置</h2>
@@ -351,7 +352,7 @@
         <div id="brain-health" class="brain-health" hidden></div>
         </details>
         <details id="settings-people" class="settings-fold">
-        <summary class="b3-disclosure"><span class="b3-disclosure-label"><span class="settings-row"><span class="settings-ic" data-hg-icon="user-group" data-hg-size="18" aria-hidden="true"></span><span class="settings-label">谁能找 CC</span><span class="settings-value" data-mirror="accounts-meta">—</span></span></span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
+        <summary class="b3-disclosure"><span class="b3-disclosure-label"><span class="settings-row"><span class="settings-ic" data-hg-icon="user-group" data-hg-size="18" aria-hidden="true"></span><span class="settings-label">谁能找 CC</span><span id="settings-people-count" class="settings-value">—</span></span></span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
         <div id="accounts-current" class="current-user-card drawer-row"></div>
         <div class="moment-subhead drawer-row" id="accounts-subhead" hidden>
         <h4>其他使用者</h4>
@@ -438,7 +439,8 @@
         <span class="settings-ic" data-hg-icon="shield-01" data-hg-size="18" aria-hidden="true"></span>
         <div>
         <div class="lab settings-label">网络守护</div>
-        <div class="sub settings-hint">网络没受保护时，先停下需要保护的调用。<span id="guard-status-line" class="guard-status-line">—</span></div>
+        <div class="sub settings-hint">网络没受保护时，先停下需要保护的调用。</div>
+          <div class="settings-status"><span id="guard-status-line" class="guard-status-line">—</span></div>
         </div>
         <button class="toggle" id="guard-toggle" type="button" data-toggle aria-pressed="false" aria-label="网络守护" aria-describedby="guard-toggle-feedback"></button><span class="setting-feedback" id="guard-toggle-feedback" role="status"></span>
         </div>

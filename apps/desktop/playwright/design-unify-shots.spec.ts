@@ -164,6 +164,7 @@ test('B3 closeout keeps one full-row disclosure and the group hierarchy', async 
  }
  const check = page.locator('.connection-checks > summary')
  await expect(check).toHaveCSS('list-style-type', 'none')
+ await page.locator('#settings-tab-conn').click()
  await check.focus(); await page.keyboard.press('Enter')
  await expect(check.locator('..')).toHaveAttribute('open', '')
  await expect(check.locator('.b3-disclosure-chevron')).toHaveCSS('transform', 'matrix(0, 1, -1, 0, 0, 0)')

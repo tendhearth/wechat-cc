@@ -170,10 +170,15 @@ test('empty sub-user area opens the add-user page', async ({ page, shimUrl, shim
   await page.goto(shimUrl)
   await expect(page.locator('main.dashboard')).toBeVisible({ timeout: 10_000 })
   await openConnections(page)
+  await page.locator('#settings-tab-cc').click()
+  await page.locator('#settings-people > summary').click()
   const trigger = page.locator('#accounts-body .sub-user-empty-trigger')
   await expect(trigger).toBeVisible()
   await trigger.click()
   await expect(page.locator('html')).toHaveAttribute('data-mode', 'wizard')
+  // 进了向导,设置面板不再挡在上面。
+  await expect(page.locator('#settings-drawer')).not.toHaveClass(/is-open/)
+  await expect(page.locator('#settings-backdrop')).toBeHidden()
 })
 
 // ── Connection-probe button + hero flip ────────────────────────────────────

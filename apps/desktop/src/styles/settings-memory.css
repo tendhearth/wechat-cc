@@ -145,7 +145,7 @@
   width: min(680px, calc(100vw - 48px)); height: min(520px, calc(100vh - 48px));
   border: 1px solid var(--th-hair); border-radius: var(--th-radius-sheet);
   background: var(--th-paper); overflow: hidden;
-  box-shadow: 0 16px 48px color-mix(in srgb, var(--th-ink) 18%, transparent), 0 0 0 100vmax var(--th-scrim);
+  box-shadow: 0 16px 48px color-mix(in srgb, var(--th-ink) 18%, transparent);
   opacity: 0; transform: scale(0.98);
   transition: opacity 160ms ease, transform 160ms ease, visibility 0s linear 160ms;
 }
@@ -183,6 +183,11 @@
 #settings-drawer .b3-disclosure .settings-row { display: flex; align-items: center; gap: var(--th-space-m); padding-block: 0; }
 #settings-drawer .b3-disclosure .settings-value { margin-left: auto; }
 #settings-drawer .settings-fold[open] > :not(summary) { margin-inline-start: calc(var(--th-icon-button-size) + var(--th-space-m)); }
+#settings-drawer .settings-fold[open] > :is(.connection-options, .connection-history) { width: auto; }
+#settings-drawer .b3-disclosure .license-status { margin: 0; }
+#settings-drawer .settings-status { font-size: var(--th-size-small); line-height: var(--th-lh-small); color: var(--th-ink-soft); }
+/* 遮罩:面板外的点击只关面板(z 在面板 1150 之下、拖动条 1100 之上)。 */
+.settings-backdrop { position: fixed; inset: 0; z-index: 1140; background: var(--th-scrim); }
 #settings-drawer .settings-fold-actions { display: flex; flex-wrap: wrap; gap: var(--th-space-s); padding-block: var(--th-space-s); }
 #settings-drawer h3.settings-row { display: flex; margin: 0; font: inherit; }
 #settings-drawer .settings-account > :not(h3) { margin-inline-start: calc(var(--th-icon-button-size) + var(--th-space-m)); }

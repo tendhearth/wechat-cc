@@ -18,6 +18,11 @@ let lastZone = null
 
 /** 选中一个区:左栏标选中、右边只露这一区;记下来,下次打开还停这儿。 @param {SettingsZone} zone */
 export function selectSettingsZone(zone) {
+  // 四个区共用一个滚动容器:换区回到顶上,别停在上一区滚到的位置(评审 I6)。
+  if (zone !== lastZone) {
+    const body = document.getElementById("settings-drawer")?.querySelector(".drawer-body")
+    if (body) body.scrollTop = 0
+  }
   for (const z of ZONES) {
     const on = z === zone
     const tab = document.getElementById(`settings-tab-${z}`)
@@ -34,6 +39,7 @@ export function openSettingsDrawer(zone) {
   if (!drawer) return
   selectSettingsZone(zone ?? lastZone ?? "cc")
   drawer.classList.add("is-open")
+  document.getElementById("settings-backdrop")?.removeAttribute("hidden")
   syncSettingsHints()
   // 网络守护那一行每次打开都重读(装没装 bx / 开没开决定它显不显示)。
   if (onDrawerOpen) onDrawerOpen()
@@ -49,7 +55,7 @@ const TARGET_ZONE = { model: "cc", provider: "cc", access: "conn", guard: "pref"
 export function openSettingsAt(target) {
   if (target === "model" || target === "provider") {
     const ai = document.getElementById("settings-ai")
-    if (ai instanceof HTMLDetailsElement) ai.open = true
+    if (ai && "open" in ai) /** @type {HTMLDetailsElement} */ (ai).open = true
   }
   openSettingsDrawer(TARGET_ZONE[target])
 }
@@ -92,6 +98,7 @@ export function closeSettingsDrawer() {
   const returnToTask = drawer.contains(document.activeElement) ? connectionChecksReturn : null
   connectionChecksReturn = null
   drawer.classList.remove("is-open")
+  document.getElementById("settings-backdrop")?.setAttribute("hidden", "")
   returnToTask?.()?.focus({ preventScroll: true })
 }
 
@@ -125,6 +132,19 @@ export function wireSettingsDrawer(opts) {
   })
 
   document.getElementById("settings-close")?.addEventListener("click", closeSettingsDrawer)
+  // 遮罩接住面板外的点击:只关面板,不让底下的按钮跟着动(评审 I4)。
+  document.getElementById("settings-backdrop")?.addEventListener("click", closeSettingsDrawer)
+  // 状态自检的结果写在「和 CC → AI」里:点了就带过去(评审 I1)。
+  document.getElementById("brain-selfcheck")?.addEventListener("click", () => openSettingsAt("provider"))
+  // 从设置里点去了别的页面(加使用者、重新扫码进向导):面板别挡在新页面上(评审 I3)。
+  const root = document.documentElement
+  if (root && typeof MutationObserver === "function") {
+    new MutationObserver(records => {
+      // 只在模式真的换了时关(同值重设不算)。
+      if (!records.some(r => r.oldValue !== root.getAttribute("data-mode"))) return
+      if (document.getElementById("settings-drawer")?.classList.contains("is-open")) closeSettingsDrawer()
+    }).observe(root, { attributes: true, attributeFilter: ["data-mode"], attributeOldValue: true })
+  }
   document.getElementById("dash-stop-cancel")?.addEventListener("click", () => {
     const options = document.getElementById("dash-connection-options")
     if (options instanceof HTMLDetailsElement) options.open = false

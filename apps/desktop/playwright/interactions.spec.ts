@@ -138,9 +138,13 @@ test('clicking outside the drawer (on dashboard body) closes it', async ({ page,
   await bootIntoDashboard(page, shimUrl)
   await clickRevealed(page, '#settings-open')
   await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
-  // Click somewhere clearly outside the drawer
-  await page.locator('main.dashboard').click({ position: { x: 100, y: 100 } })
+  // 面板外是一层遮罩:点它只关面板,底下的界面不跟着动。
+  await expect(page.locator('#settings-backdrop')).toBeVisible()
+  const modeBefore = await page.locator('html').getAttribute('data-mode')
+  await page.locator('#settings-backdrop').click({ position: { x: 100, y: 100 } })
   await expect(page.locator('#settings-drawer')).not.toHaveClass(/is-open/)
+  await expect(page.locator('#settings-backdrop')).toBeHidden()
+  await expect(page.locator('html')).toHaveAttribute('data-mode', modeBefore ?? 'dashboard')
 })
 
 // ── Toggle behavior + duplicate-ID isolation ──────────────────────────

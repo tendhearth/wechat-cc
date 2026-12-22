@@ -25,8 +25,23 @@ test('窄窗口:四个区排在顶上一排,都点得到', async ({ page, shimUr
   const tabs = page.locator('#settings-drawer').getByRole('tab')
   const ys = await tabs.evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().top)))
   expect(new Set(ys).size).toBe(1)
-  await page.locator('#settings-drawer').getByRole('tab', { name: '账号' }).click()
+  for (const zone of ['cc', 'conn', 'pref', 'acct']) {
+    await page.locator(`#settings-tab-${zone}`).click()
+    await expect(page.locator(`#settings-zone-${zone}`)).toBeVisible()
+    await expect(page.locator('#settings-drawer .settings-zone:visible')).toHaveCount(1)
+  }
   await expect(page.locator('#license-status')).toBeVisible()
+  await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
+})
+
+test('「连不上时」点状态自检,结果在和 CC 区里看得见', async ({ page, shimUrl }) => {
+  await page.goto(shimUrl)
+  await clickRevealed(page, '#settings-open')
+  await page.locator('#settings-tab-conn').click()
+  await page.locator('#settings-connection-checks > summary').click()
+  await page.locator('#brain-selfcheck').click()
+  await expect(page.locator('#settings-zone-cc')).toBeVisible()
+  await expect(page.locator('#brain-health')).toBeVisible()
 })
 
 test('开关说明看不见,悬停文字在', async ({ page, shimUrl }) => {

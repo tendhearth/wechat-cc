@@ -15,6 +15,7 @@ import { dashboardHero, accountRows, formatRelativeTime, escapeHtml, restartButt
 import { rememberExecutorNames, executorSettingsLabel } from "./executor-names.js"
 import { icon } from "./icons.js"
 import { V1, v1 } from '../daemon-client.js'
+import { openSettingsAt } from './settings-drawer.js'
 
 /** 各入口从 main.js 拿到的依赖包(invokeApi / invoke / doctorPoller / 路由回调 …),形状随入口不同。 @typedef {any} DashboardDeps */
 /** doctor 报告(`wechat-cc doctor --json`)。 @typedef {any} DoctorReport */
@@ -176,6 +177,9 @@ export function renderDashboard(report) {
     ;/** @type {HTMLElement} */ (document.getElementById("accounts-meta")).textContent = subExpiredCount > 0
       ? `${subRows.length} 个 · ${subExpiredCount} 已过期`
       : `${subRows.length} 个`
+    // 折起来的「谁能找 CC」右边写连主人在内的人数(「其他使用者」那行照旧只数别人)。
+    const peopleCount = document.getElementById("settings-people-count")
+    if (peopleCount) peopleCount.textContent = rows.length ? `${rows.length} 人` : "—"
   }
 }
 
@@ -680,6 +684,7 @@ export async function toggleProviderMenu(deps, report) {
   menu.innerHTML = serviceChoicesMarkup(currentProvider)
   menu.querySelector?.('[data-action="connect-ai"]')?.addEventListener('click', () => {
     closeProviderMenu()
+    openSettingsAt('provider')
     renderNoBrain(deps, true)
     document.getElementById("brain-health")?.scrollIntoView?.({ block: "nearest" })
   })
@@ -753,6 +758,7 @@ export async function toggleUserProviderMenu(deps, anchor, _report) {
   menu.innerHTML = serviceChoicesMarkup(currentProvider)
   menu.querySelector?.('[data-action="connect-ai"]')?.addEventListener('click', () => {
     closeProviderMenu()
+    openSettingsAt('provider')
     renderNoBrain(deps, true)
     document.getElementById("brain-health")?.scrollIntoView?.({ block: "nearest" })
   })

@@ -129,3 +129,80 @@ describe('从别处带到设置', () => {
     expect(drawer().classList.contains('is-open')).toBe(true)
   })
 })
+
+describe('评审修正(2026-12-21)', () => {
+  it('I1 在「连不上时」点状态自检,结果所在的「和 CC → AI」被带到眼前', async () => {
+    const m = await load()
+    m.openSettingsDrawer('conn')
+    document.getElementById('brain-selfcheck')!.click()
+    expect(visibleZones()).toEqual(['settings-zone-cc'])
+    expect((document.getElementById('settings-ai') as HTMLDetailsElement).open).toBe(true)
+  })
+
+  it('I2 使用者菜单里「接入另一家 AI」也经 openSettingsAt(provider) 展开 AI', () => {
+    const src = readFileSync('apps/desktop/src/modules/dashboard.js', 'utf8')
+    const handlers = [...src.matchAll(/\[data-action="connect-ai"\]'\)\?\.addEventListener\('click', \(\) => \{([\s\S]*?)\}\)/g)].map(h => h[1]!)
+    expect(handlers.length).toBeGreaterThanOrEqual(2)
+    for (const body of handlers) expect(body).toContain("openSettingsAt('provider')")
+  })
+
+  it('I3 切到别的页面(向导等)时设置面板自己关上', async () => {
+    const m = await load()
+    m.openSettingsDrawer()
+    document.documentElement.dataset.mode = 'wizard'
+    await new Promise(r => setTimeout(r, 0))
+    expect(drawer().classList.contains('is-open')).toBe(false)
+  })
+
+  it('I4 面板外有一层遮罩:打开时出现,点它只关面板', async () => {
+    const m = await load()
+    const backdrop = document.getElementById('settings-backdrop')!
+    expect(backdrop.hasAttribute('hidden')).toBe(true)
+    m.openSettingsDrawer()
+    expect(backdrop.hasAttribute('hidden')).toBe(false)
+    backdrop.click()
+    expect(drawer().classList.contains('is-open')).toBe(false)
+    expect(backdrop.hasAttribute('hidden')).toBe(true)
+  })
+
+  it('I5 网络守护的实时状态看得见,不藏进说明', () => {
+    const line = document.getElementById('guard-status-line')!
+    expect(line.closest('.settings-hint')).toBeNull()
+    expect(line.closest('#guard-row')).not.toBeNull()
+  })
+
+  it('I6 换区时右边回到顶上', async () => {
+    const m = await load()
+    m.openSettingsDrawer('cc')
+    const body = document.querySelector('#settings-drawer .drawer-body') as HTMLElement
+    body.scrollTop = 300
+    m.selectSettingsZone('pref')
+    expect(body.scrollTop).toBe(0)
+  })
+
+  it('M2 会员状态刷新只改 pro 标记,不冲掉行里的值样式', () => {
+    const src = readFileSync('apps/desktop/src/modules/license.js', 'utf8')
+    expect(src).not.toMatch(/el\.className\s*=/)
+  })
+
+  it('M3「谁能找 CC」右边是连主人在内的人数', () => {
+    const src = readFileSync('apps/desktop/src/modules/dashboard.js', 'utf8')
+    expect(src).toContain('settings-people-count')
+    expect(document.querySelector('#settings-people > summary #settings-people-count')).not.toBeNull()
+  })
+
+  it('M6 「连不上时」里的嵌套折叠不撑出横向滚动', () => {
+    const css = readFileSync('apps/desktop/src/styles/settings-memory.css', 'utf8')
+    expect(css).toMatch(/\.settings-fold\[open\] > :is\(\.connection-options, \.connection-history\) \{[^}]*width: auto/)
+  })
+})
+
+it('I3 同一个模式重设一遍不关面板', async () => {
+  vi.resetModules(); document.body.innerHTML = body
+  document.documentElement.dataset.mode = 'dashboard'
+  const m = await load()
+  m.openSettingsDrawer()
+  document.documentElement.dataset.mode = 'dashboard'
+  await new Promise(r => setTimeout(r, 0))
+  expect(drawer().classList.contains('is-open')).toBe(true)
+})
