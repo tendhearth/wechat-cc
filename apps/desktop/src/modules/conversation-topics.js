@@ -112,11 +112,11 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
     const id=selected
     editing=true
     try { await v1(call,V1.topics[action],{body}); if(!alive||selected!==id)return;if(action==='delete'||action==='merge')close();await refresh() }
-    catch(error) { if(alive&&selected===id){const why=Object.keys(WHY).find(k=>String(error).includes(k));const note=document.createElement('p');note.role='status';note.textContent=(why&&WHY[why])||'结果待核对，请刷新查看。';panel.append(note)} }
+    catch(error) { if(alive&&selected===id){const why=Object.keys(WHY).find(k=>String(error).includes(k));for(const old of panel.querySelectorAll('p[role="status"]'))old.remove();const note=document.createElement('p');note.role='status';note.textContent=(why&&WHY[why])||'结果待核对，请刷新查看。';panel.append(note)} }
     finally {editing=false}
   }
-  function management() {
-    const controls=document.createElement('details'),summary=document.createElement('summary');summary.textContent='管理话题';controls.append(summary)
+  function management(/** @type {boolean} */ open=false) {
+    const controls=document.createElement('details'),summary=document.createElement('summary');summary.textContent='管理话题';controls.dataset.topicManage='';controls.open=open;controls.append(summary)
     const name=document.createElement('input');name.value=detail.topic.title;name.maxLength=120;name.ariaLabel='话题名称'
     controls.append(name,button('改名',()=>{if(!name.value.trim()){name.focus();return};void editTopic('rename',{id:selected,title:name.value.trim()})}))
     const others=otherTopics()
@@ -172,6 +172,9 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
     const previous=panel.contains(document.activeElement)?/** @type {HTMLElement|null} */(document.activeElement):null
     const focusKey=previous?.dataset.topicFocusKey
     const expanded=new Set([...panel.querySelectorAll('details[data-entry-id][open]')].map(el=>el.getAttribute('data-entry-id')))
+    // 同一个话题重画时「管理话题」开着就还开着(连着拆两条、挪两个文件夹不用每次再点开)
+    const manageOpen=panel.dataset.topicFor===selected&&!!panel.querySelector('details[data-topic-manage][open]')
+    panel.dataset.topicFor=selected
     const restore=()=>{panel.scrollTop=top;if(previous){const target=focusKey?panel.querySelector(`[data-topic-focus-key="${CSS.escape(focusKey)}"]`):panel;(target instanceof HTMLElement?target:panel).focus({preventScroll:true})}}
     panel.replaceChildren(button('收起', close))
     const h = document.createElement('h2'); h.id = 'conversation-topic-title'; panel.setAttribute('aria-labelledby',h.id); h.textContent = detail?.topic?.title ?? topics.find(t => t.id === selected)?.title ?? '话题'; panel.append(h)
@@ -214,7 +217,7 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
       if (page?.nextCursor) panel.append(button(`更多${title}（${page.total}）`, () => { void more(key,page.nextCursor) }))
     }
     if (!count) panel.append(document.createTextNode('还没有记下内容'))
-    if(!stale)panel.append(management())
+    if(!stale)panel.append(management(manageOpen))
     panel.append(button('记忆管理与纠错', manage));restore()
   }
   async function more(/** @type {string} */ section, /** @type {string} */ nextCursor) {

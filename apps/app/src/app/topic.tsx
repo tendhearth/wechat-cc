@@ -26,6 +26,13 @@ import { componentAppearance, space } from '../ui/tokens'
 import { AgentAvatar } from '../ui/AgentAvatars'
 import { useTheme } from '../ui/useTheme'
 
+/** 同名的文件夹带上上一级(client/app),分得清是哪个。 */
+function folderLabel(f: { root: string; name: string }, all: Array<{ root: string; name: string }>): string {
+  if (all.filter(x => x.name === f.name).length < 2) return f.name
+  const parts = f.root.split(/[\\/]/).filter(Boolean)
+  return parts.slice(-2).join('/') || f.name
+}
+
 export default function Topic() { return <WelcomeGate><TopicBubble /></WelcomeGate> }
 
 export function TopicBubble() {
@@ -193,10 +200,11 @@ export function TopicBubble() {
           {data.merges?.length?<Txt>{zh?'合并过的':'Merged in'}</Txt>:null}
           {data.merges?.map(m=><View key={m.id} testID={`topic-merge-${m.id}`} style={{gap:space.s}}><Txt role="small">{m.title} · {relAgo(m.at,Date.now(),lang)}</Txt><Button testID={`topic-unmerge-${m.id}`} kind="secondary" label={zh?'拆开':'Split'} disabled={!enabled||busy} onPress={()=>void correct(()=>backend.topicUnmerge(m.id))} /></View>)}
           {data.folders?.length?<Txt>{zh?'文件夹':'Folders'}</Txt>:null}
-          {data.folders?.map((f,i)=><View key={f.root} style={{gap:space.s}}>
-            <Pressable testID={`topic-folder-${i}`} accessibilityRole="button" accessibilityLabel={`${f.name} · ${zh?'挪到…':'Move to…'}`} accessibilityState={{expanded:moving===f.root}} disabled={!enabled||busy} onPress={()=>setMoving(moving===f.root?null:f.root)} style={{minHeight:44,justifyContent:'center'}}><Txt role="small">{f.name} · {zh?'挪到…':'Move to…'}</Txt></Pressable>
+          {data.folders?.map((f,i,all)=>{const label=folderLabel(f,all);return <View key={f.root} style={{gap:space.s}}>
+            <Pressable testID={`topic-folder-${i}`} accessibilityRole="button" accessibilityLabel={`${label} · ${zh?'挪到…':'Move to…'}`} accessibilityState={{expanded:moving===f.root}} disabled={!enabled||busy} onPress={()=>setMoving(moving===f.root?null:f.root)} style={{minHeight:44,justifyContent:'center'}}><Txt role="small">{label} · {zh?'挪到…':'Move to…'}</Txt></Pressable>
+            {moving===f.root&&!targets.length?<Txt role="small" tone="inkSoft">{zh?'没有别的话题':'No other topics'}</Txt>:null}
             {moving===f.root?targets.map(t=><Button key={t.id} testID={`topic-move-${t.id}`} kind="secondary" label={t.title} disabled={!enabled||busy} onPress={()=>void correct(()=>backend.topicMoveFolder({id,root:f.root,to:t.id}))} />):null}
-          </View>)}
+          </View>})}
           <Button kind="secondary" label={zh?'删话题':'Delete topic'} onPress={()=>setDeleting(!deleting)} />
           {deleting?<><Txt>{zh?'删除这个话题和记下的内容？':'Delete this topic and its memories?'}</Txt><Button kind="secondary" label={zh?'确认删除':'Confirm deletion'} disabled={!enabled||busy} onPress={()=>void edit('delete',{id})} /></>:null}
         </View></Expansion>

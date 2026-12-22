@@ -254,4 +254,21 @@ describe('话题详情里改错', () => {
     await flush()
     expect(ui.container.textContent).toContain(text)
   })
+
+  it('没有别的话题可挪 ⇒ 展开后说一句,不是空的',async()=>{
+    const f=corrected(async()=>{})
+    f.backend.topics=async()=>({topics:[],nextCursor:null,revision:'1'} as any)
+    const ui=await openManage(f.backend)
+    await act(()=>ui.byId('topic-folder-0').click());await flush()
+    expect(ui.container.textContent).toContain('没有别的话题')
+  })
+
+  it('同名文件夹带上上一级,分得清',async()=>{
+    const f=corrected(async()=>{})
+    const base=f.backend.topicDetail
+    f.backend.topicDetail=async p=>({...await base(p),folders:[{root:'/work/client/app',name:'app'},{root:'/personal/app',name:'app'}]})
+    const ui=await openManage(f.backend)
+    expect(ui.byId('topic-folder-0').textContent).toContain('client/app')
+    expect(ui.byId('topic-folder-1').textContent).toContain('personal/app')
+  })
 })

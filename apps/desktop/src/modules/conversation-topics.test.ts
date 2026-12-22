@@ -324,4 +324,18 @@ describe('话题详情里改错', () => {
     ;([...row.querySelectorAll('button')].find(b=>b.textContent==='挪过去') as HTMLButtonElement).click();await settle()
     expect(document.querySelector('.conversation-topic-panel [role="status"]')?.textContent).toContain('私人话题')
   })
+
+  it('改完以后「管理话题」还开着,接着改下一条不用再点开',async()=>{
+    corrected(); await openTopic()
+    const manage=()=>[...document.querySelectorAll('.conversation-topic-panel details')].find(d=>d.querySelector('summary')?.textContent==='管理话题') as HTMLDetailsElement
+    manage().open=true
+    ;(document.querySelector('[data-topic-merge="7"] button') as HTMLButtonElement).click();await settle()
+    expect(manage().open).toBe(true)
+  })
+
+  it('连着拆不开两次只留一句说明',async()=>{
+    corrected('later_merge'); await openTopic()
+    for(let i=0;i<2;i++){(document.querySelector('[data-topic-merge="7"] button') as HTMLButtonElement).click();await settle()}
+    expect(document.querySelectorAll('.conversation-topic-panel [role="status"]')).toHaveLength(1)
+  })
 })
