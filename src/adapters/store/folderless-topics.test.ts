@@ -58,4 +58,12 @@ describe('没有文件夹的话题', () => {
     f.entry(a, '一', NOW - 4 * DAY); f.entry(b, '二', NOW - DAY)
     expect(listFolderlessTopics(f.db, 'owner', NOW).map(t => t.title)).toEqual(['乙', '甲'])
   })
+
+  it('归档了的对话不算动静,也不带出去', async () => {
+    const f = await fixture()
+    const id = await f.topic('搬家')
+    const m = f.chat(id, NOW - DAY)
+    f.db.query('UPDATE matters SET archived_at = ? WHERE id = ?').run(NOW - DAY, m)
+    expect(listFolderlessTopics(f.db, 'owner', NOW)).toEqual([])
+  })
 })

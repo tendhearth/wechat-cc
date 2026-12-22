@@ -69,4 +69,12 @@ describe('没有文件夹的话题上正面', () => {
     expect(read.places.map(p => p.key)).not.toContain(KEY)
     expect(read.hidden).toEqual([{ key: KEY, name: 'NateGu 公司' }])
   })
+
+  it('退下去的旧话题行占着的位置,新话题行不撞上', () => {
+    const f = setup()
+    f.set([COMPANY]); f.reader.read('operator')
+    f.set([{ ...COMPANY, id: 'T2', title: '搬家' }]); f.reader.read('operator')
+    const positions = f.store.list().map(r => r.position)
+    expect(new Set(positions).size).toBe(positions.length)
+  })
 })

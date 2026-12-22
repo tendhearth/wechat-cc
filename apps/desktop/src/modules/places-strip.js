@@ -347,7 +347,12 @@ export function mountPlacesStrip({ root, call, onSelect, onOpenTopic, onOpen, on
   /** @param {Place|null} place */
   function select(place) {
     // 没有文件夹的话题那一行:点开是话题详情(设计稿 2026-12-20 §5 末条)
-    if (place?.opensTopic && onOpenTopic) { onOpenTopic(place.opensTopic); return }
+    if (place?.opensTopic && onOpenTopic) {
+      // 原来选着的那一行不再亮着,说话也不再筛成它
+      if (selected) { selected = null; waitingOpen = false; draw(); notified = ''; onSelect(null) }
+      onOpenTopic(place.opensTopic)
+      return
+    }
     if (place?.key === selected) { onSelect(place); return }
     selected = place?.key ?? null
     waitingOpen = false

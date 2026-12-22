@@ -20,15 +20,19 @@ const MATTERS_MAX = 50
 
 export function listFolderlessTopics(db: Db, owner: string, now: number): FolderlessTopicT[] {
   const since = now - FOLDERLESS_WINDOW_MS
-  const topics = db.query<{ id: string; title: string }, [string]>(`
+  // 「地方」每几秒读一次:先在 SQL 里只挑 30 天内有动静的,再逐个取那一句和挂着的对话
+  const topics = db.query<{ id: string; title: string }, [string, string, number]>(`
     SELECT t.id, t.title FROM threads t
     WHERE t.chat_id = ? AND t.private = 0
-      AND NOT EXISTS (SELECT 1 FROM folder_topics f WHERE f.topic_id = t.id AND f.topic_private = 0)`).all(owner)
+      AND NOT EXISTS (SELECT 1 FROM folder_topics f WHERE f.topic_id = t.id AND f.topic_private = 0)
+      AND (EXISTS (SELECT 1 FROM topic_entries e WHERE e.thread_id = t.id AND e.status != 'superseded' AND e.created_ts >= ?)
+        OR EXISTS (SELECT 1 FROM matter_topics mt JOIN matters m ON m.id = mt.matter_id WHERE mt.thread_id = t.id AND m.archived_at IS NULL AND m.updated_at >= ?))`)
+    .all(owner, new Date(since).toISOString(), since)
   const lastEntry = db.query<{ line: string; created_ts: string }, [string]>(
     "SELECT line, created_ts FROM topic_entries WHERE thread_id = ? AND status != 'superseded' ORDER BY created_ts DESC, id DESC LIMIT 1")
   const linked = db.query<{ id: string; updated_at: number }, [string, number]>(`
     SELECT m.id, m.updated_at FROM matter_topics mt JOIN matters m ON m.id = mt.matter_id
-    WHERE mt.thread_id = ? ORDER BY m.updated_at DESC, m.id LIMIT ?`)
+    WHERE mt.thread_id = ? AND m.archived_at IS NULL ORDER BY m.updated_at DESC, m.id LIMIT ?`)
   const out: FolderlessTopicT[] = []
   for (const t of topics) {
     if (isScratchMatter(t.title, null)) continue

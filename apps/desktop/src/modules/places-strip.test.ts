@@ -741,3 +741,16 @@ it('没有文件夹的话题那一行:点了打开话题详情,不进那件事',
   document.querySelector<HTMLButtonElement>('[data-place-key^="p:melu"] .place-row')!.click()
   expect(onSelect).toHaveBeenLastCalledWith(data.places[1])
 })
+
+it('选着一行时点没有文件夹的话题那一行 ⇒ 原来那一行不再亮着', async () => {
+  const onOpenTopic = vi.fn()
+  const data = { places: [place('公司', { opensTopic: 'T1' }), place('melu')], version: 'v1' }
+  const { onSelect } = mount(data, { onOpenTopic })
+  await strip!.refresh()
+  const melu = () => document.querySelector<HTMLButtonElement>('[data-place-key^="p:melu"] .place-row')!
+  melu().click()
+  document.querySelector<HTMLButtonElement>('[data-place-key^="p:公司"] .place-row')!.click()
+  expect(onOpenTopic).toHaveBeenCalledWith('T1')
+  expect(melu().getAttribute('aria-pressed')).toBe('false')
+  expect(onSelect).toHaveBeenLastCalledWith(null)
+})

@@ -129,10 +129,12 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
     // 存着的话题行,话题已经没有公开挂账(设成私人、撤销了)⇒ 不上正面,不露缓存的话题名
     const folderless = new Map((deps.folderless?.() ?? []).filter(t => !titles.has(topicRoot(t.id))).map(t => [topicRoot(t.id), t]))
     for (const [r, t] of folderless) titles.set(r, t.title)
-    const stored = deps.store.list().filter(row => !row.root.startsWith(TOPIC_ROOT) || titles.has(row.root))
+    const all = deps.store.list()
+    const stored = all.filter(row => !row.root.startsWith(TOPIC_ROOT) || titles.has(row.root))
     // 没存过的话题行排在最后(和新文件夹一样),之后主人能挪、能收起
     const storedRoots = new Set(stored.map(r => r.root))
-    let last = stored.reduce((max, r) => Math.max(max, r.position + 1), 0)
+    // 位置按全部存着的行算:暂时不露的旧话题行也占着位置,回来时不和新行撞
+    let last = all.reduce((max, r) => Math.max(max, r.position + 1), 0)
     const topicRows = [...folderless.values()].filter(t => !storedRoots.has(topicRoot(t.id)))
       .map(t => ({ key: placeKey(topicRoot(t.id)), root: topicRoot(t.id), name: t.title, position: last++, hidden: false }))
     const saved = [...stored, ...topicRows]
