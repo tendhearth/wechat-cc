@@ -55,6 +55,16 @@ export function TopicBubble() {
     catch { setNote(zh?'结果待核对，请刷新查看。':'Check the result by refreshing.') }
     finally {lock.current=false;setBusy(false)}
   }
+  /** 拆开 / 挪文件夹:和改名同一把锁;拆不开时说为什么。 */
+  const correct = async (run: () => Promise<void>) => {
+    if (!enabled || lock.current) return
+    const gen=generation.current
+    lock.current=true;setBusy(true)
+    try { await run();if(gen!==generation.current)return;setMoving(null);await query.refresh();setNote(zh?'记下了。':'Updated.') }
+    catch (e) { setNote(e instanceof BackendError&&e.code==='topic_later_merge'?(zh?'后来又合过一次，先拆开后来那次。':'It was merged again later; split that one first.'):(zh?'结果待核对，请刷新查看。':'Check the result by refreshing.')) }
+    finally {lock.current=false;setBusy(false)}
+  }
+  const [moving, setMoving] = useState<string | null>(null)
   const loadTargets = async () => { const gen=generation.current;const result:Array<{id:string;title:string}>=[];let cursor:string|undefined;do{const page=await backend.topics({view:'all',limit:50,cursor});result.push(...page.topics.filter(t=>t.id!==id));cursor=page.nextCursor??undefined}while(cursor);if(gen===generation.current&&dataBackend.current===backend)setTargets(result) }
   const [busy, setBusy] = useState(false)
   const generation = useRef(0), lock = useRef(false)
@@ -173,6 +183,13 @@ export function TopicBubble() {
           <Button kind="secondary" label={zh?'改名':'Rename'} disabled={!enabled||busy||!name.trim()} onPress={()=>void edit('rename',{id,title:name.trim()})} />
           <Txt>{zh?'并到…':'Merge into…'}</Txt>
           {targets.map(t=><Button key={t.id} kind="secondary" label={t.title} disabled={!enabled||busy} onPress={()=>void edit('merge',{id,into:t.id})} />)}
+          {data.merges?.length?<Txt>{zh?'合并过的':'Merged in'}</Txt>:null}
+          {data.merges?.map(m=><View key={m.id} testID={`topic-merge-${m.id}`} style={{gap:space.s}}><Txt role="small">{m.title} · {relAgo(m.at,Date.now(),lang)}</Txt><Button testID={`topic-unmerge-${m.id}`} kind="secondary" label={zh?'拆开':'Split'} disabled={!enabled||busy} onPress={()=>void correct(()=>backend.topicUnmerge(m.id))} /></View>)}
+          {data.folders?.length?<Txt>{zh?'文件夹':'Folders'}</Txt>:null}
+          {data.folders?.map((f,i)=><View key={f.root} style={{gap:space.s}}>
+            <Pressable testID={`topic-folder-${i}`} accessibilityRole="button" accessibilityLabel={`${f.name} · ${zh?'挪到…':'Move to…'}`} accessibilityState={{expanded:moving===f.root}} disabled={!enabled||busy} onPress={()=>setMoving(moving===f.root?null:f.root)} style={{minHeight:44,justifyContent:'center'}}><Txt role="small">{f.name} · {zh?'挪到…':'Move to…'}</Txt></Pressable>
+            {moving===f.root?targets.map(t=><Button key={t.id} testID={`topic-move-${t.id}`} kind="secondary" label={t.title} disabled={!enabled||busy} onPress={()=>void correct(()=>backend.topicMoveFolder({id,root:f.root,to:t.id}))} />):null}
+          </View>)}
           <Button kind="secondary" label={zh?'删话题':'Delete topic'} onPress={()=>setDeleting(!deleting)} />
           {deleting?<><Txt>{zh?'删除这个话题和记下的内容？':'Delete this topic and its memories?'}</Txt><Button kind="secondary" label={zh?'确认删除':'Confirm deletion'} disabled={!enabled||busy} onPress={()=>void edit('delete',{id})} /></>:null}
         </View></Expansion>

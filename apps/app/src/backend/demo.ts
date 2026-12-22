@@ -363,6 +363,8 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
       matters.push({id:'b0b0cafe',title:terminalTitle,state:'open',archivedAt:null,session:{id:'b0b0cafe',kind:'terminal',title:terminalTitle,executor:'codex',displayName:'Codex',activity:'idle',latestStep:lastLang==='zh-Hans'?'答完了':'Replied',updatedAt:now()-10*60_000,requestId:null}})
       return { topic: {...topic,mergedInto:into??null}, entries: [{ id: 'demo-entry', threadId: topic.id, kind: 'fact', line: '备份留在本地', body: '每周核验一次备份。', due: null, status: topicWrong?'superseded':'live', source: '演示对话', matterId: null, supersededBy: null, createdTs: topicEntryTime, updatedTs: topicEntryTime, recalled: !topicWrong }], matters, messages: [], pages: { entries: { total: 1, nextCursor: null }, matters: { total: matters.length, nextCursor: null }, messages: { total: 0, nextCursor: null } }, revision: `demo-topics:${topicRevision}` }
     },
+    async topicUnmerge() { topicRevision++;publish([]) },
+    async topicMoveFolder(input) { if(input.id===input.to)throw new BackendError('invalid');topicRevision++;publish([]) },
     async topicEdit(action,input) {
       if(action==='wrong') { if(input.id!=='demo-entry')throw new BackendError('not_found');topicWrong=true }
       else {

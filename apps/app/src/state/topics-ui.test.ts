@@ -196,3 +196,42 @@ it('distinguishes accent waiting dots, smaller inkSoft running dots, and unread 
   expect.soft(mark('demo-trip')).toMatchObject({backgroundColor:color.inkSoft,width:5,height:5})
   expect.soft(mark('demo-topic-2')).toMatchObject({backgroundColor:color.inkSoft,width:10,height:1})
 })
+
+describe('话题详情里改错', () => {
+  const corrected = (unmerge: (id:number)=>Promise<void>) => {
+    const demo=makeDemoBackend(), moves:any[]=[]
+    const backend:Backend={...demo,
+      topicDetail:async p=>({...await demo.topicDetail(p),merges:[{id:7,title:'登录改版',at:Date.now()-3600_000,how:'auto' as const}],folders:[{root:'/w/app',name:'app'}]}),
+      topicUnmerge:vi.fn(unmerge),
+      topicMoveFolder:vi.fn(async(input)=>{moves.push(input)}),
+    }
+    return {backend,moves}
+  }
+  const openManage = async (backend:Backend) => {
+    host.params={id:'demo-backup'}
+    const ui=await mount(withProviders(createElement(Topic),{backend,lang:'zh-Hans'}));await flush();await flush()
+    await act(()=>ui.byId('topic-manage').click());await flush()
+    return ui
+  }
+
+  it('「合并过的」每条一个「拆开」,点了送那次合并的号',async()=>{
+    const f=corrected(async()=>{}), ui=await openManage(f.backend)
+    expect(ui.byId('topic-merge-7').textContent).toContain('登录改版')
+    await act(()=>ui.byId('topic-unmerge-7').click());await flush()
+    expect(f.backend.topicUnmerge).toHaveBeenCalledWith(7)
+  })
+
+  it('文件夹「挪到…」⇒ 选一个话题送过去',async()=>{
+    const f=corrected(async()=>{}), ui=await openManage(f.backend)
+    expect(ui.byId('topic-folder-0').textContent).toContain('app')
+    await act(()=>ui.byId('topic-folder-0').click());await flush()
+    await act(()=>ui.byId('topic-move-demo-trip').click());await flush()
+    expect(f.moves).toEqual([{id:'demo-backup',root:'/w/app',to:'demo-trip'}])
+  })
+
+  it('拆不开时说为什么',async()=>{
+    const f=corrected(async()=>{throw new BackendError('topic_later_merge')}), ui=await openManage(f.backend)
+    await act(()=>ui.byId('topic-unmerge-7').click());await flush()
+    expect(ui.container.textContent).toContain('后来又合过一次')
+  })
+})
