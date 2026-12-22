@@ -1,4 +1,4 @@
-import { RecapSettingsRequest, PlaceOutlineRequest, LabsRequest, PlaceMapPinRequest, PlaceHideRequest, PlaceMoveRequest, PlaceSeenRequest } from '@wechat-cc/protocol'
+import { RecapSettingsRequest, PlaceOutlineRequest, LabsRequest, PlaceMapPinRequest, PlaceHideRequest, PlaceMoveRequest, PlaceSeenRequest, PlaceAnswerRequest } from '@wechat-cc/protocol'
 import type { InternalApiDeps, RouteTable } from '../../daemon/internal-api/types'
 import { readFailure } from './routes'
 
@@ -107,6 +107,14 @@ export function placesRoutes(deps: Pick<InternalApiDeps, 'places' | 'log' | 'sta
       if (!input.success) return { status: 400, body: { error: 'invalid' } }
       if (!deps.places) return unavailable
       return deps.places.hide(input.data.key, input.data.hidden) ? { status: 200, body: { ok: true } } : { status: 404, body: { error: 'not_found' } }
+    },
+    // 3c:回答那一行上的问题(挂过去 / 改名 / 不是 / 先不管)。桌面和配对的手机都是主人自己。
+    'POST /v1/places/answer': (_query, body, caller) => {
+      if (caller?.origin !== 'operator' && caller?.origin !== 'device') return { status: 403, body: { error: 'forbidden' } }
+      const input = PlaceAnswerRequest.safeParse(body)
+      if (!input.success) return { status: 400, body: { error: 'invalid' } }
+      if (!deps.places?.answer) return unavailable
+      return deps.places.answer(input.data.id, input.data.answer) ? { status: 200, body: { ok: true } } : { status: 404, body: { error: 'not_found' } }
     },
     // 看过这一行:桌面和手机都是主人自己在看。
     'POST /v1/places/seen': (_query, body, caller) => {
