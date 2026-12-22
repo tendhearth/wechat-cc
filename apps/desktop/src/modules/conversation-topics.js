@@ -112,7 +112,7 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
     const id=selected
     editing=true
     try { await v1(call,V1.topics[action],{body}); if(!alive||selected!==id)return;if(action==='delete'||action==='merge')close();await refresh() }
-    catch(error) { if(alive&&selected===id){const why=Object.keys(WHY).find(k=>String(error).includes(k));const note=document.createElement('p');note.role='status';note.textContent=why?WHY[why]:'结果待核对，请刷新查看。';panel.append(note)} }
+    catch(error) { if(alive&&selected===id){const why=Object.keys(WHY).find(k=>String(error).includes(k));const note=document.createElement('p');note.role='status';note.textContent=(why&&WHY[why])||'结果待核对，请刷新查看。';panel.append(note)} }
     finally {editing=false}
   }
   function management() {
