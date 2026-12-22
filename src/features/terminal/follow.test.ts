@@ -37,7 +37,7 @@ function laptop(db: Db = open()) {
   const log = makeMatterLog(db, () => now), matters = makeMatterStore(db, () => now)
   const turns = makeTerminalTurnLog({ db, log, matters }), sessions = makeCliSessionStore(db, () => now)
   let line = 0
-  function talk(id: string, cwd: string, steps: Array<[kind: 'user_message' | 'agent_message' | 'tool_call', payload: Record<string, unknown>]>, source: 'claude' | 'codex' = 'claude') {
+  function talk(id: string, cwd: string, steps: Array<[kind: 'user_message' | 'agent_message' | 'tool_call', payload: Record<string, unknown>]>, source: 'claude' | 'codex' | 'agy' = 'claude') {
     now += 1000
     sessions.touch({ session_id: id, source, cwd, machine: hostname(), transcript_path: `${cwd}/secret-path.jsonl` }, now)
     turns.event({ source, session_id: id, cwd, machine: hostname(), kind: 'prompt', transcribed: true }, now)
@@ -225,6 +225,15 @@ describe('会话跟到家里', () => {
     for (const secret of [key, 'CANARY', '/w/app', 'secret-path', 'src/deep', hostname()]) expect(wire).not.toContain(secret)
     expect(house.said('s1').slice(1)).toEqual(['运行命令', '运行命令', '搜代码', '改 a.ts'])
     expect(house.db.query('SELECT transcript_path AS p FROM cli_sessions').get()).toEqual({ p: null })
+  })
+
+  it('agy 的对话也跟到家里(source agy,主人说的那一句)', async () => {
+    const hand = laptop(), house = home(), line = link(hand, house)
+    hand.talk('agy-1', '/w/app', [['user_message', { kind: 'you', text: '把登录页改一下' }]], 'agy')
+    await line.flush()
+    expect(line.sent.flatMap(p => p.batch?.sessions.map(x => x.source) ?? [])).toEqual(['agy'])
+    expect(house.said('agy-1')).toEqual(['把登录页改一下'])
+    expect(house.sessions.get('agy-1')).toMatchObject({ source: 'agy' })
   })
 
   it('Codex 会话开头那段项目说明不当成主人的话送', async () => {

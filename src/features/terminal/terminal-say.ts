@@ -308,6 +308,8 @@ export function makeTerminalSay(deps: TerminalSayDeps): TerminalSay {
         return { ok: false, error: 'terminal_say_unknown_session', code, detail: `没见过会话码「${code}」(或那条会话已经结束)。${recent.length ? `最近的:${recent.join('、')}` : '还没有终端会话报到过。'}` }
       }
       const short = s.session_id.slice(0, 6)
+      // agy 的对话是读它的库记下来的,没有钩子、接不着说
+      if (s.source === 'agy') return { ok: false, error: 'terminal_say_unknown_session', code: short, detail: `码 ${short} 是 agy 里的对话,CC 接不着说;主人在 agy 里继续就行。` }
       // 那边(别的机器)的会话:主人「@码」会转给那只手,可那只手的回话是异步发回微信的,这里等不到 —— v1 不接。
       if (isRemote(s)) return { ok: false, error: 'terminal_say_remote', code: short, detail: `码 ${short} 在别的机器${s.machine ? `(${s.machine})` : ''}上,CC 现在只能跟这台电脑上的会话说话;主人可以自己发「@${short} 话」转过去。` }
       // 同一条会话上一句还在等:Stop 归谁就说不清了 —— 一次一句。

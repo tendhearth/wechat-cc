@@ -162,7 +162,7 @@ export function makeCliReplyCore(deps: CliReplyCoreDeps): CliReplyCore {
     stop(id,runId){const run=activeRuns.get(id);if(!run||run.id!==runId)return false;run.controller.abort();return true},
     live,
     viewMarkdown(s, title) {
-      if (!s.transcript_path) return { ok: false, error: '没报过记录路径,看不了' }
+      if (!s.transcript_path || s.source === 'agy') return { ok: false, error: '没报过记录路径,看不了' }
       try {
         const jsonl = readFile(s.transcript_path)
         // 对话之后补一段这一轮做过的步骤(看码 2026-10-17;M6d 起读这件事的步)。对话原文照旧读记录:步里每句截在 600 字。
@@ -172,6 +172,8 @@ export function makeCliReplyCore(deps: CliReplyCoreDeps): CliReplyCore {
       catch (err) { return { ok: false, error: `读不到记录:${err instanceof Error ? err.message : String(err)}` } }
     },
     async resume(s, text, opts) {
+      // agy 的对话是读它的库记下来的:接不着说
+      if (s.source === 'agy') return { kind: 'failed', text: 'cli_not_actionable' }
       const w = live(s)
       if (w) return relayInner(s, w, text, opts?.header === undefined && !opts?.noBypass ? undefined : { ...(opts?.header !== undefined ? { header: opts.header } : {}), ...(opts?.noBypass ? { noBypass: true } : {}) })
       if (opts?.header) text = `${opts.header}\n${text}`
@@ -209,6 +211,7 @@ export function makeCliReplyCore(deps: CliReplyCoreDeps): CliReplyCore {
     return { kind: 'relayed', text: w.name }
   }
   async function resumeInner(s: CliSessionInfo, text: string, noBypass = false,signal?:AbortSignal): Promise<ResumeOutcome> {
+    if (s.source === 'agy') return { kind: 'failed', text: 'cli_not_actionable' }
     // 守护 v2:按这条终端会话的来源分类(claude 看 ANTHROPIC_BASE_URL;codex 看它自己的配置层 ——
     // CODEX_HOME/config.toml + 这个目录的项目层,codex 不认 OPENAI_BASE_URL);需要保护且网络不安全才不起 CLI。
     if (deps.networkGate) {

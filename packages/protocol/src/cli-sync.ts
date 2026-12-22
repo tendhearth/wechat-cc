@@ -27,7 +27,7 @@ const SyncTurn = z.object({
 })
 export const CliSyncSession = z.object({
   session_id: id,
-  source: z.enum(['claude', 'codex', 'cursor']),
+  source: z.enum(['claude', 'codex', 'cursor', 'agy']),
   title: z.string().max(200),
   project: SyncProject,
   created_at: at,

@@ -37,7 +37,8 @@ export function projectRefOf(path: string, folder: Folder | null): ProjectRef {
 type TurnRow = { id: string; matter_id: string; executor: string; status: CliSyncSessionT['turns'][number]['status']; policy_json: string | null; started_at: number; ended_at: number | null }
 type StepRow = { id: number; matter_id: string; turn_id: string | null; kind: string; item_key: string | null; payload_json: string; created_at: number; status: string }
 type MatterRow = { id: string; title: string; state: string; path: string | null; created_at: number; updated_at: number; session: string; bindings: number; source: string | null; cwd: string | null; machine: string | null; origin: string | null; active: number | null; speech: number }
-const SOURCES = new Set(['claude', 'codex', 'cursor'])
+// agy 没有钩子:手那台的 agy-follow 每分钟读它的对话库、记成同样的终端事
+const SOURCES = new Set(['claude', 'codex', 'cursor', 'agy'])
 
 /**
  * `from` 之后的下一批;这一段里没有要送的 ⇒ sessions 为空,through 照样往前走。
