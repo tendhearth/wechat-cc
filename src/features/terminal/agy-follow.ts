@@ -6,8 +6,6 @@
  * 之后和 Claude / Codex 一样由 follow-hand 送家里。只送标题、项目、时间、主人那一句;agent 的回答、摘要、全文索引都不读。
  */
 import { existsSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { openSqlite } from '../../lib/runtime/sqlite'
 import { temporary } from '../../lib/topic-provenance'
@@ -16,7 +14,6 @@ import type { CliSessionStore } from '../../ports/cli-session'
 import type { TerminalTurnLog } from '../../ports/terminal-turns'
 import { STEP_KEY_PREFIX } from '../../ports/terminal-steps'
 
-export const AGY_DB_PATH = join(homedir(), '.gemini', 'antigravity-cli', 'conversation_summaries.db')
 const WINDOW_MS = 30 * 86_400_000, LIMIT = 200, TEXT_MAX = 2000, TITLE_MAX = 160
 
 export interface AgyConversation { id: string; title: string; preview: string; cwd: string; modifiedAt: number; inputAt: number | null }
@@ -59,7 +56,8 @@ export function readAgyConversations(path: string, now: number): AgyConversation
 }
 
 export function makeAgyFollow(deps: {
-  path?: string
+  /** 生产上是 defaultLocalRoots().agyConversations;daemon 没给就不建这个。 */
+  path: string
   log: Pick<MatterLog, 'startTurn' | 'writeItem' | 'finishTurn' | 'item'>
   matters: Pick<MatterStore, 'findBySurface' | 'rename' | 'get'>
   sessions: Pick<CliSessionStore, 'touch' | 'get'>
@@ -67,7 +65,7 @@ export function makeAgyFollow(deps: {
   machine: string
   now?: () => number
 }) {
-  const path = deps.path ?? AGY_DB_PATH
+  const path = deps.path
   return {
     run(): { recorded: number } {
       const now = deps.now?.() ?? Date.now()

@@ -31,7 +31,7 @@ import { formatMissedCliItem, makeCliEventHub, makeProjectNamer, type CliEvent, 
 import { makeCliSessionStore } from '../../adapters/store/cli-session-store'
 import { makeAgyFollow } from './agy-follow'
 import { CLI_PERMISSION_WAIT_MS, makeCliPermissionRelay, type CliPermissionRequest as CliPermissionRequestT } from '../../app/cli-permission-relay'
-import { withReplyRefs } from '../../domain/cli-session-digest'
+import { actionableSessions, withReplyRefs } from '../../domain/cli-session-digest'
 import { makeExecutionClaims } from '../../adapters/workbench/execution-claims'
 import type { TodayJobs } from '../../domain/overseer-today'
 import { defaultTerminalHooksDeps } from '../../cli/terminal-hooks'
@@ -313,7 +313,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   // 登记处列表 + 等批准那一项在微信里怎么回(中继开的 5 位码与卡片上的两位数码)。微信「终端」、
   // GET /v1/cli/sessions(桌面「此刻」、CC 的只读工具 terminal_sessions)都读这一份。
   const cliSessionViews = (opts?: import('../../ports/cli-session').CliSessionListOptions) =>
-    withReplyRefs(cliEvents.list(opts), (id) => cliPermissions.pendingHash(id), (h) => ilink.pendingPermissionCodeOf(h))
+    withReplyRefs(actionableSessions(cliEvents.list(opts)), (id) => cliPermissions.pendingHash(id), (h) => ilink.pendingPermissionCodeOf(h))
   // CC 代主人对终端会话说一句、等它回话(terminal_say,2026-10-24):送话用下面「@码」同一个 replyCore,
   // 回话是这条会话 hooks 报来的下一个 Stop(ingest 那一口转给它)。晚绑定:replyCore 在下面才建。
   const cliEventsRoute: TerminalRoutesDeps['cliEvents'] = {
@@ -558,8 +558,11 @@ export function wireTerminal(d: WireTerminalDeps) {
   ]
   own('terminal-session-topic', () => { for (const off of topicOffs) off(); sessionTopic.dispose() })
   // agy 没有钩子:每分钟读一次它的对话库,记成同样的终端事(装了 agy 的机器上才有事做)
-  const agyFollow = makeAgyFollow({ log: matterLog, matters: matterStore, sessions: cliSessionStore, turns: terminalTurns, machine: osHostname() })
+  // 只在真机上读(main.ts 给 defaultLocalRoots);测试、沙盒没给路径 ⇒ 不读主人的真库
+  const agyPath = d.transcriptRoots?.agyConversations
+  const agyFollow = agyPath ? makeAgyFollow({ path: agyPath, log: matterLog, matters: matterStore, sessions: cliSessionStore, turns: terminalTurns, machine: osHostname() }) : null
   const agySweep = async () => {
+    if (!agyFollow) return
     try { const r = agyFollow.run(); if (r.recorded) log('AGY_FOLLOW', `recorded ${r.recorded}`) }
     catch (err) { log('AGY_FOLLOW', `failed: ${err instanceof Error ? err.message : String(err)}`) }
   }

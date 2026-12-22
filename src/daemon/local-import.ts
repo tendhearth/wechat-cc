@@ -29,6 +29,8 @@ export const LOCAL_CODEX_CHAT = 'local:codex'
 export interface LocalHistoryRoots {
   claudeProjectsRoot: string
   codexRoot: string
+  /** agy 的对话库(只读;agy-follow 每分钟读一次)。不给 ⇒ 不读(测试、沙盒)。 */
+  agyConversations?: string
 }
 
 /** Production history roots (overridable in deps for tests). */
@@ -36,6 +38,7 @@ export function defaultLocalRoots(): LocalHistoryRoots {
   return {
     claudeProjectsRoot: join(homedir(), '.claude', 'projects'),
     codexRoot: join(homedir(), '.codex', 'sessions'),
+    agyConversations: join(homedir(), '.gemini', 'antigravity-cli', 'conversation_summaries.db'),
   }
 }
 

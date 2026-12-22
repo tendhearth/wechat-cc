@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { formatCliSessionDigest, relativeTime, replyRefOf, withReplyRefs, cliSourceLabel, CLI_DIGEST_MAX_ROWS, type CliDigestView } from './cli-session-digest'
+import { formatCliSessionDigest, relativeTime, replyRefOf, withReplyRefs, actionableSessions, cliSourceLabel, CLI_DIGEST_MAX_ROWS, type CliDigestView } from './cli-session-digest'
+import type { CliSessionView } from '../ports/cli-session'
 
 const NOW = 1_800_000_000_000
 const MIN = 60_000
@@ -97,5 +98,12 @@ describe('formatCliSessionDigest', () => {
     expect(t.split('\n').filter(l => l.startsWith('· ')).length).toBe(CLI_DIGEST_MAX_ROWS)
     expect(t).toContain('(还有 3 个没列出)')
     expect(formatCliSessionDigest(many, { now: NOW, max: 2 })).toContain('(还有 9 个没列出)')
+  })
+})
+
+describe('actionableSessions', () => {
+  it('agy 的对话(读库记下的,接不着说、拍不了)不进终端会话列表;其余照旧', () => {
+    const v = (session_id: string, source: string) => ({ session_id, source }) as unknown as CliSessionView
+    expect(actionableSessions([v('a', 'claude'), v('b', 'agy'), v('c', 'codex')]).map(x => x.session_id)).toEqual(['a', 'c'])
   })
 })
