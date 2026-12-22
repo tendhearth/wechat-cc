@@ -17,7 +17,7 @@ const SPECIFIC: ReadonlyMap<string, BackendCode> = new Map<string, BackendCode>(
   ['notebook_not_owner', 'unavailable'], ['notebook_page_too_large', 'too_large'], ['notebook_unavailable', 'unavailable'],
   ['checkup_invalid_request', 'checkup_invalid'],
   // 拆开话题合并:后来又合过一次 ⇒ 主人得先拆后来那次;其余拆不开的是界面过时了
-  ['later_merge', 'topic_later_merge'], ['into_gone', 'stale'], ['from_exists', 'stale'], ['undone', 'stale'],
+  ['later_merge', 'topic_later_merge'], ['into_gone', 'topic_gone'], ['private_topic', 'topic_private'], ['from_exists', 'stale'], ['undone', 'stale'],
   ['checkup_rate_limited', 'checkup_rate_limited'],
   ['goal_version_conflict', 'goal_version_conflict'], ['goal_decision_stale', 'goal_decision_stale'],
   ['goal_state_conflict', 'goal_state_conflict'], ['goal_request_conflict', 'goal_request_conflict'],

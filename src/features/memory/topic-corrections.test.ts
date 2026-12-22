@@ -3,7 +3,7 @@ import { openTestDb } from '../../lib/db'
 import { makeThreadsStore } from '../../lib/threads-store'
 import { makeFolderTopics, topicRoot } from '../../adapters/store/folder-topics'
 import { makePlaceMerges } from '../../adapters/store/place-merges'
-import { placeKey } from '../roster/places-reader'
+import { placeKey } from '../roster'
 import { bubbleRoutes } from './bubble-routes'
 import { TopicDetailResponse } from '../../../packages/protocol/src/topic-bubbles'
 
@@ -76,5 +76,14 @@ describe('话题详情里改错', () => {
     expect((await f.call('POST /v1/memory/topics/folder/move', { id: to, root: ROOT, to: from })).status).toBe(404)
     expect((await f.call('POST /v1/memory/topics/folder/move', { id: from, root: ROOT, to: other })).status).toBe(404)
     expect(f.folders.list()[0]).toMatchObject({ topicId: from })
+  })
+
+  it('挪到私人话题 ⇒ 409 private_topic,原样不动(挂账会把挂在私人话题上的文件夹摘掉,挪过去也留不住)', async () => {
+    const f = await fixture()
+    const from = await f.topic('登录页'), secret = await f.topic('日记', true)
+    f.link(ROOT, from, '登录页')
+    expect(await f.call('POST /v1/memory/topics/folder/move', { id: from, root: ROOT, to: secret })).toMatchObject({ status: 409, body: { error: 'private_topic' } })
+    expect(f.folders.list()[0]).toMatchObject({ topicId: from })
+    expect(f.folders.refused(ROOT, from)).toBe(false)
   })
 })

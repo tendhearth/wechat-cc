@@ -83,7 +83,7 @@ export type BackendCode = 'stale' | 'busy' | 'offline' | 'revoked' | 'timeout' |
   | 'goal_version_conflict' | 'goal_decision_stale' | 'goal_state_conflict' | 'goal_request_conflict' | 'standing_goals_off' | 'goal_project_required'
   | 'checkup_invalid' | 'checkup_rate_limited'
   | 'parallel_not_ready'
-  | 'topic_later_merge'
+  | 'topic_later_merge' | 'topic_gone' | 'topic_private'
   | 'parallel_snapshot_changed'
   | 'worktree_not_git' | 'worktree_dirty' | 'worktree_uncommitted' | 'merge_manual' | 'project_busy' | 'worktree_branch_missing' | 'worktree_base_missing'
   | 'input_stale' | 'input_conflict'

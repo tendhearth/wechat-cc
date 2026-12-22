@@ -106,7 +106,7 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
     } catch (error) { if (alive && generation === ticket) { if (/401|403|404|unauthorized|forbidden/.test(String(error))) { topics = []; detail = null; close(); drawRow() } else { stale = true; drawDetail() } } }
   }
   /** 拆不开 / 挪不了时给主人看的一句(其余照旧「结果待核对」)。 */
-  const WHY = /** @type {Record<string,string>} */ ({later_merge:'后来又合过一次，先拆开后来那次。',into_gone:'这个话题已经不在了。',from_exists:'那个话题已经回来了。',undone:'这次已经拆开了。'})
+  const WHY = /** @type {Record<string,string>} */ ({later_merge:'后来又合过一次，先拆开后来那次。',into_gone:'这个话题已经不在了。',from_exists:'那个话题已经回来了。',undone:'这次已经拆开了。',private_topic:'那是私人话题，文件夹挂不上去。'})
   async function editTopic(/** @type {'rename'|'merge'|'delete'|'wrong'|'unmerge'|'moveFolder'} */ action, /** @type {any} */ body) {
     if(stale||editing)return
     const id=selected
@@ -119,7 +119,8 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
     const controls=document.createElement('details'),summary=document.createElement('summary');summary.textContent='管理话题';controls.append(summary)
     const name=document.createElement('input');name.value=detail.topic.title;name.maxLength=120;name.ariaLabel='话题名称'
     controls.append(name,button('改名',()=>{if(!name.value.trim()){name.focus();return};void editTopic('rename',{id:selected,title:name.value.trim()})}))
-    const target=topicPicker('并到哪个话题')
+    const others=otherTopics()
+    const target=topicPicker('并到哪个话题',others)
     controls.append(target,button('并到…',()=>{if(target.value)void editTopic('merge',{id:selected,into:target.value})}))
     const merges=Array.isArray(detail.merges)?detail.merges:[]
     if(merges.length){
@@ -132,7 +133,7 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
       const box=document.createElement('section'),head=document.createElement('h3');head.textContent='文件夹';box.append(head)
       for(const f of folders){
         const line=document.createElement('p');line.dataset.topicFolder=f.root;line.title=f.root
-        const to=topicPicker('挪到哪个话题')
+        const to=topicPicker('挪到哪个话题',others)
         line.append(document.createTextNode(`${f.name} `),to,button('挪过去',()=>{if(to.value)void editTopic('moveFolder',{id:selected,root:f.root,to:to.value})}));box.append(line)
       }
       controls.append(box)
@@ -141,22 +142,29 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
     return controls
   }
   /** 别的话题的下拉(并到… / 挪到…共用):第一项是空的「选择话题」。 */
-  function topicPicker(/** @type {string} */ aria) {
+  function topicPicker(/** @type {string} */ aria, /** @type {Promise<Array<{id:string,title:string}>|null>} */ others) {
     const target=document.createElement('select');target.ariaLabel=aria
     const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='选择话题';target.append(placeholder)
+    void others.then(list=>{if(!list||!target.isConnected)return;for(const t of list){const option=document.createElement('option');option.value=t.id;option.textContent=t.title;target.append(option)}},()=>{target.disabled=true})
+    return target
+  }
+  /** 别的话题(全部翻完),一份给这次画出来的所有下拉;画完前换了话题 ⇒ null。 */
+  function otherTopics() {
     const current=selected
-    void (async()=>{
+    return (async()=>{
+      /** @type {Array<{id:string,title:string}>} */
+      const out=[]
       /** @type {string|undefined} */
       let nextCursor=undefined
       do {
         /** @type {any} */
         const page=await v1(call,V1.topics.list,{query:{view:'all',limit:50,cursor:nextCursor}})
-        if(!alive||current!==selected||!target.isConnected)return
-        for(const t of page.topics)if(t.id!==current){const option=document.createElement('option');option.value=t.id;option.textContent=t.title;target.append(option)}
+        if(!alive||current!==selected)return null
+        for(const t of page.topics)if(t.id!==current)out.push({id:t.id,title:t.title})
         nextCursor=page.nextCursor??undefined
       }while(nextCursor)
-    })().catch(()=>{target.disabled=true})
-    return target
+      return out
+    })()
   }
   function drawDetail() {
     if (!selected) return

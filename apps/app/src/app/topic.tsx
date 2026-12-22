@@ -60,8 +60,15 @@ export function TopicBubble() {
     if (!enabled || lock.current) return
     const gen=generation.current
     lock.current=true;setBusy(true)
-    try { await run();if(gen!==generation.current)return;setMoving(null);await query.refresh();setNote(zh?'记下了。':'Updated.') }
-    catch (e) { setNote(e instanceof BackendError&&e.code==='topic_later_merge'?(zh?'后来又合过一次，先拆开后来那次。':'It was merged again later; split that one first.'):(zh?'结果待核对，请刷新查看。':'Check the result by refreshing.')) }
+    try { await run();if(gen!==generation.current)return;setMoving(null);await query.refresh();void loadTargets().catch(()=>{});setNote(zh?'记下了。':'Updated.') }
+    catch (e) {
+      if(gen!==generation.current)return
+      const code=e instanceof BackendError?e.code:''
+      const why:Record<string,[string,string]>={topic_later_merge:['后来又合过一次，先拆开后来那次。','It was merged again later; split that one first.'],topic_gone:['这个话题已经不在了。','That topic is gone.'],topic_private:['那是私人话题，文件夹挂不上去。','That topic is private; folders can\'t go there.']}
+      const said=why[code]
+      if(code==='stale')void query.refresh()
+      setNote(said?said[zh?0:1]:(zh?'结果待核对，请刷新查看。':'Check the result by refreshing.'))
+    }
     finally {lock.current=false;setBusy(false)}
   }
   const [moving, setMoving] = useState<string | null>(null)

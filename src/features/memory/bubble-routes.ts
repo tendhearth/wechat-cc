@@ -145,7 +145,7 @@ export function bubbleRoutes(d: { db: Db; ownerChatId(): string | null; seen?: M
       const { id, root, to } = parsed.data
       if (!d.db.query('SELECT 1 FROM threads WHERE id = ? AND chat_id = ?').get(id, owner)) return err(404, 'not_found')
       const r = moveFolderTopic({ db: d.db, owner, folderTopics, merges: placeMerges, root, from: id, to, now: Date.now() })
-      if (!r.ok) return r.error === 'same' ? err(400, 'invalid_params') : err(404, 'not_found')
+      if (!r.ok) return r.error === 'same' ? err(400, 'invalid_params') : r.error === 'private_topic' ? err(409, 'private_topic') : err(404, 'not_found')
       hintWrite(d.db, { kind: 'topics', chatId: owner })
       return { status: 200, body: { ok: true } }
     }),

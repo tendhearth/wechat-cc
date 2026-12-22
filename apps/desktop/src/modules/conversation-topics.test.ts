@@ -298,4 +298,30 @@ describe('话题详情里改错', () => {
     expect(document.querySelector('[data-topic-merge],[data-topic-folder]')).toBeNull()
     expect(document.querySelector('.conversation-topic-panel')!.textContent).not.toContain('合并过的')
   })
+
+  it('并到… 和每个文件夹的挪到… 共用一次话题列表',async()=>{
+    let lists=0
+    setup(async(method:string,path:string)=>{
+      if(path.includes('/subscribe/'))return new Promise(()=>{})
+      if(path.includes('/detail'))return {topic:topic('a'),entries:[],matters:[],messages:[],pages:{},folders:[{root:'/w/app',name:'app'},{root:'/w/api',name:'api'}]}
+      if(path.includes('view=all'))lists++
+      return {topics:[topic('a'),topic('b')],revision:'1'}
+    }); await openTopic(); await settle()
+    expect(lists).toBe(1)
+    expect([...document.querySelectorAll('[data-topic-folder] select')].map(s=>(s as HTMLSelectElement).options.length)).toEqual([2,2])
+  })
+
+  it('挪到私人话题时说为什么',async()=>{
+    setup(async(method:string,path:string)=>{
+      if(path.includes('/subscribe/'))return new Promise(()=>{})
+      if(path.endsWith('/folder/move'))throw new Error('private_topic')
+      if(method==='POST')return {ok:true}
+      if(path.includes('/detail'))return {topic:topic('a'),entries:[],matters:[],messages:[],pages:{},folders:[{root:'/w/app',name:'app'}]}
+      return {topics:[topic('a'),topic('b')],revision:'1'}
+    }); await openTopic(); await settle()
+    const row=document.querySelector('[data-topic-folder="/w/app"]')!,target=row.querySelector('select') as HTMLSelectElement
+    target.value='b'
+    ;([...row.querySelectorAll('button')].find(b=>b.textContent==='挪过去') as HTMLButtonElement).click();await settle()
+    expect(document.querySelector('.conversation-topic-panel [role="status"]')?.textContent).toContain('私人话题')
+  })
 })

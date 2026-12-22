@@ -123,13 +123,17 @@ export interface MoveFolderTopicDeps {
 
 /** 主人把一个文件夹从这个话题挪到另一个:撤掉它并进旧话题行的「地方」合并,改挂(主人定的),
  *  旧那一对记成「不再挂」(挂账不会再挂回去),马上并进新话题那一行。 */
-export function moveFolderTopic(d: MoveFolderTopicDeps): { ok: true } | { ok: false; error: 'not_found' | 'same' } {
+export type MoveFolderTopicResult = { ok: true } | { ok: false; error: 'not_found' | 'same' | 'private_topic' }
+
+export function moveFolderTopic(d: MoveFolderTopicDeps): MoveFolderTopicResult {
   if (d.from === d.to) return { ok: false, error: 'same' }
-  return d.db.transaction((): { ok: true } | { ok: false; error: 'not_found' | 'same' } => {
+  return d.db.transaction((): MoveFolderTopicResult => {
     const link = d.folderTopics.list().find(l => l.root === d.root)
     if (!link || link.topicId !== d.from) return { ok: false, error: 'not_found' }
     const to = d.db.query<{ title: string; private: number }, [string, string]>('SELECT title, private FROM threads WHERE id = ? AND chat_id = ?').get(d.to, d.owner)
     if (!to) return { ok: false, error: 'not_found' }
+    // 挂账每一趟都把挂在私人话题上的文件夹摘掉(私人的不上正面):挪过去也留不住,直接说
+    if (to.private === 1) return { ok: false, error: 'private_topic' }
     const old = `${TOPIC_ROOT}${d.from}`
     for (const m of d.merges.list().filter(m => !m.undoneAt && m.reason === 'topic' && m.fromRoot === d.root && m.intoRoot === old)) d.merges.undo(m.id, d.now)
     d.folderTopics.refuse(d.root, d.from, d.now)

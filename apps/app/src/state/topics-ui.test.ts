@@ -234,4 +234,24 @@ describe('话题详情里改错', () => {
     await act(()=>ui.byId('topic-unmerge-7').click());await flush()
     expect(ui.container.textContent).toContain('后来又合过一次')
   })
+
+  it('拆开以后,拆出来的话题马上能在「挪到…」里选到',async()=>{
+    const f=corrected(async()=>{}); let split=false
+    const base=f.backend.topics
+    f.backend.topicUnmerge=vi.fn(async()=>{split=true})
+    f.backend.topics=async p=>{const r=await base(p);return split?{...r,topics:[...r.topics,{...r.topics[0]!,id:'split-out',title:'登录改版'}]}:r}
+    const ui=await openManage(f.backend)
+    await act(()=>ui.byId('topic-unmerge-7').click());await flush();await flush()
+    await act(()=>ui.byId('topic-folder-0').click());await flush()
+    expect(ui.byId('topic-move-split-out')).not.toBeNull()
+  })
+
+  it.each([['topic_gone','这个话题已经不在了'],['topic_private','私人话题']])('%s ⇒ 说人话',async(code,text)=>{
+    const f=corrected(async()=>{throw new BackendError(code)}), ui=await openManage(f.backend)
+    f.backend.topicMoveFolder=vi.fn(async()=>{throw new BackendError(code)})
+    if(code==='topic_private'){await act(()=>ui.byId('topic-folder-0').click());await flush();await act(()=>ui.byId('topic-move-demo-trip').click())}
+    else await act(()=>ui.byId('topic-unmerge-7').click())
+    await flush()
+    expect(ui.container.textContent).toContain(text)
+  })
 })
