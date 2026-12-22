@@ -1,11 +1,13 @@
 // settings-zones.spec.ts — 2026-12-21 设置重排:居中面板、左边四个区、窄窗口变顶上一排、说明只在悬停。
 import { test, expect, clickRevealed } from './fixtures'
 
-/** 和别的用例一样:先放演示数据、等进了主界面,再点设置(没进主界面时顶栏「更多」看不见)。 */
+/** 和别的用例一样:先放演示数据、等进了主界面,再点设置(没进主界面时「更多」看不见;窄窗口要先展开左栏)。 */
 async function openSettings(page: import('@playwright/test').Page, shimUrl: string, shim: { invoke: (cmd: string, args: unknown) => Promise<unknown> }) {
   await shim.invoke('demo.seed', { chat_id: 'test_chat' })
   await page.goto(shimUrl)
   await expect(page.locator('main.dashboard')).toBeVisible({ timeout: 10_000 })
+  // 窄窗口左栏收着,「更多」在左栏底部:先展开左栏(和主人在窄窗口里的路径一样)
+  if (!(await page.locator('.topbar-more > summary').isVisible())) await page.locator('#desk-rail-toggle').click()
   await clickRevealed(page, '#settings-open')
   await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
 }
