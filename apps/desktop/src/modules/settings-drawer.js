@@ -39,6 +39,21 @@ export function openSettingsDrawer(zone) {
   if (onDrawerOpen) onDrawerOpen()
 }
 
+/** @type {Record<'model'|'provider'|'access'|'guard', SettingsZone>} */
+const TARGET_ZONE = { model: "cc", provider: "cc", access: "conn", guard: "pref" }
+
+/**
+ * 从别处带到设置里的某件事:停在它所在的区;要换模型 / 找不到 AI 时先把「AI」那一行展开(onOpen 里的聚焦要找得到里面的控件)。
+ * @param {'model'|'provider'|'access'|'guard'} target
+ */
+export function openSettingsAt(target) {
+  if (target === "model" || target === "provider") {
+    const ai = document.getElementById("settings-ai")
+    if (ai instanceof HTMLDetailsElement) ai.open = true
+  }
+  openSettingsDrawer(TARGET_ZONE[target])
+}
+
 /** @param {() => HTMLElement|null} returnToTask */
 export function openSettingsConnectionChecks(returnToTask) {
   const checks = document.getElementById("settings-connection-checks")

@@ -764,6 +764,7 @@ test('小结跟着作者换字体，发话收起便条，偏好关掉后两处�
   await expect(terminal(page).locator('.desk-waiting-card')).toBeVisible()
   await page.locator('.topbar-more summary').click()
   await page.locator('#settings-open').click()
+  await page.locator('#settings-tab-pref').click()
   const toggle = page.getByRole('button',{name:'小结',exact:true})
   await expect(toggle).toBeEnabled()
   await toggle.click()

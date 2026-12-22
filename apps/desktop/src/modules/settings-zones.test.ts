@@ -110,3 +110,22 @@ describe('每一行', () => {
       expect(icon(el.getAttribute('data-hg-icon')!), el.getAttribute('data-hg-icon')!).not.toBe('')
   })
 })
+
+describe('从别处带到设置', () => {
+  it('换模型 / 找不到 AI 停在「和 CC」并展开 AI;文件访问到「连接」;网络守护到「偏好」', async () => {
+    const m = await load()
+    m.openSettingsDrawer('acct'); m.closeSettingsDrawer()
+    m.openSettingsAt('model')
+    expect(visibleZones()).toEqual(['settings-zone-cc'])
+    expect((document.getElementById('settings-ai') as HTMLDetailsElement).open).toBe(true)
+    ;(document.getElementById('settings-ai') as HTMLDetailsElement).open = false
+    m.openSettingsAt('provider')
+    expect(visibleZones()).toEqual(['settings-zone-cc'])
+    expect((document.getElementById('settings-ai') as HTMLDetailsElement).open).toBe(true)
+    m.openSettingsAt('access')
+    expect(visibleZones()).toEqual(['settings-zone-conn'])
+    m.openSettingsAt('guard')
+    expect(visibleZones()).toEqual(['settings-zone-pref'])
+    expect(drawer().classList.contains('is-open')).toBe(true)
+  })
+})

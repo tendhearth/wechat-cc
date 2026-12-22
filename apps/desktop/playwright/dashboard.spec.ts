@@ -145,15 +145,15 @@ test('页头 has the connections card + 浮到桌面; no aquarium anywhere; sett
   await clickRevealed(page, '#settings-open')
   const drawer = page.locator('#settings-drawer')
   await expect(drawer).toHaveClass(/is-open/)
-  const conn = drawer.getByRole('region', { name: '微信', exact: true })
+  const conn = drawer.locator('#settings-zone-conn')
   await expect(conn.locator('#hero-card #hero-headline')).toBeAttached()
-  const people = drawer.getByRole('region', { name: '谁能找 CC' })
+  const people = drawer.locator('#settings-people')
   await expect(people.locator('#accounts-current')).toBeAttached()
   await expect(people.locator('#accounts-body')).toBeAttached()
-  const brain = drawer.getByRole('region', { name: 'CC 用什么' })
+  const brain = drawer.locator('#settings-ai')
   await expect(brain.locator('#settings-brain')).toBeAttached()
   await expect(brain.locator('#settings-model')).toBeAttached()
-  const phone = drawer.getByRole('region', { name: '手机', exact: true })
+  const phone = drawer.locator('#settings-zone-conn')
   await expect(phone.locator('#open-phone-settings')).toBeAttached()
   await expect(conn.locator('#dash-restart')).toBeAttached()
   await expect(conn.locator('#dash-stop')).toBeAttached()
@@ -483,8 +483,7 @@ test.describe('provider-switch dropdown', () => {
     await bootIntoDashboard(page,shimUrl)
     await clickRevealed(page, '#settings-open')
     await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
-    await expect(page.locator('#settings-brain')).toBeVisible()
-    await page.locator('#settings-brain').click()
+    await clickRevealed(page, '#settings-brain')
     await page.locator('#provider-menu [data-action="connect-ai"]').click()
     await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
     await expect(page.locator('#brain-health')).toBeVisible()
@@ -743,7 +742,7 @@ test('connection shortcut opens the conversation model; settings list other defa
   await expect(trigger).toContainText('owner-1')
   const defaults = page.locator('#provider-model-settings')
   await expect(defaults).not.toHaveAttribute('open', '')
-  const columns = await page.getByRole('region', { name: 'CC 用什么' }).evaluate(group =>
+  const columns = await page.locator('#settings-ai').evaluate(group =>
     [...group.querySelectorAll(':scope > .model-setting button.provider-switch')].map(button => {
       const label = group.querySelector(`#${button.getAttribute('aria-labelledby')!.split(' ')[0]}`)!
       return [label.getBoundingClientRect().left, button.getBoundingClientRect().right]

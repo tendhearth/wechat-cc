@@ -127,6 +127,7 @@ for (const [label, size] of [['wide', { width: 1440, height: 900 }], ['narrow', 
     await expect(page.locator('#settings-model')).toContainText('默认')
     const defaults = page.locator('#provider-model-settings')
     await expect(defaults).not.toHaveAttribute('open', '')
+    await page.locator('#settings-ai > summary').click()
     await settle(page)
     await page.screenshot({ path: join(OUT!, `d09-settings-${label}.png`) })
     await defaults.getByText('各服务的默认模型').click()
