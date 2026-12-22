@@ -671,3 +671,40 @@ it('does not display a late decision receipt on a different page', async () => {
     else document.body.dataset.pane = original
   }
 })
+
+// 话题当骨架 3c:拿不准的归属在那一行上问一下;改过名的话题行下面「原来叫」。
+const question = { id: 7, text: '这是 1in8b 吗?', choices: [
+  { answer: 'yes_rename', label: '是,以后叫 lifelot' }, { answer: 'yes', label: '是,还叫 1in8b' },
+  { answer: 'no', label: '不是' }, { answer: 'later', label: '先不管' }] }
+
+it('有问题的那一行画出问题和每个选项;原来叫的灰字', () => {
+  const html = renderPlacesHtml([place('lifelot', { question }), place('melu', { formerly: '旧名' })], { selected: null, stale: false, now: NOW })
+  document.body.innerHTML = html
+  const q = document.querySelector('[data-place-key="p:lifelot000000000"] .place-question')!
+  expect(q.getAttribute('aria-label')).toBe('这是 1in8b 吗?')
+  expect(q.querySelector('.place-question-text')?.textContent).toBe('这是 1in8b 吗?')
+  expect([...q.querySelectorAll('button')].map(b => [b.textContent, b.getAttribute('data-place-answer')])).toEqual([
+    ['是,以后叫 lifelot', 'yes_rename'], ['是,还叫 1in8b', 'yes'], ['不是', 'no'], ['先不管', 'later']])
+  expect(document.querySelector('[data-place-key="p:melu000000000000"] .place-formerly')?.textContent).toBe('原来叫 旧名')
+  expect(document.querySelectorAll('.place-question')).toHaveLength(1)
+})
+
+it('点一个选项 ⇒ 送 answer {id, answer},送的时候按钮都不能再点,之后刷新', async () => {
+  const p = place('lifelot', { question })
+  let answered = false
+  const { calls } = mount(([method, path]: [string, string]) => {
+    if (method === 'POST' && path === '/v1/places/answer') { answered = true; return { ok: true } }
+    return { places: [answered ? place('lifelot') : p], hidden: [], version: answered ? 'after' : 'before' }
+  })
+  await strip!.refresh()
+  const yes = document.querySelector<HTMLButtonElement>('[data-place-answer="yes_rename"]')!
+  yes.click()
+  expect([...document.querySelectorAll<HTMLButtonElement>('[data-place-answer]')].every(b => b.disabled)).toBe(true)
+  await vi.waitFor(() => expect(document.querySelector('.place-question')).toBeNull())
+  expect(calls.find(c => c[1] === '/v1/places/answer')?.[2]).toEqual({ id: 7, answer: 'yes_rename' })
+})
+
+it('有问题的那一行不算安静(很久没动也不淡下去)', () => {
+  document.body.innerHTML = renderPlacesHtml([place('lifelot', { question, updatedAt: NOW - 30 * 86_400_000 })], { selected: null, stale: false, now: NOW })
+  expect(document.querySelector('.place')?.getAttribute('data-quiet')).toBe('false')
+})
