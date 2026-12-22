@@ -1366,7 +1366,6 @@ function wireEvents() {
     }
   })
   wireSettingsDrawer({
-    deps: { invokeWorkbenchApi },
     onOpen: () => {
       const openDefault = openingModel?.scope === 'default'
       ownerModelProvider = openingModel?.scope === 'owner' ? openingModel.provider : undefined

@@ -273,202 +273,215 @@
         <h2>设置</h2>
         <button id="settings-close" class="drawer-close" type="button" aria-label="关闭"><span data-hg-icon="cancel-01" data-hg-size="18"></span></button>
       </header>
+      <div class="settings-layout">
+      <nav class="settings-rail" role="tablist" aria-orientation="vertical" aria-label="设置分区">
+        <button type="button" role="tab" id="settings-tab-cc" data-zone="cc" aria-controls="settings-zone-cc" aria-selected="true" tabindex="0"><span data-hg-icon="cc-home" data-hg-size="20" aria-hidden="true"></span><span>和 CC</span></button>
+        <button type="button" role="tab" id="settings-tab-conn" data-zone="conn" aria-controls="settings-zone-conn" aria-selected="false" tabindex="-1"><span data-hg-icon="link-03" data-hg-size="20" aria-hidden="true"></span><span>连接</span></button>
+        <button type="button" role="tab" id="settings-tab-pref" data-zone="pref" aria-controls="settings-zone-pref" aria-selected="false" tabindex="-1"><span data-hg-icon="settings-01" data-hg-size="20" aria-hidden="true"></span><span>偏好</span></button>
+        <button type="button" role="tab" id="settings-tab-acct" data-zone="acct" aria-controls="settings-zone-acct" aria-selected="false" tabindex="-1"><span data-hg-icon="user" data-hg-size="20" aria-hidden="true"></span><span>账号</span></button>
+      </nav>
       <div class="drawer-body">
-        <section class="drawer-section drawer-connection" aria-labelledby="settings-wechat-heading">
-          <h3 id="settings-wechat-heading">微信</h3>
-          <div id="hero-card" class="conn-verdict drawer-row" aria-live="polite">
-            <span>连接状态</span>
-            <div class="drawer-row-end">
-              <p id="hero-headline"></p>
-              <p id="hero-meta"></p>
-            </div>
-          </div>
-          <p id="dash-health-banner" class="dash-health-banner" hidden></p>
-          <!-- 文件访问(macOS TCC,2026-09-04):daemon 自己读不到主人的文件夹时在这儿说,
-               并带去系统设置。权限缺失此前是静默的 —— 主人只会觉得 bot 变笨了。 -->
-          <div id="dash-fs-access" class="dash-fs-access" hidden>
-            <span id="dash-fs-access-text"></span>
-            <button id="dash-fs-access-open" class="btn" type="button">打开系统设置</button>
-          </div>
-          <!-- 网络守护(守护 v2,按调用判):网络已保护 / 网络未受保护时暂停需要保护的调用 / 没用到需要保护的接口。守护关着就不显示。 -->
-          <p id="dash-guard-line" class="guard-status-line dash-guard-line" role="status" hidden></p>
-          <div class="moment-actions">
-            <span class="pending" id="dash-pending"></span>
-            <button id="dash-restart" class="moment-connect-btn">
-              <span class="ic" data-hg-icon="refresh"></span>
-              重新连接
-            </button>
-            <button id="dash-view-details" class="moment-reconnect-details" type="button" hidden>
-              查看详情
-            </button>
-            <button id="dash-refresh" class="btn ghost" hidden>刷新</button>
-            <button id="dash-test-conn" class="btn ghost">测试本机连接</button>
-            <button id="dash-rebind" class="btn" hidden>重新扫码绑定</button>
-          </div>
-          <details id="settings-connection-checks" class="connection-options connection-checks">
-            <summary class="b3-disclosure"><span class="b3-disclosure-label">连接检查</span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
-            <button id="brain-selfcheck" class="btn ghost" type="button" title="网络 + 大脑逐项检查(只在你点的时候测)">状态自检</button>
-          </details>
-          <details id="dash-connection-options" class="connection-options" hidden>
-            <summary class="b3-disclosure"><span class="b3-disclosure-label">连接选项</span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
-            <div class="settings-confirm"><p>断开会停止这台电脑上的 CC；重新连接后才能继续收消息。</p><div class="settings-confirm-actions"><button class="btn ghost" type="button" id="dash-stop-cancel">取消</button><button id="dash-stop" class="btn ghost" type="button">断开连接</button></div></div>
-          </details>
-          <details id="dash-health-history" class="connection-history" hidden>
-            <summary class="b3-disclosure"><span class="b3-disclosure-label">上次连接中断已恢复</span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
-            <p id="dash-health-history-detail"></p>
-          </details>
-        </section>
-        <section class="drawer-section" aria-labelledby="settings-brain-heading">
-          <h3 id="settings-brain-heading">CC 用什么</h3>
-          <div class="drawer-row model-setting">
-            <span id="settings-brain-label">默认大脑</span>
-            <button id="settings-brain" class="provider-switch drawer-row-end" type="button" aria-labelledby="settings-brain-label settings-brain-value" aria-haspopup="true" aria-expanded="false" aria-controls="provider-menu" disabled>
-              <span id="settings-brain-value" class="provider-chip">—</span><span class="provider-chevron" aria-hidden="true">⌄</span>
-            </button>
-          </div>
-          <div class="model-setting drawer-row" id="model-setting" tabindex="-1" role="group" aria-label="默认模型">
-            <span id="model-label" data-model-label>默认模型</span>
-            <div class="model-picker drawer-row-end">
-              <button id="settings-model" class="provider-switch" type="button" aria-labelledby="model-label model-value" aria-describedby="settings-model-description settings-model-status" aria-haspopup="menu" aria-expanded="false" aria-controls="model-menu" disabled>
-                <span id="model-value" class="provider-chip">—</span><span class="provider-chevron" aria-hidden="true">⌄</span>
+        <section id="settings-zone-cc" class="settings-zone" role="tabpanel" aria-labelledby="settings-tab-cc">
+          <h3 class="settings-zone-title">和 CC</h3>
+          <section class="drawer-section" aria-labelledby="settings-brain-heading">
+            <h3 id="settings-brain-heading">CC 用什么</h3>
+            <div class="drawer-row model-setting">
+              <span id="settings-brain-label">默认大脑</span>
+              <button id="settings-brain" class="provider-switch drawer-row-end" type="button" aria-labelledby="settings-brain-label settings-brain-value" aria-haspopup="true" aria-expanded="false" aria-controls="provider-menu" disabled>
+                <span id="settings-brain-value" class="provider-chip">—</span><span class="provider-chevron" aria-hidden="true">⌄</span>
               </button>
-              <div id="model-menu" class="executor-choice-menu model-menu" role="menu" aria-labelledby="model-label" hidden></div>
             </div>
-            <form id="settings-model-manual" class="model-manual" data-model-manual hidden>
-              <input id="settings-model-id" aria-label="模型 ID" placeholder="模型 ID" required maxlength="200" spellcheck="false" autocomplete="off">
-              <button class="btn ghost" type="submit">保存</button>
-            </form>
-            <p id="settings-model-description" class="model-setting-detail" data-model-description hidden></p>
-            <div class="model-feedback">
-              <span id="settings-model-status" role="status"></span>
-              <button class="btn ghost" data-model-retry type="button" hidden>重试</button>
-            </div>
-          </div>
-          <div class="model-setting drawer-row" id="owner-model-setting" tabindex="-1" role="group" aria-label="对话模型" hidden>
-            <span id="owner-model-label" data-model-label>对话模型</span>
-            <div class="model-picker drawer-row-end">
-              <button id="settings-owner-model" class="provider-switch" type="button" aria-labelledby="owner-model-label owner-model-value" aria-describedby="settings-owner-model-description settings-owner-model-status" aria-haspopup="menu" aria-expanded="false" aria-controls="owner-model-menu" disabled>
-                <span id="owner-model-value" class="provider-chip">—</span><span class="provider-chevron" aria-hidden="true">⌄</span>
-              </button>
-              <div id="owner-model-menu" class="executor-choice-menu model-menu" role="menu" aria-labelledby="owner-model-label" hidden></div>
-            </div>
-            <p id="settings-owner-model-description" class="model-setting-detail" data-model-description hidden></p>
-            <div class="model-feedback">
-              <span id="settings-owner-model-status" role="status"></span>
-              <button class="btn ghost" data-model-retry type="button" hidden>重试</button>
-            </div>
-          </div>
-          <details id="provider-model-settings" hidden>
-            <summary class="b3-disclosure"><span class="b3-disclosure-label">各服务的默认模型</span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
-            <div data-provider-model-rows></div>
-            <template>
-              <div class="model-setting drawer-row" tabindex="-1">
-                <span data-model-label></span>
-                <div class="model-picker drawer-row-end">
-                  <button class="provider-switch" type="button" aria-haspopup="menu" aria-expanded="false" disabled>
-                    <span class="provider-chip">—</span><span class="provider-chevron" aria-hidden="true">⌄</span>
-                  </button>
-                  <div class="executor-choice-menu model-menu" role="menu" hidden></div>
-                </div>
-                <form class="model-manual" data-model-manual hidden>
-                  <input aria-label="模型 ID" placeholder="模型 ID" required maxlength="200" spellcheck="false" autocomplete="off">
-                  <button class="btn ghost" type="submit">保存</button>
-                </form>
-                <p class="model-setting-detail" data-model-description hidden></p>
-                <div class="model-feedback">
-                  <span role="status"></span>
-                  <button class="btn ghost" data-model-retry type="button" hidden>重试</button>
-                </div>
+            <div class="model-setting drawer-row" id="model-setting" tabindex="-1" role="group" aria-label="默认模型">
+              <span id="model-label" data-model-label>默认模型</span>
+              <div class="model-picker drawer-row-end">
+                <button id="settings-model" class="provider-switch" type="button" aria-labelledby="model-label model-value" aria-describedby="settings-model-description settings-model-status" aria-haspopup="menu" aria-expanded="false" aria-controls="model-menu" disabled>
+                  <span id="model-value" class="provider-chip">—</span><span class="provider-chevron" aria-hidden="true">⌄</span>
+                </button>
+                <div id="model-menu" class="executor-choice-menu model-menu" role="menu" aria-labelledby="model-label" hidden></div>
               </div>
-            </template>
-          </details>
-          <div id="brain-health" class="brain-health" hidden></div>
-        </section>
-        <section class="drawer-section" aria-labelledby="settings-phone-heading">
-          <h3 id="settings-phone-heading">手机</h3>
-          <div class="drawer-row">
-            <span>在手机上接着用</span>
-            <button id="open-phone-settings" class="phone-settings-btn drawer-row-end" type="button" title="用手机扫码连上这台电脑（码 10 分钟内有效，只能用一次）">连接手机</button>
-          </div>
-        </section>
-        <section class="drawer-section" aria-labelledby="settings-people-heading">
-          <h3 id="settings-people-heading">谁能找 CC</h3>
-          <div id="accounts-current" class="current-user-card drawer-row"></div>
-          <div class="moment-subhead drawer-row" id="accounts-subhead" hidden>
-            <h4>其他使用者</h4>
-            <span class="meta drawer-row-end" id="accounts-meta">—</span>
-          </div>
-          <div id="accounts-body" class="sub-user-grid"></div>
-        </section>
-        <section id="account-setting" class="drawer-section" hidden></section>
-        <section class="drawer-section">
-          <h3>偏好</h3>
-          <div class="drawer-row toggle-row">
-            <div>
-              <div class="lab">开机自启</div>
-              <div class="sub">登录电脑时自动启动 CC；关掉窗口也照样收微信。</div>
+              <form id="settings-model-manual" class="model-manual" data-model-manual hidden>
+                <input id="settings-model-id" aria-label="模型 ID" placeholder="模型 ID" required maxlength="200" spellcheck="false" autocomplete="off">
+                <button class="btn ghost" type="submit">保存</button>
+              </form>
+              <p id="settings-model-description" class="model-setting-detail" data-model-description hidden></p>
+              <div class="model-feedback">
+                <span id="settings-model-status" role="status"></span>
+                <button class="btn ghost" data-model-retry type="button" hidden>重试</button>
+              </div>
             </div>
-            <button class="toggle" id="autostart-toggle" type="button" data-toggle aria-pressed="false" aria-label="开机自启" aria-describedby="autostart-toggle-feedback"></button><span class="setting-feedback" id="autostart-toggle-feedback" role="status"></span>
-          </div>
-          <div class="drawer-row toggle-row toggle-row--danger">
-            <div>
-              <div class="lab">自动同意 CC 的每一步</div>
-              <div class="sub">关掉后，CC 每读一个文件、跑一条命令，都要你在微信里回 y 或 n，10 分钟没回就当不同意。</div>
+            <div class="model-setting drawer-row" id="owner-model-setting" tabindex="-1" role="group" aria-label="对话模型" hidden>
+              <span id="owner-model-label" data-model-label>对话模型</span>
+              <div class="model-picker drawer-row-end">
+                <button id="settings-owner-model" class="provider-switch" type="button" aria-labelledby="owner-model-label owner-model-value" aria-describedby="settings-owner-model-description settings-owner-model-status" aria-haspopup="menu" aria-expanded="false" aria-controls="owner-model-menu" disabled>
+                  <span id="owner-model-value" class="provider-chip">—</span><span class="provider-chevron" aria-hidden="true">⌄</span>
+                </button>
+                <div id="owner-model-menu" class="executor-choice-menu model-menu" role="menu" aria-labelledby="owner-model-label" hidden></div>
+              </div>
+              <p id="settings-owner-model-description" class="model-setting-detail" data-model-description hidden></p>
+              <div class="model-feedback">
+                <span id="settings-owner-model-status" role="status"></span>
+                <button class="btn ghost" data-model-retry type="button" hidden>重试</button>
+              </div>
             </div>
-            <button class="toggle on" id="unattended-toggle" type="button" data-toggle aria-pressed="true" aria-label="自动同意 CC 的每一步" aria-describedby="unattended-toggle-feedback"></button><span class="setting-feedback" id="unattended-toggle-feedback" role="status"></span>
-          </div>
-          <div class="drawer-row toggle-row" id="guard-row" hidden>
-            <div>
-              <div class="lab">网络守护</div>
-              <div class="sub">网络没受保护时，先停下需要保护的调用。<span id="guard-status-line" class="guard-status-line">—</span></div>
+            <details id="provider-model-settings" hidden>
+              <summary class="b3-disclosure"><span class="b3-disclosure-label">各服务的默认模型</span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
+              <div data-provider-model-rows></div>
+              <template>
+                <div class="model-setting drawer-row" tabindex="-1">
+                  <span data-model-label></span>
+                  <div class="model-picker drawer-row-end">
+                    <button class="provider-switch" type="button" aria-haspopup="menu" aria-expanded="false" disabled>
+                      <span class="provider-chip">—</span><span class="provider-chevron" aria-hidden="true">⌄</span>
+                    </button>
+                    <div class="executor-choice-menu model-menu" role="menu" hidden></div>
+                  </div>
+                  <form class="model-manual" data-model-manual hidden>
+                    <input aria-label="模型 ID" placeholder="模型 ID" required maxlength="200" spellcheck="false" autocomplete="off">
+                    <button class="btn ghost" type="submit">保存</button>
+                  </form>
+                  <p class="model-setting-detail" data-model-description hidden></p>
+                  <div class="model-feedback">
+                    <span role="status"></span>
+                    <button class="btn ghost" data-model-retry type="button" hidden>重试</button>
+                  </div>
+                </div>
+              </template>
+            </details>
+            <div id="brain-health" class="brain-health" hidden></div>
+          </section>
+          <section class="drawer-section" aria-labelledby="settings-people-heading">
+            <h3 id="settings-people-heading">谁能找 CC</h3>
+            <div id="accounts-current" class="current-user-card drawer-row"></div>
+            <div class="moment-subhead drawer-row" id="accounts-subhead" hidden>
+              <h4>其他使用者</h4>
+              <span class="meta drawer-row-end" id="accounts-meta">—</span>
             </div>
-            <button class="toggle" id="guard-toggle" type="button" data-toggle aria-pressed="false" aria-label="网络守护" aria-describedby="guard-toggle-feedback"></button><span class="setting-feedback" id="guard-toggle-feedback" role="status"></span>
-          </div>
-          <div class="drawer-row toggle-row" id="recap-settings-row">
-            <div>
-              <div class="lab">小结</div>
-              <div class="sub" id="recap-toggle-description">一件事聊了几轮、你半小时没来，CC 会留一段话：这件事在干什么、停在哪、下一步是什么。Claude Code 的会话用它自己记的那段；别家的会调一次便宜的模型。</div>
-            </div>
-            <button class="toggle on" id="recap-toggle" type="button" data-toggle aria-pressed="true" aria-label="小结" aria-describedby="recap-toggle-description recap-toggle-feedback" disabled></button><span class="setting-feedback" id="recap-toggle-feedback" role="status"></span>
-          </div>
-          <div class="drawer-row toggle-row">
-            <div>
-              <div class="lab">读日历和提醒</div>
-              <div class="sub" id="calendar-toggle-description">只读。开了以后早报会带上今天的日程，问 CC 时它也能看。第一次打开时 Mac 会问你给不给权限。</div>
-            </div>
-            <button class="toggle" id="calendar-toggle" type="button" aria-pressed="false" aria-label="读日历和提醒" aria-describedby="calendar-toggle-description calendar-toggle-feedback" disabled></button><span class="setting-feedback" id="calendar-toggle-feedback" role="status"></span>
-          </div>
+            <div id="accounts-body" class="sub-user-grid"></div>
+          </section>
         </section>
-        <section class="drawer-section" hidden>
-          <h3>实验</h3>
-          <div class="drawer-row toggle-row">
-            <div>
-              <div class="lab">记忆胚胎</div>
-              <div class="sub">在记忆页显示胚胎状态，并允许从吸收项直接跳回来源。</div>
+        <section id="settings-zone-conn" class="settings-zone" role="tabpanel" aria-labelledby="settings-tab-conn" hidden>
+          <h3 class="settings-zone-title">连接</h3>
+          <section class="drawer-section drawer-connection" aria-labelledby="settings-wechat-heading">
+            <h3 id="settings-wechat-heading">微信</h3>
+            <div id="hero-card" class="conn-verdict drawer-row" aria-live="polite">
+              <span>连接状态</span>
+              <div class="drawer-row-end">
+                <p id="hero-headline"></p>
+                <p id="hero-meta"></p>
+              </div>
             </div>
-            <button class="toggle on" id="memory-embryo-toggle" type="button" data-toggle aria-pressed="true" aria-label="记忆胚胎" aria-describedby="memory-embryo-toggle-feedback"></button><span class="setting-feedback" id="memory-embryo-toggle-feedback" role="status"></span>
-          </div>
+            <p id="dash-health-banner" class="dash-health-banner" hidden></p>
+            <!-- 文件访问(macOS TCC,2026-09-04):daemon 自己读不到主人的文件夹时在这儿说,
+                 并带去系统设置。权限缺失此前是静默的 —— 主人只会觉得 bot 变笨了。 -->
+            <div id="dash-fs-access" class="dash-fs-access" hidden>
+              <span id="dash-fs-access-text"></span>
+              <button id="dash-fs-access-open" class="btn" type="button">打开系统设置</button>
+            </div>
+            <!-- 网络守护(守护 v2,按调用判):网络已保护 / 网络未受保护时暂停需要保护的调用 / 没用到需要保护的接口。守护关着就不显示。 -->
+            <p id="dash-guard-line" class="guard-status-line dash-guard-line" role="status" hidden></p>
+            <div class="moment-actions">
+              <span class="pending" id="dash-pending"></span>
+              <button id="dash-restart" class="moment-connect-btn">
+                <span class="ic" data-hg-icon="refresh"></span>
+                重新连接
+              </button>
+              <button id="dash-view-details" class="moment-reconnect-details" type="button" hidden>
+                查看详情
+              </button>
+              <button id="dash-refresh" class="btn ghost" hidden>刷新</button>
+              <button id="dash-test-conn" class="btn ghost">测试本机连接</button>
+              <button id="dash-rebind" class="btn" hidden>重新扫码绑定</button>
+            </div>
+            <details id="settings-connection-checks" class="connection-options connection-checks">
+              <summary class="b3-disclosure"><span class="b3-disclosure-label">连接检查</span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
+              <button id="brain-selfcheck" class="btn ghost" type="button" title="网络 + 大脑逐项检查(只在你点的时候测)">状态自检</button>
+            </details>
+            <details id="dash-connection-options" class="connection-options" hidden>
+              <summary class="b3-disclosure"><span class="b3-disclosure-label">连接选项</span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
+              <div class="settings-confirm"><p>断开会停止这台电脑上的 CC；重新连接后才能继续收消息。</p><div class="settings-confirm-actions"><button class="btn ghost" type="button" id="dash-stop-cancel">取消</button><button id="dash-stop" class="btn ghost" type="button">断开连接</button></div></div>
+            </details>
+            <details id="dash-health-history" class="connection-history" hidden>
+              <summary class="b3-disclosure"><span class="b3-disclosure-label">上次连接中断已恢复</span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
+              <p id="dash-health-history-detail"></p>
+            </details>
+          </section>
+          <section class="drawer-section" aria-labelledby="settings-phone-heading">
+            <h3 id="settings-phone-heading">手机</h3>
+            <div class="drawer-row">
+              <span>在手机上接着用</span>
+              <button id="open-phone-settings" class="phone-settings-btn drawer-row-end" type="button" title="用手机扫码连上这台电脑（码 10 分钟内有效，只能用一次）">连接手机</button>
+            </div>
+          </section>
         </section>
-        <section class="drawer-section">
-          <h3>项目管理</h3>
-          <div id="projects-admin-list" class="projects-admin-list">
-            <p class="empty-state">加载中…</p>
-          </div>
-          <p class="drawer-section-help">收藏置顶，或删除不再需要的项目会话（删除不可撤销）。</p>
+        <section id="settings-zone-pref" class="settings-zone" role="tabpanel" aria-labelledby="settings-tab-pref" hidden>
+          <h3 class="settings-zone-title">偏好</h3>
+          <section class="drawer-section">
+            <h3>偏好</h3>
+            <div class="drawer-row toggle-row">
+              <div>
+                <div class="lab">开机自启</div>
+                <div class="sub">登录电脑时自动启动 CC；关掉窗口也照样收微信。</div>
+              </div>
+              <button class="toggle" id="autostart-toggle" type="button" data-toggle aria-pressed="false" aria-label="开机自启" aria-describedby="autostart-toggle-feedback"></button><span class="setting-feedback" id="autostart-toggle-feedback" role="status"></span>
+            </div>
+            <div class="drawer-row toggle-row toggle-row--danger">
+              <div>
+                <div class="lab">自动同意 CC 的每一步</div>
+                <div class="sub">关掉后，CC 每读一个文件、跑一条命令，都要你在微信里回 y 或 n，10 分钟没回就当不同意。</div>
+              </div>
+              <button class="toggle on" id="unattended-toggle" type="button" data-toggle aria-pressed="true" aria-label="自动同意 CC 的每一步" aria-describedby="unattended-toggle-feedback"></button><span class="setting-feedback" id="unattended-toggle-feedback" role="status"></span>
+            </div>
+            <div class="drawer-row toggle-row" id="guard-row" hidden>
+              <div>
+                <div class="lab">网络守护</div>
+                <div class="sub">网络没受保护时，先停下需要保护的调用。<span id="guard-status-line" class="guard-status-line">—</span></div>
+              </div>
+              <button class="toggle" id="guard-toggle" type="button" data-toggle aria-pressed="false" aria-label="网络守护" aria-describedby="guard-toggle-feedback"></button><span class="setting-feedback" id="guard-toggle-feedback" role="status"></span>
+            </div>
+            <div class="drawer-row toggle-row" id="recap-settings-row">
+              <div>
+                <div class="lab">小结</div>
+                <div class="sub" id="recap-toggle-description">一件事聊了几轮、你半小时没来，CC 会留一段话：这件事在干什么、停在哪、下一步是什么。Claude Code 的会话用它自己记的那段；别家的会调一次便宜的模型。</div>
+              </div>
+              <button class="toggle on" id="recap-toggle" type="button" data-toggle aria-pressed="true" aria-label="小结" aria-describedby="recap-toggle-description recap-toggle-feedback" disabled></button><span class="setting-feedback" id="recap-toggle-feedback" role="status"></span>
+            </div>
+            <div class="drawer-row toggle-row">
+              <div>
+                <div class="lab">读日历和提醒</div>
+                <div class="sub" id="calendar-toggle-description">只读。开了以后早报会带上今天的日程，问 CC 时它也能看。第一次打开时 Mac 会问你给不给权限。</div>
+              </div>
+              <button class="toggle" id="calendar-toggle" type="button" aria-pressed="false" aria-label="读日历和提醒" aria-describedby="calendar-toggle-description calendar-toggle-feedback" disabled></button><span class="setting-feedback" id="calendar-toggle-feedback" role="status"></span>
+            </div>
+          </section>
+          <section class="drawer-section" hidden>
+            <h3>实验</h3>
+            <div class="drawer-row toggle-row">
+              <div>
+                <div class="lab">记忆胚胎</div>
+                <div class="sub">在记忆页显示胚胎状态，并允许从吸收项直接跳回来源。</div>
+              </div>
+              <button class="toggle on" id="memory-embryo-toggle" type="button" data-toggle aria-pressed="true" aria-label="记忆胚胎" aria-describedby="memory-embryo-toggle-feedback"></button><span class="setting-feedback" id="memory-embryo-toggle-feedback" role="status"></span>
+            </div>
+          </section>
         </section>
-        <section class="drawer-section">
-          <h3>Pro 会员</h3>
-          <div id="license-status" class="license-status">加载中…</div>
-          <div class="license-row">
-            <input id="license-key-input" type="text" placeholder="粘贴 license key（试用填 DEV-）" autocomplete="off" spellcheck="false">
-            <button id="license-activate-btn" class="btn" type="button">激活</button>
-          </div>
-          <div class="license-actions">
-            <a id="license-upgrade-link" class="btn ghost" href="#" target="_blank" rel="noreferrer">升级到 Pro →</a>
-            <button id="license-deactivate-btn" class="btn ghost" type="button" hidden>移除</button>
-          </div>
-          <p class="drawer-section-help">插件给 CC 加能力；装好后重启 CC 生效。</p>
+        <section id="settings-zone-acct" class="settings-zone" role="tabpanel" aria-labelledby="settings-tab-acct" hidden>
+          <h3 class="settings-zone-title">账号</h3>
+          <section id="account-setting" class="drawer-section" hidden></section>
+          <section class="drawer-section">
+            <h3>Pro 会员</h3>
+            <div id="license-status" class="license-status">加载中…</div>
+            <div class="license-row">
+              <input id="license-key-input" type="text" placeholder="粘贴 license key（试用填 DEV-）" autocomplete="off" spellcheck="false">
+              <button id="license-activate-btn" class="btn" type="button">激活</button>
+            </div>
+            <div class="license-actions">
+              <a id="license-upgrade-link" class="btn ghost" href="#" target="_blank" rel="noreferrer">升级到 Pro →</a>
+              <button id="license-deactivate-btn" class="btn ghost" type="button" hidden>移除</button>
+            </div>
+            <p class="drawer-section-help">插件给 CC 加能力；装好后重启 CC 生效。</p>
+          </section>
         </section>
+      </div>
       </div>
     </aside>
 
