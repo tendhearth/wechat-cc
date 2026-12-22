@@ -29,6 +29,7 @@ import { machineIdleSeconds } from '../../lib/machine-idle'
 import { notifyDesktop } from '../../lib/desktop-notify'
 import { formatMissedCliItem, makeCliEventHub, makeProjectNamer, type CliEvent, type CliSessionInfo } from '../../app/cli-events'
 import { makeCliSessionStore } from '../../adapters/store/cli-session-store'
+import { makeAgyFollow } from './agy-follow'
 import { CLI_PERMISSION_WAIT_MS, makeCliPermissionRelay, type CliPermissionRequest as CliPermissionRequestT } from '../../app/cli-permission-relay'
 import { withReplyRefs } from '../../domain/cli-session-digest'
 import { makeExecutionClaims } from '../../adapters/workbench/execution-claims'
@@ -556,9 +557,16 @@ export function wireTerminal(d: WireTerminalDeps) {
     matterFeed(db).onChange(() => sessionTopic.poke()),
   ]
   own('terminal-session-topic', () => { for (const off of topicOffs) off(); sessionTopic.dispose() })
+  // agy 没有钩子:每分钟读一次它的对话库,记成同样的终端事(装了 agy 的机器上才有事做)
+  const agyFollow = makeAgyFollow({ log: matterLog, matters: matterStore, sessions: cliSessionStore, turns: terminalTurns, machine: osHostname() })
+  const agySweep = async () => {
+    try { const r = agyFollow.run(); if (r.recorded) log('AGY_FOLLOW', `recorded ${r.recorded}`) }
+    catch (err) { log('AGY_FOLLOW', `failed: ${err instanceof Error ? err.message : String(err)}`) }
+  }
   const routes: TerminalRoutesDeps = { sessionTopic, scanPresessions, projectMemory: sessionStart, terminalFocus, cliEvents: cliEventsRoute, cliPermissions: cliPermissionsRoute, terminalSay: terminalSayRoute, cliHooks: terminalHooks, overseerToday, phoneSessions, ownerActions:phoneActions, recap: id => d.places?.()?.recap?.(id) }
   return {
     followSweep,
+    agySweep,
     clearFollowedProjectMemory: () => { handProjectMemory?.revoke() },
     focusMetadata: (id: string) => terminalFocus.metadata(id),
     cliEvents, cliPermissions, replyCore, permissionDecisions, permissionGate, cliSessionViews, terminalSay,
