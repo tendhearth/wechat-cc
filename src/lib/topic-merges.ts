@@ -210,3 +210,9 @@ export function undoTopicMerge(db: Db, owner: string, id: number, now: number): 
     return { ok: true, fromId: from, intoId: into, roots }
   })()
 }
+
+/** 话题改名流水(v135 topic_renames):正面那一行下面「原来叫 X」用。表还没建(旧库)就不记。 */
+export function recordRename(db: Db, topicId: string, oldTitle: string, newTitle: string, at = Date.now()): void {
+  if (!tableExists(db, 'topic_renames')) return
+  db.query('INSERT INTO topic_renames(topic_id, old_title, new_title, at) VALUES (?, ?, ?, ?)').run(topicId, oldTitle, newTitle, at)
+}
