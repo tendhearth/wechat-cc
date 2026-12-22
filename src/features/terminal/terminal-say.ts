@@ -38,6 +38,7 @@ import type { CliSessionView } from '../../ports/cli-session'
 import { cliSourceLabel } from '../../domain/cli-session-digest'
 import { lastAssistantText, redactSecrets } from '../../domain/cli-transcript'
 import { RESUME_TIMEOUT_MS, type CliReplyCore } from './reply-handler'
+import { actionableSessions } from '../../domain/cli-session-digest'
 
 /** 一句最多这么长(同手机说一句 PHONE_CLI_SAY_MAX)。 */
 export const TERMINAL_SAY_MAX_TEXT = 4000
@@ -304,7 +305,7 @@ export function makeTerminalSay(deps: TerminalSayDeps): TerminalSay {
       prune()
       const s = deps.hub.lookup(code)
       if (!s) {
-        const recent = deps.hub.list({ limit: 5 }).map(v => `${v.code}(${v.source})`)
+        const recent = actionableSessions(deps.hub.list({ limit: 10 })).slice(0, 5).map(v => `${v.code}(${v.source})`)
         return { ok: false, error: 'terminal_say_unknown_session', code, detail: `没见过会话码「${code}」(或那条会话已经结束)。${recent.length ? `最近的:${recent.join('、')}` : '还没有终端会话报到过。'}` }
       }
       const short = s.session_id.slice(0, 6)

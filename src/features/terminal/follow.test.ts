@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
-import { homedir, hostname } from 'node:os'
+import { homedir, hostname, tmpdir as tmpdirOf } from 'node:os'
 import { join } from 'node:path'
 import type { CliSyncRequestT } from '@wechat-cc/protocol/desktop-api'
 import { makeCliSessionStore } from '../../adapters/store/cli-session-store'
@@ -21,6 +21,8 @@ import { placeKey } from '../roster'
 import { folderFacts, keepFolder, makeHoldOf, makeLookAt, type HoldOf, type LookAt } from './keeps-local'
 import { feedActivity } from './cli-activity'
 import { makeBrainForwarder } from './brain-forward'
+import { makeAgyFollow } from './agy-follow'
+import { openSqlite } from '../../lib/runtime/sqlite'
 
 const OLD = Date.parse('2026-12-10T08:00:00Z')
 const TOKEN = 'token-of-the-laptop-0000'
@@ -234,6 +236,23 @@ describe('会话跟到家里', () => {
     expect(line.sent.flatMap(p => p.batch?.sessions.map(x => x.source) ?? [])).toEqual(['agy'])
     expect(house.said('agy-1')).toEqual(['把登录页改一下'])
     expect(house.sessions.get('agy-1')).toMatchObject({ source: 'agy' })
+  })
+
+  it('agy-follow 读库记下的对话,原样跟到家里', async () => {
+    const dir = mkdtempSync(join(tmpdirOf(), 'agy-follow-')); stops.push(() => removeTempDir(dir))
+    const path = join(dir, 'conversation_summaries.db')
+    const agy = openSqlite(path, { create: true, readwrite: true }); stops.push(() => agy.close())
+    const at = (ms: number) => new Date(ms).toISOString().replace('T', ' ').replace('Z', '000+00:00')
+    agy.exec(`CREATE TABLE conversation_summaries (conversation_id text, title text NOT NULL DEFAULT "", preview text NOT NULL DEFAULT "", last_modified_time datetime NOT NULL,
+      workspace_uris text NOT NULL, nesting_depth integer NOT NULL DEFAULT 0, killed numeric NOT NULL DEFAULT false, last_user_input_time datetime NOT NULL, PRIMARY KEY (conversation_id))`)
+    agy.query('INSERT INTO conversation_summaries (conversation_id,title,preview,last_modified_time,workspace_uris,last_user_input_time) VALUES (?,?,?,?,?,?)')
+      .run('agy-c1', '登录页', '把登录页改一下', at(Date.now() - 60_000), JSON.stringify(['file:///w/app']), at(Date.now() - 120_000))
+    const hand = laptop(), house = home(), line = link(hand, house)
+    makeAgyFollow({ path, log: hand.log, matters: hand.matters, sessions: makeCliSessionStore(hand.db), turns: hand.turns, machine: hostname() }).run()
+    await line.flush()
+    expect(house.said('agy-c1')).toEqual(['把登录页改一下'])
+    expect(house.of('agy-c1')).toMatchObject({ kind: 'terminal', title: '登录页', projectPath: '/.cc-computers/repo/github.com/me/app' })
+    expect(house.sessions.get('agy-c1')).toMatchObject({ source: 'agy' })
   })
 
   it('Codex 会话开头那段项目说明不当成主人的话送', async () => {

@@ -23,6 +23,9 @@ import { cliSourceLabel, formatCliSessionDigest, type CliDigestView } from '../.
 import { formatOverseerToday, type OverseerToday } from '../../domain/overseer-today'
 import type { LiveWindow, RelayResult } from './live-window'
 
+/** agy 的对话是读它的库记下来的:没有钩子、没有 resume 命令。这句会拼进给主人看的话里。 */
+const AGY_NOT_RESUMABLE = '这是 agy 里的对话,CC 接不着说;在 agy 里继续就行'
+
 export const RESUME_TIMEOUT_MS = 10 * 60_000
 const TRANSCRIPT_READ_MAX = 512 * 1024
 
@@ -173,7 +176,7 @@ export function makeCliReplyCore(deps: CliReplyCoreDeps): CliReplyCore {
     },
     async resume(s, text, opts) {
       // agy 的对话是读它的库记下来的:接不着说
-      if (s.source === 'agy') return { kind: 'failed', text: 'cli_not_actionable' }
+      if (s.source === 'agy') return { kind: 'failed', text: AGY_NOT_RESUMABLE }
       const w = live(s)
       if (w) return relayInner(s, w, text, opts?.header === undefined && !opts?.noBypass ? undefined : { ...(opts?.header !== undefined ? { header: opts.header } : {}), ...(opts?.noBypass ? { noBypass: true } : {}) })
       if (opts?.header) text = `${opts.header}\n${text}`
@@ -211,7 +214,7 @@ export function makeCliReplyCore(deps: CliReplyCoreDeps): CliReplyCore {
     return { kind: 'relayed', text: w.name }
   }
   async function resumeInner(s: CliSessionInfo, text: string, noBypass = false,signal?:AbortSignal): Promise<ResumeOutcome> {
-    if (s.source === 'agy') return { kind: 'failed', text: 'cli_not_actionable' }
+    if (s.source === 'agy') return { kind: 'failed', text: AGY_NOT_RESUMABLE }
     // 守护 v2:按这条终端会话的来源分类(claude 看 ANTHROPIC_BASE_URL;codex 看它自己的配置层 ——
     // CODEX_HOME/config.toml + 这个目录的项目层,codex 不认 OPENAI_BASE_URL);需要保护且网络不安全才不起 CLI。
     if (deps.networkGate) {

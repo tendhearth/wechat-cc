@@ -48,8 +48,8 @@ export function withReplyRefs(
  * 终端会话列表(桌面 / 手机 / 小岛 / 今天那一段)只放接得着说、拍得了的会话。agy 的对话是手那台读它的库记下的,
  * 没有钩子:不进这个列表(它照样在「地方」里,那边读的是名单);旧客户端的会话行也只认钩子来的三种来源。
  */
-export function actionableSessions<T extends Pick<CliSessionView, 'source'>>(views: readonly T[]): T[] {
-  return views.filter(v => v.source !== 'agy')
+export function actionableSessions<T extends Pick<CliSessionView, 'source'>>(views: readonly T[]): Array<T & { source: Exclude<T['source'], 'agy'> }> {
+  return views.filter((v): v is T & { source: Exclude<T['source'], 'agy'> } => v.source !== 'agy')
 }
 
 export function cliSourceLabel(source: CliSessionView['source']): string {

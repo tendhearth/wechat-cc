@@ -17,8 +17,8 @@ const DAY = 86_400_000
 const NOW = Date.parse('2026-12-21T12:00:00Z')
 const iso = (ms: number) => new Date(ms).toISOString().replace('T', ' ').replace('Z', '000+00:00')
 const NEVER = '0001-01-01 00:00:00+00:00'
-const dirs: string[] = []
-afterEach(() => { while (dirs.length) removeTempDir(dirs.pop()!) })
+const dirs: string[] = [], closers: Array<() => void> = []
+afterEach(() => { while (closers.length) closers.pop()!(); while (dirs.length) removeTempDir(dirs.pop()!) })
 
 type Row = { id: string; title?: string; preview?: string; ws?: string[]; modified?: number; input?: number | 'never'; depth?: number; killed?: boolean }
 function agyDb(rows: Row[]) {
@@ -31,7 +31,8 @@ function agyDb(rows: Row[]) {
   const put = (r: Row) => db.query(`INSERT OR REPLACE INTO conversation_summaries (conversation_id,title,preview,last_modified_time,workspace_uris,nesting_depth,killed,last_user_input_time) VALUES (?,?,?,?,?,?,?,?)`)
     .run(r.id, r.title ?? '', r.preview ?? '', iso(r.modified ?? NOW - 60_000), JSON.stringify(r.ws ?? ['file:///Users/x/app']), r.depth ?? 0, r.killed ? 1 : 0, r.input === 'never' ? NEVER : iso(r.input ?? NOW - 120_000))
   for (const r of rows) put(r)
-  return { path, put, close: () => db.close() }
+  closers.push(() => db.close())
+  return { path, put }
 }
 
 function hand(path: string) {
@@ -117,5 +118,43 @@ describe('记成终端事', () => {
   it('agy 没装(库不在)⇒ 不做事', () => {
     const h = hand('/nope/conversation_summaries.db')
     expect(h.follow.run()).toEqual({ recorded: 0 })
+  })
+})
+
+describe('评审修正', () => {
+  it('最近一千多条临时目录的对话挤不掉更早的真实对话', () => {
+    const rows: Row[] = Array.from({ length: 1100 }, (_, i) => ({ id: `tmp-${i}`, ws: [`file:///private/var/folders/ab/T/agy-${i}`], modified: NOW - 1000 - i }))
+    const a = agyDb([...rows, { id: 'real', ws: ['file:///Users/x/app'], modified: NOW - DAY }])
+    expect(readAgyConversations(a.path, NOW).map(c => c.id)).toEqual(['real'])
+  })
+
+  it('工作目录里第一个是临时目录 ⇒ 用后面那个真实的;Windows 风格的尾斜杠去掉', () => {
+    const a = agyDb([{ id: 'multi', ws: ['file:///tmp/scratch', 'file:///Users/x/app/'] }])
+    expect(readAgyConversations(a.path, NOW)).toMatchObject([{ id: 'multi', cwd: '/Users/x/app' }])
+  })
+
+  it('那一句是空的(只发了图片)⇒ 记一轮,下一分钟 agy 回了话也不再开轮', () => {
+    const a = agyDb([{ id: 'c1', preview: '' }])
+    const h = hand(a.path)
+    expect(h.follow.run()).toEqual({ recorded: 1 })
+    a.put({ id: 'c1', preview: '', modified: NOW - 5_000 })
+    expect(h.follow.run()).toEqual({ recorded: 0 })
+    expect(h.log.turns(h.matters.findBySurface('cli', 'c1')!.id)).toHaveLength(1)
+  })
+
+  it('说话的时间比「最后改动」还晚(agy 先记了输入)⇒ 照样记上,不因为水位线跳过', () => {
+    const a = agyDb([{ id: 'c1', preview: '一', modified: NOW - 60_000, input: NOW - 120_000 }])
+    const h = hand(a.path)
+    h.follow.run()
+    a.put({ id: 'c1', preview: '二', modified: NOW - 60_000, input: NOW - 30_000 })
+    expect(h.follow.run()).toEqual({ recorded: 1 })
+  })
+
+  it('号撞上别的来源的会话 ⇒ 不碰它', () => {
+    const a = agyDb([{ id: 'same', preview: '一' }])
+    const h = hand(a.path)
+    h.sessions.touch({ session_id: 'same', source: 'claude', cwd: '/w/c' }, NOW - 999_999)
+    expect(h.follow.run()).toEqual({ recorded: 0 })
+    expect(h.sessions.get('same')).toMatchObject({ source: 'claude', cwd: '/w/c' })
   })
 })

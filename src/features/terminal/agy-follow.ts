@@ -25,14 +25,23 @@ function ms(v: unknown): number | null {
   return Number.isFinite(t) && t > Date.UTC(2000, 0, 1) ? t : null
 }
 
+/** 工作目录里第一个真实的(跳过临时目录);尾巴上的 / 或 \ 去掉(根目录留着)。 */
 function workspace(v: string): string | null {
-  try {
-    const first = (JSON.parse(v) as unknown[]).find((u): u is string => typeof u === 'string' && u.startsWith('file://'))
-    if (!first) return null
-    const path = fileURLToPath(first).replace(/\/+$/, '')
-    return path && !temporary(path) ? path : null
-  } catch { return null }
+  let uris: unknown
+  try { uris = JSON.parse(v) } catch { return null }
+  if (!Array.isArray(uris)) return null
+  for (const u of uris) {
+    if (typeof u !== 'string' || !u.startsWith('file://')) continue
+    let path: string
+    try { path = fileURLToPath(u) } catch { continue }
+    path = path.replace(/(?<=[^/\\:])[/\\]+$/, '')
+    if (path && !temporary(path)) return path
+  }
+  return null
 }
+
+/** agy 存时间的那种写法(字符串比较和时间先后一致)。 */
+const stamp = (t: number) => new Date(t).toISOString().replace('T', ' ').slice(0, 19)
 
 /** 要送的那几条(30 天内动过、真实工作目录、不是子对话、没被掐掉),最近的在前。读不到 ⇒ []。 */
 export function readAgyConversations(path: string, now: number): AgyConversation[] {
@@ -40,9 +49,11 @@ export function readAgyConversations(path: string, now: number): AgyConversation
   let db: ReturnType<typeof openSqlite> | undefined
   try {
     db = openSqlite(path, { readonly: true })
-    const rows = db.query<{ id: string; title: string; preview: string; ws: string; modified: string; input: string }, [number]>(`
+    // 30 天窗口在 SQL 里先截(不再按条数截:ask_gemini 那一千多条临时目录的对话会把真实的挤出去)
+    const rows = db.query<{ id: string; title: string; preview: string; ws: string; modified: string; input: string }, [string]>(`
       SELECT conversation_id AS id, title, preview, workspace_uris AS ws, last_modified_time AS modified, last_user_input_time AS input
-      FROM conversation_summaries WHERE nesting_depth = 0 AND NOT killed ORDER BY last_modified_time DESC LIMIT ?`).all(LIMIT * 5)
+      FROM conversation_summaries WHERE nesting_depth = 0 AND NOT killed AND last_modified_time >= ? AND workspace_uris NOT IN ('', '[]')
+      ORDER BY last_modified_time DESC`).all(stamp(now - WINDOW_MS))
     const out: AgyConversation[] = []
     for (const r of rows) {
       const modifiedAt = ms(r.modified), cwd = workspace(r.ws)
@@ -73,7 +84,9 @@ export function makeAgyFollow(deps: {
       for (const c of readAgyConversations(path, now)) {
         const known = deps.sessions.get(c.id)
         if (known && known.source !== 'agy') continue   // 号撞上别的来源的会话:不碰
-        if (known && known.last_event_at >= c.modifiedAt) continue
+        // 水位线取两个时间里晚的那个:agy 有时先记输入、后改「最后改动」
+        const mark = Math.max(c.modifiedAt, c.inputAt ?? 0)
+        if (known && known.last_event_at >= mark) continue
         const ident = { session_id: c.id, source: 'agy' as const, cwd: c.cwd, machine: deps.machine }
         const matterId = deps.turns.ensure(ident)
         const title = c.title.slice(0, TITLE_MAX)
@@ -81,11 +94,12 @@ export function makeAgyFollow(deps: {
         const key = `${STEP_KEY_PREFIX}agy:${c.id}:${c.inputAt}`
         if (c.inputAt !== null && !deps.log.item(matterId, key)) {
           const turn = deps.log.startTurn({ matterId, executor: 'agy', startedAt: c.inputAt, policy: { cwd: c.cwd, machine: deps.machine } })
-          if (c.preview) deps.log.writeItem({ matterId, turnId: turn.id, kind: 'user_message', status: 'completed', key, payload: { kind: 'you', text: c.preview.slice(0, TEXT_MAX), at: c.inputAt } })
-          deps.log.finishTurn(turn.id, { status: 'completed', endedAt: Math.max(c.inputAt, c.modifiedAt) })
+          // 那一句是空的(只发了图片)也写这一步:它是这一轮的记号,没有它下一分钟会再开一轮;空话不会送家里
+          deps.log.writeItem({ matterId, turnId: turn.id, kind: 'user_message', status: 'completed', key, payload: { kind: 'you', text: c.preview.slice(0, TEXT_MAX), at: c.inputAt } })
+          deps.log.finishTurn(turn.id, { status: 'completed', endedAt: mark })
           recorded++
         }
-        deps.sessions.touch(ident, c.modifiedAt)
+        deps.sessions.touch(ident, mark)
       }
       return { recorded }
     },

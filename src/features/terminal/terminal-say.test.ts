@@ -359,6 +359,13 @@ describe('窗口没开着 ⇒ 同「@码」:resume 接着原会话跑', () => {
     expect(runs).toHaveLength(0)
   })
 
+  it('「最近的」会话码里不推荐 agy 的(接不着说)', () => {
+    makeCliSessionStore(db).touch({ session_id: 'ccc333ddd', source: 'agy', cwd: '/w/proj' }, Date.now())
+    const r = say.say('fff000', 'hi')
+    if (r.ok) throw new Error('unreachable')
+    expect(r.detail).not.toContain('ccc333')
+  })
+
   it('已结束(登记处按码找不到了,同「@码」)/ 没见过 / 别的机器 ⇒ 各自的码', () => {
     hub.ingest(ev({ kind: 'stop', text: 'x' }))
     hub.ingest(ev({ kind: 'session_end' }))

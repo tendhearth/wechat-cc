@@ -47,8 +47,11 @@ export function terminalFeature(o: { needs: readonly string[]; lazy?: readonly s
       const terminal = wireTerminal(o.deps(ctx))
       ctx.get<InternalApiLifecycle>('internal-api').mount('terminal', terminalRoutes({...terminal.routes,participation:terminal.participation(ctx.get<InternalApiLifecycle>('internal-api'))}))
       if (terminal.followSweep) ctx.interval('follow-home', FOLLOW_SWEEP_MS, terminal.followSweep)
-      ctx.interval('agy-follow', 60_000, terminal.agySweep)
-      ctx.onStart('agy-follow', () => { void terminal.agySweep() })
+      const agySweep = terminal.agySweep
+      if (agySweep) {
+        ctx.interval('agy-follow', 60_000, agySweep)
+        ctx.onStart('agy-follow', () => { void agySweep() })
+      }
       ctx.onStart('presession-scan', () => { void terminal.scanPresessions() })
       return terminal
     },

@@ -561,11 +561,10 @@ export function wireTerminal(d: WireTerminalDeps) {
   // 只在真机上读(main.ts 给 defaultLocalRoots);测试、沙盒没给路径 ⇒ 不读主人的真库
   const agyPath = d.transcriptRoots?.agyConversations
   const agyFollow = agyPath ? makeAgyFollow({ path: agyPath, log: matterLog, matters: matterStore, sessions: cliSessionStore, turns: terminalTurns, machine: osHostname() }) : null
-  const agySweep = async () => {
-    if (!agyFollow) return
+  const agySweep = agyFollow && (async () => {
     try { const r = agyFollow.run(); if (r.recorded) log('AGY_FOLLOW', `recorded ${r.recorded}`) }
     catch (err) { log('AGY_FOLLOW', `failed: ${err instanceof Error ? err.message : String(err)}`) }
-  }
+  })
   const routes: TerminalRoutesDeps = { sessionTopic, scanPresessions, projectMemory: sessionStart, terminalFocus, cliEvents: cliEventsRoute, cliPermissions: cliPermissionsRoute, terminalSay: terminalSayRoute, cliHooks: terminalHooks, overseerToday, phoneSessions, ownerActions:phoneActions, recap: id => d.places?.()?.recap?.(id) }
   return {
     followSweep,
