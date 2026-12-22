@@ -2712,6 +2712,7 @@ More subcommands (each has its own --help):
   wechat-cc hand mine <id> [--off]  把一只手设成「我的电脑」:那台终端里说过的话跟到家里(在家里那台跑)
   wechat-cc hand keep-local [path] [--off|--list]  这个项目只留在这台,不送回家(在干活的那台跑)
   wechat-cc places merges | unmerge <编号> | links | unlink <文件夹>  看 / 撤销「地方」的自动合并;文件夹挂在哪个话题上、摘下来(在家里那台跑)
+  wechat-cc topics merges | unmerge <编号>  看 / 拆开合并过的话题(同一仓库自动合的、主人合的都在;在家里那台跑)
   wechat-cc license status|activate|deactivate  Manage the Pro license
   wechat-cc mode set …              Conversation mode management (via running daemon)
   wechat-cc rules list|add|rm|enable|disable|review  放行规则:哪些权限请求 CC 可以替你批
@@ -3506,6 +3507,53 @@ exports[`cli.ts --help 快照(逐字节) > status --help 1`] = `
 
 USAGE wechat-cc status 
 
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > topics --help > topics merges --help 1`] = `
+"列出话题合并过的记录(auto = 同一仓库自动合;owner = 主人合的) (topics merges)
+
+USAGE topics merges [OPTIONS] 
+
+OPTIONS
+
+  --chat-id=<id>    主人的 chat id(不给 ⇒ access.json 里唯一的管理员)
+          --json    JSON envelope                        
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > topics --help > topics unmerge --help 1`] = `
+"拆开一次话题合并:两个话题各回各的,文件夹挂回原来的话题;这一对以后不再自动合 (topics unmerge)
+
+USAGE topics unmerge [OPTIONS] <ID>
+
+ARGUMENTS
+
+  ID=<id>    编号(topics merges 里的 #) (Required)
+
+OPTIONS
+
+  --chat-id=<id>    主人的 chat id(不给 ⇒ access.json 里唯一的管理员)
+          --json    JSON envelope                        
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > topics --help 1`] = `
+"话题:看 / 拆开合并过的话题 (wechat-cc topics v1.8.18 (dev))
+
+USAGE wechat-cc topics merges|unmerge
+
+COMMANDS
+
+   merges    列出话题合并过的记录(auto = 同一仓库自动合;owner = 主人合的)
+  unmerge    拆开一次话题合并:两个话题各回各的,文件夹挂回原来的话题;这一对以后不再自动合
+
+Use wechat-cc topics <command> --help for more information about a command.
 
 "
 `;

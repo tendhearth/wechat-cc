@@ -10,20 +10,25 @@ const WHY: Record<string, string> = {
   from_exists: '被合的那个话题已经在了,不用拆',
 }
 
+/** 主人:--chat-id,或 access.json 里唯一的那个管理员(和 memory profile 一样;CLI 不链接 daemon)。 */
 async function ownerOf(given: unknown): Promise<string | null> {
   if (typeof given === 'string' && given) return given
-  const { configuredOwnerChatId } = await import('../../daemon/companion/resolve-admin')
-  return configuredOwnerChatId(STATE_DIR)
+  const { readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  try {
+    const admins = (JSON.parse(readFileSync(join(STATE_DIR, 'access.json'), 'utf8')) as { admins?: string[] }).admins ?? []
+    return admins.length === 1 ? admins[0]! : null
+  } catch { return null }
 }
 
-const chatIdArg = { type: 'string', description: '主人的 chat id(不给 ⇒ 按配置里的主人)', valueHint: 'id' } as const
+const chatIdArg = { type: 'string', description: '主人的 chat id(不给 ⇒ access.json 里唯一的管理员)', valueHint: 'id' } as const
 
 export const topicsMergesCmd = defineCommand({
   meta: { name: 'merges', description: '列出话题合并过的记录(auto = 同一仓库自动合;owner = 主人合的)' },
   args: { 'chat-id': chatIdArg, json: { type: 'boolean', description: 'JSON envelope' } },
   async run({ args }) {
     const owner = await ownerOf(args['chat-id'])
-    if (!owner) { console.error('还没设主人,看不了'); process.exitCode = 1; return }
+    if (!owner) { console.error('认不出主人:access.json 里没有或不止一个管理员,用 --chat-id 指定'); process.exitCode = 1; return }
     const { openWechatDb } = await import('../../lib/db')
     const { topicMerges } = await import('../../lib/topic-merges')
     const db = openWechatDb(STATE_DIR)
@@ -58,7 +63,7 @@ export const topicsUnmergeCmd = defineCommand({
       try { result = unmergeTopic({ db, owner, id, now: Date.now(), folderTopics: makeFolderTopics(db), merges: makePlaceMerges(db, placeKey) }) } finally { db.close() }
     }
     if (args.json) { console.log(JSON.stringify(result.ok ? { ok: true, id } : { ok: false, id, why: result.why })); if (!result.ok) process.exitCode = 1; return }
-    if (!result.ok) { console.error(owner ? WHY[result.why ?? 'not_found'] : '还没设主人,拆不了'); process.exitCode = 1; return }
+    if (!result.ok) { console.error(owner ? WHY[result.why ?? 'not_found'] : '认不出主人:access.json 里没有或不止一个管理员,用 --chat-id 指定'); process.exitCode = 1; return }
     console.log(`✅ 拆开了 #${id}:两个话题各回各的,挂着的文件夹也回去了;以后不会再自动合这一对`)
   },
 })
