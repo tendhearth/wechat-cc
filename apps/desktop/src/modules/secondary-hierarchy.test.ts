@@ -47,8 +47,10 @@ describe('secondary entry hierarchy', () => {
     const diagnostics = document.getElementById('brain-selfcheck')!.closest('details')!
     expect(diagnostics).not.toBeNull()
     expect(diagnostics.open).toBe(false)
-    expect(label(diagnostics.querySelector('summary'))).toBe('连接检查')
-    for (const id of ['dash-restart', 'dash-test-conn', 'dash-rebind', 'open-phone-settings']) {
+    // 2026-12-21 设置重排:检查类按钮(含测试本机连接)都收进「连不上时」;重新连接、重新扫码、连接手机留在外面。
+    expect(label(diagnostics.querySelector('summary'))).toBe('连不上时')
+    expect(document.getElementById('dash-test-conn')!.closest('details')).toBe(diagnostics)
+    for (const id of ['dash-restart', 'dash-rebind', 'open-phone-settings']) {
       const action = document.getElementById(id)!
       expect(action.closest('details')).toBeNull()
       expect(action.closest('#settings-drawer')).not.toBeNull()

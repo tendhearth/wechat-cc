@@ -138,9 +138,13 @@ test('clicking outside the drawer (on dashboard body) closes it', async ({ page,
   await bootIntoDashboard(page, shimUrl)
   await clickRevealed(page, '#settings-open')
   await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
-  // Click somewhere clearly outside the drawer
-  await page.locator('main.dashboard').click({ position: { x: 100, y: 100 } })
+  // 面板外是一层遮罩:点它只关面板,底下的界面不跟着动。
+  await expect(page.locator('#settings-backdrop')).toBeVisible()
+  const modeBefore = await page.locator('html').getAttribute('data-mode')
+  await page.locator('#settings-backdrop').click({ position: { x: 100, y: 100 } })
   await expect(page.locator('#settings-drawer')).not.toHaveClass(/is-open/)
+  await expect(page.locator('#settings-backdrop')).toBeHidden()
+  await expect(page.locator('html')).toHaveAttribute('data-mode', modeBefore ?? 'dashboard')
 })
 
 // ── Toggle behavior + duplicate-ID isolation ──────────────────────────
@@ -149,6 +153,7 @@ test('drawer toggle: aria-pressed flips on click', async ({ page, shimUrl, shim 
   await shim.invoke('demo.seed', { chat_id: 'test_chat' })
   await bootIntoDashboard(page, shimUrl)
   await clickRevealed(page, '#settings-open')
+  await page.locator('#settings-tab-pref').click()
   const toggle = page.locator('#autostart-toggle')
   const initial = await toggle.getAttribute('aria-pressed')
   await toggle.click()
@@ -180,10 +185,13 @@ test('日历偏好读取状态，授权成功后开着，关闭后提示去哪�
   })
   await bootIntoDashboard(page, shimUrl)
   await clickRevealed(page, '#settings-open')
+  await page.locator('#settings-tab-pref').click()
   const drawer = page.locator('#settings-drawer')
   const toggle = drawer.getByRole('button', { name: '读日历和提醒' })
   const feedback = drawer.locator('#calendar-toggle-feedback')
-  await expect(drawer.getByText('只读。开了以后早报会带上今天的日程，问 CC 时它也能看。第一次打开时 Mac 会问你给不给权限。', { exact: true })).toBeVisible()
+  // 2026-12-21 设置重排:说明不再显示,只留作悬停文字和读屏描述。
+  await expect(drawer.locator('#calendar-toggle-description')).toHaveText('只读。开了以后早报会带上今天的日程，问 CC 时它也能看。第一次打开时 Mac 会问你给不给权限。')
+  await expect(toggle).toHaveAttribute('aria-describedby', /calendar-toggle-description/)
   await expect(feedback).toHaveText('Mac 还没授权。')
   await expect(toggle).toHaveAttribute('aria-pressed', 'false')
   expect(statusReads).toBe(1)
@@ -215,6 +223,7 @@ test('Mac 拒绝日历授权时开关保持关闭，并指向系统设置', asyn
   })
   await bootIntoDashboard(page, shimUrl)
   await clickRevealed(page, '#settings-open')
+  await page.locator('#settings-tab-pref').click()
   const toggle = page.locator('#calendar-toggle')
   await toggle.click()
   await expect(page.locator('#calendar-toggle-feedback')).toHaveText('Mac 没给权限。要用的话去『系统设置 → 隐私与安全性 → 日历 / 提醒事项』里打开 Tendhearth CC，再回来开一次。')
@@ -227,6 +236,7 @@ test('CC 停止时无法点击日历开关', async ({ page, shimUrl, shim }) => 
   await page.route('**/v1/calendar/status', route => route.fulfill({ status: 503, json: { error: 'workbench_connection_unavailable' } }))
   await bootIntoDashboard(page, shimUrl)
   await clickRevealed(page, '#settings-open')
+  await page.locator('#settings-tab-pref').click()
   await expect(page.locator('#calendar-toggle-feedback')).toHaveText('CC 没在运行，启动以后再看。')
   await expect(page.locator('#calendar-toggle')).toBeDisabled()
 })
@@ -242,6 +252,7 @@ test('drawer toggle: .on class toggles on click(写入成功的开关)', async (
   await shim.invoke('demo.seed', { chat_id: 'test_chat' })
   await bootIntoDashboard(page, shimUrl)
   await clickRevealed(page, '#settings-open')
+  await page.locator('#settings-tab-pref').click()
   // 原先用 #memory-embryo-toggle(纯本地开关);2026-10-03 UI 评审把「实验」
   // 整段藏起来了(无效开关),藏起来的按钮点不到。改用 autostart:shim 在
   // DRY_RUN 下把 `provider set` 当成功写入,开关机制照样测得到、不会回滚。
@@ -258,6 +269,7 @@ test('drawer toggle: 持久化失败时回滚,不静默撒谎(v1.6.4 契约)', a
   await shim.invoke('demo.seed', { chat_id: 'test_chat' })
   await bootIntoDashboard(page, shimUrl)
   await clickRevealed(page, '#settings-open')
+  await page.locator('#settings-tab-pref').click()
   // guard 开关要落盘;shim 的 mutations=blocked 让这次写必然失败。开关必须
   // 退回原状,而不是停在乐观的"已开启"上骗人。这条契约此前没有 e2e 覆盖 ——
   // 恰恰是它让上面那条老测试红了七周。
@@ -283,6 +295,7 @@ test('drawer and wizard step-4 toggles are independent (duplicate-ID fix regress
   await shim.invoke('demo.seed', { chat_id: 'test_chat' })
   await bootIntoDashboard(page, shimUrl)
   await clickRevealed(page, '#settings-open')
+  await page.locator('#settings-tab-pref').click()
   const drawerToggle = page.locator('#autostart-toggle')          // drawer's
   const wizardToggle = page.locator('#screen-autostart-toggle')   // wizard step-4's
   await expect(drawerToggle).toBeAttached()

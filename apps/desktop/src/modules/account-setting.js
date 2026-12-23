@@ -3,6 +3,7 @@ import { V1, v1 } from '../daemon-client.js'
 import { escapeHtml } from '../view.js'
 import { linkView, PHONE_START_TIMEOUT_MS, startPhoneLink } from './phone-connect.js'
 import { phoneCopy } from './phone-connect-copy.js'
+import { icon } from './icons.js'
 
 const t = {
   title: '账号', intro: '登录 Tendhearth 账号，把这台电脑加入账号。', login: '登录', logout: '退出',
@@ -92,7 +93,7 @@ export function mountAccountSetting({ host, call, isOpen, openUrl, writeClipboar
         next = line(t.unavailable)
     }
     host.hidden = current?.state === 'disabled'
-    if (!host.hidden) next = `<h3>${t.title}</h3>` + next
+    if (!host.hidden) next = `<h3 class="settings-row"><span class="settings-ic" aria-hidden="true">${icon('square-lock-01', { size: 18 })}</span><span class="settings-label">${t.title}</span></h3>` + next
     const error = actionError ?? (current && 'error' in current ? current.error : undefined)
     if (error && Object.hasOwn(t.errors, error)) next += line(t.errors[/** @type {keyof typeof t.errors} */ (error)])
     if (next === markup) return

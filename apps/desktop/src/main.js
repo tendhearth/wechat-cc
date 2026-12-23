@@ -77,7 +77,7 @@ import { initPluginsTab, refresh as refreshPlugins } from "./modules/plugins.js"
 import { initLicense, refreshLicense } from "./modules/license.js"
 import { loadUpdateProbe, applyUpdate } from "./modules/update.js"
 import { mountAccountSetting } from "./modules/account-setting.js"
-import { wireSettingsDrawer, openSettingsDrawer, openSettingsConnectionChecks } from "./modules/settings-drawer.js"
+import { wireSettingsDrawer, openSettingsDrawer, openSettingsAt, openSettingsConnectionChecks, closeSettingsDrawer } from "./modules/settings-drawer.js"
 import { wireCalendarSetting } from "./modules/calendar-setting.js"
 import { mountHugeicons } from "./modules/icons.js"
 import { pingHealth, fetchDaemonVersion } from "./health-probe.js"
@@ -404,7 +404,7 @@ const nowConnections = nowConnectionsHost ? mountNowConnections({
   openModel: (provider, scope) => {
     if (connectionDetails instanceof HTMLDetailsElement) connectionDetails.open = false
     openingModel = { provider, scope }
-    openSettingsDrawer()
+    openSettingsAt('model')
   },
   modelName: (provider, id) => {
     const ownerName = ownerModelSetting?.modelName(provider, id)
@@ -615,16 +615,17 @@ const deps = {
   isDisconnectedIntent: () => state.connectionIntent === "disconnected",
   // Reconnect failure details stay in the existing logs pane.
   routeToLogsPane: () => {
+    closeSettingsDrawer()
     switchPane("logs")
   },
   // Recovery callbacks open the settings drawer at the relevant section.
   // The drawer currently doesn't have separate provider/access deep-links —
   // cheapest approach is just opening the drawer (no major refactor needed).
   routeToAccessSettings: () => {
-    openSettingsDrawer()
+    openSettingsAt('access')
   },
   routeToProviderSettings: () => {
-    openSettingsDrawer()
+    openSettingsAt('provider')
     renderNoBrain(deps, true)
     setTimeout(() => {
       document.getElementById("brain-health")?.scrollIntoView?.({ block: "nearest" })
@@ -713,7 +714,11 @@ function openCapabilityPlace(id, where) {
   const go = (/** @type {() => void} */ fn) => { if (details) details.open = false; fn(); return true }
   if (id === 'wechat') return go(() => deps.routeToWizardBind())
   if (id === 'phone') { const b = document.getElementById('open-phone-settings'); return b ? go(() => b.click()) : false }
-  if (where === 'settings' || id === 'guard') return go(() => openSettingsDrawer())
+  if (where === 'settings' || id === 'guard') {
+    // 2026-12-21 设置分区:带到那件事所在的区(大脑 / 后台模型 → 和 CC,磁盘访问 → 连接,网络守护 → 偏好)。
+    const target = id === 'guard' ? 'guard' : id === 'disk' ? 'access' : id === 'brain' || id === 'background' ? 'provider' : null
+    return go(() => target ? openSettingsAt(target) : openSettingsDrawer())
+  }
   return false
 }
 
@@ -1366,7 +1371,6 @@ function wireEvents() {
     }
   })
   wireSettingsDrawer({
-    deps: { invokeWorkbenchApi },
     onOpen: () => {
       const openDefault = openingModel?.scope === 'default'
       ownerModelProvider = openingModel?.scope === 'owner' ? openingModel.provider : undefined
@@ -1382,6 +1386,11 @@ function wireEvents() {
           if (ready && document.activeElement === target) void (openDefault ? modelSetting : ownerModelSetting)?.open()
         })
       }
+      void deps.healthVersion().then(v => {
+        const el = document.getElementById('settings-version')
+        const version = v?.expected ?? v?.running?.cli
+        if (el) el.textContent = version ? `v${version}` : '—'
+      })
       void refreshGuardStatus()
       void refreshCalendarSetting()
       if (refreshAccountSetting) void refreshAccountSetting()

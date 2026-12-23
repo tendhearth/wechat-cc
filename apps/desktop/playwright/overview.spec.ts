@@ -26,7 +26,10 @@ async function openConnections(page: import('@playwright/test').Page) {
   await expect(drawer).not.toHaveClass(/is-open/)
   await clickRevealed(page, '#settings-open')
   await expect(drawer).toHaveClass(/is-open/)
-  await expect(drawer.locator('.drawer-connection')).toBeVisible()
+  await page.locator('#settings-tab-conn').click()
+  await expect(drawer.locator('#hero-card')).toBeVisible()
+  // 2026-12-21 起检查类按钮(测试本机连接、断开连接选项)收在「连不上时」里:这些用例都要看它们。
+  await page.locator('#settings-connection-checks > summary').click()
 }
 
 // ── Hero tone (daemon alive vs dead) ────────────────────────────────────
@@ -137,12 +140,12 @@ test('the people group shows the owner and the brain group shows the provider', 
   await page.goto(shimUrl)
   await expect(page.locator('main.dashboard')).toBeVisible({ timeout: 10_000 })
   await openConnections(page)
-  const people = page.getByRole('region', { name: '谁能找 CC' })
+  const people = page.locator('#settings-people')
   const current = people.locator('#accounts-current')
   // Friendly name comes from userNames[userId] in the doctor response.
   await expect(current).toContainText(/Test User/, { timeout: 10_000 })
   await expect(current.locator('.role-pill')).toHaveText('主人')
-  await expect(page.getByRole('region', { name: 'CC 用什么' }).locator('#settings-brain')).toContainText('Claude')
+  await expect(page.locator('#settings-ai #settings-brain')).toContainText('Claude')
 })
 
 // ── Sub-user grid ───────────────────────────────────────────────────────
@@ -152,6 +155,8 @@ test('sub-user grid shows a truthful empty state when only the admin is bound', 
   await page.goto(shimUrl)
   await expect(page.locator('main.dashboard')).toBeVisible({ timeout: 10_000 })
   await openConnections(page)
+  await page.locator('#settings-tab-cc').click()
+  await page.locator('#settings-people > summary').click()
   await expect(page.locator('#accounts-body .sub-user-card')).toHaveCount(0)
   // #109 起空状态是一个紧凑的「＋ 添加使用者」入口,不再是大块占位。
   await expect(page.locator('#accounts-body .sub-user-empty')).toBeVisible({ timeout: 10_000 })
@@ -165,10 +170,15 @@ test('empty sub-user area opens the add-user page', async ({ page, shimUrl, shim
   await page.goto(shimUrl)
   await expect(page.locator('main.dashboard')).toBeVisible({ timeout: 10_000 })
   await openConnections(page)
+  await page.locator('#settings-tab-cc').click()
+  await page.locator('#settings-people > summary').click()
   const trigger = page.locator('#accounts-body .sub-user-empty-trigger')
   await expect(trigger).toBeVisible()
   await trigger.click()
   await expect(page.locator('html')).toHaveAttribute('data-mode', 'wizard')
+  // 进了向导,设置面板不再挡在上面。
+  await expect(page.locator('#settings-drawer')).not.toHaveClass(/is-open/)
+  await expect(page.locator('#settings-backdrop')).toBeHidden()
 })
 
 // ── Connection-probe button + hero flip ────────────────────────────────────

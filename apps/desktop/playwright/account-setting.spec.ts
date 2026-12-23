@@ -66,6 +66,7 @@ async function openSettings(page: Page, shimUrl: string) {
   if (await page.locator('#dash-global-rail').isHidden()) await page.locator('#desk-rail-toggle').click()
   await clickRevealed(page, '#settings-open')
   await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
+  await page.locator('#settings-tab-acct').click()
 }
 
 async function openAccount(page: Page, shimUrl: string, status: AccountStatus) {

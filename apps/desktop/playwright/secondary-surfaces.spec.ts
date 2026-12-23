@@ -167,8 +167,8 @@ for (const width of [1440, 900]) test(`all secondary pages use valid normal cont
   await clickRevealed(page, '#settings-open')
   await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
   await shot(page, `settings-${width}`)
-  await page.locator('#projects-admin-list').scrollIntoViewIfNeeded()
-  await shot(page, `settings-management-${width}`)
+  await page.locator('#settings-tab-acct').click()
+  await shot(page, `settings-account-${width}`)
 })
 
 for (const mode of ['empty', 'error'] as const) test(`secondary ${mode} states remain truthful and recoverable`, async ({ page, shimUrl, shim }) => {

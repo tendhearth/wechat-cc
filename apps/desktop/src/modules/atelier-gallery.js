@@ -295,7 +295,7 @@ export async function loadAtelierGallery(deps) {
       if (!action) return
       if (action.getAttribute("data-atelier-status-action") === "home") {
         event.stopPropagation()
-        openSettingsDrawer()
+        openSettingsDrawer("conn")
         const phone = document.getElementById('open-phone-settings')
         phone?.scrollIntoView({ block: 'center' })
         phone?.focus({ preventScroll:true })

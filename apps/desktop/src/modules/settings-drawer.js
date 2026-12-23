@@ -1,139 +1,94 @@
 // @ts-check
 /// <reference lib="dom" />
 
-// Settings drawer — slides in from the right; contains 后台服务 +
-// 行为 + 项目管理 sections. Toggles in here previously lived in the
-// wizard step 4. CSS uses .is-open (not the [hidden] attribute) because
-// the global [hidden] { display: none !important } would defeat
-// the transition.
-
-import { escapeHtml } from "../view.js"
-import { readFavorites, toggleFavorite, deleteProjectByAlias } from "./sessions.js"
-import { icon } from "./icons.js"
-import { V1, v1 } from "../daemon-client.js"
-import { daemonErrorText } from "../daemon-errors.js"
+// 设置面板 —— 居中,左边四个区(和 CC / 连接 / 偏好 / 账号),右边只显示选中那一区(2026-12-21 重排)。
+// CSS uses .is-open (not the [hidden] attribute) because the global
+// [hidden] { display: none !important } would defeat the transition.
 
 let listenersAttached = false
-/** @type {{ invokeWorkbenchApi: (method: 'GET'|'POST', path: string, body?: Record<string, unknown>) => Promise<unknown> }|null} */
-let projectsDeps = null
 /** @type {(() => void)|null} */
 let onDrawerOpen = null
 /** @type {(() => HTMLElement|null)|null} */
 let connectionChecksReturn = null
-// Two-step inline delete confirm — alias armed on first click, committed on
-// second click within 3s (no native confirm() popups, per design language).
-/** @type {string|null} */
-let pendingDeleteAlias = null
-/** @type {ReturnType<typeof setTimeout>|null} */
-let pendingDeleteTimer = null
+/** @typedef {'cc'|'conn'|'pref'|'acct'} SettingsZone */
+/** @type {SettingsZone[]} */
+const ZONES = ["cc", "conn", "pref", "acct"]
+/** @type {SettingsZone|null} */
+let lastZone = null
 
-export function openSettingsDrawer() {
+/** 选中一个区:左栏标选中、右边只露这一区;记下来,下次打开还停这儿。 @param {SettingsZone} zone */
+export function selectSettingsZone(zone) {
+  // 四个区共用一个滚动容器:换区回到顶上,别停在上一区滚到的位置(评审 I6)。
+  if (zone !== lastZone) {
+    const body = document.getElementById("settings-drawer")?.querySelector(".drawer-body")
+    if (body) body.scrollTop = 0
+  }
+  for (const z of ZONES) {
+    const on = z === zone
+    const tab = document.getElementById(`settings-tab-${z}`)
+    tab?.setAttribute("aria-selected", String(on))
+    tab?.setAttribute("tabindex", on ? "0" : "-1")
+    document.getElementById(`settings-zone-${z}`)?.toggleAttribute("hidden", !on)
+  }
+  lastZone = zone
+}
+
+/** @param {SettingsZone} [zone] 深链指定的区;不给就停在上次的区(第一次是「和 CC」)。 */
+export function openSettingsDrawer(zone) {
   const drawer = document.getElementById("settings-drawer")
   if (!drawer) return
+  selectSettingsZone(zone ?? lastZone ?? "cc")
   drawer.classList.add("is-open")
-  // Refresh the 项目管理 list each open so favorites / new projects show.
-  if (projectsDeps) loadProjectsAdmin(projectsDeps).catch(err => console.error("projects admin load failed", err))
+  document.getElementById("settings-backdrop")?.removeAttribute("hidden")
+  syncSettingsHints()
   // 网络守护那一行每次打开都重读(装没装 bx / 开没开决定它显不显示)。
   if (onDrawerOpen) onDrawerOpen()
+}
+
+/** @type {Record<'model'|'provider'|'access'|'guard', SettingsZone>} */
+const TARGET_ZONE = { model: "cc", provider: "cc", access: "conn", guard: "pref" }
+
+/**
+ * 从别处带到设置里的某件事:停在它所在的区;要换模型 / 找不到 AI 时先把「AI」那一行展开(onOpen 里的聚焦要找得到里面的控件)。
+ * @param {'model'|'provider'|'access'|'guard'} target
+ */
+export function openSettingsAt(target) {
+  if (target === "model" || target === "provider") {
+    const ai = document.getElementById("settings-ai")
+    if (ai && "open" in ai) /** @type {HTMLDetailsElement} */ (ai).open = true
+  }
+  openSettingsDrawer(TARGET_ZONE[target])
 }
 
 /** @param {() => HTMLElement|null} returnToTask */
 export function openSettingsConnectionChecks(returnToTask) {
   const checks = document.getElementById("settings-connection-checks")
   if (!(checks instanceof HTMLDetailsElement)) return
-  openSettingsDrawer()
+  openSettingsDrawer("conn")
   checks.open = true
   connectionChecksReturn = returnToTask
   checks.querySelector("summary")?.focus()
 }
 
-/**
- * @typedef {{ alias: string, last_used_at: string, summary?: string|null }} ProjectEntry
- */
-
-/**
- * Render the 项目管理 list — one row per project with a favorite-star toggle
- * and a two-step delete button. Reuses sessions.js's favorites + delete.
- * @param {{ invokeWorkbenchApi: (method: 'GET'|'POST', path: string, body?: Record<string, unknown>) => Promise<unknown> }} deps
- */
-async function loadProjectsAdmin(deps) {
-  const list = document.getElementById("projects-admin-list")
-  if (!list) return
-  try {
-    const resp = /** @type {any} */ (await v1(deps.invokeWorkbenchApi, V1.sessions.projects))
-    /** @type {ProjectEntry[]} */
-    const projects = (resp && resp.projects) || []
-    if (projects.length === 0) {
-      list.innerHTML = `<p class="empty-state">还没有项目会话。</p>`
-      return
-    }
-    const favorites = readFavorites()
-    // Favorites first, then by recency.
-    projects.sort((a, b) => {
-      const fa = favorites.has(a.alias) ? 0 : 1
-      const fb = favorites.has(b.alias) ? 0 : 1
-      if (fa !== fb) return fa - fb
-      return a.last_used_at < b.last_used_at ? 1 : -1
-    })
-    list.innerHTML = projects.map(p => projectAdminRow(p, favorites.has(p.alias))).join("")
-  } catch (err) {
-    list.innerHTML = `<p class="empty-state">读取失败：${escapeHtml(daemonErrorText(err))}</p>`
+/** 开关行的说明不显示,原文给行名当悬停文字(读屏仍走 aria-describedby)。说明会被改写(如小结),打开时重设一次。 */
+export function syncSettingsHints() {
+  const rows = document.getElementById("settings-drawer")?.querySelectorAll(".toggle-row") ?? []
+  for (const row of rows) {
+    const sub = row.querySelector(".sub")
+    const label = row.querySelector(".settings-label")
+    if (sub && label) label.setAttribute("title", (sub.textContent ?? "").replace(/\s+/g, " ").trim())
   }
 }
 
-/** @param {ProjectEntry} p @param {boolean} isFav */
-function projectAdminRow(p, isFav) {
-  const alias = escapeHtml(p.alias)
-  const armed = pendingDeleteAlias === p.alias
-  return `<div class="project-admin-row${isFav ? " is-favorite" : ""}" data-alias="${alias}">
-    <button class="project-admin-star" data-action="toggle-favorite" data-alias="${alias}" type="button" aria-label="${isFav ? "取消收藏" : "收藏"}" title="${isFav ? "取消收藏" : "收藏"}">${isFav ? "★" : "☆"}</button>
-    <span class="project-admin-alias">${alias}</span>
-    <button class="project-admin-del${armed ? " is-confirming" : ""}" data-action="delete-project" data-alias="${alias}" type="button" aria-label="删除">${armed ? "再点确认" : icon("delete-02", { size: 16 })}</button>
-  </div>`
-}
-
-/**
- * Handle a click inside the 项目管理 list (delegated).
- * @param {{ invokeWorkbenchApi: (method: 'GET'|'POST', path: string, body?: Record<string, unknown>) => Promise<unknown> }} deps
- * @param {Event} ev
- */
-async function handleProjectsAdminClick(deps, ev) {
-  // NB: use Element (not HTMLElement) — clicks can land on the inline <svg>
-  // icon inside the delete button, and SVG nodes are SVGElement, not
-  // HTMLElement. closest() is defined on Element, so it climbs to the button.
-  const target = ev.target instanceof Element ? ev.target : null
-  if (!target) return
-  const favBtn = target.closest("[data-action='toggle-favorite']")
-  if (favBtn instanceof HTMLElement && favBtn.dataset.alias) {
-    toggleFavorite(favBtn.dataset.alias)
-    await loadProjectsAdmin(deps)
-    return
-  }
-  const delBtn = target.closest("[data-action='delete-project']")
-  if (delBtn instanceof HTMLElement && delBtn.dataset.alias) {
-    const alias = delBtn.dataset.alias
-    if (pendingDeleteAlias === alias) {
-      // Confirm.
-      if (pendingDeleteTimer !== null) clearTimeout(pendingDeleteTimer)
-      pendingDeleteAlias = null
-      pendingDeleteTimer = null
-      try {
-        await deleteProjectByAlias(deps, alias)
-      } catch (err) {
-        console.error("delete project failed", err)
-      }
-      await loadProjectsAdmin(deps)
-      return
-    }
-    // Arm.
-    pendingDeleteAlias = alias
-    if (pendingDeleteTimer !== null) clearTimeout(pendingDeleteTimer)
-    pendingDeleteTimer = setTimeout(() => {
-      pendingDeleteAlias = null
-      pendingDeleteTimer = null
-      loadProjectsAdmin(deps).catch(() => {})
-    }, 3000)
-    await loadProjectsAdmin(deps)
+/** 折起来的行右边显示一个值(AI 用哪家、几个使用者):`data-mirror="<id>"` 跟着那个元素的文字走。 */
+function mirrorSettingsValues() {
+  const targets = document.getElementById("settings-drawer")?.querySelectorAll("[data-mirror]") ?? []
+  for (const target of targets) {
+    const source = document.getElementById(target.getAttribute("data-mirror") ?? "")
+    if (!source) continue
+    const copy = () => { target.textContent = (source.textContent ?? "").trim() || "—" }
+    copy()
+    if (typeof MutationObserver === "function") new MutationObserver(copy).observe(source, { childList: true, characterData: true, subtree: true })
   }
 }
 
@@ -143,6 +98,7 @@ export function closeSettingsDrawer() {
   const returnToTask = drawer.contains(document.activeElement) ? connectionChecksReturn : null
   connectionChecksReturn = null
   drawer.classList.remove("is-open")
+  document.getElementById("settings-backdrop")?.setAttribute("hidden", "")
   returnToTask?.()?.focus({ preventScroll: true })
 }
 
@@ -150,23 +106,45 @@ export function closeSettingsDrawer() {
  * Attach drawer event handlers. Safe to call multiple times — only
  * the first call wires.
  *
- * @param {{ onToggleChange: (id: string, on: boolean) => void | boolean | Promise<void | boolean>, onOpen?: () => void, deps?: { invokeWorkbenchApi: (method: 'GET'|'POST', path: string, body?: Record<string, unknown>) => Promise<unknown> } }} opts
+ * @param {{ onToggleChange: (id: string, on: boolean) => void | boolean | Promise<void | boolean>, onOpen?: () => void }} opts
  */
 export function wireSettingsDrawer(opts) {
   if (listenersAttached) return
   listenersAttached = true
   onDrawerOpen = opts.onOpen ?? null
+  syncSettingsHints()
+  mirrorSettingsValues()
 
-  // Capture deps for the 项目管理 list (loaded lazily on drawer open).
-  projectsDeps = opts.deps ?? null
-  if (projectsDeps) {
-    const d = projectsDeps
-    document.getElementById("projects-admin-list")?.addEventListener("click", (ev) => {
-      handleProjectsAdminClick(d, ev).catch(err => console.error("projects admin click failed", err))
-    })
-  }
+  // 左栏:点一个区就切过去;上下键在区之间移动(到头绕回)。
+  const rail = document.getElementById("settings-drawer")?.querySelector(".settings-rail")
+  rail?.addEventListener("click", (e) => {
+    const tab = e.target instanceof Element ? e.target.closest("[data-zone]") : null
+    if (tab instanceof HTMLElement) selectSettingsZone(/** @type {SettingsZone} */ (tab.dataset.zone))
+  })
+  rail?.addEventListener("keydown", (e) => {
+    const ke = /** @type {KeyboardEvent} */ (e)
+    if (ke.key !== "ArrowDown" && ke.key !== "ArrowUp") return
+    ke.preventDefault()
+    const at = ZONES.indexOf(lastZone ?? "cc")
+    const next = /** @type {SettingsZone} */ (ZONES[(at + (ke.key === "ArrowDown" ? 1 : ZONES.length - 1)) % ZONES.length])
+    selectSettingsZone(next)
+    document.getElementById(`settings-tab-${next}`)?.focus()
+  })
 
   document.getElementById("settings-close")?.addEventListener("click", closeSettingsDrawer)
+  // 遮罩接住面板外的点击:只关面板,不让底下的按钮跟着动(评审 I4)。
+  document.getElementById("settings-backdrop")?.addEventListener("click", closeSettingsDrawer)
+  // 状态自检的结果写在「和 CC → AI」里:点了就带过去(评审 I1)。
+  document.getElementById("brain-selfcheck")?.addEventListener("click", () => openSettingsAt("provider"))
+  // 从设置里点去了别的页面(加使用者、重新扫码进向导):面板别挡在新页面上(评审 I3)。
+  const root = document.documentElement
+  if (root && typeof MutationObserver === "function") {
+    new MutationObserver(records => {
+      // 只在模式真的换了时关(同值重设不算)。
+      if (!records.some(r => r.oldValue !== root.getAttribute("data-mode"))) return
+      if (document.getElementById("settings-drawer")?.classList.contains("is-open")) closeSettingsDrawer()
+    }).observe(root, { attributes: true, attributeFilter: ["data-mode"], attributeOldValue: true })
+  }
   document.getElementById("dash-stop-cancel")?.addEventListener("click", () => {
     const options = document.getElementById("dash-connection-options")
     if (options instanceof HTMLDetailsElement) options.open = false

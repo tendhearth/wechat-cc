@@ -61,6 +61,8 @@ it('keeps the account section hidden and empty until an enabled status arrives',
   await refresh()
   expect(host.hidden).toBe(false)
   expect(host.querySelector('h3')?.textContent).toBe('账号')
+  expect(host.querySelector('h3 .settings-label')?.textContent).toBe('账号')
+  expect(host.querySelector('h3 .settings-ic svg')).not.toBeNull()
 
   setStatus({ state: 'disabled' })
   await refresh()

@@ -112,6 +112,9 @@ export async function reveal(page: import('@playwright/test').Page, selector: st
     await page.locator('#settings-open').click()
     await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
   }
+  // 设置分四个区(2026-12-21):目标在没选中的区里,就和用户一样先点左栏那一区。
+  const zone = inDrawer ? await page.locator(selector).first().evaluate(el => el.closest('.settings-zone[hidden]')?.id ?? null) : null
+  if (zone) await page.locator(`#settings-tab-${zone.replace('settings-zone-', '')}`).click()
 }
 export async function clickRevealed(page: import('@playwright/test').Page, selector: string): Promise<void> {
   await reveal(page, selector)
