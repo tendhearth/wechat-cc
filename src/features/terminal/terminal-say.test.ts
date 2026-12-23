@@ -350,6 +350,22 @@ describe('窗口没开着 ⇒ 同「@码」:resume 接着原会话跑', () => {
     expect(runs).toHaveLength(0)
   })
 
+  it('agy 的对话 ⇒ 不接,告诉主人在 agy 里继续', () => {
+    makeCliSessionStore(db).touch({ session_id: 'aaa111bbb', source: 'agy', cwd: '/w/proj' }, Date.now())
+    const r = say.say('aaa111', 'hi')
+    expect(r).toMatchObject({ ok: false, error: 'terminal_say_unknown_session' })
+    if (r.ok) throw new Error('unreachable')
+    expect(r.detail).toContain('agy')
+    expect(runs).toHaveLength(0)
+  })
+
+  it('「最近的」会话码里不推荐 agy 的(接不着说)', () => {
+    makeCliSessionStore(db).touch({ session_id: 'ccc333ddd', source: 'agy', cwd: '/w/proj' }, Date.now())
+    const r = say.say('fff000', 'hi')
+    if (r.ok) throw new Error('unreachable')
+    expect(r.detail).not.toContain('ccc333')
+  })
+
   it('已结束(登记处按码找不到了,同「@码」)/ 没见过 / 别的机器 ⇒ 各自的码', () => {
     hub.ingest(ev({ kind: 'stop', text: 'x' }))
     hub.ingest(ev({ kind: 'session_end' }))

@@ -7,8 +7,8 @@ import { type PermissionDisplay } from '@wechat-cc/protocol'
  */
 
 export type CliSessionStatus = 'running' | 'waiting' | 'idle' | 'ended'
-/** 同 cli-events.ts 的 CliSource;这里单写一份是为了不和 hub 互相 import(depcruise no-circular 连 type 也算)。 */
-type CliSource = 'claude' | 'codex' | 'cursor'
+/** 同 cli-events.ts 的 CliSessionSource;这里单写一份是为了不和 hub 互相 import(depcruise no-circular 连 type 也算)。 */
+type CliSource = 'claude' | 'codex' | 'cursor' | 'agy'
 
 /** 读出来的一行:status / last_summary / pending_* 是从那件事推的(M4d,表里没有这几列)。 */
 export interface CliSessionRow {

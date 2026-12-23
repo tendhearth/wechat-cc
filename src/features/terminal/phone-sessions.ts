@@ -12,6 +12,7 @@ import type { CliSessionRowT } from '@wechat-cc/protocol'
 import { framedTooLargeFor } from '../../domain/matters/phone-scope'
 import type { CliSessionView } from '../../ports/cli-session'
 import type { CliPhoneActions } from './phone-actions'
+import { actionableSessions } from '../../domain/cli-session-digest'
 
 /** 手机上终端会话列表最多给这么多条。 */
 export const PHONE_CLI_SESSIONS_MAX = 50
@@ -22,7 +23,7 @@ export const PHONE_CLI_NOW_MAX = 8
  * 手机口径的一条终端会话:项目只给目录名,不给完整路径。其余字段同 GET /v1/cli/sessions(状态已折算 stale、等你批准的在前)。
  * 字段是一个一个挑的(不是 `...v`):登记处以后多了字段,手机不会跟着多看见。
  */
-export function phoneCliSession(v: CliSessionView, pendingHash?: (sessionId: string) => string | null, ruleOf?: (hash: string) => string | undefined) {
+export function phoneCliSession(v: CliSessionView & { source: Exclude<CliSessionView['source'], 'agy'> }, pendingHash?: (sessionId: string) => string | null, ruleOf?: (hash: string) => string | undefined) {
   // 等批准的那一项带上码:只有中继真开了码(主人不在、问到了微信)才能在手机上拍;
   // 主人在场时留给终端自己问,没有码 ⇒ actionable:false,手机只显示「在终端里等你」。
   let hash: string | null = null
@@ -60,7 +61,8 @@ export function phoneCliSessionRows(deps: PhoneCliSessionsDeps): CliSessionRowT[
   let budget = PHONE_CLI_NOW_MAX
   // 开在电脑窗口里的 Claude 会话(2026-10-18):手机上在跑时也能接着说(话送进那个窗口)。
   const live = actions?.liveWindows?.() ?? new Set<string>()
-  const rows = deps.list().slice(0, PHONE_CLI_SESSIONS_MAX).map(v => {
+  // agy 的对话接不着、拍不了,装着的手机也只认三种来源:不放进这个列表(它在「地方」里)
+  const rows = actionableSessions(deps.list()).slice(0, PHONE_CLI_SESSIONS_MAX).map(v => {
     const plain = phoneCliSession(v, ph, actions?.rememberRule)
     const named = deps.executorName ? { ...plain, displayName: deps.executorName(v.source) } : plain
     if (v.unhooked) return named
