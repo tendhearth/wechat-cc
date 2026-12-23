@@ -29,7 +29,10 @@ pub fn parse_plan(provider: &str, action: &str, response: &str) -> Result<SetupP
 
 #[cfg(unix)]
 fn setup_dir(nonce: u128) -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("cc-cli-setup-{}-{nonce}", std::process::id()))
+    // macOS clocks tick in microseconds: two launches in the same instant need a per-process sequence too.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!("cc-cli-setup-{}-{nonce}-{seq}", std::process::id()))
 }
 
 #[cfg(unix)]
