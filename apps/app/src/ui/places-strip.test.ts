@@ -109,3 +109,12 @@ it('回答没送到:不抛出去,按钮重新能点;送的时候按钮点不了�
  await act(()=>ui.byId('place-answer-0-later').click());await flush()
  expect(placeAnswer).toHaveBeenCalledTimes(2)
 })
+
+it('没有文件夹的话题那一行:点了去话题详情,不当成选中',async()=>{
+ const onOpen=vi.fn(),onSelect=vi.fn()
+ const row={key:'p:t1',name:'NateGu 公司',line:'年底前报税',status:null,waiting:null,moving:false,unseen:false,updatedAt:Date.now()-3600_000,matterIds:['chat-1'],messageIds:[],sessionIds:[],opensTopic:'T1'} as PlaceT
+ const ui=await mount(withProviders(createElement(PlacesStrip,{places:[row],stale:false,selected:null,onSelect,onOpen}),{backend:makeDemoBackend()}));await flush()
+ await act(()=>ui.byId('place-row-0').click())
+ expect(onOpen).toHaveBeenCalledWith('/topic?id=T1&open=1',row)
+ expect(onSelect).not.toHaveBeenCalled()
+})
