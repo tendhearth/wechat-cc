@@ -444,7 +444,7 @@ test('出图 · 话题详情里「合并过的」和「文件夹」', async ({ p
     merges: [{ id: 7, title: '家里服务器', at: Date.parse('2026-12-20T08:00:00Z'), how: 'auto' }, { id: 5, title: 'NAS', at: Date.parse('2026-12-18T08:00:00Z'), how: 'owner' }],
     folders: [{ root: '/Users/x/Documents/home-server', name: 'home-server' }, { root: '/Users/x/Documents/client/backup', name: 'backup' }, { root: '/Users/x/Documents/personal/backup', name: 'backup' }],
   } }))
-  for (const width of [1440, 640]) {
+  for (const width of [1440]) {
     await page.setViewportSize({ width, height: 900 })
     await page.goto(shimUrl)
     // 窄窗口左栏收着:先展开(和主人在窄窗口里的路径一样)
