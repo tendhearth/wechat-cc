@@ -138,6 +138,7 @@ import { Ref } from '../../lib/lifecycle'
 import { makeProactiveOutbound, type AppChannel, type ProactiveOutbound } from '../companion/proactive-channel'
 import type { SpeechPolicy } from '../speech/policy'
 import { wireSpeech } from './wire-speech'
+import { makePlaceQuestions } from '../../adapters/store/place-questions'
 
 /**
  * 比 pipeline-deps 晚才有的几样(环的那一头,模块容器的 `ctx.late`):调用时现取,还没有 ⇒ null。
@@ -561,6 +562,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
   const places = rosterDeps ? makePlacesReader({
     roster: rosterDeps, store: makePlacesStore(db), labs: makeLabsSettings(stateDir), opinion: opts.workbench?.waitingOpinion,
     merges: placeMerges, folderTopics,
+    asks: { db, owner: ownerChatId, questions: makePlaceQuestions(db) },
     onMerged: merged => { for (const m of merged) log('PLACES', `merged #${m.id} ${m.fromKey} → ${m.intoKey} (${m.fromName})`) },
     terminalRequestId: opts.cliActions?.pendingHash,
     mapWorkbench: opts.workbench?.rosterRead,

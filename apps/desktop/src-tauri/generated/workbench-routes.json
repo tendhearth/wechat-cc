@@ -1,6 +1,6 @@
 {
   "_comment": "生成物,别手改:改 packages/protocol/src/routes.ts 后跑 bun run gen:routes",
-  "version": 39,
+  "version": 40,
   "tauri": [
     "GET /v1/access/list",
     "GET /v1/account",
@@ -120,6 +120,7 @@
     "POST /v1/permissions/request",
     "POST /v1/phone/enable-relay",
     "POST /v1/phone/link",
+    "POST /v1/places/answer",
     "POST /v1/places/hide",
     "POST /v1/places/map/outline",
     "POST /v1/places/map/pin",
@@ -273,6 +274,7 @@
     "POST /v1/permissions/request",
     "POST /v1/phone/enable-relay",
     "POST /v1/phone/link",
+    "POST /v1/places/answer",
     "POST /v1/places/hide",
     "POST /v1/places/map/outline",
     "POST /v1/places/map/pin",
