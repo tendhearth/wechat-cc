@@ -28,13 +28,18 @@ pub fn parse_plan(provider: &str, action: &str, response: &str) -> Result<SetupP
 }
 
 #[cfg(unix)]
+fn setup_dir(nonce: u128) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("cc-cli-setup-{}-{nonce}", std::process::id()))
+}
+
+#[cfg(unix)]
 fn launch_macos_script(script: &str, launch: impl FnOnce(&str, &[String]) -> Result<(), String>) -> Result<(), String> {
     use std::fs::{DirBuilder, OpenOptions};
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     use std::time::{SystemTime, UNIX_EPOCH};
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| "setup_clock_failed")?.as_nanos();
-    let dir = std::env::temp_dir().join(format!("cc-cli-setup-{}-{nonce}", std::process::id()));
+    let dir = setup_dir(nonce);
     DirBuilder::new().mode(0o700).create(&dir).map_err(|_| "setup_temp_failed")?;
     let path = dir.join("connect.command");
     let result = (|| {
