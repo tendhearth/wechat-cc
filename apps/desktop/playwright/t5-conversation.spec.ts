@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { test, expect, clickNav } from './fixtures'
-import {answerPlace,askingPlace,routePlaces,routeRoster,rosterItem} from './roster-fixture'
+import {answerPlace,askingPlace,placeItem,placeRow,routePlaces,routeRoster,rosterItem} from './roster-fixture'
 const task={id:'aabbccdd',title:'检查备份',path:'/offline/backup',providerId:'codex',status:'running',createdAt:1,updatedAt:2,error:null,pendingPermissionCount:1,pendingQuestionCount:0}
 const topic=(id:string)=>({id,title:id==='backup'?'服务器':`旧话题 ${id}`,description:'家里的服务与备份',summary:'正在核对备份',bubbleState:'closed',lastRecalledAt:null,lastOpenedByOwnerAt:null,activityRevision:1,activity:id==='backup'?{waiting:1,running:2,unread:1,lastActiveAt:1793923200000}:id==='travel'?{waiting:0,running:1,unread:0,lastActiveAt:1793923100000}:id==='food'?{waiting:0,running:0,unread:1,lastActiveAt:1793923000000}:{waiting:0,running:0,unread:0,lastActiveAt:null},matterSummary:{waiting:1,running:0,total:1}})
 test.beforeEach(async({page,shim})=>{
@@ -406,4 +406,53 @@ test('reply attribution keeps one named shared avatar per reply at expanded and 
     await clickNav(page,'overview')
   }
   currentProvider='codex';await page.reload();await checkSources()
+})
+
+// 话题当骨架 3b/3c/行 的设计出图:只有设了 WECHAT_CC_DESIGN_SHOTS 才跑(mini 的浏览器道),CI 跳过。
+const SHOTS = process.env.WECHAT_CC_DESIGN_SHOTS
+test('出图 · 地方里的问题、话题行和「原来叫」', async ({ page, shimUrl }) => {
+  test.skip(!SHOTS, 'set WECHAT_CC_DESIGN_SHOTS=<dir> to capture design screenshots')
+  const question = { id: 3, text: '这是 1in8b 吗?', choices: [
+    { answer: 'yes_rename', label: '是,以后叫 lifelot' }, { answer: 'yes', label: '是,还叫 1in8b' },
+    { answer: 'no', label: '不是' }, { answer: 'later', label: '先不管' }] }
+  await routePlaces(page, [
+    askingPlace('backup', task.id),
+    placeItem('lifelot', { moving: false, status: 'done', question }),
+    placeItem('melu', { moving: false, status: 'done', formerly: 'melu-app' }),
+    placeItem('NateGu公司', { moving: false, status: 'done', opensTopic: 'backup', line: 'Stripe 真卡退款测试的手续费由公司承担' }),
+    placeItem('AI Meter', { moving: false, status: 'done', opensTopic: 'travel', line: '修好 Gemini 多账号' }),
+  ])
+  for (const width of [1280, 640]) {
+    await page.setViewportSize({ width, height: 820 })
+    await page.goto(shimUrl)
+    if (width === 1280) await expect(placeRow(page, 'lifelot').getByRole('group', { name: '这是 1in8b 吗?' })).toBeVisible()
+    await page.waitForTimeout(700)
+    await page.screenshot({ path: join(SHOTS!, `topics-places-${width}.png`) })
+  }
+})
+
+test('出图 · 话题详情里「合并过的」和「文件夹」', async ({ page, shimUrl }) => {
+  test.skip(!SHOTS, 'set WECHAT_CC_DESIGN_SHOTS=<dir> to capture design screenshots')
+  await page.route('**/v1/memory/topics/detail?*', r => r.fulfill({ json: {
+    topic: topic('backup'),
+    entries: [{ id: 'e1', line: '每周核验一次', body: '备份留在本地。', source: '主人', updatedTs: '2026-11-06T00:00:00Z', recalled: false, status: 'live' }],
+    matters: [], messages: [],
+    pages: { entries: { total: 1, nextCursor: null }, matters: { total: 0, nextCursor: null }, messages: { total: 0, nextCursor: null } },
+    revision: '2',
+    merges: [{ id: 7, title: '家里服务器', at: Date.parse('2026-12-20T08:00:00Z'), how: 'auto' }, { id: 5, title: 'NAS', at: Date.parse('2026-12-18T08:00:00Z'), how: 'owner' }],
+    folders: [{ root: '/Users/x/Documents/home-server', name: 'home-server' }, { root: '/Users/x/Documents/client/backup', name: 'backup' }, { root: '/Users/x/Documents/personal/backup', name: 'backup' }],
+  } }))
+  for (const width of [1440, 640]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto(shimUrl)
+    await clickNav(page, 'memory')
+    await page.locator('#memory-topics .conversation-topics').getByRole('button', { name: /^服务器(?:，|$)/ }).click()
+    const panel = page.locator('.conversation-topic-panel')
+    await panel.getByText('管理话题', { exact: true }).click()
+    await expect(panel.locator('[data-topic-merge]')).toHaveCount(2)
+    await expect(panel.locator('[data-topic-folder]')).toHaveCount(3)
+    await panel.locator('[data-topic-folder]').last().scrollIntoViewIfNeeded()
+    await page.waitForTimeout(700)
+    await page.screenshot({ path: join(SHOTS!, `topics-corrections-${width}.png`) })
+  }
 })
