@@ -425,6 +425,7 @@ test('出图 · 地方里的问题、话题行和「原来叫」', async ({ page
   for (const width of [1280, 640]) {
     await page.setViewportSize({ width, height: 820 })
     await page.goto(shimUrl)
+    await expect(page.locator('main.dashboard')).toBeVisible({ timeout: 10_000 })
     if (!(await page.locator('#dash-global-rail button[data-pane="memory"]').isVisible())) await page.locator('#desk-rail-toggle').click()
     if (width === 1280) await expect(placeRow(page, 'lifelot').getByRole('group', { name: '这是 1in8b 吗?' })).toBeVisible()
     await page.waitForTimeout(700)
@@ -447,6 +448,7 @@ test('出图 · 话题详情里「合并过的」和「文件夹」', async ({ p
     await page.setViewportSize({ width, height: 900 })
     await page.goto(shimUrl)
     // 窄窗口左栏收着:先展开(和主人在窄窗口里的路径一样)
+    await expect(page.locator('main.dashboard')).toBeVisible({ timeout: 10_000 })
     if (!(await page.locator('#dash-global-rail button[data-pane="memory"]').isVisible())) await page.locator('#desk-rail-toggle').click()
     await clickNav(page, 'memory')
     await page.locator('#memory-topics .conversation-topics').getByRole('button', { name: /^服务器(?:，|$)/ }).click()
