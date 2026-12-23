@@ -206,6 +206,13 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   font-size: 12.5px;
   line-height: 1.5;
 }
+/* 3c 问题在左栏里:跟那一行的说明对齐,问话独占一行,按钮从左排、不折字(左栏窄,宽版的名字列缩进会把按钮挤到右边)。 */
+[data-desk-wide] .place-question {
+  padding: 2px var(--th-space-l) var(--th-space-s) calc(var(--th-space-l) + 10px + 2 * var(--th-space-m));
+  gap: 6px;
+}
+[data-desk-wide] .place-question-text { flex-basis: 100%; }
+[data-desk-wide] .place-question button { min-height: 28px; padding: 0 10px; white-space: nowrap; }
 [data-desk-wide] .place-more { width: 28px; height: 28px; top: 3px; right: 2px; }
 [data-desk-wide] .place-actions { background: var(--th-desk-raised); border: 0; border-radius: 12px; box-shadow: var(--th-desk-shadow-raised); }
 
