@@ -56,3 +56,32 @@ fn windows_opens_a_visible_powershell_without_policy_bypass_or_shell_interpolati
     assert_eq!(args, vec!["-NoLogo", "-NoProfile", "-NoExit", "-Command", "Write-Host 'fixture $value'"]);
     assert!(!args.iter().any(|arg| arg.contains("Bypass") || arg.contains("Hidden")));
 }
+
+// 两次几乎同时的安装(并行测试就是这样)不能撞上同一个临时目录:macOS 的时钟只到微秒,
+// 光靠「进程号 + 纳秒」会重名,后一个直接 setup_temp_failed。
+#[cfg(unix)]
+#[test]
+fn simultaneous_launches_get_their_own_directories() {
+    let n = 32;
+    let gate = std::sync::Arc::new(std::sync::Barrier::new(n));
+    let dirs: Vec<Result<std::path::PathBuf, String>> = (0..n)
+        .map(|_| {
+            let gate = gate.clone();
+            std::thread::spawn(move || {
+                let mut dir = None;
+                gate.wait();
+                launch_macos_script("fixture", |_, args| {
+                    dir = Some(std::path::PathBuf::from(&args[2]).parent().unwrap().to_path_buf());
+                    Ok(())
+                })
+                .map(|_| dir.unwrap())
+            })
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|t| t.join().unwrap())
+        .collect();
+    for d in dirs.iter().flatten() { let _ = std::fs::remove_dir_all(d); }
+    let failed: Vec<_> = dirs.iter().filter_map(|d| d.as_ref().err()).collect();
+    assert!(failed.is_empty(), "{} of {n} launches failed: {failed:?}", failed.len());
+}
