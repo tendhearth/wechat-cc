@@ -125,21 +125,30 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
     const merges=Array.isArray(detail.merges)?detail.merges:[]
     if(merges.length){
       const box=document.createElement('section'),head=document.createElement('h3');head.textContent='合并过的';box.append(head)
-      for(const m of merges){const line=document.createElement('p');line.dataset.topicMerge=String(m.id);line.append(document.createTextNode(`${m.title} · ${formatRelativeTime(new Date(m.at).toISOString())} `),button('拆开',()=>{void editTopic('unmerge',{id:m.id})}));box.append(line)}
+      for(const m of merges){const line=manageRow(`${m.title} · ${formatRelativeTime(new Date(m.at).toISOString())}`);line.dataset.topicMerge=String(m.id);line.append(button('拆开',()=>{void editTopic('unmerge',{id:m.id})}));box.append(line)}
       controls.append(box)
     }
     const folders=Array.isArray(detail.folders)?detail.folders:[]
     if(folders.length){
       const box=document.createElement('section'),head=document.createElement('h3');head.textContent='文件夹';box.append(head)
       for(const f of folders){
-        const line=document.createElement('p');line.dataset.topicFolder=f.root;line.title=f.root
+        const line=manageRow(folderLabel(f,folders));line.dataset.topicFolder=f.root;line.title=f.root
         const to=topicPicker('挪到哪个话题',others)
-        line.append(document.createTextNode(`${f.name} `),to,button('挪过去',()=>{if(to.value)void editTopic('moveFolder',{id:selected,root:f.root,to:to.value})}));box.append(line)
+        line.append(to,button('挪过去',()=>{if(to.value)void editTopic('moveFolder',{id:selected,root:f.root,to:to.value})}));box.append(line)
       }
       controls.append(box)
     }
     const confirm=document.createElement('details'),label=document.createElement('summary'),question=document.createElement('p');label.textContent='删话题';question.textContent='删除这个话题和记下的内容？';confirm.append(label,question,button('确认删除',()=>{void editTopic('delete',{id:selected})}));controls.append(confirm)
     return controls
+  }
+  /** 管理话题里的一行:名字在前(放不下就省略),后面跟着这一行的操作。 */
+  function manageRow(/** @type {string} */ text) {
+    const line=document.createElement('p'),name=document.createElement('span');line.className='topic-row';name.className='topic-row-name';name.textContent=text;line.append(name);return line
+  }
+  /** 同名的文件夹带上上一级(client/app),分得清是哪个(和手机一样)。 */
+  function folderLabel(/** @type {{root:string,name:string}} */ f, /** @type {Array<{root:string,name:string}>} */ all) {
+    if(all.filter(x=>x.name===f.name).length<2)return f.name
+    return f.root.split(/[\\/]/).filter(Boolean).slice(-2).join('/')||f.name
   }
   /** 别的话题的下拉(并到… / 挪到…共用):第一项是空的「选择话题」。 */
   function topicPicker(/** @type {string} */ aria, /** @type {Promise<Array<{id:string,title:string}>|null>} */ others) {
