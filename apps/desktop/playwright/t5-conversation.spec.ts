@@ -417,14 +417,15 @@ test('出图 · 地方里的问题、话题行和「原来叫」', async ({ page
     { answer: 'no', label: '不是' }, { answer: 'later', label: '先不管' }] }
   await routePlaces(page, [
     askingPlace('backup', task.id),
-    placeItem('lifelot', { moving: false, status: 'done', question }),
-    placeItem('melu', { moving: false, status: 'done', formerly: 'melu-app' }),
-    placeItem('NateGu公司', { moving: false, status: 'done', opensTopic: 'backup', line: 'Stripe 真卡退款测试的手续费由公司承担' }),
-    placeItem('AI Meter', { moving: false, status: 'done', opensTopic: 'travel', line: '修好 Gemini 多账号' }),
+    placeItem('lifelot', { moving: false, status: 'done', question, updatedAt: Date.now() - 3_600_000 }),
+    placeItem('melu', { moving: false, status: 'done', formerly: 'melu-app', updatedAt: Date.now() - 3_600_000 }),
+    placeItem('NateGu公司', { moving: false, status: 'done', opensTopic: 'backup', line: 'Stripe 真卡退款测试的手续费由公司承担', updatedAt: Date.now() - 7_200_000 }),
+    placeItem('AI Meter', { moving: false, status: 'done', opensTopic: 'travel', line: '修好 Gemini 多账号', updatedAt: Date.now() - 86_400_000 }),
   ])
   for (const width of [1280, 640]) {
     await page.setViewportSize({ width, height: 820 })
     await page.goto(shimUrl)
+    if (!(await page.locator('#dash-global-rail button[data-pane="memory"]').isVisible())) await page.locator('#desk-rail-toggle').click()
     if (width === 1280) await expect(placeRow(page, 'lifelot').getByRole('group', { name: '这是 1in8b 吗?' })).toBeVisible()
     await page.waitForTimeout(700)
     await page.screenshot({ path: join(SHOTS!, `topics-places-${width}.png`) })
@@ -445,6 +446,8 @@ test('出图 · 话题详情里「合并过的」和「文件夹」', async ({ p
   for (const width of [1440, 640]) {
     await page.setViewportSize({ width, height: 900 })
     await page.goto(shimUrl)
+    // 窄窗口左栏收着:先展开(和主人在窄窗口里的路径一样)
+    if (!(await page.locator('#dash-global-rail button[data-pane="memory"]').isVisible())) await page.locator('#desk-rail-toggle').click()
     await clickNav(page, 'memory')
     await page.locator('#memory-topics .conversation-topics').getByRole('button', { name: /^服务器(?:，|$)/ }).click()
     const panel = page.locator('.conversation-topic-panel')
