@@ -300,6 +300,7 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     async roster(_signal) { return api.roster.get() },
     places,
     async placeSeen(key) { await api.places.seen({ body: { key } }) },
+    async placeAnswer(id, answer) { await api.places.answer({ body: { id, answer } }) },
     async topics(p) { return api.topics.list({ query: p }) },
     async topicDetail(p) { return api.topics.detail({ query: p }) },
     async topicEdit(action, input) { await api.topics[action]({ body: input as never }) },

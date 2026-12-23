@@ -18,6 +18,8 @@ export interface PlacesReader {
   hide(key: string, hidden: boolean): boolean
   /** 主人看了这一行:之后那一句先说从这以后变了什么(「坐回来」)。 */
   seen(key: string, desktop?: boolean): boolean
+  /** 3c:主人回答那一行上的问题;问题不在 / 答过 ⇒ false。 */
+  answer?(id: number, answer: 'yes' | 'yes_rename' | 'no' | 'later'): boolean
 }
 
 export type PlaceMapPromptReader = Pick<PlacesReader, 'placeMapEnabled' | 'placedItems'>

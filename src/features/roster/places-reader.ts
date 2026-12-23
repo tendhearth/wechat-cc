@@ -16,14 +16,15 @@ import { buildPlaces } from '../../domain/places'
 import { framedTooLargeFor } from '../../domain/matters/phone-scope'
 import { gatherRoster, type RosterGathered, type RosterReaderDeps } from './reader'
 import type { PlacesStore } from '../../adapters/store/places-store'
-import type { PlaceMerges, PlaceMergeT } from '../../adapters/store/place-merges'
-import { TOPIC_ROOT, topicRoot, type FolderTopics } from '../../adapters/store/folder-topics'
+import { makePlaceMerges, type PlaceMerges, type PlaceMergeT } from '../../adapters/store/place-merges'
+import { makeFolderTopics, TOPIC_ROOT, topicRoot, type FolderTopics } from '../../adapters/store/folder-topics'
 import { existsSync } from 'node:fs'
 import type { PlacesReader } from '../../ports/places'
 import { makePlaceOutlines, type PlaceOutlineDeps } from './place-outline'
 import { readOutlineInput } from './place-outline-input'
 import type { SessionRecaps } from './session-recap'
 import { claudeProjectSlug, localRootOf, makeProjectRoot, makeRepoOf, SCRATCH_PREFIX } from './project-root'
+import { attachQuestions, answerPlaceQuestion, type PlaceAsksDeps } from './place-questions-view'
 
 export const PLACES_WINDOW_MS = 30 * 24 * 3_600_000
 
@@ -47,6 +48,8 @@ export interface PlacesReaderDeps {
   onMerged?: (merged: PlaceMergeT[]) => void
   /** 文件夹挂在哪个话题上(v133);有就按话题归行。 */
   folderTopics?: Pick<FolderTopics, 'list'>
+  /** 3c:拿不准的归属挂到行上问一下、「原来叫」灰字;回答也走这里。 */
+  asks?: PlaceAsksDeps
 }
 
 
@@ -297,6 +300,7 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
           place.waiting = { ...waiting, ...operation }
         }
       }
+      if (deps.asks) attachQuestions(places, deps.asks, placeKey)
       const data = { places, hidden, ...(placeMapEnabled() ? { labs: { placeMap: true as const } } : {}) }
       // Count the ETag's fixed-length body field and the phone tunnel's escaping.
       if (frameBudget !== undefined && withOperations.length
@@ -305,6 +309,11 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
       }
       const version = createHash('sha256').update(JSON.stringify(data)).digest('hex').slice(0, 16)
       return { ...data, version }
+    },
+    answer(id, answer) {
+      if (!deps.asks) return false
+      const folderTopics = makeFolderTopics(deps.asks.db)
+      return answerPlaceQuestion({ ...deps.asks, folderTopics, merges: makePlaceMerges(deps.asks.db, placeKey) }, id, answer)
     },
     placeMapEnabled,
     setPlaceMap(enabled) {

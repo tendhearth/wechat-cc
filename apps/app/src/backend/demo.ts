@@ -353,6 +353,7 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
       return { version: 'demo-places:1', places, ...(goalFixture.enabled() ? {standingGoals:true as const} : {}) }
     },
     async placeSeen() {},
+    async placeAnswer() {},
     async topics(p) { return topicsList(p) },
     async topicDetail(p) {
       const into = topicMerged.get(p.id)

@@ -29,7 +29,11 @@ type JobsActionT = 'pause' | 'resume' | 'remove'
 
 export const PHONE_CALLS = {
   roster: { get: call('GET /v1/roster') },
-  places: { get: call('GET /v1/places'), seen: call('POST /v1/places/seen', { body: t<{ key: string }>() }) },
+  places: {
+    get: call('GET /v1/places'),
+    seen: call('POST /v1/places/seen', { body: t<{ key: string }>() }),
+    answer: call('POST /v1/places/answer', { body: t<{ id: number; answer: 'yes' | 'yes_rename' | 'no' | 'later' }>() }),
+  },
   goals: {
     list: call('GET /v1/standing-goals', { query: t<{ cursor?: number; state?: 'decision' }>() }),
     read: call('GET /v1/standing-goal', { query: t<{ matterId?: string; id?: number; requestId?: string }>() }),

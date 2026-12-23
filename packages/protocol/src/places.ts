@@ -49,6 +49,16 @@ export type SessionRecapT = z.infer<typeof SessionRecap>
 export const RecapSettingsRequest = z.object({ recap: z.boolean() }).strict()
 export const RecapSettingsResponse = RecapSettingsRequest.extend({ ok: z.literal(true) })
 
+/** 话题当骨架 3c:拿不准的归属在那一行上问主人一下。文案和选项由服务端给,两端照着画。 */
+export const PlaceAnswer = z.enum(['yes', 'yes_rename', 'no', 'later'])
+export const PlaceQuestion = z.object({
+  id: z.number().int().positive(),
+  /** 「这是 1in8b 吗?」/「改叫 lifelot 吗?」 */
+  text: z.string(),
+  choices: z.array(z.object({ answer: PlaceAnswer, label: z.string() })).min(1).max(4),
+})
+export type PlaceQuestionT = z.infer<typeof PlaceQuestion>
+
 export const Place = z.object({
   /** "p:<16 位 hex>",由项目根目录算出,三端拿它当行的稳定身份。 */
   key: z.string(),
@@ -71,6 +81,10 @@ export const Place = z.object({
   matterIds: z.array(z.string()),
   messageIds: z.array(z.string()),
   sessionIds: z.array(z.string()),
+  /** 3c:拿不准的归属,问一下(整份列表一次最多一行有)。 */
+  question: PlaceQuestion.optional(),
+  /** 3c:话题 30 天内改过名 ⇒ 原来的名字(正面那一行下面灰字「原来叫 X」)。 */
+  formerly: z.string().optional(),
   sessions: z.array(z.object({
     sessionId: z.string(),
     matterId: z.string().optional(),
@@ -100,6 +114,7 @@ export const PlaceMoveRequest = z.object({ key: z.string().regex(/^p:[a-f0-9]{16
 export const PlaceHideRequest = z.object({ key: z.string().regex(/^p:[a-f0-9]{16}$/), hidden: z.boolean() }).strict()
 export const PlaceSeenRequest = z.object({ key: z.string().regex(/^p:[a-f0-9]{16}$/) }).strict()
 export const PlaceWriteResponse = z.object({ ok: z.literal(true) })
+export const PlaceAnswerRequest = z.object({ id: z.number().int().positive(), answer: PlaceAnswer }).strict()
 
 export const PlaceMapBranch = z.enum(['open','active','decided','done','noted'])
 export type PlaceMapBranchT = z.infer<typeof PlaceMapBranch>

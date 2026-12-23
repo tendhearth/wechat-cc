@@ -19,7 +19,7 @@ import type { Db } from './db'
 import { readableTopicMetadata, allowedTopicEntryIds, restrictedTopicIds, topicMatterAccess, localTopicContext } from './topic-provenance'
 import { hintWrite } from './write-hints'
 import { redactIdentifiers } from './redact-identifiers'
-import { snapshotMerge, recordMerge, type TopicMergeHow } from './topic-merges'
+import { snapshotMerge, recordMerge, recordRename, type TopicMergeHow } from './topic-merges'
 
 export type Facet = 'task' | 'knowledge' | 'life'
 export type ThreadStatus = 'active' | 'dormant' | 'done'
@@ -412,6 +412,7 @@ export function makeThreadsStore(db: Db, opts?: { filterSources?: boolean; allow
         if(newTitle&&newTitle!==target.title){
           const aliases=[...new Set([...safeJsonArray<string>(db.query<{aliases:string},[string]>('SELECT aliases FROM threads WHERE id=?').get(into)!.aliases),target.title])].filter(a=>a!==newTitle)
           db.query('UPDATE threads SET title=?, aliases=? WHERE id=?').run(newTitle,JSON.stringify(aliases),into)
+          recordRename(db,into,target.title,newTitle,opts?.now??Date.now())
           snap.newTitle=newTitle
         }
         recordMerge(db,owner,snap,opts?.how??'owner',opts?.reason??'',opts?.now??Date.now())
@@ -448,11 +449,15 @@ export function makeThreadsStore(db: Db, opts?: { filterSources?: boolean; allow
 
       if (setClauses.length === 0) return
       values.push(id)
+      // 改名记一笔(正面那一行下面「原来叫 X」用)
+      const before = partial.title !== undefined ? db.query<{ title: string }, [string]>('SELECT title FROM threads WHERE id = ?').get(id)?.title : undefined
 
       // Cast to any[] to satisfy bun:sqlite's overloaded run() — the actual
       // values are all SQLQueryBindings-compatible (string | number | null).
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       db.query(`UPDATE threads SET ${setClauses.join(', ')} WHERE id = ?`).run(...(values as any[]))
+      // 改成了才记(改的那一刻私人话题不记,见 recordRename)
+      if (before !== undefined && before !== partial.title) recordRename(db, id, before, String(partial.title))
       changed(id)
     },
 

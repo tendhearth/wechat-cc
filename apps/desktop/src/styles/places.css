@@ -54,6 +54,12 @@
 .place-ask .place-allow { border-color:var(--th-accent); background:var(--th-accent); color:var(--th-on-accent); }
 .place-ask button[disabled] { opacity:var(--th-button-disabled-opacity); cursor:default; }
 .place-ask small { color:var(--th-ink-soft); font-size:var(--th-size-small); }
+/* 3c:拿不准的归属在行下面问一句;改过名的话题行下面灰字「原来叫」。 */
+.place-question-text { color:var(--th-ink); font-size:var(--th-size-small); }
+.place-formerly {
+  margin:0; padding:0 var(--th-space-l) var(--th-space-s) calc(var(--th-space-l) + 10px + 2 * var(--th-space-m));
+  color:var(--th-ink-soft); font-size:var(--th-size-small);
+}
 .places-empty, .places-stale { margin:0; padding:var(--th-space-m) var(--th-space-l); color:var(--th-ink-soft); font-size:var(--th-size-small); }
 .places-stale { border-bottom:1px solid var(--th-hair); }
 /* 详情侧栏只在打开一件事时出现。 */
