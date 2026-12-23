@@ -112,6 +112,7 @@ describe('citty migrated commands', () => {
       'social',
       'speech',
       'status',
+      'topics',
       'update',
     ])
   })
