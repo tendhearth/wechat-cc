@@ -311,6 +311,17 @@ describe('话题详情里改错', () => {
     expect([...document.querySelectorAll('[data-topic-folder] select')].map(s=>(s as HTMLSelectElement).options.length)).toEqual([2,2])
   })
 
+  it('同名的文件夹带上上一级(client/backup),分得清是哪个;合并和文件夹各是一行',async()=>{
+    setup(async(method:string,path:string)=>{
+      if(path.includes('/subscribe/'))return new Promise(()=>{})
+      if(path.includes('/detail'))return {topic:topic('a'),entries:[],matters:[],messages:[],pages:{},merges:[{id:7,title:'家里服务器',at:Date.now()-86400000,how:'auto'}],folders:[{root:'/w/client/backup',name:'backup'},{root:'/w/personal/backup',name:'backup'},{root:'/w/home-server',name:'home-server'}]}
+      return {topics:[topic('a'),topic('b')],revision:'1'}
+    }); await openTopic(); await settle()
+    expect([...document.querySelectorAll('[data-topic-folder] .topic-row-name')].map(n=>n.textContent)).toEqual(['client/backup','personal/backup','home-server'])
+    expect(document.querySelector('[data-topic-merge] .topic-row-name')?.textContent).toMatch(/^家里服务器 · /)
+    expect(document.querySelectorAll('.conversation-topic-panel .topic-row')).toHaveLength(4)
+  })
+
   it('挪到私人话题时说为什么',async()=>{
     setup(async(method:string,path:string)=>{
       if(path.includes('/subscribe/'))return new Promise(()=>{})
