@@ -25,7 +25,10 @@ function ms(v: unknown): number | null {
   return Number.isFinite(t) && t > Date.UTC(2000, 0, 1) ? t : null
 }
 
-/** 工作目录里第一个真实的(跳过临时目录);尾巴上的 / 或 \ 去掉(根目录留着)。 */
+/** CC 自己(或别的 app)起 agy 时工作目录在 .app 包里:那不是项目。 */
+const inAppBundle = (p: string) => /\.app[/\\]Contents(?:[/\\]|$)/i.test(p)
+
+/** 工作目录里第一个真实的(跳过临时目录和 .app 包里的);尾巴上的 / 或 \ 去掉(根目录留着)。 */
 function workspace(v: string): string | null {
   let uris: unknown
   try { uris = JSON.parse(v) } catch { return null }
@@ -35,7 +38,7 @@ function workspace(v: string): string | null {
     let path: string
     try { path = fileURLToPath(u) } catch { continue }
     path = path.replace(/(?<=[^/\\:])[/\\]+$/, '')
-    if (path && !temporary(path)) return path
+    if (path && !temporary(path) && !inAppBundle(path)) return path
   }
   return null
 }

@@ -133,6 +133,11 @@ describe('评审修正', () => {
     expect(readAgyConversations(a.path, NOW)).toMatchObject([{ id: 'multi', cwd: '/Users/x/app' }])
   })
 
+  it('工作目录在某个 .app 包里(CC 自己起的 agy)⇒ 不算,地方里不会多出一行「MacOS」', () => {
+    const a = agyDb([{ id: 'bundle', ws: ['file:///Applications/Tendhearth%20CC.app/Contents/MacOS'] }, { id: 'real', ws: ['file:///Users/x/app'] }])
+    expect(readAgyConversations(a.path, NOW).map(c => c.id)).toEqual(['real'])
+  })
+
   it('那一句是空的(只发了图片)⇒ 记一轮,下一分钟 agy 回了话也不再开轮', () => {
     const a = agyDb([{ id: 'c1', preview: '' }])
     const h = hand(a.path)
