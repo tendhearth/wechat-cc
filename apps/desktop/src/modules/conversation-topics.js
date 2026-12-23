@@ -105,35 +105,66 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
       await readDetail(id)
     } catch (error) { if (alive && generation === ticket) { if (/401|403|404|unauthorized|forbidden/.test(String(error))) { topics = []; detail = null; close(); drawRow() } else { stale = true; drawDetail() } } }
   }
-  async function editTopic(/** @type {'rename'|'merge'|'delete'|'wrong'} */ action, /** @type {any} */ body) {
+  /** 拆不开 / 挪不了时给主人看的一句(其余照旧「结果待核对」)。 */
+  const WHY = /** @type {Record<string,string>} */ ({later_merge:'后来又合过一次，先拆开后来那次。',into_gone:'这个话题已经不在了。',from_exists:'那个话题已经回来了。',undone:'这次已经拆开了。',private_topic:'那是私人话题，文件夹挂不上去。'})
+  async function editTopic(/** @type {'rename'|'merge'|'delete'|'wrong'|'unmerge'|'moveFolder'} */ action, /** @type {any} */ body) {
     if(stale||editing)return
     const id=selected
     editing=true
     try { await v1(call,V1.topics[action],{body}); if(!alive||selected!==id)return;if(action==='delete'||action==='merge')close();await refresh() }
-    catch { if(alive&&selected===id){const note=document.createElement('p');note.role='status';note.textContent='结果待核对，请刷新查看。';panel.append(note)} }
+    catch(error) { if(alive&&selected===id){const why=Object.keys(WHY).find(k=>String(error).includes(k));for(const old of panel.querySelectorAll('p[role="status"]'))old.remove();const note=document.createElement('p');note.role='status';note.textContent=(why&&WHY[why])||'结果待核对，请刷新查看。';panel.append(note)} }
     finally {editing=false}
   }
-  function management() {
-    const controls=document.createElement('details'),summary=document.createElement('summary');summary.textContent='管理话题';controls.append(summary)
+  function management(/** @type {boolean} */ open=false) {
+    const controls=document.createElement('details'),summary=document.createElement('summary');summary.textContent='管理话题';controls.dataset.topicManage='';controls.open=open;controls.append(summary)
     const name=document.createElement('input');name.value=detail.topic.title;name.maxLength=120;name.ariaLabel='话题名称'
     controls.append(name,button('改名',()=>{if(!name.value.trim()){name.focus();return};void editTopic('rename',{id:selected,title:name.value.trim()})}))
-    const target=document.createElement('select');target.ariaLabel='并到哪个话题'
+    const others=otherTopics()
+    const target=topicPicker('并到哪个话题',others)
+    controls.append(target,button('并到…',()=>{if(target.value)void editTopic('merge',{id:selected,into:target.value})}))
+    const merges=Array.isArray(detail.merges)?detail.merges:[]
+    if(merges.length){
+      const box=document.createElement('section'),head=document.createElement('h3');head.textContent='合并过的';box.append(head)
+      for(const m of merges){const line=document.createElement('p');line.dataset.topicMerge=String(m.id);line.append(document.createTextNode(`${m.title} · ${formatRelativeTime(new Date(m.at).toISOString())} `),button('拆开',()=>{void editTopic('unmerge',{id:m.id})}));box.append(line)}
+      controls.append(box)
+    }
+    const folders=Array.isArray(detail.folders)?detail.folders:[]
+    if(folders.length){
+      const box=document.createElement('section'),head=document.createElement('h3');head.textContent='文件夹';box.append(head)
+      for(const f of folders){
+        const line=document.createElement('p');line.dataset.topicFolder=f.root;line.title=f.root
+        const to=topicPicker('挪到哪个话题',others)
+        line.append(document.createTextNode(`${f.name} `),to,button('挪过去',()=>{if(to.value)void editTopic('moveFolder',{id:selected,root:f.root,to:to.value})}));box.append(line)
+      }
+      controls.append(box)
+    }
+    const confirm=document.createElement('details'),label=document.createElement('summary'),question=document.createElement('p');label.textContent='删话题';question.textContent='删除这个话题和记下的内容？';confirm.append(label,question,button('确认删除',()=>{void editTopic('delete',{id:selected})}));controls.append(confirm)
+    return controls
+  }
+  /** 别的话题的下拉(并到… / 挪到…共用):第一项是空的「选择话题」。 */
+  function topicPicker(/** @type {string} */ aria, /** @type {Promise<Array<{id:string,title:string}>|null>} */ others) {
+    const target=document.createElement('select');target.ariaLabel=aria
     const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='选择话题';target.append(placeholder)
+    void others.then(list=>{if(!list||!target.isConnected)return;for(const t of list){const option=document.createElement('option');option.value=t.id;option.textContent=t.title;target.append(option)}},()=>{target.disabled=true})
+    return target
+  }
+  /** 别的话题(全部翻完),一份给这次画出来的所有下拉;画完前换了话题 ⇒ null。 */
+  function otherTopics() {
     const current=selected
-    void (async()=>{
+    return (async()=>{
+      /** @type {Array<{id:string,title:string}>} */
+      const out=[]
       /** @type {string|undefined} */
       let nextCursor=undefined
       do {
         /** @type {any} */
         const page=await v1(call,V1.topics.list,{query:{view:'all',limit:50,cursor:nextCursor}})
-        if(!alive||current!==selected||!target.isConnected)return
-        for(const t of page.topics)if(t.id!==current){const option=document.createElement('option');option.value=t.id;option.textContent=t.title;target.append(option)}
+        if(!alive||current!==selected)return null
+        for(const t of page.topics)if(t.id!==current)out.push({id:t.id,title:t.title})
         nextCursor=page.nextCursor??undefined
       }while(nextCursor)
-    })().catch(()=>{target.disabled=true})
-    controls.append(target,button('并到…',()=>{if(target.value)void editTopic('merge',{id:selected,into:target.value})}))
-    const confirm=document.createElement('details'),label=document.createElement('summary'),question=document.createElement('p');label.textContent='删话题';question.textContent='删除这个话题和记下的内容？';confirm.append(label,question,button('确认删除',()=>{void editTopic('delete',{id:selected})}));controls.append(confirm)
-    return controls
+      return out
+    })()
   }
   function drawDetail() {
     if (!selected) return
@@ -141,6 +172,9 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
     const previous=panel.contains(document.activeElement)?/** @type {HTMLElement|null} */(document.activeElement):null
     const focusKey=previous?.dataset.topicFocusKey
     const expanded=new Set([...panel.querySelectorAll('details[data-entry-id][open]')].map(el=>el.getAttribute('data-entry-id')))
+    // 同一个话题重画时「管理话题」开着就还开着(连着拆两条、挪两个文件夹不用每次再点开)
+    const manageOpen=panel.dataset.topicFor===selected&&!!panel.querySelector('details[data-topic-manage][open]')
+    panel.dataset.topicFor=selected
     const restore=()=>{panel.scrollTop=top;if(previous){const target=focusKey?panel.querySelector(`[data-topic-focus-key="${CSS.escape(focusKey)}"]`):panel;(target instanceof HTMLElement?target:panel).focus({preventScroll:true})}}
     panel.replaceChildren(button('收起', close))
     const h = document.createElement('h2'); h.id = 'conversation-topic-title'; panel.setAttribute('aria-labelledby',h.id); h.textContent = detail?.topic?.title ?? topics.find(t => t.id === selected)?.title ?? '话题'; panel.append(h)
@@ -183,7 +217,7 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
       if (page?.nextCursor) panel.append(button(`更多${title}（${page.total}）`, () => { void more(key,page.nextCursor) }))
     }
     if (!count) panel.append(document.createTextNode('还没有记下内容'))
-    if(!stale)panel.append(management())
+    if(!stale)panel.append(management(manageOpen))
     panel.append(button('记忆管理与纠错', manage));restore()
   }
   async function more(/** @type {string} */ section, /** @type {string} */ nextCursor) {

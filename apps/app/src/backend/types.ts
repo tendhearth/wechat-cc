@@ -83,6 +83,7 @@ export type BackendCode = 'stale' | 'busy' | 'offline' | 'revoked' | 'timeout' |
   | 'goal_version_conflict' | 'goal_decision_stale' | 'goal_state_conflict' | 'goal_request_conflict' | 'standing_goals_off' | 'goal_project_required'
   | 'checkup_invalid' | 'checkup_rate_limited'
   | 'parallel_not_ready'
+  | 'topic_later_merge' | 'topic_gone' | 'topic_private'
   | 'parallel_snapshot_changed'
   | 'worktree_not_git' | 'worktree_dirty' | 'worktree_uncommitted' | 'merge_manual' | 'project_busy' | 'worktree_branch_missing' | 'worktree_base_missing'
   | 'input_stale' | 'input_conflict'
@@ -128,6 +129,10 @@ export interface Backend {
   topics(p: { view?: 'recent' | 'all'; limit?: number; cursor?: string }): Promise<TopicsListT>
   topicDetail(p: { id: string; section?: 'entries' | 'matters' | 'messages'; cursor?: string; limit?: number }): Promise<TopicDetailT>
   topicEdit(action: 'rename' | 'merge' | 'delete' | 'wrong', input: { id: string; title?: string; into?: string }): Promise<void>
+  /** 拆开并进这个话题的一次合并(号来自详情的 merges)。 */
+  topicUnmerge(id: number): Promise<void>
+  /** 把挂在话题 id 上的文件夹 root 挪到话题 to。 */
+  topicMoveFolder(input: { id: string; root: string; to: string }): Promise<void>
   topicOpen(id: string, requestId: string): Promise<TopicOpenT>
   matterHistory(lang: Lang): Promise<MatterT[]>
   matters(lang: Lang): Promise<MatterT[]>
