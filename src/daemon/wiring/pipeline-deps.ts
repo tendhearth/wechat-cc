@@ -590,7 +590,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
   // 「一件事」的活动时间(spec 2026-10-01 §3):微信入站与工作台事件节流地推 updated_at。随 daemon 常驻。
   const matterActivity = opts.matters ? makeMatterActivity({ touch: id => opts.matters!.touch(id), log: (tag, line) => log(tag, line) }) : null
   // 回调里只记一笔(note 不同步写库,见 matter-activity.ts 头注释)。stop 退订 + 清定时器,main.ts 登记进 shutdown。
-  const stopMatterActivity = wireMatterActivity(matterActivity, opts.workbench?.changes)
+  const stopMatterActivity = wireMatterActivity(matterActivity, opts.workbench?.changes, id => opts.matters?.get(id)?.kind === 'terminal')
   // App 里跟 CC 说一句(重构第二批步 6c,wire-converse.ts):提到「一件事」与手机对话之前,两处直接拿它,不再靠「在下面才定义」的捕获。
   const companionConverse = wireCompanionConverse({
     stateDir, boot, careLedger, replySinks, messagesStore, ilink, log,
