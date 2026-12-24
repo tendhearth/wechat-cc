@@ -117,6 +117,8 @@ if (nonImport.length) {
 const marked = repositorySourcePaths(lines(git(['grep', '-l', '@repo-guard', '--', 'src/**/*.test.ts']).stdout))
 await step('测试 · 守卫', 'bun', ['--bun', 'vitest', 'run', 'scripts/', 'guard.test', 'no-bun-globals', ...marked])
 await step('真实形状沙盒', 'bun', ['run', 'test:sandbox'])
+// 加了 daemon 模块却没更新关机顺序:一周里三个 PR 到 CI 才红(2026-12-15~22),本机几秒就能知道。
+await step('测试 · 关机顺序', 'bun', ['--bun', 'vitest', 'run', '-c', 'vitest.e2e.config.ts', 'src/daemon/__e2e__/shutdown-order.e2e.test.ts'])
 if (touched('apps/app/', 'packages/design-tokens/', 'packages/protocol/')) await step('App 单测', 'bun', ['run', 'test'], 'apps/app')
 if (touched('apps/relay/', 'packages/protocol/')) await step('中继单测', 'bun', ['run', 'test'], 'apps/relay')
 if (touched('apps/account/', 'packages/protocol/')) await step('账号服务单测', 'bun', ['run', 'test'], 'apps/account')
