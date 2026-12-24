@@ -37,12 +37,16 @@ const ask = (command: string) => ({
     onResponse: (r: { result?: unknown }) => { decisions.set(command, (r.result as { decision?: unknown } | undefined)?.decision) },
   }],
 })
+const REPLIES: Record<string, string> = {
+  微信说的第一句: '微信这句我收到了。',
+  桌面说的第一句: '桌面这句我收到了。',
+  手机说的第一句: '手机这句我收到了。',
+  重启以后的一句: '重启以后我还在。',
+}
+// 新会话开头会带上之前的对话 ⇒ 认最后出现的那一句,才是主人刚说的。
 const claudeScript: FakeSdkScript = { async onDispatch(text) {
-  if (text.includes('桌面说的第一句')) return { toolCalls: [], finalText: '桌面这句我收到了。' }
-  if (text.includes('微信说的第一句')) return { toolCalls: [], finalText: '微信这句我收到了。' }
-  if (text.includes('手机说的第一句')) return { toolCalls: [], finalText: '手机这句我收到了。' }
-  if (text.includes('重启以后的一句')) return { toolCalls: [], finalText: '重启以后我还在。' }
-  return { toolCalls: [], finalText: '好的。' }
+  const last = Object.keys(REPLIES).filter(said => text.includes(said)).sort((a, b) => text.lastIndexOf(b) - text.lastIndexOf(a))[0]
+  return { toolCalls: [], finalText: last ? REPLIES[last]! : '好的。' }
 } }
 const codexScript: FakeSdkScript = { async onDispatch(text) {
   if (text.includes('清掉旧产物')) return ask('rm -rf dist')
