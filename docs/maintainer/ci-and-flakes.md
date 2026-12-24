@@ -4,13 +4,13 @@
 
 `.github/workflows/ci.yml` 在 push 到 `master` / `dev`,以及所有 PR 上跑。自改流水线推 `self/<id>` 时开一个进 `dev` 的 PR,它「CI 绿才进 dev」的闸门架在那个 PR 的 CI 上(2026-10-23 起;以前是 `self/**` 的推送单跑,两处都列会让同一提交跑两遍)。
 
-- **build · ${{ matrix.os }}** —— 合并门只有 `ubuntu-latest`,全量三平台(`fail-fast: false`,一条红不该让另外两条看不见)。每平台:`bun run typecheck` → `bun run depcheck` → 编译 `cli.ts` / `docs.ts` / `setup.ts` → 编译版 sidecar smoke → 单测 → 真实形状沙盒。单测那一步,合并门跑 `bun run test:gate`(守卫 + 高风险,名单在 `scripts/gate-tests.ts`),全量跑 `bun run test`。
+- **build · ${{ matrix.os }}** —— 合并门只有 `ubuntu-latest`,全量三平台(`fail-fast: false`,一条红不该让另外两条看不见)。每平台:`bun run typecheck` → `bun run depcheck` → 编译 `cli.ts` / `docs.ts` / `setup.ts` → 编译版 sidecar smoke → 单测(全量里再加真实形状沙盒;合并门里沙盒是单独的作业 **sandbox**,并行跑)。单测那一步,合并门跑 `bun run test:gate`(守卫 + 高风险,名单在 `scripts/gate-tests.ts`),全量跑 `bun run test`。
 - **node · core suite** —— 只在全量里跑。`npm run test:node`,同一套源码在 node 下再跑一遍:`bun:sqlite` 的 URI 打开方式、`bun:test` 的 import,在 Mac 上看着好好的,换个运行时就炸。本地复现就是 `npm run test:node`。
 - **ci · gate** —— 汇总:上面每个作业的结果不是 `success` 就得是 `skipped`,别的一律红(2026-12-14 起只认这两个词)。dev 的规则集只要求这一条(不直接要求 `build · <os>`:矩阵作业被跳过时只报一条名字没展开的检查,只改文档的 PR 会永远等着)。原来的写法是「有 `failure` 或 `cancelled` 就红」,2026-12-14 合并队列里 `build · macos-latest` 等了 15 分钟没有机器接单,矩阵报上来的结果是 `abandoned`(GitHub 文档里没有这个词),它不认识就放行了:#1223 进 `dev` 时队列里那条 macOS 构建其实没跑(之后 `dev` 推送那一轮补跑是绿的)。现在这种情形 gate 会红,PR 被队列踢出来,`ci land` 会查这一轮有没有作业没人接单。
 - **changes · paths** —— 一个只算一件事的小作业(`dorny/paths-filter`):这一推里 `apps/desktop/**` 动没动过。
 - **pr · 主线不许删 + 新功能要接进主线** —— 只在 PR 上跑:合并门里的测试变少/变松要在描述里写理由;feat 的 PR 没动端到端的,描述里要有 `## 主线`。规矩和判法见 [verify.md](verify.md#主线不许删新功能要接进主线)。
 - **e2e**(vitest e2e 配置,起真 daemon)每一轮都跑。
-- **desktop-e2e (n/4)**(Playwright)队列和全量总是跑,PR 上动过 `apps/desktop/**` 才跑。分 4 份并行:整套单 worker 要 18 分钟。本地要先跑一遍就是 `cd apps/desktop && bun x playwright test`,注意 4176 端口别被占。
+- **desktop-e2e (n/4)**(Playwright)队列和全量总是跑(不按路径挑:它的 test-shim 直接 import `src/` 里的路由和存储,只动 `src/` 也能弄坏它)。分 8 份并行:整套单 worker 要 18 分钟。本地要先跑一遍就是 `cd apps/desktop && bun x playwright test`,注意 4176 端口别被占。
 - **desktop · rust tests**(2026-12-13 加)—— 桌面壳 `apps/desktop/src-tauri` 的 Rust 单测(`cargo test --locked --lib`,一百来条:导航守卫、整包迁移、daemon 模式、工作台代理的路由表),`macos-latest`。PR 和推送里只在壳的 Rust 源码或 `ci.yml` 动过时跑,全量每次都跑,合并队列里不跑(不等 macOS 机器;PR 那一轮不绿进不了队列,`app · native push vectors` 同理)。在这之前没有任何自动的地方跑它们:发版的 `desktop.yml` 只编不测,测试机的 `unit` 道跑的是 lab 里那份旧底座源码,不是当前提交。用生产配置,只用 `TAURI_CONFIG` 把 `externalBin` 清掉(sidecar 二进制这里没编);`cargo test` 是 dev 构建,不嵌前端资源。本地复现:`cd apps/desktop/src-tauri && TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo test --locked --lib`(要编 Rust,按「测试放哪台机器」别在主 Mac 上跑,放测试机)。
 
 ## 两档:合并门和全量
@@ -19,7 +19,8 @@
 
 | | 什么时候 | 跑什么 |
 |---|---|---|
-| **合并门** | 进 `dev` 的 PR、合并队列、没有回执的 `dev` 推送 | 只用 Linux:类型检查、守卫 + 高风险单测、沙盒、e2e、桌面 Playwright(4 份并行)、账号 / 中继 / App |
+| **PR** | 进 `dev` 的 PR | 只有几条轻的:规矩、迁移冻结;动了原生代码才加 macOS 那两条。同一份东西队列会完整跑,PR 上不先跑一遍。自改(`self/…`)没人看着、靠这一轮改到绿,照跑合并门 |
+| **合并门** | 合并队列、没有回执的 `dev` 推送 | 只用 Linux:类型检查、守卫 + 高风险单测、沙盒、e2e、桌面 Playwright(8 份并行)、账号 / 中继 / App |
 | **全量** | 每晚一次(`nightly.yml`)、进 `master` 的发版 PR、`master` 推送、手动 `gh workflow run ci.yml --ref dev` | 三平台全部单测、Node 那一遍、macOS 原生的,加上合并门的全部 |
 
 为什么:2026-12-14 ~ 24 队列跑了 75 轮,41 绿;24 轮红在 macOS 机器没人接单(#1268 为此排了 14 次、拖了 7 个半小时);剩下 10 轮是测试自己不稳,重排或只改测试就绿,**没有一轮红在产品问题上**。同一段时间 PR 上 8 次真问题,6 次是端到端抓的、1 次是守卫、1 次是 Rust 单测。普通单测的回归由 `bun run verify`(推送前必跑)按改动牵连挡在本机。
@@ -55,7 +56,7 @@ PR 自己那一轮只重跑失败作业(`gh run rerun <id> --failed`),合并队�
 两样东西一起开、一起关:
 
 - **规则集** `dev: merge queue + ci · gate`(仓库 Settings › Rules):合并队列(squash、ALLGREEN、一组最多 5 个、等 1 分钟凑组、检查最多等 90 分钟)+ 必过检查只有 `ci · gate`(来源 GitHub Actions)。仓库管理员可以绕过,发版的簿记合并要直推 dev。
-- **仓库变量** `MERGE_QUEUE=on`(Settings › Variables):有它,进 dev 的 PR 才只跑合并门;没有它,PR 跑全量。
+- **仓库变量** `MERGE_QUEUE=on`(Settings › Variables):有它,进 dev 的 PR 才只跑几条轻的;没有它,PR 跑全量。
 
 开的顺序:先建规则集,再设变量 —— 反过来,中间那段 PR 只有 Linux、却还能不经队列合进来。关的顺序反过来:先删变量(PR 回到三平台),再停规则集,之后用 `ci land --direct`。删变量不会让开着的 PR 重跑 —— 它们手里只有 Linux 那一轮,`--direct` 等不到三平台;每个要合的 PR 先关了再开一次(或推一次)重跑 CI。自改不用改:它合之前查 base 的有效规则,有队列走队列,没有就走老办法。`ci land`(队列模式)开始前会查 dev 的有效规则里有没有合并队列,没有就停下来让你用 `--direct`,不会走成普通的自动合并。
 

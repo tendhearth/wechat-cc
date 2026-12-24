@@ -544,7 +544,7 @@ ARGUMENTS
 
 OPTIONS
 
-    --min-checks=<min_checks>    非 skipped 的检查至少几条才算 CI 真跑了(缺省 5;只改文档的串给 1)        
+    --min-checks=<min_checks>    非 skipped 的检查至少几条才算 CI 真跑了(缺省 2)                  
   --timeout-min=<timeout_min>    等 CI 的总上限,分钟(缺省 120)                              
       --requeue-unclaimed=<n>    作业没人接单、一步没跑就被取消时,只重跑 PR 失败作业或重新排队(整串缺省最多 3 次,0 关闭)
                     --dry-run    只认出这一串、打印计划,不动任何东西                                

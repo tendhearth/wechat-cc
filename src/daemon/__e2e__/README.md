@@ -5,7 +5,7 @@
 
 ```bash
 bun run test:e2e        # 全部(= bun --bun vitest run -c vitest.e2e.config.ts)
-bun run test:sandbox    # 只跑真实形状沙盒(几秒;bun run verify 每次都跑它)
+bun run test:sandbox    # 只跑真实形状沙盒(合并队列每次都跑;动了开机 / 关机 / 可选子系统,想早点知道就先在本机跑)
 ```
 
 ## 真实形状沙盒(real-shaped sandbox)
