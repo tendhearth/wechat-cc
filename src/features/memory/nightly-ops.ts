@@ -1,8 +1,8 @@
 /**
  * 每晚整理的改动清单:模型只报「新增 / 修改 / 仍成立 / 删除」,这里逐条校验后执行,
- * 再做程序自己的新陈代谢(承诺过期、近况淡出、超长)。任何一条不合法 → 整批作废,不做半截。
+ * 再做程序自己的新陈代谢(承诺过期、近况淡出、超长)。写错的那一条丢掉、别的照做(2026-12-24 前是整批作废)。
  */
-import { SECTIONS, MEMORY_CAP_CHARS, docChars, parseDue, type MemoryDoc, type MemoryEntry, type Section } from './curated-doc'
+import { SECTIONS, MEMORY_CAP_CHARS, docChars, sectionChars, parseDue, type MemoryDoc, type MemoryEntry, type Section } from './curated-doc'
 
 export interface NightlyOps {
   /** src:这条依据的素材记号(`c3` = 聊天第 3 行),最多 3 个;只用来记出处,不参与校验(2026-10-20)。 */
@@ -21,6 +21,8 @@ export type AppliedOp =
 export const MAX_ENTRY_CHARS = 200
 const COMMITMENT_GRACE_DAYS = 7
 const RECENT_STALE_DAYS = 14
+/** 一晚最多删几条(提示词里也告诉模型)。 */
+export const maxRemovals = (entries: number): number => Math.max(2, Math.floor(entries * 0.3))
 
 const isStr = (v: unknown): v is string => typeof v === 'string'
 const isSection = (v: unknown): v is Section => isStr(v) && (SECTIONS as readonly string[]).includes(v)
@@ -94,64 +96,120 @@ export function daysBetween(fromDay: string, toDay: string): number {
   return Math.round((Date.parse(`${toDay}T00:00:00Z`) - Date.parse(`${fromDay}T00:00:00Z`)) / 86_400_000)
 }
 
+/** 「近况」至少留这么多字:别的栏要地方时不许把它挤光(2026-12 真机:承诺涨到 65 条,近况从 20 条被挤到 0 条)。 */
+export const RECENT_KEEP_CHARS = 600
+
+export type NightlyApplied =
+  | {
+    ok: true; doc: MemoryDoc; applied: AppliedOp[]
+    /** 模型写错、只丢掉那一条的(编号不存在、空的、超过 200 字、同一条改两次)。 */
+    dropped: string[]
+    /** `fit` 时放不下、没写进去的正文。 */
+    left: string[]
+  }
+  | { ok: false; reason: string; chars?: number }
+
+/**
+ * 单条写错只丢那一条 —— 一条赔掉一整晚更糟(12-19、12-21 真机各丢过一晚);一条能用的都没剩 ⇒ 整批作废。
+ * 一口气删太多仍然整批作废:那多半是模型整个理解错了。
+ * 超长:先淡出最旧的近况(留 RECENT_KEEP_CHARS);仍超 ⇒ 'over_cap',由调用方退回去让模型合并。
+ * `fit`:模型合并过还是超 ⇒ 放得下多少写多少。程序自己不删承诺和别的栏,只是新的进不来。
+ */
 export function applyNightly(
   input: MemoryDoc,
   ops: NightlyOps,
-  o: { today: string; newId: () => string },
-): { ok: true; doc: MemoryDoc; applied: AppliedOp[] } | { ok: false; reason: string } {
+  o: { today: string; newId: () => string; fit?: boolean },
+): NightlyApplied {
   const doc = structuredClone(input)
   const index = new Map<string, { section: Section; entry: MemoryEntry }>()
   for (const s of SECTIONS) for (const e of doc.sections[s]) if (e.id) index.set(e.id, { section: s, entry: e })
-  for (const id of [...ops.confirm, ...ops.update.map(u => u.id), ...ops.remove.map(r => r.id)]) {
-    if (!index.has(id)) return { ok: false, reason: `unknown_id:${id}` }
-  }
-  for (const t of [...ops.add.map(a => a.text), ...ops.update.map(u => u.text)]) {
-    if (!t || t.length > MAX_ENTRY_CHARS) return { ok: false, reason: 'bad_text' }
-  }
-  const updateIdsSeen = new Set<string>()
-  for (const u of ops.update) {
-    if (updateIdsSeen.has(u.id)) return { ok: false, reason: 'duplicate_update' }
-    updateIdsSeen.add(u.id)
-  }
-  const dedupedConfirm = [...new Set(ops.confirm)]
-  const dedupedRemove: NightlyOps['remove'] = []
-  { const seen = new Set<string>(); for (const r of ops.remove) if (!seen.has(r.id)) { seen.add(r.id); dedupedRemove.push(r) } }
-  if (dedupedRemove.length > Math.max(2, Math.floor(index.size * 0.3))) return { ok: false, reason: 'too_many_removals' }
+
+  const dropped: string[] = []
+  const known = (id: string) => index.has(id) || (dropped.push(`unknown_id:${id}`), false)
+  const textOk = (t: string) => (!!t && t.length <= MAX_ENTRY_CHARS) || (dropped.push('bad_text'), false)
+  const unique = () => { const seen = new Set<string>(); return (id: string) => !seen.has(id) && !!seen.add(id) }
+  const confirm = [...new Set(ops.confirm)].filter(known)
+  const removeOnce = unique()
+  const remove = ops.remove.filter(r => removeOnce(r.id) && known(r.id))
+  const updateOnce = unique()
+  const update = ops.update.filter(u => known(u.id) && textOk(u.text) && (updateOnce(u.id) || (dropped.push(`duplicate_update:${u.id}`), false)))
+  const add = ops.add.filter(a => textOk(a.text))
+  if (dropped.length && !confirm.length && !remove.length && !update.length && !add.length) return { ok: false, reason: dropped[0]! }
+  if (remove.length > maxRemovals(index.size)) return { ok: false, reason: 'too_many_removals' }
 
   const applied: AppliedOp[] = []
-  for (const id of dedupedConfirm) index.get(id)!.entry.seen = o.today
-  for (const u of ops.update) {
-    const hit = index.get(u.id)!
-    applied.push({ kind: 'update', id: u.id, section: hit.section, text: u.text, before: hit.entry.text, reversal: u.reversal })
-    hit.entry.text = u.text
-    hit.entry.seen = o.today
-  }
-  for (const r of dedupedRemove) {
-    const hit = index.get(r.id)!
-    doc.sections[hit.section] = doc.sections[hit.section].filter(e => e !== hit.entry)
-    applied.push({ kind: 'remove', id: r.id, section: hit.section, text: hit.entry.text, reason: r.reason })
-  }
-  for (const a of ops.add) {
-    const id = o.newId()
-    doc.sections[a.section].push({ id, text: a.text, seen: o.today })
-    applied.push({ kind: 'add', id, section: a.section, text: a.text })
-  }
-
+  const left: string[] = []
+  const addedNow = new Set<MemoryEntry>()
   const expire = (s: Section, e: MemoryEntry, reason: ExpireReason) => {
     doc.sections[s] = doc.sections[s].filter(x => x !== e)
     applied.push({ kind: 'expire', id: e.id ?? '', section: s, text: e.text, reason })
   }
-  for (const e of [...doc.sections['承诺']]) {
-    const due = parseDue(e.text)
-    if (due && daysBetween(due, o.today) > COMMITMENT_GRACE_DAYS) expire('承诺', e, 'commitment_past_due')
+  /** 腾出 `extra` 个字的地方:淡出最旧的近况,近况至少留 `keep` 字。腾不够就一条都不动。 */
+  const makeRoom = (extra: number, keep: number): boolean => {
+    const over = docChars(doc) + extra - MEMORY_CAP_CHARS
+    if (over <= 0) return true
+    let recent = sectionChars(doc, '近况'), freed = 0
+    const fading: MemoryEntry[] = []
+    for (const e of [...doc.sections['近况']].sort((a, b) => (a.seen ?? '').localeCompare(b.seen ?? ''))) {
+      if (freed >= over || recent - e.text.length < keep) break
+      if (o.fit && addedNow.has(e)) continue   // 今晚刚写进去的不让同一晚的下一条挤掉
+      fading.push(e); freed += e.text.length; recent -= e.text.length
+    }
+    if (freed < over) return false
+    for (const e of fading) expire('近况', e, 'over_cap')
+    return true
   }
-  for (const e of [...doc.sections['近况']]) {
-    if (e.seen && daysBetween(e.seen, o.today) > RECENT_STALE_DAYS) expire('近况', e, 'recent_stale')
+
+  for (const id of confirm) index.get(id)!.entry.seen = o.today
+  const removing = new Set(remove.map(r => r.id))
+  // 放得下多少写多少时,先做腾地方的(删、改短),再做占地方的
+  const grows = (u: { id: string; text: string }) => u.text.length - index.get(u.id)!.entry.text.length
+  const doUpdates = () => {
+    for (const u of o.fit ? [...update].sort((a, b) => grows(a) - grows(b)) : update) {
+      const hit = index.get(u.id)!
+      if (o.fit && (removing.has(u.id) || (grows(u) > 0 && docChars(doc) + grows(u) > MEMORY_CAP_CHARS))) {
+        if (!removing.has(u.id)) left.push(u.text)
+        continue
+      }
+      applied.push({ kind: 'update', id: u.id, section: hit.section, text: u.text, before: hit.entry.text, reversal: u.reversal })
+      hit.entry.text = u.text
+      hit.entry.seen = o.today
+    }
   }
-  while (docChars(doc) > MEMORY_CAP_CHARS && doc.sections['近况'].length) {
-    const oldest = [...doc.sections['近况']].sort((a, b) => (a.seen ?? '').localeCompare(b.seen ?? ''))[0]!
-    expire('近况', oldest, 'over_cap')
+  const doRemoves = () => {
+    for (const r of remove) {
+      const hit = index.get(r.id)!
+      doc.sections[hit.section] = doc.sections[hit.section].filter(e => e !== hit.entry)
+      applied.push({ kind: 'remove', id: r.id, section: hit.section, text: hit.entry.text, reason: r.reason })
+    }
   }
-  if (docChars(doc) > MEMORY_CAP_CHARS) return { ok: false, reason: 'over_cap' }
-  return { ok: true, doc, applied }
+  const doAdds = () => {
+    for (const a of add) {
+      if (o.fit && !makeRoom(a.text.length, a.section === '近况' ? 0 : RECENT_KEEP_CHARS)) { left.push(a.text); continue }
+      const id = o.newId()
+      const entry: MemoryEntry = { id, text: a.text, seen: o.today }
+      doc.sections[a.section].push(entry); addedNow.add(entry)
+      applied.push({ kind: 'add', id, section: a.section, text: a.text })
+    }
+  }
+  const doExpiry = () => {
+    for (const e of [...doc.sections['承诺']]) {
+      const due = parseDue(e.text)
+      if (due && daysBetween(due, o.today) > COMMITMENT_GRACE_DAYS) expire('承诺', e, 'commitment_past_due')
+    }
+    for (const e of [...doc.sections['近况']]) {
+      if (e.seen && daysBetween(e.seen, o.today) > RECENT_STALE_DAYS) expire('近况', e, 'recent_stale')
+    }
+  }
+
+  if (o.fit) {
+    doRemoves(); doUpdates(); doExpiry(); doAdds()
+    // 一条都没写进去 ⇒ 不算整理过:照旧算失败、留着告警,素材明晚再来
+    if (left.length && !applied.length) return { ok: false, reason: 'over_cap', chars: docChars(doc) }
+    return { ok: true, doc, applied, dropped, left }
+  }
+  doUpdates(); doRemoves(); doAdds(); doExpiry()
+  const chars = docChars(doc)
+  if (!makeRoom(0, RECENT_KEEP_CHARS)) return { ok: false, reason: 'over_cap', chars }
+  return { ok: true, doc, applied, dropped, left }
 }
