@@ -8,17 +8,17 @@
 
 命名已统一为 **Tendhearth CC**，角色称呼为 **CC**；技术兼容边界见[产品命名规范](reference/product-naming.md)。手机端的实现、真机验收和商店发布是不同交付状态，以 [apps/app](../apps/app/README.md) 及各批验证记录为准。
 
-## 现状:最新公开版本 1.8.18
+## 现状:最新公开版本 1.8.19
 
 | 事实 | 怎么看(别写死数字,每次改这页先跑) |
 |---|---|
-| 最近一次**公开**发版 | `gh release list --limit 1`。2026-12-16 已发 [desktop-v1.8.18](releases/desktop-v1.8.18.md)。1.7.1 起 macOS 包都是 Developer ID 签名 + 公证 |
-| 自动更新源 | `curl -s https://dl.tendhearth.com/wechat-cc/latest.json \| grep version`(2026-12-16:1.8.18,与 GitHub 一致) |
+| 最近一次**公开**发版 | `gh release list --limit 1`。2026-12-24 已发 [desktop-v1.8.19](releases/desktop-v1.8.19.md)。1.7.1 起 macOS 包都是 Developer ID 签名 + 公证 |
+| 自动更新源 | `curl -s https://dl.tendhearth.com/wechat-cc/latest.json \| grep version`(2026-12-24:1.8.19,与 GitHub 一致) |
 | `dev` 领先 master | `git rev-list --count --first-parent "$(git log --first-parent --grep=发版簿记 -1 --format=%H origin/dev)"..origin/dev`(从最近一次簿记合并往后数。`origin/master..origin/dev` 会数出几千条,master 上只有 squash 提交,不能用) |
 
 1.7.0 是发版链 09-03 改造后第一次真跑,一路踩到五个「加进去后没在真 tag 上跑过」的坑,全部修在 dev 并有守卫/手册条目:dev→master 簿记合并(#121)、e2e 作业装浏览器(#122)、sd.cpp 子模块(#119)、公证变量空串(#123)、R2 令牌失效还报绿(#125)。**发版从此全自动**:合 PR、打 tag、两道 `release-signing` 审批(助手用主人 gh 凭据经 API)、Publish、核对更新源,主人不用点;细则 [maintainer/release.md](maintainer/release.md)。
 
-版本号已统一(2026-09-22)。此前四处各说各话(发版认 `tauri.conf.json` 的 1.6.6、`--version` 报根 `package.json` 的 0.6.4、`apps/desktop/package.json` 写 0.5.18、ACP 的 clientInfo 还硬编码 `'0.6.4'`),此后四处 + `Cargo.toml` 随发版保持同号(当前 **1.8.18**),由 `scripts/version-consistency.guard.test.ts` 钉住。`--version` 同时带构建的 git 短 sha(`1.7.0 (a1b2c3d)`),否则 `self deploy` 的健康门打出来的数字两次发版之间永远一样、看不出新构建起没起来。见 `docs/releases/desktop-v1.7.0.md`。
+版本号已统一(2026-09-22)。此前四处各说各话(发版认 `tauri.conf.json` 的 1.6.6、`--version` 报根 `package.json` 的 0.6.4、`apps/desktop/package.json` 写 0.5.18、ACP 的 clientInfo 还硬编码 `'0.6.4'`),此后四处 + `Cargo.toml` 随发版保持同号(当前 **1.8.19**),由 `scripts/version-consistency.guard.test.ts` 钉住。`--version` 同时带构建的 git 短 sha(`1.7.0 (a1b2c3d)`),否则 `self deploy` 的健康门打出来的数字两次发版之间永远一样、看不出新构建起没起来。见 `docs/releases/desktop-v1.7.0.md`。
 
 **⇒ 发版节奏的教训:三周不发、发版链改了不真跑,代价是一天修五个坑。** 之后每合一批就发一版 patch。
 
@@ -132,7 +132,15 @@
 | 微信号被别处重新绑定时的通知说人话(不说 session / dashboard / wechat-cc,告诉主人去 Tendhearth CC 里重新扫码) | #1079 | 随下一版桌面 |
 | 微信里剩下那批带行话的命令回复说人话:还没接上某家、主从模式、`/set`、`/health`(怎么配的命令和键名照留) | #1080 | 随下一版桌面 |
 
-## 1.8.18 之后合进 dev 的(还没发)
+## 1.8.18 之后、已随 1.8.19 发出的(2026-12-24)
+
+**desktop v1.8.19**([发版说明](releases/desktop-v1.8.19.md))已发。#1280 做发版准备,#1282 从 dev squash 合进 master,`latest.json` 已指向 1.8.19。主脑用 `self ship-to` 换到 `4b9b1d3d2`,那台接成手的 MacBook 装了发行包。发版前的三平台全量先红了两次,都是测试自己的问题:Windows 上 agy 跟随的用例写死了 Mac 路径(#1283),沙盒端口用例偶尔撞上发过的端口(#1284,没随这一版发)。
+
+真机上看到的(2026-12-24):
+
+- 手的后台报 1.8.19,`homeConnection` 是 `connected`,从停下到连回主脑 5 秒。
+- 主脑迁移到 v135。话题自动合并 0 个,会问主人 1 个问题。
+- 主脑那台只换了后台,桌面界面还是 1.8.18,要在那台打开桌面 app 更新一次。
 
 | 做了什么 | PR | 备注 |
 |---|---|---|
