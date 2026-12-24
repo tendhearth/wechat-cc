@@ -32,7 +32,7 @@ import { writeConfigKey, readConfigSurface } from '../../daemon/config-surface'
 import { kickAtelierModelProvision, readModelStatus, shouldProvisionOnConfigChange } from '../atelier'
 import { makePortraitPng, type PortraitRender } from '../../daemon/portrait-png'
 import { safeSvgFile, EXPIRED_HTML, SW_JS, M_BOOTSTRAP_HTML, pageHtml, phoneHtml } from './settings-panel-html'
-import { loadAgentConfig, saveAgentConfig, modelForProvider } from '../../lib/agent-config'
+import { disabledProviders, loadAgentConfig, saveAgentConfig, modelForProvider } from '../../lib/agent-config'
 import { saveLlmKey } from '../../daemon/llm-keys'
 import { PROVIDER_SETUP_HINTS, type LlmHealthReport } from '../../daemon/llm-health'
 import { capabilitiesFor } from '../../domain/capability-matrix'
@@ -464,6 +464,7 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
     const registered = new Set(deps.llm?.registered() ?? [])
     const report = deps.llm?.cached() ?? null
     const probe = new Map((report?.results ?? []).map(r => [r.provider, r]))
+    const off = disabledProviders(cfg)
     const providers = PANEL_PROVIDERS.map(id => {
       const isReg = registered.has(id)
       const pr = probe.get(id)
@@ -477,7 +478,7 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
         model: modelForProvider(cfg, id) ?? null,
         status,
         ...(unavailableReason && isReg ? { error: id === 'grok' ? GROK_PHONE_LOGIN_HINT : unavailableReason } : pr?.error ? { error: pr.error.slice(0, 160) } : {}),
-        ...(!isReg && PROVIDER_SETUP_HINTS[id] ? { hint: (CLI_SETUP_IDS as readonly string[]).includes(id) ? `${EXECUTOR_FACTS[id as keyof typeof EXECUTOR_FACTS].detect?.binary?.name ?? id}：到电脑上点一下接入。` : PROVIDER_SETUP_HINTS[id] } : {}),
+        ...(!isReg && off.has(id) ? { hint: '家里的电脑上停用了。' } : !isReg && PROVIDER_SETUP_HINTS[id] ? { hint: (CLI_SETUP_IDS as readonly string[]).includes(id) ? `${EXECUTOR_FACTS[id as keyof typeof EXECUTOR_FACTS].detect?.binary?.name ?? id}：到电脑上点一下接入。` : PROVIDER_SETUP_HINTS[id] } : {}),
         ...(pr?.latency_ms != null ? { latency_ms: pr.latency_ms } : {}),
       }
     })

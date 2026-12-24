@@ -22,6 +22,9 @@ describe('CLI upgrade idle gate — never interrupt', () => {
       set({ enabled: true, per_cli: { codex: { enabled: false } } })
       expect(upgrader.status().enabled).toBe(true)
       expect(upgrader.status().clis.find(c => c.id === 'codex')?.auto).toBe(false)
+      // 这台停用的 provider 不自动升级(默认那家写进停用名单不算)
+      writeFileSync(join(stateDir, 'agent-config.json'), JSON.stringify({ provider: 'codex', disabled_providers: ['claude', 'codex'], cli_auto_upgrade: { enabled: true } }))
+      expect(upgrader.status().clis.filter(c => !c.auto).map(c => c.id)).toEqual(['claude'])
       set({ enabled: false })
       expect(upgrader.status().enabled).toBe(false)
     } finally {

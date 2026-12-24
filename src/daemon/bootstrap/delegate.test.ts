@@ -261,6 +261,12 @@ describe('dispatchDelegate —— peer 省略时用本机自己的默认 provide
     if (r.ok) expect(r.response).toContain('KIMI')
   })
 
+  it('这台停用了 claude → 装着也不转交给它', async () => {
+    const d = buildDelegateDispatch({ stateDir: tempState({ provider: 'openai', disabled_providers: ['claude'] }), claudeAvailable: true, delegateProviders: { openai: fake('KIMI') } })
+    const r = await d('claude', 'hi')
+    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining('unknown_peer: claude') })
+  })
+
   it('要的 peer 这台机器上没有 → 错误里点名它到底有什么', async () => {
     // 旧行为是让它去 spawn 一个不存在的 CLI,拿回「进程退出码 1」——
     // 那条消息没有任何可行动的信息。

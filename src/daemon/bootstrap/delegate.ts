@@ -21,7 +21,7 @@ import { collectTurn, type AgentEvent, type AgentProvider } from '../../ports/ag
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import { executorCredential, executorMissingConfig } from '../../lib/executor-detect'
 import type { ProviderId } from '../../domain/conversation'
-import { loadAgentConfig, modelForProvider } from '../../lib/agent-config'
+import { disabledProviders, loadAgentConfig, modelForProvider } from '../../lib/agent-config'
 import { TIER_PROFILES, type TierProfile } from '../../domain/user-tier'
 import { QUIET_SUBPROCESS_ENV } from '../../lib/macos-quiet'
 
@@ -276,14 +276,15 @@ export function buildDelegateDispatch(deps: DelegateBuildDeps): DelegateDispatch
       : null
 
   // Built-in delegates by peer id; test overrides win (see DelegateBuildDeps).
-  const claudeAvailable = deps.claudeAvailable !== false
+  const disabled = disabledProviders(configuredAgent)
+  const claudeAvailable = deps.claudeAvailable !== false && !disabled.has('claude')
   if (!claudeAvailable) {
-    deps.log?.('BOOT', 'claude delegate not registered — no Claude Code binary on this machine; 委派会点名本机实际可用的 provider')
+    deps.log?.('BOOT', `claude delegate not registered — ${disabled.has('claude') ? '这台停用了 claude(disabled_providers)' : 'no Claude Code binary on this machine'}; 委派会点名本机实际可用的 provider`)
   }
   const rawProviders: Partial<Record<ProviderId, AgentProvider>> = {
     ...(claudeAvailable ? { claude: delegateClaude } : {}),
-    ...(delegateCodex ? { codex: delegateCodex } : {}),
-    ...(delegateOpenai ? { openai: delegateOpenai } : {}),
+    ...(delegateCodex && !disabled.has('codex') ? { codex: delegateCodex } : {}),
+    ...(delegateOpenai && !disabled.has('openai') ? { openai: delegateOpenai } : {}),
     ...(deps.delegateProviders ?? {}),
   }
   const gate = deps.networkGate

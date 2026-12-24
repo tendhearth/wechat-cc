@@ -81,6 +81,11 @@ export const CONFIG_SURFACE: readonly ConfigKeySpec[] = [
     validate: (v) => parseProviderList(v).every(id => (PROVIDER_IDS as readonly string[]).includes(id)),
     toStored: (v) => parseProviderList(v),
     fromStored: (v) => Array.isArray(v) ? v.join(',') : '' },
+  { key: 'disabled_providers', store: 'agent', field: 'disabled_providers', type: 'string', writable: true, effect: 'daemon-restart',
+    description: '这台电脑不用的 provider(逗号分隔,如 claude;留空或 none = 都能用)。停用后对话、后台评估、工作台都不碰它,也不自动升级它的命令行;默认 provider 停不了',
+    validate: (v) => parseProviderList(v).every(id => (PROVIDER_IDS as readonly string[]).includes(id)),
+    toStored: (v) => parseProviderList(v),
+    fromStored: (v) => Array.isArray(v) ? v.join(',') : '' },
   { key: 'turn_judge_provider', store: 'agent', field: 'turnJudgeProvider', type: 'enum',
     values: ['auto', 'index', ...PROVIDER_IDS], writable: true, effect: 'immediate',
     description: '回合内快判;auto = OpenAI 兼容 API,没有则只用索引;index = 只用索引' },
@@ -198,6 +203,7 @@ export async function writeConfigKey(
     coerced = spec.key === 'cheap_eval_provider' && rawStr === 'auto' ? null : rawStr
   } else if (spec.toStored) {
     // list-shaped string keys: empty / all ⇒ 回缺省(删字段)
+    if (spec.key === 'disabled_providers' && rawStr.toLowerCase() === 'all') return { ok: false, error: 'invalid_value', detail: '不能全停:至少要留默认 provider' }
     if (rawStr.length === 0 || rawStr.toLowerCase() === 'all') coerced = null
     else if (rawStr.toLowerCase() === 'none') coerced = [] as never
     else {
@@ -214,6 +220,13 @@ export async function writeConfigKey(
 
   if (spec.store === 'agent') {
     const cfg = loadAgentConfig(stateDir)
+    // 默认 provider 和停用名单不能打架(两边都从这里写)
+    if (spec.key === 'disabled_providers' && Array.isArray(coerced) && (coerced as string[]).includes(cfg.provider)) {
+      return { ok: false, error: 'invalid_value', detail: `${cfg.provider} 是默认 provider,先把默认换成别家再停用它` }
+    }
+    if (spec.key === 'provider' && cfg.disabled_providers?.includes(String(coerced))) {
+      return { ok: false, error: 'invalid_value', detail: `${String(coerced)} 在这台停用了,先从 disabled_providers 里去掉` }
+    }
     const previous = (cfg as unknown as Record<string, unknown>)[spec.field as string]
     // null = 清回缺省:删掉字段而不是写 null(zod 里多数字段是 optional 不是
     // nullable,写 null 下次 load 会被丢掉,但 JSON 里留个 null 只会误导人)。

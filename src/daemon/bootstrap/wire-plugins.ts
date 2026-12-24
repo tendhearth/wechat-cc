@@ -8,6 +8,7 @@
  * + knowledgePluginNames),以及 registerProviders 的各家 spec。
  */
 import type { ProviderId } from '../../domain/conversation'
+import { disabledProviders, loadAgentConfig } from '../../lib/agent-config'
 import { capabilitiesFor, capabilityProviderIds } from '../../domain/capability-matrix'
 import { wechatStdioMcpSpec, delegateStdioMcpSpec, type McpStdioSpec } from './mcp-specs'
 import { loadPlugins, pluginMcpSpecs } from '../plugins/registry'
@@ -45,6 +46,8 @@ export function wirePlugins(
   ctx: Pick<BootstrapCtx, 'stateDir' | 'log'>,
   /** Injectable for tests: the live resolver reads env + the real repo's plugins/. */
   resolve: (stateDir: string) => BundledPluginsResolution | null = resolveBundledPlugins,
+  /** 这台停用的 provider:不给别家配转交给它的工具(提示词里那一段也跟着没有)。 */
+  disabled: ReadonlySet<ProviderId> = disabledProviders(loadAgentConfig(ctx.stateDir)),
 ): PluginsSlice {
   // RFC 03 §5 — standalone wechat-mcp stdio server. When deps.internalApi is
   // wired, both providers receive a `wechat` MCP server spec that spawns
@@ -62,7 +65,7 @@ export function wirePlugins(
   if (deps.internalApi) {
     for (const p of capabilityProviderIds()) {
       const peer = capabilitiesFor(p).defaultPeer
-      if (peer) delegateStdioByProvider[p] = delegateStdioMcpSpec(deps.internalApi, peer)
+      if (peer && !disabled.has(peer)) delegateStdioByProvider[p] = delegateStdioMcpSpec(deps.internalApi, peer)
     }
   }
   const wechatStdioForGrok = deps.internalApi ? wechatStdioMcpSpec(deps.internalApi, 'grok') : null
