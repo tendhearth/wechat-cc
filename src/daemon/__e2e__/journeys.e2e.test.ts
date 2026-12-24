@@ -1,0 +1,224 @@
+/// <reference lib="dom" />
+// 主线:主人每天真的会走的那几条路,从真页面点进去,经真 daemon,再从另一个入口看到结果。
+// 只有模型、微信服务器和手机中继是替身。单个功能对不对由别的测试管;这里管的是「漏接了」和「改这里坏了那里」。
+//
+// 规矩:
+//   - 新功能要接进某一条主线(加一步),或者另起一条;主线不许删。
+//   - 断言写主人看得见的东西:桌面上的字、微信里收到的话、手机上读到的内容、磁盘上的文件。
+//   - 这些 it 是一条时间线,共用一台 daemon,按顺序跑。
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { makeProtocolClient, type ProtocolClient } from '@wechat-cc/protocol'
+import type { OutboundMsg } from './fake-ilink-server'
+import type { FakeSdkScript } from './fake-sdk'
+import { openDesktop, type JourneyDesktop } from './journey-desktop'
+import { startRealShapedDaemon, type RealShapedDaemon } from './real-shaped'
+
+// 「地方」不收系统临时目录里的项目 ⇒ 放主目录下,跑完删。
+const project = realpathSync(mkdtempSync(join(homedir(), 'wechat-cc-journey-project-')))
+const chatProject = realpathSync(mkdtempSync(join(tmpdir(), 'wechat-cc-journey-chat-')))
+const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=journey@example.invalid', '-c', 'user.name=journey', ...args], { cwd: project, stdio: 'pipe' })
+const PROJECTS = JSON.stringify({
+  projects: { demo: { path: project, last_active: '2026-10-27T00:00:00.000Z' }, chat: { path: chatProject, last_active: '2026-10-27T00:00:00.000Z' } },
+  current: 'chat',
+})
+const FORGET = '每天早上七点起床跑步'
+const KEEP = '在杭州做独立开发'
+
+/** 执行者收到的审批答复,按命令记。 */
+const decisions = new Map<string, unknown>()
+const ask = (command: string) => ({
+  toolCalls: [], finalText: `「${command}」处理完了。`,
+  codexSteps: [{
+    request: { method: 'item/commandExecution/requestApproval', params: { itemId: `c-${command}`, command, availableDecisions: ['accept', 'decline'] } },
+    onResponse: (r: { result?: unknown }) => { decisions.set(command, (r.result as { decision?: unknown } | undefined)?.decision) },
+  }],
+})
+const REPLIES: Record<string, string> = {
+  微信说的第一句: '微信这句我收到了。',
+  桌面说的第一句: '桌面这句我收到了。',
+  手机说的第一句: '手机这句我收到了。',
+  重启以后的一句: '重启以后我还在。',
+}
+// 新会话开头会带上之前的对话 ⇒ 认最后出现的那一句,才是主人刚说的。
+const claudeScript: FakeSdkScript = { async onDispatch(text) {
+  const last = Object.keys(REPLIES).filter(said => text.includes(said)).sort((a, b) => text.lastIndexOf(b) - text.lastIndexOf(a))[0]
+  return { toolCalls: [], finalText: last ? REPLIES[last]! : '好的。' }
+} }
+const codexScript: FakeSdkScript = { async onDispatch(text) {
+  if (text.includes('清掉旧产物')) return ask('rm -rf dist')
+  if (text.includes('清掉缓存')) return ask('rm -rf cache')
+  if (text.includes('写一份笔记')) { writeFileSync(join(project, 'NOTE.md'), '第一行\n第二行\n'); return { toolCalls: [], finalText: '写好了 NOTE.md。' } }
+  return { toolCalls: [], finalText: 'Codex 在。' }
+} }
+
+const boot = (stateDir?: string) => startRealShapedDaemon({
+  claudeScript, codexScript,
+  ...(stateDir ? { stateDir } : { seedFiles: { 'projects.json': PROJECTS } }),
+})
+
+let d: RealShapedDaemon
+let desk: JourneyDesktop
+let phone: ProtocolClient | undefined
+let phoneToken = ''
+
+const texts = (msgs: readonly OutboundMsg[]) => msgs.filter(m => m.chatId === d.owner && m.endpoint === 'sendmessage').map(m => m.text ?? '')
+const wechatGets = async (part: string) => {
+  const msgs = await d.waitForOutbound(m => texts(m).some(t => t.includes(part)), 30_000)
+  return texts(msgs).find(t => t.includes(part))!
+}
+/** 桌面上看得见这几个字(等它出现)。 */
+const desktopShows = (selector: string, part: string, timeout = 30_000) =>
+  expect.poll(() => desk.page.locator(selector).allInnerTexts().then(all => all.join('\n')), { timeout, interval: 250 }).toContain(part)
+const phoneReads = async () => {
+  const r = await phone!.request({ method: 'GET', path: '/v1/matter/owner-chat/page' })
+  expect(r.status).toBe(200)
+  return r.json<{ messages: Array<{ text: string }> }>().messages.map(m => m.text).join('\n')
+}
+const nav = async (pane: string) => {
+  const target = desk.page.locator(`#dash-global-rail button[data-pane="${pane}"]`)
+  if (await target.evaluate(el => !!el.closest('.topbar-more:not([open])'))) await desk.page.locator('.topbar-more > summary').click()
+  await target.click()
+}
+let projectId = ''
+const delegate = async (what: string) => {
+  const before = texts(d.ilink.outbox()).length
+  d.sendText(d.owner, `任务 新建 ${projectId} 用 @codex ${what}`)
+  const acked = (m: readonly OutboundMsg[]) => texts(m).slice(before).find(t => t.startsWith('已接下这件事'))
+  return acked(await d.waitForOutbound(m => !!acked(m), 30_000))!.match(/已接下这件事 · ([a-f0-9]{8})/)![1]!
+}
+
+beforeAll(async () => {
+  git('init', '-q'); writeFileSync(join(project, 'README.md'), 'journey project\n'); git('add', '.'); git('commit', '-qm', 'init')
+  d = await boot()
+  desk = await openDesktop(d.stateDir)
+}, 90_000)
+
+afterAll(async () => {
+  phone?.close()
+  await desk?.close()
+  await d?.stop()
+  for (const dir of [project, chatProject]) rmSync(dir, { recursive: true, force: true })
+}, 30_000)
+
+describe.skipIf(process.platform === 'win32')('主线', () => {
+  it('微信里说一句 ⇒ 微信收到回复,桌面上看得到这一来一回', async () => {
+    d.sendText(d.owner, '微信说的第一句')
+    await wechatGets('微信这句我收到了。')
+    await desktopShows('#converse-root', '微信说的第一句')
+    await desktopShows('#converse-root', '微信这句我收到了。')
+  }, 90_000)
+
+  it('桌面上说一句 ⇒ 桌面上有回复,重新打开还在', async () => {
+    await desk.page.locator('#converse-input').fill('桌面说的第一句')
+    await desk.page.locator('#converse-send').click()
+    await desktopShows('#converse-root .converse-msg-cc', '桌面这句我收到了。')
+    await desk.reload()
+    await desktopShows('#converse-root', '桌面说的第一句')
+    await desktopShows('#converse-root', '桌面这句我收到了。')
+  }, 90_000)
+
+  it('桌面出码 ⇒ 手机连上 ⇒ 桌面说已连上;手机看得到之前的对话,手机说的桌面也看得到', async () => {
+    // 码在 url 里,页面把它画成二维码;测试从那条回包里取,和手机扫到的是同一串。
+    const issued = desk.page.waitForResponse(r => r.url().endsWith('/v1/phone/link') && r.ok())
+    await desk.page.locator('.topbar-more > summary').click()
+    await desk.page.locator('#settings-open').click()
+    const zone = await desk.page.locator('#open-phone-settings').evaluate(el => el.closest('.settings-zone')?.id.replace('settings-zone-', '') ?? '')
+    if (zone) await desk.page.locator(`#settings-tab-${zone}`).click()
+    await desk.page.locator('#open-phone-settings').click()
+    const url = (await (await issued).json() as { url: string }).url
+    await desk.page.locator('#phone-connect-qr').waitFor()
+
+    const link = makeProtocolClient({ open: d.phoneRelay.openPhone, token: new URLSearchParams(new URL(url).hash.slice(1)).get('t')! })
+    try {
+      const paired = await link.request({ method: 'POST', path: '/set/api/pair', body: '{}' })
+      phoneToken = paired.json<{ device_token: string }>().device_token
+    } finally { link.close() }
+    expect(phoneToken).toBeTruthy()
+    await desk.page.locator('#phone-connect-paired').waitFor()
+    await desk.page.locator('#phone-connect-close').click()
+    await desk.reload()
+
+    phone = makeProtocolClient({ open: d.phoneRelay.openPhone, token: phoneToken })
+    const seen = await phoneReads()
+    for (const said of ['微信说的第一句', '微信这句我收到了。', '桌面说的第一句', '桌面这句我收到了。']) expect(seen).toContain(said)
+
+    const said = await phone.request({ method: 'POST', path: '/v1/matter/owner-chat/say', body: JSON.stringify({ requestId: crypto.randomUUID(), text: '手机说的第一句' }) })
+    expect(said.status).toBe(200)
+    await expect.poll(phoneReads, { timeout: 30_000, interval: 250 }).toContain('手机这句我收到了。')
+    await desktopShows('#converse-root', '手机说的第一句')
+    await desktopShows('#converse-root', '手机这句我收到了。')
+  }, 120_000)
+
+  it('微信里派活 ⇒ 执行者做完,文件真的写了,桌面和手机都看得到结果', async () => {
+    d.sendText(d.owner, '任务 项目')
+    projectId = (await wechatGets('选择要工作的项目')).match(/demo · (p-[a-f0-9]{20})/)![1]!
+    const id = await delegate('写一份笔记')
+    const detail = async () => (await phone!.request({ method: 'GET', path: `/v1/matter?id=${id}` })).text()
+    await expect.poll(detail, { timeout: 30_000, interval: 250 }).toContain('写好了 NOTE.md。')
+    expect(readFileSync(join(project, 'NOTE.md'), 'utf8')).toBe('第一行\n第二行\n')
+    await desktopShows('body', '写好了 NOTE.md。')
+  }, 90_000)
+
+  it('执行者要批准 ⇒ 桌面上点「允许」⇒ 命令放行,卡收走,这件事接着做完', async () => {
+    const id = await delegate('清掉旧产物')
+    const card = desk.page.locator('.desk-waiting-card', { hasText: 'rm -rf dist' })
+    await card.waitFor({ timeout: 30_000 })
+    expect(decisions.has('rm -rf dist')).toBe(false)
+    await card.locator('[data-place-decision="allow"]').click()
+    await expect.poll(() => decisions.get('rm -rf dist'), { timeout: 15_000 }).toBe('accept')
+    await card.waitFor({ state: 'detached', timeout: 30_000 })
+    await expect.poll(async () => (await phone!.request({ method: 'GET', path: `/v1/matter?id=${id}` })).text(), { timeout: 30_000 }).toContain('「rm -rf dist」处理完了。')
+  }, 90_000)
+
+  it('执行者要批准 ⇒ 桌面上点「先不做」⇒ 命令被拒', async () => {
+    await delegate('清掉缓存')
+    const card = desk.page.locator('.desk-waiting-card', { hasText: 'rm -rf cache' })
+    await card.waitFor({ timeout: 30_000 })
+    await card.locator('[data-place-decision="deny"]').click()
+    await expect.poll(() => decisions.get('rm -rf cache'), { timeout: 15_000 }).toBe('decline')
+    await card.waitFor({ state: 'detached', timeout: 30_000 })
+  }, 90_000)
+
+  it('记忆页删一句 ⇒ 磁盘上的记忆里没了它,别的还在', async () => {
+    const memory = () => readFileSync(join(d.stateDir, 'memory', d.owner, 'memory.md'), 'utf8')
+    expect(memory()).toContain(FORGET)
+    await nav('memory')
+    await desk.page.locator('#memory-facts-edit:not([disabled])').click()
+    await desk.page.locator('#memory-line-editor .memory-line').first().waitFor()
+    const row = await desk.page.locator('#memory-line-editor .memory-line-input').evaluateAll((els, want) => els.findIndex(el => (el as HTMLInputElement).value === want), FORGET)
+    expect(row).toBeGreaterThanOrEqual(0)
+    await desk.page.locator('#memory-line-editor .memory-line').nth(row).locator('.memory-line-remove').click()
+    await desk.page.locator('#memory-save-btn').click()
+    await expect.poll(memory, { timeout: 15_000 }).not.toContain(FORGET)
+    expect(memory()).toContain(KEEP)
+  }, 60_000)
+
+  it('关机再开机 ⇒ 对话还在,删掉的记忆没回来,手机不用重新配,还能接着说', async () => {
+    expect(desk.errors).toEqual([])
+    expect(await d.moduleProblems()).toEqual([])
+    phone!.close(); phone = undefined
+    await desk.close()
+    const { stateDir } = d
+    await d.stop({ keepState: true })
+    d = await boot(stateDir)
+    desk = await openDesktop(stateDir)
+    await desktopShows('#converse-root', '手机这句我收到了。')
+    await nav('memory')
+    await desktopShows('#memory-facts-records', KEEP)
+    expect(await desk.page.locator('#memory-facts-records').innerText()).not.toContain(FORGET)
+
+    d.sendText(d.owner, '重启以后的一句')
+    await wechatGets('重启以后我还在。')
+    phone = makeProtocolClient({ open: d.phoneRelay.openPhone, token: phoneToken })
+    await expect.poll(phoneReads, { timeout: 30_000 }).toContain('重启以后我还在。')
+  }, 120_000)
+
+  it('重启以后也一样:页面没有抛过错,后台没有模块坏掉', async () => {
+    expect(desk.errors).toEqual([])
+    expect(await d.moduleProblems()).toEqual([])
+  })
+})

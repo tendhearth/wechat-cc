@@ -39,8 +39,15 @@ const str = (v: unknown) => typeof v === 'string' ? v : ''
 export function memoryOwnerRoutes(deps: MemoryOwnerRoutesDeps): RouteTable {
   const chatOf = (q: URLSearchParams) => q.get('chat_id') || deps.resolveAdminChatId?.() || null
   return {
-    // = `memory list --json`
-    'GET /v1/memory/files': () => ({ status: 200, body: MemoryListOutput.parse(listAllMemory(deps.stateDir)) }),
+    // = `memory list --json`,主人排第一:桌面记忆页把第一个当成主人(memory.js 的 currentChatId / loadStoredFacts),
+    // 按编号字母排的话,访客的编号靠前就会把别人的记忆当成主人的打开。主人还没有记忆 ⇒ 先放一个空的,不拿别人的顶上。
+    'GET /v1/memory/files': () => {
+      const users = listAllMemory(deps.stateDir)
+      const owner = deps.resolveAdminChatId?.() ?? null
+      const own = users.find(u => u.userId === owner) ?? { userId: owner ?? '', fileCount: 0, totalBytes: 0, files: [] }
+      const ordered = owner && users.length ? [own, ...users.filter(u => u.userId !== owner)] : users
+      return { status: 200, body: MemoryListOutput.parse(ordered) }
+    },
 
     // = `memory read <userId> <path> --json`(失败也是 200 + { ok: false, error },CLI 也是退出码 0)
     'GET /v1/memory/file': (q) => {
