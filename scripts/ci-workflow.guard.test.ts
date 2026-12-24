@@ -251,9 +251,9 @@ describe('ci.yml —— desktop-rust(桌面壳的 Rust 单测)', () => {
   })
 })
 
-// 2026-10-27:测试只增不减 + 修 bug 要有红/绿。这道闸门安静地没了(作业改成也在 push 上跑 ⇒ 读不到描述、
+// 2026-12-23:主线不许删 + 新功能要接进主线(以前是测试只增不减 + 红/绿)。这道闸门安静地没了(作业改成也在 push 上跑 ⇒ 读不到描述、
 // 浅克隆 ⇒ 找不到 merge-base、标题插进 run ⇒ 能被注入)都不会当场红,钉在这里。
-describe('ci.yml —— pr-rules(测试只增不减 + 红/绿)', () => {
+describe('ci.yml —— pr-rules(主线不许删 + 新功能要接进主线)', () => {
   const job = jobs['pr-rules'] as { needs?: string; if?: string; steps?: Array<{ uses?: string; with?: Record<string, unknown>; env?: Record<string, string>; run?: string }> } | undefined
   it('只在 PR 上跑、认 code 输出(只改 Markdown 跳过)', () => {
     expect(job, 'jobs.pr-rules 不见了').toBeTruthy()

@@ -1,10 +1,10 @@
 /**
- * 测试缩水检查的纯逻辑(CLI 在 scripts/test-shrink-check.ts,规矩在 docs/maintainer/verify.md「测试只增不减」)。
+ * PR 检查的纯逻辑(CLI 在 scripts/test-shrink-check.ts,规矩在 docs/maintainer/verify.md「主线不许删,新功能要接进主线」)。
  *
- * 为什么:AI 写代码有两个老毛病 —— 事后补一条「没有修复也会过」的测试,以及为了变绿把测试删掉、跳过、改松。
- * 后者在 diff 里是看得见的,只是评审时没人去数。这里替人数:每个测试文件在 PR 前后各有几条用例、几个 expect、
- * 几个精确断言、几个 skip / only,快照少了几条,vitest 配置的排除清单多了几项。少了的列出来,PR 描述里
- * `## 删掉/放松的测试` 一节要逐个文件写理由,才放行。
+ * 为什么:AI 一次写对一处基本没问题,怕的是漏接和改坏别处。所以盯两件事 ——
+ *   - 合并门里跑的测试(端到端、桌面 Playwright、守卫、高风险单测)被删、跳过、改松。在 diff 里看得见,只是评审时没人去数;
+ *     这里替人数,少了的要在描述 `## 删掉/放松的测试` 里逐个文件写理由。别的单测随便删改(2026-12-23 主人定)。
+ *   - 新功能没接进任何一条主线:要么动了 src/daemon/__e2e__/,要么在描述 `## 主线` 里说为什么不用。
  *
  * 判法(宁可漏报,不要误报 —— 误报多了大家就学会无脑写理由):
  *   - 用例按标题配对,**跨文件**配:搬家、拆文件、改名(git 认出的 rename 和没认出的 删+加)都不算少。
@@ -20,6 +20,8 @@
 
 import { isTaskCachePath } from './task-cache-paths'
 import { spawnSync } from 'node:child_process'
+import { matchesGlob } from 'node:path'
+import { GUARD_TESTS, HIGH_RISK_TESTS } from './gate-tests'
 
 // ───────────────────────── 词法:只够数括号、认字符串 ─────────────────────────
 
@@ -285,6 +287,24 @@ export function collectChanges(base: string, head: string, cwd?: string): FileCh
   return changes
 }
 
+const JOURNEYS = 'src/daemon/__e2e__/'
+const GATED = [`${JOURNEYS}**`, 'apps/desktop/playwright/**', ...GUARD_TESTS, ...HIGH_RISK_TESTS]
+/** 合并门里跑的测试(vitest 配置也算:它的 exclude 能把门里的测试排掉)。 */
+export const isGated = (path: string, src: string | null): boolean =>
+  isVitestConfig(path) || GATED.some(g => matchesGlob(path, g)) || !!src?.includes('@repo-guard')
+
+/** 只留合并门那一份。搬出去等于没了:搬到的那一侧不在门里就不算数。 */
+export function gatedOnly(changes: FileChange[]): FileChange[] {
+  return changes.map(c => {
+    const base = c.basePath !== null && isGated(c.basePath, c.base)
+    const head = c.headPath !== null && isGated(c.headPath, c.head)
+    return { basePath: base ? c.basePath : null, base: base ? c.base : null, headPath: head ? c.headPath : null, head: head ? c.head : null }
+  }).filter(c => c.basePath !== null || c.headPath !== null)
+}
+
+/** 这个 PR 动了走真接线的端到端(删掉不算)。 */
+export const touchesJourney = (changes: FileChange[]): boolean => changes.some(c => !!c.headPath?.startsWith(JOURNEYS) && isTestFile(c.headPath))
+
 type Entry<T> = { file: string; pairFile: string | null; title: string; data: T; matched?: Entry<T> }
 
 /**
@@ -377,7 +397,7 @@ export function findShrinks(changes: FileChange[]): Finding[] {
 // ───────────────────────── PR 描述 ─────────────────────────
 
 export const SHRINK_HEADING = '删掉/放松的测试'
-export const RED_GREEN_HEADING = '红/绿'
+export const JOURNEY_HEADING = '主线'
 
 /** `## <heading>` 一节的正文(到下一个 `#` / `##` 标题为止),去掉 HTML 注释;没有这一节返回 null。 */
 export function section(body: string, heading: string): string | null {
@@ -392,11 +412,9 @@ export function section(body: string, heading: string): string | null {
   return rest.join('\n').replace(/<!--[\s\S]*?(-->|$)/g, '').trim()
 }
 
-/** 标题或分支看起来是修 bug:分支 fix/…;标题以 fix 或「修」开头(「修改」「修订」不算)。 */
-export function looksLikeFix(title: string, headRef: string): boolean {
-  if (/^fix\//i.test(headRef)) return true
-  const t = title.trim()
-  return /^fix\b/i.test(t) || (/^修/.test(t) && !/^修(改|订)/.test(t))
+/** 标题或分支看起来是新功能:分支 feat/…;标题以 feat 开头。 */
+export function looksLikeFeature(title: string, headRef: string): boolean {
+  return /^feat\//i.test(headRef) || /^feat\b/i.test(title.trim())
 }
 
 /** 被点名的文件在 `## 删掉/放松的测试` 里没写理由的那些。写全路径或文件名都认;那一行除了文件名还得有字。 */
@@ -420,7 +438,7 @@ export type Verdict = { ok: boolean; messages: string[] }
 export const RELEASE_BASE = 'master'
 export const RELEASE_HEAD = 'dev'
 
-export function judge(findings: Finding[], pr: PrInfo): Verdict {
+export function judge(findings: Finding[], pr: PrInfo, journeyTouched = false): Verdict {
   if (pr.baseRef === RELEASE_BASE && pr.headRef === RELEASE_HEAD) {
     return { ok: true, messages: [`✓ ${RELEASE_HEAD} → ${RELEASE_BASE} 的发版 PR:里面每个 PR 进 ${RELEASE_HEAD} 时都查过,这里不再查。`] }
   }
@@ -432,18 +450,17 @@ export function judge(findings: Finding[], pr: PrInfo): Verdict {
     const missing = sec ? unexplained(files, sec) : files
     if (missing.length) {
       ok = false
-      messages.push(`✗ 测试变少/变松了,PR 描述里 \`## ${SHRINK_HEADING}\` 一节要逐个文件写理由${sec === null ? '(这一节还没有)' : ''}。没写到的:\n${missing.map(f => `  - ${f}`).join('\n')}`)
+      messages.push(`✗ 合并门里的测试变少/变松了,PR 描述里 \`## ${SHRINK_HEADING}\` 一节要逐个文件写理由${sec === null ? '(这一节还没有)' : ''}。没写到的:\n${missing.map(f => `  - ${f}`).join('\n')}`)
     } else {
       messages.push(`✓ 测试变少/变松的 ${files.length} 个文件,描述里都写了理由。`)
     }
   }
-  if (looksLikeFix(pr.title, pr.headRef)) {
-    const rg = section(pr.body, RED_GREEN_HEADING)
-    if (!rg) {
+  if (looksLikeFeature(pr.title, pr.headRef) && !journeyTouched) {
+    if (!section(pr.body, JOURNEY_HEADING)) {
       ok = false
-      messages.push(`✗ 这是修 bug 的 PR(分支 fix/… 或标题以「修」/fix 开头),描述里要有 \`## ${RED_GREEN_HEADING}\`:贴出把修复撤掉时新测试红、带上修复时绿的那条命令和结果(写不了测试就写为什么)。见 docs/maintainer/verify.md「红/绿」。`)
+      messages.push(`✗ 新功能的 PR(分支 feat/… 或标题以 feat 开头)没有动 ${JOURNEYS}:接进一条主线(加一步),或者在描述 \`## ${JOURNEY_HEADING}\` 里写哪条主线已经走到它、为什么不用加。见 docs/maintainer/verify.md。`)
     } else {
-      messages.push(`✓ 修 bug 的 PR,描述里有 \`## ${RED_GREEN_HEADING}\`。`)
+      messages.push(`✓ 新功能的 PR,描述里有 \`## ${JOURNEY_HEADING}\`。`)
     }
   }
   return { ok, messages }

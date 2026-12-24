@@ -8,7 +8,7 @@
 - **node · core suite** —— 只在全量里跑。`npm run test:node`,同一套源码在 node 下再跑一遍:`bun:sqlite` 的 URI 打开方式、`bun:test` 的 import,在 Mac 上看着好好的,换个运行时就炸。本地复现就是 `npm run test:node`。
 - **ci · gate** —— 汇总:上面每个作业的结果不是 `success` 就得是 `skipped`,别的一律红(2026-12-14 起只认这两个词)。dev 的规则集只要求这一条(不直接要求 `build · <os>`:矩阵作业被跳过时只报一条名字没展开的检查,只改文档的 PR 会永远等着)。原来的写法是「有 `failure` 或 `cancelled` 就红」,2026-12-14 合并队列里 `build · macos-latest` 等了 15 分钟没有机器接单,矩阵报上来的结果是 `abandoned`(GitHub 文档里没有这个词),它不认识就放行了:#1223 进 `dev` 时队列里那条 macOS 构建其实没跑(之后 `dev` 推送那一轮补跑是绿的)。现在这种情形 gate 会红,PR 被队列踢出来,`ci land` 会查这一轮有没有作业没人接单。
 - **changes · paths** —— 一个只算一件事的小作业(`dorny/paths-filter`):这一推里 `apps/desktop/**` 动没动过。
-- **pr · 测试只增不减 + 红/绿** —— 只在 PR 上跑:测试变少/变松要在描述里写理由,修 bug 的 PR 描述里要有 `## 红/绿`。规矩和判法见 [verify.md](verify.md#测试只增不减)。
+- **pr · 主线不许删 + 新功能要接进主线** —— 只在 PR 上跑:合并门里的测试变少/变松要在描述里写理由;feat 的 PR 没动端到端的,描述里要有 `## 主线`。规矩和判法见 [verify.md](verify.md#主线不许删新功能要接进主线)。
 - **e2e**(vitest e2e 配置,起真 daemon)每一轮都跑。
 - **desktop-e2e (n/4)**(Playwright)队列和全量总是跑,PR 上动过 `apps/desktop/**` 才跑。分 4 份并行:整套单 worker 要 18 分钟。本地要先跑一遍就是 `cd apps/desktop && bun x playwright test`,注意 4176 端口别被占。
 - **desktop · rust tests**(2026-12-13 加)—— 桌面壳 `apps/desktop/src-tauri` 的 Rust 单测(`cargo test --locked --lib`,一百来条:导航守卫、整包迁移、daemon 模式、工作台代理的路由表),`macos-latest`。PR 和推送里只在壳的 Rust 源码或 `ci.yml` 动过时跑,全量每次都跑,合并队列里不跑(不等 macOS 机器;PR 那一轮不绿进不了队列,`app · native push vectors` 同理)。在这之前没有任何自动的地方跑它们:发版的 `desktop.yml` 只编不测,测试机的 `unit` 道跑的是 lab 里那份旧底座源码,不是当前提交。用生产配置,只用 `TAURI_CONFIG` 把 `externalBin` 清掉(sidecar 二进制这里没编);`cargo test` 是 dev 构建,不嵌前端资源。本地复现:`cd apps/desktop/src-tauri && TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo test --locked --lib`(要编 Rust,按「测试放哪台机器」别在主 Mac 上跑,放测试机)。
