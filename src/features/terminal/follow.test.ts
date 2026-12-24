@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, tmpdir as tmpdirOf } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { CliSyncRequestT } from '@wechat-cc/protocol/desktop-api'
 import { makeCliSessionStore } from '../../adapters/store/cli-session-store'
 import { makeKeptLocal } from '../../adapters/store/kept-local'
@@ -246,8 +247,10 @@ describe('会话跟到家里', () => {
     agy.exec(`CREATE TABLE conversation_summaries (conversation_id text, title text NOT NULL DEFAULT "", preview text NOT NULL DEFAULT "", last_modified_time datetime NOT NULL,
       workspace_uris text NOT NULL, nesting_depth integer NOT NULL DEFAULT 0, killed numeric NOT NULL DEFAULT false, last_user_input_time datetime NOT NULL, PRIMARY KEY (conversation_id))`)
     agy.query('INSERT INTO conversation_summaries (conversation_id,title,preview,last_modified_time,workspace_uris,last_user_input_time) VALUES (?,?,?,?,?,?)')
-      .run('agy-c1', '登录页', '把登录页改一下', at(Date.now() - 60_000), JSON.stringify(['file:///w/app']), at(Date.now() - 120_000))
-    const hand = laptop(), house = home(), line = link(hand, house)
+      .run('agy-c1', '登录页', '把登录页改一下', at(Date.now() - 60_000), JSON.stringify([pathToFileURL(resolve('/w/app')).href]), at(Date.now() - 120_000))
+    // Windows 上工作目录带盘符,认项目的替身只认 /w/app
+    const posix = (p: string) => p.replace(/^[A-Za-z]:/, '').replaceAll('\\', '/')
+    const hand = laptop(), house = home(), line = link(hand, house, { look: makeLookAt(p => identify(posix(p))) })
     makeAgyFollow({ path, log: hand.log, matters: hand.matters, sessions: makeCliSessionStore(hand.db), turns: hand.turns, machine: hostname() }).run()
     await line.flush()
     expect(house.said('agy-c1')).toEqual(['把登录页改一下'])

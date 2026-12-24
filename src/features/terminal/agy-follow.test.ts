@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { openSqlite } from '../../lib/runtime/sqlite'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { openTestDb } from '../../lib/db'
 import { removeTempDir } from '../../lib/test-temp'
 import { onWriteHint } from '../../lib/write-hints'
@@ -17,6 +18,10 @@ const DAY = 86_400_000
 const NOW = Date.parse('2026-12-21T12:00:00Z')
 const iso = (ms: number) => new Date(ms).toISOString().replace('T', ' ').replace('Z', '000+00:00')
 const NEVER = '0001-01-01 00:00:00+00:00'
+/** 这台系统上的写法:Windows 的 file:// 要带盘符(agy 在那边就是这么存的),不带的读不出来。 */
+const uri = (p: string) => pathToFileURL(resolve(p)).href
+const APP = resolve('/Users/x/app')
+const SYSTEM_TEMP = process.platform === 'win32' ? tmpdir() : '/private/var/folders/ab/T'
 const dirs: string[] = [], closers: Array<() => void> = []
 afterEach(() => { while (closers.length) closers.pop()!(); while (dirs.length) removeTempDir(dirs.pop()!) })
 
@@ -29,8 +34,8 @@ function agyDb(rows: Row[]) {
     last_modified_time datetime NOT NULL, workspace_uris text NOT NULL, status text NOT NULL DEFAULT "", nesting_depth integer NOT NULL DEFAULT 0, killed numeric NOT NULL DEFAULT false,
     last_user_input_time datetime NOT NULL, PRIMARY KEY (conversation_id))`)
   const put = (r: Row) => db.query(`INSERT OR REPLACE INTO conversation_summaries (conversation_id,title,preview,last_modified_time,workspace_uris,nesting_depth,killed,last_user_input_time) VALUES (?,?,?,?,?,?,?,?)`)
-    .run(r.id, r.title ?? '', r.preview ?? '', iso(r.modified ?? NOW - 60_000), JSON.stringify(r.ws ?? ['file:///Users/x/app']), r.depth ?? 0, r.killed ? 1 : 0, r.input === 'never' ? NEVER : iso(r.input ?? NOW - 120_000))
-  for (const r of rows) put(r)
+    .run(r.id, r.title ?? '', r.preview ?? '', iso(r.modified ?? NOW - 60_000), JSON.stringify(r.ws ?? [uri('/Users/x/app')]), r.depth ?? 0, r.killed ? 1 : 0, r.input === 'never' ? NEVER : iso(r.input ?? NOW - 120_000))
+  db.exec('BEGIN'); for (const r of rows) put(r); db.exec('COMMIT')
   closers.push(() => db.close())
   return { path, put }
 }
@@ -47,16 +52,16 @@ function hand(path: string) {
 describe('读 agy 的对话库', () => {
   it('只读有真实工作目录、30 天内动过、不是子对话、没被掐掉的;file:// 路径解码', () => {
     const a = agyDb([
-      { id: 'real', title: '登录页', preview: '把登录页改一下', ws: ['file:///Users/x/%E9%A1%B9%E7%9B%AE'] },
-      { id: 'tmp', ws: ['file:///private/var/folders/ab/T/agy-1'] },
-      { id: 'tmp2', ws: ['file:///tmp/x'] },
+      { id: 'real', title: '登录页', preview: '把登录页改一下', ws: [uri('/Users/x/项目')] },
+      { id: 'tmp', ws: [uri(join(SYSTEM_TEMP, 'agy-1'))] },
+      { id: 'tmp2', ws: [uri('/tmp/x')] },
       { id: 'none', ws: [] },
       { id: 'old', modified: NOW - 31 * DAY },
       { id: 'child', depth: 1 },
       { id: 'killed', killed: true },
     ])
     expect(readAgyConversations(a.path, NOW)).toEqual([
-      { id: 'real', title: '登录页', preview: '把登录页改一下', cwd: '/Users/x/项目', modifiedAt: NOW - 60_000, inputAt: NOW - 120_000 },
+      { id: 'real', title: '登录页', preview: '把登录页改一下', cwd: resolve('/Users/x/项目'), modifiedAt: NOW - 60_000, inputAt: NOW - 120_000 },
     ])
   })
 
@@ -78,9 +83,9 @@ describe('记成终端事', () => {
     const a = agyDb([{ id: 'c1', title: '登录页', preview: '把登录页改一下' }])
     const h = hand(a.path)
     expect(h.follow.run()).toEqual({ recorded: 1 })
-    expect(h.sessions.get('c1')).toMatchObject({ source: 'agy', cwd: '/Users/x/app', machine: 'mbp', transcript_path: null })
+    expect(h.sessions.get('c1')).toMatchObject({ source: 'agy', cwd: APP, machine: 'mbp', transcript_path: null })
     const m = h.matters.findBySurface('cli', 'c1')!
-    expect(m).toMatchObject({ kind: 'terminal', title: '登录页', projectPath: '/Users/x/app' })
+    expect(m).toMatchObject({ kind: 'terminal', title: '登录页', projectPath: APP })
     expect(h.log.turns(m.id)).toMatchObject([{ executor: 'agy', status: 'completed' }])
     expect(h.log.items(m.id)).toMatchObject([{ kind: 'user_message', key: `t:agy:c1:${NOW - 120_000}`, payload: { kind: 'you', text: '把登录页改一下', at: NOW - 120_000 } }])
   })
@@ -123,18 +128,18 @@ describe('记成终端事', () => {
 
 describe('评审修正', () => {
   it('最近一千多条临时目录的对话挤不掉更早的真实对话', () => {
-    const rows: Row[] = Array.from({ length: 1100 }, (_, i) => ({ id: `tmp-${i}`, ws: [`file:///private/var/folders/ab/T/agy-${i}`], modified: NOW - 1000 - i }))
-    const a = agyDb([...rows, { id: 'real', ws: ['file:///Users/x/app'], modified: NOW - DAY }])
+    const rows: Row[] = Array.from({ length: 1100 }, (_, i) => ({ id: `tmp-${i}`, ws: [uri(join(SYSTEM_TEMP, `agy-${i}`))], modified: NOW - 1000 - i }))
+    const a = agyDb([...rows, { id: 'real', ws: [uri('/Users/x/app')], modified: NOW - DAY }])
     expect(readAgyConversations(a.path, NOW).map(c => c.id)).toEqual(['real'])
   })
 
   it('工作目录里第一个是临时目录 ⇒ 用后面那个真实的;Windows 风格的尾斜杠去掉', () => {
-    const a = agyDb([{ id: 'multi', ws: ['file:///tmp/scratch', 'file:///Users/x/app/'] }])
-    expect(readAgyConversations(a.path, NOW)).toMatchObject([{ id: 'multi', cwd: '/Users/x/app' }])
+    const a = agyDb([{ id: 'multi', ws: [uri('/tmp/scratch'), `${uri('/Users/x/app')}/`] }])
+    expect(readAgyConversations(a.path, NOW)).toMatchObject([{ id: 'multi', cwd: APP }])
   })
 
   it('工作目录在某个 .app 包里(CC 自己起的 agy)⇒ 不算,地方里不会多出一行「MacOS」', () => {
-    const a = agyDb([{ id: 'bundle', ws: ['file:///Applications/Tendhearth%20CC.app/Contents/MacOS'] }, { id: 'real', ws: ['file:///Users/x/app'] }])
+    const a = agyDb([{ id: 'bundle', ws: [uri('/Applications/Tendhearth CC.app/Contents/MacOS')] }, { id: 'real', ws: [uri('/Users/x/app')] }])
     expect(readAgyConversations(a.path, NOW).map(c => c.id)).toEqual(['real'])
   })
 
