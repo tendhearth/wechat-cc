@@ -68,15 +68,18 @@ async function runAndWait({ exec, sleep, now, log, tag }: NightlyDeps, gh: Gh): 
   let unclaimed = 0
   let red = 0
   let failed: string[] = []
+  /** 每一次红的都记着:先没人接单、再真红、再绿,只报第一次会把不稳的测试盖住。 */
+  const reds: string[] = []
   for (;;) {
     await sleep(POLL_MS)
-    if (now() > deadline) return { ok: false, note: `${where}\n\n等了 ${DEADLINE_MS / 3_600_000} 小时还没跑完。${failed.length ? `之前红过:${failed.join('、')}` : ''}` }
+    if (now() > deadline) return { ok: false, note: `${where}\n\n等了 ${DEADLINE_MS / 3_600_000} 小时还没跑完。${reds.length ? `之前红过:${reds.join(';')}` : ''}` }
     const view = JSON.parse(gh('run', 'view', String(run.databaseId), '--json', 'status,jobs')) as { status: string; jobs: Job[] }
     if (view.status !== 'completed') continue
     const verdict = classifyRunJobs(view.jobs)
-    if (verdict === 'green') return { ok: true, note: `绿了:${run.url}${failed.length ? `\n\n重跑过,第一次红的是:${failed.join('、')}` : ''}` }
+    if (verdict === 'green') return { ok: true, note: `绿了:${run.url}${reds.length ? `\n\n重跑过,之前红过:${reds.join(';')}` : ''}` }
     failed = view.jobs.filter(j => !['success', 'skipped'].includes(j.conclusion ?? '') && j.name !== 'ci · gate')
       .map(j => `${j.name}(${j.steps?.length === 0 ? '没有机器接单' : j.conclusion})`)
+    reds.push(failed.join('、'))
     const again = verdict === 'unclaimed' ? unclaimed++ < UNCLAIMED_RERUNS : red++ < RED_RERUNS
     if (!again) return { ok: false, note: `${where}\n\n${failed.map(f => `- ${f}`).join('\n')}` }
     log(`${failed.join('、')} —— 重跑这几条`)

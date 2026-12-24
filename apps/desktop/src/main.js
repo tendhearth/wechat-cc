@@ -2543,7 +2543,8 @@ async function boot() {
         thingThread?.open(place)
       },
       onOpen:({kind,id,requestId,recapPlaceKey})=>openDeskDetail({kind,id},requestId,recapPlaceKey),
-      onOpenTopic:id=>{if(document.body.dataset.pane!=='overview')navigateDeskPane('overview');void memoryTopics?.open(id)},
+      // 话题详情挂在「记忆」那一页(#memory-topics)。
+      onOpenTopic:id=>{if(document.body.dataset.pane!=='memory')navigateDeskPane('memory');void memoryTopics?.open(id)},
       // 左栏和收起按钮共用 CC 的等待计数。
       onPlaces:places=>{
         updateConversationPlaces(places)
