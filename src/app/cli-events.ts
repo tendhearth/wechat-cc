@@ -21,6 +21,8 @@ import type { CliSessionIdentity, CliSessionListOptions, CliSessionRow, CliSessi
 import type { TerminalTurnLog } from '../ports/terminal-turns'
 
 export type CliSource = 'claude' | 'codex' | 'cursor'
+/** 会话的来源:钩子来的三种,加上没有钩子、由手那台读对话库记下的 agy。 */
+export type CliSessionSource = CliSource | 'agy'
 export type CliEventKind = 'stop' | 'prompt' | 'permission' | 'session_end'
 
 export interface CliEvent {
@@ -80,7 +82,7 @@ export type CliPresence = 'present' | 'away' | 'unknown'
 
 export interface CliSessionInfo {
   session_id: string
-  source: CliSource
+  source: CliSessionSource
   cwd: string
   machine?: string
   transcript_path?: string
@@ -139,6 +141,8 @@ export interface CliPushItem {
 
 /** 权限请求里登记处用得到的那几样(CliPermissionRequest 的子集,不 import 它免得成环)。 */
 export interface CliPermissionAsk extends CliSessionIdentity {
+  /** 权限请求只从钩子来;agy 没有钩子。 */
+  source: CliSource
   tool_name: string
   summary?: string | undefined
   display?: PermissionDisplay | undefined
