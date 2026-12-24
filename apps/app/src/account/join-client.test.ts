@@ -1,4 +1,4 @@
-import { phoneJoinDeviceId, phoneJoinRequestHash, type JoinHello, type PhoneJoinReply, type PhoneJoinRequest } from '@wechat-cc/protocol'
+import { phoneJoinDeviceId, phoneJoinRequestHash, relayIdFromPub, relayKeyPair, type JoinHello, type PhoneJoinReply, type PhoneJoinRequest } from '@wechat-cc/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { memSecureStore } from '../push/mem-secure-store'
 import type { JoinAuthentication } from './join-auth'
@@ -193,6 +193,64 @@ describe('App phone join', () => {
     expect(await f.storage.load()).toEqual({ pending: [] })
   })
 
+  it('保存后切后台不丢批准', async () => {
+    const f = fixture()
+    const begin = await f.start()
+    const issued = offer(begin)
+    begin.reply(issued)
+    await tick()
+    const cleanup = deferred<void>()
+    f.ss.deleteItemAsync.mockImplementationOnce(async key => {
+      await cleanup.promise
+      f.m.delete('app/' + key)
+    })
+    begin.reply({ type: 'status', requestId: issued.requestId, state: 'paired' })
+    await tick()
+    expect(f.commit).toHaveBeenCalledOnce()
+    expect(f.ss.deleteItemAsync).toHaveBeenCalledOnce()
+    f.client.setForeground(false)
+    cleanup.finish()
+    await tick()
+    await f.client.setForeground(true)
+    expect(await f.storage.load()).toEqual({ pending: [] })
+    expect(f.client.getSnapshot()).toMatchObject({ phase: 'connected', computerId: computer.computerId })
+    expect(f.commit).toHaveBeenCalledOnce()
+  })
+
+  it('A 离线改选 B 只向 B 申请', async () => {
+    const f = fixture()
+    const seed = new Uint8Array(32).fill(8)
+    const a = { ...computer, computerId: relayIdFromPub(relayKeyPair(seed).pub), name: 'A' }
+    const b = { ...computer, name: 'B' }
+    let offline = true
+    const recipients: string[] = []
+    const client = new PhoneJoinClient({
+      relayOrigin, storage: f.storage, authenticate: f.authenticate,
+      open(url) {
+        const isA = url === relayOrigin + '/v2/join?id=' + a.computerId
+        return joinFixtureSocket({
+          seed: isA ? seed : undefined,
+          helloReply: reply => isA && offline ? { error: 'daemon_offline' } : reply,
+          onRequest(request, reply) {
+            if (request.type === 'resume') reply({ type: 'status', requestId: request.requestId, state: 'failed', error: 'not_found' })
+            if (request.type === 'begin') recipients.push(isA ? 'A' : 'B')
+          },
+        }).socket
+      },
+    })
+    client.bind(f.account, f.commit)
+    await client.enter(a, true)
+    await tick()
+    expect(client.getSnapshot()).toMatchObject({ phase: 'error', problem: 'offline' })
+    client.setForeground(false)
+    offline = false
+    await client.enter(b, true)
+    await tick()
+    expect(recipients).toEqual(['B'])
+    expect((await f.storage.load()).attempt?.computerId).toBe(b.computerId)
+    expect(client.getSnapshot()).toMatchObject({ computerId: b.computerId, label: 'B' })
+  })
+
   it('resumes after loss before the first status and reuses begin only after authenticated not_found', async () => {
     const f = fixture()
     const begin = await f.start()
@@ -294,6 +352,82 @@ describe('App phone join', () => {
     await f.client.enter(computer)
     expect((await f.storage.load()).pending).toEqual([])
     expect(f.commit).not.toHaveBeenCalled()
+  })
+
+  it('电脑激活前重启后可重新申请', async () => {
+    const f = fixture()
+    const begin = await f.start()
+    const issued = offer(begin)
+    begin.reply(issued)
+    await tick()
+    expect(f.messages.at(-1)?.request.type).toBe('received')
+    f.peers[0]!.disconnect()
+    await tick(1000)
+    const resume = f.messages.at(-1)!
+    expect(resume.request.type).toBe('resume')
+    // 重启后只剩重放记录。普通隧道的明文 auth_failed 不能证明旧令牌未激活。
+    f.authenticate.mockResolvedValue('unknown')
+    resume.reply({ type: 'status', state: 'failed', error: 'request_gone', requestId: issued.requestId })
+    await tick()
+    expect(f.commit).not.toHaveBeenCalled()
+    expect((await f.storage.load()).pending).toMatchObject([{ deviceToken }])
+
+    await f.client.enter(computer)
+    await tick()
+    const fresh = f.messages.at(-1)!
+    expect(fresh.request.type).toBe('begin')
+    const nextToken = 'd' + 'e'.repeat(48)
+    const next = { ...offer(fresh), deviceToken: nextToken, deviceId: phoneJoinDeviceId(nextToken) }
+    expect(next.requestId).not.toBe(issued.requestId)
+    expect((await f.storage.load()).pending).toMatchObject([{ deviceToken }])
+    pending(fresh)
+    await tick()
+    fresh.reply(next)
+    await tick()
+    expect(f.messages.at(-1)?.request).toMatchObject({ type: 'received', deviceId: next.deviceId })
+    expect((await f.storage.load()).pending).toMatchObject([{ deviceToken: nextToken }])
+    f.authenticate.mockResolvedValue('accepted')
+    fresh.reply({ type: 'status', state: 'paired', requestId: next.requestId })
+    await tick()
+    expect(f.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ deviceToken: nextToken }), expect.any(Function))
+    expect(await f.storage.load()).toEqual({ pending: [] })
+  })
+
+  it('无参重试提示重选', async () => {
+    const f = fixture()
+    const begin = await f.start()
+    begin.reply(offer(begin))
+    await tick()
+    f.client.setForeground(false)
+    await tick(600_000)
+    f.authenticate.mockResolvedValue('unknown')
+    const resumed = f.make()
+    await resumed.enter(undefined, true)
+    await resumed.enter()
+    expect(resumed.getSnapshot()).toMatchObject({ phase: 'error', problem: 'gone' })
+    expect(f.peers).toHaveLength(1)
+    await resumed.enter(computer)
+    await tick()
+    expect(f.messages.at(-1)?.request.type).toBe('begin')
+  })
+
+  it('激活后只重试认证', async () => {
+    const f = fixture()
+    const begin = await f.start()
+    const issued = offer(begin)
+    begin.reply(issued)
+    await tick()
+    f.authenticate.mockResolvedValue('unknown')
+    begin.reply({ type: 'status', state: 'paired', requestId: issued.requestId })
+    await tick()
+    const resumed = f.make()
+    await resumed.enter(computer, true)
+    await resumed.enter(computer)
+    await tick()
+    expect(f.peers).toHaveLength(1)
+    f.authenticate.mockResolvedValue('accepted')
+    await resumed.enter(computer)
+    expect(resumed.getSnapshot().phase).toBe('connected')
   })
 
   it('checks ordinary authentication when cancel loses to activation', async () => {

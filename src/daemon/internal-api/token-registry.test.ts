@@ -30,7 +30,7 @@ describe('token-registry', () => {
     expect(opInfo?.tier).toBe('admin')
     expect(opInfo?.origin).toBe('operator')
     expect(opInfo?.routeAllow).toEqual(new Set([
-      'GET /v1/permissions/pending', 'GET /v1/roster', 'GET /v1/places', 'GET /v1/terminal/search', 'GET /v1/subscribe/terminal', 'GET /v1/settings/recap', 'POST /v1/settings/recap', 'POST /v1/labs', 'GET /v1/places/map', 'POST /v1/places/map/pin', 'POST /v1/places/map/outline', 'POST /v1/places/move', 'POST /v1/places/hide', 'POST /v1/places/seen',
+      'GET /v1/permissions/pending', 'GET /v1/roster', 'GET /v1/places', 'GET /v1/terminal/search', 'GET /v1/subscribe/terminal', 'GET /v1/settings/recap', 'POST /v1/settings/recap', 'POST /v1/labs', 'GET /v1/places/map', 'POST /v1/places/map/pin', 'POST /v1/places/map/outline', 'POST /v1/places/move', 'POST /v1/places/hide', 'POST /v1/places/seen', 'POST /v1/places/answer',
       'GET /v1/calendar/status', 'POST /v1/calendar/enabled',
       'GET /v1/permissions', 'POST /v1/permissions/request',
       'GET /v1/account/phone-joins', 'POST /v1/account/phone-joins/resolve',
@@ -49,6 +49,7 @@ describe('token-registry', () => {
       'POST /v1/reminders/schedule',
       'POST /v1/permissions/resolve',
       'POST /v1/federation/mint',
+      'POST /v1/hands/own',
       'GET /v1/standing-goals', 'GET /v1/standing-goal', 'POST /v1/standing-goal/create', 'POST /v1/standing-goal/update', 'POST /v1/standing-goal/control',
       'GET /v1/workbench/entry-options',
       'POST /v1/workbench/create-entry',
@@ -135,7 +136,7 @@ describe('token-registry', () => {
       'GET /v1/memory/profile/status',
       // T4:主人批准的话题展示接口,不开放给file/session/link。
       'GET /v1/protocol/capabilities','GET /v1/matter/owner-chat/window','GET /v1/matter/owner-chat/work','GET /v1/matter/owner-chat/events','POST /v1/matter/owner-chat/stop','GET /v1/cli/activity','POST /v1/cli/decide','POST /v1/cli/session-say','POST /v1/cli/session-stop',
-      'GET /v1/memory/topics', 'GET /v1/memory/topics/detail', 'POST /v1/memory/topics/open', 'POST /v1/memory/topics/rename', 'POST /v1/memory/topics/merge', 'POST /v1/memory/topics/delete', 'POST /v1/memory/topics/entry/wrong', 'GET /v1/subscribe/topics',
+      'GET /v1/memory/topics', 'GET /v1/memory/topics/detail', 'POST /v1/memory/topics/open', 'POST /v1/memory/topics/rename', 'POST /v1/memory/topics/merge', 'POST /v1/memory/topics/delete', 'POST /v1/memory/topics/entry/wrong', 'POST /v1/memory/topics/unmerge', 'POST /v1/memory/topics/folder/move', 'GET /v1/subscribe/topics',
       'GET /v1/memory/projects',
       'GET /v1/conversations/list',
       'GET /v1/observations/list',

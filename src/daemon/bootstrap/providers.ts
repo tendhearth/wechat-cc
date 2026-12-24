@@ -36,7 +36,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { buildOpenaiMcpSpecs, openaiMcpBridgeOptions, type McpStdioSpec } from './mcp-specs'
 import { claudeSessionJsonlPath, codexSessionJsonlPaths } from './session-paths'
-import { setupAgyGlobalMcp } from './agy-mcp-config'
+import { setupAgyGlobalMcp, removeAgyGlobalMcp } from './agy-mcp-config'
 import { probeVersion, describeProbeFailure, createProbeRetrier, type VersionProbeResult, type ProbeRetrierOptions, type ProbeRetryStatus, type ProbeAttempt } from './provider-probe'
 import { UNDER_TEST_RUNNER } from '../../lib/config'
 import { makeCheapEvalPreflight, grokNetworkPreflight } from './cheap-eval-preflight'
@@ -102,6 +102,7 @@ export interface ProviderDeps {
   delegateStdioForOpenai: McpStdioSpec | null
   wechatStdioForGemini: McpStdioSpec | null
   wechatStdioForAgy: McpStdioSpec | null
+  handOnly?: boolean
   /** Per-turn watchdog bound (WECHAT_TURN_TIMEOUT_MS), resolved once at boot
    *  by bootstrap/index.ts — same value the coordinator uses, threaded here
    *  so the agy provider's `--print-timeout` stays consistent with it. */
@@ -165,7 +166,7 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
     claudeBin, currentClaudeModel, resolveAdminChatId, pluginMcp,
     wechatStdioForCodex, delegateStdioForCodex, wechatStdioForCursor,
     delegateStdioForCursor, wechatStdioForOpenai, delegateStdioForOpenai,
-    wechatStdioForGemini, wechatStdioForAgy, turnTimeoutMs, mintSessionToken,
+    wechatStdioForGemini, wechatStdioForAgy, handOnly, turnTimeoutMs, mintSessionToken,
     agyGeminiConfigDir,
   } = deps
   const HOME = homedir()
@@ -844,7 +845,13 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
       // `~/.gemini/config`, applies there); under a test runner, omitting
       // it makes setupAgyGlobalMcp skip entirely rather than default to the
       // operator's real home dir (its own UNDER_TEST_RUNNER guard).
-      if (wechatStdioForAgy && mintSessionToken) {
+      if (handOnly) {
+        removeAgyGlobalMcp({
+          geminiConfigDir: agyGeminiConfigDir,
+          log: deps.log,
+        })
+        deps.log('BOOT', 'agy: hand-only mode — global wechat MCP skipped')
+      } else if (wechatStdioForAgy && mintSessionToken) {
         setupAgyGlobalMcp({
           wechatSpec: wechatStdioForAgy,
           mintToken: () => mintSessionToken('trusted', AGY_STATIC_SESSION_KEY),

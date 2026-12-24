@@ -69,6 +69,7 @@ export const DESKTOP_CALLS = {
     move: call('POST /v1/places/move', { body: t<{ key: string; to: number }>() }),
     hide: call('POST /v1/places/hide', { body: t<{ key: string; hidden: boolean }>() }),
     seen: call('POST /v1/places/seen', { body: t<{ key: string }>() }),
+    answer: call('POST /v1/places/answer', { body: t<{ id: number; answer: 'yes' | 'yes_rename' | 'no' | 'later' }>() }),
   },
   checkup: {
     get:call('GET /v1/checkup'),
@@ -106,6 +107,8 @@ export const DESKTOP_CALLS = {
     merge: call('POST /v1/memory/topics/merge', { body: t<{ id: string; into: string }>() }),
     delete: call('POST /v1/memory/topics/delete', { body: t<{ id: string }>() }),
     wrong: call('POST /v1/memory/topics/entry/wrong', { body: t<{ id: string }>() }),
+    unmerge: call('POST /v1/memory/topics/unmerge', { body: t<{ id: number }>() }),
+    moveFolder: call('POST /v1/memory/topics/folder/move', { body: t<{ id: string; root: string; to: string }>() }),
     list: call('GET /v1/memory/topics', { query: t<{ view?: 'recent' | 'all'; q?: string; limit?: number; cursor?: string }>() }),
     detail: call('GET /v1/memory/topics/detail', { query: t<{ id: string; section?: 'entries' | 'matters' | 'messages'; cursor?: string; limit?: number }>() }),
     open: call('POST /v1/memory/topics/open', { body: t<{ id: string; requestId: string }>() }),
@@ -148,6 +151,7 @@ export const DESKTOP_CALLS = {
     thoughts: call('GET /v1/companion/thoughts'),
   },
   connections: { get: call('GET /v1/connections') },
+  hands: { setOwn: call('POST /v1/hands/own', { body: t<{ id: string; active: boolean }>() }) },
 
   conversations: { list: call('GET /v1/conversations/list') },
   dialogue: {

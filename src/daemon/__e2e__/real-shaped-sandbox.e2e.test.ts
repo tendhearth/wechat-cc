@@ -390,17 +390,38 @@ async function rebootForS2(o: { quiet: boolean; phone: boolean; keepPending?: bo
 // 冷启动要 import 整个 daemon,满载下可以超过 15s 的缺省 hook 上限
 const presessionFixture = mkdtempSync(join(tmpdir(), 'cc-sandbox-presession-'))
 const presessionID = 'sandbox-session-open-before-hook'
+const AGY_ID = 'sandbox-agy-conversation'
 beforeAll(async () => {
   const claudeProjectsRoot = join(presessionFixture, '.claude', 'projects')
   const codexRoot = join(presessionFixture, '.codex', 'sessions')
   const fixtureProject = join(claudeProjectsRoot, 'project')
   mkdirSync(fixtureProject, { recursive: true })
   writeFileSync(join(fixtureProject, `${presessionID}.jsonl`), JSON.stringify({ type: 'user', sessionId: presessionID, cwd: project }) + '\n')
-  d = await boot({ terminalTranscriptRoots: { claudeProjectsRoot, codexRoot } })
+  // agy 的对话库(假的,在临时目录里):沙盒从不读主人家目录下的真库
+  const agyConversations = join(presessionFixture, '.gemini', 'conversation_summaries.db')
+  mkdirSync(join(presessionFixture, '.gemini'), { recursive: true })
+  const agy = openSqlite(agyConversations, { create: true, readwrite: true })
+  const at = (ms: number) => new Date(ms).toISOString().replace('T', ' ').replace('Z', '000+00:00')
+  agy.exec(`CREATE TABLE conversation_summaries (conversation_id text, title text NOT NULL DEFAULT "", preview text NOT NULL DEFAULT "", last_modified_time datetime NOT NULL,
+    workspace_uris text NOT NULL, nesting_depth integer NOT NULL DEFAULT 0, killed numeric NOT NULL DEFAULT false, last_user_input_time datetime NOT NULL, PRIMARY KEY (conversation_id))`)
+  agy.query('INSERT INTO conversation_summaries (conversation_id,title,preview,last_modified_time,workspace_uris,last_user_input_time) VALUES (?,?,?,?,?,?)')
+    .run(AGY_ID, '沙盒里的 agy 对话', '把沙盒里的小纸船画出来', at(Date.now() - 60_000), JSON.stringify([`file://${project}`]), at(Date.now() - 120_000))
+  agy.close()
+  d = await boot({ terminalTranscriptRoots: { claudeProjectsRoot, codexRoot, agyConversations } })
 }, 60_000)
 afterAll(async () => { try { await d?.stop() } finally { removeTempDir(project); removeTempDir(chatProject); removeTempDir(presessionFixture) } }, 30_000)
 
 describe('real-shaped sandbox: the full daemon, configured like the owner\'s machine', { timeout: 60_000 }, () => {
+  it('agy 的对话:开机读一次它的库,记成终端事进「地方」;不进终端会话列表(接不着、拍不了)', async () => {
+    await expect.poll(() => d.query<{ source: string }>('SELECT source FROM cli_sessions WHERE session_id = ?', AGY_ID)[0]?.source, { timeout: 15_000 }).toBe('agy')
+    expect(d.query<{ title: string; kind: string }>("SELECT m.title, m.kind FROM matters m JOIN matter_bindings b ON b.matter_id = m.id WHERE b.surface = 'cli' AND b.surface_key = ?", AGY_ID)).toEqual([{ title: '沙盒里的 agy 对话', kind: 'terminal' }])
+    const sessions = await desktop<{ sessions: CliSessionRowT[] }>('GET', '/v1/cli/sessions')
+    expect(sessions.status).toBe(200)
+    expect(sessions.body.sessions.some(s => s.session_id === AGY_ID)).toBe(false)
+    const places = await desktop<{ places: Array<{ sessions?: Array<{ sessionId: string; agent: string }> }> }>('GET', '/v1/places')
+    expect(places.body.places.flatMap(p => p.sessions ?? []).find(s => s.sessionId === AGY_ID)).toMatchObject({ agent: 'agy' })
+  })
+
   it('开机只把先前开着的会话放进显式列表，SessionStart 接手后仍无 matter', async () => {
     const rows = async (query: string) => (await desktop<{ sessions: CliSessionRowT[] }>('GET', `/v1/cli/sessions${query}`)).body.sessions
     // 没认出来时把启动扫描自己说的话带出来:12-13 Windows 上红的那次,失败输出里看不出扫描是超时了、读不出来、还是根本没跑。
@@ -448,7 +469,7 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
       verificationUri: d.internet.baseUrl + '/activate?code=' + FAKE_USER_CODE } })
     try {
       await expect.poll(async () => (await desktop('GET', '/v1/account')).body, { timeout: 5000 }).toEqual({
-        state: 'signed_in', joined: true, email: FAKE_ACCOUNT_EMAIL,
+        state: 'signed_in', joined: true, email: FAKE_ACCOUNT_EMAIL, remoteEnabled: true,
       })
       expect(d.internet.hits('/v1/device/token')).toBe(1)
       expect(d.internet.hits('/v1/computers/join')).toBe(1)

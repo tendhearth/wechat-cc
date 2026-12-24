@@ -28,6 +28,7 @@ import type { GuardRuntime } from '../guard/runtime'
 import type { Bootstrap } from '../bootstrap'
 import type { BootApi } from '../bootstrap/module'
 import type { InternalApiLifecycle } from '../internal-api/lifecycle'
+import { createHandProxy } from '../internal-api/hand-proxy'
 import type { OwnerCommands } from '../commands/module'
 import type { Activity } from '../bootstrap/wire-activity'
 import type { PollingLifecycle } from '../polling-lifecycle'
@@ -72,6 +73,13 @@ export function wiredModule(f: Foundation): DaemonModule<WiredDeps> {
       const ingest = ctx.late<LifecycleHolder<ReturnType<typeof registerIngest>>>('companion.ingest')
       const hubHa = ctx.maybe<HubHaRuntime>('hub-ha') ?? undefined
       const continuity = ctx.maybe<ContinuityService>('continuity') ?? undefined
+      const handProxy = boot.yiHand ? createHandProxy({
+        hand: boot.yiHand,
+        onNotOwn: () => cli.clearFollowedProjectMemory(),
+        focusMetadata: (id) => cli.focusMetadata(id),
+        log: (t, l) => log(t, l),
+      }) : null
+      if (handProxy) ctx.own('hand-proxy', () => handProxy.dispose())
       if (hubHa && continuity) {
         continuity.setEpochSource(() => Math.max(1, hubHa.state().epoch))
         if (hubHa.state().role !== 'primary') {
@@ -117,6 +125,7 @@ export function wiredModule(f: Foundation): DaemonModule<WiredDeps> {
           voice: wxVoice,
         },
         handOnly: f.handOnly,
+        ...(handProxy ? { homeEntry: () => handProxy.getHomeEntry() } : {}),
         stateDir, db, projects: f.projects, accounts: f.accounts, boot, dangerously, chatPrefs: f.chatPrefs, careLedger: f.careLedger, replySinks: f.replySinks,
         outboundTaps: f.outboundTaps, journal: f.journal, petSignals: f.petSignals, replyDelivery: ctx.get('reply-delivery'),
         // 随身 CC 首屏:聊天日摘要读 turn_records;presence 走 internal-api 的共用入口。
@@ -130,7 +139,11 @@ export function wiredModule(f: Foundation): DaemonModule<WiredDeps> {
       if (wired.mattersService) internalApi.provide({ matters: wired.mattersService })
       internalApi.provide({ petTurn: wired.petTurn })
       internalApi.provide({ settingsLink: wired.settingsPanelLink })
-      internalApi.provide({ connections: wired.connections })
+      internalApi.provide({
+        connections: wired.connections,
+        ...(wired.setOwnComputer ? { setOwnComputer: wired.setOwnComputer } : {}),
+        ...(handProxy ? { handProxy } : {}),
+      })
       // 「一件事」活动时间:先于工作台停,退订 changes + 清节流定时器。
       ctx.own('matter-activity', async () => wired.stopMatterActivity())
       const recaps = wired.recaps

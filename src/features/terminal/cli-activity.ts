@@ -38,6 +38,19 @@ export function stepPhrase(text: string): { verb: TerminalStepVerb; target: stri
   return null
 }
 
+/** 只知道做了哪一类事、不知道对象(别的电脑上的会话不送命令和参数)时的说法。 */
+const BARE: Partial<Record<TerminalStepVerb, string>> = {
+  run: '运行命令', edit: '改文件', write: '写文件', delete: '删文件', read: '读文件', search: '搜代码', find: '找文件',
+  subtask: '派子任务', web: '看网页', websearch: '上网搜', todo: '更新清单', tool: '用工具',
+}
+/** stepPhrase 反过来:动作 + 对象 → 一句话。没有对象就说得笼统些;认不出的动作 ⇒ 「做了一步」。 */
+export function stepText(verb: string | undefined, target?: string): string {
+  const row = ZH.find(([v]) => v === verb)
+  if (!row) return '做了一步'
+  if (row[2] === '\0') return row[1]
+  return target ? `${row[1]}${target}${row[2]}` : BARE[row[0]] ?? '做了一步'
+}
+
 /** 手机一屏看得完的量:最多这么多步,每句最多这么多字。 */
 export const ACTIVITY_MAX_ITEMS = 40
 export const ACTIVITY_TEXT_MAX = 600

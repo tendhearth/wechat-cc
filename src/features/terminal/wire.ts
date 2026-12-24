@@ -27,10 +27,11 @@ import { loadAccess } from '../../lib/access'
 import type { Db } from '../../lib/db'
 import { machineIdleSeconds } from '../../lib/machine-idle'
 import { notifyDesktop } from '../../lib/desktop-notify'
-import { makeCliEventHub, makeProjectNamer, type CliEvent, type CliSessionInfo } from '../../app/cli-events'
+import { formatMissedCliItem, makeCliEventHub, makeProjectNamer, type CliEvent, type CliSessionInfo } from '../../app/cli-events'
 import { makeCliSessionStore } from '../../adapters/store/cli-session-store'
+import { makeAgyFollow } from './agy-follow'
 import { CLI_PERMISSION_WAIT_MS, makeCliPermissionRelay, type CliPermissionRequest as CliPermissionRequestT } from '../../app/cli-permission-relay'
-import { withReplyRefs } from '../../domain/cli-session-digest'
+import { actionableSessions, withReplyRefs } from '../../domain/cli-session-digest'
 import { makeExecutionClaims } from '../../adapters/workbench/execution-claims'
 import type { TodayJobs } from '../../domain/overseer-today'
 import { defaultTerminalHooksDeps } from '../../cli/terminal-hooks'
@@ -59,12 +60,21 @@ import type { Bootstrap } from '../../daemon/bootstrap/index'
 import type { NetworkGate } from '../../lib/network-gate'
 import { makeProjectMemory, type ProjectMemoryRequest } from './project-memory'
 import { makeTerminalFocus } from './focus'
+import { makeFollowHome } from './follow-home'
+import { makeFollowHand } from './follow-hand'
+import { makeHandProjectMemory } from './follow-memory'
+import { makeHoldOf, makeLookAt } from './keeps-local'
+import { makeKeptLocal } from '../../adapters/store/kept-local'
+import { makeOwnComputers } from '../../adapters/store/own-computers'
+import { loadAgentConfig } from '../../lib/agent-config'
 import { islandRow, makeSessionTopic } from './session-topic'
 import { matterFeed } from '../../adapters/store/matter-feed'
 import { onWriteHint } from '../../lib/write-hints'
 import type { CliSessionIdentity } from '../../ports/cli-session'
 import { discoverPresessions } from './presession'
 import type { LocalHistoryRoots } from '../../daemon/local-import'
+
+const MISSED_HINT = '这几条当时微信发不出去,手机 App 也没连上,所以没送到你那儿。在 App 里重新连一下,以后就能及时收到。'
 
 /** 工作台里这一块用到的两样:有没有跟外部会话撞文件夹、「今天」里那一节。 */
 export type CliSessionsWorkbench = TodayWorkbench & {matterApprovalStatus?(tool:string,input:unknown,caller:import('../../adapters/workbench/matter-plan-input').PlanCaller):boolean;matterApprovalConsume?(tool:string,input:unknown,caller:import('../../adapters/workbench/matter-plan-input').PlanCaller):void} & { conflictsExternal(cwd: string, source: string, sessionId: string): boolean }
@@ -88,7 +98,7 @@ export interface WireTerminalDeps {
   resolvePermission(hash: string, decision: 'allow' | 'deny' | 'allow_always'): boolean | string
   boot: Bootstrap
   /** CC 开口那道门(第三批 3a),懒取(这里比门早接线)。取不到 ⇒ 终端汇总不发微信(桌面 / App 照旧),规则通知不发。 */
-  speech: () => Pick<import('../../daemon/speech/policy').SpeechPolicy, 'tell'> | null
+  speech: () => Pick<import('../../daemon/speech/policy').SpeechPolicy, 'tell' | 'keep'> | null
   networkGate: NetworkGate
   /** 工作台在后面才建:调用时取,没就绪 ⇒ null。 */
   workbench(): CliSessionsWorkbench | null
@@ -121,7 +131,18 @@ export function wireTerminal(d: WireTerminalDeps) {
   const terminalSteps = makeTerminalSteps({ store: makeTerminalStepStore({ db, log: matterLog, matters: matterStore }), turns: terminalTurns })
   let lookupSession: (id: string) => CliSessionInfo | null = () => null
   const turnsWithSteps = withTranscriptSteps({ turns: terminalTurns, steps: terminalSteps, localMachine: osHostname(), lookup: (id) => lookupSession(id), log: (l) => log('CLI_TURNS', l) })
+  const localProjectMemory = makeProjectMemory({ db, places: d.places, config: () => {
+    const cfg = loadCompanionConfig(stateDir)
+    return { enabled: cfg.project_memory_into_sessions !== false, owner: cfg.default_chat_id }
+  }, log: line => log('PROJECT_MEMORY', line) })
   const cliSessionStore = makeCliSessionStore(db)
+  const follow = makeFollowHome({ db, own: makeOwnComputers(db), sessions: cliSessionStore, projectMemory: localProjectMemory, credential: (id) => {
+    const hand = loadAgentConfig(stateDir).yi_hands?.find(h => h.handId === id)
+    return hand ? { token: hand.authToken, name: hand.name?.trim() || id } : null
+  }, known: (id) => {
+    const cfg = loadAgentConfig(stateDir)
+    return !!cfg.yi_hands?.some(h => h.handId === id) || !!cfg.a2a_agents?.some(a => a.id === id)
+  } })
   const terminalFocus = makeTerminalFocus({
     lookup: id => db.query<
       Pick<NonNullable<ReturnType<typeof readCliSession>>, 'machine' | 'cwd' | 'terminal_json' | 'origin_agent'>, [string]
@@ -147,6 +168,14 @@ export function wireTerminal(d: WireTerminalDeps) {
       const speech = d.speech()
       if (!speech) return 'rejected'
       return await speech.tell('cli_session', owner, text, (c, t) => sat(c, t)) ? 'sent' : 'rejected'
+    },
+    // 微信拒了、手机也没收到:去掉码、一条一行进待说队列,主人那边能收到时补说;这一段先说一次为什么。
+    keepMissed: (items, episode) => {
+      const owner = resolveAdminChatId(loadAccess(), loadCompanionConfig(stateDir), null)
+      const speech = d.speech()
+      if (!owner || !speech) return
+      if (episode.first) speech.keep({ kind: 'cli_missed', chatId: owner, text: MISSED_HINT })
+      for (const item of items) speech.keep({ kind: 'cli_missed', chatId: owner, text: formatMissedCliItem(item) })
     },
     // 第二个出口:同一批、同一套在场判断,微信拒了手机照样收到。
     pushApp: makeCliHubAppPush({ push: cliAppPush, log: (t, l) => log(t, l) }),
@@ -212,7 +241,8 @@ export function wireTerminal(d: WireTerminalDeps) {
     presence: (s, idle) => cliEvents.presence(s, idle),
     projectName: makeProjectNamer(() => d.projects.list()),
     onRelayed: (s) => cliEvents.notePermissionRelay(s),
-    onAsked: (req) => cliEvents.permissionAsked(req),
+    // 卡片和放行规则照用那台电脑报来的路径;落进登记处和那件事的换成家里的说法
+    onAsked: (req) => { const shown = follow.relabel(req); if (shown) cliEvents.permissionAsked(shown) },
     onExpired: () => ilink.sweepPendingPermissions(),
     onRuleAdded: (sessionId, line) => {
       const matter = matterStore.findBySurface('cli', sessionId)
@@ -237,18 +267,53 @@ export function wireTerminal(d: WireTerminalDeps) {
   const a2a = boot.a2aDeps
   const callback = a2a ? { registry: a2a.registry, client: a2a.client, selfId: boot.selfId } : null
   const transport = boot.agentConfig?.yi_brain ? { ...callback, relay: boot.yiCli ?? null } : callback
+  const keptLocal = makeKeptLocal(db)
+  const look = makeLookAt(), holdOf = makeHoldOf(keptLocal, look)
   const forwarder = transport ? makeBrainForwarder({
     ...transport,
+    keepsLocal: (cwd) => { const hold = holdOf(cwd); return hold instanceof Promise ? hold.then(h => !!h?.active) : !!hold?.active },
     onSettled: (id, status) => cliEvents.permissionSettled(id, status),
     notifyDesktop: (t, b) => notifyDesktop(t, b),
     projectName: makeProjectNamer(() => d.projects.list()),
     log: (t, l) => log(t, l),
   }) : null
   if (forwarder) own('cli-forward', () => forwarder.dispose())
+  // 主人自己的电脑:会话跟到家里(①),项目近况从家里回流到本机只读缓存(②)。家里没点头就一条不送、一份不给。
+  let followSweep: (() => Promise<void>) | null = null
+  const handProjectMemory = boot.agentConfig?.yi_brain
+    ? makeHandProjectMemory({
+      db,
+      client: boot.yiCli ?? null,
+      config: () => ({ enabled: loadCompanionConfig(stateDir).project_memory_into_sessions !== false }),
+      holdOf,
+      look,
+      hasKeptLocal: () => !keptLocal.empty(),
+      isProjectHeld: (project) => {
+        if (!keptLocal.list().length) return false
+        if (!project.repo) return true
+        return !!keptLocal.hold({ paths: [], key: null, repo: project.repo, marks: [], own: [], unclear: false })?.active
+      },
+      log: line => log('PROJECT_MEMORY', line),
+    })
+    : null
+  if (boot.agentConfig?.yi_brain && boot.yiCli) {
+    const followHand = makeFollowHand({
+      db,
+      client: boot.yiCli,
+      machine: osHostname(),
+      holdOf,
+      look,
+      onNotOwn: () => handProjectMemory?.revoke(),
+      onConnected: () => { void handProjectMemory?.refreshRecent() },
+      log: l => log('FOLLOW', l),
+    })
+    own('follow-hand', () => followHand.dispose())
+    followSweep = followHand.flush
+  }
   // 登记处列表 + 等批准那一项在微信里怎么回(中继开的 5 位码与卡片上的两位数码)。微信「终端」、
   // GET /v1/cli/sessions(桌面「此刻」、CC 的只读工具 terminal_sessions)都读这一份。
   const cliSessionViews = (opts?: import('../../ports/cli-session').CliSessionListOptions) =>
-    withReplyRefs(cliEvents.list(opts), (id) => cliPermissions.pendingHash(id), (h) => ilink.pendingPermissionCodeOf(h))
+    withReplyRefs(actionableSessions(cliEvents.list(opts)), (id) => cliPermissions.pendingHash(id), (h) => ilink.pendingPermissionCodeOf(h))
   // CC 代主人对终端会话说一句、等它回话(terminal_say,2026-10-24):送话用下面「@码」同一个 replyCore,
   // 回话是这条会话 hooks 报来的下一个 Stop(ingest 那一口转给它)。晚绑定:replyCore 在下面才建。
   const cliEventsRoute: TerminalRoutesDeps['cliEvents'] = {
@@ -361,13 +426,14 @@ export function wireTerminal(d: WireTerminalDeps) {
   // 登记处按会话号存，同号的另一只手不能换掉卡片内容或收掉原来的卡。
   const accepts = (agent: Origin, sessionId: string) => {
     const row = cliSessionStore.get(sessionId)
-    return !row || row.origin_agent === agent.id
+    return row ? row.origin_agent === agent.id : follow.ownsUnregistered(agent.id, sessionId)
   }
   const incoming = (via: 'yi' | 'a2a') => ({
     onEvent: async (agent: Origin, raw: unknown) => {
       const parsed = CliEventRequest.safeParse(raw)
       if (!parsed.success || !accepts(agent, parsed.data.session_id)) return { ok: false, error: 'invalid_body' }
-      const ev: CliEvent = { ...parsed.data, origin_agent: agent.id, machine: parsed.data.machine || agent.name }
+      const ev: CliEvent | null = follow.relabel<CliEvent>({ ...parsed.data, origin_agent: agent.id, machine: parsed.data.machine || agent.name })
+      if (!ev) return { ok: false, error: 'invalid_body' }
       if (ev.kind === 'stop' || ev.kind === 'prompt' || ev.kind === 'session_end') {
         cliPermissions.expireSession(ev.session_id, `${via}:${agent.id}`)
       }
@@ -378,7 +444,9 @@ export function wireTerminal(d: WireTerminalDeps) {
       if (!parsed.success || !accepts(agent, parsed.data.session_id)) return { error: 'invalid_body' }
       const req: CliPermissionRequestT = { ...parsed.data, origin_agent: agent.id, machine: parsed.data.machine || agent.name }
       // 判在场要等一下。先登记来源，即使没带终端位置，同时到的另一只手也不能抢同一个会话号。
-      cliSessionStore.touch(req, Date.now())
+      const shown = follow.relabel(req)
+      if (!shown) return { error: 'invalid_body' }
+      cliSessionStore.touch(shown, Date.now())
       return cliPermissions.open(req, { forwarded: true, owner: `${via}:${agent.id}` })
     },
     onPermissionWait: async (agent: Origin, hash: string, waitMs: number) =>
@@ -392,6 +460,8 @@ export function wireTerminal(d: WireTerminalDeps) {
   const origin = (id: string) => ({ id, name: boot.agentConfig?.yi_hands?.find(h => h.handId === id)?.name || id })
   boot.yiHub?.setCliHandlers({
     onEvent: (id, raw) => fromHand.onEvent(origin(id), raw),
+    onSync: async (id, raw) => follow.apply(id, raw),
+    onProjectMemory: (id, raw) => follow.projectMemory(id, raw),
     async onPermission(id, raw) {
       if (!raw || typeof raw !== 'object' || !('hash' in raw)) return fromHand.onPermissionOpen(origin(id), raw)
       const poll = CliPermissionPoll.safeParse(raw)
@@ -457,10 +527,7 @@ export function wireTerminal(d: WireTerminalDeps) {
     actions: phoneActions,
     executorName: (id: string) => boot.registry.namesOf(id).name,
   })
-  const projectMemory = makeProjectMemory({ db, places: d.places, config: () => {
-    const cfg = loadCompanionConfig(stateDir)
-    return { enabled: cfg.project_memory_into_sessions !== false, owner: cfg.default_chat_id }
-  }, log: line => log('PROJECT_MEMORY', line) })
+  const projectMemory = handProjectMemory ? handProjectMemory.read : localProjectMemory
   const scanPresessions = async () => {
     if (!d.transcriptRoots) return
     try {
@@ -490,8 +557,20 @@ export function wireTerminal(d: WireTerminalDeps) {
     matterFeed(db).onChange(() => sessionTopic.poke()),
   ]
   own('terminal-session-topic', () => { for (const off of topicOffs) off(); sessionTopic.dispose() })
+  // agy 没有钩子:每分钟读一次它的对话库,记成同样的终端事(装了 agy 的机器上才有事做)
+  // 只在真机上读(main.ts 给 defaultLocalRoots);测试、沙盒没给路径 ⇒ 不读主人的真库
+  const agyPath = d.transcriptRoots?.agyConversations
+  const agyFollow = agyPath ? makeAgyFollow({ path: agyPath, log: matterLog, matters: matterStore, sessions: cliSessionStore, turns: terminalTurns, machine: osHostname() }) : null
+  const agySweep = agyFollow && (async () => {
+    try { const r = agyFollow.run(); if (r.recorded) log('AGY_FOLLOW', `recorded ${r.recorded}`) }
+    catch (err) { log('AGY_FOLLOW', `failed: ${err instanceof Error ? err.message : String(err)}`) }
+  })
   const routes: TerminalRoutesDeps = { sessionTopic, scanPresessions, projectMemory: sessionStart, terminalFocus, cliEvents: cliEventsRoute, cliPermissions: cliPermissionsRoute, terminalSay: terminalSayRoute, cliHooks: terminalHooks, overseerToday, phoneSessions, ownerActions:phoneActions, recap: id => d.places?.()?.recap?.(id) }
   return {
+    followSweep,
+    agySweep,
+    clearFollowedProjectMemory: () => { handProjectMemory?.revoke() },
+    focusMetadata: (id: string) => terminalFocus.metadata(id),
     cliEvents, cliPermissions, replyCore, permissionDecisions, permissionGate, cliSessionViews, terminalSay,
     participationConflict:(path:string)=>participations.conflicts(path),
     legacyClaims, executionConflict, reserveExecution, liveWindow, startCwd, overseerToday, terminalHooks,

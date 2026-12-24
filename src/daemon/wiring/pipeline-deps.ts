@@ -1,9 +1,11 @@
 import { makeLabsSettings } from '../../adapters/store/labs-settings'
 import { makeProjectTopicResolver } from '../../features/terminal'
 import { makeRecapSettings } from '../../adapters/store/recap-settings'
-import { makeSessionRecaps, type SessionRecaps, makePlacesReader, makeRosterReader, type RosterReaderDeps } from '../../features/roster'
+import { makeSessionRecaps, type SessionRecaps, makePlacesReader, makeRosterReader, placeKey, type RosterReaderDeps } from '../../features/roster'
 import { makeFirstTerminalMessageReader } from '../../adapters/store/terminal-steps'
 import { makePlacesStore } from '../../adapters/store/places-store'
+import { makePlaceMerges } from '../../adapters/store/place-merges'
+import { makeFolderTopics } from '../../adapters/store/folder-topics'
 import { ownerLedgerConversation } from '../../lib/matter-ledger-access'
 import { wrapCheapEvalWithAuthFailCheck } from '../bootstrap/wire-coordinator'
 import { configuredYiHandRecords } from '../bootstrap/wire-yi'
@@ -53,6 +55,7 @@ import { scopedSend } from '../inbound/reply-scope'
 import type { AppTurn } from '../inbound/build'
 import { basename as pathBasename } from 'node:path'
 import { wireConnections } from './wire-connections'
+import { makeOwnComputerControls } from './wire-own-computers'
 import { wirePhone } from './wire-phone'
 import { makeControlCommands } from './command-router'
 import { ensureChatAndNote, makeMatterActivity, wireMatterActivity } from '../matter-activity'
@@ -135,6 +138,8 @@ import { Ref } from '../../lib/lifecycle'
 import { makeProactiveOutbound, type AppChannel, type ProactiveOutbound } from '../companion/proactive-channel'
 import type { SpeechPolicy } from '../speech/policy'
 import { wireSpeech } from './wire-speech'
+import { makePlaceQuestions } from '../../adapters/store/place-questions'
+import { listFolderlessTopics } from '../../adapters/store/folderless-topics'
 
 /**
  * 比 pipeline-deps 晚才有的几样(环的那一头,模块容器的 `ctx.late`):调用时现取,还没有 ⇒ null。
@@ -211,6 +216,7 @@ export interface BuildPipelineDepsResult {
   proactive: ProactiveOutbound
   /** CC 主动开口唯一的门(第三批 3a)。 */
   speech: SpeechPolicy
+  setOwnComputer?: import('./wire-own-computers').OwnComputerControls['setOwn']
 }
 
 export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate): BuildPipelineDepsResult {
@@ -405,14 +411,27 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     // 列出已配对的手 —— 把「名字打错就列出来」那点发现性还回去
     // (触发器改成按名字认之后,它在那条路上被拿掉了,见 matchDelegate)。
     listHands: () => {
+      const rows: Array<{ id: string; name: string; url?: string; own?: boolean }> = []
       const a2a = boot.a2aDeps
-      if (!a2a) return []
-      try {
-        return a2a.registry.list()
-          .filter(h => h.capabilities?.includes('exec'))
-          .map(h => ({ id: h.id, name: h.name || h.id, ...(h.url ? { url: h.url } : {}) }))
-      } catch { return [] }
+      if (a2a) {
+        try {
+          rows.push(...a2a.registry.list()
+            .filter(h => h.capabilities?.includes('exec'))
+            .map(h => ({ id: h.id, name: h.name || h.id, ...(h.url ? { url: h.url } : {}) })))
+        } catch { /* ignore a2a read failure */ }
+      }
+      if (!opts.handOnly && ownComputers) {
+        try {
+          for (const h of ownComputers.list()) {
+            const existing = rows.find(r => r.id === h.id)
+            if (existing) existing.own = h.own
+            else rows.push({ id: h.id, name: h.name, url: h.online ? 'relay (在线)' : 'relay (离线)', own: h.own })
+          }
+        } catch { /* ignore relay hand list failure */ }
+      }
+      return rows
     },
+    ...(!opts.handOnly ? { setOwnComputer: (idOrName: string, active: boolean) => ownComputers.setOwn(idOrName, active) } : {}),
     // 微信里的「背包」速览。读同一张 journal —— 桌面端那个区块是它的
     // 可编辑版。读失败返回空数组而不是抛:一次查询挂掉不该让整条 admin
     // 命令链断在这里。
@@ -539,8 +558,14 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     evaluator: () => boot.registry.getCheapEval({ private: true }), holdBusy: boot.holdBusy, log,
   }) : undefined
   // 「地方」:同一份名单数据,往回看 30 天、按项目归拢;顺序存在 places 表(v117)。
+  // 话题当骨架 3a(设计稿 2026-12-20):读「地方」时按文件夹挂的话题归行;挂账那一趟在 daemon/places-linker 模块
+  const placeMerges = makePlaceMerges(db, placeKey), folderTopics = makeFolderTopics(db)
   const places = rosterDeps ? makePlacesReader({
     roster: rosterDeps, store: makePlacesStore(db), labs: makeLabsSettings(stateDir), opinion: opts.workbench?.waitingOpinion,
+    merges: placeMerges, folderTopics,
+    asks: { db, owner: ownerChatId, questions: makePlaceQuestions(db) },
+    folderless: () => { const owner = ownerChatId(); return owner ? listFolderlessTopics(db, owner, Date.now()) : [] },
+    onMerged: merged => { for (const m of merged) log('PLACES', `merged #${m.id} ${m.fromKey} → ${m.intoKey} (${m.fromName})`) },
     terminalRequestId: opts.cliActions?.pendingHash,
     mapWorkbench: opts.workbench?.rosterRead,
     firstTerminalMessage: makeFirstTerminalMessageReader(db),
@@ -565,7 +590,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
   // 「一件事」的活动时间(spec 2026-10-01 §3):微信入站与工作台事件节流地推 updated_at。随 daemon 常驻。
   const matterActivity = opts.matters ? makeMatterActivity({ touch: id => opts.matters!.touch(id), log: (tag, line) => log(tag, line) }) : null
   // 回调里只记一笔(note 不同步写库,见 matter-activity.ts 头注释)。stop 退订 + 清定时器,main.ts 登记进 shutdown。
-  const stopMatterActivity = wireMatterActivity(matterActivity, opts.workbench?.changes)
+  const stopMatterActivity = wireMatterActivity(matterActivity, opts.workbench?.changes, id => opts.matters?.get(id)?.kind === 'terminal')
   // App 里跟 CC 说一句(重构第二批步 6c,wire-converse.ts):提到「一件事」与手机对话之前,两处直接拿它,不再靠「在下面才定义」的捕获。
   const companionConverse = wireCompanionConverse({
     stateDir, boot, careLedger, replySinks, messagesStore, ilink, log,
@@ -600,12 +625,15 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     // CC 自己做的事(M5c):act 的列表行与详情读轮与步(只读)
     log: makeMatterLog(db),
   }) : null
+  const ownComputers = makeOwnComputerControls({ stateDir, db, ...(boot.yiHub ? { yiHub: boot.yiHub } : {}), log })
   // 「CC 的连接」与「CC 现在怎么样」(重构第二批步 6c,wire-connections.ts)。
   // 配对过的手机数从设置面板读,面板在 connections 之后才建(手机读连接 P3c-2 起走内部 API 的 /v1/connections)。显式的晚绑定:手机那一簇建好之后才填;
   // 没填 ⇒ 0(不靠 try/catch 吞 TDZ,catch 只留给真的读失败,#488 评审)。
   const phoneDevices: { current: (() => number) | null } = { current: null }
   const connections = wireConnections({
     stateDir, boot, ilink, ownerChatId, handOnly: !!opts.handOnly,
+    ...(!opts.handOnly ? { isOwnComputer: (id: string) => ownComputers.isActive(id) } : {}),
+    ...(opts.homeEntry ? { homeEntry: opts.homeEntry } : {}),
     phoneDevices: () => phoneDevices.current?.() ?? 0,
     ...(opts.workbench ? { workbench: opts.workbench } : {}),
     ...(opts.guardRuntime ? { guardRuntime: opts.guardRuntime } : {}),
@@ -618,6 +646,8 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
   const phone = wirePhone({
     opts, account: opts.account, stateDir, db, boot, ilink, log, chatPrefs, messagesStore,
     ownerChatId, matterActivity, companionConverse, mattersService, roster, memoryNightly, speech,
+    ...(!opts.handOnly ? { ownComputers } : {}),
+    handOnly: !!opts.handOnly,
     ...(opts.proposals ? { proposals: opts.proposals } : {}),
     ...(opts.hubHa ? { hubHa: opts.hubHa } : {}),
     ...(opts.continuity ? { continuity: opts.continuity } : {}),
@@ -941,5 +971,5 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
       tellOwner: (text) => { const owner = ownerChatId(); if (owner) void speech.tell('share_talk', owner, text).catch(err => log('SHARE', `tell owner failed: ${err instanceof Error ? err.message : String(err)}`)) },
     })
   }
-  return { phoneJoin, stopPhone: () => phone.stop(), appPush, companionApp, proactive, speech, pipelineDeps, companionConverse, petTurn, mattersService, roster, places, memoryNightly, recaps, stopMatterActivity, settingsPanelLink: () => settingsPanel.linkUrl(), phoneChat, connections, phoneConnect: { link: (o) => settingsPanel.phoneLink(o), devices: () => settingsPanel.phoneDevices(), ...(opts.workbench ? { share: { link: (id: string, name: unknown, mode?: unknown) => settingsPanel.shareLink(id, name, mode), list: (id: string) => opts.workbench!.shareList(id), revoke: (id: string, shareId: string) => opts.workbench!.shareRevoke(id, shareId), setMode: (id: string, shareId: string, mode: unknown) => opts.workbench!.shareSetMode(id, shareId, mode), talk: (id: string) => opts.workbench!.shareTalk(id), say: (id: string, text: string) => opts.workbench!.shareTalkAdd(id, 'owner', '', text), ownerConversation: (caller: unknown) => ownerLedgerConversation(ownerChatId(), caller as Parameters<typeof ownerLedgerConversation>[1]), titleOf: (id: string) => opts.workbench!.shareTitle(id), consume: (input: unknown, caller: unknown) => opts.workbench!.matterApprovalConsume('mcp__wechat__matter_share', input, (caller ?? {}) as Parameters<NonNullable<typeof opts.workbench>['matterApprovalStatus']>[2]), approved: (input: unknown, caller: unknown) => opts.workbench!.matterApprovalStatus('mcp__wechat__matter_share', input, (caller ?? {}) as Parameters<NonNullable<typeof opts.workbench>['matterApprovalStatus']>[2]) } } : {}) } }
+  return { phoneJoin, stopPhone: () => phone.stop(), appPush, companionApp, proactive, speech, pipelineDeps, companionConverse, petTurn, mattersService, roster, places, memoryNightly, recaps, stopMatterActivity, settingsPanelLink: () => settingsPanel.linkUrl(), phoneChat, connections, ...(!opts.handOnly ? { setOwnComputer: (id: string, active: boolean) => ownComputers.setOwn(id, active) } : {}), phoneConnect: { link: (o) => settingsPanel.phoneLink(o), devices: () => settingsPanel.phoneDevices(), ...(opts.workbench ? { share: { link: (id: string, name: unknown, mode?: unknown) => settingsPanel.shareLink(id, name, mode), list: (id: string) => opts.workbench!.shareList(id), revoke: (id: string, shareId: string) => opts.workbench!.shareRevoke(id, shareId), setMode: (id: string, shareId: string, mode: unknown) => opts.workbench!.shareSetMode(id, shareId, mode), talk: (id: string) => opts.workbench!.shareTalk(id), say: (id: string, text: string) => opts.workbench!.shareTalkAdd(id, 'owner', '', text), ownerConversation: (caller: unknown) => ownerLedgerConversation(ownerChatId(), caller as Parameters<typeof ownerLedgerConversation>[1]), titleOf: (id: string) => opts.workbench!.shareTitle(id), consume: (input: unknown, caller: unknown) => opts.workbench!.matterApprovalConsume('mcp__wechat__matter_share', input, (caller ?? {}) as Parameters<NonNullable<typeof opts.workbench>['matterApprovalStatus']>[2]), approved: (input: unknown, caller: unknown) => opts.workbench!.matterApprovalStatus('mcp__wechat__matter_share', input, (caller ?? {}) as Parameters<NonNullable<typeof opts.workbench>['matterApprovalStatus']>[2]) } } : {}) } }
 }

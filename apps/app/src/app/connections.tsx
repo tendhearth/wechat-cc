@@ -1,6 +1,7 @@
 import { usageWindowDisplay } from '@wechat-cc/protocol'
 import { useRouter } from 'expo-router'
-import { Pressable, ScrollView, View } from 'react-native'
+import { useState } from 'react'
+import { Pressable, ScrollView, Switch, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t } from '../i18n'
 import { useLang } from '../i18n/useLang'
@@ -29,6 +30,8 @@ export default function Connections() {
   const conn = useConnection()
   const { backend } = useBackendCtx()
   const q = useConnections()
+  const [ownPending, setOwnPending] = useState<Record<string, boolean>>({})
+  const [ownNotice, setOwnNotice] = useState<string | null>(null)
   // stale 或演示 ⇒ 所有圆点灰(演示没有电脑,不画绿);顶上一行与桌面连接卡同义
   const now = Date.now()
   const { trust, view: v, headline } = connectionsPage(q, conn.state, now, lang, { demo: backend.mode === 'demo' })
@@ -78,7 +81,45 @@ export default function Connections() {
             ) : null}
             {heading('links.computers')}
             <View>
-              {v.computers.map(x => row(x.id === 'home' ? 'connections-computer-home' : `connections-computer-${x.id}`, x.id, x.dot, x.label, x.detail))}
+              {v.computers.map(x => {
+                const handId = x.id.startsWith('hand:') ? x.id.slice('hand:'.length) : null
+                const canToggleOwn = !!handId && typeof x.own === 'boolean' && backend.mode !== 'demo' && !!backend.setOwnComputer
+                const pending = handId ? !!ownPending[handId] : false
+                return (
+                  <View key={x.id}>
+                    {row(x.id === 'home' ? 'connections-computer-home' : `connections-computer-${x.id}`, x.id, x.dot, x.label, x.detail)}
+                    {canToggleOwn && handId ? (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: space.l, paddingBottom: space.s }}>
+                        <Txt role="small" tone="inkSoft">{t(lang, 'links.ownComputer')}</Txt>
+                        <Switch
+                          testID={`connections-hand-own-${handId}`}
+                          accessibilityLabel={`${x.label} ${t(lang, 'links.ownComputer')}`}
+                          value={x.own === true}
+                          disabled={trust !== 'live' || pending}
+                          trackColor={{ false: c.hair, true: c.accent }}
+                          onValueChange={async next => {
+                            if (!backend.setOwnComputer || ownPending[handId]) return
+                            setOwnPending(prev => ({ ...prev, [handId]: true }))
+                            setOwnNotice(null)
+                            try {
+                              const res = await backend.setOwnComputer(handId, next)
+                              if (res.ok && !next && !res.online) {
+                                setOwnNotice(t(lang, 'links.ownComputerOfflineNotice'))
+                              } else if (!res.ok) {
+                                setOwnNotice(t(lang, 'links.unknown'))
+                              }
+                              await q.refresh()
+                            } finally {
+                              setOwnPending(prev => ({ ...prev, [handId]: false }))
+                            }
+                          }}
+                        />
+                      </View>
+                    ) : null}
+                  </View>
+                )
+              })}
+              {ownNotice ? <Txt testID="connections-own-notice" role="small" tone="inkSoft" style={{ paddingTop: space.xs }}>{ownNotice}</Txt> : null}
             </View>
             <ButlerStatus />
             {v.capabilities.length > 0 || usage.length > 0 ? (

@@ -106,6 +106,16 @@ describe('终端小结后台', () => {
     expect(t.evaluator).not.toHaveBeenCalled()
   })
 
+  it('主人另一台电脑跟过来的会话:小结照写,但不打开那台报来的路径', async () => {
+    const t = setup()
+    t.add('laptop', { source: 'claude', agent: 'laptop', machine: '笔记本' })
+    t.db.query("INSERT INTO followed_matters SELECT matter_id,'laptop','笔记本' FROM matter_bindings WHERE surface_key='laptop'").run()
+    t.advance()
+    await t.service.check()
+    expect(t.transcript).not.toHaveBeenCalled()
+    expect(t.service.read('laptop')).toMatchObject({ text: recap, source: 'cc' })
+  })
+
   it('已经结束的会话不再读小结材料或调用模型', async () => {
     const t = setup()
     t.add('ended', { source: 'claude' }).end()

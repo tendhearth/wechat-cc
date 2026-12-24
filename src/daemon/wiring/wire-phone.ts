@@ -18,6 +18,7 @@ import { loadAgentConfig } from '../../lib/agent-config'
 import type { Bootstrap } from '../bootstrap'
 import { configuredYiHands } from '../bootstrap/wire-yi'
 import { attachYiHandStream } from '../yi-stream-transport'
+import type { OwnComputerControls } from './wire-own-computers'
 import type { HubHaRuntime } from '../hub-ha'
 import type { ContinuityService } from '../../features/continuity'
 import type { WechatSend } from '../../ports/wechat'
@@ -26,7 +27,7 @@ import type { makeMessagesStore } from '../../lib/messages-store'
 import type { MattersService } from '../../app/matters/service'
 import type { MemoryNightlyRuntime } from '../../features/memory'
 import { loadCompanionConfig } from '../../lib/companion-config'
-import { makePhoneJoin, phoneJoinRelaySupported, makePhoneChatId, makePhoneOwner, makePhoneChat, makePhoneEventsWiring, resolveRemoteRelay, makePhonePush, fanoutPush, makePhoneNotifier, deviceIdOf, currentPhoneClient, loadTunnelClient } from '../../features/phone'
+import { makePhoneJoin, phoneJoinRelaySupported, makePhoneChatId, makePhoneOwner, makePhoneChat, makePhoneEventsWiring, resolveRemoteRelay, makePhonePush, fanoutPush, makePhoneNotifier, deviceIdOf, currentPhoneClient, loadTunnelClient, makeHandEntryHome } from '../../features/phone'
 import { makePushGate } from '../speech/push-gate'
 import { makeMatterEventRefs } from '../../adapters/store/matter-event-refs'
 import { makeSayReceipts } from '../../adapters/store/say-receipts'
@@ -71,6 +72,9 @@ export interface WirePhoneDeps {
   latePolling?: () => import('../polling-lifecycle').PollingLifecycle | null
   /** 触发优雅重启(Wave 3.5:备机暂存快照后重启,在 openDb 之前干净恢复)。 */
   requestRestart?: (reason: string) => void
+  /** 「这是我用的电脑」控制（仅家里脑侧传入；handOnly 时不挂桌面入口）。 */
+  ownComputers?: OwnComputerControls
+  handOnly?: boolean
 }
 
 export function wirePhone(d: WirePhoneDeps) {
@@ -177,9 +181,16 @@ if (phoneOwner) {
 let phoneJoin: import('../../features/phone').PhoneJoin | null = null
 const settingsPanel = wireSettingsPanel({
   opts, stateDir, db, boot, ilink, log, chatPrefs, messagesStore, ownerChatId, mattersService, memoryNightly,
-  phone: { remoteCfg, remoteTunnel, push: phonePush, owner: phoneOwner, chat: phoneChat, joinApprovals: () => phoneJoin?.approvals, ...(d.hubHa ? { hubHa: d.hubHa } : {}), ...(d.continuity ? { continuity: d.continuity } : {}) },
+  phone: { remoteCfg, remoteTunnel, push: phonePush, owner: phoneOwner, chat: phoneChat, joinApprovals: () => phoneJoin?.approvals, ...(d.hubHa ? { hubHa: d.hubHa } : {}), ...(d.continuity ? { continuity: d.continuity } : {}), ...(d.ownComputers ? { ownComputers: d.ownComputers } : {}) },
 })
 late.panel = settingsPanel
+if (boot.yiHub && d.ownComputers && !d.handOnly) {
+  boot.yiHub.setDeskHttpHandler(makeHandEntryHome({
+    isOwnActive: id => d.ownComputers!.isActive(id),
+    handleHandRequest: req => settingsPanel.handleHandRequest(req),
+    log,
+  }))
+}
 phoneJoin = relay && d.account?.enabled && phoneJoinRelaySupported(relay.daemonUrl, UNDER_TEST_RUNNER)
   ? makePhoneJoin({
     db, account: d.account, identity: relay.identity, devices: settingsPanel.joinCredentials, log,
@@ -304,7 +315,10 @@ if (relay) {
 }
 
 // 设置面板的 HTTP(第一次要链接时才起)放最后停:前面的隧道还在转它的请求
-phoneLc.add('settings-panel', () => settingsPanel.stop())
+phoneLc.add('settings-panel', () => {
+  boot.yiHub?.setDeskHttpHandler(null)
+  return settingsPanel.stop()
+})
 
   return {
     appPush, companionApp, phoneChat, settingsPanel, phoneJoin,

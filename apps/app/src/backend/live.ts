@@ -300,9 +300,12 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     async roster(_signal) { return api.roster.get() },
     places,
     async placeSeen(key) { await api.places.seen({ body: { key } }) },
+    async placeAnswer(id, answer) { await api.places.answer({ body: { id, answer } }) },
     async topics(p) { return api.topics.list({ query: p }) },
     async topicDetail(p) { return api.topics.detail({ query: p }) },
     async topicEdit(action, input) { await api.topics[action]({ body: input as never }) },
+    async topicUnmerge(id) { await api.topics.unmerge({ body: { id } }) },
+    async topicMoveFolder(input) { await api.topics.moveFolder({ body: input }) },
     async topicOpen(id, requestId) { return api.topics.open({ body: { id, requestId }, retry: true }) },
     async matterHistory() {
       if (conn.state === 'revoked') throw new BackendError('revoked')
@@ -519,6 +522,39 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     },
     async connections(refreshUsage) {
       return strip(await api.connections.get(refreshUsage ? { query: { usage: 'refresh' }, retry: false } : { query: {} }))
+    },
+    async setOwnComputer(id, active) {
+      if (client?.routes?.() === 'v1') {
+        try {
+          const { json } = await requestJson(() => ({
+            key: 'POST /v1/hands/own',
+            method: 'POST',
+            path: '/v1/hands/own',
+            body: { id, active },
+            retry: false,
+          }))
+          const parsed = RESPONSE_SCHEMAS['POST /v1/hands/own']?.safeParse(json)
+          if (!parsed?.success) return { ok: false, error: 'unknown' }
+          const data = parsed.data as { ok: true; id: string; active: boolean; online: boolean } | { ok: false; error: string }
+          if (data.ok) {
+            dispatch({ t: 'synced', at: now() })
+            return { ok: true, id: data.id, active: data.active, online: data.online }
+          }
+          return { ok: false, error: data.error }
+        } catch (e) {
+          return { ok: false, error: e instanceof BackendError ? e.code : 'unknown' }
+        }
+      }
+      try {
+        const res = await api.set.apply({ body: { op: 'set_own_computer', id, active } })
+        if (res && typeof res === 'object' && 'ok' in res && res.ok === true) {
+          return { ok: true, id, active, online: 'online' in res && typeof res.online === 'boolean' ? res.online : false }
+        }
+        const err = res && typeof res === 'object' && 'error' in res && typeof res.error === 'string' ? res.error : 'unknown'
+        return { ok: false, error: err }
+      } catch (e) {
+        return { ok: false, error: e instanceof BackendError ? e.code : 'unknown' }
+      }
     },
     checkup:()=>api.checkup.get(),
     checkupEstimate:()=>api.checkup.estimate({body:{full:false}}),

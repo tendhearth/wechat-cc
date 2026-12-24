@@ -6,7 +6,7 @@ CC 安装用户级 `hooks.json`，只读 Codex 的信任记录，不代用户确
 
 ## 对应源码
 
-仓库锁定 `@openai/codex@0.144.4`，写这份文档时用户的 Codex 是 0.167.0；2026-12-15 补上 0.177.4。只认这三个版本号，别的版本一律按未知。信任来自 `$CODEX_HOME/config.toml` 的 `hooks.state`：key 是 `<hooks.json绝对路径>:<snake_case事件>:<groupIndex>:<handlerIndex>`；值含 `trusted_hash`、可选 `enabled`。
+仓库锁定 `@openai/codex@0.144.4`，写这份文档时用户的 Codex 是 0.167.0；2026-12-15 补上 0.177.4，12-16 补上 0.178.0，12-18 核对 `rust-v0.178.0...rust-v0.179.0`（`codex-rs/hooks` 零改动，真机 5 条哈希全中）后补上 0.179.0。只认这五个版本号，别的版本一律按未知。信任来自 `$CODEX_HOME/config.toml` 的 `hooks.state`：key 是 `<hooks.json绝对路径>:<snake_case事件>:<groupIndex>:<handlerIndex>`；值含 `trusted_hash`、可选 `enabled`。
 
 显式非空 `CODEX_HOME` 按 Codex 的 home-dir 实现先解析为绝对目录并 canonicalize，再拼接 `hooks.json`。默认 `~/.codex`（含空环境变量）不 canonicalize；`hooks.json` 文件本身是符号链接也不解析到目标文件名。目录不存在时安装器仍可创建，检测不能凭不存在目录确认信任。
 
@@ -16,10 +16,14 @@ CC 安装用户级 `hooks.json`，只读 Codex 的信任记录，不代用户确
 - [0.167.0 发现、归一化与信任](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/hooks/src/engine/discovery.rs)
 - [0.167.0 哈希算法](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/config/src/fingerprint.rs#L54)
 - [0.167.0 CODEX_HOME 解析](https://github.com/openai/codex/blob/086ccc833bc9cf01024ad2dd6af7dbd421b6bf9a/codex-rs/utils/home-dir/src/lib.rs#L13-L61)
+- [0.179.0 发现、归一化与信任](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/hooks/src/engine/discovery.rs)
+- [0.178.0 发现、归一化与信任](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/hooks/src/engine/discovery.rs)
 - [0.177.4 发现、归一化与信任](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/hooks/src/engine/discovery.rs)
 - [0.144.4 发现逻辑](https://github.com/openai/codex/blob/rust-v0.144.4/codex-rs/hooks/src/engine/discovery.rs#L469)
 
-0.144.4 跳过 async，尚无 SessionEnd；仅要求该版本实际发现的 SessionStart、PermissionRequest 两条。0.167.0 要求五条；SessionEnd timeout 规范化到 1–3 秒，其余默认600、最小1。版本探针使用异步 `--version`，三秒超时、64KiB 输出上限、缓存五分钟（失败也缓存），最多一个在途探针。状态读取只取缓存并发起后台刷新，冷缓存或更换二进制时先按未知版本处理；刷新期间不阻塞开工回应。0.177.4 的规则和 0.167.0 相同，另外把 handler 的 `onFailure`（字符串）算进哈希。未知版本不猜新哈希规则，报 `unknown`：2026-12-15 之前报的是 `untrusted`，主人把 Codex 升到 0.177.4 以后，已经信任过的五条 hook 被报成「还差一步」（那天在真机上用同一份文件复算，五条记录全部对得上）。明确禁用（`enabled = false`）不看版本，照旧提示。每出一个改了规则的 Codex 版本，这里都要补一条，在补之前那个版本的用户看到的是灰点。
+0.144.4 跳过 async，尚无 SessionEnd；仅要求该版本实际发现的 SessionStart、PermissionRequest 两条。0.167.0 要求五条；SessionEnd timeout 规范化到 1–3 秒，其余默认600、最小1。版本探针使用异步 `--version`，三秒超时、64KiB 输出上限、缓存五分钟（失败也缓存），最多一个在途探针。状态读取只取缓存并发起后台刷新，冷缓存或更换二进制时先按未知版本处理；刷新期间不阻塞开工回应。0.177.4 的规则和 0.167.0 相同，另外把 handler 的 `onFailure`（字符串）算进哈希。未知版本不猜新哈希规则，报 `unknown`：2026-12-15 之前报的是 `untrusted`，主人把 Codex 升到 0.177.4 以后，已经信任过的五条 hook 被报成「还差一步」（那天在真机上用同一份文件复算，五条记录全部对得上）。明确禁用（`enabled = false`）不看版本，照旧提示。0.178.0 的规则和 0.177.4 相同，另外多了一个可选项 `includeWorkspaceRoots`：只有设成 `true` 才算进哈希，没设或设成 `false` 时哈希不变，所以 0.177.4 下信任过的记录在 0.178.0 下照样对得上（上游的测试 `workspace_roots_opt_in_is_normalized_and_hashed` 钉着这一点）。每出一个新的 Codex 版本，这里都要对一遍上游、补一条，在补之前那个版本的用户看到的是灰点：1.8.18 发版当天 Codex 就自己升到了 0.178.0，刚修好的那台手又成了灰点。
+
+**不能拿旧规则去猜新版本。**想过「版本不认识时用最新一条规则算，对得上就算信任」：规则真变了的那一次，配置里存的还是旧规则下的哈希，用旧规则算正好对得上，CC 会报「已信任」，而 Codex 自己已经不认、hook 不再跑。这比灰点糟。要摆脱逐个版本追，得直接问 Codex 它自己的结论（app-server 有 `hooks/list`），这件事还没做。
 
 短命的 `hook status` / `hook install` 等待一次有界异步版本探针后输出完整快照；doctor 复用本轮已经探到的版本。daemon 能力轮询不等待探针，避免每个新 CLI 进程因冷缓存一直误报待确认。
 

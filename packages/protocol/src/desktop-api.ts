@@ -3,12 +3,12 @@ import { TerminalLocationSchema, terminalLocationWire } from './terminal-locatio
 import { permissionCwdWire, permissionDisplayWire } from './permission-display'
 import { NotebookDeleteRequest, NotebookDeleteResponse, NotebookDeletionsResponse, NotebookChatReadRequest, NotebookChatReadResponse, NotebookJotRequest, NotebookJotResponse, NotebookPageResponse, NotebookUnseenResponse, NotebookSeenRequest, NotebookSeenResponse, NotebookPaperRequest, NotebookPaperResponse, NotebookStrikeRequest, NotebookStrikeResponse, NotebookWriteRequest, NotebookWriteResponse } from './notebook'
 import { RosterResponse } from './roster'
-import { RecapSettingsRequest, RecapSettingsResponse, SessionRecap, PlaceOutlineRequest, PlaceOutlineRunResponse, LabsRequest, LabsResponse, PlaceMapPinRequest, PlaceMapResponse, PlaceHideRequest, PlaceMoveRequest, PlaceSeenRequest, PlacesResponse, PlaceWriteResponse } from './places'
+import { RecapSettingsRequest, RecapSettingsResponse, SessionRecap, PlaceOutlineRequest, PlaceOutlineRunResponse, LabsRequest, LabsResponse, PlaceMapPinRequest, PlaceMapResponse, PlaceHideRequest, PlaceMoveRequest, PlaceSeenRequest, PlaceAnswerRequest, PlacesResponse, PlaceWriteResponse } from './places'
 import { OptionalReplyMetadata } from './reply-attribution'
 import {EntryRequestId} from './entry-request-id'
 import { CliProjectMemoryRequest } from './cli-project-memory'
 import { CHECKUP_RESPONSES } from './checkup'
-import { TopicOpenRequest, TopicRenameRequest, TopicMergeRequest, TopicDeleteRequest, TopicWrongRequest } from './topic-bubbles'
+import { TopicOpenRequest, TopicRenameRequest, TopicUnmergeRequest, TopicFolderMoveRequest, TopicMergeRequest, TopicDeleteRequest, TopicWrongRequest } from './topic-bubbles'
 import { OWNER_CONVERSATION_RESPONSES } from './owner-conversation'
 import { TOPIC_BUBBLE_RESPONSES } from './topic-bubbles'
 /**
@@ -757,6 +757,7 @@ export const CliEventRequest = z.object({
 export type CliEventRequestT = z.infer<typeof CliEventRequest>
 
 export { CliProjectMemoryRequest } from './cli-project-memory'
+export { CliProjectContextRequest, CliProjectContextResponse, CliSyncRequest, CliSyncResponse, CliSyncSession, type CliProjectContextRequestT, type CliProjectContextResponseT, type CliSyncBatchT, type CliSyncRequestT, type CliSyncResponseT, type CliSyncSessionT } from './cli-sync'
 
 export const CliPermissionRequest = z.object({
   source: z.enum(['claude', 'codex', 'cursor']),
@@ -1314,6 +1315,14 @@ export const MatterSayResponse = MatterSayResult
 // 全量快照:sources 里比手机多一个 detail(不校验,透传)。
 export const ConnectionsResponse = Connections
 
+// ── POST /v1/hands/own ──
+export const HandsOwnRequest = z.object({ id: z.string().trim().min(1).max(64), active: z.boolean() }).strict()
+export const HandsOwnResponse = z.union([
+  z.object({ ok: z.literal(true), id: z.string(), active: z.boolean(), online: z.boolean() }),
+  z.object({ ok: z.literal(false).optional(), error: z.string() }),
+])
+export type HandsOwnResponseT = z.infer<typeof HandsOwnResponse>
+
 // ══ 连接手机(routes-phone.ts)══════════════════════════════════════════
 
 // ── POST /v1/phone/link ──
@@ -1549,7 +1558,8 @@ export const AccountStatusResponse = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('disabled') }),
   z.strictObject({ state: z.literal('signed_out'), error: z.string().optional() }),
   z.strictObject({ state: z.literal('pending'), attemptId: z.string(), userCode: z.string(), verificationUri: z.url(), expiresAt: z.number() }),
-  z.strictObject({ state: z.literal('signed_in'), email: z.string().optional(), joined: z.boolean(), joining: z.literal(true).optional(), error: z.string().optional() }),
+  z.strictObject({ state: z.literal('signed_in'), email: z.string().optional(), joined: z.boolean(), joining: z.literal(true).optional(),
+    remoteEnabled: z.boolean().optional(), error: z.string().optional() }),
   z.strictObject({ state: z.literal('reauth_required'), error: z.string().optional() }),
 ])
 export type AccountStatus = z.infer<typeof AccountStatusResponse>
@@ -2601,6 +2611,8 @@ export const REQUEST_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/matter/relay':z.object({matter:z.string().regex(/^[a-f0-9]{8}$/),executor:z.string().min(1),brief:z.string().trim().min(1).max(20_000)}).strict(),
   'POST /v1/matter/plan':MatterPlanRequest,
   'POST /v1/memory/topics/rename': TopicRenameRequest,
+  'POST /v1/memory/topics/unmerge': TopicUnmergeRequest,
+  'POST /v1/memory/topics/folder/move': TopicFolderMoveRequest,
   'POST /v1/memory/topics/merge': TopicMergeRequest,
   'POST /v1/memory/topics/delete': TopicDeleteRequest,
   'POST /v1/memory/topics/entry/wrong': TopicWrongRequest,
@@ -2616,6 +2628,7 @@ export const REQUEST_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/places/move': PlaceMoveRequest,
   'POST /v1/places/hide': PlaceHideRequest,
   'POST /v1/places/seen': PlaceSeenRequest,
+  'POST /v1/places/answer': PlaceAnswerRequest,
   'POST /v1/labs': LabsRequest,
   'POST /v1/settings/recap': RecapSettingsRequest,
   'POST /v1/calendar/enabled': CalendarEnabledRequest,
@@ -2699,6 +2712,7 @@ export const REQUEST_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/license/activate': LicenseActivateRequest,
   'POST /v1/cli/upgrade': CliUpgradeRequest,
   'POST /v1/cli/rollback': CliRollbackRequest,
+  'POST /v1/hands/own': HandsOwnRequest,
 
   // reminders
   'POST /v1/reminders/schedule': ReminderScheduleRequest,
@@ -2868,6 +2882,7 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/places/move': PlaceWriteResponse,
   'POST /v1/places/hide': PlaceWriteResponse,
   'POST /v1/places/seen': PlaceWriteResponse,
+  'POST /v1/places/answer': PlaceWriteResponse,
   'GET /v1/matters': MattersListResponse,
   'GET /v1/matter': MatterDetailResponse,
   'GET /v1/matter/owner-chat': MatterOwnerChatResponse,
@@ -2875,6 +2890,7 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/matter/seen': z.object({ ok: z.literal(true) }),
   'POST /v1/matter/say': MatterSayResponse,
   'GET /v1/connections': ConnectionsResponse,
+  'POST /v1/hands/own': HandsOwnResponse,
   'POST /v1/phone/link': PhoneLinkResponse,
   'POST /v1/phone/enable-relay': PhoneLinkResponse,
   'GET /v1/phone/devices': PhoneDevicesResponse,

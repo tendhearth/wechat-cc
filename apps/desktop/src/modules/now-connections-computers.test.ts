@@ -254,4 +254,41 @@ describe('mountNowConnections:电脑那几行', () => {
     expect(h.querySelector('.nc-computer .dot')).toBeNull()
     expect(h.textContent).not.toMatch(/在线|连不上|连着|默认模型/)
   })
+
+  it('手里展示 homeEntry 三态，家里可按每台手切换「这是我用的电脑」并提示离线清缓存', async () => {
+    const h = document.createElement('div')
+    const call = vi.fn(async (method: string, path: string, body?: unknown) => {
+      if (path === '/v1/hands/own' && method === 'POST') return { ok: true, id: (body as { id: string }).id, active: (body as { active: boolean }).active, online: false }
+      return {
+        ...snap([
+          { id: 'home', label: '家里的 Mac', online: true, since: null, version: '1.8.18' },
+          { id: 'hand:h1', label: '笔记本', online: false, since: null, version: '1.8.18', own: true },
+        ]),
+      }
+    })
+    const ui = mountNowConnections({ host: h, call })
+    await ui.open()
+    const btn = h.querySelector('[data-connection-focus="own:h1"]') as HTMLButtonElement
+    expect(btn).not.toBeNull()
+    expect(btn.textContent).toBe('这是我用的电脑：开')
+    btn.click()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(call).toHaveBeenCalledWith('POST', '/v1/hands/own', { id: 'h1', active: false })
+    expect(h.textContent).toContain('下次连上时清掉')
+
+    const onSummary = vi.fn()
+    const handUi = mountNowConnections({
+      host: document.createElement('div'),
+      call: async () => ({
+        ...snap([{ id: 'home', label: '家里的 Mac', online: true, since: null, version: '1.8.18' }]),
+        homeConnection: 'connected',
+        homeEntry: 'not_own',
+      }),
+      onSummary,
+    })
+    handUi.setStatus({ hand: true, text: '等待连接' })
+    await handUi.refresh()
+    expect(onSummary).toHaveBeenLastCalledWith(0, 'connected', 'not_own')
+  })
 })

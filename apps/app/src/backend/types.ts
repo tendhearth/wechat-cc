@@ -83,6 +83,7 @@ export type BackendCode = 'stale' | 'busy' | 'offline' | 'revoked' | 'timeout' |
   | 'goal_version_conflict' | 'goal_decision_stale' | 'goal_state_conflict' | 'goal_request_conflict' | 'standing_goals_off' | 'goal_project_required'
   | 'checkup_invalid' | 'checkup_rate_limited'
   | 'parallel_not_ready'
+  | 'topic_later_merge' | 'topic_gone' | 'topic_private'
   | 'parallel_snapshot_changed'
   | 'worktree_not_git' | 'worktree_dirty' | 'worktree_uncommitted' | 'merge_manual' | 'project_busy' | 'worktree_branch_missing' | 'worktree_base_missing'
   | 'input_stale' | 'input_conflict'
@@ -123,9 +124,15 @@ export interface Backend {
   places?(signal?: AbortSignal): Promise<import('@wechat-cc/protocol').PlacesResponseT>
   /** 主人看了这一行:之后那一句从这以后说起(「坐回来」)。 */
   placeSeen?(key: string): Promise<void>
+  /** 话题当骨架 3c:回答「地方」那一行上的问题。 */
+  placeAnswer?(id: number, answer: 'yes' | 'yes_rename' | 'no' | 'later'): Promise<void>
   topics(p: { view?: 'recent' | 'all'; limit?: number; cursor?: string }): Promise<TopicsListT>
   topicDetail(p: { id: string; section?: 'entries' | 'matters' | 'messages'; cursor?: string; limit?: number }): Promise<TopicDetailT>
   topicEdit(action: 'rename' | 'merge' | 'delete' | 'wrong', input: { id: string; title?: string; into?: string }): Promise<void>
+  /** 拆开并进这个话题的一次合并(号来自详情的 merges)。 */
+  topicUnmerge(id: number): Promise<void>
+  /** 把挂在话题 id 上的文件夹 root 挪到话题 to。 */
+  topicMoveFolder(input: { id: string; root: string; to: string }): Promise<void>
   topicOpen(id: string, requestId: string): Promise<TopicOpenT>
   matterHistory(lang: Lang): Promise<MatterT[]>
   matters(lang: Lang): Promise<MatterT[]>
@@ -239,6 +246,8 @@ export interface Backend {
   sticker(file: string): Promise<{ mime: string; data: string }>
   /** CC 的连接快照(手机版,没有 detail)。 */
   connections(refreshUsage?: boolean): Promise<ConnectionsT>
+  /** 开关某台配对电脑的「这是我用的电脑」授权（只有配对设备令牌可改）。 */
+  setOwnComputer?(id: string, active: boolean): Promise<{ ok: true; id: string; active: boolean; online: boolean } | { ok: false; error: string }>
   checkup(): Promise<CheckupView>
   checkupEstimate(): Promise<CheckupEstimate>
   checkupRun(expectedTargetKey:string): Promise<CheckupView>

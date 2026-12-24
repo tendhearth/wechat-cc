@@ -43,6 +43,8 @@ export interface PromptWork {
   matterId: string
   title: string
   project: string | null
+  /** 在主人的另一台电脑上做的 ⇒ 那台的名字。 */
+  computer?: string
   state: string
   ask: string | null
   result: string
@@ -87,7 +89,7 @@ export function renderMessage(m: PromptMessage, contextOnly = false): string {
 }
 
 export function renderWork(w: PromptWork): string {
-  const where = [w.project ? `📁 ${w.project}` : '', w.title].filter(Boolean).join(' · ')
+  const where = [w.project ? `📁 ${w.project}` : '', w.title, w.computer ? `在「${w.computer}」这台电脑上做的` : ''].filter(Boolean).join(' · ')
   return [`[${w.at}] 事 ${w.matterId}(${where},${w.state})`, w.ask ? `  要求: ${w.ask}` : '', `  结论: ${w.result}`].filter(Boolean).join('\n')
 }
 
@@ -122,7 +124,8 @@ const TASK = `你是 CC,在整理和主人聊过的「话题」。话题是记�
   除非它就是这件事的结论。同一件事有了新进展,用 update_entry 改旧的那条 progress,不要一路堆新的。
 - 已经记过的事不要重复记(看已有话题下的条目)。
 - 不记密码、密钥、令牌原文;写「密码在 X 处」。
-- agent 的活只记结论(改了什么、结果是什么、卡在哪、下一步),不记过程;结论条目写 "matter":"事的编号"。
+- agent 的活只记结论(改了什么、结果是什么、卡在哪、下一步),不记过程;从活里记下的每一条都写 "matter":"事的编号"。
+  标了「在「某台」这台电脑上做的」,就在 line 或 body 里带上是哪台。
 - 新条目依据已有条目时,用 "derivedFrom":["ent_xxx"] 列出实际引用的条目 id(只能引用下方展示的 id)。纯新增聊天事实写 derivedFrom:[],不要继承无关话题或整段上下文。
 
 ## 时间戳
@@ -151,7 +154,11 @@ export function buildExtractPrompt(input: ExtractPromptInput): string {
     : ''
   const msgs = newMessages.length === 0 ? '(无新消息)' : newMessages.map(m=>renderMessage(m)).join('\n')
   const work = workResults && workResults.length > 0
-    ? `\n=== agent 做完的活(只记结论) ===\n${workResults.map(renderWork).join('\n')}\n`
+    ? `\n=== agent 做完的活(只记结论) ===\n${workResults.map(renderWork).join('\n')}\n
+这一批的每一条新条目(不管 kind 是 decision、progress、fact 还是 conclusion,也包括 create_topic 里的 entries)都要写 "matter":"事的编号",
+编号就是上面「事 xxx」里的 xxx;一条只对应一件事。没写 matter 或写错的条目会被丢掉。例:
+{"op":"add_entry","topic":"thr_xxx","kind":"decision","line":"…","matter":"${workResults[0]!.matterId}"}
+`
     : ''
 
   return `${TASK}

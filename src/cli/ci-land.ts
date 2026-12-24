@@ -173,7 +173,8 @@ export function resolveStack(top: number, open: PrInfo[], target: string, merged
 
 const POLL_MS = 3 * 60_000
 const BLIP_MS = 60_000
-const DEFAULT_MIN_CHECKS = 5
+/** 进 dev 的 PR 只跑几条轻的(changes、pr-rules、ci · gate),重的在队列里;这里只防「CI 根本没跑」。不走队列时另外要三平台全绿。 */
+const DEFAULT_MIN_CHECKS = 2
 const DEFAULT_TIMEOUT_MIN = 120
 const NO_CHECKS_GIVE_UP_MS = 10 * 60_000
 /** 一条检查都没有过了这么久 ⇒ 先说一声多半没触发(不判红,判红还是十分钟那条)。 */

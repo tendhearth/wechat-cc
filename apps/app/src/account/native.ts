@@ -60,8 +60,9 @@ function getSurface(): AccountSurface {
   return surface
 }
 
-export function useAccountSurface() {
-  return useSyncExternalStore(subscribe, getSurface)
+const inactive: AccountSurface = { session: null }
+export function useAccountSurface(open = true) {
+  return useSyncExternalStore(subscribe, open ? getSurface : () => inactive)
 }
 
 export function installAccountFixture(fixture: AccountSurface) {

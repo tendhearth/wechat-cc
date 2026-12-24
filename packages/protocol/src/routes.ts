@@ -239,6 +239,7 @@ const ROUTE_TABLE = {
   'POST /v1/places/move': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/places/hide': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/places/seen': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'POST /v1/places/answer': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   // NotebookPageQuery also accepts the caller's optional first-open font list.
   'GET /v1/notebook': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
   'GET /v1/notebook/unseen': { module: 'notebook', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
@@ -297,6 +298,8 @@ const ROUTE_TABLE = {
   // 「CC 的连接」:带插件目录与原因,只给 admin。
   // P3c-2(手机原 /m/api/connections):手机令牌也走这一条,处理器按 caller 去掉 detail(routes-connections.ts);只给设备。
   'GET /v1/connections': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  // 主人在家里的桌面 / 已配对手机切换哪台手是「这是我用的电脑」:只给本机 operator 与配对手机设备,链接与手自己一律拒。
+  'POST /v1/hands/own': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   // 桌面「连接手机」(plan 7a):铸 admin 链接令牌 / 打开远程隧道,只给 operator 凭据。
   // 桌面(原 lib.rs 注释):出码(必要时打开远程隧道)与轮询已配对设备。
   'POST /v1/phone/enable-relay': { module: 'phone', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
@@ -374,6 +377,8 @@ const ROUTE_TABLE = {
   'POST /v1/memory/topics/merge': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/memory/topics/delete': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/memory/topics/entry/wrong': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'POST /v1/memory/topics/unmerge': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'POST /v1/memory/topics/folder/move': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/memory/topics/open': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'GET /v1/subscribe/topics': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/memory/projects/activity': { module: 'memory', desktop: { tier: 'admin' } },

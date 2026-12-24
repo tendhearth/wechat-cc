@@ -1,0 +1,120 @@
+name: Account deploy
+
+# 账号服务(apps/account)的部署通道,照 Relay deploy 的样子:不用找一台登录过 Cloudflare 的电脑,
+# production 要过 account-production 环境审批(主人点批准)。总开关 vars.ACCOUNT_DEPLOY == 'on' 才跑。
+on:
+  push:
+    branches: [dev]
+    paths: ['apps/account/**', 'packages/protocol/**']
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'staging 或 production(production 需要 account-production 环境审批)'
+        required: true
+        default: staging
+        type: choice
+        options: [staging, production]
+      action:
+        description: 'check 只核对(密钥名、未应用的迁移),不改任何东西;deploy 迁移 + 部署这次提交;rollback 换回上一个 Worker 版本(数据库迁移不回退);generate-secrets 只补缺的随机 secrets(已有的不碰)'
+        required: true
+        default: check
+        type: choice
+        options: [check, deploy, rollback, generate-secrets]
+      version:
+        description: '只在 rollback 时用:要换回的 Worker 版本 id;不填 = 最新版本的前一个'
+        required: false
+        type: string
+
+concurrency:
+  group: account-deploy-${{ github.event.inputs.target || 'staging' }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: vars.ACCOUNT_DEPLOY == 'on'
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.target == 'production' && 'account-production' || 'account-staging' }}
+    env:
+      TARGET: ${{ github.event.inputs.target || 'staging' }}
+      # dev 推送没有输入 ⇒ 部署 staging。
+      ACTION: ${{ github.event.inputs.action || 'deploy' }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    defaults:
+      run:
+        working-directory: apps/account
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile
+        working-directory: .
+      - name: Host
+        run: echo "HOST=$([ "$TARGET" = production ] && echo account.tendhearth.com || echo account-staging.tendhearth.com)" >> "$GITHUB_ENV"
+      # 只看密钥的名字,不读值。Worker 还没建(production 第一次部署前)按一个也没有算。
+      - name: Secret names
+        if: env.ACTION != 'rollback'
+        run: |
+          if out=$(bunx wrangler secret list --env "$TARGET" --format json 2>"$RUNNER_TEMP/secret-list.err"); then
+            names=$(printf '%s' "$out" | bun -e 'const a = JSON.parse(await Bun.stdin.text()); console.log(a.map(s => s.name).join(","))')
+          elif grep -q "first to create it" "$RUNNER_TEMP/secret-list.err"; then
+            echo "$TARGET 的 Worker 还没建(第一次部署会建),按一个 secret 也没有算"; names=""
+          else cat "$RUNNER_TEMP/secret-list.err"; exit 1; fi
+          echo "SECRET_NAMES=$names" >> "$GITHUB_ENV"
+      # 只补「随机生成就行」的三把(scripts/account-generate-secrets.ts),已有的一把不碰;值只进 0600 临时文件交给 wrangler,不打印。
+      - name: Generate missing secrets
+        if: env.ACTION == 'generate-secrets'
+        working-directory: .
+        run: |
+          f="$RUNNER_TEMP/account-secrets.json"
+          trap 'rm -f "$f"' EXIT
+          bun scripts/account-generate-secrets.ts "$TARGET" "$SECRET_NAMES" "$f"
+          if [ -f "$f" ]; then (cd apps/account && bunx wrangler secret bulk "$f" --env "$TARGET"); fi
+          names=$(cd apps/account && bunx wrangler secret list --env "$TARGET" --format json | bun -e 'const a = JSON.parse(await Bun.stdin.text()); console.log(a.map(s => s.name).join(","))')
+          echo "SECRET_NAMES=$names" >> "$GITHUB_ENV"
+      # 缺哪个就红。check 一个也不改。
+      - name: Secrets present
+        if: env.ACTION != 'rollback'
+        run: |
+          have=$(printf '%s' "$SECRET_NAMES" | tr ',' '\n')
+          missing=""
+          for name in JWT_SIGNING_KEYS EMAIL_CODE_SECRET TURNSTILE_SECRET GOOGLE_CLIENT_SECRET APPLE_PRIVATE_KEY APPLE_TOKEN_ENCRYPTION_KEY RESEND_API_KEY; do
+            printf '%s\n' "$have" | grep -qx "$name" || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then echo "缺这些 Worker secrets($TARGET):$missing"; exit 1; fi
+          echo "secrets 齐了($TARGET)"
+      - name: Pending migrations
+        if: env.ACTION != 'rollback'
+        run: bunx wrangler d1 migrations list DB --env "$TARGET" --remote
+      - name: Test before deploy
+        if: env.ACTION == 'deploy'
+        run: bun run typecheck && bun run test
+      - name: Migrate
+        if: env.ACTION == 'deploy'
+        run: bunx wrangler d1 migrations apply DB --env "$TARGET" --remote
+      - name: Deploy
+        if: env.ACTION == 'deploy'
+        run: bunx wrangler deploy --env "$TARGET"
+      - name: Rollback
+        if: env.ACTION == 'rollback'
+        env:
+          VERSION_ID: ${{ github.event.inputs.version }}
+        run: |
+          if [ -n "$VERSION_ID" ] && ! printf '%s' "$VERSION_ID" | grep -Eq '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'; then
+            echo "version 不是 Worker 版本 id(应是 UUID)"; exit 1
+          fi
+          bunx wrangler rollback ${VERSION_ID:+"$VERSION_ID"} --env "$TARGET" --yes --message "Account deploy workflow: rollback (run $GITHUB_RUN_ID)"
+      # 部署 / 回滚之后:签名公钥能取到,登录页能打开。只读,不登录、不发信。
+      - name: Health
+        if: env.ACTION == 'deploy' || env.ACTION == 'rollback'
+        run: |
+          for i in 1 2 3 4 5 6; do
+            # 第一次部署时自定义域名刚建,头几轮可能解析不到;curl 失败不能让 bash -e 跳出重试
+            keys=$( (curl -fsS --max-time 15 "https://$HOST/.well-known/jwks.json" || true) | bun -e 'try { console.log(JSON.parse(await Bun.stdin.text()).keys.length) } catch { console.log(0) }')
+            login=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "https://$HOST/login" || true)
+            echo "jwks keys=$keys login=$login"
+            if [ "${keys:-0}" -ge 1 ] && [ "$login" = 200 ]; then exit 0; fi
+            sleep 10
+          done
+          echo "https://$HOST 没有在 1 分钟内给出签名公钥和登录页"; exit 1

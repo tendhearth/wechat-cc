@@ -115,6 +115,40 @@ it('serializes the first decision, proves possession on resume, and activates on
   } finally { s.stop() }
 })
 
+it('微信错码五次作废', async () => {
+  const s = setup()
+  try {
+    const a = s.connect()
+    const b = s.connect()
+    a.begin()
+    await a.next()
+    b.begin()
+    await b.next()
+    const codes = s.approvals.pending().items.map(item => item.code)
+    const wrong = ['PAAAAA', 'PBBBBB', 'PCCCCC'].find(code => !codes.includes(code))!
+    const owner = () => true
+    await s.allowCode(wrong, () => false)
+    for (let i = 0; i < 4; i++) {
+      expect(await s.allowCode(wrong, owner)).toEqual({ ok: false, error: 'not_found' })
+    }
+    // 此时两条都只剩一次机会。B 的正确码不能把 A 作废。
+    expect(await s.allowCode(codes[1]!, owner)).toMatchObject({ ok: true, state: 'approved' })
+    expect(await b.next()).toMatchObject({ type: 'offer' })
+    expect(s.approvals.pending().items.map(item => item.requestId)).toEqual([a.requestId])
+    const c = s.connect()
+    c.begin()
+    await c.next()
+    const freshCode = s.approvals.pending().items.find(item => item.requestId === c.requestId)!.code
+    const fifth = ['PAAAAA', 'PBBBBB', 'PCCCCC', 'PDDDDD'].find(code => !codes.includes(code) && code !== freshCode)!
+    expect(await s.allowCode(fifth, owner)).toEqual({ ok: false, error: 'too_many_attempts' })
+    expect(await a.next()).toMatchObject({ state: 'failed', error: 'too_many_attempts' })
+    expect(await s.approvals.resolve(a.requestId, 'allow')).toMatchObject({ ok: false, error: 'already_resolved' })
+    expect(await s.allowCode(codes[0]!, owner)).toMatchObject({ ok: false })
+    expect(await s.allowCode(freshCode, owner)).toMatchObject({ ok: true, state: 'approved' })
+    expect(s.approvals.pending().items).toEqual([])
+  } finally { s.stop() }
+})
+
 it('invalidates an outstanding verifier result on a new binding, then clears approved reservations on logout', async () => {
   let release!: (value: Response) => void
   const fetch = vi.fn<PhoneJoinFetch>(async () => new Promise(resolve => { release = resolve }))

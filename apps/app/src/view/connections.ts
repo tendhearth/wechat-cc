@@ -54,7 +54,7 @@ export function connectionsView(s: ConnectionsT, _now: number, lang: Lang, opts:
   headline: { dot: Dot; key: HeadlineKey; n: number }
   capabilities: Array<{ id: string; name: string; dot: Dot; label: string; action: string | null }>
   sources: Array<{ id: string; name: string; dot: Dot; label: string }>
-  computers: Array<{ id: string; label: string; dot: Dot; detail: string }>
+  computers: Array<{ id: string; label: string; dot: Dot; detail: string; own?: boolean; online?: boolean }>
   recent: Array<{ matterId: string; title: string; when: string }>
   outputs: Array<{ matterId: string; name: string; when: string }>
 } {
@@ -92,6 +92,7 @@ export function connectionsView(s: ConnectionsT, _now: number, lang: Lang, opts:
   const computers = opts.demo ? s.computers.map(c => ({ id: c.id, label: t(lang, 'links.demoComputer'), dot: 'unknown' as Dot, detail: t(lang, 'links.demoComputerDetail') })) : s.computers.map(c => ({
     id: c.id, label: c.label, dot: (c.online ? 'ok' : 'bad') as Dot,
     detail: !c.online ? t(lang, 'links.computerOffline') : opts.stale ? t(lang, 'links.computerLastKnownOnline') : c.since === null ? t(lang, 'links.computerOnlineNow') : t(lang, 'links.computerOnline', { date: shortDate(c.since, lang) }),
+    ...(typeof c.own === 'boolean' ? { own: c.own, online: c.online } : {}),
   }))
   return {
     headline, capabilities, sources, computers,

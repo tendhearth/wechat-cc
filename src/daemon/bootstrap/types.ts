@@ -22,6 +22,8 @@ export interface BootstrapDeps {
   makeContextRotation?: (parts: {resolve(chatId:string):{alias:string;path:string}|null;registry:ProviderRegistry; getMode(chatId:string):Mode|undefined;holdBusy(label:string):()=>void;effectiveTarget(key:import('../../app/session-manager').InFlightKey,model?:string):import('../../lib/network-gate').CallTarget}) => import('../../app/context-rotation').ContextRotation
 
   stateDir: string
+  /** 只当手(--hand-only):不接微信、不向全局 CLI 注入指向本机空壳库的 wechat MCP。 */
+  handOnly?: boolean
   /**
    * 网络闸门(2026-10-02,main.ts 建):provider registry / SessionManager / 协调器都接它。
    * 缺省 = 不拦(测试 / 最小嵌入)。
@@ -338,6 +340,8 @@ export interface Bootstrap {
   yiHub?: YiHub
   /** 手端复用交办任务的加密连接，只有握手成功后才能发终端消息。 */
   yiCli?: import('../../app/yi-hand').YiCliClient
+  /** 手端桌面主入口 RPC 客户端（Step 3）。 */
+  yiHand?: import('../../app/yi-hand').YiHand
   /** 手和家里那台的连接现在通不通。类型写在这里,不从 yi-relay-client 引:那样会绕成循环依赖。 */
   homeConnection?: () => 'connected' | 'disconnected' | 'unknown'
   /**

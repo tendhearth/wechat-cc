@@ -38,6 +38,15 @@ describe('wirePlugins', () => {
     expect(s.delegateStdioForCodex).toBe(s.delegateStdioByProvider.codex ?? null)
     for (const v of Object.values(s.pluginMcpForClaude)) expect(v.type).toBe('stdio')
   })
+  it('handOnly=true ⇒ wechatStdioForAgy 为 null，其它执行者的 stdio spec 照常生成', () => {
+    const s = wirePlugins(
+      { internalApi: { baseUrl: 'http://127.0.0.1:0', tokenFilePath: join(tmpdir(), 'tok') }, handOnly: true },
+      ctx(),
+    )
+    expect(s.wechatStdioForAgy).toBeNull()
+    expect(s.wechatStdioForClaude).not.toBeNull()
+    expect(s.wechatStdioForCodex).not.toBeNull()
+  })
 })
 
 let root: string

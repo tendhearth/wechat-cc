@@ -258,6 +258,75 @@ const handRevokeCmd = defineCommand({
   },
 })
 
+const handMineCmd = defineCommand({
+  meta: { name: 'mine', description: '把一只手设成「我的电脑」:那台终端里说过的话会跟到家里、进记忆(在家里那台跑)' },
+  args: {
+    id: { type: 'positional', required: true, description: 'Hand id', valueHint: 'id' },
+    off: { type: 'boolean', description: '撤回:不再收那台的会话(已经记下的留着)' },
+    json: { type: 'boolean', description: 'JSON envelope' },
+  },
+  async run({ args }) {
+    const { setOwnComputer } = await import('../hand-pairing.ts')
+    const { openWechatDb } = await import('../../lib/db')
+    const { makeOwnComputers } = await import('../../adapters/store/own-computers')
+    const db = openWechatDb(STATE_DIR)
+    try {
+      const r = setOwnComputer(STATE_DIR, makeOwnComputers(db), args.id, !args.off)
+      if (args.json) { console.log(JSON.stringify({ ok: true, id: args.id, mine: !args.off, ...r })); return }
+      if (args.off) { console.log(r.changed ? `✅ 「${r.name}」不再是你的电脑:之后的会话不收,已经记下的留着\n· 以后重新打开,会把中间说过的补上。哪个项目不想补,先在那台跑 wechat-cc hand keep-local` : `「${r.name}」本来就不是`); return }
+      console.log(`✅ 「${r.name}」是你的电脑了:那台终端里说过的话会跟到这里,几分钟内开始,那台记着的旧会话也一起来`)
+      console.log('· 送的是双方说的话、步骤类型和文件名;命令、代码改动、输出不送。密钥会先过滤,但可能有漏')
+      console.log('· 哪个项目不想送:在那台电脑的项目文件夹里跑 wechat-cc hand keep-local')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (args.json) { console.log(JSON.stringify({ ok: false, error: msg })); process.exitCode = 1; return }
+      console.error(`hand mine failed: ${msg}`); process.exitCode = 1
+    } finally { db.close() }
+  },
+})
+
+const handKeepLocalCmd = defineCommand({
+  meta: { name: 'keep-local', description: '把一个项目设成「只留在这台」:它的会话、通知、权限请求都不送回家(在干活的那台跑)' },
+  args: {
+    path: { type: 'positional', required: false, description: '项目文件夹,不写就是当前文件夹', valueHint: 'path' },
+    off: { type: 'boolean', description: '取消' },
+    list: { type: 'boolean', description: '看看有哪些' },
+    json: { type: 'boolean', description: 'JSON envelope' },
+  },
+  async run({ args }) {
+    const { resolve } = await import('node:path')
+    const { existsSync } = await import('node:fs')
+    const { openWechatDb } = await import('../../lib/db')
+    const { makeKeptLocal } = await import('../../adapters/store/kept-local')
+    const { folderFacts, keepFolder } = await import('../../features/terminal/index')
+    const { plistStateDir, readServicePlist } = await import('../service-state')
+    // 要写进后台正在用的那份库(hook 也这样认):写错了地方会说「已生效」却照样送出去
+    const db = openWechatDb(process.env.WECHAT_STATE_DIR || plistStateDir(readServicePlist()) || STATE_DIR)
+    try {
+      const kept = makeKeptLocal(db)
+      if (!args.list) {
+        const path = resolve(args.path ?? process.cwd())
+        if (args.off) {
+          const { released, still } = kept.release(await folderFacts(path))
+          if (still.length) throw new Error(`${path} 还在只留在这台的文件夹里:${still.join('、')}。要放开就对那一个跑 --off`)
+          if (!args.json) console.log(released.length ? `✅ 从现在起,在 ${released.join('、')} 说的话照常送回家;关着期间说的、正在做的这一轮都不补送` : `${path} 本来就没设`)
+        } else {
+          if (!existsSync(path)) throw new Error(`没有这个文件夹:${path}`)
+          const { key } = await keepFolder(kept, path)
+          if (!args.json) console.log(`✅ ${path} 只留在这台,马上生效${key ? '(整个仓库和它的其他工作副本都算)' : ''}\n· 停下的提醒和批准请求也不送,离开座位后不能在微信里批\n· 之前已经送回家的不会撤回`)
+        }
+      }
+      const rows = kept.list()
+      if (args.json) console.log(JSON.stringify({ ok: true, kept: rows }))
+      else if (args.list) console.log(rows.length ? rows.join('\n') : '没有。')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (args.json) { console.log(JSON.stringify({ ok: false, error: msg })); process.exitCode = 1; return }
+      console.error(`hand keep-local failed: ${msg}`); process.exitCode = 1
+    } finally { db.close() }
+  },
+})
+
 const handListCmd = defineCommand({
   meta: { name: 'list', description: 'Show paired hands (you can delegate to) and brains (can delegate here)' },
   args: { json: { type: 'boolean', description: 'JSON envelope' } },
@@ -370,6 +439,7 @@ export const handCmd = defineCommand({
   subCommands: {
     invite: handInviteCmd, join: handJoinCmd, list: handListCmd, ping: handPingCmd, add: handAddCmd, accept: handAcceptCmd,
     'relay-invite': handRelayInviteCmd, 'relay-join': createHandRelayJoinCmd(), revoke: handRevokeCmd,
+    mine: handMineCmd, 'keep-local': handKeepLocalCmd,
     'quiet-macos': createHandQuietMacosCmd(),
   },
 })

@@ -11,6 +11,7 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import nodePath from 'node:path'
+import { normalizeRemote, originUrl, parseVirtualProject } from '../../domain/remote-project'
 
 export interface RootFs { realpath(p: string): string; exists(p: string): boolean; isDir(p: string): boolean; isFile(p: string): boolean; read(p: string): string }
 
@@ -42,6 +43,8 @@ export function makeProjectRoot(opts: ProjectRootOptions = {}): (path: string | 
   const under = (p: string, base: string) => { const r = relative(base, p); return r !== '' && !r.startsWith('..') && !isAbsolute(r) }
 
   const find = (path: string): string | null => {
+    // 别的电脑上的项目:名字而已,不碰磁盘。有没有本机克隆由调用方对(localRootOf)。
+    if (parseVirtualProject(path)) return path
     const scratch = path.match(SCRATCH)
     if (scratch) return SCRATCH_PREFIX + scratch[1]
     if (TEMP_ROOTS.some(t => path === t || path.startsWith(t + '/'))) return null
@@ -87,4 +90,29 @@ export function makeProjectRoot(opts: ProjectRootOptions = {}): (path: string | 
     cache.set(path, root)
     return root
   }
+}
+
+/** 一个项目根的 origin 归一地址;不是 git 仓库、没有 origin ⇒ null。按根缓存,改了 origin 要重启才认。 */
+export function makeRepoOf(opts: Pick<ProjectRootOptions, 'fs' | 'path'> = {}): (root: string) => string | null {
+  const fs = opts.fs ?? nodeFs
+  const { join } = opts.path ?? nodePath
+  const cache = new Map<string, string | null>()
+  return root => {
+    const hit = cache.get(root)
+    if (hit !== undefined) return hit
+    const config = join(root, '.git', 'config')
+    let repo: string | null = null
+    try { const url = fs.isFile(config) ? originUrl(fs.read(config)) : null; repo = url ? normalizeRemote(url) : null } catch { /* 读不了就当没有 */ }
+    if (cache.size >= 2000) cache.clear()
+    cache.set(root, repo)
+    return repo
+  }
+}
+
+/** 别的电脑上的项目根 → 本机同一个仓库的根(有几份时取最前面那份);本机没有 ⇒ 原样。 */
+export function localRootOf(root: string, candidates: Iterable<string>, repoOf: (root: string) => string | null): string {
+  const repo = parseVirtualProject(root)?.repo
+  if (!repo) return root
+  for (const c of candidates) if (!parseVirtualProject(c) && !c.startsWith(SCRATCH_PREFIX) && repoOf(c) === repo) return c
+  return root
 }

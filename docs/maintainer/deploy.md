@@ -1,6 +1,6 @@
 # 部署(macOS / launchd)
 
-**合并队列三平台绿 = 合入门 = 部署门**(2026-11-27 起)。进 `dev` 的 PR 只跑 Linux(快速反馈,不要求先跟 dev 同步);`ci land` 把它排进 GitHub 合并队列,队列把「dev + 排在前面的 + 这一个」拼成一个提交,在 `merge_group` 上跑三平台和全套作业,绿了才快进进 `dev`,红了踢出来。唯一的必过检查是汇总作业 `ci · gate`。`dev` 推送先比对 `git rev-parse HEAD^{tree}` 与已成功的队列(或三平台 PR)CI 的 tree 回执;完全相同才复用,轻量作业会写明 PR run URL。回执缺失/过期、API 不可用、旧版两平台运行、tree 不同(例如分支落后 dev)都走原有完整 CI;`master` 一律照旧全跑。纯 Markdown 的路径跳过规则保留。
+**合并队列绿 = 合入门 = 部署门**:只用 Linux,跑守卫、高风险单测和端到端;三平台全部单测每晚一次、发版前一次(2026-12-23 起,规矩和来历见 [ci-and-flakes.md「两档」](ci-and-flakes.md#两档合并门和全量))。
 
 部署前不再本机 `verify --full`,除非部署的 tree 没被 CI 跑过;这时先补验证,重型测试放专用 Mac mini。部署后主动跑 `selftest phone`、`selftest chat`、`selftest workbench` 和本次新增路由的闭环。4h soak 后台跑,只有改开机/关机/重启顺序才等待它,并用 `--min-restarts 1`。
 
@@ -321,12 +321,44 @@ wechat-cc hook status             # 分来源看装没装,再看 Codex 的信任
 
    打开后,launchd 的 `runs` 和 `pid` 都没变,后台没重启。屏幕上的窗口列表多了两个窗口,顶部正中是小岛(245×32),左下角是按默认设置出现的桌面小人(121×168)。主窗口不在这个列表里。
 
+#### 把这只手设成「我的电脑」
+
+接上的手默认都是帮手:能接派的活,它的终端会话进不了 CC 的记忆。主人自己坐的电脑可以升一级,之后在那台终端里说过的话会跟到家里([设计稿](../superpowers/specs/2026-12-17-one-cc-many-computers-design.md))。两台都要是带这个功能的版本。
+
+**先**在**手**上把不想送的项目设好。打开以后,那台记着的旧会话也会一起送,送出去的不会撤回。命令会写进后台正在用的那个目录,不用加 `WECHAT_STATE_DIR`:
+
+```bash
+cd <项目文件夹> && wechat-cc hand keep-local    # 整个仓库、它的工作副本和别的克隆都算
+wechat-cc hand keep-local --list
+wechat-cc hand keep-local <路径> --off          # 关着期间说的、取消时正在做的那一轮,都不补送(主人再开口就照常)
+```
+
+设了以后,这个项目的会话、停下的提醒和批准请求都只留在那台,离开座位后也不能在微信里批。文件夹改名、挪走以后照样认得。认不出一个文件夹是哪个项目时(比如早就删了),只要有名单就不送。取消只认点名的那一个:在子文件夹里取消不了上级,命令会说还被哪个管着。
+
+再到**家里那台**打开,不用重启后台:
+
+```bash
+wechat-cc hand mine <id>          # 设成「我的电脑」,几分钟内开始送
+wechat-cc hand mine <id> --off    # 撤回:新的不收,已经记下的留着;重新打开时会补上中间的
+```
+
+会话同步送什么:双方说的话、步骤类型、文件名、项目名和远端仓库地址(`host/owner/repo`)。命令、代码改动、输出和文件夹路径不送。密钥送出前先过滤,但可能有漏。
+
+停下的提醒和批准卡片是原来就有的另一条路,所有的手都一样,只在主人离开座位后才走:提醒带最后一句话(先过滤密钥)和文件夹路径,**批准卡片带命令原文**,不然没法判断批不批。「我的电脑」送来的路径,家里不存。
+
+- 断网时在手上照常记,连上后从断的地方接着送。
+- 打开「我的电脑」后,手上新开 Claude / Codex 会话也会向家里要这个项目的近况并存在本机只读缓存里(7 天未刷新就不用;`keep-local` 项目不向家里要、也会清掉旧缓存;撤销「我的电脑」后下次连上立即清空缓存)。
+- 用 `relay-invite` 重新出邀请后要再跑一次 `hand mine`。换了 id 也行,先撤掉旧的那个(`hand revoke`),老会话会接在原来的后面;旧的没撤之前,老会话里新说的话家里不收,也补不回来。
+- 要把手退回没有这个功能的旧版,先在家里跑 `hand mine <id> --off`,不然那台新开的会话在家里是空的。
+
+看它在不在送:手的日志里 `[FOLLOW]` 一行。`这台的终端会话会跟到家里` 是通了;`家里没把这台设成「我的电脑」,会话不送` 是还没点头;`… 条会话家里没收` 是那个会话号在家里已经属于另一台,例如主脑搬家前就开着的会话。家里是旧版时不写日志,每 5 分钟再问一次。
+
 #### 验收和撤回
 
 - 这次 `WECHAT_STATE_DIR="$hand" wechat-cc service status` 报 running,日志也在新目录。直接运行 `wechat-cc service status` 查的是旧目录,报 stopped,同时提示后台用的是哪个目录、命令前要加什么。终端 hook 和桌面会自己跟着服务定义走,进程里显式给的 `WECHAT_STATE_DIR` 优先。手动重装或修复也要带同一个 `WECHAT_STATE_DIR`。目录不一致时命令会停在写配置和更换服务之前。别在整个终端环境里改默认目录。
 - 如果旧目录还有定时任务,也要查它们有没有照常跑。这台电脑每 10 分钟同步一次,放标记后、装好手后、打开桌面 app 后各查了一次,都是 `success`。
 - 新开一条终端会话,让它做一件要你点头的事,看小岛亮起来。这次只核对了窗口,还没看过小岛显示的内容。
-- **主脑和手都已是 1.8.17,还没人走过微信批准这一步。** 离开座位,等到系统判定你不在,让新会话请求批准。微信应收到卡片,回 `y NN`(换成卡片上的码)后会话继续。
+- **主脑和手 12-15 就都是 1.8.17 了(12-16 起是 1.8.18),还没人走过微信批准这一步。** 离开座位,等到系统判定你不在,让新会话请求批准。微信应收到卡片,回 `y NN`(换成卡片上的码)后会话继续。
 
 **撤回时先停用服务,再放回旧 plist。** `service uninstall` 不会替你执行 `launchctl disable`。
 
@@ -334,6 +366,27 @@ wechat-cc hook status             # 分来源看装没装,再看 Codex 的信任
 2. 运行 `launchctl disable gui/$(id -u)/com.wechat-cc.daemon`。用 `launchctl print-disabled gui/$(id -u)` 核对 `com.wechat-cc.daemon` 已停用。
 3. 有备份就把旧 plist 放回 `~/Library/LaunchAgents/com.wechat-cc.daemon.plist`。保留旧目录里的退役标记,不要启动旧服务。
 4. 在主脑上运行 `wechat-cc hand revoke <id>`。最后只删这台新建的手目录。
+
+#### 手换新版本(2026-12-16 做过一次,1.8.17 → 1.8.18)
+
+手没有 `self ship-to` 那样的一条命令(那条是给主脑的)。也别在手上跑 `self deploy`:它会从封条破着的包里执行新程序。手用发行包换,下面每一步那次都这样做了。
+
+1. **主脑先换,手后换。** 新旧两头混着也连得上,新功能要两头都到才齐。
+2. 从 Release(草稿也行)把 dmg 下到一个空目录,只读挂上、不开访达窗口:`hdiutil attach <dmg> -nobrowse -readonly -noautoopen -mountpoint <空目录>`。核对三样,**不执行包里任何东西**:`xcrun stapler validate <dmg>`;`spctl -a -vv "<挂载点>/Tendhearth CC.app"` 要报 `Notarized Developer ID`;`Info.plist` 里的版本号。
+3. 旧状态目录还有定时任务的话,等它这一轮跑完再动手。
+4. 关桌面窗口,停后台,确认 `/Applications/Tendhearth CC.app/` 下一个进程都不剩:
+   - 桌面窗口:给不带参数的那个 `Tendhearth CC` 进程发 TERM。别用 AppleScript 让它退出,那会要「自动化」权限。
+   - 后台:`launchctl bootout gui/$(id -u)/com.wechat-cc.daemon`。
+   - **为什么窗口也要先关。** 旧包接下来会被整个挪进备份目录,还开着的旧窗口就跟着在备份目录里跑。它之后检查更新、或者下次启动时修复服务,对着的都是备份目录里那一份。
+5. 旧包整个挪去备份(名字带版本和日期),`ditto` 新包到 `/Applications`。拷贝失败:删掉半截的,把旧包挪回来,`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.wechat-cc.daemon.plist` 把后台装载回去。
+6. 对装好的包再过一遍 `codesign --verify --deep --strict` 和 `spctl -a -vv`,然后同一条 `launchctl bootstrap` 起后台。plist 不用改:程序路径、`--hand-only`、状态目录都没变。
+7. 核对后台:`launchctl print gui/$(id -u)/com.wechat-cc.daemon` 是 running;本机接口 `/v1/health` 报新版本;`/v1/connections` 的 `homeConnection` 是 `connected`;手的日志里有 `connected to brain via relay transport`。
+8. `open -g -a "/Applications/Tendhearth CC.app"` 把桌面窗口开回来,`-g` 不抢焦点。再看一眼后台的 pid 没变,打开桌面不该重启后台。
+9. 卸载镜像。等旧目录的定时任务再跑一轮,确认还是成功。查这段时间系统有没有弹过确认框:`log show --start "<开始时间>" --predicate 'process == "syspolicyd" AND eventMessage CONTAINS "Prompt shown"'`,该是 0 条。
+
+那次的数:从停下到新后台连回主脑 9 秒;下一轮定时同步成功;没有系统确认框。这 9 秒里终端的 hook 连不上后台,设计上不拦会话,那次没有专门验。
+
+撤回:同样的步骤,把备份挪回来。
 
 ## 签名:换完 inode 顺手用 Developer ID 重签(2026-09-28)
 

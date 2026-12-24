@@ -26,6 +26,8 @@ export interface WorkResult {
   title: string
   /** 项目文件夹名(没有 ⇒ null)。 */
   project: string | null
+  /** 在主人的另一台电脑上做的 ⇒ 那台的名字。 */
+  computer?: string
   state: string
   /** 那一段主人的要求(可能没有:CC 自己发起的 / 第一段前没有主人的话)。 */
   ask: string | null
@@ -115,6 +117,7 @@ function toResult(db:Db,id: string, m: MatterRow, s: Segment): WorkResult {
   return {
     matterId: id, kind: m.kind, title: m.title,
     project: m.project_path ? m.project_path.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? null : null,
+    ...db.query<{ computer: string }, [string]>('SELECT computer FROM followed_matters WHERE matter_id=?').get(id),
     state: m.state, ask: s.ask ? cap(s.ask, ASK_MAX) : null, ...(hasLedger(db,id)?ledgerResult(db,id):{result:cap(s.last!.text,RESULT_MAX)}),
     at: new Date(s.last!.at).toISOString(), cursor: s.last!.cursor,
   }

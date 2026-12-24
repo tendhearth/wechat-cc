@@ -126,7 +126,29 @@ describe('Codex trust, isolated CODEX_HOME; only Codex writes trust', () => {
     f.save(f.states())
     expect(f.trust().state).toBe('trusted')
   })
-  it.each([null, 'codex-cli 0.177.5', 'codex-cli 0.177.4-alpha.1'])('does not guess trust while the version is unknown (%s)', version => {
+  it('0.178.0 and 0.179.0 keep approvals given under 0.177.4; only an includeWorkspaceRoots opt-in changes the identity', () => {
+    const f = fixture(), cfg = JSON.parse(readFileSync(f.file, 'utf8'))
+    cfg.hooks.PermissionRequest[0].hooks[0].onFailure = 'block'
+    writeFileSync(f.file, JSON.stringify(cfg))
+    f.options.version = '0.177.4'
+    f.save(f.states())
+    for (const ver of ['codex-cli 0.178.0', 'codex-cli 0.179.0']) {
+      f.options.version = ver
+      expect(f.trust()).toMatchObject({ state: 'trusted', evidence: 'config' })
+    }
+    cfg.hooks.PermissionRequest[0].hooks[0].includeWorkspaceRoots = false
+    writeFileSync(f.file, JSON.stringify(cfg))
+    expect(f.trust().state).toBe('trusted')
+    cfg.hooks.PermissionRequest[0].hooks[0].includeWorkspaceRoots = true
+    writeFileSync(f.file, JSON.stringify(cfg))
+    expect(f.trust().state).toBe('changed')
+    f.save(f.states())
+    expect(f.trust().state).toBe('trusted')
+    cfg.hooks.PermissionRequest[0].hooks[0].onFailure = 'allow'
+    writeFileSync(f.file, JSON.stringify(cfg))
+    expect(f.trust().state).toBe('changed')
+  })
+  it.each([null, 'codex-cli 0.177.5', 'codex-cli 0.178.1', 'codex-cli 0.179.1', 'codex-cli 0.180.0', 'codex-cli 0.179.0-alpha.1'])('does not guess trust while the version is unknown (%s)', version => {
     const f = fixture(), state = f.states()
     const trust = () => readCodexHookTrust(f.file, { version, evidenceFile: f.evidenceFile })
     f.save(state)

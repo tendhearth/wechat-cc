@@ -117,6 +117,7 @@ async function bootCore(b: BootBase, parts: { knowledge: Bootstrap['knowledge'];
   const { registry, defaultProviderId, codexBinary, codexVersionCheck, providerNotes: baseProviderNotes, providerProbes, stopProviderProbes, reprobeProvider, refreshInstalledProvider } = await registerProviders({
     log: deps.log, networkGate: deps.networkGate,
     stateDir: deps.stateDir,
+    handOnly: deps.handOnly,
     db: deps.db,
     ilink: deps.ilink,
     agentProviderKind: deps.agentProviderKind,
@@ -389,7 +390,7 @@ function assemble(b: BootBase, c: BootCore, opt: {
     ...(a2aDeps ? { a2aDeps } : {}),
     a2aServer: opt.a2a?.a2aServer ?? null,
     yiHub: opt.yiHub,
-    ...(opt.yiClient ? { yiCli: opt.yiClient.hand.cli, homeConnection: opt.yiClient.homeConnection } : {}),
+    ...(opt.yiClient ? { yiCli: opt.yiClient.hand.cli, yiHand: opt.yiClient.hand, homeConnection: opt.yiClient.homeConnection } : {}),
     agentConfig: b.configuredAgent,
     sendAssistantText: c.sendAssistantText,
     selfId: b.selfId,

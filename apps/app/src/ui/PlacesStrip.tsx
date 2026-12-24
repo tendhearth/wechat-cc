@@ -11,9 +11,13 @@ import { Txt } from './Txt'
 import { space } from './tokens'
 import { useTheme } from './useTheme'
 
-export function PlacesStrip({ places, stale, selected, onSelect, onOpen, now = Date.now() }: {
+type Answer = NonNullable<PlaceT['question']>['choices'][number]['answer']
+
+export function PlacesStrip({ places, stale, selected, onSelect, onOpen, onAnswer, answering = false, now = Date.now() }: {
   places: PlaceT[]; stale: boolean; selected: string | null
-  onSelect: (place: PlaceT | null) => void; onOpen: (href: string, place: PlaceT) => void; now?: number
+  onSelect: (place: PlaceT | null) => void; onOpen: (href: string, place: PlaceT) => void
+  /** 话题当骨架 3c:回答那一行上的「这是 X 吗?」;不给就不画问题。 */
+  onAnswer?: (place: PlaceT, answer: Answer) => void | Promise<void>; answering?: boolean; now?: number
 }) {
   const lang = useLang(), { c } = useTheme(), zh = lang === 'zh-Hans'
   if (!places.length) return null
@@ -23,10 +27,12 @@ export function PlacesStrip({ places, stale, selected, onSelect, onOpen, now = D
       {places.map((p, i) => {
         const isOn = p.key === selected, waiting = !!p.waiting && !stale, strong = waiting || p.unseen
         const href = placeHref(p), line = placeLine(p, lang)
-        return <View key={p.key} style={{ flexDirection: 'row', alignItems: 'center', borderTopWidth: i ? 1 : 0, borderTopColor: c.hair, backgroundColor: isOn ? c.paper : 'transparent' }}>
+        const q = !stale && onAnswer ? p.question : undefined
+        return <View key={p.key} style={{ borderTopWidth: i ? 1 : 0, borderTopColor: c.hair, backgroundColor: isOn ? c.paper : 'transparent' }}>
+         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <Pressable testID={`place-row-${i}`} accessibilityRole="button" accessibilityState={{ selected: isOn }}
             accessibilityLabel={`${p.name}${waiting ? (zh ? ',在等你' : ', waiting for you') : ''}${line ? `,${line}` : ''}`}
-            onPress={() => onSelect(isOn ? null : p)}
+            onPress={() => p.opensTopic && href ? onOpen(href, p) : onSelect(isOn ? null : p)}
             style={{ flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: space.m, paddingLeft: space.l }}>
             <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: waiting ? c.accent : 'transparent' }} />
             <Txt role="item" numberOfLines={1} style={{ maxWidth: '35%' }}>{p.name}</Txt>
@@ -35,6 +41,18 @@ export function PlacesStrip({ places, stale, selected, onSelect, onOpen, now = D
           </Pressable>
           {href ? <Pressable testID={`place-open-${i}`} accessibilityRole="button" accessibilityLabel={zh ? `打开 ${p.name} 那一件` : `Open ${p.name}`} onPress={() => onOpen(href, p)}
             style={{ minWidth: 44, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}><Txt role="item" tone="inkSoft">›</Txt></Pressable> : <View style={{ width: 44 }} />}
+         </View>
+         {p.formerly ? <Txt role="caption" tone="inkSoft" style={{ paddingLeft: space.l + 8 + space.m, paddingBottom: space.s }}>{zh ? `原来叫 ${p.formerly}` : `Formerly ${p.formerly}`}</Txt> : null}
+         {q ? <View testID={`place-question-${i}`} accessibilityRole="none" accessibilityLabel={q.text}
+            style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.s, paddingLeft: space.l + 8 + space.m, paddingRight: space.l, paddingBottom: space.s }}>
+            <Txt role="small">{q.text}</Txt>
+            {q.choices.map((choice, n) => <Pressable key={choice.answer} testID={`place-answer-${i}-${choice.answer}`} accessibilityRole="button" accessibilityLabel={choice.label}
+              disabled={answering} accessibilityState={{ disabled: answering }}
+              onPress={() => { void onAnswer!(p, choice.answer) }}
+              style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: space.m, borderRadius: 8, borderWidth: 1, borderColor: n === 0 ? c.accent : c.hair, backgroundColor: n === 0 ? c.accent : c.paper }}>
+              <Txt role="small" style={n === 0 ? { color: c.onAccent } : undefined}>{choice.label}</Txt>
+            </Pressable>)}
+          </View> : null}
         </View>
       })}
     </ScrollView>

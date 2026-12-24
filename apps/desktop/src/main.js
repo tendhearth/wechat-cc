@@ -56,7 +56,7 @@ import { rerenderLogs, loadLogsPane, startLogsAutoRefresh, stopLogsAutoRefresh }
 import { initDialoguePage, stopDialogueAutoRefresh } from "./modules/dialogue-page.js"
 import { initTodosPage, deactivateTodosPage } from "./modules/todos.js"
 import { startAppUpdateChecks } from "./modules/app-update.js"
-import { reflectConversationAvailability, initConversePage, addConversationMatter, addConversationTerminal, openConversationDelegation, locateConversationMessage, subscribeConverse, subscribeConverseActivity, addImages as addConverseImages, connectConversationPlaces, updateConversationPlaces } from "./modules/converse.js"
+import { reflectConversationAvailability, refreshSharedConversation, initConversePage, addConversationMatter, addConversationTerminal, openConversationDelegation, locateConversationMessage, subscribeConverse, subscribeConverseActivity, addImages as addConverseImages, connectConversationPlaces, updateConversationPlaces } from "./modules/converse.js"
 import { openComputerSessions, updateTerminalReferences } from './modules/conversation-sessions.js'
 import { wireDeskDisclosure } from './modules/desk-disclosure.js'
 import { hideDeskWakeFailures, wireDeskWake } from './modules/desk-wake.js'
@@ -77,7 +77,7 @@ import { initPluginsTab, refresh as refreshPlugins } from "./modules/plugins.js"
 import { initLicense, refreshLicense } from "./modules/license.js"
 import { loadUpdateProbe, applyUpdate } from "./modules/update.js"
 import { mountAccountSetting } from "./modules/account-setting.js"
-import { wireSettingsDrawer, openSettingsDrawer, openSettingsConnectionChecks } from "./modules/settings-drawer.js"
+import { wireSettingsDrawer, openSettingsDrawer, openSettingsAt, openSettingsConnectionChecks, closeSettingsDrawer } from "./modules/settings-drawer.js"
 import { wireCalendarSetting } from "./modules/calendar-setting.js"
 import { mountHugeicons } from "./modules/icons.js"
 import { pingHealth, fetchDaemonVersion } from "./health-probe.js"
@@ -300,27 +300,50 @@ function syncNotebookMail() {
     && lastDaemon?.alive === true && !!lastPresence && lastPresence.presence !== 'down')
 }
 
-function reflectDeskConnection() {
-  syncNotebookMail()
-  const root = document.documentElement
-  const stopped = !!lastPresence && lastDaemon?.alive === false
-  if (stopped === root.hasAttribute('data-desk-cc-stopped')) return
-  root.toggleAttribute('data-desk-cc-stopped', stopped)
-  if (!stopped) hideDeskWakeFailures()
-  reflectConversationAvailability()
-  document.dispatchEvent(new Event('desk-cc-availability'))
-}
-
 let lastSituation = { text: '', stale: false, idle: false }
 let connectionIssues = 0
 /** @type {import('@wechat-cc/protocol').ConnectionsT['homeConnection']} */ let homeConnection
+/** @type {import('@wechat-cc/protocol').ConnectionsT['homeEntry']} */ let homeEntry
 const handBanner = document.getElementById('hand-banner')
+/** @param {boolean} hand */
+function currentHomeUnavailableReason(hand) {
+  if (!hand || lastDaemon?.alive !== true) return ''
+  if (homeEntry === 'not_own') return 'not_own'
+  if (homeEntry === 'unsupported') return 'unsupported'
+  if (homeEntry === 'disconnected' || (homeConnection === 'disconnected' && homeEntry !== 'ready')) return 'disconnected'
+  return ''
+}
+function reflectDeskConnection(hand = !!(doctorPoller.current && isInstalledHand(doctorPoller.current))) {
+  syncNotebookMail()
+  const root = document.documentElement
+  const stopped = !!lastPresence && lastDaemon?.alive === false
+  const stoppedChanged = stopped !== root.hasAttribute('data-desk-cc-stopped')
+  if (stoppedChanged) {
+    root.toggleAttribute('data-desk-cc-stopped', stopped)
+    if (!stopped) hideDeskWakeFailures()
+  }
+  const prevHomeReason = root.getAttribute('data-desk-home-unavailable') ?? ''
+  const nextHomeReason = stopped ? '' : currentHomeUnavailableReason(hand)
+  const homeChanged = prevHomeReason !== nextHomeReason
+  if (homeChanged) {
+    if (nextHomeReason) root.setAttribute('data-desk-home-unavailable', nextHomeReason)
+    else root.removeAttribute('data-desk-home-unavailable')
+  }
+  if (!stoppedChanged && !homeChanged) return
+  reflectConversationAvailability()
+  document.dispatchEvent(new Event('desk-cc-availability'))
+  if (prevHomeReason && !nextHomeReason) {
+    refreshSharedConversation()
+    void deskPlaces?.refresh?.()
+    syncNotebookMail()
+  }
+}
 function renderRail() {
   const line = nowStatusLine(lastDaemon, lastPresence, lastSituation, connectionIssues)
-  reflectDeskConnection()
   const report = doctorPoller.current
   const hand = !!report && isInstalledHand(report)
-  if (handBanner) renderHandBanner(handBanner, hand, homeConnection)
+  reflectDeskConnection(hand)
+  if (handBanner) renderHandBanner(handBanner, hand, homeConnection, homeEntry)
   const title = connectionTitle(hand)
   const deskLabel = document.getElementById('desk-cc-presence')
   const situation = document.getElementById('desk-cc-situation')
@@ -370,9 +393,10 @@ const providerModels = providerModelsHost instanceof HTMLDetailsElement ? mountP
 const nowConnectionsHost = document.getElementById('now-connections')
 const nowConnections = nowConnectionsHost ? mountNowConnections({
   host: nowConnectionsHost, call: invokeWorkbenchApi,
-  onSummary: (needsYou, connection) => {
+  onSummary: (needsYou, connection, entry) => {
     connectionIssues = needsYou
     homeConnection = connection
+    homeEntry = entry
     renderRail()
   },
   openUrl: url => { if (!mock) void Promise.resolve(invoke('open_url', { url })).catch(err => showToast(`打不开：${formatInvokeError(err)}`)) },
@@ -380,7 +404,7 @@ const nowConnections = nowConnectionsHost ? mountNowConnections({
   openModel: (provider, scope) => {
     if (connectionDetails instanceof HTMLDetailsElement) connectionDetails.open = false
     openingModel = { provider, scope }
-    openSettingsDrawer()
+    openSettingsAt('model')
   },
   modelName: (provider, id) => {
     const ownerName = ownerModelSetting?.modelName(provider, id)
@@ -591,16 +615,17 @@ const deps = {
   isDisconnectedIntent: () => state.connectionIntent === "disconnected",
   // Reconnect failure details stay in the existing logs pane.
   routeToLogsPane: () => {
+    closeSettingsDrawer()
     switchPane("logs")
   },
   // Recovery callbacks open the settings drawer at the relevant section.
   // The drawer currently doesn't have separate provider/access deep-links —
   // cheapest approach is just opening the drawer (no major refactor needed).
   routeToAccessSettings: () => {
-    openSettingsDrawer()
+    openSettingsAt('access')
   },
   routeToProviderSettings: () => {
-    openSettingsDrawer()
+    openSettingsAt('provider')
     renderNoBrain(deps, true)
     setTimeout(() => {
       document.getElementById("brain-health")?.scrollIntoView?.({ block: "nearest" })
@@ -689,7 +714,11 @@ function openCapabilityPlace(id, where) {
   const go = (/** @type {() => void} */ fn) => { if (details) details.open = false; fn(); return true }
   if (id === 'wechat') return go(() => deps.routeToWizardBind())
   if (id === 'phone') { const b = document.getElementById('open-phone-settings'); return b ? go(() => b.click()) : false }
-  if (where === 'settings' || id === 'guard') return go(() => openSettingsDrawer())
+  if (where === 'settings' || id === 'guard') {
+    // 2026-12-21 设置分区:带到那件事所在的区(大脑 / 后台模型 → 和 CC,磁盘访问 → 连接,网络守护 → 偏好)。
+    const target = id === 'guard' ? 'guard' : id === 'disk' ? 'access' : id === 'brain' || id === 'background' ? 'provider' : null
+    return go(() => target ? openSettingsAt(target) : openSettingsDrawer())
+  }
   return false
 }
 
@@ -1342,7 +1371,6 @@ function wireEvents() {
     }
   })
   wireSettingsDrawer({
-    deps: { invokeWorkbenchApi },
     onOpen: () => {
       const openDefault = openingModel?.scope === 'default'
       ownerModelProvider = openingModel?.scope === 'owner' ? openingModel.provider : undefined
@@ -1358,6 +1386,11 @@ function wireEvents() {
           if (ready && document.activeElement === target) void (openDefault ? modelSetting : ownerModelSetting)?.open()
         })
       }
+      void deps.healthVersion().then(v => {
+        const el = document.getElementById('settings-version')
+        const version = v?.expected ?? v?.running?.cli
+        if (el) el.textContent = version ? `v${version}` : '—'
+      })
       void refreshGuardStatus()
       void refreshCalendarSetting()
       if (refreshAccountSetting) void refreshAccountSetting()
@@ -2510,6 +2543,8 @@ async function boot() {
         thingThread?.open(place)
       },
       onOpen:({kind,id,requestId,recapPlaceKey})=>openDeskDetail({kind,id},requestId,recapPlaceKey),
+      // 话题详情挂在「记忆」那一页(#memory-topics)。
+      onOpenTopic:id=>{if(document.body.dataset.pane!=='memory')navigateDeskPane('memory');void memoryTopics?.open(id)},
       // 左栏和收起按钮共用 CC 的等待计数。
       onPlaces:places=>{
         updateConversationPlaces(places)

@@ -1,5 +1,5 @@
 /** Read-only mirror of openai/codex trust identities. Never grants trust.
- * See docs/reference/codex-hook-trust.md and rust-v0.177.4 codex-rs/hooks/src/engine/discovery.rs.
+ * See docs/reference/codex-hook-trust.md and rust-v0.178.0 codex-rs/hooks/src/engine/discovery.rs.
  */
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, statSync } from 'node:fs'
@@ -15,11 +15,11 @@ type Options = { evidenceFile?: string; version?: string | null }
 const labels: Record<string, string> = { SessionStart: 'session_start', Stop: 'stop', PermissionRequest: 'permission_request', UserPromptSubmit: 'user_prompt_submit', SessionEnd: 'session_end' }
 const sorted = (v: unknown): unknown => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, x]) => [k, sorted(x)])) : v
 const digest = (v: unknown) => `sha256:${createHash('sha256').update(JSON.stringify(sorted(v))).digest('hex')}`
-const supportedVersion = (version?: string | null) => version?.trim().match(/^(?:codex-cli )?(0\.144\.4|0\.167\.0|0\.177\.4)$/)?.[1]
+const supportedVersion = (version?: string | null) => version?.trim().match(/^(?:codex-cli )?(0\.144\.4|0\.167\.0|0\.177\.4|0\.178\.0|0\.179\.0)$/)?.[1]
 
 export function codexHookDefinitions(file: string, version?: string | null) {
   const rule = supportedVersion(version)
-  const legacy = rule === '0.144.4'
+  const legacy = rule === '0.144.4', since178 = rule === '0.178.0' || rule === '0.179.0', since177 = rule === '0.177.4' || since178
   return ownedHookDefinitions(file, 'codex').flatMap(d => {
     const h = d.handler, event = labels[d.event]
     if (!event || (legacy && (d.event === 'SessionEnd' || h.async === true))) return []
@@ -28,7 +28,9 @@ export function codexHookDefinitions(file: string, version?: string | null) {
       type: 'command', command: process.platform === 'win32' ? h.commandWindows ?? h.command_windows ?? h.command : h.command,
       timeout: d.event === 'SessionEnd' ? Math.max(1, Math.min(3, timeout)) : Math.max(1, timeout), async: h.async ?? false,
       ...(typeof h.statusMessage === 'string' ? { statusMessage: h.statusMessage } : {}),
-      ...(rule === '0.177.4' && typeof h.onFailure === 'string' ? { onFailure: h.onFailure } : {}),
+      ...(since177 && typeof h.onFailure === 'string' ? { onFailure: h.onFailure } : {}),
+      // 0.178.0/0.179.0 serialize this opt-in only when it is true, so approvals given under 0.177.4 still match.
+      ...(since178 && h.includeWorkspaceRoots === true ? { includeWorkspaceRoots: true } : {}),
     }
     if (!legacy && ['SessionStart', 'UserPromptSubmit'].includes(d.event) && typeof h.additionalContextLimit === 'number' && h.additionalContextLimit !== 2500) normalized.additionalContextLimit = h.additionalContextLimit
     const matcher = ['SessionStart', 'PermissionRequest', 'SessionEnd'].includes(d.event) ? d.matcher : undefined

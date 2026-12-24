@@ -6,3 +6,6 @@ export { makeProjectRoot } from './project-root'
 export { makeSessionRecaps, RECAP_INTERVAL_MS, type SessionRecaps } from './session-recap'
 
 export { searchTerminalSpeech, TERMINAL_SEARCH_DEFAULT_LIMIT, TERMINAL_SEARCH_MAX_LIMIT } from './terminal-search'
+export { linkerRoots, makeFolderTopicLinker, type FolderTopicLinkerDeps } from './folder-topic-linker'
+export { makePlaceAsker, type PlaceAskerDeps } from './place-asker'
+export { makeTopicRepoMerger, unmergeTopic, moveFolderTopic, type TopicRepoMergerDeps, type UnmergeTopicDeps, type MoveFolderTopicDeps } from './topic-merge-service'

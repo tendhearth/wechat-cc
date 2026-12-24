@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AccountStatusResponse } from '@wechat-cc/protocol/desktop-api'
 import { readJsonFile } from '../../lib/read-json-file'
 import {
   FAKE_ACCOUNT_EMAIL, FAKE_ACCOUNT_ID, FAKE_DEVICE_CODE, FAKE_NONCE, FAKE_REFRESH, FAKE_USER_CODE,
@@ -157,7 +158,7 @@ describe('desktop account', () => {
     expect(await account.login()).toEqual({ ok: true, status: { state: 'pending', attemptId: expect.any(String), userCode: FAKE_USER_CODE,
       verificationUri: ORIGIN + '/activate?code=' + FAKE_USER_CODE, expiresAt: START + 600_000 } })
     await settle(account)
-    const view = { state: 'signed_in', email: FAKE_ACCOUNT_EMAIL, joined: true }
+    const view = { state: 'signed_in', email: FAKE_ACCOUNT_EMAIL, joined: true, remoteEnabled: false }
     expect(await account.status()).toEqual(view)
     expect(waits).toEqual([5000, 5000, 10_000, 15_000])
     expect(requests).toEqual(['/v1/device/code', ...Array(4).fill('/v1/device/token'),
@@ -168,6 +169,29 @@ describe('desktop account', () => {
     if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
     await account.stop()
     expect(await start().status()).toEqual(view)
+  })
+
+  it('只读当前手机连接配置', async () => {
+    const { account } = setup()
+    const config = join(stateDir, 'agent-config.json')
+    await account.login()
+    await settle(account)
+    expect(account.status()).toMatchObject({ joined: true, remoteEnabled: false })
+    expect(existsSync(config)).toBe(false)
+
+    for (const [remote_tunnel, relay_v2_url, remoteEnabled] of [
+      [false, 'wss://custom.example', false],
+      [true, '   ', false],
+      [true, 'wss://custom.example', true],
+      [false, 'wss://custom.example', false],
+    ] as const) {
+      const saved = JSON.stringify({ remote_tunnel, relay_v2_url })
+      writeFileSync(config, saved)
+      expect(AccountStatusResponse.parse(account.status())).toEqual({
+        state: 'signed_in', email: FAKE_ACCOUNT_EMAIL, joined: true, remoteEnabled,
+      })
+      expect(readFileSync(config, 'utf8')).toBe(saved)
+    }
   })
 
   it.each([
@@ -218,7 +242,7 @@ describe('desktop account', () => {
     await account.login()
     await settle(account)
     expect(await account.status()).toEqual({ state: 'signed_in', email: FAKE_ACCOUNT_EMAIL, joined: false, error: 'account_join_failed' })
-    expect(await account.join()).toEqual({ ok: true, status: { state: 'signed_in', email: FAKE_ACCOUNT_EMAIL, joined: true } })
+    expect(await account.join()).toEqual({ ok: true, status: { state: 'signed_in', email: FAKE_ACCOUNT_EMAIL, joined: true, remoteEnabled: false } })
     expect(requests.filter(p => p.endsWith('/challenge'))).toHaveLength(2)
   })
 
@@ -235,7 +259,7 @@ describe('desktop account', () => {
     advance(60_000)
     expect(await account.status()).toMatchObject({ state: 'signed_in', joined: true, email: undefined })
     expect(attempts).toBe(1)
-    expect(await account.join()).toEqual({ ok: true, status: { state: 'signed_in', joined: true, email: FAKE_ACCOUNT_EMAIL } })
+    expect(await account.join()).toEqual({ ok: true, status: { state: 'signed_in', joined: true, email: FAKE_ACCOUNT_EMAIL, remoteEnabled: false } })
     expect(attempts).toBe(2)
   })
 
@@ -404,7 +428,7 @@ describe('desktop account', () => {
       expect(account.cancel(attemptId)).toMatchObject({ ok: false, status: joining })
     } finally { reply.resolve(Response.json({})) }
     await settle(account)
-    expect(account.status(attemptId)).toEqual({ state: 'signed_in', joined: true, email: FAKE_ACCOUNT_EMAIL })
+    expect(account.status(attemptId)).toEqual({ state: 'signed_in', joined: true, email: FAKE_ACCOUNT_EMAIL, remoteEnabled: false })
   })
 
   it('returns the result of each login, logout, join and cancel when flows overlap', async () => {

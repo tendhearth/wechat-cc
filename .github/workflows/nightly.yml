@@ -1,0 +1,33 @@
+name: Nightly full
+
+# 每晚对 dev 跑一次全量 CI(三平台全部单测、Node 那一遍、macOS 原生的),合并门里不跑的都在这里。
+# GitHub 的定时任务只认默认分支(master)上的这个文件:改了它要等下一次发版进 master 才生效。
+# 真正跑什么由 dev 上的 ci.yml 定(workflow_dispatch ⇒ 全量);重跑和报告在 scripts/nightly-full.ts。
+on:
+  schedule:
+    - cron: '0 10 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+  issues: write
+
+concurrency:
+  group: nightly-full
+
+jobs:
+  full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - name: Run full CI on dev and report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/nightly-full.ts

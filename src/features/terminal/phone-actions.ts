@@ -97,6 +97,9 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
     say(sessionId, text, operator) {
       const v = view(sessionId)
       if (!v) return { ok: false, error: 'not_found' }
+      // agy 的对话是读它的库记下来的,没有钩子、也接不着说
+      if (v.source === 'agy') return { ok: false, error: 'cli_session_ended' }
+      const source = v.source
       if (operator && v.status === 'ended') return { ok: false, error: 'cli_session_ended' }
       // 开在电脑的窗口里(2026-10-18):在跑也能说,它下一步就读到。
       const s0 = deps.hub.lookup(sessionId)
@@ -115,7 +118,7 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
           deps.log('CLI_REPLY', `phone relay failed for ${s0!.source}/${sessionId.slice(0, 6)}: ${r.text}`)
           const now = view(sessionId)
           if (!now || now.status === 'running' || now.status === 'waiting') return
-          try { deps.hub.observe?.({ source: s0!.source, session_id: s0!.session_id, cwd: s0!.cwd, ...(s0!.machine ? { machine: s0!.machine } : {}), kind: 'stop', text: `手机上那句没送到:${r.text}` }) } catch { /* 登记处出错只少一行提示 */ }
+          try { deps.hub.observe?.({ source, session_id: s0!.session_id, cwd: s0!.cwd, ...(s0!.machine ? { machine: s0!.machine } : {}), kind: 'stop', text: `手机上那句没送到:${r.text}` }) } catch { /* 登记处出错只少一行提示 */ }
         }, err => {
           settleSay(sessionId, sayId, { state: 'failed', error: '没送进电脑上开着的窗口' })
           deps.log('CLI_REPLY', `phone relay failed: ${err instanceof Error ? err.message : String(err)}`)

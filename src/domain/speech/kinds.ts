@@ -36,6 +36,8 @@ export const SPEECH_KINDS = {
   // 终端会话的汇总(做完了 / 等你批准,带 y/n 码):hub 自己有压一段、撤回、桌面通知和 App 推送这一套;
   // 汇总里可能带会过期的码 ⇒ 标 expiring,不进待说队列(features/terminal/wire.ts)。
   cli_session: { origin: 'report', label: '终端会话', expiring: true },
+  // 上面那句微信拒了、手机 App 也没收到 ⇒ 去掉码、压成一行进待说队列,主人那边能收到时补说(features/terminal/wire.ts)。
+  cli_missed: { origin: 'report', label: '没送到的终端通知' },
   // 分享出去的一件事里,请来的人说话了 / 提了个想法(domain/matters/share-reply.ts):别人说给主人的,推后进待说队列补说。
   share_talk: { origin: 'report', label: '分享的事里有人说话' },
   rules_notice: { origin: 'report', label: '放行规则出了问题' },

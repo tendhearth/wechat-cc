@@ -31,7 +31,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > access --help 1`] = `
-"Allowlist management (list / remove) — the add path stays in the admin chat flow (wechat-cc access v1.8.18 (dev))
+"Allowlist management (list / remove) — the add path stays in the admin chat flow (wechat-cc access v1.8.19 (dev))
 
 USAGE wechat-cc access list|remove
 
@@ -137,7 +137,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > account --help 1`] = `
-"Manage Tendhearth sign-in and bound WeChat bots (wechat-cc account v1.8.18 (dev))
+"Manage Tendhearth sign-in and bound WeChat bots (wechat-cc account v1.8.19 (dev))
 
 USAGE wechat-cc account remove|export|import|takeover|status|login|logout
 
@@ -301,7 +301,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > agent --help 1`] = `
-"A2A agent registry — register, inspect, pause, resume, remove, and view activity (wechat-cc agent v1.8.18 (dev))
+"A2A agent registry — register, inspect, pause, resume, remove, and view activity (wechat-cc agent v1.8.19 (dev))
 
 USAGE wechat-cc agent inspect|add|list|pause|resume|remove|activity|info|edit|test
 
@@ -376,7 +376,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > avatar --help 1`] = `
-"Avatar metadata + binary set/remove (per chat / bot / user key) (wechat-cc avatar v1.8.18 (dev))
+"Avatar metadata + binary set/remove (per chat / bot / user key) (wechat-cc avatar v1.8.19 (dev))
 
 USAGE wechat-cc avatar info|set|remove
 
@@ -497,7 +497,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > backup --help 1`] = `
-"备份/恢复不可再生数据（记忆、事实库、配置） (wechat-cc backup v1.8.18 (dev))
+"备份/恢复不可再生数据（记忆、事实库、配置） (wechat-cc backup v1.8.19 (dev))
 
 USAGE wechat-cc backup create|list|restore|keygen|seal|inspect|unseal
 
@@ -517,7 +517,7 @@ Use wechat-cc backup <command> --help for more information about a command.
 `;
 
 exports[`cli.ts --help 快照(逐字节) > checkup --help 1`] = `
-"本机 CC 体检，只用编造对话；不上传结果 (wechat-cc checkup v1.8.18 (dev))
+"本机 CC 体检，只用编造对话；不上传结果 (wechat-cc checkup v1.8.19 (dev))
 
 USAGE wechat-cc checkup [OPTIONS] 
 
@@ -544,7 +544,7 @@ ARGUMENTS
 
 OPTIONS
 
-    --min-checks=<min_checks>    非 skipped 的检查至少几条才算 CI 真跑了(缺省 5;只改文档的串给 1)        
+    --min-checks=<min_checks>    非 skipped 的检查至少几条才算 CI 真跑了(缺省 2)                  
   --timeout-min=<timeout_min>    等 CI 的总上限,分钟(缺省 120)                              
       --requeue-unclaimed=<n>    作业没人接单、一步没跑就被取消时,只重跑 PR 失败作业或重新排队(整串缺省最多 3 次,0 关闭)
                     --dry-run    只认出这一串、打印计划,不动任何东西                                
@@ -576,7 +576,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > ci --help 1`] = `
-"看 CI 的信号面(见 docs/maintainer/ci-and-flakes.md) (wechat-cc ci v1.8.18 (dev))
+"看 CI 的信号面(见 docs/maintainer/ci-and-flakes.md) (wechat-cc ci v1.8.19 (dev))
 
 USAGE wechat-cc ci triage|land
 
@@ -656,7 +656,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > cli --help 1`] = `
-"外部 agent CLI(claude / codex / cursor-agent / agy)的版本与自动升级 (wechat-cc cli v1.8.18 (dev))
+"外部 agent CLI(claude / codex / cursor-agent / agy)的版本与自动升级 (wechat-cc cli v1.8.19 (dev))
 
 USAGE wechat-cc cli status|upgrade|rollback|acp
 
@@ -789,7 +789,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > cluster --help 1`] = `
-"多机集群:hub 主备 + 主权延续(status / setup-primary / setup-standby / reset-fenced / sync-now / pull-latest / doctor) (wechat-cc cluster v1.8.18 (dev))
+"多机集群:hub 主备 + 主权延续(status / setup-primary / setup-standby / reset-fenced / sync-now / pull-latest / doctor) (wechat-cc cluster v1.8.19 (dev))
 
 USAGE wechat-cc cluster status|setup-primary|setup-standby|reset-fenced|sync-now|pull-latest|doctor
 
@@ -835,7 +835,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > companion --help 1`] = `
-"Companion (proactive contact) controls (wechat-cc companion v1.8.18 (dev))
+"Companion (proactive contact) controls (wechat-cc companion v1.8.19 (dev))
 
 USAGE wechat-cc companion push|introspect
 
@@ -863,7 +863,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > connection --help 1`] = `
-"Inspect this machine's WeChat connection (wechat-cc connection v1.8.18 (dev))
+"Inspect this machine's WeChat connection (wechat-cc connection v1.8.19 (dev))
 
 USAGE wechat-cc connection probe
 
@@ -890,7 +890,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > conversations --help 1`] = `
-"Per-chat conversation modes (RFC 03) (wechat-cc conversations v1.8.18 (dev))
+"Per-chat conversation modes (RFC 03) (wechat-cc conversations v1.8.19 (dev))
 
 USAGE wechat-cc conversations list
 
@@ -947,7 +947,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > daemon --help 1`] = `
-"Daemon process control (wechat-cc daemon v1.8.18 (dev))
+"Daemon process control (wechat-cc daemon v1.8.19 (dev))
 
 USAGE wechat-cc daemon kill|kill-residual|api-info|a2a
 
@@ -992,7 +992,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > demo --help 1`] = `
-"Seed/unseed demo data for the dashboard (wechat-cc demo v1.8.18 (dev))
+"Seed/unseed demo data for the dashboard (wechat-cc demo v1.8.19 (dev))
 
 USAGE wechat-cc demo seed|unseed
 
@@ -1136,7 +1136,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > dialogue --help 1`] = `
-"Dialogue page data — backfill + query commands (wechat-cc dialogue v1.8.18 (dev))
+"Dialogue page data — backfill + query commands (wechat-cc dialogue v1.8.19 (dev))
 
 USAGE wechat-cc dialogue backfill|timeline|threads|search|thread-detail|lock|unlock|cleanup-topic-noise
 
@@ -1157,7 +1157,7 @@ Use wechat-cc dialogue <command> --help for more information about a command.
 `;
 
 exports[`cli.ts --help 快照(逐字节) > doctor --help 1`] = `
-"Diagnose install/setup state (wechat-cc doctor v1.8.18 (dev))
+"Diagnose install/setup state (wechat-cc doctor v1.8.19 (dev))
 
 USAGE wechat-cc doctor [OPTIONS] 
 
@@ -1203,7 +1203,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > eval --help 1`] = `
-"AI 输出回归评测:改提示词 / 换模型后,以前答得对的现在还对不对;见 docs/design/2026-10-29-output-eval.md (wechat-cc eval v1.8.18 (dev))
+"AI 输出回归评测:改提示词 / 换模型后,以前答得对的现在还对不对;见 docs/design/2026-10-29-output-eval.md (wechat-cc eval v1.8.19 (dev))
 
 USAGE wechat-cc eval run|diff
 
@@ -1236,7 +1236,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > events --help 1`] = `
-"Companion decisions log (wechat-cc events v1.8.18 (dev))
+"Companion decisions log (wechat-cc events v1.8.19 (dev))
 
 USAGE wechat-cc events list
 
@@ -1250,7 +1250,7 @@ Use wechat-cc events <command> --help for more information about a command.
 `;
 
 exports[`cli.ts --help 快照(逐字节) > federated-source --help 1`] = `
-"Expose wechat as a hearth federated source (run mode: stdio MCP spawned by hearth) (wechat-cc federated-source v1.8.18 (dev))
+"Expose wechat as a hearth federated source (run mode: stdio MCP spawned by hearth) (wechat-cc federated-source v1.8.19 (dev))
 
 USAGE wechat-cc federated-source [OPTIONS] 
 
@@ -1305,7 +1305,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > guard --help 1`] = `
-"Network-guard config + live probe (wechat-cc guard v1.8.18 (dev))
+"Network-guard config + live probe (wechat-cc guard v1.8.19 (dev))
 
 USAGE wechat-cc guard status|enable|disable
 
@@ -1392,6 +1392,25 @@ OPTIONS
 "
 `;
 
+exports[`cli.ts --help 快照(逐字节) > hand --help > hand keep-local --help 1`] = `
+"把一个项目设成「只留在这台」:它的会话、通知、权限请求都不送回家(在干活的那台跑) (hand keep-local)
+
+USAGE hand keep-local [OPTIONS] [PATH]
+
+ARGUMENTS
+
+  PATH=<path>    项目文件夹,不写就是当前文件夹
+
+OPTIONS
+
+   --off    取消           
+  --list    看看有哪些        
+  --json    JSON envelope
+
+
+"
+`;
+
 exports[`cli.ts --help 快照(逐字节) > hand --help > hand list --help 1`] = `
 "Show paired hands (you can delegate to) and brains (can delegate here) (hand list)
 
@@ -1400,6 +1419,24 @@ USAGE hand list [OPTIONS]
 OPTIONS
 
   --json    JSON envelope
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > hand --help > hand mine --help 1`] = `
+"把一只手设成「我的电脑」:那台终端里说过的话会跟到家里、进记忆(在家里那台跑) (hand mine)
+
+USAGE hand mine [OPTIONS] <ID>
+
+ARGUMENTS
+
+  ID=<id>    Hand id (Required)
+
+OPTIONS
+
+   --off    撤回:不再收那台的会话(已经记下的留着)
+  --json    JSON envelope       
 
 
 "
@@ -1494,9 +1531,9 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > hand --help 1`] = `
-"Multi-machine (一个大脑多手): pair a brain with hands. Smooth: hand invite → hand join <code> (wechat-cc hand v1.8.18 (dev))
+"Multi-machine (一个大脑多手): pair a brain with hands. Smooth: hand invite → hand join <code> (wechat-cc hand v1.8.19 (dev))
 
-USAGE wechat-cc hand invite|join|list|ping|add|accept|relay-invite|relay-join|revoke|quiet-macos
+USAGE wechat-cc hand invite|join|list|ping|add|accept|relay-invite|relay-join|revoke|mine|keep-local|quiet-macos
 
 COMMANDS
 
@@ -1509,6 +1546,8 @@ COMMANDS
   relay-invite    零 VPN:给一只手出 wcc-hand:// 邀请链接(经 E2E 中继,不开端口;在 BRAIN 跑)                                     
     relay-join    零 VPN:用 wcc-hand:// 邀请链接把这台接到大脑(经中继出站连接;在 HAND 跑)                                         
         revoke    Revoke a hand (relay credential + A2A record) — its token stops working (run on the BRAIN)
+          mine    把一只手设成「我的电脑」:那台终端里说过的话会跟到家里、进记忆(在家里那台跑)                                                   
+    keep-local    把一个项目设成「只留在这台」:它的会话、通知、权限请求都不送回家(在干活的那台跑)                                                 
    quiet-macos    静音后台手(macOS):不弹崩溃对话框 / 凭据窗口、不抢前台 CPU。默认只查看;--apply 才改                                     
 
 Use wechat-cc hand <command> --help for more information about a command.
@@ -1589,7 +1628,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > hook --help 1`] = `
-"终端 claude / codex / cursor 会话的事件推到微信(hooks 出口):install / uninstall / status;claude / codex / cursor 由 hooks 自己调 (wechat-cc hook v1.8.18 (dev))
+"终端 claude / codex / cursor 会话的事件推到微信(hooks 出口):install / uninstall / status;claude / codex / cursor 由 hooks 自己调 (wechat-cc hook v1.8.19 (dev))
 
 USAGE wechat-cc hook claude|codex|cursor|install|uninstall|status
 
@@ -1608,7 +1647,7 @@ Use wechat-cc hook <command> --help for more information about a command.
 `;
 
 exports[`cli.ts --help 快照(逐字节) > install --help 1`] = `
-"Deprecated since v1.0 — use \`wechat-cc service install\` (wechat-cc install v1.8.18 (dev))
+"Deprecated since v1.0 — use \`wechat-cc service install\` (wechat-cc install v1.8.19 (dev))
 
 USAGE wechat-cc install [OPTIONS] 
 
@@ -1621,7 +1660,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > install-progress --help 1`] = `
-"Read the current service-install progress (JSON: {step, total, label, ts}). Used by the desktop wizard to poll real install state instead of guessing. Empty {} when no install is in flight. (wechat-cc install-progress v1.8.18 (dev))
+"Read the current service-install progress (JSON: {step, total, label, ts}). Used by the desktop wizard to poll real install state instead of guessing. Empty {} when no install is in flight. (wechat-cc install-progress v1.8.19 (dev))
 
 USAGE wechat-cc install-progress [OPTIONS] 
 
@@ -1669,7 +1708,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > license --help 1`] = `
-"Manage the Pro license (wechat-cc license v1.8.18 (dev))
+"Manage the Pro license (wechat-cc license v1.8.19 (dev))
 
 USAGE wechat-cc license status|activate|deactivate
 
@@ -1685,7 +1724,7 @@ Use wechat-cc license <command> --help for more information about a command.
 `;
 
 exports[`cli.ts --help 快照(逐字节) > list --help 1`] = `
-"List bound accounts (wechat-cc list v1.8.18 (dev))
+"List bound accounts (wechat-cc list v1.8.19 (dev))
 
 USAGE wechat-cc list 
 
@@ -1694,7 +1733,7 @@ USAGE wechat-cc list
 `;
 
 exports[`cli.ts --help 快照(逐字节) > log --help 1`] = `
-"Write a structured log line to channel.log (for frontend telemetry) (wechat-cc log v1.8.18 (dev))
+"Write a structured log line to channel.log (for frontend telemetry) (wechat-cc log v1.8.19 (dev))
 
 USAGE wechat-cc log [OPTIONS] <TAG> <MSG>
 
@@ -1713,7 +1752,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > logs --help 1`] = `
-"Tail the daemon's channel.log (default --tail 50) (wechat-cc logs v1.8.18 (dev))
+"Tail the daemon's channel.log (default --tail 50) (wechat-cc logs v1.8.19 (dev))
 
 USAGE wechat-cc logs [OPTIONS] 
 
@@ -1759,7 +1798,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > matter --help 1`] = `
-"终端参与的记录本 (wechat-cc matter v1.8.18 (dev))
+"终端参与的记录本 (wechat-cc matter v1.8.19 (dev))
 
 USAGE wechat-cc matter notes|note
 
@@ -1774,7 +1813,7 @@ Use wechat-cc matter <command> --help for more information about a command.
 `;
 
 exports[`cli.ts --help 快照(逐字节) > mcp-server --help 1`] = `
-"Internal — run a stdio MCP server entrypoint (wechat | delegate | matter). Spawned by the daemon when running from the compiled binary. (wechat-cc mcp-server v1.8.18 (dev))
+"Internal — run a stdio MCP server entrypoint (wechat | delegate | matter). Spawned by the daemon when running from the compiled binary. (wechat-cc mcp-server v1.8.19 (dev))
 
 USAGE wechat-cc mcp-server [OPTIONS] <NAME>
 
@@ -1970,7 +2009,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > memory --help 1`] = `
-"Companion v2 memory files (per user) (wechat-cc memory v1.8.18 (dev))
+"Companion v2 memory files (per user) (wechat-cc memory v1.8.19 (dev))
 
 USAGE wechat-cc memory list|read|write|view|edit|profile-read|synthesize|nightly|profile|projects|status
 
@@ -2011,7 +2050,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > milestones --help 1`] = `
-"Per-chat milestone fires (wechat-cc milestones v1.8.18 (dev))
+"Per-chat milestone fires (wechat-cc milestones v1.8.19 (dev))
 
 USAGE wechat-cc milestones list
 
@@ -2043,7 +2082,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > mode --help 1`] = `
-"Conversation mode management (programmatic switch via running daemon) (wechat-cc mode v1.8.18 (dev))
+"Conversation mode management (programmatic switch via running daemon) (wechat-cc mode v1.8.19 (dev))
 
 USAGE wechat-cc mode set
 
@@ -2093,7 +2132,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > observations --help 1`] = `
-"Companion observations (per chat) (wechat-cc observations v1.8.18 (dev))
+"Companion observations (per chat) (wechat-cc observations v1.8.19 (dev))
 
 USAGE wechat-cc observations list|archive
 
@@ -2108,7 +2147,7 @@ Use wechat-cc observations <command> --help for more information about a command
 `;
 
 exports[`cli.ts --help 快照(逐字节) > pair --help 1`] = `
-"配对码 — 和朋友的 bot 建边:无参生成码,带 6 位码接受(≠ hand invite/join 的干活手配对;需运行中的 daemon) (wechat-cc pair v1.8.18 (dev))
+"配对码 — 和朋友的 bot 建边:无参生成码,带 6 位码接受(≠ hand invite/join 的干活手配对;需运行中的 daemon) (wechat-cc pair v1.8.19 (dev))
 
 USAGE wechat-cc pair [OPTIONS] [CODE]
 
@@ -2152,7 +2191,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > permissions --help 1`] = `
-"系统权限(屏幕录制、文件夹):设置时一次要完,用的时候只查不问 (wechat-cc permissions v1.8.18 (dev))
+"系统权限(屏幕录制、文件夹):设置时一次要完,用的时候只查不问 (wechat-cc permissions v1.8.19 (dev))
 
 USAGE wechat-cc permissions request|status
 
@@ -2162,6 +2201,83 @@ COMMANDS
    status    看 Tendhearth CC 现在有哪些系统权限(只查,从不弹框)                           
 
 Use wechat-cc permissions <command> --help for more information about a command.
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > places --help > places links --help 1`] = `
+"列出文件夹挂在哪个话题上(auto = 证据唯一自动挂;owner = 主人定的) (places links)
+
+USAGE places links [OPTIONS] 
+
+OPTIONS
+
+  --json    JSON envelope
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > places --help > places merges --help 1`] = `
+"列出自动合并过的「地方」(旧大脑留下的那行并进了手送来的那行) (places merges)
+
+USAGE places merges [OPTIONS] 
+
+OPTIONS
+
+  --json    JSON envelope
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > places --help > places unlink --help 1`] = `
+"把一个文件夹从它挂的话题上摘下来:回到自己那一行,以后不再自动挂到这个话题 (places unlink)
+
+USAGE places unlink [OPTIONS] <ROOT>
+
+ARGUMENTS
+
+  ROOT=<path>    文件夹(places links 里箭头左边那一列) (Required)
+
+OPTIONS
+
+  --json    JSON envelope
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > places --help > places unmerge --help 1`] = `
+"撤销一次自动合并:旧的那行放回,新的那行恢复原样;这一对以后不再自动合 (places unmerge)
+
+USAGE places unmerge [OPTIONS] <ID>
+
+ARGUMENTS
+
+  ID=<id>    编号(places merges 里的 #) (Required)
+
+OPTIONS
+
+  --json    JSON envelope
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > places --help 1`] = `
+"「地方」(项目那几行):查看 / 撤销自动合并,看文件夹挂在哪个话题上 (wechat-cc places v1.8.19 (dev))
+
+USAGE wechat-cc places merges|unmerge|links|unlink
+
+COMMANDS
+
+   merges    列出自动合并过的「地方」(旧大脑留下的那行并进了手送来的那行)          
+  unmerge    撤销一次自动合并:旧的那行放回,新的那行恢复原样;这一对以后不再自动合      
+    links    列出文件夹挂在哪个话题上(auto = 证据唯一自动挂;owner = 主人定的)
+   unlink    把一个文件夹从它挂的话题上摘下来:回到自己那一行,以后不再自动挂到这个话题    
+
+Use wechat-cc places <command> --help for more information about a command.
 
 "
 `;
@@ -2305,7 +2421,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > plugin --help 1`] = `
-"Manage plugins (MCP tool providers) (wechat-cc plugin v1.8.18 (dev))
+"Manage plugins (MCP tool providers) (wechat-cc plugin v1.8.19 (dev))
 
 USAGE wechat-cc plugin list|search|install|upgrade|setup|sync|setup-status|enable|disable|source
 
@@ -2362,7 +2478,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > provider --help 1`] = `
-"Agent provider config (claude / codex / cursor / openai / gemini / agy) (wechat-cc provider v1.8.18 (dev))
+"Agent provider config (claude / codex / cursor / openai / gemini / agy) (wechat-cc provider v1.8.19 (dev))
 
 USAGE wechat-cc provider show|set
 
@@ -2377,7 +2493,7 @@ Use wechat-cc provider <command> --help for more information about a command.
 `;
 
 exports[`cli.ts --help 快照(逐字节) > reply --help 1`] = `
-"Send a text reply via WeChat (CLI fallback for the MCP \`reply\` tool — same on-disk state as the running daemon) (wechat-cc reply v1.8.18 (dev))
+"Send a text reply via WeChat (CLI fallback for the MCP \`reply\` tool — same on-disk state as the running daemon) (wechat-cc reply v1.8.19 (dev))
 
 USAGE wechat-cc reply [OPTIONS] 
 
@@ -2593,6 +2709,10 @@ More subcommands (each has its own --help):
   wechat-cc guard status|enable|disable  Network-guard config + live probe
   wechat-cc hand add|accept|invite|join|list|ping  一个大脑多手: hand invite → hand join <code>
   wechat-cc hand relay-invite|relay-join|revoke|quiet-macos  零 VPN 经中继配对算力手 / 吊销 / macOS 静默手
+  wechat-cc hand mine <id> [--off]  把一只手设成「我的电脑」:那台终端里说过的话跟到家里(在家里那台跑)
+  wechat-cc hand keep-local [path] [--off|--list]  这个项目只留在这台,不送回家(在干活的那台跑)
+  wechat-cc places merges | unmerge <编号> | links | unlink <文件夹>  看 / 撤销「地方」的自动合并;文件夹挂在哪个话题上、摘下来(在家里那台跑)
+  wechat-cc topics merges | unmerge <编号>  看 / 拆开合并过的话题(同一仓库自动合的、主人合的都在;在家里那台跑)
   wechat-cc license status|activate|deactivate  Manage the Pro license
   wechat-cc mode set …              Conversation mode management (via running daemon)
   wechat-cc rules list|add|rm|enable|disable|review  放行规则:哪些权限请求 CC 可以替你批
@@ -2627,7 +2747,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > routes --help 1`] = `
-"Route compatibility retirement evidence (read only) (wechat-cc routes v1.8.18 (dev))
+"Route compatibility retirement evidence (read only) (wechat-cc routes v1.8.19 (dev))
 
 USAGE wechat-cc routes retire-check
 
@@ -2718,7 +2838,7 @@ ARGUMENTS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > rules --help 1`] = `
-"Permission rules: what CC may approve for you (terminal sessions + 一起做) (wechat-cc rules v1.8.18 (dev))
+"Permission rules: what CC may approve for you (terminal sessions + 一起做) (wechat-cc rules v1.8.19 (dev))
 
 USAGE wechat-cc rules list|add|rm|enable|disable|review
 
@@ -2737,7 +2857,7 @@ Use wechat-cc rules <command> --help for more information about a command.
 `;
 
 exports[`cli.ts --help 快照(逐字节) > run --help 1`] = `
-"Start the daemon (foreground). --dangerously skips permission prompts. (wechat-cc run v1.8.18 (dev))
+"Start the daemon (foreground). --dangerously skips permission prompts. (wechat-cc run v1.8.19 (dev))
 
 USAGE wechat-cc run [OPTIONS] 
 
@@ -2942,7 +3062,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > self --help 1`] = `
-"自维护:部署自身、让 CC 自己改自己（仅 macOS launchd；见 docs/maintainer/deploy.md 与 self-change.md） (wechat-cc self v1.8.18 (dev))
+"自维护:部署自身、让 CC 自己改自己（仅 macOS launchd；见 docs/maintainer/deploy.md 与 self-change.md） (wechat-cc self v1.8.19 (dev))
 
 USAGE wechat-cc self ship-to|change|deploy|ship|autoship|soak|discover|plan|ask
 
@@ -3029,7 +3149,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > selftest --help 1`] = `
-"自维护:真机闭环自检(daemon 需在跑);见 docs/maintainer/verify.md (wechat-cc selftest v1.8.18 (dev))
+"自维护:真机闭环自检(daemon 需在跑);见 docs/maintainer/verify.md (wechat-cc selftest v1.8.19 (dev))
 
 USAGE wechat-cc selftest workbench|chat|phone|embed
 
@@ -3046,7 +3166,7 @@ Use wechat-cc selftest <command> --help for more information about a command.
 `;
 
 exports[`cli.ts --help 快照(逐字节) > service --help 1`] = `
-"Daemon service management — register / start / stop / uninstall a launchd / systemd / ScheduledTask entry (wechat-cc service v1.8.18 (dev))
+"Daemon service management — register / start / stop / uninstall a launchd / systemd / ScheduledTask entry (wechat-cc service v1.8.19 (dev))
 
 USAGE wechat-cc service [OPTIONS] <ACTION>
 
@@ -3155,7 +3275,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > sessions --help 1`] = `
-"Per-project session inspection (resume-id store + jsonl readers) (wechat-cc sessions v1.8.18 (dev))
+"Per-project session inspection (resume-id store + jsonl readers) (wechat-cc sessions v1.8.19 (dev))
 
 USAGE wechat-cc sessions list-chats|list-projects|read-jsonl|delete|search
 
@@ -3173,7 +3293,7 @@ Use wechat-cc sessions <command> --help for more information about a command.
 `;
 
 exports[`cli.ts --help 快照(逐字节) > setup --help 1`] = `
-"Scan QR + bind a WeChat bot (wechat-cc setup v1.8.18 (dev))
+"Scan QR + bind a WeChat bot (wechat-cc setup v1.8.19 (dev))
 
 USAGE wechat-cc setup [OPTIONS] 
 
@@ -3186,7 +3306,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > setup-poll --help 1`] = `
-"Poll a setup-status QR code (paired with \`setup --qr-json\`) (wechat-cc setup-poll v1.8.18 (dev))
+"Poll a setup-status QR code (paired with \`setup --qr-json\`) (wechat-cc setup-poll v1.8.19 (dev))
 
 USAGE wechat-cc setup-poll [OPTIONS] --qrcode=<qrcode>
 
@@ -3201,7 +3321,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > setup-status --help 1`] = `
-"Machine-readable setup status for desktop UI (wechat-cc setup-status v1.8.18 (dev))
+"Machine-readable setup status for desktop UI (wechat-cc setup-status v1.8.19 (dev))
 
 USAGE wechat-cc setup-status [OPTIONS] 
 
@@ -3281,7 +3401,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > skills --help 1`] = `
-"主人自己的技能库(SKILL.md):收进、列出、铺到各家 harness、删除 (wechat-cc skills v1.8.18 (dev))
+"主人自己的技能库(SKILL.md):收进、列出、铺到各家 harness、删除 (wechat-cc skills v1.8.19 (dev))
 
 USAGE wechat-cc skills list|import|sync|remove
 
@@ -3324,7 +3444,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > social --help 1`] = `
-"觅食台 — list 心愿 (wishes), and enable (开启) (wechat-cc social v1.8.18 (dev))
+"觅食台 — list 心愿 (wishes), and enable (开启) (wechat-cc social v1.8.19 (dev))
 
 USAGE wechat-cc social wishes|enable
 
@@ -3368,7 +3488,7 @@ OPTIONS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > speech --help 1`] = `
-"历史送达证据与只读影子对账 (wechat-cc speech v1.8.18 (dev))
+"历史送达证据与只读影子对账 (wechat-cc speech v1.8.19 (dev))
 
 USAGE wechat-cc speech backfill|audit
 
@@ -3383,7 +3503,7 @@ Use wechat-cc speech <command> --help for more information about a command.
 `;
 
 exports[`cli.ts --help 快照(逐字节) > status --help 1`] = `
-"Show daemon status + accounts (wechat-cc status v1.8.18 (dev))
+"Show daemon status + accounts (wechat-cc status v1.8.19 (dev))
 
 USAGE wechat-cc status 
 
@@ -3391,8 +3511,55 @@ USAGE wechat-cc status
 "
 `;
 
+exports[`cli.ts --help 快照(逐字节) > topics --help > topics merges --help 1`] = `
+"列出话题合并过的记录(auto = 同一仓库自动合;owner = 主人合的) (topics merges)
+
+USAGE topics merges [OPTIONS] 
+
+OPTIONS
+
+  --chat-id=<id>    主人的 chat id(不给 ⇒ access.json 里唯一的管理员)
+          --json    JSON envelope                        
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > topics --help > topics unmerge --help 1`] = `
+"拆开一次话题合并:两个话题各回各的,文件夹挂回原来的话题;这一对以后不再自动合 (topics unmerge)
+
+USAGE topics unmerge [OPTIONS] <ID>
+
+ARGUMENTS
+
+  ID=<id>    编号(topics merges 里的 #) (Required)
+
+OPTIONS
+
+  --chat-id=<id>    主人的 chat id(不给 ⇒ access.json 里唯一的管理员)
+          --json    JSON envelope                        
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > topics --help 1`] = `
+"话题:看 / 拆开合并过的话题 (wechat-cc topics v1.8.19 (dev))
+
+USAGE wechat-cc topics merges|unmerge
+
+COMMANDS
+
+   merges    列出话题合并过的记录(auto = 同一仓库自动合;owner = 主人合的)
+  unmerge    拆开一次话题合并:两个话题各回各的,文件夹挂回原来的话题;这一对以后不再自动合
+
+Use wechat-cc topics <command> --help for more information about a command.
+
+"
+`;
+
 exports[`cli.ts --help 快照(逐字节) > update --help 1`] = `
-"Pull latest + reinstall deps + restart service. --check probes only (no side effects). (wechat-cc update v1.8.18 (dev))
+"Pull latest + reinstall deps + restart service. --check probes only (no side effects). (wechat-cc update v1.8.19 (dev))
 
 USAGE wechat-cc update [OPTIONS] 
 

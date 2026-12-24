@@ -169,6 +169,13 @@ test('a snapshot with an unknown flow never boots a simulator', async () => {
   expect(calls).toEqual([])
 })
 
+test.each(['account-welcome', 'account-empty'])('%s requires an account-enabled build before boot', async flow => {
+  await writeFile(join(root, 'project/apps/app/.maestro', flow + '.yaml'), '')
+  context.request.flow = flow
+  await expect(runApp(context)).rejects.toThrow('appAccountEnabled')
+  expect(calls).toEqual([])
+})
+
 test('an App snapshot is required and paths cannot escape the lab', async () => {
   await expect(runApp({ ...context, config: {} })).rejects.toThrow('APP_BLOCKED')
   await expect(runApp({ ...context, config: { appRoot: '/' } })).rejects.toThrow('outside lab')
@@ -267,7 +274,8 @@ test.skipIf(process.platform === 'win32')('the simctl wrapper replaces itself wi
   try {
     const record = join(directory, 'seen')
     const fake = join(directory, 'fake-xcrun')
-    await writeFile(fake, `#!/bin/sh\necho "$$" > '${record}.pid'\nprintf '%s\\n' "$@" > '${record}.args'\nexec /bin/sleep 300\n`, { mode: 0o700 })
+    // 下面看到 .pid 就去读 .args,所以 .args 要先写好
+    await writeFile(fake, `#!/bin/sh\nprintf '%s\\n' "$@" > '${record}.args'\necho "$$" > '${record}.pid'\nexec /bin/sleep 300\n`, { mode: 0o700 })
     const devices = join(directory, "it's a set")
     const wrapper = join(directory, 'xcrun')
     await writeFile(wrapper, simctlWrapper(devices, fake), { mode: 0o700 })

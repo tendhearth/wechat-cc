@@ -64,9 +64,11 @@ export default function DevE2E() {
   if (op === 'codex-connection') return <CodexConnectionReview />
   if (op === 'approval-kinds') return <ApprovalKindsReview />
   if (op === 'reply-speaker') return <ReplySpeakerReview />
+  const returnToWelcome = fixture === 'account-join-single'
   return <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: c.paper }}>
     {fixture && state === fixture
-      ? <Button kind="primary" testID="dev-e2e-account-ready" label={t(lang, 'settings.title')} onPress={() => router.dismissTo('/settings')} />
+      ? <Button kind="primary" testID="dev-e2e-account-ready" label={t(lang, returnToWelcome ? 'common.back' : 'settings.title')}
+          onPress={() => router.dismissTo(returnToWelcome ? '/welcome' : '/settings')} />
       : <Txt testID={`dev-e2e-${state}`} role="small" tone="inkSoft">{state}</Txt>}
   </View>
 }

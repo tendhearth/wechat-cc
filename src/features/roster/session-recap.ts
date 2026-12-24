@@ -33,7 +33,9 @@ export function makeSessionRecaps(deps: {
   let active = false, stopped = false, generation = 0
   let request: AbortController | undefined
   // Permissions outrank the running turn, as in the terminal session store.
-  const sessionSql = `SELECT c.session_id AS id,b.matter_id AS matterId,c.source,c.transcript_path AS path,
+  const sessionSql = `SELECT c.session_id AS id,b.matter_id AS matterId,c.source,
+    -- 别的电脑报来的路径不是这台机器上的文件
+    CASE WHEN COALESCE(c.origin_agent,'')='' THEN c.transcript_path END AS path,
     max(c.last_event_at,coalesce(c.last_prompt_at,0),m.updated_at,
       coalesce((SELECT max(updated_at) FROM matter_items WHERE matter_id=m.id),0)) AS activity,
     coalesce((SELECT max(coalesce(json_extract(payload_json,'$.at'),created_at))

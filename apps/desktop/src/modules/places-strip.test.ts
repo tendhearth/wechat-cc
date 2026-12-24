@@ -671,3 +671,86 @@ it('does not display a late decision receipt on a different page', async () => {
     else document.body.dataset.pane = original
   }
 })
+
+// 话题当骨架 3c:拿不准的归属在那一行上问一下;改过名的话题行下面「原来叫」。
+const question = { id: 7, text: '这是 1in8b 吗?', choices: [
+  { answer: 'yes_rename', label: '是,以后叫 lifelot' }, { answer: 'yes', label: '是,还叫 1in8b' },
+  { answer: 'no', label: '不是' }, { answer: 'later', label: '先不管' }] }
+
+it('有问题的那一行画出问题和每个选项;原来叫的灰字', () => {
+  const html = renderPlacesHtml([place('lifelot', { question }), place('melu', { formerly: '旧名' })], { selected: null, stale: false, now: NOW })
+  document.body.innerHTML = html
+  const q = document.querySelector('[data-place-key="p:lifelot000000000"] .place-question')!
+  expect(q.getAttribute('aria-label')).toBe('这是 1in8b 吗?')
+  expect(q.querySelector('.place-question-text')?.textContent).toBe('这是 1in8b 吗?')
+  expect([...q.querySelectorAll('button')].map(b => [b.textContent, b.getAttribute('data-place-answer')])).toEqual([
+    ['是,以后叫 lifelot', 'yes_rename'], ['是,还叫 1in8b', 'yes'], ['不是', 'no'], ['先不管', 'later']])
+  expect(document.querySelector('[data-place-key="p:melu000000000000"] .place-formerly')?.textContent).toBe('原来叫 旧名')
+  expect(document.querySelectorAll('.place-question')).toHaveLength(1)
+})
+
+it('点一个选项 ⇒ 送 answer {id, answer},送的时候按钮都不能再点,之后刷新', async () => {
+  const p = place('lifelot', { question })
+  let answered = false
+  const { calls } = mount(([method, path]: [string, string]) => {
+    if (method === 'POST' && path === '/v1/places/answer') { answered = true; return { ok: true } }
+    return { places: [answered ? place('lifelot') : p], hidden: [], version: answered ? 'after' : 'before' }
+  })
+  await strip!.refresh()
+  const yes = document.querySelector<HTMLButtonElement>('[data-place-answer="yes_rename"]')!
+  yes.click()
+  expect([...document.querySelectorAll<HTMLButtonElement>('[data-place-answer]')].every(b => b.disabled)).toBe(true)
+  await vi.waitFor(() => expect(document.querySelector('.place-question')).toBeNull())
+  expect(calls.find(c => c[1] === '/v1/places/answer')?.[2]).toEqual({ id: 7, answer: 'yes_rename' })
+})
+
+it('有问题的那一行不算安静(很久没动也不淡下去)', () => {
+  document.body.innerHTML = renderPlacesHtml([place('lifelot', { question, updatedAt: NOW - 30 * 86_400_000 })], { selected: null, stale: false, now: NOW })
+  expect(document.querySelector('.place')?.getAttribute('data-quiet')).toBe('false')
+})
+
+it('回答没送到 ⇒ 按钮重新能点(不会一直锁着)', async () => {
+  mount(([method, path]: [string, string]) => {
+    if (method === 'POST' && path === '/v1/places/answer') throw Error('offline')
+    return { places: [place('lifelot', { question })], hidden: [], version: 'same' }
+  })
+  await strip!.refresh()
+  document.querySelector<HTMLButtonElement>('[data-place-answer="no"]')!.click()
+  await vi.waitFor(() => expect([...document.querySelectorAll<HTMLButtonElement>('[data-place-answer]')].every(b => !b.disabled)).toBe(true))
+})
+
+it('读不到最新(stale)时不画问题;送的是屏幕上那个问题的 id', async () => {
+  document.body.innerHTML = renderPlacesHtml([place('lifelot', { question })], { selected: null, stale: true, now: NOW })
+  expect(document.querySelector('.place-question')).toBeNull()
+  const { calls } = mount(([method, path]: [string, string]) => method === 'POST' && path === '/v1/places/answer'
+    ? { ok: true } : { places: [place('lifelot', { question })], hidden: [], version: 'v' })
+  await strip!.refresh()
+  document.querySelector('.place-question')!.setAttribute('data-question-id', '9')
+  document.querySelector<HTMLButtonElement>('[data-place-answer="later"]')!.click()
+  await vi.waitFor(() => expect(calls.find(c => c[1] === '/v1/places/answer')?.[2]).toEqual({ id: 9, answer: 'later' }))
+})
+
+it('没有文件夹的话题那一行:点了打开话题详情,不进那件事', async () => {
+  const onOpenTopic = vi.fn()
+  const data = { places: [place('公司', { opensTopic: 'T1' }), place('melu')], version: 'v1' }
+  const { onSelect } = mount(data, { onOpenTopic })
+  await strip!.refresh()
+  document.querySelector<HTMLButtonElement>('[data-place-key="p:公司00000000000000"] .place-row, [data-place-key^="p:公司"] .place-row')!.click()
+  expect(onOpenTopic).toHaveBeenCalledWith('T1')
+  expect(onSelect).not.toHaveBeenCalled()
+  document.querySelector<HTMLButtonElement>('[data-place-key^="p:melu"] .place-row')!.click()
+  expect(onSelect).toHaveBeenLastCalledWith(data.places[1])
+})
+
+it('选着一行时点没有文件夹的话题那一行 ⇒ 原来那一行不再亮着', async () => {
+  const onOpenTopic = vi.fn()
+  const data = { places: [place('公司', { opensTopic: 'T1' }), place('melu')], version: 'v1' }
+  const { onSelect } = mount(data, { onOpenTopic })
+  await strip!.refresh()
+  const melu = () => document.querySelector<HTMLButtonElement>('[data-place-key^="p:melu"] .place-row')!
+  melu().click()
+  document.querySelector<HTMLButtonElement>('[data-place-key^="p:公司"] .place-row')!.click()
+  expect(onOpenTopic).toHaveBeenCalledWith('T1')
+  expect(melu().getAttribute('aria-pressed')).toBe('false')
+  expect(onSelect).toHaveBeenLastCalledWith(null)
+})

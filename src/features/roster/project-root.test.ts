@@ -1,6 +1,6 @@
 import { posix } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { claudeProjectSlug, makeProjectRoot, SCRATCH_PREFIX, type RootFs } from './project-root'
+import { claudeProjectSlug, localRootOf, makeProjectRoot, makeRepoOf, SCRATCH_PREFIX, type RootFs } from './project-root'
 
 function fakeFs(dirs: string[], files: Record<string, string>, extra: string[] = []): RootFs & { reads: number } {
   const all = [...dirs, ...Object.keys(files), ...extra]
@@ -58,5 +58,21 @@ describe('makeProjectRoot', () => {
     expect(root(null)).toBeNull()
     root('/w/cc/wt'); root('/w/cc/wt')
     expect(fs.reads).toBe(2)
+  })
+})
+
+describe('别的电脑上的项目', () => {
+  const there = '/.cc-computers/repo/github.com/me/garden'
+  it('不碰磁盘;本机有同一个仓库 ⇒ 归到本机那份,没有 ⇒ 自己一行', () => {
+    const fs = fakeFs(['/w/garden/.git', '/w/other/.git'], {
+      '/w/garden/.git/config': '[remote "origin"]\n\turl = git@github.com:Me/Garden.git\n',
+      '/w/other/.git/config': '[remote "origin"]\n\turl = git@github.com:you/garden.git\n',
+    })
+    const touched = makeProjectRoot({ fs: { ...fs, realpath: () => { throw new Error('disk') }, exists: () => { throw new Error('disk') } }, home: HOME, path: posix })
+    expect(touched(there)).toBe(there)
+    const repoOf = makeRepoOf({ fs, path: posix })
+    expect(localRootOf(there, ['/w/other', SCRATCH_PREFIX + 'x', there, '/w/garden'], repoOf)).toBe('/w/garden')
+    expect(localRootOf(there, ['/w/other'], repoOf)).toBe(there)
+    expect(localRootOf('/w/other', ['/w/garden'], repoOf)).toBe('/w/other')
   })
 })

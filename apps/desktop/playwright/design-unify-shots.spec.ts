@@ -119,18 +119,12 @@ test('B3 captures settings, connections, facts and the existing correction edito
   await page.locator('#dash-stop-cancel').click()
   await expect(page.locator('#dash-connection-options')).not.toHaveAttribute('open','')
  } else await page.locator('#dash-connection-options > summary').click()
- await reveal(page,'#projects-admin-list')
- await page.locator('#projects-admin-list').scrollIntoViewIfNeeded()
+ await reveal(page,'#settings-version')
  await page.screenshot({path:join(out!,`desktop-settings-bottom-${phase}.png`)})
- const project=page.locator('.project-admin-row').first()
- await project.locator('.project-admin-del').click()
- await expect(project).toContainText('再点确认')
  if(phase==='after') {
-  const geometry=await project.evaluate(el=>({row:el.getBoundingClientRect().right,button:el.querySelector('.project-admin-del')!.getBoundingClientRect().right}))
-  expect(geometry.button).toBeLessThanOrEqual(geometry.row)
+  await reveal(page,'#autostart-toggle')
   await expect(page.locator('#autostart-toggle').locator('..')).toHaveCSS('min-height','64px')
  }
- await page.screenshot({path:join(out!,`desktop-settings-confirm-${phase}.png`)})
  await page.locator('#settings-close').click()
  await page.locator('#dash-global-rail .cc-home-details > summary').click()
  await page.locator('#now-connections .nc-needs-you > summary').click()
@@ -162,13 +156,15 @@ test('B3 closeout keeps one full-row disclosure and the group hierarchy', async 
  await page.setViewportSize({width:1280,height:900})
  await page.goto(shimUrl)
  await reveal(page, '#autostart-toggle')
- const groups = page.locator('#settings-drawer .drawer-section > h3')
- const people = page.getByRole('region', { name: '谁能找 CC' }).getByRole('heading', { name: '谁能找 CC', exact: true })
+ // 设置分区后每一行同一套字:「谁能找 CC」和「AI」两行的行名一样大。
+ const groups = page.locator('#settings-ai > summary .settings-label')
+ const people = page.locator('#settings-people > summary .settings-label')
  for (const property of ['font-size', 'line-height', 'font-weight']) {
   await expect(people).toHaveCSS(property, await groups.first().evaluate((el, name) => getComputedStyle(el).getPropertyValue(name), property))
  }
  const check = page.locator('.connection-checks > summary')
  await expect(check).toHaveCSS('list-style-type', 'none')
+ await page.locator('#settings-tab-conn').click()
  await check.focus(); await page.keyboard.press('Enter')
  await expect(check.locator('..')).toHaveAttribute('open', '')
  await expect(check.locator('.b3-disclosure-chevron')).toHaveCSS('transform', 'matrix(0, 1, -1, 0, 0, 0)')

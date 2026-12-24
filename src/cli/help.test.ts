@@ -1,3 +1,4 @@
+// @repo-guard 加了命令却没写进帮助:import 图看不见,verify 要每次都跑(2026-12-21 漏过一次,到 CI 才红)
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'

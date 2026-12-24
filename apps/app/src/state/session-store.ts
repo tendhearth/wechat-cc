@@ -5,7 +5,7 @@ import type { PairingRecord } from '../net/pairing'
 // 会话读写钥匙串的纯逻辑(不引 react,方便测试)。日志只写操作名与错误类型 / code,从不写错误文本(可能带令牌)。
 
 type Log = (line: string) => void
-const devLog: Log = l => { if (typeof __DEV__ !== 'undefined' && __DEV__) console.log(`[session] ${l}`) }
+export const devLog: Log = l => { if (typeof __DEV__ !== 'undefined' && __DEV__) console.log(`[session] ${l}`) }
 const kind = (e: unknown): string => {
   const code = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined
   if (typeof code === 'string' && /^[A-Za-z0-9_]{1,64}$/.test(code)) return code

@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, renameSync } from 'node:
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { analyzeTestFile, excludeEntries, findShrinks, judge, looksLikeFix, section, snapshotKeys, unexplained, type FileChange } from './test-shrink-lib'
+import { analyzeTestFile, excludeEntries, findShrinks, gatedOnly, judge, looksLikeFeature, section, snapshotKeys, touchesJourney, unexplained, type FileChange } from './test-shrink-lib'
 
 const BASE_TEST = `import { describe, it, expect } from 'vitest'
 describe('adder', () => {
@@ -126,31 +126,46 @@ describe('findShrinks —— 不该报的', () => {
 })
 
 describe('PR 描述', () => {
-  const body = `## 改了啥\n删了旧功能\n\n## 删掉/放松的测试\n<!-- 每个文件一行 -->\n- \`src/a.test.ts\`:功能整个删了\n- b.test.ts\n\n## 红/绿\n<!-- 模板注释不算内容 -->\n`
+  const body = `## 改了啥\n删了旧功能\n\n## 删掉/放松的测试\n<!-- 每个文件一行 -->\n- \`src/a.test.ts\`:功能整个删了\n- b.test.ts\n\n## 主线\n<!-- 模板注释不算内容 -->\n`
   it('section:取到下一个标题为止,去掉 HTML 注释;空的(只剩模板注释)当没写', () => {
     expect(section(body, '删掉/放松的测试')).toBe('- `src/a.test.ts`:功能整个删了\n- b.test.ts')
-    expect(section(body, '红/绿')).toBe('')
-    expect(section('## 别的', '红/绿')).toBeNull()
+    expect(section(body, '主线')).toBe('')
+    expect(section('## 别的', '主线')).toBeNull()
   })
   it('unexplained:全路径或文件名都认,但那一行要有理由', () => {
     expect(unexplained(['src/a.test.ts', 'src/b.test.ts', 'c.test.ts'], section(body, '删掉/放松的测试')!)).toEqual(['src/b.test.ts', 'c.test.ts'])
   })
-  it('looksLikeFix:fix/ 分支、fix / 修 开头的标题;「修改」「修订」不算', () => {
-    expect(looksLikeFix('任意', 'fix/x')).toBe(true)
-    expect(looksLikeFix('fix(ci): x', 'claude/x')).toBe(true)
-    expect(looksLikeFix('修:重启丢消息', 'claude/x')).toBe(true)
-    expect(looksLikeFix('修复重启丢消息', 'claude/x')).toBe(true)
-    expect(looksLikeFix('修改文案', 'claude/x')).toBe(false)
-    expect(looksLikeFix('fixture 换路径', 'claude/x')).toBe(false)
-    expect(looksLikeFix('自改 #12:修个错字', 'self/12')).toBe(false)
+  it('looksLikeFeature:feat/ 分支、feat 开头的标题;别的不算', () => {
+    expect(looksLikeFeature('任意', 'feat/x')).toBe(true)
+    expect(looksLikeFeature('feat(话题): x', 'claude/x')).toBe(true)
+    expect(looksLikeFeature('feature 开关说明', 'claude/x')).toBe(false)
+    expect(looksLikeFeature('fix(ci): x', 'fix/x')).toBe(false)
   })
-  it('judge:有缩水没写理由 ⇒ 红;修 bug 没 红/绿 ⇒ 红;都写了 ⇒ 绿', () => {
+  it('judge:有缩水没写理由 ⇒ 红;新功能既没动端到端也没写 ## 主线 ⇒ 红;修 bug 不再要求什么', () => {
     const findings = [{ file: 'src/a.test.ts', what: 'x' }]
     expect(judge(findings, { title: 't', body: '', headRef: 'claude/x' }).ok).toBe(false)
     expect(judge(findings, { title: 't', body, headRef: 'claude/x' }).ok).toBe(true)
-    expect(judge([], { title: '修:x', body, headRef: 'claude/x' }).ok).toBe(false)
-    expect(judge([], { title: '修:x', body: `${body}bun x vitest run a.test.ts:撤掉修复红 1 条,带上修复绿\n`, headRef: 'claude/x' }).ok).toBe(true)
-    expect(judge([], { title: '加功能', body: '', headRef: 'claude/x' })).toEqual({ ok: true, messages: [] })
+    expect(judge([], { title: 'feat: x', body: '', headRef: 'claude/x' }).ok).toBe(false)
+    expect(judge([], { title: 'feat: x', body: '## 主线\n<!-- 模板 -->\n', headRef: 'claude/x' }).ok).toBe(false)
+    expect(judge([], { title: 'feat: x', body: '', headRef: 'claude/x' }, true).ok).toBe(true)
+    expect(judge([], { title: 'feat: x', body: '## 主线\n「微信里派活」那条已经走到\n', headRef: 'claude/x' }).ok).toBe(true)
+    expect(judge([], { title: '修:x', body: '', headRef: 'fix/x' })).toEqual({ ok: true, messages: [] })
+  })
+  it('gatedOnly:只管合并门里的;从门里搬到门外算少了,门外的单测随便', () => {
+    const e2e = 'src/daemon/__e2e__/a.e2e.test.ts'
+    const move = (basePath: string, headPath: string) => findShrinks(gatedOnly([{ basePath, headPath, base: BASE_TEST, head: BASE_TEST }]))
+    const drop = (basePath: string, base = BASE_TEST) => findShrinks(gatedOnly([{ basePath, headPath: null, base, head: null }]))
+    expect(move(e2e, 'src/daemon/__e2e__/b.e2e.test.ts')).toEqual([])
+    expect(move(e2e, 'src/a.test.ts')).toHaveLength(1)
+    for (const gated of [e2e, 'apps/desktop/playwright/a.spec.ts', 'scripts/a.guard.test.ts', 'src/lib/db.test.ts']) expect(drop(gated), gated).toHaveLength(1)
+    expect(drop('src/a.test.ts', `// @repo-guard\n${BASE_TEST}`)).toHaveLength(1)
+    expect(drop('src/a.test.ts')).toEqual([])
+  })
+  it('touchesJourney:动了端到端才算,删掉或只改单测不算', () => {
+    const at = (headPath: string | null) => touchesJourney([{ basePath: 'src/daemon/__e2e__/a.e2e.test.ts', headPath, base: '', head: '' }])
+    expect(at('src/daemon/__e2e__/a.e2e.test.ts')).toBe(true)
+    expect(at(null)).toBe(false)
+    expect(at('src/a.test.ts')).toBe(false)
   })
 
   it('dev → master 的发版 PR 不查(dev 上每个 PR 都查过);别的分支进 master、进 dev 照查', () => {
@@ -158,7 +173,7 @@ describe('PR 描述', () => {
     expect(judge(findings, { title: '发版 desktop v9.9.9', body: '', headRef: 'dev', baseRef: 'master' }).ok).toBe(true)
     expect(judge(findings, { title: '发版 desktop v9.9.9', body: '', headRef: 'dev', baseRef: 'dev' }).ok).toBe(false)
     expect(judge(findings, { title: 'hotfix', body: '', headRef: 'claude/x', baseRef: 'master' }).ok).toBe(false)
-    expect(judge([], { title: '修:x', body: '', headRef: 'fix/x', baseRef: 'master' }).ok).toBe(false)
+    expect(judge([], { title: 'feat: x', body: '', headRef: 'feat/x', baseRef: 'master' }).ok).toBe(false)
     expect(judge(findings, { title: 't', body: '', headRef: 'claude/x' }).ok).toBe(false)
   })
 })
@@ -175,8 +190,8 @@ function repo(): { d: string; commit: (msg: string) => void } {
   const d = mkdtempSync(join(tmpdir(), 'test-shrink-')); dirs.push(d)
   const g = (...a: string[]) => { const r = spawnSync('git', a, { cwd: d, encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr) }
   g('init', '-q', '-b', 'dev'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('config', 'commit.gpgsign', 'false')
-  mkdirSync(join(d, 'src'))
-  writeFileSync(join(d, 'src/a.test.ts'), BASE_TEST)
+  mkdirSync(join(d, 'src/daemon/__e2e__'), { recursive: true })
+  writeFileSync(join(d, 'src/daemon/__e2e__/a.test.ts'), BASE_TEST)
   g('add', '-A'); g('commit', '-q', '-m', 'base')
   g('update-ref', 'refs/remotes/origin/dev', 'HEAD')
   g('checkout', '-q', '-b', 'feature')
@@ -198,19 +213,19 @@ describe.skipIf(!HAVE_BUN)('test-shrink-check(CLI,PR 模式)', () => {
     // This executable fixture needs POSIX shell; Windows retains the fallback integration cases below.
     if (process.platform === 'win32') return
     writeFileSync(gh, `#!/bin/sh
-printf '%s' '{"title":"fix: current","body":"## 红/绿\\nred then green $(touch injected)"}'
+printf '%s' '{"title":"feat: current","body":"## 主线\\ncovered $(touch injected)"}'
 `, { mode: 0o755 })
     const env = { GITHUB_EVENT_PATH: event, GITHUB_REPOSITORY: 'o/r', PATH: `${bin}:${process.env.PATH}` }
-    expect(runPr(d, { title: 'fix: old', body: '', env }).status).toBe(0)
+    expect(runPr(d, { title: 'feat: old', body: '', env }).status).toBe(0)
     expect(spawnSync('git', ['status', '--porcelain'], { cwd: d, encoding: 'utf8' }).stdout).not.toContain('injected')
     writeFileSync(gh, '#!/bin/sh\nexit 1\n')
-    expect(runPr(d, { title: 'fix: old', body: '', env }).status).toBe(1)
-    expect(runPr(d, { title: 'fix: old', body: '## 红/绿\nred then green', env }).status).toBe(0)
+    expect(runPr(d, { title: 'feat: old', body: '', env }).status).toBe(1)
+    expect(runPr(d, { title: 'feat: old', body: '## 主线\ncovered', env }).status).toBe(0)
   })
   it('改名搬家、用例一样 ⇒ 绿', () => {
     const { d, commit } = repo()
-    mkdirSync(join(d, 'src/features'))
-    renameSync(join(d, 'src/a.test.ts'), join(d, 'src/features/a.test.ts'))
+    mkdirSync(join(d, 'src/daemon/__e2e__/more'))
+    renameSync(join(d, 'src/daemon/__e2e__/a.test.ts'), join(d, 'src/daemon/__e2e__/more/a.test.ts'))
     commit('move')
     const r = runPr(d, {})
     expect(r.stderr).toBe('')
@@ -218,26 +233,29 @@ printf '%s' '{"title":"fix: current","body":"## 红/绿\\nred then green $(touch
   })
   it('删一条断言、描述里没写 ⇒ 红,点名文件;写了理由 ⇒ 绿', () => {
     const { d, commit } = repo()
-    writeFileSync(join(d, 'src/a.test.ts'), BASE_TEST.replace('    expect(add(0, 0)).toBe(0)\n', ''))
+    writeFileSync(join(d, 'src/daemon/__e2e__/a.test.ts'), BASE_TEST.replace('    expect(add(0, 0)).toBe(0)\n', ''))
     commit('shrink')
     const red = runPr(d, { body: '## 改了啥\nx' })
     expect(red.status).toBe(1)
     expect(red.stdout).toContain('「adds two numbers」的断言从 2 个变成 1 个')
-    expect(red.stderr).toContain('  - src/a.test.ts')
-    expect(runPr(d, { body: '## 删掉/放松的测试\n- src/a.test.ts:add(0,0) 那条跟上一条重复' }).status).toBe(0)
+    expect(red.stderr).toContain('  - src/daemon/__e2e__/a.test.ts')
+    expect(runPr(d, { body: '## 删掉/放松的测试\n- src/daemon/__e2e__/a.test.ts:add(0,0) 那条跟上一条重复' }).status).toBe(0)
   })
-  it('fix/ 分支没有 ## 红/绿 ⇒ 红;有 ⇒ 绿', () => {
+  it('feat/ 分支没动端到端、也没写 ## 主线 ⇒ 红;写了或动了 ⇒ 绿;普通单测删了不管', () => {
     const { d, commit } = repo()
     writeFileSync(join(d, 'src/a.ts'), 'export const x = 1\n')
-    commit('fix')
-    const red = runPr(d, { head: 'fix/thing' })
+    commit('feature')
+    const red = runPr(d, { head: 'feat/thing' })
     expect(red.status).toBe(1)
-    expect(red.stderr).toContain('## 红/绿')
-    expect(runPr(d, { head: 'fix/thing', body: '## 红/绿\n撤掉修复:`bun x vitest run src/a.test.ts` 1 failed;带上:passed' }).status).toBe(0)
+    expect(red.stderr).toContain('## 主线')
+    expect(runPr(d, { head: 'feat/thing', body: '## 主线\n「微信里派活」那条已经走到' }).status).toBe(0)
+    writeFileSync(join(d, 'src/daemon/__e2e__/b.e2e.test.ts'), BASE_TEST)
+    commit('journey')
+    expect(runPr(d, { head: 'feat/thing' }).status).toBe(0)
   })
   it('本机(不在 PR 里)只报告,退出 0', () => {
     const { d, commit } = repo()
-    rmSync(join(d, 'src/a.test.ts'))
+    rmSync(join(d, 'src/daemon/__e2e__/a.test.ts'))
     commit('delete')
     const r = spawnSync(BUN, [SCRIPT], { cwd: d, encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_NAME: '' } })
     expect(r.status).toBe(0)

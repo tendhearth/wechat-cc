@@ -24,7 +24,7 @@ function preparePost(provider: Provider, url: URL, body: string, values: Headers
   return async () => {
     try {
       const response = await fetch(url.toString(), {
-        method: 'POST', body, headers, redirect: 'error', signal: AbortSignal.timeout(5000),
+        method: 'POST', body, headers, redirect: 'manual', signal: AbortSignal.timeout(5000),
       })
       return await mailOutcome(provider, response)
     } catch {

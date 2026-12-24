@@ -31,8 +31,9 @@ export function isScratchMatter(title: string, projectPath: string | null): bool
 function uncachedTopicMatterAccess(db: Db, context: TopicSourceContext, referenced: readonly string[]) {
   const rows = db.query<{
     id: string; kind: string; title: string; archived_at: number | null; path: string | null
-    turnFacts: string; workPaths: string | null; cliFacts: string
+    turnFacts: string; workPaths: string | null; cliFacts: string; followed: string | null
   }, [string, string]>(`SELECT m.id,m.kind,m.title,m.archived_at,m.project_path AS path,
+    (SELECT hand_id FROM followed_matters WHERE matter_id=m.id) AS followed,
     (SELECT json_group_array(json_object('cwd',json_extract(mt.policy_json,'$.cwd'),
       'machine',json_extract(mt.policy_json,'$.machine'),'agent',json_extract(mt.policy_json,'$.originAgent')))
       FROM matter_turns mt WHERE mt.matter_id=m.id) AS turnFacts,
@@ -44,6 +45,8 @@ function uncachedTopicMatterAccess(db: Db, context: TopicSourceContext, referenc
     AND (m.owner_chat_id=?2 OR (m.kind='terminal' AND m.owner_chat_id IS NULL))`).all(JSON.stringify(referenced), context.owner)
   const permitted = rows.filter(m => {
     const facts: {machine?: string; agent?: string}[] = [...JSON.parse(m.turnFacts), ...JSON.parse(m.cliFacts)]
+    // 主人自己另一台电脑跟过来的事(v130):只有同步那条路写得进 followed_matters,里面每一条都得是那台的。
+    if (m.followed) return facts.every(f => f.agent === m.followed)
     return facts.every(f => !f.agent && sameTopicMachine(f.machine, context.machine))
   })
   const allowed = new Set(permitted.map(m => m.id))

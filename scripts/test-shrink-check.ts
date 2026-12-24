@@ -1,7 +1,7 @@
 /**
- * 测试只增不减 + 修 bug 要有红/绿(规矩见 docs/maintainer/verify.md「测试只增不减」「红/绿」;判法见 test-shrink-lib.ts 开头)。
+ * 主线不许删 + 新功能要接进主线(规矩见 docs/maintainer/verify.md「主线不许删,新功能要接进主线」;判法见 test-shrink-lib.ts 开头)。
  *
- *   bun scripts/test-shrink-check.ts                 本机:相对 merge-base(缺省 origin/dev)列出变少/变松的测试,只报告、退出 0
+ *   bun scripts/test-shrink-check.ts                 本机:相对 merge-base(缺省 origin/dev)列出合并门里变少/变松的测试,只报告、退出 0
  *   bun scripts/test-shrink-check.ts --pr <N>        本机按某个 PR 判(gh 取标题/描述/分支),跟 CI 同一个结论
  *   bun scripts/test-shrink-check.ts --base <ref>    换基线
  *
@@ -11,7 +11,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { collectChanges, findShrinks, judge, type PrInfo } from './test-shrink-lib'
+import { collectChanges, findShrinks, gatedOnly, judge, touchesJourney, type PrInfo } from './test-shrink-lib'
 
 const argv = process.argv.slice(2)
 const opt = (name: string) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined }
@@ -52,25 +52,26 @@ if (mb.status !== 0) {
 }
 const base = mb.stdout.trim()
 
-const changes = collectChanges(base, 'HEAD')
+const all = collectChanges(base, 'HEAD')
+const changes = gatedOnly(all)
 const findings = findShrinks(changes)
 const byFile = new Map<string, string[]>()
 for (const f of findings) byFile.set(f.file, [...(byFile.get(f.file) ?? []), f.what])
 if (findings.length) {
-  console.log(`相对 ${baseRef}(${base.slice(0, 8)}),这些测试变少/变松了:`)
+  console.log(`相对 ${baseRef}(${base.slice(0, 8)}),合并门里这些测试变少/变松了:`)
   for (const [file, whats] of byFile) {
     console.log(`  ${file}`)
     for (const w of whats) console.log(`    - ${w}`)
   }
 } else {
-  console.log(`✓ test-shrink:相对 ${baseRef}(${base.slice(0, 8)}),改到的 ${changes.length} 个测试相关文件没有变少/变松。`)
+  console.log(`✓ test-shrink:相对 ${baseRef}(${base.slice(0, 8)}),合并门里改到的 ${changes.length} 个测试相关文件没有变少/变松。`)
 }
 
 if (!pr) {
   if (findings.length) console.log(`\n开 PR 时描述里要有 \`## 删掉/放松的测试\`,逐个文件写理由(CI 的 pr-rules 作业会查)。`)
   process.exit(0)
 }
-const verdict = judge(findings, pr)
+const verdict = judge(findings, pr, touchesJourney(all))
 for (const m of verdict.messages) (verdict.ok ? console.log : console.error)(m)
 if (!verdict.ok && inPrCi) console.error('\n改完 PR 描述后重跑此作业即可;gh api 不可用时才退回触发时正文。')
 process.exit(verdict.ok ? 0 : 1)

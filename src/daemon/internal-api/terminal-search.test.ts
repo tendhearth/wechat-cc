@@ -128,3 +128,11 @@ it('最多检查最近 20,000 步，且命中足够即停止', () => {
   expect(searchTerminalSpeech(db, owner, hostname(), 'boundary', 1, path => { projectLookups++; return path ?? null }).map(hit => hit.sessionId)).toEqual(['another'])
   expect(projectLookups).toBe(1)
 })
+
+it('主人自己另一台电脑上跟过来的话搜得到;没跟过来的那边照旧搜不到', () => {
+  const cwd = '/.cc-computers/repo/github.com/me/garden'
+  const mine = session('laptop', { cwd, origin: 'laptop', machine: '笔记本' }), helper = session('vps', { cwd, origin: 'vps', machine: '海外' })
+  add(mine, '种西瓜'); add(helper, '种西瓜')
+  db.query('INSERT INTO followed_matters VALUES(?,?,?)').run(mine, 'laptop', '笔记本')
+  expect(searchTerminalSpeech(db, owner, hostname(), '西瓜', 20)).toMatchObject([{ sessionId: 'laptop', project: 'garden' }])
+})

@@ -19,6 +19,7 @@ import type { Db } from './db'
 import { readableTopicMetadata, allowedTopicEntryIds, restrictedTopicIds, topicMatterAccess, localTopicContext } from './topic-provenance'
 import { hintWrite } from './write-hints'
 import { redactIdentifiers } from './redact-identifiers'
+import { snapshotMerge, recordMerge, recordRename, type TopicMergeHow } from './topic-merges'
 
 export type Facet = 'task' | 'knowledge' | 'life'
 export type ThreadStatus = 'active' | 'dormant' | 'done'
@@ -131,8 +132,9 @@ export interface ThreadsStore {
   /** One synchronous authorization + merge/strip/summary transaction. */
   applyConsolidation(owner:string,topic:string,plan:ConsolidationPlan,authorized:()=>boolean):boolean
 
-  /** Owner-scoped atomic merge; old ids survive as aliases, including chains. */
-  merge(owner:string,from:string,into:string):Promise<boolean>
+  /** Owner-scoped atomic merge; old ids survive as aliases, including chains. Every merge is recorded in
+   *  topic_merges and can be undone (topic-merges.ts). `title` renames the surviving topic (old name → alias). */
+  merge(owner:string,from:string,into:string,opts?:{how?:TopicMergeHow;reason?:string;title?:string;now?:number}):Promise<boolean>
 
   /** Synchronous recheck of a previously read model context. */
   contextAllowed?(owner: string, topics: readonly { id: string; summary: string; description?: string; title?: string; tags?: readonly string[]; aliases?: readonly string[] }[], entryIds: readonly string[]): boolean
@@ -371,12 +373,16 @@ export function makeThreadsStore(db: Db, opts?: { filterSources?: boolean; allow
         return id
       })()
     },
-    async merge(owner,from,into) {
+    async merge(owner,from,into,opts) {
       if(from===into)return false
       return db.transaction(() => {
         const source=db.query<ThreadRow,[string,string]>('SELECT * FROM threads WHERE id=? AND chat_id=?').get(from,owner)
         const target=db.query<ThreadRow,[string,string]>('SELECT * FROM threads WHERE id=? AND chat_id=?').get(into,owner)
         if(!source||!target)return false
+        // 自动合不碰私人话题:在事务里按现在的值再看一遍(调用方读到的可能已经过时)
+        if(opts?.how==='auto'&&(source.private||target.private))return false
+        // 动手前记下会改 / 会被级联删的东西,拆开时按它还原
+        const snap=snapshotMerge(db,owner,from,into)!
         const union = (a: string, b: string, extra: string[] = []) => JSON.stringify([...new Set([...safeJsonArray<string>(a), ...safeJsonArray<string>(b), ...extra])])
         // 合并不会把私密内容降为公开；旧话题名仍是新话题的检索别名。
         db.query(`UPDATE threads SET episodes=?, aliases=?, tags=?, facets=?, private=?, last_active=MAX(last_active,?), status=CASE WHEN status='active' OR ?='active' THEN 'active' WHEN status='dormant' OR ?='dormant' THEN 'dormant' ELSE 'done' END WHERE id=?`).run(
@@ -402,6 +408,14 @@ export function makeThreadsStore(db: Db, opts?: { filterSources?: boolean; allow
         db.query('UPDATE topic_merge_aliases SET surviving_id=? WHERE chat_id=? AND surviving_id=?').run(into,owner,from)
         db.query('INSERT OR REPLACE INTO topic_merge_aliases(chat_id,old_id,surviving_id) VALUES(?,?,?)').run(owner,from,into)
         db.query('DELETE FROM threads WHERE id=? AND chat_id=?').run(from,owner)
+        const newTitle=opts?.title?.trim()
+        if(newTitle&&newTitle!==target.title){
+          const aliases=[...new Set([...safeJsonArray<string>(db.query<{aliases:string},[string]>('SELECT aliases FROM threads WHERE id=?').get(into)!.aliases),target.title])].filter(a=>a!==newTitle)
+          db.query('UPDATE threads SET title=?, aliases=? WHERE id=?').run(newTitle,JSON.stringify(aliases),into)
+          recordRename(db,into,target.title,newTitle,opts?.now??Date.now())
+          snap.newTitle=newTitle
+        }
+        recordMerge(db,owner,snap,opts?.how??'owner',opts?.reason??'',opts?.now??Date.now())
         hintWrite(db,{kind:'topics',chatId:owner})
         return true
       })()
@@ -435,11 +449,15 @@ export function makeThreadsStore(db: Db, opts?: { filterSources?: boolean; allow
 
       if (setClauses.length === 0) return
       values.push(id)
+      // 改名记一笔(正面那一行下面「原来叫 X」用)
+      const before = partial.title !== undefined ? db.query<{ title: string }, [string]>('SELECT title FROM threads WHERE id = ?').get(id)?.title : undefined
 
       // Cast to any[] to satisfy bun:sqlite's overloaded run() — the actual
       // values are all SQLQueryBindings-compatible (string | number | null).
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       db.query(`UPDATE threads SET ${setClauses.join(', ')} WHERE id = ?`).run(...(values as any[]))
+      // 改成了才记(改的那一刻私人话题不记,见 recordRename)
+      if (before !== undefined && before !== partial.title) recordRename(db, id, before, String(partial.title))
       changed(id)
     },
 

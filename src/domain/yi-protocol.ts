@@ -10,8 +10,8 @@
  */
 import { AUTH_CODE } from '../lib/auth-failure'
 import {
-  CliEventRequest, CliPermissionPoll, CliPermissionRequest,
-  type CliEventRequestT, type CliPermissionPollT, type CliPermissionRequestT,
+  CliEventRequest, CliPermissionPoll, CliPermissionRequest, CliProjectContextRequest, CliSyncRequest,
+  type CliEventRequestT, type CliPermissionPollT, type CliPermissionRequestT, type CliProjectContextRequestT, type CliSyncRequestT,
 } from '@wechat-cc/protocol/desktop-api'
 
 // 和 A2A 一样，带 hash 是轮询，不带是登记。只让原有字段出这台电脑。
@@ -24,6 +24,14 @@ export function buildCliEvent(handId: string, event: CliEventRequestT): string {
 export function buildCliPermission(id: number, handId: string, params: YiCliPermission): string {
   const body = 'hash' in params ? CliPermissionPoll.parse(params) : CliPermissionRequest.parse(params)
   return buildRequest(id, 'cli/permission', { ...body, agent_id: handId })
+}
+
+export function buildCliSync(id: number, handId: string, params: CliSyncRequestT): string {
+  return buildRequest(id, 'cli/sync', { ...CliSyncRequest.parse(params), agent_id: handId })
+}
+
+export function buildCliProjectMemory(id: number, handId: string, params: CliProjectContextRequestT): string {
+  return buildRequest(id, 'cli/project-memory', { ...CliProjectContextRequest.parse(params), agent_id: handId })
 }
 
 export type YiParsed =
@@ -265,4 +273,57 @@ export function parseReconcileInfo(v: unknown): YiReconcileInfo {
 export function parseAckTaskIds(v: unknown): string[] {
   if (!isRecord(v)) return []
   return (stringArray(v.taskIds) ?? []).filter((s) => s.length > 0)
+}
+
+// ─── 乙 v3.5 — Hand desktop entry HTTP-over-Yi (`desk/http`) ─────────────────
+
+/** Upper bound for serialized `body` / `bodyBase64` inside one `desk/http` frame (fits safely inside 512 KiB relay frames for chunks, and handles JSON lists). */
+export const DESK_HTTP_MAX_BYTES = 1_500_000
+
+export type DeskHttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
+
+export interface DeskHttpRequest {
+  method: DeskHttpMethod
+  path: string
+  body?: string
+  bodyBase64?: string
+  headers?: Record<string, string>
+}
+
+export type DeskHttpResponse =
+  | { ok: true; status: number; headers?: Record<string, string>; body?: string; bodyBase64?: string }
+  | { ok: false; error: 'not_own' | 'unsupported' | 'forbidden' | 'payload_too_large' | 'bad_request' | 'internal' }
+
+export type DeskHttpHandResult =
+  | DeskHttpResponse
+  | { ok: false; error: 'disconnected' | 'timeout' }
+
+export function buildDeskHttp(id: number, params: DeskHttpRequest): string {
+  return buildRequest(id, 'desk/http', params)
+}
+
+const DESK_HTTP_METHODS = new Set<string>(['GET', 'POST', 'PUT', 'DELETE'])
+
+export function parseDeskHttpRequest(v: unknown): DeskHttpRequest | null {
+  if (!isRecord(v)) return null
+  if (typeof v.method !== 'string' || !DESK_HTTP_METHODS.has(v.method)) return null
+  if (typeof v.path !== 'string' || !v.path.startsWith('/') || v.path.startsWith('//')) return null
+  if (v.body !== undefined && typeof v.body !== 'string') return null
+  if (v.bodyBase64 !== undefined && typeof v.bodyBase64 !== 'string') return null
+  if (v.body !== undefined && v.bodyBase64 !== undefined) return null
+  let headers: Record<string, string> | undefined
+  if (v.headers !== undefined) {
+    if (!isRecord(v.headers)) return null
+    headers = {}
+    for (const [k, val] of Object.entries(v.headers)) {
+      if (typeof val === 'string') headers[k] = val
+    }
+  }
+  return {
+    method: v.method as DeskHttpMethod,
+    path: v.path,
+    ...(v.body !== undefined ? { body: v.body } : {}),
+    ...(v.bodyBase64 !== undefined ? { bodyBase64: v.bodyBase64 } : {}),
+    ...(headers ? { headers } : {}),
+  }
 }

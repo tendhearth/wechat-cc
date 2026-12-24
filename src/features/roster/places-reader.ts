@@ -16,11 +16,16 @@ import { buildPlaces } from '../../domain/places'
 import { framedTooLargeFor } from '../../domain/matters/phone-scope'
 import { gatherRoster, type RosterGathered, type RosterReaderDeps } from './reader'
 import type { PlacesStore } from '../../adapters/store/places-store'
+import { makePlaceMerges, type PlaceMerges, type PlaceMergeT } from '../../adapters/store/place-merges'
+import { makeFolderTopics, TOPIC_ROOT, topicRoot, type FolderTopics } from '../../adapters/store/folder-topics'
+import type { FolderlessTopicT } from '../../adapters/store/folderless-topics'
+import { existsSync } from 'node:fs'
 import type { PlacesReader } from '../../ports/places'
 import { makePlaceOutlines, type PlaceOutlineDeps } from './place-outline'
 import { readOutlineInput } from './place-outline-input'
 import type { SessionRecaps } from './session-recap'
-import { claudeProjectSlug, makeProjectRoot, SCRATCH_PREFIX } from './project-root'
+import { claudeProjectSlug, localRootOf, makeProjectRoot, makeRepoOf, SCRATCH_PREFIX } from './project-root'
+import { attachQuestions, answerPlaceQuestion, type PlaceAsksDeps } from './place-questions-view'
 
 export const PLACES_WINDOW_MS = 30 * 24 * 3_600_000
 
@@ -37,6 +42,17 @@ export interface PlacesReaderDeps {
   opinion?: (requestId: string) => PlaceOpinionT | undefined
   terminalRequestId?: (sessionId: string) => string | null
   root?: (path: string | null | undefined) => string | null
+  repoOf?: (root: string) => string | null
+  /** 旧大脑留下的「地方」并进手送来的那一行(v132);每次读之前先合能确定的。 */
+  merges?: Pick<PlaceMerges, 'adoptLegacy' | 'adoptUnlabeled' | 'active' | 'unlabeledTarget'>
+  localExists?: (path: string) => boolean
+  onMerged?: (merged: PlaceMergeT[]) => void
+  /** 文件夹挂在哪个话题上(v133);有就按话题归行。 */
+  folderTopics?: Pick<FolderTopics, 'list'>
+  /** 3c:拿不准的归属挂到行上问一下、「原来叫」灰字;回答也走这里。 */
+  asks?: PlaceAsksDeps
+  /** 没有文件夹、最近 30 天有动静的公开话题(设计稿 2026-12-20 §5 末条):也成一行,点开是话题详情。 */
+  folderless?: () => FolderlessTopicT[]
 }
 
 
@@ -64,6 +80,7 @@ function waitingOperation(waiting: PlaceWaitingT, { permissions, sessions }: Pic
 export function makePlacesReader(deps: PlacesReaderDeps) {
   const placeMapEnabled = () => deps.labs?.placeMapEnabled() ?? false
   const root = deps.root ?? makeProjectRoot()
+  const repoOf = deps.repoOf ?? makeRepoOf()
   const titles = new Map<string, string>()
   function sessionTitle(matterId: string, sessionId: string, agent: string) {
     const key = JSON.stringify([matterId, sessionId, agent])
@@ -92,38 +109,79 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
       if (m?.projectPath) return m.projectPath
       return item.terminal ? g.sessions.get(item.terminal.sessionId)?.project ?? null : null
     }
-    const saved = deps.store.list()
+    // 合并过的根换成合并后的根:合并以后新来的会话也落在同一行
+    const aliases = deps.merges?.active() ?? new Map<string, string>()
+    // 没存过的 /-/ 根(会话都结束了的那种)也归到同一台、同名、唯一的那一行
+    const unlabeled = new Map<string, string | null>()
+    const viaUnlabeled = (r: string) => {
+      if (!r.includes('/-/') || !deps.merges) return null
+      if (!unlabeled.has(r)) unlabeled.set(r, deps.merges.unlabeledTarget(r))
+      const t = unlabeled.get(r)
+      return t ? aliases.get(t) ?? t : null
+    }
+    const aliased = (r: string | null) => r ? aliases.get(r) ?? viaUnlabeled(r) ?? r : r
+    // 挂在非私人话题上的文件夹 ⇒ 归到话题那一行(/.cc-topics/<话题>),名字用话题名(设计稿 2026-12-20 §5)
+    const links = new Map((deps.folderTopics?.list() ?? []).filter(l => !l.private).map(l => [l.root, l]))
+    const titles = new Map([...links.values()].map(l => [topicRoot(l.topicId), l.title]))
+    const toTopic = (r: string | null) => { const l = r ? links.get(r) : undefined; return l ? topicRoot(l.topicId) : r }
+    // 先认出真实的项目根(临时目录对回项目、本机克隆对回仓库),最后再换成合并后的根、话题行
+    const settle = (r: string | null) => toTopic(aliased(r))
+    // 存着的话题行,话题已经没有公开挂账(设成私人、撤销了)⇒ 不上正面,不露缓存的话题名
+    const folderless = new Map((deps.folderless?.() ?? []).filter(t => !titles.has(topicRoot(t.id))).map(t => [topicRoot(t.id), t]))
+    for (const [r, t] of folderless) titles.set(r, t.title)
+    const all = deps.store.list()
+    const stored = all.filter(row => !row.root.startsWith(TOPIC_ROOT) || titles.has(row.root))
+    // 没存过的话题行排在最后(和新文件夹一样),之后主人能挪、能收起
+    const storedRoots = new Set(stored.map(r => r.root))
+    // 位置按全部存着的行算:暂时不露的旧话题行也占着位置,回来时不和新行撞
+    let last = all.reduce((max, r) => Math.max(max, r.position + 1), 0)
+    const topicRows = [...folderless.values()].filter(t => !storedRoots.has(topicRoot(t.id)))
+      .map(t => ({ key: placeKey(topicRoot(t.id)), root: topicRoot(t.id), name: t.title, position: last++, hidden: false }))
+    const saved = [...stored, ...topicRows]
     const raw = new Map(items.map(item => [item.key, root(pathOf(item))]))
     const sessionOf = (item: RosterItemT) => item.terminal && g.sessions.get(item.terminal.sessionId)
     // Claude Code 临时目录的名字编码了原项目,只对回已经认出的项目根。
     const resolver = (rows: RosterItemT[]) => {
       const bySlug = new Map<string, string>()
-      for (const r of [...saved.map(x => x.root), ...rows.map(item => raw.get(item.key))]) {
-        if (r && !r.startsWith(SCRATCH_PREFIX)) bySlug.set(claudeProjectSlug(r), r)
-      }
+      // 并走的 / 挂进话题的原文件夹也算候选:它们已经不在存着的行里了
+      const roots = new Set([...saved.map(x => x.root), ...aliases.keys(), ...links.keys(), ...rows.map(item => raw.get(item.key))].filter((r): r is string => !!r && !r.startsWith(TOPIC_ROOT)))
+      for (const r of roots) if (!r.startsWith(SCRATCH_PREFIX)) bySlug.set(claudeProjectSlug(r), r)
       return (r: string | null | undefined) => r?.startsWith(SCRATCH_PREFIX)
-        ? bySlug.get(r.slice(SCRATCH_PREFIX.length)) ?? null : r ?? null
+        ? bySlug.get(r.slice(SCRATCH_PREFIX.length)) ?? null : r ? localRootOf(r, roots, repoOf) : null
     }
     const resolved = resolver(items)
     const placeInput = {
       items, onHead, saved,
-      rootOf: (item: RosterItemT) => resolved(raw.get(item.key)),
+      rootOf: (item: RosterItemT) => settle(resolved(raw.get(item.key))),
       originOf: (id: string) => g.matters.get(id)?.originMessageId ?? null,
       keyOf: placeKey,
-      nameOf: (r: string) => basename(r) || r,
+      nameOf: (r: string) => titles.get(r) ?? (basename(r) || r),
     }
     // Shared settings keep the original discovery order and roots, including on a phone's first read.
     const sharedItems = includeEnded ? items.filter(item => sessionOf(item)?.status !== 'ended') : items
     const hasHistory = sharedItems.length !== items.length
     const sharedRoot = hasHistory ? resolver(sharedItems) : resolved
     const shared = hasHistory ? buildPlaces({ ...placeInput, items: sharedItems,
-      rootOf: item => sharedRoot(raw.get(item.key)), onHead: undefined }).added : []
+      rootOf: item => settle(sharedRoot(raw.get(item.key))), onHead: undefined }).added : []
     const result = buildPlaces({ ...placeInput, saved: [...saved, ...shared], fillOpenPositions: hasHistory })
+    // 存着的话题行名字可能还是并进来时的文件夹名;话题改名以后也跟着变
+    const titleByKey = new Map([...titles].map(([r, title]) => [placeKey(r), title]))
+    for (const place of result.places) { const title = titleByKey.get(place.key); if (title) place.name = title }
+    // 没有文件夹的话题行:一句用最近一条记忆,时间用最近动静,筛说话用挂着的对话;点开走话题详情
+    const folderlessByKey = new Map([...folderless].map(([r, t]) => [placeKey(r), t]))
+    for (const place of result.places) {
+      const t = folderlessByKey.get(place.key)
+      if (!t) continue
+      place.opensTopic = t.id
+      if (place.line == null && t.line) place.line = t.line
+      place.updatedAt = Math.max(place.updatedAt ?? 0, t.activeAt)
+      if (!place.matterIds.length) place.matterIds = t.matterIds
+    }
     if (includeSessions) {
       type Tab = NonNullable<PlaceT['sessions']>[number] & { createdAt: number }
       const sessionsByPlace = new Map<string, Tab[]>()
       for (const item of items) {
-        const r = resolved(raw.get(item.key))
+        const r = settle(resolved(raw.get(item.key)))
         if (!r) continue
         const key = placeKey(r)
         const s = sessionOf(item)
@@ -153,8 +211,8 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
           })
       }
     }
-    return { ...result, added: hasHistory ? shared : result.added, records: [...saved, ...shared, ...result.added], saved, now, items,
-      waitingSources: g, rootOf: (path: string | null) => resolved(root(path)) }
+    return { ...result, added: [...topicRows, ...(hasHistory ? shared : result.added)], records: [...saved, ...shared, ...result.added], saved, now, items,
+      waitingSources: g, rootOf: (path: string | null) => settle(resolved(root(path))) }
   }
 
   const collectMapPlaces = (includeEnded = false) =>
@@ -233,6 +291,11 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
     setRecapEnabled: deps.recaps?.setEnabled,
     recap: (id: string) => deps.recaps?.enabled() ? deps.recaps.read(id) : undefined,
     read(scope, frameBudget?: number) {
+      if (deps.merges) {
+        const at = deps.roster.now?.() ?? Date.now()
+        const merged = [...deps.merges.adoptLegacy({ localExists: deps.localExists ?? existsSync, now: at }), ...deps.merges.adoptUnlabeled(at)]
+        if (merged.length) deps.onMerged?.(merged)
+      }
       const heads = new Map<string, string>()
       const recaps = scope === 'operator' && deps.recaps?.enabled() ? deps.recaps : undefined
       const { places, hidden, added, now, waitingSources } = collect(scope, deps.roster, recaps && ((key, item) => {
@@ -260,6 +323,7 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
           place.waiting = { ...waiting, ...operation }
         }
       }
+      if (deps.asks) attachQuestions(places, deps.asks, placeKey)
       const data = { places, hidden, ...(placeMapEnabled() ? { labs: { placeMap: true as const } } : {}) }
       // Count the ETag's fixed-length body field and the phone tunnel's escaping.
       if (frameBudget !== undefined && withOperations.length
@@ -268,6 +332,11 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
       }
       const version = createHash('sha256').update(JSON.stringify(data)).digest('hex').slice(0, 16)
       return { ...data, version }
+    },
+    answer(id, answer) {
+      if (!deps.asks) return false
+      const folderTopics = makeFolderTopics(deps.asks.db)
+      return answerPlaceQuestion({ ...deps.asks, folderTopics, merges: makePlaceMerges(deps.asks.db, placeKey) }, id, answer)
     },
     placeMapEnabled,
     setPlaceMap(enabled) {

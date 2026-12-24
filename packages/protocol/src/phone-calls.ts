@@ -29,7 +29,11 @@ type JobsActionT = 'pause' | 'resume' | 'remove'
 
 export const PHONE_CALLS = {
   roster: { get: call('GET /v1/roster') },
-  places: { get: call('GET /v1/places'), seen: call('POST /v1/places/seen', { body: t<{ key: string }>() }) },
+  places: {
+    get: call('GET /v1/places'),
+    seen: call('POST /v1/places/seen', { body: t<{ key: string }>() }),
+    answer: call('POST /v1/places/answer', { body: t<{ id: number; answer: 'yes' | 'yes_rename' | 'no' | 'later' }>() }),
+  },
   goals: {
     list: call('GET /v1/standing-goals', { query: t<{ cursor?: number; state?: 'decision' }>() }),
     read: call('GET /v1/standing-goal', { query: t<{ matterId?: string; id?: number; requestId?: string }>() }),
@@ -60,6 +64,8 @@ export const PHONE_CALLS = {
     merge: call('POST /v1/memory/topics/merge', { body: t<{ id: string; into: string }>() }),
     delete: call('POST /v1/memory/topics/delete', { body: t<{ id: string }>() }),
     wrong: call('POST /v1/memory/topics/entry/wrong', { body: t<{ id: string }>() }),
+    unmerge: call('POST /v1/memory/topics/unmerge', { body: t<{ id: number }>() }),
+    moveFolder: call('POST /v1/memory/topics/folder/move', { body: t<{ id: string; root: string; to: string }>() }),
     list: call('GET /v1/memory/topics', { query: t<{ view?: 'recent' | 'all'; q?: string; limit?: number; cursor?: string }>() }),
     detail: call('GET /v1/memory/topics/detail', { query: t<{ id: string; section?: 'entries' | 'matters' | 'messages'; cursor?: string; limit?: number }>() }),
     open: call('POST /v1/memory/topics/open', { body: t<{ id: string; requestId: string }>() }),

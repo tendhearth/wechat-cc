@@ -112,6 +112,7 @@ export interface SettingsPanelPaiState {
     name: string
     online: boolean
     reconnecting?: boolean
+    own?: boolean
     capabilities: string[]
     seats: Array<{ seatId: string; provider: string; egressTag?: string }>
   }>
@@ -132,6 +133,8 @@ export interface SettingsPanelPaiDeps {
   mintHandInvite?(o: { id: string; name?: string }): Promise<{ ok: boolean; uri?: string; handId?: string; error?: string }>
   /** 移除一台配对过的中继手(吊销它的令牌)。 */
   revokeHand?(id: string): Promise<{ ok: boolean; error?: string }>
+  /** 切换一台配对过的中继手是不是「这是我用的电脑」。 */
+  setOwnComputer?(id: string, active: boolean): { ok: true; id: string; active: boolean; online: boolean } | { ok: false; error: string }
   /** 把主权技能库同步到这台电脑的 Claude / Codex CLI(只在家做)。 */
   syncSkillsVault?(): Promise<{ ok: boolean; synced?: string[]; skippedUnmanaged?: string[]; error?: string }>
 }
@@ -145,6 +148,9 @@ export interface SettingsPanelApplyResult {
   epoch?: number
   uri?: string
   handId?: string
+  id?: string
+  active?: boolean
+  online?: boolean
   synced?: string[]
   skippedUnmanaged?: string[]
 }
@@ -306,6 +312,9 @@ export interface SettingsPanel {
   /** Route one request — shared by the LAN Bun.serve and the remote tunnel
    *  client, so /m/* and /set/* behave identically over both transports. */
   handleRequest(req: Request): Promise<Response>
+  /** Route one request coming from an authenticated "own computer" hand over Yi (`desk/http`).
+   *  Runs only `PHONE_ROUTES` (minus self-promotion / pairing / HTML shell) with `_via=tunnel` forced. */
+  handleHandRequest(req: Request): Promise<Response>
   /** 处理器表里的键("METHOD /path"),scripts/phone-routes.guard.test.ts 对着路由表核对用。 */
   routeKeys(): string[]
   /** `/m/api/home` 的载荷,不经 HTTP(手机事件集线器的 `home` 主题用)。`work: false` 跳过「手头这件事」。 */
@@ -387,6 +396,7 @@ export function projectPaiState(raw: SettingsPanelPaiState): SettingsPanelPaiSta
       name: str(x.name, HAND_NAME_MAX),
       online: x.online === true,
       ...(x.reconnecting === true ? { reconnecting: true } : {}),
+      ...(typeof x.own === 'boolean' ? { own: x.own } : {}),
       capabilities: strList(x.capabilities),
       seats: (Array.isArray(x.seats) ? x.seats : []).map(seat => ({
         seatId: str(seat.seatId, 64),
@@ -550,6 +560,15 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
       deps.audit?.(`多机:移除中继手 ${id} — 设置面板`)
       return { ok: true }
     }
+    if (b.op === 'set_own_computer') {
+      if (!pai?.setOwnComputer) return { ok: false, error: 'unavailable' }
+      const id = typeof b.id === 'string' ? b.id.trim() : ''
+      if (!HAND_ID_RE.test(id) || typeof b.active !== 'boolean') return { ok: false, error: 'invalid_value' }
+      const r = pai.setOwnComputer(id, b.active)
+      if (!r.ok) return { ok: false, error: paiError(r.error) }
+      deps.audit?.(`多机:${b.active ? '打开' : '关闭'}「这是我用的电脑」(${id}) — 设置面板`)
+      return r
+    }
     if (b.op === 'sync_skills_vault') {
       if (!pai?.syncSkillsVault) return { ok: false, error: 'unavailable' }
       deps.audit?.('主权技能库:同步到本机 CLI')
@@ -649,6 +668,58 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
   const json = (body: object, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8' } })
 
+  const HAND_FORBIDDEN_ROUTES: ReadonlySet<string> = new Set([
+    'POST /v1/hands/own',
+    'GET /set',
+    'GET /m',
+    'POST /set/api/pair',
+  ])
+  const HAND_ALLOWED_ROUTES: ReadonlySet<string> = new Set(
+    [...PHONE_ROUTES].filter(r => !HAND_FORBIDDEN_ROUTES.has(r)),
+  )
+  const HAND_FORBIDDEN_APPLY_OPS: ReadonlySet<string> = new Set([
+    'set_own_computer',
+    'revoke_relay_hand',
+    'mint_hand_invite',
+    'confirm_wechat_takeover',
+    'forget_devices',
+    'revoke_device',
+    'unpair_self',
+    'set_remote',
+    'sync_skills_vault',
+  ])
+  const HAND_CALLER: NonNullable<ReturnType<typeof panelToken>> = {
+    tier: 'admin',
+    origin: 'device',
+    sessionKey: 'hand',
+    routeAllow: HAND_ALLOWED_ROUTES,
+  }
+
+  async function dispatchVerified(
+    url: URL,
+    req: Request,
+    caller: NonNullable<ReturnType<typeof panelToken>>,
+    deviceId: string | null,
+    t: string | null,
+    verifyGetToken: boolean,
+  ): Promise<Response> {
+    const finishRead = async (response: Promise<Response> | Response): Promise<Response> => {
+      const result = await response
+      return verifyGetToken && req.method === 'GET' && !panelToken(t) ? json({ error: 'unauthorized' }, 401) : result
+    }
+    if (url.pathname.startsWith('/v1/')) {
+      const row = (ROUTES as Readonly<Record<string, { desktop?: object; phone?: object }>>)[`${req.method} ${url.pathname}`]
+      if (!row?.desktop) {
+        const local = lookupPhoneRoute(routes, req.method, url.pathname)
+        if (local) return await finishRead(local(url, req, { t: t ?? 'hand', caller, deviceId }))
+        if (row?.phone || Object.entries(ROUTES).some(([key, spec]) => key.slice(key.indexOf(' ') + 1) === url.pathname && spec.phone && !spec.desktop)) return json({ error: 'not_found' }, 404)
+      }
+      if (!deps.v1) return json({ error: 'not_found' }, 404)
+      return await finishRead(deps.v1(req, caller, { frameBudget: MAX_MOBILE_DETAIL_BYTES, client: phoneClientOf(req) }))
+    }
+    return await finishRead(routePhone(routes, url, req, { t: t ?? 'hand', caller, deviceId }).then(result => result ?? json({ error: 'not_found' }, 404)))
+  }
+
   // Shared router — the LAN Bun.serve and the remote tunnel client both call
   // this, so /m/* and /set/* behave identically over both transports.
   const handleRequest = async (req: Request): Promise<Response> => {
@@ -656,6 +727,31 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
     const t = url.searchParams.get('d') ?? url.searchParams.get('t')
     // 原生 App(中继 v2 帧)还是浏览器(直连 / v1 隧道):只看传输,见 phone-client.ts。下游建一件事时取它当出生地。
     return await withPhoneClient(phoneClientOf(req), () => routeRequest(url, t, req))
+  }
+
+  const handleHandRequest = async (req: Request): Promise<Response> => {
+    const handUrl = new URL(req.url)
+    handUrl.searchParams.set('_via', 'tunnel')
+    const routeKey = `${req.method} ${handUrl.pathname}`
+    if (HAND_FORBIDDEN_ROUTES.has(routeKey)) {
+      deps.log('SETTINGS', `hand_forbidden path=${routeKey}`)
+      return json({ error: 'hand_forbidden' }, 403)
+    }
+    if (!phoneRouteAllowed(HAND_ALLOWED_ROUTES, req.method, handUrl.pathname)) {
+      deps.log('SETTINGS', `route_not_allowed origin=hand path=${routeKey}`)
+      return json({ error: 'route_not_allowed' }, 403)
+    }
+    let forwardedReq = new Request(handUrl.toString(), req)
+    if (routeKey === 'POST /set/api/apply') {
+      const rawText = await req.text()
+      let parsed: { op?: unknown } | null = null
+      try { parsed = rawText ? (JSON.parse(rawText) as { op?: unknown }) : null } catch { return json({ ok: false, error: 'bad_json' }, 400) }
+      if (typeof parsed?.op === 'string' && HAND_FORBIDDEN_APPLY_OPS.has(parsed.op)) {
+        return json({ ok: false, error: 'hand_forbidden' }, 403)
+      }
+      forwardedReq = new Request(handUrl.toString(), { method: req.method, headers: req.headers, body: rawText })
+    }
+    return await withPhoneClient('app', () => dispatchVerified(handUrl, forwardedReq, HAND_CALLER, null, null, false))
   }
 
   const panel: SettingsPanel = {
@@ -824,6 +920,7 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
     },
 
     handleRequest,
+    handleHandRequest,
     routeKeys: () => Object.keys(routes),
     home,
     async start(port = 0) {
@@ -1083,29 +1180,11 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
     }
     const selftest = phoneClientOf(req) === 'app' && phoneBuildOf(req) === 'selftest-P3d'
     noteRouteUsage(selftest ? 'selftest' : phoneClientOf(req), selftest ? 'P3d' : phoneClientOf(req) === 'app' ? phoneBuildOf(req) : req.headers.get('x-cc-web-routes'), `${req.method} ${url.pathname}`)
-    const finishRead = async (response: Promise<Response> | Response): Promise<Response> => {
-      const result=await response
-      return req.method==='GET'&&!panelToken(t)?json({error:'unauthorized'},401):result
-    }
     const deviceId = deviceIdOfSession(caller.sessionKey)
     if (caller.origin === 'device' && deviceId) devices.touch(deviceId)
 
-    // ── /v1/*:带 desktop 的那一行交给内部 API 同一个分发(P3b)。帧预算局域网直连和隧道都带(今天的手机处理器就是两边都裁);
-    // 出生地看传输。手机独有的 /v1 行(P3d 起,只有 phone 块:PanelV1Key)处理器在这张表里,查得到就在这里答。
-    // 手机独有的行没登记处理器(那个功能没交表来)⇒ 面板的 404,同 /m/api 的时候,不落到分发。
-    if (url.pathname.startsWith('/v1/')) {
-      const row = (ROUTES as Readonly<Record<string, { desktop?: object; phone?: object }>>)[`${req.method} ${url.pathname}`]
-      if (!row?.desktop) {
-        const local = lookupPhoneRoute(routes, req.method, url.pathname)
-        if (local) return await finishRead(local(url, req, { t: t!, caller, deviceId }))
-        if (row?.phone || Object.entries(ROUTES).some(([key,spec])=>key.slice(key.indexOf(' ')+1)===url.pathname&&spec.phone&&!spec.desktop)) return json({ error: 'not_found' }, 404)
-      }
-      if (!deps.v1) return json({ error: 'not_found' }, 404)
-      return await finishRead(deps.v1(req, caller, { frameBudget: MAX_MOBILE_DETAIL_BYTES, client: phoneClientOf(req) }))
-    }
-
-    // ── token-gated:查表 ──────────────────────────────────────────
-    return await finishRead(routePhone(routes, url, req, { t: t!, caller, deviceId }).then(result=>result??json({error:'not_found'},404)))
+    // ── token-gated:查表
+    return await dispatchVerified(url, req, caller, deviceId, t, true)
   }
 
   return panel

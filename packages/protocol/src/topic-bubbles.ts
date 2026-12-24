@@ -22,18 +22,28 @@ export const TopicBubbleEntry = z.object({ id: Id, threadId: Id, kind: z.enum(['
 export const TopicBubbleMatter = z.object({ session: TopicSession.optional(), kind: z.enum(['task', 'terminal', 'act', 'chat']).optional(), detailRoute: z.string().optional(), id: Id, title: z.string(), state: z.string(), archivedAt: z.number().nullable() })
 export const TopicBubbleMessage = z.object({ id: z.string(), ts: z.string(), speaker: z.enum(['owner', 'cc']), excerpt: z.string(), source: z.enum(['recall', 'episode']) })
 export const TopicsListResponse = z.object({ topics: z.array(TopicSummary), nextCursor: z.string().nullable(), revision: z.string() })
-export const TopicDetailResponse = z.object({ topic: TopicSummary, entries: z.array(TopicBubbleEntry), matters: z.array(TopicBubbleMatter), messages: z.array(TopicBubbleMessage), pages: z.object({ entries: Page, matters: Page, messages: Page }), revision: z.string() })
+/** 并进这个话题、还没拆开的一次合并(title 是被并进来那个话题当时的名字)。 */
+export const TopicMergeRecord = z.object({ id: z.number().int().positive(), title: z.string(), at: z.number(), how: z.enum(['auto', 'owner']) })
+/** 挂在这个话题上的文件夹。 */
+export const TopicFolder = z.object({ root: z.string(), name: z.string() })
+export const TopicDetailResponse = z.object({ topic: TopicSummary, entries: z.array(TopicBubbleEntry), matters: z.array(TopicBubbleMatter), messages: z.array(TopicBubbleMessage), pages: z.object({ entries: Page, matters: Page, messages: Page }), revision: z.string(),
+  // 新字段可选:老客户端照常读
+  merges: z.array(TopicMergeRecord).optional(), folders: z.array(TopicFolder).optional() })
 export const TopicOpenResponse = z.object({ id: Id, bubbleState: z.enum(['open', 'closed']), revision: z.string() })
 export const TopicRenameRequest = z.object({id:Id,title:z.string().trim().min(1).max(120)}).strict()
 export const TopicMergeRequest = z.object({id:Id,into:Id}).strict()
 export const TopicDeleteRequest = z.object({id:Id}).strict()
 export const TopicWrongRequest = TopicDeleteRequest
+export const TopicUnmergeRequest = z.object({ id: z.number().int().positive() }).strict()
+export const TopicFolderMoveRequest = z.object({ id: Id, root: z.string().min(1).max(4096), to: Id }).strict()
 export const TopicEditResponse = z.object({ ok: z.literal(true), message: z.string().optional() })
 export const TOPIC_BUBBLE_RESPONSES = {
   'POST /v1/memory/topics/rename': TopicEditResponse,
   'POST /v1/memory/topics/merge': TopicEditResponse,
   'POST /v1/memory/topics/delete': TopicEditResponse,
   'POST /v1/memory/topics/entry/wrong': TopicEditResponse,
+  'POST /v1/memory/topics/unmerge': TopicEditResponse,
+  'POST /v1/memory/topics/folder/move': TopicEditResponse,
   'GET /v1/memory/topics': TopicsListResponse,
   'GET /v1/memory/topics/detail': TopicDetailResponse,
   'POST /v1/memory/topics/open': TopicOpenResponse,

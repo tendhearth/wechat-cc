@@ -1,6 +1,5 @@
 // @ts-check
 /// <reference lib="dom" />
-/** @typedef {import('../../../../src/cli/schema').SessionsDeleteOutputT} SessionsDelete */
 /** @typedef {import('../../../../src/cli/schema').AvatarInfoOutputT} AvatarInfo */
 /**
  * invokeWorkbenchApi:宿主代理(daemon_request)。头像、会话名单都是主人的私事,admin 档(架构终态 F6 起不再起 CLI)。
@@ -13,11 +12,9 @@ import { V1, v1 } from '../daemon-client.js'
 // 2026-09-27:旧「会话」pane 的 DOM(#sessions-detail / #sessions-body /
 // #sessions-sidebar …)2026-06-04 bb47712e 就删了,对应的列表 / 详情 / 搜索 /
 // turnHtml 渲染路径同日死,只是文件还留着(1404 行)。本次只留下还有人用的
-// 六个导出:dialogue-page.js 用 attachmentUrl / avatarInitial / avatarInfo,
-// settings-drawer.js 用 readFavorites / toggleFavorite / deleteProjectByAlias。
+// 三个导出:dialogue-page.js 用 attachmentUrl / avatarInitial / avatarInfo。
+// (2026-12-21 设置里的「项目管理」去掉了,收藏 / 删除项目那三个导出随之删除。)
 // 要找旧渲染代码看 git history。
-
-const FAV_STORAGE_KEY = 'wechat-cc:favorite-sessions'
 
 /**
  * Default-avatar initial — first non-whitespace char of the name,
@@ -33,19 +30,6 @@ export function avatarInitial(name) {
   return /[a-zA-Z]/.test(ch) ? ch.toUpperCase() : ch
 }
 
-export function readFavorites() {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(FAV_STORAGE_KEY) || '[]'))
-  } catch { return new Set() }
-}
-
-/** @param {string} alias */
-export function toggleFavorite(alias) {
-  const favs = readFavorites()
-  if (favs.has(alias)) favs.delete(alias)
-  else favs.add(alias)
-  localStorage.setItem(FAV_STORAGE_KEY, JSON.stringify([...favs]))
-}
 
 /**
  * Look up a custom avatar for a contact key. Never throws — a missing or
@@ -78,18 +62,4 @@ export function attachmentUrl(path) {
     try { return conv(safePath) } catch { /* fall through */ }
   }
   return '/attachment?path=' + encodeURIComponent(safePath)
-}
-
-/**
- * Delete a project session by alias. Used by the settings drawer's 项目管理 list.
- * @param {Deps} deps
- * @param {string} alias
- * @param {string|null} [chatId]
- * @returns {Promise<void>}
- */
-export async function deleteProjectByAlias(deps, alias, chatId = null) {
-  if (!alias) return
-  await /** @type {Promise<SessionsDelete>} */ (
-    v1(deps.invokeWorkbenchApi, V1.sessions.delete, { body: chatId ? { alias, chat: chatId } : { alias } })
-  )
 }

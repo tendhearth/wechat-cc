@@ -11,8 +11,14 @@ describe('exact PR merge-tree coverage', () => {
   it('identical tree with a successful three-platform PR is reusable across squash SHAs', () => {
     expect(eligible(run, receipt, tree, jobs, 'o/r')).toBe(true)
   })
-  it('a merge-queue run (three platforms) covers the tree it fast-forwards into dev', () => {
-    expect(eligible({ ...run, event: 'merge_group' }, receipt, tree, jobs, 'o/r')).toBe(true)
+  it('a merge-queue run (Linux gate + e2e) covers the tree it fast-forwards into dev', () => {
+    const queue = { ...run, event: 'merge_group' }
+    const e2e = { name: 'e2e', conclusion: 'success' }
+    const sandbox = { name: 'sandbox', conclusion: 'success' }
+    expect(eligible(queue, receipt, tree, [jobs[0], sandbox, e2e], 'o/r')).toBe(true)
+    expect(eligible(queue, receipt, tree, [jobs[0], e2e], 'o/r')).toBe(false)
+    expect(eligible(queue, receipt, tree, [jobs[0], sandbox], 'o/r')).toBe(false)
+    expect(eligible(queue, receipt, tree, [jobs[0], sandbox, { ...e2e, conclusion: 'skipped' }], 'o/r')).toBe(false)
   })
   it('a Linux-only PR run into dev never covers dev on its own', () => {
     expect(eligible(run, receipt, tree, jobs.slice(0, 1), 'o/r')).toBe(false)

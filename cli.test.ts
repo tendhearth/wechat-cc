@@ -94,6 +94,7 @@ describe('citty migrated commands', () => {
       'observations',
       'pair',
       'permissions',
+      'places',
       'plugin',
       'provider',
       'reply',
@@ -111,6 +112,7 @@ describe('citty migrated commands', () => {
       'social',
       'speech',
       'status',
+      'topics',
       'update',
     ])
   })

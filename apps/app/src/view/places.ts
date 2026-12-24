@@ -41,6 +41,8 @@ export function placeLine(place: PlaceT, lang: Lang): string {
 
 /** 「›」打开哪一件:在等你的那件,否则最近的一件事,否则最近的终端会话;都没有 ⇒ null。 */
 export function placeHref(place: PlaceT): string | null {
+  // 没有文件夹的话题那一行:去话题详情(设计稿 2026-12-20 §5 末条)
+  if (place.opensTopic) return `/topic?id=${encodeURIComponent(place.opensTopic)}&open=1`
   const w = place.waiting
   if (w?.matterId) return `/matter/${encodeURIComponent(w.matterId)}`
   if (w?.sessionId) return `/terminal/${encodeURIComponent(w.sessionId)}`

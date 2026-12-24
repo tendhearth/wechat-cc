@@ -146,6 +146,19 @@ describe('手机对终端会话说一句(同微信 @码)', () => {
       expect(runs).toHaveLength(0)
     } finally { vi.useRealTimers() }
   })
+  it('手机的终端会话列表不带 agy 的对话(装着的手机只认钩子来的三种来源)', () => {
+    hub.ingest({ source: 'claude', kind: 'stop', session_id: 'C1', cwd: '/w/proj', machine: 'mac' })
+    makeCliSessionStore(db).touch({ session_id: 'A2', source: 'agy', cwd: '/w/proj', machine: 'mac' }, Date.now())
+    const rows = phoneCliSessionRows({ list: () => hub.list(), actions: actions() })
+    expect(rows.map(r => r.session_id)).toContain('C1')
+    expect(rows.map(r => r.session_id)).not.toContain('A2')
+  })
+  it('agy 的对话(读库记下的,没有钩子)⇒ 接不着说,当结束了的', () => {
+    makeCliSessionStore(db).touch({ session_id: 'A1', source: 'agy', cwd: '/w/proj', machine: 'mac' }, Date.now())
+    makeTerminalTurnLog({ db, log: makeMatterLog(db), matters: makeMatterStore(db) }).ensure({ source: 'agy', session_id: 'A1', cwd: '/w/proj' })
+    expect(actions().say('A1', 'x')).toEqual({ ok: false, error: 'cli_session_ended' })
+    expect(runs).toHaveLength(0)
+  })
   it('在等批准 ⇒ busy;结束 ⇒ ended;没见过 ⇒ not_found;那边的会话 ⇒ remote_session', async () => {
     await ask('T2')
     const a = actions()

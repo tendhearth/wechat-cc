@@ -4,8 +4,8 @@
  * ci.yml 里有三条约定,改错了不会当场红,只会让某个闸门安静地消失:
  *   ① 自改流水线的 CI 认 PR(2026-10-23 起它推 self/<id> 时开进 dev 的 PR):`pull_request`
  *      不能限 base、`push.branches` 不能再含 `self/**`(同一提交跑两遍,ci land 等两份 rollup),
- *      进 dev 的 PR(含自改)只跑 Linux,三平台在合并队列(merge_group)里跑;队列触发或 ci · gate 少了,
- *      「三平台绿才进 dev」那道闸门就安静地没了。
+ *      合并门(PR、队列)只用 Linux,全量(每晚、发版)三平台;队列触发或 ci · gate 少了,
+ *      「合并门绿才进 dev」那道闸门就安静地没了。
  *   ② `changes` 作业算出 `apps/desktop/**` 动没动过,`desktop-e2e` 靠它的
  *      输出决定在 dev 推送上跑不跑。少了 `needs` 或 `if` 里少了那半句,
  *      桌面改动又退回「合并前才知道红」。
@@ -74,17 +74,26 @@ describe('ci.yml —— desktop-e2e 按路径在 dev 上跑', () => {
     const e2e = jobs['desktop-e2e']!
     const needs = Array.isArray(e2e.needs) ? e2e.needs : [e2e.needs]
     expect(needs).toContain('changes')
-    expect(e2e.if).toContain("needs.changes.outputs.desktop == 'true'")
-    // master / PR 上照旧无条件跑。
-    expect(e2e.if).toContain("github.base_ref == 'master'")
-    expect(e2e.if).toContain("github.ref == 'refs/heads/master'")
+    // 全量(发版 / 每晚)无条件跑,其余看动没动过桌面(队列里那个输出总是 true)。
+    expect(e2e.if).toBe("needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' && (needs.changes.outputs.full == 'true' || needs.changes.outputs.desktop == 'true')")
+  })
+  it('desktop-e2e 分几份就跑几份:矩阵、作业名和 --shard 的分母一致(对不上就会安静地漏掉几份)', () => {
+    const e2e = jobs['desktop-e2e'] as { name?: string; strategy?: { matrix?: { shard?: number[] } }; steps?: Array<{ run?: string }> }
+    const shards = e2e.strategy?.matrix?.shard ?? []
+    expect(shards).toEqual(shards.map((_, i) => i + 1))
+    expect(shards.length).toBeGreaterThan(1)
+    expect(e2e.name).toBe(`desktop-e2e (\${{ matrix.shard }}/${shards.length})`)
+    expect(e2e.steps?.some(s => s.run === `bun x playwright test --shard=\${{ matrix.shard }}/${shards.length}`)).toBe(true)
   })
 
-  it('e2e(vitest 那条重型作业):所有 PR 都跑(含叠在别的分支上的)、master 推送也跑,直接推 dev 跳过;只改 Markdown 时跳过', () => {
+  it('e2e(起真 daemon 的那条)和沙盒:每次合并都跑,不按路径挑,只改 Markdown 时跳过', () => {
     // 2026-10-04:#197 把两条 e2e 弄红,只在 base=master 时跑 ⇒ 红了两天没人知道。
     const e2e = jobs.e2e!
     expect(e2e.needs).toBe('changes')
-    expect(e2e.if).toBe("needs.changes.outputs.code == 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.ref == 'refs/heads/master')")
+    expect(e2e.if).toBe("needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true'")
+    // 合并门里沙盒是单独的作业,全量里在三平台的 build 里跑:两边正好一边一个,不能两头都不跑。
+    expect(jobs.sandbox?.if).toBe("needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.full != 'true'")
+    expect(jobs.sandbox?.steps?.some(s => (s as { run?: string }).run === 'bun run test:sandbox')).toBe(true)
   })
 })
 
@@ -100,9 +109,9 @@ describe('ci.yml —— e2e 作业要装 Playwright chromium', () => {
 })
 
 describe('三个 workflow —— bun 版本钉死', () => {
-  it('ci.yml / desktop.yml / publish-update.yml / relay.yml 每一处 setup-bun 都是 1.3.14(2026-09-15 bun 1.4.2 把 CI 弄红;发版链此前仍是 latest,2026-09-27 一并钉住)', () => {
+  it('ci.yml / desktop.yml / publish-update.yml / relay.yml / account.yml 每一处 setup-bun 都是 1.3.14(2026-09-15 bun 1.4.2 把 CI 弄红;发版链此前仍是 latest,2026-09-27 一并钉住)', () => {
     const pins: string[] = []
-    for (const file of ['ci.yml', 'desktop.yml', 'publish-update.yml', 'relay.yml']) {
+    for (const file of ['ci.yml', 'nightly.yml', 'desktop.yml', 'publish-update.yml', 'relay.yml', 'account.yml']) {
       const wf = parse(readFileSync(join(HERE, '..', '.github', 'workflows', file), 'utf8')) as { jobs: Record<string, { steps?: Array<{ uses?: string; with?: Record<string, unknown> }> }> }
       for (const job of Object.values(wf.jobs)) {
         for (const step of job.steps ?? []) {
@@ -148,7 +157,7 @@ describe('ci.yml —— Tendhearth 账号服务作业', () => {
       '.github/workflows/ci.yml', 'scripts/task-cache-paths.ts'])
     expect(changes.outputs?.account).toBe('${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.account }}')
     expect(jobs.account).toMatchObject({
-      name: 'account · workers', needs: 'changes', 'runs-on': 'ubuntu-latest', if: "needs.changes.outputs.account == 'true'",
+      name: 'account · workers', needs: 'changes', 'runs-on': 'ubuntu-latest', if: "needs.changes.outputs.account == 'true' && needs.changes.outputs.heavy == 'true'",
     })
     expect(jobs.gate?.needs).toContain('account')
   })
@@ -207,11 +216,11 @@ describe('ci.yml —— Tendhearth 手机 app 作业', () => {
     const bun = jobs.app!.steps?.find(s => s.uses?.startsWith('oven-sh/setup-bun'))
     expect(bun?.with?.['bun-version']).toBe('1.3.14')
   })
-  it('app-native 在原生代码、协议包或 CI 定义变化时跑,且保留 Swift 与 Kotlin 两端', () => {
+  it('app-native 在原生代码或协议包变化时跑,且保留 Swift 与 Kotlin 两端', () => {
     const changes = jobs.changes!
     expect(changes.outputs?.app_native).toBe('${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.app_native }}')
     const filter = parse(changes.steps?.find(s => s.id === 'filter')?.with?.filters as string) as Record<string, string[]>
-    expect(filter.app_native).toEqual(['apps/app/native/**', 'packages/protocol/**', '.github/workflows/ci.yml'])
+    expect(filter.app_native).toEqual(['apps/app/native/**', 'packages/protocol/**'])
     const native = jobs['app-native']!
     expect(native.needs).toContain('changes')
     expect(native.if).toContain("needs.changes.outputs.app_native == 'true'")
@@ -226,14 +235,14 @@ describe('ci.yml —— Tendhearth 手机 app 作业', () => {
 describe('ci.yml —— desktop-rust(桌面壳的 Rust 单测)', () => {
   const job = jobs['desktop-rust'] as { name?: string; needs?: string; if?: string; 'runs-on'?: string
     steps?: Array<{ uses?: string; run?: string; env?: Record<string, string>; 'working-directory'?: string }> } | undefined
-  it('PR / 推送按路径跑(壳的 Rust 源码或工作流动过),队列里照规矩全跑', () => {
+  it('PR / 推送按路径跑(壳的 Rust 源码动过),队列里不等 macOS 机器', () => {
     const changes = jobs.changes!
     expect(changes.outputs?.desktop_native).toBe('${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.desktop_native }}')
     const filter = parse(changes.steps?.find(s => s.id === 'filter')?.with?.filters as string) as Record<string, string[]>
-    expect(filter.desktop_native).toEqual(['apps/desktop/src-tauri/**', '.github/workflows/ci.yml'])
+    expect(filter.desktop_native).toEqual(['apps/desktop/src-tauri/**'])
     expect(job, 'jobs.desktop-rust 不见了').toBeTruthy()
     expect(job!.needs).toBe('changes')
-    expect(job!.if).toBe("needs.changes.outputs.desktop_native == 'true'")
+    expect(job!.if).toBe("needs.changes.outputs.desktop_native == 'true' && github.event_name != 'merge_group'")
   })
   it('在 macOS 上用锁定的依赖跑 lib 测试,清掉 externalBin,结果进 gate', () => {
     expect(job!['runs-on']).toBe('macos-latest')
@@ -245,9 +254,9 @@ describe('ci.yml —— desktop-rust(桌面壳的 Rust 单测)', () => {
   })
 })
 
-// 2026-10-27:测试只增不减 + 修 bug 要有红/绿。这道闸门安静地没了(作业改成也在 push 上跑 ⇒ 读不到描述、
+// 2026-12-23:主线不许删 + 新功能要接进主线(以前是测试只增不减 + 红/绿)。这道闸门安静地没了(作业改成也在 push 上跑 ⇒ 读不到描述、
 // 浅克隆 ⇒ 找不到 merge-base、标题插进 run ⇒ 能被注入)都不会当场红,钉在这里。
-describe('ci.yml —— pr-rules(测试只增不减 + 红/绿)', () => {
+describe('ci.yml —— pr-rules(主线不许删 + 新功能要接进主线)', () => {
   const job = jobs['pr-rules'] as { needs?: string; if?: string; steps?: Array<{ uses?: string; with?: Record<string, unknown>; env?: Record<string, string>; run?: string }> } | undefined
   it('只在 PR 上跑、认 code 输出(只改 Markdown 跳过)', () => {
     expect(job, 'jobs.pr-rules 不见了').toBeTruthy()
@@ -358,10 +367,26 @@ describe('ci.yml —— 提速的边界', () => {
       expect(j.if, name).toContain("needs.changes.outputs.code == 'true'")
     }
   })
-  it('只有进 dev 的 PR 是 Linux 一个平台;队列、推送、发版 PR、叠起来的 PR 都是三平台', () => {
-    const os = String((jobs.build as { strategy?: { matrix?: { os?: unknown } } }).strategy?.matrix?.os)
-    // 只在仓库变量 MERGE_QUEUE=on 时缩:变量删掉就回到 PR 三平台(队列关掉时 ci land --direct 才走得通)。
-    expect(os).toBe(`\${{ (github.event_name == 'pull_request' && github.base_ref == 'dev' && vars.MERGE_QUEUE == 'on') && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest","macos-latest","windows-latest"]') }}`)
+  it('两档:每晚(手动触发)、进 master 的 PR、master 推送、队列关掉时的 PR 跑全量;其余是合并门', () => {
+    expect(on).toHaveProperty('workflow_dispatch')
+    expect(jobs.changes!.outputs?.full).toBe("${{ github.event_name == 'workflow_dispatch' || github.base_ref == 'master' || github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && vars.MERGE_QUEUE != 'on') }}")
+    const build = jobs.build as { strategy?: { matrix?: { os?: unknown } }; steps?: Array<{ name?: string; run?: string }> }
+    expect(build.strategy?.matrix?.os).toBe(`\${{ needs.changes.outputs.full == 'true' && fromJSON('["ubuntu-latest","macos-latest","windows-latest"]') || fromJSON('["ubuntu-latest"]') }}`)
+    expect(build.steps?.find(s => s.name === 'Run tests')?.run).toBe("bun run ${{ needs.changes.outputs.full == 'true' && 'test' || 'test:gate' }}")
+    expect(jobs.node?.if).toContain("needs.changes.outputs.full == 'true'")
+  })
+  it('进 dev 的 PR 不跑重的(队列里会完整跑一遍);发版 PR、队列关掉、自改的 PR 照跑', () => {
+    expect(jobs.changes!.outputs?.heavy).toBe("${{ github.event_name != 'pull_request' || github.base_ref == 'master' || vars.MERGE_QUEUE != 'on' || startsWith(github.head_ref, 'self/') }}")
+    for (const name of ['build', 'sandbox', 'e2e', 'desktop-e2e', 'relay', 'account', 'app']) expect(jobs[name]?.if, name).toContain("needs.changes.outputs.heavy == 'true'")
+    // node 只在全量里跑;PR 上留下的只有这几条轻的和 macOS 原生的(队列里不跑它们)。
+    const onPr = Object.entries(jobs).filter(([, j]) => !/outputs\.(heavy|full) == 'true'/.test(String(j.if))).map(([k]) => k).sort()
+    expect(onPr).toEqual(['app-native', 'changes', 'desktop-rust', 'gate', 'migrations', 'pr-rules'])
+  })
+  it('合并队列里没有一个作业要 macOS / Windows 机器(没人接单就白等半小时)', () => {
+    for (const [name, job] of Object.entries(jobs)) {
+      const os = String((job as { 'runs-on'?: unknown })['runs-on'])
+      if (/macos|windows/.test(os)) expect(job.if, name).toContain("github.event_name != 'merge_group'")
+    }
   })
   it('ci · gate 是唯一的必过检查:always 跑、needs 全部作业', () => {
     const gate = jobs.gate as { name?: string; if?: string; needs?: string[]; steps?: Array<{ run?: string; env?: Record<string, string> }> }
@@ -406,7 +431,7 @@ describe('ci.yml —— 提速的边界', () => {
     expect(queue.run).toContain('git diff --no-renames --name-only')
     expect(queue.run).toContain('[ -z "$files" ]')
     expect(queue.run).not.toContain('${{')
-    for (const [k, v] of Object.entries(jobs.changes!.outputs ?? {})) expect(v, k).toContain('steps.queue.outputs.all')
+    for (const [k, v] of Object.entries(jobs.changes!.outputs ?? {})) if (!['full', 'heavy'].includes(k)) expect(v, k).toContain('steps.queue.outputs.all')
   })
   it('唯一轻作业先核对 tree 回执,覆盖后不运行路径过滤器', () => {
     const changes = jobs.changes!
@@ -415,7 +440,7 @@ describe('ci.yml —— 提速的边界', () => {
     expect(text).toContain('actions/upload-artifact@v4')
     for (const id of ['filter', 'code']) {
       const step = changes.steps?.find(s => s.id === id) as { if?: string }
-      expect(step.if).toBe("steps.coverage.outputs.covered != 'true' && github.event_name != 'merge_group'")
+      expect(step.if).toBe("steps.coverage.outputs.covered != 'true' && github.event_name != 'merge_group' && github.event_name != 'workflow_dispatch'")
     }
     expect(text).toContain('GH_TOKEN')
   })
@@ -436,10 +461,85 @@ describe('ci.yml —— 提速的边界', () => {
   it('pull_request 不限 base:叠起来的上层 PR(base 是 claude/…)也要有 CI,一串的闸门就是它', () => {
     expect(on.pull_request?.branches).toBeUndefined()
   })
-  it('叠起来的 PR 每个 changes 输出都强制 true(paths-filter 只看得见这一层,看不见下层)', () => {
+  it('叠起来的 PR 和全量(每晚、发版 PR、master 推送)每个 changes 输出都强制 true,不按路径挑', () => {
     const stack = jobs.changes!.steps?.find(s => s.id === 'stack') as { if?: string; run?: string } | undefined
-    expect(stack?.if).toBe("github.event_name == 'pull_request' && github.base_ref != 'dev' && github.base_ref != 'master'")
+    expect(stack?.if).toBe("github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && github.base_ref != 'dev')")
     expect(stack?.run).toContain('all=true')
-    for (const [k, v] of Object.entries(jobs.changes!.outputs ?? {})) expect(v, k).toMatch(/^\$\{\{ steps\.stack\.outputs\.all \|\| /)
+    for (const [k, v] of Object.entries(jobs.changes!.outputs ?? {})) if (!['full', 'heavy'].includes(k)) expect(v, k).toMatch(/^\$\{\{ steps\.stack\.outputs\.all \|\| /)
+  })
+})
+
+// 2026-12-19:账号服务的正式部署原来只能在登录过 Cloudflare 的电脑上手敲。照中继那条进工作流,正式环境过主人审批。
+describe('account.yml —— 账号服务的部署通道', () => {
+  type Step = { name?: string; if?: string; run?: string }
+  const wf = parse(readFileSync(join(HERE, '..', '.github', 'workflows', 'account.yml'), 'utf8')) as Record<string, unknown>
+  const trigger = (wf.on ?? (wf as Record<string | number, unknown>)[true as unknown as string]) as {
+    workflow_dispatch: { inputs: Record<string, { type?: string; default?: string; options?: string[] }> }
+  }
+  const job = (wf.jobs as Record<string, { if: string; environment: string; env: Record<string, string>; steps: Step[] }>).deploy!
+  const step = (name: string) => job.steps.find(s => s.name === name)!
+
+  it('受 ACCOUNT_DEPLOY 开关控制;production 过 account-production 审批', () => {
+    expect(job.if).toContain("vars.ACCOUNT_DEPLOY == 'on'")
+    expect(job.environment).toBe("${{ github.event.inputs.target == 'production' && 'account-production' || 'account-staging' }}")
+  })
+  it('手动触发缺省是只核对的 check;dev 推送没有输入,算部署 staging', () => {
+    expect(trigger.workflow_dispatch.inputs.action).toMatchObject({ type: 'choice', default: 'check', options: ['check', 'deploy', 'rollback', 'generate-secrets'] })
+    expect(job.env.ACTION).toBe("${{ github.event.inputs.action || 'deploy' }}")
+    expect(job.env.TARGET).toBe("${{ github.event.inputs.target || 'staging' }}")
+  })
+  it('check 不改任何东西:迁移、部署只在 deploy 时跑,回滚只在 rollback 时跑', () => {
+    for (const name of ['Test before deploy', 'Migrate', 'Deploy']) expect(step(name).if).toBe("env.ACTION == 'deploy'")
+    expect(step('Rollback').if).toBe("env.ACTION == 'rollback'")
+    expect(step('Health').if).toBe("env.ACTION == 'deploy' || env.ACTION == 'rollback'")
+    expect(step('Generate missing secrets').if).toBe("env.ACTION == 'generate-secrets'")
+  })
+  it('核对 secrets 只看名字:用 secret list;写 secret 只有 generate-secrets 这一步,只写脚本生成的、缺的那几把', () => {
+    expect(step('Secret names').run).toContain('wrangler secret list')
+    const run = step('Secrets present').run!
+    const writers = job.steps.filter(s => /secret (put|bulk)/.test(s.run ?? ''))
+    expect(writers.map(s => s.name)).toEqual(['Generate missing secrets'])
+    expect(writers[0]!.run).toContain('bun scripts/account-generate-secrets.ts "$TARGET" "$SECRET_NAMES"')
+    expect(writers[0]!.run).toMatch(/trap 'rm -f "\$f"' EXIT/)
+    expect(writers[0]!.run).not.toMatch(/cat "\$f"|echo .*\$f|::set-output/)
+    for (const name of ['JWT_SIGNING_KEYS', 'EMAIL_CODE_SECRET', 'TURNSTILE_SECRET', 'GOOGLE_CLIENT_SECRET', 'APPLE_PRIVATE_KEY', 'APPLE_TOKEN_ENCRYPTION_KEY', 'RESEND_API_KEY']) expect(run).toContain(name)
+  })
+  // 2026-12-20 production 第一次部署:自定义域名刚建,GitHub 机器第一轮解析不到(curl 退出 6),
+  // `bash -e` 下 login=$(curl …) 直接把脚本带走,重试循环一轮没跑,服务好好的却报红。
+  it('Health 在 bash -e 下真跑:第一轮域名还解析不到,也要等到下一轮', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'account-health-guard-'))
+    try {
+      const bash = process.platform === 'win32'
+        ? join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe')
+        : 'bash'
+      const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-c', `
+curl() {
+  case "$*" in
+    *jwks*) if [ -f second ]; then echo '{"keys":[{}]}'; else return 6; fi ;;
+    *login*) if [ -f second ]; then printf 200; else printf 000; touch second; return 6; fi ;;
+    *) return 2 ;;
+  esac
+}
+bun() { input=$(cat); case "$input" in *keys*) echo 1 ;; *) echo 0 ;; esac; }
+sleep() { :; }
+${step('Health').run}`], { cwd: dir, encoding: 'utf8', env: { ...process.env, HOST: 'account.example.test' } })
+      expect(result.error).toBeUndefined()
+      expect(result.status, result.stdout + result.stderr).toBe(0)
+      expect(result.stdout).toContain('jwks keys=1 login=200')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('nightly.yml —— 每晚全量', () => {
+  const text = readFileSync(join(HERE, '..', '.github', 'workflows', 'nightly.yml'), 'utf8')
+  const wf = parse(text) as { on: { schedule: Array<{ cron: string }> }; permissions: Record<string, string>; jobs: Record<string, { steps: Array<{ uses?: string; with?: Record<string, unknown>; run?: string }> }> }
+  it('每天一次,对着 dev 跑,能触发 CI、能开 issue', () => {
+    expect(wf.on.schedule[0]!.cron).toMatch(/^\d+ \d+ \* \* \*$/)
+    expect(wf.permissions).toEqual({ contents: 'read', actions: 'write', issues: 'write' })
+    const steps = wf.jobs.full!.steps
+    expect(steps.find(s => s.uses?.startsWith('actions/checkout@'))?.with?.ref).toBe('dev')
+    expect(steps.some(s => s.run === 'bun scripts/nightly-full.ts')).toBe(true)
   })
 })

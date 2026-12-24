@@ -396,7 +396,10 @@ function paiHandsHtml(hands) {
     var d = hands[i], seats = Array.isArray(d.seats) ? d.seats : [], caps = Array.isArray(d.capabilities) ? d.capabilities : []
     var seatText = seats.map(function (x) { return x.provider + (x.egressTag ? "@" + x.egressTag : "") }).join("、")
     var meta = (d.online ? "在线" : d.reconnecting ? "正在重连" : "离线") + (caps.length ? " · " + caps.join("、") : "")
-    hl += '<div class="row"><span><b><i class="pai-dot' + (d.online ? " on" : d.reconnecting ? " warn" : "") + '" aria-hidden="true"></i>' + esc(d.name || d.id) + '</b><small>' + esc(meta) + '</small>' + (seatText ? '<small>席位：' + esc(seatText) + '</small>' : "") + '</span><button type="button" class="pai-btn" data-revoke-hand="' + esc(d.id) + '" data-hand-name="' + esc(d.name || d.id) + '">移除</button></div>'
+    var ownBtn = typeof d.own === "boolean"
+      ? '<button type="button" class="pai-btn" data-toggle-own="' + esc(d.id) + '" data-own-next="' + (d.own ? "0" : "1") + '" data-hand-name="' + esc(d.name || d.id) + '" aria-pressed="' + (d.own ? "true" : "false") + '">' + (d.own ? "这是我用的电脑：开" : "这是我用的电脑：关") + "</button>"
+      : ""
+    hl += '<div class="row"><span><b><i class="pai-dot' + (d.online ? " on" : d.reconnecting ? " warn" : "") + '" aria-hidden="true"></i>' + esc(d.name || d.id) + '</b><small>' + esc(meta) + '</small>' + (seatText ? '<small>席位：' + esc(seatText) + '</small>' : "") + '</span><span style="display:flex;gap:6px;flex-wrap:wrap">' + ownBtn + '<button type="button" class="pai-btn" data-revoke-hand="' + esc(d.id) + '" data-hand-name="' + esc(d.name || d.id) + '">移除</button></span></div>'
   }
   return hl || '<small style="color:var(--soft)">还没有配对的算力电脑</small>'
 }
@@ -474,6 +477,20 @@ $("pai-status").addEventListener("click", async function (e) {
   if (ok) reloadPai()
 })
 $("pai-hands").addEventListener("click", async function (e) {
+  var own = e.target.closest("button[data-toggle-own]")
+  if (own) {
+    var next = own.dataset.ownNext === "1"
+    own.disabled = true
+    var res = null
+    try { res = await sapi("/set/api/apply", { op: "set_own_computer", id: own.dataset.toggleOwn, active: next }) } catch (err) { res = null }
+    own.disabled = false
+    if (!res) { toast("没连上，稍后再试"); return }
+    if (!res.ok) { toast("没改成功：" + (res.error || "unknown")); return }
+    if (!next && res.online === false) toast("已关闭 ✓（这台电脑现在离线，本机缓存会在下次连上时清掉）")
+    else toast(next ? "已打开「这是我用的电脑」 ✓" : "已关闭「这是我用的电脑」 ✓")
+    reloadPai()
+    return
+  }
   var b = e.target.closest("button[data-revoke-hand]"); if (!b) return
   if (!confirm("移除「" + b.dataset.handName + "」？它会立刻断开，以后要用得重新配对。")) return
   if (await apply("revoke_relay_hand", { id: b.dataset.revokeHand }, "已移除 ✓")) reloadPai()

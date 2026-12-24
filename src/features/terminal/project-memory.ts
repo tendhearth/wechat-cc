@@ -3,14 +3,16 @@ import { placedPastEntryIds, renderPlacedItems } from '../../domain/place-map-pr
 import type { PlaceMapPromptReader, PlacesReader } from '../../ports/places'
 import { allowedTopicEntryIds, localTopicContext, sameTopicMachine, readableTopicMetadata } from '../../lib/topic-provenance'
 /** SessionStart memory: local evidence only, no model calls or production-state reads in the hook. */
-import { readFile, realpath, stat, readdir } from 'node:fs/promises'
+import { open, readFile, realpath, stat, readdir } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { Db } from '../../lib/db'
 import { makeThreadsStore } from '../../lib/threads-store'
 import { renderTopicsBlock, type MatchTopic } from '../../domain/topic-match'
 import { toMatchTopic } from '../../daemon/threads/recall'
+import { normalizeRemote, originUrl, parseVirtualProject } from '../../domain/remote-project'
 
-export interface ProjectIdentity { key: string; roots: string[]; names: string[] }
+/** repo:origin 归一后的地址。只用来和别的电脑上的会话对上,本机两份独立的克隆仍然各算各的。 */
+export interface ProjectIdentity { key: string; roots: string[]; names: string[]; repo?: string; remote?: boolean }
 /** One unreadable/mounted path cannot hold every project row hostage. */
 export async function boundedProjectIdentity(identify:typeof projectIdentity,path:string):Promise<ProjectIdentity|null> {
   let timer:ReturnType<typeof setTimeout>|undefined
@@ -29,10 +31,27 @@ async function smallFile(path: string): Promise<string> {
   return readFile(path, 'utf8')
 }
 
+/**
+ * 文件的开头一段。.git/config 会因为记了几百个分支长到几百 KB,origin 一般在最前面:
+ * 只读前 64 KB,读不完时丢掉最后那半行,免得把截断的地址当成真的。
+ */
+async function headOf(path: string, max = 65536): Promise<string> {
+  const file = await open(path, 'r')
+  try {
+    if (!(await file.stat()).isFile()) throw new Error('not_a_file')
+    const buf = Buffer.alloc(max + 1), { bytesRead } = await file.read(buf, 0, max + 1, 0)
+    if (bytesRead <= max) return buf.subarray(0, bytesRead).toString('utf8')
+    const text = buf.subarray(0, max).toString('utf8')
+    return text.slice(0, text.lastIndexOf('\n') + 1)
+  } finally { await file.close() }
+}
+
 /** Resolve .git/commondir, including linked worktrees. No wt-* heuristics or git subprocesses. */
 export async function projectIdentity(cwd: string): Promise<ProjectIdentity | null> {
   try {
     if (!isAbsolute(cwd)) return null
+    const elsewhere = parseVirtualProject(cwd)
+    if (elsewhere) return { key: elsewhere.repo ? `repo:${elsewhere.repo}` : cwd, roots: [cwd], names: elsewhere.repo ? [norm(elsewhere.name)] : [], remote: true, ...(elsewhere.repo ? { repo: elsewhere.repo } : {}) }
     let root = await realpath(cwd)
     for (let depth = 0; depth < 64; depth++) {
       const marker = join(root, '.git')
@@ -50,13 +69,14 @@ export async function projectIdentity(cwd: string): Promise<ProjectIdentity | nu
         common = await realpath(common)
         const roots = new Set([root])
         const names = new Set<string>()
+        let repo: string | null = null
         if (basename(common) === '.git') { roots.add(dirname(common)); names.add(basename(dirname(common))) }
         // Linked worktrees' folder names are arbitrary; only the main repository and remote name identify a project.
         if (gitDir === marker) names.add(basename(root))
         try {
-          const cfg = await smallFile(join(common, 'config'))
-          const section = cfg.match(/^\s*\[remote\s+"origin"\]\s*$([\s\S]*?)(?=^\s*\[|$(?![\s\S]))/m)?.[1]
-          const url = section?.match(/^\s*url\s*=\s*(.+?)\s*$/m)?.[1]?.replace(/^"|"$/g, '')
+          const cfg = await headOf(join(common, 'config'))
+          const url = originUrl(cfg)
+          repo = url ? normalizeRemote(url) : null
           const remote = url?.replace(/[?#].*$/, '').replace(/\/+$/, '').split(/[/:\\]/).pop()?.replace(/\.git$/, '')
           if (remote) names.add(remote)
         } catch { /* a repository name can stand alone */ }
@@ -65,7 +85,7 @@ export async function projectIdentity(cwd: string): Promise<ProjectIdentity | nu
             try { roots.add(await realpath(dirname((await smallFile(join(common, 'worktrees', w, 'gitdir'))).trim()))) } catch { /* removed worktree */ }
           }
         } catch { /* no linked worktrees */ }
-        return { key: common, roots: [...roots], names: [...names].map(norm).filter(Boolean) }
+        return { key: common, roots: [...roots], names: [...names].map(norm).filter(Boolean), ...(repo ? { repo } : {}) }
       }
       const parent = dirname(root)
       if (parent === root) break
@@ -172,13 +192,21 @@ export function makeProjectTopicResolver(db: Db, owner: string, topics: readonly
     UNION SELECT cwd,machine FROM cli_sessions WHERE COALESCE(origin_agent,'')=''
   `).all(owner).filter(r=>sameTopicMachine(r.machine,context.machine)).map(r=>r.path).filter((p):p is string=>!!p)]
   const names = new Map<string,Set<string>>()
+  // 本机的克隆和别的电脑上的同一个仓库互相认;两份本机克隆之间照旧不认。
+  const locals = new Map<string,Set<string>>()
+  const register = (identity:ProjectIdentity) => {
+    for(const name of identity.names){const key=norm(name),keys=names.get(key)??new Set<string>();keys.add(identity.key);names.set(key,keys)}
+    if(identity.repo&&!identity.remote){const keys=locals.get(identity.repo)??new Set<string>();keys.add(identity.key);locals.set(identity.repo,keys)}
+  }
+  const sameProject = (identity:ProjectIdentity):Set<string> => new Set([identity.key,
+    ...(identity.repo?(identity.remote?locals.get(identity.repo)??[]:[`repo:${identity.repo}`]):[])])
   type Evidence=History&{seedId:string}
   const byIdentity = new Map<string,Evidence[]>(), exact = new Map<string,Evidence[]>()
   const initialAllowed=allowedTopicEntryIds(db,context,rows.map(r=>r.seedId))
   const ready = (async()=>{
     await Promise.all([...new Set([...known,...rows.flatMap(pathsOf)])].map(async path=>{
       const identity=await identityOf(path)
-      if(identity)for(const name of identity.names){const key=norm(name),keys=names.get(key)??new Set<string>();keys.add(identity.key);names.set(key,keys)}
+      if(identity)register(identity)
     }))
     await Promise.all(rows.filter(r=>initialAllowed.has(r.seedId)).map(async r=>{
       const paths=pathsOf(r), ids=await Promise.all(paths.map(identityOf))
@@ -196,8 +224,10 @@ export function makeProjectTopicResolver(db: Db, owner: string, topics: readonly
     const input=resolvedInputs.get(cwd)
     if(!input)return null
     const {path,identity}=input
-    const safeIdentity=identity?{...identity,names:identity.names.filter(name=>(names.get(norm(name))?.size??1)<=1)}:null
-    const history=identity?byIdentity.get(identity.key)??[]:exact.get(path)??[]
+    const same=identity?sameProject(identity):new Set<string>()
+    const safeIdentity=identity?{...identity,names:identity.names.filter(name=>[...names.get(norm(name))??[]].every(key=>same.has(key)))}:null
+    // 另一台电脑上的证据没有本机路径可比,认定是同一个仓库以后按这一处算。
+    const history=identity?[...same].flatMap(key=>(byIdentity.get(key)??[]).map(h=>key===identity.key?h:{...h,cwd:path})):exact.get(path)??[]
     const allowed=allowedTopicEntryIds(db,context,history.map(h=>h.seedId))
     const fresh=db.query<{id:string;title:string;aliases:string},[string]>(`SELECT id,title,aliases FROM threads WHERE chat_id=? AND private=0 ${options.includeDoneHistory?'':"AND status!='done'"}`).all(owner)
     const metadata=readableTopicMetadata(db,context,fresh.map(t=>({...t,summary:''})))
@@ -211,7 +241,7 @@ export function makeProjectTopicResolver(db: Db, owner: string, topics: readonly
   return Object.assign(async(cwd:string)=>{
     await ready
     const identity=await identityOf(cwd),path=await pathOf(cwd)
-    if(identity)for(const name of identity.names){const key=norm(name),keys=names.get(key)??new Set<string>();keys.add(identity.key);names.set(key,keys)}
+    if(identity)register(identity)
     resolvedInputs.set(cwd,{path,identity})
     return current(cwd)!
   },{current})

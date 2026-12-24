@@ -10,6 +10,7 @@ const HANDS = ['家里', 'win', 'mac-mini']
 // 每一行至少几句会认的说法,加上一批不该被任何一行认的日常话。
 const CORPUS = [
   'WCCP1abcDEF123', '/hand WCCP1abcDEF123', '/配对 WCCP1 abc DEF 123',
+  '/hand own win on', '/hand own 家里 关', '把家里设为我的电脑', '取消家里的我的电脑',
   '/hands', '有哪些手', '手列表?', '看看有哪些手',
   '/bag', '/背包', '背包', '打猎背包', '猎物', '战利品', '打到了什么?',
   '/health', '/health ai',
@@ -31,7 +32,7 @@ const CORPUS = [
 describe('admin rows', () => {
   it('every row id is distinct and the table keeps today\'s order', () => {
     expect(new Set(ADMIN_ROW_IDS).size).toBe(ADMIN_ROW_IDS.length)
-    expect(ADMIN_ROW_IDS).toEqual(['hand.join', 'hands.list', 'bag', 'health', 'health.ai', 'reset', 'update', 'selfchange.status', 'selfchange.start', 'memory.show', 'memory.synthesize', 'delegate', 'cleanup', 'hearth.ingest', 'hearth.list', 'hearth.show', 'hearth.apply', 'hearth.help', 'rules.toggle', 'phone-join-allow', 'screen', 'botname'])
+    expect(ADMIN_ROW_IDS).toEqual(['hand.join', 'hand.own', 'hands.list', 'bag', 'health', 'health.ai', 'reset', 'update', 'selfchange.status', 'selfchange.start', 'memory.show', 'memory.synthesize', 'delegate', 'cleanup', 'hearth.ingest', 'hearth.list', 'hearth.show', 'hearth.apply', 'hearth.help', 'rules.toggle', 'phone-join-allow', 'screen', 'botname'])
   })
 
   // 整合者审稿:「最多一行认领」和「顺序就是优先级」不能同时成立 —— 选互斥。以前「自改 状态」要排在「自改 <需求>」前面才不被当成需求,
@@ -107,6 +108,15 @@ describe('admin commands() in the registry', () => {
     expect(await row.handle(msg('允许 pab2cd'))).toBe(true)
     expect(allow).toHaveBeenCalledWith('PAB2CD', expect.any(Function))
     expect(sent).toEqual([['owner', '已允许连接 新手机']])
+  })
+
+  it('通知主人重新申请', async () => {
+    const { cmds, sent } = make({
+      phoneJoin: { authorized: () => true, allow: async () => ({ ok: false, error: 'too_many_attempts' }) },
+    })
+    const row = cmds.find(c => c.id === 'admin.phone-join-allow')!
+    await row.handle(msg('允许 PAB2CD'))
+    expect(sent).toEqual([['owner', '核对码已输错 5 次，连接请求已作废。请在手机上重新申请。']])
   })
 
   it('截屏:主人私聊交给 screen.capture;群里拒绝且不截;App 那一轮不认;非主人的斜杠写法回「只有主人能用」', async () => {

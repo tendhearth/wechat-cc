@@ -6,14 +6,16 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export function eligible(run, receipt, tree, jobs, repo) {
-  // merge_group = 合并队列那一轮:它跑的就是快进进 dev 的那个提交,三平台全在那里。
+  // merge_group = 合并队列那一轮:它跑的就是快进进 dev 的那个提交,合并门(Linux + 端到端)全在那里。
+  // PR 那一轮按路径挑过作业,只有三平台的(队列关掉时)才算数。
+  const needed = run.event === 'merge_group' ? ['build · ubuntu-latest', 'sandbox', 'e2e']
+    : ['build · ubuntu-latest', 'build · macos-latest', 'build · windows-latest']
   return ['pull_request', 'merge_group'].includes(run.event) && run.status === 'completed' && run.conclusion === 'success'
     && receipt.version === 1 && receipt.repository === repo && receipt.run === String(run.id)
     // Re-running only failed jobs retains the original changes artifact. GitHub reruns keep GITHUB_SHA.
     && /^[1-9]\d*$/.test(receipt.attempt) && Number(receipt.attempt) <= run.run_attempt && receipt.tree === tree
     && /^[a-f0-9]{40}$/.test(tree) && /^[a-f0-9]{40}$/.test(receipt.merge)
-    && ['ubuntu-latest', 'macos-latest', 'windows-latest'].every(os =>
-      jobs.some(j => j.name === `build · ${os}` && j.conclusion === 'success'))
+    && needed.every(name => jobs.some(j => j.name === name && j.conclusion === 'success'))
 }
 
 export function main(env = process.env, execute) {
@@ -54,7 +56,7 @@ export function main(env = process.env, execute) {
   finally { rmSync(dir, { recursive: true, force: true }) }
   if (covered) {
     appendFileSync(env.GITHUB_OUTPUT, `covered=true\nrun=${covered.id}\n`)
-    appendFileSync(env.GITHUB_STEP_SUMMARY, `Tree \`${tree}\` already passed three-platform PR / merge-queue CI: ${covered.html_url}\n`)
+    appendFileSync(env.GITHUB_STEP_SUMMARY, `Tree \`${tree}\` already passed the merge gate: ${covered.html_url}\n`)
     console.log(`Already covered by PR run: ${covered.html_url}`)
   }
 }
