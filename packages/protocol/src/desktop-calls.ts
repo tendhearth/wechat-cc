@@ -69,6 +69,7 @@ export const DESKTOP_CALLS = {
     move: call('POST /v1/places/move', { body: t<{ key: string; to: number }>() }),
     hide: call('POST /v1/places/hide', { body: t<{ key: string; hidden: boolean }>() }),
     seen: call('POST /v1/places/seen', { body: t<{ key: string }>() }),
+    answer: call('POST /v1/places/answer', { body: t<{ id: number; answer: 'yes' | 'yes_rename' | 'no' | 'later' }>() }),
   },
   checkup: {
     get:call('GET /v1/checkup'),

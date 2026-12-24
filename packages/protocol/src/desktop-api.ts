@@ -3,7 +3,7 @@ import { TerminalLocationSchema, terminalLocationWire } from './terminal-locatio
 import { permissionCwdWire, permissionDisplayWire } from './permission-display'
 import { NotebookDeleteRequest, NotebookDeleteResponse, NotebookDeletionsResponse, NotebookChatReadRequest, NotebookChatReadResponse, NotebookJotRequest, NotebookJotResponse, NotebookPageResponse, NotebookUnseenResponse, NotebookSeenRequest, NotebookSeenResponse, NotebookPaperRequest, NotebookPaperResponse, NotebookStrikeRequest, NotebookStrikeResponse, NotebookWriteRequest, NotebookWriteResponse } from './notebook'
 import { RosterResponse } from './roster'
-import { RecapSettingsRequest, RecapSettingsResponse, SessionRecap, PlaceOutlineRequest, PlaceOutlineRunResponse, LabsRequest, LabsResponse, PlaceMapPinRequest, PlaceMapResponse, PlaceHideRequest, PlaceMoveRequest, PlaceSeenRequest, PlacesResponse, PlaceWriteResponse } from './places'
+import { RecapSettingsRequest, RecapSettingsResponse, SessionRecap, PlaceOutlineRequest, PlaceOutlineRunResponse, LabsRequest, LabsResponse, PlaceMapPinRequest, PlaceMapResponse, PlaceHideRequest, PlaceMoveRequest, PlaceSeenRequest, PlaceAnswerRequest, PlacesResponse, PlaceWriteResponse } from './places'
 import { OptionalReplyMetadata } from './reply-attribution'
 import {EntryRequestId} from './entry-request-id'
 import { CliProjectMemoryRequest } from './cli-project-memory'
@@ -2626,6 +2626,7 @@ export const REQUEST_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/places/move': PlaceMoveRequest,
   'POST /v1/places/hide': PlaceHideRequest,
   'POST /v1/places/seen': PlaceSeenRequest,
+  'POST /v1/places/answer': PlaceAnswerRequest,
   'POST /v1/labs': LabsRequest,
   'POST /v1/settings/recap': RecapSettingsRequest,
   'POST /v1/calendar/enabled': CalendarEnabledRequest,
@@ -2879,6 +2880,7 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/places/move': PlaceWriteResponse,
   'POST /v1/places/hide': PlaceWriteResponse,
   'POST /v1/places/seen': PlaceWriteResponse,
+  'POST /v1/places/answer': PlaceWriteResponse,
   'GET /v1/matters': MattersListResponse,
   'GET /v1/matter': MatterDetailResponse,
   'GET /v1/matter/owner-chat': MatterOwnerChatResponse,

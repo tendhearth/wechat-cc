@@ -210,3 +210,11 @@ export function undoTopicMerge(db: Db, owner: string, id: number, now: number): 
     return { ok: true, fromId: from, intoId: into, roots }
   })()
 }
+
+/** 话题改名流水(v135 topic_renames):正面那一行下面「原来叫 X」用。表还没建(旧库)就不记。 */
+export function recordRename(db: Db, topicId: string, oldTitle: string, newTitle: string, at = Date.now()): void {
+  if (!tableExists(db, 'topic_renames')) return
+  // 私人话题改名不记:以后设成公开时,「原来叫」不会把私下用过的名字露出来
+  if (db.query<{ private: number }, [string]>('SELECT private FROM threads WHERE id = ?').get(topicId)?.private !== 0) return
+  db.query('INSERT INTO topic_renames(topic_id, old_title, new_title, at) VALUES (?, ?, ?, ?)').run(topicId, oldTitle, newTitle, at)
+}

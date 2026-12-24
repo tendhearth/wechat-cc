@@ -728,6 +728,7 @@ const PHONE_API = {
   'POST /v1/standing-goal/control': z.object({ goal: StandingGoalSchema }),
   'POST /v1/standing-goal/decide': z.object({ goal: StandingGoalSchema }),
   'POST /v1/places/seen': PlaceWriteResponse,
+  'POST /v1/places/answer': PlaceWriteResponse,
   'GET /m/api/matters': z.union([z.object({ ok: z.literal(true), matters: z.array(Matter) }), PhoneErrorResponse]),
   'GET /m/api/matter/insight': z.union([
     z.object({ ok: z.literal(true), explanations: z.record(z.string(), ApprovalExplanation), progress: ProgressSummary.nullable() }),
