@@ -8,7 +8,7 @@ import { OptionalReplyMetadata } from './reply-attribution'
 import {EntryRequestId} from './entry-request-id'
 import { CliProjectMemoryRequest } from './cli-project-memory'
 import { CHECKUP_RESPONSES } from './checkup'
-import { TopicOpenRequest, TopicRenameRequest, TopicMergeRequest, TopicDeleteRequest, TopicWrongRequest } from './topic-bubbles'
+import { TopicOpenRequest, TopicRenameRequest, TopicUnmergeRequest, TopicFolderMoveRequest, TopicMergeRequest, TopicDeleteRequest, TopicWrongRequest } from './topic-bubbles'
 import { OWNER_CONVERSATION_RESPONSES } from './owner-conversation'
 import { TOPIC_BUBBLE_RESPONSES } from './topic-bubbles'
 /**
@@ -2611,6 +2611,8 @@ export const REQUEST_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/matter/relay':z.object({matter:z.string().regex(/^[a-f0-9]{8}$/),executor:z.string().min(1),brief:z.string().trim().min(1).max(20_000)}).strict(),
   'POST /v1/matter/plan':MatterPlanRequest,
   'POST /v1/memory/topics/rename': TopicRenameRequest,
+  'POST /v1/memory/topics/unmerge': TopicUnmergeRequest,
+  'POST /v1/memory/topics/folder/move': TopicFolderMoveRequest,
   'POST /v1/memory/topics/merge': TopicMergeRequest,
   'POST /v1/memory/topics/delete': TopicDeleteRequest,
   'POST /v1/memory/topics/entry/wrong': TopicWrongRequest,

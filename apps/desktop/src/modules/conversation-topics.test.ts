@@ -247,3 +247,106 @@ it('记忆页话题管理沿用改名接口',async()=>{
   ;([...document.querySelectorAll('button')].find(b=>b.textContent==='改名') as HTMLButtonElement).click();await settle()
   expect(writes).toContainEqual(['/v1/memory/topics/rename',{id:'a',title:'新名字'}])
 })
+
+describe('话题详情里改错', () => {
+  const corrected = (fail?: string) => {
+    const writes:any[]=[]; let reads=0
+    setup(async(method:string,path:string,body:any)=>{
+      if(path.includes('/subscribe/'))return new Promise(()=>{})
+      if(method==='POST'){writes.push([path,body]);if(fail&&path.endsWith('/unmerge'))throw new Error(`409 ${fail}`);return {ok:true}}
+      if(path.includes('/detail')){reads++;return {topic:topic('a'),entries:[],matters:[],messages:[],pages:{},merges:[{id:7,title:'登录改版',at:1,how:'auto'}],folders:[{root:'/w/app',name:'app'}]}}
+      return {topics:[topic('a'),topic('b')],revision:'1'}
+    })
+    return {writes,reads:()=>reads}
+  }
+  const openTopic = async () => { await settle();(document.querySelector('nav button') as HTMLButtonElement).click();await settle() }
+
+  it('「合并过的」每条一个「拆开」,点了送那次合并的号、再读一遍详情',async()=>{
+    const f=corrected(); await openTopic()
+    const row=document.querySelector('[data-topic-merge="7"]')!
+    expect(row.textContent).toContain('登录改版')
+    const before=f.reads()
+    ;(row.querySelector('button') as HTMLButtonElement).click();await settle()
+    expect(f.writes).toContainEqual(['/v1/memory/topics/unmerge',{id:7}])
+    expect(f.reads()).toBeGreaterThan(before)
+  })
+
+  it('挂着的文件夹可以挪到别的话题',async()=>{
+    const f=corrected(); await openTopic()
+    const row=document.querySelector('[data-topic-folder="/w/app"]')!
+    expect(row.textContent).toContain('app')
+    const target=row.querySelector('select') as HTMLSelectElement
+    await settle()
+    expect([...target.options].map(o=>o.value)).toEqual(['','b'])
+    target.value='b'
+    ;([...row.querySelectorAll('button')].find(b=>b.textContent==='挪过去') as HTMLButtonElement).click();await settle()
+    expect(f.writes).toContainEqual(['/v1/memory/topics/folder/move',{id:'a',root:'/w/app',to:'b'}])
+  })
+
+  it('拆不开时说为什么',async()=>{
+    corrected('later_merge'); await openTopic()
+    ;(document.querySelector('[data-topic-merge="7"] button') as HTMLButtonElement).click();await settle()
+    expect(document.querySelector('.conversation-topic-panel [role="status"]')?.textContent).toContain('后来又合过一次')
+  })
+
+  it('老的 daemon 不带这两样 ⇒ 不出这两段',async()=>{
+    setup(async(method:string,path:string)=>{
+      if(path.includes('/subscribe/'))return new Promise(()=>{})
+      if(path.includes('/detail'))return {topic:topic('a'),entries:[],matters:[],messages:[],pages:{}}
+      return {topics:[topic('a')],revision:'1'}
+    }); await openTopic()
+    expect(document.querySelector('[data-topic-merge],[data-topic-folder]')).toBeNull()
+    expect(document.querySelector('.conversation-topic-panel')!.textContent).not.toContain('合并过的')
+  })
+
+  it('并到… 和每个文件夹的挪到… 共用一次话题列表',async()=>{
+    let lists=0
+    setup(async(method:string,path:string)=>{
+      if(path.includes('/subscribe/'))return new Promise(()=>{})
+      if(path.includes('/detail'))return {topic:topic('a'),entries:[],matters:[],messages:[],pages:{},folders:[{root:'/w/app',name:'app'},{root:'/w/api',name:'api'}]}
+      if(path.includes('view=all'))lists++
+      return {topics:[topic('a'),topic('b')],revision:'1'}
+    }); await openTopic(); await settle()
+    expect(lists).toBe(1)
+    expect([...document.querySelectorAll('[data-topic-folder] select')].map(s=>(s as HTMLSelectElement).options.length)).toEqual([2,2])
+  })
+
+  it('同名的文件夹带上上一级(client/backup),分得清是哪个;合并和文件夹各是一行',async()=>{
+    setup(async(method:string,path:string)=>{
+      if(path.includes('/subscribe/'))return new Promise(()=>{})
+      if(path.includes('/detail'))return {topic:topic('a'),entries:[],matters:[],messages:[],pages:{},merges:[{id:7,title:'家里服务器',at:Date.now()-86400000,how:'auto'}],folders:[{root:'/w/client/backup',name:'backup'},{root:'/w/personal/backup',name:'backup'},{root:'/w/home-server',name:'home-server'}]}
+      return {topics:[topic('a'),topic('b')],revision:'1'}
+    }); await openTopic(); await settle()
+    expect([...document.querySelectorAll('[data-topic-folder] .topic-row-name')].map(n=>n.textContent)).toEqual(['client/backup','personal/backup','home-server'])
+    expect(document.querySelector('[data-topic-merge] .topic-row-name')?.textContent).toMatch(/^家里服务器 · /)
+    expect(document.querySelectorAll('.conversation-topic-panel .topic-row')).toHaveLength(4)
+  })
+
+  it('挪到私人话题时说为什么',async()=>{
+    setup(async(method:string,path:string)=>{
+      if(path.includes('/subscribe/'))return new Promise(()=>{})
+      if(path.endsWith('/folder/move'))throw new Error('private_topic')
+      if(method==='POST')return {ok:true}
+      if(path.includes('/detail'))return {topic:topic('a'),entries:[],matters:[],messages:[],pages:{},folders:[{root:'/w/app',name:'app'}]}
+      return {topics:[topic('a'),topic('b')],revision:'1'}
+    }); await openTopic(); await settle()
+    const row=document.querySelector('[data-topic-folder="/w/app"]')!,target=row.querySelector('select') as HTMLSelectElement
+    target.value='b'
+    ;([...row.querySelectorAll('button')].find(b=>b.textContent==='挪过去') as HTMLButtonElement).click();await settle()
+    expect(document.querySelector('.conversation-topic-panel [role="status"]')?.textContent).toContain('私人话题')
+  })
+
+  it('改完以后「管理话题」还开着,接着改下一条不用再点开',async()=>{
+    corrected(); await openTopic()
+    const manage=()=>[...document.querySelectorAll('.conversation-topic-panel details')].find(d=>d.querySelector('summary')?.textContent==='管理话题') as HTMLDetailsElement
+    manage().open=true
+    ;(document.querySelector('[data-topic-merge="7"] button') as HTMLButtonElement).click();await settle()
+    expect(manage().open).toBe(true)
+  })
+
+  it('连着拆不开两次只留一句说明',async()=>{
+    corrected('later_merge'); await openTopic()
+    for(let i=0;i<2;i++){(document.querySelector('[data-topic-merge="7"] button') as HTMLButtonElement).click();await settle()}
+    expect(document.querySelectorAll('.conversation-topic-panel [role="status"]')).toHaveLength(1)
+  })
+})

@@ -196,3 +196,79 @@ it('distinguishes accent waiting dots, smaller inkSoft running dots, and unread 
   expect.soft(mark('demo-trip')).toMatchObject({backgroundColor:color.inkSoft,width:5,height:5})
   expect.soft(mark('demo-topic-2')).toMatchObject({backgroundColor:color.inkSoft,width:10,height:1})
 })
+
+describe('话题详情里改错', () => {
+  const corrected = (unmerge: (id:number)=>Promise<void>) => {
+    const demo=makeDemoBackend(), moves:any[]=[]
+    const backend:Backend={...demo,
+      topicDetail:async p=>({...await demo.topicDetail(p),merges:[{id:7,title:'登录改版',at:Date.now()-3600_000,how:'auto' as const}],folders:[{root:'/w/app',name:'app'}]}),
+      topicUnmerge:vi.fn(unmerge),
+      topicMoveFolder:vi.fn(async(input)=>{moves.push(input)}),
+    }
+    return {backend,moves}
+  }
+  const openManage = async (backend:Backend) => {
+    host.params={id:'demo-backup'}
+    const ui=await mount(withProviders(createElement(Topic),{backend,lang:'zh-Hans'}));await flush();await flush()
+    await act(()=>ui.byId('topic-manage').click());await flush()
+    return ui
+  }
+
+  it('「合并过的」每条一个「拆开」,点了送那次合并的号',async()=>{
+    const f=corrected(async()=>{}), ui=await openManage(f.backend)
+    expect(ui.byId('topic-merge-7').textContent).toContain('登录改版')
+    await act(()=>ui.byId('topic-unmerge-7').click());await flush()
+    expect(f.backend.topicUnmerge).toHaveBeenCalledWith(7)
+  })
+
+  it('文件夹「挪到…」⇒ 选一个话题送过去',async()=>{
+    const f=corrected(async()=>{}), ui=await openManage(f.backend)
+    expect(ui.byId('topic-folder-0').textContent).toContain('app')
+    await act(()=>ui.byId('topic-folder-0').click());await flush()
+    await act(()=>ui.byId('topic-move-demo-trip').click());await flush()
+    expect(f.moves).toEqual([{id:'demo-backup',root:'/w/app',to:'demo-trip'}])
+  })
+
+  it('拆不开时说为什么',async()=>{
+    const f=corrected(async()=>{throw new BackendError('topic_later_merge')}), ui=await openManage(f.backend)
+    await act(()=>ui.byId('topic-unmerge-7').click());await flush()
+    expect(ui.container.textContent).toContain('后来又合过一次')
+  })
+
+  it('拆开以后,拆出来的话题马上能在「挪到…」里选到',async()=>{
+    const f=corrected(async()=>{}); let split=false
+    const base=f.backend.topics
+    f.backend.topicUnmerge=vi.fn(async()=>{split=true})
+    f.backend.topics=async p=>{const r=await base(p);return split?{...r,topics:[...r.topics,{...r.topics[0]!,id:'split-out',title:'登录改版'}]}:r}
+    const ui=await openManage(f.backend)
+    await act(()=>ui.byId('topic-unmerge-7').click());await flush();await flush()
+    await act(()=>ui.byId('topic-folder-0').click());await flush()
+    expect(ui.byId('topic-move-split-out')).not.toBeNull()
+  })
+
+  it.each([['topic_gone','这个话题已经不在了'],['topic_private','私人话题']])('%s ⇒ 说人话',async(code,text)=>{
+    const f=corrected(async()=>{throw new BackendError(code)}), ui=await openManage(f.backend)
+    f.backend.topicMoveFolder=vi.fn(async()=>{throw new BackendError(code)})
+    if(code==='topic_private'){await act(()=>ui.byId('topic-folder-0').click());await flush();await act(()=>ui.byId('topic-move-demo-trip').click())}
+    else await act(()=>ui.byId('topic-unmerge-7').click())
+    await flush()
+    expect(ui.container.textContent).toContain(text)
+  })
+
+  it('没有别的话题可挪 ⇒ 展开后说一句,不是空的',async()=>{
+    const f=corrected(async()=>{})
+    f.backend.topics=async()=>({topics:[],nextCursor:null,revision:'1'} as any)
+    const ui=await openManage(f.backend)
+    await act(()=>ui.byId('topic-folder-0').click());await flush()
+    expect(ui.container.textContent).toContain('没有别的话题')
+  })
+
+  it('同名文件夹带上上一级,分得清',async()=>{
+    const f=corrected(async()=>{})
+    const base=f.backend.topicDetail
+    f.backend.topicDetail=async p=>({...await base(p),folders:[{root:'/work/client/app',name:'app'},{root:'/personal/app',name:'app'}]})
+    const ui=await openManage(f.backend)
+    expect(ui.byId('topic-folder-0').textContent).toContain('client/app')
+    expect(ui.byId('topic-folder-1').textContent).toContain('personal/app')
+  })
+})

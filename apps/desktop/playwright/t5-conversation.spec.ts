@@ -201,7 +201,8 @@ test('T6: owner manages topics and marks a recalled entry wrong inside the exist
   await panel.getByRole('button',{name:'改名',exact:true}).click()
   await expect.poll(()=>writes.at(-1)).toEqual({action:'rename',body:{id:'backup',title:'家中备份'}})
   await expect(panel.getByRole('heading',{level:2})).toHaveText('家中备份')
-  await panel.getByText('管理话题',{exact:true}).click()
+  // 改名后「管理话题」保持展开，可以接着并到别的话题
+  await expect(panel.locator('details[data-topic-manage]')).toHaveAttribute('open','')
   await panel.getByRole('combobox',{name:'并到哪个话题'}).selectOption('travel')
   await panel.getByRole('button',{name:'并到…',exact:true}).click()
   await expect.poll(()=>writes.at(-1)).toEqual({action:'merge',body:{id:'backup',into:'travel'}})
