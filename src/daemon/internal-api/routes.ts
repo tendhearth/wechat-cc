@@ -1,3 +1,4 @@
+import { disabledProviders, loadAgentConfig } from '../../lib/agent-config'
 import { terminalSearchRoutes } from './routes-terminal-search'
 import { cliSetupId } from '../../lib/executor-cli-setup'
 import { cliSetupRoutes } from './routes-cli-setup'
@@ -274,7 +275,7 @@ export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRout
         ok: true,
         registered,
         ...(names ? { names } : {}),
-        unconfigured: unconfiguredHints(registered),
+        unconfigured: unconfiguredHints(registered, disabledProviders(loadAgentConfig(deps.stateDir))),
         ...(report ?? { checked_at: null, default_provider: null, results: [] }),
       } }
     },

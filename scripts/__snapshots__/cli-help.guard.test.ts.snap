@@ -2443,6 +2443,32 @@ Use wechat-cc plugin <command> --help for more information about a command.
 "
 `;
 
+exports[`cli.ts --help 快照(逐字节) > provider --help > provider off --help 1`] = `
+"Stop using a provider on this computer (chats, background evals, workbench, CLI upgrades) (provider off)
+
+USAGE provider off [OPTIONS] <PROVIDER>
+
+ARGUMENTS
+
+  PROVIDER    claude | codex | cursor | openai | gemini | agy | grok (Required)
+
+
+"
+`;
+
+exports[`cli.ts --help 快照(逐字节) > provider --help > provider on --help 1`] = `
+"Use a provider on this computer again (provider on)
+
+USAGE provider on [OPTIONS] <PROVIDER>
+
+ARGUMENTS
+
+  PROVIDER    claude | codex | cursor | openai | gemini | agy | grok (Required)
+
+
+"
+`;
+
 exports[`cli.ts --help 快照(逐字节) > provider --help > provider set --help 1`] = `
 "Switch agent provider (claude|codex|cursor|openai|gemini|agy), optionally with --model + --base-url + --unattended + --auto-start + --close-stops-daemon (provider set)
 
@@ -2480,12 +2506,14 @@ OPTIONS
 exports[`cli.ts --help 快照(逐字节) > provider --help 1`] = `
 "Agent provider config (claude / codex / cursor / openai / gemini / agy) (wechat-cc provider v1.8.19 (dev))
 
-USAGE wechat-cc provider show|set
+USAGE wechat-cc provider show|set|off|on
 
 COMMANDS
 
   show    Show selected agent provider                                                                                                                            
    set    Switch agent provider (claude|codex|cursor|openai|gemini|agy), optionally with --model + --base-url + --unattended + --auto-start + --close-stops-daemon
+   off    Stop using a provider on this computer (chats, background evals, workbench, CLI upgrades)                                                               
+    on    Use a provider on this computer again                                                                                                                   
 
 Use wechat-cc provider <command> --help for more information about a command.
 

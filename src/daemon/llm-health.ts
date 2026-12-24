@@ -73,8 +73,8 @@ export const PROVIDER_SETUP_HINTS: Record<string, string> =
   Object.fromEntries(SETUP_HINT_ORDER.map(id => [id, EXECUTOR_FACTS[id].setupHint]))
 
 /** Known providers not currently registered, each with its setup hint. */
-export function unconfiguredHints(registered: string[]): Array<{ provider: string; how: string }> {
-  const have = new Set(registered)
+export function unconfiguredHints(registered: string[], disabled: ReadonlySet<string> = new Set()): Array<{ provider: string; how: string }> {
+  const have = new Set([...registered, ...disabled])   // 这台停用的不催着配
   return Object.entries(PROVIDER_SETUP_HINTS)
     .filter(([id]) => !have.has(id))
     .map(([provider, how]) => ({ provider, how }))

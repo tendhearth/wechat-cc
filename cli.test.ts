@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { runCommand } from 'citty'
 import { cittyRoot } from './src/cli/main'
-import { computeProviderSetOutcome } from './src/cli/commands/provider'
+import { computeProviderSetOutcome, computeProviderToggle } from './src/cli/commands/provider'
 import { parseBudgetUsdFlag, parseTimeoutMsFlag } from './src/cli/flags'
 import { activeModel, type AgentConfig } from './src/lib/agent-config'
 
@@ -463,6 +463,18 @@ describe('citty migrated commands', () => {
     autoStart: true,
     closeStopsDaemon: false,
   }
+
+  it('provider off / on:停用别家、再开回来;默认那家停不了,停用的设不成默认', () => {
+    const off = computeProviderToggle('codex', false, baseConfig)
+    if (!off.ok) throw new Error(off.error)
+    expect(off.config.disabled_providers).toEqual(['codex'])
+    expect(computeProviderSetOutcome({ provider: 'codex' }, off.config, {}).ok).toBe(false)
+    expect(computeProviderToggle('claude', false, baseConfig).ok).toBe(false)
+    expect(computeProviderToggle('bogus', false, baseConfig).ok).toBe(false)
+    const on = computeProviderToggle('codex', true, off.config)
+    if (!on.ok) throw new Error(on.error)
+    expect(on.config).not.toHaveProperty('disabled_providers')
+  })
 
   it('provider set openai persists provider + openaiModel + openaiBaseUrl', () => {
     const outcome = computeProviderSetOutcome(

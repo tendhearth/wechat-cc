@@ -675,7 +675,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     // 缓存读)/ config-surface(写),和面板同一条路。
     readConfig: () => {
       const c = loadAgentConfig(stateDir)
-      return { openaiBaseUrl: c.openaiBaseUrl, openaiModel: c.openaiModel, openaiAliases: c.openaiAliases, cheapEvalProvider: c.cheapEvalProvider, trusted_providers: c.trusted_providers }
+      return { openaiBaseUrl: c.openaiBaseUrl, openaiModel: c.openaiModel, openaiAliases: c.openaiAliases, cheapEvalProvider: c.cheapEvalProvider, trusted_providers: c.trusted_providers, disabled_providers: c.disabled_providers }
     },
     setOpenaiAlias: (alias, model) => {
       const c = loadAgentConfig(stateDir)

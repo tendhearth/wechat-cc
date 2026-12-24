@@ -22,7 +22,7 @@ import type { ProviderId } from '../../domain/conversation'
 import type { PermissionMode } from '../../domain/capability-matrix'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import type { ConversationStore } from '../../ports/conversation-store'
-import { makeMtimeCachedConfigReader, modelForProvider, type AgentConfig, type AgentProviderKind } from '../../lib/agent-config'
+import { disabledProviders, makeMtimeCachedConfigReader, modelForProvider, type AgentConfig, type AgentProviderKind } from '../../lib/agent-config'
 import type { Access } from '../../lib/access'
 import type { CompanionConfig } from '../../lib/companion-config'
 import { loadAccess } from '../../lib/access'
@@ -219,7 +219,10 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
   // RFC 03 §3.6 / C7 — auth-agnostic. We do NOT pass `apiKey` to the codex
   // provider; the user's `codex login` or OPENAI_API_KEY env are honored
   // transparently by the SDK.
+  const disabled = disabledProviders(configuredAgent, defaultProviderId)
+  if ((configuredAgent.disabled_providers ?? []).includes(defaultProviderId)) deps.log('BOOT', `disabled_providers 里有默认 provider ${defaultProviderId} — 忽略这一项,它照常用`)
   const registry = createProviderRegistry({
+    disabled,
     // getter:/set cheap / 面板改了 cheap_eval_provider,下一次后台评估就换家,
     // 不用重启(mtime 缓存的读法,一次 stat)。
     cheapEvalProvider: () => readAgentConfig().cheapEvalProvider,
@@ -906,6 +909,7 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
   const refreshInstalledProvider = (input: string): Promise<boolean> => {
     let id: CliSetupId
     try { id = cliSetupId(input) } catch { return Promise.resolve(false) }
+    if (disabled.has(id)) return Promise.resolve(false)
     if (setupInFlight.has(id)) return setupInFlight.get(id)!
     const work = async () => {
       if (registry.has(id)) return true
@@ -940,7 +944,7 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
   return {
     refreshInstalledProvider,
     registry, defaultProviderId, codexBinary, codexVersionCheck,
-    providerNotes: () => ({ claude: claudeNote(), ...(codexNote ? { codex: codexNote() } : {}), ...(grokBin ? { grok: grokHomeProblem(deps.stateDir) ?? 'CC 专属 HOME 已登录；CC 工具按会话协商。' } : {}) }),
+    providerNotes: () => ({ ...(registry.has('claude') ? { claude: claudeNote() } : {}), ...(codexNote && registry.has('codex') ? { codex: codexNote() } : {}), ...(grokBin ? { grok: grokHomeProblem(deps.stateDir) ?? 'CC 专属 HOME 已登录；CC 工具按会话协商。' } : {}) }),
     providerProbes: () => probeRetrier.status(),
     stopProviderProbes: () => probeRetrier.stop(),
     reprobeProvider: (id) => probeRetrier.reprobeNow(id),

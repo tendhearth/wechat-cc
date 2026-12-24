@@ -9,7 +9,7 @@
  *  - 通知:微信发给主人 + 桌面系统通知,两路各自尽力。
  */
 import type { Lifecycle } from '../../lib/lifecycle'
-import { loadAgentConfig } from '../../lib/agent-config'
+import { disabledProviders, loadAgentConfig } from '../../lib/agent-config'
 import { CLI_SPECS } from '../../domain/cli-upgrade/specs'
 import { resolveCliUpgradeConfig } from '../../domain/cli-upgrade/config'
 import { defaultRunner, latestVersion, type CommandRunner } from '../../adapters/cli-upgrade/detect'
@@ -61,7 +61,12 @@ export interface WireCliUpgradeDeps extends IdleDeps {
 export function wireCliUpgrade(d: WireCliUpgradeDeps): { upgrader: CliUpgrader; lifecycle: Lifecycle } {
   const upgrader = makeCliUpgrader({
     specs: CLI_SPECS,
-    config: () => resolveCliUpgradeConfig(loadAgentConfig(d.stateDir).cli_auto_upgrade, !d.handOnly),
+    config: () => {
+      const agent = loadAgentConfig(d.stateDir), cfg = resolveCliUpgradeConfig(agent.cli_auto_upgrade, !d.handOnly)
+      // 这台停用的 provider 不自动升级它的 CLI(没注册,升完也自检不了)
+      const off = disabledProviders(agent)
+      return { ...cfg, cli: Object.fromEntries(Object.values(CLI_SPECS).map(s => [s.id, cfg.cli[s.id] && !off.has(s.providerId)])) as typeof cfg.cli }
+    },
     locate: (id) => {
       const cfg = loadAgentConfig(d.stateDir)
       return defaultLocate(id, { ...(cfg.cursorAgentBin ? { cursorAgentBin: cfg.cursorAgentBin } : {}), ...(cfg.agyBin ? { agyBin: cfg.agyBin } : {}) })

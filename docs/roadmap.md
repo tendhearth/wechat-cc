@@ -132,6 +132,12 @@
 | 微信号被别处重新绑定时的通知说人话(不说 session / dashboard / wechat-cc,告诉主人去 Tendhearth CC 里重新扫码) | #1079 | 随下一版桌面 |
 | 微信里剩下那批带行话的命令回复说人话:还没接上某家、主从模式、`/set`、`/health`(怎么配的命令和键名照留) | #1080 | 随下一版桌面 |
 
+## 1.8.19 之后合进 dev 的(还没发)
+
+| 做了什么 | PR | 备注 |
+|---|---|---|
+| **这台不用某一家**:`disabled_providers` / `wechat-cc provider off claude`,停用后对话、后台评估、工作台、转交、自动升级都不碰它 | #1286 | 主人 12-24:家里那台不用 Claude。那台没登录,每天报约 50 次错。见 [model-management.md](reference/model-management.md#这台不用某一家) |
+
 ## 1.8.18 之后、已随 1.8.19 发出的(2026-12-24)
 
 **desktop v1.8.19**([发版说明](releases/desktop-v1.8.19.md))已发。#1280 做发版准备,#1282 从 dev squash 合进 master,`latest.json` 已指向 1.8.19。主脑用 `self ship-to` 换到 `4b9b1d3d2`,那台接成手的 MacBook 装了发行包。发版前的三平台全量先红了两次,都是测试自己的问题:Windows 上 agy 跟随的用例写死了 Mac 路径(#1283),沙盒端口用例偶尔撞上发过的端口(#1284,没随这一版发)。

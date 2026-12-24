@@ -34,6 +34,15 @@
 - `provider_switch`(`tools-mode.ts`):换厂家,只动本对话 → `POST /v1/conversation/set-mode`(quiet)。ToolKind `mode_switch`,trusted 以上。
 - 钉模型按对话存 `conversations.mode_model`(迁移 v44,不 COALESCE),coordinator 交给 `SessionManager.acquire`。
 
+## 这台不用某一家
+
+`agent-config.json` 的 `disabled_providers`(例:`["claude"]`)。三个入口写的是同一项:命令行 `wechat-cc provider off claude` / `provider on claude`,
+让 CC 自己改(config 工具),或 `POST /v1/config/set`。**重启后台才生效**。
+
+停用以后开机不注册那一家:对话(以前切到过它的改由默认那家答)、后台评估、工作台、别家转交给它的工具都没有它,也不自动升级它的命令行、不催着去接。
+`/cc` 这类切换会回「在这台电脑上停用了」。二进制和登录都不动。默认 provider 停不了;停用的也设不成默认。
+只管这一台:终端里直接跑那家的命令行、别的电脑,都不受影响。
+
 ## 有意不做
 
 `/model` `/use` 新动词(别名只对 `/api`);别名跨 provider;面板主动拨号。(设计稿曾写「gemini 的模型在面板只读」,实现里 `geminiModel` 和别家一样可改 —— `settings-panel.ts` 白名单含它;gemini 已弃用,不再收口。)
