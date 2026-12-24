@@ -1,8 +1,8 @@
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it } from 'vitest'
 import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { commitWorktree } from '../git/worktree-workspaces'
 import { takeCheckpoint } from '../../features/workbench/checkpoints'
@@ -13,7 +13,11 @@ import { findOnPath } from '../../lib/util'
 
 const dirs: string[] = []
 const area = () => { const path = realpathSync(mkdtempSync(join(tmpdir(), 'cc-task-env-'))); dirs.push(path); return path }
-afterEach(() => dirs.splice(0).forEach(removeTempDir))
+// `bun --bun` 往 PATH 最前面放一个共用的 /tmp/bun-node-*/node,同机别的 bun 进程会重建它;
+// 正好撞上时两次认出的 node 不是同一个,运行目录就换了一份(macOS 全量红过一次)。
+const systemPath = process.env.PATH
+beforeEach(() => { process.env.PATH = (systemPath ?? '').split(delimiter).filter(dir => !/[\\/]bun-node-[^\\/]*$/.test(dir)).join(delimiter) })
+afterEach(() => { process.env.PATH = systemPath; dirs.splice(0).forEach(removeTempDir) })
 
 it('isolates task temp and Bun cache, reuses them on resume, and real child tools write inside the workspace', async () => {
   const root = area()
