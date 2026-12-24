@@ -4,22 +4,37 @@
 
 `.github/workflows/ci.yml` 在 push 到 `master` / `dev`,以及所有 PR 上跑。自改流水线推 `self/<id>` 时开一个进 `dev` 的 PR,它「CI 绿才进 dev」的闸门架在那个 PR 的 CI 上(2026-10-23 起;以前是 `self/**` 的推送单跑,两处都列会让同一提交跑两遍)。
 
-- **build · ${{ matrix.os }}** —— 仓库变量 `MERGE_QUEUE=on` 时,进 `dev` 的 PR 只跑 `ubuntu-latest`(只限这个矩阵:动了原生代码的 `app · native push vectors` 照旧在 macOS 上跑);删掉变量就回到 PR 三平台(关队列、用 `ci land --direct` 时一起关);合并队列、推送、进 `master` 的发版 PR、叠起来的 PR 跑 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台,`fail-fast: false`(一条红不该让另外两条看不见)。每平台:`bun run typecheck` → `bun run depcheck` → 编译 `cli.ts` / `docs.ts` / `setup.ts` → 编译版 sidecar smoke → `bun run test`。
-- **node · core suite** —— `npm run test:node`,同一套源码在 node 下再跑一遍。这条不是冗余:`bun:sqlite` 的 URI 打开方式、`bun:test` 的 import,在 Mac 上看着好好的,换个运行时就炸。本地复现就是 `npm run test:node`。
+- **build · ${{ matrix.os }}** —— 合并门只有 `ubuntu-latest`,全量三平台(`fail-fast: false`,一条红不该让另外两条看不见)。每平台:`bun run typecheck` → `bun run depcheck` → 编译 `cli.ts` / `docs.ts` / `setup.ts` → 编译版 sidecar smoke → 单测 → 真实形状沙盒。单测那一步,合并门跑 `bun run test:gate`(守卫 + 高风险,名单在 `scripts/gate-tests.ts`),全量跑 `bun run test`。
+- **node · core suite** —— 只在全量里跑。`npm run test:node`,同一套源码在 node 下再跑一遍:`bun:sqlite` 的 URI 打开方式、`bun:test` 的 import,在 Mac 上看着好好的,换个运行时就炸。本地复现就是 `npm run test:node`。
 - **ci · gate** —— 汇总:上面每个作业的结果不是 `success` 就得是 `skipped`,别的一律红(2026-12-14 起只认这两个词)。dev 的规则集只要求这一条(不直接要求 `build · <os>`:矩阵作业被跳过时只报一条名字没展开的检查,只改文档的 PR 会永远等着)。原来的写法是「有 `failure` 或 `cancelled` 就红」,2026-12-14 合并队列里 `build · macos-latest` 等了 15 分钟没有机器接单,矩阵报上来的结果是 `abandoned`(GitHub 文档里没有这个词),它不认识就放行了:#1223 进 `dev` 时队列里那条 macOS 构建其实没跑(之后 `dev` 推送那一轮补跑是绿的)。现在这种情形 gate 会红,PR 被队列踢出来,`ci land` 会查这一轮有没有作业没人接单。
 - **changes · paths** —— 一个只算一件事的小作业(`dorny/paths-filter`):这一推里 `apps/desktop/**` 动没动过。
 - **pr · 测试只增不减 + 红/绿** —— 只在 PR 上跑:测试变少/变松要在描述里写理由,修 bug 的 PR 描述里要有 `## 红/绿`。规矩和判法见 [verify.md](verify.md#测试只增不减)。
-- **e2e**(vitest e2e 配置)所有 PR 和 master 推送都跑,dev 的日常推送不跑。
-- **desktop-e2e**(Playwright)master / PR 照旧跑;**dev 推送里只要动过 `apps/desktop/**` 也跑**(靠上面那个 `changes` 输出)。没动桌面的推送仍然跳过。本地要先跑一遍就是 `cd apps/desktop && bun x playwright test`,注意 4176 端口别被占。
-- **desktop · rust tests**(2026-12-13 加)—— 桌面壳 `apps/desktop/src-tauri` 的 Rust 单测(`cargo test --locked --lib`,一百来条:导航守卫、整包迁移、daemon 模式、工作台代理的路由表),`macos-latest`。PR 和推送里只在壳的 Rust 源码或 `ci.yml` 动过时跑,合并队列里照规矩每次都跑。在这之前没有任何自动的地方跑它们:发版的 `desktop.yml` 只编不测,测试机的 `unit` 道跑的是 lab 里那份旧底座源码,不是当前提交。用生产配置,只用 `TAURI_CONFIG` 把 `externalBin` 清掉(sidecar 二进制这里没编);`cargo test` 是 dev 构建,不嵌前端资源。本地复现:`cd apps/desktop/src-tauri && TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo test --locked --lib`(要编 Rust,按「测试放哪台机器」别在主 Mac 上跑,放测试机)。
+- **e2e**(vitest e2e 配置,起真 daemon)每一轮都跑。
+- **desktop-e2e (n/4)**(Playwright)队列和全量总是跑,PR 上动过 `apps/desktop/**` 才跑。分 4 份并行:整套单 worker 要 18 分钟。本地要先跑一遍就是 `cd apps/desktop && bun x playwright test`,注意 4176 端口别被占。
+- **desktop · rust tests**(2026-12-13 加)—— 桌面壳 `apps/desktop/src-tauri` 的 Rust 单测(`cargo test --locked --lib`,一百来条:导航守卫、整包迁移、daemon 模式、工作台代理的路由表),`macos-latest`。PR 和推送里只在壳的 Rust 源码或 `ci.yml` 动过时跑,全量每次都跑,合并队列里不跑(不等 macOS 机器;PR 那一轮不绿进不了队列,`app · native push vectors` 同理)。在这之前没有任何自动的地方跑它们:发版的 `desktop.yml` 只编不测,测试机的 `unit` 道跑的是 lab 里那份旧底座源码,不是当前提交。用生产配置,只用 `TAURI_CONFIG` 把 `externalBin` 清掉(sidecar 二进制这里没编);`cargo test` 是 dev 构建,不嵌前端资源。本地复现:`cd apps/desktop/src-tauri && TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo test --locked --lib`(要编 Rust,按「测试放哪台机器」别在主 Mac 上跑,放测试机)。
 
-## 一次 PR CI 就算数
+## 两档:合并门和全量
 
-**合并队列三平台绿 = 合入门 = 部署门**(2026-11-27 起)。进 `dev` 的 PR 只跑 Linux(快速反馈,不要求先跟 dev 同步);`ci land` 把它排进 GitHub 合并队列,队列把「dev + 排在前面的 + 这一个」拼成一个提交,在 `merge_group` 上跑三平台和全套作业,绿了才快进进 `dev`,红了踢出来。唯一的必过检查是汇总作业 `ci · gate`。`dev` 推送先比对 `git rev-parse HEAD^{tree}` 与已成功的队列(或三平台 PR)CI 的 tree 回执;完全相同才复用,轻量作业会写明 PR run URL。回执缺失/过期、API 不可用、旧版两平台运行、tree 不同(例如分支落后 dev)都走原有完整 CI;`master` 一律照旧全跑。纯 Markdown 的路径跳过规则保留。
+2026-12-23 主人定(以前队列里三平台、每轮两万多条单测全跑):
+
+| | 什么时候 | 跑什么 |
+|---|---|---|
+| **合并门** | 进 `dev` 的 PR、合并队列、没有回执的 `dev` 推送 | 只用 Linux:类型检查、守卫 + 高风险单测、沙盒、e2e、桌面 Playwright(4 份并行)、账号 / 中继 / App |
+| **全量** | 每晚一次(`nightly.yml`)、进 `master` 的发版 PR、`master` 推送、手动 `gh workflow run ci.yml --ref dev` | 三平台全部单测、Node 那一遍、macOS 原生的,加上合并门的全部 |
+
+为什么:2026-12-14 ~ 24 队列跑了 75 轮,41 绿;24 轮红在 macOS 机器没人接单(#1268 为此排了 14 次、拖了 7 个半小时);剩下 10 轮是测试自己不稳,重排或只改测试就绿,**没有一轮红在产品问题上**。同一段时间 PR 上 8 次真问题,6 次是端到端抓的、1 次是守卫、1 次是 Rust 单测。普通单测的回归由 `bun run verify`(推送前必跑)按改动牵连挡在本机。
+
+代价:只在 Windows / macOS 上出现的问题最晚迟一天才知道(以前真有过:#1122、#1124),部署到主脑靠 `self ship` 的自检和回滚兜住。
+
+**每晚那一轮**:`scripts/nightly-full.ts` 触发、等、重跑(没人接单最多 3 次,测试红 1 次),还红就开 issue「每晚全量 CI 红了」(已经开着就加评论),绿了自动关。那个 issue 开着时先修它再发版。定时任务只认 `master` 上的 `nightly.yml`,改了它要等发版才生效;`ci.yml` 和脚本用的是 `dev` 上的。
+
+**往合并门里加单测之前先想**:它坏了端到端看不看得出来?看得出来就别加,留给每晚。
+
+进 `dev` 的 PR 不要求先跟 dev 同步;`ci land` 把它排进 GitHub 合并队列,队列把「dev + 排在前面的 + 这一个」拼成一个提交跑合并门,绿了才快进进 `dev`,红了踢出来。唯一的必过检查是汇总作业 `ci · gate`。`dev` 推送先比对 `git rev-parse HEAD^{tree}` 与已成功的队列 CI 的 tree 回执,完全相同才复用;回执缺失 / 过期、API 不可用、tree 不同都重跑合并门。只改 Markdown 的跳过。
 
 部署前不再本机 `verify --full`,除非部署的 tree 没被 CI 跑过;这时先补验证,重型测试放专用 Mac mini。部署后主动跑 `selftest phone`、`selftest chat`、`selftest workbench` 和本次新增路由的闭环。4h soak 后台跑,只有改开机/关机/重启顺序才等待它,并用 `--min-restarts 1`。
 
-`changes` 在 PR checkout 的 merge-ref 上、以及合并队列那一轮的队列提交上上传 `ci-tree-<tree>` artifact,内容包含 tree、merge SHA、repository、run ID、attempt。dev push 按完整 tree SHA 查询回执,核对来源 workflow 是 `.github/workflows/ci.yml`、event 为 PR 或 merge_group、run ID 一致、回执 attempt 不晚于当前 attempt(只 rerun failed 时保留旧回执,同 run 的 GITHUB_SHA 不变)、整轮 completed/success,且 ubuntu/macOS/Windows 三条 build 全成功。只查最近 100 份同名回执;超出范围保守全跑。复用后路径过滤器不执行,其余作业由空输出跳过,只留下 `changes` 和 `ci · gate` 快速报绿。进 dev 的 PR 只有 Linux 一条 build,它那一轮不算覆盖;dev 推送靠的是队列那一轮。已知弱点(这次之前就有):三平台 PR 回执只证明 tree 一样、三条 build 绿,按路径跳过的作业(比如 relay)不在里面。`ci triage --sha` 返回 0,打印对应 PR run。
+`changes` 在 PR checkout 的 merge-ref 上、以及合并队列那一轮的队列提交上上传 `ci-tree-<tree>` artifact,内容包含 tree、merge SHA、repository、run ID、attempt。dev push 按完整 tree SHA 查询回执,核对来源 workflow 是 `.github/workflows/ci.yml`、event 为 PR 或 merge_group、run ID 一致、回执 attempt 不晚于当前 attempt(只 rerun failed 时保留旧回执,同 run 的 GITHUB_SHA 不变)、整轮 completed/success,且队列那一轮的 `build · ubuntu-latest` 和 `e2e` 都成功(PR 的回执要三条 build 全成功,只有队列关掉时才有)。只查最近 100 份同名回执;超出范围保守全跑。复用后路径过滤器不执行,其余作业由空输出跳过,只留下 `changes` 和 `ci · gate` 快速报绿。进 dev 的 PR 只有 Linux 一条 build,它那一轮不算覆盖;dev 推送靠的是队列那一轮。已知弱点(这次之前就有):三平台 PR 回执只证明 tree 一样、三条 build 绿,按路径跳过的作业(比如 relay)不在里面。`ci triage --sha` 返回 0,打印对应 PR run。
 
 同 PR 的新运行仍取消旧运行;`ci land` 按 workflow/作业名和运行时间或 run ID 取最新检查,无 startedAt 的 cancelled 也可用 run ID 比较。`ci triage` 取同 SHA 最新运行,同一轮里有更新成功同名 job 才忽略旧 cancelled;新失败不能被旧成功掩盖。
 
@@ -40,7 +55,7 @@ PR 自己那一轮只重跑失败作业(`gh run rerun <id> --failed`),合并队�
 两样东西一起开、一起关:
 
 - **规则集** `dev: merge queue + ci · gate`(仓库 Settings › Rules):合并队列(squash、ALLGREEN、一组最多 5 个、等 1 分钟凑组、检查最多等 90 分钟)+ 必过检查只有 `ci · gate`(来源 GitHub Actions)。仓库管理员可以绕过,发版的簿记合并要直推 dev。
-- **仓库变量** `MERGE_QUEUE=on`(Settings › Variables):有它,进 dev 的 PR 才缩成只跑 Linux。
+- **仓库变量** `MERGE_QUEUE=on`(Settings › Variables):有它,进 dev 的 PR 才只跑合并门;没有它,PR 跑全量。
 
 开的顺序:先建规则集,再设变量 —— 反过来,中间那段 PR 只有 Linux、却还能不经队列合进来。关的顺序反过来:先删变量(PR 回到三平台),再停规则集,之后用 `ci land --direct`。删变量不会让开着的 PR 重跑 —— 它们手里只有 Linux 那一轮,`--direct` 等不到三平台;每个要合的 PR 先关了再开一次(或推一次)重跑 CI。自改不用改:它合之前查 base 的有效规则,有队列走队列,没有就走老办法。`ci land`(队列模式)开始前会查 dev 的有效规则里有没有合并队列,没有就停下来让你用 `--direct`,不会走成普通的自动合并。
 
