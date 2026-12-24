@@ -45,6 +45,7 @@ export function nextSources(prev: SourceMap, ops: NightlyOps, applied: readonly 
     if (got.length) out[id] = got.slice(0, SOURCES_PER_ENTRY)
   }
   for (const u of ops.update) {
+    if (!applied.some(x => x.kind === 'update' && x.id === u.id && x.text === u.text)) continue
     const got = resolve(u.src)
     if (!got.length) continue
     const merged = [...got, ...(out[u.id] ?? [])].filter((r, i, all) => all.findIndex(x => x.id === r.id) === i)

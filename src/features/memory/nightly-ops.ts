@@ -106,6 +106,8 @@ export type NightlyApplied =
     dropped: string[]
     /** `fit` 时放不下、没写进去的正文。 */
     left: string[]
+    /** 有新增 / 修改的正文没写进去(写错的或放不下的)。 */
+    lostText: boolean
   }
   | { ok: false; reason: string; chars?: number }
 
@@ -115,11 +117,19 @@ export type NightlyApplied =
  * 超长:先淡出最旧的近况(留 RECENT_KEEP_CHARS);仍超 ⇒ 'over_cap',由调用方退回去让模型合并。
  * `fit`:模型合并过还是超 ⇒ 放得下多少写多少。程序自己不删承诺和别的栏,只是新的进不来。
  */
-export function applyNightly(
-  input: MemoryDoc,
-  ops: NightlyOps,
-  o: { today: string; newId: () => string; fit?: boolean },
-): NightlyApplied {
+export function applyNightly(input: MemoryDoc, ops: NightlyOps, o: ApplyOpts): NightlyApplied {
+  const r = applyOnce(input, ops, o)
+  if (!r.ok || !r.lostText) return r
+  // 有正文没写进去:删除可能是「并进那一条」,照删就真丢了。只留原因本身站得住的删除,重算一遍。
+  const remove = ops.remove.filter(x => STANDALONE_REMOVAL.test(x.reason) && !/并|合/.test(x.reason))
+  return remove.length === ops.remove.length ? r : applyOnce(input, { ...ops, remove }, o)
+}
+
+interface ApplyOpts { today: string; newId: () => string; fit?: boolean }
+/** 和别的条目写没写成无关的删除原因(提示词里要求这么写)。 */
+const STANDALONE_REMOVAL = /办完|取消|过去|过期|没再提|不再|主人/
+
+function applyOnce(input: MemoryDoc, ops: NightlyOps, o: ApplyOpts): NightlyApplied {
   const doc = structuredClone(input)
   const index = new Map<string, { section: Section; entry: MemoryEntry }>()
   for (const s of SECTIONS) for (const e of doc.sections[s]) if (e.id) index.set(e.id, { section: s, entry: e })
@@ -133,7 +143,10 @@ export function applyNightly(
   const remove = ops.remove.filter(r => removeOnce(r.id) && known(r.id))
   const updateOnce = unique()
   const update = ops.update.filter(u => known(u.id) && textOk(u.text) && (updateOnce(u.id) || (dropped.push(`duplicate_update:${u.id}`), false)))
-  const add = ops.add.filter(a => textOk(a.text))
+  // 早就过了期限的承诺不再收进来(收了也会马上过期,还占别人的地方)
+  const pastDue = (a: { section: Section; text: string }) => { const due = a.section === '承诺' ? parseDue(a.text) : null; return !!due && daysBetween(due, o.today) > COMMITMENT_GRACE_DAYS }
+  const add = ops.add.filter(a => textOk(a.text) && !pastDue(a))
+  const badText = update.length < ops.update.length || ops.add.some(a => !a.text || a.text.length > MAX_ENTRY_CHARS)
   if (dropped.length && !confirm.length && !remove.length && !update.length && !add.length) return { ok: false, reason: dropped[0]! }
   if (remove.length > maxRemovals(index.size)) return { ok: false, reason: 'too_many_removals' }
 
@@ -185,7 +198,7 @@ export function applyNightly(
   }
   const doAdds = () => {
     for (const a of add) {
-      if (o.fit && !makeRoom(a.text.length, a.section === '近况' ? 0 : RECENT_KEEP_CHARS)) { left.push(a.text); continue }
+      if (o.fit && !makeRoom(a.text.length, a.section === '近况' ? 0 /* 新近况可以顶掉旧近况 */ : RECENT_KEEP_CHARS)) { left.push(a.text); continue }
       const id = o.newId()
       const entry: MemoryEntry = { id, text: a.text, seen: o.today }
       doc.sections[a.section].push(entry); addedNow.add(entry)
@@ -205,11 +218,12 @@ export function applyNightly(
   if (o.fit) {
     doRemoves(); doUpdates(); doExpiry(); doAdds()
     // 一条都没写进去 ⇒ 不算整理过:照旧算失败、留着告警,素材明晚再来
-    if (left.length && !applied.length) return { ok: false, reason: 'over_cap', chars: docChars(doc) }
-    return { ok: true, doc, applied, dropped, left }
+    const wrote = applied.some(a => a.kind !== 'expire')
+    if (!wrote && (left.length || docChars(doc) > MEMORY_CAP_CHARS)) return { ok: false, reason: 'over_cap', chars: docChars(doc) }
+    return { ok: true, doc, applied, dropped, left, lostText: badText || left.length > 0 }
   }
   doUpdates(); doRemoves(); doAdds(); doExpiry()
   const chars = docChars(doc)
   if (!makeRoom(0, RECENT_KEEP_CHARS)) return { ok: false, reason: 'over_cap', chars }
-  return { ok: true, doc, applied, dropped, left }
+  return { ok: true, doc, applied, dropped, left, lostText: badText }
 }

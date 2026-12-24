@@ -116,6 +116,22 @@ describe('applyNightly', () => {
     d.sections['承诺'][0]!.text = 'x'.repeat(200)
     expect(applyNightly(d, { ...none, add: [{ section: '近况', text: '在搬家' }] }, { ...opts, fit: true })).toMatchObject({ ok: false, reason: 'over_cap' })
   })
+  it('a merge whose new text is not written keeps the entry it would have removed; removals that stand on their own still happen', () => {
+    const d = emptyDoc()
+    for (const id of ['c001', 'c002', 'c003', 'c004', 'c005', 'c006', 'c007']) d.sections['承诺'].push({ id, text: id, seen: '2026-09-24' })
+    const remove = [{ id: 'c002', reason: '并进 c001' }, { id: 'c003', reason: '已经办完' }]
+    const kept = (r: ReturnType<typeof applyNightly>) => r.ok && r.doc.sections['承诺'].map(e => e.id)
+    expect(kept(applyNightly(d, { ...none, update: [{ id: 'c001', text: 'x'.repeat(201), reversal: false }], remove }, opts))).toEqual(['c001', 'c002', 'c004', 'c005', 'c006', 'c007'])
+    expect(kept(applyNightly(d, { ...none, update: [{ id: 'c001', text: '合好的', reversal: false }], remove }, opts))).toEqual(['c001', 'c004', 'c005', 'c006', 'c007'])
+  })
+  it('fit: expiry alone is not a tidy, and a long-past commitment is not taken in', () => {
+    const d = emptyDoc()
+    for (let i = 0; i < 15; i++) d.sections['关于你'].push({ id: `f${String(i).padStart(3, '0')}`, text: 'z'.repeat(200), seen: '2026-09-24' })
+    d.sections['承诺'].push({ id: 'c001', text: '回话(期限 2026-09-01)', seen: '2026-09-24' })
+    expect(applyNightly(d, { ...none, add: [{ section: '近况', text: '在搬家' }] }, { ...opts, fit: true })).toMatchObject({ ok: false, reason: 'over_cap' })
+    const r = applyNightly(doc(), { ...none, add: [{ section: '承诺', text: '旧事(期限 2026-09-01)' }] }, { ...opts, fit: true })
+    expect(r.ok && r.applied.some(a => a.kind === 'add')).toBe(false)
+  })
   it('counts days between local dates', () => {
     expect(daysBetween('2026-09-10', '2026-09-25')).toBe(15)
   })
