@@ -70,6 +70,7 @@ interface RunRow {
   headSha: string
   url: string
   createdAt: string
+  event?: string
 }
 
 interface JobRow {
@@ -113,14 +114,15 @@ function emptyReport(sha: string, runId: number | null, url: string | null, reru
 async function findRun(deps: CiTriageDeps, sha: string, wait: boolean, pushBranch?: string): Promise<RunRow | null> {
   const maxAttempts = wait ? 1 + Math.floor(RUN_APPEAR_BUDGET_MS / RUN_APPEAR_POLL_MS) : 1
   for (let attempt = 1; ; attempt++) {
+    // 每晚全量(workflow_dispatch)挂在 dev 的同一个提交上,它红不红跟「这个提交能不能合 / 部署」是两件事,不看它。
     const rows = runJson<RunRow[]>(deps, 'gh', [
       'run', 'list',
       '--commit', sha,
       ...(pushBranch ? ['--branch', pushBranch, '--event', 'push'] : []),
       '--workflow', WORKFLOW,
-      '--json', 'databaseId,status,conclusion,headSha,url,createdAt',
-      '--limit', '5',
-    ])
+      '--json', 'databaseId,status,conclusion,headSha,url,createdAt,event',
+      '--limit', '10',
+    ]).filter(r => r.event !== 'workflow_dispatch')
     if (rows.length > 0) {
       // 同一个 SHA 上可能有重跑/多次触发,取 createdAt 最新的那条。
       return [...rows].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.databaseId - a.databaseId)[0]!

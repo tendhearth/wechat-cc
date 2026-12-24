@@ -5,9 +5,17 @@ name: CI
 #   全量   —— 每晚一次(nightly.yml 用 workflow_dispatch 触发)、进 master 的发版 PR、master 推送:
 #             三平台全部单测、Node 那一遍、macOS 原生的都跑。
 # 分档只看 changes 作业的 `full` 输出。
+# 每晚那一轮带上自己的标记,nightly-full.ts 按标题认它;别的触发留空 = GitHub 的缺省标题。
+run-name: ${{ inputs.tag }}
+
 on:
   # 手动 / 每晚触发 ⇒ 全量。
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 这一轮的标题(每晚的脚本用它认出自己触发的那一轮)
+        required: false
+        type: string
   push:
     # dev 仅在 tree 有成功的队列回执时复用,否则重跑合并门。master 不复用。
     # 没有 `self/**`(2026-10-23):自改流水线推 self/<id> 时开一个进 dev 的 PR,CI 认的是 PR 那一份
@@ -73,9 +81,9 @@ jobs:
           retention-days: 30
           overwrite: true
       # 叠在别的分支上的 PR:paths-filter 只看得见这一层相对下层的改动,下层动过的桌面 / 代码它看不见。
-      # 这一层的 CI 是整串的闸门,所以全当「都动过」,每个作业都跑。手动 / 每晚触发的全量也一样。
+      # 这一层的 CI 是整串的闸门,所以全当「都动过」,每个作业都跑。全量(每晚 / 手动、发版 PR、master 推送)也一样:不按路径挑。
       - id: stack
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref != 'dev' && github.base_ref != 'master')
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && github.base_ref != 'dev')
         run: echo "all=true" >> "$GITHUB_OUTPUT"
       # 队列里:这是进 dev 之前的最后一道,不按路径挑作业,能跑的都跑;只有整组只改了 Markdown 才全跳过。
       # base_sha 经 env 传(事件内容不在 run 里插值)。

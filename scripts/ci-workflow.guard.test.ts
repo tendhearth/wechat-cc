@@ -451,9 +451,9 @@ describe('ci.yml —— 提速的边界', () => {
   it('pull_request 不限 base:叠起来的上层 PR(base 是 claude/…)也要有 CI,一串的闸门就是它', () => {
     expect(on.pull_request?.branches).toBeUndefined()
   })
-  it('叠起来的 PR 每个 changes 输出都强制 true(paths-filter 只看得见这一层,看不见下层)', () => {
+  it('叠起来的 PR 和全量(每晚、发版 PR、master 推送)每个 changes 输出都强制 true,不按路径挑', () => {
     const stack = jobs.changes!.steps?.find(s => s.id === 'stack') as { if?: string; run?: string } | undefined
-    expect(stack?.if).toBe("github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref != 'dev' && github.base_ref != 'master')")
+    expect(stack?.if).toBe("github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && github.base_ref != 'dev')")
     expect(stack?.run).toContain('all=true')
     for (const [k, v] of Object.entries(jobs.changes!.outputs ?? {})) if (k !== 'full') expect(v, k).toMatch(/^\$\{\{ steps\.stack\.outputs\.all \|\| /)
   })

@@ -169,6 +169,19 @@ describe('runCiTriage', () => {
     })
     expect((await runCiTriage(h.deps, { sha: SHA })).exitCode).toBe(0)
   })
+  it('同一个提交上每晚全量红了 ⇒ 不看它,认合入那一轮', async () => {
+    const h = harness(line => {
+      if (line.startsWith('git rev-parse')) return SHA
+      if (line.startsWith('gh run list --commit')) return JSON.stringify([
+        { ...JSON.parse(runListRow({ conclusion: 'failure' }))[0], databaseId: 999, createdAt: '2099-01-01T00:00:00Z', event: 'workflow_dispatch' },
+        { ...JSON.parse(runListRow({ conclusion: 'success' }))[0], event: 'push' },
+      ])
+      return undefined
+    })
+    const { report, exitCode } = await runCiTriage(h.deps, { sha: SHA })
+    expect(exitCode).toBe(0)
+    expect(report.runId).toBe(RUN_ID)
+  })
   it('绿:conclusion success ⇒ verdict green,退出 0,不去拉任何日志', async () => {
     const h = harness((line) => {
       if (line === `git rev-parse ${SHA}`) return `${SHA}\n`
