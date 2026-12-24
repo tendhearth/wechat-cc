@@ -1,10 +1,11 @@
 name: CI
 
-# 两档(2026-12-23 主人定,来历见 docs/maintainer/ci-and-flakes.md「两档」):
-#   合并门 —— 进 dev 的 PR、合并队列、dev 推送:只用 Linux,跑类型检查、守卫 + 高风险单测、端到端。
+# 同一个改动只在合并队列里完整查一遍(2026-12-23 主人定,来历见 docs/maintainer/ci-and-flakes.md「两档」):
+#   PR     —— 进 dev 的 PR 只跑几条轻的(规矩、迁移冻结;动了原生代码才跑 macOS 那两条),一分钟内放进队列。
+#   合并门 —— 合并队列、没有回执的 dev 推送:只用 Linux,跑类型检查、守卫 + 高风险单测、端到端。
 #   全量   —— 每晚一次(nightly.yml 用 workflow_dispatch 触发)、进 master 的发版 PR、master 推送:
 #             三平台全部单测、Node 那一遍、macOS 原生的都跑。
-# 分档只看 changes 作业的 `full` 输出。
+# 分档只看 changes 作业的 `heavy`(要不要跑重的)和 `full`(是不是全量)两个输出。
 # 每晚那一轮带上自己的标记,nightly-full.ts 按标题认它;别的触发留空 = GitHub 的缺省标题。
 run-name: ${{ inputs.tag }}
 
@@ -55,6 +56,8 @@ jobs:
     outputs:
       # 这一轮是不是全量(见文件头)。MERGE_QUEUE 不是 on(队列关掉、用 ci land --direct)时,PR 是唯一的门,也跑全量。
       full: ${{ github.event_name == 'workflow_dispatch' || github.base_ref == 'master' || github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && vars.MERGE_QUEUE != 'on') }}
+      # 重的作业跑不跑:进 dev 的 PR 不跑,留给队列那一遍。自改(self/…)没人看着,它靠 PR 这一轮的结果改到绿,照跑。
+      heavy: ${{ github.event_name != 'pull_request' || github.base_ref == 'master' || vars.MERGE_QUEUE != 'on' || startsWith(github.head_ref, 'self/') }}
       desktop: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.desktop }}
       relay: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.relay }}
       account: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.account }}
@@ -86,6 +89,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && github.base_ref != 'dev')
         run: echo "all=true" >> "$GITHUB_OUTPUT"
       # 队列里:这是进 dev 之前的最后一道,不按路径挑作业,能跑的都跑;只有整组只改了 Markdown 才全跳过。
+      # 桌面 Playwright 也不挑:它的 test-shim 直接 import src/ 里的路由、数据库和存储,只动 src/ 也能弄坏它。
       # base_sha 经 env 传(事件内容不在 run 里插值)。
       - id: queue
         if: github.event_name == 'merge_group'
@@ -121,13 +125,11 @@ jobs:
             app_native:
               - 'apps/app/native/**'
               - 'packages/protocol/**'
-              - '.github/workflows/ci.yml'
             migrations:
               - 'src/lib/db/migrations/**'
               - 'src/adapters/knowledge/migrations/**'
             desktop_native:
               - 'apps/desktop/src-tauri/**'
-              - '.github/workflows/ci.yml'
       # 只改了 Markdown(设计稿、手册、roadmap)⇒ code=false,构建和测试整块跳过。
       # 单独一步:`every` 是整个过滤器的量词,放进上面那份会把 relay 这种多条路径的过滤器变成「同时匹配」。
       # 没有测试读仓库里的 .md;以后有了,把那份文件从这里的排除里拿出来。
@@ -144,7 +146,7 @@ jobs:
   build:
     name: build · ${{ matrix.os }}
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true'
     strategy:
       # Let every platform complete so we can see which ones break at a
       # glance instead of the first failure cancelling the rest.
@@ -238,8 +240,22 @@ jobs:
         # 三个平台都跑 —— 可选子系统「开着才走」的那几行只有这样开机才走得到(#729:单测全绿、真机开机三连败)。
         # 见 src/daemon/__e2e__/README.md。Windows 上起初先不挡(continue-on-error),dev 上 e74e791e、c83dc3cb 起连续绿,
         # 2026-10-26 去掉:三个平台一样,红了整个作业红。
-        if: ${{ !cancelled() }}
+        # 合并门里单独一个作业跑(下面 sandbox),跟类型检查和单测并行。
+        if: ${{ !cancelled() && needs.changes.outputs.full == 'true' }}
         run: bun run test:sandbox
+
+  sandbox:
+    name: sandbox
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.full != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile
+      - run: bun run test:sandbox
 
   # 「换运行时的出口是真的」的证明:同一套单元测试(整个 src,只差 Bun.serve 上的 ws 服务端)
   # 在 Node 24 上跑。2026-09-16 起步时 lib + core 是 2765 过 / 38 红;适配层补齐后同日整个 src
@@ -287,15 +303,15 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: bun scripts/migration-frozen.ts
 
-  # 测试只增不减 + 修 bug 要有红/绿(2026-10-27 主人定;规矩见 docs/maintainer/verify.md,判法见 scripts/test-shrink-lib.ts)。
+  # 主线不许删 + 新功能要接进主线(2026-12-23 主人定,换掉「测试只增不减」和「红/绿」;规矩见 docs/maintainer/verify.md,判法见 scripts/test-shrink-lib.ts)。
   # 只对 PR:要读 PR 描述。比的是这个 PR 的合并提交和它跟 base 的 merge-base,所以要全量历史(同 migrations,别让 build 慢一截)。
-  # 测试变少/变松 ⇒ 描述里 `## 删掉/放松的测试` 逐个文件写理由;分支 fix/… 或标题以「修」/fix 开头 ⇒ 描述里要有 `## 红/绿`。
+  # 合并门里的测试变少/变松 ⇒ 描述里 `## 删掉/放松的测试` 逐个文件写理由;feat 的 PR 没动 src/daemon/__e2e__/ ⇒ 描述里要有 `## 主线`。
   # 标题和描述经 env 传,不在 run 里插值(不可信输入)。重跑时通过 gh api 读最新描述,失败才退回事件。
   pr-rules:
     permissions:
       contents: read
       pull-requests: read
-    name: pr · 测试只增不减 + 红/绿
+    name: pr · 主线不许删 + 新功能要接进主线
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -306,7 +322,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.14
-      - name: Tests did not shrink; bug fixes show red/green
+      - name: Gated tests did not shrink; features join a journey
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
@@ -316,7 +332,7 @@ jobs:
   relay:
     name: relay · workers
     needs: changes
-    if: needs.changes.outputs.relay == 'true'
+    if: needs.changes.outputs.relay == 'true' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -337,7 +353,7 @@ jobs:
   account:
     name: account · workers
     needs: changes
-    if: needs.changes.outputs.account == 'true'
+    if: needs.changes.outputs.account == 'true' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -356,7 +372,7 @@ jobs:
   app:
     name: app · expo
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: needs.changes.outputs.app == 'true' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -399,9 +415,9 @@ jobs:
         run: apps/app/native/android-push/test.sh
 
   e2e:
-    # 起真 daemon 的端到端,合并门的主力:每一轮都跑(2026-10-04 #197 只在 base=master 时跑,红了两天没人知道)。
+    # 起真 daemon 的端到端,合并门的主力:每次合并都跑(2026-10-04 #197 只在 base=master 时跑,红了两天没人知道)。
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -422,7 +438,7 @@ jobs:
   # 2026-12-13 之前没有任何自动的地方跑它们:Rust 只在发版的 desktop.yml 里编(tauri build,不跑测试),
   # 测试机的 `unit` 道跑的是 lab 里那份 2026-11-06 的底座源码,不是当前提交。
   #
-  # PR 和推送上按路径跑(壳的 Rust 源码或这份工作流动过);队列里不跑(同 app-native:PR 那一轮不绿进不了队列)。
+  # PR 和推送上按路径跑(壳的 Rust 源码动过);队列里不跑(同 app-native:PR 那一轮不绿进不了队列)。
   # 代价不大:2026-12-13 在一台 M 系列 mini 上从空的 target 目录编完加跑完是 42 秒(依赖已在本地),这里有缓存。
   #
   # 用生产配置,只把 externalBin 清掉 —— sidecar 二进制这里没编,tauri-build 找不到会直接失败。
@@ -455,15 +471,15 @@ jobs:
     # CSP, attachment path-guard. The spec fixture spawns its own DRY_RUN
     # test-shim on :4174, and playwright.config.ts defaults CSP injection on,
     # so this runs headless with no extra wiring beyond a chromium install.
-    # PR 上动过 apps/desktop/** 才跑,队列和全量总是跑。
-    # 分 4 份并行:整套单 worker 要 18 分钟(每份一台机器、各自起 shim,端口不会撞)。
-    name: desktop-e2e (${{ matrix.shard }}/4)
+    # 队列和全量总是跑;没有回执的 dev 推送按路径。
+    # 分 8 份并行:整套单 worker 要 18 分钟(每份一台机器、各自起 shim,端口不会撞)。
+    name: desktop-e2e (${{ matrix.shard }}/8)
     needs: changes
-    if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.full == 'true' || needs.changes.outputs.desktop == 'true')
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' && (needs.changes.outputs.full == 'true' || needs.changes.outputs.desktop == 'true')
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -476,7 +492,7 @@ jobs:
         run: bun x playwright install --with-deps chromium
       - name: Desktop e2e (Playwright)
         working-directory: apps/desktop
-        run: bun x playwright test --shard=${{ matrix.shard }}/4
+        run: bun x playwright test --shard=${{ matrix.shard }}/8
 
   # 唯一的必过检查(dev 的规则集只要求这一条):上面每个作业不是 success 就得是 skipped,别的一律红。
   # 只认这两个词,不是「挡住 failure / cancelled」:2026-12-14 合并队列里 macOS 的机器 15 分钟没人接单,
@@ -485,7 +501,7 @@ jobs:
   gate:
     name: ci · gate
     if: always()
-    needs: [changes, build, node, migrations, pr-rules, relay, account, app, app-native, e2e, desktop-e2e, desktop-rust]
+    needs: [changes, build, sandbox, node, migrations, pr-rules, relay, account, app, app-native, e2e, desktop-e2e, desktop-rust]
     runs-on: ubuntu-latest
     steps:
       - name: Every needed job passed or was skipped

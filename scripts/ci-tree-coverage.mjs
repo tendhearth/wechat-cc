@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 export function eligible(run, receipt, tree, jobs, repo) {
   // merge_group = 合并队列那一轮:它跑的就是快进进 dev 的那个提交,合并门(Linux + 端到端)全在那里。
   // PR 那一轮按路径挑过作业,只有三平台的(队列关掉时)才算数。
-  const needed = run.event === 'merge_group' ? ['build · ubuntu-latest', 'e2e']
+  const needed = run.event === 'merge_group' ? ['build · ubuntu-latest', 'sandbox', 'e2e']
     : ['build · ubuntu-latest', 'build · macos-latest', 'build · windows-latest']
   return ['pull_request', 'merge_group'].includes(run.event) && run.status === 'completed' && run.conclusion === 'success'
     && receipt.version === 1 && receipt.repository === repo && receipt.run === String(run.id)

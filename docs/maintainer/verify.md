@@ -14,7 +14,7 @@ wechat-cc ci triage --wait --rerun
 
 退出码 0 绿 / 1 真红(`unknown` 也算)/ 2 这个 SHA 上没有运行、`gh` 出错、或开关写错了 / 3 是 `src/cli/ci-flakes.json` 里登记过的 flake。给了 `--rerun` 的话已知 flake 会自动重跑一次,**第二次仍红一律改判真红**。细则、退出码全表、怎么往登记表里加一条,见 [ci-and-flakes.md](ci-and-flakes.md)。
 
-## 测试只增不减
+## 主线不许删,新功能要接进主线
 
 `bun run verify` 显式排除工作区各层的 `.cc-tasks/` 和 `node_modules/.cache/cc-tasks/`，不依赖 gitignore；Vitest、TypeScript、依赖检查、守卫及测试缩水检查使用同一排除边界。正式测试搬进缓存仍算删除，不能靠缓存目录藏掉测试。
 
@@ -24,33 +24,25 @@ POSIX 清理会记录每次有效进程表读取（包括信号前的身份复�
 
 这仍是普通测试进程的协作式清理：主动清空环境且在两次快照间被收养的后代没有可验证的归属，无法跨 Linux/macOS 无条件保证整棵树消失；这种未观察到的 PID 也无法准确列出。Linux subreaper 需要额外常驻监督者，macOS 没有同等接口，本脚本不引入原生 helper，也不退回进程组群杀。超时输出会说明这个范围；已识别但仍活着的进程逐个打印 `residual PID …; cleanup unconfirmed`，读表、身份核验失败或强制关闭管道也明确报告，最终始终非零退出。现有普通后代、另起进程组和被收养后代的回归继续断言真正死亡，不以报告替代。
 
-AI 写代码有两个老毛病(Kent Beck 说过):为了变绿把测试删掉、跳过、改松;事后补一条「没有修复也会过」的测试。前一个在 diff 里看得见,只是评审时没人去数 —— 所以让机器数(2026-10-27 主人定)。
+2026-12-23 主人定,换掉「测试只增不减」和「修 bug 要有红/绿」:AI 一次写对一处基本没问题,怕的是**漏接**和**改坏别处**。单测查不出这两样,走完整条路的端到端才行。
 
-`scripts/test-shrink-check.ts` 比 PR 头和它跟 base 的 merge-base,逐个测试文件看(判法写在 `scripts/test-shrink-lib.ts` 开头):
+- **主线**(`src/daemon/__e2e__/journeys.e2e.test.ts`):从真的桌面页面点进去,经真 daemon,再从微信、桌面、手机另一头看结果。不许删;改了行为就改对应的那一步。
+- **新功能要接进某条主线**:加一步,或者另起一条。feat 的 PR 没动 `src/daemon/__e2e__/` 的,在描述里写一节 `## 主线`:哪条主线已经走到它,或者为什么不用。
+- **合并门里跑的测试**(端到端、桌面 Playwright、守卫、`scripts/gate-tests.ts` 里的高风险单测)删了、跳过了、放松了,在描述里写 `## 删掉/放松的测试`,逐个文件给理由。
+- **别的单测随便删改,也不要求补。** 它们每晚跑一次,红了再看是修还是删。修 bug 时想证明修对了,撤掉修复看测试红、带上看测试绿,仍是最省事的办法,只是不再强制。
+
+`scripts/test-shrink-check.ts` 比 PR 头和它跟 base 的 merge-base,逐个合并门里的测试文件看(判法写在 `scripts/test-shrink-lib.ts` 开头):
 
 - 用例少了(按标题配对,**跨文件**配:搬家、拆文件、git 认出或没认出的改名都不算;只改标题的在同一文件里按顺序配上);
 - 配上的用例 expect 少了(含 `expect.soft` / `expect.poll` / `assert.*`),或精确断言(`toBe` / `toEqual` / `toHaveLength` / 快照 …)少了 —— `toBe(3)` 改成 `toBeDefined()` 就是这一条;
 - `skip` / `skipIf` / `runIf` / `todo` / `fails` 变多;任何地方新出现 `.only`;
 - `.snap` 少了条目;`vitest*.config.*` 的 `exclude` 多了项(Windows 排除清单就是这么长出来的)。
 
-报了不等于错:功能删了、测试跟着删是正常的。规矩是**说出来**:PR 描述里写一节 `## 删掉/放松的测试`,每个被点名的文件一行(全路径或文件名)加理由,CI 才放行。只看 TS / JS 测试和快照;Rust / Swift / Kotlin 不管,`it.each` 表格少几行也看不出来 —— 这些靠评审。把断言挪进 helper 会被当成 expect 变少,写一句理由即可。
+报了不等于错:功能删了、测试跟着删是正常的。规矩是**说出来**:描述里写一节 `## 删掉/放松的测试`,每个被点名的文件一行(全路径或文件名)加理由,CI 才放行。只看 TS / JS 测试和快照;Rust / Swift / Kotlin 不管,`it.each` 表格少几行也看不出来 —— 这些靠评审。把断言挪进 helper 会被当成 expect 变少,写一句理由即可。
 
 本机先看一眼:`bun scripts/test-shrink-check.ts`(只报告、退出 0;`--base <ref>` 换基线)。整合者按某个 PR 判、跟 CI 同一个结论:`bun scripts/test-shrink-check.ts --pr <N>`。
 
-## 红/绿
-
-**修 bug 的 PR,描述里要有 `## 红/绿`**:贴出那条命令,证明新加/改过的测试在**撤掉修复时红、带上修复时绿**。只「带上修复时绿」证明不了测试抓得住这个 bug。做法:
-
-```bash
-git stash push -- <被修的源文件>        # 或 git checkout origin/dev -- <源文件>,只撤修复、留着测试
-bun x vitest run <测试文件>            # 红:贴失败的那一行
-git stash pop
-bun x vitest run <测试文件>            # 绿
-```
-
-写不了测试的修复(纯配置、只有真机能复现)也写这一节,说为什么、怎么验的。CI 怎么认「修 bug」:分支以 `fix/` 开头,或标题以 `fix` / 「修」开头(「修改」「修订」不算;自改的标题是「自改 #…」,不在内)。
-
-两条都在 `ci.yml` 的 **pr · 测试只增不减 + 红/绿** 作业里查,只在 PR 上跑、只改 Markdown 时跳过。它读的是触发那一刻的 PR 描述:红了改完描述,**重跑作业没用**,推一次或 `gh pr close <N> && gh pr reopen <N>`。自改流水线的 PR 也查:自改删了测试就停在 CI 红,交给人看。dev → master 的发版 PR 不查 —— 它的 diff 是两次发版之间 dev 的累计,里面每个 PR 进 dev 时都查过(1.7.8 那次累计报了 102 个文件);别的分支直接开进 master 照查。
+这两条在 `ci.yml` 的 **pr · 主线不许删 + 新功能要接进主线** 作业里查,只在 PR 上跑、只改 Markdown 时跳过。它读当前的 PR 描述:红了改完描述,重跑作业就行。自改流水线的 PR 也查:自改删了主线就停在 CI 红,交给人看。dev → master 的发版 PR 不查 —— 里面每个 PR 进 dev 时都查过;别的分支直接开进 master 照查。
 
 ## 跨模块的行为至少一条走真实接线(沙盒)的测试
 
@@ -65,8 +57,8 @@ bun x vitest run <测试文件>            # 绿
 这条由 `scripts/mock-internal.guard.test.ts` 按文件数(判法在 `scripts/mock-internal-lib.ts`):`vi.mock` / `vi.doMock` / `mock.module`
 的目标解析进仓库自己的模块就算一处;node 内置、npm 包、`src/adapters/**`、`src/test-support/**` 和 `BOUNDARY_FILES` 里写了理由的几个真边界放行。
 没登记的文件出现内部 mock 就红,登记过的只许降。清一处的换法三选一:用真模块;经参数 / 端口注入假实现;
-或者把要测的行为搬进沙盒 / `__e2e__/` 的场景。只验「mock 被这样调了」的测试,沙盒或 e2e 已经覆盖那个行为的,直接删,
-在 PR 描述的 `## 删掉/放松的测试` 里逐个列出。清完把守卫里 `BASELINE` 的数字调下来(降到 0 的行删掉)—— 少了不调,守卫也红。
+或者把要测的行为搬进沙盒 / `__e2e__/` 的场景。只验「mock 被这样调了」的测试,沙盒或 e2e 已经覆盖那个行为的,直接删。
+清完把守卫里 `BASELINE` 的数字调下来(降到 0 的行删掉)—— 少了不调,守卫也红。
 
 ## 推之前跑过 verify,由机器查
 

@@ -62,7 +62,7 @@ const ciLandCmd = defineCommand({
   meta: { name: 'land', description: '把一个 PR(或叠起来的一串)合进 dev:等 PR 的 CI,绿了经合并队列合(队列里跑三平台);叠起来的从下往上 rebase 再进队列(在整合者自己的 detached worktree 里跑)' },
   args: {
     pr: { type: 'positional', required: true, description: '最上面那个 PR 的编号' },
-    'min-checks': { type: 'string', description: '非 skipped 的检查至少几条才算 CI 真跑了(缺省 5;只改文档的串给 1)' },
+    'min-checks': { type: 'string', description: '非 skipped 的检查至少几条才算 CI 真跑了(缺省 2)' },
     'timeout-min': { type: 'string', description: '等 CI 的总上限,分钟(缺省 120)' },
     'requeue-unclaimed': { type: 'string', valueHint: 'n', description: '作业没人接单、一步没跑就被取消时,只重跑 PR 失败作业或重新排队(整串缺省最多 3 次,0 关闭)' },
     'dry-run': { type: 'boolean', description: '只认出这一串、打印计划,不动任何东西' },
