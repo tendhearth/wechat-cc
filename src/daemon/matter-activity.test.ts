@@ -82,6 +82,13 @@ describe('makeMatterActivity', () => {
     expect(() => wireMatterActivity({ note, dispose }, undefined)()).not.toThrow()
     expect(() => wireMatterActivity(null, { onChange: () => off })()).not.toThrow()
   })
+  it('终端会话按它自己的时间:别的电脑补送来几天前的,不盖成现在', () => {
+    let cb: ((id: string) => void) | null = null
+    const note = vi.fn()
+    wireMatterActivity({ note, dispose: vi.fn() }, { onChange: f => { cb = f; return () => {} } }, id => id === 'terminal-1')
+    cb!('terminal-1'); cb!('task-1')
+    expect(note.mock.calls).toEqual([['task-1']])
+  })
   it('ensureChatAndNote:原样返回 ensureChat 的结果并记一笔;activity 为 null 也能用', () => {
     const note = vi.fn()
     const f = ensureChatAndNote(c => ({ id: 'deadbeef', c }), { note })

@@ -67,8 +67,10 @@ export function makeMatterActivity(d: {
 export function wireMatterActivity(
   activity: MatterActivity | null,
   changes: { onChange(cb: (taskId: string) => void): () => void } | undefined,
+  /** 终端会话的时间由它自己的记录写(可能是几天前的,另一台电脑刚补送来),不能盖成现在。 */
+  ownTime: (id: string) => boolean = () => false,
 ): () => void {
-  const off = activity && changes ? changes.onChange(id => activity.note(id)) : null
+  const off = activity && changes ? changes.onChange(id => { if (!ownTime(id)) activity.note(id) }) : null
   let stopped = false
   return () => {
     if (stopped) return
