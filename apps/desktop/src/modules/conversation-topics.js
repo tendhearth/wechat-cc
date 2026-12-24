@@ -303,5 +303,5 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
   }
   root.addEventListener('keydown',escape)
   void refresh().then(()=>{if(supported!==false)void subscribe()})
-  return {close,refresh,destroy() { alive = false; topics=[];detail=null;pendingOpen=null;panel.hidden=true; syncPanel(); visibility.disconnect(); narrow.removeEventListener('change',syncPanel); ticket++; listTicket++; clearTimeout(timer); root.removeEventListener('keydown',escape); row.remove(); panel.remove(); heading.remove() }}
+  return {close,refresh,open,destroy() { alive = false; topics=[];detail=null;pendingOpen=null;panel.hidden=true; syncPanel(); visibility.disconnect(); narrow.removeEventListener('change',syncPanel); ticket++; listTicket++; clearTimeout(timer); root.removeEventListener('keydown',escape); row.remove(); panel.remove(); heading.remove() }}
 }

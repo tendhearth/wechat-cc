@@ -18,6 +18,7 @@ import { gatherRoster, type RosterGathered, type RosterReaderDeps } from './read
 import type { PlacesStore } from '../../adapters/store/places-store'
 import { makePlaceMerges, type PlaceMerges, type PlaceMergeT } from '../../adapters/store/place-merges'
 import { makeFolderTopics, TOPIC_ROOT, topicRoot, type FolderTopics } from '../../adapters/store/folder-topics'
+import type { FolderlessTopicT } from '../../adapters/store/folderless-topics'
 import { existsSync } from 'node:fs'
 import type { PlacesReader } from '../../ports/places'
 import { makePlaceOutlines, type PlaceOutlineDeps } from './place-outline'
@@ -50,6 +51,8 @@ export interface PlacesReaderDeps {
   folderTopics?: Pick<FolderTopics, 'list'>
   /** 3c:拿不准的归属挂到行上问一下、「原来叫」灰字;回答也走这里。 */
   asks?: PlaceAsksDeps
+  /** 没有文件夹、最近 30 天有动静的公开话题(设计稿 2026-12-20 §5 末条):也成一行,点开是话题详情。 */
+  folderless?: () => FolderlessTopicT[]
 }
 
 
@@ -124,7 +127,17 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
     // 先认出真实的项目根(临时目录对回项目、本机克隆对回仓库),最后再换成合并后的根、话题行
     const settle = (r: string | null) => toTopic(aliased(r))
     // 存着的话题行,话题已经没有公开挂账(设成私人、撤销了)⇒ 不上正面,不露缓存的话题名
-    const saved = deps.store.list().filter(row => !row.root.startsWith(TOPIC_ROOT) || titles.has(row.root))
+    const folderless = new Map((deps.folderless?.() ?? []).filter(t => !titles.has(topicRoot(t.id))).map(t => [topicRoot(t.id), t]))
+    for (const [r, t] of folderless) titles.set(r, t.title)
+    const all = deps.store.list()
+    const stored = all.filter(row => !row.root.startsWith(TOPIC_ROOT) || titles.has(row.root))
+    // 没存过的话题行排在最后(和新文件夹一样),之后主人能挪、能收起
+    const storedRoots = new Set(stored.map(r => r.root))
+    // 位置按全部存着的行算:暂时不露的旧话题行也占着位置,回来时不和新行撞
+    let last = all.reduce((max, r) => Math.max(max, r.position + 1), 0)
+    const topicRows = [...folderless.values()].filter(t => !storedRoots.has(topicRoot(t.id)))
+      .map(t => ({ key: placeKey(topicRoot(t.id)), root: topicRoot(t.id), name: t.title, position: last++, hidden: false }))
+    const saved = [...stored, ...topicRows]
     const raw = new Map(items.map(item => [item.key, root(pathOf(item))]))
     const sessionOf = (item: RosterItemT) => item.terminal && g.sessions.get(item.terminal.sessionId)
     // Claude Code 临时目录的名字编码了原项目,只对回已经认出的项目根。
@@ -154,6 +167,16 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
     // 存着的话题行名字可能还是并进来时的文件夹名;话题改名以后也跟着变
     const titleByKey = new Map([...titles].map(([r, title]) => [placeKey(r), title]))
     for (const place of result.places) { const title = titleByKey.get(place.key); if (title) place.name = title }
+    // 没有文件夹的话题行:一句用最近一条记忆,时间用最近动静,筛说话用挂着的对话;点开走话题详情
+    const folderlessByKey = new Map([...folderless].map(([r, t]) => [placeKey(r), t]))
+    for (const place of result.places) {
+      const t = folderlessByKey.get(place.key)
+      if (!t) continue
+      place.opensTopic = t.id
+      if (place.line == null && t.line) place.line = t.line
+      place.updatedAt = Math.max(place.updatedAt ?? 0, t.activeAt)
+      if (!place.matterIds.length) place.matterIds = t.matterIds
+    }
     if (includeSessions) {
       type Tab = NonNullable<PlaceT['sessions']>[number] & { createdAt: number }
       const sessionsByPlace = new Map<string, Tab[]>()
@@ -188,7 +211,7 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
           })
       }
     }
-    return { ...result, added: hasHistory ? shared : result.added, records: [...saved, ...shared, ...result.added], saved, now, items,
+    return { ...result, added: [...topicRows, ...(hasHistory ? shared : result.added)], records: [...saved, ...shared, ...result.added], saved, now, items,
       waitingSources: g, rootOf: (path: string | null) => settle(resolved(root(path))) }
   }
 

@@ -85,6 +85,8 @@ export const Place = z.object({
   question: PlaceQuestion.optional(),
   /** 3c:话题 30 天内改过名 ⇒ 原来的名字(正面那一行下面灰字「原来叫 X」)。 */
   formerly: z.string().optional(),
+  /** 没有文件夹的话题那一行:点开走这个话题的详情(老客户端照旧筛说话)。 */
+  opensTopic: z.string().optional(),
   sessions: z.array(z.object({
     sessionId: z.string(),
     matterId: z.string().optional(),
