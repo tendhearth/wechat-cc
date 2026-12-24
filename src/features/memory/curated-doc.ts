@@ -71,10 +71,12 @@ export function renderForPrompt(doc: MemoryDoc): string {
   return parts.join('\n')
 }
 
+export function sectionChars(doc: MemoryDoc, s: Section): number {
+  return doc.sections[s].reduce((n, e) => n + e.text.length, 0)
+}
+
 export function docChars(doc: MemoryDoc): number {
-  let n = 0
-  for (const s of SECTIONS) for (const e of doc.sections[s]) n += e.text.length
-  return n
+  return SECTIONS.reduce((n, s) => n + sectionChars(doc, s), 0)
 }
 
 export function parseDue(text: string): string | null {

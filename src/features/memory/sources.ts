@@ -32,17 +32,20 @@ export function writeSources(root: string, map: SourceMap): void {
   writeFileAtomic(p, JSON.stringify(map, null, 1) + '\n')
 }
 
-/** 这一晚的改动 → 新的出处表。add 的 id 按 ops.add 的顺序对上 applied 里的 add。 */
+/** 这一晚的改动 → 新的出处表。add 按栏 + 正文对上 applied 里的那一条:写错的、放不下的不在 applied 里,按顺序对会错位。 */
 export function nextSources(prev: SourceMap, ops: NightlyOps, applied: readonly AppliedOp[], refs: Record<string, SourceRef>): SourceMap {
   const out: SourceMap = { ...prev }
   const resolve = (tokens: readonly string[] | undefined) => (tokens ?? []).map(t => refs[t]).filter((r): r is SourceRef => !!r)
   const added = applied.filter(a => a.kind === 'add')
-  ops.add.forEach((a, i) => {
-    const id = added[i]?.id
+  for (const a of ops.add) {
+    const at = added.findIndex(x => x.section === a.section && x.text === a.text)
+    if (at < 0) continue
+    const [{ id }] = added.splice(at, 1) as [AppliedOp]
     const got = resolve(a.src)
-    if (id && got.length) out[id] = got.slice(0, SOURCES_PER_ENTRY)
-  })
+    if (got.length) out[id] = got.slice(0, SOURCES_PER_ENTRY)
+  }
   for (const u of ops.update) {
+    if (!applied.some(x => x.kind === 'update' && x.id === u.id && x.text === u.text)) continue
     const got = resolve(u.src)
     if (!got.length) continue
     const merged = [...got, ...(out[u.id] ?? [])].filter((r, i, all) => all.findIndex(x => x.id === r.id) === i)

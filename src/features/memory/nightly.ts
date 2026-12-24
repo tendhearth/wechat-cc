@@ -15,8 +15,8 @@ import { isNetworkUnprotectedError } from '../../lib/network-gate'
 import { isConnectFailure } from '../../lib/net-errors'
 import { providerErrorCodeOf } from '../../lib/provider-error-code'
 import type { MemoryWriter } from './memory-export'
-import { MEMORY_FILENAME, assignMissingIds, parseMemoryDoc, serializeMemoryDoc } from './curated-doc'
-import { applyNightly, parseOps, type NightlyOps } from './nightly-ops'
+import { MEMORY_CAP_CHARS, MEMORY_FILENAME, SECTIONS, assignMissingIds, docChars, parseDue, parseMemoryDoc, sectionChars, serializeMemoryDoc, type MemoryDoc } from './curated-doc'
+import { applyNightly, MAX_ENTRY_CHARS, maxRemovals, parseOps, type NightlyOps } from './nightly-ops'
 import { composeNotice, noticeItems, type NightlyRunResult } from './nightly-notify'
 import { isDue, localParts } from './nightly-schedule'
 import { TODAY_DRAFT_FILENAME, consumeDraft } from './today-draft'
@@ -210,7 +210,58 @@ export async function gatherMaterial(root: string, sources: NightlySources, sinc
   return { text: out.join('\n\n'), truncated, refs }
 }
 
-export function buildNightlyPrompt(a: { today: string; current: string; material: string }): string {
+/** 剩下不到这么多字,就在提示词里要求先腾地方。 */
+const TIGHT_ROOM_CHARS = 500
+
+/** 每条是哪天第一次记下的(memory-log.jsonl 里的 add)。条目尾注的日期每晚都被刷新,看不出哪条是旧事。 */
+export function recordedDays(logText: string): Map<string, string> {
+  const days = new Map<string, string>()
+  for (const line of logText.split('\n')) {
+    if (!line.trim()) continue
+    try {
+      const e = JSON.parse(line) as { at?: unknown; ops?: Array<{ kind?: unknown; id?: unknown }> }
+      if (typeof e.at !== 'string' || !Array.isArray(e.ops)) continue
+      for (const o of e.ops) if (o.kind === 'add' && typeof o.id === 'string' && !days.has(o.id)) days.set(o.id, e.at.slice(0, 10))
+    } catch { /* 写到一半的行 */ }
+  }
+  return days
+}
+
+/**
+ * 给模型看的「还剩多少地方」。模型自己数不出字数:12-10 起两周有 9 晚因为超长整晚作废,它一次都不知道。
+ * 快满时再给出没期限的承诺各是哪天记下的,并说清先腾哪里。
+ */
+export function describeRoom(doc: MemoryDoc, recorded: ReadonlyMap<string, string>): string {
+  const used = docChars(doc), room = MEMORY_CAP_CHARS - used
+  const entries = SECTIONS.reduce((n, s) => n + doc.sections[s].length, 0)
+  const lines = [`正文现在 ${used} 字,上限 ${MEMORY_CAP_CHARS} 字(${SECTIONS.map(s => `${s} ${doc.sections[s].length} 条 ${sectionChars(doc, s)} 字`).join(' · ')})。`]
+  if (room >= TIGHT_ROOM_CHARS) return lines.join('\n')
+  lines.push(
+    `快满了:只剩 ${Math.max(0, room)} 字。这次先腾地方,再加新的,改完要在 ${MEMORY_CAP_CHARS - TIGHT_ROOM_CHARS} 字以内:`,
+    '- 同一个人、同一件事的几条承诺并成一条:update 其中一条,其余 remove,原因写「并进 <编号>」。',
+    '- 素材里看得出已经办完、取消、过去了的承诺,删掉,原因写明是哪一种。',
+    '- 没写期限、记下超过 30 天、这次素材里也没再提到的承诺,从最早的删起,原因写「很久没再提」。答应家人的、和钱有关的、很重要的留着。',
+    '- 「近况」不能空着:主人这阵子在忙什么、状态怎样,至少留两三条。',
+    `- 一次最多删 ${maxRemovals(entries)} 条;主人第二天会看到删了哪些。`,
+  )
+  const byDay = new Map<string, string[]>()
+  for (const e of doc.sections['承诺']) {
+    if (!e.id || parseDue(e.text)) continue
+    const day = recorded.get(e.id) ?? '更早'
+    byDay.set(day, [...(byDay.get(day) ?? []), e.id])
+  }
+  const order = (d: string) => (d === '更早' ? '' : d)
+  if (byDay.size) lines.push('没写期限的承诺是哪天记下的:', ...[...byDay].sort(([a], [b]) => order(a).localeCompare(order(b))).map(([d, ids]) => `- ${d}:${ids.join('、')}`))
+  return lines.join('\n')
+}
+
+/** 超长或有写得太长的条目 ⇒ 带着上一次的答案退回去改一次(一晚最多多调一次模型)。 */
+export function buildRevisePrompt(first: string, answer: NightlyOps, problems: readonly string[]): string {
+  return [first, '', '## 你刚才的答案(还没有写进去)', JSON.stringify(answer), '', '## 要改的地方', ...problems.map(p => `- ${p}`), '',
+    '在刚才的答案上改,重新输出完整的 JSON 对象(四个键都要有),编号仍然指「当前记忆」里的条目。不要任何别的文字。'].join('\n')
+}
+
+export function buildNightlyPrompt(a: { today: string; current: string; material: string; room?: string }): string {
   return [
     `你在为主人整理一份长期记忆(今天是 ${a.today})。这份记忆每次对话都会被读,只留经得起时间的东西。`,
     '五栏:关于你(稳定事实)/ 偏好(做事方式、喜恶)/ 承诺(谁答应了谁什么;有期限就在正文写「(期限 YYYY-MM-DD)」)/ 身边的人(重要的人与关系)/ 近况(有时效的状态)。',
@@ -231,6 +282,7 @@ export function buildNightlyPrompt(a: { today: string; current: string; material
     '',
     '## 当前记忆(每条尾注里的 m:xxxx 是编号;JSON 里的 id 只写 m: 后面那部分)',
     a.current,
+    ...(a.room ? ['', '## 还剩多少地方', a.room] : []),
     '',
     '## 新素材',
     a.material || '(无)',
@@ -303,9 +355,10 @@ export async function runMemoryNightly(deps: NightlyRunDeps, opts: { force: bool
   const evalFn = deps.cheapEval()
   if (!evalFn) return fail('no_cheap_eval')
   const doc = assignMissingIds(parseMemoryDoc(currentText), deps.newId, day)
+  const prompt = buildNightlyPrompt({ today: day, current: serializeMemoryDoc(doc, ''), material, room: describeRoom(doc, recordedDays(readIf(join(root, MEMORY_LOG_FILE)))) })
   let raw: string
   try {
-    raw = await withTimeout(evalFn(buildNightlyPrompt({ today: day, current: serializeMemoryDoc(doc, ''), material })), EVAL_TIMEOUT_MS)
+    raw = await withTimeout(evalFn(prompt), EVAL_TIMEOUT_MS)
   } catch (e) {
     // 守护 v2:评估要用的接口需要保护、此刻网络不安全 —— 不算失败、不记 failed_today,下一拍再看。
     if (isNetworkUnprotectedError(e)) {
@@ -321,13 +374,38 @@ export async function runMemoryNightly(deps: NightlyRunDeps, opts: { force: bool
     }
     return fail(`eval_error:${msg}`)
   }
-  const parsed = parseOps(raw)
-  if (!parsed) return fail('bad_json')
-  const owned = dropOwnerWords(dropCorrected(parsed, corrections.texts), ownerDoc.assertions.map(a => a.text))
-  if (owned.dropped) deps.log('MEMORY_NIGHTLY', `dropped ${owned.dropped} op(s) that copied the owner's own words into memory.md`)
-  const ops = owned.ops
-  const res = applyNightly(doc, ops, { today: day, newId: deps.newId })
+  const readAnswer = (answer: string): NightlyOps | null => {
+    const parsed = parseOps(answer)
+    if (!parsed) return null
+    const owned = dropOwnerWords(dropCorrected(parsed, corrections.texts), ownerDoc.assertions.map(a => a.text))
+    if (owned.dropped) deps.log('MEMORY_NIGHTLY', `dropped ${owned.dropped} op(s) that copied the owner's own words into memory.md`)
+    return owned.ops
+  }
+  const first = readAnswer(raw)
+  if (!first) return fail('bad_json')
+  let ops = first
+  let res = applyNightly(doc, ops, { today: day, newId: deps.newId })
+  const tooLong = [...first.add, ...first.update].filter(o => o.text.length > MAX_ENTRY_CHARS).length
+  if (res.ok ? tooLong > 0 : res.reason === 'over_cap' || res.reason === 'bad_text') {
+    const problems = [
+      ...(!res.ok && res.chars ? [`照这个答案改完是 ${res.chars} 字,超过上限 ${MEMORY_CAP_CHARS} 字。按「还剩多少地方」里说的多并几条、多删几条,至少再省 ${res.chars - MEMORY_CAP_CHARS} 字。`] : []),
+      ...(tooLong ? [`有 ${tooLong} 条超过 ${MAX_ENTRY_CHARS} 字,改短或拆开。`] : []),
+    ]
+    deps.log('MEMORY_NIGHTLY', `asking for one revision (${res.ok ? 'bad_text' : res.reason}${!res.ok && res.chars ? ` ${res.chars}/${MEMORY_CAP_CHARS}` : ''})`)
+    try {
+      const again = readAnswer(await withTimeout(evalFn(buildRevisePrompt(prompt, first, problems)), EVAL_TIMEOUT_MS))
+      const revised = again && applyNightly(doc, again, { today: day, newId: deps.newId })
+      // 改过的那份能用、或者也只差在超长 ⇒ 用它;别的毛病(读不出、删太多)⇒ 留着第一份
+      if (again && revised && (revised.ok || revised.reason === 'over_cap')) { ops = again; res = revised }
+    } catch (e) {
+      deps.log('MEMORY_NIGHTLY', `revision failed, using the first answer: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    if (!res.ok && res.reason === 'over_cap') res = applyNightly(doc, ops, { today: day, newId: deps.newId, fit: true })
+  }
   if (!res.ok) return fail(res.reason)
+  const { applied, dropped, left } = res
+  if (dropped.length) deps.log('MEMORY_NIGHTLY', `dropped ${dropped.length} bad op(s): ${dropped.slice(0, 5).join(', ')}`)
+  if (left.length) deps.log('MEMORY_NIGHTLY', `memory full — ${left.length} entry(ies) left out, kept in memory-expired.md`)
 
   if ((deps.writer.memoryMd(owner) ?? '') !== currentText) {
     deps.log('MEMORY_NIGHTLY', 'memory.md changed during the run — dropped, will retry')
@@ -356,22 +434,25 @@ export async function runMemoryNightly(deps: NightlyRunDeps, opts: { force: bool
     // Only append expired-entry lines AFTER the rename succeeded — otherwise
     // a failure further down (or on a later retry re-expiring the same
     // entries) would double-append them.
-    const expired = res.applied.filter(a => a.kind === 'expire')
-    if (expired.length) {
+    const expired = applied.filter(a => a.kind === 'expire')
+    if (expired.length || left.length) {
       mkdirSync(archiveDir, { recursive: true })
-      appendFileSync(join(archiveDir, 'memory-expired.md'), expired.map(a => `- ${day} [${a.section}] ${a.text}(${a.kind === 'expire' ? a.reason : ''})`).join('\n') + '\n')
+      appendFileSync(join(archiveDir, 'memory-expired.md'), [
+        ...expired.map(a => `- ${day} [${a.section}] ${a.text}(${a.kind === 'expire' ? a.reason : ''})`),
+        ...left.map(t => `- ${day} ${t}(memory_full)`),
+      ].join('\n') + '\n')
     }
-    appendFileSync(join(root, MEMORY_LOG_FILE), JSON.stringify({ at: nowIso, ops: res.applied }) + '\n')
+    appendFileSync(join(root, MEMORY_LOG_FILE), JSON.stringify({ at: nowIso, ops: applied }) + '\n')
   } catch (e) {
     return fail(`write_error:${e instanceof Error ? e.message : String(e)}`)
   }
   // 出处是附带的:写不进去只记一笔,不让整晚判失败(memory.md 已经换好了)。
-  try { writeSources(root, nextSources(readSources(root), ops, res.applied, refs)) }
+  try { writeSources(root, nextSources(readSources(root), ops, applied, refs)) }
   catch (e) { deps.log('MEMORY_NIGHTLY', `sources not saved: ${e instanceof Error ? e.message : String(e)}`) }
 
   consumeDraftFile(root, draft, deps.log)
 
-  const notice = composeNotice(noticeItems(res.applied), !state.firstRunDone)
+  const notice = composeNotice(noticeItems(applied), !state.firstRunDone)
   mergeRunState(deps.stateDir, {
     lastRunDay: day,
     fingerprint,
@@ -380,6 +461,6 @@ export async function runMemoryNightly(deps: NightlyRunDeps, opts: { force: bool
     netRetry: null,
     firstRunDone: true,
   }, !opts.force && notice ? { text: notice, createdAtMs: nowMs } : null)
-  deps.log('MEMORY_NIGHTLY', `written: ${res.applied.length} change(s)`)
-  return { status: 'written', applied: res.applied, notice }
+  deps.log('MEMORY_NIGHTLY', `written: ${applied.length} change(s)`)
+  return { status: 'written', applied, notice }
 }
