@@ -136,7 +136,7 @@
 
 | 做了什么 | PR | 备注 |
 |---|---|---|
-| **这台不用某一家**:`disabled_providers` / `wechat-cc provider off claude`,停用后对话、后台评估、工作台、转交、自动升级都不碰它 | 本次 PR | 主人 12-24:家里那台不用 Claude。那台没登录,每天报约 50 次错。见 [model-management.md](reference/model-management.md#这台不用某一家) |
+| **这台不用某一家**:`disabled_providers` / `wechat-cc provider off claude`,停用后对话、后台评估、工作台、转交、自动升级都不碰它 | #1286 | 主人 12-24:家里那台不用 Claude。那台没登录,每天报约 50 次错。见 [model-management.md](reference/model-management.md#这台不用某一家) |
 
 ## 1.8.18 之后、已随 1.8.19 发出的(2026-12-24)
 
