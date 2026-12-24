@@ -16,6 +16,9 @@ import type { OutboundMsg } from './fake-ilink-server'
 import type { FakeSdkScript } from './fake-sdk'
 import { openDesktop, type JourneyDesktop } from './journey-desktop'
 import { startRealShapedDaemon, type RealShapedDaemon } from './real-shaped'
+import type { Db } from '../../lib/db'
+import { openSqlite } from '../../lib/runtime/sqlite'
+import { makeThreadsStore } from '../../lib/threads-store'
 
 // 「地方」不收系统临时目录里的项目 ⇒ 放主目录下,跑完删。
 const project = realpathSync(mkdtempSync(join(homedir(), 'wechat-cc-journey-project-')))
@@ -196,6 +199,43 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
     await expect.poll(memory, { timeout: 15_000 }).not.toContain(FORGET)
     expect(memory()).toContain(KEEP)
   }, 60_000)
+
+  it('CC 记下的话题在「地方」各占一行 ⇒ 点开并到另一个 ⇒ 那一行收走 ⇒ 拆开又回来,手机上也看得到', async () => {
+    const db = openSqlite(join(d.stateDir, 'wechat-cc.db')) as unknown as Db
+    try {
+      const threads = makeThreadsStore(db)
+      for (const [title, line] of [['阳台种菜', '番茄每两天浇一次水'], ['番茄怎么种', '番茄要搭架子']] as const) {
+        const id = await threads.create({ chatId: d.owner, title, summary: line, facets: [], tags: [], private: false, episodes: [] })
+        await threads.addEntry({ threadId: id, kind: 'fact', line })
+      }
+    } finally { db.close() }
+    const row = (title: string) => desk.page.locator('#places-root .place-row', { has: desk.page.locator('.place-name', { hasText: new RegExp(`^${title}$`) }) })
+    const panel = desk.page.locator('.conversation-topic-panel:visible')
+    const manage = async (title: string) => {
+      await nav('overview')
+      await row(title).click()
+      await panel.getByRole('heading', { level: 2, name: title, exact: true }).waitFor()
+      await panel.getByText('管理话题', { exact: true }).click()
+    }
+    await nav('overview')
+    await row('阳台种菜').waitFor({ timeout: 30_000 })
+    await row('番茄怎么种').waitFor({ timeout: 30_000 })
+
+    await manage('番茄怎么种')
+    await panel.getByRole('combobox', { name: '并到哪个话题' }).selectOption({ label: '阳台种菜' })
+    await panel.getByRole('button', { name: '并到…', exact: true }).click()
+    await panel.waitFor({ state: 'hidden' })
+    await nav('overview')
+    await row('番茄怎么种').waitFor({ state: 'detached', timeout: 30_000 })
+
+    await manage('阳台种菜')
+    await panel.locator('[data-topic-merge]', { hasText: '番茄怎么种' }).getByRole('button', { name: '拆开' }).click()
+    await panel.locator('[data-topic-merge]').waitFor({ state: 'detached' })
+    await nav('overview')
+    await row('番茄怎么种').waitFor({ timeout: 30_000 })
+    const onPhone = await phone!.request({ method: 'GET', path: '/v1/memory/topics?view=all&limit=50' })
+    expect(onPhone.json<{ topics: Array<{ title: string }> }>().topics.map(t => t.title)).toEqual(expect.arrayContaining(['阳台种菜', '番茄怎么种']))
+  }, 120_000)
 
   it('关机再开机 ⇒ 对话还在,删掉的记忆没回来,手机不用重新配,还能接着说', async () => {
     expect(desk.errors).toEqual([])
