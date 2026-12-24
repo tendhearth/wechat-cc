@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type Page, type Route } from '../../../apps/desktop/journey-browser'
+import { readJsonFile } from '../../lib/read-json-file'
 import { serve } from '../../lib/runtime/http'
 
 const DESKTOP = fileURLToPath(new URL('../../../apps/desktop/', import.meta.url))
@@ -55,7 +56,7 @@ export async function openDesktop(stateDir: string): Promise<JourneyDesktop> {
   }
   delete env.WECHAT_CC_DRY_RUN
   delete env.WECHAT_CC_DEV_ALLOW_MUTATIONS
-  const shim: ChildProcess = spawn('bun', ['test-shim.ts'], { cwd: DESKTOP, env: env as NodeJS.ProcessEnv, stdio: 'ignore' })
+  const shim: ChildProcess = spawn('bun', ['test-shim.ts'], { cwd: DESKTOP, env: env as NodeJS.ProcessEnv, stdio: 'ignore', windowsHide: true })
   let browser: Browser | undefined
   const close = async () => { await browser?.close(); shim.kill('SIGTERM') }
   try {
@@ -91,7 +92,7 @@ async function host(route: Route, stateDir: string): Promise<void> {
   if (command === 'render_qr_svg') return reply('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>')
   if (command === 'wechat_health_ping') return reply(true)
   if (command === 'agent_converse') {
-    const info = JSON.parse(readFileSync(join(stateDir, 'internal-api-info.json'), 'utf8')) as { baseUrl: string; operatorTokenFilePath: string }
+    const info = readJsonFile<{ baseUrl: string; operatorTokenFilePath: string }>(join(stateDir, 'internal-api-info.json'))
     const r = await fetch(`${info.baseUrl}/v1/companion/converse`, {
       method: 'POST',
       headers: { authorization: `Bearer ${readFileSync(info.operatorTokenFilePath, 'utf8').trim()}`, 'content-type': 'application/json' },
