@@ -23,7 +23,7 @@ import {collectTurn} from '../../ports/agent-provider'
 import {makeReportSink} from '../../features/reports/report-sink'
 import {makeReportOutboxStore} from '../../features/reports/outbox'
 
-// Real session scope → shared approval → MCP → authenticated HTTP → relay/entry → store.
+// Real session scope → shared approval → MCP → authenticated HTTP → entry → store.
 // Only the model and executor processes are scripted system boundaries.
 it('weak-model project input and tool retry reach one matter through the actual authenticated pipeline',async()=>{
  const root=realpathSync(mkdtempSync(join(tmpdir(),'cc-relay-input-e2e-'))),project=join(root,'project'),chat=join(root,'chat')
@@ -38,17 +38,16 @@ it('weak-model project input and tool retry reach one matter through the actual 
  const server=await createWechatMcpServer({request:(method,path,body)=>createInternalApiClient({baseUrl,tokenFilePath:'unused',sessionToken:token}).request(method,path,body)},{tier:'admin'})
  const client=new Client({name:'relay-e2e',version:'0'}),[a,b]=InMemoryTransport.createLinkedPair()
  await Promise.all([server.connect(a),client.connect(b)])
- const args={project:'RELAY-LAB',title:'整理',legs:[{executor:'claude',brief:'先写'},{executor:'claude',brief:'再读'}]}
+ const args={project:'RELAY-LAB',title:'整理',legs:[{executor:'claude',brief:'先写'}]}
  const model=scriptedOpenAiModel([{calls:[{name:'matter_plan',input:structuredClone(args)}]},{calls:[{name:'matter_plan',input:{...structuredClone(args),title:'  整理  '}}]},{text:'已建成。'}])
  const bridge=scriptedMcpTools({tools:[{name:'matter_plan',server:'wechat'}],call:async(name,input)=>{const result=await client.callTool({name,arguments:input as Record<string,unknown>});return JSON.stringify(result)}})
  chats.register('openai',createOpenAiAgentProvider({makeChatModel:()=>model.model,makeMcpBridge:async()=>bridge.bridge,approval:{adminFor:()=>'owner',askUser:async(_chat,prompt)=>{cards.push(prompt);return 'allow'},resolveMatterPlan:(input,chatId,provider)=>service.matterPlanPreview(input as never,{chatId,provider}),noteMatterApproval:(tool,input,chatId,provider)=>service.noteMatterApproval(tool,input,{chatId,provider})}}),{displayName:'gateway',canResume:()=>false})
  manager=new SessionManager({registry:chats,maxConcurrent:6,idleEvictMs:60_000,mintSessionToken:(tier,key)=>{token=api.mintSessionToken(tier,key);return token},invalidateSessionToken:key=>api.invalidateSession(key)})
  try{
   const h=await manager.acquire({alias:'chat',path:chat,providerId:'openai',chatId:'owner',tierProfile:TIER_PROFILES.admin,permissionMode:'strict'})
-  await collectTurn(h.dispatch('安排两棒',{source:'inbound'} as never))
+  await collectTurn(h.dispatch('安排整理',{source:'inbound'} as never))
   expect(store.list()).toHaveLength(1)
   expect(store.list()[0]!.path).toBe(project)
-  expect(store.plans.get(store.list()[0]!.id)?.legs).toHaveLength(2)
   expect(cards).toHaveLength(2)
   expect(cards[0]).toContain('relay-lab')
   expect(cards[0]).toContain(project)
@@ -85,11 +84,8 @@ it.each(['allow','deny'] as const)('one executor uses the shared approval and or
   await collectTurn(h.dispatch('让 Claude 整理插图',{source:'inbound'} as never))
   expect(cards).toHaveLength(answer==='allow'?2:1)
   expect(cards[0]).toContain('第 1 棒 · claude：\n│ 整理插图文件')
-  expect(cards[0]).not.toContain('第 2 棒')
   expect(cards[0]).toContain('relay-lab')
   expect(cards[0]).toContain(project)
-  expect(db.query('SELECT * FROM matter_plans').all()).toEqual([])
-  expect(db.query('SELECT * FROM matter_plan_legs').all()).toEqual([])
   if(answer==='allow'){
    expect(store.list()).toHaveLength(1)
    const task=store.list()[0]!
@@ -108,10 +104,10 @@ it.each(['allow','deny'] as const)('one executor uses the shared approval and or
    expect(bridge.calls).toEqual([])
    expect(await outbox.listDue(Date.now())).toEqual([])
   }
-  for(const length of [0,7]){
+  for(const length of [0,2]){
    const result=await client.callTool({name:'matter_plan',arguments:{...args,legs:Array.from({length},()=>args.legs[0]!)}})
    const failure=JSON.parse((result.content as Array<{text:string}>)[0]!.text)
-   expect(failure).toMatchObject({error:'invalid_matter_plan',approved:false,message:expect.stringContaining('1–6')})
+   expect(failure).toMatchObject({error:'invalid_matter_plan',approved:false,message:expect.stringContaining('一次只交给一位')})
    expect(failure.message).toContain('没建成')
   }
   expect(store.list()).toHaveLength(answer==='allow'?1:0)

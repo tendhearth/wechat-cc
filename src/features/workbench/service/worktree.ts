@@ -46,15 +46,14 @@ export function makeWorktreeDomain(ctx: ServiceCtx, domains: WorktreeDomains) {
     }
     return { task, wt }
   }
-  function merge(id:string,expectedSha?:string):WorktreeActionResult{
+  function merge(id:string):WorktreeActionResult{
     const {wt}=target(id,'merge')
-    const result=mergeWorktree(wt.repoRoot,wt.root,wt.branch,expectedSha)
+    const result=mergeWorktree(wt.repoRoot,wt.root,wt.branch)
     if(result.merged)store.worktrees.markMerged(id)
     store.addEvent(id,'system',result.merged?`分支 ${wt.branch} 已快进合并到项目的 ${result.into}。`:`分支 ${wt.branch} 上没有项目里还没有的提交，不用合。`)
     return {branch:wt.branch,merged:result.merged,into:result.into}
   }
   const domain = {
-    merge,
     async worktreeAction(id: string, action: Action): Promise<WorktreeActionResult> {
       if (action !== 'commit' && action !== 'remove' && action !== 'merge' && action !== 'reopen') throw new Error('invalid_request')
       // 重新打开(10-08):删掉的工作区从保留的分支重新检出到原位置,任务路径不变,可以接着做

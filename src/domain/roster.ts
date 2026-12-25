@@ -29,8 +29,6 @@ export interface RosterInput {
   tasks: Map<string, { status: string; phase?: string }>
   /** 一件事上还没拍板的权限卡 / 提问。 */
   pending: Map<string, RosterPending[]>
-  /** 计划了多棒的事:第几棒、共几棒、当前那一棒是谁。 */
-  relays: Map<string, { index: number; total: number; currentAgent: string }>
   /** 终端登记处(已折算 stale)。 */
   terminals: RosterTerminal[]
   /** 这件事 sinceMs 之后在哪一端被看过;没看过 ⇒ null。 */
@@ -59,7 +57,6 @@ function matterRow(m: RosterInput['matters'][number], input: RosterInput, sessio
     ? terminalStatusKey(session.status)
     : statusOfMatter({ state: m.state, archivedAt: m.archivedAt ?? null, kind: m.kind }, input.tasks.get(m.id) ?? null, pend.length)
   const group = groupOf(status)
-  const relay = input.relays.get(m.id)
   const ids = session ? [session.source] : m.agents ?? []
   const name = (id: string) => (session && id === session.source ? session.displayName : m.agentNames?.[id])
   const updatedAt = session ? Math.max(m.updatedAt, session.last_event_at) : m.updatedAt
@@ -69,8 +66,7 @@ function matterRow(m: RosterInput['matters'][number], input: RosterInput, sessio
     key: `matter:${m.id}`, kind: 'matter', id: m.id, title: m.title,
     ...(m.project ? { project: m.project } : session ? { project: session.project } : {}),
     group, status,
-    agents: ids.map(id => ({ id, ...(name(id) ? { name: name(id)! } : {}), current: relay ? id === relay.currentAgent : true })),
-    ...(relay ? { relay: { index: relay.index, total: relay.total } } : {}),
+    agents: ids.map(id => ({ id, ...(name(id) ? { name: name(id)! } : {}), current: true })),
     ...(first ? { waiting: { kind: first.kind, requestId: first.id, summary: first.summary, count: pend.length } } : {}),
     quiet: status === 'working' && input.now - updatedAt > QUIET_AFTER_MS,
     updatedAt,

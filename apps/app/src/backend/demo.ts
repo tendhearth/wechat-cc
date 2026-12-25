@@ -317,8 +317,7 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
         key: `matter:${id}`, kind: 'matter' as const, id, title: entries.get(id)!.detail.matter.title,
         project: 'Tendhearth CC', group: (['waiting', 'working', 'working', 'back'] as const)[i]!,
         status: (['waiting', 'working', 'working', 'done'] as const)[i]!,
-        agents: i === 2 ? [{ id: 'claude', name: demoName('claude'), current: true }, { id: 'codex', name: demoName('codex'), current: false }] : [{ id: i === 1 ? 'codex' : 'claude', name: demoName(i === 1 ? 'codex' : 'claude'), current: true }],
-        ...(i === 2 ? { relay: { index: 2, total: 3 } } : {}),
+        agents: [{ id: i === 1 ? 'codex' : 'claude', name: demoName(i === 1 ? 'codex' : 'claude'), current: true }],
         quiet: false, updatedAt: now(), unseen: i === 3,
       })) }
     },

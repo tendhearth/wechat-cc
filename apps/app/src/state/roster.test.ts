@@ -10,10 +10,9 @@ vi.mock('react-native', async () => (await import('../ui/native-motion.test-supp
 vi.mock('expo-localization', () => ({ getLocales: () => [] }))
 afterEach(cleanup)
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 0)) })
-it('demo roster validates and contains waiting, working relay, and back', async () => {
+it('demo roster validates and contains waiting, working, and back', async () => {
   const result = RosterResponse.parse(await makeDemoBackend().roster!())
   expect(result.items.map(i => i.group)).toEqual(['waiting', 'working', 'working', 'back'])
-  expect(result.items.some(i => i.relay && i.agents.length > 1)).toBe(true)
 })
 it('roster events reload; failure retains the previous items and marks stale', async () => {
   const demo = makeDemoBackend()

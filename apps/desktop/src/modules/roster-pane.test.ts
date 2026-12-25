@@ -4,11 +4,11 @@ import {mountRosterPane,renderRosterHtml} from './roster-pane.js'
 const item=(group='working',extra:any={})=>({key:'matter:'+group,id:group,kind:'matter',title:'备份',group,status:'working',agents:[{id:'claude',current:false},{id:'codex',current:true}],quiet:false,updatedAt:1,unseen:false,...extra})
 let pane:ReturnType<typeof mountRosterPane>|undefined
 afterEach(()=>{pane?.destroy();vi.useRealTimers()})
-it('按三组顺序渲染摘要、接力与未看标记',()=>{
- const html=renderRosterHtml([item('back',{unseen:true}),item('working',{relay:{index:2,total:3},quiet:true}),item('waiting',{waiting:{summary:'读文件'}})],{stale:false,staleAt:null})
+it('按三组顺序渲染摘要与未看标记',()=>{
+ const html=renderRosterHtml([item('back',{unseen:true}),item('working',{quiet:true}),item('waiting',{waiting:{summary:'读文件'}})],{stale:false,staleAt:null})
  expect(html.indexOf('等你')).toBeLessThan(html.indexOf('在做'))
  expect(html.indexOf('在做')).toBeLessThan(html.indexOf('带回来的'))
- for(const word of ['第 2 棒 / 3','可能卡住','读文件','还没看'])expect(html).toContain(word)
+ for(const word of ['可能卡住','读文件','还没看'])expect(html).toContain(word)
  expect(html).toContain('data-current="true"')
 })
 it('空名单显示都歇着并转义标题',()=>{

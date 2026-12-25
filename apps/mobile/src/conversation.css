@@ -95,7 +95,7 @@ body.conversation-ready #m-agents { --th-agent-size:36px }
 
 body.conversation-ready #m-agents .th-agents { --th-agent-size:36px }
 
-/* 直通页头:头像占左列(跨两行),右列是事名和「项目 · 第 i 棒」。不用绝对定位,#m-agents 自己有尺寸(读屏与可见性都靠它)。 */
+/* 直通页头:头像占左列(跨两行),右列是事名和项目。不用绝对定位,#m-agents 自己有尺寸(读屏与可见性都靠它)。 */
 body.conversation-ready #m-heading { display:grid; grid-template-columns:36px minmax(0,1fr); grid-template-areas:"av title" "av sub"; column-gap:12px; align-items:center; margin:16px 0 }
 body.conversation-ready #m-title { grid-area:title; margin:0 }
 body.conversation-ready #m-agents { grid-area:av; margin:0 }

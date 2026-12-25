@@ -16,7 +16,8 @@ export type MatterPlanInput=z.infer<typeof MatterPlanRequest>
 export interface PlanConversation {scope:string;path?:string}
 export interface PlanCaller {sessionKey?:string;chatId?:string;provider?:string}
 export interface PlanTarget {target:EntryTarget;projectName:string;projectPath:string;registrationPath?:string}
-export type PlanLegs=Array<{executor:string;brief:string;parallel?:string[]}>
+/** 交办只有一位执行者;线上仍是只有一项的 legs 数组。 */
+export type PlanLegs=Array<{executor:string;brief:string}>
 export interface PreparedPlanTarget extends PlanTarget {legs:PlanLegs}
 export interface PlanExecutors {
   available:readonly string[]
@@ -29,9 +30,7 @@ export class PlanInputError extends Error {
 
 export function resolvePlanLegs(input:MatterPlanInput,executors:()=>PlanExecutors):PlanLegs {
   return input.legs.map(leg=>{
-    if('parallel' in leg)return {executor:leg.parallel[0]!,brief:leg.brief,parallel:leg.parallel}
     if(leg.executor!==undefined)return {executor:leg.executor,brief:leg.brief}
-    if(input.legs.length!==1)throw new PlanInputError('invalid_matter_plan')
     const {available,defaultProviderId,defaultUnavailableReason}=executors()
     if(!defaultProviderId){
       const message=defaultUnavailableReason?.message??(available.length?'还没有连接默认执行者。':undefined)
@@ -74,11 +73,9 @@ const canonical=(path:string)=>{try{return realpathSync(path)}catch{return null}
 /** The catalog takes priority. Only a stored place can supply an unregistered directory. */
 export function resolvePlanTarget(input:MatterPlanInput,projects:ProjectCatalogEntry[],path?:string,places:()=>readonly PlanPlace[]=()=>[],ownerChatId=''):PlanTarget {
   const fail=(code:string):never=>{throw new PlanInputError(code,projects)}
-  const parallel=input.legs.some(leg=>'parallel' in leg)
   const target=input.target
   if(input.project!==undefined&&target!==undefined)return fail('invalid_target')
   if(target?.kind==='managed'){
-    if(parallel)return fail('matter_parallel_requires_project')
     if(input.isolation||input.base)return fail('invalid_target')
     return {target,projectName:'由 CC 安排',projectPath:'CC 受管工作区'}
   }
@@ -96,7 +93,7 @@ export function resolvePlanTarget(input:MatterPlanInput,projects:ProjectCatalogE
   if(found.length>1)return fail('matter_project_ambiguous')
   const project=found[0]
 
-  const isolation=input.isolation??(target?.kind==='project'?target.isolation:undefined)??(parallel?'worktree':undefined)
+  const isolation=input.isolation??(target?.kind==='project'?target.isolation:undefined)
   const base=input.base??(target?.kind==='project'?target.base:undefined)
   if(base!==undefined&&(isolation!=='worktree'||!validBaseBranch(base)))return fail('invalid_target')
   const options={...(isolation?{isolation}:{}),...(base?{base}:{})}

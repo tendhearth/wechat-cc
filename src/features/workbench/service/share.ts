@@ -55,8 +55,7 @@ export function makeShareDomain(ctx:ServiceCtx,d:{view:ViewDomain}){
   /** 这位被分享的人看得到的那份投影(也是 CC 回应时唯一的材料)。 */
   function project(share:MatterShare){
     const id=share.matterId,task=publicTask(store.get(id)),running=state.runsByTask.get(id)
-    const ledger=store.ledger.enabled(id)?{agentRuns:store.ledger.projectedAgents(id),...store.ledger.recent(id)}:null
-    const plan=store.plans.get(id)
+    const ledger=store.ledger.enabled(id)?{agentRuns:store.ledger.agents(id),...store.ledger.recent(id)}:null
     // 被分享的人看正式名字(Codex、Claude),不看内部 id;查不到名字就用 id。
     const named=(executor:string)=>{try{return ctx.deps.registry.namesOf(executor).name||executor}catch{return executor}}
     return sharedMatterView({
@@ -64,8 +63,8 @@ export function makeShareDomain(ctx:ServiceCtx,d:{view:ViewDomain}){
       matter:{title:task.title,projectPath:task.path},
       task:{status:task.status,phase:d.view.phaseOf(task,running),providerId:named(task.providerId)},
       agentRuns:(ledger?.agentRuns??[]).map(run=>({...run,executor:named(run.executor)})),notes:(ledger?.notes??[]).map(note=>({...note,author:note.author.startsWith(PARTNER_AUTHOR_PREFIX)?note.author:named(note.author)})),notesTotal:ledger?.notesTotal??0,
-      // 批准卡、提问、接力停下等主人一句话:内容都不给,只说在等主人。
-      ownerPending:!!running&&(running.permissions.pending().length>0||running.questions.pending().length>0)||plan?.state==='approved'&&plan.legs.some(leg=>leg.state==='stopped'),
+      // 批准卡、提问:内容都不给,只说在等主人。
+      ownerPending:!!running&&(running.permissions.pending().length>0||running.questions.pending().length>0),
       artifacts:outputsOf(share).map(a=>({name:a.name,size:a.size,...(a.as?{ref:a.ref,as:a.as}:{})})),
     })
   }

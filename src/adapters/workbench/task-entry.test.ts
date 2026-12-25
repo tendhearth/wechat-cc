@@ -288,7 +288,7 @@ describe('relay schema and entry share the strict external UUID contract',()=>{
   ['a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11 ',false],
  ])('%s => %s',async(id,accepted)=>{
   const {MatterPlanRequest}=await import('../../../packages/protocol/src/desktop-api')
-  expect(MatterPlanRequest.safeParse({requestId:id,target:{kind:'managed'},title:'整理',legs:[{executor:'claude',brief:'先做'},{executor:'openai',brief:'后做'}]}).success).toBe(accepted)
+  expect(MatterPlanRequest.safeParse({requestId:id,target:{kind:'managed'},title:'整理',legs:[{executor:'claude',brief:'先做'}]}).success).toBe(accepted)
   let entryAccepted=true
   try{parseEntryInput({...valid,requestId:id})}catch{entryAccepted=false}
   expect(entryAccepted).toBe(accepted)

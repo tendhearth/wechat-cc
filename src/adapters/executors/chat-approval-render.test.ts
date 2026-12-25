@@ -5,15 +5,13 @@ import { makeGeminiToolGate } from './gemini/gemini-agent-provider'
 import { TIER_PROFILES } from '../../domain/user-tier'
 import { prepareChatApprovalPrompt, type ChatApprovalChannel } from './chat-approval'
 
-it.each(['Claude','OpenAI','Gemini','Codex'])('%s shows one executor on the shared card without promising relay',async provider=>{
+it.each(['Claude','OpenAI','Gemini','Codex'])('%s shows one executor on the shared card',async provider=>{
   const { prompt }=await prepareChatApprovalPrompt(provider,'mcp__wechat__matter_plan',{title:'整理插图',project:'relay-lab',legs:[{executor:'codex',brief:'整理插图文件'}]},'single',{
     resolveMatterPlan:()=>({target:{kind:'project',projectId:'p-0123456789abcdef0123'},projectName:'relay-lab',projectPath:'/offline/project'}),
   },'owner')
   expect(prompt).toContain('第 1 棒 · codex：\n│ 整理插图文件')
-  expect(prompt).not.toContain('第 2 棒')
   expect(prompt).toContain('relay-lab（/offline/project）')
   expect(prompt).toContain('批准后开工')
-  expect(prompt).not.toContain('按此顺序接力')
 })
 
 const cyclic: Record<string, unknown> = {}; cyclic.self = cyclic
@@ -24,9 +22,9 @@ const cases = [
   { label: 'cyclic input', input: cyclic, shown: 'omitted' },
 ]
 for (const provider of ['Claude', 'OpenAI', 'Gemini']) describe(`${provider} shared approval preview`, () => {
-  it('shows all six ordered plan legs on one approval card and denying never authorizes',async()=>{
+  it('shows a clipped plan on one approval card and denying never authorizes',async()=>{
     const cards: { prompt: string; wechatPrompt: string; incomplete?: boolean }[] = []
-    const input={target:{kind:'managed'},title:'插图',legs:Array.from({length:6},(_,i)=>({executor:`worker-${i+1}`,brief:`第${i+1}项工作 https://example.invalid/?authorization=__offline_secret_query__ `+'资料 '.repeat(400)}))}
+    const input={target:{kind:'managed'},title:'插图',legs:[{executor:'worker-1',brief:'第1项工作 https://example.invalid/?authorization=__offline_secret_query__ '+'资料 '.repeat(400)}]}
     const askUser: ChatApprovalChannel['askUser'] = async (_chat, prompt, _hash, _timeout, opts) => {
       cards.push({ prompt, wechatPrompt: opts?.wechatPrompt ?? '', incomplete: opts?.incomplete })
       return 'deny'
@@ -36,7 +34,7 @@ for (const provider of ['Claude', 'OpenAI', 'Gemini']) describe(`${provider} sha
     else await makeGeminiToolGate({askUser,adminFor:()=>'owner',modeFor:()=>'solo',lookupBase:()=>({askUser:'per-tool'})})({tierProfile:TIER_PROFILES.admin,permissionMode:'strict',chatId:'owner'})('matter_plan',input)
     expect(cards).toHaveLength(1)
     const { prompt, wechatPrompt, incomplete } = cards[0]!
-    for(let i=1;i<=6;i++){expect(wechatPrompt).toContain(`第 ${i} 棒`);expect(wechatPrompt).toContain(`worker-${i}`);expect(wechatPrompt).toContain(`第${i}项工作`)}
+    for(const text of ['第 1 棒','worker-1','第1项工作'])expect(wechatPrompt).toContain(text)
     expect(wechatPrompt.length).toBeLessThanOrEqual(2000)
     expect(wechatPrompt.includes('__offline_secret_query__')).toBe(false)
     expect(incomplete).toBe(true)
@@ -58,7 +56,7 @@ for (const provider of ['Claude', 'OpenAI', 'Gemini']) describe(`${provider} sha
 
 for(const provider of ['Claude','OpenAI','Gemini'])it(`${provider} resolves the target before approval and pins the shown project`,async()=>{
  const {resolvePlanTarget}=await import('../workbench/matter-plan-input')
- const cards:string[]=[],input={project:'RELAY-LAB',title:'整理',legs:[{executor:'claude',brief:'先做'},{executor:'openai',brief:'后做'}]}
+ const cards:string[]=[],input={project:'RELAY-LAB',title:'整理',legs:[{executor:'claude',brief:'先做'}]}
  const catalog=[{id:'p-0123456789abcdef0123',name:'relay-lab',path:'/offline/registered-project',providerId:'claude'}]
  const channel={askUser:async(_chat:string,prompt:string)=>{cards.push(prompt);return 'allow' as const},resolveMatterPlan:(args:unknown)=>resolvePlanTarget(args as never,catalog)}
  if(provider==='OpenAI')expect(await gateTool({toolName:'matter_plan',mcpServer:'wechat',input,tierProfile:TIER_PROFILES.admin,permissionMode:'strict',chatId:'owner',approval:{...channel,adminFor:()=>'owner'}})).toMatchObject({decision:'allow'})
@@ -73,7 +71,7 @@ for(const provider of ['Claude','OpenAI','Gemini'])it(`${provider} resolves the 
 
 it('resolved approval still distinguishes isolated workspaces and their base branch',async()=>{
  const {prepareChatApprovalPrompt}=await import('./chat-approval')
- const { prompt }=await prepareChatApprovalPrompt('OpenAI','mcp__wechat__matter_plan',{title:'整理',legs:[{executor:'claude',brief:'先做'},{executor:'openai',brief:'后做'}]},'test',{
+ const { prompt }=await prepareChatApprovalPrompt('OpenAI','mcp__wechat__matter_plan',{title:'整理',legs:[{executor:'claude',brief:'先做'}]},'test',{
   resolveMatterPlan:()=>({target:{kind:'project',projectId:'p-0123456789abcdef0123',isolation:'worktree',base:'dev'},projectName:'relay-lab',projectPath:'/offline/project'}),
  },'owner')
  expect(prompt).toContain('独立工作区')

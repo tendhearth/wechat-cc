@@ -44,12 +44,12 @@ const cmd = (command: string) => ({ tool: 'commandExecution', description: comma
 const mcp = (tool: string, input: Record<string, unknown> = {}) => ({ tool: `mcp__wechat__${tool}`, description: tool, input })
 
 describe('Codex 对话审批 → authorize', () => {
-  it('自动接力拆法在一张批准卡列出全部六棒，未批准时拒绝',async()=>{
-    const r=rig({answer:'deny'}),input={target:{kind:'managed'},title:'插图',legs:Array.from({length:6},(_,i)=>({executor:`worker-${i+1}`,brief:`第${i+1}项工作 `+'资料 '.repeat(400)}))}
+  it('交办在一张批准卡写出执行者和要求，未批准时拒绝',async()=>{
+    const r=rig({answer:'deny'}),input={target:{kind:'managed'},title:'插图',legs:[{executor:'worker-1',brief:'第1项工作 '+'资料 '.repeat(400)}]}
     expect(await r.approve(mcp('matter_plan',input),signal())).toBe(false)
     expect(r.cards).toHaveLength(1)
     const { prompt, wechatPrompt = '', incomplete } = r.cards[0]!
-    for(let i=1;i<=6;i++){expect(wechatPrompt).toContain(`第 ${i} 棒`);expect(wechatPrompt).toContain(`worker-${i}`);expect(wechatPrompt).toContain(`第${i}项工作`)}
+    for(const text of ['第 1 棒','worker-1','第1项工作'])expect(wechatPrompt).toContain(text)
     expect(wechatPrompt.length).toBeLessThanOrEqual(2000)
     expect(incomplete).toBe(true)
     expect(input.legs.every(leg => prompt.includes(leg.brief))).toBe(true)

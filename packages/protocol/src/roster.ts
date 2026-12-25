@@ -20,8 +20,6 @@ export const RosterItem = z.object({
   group: z.enum(['waiting', 'working', 'back']),
   status: z.enum(STATUS_KEYS),
   agents: z.array(RosterAgent),
-  /** 计划了多棒时才有;index 从 1 数。 */
-  relay: z.object({ index: z.number().int().min(1), total: z.number().int().min(1) }).optional(),
   /** 等你时:等得最久的那一条请求 + 一共几条。终端自己在问的会话没有 requestId,不带这项。 */
   waiting: z.object({ kind: z.enum(['permission', 'question']), requestId: z.string(), summary: z.string(), count: z.number().int().min(1) }).optional(),
   /** 在做却 30 分钟没动静(QUIET_AFTER_MS)。 */

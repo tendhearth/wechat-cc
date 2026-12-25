@@ -6,12 +6,12 @@ import { registerProjectsActivityTool } from './tools-projects'
 import { classifyToolUse } from '../../domain/user-tier'
 import { topicSearchSection } from '../../domain/prompt-builder'
 import { createWechatMcpServer } from './server'
-it('matter_plan is owner-only scheduling with the existing target shape and ordered legs',async()=>{
+it('matter_plan is owner-only scheduling with the existing target shape and one executor',async()=>{
  const calls:unknown[]=[],server=await createWechatMcpServer({async request(method,path,body){calls.push([method,path,body]);return {task:{id:'12345678'}} as never}},{tier:'admin'})
  const [a,b]=InMemoryTransport.createLinkedPair(),client=new Client({name:'plan',version:'0'})
  await Promise.all([server.connect(a),client.connect(b)])
  try{
-  const args={target:{kind:'project',projectId:'p-'+'a'.repeat(20),isolation:'worktree',base:'dev'},title:'插图',legs:[{executor:'codex',brief:'出图'},{executor:'claude',brief:'接图'}]}
+  const args={target:{kind:'project',projectId:'p-'+'a'.repeat(20),isolation:'worktree',base:'dev'},title:'插图',legs:[{executor:'codex',brief:'出图'}]}
   expect((await client.listTools()).tools.find(t=>t.name==='matter_plan')?.description).toContain('主人在对话里把一件事交给执行者去做')
   expect((await client.callTool({name:'matter_plan',arguments:args})).isError).not.toBe(true)
   expect(calls.find(call=>Array.isArray(call)&&call[1]==='/v1/matter/plan')).toMatchObject(['POST','/v1/matter/plan',args])
@@ -55,7 +55,7 @@ it('matter_plan exposes project names and no model-supplied idempotency key',asy
   expect(tool.inputSchema.properties).not.toHaveProperty('requestId')
   expect(tool.inputSchema.properties).toHaveProperty('project')
   expect(tool.inputSchema.required).not.toContain('target')
-  expect((await client.callTool({name:'matter_plan',arguments:{project:'relay-lab',title:'整理',legs:[{executor:'claude',brief:'先写'},{executor:'openai',brief:'再读'}]}})).isError).not.toBe(true)
+  expect((await client.callTool({name:'matter_plan',arguments:{project:'relay-lab',title:'整理',legs:[{executor:'claude',brief:'先写'}]}})).isError).not.toBe(true)
  }finally{await client.close();await server.close()}
 })
 
@@ -65,13 +65,13 @@ for(const tool of ['matter_plan','matter_handoff'])it.each(['native_session_busy
  const [a,b]=InMemoryTransport.createLinkedPair(),client=new Client({name:'failure',version:'0'})
  await Promise.all([server.connect(a),client.connect(b)])
  try{
-  const args=tool==='matter_plan'?{project:'relay-lab',title:'整理',legs:[{executor:'claude',brief:'先做'},{executor:'openai',brief:'后做'}]}:{matter:'12345678',executor:'claude',brief:'接着做'}
+  const args=tool==='matter_plan'?{project:'relay-lab',title:'整理',legs:[{executor:'claude',brief:'先做'}]}:{matter:'12345678',executor:'claude',brief:'接着做'}
   const result=await client.callTool({name:tool,arguments:args})
   const body=JSON.parse((result.content as Array<{text:string}>)[0]!.text)
   expect(body).toMatchObject({error:code,approved:true})
   expect(body.message).toContain('主人已批准')
   expect(body.message).toContain(tool==='matter_plan'?'没建成':'没接成')
-  expect(body.message).toContain(code==='native_session_busy'?'工作区':code==='project_stale'?'项目':code==='unavailable_provider'?'执行者':'1–6')
+  expect(body.message).toContain(code==='native_session_busy'?'工作区':code==='project_stale'?'项目':code==='unavailable_provider'?'执行者':'交办参数不正确')
  }finally{await client.close();await server.close()}
 })
 
