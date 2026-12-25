@@ -32,6 +32,8 @@ export const SPEECH_KINDS = {
   // 只发一次的系统通知:被推后 ⇒ 门的「待说」队列接住,之后补说(defer 不是不送)。
   job_notice: { origin: 'report', label: '定时被暂停' },
   boot_notice: { origin: 'report', label: '开机有几样没起来' },
+  // CC 自查发现自己变差了(daemon/health-watch):回话慢、几件固定的事连着没做成、有话没送到、同一个错误天天出。
+  health_watch: { origin: 'report', label: 'CC 自己的状况' },
   outbound_health: { origin: 'report', label: '外发出了问题' },
   // 终端会话的汇总(做完了 / 等你批准,带 y/n 码):hub 自己有压一段、撤回、桌面通知和 App 推送这一套;
   // 汇总里可能带会过期的码 ⇒ 标 expiring,不进待说队列(features/terminal/wire.ts)。
