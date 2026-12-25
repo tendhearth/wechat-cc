@@ -88,12 +88,15 @@ export function memoryRoutes(deps: MemoryRoutesDeps): RouteTable {
       if (!nightly) return { status: 503, body: { ok: false, error: 'memory_not_wired' } }
       try { return { status: 200, body: { ok: true, ...nightly.curatedView() } } } catch { return { status: 500, body: { ok: false, error: 'unavailable' } } }
     },
-    // id 是 memory.md 每条尾注里的那串 hex;正文的形状由 schema 预校验。
+    // id 是 memory.md 每条尾注里的那串 hex,或者主人自己那句的 `o:…`;带 text = 改成这句。正文的形状由 schema 预校验。
     'POST /v1/memory/correct': async (_q, body) => {
       const nightly = deps.memoryNightly()
       if (!nightly) return { status: 503, body: { ok: false, error: 'memory_not_wired' } }
-      const { id, verdict } = body as { id: string; verdict: MemoryVerdict }
-      try { await nightly.correct(id, verdict); return { status: 200, body: { ok: true } } } catch (e) {
+      const { id, verdict, text } = body as { id: string; verdict: MemoryVerdict; text?: string }
+      try {
+        const { undo } = await nightly.correct(id, verdict, text)
+        return { status: 200, body: { ok: true, ...(undo ? { undo } : {}) } }
+      } catch (e) {
         const m = e instanceof Error ? e.message : ''
         return m === 'memory_entry_not_found' || m === 'memory_not_found' ? { status: 404, body: { ok: false, error: 'not_found' } } : { status: 500, body: { ok: false, error: 'unavailable' } }
       }
@@ -107,7 +110,7 @@ export function memoryRoutes(deps: MemoryRoutesDeps): RouteTable {
     'POST /v1/memory/retractions/restore': async (_q, body) => {
       const nightly = deps.memoryNightly()
       if (!nightly) return { status: 503, body: { error: 'memory_nightly_not_wired' } }
-      const res = await nightly.restore((body as { key: string }).key)
+      const res = await nightly.restore((body as { key: string }).key, { undo: (body as { undo?: true }).undo === true })
       if (!res) return { status: workbenchErrorHttp('memory_retraction_not_found', 'desktop').status, body: { ok: false, code: 'memory_retraction_not_found' } }
       return { status: 200, body: { ok: true, restored: res.restored, note: RESTORE_NOTE } }
     },

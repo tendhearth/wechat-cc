@@ -5,7 +5,7 @@ import { useLang } from '../i18n/useLang'
 import { secondaryText as st } from '../i18n/minimal-secondary'
 import { useQuery } from '../state/hooks'
 import { useMemoryFacts } from '../state/useMemoryFacts'
-import { MemoryDetail, MemoryFacts } from '../ui/MemoryFacts'
+import { MemoryDetail, MemoryFacts, MemoryNote } from '../ui/MemoryFacts'
 import { TextField } from '../ui/TextField'
 import { componentAppearance, space } from '../ui/tokens'
 import { Txt } from '../ui/Txt'
@@ -59,7 +59,7 @@ export function MemoryPage({ portrait, onOldPage }: { portrait(): Promise<string
       {split && (selected || m.note) ? (
         <ScrollView testID="memory-side" style={{ flexGrow: 1, flexShrink: 0, flexBasis: DETAIL_WIDTH, borderLeftWidth: 1, borderLeftColor: c.hair }} contentContainerStyle={{ maxWidth: LIST_MAX, paddingHorizontal: space.xl, paddingVertical: space.s, gap: space.l }}>
           {selected ? <MemoryDetail m={m} item={selected} section={section!.name} /> : null}
-          {m.note ? <Txt testID="memory-note" role="meta" tone="inkSoft" accessibilityLiveRegion="polite">{m.note}</Txt> : null}
+          <MemoryNote m={m} />
         </ScrollView>
       ) : null}
     </View>

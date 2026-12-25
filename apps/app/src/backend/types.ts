@@ -175,12 +175,13 @@ export interface Backend {
   notebookStrike(id: string, struck: boolean): Promise<void>
   notebookPaper(paper: NotebookPaperT): Promise<NotebookPaperT>
   memory(): Promise<MemoryViewT>
-  /** 逐条纠错(POST /m/api/memory/correct,2026-10-06):立刻拿掉,CC 记下这次纠正、当晚整理不写回。不在了 ⇒ BackendError('not_found')。 */
-  correctMemory(id: string, verdict: MemoryVerdict): Promise<void>
+  /** 逐条纠错(POST /m/api/memory/correct,2026-10-06):立刻拿掉,CC 记下这次纠正、当晚整理不写回。带 text = 换成这句,算主人自己说的
+   *  (电脑是老版本 ⇒ BackendError('invalid'))。undo 交给 restoreMemory 撤销;老电脑不给 ⇒ null。不在了 ⇒ BackendError('not_found')。 */
+  correctMemory(id: string, verdict: MemoryVerdict, text?: string): Promise<{ undo: string | null }>
   /** 收回的话(GET /m/api/memory/retractions,架构终态 G6):最新的在后。 */
   memoryRetractions(): Promise<MemoryRetractionT[]>
   /** 恢复一条(POST /m/api/memory/restore):那一行回到记忆里;note 是给主人看的那句(随之删掉的笔记行不会回来)。不在了 ⇒ BackendError('not_found')。 */
-  restoreMemory(key: string): Promise<{ restored: string[]; note: string }>
+  restoreMemory(key: string, o?: { undo?: boolean }): Promise<{ restored: string[]; note: string }>
   /** 待办与 CC 画的你(GET /m/api/state;同一条里还有名字、表情库,App 不读)。 */
   pocket(): Promise<PocketT>
   /** 完成 / 捞回一条待办(POST /m/api/todo,正文恰好 { id, status })。电脑没接待办 ⇒ BackendError('unavailable')。 */

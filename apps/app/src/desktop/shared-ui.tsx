@@ -11,9 +11,9 @@ import { MemoryPage } from './MemoryPage'
 
 export type DesktopMemorySource = {
   memory(): Promise<MemoryViewT>
-  correct(id: string, verdict: MemoryVerdict): Promise<void>
+  correct(id: string, verdict: MemoryVerdict, text?: string): Promise<{ undo: string | null }>
   retractions(): Promise<MemoryRetractionT[]>
-  restore(key: string): Promise<{ restored: string[]; note: string }>
+  restore(key: string, o?: { undo?: boolean }): Promise<{ restored: string[]; note: string }>
   portrait(): Promise<string | null>
   /** 失败时后台给的那个码(home_disconnected、not_found……)。 */
   codeOf(error: unknown): string
@@ -35,9 +35,9 @@ export function mountMemory(el: HTMLElement, source: DesktopMemorySource, lang: 
     connection: () => online,
     onConnection(cb: (c: typeof online) => void) { cb(online); return () => {} },
     memory: () => coded(source.memory),
-    correctMemory: (id: string, verdict: MemoryVerdict) => coded(() => source.correct(id, verdict)),
+    correctMemory: (id: string, verdict: MemoryVerdict, text?: string) => coded(() => source.correct(id, verdict, text)),
     memoryRetractions: () => coded(source.retractions),
-    restoreMemory: (key: string) => coded(() => source.restore(key)),
+    restoreMemory: (key: string, o?: { undo?: boolean }) => coded(() => source.restore(key, o)),
   } as Partial<Backend> as Backend
   const store = makeStore(backend, { lang })
   const context: BackendContext = { inputScope: null, backend, store, resetDemo() {}, boundPairing: null, boundEpoch: 0 }

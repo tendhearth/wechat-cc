@@ -34,7 +34,7 @@ beforeEach(() => {
   rt = makeMemoryNightlyRuntime({
     stateDir, ownerChatId: () => OWNER, config: () => ({ enabled: false, at: '04:00', timezone: 'UTC' }),
     sources: { observationsSince: async () => [], milestonesSince: async () => [], messagesSince: async () => [], projectMemory: () => '' },
-    cheapEval: () => null, ownerRecentlyActive: async () => false, now: () => now, newId: (() => { let n = 0; return () => `c0${n++}` })(), log: () => {},
+    cheapEval: () => null, ownerRecentlyActive: async () => false, now: () => now, newId: (() => { let n = 0; return () => `c0de${n++}` })(), log: () => {},
     writer, careGate: () => ({ ok: true }), claim: vi.fn(),
     speech: { say: async () => ({ sent: true }) } as never,
   })
@@ -85,6 +85,47 @@ describe('一种收回:四个入口落同一种事件', () => {
     expect(read('profile.md')).not.toContain(LINE)   // 照实说:清掉的笔记行不回来
     expect(store.events(OWNER).find(e => e.action === 'restored' && e.factId === store.byKey(OWNER, key)!.id)!.note).toContain('不会回来')
     expect(await rt.restore(key)).toBeNull()
+  })
+
+  it('把一句改成对的:旧的处处消失,新的算主人说的、留在原来那一栏;能接着改、能撤销', async () => {
+    const list = () => rt.curatedView().sections.map(s => ({ name: s.name, items: s.items.map(it => ({ id: it.id, text: it.text, ...(it.owner ? { owner: true } : {}) })) }))
+    const one = await rt.correct('aa01', 'wrong', ' 下个月要去苏州\n出差三天 ')
+    const added = list()[0]!.items[0]!
+    expect(list()).toEqual([{ name: '近况', items: [{ id: added.id, text: '下个月要去苏州 出差三天', owner: true }, { id: 'aa02', text: '在赶发版' }] }])
+    expect(added.id).toMatch(/^o:/)
+    expect(read('owner.md')).toContain('下个月要去苏州 出差三天')
+    expect(rt.readCurated()).toContain('苏州')       // 微信里问「你记得我什么」也看得到
+    await assertGoneEverywhere(one.undo!)
+    // 主人自己那句也能再改;还在原来那一栏
+    const two = await rt.correct(added.id!, 'wrong', '下个月去苏州')
+    expect(list()[0]!.items.map(x => x.text)).toEqual(['下个月去苏州', '在赶发版'])
+    expect(rt.retractions().at(-1)).toMatchObject({ section: '近况', text: '下个月要去苏州 出差三天' })
+    // 撤销:旧的回来,新的拿掉 —— 不留两句打架的话
+    await rt.restore(two.undo!, { undo: true })
+    expect(list()[0]!.items.map(x => x.text)).toEqual(['下个月要去苏州 出差三天', '在赶发版'])
+    await rt.restore(one.undo!, { undo: true })
+    expect(list()).toEqual([{ name: '近况', items: [{ id: 'aa01', text: LINE }, { id: 'aa02', text: '在赶发版' }] }])
+    expect(read('owner.md')).not.toContain('苏州')
+  })
+
+  it('改了又改回原话:显示的是原话,只有一句;没改字 ⇒ 什么都不动', async () => {
+    expect((await rt.correct('aa02', 'wrong', ' 在赶发版 ')).undo).toBeUndefined()
+    expect(rt.retractions()).toEqual([])
+    await rt.correct('aa02', 'wrong', '发版完了')
+    const id = rt.curatedView().sections[0]!.items[0]!.id!
+    await rt.correct(id, 'wrong', '在赶发版')
+    expect(rt.curatedView().sections[0]!.items.map(x => x.text)).toEqual(['在赶发版', LINE])
+  })
+
+  it('主人自己说的那句也能忘掉、能撤销;不在了 ⇒ memory_entry_not_found', async () => {
+    await rt.correct('aa02', 'wrong', '发版完了')
+    const id = rt.curatedView().sections[0]!.items[0]!.id!
+    const { undo } = await rt.correct(id, 'delete')
+    expect(rt.curatedView().sections[0]!.items.map(x => x.text)).toEqual([LINE])
+    await expect(rt.correct(id, 'delete')).rejects.toThrow('memory_entry_not_found')
+    await expect(rt.correct('ffff', 'wrong', 'x')).rejects.toThrow('memory_entry_not_found')
+    await rt.restore(undo!, { undo: true })
+    expect(rt.curatedView().sections[0]!.items.map(x => x.text)).toEqual(['发版完了', LINE])
   })
 
   it('待办「不对」(set_fact_status rejected)', async () => {

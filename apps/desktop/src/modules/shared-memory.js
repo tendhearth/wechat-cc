@@ -22,14 +22,15 @@ const PAGE_KEY = 'cc.memoryPage'
 export function memorySource({ call, callApi, openOldPage }) {
   return {
     memory: async () => /** @type {any} */ (await v1(call, V1.memory.curated)),
-    correct: async (/** @type {string} */ id, /** @type {string} */ verdict) => { await v1(call, V1.memory.correct, { body: { id, verdict } }) },
+    correct: async (/** @type {string} */ id, /** @type {string} */ verdict, /** @type {string | undefined} */ text) =>
+      ({ undo: /** @type {any} */ (await v1(call, V1.memory.correct, { body: { id, verdict, ...(text === undefined ? {} : { text }) } })).undo ?? null }),
     retractions: async () => /** @type {any} */ (await v1(call, V1.memory.retractions)).items,
-    restore: async (/** @type {string} */ key) => /** @type {any} */ (await v1(call, V1.memory.restore, { body: { key } })),
+    restore: async (/** @type {string} */ key, /** @type {{ undo?: boolean } | undefined} */ o) => /** @type {any} */ (await v1(call, V1.memory.restore, { body: { key, ...(o?.undo ? { undo: true } : {}) } })),
     portrait: async () => /** @type {any} */ (await v1(callApi, V1.memory.portrait)).svg ?? null,
     // 宿主把后台的 error 码放在 message 里;恢复那条不在了是桌面自己的码
     codeOf: (/** @type {unknown} */ error) => {
       const code = String(/** @type {any} */ (error)?.message ?? error)
-      return code === 'memory_retraction_not_found' ? 'not_found' : code
+      return code === 'memory_retraction_not_found' ? 'not_found' : code === 'invalid_request' ? 'invalid' : code
     },
     openOldPage,
   }

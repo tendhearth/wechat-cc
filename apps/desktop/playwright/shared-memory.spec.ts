@@ -19,18 +19,26 @@ async function backend(page: Page) {
   let sections = first()
   let taken: Array<Record<string, unknown>> = []
   const asked: unknown[] = []
+  const before = new Map<string, { sections: typeof sections; taken: typeof taken }>()
   await secondaryFixtures(page)
   await page.route('**/v1/memory/curated', r => r.fulfill({ json: { ok: true, updated_at: '2026-12-25T04:00:00Z', when_label: '今天凌晨 4 点', mood: 'steady', failures: 0, changes: [], sections } }))
   await page.route('**/v1/memory/retractions', r => r.fulfill({ json: { ok: true, items: taken } }))
   await page.route('**/v1/memory/portrait', r => r.fulfill({ json: { ok: true, svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320"><circle cx="160" cy="150" r="70" fill="none" stroke="#5a3f2d" stroke-width="4"/></svg>', generated_at: null } }))
   await page.route('**/v1/memory/correct', r => {
-    const body = r.request().postDataJSON() as { id: string; verdict: string }
+    const body = r.request().postDataJSON() as { id: string; verdict: string; text?: string }
     asked.push(body)
-    for (const s of sections) for (const it of s.items) if (it.id === body.id) taken = [...taken, { key: `c:~${taken.length + 1}`, section: s.name, text: it.text, day: '2026-12-25', verdict: body.verdict, note: '' }]
-    sections = sections.map(s => ({ ...s, items: s.items.filter(it => it.id !== body.id) })).filter(s => s.items.length)
-    return r.fulfill({ json: { ok: true } })
+    const key = `c:t${asked.length}`
+    before.set(key, { sections, taken })
+    for (const s of sections) for (const it of s.items) if (it.id === body.id) taken = [...taken, { key, section: s.name, text: it.text, day: '2026-12-25', verdict: body.verdict, note: '' }]
+    sections = sections.map(s => ({ ...s, items: s.items.flatMap(it => it.id !== body.id ? [it] : body.text ? [item(`o:${key.slice(2)}`, body.text, { owner: true })] : []) })).filter(s => s.items.length)
+    return r.fulfill({ json: { ok: true, undo: key } })
   })
-  await page.route('**/v1/memory/retractions/restore', r => { sections = first(); taken = []; return r.fulfill({ json: { ok: true, restored: ['m:aa02'], note: '已经放回记忆里了。当初随这条一起从笔记里删掉的那几行不会回来。' } }) })
+  await page.route('**/v1/memory/retractions/restore', r => {
+    const body = r.request().postDataJSON() as { key: string };
+    ({ sections, taken } = before.get(body.key)!)
+    asked.push(body)
+    return r.fulfill({ json: { ok: true, restored: [], note: '已经放回记忆里了。当初随这条一起从笔记里删掉的那几行不会回来。' } })
+  })
   return asked
 }
 async function shot(page: Page, name: string) {
@@ -40,7 +48,7 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: join(out, `shared-memory-${name}.png`) })
 }
 
-test('试新的记忆页:分两栏、查找、纠正、恢复,再回原来的页面', async ({ page, shim, shimUrl }) => {
+test('试新的记忆页:分两栏、查找、改成对的、忘掉、撤销、恢复,再回原来的页面', async ({ page, shim, shimUrl }) => {
   const errors: string[] = []
   page.on('pageerror', e => errors.push(String(e)))
   page.on('console', m => { if (m.type() === 'error' && /Content Security Policy|shared memory page failed/.test(m.text())) errors.push(m.text()) })
@@ -74,13 +82,32 @@ test('试新的记忆页:分两栏、查找、纠正、恢复,再回原来的页
   await page.getByTestId('memory-item-aa02').focus()
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('memory-detail-text')).toHaveText('周末不安排工作会议。')
-  await page.getByTestId('memory-fix-outdated').click()
+  await page.getByTestId('memory-forget').click()
   await expect(page.getByTestId('memory-item-aa02')).toHaveCount(0)
-  await expect(page.getByTestId('memory-note')).toContainText('拿掉了')
-  expect(asked).toEqual([{ id: 'aa02', verdict: 'outdated' }])
+  await expect(page.getByTestId('memory-note')).toContainText('忘掉了')
+  await shot(page, 'forgot')
+  await page.getByTestId('memory-undo').click()
+  await expect(page.getByTestId('memory-item-aa02')).toBeVisible()
+  await expect(page.getByTestId('memory-note')).toContainText('已经放回')
+
+  // 改成对的:原话已经填好,改完回车就存;左边原来的位置就是新的那句
+  await page.getByTestId('memory-item-aa02').click()
+  await page.getByTestId('memory-edit').click()
+  await expect(page.getByTestId('memory-draft')).toBeFocused()
+  await expect(page.getByTestId('memory-draft')).toHaveValue('周末不安排工作会议。')
+  await expect(page.getByTestId('memory-save')).toBeDisabled()
+  await page.getByTestId('memory-draft').fill('周末不安排会议，急事可以打电话。')
+  await shot(page, 'edit')
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('memory-item-o:t3')).toContainText('急事可以打电话')
+  await expect(page.getByTestId('memory-note')).toContainText('照你说的记')
+  expect(asked).toEqual([{ id: 'aa02', verdict: 'delete' }, { key: 'c:t1', undo: true }, { id: 'aa02', verdict: 'wrong', text: '周末不安排会议，急事可以打电话。' }])
+  await page.getByTestId('memory-item-o:t3').click()
+  await expect(page.getByTestId('memory-source')).toHaveText('你自己说的')
+  await shot(page, 'yours')
 
   await page.getByTestId('memory-retractions-toggle').click()
-  await page.getByTestId('memory-restore-c:~1').click()
+  await page.getByTestId('memory-restore-c:t3').click()
   await expect(page.getByTestId('memory-item-aa02')).toBeVisible()
   await expect(page.getByTestId('memory-restore-note')).toContainText('已经放回')
   await page.getByTestId('memory-portrait-toggle').click()
@@ -108,4 +135,9 @@ test('窄窗口和手机一样在原地展开', async ({ page, shim, shimUrl }) 
   await expect(page.getByTestId('memory-fix')).toBeVisible()
   await expect(page.getByTestId('memory-side')).toHaveCount(0)
   await shot(page, 'narrow')
+  // 忘掉之后,撤销就写在那一条原来的位置
+  await page.getByTestId('memory-forget').click()
+  const undo = (await page.getByTestId('memory-undo').boundingBox())!, next = (await page.getByTestId('memory-item-aa02').boundingBox())!
+  expect(undo.y).toBeLessThan(next.y)
+  await shot(page, 'narrow-forgot')
 })

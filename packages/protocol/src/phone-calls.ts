@@ -74,9 +74,9 @@ export const PHONE_CALLS = {
   todos: { set: call('POST /m/api/todo', { body: t<{ id: number; status: string }>() }) },
   memory: {
     get: call('GET /m/api/memory'),
-    correct: call('POST /m/api/memory/correct', { body: t<{ id: string; verdict: string }>() }),
+    correct: call('POST /m/api/memory/correct', { body: t<{ id: string; verdict: string; text?: string }>() }),
     retractions: call('GET /m/api/memory/retractions'),
-    restore: call('POST /m/api/memory/restore', { body: t<{ key: string }>() }),
+    restore: call('POST /m/api/memory/restore', { body: t<{ key: string; undo?: true }>() }),
   },
   matters: {
     // kind 点名才给 terminal / act(M4a / M5c);不点名 = 主人的列表

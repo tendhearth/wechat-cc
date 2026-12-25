@@ -367,6 +367,8 @@ const CuratedItem = z.object({
   // 出处(2026-10-20):这条是从哪几句聊天里记下的;老 daemon 没有。
   // kind 'import' = 从别的助手导入的(2026-10-20);老 daemon 不带。不用 enum:以后多一类老包也照样解析
   sources: z.array(z.object({ ts: z.string(), excerpt: z.string(), kind: z.string().optional() })).optional(),
+  // 主人自己说的 / 改成的那句(2026-12-25);老 daemon 没有
+  owner: z.literal(true).optional(),
 })
 /** 手机上的一条定时(GET /m/api/jobs,2026-10-20);label 已带时区,如「每天 08:00(上海)」。 */
 export const PhoneJob = z.object({
@@ -392,6 +394,9 @@ export const MemoryRetractionsSuccess = z.object({
   items: z.array(z.object({ key: z.string(), section: z.string().nullable(), text: z.string(), day: z.string().nullable(), verdict: z.string().nullable(), note: z.string() })),
 })
 export const MemoryRestoreSuccess = z.object({ ok: z.literal(true), restored: z.array(z.string()), note: z.string() })
+
+/** undo = 这次收回的编号,给「撤销」用;老 daemon、没改字的没有。 */
+export const MemoryCorrectSuccess = z.object({ ok: z.literal(true), undo: z.string().optional() })
 
 export const MemorySuccess = z.object({
   ok: z.literal(true), updated_at: z.string().nullable(), when_label: z.string().nullable(),
@@ -672,7 +677,7 @@ const PHONE_API = {
   ]),
   'GET /m/api/state': z.union([PhoneStateSuccess, PhoneErrorResponse]),
   'GET /m/api/memory': z.union([MemorySuccess, PhoneErrorResponse]),
-  'POST /m/api/memory/correct': z.union([z.object({ ok: z.literal(true) }), PhoneErrorResponse]),
+  'POST /m/api/memory/correct': z.union([MemoryCorrectSuccess, PhoneErrorResponse]),
   'GET /m/api/memory/retractions': z.union([MemoryRetractionsSuccess, PhoneErrorResponse]),
   'POST /m/api/memory/restore': z.union([MemoryRestoreSuccess, PhoneErrorResponse]),
   'GET /m/api/home': z.union([HomeSuccess, PhoneErrorResponse]),

@@ -19,8 +19,8 @@ import { space } from '../ui/tokens'
 import { Txt } from '../ui/Txt'
 import { useTheme } from '../ui/useTheme'
 
-// 「CC 记得你」(2026-10-06,与手机网页「CC 眼中的你」同一份):每晚整理出来的记忆;点一条可以说它记错了 / 过时了 / 不用记 ——
-// 立刻拿掉,CC 记下这次纠正、当晚整理不写回(记忆整理步骤 A)。
+// 「CC 记得你」(2026-10-06,与手机网页「CC 眼中的你」同一份):每晚整理出来的记忆;点一条可以改成对的,或者让 CC 忘掉,
+// 都能马上撤销;CC 记下这次改动、当晚整理不写回(记忆整理步骤 A)。
 // 「CC 画的你」与「待办」(收敛清单 ④,2026-10-21)也住这一页:都是 CC 眼中的你,网页上原本也和回忆放在一起。
 // 事实先出现,待办单独一页签;画像和收回的话按需展开。离线时修改按钮仍然锁住。
 export default function Memory() {
@@ -75,7 +75,7 @@ export default function Memory() {
     <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: c.paper }}>
       <TopBar title={st(lang, 'memory')} onBack={() => (router.canGoBack() ? router.back() : router.replace('/'))} />
       <View style={{ paddingHorizontal: space.xl }}><ConnectionNotice /></View>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xl, gap: space.l }}>
+      <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xl, gap: space.l }}>
         <Pressable testID="memory-topics" accessibilityRole="button" onPress={() => router.push('/topics')} style={{minHeight:44,justifyContent:'center'}}><Txt role="meta" tone="inkSoft">{lang === 'zh-Hans' ? '话题 ›' : 'Topics ›'}</Txt></Pressable>
         <View accessibilityRole="tablist" style={{ flexDirection: 'row', gap: space.xl }}>
           {(['facts', 'todos'] as const).map(value => <Pressable key={value} testID={`memory-tab-${value}`} accessibilityRole="tab" accessibilityState={{ selected: tab === value }}

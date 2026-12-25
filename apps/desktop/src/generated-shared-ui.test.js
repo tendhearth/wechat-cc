@@ -10,7 +10,7 @@ function source() {
   let taken = []
   return {
     memory: vi.fn(async () => ({ updated_at: null, when_label: '今天凌晨 4 点', mood: 'steady', failures: 0, changes: [], sections: [{ name: '偏好', items }] })),
-    correct: vi.fn(async id => { taken = [{ key: 'c:~1', section: '偏好', text: items.find(it => it.id === id).text, day: '2026-12-25', verdict: 'wrong', note: '' }]; items = items.filter(it => it.id !== id) }),
+    correct: vi.fn(async id => { taken = [{ key: 'c:~1', section: '偏好', text: items.find(it => it.id === id).text, day: '2026-12-25', verdict: 'wrong', note: '' }]; items = items.filter(it => it.id !== id); return { undo: 'c:~1' } }),
     retractions: vi.fn(async () => taken),
     restore: vi.fn(async () => ({ restored: [], note: '已经放回记忆里了。' })),
     portrait: vi.fn(async () => null),
@@ -30,17 +30,34 @@ async function mount(src) {
 afterEach(() => { page?.unmount(); document.body.innerHTML = '' })
 
 describe('打好的记忆页', () => {
-  it('读出来、点开、说记错了、列到收回的话里', async () => {
+  it('读出来、点开、让它忘掉、列到收回的话里', async () => {
     const src = source(), ui = await mount(src)
     expect(ui.byId('memory-facts').textContent).toContain('周末不安排会议')
     await ui.click('memory-item-aa01')
-    expect(ui.byId('memory-fix').textContent).toContain('记错了')
+    expect(ui.byId('memory-fix').textContent).toContain('改一改')
     expect(ui.byId('memory-source').textContent).toBe('从 备忘录 导入')
-    await ui.click('memory-fix-wrong')
-    expect(src.correct).toHaveBeenCalledWith('aa01', 'wrong')
+    await ui.click('memory-forget')
+    expect(src.correct).toHaveBeenCalledWith('aa01', 'delete', undefined)
     expect(ui.byId('memory-item-aa01')).toBeNull()
-    expect(ui.byId('memory-note').textContent).toContain('拿掉了')
+    expect(ui.byId('memory-note').textContent).toContain('忘掉了')
     expect(ui.byId('memory-retractions-toggle').textContent).toContain('1')
+  })
+  it('改成对的:回车就存;Esc 不改', async () => {
+    const src = source(), ui = await mount(src)
+    const key = async k => { ui.byId('memory-draft').dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, composed: true, cancelable: true })); await settle() }
+    const type = async text => {
+      const field = ui.byId('memory-draft')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, text)
+      field.dispatchEvent(new Event('input', { bubbles: true, composed: true })); await settle()
+    }
+    await ui.click('memory-item-aa01'); await ui.click('memory-edit')
+    expect(ui.byId('memory-draft').value).toBe('回复喜欢直接')
+    await key('Escape')
+    expect(ui.byId('memory-draft')).toBeNull()
+    await ui.click('memory-edit'); await type('回复先说结论'); await key('Enter')
+    expect(src.correct).toHaveBeenCalledWith('aa01', 'wrong', '回复先说结论')
+    await ui.click('memory-undo')
+    expect(src.restore).toHaveBeenCalledWith('c:~1', { undo: true })
   })
   it('读不到时说清楚是哪台没连上,能再读一次,也能回原来的页面', async () => {
     const src = source()

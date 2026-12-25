@@ -29,7 +29,7 @@ import { WIRE_ROUTE_ALIASES } from './wire-compat'
 import {
   PHONE_API_SCHEMAS, PhoneErrorResponse, CliActivityPage, CliPendingPermission, Attachment, CliSessionRow, Connections, EntryModelCatalog, EntryOptions, EntryReceipt, EntryResult, MATTER_ORIGINS, Matter, MatterArtifactChunk, MatterDetail, MatterEvent, MatterPermission, PermissionScript, PermissionScriptChunk,
   MatterAgent,MatterNote,MatterHandoffResult, MatterSayResult, NativeSessionPage, NativeSessionRow, OverseerToday, PhoneChangesTurn, PhoneWorktreeResult, WorkbenchExecutorCapabilities,
-  MemorySuccess,
+  MemoryCorrectSuccess, MemorySuccess,
 } from './api'
 
 // ── GET /v1/health ───────────────────────────────────────────────────────────
@@ -206,9 +206,16 @@ export const MemoryWriteResponse = z.union([
 const EditableMemoryPath = z.enum(['_overview.md', 'memory.md', 'owner.md'])
 export const MemoryViewRequest = z.object({ path: EditableMemoryPath })
 /** 收回的话里「恢复」一条(架构终态 G6,主人 10-26 第 3 条)。key = 那一条的编号(`c:…`)。 */
-/** 逐条纠错:正文恰好 id + verdict,多一个键就拒(手机的老规矩)。 */
-export const MemoryCorrectRequest = z.strictObject({ id: z.string().regex(/^[a-f0-9]{2,32}$/), verdict: z.enum(['wrong', 'outdated', 'delete']) })
-export const MemoryRestoreRequest = z.object({ key: z.string().regex(/^c:[^\s]{1,80}$/) })
+/**
+ * 逐条纠错:多一个键就拒(手机的老规矩)。带 text(2026-12-25)= 主人把这句改成了对的,旧的收回、新的记成主人原话;
+ * 不带 = 忘掉它。id 是条目编号,或列表里主人自己那句的 `o:…`。verdict 三种留着给老 App,新画面只发 wrong(改)和 delete(忘)。
+ */
+export const MemoryCorrectRequest = z.strictObject({
+  id: z.string().regex(/^(?:[a-f0-9]{2,32}|o:[a-z0-9]{4,32})$/), verdict: z.enum(['wrong', 'outdated', 'delete']),
+  text: z.string().max(500).refine(s => s.trim().length > 0).optional(),
+})
+/** undo = 刚改完就撤销:换上去的那句新话一起拿掉。 */
+export const MemoryRestoreRequest = z.object({ key: z.string().regex(/^c:[^\s]{1,80}$/), undo: z.literal(true).optional() })
 export const MemoryEditRequest = z.object({
   path: EditableMemoryPath,
   baseHash: z.string().regex(/^[0-9a-f]{64}$/),
@@ -2787,7 +2794,7 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/memory/view': OwnerMemViewResponse,
   'POST /v1/memory/edit': OwnerMemEditResponse,
   'GET /v1/memory/curated': MemorySuccess,
-  'POST /v1/memory/correct': z.object({ ok: z.literal(true) }),
+  'POST /v1/memory/correct': MemoryCorrectSuccess,
   'GET /v1/memory/retractions': OwnerMemRetractionsResponse,
   'POST /v1/memory/retractions/restore': OwnerMemRestoreResponse,
   'POST /v1/memory/portrait/generate': OwnerMemPortraitGenerateResponse,

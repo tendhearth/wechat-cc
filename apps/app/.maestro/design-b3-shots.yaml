@@ -28,9 +28,14 @@ appId: com.tendhearth.app
     id: memory-item-a1b2c3
 - assertVisible:
     id: memory-fix
+- takeScreenshot: app-memory-detail
+- tapOn:
+    id: memory-edit
+- assertVisible:
+    id: memory-draft
 - takeScreenshot: app-memory-edit
 - tapOn:
-    id: memory-fix-cancel
+    id: memory-edit-cancel
 - assertVisible:
     id: memory-item-a1b2c3
 - tapOn:

@@ -65,14 +65,18 @@ describe('取数', () => {
     const callApi = vi.fn(async () => ({ ok: true, svg: '<svg/>' }))
     const s = memorySource({ call, callApi, openOldPage: () => {} })
     await s.memory(); await s.correct('aa01', 'wrong'); await s.restore('c:~1')
+    expect(await s.correct('o:ab12', 'wrong', '新的')).toEqual({ undo: null }); await s.restore('c:~2', { undo: true })
     expect(await s.retractions()).toEqual([{ key: 'c:~1' }])
     expect(await s.portrait()).toBe('<svg/>')
     expect(call.mock.calls).toEqual([
       ['GET', '/v1/memory/curated'], ['POST', '/v1/memory/correct', { id: 'aa01', verdict: 'wrong' }],
-      ['POST', '/v1/memory/retractions/restore', { key: 'c:~1' }], ['GET', '/v1/memory/retractions'],
+      ['POST', '/v1/memory/retractions/restore', { key: 'c:~1' }],
+      ['POST', '/v1/memory/correct', { id: 'o:ab12', verdict: 'wrong', text: '新的' }],
+      ['POST', '/v1/memory/retractions/restore', { key: 'c:~2', undo: true }], ['GET', '/v1/memory/retractions'],
     ])
     expect(callApi.mock.calls).toEqual([['GET', '/v1/memory/portrait']])
     expect(s.codeOf(new Error('home_disconnected'))).toBe('home_disconnected')
     expect(s.codeOf('memory_retraction_not_found')).toBe('not_found')
+    expect(s.codeOf(new Error('invalid_request'))).toBe('invalid')
   })
 })
