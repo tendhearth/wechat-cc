@@ -135,7 +135,7 @@ export function MemoryFacts({ m, portrait, surface = 'phone', split = false, que
                 {/* 从别的助手导入的(PR 440):点开才显示出处 */}
                 {from ? <Txt testID="memory-source" role="caption" tone="inkSoft">{from}</Txt> : null}
                 {it.id && open && !split ? (
-                  <View testID="memory-fix" style={{ padding: space.l, gap: space.m, borderWidth: 1, borderColor: c.hair, borderRadius: radius.sheet }}>
+                  <View testID="memory-fix" style={{ gap: space.m }}>
                     <Fix m={m} item={{ ...it, id: it.id }} surface={surface} />
                     <MemoryNote m={m} />
                   </View>
