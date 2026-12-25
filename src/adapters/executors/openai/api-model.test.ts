@@ -2,6 +2,7 @@ import {describe,expect,it,vi} from 'vitest'
 import {MockLanguageModelV2} from 'ai/test'
 import {simulateReadableStream,type LanguageModel} from 'ai'
 import {createServer} from 'node:http'
+import {createServer as createTcpServer,type Socket} from 'node:net'
 import {once} from 'node:events'
 import {createApiModel,userMessage,toolResultMessage,DEFAULT_EVAL_MAX_OUTPUT_TOKENS,SMALL_EVAL_MAX_OUTPUT_TOKENS,EvalOutputExhaustedError,type ChatMessage,type ToolSpec} from './api-model'
 
@@ -224,6 +225,52 @@ describe('APIModel —— 对话用的选项与一次性评估',()=>{
       {type:'finish',finishReason:'length',usage:{inputTokens:1,outputTokens:4000,totalTokens:4001}},
     ])
     expect(await api(model).generate([user('x')])).toBe('{"add":[')
+  })
+})
+
+// 2026-12-25 主人的网关:单个请求会卡 25–35 秒才开口,同时发的另一份 6 秒就回了。真 HTTP 走一遍。
+describe('对话的一步迟迟没回应 ⇒ 补发一份',()=>{
+  const chunk=(delta:object,finish:string|null=null)=>`data: ${JSON.stringify({id:'1',object:'chat.completion.chunk',created:1,model:'m',choices:[{index:0,delta,finish_reason:finish}]})}\n\n`
+  async function gateway(){
+    const seen:{stuck:boolean;closed:boolean}[]=[]
+    // 裸 TCP:Bun 的 node:http 不报「对端掐了一个还没回的请求」。
+    const sockets=new Set<Socket>()
+    const server=createTcpServer(socket=>{
+      const mine={stuck:seen.length===0,closed:false};seen.push(mine);sockets.add(socket)
+      socket.on('error',()=>{}).on('close',()=>{mine.closed=true})
+      socket.once('data',()=>{
+        if(mine.stuck)return   // 第一份永远不回
+        const body=chunk({tool_calls:[{index:0,id:'c1',type:'function',function:{name:'say',arguments:'{"a":1}'}}]})+chunk({},'tool_calls')+'data: [DONE]\n\n'
+        socket.end(`HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\ncontent-length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
+      })
+    })
+    server.listen(0,'127.0.0.1');await once(server,'listening')
+    return{seen,base:`http://127.0.0.1:${(server.address() as {port:number}).port}/v1`,close:()=>{for(const s of sockets)s.destroy();server.close()}}
+  }
+  const say:ToolSpec[]=[{name:'say',description:'',parameters:{type:'object'}}]
+  const model=(baseURL:string,extra:Record<string,unknown>={})=>createApiModel({baseURL,apiKey:'k',model:'m',timeouts:{connectTimeoutMs:600,idleTimeoutMs:600},...extra})
+  it('用补发的那份:工具调用只来一次,卡住的那份被掐掉,补发前核过守护、记一行',async()=>{
+    const g=await gateway(),beforeRetry=vi.fn(async()=>{}),log=vi.fn()
+    try{
+      const turn=model(g.base,{hedgeAfterMs:40,beforeRetry,log}).stream([user('hi')],say,new AbortController().signal)
+      const got=[];for await(const d of turn.deltas)got.push(d)
+      expect(got).toEqual([{kind:'tool_call',id:'c1',name:'say',input:{a:1}}])
+      expect((await turn.finished).finishReason).toBe('tool-calls')
+      expect(g.seen).toHaveLength(2)
+      await expect.poll(()=>g.seen[0]!.closed).toBe(true)
+      expect(beforeRetry).toHaveBeenCalledTimes(1)
+      expect(log).toHaveBeenCalledWith('OPENAI_HEDGE',expect.stringContaining('40ms'))
+    }finally{g.close()}
+  })
+  it('没开、或只许发一次 ⇒ 不补发',async()=>{
+    for(const [extra,retryAllowed] of [[{},true],[{hedgeAfterMs:40},false]] as const){
+      const g=await gateway()
+      try{
+        const turn=model(g.base,extra).stream([user('hi')],say,new AbortController().signal,retryAllowed)
+        await expect((async()=>{for await(const _ of turn.deltas){}})()).rejects.toThrow('没有拿到响应')
+        expect(g.seen).toHaveLength(1)
+      }finally{g.close()}
+    }
   })
 })
 

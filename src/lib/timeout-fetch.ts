@@ -109,6 +109,11 @@ const envMs = (name: string, fallback: number): number => {
   return Number.isFinite(n) && n > 0 ? n : fallback
 }
 
+/** 对话的请求多久没回应就补发一份(见 hedged-fetch.ts)。正常首字 5–12 秒;`WECHAT_OPENAI_HEDGE_MS=0` 关掉。 */
+export function openaiHedgeMsFromEnv(): number {
+  return process.env.WECHAT_OPENAI_HEDGE_MS?.trim() === '0' ? 0 : envMs('WECHAT_OPENAI_HEDGE_MS', 15_000)
+}
+
 /**
  * openai 兼容端点的缺省:connect 110s(比 Cloudflare 的 100s 524 稍长 —— 网关在
  * Cloudflare 后面时让真正的 524 先到,码是 server_error 而不是我们自己的超时),
