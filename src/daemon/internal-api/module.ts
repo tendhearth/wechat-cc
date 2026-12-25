@@ -35,7 +35,7 @@ import { registerInternalApi, type InternalApiLifecycle } from './lifecycle'
 import { matterFeed } from '../../adapters/store/matter-feed'
 import { onWriteHint } from '../../lib/write-hints'
 
-export function internalApiModule(f: Foundation, standingGoalsForDevice: (deviceId: string) => boolean): DaemonModule<InternalApiLifecycle> {
+export function internalApiModule(f: Foundation): DaemonModule<InternalApiLifecycle> {
   const { stateDir, dangerously, db } = f
   const ownerChatId = () => ownerChatIdOf(stateDir)
   return {
@@ -53,7 +53,7 @@ export function internalApiModule(f: Foundation, standingGoalsForDevice: (device
       const polling = ctx.late<LifecycleHolder<PollingLifecycle>>('polling')
       const wired = ctx.late<WiredDeps>('wired')
       const api: InternalApiLifecycle = await registerInternalApi({
-        stateDir, daemonPid: process.pid, db, projects: f.projects, standingGoalsForDevice,
+        stateDir, daemonPid: process.pid, db, projects: f.projects,
         tokenRegistry: f.tokenRegistry,
         getChatPrefs: (c) => f.chatPrefs.get(c),
         setChatPref: (c, p) => f.chatPrefs.set(c, p),

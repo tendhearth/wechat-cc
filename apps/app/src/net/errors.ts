@@ -19,9 +19,6 @@ const SPECIFIC: ReadonlyMap<string, BackendCode> = new Map<string, BackendCode>(
   // 拆开话题合并:后来又合过一次 ⇒ 主人得先拆后来那次;其余拆不开的是界面过时了
   ['later_merge', 'topic_later_merge'], ['into_gone', 'topic_gone'], ['private_topic', 'topic_private'], ['from_exists', 'stale'], ['undone', 'stale'],
   ['checkup_rate_limited', 'checkup_rate_limited'],
-  ['goal_version_conflict', 'goal_version_conflict'], ['goal_decision_stale', 'goal_decision_stale'],
-  ['goal_state_conflict', 'goal_state_conflict'], ['goal_request_conflict', 'goal_request_conflict'],
-  ['standing_goals_off', 'standing_goals_off'], ['goal_project_required', 'goal_project_required'], ['goal_not_found', 'not_found'],
   ['input_stale', 'input_stale'], ['input_conflict', 'input_conflict'],
   ['native_session_busy', 'session_busy'], ['native_folder_busy', 'folder_busy'],
   ['unavailable_provider', 'provider_missing'], ['invalid_path', 'folder_missing'], ['provider_quota_exhausted', 'quota'], ['worktree_not_git', 'worktree_not_git'], ['worktree_dirty', 'worktree_dirty'],

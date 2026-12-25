@@ -65,7 +65,6 @@
 @media (forced-colors:active) {
   :is(.wb-list-controls,.desk-search-task-filters) select { appearance:auto; }
 }
-.wb-sidebar > [data-action="standing-goal-history"] { margin:0 15px 4px; }
 .wb-search { display:flex; align-items:center; gap:2px; margin:0; border:1px solid var(--th-hair); border-radius:var(--th-text-field-search-radius); background:var(--th-paper); }
 .wb-search input { width:100%; min-width:0; border:0; padding:9px; background:transparent; color:var(--wb-text); font-family:inherit; font-size:var(--th-text-field-role); line-height:1.5; }
 .wb-search input::placeholder { color:var(--wb-muted); }
@@ -744,30 +743,5 @@
 
 /* The compact heading is shown only by the roster dock host. */
 .roster-direct-heading, .roster-relay { display:none; }
-
-#wb-standing-goal-form {
-  display: grid;
-  gap: var(--th-space-s);
-  margin-block: var(--th-space-m);
-}
-
-#wb-standing-goal-form label, .wb-goal-deadline {
-  display: grid;
-  gap: var(--th-space-xs);
-}
-
-.wb-goal-deadline-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--th-space-xs);
-}
-
-.wb-goal-deadline small {
-  color: var(--wb-muted);
-}
-
-#wb-standing-goal-form button {
-  justify-self: start;
-}
 
 :is(.wb-permission, .wb-question-form, .thing-waiting .desk-waiting-card):focus { outline:1px solid var(--th-accent); outline-offset:-1px; }

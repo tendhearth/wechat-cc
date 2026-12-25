@@ -194,10 +194,10 @@ async function openDeskDetail(item, requestId, recapPlaceKey) {
   }
 }
 
-/** @param {string} id @param {boolean} [standingGoal] */
-async function openDeskTask(id, standingGoal = false) {
+/** @param {string} id */
+async function openDeskTask(id) {
   switchPane('workbench')
-  await openWorkbenchTask(id,standingGoal)
+  await openWorkbenchTask(id)
   if (document.body.dataset.pane === 'workbench' && getViewedWorkbenchTaskId() === id) recordDeskNavigation?.()
 }
 
@@ -564,9 +564,9 @@ const deps = {
   onTaskNavigation: () => recordDeskNavigation?.(),
   onOpenConnectionChecks: openSettingsConnectionChecks,
   deskSearch,
-  onOpenSearchTask: (/** @type {string} */ id, standingGoal = false) => {
+  onOpenSearchTask: (/** @type {string} */ id) => {
     recordDeskNavigation?.()
-    return openDeskTask(id,standingGoal)
+    return openDeskTask(id)
   },
   onMatterViewed: (/** @type {import('./modules/workbench.js').Task} */ task) => { addConversationMatter(task.id,task.title); updateConversationMatters([task]) },
   onOpenMatter: (/** @type {string} */ id) => openDeskDetail({kind:'matter',id}),
