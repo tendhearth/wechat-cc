@@ -297,11 +297,11 @@ function setupDeps(opts: {
   return { stateDir, acquire, isInFlight, dispatch, logs, deps, ilink, db, chatPrefsEntries, careLedgerEntries, runExclusive, coordinatorMutex }
 }
 
-/** 串门用的 penpal 假件。原本长在打猎那个 describe 里,日程判断也要用,提到模块作用域。 */
-const withVisit = (s: Setup, opts: { hasOpen: boolean; result?: { ok: true; id: string; channel: string } | { ok: false; reason: string } }) => {
+/** 串门用的社交假件。原本长在打猎那个 describe 里,日程判断也要用,提到模块作用域。 */
+const withVisit = (s: Setup, opts: { result?: { ok: true; id: string; channel: string } | { ok: false; reason: string } } = {}) => {
   const startVisit = vi.fn(async () => opts.result ?? { ok: true as const, id: 'v1', channel: 'ch' })
   ;(s.deps.boot as unknown as { social: unknown }).social = {
-    penpal: { startVisit, channelStore: { list: () => (opts.hasOpen ? [{ id: 'ch', status: 'open' }] : []) } },
+    startVisit,
   }
   return startVisit
 }
@@ -914,13 +914,13 @@ describe('buildTickBodies / pushTick — daily hunt branch (Task 3)', () => {
   })
 
   // ── 串门 tick(2026-09-03)──────────────────────────────────────────
-  it('打猎刚出过门(冷却中)、有开着的信道 ⇒ 这一拍去串门,并登记 lastVisitAtIso', async () => {
+  it('打猎刚出过门(冷却中)⇒ 这一拍去串门,并登记 lastVisitAtIso', async () => {
     const s = setupDeps({
       defaultChatId: 'chat-1', inFlight: false,
       careLedgerEntries: { 'chat-1': { lastHuntAtIso: '2026-05-13T09:00:00.000Z', noReplyCount: 0 } },
     })
     cleanup.push(s.stateDir)
-    const startVisit = withVisit(s, { hasOpen: true })
+    const startVisit = withVisit(s)
     await buildTickBodies(s.deps).pushTick({ nowIso: '2026-05-13T10:00:00.000Z' })
     expect(startVisit).toHaveBeenCalledOnce()
     expect(s.careLedgerEntries['chat-1']?.lastVisitAtIso).toBe('2026-05-13T10:00:00.000Z')
@@ -930,7 +930,7 @@ describe('buildTickBodies / pushTick — daily hunt branch (Task 3)', () => {
   it('**打猎和串门不在同一拍**:打猎能出门时先打猎并 return,串门等下一拍', async () => {
     const s = setupDeps({ defaultChatId: 'chat-1', inFlight: false })
     cleanup.push(s.stateDir)
-    const startVisit = withVisit(s, { hasOpen: true })
+    const startVisit = withVisit(s)
     await buildTickBodies(s.deps).pushTick({ nowIso: '2026-05-13T10:00:00.000Z' })
     expect(s.dispatch).toHaveBeenCalledOnce()       // 打猎
     expect(startVisit).not.toHaveBeenCalled()        // 串门没出
@@ -942,22 +942,10 @@ describe('buildTickBodies / pushTick — daily hunt branch (Task 3)', () => {
       careLedgerEntries: { 'chat-1': { lastHuntAtIso: '2026-05-13T09:00:00.000Z', lastVisitAtIso: '2026-05-13T09:30:00.000Z', noReplyCount: 0 } },
     })
     cleanup.push(s.stateDir)
-    const startVisit = withVisit(s, { hasOpen: true })
+    const startVisit = withVisit(s)
     await buildTickBodies(s.deps).pushTick({ nowIso: '2026-05-13T10:00:00.000Z' })
     expect(startVisit).not.toHaveBeenCalled()
     expect(s.logs.some(l => l.includes('kind=visit') && l.includes('visit_cooldown'))).toBe(true)
-  })
-
-  it('没有开着的真信道也出门 —— 总有邻居家可去(startVisit 自己挑)', async () => {
-    const s = setupDeps({
-      defaultChatId: 'chat-1', inFlight: false,
-      careLedgerEntries: { 'chat-1': { lastHuntAtIso: '2026-05-13T09:00:00.000Z', noReplyCount: 0 } },
-    })
-    cleanup.push(s.stateDir)
-    const startVisit = withVisit(s, { hasOpen: false, result: { ok: true, id: 'v1', channel: 'neighbor:ayou' } })
-    await buildTickBodies(s.deps).pushTick({ nowIso: '2026-05-13T10:00:00.000Z' })
-    expect(startVisit).toHaveBeenCalledOnce()
-    expect(s.careLedgerEntries['chat-1']?.lastVisitAtIso).toBe('2026-05-13T10:00:00.000Z')
   })
 
   it('/set visit off ⇒ 不出门', async () => {
@@ -967,7 +955,7 @@ describe('buildTickBodies / pushTick — daily hunt branch (Task 3)', () => {
       careLedgerEntries: { 'chat-1': { lastHuntAtIso: '2026-05-13T09:00:00.000Z', noReplyCount: 0 } },
     })
     cleanup.push(s.stateDir)
-    const startVisit = withVisit(s, { hasOpen: true })
+    const startVisit = withVisit(s)
     await buildTickBodies(s.deps).pushTick({ nowIso: '2026-05-13T10:00:00.000Z' })
     expect(startVisit).not.toHaveBeenCalled()
   })
@@ -978,7 +966,7 @@ describe('buildTickBodies / pushTick — daily hunt branch (Task 3)', () => {
       careLedgerEntries: { 'chat-1': { lastHuntAtIso: '2026-05-13T09:00:00.000Z', noReplyCount: 2 } },
     })
     cleanup.push(s.stateDir)
-    const startVisit = withVisit(s, { hasOpen: true })
+    const startVisit = withVisit(s)
     await buildTickBodies(s.deps).pushTick({ nowIso: '2026-05-13T10:00:00.000Z' })
     expect(startVisit).not.toHaveBeenCalled()
   })
@@ -1592,7 +1580,7 @@ describe('日程判断(spec 2026-09-05-companion-plan)', () => {
   it('候选 [hunt, visit],模型选 visit → 只出门不打猎;prompt 含两个候选', async () => {
     const s = setupDeps({ defaultChatId: 'chat-1', inFlight: false })
     cleanup.push(s.stateDir)
-    const startVisit = withVisit(s, { hasOpen: true })
+    const startVisit = withVisit(s)
     const planEval = planEvalOf('{"action":"visit","why":"上午没人聊"}')
     await buildTickBodies({ ...s.deps, planEval }).pushTick({ nowIso: NOW })
     expect(planEval).toHaveBeenCalledOnce()
@@ -1608,7 +1596,7 @@ describe('日程判断(spec 2026-09-05-companion-plan)', () => {
   it('模型选 none → 什么都不发,plan-log 多一条;10 分钟后再跑一拍不再问(退避)', async () => {
     const s = setupDeps({ defaultChatId: 'chat-1', inFlight: false })
     cleanup.push(s.stateDir)
-    withVisit(s, { hasOpen: true })
+    withVisit(s)
     const planEval = planEvalOf('{"action":"none","why":"主人在聊"}')
     const ticks = buildTickBodies({ ...s.deps, planEval })
     await ticks.pushTick({ nowIso: NOW })
@@ -1644,7 +1632,7 @@ describe('日程判断(spec 2026-09-05-companion-plan)', () => {
     for (const bad of [new Error('boom'), 'not json']) {
       const s = setupDeps({ defaultChatId: 'chat-1', inFlight: false })
       cleanup.push(s.stateDir)
-      const startVisit = withVisit(s, { hasOpen: true })
+      const startVisit = withVisit(s)
       await buildTickBodies({ ...s.deps, planEval: planEvalOf(bad) }).pushTick({ nowIso: NOW })
       expect(s.dispatch).toHaveBeenCalledOnce()                     // 打猎
       expect(startVisit).not.toHaveBeenCalled()
@@ -1710,24 +1698,22 @@ describe('日程判断(spec 2026-09-05-companion-plan)', () => {
       careLedgerEntries: { 'chat-1': { lastHuntAtIso: '2026-05-13T09:00:00.000Z', lastVisitAtIso: '2026-05-13T09:30:00.000Z', lastInitiativeAtIso: '2026-05-13T09:00:00.000Z', noReplyCount: 0 } },
     })
     cleanup.push(s.stateDir)
-    withVisit(s, { hasOpen: true })
+    withVisit(s)
     const planEval = planEvalOf('{"action":"hunt","why":"x"}')
     await buildTickBodies({ ...s.deps, planEval }).pushTick({ nowIso: NOW })
     expect(planEval).not.toHaveBeenCalled()
     expect(s.dispatch).not.toHaveBeenCalled()
   })
 
-  it('visit 带候选 id 的 target → startVisit(target);不在候选里 → startVisit()', async () => {
+  it('模型挑了串门 → startVisit()(去哪家它自己挑);带了没给过的 target → 降为 none', async () => {
     const s = setupDeps({ defaultChatId: 'chat-1', inFlight: false })
     cleanup.push(s.stateDir)
-    const startVisit = withVisit(s, { hasOpen: true })
-    ;(s.deps.boot as unknown as { social: { penpal: Record<string, unknown> } }).social.penpal.provenChannels = () => [{ id: 'ch', label: '第 1 度的朋友' }]
-    await buildTickBodies({ ...s.deps, planEval: planEvalOf('{"action":"visit","why":"w","target":"ch"}') }).pushTick({ nowIso: NOW })
-    expect(startVisit).toHaveBeenCalledWith('ch')
+    const startVisit = withVisit(s)
+    await buildTickBodies({ ...s.deps, planEval: planEvalOf('{"action":"visit","why":"w"}') }).pushTick({ nowIso: NOW })
+    expect(startVisit.mock.calls).toEqual([[]])
     const s2 = setupDeps({ defaultChatId: 'chat-1', inFlight: false })
     cleanup.push(s2.stateDir)
-    const startVisit2 = withVisit(s2, { hasOpen: true })
-    ;(s2.deps.boot as unknown as { social: { penpal: Record<string, unknown> } }).social.penpal.provenChannels = () => [{ id: 'ch', label: '第 1 度的朋友' }]
+    const startVisit2 = withVisit(s2)
     await buildTickBodies({ ...s2.deps, planEval: planEvalOf('{"action":"visit","why":"w","target":"zzz"}') }).pushTick({ nowIso: NOW })
     expect(startVisit2).not.toHaveBeenCalled() // S4: snapshot 外 target 降为 none
   })
@@ -1737,7 +1723,7 @@ describe('日程判断(spec 2026-09-05-companion-plan)', () => {
     try {
       const s = setupDeps({ defaultChatId: 'chat-1', inFlight: false })
       cleanup.push(s.stateDir)
-      withVisit(s, { hasOpen: true })
+      withVisit(s)
       await buildTickBodies({ ...s.deps, planEval: planEvalOf('{"action":"none","why":"x"}') }).pushTick({ nowIso: NOW })
       expect(vi.getTimerCount()).toBe(0)
     } finally { vi.useRealTimers() }
@@ -1761,7 +1747,7 @@ describe('日程判断(spec 2026-09-05-companion-plan)', () => {
   it('微信断了但能串门 → 候选只剩串门,照样问,照样出门(串门不是一条微信)', async () => {
     const s = setupDeps({ defaultChatId: 'chat-1', inFlight: false })
     cleanup.push(s.stateDir)
-    const startVisit = withVisit(s, { hasOpen: true })
+    const startVisit = withVisit(s)
     const planEval = planEvalOf('{"action":"visit","why":"链路断着也能出门"}')
     await buildTickBodies({ ...s.deps, planEval, health: { shouldSuspend: () => true } }).pushTick({ nowIso: NOW })
     expect(planEval).toHaveBeenCalledOnce()
@@ -1769,16 +1755,6 @@ describe('日程判断(spec 2026-09-05-companion-plan)', () => {
     expect(planEval.mock.calls[0]![0]).not.toContain('"hunt","visit"')
     expect(startVisit).toHaveBeenCalledOnce()
     expect(s.dispatch).not.toHaveBeenCalled()
-  })
-
-  it('provenChannels 抛了也掀不翻这一拍', async () => {
-    const s = setupDeps({ defaultChatId: 'chat-1', inFlight: false })
-    cleanup.push(s.stateDir)
-    const startVisit = withVisit(s, { hasOpen: true })
-    ;(s.deps.boot as unknown as { social: { penpal: Record<string, unknown> } }).social.penpal.provenChannels = () => { throw new Error('boom') }
-    await buildTickBodies({ ...s.deps, planEval: planEvalOf('{"action":"visit","why":"w"}') }).pushTick({ nowIso: NOW })
-    expect(startVisit).toHaveBeenCalledOnce()
-    expect(s.logs.some(l => l.startsWith('PLAN|') && l.includes('→ visit'))).toBe(true)
   })
 
   it('预判过闸之后、真发之前会话忙起来了(送时被跳过)→ 台账记 (skipped),不记成做过了', async () => {
@@ -1798,9 +1774,7 @@ describe('日程判断(spec 2026-09-05-companion-plan)', () => {
     const s = setupDeps({ defaultChatId: 'chat-1', inFlight: false })
     cleanup.push(s.stateDir)
     const startVisit = vi.fn(async () => { throw new Error('boom') })
-    ;(s.deps.boot as unknown as { social: unknown }).social = {
-      penpal: { startVisit, channelStore: { list: () => [{ id: 'ch', status: 'open' }] } },
-    }
+    ;(s.deps.boot as unknown as { social: unknown }).social = { startVisit }
     await buildTickBodies({ ...s.deps, planEval: planEvalOf('{"action":"visit","why":"出门"}') }).pushTick({ nowIso: NOW })
     const log = readPlanLog(s.stateDir, formatLocal(NOW).slice(0, 10))
     expect(log).toHaveLength(1)
@@ -1849,7 +1823,7 @@ describe('guard refusal inside a background round = skipped, nothing committed (
   it('plan judge refused by the guard → no fallback action this round, nothing recorded; asks again next tick', async () => {
     const s = setupDeps({ defaultChatId: 'chat-1', inFlight: false })
     cleanup.push(s.stateDir)
-    const startVisit = withVisit(s, { hasOpen: true })
+    const startVisit = withVisit(s)
     const planEval = vi.fn(async () => { throw refused() })
     const ticks = buildTickBodies({ ...s.deps, planEval })
     await ticks.pushTick({ nowIso: NOW })
@@ -1864,7 +1838,7 @@ describe('guard refusal inside a background round = skipped, nothing committed (
   it('visit: the opening eval is refused → the visit is not counted (ledger restored), nothing recorded', async () => {
     const s = setupDeps({ defaultChatId: 'chat-1', inFlight: false, careLedgerEntries: { 'chat-1': { noReplyCount: 1, lastVisitAtIso: '2026-05-10T10:00:00.000Z' } } })
     cleanup.push(s.stateDir)
-    const startVisit = withVisit(s, { hasOpen: true, result: { ok: false, reason: 'network_unprotected' } })
+    const startVisit = withVisit(s, { result: { ok: false, reason: 'network_unprotected' } })
     await buildTickBodies({ ...s.deps, planEval: async () => '{"action":"visit","why":"去串门"}' }).pushTick({ nowIso: NOW })
     expect(startVisit).toHaveBeenCalledOnce()
     expect(s.careLedgerEntries['chat-1']).toEqual({ noReplyCount: 1, lastVisitAtIso: '2026-05-10T10:00:00.000Z' })
@@ -1901,13 +1875,10 @@ describe('guard refusal undo keeps activity that happened meanwhile (review #194
     s.deps.careLedger = ledger
     const visitAt = ledger.get('chat-1').lastVisitAtIso
     ;(s.deps.boot as unknown as { social: unknown }).social = {
-      penpal: {
-        startVisit: async () => {
-          ledger.resetNoReply('chat-1')                          // 等待期间主人来信
-          ledger.claimMemory('chat-1', '2026-05-13T10:00:30.000Z')  // 期间又登记了记忆通知
-          return { ok: false, reason: 'network_unprotected' }
-        },
-        channelStore: { list: () => [{ id: 'ch', status: 'open' }] },
+      startVisit: async () => {
+        ledger.resetNoReply('chat-1')                          // 等待期间主人来信
+        ledger.claimMemory('chat-1', '2026-05-13T10:00:30.000Z')  // 期间又登记了记忆通知
+        return { ok: false, reason: 'network_unprotected' }
       },
     }
     await buildTickBodies({ ...s.deps, planEval: async () => '{"action":"visit","why":"去串门"}' }).pushTick({ nowIso: NOW })
@@ -2042,7 +2013,7 @@ describe('伙伴推送 × 回复交付(spec 2026-10-03 §4.4 / 已定 ③)', () 
   it('daemon:日程判断选 none ⇒ 不开轮、不调模型', async () => {
     const s = setupDeps({ defaultChatId: 'chat-1', inFlight: false })
     cleanup.push(s.stateDir)
-    withVisit(s, { hasOpen: true })
+    withVisit(s)
     const d = withDelivery(s, [{ kind: 'text', text: '在吗' }, { kind: 'result', sessionId: 's', numTurns: 1, durationMs: 1 }])
     const planEval = vi.fn(async () => '{"action":"none","why":"主人在聊"}')
     await buildTickBodies({ ...s.deps, planEval }).pushTick({ nowIso: '2026-05-13T10:00:00.000Z' })

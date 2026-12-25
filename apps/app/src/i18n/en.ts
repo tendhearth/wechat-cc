@@ -61,7 +61,6 @@ const en = {
   'companion.hostingHuman': 'Has a guest to look after',
   'companion.working': 'Working on things for you',
   'companion.visiting': 'Out visiting a friend',
-  'companion.hostingPeer': 'A friend’s CC dropped by',
   'companion.foraging': 'Out foraging',
   'companion.busy': 'Busy with something',
   'companion.hunt': 'Brought back from a hunt',

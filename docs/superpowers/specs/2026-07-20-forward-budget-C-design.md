@@ -1,5 +1,7 @@
 # 中间人转发预算 — 设计 spec（匿名笔友层 sub-project C）
 
+> **2026-12-25 已删**:「替别人转发」的限额随笔友删了;限额模块 `src/domain/forward-budget.ts` 还在,访客那条路在用。
+
 > 状态：设计已定稿（2026-07-20 讨论）。这是 [匿名笔友社交层 spec](2026-07-18-anonymous-penpal-social-layer-design.md)
 > §7「防滥用（无稳定声誉下）」的中间那层落地。sub-project A（笔友通道）+ B（信箱传输）已 SHIPPED 到 master。
 > 落地计划由 writing-plans 另出。

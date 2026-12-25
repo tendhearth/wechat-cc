@@ -72,7 +72,6 @@ import { nowStatusLine, renderHandBanner } from "./modules/now-home.js"
 import { initA2AAgentsTab, refresh as refreshA2AAgents, deactivateA2AAgentsTab } from "./modules/a2a-agents.js"
 import { markJournalSeen, activateHuntBag, deactivateHuntBag } from "./modules/journal.js"
 import { deactivatePeople } from "./modules/people.js"
-import { activateWishes, deactivateWishes } from "./modules/wishes.js"
 import { initPluginsTab, refresh as refreshPlugins } from "./modules/plugins.js"
 import { initLicense, refreshLicense } from "./modules/license.js"
 import { loadUpdateProbe, applyUpdate } from "./modules/update.js"
@@ -424,7 +423,7 @@ if (connectionDetails instanceof HTMLDetailsElement) {
     if (connectionDetails.open) void nowConnections?.open()
   })
 }
-window.addEventListener('pagehide',()=>{closeRecordReader({restoreFocus:false});deactivateAtelierGallery();deactivateTodosPage();deactivateHuntBag();deactivatePeople();deactivateWishes();deactivateA2AAgentsTab()})
+window.addEventListener('pagehide',()=>{closeRecordReader({restoreFocus:false});deactivateAtelierGallery();deactivateTodosPage();deactivateHuntBag();deactivatePeople();deactivateA2AAgentsTab()})
 const memoryRecordsHost = document.getElementById("cc-memory-records")
 const lifeArchive = memoryRecordsHost ? createLifeArchive(memoryRecordsHost, { call: invokeApi }) : null
 let lifeCategory = "postcards"
@@ -1021,7 +1020,6 @@ function switchPane(name, notebookDay) {
     if(currentPane?.dataset.pane==='a2a-agents'){
       deactivateHuntBag()
       deactivatePeople()
-      deactivateWishes()
       deactivateA2AAgentsTab()
     }
   }
@@ -1113,7 +1111,6 @@ function switchPane(name, notebookDay) {
   }
   if (name === "a2a-agents") {
     activateHuntBag()
-    activateWishes()
     refreshA2AAgents().catch(err => console.error("a2a-agents refresh failed", err))
     // 打开觅食台 = 看过了:推水位,再立刻刷一次桌宠状态让包袱消失。
     markJournalSeen().then(() => presencePoller.refresh()).catch(() => {})

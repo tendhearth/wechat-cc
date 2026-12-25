@@ -479,22 +479,6 @@ const ROUTE_TABLE = {
   // (=trusted,见 api-info),admin 会让每一次真机点击 403 —— 2026-07-22 那个
   // P0 就是这么来的。**发版评审时请连同同族 trusted 路由一起过一遍。**
   'POST /v1/social/enable': { desktop: { tier: 'trusted' } },
-  // 心愿 (spec 2026-09-04-wish-postcard §4) — same trust class as the old
-  // P4 propose/confirm/cancel it replaces: the CLI/desktop's only credential
-  // is the daemon-wide FILE token (trusted); an admin-tiered route here
-  // would 403 every CLI/desktop call. send IS the real "broadcast to
-  // strangers" step, so FLAG all four for the release security review.
-  'POST /v1/social/wish': { module: 'social', desktop: { tier: 'trusted' } },
-  'POST /v1/social/wish/send': { module: 'social', desktop: { tier: 'trusted' } },
-  'POST /v1/social/wish/cancel': { module: 'social', desktop: { tier: 'trusted' } },
-  'GET /v1/social/wishes': { module: 'social', desktop: { tier: 'trusted' } },
-  // 介绍 (spec 2026-09-04-introduction) — same trust class as the wish
-  // routes above: CLI/desktop's only credential is the daemon-wide FILE
-  // token (trusted); an admin-tiered route here would 403 every real call.
-  'POST /v1/social/intro/request': { module: 'social', desktop: { tier: 'trusted' } },
-  'POST /v1/social/intro/accept': { module: 'social', desktop: { tier: 'trusted' } },
-  'POST /v1/social/intro/decline': { module: 'social', desktop: { tier: 'trusted' } },
-  'GET /v1/social/intro/offers': { module: 'social', desktop: { tier: 'trusted' } },
   // admin — owner-only same-session power: drives a real turn on the
   // owner's own chat session and returns the reply to the caller (app
   // conversation channel, voice arc Stage 0). Same trust class as the
@@ -572,25 +556,11 @@ const ROUTE_TABLE = {
   // P3c-3(手机原 /m/api/seen):手机令牌也走这一条,正文可带 `until`(夹到 now、只往后推);只给设备。
   'POST /v1/journal/seen': { module: 'journal', desktop: { tier: 'trusted' }, phone: { link: 'none' } },
   'POST /v1/journal/remove': { module: 'journal', desktop: { tier: 'trusted' } },
-  // trusted — 配对码 (spec §7). Same trust class as a2a/send + social wish:
+  // trusted — 配对码 (spec §7). Same trust class as a2a/send:
   // internal-api is 127.0.0.1 + 0600 file token; the CLI holds the FILE token
   // (trusted). Acts on an operator-driven pairing, not a world-open broadcast.
   'POST /v1/pair/start': { desktop: { tier: 'trusted' } },
   'POST /v1/pair/accept': { desktop: { tier: 'trusted' } },
-  // 笔友信箱(spec 2026-07-22-penpal-mailbox-desktop)。读=admin(P2
-  // seeks/echoes 读路由先例:桌面 token 是 admin)。发信=trusted —
-  // ⚠️ RELEASE-REVIEW FLAG(下次 dev→master 发布时在 PR body surface):
-  // 作用于已互揭的既有信道(同 reveal / a2a/send 类),不产生新广播或
-  // 新关系;localhost-only internal-api + 0600 文件 token。顺带解锁
-  // 未来的 CLI 回信入口。
-  // (2026-07-22 same-day demotion: reads were born admin copying the P2
-  // precedent — which the live acceptance above proved wrong for the
-  // desktop's trusted file token. All four are trusted now.)
-  'GET /v1/penpal/channels': { module: 'social', desktop: { tier: 'trusted' } },
-  'GET /v1/penpal/letters': { module: 'social', desktop: { tier: 'trusted' } },
-  'POST /v1/penpal/letters': { module: 'social', desktop: { tier: 'trusted' } },
-  'POST /v1/penpal/letters/read': { module: 'social', desktop: { tier: 'trusted' } },
-  'POST /v1/penpal/letters/resend': { module: 'social', desktop: { tier: 'trusted' } },
   // LLM 记忆操作(spec 2026-07-23-daemon-owns-llm-memory-ops)。trusted:桌面/CLI
   // 唯一凭据是 0600 文件 token;localhost、动主人自己的记忆、烧一次 LLM。
   // ⚠️ RELEASE-REVIEW FLAG(下次 dev→master surface)。

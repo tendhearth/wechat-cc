@@ -95,9 +95,6 @@ exports[`微信命令基线(重构第二批步 1;只加测试) > command example
   "y": [
     "permission-reply(有待批准时)",
   ],
-  "不了 ab12": [
-    "router:intro",
-  ],
   "串门": [
     "router:visit",
   ],
@@ -143,13 +140,8 @@ exports[`微信命令基线(重构第二批步 1;只加测试) > command example
   "允许 123456": [
     "router:guest",
   ],
-  "取消 w-ab12": [],
   "同意 07": [
     "permission-reply(有待批准时)",
-    "router:intro",
-  ],
-  "回信 ch1 你好": [
-    "router:letter",
   ],
   "定时": [
     "cli-reply:jobs",
@@ -202,7 +194,6 @@ exports[`微信命令基线(重构第二批步 1;只加测试) > command example
   "有哪些手": [
     "admin",
   ],
-  "派 w-ab12": [],
   "派小黑跑 测试": [
     "admin",
   ],
@@ -229,9 +220,6 @@ exports[`微信命令基线(重构第二批步 1;只加测试) > command example
   ],
   "自改 状态": [
     "admin",
-  ],
-  "认识 ab12": [
-    "router:intro",
   ],
   "邀请码": [
     "router:guest",
@@ -282,10 +270,6 @@ exports[`微信命令基线(重构第二批步 1;只加测试) > conflicts today
   "/visit": [
     "mode",
     "router:visit",
-  ],
-  "同意 07": [
-    "permission-reply(有待批准时)",
-    "router:intro",
   ],
 }
 `;

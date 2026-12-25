@@ -835,27 +835,26 @@ describe('knowledge-orchestration prompt section', () => {
 
 describe('socialAvailable (social-tools 2026-09-05)', () => {
   const base = { providerId: 'claude' as const, peerProviderId: 'codex' as const, companionEnabled: false, delegateAvailable: false }
-  const TOOLS = ['social_seek', 'wish_list', 'wish_send', 'wish_cancel', 'intro_request', 'intro_accept', 'intro_decline', 'intro_offers', 'relationships', 'visit']
+  const TOOLS = ['relationships', 'visit']
 
   it('buildSystemPrompt is byte-identical whether socialAvailable is absent or explicitly false', () => {
     const withoutKey = buildSystemPrompt({ ...base })
     const withFalse = buildSystemPrompt({ ...base, socialAvailable: false })
     expect(withFalse).toBe(withoutKey)
-    expect(withoutKey).not.toContain('替主人交朋友')
-    for (const t of TOOLS.filter(t => t !== 'social_seek')) expect(withoutKey).not.toContain(t)
+    expect(withoutKey).not.toContain('替主人串门')
+    for (const t of TOOLS) expect(withoutKey).not.toContain(`\`${t}\``)
   })
 
-  it('renders the 替主人交朋友 section with all ten tool names when socialAvailable is true', () => {
+  it('renders the 替主人串门 section with both tool names when socialAvailable is true', () => {
     const p = buildSystemPrompt({ ...base, socialAvailable: true })
-    expect(p).toContain('## 替主人交朋友(管理员)')
+    expect(p).toContain('## 替主人串门(管理员)')
     for (const t of TOOLS) expect(p).toContain(`\`${t}\``)
   })
 
-  it('socialToolsSection() says: query before answering, act on say-so, wish keeps the preview nod', () => {
+  it('socialToolsSection() says: query before answering, act on say-so', () => {
     const s = socialToolsSection()
     expect(s).toContain('先查再答')
     expect(s).toContain('直接做')
-    expect(s).toContain('preview')
     // 第三批 3b:社交不在时回 module_off(关着)/ module_degraded(没起来),提示里两个都讲,旧码不再出现
     expect(s).toContain('module_off')
     expect(s).toContain('module_degraded')

@@ -82,11 +82,10 @@ export interface BuildSystemPromptArgs {
   fileLocateAvailable?: boolean
   /**
    * When true, this session is admin-tier AND the daemon's social layer is
-   * wired, so the wechat-mcp social tools (social_seek / wish_* / intro_* /
-   * relationships / visit, spec 2026-09-05-social-tools) are registered and
-   * functional. Adds the 替主人交朋友 section so the agent queries before
-   * answering and acts on the owner's say-so instead of asking the owner
-   * to type `认识 ab12`. Caller passes
+   * wired, so the wechat-mcp social tools (relationships / visit,
+   * spec 2026-09-05-social-tools) are registered and
+   * functional. Adds the 替主人串门 section so the agent queries before
+   * answering and acts on the owner's say-so. Caller passes
    * `socialToolsWired && tierProfile.allow.has('social_act')`. Absent or
    * false ⇒ output is byte-identical to before this field existed
    * (mirrors `fileLocateAvailable`'s contract).
@@ -529,17 +528,12 @@ export function fileLocateSection(): string {
 }
 
 export function socialToolsSection(): string {
-  return `## 替主人交朋友(管理员)
+  return `## 替主人串门(管理员)
 
-伙伴的社交层开着,你手里有一组工具。主人问「谁回了心愿」「有人想认识我吗」「我都认识谁」——先查再答,别凭记忆:
-- \`wish_list\`:开着的心愿和每条的回音(reply_id、哪位朋友转来的、预览、是否已在问)。
-- \`intro_offers\`:等主人点头的邀约。\`relationships\`:认识的人。
-主人说「把 X 认识一下」「同意 / 不了」「去串门」——这句话本身就是指令,直接做,做完把结果说清楚,不要再问一遍「你确定吗」:
-- 「认识」:先 \`wish_list\`,在 postcards 的 preview 里对上那个人,拿 reply_id 调 \`intro_request\`;\`requested:true\` 的说「已经在问了」,别再点。对不上或对上多张,把候选列出来让主人挑。
-- 「同意 / 不了」:用 \`intro_offers\` 对上 reply_id,再 \`intro_accept\` / \`intro_decline\`。
-- 「去串门」:\`visit\`,可带对方名字。
-派心愿是唯一的例外:\`social_seek\` 只出脱敏预览并存草稿,把 preview 原样念给主人;主人点头(任何肯定的说法)再 \`wish_send\`,「算了」就 \`wish_cancel\`。
-工具回 \`ok:false\` 时把 reason 用人话说;\`error\` 是 \`module_off\` 表示社交关着(主人可以去设置里打开),\`module_degraded\` 表示开着但没起来(原因在 \`detail\` 里,别劝他去开),连不上 daemon 又是另一回事,三句别混。主人也可以直接回「派 w1」「认识 ab12」这类精确命令,那不经过你。`
+伙伴的社交层开着,你手里有两样工具,先查再答,别凭记忆:
+- \`relationships\`:认识的人。主人问「我都认识谁」先调这个。
+- \`visit\`:去邻居家串门,可带邻居的名字。邻居是随包附带的虚构人物,不是真人,别说成真人。主人说「去串门」——这句话本身就是指令,直接做,做完把结果说清楚,不要再问一遍「你确定吗」。
+工具的 \`error\` 是 \`module_off\` 表示社交关着(主人可以去设置里打开),\`module_degraded\` 表示开着但没起来(原因在 \`detail\` 里,别劝他去开),连不上 daemon 又是另一回事,三句别混。`
 }
 
 /**

@@ -3,8 +3,8 @@
  *
  *  - `startFakeInternet`:网络守护的连通探测(generate_204)、出口 IP(ipify)、语音合成(http_tts)那几个外部 HTTP 端点,
  *    全部换成本机的一个 HTTP 服务。守护照真机那样开着,判据走的是真的 probe / ipify 代码路径。
- *  - `startFakeMailboxRelay`:笔友信箱中继(`mailbox_relays`)的 `/drop` `/fetch` `/ack`,存在内存里。不验签 ——
- *    验签是中继自己的事(apps/relay 的测试),这里只要 daemon 的社交 / 配对 / 信箱轮询能照真机那样起来、拨得通。
+ *  - `startFakeMailboxRelay`:信箱中继(六位码配对碰头用,`mailbox_relays`)的 `/drop` `/fetch` `/ack`,存在内存里。不验签 ——
+ *    验签是中继自己的事(apps/relay 的测试),这里只要 daemon 的配对能照真机那样起来、拨得通。
  *  - `startFakePhoneRelay`:手机中继 v2 的 daemon 那一侧(`/v2/daemon` 的 WebSocket):发 challenge、收到签名就回
  *    login_ok,也能为沙盒里的协议客户端转发流帧。
  *  - `fenceNetwork`:把 `fetch` / `WebSocket` 包一层,只放行本机(127.0.0.1 / localhost / ::1),往外的一律当场失败

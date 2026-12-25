@@ -5,72 +5,27 @@ import { CC_INK_IDENTITY } from '../lib/cc-ink'
  *
  * WHY(2026-09-03,owner 的一句话):「陪伴、关心是一个人的事情,社交才会让人
  * 感觉自己的伙伴能与别的 agent/人去交流」。此前的社交层全是**主人的工具**
- * (派心愿 → 找人 → 明信片),对端必须能答对那个问题,所以没对端就没用。
- * 串门是**伙伴自己的生活**:出门、遇到谁、聊了什么、回来讲给你听。一个
- * 对端就够 —— 「我的宠物有朋友了」。
+ * (派心愿 → 找人),对端必须能答对那个问题,所以没对端就没用。
+ * 串门是**伙伴自己的生活**:出门、遇到谁、聊了什么、回来讲给你听。
  *
- * 管道复用笔友信道(E2E 信件、信箱传输)。这里只定义:信件怎么标记成
- * 串门、轮次怎么走、两段 prompt 长什么样。**不建新表**:串门信件本身就存
- * 在 penpal_letter 里,靠头部里的 id 把一次串门的对话重建出来。
+ * 对方是随包发的邻居(domain/neighbors.ts),它的话也由本地模型生成;去别人家的 CC 串门那一半随笔友
+ * 一起删了(2026-12-25)。这里只定义:轮次怎么走、几段 prompt 长什么样。
  *
  * 这是一个**实验**:先看伙伴回来讲的那段话读起来像不像一个有生活的伙伴
  * 说的。如果那段话没意思,再多的管道也白搭。
  */
 
-import type { Envelope } from './envelope'
-
-/** 每次串门总共几封信(两边各 3 句)。 */
+/** 每次串门总共几句(两边各 3 句)。 */
 export const VISIT_MAX_ROUNDS = 6
-/** 一句串门话的上限(字符)。对端发来的超长话不认 —— 它会原样进我的 prompt 和主人的微信。 */
-export const VISIT_TEXT_MAX = 1000
 
 export interface VisitHeader { id: string; round: number; max: number }
-export interface VisitPayload extends VisitHeader { text: string }
 
-/** 串门信封(架构重构 §2.1):kind='visit',payload = 轮次 + 这一句。 */
-export function visitEnvelope(h: VisitHeader, text: string): Envelope<VisitPayload> {
-  return { kind: 'visit', payload: { id: h.id, round: h.round, max: h.max, text: text.trim() } }
-}
-
-/** 信封 → 串门 payload;不是串门、或轮次不合法 ⇒ null。 */
-export function parseVisitPayload(env: Envelope): VisitPayload | null {
-  if (env.kind !== 'visit') return null
-  const p = env.payload as Partial<VisitPayload> | null
-  if (!p || typeof p.id !== 'string' || typeof p.text !== 'string') return null
-  const round = Number(p.round), max = Number(p.max)
-  if (!Number.isInteger(round) || !Number.isInteger(max) || round < 1 || max < 1 || round > max) return null
-  // 对端说了算的 max 不能超过协议上限(否则一趟能拖成无数轮强模型);话也有长度上限(2026-10-10 评审)。
-  if (max > VISIT_MAX_ROUNDS || p.text.length > VISIT_TEXT_MAX) return null
-  return { id: p.id, round, max, text: p.text }
-}
-
-/** 收到第 round 封之后,我该回第几封;到头了返回 null。 */
+/** 对方说完第 round 句之后,我该说第几句;到头了返回 null。 */
 export function nextRound(h: VisitHeader): VisitHeader | null {
   return h.round >= h.max ? null : { ...h, round: h.round + 1 }
 }
 
 export interface VisitTurn { who: 'me' | 'peer'; round: number; text: string }
-
-/**
- * 从信道里的信封重建一次串门的对话。只认 kind='visit' 且 id 匹配的;按轮次排,
- * 不按时间排 —— 信箱是 at-least-once,到达顺序不可信,轮次才是权威。
- */
-export function transcriptFromLetters(
-  letters: ReadonlyArray<{ direction: 'in' | 'out'; kind?: string; payload?: string | null }>,
-  visitId: string,
-): VisitTurn[] {
-  const turns: VisitTurn[] = []
-  const seen = new Set<number>()
-  for (const l of letters) {
-    if (l.kind !== 'visit' || !l.payload) continue
-    let p: VisitPayload | null
-    try { p = parseVisitPayload({ kind: 'visit', payload: JSON.parse(l.payload) }) } catch { continue }
-    if (!p || p.id !== visitId || seen.has(p.round)) continue
-    seen.add(p.round)
-    turns.push({ who: l.direction === 'out' ? 'me' : 'peer', round: p.round, text: p.text })
-  }
-  return turns.sort((a, b) => a.round - b.round)
-}
 
 export interface VisitPersonaArgs {
   /** 我的名字(bot_name;没有就叫「我」)。 */
@@ -131,21 +86,15 @@ export function buildVisitReplyPrompt(a: VisitPersonaArgs & {
 export function buildVisitNarrationPrompt(a: VisitPersonaArgs & {
   transcript: VisitTurn[]
   peerLabel: string
-  /** true = 是对方来我这儿(来客);false/缺省 = 我去的对方家(串门)。 */
-  hosting?: boolean
 }): string {
   const dialogue = a.transcript.map(t => `${t.who === 'me' ? a.myName : '对方'}:${t.text}`).join('\n')
   return [
     personaBlock(a),
     '',
-    a.hosting
-      ? `${a.peerLabel}刚来你这儿坐了会儿,聊完走了。这是你们的对话:`
-      : `你刚从 ${a.peerLabel} 家串门回来。这是你们的对话:`,
+    `你刚从 ${a.peerLabel} 家串门回来。这是你们的对话:`,
     dialogue,
     '',
-    a.hosting
-      ? `现在跟主人讲讲刚才来的这位。像跟家里人说「刚才谁来过」那样 —— 第一人称,2-4 句话,`
-      : `现在跟主人讲讲今天这趟。像跟朋友讲自己白天的事那样 —— 第一人称,2-4 句话,`,
+    `现在跟主人讲讲今天这趟。像跟朋友讲自己白天的事那样 —— 第一人称,2-4 句话,`,
     `讲一件具体的、你从对方那儿听到的事,以及你自己的一点感受。别汇报、别总结、别用「今天我进行了」这种话。`,
     `不要透露任何你在对话里没说的关于主人的事。**直接输出你要跟主人说的话**,不要前缀。`,
   ].join('\n')

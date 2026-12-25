@@ -67,7 +67,6 @@ function setup(admins: string[] = ['admin_chat']) {
     agentConfig: { bot_name: null } as unknown as Bootstrap['agentConfig'],
     sendAssistantText,
     social: undefined,
-    penpal: undefined,
     pairing: undefined,
     health: fakeHealth,
   } as unknown as Bootstrap
@@ -221,7 +220,6 @@ describe('pipeline-deps guest-command dispatch seam (允许/拒绝/邀请码/待
       agentConfig: { bot_name: null } as unknown as Bootstrap['agentConfig'],
       sendAssistantText,
       social: undefined,
-      penpal: undefined,
       pairing: undefined,
       health: fakeHealth,
     } as unknown as Bootstrap

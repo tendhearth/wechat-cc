@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { useTempStateDir } from '../../test-support/state-dir'
 
 // The `dispatch.coordinator.dispatch` seam in pipeline-deps.ts intercepts an
-// owner control command ("回信 <ch> <text>" / "派 <ref>" / "取消 <ref>") before
+// owner control command before
 // it reaches a normal agent turn. `isAdmin` (src/lib/access.ts) reads
 // access.json.
 // access.json lives in the state dir, which is NOT one of buildPipelineDeps's
@@ -37,16 +37,9 @@ function writeAccess(admins: string[]): void {
   writeFileSync(ACCESS_FILE, JSON.stringify({ dmPolicy: 'allowlist', allowFrom: [], admins }, null, 2))
 }
 
-// Shared cleanup for ACCESS_STATE_DIR — a single top-level afterAll (not
-// nested in either describe below) so it fires once, after every test in
-// this file has run, regardless of which describe block runs last.
-// 「同意 <码>」两头都认:权限卡的放行词(pending-permissions 的 ALLOW_WORDS,码是两位数)和介绍的「同意 <引用>」
-// (intro-command:2–8 位十六进制,「07」也算)。规矩(整合者拍板,10-22):**权限卡优先,但只在真的有那张卡时** ——
-// 有同码、还在等的卡 ⇒ 权限那边批;没有 ⇒ 落到介绍。理由:权限卡是 blocking,被介绍吃掉,执行者就一直卡着、
-// 主人还以为批了;介绍被吃掉,最坏是再说一次。
-// 现在这条规矩只靠命令表里 permission-reply 排在 control 前面在撑(pipeline-deps.ts 的 commandRegistry),
-// 这里把它钉死:谁把 control 挪到前面,这几条就红。
-describe('「同意 <码>」:有那张待批卡 ⇒ 批权限;没有 ⇒ 介绍', () => {
+// 「同意 <码>」是权限卡的放行词(pending-permissions 的 ALLOW_WORDS,码是两位数)。有同码、还在等的卡 ⇒ 权限那边批;
+// 没有 ⇒ 普通对话。(以前没卡时会落到介绍的「同意 <引用>」;笔友和介绍 2026-12-25 删了。)
+describe('「同意 <码>」:有那张待批卡 ⇒ 批权限;没有 ⇒ 普通对话', () => {
   let stateDir: string
   beforeEach(() => { stateDir = mkdtempSync(join(tmpdir(), 'pipeline-deps-perm-intro-')); writeAccess(['op_chat']) })
 
@@ -54,12 +47,7 @@ describe('「同意 <码>」:有那张待批卡 ⇒ 批权限;没有 ⇒ 介绍'
     const db = openTestDb()
     const coordinatorDispatch = vi.fn(async (_msg: InboundMsg) => {})
     const sendAssistantText = vi.fn(async (_chatId: string, _text: string) => {})
-    const accept = vi.fn(async (_ref: string) => ({ ok: true as const }))
-    const social = o.social ? {
-      wish: { propose: vi.fn(), send: vi.fn(), cancel: vi.fn(), list: vi.fn(() => []), resolveRef: vi.fn() },
-      intro: { request: vi.fn(), accept, decline: vi.fn() },
-      penpal: { sendLetter: vi.fn(), resendLetter: vi.fn(), channelStore: {}, letterStore: {}, startVisit: vi.fn(), activeVisit: () => null },
-    } as unknown as Bootstrap['social'] : undefined
+    const social = o.social ? { startVisit: vi.fn(), activeVisit: () => null } as unknown as Bootstrap['social'] : undefined
     const boot = {
       sessionManager: { isInFlight: vi.fn(() => false) } as unknown as Bootstrap['sessionManager'],
       sessionStore: {} as Bootstrap['sessionStore'],
@@ -78,7 +66,6 @@ describe('「同意 <码>」:有那张待批卡 ⇒ 批权限;没有 ⇒ 介绍'
       agentConfig: { bot_name: null } as unknown as Bootstrap['agentConfig'],
       sendAssistantText,
       social,
-      penpal: undefined,
       health: fakeHealth,
     } as unknown as Bootstrap
     // 权限这一头:跟 ilink-glue 的 probePermissionReply 同一条判定 —— 带码时只认「这个码对得上一张还在等的、这个对话的卡」
@@ -97,23 +84,22 @@ describe('「同意 <码>」:有那张待批卡 ⇒ 批权限;没有 ⇒ 介绍'
       { stateDir, db, ilink, boot, log: () => {}, chatPrefs, careLedger, replySinks: makeReplySinks() },
       { polling: () => null, pipeline: () => null, ingestNudge: () => null },
     )
-    return { pipelineDeps, coordinatorDispatch, sendAssistantText, accept, approved }
+    return { pipelineDeps, coordinatorDispatch, sendAssistantText, approved }
   }
   const msg = (text: string): InboundMsg => ({ chatId: 'op_chat', userId: 'op_chat', text, msgType: 'text', createTimeMs: Date.now(), accountId: 'acct1' })
   const said = (s: ReturnType<typeof setup>) => s.sendAssistantText.mock.calls.map(c => c[1])
 
-  it('社交开着、有一张码 07 的待批卡 ⇒ 批的是权限,介绍不动', async () => {
+  it('社交开着、有一张码 07 的待批卡 ⇒ 批的是权限', async () => {
     const s = setup({ social: true, pendingCode: '07' })
     await inboundTurn(s.pipelineDeps, msg('同意 07'))
     expect(s.approved).toEqual(['同意 07'])
-    expect(s.accept).not.toHaveBeenCalled()
     expect(s.coordinatorDispatch).not.toHaveBeenCalled()
   })
-  it('社交开着、没有这张卡 ⇒ 落到介绍(同意 07 号邀约)', async () => {
+  it('社交开着、没有这张卡 ⇒ 普通对话', async () => {
     const s = setup({ social: true, pendingCode: null })
     await inboundTurn(s.pipelineDeps, msg('同意 07'))
     expect(s.approved).toEqual([])
-    expect(s.accept).toHaveBeenCalledWith('07')
+    expect(s.coordinatorDispatch).toHaveBeenCalledTimes(1)
   })
   it('社交关着、有这张卡 ⇒ 批权限;不说「社交关着」', async () => {
     const s = setup({ social: false, pendingCode: '07' })

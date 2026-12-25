@@ -6,7 +6,7 @@
  *
  * 分级 admin:拍板一条权限等于替主人对 agent 说「可以动手」,这是主人本人的事,
  * 不是任何 trusted 联系人的事(与 /v1/companion/converse 同级)。
- * 校验内联(不进 schema.ts),照 wish / intro 的先例。
+ * 校验内联(不进 schema.ts)。
  */
 import type { InternalApiDeps, RouteTable } from './types'
 import { permissionReason } from '../../domain/permission-denial'

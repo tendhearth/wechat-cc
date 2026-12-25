@@ -521,7 +521,7 @@ export function createInternalApi(deps: InternalApiDeps, options: InternalApiOpt
     // than IDLE_QUIET_MS would ALWAYS look idle, and restarting mid-review
     // makes the next boot reclaim it as `failed` — the owner sees "分析失败"
     // with no reason and the spent tokens gone. Marking here covers that plus
-    // plugin install/upgrade, import-local, a2a install, memory write, penpal,
+    // plugin install/upgrade, import-local, a2a install, memory write,
     // voice config — the whole class, at the one place they all pass through.
     //
     // GET is deliberately excluded: the desktop dashboard polls GETs every 5s

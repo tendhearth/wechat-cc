@@ -32,7 +32,6 @@ async function setup(port: number, o: { quiet?: boolean; noSpeech?: boolean } = 
     resolveOperatorChatId: () => 'owner',
     sendAssistantText: async (c, t) => { sent.push([c, t]); return true },
     speech: () => (o.noSpeech ? null : speech),
-    onLetter: undefined as never,
   })
   const notify = (text: string) => fetch(`${w.a2aServer!.baseUrl()}/a2a/notify`, {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${KEY}` },
@@ -85,7 +84,7 @@ describe('A2A 服务是一个模块(第三批 3b 第 5 步):容器停它', () =>
         log: () => {}, stateDir, configuredAgent: loadAgentConfig(stateDir),
         a2aRegistry: slice.a2aRegistry, a2aClient: slice.a2aClient, a2aEventsStore: slice.a2aEventsStore,
         dispatchDelegate: (async () => ({ ok: false })) as never, resolveOperatorChatId: () => null,
-        sendAssistantText: undefined, onLetter: undefined as never,
+        sendAssistantText: undefined,
       })], { log: () => {} })
       expect(mods.provided<{ a2aServer: unknown }>('a2a-server')?.a2aServer).toBeTruthy()
       expect(mods.status()).toMatchObject([{ name: 'a2a-server', state: 'ok' }])

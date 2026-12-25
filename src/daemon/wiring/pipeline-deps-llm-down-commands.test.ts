@@ -70,7 +70,6 @@ function setup(admins: string[] = ['admin_chat'], registry?: ProviderRegistry) {
     agentConfig: { bot_name: null } as unknown as Bootstrap['agentConfig'],
     sendAssistantText,
     social: undefined,
-    penpal: undefined,
     pairing: undefined,
     health: fakeHealth,
   } as unknown as Bootstrap

@@ -216,7 +216,7 @@ const WECHAT_SUBS = [
   'reply', 'reply_voice', 'send_file', 'edit_message', 'broadcast', 'send_sticker', 'search_online_sticker', 'send_online_sticker_candidate', 'sticker_feedback',
   'share_page', 'memory_list', 'memory_read', 'memory_write', 'memory_edit', 'memory_delete',
   'observations_list', 'observations_read', 'observations_write', 'observations_archive',
-  'a2a_send', 'social_seek', 'wish_list', 'wish_send', 'wish_cancel', 'intro_request', 'intro_accept', 'intro_decline', 'intro_offers', 'relationships', 'visit',
+  'a2a_send', 'relationships', 'visit',
   'knowledge_search', 'federated_query', 'contact_profile', 'top_contacts', 'relationship_subgraph', 'connectors', 'graph_status',
   'extraction_batch', 'record_facts', 'contact_facts', 'find_facts', 'set_fact_status', 'extraction_status', 'person_brief',
   'config_get', 'config_set', 'provider_switch', 'message', 'diagnostic_turns', 'diagnostic_health', 'daemon_restart', 'session_release', 'model_get', 'model_set',
@@ -364,6 +364,6 @@ describe('放行规则生效的面(2026-10-25 起:终端会话、一起做、主
     expect(authorize({ ...s, ownerChat: false }, destructive)).toMatchObject({ verdict: 'ask', reason: 'tier', consultOwnerRules: false })
   })
   it('格子总数(防有人把循环删空了)', () => {
-    expect(cells).toBeGreaterThan(45_000)
+    expect(cells).toBeGreaterThan(42_000)
   })
 })

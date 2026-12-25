@@ -8,7 +8,7 @@ import { ccPresence } from '../../modules/now-home.js'
 /** @typedef {import('../domain/types.js').PetBehavior} PetBehavior */
 /** @typedef {{ form: 'unlit' | 'lit', behavior: PetBehavior, props: string[], badge: number, hint: string | null, oneShots: PetBehavior[] }} PetIntent */
 
-const COMPANION_KINDS = new Set(['hosting_human', 'visiting', 'hosting_peer'])
+const COMPANION_KINDS = new Set(['hosting_human', 'visiting'])
 const WORKING_KINDS = new Set(['foraging', 'working'])
 
 /** @param {Presence | null} p */

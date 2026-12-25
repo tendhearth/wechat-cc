@@ -63,27 +63,17 @@ describe('route-tiers', () => {
     expect(minTierFor('POST /v1/pair/accept')).toBe('trusted')
   })
 
-  it('心愿 wish/wish-send/wish-cancel/wishes require trusted (CLI-reachable, flagged for release review)', () => {
-    expect(minTierFor('POST /v1/social/wish')).toBe('trusted')
-    expect(minTierFor('POST /v1/social/wish/send')).toBe('trusted')
-    expect(minTierFor('POST /v1/social/wish/cancel')).toBe('trusted')
-    expect(minTierFor('GET /v1/social/wishes')).toBe('trusted')
+  it('串门 requires trusted', () => {
+    expect(minTierFor('POST /v1/social/visit')).toBe('trusted')
   })
 
-  it('the deleted P4 seek/propose route has no explicit tier (falls to the admin default)', () => {
+  it('deleted social routes (P4 seek, 心愿 / 介绍 / 笔友信箱) have no explicit tier (fall to the admin default)', () => {
     expect(ROUTE_MIN_TIER['POST /v1/social/seek/propose']).toBeUndefined()
     expect(ROUTE_MIN_TIER['POST /v1/social/seek']).toBeUndefined()
+    for (const gone of ['POST /v1/social/wish', 'GET /v1/social/wishes', 'POST /v1/social/intro/request', 'GET /v1/penpal/letters', 'POST /v1/penpal/letters']) expect((ROUTE_MIN_TIER as Record<string, unknown>)[gone]).toBeUndefined()
   })
 
-  it('penpal 信箱路由全部 trusted(桌面凭据是 trusted 文件 token — 真机验收 2026-07-22 发现 admin 定级把桌面读挡成 403)', () => {
-    expect(minTierFor('GET /v1/penpal/channels')).toBe('trusted')
-    expect(minTierFor('GET /v1/penpal/letters')).toBe('trusted')
-    expect(minTierFor('POST /v1/penpal/letters')).toBe('trusted')
-    expect(minTierFor('POST /v1/penpal/letters/read')).toBe('trusted')
-    expect(minTierFor('POST /v1/penpal/letters/resend')).toBe('trusted')
-  })
-
-  it('故障记录读路由是 trusted,不是 admin(同上:桌面/CLI 的唯一凭据是文件 token)', () => {
+  it('故障记录读路由是 trusted,不是 admin(真机验收 2026-07-22:桌面/CLI 的唯一凭据是文件 token)', () => {
     expect(minTierFor('GET /v1/health/incidents')).toBe('trusted')
   })
 

@@ -6,7 +6,6 @@
  *   GET  /.well-known/agent.json — daemon's Agent Card (unauthenticated)
  *   POST /a2a/notify — push a message to the operator
  *   POST /a2a/exec   — delegated work (only for may_exec peers)
- *   POST /a2a/letter — a sealed pen-pal envelope for one of my channels
  *   POST /a2a/pair   — the 6-digit pairing rendezvous
  *
  * The server itself is dumb: it verifies Bearer auth, validates the
@@ -87,20 +86,6 @@ export interface A2ACliHandlers {
   onReply?: (agent: A2AAgentRecord, req: { kind: 'view' | 'say'; session_id: string; text?: string }) => Promise<unknown>
 }
 
-/**
- * A sealed E2E letter delivered over the pen-pal channel. `agent_id` is the
- * verified Bearer id (routing metadata only, NOT the plaintext sender's real
- * identity). The payload itself carries only ciphertext + AEAD fields —
- * plaintext never crosses the wire or this event.
- */
-export interface LetterEvent {
-  agent_id: string
-  channel_id: string
-  nonce: string
-  ct: string
-  tag: string
-}
-
 export interface AuthFailedEvent {
   /** The claimed agent_id from the request body. Only emitted when the
    *  body is parseable AND has agent_id — pure noise (random scanners
@@ -131,10 +116,6 @@ export interface A2AServerOpts {
    * /a2a/pair returns 501. Auth is the one-time secret, not a Bearer token.
    */
   onPair?: (event: PairEvent) => Promise<{ ok: boolean; error?: string }>
-  /** Optional. When wired, enables POST /a2a/letter — a peer delivers a sealed
-   *  E2E pen-pal letter (ciphertext only, never plaintext) addressed to a
-   *  PenpalHandle channel on this machine. Undefined → /a2a/letter returns 501. */
-  onLetter?: (event: LetterEvent) => Promise<{ ok: boolean; error?: string }>
   /** Optional hook called when a notify request is rejected with 401/403
    *  AND we can identify which agent_id the caller claimed. Used by
    *  bootstrap to write an `a2a_events` row with status='auth_failed' so
@@ -194,14 +175,6 @@ export function createA2AServer(opts: A2AServerOpts): A2AServer {
           peer: 'string (optional, \'claude\'|\'codex\'|…; 省略则由本机自己选)',
           cwd: 'string (optional, working directory on this machine)',
         },
-      }] : []),
-      // Advertised only when this machine is wired to receive inbound letters.
-      ...(opts.onLetter ? [{
-        name: 'letter',
-        description: 'Deliver a sealed E2E pen-pal letter (ciphertext only) to a channel on this machine.',
-        endpoint: '/a2a/letter',
-        method: 'POST',
-        request_schema: { agent_id: 'string', channel_id: 'string', nonce: 'string', ct: 'string', tag: 'string' },
       }] : []),
     ],
   }
@@ -377,54 +350,6 @@ export function createA2AServer(opts: A2AServerOpts): A2AServer {
         return json(200, await cli.onReply(agent, { kind, session_id: sessionId, ...(text ? { text } : {}) }))
       } catch (err) {
         return json(500, { error: 'cli_bridge_failed', detail: err instanceof Error ? err.message : String(err) })
-      }
-    }
-    if (url.pathname === '/a2a/letter') {
-      if (req.method !== 'POST') return new Response('method not allowed', { status: 405 })
-      if (!opts.onLetter) return new Response(JSON.stringify({ error: 'letter_not_supported' }), { status: 501 })
-
-      let body: { agent_id?: unknown; channel_id?: unknown; nonce?: unknown; ct?: unknown; tag?: unknown }
-      try {
-        body = await req.json() as typeof body
-      } catch {
-        return new Response(JSON.stringify({ error: 'invalid_json' }), { status: 400 })
-      }
-      if (typeof body.agent_id !== 'string') return new Response(JSON.stringify({ error: 'invalid_body' }), { status: 400 })
-      const claimedId = body.agent_id
-
-      const auth = req.headers.get('authorization')
-      if (!auth?.startsWith('Bearer ')) {
-        emitAuthFailed({ agent_id_claimed: claimedId, reason: 'missing_bearer' })
-        return new Response(JSON.stringify({ error: 'missing_bearer' }), { status: 401 })
-      }
-      const agent = opts.registry.verifyBearer(claimedId, auth.slice('Bearer '.length).trim())
-      if (!agent) {
-        emitAuthFailed({ agent_id_claimed: claimedId, reason: 'wrong_bearer' })
-        return new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 })
-      }
-      if (agent.id !== claimedId) {
-        emitAuthFailed({ agent_id_claimed: claimedId, reason: 'agent_id_mismatch' })
-        return new Response(JSON.stringify({ error: 'agent_id_mismatch' }), { status: 403 })
-      }
-      if (agent.paused) return new Response(JSON.stringify({ ok: false, reason: 'paused' }), { status: 202 })
-
-      if (typeof body.channel_id !== 'string' || body.channel_id.length === 0
-        || typeof body.nonce !== 'string' || body.nonce.length === 0
-        || typeof body.ct !== 'string' || body.ct.length === 0
-        || typeof body.tag !== 'string' || body.tag.length === 0) {
-        return new Response(JSON.stringify({ error: 'invalid_body' }), { status: 400 })
-      }
-      try {
-        // `agent_id` stays the verified Bearer `agent.id` — client-supplied
-        // agent_id is never trusted as the acting identity. The wire payload
-        // carries only sealed fields; plaintext never crosses.
-        const result = await opts.onLetter({
-          agent_id: agent.id, channel_id: body.channel_id, nonce: body.nonce, ct: body.ct, tag: body.tag,
-        })
-        return new Response(JSON.stringify(result), { status: 200 })
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        return new Response(JSON.stringify({ error: 'letter_failed', detail: msg }), { status: 500 })
       }
     }
     if (url.pathname === '/a2a/pair') {

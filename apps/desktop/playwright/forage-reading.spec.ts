@@ -6,22 +6,14 @@ import type {Page,Route} from '@playwright/test'
 const note='第一段，周末可以一起做一点小东西。\n第二段，这是 CC 带回来的推荐理由。\n第三段，完整的内容在打开后都能读到。'
 const catches=[{id:'catch-1',kind:'hunt',ts:'2026-10-03T09:00:00Z',title:'把周末留给一件小作品',note,url:'https://example.com/project',status:'new'},{id:'visit-1',kind:'visit',ts:'2026-10-03T08:00:00Z',title:'去阿柚家聊了聊',note:'我们聊了种花和秋天。回来时 CC 留下了这一段见闻。',status:'new'}]
 const people=[{id:'neighbor:ayou',kind:'neighbor',label:'阿柚',channel:null,familiarity:{visits:2,lastAt:'2026-10-02T09:00:00Z',note:'关于窗台上种什么花，我们聊了很久。这一整段文字应该能够正常换行读完。'},origin:'公共伙伴',autoVisit:true}]
-const wishes=[{id:'saved',text:'周末有没有人想一起做个小作品？',status:'draft',created_at:'2026-10-03',expires_at:null,sent_to:0,replies:0},{id:'open',text:'找一位也喜欢种花的朋友',status:'open',created_at:'2026-10-02',expires_at:null,sent_to:2,replies:1,postcards:[]}]
-const channels=[{id:'mail-1',peer_label:'阿柚',title:'窗台上的花',last_preview:'今天的阳光很好，你那边呢？',unread:1}]
-const letters=[{id:'letter-1',direction:'in',plaintext:'今天的阳光很好，你那边呢？\n我给窗台上的花浇了水。',created_at:'2026-10-03T08:00:00Z'}]
 
 async function boot(page:Page,shimUrl:string,shim:any){
  await shim.invoke('demo.seed',{chat_id:'test_chat'})
  await page.route('**/v1/journal',r=>r.fulfill({json:{items:catches}}))
  await page.route('**/v1/social/relationships',r=>r.fulfill({json:{relationships:people}}))
- await page.route('**/v1/social/wishes',r=>r.fulfill({json:{wishes}}))
- await page.route('**/v1/social/intro/offers',r=>r.fulfill({json:{offers:[]}}))
  await page.route('**/v1/a2a/list',r=>r.fulfill({json:{agents:[{id:'ayou',name:'阿柚的 CC',transport:'mailbox',relays:[],paused:false}]}}))
  await page.route('**/v1/a2a/info',r=>r.fulfill({json:{enabled:true}}))
  await page.route('**/v1/social/inbound',r=>r.fulfill({json:{enabled:true}}))
- await page.route('**/v1/penpal/channels',r=>r.fulfill({json:{channels}}))
- await page.route('**/v1/penpal/letters?**',r=>r.fulfill({json:{letters}}))
- await page.route('**/v1/penpal/letters/read',r=>r.fulfill({json:{ok:true}}))
  await page.goto(shimUrl)
  await page.waitForFunction(()=>document.documentElement.dataset.mode==='dashboard')
  await clickNav(page,'a2a-agents')
@@ -97,109 +89,16 @@ test('读取失败给局部重试，恢复后不冒充零朋友或社交关闭',
  await boot(page,shimUrl,shim)
  await page.route('**/v1/journal',r=>r.fulfill({status:503,json:{error:'temporary_unavailable'}}))
  await page.route('**/v1/social/relationships',r=>r.fulfill({status:503,json:{error:'temporary_unavailable'}}))
- await page.route('**/v1/social/wishes',r=>r.fulfill({status:503,json:{error:'temporary_unavailable'}}))
- await page.route('**/v1/penpal/channels',r=>r.fulfill({status:503,json:{error:'temporary_unavailable'}}))
  await page.route('**/v1/a2a/list',r=>r.fulfill({status:503,json:{error:'temporary_unavailable'}}))
  await clickNav(page,'overview');await clickNav(page,'a2a-agents')
  await expect(page.locator('#fd-catch [data-hb-action="retry"]')).toBeVisible()
  await expect(page.locator('#fd-people [data-pp-action="retry"]')).toBeVisible()
- await expect(page.locator('#fd-wish-list [data-wsh-action="retry"]')).toBeVisible()
  await expect(page.locator('#fd-peers-count')).not.toContainText('0 位')
- await page.locator('#fd-tools-summary').click()
- await expect(page.locator('#fd-mailbox [data-action="mailbox-retry"]')).toBeVisible()
- await expect(page.locator('#fd-mailbox [data-action="social-enable"]')).toHaveCount(0)
+ await expect(page.locator('#fd-social-note [data-action="social-enable"]')).toHaveCount(0)
  await snapshot(page,'forage-error-900')
  await page.route('**/v1/journal',r=>r.fulfill({json:{items:catches}}))
  await page.locator('#fd-catch [data-hb-action="retry"]').click()
  await expect(page.locator('#fd-catch .hb-read')).toHaveCount(2)
-})
-
-test('已有心愿继续确认不自动派出，等待时保护卡片与新文字',async({page,shimUrl,shim})=>{
- await page.setViewportSize({width:900,height:1000});await boot(page,shimUrl,shim)
- let pending:Route|undefined,calls=0,rows=wishes.slice()
- await page.route('**/v1/social/wishes',r=>r.fulfill({json:{wishes:rows}}))
- await page.route('**/v1/social/wish/send',r=>{calls++;pending=r})
- await page.locator('[data-wsh-action="resume"][data-wsh-id="saved"]').click()
- await expect(page.locator('.wsh-draft-text')).toHaveText(wishes[0].text);expect(calls).toBe(0)
- await page.locator('#fd-wish-draft').scrollIntoViewIfNeeded()
- await snapshot(page,'wish-confirm-900')
- await page.locator('[data-wsh-action="send"]').dblclick();await expect.poll(()=>calls).toBe(1)
- await expect(page.locator('[data-wsh-action="send"]')).toBeDisabled()
- await page.locator('#fd-wish-text').fill('下一件想打听的事')
- rows=[{...wishes[0],status:'open',sent_to:2},wishes[1]];await pending!.fulfill({json:{ok:true,sent_to:2}})
- await expect(page.locator('#fd-wish-draft')).toBeHidden()
- await expect(page.locator('#fd-wish-text')).toHaveValue('下一件想打听的事')
-})
-
-test('心愿创建跨页保持等待，未知派出结果可以原地重读并收起已处理卡',async({page,shimUrl,shim})=>{
- await boot(page,shimUrl,shim);let pending:Route|undefined,creates=0,rows=wishes.slice()
- await page.route('**/v1/social/wishes',r=>r.fulfill({json:{wishes:rows}}))
- await page.route('**/v1/social/wish',r=>{creates++;pending=r})
- await page.locator('#fd-wish-text').fill('准备创建的句子');await page.locator('#fd-wish-submit').click()
- await expect.poll(()=>creates).toBe(1);await clickNav(page,'overview');await clickNav(page,'a2a-agents')
- await expect(page.locator('#fd-wish-submit')).toBeDisabled()
- rows=[...wishes,{...wishes[0],id:'created',text:'可公开的句子'}];await pending!.fulfill({json:{ok:true,id:'created',preview:'可公开的句子'}})
- await expect(page.locator('#fd-wish-submit')).toBeEnabled();await expect(page.locator('#fd-wish-draft')).toBeHidden();expect(creates).toBe(1)
- await page.locator('[data-wsh-action="resume"][data-wsh-id="saved"]').click()
- await page.route('**/v1/social/wish/send',r=>{rows=rows.map(row=>row.id==='saved'?{...row,status:'open',sent_to:2}:row);return r.abort()})
- await page.locator('#fd-wish-draft [data-wsh-action="send"]').click()
- await expect(page.locator('#fd-wish-draft [data-wsh-action="retry"]')).toBeVisible()
- await page.locator('#fd-wish-text').fill('尚未提交的新文字')
- await page.locator('#fd-wish-draft [data-wsh-action="retry"]').click()
- await expect(page.locator('#fd-wish-draft')).toBeHidden();await expect(page.locator('#fd-wish-text')).toHaveValue('尚未提交的新文字')
- await expect(page.locator('[data-wsh-action="resume"][data-wsh-id="saved"]')).toHaveCount(0)
-})
-
-test('首次寄信等待中改写下一封，成功只清提交的文字，配对刷新保留草稿',async({page,shimUrl,shim})=>{
- await page.setViewportSize({width:900,height:1000});await boot(page,shimUrl,shim)
- await page.locator('#fd-tools-summary').click();await page.locator('[data-action="mail-toggle"]').click()
- const thread=page.locator('.fd-mail-thread:visible'),input=thread.locator('.fd-mail-input')
- await expect(input).toBeVisible();await expect(thread).toContainText('我给窗台上的花浇了水。')
- await thread.scrollIntoViewIfNeeded()
- await snapshot(page,'mail-reader-900')
- let pending:Route|undefined,calls=0,current=letters.slice()
- await page.route('**/v1/penpal/letters?**',r=>r.fulfill({json:{letters:current}}))
- await page.route('**/v1/penpal/letters',r=>{calls++;pending=r})
- await input.fill('这封已经准备好');await thread.locator('[data-action="mail-send"]').dblclick()
- await expect.poll(()=>calls).toBe(1);await input.fill('下一封还没有寄')
- current=[{id:'sent',direction:'out',plaintext:'这封已经准备好',created_at:new Date().toISOString()},...letters]
- await pending!.fulfill({json:{ok:true,letter_id:'sent'}})
- await expect(input).toHaveValue('下一封还没有寄');await expect(thread).toContainText('这封已经准备好')
- await page.route('**/v1/pair/accept',r=>r.fulfill({json:{ok:true,peer:{id:'new',name:'新朋友'}}}))
- await page.locator('#fd-connect-btn').click();await page.locator('#fd-pair-code').fill('123456')
- await page.locator('#fd-pair-accept').click()
- await expect(input).toHaveValue('下一封还没有寄')
-})
-
-test('信箱可以用键盘打开，回信输入有明确名称',async({page,shimUrl,shim})=>{
- await boot(page,shimUrl,shim);await page.locator('#fd-tools-summary').click()
- const head=page.locator('.fd-mail-head');await head.focus();await page.keyboard.press('Enter')
- await expect(page.locator('.fd-mail-input')).toBeVisible()
- await expect(page.locator('.fd-mail-input')).toHaveAccessibleName('回信')
- await expect(head).toHaveAttribute('aria-expanded','true')
- await head.focus();await page.keyboard.press('Enter');await expect(head).toHaveAttribute('aria-expanded','false')
-})
-
-test('寄信等待中关闭，成功后重新打开不恢复已经寄出的正文',async({page,shimUrl,shim})=>{
- await boot(page,shimUrl,shim);await page.locator('#fd-tools-summary').click();const head=page.locator('[data-action="mail-toggle"]')
- await head.click();let pending:Route|undefined
- await page.route('**/v1/penpal/letters',r=>{pending=r})
- await page.locator('.fd-mail-input').fill('只寄一次的内容');await page.locator('[data-action="mail-send"]').click()
- await expect.poll(()=>!!pending).toBe(true);await head.click();await pending!.fulfill({json:{ok:true,letter_id:'sent'}})
- await head.click();await expect(page.locator('.fd-mail-input')).toHaveValue('')
-})
-
-test('已知投递失败再次寄出重投同一封，普通读取失败可在信箱原地重试',async({page,shimUrl,shim})=>{
- await boot(page,shimUrl,shim);let reads=0,newSends=0,retries=0
- await page.route('**/v1/penpal/letters?**',r=>++reads===1?r.fulfill({status:503,json:{error:'temporary_unavailable'}}):r.fulfill({json:{letters}}))
- await page.route('**/v1/penpal/letters',r=>{newSends++;return r.fulfill({json:{ok:false,error:'send_failed',letter_id:'same-letter'}})})
- await page.route('**/v1/penpal/letters/resend',r=>{retries++;expect(r.request().postDataJSON()).toEqual({letter_id:'same-letter'});return r.fulfill({json:{ok:true}})})
- await page.locator('#fd-tools-summary').click();await page.locator('[data-action="mail-toggle"]').click()
- await page.locator('[data-action="mail-retry"]').click();await expect(page.locator('.fd-mail-input')).toBeVisible()
- await page.locator('.fd-mail-input').fill('留给阿柚的信');await page.locator('[data-action="mail-send"]').click()
- await expect(page.locator('.fd-mail-note')).toContainText('重试同一封')
- await page.locator('[data-action="mail-send"]').click();await expect(page.locator('.fd-mail-input')).toHaveValue('')
- expect(newSends).toBe(1);expect(retries).toBe(1)
 })
 
 test('配对生成单飞，离页后迟到码不落到新页面；六位码始终是主入口',async({page,shimUrl,shim})=>{

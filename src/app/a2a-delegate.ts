@@ -36,24 +36,6 @@ export function handExecUrl(agentUrl: string): string {
   return `${u}/a2a/exec`
 }
 
-/**
- * Derive a peer's /a2a/letter URL from its registered url, tolerating the same
- * shapes as {@link handExecUrl}: a bare base, `/a2a`, `/a2a/notify`,
- * `/a2a/exec`, or already `/a2a/letter`. `/a2a/intent` `/a2a/reveal` 是
- * v2 遗留 —— 路由本身退役了(proto v3),但注册表里可能还躺着老 url,
- * 所以继续容忍这两个后缀。
- */
-export function letterUrl(agentUrl: string): string {
-  const u = agentUrl.replace(/\/+$/, '')
-  if (u.endsWith('/a2a/letter')) return u
-  if (u.endsWith('/a2a/notify')) return u.replace(/\/a2a\/notify$/, '/a2a/letter')
-  if (u.endsWith('/a2a/exec')) return u.replace(/\/a2a\/exec$/, '/a2a/letter')
-  if (u.endsWith('/a2a/intent')) return u.replace(/\/a2a\/intent$/, '/a2a/letter')
-  if (u.endsWith('/a2a/reveal')) return u.replace(/\/a2a\/reveal$/, '/a2a/letter')
-  if (u.endsWith('/a2a')) return `${u}/letter`
-  return `${u}/a2a/letter`
-}
-
 export interface DelegateToHandReq {
   hand: A2AAgentRecord
   /** The brain's agent id as the HAND knows it (the hand's Bearer check keys on this). */

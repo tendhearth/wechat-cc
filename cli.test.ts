@@ -415,13 +415,6 @@ describe('citty migrated commands', () => {
     expect(await runWithNestedStub(['guard', 'disable', '--json'], ['guard', 'disable'])).not.toBeNull()
   })
 
-  // 心愿 (spec 2026-09-04-wish-postcard §4) CLI form — parse-only (the real
-  // handler needs a running daemon).
-  it('social wishes parses --json', async () => {
-    const r = await runWithNestedStub(['social', 'wishes', '--json'], ['social', 'wishes'])
-    expect(r?.args.json).toBe(true)
-  })
-
   it('provider show parses --json', async () => {
     const r = await runWithNestedStub(['provider', 'show', '--json'], ['provider', 'show'])
     expect(r?.args.json).toBe(true)

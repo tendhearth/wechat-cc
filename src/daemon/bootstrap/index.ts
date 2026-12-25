@@ -11,7 +11,7 @@ import { UNDER_TEST_RUNNER } from '../../lib/config'
  *               一次性 delegate → A2A registry / client / events
  *   self-restart[可选] 空闲加载新代码(只在有 supervisor 拉起我们的地方)
  *   idle-sweep  每分钟:空闲会话清扫 + 自重启检查
- *   social      [可选] 社交(social_enabled)    mailbox-poller [可选] 笔友信箱(needs social)
+ *   social      [可选] 社交:去邻居家串门(social_enabled)
  *   a2a-server  [可选]    pairing [可选](mailbox_relays)    yi [可选]
  *   bootstrap   拼回 Bootstrap(别的模块 needs 的就是它)
  * 可选的那几个:没配置 ⇒ off;起失败 ⇒ degraded,boot 继续;/v1/health.subsystems 看得见。顺序由 ./boot-order.test.ts 钉住。
@@ -258,13 +258,10 @@ export function bootstrapModules(outer: { needs?: readonly string[]; lazy?: read
       selfRestartCheck: () => c.maybe<WireSelfRestartResult>('self-restart')?.check ?? null,
       log: base(c).deps.log,
     })),
-    // 社交 + 笔友信箱轮询:一个功能一个目录(src/features/social);开关就是 social_enabled;关着 / 坏了 ⇒ 下游看到 INERT_SOCIAL。
+    // 社交(去邻居家串门):一个功能一个目录(src/features/social);开关就是 social_enabled;关着 / 坏了 ⇒ 下游看到 INERT_SOCIAL。
     // 路由自己挂(要 internal-api:生产里外面这一层 needs 它;只有这一组的测试容器里没有 ⇒ 不挂)。
-    // 信箱里给对端叫名字经 A2A 服务那一侧(a2a-server wants social ⇒ 这一条是环边,经 late 现取;它没起就叫 id,跟以前一样)。
-    ...socialFeature({
+    socialFeature({
       needs: ['boot-base', 'boot-core', ...(hasApi ? ['internal-api'] : [])],
-      wants: ['knowledge'],
-      lazy: ['a2a-server'],
       deps: (up) => {
         const b = base(up), c = core(up)
         return {
@@ -273,31 +270,17 @@ export function bootstrapModules(outer: { needs?: readonly string[]; lazy?: read
           sendFile: b.deps.ilink.sendFile ? (chat, p) => b.deps.ilink.sendFile!(chat, p) : undefined,
           db: b.deps.db,
           configuredAgent: b.configuredAgent,
-          selfId: b.selfId,
           registry: c.registry,
           defaultProviderId: c.defaultProviderId,
           resolveOperatorChatId: c.resolveOperatorChatId,
           sendAssistantText: c.sendAssistantText,
-          a2aRegistry: c.a2aRegistry,
-          a2aClient: c.a2aClient,
-          knowledge: up.maybe<NonNullable<Bootstrap['knowledge']>>('knowledge') ?? undefined,
-          // 串门 / 答心愿是脱离会话的后台模型活 —— 登记进 busy,空闲自动重启才不会掐在半程。
+          // 串门是脱离会话的后台模型活 —— 登记进 busy,空闲自动重启才不会掐在半程。
           holdBusy: b.busyRegistry.hold,
         }
       },
-      ...(hasApi ? {
-        api: (ctx: ModuleCtx) => {
-          const internalApi = ctx.get<Pick<InternalApi, 'mount' | 'provide'>>('internal-api')
-          const a2a = ctx.late<A2aServerWiring>('a2a-server')
-          return { mount: internalApi.mount, provide: internalApi.provide, peerName: (id: string) => a2a()?.a2aDeps?.registry.get(id)?.name }
-        },
-      } : {}),
-      mailbox: {
-        needs: ['boot-base', 'boot-core'],
-        deps: (up) => [base(up).ctx, { a2aRegistry: core(up).a2aRegistry, readAgentConfig: core(up).readAgentConfig }],
-      },
+      ...(hasApi ? { api: (ctx: ModuleCtx) => ctx.get<Pick<InternalApi, 'mount' | 'provide'>>('internal-api') } : {}),
     }),
-    liftModule({ name: 'a2a-server', needs: ['boot-base', 'boot-core'], wants: ['social'] }, (up) => {
+    liftModule({ name: 'a2a-server', needs: ['boot-base', 'boot-core'] }, (up) => {
       const b = base(up), c = core(up)
       return a2aServerModule({
         log: b.deps.log,
@@ -309,7 +292,6 @@ export function bootstrapModules(outer: { needs?: readonly string[]; lazy?: read
         dispatchDelegate: c.dispatchDelegate,
         resolveOperatorChatId: c.resolveOperatorChatId,
         sendAssistantText: c.sendAssistantText, ...(b.deps.speech ? { speech: b.deps.speech } : {}),
-        onLetter: (up.maybe<SocialWiring>('social') ?? INERT_SOCIAL).onLetter,
       })
     }),
     // 配对码 (pairing-code design §7) — gated ONLY on mailbox_relays (rendezvous needs a relay); independent
@@ -321,7 +303,6 @@ export function bootstrapModules(outer: { needs?: readonly string[]; lazy?: read
         stateDir: b.deps.stateDir,
         configuredAgent: b.configuredAgent,
         a2aRegistry: c.a2aRegistry,
-        db: b.deps.db,
         selfId: b.selfId,
         url: a2aServer ? a2aServer.baseUrl() : undefined,
         tellOwner: { resolveOperatorChatId: c.resolveOperatorChatId, sendAssistantText: c.sendAssistantText, ...(b.deps.speech ? { speech: b.deps.speech } : {}), log: b.deps.log },
@@ -394,7 +375,7 @@ function assemble(b: BootBase, c: BootCore, opt: {
     agentConfig: b.configuredAgent,
     sendAssistantText: c.sendAssistantText,
     selfId: b.selfId,
-    ...(opt.social.social ? { social: opt.social.social, penpal: opt.social.social.penpal } : {}),
+    ...(opt.social.social ? { social: opt.social.social } : {}),
     ...(opt.pairing ? { pairing: opt.pairing } : {}),
     ...(opt.knowledge ? { knowledge: opt.knowledge } : {}),
     health: b.health,

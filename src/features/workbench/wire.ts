@@ -286,7 +286,7 @@ export function wireWorkbench(opts: {
   const reports=opts.matters?opts.reports:undefined
   // 回忆(task-5,fix round 2,2026-09-23,复审新 Important ③):只要 matters 就接得
   // 上——journal 用 opts.db 现开(makeJournal 是无状态构造,跟 wire-social.ts 里
-  // recordVisit/recordPostcard 同一惯例)。便宜模型**不用**上面这个 wireWorkbench 自己
+  // recordVisit 同一惯例)。便宜模型**不用**上面这个 wireWorkbench 自己
   // 建的 workbench-local `registry`(那是 `createProviderRegistry()` 不带任何 opts 建
   // 的,丢了 cheapEvalProvider getter——`/set cheap` 和面板钉死的便宜模型对回忆完全无
   // 效、丢了 cheapEvalPreflight——2026-08-29 为根治"开机 spawn agy → 刷 token 撞超时 →

@@ -1,5 +1,5 @@
 /**
- * 社交工具面(spec 2026-09-05-social-tools §1):十个工具只是 internal API
+ * 社交工具面(spec 2026-09-05-social-tools §1;笔友那几个 2026-12-25 删了):两个工具只是 internal API
  * 的薄壳 —— 这里断言的是「打对路由 + body 形状 + 路由 JSON 原样回给模型」,
  * 不断言任何中文文案(文案是模型的活)。走 InMemoryTransport 起真的
  * McpServer,和 federated-source.test.ts 同一套。
@@ -41,94 +41,36 @@ async function harness(routes: Record<string, unknown>) {
   return { mcp, calls, call }
 }
 
-const TEN = ['social_seek', 'wish_list', 'wish_send', 'wish_cancel', 'intro_request', 'intro_accept', 'intro_decline', 'intro_offers', 'relationships', 'visit']
+const TOOLS = ['relationships', 'visit']
 
 describe('registerSocialTools', () => {
-  it('registers exactly the ten social tools', async () => {
+  it('registers exactly the two social tools', async () => {
     const { mcp } = await harness({})
     const names = (await mcp.listTools()).tools.map(t => t.name).sort()
-    expect(names).toEqual([...TEN].sort())
+    expect(names).toEqual(TOOLS)
   })
 
-  it('wish_list → GET /v1/social/wishes, route JSON returned verbatim', async () => {
-    const fixture = { wishes: [{ id: 'w1', text: '找搭子', status: 'open', postcards: [{ reply_id: 'ab12cd34', via_label: '阿A', preview: '我朋友常去', at: 't', requested: false }] }] }
-    const { calls, call } = await harness({ 'GET /v1/social/wishes': fixture })
-    expect(await call('wish_list')).toEqual(fixture)
-    expect(calls).toEqual([{ method: 'GET', path: '/v1/social/wishes', body: undefined }])
-  })
-
-  it('wish_send / wish_cancel post { id } from ref', async () => {
-    const { calls, call } = await harness({
-      'POST /v1/social/wish/send': { ok: true, sent_to: 2 },
-      'POST /v1/social/wish/cancel': { ok: true, status: 'cancelled' },
-    })
-    expect(await call('wish_send', { ref: 'w1' })).toEqual({ ok: true, sent_to: 2 })
-    expect(await call('wish_cancel', { ref: 'w1' })).toEqual({ ok: true, status: 'cancelled' })
-    expect(calls.map(c => [c.path, c.body])).toEqual([
-      ['/v1/social/wish/send', { id: 'w1' }],
-      ['/v1/social/wish/cancel', { id: 'w1' }],
-    ])
-  })
-
-  it('intro_request / intro_accept / intro_decline post { reply_id } from reply_ref', async () => {
-    const { calls, call } = await harness({
-      'POST /v1/social/intro/request': { ok: true, reply_id: 'ab12cd34' },
-      'POST /v1/social/intro/accept': { ok: true, reply_id: 'ab12cd34' },
-      'POST /v1/social/intro/decline': { ok: false, reason: 'not_found' },
-    })
-    expect(await call('intro_request', { reply_ref: 'ab' })).toEqual({ ok: true, reply_id: 'ab12cd34' })
-    expect(await call('intro_accept', { reply_ref: 'ab12' })).toEqual({ ok: true, reply_id: 'ab12cd34' })
-    expect(await call('intro_decline', { reply_ref: 'zz' })).toEqual({ ok: false, reason: 'not_found' })
-    expect(calls.map(c => [c.path, c.body])).toEqual([
-      ['/v1/social/intro/request', { reply_id: 'ab' }],
-      ['/v1/social/intro/accept', { reply_id: 'ab12' }],
-      ['/v1/social/intro/decline', { reply_id: 'zz' }],
-    ])
-  })
-
-  it('intro_offers / relationships are plain GETs returned verbatim', async () => {
-    const offers = { offers: [{ reply_id: 'ab12cd34', hint: '找搭子', via_label: '阿A', at: 't' }] }
+  it('relationships is a plain GET returned verbatim', async () => {
     const rels = [{ id: 'peer:cc-1', kind: 'peer', label: '阿A', origin: '配对' }]
-    const { calls, call } = await harness({ 'GET /v1/social/intro/offers': offers, 'GET /v1/social/relationships': rels })
-    expect(await call('intro_offers')).toEqual(offers)
+    const { calls, call } = await harness({ 'GET /v1/social/relationships': rels })
     expect(await call('relationships')).toEqual(rels)
-    expect(calls.map(c => c.path)).toEqual(['/v1/social/intro/offers', '/v1/social/relationships'])
+    expect(calls).toEqual([{ method: 'GET', path: '/v1/social/relationships', body: undefined }])
   })
 
   it('visit posts {} without target and { target } with one', async () => {
     const { calls, call } = await harness({ 'POST /v1/social/visit': { ok: true, started: true } })
     await call('visit')
-    await call('visit', { target: '阿A' })
-    expect(calls.map(c => c.body)).toEqual([{}, { target: '阿A' }])
+    await call('visit', { target: '阿柚' })
+    expect(calls.map(c => c.body)).toEqual([{}, { target: '阿柚' }])
   })
 
   it('a 503 from the route becomes a structured error text, never an MCP exception', async () => {
     const { call } = await harness({
-      'POST /v1/social/intro/request': new InternalApiError('503', 503, '/v1/social/intro/request', { error: 'module_off', module: 'social' }),
+      'POST /v1/social/visit': new InternalApiError('503', 503, '/v1/social/visit', { error: 'module_off', module: 'social' }),
     })
-    const r = await call('intro_request', { reply_ref: 'ab' })
+    const r = await call('visit')
     expect(String(r.error)).toContain('503')
     expect(String(r.error)).toContain('module_off')
-  })
-
-  it('social_seek is unchanged: proposes via POST /v1/social/wish and adds the hint', async () => {
-    const { calls, call } = await harness({ 'POST /v1/social/wish': { ok: true, id: 'w9', preview: '想找周末爬山的朋友' } })
-    const r = await call('social_seek', { topic: '周末爬山搭子', city: '北京' })
-    expect(r).toMatchObject({ ok: true, id: 'w9', preview: '想找周末爬山的朋友' })
-    expect(String(r.hint)).toContain('派 w9')
-    expect(calls[0]).toEqual({ method: 'POST', path: '/v1/social/wish', body: { text: '周末爬山搭子(北京)' } })
-  })
-
-  it('rejects a one-character ref at the schema layer (server prefix match needs ≥2)', async () => {
-    const { mcp, calls } = await harness({})
-    // SDK 版本不同,参数校验失败可能是 isError 结果也可能是 JSON-RPC 错误;两种都算拒绝。
-    let rejected = false
-    try {
-      const res = await mcp.callTool({ name: 'intro_request', arguments: { reply_ref: 'a' } }) as { isError?: boolean }
-      rejected = res.isError === true
-    } catch { rejected = true }
-    expect(rejected).toBe(true)
-    expect(calls).toEqual([])   // 没打到 internal API
   })
 })
 

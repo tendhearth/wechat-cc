@@ -75,7 +75,7 @@ describe('buildBootstrap boot order', () => {
     }
   }, 20_000)
 
-  it('模块序列 == boot-base → knowledge → boot-core → self-restart → idle-sweep → social → mailbox-poller → a2a-server → pairing → yi → bootstrap', async () => {
+  it('模块序列 == boot-base → knowledge → boot-core → self-restart → idle-sweep → social → a2a-server → pairing → yi → bootstrap', async () => {
     const sup = new SubsystemSupervisor(() => {})
     const boot = await buildBootstrap({
       supervisor: sup,
@@ -89,7 +89,7 @@ describe('buildBootstrap boot order', () => {
     })
     try {
       const names = sup.statuses().map(s => s.name)
-      expect(names).toEqual(['boot-base', 'knowledge', 'boot-core', 'self-restart', 'idle-sweep', 'social', 'mailbox-poller', 'a2a-server', 'pairing', 'yi', 'bootstrap'])
+      expect(names).toEqual(['boot-base', 'knowledge', 'boot-core', 'self-restart', 'idle-sweep', 'social', 'a2a-server', 'pairing', 'yi', 'bootstrap'])
       // 测试环境什么都没配:可选的几样都是 off,不是 degraded(没配 ≠ 坏了)
       expect(sup.statuses().filter(s => s.state === 'degraded')).toEqual([])
     } finally {
