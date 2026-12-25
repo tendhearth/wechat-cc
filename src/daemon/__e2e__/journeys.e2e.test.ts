@@ -218,6 +218,11 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
       await made.getByRole('button', { name: '换一套' }).click()
       await made.getByRole('heading', { name: '冷色' }).waitFor()
       await made.getByText('page:no store:no net:no').waitFor()
+      // 网页占满返回条以下的整块屏幕,页面不横向撑开。
+      const [frame, view] = [(await page.locator('#viewer iframe').boundingBox())!, page.viewportSize()!]
+      expect(frame.width).toBe(view.width)
+      expect(frame.height).toBeGreaterThan(view.height * 0.8)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       await made.getByRole('link', { name: '往下' }).click()
       await made.getByRole('heading', { name: '冷色' }).waitFor()
       await made.getByRole('button', { name: '跳走' }).click()
