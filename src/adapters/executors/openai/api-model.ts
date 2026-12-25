@@ -47,10 +47,8 @@ const DEFAULT_MAX_OUTPUT_TOKENS=4096
  * 只是上限,想得短的照样短。
  */
 export const DEFAULT_EVAL_MAX_OUTPUT_TOKENS=16_000
-/** 有的端点不收那么大的上限(模型自己的输出上限更小、上下文装不下)⇒ 退回这个数。 */
+/** 有的端点不收那么大的上限(模型自己的输出上限更小、这一次的素材太长上下文装不下)⇒ 这一次退回这个数。不记住:分不清是哪一种,记错了就一直用小的。 */
 export const SMALL_EVAL_MAX_OUTPUT_TOKENS=4000
-/** 试出来只收小上限的「端点 + 模型」,这个进程里不再先试大的。 */
-const smallEvalOutput=new Set<string>()
 
 /**
  * 一次性评估的输出预算被思考吃光、一个字答案都没有(finish_reason=length + 正文空 / 只有没闭合的 <think>)。
@@ -188,9 +186,8 @@ export function createApiModel(options:APIModelOptions,languageModelFactory?:Lan
       const first=messages[0]
       const system=first?.role==='system'?first.content:undefined
       // 只许发一次的调用(retryAllowed=false,都是限时的小判断)没有机会退回,一开始就用小的。
-      const endpoint=`${baseURL}\n${modelId}`
-      let budget=options.evalMaxOutputTokens??(retryAllowed&&!smallEvalOutput.has(endpoint)?DEFAULT_EVAL_MAX_OUTPUT_TOKENS:SMALL_EVAL_MAX_OUTPUT_TOKENS)
-      let steppedDown=false,outputStarted=false
+      let budget=options.evalMaxOutputTokens??(retryAllowed?DEFAULT_EVAL_MAX_OUTPUT_TOKENS:SMALL_EVAL_MAX_OUTPUT_TOKENS)
+      let outputStarted=false
       for(let retries=0;;retries++){
         const attempt=new AbortController()
         try{
@@ -215,15 +212,14 @@ export function createApiModel(options:APIModelOptions,languageModelFactory?:Lan
           // 截了一半的正文照旧返回 —— 那是调用方自己判的事。
           const lead=raw.trimStart()
           if(finishReason==='length'&&(!visible.trim()||(lead.startsWith('<think>')&&!lead.includes('</think>'))))throw new EvalOutputExhaustedError(modelId,budget)
-          if(steppedDown)smallEvalOutput.add(endpoint)
           return visible
         }catch(error){
           attempt.abort(error)
-          // 400 / 422 不一定是嫌上限大,所以只退一次;退了能答才记住,还不行就照实抛。
+          // 400 / 422 不一定是嫌上限大,所以只退一次,还不行就照实抛。
           if(options.evalMaxOutputTokens===undefined&&budget>SMALL_EVAL_MAX_OUTPUT_TOKENS&&!outputStarted&&[400,422].includes(openaiErrorStatus(error)??0)){
             signal.throwIfAborted()
             await options.beforeRetry?.(signal)
-            budget=SMALL_EVAL_MAX_OUTPUT_TOKENS;steppedDown=true;retries--
+            budget=SMALL_EVAL_MAX_OUTPUT_TOKENS;retries--
             continue
           }
           if(!await retry(error,retries,outputStarted,signal,retryAllowed?(options.maxRetries??2):0))throw error

@@ -50,7 +50,7 @@ export interface OpenAiAgentProviderOptions {
   evalModel?: () => string | undefined
   /** 评估未单独配置或预算耗尽时回退的主模型；可现取，避免热切换后回到启动时旧模型。 */
   evalFallbackModel?: () => string | undefined
-  /** 流停住之后、换默认模型重发之前再核一次网络守护(停住可能就是 VPN 断了);抛出 ⇒ 不重发。 */
+  /** 换默认模型重发之前再核一次网络守护(前一次可能想了几分钟;流停住也可能就是 VPN 断了);抛出 ⇒ 不重发。 */
   beforeEvalFallback?: (model: string | undefined) => Promise<void>
   cwd?: string
   maxSteps?: number
@@ -266,7 +266,8 @@ export function createOpenAiAgentProvider(opts: OpenAiAgentProviderOptions): Age
       return await runEval(opts.makeChatModel(chosen), prompt, log, source, options)
     } catch (err) {
       if (options?.signal?.aborted || options?.singleAttempt || !(err instanceof EvalOutputExhaustedError || isStalledStreamError(err)) || chosen === undefined || chosen === (fallback ?? opts.endpoint?.model)) throw err
-      if (!(err instanceof EvalOutputExhaustedError)) await opts.beforeEvalFallback?.(fallback)
+      await opts.beforeEvalFallback?.(fallback)
+      options?.signal?.throwIfAborted()
       log('EVAL_FALLBACK', `${source}: ${err instanceof Error ? err.message : String(err)} — retrying once with the default model`)
       return runEval(opts.makeChatModel(fallback), prompt, log, source, options)
     }

@@ -172,28 +172,24 @@ describe('APIModel —— 对话用的选项与一次性评估',()=>{
     expect(capture.maxOutputTokens).toBe(123)
   })
 
-  // 2026-12-24:上限从 4000 提到 16000。端点不收那么大的,退回小的再来一次,并记住。
+  // 2026-12-24:上限从 4000 提到 16000。端点不收那么大的,这一次退回小的。
   const picky=(limit:number,sent:number[],status=400)=>new MockLanguageModelV2({doStream:async o=>{
     sent.push(o.maxOutputTokens!)
     if(o.maxOutputTokens!>limit)throw Object.assign(new Error('max_tokens is too large'),{statusCode:status})
     return{stream:simulateReadableStream({chunks:[{type:'text-start',id:'1'},{type:'text-delta',id:'1',delta:'答'},{type:'text-end',id:'1'},{type:'finish',finishReason:'stop',usage:{inputTokens:1,outputTokens:1,totalTokens:2}}] as never[]})}
   }})
-  it('generate():端点嫌上限大 ⇒ 退回小的答出来,重发前再核守护;同一端点同一模型下次直接用小的,别的模型不受影响',async()=>{
+  it('generate():端点嫌上限大 ⇒ 退回小的答出来,重发前再核守护;不记住(一次素材太长也会 400,记住了就一直用小的)',async()=>{
     const sent:number[]=[],beforeRetry=vi.fn(async()=>{}),small=picky(SMALL_EVAL_MAX_OUTPUT_TOKENS,sent)
     expect(await api(small,{model:'small-cap',beforeRetry}).generate([user('x')])).toBe('答')
     expect(sent).toEqual([DEFAULT_EVAL_MAX_OUTPUT_TOKENS,SMALL_EVAL_MAX_OUTPUT_TOKENS])
     expect(beforeRetry).toHaveBeenCalledTimes(1)
     await api(small,{model:'small-cap'}).generate([user('x')])
-    expect(sent.slice(2)).toEqual([SMALL_EVAL_MAX_OUTPUT_TOKENS])
-    await api(picky(99_999,sent),{model:'big-cap'}).generate([user('x')])
-    expect(sent.slice(3)).toEqual([DEFAULT_EVAL_MAX_OUTPUT_TOKENS])
+    expect(sent.slice(2)).toEqual([DEFAULT_EVAL_MAX_OUTPUT_TOKENS,SMALL_EVAL_MAX_OUTPUT_TOKENS])
   })
-  it('generate():别的原因的 400 只多试一次就照实抛,也不记住;401 不走这条;只许发一次的一开始就用小的',async()=>{
+  it('generate():别的原因的 400 只多试一次就照实抛;401 不走这条;只许发一次的一开始就用小的',async()=>{
     const sent:number[]=[]
     await expect(api(picky(0,sent),{model:'bad-prompt'}).generate([user('x')])).rejects.toThrow('too large')
     expect(sent).toEqual([DEFAULT_EVAL_MAX_OUTPUT_TOKENS,SMALL_EVAL_MAX_OUTPUT_TOKENS])
-    await api(picky(99_999,sent),{model:'bad-prompt'}).generate([user('x')])
-    expect(sent.at(-1)).toBe(DEFAULT_EVAL_MAX_OUTPUT_TOKENS)
     sent.length=0
     await expect(api(picky(0,sent,401),{model:'no-key',maxRetries:0}).generate([user('x')])).rejects.toThrow()
     expect(sent).toEqual([DEFAULT_EVAL_MAX_OUTPUT_TOKENS])

@@ -323,16 +323,17 @@ describe('openai provider loop(对话这一份用途)', () => {
 
   it('评估模型把预算全花在思考上、一个字没答 ⇒ 换默认模型再答一次(2026-10-30 起记忆整理连败的真形状)', async () => {
     const calledWith: Array<string | undefined> = []
-    const logs: string[] = []
+    const logs: string[] = [], checked: Array<string | undefined> = []
     const makeChatModel = (model?: string) => {
       calledWith.push(model)
       return scriptedOpenAiModel([], { generate: () => { if (model === 'DeepSeek') throw new EvalOutputExhaustedError('DeepSeek', 4000); return '{"add":[],"update":[],"confirm":[],"remove":[]}' } }).model
     }
-    const provider = createOpenAiAgentProvider({ makeChatModel, evalModel: () => 'DeepSeek', endpoint: { baseUrl: 'https://gw/v1', model: 'Qwen3.8' }, makeMcpBridge: async () => replyBridge().bridge, log: (t, l) => logs.push(`${t} ${l}`) })
+    const provider = createOpenAiAgentProvider({ makeChatModel, evalModel: () => 'DeepSeek', beforeEvalFallback: async model => { checked.push(model) }, endpoint: { baseUrl: 'https://gw/v1', model: 'Qwen3.8' }, makeMcpBridge: async () => replyBridge().bridge, log: (t, l) => logs.push(`${t} ${l}`) })
     expect(await provider.cheapEval!('整理记忆')).toBe('{"add":[],"update":[],"confirm":[],"remove":[]}')
     expect(await provider.strongEval!('整理记忆')).toContain('"add"')
     expect(calledWith).toEqual(['DeepSeek', undefined, 'DeepSeek', undefined])
     expect(logs.filter(l => l.startsWith('EVAL_FALLBACK')).length).toBe(2)
+    expect(checked).toHaveLength(2)
     expect(logs[0]).toContain('DeepSeek')
   })
 
@@ -352,6 +353,11 @@ describe('openai provider loop(对话这一份用途)', () => {
     calledWith.length = 0
     gate = async () => { throw new Error('unprotected') }
     await expect(provider.cheapEval!('整理')).rejects.toThrow('unprotected')
+    expect(calledWith).toEqual(['DeepSeek'])
+    calledWith.length = 0
+    const stop = new AbortController()
+    gate = async () => { stop.abort(new Error('stopped')) }
+    await expect(provider.cheapEval!('整理', { signal: stop.signal })).rejects.toThrow('stopped')
     expect(calledWith).toEqual(['DeepSeek'])
     calledWith.length = 0; kind = 'connect'
     await expect(provider.cheapEval!('整理')).rejects.toThrow('没有拿到响应')
