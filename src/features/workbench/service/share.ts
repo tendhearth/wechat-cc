@@ -5,13 +5,19 @@
  * 这件事是哪一件从分享记录里取,不听请求里说的;能不能看每次请求都重判(撤销、过期、归档立即生效)。
  * 给出去的内容只经 domain/matters/share-scope.ts 的投影。
  */
+import {createHash} from 'node:crypto'
+import {homedir} from 'node:os'
+import {readArtifactSnapshot} from '../../../adapters/workbench/artifacts'
 import {publicTask} from '../../../adapters/store/workbench/store'
 import type {MatterShare} from '../../../adapters/store/matter-shares'
 import {readShareReply,shareProposalNotice,shareQuietNotice,shareReplyPrompt,shareTalkNotice} from '../../../domain/matters/share-reply'
-import {PARTNER_AUTHOR_PREFIX,SHARE_MODES,SHARE_SAY_PER_DAY,SHARE_SAY_PER_MATTER_DAY,shareRefusal,shareSayText,sharedMatterView,type ShareMode,type ShareRefusal,type ShareView} from '../../../domain/matters/share-scope'
+import {PARTNER_AUTHOR_PREFIX,SHARE_MODES,SHARE_SAY_PER_DAY,SHARE_SAY_PER_MATTER_DAY,listedOutputs,shareRefusal,shareSayText,sharedMatterView,sharedOutputKind,sharedOutputText,type ShareMode,type ShareRefusal,type ShareOutputChunk,type ShareView} from '../../../domain/matters/share-scope'
 import {GIT_REVIEW_MIME} from '../git-review'
 import type {ServiceCtx} from './ctx'
 import type {ViewDomain} from './view'
+
+/** 产出分块给,一块装得进中继的一帧(和手机读成果同一个大小)。 */
+export const SHARE_OUTPUT_CHUNK_BYTES=128*1024
 
 export interface ShareResponder {eval(prompt:string):Promise<string|null>;tellOwner(text:string):void}
 /** 每件事告诉主人的条数上限。 */
@@ -39,6 +45,13 @@ export function makeShareDomain(ctx:ServiceCtx,d:{view:ViewDomain}){
     try{task=owned(share.matterId)}catch{/* 这件事没了或不再是主人的 ⇒ not_shareable */}
     return shareRefusal(share,record(task),ctx.now())
   }
+  /** 这个链接看得到的产出(从新到旧)。取件号由链接和产出一起算出来,换一个链接就对不上,也看不出产出的编号。 */
+  function outputsOf(share:MatterShare){
+    const opens=store.shares.opensOutputs(share.id)
+    return listedOutputs(store.artifacts(share.matterId).filter(a=>a.mime!==GIT_REVIEW_MIME)).map(a=>({...a,ref:createHash('sha256').update(`${share.id}:${a.id}`).digest('hex').slice(0,24),as:opens?sharedOutputKind(a.mime,a.size):null}))
+  }
+  /** 正在分块给的那一份(脱敏过的整份),免得每一块都重读、重核一遍;最后一块给完就放掉。 */
+  let serving:{ref:string;bytes:Buffer}|null=null
   /** 这位被分享的人看得到的那份投影(也是 CC 回应时唯一的材料)。 */
   function project(share:MatterShare){
     const id=share.matterId,task=publicTask(store.get(id)),running=state.runsByTask.get(id)
@@ -53,7 +66,7 @@ export function makeShareDomain(ctx:ServiceCtx,d:{view:ViewDomain}){
       agentRuns:(ledger?.agentRuns??[]).map(run=>({...run,executor:named(run.executor)})),notes:(ledger?.notes??[]).map(note=>({...note,author:note.author.startsWith(PARTNER_AUTHOR_PREFIX)?note.author:named(note.author)})),notesTotal:ledger?.notesTotal??0,
       // 批准卡、提问、接力停下等主人一句话:内容都不给,只说在等主人。
       ownerPending:!!running&&(running.permissions.pending().length>0||running.questions.pending().length>0)||plan?.state==='approved'&&plan.legs.some(leg=>leg.state==='stopped'),
-      artifacts:store.artifacts(id).filter(a=>a.mime!==GIT_REVIEW_MIME).map(a=>({name:a.name,size:a.size})),
+      artifacts:outputsOf(share).map(a=>({name:a.name,size:a.size,...(a.as?{ref:a.ref,as:a.as}:{})})),
     })
   }
   let responder:ShareResponder|null=null
@@ -154,6 +167,23 @@ export function makeShareDomain(ctx:ServiceCtx,d:{view:ViewDomain}){
       if(refusal)return {ok:false,reason:refusal}
       store.shares.opened(share.id,ctx.now())
       return {ok:true,name:share.name,mode:share.mode,expiresAt:share.expiresAt,matter:project(share)}
+    },
+    /** 打开一份产出:只给这个链接自己列表里打得开的那些,每一块都重判一次链接还有没有效。 */
+    shareOutput(token:string,ref:string,offset:number):ShareOutputChunk{
+      const share=store.shares.byToken(token)
+      if(!share||refusalOf(share))return {ok:false,reason:'closed'}
+      const file=outputsOf(share).find(a=>a.ref===ref)
+      if(!file?.as)return {ok:false,reason:'missing'}
+      let bytes=serving?.ref===ref?serving.bytes:null
+      if(!bytes){
+        try{bytes=readArtifactSnapshot(file.storagePath,ctx.stateDir,file.sha256)}catch{return {ok:false,reason:'missing'}}
+        if(file.as!=='image')bytes=Buffer.from(sharedOutputText(file.as,bytes.toString('utf8'),store.get(share.matterId).path,homedir()))
+        serving={ref,bytes}
+      }
+      if(!Number.isSafeInteger(offset)||offset<0||offset>bytes.length)return {ok:false,reason:'invalid'}
+      const chunk=bytes.subarray(offset,offset+SHARE_OUTPUT_CHUNK_BYTES),next=offset+chunk.length
+      if(next>=bytes.length)serving=null
+      return {ok:true,as:file.as,mime:file.mime,size:bytes.length,offset,next,contentBase64:chunk.toString('base64')}
     },
     /**
      * 接上 CC 的回应(wiring 在开机后给):eval = 不带工具的一次模型调用;tellOwner = 经 CC 开口那道门告诉主人。

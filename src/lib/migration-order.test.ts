@@ -204,6 +204,7 @@ const RELEASED: Record<number, string> = {
   133: '33326d3dad69ee04',
   134: '1a8eae84c981541e',
   135: 'd4dfdc34f02af710',
+  136: 'e2503d233574fd7c',
 
 }
 

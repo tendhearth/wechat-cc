@@ -7,7 +7,7 @@
 //   - 断言写主人看得见的东西:桌面上的字、微信里收到的话、手机上读到的内容、磁盘上的文件。
 //   - 这些 it 是一条时间线,共用一台 daemon,按顺序跑。
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -15,6 +15,7 @@ import { makeProtocolClient, type ProtocolClient } from '@wechat-cc/protocol'
 import type { OutboundMsg } from './fake-ilink-server'
 import type { FakeSdkScript } from './fake-sdk'
 import { openDesktop, type JourneyDesktop } from './journey-desktop'
+import { openGuest } from './journey-guest'
 import { startRealShapedDaemon, type RealShapedDaemon } from './real-shaped'
 import type { Db } from '../../lib/db'
 import { openSqlite } from '../../lib/runtime/sqlite'
@@ -30,6 +31,20 @@ const PROJECTS = JSON.stringify({
 })
 const FORGET = '每天早上七点起床跑步'
 const KEEP = '在杭州做独立开发'
+
+const newestOutputs = () => {
+  const base = join(project, '.cc-workbench')
+  return readdirSync(base).map(id => join(base, id)).sort((a, b) => statSync(b).birthtimeMs - statSync(a).birthtimeMs)[0]!
+}
+
+/** 做出来的那一页:点得动,并且试着去拿它不该拿到的东西。 */
+const PALETTE = `<!doctype html><meta charset="utf-8"><h1>暖色</h1><button>换一套</button><button onclick="location.href='https://elsewhere.example/?x=1'">跳走</button><a href="#more">往下</a><p id="more">更多</p><output></output><script>
+document.querySelector('button').onclick = () => { document.querySelector('h1').textContent = '冷色' }
+const got = []
+try { got.push('page:' + parent.document.title) } catch { got.push('page:no') }
+try { got.push('store:' + localStorage.length) } catch { got.push('store:no') }
+fetch('https://elsewhere.example/api').then(() => got.push('net:yes'), () => got.push('net:no')).then(() => { document.querySelector('output').textContent = got.join(' ') })
+</script>`
 
 /** 执行者收到的审批答复,按命令记。 */
 const decisions = new Map<string, unknown>()
@@ -55,6 +70,8 @@ const codexScript: FakeSdkScript = { async onDispatch(text) {
   if (text.includes('清掉旧产物')) return ask('rm -rf dist')
   if (text.includes('清掉缓存')) return ask('rm -rf cache')
   if (text.includes('写一份笔记')) { writeFileSync(join(project, 'NOTE.md'), '第一行\n第二行\n'); return { toolCalls: [], finalText: '写好了 NOTE.md。' } }
+  // 执行者把网页放进这件事的成果目录(起执行者之前刚建好的那个),和真的执行者照着提示做的一样。
+  if (text.includes('做一页配色')) { const outputs = newestOutputs(); writeFileSync(join(outputs, '配色.html'), PALETTE); writeFileSync(join(outputs, '说明.md'), `文件在 ${project}/NOTE.md\n`); return { toolCalls: [], finalText: '配色页做好了。' } }
   return { toolCalls: [], finalText: 'Codex 在。' }
 } }
 
@@ -185,6 +202,50 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
     await expect.poll(() => decisions.get('rm -rf cache'), { timeout: 15_000 }).toBe('decline')
     await card.waitFor({ state: 'detached', timeout: 30_000 })
   }, 90_000)
+
+  it('把一件事分享给别人 ⇒ 对方打开链接,点开做出来的网页能用;网页碰不到外面;关掉链接就打不开', async () => {
+    const id = await delegate('做一页配色')
+    await expect.poll(async () => (await phone!.request({ method: 'GET', path: `/v1/matter?id=${id}` })).text(), { timeout: 30_000, interval: 250 }).toContain('配色.html')
+    const info = JSON.parse(readFileSync(join(d.stateDir, 'internal-api-info.json'), 'utf8')) as { baseUrl: string; operatorTokenFilePath: string }
+    const owner = async <T>(path: string, body: object) => {
+      const r = await fetch(info.baseUrl + path, { method: 'POST', headers: { authorization: `Bearer ${readFileSync(info.operatorTokenFilePath, 'utf8').trim()}`, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      expect(r.status).toBe(200)
+      return await r.json() as T
+    }
+    const link = await owner<{ url: string; share: { id: string } }>('/v1/matter/share', { matter: id, name: '小林' })
+    const guest = await openGuest(desk.page.context().browser()!, d.phoneRelay.openPhone, link.url)
+    try {
+      const { page } = guest
+      await page.getByRole('heading', { name: '做出来的东西' }).waitFor({ timeout: 30_000 })
+      await page.getByRole('button', { name: /配色\.html/ }).click()
+      const made = page.frameLocator('#viewer iframe')
+      await made.getByRole('button', { name: '换一套' }).click()
+      await made.getByRole('heading', { name: '冷色' }).waitFor()
+      await made.getByText('page:no store:no net:no').waitFor()
+      // 网页占满返回条以下的整块屏幕,页面不横向撑开。
+      const [frame, view] = [(await page.locator('#viewer iframe').boundingBox())!, page.viewportSize()!]
+      expect(frame.width).toBe(view.width)
+      expect(frame.height).toBeGreaterThan(view.height * 0.8)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      await made.getByRole('link', { name: '往下' }).click()
+      await made.getByRole('heading', { name: '冷色' }).waitFor()
+      await made.getByRole('button', { name: '跳走' }).click()
+      await page.waitForTimeout(500)
+      expect(guest.outside).toEqual([])
+      await page.getByRole('button', { name: '返回' }).click()
+      await page.locator('#viewer').waitFor({ state: 'hidden' })
+      // 刚返回就点下一份,这一下不能丢;手机的返回键关的是这一层,不是整页。
+      await page.getByRole('button', { name: /说明\.md/ }).click()
+      await page.locator('#viewer pre', { hasText: '文件在 NOTE.md' }).waitFor()
+      await page.goBack()
+      await page.locator('#viewer').waitFor({ state: 'hidden' })
+      expect(await page.locator('#title').innerText()).toContain('做一页配色')
+
+      await owner('/v1/matter/share/revoke', { matter: id, id: link.share.id })
+      await page.getByText('这个链接已经关闭或过期了').waitFor({ timeout: 30_000 })
+      expect(guest.errors).toEqual([])
+    } finally { await guest.close() }
+  }, 120_000)
 
   it('记忆页删一句 ⇒ 磁盘上的记忆里没了它,别的还在', async () => {
     const memory = () => readFileSync(join(d.stateDir, 'memory', d.owner, 'memory.md'), 'utf8')

@@ -2,13 +2,13 @@
  * 分享一件事给合伙人:面板上唯一认分享令牌的出口(设计稿 docs/superpowers/specs/2026-11-14-share-a-matter-design.md)。
  *
  * 分享令牌(s + 64 位 hex)不进内部 API 的令牌登记处,也不查手机路由表:它不是谁的「身份」,只是一件事的只读钥匙。
- * 所以它到不了任何别的路由 —— 面板一看到 s 开头的令牌就交到这里,这里只认三条:GET 那一页、GET 状态、POST 说一句;
+ * 所以它到不了任何别的路由 —— 面板一看到 s 开头的令牌就交到这里,这里只认四条:GET 那一页、GET 状态、GET 一份产出、POST 说一句;
  * 别的路径、别的方法、不认识 / 撤销 / 过期 / 这件事已归档,一律同一个 401,不分原因(不给人拿令牌试探的口子)。
  * 说的那一句只进这件事的对话,不进执行者的上下文;要不要照着做不在这里决定。
- * 看哪一件事由分享记录决定,请求里带什么参数都不读。
+ * 看哪一件事由分享记录决定,不读请求里的编号;打开产出时请求里只有取件号,只在这个链接自己的那几份里找。
  */
 import type { MatterShare } from '../../adapters/store/matter-shares'
-import type { SharedMatter, ShareMode, ShareView } from '../../domain/matters/share-scope'
+import type { SharedMatter, ShareMode, ShareOutputChunk, ShareView } from '../../domain/matters/share-scope'
 import { framedTooLargeFor } from '../../domain/matters/phone-scope'
 import { MAX_MOBILE_DETAIL_BYTES } from './mobile-matter-response'
 import type { PhoneLinkState } from './phone-link'
@@ -18,6 +18,8 @@ import { MOBILE_SHARE_HTML } from './mobile-page'
 export interface SharePort {
   create(matterId: string, name: unknown, mode?: unknown): { share: MatterShare; token: string }
   view(token: string): ShareView
+  /** 一份产出的一块(offset 从 0 起,接着上一块的 next 要)。 */
+  output(token: string, ref: string, offset: number): ShareOutputChunk
   say(token: string, text: unknown): { ok: true } | { ok: false; reason: 'closed' | 'view_only' | 'invalid' | 'limit' }
   tokens(): string[]
   valid(token: string): boolean
@@ -31,6 +33,8 @@ export type ShareLinkResult =
 export const SHARE_STATE_PATH = '/share/state'
 /** 被分享的人在这件事里说一句(「只看」的链接不行)。 */
 export const SHARE_SAY_PATH = '/share/say'
+/** 打开一份做出来的东西:?f=取件号&o=从第几个字节起。 */
+export const SHARE_OUTPUT_PATH = '/share/output'
 const SAY_BODY_MAX = 8 * 1024
 /** 一帧再挤,最近这几句对话也留着。 */
 const TALK_KEEP = 10
@@ -81,8 +85,17 @@ async function sayRequest(shares: SharePort, token: string, req: Request): Promi
   return said.reason === 'limit' ? json({ error: 'share_say_limit' }, 429) : said.reason === 'view_only' ? json({ error: 'share_view_only' }, 403) : json({ error: 'invalid_request' }, 400)
 }
 
+function outputRequest(shares: SharePort, token: string, url: URL): Response {
+  const ref = url.searchParams.get('f') ?? '', at = url.searchParams.get('o') ?? '0'
+  let out: ShareOutputChunk
+  try { out = shares.output(token, ref, /^\d{1,9}$/.test(at) ? Number(at) : -1) } catch { return unauthorized() }
+  if (out.ok) return json(out)
+  return out.reason === 'closed' ? unauthorized() : out.reason === 'invalid' ? json({ error: 'invalid_request' }, 400) : json({ error: 'share_output_missing' }, 404)
+}
+
 export async function shareRequest(shares: SharePort | undefined, url: URL, token: string, req: Request): Promise<Response> {
   if (shares && req.method === 'POST' && url.pathname === SHARE_SAY_PATH) return sayRequest(shares, token, req)
+  if (shares && req.method === 'GET' && url.pathname === SHARE_OUTPUT_PATH) return outputRequest(shares, token, url)
   const page = url.pathname === SHARE_PAGE_PATH
   if (!shares || req.method !== 'GET' || (!page && url.pathname !== SHARE_STATE_PATH)) return unauthorized()
   let view: ShareView
