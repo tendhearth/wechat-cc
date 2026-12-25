@@ -26,12 +26,11 @@ const CODE = /^[a-z]+(_[a-z]+)+$/
 const TASK_ONLY = new Set(['writer_not_closed'])
 
 describe('WORKBENCH_ERRORS 自身', () => {
-  it('每行至少在一个表面出现;desktopEntry 只给交办码;rewind 一定有桌面状态', () => {
+  it('每行至少在一个表面出现;desktopEntry 只给交办码', () => {
     for (const [code, spec] of Object.entries(WORKBENCH_ERRORS)) {
       expect(code, code).toMatch(CODE)
       expect(spec.desktop ?? spec.phone ?? spec.phoneJoin ?? spec.wechat ?? spec.wechatWorktree, code).toBeDefined()
       if (spec.desktopEntry !== undefined) expect(spec.entry, code).toBe(true)
-      if (spec.rewind) expect(spec.desktop, code).toBeDefined()
     }
   })
 })
@@ -81,7 +80,7 @@ describe('桌面 modules/workbench*.js 认的码都还在', () => {
     if (workbenchErrorHttp(code, 'desktop').status < 500) return true
     return executionFailureMessage(code) !== code || TASK_ONLY.has(code)
   }
-  it('扫到了这些表(LINE_ERRORS、回退、脚本、执行设置、交接…)', () => {
+  it('扫到了这些表(脚本、执行设置、交接…)', () => {
     expect(files.flatMap(f => desktopCodes(join(MODULES, f))).length).toBeGreaterThan(60)
   })
   it.each(files)('%s', file => {
@@ -146,8 +145,8 @@ const INTERNAL_ONLY = new Set([
     'codex_turn_already_running', 'codex_turn_cancelled', 'codex_turn_start_mismatch', 'codex_unverified_thread_cwd',
     'control_conflict', 'control_stale', 'diff_limit', 'entry_already_accepted', 'entry_matter_link_failed',
     'entry_not_accepted', 'input_not_delivered', 'matters_not_wired', 'missing_finish_reason',
-    'notification_conflict', 'question_limit', 'review_cancelled', 'review_deadline', 'review_size_limit', 'rewind_backup_exists',
-    'rewind_git_failed', 'rewind_verify_tree', 'runtime_closed_before_input_acknowledgement', 'session_start_timeout', 'subscription_conflict',
+    'notification_conflict', 'question_limit', 'review_cancelled', 'review_deadline', 'review_size_limit',
+    'runtime_closed_before_input_acknowledgement', 'session_start_timeout', 'subscription_conflict',
     'subscription_inactive', 'subscription_mismatch', 'turn_timeout', 'unsupported_api_tool', 'upload_conflict', 'upload_invalid_content',
     'upload_not_found', 'upload_unfinished_limit',
     // 手机令牌读原生会话(features/workbench/phone-sessions.ts,P3c-4):在途满了 / 超预算,只在那条手机分支里接住、回 503 unavailable

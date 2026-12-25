@@ -196,7 +196,7 @@ export interface SettingsPanelDeps {
   shares?: SharePort
   /** 手机洞察(批准说明 + 进展概括,spec 2026-09-30-tendhearth-app-v1 §5)。缺省 ⇒ /m/api/matter/insight 503。 */
   insight?: import('./phone-insight').PhoneInsight
-  // 手机看改动、逐文件审阅、行评论(§5.3 / 2026-10-17 / 切片 4)P3e 起是 /v1/matter/changes、review-* 那一个处理器(内部 API,MattersService 那一层)。
+  // 手机看改动、逐文件审阅(§5.3 / 2026-10-17)P3e 起是 /v1/matter/changes、review-* 那一个处理器(内部 API,MattersService 那一层)。
   /** 「一件事」(2026-09-16):手机看同一份 matter 列表 / 详情,并能往里说话。seenOnPhone 记「在手机露过面」。 */
   matters?: MobileMatterActions & {
     list(filter: { kind?: MatterKindT; statuses?: Array<'open' | 'replied' | 'done' | 'archived'>; limit?: number }): unknown[]

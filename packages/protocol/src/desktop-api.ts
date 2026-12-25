@@ -28,7 +28,7 @@ import { PhoneJoinsSnapshot, PhoneJoinResolveResponse } from './phone-join'
 import { WIRE_ROUTE_ALIASES } from './wire-compat'
 import {
   PHONE_API_SCHEMAS, PhoneErrorResponse, CliActivityPage, CliPendingPermission, Attachment, CliSessionRow, Connections, EntryModelCatalog, EntryOptions, EntryReceipt, EntryResult, MATTER_ORIGINS, Matter, MatterArtifactChunk, MatterDetail, MatterEvent, MatterPermission, PermissionScript, PermissionScriptChunk,
-  MatterParallelGroup,MatterAgent,MatterNote,MatterHandoffResult, MatterSayResult, NativeSessionPage, NativeSessionRow, OverseerToday, PhoneChangesTurn, PhoneRewindPreview, PhoneWorktreeResult, WorkbenchExecutorCapabilities,
+  MatterParallelGroup,MatterAgent,MatterNote,MatterHandoffResult, MatterSayResult, NativeSessionPage, NativeSessionRow, OverseerToday, PhoneChangesTurn, PhoneWorktreeResult, WorkbenchExecutorCapabilities,
 } from './api'
 
 // ── GET /v1/health ───────────────────────────────────────────────────────────
@@ -922,12 +922,6 @@ const WorkbenchNativeResumeDecision = z.object({
 const WorkbenchArtifactSelection = z.object({ taskId: z.string(), artifactId: z.string(), sha256: z.string() })
 const WorkbenchAttachmentSelection = z.object({ taskId: z.string(), attachmentId: z.string(), sha256: z.string() })
 const WorkbenchReviewQuote = z.object({ taskId: z.string(), eventId: z.number(), text: z.string() })
-/** review-comments.ts 的行评论。 */
-const WorkbenchReviewCommentShape = z.object({
-  id: z.string(), hunk: z.number(), rowStart: z.number().optional(), rowEnd: z.number().optional(),
-  side: z.enum(['old', 'new']).optional(), lineStart: z.number().optional(), lineEnd: z.number().optional(),
-  body: z.string(), state: z.enum(['sent', 'draft']), sentAt: z.number().optional(), laterTouched: z.number().optional(),
-})
 /** 记成项目经验那一下的结果(只附在打回的响应上)。 */
 const WorkbenchLessonResult = z.union([
   z.object({ ok: z.literal(true) }),
@@ -1101,10 +1095,6 @@ export const WorkbenchTaskDetailResponse = z.object({
   })),
   runId: z.string().optional(),
   inputMode: z.enum(['steer', 'send', 'queue']).optional(),
-  rewind: z.object({
-    undo: z.object({ rewindId: z.string(), createdAt: z.number() }).nullable(),
-    blocked: z.object({ rewindId: z.string(), backupRef: z.string(), reason: z.string().nullable() }).nullable(),
-  }).optional(),
   permissions: z.array(MatterPermission),
   continuation: WorkbenchContinuation,
   requiresExternalClose: z.boolean(),
@@ -1134,7 +1124,6 @@ const WorkbenchReviewFile = z.object({
     index: z.number(), sha256: z.string(), header: z.string(), oldStart: z.number(), oldCount: z.number(),
     newStart: z.number(), newCount: z.number(), rows: z.number(), reverted: z.object({ at: z.number() }).optional(),
   })).optional(),
-  comments: z.array(WorkbenchReviewCommentShape).optional(),
 })
 export const WorkbenchReviewResponse = z.object({
   reviews: z.array(z.object({
@@ -1144,8 +1133,6 @@ export const WorkbenchReviewResponse = z.object({
     headBefore: z.string().nullable(), headAfter: z.string().nullable(),
     preexistingPaths: z.array(z.string()), notes: z.array(z.string()),
     files: z.array(WorkbenchReviewFile),
-    discarded: z.literal(true).optional(),
-    rewindable: z.object({ start: z.boolean(), end: z.boolean() }),
   }).partial().shape)),
 })
 
@@ -1166,19 +1153,6 @@ export const WorkbenchReviewReturnResponse = z.union([
 // ── POST /v1/workbench/review-revert ──
 export const WorkbenchReviewRevertResponse = z.object({ reverted: z.object({ path: z.string(), restored: z.enum(['content', 'removed']) }) })
 
-// ── POST /v1/workbench/review-comment(建 / 改 ⇒ {comment};删 ⇒ {deleted})──
-export const WorkbenchReviewCommentResponse = z.union([
-  z.object({ comment: WorkbenchReviewCommentShape }),
-  z.object({ deleted: z.string() }),
-])
-
-// ── POST /v1/workbench/review-comments-send(202)──
-const WorkbenchCommentsSendCounts = { sent: z.number(), remaining: z.number(), skippedDiscarded: z.number() }
-export const WorkbenchReviewCommentsSendResponse = z.union([
-  z.object({ input: WorkbenchLiveInput, ...WorkbenchCommentsSendCounts }),
-  z.object({ task: WorkbenchDesktopTaskView, ...WorkbenchCommentsSendCounts }),
-])
-
 // ── POST /v1/workbench/review-hunk ──
 export const WorkbenchReviewHunkResponse = z.object({
   hunk: z.object({ path: z.string(), hunk: z.number(), state: z.enum(['reverted', 'restored']), unchanged: z.literal(true).optional() }),
@@ -1198,35 +1172,6 @@ export const WorkbenchWorktreeResponse = z.object({
 
 // ── POST /v1/workbench/script-approve ──
 export const WorkbenchScriptApproveResponse = z.object({ scripts: WorkbenchScriptsView.nullable() })
-
-// ── GET /v1/workbench/rewind-preview ──
-const WorkbenchRewindPathList = z.object({ count: z.number(), paths: z.array(z.object({ status: z.string(), path: z.string() })) })
-export const WorkbenchRewindPreviewResponse = z.object({
-  preview: z.object({
-    token: z.string(),
-    target: z.object({ artifactId: z.string(), to: z.enum(['start', 'end']), round: z.number() }),
-    discarded: z.array(z.object({ artifactId: z.string(), round: z.number() })),
-  }).extend(z.object({
-    files: WorkbenchRewindPathList,
-    extraChanges: WorkbenchRewindPathList.nullable(),
-    droppedCommits: z.object({ count: z.number(), elsewhere: z.boolean() }),
-    ignoredUntouched: z.literal(true),
-    rebuildHint: z.string(), refsNote: z.string(),
-    session: z.enum(['none', 'will_close']),
-    devServer: z.boolean(),
-    goal: z.object({ status: z.string(), willStop: z.boolean() }).nullable(),
-  }).partial().shape),
-})
-
-// ── POST /v1/workbench/rewind({id, undo} 撤销同形)──
-export const WorkbenchRewindResponse = z.object({
-  rewind: z.object({ rewindId: z.string(), backupRef: z.string(), head: z.string(), discarded: z.array(z.string()) }),
-})
-
-// ── POST /v1/workbench/rewind-resolve ──
-export const WorkbenchRewindResolveResponse = z.object({
-  resolved: z.object({ resolution: z.enum(['keep', 'restore_backup']), rewindId: z.string().optional() }),
-})
 
 // ── POST /v1/workbench/import(导入原生会话)──
 export const WorkbenchImportResponse = z.object({ task: WorkbenchDesktopTaskView, source: WorkbenchNativeSource, created: z.boolean() })
@@ -2820,14 +2765,9 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/workbench/review-mark': WorkbenchReviewMarkResponse,
   'POST /v1/workbench/review-return': WorkbenchReviewReturnResponse,
   'POST /v1/workbench/review-revert': WorkbenchReviewRevertResponse,
-  'POST /v1/workbench/review-comment': WorkbenchReviewCommentResponse,
-  'POST /v1/workbench/review-comments-send': WorkbenchReviewCommentsSendResponse,
   'POST /v1/workbench/review-hunk': WorkbenchReviewHunkResponse,
   'POST /v1/workbench/worktree': WorkbenchWorktreeResponse,
   'POST /v1/workbench/script-approve': WorkbenchScriptApproveResponse,
-  'GET /v1/workbench/rewind-preview': WorkbenchRewindPreviewResponse,
-  'POST /v1/workbench/rewind': WorkbenchRewindResponse,
-  'POST /v1/workbench/rewind-resolve': WorkbenchRewindResolveResponse,
   'POST /v1/workbench/import': WorkbenchImportResponse,
   'POST /v1/workbench/prepare-resume': WorkbenchPrepareResumeResponse,
   'POST /v1/workbench/prepare-continuation': WorkbenchPrepareContinuationResponse,
@@ -2844,13 +2784,9 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/matter/worktree': z.union([WorkbenchWorktreeResponse, PhoneWorktreeResult]),
   'POST /v1/matter/create': z.union([WorkbenchEntryResultResponse, PhoneActionOk.extend(EntryResult.shape)]),
   'GET /v1/matter/create-receipt': z.union([WorkbenchEntryResultResponse, PhoneActionOk.extend(EntryResult.shape)]),
-  'GET /v1/matter/rewind': z.union([WorkbenchRewindPreviewResponse, PhoneActionOk.extend({ preview: PhoneRewindPreview })]),
-  'POST /v1/matter/rewind': z.union([WorkbenchRewindResponse, PhoneActionOk.extend({ discarded: z.array(z.string()) })]),
   'GET /v1/matter/changes': z.union([WorkbenchReviewResponse, PhoneActionOk.extend({ turn: PhoneChangesTurn.nullable() })]),
   'POST /v1/matter/review-mark': z.union([WorkbenchReviewMarkResponse, PhoneActionOk]),
   'POST /v1/matter/review-return': z.union([WorkbenchReviewReturnResponse, PhoneActionOk]),
-  'POST /v1/matter/review-comment': z.union([WorkbenchReviewCommentResponse, PhoneActionOk.extend({ commentId: z.string().optional(), deleted: z.boolean().optional() })]),
-  'POST /v1/matter/review-comments-send': z.union([WorkbenchReviewCommentsSendResponse, PhoneActionOk.extend({ sent: z.number(), remaining: z.number(), skippedDiscarded: z.number() })]),
   // 一件事 / 连接 / 手机 / 插件 / 许可 / 终端会话 / 日历 / 信
   'GET /v1/roster': RosterResponse,
   'GET /v1/notebook': NotebookPageResponse,

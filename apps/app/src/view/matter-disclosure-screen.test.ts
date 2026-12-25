@@ -56,14 +56,6 @@ describe('stateful matter changes disclosure', () => {
     expect((ui.byId(`review-comment-${path}`) as HTMLTextAreaElement | null)?.value).toBe('Keep the mobile margin')
   })
 
-  it('preserves an unsaved hunk comment across a completed collapse', async () => {
-    const ui = await screen()
-    await ui.click('progress-changes'); await ui.click(`line-comment-open-${path}-0`)
-    await ui.type(`line-comment-input-${path}-0`, 'Keep this hunk note')
-    await ui.closeAndReopen()
-    expect((ui.byId(`line-comment-input-${path}-0`) as HTMLTextAreaElement | null)?.value).toBe('Keep this hunk note')
-  })
-
   it('does not reset the pending review lock when collapsed and reopened', async () => {
     const ui = await screen()
     let release!: () => void

@@ -55,7 +55,6 @@ const TASK = 'a1b2c3d4', CHAT = 'c0ffee00', OTHER_CHAT = 'ffff0000', MISSING = '
 const RUN = '11111111-1111-4111-8111-111111111111'
 const REQ = '22222222-2222-4222-8222-222222222222'
 const ART = '33333333-3333-4333-8333-333333333333'
-const COMMENT = '44444444-4444-4444-8444-444444444444'
 const DRAFT = '55555555-5555-4555-8555-555555555555'
 const UPLOAD = '66666666-6666-4666-8666-666666666666'
 const SHA = 'ab'.repeat(32)
@@ -80,9 +79,9 @@ type GoldenDeps = SettingsPanelDeps & {
   entry: { createEntry(input: { requestId: string }): unknown; entryReceipt(requestId: string): unknown }
   // P3e-2 起改动与逐文件审阅也经 /v1/matter/changes、review-* 走(MattersService):剧本照旧写在这里
   changes: (id: string) => readonly ReviewTurnLike[]
-  review: { mark(id: string, input: unknown): unknown; ret(id: string, input: unknown): unknown; comment(id: string, input: unknown): unknown; sendComments(id: string, input: unknown): unknown }
+  review: { mark(id: string, input: unknown): unknown; ret(id: string, input: unknown): unknown }
 }
-type PhoneActions = Pick<MattersService, 'stop' | 'permission' | 'answer' | 'artifactChunk' | 'handoff' | 'worktree' | 'worktreeScript' | 'rewindPreview' | 'rewind'>
+type PhoneActions = Pick<MattersService, 'stop' | 'permission' | 'answer' | 'artifactChunk' | 'handoff' | 'worktree' | 'worktreeScript'>
 
 /** 照剧本回话的 MattersService(并成别名的那几条经 /v1 读它;形状同 pipeline-deps.ts 交给内部 API 的那一份)。 */
 function v1Service(panel: GoldenDeps): MattersService {
@@ -106,13 +105,9 @@ function v1Service(panel: GoldenDeps): MattersService {
     worktreeScript: (id, action) => acts.worktreeScript(id, action),
     createEntry: async input => (await panel.entry.createEntry(input as { requestId: string })),
     entryReceipt: requestId => panel.entry.entryReceipt(requestId),
-    rewindPreview: (id, artifactId) => acts.rewindPreview(id, artifactId),
-    rewind: (id, artifactId, token) => acts.rewind(id, artifactId, token),
     changes: id => latestChanges(panel.changes(id)),
     markReviewFile: (id, input) => panel.review.mark(id, input),
     returnReviewFiles: async (id, input) => await panel.review.ret(id, input) as never,
-    reviewComment: (id, input) => panel.review.comment(id, input),
-    sendReviewComments: async (id, input) => await panel.review.sendComments(id, input),
     // pipeline-deps.ts 的 chat.search 那一行(messagesStore.search → 事件形状)
     searchOwnerChat: async () => { check('search'); return { hits: hits.map(r => ({ id: r.id, kind: r.direction === 'in' ? 'user' as const : 'text' as const, text: r.text, createdAt: Date.parse(r.ts), source: r.source })) as never } },
     // pipeline-deps.ts 的 chat.file 那一行
@@ -209,8 +204,6 @@ function deps(): GoldenDeps {
       handoff: async (id: string, input: { providerId: string }) => { check('handoff'); return { taskId: id, providerId: input.providerId, created: true } },
       worktree: (id: string, action: string) => { check('worktree'); return { worktree: { taskId: id, action, branch: 'cc/a1b2c3d4', state: 'committed' } } },
       worktreeScript: async () => { check('worktreeScript'); return { script: { state: 'running' } } },
-      rewindPreview: async (_id: string, artifactId: string) => { check('rewindPreview'); return { artifactId, token: SHA, files: [{ path: 'README.md', kind: 'modified' }] } },
-      rewind: async (_id: string, artifactId: string) => { check('rewind'); return { artifactId, rewound: true } },
     } as never,
     entry: {
       createEntry: input => { check('createEntry'); return { requestId: input.requestId, taskId: TASK, created: true } as never },
@@ -222,13 +215,11 @@ function deps(): GoldenDeps {
     },
     changes: id => {
       if (id === MISSING) throw new Error('not_found')
-      return [{ artifactId: ART, createdAt: T0 - 60_000, status: 'complete', rewindable: { start: true, end: true }, files: [{ path: 'README.md', kind: 'modified', diff: '@@ -1 +1 @@\n-old\n+new\n', hunks: [{ index: 0, sha256: SHA, header: '@@ -1 +1 @@' }] }] }] as never
+      return [{ artifactId: ART, createdAt: T0 - 60_000, status: 'complete', files: [{ path: 'README.md', kind: 'modified', diff: '@@ -1 +1 @@\n-old\n+new\n' }] }] as never
     },
     review: {
       mark: () => { check('reviewMark') },
       ret: async () => { check('reviewReturn') },
-      comment: () => { check('reviewComment') },
-      sendComments: () => { check('sendComments'); return { sent: 2, remaining: 0, skippedDiscarded: 1, receipt: 'not-for-phone' } },
     },
     chat: {
       inboxDir: join(root, 'inbox'),
@@ -395,7 +386,7 @@ describe.skipIf(process.platform === 'win32')('/m/api 回包金样(P3a)', () => 
     pin('matter-worktree.error.json', await call('POST', '/m/api/matter/worktree', { id: TASK, action: 'run' }))
   })
 
-  it('matter/changes · review-mark · review-return · review-comment · review-comments-send', async () => {
+  it('matter/changes · review-mark · review-return', async () => {
     pin('matter-changes.ok.json', await call('GET', `/m/api/matter/changes?id=${TASK}`))
     pin('matter-changes.error.json', await call('GET', `/m/api/matter/changes?id=${MISSING}`))
     pin('matter-review-mark.ok.json', await call('POST', '/m/api/matter/review-mark', { id: TASK, artifactId: ART, path: 'README.md', mark: 'accepted' }))
@@ -404,21 +395,9 @@ describe.skipIf(process.platform === 'win32')('/m/api 回包金样(P3a)', () => 
     pin('matter-review-return.ok.json', await call('POST', '/m/api/matter/review-return', { id: TASK, artifactId: ART, paths: ['README.md'], comment: '标题再短一点' }))
     fail('reviewReturn', 'restart_confirmation_required')
     pin('matter-review-return.error.json', await call('POST', '/m/api/matter/review-return', { id: TASK, artifactId: ART, paths: ['README.md'], comment: '标题再短一点' }))
-    pin('matter-review-comment.ok.json', await call('POST', '/m/api/matter/review-comment', { id: TASK, commentId: COMMENT.toUpperCase(), artifactId: ART, path: 'README.md', hunk: 0, hunkSha256: SHA, body: '这里换个说法' }))
-    pin('matter-review-comment.deleted.json', await call('POST', '/m/api/matter/review-comment', { id: TASK, commentId: COMMENT, delete: true }))
-    fail('reviewComment', 'review_hunk_stale')
-    pin('matter-review-comment.error.json', await call('POST', '/m/api/matter/review-comment', { id: TASK, commentId: COMMENT, delete: true }))
-    pin('matter-review-comments-send.ok.json', await call('POST', '/m/api/matter/review-comments-send', { id: TASK, summary: '两处', inputRequestId: REQ }))
-    pin('matter-review-comments-send.error.json', await call('POST', '/m/api/matter/review-comments-send', { id: TASK, extra: 1 }))
   })
 
-  it('matter/rewind(GET / POST)· matter/create · matter/create-receipt', async () => {
-    pin('matter-rewind-get.ok.json', await call('GET', `/m/api/matter/rewind?id=${TASK}&artifactId=${ART}`))
-    fail('rewindPreview', 'rewind_unavailable', { reason: 'not_latest' })
-    pin('matter-rewind-get.error.json', await call('GET', `/m/api/matter/rewind?id=${TASK}&artifactId=${ART}`))
-    pin('matter-rewind-post.ok.json', await call('POST', '/m/api/matter/rewind', { id: TASK, artifactId: ART, token: SHA }))
-    fail('rewind', 'rewind_failed', { rolledBack: true })
-    pin('matter-rewind-post.error.json', await call('POST', '/m/api/matter/rewind', { id: TASK, artifactId: ART, token: SHA }))
+  it('matter/create · matter/create-receipt', async () => {
     const entry = { requestId: REQ, text: '把安装说明改一下', target: { kind: 'project', projectId: 'p-0123456789abcdef0123' } }
     pin('matter-create.ok.json', await call('POST', '/m/api/matter/create', entry))
     fail('createEntry', 'unattended_ack_required')

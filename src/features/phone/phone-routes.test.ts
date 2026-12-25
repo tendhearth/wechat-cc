@@ -29,7 +29,7 @@ describe('phoneRouteAllowed', () => {
       'GET /v1/roster', 'GET /v1/places', 'POST /v1/places/seen', 'POST /v1/places/answer',
       'GET /v1/notebook', 'GET /v1/notebook/unseen', 'GET /v1/notebook/deletions', 'POST /v1/notebook/seen', 'POST /v1/notebook/write', 'POST /v1/notebook/strike', 'POST /v1/notebook/paper', 'POST /v1/notebook/delete',
       'GET /v1/memory/topics', 'GET /v1/memory/topics/detail', 'POST /v1/memory/topics/open', 'POST /v1/memory/topics/rename', 'POST /v1/memory/topics/merge', 'POST /v1/memory/topics/delete', 'POST /v1/memory/topics/entry/wrong', 'POST /v1/memory/topics/unmerge', 'POST /v1/memory/topics/folder/move', 'GET /v1/subscribe/topics',
-      'GET /m/api/letters', 'GET /m/api/letters/page', 'GET /m/api/chat/file', 'POST /m/api/cli/permission', 'POST /m/api/cli/say', 'GET /m/api/jobs', 'POST /m/api/jobs/action', 'GET /m/api/activity', 'GET /m/api/matter/rewind', 'POST /m/api/matter/rewind', 'POST /m/api/matter/review-return', 'POST /m/api/matter/review-comment', 'POST /m/api/matter/review-comments-send', 'POST /m/api/matter/say', 'POST /m/api/matter/create', 'POST /m/api/matter/permission', 'POST /m/api/matter/answer', 'POST /m/api/matter/handoff', 'POST /m/api/session/continue', 'POST /m/api/matter/worktree', 'POST /m/api/chat/say', 'POST /m/api/push/register', 'POST /m/api/push/test',
+      'GET /m/api/letters', 'GET /m/api/letters/page', 'GET /m/api/chat/file', 'POST /m/api/cli/permission', 'POST /m/api/cli/say', 'GET /m/api/jobs', 'POST /m/api/jobs/action', 'GET /m/api/activity', 'POST /m/api/matter/review-return', 'POST /m/api/matter/say', 'POST /m/api/matter/create', 'POST /m/api/matter/permission', 'POST /m/api/matter/answer', 'POST /m/api/matter/handoff', 'POST /m/api/session/continue', 'POST /m/api/matter/worktree', 'POST /m/api/chat/say', 'POST /m/api/push/register', 'POST /m/api/push/test',
       // 收敛 5b(2026-10-21):网页不再有这几页,链接令牌的读收回(#463「私事,收敛时再看」)
       'GET /m/api/chat', 'GET /m/api/chat/search', 'GET /m/api/chat/voice', 'GET /m/api/memory', 'GET /m/api/sessions', 'GET /m/api/session', 'GET /m/api/session/continue', 'GET /m/api/cli/sessions', 'GET /m/api/cli/activity',
       // 理念 2(2026-10-21):链接范围 = 链接页面扫出来的调用(scripts/link-routes-from-source.guard.test.ts);网页不再调的 22 条收回
@@ -62,8 +62,8 @@ describe('phoneRouteAllowed', () => {
       // P3e-1:一件事上的动作与交办的新键(/v1/matter/*)—— 别名行都是 link: none(停下除外,见下),新键同
       'POST /v1/matter/permission', 'POST /v1/matter/answer', 'GET /v1/matter/artifact','GET /v1/matter/permission-script', 'POST /v1/matter/handoff', 'POST /v1/matter/worktree',
       'POST /v1/matter/create', 'GET /v1/matter/create-receipt',
-      // P3e-2:撤掉这一轮、改动与逐文件审阅的新键 —— 别名行都是 link: none,新键同
-      'GET /v1/matter/rewind', 'POST /v1/matter/rewind', 'GET /v1/matter/changes', 'POST /v1/matter/review-mark', 'POST /v1/matter/review-return', 'POST /v1/matter/review-comment', 'POST /v1/matter/review-comments-send']
+      // P3e-2:改动与逐文件审阅的新键 —— 别名行都是 link: none,新键同
+      'GET /v1/matter/changes', 'POST /v1/matter/review-mark', 'POST /v1/matter/review-return']
     expect([...LINK_ROUTES].sort()).toEqual([...PHONE_ROUTES].filter(r => !deviceOnly.includes(r)).sort())
     for (const r of deviceOnly) { expect(PHONE_ROUTES.has(r)).toBe(true); expect(LINK_ROUTES.has(r)).toBe(false) }
     // 链接令牌剩下的就是链接页面会调的那几条:配对、设置页、此刻、一起做的看与停
@@ -124,7 +124,7 @@ describe('链接令牌白名单(审计续,10-20):读也要显式归类,缺省只
     const reads = [...LINK_ROUTES].filter(r => !r.startsWith('POST ')).sort()
     expect(reads).toHaveLength(10)
     expect(reads.filter(r => r.startsWith('GET /v1/'))).toEqual(['GET /v1/home', 'GET /v1/matter', 'GET /v1/matters', 'GET /v1/phone/art/presence'])
-    for (const r of ['GET /v1/activity', 'GET /v1/jobs', 'GET /v1/letters/sent', 'GET /v1/letters/page', 'GET /v1/cli/activity', 'GET /v1/phone/state', 'GET /v1/matter/owner-chat/file', 'GET /v1/matter/owner-chat/search', 'GET /v1/cli/sessions', 'GET /v1/overseer/today', 'GET /v1/connections', 'GET /m/api/today', 'GET /m/api/connections', 'GET /m/api/activity', 'GET /m/api/chat/file', 'GET /m/api/jobs', 'GET /m/api/letters', 'GET /m/api/letters/page', 'GET /m/api/matter/rewind', 'GET /m/api/chat', 'GET /m/api/memory', 'GET /m/api/sessions', 'GET /m/api/cli/sessions', 'GET /m/api/cli/activity']) expect(LINK_ROUTES.has(r), r).toBe(false)
+    for (const r of ['GET /v1/activity', 'GET /v1/jobs', 'GET /v1/letters/sent', 'GET /v1/letters/page', 'GET /v1/cli/activity', 'GET /v1/phone/state', 'GET /v1/matter/owner-chat/file', 'GET /v1/matter/owner-chat/search', 'GET /v1/cli/sessions', 'GET /v1/overseer/today', 'GET /v1/connections', 'GET /m/api/today', 'GET /m/api/connections', 'GET /m/api/activity', 'GET /m/api/chat/file', 'GET /m/api/jobs', 'GET /m/api/letters', 'GET /m/api/letters/page', 'GET /m/api/chat', 'GET /m/api/memory', 'GET /m/api/sessions', 'GET /m/api/cli/sessions', 'GET /m/api/cli/activity']) expect(LINK_ROUTES.has(r), r).toBe(false)
     // /set 链接打开的那一版网页(配对前)要读的这几条必须留着
     for (const r of ['GET /m', 'GET /m/api/home', 'GET /m/api/matters', 'GET /m/api/matter', 'GET /v1/phone/art/presence']) expect(LINK_ROUTES.has(r), r).toBe(true)
   })

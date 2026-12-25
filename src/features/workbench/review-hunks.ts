@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 
 /**
- * 按块看 / 按块撤回的纯代码(行评论设计稿 2026-10-21)。不碰盘、不碰 git。
+ * 按块看 / 按块撤回的纯代码(按块撤回设计稿 2026-10-21)。不碰盘、不碰 git。
  * 输入的 diff 是 finishGitReview 存下的那种(从第一个 `@@` 起,3 行上下文,块互不重叠)。
  * **一律原始内容比对,不做 CRLF 归一**:快照的 sha 是盘上原始字节的 sha,diff 也是从同一份字节算的
  * (CRLF 文件的 diff 行里带着 \r)。调用方给的字符串必须是那份字节按 UTF-8(fatal、不吃 BOM)解出来的 ——
@@ -142,44 +142,4 @@ export function switchHunks(current: string, hunks: readonly Hunk[], state: read
   if (last && at !== lines.length && (state.at(-1) === 'old' ? last.oldNoEol : last.newNoEol)) return null
   for (let k = at; k < lines.length; k++) out.push(lines[k]!)
   return out.join('')
-}
-
-/** 一条行评论在块里的落点(切片 2 的写入路由用;服务端从快照算,客户端不给引用)。 */
-export interface CommentAnchor { side: HunkSide; lineStart: number; lineEnd: number; quote: string }
-export const MAX_COMMENT_ROWS = 40
-/** 整块评论存下的引用至多这么多行(发出时再按 12 行裁)。 */
-export const MAX_QUOTE_ROWS = 40
-
-/**
- * 块内 [rowStart, rowEnd](0 起、跳过 `\ No newline` 标记行;两端都空 = 整块)⇒ 侧、行号、引用。
- * 只要范围里有新的一侧的行(上下文 / 新增)就按新侧行号;全是删掉的行 ⇒ 旧侧(「原第 n 行(已删)」)。
- * 引用是 diff 形状(带正负号),原样不裁 CR。范围不对 ⇒ 抛 invalid_review_reference。
- */
-export function deriveCommentAnchor(hunk: Hunk, rowStart?: number, rowEnd?: number): CommentAnchor {
-  const whole = rowStart === undefined && rowEnd === undefined
-  if (!whole) {
-    if (!Number.isInteger(rowStart) || !Number.isInteger(rowEnd)) throw new Error('invalid_review_reference')
-    if (rowStart! < 0 || rowEnd! < rowStart! || rowEnd! >= hunk.rows.length || rowEnd! - rowStart! + 1 > MAX_COMMENT_ROWS) throw new Error('invalid_review_reference')
-  }
-  const rows = whole ? hunk.rows : hunk.rows.slice(rowStart, rowEnd! + 1)
-  const fresh = rows.filter(r => r.newLine !== undefined)
-  const side: HunkSide = fresh.length ? 'new' : 'old'
-  const numbers = (fresh.length ? fresh.map(r => r.newLine!) : rows.map(r => r.oldLine!))
-  const sign = { context: ' ', add: '+', del: '-' } as const
-  const quote = rows.slice(0, MAX_QUOTE_ROWS).map(r => `${sign[r.kind]}${r.text}`).join('\n')
-  // 整块评论可能有几万行:别用 Math.min(...)
-  const lineStart = numbers.reduce((a, b) => Math.min(a, b)), lineEnd = numbers.reduce((a, b) => Math.max(a, b))
-  return { side, lineStart, lineEnd, quote }
-}
-
-/**
- * 写入路由用(切片 2):快照里这个文件的 diff + 客户端说的块 ⇒ 落点。diff 解析不了 / 块越界 ⇒ invalid_review_reference;
- * 块 sha 对不上(客户端切法不一致或拿的是别的快照)⇒ review_hunk_stale —— 不去别处找新位置(评审 ④)。
- */
-export function anchorFromDiff(diff: string | undefined, hunkIndex: number, hunkSha256: string, rowStart?: number, rowEnd?: number): CommentAnchor & { hunk: Hunk } {
-  const hunks = diff ? parseHunks(diff) : null
-  if (!hunks || !Number.isInteger(hunkIndex) || hunkIndex < 0 || hunkIndex >= hunks.length) throw new Error('invalid_review_reference')
-  const hunk = hunks[hunkIndex]!
-  if (hunk.sha256 !== hunkSha256) throw new Error('review_hunk_stale')
-  return { ...deriveCommentAnchor(hunk, rowStart, rowEnd), hunk }
 }

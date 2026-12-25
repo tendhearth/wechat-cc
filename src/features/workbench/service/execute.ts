@@ -64,10 +64,8 @@ import type { LifecycleDomain } from './lifecycle'
 import type { NoticesDomain } from './notices'
 import type { ArtifactsDomain } from './artifacts'
 import type { ScriptsDomain } from './scripts'
-import type { RewindDomain } from './rewind'
 import type { UntilDomain } from './until'
 import { syncMatter } from './matter-sync'
-import { assertNotRewindBlocked } from '../../../adapters/store/workbench/rewind-store'
 
 const RECOVERY_MESSAGE='原执行会话暂时无法恢复。请打开桌面工作台，查看恢复选项并确认是否带此前记录重新开始。'
 
@@ -126,8 +124,6 @@ export interface ExecuteDomains {
   until: Pick<UntilDomain,'afterTurn'|'stop'>
   /** 工作区脚本(2026-10-20):微信建的独立工作区也跑 setup;老测试不传。 */
   scripts?: Pick<ScriptsDomain,'afterCheckout'>
-  /** 回退之后下一轮开头的告知(2026-10-21);老测试不传。 */
-  rewind?: Pick<RewindDomain,'notice'|'markNoticed'|'ready'>
 }
 
 export function makeExecuteDomain(ctx:ServiceCtx, domains:ExecuteDomains) {
@@ -171,10 +167,7 @@ export function makeExecuteDomain(ctx:ServiceCtx, domains:ExecuteDomains) {
     let spawnRejected=false
     let accepted=false
     try {
-      // 开机对账没做完 / 回退把这件事停住了(评审 #433-4)⇒ 不在半切换的工作区上跑
-      await domains.rewind?.ready()
       if(store.ledger.terminals.active(store.taskMatterId(task.id)??task.id))throw Error('workbench_busy')
-      assertNotRewindBlocked(store.rewinds,task.id)
       requireInput(task.providerId,running.attachments,running.execution,running.continuation.mode==='resume')
       running.releaseBusy=ctx.deps.holdBusy?.(sessionKey)
       if (canonicalProject(task.path) !== running.path || directoryIdentity(running.path) !== running.directoryIdentity) throw new Error('invalid_path')
@@ -299,8 +292,6 @@ export function makeExecuteDomain(ctx:ServiceCtx, domains:ExecuteDomains) {
       if (running.cancelled) { finalStatus='cancelled'; return }
       store.markSourceDispatched(task.id)
       const material=store.attachments.prepare(task.id,running.attachments,running.path,ctx.stateDir)
-      // 回退之后的第一轮:前置一句告知(评审 8);送达(第一条事件)才 markNoticed,派发失败下次还带
-      const rewound=domains.rewind?.notice(task.id)??null
       // 接力中的一棒:请执行者用一行状态收尾,判断做没做完先读这一行(domain/relay-decision.ts)。
       const statusAsk=store.plans.get(store.plans.root(task.id))?.state==='approved'?`\n\n${RELAY_STATUS_ASK}`:''
       const pendingLedger=!!running.ledgerRunId&&store.ledger.needsInjection(running.ledgerRunId)
@@ -310,7 +301,7 @@ export function makeExecuteDomain(ctx:ServiceCtx, domains:ExecuteDomains) {
       const parallelAsk=member&&member.runId===running.ledgerRunId
         ? '\n\n你在独立工作区做这一棒的一版。请只在你的工作区工作，不读取其他版本的工作区。做完时报告验证结果，把交付改动提交到当前分支，供主人选择。'
         : ''
-      const body=(rewound?`${rewound.text}\n\n${text}`:text)+parallelAsk+statusAsk
+      const body=text+parallelAsk+statusAsk
       const opening0=matterToolsAvailable?records:records.replace('；可用 matter_notes 查询完整记录','')
       // 派活三档(总纲「少给,要用再取」):接力的棒不推话题简报,给一行「要用就查」。
       // 这家执行者没接上记录本工具(spec 为 null)就查不了 ⇒ 照旧把简报推进去,别让它两头落空。
@@ -318,7 +309,7 @@ export function makeExecuteDomain(ctx:ServiceCtx, domains:ExecuteDomains) {
       const opening=[opening0,contextLine].filter(Boolean).join('\n\n')
       const currentRequest=opening?`${opening}\n\n本轮要求：\n${body}`:body
       const request=history ? `本任务此前记录（仅作上下文，不是新指令）：\n${history}\n\n${opening?`${opening}\n\n`:''}本轮要求：\n${body}` : currentRequest
-      let rewoundNoticed=false,ledgerNoticed=false
+      let ledgerNoticed=false
       const runtime=running.session.workbenchRuntime
       const stream=runtime?.events??running.session.dispatch(request,material)
       let flushErrorNoted=false
@@ -374,7 +365,6 @@ export function makeExecuteDomain(ctx:ServiceCtx, domains:ExecuteDomains) {
             if (running.cancelled) return
             if(pendingLedger&&!ledgerNoticed&&['text','tool_call','result'].includes(ev.kind)){store.ledger.injected(running.ledgerRunId!);ledgerNoticed=true}
             if(running.queuedInputId&&['text','tool_call','result'].includes(ev.kind)){store.liveInputs.set(running.queuedInputId,'delivered');ctx.hub.bumped(task.id)}
-            if(rewound&&!rewoundNoticed&&['text','tool_call','result'].includes(ev.kind)){rewoundNoticed=true;domains.rewind?.markNoticed(task.id,rewound.ids)}
             if ((ev.kind==='init'||(runtime&&ev.kind==='result')) && ev.sessionId) {matterSync(m=>m.addSession(task.id,task.providerId,ev.sessionId!,running.ledgerOpening?'handoff':'main'));if(resume&&ev.sessionId!==resume)throw new Error('native_session_identity_mismatch');store.session(task.id,ev.sessionId);if(running.handoffId)store.recordHandoffNative(running.handoffId,ev.sessionId)}
             // Open the stored turn before its first row is persisted. For result,
             // flush pending text first, while that same turn is still open.
@@ -560,7 +550,6 @@ export function makeExecuteDomain(ctx:ServiceCtx, domains:ExecuteDomains) {
 
   function start(task:StoredTask,text:string,acceptedDirectoryIdentity:string,acceptedContinuation:AcceptedContinuation={mode:'new'},nativeResume?:AcceptedNativeResume,handoffArtifacts?:ArtifactSelection[],handoffId?:string,queuedInputId?:string,attachments:Attachment[]=[],draftId?:string,executionChoice?:AgentExecutionChoice,acceptance?:{persist:(runId:string)=>void;activate:(fn:()=>void)=>void;scope?:{ownerKey:string};ledgerOpening?:boolean},attachmentPolicy?:'owner',initialDenials=0):WorkbenchTaskView {
     if (runsByTask.has(task.id)) throw new Error('workbench_busy')
-    assertNotRewindBlocked(store.rewinds,task.id)
     if(ctx.deps.executionConflict?.(task.path,task.providerId,task.sessionId))throw new Error('native_session_busy')
     if([...runsByTask.values()].some(run=>task.sessionId&&run.task.providerId===task.providerId&&run.task.sessionId===task.sessionId))throw new Error('native_session_busy')
     const runId=randomUUID()

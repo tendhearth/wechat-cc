@@ -1,6 +1,6 @@
 /**
  * 工作台(「一起做」)—— 一个功能一个目录(架构终态 A5)。主人在桌面 / 手机 / 微信交办的任务:起执行者、记事件、
- * 收成果、审改动、回退、交接、额度接手,做完经 CC 开口那道门告诉主人。
+ * 收成果、审改动、交接、额度接手,做完经 CC 开口那道门告诉主人。
  *
  *  - `service.ts` + `service/*`:服务本身和它的十个域(依赖图写在 service.ts 顶部);
  *  - `wire.ts`:把服务接起来(执行者登记表、额度监视、经验、放行规则那道门、回报);`workbench-api.ts`:API 执行者;
@@ -30,7 +30,6 @@ import { wireWorkbenchArtifacts } from './wire-artifacts'
 import type { WorkbenchService } from './service'
 
 export type { WorkbenchService, EntryResult } from './service'
-export type { ReviewCommentInput } from './service/review-lines'
 export { makeProjectLessons, LESSONS_MAX, LESSON_MAX_CHARS, type ProjectLessons } from './project-lessons'
 // 微信「任务 …」那一族(命令表、入站去重 / 记消息、指称解析都要认它)
 export { isWechatTaskCommand, wechatTaskMessageKey, type WechatMessageIdentity, type WechatWorkbenchReply } from './wechat-control'

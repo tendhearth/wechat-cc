@@ -5,7 +5,7 @@ import { mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { captureGitBaseline, finishGitReview, reverseApplyDiff } from './git-review'
-import { anchorFromDiff, deriveCommentAnchor, locateHunks, parseHunks, switchHunks, type HunkSide } from './review-hunks'
+import { locateHunks, parseHunks, switchHunks, type HunkSide } from './review-hunks'
 
 const sha = (s: string) => createHash('sha256').update(Buffer.from(s, 'utf8')).digest('hex')
 
@@ -68,7 +68,7 @@ describe('switchHunks ≡ reverseApplyDiff on every reverseApplyDiff fixture', (
   }
 })
 
-describe('parseHunks / locateHunks / switchHunks (行评论设计稿)', () => {
+describe('parseHunks / locateHunks / switchHunks (按块撤回)', () => {
   it('multi-hunk file: each hunk alone and every subset round-trips, mixed state is detected', async () => {
     const before = lines(40).join('')
     const after = lines(40).map((l, i) => i === 4 ? 'changed 5\n' : i === 19 ? 'changed 20\nadded 20b\n' : i === 34 ? '' : l).join('')
@@ -164,41 +164,8 @@ describe('parseHunks / locateHunks / switchHunks (行评论设计稿)', () => {
   })
 })
 
-describe('deriveCommentAnchor', () => {
-  const hunk = parseHunks('@@ -40,6 +40,4 @@ fn\n a\n-b\n-c\n+C\n d\n e\n-f\n')![0]!
-  it('new-side numbers when the range touches the new side, old-side for pure deletions', () => {
-    expect(deriveCommentAnchor(hunk, 3, 3)).toEqual({ side: 'new', lineStart: 41, lineEnd: 41, quote: '+C' })
-    expect(deriveCommentAnchor(hunk, 1, 2)).toEqual({ side: 'old', lineStart: 41, lineEnd: 42, quote: '-b\n-c' })
-    expect(deriveCommentAnchor(hunk, 0, 4)).toMatchObject({ side: 'new', lineStart: 40, lineEnd: 42 })
-    expect(deriveCommentAnchor(hunk, 6, 6)).toEqual({ side: 'old', lineStart: 45, lineEnd: 45, quote: '-f' })
-    expect(deriveCommentAnchor(hunk)).toMatchObject({ side: 'new', lineStart: 40, lineEnd: 43, quote: ' a\n-b\n-c\n+C\n d\n e\n-f' })
-  })
-  it('rejects bad ranges', () => {
-    for (const [a, b] of [[0, undefined], [undefined, 1], [2, 1], [-1, 0], [0, 7], [0.5, 1]] as Array<[number | undefined, number | undefined]>) {
-      expect(() => deriveCommentAnchor(hunk, a, b)).toThrow('invalid_review_reference')
-    }
-    const big = parseHunks(`@@ -0,0 +1,50 @@\n${Array.from({ length: 50 }, (_, i) => `+l${i}`).join('\n')}\n`)![0]!
-    expect(() => deriveCommentAnchor(big, 0, 40)).toThrow('invalid_review_reference')
-    expect(deriveCommentAnchor(big, 0, 39).lineEnd).toBe(40)
-    expect(deriveCommentAnchor(big).quote.split('\n')).toHaveLength(40)
-  })
-})
-
-describe('anchorFromDiff', () => {
-  const diff = '@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n@@ -10,3 +10,3 @@\n h\n-i\n+I\n j\n'
-  const [h0, h1] = parseHunks(diff)!
-  it('derives the anchor from the snapshot diff and checks the hunk sha', () => {
-    expect(anchorFromDiff(diff, 1, h1!.sha256, 2, 2)).toMatchObject({ side: 'new', lineStart: 11, lineEnd: 11, quote: '+I' })
-    expect(anchorFromDiff(diff, 0, h0!.sha256)).toMatchObject({ side: 'new', lineStart: 1, lineEnd: 3 })
-    expect(() => anchorFromDiff(diff, 1, h0!.sha256)).toThrow('review_hunk_stale')
-    expect(() => anchorFromDiff(diff, 2, h0!.sha256)).toThrow('invalid_review_reference')
-    expect(() => anchorFromDiff('junk', 0, h0!.sha256)).toThrow('invalid_review_reference')
-    expect(() => anchorFromDiff(undefined, 0, h0!.sha256)).toThrow('invalid_review_reference')
-  })
-})
-
 describe('huge gaps (评审 #449)', () => {
-  it('switchHunks / locateHunks / whole-hunk anchors survive hundreds of thousands of lines without RangeError', () => {
+  it('switchHunks / locateHunks survive hundreds of thousands of lines without RangeError', () => {
     const n = 300_000
     const before = Array.from({ length: n }, (_, i) => `l${i}\n`)
     const after = [...before]; after[0] = 'L0\n'; after[n - 1] = `L${n - 1}\n`
@@ -211,7 +178,5 @@ describe('huge gaps (评审 #449)', () => {
     const back = switchHunks(current, hunks, state, ['old', 'old'])!
     expect(back).toBe(before.join(''))
     expect(switchHunks(current, hunks, state, ['old', 'new'])!.startsWith('l0\nl1\n')).toBe(true)
-    const wide = parseHunks(`@@ -0,0 +1,${n} @@\n${before.map(l => `+${l}`).join('')}`)![0]!
-    expect(deriveCommentAnchor(wide)).toMatchObject({ lineStart: 1, lineEnd: n })
   })
 })

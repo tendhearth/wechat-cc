@@ -20,7 +20,7 @@ export interface GitBaseline {
 }
 export interface ReviewFile {path:string;preexisting:boolean;kind:'added'|'deleted'|'modified'|'not_reviewed';beforeSha256?:string;afterSha256?:string;diff?:string;reason?:string;/** 开始时是不是可执行;撤销时还原执行位(2026-10-10)。旧快照没有。 */beforeExecutable?:boolean}
 export interface GitReview {version:1;scope:'working-tree-before-after';startedAt:number;finishedAt:number;headBefore:string|null;headAfter:string|null;status:'complete'|'partial'|'unavailable';preexistingPaths:string[];notes:string[];files:ReviewFile[]
-  /** 这一轮前后整个工作区的 checkpoint commit(回退用;只有独立工作区、且打成了才有,2026-10-21)。 */
+  /** 这一轮前后整个工作区的 checkpoint commit(只有独立工作区、且打成了才有,2026-10-21)。 */
   checkpointBefore?:string;checkpointAfter?:string}
 export function gitEnv() {
   const env:NodeJS.ProcessEnv={...process.env}

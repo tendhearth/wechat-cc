@@ -28,7 +28,7 @@ describe('11-08 component appearance contract (ratchet)', () => {
     expect(rule('styles/workbench.css', '.wb-btn')).toContain('var(--th-button-radius)')
     expect(rule('styles/converse.css', '.converse-compose')).toContain('var(--th-text-field-chat-radius)')
     expect(rule('styles/converse.css', '.converse-search input')).toContain('var(--th-text-field-search-radius)')
-    expect(rule('styles/workbench.css', '.wb-line-compose textarea,.wb-review-send textarea')).toContain('var(--th-text-field-comment-radius)')
+    expect(rule('styles/workbench.css', '.wb-review-return-form textarea')).toContain('var(--th-text-field-comment-radius)')
     expect(rule('styles/conversation-topics.css', '.conversation-topics button, .conversation-topic-panel button')).toContain('var(--th-topic-radius)')
     expect(rule('styles/converse.css', '.converse-msg-user .converse-bubble')).toContain('var(--th-message-user-background)')
     expect(source('apps/desktop/src/modules/converse.js')).not.toContain('class="converse-avatar"')

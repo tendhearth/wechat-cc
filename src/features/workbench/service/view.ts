@@ -13,10 +13,8 @@ import { isWorkbenchExecutorCapabilities, isWorkbenchProviderId } from '../../..
 import { makeProjectCatalog } from '../../../adapters/workbench/project-catalog'
 import { validateProjectRegistration } from '../../../adapters/workbench/project-registration'
 import { writerAlive } from './writer-exit'
-import { GIT_REVIEW_MIME } from '../git-review'
-import { isRewindParkNote, rewindView } from '../../../adapters/store/workbench/rewind-store'
 import { findPathBlocker } from '../../../adapters/workbench/scheduler'
-import { stepPayload, TERMINAL_TASK_STATUSES, timelineKind, type Task, type WorkbenchListQuery } from '../../../adapters/store/workbench/store'
+import { TERMINAL_TASK_STATUSES, type Task, type WorkbenchListQuery } from '../../../adapters/store/workbench/store'
 import type { AgentRuntimeSnapshot } from '../../../ports/agent-provider'
 import type { TaskWaitingFor } from '../wechat-types'
 import type { WorkbenchPhase, WorkbenchTaskView } from './types'
@@ -228,10 +226,6 @@ export function makeViewDomain(ctx:ServiceCtx, domains:ViewDomains) {
       return { permissions: running?.permissions.pending() ?? [], questions: running?.questions.pending() ?? [] }
     },
   }
-  function rewindOf(id:string){
-    const times=store.artifacts(id).filter(a=>a.mime===GIT_REVIEW_MIME).map(a=>a.createdAt)
-    return rewindView(store.rewinds,id,times,at=>store.steps(id).map(step=>timelineKind(step)==='system'&&step.createdAt>=at?stepPayload(step).text:null).filter((text):text is string=>text!==null&&isRewindParkNote(text)).at(-1)??null)
-  }
   function detail(id:string,options:{since?:number;sinceCursor?:number}={}) {
     const detail=store.detail(id,options),running=state.runsByTask.get(id)
     const runtime=runtimeSnapshot(running)
@@ -246,8 +240,6 @@ export function makeViewDomain(ctx:ServiceCtx, domains:ViewDomains) {
       // accepting supplemental input is a separate, narrower capability.
       ...(running?{runId:running.identity}:{}),
       ...(running&&!running.cancelled&&!running.finishing&&!running.uncertain?{inputMode:inputMode(running)}:{}),
-      // 回到某一轮(切片 3):只给独立工作区;能撤销的那一次 / 停住等拍板的那一行,都没有就不带。
-      ...(()=>{if(!view.worktree)return{};const r=rewindOf(id);return r?{rewind:r}:{}})(),
       permissions:running?.permissions.pending() ?? [],...(!running ? {continuation:continuation(store.get(id)),...(store.source(id)?.firstDispatchedAt===null?{requiresExternalClose:true}:{})} : {})}
     return result
   }

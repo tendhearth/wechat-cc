@@ -54,7 +54,7 @@ export function createReviewDiffBudget() { return { charsLeft: MAX_DIFF_CHARS, l
 
 /** 按块渲染时调用方(改动面板)递进来的东西。没有它 ⇒ 照旧整段 `<pre>`。
  * @typedef {import('../../../../src/features/workbench/review-annotations').ReviewHunkView} ReviewHunkView
- * @typedef {{hunks:ReviewHunkView[],attrs:string,actions:boolean,head:(hunk:ReviewHunkView,complete:boolean)=>string,selected?:(hunk:number,row:number)=>boolean,after?:(hunk:number,row:number|null)=>string}} LineView */
+ * @typedef {{hunks:ReviewHunkView[],attrs:string,head:(hunk:ReviewHunkView,complete:boolean)=>string}} LineView */
 
 /** @param {string} line */
 const lineKind = line => line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'added' : line.startsWith('-') ? 'deleted' : 'context'
@@ -92,8 +92,8 @@ export function splitDiffHunks(diff, hunks) {
   return out
 }
 
-/** 按块渲染:每块一个块头 + 若干段 `<pre>`,行下的评论 / 输入框插在两段之间。
- * 额度在块中间用完 ⇒ 那一块只读(不给 data-row、块头不给按钮),后面的块不再渲。
+/** 按块渲染:每块一个块头 + 一段 `<pre>`。
+ * 额度在块中间用完 ⇒ 那一块只读(块头不给按钮),后面的块不再渲。
  * @param {Array<{header:string,lines:string[]}>} split @param {LineView} view @param {(value:string)=>string} escapeHtml @param {DiffBudget} limits */
 function renderHunks(split, view, escapeHtml, limits) {
   const blocks = []
@@ -101,28 +101,15 @@ function renderHunks(split, view, escapeHtml, limits) {
     const hunk = view.hunks[index]
     const header = hunk ? takeLine(part.header, limits, escapeHtml) : null
     if (!hunk || header === null) { limits.limited = true; break }
-    /** @type {Array<{kind:string,html:string,row:number|null}>} */
     const rows = []
-    let row = 0, complete = true
+    let complete = true
     for (const line of part.lines) {
       const html = takeLine(line, limits, escapeHtml)
       if (html === null) { complete = false; limits.limited = true; break }
-      const marker = line.startsWith('\\')
-      rows.push({ kind: marker ? 'context' : lineKind(line), html, row: marker ? null : row })
-      if (!marker) row++
+      rows.push(`<span data-line="${line.startsWith('\\') ? 'context' : lineKind(line)}">${html}</span>`)
     }
-    const live = complete && view.actions
-    const segments = []
-    let open = []
-    for (const item of rows) {
-      const selected = live && item.row !== null && !!view.selected?.(index, item.row)
-      open.push(`<span data-line="${item.kind}"${live && item.row !== null ? ` data-hunk="${index}" data-row="${item.row}"` : ''}${selected ? ' class="is-selected"' : ''}>${item.html}</span>`)
-      const extra = complete && item.row !== null ? view.after?.(index, item.row) ?? '' : ''
-      if (extra) { segments.push(`<pre class="wb-review-diff"><code>${open.join('')}</code></pre>`, extra); open = [] }
-    }
-    if (open.length) segments.push(`<pre class="wb-review-diff"><code>${open.join('')}</code></pre>`)
-    if (complete) segments.push(view.after?.(index, null) ?? '')
-    blocks.push(`<div class="wb-review-hunk" data-review-hunk="${index}"${hunk.reverted ? ' data-reverted' : ''}><div class="wb-review-hunk-head"><code>${header}</code>${view.head(hunk, complete)}</div>${segments.join('')}</div>`)
+    const body = rows.length ? `<pre class="wb-review-diff"><code>${rows.join('')}</code></pre>` : ''
+    blocks.push(`<div class="wb-review-hunk" data-review-hunk="${index}"${hunk.reverted ? ' data-reverted' : ''}><div class="wb-review-hunk-head"><code>${header}</code>${view.head(hunk, complete)}</div>${body}</div>`)
     if (!complete) break
   }
   return blocks.length ? `<div class="wb-review-hunks" data-review-lines${view.attrs} aria-label="文件差异">${blocks.join('')}</div>` : '<p class="wb-review-note">此文件的差异未在预览中展开，请下载完整记录。</p>'
@@ -130,7 +117,7 @@ function renderHunks(split, view, escapeHtml, limits) {
 
 /** 一个文件的差异正文:整份快照共用一份预览额度(`budget`),单独渲染一个文件时自己开一份。
  * 输出只有 `<pre class="wb-review-diff">` 或一句照实的说明 —— diff 内容永远只当文本。
- * 给了 `lines` 且客户端切块与服务端块清单对得上 ⇒ 按块渲染(改动面板的行评论 / 按块撤回);否则照旧。
+ * 给了 `lines` 且客户端切块与服务端块清单对得上 ⇒ 按块渲染(改动面板的按块撤回);否则照旧。
  * @param {ReviewFile} file @param {(value:string)=>string} [escapeHtml] @param {DiffBudget} [budget] @param {LineView} [lines] */
 export function renderReviewFileDiff(file, escapeHtml = escape, budget, lines) {
   const limits = budget ?? { charsLeft: MAX_DIFF_CHARS, linesLeft: MAX_LINES, limited: false }

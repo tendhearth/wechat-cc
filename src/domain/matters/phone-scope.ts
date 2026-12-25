@@ -75,7 +75,7 @@ export function linkMatterStatus<T>(value: T): T {
   const activity = last?.activity as Record<string, unknown> | undefined
   return {
     matter: linkMatterSummary(matter),
-    ...(task !== undefined ? {task: task ? {...pickFields(task,['id','title','status','phase','providerId','updatedAt','archivedAt','rewind']),path:'',error:task.error === 'execution_model_unsupported' ? task.error : null} : null} : {}),
+    ...(task !== undefined ? {task: task ? {...pickFields(task,['id','title','status','phase','providerId','updatedAt','archivedAt']),path:'',error:task.error === 'execution_model_unsupported' ? task.error : null} : null} : {}),
     events: last?.kind === 'tool_call' && activity?.status === 'running' ? [{...pickFields(last,['kind','createdAt']),text:'',activity:pickFields(activity,['type','status','label'])}] : [],
     permissions: rows('permissions').map(row => ({...pickFields(row,['id','taskId','createdAt']),tool:'',description:''})),
     questions: rows('questions').map(row => ({...pickFields(row,['id','taskId','createdAt']),questions:[]})),

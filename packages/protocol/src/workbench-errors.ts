@@ -6,10 +6,9 @@
  * - phone:手机 /m/api/*(daemon mobile-workbench);同上。
  * - 不写某个表面 ⇒ 那个表面没声明这个码,按 FALLBACK 的前缀规则走(大多落到 500)。
  * - entry:交办被拒的码,桌面 task-entry-contract.js 另有一份(桌面 JS 引不到这里),守卫核对两份一致。
- * - rewind:回退那一组,桌面回包带上 service 挂在 Error 上的 reason / detail 等。
  * - wechat:微信回复(features/workbench/wechat-control failure());wechatWorktree:微信独立工作区四个动作被拒时那句。{id} = 任务编号。
  *
- * 桌面与 App 的文案不在这里:桌面按场景各有一张表(同一个码在撤回 / 回退 / 脚本里说法不同),App 先映射成自己的 BackendCode 再走 i18n;
+ * 桌面与 App 的文案不在这里:桌面按场景各有一张表(同一个码在撤回 / 脚本里说法不同),App 先映射成自己的 BackendCode 再走 i18n;
  * 两边都由守卫核对「认的码都在这张表里」。码只当字符串传(协议前向兼容,不做 enum)。
  */
 export type WorkbenchErrorOut = number | readonly [status: number, as: string]
@@ -19,7 +18,6 @@ export interface WorkbenchErrorSpec {
   readonly phone?: WorkbenchErrorOut
   readonly phoneJoin?: WorkbenchErrorOut
   readonly entry?: true
-  readonly rewind?: true
   readonly matter?: string
   readonly wechat?: string
   readonly wechatWorktree?: string
@@ -106,30 +104,11 @@ export const WORKBENCH_ERRORS: Readonly<Record<string, WorkbenchErrorSpec>> = Ob
   until_unattended_unsupported: {desktop: 422, phone: 422, entry: true},
   workbench_attachments_unsupported: {desktop: 422, phone: 422, entry: true, wechat: '这个执行者暂不支持工作任务附件，没有开始工作。请移除附件，或改用支持附件的执行者。'},
   workbench_execution_unsupported: {desktop: 422, phone: 422, entry: true, wechat: '这个执行者暂不支持所选执行设置，没有开始工作。请改为自动设置，或选择其他执行者。'},
-  // ── 回退(2026-10-21):rewind ⇒ 桌面回包带 reason / detail / backupRef / path(s) / rolledBack
-  review_round_discarded: {desktop: 409, phone: 409, rewind: true},
-  rewind_confirmation_required: {desktop: 409, phone: 409, rewind: true},
-  rewind_confirmation_stale: {desktop: 409, phone: 409, rewind: true},
-  rewind_failed: {desktop: 502, phone: 502, rewind: true},
-  rewind_ignored_conflict: {desktop: 409, phone: 409, rewind: true},
-  rewind_merged: {desktop: 409, phone: 409, rewind: true},
-  rewind_needs_owner: {matter: '这件事的回退需要主人处理；请先完成回退确认，再接下一棒。', desktop: 409, phone: 409, rewind: true},
-  rewind_noop: {desktop: 422, phone: 422, rewind: true},
-  rewind_not_blocked: {desktop: 409, rewind: true},
-  rewind_not_latest: {desktop: 409, phone: 409},
-  rewind_shared_folder: {desktop: 409, phone: 409, rewind: true},
-  rewind_unavailable: {desktop: 422, phone: 422, rewind: true},
-  rewind_undo_stale: {desktop: 409, rewind: true},
-  rewind_undo_unavailable: {desktop: 409, rewind: true},
-  // ── 改动审阅 / 行评论 / 按块撤回
+  // ── 改动审阅 / 按块撤回
   invalid_review_reference: {desktop: 400},
-  review_comment_conflict: {desktop: 409, phone: 409},
-  review_comment_limit: {desktop: 409, phone: 409},
-  review_comment_not_found: {desktop: 404, phone: 404},
-  review_comment_sent: {desktop: 409, phone: 409},
   review_file_changed: {desktop: 409},
   review_file_unmarkable: {desktop: 400},
-  review_hunk_stale: {desktop: 409, phone: 409},
+  review_hunk_stale: {desktop: 409},
   review_revert_unavailable: {desktop: 422},
   // ── 独立工作区(2026-10-07);wechatWorktree = 微信「任务 <编号> 提交 / 合回 / 删除工作区 / 重开工作区」被拒时那句
   not_worktree: {desktop: 422, phone: 422, wechatWorktree: '这件事不在独立工作区里，没有可提交、合回或删除的分支。'},

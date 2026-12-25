@@ -16,7 +16,6 @@ import type {RelayResume} from './relay-events'
  */
 import { canonicalProject } from '../../../adapters/workbench/artifacts'
 import { takeBaselineFor } from './artifacts'
-import { assertNotRewindBlocked } from '../../../adapters/store/workbench/rewind-store'
 import { sameAttachments } from '../../../adapters/store/workbench/live-inputs'
 import { normalizeInputRequestId } from '../../../domain/workbench/input-request-id'
 import type { LiveInput, Attachment, PermissionDecision } from '../../../ports/workbench'
@@ -131,7 +130,6 @@ export function makeInputsDomain(ctx:ServiceCtx, domains:InputsDomains) {
         relayReceipt=store.liveInputs.get(requestId)!
       })
     }))return relayReceipt!
-    assertNotRewindBlocked(store.rewinds,id)   // 回退停住的事不收补充;接力的继续由 decideResume 告知原因。
     // 网络闸门(守护 v2):补充一投进去执行者就会调模型 —— 按**这条在用的会话实际连到的目标**判
     // (评审 #193:不是任务记录的模型、也不是此刻的配置);需要保护且不安全才不投。
     if(ctx.deps.networkGate&&!(await decideCall(ctx.deps.networkGate,liveRunTarget(running,ctx.deps.registry.get(running.task.providerId)?.provider))).allowed)throw Error('network_unprotected')

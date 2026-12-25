@@ -26,8 +26,8 @@ const LITERAL = /['"`](?:[A-Z]+ )?\/m\/api/
 
 // @debt 带引号的 /m/api 字面量,按文件记的行数(P3c–P3h 逐步降;降到 0 = 只剩 legacy-routes.ts 与 wire-compat.ts)
 const BASELINE: Record<string, number> = {
-  'packages/protocol/src/api.ts': 60,
-  'packages/protocol/src/phone-calls.ts': 60,
+  'packages/protocol/src/api.ts': 56,
+  'packages/protocol/src/phone-calls.ts': 56,
 }
 
 /** 一行是不是整行注释(按行判,不跨行)。 */

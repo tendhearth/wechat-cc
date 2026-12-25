@@ -970,8 +970,6 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
     const task = `id=${taskId}`
     const artifact = `${task}&artifactId=${missingUuid}`
     const receipt = `requestId=${missingUuid}`
-    // 对真实独立工作区做回退预览会写检查点，用不存在的任务在那一步之前返回。
-    const rewind = `id=${missingId}&artifactId=${missingUuid}&to=start`
     const samples: Record<string, string | { path: string }> = {
       '/v1/matter': `id=${missingId}`, // 读存在的事项会记「桌面看过」
       '/v1/matter/owner-chat/file': 'id=sandbox-missing-message&i=0',
@@ -981,7 +979,6 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
       '/v1/matter/artifact': artifact,
       '/v1/matter/permission-script': `${task}&requestId=${missingUuid}&path=README.md&sha256=${'0'.repeat(64)}&offset=0`,
       '/v1/matter/create-receipt': receipt,
-      '/v1/matter/rewind': rewind,
       '/v1/matter/changes': task,
       '/v1/matter/shares': `matter=${taskId}`,
       '/v1/matter/talk': `matter=${taskId}`,
@@ -993,7 +990,6 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
       '/v1/workbench/task': `${task}&since_cursor=0&wait_ms=0`, // 不挂起，也不记「桌面看过」
       '/v1/workbench/artifact': artifact,
       '/v1/workbench/review': task,
-      '/v1/workbench/rewind-preview': rewind,
       '/v1/workbench/handoff': `taskId=${taskId}&handoffId=${missingUuid}`,
       '/v1/memory/topics/detail': `id=${encodeURIComponent(topicId)}`,
       '/v1/subscribe/topics': 'wait_ms=0',

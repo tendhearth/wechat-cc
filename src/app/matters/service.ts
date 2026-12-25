@@ -18,7 +18,7 @@ import type {ChatAttachmentT,MatterEventT,MatterParallelGroupT} from '@wechat-cc
  * (工作台任务从 workbench 详情取),这里不复制数据。`say` 按 kind 路由:
  * task → 工作台续接;chat → 现有的 app 对话通道(只对主人的 chat)。
  */
-export interface MatterTaskView {networkSuspended?:{since:number};id:string;title:string;status:string;phase?:string;providerId:string;path:string;error:string|null;updatedAt:number;archivedAt?:number|null;worktree?:{base?:string;baseSha?:string;branch:string;removed:boolean;merged?:boolean;projectId?:string}&PhoneScripts;until?:{command:string;maxRounds:number;rounds:number;status:'active'|'passed'|'exhausted'|'stopped';lastExit:number|null;stopReason:string|null};rewind?:{blocked:boolean}}
+export interface MatterTaskView {networkSuspended?:{since:number};id:string;title:string;status:string;phase?:string;providerId:string;path:string;error:string|null;updatedAt:number;archivedAt?:number|null;worktree?:{base?:string;baseSha?:string;branch:string;removed:boolean;merged?:boolean;projectId?:string}&PhoneScripts;until?:{command:string;maxRounds:number;rounds:number;status:'active'|'passed'|'exhausted'|'stopped';lastExit:number|null;stopReason:string|null}}
 // activity(2026-10-17):工具那一步在跑还是做完了 —— 手机看着它跑要知道「正在」哪一步。只给 type/status/label,不给命令输出。
 /**
  * 详情 events 的一条(线上旧形状,M6c 起 src 不再手写):任务 = 时间线的步投影成 WorkbenchTaskEvent 再收窄到这里;
@@ -57,7 +57,7 @@ export interface MattersServiceDeps {
   /** 执行者 id → 正式名字(收敛清单 ⑥,接 registry.namesOf(id).name)。没接 ⇒ 不带 agentNames,界面退回 id。 */
   executorName?:(id:string)=>string
   workbench?:{
-    detail(id:string):{task:MatterTaskView;events:MatterDetailEvent[];parallelGroups?:MatterParallelGroupT[];agentRuns?:MatterAgent[];notes?:MatterNote[];notesTotal?:number}&Partial<MatterTaskControls>&{requiresExternalClose?:boolean;continuation?:{mode:string};rewind?:{blocked:unknown}|null}
+    detail(id:string):{task:MatterTaskView;events:MatterDetailEvent[];parallelGroups?:MatterParallelGroupT[];agentRuns?:MatterAgent[];notes?:MatterNote[];notesTotal?:number}&Partial<MatterTaskControls>&{requiresExternalClose?:boolean;continuation?:{mode:string}}
     /** 手机说第一句给「导入了、还没发过第一句」的任务(spec D5);没接 ⇒ 手机也走 continueTask(409)。 */
     continueImported?(id:string,text:string,options:{inputRequestId?:string}&MatterMaterials,attachmentPolicy?:'owner'):Promise<MatterTaskView>
     continueTask(id:string,text:string,options?:{inputRequestId?:string}&MatterMaterials,attachmentPolicy?:'owner'):MatterTaskView
@@ -79,19 +79,14 @@ export interface MattersServiceDeps {
     quotaHandoff?(id:string):MatterQuotaHandoff|null
     /** 交出去(按 requestId 幂等、一件事只交一次);回新那件的任务 id。 */
     handOff?(id:string,input:{requestId:string;providerId:string}):{taskId:string;created:boolean}
-    /** 回到某一轮(切片 4,手机只用 to:'start' 撤掉最新那一轮):各轮(找最新没撤的)、预览、带 token 执行。没接 ⇒ 手机没有这个按钮。 */
-    reviewList?(id:string):ReadonlyArray<{artifactId:string;createdAt:number;discarded?:boolean}>
-    rewindPreview?(id:string,input:{artifactId:string;to:'start'|'end'}):Promise<WorkbenchRewindPreview>
-    rewind?(id:string,input:{artifactId:string;to:'start'|'end';token:string}):Promise<{discarded:string[]}>
+    /** 这件事各轮的改动(手机取最近一轮,桌面原样)。 */
+    reviewList?(id:string):ReadonlyArray<{artifactId:string;createdAt:number}>
     /** 交办(P3e 起手机与桌面经 /v1/matter/create、create-receipt 同一个处理器;上下文由调用方给:谁的、哪个表面、出生地)。 */
     createEntry?(input:never,context:MatterEntryContext):unknown
     entryReceipt?(requestId:string,context:MatterEntryContext):unknown
-    /** 逐文件审阅与行评论(P3e 起手机与桌面经 /v1/matter/review-* 同一个处理器);撤销一次回退(桌面)。 */
+    /** 逐文件审阅(P3e 起手机与桌面经 /v1/matter/review-* 同一个处理器)。 */
     markReviewFile?(id:string,input:never):unknown
     returnReviewFiles?(id:string,input:never):Promise<unknown>|unknown
-    reviewComment?(id:string,input:never):unknown
-    sendReviewComments?(id:string,input:never):Promise<unknown>|unknown
-    undoRewind?(id:string,undo:string):Promise<unknown>
   }
   /** 对主人的 chat 说话(app 对话通道),surface 记这句是从哪个表面来的;recent 读该 chat 的消息流(微信 / 桌面 / 手机三处进同一条)。 */
   chat?:{events?(owner:string,since:number,limit?:number):unknown;stop?(owner:string,turnId:string):boolean;window?(owner:string,input:import('../../../packages/protocol/src/owner-conversation').ConversationWindowInput):Promise<unknown>;work?(owner:string,input?:{cursor?:string;limit?:number}):unknown;file?(input:{id:string;i:number;offset:number;sha256?:string;size?:number}):Promise<{status:number;body:Record<string,unknown>}>;ownerChatId():string|null;say(text:string,surface?:'desktop'|'phone'):Promise<{reply:string;historyReply?:string}>;recent?(chatId:string,limit:number):Promise<MatterDetailEvent[]>;search?(chatId:string,query:string,limit:number):Promise<(MatterDetailEvent&{id:string})[]>}
@@ -139,10 +134,6 @@ export interface MattersService {
   searchOwnerChat(query:string,limit?:number):Promise<{hits:(MatterDetailEvent&{id:string})[]}|null>
   /** 额度用完 ⇒ 交给确认卡上那位继续(同一文件夹新开一件);从手机来的,新那件记手机露面。 */
   handoff(id:string,input:{requestId:string;providerId:string},surface?:'desktop'|'phone'):Promise<{matterId:string;created:boolean}>
-  /** 手机「撤掉这一轮」的预览(切片 4):只认最新那一轮没撤的、只回到它开始之前;不是最新那轮 ⇒ rewind_not_latest。 */
-  rewindPreview(id:string,artifactId:string):Promise<PhoneRewindPreview>
-  /** 带预览给的 token 撤掉(同一轮);回撤掉了哪几轮(制品 id)。 */
-  rewind(id:string,artifactId:string,token:string):Promise<{discarded:string[]}>
   /**
    * 交办一件新事(P3e,`POST /v1/matter/create`):手机与桌面同一个调用,差别只在上下文 —— 表面、出生地,桌面的主人由调用方给
    * (`ownerKey`,内部 API 的 resolveAdminChatId),手机缺省取这里的主人。`input` 是 parseEntryInput 验过的(在 daemon 那一层)。
@@ -152,20 +143,18 @@ export interface MattersService {
   entryReceipt(requestId:string,context:{surface:'desktop'|'phone';ownerKey?:string}):unknown
   /**
    * 手机看改动(P3e,`GET /v1/matter/changes` 手机那一份):最近一轮的改动快照,裁到能放进中继一帧(domain/matters/phone-changes.ts)。
-   * 没撤掉的轮一个都没有 ⇒ null;未知任务 ⇒ 工作台抛 not_found。桌面那一份(各轮原样)是 desktop.reviews。
+   * 一轮都没有 ⇒ null;未知任务 ⇒ 工作台抛 not_found。桌面那一份(各轮原样)是 desktop.reviews。
    */
   changes(id:string):unknown
   /**
-   * 逐文件审阅 / 打回 / 行评论 / 发出评论(P3e,`/v1/matter/review-*`):手机与桌面同一个调用,差别只在调用方给的参数
-   * (手机不带 comment / restartToken / asLesson / 行号,发出评论的回执与任务视图不给手机 —— 这些在处理器里收)。
+   * 逐文件审阅 / 打回(P3e,`/v1/matter/review-*`):手机与桌面同一个调用,差别只在调用方给的参数
+   * (手机不带 comment / restartToken / asLesson —— 在处理器里收)。
    */
   markReviewFile(id:string,input:{artifactId:string;path:string;mark:'accepted'|'returned';comment?:string}):unknown
   returnReviewFiles(id:string,input:{artifactId:string;paths:string[];comment:string;inputRequestId?:string;restartToken?:string;asLesson?:true}):Promise<Record<string,unknown>>
-  reviewComment(id:string,input:Record<string,unknown>):unknown
-  sendReviewComments(id:string,input:{summary?:string;inputRequestId?:string;restartToken?:string}):Promise<unknown>
   /**
    * 一件事上的动作,桌面那一份(P3e,`/v1/matter/*` 在 operator 范围下):参数、回包、错误码同搬来之前的 `/v1/workbench/*`
-   * —— 工作台原样,不经上面手机那几样的 matter 层判断(runId 过期、只撤最新一轮 …),桌面本来就没有。没接工作台 ⇒ workbench_not_wired。
+   * —— 工作台原样,不经上面手机那几样的 matter 层判断(runId 过期 …),桌面本来就没有。没接工作台 ⇒ workbench_not_wired。
    */
   desktop:MatterDesktopActions
 }
@@ -185,25 +174,7 @@ export interface MatterDesktopActions {
   worktree(id:string,action:'commit'|'remove'|'merge'|'reopen'|'run'|'stop'):Promise<unknown>
   /** 这件事各轮的改动(桌面「改动」面板,原样;手机那一份是 changes)。 */
   reviews(id:string):Promise<unknown>
-  /** 回到某一轮:预览(任意一轮、开始前 / 结束后)、带 token 执行、撤销最近一次回退(手机只撤最新那一轮,是上面的 rewindPreview / rewind)。 */
-  rewindPreview(id:string,input:{artifactId:string;to:'start'|'end'}):Promise<unknown>
-  rewind(id:string,input:{artifactId:string;to:'start'|'end';token:string}):Promise<unknown>
-  undoRewind(id:string,undo:string):Promise<unknown>
 }
-/** 工作台预览里手机用得到的那几样(service/rewind.ts 的 RewindPreview;不依赖它,免得 matters 反向依赖工作台域)。 */
-export interface WorkbenchRewindPreview {
-  token:string;target:{round:number};discarded:Array<{round:number}>
-  files:{count:number;paths:Array<{status:string;path:string}>};extraChanges:{count:number;paths:Array<{status:string;path:string}>}|null
-  droppedCommits:{count:number;elsewhere:boolean};rebuildHint:string;session:string;devServer:boolean;goal:{status:string;willStop:boolean}|null
-}
-/** 手机确认页的预览:撤掉第几轮、多少文件(至多 50 个路径)、之后的额外改动、丢掉的提交、先重新构建、会话 / 开发服务 / goal 怎么样。 */
-export interface PhoneRewindPreview {
-  token:string;round:number;rounds:number[]
-  files:{count:number;paths:Array<{status:string;path:string}>};extraChanges:{count:number;paths:Array<{status:string;path:string}>}|null
-  droppedCommits:{count:number;elsewhere:boolean};rebuildHint:string;session:string;devServer:boolean;goalWillStop:boolean
-}
-const PHONE_REWIND_PATHS=50
-const phonePaths=(l:{count:number;paths:Array<{status:string;path:string}>})=>({count:l.count,paths:l.paths.slice(0,PHONE_REWIND_PATHS).map(({status,path})=>({status,path}))})
 const ID=/^[a-f0-9]{8}$/
 /**
  * act 步的 payload 到手机只留数字、真假、短字符串(≤120 字),外加一层全是数字的表(记忆整理改了几条);别的(数组、深一层的对象)不给。
@@ -271,14 +242,6 @@ export function makeMattersService(deps:MattersServiceDeps):MattersService {
     deps.store.setLifecycle(id,lifecycleOfTaskView(task))
     return task
   }
-  /** 手机只撤最新那一轮(没撤掉的里最新的);换了一轮 / 已撤掉 ⇒ rewind_not_latest(页面重拉再看一眼)。 */
-  const latestRound=(id:string,artifactId:string)=>{
-    if(require(id).kind!=='task')throw Error('matter_task_required')
-    if(!deps.workbench?.reviewList||!deps.workbench.rewindPreview||!deps.workbench.rewind)throw Error('workbench_not_wired')
-    const live=deps.workbench.reviewList(id).filter(r=>!r.discarded)
-    const latest=live.reduce<(typeof live)[number]|null>((a,b)=>!a||b.createdAt>a.createdAt?b:a,null)
-    if(!latest||latest.artifactId!==artifactId)throw Error('rewind_not_latest')
-  }
   /** 这些执行者叫什么(收敛清单 ⑥):只由 deps.executorName 定;没接 / 一个都没有 ⇒ 不带这个字段。 */
   const namesFor=(ids:ReadonlyArray<string|null|undefined>):{agentNames?:Record<string,string>}=>{
     if(!deps.executorName)return {}
@@ -318,7 +281,7 @@ export function makeMattersService(deps:MattersServiceDeps):MattersService {
       }
       if(matter.kind==='task'&&deps.workbench){
         try{
-          const d=taskDetail(matter.id);ledger={...(d.parallelGroups?.length?{parallelGroups:d.parallelGroups}:{}),...(d.agentRuns?.length||d.parallelGroups?.length?{agentRuns:d.agentRuns,notes:d.notes??[],notesTotal:d.notesTotal}: {})};const wt=(d.task as {worktree?:{base?:string;baseSha?:string;branch:string;projectPath?:string;removed:boolean;merged?:boolean;port?:number;scripts?:unknown}}).worktree;const projectId=wt?.projectPath?deps.workbench.projects?.().find(p=>p.path===wt.projectPath)?.id:undefined;task={...d.task,...(wt?{worktree:{...(wt.base&&wt.baseSha?{base:wt.base,baseSha:wt.baseSha}:{}),branch:wt.branch,removed:wt.removed,...(wt.merged?{merged:true}:{}),...(projectId?{projectId}:{}),...(wt.removed?{}:phoneScripts(wt.scripts as never,wt.port,d.events as never,[d.task.path,wt.projectPath??'']))}}:{}),...(d.rewind?.blocked?{rewind:{blocked:true}}:{})};events=d.events.slice(-50).map(publicEvent)
+          const d=taskDetail(matter.id);ledger={...(d.parallelGroups?.length?{parallelGroups:d.parallelGroups}:{}),...(d.agentRuns?.length||d.parallelGroups?.length?{agentRuns:d.agentRuns,notes:d.notes??[],notesTotal:d.notesTotal}: {})};const wt=(d.task as {worktree?:{base?:string;baseSha?:string;branch:string;projectPath?:string;removed:boolean;merged?:boolean;port?:number;scripts?:unknown}}).worktree;const projectId=wt?.projectPath?deps.workbench.projects?.().find(p=>p.path===wt.projectPath)?.id:undefined;task={...d.task,...(wt?{worktree:{...(wt.base&&wt.baseSha?{base:wt.base,baseSha:wt.baseSha}:{}),branch:wt.branch,removed:wt.removed,...(wt.merged?{merged:true}:{}),...(projectId?{projectId}:{}),...(wt.removed?{}:phoneScripts(wt.scripts as never,wt.port,d.events as never,[d.task.path,wt.projectPath??'']))}}:{})};events=d.events.slice(-50).map(publicEvent)
           controls={...(d.runId?{runId:d.runId}:{}),...(d.inputMode?{inputMode:d.inputMode}:{}),
             permissions:(d.permissions??[]).filter(p=>p.taskId===id).map(({id,taskId,tool,description,createdAt,canAllowTask,rememberRule,scripts,display,mcp,cwd,showSnapshotNotice,[legacyPermissionDescription]:legacyDescription})=>({
               id,taskId,tool,description,createdAt,...(display?{display}:{}),...(mcp?{mcp}:{}),...(cwd?{cwd}:{}),...(canAllowTask?{canAllowTask}:{}),...(rememberRule?{rememberRule}:{}),...(scripts?{scripts}:{}),...(showSnapshotNotice?{showSnapshotNotice}:{}),
@@ -460,17 +423,6 @@ export function makeMattersService(deps:MattersServiceDeps):MattersService {
       const {lastLines:_,...state}=phoneScripts(r.scripts as never,r.port,[],[])
       return {branch:r.branch,...state}
     },
-    async rewindPreview(id,artifactId){
-      latestRound(id,artifactId)
-      const p=await deps.workbench!.rewindPreview!(id,{artifactId,to:'start'})
-      return {token:p.token,round:p.target.round,rounds:p.discarded.map(r=>r.round),files:phonePaths(p.files),extraChanges:p.extraChanges?phonePaths(p.extraChanges):null,
-        droppedCommits:{count:p.droppedCommits.count,elsewhere:p.droppedCommits.elsewhere},rebuildHint:p.rebuildHint,session:p.session,devServer:p.devServer,goalWillStop:!!p.goal?.willStop}
-    },
-    async rewind(id,artifactId,token){
-      latestRound(id,artifactId)
-      const r=await deps.workbench!.rewind!(id,{artifactId,to:'start',token})
-      return {discarded:[...r.discarded]}
-    },
     async stop(id,runId){
       const detail=taskDetail(id)
       if(!runId||detail.runId!==runId)throw Error('input_stale')
@@ -519,8 +471,6 @@ export function makeMattersService(deps:MattersServiceDeps):MattersService {
     },
     markReviewFile(id,input){if(!deps.workbench?.markReviewFile)throw Error('workbench_not_wired');return deps.workbench.markReviewFile(id,input as never)},
     async returnReviewFiles(id,input){if(!deps.workbench?.returnReviewFiles)throw Error('workbench_not_wired');return await deps.workbench.returnReviewFiles(id,input as never) as Record<string,unknown>},
-    reviewComment(id,input){if(!deps.workbench?.reviewComment)throw Error('workbench_not_wired');return deps.workbench.reviewComment(id,input as never)},
-    async sendReviewComments(id,input){if(!deps.workbench?.sendReviewComments)throw Error('workbench_not_wired');return await deps.workbench.sendReviewComments(id,input as never)},
     desktop:desktopActions(deps.workbench),
   }
 }
@@ -539,8 +489,5 @@ function desktopActions(w:MattersServiceDeps['workbench']):MatterDesktopActions{
     quotaHandoff:(id,input)=>need(w?.handOff).call(w,id,input),
     worktree:async(id,action)=>action==='run'||action==='stop'?await need(w?.scriptAction).call(w,id,action):need(w?.worktreeAction).call(w,id,action),
     reviews:async id=>need(w?.reviewList).call(w,id),
-    rewindPreview:(id,input)=>need(w?.rewindPreview).call(w,id,input),
-    rewind:(id,input)=>need(w?.rewind).call(w,id,input),
-    undoRewind:(id,undo)=>need(w?.undoRewind).call(w,id,undo),
   }
 }

@@ -78,7 +78,7 @@ export function createRosterDock({aside,layer,call,openTask,wide,onExpand,onChan
   const details=button.tagName==='SUMMARY'?button.parentElement:null
   const disclosure=details?.id==='wb-review'||details?.hasAttribute('data-review-disclosure')
   const action=button.dataset.action??''
-  if(!disclosure&&!button.matches('.wb-artifact[data-artifact-id]')&&!['preview-artifact','show-artifacts','rewind-open','new-task','add-project','task-entry'].includes(action))return
+  if(!disclosure&&!button.matches('.wb-artifact[data-artifact-id]')&&!['preview-artifact','show-artifacts','new-task','add-project','task-entry'].includes(action))return
   const data={...button.dataset},detailId=details?.id,detailData={...details?.dataset}
   event.preventDefault();event.stopImmediatePropagation()
   void unfold().then(()=>{

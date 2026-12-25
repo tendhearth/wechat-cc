@@ -49,15 +49,13 @@ export type LegacyChatFakes = MobileChatDeps & {
  * 那一个处理器,底下是 MattersService):老测试照旧把手机那一份的假实现交给面板这一层(`matters.stop` …、`entry.createEntry` /
  * `entryReceipt`),这里转交内部 API 的 MattersService。
  */
-type PhoneMatterActionFakes = Partial<Pick<MattersService, 'stop' | 'permission' | 'answer' | 'artifactChunk' | 'handoff' | 'worktree' | 'worktreeScript' | 'rewindPreview' | 'rewind'>>
-/** 改动与逐文件审阅(P3e-2 以前面板自己的 deps:`changes` = 工作台 reviewList,`review` = 标记 / 打回 / 行评论 / 发出评论)。 */
+type PhoneMatterActionFakes = Partial<Pick<MattersService, 'stop' | 'permission' | 'answer' | 'artifactChunk' | 'handoff' | 'worktree' | 'worktreeScript'>>
+/** 改动与逐文件审阅(P3e-2 以前面板自己的 deps:`changes` = 工作台 reviewList,`review` = 标记 / 打回)。 */
 type ReviewFakes = {
   changes?: (id: string) => readonly ReviewTurnLike[]
   review?: {
     mark(id: string, input: { artifactId: string; path: string; mark: 'accepted' | 'returned' }): unknown
     ret(id: string, input: { artifactId: string; paths: string[]; comment: string }): unknown
-    comment?(id: string, input: never): unknown
-    sendComments?(id: string, input: { summary?: string; inputRequestId?: string }): unknown
   }
 }
 type EntryFakes = {
@@ -107,8 +105,6 @@ export function mattersServiceFromPanelDeps(d: PanelDepsWithFakes): MattersServi
     changes: (id: string) => { if (!d.changes) throw new Error('workbench_not_wired'); return latestChanges(d.changes(id)) },
     markReviewFile: (id: string, input: never) => { if (!d.review) throw new Error('workbench_not_wired'); return d.review.mark(id, input) },
     returnReviewFiles: async (id: string, input: never) => { if (!d.review) throw new Error('workbench_not_wired'); return await d.review.ret(id, input) as never },
-    reviewComment: (id: string, input: Record<string, unknown>) => { if (!d.review?.comment) throw new Error('workbench_not_wired'); return d.review.comment(id, input as never) },
-    sendReviewComments: async (id: string, input: { summary?: string; inputRequestId?: string }) => { if (!d.review?.sendComments) throw new Error('workbench_not_wired'); return await d.review.sendComments(id, input) },
     // pipeline-deps.ts 的 chat.file 那一行
     ownerChatFile: chat?.message
       ? makeOwnerChatFileReader({ stateDir: d.stateDir, ownerChatId: owner, ...(chat.inboxDir ? { inboxDir: chat.inboxDir } : {}), readChunk: fileChunkResponse, stickerDir: join(d.stateDir, 'stickers'), message: (chatId, id) => chat.message!(chatId, id) })
@@ -119,7 +115,7 @@ export function mattersServiceFromPanelDeps(d: PanelDepsWithFakes): MattersServi
 /** 手机那一份动作的假实现:有就转交,没有就抛 workbench_not_wired(同 MattersService 没接工作台时)。 */
 function phoneActionsFrom(m: PhoneMatterActionFakes | undefined): PhoneMatterActionFakes {
   const out: Record<string, unknown> = {}
-  for (const k of ['stop', 'permission', 'answer', 'artifactChunk', 'handoff', 'worktree', 'worktreeScript', 'rewindPreview', 'rewind'] as const) {
+  for (const k of ['stop', 'permission', 'answer', 'artifactChunk', 'handoff', 'worktree', 'worktreeScript'] as const) {
     const fn = m?.[k] as ((...a: unknown[]) => unknown) | undefined
     out[k] = (...a: unknown[]) => { if (!fn) throw new Error('workbench_not_wired'); return fn.apply(m, a) }
   }

@@ -22,7 +22,7 @@ import {
   type ApprovalExplanationT, type Backend, type Connection, type DeviceRowT, type EntryOptionsT,
   type MatterDetailT, type MatterT, type PhoneChangesTurnT, type ProgressSummaryT, type Unsubscribe,
   type ChatPageT, type ChatJobT, type ConnectionsT, type NativeSessionRowT, type NativeSessionPageT, type SessionContinueT,
-  type MatterSayResultT, type MatterInputT, type CliSessionRowT, type CliActivityItemT, type OverseerTodayT, type CompanionHomeT, type FeedEventT, type PresenceT, type UploadStateT, type EntryModelCatalogT, type MemoryViewT, type ChatModelViewT, type ChatSearchHitT, type LetterSummaryT, type FileChunkT, type JobsViewT, type ActivityPageT, type RewindPreviewT, type PocketT,
+  type MatterSayResultT, type MatterInputT, type CliSessionRowT, type CliActivityItemT, type OverseerTodayT, type CompanionHomeT, type FeedEventT, type PresenceT, type UploadStateT, type EntryModelCatalogT, type MemoryViewT, type ChatModelViewT, type ChatSearchHitT, type LetterSummaryT, type FileChunkT, type JobsViewT, type ActivityPageT, type PocketT,
 } from './types'
 
 type Topic = Parameters<Backend['subscribe']>[0]
@@ -318,27 +318,6 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     async reviewReturn(p) {
       if (p.comment.length > PHONE_SAY_MAX_CHARS) throw new BackendError('invalid')
       await api.matters.reviewReturn({ body: { id: p.id, artifactId: p.artifactId, paths: p.paths, comment: p.comment } })
-    },
-    // 行评论(切片 4):建按 commentId 幂等(同内容回原行);删也幂等(哪儿都没有这个 id ⇒ daemon 当已删过)⇒ 超时可自动重发。
-    // 发出不自动重发(retry:false,协议客户端超时只拒不重发):重发时草稿多半已记成已发出,会回「没有草稿」。
-    async reviewComment(p) {
-      if (p.body.length > 2000) throw new BackendError('invalid')
-      await api.matters.reviewComment({ body: { id: p.id, commentId: p.commentId, artifactId: p.artifactId, path: p.path, hunk: p.hunk, hunkSha256: p.hunkSha256, body: p.body }, retry: true })
-    },
-    async reviewCommentDelete(p) {
-      await api.matters.reviewComment({ body: { id: p.id, commentId: p.commentId, delete: true }, retry: true })
-    },
-    async reviewCommentsSend(p) {
-      if ((p.summary?.length ?? 0) > 2000) throw new BackendError('invalid')
-      const r = await api.matters.reviewCommentsSend({ body: { id: p.id, inputRequestId: p.requestId, ...(p.summary ? { summary: p.summary } : {}) }, retry: false })
-      return { sent: r.sent ?? 0, remaining: r.remaining ?? 0, skippedDiscarded: r.skippedDiscarded ?? 0 }
-    },
-    async rewindPreview(p) {
-      return (await api.matters.rewindPreview({ query: { id: p.id, artifactId: p.artifactId } })).preview
-    },
-    async rewind(p) {
-      // 不自动重发:超时 ⇒ 不确定(页面说「过一会儿看看」),重发要主人自己再点 —— 那时 token 多半已过期,会重拉预览
-      await api.matters.rewind({ body: { id: p.id, artifactId: p.artifactId, token: p.token } })
     },
     conversationEvents: since=>api.conversation.events({query:{since}}),
     stopConversation: async turnId=>{await api.conversation.stop({body:{turnId}})},

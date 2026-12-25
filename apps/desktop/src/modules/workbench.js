@@ -26,7 +26,6 @@ import { escapeWorkbenchHtml, renderWorkbenchMarkdown, renderWorkbenchUserText, 
 export { escapeWorkbenchHtml, renderWorkbenchMarkdown } from './workbench-markdown.js'
 import { WORKBENCH_CODE_REVIEW_MIME, createReviewDiffBudget, renderReviewFileDiff, renderWorkbenchCodeReview } from './workbench-code-review.js'
 import { renderReviewPanel, returnLessonText, reviewsSignature } from './workbench-review-panel.js'
-import { REWIND_STALE_NOTICE, isRewindStale, renderRewindBlocked, rewindErrorMessage } from './workbench-rewind.js'
 /** @typedef {import('../../../../src/features/workbench/review').ReviewTurn} ReviewTurn */
 import { createWorkbenchInteractions, captureWorkbenchQuestionDrafts, syncWorkbenchQuestionChoice, renderWorkbenchQuestions, renderWorkbenchInputs } from './workbench-interaction.js'
 import { renderWorkbenchTimeline, workbenchTimelineEventId, renderWorkbenchOperation, captureWorkbenchTimelineAnchor, restoreWorkbenchTimelineAnchor } from './workbench-timeline.js'
@@ -110,40 +109,25 @@ function providerLabel(p) {
 /** @typedef {import('../../../../src/adapters/workbench/native-adoption').NativeSource} NativeSource */
 /** @typedef {import('../../../../src/adapters/workbench/native-adoption').NativeResumeDecision} NativeResume */
 /** @typedef {import('../../../../src/features/workbench/handoff').HandoffView} Handoff */
-/** @typedef {{parallelGroups?:import("@wechat-cc/protocol").MatterParallelGroupT[],terminalParticipants?:Array<{id:string,matterId:string,sessionId:string,displayName?:string,source?:string,code?:string,cwd?:string,activity?:string,connection?:'pending'|'connected',detachedAt:number|null}>,agentRuns?:Array<{matterId:string,executor:string,brief:string,position:number,status:'queued'|'running'|'completed'|'failed'|'cancelled'|'interrupted'}>,notes?:Array<{matterId:string,author:string,text:string}>,agentNames?:Record<string,string>,quotaHandoff?:import('./workbench-quota-handoff.js').Offer|null,execution?:ExecutionChoice,lastExecution?:import('./workbench-execution.js').RunExecution|null,attachments?:import('./workbench-attachments.js').Attachment[],handoffs?:Handoff[],requiresExternalClose?:boolean,source?:NativeSource,task:Task,events:WorkbenchEvent[],artifacts:Artifact[],permissions?:Permission[],continuation?:Continuation,runId?:string,inputMode?:'steer'|'send'|'queue',runtime?:RuntimeSnapshot,questions?:import('./workbench-interaction.js').QuestionRequest[],inputs?:import('./workbench-interaction.js').LiveInput[],version?:number,rewind?:import('./workbench-rewind.js').RewindView}} Detail */
+/** @typedef {{parallelGroups?:import("@wechat-cc/protocol").MatterParallelGroupT[],terminalParticipants?:Array<{id:string,matterId:string,sessionId:string,displayName?:string,source?:string,code?:string,cwd?:string,activity?:string,connection?:'pending'|'connected',detachedAt:number|null}>,agentRuns?:Array<{matterId:string,executor:string,brief:string,position:number,status:'queued'|'running'|'completed'|'failed'|'cancelled'|'interrupted'}>,notes?:Array<{matterId:string,author:string,text:string}>,agentNames?:Record<string,string>,quotaHandoff?:import('./workbench-quota-handoff.js').Offer|null,execution?:ExecutionChoice,lastExecution?:import('./workbench-execution.js').RunExecution|null,attachments?:import('./workbench-attachments.js').Attachment[],handoffs?:Handoff[],requiresExternalClose?:boolean,source?:NativeSource,task:Task,events:WorkbenchEvent[],artifacts:Artifact[],permissions?:Permission[],continuation?:Continuation,runId?:string,inputMode?:'steer'|'send'|'queue',runtime?:RuntimeSnapshot,questions?:import('./workbench-interaction.js').QuestionRequest[],inputs?:import('./workbench-interaction.js').LiveInput[],version?:number}} Detail */
 /** @typedef {{q:string,archived:'exclude'|'only'|'all'}} TaskQuery */
 /** @typedef {{limit:number,total:number,hasMore:boolean,nextCursor:string|null}} TaskPage */
 /** @typedef {{tasks:Task[],providers:Provider[],defaultProvider:string|null,canWechat:boolean,historyProviders?:string[],agentNames?:Record<string,string>,page?:TaskPage,projects?:Array<{id:string,name:string,path:string,providerId:string}>,projectProviders?:Record<string,string>}} ListResult */
 /** @typedef {import('./workbench-artifact-preview.js').ArtifactPreview|null} Preview */
 /** @typedef {{artifactId:string,paths:string[],comment?:string,notice?:string,restartToken?:string,asLesson?:boolean}} ReviewReturnOpen */
-/** @typedef {{tasks:Task[],providers:Provider[],defaultProvider:string|null,canWechat:boolean,nativeResume?:NativeResume|null,historyProviders?:string[],agentNames?:Record<string,string>,replyAgentNames?:Record<string,string>,selectedId:string|null,loadingId?:string|null,detail:Detail|null,selectedArtifactId:string|null,error:string,detailDisconnected?:boolean,preview:Preview,previewOpen?:boolean,listStatus?:string,listProject?:string,query?:TaskQuery,page?:TaskPage,projects?:Array<{id:string,name:string,path:string,providerId:string}>,projectProviders?:Record<string,string>,loadingMore?:boolean,newScope?:string,version?:number,reviews?:ReviewTurn[],reviewsLoaded?:boolean,reviewsSignature?:string,reviewsError?:boolean,reviewReturnOpen?:ReviewReturnOpen|null,reviewReturnResult?:import('./workbench-review-panel.js').ReviewReturnResult|null,rewindOpen?:import('./workbench-rewind.js').RewindOpen|null,rewindRestoreConfirm?:boolean,lineSelect?:import('./workbench-review-panel.js').LineSelect|null,lineCompose?:import('./workbench-review-panel.js').LineCompose|null,commentsSend?:import('./workbench-review-panel.js').CommentsSend|null}} WorkbenchState */
+/** @typedef {{tasks:Task[],providers:Provider[],defaultProvider:string|null,canWechat:boolean,nativeResume?:NativeResume|null,historyProviders?:string[],agentNames?:Record<string,string>,replyAgentNames?:Record<string,string>,selectedId:string|null,loadingId?:string|null,detail:Detail|null,selectedArtifactId:string|null,error:string,detailDisconnected?:boolean,preview:Preview,previewOpen?:boolean,listStatus?:string,listProject?:string,query?:TaskQuery,page?:TaskPage,projects?:Array<{id:string,name:string,path:string,providerId:string}>,projectProviders?:Record<string,string>,loadingMore?:boolean,newScope?:string,version?:number,reviews?:ReviewTurn[],reviewsLoaded?:boolean,reviewsSignature?:string,reviewsError?:boolean,reviewReturnOpen?:ReviewReturnOpen|null,reviewReturnResult?:import('./workbench-review-panel.js').ReviewReturnResult|null}} WorkbenchState */
 /** @typedef {import('./workbench-window-state.js').Draft} Draft */
 /** @typedef {{invokeWorkbenchApi:(method:'GET'|'POST',path:string,body?:Record<string,unknown>)=>Promise<unknown>,invoke?:(command:string,args:Record<string,unknown>)=>Promise<unknown>,pollMs?:number,confirmUnattended?:()=>Promise<boolean>,confirmScripts?:(config:import('./workbench-scripts-approve.js').ScriptsConfig)=>Promise<boolean>,onMatterViewed?:(task:Task)=>void,onTaskNavigation?:()=>void,onOpenConnectionChecks?:(returnToTask:()=>HTMLElement|null)=>void,onOpenSearchTask?:(id:string)=>Promise<void>,deskSearch?:ReturnType<typeof import('./desk-search.js').createDeskSearch>,preserveNavigationFocus?:()=>boolean,onDelegate?:(draft:import('./task-entry.js').Draft)=>Promise<import('./task-entry.js').EntryResult|null>}} WorkbenchDeps */
 /** @typedef {{path:string,text:string,providerId?:string}} IncomingDraft */
 
 // 一件事都没改过的任务:签名从一开始就是「空」,免得第一次拉回来白重画一整页。
 const EMPTY_REVIEWS = reviewsSignature([])
-// 行评论 / 按块撤回(2026-10-21):一次至多选 40 行(同服务端 MAX_COMMENT_ROWS);拒绝码 ⇒ 人话
-const LINE_MAX_ROWS = 40
-/** 发完照实说:发了几条、几条太长留在草稿、几条在撤掉的轮上没发。
- * @param {{sent?:number,remaining?:number,skippedDiscarded?:number}} counts */
-export function sentResultText(counts) {
-  const parts = [`已发出 ${Number(counts.sent) || 0} 条评论。`]
-  if (Number(counts.remaining) > 0) parts.push(`还有 ${counts.remaining} 条装不下，留在草稿里，下次再发。`)
-  if (Number(counts.skippedDiscarded) > 0) parts.push(`撤掉的轮上有 ${counts.skippedDiscarded} 条草稿，没有发出。`)
-  return parts.join('')
-}
-const LINE_ERRORS = /** @type {Record<string,string>} */ ({
+// 按块撤回(2026-10-21):拒绝码 ⇒ 人话
+const HUNK_ERRORS = /** @type {Record<string,string>} */ ({
   review_file_changed: '这个文件之后又被改过，不能按块撤回。',
   review_hunk_stale: '这块已经变了，刷新再试。',
   review_revert_unavailable: '这一块没法自动撤回（新增或删除的文件、内容不是快照里的样子，或工作区已经不在），请手动处理。',
-  review_comment_limit: '评论太多了：每件事最多 50 条草稿，每一轮最多 200 条。',
   workbench_busy: '这个文件夹还有会话或检查在跑，等它停下再撤回。',
-  review_round_discarded: '这一轮已经撤掉了，不能再改。',
-  rewind_needs_owner: '回退停住了，先在上面拍板再继续。',
-  review_comment_sent: '这条评论已经发出，不能再改。',
-  review_comment_conflict: '这条评论和已存的对不上，刷新再试。',
-  review_comment_not_found: '这条评论已经不在了，刷新看看。',
 })
 /** 改动记录只跟着成果走:哪几件、各是什么内容。
  * @param {Detail|null|undefined} detail */
@@ -492,10 +476,7 @@ export function renderWorkbench(state, interactions, draft, attachmentError='',e
   // 整块面板共用一份预览额度(和「成果」里那份报告同样的 256KiB / 4000 行):
   // 十几轮 × 几十个文件不能各渲各的,不然这一页会被 diff 压垮。
   const reviewBudget = createReviewDiffBudget()
-  // 回到某一轮(2026-10-21):确认块 / 撤销回退只在有这些字段时才画,老后台照旧
-  const rewindOptions = detail && (state.rewindOpen || detail.rewind) ? { rewind: { open: state.rewindOpen ?? null, view: detail.rewind ?? null, busy: !!executionView.busy } } : {}
-  const reviewHtml = detail ? renderReviewPanel(state.reviews ?? [], { compactSummary: true, escapeHtml: escapeWorkbenchHtml, formatTime: time, renderDiff: (file, lines) => renderReviewFileDiff(file, escapeWorkbenchHtml, reviewBudget, lines), budget: reviewBudget, returnOpen: state.reviewReturnOpen ?? null, returnResult: state.reviewReturnResult ?? null, lesson: detail.task.workspaceKind !== 'managed', error: !!state.reviewsError, ...rewindOptions, lines: { select: state.lineSelect ?? null, compose: state.lineCompose ?? null, send: state.commentsSend ?? null } }) : ''
-  const rewindBlocked = detail ? renderRewindBlocked(detail, !!state.rewindRestoreConfirm, escapeWorkbenchHtml, !!executionView.busy) : ''
+  const reviewHtml = detail ? renderReviewPanel(state.reviews ?? [], { compactSummary: true, escapeHtml: escapeWorkbenchHtml, formatTime: time, renderDiff: (file, lines) => renderReviewFileDiff(file, escapeWorkbenchHtml, reviewBudget, lines), budget: reviewBudget, returnOpen: state.reviewReturnOpen ?? null, returnResult: state.reviewReturnResult ?? null, lesson: detail.task.workspaceKind !== 'managed', error: !!state.reviewsError }) : ''
   const artifactHtml = detail?.artifacts?.length && !artifactPanel ? `<details id="wb-artifacts" class="wb-disclosure wb-artifacts${promoteArtifacts ? ' is-outcome' : ''}"${promoteArtifacts ? ' open' : ''}><summary><span>成果</span><small>${detail.artifacts.length} 件</small></summary><div class="wb-artifact-list">${artifacts}</div><button type="button" class="wb-new" data-action="back-to-dialogue">回到对话</button></details>` : ''
   const execution=draft?.execution??detail?.execution??{defaults:/** @type {const} */('provider'),model:null,reasoningEffort:null}
   const executionDisabled=!!executionView.busy||!!(detail&&(detail.task.archivedAt!=null||['running','queued','cancelling'].includes(detail.task.status)))
@@ -507,10 +488,9 @@ export function renderWorkbench(state, interactions, draft, attachmentError='',e
   const detailAgents = detailAgentIds.length || detailOrigin ? `<p class="wb-task-agents">${detailOrigin ? AGENTS.originMarkHtml(detail?.task.origin) : ''}${AGENTS.agentAvatarsHtml(detailAgentIds, { nameOf: providerNameOf(state) })}<span>${escapeWorkbenchHtml([AGENTS.agentsLabel(detailAgentIds, providerNameOf(state)), detailOrigin].filter(Boolean).join(' · '))}</span></p>` : ''
   const progress = detail ? `<div class="wb-task-progress">${statusGlyphHtml(workbenchTaskStatusKey({...detail.task,runtime:detail.runtime ?? detail.task.runtime,pendingPermissionCount:permissions.length,pendingQuestionCount:decisionCount-permissions.length}),14)}<span class="wb-status" data-status="${escapeWorkbenchHtml(statusValue({...detail.task,runtime:detail.runtime ?? detail.task.runtime}))}">${escapeWorkbenchHtml(decisionCount ? STATUS_WORDS.waiting : detail.task.importedOnly ? TASK_DETAIL_WORDS.imported : statusLabel(detail.task.status, detail.runtime ?? detail.task.runtime, detail.task.phase, detail.task.networkSuspended))}</span>${decisionCount ? `<button type="button" class="wb-new wb-decision-jump" data-action="show-decisions" aria-label="${decisionCount} 项等你处理，查看请求" title="${decisionCount} 项等你处理，查看请求">${icon('arrow-down-02', {size:14})}<span aria-hidden="true">${decisionCount}</span></button>` : ''}</div>` : ''
   const taskHeader = detail ? `<header class="wb-task-head"><div><p class="wb-task-context">${detail.task.workspaceKind==='managed'?'随手交办':escapeWorkbenchHtml(state.projects?.find(project => project.path === projectPathOf(detail.task))?.name ?? pathParts(projectPathOf(detail.task)).name)}</p><h2 title="${escapeWorkbenchHtml(detail.task.title || '未命名任务')}">${escapeWorkbenchHtml(detail.task.title || '未命名任务')}</h2>${progress}${untilHtml(detail.task)}${worktreeScriptsHtml(detail.task.worktree)}${isUnattendedProvider(state.providers.find(p => p.id === detail.task.providerId)) ? '<p class="wb-task-unattended">免审执行者 · 看不到单步,只能停止</p>' : ''}</div><div class="wb-task-head-actions">${detail.artifacts.length ? `<button type="button" class="wb-new" data-action="show-artifacts">成果 · ${detail.artifacts.length}</button>` : ''}<details id="wb-task-info" class="wb-task-info"><summary>任务详情</summary><div class="wb-task-info-body">${detailAgents}${worktreeHtml(detail.task, state.providers)}<dl><div><dt>完整路径</dt><dd class="wb-path">${escapeWorkbenchHtml(detail.task.path)}${detail.task.workspaceKind==='managed'?'<button type="button" class="wb-new" data-action="open-task-folder">打开工作位置</button>':''}</dd></div><div><dt>任务编号</dt><dd><code>${escapeWorkbenchHtml(detail.task.id)}</code></dd></div><div><dt>执行者</dt><dd>${escapeWorkbenchHtml(helper)}</dd></div><div><dt>更新时间</dt><dd>${escapeWorkbenchHtml(time(detail.task.updatedAt))}</dd></div>${detail.source?`<div><dt>原会话</dt><dd>${escapeWorkbenchHtml(detail.source.providerId)} · <code>${escapeWorkbenchHtml(detail.source.nativeId)}</code></dd></div><div><dt>已保存的原记录</dt><dd>${detail.source.selectedMessageCount} 段${detail.source.truncated?' · 部分文字':''}</dd></div>`:''}</dl><section class="wb-task-execution"><h3>下一轮使用</h3>${executionControls}${renderExecutionObservation(detail.lastExecution)}</section>${detail.task.archivedAt != null ? '<div class="wb-task-organization"><button type="button" class="wb-btn" data-action="restore-task">恢复任务</button></div>' : detail.task.canArchive === true ? `<div class="wb-task-organization"><button type="button" class="wb-btn" data-action="archive-task">归档任务</button>${detail.task.worktree && !detail.task.worktree.removed ? '<small>独立工作区没有没提交的改动时会一起删掉（分支保留）。</small>' : ''}</div>` : ''}${state.canWechat && detail.task.archivedAt == null ? `<div class="wb-wechat"><span>在微信继续</span><code>任务 ${escapeWorkbenchHtml(detail.task.id)}</code><button type="button" class="wb-btn" data-action="copy-wechat-command">复制</button></div>` : ''}</div></details></div></header>` : ''
-  const directHeader = detail ? `<header class="roster-direct-heading">${AGENTS.agentAvatarsHtml([detail.task.providerId])}<div><h2>${escapeWorkbenchHtml(detail.task.title || '未命名任务')}</h2><small>${escapeWorkbenchHtml(state.projects?.find(project => project.path === projectPathOf(detail.task))?.name ?? pathParts(projectPathOf(detail.task)).name)}</small></div>${['running','queued'].includes(detail.task.status)?'<button type="button" class="wb-btn" data-action="cancel">停下</button>':''}<details class="roster-direct-tools"><summary aria-label="事项工具">⋯</summary><div><button type="button" class="wb-btn" data-dock-tool="review">看改动</button><button type="button" class="wb-btn" data-action="rewind-open">回退</button><button type="button" class="wb-btn" data-dock-tool="expand">展开全屏</button><button type="button" class="wb-btn" data-dock-tool="info">任务详情</button></div></details></header>${!detail.parallelGroups?.length&&(detail.agentRuns?.length??0)>1?`<div class="roster-relay">${detail.agentRuns?.map(run=>escapeWorkbenchHtml(run.executor)).join(' → ')}</div>`:''}` : ''
+  const directHeader = detail ? `<header class="roster-direct-heading">${AGENTS.agentAvatarsHtml([detail.task.providerId])}<div><h2>${escapeWorkbenchHtml(detail.task.title || '未命名任务')}</h2><small>${escapeWorkbenchHtml(state.projects?.find(project => project.path === projectPathOf(detail.task))?.name ?? pathParts(projectPathOf(detail.task)).name)}</small></div>${['running','queued'].includes(detail.task.status)?'<button type="button" class="wb-btn" data-action="cancel">停下</button>':''}<details class="roster-direct-tools"><summary aria-label="事项工具">⋯</summary><div><button type="button" class="wb-btn" data-dock-tool="review">看改动</button><button type="button" class="wb-btn" data-dock-tool="expand">展开全屏</button><button type="button" class="wb-btn" data-dock-tool="info">任务详情</button></div></details></header>${!detail.parallelGroups?.length&&(detail.agentRuns?.length??0)>1?`<div class="roster-relay">${detail.agentRuns?.map(run=>escapeWorkbenchHtml(run.executor)).join(' → ')}</div>`:''}` : ''
   const modelErrorInTimeline=detail?.task.error==='execution_model_unsupported'&&detail.events.filter(event=>event.kind==='error').at(-1)?.errorCode==='execution_model_unsupported'
   const content = detail ? `
-    ${rewindBlocked}
     ${related}
     ${requestHtml}
     ${renderWorkbenchLedger(detail,providerNameOf(state))}
@@ -520,7 +500,7 @@ export function renderWorkbench(state, interactions, draft, attachmentError='',e
     ${queuedGuidance}
     ${renderWorkbenchInputs(detail.task.id, detail.inputs ?? [], interactions,!!detail.runtime?.retained)}
     ${renderQuotaHandoff(detail,state.providers,executionView.quotaAttempt)}
-    ${detail.task.error&&detail.task.error!=='rewind_needs_owner'&&(!detail.quotaHandoff||!['provider_quota_exhausted','provider_rate_limited'].includes(detail.task.error)) ? `<div class="wb-error" role="alert">${modelErrorInTimeline?'':escapeWorkbenchHtml(executionErrorMessage(detail.task.error)??detail.task.error)}${detail.task.error==='execution_model_unsupported'&&!executionDisabled?'<button type="button" class="wb-new" data-action="choose-task-model">为这件事选择模型</button>':''}${needsConnectionCheck(detail.task)?'<button type="button" class="wb-new" data-action="open-connection-checks">打开连接检查</button>':''}${writerExitHtml(detail.task)}</div>` : ''}
+    ${detail.task.error&&(!detail.quotaHandoff||!['provider_quota_exhausted','provider_rate_limited'].includes(detail.task.error)) ? `<div class="wb-error" role="alert">${modelErrorInTimeline?'':escapeWorkbenchHtml(executionErrorMessage(detail.task.error)??detail.task.error)}${detail.task.error==='execution_model_unsupported'&&!executionDisabled?'<button type="button" class="wb-new" data-action="choose-task-model">为这件事选择模型</button>':''}${needsConnectionCheck(detail.task)?'<button type="button" class="wb-new" data-action="open-connection-checks">打开连接检查</button>':''}${writerExitHtml(detail.task)}</div>` : ''}
     ${reviewHtml}
     ${promoteArtifacts ? '' : artifactHtml}
     ${earlierHtml}` : !state.loadingId && state.projects && !activeProject && state.newScope !== 'new:add-project' && !draft?.text.trim() ? `
@@ -588,7 +568,7 @@ export function createWorkbenchController(deps) {
   // 增量补丁已经把变过的行写进 DOM 了:把重画基准对齐,免得下一次 paint() 为同一批
   // 事件再整页重画一次(那会打断输入和滚动)。
   const syncPaintSnapshot = () => { lastPaint = paintKey() }
-  const forgetReviews = () => { state.reviewsLoaded = false; state.reviews = []; state.reviewsSignature = EMPTY_REVIEWS; state.reviewsError = false; state.reviewReturnOpen = null; state.reviewReturnResult = null; state.rewindOpen = null; state.rewindRestoreConfirm = false; state.lineSelect = null; state.lineCompose = null; state.commentsSend = null }
+  const forgetReviews = () => { state.reviewsLoaded = false; state.reviews = []; state.reviewsSignature = EMPTY_REVIEWS; state.reviewsError = false; state.reviewReturnOpen = null; state.reviewReturnResult = null; }
   /** 改动记录跟详情并行拉:读不到只在面板上照实说一句,详情照旧。
    * 标记可能是别的面(微信)改的,所以每次长轮询回来都再问一次;签名没变就不重画。
    * @param {string} id */
@@ -919,13 +899,6 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
       const lesson = /** @type {HTMLInputElement|null} */ (returnForm.querySelector?.('input[name="asLesson"]'))
       if (lesson) open.asLesson = lesson.checked
     }
-    // 行评论的输入框 / 发出栏里那句总的意见:同理先收回 state
-    const compose = controller.state.lineCompose
-    // 只认同一条的输入框:刚换成另一条时,旧框还在 DOM 里,不能把它的字抄过去
-    const composeField = compose ? /** @type {HTMLTextAreaElement|null} */ (root.querySelector('.wb-line-compose textarea[name="body"]')) : null
-    if (compose && composeField && composeField.dataset.commentId === compose.commentId) compose.body = composeField.value
-    const summaryField = /** @type {HTMLTextAreaElement|null} */ (root.querySelector('.wb-review-send textarea[name="summary"]'))
-    if (summaryField && summaryField.value !== (controller.state.commentsSend?.summary ?? '')) controller.state.commentsSend = { ...(controller.state.commentsSend ?? {}), summary: summaryField.value }
     if (!document.getElementById('wb-create-form') && !document.getElementById('wb-project-form') && !input('wb-followup-text')) return
     const model=input('wb-model'),effort=input('wb-reasoning-effort'),draft=pageDrafts.get(renderedScope)
     const execution=model&&effort?{defaults:/** @type {'provider'|'native'} */(model.dataset.executionDefaults??draft.execution?.defaults??controller.state.detail?.execution?.defaults??'provider'),model:model.value||null,reasoningEffort:effort.value||null}:undefined
@@ -1230,7 +1203,7 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
   /** onError 让调用方自己接住一类错误(打回遇上「要重开」就是这样):回 true 表示这一笔已经
    * 当场交代清楚了,别再往全局那条错误里塞一句看不懂的话。
    * @param {import('../daemon-client.js').V1Key} call @param {Record<string,unknown>} body
-   * @param {(error:unknown)=>boolean|Promise<boolean>} [onError] @param {(result:unknown)=>void} [onResult] 成功时先看一眼回来的结果(发评论要报发了几条) */
+   * @param {(error:unknown)=>boolean|Promise<boolean>} [onError] @param {(result:unknown)=>void} [onResult] 成功时先看一眼回来的结果 */
   const mutate = async (call, body, onError, onResult) => {
     const { method, path } = v1Request(call)
     const key = call === V1.workbench.create ? 'create' : `task:${String(body.id ?? '')}`
@@ -1256,36 +1229,6 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
       }
       return false
     } finally { busy.delete(key);if(alive)controller.paint(true) }
-  }
-  let rewindRequest = 0
-  /** 拉一遍回退预览,结果放进确认块;换了任务 / 点了「算了」就丢掉。
-   * @param {{artifactId:string,to:'start'|'end',round:number}} target @param {string} [notice] */
-  const loadRewindPreview = async (target, notice) => {
-    const id = controller.state.selectedId
-    if (!id || !alive) return
-    const request = ++rewindRequest
-    const keep = notice ? { notice } : {}
-    controller.state.rewindOpen = { ...target, status: 'loading', ...keep }
-    controller.paint(true)
-    /** @type {import('./workbench-rewind.js').RewindOpen} */
-    let next
-    try {
-      const result = /** @type {{preview?:import('./workbench-rewind.js').RewindPreview}} */ (await v1(deps.invokeWorkbenchApi, V1.workbench.rewindPreview, { query: { id: id, artifactId: target.artifactId, to: target.to } }))
-      next = result?.preview ? { ...target, status: 'ready', preview: result.preview, ...keep } : { ...target, status: 'error', error: '暂时读不到回退预览，请稍后再试。' }
-    } catch (error) {
-      next = { ...target, status: 'error', error: rewindErrorMessage(error) ?? String(error instanceof Error ? error.message : error) }
-    }
-    if (!alive || request !== rewindRequest || controller.state.selectedId !== id) return
-    controller.state.rewindOpen = next
-    controller.paint(true)
-  }
-  /** 撤销回退 / 拍板被拒:认得的码说成人话放进全局那条错误;认不出交给 fail。
-   * @param {unknown} e */
-  const rewindFailure = e => {
-    const message = rewindErrorMessage(e)
-    if (!message) return false
-    fail(new Error(message))
-    return true
   }
   /** @param {string} id */
   const openTask = async (id) => {
@@ -1326,83 +1269,20 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     const navigation = navigationGeneration
     if (await interactions.answer(request, decline)) await refreshInteraction(taskId, navigation)
   }
-  /** 行评论 / 按块撤回被拒:认得的码说成人话。
-   * @param {unknown} error @returns {string|null} */
-  const lineErrorMessage = error => {
-    const code = String(error instanceof Error ? error.message : error).match(/\b(review_file_changed|review_hunk_stale|review_revert_unavailable|review_comment_limit|workbench_busy|review_round_discarded|rewind_needs_owner|review_comment_sent|review_comment_conflict|review_comment_not_found)\b/)?.[1]
-    return code ? LINE_ERRORS[code] ?? null : null
-  }
-  /** @param {HTMLElement} row @param {boolean} extend */
-  const selectLine = (row, extend) => {
-    const box = /** @type {HTMLElement|null} */ (row.closest('[data-review-lines]'))
-    const block = /** @type {HTMLElement|null} */ (row.closest('[data-review-hunk]'))
-    const artifactId = box?.dataset.artifactId, path = box?.dataset.path
-    const hunk = Number(row.dataset.hunk), at = Number(row.dataset.row)
-    if (!artifactId || !path || !Number.isInteger(hunk) || !Number.isInteger(at)) return
-    const view = controller.state.reviews?.find(turn => turn.artifactId === artifactId)?.files.find(file => file.path === path)?.hunks?.find(h => h.index === hunk)
-    if (!view || (block && block.dataset.reviewHunk !== String(hunk))) return
-    captureDraft()
-    const current = controller.state.lineSelect
-    const same = current && current.artifactId === artifactId && current.path === path && current.hunk === hunk
-    if (extend && same) {
-      // Shift 点会顺手拉出一段文字选区:清掉,只留行选区
-      try { window.getSelection?.()?.removeAllRanges() } catch { /* 没有选区可清 */ }
-      const anchor = current.anchor
-      let start = Math.min(anchor, at), end = Math.max(anchor, at)
-      if (end - start + 1 > LINE_MAX_ROWS) { if (at > anchor) end = anchor + LINE_MAX_ROWS - 1; else start = anchor - LINE_MAX_ROWS + 1 }
-      controller.state.lineSelect = { ...current, rowStart: start, rowEnd: end }
-    } else if (same && current.rowStart === at && current.rowEnd === at) controller.state.lineSelect = null
-    else controller.state.lineSelect = { artifactId, path, hunk, hunkSha256: view.sha256, anchor: at, rowStart: at, rowEnd: at }
-    controller.paint(true)
-  }
-  /** 打开行下的输入框;正在写的那条还有字 ⇒ 不顶掉它。
-   * @param {import('./workbench-review-panel.js').LineCompose} next */
-  const openCompose = next => {
-    captureDraft()
-    const current = controller.state.lineCompose
-    if (current && current.body.trim() && current.commentId !== next.commentId) return fail(new Error('先存好或取消正在写的那条评论。'))
-    controller.state.lineCompose = next
-    controller.paint(true)
-    input('wb-line-compose-body')?.focus({ preventScroll: true })
-  }
-  /** @param {string} action @param {HTMLElement} target */
-  const onLineAction = async (action, target) => {
+  /** 按块撤回 / 恢复:点两下才算(恢复就是退路);被拒的原因说成人话。
+   * @param {HTMLElement} target */
+  const onHunkAction = async target => {
     const id = controller.state.selectedId
-    if (!id) return
-    if (action === 'line-select-clear') { controller.state.lineSelect = null; controller.paint(true); return }
-    if (action === 'line-comment-cancel') { controller.state.lineCompose = null; controller.paint(true); return }
-    if (action === 'line-comment-open') {
-      const select = controller.state.lineSelect
-      if (!select) return
-      controller.state.lineSelect = null
-      // id 在客户端生成:网络断了重存一次 ⇒ 同一个 id,后台按幂等回原行
-      return openCompose({ artifactId: select.artifactId, path: select.path, hunk: select.hunk, hunkSha256: select.hunkSha256, rowStart: select.rowStart, rowEnd: select.rowEnd, commentId: crypto.randomUUID(), body: '' })
-    }
-    const { artifactId, path } = target.dataset, hunk = Number(target.dataset.hunk), hunkSha256 = target.dataset.hunkSha
-    if (action === 'line-comment-hunk' && artifactId && path && Number.isInteger(hunk) && hunkSha256) return openCompose({ artifactId, path, hunk, hunkSha256, commentId: crypto.randomUUID(), body: '' })
-    const commentId = target.dataset.commentId
-    if ((action === 'line-comment-edit' || action === 'line-comment-delete') && commentId) {
-      /** @type {{turn:ReviewTurn,file:import('../../../../src/features/workbench/review').ReviewTurnFile,comment:import('./workbench-review-panel.js').ReviewCommentView}|null} */
-      let found = null
-      for (const turn of controller.state.reviews ?? []) for (const file of turn.files ?? []) for (const comment of file.comments ?? []) if (comment.id === commentId) found = { turn, file, comment }
-      if (!found || found.comment.state !== 'draft') return
-      if (action === 'line-comment-edit') return openCompose({ artifactId: found.turn.artifactId, path: found.file.path, hunk: found.comment.hunk, commentId, body: found.comment.body, edit: true })
-      if (!armConfirm(target, '再点一次：删掉这条')) return
-      const done = await mutate(V1.workbench.reviewComment, { id, commentId, delete: true }, e => { const message = lineErrorMessage(e); if (!message) return false; fail(new Error(message)); return true })
-      if (done && controller.state.lineCompose?.commentId === commentId) { controller.state.lineCompose = null; controller.paint(true) }
-      return
-    }
-    // 按块撤回 / 恢复:点两下才算(恢复就是退路);被拒的原因说成人话
-    const hunkAction = target.dataset.hunkAction
-    if (action === 'review-hunk' && artifactId && path && Number.isInteger(hunk) && hunkSha256 && (hunkAction === 'revert' || hunkAction === 'restore')) {
-      if (!armConfirm(target, hunkAction === 'revert' ? '再点一次：撤回这一块' : '再点一次：恢复这一块')) return
-      return mutate(V1.workbench.reviewHunk, { id, artifactId, path, hunk, hunkSha256, action: hunkAction }, e => {
-        const message = lineErrorMessage(e)
-        if (!message) return false
-        fail(new Error(message))
-        return true
-      })
-    }
+    const { artifactId, path, hunkAction, hunkSha: hunkSha256 } = target.dataset, hunk = Number(target.dataset.hunk)
+    if (!id || !artifactId || !path || !Number.isInteger(hunk) || !hunkSha256 || (hunkAction !== 'revert' && hunkAction !== 'restore')) return
+    if (!armConfirm(target, hunkAction === 'revert' ? '再点一次：撤回这一块' : '再点一次：恢复这一块')) return
+    return mutate(V1.workbench.reviewHunk, { id, artifactId, path, hunk, hunkSha256, action: hunkAction }, e => {
+      const code = String(e instanceof Error ? e.message : e).match(/\b(review_file_changed|review_hunk_stale|review_revert_unavailable|workbench_busy)\b/)?.[1]
+      const message = code ? HUNK_ERRORS[code] : undefined
+      if (!message) return false
+      fail(new Error(message))
+      return true
+    })
   }
   /** @param {Event} event */
   const onClick = async event => {
@@ -1415,9 +1295,6 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     // 只靠它放掉的话,收起后紧接着的那次滚动仍算「在翻成果」⇒ 停在底部也不跟新回复。
     else if(summary&&summary.parentElement?.hasAttribute('open'))resultReturnPositions.delete(renderedScope)
     const target = event.target instanceof Element ? event.target.closest('button') : null
-    // 行评论(2026-10-21):点一行选中,Shift 点扩到同一块里(≤ 40 行);再点同一行取消
-    const lineRow = !target && event.target instanceof Element ? /** @type {HTMLElement|null} */ (event.target.closest('[data-row]')) : null
-    if (lineRow) return selectLine(lineRow, !!(/** @type {MouseEvent} */ (event).shiftKey))
     if (!target || target.dataset.deskOfflineDisabled !== undefined) return
     if (target.dataset.taskId) {
       if (deskSearch && target.closest('.wb-task-list') && deps.onOpenSearchTask) return deps.onOpenSearchTask(target.dataset.taskId)
@@ -1493,7 +1370,7 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     if (action === 'review-accept' && controller.state.selectedId && target.dataset.artifactId && target.dataset.path) {
       return mutate(V1.workbench.reviewMark, { id: controller.state.selectedId, artifactId: target.dataset.artifactId, path: target.dataset.path, mark: 'accepted' })
     }
-    if (action?.startsWith('line-') || action === 'review-hunk') return onLineAction(action, target)
+    if (action === 'review-hunk') return onHunkAction(target)
     // 也交给另一位做一份(10-08):原样的第一句要求 + 同一个源项目 + 独立工作区,走普通交办入口;成了就打开新的那件。
     if (action === 'worktree-fork' && controller.state.detail?.task.worktree && !forking) {
       const detail = controller.state.detail, task = detail.task
@@ -1556,37 +1433,6 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
         fail(new Error(code === 'workbench_busy' ? '这个工作区还有会话占着，先收工再操作。' : executionErrorMessage(code) ?? code))
         return true
       })
-    }
-    // 回到某一轮(2026-10-21):点按钮先拉预览(后台先打备份 B、回 token),确认块里看清再带 token 执行;
-    // 工作区在那之后变了(409 stale)⇒ 重新拉一遍预览、提示再看一眼。
-    if (action === 'rewind-open' && controller.state.selectedId && target.dataset.artifactId && (target.dataset.to === 'start' || target.dataset.to === 'end')) {
-      return loadRewindPreview({ artifactId: target.dataset.artifactId, to: target.dataset.to, round: Number(target.dataset.round) || 0 })
-    }
-    if (action === 'rewind-cancel') { rewindRequest++; controller.state.rewindOpen = null; controller.paint(true); return }
-    if (action === 'rewind-confirm' && controller.state.selectedId && controller.state.rewindOpen?.status === 'ready' && controller.state.rewindOpen.preview) {
-      const open = controller.state.rewindOpen, preview = open.preview
-      if (!preview) return
-      const { artifactId, to, round } = open
-      const done = await mutate(V1.workbench.rewind, { id: controller.state.selectedId, artifactId, to, token: preview.token }, e => {
-        if (isRewindStale(e)) { void loadRewindPreview({ artifactId, to, round }, REWIND_STALE_NOTICE); return true }
-        controller.state.rewindOpen = { artifactId, to, round, status: 'error', error: rewindErrorMessage(e) ?? String(e instanceof Error ? e.message : e) }
-        controller.paint(true)
-        return true
-      })
-      if (done) { controller.state.rewindOpen = null; controller.paint(true) }
-      return
-    }
-    if (action === 'rewind-undo' && controller.state.selectedId && target.dataset.rewindId) {
-      if (!armConfirm(target, '再点一次：撤销回退')) return
-      return mutate(V1.workbench.rewind, { id: controller.state.selectedId, undo: target.dataset.rewindId }, rewindFailure)
-    }
-    // 回退停住了:保留现在的样子(直接)/ 恢复到回退之前(再确认一次)
-    if (action === 'rewind-keep' && controller.state.selectedId) return mutate(V1.workbench.rewindResolve, { id: controller.state.selectedId, choice: 'keep' }, rewindFailure)
-    if (action === 'rewind-restore' || action === 'rewind-restore-cancel') { controller.state.rewindRestoreConfirm = action === 'rewind-restore'; controller.paint(true); return }
-    if (action === 'rewind-restore-confirm' && controller.state.selectedId) {
-      const done = await mutate(V1.workbench.rewindResolve, { id: controller.state.selectedId, choice: 'restore_backup' }, rewindFailure)
-      if (done) { controller.state.rewindRestoreConfirm = false; controller.paint(true) }
-      return
     }
     // 逐文件撤销(2026-10-06):点两下才算;被拒的原因说成人话(daemon 那边全是拒绝条件,没有「尽量」)。
     if (action === 'review-revert' && controller.state.selectedId && target.dataset.artifactId && target.dataset.path) {
@@ -1882,65 +1728,6 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     if (!form) return
     if (thingStopped() && form.matches('.wb-followup, [data-action="answer-question"]')) return
     if (form.dataset.action === 'answer-question') return answerQuestion(form.dataset.ownerTask, form.dataset.requestId)
-    // 行评论:存草稿(新建带客户端 id,改只带 id + 正文);被拒的原因留在输入框里,字不丢
-    if (form.dataset.action === 'line-comment-save') {
-      const taskId = controller.state.selectedId, compose = controller.state.lineCompose
-      if (!taskId || !compose || controller.getTargetTaskId() !== taskId) return
-      captureDraft()
-      const body = compose.body.trim()
-      const keep = (/** @type {string} */ notice) => { if (controller.state.lineCompose === compose) { compose.notice = notice; controller.paint(true) } }
-      if (!body) return keep('先写一句再存。')
-      // 同一件事上还有一笔没回来(撤回 / 删 / 别的存)⇒ mutate 会直接回 false;说一声,字留着
-      if (busy.has(`task:${taskId}`)) return keep('上一个操作还没完成，稍等再存。')
-      compose.notice = ''
-      const payload = compose.edit ? { id: taskId, commentId: compose.commentId, body }
-        : { id: taskId, commentId: compose.commentId, artifactId: compose.artifactId, path: compose.path, hunk: compose.hunk, hunkSha256: compose.hunkSha256, ...(compose.rowStart !== undefined && compose.rowEnd !== undefined ? { rowStart: compose.rowStart, rowEnd: compose.rowEnd } : {}), body }
-      const done = await mutate(V1.workbench.reviewComment, payload, e => { const message = lineErrorMessage(e); if (!message) return false; keep(message); return true })
-      if (done && controller.state.lineCompose === compose) { controller.state.lineCompose = null; controller.paint(true) }
-      return
-    }
-    // 发出行评论:投递同打回 —— 执行者在写 ⇒ 等它答复;原会话不可恢复 ⇒ 当面确认一次,带重开令牌再发
-    if (form.dataset.action === 'line-comments-send') {
-      const taskId = controller.state.selectedId
-      if (!taskId || controller.getTargetTaskId() !== taskId) return
-      captureDraft()
-      const summary = (controller.state.commentsSend?.summary ?? '').trim()
-      const restartToken = controller.state.commentsSend?.restartToken
-      const keep = (/** @type {string} */ notice, /** @type {string|undefined} */ token) => {
-        const next = { ...(controller.state.commentsSend ?? {}), notice }
-        delete next.result
-        if (token === undefined) delete next.restartToken
-        else next.restartToken = token
-        controller.state.commentsSend = next
-        controller.paint(true)
-      }
-      if (controller.state.detail?.task.phase !== 'replied' && ['running', 'queued', 'cancelling'].includes(controller.state.detail?.task.status ?? '')) return keep('执行者还在写，等它答复后再发出评论。', restartToken)
-      /** @type {{sent?:number,remaining?:number,skippedDiscarded?:number}} */
-      let counts = {}
-      const done = await mutate(V1.workbench.reviewCommentsSend, { id: taskId, ...(summary ? { summary } : {}), ...(restartToken ? { restartToken } : {}) }, async error => {
-        const recovery = recoveryCode(error)
-        if (recovery === 'stale') { keep('', undefined); return false }
-        if (recovery === 'required') {
-          let token = controller.state.detail?.continuation?.restart?.token
-          if (typeof token !== 'string') { try { await controller.refresh({ force: true }) } catch { /* 让 fail() 照实报 */ } token = controller.state.detail?.continuation?.restart?.token }
-          if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return false
-          keep('原会话无法恢复。点「带记录重新开始并发回」，CC 会带上这段记录重新开始，再把这几条评论交回去。', token)
-          return true
-        }
-        const code = String(error instanceof Error ? error.message : error).match(/\b(workbench_busy|review_comment_not_found|rewind_needs_owner)\b/)?.[1]
-        if (!code) return false
-        keep(code === 'workbench_busy' ? '执行者还在写，等它答复后再发出评论。' : code === 'review_comment_not_found' ? '没有能发出的草稿。' : LINE_ERRORS[code] ?? code, restartToken)
-        return true
-      }, result => { counts = /** @type {typeof counts} */ (result) ?? {} })
-      if (done) {
-        // 旧的发出栏还在 DOM 里:先清掉那句,免得重画时又被抄回来
-        const field = /** @type {HTMLTextAreaElement|null} */ (root.querySelector('.wb-review-send textarea[name="summary"]'))
-        if (field) field.value = ''
-        controller.state.commentsSend = { summary: '', result: sentResultText(counts) }
-        controller.paint(true)
-      }
-      return
-    }
     if (form.dataset.action === 'review-return-submit') {
       const taskId = controller.state.selectedId, artifactId = form.dataset.artifactId
       if (!taskId || !artifactId || controller.getTargetTaskId() !== taskId) return

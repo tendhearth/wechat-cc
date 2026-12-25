@@ -246,8 +246,6 @@ function lineCounts(diff:string|undefined):string {
  */
 function changesReply(id:string,turns:ReviewTurn[]|null):string {
   if(!turns)return '这里看不了改动，请在桌面工作台的「改动」面板查看。'
-  // 回退撤掉的轮不算(v81)
-  turns=turns.filter(t=>!t.discarded)
   const latest=turns.find(t=>t.status!=='unavailable')
   if(!latest)return turns.length?`任务 ${id}：改动记录读不出来，请在桌面工作台查看。`:`任务 ${id}：还没有改动记录（不是 Git 项目，或还没跑完一轮）。`
   // 只审了一部分的一轮不能说成完整的(2026-10-20):开头先说「只检查了一部分」并带上原因(notes 里有 N / M),
