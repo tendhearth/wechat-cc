@@ -21,16 +21,17 @@ function Correction({ m, id, surface }: { m: MemoryFactsState; id: string; surfa
   const lang = useLang()
   const b = componentAppearance.button
   const off = m.busy || !m.online
+  const text = b.role[surface]
   return <>
     <Txt role="small" tone="inkSoft">{st(lang, 'correctionNote')}</Txt>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
       <Pressable testID="memory-fix-cancel" accessibilityRole="button" onPress={m.close} style={{ minHeight: b.minHeight[surface], justifyContent: 'center', paddingHorizontal: space.m }}>
-        <Txt role="body" tone="inkSoft">{t(lang, 'memory.cancel')}</Txt>
+        <Txt role={text} tone="inkSoft">{t(lang, 'memory.cancel')}</Txt>
       </Pressable>
       {VERDICTS.map(vd => (
         <Pressable key={vd} testID={`memory-fix-${vd}`} accessibilityRole="button" disabled={off} onPress={() => void m.correct(id, vd)}
           style={({ pressed }) => ({ minHeight: b.minHeight[surface], justifyContent: 'center', paddingHorizontal: b.paddingX[surface], paddingVertical: b.paddingY[surface], borderWidth: b.borderWidth, borderColor: c.hair, borderRadius: b.radius, opacity: off ? b.disabledOpacity : pressed ? b.pressedOpacity : 1 })}>
-          <Txt role="body">{t(lang, `memory.verdict.${vd}`)}</Txt>
+          <Txt role={text}>{t(lang, `memory.verdict.${vd}`)}</Txt>
         </Pressable>
       ))}
     </View>
@@ -92,9 +93,9 @@ export function MemoryFacts({ m, portrait, surface = 'phone', split = false, que
             const open = it.id !== null && m.open === it.id
             const from = open && !split ? memoryImportLine(it.sources, lang) : null
             return (
-              <View key={it.id ?? it.text} style={phone ? { paddingVertical: space.s, gap: space.s } : { gap: space.s, borderBottomWidth: 1, borderBottomColor: c.hair }}>
+              <View key={it.id ?? it.text} style={phone ? { paddingVertical: space.s, gap: space.s } : { gap: space.s, paddingBottom: open && !split ? space.m : 0, borderBottomWidth: 1, borderBottomColor: c.hair }}>
                 <Pressable testID={`memory-item-${it.id ?? 'x'}`} accessibilityRole="button" accessibilityState={{ expanded: open }} disabled={!it.id}
-                  onPress={() => m.toggle(it.id)} style={({ pressed }) => ({ minHeight: phone ? row.minHeight.phone : componentAppearance.identity.headerTarget, paddingVertical: phone ? row.paddingY : space.s, gap: row.gap, flexDirection: 'row', alignItems: 'center', opacity: pressed ? componentAppearance.iconButton.pressedOpacity : 1, ...(open && split ? { backgroundColor: c.rail } : {}) })}>
+                  onPress={() => m.toggle(it.id)} style={({ pressed }) => ({ minHeight: phone ? row.minHeight.phone : componentAppearance.identity.headerTarget, paddingVertical: phone ? row.paddingY : space.s, gap: row.gap, flexDirection: 'row', alignItems: 'center', opacity: pressed ? componentAppearance.iconButton.pressedOpacity : 1, ...(open && split ? { backgroundColor: c.rail, borderRadius: radius.nav, marginHorizontal: -space.s, paddingHorizontal: space.s } : {}) })}>
                   <Txt role="body" content="user" style={{ flex: 1 }}>{memoryLine(it)}</Txt>
                   {it.id ? <Icon name={open && !split ? 'chevronDown' : 'chevronRight'} size={16} color={c.inkSoft} /> : null}
                 </Pressable>

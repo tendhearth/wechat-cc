@@ -36,14 +36,14 @@
 
 窄的时候和手机一样：点一条，在原地展开。
 
-- 画面在 `apps/app/src/ui/MemoryScreen.tsx`，App 的 `app/memory.tsx` 只剩外壳（返回、连接提示、待办页签）。
+- 共用的画面在 `apps/app/src/ui/MemoryFacts.tsx`，数据和动作在 `state/useMemoryFacts.ts`。App 的 `app/memory.tsx` 只剩外壳（返回、连接提示、待办页签），桌面的外壳是 `desktop/MemoryPage.tsx`。
 - 桌面多一个「查找」。手机这一版不加。
 - 待办不进桌面的这一页：桌面有自己的「待办」页，一样东西只有一个家。
 
 ## 换过去的办法
 
 - 桌面记忆页顶上一行：新页上是「用原来的页面」，原来的页面上是「试试新的记忆页」。选了哪个就记在这台电脑上，**缺省是原来的页面**。
-- 只有原来的页面有的：话题、记忆库（原始文件、项目地图、更新画像、观察）。新页最下面一行「更多记忆工具」回到原来的页面。
+- 只有原来的页面有的：话题、记忆库（原始文件、项目地图、更新画像、观察）。新页最下面一行回到原来的页面；从别处点开话题时也自动回去，不改选择。
 - 主人说新的更好之后：缺省改成新的，再决定话题和记忆库放哪，最后删旧的。
 
 ## 数据
@@ -55,8 +55,11 @@
 
 ## 打包
 
-`apps/desktop/shared-ui/build.ts` 用 Bun 把入口打成一个文件，放进 `apps/desktop/src/generated/`，和 `mobile-page.generated.json` 一样进仓库，由测试核对没过期。只在打开新页时才加载，旧页一个字节都不多。
-不带 expo 的原生模块；守卫查打包结果里没有它们。
+`bun run build:desktop-ui`(`apps/app/scripts/build-desktop-ui.ts`)用 Bun 把 `apps/app/src/desktop/shared-ui.tsx` 打成一个约 470 KB 的文件，放进 `apps/desktop/src/generated/shared-ui.js`，进仓库。只在打开新页时才加载。
+
+- 画在 shadow root 里：桌面的全局样式改不到它，它的样式也漏不出去。
+- 引到手机专有的模块(expo、react-native-*)时打包当场失败。
+- `scripts/desktop-ui.guard.test.ts` 查没过期、没有内联求值、大小上限；`apps/desktop/src/generated-shared-ui.test.js` 把打好的包真的开起来用一遍(打包器悄悄丢掉过整个 React，包照样打得出来)；`playwright/shared-memory.spec.ts` 在真浏览器里带着桌面的 CSP 走全程。
 
 ## 不做
 

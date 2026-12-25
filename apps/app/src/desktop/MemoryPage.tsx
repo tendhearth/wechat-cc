@@ -43,21 +43,21 @@ export function MemoryPage({ portrait, onOldPage }: { portrait(): Promise<string
     </Pressable>
   )
   return (
-    <View testID="memory-page" onLayout={e => setWidth(e.nativeEvent.layout.width)} style={{ flex: 1, flexDirection: 'row', backgroundColor: c.paper }}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ width: '100%', maxWidth: LIST_MAX + space.xl * 2, paddingHorizontal: space.xl, paddingBottom: space.xxl, gap: space.l }}>
+    <View testID="memory-page" onLayout={e => setWidth(e.nativeEvent.layout.width)} style={{ flex: 1, flexDirection: 'row' }}>
+      <ScrollView style={split ? { flexGrow: 0, flexShrink: 1, flexBasis: LIST_MAX + space.xl * 2 } : { flex: 1 }} contentContainerStyle={{ width: '100%', maxWidth: LIST_MAX + space.xl * 2, paddingHorizontal: space.xl, paddingBottom: space.xxl, gap: space.l }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.m }}>
           <Txt role="title" accessibilityRole="header" style={{ flex: 1 }}>{st(lang, 'memory')}</Txt>
           {link('memory-old-page', zh ? '用原来的页面' : 'Use the earlier page', onOldPage)}
         </View>
         {v && v.sections.length ? <TextField testID="memory-search" variant="search" role="small" value={query} onChangeText={setQuery} accessibilityLabel={zh ? '查找记忆' : 'Search memory'} placeholder={zh ? '查找记忆' : 'Search memory'}
-          style={{ minHeight: componentAppearance.textField.search.minHeight.desktop }} /> : null}
+          style={{ minHeight: componentAppearance.textField.search.minHeight.desktop, backgroundColor: 'transparent' }} /> : null}
         <MemoryFacts m={m} surface="desktop" split={split} query={query} unavailable={unavailableLine(m.memory.error, zh)}
           portrait={svg.data ? <Image accessibilityLabel={t(lang, 'portrait.caption')} source={{ uri: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.data)}` }} style={{ width: PORTRAIT_SIZE, height: PORTRAIT_SIZE }} resizeMode="contain" /> : null} />
         {m.memory.error ? link('memory-retry', zh ? '再读一次' : 'Try again', () => void m.revalidate()) : null}
         {link('memory-more-tools', zh ? '话题、原始文件和更新画像在原来的页面 ›' : 'Topics, raw files and profile updates are on the earlier page ›', onOldPage)}
       </ScrollView>
       {split && (selected || m.note) ? (
-        <ScrollView testID="memory-side" style={{ flexGrow: 0, flexShrink: 0, width: DETAIL_WIDTH, borderLeftWidth: 1, borderLeftColor: c.hair }} contentContainerStyle={{ paddingHorizontal: space.xl, paddingVertical: space.s, gap: space.l }}>
+        <ScrollView testID="memory-side" style={{ flexGrow: 1, flexShrink: 0, flexBasis: DETAIL_WIDTH, borderLeftWidth: 1, borderLeftColor: c.hair }} contentContainerStyle={{ maxWidth: LIST_MAX, paddingHorizontal: space.xl, paddingVertical: space.s, gap: space.l }}>
           {selected ? <MemoryDetail m={m} item={selected} section={section!.name} /> : null}
           {m.note ? <Txt testID="memory-note" role="meta" tone="inkSoft" accessibilityLiveRegion="polite">{m.note}</Txt> : null}
         </ScrollView>

@@ -61,6 +61,14 @@
 - 错误码在 `src/net/errors.ts` 映射成 `BackendCode`,再走 i18n(`src/i18n/zh-Hans.ts` + `en.ts` 两份都要加)。
 - 页面在 `src/app/`(expo-router),纯展示逻辑放进 `src/view/*.ts` 并配测试。真机 / 模拟器验收见 [`apps/app/README.md`](../../apps/app/README.md) 的 Maestro 一节(`.maestro/*.yaml`)。
 
+### 桌面用手机的画面(试用中)
+
+记忆页有一份是 App 的画面直接跑在桌面里([设计稿](../superpowers/specs/2026-12-25-one-interface-memory-first-design.md))。
+
+- 共用的画面在 `apps/app/src/ui/`,只许 `react-native` 的基本件和 `state/backend-context`,不许引 expo 或 `BackendProvider`(它带手机原生模块);桌面的外壳在 `apps/app/src/desktop/`。
+- 改了共用的画面就跑 `bun run build:desktop-ui`,生成物 `apps/desktop/src/generated/shared-ui.js` 进仓库;忘了跑,`scripts/desktop-ui.guard.test.ts` 会红。
+- 取数在 `apps/desktop/src/modules/shared-memory.js`,照桌面的规矩走 `v1(...)`。
+
 ### 手机网页(`apps/mobile/src/`)
 
 - 源码改完 `bun run build:mobile`,生成物进仓库。Bun 的 `String.raw` 里写中文要小心转义,行首括号注意 ASI(都踩过)。
