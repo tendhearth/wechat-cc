@@ -127,7 +127,8 @@ function lastLog(root: string): { at: string; ops: AppliedOp[] } | null {
   try { return JSON.parse(lines[lines.length - 1]!) as { at: string; ops: AppliedOp[] } } catch { return null }
 }
 
-const AGENDA_EVAL_TIMEOUT_MS = 60_000
+/** 思考型评估模型一道长题要想一两分钟(2026-12-24 真网关:54–112 秒);流停住(120 秒掐断)后还要留出换模型再答的时间。 */
+const AGENDA_EVAL_TIMEOUT_MS = 5 * 60_000
 
 /** 「记忆整理」那件事的一轮(M5b):真动了手的才记 —— 写进去了 / 失败了 / 主人改过不敢写 / 网络没保护。 */
 const ACT_SKIPS_THAT_RAN = new Set(['owner_edited', 'network_unprotected'])

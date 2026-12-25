@@ -20,6 +20,7 @@ import {
 } from '../../../ports/agent-provider'
 import { isAuthErrorCode, withProviderCode } from '../../../lib/provider-error-code'
 import { isNetworkUnprotectedError } from '../../../lib/network-gate'
+import { isStalledStreamError } from '../../../lib/timeout-fetch'
 import { openaiErrorCode, openaiErrorMessage } from './openai-error-code'
 import { EvalOutputExhaustedError, systemMessage, userMessage, type APIModel, type ChatMessage, type ToolSpec } from './api-model'
 import { builtinTools, type BuiltinTool } from './openai-tools'
@@ -49,6 +50,8 @@ export interface OpenAiAgentProviderOptions {
   evalModel?: () => string | undefined
   /** 评估未单独配置或预算耗尽时回退的主模型；可现取，避免热切换后回到启动时旧模型。 */
   evalFallbackModel?: () => string | undefined
+  /** 换默认模型重发之前再核一次网络守护(前一次可能想了几分钟;流停住也可能就是 VPN 断了);抛出 ⇒ 不重发。 */
+  beforeEvalFallback?: (model: string | undefined) => Promise<void>
   cwd?: string
   maxSteps?: number
   log?: (tag: string, line: string) => void
@@ -252,6 +255,8 @@ export function createOpenAiAgentProvider(opts: OpenAiAgentProviderOptions): Age
   /**
    * 单独设的评估模型把输出预算全花在思考上、一个字没答(EvalOutputExhaustedError)⇒ 换默认模型再答这一次。
    * 2026-10-30 起真机:openaiEvalModel=DeepSeek,记忆整理的提示一长它就想满 4000 token,连败五晚。
+   * 2026-12-24 上限提到 16000(api-model.ts),想满的少了;还想满的照旧走这里。
+   * 想得久了更容易碰上网关中途不出字(同日实测:停 82 秒又接上一次、超过 120 秒被掐一次)⇒ 流停住也换默认模型再答一次。
    * 只换一次、只在设了别的评估模型时换(同一个模型重试只会再想满一次);同一网关同一 base URL,网络闸门判定不变。
    */
   async function evalWithFallback(prompt: string, source: string, options?: CheapEvalOptions): Promise<string> {
@@ -260,8 +265,10 @@ export function createOpenAiAgentProvider(opts: OpenAiAgentProviderOptions): Age
     try {
       return await runEval(opts.makeChatModel(chosen), prompt, log, source, options)
     } catch (err) {
-      if (options?.signal?.aborted || options?.singleAttempt || !(err instanceof EvalOutputExhaustedError) || chosen === undefined || chosen === (fallback ?? opts.endpoint?.model)) throw err
-      log('EVAL_FALLBACK', `${source}: ${err.message} — retrying once with the default model`)
+      if (options?.signal?.aborted || options?.singleAttempt || !(err instanceof EvalOutputExhaustedError || isStalledStreamError(err)) || chosen === undefined || chosen === (fallback ?? opts.endpoint?.model)) throw err
+      await opts.beforeEvalFallback?.(fallback)
+      options?.signal?.throwIfAborted()
+      log('EVAL_FALLBACK', `${source}: ${err instanceof Error ? err.message : String(err)} — retrying once with the default model`)
       return runEval(opts.makeChatModel(fallback), prompt, log, source, options)
     }
   }

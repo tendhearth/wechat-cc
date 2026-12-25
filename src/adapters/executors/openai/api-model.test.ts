@@ -3,7 +3,7 @@ import {MockLanguageModelV2} from 'ai/test'
 import {simulateReadableStream,type LanguageModel} from 'ai'
 import {createServer} from 'node:http'
 import {once} from 'node:events'
-import {createApiModel,userMessage,toolResultMessage,DEFAULT_EVAL_MAX_OUTPUT_TOKENS,EvalOutputExhaustedError,type ChatMessage,type ToolSpec} from './api-model'
+import {createApiModel,userMessage,toolResultMessage,DEFAULT_EVAL_MAX_OUTPUT_TOKENS,SMALL_EVAL_MAX_OUTPUT_TOKENS,EvalOutputExhaustedError,type ChatMessage,type ToolSpec} from './api-model'
 
 const user=(text:string):ChatMessage=>({role:'user',content:text})
 const streamModel=(chunks:unknown[],capture?:Record<string,unknown>)=>new MockLanguageModelV2({
@@ -170,6 +170,32 @@ describe('APIModel —— 对话用的选项与一次性评估',()=>{
     expect(capture.maxOutputTokens).toBe(DEFAULT_EVAL_MAX_OUTPUT_TOKENS)
     await api(textModel(['ok'],capture),{evalMaxOutputTokens:123}).generate([user('hi')])
     expect(capture.maxOutputTokens).toBe(123)
+  })
+
+  // 2026-12-24:上限从 4000 提到 16000。端点不收那么大的,这一次退回小的。
+  const picky=(limit:number,sent:number[],status=400)=>new MockLanguageModelV2({doStream:async o=>{
+    sent.push(o.maxOutputTokens!)
+    if(o.maxOutputTokens!>limit)throw Object.assign(new Error('max_tokens is too large'),{statusCode:status})
+    return{stream:simulateReadableStream({chunks:[{type:'text-start',id:'1'},{type:'text-delta',id:'1',delta:'答'},{type:'text-end',id:'1'},{type:'finish',finishReason:'stop',usage:{inputTokens:1,outputTokens:1,totalTokens:2}}] as never[]})}
+  }})
+  it('generate():端点嫌上限大 ⇒ 退回小的答出来,重发前再核守护;不记住(一次素材太长也会 400,记住了就一直用小的)',async()=>{
+    const sent:number[]=[],beforeRetry=vi.fn(async()=>{}),small=picky(SMALL_EVAL_MAX_OUTPUT_TOKENS,sent)
+    expect(await api(small,{model:'small-cap',beforeRetry}).generate([user('x')])).toBe('答')
+    expect(sent).toEqual([DEFAULT_EVAL_MAX_OUTPUT_TOKENS,SMALL_EVAL_MAX_OUTPUT_TOKENS])
+    expect(beforeRetry).toHaveBeenCalledTimes(1)
+    await api(small,{model:'small-cap'}).generate([user('x')])
+    expect(sent.slice(2)).toEqual([DEFAULT_EVAL_MAX_OUTPUT_TOKENS,SMALL_EVAL_MAX_OUTPUT_TOKENS])
+  })
+  it('generate():别的原因的 400 只多试一次就照实抛;401 不走这条;只许发一次的一开始就用小的',async()=>{
+    const sent:number[]=[]
+    await expect(api(picky(0,sent),{model:'bad-prompt'}).generate([user('x')])).rejects.toThrow('too large')
+    expect(sent).toEqual([DEFAULT_EVAL_MAX_OUTPUT_TOKENS,SMALL_EVAL_MAX_OUTPUT_TOKENS])
+    sent.length=0
+    await expect(api(picky(0,sent,401),{model:'no-key',maxRetries:0}).generate([user('x')])).rejects.toThrow()
+    expect(sent).toEqual([DEFAULT_EVAL_MAX_OUTPUT_TOKENS])
+    sent.length=0
+    await expect(api(picky(0,sent),{model:'once'}).generate([user('x')],undefined,false)).rejects.toThrow()
+    expect(sent).toEqual([SMALL_EVAL_MAX_OUTPUT_TOKENS])
   })
 
   // 2026-10-30 → 11-03 真机:网关上的 DeepSeek 把 4000 个输出 token 全花在 reasoning_content 上,
