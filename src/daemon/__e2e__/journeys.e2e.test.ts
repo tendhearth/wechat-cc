@@ -234,7 +234,7 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
       expect(guest.outside).toEqual([])
       await page.getByRole('button', { name: '返回' }).click()
       await page.locator('#viewer').waitFor({ state: 'hidden' })
-      // 手机的返回键关的是这一层,不是整页。
+      // 刚返回就点下一份,这一下不能丢;手机的返回键关的是这一层,不是整页。
       await page.getByRole('button', { name: /说明\.md/ }).click()
       await page.locator('#viewer pre', { hasText: '文件在 NOTE.md' }).waitFor()
       await page.goBack()

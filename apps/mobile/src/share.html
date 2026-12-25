@@ -216,7 +216,7 @@ footer{margin-top:40px;color:var(--soft);font-size:13px;line-height:1.7}
   // 站内 # 链接在 srcdoc 里会当成外层地址,由插进去的那段脚本接住;别的链接一律不跳。
   var PAGE_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; webrtc 'block'"
   var PAGE_HEAD = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + PAGE_CSP + '"><scr' + 'ipt>document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href]");if(!a||e.defaultPrevented)return;e.preventDefault();var h=a.getAttribute("href");if(h.charAt(0)!=="#")return;var t=null;try{t=document.getElementById(decodeURIComponent(h.slice(1)))}catch(x){}if(t)t.scrollIntoView();else location.hash=h})</scr' + 'ipt>'
-  var viewing = 0, viewUrl = null, viewRef = "", pushed = false, leaving = null
+  var viewing = 0, viewUrl = null, viewRef = "", pushed = false, leaving = null, queued = null
   function hideViewer() {
     if ($("viewer").hidden) return
     viewing++; $("viewer").hidden = true; $("viewer-body").textContent = ""; $("viewer-note").textContent = ""; document.body.style.overflow = ""; document.querySelector("main").inert = false
@@ -224,8 +224,8 @@ footer{margin-top:40px;color:var(--soft);font-size:13px;line-height:1.7}
     var from = document.querySelector('#files [data-ref="' + viewRef + '"]')
     if (from) from.focus()
   }
-  // history.back() 是过一会儿才生效的:这段时间不开新的,免得晚到的那一下把新开的那份关掉。
-  function left() { clearTimeout(leaving); leaving = null }
+  // history.back() 是过一会儿才生效的:这段时间点的那一份先记着,等它过去再开;马上开的话,晚到的那一下会把新开的关掉。
+  function left() { clearTimeout(leaving); leaving = null; var f = queued; queued = null; if (f) openFile(f) }
   function closeViewer() { hideViewer(); if (pushed) { pushed = false; leaving = setTimeout(left, 600); history.back() } }
   // 手机上的返回键(手势)关掉这一层,而不是离开整个页面。
   window.addEventListener("popstate", function () { if (leaving) { left(); return } pushed = false; hideViewer() })
@@ -265,7 +265,8 @@ footer{margin-top:40px;color:var(--soft);font-size:13px;line-height:1.7}
     })
   }
   openFile = function (f) {
-    if (closed || leaving || !$("viewer").hidden) return
+    if (leaving) { queued = f; return }
+    if (closed || !$("viewer").hidden) return
     var turn = ++viewing
     viewRef = f.ref; $("viewer-name").textContent = f.name; $("viewer-note").textContent = "正在打开…"
     $("viewer").hidden = false; document.body.style.overflow = "hidden"; document.querySelector("main").inert = true; $("viewer-close").focus()
