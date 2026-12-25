@@ -121,7 +121,6 @@ export interface InternalApiDeps {
   /** 「一件事」读写面(routes-matters);与工作台一样晚绑定。 */
   roster?: import('../../ports/roster').RosterReader
   places?: import('../../ports/places').PlacesReader
-  standingGoalsForDevice?(deviceId: string): boolean
   matters?: import('../../app/matters/service').MattersService
   /** 「CC 的连接」(spec 2026-10-01);main.ts 在 pipeline 接好后 setConnections。 */
   connections?: () => import('../connections').ConnectionsSnapshot

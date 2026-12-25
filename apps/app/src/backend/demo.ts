@@ -1,4 +1,3 @@
-import { demoGoals } from './demo-goals'
 import { demoNotebook } from './demo-notebook'
 import { checkupEstimateSummary, permissionDisplay, permissionWaitingTitle, replyAttributionFields, type ReplyAttribution } from '@wechat-cc/protocol'
 import { demoTopics } from './demo-topics'
@@ -29,7 +28,6 @@ export const DEMO_CHAT_REPLY_MS = 5000
 
 export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof setTimeout; lang?: Lang; chatFixture?: 'reply-speaker' } = {}): Backend & { reset(): void } {
   const now = opts.now ?? (() => Date.now())
-  const goalFixture = demoGoals(now)
   const notebook = demoNotebook(now, () => lastLang)
   const topicOpened = new Map<string, string>()
   const topicTitles = new Map<string,string>(), topicDeleted = new Set<string>(), topicMerged = new Map<string,string>()
@@ -307,8 +305,6 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
 
   return {
     mode: 'demo',
-    goals: goalFixture.backend,
-    seedGoalsFixture: goalFixture.seed,
     connection: () => ({ ...conn, lastSyncedAt: now() }),
     onConnection: cb => { cb({ ...conn, lastSyncedAt: now() }); return () => {} },
     subscribe(topic, cb) {
@@ -350,7 +346,7 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
         place('trip', [IDS.trip], {}),
         place('notes', [IDS.report, IDS.notes], { status: 'done', moving: false, unseen: true, alsoChanged: 1, updatedAt: now() - 2 * HOUR }),
       ]
-      return { version: 'demo-places:1', places, ...(goalFixture.enabled() ? {standingGoals:true as const} : {}) }
+      return { version: 'demo-places:1', places }
     },
     async placeSeen() {},
     async placeAnswer() {},
@@ -888,6 +884,6 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
     },
     setActive() {},
     dispose() {},
-    reset() { goalFixture.reset(); notebook.reset(); seedCheckup(); topicTitles.clear();topicDeleted.clear();topicMerged.clear();topicWrong=false;topicOpened.clear(); topicReceipts.clear(); topicRevision = 0; epoch++; seq = 0; cli = seedCli(); createdBy = new Map(); saidBy = new Map(); adopted = new Map(); handedBy = new Map(); jobPaused = new Map(); jobRemoved = new Set(); todoSet = new Map(); deviceLabel = ''; rewound = false; reviewMarks.clear(); reviewComments.clear(); seed(); publish([...order]) },
+    reset() { notebook.reset(); seedCheckup(); topicTitles.clear();topicDeleted.clear();topicMerged.clear();topicWrong=false;topicOpened.clear(); topicReceipts.clear(); topicRevision = 0; epoch++; seq = 0; cli = seedCli(); createdBy = new Map(); saidBy = new Map(); adopted = new Map(); handedBy = new Map(); jobPaused = new Map(); jobRemoved = new Set(); todoSet = new Map(); deviceLabel = ''; rewound = false; reviewMarks.clear(); reviewComments.clear(); seed(); publish([...order]) },
   }
 }
