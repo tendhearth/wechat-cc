@@ -667,7 +667,8 @@ describe('schema lookup tables', () => {
     // +1:小岛订的终端会话主题(GET query,2026-12-14);+1:「这是我用的电脑」开关(POST /v1/hands/own)。
     // +1:回答地方那一行上的问题(POST /v1/places/answer,2026-12-21)。 话题拆开 / 挪文件夹两条。
     // 交给 CC 一个目标那七条随功能删掉(2026-12-25)。
-    expect(Object.keys(REQUEST_SCHEMAS).length).toBe(88)
+    // +1:记忆逐条纠错(POST /v1/memory/correct,2026-12-25 起桌面也用)。
+    expect(Object.keys(REQUEST_SCHEMAS).length).toBe(89)
   })
   it('RESPONSE_SCHEMAS has one entry per route', () => {
     // F1(架构终态):每一条 /v1 路由都有响应契约 —— 257 条(P3f 补齐手机专用与文件块的 29 条契约;G6 加了收回的话两条,S5 加了 presence 主题一条,P3e-1 / P3e-2 加了 /v1/matter/* 八条 + 七条),与路由表里 /v1 的条数相同。

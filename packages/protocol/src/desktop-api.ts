@@ -29,6 +29,7 @@ import { WIRE_ROUTE_ALIASES } from './wire-compat'
 import {
   PHONE_API_SCHEMAS, PhoneErrorResponse, CliActivityPage, CliPendingPermission, Attachment, CliSessionRow, Connections, EntryModelCatalog, EntryOptions, EntryReceipt, EntryResult, MATTER_ORIGINS, Matter, MatterArtifactChunk, MatterDetail, MatterEvent, MatterPermission, PermissionScript, PermissionScriptChunk,
   MatterAgent,MatterNote,MatterHandoffResult, MatterSayResult, NativeSessionPage, NativeSessionRow, OverseerToday, PhoneChangesTurn, PhoneWorktreeResult, WorkbenchExecutorCapabilities,
+  MemorySuccess,
 } from './api'
 
 // ── GET /v1/health ───────────────────────────────────────────────────────────
@@ -205,6 +206,8 @@ export const MemoryWriteResponse = z.union([
 const EditableMemoryPath = z.enum(['_overview.md', 'memory.md', 'owner.md'])
 export const MemoryViewRequest = z.object({ path: EditableMemoryPath })
 /** 收回的话里「恢复」一条(架构终态 G6,主人 10-26 第 3 条)。key = 那一条的编号(`c:…`)。 */
+/** 逐条纠错:正文恰好 id + verdict,多一个键就拒(手机的老规矩)。 */
+export const MemoryCorrectRequest = z.strictObject({ id: z.string().regex(/^[a-f0-9]{2,32}$/), verdict: z.enum(['wrong', 'outdated', 'delete']) })
 export const MemoryRestoreRequest = z.object({ key: z.string().regex(/^c:[^\s]{1,80}$/) })
 export const MemoryEditRequest = z.object({
   path: EditableMemoryPath,
@@ -2476,6 +2479,7 @@ export const REQUEST_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/memory/view': MemoryViewRequest,
   'POST /v1/memory/edit': MemoryEditRequest,
   'POST /v1/memory/retractions/restore': MemoryRestoreRequest,
+  'POST /v1/memory/correct': MemoryCorrectRequest,
 
   // projects
   'POST /v1/projects/switch': ProjectsSwitchRequest,
@@ -2782,6 +2786,8 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/memory/profile/generate': OwnerMemProfileGenerateResponse,
   'POST /v1/memory/view': OwnerMemViewResponse,
   'POST /v1/memory/edit': OwnerMemEditResponse,
+  'GET /v1/memory/curated': MemorySuccess,
+  'POST /v1/memory/correct': z.object({ ok: z.literal(true) }),
   'GET /v1/memory/retractions': OwnerMemRetractionsResponse,
   'POST /v1/memory/retractions/restore': OwnerMemRestoreResponse,
   'POST /v1/memory/portrait/generate': OwnerMemPortraitGenerateResponse,

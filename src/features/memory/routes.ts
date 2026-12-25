@@ -17,7 +17,7 @@ import { workbenchErrorHttp } from '@wechat-cc/protocol'
 import { safeSvg } from '../../lib/svg-sanitize'
 import { readJsonFile } from '../../lib/read-json-file'
 import type { MemoryLlmOps } from './llm-ops'
-import type { MemoryNightlyRuntime } from './nightly-runtime'
+import type { MemoryNightlyRuntime, MemoryVerdict } from './nightly-runtime'
 
 /**
  * 这几条要的东西。LLM 记忆操作要 bootstrap 的执行者登记、每晚整理要 wired 里 CC 开口那道门 —— 都比路由挂上来晚,
@@ -29,7 +29,7 @@ export const RESTORE_NOTE = '已经放回记忆里了。当初随这条一起从
 export interface MemoryRoutesDeps {
   stateDir: string
   memoryLlm: () => MemoryLlmOps | null
-  memoryNightly: () => Pick<MemoryNightlyRuntime, 'runNow' | 'view' | 'edit' | 'retractions' | 'restore'> | null
+  memoryNightly: () => Pick<MemoryNightlyRuntime, 'runNow' | 'view' | 'edit' | 'retractions' | 'restore' | 'curatedView' | 'correct'> | null
   /** 请求里没写 chat_id ⇒ access.json 里唯一的 admin。 */
   resolveAdminChatId?: () => string | null
 }
@@ -81,6 +81,22 @@ export function memoryRoutes(deps: MemoryRoutesDeps): RouteTable {
       if (!nightly) return { status: 503, body: { error: 'memory_nightly_not_wired' } }
       try { return { status: 200, body: await nightly.edit(body as MemoryEditRequestT) } }
       catch (err) { return noOwner(err) }
+    },
+    // 「CC 记得你」(2026-09-25 / 2026-10-06):整理好的那份 + 逐条纠错。手机、桌面同一个处理器(2026-12-25 起;之前只在手机面板那一口)。
+    'GET /v1/memory/curated': async () => {
+      const nightly = deps.memoryNightly()
+      if (!nightly) return { status: 503, body: { ok: false, error: 'memory_not_wired' } }
+      try { return { status: 200, body: { ok: true, ...nightly.curatedView() } } } catch { return { status: 500, body: { ok: false, error: 'unavailable' } } }
+    },
+    // id 是 memory.md 每条尾注里的那串 hex;正文的形状由 schema 预校验。
+    'POST /v1/memory/correct': async (_q, body) => {
+      const nightly = deps.memoryNightly()
+      if (!nightly) return { status: 503, body: { ok: false, error: 'memory_not_wired' } }
+      const { id, verdict } = body as { id: string; verdict: MemoryVerdict }
+      try { await nightly.correct(id, verdict); return { status: 200, body: { ok: true } } } catch (e) {
+        const m = e instanceof Error ? e.message : ''
+        return m === 'memory_entry_not_found' || m === 'memory_not_found' ? { status: 404, body: { ok: false, error: 'not_found' } } : { status: 500, body: { ok: false, error: 'unavailable' } }
+      }
     },
     // 收回的话(架构终态 G6,主人 10-26 第 2 / 3 条):记忆页上 corrections.md 换成这张列表,每条能恢复。
     'GET /v1/memory/retractions': async () => {

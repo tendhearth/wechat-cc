@@ -32,6 +32,7 @@ describe('token-registry', () => {
     expect(opInfo?.routeAllow).toEqual(new Set([
       'GET /v1/permissions/pending', 'GET /v1/roster', 'GET /v1/places', 'GET /v1/terminal/search', 'GET /v1/subscribe/terminal', 'GET /v1/settings/recap', 'POST /v1/settings/recap', 'POST /v1/labs', 'GET /v1/places/map', 'POST /v1/places/map/pin', 'POST /v1/places/map/outline', 'POST /v1/places/move', 'POST /v1/places/hide', 'POST /v1/places/seen', 'POST /v1/places/answer',
       'GET /v1/calendar/status', 'POST /v1/calendar/enabled',
+      'GET /v1/memory/curated', 'POST /v1/memory/correct',
       'GET /v1/permissions', 'POST /v1/permissions/request',
       'GET /v1/account/phone-joins', 'POST /v1/account/phone-joins/resolve',
       'GET /v1/account', 'POST /v1/account/login', 'POST /v1/account/login/cancel', 'POST /v1/account/join', 'POST /v1/account/logout',

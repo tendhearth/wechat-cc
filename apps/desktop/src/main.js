@@ -94,6 +94,7 @@ import { isCurrentWorkbenchPane } from "./modules/workbench-navigation.js"
 import { createWorkbenchAttentionPoller } from "./modules/workbench-attention.js"
 import { createTerminalWaitingPoller } from "./modules/terminal-waiting.js"
 import { installExternalLinks } from "./modules/external-links.js"
+import { createSharedMemory } from "./modules/shared-memory.js"
 
 const state = {
   setup: /** @type {SetupQrJson | null} */ (null),
@@ -115,6 +116,8 @@ const state = {
 }
 /** @type {ReturnType<typeof mountMemoryTopics>|null} */
 let memoryTopics=null
+/** 新的记忆页(和手机同一套画面);第一次打开「记忆」时建。 @type {ReturnType<typeof createSharedMemory>|null} */
+let sharedMemory=null
 /** @type {ReturnType<typeof createRosterDock>|null} */
 let rosterDock=null
 /** @type {ReturnType<typeof mountThingThread>|undefined} */ let thingThread
@@ -982,6 +985,30 @@ function reflectWorkbenchSearchRole() {
   else layer.setAttribute('aria-modal', 'true')
 }
 
+/** 原来的记忆页自己那几条读取。 */
+function loadOldMemoryPane() {
+  loadMemoryPane(deps).catch(err => {
+    console.error("memory load failed", err)
+    const mr = document.getElementById("memory-rendered")
+    // 错误信息可能带 CLI 的 stderr(文件名、联系人名):按纯文本放,不进 innerHTML
+    if (mr) {
+      const p = document.createElement("p")
+      p.className = "empty-state"
+      p.textContent = `加载失败：${formatInvokeError(err)}`
+      mr.replaceChildren(p)
+    }
+  })
+  loadMemoryTopZone(deps).catch(err => console.error("memory top zone failed", err))
+}
+
+/** 主人选了新的记忆页 ⇒ 打开它、回 true(原来那页这次不用读)。 */
+function openSharedMemory() {
+  const pane = /** @type {HTMLElement|null} */ (document.querySelector('.dash-main > .dash-pane[data-pane="memory"]'))
+  if (!pane) return false
+  sharedMemory ??= createSharedMemory({ pane, call: invokeWorkbenchApi, callApi: invokeApi, loadOld: loadOldMemoryPane })
+  return sharedMemory.open()
+}
+
 /** @param {string} name @param {string} [notebookDay] */
 function switchPane(name, notebookDay) {
   dismissDecisionToast()
@@ -1063,20 +1090,7 @@ function switchPane(name, notebookDay) {
   } else {
     stopLogsAutoRefresh()
   }
-  if (name === "memory") {
-    loadMemoryPane(deps).catch(err => {
-      console.error("memory load failed", err)
-      const mr = document.getElementById("memory-rendered")
-      // 错误信息可能带 CLI 的 stderr(文件名、联系人名):按纯文本放,不进 innerHTML
-      if (mr) {
-        const p = document.createElement("p")
-        p.className = "empty-state"
-        p.textContent = `加载失败：${formatInvokeError(err)}`
-        mr.replaceChildren(p)
-      }
-    })
-    loadMemoryTopZone(deps).catch(err => console.error("memory top zone failed", err))
-  }
+  if (name === "memory" && !openSharedMemory()) loadOldMemoryPane()
   if (name === "recollections") void loadLifeCategory(lifeCategory)
   else lifeArchive?.cancel()
   if (name === "atelier") void loadAtelierGallery({ invokeApi })
@@ -2541,7 +2555,7 @@ async function boot() {
       },
       onOpen:({kind,id,requestId,recapPlaceKey})=>openDeskDetail({kind,id},requestId,recapPlaceKey),
       // 话题详情挂在「记忆」那一页(#memory-topics)。
-      onOpenTopic:id=>{if(document.body.dataset.pane!=='memory')navigateDeskPane('memory');void memoryTopics?.open(id)},
+      onOpenTopic:id=>{if(document.body.dataset.pane!=='memory')navigateDeskPane('memory');sharedMemory?.showOldForTopic();void memoryTopics?.open(id)},
       // 左栏和收起按钮共用 CC 的等待计数。
       onPlaces:places=>{
         updateConversationPlaces(places)

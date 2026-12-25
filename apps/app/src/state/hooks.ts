@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { Connection } from '../backend/types'
 import type { Lang } from '../i18n'
-import { useBackendCtx } from './BackendProvider'
+import { useBackendCtx } from './backend-context'
 import { isFresh, type Query, type QueryState } from './store'
 
 type TopicName = Parameters<ReturnType<typeof useBackendCtx>['backend']['subscribe']>[0]

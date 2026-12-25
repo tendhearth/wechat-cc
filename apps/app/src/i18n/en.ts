@@ -1,4 +1,4 @@
-import { HOME_GROUP_WORDS, STATUS_WORDS } from '@wechat-cc/protocol'
+import { HOME_GROUP_WORDS, STATUS_WORDS } from '@wechat-cc/protocol/status-table' // 只取字面表,不带整个协议包
 const en = {
   'minimal.more': 'More',
   'minimal.history': 'Done recently',
@@ -855,6 +855,7 @@ const en = {
   'todos.unavailable': "Can't read your to-dos right now.",
   'todos.stale': 'Your to-dos may not be up to date.',
   'portrait.caption': 'CC’s drawing of you',
+  'memory.noMatch': 'Nothing remembered matches that.',
   'memory.hint': 'Tap anything that is wrong, or just tell me.',
   'memory.retractions.title': 'Taken back',
   'memory.retractions.hint': 'Things you said were wrong, outdated or not worth keeping. Tap Restore to put one back.',

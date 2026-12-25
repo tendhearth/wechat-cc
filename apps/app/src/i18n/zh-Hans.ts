@@ -1,4 +1,4 @@
-import { HOME_GROUP_WORDS, STATUS_WORDS } from '@wechat-cc/protocol'
+import { HOME_GROUP_WORDS, STATUS_WORDS } from '@wechat-cc/protocol/status-table' // 只取字面表,不带整个协议包
 import type en from './en'
 
 const zh: Record<keyof typeof en, string> = {
@@ -856,6 +856,7 @@ const zh: Record<keyof typeof en, string> = {
   'todos.unavailable': '暂时读不到待办。',
   'todos.stale': '待办可能不是最新的。',
   'portrait.caption': 'CC 画的你',
+  'memory.noMatch': '没有匹配的记忆。',
   'memory.hint': '哪条不对，点它告诉我；也可以直接跟我说。',
   'memory.retractions.title': '收回的话',
   'memory.retractions.hint': '你说过不对、过时或不用记的话。点「恢复」把它放回记忆里。',

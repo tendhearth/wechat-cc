@@ -1,6 +1,6 @@
 import { clearReferences } from './conversation-references'
 import { appBuild } from '../net/build'
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { AppState } from 'react-native'
 import type { Backend } from '../backend/types'
 import type { Lang } from '../i18n'
@@ -8,15 +8,15 @@ import type { PairingRecord } from '../net/pairing'
 import { rnSocket } from '../net/rn-connect'
 import { clearDrafts, pairingScopeKey, setPairingScope } from './drafts'
 import { makeStore, type Store } from './store'
+import { BackendCtx, type BackendContext } from './backend-context'
 import { backendFor, watchConnection, watchLaunch } from './wiring'
 import { matterInputState } from './matter-inputs'
 
-type Ctx = { inputScope: string | null; backend: Backend; store: Store; resetDemo(): void; boundPairing: PairingRecord | null; boundEpoch: number; isCurrent?(epoch: number): boolean }
-const BackendCtx = createContext<Ctx | null>(null)
+export { useBackendCtx } from './backend-context'
 
 /** Offline review only: no pairing scope changes, input journal, storage, or live wiring. */
 export function OfflineReviewProvider({ children, backend, lang }: { children: ReactNode; backend: Backend; lang: Lang }) {
-  const value = useMemo<Ctx>(() => ({ inputScope: null, backend, store: makeStore(backend, { lang }), boundPairing: null, boundEpoch: 0, resetDemo() {} }), [backend, lang])
+  const value = useMemo<BackendContext>(() => ({ inputScope: null, backend, store: makeStore(backend, { lang }), boundPairing: null, boundEpoch: 0, resetDemo() {} }), [backend, lang])
   useEffect(() => () => backend.dispose(), [backend])
   return <BackendCtx.Provider value={value}>{children}</BackendCtx.Provider>
 }
@@ -31,7 +31,7 @@ export function BackendProvider({ children, backend: injected, backendFactory, l
   const stableEpoch = useRef(pairingEpoch)
   if (!pairingTransition) stableEpoch.current = pairingEpoch
   const epoch = stableEpoch.current
-  const value = useMemo<Ctx>(() => {
+  const value = useMemo<BackendContext>(() => {
     // 换配对 ⇒ 草稿 / 本机回执 / 已回复集合全清(复评:A 电脑的那句不能带到 B 上重试)。同步做,新后端的第一帧就干净。
     if (!bindStop) setPairingScope(inputScope === undefined ? pairingScopeKey(pairing) : inputScope ?? 'none')
     const supplied = injected ?? (pairing ? backendFactory?.(pairing, lang) : undefined)
@@ -84,10 +84,4 @@ export function BackendProvider({ children, backend: injected, backendFactory, l
   }, [value, pairingTransition])
 
   return <BackendCtx.Provider value={value}>{children}</BackendCtx.Provider>
-}
-
-export function useBackendCtx(): Ctx {
-  const c = useContext(BackendCtx)
-  if (!c) throw new Error('BackendProvider missing')
-  return c
 }

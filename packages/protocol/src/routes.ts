@@ -576,6 +576,9 @@ const ROUTE_TABLE = {
   // P3c-3(手机原 /m/api/memory/retractions、/m/api/memory/restore):手机令牌也走这两条,同一份;只给设备。
   'GET /v1/memory/retractions': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/memory/retractions/restore': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  // 「CC 记得你」整理好的那份 + 逐条纠错(2026-10-06);2026-12-25 起桌面和手机同一套画面、同一份数据。
+  'GET /v1/memory/curated': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'POST /v1/memory/correct': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   // 桌面不再起 CLI(架构终态 F6):主人私事,admin + operator,经宿主代理。理由见文件头 operator 那一段。
   'GET /v1/memory/files': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'GET /v1/memory/file': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
@@ -692,9 +695,6 @@ const ROUTE_TABLE = {
   'GET /m': { phone: { link: 'read', reason: '手机页面本身(配对之前也要能打开)' } },
   'GET /v1/phone/state': { phone: { link: 'none' } },
   'GET /v1/phone/art/presence': { phone: { link: 'read', reason: 'CC 的形象画(在不在身边)' } },
-  'GET /v1/memory/curated': { phone: { link: 'none' } },
-  // 「CC 记得你」逐条纠错(2026-10-06)
-  'POST /v1/memory/correct': { phone: { link: 'none' } },
   'GET /v1/home': { phone: { link: 'read', reason: '此刻页的内容(只读)' } },
   'GET /v1/matter/input-receipt': { phone: { link: 'none' } },
   'GET /v1/matter/insight': { phone: { link: 'none' } },

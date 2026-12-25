@@ -197,3 +197,13 @@
   #settings-drawer .settings-rail { flex: 0 0 auto; flex-direction: row; border-right: 0; border-bottom: 1px solid var(--th-hair); }
   #settings-drawer.settings-drawer .settings-rail button[role="tab"] { flex: 1; }
 }
+
+/* 新的记忆页(和手机同一套画面)占满整个面板,自己管滚动和留白;原来页面的东西这时都收起来。 */
+.dash-pane[data-memory-page="new"] > :not(#memory-shared) { display: none; }
+:is(.dashboard, [data-desk-wide] .dashboard) .dash-main > .dash-pane[data-pane="memory"][data-memory-page="new"] { padding: 0; overflow: hidden; }
+[data-desk-wide] .dashboard .dash-main > .dash-pane[data-pane="memory"][data-memory-page="new"] { padding-top: 40px; }
+.dash-main > .dash-pane[data-memory-page="new"] > .memory-shared:not([hidden]) { display: block; box-sizing: border-box; width: 100%; max-width: none; height: 100%; margin: 0; padding: 0; }
+.memory-page-switch { margin: 0; text-align: right; }
+.memory-page-switch-button { min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--th-ink-soft); font: inherit; font-size: var(--th-size-small); cursor: pointer; }
+.memory-page-switch-button:hover { color: var(--th-ink); }
+.memory-page-switch-button:focus-visible { outline: 2px solid var(--th-accent); outline-offset: 2px; }

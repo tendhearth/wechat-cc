@@ -6,7 +6,7 @@ import { CompanionConverseResponse, WorkbenchListResponse } from '@wechat-cc/pro
 import { createYiHub } from '../../app/yi-hub'
 import { createYiHand } from '../../app/yi-hand'
 import { buildResponse, parseMessage, parseReconcileInfo } from '../../domain/yi-protocol'
-import { memoryPhoneRoutes } from '../../features/memory'
+import { memoryRoutes } from '../../features/memory'
 import { makeHandEntryHome } from '../../features/phone/hand-entry'
 import { makeSettingsPanel } from '../../features/phone/settings-panel'
 import { createInternalApi, type InternalApi } from './index'
@@ -50,6 +50,7 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
 
     const homeSay = vi.fn()
     const uploadedChunks: Array<Record<string, unknown>> = []
+    const corrected: Array<{ id: string; verdict: string }> = []
     let lastSayReqId = ''
 
     const homePlaces = {
@@ -97,6 +98,10 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
         status: 200,
         body: { version: 't1', waitMs: Number(q.get('wait_ms') ?? '0'), topics: {} },
       }),
+      ...memoryRoutes({ stateDir: homeDir, memoryLlm: () => null, memoryNightly: () => ({
+        curatedView: () => ({ updated_at: '2026-12-18T10:00:00.000Z', sections: [{ name: '偏好', items: [{ id: 'i1', text: '少客套', kind: 'pref', source: 'chat' }] }] }),
+        correct: async (id: string, verdict: string) => { corrected.push({ id, verdict }); return { text: '已改' } },
+      }) as never }),
     })
 
     const homePanel = makeSettingsPanel({
@@ -107,12 +112,6 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
       setUserName: async () => {},
       log: () => {},
       v1: (req, caller, opts2) => homeApi.panelDispatch(req, caller, opts2),
-      featureRoutes: [
-        memoryPhoneRoutes({
-          curated: () => ({ updated_at: '2026-12-18T10:00:00.000Z', sections: [{ name: '偏好', items: [{ id: 'i1', text: '少客套', kind: 'pref', source: 'chat' }] }] }) as never,
-          correct: async () => ({ text: '已改' }),
-        }),
-      ],
       uploads: {
         chunk: (p) => { uploadedChunks.push(p as unknown as Record<string, unknown>); return { id: p.id, draftId: p.draftId, name: p.name, mime: p.mime, size: p.size, received: p.offset + Buffer.from(p.contentBase64, 'base64').byteLength, status: 'ready' } as never },
         status: ({ id, draftId }) => ({ id, draftId, name: 'shot.png', mime: 'image/png', size: 8, received: 8, status: 'ready' } as never),
@@ -228,6 +227,7 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
       setOwnActive: (v: boolean) => { ownActive = v },
       homeSay,
       uploadedChunks,
+      corrected,
     }
   }
 
@@ -261,6 +261,13 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     const memWrite = await apiFetch(env.port, env.opToken, 'POST', '/v1/memory/file/write', { path: 'curated.md', content: 'x' })
     expect(memWrite.status).toBe(403)
     expect(await memWrite.json()).toEqual({ error: 'home_only' })
+    // 新记忆页(2026-12-25):这台当手时读的、改的都是家里那份
+    const curated = await apiFetch(env.port, env.opToken, 'GET', '/v1/memory/curated')
+    expect(curated.status).toBe(200)
+    expect(await curated.json()).toMatchObject({ ok: true, sections: [{ items: [{ text: '少客套' }] }] })
+    const fix = await apiFetch(env.port, env.opToken, 'POST', '/v1/memory/correct', { id: 'aa01', verdict: 'wrong' })
+    expect(fix.status).toBe(200)
+    expect(env.corrected).toEqual([{ id: 'aa01', verdict: 'wrong' }])
 
     // 4. GET /v1/workbench bridges home /v1/matters and satisfies WorkbenchListResponse contract
     const wbRes = await apiFetch(env.port, env.opToken, 'GET', '/v1/workbench?limit=50')
