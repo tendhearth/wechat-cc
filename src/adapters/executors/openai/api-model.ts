@@ -7,6 +7,7 @@ import {aiSdkUsage,type TurnUsage} from '../../../domain/turn-usage'
 import {makeThinkFilter} from '../../../domain/think-tags'
 import {makeTimeoutFetch,openaiFetchTimeoutsFromEnv,type FetchLike,type FetchTimeouts} from '../../../lib/timeout-fetch'
 import {jsonSchema,streamText,tool,type LanguageModel,type ModelMessage,type TextStreamPart,type ToolSet} from 'ai'
+import {openaiErrorStatus} from './openai-error-code'
 import {makeOpenaiRetry,type OpenaiRetryOptions} from './openai-retry'
 import {usageFetch} from './usage-fetch'
 import type {CheckupBudget} from '../../../domain/checkup-budget'
@@ -29,7 +30,7 @@ export interface APIModelOptions extends OpenaiRetryOptions{
   /** 请求内的重试上限(最多 2)。流式缺省 0(工作台);对话给 2;generate 缺省 2。SDK 自己的重试一律关掉。 */
   maxRetries?:number
   budget?:CheckupBudget
-  /** generate() 的输出上限(思考型模型把思维链也算 completion token,缺省 4000)。 */
+  /** generate() 的输出上限(思考型模型把思维链也算 completion token,缺省见 DEFAULT_EVAL_MAX_OUTPUT_TOKENS)。 */
   evalMaxOutputTokens?:number
   timeouts?:FetchTimeouts
   /** 测试接缝:换掉 fetch(超时那层照样套在外面)。 */
@@ -39,8 +40,17 @@ export interface APIModelOptions extends OpenaiRetryOptions{
 }
 export type LanguageModelFactory=(options:Readonly<APIModelOptions>)=>LanguageModel
 const DEFAULT_MAX_OUTPUT_TOKENS=4096
-/** generate()(后台一次性评估)的输出上限;聊天回合不设(交给上游默认)。 */
-export const DEFAULT_EVAL_MAX_OUTPUT_TOKENS=4000
+/**
+ * generate()(后台一次性评估)的输出上限;聊天回合不设(交给上游默认)。
+ * 2026-12-24 从 4000 提上来:主脑 17 天里 334 次想满 4000、一个字没答,换默认模型重来。同一道编的长题(260 条记录找 32 件欠着的事):
+ * DeepSeek 上限 4000 / 8000 都没答案;16000 实际用 10500–13500,五次全对;关掉思考只对 14–28 件,默认模型对 30 件上下、多报十几件。
+ * 只是上限,想得短的照样短。
+ */
+export const DEFAULT_EVAL_MAX_OUTPUT_TOKENS=16_000
+/** 有的端点不收那么大的上限(模型自己的输出上限更小、上下文装不下)⇒ 退回这个数。 */
+export const SMALL_EVAL_MAX_OUTPUT_TOKENS=4000
+/** 试出来只收小上限的「端点 + 模型」,这个进程里不再先试大的。 */
+const smallEvalOutput=new Set<string>()
 
 /**
  * 一次性评估的输出预算被思考吃光、一个字答案都没有(finish_reason=length + 正文空 / 只有没闭合的 <think>)。
@@ -177,8 +187,10 @@ export function createApiModel(options:APIModelOptions,languageModelFactory?:Lan
       // content="" + finish_reason=length —— 看起来像模型不回话。
       const first=messages[0]
       const system=first?.role==='system'?first.content:undefined
-      const budget=options.evalMaxOutputTokens??DEFAULT_EVAL_MAX_OUTPUT_TOKENS
-      let outputStarted=false
+      // 只许发一次的调用(retryAllowed=false,都是限时的小判断)没有机会退回,一开始就用小的。
+      const endpoint=`${baseURL}\n${modelId}`
+      let budget=options.evalMaxOutputTokens??(retryAllowed&&!smallEvalOutput.has(endpoint)?DEFAULT_EVAL_MAX_OUTPUT_TOKENS:SMALL_EVAL_MAX_OUTPUT_TOKENS)
+      let steppedDown=false,outputStarted=false
       for(let retries=0;;retries++){
         const attempt=new AbortController()
         try{
@@ -203,9 +215,19 @@ export function createApiModel(options:APIModelOptions,languageModelFactory?:Lan
           // 截了一半的正文照旧返回 —— 那是调用方自己判的事。
           const lead=raw.trimStart()
           if(finishReason==='length'&&(!visible.trim()||(lead.startsWith('<think>')&&!lead.includes('</think>'))))throw new EvalOutputExhaustedError(modelId,budget)
+          if(steppedDown)smallEvalOutput.add(endpoint)
           return visible
-        }catch(error){attempt.abort(error);if(!await retry(error,retries,outputStarted,signal,retryAllowed?(options.maxRetries??2):0))throw error}
-        finally{attempt.abort()}
+        }catch(error){
+          attempt.abort(error)
+          // 400 / 422 不一定是嫌上限大,所以只退一次;退了能答才记住,还不行就照实抛。
+          if(options.evalMaxOutputTokens===undefined&&budget>SMALL_EVAL_MAX_OUTPUT_TOKENS&&!outputStarted&&[400,422].includes(openaiErrorStatus(error)??0)){
+            signal.throwIfAborted()
+            await options.beforeRetry?.(signal)
+            budget=SMALL_EVAL_MAX_OUTPUT_TOKENS;steppedDown=true;retries--
+            continue
+          }
+          if(!await retry(error,retries,outputStarted,signal,retryAllowed?(options.maxRetries??2):0))throw error
+        }finally{attempt.abort()}
       }
     },
   }

@@ -252,6 +252,7 @@ export function createOpenAiAgentProvider(opts: OpenAiAgentProviderOptions): Age
   /**
    * 单独设的评估模型把输出预算全花在思考上、一个字没答(EvalOutputExhaustedError)⇒ 换默认模型再答这一次。
    * 2026-10-30 起真机:openaiEvalModel=DeepSeek,记忆整理的提示一长它就想满 4000 token,连败五晚。
+   * 2026-12-24 上限提到 16000(api-model.ts),想满的少了;还想满的照旧走这里。
    * 只换一次、只在设了别的评估模型时换(同一个模型重试只会再想满一次);同一网关同一 base URL,网络闸门判定不变。
    */
   async function evalWithFallback(prompt: string, source: string, options?: CheapEvalOptions): Promise<string> {
