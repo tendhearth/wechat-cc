@@ -31,6 +31,11 @@ const CHATROOM_BEAT_TIMEOUT_MS = 120_000
 
 /** 已定 ①:一轮超过 120 秒还没结束,daemon 发一次进度(微信里;app 那头本来就看得见旁白)。 */
 const LONG_TURN_PROGRESS_MS = 120_000
+/**
+ * 聊天型模型(all_segments)的阈值:它这一轮的话都在结束时一起交付,等的时候主人只看得到「正在输入」。
+ * 2026-12 主脑四轮对话三轮超过两分半;正常 10–30 秒 ⇒ 45 秒说一句。
+ */
+export const CHAT_PROGRESS_MS = 45_000
 /** 还没写过任何旁白时的进度文案。 */
 export const LONG_TURN_PROGRESS = '还在弄,有点久,好了告诉你'
 
@@ -53,6 +58,8 @@ export interface RunTurn {
   observe?: (ev: AgentEvent) => void
   /** 一轮超过阈值还没完时调一次(一轮最多一次)。 */
   progress?: () => void
+  /** progress 的阈值;缺省 120 秒。deps.replyProgressAfterMs(测试)优先。 */
+  progressAfterMs?: number
   /** 这一轮从什么时候算起(和 record 的 startedAt 同一个数):记进这件对话那一轮的开始时刻(M3a)。 */
   startedAt?: number
   /** 这一轮的身份:调用方每轮新建一个对象,run 和 record 带同一个 ⇒ 记进这件对话的同一轮。不给 ⇒ 不在 run 时开轮。 */
@@ -169,7 +176,7 @@ export function createTurnRunner(ctx: CoordinatorCtx): TurnRunner {
       let progressTimer: ReturnType<typeof setTimeout> | undefined
       if (t.progress) {
         const fire = t.progress
-        progressTimer = setTimeout(() => { progressTimer = undefined; fire() }, deps.replyProgressAfterMs ?? LONG_TURN_PROGRESS_MS)
+        progressTimer = setTimeout(() => { progressTimer = undefined; fire() }, deps.replyProgressAfterMs ?? t.progressAfterMs ?? LONG_TURN_PROGRESS_MS)
       }
       const timeoutMs = t.budget === 'beat'
         ? Math.min(deps.turnTimeoutMs ?? CHATROOM_BEAT_TIMEOUT_MS, CHATROOM_BEAT_TIMEOUT_MS)

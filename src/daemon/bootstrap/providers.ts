@@ -1,4 +1,6 @@
 import { resolveClaudeBinary, resolveSdkClaudeBinary } from './claude-env'
+import { hostOf, isSelfHostedHost } from '../../lib/call-classifier'
+import { openaiHedgeMsFromEnv } from '../../lib/timeout-fetch'
 import { cliSetupId, type CliSetupId } from '../../lib/executor-cli-setup'
 import { acpSupportedOn } from '../../adapters/executors/acp/platform'
 import { homedir } from 'node:os'
@@ -676,6 +678,9 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
     // preserves narrowing for local const bindings, not object properties).
     const openaiBaseUrl = configuredAgent.openaiBaseUrl
     const defaultOpenaiModel = configuredAgent.openaiModel
+    // 自己机器 / 内网上的模型不补发:多一份只会让它更慢。
+    const openaiHost = hostOf(openaiBaseUrl)
+    const openaiHedgeMs = openaiHost && !isSelfHostedHost(openaiHost) ? openaiHedgeMsFromEnv() : 0
     try {
       const { createOpenAiAgentProvider } = await import('../../adapters/executors/openai/openai-agent-provider')
       const { createApiModel } = await import('../../adapters/executors/openai/api-model')
@@ -709,6 +714,7 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
           maxOutputTokens: limits?.maxOutputTokens ?? null,
           maxRetries: limits?.maxRetries ?? 2,
           budget: limits?.budget,
+          hedgeAfterMs: openaiHedgeMs,
           providerName: 'wechat-openai',
           log: deps.log,
           beforeRetry: () => assertCallAllowed(deps.networkGate, { provider: 'openai', baseUrl: openaiBaseUrl, model: model ?? defaultOpenaiModel, exact: true }),

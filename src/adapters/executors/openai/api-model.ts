@@ -6,6 +6,7 @@ import {createOpenAICompatible} from '@ai-sdk/openai-compatible'
 import {aiSdkUsage,type TurnUsage} from '../../../domain/turn-usage'
 import {makeThinkFilter} from '../../../domain/think-tags'
 import {makeTimeoutFetch,openaiFetchTimeoutsFromEnv,type FetchLike,type FetchTimeouts} from '../../../lib/timeout-fetch'
+import {hedgedFetch} from '../../../lib/hedged-fetch'
 import {jsonSchema,streamText,tool,type LanguageModel,type ModelMessage,type TextStreamPart,type ToolSet} from 'ai'
 import {openaiErrorStatus} from './openai-error-code'
 import {makeOpenaiRetry,type OpenaiRetryOptions} from './openai-retry'
@@ -33,6 +34,8 @@ export interface APIModelOptions extends OpenaiRetryOptions{
   /** generate() 的输出上限(思考型模型把思维链也算 completion token,缺省见 DEFAULT_EVAL_MAX_OUTPUT_TOKENS)。 */
   evalMaxOutputTokens?:number
   timeouts?:FetchTimeouts
+  /** 流式的一步多久没有响应就把同一个请求补发一份、谁先回应用谁(见 lib/hedged-fetch)。0 / 不给 ⇒ 不补发;generate 和带预算的测评从不补发。 */
+  hedgeAfterMs?:number
   /** 测试接缝:换掉 fetch(超时那层照样套在外面)。 */
   fetch?:FetchLike
   /** AI SDK 的 provider 名(只进日志 / providerOptions 的键)。 */
@@ -91,15 +94,17 @@ export function createApiModel(options:APIModelOptions,languageModelFactory?:Lan
   if(!baseURL||!apiKey||!modelId||(maxOutputTokens!==undefined&&(!Number.isSafeInteger(maxOutputTokens)||maxOutputTokens<1||maxOutputTokens>16_384))||!Number.isSafeInteger(maxRetries)||maxRetries<0||maxRetries>2)throw Error('invalid_api_model')
   const frozen=Object.freeze({...options,baseURL,model:modelId,maxOutputTokens})
   const injectedModel=languageModelFactory?.(frozen)
-  const modelFor=(observe:(bytes:number)=>void=()=>{},parameterFallback=true)=>injectedModel??createOpenAICompatible({name:options.providerName??'workbench-api',baseURL,apiKey,includeUsage:true,
+  const withHedge=(base:FetchLike,afterMs:number):FetchLike=>afterMs>0?hedgedFetch(base,{afterMs,beforeHedge:options.beforeRetry,
+    onHedge:()=>options.log?.('OPENAI_HEDGE',`no response after ${afterMs}ms — sent the request once more model=${modelId.replace(/\s/g,'_')}`)}):base
+  const modelFor=(observe:(bytes:number)=>void=()=>{},parameterFallback=true,hedgeAfterMs=0)=>injectedModel??createOpenAICompatible({name:options.providerName??'workbench-api',baseURL,apiKey,includeUsage:true,
     // 边界超时(arch backlog #4 第 2 步,§4.4):AI SDK 自己没有请求超时 —— 黑洞地址会一直挂到回合看门狗。
     // 连不上 / 流停住 ⇒ 带 network 码的错误。
-    fetch:usageFetch(makeTimeoutFetch(options.timeouts??openaiFetchTimeoutsFromEnv(),options.fetch),observe,options.beforeRetry,parameterFallback) as typeof fetch}).chatModel(modelId)
+    fetch:usageFetch(withHedge(makeTimeoutFetch(options.timeouts??openaiFetchTimeoutsFromEnv(),options.fetch),hedgeAfterMs),observe,options.beforeRetry,parameterFallback) as typeof fetch}).chatModel(modelId)
   const retry=makeOpenaiRetry(modelId,options)
   return{
     stream(messages,toolSpecs,signal,retryAllowed=true){
       let requestBytes:number|undefined
-      const model=modelFor(bytes=>{requestBytes=bytes})
+      const model=modelFor(bytes=>{requestBytes=bytes},true,retryAllowed&&!options.budget?options.hedgeAfterMs:0)
       const first=messages[0]
       const system=first?.role==='system'?first.content:undefined
       const input=system===undefined?messages:messages.slice(1)

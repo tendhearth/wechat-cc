@@ -15,7 +15,7 @@ import { isContextOverflow, contextOverflowInputTokens, contextOverflowLimitToke
 import type { CoordinatorCtx, ProjectRef } from './ctx'
 import type { TurnPlan } from './plan'
 import type { TurnRunner } from './runner'
-import { LONG_TURN_PROGRESS } from './runner'
+import { CHAT_PROGRESS_MS, LONG_TURN_PROGRESS } from './runner'
 import { spawnFailedNotice, turnErrorNotice, type FailureHandlers } from './failures'
 import type { TurnRecord } from './types'
 
@@ -174,11 +174,16 @@ export function createSolo(ctx: CoordinatorCtx, runner: TurnRunner, failures: Fa
         if (events) text = `${events}\n\n${text}`
       }
       // 开轮(附件从此刻起登记到这一轮)。编码型执行者(last_segment)挂上长任务进度(已定 ①:
-      // 一轮最多一次,有旁白用最近一段);聊天型模型(all_segments)每段都会交付,不发进度。
+      // 一轮最多一次,有旁白用最近一段);聊天型模型(all_segments)每段都会在结束时交付,
+      // 所以进度只说固定那句(发了旁白就重复了),45 秒就说(2026-12-25 修订)。
       const textStrategy = ctx.textStrategyFor(providerId)
       let live = makeTurnTextCollector()
       let d = deps.replyDelivery.begin(msg.chatId, { context: 'dm', speaker: oneoff ? 'agent' : 'cc', providerId, model: handle.callTarget?.().model ?? handle.model, textStrategy })
       delivery = d
+      const progress = () => ({
+        progress: () => { const seg = textStrategy === 'last_segment' ? live.latestSegment() : undefined; void d.progress(seg ?? LONG_TURN_PROGRESS, seg ? 'model' : 'notice').catch(() => {}) },
+        ...(textStrategy === 'all_segments' ? { progressAfterMs: CHAT_PROGRESS_MS } : {}),
+      })
       summary = await runner.run({
         chatId: msg.chatId, alias: proj.alias, providerId, handle, speaker: oneoff ? 'agent' : 'cc', prompt: text, budget: 'turn', startedAt, turn,
         observe: (ev) => {
@@ -186,7 +191,7 @@ export function createSolo(ctx: CoordinatorCtx, runner: TurnRunner, failures: Fa
           if (msg.answerRoute && ev.kind !== 'error') msg.answerRoute.state = 'sent'
           live.push(ev)
         }, onTurn: ids => d.bindTurn?.(ids),
-        ...(textStrategy === 'last_segment' ? { progress: () => { const seg = live.latestSegment(); void d.progress(seg ?? LONG_TURN_PROGRESS, seg ? 'model' : 'notice').catch(() => {}) } } : {}),
+        ...progress(),
       })
       if (rotation && rotateManager && !stopped() && !summary.replyRetried && isContextOverflow({code:summary.errorCode,message:summary.error})) {
         try {
@@ -196,7 +201,7 @@ export function createSolo(ctx: CoordinatorCtx, runner: TurnRunner, failures: Fa
             handle=await deps.manager.acquire({alias:proj.alias,path:proj.path,providerId,chatId:msg.chatId,tierProfile:auth.tierProfile,permissionMode:auth.permissionMode,...(pinnedModel!==undefined?{model:pinnedModel}:{})})
             live=makeTurnTextCollector()
             d=deps.replyDelivery.begin(msg.chatId,{context:'dm',speaker:'cc',providerId,model:handle.callTarget?.().model??handle.model,textStrategy});delivery=d
-            summary=await runner.run({chatId:msg.chatId,alias:proj.alias,providerId,handle,prompt:`${carry.block}\n\n${deps.format(msg)}`,budget:'turn',startedAt,turn,observe:ev=>live.push(ev),onTurn:ids=>d.bindTurn?.(ids),...(textStrategy==='last_segment'?{progress:()=>{const seg=live.latestSegment();void d.progress(seg??LONG_TURN_PROGRESS,seg?'model':'notice').catch(()=>{})}}:{})})
+            summary=await runner.run({chatId:msg.chatId,alias:proj.alias,providerId,handle,prompt:`${carry.block}\n\n${deps.format(msg)}`,budget:'turn',startedAt,turn,observe:ev=>live.push(ev),onTurn:ids=>d.bindTurn?.(ids),...progress()})
           }
         }catch(err){summary={assistantText:[],replyToolCalled:false,toolCalls:[],error:err instanceof Error?err.message:String(err),...(providerErrorCodeOf(err)?{errorCode:providerErrorCodeOf(err)}:{})}}
       }
