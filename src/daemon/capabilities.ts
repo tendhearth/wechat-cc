@@ -47,6 +47,8 @@ export interface CapabilityInputs {
   memory: { failures: number; firstRunDone: boolean } | null
   /** 后台判断(便宜模型)连续真失败的次数;null = 读不到(不出现)。 */
   background?: { failures: number; lastError: string | null } | null
+  /** CC 自查发现的(daemon/health-watch),一条一句;空 / 不给 ⇒ 不出现。 */
+  watch?: string[]
   /** 只当手时为 null。legacyRelay:配置里还是老中继那一套(remote_tunnel / remote_relay_url,没有 relay_v2_url)——随 v1 在 2026-10-25 退休,
    *  daemon 不再开远程,只记一行日志;这里让主人在「CC 的连接」里看得见。 */
   phone: { relay: boolean; devices: number; legacyRelay?: boolean } | null
@@ -61,7 +63,7 @@ export interface CapabilityInputs {
 
 export const SUBSYSTEM_NAMES: Record<string, string> = {
   knowledge: '知识库', 'cli-upgrade': '外部 CLI 自动升级', 'a2a-server': 'CC 之间的往来', guard: '网络守护',
-  'mailbox-poller': '笔友信箱', 'memory-nightly': '记忆整理', pairing: 'CC 之间配对', reminders: '提醒', reports: '任务回报', 'self-restart': '空闲自动重启', social: '社交', yi: '另一台电脑当手',
+  'health-watch': 'CC 自查', 'mailbox-poller': '笔友信箱', 'memory-nightly': '记忆整理', pairing: 'CC 之间配对', reminders: '提醒', reports: '任务回报', 'self-restart': '空闲自动重启', social: '社交', yi: '另一台电脑当手',
 }
 
 /** 一两次失败多半是一时的(模型偶尔吐坏格式);连着 3 次才说。 */
@@ -127,6 +129,8 @@ export function buildCapabilities(i: CapabilityInputs): Capability[] {
     if (i.memory.failures >= 3) out.push({ id: 'memory', name: '记忆整理', state: 'fallback', code: 'memory.failing', params: { n: i.memory.failures }, reason: `每晚整理连续 ${i.memory.failures} 次没成功，记忆停在上一次。` })
     else out.push({ id: 'memory', name: '记忆整理', state: 'ok', code: i.memory.firstRunDone ? 'memory.ok' : 'memory.first', reason: i.memory.firstRunDone ? '每晚整理一次。' : '今晚第一次整理。' })
   }
+
+  if (i.watch?.length) out.push({ id: 'health-watch', name: 'CC 自查', state: 'fallback', code: 'watch.found', reason: `${i.watch.join('；')}。` })
 
   if (i.background && i.background.failures >= BACKGROUND_FAILING_AFTER) out.push({ id: 'background', name: '后台判断', state: 'fallback', code: 'background.failing', params: { n: i.background.failures }, reason: `后台判断(整理聊天、记忆、提醒等)连续 ${i.background.failures} 次失败。`, action: { label: '在设置里换后台用的模型', where: 'settings' }, ...(i.background.lastError ? { detail: i.background.lastError } : {}) })
 

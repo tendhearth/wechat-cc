@@ -2,6 +2,7 @@
  * 「CC 的连接」与「CC 现在怎么样」的能力四态(重构第二批步 6c,从 pipeline-deps.ts 搬出来):插件快照、解密库时间、
  * 知识库、工作台,加上现有信号拼成的能力表。缓存 10s、最多 3 次 detail()(裁定 8);任何一路读不到就当没有。
  */
+import { healthWatchFindings } from '../health-watch/state'
 import { execFileSync } from 'node:child_process'
 import { hostname } from 'node:os'
 import type { Bootstrap } from '../bootstrap'
@@ -91,6 +92,7 @@ const read = cacheConnections(() => buildConnections({
       fullDiskAccess: fda === null ? null : { granted: fda, settingsUrl: 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles' },
       knowledge: cfg.knowledge_enabled === true ? { built: !!boot.knowledge, embed: boot.knowledge?.embedStatus?.() ?? (boot.knowledge?.embedder ? 'python' : 'none') } : null,
       memory: nightly && { failures: nightly.failures, firstRunDone: nightly.firstRunDone },
+      watch: healthWatchFindings(stateDir),
       background: (() => { const h = boot.registry.cheapEvalHealth?.(); return h ? { failures: h.consecutiveFailures, lastError: h.lastError } : null })(),
       phone: d.handOnly ? null : (() => {
         let devices = 0
