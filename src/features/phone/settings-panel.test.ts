@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { makeSettingsPanel as makePanel, SETTINGS_LINK_TTL_MS, type SettingsPanel } from './settings-panel'
 import { withPanelV1, type PanelDepsWithFakes } from './test-panel-v1'
 import { serve } from '../../lib/runtime/http'
-import { memoryPhoneRoutes } from '../memory'
 import { stickerPhoneRoutes } from '../stickers'
 /**
  * P3c-1:并成别名的旧路径翻到 /v1,面板要接上内部 API 的分发(test-panel-v1.ts 照 pipeline-deps.ts 拼)。
@@ -1028,8 +1027,7 @@ describe('phone curated memory', () => {
       stateDir: mkdtempSync(join(tmpdir(), 'sp-mem-err-')), ownerChatId: () => null,
       chatPrefs: { get: () => ({}), set: (_id, patch) => patch },
       getUserName: () => null, setUserName: async () => {}, log: () => {},
-      // P3d-3 起「CC 记得你」两条归记忆那个功能,经 featureRoutes 交进来(同 wire-settings-panel.ts)
-      featureRoutes: [memoryPhoneRoutes({ curated: () => { throw new Error('EACCES') } })],
+      curatedMemory: () => { throw new Error('EACCES') },
     })
     const { port } = await p.start(0)
     try {
@@ -1067,7 +1065,7 @@ describe('phone curated memory', () => {
       stateDir: mkdtempSync(join(tmpdir(), 'sp-mem-')), ownerChatId: () => null,
       chatPrefs: { get: () => ({}), set: (_id, patch) => patch },
       getUserName: () => null, setUserName: async () => {}, log: () => {},
-      featureRoutes: [memoryPhoneRoutes({ curated: () => view })],
+      curatedMemory: () => view,
     })
     const { port } = await p.start(0)
     try {
@@ -1085,7 +1083,7 @@ describe('phone curated memory', () => {
       stateDir: mkdtempSync(join(tmpdir(), 'sp-memc-')), ownerChatId: () => null,
       chatPrefs: { get: () => ({}), set: (_id, patch) => patch },
       getUserName: () => null, setUserName: async () => {}, log: () => {},
-      featureRoutes: [memoryPhoneRoutes({ correct: correctMemory })],
+      correctMemory,
     })
     const { port } = await p.start(0)
     try {

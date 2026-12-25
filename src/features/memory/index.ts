@@ -38,7 +38,6 @@ export { wireMemory, type WireMemoryDeps } from './wire'
 export { makeMemoryLlmOps, resolveCheapEval, type MemoryLlmOps } from './llm-ops'
 export { MEMORY_FILENAME, parseMemoryDoc, renderForPrompt } from './curated-doc'
 // 手机「CC 记得你」两条:组装的地方交给面板的 featureRoutes(P3d-3)
-export { memoryPhoneRoutes, type MemoryPhoneRoutesDeps } from './phone-routes'
 export { makeMemoryImportCommand } from './import-command'
 export { makeClaudeMemorySource } from './claude-memory-source'
 export { synthesisMemoryFor, memoryFactsFor, overviewForOthersFromTable } from './memory-export'
@@ -69,7 +68,7 @@ export interface MemoryFeatureDeps {
   /** LLM 记忆操作:bootstrap 起来以前是 null(路由照旧 503 memory_not_wired)。 */
   memoryLlm: () => MemoryLlmOps | null
   /** 每晚整理的运行时:wired 起来以前是 null(路由照旧 503 memory_nightly_not_wired)。 */
-  memoryNightly: () => Pick<MemoryNightlyRuntime, 'runNow' | 'view' | 'edit' | 'retractText' | 'retractions' | 'restore'> | null
+  memoryNightly: () => Pick<MemoryNightlyRuntime, 'runNow' | 'view' | 'edit' | 'retractText' | 'retractions' | 'restore' | 'curatedView' | 'correct'> | null
   /** 请求里没写 chat_id ⇒ access.json 里唯一的 admin。 */
   resolveAdminChatId: () => string | null
   log: (tag: string, line: string) => void

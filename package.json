@@ -40,6 +40,7 @@
     "spike:atelier-renderer": "bun scripts/atelier-renderer-spike.ts",
     "smoke:atelier-sidecar": "bun scripts/atelier-sidecar-smoke.ts",
     "build:mobile": "bun apps/mobile/build.ts",
+    "build:desktop-ui": "bun apps/app/scripts/build-desktop-ui.ts",
     "build:markdown": "bun packages/markdown/build.ts",
     "e2e:device": "bun scripts/device-e2e.ts",
     "verify": "bun scripts/verify.ts",

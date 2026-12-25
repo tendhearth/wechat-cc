@@ -1,4 +1,4 @@
-import { HOME_GROUP_WORDS, STATUS_WORDS } from '@wechat-cc/protocol'
+import { HOME_GROUP_WORDS, STATUS_WORDS } from '@wechat-cc/protocol/status-table' // 只取字面表,不带整个协议包
 import type en from './en'
 
 const zh: Record<keyof typeof en, string> = {
@@ -836,11 +836,16 @@ const zh: Record<keyof typeof en, string> = {
   'memory.steady': '这是我记得的你。',
   'memory.updated': '最近整理 · {when}',
   'memory.unavailable': '暂时读不到，看看电脑开着没。',
-  'memory.verdict.wrong': '记错了',
-  'memory.verdict.outdated': '过时了',
-  'memory.verdict.delete': '不用记',
+  'memory.edit': '改一改',
+  'memory.edit.label': '改成对的',
+  'memory.save': '改好了',
+  'memory.forget': '忘掉这条',
+  'memory.undo': '撤销',
+  'memory.ownerSaid': '你自己说的',
+  'memory.rewritten': '好，以后照你说的记。',
+  'memory.rewriteUnsupported': '那台电脑上的 CC 还没更新，暂时改不了；可以先让我忘掉这条。',
   'memory.cancel': '算了',
-  'memory.done': '好，拿掉了。我记下了，不会再写回去。',
+  'memory.done': '好，忘掉了，不会再写回去。',
   'memory.gone': '这条已经不在了，刷新看看。',
   'memory.failed': '没改成，稍后再试。',
   'todos.title': '待办',
@@ -856,9 +861,10 @@ const zh: Record<keyof typeof en, string> = {
   'todos.unavailable': '暂时读不到待办。',
   'todos.stale': '待办可能不是最新的。',
   'portrait.caption': 'CC 画的你',
-  'memory.hint': '哪条不对，点它告诉我；也可以直接跟我说。',
+  'memory.noMatch': '没有匹配的记忆。',
+  'memory.hint': '哪条不对，点开改成对的，或者让我忘掉；也可以直接跟我说。',
   'memory.retractions.title': '收回的话',
-  'memory.retractions.hint': '你说过不对、过时或不用记的话。点「恢复」把它放回记忆里。',
+  'memory.retractions.hint': '你改过或者让我忘掉的话。点「恢复」把它放回记忆里。',
   'memory.retractions.restore': '恢复',
   'memory.retractions.failed': '没恢复成，过会儿再试。',
   'chatSearch.title': '搜对话',

@@ -36,6 +36,8 @@ export interface CuratedItem {
   due_label: string | null
   person: { name: string; rel: string } | null
   changed: boolean
+  /** 主人自己说的 / 改成的那句(owner.md);编号是 `o:…`。 */
+  owner?: true
 }
 export interface CuratedView {
   updated_at: string | null
@@ -52,7 +54,11 @@ export interface MemoryNightlyRuntime {
   curatedView(): CuratedView
   /** 主人逐条纠错(2026-10-06,步骤 A):不对 / 过时 / 删掉。立刻从 memory.md 拿掉,并在 profile.md 记一行
    *  (当天的会话经「今天的草稿」就看得到;当晚整理把它当素材,不再写回)。过时的另抄进归档。 */
-  correct(id: string, verdict: MemoryVerdict): Promise<{ text: string }>
+  /**
+   * 带 `words` = 主人把这句改成了对的:旧的收回,新的记成主人原话(和记忆编辑同一条路),列表里留在原来那一栏。
+   * id 也可以是列表里主人自己那句(`o:…`)。`undo` = 这次收回的编号,交给 restore(…, { undo: true }) 就撤销;没改字 ⇒ 没有。
+   */
+  correct(id: string, verdict: MemoryVerdict, words?: string): Promise<{ text: string; undo?: string }>
   /** 从别的助手导入(2026-10-20,第二轮对标 #7):主人点过头的那几条写进记忆,出处记成「从 X 导入」。
    *  与每晚整理同一条串行链;重复的、主人纠正过的、太长的、超出总长的都跳过。 */
   importEntries(items: ReadonlyArray<{ section: Section; text: string }>, label: string): Promise<ImportResult>
@@ -65,8 +71,9 @@ export interface MemoryNightlyRuntime {
    * 就一起收回,找不到也留下收回的记录;清源头、关待办和逐条纠错一样(含后台问便宜模型)。只认主人自己的对话。
    */
   retractText(chatId: string, text: string, verdict: MemoryVerdict, section: string): Promise<{ key: string } | null>
-  /** 撤销一次收回(主人 10-26 第 3 条):那一行回到记忆里;之前随之删掉的笔记行不会回来。 */
-  restore(key: string): Promise<{ restored: string[] } | null>
+  /** 撤销一次收回(主人 10-26 第 3 条):那一行回到记忆里;之前随之删掉的笔记行不会回来。
+   *  undo = 主人刚改完就反悔:换上去的那句新话也一起拿掉,不留两句打架的。从「收回的话」里恢复不带它,主人的新话照旧留着。 */
+  restore(key: string, o?: { undo?: boolean }): Promise<{ restored: string[] } | null>
   /** 收回的话(主人 10-26 第 2 条:记忆页上的 corrections.md 换成这张列表)。 */
   retractions(): Retraction[]
   /** 记忆编辑(§4):按键比对,删 / 改 ⇒ 更正,加 / 改写 ⇒ 主人原话。与每晚整理同一条串行链。 */
@@ -305,7 +312,7 @@ export function makeMemoryNightlyRuntime(deps: NightlyRunDeps & NoticeDeps & {
    * 落一份编辑计划(记忆页的编辑、和手改 memory.md 的核对共用):更正逐条记(清源头 / 关待办 / 收回),memory.md 里那几行拿掉,
    * 新的主人原话进 owner.md。`doc` = 编辑之前的 memory.md。
    */
-  function applyPlan(r: string, path: EditableMemoryPath, plan: import('../../lib/memory-edit').EditPlan, doc: ReturnType<typeof parseMemoryDoc> | null, nowMs: number):
+  function applyPlan(r: string, path: EditableMemoryPath, plan: import('../../lib/memory-edit').EditPlan, doc: ReturnType<typeof parseMemoryDoc> | null, nowMs: number, ownerSection = '你写的'):
     { corrections: Array<{ id: string; text: string }>; assertions: Array<{ id: string; text: string; replaces?: Replaces }>; done: Done[]; docChanged: boolean } {
     const day = localParts(nowMs, deps.config().timezone).day
     const origin: AssertionOrigin = path === '_overview.md' ? 'overview' : path === 'memory.md' ? 'memory' : 'owner'
@@ -318,7 +325,7 @@ export function makeMemoryNightlyRuntime(deps: NightlyRunDeps & NoticeDeps & {
     const corrections: Array<{ id: string; text: string }> = []
     for (const c of plan.corrections) {
       const cid = deps.newId()
-      let section = c.assertionId ? '你写的' : origin === 'overview' ? '总览' : '记忆'
+      let section = c.assertionId ? ownerSection : origin === 'overview' ? '总览' : '记忆'
       const entryId = c.lineKey?.startsWith('m:') ? c.lineKey.slice(2) : null
       if (entryId && doc) {
         const hit = takeEntry(doc, entryId)
@@ -344,6 +351,47 @@ export function makeMemoryNightlyRuntime(deps: NightlyRunDeps & NoticeDeps & {
     }
     if (removed.size || assertions.length) deps.writer.commitOwner(deps.ownerChatId()!, ownerDoc, { actor: 'owner', ts: nowMs })
     return { corrections, assertions, done, docChanged }
+  }
+
+  /**
+   * 记住的那几栏,加上主人自己说的话(owner.md)。改过的一句留在它原来那一栏(收回的记录里记着是哪一栏),查不到的放「关于你」。
+   * 编号 `o:…`;排在整理出来的前面;整理又写了同一句 ⇒ 只留主人那句。只给人看,不落盘。
+   */
+  function withOwnerWords(doc: ReturnType<typeof parseMemoryDoc>): ReturnType<typeof parseMemoryDoc> {
+    const owner = deps.ownerChatId()!
+    const said = deps.writer.ownerDoc(owner).assertions
+    if (!said.length) return doc
+    const sectionOf = ownerSectionOf(owner), texts = new Set(said.map(a => normalizeMemoryText(a.text)))
+    const next = structuredClone(doc)
+    for (const s of SECTIONS) {
+      next.sections[s] = [
+        ...said.filter(a => sectionOf(a) === s).map(a => ({ id: `o:${a.id}`, text: a.text, seen: a.date })),
+        ...doc.sections[s].filter(e => !texts.has(normalizeMemoryText(e.text))),
+      ]
+    }
+    return next
+  }
+  function ownerSectionOf(owner: string): (a: { replaces?: string }) => Section {
+    const was = new Map(deps.writer.retractions(owner).map(t => [t.key, t.section]))
+    return a => SECTIONS.find(s => s === was.get(`c:${a.replaces}`)) ?? '关于你'
+  }
+
+  /** 把一句改成对的,或者拿掉主人自己说过的一句。和记忆编辑同一条路(applyPlan)。没改字 ⇒ null。 */
+  function fixLine(id: string, words: string | null): Done | null {
+    const r = root(), owner = deps.ownerChatId()
+    if (!r || !owner) throw new Error('memory_not_found')
+    const doc = deps.writer.memoryDoc(owner)
+    const said = id.startsWith('o:') ? deps.writer.ownerDoc(owner).assertions.find(a => a.id === id.slice(2)) : undefined
+    const entry = said ? undefined : doc && SECTIONS.flatMap(s => doc.sections[s]).find(e => e.id === id)
+    const was = said ?? entry
+    if (!was) throw new Error('memory_entry_not_found')
+    if (words !== null && words === normalizeMemoryText(was.text)) return null
+    const { done } = applyPlan(r, 'memory.md', {
+      corrections: [{ text: was.text, ...(said ? { assertionId: said.id } : { lineKey: `m:${id}` }) }],
+      assertions: words ? [{ text: words, replacesIndex: 0 }] : [],
+      removedAssertionIds: said ? [said.id] : [],
+    }, doc, deps.now(), said ? ownerSectionOf(owner)(said) : undefined)
+    return done[0]!
   }
 
   /** 后台问便宜模型关换了说法的待办;一次最多问 BULK_CORRECTIONS 次。 */
@@ -471,9 +519,10 @@ export function makeMemoryNightlyRuntime(deps: NightlyRunDeps & NoticeDeps & {
       return r
     }),
     // 与每晚整理同一条串行链:不会和它同时改 memory.md
-    correct: async (id, verdict) => {
+    correct: async (id, verdict, words) => {
       const done = await serial(async () => {
       syncDiskSafely()
+      if (words !== undefined || id.startsWith('o:')) return fixLine(id, words === undefined ? null : normalizeMemoryText(words))
       const got = readDoc()
       if (!got) throw new Error('memory_not_found')
       const hit = takeEntry(got.doc, id)
@@ -484,11 +533,12 @@ export function makeMemoryNightlyRuntime(deps: NightlyRunDeps & NoticeDeps & {
       deps.writer.commitMemory(deps.ownerChatId()!, got.doc, { actor: 'owner', ts: nowMs }, new Date(nowMs).toISOString())
       return recordCorrection(got.root, hit.section, hit.text, verdict, { entryId: id, nowMs })
       })
+      if (!done) return { text: normalizeMemoryText(words!) }
       // 逐字匹配是底线;CC 自己换了说法的待办(「关心杭州之行」对「下周去杭州出差」)再问一次便宜模型。
       // 放在后台、排在同一条串行链上:主人点「不对」不用等模型;模型只能从开着的待办里挑,只会多关、不会少关;
       // 没模型 / 网络不安全 / 超时 / 出错 ⇒ 就停在逐字那一步,不重试。
       void serial(() => dropAgendaByModel(done)).catch(err => deps.log('MEMORY_NIGHTLY', `agenda model drop failed: ${err instanceof Error ? err.message : String(err)}`))
-      return { text: done.text }
+      return { text: done.text, undo: done.key }
     },
     view: (path) => { syncDiskSafely(); return buildView(path) },
     retractText: async (chatId, text, verdict, section) => {
@@ -504,11 +554,15 @@ export function makeMemoryNightlyRuntime(deps: NightlyRunDeps & NoticeDeps & {
       dropAgendaInBackground([done])
       return { key: done.key }
     },
-    restore: (key) => serial(async () => {
+    restore: (key, o) => serial(async () => {
       syncDiskSafely()
       const owner = deps.ownerChatId()
       if (!owner) return null
       const res = deps.writer.restore(owner, key, { actor: 'owner', ts: deps.now() })
+      if (res && o?.undo) {
+        const said = deps.writer.ownerDoc(owner), kept = said.assertions.filter(a => `c:${a.replaces}` !== key)
+        if (kept.length !== said.assertions.length) deps.writer.commitOwner(owner, { ...said, assertions: kept }, { actor: 'owner', ts: deps.now() })
+      }
       if (res) deps.log('MEMORY_NIGHTLY', `owner restored ${key}: ${res.restored.length} line(s) back`)
       return res
     }),
@@ -600,7 +654,7 @@ export function makeMemoryNightlyRuntime(deps: NightlyRunDeps & NoticeDeps & {
       const log = lastLog(got.root)
       const fresh = !!log && deps.now() - Date.parse(log.at) < CHANGED_WINDOW_MS
       return formatWeChatMemory({
-        doc: got.doc,
+        doc: withOwnerWords(got.doc),
         whenLabel: (() => { const at = lastWrittenIso(deps.acts, state.lastRunIso); return at ? spokenTime(Date.parse(at), tz, deps.now()) : null })(),
         changes: fresh ? viewChanges(log!.ops) : [],
         failures: state.failures,
@@ -618,7 +672,7 @@ export function makeMemoryNightlyRuntime(deps: NightlyRunDeps & NoticeDeps & {
       const fresh = !!log && deps.now() - Date.parse(log.at) < CHANGED_WINDOW_MS
       const changes: ViewChange[] = fresh ? viewChanges(log!.ops) : []
       const changed = new Set(fresh ? log!.ops.filter(o => o.kind === 'add' || o.kind === 'update').map(o => o.id) : [])
-      const src = readSources(got.root)
+      const src = readSources(got.root), doc = withOwnerWords(got.doc)
       const lastRunIso = lastWrittenIso(deps.acts, state.lastRunIso)
       return {
         updated_at: lastRunIso,
@@ -626,9 +680,9 @@ export function makeMemoryNightlyRuntime(deps: NightlyRunDeps & NoticeDeps & {
         mood: changes.length ? 'changed' : 'steady',
         failures: state.failures,
         changes,
-        sections: DISPLAY_ORDER.filter(name => got.doc.sections[name].length).map(name => ({
+        sections: DISPLAY_ORDER.filter(name => doc.sections[name].length).map(name => ({
           name,
-          items: got.doc.sections[name].map((e): CuratedItem => {
+          items: doc.sections[name].map((e): CuratedItem => {
             const due = parseDue(e.text.replace(/[\uff08]/, '(').replace(/[\uff09]/, ')'))
             return {
               id: e.id, text: e.text, display: stripDue(e.text), due,
@@ -636,6 +690,7 @@ export function makeMemoryNightlyRuntime(deps: NightlyRunDeps & NoticeDeps & {
               due_label: due ? dueLabel(due, today) : null,
               person: name === '身边的人' ? splitPerson(e.text) : null,
               changed: !!e.id && changed.has(e.id),
+              ...(e.id?.startsWith('o:') ? { owner: true as const } : {}),
             }
           }),
         })),

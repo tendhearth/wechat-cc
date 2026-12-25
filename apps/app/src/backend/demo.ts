@@ -69,9 +69,10 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
   function seedCheckup() { checkupProfiles.clear(); checkupAttempts.clear(); checkupPeriodic = false; checkupActive = null; ++checkupGeneration; checkupProfiles.set(checkupTargetKey(), checkupProfile()) }
   seedCheckup()
   // 演示用的几条记忆(只在内存里;纠错会真的拿掉)
-  const demoMemory = [{ id: 'a1b2c3', text: '回复喜欢直接，先说结论' }, { id: 'd4e5f6', text: '周末不安排工作会议' }]
+  const demoMemory: Array<{ id: string; text: string; owner?: true }> = [{ id: 'a1b2c3', text: '回复喜欢直接，先说结论' }, { id: 'd4e5f6', text: '周末不安排工作会议' }]
   // 收回的话(演示):逐条纠错拿掉的那句挪到这里;恢复就放回去
-  const demoRetracted: Array<{ key: string; id: string; text: string; day: string }> = []
+  const demoRetracted: Array<{ key: string; was: (typeof demoMemory)[number]; at: number; by: string | undefined; day: string }> = []
+  let demoRetractions = 0
   let chatJobs = new Map<string, ChatJobT>()
   // 定时(演示):停 / 开 / 删只改内存里这两样,reset() 还原
   let jobPaused = new Map<string, boolean>()
@@ -680,23 +681,27 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
     ...notebook.backend,
     async memory() {
       return { updated_at: new Date(now() - 6 * 3600_000).toISOString(), when_label: lastLang === 'en' ? 'early this morning' : '今天凌晨', mood: 'steady' as const, failures: 0, changes: [],
-        sections: demoMemory.length ? [{ name: '偏好' as const, items: demoMemory.map(m => ({ id: m.id, text: m.text, display: m.text, due: null, due_label: null, person: null, changed: false })) }] : [] }
+        sections: demoMemory.length ? [{ name: '偏好' as const, items: demoMemory.map(m => ({ id: m.id, text: m.text, display: m.text, due: null, due_label: null, person: null, changed: false, ...(m.owner ? { owner: true as const } : {}) })) }] : [] }
     },
-    async correctMemory(id) {
+    async correctMemory(id, _verdict, text) {
       const i = demoMemory.findIndex(m => m.id === id)
       if (i < 0) throw new BackendError('not_found')
-      const [gone] = demoMemory.splice(i, 1)
-      demoRetracted.push({ key: `c:~${demoRetracted.length + 1}`, id: gone!.id, text: gone!.text, day: new Date(now()).toISOString().slice(0, 10) })
+      const key = `c:~${++demoRetractions}`, by = text?.trim() ? `o:demo${demoRetractions}` : undefined
+      const [gone] = demoMemory.splice(i, 1, ...(by ? [{ id: by, text: text!.trim(), owner: true as const }] : []))
+      demoRetracted.push({ key, was: gone!, at: i, by, day: new Date(now()).toISOString().slice(0, 10) })
+      return { undo: key }
     },
     async memoryRetractions() {
-      return demoRetracted.map(r => ({ key: r.key, section: '偏好', text: r.text, day: r.day, verdict: 'wrong', note: '' }))
+      return demoRetracted.map(r => ({ key: r.key, section: '偏好', text: r.was.text, day: r.day, verdict: 'wrong', note: '' }))
     },
-    async restoreMemory(key) {
+    async restoreMemory(key, o) {
       const i = demoRetracted.findIndex(r => r.key === key)
       if (i < 0) throw new BackendError('not_found')
       const [r] = demoRetracted.splice(i, 1)
-      demoMemory.push({ id: r!.id, text: r!.text })
-      return { restored: [`m:${r!.id}`], note: lastLang === 'en' ? 'It is back in my memory. Note lines that were removed along with it do not come back.' : '已经放回记忆里了。当初随这条一起从笔记里删掉的那几行不会回来。' }
+      const by = o?.undo && r!.by ? demoMemory.findIndex(m => m.id === r!.by) : -1
+      if (by >= 0) demoMemory.splice(by, 1)
+      demoMemory.splice(r!.at, 0, r!.was)
+      return { restored: [`m:${r!.was.id}`], note: lastLang === 'en' ? 'It is back in my memory. Note lines that were removed along with it do not come back.' : '已经放回记忆里了。当初随这条一起从笔记里删掉的那几行不会回来。' }
     },
     async pocket() {
       const rows = demoTodoList()

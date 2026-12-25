@@ -403,14 +403,15 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     async memory() {
       return strip(await api.memory.get())
     },
-    async correctMemory(id, verdict) {
-      await api.memory.correct({ body: { id, verdict } })
+    async correctMemory(id, verdict, text) {
+      const r = await api.memory.correct({ body: { id, verdict, ...(text === undefined ? {} : { text }) } })
+      return { undo: r.undo ?? null }
     },
     async memoryRetractions() {
       return (await api.memory.retractions()).items
     },
-    async restoreMemory(key) {
-      const r = await api.memory.restore({ body: { key } })
+    async restoreMemory(key, o) {
+      const r = await api.memory.restore({ body: { key, ...(o?.undo ? { undo: true as const } : {}) } })
       return { restored: r.restored, note: r.note }
     },
     async pocket() {

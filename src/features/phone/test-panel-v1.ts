@@ -73,6 +73,9 @@ export type PanelDepsWithFakes = Omit<SettingsPanelDeps, 'chat' | 'todos' | 'see
   chat?: LegacyChatFakes
   connections?: () => import('../../daemon/connections').ConnectionsSnapshot
   memoryRetractions?: () => Array<{ key: string; section: string | null; text: string; day: string | null; verdict: string | null; note: string }>
+  /** 2026-12-25 起「CC 记得你」两条也经 /v1 走(桌面、手机同一个处理器)。 */
+  curatedMemory?: () => import('../memory').CuratedView
+  correctMemory?: (id: string, verdict: import('../memory').MemoryVerdict) => Promise<{ text: string }>
   restoreMemory?: (key: string) => Promise<{ restored: string[] } | null>
   todos?: { facts: NonNullable<SettingsPanelDeps['todos']>['facts'] & { setFactStatus?(id: number, status: string, now: number): object }; names: NonNullable<SettingsPanelDeps['todos']>['names'] }
   seen?: { read: () => string | null; write?: (iso: string) => void }
@@ -134,9 +137,11 @@ export function withPanelV1(d: PanelDepsWithFakes, options: InternalApiOptions =
     ...(setFactStatus ? { knowledge: { facts: { setFactStatus: (id: number, st: string, n: number) => setFactStatus(id, st, n) } } as never } : {}),
   }, options)
   const own: Partial<Record<ModuleName, RouteTable>> = {}
-  if (d.memoryRetractions || d.restoreMemory) {
+  if (d.memoryRetractions || d.restoreMemory || d.curatedMemory || d.correctMemory) {
     const nightly = {
       retractions: () => { if (!d.memoryRetractions) throw new Error('not in this test'); return d.memoryRetractions() },
+      curatedView: () => { if (!d.curatedMemory) throw new Error('not in this test'); return d.curatedMemory() },
+      correct: async (id: string, verdict: import('../memory').MemoryVerdict) => { if (!d.correctMemory) throw new Error('not in this test'); return await d.correctMemory(id, verdict) },
       restore: async (key: string) => { if (!d.restoreMemory) throw new Error('not in this test'); return await d.restoreMemory(key) },
     }
     own.memory = memoryRoutes({ stateDir: d.stateDir, memoryLlm: () => null, memoryNightly: () => nightly as never })
@@ -155,6 +160,6 @@ export function withPanelV1(d: PanelDepsWithFakes, options: InternalApiOptions =
   }
   own.terminal=terminalOwnerRoutes(d.cliActions)
   for (const [name, table] of Object.entries({ ...own, ...mounts })) if (table) api.mount(name as ModuleName, table)
-  const { connections: _c, memoryRetractions: _r, restoreMemory: _m, sessions: _s, changes: _ch, review: _rv, ...panel } = d
+  const { connections: _c, memoryRetractions: _r, restoreMemory: _m, curatedMemory: _cm, correctMemory: _co, sessions: _s, changes: _ch, review: _rv, ...panel } = d
   return { ...(panel as SettingsPanelDeps), v1: api.panelDispatch, api }
 }

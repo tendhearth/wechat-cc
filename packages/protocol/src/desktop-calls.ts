@@ -191,6 +191,8 @@ export const DESKTOP_CALLS = {
   },
   memory: {
     edit: call('POST /v1/memory/edit', body()),
+    curated: call('GET /v1/memory/curated'),
+    correct: call('POST /v1/memory/correct', body()),
     retractions: call('GET /v1/memory/retractions'),
     restore: call('POST /v1/memory/retractions/restore', body()),
     file: call('GET /v1/memory/file', { query: t<{ user_id: string; path: string }>() }),

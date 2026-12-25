@@ -42,7 +42,6 @@ import { makePhoneOwner } from './mobile-chat'
 import { makePhoneChat } from './phone-chat'
 import { makeMessagesStore } from '../../lib/messages-store'
 import { letterPagePath, listLetters, mobileLettersRoutes } from '../letters'
-import { memoryPhoneRoutes } from '../memory'
 import { stickerPhoneRoutes } from '../stickers'
 
 // ── 1) 守卫:PHONE_ROUTES ↔ (PHONE_API_SCHEMAS ∪ PHONE_HTML_ROUTES) 双向核对 ──
@@ -368,14 +367,14 @@ describe('真实返回校验 — 首页 / 设置页 / 记忆 / 贴纸', () => {
         names: () => [{ username: 'wx_f', display: '小飞' }],
       },
       stickers: { list: () => [{ file: 'bear.png', tags: ['开心'] }], dir: join(dir, 'stickers') },
-      // P3d-3 起记忆两条、表情原图也归各自的功能,经 featureRoutes 交进来(同 wire-settings-panel.ts)
-      featureRoutes: [
-        mobileLettersRoutes({ list: () => listLetters(dir, new Map()), pagePath: (id, page) => letterPagePath(dir, new Map(), id, page) }),
-        memoryPhoneRoutes({ curated: () => ({
+      curatedMemory: () => ({
           updated_at: '2026-09-25T04:05:00.000Z', when_label: '今天凌晨 4 点', mood: 'changed' as const, failures: 0,
           changes: [{ kind: 'add' as const, label: '新记下' as const, section: '承诺' as const, text: '周五回话' }],
           sections: [{ name: '偏好' as const, items: [{ id: 'b1', text: '回复直接', display: '回复直接', due: null, due_label: null, person: null, changed: true, sources: [] }] }],
-        }) }),
+        }),
+      // P3d-3 起表情原图也归各自的功能,经 featureRoutes 交进来(同 wire-settings-panel.ts)
+      featureRoutes: [
+        mobileLettersRoutes({ list: () => listLetters(dir, new Map()), pagePath: (id, page) => letterPagePath(dir, new Map(), id, page) }),
         stickerPhoneRoutes({ list: () => [{ file: 'bear.png' }], dir: join(dir, 'stickers') }),
       ],
       feed: {
