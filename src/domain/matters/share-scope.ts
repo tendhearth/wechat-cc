@@ -4,17 +4,17 @@
  * 和 phone-scope.ts 的 linkMatterStatus 同一个写法:只挑允许的字段往外放,不是从完整详情里往下删。
  * 以后详情里加了新字段,默认到不了合伙人那里。
  *
- * 合伙人看得到:这件事的标题、状态、每一棒是谁在做什么、记录本、产出的名字。
+ * 合伙人看得到:这件事的标题、状态、每一棒是谁在做什么、记录本、产出(图片、单个网页、文本能打开看,别的只有名字)。
  * 看不到:任何编号(事、棒、会话)、本机绝对路径、批准卡和提问的内容、执行者的原始对话、主人的其他东西。
  */
-import { redactSecrets } from '../cli-transcript'
+import { redactKnownSecrets, redactSecrets } from '../cli-transcript'
 
 /** 链接默认 14 天过期(设计稿「主人这边」)。 */
 export const SHARE_TTL_MS = 14 * 24 * 60 * 60 * 1000
 export const SHARE_NAME_MAX = 24
 /** 一页最多给这么多条记录,从最新的往回数。 */
 export const SHARE_NOTES_MAX = 60
-/** 产出最多列这么多个名字(从最新的往回数),免得一页装不进中继的一帧。 */
+/** 产出最多列这么多个(从最新的往回数),免得一页装不进中继的一帧。 */
 export const SHARE_OUTPUTS_MAX = 200
 const TEXT_MAX = 2000
 
@@ -97,6 +97,29 @@ function projectRoots(projectPath: string | null): string[] {
   return [root, ...(twin ? [twin] : [])].sort((a, b) => b.length - a.length)
 }
 
+/** 产出在页面上怎么打开:图片直接看,网页放进隔离的窗口,文本按原文。别的类型(PDF、Office、整站包)只给名字。 */
+export type SharedOutputKind = 'image' | 'page' | 'text'
+const OUTPUT_IMAGES = new Set(['image/png', 'image/jpeg', 'image/webp'])
+const OUTPUT_TEXTS = new Set(['text/plain', 'text/markdown', 'text/csv', 'application/json'])
+/** 网页、文本要整份过一遍脱敏,太大的不打开;图片按产出本来的上限(8 MiB)。 */
+export const SHARE_PAGE_MAX = 2 * 1024 * 1024
+export const SHARE_TEXT_MAX = 512 * 1024
+export function sharedOutputKind(mime: string, size: number): SharedOutputKind | null {
+  if (OUTPUT_IMAGES.has(mime)) return 'image'
+  if (mime === 'text/html') return size <= SHARE_PAGE_MAX ? 'page' : null
+  return OUTPUT_TEXTS.has(mime) && size <= SHARE_TEXT_MAX ? 'text' : null
+}
+/**
+ * 给出去的那份内容。文本和记录本同一套脱敏;网页里有代码,那一套会把 `key: value` 和 `~~n/2` 改坏,
+ * 所以只遮认得出形状的密钥,本机路径只换掉这台机器上真有的那两个根(项目、主目录)。图片原样。
+ */
+export function sharedOutputText(kind: 'page' | 'text', text: string, projectPath: string | null, home: string): string {
+  if (kind === 'text') return withoutLocalPaths(redactSecrets(text), projectPath)
+  let out = redactKnownSecrets(text)
+  for (const root of projectRoots(projectPath)) out = out.replaceAll(`${root}/`, '')
+  return home.length > 1 ? out.replaceAll(home, '~') : out
+}
+
 const clean = (text: unknown, projectPath: string | null): string => {
   const plain = typeof text === 'string' ? text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, c => (c === '\n' ? '\n' : ' ')) : ''
   const safe = withoutLocalPaths(redactSecrets(plain), projectPath).trim()
@@ -106,10 +129,14 @@ const clean = (text: unknown, projectPath: string | null): string => {
 /** 凭一枚分享令牌读到的东西:能看 ⇒ 投影;不能看 ⇒ 原因(只在本机用,不回给合伙人)。 */
 export type ShareView = { ok: true; name: string; mode: ShareMode; expiresAt: number; matter: SharedMatter } | { ok: false; reason: ShareRefusal | 'unknown' }
 
+/** 打开一份产出时回来的一块;打不开 ⇒ 原因。 */
+export type ShareOutputChunk = { ok: true; as: SharedOutputKind; mime: string; size: number; offset: number; next: number; contentBase64: string } | { ok: false; reason: 'closed' | 'missing' | 'invalid' }
+
 export type SharedState = 'working' | 'waiting_owner' | 'stopped' | 'done'
 export interface SharedLeg { position: number; executor: string; brief: string; status: 'queued' | 'running' | 'done' | 'stopped' }
 export interface SharedNote { author: string; partner: boolean; kind: 'plan' | 'note' | 'artifact'; text: string; at: number }
-export interface SharedOutput { name: string; size: number | null }
+/** ref / as 只在打得开时才有;ref 是这个链接专用的,不是产出的编号。 */
+export interface SharedOutput { name: string; size: number | null; ref?: string; as?: SharedOutputKind }
 /** 对话里的一句。mine:是不是打开这个链接的人自己说的。 */
 export interface SharedTalk { who: 'owner' | 'guest' | 'cc'; name: string; text: string; at: number; mine: boolean }
 export interface SharedMatter { title: string; state: SharedState; legs: SharedLeg[]; notes: SharedNote[]; notesOmitted: number; outputs: SharedOutput[]; talk: SharedTalk[]; talkOmitted: number }
@@ -127,7 +154,8 @@ export interface ShareSource {
   talk?: readonly { who: 'owner' | 'guest' | 'cc'; name: string; text: string; createdAt: number; shareId: string | null }[]
   talkTotal?: number
   viewer?: string
-  artifacts: readonly { name: string; size?: number | null }[]
+  /** 从新到旧。ref:这份打得开时,这个链接专用的取件号。 */
+  artifacts: readonly { name: string; size?: number | null; ref?: string; as?: SharedOutputKind }[]
 }
 
 const LEG_STATUS: Record<string, SharedLeg['status']> = { queued: 'queued', running: 'running', completed: 'done', failed: 'stopped', cancelled: 'stopped', interrupted: 'stopped' }
@@ -135,6 +163,11 @@ const WORKING = new Set(['running', 'queued', 'working', 'starting'])
 const DONE = new Set(['completed', 'done'])
 /** 留话的署名前缀(第 2 步用);投影这里只负责把它显示成名字。 */
 export const PARTNER_AUTHOR_PREFIX = 'partner:'
+
+function latest<T extends { name: string }>(newestFirst: readonly T[]): T[] {
+  const seen = new Set<string>()
+  return newestFirst.filter(file => !seen.has(file.name) && !!seen.add(file.name))
+}
 
 export function sharedMatterView(source: ShareSource): SharedMatter {
   const root = source.matter.projectPath
@@ -164,7 +197,11 @@ export function sharedMatterView(source: ShareSource): SharedMatter {
   return {
     title: clean(source.matter.title, root).slice(0, 200), state, legs, notes, talk, talkOmitted: Math.max(0, (source.talkTotal ?? talk.length) - talk.length),
     notesOmitted: Math.max(0, source.notesTotal - notes.length),
-    // 只给文件名:成果目录里的相对位置也不给,名字里夹带的目录去掉。
-    outputs: source.artifacts.slice(-SHARE_OUTPUTS_MAX).map(file => ({ name: clean(String(file.name).split(/[/\\]/).filter(Boolean).at(-1) ?? '', null).slice(0, 200), size: typeof file.size === 'number' && Number.isFinite(file.size) ? file.size : null })).filter(file => file.name),
+    // 名字里夹带的目录不给。同一个文件改过几版只留最新那版:来的人分不出哪份是现在的。
+    outputs: latest(source.artifacts).slice(0, SHARE_OUTPUTS_MAX).map((file): SharedOutput => ({
+      name: clean(String(file.name).split(/[/\\]/).filter(Boolean).at(-1) ?? '', null).slice(0, 200),
+      size: typeof file.size === 'number' && Number.isFinite(file.size) ? file.size : null,
+      ...(file.ref && file.as ? { ref: file.ref, as: file.as } : {}),
+    })).filter(file => file.name),
   }
 }

@@ -30,6 +30,19 @@ ol,ul{list-style:none;margin:0;padding:0}
 .files{display:flex;flex-wrap:wrap;gap:8px}
 .files li{background:var(--wash);border-radius:var(--r-s);padding:5px 10px;font-size:14px;overflow-wrap:anywhere}
 .files small{color:var(--soft);margin-left:6px}
+.files li.can{padding:0}
+.files button{font:inherit;color:var(--accent);background:none;border:0;border-radius:var(--r-s);padding:9px 12px;min-height:44px;text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.files button:focus-visible,#viewer-close:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#viewer{position:fixed;inset:0;z-index:2;background:var(--paper);display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#viewer .bar{display:flex;gap:10px;align-items:center;padding:6px 12px;border-bottom:1px solid var(--line)}
+#viewer-close{font:inherit;font-size:15px;color:var(--accent);background:none;border:0;border-radius:var(--r-s);min-height:44px;padding:0 10px;cursor:pointer;white-space:nowrap}
+#viewer-name{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#viewer-body{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch}
+#viewer-body img{display:block;max-width:100%;height:auto;margin:0 auto}
+#viewer-body pre{margin:0;padding:16px 20px;font:inherit;font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
+#viewer-body iframe{display:block;width:100%;height:100%;border:0;background:#fff}
+#viewer-note{color:var(--soft);font-size:13px;margin:0;padding:6px 20px}
+#viewer-note:empty{display:none}
 .empty{color:var(--soft);font-size:14.5px;padding:8px 0}
 footer{margin-top:40px;color:var(--soft);font-size:13px;line-height:1.7}
 .talk{padding:8px 0}
@@ -65,6 +78,11 @@ footer{margin-top:40px;color:var(--soft);font-size:13px;line-height:1.7}
     <footer><span id="scope"></span><br>由 Tendhearth CC 提供 · 内容直接来自对方的电脑，途中加密</footer>
   </div>
 </main>
+<div id="viewer" role="dialog" aria-modal="true" aria-labelledby="viewer-name" hidden>
+  <div class="bar"><button id="viewer-close" type="button">返回</button><span id="viewer-name"></span></div>
+  <div id="viewer-body" tabindex="-1"></div>
+  <p id="viewer-note" role="status" aria-live="polite"></p>
+</div>
 <script>
 {{>protocol-generated.js}}
 ;(function () {
@@ -77,6 +95,23 @@ footer{margin-top:40px;color:var(--soft);font-size:13px;line-height:1.7}
   function when(ms) { var d = new Date(ms); return (d.getMonth() + 1) + "月" + d.getDate() + "日 " + pad(d.getHours()) + ":" + pad(d.getMinutes()) }
   function size(n) { return n == null ? "" : n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB" }
   function gate(text) { $("page").hidden = true; $("gate").hidden = false; $("gate").textContent = text }
+
+  // 每 5 秒刷一次状态:清单没变就不重画,免得正要点的那个按钮被换掉、键盘焦点丢掉。
+  var filesShown = "", openFile = null
+  function renderFiles(outputs) {
+    var now = JSON.stringify(outputs)
+    if (now === filesShown) return
+    filesShown = now
+    var files = $("files"); files.textContent = ""
+    $("files-box").hidden = !outputs.length
+    outputs.forEach(function (f) {
+      var li = el("li", f.ref ? "can" : ""), into = li
+      if (f.ref) { into = el("button"); into.type = "button"; into.addEventListener("click", function () { if (openFile) openFile(f, into) }); li.appendChild(into) }
+      into.appendChild(document.createTextNode(f.name))
+      if (f.size != null) into.appendChild(el("small", "", size(f.size)))
+      files.appendChild(li)
+    })
+  }
 
   var shownOnce = false, lastAt = 0
   function render(d) {
@@ -108,9 +143,7 @@ footer{margin-top:40px;color:var(--soft);font-size:13px;line-height:1.7}
       head.appendChild(el("span", "", when(n.at)))
       li.appendChild(head); li.appendChild(el("div", "text", n.text)); notes.appendChild(li)
     })
-    var files = $("files"); files.textContent = ""
-    $("files-box").hidden = !m.outputs.length
-    m.outputs.forEach(function (f) { var li = el("li", "", f.name); if (f.size != null) li.appendChild(el("small", "", size(f.size))); files.appendChild(li) })
+    renderFiles(m.outputs)
     var talk = $("talk"), atEnd = !shownOnce || window.innerHeight + window.scrollY >= document.body.scrollHeight - 80, newest = m.talk.length ? m.talk[m.talk.length - 1].at : 0, fresh = newest > lastAt
     lastAt = newest
     talk.textContent = ""
@@ -175,6 +208,67 @@ footer{margin-top:40px;color:var(--soft);font-size:13px;line-height:1.7}
       clearTimeout(timer)
       // 页面在前台才轮询;切走就停,回来立刻取一次。
       if (!document.hidden) timer = setTimeout(load, 5000)
+    })
+  }
+  // 打开一份做出来的东西。网页放进没有同源权限的 iframe:读不到这个页面、链接里的钥匙和本机存的东西,也联不了网。
+  // 站内 # 链接在 srcdoc 里会跳到外层地址,由插进去的那段脚本接住;别的链接一律不跳。
+  var PAGE_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  var PAGE_HEAD = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + PAGE_CSP + '"><scr' + 'ipt>document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href]");if(!a||e.defaultPrevented)return;e.preventDefault();var h=a.getAttribute("href");if(h.charAt(0)==="#")location.hash=h})</scr' + 'ipt>'
+  var viewing = 0, viewUrl = null, viewFrom = null, pushed = false
+  function hideViewer() {
+    if ($("viewer").hidden) return
+    viewing++; $("viewer").hidden = true; $("viewer-body").textContent = ""; $("viewer-note").textContent = ""; document.body.style.overflow = ""
+    if (viewUrl) { URL.revokeObjectURL(viewUrl); viewUrl = null }
+    if (viewFrom && document.contains(viewFrom)) viewFrom.focus()
+  }
+  function closeViewer() { hideViewer(); if (pushed) { pushed = false; history.back() } }
+  // 手机上的返回键(手势)关掉这一层,而不是离开整个页面。
+  window.addEventListener("popstate", function () { pushed = false; hideViewer() })
+  $("viewer-close").addEventListener("click", closeViewer)
+  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") closeViewer() })
+  function bytesOf(b64) { var s = atob(b64), out = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i); return out }
+  function pull(ref, turn) {
+    var parts = []
+    function next(offset) {
+      return client.request({ method: "GET", path: "/share/output?f=" + ref + "&o=" + offset }).then(function (r) {
+        if (turn !== viewing) return null
+        if (r.status !== 200) throw new Error("status_" + r.status)
+        var d = r.json(); parts.push(bytesOf(d.contentBase64))
+        if (d.next >= d.size) return { mime: d.mime, parts: parts }
+        if (d.next <= offset) throw new Error("stuck")
+        $("viewer-note").textContent = "正在打开… " + Math.floor(d.next * 100 / d.size) + "%"
+        return next(d.next)
+      })
+    }
+    return next(0)
+  }
+  function showFile(f, got) {
+    var body = $("viewer-body"), blob = new Blob(got.parts, { type: got.mime })
+    $("viewer-note").textContent = ""
+    if (f.as === "image") { var img = el("img"); img.alt = f.name; viewUrl = URL.createObjectURL(blob); img.src = viewUrl; body.appendChild(img); return }
+    var turn = viewing
+    return new Response(blob).text().then(function (text) {
+      if (turn !== viewing) return
+      if (f.as === "text") { body.appendChild(el("pre", "", text)); return }
+      var frame = el("iframe"), loads = 0
+      frame.setAttribute("sandbox", "allow-scripts"); frame.setAttribute("referrerpolicy", "no-referrer"); frame.title = f.name
+      // 第二次 load = 网页自己跳去了别处:那一页不受上面的限制,直接收掉。
+      frame.addEventListener("load", function () { if (++loads > 1 && turn === viewing) { body.textContent = ""; $("viewer-note").textContent = "这个网页想跳到别的地方，已经停下了。" } })
+      frame.srcdoc = PAGE_HEAD + text
+      $("viewer-note").textContent = "这是一个单独打开的网页，不能联网，要联网的部分不会显示。"
+      body.appendChild(frame)
+    })
+  }
+  openFile = function (f, from) {
+    if (closed || !$("viewer").hidden) return
+    var turn = ++viewing
+    viewFrom = from; $("viewer-name").textContent = f.name; $("viewer-note").textContent = "正在打开…"
+    $("viewer").hidden = false; document.body.style.overflow = "hidden"; $("viewer-close").focus()
+    try { history.pushState({ file: 1 }, ""); pushed = true } catch (e) {}
+    pull(f.ref, turn).then(function (got) { if (got && turn === viewing) return showFile(f, got) }).catch(function (err) {
+      if (turn !== viewing) return
+      if (err && (err.message === "status_401" || err.message === "auth_failed")) { closeViewer(); closed = true; gate(CLOSED); return }
+      $("viewer-note").textContent = err && err.message === "status_404" ? "这一份现在打不开了，可能已经换了新的。返回后稍等一下再看。" : "没打开，返回后再点一次试试。"
     })
   }
   var SAY_ERR = { share_say_limit: "今天说得够多了，明天再来。", share_view_only: "这个链接只能看，不能留言。", invalid_request: "这句话太长或是空的，改一改再发。" }

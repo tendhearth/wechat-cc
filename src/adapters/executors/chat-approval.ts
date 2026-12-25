@@ -71,7 +71,7 @@ export function renderChatApprovalPrompt(provider: string, tool: string, input: 
     const title = typeof share.title === 'string' ? clip(redact(share.title).replace(/[\s「」]+/g, ' ').trim(), 80, '') : ''
     if (name && title && typeof share.matter === 'string' && /^[a-f0-9]{8}$/.test(share.matter) &&
         (share.mode === undefined || share.mode === 'discuss' || share.mode === 'view')) {
-      const prompt = `${provider} · matter_share [approval:${requestId}]\n确认分享:把「${title}」这件事(${share.matter})开给「${name}」,${share.mode === 'view' ? '对方只能看' : '对方能看、能在里面说话'}。\n拿到链接的人看得到这件事的分工、过程记录和产出的文件名,看不到你的其他对话和别的事。链接 14 天有效,可以随时关掉。`
+      const prompt = `${provider} · matter_share [approval:${requestId}]\n确认分享:把「${title}」这件事(${share.matter})开给「${name}」,${share.mode === 'view' ? '对方只能看' : '对方能看、能在里面说话'}。\n拿到链接的人看得到这件事的分工、过程记录和做出来的文件(图片、网页、文本能直接打开看),看不到你的其他对话和别的事。链接 14 天有效,可以随时关掉。`
       return { prompt, incomplete }
     }
   }

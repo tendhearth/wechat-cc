@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SHARE_NOTES_MAX, SHARE_TTL_MS, shareName, shareRefusal, sharedMatterView, withoutLocalPaths, type ShareSource } from './share-scope'
+import { SHARE_NOTES_MAX, SHARE_TTL_MS, shareName, shareRefusal, sharedMatterView, sharedOutputKind, sharedOutputText, withoutLocalPaths, type ShareSource } from './share-scope'
 
 describe('分享时给合伙人起的名字', () => {
   it.each([['小林', '小林'], ['  Lin   Wei ', 'Lin Wei'], ['a'.repeat(24), 'a'.repeat(24)]])('%j → %j', (raw, name) => expect(shareName(raw)).toBe(name))
@@ -99,6 +99,24 @@ describe('合伙人看到的一件事', () => {
   })
   it('产出只给文件名和大小', () => {
     expect(sharedMatterView(base()).outputs).toEqual([{ name: 'hero-dark.webp', size: 20480 }, { name: 'summary.md', size: null }])
+  })
+  it('同一个文件改过几版只给最新那版;太多时留最新的', () => {
+    const out = (artifacts: ShareSource['artifacts']) => sharedMatterView(edit(s => { s.artifacts = artifacts })).outputs
+    expect(out([{ name: 'a.html', size: 2, ref: 'new', as: 'page' }, { name: 'b/a.html', size: 3 }, { name: 'a.html', size: 1, ref: 'old', as: 'page' }]))
+      .toEqual([{ name: 'a.html', size: 2, ref: 'new', as: 'page' }, { name: 'a.html', size: 3 }])
+    const many = out(Array.from({ length: 205 }, (_, i) => ({ name: `f${i}.txt`, size: i })))
+    expect([many.length, many[0]!.name]).toEqual([200, 'f0.txt'])
+  })
+  it('哪些打得开:图片、网页、文本,太大的网页和文本不开', () => {
+    expect(['image/png', 'text/html', 'text/csv', 'application/pdf', 'image/svg+xml', 'application/vnd.cc.git-review+json'].map(m => sharedOutputKind(m, 10))).toEqual(['image', 'page', 'text', null, null, null])
+    expect([sharedOutputKind('text/html', 2 * 1024 * 1024 + 1), sharedOutputKind('text/plain', 512 * 1024 + 1), sharedOutputKind('image/png', 8 * 1024 * 1024)]).toEqual([null, null, 'image'])
+  })
+  it('网页脱敏不改坏代码,但密钥、私钥和本机路径不出去', () => {
+    const page = (text: string) => sharedOutputText('page', text, '/Users/nate/shop', '/Users/nate')
+    const code = `<style>.sk-folding-cube-animation{color:red}</style><script>var o={key:'dark',token:1};o.x=~~a/2;fetch("/home/list/x")</script>`
+    expect(page(code)).toBe(code)
+    expect(page('a /Users/nate/shop/src/a.png b /Users/nate/x sk-proj1abcdefghijklmnopqrst AKIAABCDEFGHIJKLMNOP')).toBe('a src/a.png b ~/x [已打码] [已打码]')
+    expect(page('-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----!')).toBe('[已打码]!')
   })
   it('记录太多只给最新的,并说明省了多少', () => {
     const many = edit(s => { s.notes = Array.from({ length: SHARE_NOTES_MAX + 5 }, (_, i) => ({ author: 'CC', kind: 'note', text: `第 ${i} 条`, createdAt: i })); s.notesTotal = 200 })
