@@ -33,12 +33,12 @@ const FORGET = '每天早上七点起床跑步'
 const KEEP = '在杭州做独立开发'
 
 /** 做出来的那一页:点得动,并且试着去拿它不该拿到的东西。 */
-const PALETTE = `<!doctype html><meta charset="utf-8"><h1>暖色</h1><button>换一套</button><a href="#more">往下</a><p id="more">更多</p><output></output><script>
+const PALETTE = `<!doctype html><meta charset="utf-8"><h1>暖色</h1><button>换一套</button><button onclick="location.href='https://elsewhere.example/?x=1'">跳走</button><a href="#more">往下</a><p id="more">更多</p><output></output><script>
 document.querySelector('button').onclick = () => { document.querySelector('h1').textContent = '冷色' }
 const got = []
 try { got.push('page:' + parent.document.title) } catch { got.push('page:no') }
 try { got.push('store:' + localStorage.length) } catch { got.push('store:no') }
-fetch('http://127.0.0.1:9/').then(() => got.push('net:yes'), () => got.push('net:no')).then(() => { document.querySelector('output').textContent = got.join(' ') })
+fetch('https://elsewhere.example/api').then(() => got.push('net:yes'), () => got.push('net:no')).then(() => { document.querySelector('output').textContent = got.join(' ') })
 </script>`
 
 /** 执行者收到的审批答复,按命令记。 */
@@ -220,6 +220,9 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
       await made.getByText('page:no store:no net:no').waitFor()
       await made.getByRole('link', { name: '往下' }).click()
       await made.getByRole('heading', { name: '冷色' }).waitFor()
+      await made.getByRole('button', { name: '跳走' }).click()
+      await page.waitForTimeout(500)
+      expect(guest.outside).toEqual([])
       await page.getByRole('button', { name: '返回' }).click()
       await page.locator('#viewer').waitFor({ state: 'hidden' })
       // 手机的返回键关的是这一层,不是整页。

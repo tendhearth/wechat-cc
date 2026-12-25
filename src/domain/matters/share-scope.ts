@@ -71,12 +71,13 @@ export function withoutLocalPaths(text: string, projectPath: string | null): str
   let out = text
   for (const root of projectRoots(projectPath)) {
     // 只认整段:/a/shop 不该把兄弟目录 /a/shopping 也削掉一截。
-    const whole = root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const whole = escaped(root)
     out = out.replace(new RegExp(`${whole}/`, 'gu'), '').replace(new RegExp(`${whole}(?!${SEG})`, 'gu'), '.')
   }
   // 网址原样留着(里面的 /home/… 不是本机路径);file:// 不算网址。
   return out.split(/(https?:\/\/[^\s<>"'）)】,，。;；]+)/u).map((part, i) => i % 2 ? part : part.replace(ABSOLUTE_PATH, shortPath).replace(HOME_PATH, shortPath)).join('')
 }
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 function shortPath(path: string): string {
   const segments = path.replace(/^file:\/+/i, '/').split(/[/\\]/).filter(Boolean), rooted = /^(~|[A-Za-z]:|file:)/i.test(path) || SYSTEM_ROOTS.has(segments[0] ?? '')
   if (!rooted && segments.length < 3) return path
@@ -101,11 +102,12 @@ function projectRoots(projectPath: string | null): string[] {
 export type SharedOutputKind = 'image' | 'page' | 'text'
 const OUTPUT_IMAGES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const OUTPUT_TEXTS = new Set(['text/plain', 'text/markdown', 'text/csv', 'application/json'])
-/** 网页、文本要整份过一遍脱敏,太大的不打开;图片按产出本来的上限(8 MiB)。 */
+/** 网页、文本要整份过一遍脱敏,太大的不打开;图片按产出本来的上限。 */
+export const SHARE_IMAGE_MAX = 8 * 1024 * 1024
 export const SHARE_PAGE_MAX = 2 * 1024 * 1024
 export const SHARE_TEXT_MAX = 512 * 1024
 export function sharedOutputKind(mime: string, size: number): SharedOutputKind | null {
-  if (OUTPUT_IMAGES.has(mime)) return 'image'
+  if (OUTPUT_IMAGES.has(mime)) return size <= SHARE_IMAGE_MAX ? 'image' : null
   if (mime === 'text/html') return size <= SHARE_PAGE_MAX ? 'page' : null
   return OUTPUT_TEXTS.has(mime) && size <= SHARE_TEXT_MAX ? 'text' : null
 }
@@ -116,7 +118,7 @@ export function sharedOutputKind(mime: string, size: number): SharedOutputKind |
 export function sharedOutputText(kind: 'page' | 'text', text: string, projectPath: string | null, home: string): string {
   if (kind === 'text') return withoutLocalPaths(redactSecrets(text), projectPath)
   let out = redactKnownSecrets(text)
-  for (const root of projectRoots(projectPath)) out = out.replaceAll(`${root}/`, '')
+  for (const root of projectRoots(projectPath)) out = out.replaceAll(`${root}/`, '').replace(new RegExp(`${escaped(root)}(?!${SEG})`, 'gu'), '.')
   return home.length > 1 ? out.replaceAll(home, '~') : out
 }
 
@@ -164,9 +166,10 @@ const DONE = new Set(['completed', 'done'])
 /** 留话的署名前缀(第 2 步用);投影这里只负责把它显示成名字。 */
 export const PARTNER_AUTHOR_PREFIX = 'partner:'
 
-function latest<T extends { name: string }>(newestFirst: readonly T[]): T[] {
+/** 页面上列出来的那几份:每个文件只留最新那版,最多这么多。换下去的旧版不列,也就取不到(service/share.ts 用同一份)。 */
+export function listedOutputs<T extends { name: string }>(newestFirst: readonly T[]): T[] {
   const seen = new Set<string>()
-  return newestFirst.filter(file => !seen.has(file.name) && !!seen.add(file.name))
+  return newestFirst.filter(file => !seen.has(file.name) && !!seen.add(file.name)).slice(0, SHARE_OUTPUTS_MAX)
 }
 
 export function sharedMatterView(source: ShareSource): SharedMatter {
@@ -198,7 +201,7 @@ export function sharedMatterView(source: ShareSource): SharedMatter {
     title: clean(source.matter.title, root).slice(0, 200), state, legs, notes, talk, talkOmitted: Math.max(0, (source.talkTotal ?? talk.length) - talk.length),
     notesOmitted: Math.max(0, source.notesTotal - notes.length),
     // 名字里夹带的目录不给。同一个文件改过几版只留最新那版:来的人分不出哪份是现在的。
-    outputs: latest(source.artifacts).slice(0, SHARE_OUTPUTS_MAX).map((file): SharedOutput => ({
+    outputs: listedOutputs(source.artifacts).map((file): SharedOutput => ({
       name: clean(String(file.name).split(/[/\\]/).filter(Boolean).at(-1) ?? '', null).slice(0, 200),
       size: typeof file.size === 'number' && Number.isFinite(file.size) ? file.size : null,
       ...(file.ref && file.as ? { ref: file.ref, as: file.as } : {}),

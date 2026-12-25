@@ -11,7 +11,7 @@ import {readArtifactSnapshot} from '../../../adapters/workbench/artifacts'
 import {publicTask} from '../../../adapters/store/workbench/store'
 import type {MatterShare} from '../../../adapters/store/matter-shares'
 import {readShareReply,shareProposalNotice,shareQuietNotice,shareReplyPrompt,shareTalkNotice} from '../../../domain/matters/share-reply'
-import {PARTNER_AUTHOR_PREFIX,SHARE_MODES,SHARE_SAY_PER_DAY,SHARE_SAY_PER_MATTER_DAY,shareRefusal,shareSayText,sharedMatterView,sharedOutputKind,sharedOutputText,type ShareMode,type ShareRefusal,type ShareOutputChunk,type ShareView} from '../../../domain/matters/share-scope'
+import {PARTNER_AUTHOR_PREFIX,SHARE_MODES,SHARE_SAY_PER_DAY,SHARE_SAY_PER_MATTER_DAY,listedOutputs,shareRefusal,shareSayText,sharedMatterView,sharedOutputKind,sharedOutputText,type ShareMode,type ShareRefusal,type ShareOutputChunk,type ShareView} from '../../../domain/matters/share-scope'
 import {GIT_REVIEW_MIME} from '../git-review'
 import type {ServiceCtx} from './ctx'
 import type {ViewDomain} from './view'
@@ -48,7 +48,7 @@ export function makeShareDomain(ctx:ServiceCtx,d:{view:ViewDomain}){
   /** 这个链接看得到的产出(从新到旧)。取件号由链接和产出一起算出来,换一个链接就对不上,也看不出产出的编号。 */
   function outputsOf(share:MatterShare){
     const opens=store.shares.opensOutputs(share.id)
-    return store.artifacts(share.matterId).filter(a=>a.mime!==GIT_REVIEW_MIME).map(a=>({...a,ref:createHash('sha256').update(`${share.id}:${a.id}`).digest('hex').slice(0,24),as:opens?sharedOutputKind(a.mime,a.size):null}))
+    return listedOutputs(store.artifacts(share.matterId).filter(a=>a.mime!==GIT_REVIEW_MIME)).map(a=>({...a,ref:createHash('sha256').update(`${share.id}:${a.id}`).digest('hex').slice(0,24),as:opens?sharedOutputKind(a.mime,a.size):null}))
   }
   /** 正在分块给的那一份(脱敏过的整份),免得每一块都重读、重核一遍;最后一块给完就放掉。 */
   let serving:{ref:string;bytes:Buffer}|null=null

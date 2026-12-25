@@ -109,12 +109,13 @@ describe('合伙人看到的一件事', () => {
   })
   it('哪些打得开:图片、网页、文本,太大的网页和文本不开', () => {
     expect(['image/png', 'text/html', 'text/csv', 'application/pdf', 'image/svg+xml', 'application/vnd.cc.git-review+json'].map(m => sharedOutputKind(m, 10))).toEqual(['image', 'page', 'text', null, null, null])
-    expect([sharedOutputKind('text/html', 2 * 1024 * 1024 + 1), sharedOutputKind('text/plain', 512 * 1024 + 1), sharedOutputKind('image/png', 8 * 1024 * 1024)]).toEqual([null, null, 'image'])
+    expect([sharedOutputKind('text/html', 2 * 1024 * 1024 + 1), sharedOutputKind('text/plain', 512 * 1024 + 1), sharedOutputKind('image/png', 8 * 1024 * 1024), sharedOutputKind('image/png', 8 * 1024 * 1024 + 1)]).toEqual([null, null, 'image', null])
   })
   it('网页脱敏不改坏代码,但密钥、私钥和本机路径不出去', () => {
     const page = (text: string) => sharedOutputText('page', text, '/Users/nate/shop', '/Users/nate')
     const code = `<style>.sk-folding-cube-animation{color:red}</style><script>var o={key:'dark',token:1};o.x=~~a/2;fetch("/home/list/x")</script>`
     expect(page(code)).toBe(code)
+    expect(page('cwd="/Users/nate/shop" /Users/nate/shopping/x')).toBe('cwd="." ~/shopping/x')
     expect(page('a /Users/nate/shop/src/a.png b /Users/nate/x sk-proj1abcdefghijklmnopqrst AKIAABCDEFGHIJKLMNOP')).toBe('a src/a.png b ~/x [已打码] [已打码]')
     expect(page('-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----!')).toBe('[已打码]!')
   })

@@ -99,6 +99,11 @@ describe('分享一件事给合伙人', () => {
     expect(await status(`f=${id}`)).toBe(404)
     expect(await status(`f=${named('说明.md').ref}`, other)).toBe(404)
     for (const at of ['-1', '9999999', 'x']) expect(await status(`f=${named('说明.md').ref}&o=${at}`)).toBe(400)
+    // 换了新版,旧版就取不到了。
+    const before = named('说明.md').ref!
+    add('说明.md', 'text/markdown', Buffer.from('第二版'))
+    expect(await status(`f=${before}`)).toBe(404)
+    expect((await read((await outputs(token)).find(o => o.name === '说明.md')!.ref!)).bytes.toString()).toBe('第二版')
     // 链接一关,正开着的那份下一块就拿不到了。
     expect(await status(`f=${list.find(o => o.name === 'hero.png')!.ref}&o=0`)).toBe(200)
     f.domain.shareRevoke(f.task.id, f.domain.shareList(f.task.id)[0]!.id)

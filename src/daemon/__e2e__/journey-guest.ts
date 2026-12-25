@@ -13,6 +13,8 @@ export interface JourneyGuest {
   page: Page
   /** 页面自己抛出来的错。做出来的网页在隔离窗口里抛的也会算进来。 */
   errors: string[]
+  /** 页面(连同里面打开的网页)往外要过的网址,壳页自己不算。都被拦下,这里只记。 */
+  outside: string[]
   close(): Promise<void>
 }
 
@@ -20,11 +22,11 @@ export async function openGuest(browser: Browser, openPhone: () => ProtocolSocke
   const context = await browser.newContext({ viewport: { width: 390, height: 780 } })
   const page = await context.newPage()
   page.setDefaultTimeout(15_000)
-  const errors: string[] = []
+  const errors: string[] = [], outside: string[] = []
   page.on('pageerror', e => { errors.push(e.stack ?? e.message) })
   await page.route('**/*', route => new URL(route.request().url()).pathname === '/pset/'
     ? route.fulfill({ contentType: 'text/html; charset=utf-8', headers: { 'content-security-policy': "frame-ancestors 'none'", 'x-frame-options': 'DENY' }, body: SHELL })
-    : route.abort())
+    : (outside.push(route.request().url()), route.abort()))
   await page.routeWebSocket(() => true, ws => {
     const leg = openPhone()
     leg.onMessage(raw => ws.send(raw))
@@ -33,5 +35,5 @@ export async function openGuest(browser: Browser, openPhone: () => ProtocolSocke
     ws.onClose(() => leg.close())
   })
   await page.goto(url)
-  return { page, errors, close: () => context.close() }
+  return { page, errors, outside, close: () => context.close() }
 }
