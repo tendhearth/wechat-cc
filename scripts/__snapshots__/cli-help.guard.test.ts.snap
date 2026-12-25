@@ -2705,8 +2705,6 @@ Usage:
   wechat-cc agent test <id> [--text MSG] [--outbound]
                         Send a synthetic notify to validate inbound→chat path
                         (default) or outbound (--outbound: send to external URL)
-  wechat-cc social wishes [--json]
-                        List my 心愿 + effective status (needs running daemon)
   wechat-cc social enable [--status]
                         一键开启觅食台社交(merge-persist,不覆盖已有设置);
                           --status 只打印当前三项设置,不写入
@@ -3458,28 +3456,14 @@ OPTIONS
 "
 `;
 
-exports[`cli.ts --help 快照(逐字节) > social --help > social wishes --help 1`] = `
-"List my 心愿 + effective status (needs running daemon) (social wishes)
-
-USAGE social wishes [OPTIONS] 
-
-OPTIONS
-
-  --json    JSON envelope
-
-
-"
-`;
-
 exports[`cli.ts --help 快照(逐字节) > social --help 1`] = `
-"觅食台 — list 心愿 (wishes), and enable (开启) (wechat-cc social v1.8.19 (dev))
+"觅食台社交 — enable (开启) (wechat-cc social v1.8.19 (dev))
 
-USAGE wechat-cc social wishes|enable
+USAGE wechat-cc social enable
 
 COMMANDS
 
-  wishes    List my 心愿 + effective status (needs running daemon)
-  enable    一键开启觅食台社交(merge-persist,不覆盖已有设置)                    
+  enable    一键开启觅食台社交(merge-persist,不覆盖已有设置)
 
 Use wechat-cc social <command> --help for more information about a command.
 

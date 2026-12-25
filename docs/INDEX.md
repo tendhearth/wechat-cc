@@ -62,7 +62,7 @@
 | 记忆一个源(主库事实表、一种收回、知识库进迁移框架;架构终态 G,**设计稿**) | [架构终态](architecture-end-state-2026-10-25.md) 第 7 条 | `superpowers/specs/2026-10-25-memory-single-source-design.md`(上承 `2026-10-23-memory-{source-vs-derived,edits-stick}-design.md`) |
 | 网页设计统一(手机 `tokens.css` 唯一色板) | [../apps/mobile/README.md](../apps/mobile/README.md) | `superpowers/specs/2026-09-26-web-design-unify.md` |
 | 桌宠 CC / 美术资产 | [协调表演与播放契约](../apps/desktop/art/cc-v1/performance/README.md)；[素材合同与当前包](../apps/desktop/src/assets/pet/cc-v1/README.md)；[双态素材与验证记录](superpowers/reports/2026-10-29-cc-motion-verification.md)；[转面与动作道具研究（非运行时候选）](../apps/desktop/art/cc-v1/studies/README.md) | [表演与偶发好奇心设计](superpowers/specs/2026-11-03-cc-pet-delight-design.md)；[第二轮素材研究](superpowers/specs/2026-10-30-cc-materials-round-two-design.md)；[双态连续动作与陪伴控制](superpowers/specs/2026-10-29-cc-motion-expansion-design.md)；原始依据 `2026-09-05-cc-desktop-pet-design.md` + `2026-09-08-cc-asset-production-brief.md` + `2026-09-01-cc-atelier-design.md` |
-| 社交层(信封 / 关系 / 觅食台 / 串门 / 明信片 / 介绍) | — | `superpowers/specs/2026-09-04-social-architecture-rethink.md`(重构定案)+ `2026-09-04-{wish-postcard,introduction}-design.md` |
+| 社交层(关系 / 觅食台 / 去邻居家串门 / 明信片;笔友来信、心愿、介绍 2026-12-25 已删，设计稿留档) | — | `superpowers/specs/2026-09-04-social-architecture-rethink.md`(重构定案)+ `2026-09-04-{wish-postcard,introduction}-design.md` |
 | 伙伴状态与日程判断 | — | `superpowers/specs/2026-09-03-companion-presence-design.md` + `2026-09-05-companion-plan-design.md` |
 | 主人对话窗口、持久工作引用与停止 | [共享合同](reference/owner-conversation.md) | T5d 三端合同 |
 | 手机协议 v2 与协议包 | [../packages/protocol/README.md](../packages/protocol/README.md) | `superpowers/specs/2026-09-29-phone-protocol-v2-design.md` + `superpowers/plans/2026-09-29-phone-protocol-v2.md` |

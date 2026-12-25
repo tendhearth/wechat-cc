@@ -102,7 +102,7 @@ export const CONFIG_SURFACE: readonly ConfigKeySpec[] = [
     values: ['python', 'js'], writable: true, effect: 'daemon-restart',
     description: '嵌入模型运行时 (python 子进程 / js 进程内)' },
   { key: 'social_enabled', store: 'agent', field: 'social_enabled', type: 'boolean', writable: true,
-    effect: 'daemon-restart', description: 'agent 社交（觅食/牵线）开关，需同时配置 disclosure policy' },
+    effect: 'daemon-restart', description: '社交（去邻居家串门）开关，需同时配置 disclosure policy' },
   { key: 'social_disclosure_policy', store: 'agent', field: 'social_disclosure_policy', type: 'string',
     writable: true, effect: 'daemon-restart', description: '社交披露政策（自由文本，如"兴趣可说;住址不可"）',
     validate: (v) => v.length >= 1 && v.length <= 500 },

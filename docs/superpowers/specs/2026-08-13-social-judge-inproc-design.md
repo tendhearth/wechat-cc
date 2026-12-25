@@ -1,5 +1,7 @@
 # Agent-Social Phase 2 — grounded judge in-process (re-point off retired plugins) — Design
 
+> **2026-12-25 已删**:判断「该不该回这个心愿」的那一步随心愿删了。从 9 月初起没人用过,主人定删(只留用得上的)。代码在 git 里;`penpal_channel` / `penpal_letter` 两张表留着,不写迁移。去邻居家串门、明信片和六位码配对照旧。
+
 **Date**: 2026-08-13
 **Status**: Design approved (brainstorm 2026-08-13); writing-plans next.
 **Builds on**: agent-social M1 (intent brokering, merged dev) + the Knowledge Kernel facts/person in-process slice (merged dev `b3b9730d`). North star: `docs/design/2026-07-12-knowledge-kernel-architecture.md` §3 ("judge 从 spawn 带 pluginMcp 的 agent → 直查 Query 面 person_brief 喂 cheapEval").

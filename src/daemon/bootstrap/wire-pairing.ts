@@ -3,11 +3,11 @@
  * "配对执行体在 daemon 内"). Built ONLY when mailbox_relays is configured — the
  * rendezvous uses the daemon's own mailbox_relays[0] as the meeting relay, so
  * with no relay the feature is inert (boot.pairing stays undefined, mirroring
- * boot.social/boot.penpal).
+ * boot.social).
  *
  * selfId is NOT resolved here. bootstrap/index.ts resolves it exactly ONCE
- * (resolveSelfAgentId) and threads the SAME constant into wireSocial,
- * wirePairing, and pipeline-deps' exec/hands delegate path, so every
+ * (resolveSelfAgentId) and threads the SAME constant into
+ * wirePairing and pipeline-deps' exec/hands delegate path, so every
  * outbound seam self-reports the identical agent_id. resolveSelfAgentId
  * persists on its generate/grandfather branch; calling it again here (let
  * alone lazily, per pairing-engine tick) would re-enter that persistence and
@@ -18,27 +18,21 @@ import { makePairing, type PairingEngine } from '../../app/pairing'
 import { makeMailboxClient } from '../../adapters/mailbox/mailbox-client'
 import { loadMailboxIdentity } from '../../adapters/mailbox/mailbox-crypto'
 import { pairingCrypto } from '../../adapters/mailbox/pairing-crypto'
-import { makeChannelStore } from '../../adapters/store/penpal-channel-store'
 import { generateKeypair } from '../../adapters/mailbox/penpal-crypto'
 import type { A2ARegistry } from '../../ports/a2a'
 import type { AgentConfig } from '../../lib/agent-config'
-import type { Db } from '../../lib/db'
 import { makeTellOwnerAs, type TellOwnerDeps } from '../../features/social'
 
 export interface PairingWireDeps {
   stateDir: string
   configuredAgent: AgentConfig
   a2aRegistry: A2ARegistry
-  /** 配对即开信道(spec 2026-09-04-wish-postcard §2)所需的持久层。 */
-  db: Db
   /** Resolved ONCE by bootstrap/index.ts (resolveSelfAgentId) — shared with
-   *  wireSocial + pipeline-deps' delegate path. Never re-resolved here. */
+   *  pipeline-deps' delegate path. Never re-resolved here. */
   selfId: string
   /** This daemon's own a2a_listen base url, when configured. Carried on the
    *  self-card (spec §5: "url <a2a_listen 可达地址，可缺省>") so a peer that
-   *  pairs with us can ALSO reach us over push — the registry's forwarding
-   *  filters treat a mailbox-transport record that carries a url as
-   *  forward-eligible (see wire-social's forwardTargets). undefined when
+   *  pairs with us can ALSO reach us over push. undefined when
    *  a2a_listen isn't configured; the resulting peer record is then fully
    *  url-less (pure NAT'd mailbox peer).
    */
@@ -72,8 +66,7 @@ export function wirePairing(deps: PairingWireDeps): PairingEngine | undefined {
     notify: (msg) => { void tellPairing(msg) },
     schedule: (fn, ms) => { const t = setTimeout(fn, ms); if (typeof t.unref === 'function') t.unref(); return { cancel: () => clearTimeout(t) } },
     log: (m) => deps.log('PAIR', m),
-    channelStore: makeChannelStore(deps.db),
-    genChannel: () => { const kp = generateKeypair(); return { channelId: randomUUID(), pubkey: kp.publicKey, privkey: kp.privateKey } },
+    genChannel: () => ({ channelId: randomUUID(), pubkey: generateKeypair().publicKey }),
   })
   deps.log('BOOT', `pairing: wired (rendezvous relay ${relays[0]})`)
   return engine

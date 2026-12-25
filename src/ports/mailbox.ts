@@ -7,7 +7,6 @@
 
 export interface Envelope { eph_pub: string; nonce: string; ct: string; tag: string }
 export interface EnvelopeInner { path: string; bearer: string; body: unknown }
-export interface PeerMailbox { addr: string; enc_pub: string; relays: string[] }
 export interface MailboxIdentity { addr: string; enc_pub: string; enc_priv: string; sign(message: string): string }
 
 /**

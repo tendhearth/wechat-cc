@@ -1,5 +1,7 @@
 # 全异步发现(discovery-over-mailbox + 同步回音退役)设计
 
+> **2026-12-25 已删**:心愿和回音从 9 月初起没人用过,主人定删(只留用得上的)。代码在 git 里;`penpal_channel` / `penpal_letter` 两张表留着,不写迁移。去邻居家串门、明信片和六位码配对照旧。
+
 **日期**: 2026-07-22
 **状态**: 已批准(方案 C 直行:全网异步回音,老版本要求升级,无 proto 兼容分支)
 **父级脉络**: `2026-07-18-anonymous-penpal-social-layer-design.md`(信箱传输不变量)、`2026-07-19-penpal-mailbox-transport-B-design.md`(narrow v0 把 discovery 留在 push-only)、`2026-07-15-async-foraging-spine-design.md`(row-driven 心愿状态机 = 本设计的底座)

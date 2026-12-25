@@ -616,7 +616,6 @@ export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRout
     ...knowledgeRoutes(deps),
     ...configRoutes(deps),
     ...pairRoutes(deps),
-    // 笔友信箱 /v1/penpal/* 归社交模块自己挂(src/features/social)。
     ...healthRoutes(deps),
     ...pluginRoutes(deps),
     ...licenseRoutes(deps),

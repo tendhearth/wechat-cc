@@ -34,13 +34,13 @@ export interface CompanionAction {
    * null ⇒ 这一拍根本不考虑我 —— 不进候选,也不进「被拒的」。
    */
   speakLevel(ctx: CompanionTickCtx): CareLevel | null
-  /** 要经微信送到才算做成。false ⇒ 微信断了 / 会话在忙也照样能做(串门走笔友信道,不是一条微信)。 */
+  /** 要经微信送到才算做成。false ⇒ 微信断了 / 会话在忙也照样能做(串门是去邻居家,不是一条微信)。 */
   needsWechat: boolean
   /**
    * 给日程判断看的(可选,只读,自己 catch,永不抛):判断前每个登记的候选都问一遍,不管这一拍是不是候选。
    * `targets` = 模型可以点名的去处(constrainPlan 只放行这里面的 id);`context` = 处境里归我管的那一格。
    */
-  planInfo?(ctx: CompanionTickCtx): { targets?: Array<{ id: string; label: string }>; context?: Partial<Pick<PlanContext, 'journal' | 'social'>> }
+  planInfo?(ctx: CompanionTickCtx): { targets?: Array<{ id: string; label: string }>; context?: Partial<Pick<PlanContext, 'journal'>> }
   /**
    * 做。true = 真做成了;false = 送的那一步被跳过(两道闸之间状态变了);'refused' = 网络守护拒了,什么都没做、不进台账。
    * `target` 只在模型点名了 targets 里的某一项时才有。

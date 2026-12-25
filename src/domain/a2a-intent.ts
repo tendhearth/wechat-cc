@@ -17,5 +17,7 @@
  *   `/a2a/letter`,里面装的是信封(letter / visit / wish / postcard),
  *   按 kind 分发。v2 及更早的对端发的那三条路由会得到 404,这是有意的:
  *   老协议的东西没有降级路径,fleet 必须升级。
+ *   2026-12-25 笔友删了,`/a2a/letter` 也没了(老对端发来得到 404)。版本号不动:手(exec / pair / cli)
+ *   的线上格式一个字没变,加一只会让两台机器升级先后不同时白白报不匹配。
  */
 export const A2A_PROTO_VERSION = 3

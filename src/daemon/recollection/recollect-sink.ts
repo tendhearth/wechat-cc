@@ -68,9 +68,8 @@
  * bound is `--print-timeout 600s`; a stuck call would hold the daemon
  * "busy" (idle self-restart blocked) for ten minutes with no log saying
  * why. Wrapped with `ProviderRegistry.getCheapEvalBudgetMs()` the same way
- * `wire-social.ts`'s disclosure gate does (`withTimeout` + `GATE_TIMEOUT_MS`
- * as the no-budget-given fallback, from `core/a2a-disclosure.ts` — reused,
- * not reinvented). A timeout is a real failure (not "no model available"),
+ * every other bounded caller does (`withTimeout` + `DEFAULT_CHEAP_EVAL_BUDGET_MS`
+ * as the no-budget-given fallback). A timeout is a real failure (not "no model available"),
  * so it goes through `maybeRecollect`'s own `ask()` catch → `log` path,
  * same as any other ask() rejection.
  *
@@ -86,18 +85,18 @@ import type { MatterStore } from '../../ports/matters'
 import {maybeRecollect, buildRecollectionPrompt, crossedOvernight, RETURNED_SIGNAL_UNAVAILABLE, type RecollectSink} from '../../domain/matters/recollection'
 import type {Journal} from '../../adapters/store/journal-store'
 import type {CheapEval} from '../../ports/agent-provider'
-import {GATE_TIMEOUT_MS} from '../../app/a2a-disclosure'
+import {DEFAULT_CHEAP_EVAL_BUDGET_MS} from '../../app/provider-registry'
 
 export interface RecollectSinkDeps {
   matters: MatterStore
   journal: Journal
   /** 每次现取——同一个 registry 里谁能用会随执行者登录状态变,不缓存 provider 本身。 */
   cheapEval(): CheapEval | null
-  /** journal 是全局伴侣日志,不按 matter 分——跟 wire-social.ts 里 recordVisit/recordPostcard 落主人默认聊天同一惯例。 */
+  /** journal 是全局伴侣日志,不按 matter 分——跟 wire-social.ts 里 recordVisit 落主人默认聊天同一惯例。 */
   ownerChatId(): string | null
   /** 主人本地时区(IANA 时区名),给 crossedOvernight 算"本地日"用。见 recollection.ts 的 crossedOvernight 文档注释——别新造配置项,复用 companion 配置的 timezone 字段。 */
   timezone(): string
-  /** cheapEval 的延迟预算(ms,`ProviderRegistry.getCheapEvalBudgetMs()`);不给就用 `GATE_TIMEOUT_MS`(见文件头「cheapEval timeout」一节)。 */
+  /** cheapEval 的延迟预算(ms,`ProviderRegistry.getCheapEvalBudgetMs()`);不给就用 `DEFAULT_CHEAP_EVAL_BUDGET_MS`(见文件头「cheapEval timeout」一节)。 */
   cheapEvalBudgetMs?(): number
   now?(): number
   log?(tag: string, line: string): void
@@ -153,7 +152,7 @@ export function makeRecollectSink(deps: RecollectSinkDeps): RecollectSink {
       const elapsedHours = (now - matter.createdAt) / 3_600_000
       const returned = RETURNED_SIGNAL_UNAVAILABLE
       const cheapEval = deps.cheapEval()
-      const budgetMs = deps.cheapEvalBudgetMs?.() ?? GATE_TIMEOUT_MS
+      const budgetMs = deps.cheapEvalBudgetMs?.() ?? DEFAULT_CHEAP_EVAL_BUDGET_MS
       inFlight.add(taskId)
       // holdBusy(见文件头):这是终态那一拍唯一的一次机会,空闲自动重启若
       // 正好切在这一段中间,没有 token 挡着的话这条回忆会静默丢失、也不

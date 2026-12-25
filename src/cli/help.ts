@@ -169,8 +169,6 @@ Usage:
   wechat-cc agent test <id> [--text MSG] [--outbound]
                         Send a synthetic notify to validate inbound→chat path
                         (default) or outbound (--outbound: send to external URL)
-  wechat-cc social wishes [--json]
-                        List my 心愿 + effective status (needs running daemon)
   wechat-cc social enable [--status]
                         一键开启觅食台社交(merge-persist,不覆盖已有设置);
                           --status 只打印当前三项设置,不写入

@@ -262,8 +262,8 @@ describe('待说队列在主库(S2b):过期作废、每拍上限、退避重启�
   })
   it('每一拍最多补说 3 条对话(每条对话合成一句),剩下的下一拍', async () => {
     const t = await mk()
-    for (let i = 1; i <= 5; i++) t.pending.add({ id: `n${i}`, kind: 'social_mail', chatId: `chat-${i}`, text: `信 ${i}`, at: new Date(t.now() + i).toISOString() })
-    t.pending.add({ id: 'n1b', kind: 'social_result', chatId: 'chat-1', text: '介绍成了', at: new Date(t.now() + 9).toISOString() })
+    for (let i = 1; i <= 5; i++) t.pending.add({ id: `n${i}`, kind: 'a2a_notify', chatId: `chat-${i}`, text: `信 ${i}`, at: new Date(t.now() + i).toISOString() })
+    t.pending.add({ id: 'n1b', kind: 'matter_report', chatId: 'chat-1', text: '做完了', at: new Date(t.now() + 9).toISOString() })
     await t.policy.flushPending()
     expect(t.sent.map(([c]) => c)).toEqual(['chat-1', 'chat-2', 'chat-3'])
     expect(t.sent[0]![1]).toContain('刚才没顾上跟你说的几件事')
@@ -368,7 +368,7 @@ describe('CC 自己的那几样推后也补(S2c):新贴纸 6 小时、见闻 24 
 })
 
 describe('带会过期码的卡不进待说队列(整合者评审 #533)', () => {
-  it('permission_ask / self_change_ask 没送到 ⇒ 不入队;social_ask(介绍一直有效)照样入队', async () => {
+  it('permission_ask / self_change_ask 没送到 ⇒ 不入队;guest_request(一直有效)照样入队', async () => {
     const { makePendingNotices } = await import('./pending-notices')
     const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path')
     const pending = makePendingNotices({ db: openTestDb(), log: () => {} })
@@ -376,8 +376,8 @@ describe('带会过期码的卡不进待说队列(整合者评审 #533)', () => 
     const policy = makeSpeechPolicy({ care: () => 'low', quietEndsAt: () => null, outbound: ob.out, log: () => {}, pending })
     await policy.tell('permission_ask', OWNER, '要不要放行?回 y 07')
     await policy.tell('self_change_ask', OWNER, '合进 dev?回 y 08')
-    await policy.tell('social_ask', OWNER, '老王的朋友想认识你')
-    expect(pending.groups()[0]!.items.map(i => i.kind)).toEqual(['social_ask'])
+    await policy.tell('guest_request', OWNER, '有人想跟我说话')
+    expect(pending.groups()[0]!.items.map(i => i.kind)).toEqual(['guest_request'])
   })
 })
 
@@ -388,10 +388,10 @@ describe('tell 的自带 send 回 false ⇒ 算没说出去(sendAssistantText �
     const pending = makePendingNotices({ db: openTestDb(), log: () => {} })
     const ob = fakeOutbound()
     const policy = makeSpeechPolicy({ care: () => 'low', quietEndsAt: () => null, outbound: ob.out, log: () => {}, pending })
-    expect(await policy.tell('social_mail', OWNER, '来信了', async () => false)).toBe(false)
-    expect(pending.groups()[0]!.items.map(i => i.text)).toEqual(['来信了'])
-    expect(await policy.tell('social_mail', OWNER, 'a', async () => true)).toBe(true)
-    expect(await policy.tell('social_mail', OWNER, 'b', async () => undefined)).toBe(true)
+    expect(await policy.tell('a2a_notify', OWNER, '捎话了', async () => false)).toBe(false)
+    expect(pending.groups()[0]!.items.map(i => i.text)).toEqual(['捎话了'])
+    expect(await policy.tell('a2a_notify', OWNER, 'a', async () => true)).toBe(true)
+    expect(await policy.tell('a2a_notify', OWNER, 'b', async () => undefined)).toBe(true)
   })
 })
 

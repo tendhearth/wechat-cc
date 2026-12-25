@@ -1,5 +1,7 @@
 # 内容盲信箱传输 — 设计 spec（匿名笔友层 sub-project B）
 
+> **2026-12-25 已删**:来信走信箱、daemon 轮询信箱这部分从 9 月初起没人用过,主人定删(只留用得上的)。代码在 git 里;`penpal_channel` / `penpal_letter` 两张表留着,不写迁移。去邻居家串门、明信片和六位码配对照旧。 信箱中继和信封加密还在,只给六位码配对碰头用。
+
 > 状态：设计已定稿（2026-07-19 讨论）。这是 [匿名笔友社交层 spec](2026-07-18-anonymous-penpal-social-layer-design.md) 的
 > **sub-project B**（§4.1 传输底座的落地）。sub-project A（E2E 笔友通道）已 SHIPPED 到 dev（`a1165e2`）。
 > 落地计划由 writing-plans 另出。

@@ -3,7 +3,7 @@
  * owner's WeChat message history ("that conversation where we talked about
  * X") via the daemon's embedded knowledge index. Admin-only (see
  * user-tier.ts ADMIN_ONLY): the index covers the owner's private message
- * history, same trust class as file_locate/social_seek. Mirrors
+ * history, same trust class as file_locate. Mirrors
  * tools-social.ts's registerSocialSeekTool shape.
  */
 import z from 'zod'

@@ -27,7 +27,6 @@ const BASELINE: Record<string, number> = {
   'apps/desktop/src/modules/people.test.ts': 1,
   'apps/desktop/src/modules/postcard-album.test.ts': 1,
   'apps/desktop/src/modules/todos.test.ts': 1,
-  'apps/desktop/src/modules/wishes.test.ts': 1,
   'apps/desktop/src/modules/workbench.test.ts': 1,
   'src/daemon/__e2e__/fake-media.ts': 1,
   'src/daemon/bootstrap.test.ts': 1,

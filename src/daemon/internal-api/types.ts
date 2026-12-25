@@ -284,14 +284,11 @@ export interface InternalApiDeps {
     baseUrl: string | null
   }
   /**
-   * 社交模块(src/features/social)交出来的窄口 —— 只给两处不标模块的读:关系视图(`GET /v1/social/relationships`,
-   * 社交关着也要能看)和桌宠的「在串门」(presence)。串门 / 心愿 / 介绍 / 笔友信箱的路由归模块自己挂。
-   * 社交没起(没开 / 降级)⇒ 缺席:关系视图里没有笔友信道,桌宠不显示串门 —— 和以前 `social` 缺席时一样。
+   * 社交模块(src/features/social)交出来的窄口 —— 只给桌宠的「在串门」(presence)读;串门的路由归模块自己挂。
+   * 社交没起(没开 / 降级)⇒ 缺席,桌宠不显示串门。
    * 只写结构:internal-api 不能 import 功能目录(功能的模块清单要引这里的类型,会成环)。
    */
   socialView?: {
-    channelStore: Pick<import('../../ports/penpal-channel').ChannelStore, 'list'>
-    letterStore: { listForChannel(channelId: string): ReadonlyArray<{ kind: string; payload: string | null; created_at: string; direction: 'in' | 'out' }> }
     activeVisit(): import('../../domain/companion-presence').ActiveVisit | null
   }
   /**

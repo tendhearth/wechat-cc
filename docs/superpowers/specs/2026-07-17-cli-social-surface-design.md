@@ -1,5 +1,7 @@
 # CLI Social Surface — Design Spec
 
+> **2026-12-25 已删**:`wechat-cc social wishes` 随心愿删了,`social enable` 还在。
+
 **Date:** 2026-07-17
 **Status:** Approved (brainstorming), ready for implementation plan
 **Feature:** `wechat-cc social {seeks,echoes,pledges,reveal}` — a terminal surface

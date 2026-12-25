@@ -886,7 +886,7 @@
               <div class="fd-wrap">
                 <!-- HERO = living foraging state -->
                 <header class="fd-hero">
-                  <p class="fd-intro">CC 带回的推荐、见闻和朋友的来信。</p>
+                  <p class="fd-intro">CC 带回的推荐和见闻。</p>
                   <div class="fd-status" id="fd-hero-status">
                     <span class="fd-status-line">加载中…</span>
                   </div>
@@ -895,8 +895,7 @@
 
 
                 <!-- 架构重构 §2.4:觅食台收成两块 —— 带回来的(journal)+ 认识的人(relationships)。
-                     心愿(wishes.js)替掉了原来「派心愿 / 回声」两个折叠子块 —— 输入 → 预览 → 派,
-                     没有匿名觅食网、没有揭晓牵线仪式。信箱仍折叠留着;所有 id 不变(模块测试 + e2e 依赖)。 -->
+                     所有 id 不变(模块测试 + e2e 依赖)。 -->
 
 
                 <!-- <span class="ic" data-hg-icon="archive"></span> 带回来的 -->
@@ -909,34 +908,6 @@
                 <section class="fd-section">
                   <div class="fd-sec-head"><h2>认识的人</h2><span class="fd-count" id="fd-people-count"></span></div>
                   <div class="fd-people" id="fd-people"></div>
-                </section>
-
-                <!-- <span class="ic" data-hg-icon="mail-01"></span> 心愿：伙伴替你去问认识的人,回信在「带回来的」里 -->
-                <section class="fd-section" id="fd-wish">
-                  <div class="fd-sec-head"><h2>心愿</h2><span class="fd-count" id="fd-wish-count"></span></div>
-                  <p class="fd-section-note">让 CC 帮你打听一件事，先看确认后的措辞再派出。回信会留在「带回来的」里。</p>
-                  <label class="fd-field-label" for="fd-wish-text">想打听什么</label>
-                  <form class="wsh-compose" id="fd-wish-form">
-                    <input id="fd-wish-text" type="text" maxlength="140" placeholder="想让伙伴帮你打听什么？" autocomplete="off">
-                    <button id="fd-wish-submit" type="submit">先看看怎么问</button>
-                  </form>
-                  <div class="wsh-draft" id="fd-wish-draft" hidden></div>
-                  <div class="wsh-offers" id="fd-wish-offers" hidden></div>
-                  <div class="wsh-list" id="fd-wish-list"></div>
-                </section>
-
-                <!-- 信箱 —— 折叠(配对在下面 #fd-net 里,不在这个折叠块内) -->
-                <section class="fd-net fd-tools" id="fd-tools">
-                  <details>
-                    <summary id="fd-tools-summary">信箱<span class="fd-net-sub" id="fd-tools-sub"></span><span class="fd-chev">›</span></summary>
-                    <div class="fd-net-body">
-                      <!-- ✉️ 笔友信箱 -->
-                      <div class="fd-sub">
-                        <div class="fd-sec-head"><h2>笔友信箱</h2><span class="fd-count" id="fd-mailbox-count"></span><span class="fd-hint">只有你们俩看得到 · 中间人碰不到内容</span></div>
-                        <div class="fd-mailbox" id="fd-mailbox"></div>
-                      </div>
-                    </div>
-                  </details>
                 </section>
 
                 <!-- ③ 你的觅食网（折叠底座）— agent-management folded here -->
@@ -957,7 +928,7 @@
                       </div>
                       <div class="fd-inbound-note" id="fd-pair-note" hidden></div>
                       <div class="fd-net-row">
-                        <div class="fd-txt"><div class="fd-t">让朋友的 CC 能找到我</div><div class="fd-s">开着，别人的心愿才能传到你这、也才有来有往</div></div>
+                        <div class="fd-txt"><div class="fd-t">让朋友的 CC 能找到我</div><div class="fd-s">开着，朋友的 CC 才能连到你这台</div></div>
                         <button type="button" class="fd-toggle" id="fd-inbound-toggle" role="switch" aria-label="让朋友的 CC 能找到我" aria-checked="false"></button>
                       </div>
                       <div class="fd-inbound-note" id="fd-inbound-note" hidden></div>

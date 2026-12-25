@@ -34,12 +34,12 @@ let panel: SettingsPanel | null
 let localBase: string
 let fileToken: string, operatorToken: string
 let seen: Array<{ query: Record<string, string>; caller: unknown }>
-let wishPosts: number
+let writePosts: number
 
 beforeEach(() => {
   stateDir = mkdtempSync(join(tmpdir(), 'panel-dispatch-'))
   writeFileSync(join(stateDir, 'agent-config.json'), JSON.stringify({ provider: 'claude' }))
-  api = null; panel = null; seen = []; wishPosts = 0
+  api = null; panel = null; seen = []; writePosts = 0
 })
 afterEach(async () => {
   if (panel) await panel.stop()
@@ -49,13 +49,13 @@ afterEach(async () => {
 
 async function start(options: InternalApiOptions = {}, log?: (tag: string, message: string, fields?: unknown) => void, subsystems?: () => SubsystemStatus[]) {
   api = createInternalApi({ stateDir, daemonPid: 1, log, subsystems }, options)
-  // 两条替身(社交模块平时自己挂):看处理器跑没跑、拿到的查询串与 caller
-  api.mount('social', {
-    'GET /v1/social/wishes': async (query, _body, caller) => {
+  // 两条替身(手帐模块平时自己挂):看处理器跑没跑、拿到的查询串与 caller
+  api.mount('journal', {
+    'GET /v1/journal/postcards': async (query, _body, caller) => {
       seen.push({ query: Object.fromEntries(query.entries()), caller })
-      return { status: 200, body: { wishes: [] } }
+      return { status: 200, body: { items: [], total: 0 } }
     },
-    'POST /v1/social/wish/cancel': async () => { wishPosts++; return { status: 418, body: { error: 'teapot' } } },
+    'POST /v1/journal/remove': async () => { writePosts++; return { status: 418, body: { error: 'teapot' } } },
   })
   const s = await api.start()
   localBase = `http://127.0.0.1:${s.port}`
@@ -113,7 +113,7 @@ describe('两个监听各认各的令牌', () => {
     await start({ panelRoutes: { device: new Set(['GET /v1/health']), link: new Set(['GET /v1/health']) } })
     const session = api!.mintSessionToken('admin', 'claude/x/owner')
     for (const tok of [fileToken, operatorToken, session]) {
-      for (const path of ['/v1/health', '/v1/social/wishes', '/m/api/matters', '/set/api/state']) {
+      for (const path of ['/v1/health', '/v1/journal/postcards', '/m/api/matters', '/set/api/state']) {
         const r = await panel!.handleRequest(new Request(`http://127.0.0.1:1${path}?t=${tok}`))
         expect(r.status, `${path} ${tok.slice(0, 4)}`).toBe(401)
         const r2 = await panel!.handleRequest(new Request(`http://127.0.0.1:1${path}?d=${tok}`))
@@ -233,7 +233,7 @@ describe('面板上的 /v1:没有 phone 块的路由,设备 / 链接令牌走不
       }
     }
     expect(seen).toEqual([])
-    expect(wishPosts).toBe(0)
+    expect(writePosts).toBe(0)
   })
 
   it('不在表里的 /v1 路径也是 403(不让 404 / 503 变成探测口)', async () => {
@@ -245,23 +245,23 @@ describe('面板上的 /v1:没有 phone 块的路由,设备 / 链接令牌走不
 
   it('纵深:令牌 routeAllow 里硬塞了 /v1 键,但路由表那一行没有 phone 块 ⇒ 分发那一层 403', async () => {
     await start()
-    const allow = new Set([...PHONE_ROUTES, 'GET /v1/social/wishes', 'POST /v1/social/wish/cancel', 'GET /v1/health'])
+    const allow = new Set([...PHONE_ROUTES, 'GET /v1/journal/postcards', 'POST /v1/journal/remove', 'GET /v1/health'])
     api!.panelTokens.register('d' + 'c'.repeat(32), { tier: 'admin', origin: 'device', sessionKey: 'device:forged', routeAllow: allow })
     api!.panelTokens.register('t' + 'e'.repeat(32), { tier: 'admin', origin: 'link', sessionKey: 'link-forged', routeAllow: allow })
     for (const tok of ['d' + 'c'.repeat(32), 't' + 'e'.repeat(32)]) {
-      expect((await viaPanel('/v1/social/wishes', tok)).status).toBe(403)
-      expect((await viaPanel('/v1/social/wish/cancel', tok, post({}))).status).toBe(403)
+      expect((await viaPanel('/v1/journal/postcards', tok)).status).toBe(403)
+      expect((await viaPanel('/v1/journal/remove', tok, post({}))).status).toBe(403)
       expect((await viaPanel('/v1/health', tok)).status).toBe(403)
     }
     expect(seen).toEqual([])
-    expect(wishPosts).toBe(0)
+    expect(writePosts).toBe(0)
   })
 })
 
 describe('面板上的 /v1:有 phone 块的路由(替身名单)', () => {
   const panelRoutes = {
-    device: new Set(['GET /v1/social/wishes', 'POST /v1/social/wish/cancel', 'GET /v1/model']),
-    link: new Set(['GET /v1/social/wishes']),
+    device: new Set(['GET /v1/journal/postcards', 'POST /v1/journal/remove', 'GET /v1/model']),
+    link: new Set(['GET /v1/journal/postcards']),
   }
   const allow = new Set([...PHONE_ROUTES, ...panelRoutes.device])
   const linkAllow = new Set([...LINK_ROUTES, ...panelRoutes.link])
@@ -275,21 +275,21 @@ describe('面板上的 /v1:有 phone 块的路由(替身名单)', () => {
 
   it('设备令牌能走:回包就是 /v1 的回包(不套 ok),头是 content-type + no-store、不回 CORS', async () => {
     await startWithPhoneRows()
-    const r = await viaPanel('/v1/social/wishes', DEV, { headers: { origin: 'http://evil.example' } })
+    const r = await viaPanel('/v1/journal/postcards', DEV, { headers: { origin: 'http://evil.example' } })
     expect(r.status).toBe(200)
-    expect(await r.json()).toEqual({ wishes: [] })
+    expect(await r.json()).toEqual({ items: [], total: 0 })
     expect(r.headers.get('content-type')).toBe('application/json; charset=utf-8')
     expect(r.headers.get('cache-control')).toBe('no-store')
     expect(r.headers.get('access-control-allow-origin')).toBeNull()
     // 同一条从 127.0.0.1 走,回包字节一样
-    const local = await viaLocal('/v1/social/wishes', fileToken)
-    expect(await local.json()).toEqual({ wishes: [] })
+    const local = await viaLocal('/v1/journal/postcards', fileToken)
+    expect(await local.json()).toEqual({ items: [], total: 0 })
   })
 
   it('处理器拿到的查询串没有令牌与隧道标记;caller 带 frameBudget 与出生地,127.0.0.1 进来的不带', async () => {
     await startWithPhoneRows()
-    await viaPanel('/v1/social/wishes?x=1&_via=tunnel', DEV)
-    await viaLocal('/v1/social/wishes?x=1', fileToken)
+    await viaPanel('/v1/journal/postcards?x=1&_via=tunnel', DEV)
+    await viaLocal('/v1/journal/postcards?x=1', fileToken)
     expect(seen).toEqual([
       { query: { x: '1' }, caller: { tier: 'admin', origin: 'device', chatId: undefined, frameBudget: MAX_MOBILE_DETAIL_BYTES, client: 'web' } },
       { query: { x: '1' }, caller: { tier: 'trusted', origin: 'file', chatId: undefined } },
@@ -303,26 +303,26 @@ describe('面板上的 /v1:有 phone 块的路由(替身名单)', () => {
 
   it('链接令牌:只走 link 是 read / write 的行;设备那几条(写操作)一律 403', async () => {
     await startWithPhoneRows()
-    expect((await viaPanel('/v1/social/wishes', LINK)).status).toBe(200)
-    const w = await viaPanel('/v1/social/wish/cancel', LINK, post({}))
+    expect((await viaPanel('/v1/journal/postcards', LINK)).status).toBe(200)
+    const w = await viaPanel('/v1/journal/remove', LINK, post({}))
     expect(w.status).toBe(403)
     expect(await w.json()).toEqual({ error: 'route_not_allowed' })
-    expect(wishPosts).toBe(0)
+    expect(writePosts).toBe(0)
     // 设备令牌能写
-    expect((await viaPanel('/v1/social/wish/cancel', DEV, post({}))).status).toBe(418)
-    expect(wishPosts).toBe(1)
+    expect((await viaPanel('/v1/journal/remove', DEV, post({}))).status).toBe(418)
+    expect(writePosts).toBe(1)
   })
 
   it('链接令牌哪怕 routeAllow 里硬塞了写路由,路由表那一行 link 不是 write ⇒ 分发那一层 403', async () => {
     await start({ panelRoutes })
     api!.panelTokens.register(LINK, { tier: 'admin', origin: 'link', sessionKey: 'link-p3b', routeAllow: allow })
-    expect((await viaPanel('/v1/social/wish/cancel', LINK, post({}))).status).toBe(403)
-    expect(wishPosts).toBe(0)
+    expect((await viaPanel('/v1/journal/remove', LINK, post({}))).status).toBe(403)
+    expect(writePosts).toBe(0)
   })
 
   it('模块门、正文、坏 JSON 照分发走(面板上同 127.0.0.1 的码)', async () => {
     await startWithPhoneRows()
-    const bad = await viaPanel('/v1/social/wish/cancel', DEV, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{nope' })
+    const bad = await viaPanel('/v1/journal/remove', DEV, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{nope' })
     expect(bad.status).toBe(400)
     expect(((await bad.json()) as { error: string }).error).toBe('malformed_json')
   })

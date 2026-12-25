@@ -19,17 +19,17 @@ describe('wireInstructions', () => {
   })
   it('每次起会话时现问:admin + social 接好 ⇒ 提示词含社交段;guest ⇒ 不含', () => {
     const build = wireInstructions(deps(), parts(() => true))
-    expect(build('claude', TIER_PROFILES.admin, 'c')).toContain('替主人交朋友')
-    expect(build('claude', TIER_PROFILES.guest, 'c')).not.toContain('替主人交朋友')
+    expect(build('claude', TIER_PROFILES.admin, 'c')).toContain('替主人串门')
+    expect(build('claude', TIER_PROFILES.guest, 'c')).not.toContain('替主人串门')
   })
   it('social 没起来 / 关着 ⇒ admin 也不含社交段;起来以后下一个会话就含', () => {
     let up = false
     const build = wireInstructions(deps(), parts(() => up))
-    expect(build('claude', TIER_PROFILES.admin, 'c')).not.toContain('替主人交朋友')
+    expect(build('claude', TIER_PROFILES.admin, 'c')).not.toContain('替主人串门')
     up = true
-    expect(build('claude', TIER_PROFILES.admin, 'c')).toContain('替主人交朋友')
+    expect(build('claude', TIER_PROFILES.admin, 'c')).toContain('替主人串门')
     up = false
-    expect(build('claude', TIER_PROFILES.admin, 'c')).not.toContain('替主人交朋友')
+    expect(build('claude', TIER_PROFILES.admin, 'c')).not.toContain('替主人串门')
   })
   it('空贴纸库 + 无 memory_write ⇒ 降成 null(不提 search_online_sticker_candidates)', () => {
     const build = wireInstructions({ ...deps(), stickerTagsFor: () => [] }, parts(() => false))

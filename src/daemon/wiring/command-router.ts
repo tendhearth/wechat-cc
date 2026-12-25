@@ -4,7 +4,7 @@
  * 架构审查:逻辑不该藏在接线文件里).
  *
  * Responsibility: parse an owner/admin WeChat message as a deterministic
- * control command (串门 / 回信 / 配对 / 派 / 取消 / 允许-拒绝-邀请码-待批准)
+ * control command (串门 / 配对 / 允许-拒绝-邀请码-待批准)
  * and, if it matches, handle it and report `true`. Anything that isn't a command —
  * or comes from a non-admin, or from an install whose gate isn't satisfied —
  * returns `false`, and the caller falls through to a normal agent turn.
@@ -17,7 +17,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import type { InboundMsg } from '../../domain/prompt-format'
-import { parseLetterCommand, parseVisitCommand, parseSeekCommand, parseIntroCommand, type WishService, type IntroService } from '../../features/social'
+import { parseVisitCommand, type SocialService } from '../../features/social'
 import { parsePairCommand } from '../../domain/pair-command'
 import { parseGuestCommand } from '../../domain/guest-command'
 import { socialUnavailableLine, type SocialState } from '../social-state'
@@ -34,21 +34,12 @@ export interface CommandRouterDeps {
   /** CC-voice outbound to the owner's own chat. Absent ⇒ outcomes are silent
    *  (same optional posture as the pre-extraction closure). */
   sendAssistantText?: (chatId: string, text: string) => unknown
-  /** 串门 / 派 / 取消 — present only when social is wired; undefined ⇒ those
-   *  blocks inert (the message falls through to a normal turn). */
-  social?: {
-    wish: Pick<WishService, 'send' | 'cancel' | 'resolveRef'>
-    penpal: { startVisit(channel?: string): Promise<{ ok: true; id: string; channel: string } | { ok: false; reason: string }> }
-    /** 「认识 / 同意 / 不了」(spec 2026-09-04-introduction) — present only
-     *  when social is wired; undefined ⇒ inert (message falls through). */
-    intro: Pick<IntroService, 'request' | 'accept' | 'decline'>
-  }
-  /** 回信 — present only when the pen-pal channel is wired. */
-  penpal?: { sendLetter(channel: string, text: string): Promise<{ ok: boolean; error?: string }> }
+  /** 串门 — present only when social is wired; undefined ⇒ inert (the message falls through to a normal turn). */
+  social?: Pick<SocialService, 'startVisit'>
   /**
-   * 社交没接上时它现在是关着还是坏了(第三批 3b 第 3 步 3-2)。有它 ⇒ 主人发了一句社交命令(串门 / 派 / 认识 / 回信)
+   * 社交没接上时它现在是关着还是坏了(第三批 3b 第 3 步 3-2)。有它 ⇒ 主人说「串门」
    * 而社交不在,**明说**(关着:去设置里打开;坏了:没起来、去哪看原因),不再悄悄落成一轮普通对话。
-   * 只在那句话确实是社交命令时才调(probe 每条消息都过,读配置要省着)。缺省 ⇒ 老行为。
+   * 只在那句话确实是「串门」时才调(probe 每条消息都过,读配置要省着)。缺省 ⇒ 老行为。
    */
   socialState?: () => SocialState
   /** 配对 — present only when mailbox_relays is configured. */
@@ -81,15 +72,9 @@ export function makeControlCommands(deps: CommandRouterDeps): WechatCommand[] {
   const now = deps.now ?? (() => Date.now())
   const say = (chatId: string, text: string) => { void deps.sendAssistantText?.(chatId, text) }
 
-  /** 是社交命令,而社交此刻不在 ⇒ 关着 / 坏了 / 刚打开;否则 null(包括不是社交命令、社交好好的、没接 socialState)。 */
+  /** 是「串门」,而社交此刻不在 ⇒ 关着 / 坏了 / 刚打开;否则 null(包括不是这句、社交好好的、没接 socialState)。 */
   const socialAbsentFor = (t: string): Exclude<SocialState, 'ok'> | null => {
-    if ((deps.social && deps.penpal) || !deps.socialState) return null
-    // 「同意 <ref>」除外:「同意」也是权限卡的放行词(pending-permissions 的 ALLOW_WORDS),码是两位数(「同意 07」);
-    // 社交不在时根本不会有待回的介绍,这句只可能是在批权限,别回它「社交关着」
-    const intro = parseIntroCommand(t)
-    const isSocialCmd = (!deps.social && (parseVisitCommand(t) || parseSeekCommand(t) || (intro && intro.kind !== 'accept')))
-      || (!deps.penpal && parseLetterCommand(t))
-    if (!isSocialCmd) return null
+    if (deps.social || !deps.socialState || !parseVisitCommand(t)) return null
     const s = deps.socialState()
     return s === 'ok' ? null : s
   }
@@ -100,7 +85,7 @@ export function makeControlCommands(deps: CommandRouterDeps): WechatCommand[] {
   const ownsVisitSlash = (m: InboundMsg): boolean => /^\s*\/visit\b/i.test(m.text ?? '')
 
   return [
-    // 社交命令,但社交不在:明说,不落成普通对话(关着 ≠ 坏了,两句话不一样)
+    // 「串门」,但社交不在:明说,不落成普通对话(关着 ≠ 坏了,两句话不一样)
     row('social-off', (m) => deps.isAdmin(m.chatId) && !!socialAbsentFor(m.text), async (msg) => {
       const absent = socialAbsentFor(msg.text)
       if (!absent) return false
@@ -108,15 +93,15 @@ export function makeControlCommands(deps: CommandRouterDeps): WechatCommand[] {
       return true
     }, { ownsSlash: ownsVisitSlash }),
     row('visit', (m) => deps.isAdmin(m.chatId) && !!deps.social && !!parseVisitCommand(m.text), async (msg) => {
-      // 串门(2026-09-03 实验)—— 主人说「串门」,伙伴挑一个开着的笔友信道过去
-      // 聊几句,回来讲给主人听。见 core/visit.ts 顶部的 WHY。
+      // 串门(2026-09-03)—— 主人说「串门」,伙伴去一户邻居家聊几句,回来讲给主人听。
+      // 见 domain/visit.ts 顶部的 WHY。
       if (deps.social && deps.isAdmin(msg.chatId)) {
         const v = parseVisitCommand(msg.text)
         if (v) {
           say(msg.chatId, '出门了,聊完回来跟你说。')
-          const r = await deps.social.penpal.startVisit(v.channel)
+          const r = await deps.social.startVisit(v.target)
           if (!r.ok) {
-            say(msg.chatId, r.reason === 'unknown_channel'
+            say(msg.chatId, r.reason === 'unknown_neighbor'
               ? '没找到这一家。说「串门」我自己挑,或者「串门 邻居」去邻居家。'
               : `没出得了门:${r.reason}`)
           }
@@ -125,25 +110,8 @@ export function makeControlCommands(deps: CommandRouterDeps): WechatCommand[] {
       }
       return false
     }, { ownsSlash: ownsVisitSlash }),
-    row('letter', (m) => deps.isAdmin(m.chatId) && !!deps.penpal && !!parseLetterCommand(m.text), async (msg) => {
-      // Pen-pal outbound reply (Task 10) — the owner's "回信 <channel>
-      // <text>" WeChat reply sends a letter on that open channel instead
-      // of dispatching a normal agent turn. Guarded on boot.penpal being
-      // wired (Task 11); until then this block is inert and every
-      // message — including a well-formed "回信" — falls through to a
-      // normal turn, same as boot.social above.
-      if (deps.penpal && deps.isAdmin(msg.chatId)) {
-        const letterCmd = parseLetterCommand(msg.text)
-        if (letterCmd) {
-          const r = await deps.penpal.sendLetter(letterCmd.channel, letterCmd.text)
-          if (!r.ok) say(msg.chatId, '没找到这条笔友通道 / 发送失败。')
-          return true
-        }
-      }
-      return false
-    }),
     row('pair', (m) => deps.isAdmin(m.chatId) && !!deps.pairing && !!parsePairCommand(m.text), async (msg) => {
-      // 配对 (spec §7) — admin-gated, deterministic parse, mirrors 串门/回信.
+      // 配对 (spec §7) — admin-gated, deterministic parse, mirrors 串门.
       // Inert (falls through to a normal turn) until boot.pairing is wired
       // (Task 6, i.e. mailbox_relays configured). start()/accept() are
       // SYNC calls the caller is waiting on — this seam renders EVERY
@@ -163,7 +131,7 @@ export function makeControlCommands(deps: CommandRouterDeps): WechatCommand[] {
           } else {
             const r = await deps.pairing.accept(pair.code)
             const text = r.ok
-              ? `和 ${r.peer.name} 的 bot 连上了 ✓ 现在可以互相觅食/写信了`
+              ? `和 ${r.peer.name} 的 bot 连上了 ✓`
               : r.reason === 'self_pair'
                 ? '这是你自己的码,换个朋友的码试试'
                 : r.reason === 'id_conflict'
@@ -178,85 +146,9 @@ export function makeControlCommands(deps: CommandRouterDeps): WechatCommand[] {
       }
       return false
     }),
-    row('wish', (m) => deps.isAdmin(m.chatId) && !!deps.social && !!parseSeekCommand(m.text), async (msg) => {
-      // 派 / 取消 心愿 (spec 2026-09-04-wish-postcard) — admin-gated send/cancel
-      // of a drafted wish, mirrors the 串门/配对 blocks above (renders every
-      // outcome itself, no engine notify). `派` is ALREADY the delegate
-      // imperative (admin-commands.ts's DELEGATE_RE: 让/派 <hand> 执行/跑
-      // <task>) — parseSeekCommand's id-charset guard ([0-9a-fA-F-]+)
-      // keeps a delegate command like "派 家里 跑 拉日志" from ever
-      // matching here (belt); makeMwAdmin already runs before this
-      // dispatch seam in the wired pipeline and consumes DELEGATE_RE
-      // first (suspenders). Inert (falls through) until boot.social is
-      // wired, same posture as the 串门/配对 blocks.
-      if (deps.social && deps.isAdmin(msg.chatId)) {
-        const cmd = parseSeekCommand(msg.text)
-        if (cmd) {
-          // 派 only ever acts on a draft; 取消 also closes one already out
-          // (its replies keep landing in the bag — see wish.cancel).
-          const among = cmd.kind === 'confirm' ? ['draft'] as const : ['draft', 'open'] as const
-          const res = deps.social.wish.resolveRef(cmd.ref, among)
-          if (!res.ok) {
-            say(msg.chatId, res.reason === 'ambiguous'
-              ? '有多条心愿匹配这个开头,请给更长的编号'
-              : '这条心愿不存在或已处理')
-            return true
-          }
-          if (cmd.kind === 'confirm') {
-            const r = await deps.social.wish.send(res.id)
-            say(msg.chatId, r.ok
-              ? `已派给 ${r.sentTo} 个朋友,等回音…`
-              : r.reason === 'no_channels'
-                ? '你还没有开着信道的朋友,先配对'
-                : r.reason === 'too_many_open'
-                  ? '同时最多 3 条心愿,先取消一条'
-                  : '这条心愿不存在或已处理')
-          } else {
-            const r = deps.social.wish.cancel(res.id)
-            say(msg.chatId, r.ok
-              ? (r.status === 'cancelled' ? '已作废' : '已关掉,之后的回音还会进背包')
-              : '这条心愿不存在或已处理')
-          }
-          return true
-        }
-      }
-      return false
-    }),
-    row('intro', (m) => deps.isAdmin(m.chatId) && !!deps.social && !!parseIntroCommand(m.text), async (msg) => {
-      // 认识 / 同意 / 不了 (spec 2026-09-04-introduction) — admin-gated,
-      // deterministic parse, same posture as 派/取消 above: the router
-      // renders EVERY outcome itself. `认识` asks the introducer to forward
-      // a request on a postcard's replyId (from `wish.list()`'s postcards);
-      // `同意`/`不了` answer an incoming offer (from `intro.offers()`).
-      // Inert (falls through) until boot.social is wired.
-      if (deps.social && deps.isAdmin(msg.chatId)) {
-        const cmd = parseIntroCommand(msg.text)
-        if (cmd) {
-          if (cmd.kind === 'request') {
-            const r = await deps.social.intro.request(cmd.ref)
-            say(msg.chatId, r.ok
-              ? '已经托朋友去问了,对方点头我就告诉你'
-              : r.reason === 'not_found' ? '没有这张明信片'
-                : r.reason === 'ambiguous' ? '有多张匹配,请给更长的编号'
-                  : r.reason === 'already_requested' ? '已经在问了,等对方点头'
-                    : '没送出去,稍后再试')
-          } else {
-            const fn = cmd.kind === 'accept' ? deps.social.intro.accept : deps.social.intro.decline
-            const r = await fn(cmd.ref)
-            say(msg.chatId, r.ok
-              ? (cmd.kind === 'accept' ? '好,我把名片递过去了' : '好,我回了不了')
-              : r.reason === 'not_found' ? '没有这条邀约(可能过期了)'
-                : r.reason === 'ambiguous' ? '有多张匹配,请给更长的编号'
-                  : '没送出去,稍后再试')
-          }
-          return true
-        }
-      }
-      return false
-    }),
     row('guest', (m) => !!deps.loadAccess().admins?.length && deps.isAdmin(m.chatId) && !!parseGuestCommand(m.text), async (msg) => {
       // 允许/拒绝/邀请码/待批准 (guest path spec §3) — admin-gated,
-      // deterministic parse, mirrors 串门/回信/配对 above. Unlike those,
+      // deterministic parse, mirrors 串门/配对 above. Unlike those,
       // this block is NOT gated behind an optional boot.X wire —
       // guestRequests/guestForwardBudget are unconditionally constructed
       // above, so the guest path is always live; the gate is

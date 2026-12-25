@@ -188,7 +188,7 @@ export const WORKBENCH_ERRORS: Readonly<Record<string, WorkbenchErrorSpec>> = Ob
   // 2026-10-21 架构复查:这里写明是有意的差异,不再只靠兜底规则。
   workbench_not_wired: {desktop: 503, phone: [503, 'unavailable']},
   // 模块门(第三批 3b,daemon internal-api 的路由层统一回,routes.ts 表里的 module 字段):主人关的 ⇒ module_off;开着却没起来 ⇒
-  // module_degraded(带 detail)。手机老 App 不认这两个码 ⇒ 同 workbench_not_wired 收成 unavailable;桌面认原码(wishes / people / a2a-agents)。
+  // module_degraded(带 detail)。手机老 App 不认这两个码 ⇒ 同 workbench_not_wired 收成 unavailable;桌面认原码(people / a2a-agents)。
   module_off: {desktop: 503, phone: [503, 'unavailable']},
   module_degraded: {desktop: 503, phone: [503, 'unavailable']},
   // 模块开着、只是处理器还没挂上来(开机途中,架构终态 A3):稍后再试,不是关了也不是坏了。

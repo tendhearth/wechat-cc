@@ -1,7 +1,6 @@
 /**
  * internal-api social routes —— 社交关着也要能用的那几条:关系视图、社交总开关、入站开关。
- * 串门 / 心愿 / 介绍 / 笔友信箱(路由表标了 `module: 'social'`)归社交模块自己挂(src/features/social/routes.ts,
- * 架构终态 A5);这里不再碰社交的接线,关系视图只经 `socialView` 那个窄口读信道。
+ * 串门(路由表标了 `module: 'social'`)归社交模块自己挂(src/features/social/routes.ts,架构终态 A5);这里不碰社交的接线。
  */
 import { loadAgentConfig, saveAgentConfig } from '../../lib/agent-config'
 import type { InternalApiDeps, RouteTable } from './types'
@@ -19,25 +18,9 @@ import { join } from 'node:path'
 
 export function socialRoutes(deps: InternalApiDeps): RouteTable {
   return {
-    // 关系视图(架构重构 §2.2):四种对方,一张表。派生,不落表。
+    // 关系视图(架构重构 §2.2):三种对方,一张表。派生,不落表。
     // trusted:桌面端的凭证是 FILE token(=trusted)。
     'GET /v1/social/relationships': async () => {
-      const penpal = deps.socialView
-      const channels = penpal ? penpal.channelStore.list() : []
-      const visitsByChannel: Record<string, { ids: number; lastAt: string | null; peerReplied: boolean }> = {}
-      if (penpal) {
-        for (const ch of channels) {
-          const rows = penpal.letterStore.listForChannel(ch.id).filter(l => l.kind === 'visit')
-          const ids = new Set<string>()
-          let lastAt: string | null = null
-          for (const r of rows) {
-            try { ids.add(String((JSON.parse(r.payload ?? '{}') as { id?: string }).id ?? '')) } catch { /* 坏 payload 不计 */ }
-            if (!lastAt || r.created_at > lastAt) lastAt = r.created_at
-          }
-          ids.delete('')
-          visitsByChannel[ch.id] = { ids: ids.size, lastAt, peerReplied: rows.some(r => r.direction === 'in') }
-        }
-      }
       const peers = (deps.a2a?.registry.list() ?? [])
         .filter(a => !(a.capabilities ?? []).includes('exec'))   // 手是设备,不是关系
         .map(a => ({ id: a.id, name: a.name, transport: a.transport ?? 'push', paused: a.paused === true }))
@@ -59,7 +42,7 @@ export function socialRoutes(deps: InternalApiDeps): RouteTable {
         }
       }
       const relationships = buildRelationships({
-        peers, channels, visitsByChannel,
+        peers,
         neighbors: NEIGHBORS.map(n => ({ id: n.id, name: n.name })),
         neighborMemory: readNeighborMemory(deps.stateDir),
         humans,
@@ -79,7 +62,7 @@ export function socialRoutes(deps: InternalApiDeps): RouteTable {
     // 而"没开"恰恰是唯一需要这条路由的时候。它只读写 agent-config.json,与
     // `wechat-cc social enable` 共用 applySocialSwitch 那一份逻辑。
     //
-    // 为什么需要它:此前桌面端三处入口(配对面板、笔友信箱、寄信)在社交未
+    // 为什么需要它:此前桌面端的入口在社交未
     // 启用时只会说「先在命令行运行 wechat-cc social enable」—— 一个桌面产品
     // 把人踢回终端。被朋友拉来试用的人基本必然卡死在这一步。
     'POST /v1/social/enable': async (_q, body) => {

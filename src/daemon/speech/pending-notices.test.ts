@@ -13,7 +13,7 @@ describe('待说队列在主库 speech_pending(S2b)', () => {
     const db = openTestDb()
     const a = makePendingNotices({ db, log: () => {}, now: () => T0 })
     a.add({ id: 'a', kind: 'job_notice', chatId: OWNER, text: '定时停了' })
-    a.add({ id: 'b', kind: 'social_mail', chatId: 'other', text: '来信' })
+    a.add({ id: 'b', kind: 'a2a_notify', chatId: 'other', text: '捎话' })
     a.add({ id: 'c', kind: 'boot_notice', chatId: OWNER, text: '开机有几样没起来' })
     const b = makePendingNotices({ db, log: () => {}, now: () => T0 })
     const g = b.groups(T0)
@@ -26,7 +26,7 @@ describe('待说队列在主库 speech_pending(S2b)', () => {
     const db = openTestDb()
     const logs: string[] = []
     const p = makePendingNotices({ db, log: (_t, l) => logs.push(l), now: () => T0 })
-    for (let i = 1; i <= 23; i++) p.add({ id: `n${i}`, kind: 'social_mail', chatId: OWNER, text: `第 ${i} 封`, at: new Date(T0 + i).toISOString() })
+    for (let i = 1; i <= 23; i++) p.add({ id: `n${i}`, kind: 'a2a_notify', chatId: OWNER, text: `第 ${i} 封`, at: new Date(T0 + i).toISOString() })
     expect(logs.some(l => l.includes('dropped the oldest'))).toBe(true)
     const [g] = p.groups(T0 + 100)
     expect(g!.items).toHaveLength(MAX_PENDING_PER_CHAT)
@@ -79,7 +79,7 @@ describe('旧的 speech/pending-notices.json 开机读进表(S2b)', () => {
     const stateDir = legacy({
       items: [
         { id: 'k1', kind: 'job_notice', chatId: OWNER, text: '定时 j1 停了', at: '2026-11-04T09:00:00.000Z' },
-        { id: 'k2', kind: 'social_mail', chatId: OWNER, text: '老王来信', at: '2026-11-04T09:30:00.000Z' },
+        { id: 'k2', kind: 'a2a_notify', chatId: OWNER, text: '老王捎话', at: '2026-11-04T09:30:00.000Z' },
       ],
       dropped: { [OWNER]: 2 },
     })
@@ -91,7 +91,7 @@ describe('旧的 speech/pending-notices.json 开机读进表(S2b)', () => {
     expect(existsSync(`${file}.migrated`)).toBe(true)
     expect(logs.some(l => l.includes('imported 2 pending notice(s)'))).toBe(true)
     const [g] = p.groups(T0)
-    expect(g!.items.map(i => [i.id, i.text, i.at])).toEqual([['k1', '定时 j1 停了', '2026-11-04T09:00:00.000Z'], ['k2', '老王来信', '2026-11-04T09:30:00.000Z']])
+    expect(g!.items.map(i => [i.id, i.text, i.at])).toEqual([['k1', '定时 j1 停了', '2026-11-04T09:00:00.000Z'], ['k2', '老王捎话', '2026-11-04T09:30:00.000Z']])
     expect(g!.dropped).toBe(2)
     expect(db.query("SELECT expires_at FROM speech_pending WHERE id='k1'").get()).toEqual({ expires_at: Date.parse('2026-11-04T09:00:00.000Z') + 24 * 3600_000 })
     // 半路崩了、文件还在(拷回去模拟)⇒ 再读一遍也不重复

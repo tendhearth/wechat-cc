@@ -1394,7 +1394,7 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   [data-desk-wide] .dash-main .todo-actions { grid-template-columns: minmax(0, 1fr); justify-items: start; }
   [data-desk-wide] .dash-main .todo-more > summary { text-align: start; }
   [data-desk-wide] .dash-main .todo-more-actions { justify-content: flex-start; }
-  [data-desk-wide] .dash-main .fd-wrap :is(.pp-row, .wsh-row, .wsh-offer-row, .wsh-pc-row) { flex-direction: column; }
+  [data-desk-wide] .dash-main .fd-wrap .pp-row { flex-direction: column; }
 }
 
 [data-desk-wide] .dash-main .cc-recollections > :is(#cc-memory-postcards, #cc-memory-records) {

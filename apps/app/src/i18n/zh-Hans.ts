@@ -63,7 +63,6 @@ const zh: Record<keyof typeof en, string> = {
   'companion.hostingHuman': '在招呼一位客人',
   'companion.working': '在帮你做事',
   'companion.visiting': '出门串门了',
-  'companion.hostingPeer': '有朋友的 CC 来串门',
   'companion.foraging': '出门打猎了',
   'companion.busy': '在忙一件事',
   'companion.hunt': '打猎带回来的',

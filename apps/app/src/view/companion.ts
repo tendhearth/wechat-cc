@@ -13,7 +13,6 @@ const ACTIVITY = new Map<string, MessageKey>([
   ['chatting', 'companion.chatting'],
   ['hosting_human', 'companion.hostingHuman'],
   ['visiting', 'companion.visiting'],
-  ['hosting_peer', 'companion.hostingPeer'],
   ['foraging', 'companion.foraging'],
   ['working', 'companion.busy'],
 ])

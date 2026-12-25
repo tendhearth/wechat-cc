@@ -376,7 +376,7 @@ export const CompanionStatusResponse = z.object({
 export const PresenceResponse = z.object({
   presence: z.enum(['ok', 'degraded', 'offline']),
   activity: z.object({
-    kind: z.enum(['idle', 'chatting', 'hosting_human', 'visiting', 'hosting_peer', 'foraging', 'working']),
+    kind: z.enum(['idle', 'chatting', 'hosting_human', 'visiting', 'foraging', 'working']),
     label: z.string(),
     since: z.string().nullable(),
   }),
@@ -579,10 +579,6 @@ export const A2ASendResponse = z.union([
   z.object({ ok: z.literal(false), error: z.string(), http_status: z.number().optional(), registered: z.array(z.string()).optional() }),
 ])
 export type A2ASendRequestT = z.infer<typeof A2ASendRequest>
-
-// 心愿 (2026-09-04) has no entry here on purpose: the wish routes
-// (routes-social.ts) are inline-validated per the pair/inbound routes'
-// precedent, so they get no REQUEST_SCHEMAS entry.
 
 // ── POST /v1/a2a/test ────────────────────────────────────────────────────────
 // Server-side smoke test for the dashboard's Test button. With outbound=false
@@ -2188,7 +2184,7 @@ export const ConfigSetResponse = z.union([
 // ── POST /v1/federation/mint ──
 export const FederationMintResponse = z.object({ token: z.string() })
 
-// ══════ 响应契约(F1):桌宠 / A2A / 社交 / 权限 / 自改 / 手帐 / 配对 / 笔友 ══════
+// ══════ 响应契约(F1):桌宠 / A2A / 社交 / 权限 / 自改 / 手帐 / 配对 ══════
 
 /** `{ok:true}` / `{ok:false, error}` —— a2a remove/pause 的 try/catch 两面。 */
 const A2AMutateOkResponse = z.union([
@@ -2281,73 +2277,6 @@ export const SocialEnableResponse = z.object({
   restart_required: z.literal(true),
 })
 
-// ── POST /v1/social/wish ── propose:只存草稿
-export const SocialWishProposeResponse = z.union([
-  z.object({ ok: z.literal(true), id: z.string(), preview: z.string() }),
-  z.object({
-    ok: z.literal(false),
-    error: z.enum(['gate_failed', 'checker_unavailable', 'empty']),
-    violations: z.array(z.string()).optional(),
-  }),
-])
-
-// ── POST /v1/social/wish/send ──
-export const SocialWishSendResponse = z.union([
-  z.object({ ok: z.literal(true), sent_to: z.number() }),
-  z.object({ ok: z.literal(false), reason: z.enum(['not_found', 'not_draft', 'too_many_open', 'no_channels']) }),
-])
-
-// ── POST /v1/social/wish/cancel ──
-export const SocialWishCancelResponse = z.union([
-  z.object({ ok: z.literal(true), status: z.enum(['closed', 'cancelled']) }),
-  z.object({ ok: z.literal(false), reason: z.enum(['not_found', 'already_done']) }),
-])
-
-// ── GET /v1/social/wishes ── 只给 redacted 文本 + 有效状态
-const SocialWishPostcardShape = z.object({
-  reply_id: z.string(),
-  via_label: z.string(),
-  preview: z.string(),
-  at: z.string(),
-  requested: z.boolean(),
-})
-const SocialWishItemShape = z.object({
-  id: z.string(),
-  text: z.string(),
-  status: z.enum(['draft', 'open', 'closed', 'cancelled', 'expired']),
-  created_at: z.string(),
-  expires_at: z.string().nullable(),
-  sent_to: z.number(),
-  replies: z.number(),
-  postcards: z.array(SocialWishPostcardShape).optional(),
-})
-export const SocialWishesResponse = z.object({ wishes: z.array(SocialWishItemShape) })
-export type SocialWishesResponseT = z.infer<typeof SocialWishesResponse>
-
-// ── POST /v1/social/intro/request ──
-export const SocialIntroRequestResponse = z.union([
-  z.object({ ok: z.literal(true), reply_id: z.string() }),
-  z.object({ ok: z.literal(false), reason: z.enum(['not_found', 'ambiguous', 'already_requested', 'send_failed']) }),
-])
-
-// ── POST /v1/social/intro/accept · POST /v1/social/intro/decline ──
-const SocialIntroDecideResponse = z.union([
-  z.object({ ok: z.literal(true), reply_id: z.string() }),
-  z.object({ ok: z.literal(false), reason: z.enum(['not_found', 'ambiguous', 'send_failed']) }),
-])
-export const SocialIntroAcceptResponse = SocialIntroDecideResponse
-export const SocialIntroDeclineResponse = SocialIntroDecideResponse
-
-// ── GET /v1/social/intro/offers ──
-export const SocialIntroOffersResponse = z.object({
-  offers: z.array(z.object({
-    reply_id: z.string(),
-    hint: z.string(),
-    via_label: z.string(),
-    at: z.string(),
-  })),
-})
-
 // ══ 设置时的系统权限(daemon/setup-permissions,设计稿 2026-12-07-hub-watchdog-and-screen-design §3)══
 // 和下面的「待批」(工具调用批准)不是一回事:这里是 macOS 给 Tendhearth CC 的权限(屏幕录制、文件夹),只在设置时请求。
 export const SETUP_PERMISSION_ITEMS = ['screen', 'documents', 'desktop', 'downloads'] as const
@@ -2426,7 +2355,7 @@ export const SocialInboundSetResponse = z.object({
 // ── GET /v1/social/relationships ── core/relationships.ts Relationship
 const SocialRelationshipShape = z.object({
   id: z.string(),
-  kind: z.enum(['peer', 'anon', 'neighbor', 'human']),
+  kind: z.enum(['peer', 'neighbor', 'human']),
   label: z.string(),
   channel: z.string().nullable(),
   familiarity: z.object({
@@ -2485,42 +2414,6 @@ export const PairAcceptResponse = z.union([
   z.object({ ok: z.literal(true), peer: z.object({ self_id: z.string(), name: z.string() }) }),
   z.object({ ok: z.literal(false), reason: z.enum(['expired_or_wrong', 'self_pair', 'id_conflict', 'relay_drop_failed']) }),
 ])
-
-// ── GET /v1/penpal/channels ── 只列 open 信道
-const PenpalChannelShape = z.object({
-  id: z.string(),
-  title: z.string(),
-  peer_label: z.string(),
-  degree: z.number(),
-  unread: z.number(),
-  last_preview: z.string().nullable(),
-  last_at: z.string().nullable(),
-})
-export const PenpalChannelsResponse = z.object({ channels: z.array(PenpalChannelShape) })
-export type PenpalChannelsResponseT = z.infer<typeof PenpalChannelsResponse>
-
-// ── GET /v1/penpal/letters ── 只给明文字段,密文不出 daemon
-const PenpalLetterShape = z.object({
-  id: z.string(),
-  direction: z.enum(['in', 'out']),
-  plaintext: z.string(),
-  created_at: z.string(),
-  read_at: z.string().nullable(),
-})
-export const PenpalLettersResponse = z.object({ letters: z.array(PenpalLetterShape) })
-export type PenpalLettersResponseT = z.infer<typeof PenpalLettersResponse>
-
-// ── POST /v1/penpal/letters · POST /v1/penpal/letters/resend ── sendLetter / resendLetter 原样
-const PenpalSendResultShape = z.object({
-  ok: z.boolean(),
-  error: z.string().optional(),
-  letter_id: z.string().optional(),
-})
-export const PenpalSendLetterResponse = PenpalSendResultShape
-export const PenpalResendLetterResponse = PenpalSendResultShape
-
-// ── POST /v1/penpal/letters/read ──
-export const PenpalMarkReadResponse = z.object({ ok: z.literal(true) })
 
 // ── Lookup tables ───────────────────────────────────────────────────────
 // REQUEST_SCHEMAS includes both POST body schemas (most routes) and GET
@@ -2915,7 +2808,7 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'GET /v1/config/surface': ConfigSurfaceResponse,
   'POST /v1/config/set': ConfigSetResponse,
   'POST /v1/federation/mint': FederationMintResponse,
-  // 桌宠 / A2A / 社交 / 权限 / 自改 / 手帐 / 配对 / 笔友
+  // 桌宠 / A2A / 社交 / 权限 / 自改 / 手帐 / 配对
   'GET /v1/companion/pet': PetTurnResponse,
   'GET /v1/subscribe/presence': PresenceTopicResponse,
   'GET /v1/subscribe/terminal': TerminalTopicResponse,
@@ -2925,14 +2818,6 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/a2a/remove': A2ARemoveResponse,
   'POST /v1/a2a/pause': A2APauseResponse,
   'POST /v1/social/enable': SocialEnableResponse,
-  'POST /v1/social/wish': SocialWishProposeResponse,
-  'POST /v1/social/wish/send': SocialWishSendResponse,
-  'POST /v1/social/wish/cancel': SocialWishCancelResponse,
-  'GET /v1/social/wishes': SocialWishesResponse,
-  'POST /v1/social/intro/request': SocialIntroRequestResponse,
-  'POST /v1/social/intro/accept': SocialIntroAcceptResponse,
-  'POST /v1/social/intro/decline': SocialIntroDeclineResponse,
-  'GET /v1/social/intro/offers': SocialIntroOffersResponse,
   'GET /v1/permissions/pending': PermissionsPendingResponse,
   'GET /v1/permissions': SetupPermissionsResponse,
   'POST /v1/permissions/request': SetupPermissionsRequestResponse,
@@ -2952,10 +2837,5 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/journal/remove': JournalRemoveResponse,
   'POST /v1/pair/start': PairStartResponse,
   'POST /v1/pair/accept': PairAcceptResponse,
-  'GET /v1/penpal/channels': PenpalChannelsResponse,
-  'GET /v1/penpal/letters': PenpalLettersResponse,
-  'POST /v1/penpal/letters': PenpalSendLetterResponse,
-  'POST /v1/penpal/letters/read': PenpalMarkReadResponse,
-  'POST /v1/penpal/letters/resend': PenpalResendLetterResponse,
   ...CHECKUP_RESPONSES,
 }

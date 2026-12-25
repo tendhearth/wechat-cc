@@ -336,7 +336,7 @@ const FeedSourceName = z.enum(['journal', 'thought', 'chat_day'])
 export const Presence = z.object({
   presence: z.enum(['ok', 'degraded', 'offline']),
   activity: z.object({
-    kind: z.enum(['idle', 'chatting', 'hosting_human', 'visiting', 'hosting_peer', 'foraging', 'working']),
+    kind: z.enum(['idle', 'chatting', 'hosting_human', 'visiting', 'foraging', 'working']),
     label: z.string(), since: z.string().nullable(),
   }),
   news: z.object({ unread: z.number(), latest_kind: z.string().nullable(), latest_title: z.string().nullable() }),

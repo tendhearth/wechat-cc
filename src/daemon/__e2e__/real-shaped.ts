@@ -137,7 +137,7 @@ function writeConfig(stateDir: string, fakes: { internet: FakeInternet; mailbox:
     knowledge_enabled: true,
     knowledge_embed_script: join(stateDir, 'fake-embed.py'),
     knowledge_owner: SANDBOX_OWNER,
-    // CC 之间的往来:A2A 服务、笔友信箱、配对、社交、乙 hub
+    // CC 之间的往来:A2A 服务、配对、社交、乙 hub
     a2a_listen: { host: '127.0.0.1', port: freePort() },
     mailbox_relays: [fakes.mailbox.url],
     social_enabled: true,

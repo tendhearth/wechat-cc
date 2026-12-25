@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { A2AClient, SendRequest, SendResult } from '../ports/a2a'
 import type { A2AAgentRecord } from '../lib/agent-config'
-import { delegateToHand, handExecUrl, letterUrl } from './a2a-delegate'
+import { delegateToHand, handExecUrl } from './a2a-delegate'
 
 function hand(url: string): A2AAgentRecord {
   return { id: 'home', name: 'home', url, inbound_api_key: 'in_home_key_16chars', outbound_api_key: 'out_home_key', capabilities: ['exec'], paused: false, may_exec: false, transport: 'push' }
@@ -17,18 +17,6 @@ describe('handExecUrl', () => {
     expect(handExecUrl('https://home/a2a')).toBe('https://home/a2a/exec')
     expect(handExecUrl('https://home/a2a/exec')).toBe('https://home/a2a/exec')
     expect(handExecUrl('https://home/')).toBe('https://home/a2a/exec')
-  })
-})
-
-describe('letterUrl', () => {
-  it('derives /a2a/letter from every shape a registered url can take(含 v2 遗留的 /a2a/intent /a2a/reveal)', () => {
-    expect(letterUrl('http://x/a2a')).toBe('http://x/a2a/letter')
-    expect(letterUrl('http://x/a2a/notify')).toBe('http://x/a2a/letter')
-    expect(letterUrl('http://x/a2a/exec')).toBe('http://x/a2a/letter')
-    expect(letterUrl('http://x/a2a/intent')).toBe('http://x/a2a/letter')
-    expect(letterUrl('http://x/a2a/reveal')).toBe('http://x/a2a/letter')
-    expect(letterUrl('http://x')).toBe('http://x/a2a/letter')
-    expect(letterUrl('http://x/a2a/letter')).toBe('http://x/a2a/letter')
   })
 })
 

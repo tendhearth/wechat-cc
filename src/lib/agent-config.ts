@@ -148,13 +148,11 @@ export interface AgentConfig {
   hub_ha?: HubHaSettings
   /** 主权延续(2026-12-06):定期把加密封好的延续包推到目录 / S3 兼容桶(R2、MinIO、S3、B2)。见 src/features/continuity。 */
   continuity_sync?: ContinuitySyncSettings
-  // Agent-social M1: gates the intent-brokering feature (initiating broker +
-  // answering judge) off by default. Mirrors `openaiBaseUrl?`'s optional-field
-  // shape — absent/false → the feature stays inert even if a2a peers exist.
+  // 社交(去邻居家串门,src/features/social)的总开关,缺省关。Mirrors `openaiBaseUrl?`'s
+  // optional-field shape — absent/false → the feature stays inert.
   social_enabled?: boolean
-  // Free-text disclosure policy the operator writes (e.g. "兴趣可说;住址不可"),
-  // consulted by gateOutbound when brokering/answering intents. Required
-  // alongside social_enabled for bootstrap to wire the real judge/broker seams.
+  // Free-text disclosure policy the operator writes (e.g. "兴趣可说;住址不可"), put into the
+  // visit prompt. Required alongside social_enabled for bootstrap to wire the feature.
   social_disclosure_policy?: string
   // Sub-project C (中间人转发预算): per-upstream-sender token-bucket budget on
   // how many DISTINCT intents this daemon will forward as intermediary W.

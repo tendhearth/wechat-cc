@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createA2AServer, type NotifyEvent, type A2AServerOpts, type A2AServer } from '../../adapters/a2a/a2a-server'
+import { createA2AServer, type NotifyEvent, type A2AServer } from '../../adapters/a2a/a2a-server'
 import { verifyAndConsumeInvite } from '../../lib/a2a-pairing'
 import type { A2ARegistry, A2AClient } from '../../ports/a2a'
 import type { A2AEventsStore, AppendInput } from '../../adapters/store/a2a-events-store'
@@ -22,7 +22,6 @@ export interface A2aServerDeps {
   sendAssistantText: SendAssistantText | undefined
   /** CC 开口那道门(懒取)。取不到 ⇒ 不发、记一行,不退回直接发(跟社交通知同一个做法)。 */
   speech?: () => import('../speech/policy').SpeechPolicy | null
-  onLetter: A2AServerOpts['onLetter']
 }
 
 export interface A2aServerWiring {
@@ -34,7 +33,6 @@ export async function wireA2aServer(deps: A2aServerDeps): Promise<A2aServerWirin
   const {
     a2aRegistry, a2aClient, a2aEventsStore, dispatchDelegate,
     resolveOperatorChatId, sendAssistantText, configuredAgent,
-    onLetter: socialOnLetter,
   } = deps
 
   // onNotify: route inbound A2A notification → operator chat via sendAssistantText.
@@ -152,9 +150,6 @@ export async function wireA2aServer(deps: A2aServerDeps): Promise<A2aServerWirin
           status: 'auth_failed',
         })
       },
-      // A3 (anonymous pen-pal channel, Task 11): POST /a2a/letter — same
-      // "undefined ⇒ 501, same as every other optional A2A capability" gate.
-      ...(socialOnLetter ? { onLetter: socialOnLetter } : {}),
       daemonInfo: { name: 'wechat-cc', version: selfPkg.version },
     })
     try {

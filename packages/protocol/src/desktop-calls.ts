@@ -217,13 +217,6 @@ export const DESKTOP_CALLS = {
     accept: call('POST /v1/pair/accept', body()),
     start: call('POST /v1/pair/start'),
   },
-  penpal: {
-    channels: call('GET /v1/penpal/channels'),
-    letters: call('GET /v1/penpal/letters', { query: t<{ channel_id: string }>() }),
-    send: call('POST /v1/penpal/letters', body()),
-    read: call('POST /v1/penpal/letters/read', body()),
-    resend: call('POST /v1/penpal/letters/resend', body()),
-  },
   phone: {
     devices: call('GET /v1/phone/devices'),
     link: call('POST /v1/phone/link', body()),
@@ -246,16 +239,8 @@ export const DESKTOP_CALLS = {
     enable: call('POST /v1/social/enable', body()),
     inbound: call('GET /v1/social/inbound'),
     setInbound: call('POST /v1/social/inbound', body()),
-    introAccept: call('POST /v1/social/intro/accept', body()),
-    introDecline: call('POST /v1/social/intro/decline', body()),
-    introOffers: call('GET /v1/social/intro/offers'),
-    introRequest: call('POST /v1/social/intro/request', body()),
     relationships: call('GET /v1/social/relationships'),
     visit: call('POST /v1/social/visit', body()),
-    wish: call('POST /v1/social/wish', body()),
-    wishCancel: call('POST /v1/social/wish/cancel', body()),
-    wishSend: call('POST /v1/social/wish/send', body()),
-    wishes: call('GET /v1/social/wishes'),
   },
   // 桌宠订的 presence 主题(S5):since=<cursor>&wait_ms= 长轮询,和一起做详情同一种传输。
   // 小岛订的终端会话主题(2026-12-14):同一种传输,行是终端会话登记处桌面口径的那一份。

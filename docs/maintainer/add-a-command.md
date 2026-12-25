@@ -12,7 +12,7 @@
 2. `admin.*`(管理员命令,`admin-commands.ts` 的 `commands()`)
 3. `mode.*`(斜杠命令,`mode-commands.ts` 的 `commands()`;最后一行 `mode.unknown` 是 **/词兜底**:「不认识 /xx」)
 4. `onboarding` → `permission-reply` → 文本命令(定时 / 日历 / 做过的事 / 经验 / 导入记忆 / 终端,`opts.commands`)
-5. `control.*`(串门 / 回信 / 配对 / 派 / 认识 / 访客,`wiring/command-router.ts` 的 `makeControlCommands`)
+5. `control.*`(串门 / 配对 / 访客,`wiring/command-router.ts` 的 `makeControlCommands`)
 
 **唯一的整理规则**:一行声明 `ownsSlash`(「这几个 /词 归我」),建表时会给它多生成一行 `<id>:slash`,排在兜底之前。所以排在兜底**后面**的命令也能有自己的 /词(`/cli`、`/today`、`/visit`),不会被说成「不认识」。
 
@@ -25,7 +25,7 @@
 | 社交 / 跨机器的控制命令 | `src/daemon/wiring/command-router.ts` 的 `makeControlCommands` | 用里面的 `row(name, probe, handle, extra)`;有 /词 就给 `ownsSlash` |
 | 其余的中文说法命令(「定时 …」「日历」这一类) | 各自的处理器,经 `opts.commands` 接进来 | 老形状 `(text, chatId)` 的处理器用 `fromReplyHandler` 包一层 |
 
-拿不准的时候:**谁能用**决定放哪。只给主人的放 admin(非主人发显式写法会被回「这条只有主人能用。」,日常说法不认领、进对话);访客也能用的(串门、回信)放 control。
+拿不准的时候:**谁能用**决定放哪。只给主人的放 admin(非主人发显式写法会被回「这条只有主人能用。」,日常说法不认领、进对话);访客也能用的(串门)放 control。
 
 ## 每一族里:行与行两两互斥
 

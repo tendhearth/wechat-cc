@@ -56,14 +56,10 @@ export const SPEECH_KINDS = {
   // 一次性:只在画好的那一刻触发一次。被推后 ⇒ 进待说队列,**6 小时内**过了免打扰再说(S2c,主人 11-04:隔天再说
   // 「我画了张新表情」就怪了)。以后加别的一次性 initiative 照这条判:要么接受 defer 即丢,要么给一个 keepMs。
   sticker: { origin: 'initiative', label: '新贴纸', keepMs: 6 * 3600_000 },
-  // 社交(笔友 / 心愿 / 介绍 / 串门)。report / blocking 那几条被推后 ⇒ 门的「待说」队列接住、之后补说(speech/pending-notices.ts);
-  // social_story(CC 自己的见闻 / 明信片)推后也进队列,**24 小时**过期,一次补说最多一条,剩下的留在背包 / 觅食台里(S2c,主人 11-04)。
-  social_ask: { origin: 'blocking', label: '有人想认识你' },        // 介绍:等主人回「同意 / 不了」
-  social_result: { origin: 'report', label: '社交的结果' },          // 心愿的答复、介绍成没成、替主人回了谁
-  social_mail: { origin: 'report', label: '笔友来信' },               // 信在信箱里留着
-  // 别的 agent 经 A2A 给主人捎的一句([A2A:<id>] …):别人写给主人的,跟来信一样不吞;推后进待说队列(wire-a2a-server.ts)
+  // 别的 agent 经 A2A 给主人捎的一句([A2A:<id>] …):别人写给主人的,不吞;推后进待说队列(wire-a2a-server.ts)
   a2a_notify: { origin: 'report', label: '别的 agent 捎话' },           // 原文在 a2a 事件表里
-  social_story: { origin: 'initiative', label: '串门见闻', keepMs: 24 * 3600_000 },          // 串门回来讲、邻居、明信片
+  // 串门回来讲的见闻 / 明信片:推后也进队列,**24 小时**过期,一次补说最多一条,剩下的留在背包 / 觅食台里(S2c,主人 11-04)。
+  social_story: { origin: 'initiative', label: '串门见闻', keepMs: 24 * 3600_000 },
   memory_notice: { origin: 'initiative', label: '整理记忆' },
 } as const satisfies Record<string, { origin: SpeechOrigin; label: string; expiring?: true; keepMs?: number }>
 
@@ -94,6 +90,3 @@ export function keepForMs(kind: SpeechKind): number | null {
 export function originOf(kind: SpeechKind): SpeechOrigin {
   return SPEECH_KINDS[kind].origin
 }
-
-/** 社交那几条通知的种类(wire-wish / wire-intro / wire-visit 的 notifyOwner 必填)。 */
-export type SocialNotice = 'social_ask' | 'social_result' | 'social_story' | 'social_mail'

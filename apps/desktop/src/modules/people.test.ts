@@ -36,11 +36,6 @@ describe('renderPeople', () => {
     expect(host().innerHTML).not.toContain('data-pp-action="visit"')
     expect(host().innerHTML).toContain('来找过我')
   })
-  it('经介绍人的只显示「第 N 度的某人」,有信道就能手动串门', () => {
-    renderPeople({ relationships: [rel({ id: 'anon:ch2', kind: 'anon', label: '第 2 度的某人', channel: 'ch2', autoVisit: false })] })
-    expect(host().innerHTML).toContain('第 2 度的某人'); expect(host().innerHTML).toContain('data-pp-target="ch2"')
-    expect(host().innerHTML).not.toContain('自动')
-  })
 })
 
 describe('familiarityLine / canVisit / visitTarget', () => {
@@ -50,10 +45,11 @@ describe('familiarityLine / canVisit / visitTarget', () => {
     expect(familiarityLine({ visits: 3, lastAt: null }, 'peer')).toBe('去过 3 次')
     expect(familiarityLine({ visits: 1, lastAt: null }, 'human')).toBe('来过 1 次')
   })
-  it('没信道的真对端不能串门', () => {
+  it('只有邻居家能串门,配对的朋友不能', () => {
     expect(canVisit(rel({ kind: 'peer', channel: null }))).toBe(false)
-    expect(canVisit(rel({ kind: 'peer', channel: 'ch' }))).toBe(true)
-    expect(visitTarget(rel({ kind: 'peer', channel: 'ch' }))).toBe('ch')
+    expect(visitTarget(rel({ kind: 'peer', channel: null }))).toBe(null)
+    expect(canVisit(rel())).toBe(true)
+    expect(visitTarget(rel())).toBe('ayou')
   })
 })
 

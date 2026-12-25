@@ -90,7 +90,7 @@ S4 定时场景仍走完整 daemon 的生产调度器、路由、SpeechPolicy �
 | 主人 | `access.json` 唯一 admin、`companion/config.json` 的 `default_chat_id`、bot 的 `userId`、有 context_token | — |
 | 主动关心 / 信 / 每晚整理 / 工作室 | `companion.enabled`、`letters_enabled`、`memory_nightly_enabled`、`atelier_mode: private` | 模型 = fake-sdk |
 | 知识库 | `knowledge_enabled`,记忆夹具(`src/test-support/fixtures/memory/`)+ 由 `facts.json` 造的 `facts.db` / `graph.db` | 嵌入子进程 = stateDir 里一份假的 python 脚本(同一个 JSONL 协议,不下模型) |
-| 社交 / 笔友信箱 / 配对 | `social_enabled` + 披露策略、`mailbox_relays` | `fake-boundaries.ts` 的内存信箱中继(`/drop` `/fetch` `/ack`) |
+| 社交(邻居串门)/ 配对 | `social_enabled` + 披露策略、`mailbox_relays` | `fake-boundaries.ts` 的内存信箱中继(`/drop` `/fetch` `/ack`) |
 | A2A 服务、乙 hub | `a2a_listen`、`yi_hub_listen`(本机空端口) | — |
 | 出门也能用 | `remote_tunnel` + `relay_v2_url` | 手机中继 v2 的 daemon 侧(WebSocket:challenge → login_ok) |
 | Tendhearth 账号 | 主线显式设 `account_enabled: true`，`account_origin` 指向回环 HTTP | 电脑登录、验签加入、读取资料、退出，以及单独开机验证缺省关闭 |
