@@ -33,8 +33,11 @@ export function fetchTimeoutError(kind: 'connect' | 'idle', ms: number, url: str
     : `流式响应停了 ${seconds}s 没有新内容:${url}`
   const err = errorWithProviderCode(message, 'network')
   err.name = 'ProviderTimeoutError'
-  return err
+  return Object.assign(err, { timeoutKind: kind })
 }
+
+/** 响应已经开始、中途停住的那种(不是连不上)。 */
+export const isStalledStreamError = (err: unknown): boolean => (err as { timeoutKind?: unknown } | null | undefined)?.timeoutKind === 'idle'
 
 const urlOf = (input: RequestInfo | URL): string => {
   try { return typeof input === 'string' ? input : input instanceof URL ? input.href : input.url } catch { return '<request>' }

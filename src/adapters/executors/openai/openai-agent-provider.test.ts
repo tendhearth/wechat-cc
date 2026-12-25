@@ -14,6 +14,7 @@ import { makeChatSessionStore, openAiConnectionHash, CHAT_RESUME_MAX_BYTES } fro
 import { trimDanglingToolCalls } from './openai-session'
 import { scriptedOpenAiModel, scriptedMcpTools, type OpenAiScriptedStep } from '../../../test-support/executors/openai-scripted'
 import { EvalOutputExhaustedError,type APIModel } from './api-model'
+import { fetchTimeoutError } from '../../../lib/timeout-fetch'
 
 const guestSpawn = {
   tierProfile: { allow: new Set(['reply']), relay: new Set(), deny: new Set() } as any,
@@ -333,6 +334,28 @@ describe('openai provider loop(对话这一份用途)', () => {
     expect(calledWith).toEqual(['DeepSeek', undefined, 'DeepSeek', undefined])
     expect(logs.filter(l => l.startsWith('EVAL_FALLBACK')).length).toBe(2)
     expect(logs[0]).toContain('DeepSeek')
+  })
+
+  // 2026-12-24 真网关:想得久的那次,流停了 120 秒被掐,整次评估就丢了。
+  it('评估模型的流中途停住 ⇒ 核过守护后换默认模型再答一次;守护不放行就不重发;连不上的不换', async () => {
+    const calledWith: Array<string | undefined> = []
+    let kind: 'connect' | 'idle' = 'idle', gate = async () => {}
+    const checked: Array<string | undefined> = []
+    const provider = createOpenAiAgentProvider({
+      makeChatModel: model => { calledWith.push(model); return scriptedOpenAiModel([], { generate: () => { if (model === 'DeepSeek') throw fetchTimeoutError(kind, 120_000, 'https://gw/v1'); return 'ok' } }).model },
+      evalModel: () => 'DeepSeek', evalFallbackModel: () => 'Qwen3.8', beforeEvalFallback: async model => { checked.push(model); await gate() },
+      endpoint: { baseUrl: 'https://gw/v1', model: 'Qwen3.8' }, makeMcpBridge: async () => replyBridge().bridge,
+    })
+    expect(await provider.cheapEval!('整理')).toBe('ok')
+    expect(calledWith).toEqual(['DeepSeek', 'Qwen3.8'])
+    expect(checked).toEqual(['Qwen3.8'])
+    calledWith.length = 0
+    gate = async () => { throw new Error('unprotected') }
+    await expect(provider.cheapEval!('整理')).rejects.toThrow('unprotected')
+    expect(calledWith).toEqual(['DeepSeek'])
+    calledWith.length = 0; kind = 'connect'
+    await expect(provider.cheapEval!('整理')).rejects.toThrow('没有拿到响应')
+    expect(calledWith).toEqual(['DeepSeek'])
   })
 
   it('没有单独的评估模型时预算耗尽照实抛出(没有别的模型可换,不重试同一个)', async () => {

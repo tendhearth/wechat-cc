@@ -695,6 +695,7 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
         // 后台评估单独的模型(现取:改了配置下一次评估就换,不用重启)。
         evalModel: () => readAgentConfig().openaiEvalModel,
         evalFallbackModel: () => readAgentConfig().openaiModel || defaultOpenaiModel,
+        beforeEvalFallback: model => assertCallAllowed(deps.networkGate, { provider: 'openai', baseUrl: openaiBaseUrl, model: model ?? defaultOpenaiModel, exact: true }),
         ...(deps.chatOwnerRules ? { ownerRules: deps.chatOwnerRules } : {}),
         // Built per-spawn (not once at construction) so an operator's `/api <model>` pin — re-read via the mtime-cached
         // config reader through currentModelFor → SpawnContext.model — takes effect on the NEXT session without a daemon
