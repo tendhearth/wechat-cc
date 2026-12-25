@@ -15,7 +15,7 @@ import { isAbsolute } from 'node:path'
 import type { WorkbenchListQuery } from '../../adapters/store/workbench/store'
 import type {InputMaterials,WorkbenchService} from './service'
 import {isWorkbenchProviderId} from '../../domain/workbench/executor-capabilities'
-import {workbenchErrorHttp,workbenchErrorSpec} from '@wechat-cc/protocol'
+import {workbenchErrorHttp} from '@wechat-cc/protocol'
 import type { RouteHandler, RouteResult, RouteTable } from '../../daemon/internal-api/types'
 import { phoneSessionList, phoneSessionRead, type PhoneSessionsDeps } from './phone-sessions'
 
@@ -50,21 +50,11 @@ function errorCode(err: unknown): string {
   return err instanceof Error ? err.message : ''
 }
 
-/** 只带这几个字段出去(service 挂在 Error 上的);别的(steps 原文这类)不外泄。 */
-function rewindExtra(err:unknown):JsonObject{
-  if(!err||typeof err!=='object')return{}
-  const e=err as JsonObject,out:JsonObject={}
-  for(const key of ['reason','detail','backupRef','path'])if(typeof e[key]==='string')out[key]=e[key]
-  if(typeof e.rolledBack==='boolean')out.rolledBack=e.rolledBack
-  if(Array.isArray(e.paths))out.paths=e.paths.filter(p=>typeof p==='string').slice(0,50)
-  return out
-}
-
-/** 状态与对外的码都查 packages/protocol 的 WORKBENCH_ERRORS;回退那一组另带 rewindExtra。 */
+/** 状态与对外的码都查 packages/protocol 的 WORKBENCH_ERRORS。 */
 function mappedError(err: unknown,entry=false): ReturnType<RouteHandler> {
   const code = errorCode(err)
   const {status,error}=workbenchErrorHttp(code,'desktop',entry)
-  return {status,body:workbenchErrorSpec(code)?.rewind?{error,...rewindExtra(err)}:{error}}
+  return {status,body:{error}}
 }
 
 /** 手机设置面板那一口的令牌(设备 / 链接;P3c-4 起交办选项、模型、扔掉材料、原生会话两条也收它们,路由表那一行的 phone 块只放设备)。 */
@@ -362,7 +352,7 @@ export function workbenchRoutes(deps: WorkbenchRoutesDeps): RouteTable {
       catch (err) { return mappedError(err) }
     },
 
-    // 看改动 / 逐文件标记与打回 / 行评论(2026-10-06 起)P3e 起是一件事上的动作,在 /v1/matter/changes、review-*。
+    // 看改动 / 逐文件标记与打回(2026-10-06 起)P3e 起是一件事上的动作,在 /v1/matter/changes、review-*。
     // 逐文件撤销(2026-10-06):恢复成这一轮开始前的内容。文件夹还被占着 ⇒ 409 workbench_busy;之后又改过 ⇒ 409 review_file_changed。
     // (独立工作区的 commit / remove / merge / reopen 与工作区脚本 run / stop 是一件事上的动作,P3e 起在 /v1/matter/worktree。)
     'POST /v1/workbench/review-revert': async (_query, body) => {
@@ -383,15 +373,6 @@ export function workbenchRoutes(deps: WorkbenchRoutesDeps): RouteTable {
           typeof value.path !== 'string' || !value.path || value.path.length > 4096 || typeof value.hunk !== 'number' || !Number.isInteger(value.hunk) || value.hunk < 0 ||
           typeof value.hunkSha256 !== 'string' || !SHA256.test(value.hunkSha256) || (value.action !== 'revert' && value.action !== 'restore')) return invalid()
       try { return { status: 200, body: { hunk: deps.workbench.revertReviewHunk(value.id, { artifactId: value.artifactId, path: value.path, hunk: value.hunk, hunkSha256: value.hunkSha256, action: value.action }) } } }
-      catch (err) { return mappedError(err) }
-    },
-
-    // 回到某一轮(2026-10-21):预览与执行 / 撤销是一件事上的动作,P3e 起在 /v1/matter/rewind;这一条是停住后主人拍板。
-    'POST /v1/workbench/rewind-resolve': async (query, body) => {
-      const value = objectBody(body)
-      if (query.size || !value || Object.keys(value).sort().join(',') !== 'choice,id' || typeof value.id !== 'string' || !TASK_ID.test(value.id) ||
-          (value.choice !== 'keep' && value.choice !== 'restore_backup')) return invalid()
-      try { return { status: 200, body: { resolved: await deps.workbench.rewindResolve(value.id, value.choice) } } }
       catch (err) { return mappedError(err) }
     },
   }

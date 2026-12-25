@@ -160,7 +160,7 @@ export function makeUntilDomain(ctx: ServiceCtx, domains: UntilDomains, opts: Un
   return {
     afterTurn,
     stop,
-    /** 回退用(2026-10-21):这件事的检查在跑 / 已排上 ⇒ 不许回退。 */
+    /** 撤回类写动作用:这件事的检查在跑 / 已排上 ⇒ 不许动工作区。 */
     checking: (id: string): boolean => inFlight.has(id) || recheck.has(id),
     /** 测试 / 停机用:等这件事在跑的检查结束。 */
     idle: (id: string) => inFlight.get(id)?.promise ?? Promise.resolve(),

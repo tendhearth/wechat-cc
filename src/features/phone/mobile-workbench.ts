@@ -6,7 +6,7 @@ import {ownsMethod,sharedRoute,type PhoneRouteTable} from '../../lib/phone-route
 
 /**
  * 面板这一口还自己处理的那一样(读回执,手机独有,P3d 起在 /v1/matter/input-receipt)。停下 / 批准 / 回答 / 成果 / 交给另一位 / 工作区 /
- * 撤掉这一轮 / 交办与回执 P3e 起是 `/v1/matter/*` 那一个处理器(internal-api/routes-matter-actions.ts,MattersService 那一层),
+ * 交办与回执 P3e 起是 `/v1/matter/*` 那一个处理器(internal-api/routes-matter-actions.ts,MattersService 那一层),
  * `/m/api/matter/*` 是 legacy-routes.ts 的别名。
  */
 export type MobileMatterActions=Partial<Pick<MattersService,'inputReceipt'>>
@@ -16,14 +16,10 @@ const ID=/^[a-f0-9]{8}$/
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)
 const json=(body:object,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}})
-/** 状态与对外的码查 packages/protocol 的 WORKBENCH_ERRORS(phone 那一栏);回退的两种另带一个短字段。 */
+/** 状态与对外的码查 packages/protocol 的 WORKBENCH_ERRORS(phone 那一栏)。 */
 export function mobileMatterError(error:unknown):Response {
   const code=error instanceof Error?error.message:'internal'
   const {status,error:out}=workbenchErrorHttp(code,'phone')
-  // 这件事回不了:只带 reason,而且只认短码(/^[a-z_]{1,40}$/)—— 以后谁往 reason 里塞了细节也漏不出去(#444 评审)
-  if(code==='rewind_unavailable'||code==='rewind_noop'){const reason=(error as {reason?:unknown}).reason;return json({ok:false,error:out,...(typeof reason==='string'&&/^[a-z_]{1,40}$/.test(reason)?{reason}:{})},status)}
-  // 切换失败:rolledBack=true ⇒ 已恢复原样;false ⇒ 这件事停住了(随后详情里 task.rewind.blocked)
-  if(code==='rewind_failed'){const rolledBack=(error as {rolledBack?:unknown}).rolledBack;return json({ok:false,error:out,...(typeof rolledBack==='boolean'?{rolledBack}:{})},status)}
   return json({ok:false,error:out},status)
 }
 export function mobileSayInput(body:Record<string,unknown>):MatterSayInput|undefined {

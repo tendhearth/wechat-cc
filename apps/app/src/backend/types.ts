@@ -4,7 +4,7 @@ import type { z } from 'zod'
 import type {
   Matter, MatterDetail, ApprovalExplanation, ProgressSummary, PhoneChangesTurn, EntryOptions, DeviceRowT, PushPlatformT,
   FeedEvent, Presence,
-  ChatPage, ChatJob, ChatMessage, ChatAttachment, LetterSummary, EntryModelCatalog, ChatModelView, MemorySuccess, MemoryRetractionsSuccess, ChatSearchHit, PhoneJobT as ProtocolPhoneJobT, PhoneRewindPreviewT, PhoneActivityItemT, Connections, NativeSessionRow, NativeSessionPage, SessionContinueT, MatterSayResult, CliSessionRowT, CliActivityItemT, OverseerTodayT, TodayItemT,
+  ChatPage, ChatJob, ChatMessage, ChatAttachment, LetterSummary, EntryModelCatalog, ChatModelView, MemorySuccess, MemoryRetractionsSuccess, ChatSearchHit, PhoneJobT as ProtocolPhoneJobT, PhoneActivityItemT, Connections, NativeSessionRow, NativeSessionPage, SessionContinueT, MatterSayResult, CliSessionRowT, CliActivityItemT, OverseerTodayT, TodayItemT,
 } from '@wechat-cc/protocol'
 import type { Lang } from '../i18n'
 
@@ -15,8 +15,6 @@ export type MatterDetailT = z.infer<typeof MatterDetail>
 export type ApprovalExplanationT = z.infer<typeof ApprovalExplanation>
 export type ProgressSummaryT = z.infer<typeof ProgressSummary>
 export type PhoneChangesTurnT = z.infer<typeof PhoneChangesTurn>
-/** 撤掉这一轮的预览(GET /m/api/matter/rewind,回退切片 4)。 */
-export type RewindPreviewT = PhoneRewindPreviewT
 export type EntryOptionsT = z.infer<typeof EntryOptions>
 export type ChatPageT = z.infer<typeof ChatPage>
 export type ChatJobT = z.infer<typeof ChatJob>
@@ -90,10 +88,6 @@ export type BackendCode = 'stale' | 'busy' | 'offline' | 'revoked' | 'timeout' |
   | 'cli_not_actionable' | 'cli_ended' | 'cli_remote'
   | 'stt_not_configured' | 'stt_blocked' | 'stt_failed' | 'no_speech'
   | 'until_invalid' | 'until_requires_worktree' | 'until_unattended'
-  // 撤掉这一轮(回退切片 4):工作区刚变过 / 停住等电脑上处理 / 共用文件夹 / 已合回 / 会盖掉被忽略的文件 / 这件事回不了 / 没东西可撤 / 切换失败
-  | 'rewind_stale' | 'rewind_needs_owner' | 'rewind_shared' | 'rewind_merged' | 'rewind_ignored' | 'rewind_unavailable' | 'rewind_noop' | 'rewind_failed'
-  // 行评论(切片 4):这一块已经变了 / 评论已发出(不能删)/ 同一个 id 内容不同 / 草稿满了
-  | 'hunk_stale' | 'comment_sent' | 'comment_conflict' | 'comment_limit'
   // 工作区脚本(2026-10-20):这份脚本还没在电脑上确认 / 已经在运行 / setup 在跑、跑完接着运行 / 没有 run 脚本
   | 'scripts_unapproved' | 'script_running' | 'script_queued' | 'no_scripts'
 export type Unsubscribe = () => void
@@ -130,20 +124,10 @@ export interface Backend {
   /** 逐文件审阅(2026-10-17):这一份没问题 / 退回给执行者(comment 必填,走续接)。artifactId = changes 那一轮的。 */
   reviewMark(p: { id: string; artifactId: string; path: string }): Promise<void>
   reviewReturn(p: { id: string; artifactId: string; paths: string[]; comment: string }): Promise<void>
-  /** 行评论(切片 4):整块评论存成草稿。commentId 由手机生成(UUID),同一条重试幂等;hunkSha256 来自 changes 的 hunks。 */
-  reviewComment(p: { id: string; commentId: string; artifactId: string; path: string; hunk: number; hunkSha256: string; body: string }): Promise<void>
-  /** 删一条草稿(已发出的删不了 ⇒ comment_sent)。 */
-  reviewCommentDelete(p: { id: string; commentId: string }): Promise<void>
-  /** 把这件事所有草稿一起发给执行者;requestId 同一批重点沿用。不自动重发:超时 ⇒ 不确定。 */
-  reviewCommentsSend(p: { id: string; requestId: string; summary?: string }): Promise<{ sent: number; remaining: number; skippedDiscarded: number }>
   decide(p: { id: string; runId: string; requestId: string; decision: 'allow' | 'deny' | 'allow_task'; reason?: string; remember?: true }): Promise<void | string>
   permissionScript(p: { id: string; requestId: string; path: string; sha256: string; offset: number }): Promise<{content:string;nextOffset:number|null}>
   /** answers 形状与 daemon validateUserInputAnswers 一致:每题一个 string[](单选 1 个;多选 1–8 个、不重复;每条 ≤ 4000 字)。null = 不回答。 */
   answer(p: { id: string; runId: string; requestId: string; answers: Record<string, string[]> | null }): Promise<void>
-  /** 撤掉这一轮的预览(GET /m/api/matter/rewind,回退切片 4):固定回到最新那一轮开始之前;artifactId = changes 那一轮的。只给配过对的手机。 */
-  rewindPreview(p: { id: string; artifactId: string }): Promise<RewindPreviewT>
-  /** 带预览给的 token 撤掉(POST /m/api/matter/rewind)。工作区之后又变了 ⇒ BackendError('rewind_stale'),要重拉预览。 */
-  rewind(p: { id: string; artifactId: string; token: string }): Promise<void>
   /** 停下正在跑的这一轮(POST /m/api/matter/stop,2026-10-06)。runId = 手机看到的那一轮;已经换了一轮 ⇒ BackendError('input_stale')。 */
   stop(p: { id: string; runId: string }): Promise<void>
   /** 独立工作区:提交到分支 / 删除工作区(2026-10-07)/ 合回项目(10-08,只快进;快进不了 ⇒ BackendError('merge_manual'),回电脑上合)。 */

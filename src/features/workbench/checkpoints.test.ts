@@ -160,9 +160,9 @@ it('returns skipped instead of throwing when git cannot do it', async () => {
 it('deleteCheckpointRefs removes only that task\'s refs', async () => {
   const mine = await ok()
   const other = await takeCheckpoint({ root, taskId: 'abcd12345', stateDir }); if ('skipped' in other) throw new Error('x')
-  git('update-ref', 'refs/tendhearth/rewind/abcd1234/1', mine.commit); git('update-ref', 'refs/tendhearth/rewind/ffff0000/1', mine.commit)
-  expect(await deleteCheckpointRefs(root, 'abcd1234')).toBe(2)
-  expect(git('for-each-ref', '--format=%(refname)', 'refs/tendhearth/').split('\n').sort()).toEqual([`refs/tendhearth/checkpoints/abcd12345/${other.commit.slice(0, 12)}`, 'refs/tendhearth/rewind/ffff0000/1'])
+  git('update-ref', 'refs/tendhearth/other/1', mine.commit)
+  expect(await deleteCheckpointRefs(root, 'abcd1234')).toBe(1)
+  expect(git('for-each-ref', '--format=%(refname)', 'refs/tendhearth/').split('\n').sort()).toEqual([`refs/tendhearth/checkpoints/abcd12345/${other.commit.slice(0, 12)}`, 'refs/tendhearth/other/1'])
   expect(await deleteCheckpointRefs(root, 'abcd1234')).toBe(0)
   expect(await deleteCheckpointRefs(join(root, 'missing'), 'abcd1234')).toBe(0)
 })
@@ -261,7 +261,7 @@ describe('inside a real linked worktree (production shape)', () => {
   })
 })
 
-describe('ref 的去留(回退切片 2)', () => {
+describe('ref 的去留', () => {
   it('pruneCheckpoints keeps only the newest N; list / clear report and remove refs/tendhearth/*', async () => {
     const made: string[] = []
     for (let i = 0; i < 4; i++) {
@@ -274,7 +274,7 @@ describe('ref 的去留(回退切片 2)', () => {
     expect(await pruneCheckpoints(root, 'abcd1234', 10)).toBe(0)
     expect(await pruneCheckpoints(root, 'abcd1234', 2)).toBe(2)
     expect(git('for-each-ref', '--format=%(refname)', 'refs/tendhearth/checkpoints/abcd1234/').split('\n')).toHaveLength(2)
-    git('update-ref', 'refs/tendhearth/rewind/abcd1234/1', made[0]!)
+    git('update-ref', 'refs/tendhearth/other/1', made[0]!)
     expect(await clearTendhearthRefs(root)).toBe(3)
     expect(await listTendhearthRefs(root)).toEqual({ count: 0, oldest: null })
   })

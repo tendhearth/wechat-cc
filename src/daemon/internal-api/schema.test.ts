@@ -674,8 +674,8 @@ describe('schema lookup tables', () => {
     // 本机体检新增五条响应契约；记录本与原有响应契约完整保留。分享一件事(主人侧开 / 列 / 撤 / 换档,读和说那段对话)六条。地方看过(坐回来)一条。一件事的图(实验)读取、摆放和梳理各一条。设置时的系统权限(读状态 / 请求)两条。
     // 小岛订的终端会话主题一条(2026-12-14);「这是我用的电脑」开关一条(POST /v1/hands/own)。
     // 回答地方那一行上的问题一条(POST /v1/places/answer,2026-12-21)。 话题拆开 / 挪文件夹两条。
-    // 交给 CC 一个目标那七条随功能删掉(2026-12-25)。
-    expect(Object.keys(RESPONSE_SCHEMAS).length).toBe(329)
+    // 交给 CC 一个目标那七条随功能删掉(2026-12-25);回到某一轮与行评论九条同(2026-12-25)。
+    expect(Object.keys(RESPONSE_SCHEMAS).length).toBe(320)
     expect(Object.keys(RESPONSE_SCHEMAS).filter(key => / \/v1\/account(?:\/|$)/.test(key)).sort()).toEqual([
       'GET /v1/account', 'GET /v1/account/phone-joins', 'POST /v1/account/join', 'POST /v1/account/login',
       'POST /v1/account/login/cancel', 'POST /v1/account/logout', 'POST /v1/account/phone-joins/resolve',

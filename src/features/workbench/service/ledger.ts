@@ -3,7 +3,6 @@ import type {MatterNotesQuery,MatterAgent,MatterNote} from '../../../ports/matte
 import {canonicalProject} from '../../../adapters/workbench/artifacts'
 import {publicTask} from '../../../adapters/store/workbench/store'
 import {PROVIDER_EXECUTION_CHOICE} from '../../../adapters/store/workbench/execution-settings'
-import {assertNotRewindBlocked} from '../../../adapters/store/workbench/rewind-store'
 import type {ServiceCtx} from './ctx'
 import type {ExecuteDomain} from './execute'
 import type {LifecycleDomain} from './lifecycle'
@@ -195,7 +194,6 @@ export function makeLedgerDomain(ctx:ServiceCtx,d:{execute:ExecuteDomain;lifecyc
           if(store.worktrees.get(id)?.removedAt!=null)throw Error('worktree_removed')
           if(store.source(id)?.firstDispatchedAt===null)throw Error('external_close_confirmation_required')
           if(store.liveInputs.count(id)>0)throw Error('workbench_busy')
-          assertNotRewindBlocked(store.rewinds,id)
           if(canonicalProject(task.path)!==task.path)throw Error('invalid_path')
           d.admission.requireEntryInput(executor,[],PROVIDER_EXECUTION_CHOICE,text)
           return task

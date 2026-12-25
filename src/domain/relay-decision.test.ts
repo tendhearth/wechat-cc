@@ -140,7 +140,7 @@ const base = (): RelayInput => ({
     { position: 3, state: 'pending', autoDispatches: 0 },
   ] },
   finished: { position: 1, status: 'completed', uncertain: false, pendingQuestion: false, finalText: '三张图出完了,在 assets/login/。' },
-  matter: { archived: false, writerNotClosed: false, worktreeRemoved: false, rewindBlocked: false, ownerInputQueued: false },
+  matter: { archived: false, writerNotClosed: false, worktreeRemoved: false, ownerInputQueued: false },
   nextExecutor: { registered: true, blocked: null },
 })
 const edit = (f: (i: RelayInput) => void): RelayInput => { const i = base(); f(i); return i }
@@ -175,7 +175,6 @@ describe('decideRelay', () => {
     ['事已归档', (i: RelayInput) => { i.matter.archived = true }, 'matter_blocked'],
     ['写入方没确认退出', (i: RelayInput) => { i.matter.writerNotClosed = true }, 'matter_blocked'],
     ['工作区没了', (i: RelayInput) => { i.matter.worktreeRemoved = true }, 'matter_blocked'],
-    ['在回退', (i: RelayInput) => { i.matter.rewindBlocked = true }, 'matter_blocked'],
     ['拆法批准超过七天', (i: RelayInput) => { i.now = T0 + RELAY_PLAN_TTL_MS + 1 }, 'plan_stale'],
     ['下一棒自动派过', (i: RelayInput) => { i.plan.legs[1]!.autoDispatches = 1 }, 'next_already_tried'],
     ['下一棒不是待派', (i: RelayInput) => { i.plan.legs[1]!.state = 'stopped' }, 'next_already_tried'],

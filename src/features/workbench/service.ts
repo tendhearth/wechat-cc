@@ -70,11 +70,10 @@ interface Options {
   /** 安静下来而**有人在等这个文件夹**时的短让位时长(ms;缺省 15 秒)。同上。 */
   handoffGraceMs?: number | (() => number)
   /** 免审执行者的一次性确认(daemon 侧持久化);不传 ⇒ 免审执行者永远要求确认。 */
-  // scripts / until / rewind:工作区脚本、检查命令(2026-10-20)与回退(2026-10-21)的测试旋钮,生产不传;quotaResume.notify:到点没接上时告诉主人一句
+  // scripts / until:工作区脚本与检查命令(2026-10-20)的测试旋钮,生产不传;quotaResume.notify:到点没接上时告诉主人一句
   unattendedAck?: { get(): number | null; set(at: number): void }
   scripts?: ScriptsOptions
   until?: UntilOptions
-  rewind?: RewindOptions
   quotaResume?: QuotaResumeOptions
 }
 import { makeRuntimeState } from './service/state'
@@ -82,7 +81,7 @@ import { makeReviewDomain } from './service/review'
 import { makeWorktreeDomain } from './service/worktree'
 import { makeScriptsDomain, type ScriptsOptions } from './service/scripts'
 import { makeUntilDomain, type UntilOptions, type UntilResume } from './service/until'
-import { makeRewindDomain, type RewindOptions } from './service/rewind'
+import { makeCheckpointRetention } from './service/checkpoint-retention'
 import { makeQuotaResumeDomain, type QuotaResumeOptions } from './service/quota-resume'
 import { makeAttachmentsDomain } from './service/attachments'
 import { makeQuotaDomain } from './service/quota'
@@ -107,7 +106,7 @@ export type { InputMaterials, CreateTask, WorkbenchPhase, WorkbenchTaskView, Ent
  * 工作台服务的组装:各域按依赖顺序构造,每个域只拿到它要的那几个别的域(工厂的第二个参数)。
  *
  * 依赖图(A → B = A 调 B;每一层只往前面的层指):
- *   0  scripts · quota · attachments · artifacts · pendingInputs(补充落库记账)        只认 ctx
+ *   0  scripts · quota · attachments · artifacts · checkpointRetention · pendingInputs(补充落库记账)        只认 ctx
  *   1  admission → quota
  *      notices → quota, artifacts
  *      quotaHandoffView → quota                                                     (额度交接的只读那一半)
@@ -116,8 +115,7 @@ export type { InputMaterials, CreateTask, WorkbenchPhase, WorkbenchTaskView, Ent
  *   3  until → view, [resumeAfterCheck]                                              (见下面唯一那条回调)
  *   4  lifecycle → view, artifacts, notices, pendingInputs, until
  *   5  inputs → admission, attachments, view, lifecycle, pendingInputs
- *      rewind → lifecycle, scripts, until, view
- *   6  execute → admission, attachments, quota, view, nativeCheck, inputs, lifecycle, notices, artifacts, scripts, rewind, until
+ *   6  execute → admission, attachments, quota, view, nativeCheck, inputs, lifecycle, notices, artifacts, scripts, until
  *   7  native → admission, attachments, quota, view, nativeCheck, execute
  *      entry → execute, view, admission, quota, scripts
  *      quotaHandoff → execute, quota
@@ -133,7 +131,7 @@ export type { InputMaterials, CreateTask, WorkbenchPhase, WorkbenchTaskView, Ent
  * - native ↔ execute:execute 要的 validateNativeDecision 搬进 native-check.ts;native 建在 execute 之后、直接拿 start。
  * - lifecycle / native → execute.matterSync:它只看 ctx.deps.matters,搬进 matter-sync.ts。
  * - view → quotaHandoff:详情只要只读那一半(makeQuotaHandoffView),不碰 execute。
- * - review / quotaResume / worktree / rewind:本来就在被依赖方之后,改成构造时显式传。
+ * - review / quotaResume / worktree:本来就在被依赖方之后,改成构造时显式传。
  *
  * 剩一条真环,用一个具名回调在构造时注入(UntilResume,until.ts 有说明):
  *   一轮做完 → lifecycle / execute 调 until.afterTurn → 检查没过 → 让执行者接着改(inputs.submitInput / execute.continueTask)。
@@ -153,7 +151,7 @@ export function makeWorkbenchService(opts: Options) {
   const bumped = (id: string) => { try { store.bump(id) } catch { /* 信号丢了只是多等一轮 */ } }
   const state = makeRuntimeState()
   // Options 里除了这几样(store / 目录 / 变更中心 / 四个子功能的选项),其余原样就是 ServiceDeps —— 不再逐字段抄一遍。
-  const { store: _store, stateDir, scripts: _scripts, until: _until, rewind: _rewind, quotaResume: _quotaResume, ...deps } = opts
+  const { store: _store, stateDir, scripts: _scripts, until: _until, quotaResume: _quotaResume, ...deps } = opts
   const ctx: ServiceCtx = {
     store, stateDir, state,
     hub: { bumped, dispose: () => { for (const off of [...unsubscribes]) off(); unsubscribes.clear(); feed.wakeAll() } },
@@ -168,6 +166,7 @@ export function makeWorkbenchService(opts: Options) {
   const quotaDomain = makeQuotaDomain(ctx)
   const attachmentsDomain = makeAttachmentsDomain(ctx)
   const artifactsDomain = makeArtifactsDomain(ctx)
+  const checkpointRetention = makeCheckpointRetention(ctx)
   const pendingInputs = makePendingInputs(ctx)
 
   // ---- 1 层
@@ -212,12 +211,6 @@ export function makeWorkbenchService(opts: Options) {
     lifecycle: lifecycleDomain,
     pending: pendingInputs,
   })
-  const rewindDomain = makeRewindDomain(ctx, {
-    lifecycle: lifecycleDomain,
-    scripts: scriptsDomain,
-    until: untilDomain,
-    view: viewDomain,
-  }, opts.rewind)
 
   // ---- 6 层:execute 在顶上,它要的都已建好
   const executeDomain = makeExecuteDomain(ctx, {
@@ -233,7 +226,6 @@ export function makeWorkbenchService(opts: Options) {
     notices: noticesDomain,
     artifacts: artifactsDomain,
     scripts: scriptsDomain,
-    rewind: rewindDomain,
     until: untilDomain,
   })
 
@@ -279,7 +271,7 @@ export function makeWorkbenchService(opts: Options) {
   quarantineRestartContinuations(ctx)
   lifecycleDomain.adoptWriters()
   scriptsDomain.recover()
-  void rewindDomain.recover()
+  checkpointRetention.start()
   quotaResumeDomain.recover()
   // 构造完成后才开续接，仍经过原生会话准入、网络门和文件夹写者租约。
   queueMicrotask(()=>recoverRestartContinuations(ctx,executeDomain))
@@ -360,25 +352,19 @@ export function makeWorkbenchService(opts: Options) {
     // 工作区脚本(2026-10-20):运行 / 停下 / 批准
     returnReviewFiles:review.returnReviewFiles,
     revertReviewFile:review.revertReviewFile,
-    reviewComment:review.reviewComment,
-    sendReviewComments:review.sendReviewComments,
     revertReviewHunk:review.revertReviewHunk,
     worktreeAction:(id:string,action:Parameters<typeof worktreeDomain.worktreeAction>[1],record?:Parameters<typeof parallelDomain.choose>[3])=>action==='merge'
       ? parallelDomain.choose(id,sha=>worktreeDomain.merge(id,sha),relayDomain.afterChoice,record)
       : worktreeDomain.worktreeAction(id,action),
     parallelChoiceTask:parallelDomain.choiceTask,
-    rewindPreview:rewindDomain.rewindPreview,
-    rewind:rewindDomain.rewind,
-    undoRewind:rewindDomain.undoRewind,
-    rewindResolve:rewindDomain.rewindResolve,
-    pruneRewindRefs:rewindDomain.pruneRefs,
+    pruneCheckpointRefs:checkpointRetention.pruneRefs,
     scriptAction:scriptsDomain.scriptAction,
     approveScripts:scriptsDomain.approveScripts,
     resolvePermission:inputsDomain.resolvePermission,
     async handleWechat(chatId:string,text:string,identity?:WechatMessageIdentity):Promise<WechatWorkbenchReply|null>{return wechatControl(chatId,text,identity)},
     // 工作区脚本和会话一起停(TERM → 宽限 → KILL)
     shutdown: () => Promise.all([
-      rewindDomain.shutdown(),
+      Promise.resolve(checkpointRetention.shutdown()),
       scriptsDomain.shutdown(),
       untilDomain.shutdown(),
       Promise.resolve(quotaResumeDomain.shutdown()),

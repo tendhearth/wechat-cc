@@ -19,7 +19,7 @@ export type RelayStop =
   | 'leg_asked'           // 这一棒在等主人回话(悬着的提问 / 批准,或最后一段是在问主人)
   | 'leg_blocked'         // 这一棒自己说没做完 / 卡住了 / 有失败
   | 'leg_silent'          // 做完了却没有一句结论:无从判断
-  | 'matter_blocked'      // 这件事现在不能再开工(归档、工作区没了、写入方没确认退出、在回退)
+  | 'matter_blocked'      // 这件事现在不能再开工(归档、工作区没了、写入方没确认退出)
   | 'next_unavailable'    // 下一棒的执行者现在用不了
   | 'next_already_tried'  // 下一棒自动派过一次了,不自动派第二次
 
@@ -54,7 +54,6 @@ export interface RelayInput {
     archived: boolean
     writerNotClosed: boolean
     worktreeRemoved: boolean
-    rewindBlocked: boolean
     /** 主人对着这件事说的话还排着没送进去:先让当前这一棒把它处理完。 */
     ownerInputQueued: boolean
   }
@@ -91,7 +90,7 @@ export function decideRelay(i: RelayInput): RelayDecision {
   if (!next) return { action: 'done' }
 
   // 这一棒确实做完了,但下一棒现在派不出去。
-  if (matter.archived || matter.writerNotClosed || matter.worktreeRemoved || matter.rewindBlocked) return stop('matter_blocked')
+  if (matter.archived || matter.writerNotClosed || matter.worktreeRemoved) return stop('matter_blocked')
   if (i.now - plan.approvedAt > RELAY_PLAN_TTL_MS) return stop('plan_stale')
   if (next.state !== 'pending' || next.autoDispatches > 0) return stop('next_already_tried')
   if (!i.nextExecutor.registered || i.nextExecutor.blocked !== null) return stop('next_unavailable')
@@ -122,7 +121,7 @@ export function decideResume(i: Pick<RelayInput, 'plan' | 'matter' | 'nextExecut
   // 待派的棒后面不该有派过的棒:状态对不上就不动。
   if (plan.legs.some(l => l.position > next.position && l.state !== 'pending')) return stop('not_plan_leg')
   if (matter.ownerInputQueued) return { action: 'wait', reason: 'owner_input_queued' }
-  if (matter.archived || matter.writerNotClosed || matter.worktreeRemoved || matter.rewindBlocked) return stop('matter_blocked')
+  if (matter.archived || matter.writerNotClosed || matter.worktreeRemoved) return stop('matter_blocked')
   if (!i.nextExecutor.registered || i.nextExecutor.blocked !== null) return stop('next_unavailable')
   return { action: 'dispatch', position: next.position }
 }

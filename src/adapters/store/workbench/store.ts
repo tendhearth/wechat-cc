@@ -26,8 +26,6 @@ import {makeWechatNotificationStore} from './wechat-notifications'
 import {makeArtifactDeliveryStore} from './artifact-deliveries'
 import {makeTimelineEvents} from './timeline-events'
 import {makeReviewMarkStore} from './review-marks'
-import {makeRewindStore} from './rewind-store'
-import {makeReviewCommentStore} from './review-comments'
 import {makeReviewHunkLog} from './review-hunk-log'
 import {makeMatterStore} from '../matters-store'
 import type {MatterOrigin,MatterStore} from '../../../ports/matters'
@@ -188,11 +186,8 @@ export function makeWorkbenchStore(db: Db, opts: { matters?: MatterStore } = {})
         return row
       })(),
     },
-    /** 行评论 / 按块撤回留痕(v83);每次写都在同一事务里 bump。 */
-    reviewComments:makeReviewCommentStore(db,bump),
+    /** 按块撤回留痕(v83);每次写都在同一事务里 bump。 */
     reviewHunks:makeReviewHunkLog(db,bump),
-    /** 回退记录(v81):意图 / 已撤掉的轮 / 待告知执行者 / 撤销回退。 */
-    rewinds:makeRewindStore(db,bump),
     /**
      * 「答完了、闲着」落成这件事上的一步(M6e 前半,domain/matters/ready-step.ts):最近一轮已经收了 ⇒ 在它上面写
      * `system` / `ready:<turnId>` / `{ready:true}`;已经有了 ⇒ 什么都不写(不推进游标)。最近一轮还在跑 / 没收成 / 一轮都没有 ⇒ 不写。
@@ -294,10 +289,6 @@ export function makeWorkbenchStore(db: Db, opts: { matters?: MatterStore } = {})
       } else db.query('UPDATE workbench_tasks SET archived_at=NULL WHERE id=?').run(id)
       return get(id)
     },
-    /** 只清这一种错误码(回退停住被主人拍板之后,2026-10-21)。 */
-    clearError(id:string,code:string) {
-      db.transaction(()=>{if(db.query('UPDATE workbench_tasks SET error=NULL WHERE id=? AND error=?').run(id,code).changes)bump(id)})()
-    },
     clearWriterError(id:string) {
       db.query("UPDATE workbench_tasks SET error=NULL,writer_groups=NULL WHERE id=? AND error='writer_not_closed'").run(id)
     },
@@ -347,7 +338,7 @@ export function makeWorkbenchStore(db: Db, opts: { matters?: MatterStore } = {})
       markRemoved(taskId:string) { db.query('UPDATE workbench_worktrees SET removed_at=COALESCE(removed_at,?) WHERE task_id=?').run(Date.now(),taskId) },
       clearMerged(taskId:string) { db.query('UPDATE workbench_worktrees SET merged_at=NULL WHERE task_id=?').run(taskId) },
       markMerged(taskId:string) { db.query('UPDATE workbench_worktrees SET merged_at=COALESCE(merged_at,?) WHERE task_id=?').run(Date.now(),taskId) },
-      /** ref 保留期的清理用(service/rewind.ts):每个工作区行 + 任务的归档时刻。 */
+      /** ref 保留期的清理用(service/checkpoint-retention.ts):每个工作区行 + 任务的归档时刻。 */
       all():Array<{taskId:string;repoRoot:string;branch:string;archivedAt:number|null}> {
         return db.query<{taskId:string;repoRoot:string;branch:string;archivedAt:number|null},[]>('SELECT w.task_id AS taskId,w.repo_root AS repoRoot,w.branch,t.archived_at AS archivedAt FROM workbench_worktrees w JOIN workbench_tasks t ON t.id=w.task_id').all()
       },
@@ -380,11 +371,6 @@ export function makeWorkbenchStore(db: Db, opts: { matters?: MatterStore } = {})
       /** 结束(passed / exhausted / stopped + 原因)。结束过的不再变。 */
       finish(taskId:string,status:'passed'|'exhausted'|'stopped',reason?:string) {
         db.query("UPDATE workbench_goals SET status=?,stop_reason=?,updated_at=? WHERE task_id=? AND status='active'").run(status,reason??null,Date.now(),taskId)
-        bump(taskId)
-      },
-      /** 回退撤掉了通过的那一轮(评审 7):passed 也改成 stopped —— 通过的代码已经没了。 */
-      revokePassed(taskId:string,reason:string) {
-        db.query("UPDATE workbench_goals SET status='stopped',stop_reason=?,updated_at=? WHERE task_id=? AND status='passed'").run(reason,Date.now(),taskId)
         bump(taskId)
       },
     },

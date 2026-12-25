@@ -467,7 +467,6 @@ describe('Workbench internal HTTP API', () => {
       'GET /v1/workbench/artifact', 'POST /v1/workbench/approve',
       'POST /v1/workbench/permission', 'POST /v1/workbench/unattended-ack',
       'GET /v1/workbench/review', 'POST /v1/workbench/review-mark', 'POST /v1/workbench/review-return',
-      'GET /v1/workbench/rewind-preview', 'POST /v1/workbench/rewind', 'POST /v1/workbench/rewind-resolve',
     ]
     for (const key of keys) expect(minTierFor(key)).toBe('admin')
     const response = await request('/v1/workbench', {}, trustedToken)
@@ -671,23 +670,8 @@ describe('Workbench internal HTTP API', () => {
     for(const bad of [body(''),body('a.ts',{extra:1}),{method:'POST',body:JSON.stringify({id:'bad',artifactId:'x',path:'a'})}])expect((await request('/v1/workbench/review-revert',bad,operatorToken)).status).toBe(400)
   })
 
-  it('line review routes (2026-10-21): exact key sets, status mapping, agents denied',async()=>{
+  it('review-hunk (2026-10-21): exact key set, status mapping, agents denied',async()=>{
     const workbench=service(),{request,operatorToken,trustedToken}=await start(workbench)
-    const comment=vi.fn((_id:string,input:Record<string,unknown>)=>{
-      if(input.body==='stale')throw new Error('review_hunk_stale')
-      if(input.body==='sent')throw new Error('review_comment_sent')
-      if(input.body==='dup')throw new Error('review_comment_conflict')
-      if(input.body==='full')throw new Error('review_comment_limit')
-      if(input.body==='gone')throw new Error('review_comment_not_found')
-      if(input.body==='old')throw new Error('review_round_discarded')
-      return 'delete' in input?{deleted:input.commentId}:{comment:{id:input.commentId,hunk:0,body:input.body,state:'draft'}}
-    })
-    const send=vi.fn(async(id:string,_input:Record<string,unknown>)=>{
-      if(id==='cafebabe')throw new Error('workbench_busy')
-      if(id==='0badf00d')throw new Error('restart_confirmation_required')
-      if(id==='feedface')throw new Error('review_comment_not_found')
-      return {task:{id},sent:2,remaining:1,skippedDiscarded:0}
-    })
     const hunk=vi.fn((_id:string,input:Record<string,unknown>)=>{
       if(input.path==='stale.ts')throw new Error('review_hunk_stale')
       if(input.path==='changed.ts')throw new Error('review_file_changed')
@@ -695,48 +679,14 @@ describe('Workbench internal HTTP API', () => {
       if(input.path==='busy.ts')throw new Error('workbench_busy')
       return {path:input.path,hunk:input.hunk,state:'reverted'}
     })
-    Object.assign(workbench as object,{reviewComment:comment,sendReviewComments:send,revertReviewHunk:hunk})
+    Object.assign(workbench as object,{revertReviewHunk:hunk})
     const post=(route:string,value:Record<string,unknown>,token=operatorToken)=>request(route,{method:'POST',body:JSON.stringify(value)},token)
-    const cid='22222222-2222-4222-8222-222222222222',art='11111111-1111-4111-8111-111111111111',sha='a'.repeat(64)
-    const create={id:'deadbeef',commentId:cid,artifactId:art,path:'src/a.ts',hunk:1,hunkSha256:sha,body:'判空'}
+    const art='11111111-1111-4111-8111-111111111111',sha='a'.repeat(64)
     // 代理只认 operator
-    for(const route of ['/v1/workbench/review-comment','/v1/workbench/review-comments-send','/v1/workbench/review-hunk'])expect((await post(route,{id:'deadbeef'},trustedToken)).status).toBe(403)
-    expect(comment).not.toHaveBeenCalled()
-    // 建 / 改 / 删
-    let res=await post('/v1/workbench/review-comment',create)
-    expect(res.status).toBe(200);expect(await res.json()).toEqual({comment:{id:cid,hunk:0,body:'判空',state:'draft'}})
-    expect(comment).toHaveBeenLastCalledWith('deadbeef',{commentId:cid,artifactId:art,path:'src/a.ts',hunk:1,hunkSha256:sha,body:'判空'})
-    await post('/v1/workbench/review-comment',{...create,rowStart:0,rowEnd:2})
-    expect(comment).toHaveBeenLastCalledWith('deadbeef',expect.objectContaining({rowStart:0,rowEnd:2}))
-    expect((await post('/v1/workbench/review-comment',{id:'deadbeef',commentId:cid,body:'改'})).status).toBe(200)
-    expect(comment).toHaveBeenLastCalledWith('deadbeef',{commentId:cid,body:'改'})
-    res=await post('/v1/workbench/review-comment',{id:'deadbeef',commentId:cid,delete:true})
-    expect(await res.json()).toEqual({deleted:cid})
-    const calls=comment.mock.calls.length
-    for(const bad of [
-      {...create,rowStart:0},{...create,rowEnd:1},{...create,quote:'x'},{...create,side:'new'},{...create,extra:1},
-      {...create,hunk:-1},{...create,hunk:1.5},{...create,hunk:'1'},{...create,hunkSha256:'x'},{...create,artifactId:'bad'},{...create,path:''},
-      {...create,body:''},{...create,body:'  '},{...create,body:'x'.repeat(2001)},{...create,commentId:'not-uuid'},{...create,id:'bad'},
-      {...create,rowStart:-1,rowEnd:0},{...create,rowStart:0,rowEnd:'1'},
-      {id:'deadbeef',commentId:cid,delete:false},{id:'deadbeef',commentId:cid,delete:'true'},{id:'deadbeef',commentId:cid,delete:true,body:'x'},
-      {id:'deadbeef',commentId:cid},{id:'deadbeef',commentId:cid,body:'x',artifactId:art},
-    ])expect((await post('/v1/workbench/review-comment',bad)).status,JSON.stringify(bad)).toBe(400)
-    expect(comment.mock.calls.length).toBe(calls)
-    for(const [body,status] of [['stale',409],['sent',409],['dup',409],['full',409],['gone',404],['old',409]] as const){
-      res=await post('/v1/workbench/review-comment',{id:'deadbeef',commentId:cid,body})
-      expect(res.status,body).toBe(status);expect(await res.json()).toEqual({error:`review_${({stale:'hunk_stale',sent:'comment_sent',dup:'comment_conflict',full:'comment_limit',gone:'comment_not_found',old:'round_discarded'})[body]}`})
-    }
-    // 发出
-    res=await post('/v1/workbench/review-comments-send',{id:'deadbeef',summary:'整体',inputRequestId:cid,restartToken:sha})
-    expect(res.status).toBe(202);expect(await res.json()).toEqual({task:{id:'deadbeef'},sent:2,remaining:1,skippedDiscarded:0})
-    expect(send).toHaveBeenLastCalledWith('deadbeef',{summary:'整体',inputRequestId:cid,restartToken:sha})
-    expect((await post('/v1/workbench/review-comments-send',{id:'deadbeef'})).status).toBe(202)
-    expect(send).toHaveBeenLastCalledWith('deadbeef',{})
-    for(const [id,status] of [['cafebabe',409],['0badf00d',409],['feedface',404]] as const)expect((await post('/v1/workbench/review-comments-send',{id})).status).toBe(status)
-    for(const bad of [{id:'deadbeef',summary:'x'.repeat(2001)},{id:'deadbeef',summary:1},{id:'deadbeef',inputRequestId:'x'},{id:'deadbeef',restartToken:'x'},{id:'deadbeef',extra:1},{id:'bad'}])expect((await post('/v1/workbench/review-comments-send',bad)).status).toBe(400)
-    // 按块撤回
+    expect((await post('/v1/workbench/review-hunk',{id:'deadbeef'},trustedToken)).status).toBe(403)
+    expect(hunk).not.toHaveBeenCalled()
     const h={id:'deadbeef',artifactId:art,path:'src/a.ts',hunk:0,hunkSha256:sha,action:'revert'}
-    res=await post('/v1/workbench/review-hunk',h)
+    const res=await post('/v1/workbench/review-hunk',h)
     expect(res.status).toBe(200);expect(await res.json()).toEqual({hunk:{path:'src/a.ts',hunk:0,state:'reverted'}})
     expect(hunk).toHaveBeenLastCalledWith('deadbeef',{artifactId:art,path:'src/a.ts',hunk:0,hunkSha256:sha,action:'revert'})
     for(const [path,status] of [['stale.ts',409],['changed.ts',409],['added.ts',422],['busy.ts',409]] as const)expect((await post('/v1/workbench/review-hunk',{...h,path})).status,path).toBe(status)
@@ -793,61 +743,6 @@ describe('Workbench internal HTTP API', () => {
     // 请求体只认 {id, hash}
     for(const bad of [{id:'deadbeef'},{id:'deadbeef',hash:'xyz'},{id:'bad',hash},{id:'deadbeef',hash,extra:1}])expect((await body('/v1/workbench/script-approve',bad)).status).toBe(400)
     expect(approveScripts).toHaveBeenCalledTimes(2)
-  })
-
-  it('rewind (2026-10-21): preview / confirm / undo / resolve; exact bodies; 409 conflicts, 422 with reason, 502 with backup; agents denied',async()=>{
-    const workbench=service(),{request,operatorToken,trustedToken}=await start(workbench)
-    const ART='11111111-1111-4111-8111-111111111111',TOKEN='c'.repeat(64),UNDO='22222222-2222-4222-8222-222222222222'
-    const preview={token:TOKEN,target:{artifactId:ART,to:'end',round:1},discarded:[]}
-    const fail=(code:string,extra:Record<string,unknown>={})=>Object.assign(new Error(code),extra)
-    const rewindPreview=vi.fn(async(id:string,_input:unknown)=>{
-      if(id==='cafebabe')throw fail('rewind_unavailable',{reason:'branch_moved',detail:'x',steps:['secret']})
-      if(id==='feedface')throw fail('rewind_needs_owner')
-      if(id==='0badf00d')throw fail('rewind_noop')
-      return preview
-    })
-    const rewind=vi.fn(async(id:string,_input:unknown)=>{
-      if(id==='cafebabe')throw fail('rewind_confirmation_stale')
-      if(id==='feedface')throw fail('rewind_failed',{rolledBack:true,backupRef:'refs/tendhearth/rewind/feedface/1',reason:'rewind_verify_file',path:'a.txt',steps:[{step:'branch'}]})
-      if(id==='0badf00d')throw fail('rewind_ignored_conflict',{paths:['config/local.json']})
-      return {rewindId:UNDO,backupRef:'refs/tendhearth/rewind/deadbeef/1',head:'p',discarded:[]}
-    })
-    const undoRewind=vi.fn(async(id:string,_expected?:string)=>{if(id==='cafebabe')throw fail('rewind_undo_stale');return {rewindId:'u',backupRef:'b',head:'h',discarded:[]}})
-    const rewindResolve=vi.fn(async(id:string,choice:string)=>{if(id==='cafebabe')throw fail('rewind_not_blocked');return {resolution:choice}})
-    Object.assign(workbench as object,{rewindPreview,rewind,undoRewind,rewindResolve})
-    for(const key of ['GET /v1/workbench/rewind-preview','POST /v1/workbench/rewind','POST /v1/workbench/rewind-resolve'])expect(minTierFor(key)).toBe('admin')
-    const get=(q:string,token=operatorToken)=>request(`/v1/workbench/rewind-preview?${q}`,{},token)
-    const post=(path:string,value:unknown,token=operatorToken)=>request(path,{method:'POST',body:JSON.stringify(value)},token)
-    expect((await get(`id=deadbeef&artifactId=${ART}&to=end`,trustedToken)).status).toBe(403)
-    expect((await post('/v1/workbench/rewind',{id:'deadbeef',artifactId:ART,to:'end',token:TOKEN},trustedToken)).status).toBe(403)
-    expect((await post('/v1/workbench/rewind-resolve',{id:'deadbeef',choice:'keep'},trustedToken)).status).toBe(403)
-    expect(rewindPreview).not.toHaveBeenCalled();expect(rewind).not.toHaveBeenCalled();expect(rewindResolve).not.toHaveBeenCalled()
-    const ok=await get(`id=deadbeef&artifactId=${ART}&to=end`)
-    expect(ok.status).toBe(200);expect(await ok.json()).toEqual({preview})
-    expect(rewindPreview).toHaveBeenCalledWith('deadbeef',{artifactId:ART,to:'end'})
-    const unavailable=await get(`id=cafebabe&artifactId=${ART}&to=start`)
-    expect(unavailable.status).toBe(422);expect(await unavailable.json()).toEqual({error:'rewind_unavailable',reason:'branch_moved',detail:'x'})
-    expect((await get(`id=feedface&artifactId=${ART}&to=end`)).status).toBe(409)
-    expect((await get(`id=0badf00d&artifactId=${ART}&to=end`)).status).toBe(422)
-    for(const q of [`id=deadbeef&artifactId=${ART}`,`id=deadbeef&artifactId=${ART}&to=middle`,`id=bad&artifactId=${ART}&to=end`,`id=deadbeef&artifactId=${ART}&to=end&x=1`,`id=deadbeef&id=deadbeef&artifactId=${ART}&to=end`])expect((await get(q)).status).toBe(400)
-    const done=await post('/v1/workbench/rewind',{id:'deadbeef',artifactId:ART,to:'end',token:TOKEN})
-    expect(done.status).toBe(200);expect(await done.json()).toMatchObject({rewind:{rewindId:UNDO}})
-    expect(rewind).toHaveBeenCalledWith('deadbeef',{artifactId:ART,to:'end',token:TOKEN})
-    expect((await post('/v1/workbench/rewind',{id:'cafebabe',artifactId:ART,to:'end',token:TOKEN})).status).toBe(409)
-    const failed=await post('/v1/workbench/rewind',{id:'feedface',artifactId:ART,to:'end',token:TOKEN})
-    expect(failed.status).toBe(502);expect(await failed.json()).toEqual({error:'rewind_failed',rolledBack:true,backupRef:'refs/tendhearth/rewind/feedface/1',reason:'rewind_verify_file',path:'a.txt'})
-    const ignored=await post('/v1/workbench/rewind',{id:'0badf00d',artifactId:ART,to:'end',token:TOKEN})
-    expect(ignored.status).toBe(409);expect(await ignored.json()).toEqual({error:'rewind_ignored_conflict',paths:['config/local.json']})
-    expect((await post('/v1/workbench/rewind',{id:'deadbeef',undo:UNDO})).status).toBe(200)
-    expect(undoRewind).toHaveBeenCalledWith('deadbeef',UNDO)
-    expect((await post('/v1/workbench/rewind',{id:'cafebabe',undo:UNDO})).status).toBe(409)
-    // 请求体只认那两种形状
-    for(const bad of [{id:'deadbeef',artifactId:ART,to:'end'},{id:'deadbeef',artifactId:ART,to:'end',token:'xyz'},{id:'deadbeef',artifactId:ART,to:'end',token:TOKEN,undo:UNDO},{id:'deadbeef',undo:'nope'},{id:'deadbeef',undo:UNDO,x:1},{id:'bad',undo:UNDO},{id:'deadbeef',artifactId:ART,to:'later',token:TOKEN}])expect((await post('/v1/workbench/rewind',bad)).status).toBe(400)
-    expect(rewind).toHaveBeenCalledTimes(4);expect(undoRewind).toHaveBeenCalledTimes(2)
-    for(const choice of ['keep','restore_backup']){const r=await post('/v1/workbench/rewind-resolve',{id:'deadbeef',choice});expect(r.status).toBe(200);expect(await r.json()).toEqual({resolved:{resolution:choice}})}
-    expect((await post('/v1/workbench/rewind-resolve',{id:'cafebabe',choice:'keep'})).status).toBe(409)
-    for(const bad of [{id:'deadbeef'},{id:'deadbeef',choice:'drop'},{id:'deadbeef',choice:'keep',x:1},{id:'bad',choice:'keep'}])expect((await post('/v1/workbench/rewind-resolve',bad)).status).toBe(400)
-    expect(rewindResolve).toHaveBeenCalledTimes(3)
   })
 
   it('acknowledges an unattended executor only for the desktop operator credential',async()=>{

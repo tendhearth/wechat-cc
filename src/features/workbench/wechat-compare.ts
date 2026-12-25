@@ -1,16 +1,15 @@
 /**
  * 「任务 对比 <编号> <编号>」(10-20,接两家对比 #451):两件事的改动并排看 —— 几轮、几个文件、加减多少行,
- * 哪些文件只有一边改了。只读,数据来自变更快照(reviewList);撤掉的轮不算。挑哪份由主人定。
+ * 哪些文件只有一边改了。只读,数据来自变更快照(reviewList)。挑哪份由主人定。
  */
 import type { ReviewTurn } from './review'
 
 export interface CompareSide { turns: number; files: string[]; added: number; removed: number }
 
 export function compareSide(turns: readonly ReviewTurn[]): CompareSide {
-  const live = turns.filter(t => !t.discarded)
   const files = new Set<string>()
   let added = 0, removed = 0
-  for (const t of live) for (const f of t.files) {
+  for (const t of turns) for (const f of t.files) {
     files.add(f.path)
     for (const line of (f.diff ?? '').split('\n')) {
       if (line.startsWith('+++') || line.startsWith('---')) continue
@@ -18,7 +17,7 @@ export function compareSide(turns: readonly ReviewTurn[]): CompareSide {
       else if (line.startsWith('-')) removed++
     }
   }
-  return { turns: live.length, files: [...files].sort(), added, removed }
+  return { turns: turns.length, files: [...files].sort(), added, removed }
 }
 
 const LIST_MAX = 8

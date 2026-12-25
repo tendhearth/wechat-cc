@@ -57,7 +57,7 @@ export function makeRelayDomain(ctx:ServiceCtx,d:{admission:AdmissionDomain;ledg
     }catch{worktreeRemoved=true}
     let queued=true
     try{queued=ownerInputQueued||store.liveInputs.count(id)>0}catch{/* Can't read owner input => wait. */}
-    return {archived:task.archivedAt!==null,writerNotClosed:task.error==='writer_not_closed'||state.writerOrphans.has(id),worktreeRemoved,rewindBlocked:store.rewinds.blocking(id)!==null,ownerInputQueued:queued}
+    return {archived:task.archivedAt!==null,writerNotClosed:task.error==='writer_not_closed'||state.writerOrphans.has(id),worktreeRemoved,ownerInputQueued:queued}
   }
   function unavailableReason(availability:RelayInput['nextExecutor']){
     if(!availability.registered)return '执行者还没登记'
@@ -91,7 +91,7 @@ export function makeRelayDomain(ctx:ServiceCtx,d:{admission:AdmissionDomain;ledg
     }
     ctx.ensureAccepting()
     const matter=matterState(taskId,running)
-    if(matter.archived||matter.writerNotClosed||matter.worktreeRemoved||matter.rewindBlocked||matter.ownerInputQueued||state.runsByTask.has(taskId))throw Error('workbench_busy')
+    if(matter.archived||matter.writerNotClosed||matter.worktreeRemoved||matter.ownerInputQueued||state.runsByTask.has(taskId))throw Error('workbench_busy')
     return d.parallel.forkStart(taskId)
   }
   function groupNeedsAttention(id:string,position:number,remind=false){
@@ -132,7 +132,7 @@ export function makeRelayDomain(ctx:ServiceCtx,d:{admission:AdmissionDomain;ledg
         availability=availabilityFor(id,leg)
         if(!availability.registered||availability.blocked!==null)throw Error('unavailable_provider')
         const matter=matterState(taskId,running)
-        if(matter.archived||matter.writerNotClosed||matter.worktreeRemoved||matter.rewindBlocked||matter.ownerInputQueued)throw Error('workbench_busy')
+        if(matter.archived||matter.writerNotClosed||matter.worktreeRemoved||matter.ownerInputQueued)throw Error('workbench_busy')
         if(ctx.deps.executionConflict?.(store.get(taskId).path,leg.executor,null))throw Error('native_session_busy')
       }})
       say(id,`${current?`${providerDisplayName(current.executor)} 做完了，`:''}${providerDisplayName(leg.executor)} 接着做第 ${leg.position} 棒。`)

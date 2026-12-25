@@ -254,7 +254,7 @@ window.__TAURI__ = window.__TAURI__ ?? { core: {
       })
       if (res.status === 304) return JSON.stringify({ notModified: true })
       const text = await res.text()
-      if (!res.ok) throw new Error(invokeErrorMessage(command, res.status, text))
+      if (!res.ok) throw new Error(invokeErrorMessage(res.status, text))
       return text
     }
     if (command === "choose_workbench_folder") return null

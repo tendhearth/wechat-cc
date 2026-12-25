@@ -32,13 +32,13 @@ function stopSignalOf(running:Active):AbortSignal {
   if(!running.stopSignal){const control=new AbortController();running.stopSignal=control.signal;void running.stop.then(()=>control.abort())}
   return running.stopSignal
 }
-/** 给这一轮打个 checkpoint;打不成就是 undefined(那一轮不可回退),从不抛。打成了记下来给下一次复用。 */
+/** 给这一轮打个 checkpoint;打不成就是 undefined(那一轮没有 checkpoint),从不抛。打成了记下来给下一次复用。 */
 async function checkpointNow(ctx:ServiceCtx,running:Active,root:string,prev:string|undefined,signal?:AbortSignal):Promise<string|undefined> {
   try {
     const result=await takeCheckpoint({root,taskId:running.taskId,stateDir:ctx.stateDir,...(prev?{prev}:{}),...(signal?{signal}:{}),...(ctx.deps.checkpointDeadlineMs!==undefined?{deadlineMs:ctx.deps.checkpointDeadlineMs}:{})})
     if('skipped' in result){ctx.log?.('workbench',`checkpoint skipped task=${running.taskId} reason=${result.skipped}`);return undefined}
     running.checkpointTip=result.commit
-    // 每件事至多留 CHECKPOINT_KEEP 个(设计稿「ref 的去留」),旧的随裁
+    // 每件事至多留 CHECKPOINT_KEEP 个,旧的随裁
     void pruneCheckpoints(root,running.taskId)
     return result.commit
   } catch { return undefined }
@@ -134,7 +134,7 @@ export function makeArtifactsDomain(ctx:ServiceCtx):ArtifactsDomain {
       if (!baseline || !running.session) return
       running.reviewBaseline=undefined
       try {
-        // 独立工作区:这一轮结束时的 checkpoint 和差异并行打(只有起点打成了才打终点 —— 单个终点回退不了什么)
+        // 独立工作区:这一轮结束时的 checkpoint 和差异并行打(只有起点打成了才打终点 —— 单个终点比不出变没变)
         const root=baseline.checkpoint?liveWorktreeRoot(ctx,running.taskId):null
         let sameTree=false
         const [report,after]=await Promise.all([finishGitReview(baseline,ctx.deps.reviewDeadlineMs),root?takeCheckpoint({root,taskId:running.taskId,stateDir:ctx.stateDir,prev:baseline.checkpoint!,signal:stopSignalOf(running),...(ctx.deps.checkpointDeadlineMs!==undefined?{deadlineMs:ctx.deps.checkpointDeadlineMs}:{})}).catch(()=>null):Promise.resolve(null)])
@@ -144,7 +144,7 @@ export function makeArtifactsDomain(ctx:ServiceCtx):ArtifactsDomain {
         if(!report)return
         const paths=[...new Set([...(running.ledgerArtifact?.files??[]),...report.files.map(f=>f.path)])]
         running.ledgerArtifact={files:paths,fileCount:paths.length,commit:report.headAfter}
-        // 起点单独也有用(回退「撤掉这一轮」只要它);终点打不成(超时 / 被取消)就只缺终点
+        // 终点打不成(超时 / 被取消)就只缺终点
         if(baseline.checkpoint)report.checkpointBefore=baseline.checkpoint
         if(after&&'skipped' in after)ctx.log?.('workbench',`checkpoint skipped task=${running.taskId} reason=${after.skipped}`)
         else if(after)report.checkpointAfter=after.commit

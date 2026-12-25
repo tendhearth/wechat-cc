@@ -263,7 +263,7 @@ export const DESKTOP_CALLS = {
     presence: call('GET /v1/subscribe/presence', { query: t<{ since?: number; wait_ms?: number }>() }),
     terminal: call('GET /v1/subscribe/terminal', { query: t<{ since?: number; wait_ms?: number }>() }),
   },
-  // 一件事上的动作(停下、批准、回答、成果、交给另一位、工作区、撤掉 / 回到某一轮、改动与审阅、交办与回执)P3e-3 起调 /v1/matter/*
+  // 一件事上的动作(停下、批准、回答、成果、交给另一位、工作区、改动与审阅、交办与回执)P3e-3 起调 /v1/matter/*
   // (同一个处理器;旧的 /v1/workbench/* 是 daemon 那边的别名,给还装着上一版的 .app)。方法名不变,桌面代码不用改。
   workbench: {
     list: call('GET /v1/workbench', { query: t<URLSearchParams | { limit: number }>() }),
@@ -293,15 +293,10 @@ export const DESKTOP_CALLS = {
     project: call('POST /v1/workbench/project', body()),
     quotaHandoff: call('POST /v1/matter/handoff', body()),
     review: call('GET /v1/matter/changes', { query: t<{ id: string }>() }),
-    reviewComment: call('POST /v1/matter/review-comment', body()),
-    reviewCommentsSend: call('POST /v1/matter/review-comments-send', body()),
     reviewHunk: call('POST /v1/workbench/review-hunk', body()),
     reviewMark: call('POST /v1/matter/review-mark', body()),
     reviewReturn: call('POST /v1/matter/review-return', body()),
     reviewRevert: call('POST /v1/workbench/review-revert', body()),
-    rewind: call('POST /v1/matter/rewind', body()),
-    rewindPreview: call('GET /v1/matter/rewind', { query: t<{ id: string; artifactId: string; to: string }>() }),
-    rewindResolve: call('POST /v1/workbench/rewind-resolve', body()),
     scriptApprove: call('POST /v1/workbench/script-approve', body()),
     session: call('GET /v1/workbench/session', { query: t<URLSearchParams>() }),
     sessions: call('GET /v1/workbench/sessions', { query: t<URLSearchParams>() }),

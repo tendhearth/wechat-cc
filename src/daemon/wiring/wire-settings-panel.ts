@@ -93,7 +93,7 @@ return makeSettingsPanel({
       summarizer: makeProgressSummarizer({ cheapEval: cheap, budgetMs, now: () => Date.now(), log: (tag, line) => log(tag, line) }),
     }) }
   })() : {}),
-  // 改动与逐文件审阅、行评论(P3e 起):/v1/matter/changes、review-*(内部 API 那一个处理器,MattersService 那一层)。
+  // 改动与逐文件审阅(P3e 起):/v1/matter/changes、review-*(内部 API 那一个处理器,MattersService 那一层)。
   ...(opts.workbench?{uploads:{
     chunk:(input:Parameters<typeof opts.workbench.uploadAttachmentChunk>[0])=>opts.workbench!.uploadAttachmentChunk(input,{ownerKey:ownerChatId()??'',surface:'phone'}),
     status:(input:{id:string;draftId:string})=>opts.workbench!.attachmentUploadStatus(input,{ownerKey:ownerChatId()??'',surface:'phone'}),

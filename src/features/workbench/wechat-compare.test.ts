@@ -5,8 +5,8 @@ const turn = (files: Array<{ path: string; diff?: string; kind?: string }>, extr
 const diff = (plus: number, minus: number) => ['--- a/x', '+++ b/x', '@@ -1 +1 @@', ...Array(minus).fill('-old'), ...Array(plus).fill('+new')].join('\n')
 
 describe('两家对比的对照', () => {
-  it('sums +/- over non-discarded turns; counts files once; ignores ---/+++ headers', () => {
-    const s = compareSide([turn([{ path: 'a.ts', diff: diff(3, 1) }]), turn([{ path: 'a.ts', diff: diff(2, 0) }, { path: 'b.ts', diff: diff(1, 1) }]), turn([{ path: 'c.ts', diff: diff(9, 9) }], { discarded: true })])
+  it('sums +/- over turns; counts files once; ignores ---/+++ headers', () => {
+    const s = compareSide([turn([{ path: 'a.ts', diff: diff(3, 1) }]), turn([{ path: 'a.ts', diff: diff(2, 0) }, { path: 'b.ts', diff: diff(1, 1) }])])
     expect(s).toEqual({ turns: 2, files: ['a.ts', 'b.ts'], added: 6, removed: 2 })
   })
   it('reply: one block per side with status; paths only in one side are called out; no review ⇒ says so', () => {

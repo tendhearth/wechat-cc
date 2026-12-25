@@ -153,7 +153,6 @@ function mRenderStatus(d) {
   if(last&&last.kind==='tool_call'&&last.activity&&last.activity.status==='running')html+='<p class="m-now"><span>正在</span> '+esc(last.activity.label||last.text)+'</p>'
   if(d.matter.kind==='task'&&quota)html+='<p class="m-task-note">'+esc(mQuotaText(quota,d.matter.agentNames))+'</p>'
   if(d.task&&d.task.error==='execution_model_unsupported')html+='<p class="m-task-note">请在电脑上为这件事选一个账号可用的模型后再继续。</p>'
-  if(d.task&&d.task.rewind&&d.task.rewind.blocked)html+='<p class="m-task-note">撤回这一轮时停住了，请到电脑上处理。</p>'
   // 停下这一轮(2026-10-06,网页留着:停是安全方向):只在有一轮排队 / 在干活时出现;点一下先变「再点一次」,3 秒内再点才停,只停这一轮(runId)。
   if(d.matter.kind==='task'&&d.runId&&d.task&&(d.task.phase==='queued'||d.task.phase==='working')){
     var armed=mStopArmed&&mStopArmed.task===d.matter.id&&mStopArmed.run===d.runId
