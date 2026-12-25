@@ -7,7 +7,7 @@
 //   - 断言写主人看得见的东西:桌面上的字、微信里收到的话、手机上读到的内容、磁盘上的文件。
 //   - 这些 it 是一条时间线,共用一台 daemon,按顺序跑。
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -31,6 +31,11 @@ const PROJECTS = JSON.stringify({
 })
 const FORGET = '每天早上七点起床跑步'
 const KEEP = '在杭州做独立开发'
+
+const newestOutputs = () => {
+  const base = join(project, '.cc-workbench')
+  return readdirSync(base).map(id => join(base, id)).sort((a, b) => statSync(b).birthtimeMs - statSync(a).birthtimeMs)[0]!
+}
 
 /** 做出来的那一页:点得动,并且试着去拿它不该拿到的东西。 */
 const PALETTE = `<!doctype html><meta charset="utf-8"><h1>暖色</h1><button>换一套</button><button onclick="location.href='https://elsewhere.example/?x=1'">跳走</button><a href="#more">往下</a><p id="more">更多</p><output></output><script>
@@ -65,9 +70,8 @@ const codexScript: FakeSdkScript = { async onDispatch(text) {
   if (text.includes('清掉旧产物')) return ask('rm -rf dist')
   if (text.includes('清掉缓存')) return ask('rm -rf cache')
   if (text.includes('写一份笔记')) { writeFileSync(join(project, 'NOTE.md'), '第一行\n第二行\n'); return { toolCalls: [], finalText: '写好了 NOTE.md。' } }
-  // 执行者把网页放进成果目录,和真的执行者照着提示做的一样。
-  const outputs = /成果目录：(.+?)。/.exec(text)?.[1]
-  if (text.includes('做一页配色') && outputs) { writeFileSync(join(outputs, '配色.html'), PALETTE); writeFileSync(join(outputs, '说明.md'), `文件在 ${project}/NOTE.md\n`); return { toolCalls: [], finalText: '配色页做好了。' } }
+  // 执行者把网页放进这件事的成果目录(起执行者之前刚建好的那个),和真的执行者照着提示做的一样。
+  if (text.includes('做一页配色')) { const outputs = newestOutputs(); writeFileSync(join(outputs, '配色.html'), PALETTE); writeFileSync(join(outputs, '说明.md'), `文件在 ${project}/NOTE.md\n`); return { toolCalls: [], finalText: '配色页做好了。' } }
   return { toolCalls: [], finalText: 'Codex 在。' }
 } }
 
