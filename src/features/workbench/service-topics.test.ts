@@ -52,13 +52,16 @@ it('没有简报 / 抛错 ⇒ 指令里没有这一段,照常起',async()=>{
 })
 
 it('记录本的棒(执行者接上了记录本工具):不推话题，只给一行要用就查，也不调用简报依赖',async()=>{
-  brief=async()=>'TOPIC_PRIVATE_CANARY'
+  brief=async()=>null
   store.addProject({path:project,providerId:'claude'})
-  const result=await service.matterPlan({requestId:randomUUID(),project, title:'接力',legs:[{executor:'claude',brief:'第一棒'},{executor:'claude',brief:'第二棒'}]})
+  const result=await service.matterPlan({requestId:randomUUID(),project, title:'接力',legs:[{executor:'claude',brief:'第一棒'}]})
   await expect.poll(()=>sent.length).toBeGreaterThanOrEqual(1)
   await expect.poll(()=>service.detail(result.task.id).task.status).toBe('completed')
+  // 交办的第一位没有记录本;接手的那位才算「记录本的棒」。
+  brief=async()=>'TOPIC_PRIVATE_CANARY'
+  seen=[];sent=[];asked=[]
   await service.matterHandoff(result.task.id,'claude','第二棒')
-  await expect.poll(()=>sent.length).toBeGreaterThanOrEqual(2)
+  await expect.poll(()=>sent.length).toBe(1)
   for(const prompt of [...seen,...sent])expect(prompt).not.toContain('TOPIC_PRIVATE_CANARY')
   for(const request of sent)expect(request).toContain(MATTER_CONTEXT_HINT)
   for(const prompt of seen)expect(prompt).not.toContain(MATTER_CONTEXT_HINT)
@@ -66,15 +69,19 @@ it('记录本的棒(执行者接上了记录本工具):不推话题，只给一�
 })
 
 it('记录本的棒但执行者没接上记录本工具:照旧把话题简报推进去，不提查不了的工具',async()=>{
-  brief=async()=>'TOPIC_FALLBACK_BRIEF'
+  brief=async()=>null
   store.addProject({path:project,providerId:'codex'})
-  const result=await service.matterPlan({requestId:randomUUID(),project, title:'接力',legs:[{executor:'codex',brief:'第一棒'},{executor:'codex',brief:'第二棒'}]})
-  await expect.poll(()=>sent.length).toBeGreaterThanOrEqual(1)
+  const result=await service.matterPlan({requestId:randomUUID(),project, title:'接力',legs:[{executor:'codex',brief:'第一棒'}]})
+  await expect.poll(()=>sent.length).toBe(1)
+  await expect.poll(()=>service.detail(result.task.id).task.status).toBe('completed')
+  brief=async()=>'TOPIC_FALLBACK_BRIEF'
+  seen=[];sent=[];asked=[]
+  await service.matterHandoff(result.task.id,'codex','第二棒')
+  await expect.poll(()=>sent.length).toBe(1)
   await expect.poll(()=>asked.length).toBe(1)
   expect(sent[0]).toContain('TOPIC_FALLBACK_BRIEF')
   expect(seen[0]).not.toContain('TOPIC_FALLBACK_BRIEF')
   expect(sent[0]).not.toContain('matter_context')
-  void result
 })
 
 it('context 路由只取令牌绑定的事；没令牌拒绝；超时返回空',async()=>{

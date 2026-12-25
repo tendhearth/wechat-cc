@@ -1,5 +1,3 @@
-import {isRelayContinue} from '../../../adapters/store/matter-plans'
-import type {RelayResume} from './relay-events'
 /**
  * inputs 域:主人的补充 —— 排空(drain)一个内部动作,以及
  * submitInput / withdrawInput / resolveAnswer / resolvePermission 四个入口。
@@ -52,7 +50,6 @@ export type StartRun = (
 ) => WorkbenchTaskView
 
 export interface InputsDomains {
-  resumeRelay?:RelayResume
   admission: Pick<AdmissionDomain,'continuation'|'requireInput'>
   attachments: Pick<AttachmentsDomain,'selectAttachments'|'continuationAttachmentScope'>
   view: Pick<ViewDomain,'inputMode'>
@@ -107,8 +104,6 @@ export function makeInputsDomain(ctx:ServiceCtx, domains:InputsDomains) {
     if(!input||input.taskId!==id||input.status!=='pending')throw Error('input_stale')
     store.liveInputs.set(requestId,'withdrawn')
     ctx.hub.bumped(id)
-    const running=state.runsByTask.get(id)
-    if(running&&store.plans.candidateForTask(id)?.runId===running.ledgerRunId)settleAfterDecision(running)
   }
   async function submitInput(id:string,input:{runId:string;requestId:string;text:string}&InputMaterials,attachmentPolicy?:'owner',origin:'owner'|'automatic'='owner'){
     ctx.ensureAccepting()
@@ -121,15 +116,6 @@ export function makeInputsDomain(ctx:ServiceCtx, domains:InputsDomains) {
     const running=state.runsByTask.get(id)
     if(!running||running.identity!==input.runId||running.cancelled||running.finishing||running.uncertain)throw Error('input_stale')
     if(running.delivering)throw Error('input_delivery_busy')
-    let relayReceipt:LiveInput|undefined
-    if(origin==='owner'&&isRelayContinue(text)&&domains.resumeRelay?.(id,()=>{
-      if(attachments.length)throw Error('invalid_request')
-      store.atomic(()=>{
-        store.liveInputs.add({id:requestId,taskId:id,runId:input.runId,text,attachments})
-        store.liveInputs.set(requestId,'delivered');store.bump(id)
-        relayReceipt=store.liveInputs.get(requestId)!
-      })
-    }))return relayReceipt!
     // 网络闸门(守护 v2):补充一投进去执行者就会调模型 —— 按**这条在用的会话实际连到的目标**判
     // (评审 #193:不是任务记录的模型、也不是此刻的配置);需要保护且不安全才不投。
     if(ctx.deps.networkGate&&!(await decideCall(ctx.deps.networkGate,liveRunTarget(running,ctx.deps.registry.get(running.task.providerId)?.provider))).allowed)throw Error('network_unprotected')
@@ -153,14 +139,11 @@ export function makeInputsDomain(ctx:ServiceCtx, domains:InputsDomains) {
       // (BASE 靠 `acquireTurnLease` 里的 `alive()` 挡这一下,那个函数这一轮删掉了。)
       if(state.runsByTask.get(id)!==running||running.cancelled||running.finishing||running.uncertain)throw Error('input_stale')
     }
-    let saved:LiveInput,parallelRoot:string|null=null
+    let saved:LiveInput
     try{
       saved=store.atomic(()=>{
         store.attachments.bind(attachments.map(a=>a.id),id,input.draftId,attachmentPolicy?continuationAttachmentScope(id,attachments):undefined)
-        const saved=store.liveInputs.add({id:requestId,taskId:id,runId:input.runId,text,attachments,execution:running.execution})
-        parallelRoot=store.plans.reopenCandidate(id,running.ledgerRunId)
-        if(parallelRoot)store.bump(parallelRoot)
-        return saved
+        return store.liveInputs.add({id:requestId,taskId:id,runId:input.runId,text,attachments,execution:running.execution})
       })
     }catch(error){
       // 这一句没存下来就没有人会去写文件夹:会话还安静着,把自动收工的计时重新起上,
@@ -168,7 +151,6 @@ export function makeInputsDomain(ctx:ServiceCtx, domains:InputsDomains) {
       armIdleClose(running)
       throw error
     }
-    if(parallelRoot)ctx.hub.bumped(parallelRoot)
     const runtime=running.session?.workbenchRuntime
     if(runtime){
       if(inputMode(running)==='queue')return saved
@@ -177,8 +159,7 @@ export function makeInputsDomain(ctx:ServiceCtx, domains:InputsDomains) {
       const submittedTurn=running.turn?{...running.turn,mode:inputMode(running)}:undefined
       const deliveryFailed=(error:unknown)=>{
         settleRuntimeInput(running,saved,error??new Error('input_not_delivered'),submittedTurn)
-        if(parallelRoot){running.parallelInputFailed=true;settleAfterDecision(running)}
-        else armIdleClose(running)
+        armIdleClose(running)
       }
       try{
         if(canonicalProject(running.path)!==running.path||directoryIdentity(running.path)!==running.directoryIdentity)throw Error('invalid_path')
@@ -188,28 +169,11 @@ export function makeInputsDomain(ctx:ServiceCtx, domains:InputsDomains) {
         // 「投给 runtime 了」这件事本身就是新一轮开始的证据,回报去重键(reportOnce)
         // 靠它才不会因为快照从未被看见处于「忙碌」而永久锁死。
         running.turnSeq++
-        running.parallelInputFailed=false
-        // A native acknowledgement can append its user row after the reply.
-        if(parallelRoot)running.parallelInputStartSeq=store.steps(id).at(-1)?.seq??0
-        const root=store.plans.root(id),plan=store.plans.get(root),baton=running.ledgerRunId??running.identity
-        const stoppedLeg=plan?.state==='approved'?plan.legs.find(l=>l.runId===baton&&l.state==='stopped'):undefined
-        if(stoppedLeg){
-          if(isRelayContinue(text)||stoppedLeg.stopReason==='leg_asked')store.plans.resume(root,baton);else store.plans.cancel(root)
-        }else if(plan?.state==='approved'&&plan.legs.some(l=>l.runId===baton&&l.state==='completed')&&!plan.legs.some(l=>l.state==='running'||l.state==='stopped')){
-          // A new request to the retained, completed executor takes over the held plan.
-          store.plans.cancel(root)
-        }
         store.ledger.running(running.ledgerRunId??running.identity)
         // Replay acknowledgement may wait behind an autonomous native turn.
         // The HTTP receipt is already durable; never wait here or auto-resend.
         void runtime.submit(saved.id,text,material).then(
-          accepted=>{
-            const delivered=settleRuntimeInput(running,saved,undefined,submittedTurn,accepted,origin==='owner')
-            if(!delivered||!parallelRoot||state.runsByTask.get(id)!==running)return
-            const member=store.plans.candidateForTask(id),plan=store.plans.get(parallelRoot)
-            if(member&&!member.chosen&&member.runId===running.ledgerRunId&&plan?.state==='approved'
-              &&plan.legs.some(leg=>leg.position===member.position&&leg.state==='running'))settleAfterDecision(running)
-          },
+          accepted=>{settleRuntimeInput(running,saved,undefined,submittedTurn,accepted,origin==='owner')},
           deliveryFailed,
         ).catch(error=>ctx.log?.('WORKBENCH',`input follow-up failed: ${String(error)}`))
       }catch(error){deliveryFailed(error)}

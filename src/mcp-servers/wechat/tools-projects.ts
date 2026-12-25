@@ -114,7 +114,7 @@ export function registerProjectsActivityTool(server:McpServer,client:InternalApi
 export function registerMatterHandoffTool(server:McpServer,client:InternalApiClient):void {
   server.registerTool('matter_handoff',{
     title:'Hand this matter to another executor',
-    description:'【主人当前对话】主人说“让 Claude 接着做…”时，在同一件事和工作区接下一棒。matter是这件事编号，executor是执行者id，brief是下一棒要求。只有上一棒停稳才接；新执行者只收到记录本，不收到前一位的原始对话。不安排自动接力或并行。',
+    description:'【主人当前对话】主人说“让 Claude 接着做…”时，在同一件事和工作区接下一棒。matter是这件事编号，executor是执行者id，brief是下一棒要求。只有上一棒停稳才接；新执行者只收到记录本，不收到前一位的原始对话。',
     inputSchema:{matter:z.string().regex(/^[a-f0-9]{8}$/),executor:z.string().min(1),brief:z.string().trim().min(1).max(20_000)},
   },async args=>{
     try{return {content:[{type:'text',text:JSON.stringify(await client.request('POST','/v1/matter/relay',args))}]}}
@@ -150,7 +150,7 @@ export function registerMatterPlanTool(server:McpServer,client:InternalApiClient
   const {requestId:_requestId,legs,...inputSchema}=MatterPlanRequest.shape
   server.registerTool('matter_plan',{
     title:'交办一件事',
-    description:'【主人当前对话】主人在对话里把一件事交给执行者去做时用。一位执行者就填一棒，多位先后做就按顺序填几棒。主人只是在问问题、让 CC 自己答，或者是一次性的咨询 delegate 时，不用这个工具。project 只填项目名、项目编号或已登记路径（例如 project: relay-lab）；不填则用当前对话所在的已登记项目。不要编 projectId，不要填 requestId。传标题和 1–6 个按顺序排列的棒。单人棒用 {executor,brief}；各出一版用 {parallel:["codex","claude"],brief}，名单是 2–3 位不同执行者，共同要求只写一次。并行需要 Git 项目，各版自动独立，等主人选定后再接力。只有一棒时，主人没点名谁来做就不要填 executor，CC 用主人默认的执行者；点了名才填，填登记的 id（例如 codex、claude）。不要填 CC。多棒时每棒都要填 executor 或 parallel。isolation: worktree 可选，默认当前项目目录；base 可选，默认项目分支。target 保留兼容旧调用。先用同一张卡给主人确认谁、做什么、顺序；批准后一棒单人按普通交办开工和回报，不建拆法；多棒则第一棒开工，后面按记录本自动接力，失败或提问就停。接力时新执行者只收到记录本，不收到上一棒的原始对话。',
+    description:'【主人当前对话】主人在对话里把一件事交给执行者去做时用。一次只交给一位执行者；要换人接着做，等他做完后用 matter_handoff。主人只是在问问题、让 CC 自己答，或者是一次性的咨询 delegate 时，不用这个工具。project 只填项目名、项目编号或已登记路径（例如 project: relay-lab）；不填则用当前对话所在的已登记项目。不要编 projectId，不要填 requestId。传标题和 legs，legs 只填一项 {executor,brief}。主人没点名谁来做就不要填 executor，CC 用主人默认的执行者；点了名才填，填登记的 id（例如 codex、claude）。不要填 CC。isolation: worktree 可选，默认当前项目目录；base 可选，默认项目分支。target 保留兼容旧调用。先用一张卡给主人确认谁做、做什么；批准后按普通交办开工和回报。',
     inputSchema:{...inputSchema,legs:z.array(legs.element)},
   },async args=>{
     try{return {content:[{type:'text',text:JSON.stringify(await client.request('POST','/v1/matter/plan',args))}]}}

@@ -32,7 +32,6 @@ exports[`daemon shutdown order (snapshot) > stops every subsystem in the recorde
   "module wired/matter-activity",
   "module checkup/cancel-checkup",
   "module checkup/small-probe",
-  "module workbench/parallel-choice-dispatch",
   "module workbench/stop",
   "module account/stop",
   "module terminal/terminal-session-topic",

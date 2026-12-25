@@ -547,7 +547,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     terminals:opts.rosterTerminals??(()=>[]),
     seen:makeMatterSeen(db,opts.proposals?.desktop),
     executorName:id=>boot.registry.namesOf(id).name,
-    ...(opts.workbench?{workbench:opts.workbench,relay:opts.workbench.rosterRelay}:{}),
+    ...(opts.workbench?{workbench:opts.workbench}:{}),
   } : null
   const roster = rosterDeps ? makeRosterReader(rosterDeps) : null
   const desktop = opts.proposals?.desktop

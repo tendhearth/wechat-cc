@@ -1,7 +1,3 @@
-import {makeParallelDomain} from './service/parallel'
-import {makeRelayDomain} from './service/relay'
-import type {RelayTurnHook} from './service/relay-events'
-import {trackPreparation} from './service/state'
 import {makeLedgerDomain} from './service/ledger'
 import {makeShareDomain} from './service/share'
 import {makeWechatWorkbenchControl,type WechatMessageIdentity,type WechatWorkbenchReply} from './wechat-control'
@@ -193,10 +189,7 @@ export function makeWorkbenchService(opts: Options) {
   const untilDomain = makeUntilDomain(ctx, { view: viewDomain, resume: resumeAfterCheck }, opts.until)
 
   // ---- 4–5 层
-  // Like until's continuation, this callback runs only after construction and committed turns.
-  const afterRelayTurn:RelayTurnHook=(...args)=>trackPreparation(state,relayDomain.afterTurn(...args))
   const lifecycleDomain = makeLifecycleDomain(ctx, {
-    relay:afterRelayTurn,
     view: viewDomain,
     artifacts: artifactsDomain,
     notices: noticesDomain,
@@ -204,7 +197,6 @@ export function makeWorkbenchService(opts: Options) {
     until: untilDomain,
   })
   const inputsDomain = makeInputsDomain(ctx, {
-    resumeRelay:(...args)=>relayDomain.resume(...args),
     admission: admissionDomain,
     attachments: attachmentsDomain,
     view: viewDomain,
@@ -214,8 +206,6 @@ export function makeWorkbenchService(opts: Options) {
 
   // ---- 6 层:execute 在顶上,它要的都已建好
   const executeDomain = makeExecuteDomain(ctx, {
-    relay:afterRelayTurn,
-    resumeRelay:(...args)=>relayDomain.resume(...args),
     admission: admissionDomain,
     attachments: attachmentsDomain,
     quota: quotaDomain,
@@ -245,9 +235,7 @@ export function makeWorkbenchService(opts: Options) {
     quota: quotaDomain,
     scripts: scriptsDomain,
   })
-  const parallelDomain=makeParallelDomain(ctx,entryDomain)
-  const ledgerDomain=makeLedgerDomain(ctx,{execute:executeDomain,lifecycle:lifecycleDomain,admission:admissionDomain,entry:entryDomain,parallel:parallelDomain,view:viewDomain})
-  const relayDomain=makeRelayDomain(ctx,{admission:admissionDomain,ledger:ledgerDomain,parallel:parallelDomain,lifecycle:lifecycleDomain})
+  const ledgerDomain=makeLedgerDomain(ctx,{execute:executeDomain,lifecycle:lifecycleDomain,admission:admissionDomain,entry:entryDomain,view:viewDomain})
   const quotaHandoffDomain = makeQuotaHandoffDomain(ctx, { execute: executeDomain, quota: quotaDomain })
   const review = makeReviewDomain(ctx, {
     scripts: scriptsDomain,
@@ -265,9 +253,7 @@ export function makeWorkbenchService(opts: Options) {
 
   // 开机对账:全部建好之后再做(顺序同改造前)
   store.recover()
-  store.plans.recover()
   store.liveInputs.recover()
-  parallelDomain.recoverReports()
   quarantineRestartContinuations(ctx)
   lifecycleDomain.adoptWriters()
   scriptsDomain.recover()
@@ -275,7 +261,6 @@ export function makeWorkbenchService(opts: Options) {
   quotaResumeDomain.recover()
   // 构造完成后才开续接，仍经过原生会话准入、网络门和文件夹写者租约。
   queueMicrotask(()=>recoverRestartContinuations(ctx,executeDomain))
-  relayDomain.recoverChoices()
   unsubscribes.add(opts.registry.onRegister(()=>recoverRestartContinuations(ctx,executeDomain)))
 
   function ensureAccepting() {
@@ -285,9 +270,7 @@ export function makeWorkbenchService(opts: Options) {
 
   const service={
     ...ledgerDomain,
-    retryPendingChoices:relayDomain.retryPendingChoices,
     waitingOpinion: (id: string) => opts.askOpinion?.get(id),
-    rosterRelay:relayDomain.rosterRelay,
     rosterRead:viewDomain.rosterRead,
     connectionsRead:viewDomain.connectionsRead,
     ...makeShareDomain(ctx,{view:viewDomain}),
@@ -333,7 +316,7 @@ export function makeWorkbenchService(opts: Options) {
     discardAttachmentUpload:attachmentsDomain.discardAttachmentUpload,takeChatImages:attachmentsDomain.takeChatImages,
     readAttachment:attachmentsDomain.readAttachment,
     discardAttachment:attachmentsDomain.discardAttachment,
-    setArchived:(id:string,archived:boolean)=>{const view=lifecycleDomain.setArchived(id,archived);if(archived&&!store.plans.candidateForTask(id))worktreeDomain.tidyOnArchive(id);return view},
+    setArchived:(id:string,archived:boolean)=>{const view=lifecycleDomain.setArchived(id,archived);if(archived)worktreeDomain.tidyOnArchive(id);return view},
     confirmWriterExited:lifecycleDomain.confirmWriterExited,
     cancel:lifecycleDomain.cancel,
     suspendForNetwork:lifecycleDomain.suspendForNetwork,
@@ -353,10 +336,7 @@ export function makeWorkbenchService(opts: Options) {
     returnReviewFiles:review.returnReviewFiles,
     revertReviewFile:review.revertReviewFile,
     revertReviewHunk:review.revertReviewHunk,
-    worktreeAction:(id:string,action:Parameters<typeof worktreeDomain.worktreeAction>[1],record?:Parameters<typeof parallelDomain.choose>[3])=>action==='merge'
-      ? parallelDomain.choose(id,sha=>worktreeDomain.merge(id,sha),relayDomain.afterChoice,record)
-      : worktreeDomain.worktreeAction(id,action),
-    parallelChoiceTask:parallelDomain.choiceTask,
+    worktreeAction:worktreeDomain.worktreeAction,
     pruneCheckpointRefs:checkpointRetention.pruneRefs,
     scriptAction:scriptsDomain.scriptAction,
     approveScripts:scriptsDomain.approveScripts,

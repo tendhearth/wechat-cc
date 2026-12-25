@@ -42,7 +42,6 @@ it('精确身份、唯一活跃参与、单参与者启用记录本，不写计�
   expect(f.ledger.enabled(f.target.id)).toBe(true)
   expect(()=>f.p.attach(f.sid,f.target.id,'owner')).toThrow('terminal_already_attached')
   expect(()=>f.p.attach(f.sid,f.other.id,'owner')).toThrow('terminal_already_attached')
-  expect(f.db.query('SELECT 1 FROM matter_plans').all()).toHaveLength(0)
   expect(f.matters.findBySurface('cli',f.sid)?.id).toBe(f.source.id)
   expect(p.runId.length>0).toBe(true)
 })
@@ -78,14 +77,13 @@ it.each(['detach','end','archive','prune','binding','restart'] as const)('%s 后
     expect(()=>f.p.bound(key)).toThrow()
   }
 })
-it('远端、结束、stale、归档目标、自动接力都拒绝',()=>{
-  for(const kind of ['remote','ended','stale','archive','relay']){
+it('远端、结束、stale、归档目标都拒绝',()=>{
+  for(const kind of ['remote','ended','stale','archive']){
     const f=setup()
     if(kind==='remote')f.db.query("UPDATE cli_sessions SET origin_agent='remote' WHERE session_id=?").run(f.sid)
     if(kind==='ended')f.matters.setLifecycle(f.source.id,'done')
     if(kind==='stale')f.db.query('UPDATE cli_sessions SET last_event_at=? WHERE session_id=?').run(Date.now()-31*60_000,f.sid)
     if(kind==='archive')f.matters.setLifecycle(f.target.id,'archived')
-    if(kind==='relay')f.db.query("INSERT INTO matter_plans(matter_id,state,approved_at,created_at) VALUES(?,'approved',?,?)").run(f.target.id,Date.now(),Date.now())
     expect(()=>f.p.attach(f.sid,f.target.id,'owner')).toThrow()
   }
 })
@@ -228,8 +226,7 @@ it.each(['detach','session_end','archive','prune','binding','restart'] as const)
     const response=await fetch(`http://127.0.0.1:${api.port()}/v1/matter/notes`,{headers:{Authorization:`Bearer ${token}`}})
     expect(response.status).toBe(401)
     expect(lines.some(line=>line.includes(token))).toBe(false)
-    expect(f.db.query('SELECT 1 FROM matter_plans').all()).toHaveLength(0)
-  }finally{await api.stop();removeTempDir(root)}
+    }finally{await api.stop();removeTempDir(root)}
 })
 
 it('启动清空旧凭据，说明沿 hook 的路径解析且不暴露令牌',async()=>{
@@ -260,7 +257,6 @@ it('短码歧义拒绝列候选；确认卡用真实目录和事名且绑定完�
   expect(()=>resolveTerminalParticipation(f.db,'attach',{code:'abcdef',matter:f.target.id},'owner')).toThrow('短码有歧义')
   expect(()=>resolveTerminalParticipation(f.db,'attach',{code:'abcdef',matter:f.target.id},'owner')).toThrow('/tmp/second')
   expect(()=>resolveTerminalParticipation(f.db,'attach',{sessionId:f.sid,matter:f.target.id},'stranger')).toThrow('terminal_target_unavailable')
-  expect(f.db.query('SELECT 1 FROM matter_plans').all()).toHaveLength(0)
 })
 it('确认后的短码请求只执行卡上完整身份；响应白名单不带令牌',async()=>{
   const {resolveTerminalParticipation}=await import('./participation-input')
@@ -280,5 +276,4 @@ it('确认后的短码请求只执行卡上完整身份；响应白名单不带�
   await prepareChatApprovalPrompt('Codex','mcp__wechat__terminal_detach',detach,'req2',{resolveTerminalParticipation:resolve},'owner')
   approvals.approve('turn','mcp__wechat__terminal_detach',detach)
   expect((await routes['POST /v1/cli/detach']!(new URLSearchParams(),{matter:f.target.id},owner)).status).toBe(200)
-  expect(f.db.query('SELECT 1 FROM matter_plans').all()).toHaveLength(0)
 })

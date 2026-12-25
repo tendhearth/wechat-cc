@@ -22,7 +22,6 @@ export interface RosterReaderDeps {
   }
   terminals: (options?: { includeEnded?: boolean }) => CliSessionView[]
   seen: MatterSeen
-  relay?: (matterId: string) => { index: number; total: number; currentAgent: string } | null
   executorName?: (id: string) => string
   now?: () => number
 }
@@ -92,8 +91,6 @@ export function gatherRoster(deps: RosterReaderDeps, scope: 'operator' | 'device
       } catch { tasks.delete(id) } // 刚被清掉:这件事按 matter 自己判,其余照常。
     }
   }
-  const relays = new Map<string,NonNullable<ReturnType<NonNullable<RosterReaderDeps['relay']>>>>()
-  for (const m of matters) { const relay = deps.relay?.(m.id); if (relay) relays.set(m.id,relay) }
   // 挂在被筛掉 / 归档的事下的会话也不单列;那件事查不到(被删了)⇒ 当没挂的会话列。
   const liveSessions = sessions.filter(t => !t.matter_id || shown.has(t.matter_id) || !byId.has(t.matter_id))
   const terminals = liveSessions.map(t => ({session_id:t.session_id,code:t.code,source:t.source,status:t.status,
@@ -101,7 +98,7 @@ export function gatherRoster(deps: RosterReaderDeps, scope: 'operator' | 'device
       ...(t.matter_id?{matter_id:t.matter_id}:{}),pending:t.pending?{since:t.pending.since}:null,
       ...(deps.executorName ? {displayName:deps.executorName(t.source)} : {})}))
   return {
-    input: {matters,tasks,pending,relays,terminals},
+    input: {matters,tasks,pending,terminals},
     matters: new Map(kept.map(m => [m.id, m])),
     sessions: new Map(liveSessions.map(t => [t.session_id, t])),
     permissions,
