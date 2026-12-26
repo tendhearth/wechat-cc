@@ -1,6 +1,8 @@
 import {askingPlace,routePlaces,routeRoster,rosterItem} from './roster-fixture'
 import { join } from 'node:path'
-import { test, expect, clickNav, WORKBENCH_ROUTES } from './fixtures'
+import { test, expect, clickNav, WORKBENCH_ROUTES, useOldMemoryPage } from './fixtures'
+
+test.beforeEach(useOldMemoryPage)
 
 const site = { id:'site-store-id', name:'作品集', path:'/demo/site', providerId:'claude' }
 const notes = { id:'notes-store-id', name:'访谈笔记', path:'/demo/notes', providerId:'codex' }

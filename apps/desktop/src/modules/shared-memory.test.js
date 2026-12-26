@@ -17,13 +17,19 @@ function setup(over = {}) {
 beforeEach(() => localStorage.clear())
 
 describe('记忆页换新旧', () => {
-  it('缺省是原来的页面,那个包一个字节都不加载', () => {
+  it('缺省是新的;选了原来的页面 ⇒ 记住,那个包一个字节都不加载', async () => {
     const s = setup()
-    expect(s.memory.open()).toBe(false)
-    expect(s.host.hidden).toBe(true)
-    expect(s.load).not.toHaveBeenCalled()
+    expect(s.memory.open()).toBe(true); await flush()
+    expect(s.host.hidden).toBe(false)
+    expect(s.mountMemory).toHaveBeenCalledTimes(1)
+    s.page.source.openOldPage()
+    const next = setup()
+    expect(next.memory.open()).toBe(false)
+    expect(next.host.hidden).toBe(true)
+    expect(next.load).not.toHaveBeenCalled()
   })
-  it('试新的 ⇒ 记住;下次直接是新的,再开一次是重读不是重装', async () => {
+  it('回到新的 ⇒ 记住;再开一次是重读不是重装', async () => {
+    localStorage.setItem('cc.memoryPage', 'old')
     const s = setup()
     s.memory.open(); s.tryNew.click(); await flush()
     expect(s.pane.dataset.memoryPage).toBe('new')

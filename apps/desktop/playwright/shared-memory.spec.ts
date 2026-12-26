@@ -48,7 +48,7 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: join(out, `shared-memory-${name}.png`) })
 }
 
-test('试新的记忆页:分两栏、查找、改成对的、忘掉、撤销、恢复,再回原来的页面', async ({ page, shim, shimUrl }) => {
+test('记忆页:分两栏、查找、改成对的、忘掉、撤销、恢复,再回原来的页面', async ({ page, shim, shimUrl }) => {
   const errors: string[] = []
   page.on('pageerror', e => errors.push(String(e)))
   page.on('console', m => { if (m.type() === 'error' && /Content Security Policy|shared memory page failed/.test(m.text())) errors.push(m.text()) })
@@ -57,10 +57,7 @@ test('试新的记忆页:分两栏、查找、改成对的、忘掉、撤销、�
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(shimUrl)
   await clickNav(page, 'memory')
-  // 缺省还是原来的页面
-  await expect(page.locator('#memory-facts')).toBeVisible()
-  await shot(page, 'old')
-  await page.locator('#memory-try-new').click()
+  // 缺省就是新的
   await expect(page.getByTestId('memory-item-aa01')).toBeVisible()
   await expect(page.locator('#memory-facts')).toBeHidden()
   await shot(page, 'new')
@@ -114,20 +111,22 @@ test('试新的记忆页:分两栏、查找、改成对的、忘掉、撤销、�
   await expect(page.getByTestId('memory-portrait-note')).toBeVisible()
   await shot(page, 'folds')
 
-  // 选过就记住;重开直接是新的
-  await page.reload()
-  await clickNav(page, 'memory')
-  await expect(page.getByTestId('memory-item-aa01')).toBeVisible()
   await page.getByTestId('memory-old-page').click()
   await expect(page.locator('#memory-facts')).toBeVisible()
   await expect(page.locator('#memory-shared')).toBeHidden()
+  await shot(page, 'old')
+  // 选了原来的页面就记住;重开还是它,也能再回来
+  await page.reload()
+  await clickNav(page, 'memory')
+  await expect(page.locator('#memory-facts')).toBeVisible()
+  await page.locator('#memory-try-new').click()
+  await expect(page.getByTestId('memory-item-aa01')).toBeVisible()
   expect(errors).toEqual([])
 })
 
 test('窄窗口和手机一样在原地展开', async ({ page, shim, shimUrl }) => {
   await shim.invoke('demo.seed', {})
   await backend(page)
-  await page.addInitScript(() => localStorage.setItem('cc.memoryPage', 'new'))
   await page.setViewportSize({ width: 900, height: 800 })
   await page.goto(shimUrl)
   await clickNav(page, 'memory')

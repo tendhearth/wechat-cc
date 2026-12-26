@@ -4,7 +4,8 @@
  * 新的记忆页:画面和手机 App 是同一份(apps/app/src/desktop/shared-ui.tsx 打成 ../generated/shared-ui.js),这里只负责
  * 取数、换页和记住选了哪个。设计稿 docs/superpowers/specs/2026-12-25-one-interface-memory-first-design.md。
  *
- * 缺省是原来的页面;选了新的就记在这台电脑上。那个包约 480 KB,只在打开新页时加载。
+ * 缺省是新的(主人 2026-12-26 看过说更好);话题、原始文件和更新画像还在原来的页面,选了那页就记在这台电脑上。
+ * 那个包约 480 KB,只在打开新页时加载。
  */
 import { V1, v1 } from '../daemon-client.js'
 
@@ -38,7 +39,7 @@ export function memorySource({ call, callApi, openOldPage }) {
 
 /** @returns {boolean} */
 function prefersNew() {
-  try { return localStorage.getItem(PAGE_KEY) === 'new' } catch { return false }
+  try { return localStorage.getItem(PAGE_KEY) !== 'old' } catch { return true }
 }
 
 /**

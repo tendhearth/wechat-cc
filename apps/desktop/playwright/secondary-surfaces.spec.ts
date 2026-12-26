@@ -1,4 +1,4 @@
-import { test, expect, clickNav, clickRevealed } from './fixtures'
+import { test, expect, clickNav, clickRevealed, useOldMemoryPage } from './fixtures'
 import { secondaryFixtures, owner } from './secondary-fixtures'
 
 test('plugins present readable names, complete descriptions and separate diagnostics from main content', async ({ page, shimUrl, shim }) => {
@@ -20,6 +20,8 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { REPORTS } from './reports'
+
+test.beforeEach(useOldMemoryPage)
 const shots = process.env.WECHAT_CC_SECONDARY_SHOTS
 async function shot(page: Page, name: string) {
   if (!shots) return

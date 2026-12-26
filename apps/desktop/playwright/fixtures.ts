@@ -84,6 +84,11 @@ export const test = base.extend<ShimFixtures, WorkerShimFixtures>({
 export { expect }
 
 /** 页头在所有宽度保持可达；偶尔去的页面先展开更多。 */
+/** 这几条测的是原来的记忆页(话题、原始文件、更新画像还住在那里);缺省的新页归 shared-memory.spec.ts。 */
+export async function useOldMemoryPage({ page }: { page: import('@playwright/test').Page }): Promise<void> {
+  await page.addInitScript(() => localStorage.setItem('cc.memoryPage', 'old'))
+}
+
 export async function clickNav(page: import('@playwright/test').Page, pane: string): Promise<void> {
   if(pane==='workbench'){await page.locator('#topbar-search').click();return}
   const target=page.locator(`#dash-global-rail button[data-pane="${pane}"]`)
