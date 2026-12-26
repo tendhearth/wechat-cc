@@ -32,7 +32,9 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
   }
   const visibility=new MutationObserver(syncPanel);visibility.observe(panel,{attributes:true,attributeFilter:['hidden']})
   narrow.addEventListener('change',syncPanel)
-  const close = () => { const id=selected; pendingOpen=null; all = false; selected = ''; matterTarget=0; ticket++; panel.hidden = true; root.classList.remove('has-topic'); syncPanel(); drawRow(); const target=id?row.querySelector(`[data-topic-id="${CSS.escape(id)}"]`):returnFocus; if(target instanceof HTMLElement)target.focus() }
+  /** 「管理话题」里选了还没提交的(哪个下拉 → 选了谁):面板随时会因为新动静重画,选好的不能丢。换话题、收起、改成了就清。 @type {Map<string,{id:string,title:string}>} */
+  const picks = new Map()
+  const close = () => { const id=selected; picks.clear(); pendingOpen=null; all = false; selected = ''; matterTarget=0; ticket++; panel.hidden = true; root.classList.remove('has-topic'); syncPanel(); drawRow(); const target=id?row.querySelector(`[data-topic-id="${CSS.escape(id)}"]`):returnFocus; if(target instanceof HTMLElement)target.focus() }
   const button = (/** @type {string} */ label, /** @type {()=>unknown} */ action) => {
     const el = document.createElement('button'); el.type = 'button'; el.textContent = label; el.dataset.topicFocusKey=label; el.onclick = action; return el
   }
@@ -111,7 +113,7 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
     if(stale||editing)return
     const id=selected
     editing=true
-    try { await v1(call,V1.topics[action],{body}); if(!alive||selected!==id)return;if(action==='delete'||action==='merge')close();await refresh() }
+    try { await v1(call,V1.topics[action],{body}); if(!alive||selected!==id)return;picks.clear();if(action==='delete'||action==='merge')close();await refresh() }
     catch(error) { if(alive&&selected===id){const why=Object.keys(WHY).find(k=>String(error).includes(k));for(const old of panel.querySelectorAll('p[role="status"]'))old.remove();const note=document.createElement('p');note.role='status';note.textContent=(why&&WHY[why])||'结果待核对，请刷新查看。';panel.append(note)} }
     finally {editing=false}
   }
@@ -120,7 +122,7 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
     const name=document.createElement('input');name.value=detail.topic.title;name.maxLength=120;name.ariaLabel='话题名称'
     controls.append(name,button('改名',()=>{if(!name.value.trim()){name.focus();return};void editTopic('rename',{id:selected,title:name.value.trim()})}))
     const others=otherTopics()
-    const target=topicPicker('并到哪个话题',others)
+    const target=topicPicker('并到哪个话题',others,'merge')
     controls.append(target,button('并到…',()=>{if(target.value)void editTopic('merge',{id:selected,into:target.value})}))
     const merges=Array.isArray(detail.merges)?detail.merges:[]
     if(merges.length){
@@ -133,7 +135,7 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
       const box=document.createElement('section'),head=document.createElement('h3');head.textContent='文件夹';box.append(head)
       for(const f of folders){
         const line=manageRow(folderLabel(f,folders));line.dataset.topicFolder=f.root;line.title=f.root
-        const to=topicPicker('挪到哪个话题',others)
+        const to=topicPicker('挪到哪个话题',others,`folder:${f.root}`)
         line.append(to,button('挪过去',()=>{if(to.value)void editTopic('moveFolder',{id:selected,root:f.root,to:to.value})}));box.append(line)
       }
       controls.append(box)
@@ -151,10 +153,16 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
     return f.root.split(/[\\/]/).filter(Boolean).slice(-2).join('/')||f.name
   }
   /** 别的话题的下拉(并到… / 挪到…共用):第一项是空的「选择话题」。 */
-  function topicPicker(/** @type {string} */ aria, /** @type {Promise<Array<{id:string,title:string}>|null>} */ others) {
+  function topicPicker(/** @type {string} */ aria, /** @type {Promise<Array<{id:string,title:string}>|null>} */ others, /** @type {string} */ key) {
     const target=document.createElement('select');target.ariaLabel=aria
-    const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='选择话题';target.append(placeholder)
-    void others.then(list=>{if(!list||!target.isConnected)return;for(const t of list){const option=document.createElement('option');option.value=t.id;option.textContent=t.title;target.append(option)}},()=>{target.disabled=true})
+    const fill=(/** @type {Array<{id:string,title:string}>} */ list)=>{
+      const picked=picks.get(key)?.id??''
+      target.replaceChildren(...[{id:'',title:'选择话题'},...list].map(t=>{const option=document.createElement('option');option.value=t.id;option.textContent=t.title;return option}))
+      if(list.some(t=>t.id===picked))target.value=picked;else picks.delete(key)
+    }
+    const held=picks.get(key);fill(held?[held]:[]) // 列表还没读回来,先把选好的那个放回去
+    target.addEventListener('change',()=>{const option=target.selectedOptions[0];if(option?.value)picks.set(key,{id:option.value,title:option.textContent??''});else picks.delete(key)})
+    void others.then(list=>{if(list&&target.isConnected)fill(list)},()=>{target.disabled=true})
     return target
   }
   /** 别的话题(全部翻完),一份给这次画出来的所有下拉;画完前换了话题 ⇒ null。 */
@@ -183,6 +191,7 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
     const expanded=new Set([...panel.querySelectorAll('details[data-entry-id][open]')].map(el=>el.getAttribute('data-entry-id')))
     // 同一个话题重画时「管理话题」开着就还开着(连着拆两条、挪两个文件夹不用每次再点开)
     const manageOpen=panel.dataset.topicFor===selected&&!!panel.querySelector('details[data-topic-manage][open]')
+    if(panel.dataset.topicFor!==selected)picks.clear()
     panel.dataset.topicFor=selected
     const restore=()=>{panel.scrollTop=top;if(previous){const target=focusKey?panel.querySelector(`[data-topic-focus-key="${CSS.escape(focusKey)}"]`):panel;(target instanceof HTMLElement?target:panel).focus({preventScroll:true})}}
     panel.replaceChildren(button('收起', close))
