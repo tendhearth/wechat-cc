@@ -24,8 +24,9 @@ let page
 async function mount(src) {
   const el = document.createElement('div'); document.body.append(el)
   page = mountMemory(el, src)
-  await settle()
   const byId = id => el.shadowRoot.querySelector(`[data-testid="${id}"]`)
+  // 第一次画最慢(CI 忙时 30 毫秒不够,12-26 红在这里):等到真的画出来,不等固定时间
+  await vi.waitFor(() => expect(byId('memory-facts') ?? byId('memory-retry')).not.toBeNull(), { timeout: 4000 })
   return { byId, click: async id => { byId(id).click(); await settle() } }
 }
 afterEach(() => { page?.unmount(); document.body.innerHTML = '' })

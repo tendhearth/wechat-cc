@@ -45,6 +45,13 @@ export function codexModelCatalog(raw: unknown, config: unknown): AgentModelCata
     return {id:id(value.model), displayName:field(value.displayName,500), ...(value.description !== undefined ? {description:field(value.description,4000)} : {}), reasoningEfforts:[...new Set(efforts.map(effort => id(effort.reasoningEffort)))], defaultReasoningEffort:id(value.defaultReasoningEffort), ...(modalities !== undefined ? {inputModalities:[...new Set(modalities as string[])]} : {})}
   })
   const defaultModel = config.model == null ? values.find(value => value.isDefault)?.model : config.model
+  // Codex 指到自定义网关时,model/list 报的仍是它自带的 OpenAI 型号。配置里的模型不在其中 ⇒ 那边不是 OpenAI 的货架,
+  // 照列就是让人选用不了的:只列配置里这个(2026-12-26,主脑的 Codex 走自建网关、列出 12 个 GPT)。
+  const provider = config.model_provider
+  if (provider != null && provider !== 'openai' && defaultModel != null && !models.some(model => model.id === defaultModel)) {
+    const only = id(defaultModel)
+    return {source:'native',models:[{id:only,displayName:only,reasoningEfforts:[]}],defaultModel:only}
+  }
   return {source:'native',models:unique(models),...(defaultModel == null ? {} : {defaultModel:id(defaultModel)})}
 }
 export type CatalogRequest = (method: string, params: Record<string, unknown>) => Promise<Record<string, any>>
