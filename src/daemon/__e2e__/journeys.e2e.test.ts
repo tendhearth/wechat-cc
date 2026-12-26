@@ -247,16 +247,12 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
     } finally { await guest.close() }
   }, 120_000)
 
-  it('记忆页删一句 ⇒ 磁盘上的记忆里没了它,别的还在', async () => {
+  it('记忆页点「忘掉这条」 ⇒ 磁盘上的记忆里没了它,别的还在', async () => {
     const memory = () => readFileSync(join(d.stateDir, 'memory', d.owner, 'memory.md'), 'utf8')
     expect(memory()).toContain(FORGET)
     await nav('memory')
-    await desk.page.locator('#memory-facts-edit:not([disabled])').click()
-    await desk.page.locator('#memory-line-editor .memory-line').first().waitFor()
-    const row = await desk.page.locator('#memory-line-editor .memory-line-input').evaluateAll((els, want) => els.findIndex(el => (el as HTMLInputElement).value === want), FORGET)
-    expect(row).toBeGreaterThanOrEqual(0)
-    await desk.page.locator('#memory-line-editor .memory-line').nth(row).locator('.memory-line-remove').click()
-    await desk.page.locator('#memory-save-btn').click()
+    await desk.page.locator('[data-testid^="memory-item-"]', { hasText: FORGET }).click()
+    await desk.page.getByTestId('memory-forget').click()
     await expect.poll(memory, { timeout: 15_000 }).not.toContain(FORGET)
     expect(memory()).toContain(KEEP)
   }, 60_000)
@@ -309,8 +305,8 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
     desk = await openDesktop(stateDir)
     await desktopShows('#converse-root', '手机这句我收到了。')
     await nav('memory')
-    await desktopShows('#memory-facts-records', KEEP)
-    expect(await desk.page.locator('#memory-facts-records').innerText()).not.toContain(FORGET)
+    await desk.page.locator('[data-testid^="memory-item-"]', { hasText: KEEP }).waitFor()
+    expect(await desk.page.locator('[data-testid^="memory-item-"]', { hasText: FORGET }).count()).toBe(0)
 
     d.sendText(d.owner, '重启以后的一句')
     await wechatGets('重启以后我还在。')
