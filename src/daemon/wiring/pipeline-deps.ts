@@ -1,7 +1,8 @@
 import { makeLabsSettings } from '../../adapters/store/labs-settings'
 import { makeProjectTopicResolver } from '../../features/terminal'
 import { makeRecapSettings } from '../../adapters/store/recap-settings'
-import { makeSessionRecaps, type SessionRecaps, makePlacesReader, makeRosterReader, placeKey, type RosterReaderDeps } from '../../features/roster'
+import { makeSessionRecaps, type SessionRecaps, makePlacesReader, makeRosterReader, placeKey, whereDiscussed, type RosterReaderDeps } from '../../features/roster'
+import { hostname } from 'node:os'
 import { makeFirstTerminalMessageReader } from '../../adapters/store/terminal-steps'
 import { makePlacesStore } from '../../adapters/store/places-store'
 import { makePlaceMerges } from '../../adapters/store/place-merges'
@@ -578,6 +579,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
   // 话题 T2:每一轮按话题调记忆,只在主人自己的对话里(微信入站在 mw-recall,App 那一轮在 wire-converse)。
   const topicSeen=makeMatterSeen(db,opts.proposals?.desktop),topicExecutorName=(id:string)=>boot.registry.namesOf(id).name
   const topicRecall = makeTopicRecall({
+    where: (chatId, topic) => whereDiscussed(db, chatId, hostname(), topic),
     places: places ?? undefined,
     activity: chatId => projectActivities(db, chatId, topicSeen, undefined, opts.workbench?.projectActivity, topicExecutorName),
     onAdopt: (chatId, requestId, r, messageIds) => makeTopicBubbles(db).adopt(chatId, requestId, 'recall', r.topicIds.map(id => ({ id, entryIds: r.entryIds, messageIds }))),
