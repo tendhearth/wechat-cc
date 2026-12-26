@@ -1,115 +1,66 @@
 /**
- * subscription-usage — 订阅类执行者(Claude Code / Codex)的**真实**额度窗口。
- *
- * 2026-09-16 之前 provider-quota.ts 只能从失败文本里"认出"额度耗尽;主人指出这是可以
- * 直接读到的,当天真机验证:
- *   - Codex:`codex app-server` 的 JSON-RPC `account/rateLimits/read`(不用碰 OAuth token)
- *     → primary / secondary 窗口的 usedPercent / windowDurationMins / resetsAt,以及 planType。
- *   - Claude:Claude Code 自己登录的 OAuth 凭据(macOS Keychain `Claude Code-credentials`,
- *     否则 `~/.claude/.credentials.json`)→ `GET https://api.anthropic.com/api/oauth/usage`
- *     (`anthropic-beta: oauth-2025-04-20`)→ five_hour / seven_day 的 utilization / resets_at。
- * 两条都不是厂商对第三方承诺稳定的公开 API:解析全部宽松、失败一律 null,绝不把凭据写进
- * 日志或错误信息。本文件只做解析、凭据读取与带 TTL 的缓存;I/O 全部注入。
+ * 订阅账号的额度读数(纯函数)。主人 2026-12-25 定:**CC 不向任何供应商查额度**(查得勤可能触发风控),唯一来源是本机
+ * AI Meter 写的 state.json。读数**只用来在「CC 的连接」里显示**:不拦活、不换执行者、不标「用完」(那只看真回合的失败)。
  */
-export type UsageProviderId = 'claude' | 'codex'
-export interface UsageWindow { name: string; usedPercent: number; resetsAt: number | null; durationMins: number | null }
-export interface UsageSnapshot { providerId: UsageProviderId; plan: string | null; windows: UsageWindow[]; exhausted: boolean; fetchedAt: number }
+import { createHash } from 'node:crypto'
+import { executorNames } from './provider-display-names'
+import type { QuotaReadingT as QuotaReading } from '@wechat-cc/protocol'
+
+const PROVIDERS = ['claude', 'codex', 'gemini']
+/** 整个账号共用的窗口;别的只管某个模型。 */
+const ACCOUNT_WINDOW_MS: Readonly<Record<string, number>> = { five_hour: 5 * 3_600_000, seven_day: 7 * 86_400_000 }
+/** 时钟快太多的读数会一直压着新的,不收;两周没有新读数的账号不再列。 */
+const inTime = (at: number, now: number) => at <= now + 5 * 60_000 && at > now - 14 * 86_400_000
 
 const num = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) ? v : null
-const obj = (v: unknown): Record<string, unknown> | null => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null
-const windowName = (mins: number | null): string => mins === null ? 'window' : mins <= 300 ? '5h' : mins >= 10080 ? 'weekly' : `${Math.round(mins / 60)}h`
-/** Codex 的 resetsAt 是 unix 秒;Claude 的 resets_at 是 ISO 字符串。都转成毫秒。 */
-const epochMs = (v: unknown): number | null => {
-  if (typeof v === 'number' && Number.isFinite(v)) return v < 1e12 ? v * 1000 : v
-  if (typeof v === 'string') { const t = Date.parse(v); return Number.isFinite(t) ? t : null }
-  return null
-}
-const exhaustedBy = (windows: UsageWindow[], now: number): boolean => windows.some(w => w.usedPercent >= 100 && (w.resetsAt === null || w.resetsAt > now))
+const list = (v: unknown): Record<string, unknown>[] => Array.isArray(v) ? v.slice(0, 16).filter(x => x && typeof x === 'object') : []
+/** 短名字;像邮箱或路径的不要。 */
+const label = (v: unknown, max: number): string | null => typeof v === 'string' && !/[@/\\~]/.test(v) ? v.replace(/\p{C}/gu, ' ').trim().slice(0, max) || null : null
 
-/** `account/rateLimits/read` 的 result → 快照。只看顶层 limit(细分模型的 rateLimitsByLimitId 先不展示)。 */
-export function parseCodexRateLimits(result: unknown, now: number): UsageSnapshot {
-  const limits = obj(obj(result)?.rateLimits)
-  const windows: UsageWindow[] = []
-  for (const key of ['primary', 'secondary'] as const) {
-    const w = obj(limits?.[key]); if (!w) continue
-    const used = num(w.usedPercent); if (used === null) continue
-    const mins = num(w.windowDurationMins)
-    windows.push({ name: windowName(mins), usedPercent: used, resetsAt: epochMs(w.resetsAt), durationMins: mins })
+/**
+ * state.json(version 1)→ 几个账号的读数;版本不认识 ⇒ 空,一条坏的不连累别的。只挑下面写出来的几样,邮箱、目录、花费一概不取。
+ * `id` 是哈希,同一个账号在每台电脑上一样,才能合并;没有邮箱的账号编号是目录(每台都一样)⇒ 掺进电脑名。
+ */
+export function reduceAimeterState(raw: unknown, now: number, machine: string): QuotaReading[] {
+  const root = raw as { version?: unknown; providers?: unknown } | null
+  if (root?.version !== 1) return []
+  return list(root.providers).flatMap(p => typeof p.id !== 'string' || !PROVIDERS.includes(p.id) ? [] : list(p.accounts).flatMap((a): QuotaReading[] => {
+    const readingAt = num(a.readingAt)
+    if (typeof a.id !== 'string' || readingAt === null || !inTime(readingAt, now)) return []
+    // rolled:已经重置、还没有新读数(AI Meter 记成 0%)⇒ usedPct null。Gemini 过期的窗口只在 pending 里留个名字,同样处理。
+    const windows = [...list(a.windows), ...(Array.isArray(a.pending) ? a.pending : []).filter(id => Object.hasOwn(ACCOUNT_WINDOW_MS, String(id))).map(id => ({ id, usedPct: 0, rolled: true, windowMs: ACCOUNT_WINDOW_MS[id] }))]
+      .flatMap((w: Record<string, unknown>): QuotaReading['windows'] => {
+        const used = num(w.usedPct)
+        if (typeof w.id !== 'string' || !/^[a-z0-9_]{1,40}$/.test(w.id) || used === null) return []
+        return [{ id: w.id, label: label(w.label, 24) ?? '', usedPct: w.rolled === true ? null : Math.min(100, Math.max(0, used)), resetAt: w.rolled === true ? null : num(w.resetAt), windowMs: num(w.windowMs) }]
+      }).slice(0, 10)
+    const id = createHash('sha256').update(`cc-quota\0${a.id.toLowerCase()}\0${a.email ? '' : machine}`).digest('hex').slice(0, 16)
+    return windows.length ? [{ id, provider: p.id as string, label: label(a.label, 40), active: a.active === true, readingAt, stale: a.stale === true, windows }] : []
+  }))
+}
+
+/** 额度属于账号,不属于电脑:同一个账号读数新的赢(一样新 ⇒ 后来的赢)。 */
+export function mergeReadings(current: readonly QuotaReading[], incoming: readonly QuotaReading[], now: number): QuotaReading[] {
+  const byId = new Map<string, QuotaReading>()
+  for (const r of [...current, ...incoming]) {
+    if (PROVIDERS.includes(r.provider) && inTime(r.readingAt, now) && r.readingAt >= (byId.get(r.id)?.readingAt ?? 0)) byId.set(r.id, { ...r, label: label(r.label, 40) })
   }
-  const plan = typeof limits?.planType === 'string' ? limits.planType : null
-  return { providerId: 'codex', plan, windows, exhausted: exhaustedBy(windows, now), fetchedAt: now }
+  return [...byId.values()].sort((a, b) => PROVIDERS.indexOf(a.provider) - PROVIDERS.indexOf(b.provider) || Number(b.active) - Number(a.active) || b.readingAt - a.readingAt).slice(0, 32)
 }
 
-/** `/api/oauth/usage` 的 body → 快照。只认 five_hour / seven_day;其余键(实验、null)忽略。 */
-export function parseClaudeUsage(body: unknown, now: number, plan: string | null): UsageSnapshot {
-  const b = obj(body)
-  const windows: UsageWindow[] = []
-  for (const [key, name, mins] of [['five_hour', '5h', 300], ['seven_day', 'weekly', 10080]] as const) {
-    const w = obj(b?.[key]); if (!w) continue
-    const used = num(w.utilization); if (used === null) continue
-    windows.push({ name, usedPercent: used, resetsAt: epochMs(w.resets_at), durationMins: mins })
-  }
-  return { providerId: 'claude', plan, windows, exhausted: exhaustedBy(windows, now), fetchedAt: now }
-}
-
-export interface ClaudeCredentialDeps {
-  platform: NodeJS.Platform
-  /** macOS:`security find-generic-password -s "Claude Code-credentials" -w` 的输出。 */
-  keychain: () => string
-  /** 其他平台:~/.claude/.credentials.json 的内容。 */
-  readFile: () => string
-  now: () => number
-}
-/** 读 Claude Code 的 OAuth access token(只在内存里过一下);过期的当没有 —— Claude Code 自己会刷新。 */
-export function readClaudeOAuthToken(deps: ClaudeCredentialDeps): { token: string; plan: string | null } | null {
-  let raw = ''
-  if (deps.platform === 'darwin') { try { raw = deps.keychain() } catch { raw = '' } }
-  if (!raw.trim()) { try { raw = deps.readFile() } catch { return null } }
-  let parsed: unknown
-  try { parsed = JSON.parse(raw) } catch { return null }
-  const oauth = obj(obj(parsed)?.claudeAiOauth) ?? obj(parsed)
-  const token = oauth?.accessToken
-  if (typeof token !== 'string' || !token) return null
-  const expiresAt = num(oauth?.expiresAt)
-  if (expiresAt !== null && expiresAt <= deps.now()) return null
-  return { token, plan: typeof oauth?.subscriptionType === 'string' ? oauth.subscriptionType : null }
-}
-
-export interface UsageMonitorDeps {
-  sources: Partial<Record<UsageProviderId, () => Promise<UsageSnapshot | null>>>
-  ttlMs?: number
-  now?: () => number
-}
-export interface UsageMonitor {
-  /** 缓存新鲜就直接给;过期或没有就去取(取失败 → null,不抛)。 */
-  get(providerId: UsageProviderId): Promise<UsageSnapshot | null>
-  /** 同步取缓存(哪怕过期),过期时顺手在后台刷新。给同步的登记处 / 列表用。 */
-  cached(providerId: UsageProviderId): UsageSnapshot | null
-  /** 只看上次读到的额度，不起查询。 */
-  peek(providerId: UsageProviderId): UsageSnapshot | null
-}
-export function makeUsageMonitor(deps: UsageMonitorDeps): UsageMonitor {
-  const now = deps.now ?? Date.now, ttl = deps.ttlMs ?? 60_000
-  const cache = new Map<UsageProviderId, UsageSnapshot>()
-  const retryAfter = new Map<UsageProviderId, number>()
-  const peek = (id: UsageProviderId) => cache.get(id) ?? null
-  const inflight = new Map<UsageProviderId, Promise<UsageSnapshot | null>>()
-  const fresh = (id: UsageProviderId): UsageSnapshot | null => { const s = cache.get(id); return s && now() - s.fetchedAt < ttl ? s : null }
-  const refresh = (id: UsageProviderId): Promise<UsageSnapshot | null> => {
-    const running = inflight.get(id); if (running) return running
-    const source = deps.sources[id]
-    if (!source || now() < (retryAfter.get(id) ?? -Infinity)) return Promise.resolve(peek(id))
-    const p = Promise.resolve().then(source).catch(() => null).then(s => {
-      if (s) { cache.set(id, s); retryAfter.delete(id) }
-      else retryAfter.set(id, now() + ttl)
-      return peek(id)
-    }).finally(() => inflight.delete(id))
-    inflight.set(id, p)
-    return p
-  }
+/**
+ * 「CC 的连接」里的两份。`quotaAccounts` 给新客户端;`subscriptionUsage` 给老客户端 —— 它把额度画在执行者名下、不会写「等更新」,
+ * 所以只给这台电脑真走订阅的那几家、正在用的账号、没过期的窗口。
+ */
+export function connectionQuota(readings: readonly QuotaReading[], now: number, eligible: (provider: string) => boolean) {
+  const subscriptionUsage = (['claude', 'codex'] as const).flatMap(providerId => {
+    const windows = (readings.find(r => r.provider === providerId && r.active && !r.stale)?.windows ?? [])
+      .flatMap(w => w.usedPct === null || (w.resetAt !== null && w.resetAt <= now) || !Object.hasOwn(ACCOUNT_WINDOW_MS, w.id) ? []
+        : [{ usedPercent: w.usedPct, resetsAt: w.resetAt, durationMins: w.windowMs && w.windowMs / 60_000 }])
+    return windows.length && eligible(providerId) ? [{ providerId, displayName: executorNames(providerId).name, windows }] : []
+  })
   return {
-    peek,
-    get: id => { const s = fresh(id); return s ? Promise.resolve(s) : refresh(id) },
-    cached: id => { const s = cache.get(id) ?? null; if (!fresh(id) && deps.sources[id]) void refresh(id); return s },
+    ...(readings.length ? { quotaAccounts: readings.map(r => ({ ...r, displayName: executorNames(r.provider).name })) } : {}),
+    ...(subscriptionUsage.length ? { subscriptionUsage } : {}),
   }
 }

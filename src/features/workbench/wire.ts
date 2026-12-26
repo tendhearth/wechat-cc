@@ -4,7 +4,6 @@ import { makeWorkbenchPermissionPrompt } from './permission-prompt'
 import {createClaudeHistoryReader} from '../../adapters/executors/claude/native-claude-history'
 import { makeIssueFetcher } from './issue-fetch'
 import { lessonsBlock, makeProjectLessons } from './project-lessons'
-import { decideCall } from '../../lib/network-gate'
 import {createCodexHistoryReader} from '../../adapters/executors/codex/native-codex-history'
 import type { Options, CanUseTool } from '@anthropic-ai/claude-agent-sdk'
 import type { Db } from '../../lib/db'
@@ -33,9 +32,6 @@ import {resolveAdminChatId} from '../../daemon/companion/resolve-admin'
 import type { Bootstrap } from '../../daemon/bootstrap/types'
 import type { InternalApi } from '../../daemon/internal-api/types'
 import {registerWorkbenchApi} from './workbench-api'
-import { makeUsageMonitor, parseClaudeUsage, parseCodexRateLimits } from '../../domain/subscription-usage'
-import { readLocalClaudeOAuth } from '../../adapters/executors/claude/claude-oauth-credential'
-import { readCodexRateLimits } from '../../adapters/executors/codex/codex-history-rpc'
 import { homedir } from 'node:os'
 import { createAcpWorkbenchProvider } from '../../adapters/executors/acp/acp-workbench-provider'
 import { createAcpGrokProvider } from '../../adapters/executors/acp/acp-grok'
@@ -197,25 +193,6 @@ export function wireWorkbench(opts: {
   /** 放行规则(2026-10-19):与终端会话共用同一个闸门。不传 ⇒ 每条权限都问主人。 */
   permissionGate?: import('../../daemon/permission-gate').PermissionGate
 }) {
-  // 额度查询带着账号凭据直连供应商(守护 v2:按真正连到的端点分类 —— Claude 的 usage 接口永远是
-  // api.anthropic.com,哪怕会话走的是自定义网关;Codex 的额度是 ChatGPT 账号的,永远是 OpenAI 官方,
-  // 哪怕 model_provider 指到了别处);需要保护且不安全就不出门。
-  const gatedUsage=<T>(target:import('../../lib/network-gate').CallTarget,fn:()=>Promise<T|null>)=>async():Promise<T|null>=>!(await decideCall(opts.networkGate,target)).allowed?null:fn()
-  // 订阅额度监视器:Codex 问 app-server,Claude 用 Claude Code 自己的 OAuth 凭据问 usage 接口(subscription-usage.ts)。
-  const usageMonitor=makeUsageMonitor({sources:{
-    // 每次查都现判 codex 在不在(开机没探到、后来重探成功的,不重启也有额度)。
-    codex:async()=>{const bin=opts.boot.registry.get('codex')?.opts.bin?.() ?? null;if(!bin)return null
-      return gatedUsage({provider:'codex',baseUrl:'https://chatgpt.com',purpose:'usage',exact:true},async()=>{const r=await readCodexRateLimits({codexPathOverride:bin});return r?parseCodexRateLimits(r,Date.now()):null})()},
-    claude:gatedUsage({provider:'claude',baseUrl:'https://api.anthropic.com',purpose:'usage',exact:true},async()=>{
-      if (!opts.boot.registry.has('claude')) return null
-      const cred=readLocalClaudeOAuth()
-      if(!cred)return null
-      const r=await fetch('https://api.anthropic.com/api/oauth/usage',{headers:{authorization:`Bearer ${cred.token}`,'anthropic-beta':'oauth-2025-04-20'},signal:AbortSignal.timeout(8_000)})
-      if(!r.ok)return null
-      return parseClaudeUsage(await r.json().catch(()=>null),Date.now(),cred.plan)
-    }),
-  },ttlMs:5*60_000})
-
   const ownerChatId=() => resolveAdminChatId(loadAccess(),loadCompanionConfig(opts.stateDir),null)
   const registry=createProviderRegistry(opts.networkGate?{networkGate:opts.networkGate}:undefined)
   const matterMcp:MatterMcpFactory=context=>{
@@ -345,7 +322,6 @@ export function wireWorkbench(opts: {
     // 同一个对象:codex 晚到时 BUILD.codex 往里补,服务侧读的是这份引用。
     nativeHistory,
     store,registry,stateDir:opts.stateDir,ownerChatId,matters:opts.matters,reports,recollect,log:opts.log,
-    usage:(id)=>id==='claude'||id==='codex'?usageMonitor.cached(id):null,
     registeredProjects:()=>listProjects(join(opts.stateDir,'projects.json')),
     defaultProvider:opts.boot.defaultProviderId,holdBusy:opts.boot.holdBusy,
     ...(opts.onTurnError?{onTurnError:opts.onTurnError}:{}),
@@ -361,5 +337,5 @@ export function wireWorkbench(opts: {
     retainedIdleCloseMs:()=>loadAgentConfig(opts.stateDir).workbench_retained_idle_close_ms ?? 600_000,
     handoffGraceMs:()=>loadAgentConfig(opts.stateDir).workbench_handoff_grace_ms ?? 15_000,
   })
-  return Object.assign(service, { subscriptionUsage: usageMonitor })
+  return service
 }

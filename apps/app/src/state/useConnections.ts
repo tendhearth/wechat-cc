@@ -12,8 +12,7 @@ export function useConnections() {
   const { refresh } = q
   useFocusEffect(useCallback(() => {
     const online = () => backend.mode === 'demo' || backend.connection().state === 'online'
-    if (online()) void refresh(() => backend.connections(true))
-    else void refresh()
+    void refresh()
     const timer = setInterval(() => { if (online()) void refresh() }, CONNECTIONS_POLL_MS)
     return () => clearInterval(timer)
   }, [backend, refresh]))

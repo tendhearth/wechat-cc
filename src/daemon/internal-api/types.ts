@@ -126,7 +126,8 @@ export interface InternalApiDeps {
   ownerChatModel?: import('../../ports/owner-chat-model').OwnerChatModelPort
   /** 「CC 的连接」(spec 2026-10-01);main.ts 在 pipeline 接好后 setConnections。 */
   connections?: () => import('../connections').ConnectionsSnapshot
-  connectionUsage?: Pick<import('../../domain/subscription-usage').UsageMonitor, 'get' | 'peek'>
+  /** 订阅额度(daemon/subscription-quota):界面读合并好的那份,主人另一台电脑往里报。只读本机文件,不向供应商查。 */
+  subscriptionQuota?: Pick<import('../subscription-quota/service').SubscriptionQuota, 'connection' | 'receive'>
   /** 切换某台配对过的中继手是否为「这是我用的电脑」(POST /v1/hands/own)。 */
   setOwnComputer?: (id: string, active: boolean) => { ok: true; id: string; active: boolean; online: boolean } | { ok: false; error: string }
   /** 手侧桌面主入口代理（Step 3）：仅在 hand daemon 上注入。 */
@@ -588,7 +589,7 @@ export interface HandProxyPort {
 export const LATE_KEYS = [
   'delegate', 'conversation', 'a2a', 'socialView', 'knowledge', 'pairing', 'incidents',
   'cliSetup', 'llmRefreshProvider', 'llmHealth', 'llmRegistered', 'llmNames', 'llmEndpoints',
-  'workbenchSuspended', 'desktopSeen', 'matters', 'ownerChatModel', 'roster', 'places', 'companionConverse', 'petTurn', 'settingsLink', 'connections', 'connectionUsage', 'setOwnComputer', 'handProxy',
+  'workbenchSuspended', 'desktopSeen', 'matters', 'ownerChatModel', 'roster', 'places', 'companionConverse', 'petTurn', 'settingsLink', 'connections', 'subscriptionQuota', 'setOwnComputer', 'handProxy',
   'cliUpgrade',
 ] as const satisfies readonly (keyof InternalApiDeps)[]
 export type LateKey = typeof LATE_KEYS[number]

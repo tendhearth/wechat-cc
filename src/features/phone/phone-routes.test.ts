@@ -45,6 +45,8 @@ describe('phoneRouteAllowed', () => {
       'GET /v1/cli/sessions', 'GET /v1/overseer/today', 'GET /v1/connections',
       // 第 3 步(手上的桌面就是 CC):切换某台手是否为「这是我用的电脑」只给设备令牌与本机桌面,链接令牌与手本身拒。
       'POST /v1/hands/own',
+      // 主人另一台电脑报额度读数:走同一个入口,处理器只认手(手机、链接都 403)。
+      'POST /v1/quota/readings',
       // P3c-3:收回的话 / 恢复、待办改状态、看到哪了的新键 —— 别名行都是 link: none,新键同
       'GET /v1/memory/retractions', 'POST /v1/memory/retractions/restore', 'POST /v1/knowledge/facts/set_fact_status', 'POST /v1/journal/seen',
       // P3c-4:交办选项 / 模型、扔掉分块上传的材料、电脑上的原生会话的新键 —— 别名行都是 link: none,新键同

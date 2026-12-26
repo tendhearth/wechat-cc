@@ -83,20 +83,24 @@ describe('matter list loading evidence', () => {
       expect(el('connections-cap-terminal')?.textContent).toContain('Codex needs your confirmation again')
     } finally { vi.useRealTimers() }
   })
-  it('requests subscription usage on focus and only reads cached usage on a status poll', async () => {
+  it('shows saved subscription readings and never asks for a refresh', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     try {
       const demo = makeDemoBackend({ lang: 'en' })
       const connections = vi.fn<Backend['connections']>(async () => ({
         generatedAt: Date.now(), sources: [], computers: [], recent: [], outputs: [],
-        subscriptionUsage: [{ providerId: 'codex', displayName: 'Codex', windows: [{ durationMins: 300, usedPercent: 81, resetsAt: null }] }],
+        subscriptionUsage: [{ providerId: 'codex', displayName: 'Codex', windows: [{ durationMins: 300, usedPercent: 50, resetsAt: null }] }],
+        quotaAccounts: [{ id: '0123456789abcdef', provider: 'codex', displayName: 'Codex', label: 'work', active: true, readingAt: Date.now(), stale: false, windows: [
+          { id: 'five_hour', label: '5h', usedPct: 81, resetAt: null, windowMs: 18_000_000 }, { id: 'seven_day', label: 'week', usedPct: 100, resetAt: 1, windowMs: 604_800_000 }] }],
       }))
       await mount({ ...demo, connections }, createElement(Connections))
-      expect(el('connections-usage-codex')?.textContent).toContain('5h 81%')
-      expect(el('connections-usage-claude')).toBeNull()
-      expect(connections.mock.calls).toEqual([[true]])
+      const row = el('connections-usage-0123456789abcdef')?.textContent
+      expect(row).toContain('Codex · work')
+      expect(row).toContain('5h 81%')
+      expect(row).toContain('This week reset, waiting for an update')
+      expect(connections.mock.calls).toEqual([[]])
       await act(async () => { await vi.advanceTimersByTimeAsync(CONNECTIONS_POLL_MS) })
-      expect(connections.mock.calls).toEqual([[true], []])
+      expect(connections.mock.calls).toEqual([[], []])
     } finally { vi.useRealTimers() }
   })
 

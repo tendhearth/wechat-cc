@@ -10,7 +10,6 @@ import {makeMatterStore} from '../../adapters/store/matters-store'
 import {makePlacesStore} from '../../adapters/store/places-store'
 import {createProviderRegistry} from '../../app/provider-registry'
 import {MANAGED_NATIVE_CAPABILITIES,MANAGED_API_CAPABILITIES,UNATTENDED_CAPABILITIES} from '../../domain/workbench/executor-capabilities'
-import type {UsageSnapshot} from '../../domain/subscription-usage'
 import type {AgentEvent,AgentRuntimeSnapshot,SpawnContext} from '../../ports/agent-provider'
 import {AsyncQueue} from '../../lib/async-queue'
 import {makeWorkbenchService} from './service'
@@ -21,6 +20,7 @@ import {collectTurn} from '../../ports/agent-provider'
 import {MatterPlanRequest} from '../../../packages/protocol/src/desktop-api'
 import {prepareChatApprovalPrompt} from '../../adapters/executors/chat-approval'
 import {TIER_PROFILES} from '../../domain/user-tier'
+import { makeQuotaRegistry } from '../../domain/provider-quota'
 
 const cleanups:Array<()=>Promise<void>>=[]
 afterEach(async()=>{for(const cleanup of cleanups.splice(0))await cleanup()})
@@ -39,7 +39,7 @@ function setup(retained=false,extra:Partial<Parameters<typeof makeWorkbenchServi
   const root=realpathSync(mkdtempSync(join(tmpdir(),'cc-matter-plan-'))),project=join(root,'project'),stateDir=join(root,'state');mkdirSync(project);mkdirSync(stateDir)
   const db=openTestDb(),store=makeWorkbenchStore(db),matters=makeMatterStore(db),registry=createProviderRegistry()
   const calls:Array<{executor:string;context:SpawnContext;text:string;queue:AsyncQueue<AgentEvent>;idle?:(mode?:AgentRuntimeSnapshot['input'])=>void}>=[],reports:string[]=[],order:string[]=[]
-  let nextBlock:null|'quota'|'ack'=null
+  const quotaRegistry=makeQuotaRegistry()
   for(const executor of ['codex','claude','openai'])registry.register(executor,{async spawn(_p,context){
     const queue=new AsyncQueue<AgentEvent>()
     order.push(`spawn:${executor}`)
@@ -49,8 +49,7 @@ function setup(retained=false,extra:Partial<Parameters<typeof makeWorkbenchServi
     }
     return {dispatch(text){calls.push({executor,context,text,queue});return queue.iterable()},async close(){order.push(`close:${executor}`);queue.end()}}
   }},{displayName:executor,canResume:()=>executor!=='openai',workbench:executor==='openai'?MANAGED_API_CAPABILITIES:MANAGED_NATIVE_CAPABILITIES})
-  const opts={store,registry,stateDir,managedWorkspaceRoot:join(root,'Tasks'),ownerChatId:()=>'owner',matters,
-    usage:(id:string):UsageSnapshot|null=>id==='claude'&&nextBlock==='quota'?{providerId:'claude',plan:null,fetchedAt:Date.now(),exhausted:true,windows:[{name:'5h',usedPercent:100,resetsAt:Date.now()+3600_000,durationMins:300}]}:null,
+  const opts={store,registry,stateDir,managedWorkspaceRoot:join(root,'Tasks'),ownerChatId:()=>'owner',matters,quotaRegistry,
     executionConflict:()=>false,reports:{enqueue(id:string){reports.push(id)}}}
   Object.assign(opts,extra)
   let service=makeWorkbenchService(opts)
@@ -58,7 +57,7 @@ function setup(retained=false,extra:Partial<Parameters<typeof makeWorkbenchServi
   const request=()=>({requestId:randomUUID(),target:{kind:'managed' as const},title:'出插图',legs:[{executor:'codex',brief:'出三张图'}]})
   const create=async()=>{const result=await service.matterPlan(request());await expect.poll(()=>calls.length).toBe(1);return result.task.id}
   const finish=async(index:number,text='已完成。',error=false)=>{const call=calls[index]!;call.idle?.();call.queue.push({kind:'init',sessionId:call.context.resumeSessionId??`session-${index}`});call.queue.push({kind:'text',itemId:'private',text:'RAW_TRANSCRIPT_CANARY'});call.queue.push({kind:'text',itemId:'final',text});if(error)call.queue.push({kind:'error',message:'synthetic_failure'});else call.queue.push({kind:'result',sessionId:call.context.resumeSessionId??`session-${index}`,numTurns:1,durationMs:1});if(!call.idle)call.queue.end()}
-  return {root,project,db,store,matters,registry,calls,reports,order,request,create,finish,blockNext(mode:typeof nextBlock){nextBlock=mode;if(mode==='ack')registry.get('claude')!.opts.workbench=UNATTENDED_CAPABILITIES},get service(){return service},async restart(overrides:Partial<Parameters<typeof makeWorkbenchService>[0]>={}){await service.shutdown();service=makeWorkbenchService({...opts,...overrides})}}
+  return {root,project,db,store,matters,registry,calls,reports,order,request,create,finish,blockNext(mode:null|'quota'|'ack'){quotaRegistry.clear('claude');if(mode==='quota')quotaRegistry.note('claude','','quota');if(mode==='ack')registry.get('claude')!.opts.workbench=UNATTENDED_CAPABILITIES},get service(){return service},async restart(overrides:Partial<Parameters<typeof makeWorkbenchService>[0]>={}){await service.shutdown();service=makeWorkbenchService({...opts,...overrides})}}
 }
 
 it.each([false,true])('creates an ordinary task with one report and no ledger (retained=%s)',async retained=>{

@@ -288,6 +288,8 @@ const ROUTE_TABLE = {
   'GET /v1/connections': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   // 主人在家里的桌面 / 已配对手机切换哪台手是「这是我用的电脑」:只给本机 operator 与配对手机设备,链接与手自己一律拒。
   'POST /v1/hands/own': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  // 主人自己的另一台电脑(手)把订阅额度读数报给家里(2026-12-25)。处理器只认 sessionKey=hand,手机、桌面、链接一律拒。
+  'POST /v1/quota/readings': { desktop: { tier: 'admin' }, phone: { link: 'none' } },
   // 桌面「连接手机」(plan 7a):铸 admin 链接令牌 / 打开远程隧道,只给 operator 凭据。
   // 桌面(原 lib.rs 注释):出码(必要时打开远程隧道)与轮询已配对设备。
   'POST /v1/phone/enable-relay': { module: 'phone', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },

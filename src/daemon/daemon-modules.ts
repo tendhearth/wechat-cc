@@ -46,6 +46,7 @@ import { outputEvalModule } from '../features/output-eval/module'
 import { notebookModule } from '../features/notebook/module'
 import { checkupModule } from '../features/checkup/module'
 import { continuityModule } from '../features/continuity/module'
+import { subscriptionQuotaModule } from './subscription-quota/module'
 import { hubHaModule } from './hub-ha/module'
 
 export function daemonModules(f: Foundation): DaemonModule[] {
@@ -81,6 +82,7 @@ export function daemonModules(f: Foundation): DaemonModule[] {
     activityModule(f),
     jobsModule(f),
     reportOutboxModule(f),           // 工作台入队要它,所以排在工作台前面;投递那一拍在下面 `reports`
+    subscriptionQuotaModule(f),      // 订阅额度:只读本机 AI Meter / 收别的电脑报来的,只给「CC 的连接」显示
     workbenchModule(f),
     ownerCommandsModule(f),
     outputEvalModule(f),             // 输出评测(只有整合者手动跑):要 bootstrap 的提示词组装 / registry,可选

@@ -91,8 +91,8 @@ function needsConnectionCheck(task) {
 /** @typedef {import('./reply-avatar.js').ReplyAttribution & {id:string,taskId:string,kind:'user'|'text'|'tool_call'|'system'|'error',text:string,createdAt:number,attachments?:import('./workbench-attachments.js').Attachment[],sourceId?:string|null,runId?:string,turnId?:string,activity?:WorkbenchActivity,errorCode?:'execution_model_unsupported',diagnostic?:string}} WorkbenchEvent */
 /** @typedef {{id:string,taskId:string,name:string,mime:string,size:number,sha256:string,createdAt:number,approvedAt:number|null}} Artifact */
 /** @typedef {{id:string,taskId:string,tool:string,description:string,display?:unknown,mcp?:{server:string,tool:string},cwd?:unknown,createdAt:number,rememberRule?:string,canAllowTask?:boolean,canDenyWithReason?:boolean,showSnapshotNotice?:boolean,scripts?:Array<{path:string,content:string,error?:string,sha256?:string,truncated?:boolean,expanded?:boolean}>}} Permission */
-/** @typedef {{id:string,displayName:string,capabilities?:{attachments?:boolean,execution?:boolean,resume?:boolean,permissions?:string},quota?:{kind:'quota'|'rate_limit',resetAt?:number}|null,usage?:{windows:Array<{name:string,usedPercent:number}>}|null,refusal?:{code:string,since:string}|null}} Provider */
-/** 执行者名 + 额度状态:用完 / 限流一眼看得出来;订阅执行者带上真实窗口(5h / 周)—— 那不是估算,是厂商自己回的。 @param {Provider} p */
+/** @typedef {{id:string,displayName:string,capabilities?:{attachments?:boolean,execution?:boolean,resume?:boolean,permissions?:string},quota?:{kind:'quota'|'rate_limit',resetAt?:number}|null,refusal?:{code:string,since:string}|null}} Provider */
+/** 执行者名 + 真回合里认出的状态:用完 / 限流一眼看得出来。 @param {Provider} p */
 function providerLabel(p) {
   // 免审记号跟在最后:额度 / 限流是一时的,免审是这位执行者的性子。
   const unattended = unattendedLabelSuffix(p)
@@ -101,8 +101,7 @@ function providerLabel(p) {
   if (p.refusal?.code === 'region_unavailable') return `${p.displayName}（你现在的出口地区用不了）${unattended}`
   if (p.quota?.kind === 'quota') return `${p.displayName}（额度已用完）${unattended}`
   if (p.quota?.kind === 'rate_limit') return `${p.displayName}（限流中）${unattended}`
-  const windows = (p.usage?.windows ?? []).map(w => `${w.name === 'weekly' ? '周' : w.name} ${Math.round(w.usedPercent)}%`)
-  return `${windows.length ? `${p.displayName} · ${windows.join(' · ')}` : p.displayName}${unattended}`
+  return `${p.displayName}${unattended}`
 }
 /** @typedef {{token:string,context:string,eventCount:number,includedEventCount:number,truncated:boolean}} RestartPreview */
 /** @typedef {{mode:string,restart?:RestartPreview}} Continuation */
