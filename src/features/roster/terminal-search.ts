@@ -1,5 +1,6 @@
 import { basename } from 'node:path'
 import { redactSecrets } from '../../domain/cli-transcript'
+import { executorNames } from '../../domain/provider-display-names'
 import { makeFirstTerminalMessageReader } from '../../adapters/store/terminal-steps'
 import type { Db } from '../../lib/db'
 import { isScratchMatter, temporary } from '../../lib/topic-provenance'
@@ -159,7 +160,7 @@ export function findSessions(db: Db, owner: string | null, machine: string, quer
   const weight = new Map(terms.map(t => [t, 0.1 + Math.log(found.length / Math.max(1, found.filter(s => s.terms.has(t)).length))]))
   // 反复说到的比顺口提到一次的算数(取对数,长会话不靠字多取胜);几个词在同一句里一起出现的再加一点
   const score = (s: typeof found[number]) => [...s.terms].reduce((n, [t, times]) => n + weight.get(t)! * (1 + Math.log(times) / 2), 0)
-    + (s.together > 1 ? s.together / terms.length : 0) + Math.min(3, sources.get(s.id) ?? 0)
+    + (s.together > 1 ? s.together / terms.length : 0) + Math.min(3, sources.get(s.id) ?? 0) + (sources.get(s.id) ?? 0) / 1000 // 都够 3 条时,出得多的在前
   const first = makeFirstTerminalMessageReader(db)
   return found.map(s => ({ ...s, score: score(s) }))
     .sort((a, b) => b.score - a.score || (b.details.lastAt ?? 0) - (a.details.lastAt ?? 0))
@@ -172,6 +173,22 @@ export function findSessions(db: Db, owner: string | null, machine: string, quer
         said: best(said).slice(0, FIND_QUOTES).map(h => ({ who: h.row.kind === 'user_message' ? 'you' as const : 'said' as const, at: h.row.created_at, text: oneLine(redactSecrets(excerpt(h.text, h.at, h.length).snippet)) })),
       }
     })
+}
+
+/** 这些条目各出自哪件事:事 → 条数。 */
+export function entrySources(db: Db, entryIds: readonly string[]): Map<string, number> {
+  return new Map(db.query<{ matter: string; n: number }, [string]>('SELECT matter_id AS matter, count(*) AS n FROM topic_entries WHERE matter_id IS NOT NULL AND id IN (SELECT value FROM json_each(?)) GROUP BY matter_id')
+    .all(JSON.stringify(entryIds)).map(r => [r.matter, r.n]))
+}
+
+const day = (ms: number) => new Date(ms).toLocaleDateString('sv-SE')
+
+/** 一个话题是在哪聊的,一行话;条目都没记出处 ⇒ null。 */
+export function whereDiscussed(db: Db, owner: string, machine: string, topic: { title: string; entries: ReadonlyArray<{ id: string }> }, root = projectRoot): string | null {
+  const found = findSessions(db, owner, machine, '', 2, entrySources(db, topic.entries.map(e => e.id)), root)
+  if (!found.length) return null
+  const one = (s: FoundSession) => `${s.computer ? `${s.computer}上` : '你住的这台上'}的 ${executorNames(s.app).name} 会话(项目 ${s.project}${s.lastAt ? `,最近 ${day(s.lastAt)}` : ''}${s.opening ? `,开头那句「${Array.from(s.opening).slice(0, 40).join('')}」` : ''},${s.notes} 条出自它)`
+  return `「${topic.title}」是在这里聊的:${found.map(one).join(';')}`
 }
 
 function best<T extends { hits: number; row: Speech }>(said: T[]): T[] {

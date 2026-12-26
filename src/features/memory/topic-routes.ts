@@ -9,17 +9,14 @@ import type { Db } from '../../lib/db'
 import type { RouteTable } from '../../daemon/internal-api/types'
 import { makeThreadsStore } from '../../lib/threads-store'
 import { makeTopicSearch } from '../../daemon/threads/recall'
-import { findSessions } from '../roster'
+import { entrySources, findSessions } from '../roster'
 
 /** 一次给几条会话:够认出来,又不把对话塞满。 */
 const SESSIONS_MAX = 5
 
 /** 「在哪聊的」:找到的条目出自哪几条会话,加上原话对得上的会话。只给主人自己的对话。 */
 function sessionsBehind(db: Db, owner: string | null, query: string, topics: ReadonlyArray<{ entries: ReadonlyArray<{ id: string }> }>) {
-  const from = new Map<string, number>()
-  for (const { matter } of db.query<{ matter: string }, [string]>('SELECT matter_id AS matter FROM topic_entries WHERE matter_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))')
-    .all(JSON.stringify(topics.flatMap(t => t.entries.map(e => e.id))))) from.set(matter, (from.get(matter) ?? 0) + 1)
-  return findSessions(db, owner, hostname(), query, SESSIONS_MAX, from)
+  return findSessions(db, owner, hostname(), query, SESSIONS_MAX, entrySources(db, topics.flatMap(t => t.entries.map(e => e.id))))
     .map(({ lastAt, said, ...s }) => ({ ...s, lastAt: lastAt && new Date(lastAt).toISOString(), said: said.map(x => ({ ...x, at: new Date(x.at).toISOString() })) }))
 }
 
