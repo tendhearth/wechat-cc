@@ -227,6 +227,27 @@ it('wires boot-discovered agy into the live workbench service with unattended pe
   }
 })
 
+// 2026-12-26 真机:对话模型菜单经工作台问目录,工作台自己另建的 openai 没接上 ⇒ 菜单说「列不出来」,设置里却有 24 个。
+it('自定义网关的模型目录:工作台这条路问到的就是对话侧那一份;交办活照旧不能选模型', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'wire-workbench-gateway-'))); acknowledgeDirs.push(root)
+  const stateDir = join(root, 'state')
+  saveAgentConfig(stateDir, { provider: 'openai', openaiBaseUrl: 'https://gateway.invalid/v1', openaiModel: 'Qwen', dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false })
+  vi.stubEnv('WECHAT_OPENAI_API_KEY', 'fixture')
+  const db = openDb({ path: join(stateDir, 'state.db') })
+  const catalog = { source: 'native' as const, models: [{ id: 'Kimi', displayName: 'Kimi', reasoningEfforts: [] }] }
+  const bootRegistry = createProviderRegistry()
+  bootRegistry.register('openai', { ...fakeProvider(), modelCatalog: async () => catalog }, { displayName: 'API', canResume: () => false })
+  const boot = { registry: bootRegistry, sdkOptionsForProject: (() => ({})) as unknown as Bootstrap['sdkOptionsForProject'], defaultProviderId: 'openai', holdBusy: (_label: string) => () => {} } as unknown as Bootstrap
+  try {
+    const service = wireWorkbench({ db, stateDir, boot, internalApi: { mintSessionToken: () => 'token', invalidateSession: () => {} }, askUser: async () => 'allow', log: () => {} })
+    expect(await service.modelCatalog('openai', root, { anyExecutor: true })).toEqual(catalog)
+    await expect(service.modelCatalog('openai', root)).rejects.toThrow('model_catalog_unavailable')
+  } finally {
+    vi.unstubAllEnvs()
+    db.close()
+  }
+})
+
 // 3c 第 1 步(2026-10-22):以前工作台在接线时把 boot registry 抄一次,开机没探到、后来重探成功的执行者
 // 要等重启才进「一起做」。现在跟着 onRegister 走。
 it('an executor registered on the boot registry after wiring (late probe success) shows up in the workbench without a restart', () => {
