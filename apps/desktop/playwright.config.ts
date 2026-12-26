@@ -34,6 +34,8 @@ export default defineConfig({
   timeout: 30_000,
   fullyParallel: false,
   workers: 1,
+  // CI 上偶发红(点了没登记、焦点慢一拍)重试一次;真坏了两次都红。报告里标 flaky。
+  retries: process.env.CI ? 1 : 0,
   reporter: 'list',
   use: {
     baseURL: `http://127.0.0.1:${process.env.PLAYWRIGHT_SHIM_PORT ?? '4176'}`,

@@ -17,7 +17,7 @@
  *     「生产代码不许裸 JSON.parse(readFileSync)」那条没被带上,本地绿、CI 红);scripts/repo-guard-marker.guard.test.ts 查漏标。
  *   - 改了 apps/relay 或协议包 ⇒ 再跑中继自己的单测。
  *   - import 图看不见的输入(.html / .css / .json 这类被测试 readFileSync 的文件)⇒ 点名列出来,
- *     并把源码里提到这个文件名的测试一起跑;Playwright(desktop-e2e)本地不跑,改了桌面看 CI。
+ *     并把源码里提到这个文件名的测试一起跑;Playwright 本地不跑,改了桌面看 CI。
  *   - 不跑 node 那一遍(test:node):它测的是「换运行时」,改动牵连判不准,交给 CI;要跑就 --full。
  *   - 不跑真实形状沙盒和别的端到端(2026-12-23):合并队列里每次都跑,本机再跑一遍只是多等一分半。动了 daemon 的开机 / 关机 /
  *     可选子系统,想早点知道就自己跑 `bun run test:sandbox`;--full 照跑。
@@ -111,7 +111,7 @@ if (nonImport.length) {
   const grep = git(['grep', '-lF', ...names.flatMap(n => ['-e', n]), '--', '*.test.ts', '*.test.tsx'])
   const tests = repositorySourcePaths(lines(grep.stdout)).filter(f => !f.startsWith('apps/app/') && !f.startsWith('apps/relay/') && !f.startsWith('apps/account/'))
   if (tests.length) await step(`测试 · 提到这些文件名的(${tests.length})`, 'bun', ['--bun', 'vitest', 'run', ...tests])
-  if (touched('apps/desktop/')) console.log('  改了桌面:Playwright 本地不跑,看 CI 的 desktop-e2e(本地要跑:cd apps/desktop && bun x playwright test)。')
+  if (touched('apps/desktop/')) console.log('  改了桌面:Playwright 本地不跑,合并门跑核心几页,整套每晚跑。')
 }
 const marked = repositorySourcePaths(lines(git(['grep', '-l', '@repo-guard', '--', 'src/**/*.test.ts']).stdout))
 await step('测试 · 守卫', 'bun', ['--bun', 'vitest', 'run', 'scripts/', 'guard.test', 'no-bun-globals', ...marked])

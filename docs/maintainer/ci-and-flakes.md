@@ -8,9 +8,9 @@
 - **node · core suite** —— 只在全量里跑。`npm run test:node`,同一套源码在 node 下再跑一遍:`bun:sqlite` 的 URI 打开方式、`bun:test` 的 import,在 Mac 上看着好好的,换个运行时就炸。本地复现就是 `npm run test:node`。
 - **ci · gate** —— 汇总:上面每个作业的结果不是 `success` 就得是 `skipped`,别的一律红(2026-12-14 起只认这两个词)。dev 的规则集只要求这一条(不直接要求 `build · <os>`:矩阵作业被跳过时只报一条名字没展开的检查,只改文档的 PR 会永远等着)。原来的写法是「有 `failure` 或 `cancelled` 就红」,2026-12-14 合并队列里 `build · macos-latest` 等了 15 分钟没有机器接单,矩阵报上来的结果是 `abandoned`(GitHub 文档里没有这个词),它不认识就放行了:#1223 进 `dev` 时队列里那条 macOS 构建其实没跑(之后 `dev` 推送那一轮补跑是绿的)。现在这种情形 gate 会红,PR 被队列踢出来,`ci land` 会查这一轮有没有作业没人接单。
 - **changes · paths** —— 一个只算一件事的小作业(`dorny/paths-filter`):这一推里 `apps/desktop/**` 动没动过。
-- **pr · 主线不许删 + 新功能要接进主线** —— 只在 PR 上跑:合并门里的测试变少/变松要在描述里写理由;feat 的 PR 没动端到端的,描述里要有 `## 主线`。规矩和判法见 [verify.md](verify.md#主线不许删新功能要接进主线)。
 - **e2e**(vitest e2e 配置,起真 daemon)每一轮都跑。
-- **desktop-e2e (n/4)**(Playwright)队列和全量总是跑(不按路径挑:它的 test-shim 直接 import `src/` 里的路由和存储,只动 `src/` 也能弄坏它)。分 8 份并行:整套单 worker 要 18 分钟。本地要先跑一遍就是 `cd apps/desktop && bun x playwright test`,注意 4176 端口别被占。
+- **desktop · core pages**(Playwright)合并门里的桌面网页测试,只有 `apps/desktop/package.json` 的 `test:e2e:core` 点名的几份:打开、导航、连手机、安全策略、和手机同一套的新画面。
+- **desktop-e2e (n/8)**(Playwright)整套四百多条,只在全量里跑,分 8 份并行(单 worker 要 18 分钟)。CI 上偶发红会重试一次,报告里标 flaky。大改桌面想先看整套:`gh workflow run ci.yml --ref <分支>`。
 - **desktop · rust tests**(2026-12-13 加)—— 桌面壳 `apps/desktop/src-tauri` 的 Rust 单测(`cargo test --locked --lib`,一百来条:导航守卫、整包迁移、daemon 模式、工作台代理的路由表),`macos-latest`。PR 和推送里只在壳的 Rust 源码或 `ci.yml` 动过时跑,全量每次都跑,合并队列里不跑(不等 macOS 机器;PR 那一轮不绿进不了队列,`app · native push vectors` 同理)。在这之前没有任何自动的地方跑它们:发版的 `desktop.yml` 只编不测,测试机的 `unit` 道跑的是 lab 里那份旧底座源码,不是当前提交。用生产配置,只用 `TAURI_CONFIG` 把 `externalBin` 清掉(sidecar 二进制这里没编);`cargo test` 是 dev 构建,不嵌前端资源。本地复现:`cd apps/desktop/src-tauri && TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo test --locked --lib`(要编 Rust,按「测试放哪台机器」别在主 Mac 上跑,放测试机)。
 
 ## 两档:合并门和全量
@@ -19,11 +19,13 @@
 
 | | 什么时候 | 跑什么 |
 |---|---|---|
-| **PR** | 进 `dev` 的 PR | 只有几条轻的:规矩、迁移冻结;动了原生代码才加 macOS 那两条。同一份东西队列会完整跑,PR 上不先跑一遍。自改(`self/…`)没人看着、靠这一轮改到绿,照跑合并门 |
-| **合并门** | 合并队列、没有回执的 `dev` 推送 | 只用 Linux:类型检查、守卫 + 高风险单测、沙盒、e2e、桌面 Playwright(8 份并行)、账号 / 中继 / App |
-| **全量** | 每晚一次(`nightly.yml`)、进 `master` 的发版 PR、`master` 推送、手动 `gh workflow run ci.yml --ref dev` | 三平台全部单测、Node 那一遍、macOS 原生的,加上合并门的全部 |
+| **PR** | 进 `dev` 的 PR | 只有一条轻的:迁移冻结;动了原生代码才加 macOS 那两条。同一份东西队列会完整跑,PR 上不先跑一遍。自改(`self/…`)没人看着、靠这一轮改到绿,照跑合并门 |
+| **合并门** | 合并队列、没有回执的 `dev` 推送 | 只用 Linux:类型检查、守卫 + 高风险单测、沙盒、e2e、桌面核心几页、账号 / 中继 / App |
+| **全量** | 每晚一次(`nightly.yml`)、进 `master` 的发版 PR、`master` 推送、手动 `gh workflow run ci.yml --ref dev` | 三平台全部单测、Node 那一遍、macOS 原生的、桌面 Playwright 整套(8 份并行),加上合并门的全部 |
 
 为什么:2026-12-14 ~ 24 队列跑了 75 轮,41 绿;24 轮红在 macOS 机器没人接单(#1268 为此排了 14 次、拖了 7 个半小时);剩下 10 轮是测试自己不稳,重排或只改测试就绿,**没有一轮红在产品问题上**。同一段时间 PR 上 8 次真问题,6 次是端到端抓的、1 次是守卫、1 次是 Rust 单测。普通单测的回归由 `bun run verify`(推送前必跑)按改动牵连挡在本机。
+
+2026-12-26 又减了一次(主人说检查和测试太多,拖慢迭代):12-23 以来队列 40 轮红了 12 轮,最近几轮多半是一条桌面网页测试没点上,红一次就要整轮重来 ⇒ 桌面整套挪到每晚,合并门只留核心几页;读 PR 描述的那道检查删了。代价是旧桌面页面的小毛病最晚迟一天才知道;要紧的整条路由主线端到端看着。
 
 代价:只在 Windows / macOS 上出现的问题最晚迟一天才知道(以前真有过:#1122、#1124),部署到主脑靠 `self ship` 的自检和回滚兜住。
 
@@ -40,8 +42,6 @@
 同 PR 的新运行仍取消旧运行;`ci land` 按 workflow/作业名和运行时间或 run ID 取最新检查,无 startedAt 的 cancelled 也可用 run ID 比较。`ci triage` 取同 SHA 最新运行,同一轮里有更新成功同名 job 才忽略旧 cancelled;新失败不能被旧成功掩盖。
 
 `wechat-cc ci land <最上层 PR>` 等 PR 的 CI 绿了用 `gh pr merge --auto` 排进合并队列,等到合进去;离开队列又没合 ⇒ 查队列那一轮,除了下面说的「没人接单」都停下来(退出码 1)。不要求 PR 先跟 dev 同步,等待期间 dev 被合了别的也不停 —— 组合起来对不对,队列那一轮会测。叠加分支照旧支持:下层合进去以后上层 rebase 到 dev、推上去,再用新 head 排进队列(`--auto` 会等它的新 CI)。`--direct` 不走队列、照老办法:要求跟 dev 同步、PR 上三平台绿,等待期间 dev 变了就停 —— 只在队列关掉时用。空 rollup 不算绿,默认至少 5 条非 skipped 检查;纯文档给 `--min-checks 1`。串内下层 squash 后上层仍按旧 head rebase,最终是否复用由 tree 回执决定,不同就完整跑。合并仍带 `--match-head-commit`,由指定整合者在自己的 detached worktree 串行执行。
-
-PR 标题/正文由 `test-shrink-check.ts` 用 GITHUB_TOKEN (`GH_TOKEN`) 调 `gh api repos/{repo}/pulls/{n}` 读取当前值;API 失败才退回事件 env。改正文后直接 rerun,无需空提交或 close/reopen。
 
 bun 版本在 workflow 里**钉死**(`bun-version: 1.3.14`),不用 `latest` —— 上游发新版能让 CI 在没有任何提交的情况下自己变红。升 bun 该是一件有人盯着的事。
 
