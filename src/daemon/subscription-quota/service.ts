@@ -2,7 +2,8 @@
  * 订阅额度:读本机 AI Meter 的 state.json(可选:没有 / 读不出 / 太大 ⇒ 当没有,不报错),并上主人别的电脑报来的读数。
  * 不向供应商查(scripts/no-provider-quota-query.guard.test.ts 盯着)。报来的存盘:重启、那台电脑睡着时照样有,带读数时间。
  */
-import { readFileSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { statSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 import type { QuotaReadingT } from '@wechat-cc/protocol'
@@ -11,9 +12,14 @@ import { connectionQuota, mergeReadings, reduceAimeterState } from '../../domain
 import { isOfficialModelUrl } from '../../lib/call-classifier'
 import { resolveCodexTarget } from '../../lib/codex-target'
 import { writeJsonAtomic } from '../../lib/json-file'
+import { readJsonFile } from '../../lib/read-json-file'
 
 const MAX_BYTES = 2 * 1024 * 1024
 export const aimeterStatePath = () => join(homedir(), 'Library', 'Application Support', 'aimeter', 'state.json')
+
+/** 账号编号:哈希,同一个账号在每台电脑上一样才能合并;没有邮箱的,AI Meter 拿目录当编号(每台都一样)⇒ 掺进电脑名。 */
+export const accountId = (machine: string) => (account: string, hasEmail: boolean): string =>
+  createHash('sha256').update(`cc-quota\0${account.toLowerCase()}\0${hasEmail ? '' : machine}`).digest('hex').slice(0, 16)
 
 /** 这台电脑上的这家真走订阅吗。走网关 / API key ⇒ 订阅额度跟它无关,不挂。只看端点和「有没有设」,不读凭据;拿不准当不是。 */
 export function usesSubscription(provider: string, env: NodeJS.ProcessEnv = process.env): boolean {
@@ -32,13 +38,13 @@ export function makeSubscriptionQuota(deps: { stateDir: string; aimeterPath?: st
   const now = deps.now ?? Date.now, eligible = deps.eligible ?? (p => usesSubscription(p))
   const store = join(deps.stateDir, 'subscription-quota.json')
   let remote: QuotaReadingT[] = []
-  try { remote = mergeReadings([], QuotaReadingsRequest.parse(JSON.parse(readFileSync(store, 'utf8'))).accounts, now()) } catch { /* 第一次 / 坏了:等下一次上报 */ }
+  try { remote = mergeReadings([], QuotaReadingsRequest.parse(readJsonFile(store)).accounts, now()) } catch { /* 第一次 / 坏了:等下一次上报 */ }
 
   /** 这台电脑自己读到的(报给家里的就是这份)。 */
   const local = (): QuotaReadingT[] => {
     try {
       if (!deps.aimeterPath || statSync(deps.aimeterPath).size > MAX_BYTES) return []
-      return reduceAimeterState(JSON.parse(readFileSync(deps.aimeterPath, 'utf8')), now(), hostname()).filter(r => eligible(r.provider))
+      return reduceAimeterState(readJsonFile(deps.aimeterPath), now(), accountId(hostname())).filter(r => eligible(r.provider))
     } catch { return [] }
   }
   return {

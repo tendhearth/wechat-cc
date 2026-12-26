@@ -6,7 +6,7 @@ import type { DeskHttpHandResult } from '../../domain/yi-protocol'
 import { makeHandEntryHome } from '../../features/phone/hand-entry'
 import { removeTempDir } from '../../lib/test-temp'
 import { startQuotaReport } from './report-home'
-import { makeSubscriptionQuota, usesSubscription } from './service'
+import { accountId, makeSubscriptionQuota, usesSubscription } from './service'
 
 let dir: string, aimeterPath: string
 const write = (usedPct: number, version = 1) => {
@@ -38,6 +38,12 @@ describe('读本机 AI Meter', () => {
     expect(usesSubscription('claude', {})).toBe(true)
     expect(usesSubscription('claude', { ANTHROPIC_BASE_URL: 'https://gw.example.com' })).toBe(false)
     expect(usesSubscription('claude', { ANTHROPIC_API_KEY: 'fake' })).toBe(false)
+  })
+
+  it('同一个账号在两台电脑上编号一样;没有邮箱的账号不会并到一起', () => {
+    expect(accountId('a')('codex:Me@example.com', true)).toBe(accountId('b')('codex:me@example.com', true))
+    expect(accountId('a')('codex:~/.codex', false)).not.toBe(accountId('b')('codex:~/.codex', false))
+    expect(accountId('a')('codex:me@example.com', true)).toMatch(/^[0-9a-f]{16}$/)
   })
 
   it('别的电脑报来的读数重启后还在,带着原来的读数时间', () => {

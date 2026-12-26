@@ -2,7 +2,6 @@
  * 订阅账号的额度读数(纯函数)。主人 2026-12-25 定:**CC 不向任何供应商查额度**(查得勤可能触发风控),唯一来源是本机
  * AI Meter 写的 state.json。读数**只用来在「CC 的连接」里显示**:不拦活、不换执行者、不标「用完」(那只看真回合的失败)。
  */
-import { createHash } from 'node:crypto'
 import { executorNames } from './provider-display-names'
 import type { QuotaReadingT as QuotaReading } from '@wechat-cc/protocol'
 
@@ -19,9 +18,9 @@ const label = (v: unknown, max: number): string | null => typeof v === 'string' 
 
 /**
  * state.json(version 1)→ 几个账号的读数;版本不认识 ⇒ 空,一条坏的不连累别的。只挑下面写出来的几样,邮箱、目录、花费一概不取。
- * `id` 是哈希,同一个账号在每台电脑上一样,才能合并;没有邮箱的账号编号是目录(每台都一样)⇒ 掺进电脑名。
+ * `idOf` 把 AI Meter 的账号编号(里面有邮箱)换成不能反推的。
  */
-export function reduceAimeterState(raw: unknown, now: number, machine: string): QuotaReading[] {
+export function reduceAimeterState(raw: unknown, now: number, idOf: (account: string, hasEmail: boolean) => string): QuotaReading[] {
   const root = raw as { version?: unknown; providers?: unknown } | null
   if (root?.version !== 1) return []
   return list(root.providers).flatMap(p => typeof p.id !== 'string' || !PROVIDERS.includes(p.id) ? [] : list(p.accounts).flatMap((a): QuotaReading[] => {
@@ -34,8 +33,7 @@ export function reduceAimeterState(raw: unknown, now: number, machine: string): 
         if (typeof w.id !== 'string' || !/^[a-z0-9_]{1,40}$/.test(w.id) || used === null) return []
         return [{ id: w.id, label: label(w.label, 24) ?? '', usedPct: w.rolled === true ? null : Math.min(100, Math.max(0, used)), resetAt: w.rolled === true ? null : num(w.resetAt), windowMs: num(w.windowMs) }]
       }).slice(0, 10)
-    const id = createHash('sha256').update(`cc-quota\0${a.id.toLowerCase()}\0${a.email ? '' : machine}`).digest('hex').slice(0, 16)
-    return windows.length ? [{ id, provider: p.id as string, label: label(a.label, 40), active: a.active === true, readingAt, stale: a.stale === true, windows }] : []
+    return windows.length ? [{ id: idOf(a.id, !!a.email), provider: p.id as string, label: label(a.label, 40), active: a.active === true, readingAt, stale: a.stale === true, windows }] : []
   }))
 }
 
