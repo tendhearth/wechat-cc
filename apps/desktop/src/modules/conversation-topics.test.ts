@@ -336,6 +336,20 @@ describe('话题详情里改错', () => {
     expect(document.querySelector('.conversation-topic-panel [role="status"]')?.textContent).toContain('私人话题')
   })
 
+  // 2026-12-26 合并队列红过一次:选好了、还没点「并到…」,面板正好重画,选择被清空,点了没反应
+  it('选好话题以后面板重画一次 ⇒ 选的还在,「并到…」照样送出去',async()=>{
+    const {writes,reads}=corrected(); await openTopic(); await settle()
+    const picker=()=>document.querySelector('details[data-topic-manage] > select') as HTMLSelectElement
+    const before=picker(),n=reads();before.value='b';before.dispatchEvent(new Event('change'))
+    await current!.refresh()
+    expect(reads()).toBeGreaterThan(n)
+    expect(picker()).not.toBe(before)
+    expect(picker().value).toBe('b')
+    ;[...document.querySelectorAll('.conversation-topic-panel button')].find(b=>b.textContent==='并到…')!.dispatchEvent(new Event('click'))
+    await settle()
+    expect(writes.at(-1)).toEqual([expect.stringMatching(/merge$/),expect.objectContaining({id:'a',into:'b'})])
+  })
+
   it('改完以后「管理话题」还开着,接着改下一条不用再点开',async()=>{
     corrected(); await openTopic()
     const manage=()=>[...document.querySelectorAll('.conversation-topic-panel details')].find(d=>d.querySelector('summary')?.textContent==='管理话题') as HTMLDetailsElement
