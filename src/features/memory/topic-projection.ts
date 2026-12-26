@@ -2,6 +2,8 @@ import { visibleTopicEntryIds, topicMatterAccess, localTopicContext } from '../.
 import type { Db } from '../../lib/db'
 import { makeThreadsStore } from '../../lib/threads-store'
 import { type MatterSeen } from '../../adapters/store/matter-seen'
+import { makeFirstTerminalMessageReader } from '../../adapters/store/terminal-steps'
+import { executorNames } from '../../domain/provider-display-names'
 import { projectActivities, projectSeen, projectActivityRevision, type ProjectActivity } from './project-activity'
 import type { ProjectTaskActivitySource } from '../../ports/topic-activity'
 import { makeTopicBubbles, topicMatters, topicRevision } from '../../lib/topic-bubbles'
@@ -59,6 +61,20 @@ export async function topicsProjection(db:Db,owner:string,page?:TopicsPage,seen:
   const snapshot=await cached.value
   return {...snapshot,...(page?snapshot.pageOf(page):{topics:[],total:0})}
 }
+/** 这个话题记下的事出自哪几条终端会话,出得多的在前。会话那行照常画:名字是主人开头那句,小字说有几条记忆出自它。 */
+function sourceSessions(db: Db, id: string, entryIds: string) {
+  const opening = makeFirstTerminalMessageReader(db)
+  return db.query<{ matter: string; session: string; source: string; title: string; at: number; notes: number }, [string, string]>(`
+    SELECT m.id AS matter, c.session_id AS session, c.source, m.title, c.last_event_at AS at, count(*) AS notes
+    FROM topic_entries e JOIN matters m ON m.id=e.matter_id AND m.kind='terminal' AND m.archived_at IS NULL
+    JOIN matter_bindings b ON b.matter_id=m.id AND b.surface='cli' JOIN cli_sessions c ON c.session_id=b.surface_key
+    WHERE e.thread_id=? AND e.id IN (SELECT value FROM json_each(?)) GROUP BY m.id ORDER BY notes DESC, at DESC`).all(id, entryIds)
+    .map(r => {
+      const title = Array.from((opening(r.matter, r.session, r.source) ?? '').replace(/\s+/gu, ' ').trim() || r.title).slice(0, 80).join('')
+      return { id: r.matter, kind: 'terminal', detailRoute: `/v1/matter?id=${encodeURIComponent(r.matter)}`, title, state: 'idle', archivedAt: null,
+        session: { id: r.matter, kind: 'terminal' as const, title, executor: r.source, displayName: executorNames(r.source).name, activity: 'idle' as const, latestStep: `${r.notes} 条记忆出自这里`, updatedAt: r.at, requestId: null } }
+    })
+}
 export type TopicSection = 'entries' | 'matters' | 'messages'
 export async function topicDetailPage(db: Db, owner: string, id: string, offsets: Record<TopicSection, number>, limits: Record<TopicSection, number>, seen: MatterSeen = projectSeen(db), snapshot?: Awaited<ReturnType<typeof topicsProjection>>) {
   snapshot??=await topicsProjection(db,owner,undefined,seen)
@@ -81,6 +97,8 @@ export async function topicDetailPage(db: Db, owner: string, id: string, offsets
       .sort((a,b)=>Number(b.state==='waiting')-Number(a.state==='waiting')||Number(b.state==='working')-Number(a.state==='working')||a.id.localeCompare(b.id))
     const sessions=activities.get(id)?.sessions??[],sessionIds=new Set(sessions.map(s=>s.id))
     allMatters=[...sessions.map(session=>({id:session.id,kind:session.kind,detailRoute:`/v1/matter?id=${encodeURIComponent(session.id)}`,title:session.title,state:session.activity,archivedAt:null,session})),...linkedMatters.filter(m=>!sessionIds.has(m.id))]
+    const listed=new Set(allMatters.map(m=>m.id))
+    allMatters.push(...sourceSessions(db,id,allowedEntries).filter(m=>!listed.has(m.id)))
     snapshot.matterRows.set(id,allMatters)
   }
   const permittedMatters=topicMatterAccess(db,localTopicContext(owner),allMatters.map(m=>m.id)).allowed
