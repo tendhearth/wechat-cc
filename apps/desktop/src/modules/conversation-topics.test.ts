@@ -336,6 +336,17 @@ describe('话题详情里改错', () => {
     expect(document.querySelector('.conversation-topic-panel [role="status"]')?.textContent).toContain('私人话题')
   })
 
+  it('记着出处的那条能打开当时的对话;没记的不出按钮',async()=>{
+    const {openMatter}=setup(async(_m:string,path:string)=>{
+      if(path.includes('/subscribe/'))return new Promise(()=>{})
+      if(path.includes('/detail'))return {topic:topic('a'),entries:[{id:'e1',line:'巡检',body:'',source:'work',matterId:'m1',updatedTs:'2026-12-26',status:'live'},{id:'e2',line:'随口说的',body:'',source:'chat',matterId:null,updatedTs:'2026-12-26',status:'live'}],matters:[],messages:[],pages:{}}
+      return {topics:[topic('a')],revision:'1'}
+    });await openTopic()
+    const opens=[...document.querySelectorAll('[data-entry-id] button')].filter(b=>b.textContent==='看当时的对话') as HTMLButtonElement[]
+    expect(opens.map(b=>b.closest('[data-entry-id]')!.getAttribute('data-entry-id'))).toEqual(['e1'])
+    opens[0]!.click();expect(openMatter).toHaveBeenCalledWith('m1')
+  })
+
   // 2026-12-26 合并队列红过一次:选好了、还没点「并到…」,面板正好重画,选择被清空,点了没反应
   it('选好话题以后面板重画一次 ⇒ 选的还在,「并到…」照样送出去',async()=>{
     const {writes,reads}=corrected(); await openTopic(); await settle()

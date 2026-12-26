@@ -227,6 +227,7 @@ export function mountMemoryTopics({root,call,openMatter,locateMessage,manage,onT
           const disclosure = document.createElement('details');disclosure.dataset.entryId=item.id;disclosure.open=expanded.has(item.id)
           disclosure.innerHTML = `<summary>${escapeHtml(item.line)}${item.status==='superseded'?' · 不再采用':''}${item.recalled && item.status === 'live' ? ' · 这次想起' : ''}</summary><p>${escapeHtml(item.body)}</p><small>${escapeHtml(item.source)} · ${escapeHtml(formatRelativeTime(item.updatedTs))}</small>`
           const summary=disclosure.querySelector('summary');if(summary instanceof HTMLElement)summary.dataset.topicFocusKey=`entry:${item.id}`
+          if(item.matterId)disclosure.append(button('看当时的对话',()=>openMatter(item.matterId)))
           if(item.status==='live'&&!stale)disclosure.append(button('这条不对',()=>{void editTopic('wrong',{id:item.id})}))
           panel.append(disclosure)
         }
