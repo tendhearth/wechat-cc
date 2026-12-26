@@ -1,6 +1,8 @@
-import { test, expect, clickNav } from './fixtures'
+import { test, expect, clickNav, useOldMemoryPage } from './fixtures'
 import { secondaryFixtures, owner } from './secondary-fixtures'
 import type { Page } from '@playwright/test'
+
+test.beforeEach(useOldMemoryPage)
 
 async function boot(page: Page, shimUrl: string) {
   await page.goto(shimUrl)

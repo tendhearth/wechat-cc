@@ -8,9 +8,11 @@
 // DOM (CSS shows/hides via data-mode); tests that need the dashboard
 // visible switch data-mode via page.evaluate.
 
-import { test, expect, clickNav, clickRevealed, WORKBENCH_ROUTES } from './fixtures'
+import { test, expect, clickNav, clickRevealed, WORKBENCH_ROUTES, useOldMemoryPage } from './fixtures'
 import { REPORTS } from './reports'
 import { answerPlace, placeItem, placeRow, terminalPlace } from './roster-fixture'
+
+test.beforeEach(useOldMemoryPage)
 
 async function bootIntoDashboard(page: import('@playwright/test').Page, shimUrl: string) {
   await page.goto(shimUrl,{waitUntil:'domcontentloaded'})

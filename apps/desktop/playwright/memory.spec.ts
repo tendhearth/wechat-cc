@@ -13,7 +13,9 @@
 // shim intercepts that call (added in this commit) so the seeded test_chat
 // becomes available without writing real files to disk.
 
-import { test, expect, clickNav } from './fixtures'
+import { test, expect, clickNav, useOldMemoryPage } from './fixtures'
+
+test.beforeEach(useOldMemoryPage)
 
 async function bootIntoDashboard(page: import('@playwright/test').Page, shimUrl: string) {
   await page.goto(shimUrl)
