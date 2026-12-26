@@ -410,7 +410,7 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   border-color: var(--th-desk-edge);
 }
 [data-desk-wide] :is(#converse-earlier, #converse-later, #converse-stop),
-[data-desk-wide] :is(.converse-latest, .converse-earlier, :where(#converse-earlier, #converse-later, #converse-stop)) {
+[data-desk-wide] :is(.converse-latest, .converse-earlier, .converse-view-switch, :where(#converse-earlier, #converse-later, #converse-stop)) {
   font: 400 12.5px/1.6 var(--th-font-desk-ui);
   color: var(--th-ink-soft);
 }

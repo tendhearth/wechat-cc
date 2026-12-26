@@ -36,7 +36,7 @@ test('新的对话画面:能换过去、照常说话和打开东西、记得住�
   await expect(page.getByTestId('thread')).toHaveCount(0)
   await page.locator('#converse-view-switch').click()
   await say('明天上午有空吗')
-  await expect(page.getByTestId('chat-bubble-me').last()).toContainText('明天上午有空吗')
+  await expect(page.getByTestId('chat-bubble-me').last()).toHaveText('我明天上午有空吗')
   await expect(page.locator('#converse-scroll .converse-bubble')).toHaveCount(0)
   await expect(page.getByTestId('thread-voice')).toBeVisible()
   await expect(page.getByTestId('thread-sticker').first()).toBeVisible()

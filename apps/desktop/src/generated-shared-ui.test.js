@@ -95,6 +95,7 @@ describe('打好的对话画面', () => {
     ui.update(threadRows(messages))
     const [mine, reply] = ui.rows()
     expect(mine.textContent).toContain('明天有空吗')
+    expect(mine.textContent).toContain('我') // 系统是英文也一样:桌面只有中文
     expect(reply.querySelector('[data-testid="chat-bubble-cc"]').textContent).toContain('都空着')
     ui.update(threadRows([...messages, { id: 3, role: 'cc', text: '…', pending: true }]))
     expect(ui.rows()).toHaveLength(3)

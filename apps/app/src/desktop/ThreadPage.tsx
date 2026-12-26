@@ -3,6 +3,7 @@
 import { Component, createElement, memo, type ReactNode } from 'react'
 import { Image, Pressable, View, type ViewProps } from 'react-native'
 import { t, type Lang } from '../i18n'
+import { LangOverrideCtx } from '../i18n/useLang'
 import { ChatMessage } from '../ui/ChatMessage'
 import { Icon } from '../ui/Icon'
 import { componentAppearance, radius, space } from '../ui/tokens'
@@ -81,7 +82,8 @@ export class ThreadBoundary extends Component<{ onFail(error: unknown): void; ch
 }
 
 export function ThreadPage({ rows, lang, on }: { rows: readonly ThreadRow[]; lang: Lang; on: ThreadActions }) {
-  return <View testID="thread" style={{ width: '100%', gap: space.l }}>
+  // 里面共用的小件自己问语言;桌面只有中文,不跟系统走。
+  return <LangOverrideCtx.Provider value={lang}><View testID="thread" style={{ width: '100%', gap: space.l }}>
     {rows.map(row => <Item key={row.id} row={row} sig={JSON.stringify(row)} lang={lang} on={on} />)}
-  </View>
+  </View></LangOverrideCtx.Provider>
 }
