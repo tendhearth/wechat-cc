@@ -683,6 +683,9 @@ it('Codex 旧记录从强形状项目说明后取本人任务，截断或只有�
     expect(read(prepare('empty', [{text: wrapped}]), 'empty', 'codex')).toBeUndefined()
     const pasted = prepare('pasted', [{text: wrapped, codexUserAuthored: true}])
     expect(read(pasted, 'pasted', 'codex')).toBe(wrapped)
+    // 2026-12-26 真机:笔记本送来的 66 条里 42 条名字是这段说明
+    const bare = wrapped.replace(' for /work/app', '')
+    expect(read(prepare('sent', [{text: bare, codexUserAuthored: true}, {text: '两个手机能做什么？', codexUserAuthored: true}]), 'sent', 'codex')).toBe('两个手机能做什么？')
     const discussion = header.split('\n')[0] + '\n请解释这个标题'
     expect(read(prepare('talk', [{text: discussion}]), 'talk', 'codex')).toBe(discussion)
     expect(read(prepare('other', [{text: wrapped}]), 'other', 'claude')).toBe(wrapped)
