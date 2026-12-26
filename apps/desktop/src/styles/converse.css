@@ -287,3 +287,34 @@
 #converse-thread { display: block; flex-shrink: 0; width: 100%; }
 .converse-view-switch { flex-shrink: 0; align-self: flex-end; min-height: 28px; margin: 0 12px; padding: 0 6px; border: 0; background: none; color: var(--th-ink-soft); font: inherit; font-size: var(--th-size-small); cursor: pointer; }
 .converse-view-switch:hover { color: var(--th-ink); }
+
+/* 聊天框里的模型菜单(chat-model-menu.js):往上弹,不挡正在写的字。 */
+.chat-model { position: relative; flex: none; min-width: 0; }
+.chat-model-trigger { display: inline-flex; align-items: center; gap: 4px; max-width: 240px; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--th-ink-soft); font: inherit; font-size: var(--th-size-small); cursor: pointer; }
+.chat-model-trigger:hover, .chat-model-trigger[aria-expanded="true"] { background: var(--th-rail); color: var(--th-ink); }
+.chat-model-trigger:disabled { cursor: default; background: transparent; color: var(--th-ink-soft); }
+.chat-model-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-model-chevron { flex: none; }
+.chat-model-trigger:is([data-problem], :disabled) .chat-model-chevron { display: none; }
+.chat-model-panel { position: absolute; right: 0; bottom: calc(100% + var(--th-space-s)); z-index: 20; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; width: min(320px, calc(100vw - 32px)); max-height: min(440px, 60vh); padding: 10px; border: 1px solid var(--th-hair); border-radius: 14px; background: var(--th-paper); color: var(--th-ink); font-size: var(--th-size-small); }
+.chat-model-panel:focus { outline: none; }
+.chat-model-panel p { margin: 0; padding: 0 6px; color: var(--th-ink-soft); font-size: var(--th-size-caption); }
+.chat-model-panel button { border: 0; border-radius: 8px; background: transparent; color: var(--th-ink); font: inherit; cursor: pointer; }
+.chat-model-panel button:hover { background: var(--th-rail); }
+.chat-model-panel button:disabled { opacity: var(--th-button-disabled-opacity); cursor: default; }
+.chat-model-services { display: flex; flex: none; flex-wrap: wrap; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--th-hair); }
+.chat-model-panel .chat-model-service { padding: 4px 10px; color: var(--th-ink-soft); }
+.chat-model-panel .chat-model-service[aria-pressed="true"] { background: var(--th-rail); color: var(--th-ink); }
+.chat-model-list { flex: 1 1 auto; min-height: 40px; overflow-y: auto; }
+.chat-model-panel .chat-model-option { position: relative; display: block; width: 100%; padding: 7px 8px 7px 26px; text-align: left; overflow-wrap: anywhere; }
+.chat-model-option small { display: block; color: var(--th-ink-soft); font-size: var(--th-size-caption); }
+.chat-model-option[aria-checked="true"]::before { content: "✓"; position: absolute; left: 8px; color: var(--th-accent); }
+.chat-model-custom { display: flex; flex: none; gap: 6px; }
+.chat-model-custom input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--th-hair); border-radius: 8px; background: transparent; color: var(--th-ink); font: inherit; }
+.chat-model-panel .chat-model-custom button { flex: none; padding: 6px 10px; border: 1px solid var(--th-hair); }
+@media (max-width: 600px) {
+  .converse-compose:has(.chat-model) { position: relative; }
+  .chat-model { position: static; }
+  .chat-model-trigger { max-width: 40vw; }
+  .chat-model-panel { left: 0; right: 0; width: auto; }
+}

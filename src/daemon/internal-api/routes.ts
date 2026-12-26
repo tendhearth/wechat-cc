@@ -7,6 +7,7 @@ import { replyMetadataFields } from '@wechat-cc/protocol'
 import { CONVERSE_IMAGE_LIMITS, type ConverseImage } from '../app-reply'
 import { turnRoutes } from './routes-turn'
 import { mattersRoutes } from './routes-matters'
+import { ownerChatModelRoutes } from './routes-owner-chat-model'
 import { matterActionRoutes } from './routes-matter-actions'
 import { withDesktopAliases } from './legacy-desktop-routes'
 import { connectionsRoutes } from './routes-connections'
@@ -99,6 +100,7 @@ export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRout
     ...turnRoutes(deps, (key) => table[key] ?? mounted?.[key]),
     // 工作台的 /v1/workbench/* 由 workbench 模块自己挂(src/features/workbench,路由表标 module: 'workbench')
     ...mattersRoutes(deps),
+    ...ownerChatModelRoutes(deps),
     ...rosterRoutes(deps),
     ...placesRoutes(deps),
     ...terminalSearchRoutes(deps),

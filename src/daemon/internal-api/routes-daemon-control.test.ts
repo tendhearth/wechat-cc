@@ -397,6 +397,22 @@ describe('desktop model settings', () => {
     } finally { rmSync(stateDir, { recursive: true, force: true }) }
   })
 
+  it('自定义网关:列得出模型就给菜单,列不出才手写', async () => {
+    const stateDir = stateDirWith({ provider: 'codex', openaiModel: 'api/old' })
+    let offline = false
+    const modelCatalog = vi.fn(async () => { if (offline) throw new Error('offline'); return { source: 'native' as const, models: [{ id: 'Qwen3.8', displayName: 'Qwen3.8', reasoningEfforts: [] }] } })
+    const routes = routesWith({ stateDir, modelCatalog, llmRegistered: () => ['codex', 'openai'], manualModelSetting: () => 'fallback' })
+    const read = async (extra = '') => (await routes['GET /v1/model']!(new URLSearchParams(`catalog=1&provider=openai${extra}`), undefined, operator)).body
+    try {
+      expect(await read()).toMatchObject({ catalog: { models: [{ id: 'Qwen3.8' }] } })
+      expect(await read()).not.toHaveProperty('manual')
+      expect(await read('&status=1')).not.toHaveProperty('manual')
+      offline = true
+      expect(await read()).toMatchObject({ manual: true })
+      expect((await routes['POST /v1/model']!(settings, { scope: 'provider', provider: 'openai', model: 'typed/one' }, operator)).status).toBe(200)
+    } finally { rmSync(stateDir, { recursive: true, force: true }) }
+  })
+
   it('saves a CLI selection, releases only its provider, and clears the pin for default', async () => {
     const stateDir = stateDirWith({ provider: 'claude', model: 'old-1' })
     const own = { providerId: 'claude', alias: '_default', chatId: 'owner' }

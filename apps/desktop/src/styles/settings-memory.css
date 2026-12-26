@@ -138,6 +138,9 @@
 .model-picker .model-menu button small { width: 100%; margin-left: 18px; }
 .model-setting-detail { grid-column: 1 / -1; margin: 0; text-align: right; font-size: var(--th-size-small); color: var(--th-ink-soft); }
 .model-setting-detail:empty { display: none; }
+/* 当手时这台的「对话模型」不是 CC 在答的那个,聊天框里才是。 */
+#settings-ai[data-hand] #owner-model-setting { display: none; }
+#settings-hand-model-note { padding: var(--th-space-xs) 0; text-align: left; }
 
 /* 2026-12-21 设置重排:居中面板,左栏四个区,一行一个图标 + 短名;说明只在悬停和读屏里。 */
 #settings-drawer.settings-drawer {

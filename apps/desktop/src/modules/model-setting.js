@@ -141,7 +141,7 @@ export function mountModelSetting({ host, call, owner = false, fixedProvider, is
       if (owner && (!next.scope || (provider && provider !== next.provider))) throw new Error('provider_changed')
       if (fixedProvider && fixedProvider !== next.provider) throw new Error('provider_changed')
       saved = polling && saved?.provider === next.provider
-        ? { ...next, catalog: saved.catalog, providers: saved.providers }
+        ? { ...next, catalog: saved.catalog, providers: saved.providers, manual: next.manual ?? saved.manual }
         : next
       host.hidden = owner && !provider && !(next.scope === 'conversation' && next.model) && !next.change
       render()
@@ -239,17 +239,20 @@ export function mountModelSetting({ host, call, owner = false, fixedProvider, is
     })
   }
 
+  function openManual() {
+    if (!saved?.manual || !manualForm || !manualInput) return false
+    manualForm.hidden = false
+    manualInput.value = saved.model ?? ''
+    trigger.setAttribute('aria-expanded', 'true')
+    manualInput.focus()
+    manualInput.select()
+    return true
+  }
+
   /** @param {boolean} [reload] */
   async function open(reload = false) {
     if (!saved || trigger.disabled || saving || opening || !isOpen()) return
-    if (saved.manual && manualForm && manualInput) {
-      manualForm.hidden = false
-      manualInput.value = saved.model ?? ''
-      trigger.setAttribute('aria-expanded', 'true')
-      manualInput.focus()
-      manualInput.select()
-      return
-    }
+    if (openManual()) return
     if (reload || (fixedProvider && !saved.catalog)) {
       const focused = document.activeElement
       opening = true
@@ -260,6 +263,8 @@ export function mountModelSetting({ host, call, owner = false, fixedProvider, is
         opening = false
         trigger.removeAttribute('aria-busy')
       }
+      // 自定义网关列不出模型时,daemon 会让手写。
+      if (openManual()) return
       if (!saved?.catalog) {
         showCatalogError()
         return

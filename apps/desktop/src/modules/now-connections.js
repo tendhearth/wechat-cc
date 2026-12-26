@@ -313,7 +313,7 @@ export function mountNowConnections({ host, call, now = () => Date.now(), onSumm
         change.setAttribute('aria-label', '换模型')
         change.dataset.connectionFocus = 'model'
         change.addEventListener('click', ev => { ev.stopPropagation(); openModel?.(brain.provider, hand ? 'default' : 'owner') })
-        parts.push(overviewRow('nc-brain', '大脑', agentAvatarHtml(brain.provider, () => brain.name),
+        parts.push(overviewRow('nc-brain', hand ? '这台接活时用' : '大脑', agentAvatarHtml(brain.provider, () => brain.name),
           brain.model || brain.provider !== 'claude' || stale ? `${brain.name} · ${model}` : model, openModel ? change : undefined))
       }
       const diagnosticParts = needsYou ? [] : [head]

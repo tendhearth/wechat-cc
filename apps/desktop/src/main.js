@@ -340,12 +340,23 @@ function reflectDeskConnection(hand = !!(doctorPoller.current && isInstalledHand
     syncNotebookMail()
   }
 }
+/** 当手时,设置里的大脑 / 模型只管家里派到这台的活,不是 CC 聊天用的 —— 写清楚,别让人当成在答话的那个。 @param {boolean} hand */
+function reflectHandModelSettings(hand) {
+  const note = document.getElementById('settings-hand-model-note')
+  if (!note || note.hidden === !hand) return
+  note.hidden = !hand
+  document.getElementById('settings-ai')?.toggleAttribute('data-hand', hand)
+  const label = document.getElementById('settings-ai-label'), brain = document.getElementById('settings-brain-label')
+  if (label) label.textContent = hand ? '这台接活用的 AI' : 'AI'
+  if (brain) brain.textContent = hand ? '这台的默认大脑' : '默认大脑'
+}
 function renderRail() {
   const line = nowStatusLine(lastDaemon, lastPresence, lastSituation, connectionIssues)
   const report = doctorPoller.current
   const hand = !!report && isInstalledHand(report)
   reflectDeskConnection(hand)
   if (handBanner) renderHandBanner(handBanner, hand, homeConnection, homeEntry)
+  reflectHandModelSettings(hand)
   const title = connectionTitle(hand)
   const deskLabel = document.getElementById('desk-cc-presence')
   const situation = document.getElementById('desk-cc-situation')
@@ -368,6 +379,7 @@ const isSettingsOpen = () => !!document.getElementById('settings-drawer')?.class
 function refreshModelOverview() {
   if (doctorPoller.current && isInstalledHand(doctorPoller.current)) void doctorPoller.refresh()
   void nowConnections?.refresh()
+  document.dispatchEvent(new Event('desk-chat-model-changed'))
 }
 const modelSetting = globalModelHost && mountModelSetting({ host: globalModelHost, call: invokeWorkbenchApi, isOpen: isSettingsOpen,
   onLoaded: data => {
@@ -380,7 +392,7 @@ const modelSetting = globalModelHost && mountModelSetting({ host: globalModelHos
     void ownerModelSetting?.refresh(ownerModelProvider)
   } })
 const ownerModelSetting = ownerModelHost && mountModelSetting({ host: ownerModelHost, call: invokeWorkbenchApi, owner: true, isOpen: isSettingsOpen,
-  onSaved: () => { void nowConnections?.refresh() } })
+  onSaved: () => { refreshModelOverview() } })
 const providerModels = providerModelsHost instanceof HTMLDetailsElement ? mountProviderModelSettings({
   host: providerModelsHost, call: invokeWorkbenchApi, isOpen: isSettingsOpen,
   onSaved: provider => {

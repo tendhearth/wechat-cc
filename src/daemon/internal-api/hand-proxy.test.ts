@@ -65,9 +65,17 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
       updatedAt: 100,
     }
 
+    const chatModel = (provider: string, globalModel: string | null) => {
+      let pin: { provider: string; model: string | null } | null = null
+      return { ownerChatId: () => OWNER,
+        current: () => ({ mode: 'solo', provider: pin?.provider ?? provider, model: pin?.model ?? null, globalModel, providers: [{ id: 'claude', name: 'Claude' }, { id: 'openai', name: 'API' }] }),
+        set: (_chat: string, p: string, model: string | null) => { pin = { provider: p, model } } }
+    }
+    const homeModel = chatModel('openai', 'Qwen3.8'), handModel = chatModel('claude', null)
     const homeApi = createInternalApi({
       stateDir: homeDir,
       daemonPid: 1,
+      ownerChatModel: homeModel,
       places: { read: () => homePlaces } as never,
       roster: { read: () => homeRoster } as never,
       matters: {
@@ -197,6 +205,7 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
       ],
       places: { read: () => localPlaces } as never,
       roster: { read: () => localRoster } as never,
+      ownerChatModel: handModel,
       handProxy,
     }, { responseContracts: false })
 
@@ -228,6 +237,8 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
       homeSay,
       uploadedChunks,
       corrected,
+      homeModel,
+      handModel,
     }
   }
 
@@ -268,6 +279,12 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     const fix = await apiFetch(env.port, env.opToken, 'POST', '/v1/memory/correct', { id: 'aa01', verdict: 'wrong' })
     expect(fix.status).toBe(200)
     expect(env.corrected).toEqual([{ id: 'aa01', verdict: 'wrong' }])
+    // 聊天框的模型菜单(2026-12-25):读的、换的都是家里那条对话的,这台自己的不动
+    const model = await apiFetch(env.port, env.opToken, 'GET', '/v1/matter/owner-chat/model')
+    expect(await model.json()).toMatchObject({ ok: true, provider: 'openai', model: null, globalModel: 'Qwen3.8' })
+    const pick = await apiFetch(env.port, env.opToken, 'POST', '/v1/matter/owner-chat/model', { provider: 'openai', model: 'KIMI' })
+    expect(await pick.json()).toMatchObject({ ok: true, model: 'KIMI' })
+    expect([env.homeModel.current().model, env.handModel.current().model]).toEqual(['KIMI', null])
 
     // 4. GET /v1/workbench bridges home /v1/matters and satisfies WorkbenchListResponse contract
     const wbRes = await apiFetch(env.port, env.opToken, 'GET', '/v1/workbench?limit=50')
@@ -329,6 +346,8 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     const convOff = await apiFetch(env.port, env.opToken, 'POST', '/v1/companion/converse', { text: '掉线了吗' })
     expect(convOff.status).toBe(503)
     expect(await convOff.json()).toEqual({ ok: false, error: 'home_disconnected' })
+    const modelOff = await apiFetch(env.port, env.opToken, 'GET', '/v1/matter/owner-chat/model')
+    expect([modelOff.status, await modelOff.json()]).toEqual([503, { error: 'home_disconnected' }])
 
     // 3. Hybrid places falls back to local AND rejects home: ETag with local 200 (never 304!)
     const localPlaces = await apiFetch(env.port, env.opToken, 'GET', '/v1/places', undefined, { 'if-none-match': homeTag })

@@ -122,6 +122,8 @@ export interface InternalApiDeps {
   roster?: import('../../ports/roster').RosterReader
   places?: import('../../ports/places').PlacesReader
   matters?: import('../../app/matters/service').MattersService
+  /** 主人那条对话用哪个服务 / 模型(routes-owner-chat-model);手机和桌面共用。没接 ⇒ 503。 */
+  ownerChatModel?: import('./routes-owner-chat-model').OwnerChatModelPort
   /** 「CC 的连接」(spec 2026-10-01);main.ts 在 pipeline 接好后 setConnections。 */
   connections?: () => import('../connections').ConnectionsSnapshot
   connectionUsage?: Pick<import('../../domain/subscription-usage').UsageMonitor, 'get' | 'peek'>
@@ -396,7 +398,8 @@ export interface InternalApiDeps {
    */
   releaseSession?: (k: { alias: string; providerId: string; chatId: string }) => Promise<void>
   modelCatalog?: (providerId: string) => Promise<import('../../ports/agent-provider').AgentModelCatalog | undefined>
-  manualModelSetting?: (providerId: string) => boolean
+  /** true = 没有目录,只能手写;'fallback' = 有目录,读不到时才手写(自定义网关)。 */
+  manualModelSetting?: (providerId: string) => boolean | 'fallback'
   ownerModelSettings?: () => { chatId: string; provider: string; mode: import('../../domain/conversation').Mode } | null
   setOwnerModel?: (chatId: string, mode: Extract<import('../../domain/conversation').Mode, {kind: 'solo'}>) => void
   changeModel?: (scope: import('../../app/session-manager').ModelChangeScope, write: import('../../app/session-manager').ModelChangeWrite) => Promise<import('../../app/session-manager').ModelChangeResult>
@@ -585,7 +588,7 @@ export interface HandProxyPort {
 export const LATE_KEYS = [
   'delegate', 'conversation', 'a2a', 'socialView', 'knowledge', 'pairing', 'incidents',
   'cliSetup', 'llmRefreshProvider', 'llmHealth', 'llmRegistered', 'llmNames', 'llmEndpoints',
-  'workbenchSuspended', 'desktopSeen', 'matters', 'roster', 'places', 'companionConverse', 'petTurn', 'settingsLink', 'connections', 'connectionUsage', 'setOwnComputer', 'handProxy',
+  'workbenchSuspended', 'desktopSeen', 'matters', 'ownerChatModel', 'roster', 'places', 'companionConverse', 'petTurn', 'settingsLink', 'connections', 'connectionUsage', 'setOwnComputer', 'handProxy',
   'cliUpgrade',
 ] as const satisfies readonly (keyof InternalApiDeps)[]
 export type LateKey = typeof LATE_KEYS[number]

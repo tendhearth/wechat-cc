@@ -45,6 +45,8 @@ export interface OpenAiAgentProviderOptions {
    * 在注册那一刻读的配置)。闸门按它判,不按此刻的 agent-config 判。不给 ⇒ 闸门拿不准 ⇒ 按需要保护。
    */
   endpoint?: { baseUrl: string; model: string }
+  /** 网关现在有哪些模型(daemon/openai-models.ts 的 openaiModelCatalog);注册表那层先过网络守护。 */
+  modelCatalog?: () => Promise<import('../../../ports/agent-provider').AgentModelCatalog>
   /** 后台评估(cheapEval/strongEval)单独用的模型(agent-config `openaiEvalModel`,现取)。不给 / 回空 ⇒ 默认模型。
    *  对话不受影响:主人可以聊天用 Qwen、后台判断用 DeepSeek。 */
   evalModel?: () => string | undefined
@@ -275,6 +277,7 @@ export function createOpenAiAgentProvider(opts: OpenAiAgentProviderOptions): Age
 
   return {
     supportsIsolatedEvaluation: true,
+    ...(opts.modelCatalog ? { modelCatalog: opts.modelCatalog } : {}),
     // 会话 / 评估都用 makeChatModel(构造时的 base URL);模型:会话钉的 ?? 默认,评估用 evalModel ?? 默认。
     callTarget: (kind, ctx) => callTarget(kind === 'cheapEval' || kind === 'strongEval' ? evalModel() : ctx?.model),
     canResume: (path, sessionId) => opts.sessions !== undefined && opts.connectionHash !== undefined && sessions.canResume(sessionId, path, connection),

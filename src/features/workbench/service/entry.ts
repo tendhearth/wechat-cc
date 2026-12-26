@@ -209,7 +209,7 @@ export function makeEntryDomain(ctx:ServiceCtx, domains:EntryDomains) {
     const path=project?.path??ctx.deps.managedWorkspaceRoot
     if(!path)throw Error('entry_not_wired')
     if(!project)mkdirSync(path,{recursive:true,mode:0o700})
-    return modelCatalog(input.providerId,path)
+    return modelCatalog(input.providerId,path,{anyExecutor:true})
   }
   return { managed,requireEntryOwner,entryResult, entryOptions,availableExecutors:()=>planExecutors().available,planExecutors,entryReceipt,createEntry,entryModels }
 }

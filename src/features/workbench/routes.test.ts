@@ -211,7 +211,7 @@ describe('Workbench internal HTTP API', () => {
   })
   it('discovers models through the exact operator route and rejects other credentials, methods and malformed queries',async()=>{
     const catalog={source:'native',models:[{id:'model-a',displayName:'Model A',reasoningEfforts:['high']}]}
-    const modelCatalog=vi.fn(async()=>catalog),{request,operatorToken,trustedToken}=await start(service({modelCatalog}))
+    const modelCatalog=vi.fn(async()=>catalog),entryModels=vi.fn(async()=>catalog),{request,operatorToken,trustedToken}=await start(service({modelCatalog,entryModels}))
     const route='/v1/workbench/models?providerId=codex&path=%2Ftmp%2Fproject'
     const response=await request(route,{},operatorToken)
     expect(response.status).toBe(200);expect(await response.json()).toEqual({catalog})
@@ -220,7 +220,11 @@ describe('Workbench internal HTTP API', () => {
     expect((await request(route,{},'invalid')).status).toBe(401)
     expect((await request(route,{method:'POST'},operatorToken)).status).toBe(404)
     expect((await request('/v1/workbench/models/extra?providerId=codex&path=/tmp',{},operatorToken)).status).toBe(404)
-    for(const suffix of ['', 'providerId=codex','providerId=bad%2Fprovider&path=/tmp','providerId=codex&path=relative','providerId=codex&path=/tmp&path=/other','providerId=codex&providerId=claude&path=/tmp','providerId=claude&path=%2Ftmp%00bad','providerId=claude&path=%2F'+'x'.repeat(4096)]){
+    // 桌面聊天框换模型:没有文件夹,只问这个服务有哪些模型。
+    expect(await (await request('/v1/workbench/models?providerId=codex',{},operatorToken)).json()).toEqual({catalog})
+    expect(entryModels).toHaveBeenCalledExactlyOnceWith({providerId:'codex'},expect.objectContaining({surface:'desktop'}))
+    expect((await request('/v1/workbench/models?providerId=codex',{},trustedToken)).status).toBe(403)
+    for(const suffix of ['', 'providerId=bad%2Fprovider','providerId=bad%2Fprovider&path=/tmp','providerId=codex&path=relative','providerId=codex&path=/tmp&path=/other','providerId=codex&providerId=claude&path=/tmp','providerId=claude&path=%2Ftmp%00bad','providerId=claude&path=%2F'+'x'.repeat(4096)]){
       expect((await request('/v1/workbench/models?'+suffix,{},operatorToken)).status).toBe(400)
     }
     expect(modelCatalog).toHaveBeenCalledTimes(1)

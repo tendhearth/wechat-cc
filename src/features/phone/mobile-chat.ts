@@ -83,25 +83,7 @@ export interface MobileChatDeps {
   speak?(text: string): Promise<{ audio: Buffer; mime: string }>
   /** 只读:电脑上配没配语音转文字(手机按钮先说清楚,不等录完才失败)。 */
   transcribeStatus?(): { configured: boolean }
-  /** 主人对话用哪个后端 / 模型(2026-10-06,与微信 `/api <模型>` 同一处:按对话钉 Mode.solo)。没接 ⇒ 503。 */
-  model?: {
-    ownerChatId(): string | null
-    current(chatId: string): ChatModelView
-    set(chatId: string, provider: string, model: string | null): void
-  }
 }
-
-export interface ChatModelView {
-  /** 'solo' 才有单一的 provider / model;多人模式(parallel / chatroom …)照实报,切换会改回 solo。 */
-  mode: string
-  provider: string
-  /** 这个对话钉的模型;null = 用这个后端的全局设置(globalModel)。 */
-  model: string | null
-  globalModel: string | null
-  providers: Array<{ id: string; name: string }>
-}
-/** 模型名:字母数字与 . _ / : - [ ](claude 的 `[1m]`),1–120 字,不能有空格。 */
-const MODEL_ID = /^[A-Za-z0-9._/:[\]-]{1,120}$/
 
 /** 主人 chat matter 的两种取法:peek 只读(GET 用),ensure 建 / 找并登记手机露面(说一句用)。 */
 export function makePhoneOwner(d: {
@@ -202,31 +184,6 @@ export function mobileChatRoutes(deps: MobileChatDeps | undefined): PhoneRouteTa
       return new Response(body, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } })
     }),
     // 搜主人那条对话(2026-10-06,对标 Orca 会话历史搜索):q 1–200 字;最多 30 条、每条截到 600 字(一帧装得下)。
-    // 这条对话用哪个后端 / 模型(2026-10-06,对标 Paseo / Orca 手机上换模型):读 + 钉(只影响主人这条对话,下一句生效)。
-    ...sharedRoute(['GET', 'POST'], '/v1/matter/owner-chat/model', ownsMethod(async (url: URL, req: Request) => {
-      if (!deps?.model) return err('model_not_wired', 503)
-      let chatId: string | null
-      try { chatId = deps.model.ownerChatId() } catch { return err('unavailable', 503) }
-      if (!chatId) return err('no_owner_chat', 404)
-      if (req.method === 'GET') {
-        try { return json({ ok: true, ...deps.model.current(chatId) }) } catch { return err('unavailable', 503) }
-      }
-      if (req.method !== 'POST') return err('method_not_allowed', 405)
-      let body: unknown
-      try { body = await req.json() } catch { return err('bad_json', 400) }
-      if (!body || typeof body !== 'object' || Array.isArray(body)) return err('invalid', 400)
-      const b = body as Record<string, unknown>
-      if (Object.keys(b).some(k => k !== 'provider' && k !== 'model')) return err('invalid', 400)
-      if (typeof b.provider !== 'string' || (b.model !== null && b.model !== undefined && (typeof b.model !== 'string' || !MODEL_ID.test(b.model)))) return err('invalid', 400)
-      let view: ChatModelView
-      try { view = deps.model.current(chatId) } catch { return err('unavailable', 503) }
-      if (!view.providers.some(p => p.id === b.provider)) return err('unknown_provider', 400)
-      try {
-        if (deps.model.ownerChatId() !== chatId) return err('no_owner_chat', 404)
-        deps.model.set(chatId, b.provider, typeof b.model === 'string' ? b.model : null)
-        return json({ ok: true, ...deps.model.current(chatId) })
-      } catch { return err('unavailable', 503) }
-    })),
     'GET /v1/matter/owner-chat/voice': ownsMethod(async (url: URL, req: Request) => {
       if (req.method !== 'GET') return err('method_not_allowed', 405)
       if (!deps?.message || !deps.speak) return err('voice_not_wired', 503)
