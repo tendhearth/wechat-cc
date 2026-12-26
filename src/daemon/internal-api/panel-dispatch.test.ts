@@ -173,7 +173,7 @@ it('keeps all desktop account routes off the phone panel and outside guest and s
 it('主人的另一台电脑报额度:家里说收、也真收下;手机的设备令牌两样都没有', async () => {
   await start()
   const receive = vi.fn()
-  api!.provide({ subscriptionQuota: { local: () => [], connection: () => ({}), receive } })
+  api!.provide({ subscriptionQuota: { connection: () => ({}), receive } })
   const accounts = [{ id: '0123456789abcdef', provider: 'claude', label: 'me', active: true, readingAt: 1, stale: false, windows: [] }]
   const post = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ accounts }) }
   const viaHand = (path: string, init: RequestInit = {}) => panel!.handleHandRequest(new Request(`http://127.0.0.1:1${path}`, init))
