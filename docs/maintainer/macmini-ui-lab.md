@@ -196,7 +196,7 @@ homebot 这次做了的：装上启动器；修好 `status`（它的源码底座
 
 ## mini 做什么、不做什么（2026-11-27 主人同意）
 
-- **断言以 CI 为准。** CI 的 `desktop-e2e` 在每个动了桌面的 PR 和合并队列那一轮跑整个 `apps/desktop/playwright`（Chromium）。mini 原来的标准 browser 道只跑其中 19 个 spec、同一个内核，通过与否是 CI 的子集，不再当验收门。
+- **断言以 CI 为准。** 合并门跑核心几页，每晚跑整个 `apps/desktop/playwright`（Chromium）。mini 原来的标准 browser 道只跑其中 19 个 spec、同一个内核，通过与否是 CI 的子集，不再当验收门。
 - **mini 的浏览器道只出截图。** 跑的是会往 `WECHAT_CC_DESIGN_SHOTS` 写图的那些 spec（`macmini-ui-entry.test.mjs` 按仓库现状核对这份清单：加了出图的 spec 就得加进来）。截图给人和模型看排版、对照前后版本；这是 CI 给不了的。
 - **mini 独有、继续是门的：** App（iOS 模拟器 + Maestro）、原生桌面（Tauri 窗口内、Appium）、截图审阅。
 - 「UI 验收必须先在 mini 通过」（AGENTS.md）指的就是这三样；单纯 Playwright 断言绿不绿看 CI。

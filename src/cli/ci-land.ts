@@ -173,7 +173,7 @@ export function resolveStack(top: number, open: PrInfo[], target: string, merged
 
 const POLL_MS = 3 * 60_000
 const BLIP_MS = 60_000
-/** 进 dev 的 PR 只跑几条轻的(changes、pr-rules、ci · gate),重的在队列里;这里只防「CI 根本没跑」。不走队列时另外要三平台全绿。 */
+/** 进 dev 的 PR 只跑几条轻的(changes、ci · gate),重的在队列里;这里只防「CI 根本没跑」。不走队列时另外要三平台全绿。 */
 const DEFAULT_MIN_CHECKS = 2
 const DEFAULT_TIMEOUT_MIN = 120
 const NO_CHECKS_GIVE_UP_MS = 10 * 60_000

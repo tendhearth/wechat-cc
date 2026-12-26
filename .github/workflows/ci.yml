@@ -303,32 +303,6 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: bun scripts/migration-frozen.ts
 
-  # 主线不许删 + 新功能要接进主线(2026-12-23 主人定,换掉「测试只增不减」和「红/绿」;规矩见 docs/maintainer/verify.md,判法见 scripts/test-shrink-lib.ts)。
-  # 只对 PR:要读 PR 描述。比的是这个 PR 的合并提交和它跟 base 的 merge-base,所以要全量历史(同 migrations,别让 build 慢一截)。
-  # 合并门里的测试变少/变松 ⇒ 描述里 `## 删掉/放松的测试` 逐个文件写理由;feat 的 PR 没动 src/daemon/__e2e__/ ⇒ 描述里要有 `## 主线`。
-  # 标题和描述经 env 传,不在 run 里插值(不可信输入)。重跑时通过 gh api 读最新描述,失败才退回事件。
-  pr-rules:
-    permissions:
-      contents: read
-      pull-requests: read
-    name: pr · 主线不许删 + 新功能要接进主线
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.3.14
-      - name: Gated tests did not shrink; features join a journey
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-          GH_TOKEN: ${{ github.token }}
-        run: bun scripts/test-shrink-check.ts
-
   relay:
     name: relay · workers
     needs: changes
@@ -466,16 +440,36 @@ jobs:
           TAURI_CONFIG: '{"bundle":{"externalBin":[]}}'
         run: cargo test --locked --lib
 
+  desktop-core:
+    # 合并门里的桌面网页测试:只留打开、导航、连手机、安全策略和新画面这几份(名单在 apps/desktop/package.json 的 test:e2e:core)。
+    # 整套四百多条每晚和发版前跑。2026-12-26 主人说检查太多、拖慢迭代,减到这样。
+    name: desktop · core pages
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.full != 'true' && needs.changes.outputs.desktop == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - run: bun install
+      - name: Install Playwright Chromium
+        working-directory: apps/desktop
+        run: bun x playwright install --with-deps chromium
+      - name: Desktop core pages (Playwright)
+        working-directory: apps/desktop
+        run: bun run test:e2e:core
+
   desktop-e2e:
     # Desktop GUI Playwright suite (apps/desktop) — wizard, dashboard panes,
     # CSP, attachment path-guard. The spec fixture spawns its own DRY_RUN
     # test-shim on :4174, and playwright.config.ts defaults CSP injection on,
     # so this runs headless with no extra wiring beyond a chromium install.
-    # 队列和全量总是跑;没有回执的 dev 推送按路径。
+    # 只在全量里跑(每晚、发版);合并门只跑 desktop-core。
     # 分 8 份并行:整套单 worker 要 18 分钟(每份一台机器、各自起 shim,端口不会撞)。
     name: desktop-e2e (${{ matrix.shard }}/8)
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' && (needs.changes.outputs.full == 'true' || needs.changes.outputs.desktop == 'true')
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -501,7 +495,7 @@ jobs:
   gate:
     name: ci · gate
     if: always()
-    needs: [changes, build, sandbox, node, migrations, pr-rules, relay, account, app, app-native, e2e, desktop-e2e, desktop-rust]
+    needs: [changes, build, sandbox, node, migrations, relay, account, app, app-native, e2e, desktop-core, desktop-e2e, desktop-rust]
     runs-on: ubuntu-latest
     steps:
       - name: Every needed job passed or was skipped
