@@ -284,3 +284,25 @@ describe('message helpers',()=>{
     expect(toolResultMessage('c1','reply','ok')).toEqual({role:'tool',content:[{type:'tool-result',toolCallId:'c1',toolName:'reply',output:{type:'text',value:'ok'}}]})
   })
 })
+
+// 2026-12-26 真机:截断把 emoji 切成两半,网关回 500「'utf-8' codec can't encode character '\ud83d'」,同一条对话接连失败
+it('半个 emoji 出门前换掉,完整的 emoji 和图片原样',async()=>{
+  const bodies:string[]=[]
+  const model=createApiModel({baseURL:'https://offline-emoji.invalid/v1',apiKey:'offline-fixture',model:'m',fetch:async(_input,init)=>{
+    bodies.push(String(init?.body))
+    const chunk={id:'r',object:'chat.completion.chunk',created:1,model:'m',choices:[{index:0,delta:{content:'好'},finish_reason:'stop'}]}
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`,{headers:{'content-type':'text/event-stream'}})
+  }})
+  const half='😀完整,切断'+'😀'.slice(0,1)
+  const turn=model.stream([{role:'system',content:half},{role:'user',content:[{type:'text',text:half},{type:'image',image:new Uint8Array([1,2,3]),mediaType:'image/png'}]}],[],new AbortController().signal)
+  for await(const _ of turn.deltas){/* 读完 */}
+  await turn.finished
+  await model.generate([{role:'user',content:half}])
+  expect(bodies).toHaveLength(2)
+  for(const body of bodies){
+    const sent=JSON.stringify(JSON.parse(body),(_k,v)=>typeof v==='string'&&!v.isWellFormed()?'HALF':v)
+    expect(sent).not.toContain('HALF')
+    expect(sent).toContain('😀完整,切断\ufffd')
+  }
+  expect(bodies[0]).toContain('data:image/png;base64,AQID')
+})

@@ -87,6 +87,17 @@ export function toolResultMessage(toolCallId:string,toolName:string,output:strin
   return{role:'tool',content:[{type:'tool-result',toolCallId,toolName,output:{type:'text',value:output}}]}
 }
 
+/**
+ * 半个 emoji(截断文字时把代理对切成了两半)发出去,网关直接 500(utf-8 编不了),这条对话之后每一句都跟着失败。
+ * 截断的地方很多,统一在出门前换成 U+FFFD;图片(Uint8Array)原样。
+ */
+function wellFormed<T>(value:T):T{
+  if(typeof value==='string')return value.toWellFormed() as T
+  if(Array.isArray(value))return value.map(wellFormed) as T
+  if(value&&typeof value==='object'&&Object.getPrototypeOf(value)===Object.prototype)return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,wellFormed(v)])) as T
+  return value
+}
+
 export function createApiModel(options:APIModelOptions,languageModelFactory?:LanguageModelFactory):APIModel{
   const baseURL=options.baseURL.trim(),apiKey=options.apiKey,modelId=options.model.trim()
   const maxOutputTokens=options.maxOutputTokens===null?undefined:options.maxOutputTokens??DEFAULT_MAX_OUTPUT_TOKENS
@@ -102,7 +113,8 @@ export function createApiModel(options:APIModelOptions,languageModelFactory?:Lan
     fetch:usageFetch(withHedge(makeTimeoutFetch(options.timeouts??openaiFetchTimeoutsFromEnv(),options.fetch),hedgeAfterMs),observe,options.beforeRetry,parameterFallback) as typeof fetch}).chatModel(modelId)
   const retry=makeOpenaiRetry(modelId,options)
   return{
-    stream(messages,toolSpecs,signal,retryAllowed=true){
+    stream(raw,toolSpecs,signal,retryAllowed=true){
+      const messages=wellFormed(raw)
       let requestBytes:number|undefined
       const model=modelFor(bytes=>{requestBytes=bytes},true,retryAllowed&&!options.budget?options.hedgeAfterMs:0)
       const first=messages[0]
@@ -183,7 +195,8 @@ export function createApiModel(options:APIModelOptions,languageModelFactory?:Lan
       }
       return{deltas:deltas(),finished:completion.promise,get requestBytes(){return requestBytes}}
     },
-    async generate(messages,signal=new AbortController().signal,retryAllowed=true){
+    async generate(input,signal=new AbortController().signal,retryAllowed=true){
+      const messages=wellFormed(input)
       const model=modelFor(undefined,retryAllowed)
       // streamText 而不是 generateText:只实现了流式的端点 / 测试替身也能用,一条路。
       // 显式给 max_tokens:思考型模型(Kimi / GLM 带思考)把思维链也算 completion token,上游默认预算被思考吃光就回
