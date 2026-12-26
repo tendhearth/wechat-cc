@@ -28,7 +28,8 @@ export interface AdmissionDomain {
   canResume(task:StoredTask): boolean
   continuation(task:StoredTask,execution?:AgentExecutionChoice): Continuation
   taskVersion(task:StoredTask): string
-  modelCatalog(providerId:string,path:string): Promise<AgentModelCatalog>
+  /** anyExecutor:只要执行者报得出目录就给(聊天换模型用);缺省还要求它的任务收得下模型设置。 */
+  modelCatalog(providerId:string,path:string,opts?:{anyExecutor?:boolean}): Promise<AgentModelCatalog>
   prepareContinuation(id:string,executionChoice?:unknown): Continuation
   acknowledgeUnattended(): number
 }
@@ -73,9 +74,9 @@ export function makeAdmissionDomain(ctx:ServiceCtx, domains:AdmissionDomains):Ad
   }
   // 指纹里放的是时间线的线上投影(不是步本身):步的 updatedAt / cursor 重写一次就变,投影只在看得见的内容变了才变 —— 跟 M6c 以前同一个值。
   function taskVersion(task:StoredTask){return snapshotHash(JSON.stringify({updatedAt:task.updatedAt,status:task.status,sessionId:task.sessionId,events:store.events(task.id),source:store.source(task.id)?.firstDispatchedAt,execution:store.execution.choice(task.id)}))}
-  async function modelCatalog(providerId:string,path:string):Promise<AgentModelCatalog>{
+  async function modelCatalog(providerId:string,path:string,opts:{anyExecutor?:boolean}={}):Promise<AgentModelCatalog>{
     const entry=provider(providerId),canonical=canonicalProject(path)
-    if(!entry.opts.workbench.features.modelCatalog||!entry.provider.modelCatalog)throw Error('model_catalog_unavailable')
+    if((!opts.anyExecutor&&!entry.opts.workbench.features.modelCatalog)||!entry.provider.modelCatalog)throw Error('model_catalog_unavailable')
     // Discovery providers own one bounded lifecycle, including process cleanup.
     // A second race here would abandon (rather than cancel) their work.
     try{return await entry.provider.modelCatalog({alias:'workbench:model-catalog',path:canonical})}

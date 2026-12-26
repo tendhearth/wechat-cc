@@ -39,6 +39,10 @@ import { registerSessions } from '../sessions-lifecycle'
 import { makeDependencyPrewarm } from '../dependency-prewarm'
 import { runStartupSweeps } from '../startup-sweeps'
 import { wireMain, type WiredDeps } from './index'
+import { makeOwnerChatModel } from './owner-chat-model'
+import { makePhoneChatId } from '../../features/phone'
+import { loadCompanionConfig } from '../../lib/companion-config'
+import { ownerChatIdOf } from '../owner-chat'
 
 export interface PipelineModule { run: PipelineRun; appTurn: AppTurn }
 
@@ -137,6 +141,10 @@ export function wiredModule(f: Foundation): DaemonModule<WiredDeps> {
       })
       internalApi.provide({ companionConverse: wired.companionConverse, ...(wired.roster ? {roster:wired.roster} : {}), ...(wired.places ? {places:wired.places} : {}) })
       if (wired.mattersService) internalApi.provide({ matters: wired.mattersService })
+      // 认的主人 chat 与手机对话同一条规矩(makePhoneChatId):两边对不上就当没有,免得改到别的对话上。
+      internalApi.provide({ ownerChatModel: makeOwnerChatModel({ stateDir, boot, ownerChatId: makePhoneChatId({
+        ownerChatId: () => ownerChatIdOf(stateDir), converseChatId: () => loadCompanionConfig(stateDir).default_chat_id ?? null,
+      }) }) })
       internalApi.provide({ petTurn: wired.petTurn })
       internalApi.provide({ settingsLink: wired.settingsPanelLink })
       internalApi.provide({

@@ -43,6 +43,7 @@ import { probeVersion, describeProbeFailure, createProbeRetrier, type VersionPro
 import { UNDER_TEST_RUNNER } from '../../lib/config'
 import { makeCheapEvalPreflight, grokNetworkPreflight } from './cheap-eval-preflight'
 import { assertCallAllowed, unresolvedTarget } from '../../lib/network-gate'
+import { makeOpenaiModels, openaiModelCatalog } from '../openai-models'
 import type { BootstrapDeps } from './types'
 import { AGY_STATIC_SESSION_KEY } from '../internal-api/token-registry'
 import appPkg from '../../../package.json' with { type: 'json' }
@@ -686,6 +687,7 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
       const { createApiModel } = await import('../../adapters/executors/openai/api-model')
       const { createMcpToolBridge } = await import('../../adapters/executors/openai/openai-mcp-bridge')
       const { makeChatSessionStore, openAiConnectionHash } = await import('../../adapters/executors/openai/api-sessions')
+      const gatewayModels = makeOpenaiModels({ baseUrl: () => openaiBaseUrl, apiKey: () => openaiKey })
       const provider = createOpenAiAgentProvider({
         approval: {
           revoke: hash => { deps.ilink.resolvePermission(hash, 'deny') },
@@ -697,6 +699,7 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
         },
         // 守护(评审 #193 P1-1):和 makeChatModel 用的是同一份 base URL / 默认模型 —— 注册这一刻读的。
         endpoint: { baseUrl: openaiBaseUrl, model: defaultOpenaiModel },
+        modelCatalog: () => openaiModelCatalog({ list: gatewayModels.list, config: readAgentConfig }),
         // 后台评估单独的模型(现取:改了配置下一次评估就换,不用重启)。
         evalModel: () => readAgentConfig().openaiEvalModel,
         evalFallbackModel: () => readAgentConfig().openaiModel || defaultOpenaiModel,

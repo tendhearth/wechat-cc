@@ -117,6 +117,10 @@ export function workbenchRoutes(deps: WorkbenchRoutesDeps): RouteTable {
         try{return{status:200,body:{catalog:await deps.workbench.entryModels({providerId,...(projectId?{projectId}:{})},phoneContext())}}}catch(error){return phoneError(error)}
       }
       const providerId=query.get('providerId'),path=query.get('path')
+      // 桌面聊天框换模型:没有文件夹可给,跟手机问同一份(当手的电脑转到家里时,家里看到的就是手机那一支)。
+      if(query.size===1&&isWorkbenchProviderId(providerId)){
+        try{return{status:200,body:{catalog:await deps.workbench.entryModels({providerId},entryContext())}}}catch(error){return mappedError(error)}
+      }
       if(query.getAll('providerId').length!==1||query.getAll('path').length!==1||!isWorkbenchProviderId(providerId)||!path||path.length>4096||path.includes('\0')||!isAbsolute(path))return invalid()
       try{return{status:200,body:{catalog:await deps.workbench.modelCatalog(providerId,path)}}}catch(error){return mappedError(error)}
     },

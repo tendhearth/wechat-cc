@@ -135,7 +135,7 @@ export function internalApiModule(f: Foundation): DaemonModule<InternalApiLifecy
         },
         manualModelSetting(providerId) {
           const provider = boot()?.registry.get(providerId)?.provider
-          return !!provider && !provider.modelCatalog
+          return !!provider && (!provider.modelCatalog || (providerId === 'openai' && 'fallback'))
         },
         ownerModelSettings: () => {
           const live = boot()

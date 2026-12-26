@@ -24,6 +24,7 @@ import { paintConversation, syncConversationLatest, showConversationLatest, conv
 import { V1, v1 } from '../daemon-client.js'
 import { createSharedThread, threadRows } from './shared-thread.js'
 import { replyAttribution, replyProvider, replyAgentName, replyAvatarHtml, loadReplyAgentNames, updateReplyAvatarNames } from './reply-avatar.js'
+import { mountChatModelMenu } from './chat-model-menu.js'
 
 /**
  * @typedef {{ getUserMedia: (c: MediaStreamConstraints) => Promise<MediaStream>, makeRecorder: (s: MediaStream) => MediaRecorder }} MediaDeps
@@ -191,6 +192,7 @@ function renderSkeleton(root, deps) {
         <span id="converse-recording-label" role="status">正在听…</span>
         <span id="converse-recording-time">00:00</span>
       </div>
+      <div class="chat-model" data-chat-model hidden></div>
       <div class="converse-toolbar">
         <button id="converse-mic" class="converse-mic" type="button" aria-pressed="false" aria-label="语音输入" title="语音输入">${icon("mic-01")}</button>
         <button id="converse-voice-toggle" class="converse-voice-toggle" type="button" aria-pressed="false" aria-label="朗读回复" title="自动朗读 CC 的回复">${icon("play")}</button>
@@ -1201,6 +1203,8 @@ export function initConversePage(deps, { focus = true } = {}) {
   renderMessages()
   sharedThread?.start()
   sharedHistoryReady = loadSharedHistory(deps)
+  const modelHost = root.querySelector('[data-chat-model]')
+  if (deps.invokeWorkbenchApi && modelHost instanceof HTMLElement) mountChatModelMenu(modelHost, deps.invokeWorkbenchApi)
   if (deps.invokeWorkbenchApi) void loadReplyAgentNames(deps.invokeWorkbenchApi).then(names => {
     if (document.getElementById('converse-root') !== root) return
     replyAgentNames = names; updateReplyAvatarNames(root,names)

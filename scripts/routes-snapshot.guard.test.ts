@@ -103,6 +103,7 @@ describe('从路由表推出来的名单与改造前快照逐条一致', () => {
       'GET /v1/llm/setup', 'POST /v1/llm/setup',
       // 持续目标第 1 步(2026-11-30):主人可在本机桌面查看和控制；第二步加已配对 App，链接与模型会话仍无权访问。
       'GET /v1/roster', // 名单只给 operator 与配对设备。
+      'GET /v1/matter/owner-chat/model', 'POST /v1/matter/owner-chat/model', // 桌面聊天框换模型(2026-12-25):配对设备本来就有,加本机 operator;会话令牌与链接照旧不行。
       'GET /v1/memory/curated', 'POST /v1/memory/correct', // 桌面用手机那一套记忆页(2026-12-25):配对设备本来就有,加本机 operator;会话令牌与链接照旧不行。
       'GET /v1/settings/recap', 'POST /v1/settings/recap', // 桌面偏好。
       'GET /v1/calendar/status', 'POST /v1/calendar/enabled', // 桌面日历偏好。

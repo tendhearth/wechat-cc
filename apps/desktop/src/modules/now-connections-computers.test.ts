@@ -96,7 +96,7 @@ describe('mountNowConnections:电脑那几行', () => {
     await ui.open()
     expect(h.querySelector('.nc-title')?.textContent).toBe('这台是 CC 的手')
     expect(h.querySelector('.nc-header svg.cc-hand[width="20"][aria-hidden=true]')).not.toBeNull()
-    expect([...h.querySelectorAll('.nc-overview-row')].map(row => row.textContent)).toEqual(['这台Mac', '家里的电脑', '大脑Codex · local换'])
+    expect([...h.querySelectorAll('.nc-overview-row')].map(row => row.textContent)).toEqual(['这台Mac', '家里的电脑', '这台接活时用Codex · local换'])
     expect(h.querySelector('.nc-computer .cc-hand')).not.toBeNull()
     expect(h.querySelector('.nc-computer-remote .cc-home')).not.toBeNull()
     expect(h.querySelector('.nc-computer .dot')).toBeNull()
