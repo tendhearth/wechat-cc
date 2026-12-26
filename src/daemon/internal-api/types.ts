@@ -123,7 +123,7 @@ export interface InternalApiDeps {
   places?: import('../../ports/places').PlacesReader
   matters?: import('../../app/matters/service').MattersService
   /** 主人那条对话用哪个服务 / 模型(routes-owner-chat-model);手机和桌面共用。没接 ⇒ 503。 */
-  ownerChatModel?: import('./routes-owner-chat-model').OwnerChatModelPort
+  ownerChatModel?: import('../../ports/owner-chat-model').OwnerChatModelPort
   /** 「CC 的连接」(spec 2026-10-01);main.ts 在 pipeline 接好后 setConnections。 */
   connections?: () => import('../connections').ConnectionsSnapshot
   connectionUsage?: Pick<import('../../domain/subscription-usage').UsageMonitor, 'get' | 'peek'>

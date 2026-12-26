@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { PHONE_API_SCHEMAS } from '@wechat-cc/protocol'
 import { ROUTES } from '../../../packages/protocol/src/routes'
-import { ownerChatModelRoutes, type OwnerChatModelPort } from './routes-owner-chat-model'
+import type { OwnerChatModelPort } from '../../ports/owner-chat-model'
+import { ownerChatModelRoutes } from './routes-owner-chat-model'
 import type { RouteHandler } from './types'
 
 type Caller = NonNullable<Parameters<RouteHandler>[2]>

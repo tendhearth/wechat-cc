@@ -5,7 +5,7 @@
 import { loadAgentConfig, modelForProvider } from '../../lib/agent-config'
 import { isKnownProviderId } from '../../lib/provider-ids'
 import type { Bootstrap } from '../bootstrap'
-import type { OwnerChatModelPort } from '../internal-api/routes-owner-chat-model'
+import type { OwnerChatModelPort } from '../../ports/owner-chat-model'
 
 export function makeOwnerChatModel(d: {
   stateDir: string

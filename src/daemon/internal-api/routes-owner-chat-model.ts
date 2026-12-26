@@ -3,22 +3,8 @@
  * 手机(设备令牌,含当手的电脑转过来的)和桌面(operator)共用这一个处理器;老 App 的 `/m/api/chat/model` 是别名。
  * 回包形状是手机一直在读的那份(ok / error),别改。
  */
+import type { OwnerChatModelPort } from '../../ports/owner-chat-model'
 import type { InternalApiDeps, RouteHandler, RouteTable } from './types'
-
-export interface OwnerChatModelView {
-  /** 'solo' 才有单一的 provider / model;多人模式(parallel / chatroom …)照实报,切换会改回 solo。 */
-  mode: string
-  provider: string
-  /** 这个对话钉的模型;null = 用这个服务的默认(globalModel)。 */
-  model: string | null
-  globalModel: string | null
-  providers: Array<{ id: string; name: string }>
-}
-export interface OwnerChatModelPort {
-  ownerChatId(): string | null
-  current(chatId: string): OwnerChatModelView
-  set(chatId: string, provider: string, model: string | null): void
-}
 
 /** 模型名:字母数字与 . _ / : - [ ](claude 的 `[1m]`),1–120 字,不能有空格。 */
 const MODEL_ID = /^[A-Za-z0-9._/:[\]-]{1,120}$/
