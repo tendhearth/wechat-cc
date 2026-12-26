@@ -67,7 +67,7 @@ const MUST_BE_ON = ['knowledge', 'social', 'pairing', 'a2a-server', 'yi', 'self-
  * 真机上本来就会往外打、沙盒的网络围栏(fake-boundaries.ts 的 fenceNetwork)当场拦下的请求。不在这张表里的往外请求 = 红:
  * 新代码想出网,要么走注入的缝让测试换成替身,要么在这里写清它在真机上是干什么的。
  */
-// 沙盒里允许出现的外连(目前没有):本机凭据由 fake-credentials 换成「没有」,订阅额度不会再拿开发者的真凭据连 api.anthropic.com。
+// 沙盒里允许出现的外连(目前没有):订阅额度只读本机 AI Meter 的文件,CC 自己不向供应商查;沙盒不给路径 ⇒ 也不读。
 const KNOWN_OUTBOUND: Array<{ url: RegExp; why: string }> = []
 const unexpectedOutbound = (blocked: readonly string[]) => blocked.filter(u => !KNOWN_OUTBOUND.some(k => k.url.test(u)))
 

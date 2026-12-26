@@ -537,6 +537,25 @@ export const ChatPage = z.object({ receipt: z.object({requestId:z.string(),statu
 // ── CC 的连接(spec 2026-10-01):手机拿到的是去掉 detail 的快照 ──────────
 
 export const ConnectionSource = z.object({ id: z.string(), kind: z.enum(['wechat_history', 'knowledge', 'plugin']), name: z.string(), label: z.string().optional(), state: z.enum(['ready', 'behind', 'not_loaded', 'unknown']), latestAt: z.number().nullable(), syncedAt: z.number().nullable() })
+/**
+ * 一个订阅账号的额度读数(2026-12-25):来源只有本机 AI Meter 的 state.json,CC 自己不向供应商查。
+ * 电脑之间传的、家里存的都只有这几样 —— 没有邮箱、目录、花费、项目。`id` 是账号的哈希。
+ */
+export const QuotaReading = z.object({
+  id: z.string().regex(/^[0-9a-f]{16}$/),
+  provider: z.string().regex(/^[a-z0-9_-]{1,32}$/),
+  label: z.string().max(40).nullable(),
+  active: z.boolean(),
+  readingAt: z.number(),
+  stale: z.boolean(),
+  windows: z.array(z.object({
+    id: z.string().regex(/^[a-z0-9_]{1,40}$/), label: z.string().max(24),
+    // null = 窗口已经重置,还没有新读数(显示「等更新」,不是 0%)。
+    usedPct: z.number().min(0).max(100).nullable(),
+    resetAt: z.number().nullable(), windowMs: z.number().nullable(),
+  })).max(10),
+})
+export type QuotaReadingT = z.infer<typeof QuotaReading>
 export const Connections = z.object({
   brain: z.object({ provider: z.string(), name: z.string(), model: z.string().nullable() }).optional(),
   // 手到家里电脑的连接。旧后台缺省时，手上按 unknown 画。
@@ -548,6 +567,8 @@ export const Connections = z.object({
     displayName: z.string(),
     windows: z.array(z.object({ usedPercent: z.number(), resetsAt: z.number().nullable(), durationMins: z.number().nullable() })),
   })).optional(),
+  // 上面那份只给老客户端(供应商是死枚举,多一家它就整份读不了);新客户端读这份:几个账号、Gemini、读数时间、等更新。
+  quotaAccounts: z.array(QuotaReading.extend({ displayName: z.string() })).optional(),
   generatedAt: z.number(), sources: z.array(ConnectionSource),
   // 插件快照还没出来 ⇒ daemon 真的还在启动。可选:老 daemon 不带(手机当不知道是否在启动)。
   starting: z.boolean().optional(),

@@ -13,7 +13,7 @@
 
 import { HOOKS_RUN, makeHooksAction } from './terminal-hooks.js'
 import { V1, v1 } from '../daemon-client.js'
-import { usageWindowDisplay } from '../generated/subscription-usage-display.js'
+import { usageRows } from '../generated/subscription-usage-display.js'
 import { mountButlerStatus } from './butler-status.js'
 import { icon } from './icons.js'
 import { createAgentAvatars } from '../shared/agent-avatars.js'
@@ -27,7 +27,7 @@ const { agentAvatarHtml } = createAgentAvatars()
 /** @typedef {{id:string,kind:string,name:string,label?:string,state:State,latestAt:number|null,syncedAt:number|null}} Source */
 /** @typedef {import('@wechat-cc/protocol').ConnectionsT['homeConnection']} HomeConnection */
 /** @typedef {import('@wechat-cc/protocol').ConnectionsT['homeEntry']} HomeEntry */
-/** @typedef {{homeConnection?:HomeConnection,homeEntry?:HomeEntry,brain?:import('@wechat-cc/protocol').ConnectionsT['brain'],generatedAt:number,sources:Source[],starting?:boolean,computers:Array<{id:string,label:string,online:boolean,since:number|null,version:string|null,own?:boolean}>,recent:Array<{matterId:string,title:string,phase:string,at:number}>,outputs:Array<{matterId:string,name:string,mime:string,at:number}>,capabilities?:Capability[],subscriptionUsage?:import('@wechat-cc/protocol').ConnectionsT['subscriptionUsage']}} Connections */
+/** @typedef {{homeConnection?:HomeConnection,homeEntry?:HomeEntry,brain?:import('@wechat-cc/protocol').ConnectionsT['brain'],generatedAt:number,sources:Source[],starting?:boolean,computers:Array<{id:string,label:string,online:boolean,since:number|null,version:string|null,own?:boolean}>,recent:Array<{matterId:string,title:string,phase:string,at:number}>,outputs:Array<{matterId:string,name:string,mime:string,at:number}>,capabilities?:Capability[],subscriptionUsage?:import('@wechat-cc/protocol').ConnectionsT['subscriptionUsage'],quotaAccounts?:import('@wechat-cc/protocol').ConnectionsT['quotaAccounts']}} Connections */
 
 const STALE_AFTER_MS = 30_000
 /** @param {number} ms */
@@ -191,19 +191,22 @@ function overviewRow(cls, label, glyph, text, action) {
   return n
 }
 
-/** @param {NonNullable<Connections['subscriptionUsage']>[number]} usage @param {number} now */
-function usageRow(usage, now) {
+/** @param {ReturnType<typeof usageRows>[number]} usage */
+function usageRow(usage) {
   const li = el('li', 'nc-row nc-usage')
-  li.append(el('span', 'nc-name', usage.displayName))
-  for (const window of usage.windows) {
-    const { label, percent, warning } = usageWindowDisplay(window, now)
+  li.append(el('span', 'nc-name', usage.name))
+  if (usage.note) li.append(el('span', 'nc-detail', usage.note))
+  for (const { label, percent, warning } of usage.windows) {
     const line = el('div', 'nc-usage-window')
-    const track = el('div', 'nc-usage-track')
-    const fill = el('span', warning ? 'nc-usage-fill warn' : 'nc-usage-fill')
-    track.setAttribute('aria-hidden', 'true')
-    fill.style.width = `${percent}%`
-    track.append(fill)
-    line.append(el('span', 'nc-detail', label), track)
+    line.append(el('span', 'nc-detail', label))
+    if (percent !== null) {
+      const track = el('div', 'nc-usage-track')
+      const fill = el('span', warning ? 'nc-usage-fill warn' : 'nc-usage-fill')
+      track.setAttribute('aria-hidden', 'true')
+      fill.style.width = `${percent}%`
+      track.append(fill)
+      line.append(track)
+    }
     li.append(line)
   }
   return li
@@ -338,10 +341,9 @@ export function mountNowConnections({ host, call, now = () => Date.now(), onSumm
       }
       attentionBody.replaceChildren(...(needsYou ? [section('', v.capabilities.filter(x => x.needsYou).map(capabilityRow))] : []))
       const rows = v.capabilities.filter(x => !needsYou || !x.needsYou).map(capabilityRow)
-      for (const usage of data?.subscriptionUsage ?? []) {
-        if (usage.windows.length) rows.push(usageRow(usage, now()))
-      }
       if (rows.length) diagnosticParts.push(section('CC 现在怎么样', rows))
+      const quota = usageRows(data, now())
+      if (quota.length) diagnosticParts.push(section('订阅额度', quota.map(usageRow)))
       if (v.sources.length) diagnosticParts.push(section('来源', v.sources.map(x => row('nc-source', x.dot, x.name, x.label))))
       const remoteHands = !hand ? computers.filter(c => c.remote && typeof c.own === 'boolean') : []
       if (remoteHands.length) {
@@ -409,16 +411,16 @@ export function mountNowConnections({ host, call, now = () => Date.now(), onSumm
     update()
   }
 
-  async function refresh(refreshUsage = false) {
+  async function refresh(opened = false) {
     clearTimeout(timer)
-    if (refreshUsage || !running || (host.closest('details[open]') && now() - lastCheckupAt >= 30_000)) {
+    if (opened || !running || (host.closest('details[open]') && now() - lastCheckupAt >= 30_000)) {
       lastCheckupAt = now()
       void butler.refresh()
     }
     if (fetchedAt !== null && now() - fetchedAt > STALE_AFTER_MS) expire()
     const mine = ++ticket
     try {
-      const r = /** @type {Connections} */ (await v1(call, V1.connections.get, refreshUsage ? { query: { usage: 'refresh' } } : undefined))
+      const r = /** @type {Connections} */ (await v1(call, V1.connections.get))
       if (mine !== ticket) return
       if (!r || !Array.isArray(r.sources) || !Array.isArray(r.computers)) throw new Error('invalid_connections')
       data = { ...r, recent: Array.isArray(r.recent) ? r.recent : [], outputs: Array.isArray(r.outputs) ? r.outputs : [] }
@@ -431,14 +433,14 @@ export function mountNowConnections({ host, call, now = () => Date.now(), onSumm
     }
     clearTimeout(expiry)
     if (running) {
-      // 从本次读取结束后再计时，避免定时读取覆盖打开面板时的额度刷新。
+      // 从本次读取结束后再计时。
       timer = setTimeout(() => { void refresh() }, STALE_AFTER_MS / 2)
       if (!failed) expiry = setTimeout(expire, STALE_AFTER_MS)
     }
     update()
   }
 
-  // 面板收起时，头像和横幅也需要这份数据。打开面板才主动刷新额度。
+  // 面板收起时，头像和横幅也需要这份数据。打开面板只多看一眼体检；额度是存好的读数，打开、刷新都不会去问供应商。
   function start() {
     if (running) return
     running = true

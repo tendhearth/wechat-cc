@@ -27,7 +27,7 @@ import z from 'zod'
 import { PhoneJoinsSnapshot, PhoneJoinResolveResponse } from './phone-join'
 import { WIRE_ROUTE_ALIASES } from './wire-compat'
 import {
-  PHONE_API_SCHEMAS, PhoneErrorResponse, CliActivityPage, CliPendingPermission, Attachment, CliSessionRow, Connections, EntryModelCatalog, EntryOptions, EntryReceipt, EntryResult, MATTER_ORIGINS, Matter, MatterArtifactChunk, MatterDetail, MatterEvent, MatterPermission, PermissionScript, PermissionScriptChunk,
+  PHONE_API_SCHEMAS, PhoneErrorResponse, CliActivityPage, CliPendingPermission, Attachment, CliSessionRow, Connections, QuotaReading, EntryModelCatalog, EntryOptions, EntryReceipt, EntryResult, MATTER_ORIGINS, Matter, MatterArtifactChunk, MatterDetail, MatterEvent, MatterPermission, PermissionScript, PermissionScriptChunk,
   MatterAgent,MatterNote,MatterHandoffResult, MatterSayResult, NativeSessionPage, NativeSessionRow, OverseerToday, PhoneChangesTurn, PhoneWorktreeResult, WorkbenchExecutorCapabilities,
   MemoryCorrectSuccess, MemorySuccess,
 } from './api'
@@ -963,11 +963,6 @@ export const WorkbenchListResponse = z.object({
     id: z.string(), displayName: z.string(),
     settingsLabel: z.string().optional(), capabilities: WorkbenchExecutorCapabilities.optional(),
     quota: z.object({ kind: WorkbenchQuotaKind, since: z.number(), resetAt: z.number(), message: z.string() }).nullable().optional(),
-    usage: z.object({
-      providerId: z.enum(['claude', 'codex']), plan: z.string().nullable(),
-      windows: z.array(z.object({ name: z.string(), usedPercent: z.number(), resetsAt: z.number().nullable(), durationMins: z.number().nullable() })),
-      exhausted: z.boolean(), fetchedAt: z.number(),
-    }).nullable().optional(),
     refusal: z.object({ code: z.string(), since: z.string() }).nullable().optional(),
   })),
   defaultProvider: z.string().nullable(),
@@ -1265,6 +1260,10 @@ export const HandsOwnResponse = z.union([
   z.object({ ok: z.literal(false).optional(), error: z.string() }),
 ])
 export type HandsOwnResponseT = z.infer<typeof HandsOwnResponse>
+
+// ── POST /v1/quota/readings ──(手 → 家里;多出来的字段一律丢掉)
+export const QuotaReadingsRequest = z.object({ accounts: z.array(QuotaReading).max(32) })
+export const QuotaReadingsResponse = z.union([z.object({ ok: z.literal(true) }), z.object({ error: z.string() })])
 
 // ══ 连接手机(routes-phone.ts)══════════════════════════════════════════
 
@@ -2554,6 +2553,7 @@ export const REQUEST_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/cli/upgrade': CliUpgradeRequest,
   'POST /v1/cli/rollback': CliRollbackRequest,
   'POST /v1/hands/own': HandsOwnRequest,
+  'POST /v1/quota/readings': QuotaReadingsRequest,
 
   // reminders
   'POST /v1/reminders/schedule': ReminderScheduleRequest,
@@ -2716,6 +2716,7 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/matter/say': MatterSayResponse,
   'GET /v1/connections': ConnectionsResponse,
   'POST /v1/hands/own': HandsOwnResponse,
+  'POST /v1/quota/readings': QuotaReadingsResponse,
   'POST /v1/phone/link': PhoneLinkResponse,
   'POST /v1/phone/enable-relay': PhoneLinkResponse,
   'GET /v1/phone/devices': PhoneDevicesResponse,

@@ -632,6 +632,7 @@ const en = {
   'links.unknown': 'Unknown',
   'links.headlineOk': 'All connected',
   'links.capabilities': 'How CC is doing',
+  'links.quota': 'Subscription limits',
   'links.headlineNeedsYou': '{n} need your attention',
   'links.headlineFallback': '{n} running on a fallback',
   'cap.actionOnComputer': 'On your computer: {action}',

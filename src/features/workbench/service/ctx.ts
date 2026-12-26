@@ -6,7 +6,6 @@
 import type { AskSource } from '../../../domain/permission-rules/types'
 import type { NetworkGate } from '../../../lib/network-gate'
 import type { ProviderRegistry } from '../../../app/provider-registry'
-import type { UsageSnapshot } from '../../../domain/subscription-usage'
 import type { WorkbenchStore } from '../../../adapters/store/workbench/store'
 import type { NativeHistoryProvider, NativeHistoryReader } from '../../../adapters/workbench/native-history'
 import type { PermissionPromptHandle, WorkbenchRuntimeState } from './state'
@@ -27,8 +26,8 @@ export interface ServiceDeps {
   ownerChatId: () => string | null
   /** 执行者登记处:quota 的候选、admission 的准入、notices 的显示名都从这里查。 */
   registry: ProviderRegistry
-  /** 订阅执行者的真实额度快照(subscription-usage.ts 的监视器缓存);可选,不传就只靠失败信息判耗尽。 */
-  usage?: (providerId: string) => UsageSnapshot | null
+  /** 额度登记处;不传 ⇒ 自己建一个。测试传进来就能直接登记「用完了」。 */
+  quotaRegistry?: import('../../../domain/provider-quota').QuotaRegistry
   /** 这家执行者现在被拒着(daemon/provider-refusals:出口地区用不了,2026-10-23)。只读;没有 ⇒ null。 */
   refusal?: (providerId: string) => { code: string; since: string } | null
   /** 权限卡的等待上限(ms);缺省 WORKBENCH_PERMISSION_TIMEOUT_MS。 */

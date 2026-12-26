@@ -634,6 +634,7 @@ const zh: Record<keyof typeof en, string> = {
   'links.unknown': '不知道',
   'links.headlineOk': '都连着',
   'links.capabilities': 'CC 现在怎么样',
+  'links.quota': '订阅额度',
   'links.headlineNeedsYou': '{n} 件事要你处理',
   'links.headlineFallback': '{n} 项在凑合着用',
   'cap.actionOnComputer': '在电脑上：{action}',

@@ -214,7 +214,7 @@ export interface Backend {
   /** 表情库里的一张图(GET /m/api/sticker/<file>?b64=1)。不在库里 ⇒ BackendError('not_found')。 */
   sticker(file: string): Promise<{ mime: string; data: string }>
   /** CC 的连接快照(手机版,没有 detail)。 */
-  connections(refreshUsage?: boolean): Promise<ConnectionsT>
+  connections(): Promise<ConnectionsT>
   /** 开关某台配对电脑的「这是我用的电脑」授权（只有配对设备令牌可改）。 */
   setOwnComputer?(id: string, active: boolean): Promise<{ ok: true; id: string; active: boolean; online: boolean } | { ok: false; error: string }>
   checkup(): Promise<CheckupView>

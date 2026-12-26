@@ -199,6 +199,8 @@ export async function openFoundation(opts: { stateDir: string; handOnly?: boolea
 export type Foundation = Awaited<ReturnType<typeof openFoundation>> & {
   dangerously: boolean
   terminalTranscriptRoots?: import('./local-import').LocalHistoryRoots
+  /** 本机 AI Meter 的 state.json;不给 ⇒ 不读(subscription-quota 模块)。 */
+  aimeterPath?: string
   /** 隔离验收可传入带观察器的真实依赖,不替换模块导出。 */
   tokenRegistry?: import('./internal-api/token-registry').TokenRegistry
   makeCheckupTurn?: typeof import('../features/checkup').makeCheckupTurn

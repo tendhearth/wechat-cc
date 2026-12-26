@@ -145,7 +145,7 @@ S4 定时场景仍走完整 daemon 的生产调度器、路由、SpeechPolicy �
 ## 已知的坑
 
 - `config.ts` 的 `STATE_DIR`、`log.ts` 的 `channel.log` 路径在 import 时定死:同一个测试文件里第二个 daemon 的日志写进第一个的目录。要读日志就用沙盒的 `log()`(从 stderr 抓的),或像 `shutdown-order` 那样一个文件只起一台。
-- 本机账号凭据是系统边界:`fake-credentials.ts`(harness 副作用 import)把 `src/adapters/executors/claude/claude-oauth-credential.ts` 换成「没有凭据」。以前开发机上有 Claude Code 登录时,工作台的订阅额度监视器会拿开发者自己的凭据真连 Anthropic 的 usage 接口(沙盒的围栏抓到的)。
+- 主人的真数据是系统边界:订阅额度只读 AI Meter 的 `state.json`,路径由 CLI 入口给(`bootDaemon({ aimeterPath })`);e2e 不传 ⇒ 不读。CC 不向任何供应商查额度,也不读登录凭据(`scripts/no-provider-quota-query.guard.test.ts`)。
 
 ## 调试
 

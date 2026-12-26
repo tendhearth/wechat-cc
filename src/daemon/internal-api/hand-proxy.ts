@@ -24,6 +24,7 @@ const LOCAL_ONLY_ROUTES: ReadonlySet<string> = new Set([
   'POST /v1/cli/attach',
   'POST /v1/cli/detach',
   'POST /v1/hands/own',
+  'POST /v1/quota/readings',
 ])
 
 const HYBRID_FALLBACK_ROUTES: ReadonlySet<string> = new Set([

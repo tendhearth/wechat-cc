@@ -12,18 +12,19 @@ import {MANAGED_NATIVE_CAPABILITIES} from '../../domain/workbench/executor-capab
 import {createInternalApi,type InternalApi} from '../../daemon/internal-api/index'
 import {workbenchRoutes} from './routes'
 import {makeMattersService} from '../../app/matters/service'
+import { makeQuotaRegistry } from '../../domain/provider-quota'
 
 const QUOTA="You've hit your usage limit. Try again at 10:00"
 describe('desktop quota handoff through the authenticated HTTP handler and real service',()=>{
  let dir:string,project:string,db:Db,workbench:WorkbenchService,api:InternalApi,base:string,operator:string,trusted:string,admin:string,guest:string
  let unblock:()=>void=()=>{}
- const blocked=new Set<string>()
+ let quota:ReturnType<typeof makeQuotaRegistry>
  const prompts:Array<{provider:string,text:string}>=[]
  beforeEach(async()=>{
-  prompts.length=0;blocked.clear();dir=realpathSync(mkdtempSync(join(tmpdir(),'desktop-quota-handoff-')));project=join(dir,'project');mkdirSync(project)
+  prompts.length=0;quota=makeQuotaRegistry();dir=realpathSync(mkdtempSync(join(tmpdir(),'desktop-quota-handoff-')));project=join(dir,'project');mkdirSync(project)
   db=openDb({path:join(dir,'state.db')});const registry=createProviderRegistry()
   for(const provider of ['claude','codex','cursor'])registry.register(provider,{async spawn(){return{async *dispatch(text:string){prompts.push({provider,text});yield{kind:'init',sessionId:provider};if(text==='stay busy')await new Promise<void>(resolve=>{unblock=resolve});yield provider==='claude'?{kind:'error',message:QUOTA}:{kind:'text',text:'finished'};yield{kind:'result',sessionId:provider}},async close(){unblock()}}}} as never,{displayName:provider,canResume:()=>true,workbench:MANAGED_NATIVE_CAPABILITIES})
-  workbench=makeWorkbenchService({store:makeWorkbenchStore(db),registry,stateDir:dir,ownerChatId:()=> 'owner',usage:id=>blocked.has(id)?{providerId:id==='claude'?'claude':'codex',plan:null,windows:[{name:'window',usedPercent:100,resetsAt:Date.now()+3600000,durationMins:60}],exhausted:true,fetchedAt:Date.now()}:null})
+  workbench=makeWorkbenchService({store:makeWorkbenchStore(db),registry,stateDir:dir,ownerChatId:()=> 'owner',quotaRegistry:quota})
   // P3e:quota-handoff 是 /v1/matter/handoff 的桌面别名(内部 API 那一个处理器,MattersService 那一层);MattersService 的工作台就是这一个服务
   api=createInternalApi({stateDir:dir,daemonPid:1,resolveAdminChatId:()=> 'owner',matters:makeMattersService({store:{} as never,workbench})} as never)
   api.mount('workbench',workbenchRoutes({workbench,resolveAdminChatId:()=> 'owner'}))
@@ -63,11 +64,11 @@ describe('desktop quota handoff through the authenticated HTTP handler and real 
  })
  it('rejects stale candidates and busy sources without creating another task',async()=>{
   const source=await exhausted(),input={id:source.id,requestId:randomUUID(),providerId:'codex'}
-  blocked.add('codex');expect((await get(source.id)).quotaHandoff).toMatchObject({state:'offer',to:'cursor'})
+  quota.note('codex','','quota');expect((await get(source.id)).quotaHandoff).toMatchObject({state:'offer',to:'cursor'})
   const changed=await post(input);expect(changed.status).toBe(409);expect(await changed.json()).toEqual({error:'quota_handoff_changed'})
-  blocked.add('cursor');expect((await get(source.id)).quotaHandoff).toMatchObject({state:'none'})
+  quota.note('cursor','','quota');expect((await get(source.id)).quotaHandoff).toMatchObject({state:'none'})
   const unavailable=await post({...input,providerId:'cursor'});expect(unavailable.status).toBe(503);expect(await unavailable.json()).toEqual({error:'quota_handoff_unavailable'})
-  blocked.clear()
+  quota.clear('codex');quota.clear('cursor')
   const busy=workbench.create({path:project,providerId:'codex',text:'stay busy'})
   await expect.poll(()=>workbench.detail(busy.id).task.status).toBe('running')
   const rejected=await post({...input,id:busy.id,requestId:randomUUID(),providerId:'cursor'});expect(rejected.status).toBe(409);expect(await rejected.json()).toEqual({error:'workbench_busy'})

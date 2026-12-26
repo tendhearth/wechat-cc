@@ -1,92 +1,52 @@
-import {describe,expect,it,vi} from 'vitest'
-import {makeUsageMonitor,parseClaudeUsage,parseCodexRateLimits,readClaudeOAuthToken} from './subscription-usage'
+import { describe, expect, it } from 'vitest'
+import { connectionQuota, mergeReadings, reduceAimeterState } from './subscription-usage'
 
-/**
- * 订阅额度是**可以读到的**(2026-09-16 主人指出,真机验证):Codex 走 app-server 的
- * `account/rateLimits/read`,Claude 走 `GET https://api.anthropic.com/api/oauth/usage`
- * (用 Claude Code 自己登录的 OAuth 凭据)。两个夹具就是真机当天的返回形状。
- */
-const CODEX={rateLimits:{limitId:'codex',limitName:null,primary:{usedPercent:100,windowDurationMins:10080,resetsAt:1789912347},secondary:null,credits:{hasCredits:false,unlimited:false,balance:'0'},planType:'prolite',rateLimitReachedType:'rate_limit_reached'},
-  rateLimitsByLimitId:{codex_bengalfox:{limitId:'codex_bengalfox',limitName:'GPT-5.3-Codex-Spark',primary:{usedPercent:0,windowDurationMins:300,resetsAt:1789625860},secondary:{usedPercent:0,windowDurationMins:10080,resetsAt:1790212660},credits:null}}}
-const CLAUDE={five_hour:{utilization:12,resets_at:'2026-09-17T03:00:00.361597+00:00'},seven_day:{utilization:18,resets_at:'2026-09-23T00:00:00.361620+00:00'},seven_day_sonnet:null,extra_usage:{utilization:0},limits:{},spend:{}}
-const NOW=Date.parse('2026-09-16T20:00:00Z')
+const NOW = 1_800_000_000_000, H = 3_600_000
+const w = (id: string, usedPct: number, resetAt: number | null, extra = {}) => ({ id, label: id === 'five_hour' ? '5h' : 'week', usedPct, resetAt, windowMs: id === 'five_hour' ? 5 * H : 168 * H, elapsedPct: 1, pace: 'ok', rolled: false, history: [[1, 2]], ...extra })
+const account = (email: string | null, extra = {}) => ({
+  id: `codex:${email ?? '~/.codex'}`, email, label: 'work', home: '~/.codex', homes: ['~/.codex'], plan: 'plus', active: true, source: 'local', readingAt: NOW - H, stale: false,
+  windows: [w('five_hour', 40, NOW + H), w('seven_day', 100, NOW + 24 * H)], ...extra,
+})
+const idOf = () => '0123456789abcdef'
+const state = (accounts: unknown[], extra = {}) => ({ version: 1, updatedAt: NOW, providers: [{ id: 'codex', name: 'Codex', accounts }], spend: { today: 12.5 }, alerts: [{ text: 'x' }], ...extra })
 
-describe('parseCodexRateLimits',()=>{
-  it('reads plan, windows (minutes → name) and exhaustion from the top-level limit',()=>{
-    const s=parseCodexRateLimits(CODEX,NOW)
-    expect(s).toMatchObject({providerId:'codex',plan:'prolite',exhausted:true,fetchedAt:NOW})
-    expect(s.windows).toEqual([{name:'weekly',usedPercent:100,resetsAt:1789912347_000,durationMins:10080}])
+describe('AI Meter 读数', () => {
+  it('只取要的几样:没有邮箱、目录、花费;像邮箱的名字也不要', () => {
+    const [r] = reduceAimeterState(state([account('someone@example.com', { label: 'someone@example.com' })]), NOW, idOf)
+    expect(r).toEqual({ id: idOf(), provider: 'codex', label: null, active: true, readingAt: NOW - H, stale: false, windows: [
+      { id: 'five_hour', label: '5h', usedPct: 40, resetAt: NOW + H, windowMs: 5 * H }, { id: 'seven_day', label: 'week', usedPct: 100, resetAt: NOW + 24 * H, windowMs: 168 * H }] })
+    expect(JSON.stringify(r)).not.toMatch(/someone|example|codex\/|~|12\.5/)
   })
-  it('is not exhausted below 100% and tolerates missing pieces',()=>{
-    const s=parseCodexRateLimits({rateLimits:{primary:{usedPercent:38,windowDurationMins:300},secondary:{usedPercent:12,windowDurationMins:10080,resetsAt:1790000000}}},NOW)
-    expect(s.exhausted).toBe(false);expect(s.plan).toBeNull()
-    expect(s.windows).toEqual([{name:'5h',usedPercent:38,resetsAt:null,durationMins:300},{name:'weekly',usedPercent:12,resetsAt:1790000000_000,durationMins:10080}])
-    expect(parseCodexRateLimits(null,NOW).windows).toEqual([]);expect(parseCodexRateLimits('junk',NOW).exhausted).toBe(false)
+
+  it('已重置的窗口(rolled / Gemini 的 pending)记成没有读数,不是 0%', () => {
+    const [codex] = reduceAimeterState(state([account('a@b.c', { windows: [w('five_hour', 0, NOW + 4 * H, { rolled: true })] })]), NOW, idOf)
+    expect(codex!.windows[0]).toMatchObject({ usedPct: null, resetAt: null })
+    const [gemini] = reduceAimeterState({ version: 1, providers: [{ id: 'gemini', accounts: [account('a@b.c', { windows: [], pending: ['five_hour', 'other', 7] })] }] }, NOW, idOf)
+    expect(gemini!.windows).toEqual([{ id: 'five_hour', label: '', usedPct: null, resetAt: null, windowMs: 5 * H }])
+  })
+
+  it('版本不认识、形状不对、别的供应商 ⇒ 没有;一条坏的不连累别的', () => {
+    for (const bad of [null, 7, {}, { version: 2, providers: state([account('a@b.c')]).providers }, { version: 1 }]) expect(reduceAimeterState(bad, NOW, idOf)).toEqual([])
+    expect(reduceAimeterState({ version: 1, providers: [null, { id: 'cursor', accounts: [account('a@b.c')] }, { id: 'codex', accounts: [null, {}, account('a@b.c')] }] }, NOW, idOf)).toHaveLength(1)
   })
 })
 
-describe('parseClaudeUsage',()=>{
-  it('reads the 5h / weekly windows and ignores nulls and experiments',()=>{
-    const s=parseClaudeUsage(CLAUDE,NOW,'max')
-    expect(s).toMatchObject({providerId:'claude',plan:'max',exhausted:false})
-    expect(s.windows).toEqual([
-      {name:'5h',usedPercent:12,resetsAt:Date.parse('2026-09-17T03:00:00.361597+00:00'),durationMins:300},
-      {name:'weekly',usedPercent:18,resetsAt:Date.parse('2026-09-23T00:00:00.361620+00:00'),durationMins:10080},
-    ])
+describe('合并与给界面的两份', () => {
+  const [r] = reduceAimeterState(state([account('a@b.c')]), NOW, idOf)
+  it('同一个账号读数新的赢;未来的、两周前的不留', () => {
+    const newer = { ...r!, readingAt: NOW - 1, active: false }
+    expect(mergeReadings([newer], [r!], NOW)).toEqual([newer])
+    expect(mergeReadings([r!], [newer], NOW)).toEqual([newer])
+    expect(mergeReadings([r!], [{ ...r!, readingAt: NOW + H }], NOW)).toEqual([r])
+    expect(mergeReadings([r!], [], NOW + 20 * 24 * H)).toEqual([])
   })
-  it('flags exhaustion when any tracked window is at 100%',()=>{
-    expect(parseClaudeUsage({five_hour:{utilization:100,resets_at:null},seven_day:{utilization:40,resets_at:null}},NOW,null).exhausted).toBe(true)
-  })
-})
 
-describe('readClaudeOAuthToken',()=>{
-  it('prefers the macOS keychain payload and ignores expired tokens',()=>{
-    const payload=JSON.stringify({claudeAiOauth:{accessToken:'tok',expiresAt:NOW+60_000,subscriptionType:'max'}})
-    expect(readClaudeOAuthToken({platform:'darwin',keychain:()=>payload,readFile:()=>{throw new Error('nope')},now:()=>NOW})).toEqual({token:'tok',plan:'max'})
-    const expired=JSON.stringify({claudeAiOauth:{accessToken:'tok',expiresAt:NOW-1,subscriptionType:'max'}})
-    expect(readClaudeOAuthToken({platform:'darwin',keychain:()=>expired,readFile:()=>{throw new Error('nope')},now:()=>NOW})).toBeNull()
+  it('老客户端那份:走网关的那家不给,过期的窗口不给;新客户端那份账号都在', () => {
+    const later = NOW + 2 * H
+    expect(connectionQuota([r!], later, () => true).subscriptionUsage).toEqual([{ providerId: 'codex', displayName: 'Codex', windows: [{ usedPercent: 100, resetsAt: NOW + 24 * H, durationMins: 10080 }] }])
+    const gateway = connectionQuota([r!], NOW, () => false)
+    expect(gateway).not.toHaveProperty('subscriptionUsage')
+    expect(gateway.quotaAccounts).toHaveLength(1)
+    expect(connectionQuota([], NOW, () => true)).toEqual({})
   })
-  it('falls back to ~/.claude/.credentials.json elsewhere and fails soft',()=>{
-    const file=JSON.stringify({claudeAiOauth:{accessToken:'tok2',expiresAt:NOW+1}})
-    expect(readClaudeOAuthToken({platform:'linux',keychain:()=>{throw new Error('no keychain')},readFile:()=>file,now:()=>NOW})).toEqual({token:'tok2',plan:null})
-    expect(readClaudeOAuthToken({platform:'linux',keychain:()=>{throw new Error('x')},readFile:()=>{throw new Error('ENOENT')},now:()=>NOW})).toBeNull()
-    expect(readClaudeOAuthToken({platform:'linux',keychain:()=>'',readFile:()=>'not json',now:()=>NOW})).toBeNull()
-  })
-})
-
-describe('makeUsageMonitor',()=>{
-  it('caches per provider for the ttl, refreshes in the background, and never throws',async()=>{
-    let t=NOW;const codex=vi.fn(async()=>parseCodexRateLimits(CODEX,t)),claude=vi.fn(async()=>{throw new Error('offline')})
-    const m=makeUsageMonitor({sources:{codex,claude},ttlMs:1_000,now:()=>t})
-    expect(m.cached('codex')).toBeNull()
-    await expect(m.get('codex')).resolves.toMatchObject({exhausted:true})
-    await expect(m.get('codex')).resolves.toMatchObject({exhausted:true});expect(codex).toHaveBeenCalledTimes(1)
-    t+=2_000
-    expect(m.cached('codex')).toMatchObject({exhausted:true})   // 过期也先给旧的,顺手在后台刷新
-    await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r))
-    expect(codex).toHaveBeenCalledTimes(2)
-    await expect(m.get('claude')).resolves.toBeNull();expect(m.cached('claude')).toBeNull()
-    await expect(m.get('unknown' as never)).resolves.toBeNull()
-  })
-})
-
-it('peeks without I/O and keeps the last snapshot during a failed refresh and its cooldown', async () => {
-  let now = NOW
-  const source = vi.fn()
-    .mockImplementationOnce(async () => parseCodexRateLimits(CODEX, now))
-    .mockImplementationOnce(() => { throw new Error('offline') })
-    .mockImplementationOnce(async () => parseCodexRateLimits(CODEX, now))
-  const monitor = makeUsageMonitor({ sources: { codex: source }, ttlMs: 1_000, now: () => now })
-  expect(monitor.peek('codex')).toBeNull()
-  expect(source).not.toHaveBeenCalled()
-  const first = await monitor.get('codex')
-  now += 1_000
-  expect(monitor.peek('codex')).toBe(first)
-  expect(source).toHaveBeenCalledTimes(1)
-  expect(await Promise.all([monitor.get('codex'), monitor.get('codex')])).toEqual([first, first])
-  expect(await monitor.get('codex')).toBe(first)
-  expect(source).toHaveBeenCalledTimes(2)
-  now += 1_000
-  expect(await monitor.get('codex')).toMatchObject({ fetchedAt: now })
-  expect(source).toHaveBeenCalledTimes(3)
 })

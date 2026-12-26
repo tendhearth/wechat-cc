@@ -6,7 +6,6 @@ import type { NativeHistoryReader, NativeHistoryProvider } from '../../adapters/
 import type { MatterStore } from '../../ports/matters'
 import type { ReportSink } from '../../domain/matters/report'
 import type { RecollectSink } from '../../domain/matters/recollection'
-import type { UsageSnapshot } from '../../domain/subscription-usage'
 import type { WorkbenchStore } from '../../adapters/store/workbench/store'
 
 interface Options {
@@ -33,8 +32,8 @@ interface Options {
   recollect?: RecollectSink
   /** 诊断日志(复用 permission-relay 那条通道);可选,不传就没有痕迹 —— 老接线的行为不变。 */
   log?: (tag: string, line: string) => void
-  /** 订阅执行者的真实额度快照(subscription-usage.ts 的监视器缓存);登记处据此提前判耗尽,列表把它带给桌面。 */
-  usage?: (providerId: string) => UsageSnapshot | null
+  /** 额度登记处;不传 ⇒ 自己建一个。测试传进来就能直接登记「用完了」。 */
+  quotaRegistry?: import('../../domain/provider-quota').QuotaRegistry
   /** 这家执行者现在被拒着(出口地区用不了);执行者列表照实带出去。 */
   refusal?: (providerId: string) => { code: string; since: string } | null
   defaultProvider?: string

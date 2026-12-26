@@ -22,11 +22,11 @@ export {
   ApprovalExplanation, ProgressSummary, MatterPermission, MatterQuestion, MatterArtifact, MatterDetail, MatterSayResult,
   ProjectCatalogEntry, EntryOptions, WorkbenchExecutorCapabilities, WorkbenchTaskView, EntryReceipt, EntryResult,
   UploadState, MatterArtifactChunk, FeedEvent, Presence, HomeWork, PhoneChangesTurn,
-  ChatMessage, ChatJob, ChatPage, CHAT_PAGE_MAX, CHAT_TEXT_MAX, ChatAttachment, ChatVoice, CHAT_NARRATION_MAX, LetterSummary, PhoneJob, PhoneActivityItem, ConnectionSource, Connections,
+  ChatMessage, ChatJob, ChatPage, CHAT_PAGE_MAX, CHAT_TEXT_MAX, ChatAttachment, ChatVoice, CHAT_NARRATION_MAX, LetterSummary, PhoneJob, PhoneActivityItem, ConnectionSource, Connections, QuotaReading,
   NativeSessionRow, NativeSessionMessage, NativeSessionPage, CliSessionRow, CliActivityPage, TodayItem, TodayNeed, TodayStuck, OverseerToday,
   MatterNativeStart, SESSION_CONTINUE_STATES, SessionContinue, SessionContinueResult, MatterQuotaHandoff, MatterHandoffResult, MatterActStep, MatterActTurn,
 } from './api'
-export type { MatterKindT, MatterStateT, MatterOriginT, DeviceRowT, ChatAttachmentT, LetterSummaryT, PhoneJobT, PhoneActivityItemT, ConnectionsT, NativeSessionRowT, NativeSessionPageT, CliSessionRowT, CliActivityItemT, CliActivityPageT, CliActivityQuery, TodayItemT, OverseerTodayT, SessionContinueT, MatterQuotaHandoffT, MatterInputReceiptResultT, MatterActTurnT, MatterEventT } from './api'
+export type { MatterKindT, MatterStateT, MatterOriginT, DeviceRowT, ChatAttachmentT, LetterSummaryT, PhoneJobT, PhoneActivityItemT, ConnectionsT, QuotaReadingT, NativeSessionRowT, NativeSessionPageT, CliSessionRowT, CliActivityItemT, CliActivityPageT, CliActivityQuery, TodayItemT, OverseerTodayT, SessionContinueT, MatterQuotaHandoffT, MatterInputReceiptResultT, MatterActTurnT, MatterEventT } from './api'
 export {
   base32Lower, RELAY_ID_RE, RELAY_SUBPROTOCOL, relayIdProtocol, relayIdFromPub, relayKeyPair, relayLoginMessage, isStrictEd25519PublicKey,
   signRelayLogin, signAccountJoin, verifyRelayLogin, RELAY_ERRORS, PushPlatform, pushTokenValid, PUSH_SEALED_MAX_CHARS, DaemonControl, RoomControl,
@@ -75,6 +75,6 @@ export { permissionWaitingTitle } from './permission-waiting-title'
 
 export * from './approval-lookup'
 
-export { usageWindowDisplay } from './subscription-usage-display.js'
+export { usageRows, usageWindowDisplay } from './subscription-usage-display.js'
 
 export * from './phone-join'

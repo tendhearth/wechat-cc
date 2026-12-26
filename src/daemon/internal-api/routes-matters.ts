@@ -177,7 +177,8 @@ export function mattersRoutes(deps:InternalApiDeps):RouteTable {
     },
     'GET /v1/protocol/capabilities': async (_q, _b, caller) => {
       if (caller?.tier !== 'admin' || !['operator', 'device'].includes(caller.origin)) return { status: 403, body: { error: 'forbidden' } }
-      return { status: 200, body: { routes: 'v1', topics: 'v1' } }
+      // quota:只告诉主人的另一台电脑「额度读数我收」(POST /v1/quota/readings 也只认它)。
+      return { status: 200, body: { routes: 'v1', topics: 'v1', ...(caller.sessionKey === 'hand' && deps.subscriptionQuota ? { quota: 'v1' } : {}) } }
     },
     'GET /v1/matter': async (query,_body,caller) => {
       const id=query.get('id')

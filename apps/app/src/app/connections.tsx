@@ -1,4 +1,4 @@
-import { usageWindowDisplay } from '@wechat-cc/protocol'
+import { usageRows } from '@wechat-cc/protocol'
 import { useRouter } from 'expo-router'
 import { useState } from 'react'
 import { Pressable, ScrollView, Switch, View } from 'react-native'
@@ -35,7 +35,7 @@ export default function Connections() {
   // stale 或演示 ⇒ 所有圆点灰(演示没有电脑,不画绿);顶上一行与桌面连接卡同义
   const now = Date.now()
   const { trust, view: v, headline } = connectionsPage(q, conn.state, now, lang, { demo: backend.mode === 'demo' })
-  const usage = q.data?.subscriptionUsage?.filter(provider => provider.windows.length > 0) ?? []
+  const usage = usageRows(q.data, now, lang)
   const appearance = componentAppearance.matterRow
   const heading = (k: Parameters<typeof t>[1]) => <Txt role="meta" tone="inkSoft" accessibilityRole="header" style={{ marginTop: space.xl, marginBottom: space.s }}>{t(lang, k)}</Txt>
   const row = (testID: string, key: string, dot: Parameters<typeof Dot>[0]['kind'] | null, name: string, label: string, onPress?: () => void, user = false) => (
@@ -122,25 +122,32 @@ export default function Connections() {
               {ownNotice ? <Txt testID="connections-own-notice" role="small" tone="inkSoft" style={{ paddingTop: space.xs }}>{ownNotice}</Txt> : null}
             </View>
             <ButlerStatus />
-            {v.capabilities.length > 0 || usage.length > 0 ? (
+            {v.capabilities.length > 0 ? (
               <>
                 {heading('links.capabilities')}
                 <View testID="connections-capabilities">
                   {v.capabilities.map(x => row(`connections-cap-${x.id}`, `cap:${x.id}`, x.dot, x.name, x.action ? `${x.label}\n${x.action}` : x.label))}
-                  {usage.map(provider => (
-                    <View key={provider.providerId} testID={`connections-usage-${provider.providerId}`} style={{ gap: space.xs, paddingVertical: appearance.paddingY }}>
-                      <Txt role="body">{provider.displayName}</Txt>
-                      {provider.windows.map((window, index) => {
-                        const { label, percent, warning } = usageWindowDisplay(window, now, lang)
-                        return (
-                          <View key={index} style={{ gap: space.xs }}>
-                            <Txt role="small" tone="inkSoft">{label}</Txt>
+                </View>
+              </>
+            ) : null}
+            {usage.length > 0 ? (
+              <>
+                {heading('links.quota')}
+                <View testID="connections-quota">
+                  {usage.map(account => (
+                    <View key={account.id} testID={`connections-usage-${account.id}`} style={{ gap: space.xs, paddingVertical: appearance.paddingY }}>
+                      <Txt role="body">{account.name}</Txt>
+                      {account.note ? <Txt role="small" tone="inkSoft">{account.note}</Txt> : null}
+                      {account.windows.map(({ label, percent, warning }, index) => (
+                        <View key={index} style={{ gap: space.xs }}>
+                          <Txt role="small" tone="inkSoft">{label}</Txt>
+                          {percent === null ? null : (
                             <View style={{ height: 3, overflow: 'hidden', borderRadius: radius.control, backgroundColor: c.hair }}>
                               <View style={{ width: `${percent}%`, height: '100%', borderRadius: radius.control, backgroundColor: warning ? c.accent : c.inkSoft }} />
                             </View>
-                          </View>
-                        )
-                      })}
+                          )}
+                        </View>
+                      ))}
                     </View>
                   ))}
                 </View>
