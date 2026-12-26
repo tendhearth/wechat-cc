@@ -55,7 +55,7 @@
 
 ## 打包
 
-`bun run build:desktop-ui`(`apps/app/scripts/build-desktop-ui.ts`)用 Bun 把 `apps/app/src/desktop/shared-ui.tsx` 打成一个约 470 KB 的文件，放进 `apps/desktop/src/generated/shared-ui.js`，进仓库。只在打开新页时才加载。
+`bun run build:desktop-ui`(`apps/app/scripts/build-desktop-ui.ts`)用 Bun 把 `apps/app/src/desktop/shared-ui.tsx` 打成一个约 540 KB 的文件，放进 `apps/desktop/src/generated/shared-ui.js`，进仓库。只在打开新页时才加载。
 
 - 画在 shadow root 里：桌面的全局样式改不到它，它的样式也漏不出去。
 - 引到手机专有的模块(expo、react-native-*)时打包当场失败。
@@ -79,6 +79,18 @@
 - 跑 CC 的那台还是老版本 ⇒ 改不了,照实说,忘掉仍能用,没有「撤销」但「收回的话」里能恢复。
 - 已知的限度:主人原话进对话有 1500 字上限(`OWNER_MEMORY_MAX_CHARS`),超了后面的会被截掉。改得多了要另想办法。
 
+## 聊天,第一步:对话区(试用,缺省仍是原来的)
+
+只换「画」。消息、流式、往前往后翻、发送、搜索、地方都还是 `converse.js`;滚到哪、「有新回复」还是 `converse-reading.js` 一处管。手机上没有变化。
+
+- 一条消息的样子抽成 `apps/app/src/ui/ChatMessage.tsx`,手机的聊天页和桌面都用。附件怎么打开、没送到怎么办、审批页由各端自己放进来。
+- 桌面的外壳是 `apps/app/src/desktop/ThreadPage.tsx`,入口 `mountThread(el, source)`:`update(rows)` 同步画完才回来,滚动接着算。没变的那一条不重画,选着的字、展开的过程都留着。
+- `apps/desktop/src/modules/shared-thread.js` 把桌面的消息变成一行行,管换画面。点开东西走 `converse.js` 的 `messageActions`,两种画面同一份。
+- 交办的事和终端会话的状态会从别处改(按 `data-matter-id` 找节点),所以仍由桌面画,放在外面那层,从 `<slot>` 里露出来。
+- 右上角一颗钮:「试试新的对话画面」/「用原来的画面」,记在这台电脑上(`cc.chatView`)。包加载不了或画崩了 ⇒ 回原来的画面,不改主人选的。
+- 和原来不一样的:自己说的在右边、每条下面写时间和从哪来、朗读是字不是图标;正文(标题、表格、代码、链接)按手机的排法;说话人写在每条上面,不在左边单占一列。
+- 主人说新的更好之后:缺省换成新的,再动输入框和搜索,最后删旧的。
+
 ## 不做
 
-不动聊天、任务、会话；不改手机上的样子；不改记忆怎么整理。
+不动任务、会话；聊天只动对话区那一段；不改手机上的样子；不改记忆怎么整理。

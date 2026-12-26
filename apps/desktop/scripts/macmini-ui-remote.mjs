@@ -213,9 +213,9 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
     // 这里再跑一遍只是重复。留下的是会往 WECHAT_CC_DESIGN_SHOTS 写图的那些 spec —— 截图是 mini 独有的东西。
     const specs=phase==='before' ? ['design-unify-shots.spec.ts','cc-alive-shots.spec.ts'] : [
       'account-setting.spec.ts','phone-join.spec.ts','design-shots.spec.ts','design-unify-shots.spec.ts','cc-alive-shots.spec.ts','butler-checkup.spec.ts','converse-reply-extras.spec.ts',
-      'now-minimal-requests.spec.ts','t5-conversation.spec.ts','task-detail-minimal.spec.ts','workbench-layout.spec.ts','workbench-preview.spec.ts','workbench-origin.spec.ts','island.spec.ts','shared-memory.spec.ts']
+      'now-minimal-requests.spec.ts','t5-conversation.spec.ts','task-detail-minimal.spec.ts','workbench-layout.spec.ts','workbench-preview.spec.ts','workbench-origin.spec.ts','island.spec.ts','shared-memory.spec.ts','shared-thread.spec.ts']
     // 随各自分支才进仓库的;旧快照没有就不跑,其余缺文件仍由 Playwright 报错。
-    const optionalSpecs=new Set(['account-setting.spec.ts','phone-join.spec.ts','butler-checkup.spec.ts','design-shots.spec.ts','converse-reply-extras.spec.ts','now-minimal-requests.spec.ts','workbench-preview.spec.ts','workbench-origin.spec.ts','island.spec.ts','shared-memory.spec.ts'])
+    const optionalSpecs=new Set(['account-setting.spec.ts','phone-join.spec.ts','butler-checkup.spec.ts','design-shots.spec.ts','converse-reply-extras.spec.ts','now-minimal-requests.spec.ts','workbench-preview.spec.ts','workbench-origin.spec.ts','island.spec.ts','shared-memory.spec.ts','shared-thread.spec.ts'])
     const presentSpecs=specs.filter(spec=>!optionalSpecs.has(spec)||existsSync(join(project,'apps/desktop/playwright',spec)))
     const home=join(run,'home');await mkdir(home,{mode:0o700})
     // lab 自己那份公开 Chromium(chrome-headless-shell,没有界面),不用账号自己的 Playwright 缓存。

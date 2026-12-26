@@ -15,7 +15,7 @@
     "vendor:site": "bun scripts/vendor-site.ts",
     "build": "tauri build",
     "test:e2e:browser": "playwright test",
-    "test:e2e:core": "playwright test csp desk-nav phone-connect shared-memory wizard-flow"
+    "test:e2e:core": "playwright test csp desk-nav phone-connect shared-memory shared-thread wizard-flow"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0",

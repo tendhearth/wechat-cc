@@ -4,6 +4,8 @@ import {escapeWorkbenchHtml as escape,renderReadingFile} from './workbench-markd
 import {saveFile} from './save-file.js'
 import {renderPdfReader,mountPdfReader} from './pdf-reader.js'
 const MAX_BYTES=20*1024*1024
+/** 真正有焦点的那个:新的对话画面在 shadow root 里,document.activeElement 只看得到外壳。 */
+const focused=()=>{let at=document.activeElement;while(at?.shadowRoot?.activeElement)at=at.shadowRoot.activeElement;return at}
 /** @param {(method:'GET'|'POST',path:string,body?:Record<string,unknown>)=>Promise<unknown>} invoke @param {string} id @param {number} i */
 export async function readOwnerChatFile(invoke,id,i) {
   let offset=0,size=0,sha256='',name='',mime=''
@@ -36,7 +38,7 @@ export function openLocalConversationFile(deps,file) {
 /** @param {{invoke:(cmd:string,args:Record<string,unknown>)=>Promise<unknown>}} deps
  * @param {string} name @param {()=>Promise<{name:string,mime:string,bytes:Uint8Array<ArrayBuffer>}>} read */
 function openConversationFile(deps,name,read) {
-  const opener=document.activeElement,dialog=document.createElement('dialog');dialog.className='wb-history-dialog wb-input-preview';dialog.setAttribute('aria-label',name)
+  const opener=focused(),dialog=document.createElement('dialog');dialog.className='wb-history-dialog wb-input-preview';dialog.setAttribute('aria-label',name)
   dialog.innerHTML=`<header><h2>${escape(name)}</h2><button type="button" class="wb-new" data-close>关闭</button></header><div class="wb-input-preview-body" role="region" aria-label="文件内容"></div><footer><button type="button" class="wb-btn" data-retry hidden>重试</button><button type="button" class="wb-btn" data-zoom hidden>放大图片</button><button type="button" class="wb-btn" data-save disabled>下载</button><span role="status" aria-live="polite"></span></footer>`
   document.body.append(dialog);dialog.showModal()
   const body=/** @type {HTMLElement} */(dialog.querySelector('.wb-input-preview-body')),status=/** @type {HTMLElement} */(dialog.querySelector('[role=status]')),retry=/** @type {HTMLButtonElement} */(dialog.querySelector('[data-retry]')),save=/** @type {HTMLButtonElement} */(dialog.querySelector('[data-save]')),zoom=/** @type {HTMLButtonElement} */(dialog.querySelector('[data-zoom]'))
@@ -62,7 +64,7 @@ function openConversationFile(deps,name,read) {
  * @param {string} src */
 export function openConversationImage(src){
   if(!src.startsWith('blob:'))return
-  const opener=document.activeElement,dialog=document.createElement('dialog');dialog.className='wb-history-dialog wb-input-preview';dialog.setAttribute('aria-label','你发的图片')
+  const opener=focused(),dialog=document.createElement('dialog');dialog.className='wb-history-dialog wb-input-preview';dialog.setAttribute('aria-label','你发的图片')
   dialog.innerHTML=`<header><h2>你发的图片</h2><button type="button" class="wb-new" data-close>关闭</button></header><div class="wb-input-preview-body"><img src="${escape(src)}" alt="你发的图片"></div><footer><button type="button" class="wb-btn" data-zoom>放大图片</button></footer>`
   dialog.querySelector('[data-close]')?.addEventListener('click',()=>dialog.close());dialog.querySelector('[data-zoom]')?.addEventListener('click',event=>{const expanded=dialog.querySelector('.wb-input-preview-body')?.classList.toggle('is-zoomed');if(event.target instanceof HTMLElement)event.target.textContent=expanded?'适合窗口':'放大图片'})
   dialog.addEventListener('close',()=>{dialog.remove();if(opener instanceof HTMLElement&&opener.isConnected)opener.focus()},{once:true});document.body.append(dialog);dialog.showModal()

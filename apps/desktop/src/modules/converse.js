@@ -22,6 +22,7 @@ import { formatInvokeError } from "../ipc.js"
 import { renderWorkbenchMarkdown, renderWorkbenchUserText } from "./workbench-markdown.js"
 import { paintConversation, syncConversationLatest, showConversationLatest, conversationInteractionActive, rememberConversationPosition } from "./converse-reading.js"
 import { V1, v1 } from '../daemon-client.js'
+import { createSharedThread, threadRows } from './shared-thread.js'
 import { replyAttribution, replyProvider, replyAgentName, replyAvatarHtml, loadReplyAgentNames, updateReplyAvatarNames } from './reply-avatar.js'
 
 /**
@@ -46,6 +47,7 @@ let delegating = false
 /** @typedef {{key:string,name:string,messageIds:string[]}} ConversationPlace */
 /** @type {Map<string,ConversationPlace>} */ let placesByMessage = new Map()
 /** @type {{selectKey:(key:string)=>void}|null} */ let placeNavigation = null
+/** 对话区的新画面(和手机同一份,试用)。 @type {ReturnType<typeof createSharedThread>|null} */ let sharedThread = null
 // 此刻里拖进 / 粘进来、还没发出去的图(2026-10-05)。url 是本页的 blob 预览,发出去时只带 mime + base64。
 // 2026-10-06 起也收文档(PDF / 文本 / Markdown / CSV / JSON / Word / Excel / PPT):图显示缩略图,文档显示名字。
 /** @type {{ id: number, mime: string, data_b64: string, url: string, name: string }[]} */
@@ -168,6 +170,7 @@ function renderSkeleton(root, deps) {
         <button id="converse-search-close" type="button">关闭</button>
       </form>
     </div>
+    <button id="converse-view-switch" class="converse-view-switch" type="button"></button>
     <div id="converse-search-results" class="converse-search-results" role="region" aria-label="搜索结果" aria-live="polite" hidden></div>
     <div class="converse-page-actions"><button id="converse-later" class="desk-text-button" type="button" hidden>后面的对话</button><button id="converse-stop" class="desk-text-button" type="button" hidden>停止这一轮</button></div>
     <div id="converse-scroll" class="converse-scroll"><button id="converse-earlier" class="desk-text-button" type="button" data-converse-lead hidden>更早的对话</button></div>
@@ -704,8 +707,10 @@ async function loadSharedHistory(deps) {
 }
 
 /** @param {ConverseMsg} m */
+function placeOf(m) { return m.role === 'cc' && m.messageId ? placesByMessage.get(m.messageId) : null }
+/** @param {ConverseMsg} m */
 function placeLabelHtml(m) {
-  const place = m.role === 'cc' && m.messageId ? placesByMessage.get(m.messageId) : null
+  const place = placeOf(m)
   return place ? `<button class="desk-inline-place" type="button" data-converse-place="${escapeHtml(place.key)}">${escapeHtml(place.name)}</button>` : ''
 }
 
@@ -741,7 +746,7 @@ function renderReading({ follow = false, prepend = false, preserve = false } = {
       }
     }
     paintConversation(scroll,messages,messageHtml,emptyStateHtml(),{
-      follow, prepend, preserve, decoration:placeLabelHtml,
+      follow, prepend, preserve, decoration:placeLabelHtml, surface:sharedThread?.surface() ?? null,
       latest:/** @type {HTMLButtonElement|null} */(document.getElementById("converse-latest"))
     })
   }
@@ -1070,16 +1075,13 @@ function wireEvents(root, deps) {
     toggleMic(deps).catch(err => console.error("converse mic failed", err))
   })
 
+  const act = messageActions(deps)
   // Delegated so appended and updated replies share one handler.
   root.querySelector("#converse-scroll")?.addEventListener("click", (ev) => {
     const target = ev.target
     if (!(target instanceof Element)) return
     const placeLabel = target.closest('[data-converse-place]')
-    if (placeLabel instanceof HTMLElement && placeLabel.dataset.conversePlace) {
-      placeNavigation?.selectKey(placeLabel.dataset.conversePlace)
-      document.getElementById('thing-name')?.focus()
-      return
-    }
+    if (placeLabel instanceof HTMLElement && placeLabel.dataset.conversePlace) { act.openPlace(placeLabel.dataset.conversePlace); return }
     const starter = target.closest(".converse-starter")
     if (starter instanceof HTMLElement) {
       const input = /** @type {HTMLTextAreaElement|null} */ (document.getElementById("converse-input"))
@@ -1090,35 +1092,63 @@ function wireEvents(root, deps) {
       }
       return
     }
-    const localFile=target.closest('[data-local-file]');if(localFile instanceof HTMLElement){const file=messages.find(m=>m.id===Number(localFile.dataset.msgId))?.uploadedFiles?.[Number(localFile.dataset.localFile)];if(file)openLocalConversationFile(deps,file);return}
-    const image=target.closest('.converse-user-image');if(image instanceof HTMLElement){const src=messages.find(m=>m.id===Number(image.dataset.msgId))?.images?.[Number(image.dataset.image)];if(src)openConversationImage(src);return}
+    const localFile = target.closest('[data-local-file]')
+    if (localFile instanceof HTMLElement) { act.openLocalFile(Number(localFile.dataset.msgId), Number(localFile.dataset.localFile)); return }
+    const image = target.closest('.converse-user-image')
+    if (image instanceof HTMLElement) { act.openImage(Number(image.dataset.msgId), Number(image.dataset.image)); return }
     const historyFile = target.closest('.converse-history-file')
-    if(historyFile instanceof HTMLElement){const m=messages.find(m=>m.id===Number(historyFile.dataset.msgId)),i=Number(historyFile.dataset.att),a=m?.attachments?.[i];if(m?.messageId&&a&&(a.kind==='file'||a.kind==='sticker'))openOwnerChatFile(deps,m.messageId,m.attachmentSourceIndexes?.[i]??i,a.kind==='file'?a.name:a.label);return}
+    if (historyFile instanceof HTMLElement) { act.openAttachment(Number(historyFile.dataset.msgId), Number(historyFile.dataset.att)); return }
     const play = target.closest(".converse-att-play")
-    if (play instanceof HTMLElement) {
-      const msg = messages.find(m => m.id === Number(play.dataset.msgId))
-      const att = msg?.attachments?.[Number(play.dataset.att)]
-      if (att?.kind === "voice") speakAndPlay(deps, att.text).catch(() => {})
-      return
-    }
+    if (play instanceof HTMLElement) { act.playVoice(Number(play.dataset.msgId), Number(play.dataset.att)); return }
     const reveal = target.closest(".converse-att-reveal")
-    if (reveal instanceof HTMLElement) {
-      const ref = reveal.dataset.fileRef ?? ""
+    if (reveal instanceof HTMLElement) { act.reveal(reveal.dataset.fileRef ?? ""); return }
+    const btn = target.closest(".voice-replay-btn")
+    if (btn instanceof HTMLElement) act.speak(Number(btn.dataset.msgId), btn.dataset.replyPart === undefined ? undefined : Number(btn.dataset.replyPart))
+  })
+  const viewSwitch = /** @type {HTMLButtonElement|null} */ (root.querySelector('#converse-view-switch'))
+  if (viewSwitch) sharedThread = createSharedThread({
+    button: viewSwitch, actions: act, referenceHtml: m => messageHtml(m),
+    rowsOf: list => threadRows(list, { names: replyAgentNames, placeOf }),
+    repaint: () => renderReading({ follow: true }),
+  })
+}
+
+/** 点开一条消息里的东西:两种画面走同一份。 @param {Deps} deps */
+function messageActions(deps) {
+  const find = (/** @type {number} */ id) => messages.find(m => m.id === id)
+  return {
+    openPlace(/** @type {string} */ key) {
+      placeNavigation?.selectKey(key)
+      document.getElementById('thing-name')?.focus()
+    },
+    openLocalFile(/** @type {number} */ id, /** @type {number} */ index) {
+      const file = find(id)?.uploadedFiles?.[index]
+      if (file) openLocalConversationFile(deps, file)
+    },
+    openImage(/** @type {number} */ id, /** @type {number} */ index) {
+      const src = find(id)?.images?.[index]
+      if (src) openConversationImage(src)
+    },
+    openAttachment(/** @type {number} */ id, /** @type {number} */ index) {
+      const m = find(id), a = m?.attachments?.[index]
+      if (m?.messageId && a && (a.kind === 'file' || a.kind === 'sticker')) openOwnerChatFile(deps, m.messageId, m.attachmentSourceIndexes?.[index] ?? index, a.kind === 'file' ? a.name : a.label)
+    },
+    playVoice(/** @type {number} */ id, /** @type {number} */ index) {
+      const a = find(id)?.attachments?.[index]
+      if (a?.kind === "voice") speakAndPlay(deps, a.text).catch(() => {})
+    },
+    reveal(/** @type {string} */ ref) {
       Promise.resolve(deps.invoke("reveal_reply_file", { token: ref })).catch(err => {
         const raw = formatInvokeError(err)
         messages.push({ id: nextId++, role: "system", text: /reply_file_missing/.test(raw) ? "这个文件已经不在原来的位置了" : /reply_file_unknown/.test(raw) ? "重新打开应用后找不到这个文件了,可以在微信或文件夹里找" : "暂时无法在访达中显示" })
         renderMessages()
       })
-      return
-    }
-    const btn = target.closest(".voice-replay-btn")
-    if (!(btn instanceof HTMLElement)) return
-    const id = Number(btn.dataset.msgId)
-    const msg = messages.find(m => m.id === id)
-    if (!msg) return
-    const text = btn.dataset.replyPart === undefined ? msg.text : msg.replyParts?.[Number(btn.dataset.replyPart)]?.text ?? ''
-    speakAndPlay(deps, text).catch(() => {})
-  })
+    },
+    speak(/** @type {number} */ id, /** @type {number|undefined} */ part) {
+      const m = find(id)
+      if (m) speakAndPlay(deps, part === undefined ? m.text : m.replyParts?.[part]?.text ?? '').catch(() => {})
+    },
+  }
 }
 
 // ── entry point ────────────────────────────────────────────────────────
@@ -1169,10 +1199,12 @@ export function initConversePage(deps, { focus = true } = {}) {
   reflectComposerPlaceholder()
   reflectMic()
   renderMessages()
+  sharedThread?.start()
   sharedHistoryReady = loadSharedHistory(deps)
   if (deps.invokeWorkbenchApi) void loadReplyAgentNames(deps.invokeWorkbenchApi).then(names => {
     if (document.getElementById('converse-root') !== root) return
     replyAgentNames = names; updateReplyAvatarNames(root,names)
+    if (sharedThread?.surface()) renderReading({ preserve: true })
   })
   const input = document.getElementById("converse-input")
   if (focus && input instanceof HTMLElement) input.focus()
@@ -1199,7 +1231,7 @@ export async function locateConversationMessage(messageId, reveal) {
     message = messages.find(m => m.messageId === messageId)
   }
   if (!message || (reveal && !reveal())) return
-  const node = document.querySelector(`[data-converse-message="${message.id}"]`)
+  const node = sharedThread?.row(message.id) ?? document.querySelector(`[data-converse-message="${message.id}"]`)
   node?.scrollIntoView?.({ block: 'center' })
   if (node instanceof HTMLElement) { node.tabIndex = -1; node.focus({ preventScroll: true }) }
   return true
