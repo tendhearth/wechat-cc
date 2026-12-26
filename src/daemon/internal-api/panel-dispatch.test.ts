@@ -12,7 +12,7 @@ import { openTestDb } from '../../lib/db'
  *   - 面板上的 `/v1`:路由表那一行没有 `phone` 块 ⇒ 403 route_not_allowed,处理器不跑(今天表里一行都没有)。
  * 正向路径(有 phone 块的 /v1 行)今天表里没有,用 createInternalApi 的 `panelRoutes` 替身名单测。
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { request as httpRequest } from 'node:http'
 import { connect as netConnect } from 'node:net'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -167,6 +167,23 @@ it('keeps all desktop account routes off the phone panel and outside guest and s
     expect(await adminReply.json()).toMatchObject({ error: 'route_not_allowed' })
   }
   expect((await viaLocal('/v1/account', operatorToken)).status).toBe(200)
+})
+
+// 2026-12-26 真机:分发把「这是主人的另一台电脑」丢了,家里不说自己收额度,读数一条都没到。替身测不出来,这里走真的入口。
+it('主人的另一台电脑报额度:家里说收、也真收下;手机的设备令牌两样都没有', async () => {
+  await start()
+  const receive = vi.fn()
+  api!.provide({ subscriptionQuota: { connection: () => ({}), receive } })
+  const accounts = [{ id: '0123456789abcdef', provider: 'claude', label: 'me', active: true, readingAt: 1, stale: false, windows: [] }]
+  const post = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ accounts }) }
+  const viaHand = (path: string, init: RequestInit = {}) => panel!.handleHandRequest(new Request(`http://127.0.0.1:1${path}`, init))
+  expect(await (await viaHand('/v1/protocol/capabilities')).json()).toMatchObject({ quota: 'v1' })
+  expect((await viaHand('/v1/quota/readings', post)).status).toBe(200)
+  expect(receive).toHaveBeenCalledExactlyOnceWith(accounts)
+  const phone = await pairDevice()
+  expect(await (await viaPanel('/v1/protocol/capabilities', phone)).json()).not.toHaveProperty('quota')
+  expect((await viaPanel('/v1/quota/readings', phone, post)).status).toBe(403)
+  expect(receive).toHaveBeenCalledTimes(1)
 })
 
 /** P3c-1 / P3c-2 / P3c-3 / P3c-4 起路由表里带 phone 块的 /v1 行(一份数据一个处理器,手机的旧路径是别名);链接令牌只读其中两条。 */

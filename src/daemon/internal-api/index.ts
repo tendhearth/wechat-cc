@@ -387,7 +387,7 @@ export function createInternalApi(deps: InternalApiDeps, options: InternalApiOpt
       ? caller.sessionKey.slice('device:'.length)
       : undefined
     const callerInfo = {
-      tier: caller.tier, origin: caller.origin, chatId: callerChatId, ...(caller.origin === 'session' && caller.sessionKey ? { sessionKey: caller.sessionKey } : {}),
+      tier: caller.tier, origin: caller.origin, chatId: callerChatId, ...(caller.sessionKey && (caller.origin === 'session' || caller.sessionKey === 'hand') ? { sessionKey: caller.sessionKey } : {}), // 'hand' = 主人的另一台电脑(settings-panel 的 HAND_CALLER):处理器要认得出它
       ...(deviceId ? { deviceId } : {}),
       ...(routeKey === 'POST /v1/matter/plan' && caller.recordMatterPlan ? { recordMatterPlan: caller.recordMatterPlan } : {}),
       ...(sharedTurn ? { sharedTurn: sharedTurn.kind, ...(turnChatId ? { turnChatId } : {}) } : {}),
