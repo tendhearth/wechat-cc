@@ -34,7 +34,7 @@ describe('11-08 component appearance contract (ratchet)', () => {
     expect(source('apps/desktop/src/modules/converse.js')).not.toContain('class="converse-avatar"')
   })
   it('RN consumers use the same contract and never duplicate task status dots', () => {
-    for (const file of ['Button', 'IconButton', 'TextField', 'TopicRow', 'Card', 'ConversationPresence', 'ConversationScreen', 'MatterRow']) expect(source(`apps/app/src/ui/${file}.tsx`), file).toContain('componentAppearance')
+    for (const file of ['Button', 'IconButton', 'TextField', 'TopicRow', 'Card', 'ConversationPresence', 'ChatMessage', 'MatterRow']) expect(source(`apps/app/src/ui/${file}.tsx`), file).toContain('componentAppearance')
     expect(source('apps/app/src/ui/StatusPill.tsx')).toContain('StatusWord')
     expect(source('apps/app/src/ui/StatusPill.tsx')).not.toMatch(/\bDot\b|Record<StatusKey/)
     expect(source('apps/app/src/ui/TopicRow.tsx')).toContain('accessibilityState={{ selected:')

@@ -22,10 +22,8 @@ import { Icon } from '../ui/Icon'
 import { IconButton } from '../ui/IconButton'
 import { BusyIndicator } from '../ui/motion'
 import { StatusHint } from '../ui/StatusHint'
-import { MessageText } from '../ui/Markdown'
-import { MessageBubble } from './MessageBubble'
-import { ReplyAttachments, ReplyProcess } from '../ui/ReplyExtras'
-import { ReplySpeaker } from './ReplySpeaker'
+import { ChatMessage } from './ChatMessage'
+import { ReplyAttachments } from '../ui/ReplyExtras'
 import { replyProvider } from '../view/reply-speaker'
 import { TextField } from '../ui/TextField'
 import { ImageTray } from '../ui/ImageTray'
@@ -34,12 +32,12 @@ import { mergeTranscript } from '../view/hold-to-talk'
 import type { PickedImage } from '../state/image-upload'
 import { PHONE_CHAT_MAX_IMAGES as CHAT_MAX_IMAGES, replyAttributionFields, parseApprovalLookupReply } from '@wechat-cc/protocol'
 import type { ChatModelViewT } from '../backend/types'
-import { componentAppearance, space } from '../ui/tokens'
+import { space } from '../ui/tokens'
 import { PhoneJoinEntry } from './PhoneJoinCards'
 import { TopBar } from '../ui/TopBar'
 import { Txt } from '../ui/Txt'
 import { useTheme } from '../ui/useTheme'
-import { hasBubbleText, textAfterSend, type Bubble } from '../view/chat'
+import { textAfterSend, type Bubble } from '../view/chat'
 import { useWork } from '../state/useWork'
 import type { HomeView } from '../view/home'
 import { useRoster } from '../state/roster'
@@ -317,28 +315,17 @@ export default function Chat() {
   )
 }
 
-// 用户消息用浅底，CC 回复为透明正文；左右与留白区分说话人,文件先于可展开的执行过程。
+// 一条的样子在 ChatMessage.tsx(桌面也用);这里只接手机自己的:审批页、附件怎么打开、没送到时怎么办。
 function ChatBubble({ b, providers, lang, canRetry, onRetry, onDismiss, checking, checkError, onCheck }: { b: Bubble; providers?: ChatModelViewT['providers']; lang: Lang; canRetry: boolean; onRetry(): void; onDismiss(): void; checking: boolean; checkError: unknown; onCheck(): Promise<void> }) {
-  const appearance = componentAppearance.message
   const me = b.side === 'me'
   const router = useRouter()
   const approval = !me && b.speaker === 'notice' ? parseApprovalLookupReply(b.text) : null
   if (b.state === 'thinking') return <Thinking lang={lang} />
   const from = b.projection && replyProvider(b.side, b) ? null : b.projection==='result'?(lang==='zh-Hans'?'CC 的结果':'CC result'):b.projection==='stream'?'CC':t(lang, `chat.from.${b.source}`)
-  // 只有附件的回复不画空文字区;过程仍可展开查看。
   return (
-    <View testID={`chat-message-${b.key}`} style={{ alignItems: me ? 'flex-end' : 'flex-start', gap: space.xs }}>
-      {hasBubbleText(b) ? <MessageBubble testID={me ? 'chat-bubble-me' : 'chat-bubble-cc'} mine={me} failed={b.state === 'failed'}>
-        <ReplySpeaker role={b.side} reply={b} providers={providers} />
-        <MessageText typeRole={me ? appearance.userRole : appearance.replyRole} role={me ? 'user' : 'assistant'} voice={!me && b.speaker !== 'notice' && !replyProvider(b.side, b) ? 'cc' : undefined} text={approval?.text ?? b.text} />
-        {approval ? <Button kind="secondary" label={lang === 'zh-Hans' ? '打开审批页' : 'Open approval'} onPress={() => router.push(approval.href)} testID="chat-open-approval" /> : null}
-        {b.truncated ? <Txt role="caption" tone="inkSoft">{t(lang, 'chat.truncated')}</Txt> : null}
-      </MessageBubble> : null}
-      {!hasBubbleText(b) ? <ReplySpeaker role={b.side} reply={b} providers={providers} showFallback={false} /> : null}
-      {b.attachments?.length ? <ReplyAttachments messageId={b.key} items={b.attachments} lang={lang} /> : null}
-      {b.originalUnavailable ? <Txt testID="chat-original-unavailable" role="meta" tone="inkSoft" style={{ maxWidth: '88%' }}>{t(lang, 'chat.originalUnavailable')}</Txt> : null}
-      {!me && b.narration?.length ? <ReplyProcess lines={b.narration} lang={lang} testID="chat-process" /> : null}
-      <Txt role="caption" tone="inkSoft">{from ? `${from} · ` : ''}{hhmm(b.at)}</Txt>
+    <ChatMessage b={b} lang={lang} providers={providers} text={approval?.text ?? b.text} caption={`${from ? `${from} · ` : ''}${hhmm(b.at)}`}
+      action={approval ? <Button kind="secondary" label={lang === 'zh-Hans' ? '打开审批页' : 'Open approval'} onPress={() => router.push(approval.href)} testID="chat-open-approval" /> : null}
+      attachments={b.attachments?.length ? <ReplyAttachments messageId={b.key} items={b.attachments} lang={lang} /> : null}>
       {b.state === 'failed' && b.failedKind ? (
         <StatusHint testID={`chat-failed-${b.failedKind}`}
           label={t(lang, b.failedKind === 'maybeLost' || b.failedKind === 'notConfirmed' ? 'feedback.unconfirmed' : 'feedback.notSent')}
@@ -352,7 +339,7 @@ function ChatBubble({ b, providers, lang, canRetry, onRetry, onDismiss, checking
           </>}
         </StatusHint>
       ) : null}
-    </View>
+    </ChatMessage>
   )
 }
 

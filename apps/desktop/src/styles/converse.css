@@ -282,3 +282,8 @@
 #roster-dock .terminal-direct-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 #roster-dock .terminal-direct-heading h2 { font-size:var(--th-size-item); font-weight:400; }
 .topbar-more > summary:focus-visible, .roster-direct-tools > summary:focus-visible { outline:2px solid var(--th-accent); outline-offset:3px; }
+
+/* 新的对话画面(和手机同一份,modules/shared-thread.js)。换画面的那颗钮自己占右上角一行,不压在消息上。 */
+#converse-thread { display: block; flex-shrink: 0; width: 100%; }
+.converse-view-switch { flex-shrink: 0; align-self: flex-end; min-height: 28px; margin: 0 12px; padding: 0 6px; border: 0; background: none; color: var(--th-ink-soft); font: inherit; font-size: var(--th-size-small); cursor: pointer; }
+.converse-view-switch:hover { color: var(--th-ink); }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CHAT_TEXT_MAX } from '@wechat-cc/protocol'
-import { ACCEPTED_TTL_MS, acceptedSettled, audioExt, chatBubbles, chatSendOutcome, hasBubbleText, isOwnerChatMatter, mergeChatPages, olderCursor, rebaseOlder, textAfterSend, voiceFailureKey } from './chat'
+import { ACCEPTED_TTL_MS, acceptedSettled, audioExt, chatBubbles, chatSendOutcome, isOwnerChatMatter, mergeChatPages, olderCursor, rebaseOlder, textAfterSend, voiceFailureKey } from './chat'
+import { hasBubbleText } from './bubble-text'
 import { makeDemoBackend } from '../backend/demo'
 import { t } from '../i18n'
 import type { ChatMessageT, ChatPageT } from '../backend/types'

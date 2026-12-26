@@ -63,11 +63,11 @@
 
 ### 桌面用手机的画面(试用中)
 
-记忆页有一份是 App 的画面直接跑在桌面里([设计稿](../superpowers/specs/2026-12-25-one-interface-memory-first-design.md))。
+记忆页、对话区各有一份是 App 的画面直接跑在桌面里([设计稿](../superpowers/specs/2026-12-25-one-interface-memory-first-design.md))。
 
 - 共用的画面在 `apps/app/src/ui/`,只许 `react-native` 的基本件和 `state/backend-context`,不许引 expo 或 `BackendProvider`(它带手机原生模块);桌面的外壳在 `apps/app/src/desktop/`。
 - 改了共用的画面就跑 `bun run build:desktop-ui`,生成物 `apps/desktop/src/generated/shared-ui.js` 进仓库;忘了跑,`scripts/desktop-ui.guard.test.ts` 会红。
-- 取数在 `apps/desktop/src/modules/shared-memory.js`,照桌面的规矩走 `v1(...)`。
+- 取数在 `apps/desktop/src/modules/shared-memory.js`,照桌面的规矩走 `v1(...)`。对话区不取数:`shared-thread.js` 把 `converse.js` 的消息变成一行行送进去。
 
 ### 手机网页(`apps/mobile/src/`)
 

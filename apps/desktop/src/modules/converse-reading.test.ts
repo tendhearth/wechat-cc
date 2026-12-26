@@ -201,3 +201,22 @@ it('finds the remembered message again after a repaint replaced its node', () =>
  expect(fourth.top).toBe(50)
  expect(top).toBe(180)
 })
+it('换了画法(新的对话画面)⇒ 滚动照旧:在读旧的就不动、给「有新回复」;往前翻稳住正在读的那条;换回来重画',()=>{
+ const h=fixture(),host=h.document.createElement('div'),box=host.attachShadow({mode:'open'})
+ const surface={host:host as any,selecting:()=>false,rows:()=>[...box.children] as any,paint(messages:readonly Message[]){
+  for(const [i,m] of messages.entries())if(box.children[i]?.getAttribute('data-converse-message')!==String(m.id)){
+   const row=h.document.createElement('p');row.setAttribute('data-converse-message',String(m.id));box.insertBefore(row,box.children[i]??null)
+   row.getBoundingClientRect=()=>{const top=[...box.children].indexOf(row)*200-h.scroll.scrollTop;return {top,bottom:top+200} as any}
+  }}}
+ const paint=(messages:Message[],options={})=>paintConversation(h.scroll as any,messages,()=>'<b>旧</b>','<p>空白</p>',{latest:h.latest as any,surface,...options})
+ h.scroll.getBoundingClientRect=()=>({top:0,bottom:300}) as any
+ paint([h.first,h.reply])
+ expect([...h.scroll.children]).toEqual([host])
+ h.scroll.scrollTop=100
+ paint([h.first,h.reply,{id:3,role:'cc',text:'新的回复'}])
+ expect(h.scroll.scrollTop).toBe(100);expect(h.latest.hidden).toBe(false)
+ paint([{id:0,role:'user',text:'更早'},h.first,h.reply,{id:3,role:'cc',text:'新的回复'}],{prepend:true})
+ expect(h.scroll.scrollTop).toBe(300)
+ paint([h.first],{surface:null})
+ expect(h.scroll.textContent).toBe('旧');expect(h.latest.hidden).toBe(true)
+})

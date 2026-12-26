@@ -138,11 +138,6 @@ export function isOwnerChatMatter(m: { id: string; kind: string }, ownerChatMatt
   return m.kind === 'chat' && ownerChatMatterId !== null && m.id === ownerChatMatterId
 }
 
-/** 一条气泡里有没有文字要画(只有附件的回复不画空气泡)。 */
-export function hasBubbleText(b: Pick<Bubble, 'text' | 'attachments'>): boolean {
-  return b.text.trim() !== '' || !b.attachments?.length
-}
-
 /** 语音放不出来时说哪一句:太长(一帧装不下)/ 电脑没设朗读 / 其它。 */
 export function voiceFailureKey(code: string): 'chat.voiceTooLong' | 'chat.voiceNotSet' | 'chat.voiceFailed' {
   return code === 'too_large' ? 'chat.voiceTooLong' : code === 'no_voice' ? 'chat.voiceNotSet' : 'chat.voiceFailed'

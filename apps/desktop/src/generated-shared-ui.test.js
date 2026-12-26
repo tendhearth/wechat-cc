@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 // 真的把打好的那个包(generated/shared-ui.js)开起来用一遍:包能打出来不等于能跑 ——
-// 2026-12-25 打包器悄悄丢掉过整个 React,大小守卫照样绿。样子和真浏览器里的事归 playwright/shared-memory.spec.ts。
+// 2026-12-25 打包器悄悄丢掉过整个 React,大小守卫照样绿。样子和真浏览器里的事归 playwright/shared-{memory,thread}.spec.ts。
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mountMemory } from './generated/shared-ui.js'
+import { mountMemory, mountThread } from './generated/shared-ui.js'
+import { threadRows } from './modules/shared-thread.js'
 
 const item = (id, text) => ({ id, text, display: text, due: null, due_label: null, person: null, changed: false, sources: [{ ts: '2026-12-01', excerpt: '从 备忘录 导入', kind: 'import' }] })
 function source() {
@@ -73,5 +74,46 @@ describe.skipIf(process.platform === 'win32')('打好的记忆页', () => {
   it('不改桌面自己的样式:它往文档里塞的那份重置停用了', async () => {
     await mount(source())
     expect(document.getElementById('react-native-stylesheet').getAttribute('media')).toBe('not all')
+  })
+})
+
+describe('打好的对话画面', () => {
+  const messages = [
+    { id: 1, role: 'user', text: '明天有空吗' },
+    { id: 2, role: 'cc', text: '上午 **都空着**', messageId: 'x2', narration: ['看日程'], attachments: [{ kind: 'voice', text: '都空着' }, { kind: 'file', name: '安排.md', ref: 'r1' }] },
+  ]
+  function thread() {
+    const el = document.createElement('div')
+    document.body.append(el)
+    const on = Object.fromEntries(['openPlace', 'openImage', 'openLocalFile', 'openAttachment', 'playVoice', 'reveal', 'speak', 'openLink', 'failed'].map(name => [name, vi.fn()]))
+    const ui = mountThread(el, on)
+    page = ui
+    return { el, on, ui, byId: id => el.shadowRoot.querySelector(`[data-testid="${id}"]`) }
+  }
+  it('update 回来就画好了;没变的那一条还是同一个节点', () => {
+    const { ui } = thread()
+    ui.update(threadRows(messages))
+    const [mine, reply] = ui.rows()
+    expect(mine.textContent).toContain('明天有空吗')
+    expect(reply.querySelector('[data-testid="chat-bubble-cc"]').textContent).toContain('都空着')
+    ui.update(threadRows([...messages, { id: 3, role: 'cc', text: '…', pending: true }]))
+    expect(ui.rows()).toHaveLength(3)
+    expect(ui.rows()[1]).toBe(reply)
+  })
+  it('点语音、打开、访达、朗读 ⇒ 交给桌面', () => {
+    const { ui, on, byId } = thread()
+    ui.update(threadRows(messages))
+    for (const id of ['thread-voice', 'thread-open', 'thread-reveal', 'thread-speak']) byId(id).click()
+    expect(on.playVoice).toHaveBeenCalledWith(2, 0)
+    expect(on.openAttachment).toHaveBeenCalledWith(2, 1)
+    expect(on.reveal).toHaveBeenCalledWith('r1')
+    expect(on.speak).toHaveBeenCalledWith(2, undefined)
+  })
+  it('画崩了 ⇒ 告诉桌面', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { ui, on } = thread()
+    ui.update([{ id: 1, kind: 'message' }])
+    expect(on.failed).toHaveBeenCalledTimes(1)
+    error.mockRestore()
   })
 })
