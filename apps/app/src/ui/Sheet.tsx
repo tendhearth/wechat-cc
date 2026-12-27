@@ -19,7 +19,7 @@ export function Sheet({ title, children, defaultOpen = false, testID, expanded, 
   const [internalOpen, setOpen] = useState(defaultOpen)
   const open = expanded ?? internalOpen
   return (
-    <View style={{ backgroundColor: c.paper, overflow: 'hidden' }}>
+    <View style={{ overflow: 'hidden' }}>
       <Pressable
         accessibilityRole="button"
         testID={testID}

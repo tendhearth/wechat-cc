@@ -189,8 +189,10 @@ export function TopicDetail({ id, opened: clicked, nav, header, surface = 'phone
         </View> : null}
         {data.entries.length ? <View><Txt accessibilityRole="header">{zh ? 'CC 记得' : 'CC remembers'}</Txt>
           {data.entries.map(e => <Sheet key={e.id} testID={`topic-entry-${e.id}`} title={`${e.line}${e.status==='superseded'?(zh?' · 不再采用':' · No longer used'):''}${e.recalled ? (zh ? ' · 这次想起' : ' · Recalled this time') : ''}`}><Txt content="user">{e.body}</Txt><Txt role="caption" tone="inkSoft">{e.source} · {relAgo(Date.parse(e.createdTs),Date.now(),lang)}</Txt>
-            {nav.openSource&&e.matterId?<Button testID={`topic-source-${e.id}`} kind="secondary" surface={surface} label={zh?'看当时的对话':'Open that conversation'} onPress={()=>nav.openSource!(e.matterId!)} />:null}
-            {e.status==='live'?<Button testID={`topic-wrong-${e.id}`} kind="secondary" surface={surface} label={zh?'这条不对':'This is wrong'} disabled={!enabled||busy} onPress={()=>void edit('wrong',{id:e.id})} />:null}</Sheet>)}
+            <View style={{flexDirection:phone?'column':'row',flexWrap:'wrap',gap:space.s,marginTop:space.s}}>
+              {nav.openSource&&e.matterId?<Button testID={`topic-source-${e.id}`} kind="secondary" surface={surface} label={zh?'看当时的对话':'Open that conversation'} onPress={()=>nav.openSource!(e.matterId!)} />:null}
+              {e.status==='live'?<Button testID={`topic-wrong-${e.id}`} kind="secondary" surface={surface} label={zh?'这条不对':'This is wrong'} disabled={!enabled||busy} onPress={()=>void edit('wrong',{id:e.id})} />:null}
+            </View></Sheet>)}
         </View> : null}
         {data.messages.length ? <View><Txt accessibilityRole="header">{zh ? '最近聊到' : 'Recently discussed'}</Txt>
           {data.messages.map(m => <LinkRow key={m.id} testID={`topic-message-${m.id}`} label={`${m.speaker === 'owner' ? (zh ? '你' : 'You') : 'CC'} · ${m.excerpt}`} detail={`${relAgo(Date.parse(m.ts),Date.now(),lang)}${m.source === 'episode' ? (zh ? ' · 相关记录' : ' · Related record') : ''}`} style={row} onPress={() => nav.locate(m.id)} />)}
@@ -199,7 +201,7 @@ export function TopicDetail({ id, opened: clicked, nav, header, surface = 'phone
         {(['matters', 'entries', 'messages'] as const).map(s => data.pages[s].nextCursor ? <Button surface={surface} key={s} testID={`topic-more-${s}`} kind="secondary" busy={busy} label={`${zh ? '更多' : 'More'} · ${s === 'matters' ? (zh ? '相关事项' : 'Work') : s === 'entries' ? (zh ? '记忆' : 'Memories') : (zh ? '对话' : 'Messages')} (${data.pages[s].total})`} onPress={() => void more(s)} /> : null)}
         <Pressable testID="topic-manage" accessibilityRole="button" accessibilityLabel={zh?'管理话题':'Manage topic'} accessibilityState={{expanded:editing}} disabled={!enabled||busy} onPress={() => {setEditing(!editing);setName(data.topic.title);if(!editing)void loadTargets().catch(()=>setNote(zh?'暂时读不到，重试':'Cannot read right now'))}} style={{minHeight:48,justifyContent:'center'}}><Txt role="small" tone="inkSoft">{zh?'管理话题':'Manage topic'}</Txt></Pressable>
         <Expansion open={editing}><View style={{gap:space.m}}>
-          <TextField accessibilityLabel={zh?'话题名称':'Topic name'} value={name} onChangeText={setName} maxLength={120} />
+          <TextField accessibilityLabel={zh?'话题名称':'Topic name'} value={name} onChangeText={setName} maxLength={120} variant={phone?'plain':'search'} />
           <Button surface={surface} kind="secondary" label={zh?'改名':'Rename'} disabled={!enabled||busy||!name.trim()} onPress={()=>void edit('rename',{id,title:name.trim()})} />
           <Pressable testID="topic-merge-into" accessibilityRole="button" accessibilityLabel={zh?'并到…':'Merge into…'} accessibilityState={{expanded:merging}} disabled={!enabled||busy} onPress={()=>setMerging(!merging)} style={{minHeight:44,justifyContent:'center'}}><Txt role="small">{zh?'并到…':'Merge into…'}</Txt></Pressable>
           {merging&&!targets.length?<Txt role="small" tone="inkSoft">{zh?'没有别的话题':'No other topics'}</Txt>:null}

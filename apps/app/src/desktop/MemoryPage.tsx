@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Pressable, ScrollView, View } from 'react-native'
 import type { MemoryPortraitViewT } from '@wechat-cc/protocol/desktop-api'
 import { useLang } from '../i18n/useLang'
@@ -45,10 +45,16 @@ export function MemoryPage({ portrait, updatePortrait, onOldPage, openMatter, lo
   const [topic, setTopic] = useState<string | null>(openTopic?.id ?? null)
   useEffect(() => { if (openTopic) { setTab('topics'); setTopic(openTopic.id) } }, [openTopic])
   const onTopic = tab === 'topics' && topic !== null
+  const pageRef = useRef<View>(null)
   useEffect(() => {
     if (!onTopic) return
-    // 正在打字时按 Esc 是停下这一格,不是收起话题
-    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !(e.composedPath()[0] as Element | undefined)?.matches?.('input,textarea')) setTopic(null) }
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      // 这一页没在前面(主人在别的页面按的)不算;正在打字时按 Esc 是停下这一格,也不是收起话题
+      const page = pageRef.current as unknown as HTMLElement | null
+      if (!page?.getClientRects().length || (e.composedPath()[0] as Element | undefined)?.matches?.('input,textarea')) return
+      setTopic(null)
+    }
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)
   }, [onTopic])
@@ -70,7 +76,7 @@ export function MemoryPage({ portrait, updatePortrait, onOldPage, openMatter, lo
     </View>
   )} /> : null
   return (
-    <View testID="memory-page" onLayout={e => setWidth(e.nativeEvent.layout.width)} style={{ flex: 1, flexDirection: 'row' }}>
+    <View ref={pageRef} testID="memory-page" onLayout={e => setWidth(e.nativeEvent.layout.width)} style={{ flex: 1, flexDirection: 'row' }}>
       {detail && !split ? detail : <ScrollView style={split ? { flexGrow: 0, flexShrink: 1, flexBasis: LIST_MAX + space.xl * 2 } : { flex: 1 }} contentContainerStyle={{ width: '100%', maxWidth: LIST_MAX + space.xl * 2, paddingHorizontal: space.xl, paddingBottom: space.xxl, gap: space.l }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.m }}>
           <Txt role="title" accessibilityRole="header" style={{ flex: 1 }}>{st(lang, 'memory')}</Txt>

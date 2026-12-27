@@ -8,7 +8,7 @@ import { Button } from './Button'
 import { BusyIndicator } from './motion'
 import { LinkRow } from './Rows'
 import { TextField } from './TextField'
-import { componentAppearance } from './tokens'
+import { componentAppearance, radius, space } from './tokens'
 import { Txt } from './Txt'
 import { useTheme } from './useTheme'
 
@@ -41,7 +41,7 @@ export function TopicList({ onOpen, surface = 'phone', selected }: { onOpen(id: 
     {shown.map(t => {
       const activity = topicActivityLabel({ ...t, title: '' }, zh)
       return <LinkRow key={t.id} testID={`topic-${t.id}`} label={t.title} accessibilityLabel={topicActivityLabel(t, zh)} detail={t.summary || undefined} trailing={activity || undefined} onPress={() => onOpen(t.id)}
-        style={[desktop ? { minHeight: componentAppearance.identity.headerTarget } : null, selected === t.id ? { backgroundColor: c.rail } : null]} />
+        style={[desktop ? { minHeight: componentAppearance.identity.headerTarget, marginHorizontal: -space.m, paddingHorizontal: space.m, borderRadius: radius.nav } : null, selected === t.id ? { backgroundColor: c.rail } : null]} />
     })}
     {page.data && !page.error && !page.loading && !next && !shown.length ? <Txt testID="topics-none" tone="inkSoft">{query ? (zh ? '没有找到相关话题' : 'No matching topics') : (zh ? '还没有话题' : 'No topics yet')}</Txt> : null}
     {next && !query ? <Button testID="topics-next" kind="secondary" surface={surface} label={zh ? '更多话题' : 'More topics'} onPress={() => setCursor(next)} /> : null}

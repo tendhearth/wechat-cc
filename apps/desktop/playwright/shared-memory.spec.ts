@@ -145,6 +145,7 @@ test('记忆页:分两栏、查找、改成对的、忘掉、撤销、恢复,再
   await expect(page.getByTestId('memory-restore-note')).toContainText('已经放回')
   await page.getByTestId('memory-portrait-toggle').click()
   await expect(page.getByTestId('memory-portrait-words')).toContainText('先说结论的人。')
+  await page.getByTestId('memory-more-tools').scrollIntoViewIfNeeded()
   await shot(page, 'folds')
   // 更新在后台跑:说一声在更新,好了自己换上新的
   await page.getByTestId('memory-portrait-update').click()
@@ -216,6 +217,11 @@ test('话题在同一页:列表在左、点开在右,能找、能改名,Esc 收�
   await expect(page.getByTestId('topic-title')).toHaveText('家里的服务器')
   expect(asked).toEqual([['rename', { id: 't1', title: '家里的服务器' }]])
 
+  // 在别的页面按 Esc 不会把这里的话题收起来
+  await clickNav(page, 'overview')
+  await page.locator('body').press('Escape')
+  await clickNav(page, 'memory')
+  await expect(page.getByTestId('topic-title')).toHaveText('家里的服务器')
   await page.getByTestId('topic-title').click()
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('topic-side')).toHaveCount(0)
