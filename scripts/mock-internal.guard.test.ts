@@ -22,8 +22,6 @@ const BASELINE: Record<string, number> = {
   'apps/desktop/src/modules/dialogue-page-recovery.test.ts': 1,
   'apps/desktop/src/modules/journal.reading.test.ts': 1,
   'apps/desktop/src/modules/journal.test.ts': 1,
-  'apps/desktop/src/modules/memory.summary.test.ts': 4,
-  'apps/desktop/src/modules/memory.test.ts': 4,
   'apps/desktop/src/modules/people.test.ts': 1,
   'apps/desktop/src/modules/postcard-album.test.ts': 1,
   'apps/desktop/src/modules/todos.test.ts': 1,
