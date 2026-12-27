@@ -1,6 +1,6 @@
 {
   "_comment": "生成物,别手改:改 packages/protocol/src/routes.ts 后跑 bun run gen:routes",
-  "version": 44,
+  "version": 45,
   "tauri": [
     "GET /v1/access/list",
     "GET /v1/account",
@@ -9,6 +9,7 @@
     "GET /v1/calendar/status",
     "GET /v1/checkup",
     "GET /v1/cli/activity",
+    "GET /v1/cli/return",
     "GET /v1/cli/sessions",
     "GET /v1/connections",
     "GET /v1/conversations/list",
@@ -163,6 +164,7 @@
     "GET /v1/calendar/status",
     "GET /v1/checkup",
     "GET /v1/cli/activity",
+    "GET /v1/cli/return",
     "GET /v1/cli/sessions",
     "GET /v1/connections",
     "GET /v1/conversations/list",

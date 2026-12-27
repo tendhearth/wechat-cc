@@ -289,6 +289,7 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
   return {
     recapEnabled: () => deps.recaps?.enabled() ?? false,
     setRecapEnabled: deps.recaps?.setEnabled,
+    openRecap: (id: string) => deps.recaps?.open(id) ?? { writing: false },
     recap: (id: string) => deps.recaps?.enabled() ? deps.recaps.read(id) : undefined,
     read(scope, frameBudget?: number) {
       if (deps.merges) {

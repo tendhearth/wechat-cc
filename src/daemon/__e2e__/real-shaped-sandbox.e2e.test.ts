@@ -889,6 +889,7 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
       '/v1/matter/owner-chat/file': 'id=sandbox-missing-message&i=0',
       '/v1/matter/owner-chat/search': 'q=' + encodeURIComponent('沙盒你好'),
       '/v1/terminal/search': 'q=' + encodeURIComponent('蓝色风筝'),
+      '/v1/cli/return': 'session_id=sandbox-missing-session',
       '/v1/matter/notes': `matter=${taskId}`,
       '/v1/matter/artifact': artifact,
       '/v1/matter/permission-script': `${task}&requestId=${missingUuid}&path=README.md&sha256=${'0'.repeat(64)}&offset=0`,

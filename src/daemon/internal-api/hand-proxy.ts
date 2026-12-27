@@ -425,6 +425,12 @@ export function createHandProxy(deps: {
           ...(ctx.method === 'POST' ? { body: ctx.body ?? {}, headers: { 'content-type': 'application/json' } } : {}),
         })
         if (!res.ok || res.status === 404) return ctx.callLocal()
+        // 家里说「在别的电脑上」:多半就是这台自己的会话。这台也不认识,才照家里说的回
+        const said = res.status === 409 ? parseJsonSafe(res.body) : null
+        if (isObj(said) && said.error === 'cli_session_remote') {
+          const local = await ctx.callLocal()
+          if (local.status !== 404) return local
+        }
         return toProxyResult(res)
       }
 

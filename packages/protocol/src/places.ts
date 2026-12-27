@@ -46,6 +46,8 @@ export const SessionRecap = z.object({
   awayFrom: z.number(),
 })
 export type SessionRecapT = z.infer<typeof SessionRecap>
+/** GET /v1/cli/return:回到一条会话时先看的。writing ⇒ 小结正在写,过几秒再问。 */
+export const SessionReturn = z.object({ ok: z.literal(true), recap: SessionRecap.optional(), writing: z.boolean(), decided: z.array(z.string()) })
 export const RecapSettingsRequest = z.object({ recap: z.boolean() }).strict()
 export const RecapSettingsResponse = RecapSettingsRequest.extend({ ok: z.literal(true) })
 
