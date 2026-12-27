@@ -39,8 +39,9 @@ export function TopicList({ onOpen, surface = 'phone', selected }: { onOpen(id: 
     {!rows.length && page.loading ? <BusyIndicator testID="topics-loading" label={zh ? '正在读取' : 'Loading'} /> : null}
     {page.error || !page.online ? <Button testID="topics-retry" kind="secondary" surface={surface} label={zh ? '暂时读不到，重试' : 'Cannot read right now. Retry'} onPress={() => void page.refresh()} /> : null}
     {shown.map(t => {
-      const activity = topicActivityLabel({ ...t, title: '' }, zh)
-      return <LinkRow key={t.id} testID={`topic-${t.id}`} label={t.title} accessibilityLabel={topicActivityLabel(t, zh)} detail={t.summary || undefined} trailing={activity || undefined} onPress={() => onOpen(t.id)}
+      // 读不到最新的 ⇒ 名字照样列,几个在等、几个在跑就不说了
+      const activity = page.error || !page.online ? '' : topicActivityLabel({ ...t, title: '' }, zh)
+      return <LinkRow key={t.id} testID={`topic-${t.id}`} label={t.title} accessibilityLabel={activity ? topicActivityLabel(t, zh) : t.title} detail={t.summary || undefined} trailing={activity || undefined} onPress={() => onOpen(t.id)}
         style={[desktop ? { minHeight: componentAppearance.identity.headerTarget, marginHorizontal: -space.m, paddingHorizontal: space.m, borderRadius: radius.nav } : null, selected === t.id ? { backgroundColor: c.rail } : null]} />
     })}
     {page.data && !page.error && !page.loading && !next && !shown.length ? <Txt testID="topics-none" tone="inkSoft">{query ? (zh ? '没有找到相关话题' : 'No matching topics') : (zh ? '还没有话题' : 'No topics yet')}</Txt> : null}

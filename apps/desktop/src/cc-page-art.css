@@ -12,9 +12,6 @@
 .cc-page-art-onboarding { aspect-ratio: 4 / 3; }
 .cc-page-art-onboarding > .cc-page-character { width: 34%; left: 8.8%; top: 38.986%; }
 .cc-page-art-onboarding > .cc-page-ground { left: 14.92%; top: 78.923%; width: 21.76%; height: 4.08%; }
-.memory-embryo-illustration > .cc-page-art { max-width: 760px; margin: auto; transition: transform 180ms ease-out; }
-.memory-embryo-illustration:hover > .cc-page-art, .memory-embryo-illustration:focus-visible > .cc-page-art { transform: translateY(-3px); }
-@media (prefers-reduced-motion: reduce) { .memory-embryo-illustration > .cc-page-art { transition: none; } }
 /* Bring the first-run shell onto the same paper surface as the main app. */
 .wizard-window { background: var(--th-paper); }
 .qr-login-card { border: 1px solid var(--th-hair); background: color-mix(in srgb, var(--th-paper) 65%, transparent); }

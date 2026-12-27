@@ -1,4 +1,4 @@
-import { test, expect, clickNav, clickRevealed, useOldMemoryPage } from './fixtures'
+import { test, expect, clickNav, clickRevealed } from './fixtures'
 import { secondaryFixtures, owner } from './secondary-fixtures'
 
 test('plugins present readable names, complete descriptions and separate diagnostics from main content', async ({ page, shimUrl, shim }) => {
@@ -21,7 +21,6 @@ import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { REPORTS } from './reports'
 
-test.beforeEach(useOldMemoryPage)
 const shots = process.env.WECHAT_CC_SECONDARY_SHOTS
 async function shot(page: Page, name: string) {
   if (!shots) return
@@ -65,48 +64,6 @@ for (const width of [1440, 900]) test(`all secondary pages use valid normal cont
   await page.locator('[data-atelier-share-title]').fill('给周末留的一点光')
   await shot(page, `atelier-share-${width}`)
   await page.keyboard.press('Escape')
-  await clickNav(page, 'memory')
-  await expect(page.locator('#memory-profile-content')).toContainText('留意细节')
-  await shot(page, `memory-facts-${width}`)
-  await page.locator('.memory-profile-disclosure > summary').click()
-  await shot(page, `memory-profile-${width}`)
-  await page.locator('[data-memory-evidence]').first().click()
-  const evidence = page.locator('.memory-evidence-dialog')
-  await expect(evidence.locator('textarea')).toHaveValue(/Long titles/)
-  await evidence.locator('textarea').fill('我更喜欢先看完整的内容。')
-  await evidence.locator('[data-evidence-close]').click()
-  await expect(evidence.locator('.memory-evidence-confirm')).toBeVisible()
-  await shot(page, `memory-evidence-draft-${width}`)
-  await evidence.locator('[data-evidence-leave="keep"]').click()
-  await expect(evidence).toBeHidden()
-  await page.locator('[data-memory-evidence]').first().click()
-  await expect(evidence.locator('textarea')).toHaveValue('我更喜欢先看完整的内容。')
-  await evidence.locator('[data-evidence-close]').click()
-  await evidence.locator('[data-evidence-leave="discard"]').click()
-  await page.locator('#memory-sources-toggle').click()
-  for (const section of ['observations', 'retractions', 'projects']) {
-    await page.locator(`#memory-${section}-toggle`).click()
-    await expect(page.locator(`#memory-${section}-body`)).toContainText(section === 'observations' ? '窗台上的植物' : section === 'retractions' ? '喜欢美式咖啡' : '窗边小项目')
-    if (section === 'projects') await page.locator('.mem-proj-file > summary').click()
-    await page.locator(`#memory-${section}-body`).scrollIntoViewIfNeeded()
-    await shot(page, `memory-${section}-${width}`)
-    await page.locator(`#memory-${section}-toggle`).click()
-  }
-  await page.locator('#memory-archive-toggle').click()
-  await page.locator('.mem-file[data-path="memory.md"]').click()
-  await expect(page.locator('#memory-rendered')).toContainText('长期记忆')
-  await page.locator('#memory-edit-btn').click()
-  const line = page.locator('.memory-line-input').first()
-  await expect(line).toHaveCSS('font-size', '16px')
-  await line.fill('我的原话与行编号一起保留')
-  await shot(page, `memory-line-editor-${width}`)
-  await page.locator('#memory-cancel-btn').click()
-  await page.locator('.mem-file[data-path="notes/raw.md"]').click()
-  await page.locator('#memory-edit-btn').click()
-  await expect(page.locator('#memory-editor')).toBeVisible()
-  await page.locator('#memory-editor').fill('原始文件编辑草稿')
-  await shot(page, `memory-raw-editor-${width}`)
-  await page.locator('#memory-cancel-btn').click()
   await clickNav(page, 'todos')
   await expect(page.locator('.todo-item[data-fact-id="101"]')).toContainText('窗边植物')
   await shot(page, `todos-${width}`)
@@ -182,18 +139,6 @@ for (const mode of ['empty', 'error'] as const) test(`secondary ${mode} states r
   await clickNav(page, 'atelier')
   await expect(page.locator('#atelier-gallery')).toContainText(mode === 'empty' ? /还没有|第一幅/ : '暂时没能确认画室的状态。已有作品仍保存在这台 Mac。')
   await shot(page, `atelier-${mode}`)
-  await clickNav(page, 'memory')
-  await expect(page.locator('#memory-profile-content')).toContainText(mode === 'empty' ? '还没有可用的会话' : '暂时无法读取记忆')
-  if (mode === 'error') {
-    await page.locator('#memory-facts-search').fill('查询不会把失败改为空记录')
-    const error = page.locator('#memory-facts-records').getByRole('status')
-    await expect(error.getByText('暂时没能读取记下的事。', { exact: true })).toBeVisible()
-    const retry = error.getByRole('button', { name: '重新读取', exact: true })
-    await expect(retry).toBeEnabled()
-    await retry.click()
-    await expect(error.getByText('暂时没能读取记下的事。', { exact: true })).toBeVisible()
-  }
-  await shot(page, `memory-${mode}`)
   await clickNav(page, 'todos')
   await expect(page.locator('#todos-root')).toContainText(mode === 'empty' ? /没有|还没/ : /无法|失败|没能|读不到/)
   await shot(page, `todos-${mode}`)
@@ -218,7 +163,7 @@ test('secondary loading surfaces show pending reads and then actual content', as
   await shim.invoke('demo.seed', { chat_id: owner })
   await secondaryFixtures(page)
   const pending: import('@playwright/test').Route[] = []
-  await page.route(url => ['/v1/atelier/works', '/v1/journal/postcards', '/v1/plugins/list', '/v1/knowledge/facts/find_facts', '/v1/memory/files'].includes(url.pathname), route => { pending.push(route) })
+  await page.route(url => ['/v1/atelier/works', '/v1/journal/postcards', '/v1/plugins/list', '/v1/knowledge/facts/find_facts'].includes(url.pathname), route => { pending.push(route) })
   await boot(page, shimUrl)
   await clickNav(page, 'recollections')
   await expect(page.locator('#postcard-album')).toContainText(/翻开|加载/)
@@ -229,9 +174,6 @@ test('secondary loading surfaces show pending reads and then actual content', as
   await clickNav(page, 'todos')
   await expect(page.locator('#todos-root')).toContainText(/读取|加载/)
   await shot(page, 'todos-loading')
-  await clickNav(page, 'memory')
-  await expect(page.locator('#memory-facts-records')).toContainText('正在读取记下的事')
-  await shot(page, 'memory-loading')
   await backstage(page, 'plugins')
   await expect(page.locator('#plugins-list')).toContainText('加载中')
   await shot(page, 'plugins-loading')
@@ -320,29 +262,6 @@ test('floating CC uses canonical artwork and reachable controls in its real brow
   await shot(page, 'floating-companion-240x250')
 })
 
-test('memory leads with stored facts, searchable text and correction while inferred profile stays optional', async ({ page, shimUrl, shim }) => {
-  await shim.invoke('demo.seed', { chat_id: owner })
-  await secondaryFixtures(page)
-  await boot(page, shimUrl)
-  await clickNav(page, 'memory')
-  const facts = page.locator('#memory-facts')
-  await expect(facts).toBeVisible()
-  await expect(facts).toContainText('我喜欢在窗边看书')
-  await expect(page.locator('.memory-profile-disclosure')).not.toHaveAttribute('open')
-  await page.locator('#memory-facts-search').fill('手工')
-  await expect(page.locator('#memory-facts-records')).toContainText('周末做手工')
-  await expect(page.locator('#memory-facts-records')).not.toContainText('我喜欢在窗边看书')
-  await shot(page, 'memory-facts-search')
-  await page.locator('#memory-facts-edit').click()
-  await expect(page.locator('#memory-line-editor')).toBeVisible()
-  await expect(page.locator('.memory-line-input').first()).toHaveValue('我喜欢在窗边看书')
-  await expect(page.locator('.memory-line-input').first()).toBeFocused()
-  await page.locator('.memory-line-input').first().fill('保留这条纠正草稿')
-  await page.locator('#memory-facts-edit').click()
-  await expect(page.locator('.memory-line-input').first()).toHaveValue('保留这条纠正草稿')
-  await expect(page.locator('#memory-facts-search')).toHaveValue('手工')
-})
-
 test('pair code and manual preview/success retain their actual nested content', async ({ page, shimUrl, shim }) => {
   await shim.invoke('demo.seed', { chat_id: owner })
   await secondaryFixtures(page)
@@ -371,41 +290,3 @@ test('pair code and manual preview/success retain their actual nested content', 
   await page.keyboard.press('Escape')
 })
 
-test('memory correction serializes the initial read so a repeated entry cannot replace its edit baseline', async ({ page, shimUrl, shim }) => {
-  await shim.invoke('demo.seed', { chat_id: owner })
-  await secondaryFixtures(page)
-  await boot(page, shimUrl)
-  await clickNav(page, 'memory')
-  await expect(page.locator('#memory-facts-edit')).toBeEnabled()
-  const reads: import('@playwright/test').Route[] = []
-  await page.route('**/v1/memory/file?**', route => {
-    if (new URL(route.request().url()).searchParams.get('path') === 'memory.md') reads.push(route)
-    else void route.fallback()
-  })
-  await page.locator('#memory-facts-edit').dblclick()
-  await expect(page.locator('#memory-facts-edit')).toBeDisabled()
-  expect(reads).toHaveLength(1)
-  await reads[0].fallback()
-  await expect(page.locator('.memory-line-input').first()).toBeFocused()
-  await expect(page.locator('#memory-facts-edit')).toBeEnabled()
-})
-
-test('a late memory correction read cannot start editing after leaving the page', async ({ page, shimUrl, shim }) => {
-  await shim.invoke('demo.seed', { chat_id: owner })
-  await secondaryFixtures(page)
-  await boot(page, shimUrl)
-  await clickNav(page, 'memory')
-  await expect(page.locator('#memory-facts-edit')).toBeEnabled()
-  let pending: import('@playwright/test').Route | undefined
-  await page.route('**/v1/memory/file?**', route => {
-    if (new URL(route.request().url()).searchParams.get('path') === 'memory.md') pending = route
-    else void route.fallback()
-  })
-  await page.locator('#memory-facts-edit').click()
-  await expect(page.locator('#memory-facts-edit')).toBeDisabled()
-  await clickNav(page, 'todos')
-  await pending!.fallback()
-  await expect(page.locator('#memory-facts-edit')).toBeEnabled()
-  await expect(page.locator('#memory-line-editor')).toHaveAttribute('hidden', '')
-  await expect(page.locator('#todos-root')).toBeVisible()
-})

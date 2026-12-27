@@ -1,8 +1,7 @@
 import {askingPlace,routePlaces,routeRoster,rosterItem} from './roster-fixture'
 import { join } from 'node:path'
-import { test, expect, clickNav, WORKBENCH_ROUTES, useOldMemoryPage } from './fixtures'
+import { test, expect, clickNav, WORKBENCH_ROUTES } from './fixtures'
 
-test.beforeEach(useOldMemoryPage)
 
 const site = { id:'site-store-id', name:'作品集', path:'/demo/site', providerId:'claude' }
 const notes = { id:'notes-store-id', name:'访谈笔记', path:'/demo/notes', providerId:'codex' }
@@ -273,8 +272,8 @@ test('宽窗搜索占整张纸，快捷键聚焦并返回原页，组字时不�
   const search = page.getByRole('region', { name: '搜索', exact: true })
   const memory = page.locator('.dash-pane[data-pane="memory"]')
   await expect(page.locator('#desk-search-shortcut')).toHaveText(mac ? '⌘K' : 'Ctrl K')
-  await page.locator('#memory-facts-search').dispatchEvent('keydown', {
-    key: 'k', metaKey: mac, ctrlKey: !mac, isComposing: true, bubbles: true,
+  await page.getByTestId('memory-tab-topics').dispatchEvent('keydown', {
+    key: 'k', metaKey: mac, ctrlKey: !mac, isComposing: true, bubbles: true, composed: true,
   })
   await expect(memory).toBeVisible()
   await expect(search).toBeHidden()

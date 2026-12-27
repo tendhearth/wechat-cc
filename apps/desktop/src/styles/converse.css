@@ -136,7 +136,6 @@
 .converse-matter .th-agent { width: 24px; height: 24px; border: 1px solid var(--th-hair); border-radius: 50%; }
 .converse-matter[data-docked="true"] { border-color: var(--th-ink); }
 
-
 .conversation-tools { display:flex; gap:var(--th-space-m); align-items:center; flex:none; }
 .conversation-tools details { position:relative; }
 .conversation-tools summary, .conversation-tools button { cursor:pointer; font:inherit; background:transparent; color:var(--th-ink); border:0; padding:8px; }
@@ -155,7 +154,6 @@
 .workbench-pane[data-workbench-view="search"] .wb-task-list { display:block; overflow:visible; }
 .workbench-pane .workbench-shell.has-preview { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
 
-.cc-now-pane[inert] .conversation-topic-panel { visibility:hidden; }
 .workbench-pane[data-workbench-view="search"] .wb-project > details > summary { pointer-events:none; }
 .conversation-tools details:not([open]) > button { display:none; }
 .workbench-pane [data-project-search-group]::details-content { content-visibility:visible; }
@@ -239,7 +237,6 @@
 #converse-root .converse-compose:focus-within { border-color:var(--th-accent); }
 #roster-dock .wb-followup .th-agents { --th-agent-size:24px; }
 #roster-dock .wb-controls-inner { box-sizing:border-box; }
-
 
 .terminal-draft-recovery {
   flex:none; margin:0 12px; color:var(--th-ink-soft); font-size:var(--th-size-small);

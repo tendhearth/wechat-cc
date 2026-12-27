@@ -22,15 +22,15 @@ const DETAIL_WIDTH = 340
 /** 读不到时那一句。手机上说「看看电脑开着没」,桌面自己就是那台电脑。 */
 function unavailableLine(code: string | undefined, zh: boolean): string {
   if (code === 'home_disconnected') return zh ? '家里的电脑没连上，暂时读不到。' : 'Your home computer isn’t connected, so this can’t be read right now.'
-  if (code === 'not_found' || code === 'route_not_allowed') return zh ? '这个版本的桌面还读不到，更新后再来。先用原来的页面。' : 'This desktop version can’t read it yet. Use the earlier page until you update.'
+  if (code === 'not_found' || code === 'route_not_allowed') return zh ? '这个版本的桌面还读不到，更新后再来。' : 'This desktop version can’t read it yet. Update and come back.'
   return zh ? '暂时读不到记忆。' : 'Memory can’t be read right now.'
 }
 
 /** 从别处点开一个话题;seq 每次不同,同一个话题再点一次也算。 */
 export type OpenTopic = { id: string; seq: number }
 
-export function MemoryPage({ portrait, updatePortrait, onOldPage, openMatter, locateMessage, openTopic }: {
-  portrait(): Promise<MemoryPortraitViewT>; updatePortrait(): Promise<unknown>; onOldPage(): void; openMatter(id: string): void; locateMessage(id: string): void; openTopic: OpenTopic | null
+export function MemoryPage({ portrait, updatePortrait, openMatter, locateMessage, openTopic }: {
+  portrait(): Promise<MemoryPortraitViewT>; updatePortrait(): Promise<unknown>; openMatter(id: string): void; locateMessage(id: string): void; openTopic: OpenTopic | null
 }) {
   const { c } = useTheme()
   const lang = useLang()
@@ -78,10 +78,7 @@ export function MemoryPage({ portrait, updatePortrait, onOldPage, openMatter, lo
   return (
     <View ref={pageRef} testID="memory-page" onLayout={e => setWidth(e.nativeEvent.layout.width)} style={{ flex: 1, flexDirection: 'row' }}>
       {detail && !split ? detail : <ScrollView style={split ? { flexGrow: 0, flexShrink: 1, flexBasis: LIST_MAX + space.xl * 2 } : { flex: 1 }} contentContainerStyle={{ width: '100%', maxWidth: LIST_MAX + space.xl * 2, paddingHorizontal: space.xl, paddingBottom: space.xxl, gap: space.l }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.m }}>
-          <Txt role="title" accessibilityRole="header" style={{ flex: 1 }}>{st(lang, 'memory')}</Txt>
-          {link('memory-old-page', zh ? '用原来的页面' : 'Use the earlier page', onOldPage)}
-        </View>
+        <Txt role="title" accessibilityRole="header">{st(lang, 'memory')}</Txt>
         <View accessibilityRole="tablist" style={{ flexDirection: 'row', gap: space.xl }}>
           {(['facts', 'topics'] as const).map(value => <Pressable key={value} testID={`memory-tab-${value}`} accessibilityRole="tab" accessibilityState={{ selected: tab === value }} onPress={() => setTab(value)}
             style={{ minHeight: componentAppearance.button.minHeight.desktop, justifyContent: 'center', borderBottomWidth: 1, borderBottomColor: tab === value ? c.ink : 'transparent' }}>
@@ -94,7 +91,6 @@ export function MemoryPage({ portrait, updatePortrait, onOldPage, openMatter, lo
         <MemoryFacts m={m} surface="desktop" split={split} query={query} unavailable={unavailableLine(m.memory.error, zh)}
           portrait={seen.data ? <Portrait view={seen.data} reload={reload} onUpdate={updatePortrait} /> : null} />
         {m.memory.error ? link('memory-retry', zh ? '再读一次' : 'Try again', () => void m.revalidate()) : null}
-        {link('memory-more-tools', zh ? '原始文件在原来的页面 ›' : 'Raw files are on the earlier page ›', onOldPage)}
         </>}
       </ScrollView>}
       {split && detail ? <View testID="topic-side" style={{ flexGrow: 1, flexShrink: 0, flexBasis: DETAIL_WIDTH, borderLeftWidth: 1, borderLeftColor: c.hair }}>{detail}</View> : null}

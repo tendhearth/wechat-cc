@@ -25,29 +25,14 @@
 [data-pane="plugins"] > .topbar > .crumb,
 [data-pane="logs"] > .topbar > .crumb { font-family: var(--th-font-serif); font-weight: 400; }
 :is(.cc-recollections, .atelier-pane) > :is(header, .atelier-pane-head) p { max-width: 44em; }
-:is(.cc-recollections, .atelier-pane, .todos-page, .fd-wrap, .memory-profile-overview) { min-width: 0; }
-:is(.cc-recollections, .atelier-pane, .todos-page, .fd-wrap, .memory-sources-panel) :is(button, summary, input, select, textarea):focus-visible {
+:is(.cc-recollections, .atelier-pane, .todos-page, .fd-wrap) { min-width: 0; }
+:is(.cc-recollections, .atelier-pane, .todos-page, .fd-wrap) :is(button, summary, input, select, textarea):focus-visible {
   outline: 2px solid var(--th-accent); outline-offset: 3px;
 }
 :is(.atelier-empty, .cc-page-status, .fd-empty) { box-shadow: none; }
 .cc-record-toolbar > span { min-width: 0; overflow-wrap: anywhere; }
 .cc-record-toolbar > button { flex: none; }
 .cc-record-content :is(.atelier-share-panel, .hb-detail, .pc-detail) { min-width: 0; }
-
-/* Raw-memory management is a supporting disclosure, at the same scale as its facts. */
-.memory-sources-panel :is(.memory-line-hint, .memory-line-was, .memory-owned-tag, .memory-owner-block h3) {
-  font-size: var(--th-size-meta); line-height: var(--th-lh-meta);
-}
-.memory-sources-panel .memory-line-input { min-width: 0; font-size: var(--th-size-body); line-height: var(--th-lh-body); }
-.memory-sources-panel .memory-line-editor { margin: var(--th-space-l) 0; }
-.memory-sources-panel .memory-line { grid-template-columns: minmax(0, 1fr) auto auto; }
-.memory-sources-panel .memory-owner-block { padding: var(--th-space-l) 0; border: 0; border-bottom: 1px solid var(--th-hair); border-radius: 0; }
-.memory-sources-panel :is(.milestone-card, .mem-proj-grp) { background: transparent; border: 0; border-radius: 0; }
-.memory-sources-panel .mem-proj-head { background: transparent; padding-inline: 0; }
-.memory-sources-panel .memory-retraction { flex-wrap: wrap; font-size: var(--th-size-body); line-height: var(--th-lh-body); }
-.memory-sources-panel .memory-retraction-text { min-width: 0; overflow-wrap: anywhere; }
-.memory-sources-panel .memory-retraction .meta { font-size: var(--th-size-meta); }
-.memory-evidence-dialog :focus-visible { outline-color: var(--th-accent); }
 
 /* Backstage: installed abilities and real log lines, without another card system. */
 [data-pane="plugins"] > .a2a-agents-body { box-sizing: border-box; width: 100%; max-width: 960px; margin: 0 auto; padding: 24px clamp(24px, 4vw, 48px) 48px; }
@@ -84,19 +69,10 @@
 #screen-service :is(pre, code, .details-body) { max-width: 100%; overflow-x: auto; }
 .a2a-drawer { max-height: 100dvh; overflow-y: auto; overscroll-behavior: contain; }
 @media (max-width: 800px) {
-  .memory-sources-panel .mem { grid-template-columns: minmax(0, 1fr); }
-  .memory-sources-panel .mem-list { border-right: 0; border-bottom: 1px solid var(--th-hair); max-height: 180px; }
-  .memory-sources-panel .mem-doc { max-height: none; }
-  .memory-sources-panel .memory-line { grid-template-columns: minmax(0, 1fr) auto; }
-  .memory-sources-panel .memory-owned-tag { grid-column: 1; grid-row: 2; justify-self: start; }
-  .memory-sources-panel .memory-line-remove { grid-column: 2; grid-row: 1; }
   [data-pane="logs"] .logs-row { grid-template-columns: 72px minmax(0, 1fr); gap: 4px 12px; }
   [data-pane="logs"] .logs-row .msg { grid-column: 1 / -1; padding-bottom: 12px; }
   [data-pane="logs"] .topbar .actions { width: 100%; }
   [data-pane="logs"] #logs-filter { flex: 1 1 160px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  :is(.settings-drawer, .memory-sources-panel, :where(#phone-settings-modal, #provider-menu)) * { scroll-behavior: auto; }
 }
 
 /* The separate floating window keeps its transparent stage and canonical art. */
@@ -118,28 +94,6 @@
 .pet-shell .pet-card-deny { background: var(--th-rail); color: var(--th-ink); }
 .pet-shell .pet-card-note { color: var(--th-ink-soft); }
 .pet-shell button:focus-visible { outline: 2px solid var(--th-accent); outline-offset: 2px; }
-
-/* Stored records and correction lead the memory page; inference is explicit. */
-.memory-facts { margin: 0 0 36px; color: var(--th-ink); font-size: var(--th-size-body); line-height: var(--th-lh-body); }
-.memory-facts-head { display: flex; justify-content: space-between; align-items: start; gap: 24px; margin-bottom: 24px; }
-.memory-facts-head h1 { margin: 0 0 8px; font: 400 var(--th-size-title)/var(--th-lh-title) var(--th-font-serif); }
-.memory-facts-head p { margin: 0; color: var(--th-ink-soft); font-size: var(--th-size-meta); }
-.memory-facts-head button { flex: none; min-height: 40px; font-size: var(--th-size-meta); }
-.memory-facts-search-label { display: block; margin-bottom: 8px; color: var(--th-ink-soft); font-size: var(--th-size-meta); }
-#memory-facts-search { box-sizing: border-box; width: min(440px, 100%); min-height: 40px; padding: 8px 12px; border: 1px solid var(--th-hair); border-radius: var(--th-radius-nav); background: transparent; color: var(--th-ink); font: inherit; }
-.memory-facts-source { margin: 12px 0; color: var(--th-ink-soft); font-size: var(--th-size-meta); overflow-wrap: anywhere; }
-.memory-facts-list { list-style: none; margin: 0; padding: 0; }
-.memory-facts-list li { padding: 18px 0; border-bottom: 1px solid var(--th-hair); white-space: pre-wrap; overflow-wrap: anywhere; }
-.memory-facts-file { font-size: var(--th-size-body); }
-.memory-profile-disclosure { margin: 20px 0; border-top: 1px solid var(--th-hair); }
-.memory-profile-disclosure > summary { padding: 18px 0; color: var(--th-ink-soft); font-size: var(--th-size-body); cursor: pointer; }
-.memory-profile-disclosure > summary > span { font-size: var(--th-size-meta); }
-.memory-profile-disclosure[open] > summary:not(.b3-disclosure) { color: var(--th-ink); }
-.memory-profile-disclosure #memory-profile-content { padding-top: 20px; }
-@media(max-width:800px) { .memory-facts-head { flex-wrap: wrap; gap: 16px; } }
-.memory-profile-overview > .memory-library-trigger { align-self: flex-start; margin: 0; padding: 12px 0; border: 0; border-radius: 0; font-size: var(--th-size-body); }
-.memory-profile-overview > .memory-sources-panel { order: 2; position: static; box-sizing: border-box; width: 100%; max-height: none; padding: 24px 0; border: 0; border-top: 1px solid var(--th-hair); border-radius: 0; }
-.memory-profile-overview > .memory-profile-disclosure { order: 3; }
 [data-pane="plugins"] .plugins-install-details { margin: 0 0 24px; font-size: var(--th-size-meta); line-height: var(--th-lh-meta); color: var(--th-ink-soft); }
 [data-pane="plugins"] .plugins-install-details summary { cursor: pointer; }
 [data-pane="plugins"] .plugins-install-details p { margin: 12px 0 0; overflow-wrap: anywhere; }

@@ -8,11 +8,10 @@
 // DOM (CSS shows/hides via data-mode); tests that need the dashboard
 // visible switch data-mode via page.evaluate.
 
-import { test, expect, clickNav, clickRevealed, WORKBENCH_ROUTES, useOldMemoryPage } from './fixtures'
+import { test, expect, clickNav, clickRevealed, WORKBENCH_ROUTES } from './fixtures'
 import { REPORTS } from './reports'
 import { answerPlace, placeItem, placeRow, terminalPlace } from './roster-fixture'
 
-test.beforeEach(useOldMemoryPage)
 
 async function bootIntoDashboard(page: import('@playwright/test').Page, shimUrl: string) {
   await page.goto(shimUrl,{waitUntil:'domcontentloaded'})
@@ -296,22 +295,6 @@ test('「地方」里终端停着问的行亮点，只有可拍板的请求才�
   await expect(waiting).toHaveCount(1, { timeout: 6000 })
   await expect(waiting.first()).toHaveAttribute('data-place-key', localOnly.key)
   await expect(page.locator('#topbar-cc')).toHaveAttribute('data-waiting', '1')
-})
-
-test('memory pane has sidebar + observations + milestones + content viewer', async ({ page, shimUrl, shim }) => {
-  await shim.invoke('demo.seed', { chat_id: 'test_chat' })
-  await bootIntoDashboard(page, shimUrl)
-  await clickNav(page, 'memory')
-  const pane = page.locator('article.dash-pane[data-pane="memory"]')
-  await expect(pane).toBeVisible()
-  // Real IDs from index.html — the memory pane has a 3-column layout:
-  // top zone with observations + milestones, then sidebar (file list)
-  // + main content (markdown view + editor) + decisions panel.
-  await expect(pane.locator('#memory-observations')).toBeAttached()
-  await expect(pane.locator('#memory-milestones')).toBeAttached()
-  await expect(pane.locator('#memory-sidebar')).toBeAttached()
-  await expect(pane.locator('#memory-refresh')).toBeAttached()
-  await expect(pane.locator('#memory-meta')).toBeAttached()
 })
 
 test('sessions pane mounts the dialogue-root container (Task 10 real-data page)', async ({ page, shimUrl, shim }) => {

@@ -1,4 +1,4 @@
-import { test, expect, clickNav, useOldMemoryPage } from './fixtures'
+import { test, expect, clickNav } from './fixtures'
 import type { Page } from '@playwright/test'
 import { PRESENCE_OK, routePresenceTopic } from './presence-topic'
 import { askingPlace, placeItem, placeRow, rosterItem, routePlaces, routeRoster } from './roster-fixture'
@@ -598,12 +598,11 @@ test('叫 CC 期间所有唤醒按钮一起等待，展开新纸条也一样', a
 })
 
 test('宽窗次要页面共用纸底，内容栏留在纸内', async ({ page, shimUrl }) => {
-  await useOldMemoryPage({ page })
   await page.goto(shimUrl)
   const paper = page.locator('.dash-main')
   await expect(paper).toHaveCSS('background-color', 'rgb(253, 251, 247)')
   for (const [name, column, max] of [
-    ['notebook', '.notebook-header', 712], ['memory', '.memory-profile-overview', 712],
+    ['notebook', '.notebook-header', 712], 
     ['recollections', 'header', 860], ['atelier', '.atelier-gallery', 860],
     ['todos', '.todos-head', 712], ['sessions', '.dialogue-page', 960],
   ] as const) {

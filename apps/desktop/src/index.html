@@ -16,7 +16,6 @@
     <link rel="stylesheet" href="./cc-life.css" />
     <link rel="stylesheet" href="./styles/converse.css" />
     <link rel="stylesheet" href="./styles/places.css" />
-    <link rel="stylesheet" href="./styles/conversation-topics.css" />
     <link rel="stylesheet" href="./cc-now.css" />
     <link rel="stylesheet" href="./cc-activity.css" />
     <link rel="stylesheet" href="./styles/secondary-minimal.css" />
@@ -462,16 +461,6 @@
         <button class="toggle" id="calendar-toggle" type="button" aria-pressed="false" aria-label="读日历和提醒" aria-describedby="calendar-toggle-description calendar-toggle-feedback" disabled></button><span class="setting-feedback" id="calendar-toggle-feedback" role="status"></span>
         </div>
         </div>
-        <div class="settings-group" hidden>
-        <div class="drawer-row toggle-row settings-row">
-        <span class="settings-ic" data-hg-icon="heart-check" data-hg-size="18" aria-hidden="true"></span>
-        <div>
-        <div class="lab settings-label">记忆胚胎</div>
-        <div class="sub settings-hint">在记忆页显示胚胎状态，并允许从吸收项直接跳回来源。</div>
-        </div>
-        <button class="toggle on" id="memory-embryo-toggle" type="button" data-toggle aria-pressed="true" aria-label="记忆胚胎" aria-describedby="memory-embryo-toggle-feedback"></button><span class="setting-feedback" id="memory-embryo-toggle-feedback" role="status"></span>
-        </div>
-        </div>
         </section>
         <section id="settings-zone-acct" class="settings-zone" role="tabpanel" aria-labelledby="settings-tab-acct" hidden>
         <h3 class="settings-zone-title">账号</h3>
@@ -688,142 +677,8 @@
           </article>
 
           <article class="dash-pane" data-pane="memory" hidden>
-            <!-- 和手机同一套画面的新记忆页(modules/shared-memory.js);缺省是它;下面原来的页面还管话题、原始文件和更新画像 -->
-            <div id="memory-shared" class="memory-shared" hidden></div>
-            <p class="memory-page-switch"><button id="memory-try-new" class="memory-page-switch-button" type="button">回到新的记忆页</button></p>
-            <section id="memory-topics" class="memory-topics" aria-label="话题"></section>
-            <section class="memory-profile-overview" id="memory-profile-overview">
-              <section class="memory-facts" id="memory-facts" aria-labelledby="memory-facts-title">
-                <header class="memory-facts-head"><div><h1 id="memory-facts-title">记忆</h1></div><button id="memory-facts-edit" class="btn" type="button" aria-label="查看并纠正记忆" disabled>纠正</button></header>
-                <input id="memory-facts-search" type="search" aria-label="查找记忆" placeholder="查找记忆" autocomplete="off" />
-                <p id="memory-facts-source" class="memory-facts-source" hidden></p>
-                <div id="memory-facts-records" aria-live="polite"><p role="status">正在读取记下的事…</p></div>
-              </section>
-                <section class="memory-fold">
-                  <button class="memory-fold-toggle b3-disclosure" id="memory-retractions-toggle" aria-expanded="false" aria-controls="memory-retractions-body">
-                    <span class="b3-disclosure-label">收回的话</span>
-                    <span class="b3-disclosure-chevron" aria-hidden="true"></span>
-                  </button>
-                  <div class="memory-fold-body" id="memory-retractions-body" hidden>
-                    <p class="memory-fold-description">你说过不对、过时或不用记的话。恢复后，当初从笔记中删掉的行不会回来。</p>
-                    <div class="memory-retractions" id="memory-retractions">
-                      <p class="empty-state">展开后读取…</p>
-                    </div>
-                    <p class="memory-retractions-note" id="memory-retractions-note" role="status"></p>
-                  </div>
-                </section>
-
-              <details class="memory-profile-disclosure">
-                <summary class="b3-disclosure"><span class="b3-disclosure-label">CC 眼中的你 · 推测画像</span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
-                <div id="memory-profile-content">
-                  <p class="empty-state">正在整理 CC 眼中的你…</p>
-                </div>
-              </details>
-              <button class="memory-library-trigger b3-disclosure" id="memory-sources-toggle" aria-expanded="false">
-                <span class="b3-disclosure-label">记忆库 <span class="meta" id="memory-meta">—</span></span>
-                <span class="b3-disclosure-chevron" aria-hidden="true"></span>
-              </button>
-
-              <aside class="memory-sources-panel" id="memory-sources-panel" hidden>
-                <div class="memory-sources-head">
-                  <span>记忆来源</span>
-                  <span id="memory-profile-status" class="memory-profile-status" role="status">检查中</span>
-                </div>
-                <!-- Rereading and AI generation remain separate, with scope beside the action. -->
-                <div class="memory-maintenance">
-                  <div class="memory-maintenance-item">
-                    <button id="memory-refresh" class="btn" type="button" title="重新读取已有记录" aria-describedby="memory-refresh-description">
-                      <span class="ic" data-hg-icon="refresh" data-hg-size="16"></span>
-                      读取记录
-                    </button>
-                    <p id="memory-refresh-description">重新读取已有记录，不生成新内容。</p>
-                  </div>
-                  <div class="memory-maintenance-item">
-                    <button id="memory-profile-generate-btn" class="btn" type="button" title="根据长期记忆生成画像" aria-describedby="memory-profile-description memory-generation-note">
-                      <span class="ic" data-hg-icon="refresh" data-hg-size="16"></span>
-                      更新画像
-                    </button>
-                    <p id="memory-profile-description">用长期记忆重新生成画像，并尝试重画小像。</p>
-                  </div>
-                  <div class="memory-maintenance-item">
-                    <button id="memory-synthesize-btn" class="btn" type="button" title="从本机项目记忆生成项目地图" aria-describedby="memory-map-description memory-generation-note">
-                      <span class="ic" data-hg-icon="star" data-hg-size="16"></span>
-                      生成项目地图
-                    </button>
-                    <p id="memory-map-description">读取本机 Claude 项目记忆，不改每晚整理的长期记忆。</p>
-                  </div>
-                  <p class="memory-generation-note" id="memory-generation-note">生成会调用已配置的 AI，需要一些时间，可能产生费用。</p>
-                </div>
-
-                <section class="memory-fold">
-                  <button class="memory-fold-toggle b3-disclosure" id="memory-observations-toggle" aria-expanded="false">
-                    <span class="b3-disclosure-label">最近观察和里程碑</span>
-                    <span class="b3-disclosure-chevron" aria-hidden="true"></span>
-                  </button>
-                  <div class="memory-fold-body" id="memory-observations-body" hidden>
-                    <section class="memory-top-zone" id="memory-top-zone">
-                      <div class="memory-observations" id="memory-observations">
-                        <p class="empty-state">CC 还没注意到什么——这是它的安静日子。</p>
-                      </div>
-                      <div class="memory-milestones" id="memory-milestones"></div>
-                    </section>
-                  </div>
-                </section>
-
-                <section class="memory-fold">
-                  <button class="memory-fold-toggle b3-disclosure" id="memory-projects-toggle" aria-expanded="false" aria-controls="memory-projects-body">
-                    <span class="b3-disclosure-label">本机项目记忆</span>
-                    <span class="b3-disclosure-chevron" aria-hidden="true"></span>
-                  </button>
-                  <div class="memory-fold-body" id="memory-projects-body" hidden>
-                    <p class="memory-fold-description">只读 · 来自本机 Claude 项目，是项目地图的来源。</p>
-                    <div class="memory-projects" id="memory-projects">
-                      <p class="empty-state">展开后读取本机 Claude 各项目的记忆…</p>
-                    </div>
-                  </div>
-                </section>
-
-                <section class="memory-fold">
-                  <button class="memory-fold-toggle b3-disclosure" id="memory-archive-toggle" aria-expanded="false" aria-controls="memory-archive-body">
-                    <span class="b3-disclosure-label">原始记忆</span>
-                    <span class="b3-disclosure-chevron" aria-hidden="true"></span>
-                  </button>
-                  <div class="memory-fold-body" id="memory-archive-body" hidden>
-                    <p class="memory-fold-description">查看和编辑原始记忆文件。画像与项目地图由生成操作更新。</p>
-                    <div class="mem">
-                      <aside class="mem-list" id="memory-sidebar"></aside>
-                      <section class="mem-doc">
-                        <div class="crumb" id="memory-content-head" hidden>
-                          <span id="memory-content-path">—</span>
-                          <span class="mtime" id="memory-content-mtime">—</span>
-                          <span class="mem-actions">
-                            <button id="memory-edit-btn" class="btn ghost" hidden>编辑</button>
-                            <button id="memory-cancel-btn" class="btn ghost" hidden>取消</button>
-                            <button id="memory-save-btn" class="btn primary" hidden>保存</button>
-                          </span>
-                        </div>
-                        <div class="memory-rendered" id="memory-rendered">
-                          <p class="empty-state">从左边选一个文件查看。</p>
-                        </div>
-                        <textarea id="memory-editor" class="memory-editor" spellcheck="false" hidden></textarea>
-                        <div id="memory-line-editor" class="memory-line-editor" hidden></div>
-                        <div id="memory-status" class="memory-status" hidden></div>
-                      </section>
-                    </div>
-                  </div>
-                </section>
-
-                <section class="memory-decisions">
-                  <button class="memory-decisions-toggle b3-disclosure" id="memory-decisions-toggle" aria-expanded="false">
-                    <span class="b3-disclosure-label">最近的决定</span>
-                    <span class="b3-disclosure-chevron" aria-hidden="true"></span>
-                  </button>
-                  <div class="memory-decisions-body" id="memory-decisions-body" hidden>
-                    <p class="empty-state">还没记录到决策。</p>
-                  </div>
-                </section>
-              </aside>
-            </section>
+            <!-- 和手机同一套画面(modules/shared-memory.js);第一次打开时画进来 -->
+            <div id="memory-shared" class="memory-shared"></div>
           </article>
 
           <!-- ── pane: sessions ─────────────────────────────────────── -->
