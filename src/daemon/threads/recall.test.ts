@@ -157,6 +157,22 @@ describe('makeTopicRecall', () => {
     const broken = makeTopicRecall({ threads, isOwner: () => true, cheapEval: () => null, log: () => {}, where: () => { throw new Error('boom') } })
     expect((await broken('owner', 'Nate Social 在哪'))!.block).toContain('搭好了')
   })
+  // 2026-12-26:结束 7 天就删登记,文件夹一删也认不出,主脑上 147 条真聊过的会话有 106 条再也说不出在哪
+  it('结束很久的会话照样说得出在哪;没记下是哪台的不说成这台', async () => {
+    const db = openTestDb(), threads = makeThreadsStore(db), matters = makeMatterStore(db), old = Date.now() - 60 * 24 * 3600_000
+    const store = makeCliSessionStore(db), id = await threads.create({ chatId: 'owner', title: 'garden', summary: '', facets: ['task'], tags: [], private: false, episodes: [] })
+    for (const [session, cwd] of [['s1', '/work/garden'], ['s2', '/Users/nobody-here/garden']] as const) {
+      const m = matters.create({ kind: 'terminal', title: session, origin: 'cli', projectPath: cwd, ownerChatId: null })
+      matters.bind(m.id, 'cli', session)
+      store.touch({ session_id: session, source: 'claude', cwd }, old)
+      matters.setLifecycle(m.id, 'done')
+      await threads.addEntry({ threadId: id, kind: 'progress', line: `${session} 搭好了`, source: 'work', matterId: m.id })
+    }
+    store.prune(Date.now())
+    const where = whereDiscussed(db, 'owner', hostname(), { title: 'garden', entries: (await threads.entriesByThread('owner')).get(id)! })
+    expect(where).toContain('你住的这台上的 Claude 会话')
+    expect(where).toContain('另一台电脑上的 Claude 会话')
+  })
   it('只在主人的对话里;只调还开着的话题和还算数的条目', async () => {
     const db = openTestDb()
     const threads = makeThreadsStore(db)

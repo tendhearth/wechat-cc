@@ -140,10 +140,11 @@ describe('终端会话登记处:状态从已有 hook 事件推导(v76;M4d 起经
     expect(store.get(SID)).toMatchObject({ cwd: '/w/p', machine: 'mac', transcript_path: '/t', last_event_at: 2, created_at: 1 })
   })
 
-  it('修剪:结束超过 7 天的、30 天没动静的、超过 500 行的最旧部分', () => {
+  it('名单:结束超过 7 天的、30 天没动静的不再列出来,但还认得;没聊过的才清掉', () => {
+    const now = 100 * 24 * 3600_000
+    clock = now
     const store = makeCliSessionStore(db, () => clock)
     const turns = terminalTurns()
-    const now = 100 * 24 * 3600_000
     const seen = (session_id: string, kind: 'stop' | 'session_end', at: number) => {
       store.touch({ session_id, source: 'claude', cwd: '/w' }, at)
       turns.event({ source: 'claude', kind, session_id, cwd: '/w' }, at)
@@ -151,18 +152,28 @@ describe('终端会话登记处:状态从已有 hook 事件推导(v76;M4d 起经
     seen('ended-old', 'session_end', now - CLI_SESSION_ENDED_RETAIN_MS - 1)
     seen('ended-recent', 'session_end', now - 1000)
     store.touch({ session_id: 'abandoned', source: 'codex', cwd: '/w' }, now - CLI_SESSION_ABANDONED_RETAIN_MS - 1)
+    seen('quiet-month', 'stop', now - CLI_SESSION_ABANDONED_RETAIN_MS - 1)
     seen('idle-week', 'stop', now - CLI_SESSION_ENDED_RETAIN_MS - 1)
     // 没有那件事的读成歇着 ⇒ 不按「结束超过 7 天」修,只按 30 天没动静
     store.touch({ session_id: 'no-matter-week', source: 'codex', cwd: '/w' }, now - CLI_SESSION_ENDED_RETAIN_MS - 1)
     store.prune(now)
     expect(store.list({ includeEnded: true }).map(r => r.session_id).sort()).toEqual(['ended-recent', 'idle-week', 'no-matter-week'])
+    // 说过的话还在,是哪条会话也得一直说得出
+    for (const id of ['ended-old', 'quiet-month']) {
+      expect(store.get(id)?.session_id).toBe(id)
+      expect(store.list({ sessionId: id }).map(r => r.session_id)).toEqual([id])
+    }
+    expect(store.findByPrefix('quiet')).toBeNull()
+    expect(store.get('abandoned')).toBeNull()
 
     for (let i = 0; i < CLI_SESSION_MAX_ROWS + 5; i++) store.touch({ session_id: `s${i}`, source: 'claude', cwd: '/w' }, now + i)
-    store.prune(now + CLI_SESSION_MAX_ROWS + 5)
+    clock = now + CLI_SESSION_MAX_ROWS + 5
+    store.prune(clock)
     const rows = store.list({ includeEnded: true })
     expect(rows.length).toBe(CLI_SESSION_MAX_ROWS)
     expect(rows[0]!.session_id).toBe(`s${CLI_SESSION_MAX_ROWS + 4}`)
     expect(store.get('s0')).toBeNull()
+    expect(store.get('ended-old')).not.toBeNull()
   })
 
   it('没接 store 的 hub(老路径)list 退回内存表,状态一律 idle', () => {

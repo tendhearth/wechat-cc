@@ -71,6 +71,8 @@ export interface CliSessionListOptions {
   includeEnded?: boolean
   includeUnhooked?: boolean
   limit?: number
+  /** 只要这一条,多久以前的、结束没结束都给(从搜索、话题、小卡点回来的)。 */
+  sessionId?: string
 }
 
 export interface CliSessionStore {

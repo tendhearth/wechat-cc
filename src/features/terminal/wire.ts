@@ -523,7 +523,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   // 登记处 50 条 + 每行那件事,再按手机口径挑字段(phone-sessions.ts)。
   const phoneSessions = (sessionId?:string, frameBudget?:number, includeUnhooked = false) => phoneCliSessionRows({
     frameBudget,
-    list: () => cliEvents.list({ limit:sessionId?500:50,includeUnhooked,...(sessionId?{includeEnded:true}:{}) }).filter(v=>!sessionId||v.session_id===sessionId).map(v => { const m = v.unhooked ? null : terminalMatterOf(v.session_id); return m ? { ...v, matter_id: m } : v }),
+    list: () => cliEvents.list({ includeUnhooked, ...(sessionId ? { sessionId } : { limit: 50 }) }).map(v => { const m = v.unhooked ? null : terminalMatterOf(v.session_id); return m ? { ...v, matter_id: m } : v }),
     actions: phoneActions,
     executorName: (id: string) => boot.registry.namesOf(id).name,
   })

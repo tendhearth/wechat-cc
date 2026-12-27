@@ -1,4 +1,6 @@
-import { basename } from 'node:path'
+import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, sep } from 'node:path'
 import { redactSecrets } from '../../domain/cli-transcript'
 import { executorNames } from '../../domain/provider-display-names'
 import { makeFirstTerminalMessageReader } from '../../adapters/store/terminal-steps'
@@ -54,6 +56,21 @@ function spoken(row: Pick<Speech, 'payload_json'>): string | null {
   return typeof value === 'string' ? value : null
 }
 
+/** 没记下是哪台电脑、主目录这台又没有的(大脑搬过家):不能说成就在这台。 */
+const ELSEWHERE = '另一台电脑'
+const elsewhere = (cwd: string) => { const home = /^\/(?:Users|home)\/[^/]+/.exec(cwd)?.[0]; return !!home && !existsSync(home) }
+
+/**
+ * 会话的文件夹不在了(清掉的工作副本、搬家前那台上的):说过的话还在,不能跟着找不到。
+ * 工作副本认回它的项目;不然看主目录里还在的上一层是哪个项目;都没有就用文件夹自己的名字。
+ */
+function goneRoot(cwd: string, root: typeof projectRoot): string | null {
+  if (!isAbsolute(cwd) || existsSync(cwd)) return null
+  const path = cwd.replace(/[\\/]\.[a-z]+[\\/]worktrees[\\/].*$/, '')
+  for (let dir = path; dir.startsWith(homedir() + sep); dir = dirname(dir)) { const known = root(dir); if (known) return known }
+  return path
+}
+
 /** 一件终端事是哪条会话、在哪个地方;不是主人的、临时目录里的 ⇒ null。 */
 function sessionLookup(db: Db, owner: string | null, machine: string, root: typeof projectRoot) {
   const session = db.query<Session, [string, string | null]>(`
@@ -70,10 +87,10 @@ function sessionLookup(db: Db, owner: string | null, machine: string, root: type
   return (matterId: string) => {
     const row = session.get(matterId, owner)
     const ours = row && (row.followed ? row.origin === row.followed : !row.origin && (!row.machine || row.machine === machine))
-    const own = row && ours && !isScratchMatter(row.title, row.path) && !temporary(row.cwd) ? root(row.cwd) : null
+    const own = row && ours && !isScratchMatter(row.title, row.path) && !temporary(row.cwd) ? root(row.cwd) ?? goneRoot(row.cwd, root) : null
     const path = own && row?.followed ? localRootOf(own, placeRoots(), repoOf) : own
     return row && path && !path.startsWith(SCRATCH_PREFIX) && !temporary(path)
-      ? { sessionId: row.sessionId, source: row.source, placeKey: placeKey(path), project: basename(path) || path, computer: row.machine, lastAt: row.lastAt }
+      ? { sessionId: row.sessionId, source: row.source, placeKey: placeKey(path), project: basename(path) || path, computer: row.machine ?? (elsewhere(row.cwd) ? ELSEWHERE : null), lastAt: row.lastAt }
       : null
   }
 }
