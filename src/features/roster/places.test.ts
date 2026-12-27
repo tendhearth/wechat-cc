@@ -759,3 +759,15 @@ it('没有终端事件不是收到回报，额度耗尽也能直接报明原因'
   expect(ps.find(p => p.name === 'else')?.progress).toMatchObject({ state: 'quiet', blocked: 1 })
   expect(ps.find(p => p.name === 'rici')?.progress).toMatchObject({ state: 'quota', blocked: 1 })
 })
+
+it('手机一帧装不下两条动态时，留下原来的阻碍、下一步和打开目标', () => {
+  const { reader } = setup([m('check', { state: 'failed', title: '手机登录验证' }), m('copy', { state: 'done', title: '修改登录页文案', updatedAt: NOW })])
+  const full = reader.read('device')
+  const p = full.places[0]!
+  expect(p.progress?.other?.line).toBe('修改登录页文案')
+  const budget = Buffer.byteLength(JSON.stringify({rid:'r'.repeat(64), status:200, body:JSON.stringify(full)})) - 1
+  const short = reader.read('device', budget)
+  expect(framedTooLargeFor(JSON.stringify(short), budget)).toBe(false)
+  expect(short.places[0]!.progress).toMatchObject({ state: 'failed', next: '先排查原因', target: { kind: 'matter', id: 'check' } })
+  expect(short.version).not.toBe(full.version)
+})

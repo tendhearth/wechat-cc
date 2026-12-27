@@ -783,3 +783,14 @@ it('进展指向的会话已不在话题里，不打开别的任务', async () =
   expect(onOpen).not.toHaveBeenCalled()
   expect(onSelect).not.toHaveBeenCalledWith(p)
 })
+
+it('能用的小结保留下一步，旧轮次或另一条会话的小结不能盖住本轮', () => {
+  const p = place('登录', { line: '手机登录验证', status: 'replied', sessionIds: ['s1'],
+    progress: { state: 'reported', blocked: 0, at: NOW, target: { kind: 'terminal', id: 's1' }, summary: '已有回报', next: '核对结果' } })
+  const draw = (sessionId: string, at: number) => renderPlacesHtml([{ ...p, recap: { source: 'cc', text: '填完了表单', sessionId, at, awayFrom: NOW - MIN } }],
+    { selected: null, stale: false, now: NOW })
+  expect(draw('s1', NOW)).toContain('填完了表单')
+  expect(draw('s1', NOW)).toContain('核对结果')
+  expect(draw('s1', NOW - MIN)).not.toContain('填完了表单')
+  expect(draw('s2', NOW)).not.toContain('填完了表单')
+})

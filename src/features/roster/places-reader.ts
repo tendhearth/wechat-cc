@@ -360,9 +360,16 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
       if (deps.asks) attachQuestions(places, deps.asks, placeKey)
       const data = { places, hidden, ...(placeMapEnabled() ? { labs: { placeMap: true as const } } : {}) }
       // Count the ETag's fixed-length body field and the phone tunnel's escaping.
-      if (frameBudget !== undefined && withOperations.length
-        && framedTooLargeFor(JSON.stringify({ ...data, version: '0'.repeat(16) }), frameBudget)) {
-        for (const { place, waiting } of withOperations) place.waiting = waiting
+      if (frameBudget !== undefined) {
+        const fits = () => !framedTooLargeFor(JSON.stringify({ ...data, version: '0'.repeat(16) }), frameBudget)
+        // 先让出次要动态的空间，尽量留下原请求全文。不能让手机改投第一件。
+        const extra = places.filter(p => p.progress?.other)
+        if ((extra.length || withOperations.length) && !fits()) {
+          for (const p of extra) delete p.progress!.other
+          if (!extra.length || (withOperations.length && !fits())) {
+            for (const { place, waiting } of withOperations) place.waiting = waiting
+          }
+        }
       }
       const version = createHash('sha256').update(JSON.stringify(data)).digest('hex').slice(0, 16)
       return { ...data, version }

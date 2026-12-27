@@ -92,8 +92,17 @@ function isQuiet(place, selected, now) {
 }
 
 /** @param {Place} place */
+function currentRecap(place) {
+  const g = place.progress, recap = place.recap
+  if (place.waiting || !recap) return
+  if (!g) return recap
+  if (!g.blocked && (g.state === 'reported' || g.state === 'ended') && g.target.kind === 'terminal'
+      && recap.sessionId === g.target.id && recap.at >= g.at) return recap
+}
+
+/** @param {Place} place */
 function recapSession(place) {
-  const id = place.recap?.sessionId
+  const id = currentRecap(place)?.sessionId
   return id && place.sessions?.some(session => session.sessionId === id) ? id : null
 }
 
@@ -103,7 +112,8 @@ export function renderPlacesHtml(places, { selected, stale, now, popover = true,
   if (!places.length) return `${notice}<p class="places-empty">交代给 CC 的事，会按项目一行一行排在这里。</p>`
   const rows = places.map((p, i) => {
     const quiet = isQuiet(p, selected, now)
-    const recap = p.waiting || p.progress?.blocked || (p.progress && !['ended', 'reported'].includes(p.progress.state)) ? undefined : p.recap
+    const recap = currentRecap(p)
+    const line = recap ? recap.text + (p.progress ? ` · ${p.progress.next}` : '') : placeLine(p)
     const time = recap && recapDates ? placeTime({ moving: false, updatedAt: recap.at }, now) : placeTime(p, now)
     const sourceId = recap && recapDates && !stale ? recapSession(p) : null
     const shown = p.progress?.target
@@ -114,7 +124,7 @@ export function renderPlacesHtml(places, { selected, stale, now, popover = true,
       <button type="button" class="place-row"${destination} aria-pressed="${p.key === selected}">
         <span class="place-dot" aria-hidden="true"></span>
         <span class="place-name">${escapeHtml(p.name)}</span>
-        <span class="place-line"${recap ? ` data-recap-source="${recap.source === 'cc' ? 'cc' : 'claude'}"` : ''}>${escapeHtml(recap?.text ?? placeLine(p))}</span>
+        <span class="place-line"${recap ? ` data-recap-source="${recap.source === 'cc' ? 'cc' : 'claude'}"` : ''}>${escapeHtml(line)}</span>
         <span class="place-time"${sourceId ? ' aria-hidden="true"' : ''}>${escapeHtml(time)}</span>
       </button>
       ${sourceId ? `<button class="place-recap-link" type="button" data-place-recap="${escapeHtml(sourceId)}" title="查看这条小结所在的会话" aria-label="${escapeHtml(p.name)}，${escapeHtml(time)}，查看这条小结所在的会话">${escapeHtml(time)}</button>` : ''}

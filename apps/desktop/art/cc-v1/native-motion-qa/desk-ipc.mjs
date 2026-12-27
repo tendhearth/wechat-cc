@@ -86,6 +86,12 @@ function read(url) {
         sessions, sessionIds: sessions.map(s => s.sessionId), matterIds: ['dead0040'], messageIds: [],
         recap: { source: 'cc', sessionId: sessions[0].sessionId, text: 'build 40 已提交外测审核。',
           at: now - day, awayFrom: now - 2 * day },
+      }, {
+        key: 'p:0000000000000002', name: '登录', line: '手机登录验证', status: 'failed', waiting: null,
+        updatedAt: now, unseen: true, moving: false, alsoChanged: 1,
+        matterIds: ['dead0002', 'dead0001'], sessionIds: [], messageIds: [],
+        progress: { state: 'failed', at: now - 600000, summary: '没做成', next: '先排查原因', blocked: 1, active: 0,
+          target: { kind: 'matter', id: 'dead0001' }, other: { state: 'reported', summary: '已有回报', line: '修改登录页文案' } },
       }] }
     case '/v1/matter':
       return url.searchParams.get('id') === 'dead0040' ? {
