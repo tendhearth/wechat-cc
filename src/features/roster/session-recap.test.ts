@@ -126,6 +126,37 @@ describe('终端小结后台', () => {
     expect(t.service.read('ended')).toBeUndefined()
   })
 
+  // 2026-12-26:主人自己的会话大多是结束了的(笔记本 37 条里 28 条),后台那一趟不管它们
+  it('主人打开时当场写:结束了的、别的电脑来的、刚看过的都写,只叫一次模型', async () => {
+    const t = setup()
+    t.add('laptop', { source: 'claude', agent: 'laptop', machine: '笔记本' }).end()
+    t.db.query("INSERT INTO followed_matters SELECT matter_id,'laptop','笔记本' FROM matter_bindings WHERE surface_key='laptop'").run()
+    t.seen.mockReturnValue(true)
+    expect(t.service.open('laptop')).toEqual({ writing: true })
+    expect(t.service.open('laptop')).toEqual({ writing: true })
+    await vi.waitFor(() => expect(t.service.open('laptop')).toMatchObject({ recap: { text: recap, source: 'cc' }, writing: false }))
+    expect(t.evaluate).toHaveBeenCalledTimes(1)
+    expect(t.transcript).not.toHaveBeenCalled()
+    expect(t.service.read('laptop')).toBeUndefined()
+  })
+
+  it('打开时不该写的不写;没写成的五分钟内不再试', async () => {
+    const t = setup('- 不合格的输出')
+    t.add('short', { turns: 2 }).end()
+    t.add('running', { running: true })
+    t.add('fresh')
+    t.add('guest', { owner: 'guest' }).end()
+    for (const id of ['short', 'running', 'fresh', 'guest', 'missing']) expect(t.service.open(id)).toEqual({ writing: false })
+    expect(t.evaluate).not.toHaveBeenCalled()
+    t.add('bad').end()
+    expect(t.service.open('bad')).toEqual({ writing: true })
+    await vi.waitFor(() => expect(t.service.open('bad')).toEqual({ writing: false }))
+    expect(t.evaluate).toHaveBeenCalledTimes(1)
+    t.service.setEnabled(false)
+    t.advance()
+    expect(t.service.open('bad')).toEqual({ writing: false })
+  })
+
   it('不到半小时或最近看过均不写；写完后再次打开仍然可读', async () => {
     const t = setup()
     t.add('s')

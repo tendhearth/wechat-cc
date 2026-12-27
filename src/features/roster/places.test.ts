@@ -387,7 +387,7 @@ it('地方只返回 operator 行标题所对应会话的小结；关掉后字节
   const recap = { source: 'cc' as const, text: '画册已排完，下一步选封面。', at: NOW, awayFrom: NOW - 30 * 60_000 }
   const read = vi.fn(() => recap)
   const { reader } = setup(matters, terminals, () => NOW, {
-    recaps: { enabled: () => enabled, setEnabled: value => { enabled = value }, read, check: async () => {}, stop() {} },
+    recaps: { enabled: () => enabled, setEnabled: value => { enabled = value }, read, open: () => ({ writing: false }), check: async () => {}, stop() {} },
   })
   const baseline = setup(matters, terminals).reader
   const get = (reader: ReturnType<typeof makePlacesReader>, origin: 'operator' | 'device') => call({ places: reader }, 'GET /v1/places', null, origin)

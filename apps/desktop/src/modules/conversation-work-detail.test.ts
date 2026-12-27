@@ -219,3 +219,30 @@ it.each([false,true])('reload during delivery keeps the uncertain message separa
   expect(send().disabled).toBe(false)
   expect(posts).toHaveLength(1)
 })
+
+it('打开一条会话先看到停在哪、定了什么;正在写就过会儿再问,写好就不再问',async()=>{
+  vi.useFakeTimers()
+  let asked=0
+  const call=async(_method:string,path:string)=>{
+    if(path.startsWith('/v1/cli/sessions'))return {sessions:[{session_id:'old',status:'ended'}]}
+    if(path.startsWith('/v1/cli/return'))return ++asked===1
+      ? {ok:true,writing:true,decided:['种番茄']}
+      : {ok:true,writing:false,recap:{text:'停在选种子。',source:'cc',at:2,awayFrom:1},decided:['种番茄']}
+    return {items:[]}
+  }
+  await openConversationTerminal(call,'old')
+  const card=document.querySelector<HTMLElement>('.terminal-return')!
+  expect(card.hidden).toBe(false)
+  expect(card.textContent).toBe('上次停在哪正在看你们聊到哪了…定了什么种番茄')
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(card.textContent).toBe('上次停在哪停在选种子。定了什么种番茄')
+  await vi.advanceTimersByTimeAsync(9000)
+  expect(asked).toBe(2)
+})
+
+it('旧版没有这一问,或什么都没有:不留一张空卡',async()=>{
+  for(const answer of [()=>{throw Error('not_found')},()=>({ok:true,writing:false,decided:[]})]){
+    await openConversationTerminal(async(_method:string,path:string)=>path.startsWith('/v1/cli/return')?answer():path.startsWith('/v1/cli/sessions')?{sessions:[]}:{items:[]},'plain')
+    expect([...document.querySelectorAll<HTMLElement>('.terminal-return')].at(-1)!.hidden).toBe(true)
+  }
+})

@@ -4,6 +4,7 @@ import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { makeCliSessionStore } from '../../adapters/store/cli-session-store'
 import { makeMatterStore } from '../../adapters/store/matters-store'
+import { makeThreadsStore } from '../../lib/threads-store'
 import { openTestDb } from '../../lib/db'
 import { removeTempDir } from '../../lib/test-temp'
 import { findSessions, searchTerminalSpeech } from '../../features/roster/terminal-search'
@@ -162,4 +163,26 @@ it('主人自己另一台电脑上跟过来的话搜得到;没跟过来的那边
   add(mine, '种西瓜'); add(helper, '种西瓜')
   db.query('INSERT INTO followed_matters VALUES(?,?,?)').run(mine, 'laptop', '笔记本')
   expect(searchTerminalSpeech(db, owner, hostname(), '西瓜', 20)).toMatchObject([{ sessionId: 'laptop', project: 'garden' }])
+})
+
+it('回到一条会话:小结和定下来的事,别人的、作废的不给;会话令牌不能看', async () => {
+  const mine = session('mine'), other = session('other'), threads = makeThreadsStore(db)
+  const topic = await threads.create({ chatId: owner, title: '花园', summary: '', facets: ['task'], tags: [], private: false, episodes: [] })
+  const theirs = await threads.create({ chatId: 'guest', title: '花园', summary: '', facets: ['task'], tags: [], private: false, episodes: [] })
+  const note = (threadId: string, kind: 'decision' | 'progress', line: string, matterId = mine) => threads.addEntry({ threadId, kind, line, source: 'work', matterId })
+  await note(topic, 'decision', '种番茄')
+  await threads.updateEntry(await note(topic, 'decision', '种玫瑰'), { status: 'superseded' })
+  await note(topic, 'progress', '翻了土')
+  await note(topic, 'decision', '别的会话定的', other)
+  await note(theirs, 'decision', '别人定的')
+  const places = { openRecap: (id: string) => id === 'mine' ? { recap: { text: '停在选种子。', source: 'cc', at: 2, awayFrom: 1 }, writing: false } : { writing: true } }
+  const api = createInternalApi({ stateDir: dir, daemonPid: 1, db, resolveAdminChatId: () => owner, places: places as never, log: () => {} })
+  try {
+    const running = await api.start()
+    const get = (file: string, id: string) => fetch(`http://127.0.0.1:${running.port}/v1/cli/return?session_id=${id}`, { headers: { Authorization: `Bearer ${readFileSync(file, 'utf8').trim()}` } })
+    expect(await (await get(running.operatorTokenFilePath, 'mine')).json()).toEqual({ ok: true, writing: false, recap: { text: '停在选种子。', source: 'cc', at: 2, awayFrom: 1 }, decided: ['种番茄'] })
+    expect(await (await get(running.operatorTokenFilePath, 'missing')).json()).toEqual({ ok: true, writing: true, decided: [] })
+    expect((await get(running.operatorTokenFilePath, '')).status).toBe(400)
+    expect((await get(running.tokenFilePath, 'mine')).status).toBe(403)
+  } finally { await api.stop() }
 })

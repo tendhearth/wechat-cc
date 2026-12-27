@@ -4,6 +4,8 @@ import type { PlacesResponseT, PlaceMapResponseT, PlaceMapPinRequestT, PlaceOutl
 export interface PlacesReader {
   recapEnabled?(): boolean
   setRecapEnabled?(enabled: boolean): void
+  /** 主人打开一条会话:小结没有就当场去写(session-recap.ts open)。 */
+  openRecap?(id: string): { recap?: import('@wechat-cc/protocol').SessionRecapT; writing: boolean }
   recap?(id: string): import('@wechat-cc/protocol').SessionRecapT | undefined
   read(scope: 'operator' | 'device', frameBudget?: number): PlacesResponseT
   placeMapEnabled(): boolean

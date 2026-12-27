@@ -3,6 +3,7 @@ export { rosterRoutes } from './routes'
 export { makePlacesReader, placeKey, PLACES_WINDOW_MS, type PlacesReaderDeps } from './places-reader'
 export { placesRoutes } from './places-routes'
 export { makeProjectRoot } from './project-root'
+export { decidedIn } from './return-card'
 export { makeSessionRecaps, RECAP_INTERVAL_MS, type SessionRecaps } from './session-recap'
 
 export { entrySources, findSessions, type FoundSession, whereDiscussed, searchTerminalSpeech, TERMINAL_SEARCH_DEFAULT_LIMIT, TERMINAL_SEARCH_MAX_LIMIT } from './terminal-search'

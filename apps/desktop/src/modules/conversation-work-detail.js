@@ -59,7 +59,8 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
   const heading=document.createElement('header');heading.className='terminal-direct-heading';heading.append(title,stop,close)
   const summary=document.createElement('p');summary.className='terminal-work-summary'
   dialog.classList.add('terminal-work-detail')
-  dialog.prepend(heading);body.append(summary);dialog.append(draftHint,composer)
+  const back=document.createElement('section');back.className='terminal-return';back.ariaLabel='上次停在哪';back.hidden=true
+  dialog.prepend(heading);body.before(back);body.append(summary);dialog.append(draftHint,composer)
   if(mount){send.ariaLabel='发送';send.textContent='↑'}
   /** @type {any} */ let session=null
   /** @type {string|undefined} */ let shownRequest
@@ -134,7 +135,25 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
     if(hash===requestId)card.focus()
   }
 
+  /** Where it stopped and what was settled. Older daemons and any failure simply leave the card out. */
+  let returning=true
+  const loadReturn=async()=>{
+    if(!returning)return
+    returning=false
+    try{
+      const card=await v1(call,V1.cli.return,{query:{session_id:sessionId}})
+      if(!alive)return
+      returning=card.writing===true
+      const line=(/** @type {string} */ tag,/** @type {string} */ text)=>{const node=document.createElement(tag);node.textContent=text;return node}
+      const parts=[]
+      if(card.recap?.text)parts.push(line('h3','上次停在哪'),line('p',card.recap.text))
+      else if(returning)parts.push(line('h3','上次停在哪'),line('p','正在看你们聊到哪了…'))
+      if(card.decided?.length){const list=document.createElement('ul');list.append(...card.decided.map((/** @type {string} */ text)=>line('li',text)));parts.push(line('h3','定了什么'),list)}
+      back.replaceChildren(...parts);back.hidden=!parts.length
+    }catch{ if(alive&&!back.querySelector('ul'))back.hidden=true }
+  }
   const refresh=async()=>{
+    void loadReturn()
     if(busy||!alive)return;busy=true
     const readConnection=connection
     let receivedSession=false

@@ -2,7 +2,7 @@ import { TerminalLocationSchema, terminalLocationWire } from './terminal-locatio
 import { permissionCwdWire, permissionDisplayWire } from './permission-display'
 import { NotebookDeleteRequest, NotebookDeleteResponse, NotebookDeletionsResponse, NotebookChatReadRequest, NotebookChatReadResponse, NotebookJotRequest, NotebookJotResponse, NotebookPageResponse, NotebookUnseenResponse, NotebookSeenRequest, NotebookSeenResponse, NotebookPaperRequest, NotebookPaperResponse, NotebookStrikeRequest, NotebookStrikeResponse, NotebookWriteRequest, NotebookWriteResponse } from './notebook'
 import { RosterResponse } from './roster'
-import { RecapSettingsRequest, RecapSettingsResponse, SessionRecap, PlaceOutlineRequest, PlaceOutlineRunResponse, LabsRequest, LabsResponse, PlaceMapPinRequest, PlaceMapResponse, PlaceHideRequest, PlaceMoveRequest, PlaceSeenRequest, PlaceAnswerRequest, PlacesResponse, PlaceWriteResponse } from './places'
+import { RecapSettingsRequest, RecapSettingsResponse, SessionRecap, SessionReturn, PlaceOutlineRequest, PlaceOutlineRunResponse, LabsRequest, LabsResponse, PlaceMapPinRequest, PlaceMapResponse, PlaceHideRequest, PlaceMoveRequest, PlaceSeenRequest, PlaceAnswerRequest, PlacesResponse, PlaceWriteResponse } from './places'
 import { OptionalReplyMetadata } from './reply-attribution'
 import {EntryRequestId} from './entry-request-id'
 import { CliProjectMemoryRequest } from './cli-project-memory'
@@ -2698,6 +2698,7 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/notebook/chat/read': NotebookChatReadResponse,
   'GET /v1/places': PlacesResponse,
   'GET /v1/terminal/search': TerminalSearchResponse,
+  'GET /v1/cli/return': SessionReturn,
   'GET /v1/places/map': PlaceMapResponse,
   'POST /v1/labs': LabsResponse,
   'GET /v1/settings/recap': RecapSettingsResponse,

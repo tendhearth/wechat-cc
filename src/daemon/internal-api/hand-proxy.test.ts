@@ -11,6 +11,7 @@ import { makeHandEntryHome } from '../../features/phone/hand-entry'
 import { makeSettingsPanel } from '../../features/phone/settings-panel'
 import { createInternalApi, type InternalApi } from './index'
 import { createHandProxy } from './hand-proxy'
+import { openTestDb } from '../../lib/db'
 
 const OWNER = 'owner_chat@im.wechat'
 
@@ -72,11 +73,15 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
         set: (_chat: string, p: string, model: string | null) => { pin = { provider: p, model } } }
     }
     const homeModel = chatModel('openai', 'Qwen3.8'), handModel = chatModel('claude', null)
+    const homeDb = openTestDb()
+    stops.push(async () => homeDb.close())
     const homeApi = createInternalApi({
       stateDir: homeDir,
       daemonPid: 1,
       ownerChatModel: homeModel,
-      places: { read: () => homePlaces } as never,
+      db: homeDb,
+      resolveAdminChatId: () => OWNER,
+      places: { read: () => homePlaces, openRecap: () => ({ writing: true }) } as never,
       roster: { read: () => homeRoster } as never,
       matters: {
         list: () => [{ id: 'm1', kind: 'task', title: '家里任务', status: 'open', createdAt: 10, updatedAt: 20 }],
@@ -93,6 +98,7 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     }, { responseContracts: false })
 
     homeApi.mount('terminal', {
+      'GET /v1/cli/activity': async () => ({ status: 409, body: { ok: false, error: 'cli_session_remote' } }),
       'GET /v1/cli/sessions': async () => ({
         status: 200,
         body: {
@@ -210,6 +216,8 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     }, { responseContracts: false })
 
     localApi.mount('terminal', {
+      'GET /v1/cli/activity': async (q) => q.get('session_id') === 's-local-only'
+        ? { status: 200, body: { ok: true, items: [{ kind: 'you', text: '手边说的' }] } } : { status: 404, body: { ok: false, error: 'not_found' } },
       'GET /v1/cli/sessions': async () => ({
         status: 200,
         body: { sessions: [{ session_id: 's-local-only', provider: 'claude', title: '手边终端', updated_at: 50 }] },
@@ -318,6 +326,14 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
         { session_id: 's-local-only' },
       ],
     })
+  })
+
+  it('这台自己的会话:家里说「在别的电脑上」就读这台的;两边都没有照家里说的;小卡问家里', async () => {
+    const { port, opToken } = await setupTwoDaemons()
+    const get = async (path: string) => { const r = await apiFetch(port, opToken, 'GET', path); return { status: r.status, body: await r.json() } }
+    expect(await get('/v1/cli/activity?session_id=s-local-only')).toMatchObject({ status: 200, body: { items: [{ text: '手边说的' }] } })
+    expect(await get('/v1/cli/activity?session_id=s-third')).toEqual({ status: 409, body: { ok: false, error: 'cli_session_remote' } })
+    expect(await get('/v1/cli/return?session_id=s-local-only')).toEqual({ status: 200, body: { ok: true, writing: true, decided: [] } })
   })
 
   it('帮手拒访(not_own)触发回调；实时撤销踢掉流；断线回退本地且不串 home ETag；旧主脑 unsupported；单机无影响', async () => {
