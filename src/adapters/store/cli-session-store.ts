@@ -32,11 +32,15 @@ import type { Db } from '../../lib/db'
 import type { CliSessionIdentity, CliSessionRow, CliSessionStore } from '../../ports/cli-session'
 import { hintWrite } from '../../lib/write-hints'
 
-/** 已结束的会话留多久。 */
+/**
+ * 名单里显示多久,和「还认不认得这条会话」是两回事(2026-12-26):聊过的会话一直认得 —— 说过的话永久在那件事里,
+ * 而「是哪条会话」只记在这张表上,删掉这一行就再也搜不到、打不开。以前结束 7 天就删,主脑上 147 条真聊过的会话丢了 106 条。
+ */
+/** 已结束的会话在名单里留多久。 */
 export const CLI_SESSION_ENDED_RETAIN_MS = 7 * 24 * 3600_000
-/** 没报过 SessionEnd(终端被直接关掉)的会话,多久没动静就清掉。 */
+/** 没报过 SessionEnd(终端被直接关掉)的会话,多久没动静就不再列出来;没有那件事的行,到时候直接清掉。 */
 export const CLI_SESSION_ABANDONED_RETAIN_MS = 30 * 24 * 3600_000
-/** 最多留这么多行(按 last_event_at 留最新的)。 */
+/** 名单最多这么长;没有那件事的行也最多留这么多(按 last_event_at 留最新的)。 */
 export const CLI_SESSION_MAX_ROWS = 500
 /** 每写这么多次修剪一次(建 store 时也修一次)。 */
 const PRUNE_EVERY = 50
@@ -70,6 +74,9 @@ const DERIVED = `SELECT c.session_id, c.source, c.cwd, c.machine, c.terminal_jso
   LEFT JOIN matter_bindings b ON b.surface = 'cli' AND b.surface_key = c.session_id
   LEFT JOIN matters m ON m.id = b.matter_id AND m.kind = 'terminal'`
 
+/** 没聊过(没有那件事)的行:登记过就没了下文,可以清。 */
+const NO_MATTER = "NOT EXISTS (SELECT 1 FROM matter_bindings b JOIN matters m ON m.id = b.matter_id AND m.kind = 'terminal' WHERE b.surface = 'cli' AND b.surface_key = cli_sessions.session_id)"
+
 export const readCliSession=(db:Db,id:string):CliSessionRow|null=>db.query<CliSessionRow,[string]>(`SELECT ${COLS} FROM (${DERIVED}) WHERE session_id=? AND unhooked IS NULL`).get(id)??null
 
 export function makeCliSessionStore(db: Db, now: () => number = () => Date.now()) {
@@ -84,9 +91,8 @@ export function makeCliSessionStore(db: Db, now: () => number = () => Date.now()
   function prune(t: number): void {
     const removed: Array<{ session_id: string; unhooked: number }> = []
     const returning = `RETURNING session_id, (${IS_UNHOOKED}) AS unhooked`
-    removed.push(...db.query<(typeof removed)[number],[number]>(`DELETE FROM cli_sessions WHERE last_event_at < ? AND session_id IN (SELECT session_id FROM (${DERIVED}) WHERE status = 'ended') ${returning}`).all(t - CLI_SESSION_ENDED_RETAIN_MS))
-    removed.push(...db.query<(typeof removed)[number],[number]>(`DELETE FROM cli_sessions WHERE last_event_at < ? ${returning}`).all(t - CLI_SESSION_ABANDONED_RETAIN_MS))
-    removed.push(...db.query<(typeof removed)[number],[number]>(`DELETE FROM cli_sessions WHERE session_id NOT IN (SELECT session_id FROM cli_sessions ORDER BY last_event_at DESC LIMIT ?) ${returning}`).all(CLI_SESSION_MAX_ROWS))
+    removed.push(...db.query<(typeof removed)[number],[number]>(`DELETE FROM cli_sessions WHERE last_event_at < ? AND ${NO_MATTER} ${returning}`).all(t - CLI_SESSION_ABANDONED_RETAIN_MS))
+    removed.push(...db.query<(typeof removed)[number],[number]>(`DELETE FROM cli_sessions WHERE ${NO_MATTER} AND session_id NOT IN (SELECT session_id FROM cli_sessions WHERE ${NO_MATTER} ORDER BY last_event_at DESC LIMIT ?) ${returning}`).all(CLI_SESSION_MAX_ROWS))
     for (const row of removed) if (!row.unhooked) changed(row.session_id)
   }
 
@@ -141,15 +147,16 @@ export function makeCliSessionStore(db: Db, now: () => number = () => Date.now()
       const p = prefix.trim().toLowerCase()
       if (!p) return null
       const like = p.replace(/[\\%_]/g, (c) => `\\${c}`) + '%'
-      return db.query<CliSessionRow, [string]>(`SELECT ${COLS} FROM (${DERIVED})
-        WHERE lower(session_id) LIKE ? ESCAPE '\\' AND status <> 'ended' AND unhooked IS NULL
-        ORDER BY last_event_at DESC LIMIT 1`).get(like) ?? null
+      return db.query<CliSessionRow, [string, number]>(`SELECT ${COLS} FROM (${DERIVED})
+        WHERE lower(session_id) LIKE ? ESCAPE '\\' AND last_event_at >= ? AND status <> 'ended' AND unhooked IS NULL
+        ORDER BY last_event_at DESC LIMIT 1`).get(like, now() - CLI_SESSION_ABANDONED_RETAIN_MS) ?? null
     },
     list(opts = {}) {
+      if (opts.sessionId) return db.query<CliSessionRow, [string]>(`SELECT ${COLS} FROM (${DERIVED}) WHERE session_id=? AND ${opts.includeUnhooked ? '1' : 'unhooked IS NULL'}`).all(opts.sessionId)
       const limit = Math.max(1, Math.min(opts.limit ?? CLI_SESSION_MAX_ROWS, CLI_SESSION_MAX_ROWS))
-      const rows = db.query<CliSessionRow, [number]>(`SELECT ${COLS} FROM (${DERIVED})
-        WHERE ${opts.includeEnded ? '1' : "status <> 'ended'"} AND ${opts.includeUnhooked ? '1' : 'unhooked IS NULL'}
-        ORDER BY (status = 'waiting') DESC, last_event_at DESC LIMIT ?`).all(opts.includeUnhooked ? CLI_SESSION_MAX_ROWS : limit)
+      const rows = db.query<CliSessionRow, number[]>(`SELECT ${COLS} FROM (${DERIVED})
+        WHERE last_event_at >= ? AND (status <> 'ended'${opts.includeEnded ? ' OR last_event_at >= ?' : ''}) AND ${opts.includeUnhooked ? '1' : 'unhooked IS NULL'}
+        ORDER BY (status = 'waiting') DESC, last_event_at DESC LIMIT ?`).all(now() - CLI_SESSION_ABANDONED_RETAIN_MS, ...(opts.includeEnded ? [now() - CLI_SESSION_ENDED_RETAIN_MS] : []), opts.includeUnhooked ? CLI_SESSION_MAX_ROWS : limit)
       if (!opts.includeUnhooked) return rows
       const cutoff = now() - PRESESSION_EXPIRY_MS
       return rows.filter(row => {

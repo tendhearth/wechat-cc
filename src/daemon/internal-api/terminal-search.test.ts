@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { makeCliSessionStore } from '../../adapters/store/cli-session-store'
 import { makeMatterStore } from '../../adapters/store/matters-store'
 import { makeThreadsStore } from '../../lib/threads-store'
 import { openTestDb } from '../../lib/db'
 import { removeTempDir } from '../../lib/test-temp'
+import { makeProjectRoot } from '../../features/roster/project-root'
 import { findSessions, searchTerminalSpeech } from '../../features/roster/terminal-search'
 import { createInternalApi } from './index'
 import type { TerminalSearchHitT } from '@wechat-cc/protocol/desktop-api'
@@ -89,6 +90,15 @@ it('只给 operator，范围、全文、子串、中文、表情和日志', asyn
     expect((await (await request(operator)).json() as { hits: TerminalSearchHitT[] }).hits).toHaveLength(20)
     expect((await (await request(operator, path + '&limit=1000')).json() as { hits: TerminalSearchHitT[] }).hits).toHaveLength(50)
   } finally { await api.stop() }
+})
+
+it('文件夹删掉了的会话照样搜得到:工作副本认回它的项目,临时目录仍然不算', () => {
+  add(session('copy', { cwd: join(process.cwd(), '.claude', 'worktrees', 'long-gone') }), 'needle')
+  add(session('moved', { cwd: join(process.cwd(), 'no-such-parent', 'old-app') }), 'needle')
+  add(session('temp', { cwd: '/tmp/gone-project' }), 'needle')
+  const hits = searchTerminalSpeech(db, owner, hostname(), 'needle', 10)
+  expect(hits.map(h => h.sessionId).sort()).toEqual(['copy', 'moved'])
+  expect(hits.find(h => h.sessionId === 'copy')!.project).toBe(basename(makeProjectRoot()(process.cwd())!))
 })
 
 it('没有微信管理员时只搜索无主的本机会话', async () => {

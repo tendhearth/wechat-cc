@@ -221,9 +221,9 @@ export function makeSessionRecaps(deps: {
       try {
         // Only sessions whose absence window elapsed during this daemon run can start a recap.
         const rows = db.query<Session, [number, number]>(
-          `SELECT s.* FROM (${sessionSql}) s
+          `SELECT s.* FROM (${sessionSql} AND m.state<>'done') s
            LEFT JOIN terminal_recaps r ON r.session_id=s.id
-           WHERE s.activity BETWEEN ? AND ? AND NOT s.done AND s.prompts>=3 AND (NOT s.running OR s.waiting)
+           WHERE s.activity BETWEEN ? AND ? AND s.prompts>=3 AND (NOT s.running OR s.waiting)
            ORDER BY coalesce(r.call_count,0), s.activity, s.id`,
         ).all(startedAt - RECAP_IDLE_MS, at - RECAP_IDLE_MS)
         const permitted = allowed(owner, rows)

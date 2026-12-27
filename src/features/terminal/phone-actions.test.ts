@@ -708,7 +708,7 @@ it('同一条旧恢复摘要从实时翻到归档仍折叠，只核对同机同�
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-it('operator 精确读取已结束的存档，设备仍按旧协议，清理登记后拒读', async () => {
+it('operator 精确读取已结束的存档，设备仍按旧协议，过了多久都还读得到', async () => {
   const store = makeCliSessionStore(db)
   const dir = mkdtempSync(join(tmpdir(), 'cli-ended-'))
   try {
@@ -752,6 +752,6 @@ it('operator 精确读取已结束的存档，设备仍按旧协议，清理登�
     expect(await say.json()).toEqual({ ok: false, error: 'cli_session_ended' })
     expect((await run(true, 'decide', { session_id, decision: 'allow' })).status).toBe(404)
     store.prune(Date.now() + 8 * 24 * 3600_000)
-    expect(await (await run(true, activity)).text()).toBe('{"ok":false,"error":"not_found"}')
+    expect((await (await run(true, activity)).json()).items).toHaveLength(3)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
