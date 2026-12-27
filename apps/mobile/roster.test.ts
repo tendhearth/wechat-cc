@@ -68,6 +68,8 @@ it('进展、时间、打开目标一致；过期列表不能继续跳转', () =
  const p=place('登录',{line:'手机登录验证',status:'failed',moving:true,matterIds:['copy','check'],updatedAt:NOW,
   progress:{state:'failed',at:NOW-10*60000,summary:'没做成',next:'先排查原因',blocked:1,target:{kind:'matter',id:'check'}}})
  expect(h.rLine(p)).toContain('先排查原因')
+ const line='逐一检查所有手机机型在几种网络环境下登录的结果'.repeat(3)
+ expect(h.rLine({...p,line})).toBe('没做成，先排查原因 · '+line)
  const both = h.rLine({...p,alsoChanged:1,progress:{...p.progress,other:{line:'修改登录页文案',state:'reported',summary:'已有回报'}}})
  expect(both).toContain('修改登录页文案')
  expect(both).toContain('已有回报')

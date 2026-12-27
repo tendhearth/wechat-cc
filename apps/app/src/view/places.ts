@@ -37,7 +37,10 @@ export function placeLine(place: PlaceT, lang: Lang): string {
   if (place.progress) {
     const g = zh ? place.progress : progressWords(place.progress.state, 'en')
     const second = !other ? '' : zh ? `。${other.line}（${other.summary}）` : `. ${other.line} (${progressWords(other.state, 'en').summary})`
-    return `${g.summary} · ${line}${zh ? '，' : ' · '}${g.next}${second}${also}`
+    // 记忆行先读决定本身。任务名可能占满两行，先说状态和下一步。
+    const sep = zh ? '，' : ' · '
+    const lead = place.opensTopic ? `${g.summary} · ${line}${sep}${g.next}` : `${g.summary}${sep}${g.next} · ${line}`
+    return lead + second + also
   }
   if (place.status === 'working') return (line.endsWith('…') ? line : `${line}…`) + also
   if (place.status === 'failed') return (zh ? `${line}(没做成)` : `${line} (didn't work out)`) + also

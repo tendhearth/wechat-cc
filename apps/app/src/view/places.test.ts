@@ -66,6 +66,10 @@ it('进展、时间和箭头都认同一件；找不到时不退回到另一件'
     progress: { state: 'failed', blocked: 1, at: NOW - 10 * 60_000, target: { kind: 'matter', id: 'auth/1' }, summary: '没做成', next: '先排查原因' } })
   expect(placeLine(p, 'zh-Hans')).toContain('先排查原因')
   expect(placeLine(p, 'en')).toContain('Check what went wrong')
+  // 标题是用户原话，可能比两行预览长。先露出这件事接下来该做什么。
+  const long = { ...p, line: '逐一检查所有手机机型在几种网络环境下登录的结果'.repeat(3) }
+  expect(placeLine(long, 'zh-Hans')).toBe('没做成，先排查原因 · ' + long.line)
+  expect(placeLine(long, 'en')).toBe('Didn’t finish · Check what went wrong · ' + long.line)
   const both = { ...p, alsoChanged: 1, progress: { ...p.progress!, other: { line: '修改登录页文案', state: 'reported' as const, summary: '已有回报' } } }
   expect(placeLine(both, 'zh-Hans')).toContain('修改登录页文案')
   expect(placeLine(both, 'zh-Hans')).toContain('已有回报')
@@ -81,6 +85,8 @@ it('演示周报确实耗尽额度，列表说清原因并打开同一份周报'
   const { places } = await makeDemoBackend({ lang: 'zh-Hans', now: () => NOW }).places!()
   const notes = places.find(p => p.name === 'notes')!
   expect(placeLine(notes, 'zh-Hans')).toContain('额度')
+  const demo = await makeDemoBackend({ lang: 'en', now: () => NOW }).places!()
+  expect(placeLine(demo.places.find(p => p.name === 'notes')!, 'en')).toBe('Out of quota · See options · One-page weekly report · 1 more changed')
   expect(notes.status).toBe('failed')
   expect(placeHref(notes)).toBe('/matter/f3a4b5c6')
 })

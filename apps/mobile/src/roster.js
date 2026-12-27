@@ -10,7 +10,7 @@ function rTime(p,now){
 function rLine(p){
  var l=(p.line||'').trim(),g=p.progress,o=g&&g.other,n=(p.alsoChanged||0)-(o?1:0)
  if(!l)return p.opensTopic?'还没有可核实的进展，打开话题看记录':l
- if(!p.waiting)l=g?g.summary+' · '+l+'，'+g.next+(o?'。'+o.line+'（'+o.summary+'）':''):p.status==='working'?(/…$/.test(l)?l:l+'…'):p.status==='failed'?l+'（没做成）':p.status==='stopped'?l+'（停了）':l
+ if(!p.waiting)l=g?g.summary+(p.opensTopic?' · '+l+'，'+g.next:'，'+g.next+' · '+l)+(o?'。'+o.line+'（'+o.summary+'）':''):p.status==='working'?(/…$/.test(l)?l:l+'…'):p.status==='failed'?l+'（没做成）':p.status==='stopped'?l+'（停了）':l
  return l+(n>0?'，另有 '+n+' 件也动过':'')
 }
 function rTarget(p){

@@ -10,7 +10,7 @@ appId: com.tendhearth.app
     timeout: 10000
 - assertVisible:
     id: place-row-2
-    text: '.*(额度已用完|Out of quota).*'
+    text: '.*(额度已用完，查看恢复选项|Out of quota · See options).*'
 - takeScreenshot: topic-next-list
 - tapOn:
     id: place-open-2

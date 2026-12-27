@@ -49,7 +49,10 @@ export function placeLine(place) {
   const also = n > 0 ? `,另有 ${n} 件也动过` : ''
   if (place.waiting) return line + also
   const g = place.progress
-  if (g) return `${g.summary} · ${line}，${g.next}` + (other ? `。${other.line}（${other.summary}）` : '') + also
+  if (g) {
+    const lead = place.opensTopic ? `${g.summary} · ${line}，${g.next}` : `${g.summary}，${g.next} · ${line}`
+    return lead + (other ? `。${other.line}（${other.summary}）` : '') + also
+  }
   if (place.status === 'working') return (line.endsWith('…') ? line : `${line}…`) + also
   if (place.status === 'failed') return `${line}(没做成)${also}`
   if (place.status === 'stopped') return `${line}(停了)${also}`
@@ -113,7 +116,7 @@ export function renderPlacesHtml(places, { selected, stale, now, popover = true,
   const rows = places.map((p, i) => {
     const quiet = isQuiet(p, selected, now)
     const recap = currentRecap(p)
-    const line = recap ? recap.text + (p.progress ? ` · ${p.progress.next}` : '') : placeLine(p)
+    const line = recap ? (p.progress ? `${p.progress.next} · ` : '') + recap.text : placeLine(p)
     const time = recap && recapDates ? placeTime({ moving: false, updatedAt: recap.at }, now) : placeTime(p, now)
     const sourceId = recap && recapDates && !stale ? recapSession(p) : null
     const shown = p.progress?.target
