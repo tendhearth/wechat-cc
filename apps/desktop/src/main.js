@@ -1017,7 +1017,8 @@ function loadOldMemoryPane() {
 function openSharedMemory() {
   const pane = /** @type {HTMLElement|null} */ (document.querySelector('.dash-main > .dash-pane[data-pane="memory"]'))
   if (!pane) return false
-  sharedMemory ??= createSharedMemory({ pane, call: invokeWorkbenchApi, callApi: invokeApi, loadOld: loadOldMemoryPane })
+  sharedMemory ??= createSharedMemory({ pane, call: invokeWorkbenchApi, loadOld: loadOldMemoryPane,
+    openMatter: id => deps.onOpenMatter(id), locateMessage: id => { navigateDeskPane('overview'); return locateConversationMessage(id) }, openOldTopic: id => memoryTopics?.open(id) })
   return sharedMemory.open()
 }
 
@@ -2566,8 +2567,8 @@ async function boot() {
         thingThread?.open(place)
       },
       onOpen:({kind,id,requestId,recapPlaceKey})=>openDeskDetail({kind,id},requestId,recapPlaceKey),
-      // 话题详情挂在「记忆」那一页(#memory-topics)。
-      onOpenTopic:id=>{if(document.body.dataset.pane!=='memory')navigateDeskPane('memory');sharedMemory?.showOldForTopic();void memoryTopics?.open(id)},
+      // 话题详情在「记忆」那一页。
+      onOpenTopic:id=>{if(document.body.dataset.pane!=='memory')navigateDeskPane('memory');void sharedMemory?.openTopic(id)},
       // 左栏和收起按钮共用 CC 的等待计数。
       onPlaces:places=>{
         updateConversationPlaces(places)

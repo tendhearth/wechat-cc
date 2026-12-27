@@ -267,27 +267,29 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
       }
     } finally { db.close() }
     const row = (title: string) => desk.page.locator('#places-root .place-row', { has: desk.page.locator('.place-name', { hasText: new RegExp(`^${title}$`) }) })
-    const panel = desk.page.locator('.conversation-topic-panel:visible')
+    // 话题在记忆页里打开(和手机同一套画面);没收起时标题一直在
+    const at = (id: string) => desk.page.getByTestId(id)
     const manage = async (title: string) => {
       await nav('overview')
       await row(title).click()
-      await panel.getByRole('heading', { level: 2, name: title, exact: true }).waitFor()
-      await panel.getByText('管理话题', { exact: true }).click()
+      await at('topic-title').filter({ hasText: new RegExp(`^${title}$`) }).waitFor()
+      await at('topic-manage').click()
     }
     await nav('overview')
     await row('阳台种菜').waitFor({ timeout: 30_000 })
     await row('番茄怎么种').waitFor({ timeout: 30_000 })
 
     await manage('番茄怎么种')
-    await panel.getByRole('combobox', { name: '并到哪个话题' }).selectOption({ label: '阳台种菜' })
-    await panel.getByRole('button', { name: '并到…', exact: true }).click()
-    await panel.waitFor({ state: 'hidden' })
+    await at('topic-merge-into').click()
+    await at('topic-sheet').getByRole('button', { name: '阳台种菜', exact: true }).click()
+    await at('topic-title').waitFor({ state: 'detached' })
     await nav('overview')
     await row('番茄怎么种').waitFor({ state: 'detached', timeout: 30_000 })
 
     await manage('阳台种菜')
-    await panel.locator('[data-topic-merge]', { hasText: '番茄怎么种' }).getByRole('button', { name: '拆开' }).click()
-    await panel.locator('[data-topic-merge]').waitFor({ state: 'detached' })
+    const merged = desk.page.locator('[data-testid^="topic-merge-"]', { hasText: '番茄怎么种' })
+    await merged.getByRole('button', { name: '拆开', exact: true }).click()
+    await merged.waitFor({ state: 'detached' })
     await nav('overview')
     await row('番茄怎么种').waitFor({ timeout: 30_000 })
     const onPhone = await phone!.request({ method: 'GET', path: '/v1/memory/topics?view=all&limit=50' })

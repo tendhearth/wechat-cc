@@ -2,8 +2,10 @@ import { permissionCwd, permissionDisplay, PermissionDisplaySchema, permissionOp
 import type { CliSessionRowT } from '../backend/types'
 import { hasMessage, t, type Lang, type MessageKey } from '../i18n'
 import { sessionAgentName } from './agents'
+import { relAgo } from './ago'
 import { permissionAction } from './approval'
-import { formatSynced } from './connection'
+
+export { relAgo }
 
 /**
  * 终端里的会话(2026-10-14):主人在 CC 外面开的 Claude Code / Codex。CC 是所有执行者的总管 ——
@@ -38,15 +40,6 @@ export function stepLabel(it: { text: string; verb?: string; target?: string }, 
   return it.verb && hasMessage(lang, key) ? t(lang, key, { target: it.target ?? '' }) : it.text
 }
 
-
-/** 「刚刚 / 5 分钟前 / 3 小时前」,一天以上退回日期。 */
-export function relAgo(ts: number, now: number, lang: Lang): string {
-  const d = Math.max(0, now - ts)
-  if (d < 60_000) return t(lang, 'terminal.justNow')
-  if (d < 3_600_000) return t(lang, 'terminal.minutesAgo', { n: Math.floor(d / 60_000) })
-  if (d < 86_400_000) return t(lang, 'terminal.hoursAgo', { n: Math.floor(d / 3_600_000) })
-  return formatSynced(ts, now, lang)
-}
 
 function terminalWaitingTitle(pending: NonNullable<CliSessionRowT['pending']>, agent: string, lang: Lang): string {
   const display = PermissionDisplaySchema.safeParse(pending.display).data

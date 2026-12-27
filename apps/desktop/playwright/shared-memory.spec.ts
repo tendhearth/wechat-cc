@@ -23,7 +23,16 @@ async function backend(page: Page) {
   await secondaryFixtures(page)
   await page.route('**/v1/memory/curated', r => r.fulfill({ json: { ok: true, updated_at: '2026-12-25T04:00:00Z', when_label: '今天凌晨 4 点', mood: 'steady', failures: 0, changes: [], sections } }))
   await page.route('**/v1/memory/retractions', r => r.fulfill({ json: { ok: true, items: taken } }))
-  await page.route('**/v1/memory/portrait', r => r.fulfill({ json: { ok: true, svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320"><circle cx="160" cy="150" r="70" fill="none" stroke="#5a3f2d" stroke-width="4"/></svg>', generated_at: null } }))
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320"><circle cx="160" cy="150" r="70" fill="none" stroke="#5a3f2d" stroke-width="4"/></svg>'
+  let written = 0, reads = 0
+  const words = (insight: string, at: string) => ({ at, stale: false, insight, summary: '做事先看结果，再回头补细节。对熟人直来直去，对外人会多写一句。', tags: [], groups: [
+    { kind: 'traits', cards: [{ title: '直接', body: '喜欢先听结论，不爱客套。', sources: ['memory.md'] }, { title: '愿意慢慢来', body: '重要的事会放几天再定。', sources: ['memory.md', 'people.md'] }] },
+    { kind: 'preferences', cards: [{ title: '写给外人的先给草稿', body: '看过再发，标题写清楚是哪一件事。', sources: ['memory.md'] }] }] })
+  await page.route('**/v1/memory/portrait/view', r => {
+    const updating = written > 0 && ++reads < 2
+    return r.fulfill({ json: { ok: true, svg, drawn_at: '2026-09-22T08:00:00Z', updating, failed: null, words: written && !updating ? words('先说结论，也愿意等一等的人。', new Date().toISOString()) : words('先说结论的人。', '2026-08-25T06:00:00Z') } })
+  })
+  await page.route('**/v1/memory/portrait/update', r => { written++; return r.fulfill({ json: { ok: true } }) })
   await page.route('**/v1/memory/correct', r => {
     const body = r.request().postDataJSON() as { id: string; verdict: string; text?: string }
     asked.push(body)
@@ -38,6 +47,33 @@ async function backend(page: Page) {
     ({ sections, taken } = before.get(body.key)!)
     asked.push(body)
     return r.fulfill({ json: { ok: true, restored: [], note: '已经放回记忆里了。当初随这条一起从笔记里删掉的那几行不会回来。' } })
+  })
+  return asked
+}
+/** 两个话题:一个有会话、记下来的和聊到过的话,一个空的。 */
+async function topics(page: Page) {
+  const asked: Array<[string, unknown]> = []
+  let title = '家里的备份'
+  const row = (id: string, name: string, over: object = {}) => ({ id, title: name, description: '', summary: '', bubbleState: 'open', lastRecalledAt: null, lastOpenedByOwnerAt: null, activityRevision: 1, activity: { waiting: 0, running: 0, unread: 0, lastActiveAt: Date.now() - 3 * 86_400_000 }, matterSummary: { waiting: 0, running: 0, total: 0 }, ...over })
+  const first = () => row('t1', title, { summary: '备份留在本地，每周核验一次', activity: { waiting: 1, running: 0, unread: 0, lastActiveAt: Date.now() - 3_600_000 } })
+  const rest = ['春天搬家', '水彩课', '阿柚的生日', '修自行车', '读书笔记'].map((name, i) => row(`t${i + 2}`, name))
+  const at = new Date(Date.now() - 3_600_000).toISOString()
+  await page.route('**/v1/subscribe/topics**', r => new Promise(done => setTimeout(done, 5_000)).then(() => r.fulfill({ json: { revision: 'r1', topics: [] } })).catch(() => {}))
+  await page.route('**/v1/memory/topics?**', r => r.fulfill({ json: { topics: [first(), ...rest], nextCursor: null, revision: 'r1' } }))
+  await page.route('**/v1/memory/topics/detail**', r => {
+    const id = new URL(r.request().url()).searchParams.get('id')!
+    const full = id === 't1'
+    return r.fulfill({ json: {
+      topic: { ...(full ? { ...first(), description: '家里的服务放在哪、怎么备份' } : rest.find(t => t.id === id)!), mergedInto: null }, revision: 'r1', matters: [],
+      entries: full ? [{ id: 'e1', threadId: id, kind: 'decision', line: '备份留在本地，不上云', body: '每周核验一次，坏了先换盘。', due: null, status: 'live', source: 'Codex 会话', matterId: 'cli:abc', supersededBy: null, createdTs: at, updatedTs: at, recalled: false }] : [],
+      messages: full ? [{ id: 'm9', speaker: 'owner', excerpt: '备份放哪比较稳？', source: 'recall', ts: at }] : [],
+      pages: { entries: { total: full ? 1 : 0, nextCursor: null }, matters: { total: 0, nextCursor: null }, messages: { total: full ? 1 : 0, nextCursor: null } } } })
+  })
+  for (const action of ['open', 'rename', 'merge', 'delete', 'entry/wrong']) await page.route(`**/v1/memory/topics/${action}`, r => {
+    const body = r.request().postDataJSON() as { title?: string }
+    if (action !== 'open') asked.push([action, body])
+    if (action === 'rename') title = body.title!
+    return r.fulfill({ json: { ok: true } })
   })
   return asked
 }
@@ -108,8 +144,14 @@ test('记忆页:分两栏、查找、改成对的、忘掉、撤销、恢复,再
   await expect(page.getByTestId('memory-item-aa02')).toBeVisible()
   await expect(page.getByTestId('memory-restore-note')).toContainText('已经放回')
   await page.getByTestId('memory-portrait-toggle').click()
-  await expect(page.getByTestId('memory-portrait-note')).toBeVisible()
+  await expect(page.getByTestId('memory-portrait-words')).toContainText('先说结论的人。')
+  await page.getByTestId('memory-more-tools').scrollIntoViewIfNeeded()
   await shot(page, 'folds')
+  // 更新在后台跑:说一声在更新,好了自己换上新的
+  await page.getByTestId('memory-portrait-update').click()
+  await expect(page.getByTestId('memory-portrait-state')).toContainText('正在更新')
+  await expect(page.getByTestId('memory-portrait-words')).toContainText('也愿意等一等', { timeout: 10_000 })
+  await expect(page.getByTestId('memory-portrait-state')).toHaveCount(0)
 
   await page.getByTestId('memory-old-page').click()
   await expect(page.locator('#memory-facts')).toBeVisible()
@@ -139,4 +181,58 @@ test('窄窗口和手机一样在原地展开', async ({ page, shim, shimUrl }) 
   const undo = (await page.getByTestId('memory-undo').boundingBox())!, next = (await page.getByTestId('memory-item-aa02').boundingBox())!
   expect(undo.y).toBeLessThan(next.y)
   await shot(page, 'narrow-forgot')
+})
+
+test('话题在同一页:列表在左、点开在右,能找、能改名,Esc 收起', async ({ page, shim, shimUrl }) => {
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(String(e)))
+  await shim.invoke('demo.seed', {})
+  await backend(page)
+  const asked = await topics(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(shimUrl)
+  await clickNav(page, 'memory')
+  await page.getByTestId('memory-tab-topics').click()
+  await expect(page.getByTestId('topic-t1')).toBeVisible()
+  await expect(page.getByTestId('memory-search')).toHaveCount(0)
+  await shot(page, 'topics')
+
+  await page.getByTestId('topic-t1').click()
+  await expect(page.getByTestId('topic-title')).toHaveText('家里的备份')
+  const row = (await page.getByTestId('topic-t1').boundingBox())!, side = (await page.getByTestId('topic-side').boundingBox())!
+  expect(side.x).toBeGreaterThanOrEqual(row.x + row.width)
+  await page.getByTestId('topic-entry-e1').click()
+  await expect(page.getByTestId('topic-source-e1')).toBeVisible()
+  await shot(page, 'topic')
+
+  await page.getByTestId('topics-search').fill('搬家')
+  await expect(page.getByTestId('topic-t2')).toBeVisible()
+  await expect(page.getByTestId('topic-t1')).toHaveCount(0)
+  await page.getByTestId('topics-search').fill('')
+
+  await page.getByTestId('topic-manage').click()
+  await shot(page, 'topic-manage')
+  await page.getByLabel('话题名称').fill('家里的服务器')
+  await page.getByRole('button', { name: '改名', exact: true }).click()
+  await expect(page.getByTestId('topic-title')).toHaveText('家里的服务器')
+  expect(asked).toEqual([['rename', { id: 't1', title: '家里的服务器' }]])
+
+  // 在别的页面按 Esc 不会把这里的话题收起来
+  await clickNav(page, 'overview')
+  await page.locator('body').press('Escape')
+  await clickNav(page, 'memory')
+  await expect(page.getByTestId('topic-title')).toHaveText('家里的服务器')
+  await page.getByTestId('topic-title').click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('topic-side')).toHaveCount(0)
+
+  // 窄窗口:点开的那个占满,收起回到列表
+  await page.setViewportSize({ width: 900, height: 800 })
+  await page.getByTestId('topic-t1').click()
+  await expect(page.getByTestId('topic-title')).toBeVisible()
+  await expect(page.getByTestId('topics-search')).toHaveCount(0)
+  await shot(page, 'topic-narrow')
+  await page.getByTestId('topic-close').click()
+  await expect(page.getByTestId('topics-search')).toBeVisible()
+  expect(errors).toEqual([])
 })
