@@ -22,10 +22,10 @@ const WEEK_MS = 7 * 24 * 60 * MIN
 const WEEK = ['周日','周一','周二','周三','周四','周五','周六']
 
 /** 时间:在干 = 现在;一小时内按分钟;今天按钟点;昨天;一周内按星期;更早按日子。
- * @param {Pick<Place,'moving'|'updatedAt'>} place @param {number} now */
+ * @param {Pick<Place,'moving'|'updatedAt'|'progress'>} place @param {number} now */
 export function placeTime(place, now) {
-  if (place.moving) return '现在'
-  const at = place.updatedAt
+  if (place.progress ? place.progress.state === 'working' : place.moving) return '现在'
+  const at = place.progress?.at ?? place.updatedAt
   if (at == null) return ''
   const d = now - at
   if (d < MIN) return '刚刚'
@@ -42,10 +42,17 @@ export function placeTime(place, now) {
 /** 现状那一句:原料是 daemon 给的 line,按状态补一点人话(不用状态词)。 @param {Place} place */
 export function placeLine(place) {
   const line = place.line?.trim() ?? ''
-  if (!line) return ''
+  if (!line) return place.opensTopic ? '还没有可核实的进展，打开话题看记录' : ''
   // 坐回来:你上次看过这一行以后,除了这一句,还有几件也动过。
-  const also = place.alsoChanged ? `,另有 ${place.alsoChanged} 件也动过` : ''
+  const other = place.progress?.other
+  const n = (place.alsoChanged ?? 0) - Number(!!other)
+  const also = n > 0 ? `,另有 ${n} 件也动过` : ''
   if (place.waiting) return line + also
+  const g = place.progress
+  if (g) {
+    const lead = place.opensTopic ? `${g.summary} · ${line}，${g.next}` : `${g.summary}，${g.next} · ${line}`
+    return lead + (other ? `。${other.line}（${other.summary}）` : '') + also
+  }
   if (place.status === 'working') return (line.endsWith('…') ? line : `${line}…`) + also
   if (place.status === 'failed') return `${line}(没做成)${also}`
   if (place.status === 'stopped') return `${line}(停了)${also}`
@@ -83,13 +90,22 @@ function operationClipped(card) {
 
 /** @param {Place} place @param {string|null} selected @param {number} now */
 function isQuiet(place, selected, now) {
-  return place.key !== selected && !place.waiting && !place.question && !place.unseen && !place.alsoChanged && !place.moving
+  return place.key !== selected && !place.progress?.blocked && !place.waiting && !place.question && !place.unseen && !place.alsoChanged && !place.moving
     && (place.updatedAt == null || now - place.updatedAt >= WEEK_MS)
 }
 
 /** @param {Place} place */
+function currentRecap(place) {
+  const g = place.progress, recap = place.recap
+  if (place.waiting || !recap) return
+  if (!g) return recap
+  if (!g.blocked && (g.state === 'reported' || g.state === 'ended') && g.target.kind === 'terminal'
+      && recap.sessionId === g.target.id && recap.at >= g.at) return recap
+}
+
+/** @param {Place} place */
 function recapSession(place) {
-  const id = place.recap?.sessionId
+  const id = currentRecap(place)?.sessionId
   return id && place.sessions?.some(session => session.sessionId === id) ? id : null
 }
 
@@ -99,16 +115,19 @@ export function renderPlacesHtml(places, { selected, stale, now, popover = true,
   if (!places.length) return `${notice}<p class="places-empty">交代给 CC 的事，会按项目一行一行排在这里。</p>`
   const rows = places.map((p, i) => {
     const quiet = isQuiet(p, selected, now)
-    const recap = p.recap
+    const recap = currentRecap(p)
+    const line = recap ? (p.progress ? `${p.progress.next} · ` : '') + recap.text : placeLine(p)
     const time = recap && recapDates ? placeTime({ moving: false, updatedAt: recap.at }, now) : placeTime(p, now)
-    const sourceId = recapDates && !stale ? recapSession(p) : null
+    const sourceId = recap && recapDates && !stale ? recapSession(p) : null
+    const shown = p.progress?.target
+    const destination = shown ? ` data-place-destination="${escapeHtml(`${shown.kind}:${shown.id}`)}"` : ''
     const actionsId = `place-actions-${i}`
     const control = popover ? `popovertarget="${actionsId}"` : `aria-controls="${actionsId}" aria-expanded="false"`
     return `<li class="place" data-place-key="${escapeHtml(p.key)}" data-quiet="${quiet}" data-waiting="${!!p.waiting}" data-unseen="${p.unseen}" data-moving="${p.moving}"${p.status === 'working' ? ' data-working' : ''} data-selected="${p.key === selected}">
-      <button type="button" class="place-row" aria-pressed="${p.key === selected}">
+      <button type="button" class="place-row"${destination} aria-pressed="${p.key === selected}">
         <span class="place-dot" aria-hidden="true"></span>
         <span class="place-name">${escapeHtml(p.name)}</span>
-        <span class="place-line"${recap ? ` data-recap-source="${recap.source === 'cc' ? 'cc' : 'claude'}"` : ''}>${escapeHtml(recap?.text ?? placeLine(p))}</span>
+        <span class="place-line"${recap ? ` data-recap-source="${recap.source === 'cc' ? 'cc' : 'claude'}"` : ''}>${escapeHtml(line)}</span>
         <span class="place-time"${sourceId ? ' aria-hidden="true"' : ''}>${escapeHtml(time)}</span>
       </button>
       ${sourceId ? `<button class="place-recap-link" type="button" data-place-recap="${escapeHtml(sourceId)}" title="查看这条小结所在的会话" aria-label="${escapeHtml(p.name)}，${escapeHtml(time)}，查看这条小结所在的会话">${escapeHtml(time)}</button>` : ''}
@@ -271,9 +290,10 @@ export function mountPlacesStrip({ root, call, onSelect, onOpenTopic, onOpen, on
 
   const reportSituation = () => {
     const waitingCount = places.reduce((sum, p) => sum + (p.waiting?.count ?? 0), 0)
-    const movingCount = places.filter(p => p.moving || p.status === 'working').length
+    const movingCount = places.reduce((sum, p) => sum + (p.progress?.active ?? Number(p.moving || p.status === 'working')), 0)
+    const blocked = places.reduce((sum, p) => sum + (p.progress?.blocked ?? Number(p.status === 'failed')), 0)
     const ready = !!version && !stale
-    onSituation?.(ready ? deskSituation(waitingCount, movingCount) : '', stale, ready && !waitingCount && !movingCount)
+    onSituation?.(ready ? deskSituation(waitingCount, movingCount, blocked) : '', stale, ready && !waitingCount && !movingCount && !blocked)
   }
   const draw = () => {
     drawRows()
@@ -361,7 +381,8 @@ export function mountPlacesStrip({ root, call, onSelect, onOpenTopic, onOpen, on
     onSelect(place)
     if (place) markSeen(place, true)
     // 主人看了这个地方的说话,就算看过了:没看过的那几件记一下(那一句恢复次墨色)。
-    if (place?.unseen) for (const id of place.matterIds.slice(0, 20)) void v1(call, V1.matter.seen, { body: { id, surface: 'desktop' } }).catch(() => {})
+    const seenIds = place?.progress ? (place.progress.target.kind === 'matter' ? [place.progress.target.id] : []) : place?.matterIds.slice(0, 20) ?? []
+    if (place?.unseen) for (const id of seenIds) void v1(call, V1.matter.seen, { body: { id, surface: 'desktop' } }).catch(() => {})
   }
 
   /** @param {Place} place */
@@ -452,7 +473,24 @@ export function mountPlacesStrip({ root, call, onSelect, onOpenTopic, onOpen, on
       }
       return
     }
-    if (target.closest('.place-row')) {
+    const row = target.closest('.place-row')
+    if (row) {
+      // 菜单展开时，轮询可能已经换了目标而屏幕还没重画。不能打开另一件。
+      const shown = row.getAttribute('data-place-destination')
+      const current = place.progress?.target
+      if (shown || current) {
+        if (stale || !current || shown !== `${current.kind}:${current.id}`) return
+        if (current.kind === 'topic') {
+          if (current.id === place.opensTopic) select(place)
+          return
+        }
+        if (!place.waiting && !place.opensTopic) {
+          if (!(current.kind === 'matter' ? place.matterIds : place.sessionIds).includes(current.id)) return
+          markSeen(place)
+          await onOpen({kind:current.kind,id:current.id})
+          return
+        }
+      }
       const waiting = stale ? undefined : waitingTarget(place)
       const linked = waiting && (waiting.kind === 'matter' ? place.matterIds : place.sessionIds).includes(waiting.id)
       if (waiting && linked) {

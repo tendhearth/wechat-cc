@@ -12,10 +12,10 @@ export function deskDate(date) {
   return `${chineseNumber(date.getMonth() + 1)}月${chineseNumber(date.getDate())}日 周${'日一二三四五六'[date.getDay()]}`
 }
 
-/** @param {number} waiting @param {number} moving */
-export function deskSituation(waiting, moving) {
+/** @param {number} waiting @param {number} moving @param {number} [blocked] */
+export function deskSituation(waiting, moving, blocked = 0) {
   const count = (/** @type {number} */ n) => n === 2 ? '两' : n <= 10 ? chineseNumber(n) : String(n)
-  const lines = [waiting && `${count(waiting)}件要你定`, moving && `${count(moving)}件在做`].filter(Boolean)
+  const lines = [waiting && `${count(waiting)}件要你定`, blocked && `${count(blocked)}件需要查看`, moving && `${count(moving)}件在做`].filter(Boolean)
   return lines.length ? lines.join('，') + '。' : '都安静，没有要你管的。'
 }
 

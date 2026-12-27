@@ -78,7 +78,7 @@ export async function receiveBrowserSnapshot({mini,sha,target='browser',harnessR
    harnessFiles.push({ path, sha256: sha256(bytes) })
   }
   const profile=await readFile(join(base,'offline-tests.sb'));await writeFile(join(root,'offline-tests.sb'),profile)
-  const env={PATH:`${mini.homeDir}/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin`,HOME:join(root,'home'),BUN_INSTALL_CACHE_DIR:mini.bunCache??join(mini.homeDir,'.bun/install/cache')};await mkdir(env.HOME,{mode:0o700})
+  const env={PATH:`${mini.homeDir}/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin`,HOME:join(root,'home'),BUN_INSTALL_CACHE_DIR:mini.bunCache??join(mini.labHome,'bun-cache')};await mkdir(env.HOME,{mode:0o700})
   lifecycle.assertRunning()
   const install=spawnProcess('/usr/bin/sandbox-exec',['-f',join(root,'offline-tests.sb'),mini.bun,'install','--frozen-lockfile','--ignore-scripts'],{cwd:project,env,detached:true,stdio:'inherit'});lifecycle.track(install);await finished(install);lifecycle.assertRunning()
   const resolveFromProject=createRequire(join(project,'package.json'))

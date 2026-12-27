@@ -30,7 +30,7 @@ const MINIS = Object.freeze({
     bun: '/Users/homebot/ci/cc-ui-lab/cc-pet-feel-20261101/toolchain/bin/bun',
     cargo: '/Users/homebot/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo',
     rustc: '/Users/homebot/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc',
-    bunCache: '/Users/homebot/.bun/install/cache', windows: true },
+    bunCache: '/Users/homebot/ci/cc-ui-lab/bun-cache', windows: true },
 })
 
 // 没点名机器时去哪台:不开窗口的去默认测试机,开窗口的去没人用的那台。

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import { permissionDisplay, permissionWaitingTitle, type RosterResponseT } from '@wechat-cc/protocol'
+import type { PlaceTask } from '../../domain/place-progress'
 import { buildRoster, ROSTER_BACK_WINDOW_MS, type RosterInput, type RosterPending } from '../../domain/roster'
 import { phoneMayOpenMatter } from '../../domain/matters/phone-scope'
 import type { MatterStore } from '../../ports/matters'
@@ -13,7 +14,7 @@ type RosterPermission = Pick<PendingWorkbenchPermission, 'id' | 'tool' | 'descri
 export interface RosterReaderDeps {
   matters: Pick<MatterStore, 'list'> & Partial<Pick<MatterStore, 'get'>>
   workbench?: {
-    list(query: {archived:'exclude';limit:number;cursor?:string}): {tasks:Array<{id:string;status:string;phase?:string}>;page?:{nextCursor:string|null}}
+    list(query: {archived:'exclude';limit:number;cursor?:string}): {tasks:Array<PlaceTask & {id:string}>;page?:{nextCursor:string|null}}
     attention(): {tasks:Array<{id:string}>}
     detail(id:string): {
       permissions:RosterPermission[]
@@ -63,7 +64,7 @@ export function gatherRoster(deps: RosterReaderDeps, scope: 'operator' | 'device
   const matters = kept.map(m => ({...m,project:m.projectPath ? basename(m.projectPath) : undefined,
       agentNames: Object.fromEntries((m.agents ?? []).map(id => [id,deps.executorName?.(id) ?? m.agentNames?.[id] ?? id]))}))
   const shown = new Set(matters.map(m => m.id))
-  const tasks = new Map<string, {status:string;phase?:string}>()
+  const tasks = new Map<string, PlaceTask>()
   const pending = new Map<string,RosterPending[]>()
   const permissions = new Map<string, RosterPermission[]>()
   if (wb) {
@@ -71,7 +72,8 @@ export function gatherRoster(deps: RosterReaderDeps, scope: 'operator' | 'device
     let cursor: string | undefined
     for (let n = 0; n < TASK_PAGES_MAX; n++) {
       const page = wb.list({archived:'exclude',limit:TASK_PAGE,...(cursor ? {cursor} : {})})
-      for (const t of page.tasks) tasks.set(t.id,{status:t.status,phase:t.phase})
+      for (const t of page.tasks) tasks.set(t.id,{status:t.status,phase:t.phase,networkSuspended:t.networkSuspended,
+        check:t.check,importedOnly:t.importedOnly,writerExit:t.writerExit,quota:t.quota})
       cursor = page.page?.nextCursor ?? undefined
       if (!cursor) break
     }

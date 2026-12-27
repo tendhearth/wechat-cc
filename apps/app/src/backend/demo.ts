@@ -1,5 +1,5 @@
 import { demoNotebook } from './demo-notebook'
-import { checkupEstimateSummary, permissionDisplay, permissionWaitingTitle, replyAttributionFields, type ReplyAttribution } from '@wechat-cc/protocol'
+import { checkupEstimateSummary, progressWords, permissionDisplay, permissionWaitingTitle, replyAttributionFields, type ReplyAttribution } from '@wechat-cc/protocol'
 import { demoTopics } from './demo-topics'
 import { checkupReview, PHONE_SAY_MAX_CHARS, PHONE_TRANSCRIBE_MAX_BYTES, type CheckupView, type CheckupProfile, type CheckupAttempt } from '@wechat-cc/protocol'
 import { labelJoin, type Lang } from '../i18n'
@@ -340,10 +340,13 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
             ccOpinion: lastLang === 'zh-Hans' ? '如果要处理图片，可以允许这一步。' : 'Allow if image processing is needed.',
             questionReason: lastLang === 'zh-Hans' ? '安装会给项目新增依赖。' : 'Adds a dependency.',
           } : {}), summary, count: 1 } }),
-        place('trip', [IDS.trip], {}),
-        place('notes', [IDS.report, IDS.notes], { status: 'done', moving: false, unseen: true, alsoChanged: 1, updatedAt: now() - 2 * HOUR }),
+        place('trip', [IDS.trip], { progress: { state: 'working', ...progressWords('working'), at: now() - 30_000,
+          blocked: 0, active: 1, target: { kind: 'matter', id: IDS.trip } } }),
+        place('notes', [IDS.report, IDS.notes], { status: 'failed', moving: false, unseen: true, alsoChanged: 1, updatedAt: now() - 2 * HOUR,
+          progress: { state: 'quota', ...progressWords('quota'), at: now() - 2 * HOUR, blocked: 1, active: 0,
+            target: { kind: 'matter', id: IDS.report } } }),
       ]
-      return { version: 'demo-places:1', places }
+      return { version: 'demo-places:2', places }
     },
     async placeSeen() {},
     async placeAnswer() {},

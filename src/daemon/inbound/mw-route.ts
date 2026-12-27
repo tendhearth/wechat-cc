@@ -10,6 +10,7 @@ export type IntentProbe = (ctx: InboundCtx) => boolean | Intent | null | Promise
 export interface RouteMwDeps {
   judge?: AnswerJudge
   now?: () => number
+  beginTurn?: (ctx: InboundCtx) => void
   clearFocus?: (chatId: string) => void
   sendMessage?: (chatId: string, text: string) => Promise<unknown>
   providers?: () => readonly AnswerProvider[]
@@ -27,6 +28,7 @@ export interface RouteMwDeps {
 export function makeMwRoute(deps: RouteMwDeps): Middleware & { consume: Middleware } {
   const answers = makeAnswerRouting(deps)
   const mw: Middleware = async (ctx, next) => {
+    deps.beginTurn?.(ctx)
     let intent: Intent = { kind: 'chat' }
     let target: InboundCtx['target']
     for (const kind of INTENT_ORDER) {

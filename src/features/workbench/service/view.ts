@@ -217,9 +217,32 @@ export function makeViewDomain(ctx:ServiceCtx, domains:ViewDomains) {
   // also maintain quota state and inspect scripts, neither is part of the map.
   const rosterRead = {
     attention,
+    // 话题显示 30 天，普通口语候选只有 7 天。已经确定的 id 单独按主人和归档状态核对。
+    candidate(id: string) {
+      const view = projectActivity(id)
+      if (!view || view.requestId) return null
+      const task = store.get(id), run = state.runsByTask.get(id)
+      if (run && !isReplied(run)) return null
+      const restartRequired = !run && continuation(task).mode !== 'resume'
+      const { title, path, providerId, updatedAt, error } = task
+      return { id, title, path, providerId, updatedAt, error, phase: view.phase, restartRequired }
+    },
     list(query: WorkbenchListQuery) {
       const { tasks, page } = store.listPage(query)
-      return { tasks: tasks.map(task => ({ id: task.id, status: task.status, phase: phaseOf(task, state.runsByTask.get(task.id)) })), page }
+      const ids = tasks.map(t => t.id)
+      const imported = store.undispatchedSources(ids)
+      const checks = store.goals.forRoster(ids, id => {
+        const run = state.runsByTask.get(id)
+        return run && `${run.identity}:${run.turnSeq}`
+      })
+      return { tasks: tasks.map(task => {
+        const run = state.runsByTask.get(task.id)
+        return { id: task.id, status: task.status, phase: phaseOf(task, run), check: checks.get(task.id),
+          ...(!run && TERMINAL_TASK_STATUSES.includes(task.status) && imported.has(task.id) ? { importedOnly: true } : {}),
+          ...(task.error === 'provider_quota_exhausted' ? { quota: true } : {}),
+          ...(task.error === 'writer_not_closed' ? { writerExit: 'unconfirmed' } : {}),
+          ...(run?.networkSuspended && !run.networkSuspended.pending ? { networkSuspended: { since: run.networkSuspended.since } } : {}) }
+      }), page }
     },
     detail(id: string) {
       const running = state.runsByTask.get(id)

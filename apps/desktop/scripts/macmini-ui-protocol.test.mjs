@@ -60,7 +60,7 @@ test('the secondary test Mini is allowed only with its exact machine and user pa
 test('each allowed Mini has a fixed isolated lab configuration', () => {
   expect(protocol.miniConfiguration({ computerName: 'Homebot’s Mac mini', homeDir: '/Users/homebot', platformName: 'darwin' })).toMatchObject({
     labHome: '/Users/homebot/ci/cc-ui-lab', root: '/Users/homebot/ci/cc-ui-lab/cc-pet-feel-20261101',
-    sharedLock: '/Users/homebot/ci/lock',
+    sharedLock: '/Users/homebot/ci/lock', bunCache: '/Users/homebot/ci/cc-ui-lab/bun-cache',
   })
   expect(protocol.miniConfiguration(XGZ)).toMatchObject({
     labHome: '/Users/xgz/ci/cc-ui-lab', root: headlessLab, sharedLock: '/Users/xgz/ci/lock', host: 'xgz-mac-mini',

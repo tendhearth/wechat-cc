@@ -143,3 +143,56 @@ describe('buildPlaces', () => {
     expect(buildPlaces(input(many, { maxIds: 2 })).places[0]!.matterIds).toEqual(['h0', 'h1'])
   })
 })
+
+describe('话题进展和回到现场', () => {
+  const login = item('check', { title: '手机登录验证', status: 'failed', group: 'back', updatedAt: NOW - 10 * MIN })
+  const copy = item('copy', { title: '修改登录页文案', status: 'done', group: 'back', updatedAt: NOW })
+  const topic = (items: RosterItemT[], over: Partial<PlacesInput> = {}) => buildPlaces(input(items, {
+    rootOf: () => '/w/login', saved: [rec('/w/login', 0, { seenAt: NOW - MIN })], ...over,
+  })).places[0]!
+
+  it('文案刚结束也不盖住登录失败，时间和打开的目标来自失败的那件', () => {
+    const p = topic([login, copy])
+    expect(p).toMatchObject({ line: '手机登录验证', status: 'failed', updatedAt: NOW, alsoChanged: 1,
+      progress: { state: 'failed', blocked: 1, at: login.updatedAt, target: { kind: 'matter', id: 'check' },
+        other: { state: 'reported', line: '修改登录页文案', summary: '已有回报' } } })
+    expect(p.progress!.summary).toContain('没做成')
+    expect(p.progress!.next).toContain('排查')
+    expect(p.matterIds).toEqual(['copy', 'check'])
+    expect(topic([login, copy], { saved: [] }).progress?.other).toEqual({ state: 'reported', line: '修改登录页文案', summary: '已有回报' })
+    expect(topic([copy, login], { maxIds: 1 }).matterIds).toEqual(['check'])
+  })
+
+  it('审批优先，失败和疑似卡住的计数还在；看过也不会抹掉故障', () => {
+    const stuck = item('slow', { quiet: true, updatedAt: NOW - 50 * MIN })
+    const ask = item('ask', { group: 'waiting', status: 'waiting', waiting: { kind: 'question', requestId: 'x', summary: '保留旧版本吗？', count: 1 } })
+    expect(topic([ask, stuck, login]).progress).toMatchObject({ state: 'waiting', blocked: 2, target: { id: 'ask' } })
+    expect(topic([copy, stuck, login], { saved: [rec('/w/login', 0, { seenAt: NOW })] }).progress)
+      .toMatchObject({ state: 'failed', blocked: 2, target: { id: 'check' } })
+    expect(topic([stuck, copy]).progress).toMatchObject({ state: 'quiet', at: stuck.updatedAt })
+    expect(topic([stuck, copy]).progress!.summary).toContain('可能卡住')
+  })
+
+  it('分清主动停止、中断、网络暂停和检查结果，不能只凭执行者说完了就报通过', () => {
+    const stopped = item('halt', { group: 'back', status: 'stopped' })
+    expect(topic([stopped, copy]).progress).toMatchObject({ state: 'reported', blocked: 0 })
+    expect(topic([stopped, copy], { taskOf: id => id === 'halt' ? { status: 'interrupted' } : undefined }).progress)
+      .toMatchObject({ state: 'interrupted', blocked: 1 })
+    expect(topic([item('slow', { quiet: true })], { taskOf: () => ({ status: 'running', networkSuspended: { since: NOW } }) }).progress)
+      .toMatchObject({ state: 'network', blocked: 1 })
+    expect(topic([copy], { taskOf: () => ({ status: 'completed', check: 'passed' }) }).progress)
+      .toMatchObject({ state: 'checked', blocked: 0 })
+    expect(topic([copy], { taskOf: () => ({ status: 'completed', check: 'exhausted' }) }).progress)
+      .toMatchObject({ state: 'checkFailed', blocked: 1 })
+    expect(topic([copy]).progress!.summary).not.toContain('通过')
+  })
+
+  it('挂在事项下的终端要回原会话，多个新会话不能把目标挤掉', () => {
+    const t = item('m', { terminal: { sessionId: 'original', code: 'a', summary: '正在复现' }, quiet: true })
+    const other = item('n', { terminal: { sessionId: 'new', code: 'b', summary: null }, updatedAt: NOW })
+    const p = topic([t, other], { maxIds: 1 })
+    expect(p.progress!.target).toEqual({ kind: 'terminal', id: 'original' })
+    expect(p.sessionIds).toEqual(['original'])
+    expect(topic([]).progress).toBeUndefined()
+  })
+})

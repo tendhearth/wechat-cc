@@ -23,8 +23,11 @@ function agentOf(item) {
   return item.agents.find(agent => agent.current) ?? item.agents[0]
 }
 
-/** @param {Item} item */
-function stateOf(item) {
+/** @param {Item} item @param {Place|null} where */
+function stateOf(item, where) {
+  const g = where?.progress
+  if (g?.target.kind === item.kind && g.target.id === item.id && g.at >= item.updatedAt
+      && g.state !== 'waiting' && g.state !== 'working') return g.summary
   if (item.group === 'waiting') return '等你定'
   if (item.group === 'working') return '正在做'
   return item.endedAt != null || !(item.kind === 'terminal' || item.terminal) ? '已经结束' : '停着'
@@ -338,7 +341,7 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
       return
     }
     const agent = agentOf(item)
-    showStatus(agentName(agent?.id ?? '', () => agent?.name || executorName(agent?.id ?? '')), stateOf(item))
+    showStatus(agentName(agent?.id ?? '', () => agent?.name || executorName(agent?.id ?? '')), stateOf(item,place))
     remembered.set(place.key,item.key)
     if (item.endedAt != null && item.terminal) { showTerminal(item,item.terminal.sessionId); return }
     if (item.kind === 'terminal') { showTerminal(item,item.id); return }
@@ -405,7 +408,7 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
       const terminal = item && terminals.get(item.key)
       if (terminal) terminal.thread.reflect()
       else if (item?.endedAt != null) choose(item)
-      else if (item) showStatus(executorName(agentOf(item)?.id ?? ''),stateOf(item))
+      else if (item) showStatus(executorName(agentOf(item)?.id ?? ''),stateOf(item,place))
     }
     drawTabs()
     reflectGraph()
@@ -427,6 +430,12 @@ export function mountThingThread({root,call,openTask,closeTask,home,focusEnabled
     const belongs = target.kind === 'matter' ? where.matterIds.includes(target.id) : where.sessionIds.includes(target.id)
     if (!belongs) return
     const key = `${target.kind}:${target.id}`
+    const g = where.progress
+    if (g && g.target.kind === target.kind && g.target.id === target.id && where.status) {
+      const status = where.status
+      return {...target,key,title:where.line || where.name,status,group:status === 'waiting' || status === 'working' ? status : 'back',
+        agents:[],quiet:g.state === 'quiet',unseen:where.unseen,updatedAt:g.at}
+    }
     const waiting = where.waiting?.itemKey === key
     return {...target,key,title:where.name,group:waiting ? 'waiting' : 'back',
       status:waiting ? 'waiting' : 'replied',agents:[],quiet:false,unseen:where.unseen,updatedAt:where.updatedAt ?? 0}

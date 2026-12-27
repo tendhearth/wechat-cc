@@ -8,6 +8,24 @@ appId: com.tendhearth.app
     visible:
       id: places-strip
     timeout: 10000
+- assertVisible:
+    id: place-row-2
+    text: '.*(额度已用完，查看恢复选项|Out of quota · See options).*'
+- takeScreenshot: topic-next-list
+- tapOn:
+    id: place-open-2
+- extendedWaitUntil:
+    visible:
+      id: direct-title
+      text: '把周报整理成一页|One-page weekly report'
+    timeout: 10000
+- takeScreenshot: topic-next-report
+- tapOn:
+    id: topbar-back
+- extendedWaitUntil:
+    visible:
+      id: places-strip
+    timeout: 10000
 - tapOn:
     id: place-open-1
 - extendedWaitUntil:
