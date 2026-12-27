@@ -99,10 +99,12 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
 
     homeApi.mount('terminal', {
       'GET /v1/cli/activity': async () => ({ status: 409, body: { ok: false, error: 'cli_session_remote' } }),
+      'POST /v1/cli/session-say': async () => ({ status: 409, body: { ok: false, error: 'cli_session_remote' } }),
       'GET /v1/cli/sessions': async () => ({
         status: 200,
         body: {
-          sessions: [{ session_id: 's-shared', provider: 'claude', title: '一起写代码', updated_at: 200 }],
+          sessions: [{ session_id: 's-shared', provider: 'claude', title: '一起写代码', updated_at: 200 },
+            { session_id: 's-reopened', status: 'ended', last_event_at: 1, matter_id: 'm1' }],
           names: { claude: 'Claude' },
         },
       }),
@@ -216,11 +218,12 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     }, { responseContracts: false })
 
     localApi.mount('terminal', {
+      'POST /v1/cli/session-say': async (_q, body) => ({ status: 200, body: { ok: true, accepted: true, here: (body as { session_id: string }).session_id } }),
       'GET /v1/cli/activity': async (q) => q.get('session_id') === 's-local-only'
         ? { status: 200, body: { ok: true, items: [{ kind: 'you', text: '手边说的' }] } } : { status: 404, body: { ok: false, error: 'not_found' } },
       'GET /v1/cli/sessions': async () => ({
         status: 200,
-        body: { sessions: [{ session_id: 's-local-only', provider: 'claude', title: '手边终端', updated_at: 50 }] },
+        body: { sessions: [{ session_id: 's-local-only', provider: 'claude', title: '手边终端', updated_at: 50 }, { session_id: 's-reopened', status: 'running', last_event_at: 2 }] },
       }),
     })
 
@@ -323,6 +326,8 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     expect(await sessRes.json()).toMatchObject({
       sessions: [
         { session_id: 's-shared', can_focus: true, local_pid: 42 },
+        // 刚在这台接着说的:家里还没听说,以这台为准
+        { session_id: 's-reopened', status: 'running', matter_id: 'm1' },
         { session_id: 's-local-only' },
       ],
     })
@@ -333,6 +338,8 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     const get = async (path: string) => { const r = await apiFetch(port, opToken, 'GET', path); return { status: r.status, body: await r.json() } }
     expect(await get('/v1/cli/activity?session_id=s-local-only')).toMatchObject({ status: 200, body: { items: [{ text: '手边说的' }] } })
     expect(await get('/v1/cli/activity?session_id=s-third')).toEqual({ status: 409, body: { ok: false, error: 'cli_session_remote' } })
+    const said = await apiFetch(port, opToken, 'POST', '/v1/cli/session-say', { session_id: 's-reopened', text: '接着做' })
+    expect({ status: said.status, body: await said.json() }).toEqual({ status: 200, body: { ok: true, accepted: true, here: 's-reopened' } })
     expect(await get('/v1/cli/return?session_id=s-local-only')).toEqual({ status: 200, body: { ok: true, writing: true, decided: [] } })
   })
 

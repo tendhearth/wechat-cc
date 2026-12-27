@@ -261,8 +261,11 @@ export function createHandProxy(deps: {
       seen.add(raw.session_id)
       const meta = deps.focusMetadata?.(raw.session_id)
       const localRow = localById.get(raw.session_id)
+      // 这台自己的会话,这边更新的以这边为准:刚接着说的那条,家里要过一会儿才听说它又开了
+      const newer = localRow && !localRow.origin_agent && Number(localRow.last_event_at) > Number(raw.last_event_at)
       merged.push({
         ...raw,
+        ...(newer ? localRow : {}),
         ...(meta ?? {}),
         ...(localRow?.can_focus !== undefined && !meta ? { can_focus: localRow.can_focus } : {}),
       })

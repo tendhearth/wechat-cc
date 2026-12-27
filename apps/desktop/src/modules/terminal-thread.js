@@ -8,7 +8,7 @@ import { paintConversation, rememberConversationPosition, showConversationLatest
 import { escapeWorkbenchHtml as esc, renderWorkbenchMarkdown, renderWorkbenchUserText, captureUserSources, restoreUserSources } from './workbench-markdown.js'
 import { recapMemoHtml, sketchRecap } from './recap-memo.js'
 import { terminalHandoffText } from './terminal-handoff.js'
-import { groupActivity, mergeActivity, terminalInputReason } from './thing-thread-model.js'
+import { groupActivity, mergeActivity, reopenRefusal, terminalInputReason } from './thing-thread-model.js'
 import { permissionActionZh, permissionToolAction } from '../generated/permission-display.js'
 import { renderTerminalPermissionOperation } from './permission-operation.js'
 import { canFocusTerminal, focusTerminalFromButton, terminalFocusHtml, updateTerminalFocus, terminalPendingOperation, terminalTitle } from './terminal-waiting.js'
@@ -110,7 +110,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       ${waitingOfflineNoteHtml}
     </div></div></div>
     <div class="thing-compose-status"><span><span role="status"></span><span data-draft-hint hidden></span></span><button class="desk-text-button" type="button" hidden>停止这一轮</button></div>
-    <p class="thing-ended-note" hidden>这次会话已经结束了，只能看。</p>
+    <p class="thing-ended-note" hidden>这次会话已经结束了。接着说会把它重新打开。</p>
     <form class="converse-compose thing-compose">${deskSpeakerHtml('user')}<span class="converse-recipient"></span>
       <textarea rows="1" maxlength="4000" data-terminal-input disabled></textarea><button type="submit" aria-label="发送" disabled>↑</button></form>`
   /** @template {Element} T @param {string} selector @returns {T} */
@@ -158,7 +158,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   handoff.dataset.terminalHandoff = ''
   handoff.textContent = '新交办…'
   handoff.title = '带上这次会话的摘录，选择执行者'
-  const draft = bindTerminalDraft(id, input, reflectComposer, () => setText(note, '没送成，请重试'))
+  const draft = bindTerminalDraft(id, input, reflectComposer, error => setText(note, reopenRefusal(error) || '没送成，请重试'))
   form.before(draft.recovery)
   /** @type {Activity[]} */ let items = []
   /** @type {Session|null} */ let session = null
@@ -185,21 +185,21 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   const ccStopped = () => document.documentElement.hasAttribute('data-desk-cc-stopped')
   const name = () => session?.displayName || executorName(session?.source || agent) || '这个执行者'
   const archivedInPlaces = ended
-  const readOnly = () => archivedInPlaces() || session?.status === 'ended'
+  // The session itself knows first; the place list lags a moment behind when it is picked up again.
+  const readOnly = () => session ? session.status === 'ended' : archivedInPlaces()
   const pending = () => !readOnly() && session?.pending?.actionable && session.pending.hash !== answered ? session.pending : null
 
   const inputReason = () => terminalInputReason(session, name(), !!pending(), { stopped: ccStopped(), fresh: sessionFresh, remote })
 
   function reflectComposer() {
     const blocked = !session && !loaded && !ccStopped() ? '正在读取…' : inputReason()
-    const locked = readOnly()
-    draft.recovery.hidden = locked || !draft.unconfirmed
-    input.disabled = locked || !session
+    draft.recovery.hidden = !draft.unconfirmed
+    input.disabled = !session
     input.ariaLabel = `对 ${name()} 说`
     input.placeholder = blocked || '接着说…'
-    send.disabled = locked || !!blocked || draft.sending || draft.unconfirmed || !!outgoing || !input.value.trim()
+    send.disabled = !!blocked || draft.sending || draft.unconfirmed || !!outgoing || !input.value.trim()
     send.title = blocked
-    const showHint = !locked && !!input.value && !!blocked && !note.textContent
+    const showHint = !!input.value && !!blocked && !note.textContent
     input.ariaDescription = showHint ? blocked : null
     draftHint.hidden = !showHint
     setText(draftHint, showHint ? blocked : '')
@@ -211,10 +211,6 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     endedNote.hidden = !locked
     if (focusAction) focusAction.hidden = locked || !canFocusTerminal(session)
     if (focusButton) updateTerminalFocus(focusButton, session?.host)
-    if (locked) {
-      form.remove()
-      setText(note, '')
-    } else if (!form.isConnected) host.append(form)
     if (onDelegate) {
       const container = locked ? endedNote : form
       if (handoff.parentElement !== container) container.insertBefore(handoff, locked ? null : send)
@@ -310,7 +306,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     stepKeys = keys
     // The session can be working before its first tool call, or after a spoken update.
     if (working && !rows.at(-1)?.running) rows.push({id:'terminal-working', role:'working', text:'正在做'})
-    if (outgoing && !readOnly()) rows.push({id:'pending', role:'user', text:outgoing.text, at:outgoing.sentAt, pending:true})
+    if (outgoing) rows.push({id:'pending', role:'user', text:outgoing.text, at:outgoing.sentAt, pending:true})
     if (recap && !readOnly() && recap.at > dismissedAt && !sending && !deciding) {
       rows.push({ id: 'session-recap', role: 'recap', text: recap.text, recap })
     }
@@ -402,11 +398,11 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     let historyChanged = false
     try {
       const [sessions, activity] = await Promise.allSettled([
-        archived ? Promise.resolve(null) : v1(call,V1.cli.sessions,{query:{owner:1,session_id:id}}), read(),
+        archived && session?.status === 'ended' && !outgoing ? Promise.resolve(null) : v1(call,V1.cli.sessions,{query:{owner:1,session_id:id}}), read(),
       ])
       if (!alive || readConnection !== connection) return
       if (!archived) loaded = true
-      sessionFresh = sessions.status === 'fulfilled' && !!sessions.value && !ccStopped()
+      sessionFresh = sessions.status === 'fulfilled' && (!!sessions.value || !!session) && !ccStopped()
       if (sessions.status === 'fulfilled' && sessions.value) {
         session = sessions.value.sessions?.find((/** @type {Session} */ entry) => entry.session_id === id) ?? null
         if (session?.pending?.hash && session.pending.hash !== answered) answered = ''
@@ -522,7 +518,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   form.onsubmit = async event => {
     event.preventDefault()
     const text = input.value.trim()
-    if (!alive || !isVisible() || !text || composing || send.disabled || readOnly() || inputReason() || !draft.begin(text)) return
+    if (!alive || !isVisible() || !text || composing || send.disabled || inputReason() || !draft.begin(text)) return
     const message = {text, sentAt:Date.now(), after:new Set(items.map(item => item.id))}
     outgoing = message
     sending = true
