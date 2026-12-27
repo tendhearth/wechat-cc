@@ -44,6 +44,7 @@ export function intentAnswerTarget(intent: Intent): AnswerTarget {
   if (intent.kind === 'command') return Object.freeze({ kind: 'cc', reason: 'existing_command' })
   if (intent.kind === 'task-reference') {
     const d = intent.data as Decision | undefined
+    if (d?.kind === 'topic-status' || d?.kind === 'topic-terminal') return Object.freeze({ kind: 'cc', reason: 'default_cc' })
     const matterId = d && ('picked' in d ? d.picked.id : 'taskId' in d ? d.taskId : 'task' in d ? d.task.id : 'offer' in d ? d.offer.task.id : undefined)
     if (matterId) return Object.freeze({ kind: 'matter', matterId, reason: 'existing_matter_reference' })
     return Object.freeze({ kind: 'clarify', reason: 'existing_matter_choice' })

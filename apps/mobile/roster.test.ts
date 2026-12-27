@@ -5,7 +5,7 @@ import { readMobileSource } from './sources'
 function fixture(device=false){
  const w=new Window();w.document.body.innerHTML='<nav id="roster-strip" hidden></nav>'
  const timers:Function[]=[];let response:any={status:200,json:async()=>({places:[]}),headers:{get:()=> 'v1'}};const calls:any[]=[];const opened:any[]=[];let rendered=0
- const env={document:w.document,isDevice:device,esc:(s:any)=>String(s).replace(/</g,'&lt;'),setTimeout:(f:Function)=>{timers.push(f);return 1},clearTimeout:()=>{},onUnauthorized:()=>{},T:'d',api:async(p:any,o:any)=>{calls.push([p,o]);return response},openMatter:(id:string)=>opened.push(id),mRosterTarget:null,cRender:()=>{rendered++}}
+ const env={document:w.document,isDevice:device,esc:(s:any)=>String(s).replace(/</g,'&lt;'),setTimeout:(f:Function)=>{timers.push(f);return 1},clearTimeout:()=>{},onUnauthorized:()=>{},T:'d',api:async(p:any,o:any)=>{calls.push([p,o]);return response},openMatter:(id:string)=>opened.push(id),mRosterTarget:null,tOpen:(id:string)=>opened.push('topic:'+id),cRender:()=>{rendered++}}
  const f=new Function(...Object.keys(env),readMobileSource('time.js')+'\n'+readMobileSource('roster.js')+';return {renderPlacesStrip,startRoster,rTime,rLine,rTarget,cInPlace,cRefInPlace,place:function(){return cPlace}}')(...Object.values(env))
  return {w,calls,timers,opened,rendered:()=>rendered,...f,respond(r:any){response=r}}
 }
@@ -61,4 +61,28 @@ it('设备:读 /v1/places;点一行筛说话再点回全部;「›」开那一�
  expect(root.firstChild).toBe(node);expect(h.calls.at(-1)[1].headers).toEqual({'If-None-Match':'v2'})
  h.respond({status:503});await h.timers.pop()!()
  expect(root.textContent).toContain('rici');expect(root.textContent).toContain('暂时连不上')
+})
+
+it('进展、时间、打开目标一致；过期列表不能继续跳转', () => {
+ const h=fixture()
+ const p=place('登录',{line:'手机登录验证',status:'failed',moving:true,matterIds:['copy','check'],updatedAt:NOW,
+  progress:{state:'failed',at:NOW-10*60000,summary:'没做成',next:'先排查原因',blocked:1,target:{kind:'matter',id:'check'}}})
+ expect(h.rLine(p)).toContain('先排查原因')
+ const both = h.rLine({...p,alsoChanged:1,progress:{...p.progress,other:{line:'修改登录页文案',state:'reported',summary:'已有回报'}}})
+ expect(both).toContain('修改登录页文案')
+ expect(both).toContain('已有回报')
+ expect(both).not.toContain('也动过')
+ expect(h.rTime(p,NOW)).toBe('10 分钟前')
+ expect(h.rTarget(p)).toEqual({kind:'matter',id:'check'})
+ expect(h.rTarget({...p,matterIds:['copy']})).toBeNull()
+ expect(h.renderPlacesStrip([p],{stale:true,now:NOW})).not.toContain('data-place-open')
+})
+
+it('只有记忆的话题回到原记录，不拿最近的一段聊天当成任务',async()=>{
+ const h=fixture(true);await new Promise(r=>setTimeout(r,0))
+ const p=place('公司',{opensTopic:'thread-1',matterIds:['chat-1'],progress:{state:'decision',target:{kind:'topic',id:'thread-1'},summary:'之前定下',next:'回看决定'}})
+ expect(h.rTarget(p)).toEqual({kind:'topic',id:'thread-1'})
+ h.respond({status:200,json:async()=>({places:[p]}),headers:{get:()=> 'v2'}});await h.timers.pop()!()
+ ;(h.w.document.querySelector('[data-place-open]') as any).click()
+ expect(h.opened).toEqual(['topic:thread-1'])
 })

@@ -80,7 +80,9 @@ function read(url) {
       return { tasks: [], projects: [], providers: [], defaultProvider: 'codex' }
     case '/v1/places':
       return { version: 'desk-qa-v2', places: [{ key: 'p:0000000000000001', name: 'melu',
-        line: null, status: 'replied', moving: false, waiting: null, unseen: false, updatedAt: now - day,
+        line: '提交外测审核', status: 'replied', moving: false, waiting: null, unseen: false, updatedAt: now - day,
+        progress: { state: 'reported', at: now - day, summary: '已有回报', next: '核对结果', active: 0, blocked: 0,
+          target: { kind: 'terminal', id: sessions[0].sessionId } },
         sessions, sessionIds: sessions.map(s => s.sessionId), matterIds: ['dead0040'], messageIds: [],
         recap: { source: 'cc', sessionId: sessions[0].sessionId, text: 'build 40 已提交外测审核。',
           at: now - day, awayFrom: now - 2 * day },

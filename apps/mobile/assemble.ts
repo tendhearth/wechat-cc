@@ -45,7 +45,8 @@ function expand(name: string, read: (name: string) => string, stack: string[]): 
 
 export function assembleMobilePage(read: (name: string) => string): MobilePage {
   const page: MobilePage = {
-    phone: expand('phone.html', read, []),
+    // 只省掉手机主页里色板声明之间的缩进，保留值里的空白和其他入口的原文。
+    phone: expand('phone.html', name => name === 'tokens.css' ? read(name).replace(/([{};])\r?\n[ \t]*/g, '$1') : read(name), []),
     sw: expand('sw.js', read, []),
     bootstrap: expand('bootstrap.html', read, []),
     share: expand('share.html', read, []),

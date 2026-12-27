@@ -80,6 +80,7 @@ body.conversation-ready #chat-messages { flex:1 }
 #roster-strip .waiting i{background:var(--accent)}
 #roster-strip b{font-weight:inherit;white-space:nowrap}
 #roster-strip span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--soft);font-size:14px}
+#roster-strip .progress span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere}
 #roster-strip :is(.waiting,.unseen,.moving) span{color:var(--ink)}
 #roster-strip button small{color:var(--soft);font-size:12px}
 

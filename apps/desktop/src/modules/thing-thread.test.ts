@@ -488,3 +488,25 @@ it('断线前的空闲快照不能在重连后解锁发送',async()=>{
     expect(input.value).toBe('重连草稿')
   }finally{document.documentElement.removeAttribute('data-desk-cc-stopped');thread.destroy();host.remove()}
 })
+
+it('不在近期名单的旧任务仍能按话题里的进展打开，不把原来的失败换成已答复', () => {
+  const root = document.createElement('section')
+  root.innerHTML = `<h1 class="thing-name"></h1><div class="thing-status"><span class="thing-agent"></span><span class="thing-state"></span></div>
+    <div class="thing-sessions"></div><div class="thing-content"></div>`
+  const target = { kind: 'matter' as const, id: 'login' }
+  const place: Place = {
+    key: 'p:0000000000000000', name: '登录', line: '验证手机', status: 'failed', waiting: null, unseen: false, moving: false,
+    updatedAt: 100, matterIds: ['copy', 'login'], messageIds: [], sessionIds: [],
+    progress: { state: 'failed', summary: '没做成', next: '排查原因', at: 20, blocked: 1, target },
+  }
+  const thread = mountThingThread({
+    root, call: async () => ({}), openTask: async () => {}, closeTask() {}, home() {}, onSession() {}, onWaiting() {},
+  })
+  try {
+    const item = thread.linkedItem(place, target)!
+    expect(item).toMatchObject({ status: 'failed', updatedAt: 20, title: '验证手机' })
+    expect(thread.linkedItem(place, { kind: 'matter', id: 'copy' })?.status).toBe('replied')
+    thread.open(place, item.key, item)
+    expect(root.querySelector('.thing-state')?.textContent).toBe('没做成')
+  } finally { thread.destroy() }
+})

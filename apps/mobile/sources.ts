@@ -20,16 +20,19 @@ export const CCP_PLACEHOLDER = '/*@@CCP@@*/'
 const AGENT_AVATARS_JS = new URL('../desktop/src/shared/agent-avatars.js', import.meta.url)
 const AGENT_AVATARS_CSS = new URL('../desktop/src/shared/agent-avatars.css', import.meta.url)
 
+function compactCss(source: string) {
+  // Keep descendant pseudo-classes and quoted values intact while reclaiming relay frame space.
+  return source.replace(/\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\s*([{};,])\s*/g,
+    (part, delimiter) => delimiter ?? (part.startsWith('/*') && !part.startsWith('/*!') ? '' : part)).trim()
+}
+
 export function readMobileSource(name: string): string {
-  if (name === 'agent-avatars.css') return readFileSync(AGENT_AVATARS_CSS, 'utf8')
   if (name === 'activity.js') return readFileSync(new URL('activity-generated.js', MOBILE_SRC), 'utf8')
-  const source = readFileSync(new URL(name, MOBILE_SRC), 'utf8')
+  const source = readFileSync(name === 'agent-avatars.css' ? AGENT_AVATARS_CSS : new URL(name, MOBILE_SRC), 'utf8')
   if (name === 'activity.css') return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').replace(/\s*([{}:;,])\s*/g, '$1').trim()
-  if (name === 'conversation.css' || name === 'presence.css') {
-    // Keep descendant pseudo-classes and quoted values intact while reclaiming relay frame space.
-    return source.replace(/\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\s*([{};,])\s*/g,
-      (part, delimiter) => delimiter ?? (part.startsWith('/*') ? '' : part)).trim()
-  }
+  if (name === 'conversation.css' || name === 'presence.css' || name === 'agent-avatars.css') return compactCss(source)
+  if (name === 'phone.html') return source.replace(/<style>([\s\S]*?)<\/style>/g,
+    (_, css: string) => `<style>${compactCss(css)}</style>`)
   if (name === 'workbench.js') {
     // 读源码字节(不用 Function.toString():Bun 与 Vitest 排版不同,会让生成物漂移),只取工厂本身,在经典脚本里调一次。页面要塞进中继一帧,
     // 工厂里的 JSDoc 与行注释不随页面走(源码里都在);LobeHub 的 MIT 声明是 /* */ 块,原样带上。

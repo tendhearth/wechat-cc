@@ -11,7 +11,7 @@ import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync,
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { makeProtocolClient, type ProtocolClient } from '@wechat-cc/protocol'
+import { makeProtocolClient, type PlacesResponseT, type ProtocolClient } from '@wechat-cc/protocol'
 import type { OutboundMsg } from './fake-ilink-server'
 import type { FakeSdkScript } from './fake-sdk'
 import { openDesktop, type JourneyDesktop } from './journey-desktop'
@@ -69,6 +69,10 @@ const claudeScript: FakeSdkScript = { async onDispatch(text) {
 const codexScript: FakeSdkScript = { async onDispatch(text) {
   if (text.includes('清掉旧产物')) return ask('rm -rf dist')
   if (text.includes('清掉缓存')) return ask('rm -rf cache')
+  if (text.includes('核对上轮回报和原要求')) {
+    const lines = readFileSync(join(project, 'NOTE.md'), 'utf8').trim().split('\n')
+    return { toolCalls: [], finalText: `原笔记已核对，共 ${lines.length} 行。` }
+  }
   if (text.includes('写一份笔记')) { writeFileSync(join(project, 'NOTE.md'), '第一行\n第二行\n'); return { toolCalls: [], finalText: '写好了 NOTE.md。' } }
   // 执行者把网页放进这件事的成果目录(起执行者之前刚建好的那个),和真的执行者照着提示做的一样。
   if (text.includes('做一页配色')) { const outputs = newestOutputs(); writeFileSync(join(outputs, '配色.html'), PALETTE); writeFileSync(join(outputs, '说明.md'), `文件在 ${project}/NOTE.md\n`); return { toolCalls: [], finalText: '配色页做好了。' } }
@@ -176,11 +180,28 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
   it('微信里派活 ⇒ 执行者做完,文件真的写了,桌面和手机都看得到结果', async () => {
     d.sendText(d.owner, '任务 项目')
     projectId = (await wechatGets('选择要工作的项目')).match(/demo · (p-[a-f0-9]{20})/)![1]!
+    // 未知版本的执行者会保留会话，模拟主人还开着的原窗口，不在真 HOME 里造 CLI 记录。
+    codexScript.codexUserAgent = 'scripted'
     const id = await delegate('写一份笔记')
     const detail = async () => (await phone!.request({ method: 'GET', path: `/v1/matter?id=${id}` })).text()
     await expect.poll(detail, { timeout: 30_000, interval: 250 }).toContain('写好了 NOTE.md。')
+    delete codexScript.codexUserAgent
     expect(readFileSync(join(project, 'NOTE.md'), 'utf8')).toBe('第一行\n第二行\n')
     await desktopShows('body', '写好了 NOTE.md。')
+    // 桌面显示的进展、手机箭头和微信「好，继续」都要落到刚才那一件。
+    const topic = async () => (await phone!.request({ method: 'GET', path: '/v1/places' }))
+      .json<PlacesResponseT>().places.find(p => p.progress?.target.id === id)
+    await expect.poll(async () => (await topic())?.progress?.state, { timeout: 15_000 }).toBe('reported')
+    await desktopShows('.place-line', '核对结果')
+    d.sendText(d.owner, `${(await topic())!.name}进展怎么样了？`)
+    const brief = await wechatGets('好，继续')
+    expect(brief).toContain(id)
+    expect(brief).toContain('写好了 NOTE.md。')
+    d.sendText(d.owner, '好，继续')
+    await expect.poll(detail, { timeout: 30_000, interval: 250 }).toContain('原笔记已核对，共 2 行。')
+    d.sendText(d.owner, `任务 ${id} 停止`)
+    await wechatGets(`任务 ${id}：已请求停止`)
+    expect(readFileSync(join(project, 'NOTE.md'), 'utf8')).toBe('第一行\n第二行\n')
   }, 90_000)
 
   it('执行者要批准 ⇒ 桌面上点「允许」⇒ 命令放行,卡收走,这件事接着做完', async () => {

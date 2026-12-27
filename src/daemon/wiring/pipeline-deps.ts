@@ -547,7 +547,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     terminals:opts.rosterTerminals??(()=>[]),
     seen:makeMatterSeen(db,opts.proposals?.desktop),
     executorName:id=>boot.registry.namesOf(id).name,
-    ...(opts.workbench?{workbench:opts.workbench}:{}),
+    ...(opts.workbench?{workbench:opts.workbench.rosterRead ?? opts.workbench}:{}),
   } : null
   const roster = rosterDeps ? makeRosterReader(rosterDeps) : null
   const desktop = opts.proposals?.desktop
@@ -808,6 +808,14 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
       // 时它得还在;焦点指向的任务失败了也不能凭空消失(真机 2026-09-16:Codex 额度耗尽
       // 把任务打成 failed,焦点随之静默失效,后面两句掉进了普通聊天)。项目显示名用目录名。
       candidates: taskCandidates,
+      ...(places?.forConversation ? { topics: {
+        find: places.forConversation,
+        task: (id: string) => {
+          const task = opts.workbench?.rosterRead?.candidate(id)
+          return task ? { ...task, project: pathBasename(task.path) } : null
+        },
+        say: opts.cliActions?.say,
+      } } : {}),
       // 额度止损:这家耗尽就不再往它送,问"交给另一位继续?";「是」就在同一文件夹给另一位新开一件。
       quotaExhausted:(id:string)=>opts.workbench!.quotaExhausted(id),
       fallbackExecutor:(id:string)=>opts.workbench!.fallbackExecutor(id),

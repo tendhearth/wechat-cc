@@ -3,9 +3,10 @@
  *
  * 正面上半:主人做的每个项目一行,位置由主人定、不按状态重排,新的加在末尾。
  * 一行只给三样:名字、一句现状、时间;外加「在等你」(圆点 + 行上直接答)和「说了话你还没看」(加粗)。
- * daemon 的 src/domain/places.ts 算;不带本地化文字,状态词由端上按 STATUS_TABLE 查。
+ * daemon 的 src/domain/places.ts 算;兼容旧端的 status 不变,progress 同时给出本轮状态、下一步和对应的打开目标。
  */
 import z from 'zod'
+import { PlaceProgress } from './place-progress'
 import { permissionCwdWire, permissionDisplayWire } from './permission-display'
 import { STATUS_KEYS } from './status-table'
 
@@ -65,11 +66,13 @@ export const Place = z.object({
   /** "p:<16 位 hex>",由项目根目录算出,三端拿它当行的稳定身份。 */
   key: z.string(),
   name: z.string(),
-  /** 现状那一句的原料:等你时是那条请求,否则是最近那件事的标题 / 终端最近一句;这个地方还没动过 ⇒ null。 */
+  /** 现状那一句的原料:等你时是那条请求,否则是当前要看的那件事的标题 / 终端最近一句;这个地方还没动过 ⇒ null。 */
   line: z.string().nullable(),
   /** line 那件事现在的状态(端上查 STATUS_TABLE 出词);line 为 null 时也为 null。 */
   status: z.enum(STATUS_KEYS).nullable(),
   waiting: PlaceWaiting.nullable(),
+  /** 同一句进展、时间和打开目标。旧 daemon 没有。 */
+  progress: PlaceProgress.optional(),
   /** 小结属于一次会话；旧 daemon 的小结只有文字和时间。 */
   recap: SessionRecap.extend({ sessionId: z.string().min(1).optional() }).optional(),
   /** 有至少一件在干。 */

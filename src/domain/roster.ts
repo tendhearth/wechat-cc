@@ -11,6 +11,7 @@
  * 分组按协议包 STATUS_TABLE;带回来的只收 24 小时内。
  * 排序:等你按等待开始升序(等得久的在前)→ 在做按更新降序 → 带回来的没看过在前、再按更新降序。
  */
+import type { PlaceTask } from './place-progress'
 import { QUIET_AFTER_MS, STATUS_TABLE, isMatterArchived, statusOfMatter, terminalStatusKey, type MatterStateT, type RosterItemT, type StatusKey } from '@wechat-cc/protocol'
 
 export const ROSTER_BACK_WINDOW_MS = 24 * 3_600_000
@@ -26,7 +27,7 @@ export interface RosterTerminal {
 export interface RosterInput {
   matters: Array<{ id: string; kind: string; title: string; state?: MatterStateT; archivedAt?: number | null; updatedAt: number; agents?: string[]; agentNames?: Record<string, string>; project?: string | null }>
   /** 工作台里还登记着的任务(id ⇒ 状态 / 阶段)。 */
-  tasks: Map<string, { status: string; phase?: string }>
+  tasks: Map<string, PlaceTask>
   /** 一件事上还没拍板的权限卡 / 提问。 */
   pending: Map<string, RosterPending[]>
   /** 终端登记处(已折算 stale)。 */

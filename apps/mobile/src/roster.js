@@ -1,18 +1,32 @@
 // 正面上半「现在」(设计稿 2026-11-18-cc-two-sides-design.md §3–4):一个地方一行,点行筛说话,「›」打开那一件。只给配对设备。
 var rPlaces=[],rStop=null,rSelected=null,cPlace=null
 function rTime(p,now){
- if(p.moving)return '现在'
- if(p.updatedAt==null)return ''
- if(now-p.updatedAt<36e5)return ago(p.updatedAt,now)
- return mobileTime(p.updatedAt,now)
+ if(p.progress?p.progress.state==='working':p.moving)return '现在'
+ var at=p.progress?p.progress.at:p.updatedAt
+ if(at==null)return ''
+ if(now-at<36e5)return ago(at,now)
+ return mobileTime(at,now)
 }
-function rLine(p){var l=(p.line||'').trim();return !l?l:(p.waiting?l:p.status==='working'?(/…$/.test(l)?l:l+'…'):p.status==='failed'?l+'（没做成）':p.status==='stopped'?l+'（停了）':l)+(p.alsoChanged?'，另有 '+p.alsoChanged+' 件也动过':'')}
-function rTarget(p){var w=p.waiting||{};return w.matterId?{kind:'matter',id:w.matterId}:w.sessionId?{kind:'terminal',id:w.sessionId}:p.matterIds[0]?{kind:'matter',id:p.matterIds[0]}:p.sessionIds[0]?{kind:'terminal',id:p.sessionIds[0]}:null}
+function rLine(p){
+ var l=(p.line||'').trim(),g=p.progress,o=g&&g.other,n=(p.alsoChanged||0)-(o?1:0)
+ if(!l)return p.opensTopic?'还没有可核实的进展，打开话题看记录':l
+ if(!p.waiting)l=g?g.summary+' · '+l+'，'+g.next+(o?'。'+o.line+'（'+o.summary+'）':''):p.status==='working'?(/…$/.test(l)?l:l+'…'):p.status==='failed'?l+'（没做成）':p.status==='stopped'?l+'（停了）':l
+ return l+(n>0?'，另有 '+n+' 件也动过':'')
+}
+function rTarget(p){
+ var w=p.waiting||{},t=p.progress&&p.progress.target
+ if(p.opensTopic)return {kind:'topic',id:p.opensTopic}
+ if(w.kind==='terminal'&&w.sessionId)return {kind:'terminal',id:w.sessionId}
+ if(w.matterId)return {kind:'matter',id:w.matterId}
+ if(w.sessionId)return {kind:'terminal',id:w.sessionId}
+ if(t)return (t.kind==='matter'?p.matterIds:p.sessionIds).includes(t.id)?t:null
+ return p.matterIds[0]?{kind:'matter',id:p.matterIds[0]}:p.sessionIds[0]?{kind:'terminal',id:p.sessionIds[0]}:null
+}
 function renderPlacesStrip(places,o){
  var stale=!!o.stale
  return (stale?'<small role="status">家里的电脑暂时连不上，下面是上一次的样子</small>':'')+places.map(function(p){
   var on=p.key===o.selected,w=!!p.waiting&&!stale,l=rLine(p),k=esc(p.key)
-  return '<div class="place'+(w?' waiting':'')+(p.unseen?' unseen':'')+(p.moving?' moving':'')+(on?' selected':'')+'"><button type="button" data-place="'+k+'" aria-pressed="'+on+'" aria-label="'+esc(p.name+(w?'，在等你':'')+(l?'，'+l:''))+'"><i></i><b>'+esc(p.name)+'</b><span>'+esc(l)+'</span><small>'+esc(rTime(p,o.now||Date.now()))+'</small></button>'+(rTarget(p)?'<button type="button" data-place-open="'+k+'" aria-label="打开 '+esc(p.name)+' 那一件">›</button>':'')+'</div>'
+  return '<div class="place'+(w?' waiting':'')+(p.unseen?' unseen':'')+(p.moving?' moving':'')+(p.progress?' progress':'')+(on?' selected':'')+'"><button type="button" data-place="'+k+'" aria-pressed="'+on+'" aria-label="'+esc(p.name+(w?'，在等你':'')+(l?'，'+l:''))+'"><i></i><b>'+esc(p.name)+'</b><span>'+esc(l)+'</span><small>'+esc(rTime(p,o.now||Date.now()))+'</small></button>'+(!stale&&rTarget(p)?'<button type="button" data-place-open="'+k+'" aria-label="打开 '+esc(p.name)+' 那一件">›</button>':'')+'</div>'
  }).join('')
 }
 function cInPlace(m){return !cPlace||cPlace.messageIds.indexOf(m.id)>=0||!!m.matterId&&cPlace.matterIds.indexOf(m.matterId)>=0}
@@ -27,7 +41,7 @@ function startRoster(opts){
  root.addEventListener('click',function(ev){
   // @ts-expect-error 点在按钮里的字上:target 是元素
   var b=ev.target.closest('button'),key=b&&(b.dataset.place||b.dataset.placeOpen),p=key&&rPlaces.find(function(x){return x.key===key});if(!p)return
-  if(b.dataset.placeOpen){seen(p);opts.onOpen(rTarget(p));return}
+  if(b.dataset.placeOpen){var t=rTarget(p);if(!stale&&t){seen(p);opts.onOpen(t)}return}
   rSelected=rSelected===p.key?null:p.key;draw();opts.onSelect(rSelected?p:null);if(rSelected)seen(p)
  })
  async function poll(){
@@ -47,7 +61,7 @@ function startRoster(opts){
  function visible(){clearTimeout(timer);if(!document.hidden)poll()}
  document.addEventListener('visibilitychange',visible);poll();return clear
 }
-function rOpen(t){mRosterTarget=t.kind==='terminal'?{agents:[],terminal:{sessionId:t.id}}:null;openMatter(t.kind==='terminal'?'terminal:'+t.id:t.id)}
+function rOpen(t){if(t.kind==='topic')return tOpen(t.id);mRosterTarget=t.kind==='terminal'?{agents:[],terminal:{sessionId:t.id}}:null;openMatter(t.kind==='terminal'?'terminal:'+t.id:t.id)}
 function rSelect(p){var sig=function(x){return x?x.key+JSON.stringify([x.matterIds,x.messageIds]):''};if(sig(p)===sig(cPlace))return;cPlace=p;if(typeof cRender==='function')cRender()}
 function rStart(){if(!isDevice||rStop)return;rStop=startRoster({isDevice:true,call:function(etag){return /* link-scan: device-only */ api('/v1/places',{headers:etag?{'If-None-Match':etag}:{}})},onOpen:rOpen,onSelect:rSelect})}
 rStart()

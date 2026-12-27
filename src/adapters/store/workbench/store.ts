@@ -227,6 +227,13 @@ export function makeWorkbenchStore(db: Db, opts: { matters?: MatterStore } = {})
       })()
     },
     taskByNativeIdentity:(providerId:string,nativeId:string)=>db.query<StoredTask,[string,string]>(TASK_SELECT+' WHERE provider_id=? AND session_id=? ORDER BY updated_at DESC,id DESC LIMIT 1').get(providerId,nativeId),
+    /** 话题列表只要“尚未执行”，不能逐个读会话原文和分页快照。 */
+    undispatchedSources(ids:string[]) {
+      if(!ids.length)return new Set<string>()
+      const rows=db.query<{id:string},[string]>(`SELECT task_id AS id FROM workbench_sources
+        WHERE first_dispatched_at IS NULL AND task_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids))
+      return new Set(rows.map(row=>row.id))
+    },
     markSourceDispatched(id:string){db.query('UPDATE workbench_sources SET first_dispatched_at=COALESCE(first_dispatched_at,?) WHERE task_id=?').run(Date.now(),id)},
     importSource(input:Omit<StoredNativeSource,'id'|'taskId'|'importedAt'|'firstDispatchedAt'|'selectedMessageCount'> & {title:string;ownerChatId:string|null;messages:NativeHistoryMessage[];/** 任务的真目录(realpath 之后);cwd 是原会话记下的原样路径。 */path:string}) {
       return db.transaction(()=>{
@@ -360,6 +367,27 @@ export function makeWorkbenchStore(db: Db, opts: { matters?: MatterStore } = {})
       },
       get(taskId:string):GoalRecord|null {
         return db.query<GoalRecord,[string]>('SELECT task_id AS taskId,command,max_rounds AS maxRounds,rounds,status,last_exit AS lastExit,stop_reason AS stopReason,checked_turn AS checkedTurn,updated_at AS updatedAt FROM workbench_goals WHERE task_id=?').get(taskId)??null
+      },
+      /** 只投影本轮的结果，不带命令、输出。turnSeq 不是 matter_turns.seq。
+       * 运行时精确比对去重键；收工后还要最后一轮来自同一次 run，且在检查之前结束。 */
+      forRoster(ids:string[], liveTurn:(id:string)=>string|undefined) {
+        const out=new Map<string,'passed'|'exhausted'|'active'>()
+        if(!ids.length)return out
+        const goals=db.query<Pick<GoalRecord,'taskId'|'status'|'checkedTurn'|'lastExit'|'updatedAt'> & {run:string|null;ended:number|null},[string]>(`
+          SELECT g.task_id AS taskId,g.status,g.checked_turn AS checkedTurn,g.last_exit AS lastExit,g.updated_at AS updatedAt,
+            t.run_id AS run,CASE WHEN t.status='completed' THEN t.ended_at END AS ended
+          FROM workbench_goals g LEFT JOIN matter_turns t ON t.id=(
+            SELECT id FROM matter_turns WHERE matter_id=g.task_id ORDER BY seq DESC LIMIT 1)
+          WHERE g.task_id IN (SELECT value FROM json_each(?)) AND g.status!='stopped'`).all(JSON.stringify(ids))
+        for(const g of goals){
+          if(g.status==='active'){out.set(g.taskId,'active');continue}
+          if(!g.checkedTurn||!g.run||g.ended===null||!g.checkedTurn.startsWith(g.run+':'))continue
+          const live=liveTurn(g.taskId)
+          if(live!==undefined?live!==g.checkedTurn:g.ended>=g.updatedAt)continue
+          if(g.status==='passed'&&g.lastExit===0)out.set(g.taskId,'passed')
+          if(g.status==='exhausted')out.set(g.taskId,'exhausted')
+        }
+        return out
       },
       /** 一次检查跑完:记退出码、这是第几轮、检查的是哪一轮(去重用)。只改还在进行的。 */
       recordCheck(taskId:string,input:{checkedTurn:string;exit:number|null;rounds:number}) {

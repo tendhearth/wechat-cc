@@ -68,3 +68,11 @@ describe('inlined scripts drop whole-line // comments (page budget, 10-20)', () 
     expect(p).toContain('// 这是字符串里的一行')
   })
 })
+
+it('仅手机主页去掉色板声明之间的换行缩进，字体值和其他入口的同一份原文不变', () => {
+  const tokens = ':root {\n  --font:A, "B C", sans-serif;\n  --ink: red;\n}'
+  const page = assembleMobilePage(files({ 'phone.html': '{{>tokens.css}}', 'tokens.css': tokens, 'bootstrap.html': '{{>tokens.css}}' }))
+  expect(page.phone).toBe(':root {--font:A, "B C", sans-serif;--ink: red;}')
+  expect(page.tokens).toBe(tokens)
+  expect(page.bootstrap).toBe(tokens)
+})

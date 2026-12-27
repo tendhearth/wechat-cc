@@ -10,6 +10,7 @@
  */
 import type { InboundCtx, Middleware } from './types'
 import type { Intent } from './intent'
+import { makeTopicProgress, type TopicProgressDeps, type TopicDecision, type Proposal } from './topic-progress'
 import { PHASE_NAME } from '../../domain/task-phase'
 import { isTaskHandoffRequest, isMatterShareRequest, isTerminalAttachRequest } from '../../features/workbench'
 import { isWechatTaskCommand, type WechatMessageIdentity, type WechatWorkbenchReply } from '../../features/workbench'
@@ -19,6 +20,7 @@ import { providerDisplayName } from '../provider-display-names'
 import { QUOTA_TAKEOVER_DEFAULT_REQUEST, quotaTakeoverText } from '../../features/workbench'
 
 export interface TaskReferenceMwDeps {
+  topics?: TopicProgressDeps
   handoffExecutors?(): readonly string[]
   ownerChatId(): string | null
   /** 活跃候选(进行中 / 已答复 / 排队),按 chat 给。 */
@@ -81,12 +83,13 @@ const WAIT_REFUSED: Record<string, string> = { quota_reset_too_far: '要一天�
 type Offer = { task: TaskCandidate; to: string; request: string; expiresAt: number }
 /** 管家的只读判定结果(decide 算,mw 执行;路由阶段可以提前算好随 intent.data 带过来)。 */
 export type Decision =
+  | TopicDecision
   | { kind: 'takeover-yes' | 'takeover-no' | 'takeover-bare'; candidates: TaskCandidate[]; offer: Offer }
   | { kind: 'quota-wait'; candidates: TaskCandidate[]; task: TaskCandidate }
   | { kind: 'choice-invalid' | 'choice-expired'; candidates: TaskCandidate[] }
   | { kind: 'ambiguous'; candidates: TaskCandidate[]; options: TaskCandidate[]; text: string }
   | { kind: 'set_focus'; candidates: TaskCandidate[]; taskId: string }
-  | { kind: 'command'; candidates: TaskCandidate[]; picked: TaskCandidate; effectiveText: string; clearChoice: boolean }
+  | { kind: 'command'; candidates: TaskCandidate[]; picked: TaskCandidate; effectiveText: string; clearChoice: boolean; topic?: Proposal }
 const TAKEOVER_TTL_MS = 30 * 60_000
 /** "你说的是哪一件"的作答窗口。真机 2026-09-16:主人 8 分钟后才回「2」,5 分钟窗口已过,那个「2」被当成了补充。 */
 const CHOICE_TTL_MS = 30 * 60_000
@@ -112,10 +115,11 @@ function routedDecision(intent: Intent): Decision | null {
 }
 
 /** 管家中间件 + 同一份状态上的只读探针(路由阶段用;null = 这句不是在说任务)。 */
-export type TaskReferenceMw = Middleware & { probe: (ctx: InboundCtx) => Promise<Intent | null>; clearFocus: (chatId: string) => void }
+export type TaskReferenceMw = Middleware & { beginTurn: (ctx: InboundCtx) => void; probe: (ctx: InboundCtx) => Promise<Intent | null>; clearFocus: (chatId: string) => void }
 
 export function makeMwTaskReference(deps: TaskReferenceMwDeps): TaskReferenceMw {
   const now = deps.now ?? Date.now
+  const topics = deps.topics && makeTopicProgress(deps.topics, now)
   const focus = new Map<string, FocusState>()
   const pending = new Map<string, { options: TaskCandidate[]; text: string; expiresAt: number }>()
   /** 主人从微信点过名的任务:第一次顺手开提醒(每进程每件一次),失败/完成才到得了手机。 */
@@ -180,6 +184,8 @@ export function makeMwTaskReference(deps: TaskReferenceMwDeps): TaskReferenceMw 
     const text = (msg.text ?? '').trim()
     const owner = deps.ownerChatId()
     if (!owner || msg.chatId !== owner || !text || isWechatTaskCommand(text)) return null
+    const topic = topics?.probe(ctx)
+    if (topic) return topic
     // 刚接管出来的新任务在服务列表刷新前也得能被指到。
     const listed = deps.candidates(msg.chatId)
     const candidates = [...listed, ...[...takenOver.values()].filter(c => !listed.some(x => x.id === c.id))]
@@ -231,12 +237,30 @@ export function makeMwTaskReference(deps: TaskReferenceMwDeps): TaskReferenceMw 
   const mw: TaskReferenceMw = async (ctx, next) => {
     const msg = ctx.msg
     const text = (msg.text ?? '').trim()
+    if (ctx.intent === undefined) mw.beginTurn(ctx)
     // 路由阶段已经判过(同一条消息)就直接用 —— 判成别的意图也算判过(放行),便宜模型不问第二遍。
     // 真机 09-17:没有这一句时每条闲聊都要等两次 judge 超时(3s × 2)才进对话。
     const d = ctx.intent === undefined ? await decide(ctx) : routedDecision(ctx.intent)
     if (!d) { await next(); return }
+    const replyToOwner = async (body: string, historyText?: string) => {
+      const sent = await deps.sendMessage(msg.chatId, body,
+        ...(historyText === undefined ? [] : [{ source: 'workbench' as const, historyText }]))
+      if (sent && typeof sent === 'object' && 'error' in sent && sent.error) throw Error('workbench_reply_failed')
+    }
     const identity: WechatMessageIdentity = { accountId: msg.accountId, userId: msg.userId, msgId: msg.msgId, createTimeMs: msg.createTimeMs }
     ctx.consumedBy = 'workbench'
+    if (d.kind === 'topic-status' || d.kind === 'topic-terminal') {
+      if (!topics || msg.chatId !== deps.ownerChatId()) return
+      focus.delete(msg.chatId)
+      pending.delete(msg.chatId)
+      takeover.delete(msg.chatId)
+      waitOffer.delete(msg.chatId)
+      deps.noteChoice?.(msg.chatId, null)
+      const reply = d.kind === 'topic-status' ? d.message : topics.resumeTerminal(ctx, d.action)
+      await replyToOwner(reply)
+      if (d.kind === 'topic-status') topics.published(ctx, d.offer)
+      return
+    }
     if (d.kind === 'quota-wait') {
       takeover.delete(msg.chatId); waitOffer.delete(msg.chatId)
       const r = deps.quotaResume!(d.task.id)
@@ -269,10 +293,11 @@ export function makeMwTaskReference(deps: TaskReferenceMwDeps): TaskReferenceMw 
     // 过期的 takeover 邀请顺手清掉(原逻辑在判定时清,现在判定是只读的,挪到这里)。
     const stale = takeover.get(msg.chatId); if (stale && stale.expiresAt <= now()) takeover.delete(msg.chatId)
 
+    const topicCurrent = () => !d.topic || (msg.chatId === deps.ownerChatId() && topics?.valid(ctx, d.topic))
+    if (!topicCurrent()) { await replyToOwner(topics!.again); return }
     const q = deps.quotaExhausted?.(picked.providerId) ?? null
     if (q) { setFocus(msg.chatId, picked.id); await offerTakeover(msg.chatId, picked, q, effectiveText); return }
     const cmd = command(picked.id, effectiveText)
-    const fresh = setFocus(msg.chatId, picked.id)
     if (!watched.has(picked.id) && deps.watchTask) {
       watched.add(picked.id)
       try { await deps.watchTask(picked.id, msg.accountId) } catch { /* 提醒开不开不挡主要动作 */ }
@@ -283,12 +308,16 @@ export function makeMwTaskReference(deps: TaskReferenceMwDeps): TaskReferenceMw 
         // watchTask 等待期间主人纠正了目标；原句交回共用对话出口，不能继续投旧事。
         ctx.target = msg.answerRoute.target
         msg.answerTarget = Object.freeze({ ...ctx.target, requestId: msg.answerRoute.requestId })
-        msg.text = effectiveText
+        msg.text = d.topic ? text : effectiveText
         ctx.intent = { kind: 'chat' }
         ctx.consumedBy = undefined
         await next()
         return
       }
+    }
+    if (!topicCurrent()) { await replyToOwner(topics!.again); return }
+    const fresh = setFocus(msg.chatId, picked.id)
+    if (msg.answerRoute) {
       // 旧工作台口没有独立的执行者接收确认，保守记「已提交」，不冒充送达。
       msg.answerRoute.state = 'submitted'
     }
@@ -298,13 +327,13 @@ export function makeMwTaskReference(deps: TaskReferenceMwDeps): TaskReferenceMw 
     const lines = [header(picked), typeof reply === 'string' ? reply : '任务控制仅对已绑定的主人开放。']
     if (fresh) lines.push('（接下来默认说这件，20 分钟内。）')
     deps.log('WORKBENCH', `task reference task=${picked.id} action=${cmd.startsWith(`任务 ${picked.id} 补充 `) ? 'supplement' : 'control'}`)
-    const sent = await deps.sendMessage(msg.chatId, card?.text ?? lines.join('\n'),
-      ...(card ? [{ source: 'workbench' as const, historyText: card.historyText }] : []))
-    if (sent && typeof sent === 'object' && 'error' in sent && (sent as { error?: unknown }).error) throw Error('workbench_reply_failed')
+    await replyToOwner(card?.text ?? lines.join('\n'), card?.historyText)
   }
   // choice-invalid 是唯一"判定说是、执行却放行"的分支(数字越界):路由阶段算作 chat,但判定照带,本体好把待选清掉。
+  mw.beginTurn = ctx => { if (ctx.msg.chatId === deps.ownerChatId()) topics?.beginTurn(ctx) }
   mw.probe = async ctx => { const d = await decide(ctx); return d ? { kind: d.kind === 'choice-invalid' ? 'chat' : 'task-reference', data: d } : null }
   mw.clearFocus = chatId => {
+    if (chatId === deps.ownerChatId()) topics?.clear()
     focus.delete(chatId); pending.delete(chatId); takeover.delete(chatId); waitOffer.delete(chatId)
     deps.noteChoice?.(chatId, null)
   }

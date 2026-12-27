@@ -25,8 +25,8 @@ export function PlacesStrip({ places, stale, selected, onSelect, onOpen, onAnswe
     {stale ? <Txt role="small" tone="inkSoft" style={{ paddingHorizontal: space.l, paddingTop: space.s }}>{zh ? '家里的电脑暂时连不上,下面是上一次的样子' : "Can't reach your computer — showing the last update"}</Txt> : null}
     <ScrollView style={{ maxHeight: 4 * 48 }} nestedScrollEnabled>
       {places.map((p, i) => {
-        const isOn = p.key === selected, waiting = !!p.waiting && !stale, strong = waiting || p.unseen
-        const href = placeHref(p), line = placeLine(p, lang)
+        const isOn = p.key === selected, waiting = !!p.waiting && !stale, strong = waiting || p.unseen || !!p.progress?.blocked
+        const href = stale ? null : placeHref(p), line = placeLine(p, lang)
         const q = !stale && onAnswer ? p.question : undefined
         return <View key={p.key} style={{ borderTopWidth: i ? 1 : 0, borderTopColor: c.hair, backgroundColor: isOn ? c.paper : 'transparent' }}>
          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -36,7 +36,7 @@ export function PlacesStrip({ places, stale, selected, onSelect, onOpen, onAnswe
             style={{ flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: space.m, paddingLeft: space.l }}>
             <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: waiting ? c.accent : 'transparent' }} />
             <Txt role="item" numberOfLines={1} style={{ maxWidth: '35%' }}>{p.name}</Txt>
-            <Txt role="small" tone={strong || p.moving ? 'ink' : 'inkSoft'} numberOfLines={1} content="user" style={{ flex: 1 }}>{line}</Txt>
+            <Txt role="small" tone={strong || p.moving ? 'ink' : 'inkSoft'} numberOfLines={p.progress ? 2 : 1} content="user" style={{ flex: 1 }}>{line}</Txt>
             <Txt role="caption" tone="inkSoft">{placeTime(p, now, lang)}</Txt>
           </Pressable>
           {href ? <Pressable testID={`place-open-${i}`} accessibilityRole="button" accessibilityLabel={zh ? `打开 ${p.name} 那一件` : `Open ${p.name}`} onPress={() => onOpen(href, p)}

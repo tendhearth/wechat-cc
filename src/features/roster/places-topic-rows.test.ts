@@ -78,3 +78,57 @@ describe('没有文件夹的话题上正面', () => {
     expect(new Set(positions).size).toBe(positions.length)
   })
 })
+
+it('对话读真实话题：列出仍有效的决定和待办，不暴露私人、已撤销或另一个人的内容，不写已读', async () => {
+  const { makeThreadsStore } = await import('../../lib/threads-store')
+  const { makeProjectTopicResolver } = await import('../terminal/project-memory')
+  const db = openTestDb(), store = makePlacesStore(db), threads = makeThreadsStore(db), folderTopics = makeFolderTopics(db)
+  const rows = [m('check', '/w/login')]
+  const reader = makePlacesReader({
+    roster: { matters: { list: () => rows }, terminals: () => [], seen: () => null, now: () => NOW },
+    store, folderTopics, root: p => p ?? null, repoOf: () => null,
+    mapTopics: { db, owner: () => 'owner', makeResolver: (d, o, topics, roots) => makeProjectTopicResolver(d, o, topics, undefined, roots) },
+  })
+  for (const [chatId, title, priv] of [['owner', '登录', false], ['owner', '私事', true], ['other', '另一个人', false]] as const) {
+    const threadId = await threads.create({ chatId, title, summary: '', facets: [], tags: [], private: priv, episodes: [] })
+    folderTopics.link({ root: '/w/login', topicId: threadId, title, private: false, how: 'owner', at: 1 })
+    await threads.addEntry({ threadId, kind: 'decision', line: '先支持手机号', source: 'chat', ts: '2026-12-20T10:00:00Z' })
+    await threads.addEntry({ threadId, kind: 'commitment', line: '补测弱网', source: 'chat' })
+    const old = await threads.addEntry({ threadId, kind: 'decision', line: '已经撤下的决定', source: 'chat' })
+    await threads.updateEntry(old, { status: 'superseded' })
+    const matches = reader.forConversation!(title)
+    if (!priv && chatId === 'owner') {
+      expect(matches).toMatchObject([{ place: { name: '登录', progress: { target: { id: 'check' } } }, decision: '先支持手机号', commitment: '补测弱网' }])
+      expect(JSON.stringify(matches)).not.toContain('已经撤下')
+    } else expect(matches).toEqual([])
+  }
+  expect(store.list()).toEqual([])
+})
+
+it('无文件夹话题重读有效来源，不能把过时的一句话转发给对话', async () => {
+  const { makeThreadsStore } = await import('../../lib/threads-store')
+  const { makeProjectTopicResolver } = await import('../terminal/project-memory')
+  const db = openTestDb(), threads = makeThreadsStore(db)
+  const threadId = await threads.create({ chatId: 'owner', title: COMPANY.title, summary: '', facets: [], tags: [], private: false, episodes: [] })
+  const reader = makePlacesReader({
+    roster: { matters: { list: () => [] }, terminals: () => [], seen: () => null, now: () => NOW },
+    store: makePlacesStore(db), folderTopics: makeFolderTopics(db), root: p => p ?? null, repoOf: () => null,
+    folderless: () => [{ ...COMPANY, id: threadId, line: '过时的一句话' }],
+    mapTopics: { db, owner: () => 'owner', makeResolver: (d, o, topics, roots) => makeProjectTopicResolver(d, o, topics, undefined, roots) },
+  })
+  const entry = await threads.addEntry({ threadId, kind: 'decision', line: '按季度整理', source: 'chat' })
+  expect(reader.forConversation!(COMPANY.title)[0]?.place.line).toBe('按季度整理')
+  for (const scope of ['operator', 'device'] as const) {
+    const p = reader.read(scope).places[0]!
+    expect(p).toMatchObject({ opensTopic: threadId, line: '按季度整理',
+      progress: { state: 'decision', target: { kind: 'topic', id: threadId }, blocked: 0 } })
+    expect(p.progress?.next).toContain('决定')
+  }
+  await threads.updateEntry(entry, { status: 'superseded' })
+  expect(reader.forConversation!(COMPANY.title)[0]?.place.line).toBeNull()
+  expect(reader.read('device').places[0]!.line).toBeNull()
+  const todo = await threads.addEntry({ threadId, kind: 'commitment', line: '准备汇总表', source: 'chat' })
+  expect(reader.read('device').places[0]).toMatchObject({ line: '准备汇总表', progress: { state: 'commitment' } })
+  await threads.updateEntry(todo, { status: 'done' })
+  expect(reader.read('device').places[0]!.progress).toBeUndefined()
+})
