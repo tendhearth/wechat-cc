@@ -22,7 +22,7 @@
 import { escapeHtml, showToast } from "../view.js"
 import { executorName } from "./executor-names.js"
 import { renderWorkbenchMarkdown, renderWorkbenchUserText, captureUserSources, restoreUserSources } from "./workbench-markdown.js"
-import { formatRelativeTimeShort } from "./observations.js"
+import { formatRelativeTimeShort } from "./relative-time.js"
 import { icon } from "./icons.js"
 import { showPageError } from "./page-status.js"
 import { V1, v1 } from "../daemon-client.js"

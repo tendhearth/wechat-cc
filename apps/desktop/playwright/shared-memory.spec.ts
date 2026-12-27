@@ -84,7 +84,7 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: join(out, `shared-memory-${name}.png`) })
 }
 
-test('记忆页:分两栏、查找、改成对的、忘掉、撤销、恢复,再回原来的页面', async ({ page, shim, shimUrl }) => {
+test('记忆页:分两栏、查找、改成对的、忘掉、撤销、恢复、更新画像', async ({ page, shim, shimUrl }) => {
   const errors: string[] = []
   page.on('pageerror', e => errors.push(String(e)))
   page.on('console', m => { if (m.type() === 'error' && /Content Security Policy|shared memory page failed/.test(m.text())) errors.push(m.text()) })
@@ -93,9 +93,7 @@ test('记忆页:分两栏、查找、改成对的、忘掉、撤销、恢复,再
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(shimUrl)
   await clickNav(page, 'memory')
-  // 缺省就是新的
   await expect(page.getByTestId('memory-item-aa01')).toBeVisible()
-  await expect(page.locator('#memory-facts')).toBeHidden()
   await shot(page, 'new')
 
   await page.getByTestId('memory-item-aa01').click()
@@ -145,7 +143,7 @@ test('记忆页:分两栏、查找、改成对的、忘掉、撤销、恢复,再
   await expect(page.getByTestId('memory-restore-note')).toContainText('已经放回')
   await page.getByTestId('memory-portrait-toggle').click()
   await expect(page.getByTestId('memory-portrait-words')).toContainText('先说结论的人。')
-  await page.getByTestId('memory-more-tools').scrollIntoViewIfNeeded()
+  await page.getByTestId('memory-portrait-update').scrollIntoViewIfNeeded()
   await shot(page, 'folds')
   // 更新在后台跑:说一声在更新,好了自己换上新的
   await page.getByTestId('memory-portrait-update').click()
@@ -153,16 +151,6 @@ test('记忆页:分两栏、查找、改成对的、忘掉、撤销、恢复,再
   await expect(page.getByTestId('memory-portrait-words')).toContainText('也愿意等一等', { timeout: 10_000 })
   await expect(page.getByTestId('memory-portrait-state')).toHaveCount(0)
 
-  await page.getByTestId('memory-old-page').click()
-  await expect(page.locator('#memory-facts')).toBeVisible()
-  await expect(page.locator('#memory-shared')).toBeHidden()
-  await shot(page, 'old')
-  // 选了原来的页面就记住;重开还是它,也能再回来
-  await page.reload()
-  await clickNav(page, 'memory')
-  await expect(page.locator('#memory-facts')).toBeVisible()
-  await page.locator('#memory-try-new').click()
-  await expect(page.getByTestId('memory-item-aa01')).toBeVisible()
   expect(errors).toEqual([])
 })
 

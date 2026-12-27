@@ -25,7 +25,6 @@ function source() {
     watchTopics: vi.fn(() => () => {}),
     openMatter: vi.fn(), locateMessage: vi.fn(),
     codeOf: e => String(e.message),
-    openOldPage: vi.fn(),
   }
 }
 const settle = () => new Promise(resolve => setTimeout(resolve, 30))
@@ -71,15 +70,13 @@ describe.skipIf(process.platform === 'win32')('打好的记忆页', () => {
     await ui.click('memory-undo')
     expect(src.restore).toHaveBeenCalledWith('c:~1', { undo: true })
   })
-  it('读不到时说清楚是哪台没连上,能再读一次,也能回原来的页面', async () => {
+  it('读不到时说清楚是哪台没连上,能再读一次', async () => {
     const src = source()
     src.memory.mockRejectedValueOnce(new Error('home_disconnected'))
     const ui = await mount(src)
     expect(ui.byId('memory-state').textContent).toBe('家里的电脑没连上，暂时读不到。')
     await ui.click('memory-retry')
     expect(ui.byId('memory-facts').textContent).toContain('回复喜欢直接')
-    await ui.click('memory-old-page')
-    expect(src.openOldPage).toHaveBeenCalledTimes(1)
   })
   it('话题:找、点开、看当时的对话、回到那句话、改名', async () => {
     const src = source(), ui = await mount(src)

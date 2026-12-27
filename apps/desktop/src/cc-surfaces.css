@@ -67,7 +67,6 @@
 .cc-page-status button:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 3px; }
 .fd-sec-head h2 { display: inline-flex; align-items: center; gap: 8px; }
 .fd-sec-head .ic svg, .wechat-voice-stub svg, .jsonl-turn > svg { width: 19px; height: 19px; vertical-align: middle; }
-.cc-portrait-placeholder svg { width: 32px; height: 32px; color: var(--cc-muted); }
 
 /* Deep-link dialogs use the same paper and controls as the main pages. */
 .a2a-modal, .privacy-card, #phone-settings-modal .qr-card {

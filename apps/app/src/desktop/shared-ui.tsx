@@ -31,7 +31,6 @@ export type DesktopMemorySource = {
   locateMessage(id: string): void
   /** 失败时后台给的那个码(home_disconnected、not_found……)。 */
   codeOf(error: unknown): string
-  openOldPage(): void
 }
 
 function boxIn(el: HTMLElement, css: string) {
@@ -77,7 +76,7 @@ export function mountMemory(el: HTMLElement, source: DesktopMemorySource, lang: 
   const page = (openTopic: OpenTopic | null) => (
     <LangOverrideCtx.Provider value={lang}>
       <BackendCtx.Provider value={context}>
-        <MemoryPage portrait={portrait} updatePortrait={updatePortrait} onOldPage={source.openOldPage} openMatter={source.openMatter} locateMessage={source.locateMessage} openTopic={openTopic} />
+        <MemoryPage portrait={portrait} updatePortrait={updatePortrait} openMatter={source.openMatter} locateMessage={source.locateMessage} openTopic={openTopic} />
       </BackendCtx.Provider>
     </LangOverrideCtx.Provider>
   )

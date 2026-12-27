@@ -2,23 +2,17 @@
 // @repo-guard — B3 hierarchy and the generated appearance contract are observable source inputs.
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { decisionRow } from './modules/decisions.js'
 import { makeHooksAction } from './modules/terminal-hooks.js'
 const html = readFileSync('apps/desktop/src/index.html', 'utf8')
 const css = readFileSync('apps/desktop/src/styles/settings-memory.css', 'utf8')
 const tokens = readFileSync('apps/desktop/src/tokens.css', 'utf8')
 
 describe('B3 setting and memory contract', () => {
-  it('reads facts, withdrawals, inference, then raw management without losing protected controls', () => {
+  it('记忆只有一页,画面从共用的那份来;设置四个区', () => {
     const template = document.createElement('template')
     template.innerHTML = html
     const doc = template.content
-    const root = doc.querySelector('#memory-profile-overview')!
-    expect(doc.querySelector('#memory-retractions-toggle')!.closest('.memory-sources-panel')).toBeNull()
-    for (const id of ['memory-facts-edit', 'memory-retractions-toggle', 'memory-profile-content', 'memory-sources-toggle', 'memory-save-btn', 'memory-cancel-btn']) expect(root.querySelector(`#${id}`)).not.toBeNull()
-    expect([...root.children].map(node => node.id || node.className)).toEqual(['memory-facts', 'memory-fold', 'memory-profile-disclosure', 'memory-sources-toggle', 'memory-sources-panel'])
-    expect(root.textContent).toContain('最近的决定')
-    expect(root.textContent).not.toContain('Claude 的最近决策')
+    expect([...doc.querySelector('.dash-pane[data-pane="memory"]')!.children].map(node => node.id)).toEqual(['memory-shared'])
     const drawer = doc.querySelector('#settings-drawer')!
     // 2026-12-21 设置重排:左边四个区,右边一区一屏(项目管理去掉)。
     expect([...drawer.querySelectorAll('.drawer-body > .settings-zone')].map(node => node.id))
@@ -30,27 +24,23 @@ describe('B3 setting and memory contract', () => {
     expect(confirm.textContent).toContain('停止这台电脑上的 CC')
     expect([...confirm.querySelectorAll('button')].map(node => node.textContent)).toEqual(['取消', '断开连接'])
   })
-  it('uses one summary structure for every disclosure in the three B3 surfaces', () => {
+  it('uses one summary structure for every disclosure in settings and connections', () => {
     const template = document.createElement('template')
     template.innerHTML = html
-    const scopes = ['#settings-drawer', '[data-pane="memory"]', '.now-connections']
+    const scopes = ['#settings-drawer', '.now-connections']
     const controls = scopes.flatMap(scope => [...template.content.querySelectorAll(`${scope} summary, ${scope} button[aria-expanded]:not([aria-haspopup="menu"], #settings-brain)`)])
-    // Dynamic memory summaries are part of the same contract, including nested raw files and source evidence.
-    for (const file of ['memory.js', 'memory-evidence.js', 'dashboard.js']) {
+    for (const file of ['dashboard.js']) {
       const source = readFileSync(`apps/desktop/src/modules/${file}`, 'utf8')
-      for (const match of source.matchAll(/<summary[^>]*>[\s\S]*?<\/summary>|<button[^>]*id="memory-summary-toggle"[^>]*>[\s\S]*?<\/button>/g)) {
+      for (const match of source.matchAll(/<summary[^>]*>[\s\S]*?<\/summary>/g)) {
         const fragment = document.createElement('template')
         fragment.innerHTML = match[0]
         controls.push(fragment.content.firstElementChild!)
       }
     }
-    const decision = document.createElement('template')
-    decision.innerHTML = decisionRow({ kind: 'milestone', ts: new Date().toISOString(), reasoning: '理由' })
-    controls.push(decision.content.firstElementChild!)
     const action = makeHooksAction({ call: vi.fn(), rerender: () => {}, onDone: () => {} })
     action.node('接上').querySelector('button')!.click()
     controls.push(action.node('接上').querySelector('summary')!)
-    expect(controls.length).toBeGreaterThanOrEqual(17)
+    expect(controls.length).toBeGreaterThanOrEqual(11)
     for (const control of controls) {
       expect(control.classList.contains('b3-disclosure'), control.outerHTML).toBe(true)
       expect([...control.children].map(child => child.className)).toEqual(['b3-disclosure-label', 'b3-disclosure-chevron'])
@@ -78,7 +68,6 @@ describe('B3 setting and memory contract', () => {
   it('keeps headings simple and the controls with their settings groups', () => {
     const template = document.createElement('template')
     template.innerHTML = html
-    expect(template.content.querySelector('.memory-facts-head p')).toBeNull()
     const group = (id: string) => template.content.getElementById(id)!
     expect(group('settings-people').querySelector('#accounts-current + #accounts-subhead + #accounts-body')).not.toBeNull()
     expect(group('settings-ai').querySelectorAll('.drawer-row .provider-switch')).toHaveLength(3)
@@ -90,6 +79,6 @@ describe('B3 setting and memory contract', () => {
     const variables = [...css.matchAll(/var\((--th-[\w-]+)\)/g)].map(match => match[1]!)
     for (const variable of variables) expect(tokens, variable).toContain(`${variable}:`)
     expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i)
-    for (const family of ['matter-row-min-height', 'button-radius', 'text-field-search-radius', 'text-field-chat-radius']) expect(css).toContain(`var(--th-${family})`)
+    for (const family of ['matter-row-min-height', 'button-radius', 'text-field-chat-radius']) expect(css).toContain(`var(--th-${family})`)
   })
 })

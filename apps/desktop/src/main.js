@@ -46,12 +46,10 @@ import { refreshQr, stopQr } from "./modules/qr.js"
 import { mountPhoneConnect, mountOnboardPhone } from "./modules/phone-connect.js"
 import { mountOnboardTerminal } from "./modules/terminal-hooks.js"
 import { mountOnboardPermissions } from "./modules/onboard-permissions.js"
-import { toggleDecisionDisclosure } from "./modules/decisions.js"
 import { serviceAction, forceKillDaemon } from "./modules/service.js"
 import { renderDashboard, renderRestartButton, setPending, setLastProbe, restartDaemon, stopDaemon, handleAccountRowClick, toggleProviderMenu, toggleUserProviderMenu, closeProviderMenu, checkIncidentsOnPoll, checkFsAccessOnPoll, checkGuardOnPoll, checkBrainHealthOnPoll, loadBrainHealth, runTroubleshoot, runBrainDial, closeTroubleshoot, renderNoBrain, openBrainSetup, saveBrainKey } from "./modules/dashboard.js"
 import { executorName, haveExecutorNames, loadExecutorNames } from "./modules/executor-names.js"
 import { renderConversations } from "./modules/conversations.js"
-import { loadMemoryPane, wireMemoryButtons, loadMemoryTopZone, loadMemoryDecisions, archiveObservation, synthesizeMemory, generateMemoryProfile, loadProjectMemory, loadMemoryRetractions, restoreMemoryRetraction, isMemoryEmbryoEnabled, setMemoryEmbryoEnabled, renderMemoryProfileOverview, jumpToMemorySource } from "./modules/memory.js"
 import { rerenderLogs, loadLogsPane, startLogsAutoRefresh, stopLogsAutoRefresh } from "./modules/logs.js"
 import { initDialoguePage, stopDialogueAutoRefresh } from "./modules/dialogue-page.js"
 import { initTodosPage, deactivateTodosPage } from "./modules/todos.js"
@@ -62,7 +60,6 @@ import { wireDeskDisclosure } from './modules/desk-disclosure.js'
 import { hideDeskWakeFailures, wireDeskWake } from './modules/desk-wake.js'
 import { mountConversationTools } from './modules/conversation-tools.js'
 import { mountHistoryDialog } from './modules/workbench-history.js'
-import { mountMemoryTopics } from './modules/conversation-topics.js'
 import { updateConversationMatters, updateConversationAttention } from './modules/conversation-matters.js'
 import { mountNowHero } from "./modules/now-hero.js"
 import { mountModelSetting } from "./modules/model-setting.js"
@@ -114,9 +111,7 @@ const state = {
   updateProbed: false,
   connectionIntent: /** @type {"disconnected" | null} */ (null),
 }
-/** @type {ReturnType<typeof mountMemoryTopics>|null} */
-let memoryTopics=null
-/** 新的记忆页(和手机同一套画面);第一次打开「记忆」时建。 @type {ReturnType<typeof createSharedMemory>|null} */
+/** 记忆页(和手机同一套画面);第一次打开「记忆」时建。 @type {ReturnType<typeof createSharedMemory>|null} */
 let sharedMemory=null
 /** @type {ReturnType<typeof createRosterDock>|null} */
 let rosterDock=null
@@ -997,29 +992,12 @@ function reflectWorkbenchSearchRole() {
   else layer.setAttribute('aria-modal', 'true')
 }
 
-/** 原来的记忆页自己那几条读取。 */
-function loadOldMemoryPane() {
-  loadMemoryPane(deps).catch(err => {
-    console.error("memory load failed", err)
-    const mr = document.getElementById("memory-rendered")
-    // 错误信息可能带 CLI 的 stderr(文件名、联系人名):按纯文本放,不进 innerHTML
-    if (mr) {
-      const p = document.createElement("p")
-      p.className = "empty-state"
-      p.textContent = `加载失败：${formatInvokeError(err)}`
-      mr.replaceChildren(p)
-    }
-  })
-  loadMemoryTopZone(deps).catch(err => console.error("memory top zone failed", err))
-}
-
-/** 主人选了新的记忆页 ⇒ 打开它、回 true(原来那页这次不用读)。 */
-function openSharedMemory() {
+function openMemory() {
   const pane = /** @type {HTMLElement|null} */ (document.querySelector('.dash-main > .dash-pane[data-pane="memory"]'))
-  if (!pane) return false
-  sharedMemory ??= createSharedMemory({ pane, call: invokeWorkbenchApi, loadOld: loadOldMemoryPane,
-    openMatter: id => deps.onOpenMatter(id), locateMessage: id => { navigateDeskPane('overview'); return locateConversationMessage(id) }, openOldTopic: id => memoryTopics?.open(id) })
-  return sharedMemory.open()
+  if (!pane) return
+  sharedMemory ??= createSharedMemory({ pane, call: invokeWorkbenchApi,
+    openMatter: id => deps.onOpenMatter(id), locateMessage: id => { navigateDeskPane('overview'); return locateConversationMessage(id) } })
+  void sharedMemory.open()
 }
 
 /** @param {string} name @param {string} [notebookDay] */
@@ -1049,7 +1027,7 @@ function switchPane(name, notebookDay) {
   const search = document.getElementById('topbar-search')
   if (name === 'workbench') search?.setAttribute('aria-current', 'page')
   else search?.removeAttribute('aria-current')
-  if (focusConversation) {memoryTopics?.close();name = "overview"}
+  if (focusConversation) name = "overview"
   // 连接浮层只在原地看一眼:任何一次导航都把它收起。
   document.querySelector(".cc-home-details")?.removeAttribute("open")
   const currentPane = /** @type {HTMLElement|null} */ (document.querySelector('.dash-pane[data-pane]:not([hidden])'))
@@ -1103,7 +1081,7 @@ function switchPane(name, notebookDay) {
   } else {
     stopLogsAutoRefresh()
   }
-  if (name === "memory" && !openSharedMemory()) loadOldMemoryPane()
+  if (name === "memory") openMemory()
   if (name === "recollections") void loadLifeCategory(lifeCategory)
   else lifeArchive?.cancel()
   if (name === "atelier") void loadAtelierGallery({ invokeApi })
@@ -1118,7 +1096,7 @@ function switchPane(name, notebookDay) {
     reflectWorkbenchSearchRole()
     initWorkbenchPage(deps, {focusSearch: searchRequested && !preserveNavigationFocus})
     const back=document.getElementById('workbench-home')
-    if(back){back.textContent=document.querySelector('.conversation-topic-panel:not([hidden])')?'‹ 返回话题':'‹ 返回对话';if(!preserveNavigationFocus && !(searchRequested))back.focus()}
+    if(back && !preserveNavigationFocus && !searchRequested)back.focus()
   } else if(!rosterDock?.current()) {
     stopWorkbenchPolling()
   }
@@ -1134,7 +1112,6 @@ function switchPane(name, notebookDay) {
     initConversePage(deps, { focus: focusConversation && !preserveNavigationFocus })
     restoreDeskConversation?.()
     restoreDeskConversation = undefined
-    if(!focusConversation && !preserveNavigationFocus) /** @type {HTMLElement|null} */(document.querySelector('.conversation-topic-panel:not([hidden])'))?.focus()
   }
   if (name === "a2a-agents") {
     activateHuntBag()
@@ -1450,20 +1427,10 @@ function wireEvents() {
           await invoke("wechat_cli_json", { args: ["guard", on ? "enable" : "disable", "--json"] })
           refreshGuardStatus()
         } catch (err) { console.error("guard toggle failed:", err); return false }
-      } else if (id === "memory-embryo-toggle") {
-        setMemoryEmbryoEnabled(on)
-        renderMemoryProfileOverview(deps)
       }
       return true
     },
   })
-
-  const embryoToggle = document.getElementById("memory-embryo-toggle")
-  if (embryoToggle) {
-    const on = isMemoryEmbryoEnabled()
-    embryoToggle.classList.toggle("on", on)
-    embryoToggle.setAttribute("aria-pressed", on ? "true" : "false")
-  }
 
   document.getElementById("settings-open")?.addEventListener("click", () => {
     openSettingsDrawer()
@@ -1517,219 +1484,6 @@ function wireEvents() {
     }
   })
   document.getElementById("dash-rebind")?.addEventListener("click", () => deps.routeToWizardBind())
-  document.getElementById("memory-refresh")?.addEventListener("click", (e) =>
-    withRefreshFeedback(/** @type {HTMLButtonElement} */ (e.currentTarget), async () => {
-      await loadMemoryPane(deps)
-      await loadMemoryTopZone(deps)
-    }),
-  )
-  // "更新项目地图" — regenerate the overview / project map (_overview.md) from local
-  // Claude memory. Renamed from "重新整理" (2026-10-01) so it no longer reads like
-  // WeChat「整理记忆」, which curates memory.md — different thing. This
-  // is a slow LLM call (not a reload), so it gets its own progress labels
-  // rather than withRefreshFeedback's "已刷新".
-  document.getElementById("memory-synthesize-btn")?.addEventListener("click", async (e) => {
-    const btn = /** @type {HTMLButtonElement} */ (e.currentTarget)
-    const labelNode = Array.from(btn.childNodes).find(
-      n => n.nodeType === Node.TEXT_NODE && n.textContent !== null && n.textContent.trim().length > 0,
-    )
-    const original = labelNode ? labelNode.textContent : null
-    btn.disabled = true
-    if (labelNode) labelNode.textContent = " 更新中…"
-    let ok = false
-    try {
-      const res = await synthesizeMemory(deps)
-      ok = !!(res && res.written)
-    } catch (err) {
-      console.error("memory synthesize failed", err)
-    } finally {
-      if (labelNode) labelNode.textContent = ok ? " 已更新 ✓" : " 更新失败"
-      setTimeout(() => {
-        if (labelNode && original !== null) labelNode.textContent = original
-        btn.disabled = false
-      }, 1600)
-    }
-  })
-  const runProfileGenerateButton = async (/** @type {HTMLButtonElement} */ btn) => {
-    const labelNode = Array.from(btn.childNodes).find(
-      n => n.nodeType === Node.TEXT_NODE && n.textContent !== null && n.textContent.trim().length > 0,
-    )
-    const original = labelNode ? labelNode.textContent : null
-    btn.disabled = true
-    if (labelNode) labelNode.textContent = " 检查中…"
-    let ok = false
-    let skippedReason = ""
-    try {
-      const res = await generateMemoryProfile(deps)
-      if (res && "skipped" in res && res.skipped) {
-        skippedReason = res.reason || "无需更新"
-      } else {
-        ok = !!(res && res.ok && "written" in res && res.written)
-      }
-    } catch (err) {
-      console.error("memory profile generate failed", err)
-    } finally {
-      if (labelNode) labelNode.textContent = skippedReason || (ok ? " 已更新 ✓" : " 生成失败")
-      setTimeout(() => {
-        if (labelNode && original !== null) labelNode.textContent = original
-        btn.disabled = false
-      }, 1600)
-    }
-  }
-  document.getElementById("memory-profile-generate-btn")?.addEventListener("click", async (e) => {
-    await runProfileGenerateButton(/** @type {HTMLButtonElement} */ (e.currentTarget))
-  })
-  document.getElementById("memory-profile-content")?.addEventListener("click", async (e) => {
-    const btn = /** @type {HTMLButtonElement | null} */ (e.target instanceof HTMLElement ? e.target.closest("#memory-profile-generate-quick") : null)
-    if (!btn) return
-    await runProfileGenerateButton(btn)
-  })
-  wireMemoryButtons(deps)
-
-  document.getElementById("memory-sources-toggle")?.addEventListener("click", () => {
-    const toggle = document.getElementById("memory-sources-toggle")
-    const panel = document.getElementById("memory-sources-panel")
-    if (!toggle || !panel) return
-    const wasOpen = toggle.getAttribute("aria-expanded") === "true"
-    toggle.setAttribute("aria-expanded", wasOpen ? "false" : "true")
-    panel.hidden = wasOpen
-  })
-
-  for (const id of ["memory-observations", "memory-archive"]) {
-    document.getElementById(`${id}-toggle`)?.addEventListener("click", () => {
-      const toggle = document.getElementById(`${id}-toggle`)
-      const body = document.getElementById(`${id}-body`)
-      if (!toggle || !body) return
-      const wasOpen = toggle.getAttribute("aria-expanded") === "true"
-      toggle.setAttribute("aria-expanded", wasOpen ? "false" : "true")
-      body.hidden = wasOpen
-    })
-  }
-
-  // 收回的话(架构终态 G6):展开时读;点「恢复」经 daemon 放回去
-  document.getElementById("memory-retractions-toggle")?.addEventListener("click", () => {
-    const toggle = document.getElementById("memory-retractions-toggle")
-    const body = document.getElementById("memory-retractions-body")
-    if (!toggle || !body) return
-    const wasOpen = toggle.getAttribute("aria-expanded") === "true"
-    toggle.setAttribute("aria-expanded", wasOpen ? "false" : "true")
-    body.hidden = wasOpen
-    if (!wasOpen) loadMemoryRetractions(deps).catch(err => console.error("retractions load failed", err))
-  })
-  document.getElementById("memory-retractions")?.addEventListener("click", (e) => {
-    const btn = /** @type {HTMLElement | null} */ (e.target instanceof HTMLElement ? e.target.closest("[data-action='restore-retraction']") : null)
-    const key = btn?.getAttribute("data-key")
-    if (key) restoreMemoryRetraction(deps, key).catch(err => console.error("restore failed", err))
-  })
-
-  // Local-project-memory fold: lazy-load on first expand (it's a CLI read of
-  // ~/.claude/projects, not needed until the user looks).
-  let projectMemoryLoaded = false
-  document.getElementById("memory-projects-toggle")?.addEventListener("click", () => {
-    const toggle = document.getElementById("memory-projects-toggle")
-    const body = document.getElementById("memory-projects-body")
-    if (!toggle || !body) return
-    const wasOpen = toggle.getAttribute("aria-expanded") === "true"
-    toggle.setAttribute("aria-expanded", wasOpen ? "false" : "true")
-    body.hidden = wasOpen
-    if (!wasOpen && !projectMemoryLoaded) {
-      projectMemoryLoaded = true
-      loadProjectMemory(deps).catch(err => console.error("project memory load failed", err))
-    }
-  })
-
-  // Memory top zone — handle archive button clicks via delegation
-  document.getElementById("memory-observations")?.addEventListener("click", async (e) => {
-    const archiveBtn = /** @type {HTMLElement | null} */ (e.target instanceof HTMLElement ? e.target.closest("[data-action='archive-observation']") : null)
-    if (archiveBtn) {
-      e.stopPropagation()
-      await archiveObservation(deps, archiveBtn.dataset.id || "")
-    }
-  })
-  document.getElementById("memory-profile-content")?.addEventListener("click", (e) => {
-    const closeEmbryo = /** @type {HTMLElement | null} */ (e.target instanceof HTMLElement ? e.target.closest("[data-action='close-memory-embryo']") : null)
-    if (closeEmbryo) {
-      e.stopPropagation()
-      const panel = document.getElementById("memory-embryo-panel")
-      const toggle = document.querySelector("[data-action='toggle-memory-embryo']")
-      if (panel) panel.hidden = true
-      if (toggle instanceof HTMLElement) toggle.setAttribute("aria-expanded", "false")
-      return
-    }
-    const source = /** @type {HTMLElement | null} */ (e.target instanceof HTMLElement ? e.target.closest("[data-action='jump-memory-source']") : null)
-    if (source) {
-      e.stopPropagation()
-      jumpToMemorySource(deps, {
-        kind: /** @type {any} */ (source.dataset.sourceKind || "observation"),
-        text: source.querySelector(".embryo-source-text")?.textContent || "",
-        ts: "",
-        label: source.querySelector(".embryo-source-kind")?.textContent || "",
-        obsId: source.dataset.sourceId || undefined,
-        userId: source.dataset.sourceUser || undefined,
-        path: source.dataset.sourcePath || undefined,
-      })
-      return
-    }
-    const openAll = /** @type {HTMLElement | null} */ (e.target instanceof HTMLElement ? e.target.closest("[data-action='open-memory-observations']") : null)
-    if (openAll) {
-      e.stopPropagation()
-      const sourcesToggle = document.getElementById("memory-sources-toggle")
-      const sourcesPanel = document.getElementById("memory-sources-panel")
-      const obsToggle = document.getElementById("memory-observations-toggle")
-      const obsBody = document.getElementById("memory-observations-body")
-      if (sourcesToggle && sourcesPanel) {
-        sourcesToggle.setAttribute("aria-expanded", "true")
-        sourcesPanel.hidden = false
-      }
-      if (obsToggle && obsBody) {
-        obsToggle.setAttribute("aria-expanded", "true")
-        obsBody.hidden = false
-      }
-      document.getElementById("memory-top-zone")?.scrollIntoView?.({ behavior: "smooth", block: "nearest" })
-      return
-    }
-    const toggle = /** @type {HTMLElement | null} */ (e.target instanceof HTMLElement ? e.target.closest("[data-action='toggle-memory-embryo']") : null)
-    if (!toggle) return
-    const panel = document.getElementById("memory-embryo-panel")
-    if (!panel) return
-    const host = toggle.closest(".memory-profile-companion")
-    if (host instanceof HTMLElement) {
-      const rect = host.getBoundingClientRect()
-      const board = document.getElementById("memory-artboard")
-      const boardScale = board instanceof HTMLElement
-        ? Number.parseFloat(getComputedStyle(board).getPropertyValue("--memory-artboard-scale")) || 1
-        : 1
-      const panelWidth = Number.parseFloat(getComputedStyle(panel).width) || 500
-      const hostWidth = rect.width / boardScale
-      const xRaw = (e.clientX - rect.left) / boardScale
-      const yRaw = (e.clientY - rect.top) / boardScale
-      const x = Math.min(Math.max(xRaw, panelWidth / 2), Math.max(panelWidth / 2, hostWidth - panelWidth / 2))
-      panel.style.setProperty("--memory-embryo-panel-x", `${x}px`)
-      panel.style.setProperty("--memory-embryo-panel-y", `${yRaw}px`)
-    }
-    toggle.setAttribute("aria-expanded", "true")
-    panel.hidden = false
-  })
-
-  // Memory decisions — toggle folded zone, lazy-load on FIRST expand only.
-  // Closure flag persists across clicks (wireEvents runs once at boot) so we
-  // don't re-read events.jsonl on every expand.
-  let memoryDecisionsLoaded = false
-  document.getElementById("memory-decisions-toggle")?.addEventListener("click", () => {
-    const toggle = document.getElementById("memory-decisions-toggle")
-    const body = document.getElementById("memory-decisions-body")
-    if (!toggle || !body) return
-    const wasOpen = toggle.getAttribute("aria-expanded") === "true"
-    toggle.setAttribute("aria-expanded", wasOpen ? "false" : "true")
-    body.hidden = wasOpen
-    if (!wasOpen && !memoryDecisionsLoaded) {
-      memoryDecisionsLoaded = true
-      loadMemoryDecisions(deps).catch(err => console.error("decisions load failed", err))
-    }
-  })
-
-  // Memory decisions — click row to expand reasoning (CSS handles the visual via .expanded class)
-  document.getElementById("memory-decisions-body")?.addEventListener("click", toggleDecisionDisclosure)
   document.getElementById("logs-refresh")?.addEventListener("click", (e) =>
     withRefreshFeedback(/** @type {HTMLButtonElement} */ (e.currentTarget), () => loadLogsPane(deps)),
   )
@@ -2498,13 +2252,7 @@ async function boot() {
       projects:openConversationProjects,
       history:async()=>{await terminalWaiting.refresh();return openComputerSessions(()=>terminalSessions,session=>addConversationTerminal(session),async()=>{try{const list=/** @type {import('./modules/workbench.js').ListResult} */(await v1(invokeWorkbenchApi,V1.workbench.list));mountHistoryDialog(invokeWorkbenchApi,list.historyProviders??[],openDeskTask,list.agentNames??{})}catch{showToast('暂时读不到电脑上的会话，请稍后再试')}})},
       navigate:navigateDeskPane})
-    const topics=mountMemoryTopics({root:/** @type {HTMLElement} */(document.getElementById('memory-topics')),call:invokeWorkbenchApi,
-      openMatter:id=>deps.onOpenMatter(id),
-      locateMessage:id=>{navigateDeskPane('overview');return locateConversationMessage(id)},
-      manage:()=>navigateDeskPane('memory')})
-    memoryTopics=topics
-    document.getElementById('topbar-cc')?.addEventListener('click',()=>{topics.close();document.getElementById('converse-input')?.focus()})
-    window.addEventListener('pagehide',()=>topics.destroy(),{once:true})
+    document.getElementById('topbar-cc')?.addEventListener('click',()=>{document.getElementById('converse-input')?.focus()})
   }
   const rosterAside=document.getElementById('roster-aside'),matterLayer=document.getElementById('conversation-matter-layer')
   if(rosterAside&&matterLayer)rosterDock=createRosterDock({aside:rosterAside,layer:matterLayer,call:invokeWorkbenchApi,wide:()=>window.innerWidth>=1080,

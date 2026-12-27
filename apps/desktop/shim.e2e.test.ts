@@ -136,13 +136,10 @@ describe('apps/desktop shim — HTML structure', () => {
       'accounts-body',
       'update-card', 'update-headline', 'update-body',
       'update-check-btn', 'update-apply-btn',
-      'memory-sidebar', 'memory-rendered',
-      'memory-editor', 'memory-status',
-      'memory-edit-btn', 'memory-save-btn', 'memory-cancel-btn',
       'dash-stop', 'dash-restart', 'dash-refresh',
       'desk-cc-presence', 'now-connections',
       // 左栏与对话入口
-      'topbar-cc', 'topbar-search', 'topbar-roster', 'roster-aside', 'roster-list', 'roster-dock', 'memory-topics', 'converse-root', 'conversation-matter-layer',
+      'topbar-cc', 'topbar-search', 'topbar-roster', 'roster-aside', 'roster-list', 'roster-dock', 'converse-root', 'conversation-matter-layer',
       'dev-banner',
       // sessions pane — Task 10 replaced the static HTML scaffold with a
       // single dynamic mount point rendered by dialogue-page.js. The old
@@ -151,9 +148,7 @@ describe('apps/desktop shim — HTML structure', () => {
       // static anchors that remain.
       'sessions-count',   // nav badge — still in index.html rail nav
       'dialogue-root',    // dynamic mount point for dialogue-page.js
-      // memory pane new zones (Task 9)
-      'memory-top-zone', 'memory-observations', 'memory-milestones',
-      'memory-decisions-toggle', 'memory-decisions-body',
+      'memory-shared',    // 记忆页:和手机同一套画面装在这里
       // 觅食台 (forage-desk) pane — live regions renderForageDesk() targets,
       // plus the preserved agent-mgmt anchors folded into §③.
       'fd-hero-status', 'fd-social-note', 'fd-catch', 'fd-people',

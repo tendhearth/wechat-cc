@@ -656,7 +656,6 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 [data-desk-wide] #places-root .places-hidden-list li { min-height: 32px; font-size: 13.5px; }
 [data-desk-wide] #places-root [data-place-restore] { min-height: 28px; color: var(--th-accent); }
 
-
 [data-desk-wide] .dashboard .thing-thread { overflow: hidden; font-family: var(--th-font-serif); }
 [data-desk-wide] .thing-heading:not([hidden]) {
   width: 100%;
@@ -992,7 +991,6 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   max-width: var(--desk-secondary-max);
   margin-inline: auto;
 }
-[data-desk-wide] .dash-main > [data-pane="memory"] > :is(.memory-profile-overview, .memory-topics),
 [data-desk-wide] .dash-main > [data-pane="todos"] > .todos-page {
   flex: none;
   padding: 0;
@@ -1000,10 +998,6 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   background: transparent;
   font-family: var(--th-font-desk-ui);
 }
-[data-desk-wide] .dash-main > [data-pane="memory"] > .memory-topics { order: 1; }
-[data-desk-wide] .dash-main :is(.memory-facts-wide-hint, [data-memory-facts-retry])[hidden] { display: inline-block !important; }
-[data-desk-wide] .dash-main #memory-facts-records > p { color: var(--th-ink-soft); font-size: 13.5px; }
-[data-desk-wide] .dash-main #memory-topics:has(.conversation-topics[hidden]):not(.has-topic) { display: none; }
 [data-desk-wide] .dash-main .atelier-gallery-page {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
   margin-block: 0;
@@ -1017,10 +1011,6 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   margin: 6px 0 0;
   color: var(--th-ink-soft);
   font: 400 13.5px/1.6 var(--th-font-desk-ui);
-}
-[data-desk-wide] .dash-main :is(.memory-facts-list li, .memory-facts-file, .cc-thought-notes p, .cc-memory-entry p,
-  .dialogue-turn :is(p, li), .dialogue-message-text, .dialogue-page .cc-readable-markdown.wb-markdown) {
-  font: 400 15px/1.7 var(--th-font-desk-ui);
 }
 /* A whole piece read in the reader keeps its 16px. */
 [data-desk-wide] .cc-record-reader .cc-record-content p { font: 400 16px/1.75 var(--th-font-desk-ui); }
@@ -1233,8 +1223,6 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   pointer-events: auto;
 }
 
-
-
 [data-desk-wide] .dash-main > .workbench-pane[data-workbench-view="search"] .workbench-shell {
   background: transparent;
 }
@@ -1371,16 +1359,6 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   [data-desk-wide] .dash-main [data-pane="logs"] .logs-row { grid-template-columns: 72px minmax(0, 1fr); gap: 4px 12px; }
   [data-desk-wide] .dash-main [data-pane="logs"] .logs-row .msg { grid-column: 1 / -1; padding-bottom: 12px; }
 
-  [data-desk-wide] .dash-main :is(.memory-profile-hero, .memory-profile-grid, .memory-sources-panel .mem) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  [data-desk-wide] .dash-main .memory-sources-panel .mem-list {
-    max-height: 180px;
-    border-right: 0;
-    border-bottom: 1px solid var(--th-hair);
-  }
-  [data-desk-wide] .dash-main .memory-sources-panel .mem-doc { max-height: none; }
-
   [data-desk-wide] .dash-main .cc-recollections .pc-card { grid-template-columns: minmax(0, 1fr) 105px; gap: 12px 16px; }
   [data-desk-wide] .dash-main .cc-recollections .pc-card time { grid-column: 1; grid-row: 1; }
   [data-desk-wide] .dash-main .cc-recollections .pc-read { grid-column: 1; grid-row: 2; }
@@ -1487,7 +1465,6 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 }
 
 /* Fields you write a sentence into stay at 16px; the 13px above is for search and filter fields. */
-[data-desk-wide] .dash-main [data-pane="memory"] input.memory-line-input,
 [data-desk-wide] .dash-main .todos-page #todo-remind-pop input { font-size: 16px; }
 
 /* Wide search */
@@ -1674,7 +1651,6 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   width: var(--desk-thread-width);
   padding-inline: 0;
 }
-
 
 [data-desk-wide] .desk-waiting-card:has(> :is(.approval-compact, [data-approval-fit])) { grid-template-columns: minmax(0, 1fr); }
 [data-desk-wide] .desk-waiting-card .approval-compact { gap: 4px; }

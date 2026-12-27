@@ -1,10 +1,9 @@
 import { join } from 'node:path'
 import { mkdir } from 'node:fs/promises'
-import { test, expect, clickNav, reveal, useOldMemoryPage } from './fixtures'
+import { test, expect, clickNav, reveal } from './fixtures'
 import { askingPlace,placeRow,rosterItem,routePlaces,routeRoster } from './roster-fixture'
 import { secondaryFixtures } from './secondary-fixtures'
 
-test.beforeEach(useOldMemoryPage)
 const task={id:'aabbccdd',title:'检查备份',path:'/offline/backup',providerId:'codex',status:'running',createdAt:1,updatedAt:2,error:null,pendingPermissionCount:1,pendingQuestionCount:0}
 const topic=(id:string)=>({id,title:id==='backup'?'服务器':`旧话题 ${id}`,description:'家里的服务与备份',summary:'正在核对备份',bubbleState:'closed',lastRecalledAt:null,lastOpenedByOwnerAt:null,activityRevision:1,activity:id==='backup'?{waiting:1,running:2,unread:1,lastActiveAt:1793923200000}:id==='travel'?{waiting:0,running:1,unread:0,lastActiveAt:1793923100000}:id==='food'?{waiting:0,running:0,unread:1,lastActiveAt:1793923000000}:{waiting:0,running:0,unread:0,lastActiveAt:null},matterSummary:{waiting:1,running:0,total:1}})
 test.beforeEach(async({page,shim})=>{
@@ -45,21 +44,15 @@ test('design unification captures the four owner-approved surfaces', async ({pag
   await expect(row).toContainText('检查备份要你定')
   await row.screenshot({path:join(out!,`desktop-home-row-${phase}.png`)})
   await clickNav(page,'memory')
-  await clickNav(page,'memory')
- await page.locator('.conversation-topics').getByRole('button',{name:/^服务器(?:，|$)/}).click()
-  const panel=page.locator('.conversation-topic-panel')
+  await page.getByTestId('memory-tab-topics').click()
+  await page.getByTestId('topic-backup').click()
+  const panel=page.getByTestId('topic-sheet')
   await expect(panel).toContainText('这次想起')
   await page.screenshot({path:join(out!,`desktop-topic-${phase}.png`)})
-  await page.setViewportSize({width:2400,height:900})
-  const topics=page.locator('.conversation-topics')
-  await topics.evaluate(el=>{el.style.zoom='3'})
-  await topics.screenshot({path:join(out!,`desktop-topic-marks-3x-${phase}.png`)})
-  await topics.evaluate(el=>{el.style.removeProperty('zoom')})
-
   await page.setViewportSize({width:390,height:844})
   await page.screenshot({path:join(out!,`desktop-topic-narrow-${phase}.png`)})
   await page.setViewportSize({width:1280,height:900})
-  await panel.getByRole('button',{name:/检查备份/}).click()
+  await page.getByTestId('topic-session-aabbccdd').click()
   const rosterTitle = page.locator('#roster-dock .roster-direct-heading h2:visible').filter({ hasText: /^检查备份$/ })
   // A matter linked to a place opens that place's thread in the current layout.
   const matterTitle = page.locator('#thing-thread #thing-name:visible').filter({ hasText: /^backup$/ })
@@ -93,14 +86,15 @@ test('design fixes keep toolbar semantics, final identity dimensions and current
  await expect(figure.locator('img').first()).toHaveCSS('height',size)
  await page.evaluate(()=>{document.documentElement.style.removeProperty('--th-identity-header-target');document.documentElement.style.removeProperty('--th-identity-header-image')})
  await clickNav(page,'memory')
- await page.locator('.conversation-topics').getByRole('button',{name:/^服务器(?:，|$)/}).click()
- await page.locator('.conversation-topic-panel').getByRole('button',{name:/检查备份/}).click()
+ await page.getByTestId('memory-tab-topics').click()
+ await page.getByTestId('topic-backup').click()
+ await page.getByTestId('topic-session-aabbccdd').click()
  await expect(page.locator('.wb-dialogue')).toContainText('正在核对文件')
  await expect(page.locator('.wb-activity-now')).toHaveText('核对本地文件')
 })
 
 
-test('B3 captures settings, connections, facts and the existing correction editor',async({page,shimUrl})=>{
+test('B3 captures settings, connections, and the way they fold',async({page,shimUrl})=>{
  const out=process.env.WECHAT_CC_DESIGN_SHOTS
  test.skip(!out,'Only the mini browser lab sets the output directory')
  await mkdir(out!,{recursive:true})
@@ -136,25 +130,12 @@ test('B3 captures settings, connections, facts and the existing correction edito
  await expect(page.locator('.nc-diagnostics .nc-source')).toContainText('知识库')
  await page.screenshot({path:join(out!,`desktop-connections-${phase}.png`)})
  await page.locator('#dash-global-rail .cc-home-details > summary').click()
- await clickNav(page,'memory')
- await expect(page.locator('#memory-facts-records')).toContainText('我喜欢在窗边看书')
- if(phase==='after') {
-  await expect(page.locator('#memory-facts-search')).toHaveCSS('border-radius','28px')
-  expect(await page.locator('#memory-retractions-toggle').evaluate(el=>!!el.closest('.memory-sources-panel'))).toBe(false)
- }
- await page.screenshot({path:join(out!,`desktop-memory-${phase}.png`)})
- await page.locator('#memory-facts-edit').click()
- await expect(page.locator('#memory-line-editor')).toBeVisible()
- await page.locator('#memory-line-editor .memory-line-input').first().scrollIntoViewIfNeeded()
- await page.screenshot({path:join(out!,`desktop-memory-edit-${phase}.png`)})
 })
 
 
 test('B3 closeout keeps one full-row disclosure and the group hierarchy', async ({page, shimUrl}) => {
  test.skip(process.env.CC_UI_CAPTURE_PHASE !== 'after', 'Candidate closeout contract only')
  await secondaryFixtures(page)
- await page.route('**/v1/events/list?*', r => r.fulfill({json:{events:[{id:'d',kind:'observation_written',ts:'2026-11-10T00:00:00Z',reasoning:'记录原因'}]}}))
- await page.route('**/v1/memory/profile?*', r => r.fulfill({json:{ok:true,content:JSON.stringify({version:1,chatId:'secondary_completion',generatedAt:'2026-11-10T00:00:00Z',summary:'第一段。\n\n第二段。',traits:[],preferences:[],rememberedEvents:[]})}}))
  await page.setViewportSize({width:1280,height:900})
  await page.goto(shimUrl)
  await reveal(page, '#autostart-toggle')
@@ -173,46 +154,4 @@ test('B3 closeout keeps one full-row disclosure and the group hierarchy', async 
  await page.keyboard.press('Space')
  await expect(check.locator('..')).not.toHaveAttribute('open', '')
  await page.locator('#settings-close').click()
- await clickNav(page, 'memory')
- await expect(page.locator('#memory-facts-records')).toContainText('我喜欢在窗边看书')
- await expect(page.locator('.memory-facts-head p')).toHaveCount(0)
- await expect(page.locator('#memory-facts-source')).not.toContainText('memory.md')
- const rows = ['#memory-retractions-toggle', '.memory-profile-disclosure > summary', '#memory-sources-toggle']
- const rightEdges = []
- for (const selector of rows) {
-  const row = page.locator(selector)
-  await expect(row).toHaveCSS('min-height','64px')
-  await expect(row).toHaveCSS('list-style-type','none')
-  expect(await row.evaluate(el => getComputedStyle(el, '::before').content)).toBe('none')
-  expect(await row.locator('.b3-disclosure-chevron').evaluate(el => getComputedStyle(el, '::after').content)).toBe('"›"')
-  rightEdges.push(await row.locator('.b3-disclosure-chevron').evaluate(el => el.getBoundingClientRect().right))
- }
- expect(Math.max(...rightEdges) - Math.min(...rightEdges)).toBeLessThan(1)
- const withdrawals = page.locator(rows[0]!)
- await withdrawals.click({position:{x:400,y:32}}) // blank row area, not the label or arrow
- await expect(withdrawals).toHaveAttribute('aria-expanded','true')
- await expect(withdrawals.locator('.b3-disclosure-chevron')).toHaveCSS('transform','matrix(0, 1, -1, 0, 0, 0)')
- await expect(page.locator('#memory-retractions-body')).toBeVisible()
- await withdrawals.click()
- const profile = page.locator(rows[1]!)
- await profile.focus(); await page.keyboard.press('Enter')
- await expect(profile.locator('..')).toHaveAttribute('open','')
- await expect(profile.locator('.b3-disclosure-chevron')).toHaveCSS('transform','matrix(0, 1, -1, 0, 0, 0)')
- await page.locator('#memory-summary-toggle').click()
- await expect(page.locator('#memory-summary-toggle .b3-disclosure-label')).toHaveText('收起')
- await expect(page.locator('#memory-summary-toggle > .b3-disclosure-chevron')).toHaveCount(1)
- await profile.click()
- await page.locator('#memory-sources-toggle').click()
- await page.locator('#memory-projects-toggle').click()
- const file = page.locator('.mem-proj-file > summary').first()
- await expect(file).toBeVisible()
- await file.click()
- await expect(file.locator('.b3-disclosure-chevron')).toHaveCSS('transform','matrix(0, 1, -1, 0, 0, 0)')
- await page.locator('#memory-decisions-toggle').click()
- const decision = page.locator('#memory-decisions-body .decision-row').first()
- await decision.locator('svg path').click()
- await expect(decision).toHaveAttribute('aria-expanded','true')
- await expect(decision.locator('.b3-disclosure-chevron')).toHaveCSS('transform','matrix(0, 1, -1, 0, 0, 0)')
- const out = process.env.WECHAT_CC_DESIGN_SHOTS
- if (out) await page.screenshot({path:join(out, 'desktop-memory-folds-after.png')})
 })

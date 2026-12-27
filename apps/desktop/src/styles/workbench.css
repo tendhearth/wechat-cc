@@ -534,7 +534,6 @@
 .wb-history-import details { max-height:320px; overflow:auto; }
 .wb-history-import summary { cursor:pointer; }
 
-
 /* A handoff is a task action. Its packet stays out of the reading column. */
 .wb-handoff-action { margin-top:12px; font-size:12px; }
 .wb-handoffs { margin:0 0 25px; font-size:12px; }
