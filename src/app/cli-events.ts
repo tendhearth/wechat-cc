@@ -465,7 +465,7 @@ export function makeCliEventHub(deps: CliEventHubDeps): CliEventHub {
   }
 }
 
-function rowInfo(row: CliSessionRow): CliSessionInfo {
+export function rowInfo(row: CliSessionRow): CliSessionInfo {
   return {
     session_id: row.session_id, source: row.source, cwd: row.cwd, lastSeenAt: row.last_event_at,
     ...(row.machine ? { machine: row.machine } : {}),

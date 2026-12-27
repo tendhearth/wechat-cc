@@ -2520,7 +2520,7 @@ async function boot() {
         recordDeskNavigation?.()
       }
       const result = item.kind === 'terminal'
-        ? await openConversationTerminal(invokeWorkbenchApi, item.id, close, item.requestId)
+        ? await openConversationTerminal(invokeWorkbenchApi, item.id, close, item.requestId, draft => deps.onDelegate(draft))
         : await openConversationWork(invokeWorkbenchApi, item.id, async id => {
           switchPane('workbench')
           await openWorkbenchTask(id)

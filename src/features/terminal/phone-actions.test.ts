@@ -172,6 +172,48 @@ describe('手机对终端会话说一句(同微信 @码)', () => {
   })
 })
 
+describe('结束了的会话接着说(2026-12-26):重新打开原来那条', () => {
+  const finished = (session_id: string, machine = 'mac') => {
+    hub.ingest({ source: 'codex', kind: 'prompt', session_id, cwd: '/w/proj', machine })
+    hub.ingest({ source: 'codex', kind: 'session_end', session_id, cwd: '/w/proj', machine })
+    expect(status(session_id)).toBe('ended')
+  }
+  const exactSession = (id: string) => makeCliSessionStore(db).get(id)
+  it('收下,接原来那条跑;又变回在跑,跑完歇着', async () => {
+    finished('E1')
+    const reopened: string[] = []
+    const a = actions({ exactSession, reopen: s => { reopened.push(s.session_id); return { ok: true, session: { ...s, transcript_path: '/t/E1.jsonl' } } } })
+    expect(a.say('E1', '接着做')).toEqual({ ok: true })
+    expect(reopened).toEqual(['E1'])
+    await vi.waitFor(() => expect(runs).toHaveLength(1))
+    expect(runs[0]!.args).toEqual(['exec', '--skip-git-repo-check', 'resume', '--', 'E1', '接着做'])
+    expect(status('E1')).toBe('running')
+    expect(exactSession('E1')?.transcript_path).toBe('/t/E1.jsonl')
+    expect(a.say('E1', '又一句')).toEqual({ ok: false, error: 'cli_session_busy' })
+    runs[0]!.done({ code: 0, stdout: '好了', stderr: '', timedOut: false })
+    await vi.waitFor(() => expect(status('E1')).toBe('idle'))
+  })
+  it('原来的记录或文件夹没了 ⇒ 说清是哪样,不起进程、不改状态;别的电脑上的 ⇒ remote', () => {
+    finished('E2'); finished('E3', 'laptop')
+    for (const error of ['cli_session_gone', 'cli_folder_gone'] as const)
+      expect(actions({ exactSession, reopen: () => ({ ok: false, error }) }).say('E2', 'x')).toEqual({ ok: false, error })
+    const reopen = vi.fn()
+    expect(actions({ exactSession, reopen }).say('E3', 'x')).toEqual({ ok: false, error: 'cli_session_remote' })
+    expect(reopen).not.toHaveBeenCalled()
+    expect(runs).toHaveLength(0)
+    expect(status('E2')).toBe('ended')
+  })
+})
+
+it('登记说结束了、窗口其实开着的 Claude 会话:送进那个窗口,不另起一份', async () => {
+  const s = { source: 'claude' as const, session_id: 'E4', cwd: '/w/proj', machine: 'mac' }
+  hub.ingest({ ...s, kind: 'prompt' }); hub.ingest({ ...s, kind: 'session_end' })
+  windows.set('E4', 'proj-e4')
+  expect(actions({ exactSession: id => makeCliSessionStore(db).get(id) }).say('E4', '接着说')).toMatchObject({ ok: true, say_id: expect.any(String) })
+  await vi.waitFor(() => expect(relayed).toEqual([{ name: 'proj-e4', text: '接着说' }]))
+  expect(runs).toHaveLength(0)
+})
+
 describe('开在电脑窗口里的 Claude 会话(2026-10-18):话送进窗口,不起 resume 副本', () => {
   it('在跑也能说;送进窗口;不改登记处状态(窗口自己的 hooks 报)', async () => {
     hub.ingest({ source: 'claude', kind: 'prompt', session_id: 'W1', cwd: '/w/proj/.claude/worktrees/x', machine: 'mac' })
@@ -183,7 +225,7 @@ describe('开在电脑窗口里的 Claude 会话(2026-10-18):话送进窗口,不
     expect(status('W1')).toBe('running')
     expect(a.say('W1', '又一句')).toMatchObject({ ok: true })   // 不排他:窗口按顺序读
   })
-  it('登记已结束但窗口仍可送达时，设备照常收下，桌面拒绝', async () => {
+  it('登记已结束但窗口仍可送达时，设备和桌面都送进窗口', async () => {
     const session_id = 'W-ended'
     const identity = { source: 'claude' as const, session_id, cwd: '/w/proj', machine: 'mac' }
     hub.ingest({ ...identity, kind: 'prompt' })
@@ -200,14 +242,12 @@ describe('开在电脑窗口里的 Claude 会话(2026-10-18):话送进窗口,不
           method: 'POST', body: JSON.stringify({ session_id, text: '接着说' }),
         }), { operator })
       }
-      const operator = await say(true)
-      expect(operator?.status).toBe(409)
-      expect(await operator?.json()).toEqual({ ok: false, error: 'cli_session_ended' })
-      expect(lookup).not.toHaveBeenCalled()
-      const device = await say(false)
-      expect(device?.status).toBe(200)
-      expect(await device?.json()).toEqual({ ok: true, accepted: true, say_id: expect.any(String) })
-      await vi.waitFor(() => expect(relayed).toEqual([{ name: 'proj-ended', text: '接着说' }]))
+      for (const operator of [true, false]) {
+        const reply = await say(operator)
+        expect(reply?.status).toBe(200)
+        expect(await reply?.json()).toEqual({ ok: true, accepted: true, say_id: expect.any(String) })
+      }
+      await vi.waitFor(() => expect(relayed).toEqual([{ name: 'proj-ended', text: '接着说' }, { name: 'proj-ended', text: '接着说' }]))
       expect(runs).toHaveLength(0)
     } finally { lookup.mockRestore() }
   })
@@ -718,7 +758,7 @@ it('operator 精确读取已结束的存档，设备仍按旧协议，过了多�
     const sample = ['甲', '乙', '丙']
     writeFileSync(path, sample.map(content => JSON.stringify({ type: 'assistant', message: { content } })).join('\n'))
     hub.observe({ ...base, kind: 'prompt' })
-    const cliActions = actions({ exactSession: store.get })
+    const cliActions = actions({ exactSession: store.get, reopen: () => ({ ok: false, error: 'cli_session_gone' }) })
     const phone = terminalOwnerHandlers({ cliActions })
     const run = async (operator: boolean, suffix: string, body?: object) => {
       const req = new Request('http://x/v1/cli/' + suffix, body ? { method: 'POST', body: JSON.stringify(body) } : {})
@@ -749,7 +789,7 @@ it('operator 精确读取已结束的存档，设备仍按旧协议，过了多�
     expect(await (await run(false, activity)).text()).toBe('{"ok":false,"error":"not_found"}')
     const say = await run(true, 'session-say', { session_id, text: '样例' })
     expect(say.status).toBe(409)
-    expect(await say.json()).toEqual({ ok: false, error: 'cli_session_ended' })
+    expect(await say.json()).toEqual({ ok: false, error: 'cli_session_gone' })
     expect((await run(true, 'decide', { session_id, decision: 'allow' })).status).toBe(404)
     store.prune(Date.now() + 8 * 24 * 3600_000)
     expect((await (await run(true, activity)).json()).items).toHaveLength(3)

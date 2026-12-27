@@ -380,7 +380,7 @@ test('对话里的正在做只跟随已确认的当前会话状态', async ({pag
     document.dispatchEvent(new Event('desk-cc-availability'))
   })
   await refresh()
-  await expect(terminal(page).getByText('这次会话已经结束了，只能看。')).toBeVisible()
+  await expect(terminal(page).getByText('这次会话已经结束了。接着说会把它重新打开。')).toBeVisible()
   await expect(working).not.toBeVisible()
   await expect(summary).toHaveText('做了 1 步')
 })
@@ -781,7 +781,7 @@ test('停着的会话可输入；八次会话并排四次、收起四次，选�
   const paused = {...placeSession('paused', 'replied', now - 86400000), title:'把这周的记录整理一下'}
   await routePlaces(page,[placeItem('花园',{updatedAt:now,sessions:[paused,...history]})])
   await routeRoster(page,[])
-  await page.route('**/v1/cli/sessions**', route => route.fulfill({json:{sessions:[session('paused',{stale:true,live_window:liveWindow})]}}))
+  await page.route('**/v1/cli/sessions**', route => route.fulfill({json:{sessions:[session('paused',{stale:true,live_window:liveWindow}),session('history-6',{status:'ended'})]}}))
   await page.route('**/v1/cli/activity**',route=>{
     const params = new URL(route.request().url()).searchParams
     const earlier = params.has('before')
@@ -825,8 +825,8 @@ test('停着的会话可输入；八次会话并排四次、收起四次，选�
   await expect(visible.last()).toHaveAccessibleName(/已经结束/)
   await expect(visible.last()).toHaveAttribute('aria-pressed','true')
   await expect(terminal(page)).toContainText('history-6 的原话')
-  await expect(terminal(page).getByText('这次会话已经结束了，只能看。')).toBeVisible()
-  await expect(terminal(page).locator('textarea')).toHaveCount(0)
+  await expect(terminal(page).getByText('这次会话已经结束了。接着说会把它重新打开。')).toBeVisible()
+  await expect(terminal(page).locator('textarea')).toBeEditable()
   await expect(terminal(page).getByText('尚未同步，请重试')).toHaveCount(0)
   await terminal(page).getByRole('button',{name:'更早的',exact:true}).click()
   await expect(terminal(page).getByText('存档前一页')).toBeVisible()
@@ -839,7 +839,7 @@ for (const initialSource of ['live', 'archive'] as const) {
     const other = placeSession('other','replied',now-1000)
     await routePlaces(page,()=>[placeItem('花园',{updatedAt:now,sessions:ended?[other,primary()]:[primary(),other]})])
     await routeRoster(page,[])
-    await page.route('**/v1/cli/sessions**',route=>route.fulfill({json:{sessions:[session('other'),...(ended?[]:[session('primary',{status:'running',live_window:true})])]}}))
+    await page.route('**/v1/cli/sessions**',route=>route.fulfill({json:{sessions:[session('other'),session('primary',ended?{status:'ended'}:{status:'running',live_window:true})]}}))
     await page.route('**/v1/cli/activity**',route=>{
       const query = new URL(route.request().url()).searchParams
       const reply = step('reply','said',query.get('session_id') + ' 的原话')
@@ -857,11 +857,11 @@ for (const initialSource of ['live', 'archive'] as const) {
     await expect(terminal(page)).toContainText('primary 的原话')
     await expect(terminal(page).locator('textarea')).toBeEnabled()
     ended = true
-    await expect(terminal(page).getByText('这次会话已经结束了，只能看。')).toBeVisible({timeout:9000})
+    await expect(terminal(page).getByText('这次会话已经结束了。接着说会把它重新打开。')).toBeVisible({timeout:9000})
     await expect(tab).toHaveAttribute('aria-pressed','true')
     await expect(thread(page).locator('.thing-state')).toHaveText('已经结束')
     await expect(terminal(page)).toContainText('primary 的原话')
-    await expect(terminal(page).locator('textarea')).toHaveCount(0)
+    await expect(terminal(page).locator('textarea')).toBeEditable()
     await expect(terminal(page).getByText('实时旧页')).toHaveCount(0)
     await expect(terminal(page).getByText('存档最新页多出的一步')).toBeVisible()
     await terminal(page).getByRole('button',{name:'更早的',exact:true}).click()
@@ -884,13 +884,13 @@ test('名单恢复活会话后，选中的会话恢复输入和审批', async ({
   await select(page,'花园')
   const input = terminal(page).locator('textarea')
   const tab = thread(page).locator('[data-thread-session="terminal:solo"]')
-  const endedNote = terminal(page).getByText('这次会话已经结束了，只能看。')
+  const endedNote = terminal(page).getByText('这次会话已经结束了。接着说会把它重新打开。')
   await expect(input).toBeEnabled()
 
   // The session endpoint can report the end before the place list catches up.
   status = 'ended'
   await expect(endedNote).toBeVisible({timeout:9000})
-  await expect(input).toHaveCount(0)
+  await expect(input).toBeEditable()
   archived = true
   await expect(tab).toHaveAccessibleName(/已经结束/,{timeout:9000})
   archived = false

@@ -3,6 +3,7 @@ import {terminalCredentials} from './credentials'
 import {readCliSession} from '../../adapters/store/cli-session-store'
 import {makeTerminalParticipations,terminalParticipationKey} from '../../adapters/store/terminal-participations'
 import type {InternalApiLifecycle} from '../../daemon/internal-api/lifecycle'
+import { existsSync } from 'node:fs'
 import { makeMessagesStore } from '../../lib/messages-store'
 import { randomUUID as conversationReferenceId } from 'node:crypto'
 /**
@@ -72,6 +73,7 @@ import { matterFeed } from '../../adapters/store/matter-feed'
 import { onWriteHint } from '../../lib/write-hints'
 import type { CliSessionIdentity } from '../../ports/cli-session'
 import { discoverPresessions } from './presession'
+import { findTranscript } from './transcript-file'
 import type { LocalHistoryRoots } from '../../daemon/local-import'
 
 const MISSED_HINT = '这几条当时微信发不出去,手机 App 也没连上,所以没送到你那儿。在 App 里重新连一下,以后就能及时收到。'
@@ -514,6 +516,14 @@ export function wireTerminal(d: WireTerminalDeps) {
       })()
     },
     exactSession: cliSessionStore.get,
+    reopen: s => {
+      const path = d.transcriptRoots ? findTranscript(s, d.transcriptRoots) : s.transcript_path
+      if (d.transcriptRoots && !path && s.source !== 'cursor') return { ok: false, error: 'cli_session_gone' }
+      const session = path ? { ...s, transcript_path: path } : s
+      // 两家都要在原来的文件夹里才接得回去
+      const cwd = (s.source === 'claude' && startCwd(session)) || s.cwd
+      return cwd && existsSync(cwd) ? { ok: true, session } : { ok: false, error: 'cli_folder_gone' }
+    },
     hub: cliEvents, relay: cliPermissions, core: replyCore, localMachine: osHostname(), log: (t, l) => log(t, l), liveIds: () => liveSessionIds(), steps: terminalSteps,
     resolve: (h, dec) => d.resolvePermission(h, dec),
   })

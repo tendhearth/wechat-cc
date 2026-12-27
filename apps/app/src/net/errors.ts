@@ -39,7 +39,7 @@ const SPECIFIC: ReadonlyMap<string, BackendCode> = new Map<string, BackendCode>(
   ['no_stt_config', 'stt_not_configured'], ['stt_not_configured', 'stt_not_configured'], ['stt_blocked', 'stt_blocked'], ['stt_failed', 'stt_failed'], ['stt_timeout', 'stt_failed'], ['no_speech', 'no_speech'], ['audio_too_large', 'too_large'],
   // 做到条件成立为止(2026-10-20):检查命令格式不对 / 没开独立工作区 / 免审执行者不收。invalid_until 必须在 `invalid_` 前缀规则之前判。
   ['invalid_until', 'until_invalid'], ['until_requires_worktree', 'until_requires_worktree'], ['until_unattended_unsupported', 'until_unattended'],
-  ['cli_not_actionable', 'cli_not_actionable'], ['cli_session_ended', 'cli_ended'], ['cli_session_remote', 'cli_remote'],
+  ['cli_not_actionable', 'cli_not_actionable'], ['cli_session_ended', 'cli_ended'], ['cli_session_gone', 'cli_ended'], ['cli_folder_gone', 'cli_ended'], ['cli_session_remote', 'cli_remote'],
   // 工作区脚本(2026-10-20):批准只在电脑上 / 已经在运行 / setup 在跑(跑完接着运行)/ 没有 run 脚本
   ['script_approval_required', 'scripts_unapproved'], ['script_needs_computer', 'scripts_unapproved'], ['script_running', 'script_running'], ['script_setup_running', 'script_queued'], ['no_scripts', 'no_scripts'],
 ])

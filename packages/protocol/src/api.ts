@@ -741,7 +741,7 @@ const PHONE_API = {
   'GET /m/api/cli/sessions': z.union([z.object({ ok: z.literal(true), sessions: z.array(CliSessionRow) }), PhoneErrorResponse]),
   // 错误码:not_found 404;cli_not_actionable(终端自己在问,没开码)/ cli_permission_stale(码已失效)409。
   'POST /m/api/cli/permission': z.union([z.object({ ok: z.literal(true), rule: z.string().optional() }), PhoneErrorResponse]),
-  // 收下即回;结果成为这条会话的下一句 last_summary。错误码:cli_session_busy(在跑 / 在等批准)/ cli_session_ended / cli_session_remote(在别的电脑上)409,not_found 404。
+  // 收下即回;结果成为这条会话的下一句 last_summary。错误码:cli_session_busy(在跑 / 在等批准)/ cli_session_ended(这个工具接不回去)/ cli_session_remote(在别的电脑上)/ cli_session_gone(结束了,原来的记录也没了)/ cli_folder_gone(结束了,原来的文件夹也没了)409,not_found 404。
   // say_id:只在送进开着的窗口时给,对上会话行的 last_say.id 才是这一句的结果
   'POST /m/api/cli/say': z.union([z.object({ ok: z.literal(true), accepted: z.literal(true), say_id: z.string().optional() }), PhoneErrorResponse]),
   // 错误码:not_found 404;cli_session_remote(记录在别的电脑上)/ no_transcript(没有可读的记录)409。

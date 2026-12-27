@@ -60,8 +60,7 @@ it('holds a terminal draft until the local session can receive an explicit send'
   expect(document.querySelector('dialog p[role="status"]')?.textContent).toBe('')
   expect(document.querySelector<HTMLElement>('.terminal-draft-hint')?.hidden).toBe(false)
   status='ended';await vi.advanceTimersByTimeAsync(3000)
-  expect(input.disabled).toBe(true)
-  expect(input.closest<HTMLElement>('.terminal-compose')!.hidden).toBe(true)
+  expect(input.value).toBe('下一句');expect(send.disabled).toBe(false)
 })
 
 it('focuses only the requested terminal decision and retains it during a refresh',async()=>{
@@ -245,4 +244,27 @@ it('旧版没有这一问,或什么都没有:不留一张空卡',async()=>{
     await openConversationTerminal(async(_method:string,path:string)=>path.startsWith('/v1/cli/return')?answer():path.startsWith('/v1/cli/sessions')?{sessions:[]}:{items:[]},'plain')
     expect([...document.querySelectorAll<HTMLElement>('.terminal-return')].at(-1)!.hidden).toBe(true)
   }
+})
+
+it('结束了的会话直接接着说;接不回去说清为什么、话留着;也能带着小卡新开一条',async()=>{
+  const posts:unknown[]=[],opened:unknown[]=[];let refuse='cli_session_gone'
+  const call=async(method:string,path:string,body?:unknown)=>{
+    if(path.startsWith('/v1/cli/return'))return {ok:true,writing:false,recap:{text:'停在换灯泡',source:'cc',at:1,awayFrom:1},decided:['用暖光']}
+    if(path.startsWith('/v1/cli/sessions'))return {sessions:[{session_id:'done',source:'codex',displayName:'Codex',status:'ended'}]}
+    if(method==='POST'){posts.push(body);if(refuse)throw Error(refuse);return {ok:true,accepted:true}}
+    return {items:[]}
+  }
+  await openConversationTerminal(call,'done',undefined,undefined,draft=>{opened.push(draft)})
+  const input=document.querySelector<HTMLTextAreaElement>('[data-terminal-input]')!,send=document.querySelector<HTMLButtonElement>('.terminal-compose button')!
+  const note=()=>document.querySelector('dialog p[role="status"]')!.textContent
+  expect(input.disabled).toBe(false);expect(input.placeholder).toContain('重新打开')
+  input.value='接着换';input.dispatchEvent(new Event('input'));send.click()
+  await expect.poll(note).toContain('记录已经不在了');expect(input.value).toBe('接着换')
+  refuse='';input.dispatchEvent(new Event('input'));send.click()
+  await expect.poll(note).toBe('已收下');expect(posts).toEqual([{session_id:'done',text:'接着换'},{session_id:'done',text:'接着换'}])
+  input.value='换客厅的';input.dispatchEvent(new Event('input'))
+  const fresh=[...document.querySelectorAll('button')].find(b=>b.textContent==='带着这些新开一条')!
+  fresh.click()
+  expect(opened).toEqual([{text:'接着之前的一次会话做。\n\n上次停在哪\n停在换灯泡\n\n定了什么\n- 用暖光\n\n这次要做的\n换客厅的'}])
+  expect(document.querySelector('dialog')).toBeNull()
 })
