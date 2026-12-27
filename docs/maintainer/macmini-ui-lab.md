@@ -111,7 +111,7 @@ Host homebot homebot-mac-mini
 
 Rust 是有意没装的（2026-12-13 定）：`unit` 道里的原生单测跑的是 lab 的底座源码，不是当前提交（见下面「homes 那台当测试机时的环境」里讲各条道的那一段），装了也验不到你的改动。当前提交的 Rust 单测 2026-12-13 起由 CI 的 `desktop · rust tests` 跑（见 [ci-and-flakes.md](ci-and-flakes.md)）。等哪天要在这台上跑 `production-build` 再装。
 
-**依赖变了要重新预热，这一步现在还得人来做。** 快照接收和测试都是断网的：`bun.lock` 里出现缓存没有的包，或者 Playwright 升级后要换浏览器版本，`macmini-browser-snapshot.mjs` 或 `browser` 会失败。预热的做法是在测试机的 lab 里取一份目标提交，联网跑一次 `bun install --frozen-lockfile --ignore-scripts`（`BUN_INSTALL_CACHE_DIR` 指到 `bun-cache`）和 `playwright install --only-shell chromium`（`PLAYWRIGHT_BROWSERS_PATH` 指到 `cache/browser`）。homebot 那台同理（它的依赖缓存还停在 11 月 13 日）。App 道已经有 `app-prepare` 做这件事；桌面浏览器道缺一个对应的登记入口，是欠的账。
+**依赖变了要重新预热，这一步现在还得人来做。** 快照接收和测试都是断网的：`bun.lock` 里出现缓存没有的包，或者 Playwright 升级后要换浏览器版本，`macmini-browser-snapshot.mjs` 或 `browser` 会失败。预热的做法是在测试机的 lab 里取一份目标提交，联网跑一次 `bun install --frozen-lockfile --ignore-scripts`（`BUN_INSTALL_CACHE_DIR` 指到 `bun-cache`）和 `playwright install --only-shell chromium`（`PLAYWRIGHT_BROWSERS_PATH` 指到 `cache/browser`）。两台测试机的 `BUN_INSTALL_CACHE_DIR` 都指向 `~/ci/cc-ui-lab/bun-cache`，预热时同样要拿家族锁并把临时 `HOME` 放在 lab 内。App 道已经有 `app-prepare` 做这件事；桌面浏览器道缺一个对应的登记入口，是欠的账。
 
 ### 查看和取消长任务
 
@@ -188,7 +188,7 @@ homebot 这次做了的：装上启动器；修好 `status`（它的源码底座
 
 **2026-12-13 在 homebot 上跑通了**（dev `9aae7a411`）：`embedded-desk-build` 离线编译 1 分 36 秒出包，`embedded-desk` 开真实窗口验收通过。为此补了三样东西，换提交、换依赖时照这个来：
 
-- **依赖缓存**：`~/.bun/install/cache` 联网预热到 dev `9aae7a411`（1732 个包，2.7 GB）。那台 lab 里的 bun 是 1.3.12，CI 是 1.3.14，目前没出过差异。
+- **依赖缓存**：当时用 `~/.bun/install/cache` 联网预热到 dev `9aae7a411`（1732 个包，2.7 GB）。2026-12-27 起，快照和预热只用 `~/ci/cc-ui-lab/bun-cache`。那台 lab 里的 bun 是 1.3.12，CI 是 1.3.14，目前没出过差异。
 - **Cargo 缓存**：`cc-pet-feel-20261101/cargo-cache`（606 个 crate，1.0 GB）。那台连不上 crates.io 的索引（`index.crates.io` 超时），所以在这个 Cargo home 里放了 `config.toml`，把 crates.io 换成 USTC 的 sparse 镜像。包的完整性仍由 `Cargo.lock` 里的 checksum 把关，构建照旧 `--offline --locked`。预热做法：拿目标提交的 `apps/desktop/src-tauri`（`Cargo.toml`、`Cargo.lock`、`build.rs`、`src/`）到 lab 里的临时目录，`CARGO_HOME` 指到这个缓存跑一次 `cargo fetch --locked`，再 `cargo fetch --locked --offline` 确认离线能过，删掉临时目录。持家族锁做。
 - **快照要从有名字的分支上送**：`macmini-browser-snapshot.mjs` 在 detached HEAD 上会拒绝（`Check out a named branch…`）。整合者的主工作区常常是 detached 的，这时另起一个站在 `origin/dev` 上的有名分支工作区来送。
 
