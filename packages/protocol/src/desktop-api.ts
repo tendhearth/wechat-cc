@@ -1967,6 +1967,22 @@ export const OwnerMemPortraitResponse = z.union([
   z.object({ ok: z.literal(true), svg: z.string().nullable(), generated_at: z.string().nullable() }),
 ])
 
+// ── GET /v1/memory/portrait/view · POST /v1/memory/portrait/update ──
+// words:null = 还没写过;updating 为真时隔几秒再读一次;failed 是上一次更新没成的原因(没有更新过 / 成了 ⇒ null)。
+export const OwnerMemPortraitViewResponse = z.object({
+  ok: z.literal(true),
+  svg: z.string().nullable(),
+  drawn_at: z.string().nullable(),
+  words: z.object({
+    at: z.string().nullable(), stale: z.boolean(), insight: z.string(), summary: z.string(), tags: z.array(z.string()),
+    groups: z.array(z.object({ kind: z.enum(['traits', 'preferences', 'rememberedEvents']), cards: z.array(z.object({ title: z.string(), body: z.string(), sources: z.array(z.string()) })) })),
+  }).nullable(),
+  updating: z.boolean(),
+  failed: z.enum(['not_enough', 'failed']).nullable(),
+})
+export type MemoryPortraitViewT = z.infer<typeof OwnerMemPortraitViewResponse>
+export const OwnerMemPortraitUpdateResponse = z.object({ ok: z.literal(true) })
+
 // ── GET /v1/memory/source ──
 // readSource 去掉 row 之后的那一份;archived 只在 observation 上出现。
 export const OwnerMemSourceResponse = z.object({
@@ -2801,6 +2817,8 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/memory/retractions/restore': OwnerMemRestoreResponse,
   'POST /v1/memory/portrait/generate': OwnerMemPortraitGenerateResponse,
   'GET /v1/memory/portrait': OwnerMemPortraitResponse,
+  'GET /v1/memory/portrait/view': OwnerMemPortraitViewResponse,
+  'POST /v1/memory/portrait/update': OwnerMemPortraitUpdateResponse,
   'POST /v1/knowledge/source/put': KnowledgeSourcePutResponse,
   'POST /v1/knowledge/semantic/put': KnowledgeSemanticPutResponse,
   'GET /v1/chat/history': ChatHistoryResponse,

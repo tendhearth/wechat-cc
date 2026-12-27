@@ -23,6 +23,7 @@ import { memoryFsRoutes } from './fs-routes'
 import { memoryRoutes } from './routes'
 import { memoryReviewRoutes } from './review-routes'
 import { memoryOwnerRoutes } from './owner-routes'
+import { portraitRoutes } from './portrait-routes'
 import { makeMemoryPromptReads, type MemoryPromptReads } from './prompt-reads'
 import { bubbleRoutes } from './bubble-routes'
 import { topicRoutes } from './topic-routes'
@@ -100,6 +101,7 @@ export function memoryFeature(o: { needs: readonly string[]; lazy?: readonly str
             if (n) void n.retractText(chatId, text, verdict, '观察').catch(err => d.log('MEMORY_NIGHTLY', `review retract failed: ${err instanceof Error ? err.message : String(err)}`))
           },
         }),
+        ...portraitRoutes({ stateDir: d.stateDir, db: d.db, memoryLlm: d.memoryLlm, resolveAdminChatId: d.resolveAdminChatId, log: d.log }),
         ...memoryOwnerRoutes({ stateDir: d.stateDir, db: d.db, resolveAdminChatId: d.resolveAdminChatId }),
         // 话题(T2 后续 ①):topic_search 工具搜主人那条对话的话题
         ...topicRoutes({ db: d.db, ownerChatId: d.resolveAdminChatId }),

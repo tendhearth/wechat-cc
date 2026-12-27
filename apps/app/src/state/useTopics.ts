@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import type { TopicsSnapshot } from '@wechat-cc/protocol'
 import type { z } from 'zod'
-import { useBackendCtx } from './BackendProvider'
+import { useBackendCtx } from './backend-context'
 import { useConnection, useQuery } from './hooks'
 
 /** Coalesce revisions, retaining a trailing read if a change arrives during an older request. */

@@ -206,6 +206,8 @@ export const DESKTOP_CALLS = {
     projects: call('GET /v1/memory/projects'),
     view: call('POST /v1/memory/view', body()),
     portrait: call('GET /v1/memory/portrait'),
+    portraitView: call('GET /v1/memory/portrait/view'),
+    portraitUpdate: call('POST /v1/memory/portrait/update'),
     portraitGenerate: call('POST /v1/memory/portrait/generate', body()),
     profileGenerate: call('POST /v1/memory/profile/generate', body()),
     source: call('GET /v1/memory/source', { query: t<URLSearchParams>() }),

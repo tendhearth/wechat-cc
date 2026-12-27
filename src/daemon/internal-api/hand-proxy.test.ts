@@ -7,6 +7,7 @@ import { createYiHub } from '../../app/yi-hub'
 import { createYiHand } from '../../app/yi-hand'
 import { buildResponse, parseMessage, parseReconcileInfo } from '../../domain/yi-protocol'
 import { memoryRoutes } from '../../features/memory'
+import { portraitRoutes } from '../../features/memory/portrait-routes'
 import { makeHandEntryHome } from '../../features/phone/hand-entry'
 import { makeSettingsPanel } from '../../features/phone/settings-panel'
 import { createInternalApi, type InternalApi } from './index'
@@ -52,6 +53,14 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     const homeSay = vi.fn()
     const uploadedChunks: Array<Record<string, unknown>> = []
     const corrected: Array<{ id: string; verdict: string }> = []
+    // 家里那份「CC 眼中的主人」
+    const homeMemory = join(homeDir, 'memory', OWNER)
+    mkdirSync(homeMemory, { recursive: true })
+    for (const n of ['a', 'b', 'c']) writeFileSync(join(homeMemory, `${n}.md`), '- 少客套\n')
+    const generateProfile = vi.fn(async () => {
+      writeFileSync(join(homeMemory, '_profile.json'), JSON.stringify({ version: 1, generatedAt: '2026-12-27T00:00:00Z', insight: '先说结论的人', summary: '' }))
+      return { written: { path: '_profile.json', bytesWritten: 1 } } as never
+    })
     let lastSayReqId = ''
 
     const homePlaces = {
@@ -118,6 +127,7 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
         curatedView: () => ({ updated_at: '2026-12-18T10:00:00.000Z', sections: [{ name: '偏好', items: [{ id: 'i1', text: '少客套', kind: 'pref', source: 'chat' }] }] }),
         correct: async (id: string, verdict: string) => { corrected.push({ id, verdict }); return { text: '已改' } },
       }) as never }),
+      ...portraitRoutes({ stateDir: homeDir, db: homeDb, memoryLlm: () => ({ generateProfile, generatePortrait: async () => ({ ok: true }) }), resolveAdminChatId: () => OWNER, log: () => {}, projectsRoot: join(homeDir, 'no-projects') }),
     })
 
     const homePanel = makeSettingsPanel({
@@ -290,6 +300,11 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     const fix = await apiFetch(env.port, env.opToken, 'POST', '/v1/memory/correct', { id: 'aa01', verdict: 'wrong' })
     expect(fix.status).toBe(200)
     expect(env.corrected).toEqual([{ id: 'aa01', verdict: 'wrong' }])
+    // CC 眼中的你(2026-12-27):看的、更新的也是家里那份 —— 以前「更新画像」落在这台自己那份空的上
+    const portrait = async () => (await apiFetch(env.port, env.opToken, 'GET', '/v1/memory/portrait/view')).json()
+    expect(await portrait()).toMatchObject({ ok: true, words: null, updating: false })
+    expect((await apiFetch(env.port, env.opToken, 'POST', '/v1/memory/portrait/update')).status).toBe(200)
+    await vi.waitFor(async () => expect(await portrait()).toMatchObject({ updating: false, failed: null, words: { insight: '先说结论的人' } }), { timeout: 5_000 })
     // 聊天框的模型菜单(2026-12-25):读的、换的都是家里那条对话的,这台自己的不动
     const model = await apiFetch(env.port, env.opToken, 'GET', '/v1/matter/owner-chat/model')
     expect(await model.json()).toMatchObject({ ok: true, provider: 'openai', model: null, globalModel: 'Qwen3.8' })

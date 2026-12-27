@@ -4,12 +4,13 @@
 import { flushSync } from 'react-dom'
 import { Linking } from 'react-native'
 import { render } from 'react-native-web'
-import { BackendError, type Backend, type MemoryRetractionT, type MemoryVerdict, type MemoryViewT } from '../backend/types'
+import { BackendError, type Backend, type MemoryRetractionT, type MemoryVerdict, type MemoryViewT, type TopicDetailT, type TopicsListT } from '../backend/types'
 import type { Lang } from '../i18n'
 import { LangOverrideCtx } from '../i18n/useLang'
 import { BackendCtx, type BackendContext } from '../state/backend-context'
 import { makeStore } from '../state/store'
-import { MemoryPage } from './MemoryPage'
+import type { MemoryPortraitViewT } from '@wechat-cc/protocol/desktop-api'
+import { MemoryPage, type OpenTopic } from './MemoryPage'
 import { ThreadBoundary, ThreadPage } from './ThreadPage'
 import type { DesktopThreadSource, ThreadRow } from './thread-types'
 
@@ -18,7 +19,16 @@ export type DesktopMemorySource = {
   correct(id: string, verdict: MemoryVerdict, text?: string): Promise<{ undo: string | null }>
   retractions(): Promise<MemoryRetractionT[]>
   restore(key: string, o?: { undo?: boolean }): Promise<{ restored: string[]; note: string }>
-  portrait(): Promise<string | null>
+  portrait(): Promise<MemoryPortraitViewT>
+  updatePortrait(): Promise<unknown>
+  topics(p: { view?: 'recent' | 'all'; limit?: number; cursor?: string }): Promise<TopicsListT>
+  topicDetail(p: { id: string; section?: 'entries' | 'matters' | 'messages'; cursor?: string; limit?: number }): Promise<TopicDetailT>
+  topicOpen(id: string, requestId: string): Promise<unknown>
+  topicEdit(action: 'rename' | 'merge' | 'delete' | 'wrong' | 'unmerge' | 'moveFolder', body: Record<string, unknown>): Promise<unknown>
+  /** 话题有动静就叫一次;回来的函数是不再听。 */
+  watchTopics(changed: (snapshot: { revision: string }) => void): () => void
+  openMatter(id: string): void
+  locateMessage(id: string): void
   /** 失败时后台给的那个码(home_disconnected、not_found……)。 */
   codeOf(error: unknown): string
   openOldPage(): void
@@ -38,11 +48,11 @@ const quietDocument = () => { document.getElementById('react-native-stylesheet')
  * 放进 el(要已经在文档里);refresh:又打开这一页时重读。
  * 画在 shadow root 里:桌面给 h1、按钮、输入框写的全局样式改不到它,它的样式也漏不出去。
  */
-export function mountMemory(el: HTMLElement, source: DesktopMemorySource, lang: Lang = 'zh-Hans'): { refresh(): void; unmount(): void } {
+export function mountMemory(el: HTMLElement, source: DesktopMemorySource, lang: Lang = 'zh-Hans'): { refresh(): void; openTopic(id: string): void; unmount(): void } {
   const coded = async <T,>(run: () => Promise<T>): Promise<T> => {
     try { return await run() } catch (e) { throw new BackendError(source.codeOf(e)) }
   }
-  const online = { state: 'online', lastSyncedAt: null, epoch: 0 } as const
+  const online = { state: 'online', lastSyncedAt: null, epoch: 0, topics: 'v1' } as const
   // 只给这一页用到的几样;别的方法没有 ⇒ 用错了当场抛,不会悄悄给假数据
   const backend = {
     mode: 'live',
@@ -52,20 +62,29 @@ export function mountMemory(el: HTMLElement, source: DesktopMemorySource, lang: 
     correctMemory: (id: string, verdict: MemoryVerdict, text?: string) => coded(() => source.correct(id, verdict, text)),
     memoryRetractions: () => coded(source.retractions),
     restoreMemory: (key: string, o?: { undo?: boolean }) => coded(() => source.restore(key, o)),
-  } as Partial<Backend> as Backend
+    topics: (p: Parameters<Backend['topics']>[0]) => coded(() => source.topics(p)),
+    topicDetail: (p: Parameters<Backend['topicDetail']>[0]) => coded(() => source.topicDetail(p)),
+    topicOpen: (id: string, requestId: string) => coded(() => source.topicOpen(id, requestId)),
+    topicEdit: (action: Parameters<Backend['topicEdit']>[0], input: Parameters<Backend['topicEdit']>[1]) => coded(() => source.topicEdit(action, input)),
+    topicUnmerge: (id: number) => coded(() => source.topicEdit('unmerge', { id })),
+    topicMoveFolder: (input: Parameters<Backend['topicMoveFolder']>[0]) => coded(() => source.topicEdit('moveFolder', input)),
+    subscribe(name: string, cb: (data: unknown) => void) { return name === 'topics' ? source.watchTopics(cb) : () => {} },
+  } as unknown as Backend
   const store = makeStore(backend, { lang })
+  const portrait = () => coded(source.portrait), updatePortrait = () => coded(source.updatePortrait)
   const context: BackendContext = { inputScope: null, backend, store, resetDemo() {}, boundPairing: null, boundEpoch: 0 }
   const { box } = boxIn(el, 'display:flex;height:100%')
-  const root = render(
+  const page = (openTopic: OpenTopic | null) => (
     <LangOverrideCtx.Provider value={lang}>
       <BackendCtx.Provider value={context}>
-        <MemoryPage portrait={() => coded(source.portrait)} onOldPage={source.openOldPage} />
+        <MemoryPage portrait={portrait} updatePortrait={updatePortrait} onOldPage={source.openOldPage} openMatter={source.openMatter} locateMessage={source.locateMessage} openTopic={openTopic} />
       </BackendCtx.Provider>
-    </LangOverrideCtx.Provider>,
-    box,
+    </LangOverrideCtx.Provider>
   )
+  const root = render(page(null), box)
+  let seq = 0
   quietDocument()
-  return { refresh: () => store.revalidateAll(), unmount: () => { root.unmount(); box.remove() } }
+  return { refresh: () => store.revalidateAll(), openTopic: id => root.render(page({ id, seq: ++seq })), unmount: () => { root.unmount(); box.remove() } }
 }
 
 /**

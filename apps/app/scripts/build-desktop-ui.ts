@@ -30,6 +30,8 @@ export async function buildDesktopUi(): Promise<string> {
         b.onLoad({ filter: /\.png$/ }, args => ({ loader: 'js', contents: `module.exports = ${JSON.stringify(`data:image/png;base64,${readFileSync(args.path).toString('base64')}`)}` }))
         // lib/ 那份是转译过的 CJS,Bun 从 ESM 引它会多包一层 default、一加载就崩;同名的 es/ 是一样的代码
         b.onResolve({ filter: /^(inline-style-prefixer|css-in-js-utils)\/lib\// }, args => ({ path: Bun.resolveSync(args.path.replace('/lib/', '/es/'), args.resolveDir) }))
+        // 会动的两样换成桌面自己的:手机那份带着 expo-router 和整个 Animated
+        b.onResolve({ filter: /^\.\/(motion|Expansion)$/ }, args => ({ path: fileURLToPath(new URL(`../src/desktop/${args.path.slice(2)}.tsx`, import.meta.url)) }))
         b.onResolve({ filter: /^(react-native|expo|@expo)([-/].*)?$/ }, args => {
           const to = SWAP[args.path]
           if (to) return { path: to }

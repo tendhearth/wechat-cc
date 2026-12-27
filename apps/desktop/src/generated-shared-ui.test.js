@@ -6,6 +6,7 @@ import { mountMemory, mountThread } from './generated/shared-ui.js'
 import { threadRows } from './modules/shared-thread.js'
 
 const item = (id, text) => ({ id, text, display: text, due: null, due_label: null, person: null, changed: false, sources: [{ ts: '2026-12-01', excerpt: '从 备忘录 导入', kind: 'import' }] })
+const topic = (id, title) => ({ id, title, description: '', summary: '', bubbleState: 'open', lastRecalledAt: null, lastOpenedByOwnerAt: null, activityRevision: 1, activity: { waiting: 0, running: 0, unread: 0, lastActiveAt: Date.parse('2026-12-20T08:00:00Z') }, matterSummary: { waiting: 0, running: 0, total: 0 } })
 function source() {
   let items = [item('aa01', '回复喜欢直接'), item('aa02', '周末不安排会议')]
   let taken = []
@@ -14,7 +15,15 @@ function source() {
     correct: vi.fn(async id => { taken = [{ key: 'c:~1', section: '偏好', text: items.find(it => it.id === id).text, day: '2026-12-25', verdict: 'wrong', note: '' }]; items = items.filter(it => it.id !== id); return { undo: 'c:~1' } }),
     retractions: vi.fn(async () => taken),
     restore: vi.fn(async () => ({ restored: [], note: '已经放回记忆里了。' })),
-    portrait: vi.fn(async () => null),
+    portrait: vi.fn(async () => ({ ok: true, svg: null, drawn_at: null, updating: false, failed: null, words: { at: '2026-08-25T06:00:00Z', stale: false, insight: '先说结论的人', summary: '', tags: [], groups: [{ kind: 'traits', cards: [{ title: '直接', body: '不爱客套', sources: ['memory.md'] }] }] } })),
+    updatePortrait: vi.fn(async () => ({ ok: true })),
+    topics: vi.fn(async () => ({ topics: [topic('t1', '家里的备份'), topic('t2', '春天搬家')], nextCursor: null, revision: 'r1' })),
+    topicDetail: vi.fn(async ({ id }) => ({ topic: { ...topic(id, id === 't1' ? '家里的备份' : '春天搬家'), mergedInto: null }, matters: [], messages: [{ id: 'm9', speaker: 'owner', excerpt: '备份放哪', source: 'recall', ts: '2026-12-20T08:00:00Z' }], pages: { entries: { total: 1, nextCursor: null }, matters: { total: 0, nextCursor: null }, messages: { total: 1, nextCursor: null } }, revision: 'r1',
+      entries: [{ id: 'e1', threadId: id, kind: 'decision', line: '备份留在本地', body: '每周核验一次', due: null, status: 'live', source: 'Codex 会话', matterId: 'cli:abc', supersededBy: null, createdTs: '2026-12-20T08:00:00Z', updatedTs: '2026-12-20T08:00:00Z', recalled: false }] })),
+    topicOpen: vi.fn(async () => ({ ok: true })),
+    topicEdit: vi.fn(async () => ({ ok: true })),
+    watchTopics: vi.fn(() => () => {}),
+    openMatter: vi.fn(), locateMessage: vi.fn(),
     codeOf: e => String(e.message),
     openOldPage: vi.fn(),
   }
@@ -27,7 +36,7 @@ async function mount(src) {
   const byId = id => el.shadowRoot.querySelector(`[data-testid="${id}"]`)
   // 第一次画最慢(CI 忙时 30 毫秒不够,12-26 红在这里):等到真的画出来,不等固定时间
   await vi.waitFor(() => expect(byId('memory-facts') ?? byId('memory-retry')).not.toBeNull(), { timeout: 4000 })
-  return { byId, click: async id => { byId(id).click(); await settle() } }
+  return { page, byId, click: async id => { byId(id).click(); await settle() } }
 }
 afterEach(() => { page?.unmount(); document.body.innerHTML = '' })
 
@@ -71,6 +80,43 @@ describe.skipIf(process.platform === 'win32')('打好的记忆页', () => {
     expect(ui.byId('memory-facts').textContent).toContain('回复喜欢直接')
     await ui.click('memory-old-page')
     expect(src.openOldPage).toHaveBeenCalledTimes(1)
+  })
+  it('话题:找、点开、看当时的对话、回到那句话、改名', async () => {
+    const src = source(), ui = await mount(src)
+    await ui.click('memory-tab-topics')
+    await vi.waitFor(() => expect(ui.byId('topic-t1')).not.toBeNull())
+    await ui.click('topic-t1')
+    await vi.waitFor(() => expect(ui.byId('topic-entry-e1')).not.toBeNull())
+    expect(ui.byId('topic-title').textContent).toBe('家里的备份')
+    expect(src.topicOpen).toHaveBeenCalledWith('t1', expect.any(String))
+    await ui.click('topic-entry-e1'); await ui.click('topic-source-e1')
+    expect(src.openMatter).toHaveBeenCalledWith('cli:abc')
+    await ui.click('topic-wrong-e1')
+    expect(src.topicEdit).toHaveBeenCalledWith('wrong', { id: 'e1' })
+    await ui.click('topic-message-m9')
+    expect(src.locateMessage).toHaveBeenCalledWith('m9')
+    await ui.click('topic-close')
+    expect(ui.byId('topic-title')).toBeNull()
+  })
+  it('从别处点开一个话题 ⇒ 直接到那个话题;收起后再点同一个也打得开', async () => {
+    const ui = await mount(source())
+    ui.page.openTopic('t2')
+    await vi.waitFor(() => expect(ui.byId('topic-title').textContent).toBe('春天搬家'))
+    await ui.click('topic-close')
+    ui.page.openTopic('t2')
+    await vi.waitFor(() => expect(ui.byId('topic-title').textContent).toBe('春天搬家'))
+  })
+  it('CC 眼中的你:写的几段和依据;更新 ⇒ 送出去、说在更新', async () => {
+    const src = source(), ui = await mount(src)
+    await vi.waitFor(() => expect(ui.byId('memory-portrait-toggle')).not.toBeNull())
+    await ui.click('memory-portrait-toggle')
+    expect(ui.byId('memory-portrait-words').textContent).toContain('不爱客套')
+    expect(ui.byId('memory-portrait-words').textContent).toContain('memory.md')
+    const now = await src.portrait()
+    src.portrait.mockResolvedValue({ ...now, updating: true })
+    await ui.click('memory-portrait-update')
+    expect(src.updatePortrait).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(ui.byId('memory-portrait-state').textContent).toContain('正在更新'))
   })
   it('不改桌面自己的样式:它往文档里塞的那份重置停用了', async () => {
     await mount(source())

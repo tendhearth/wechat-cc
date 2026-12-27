@@ -38,7 +38,7 @@ describe('11-08 component appearance contract (ratchet)', () => {
     expect(source('apps/app/src/ui/StatusPill.tsx')).toContain('StatusWord')
     expect(source('apps/app/src/ui/StatusPill.tsx')).not.toMatch(/\bDot\b|Record<StatusKey/)
     expect(source('apps/app/src/ui/TopicRow.tsx')).toContain('accessibilityState={{ selected:')
-    for (const [file, variant] of [['ui/ConversationScreen', 'chat'], ['ui/TerminalDetail', 'chat'], ['app/chat-search', 'search'], ['app/topics', 'search'], ['ui/ChangeReview', 'comment']]) expect(source(`apps/app/src/${file}.tsx`), file).toContain(`variant="${variant}"`)
+    for (const [file, variant] of [['ui/ConversationScreen', 'chat'], ['ui/TerminalDetail', 'chat'], ['app/chat-search', 'search'], ['ui/TopicList', 'search'], ['ui/ChangeReview', 'comment']]) expect(source(`apps/app/src/${file}.tsx`), file).toContain(`variant="${variant}"`)
   })
 })
 

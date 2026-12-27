@@ -105,6 +105,7 @@ describe('从路由表推出来的名单与改造前快照逐条一致', () => {
       'GET /v1/roster', // 名单只给 operator 与配对设备。
       'GET /v1/matter/owner-chat/model', 'POST /v1/matter/owner-chat/model', // 桌面聊天框换模型(2026-12-25):配对设备本来就有,加本机 operator;会话令牌与链接照旧不行。
       'GET /v1/memory/curated', 'POST /v1/memory/correct', // 桌面用手机那一套记忆页(2026-12-25):配对设备本来就有,加本机 operator;会话令牌与链接照旧不行。
+      'GET /v1/memory/portrait/view', 'POST /v1/memory/portrait/update', // CC 眼中的主人与更新(2026-12-27):配对设备与本机 operator;会话令牌与链接不行。
       'GET /v1/settings/recap', 'POST /v1/settings/recap', // 桌面偏好。
       'GET /v1/calendar/status', 'POST /v1/calendar/enabled', // 桌面日历偏好。
       'GET /v1/permissions', 'POST /v1/permissions/request', // 设置时的系统权限(屏幕录制 / 文件夹,2026-12-08):只给本机 operator,会话令牌一律不行。
