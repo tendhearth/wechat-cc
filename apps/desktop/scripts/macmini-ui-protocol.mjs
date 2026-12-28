@@ -2,8 +2,8 @@
 import path, { posix } from 'node:path'
 
 const QA_APPS = new Set(['com.tendhearth.cc-motion-qa-20261029', 'com.tendhearth.cc-native-control-20261030'])
-const COMMANDS = new Set(['status', 'doctor', 'native-smoke', 'browser', 'unit', 'full', 'full-platform', 'capture', 'embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build', 'production-build', 'affected', 'app-status', 'app-prepare', 'app-build', 'app-maestro'])
-const LONG_COMMANDS = new Set(['browser', 'unit', 'production-build', 'app-prepare', 'app-build', 'app-maestro'])
+const COMMANDS = new Set(['status', 'doctor', 'native-smoke', 'browser', 'unit', 'full', 'full-platform', 'capture', 'embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build', 'affected', 'app-status', 'app-prepare', 'app-build', 'app-maestro'])
+const LONG_COMMANDS = new Set(['browser', 'unit', 'app-prepare', 'app-build', 'app-maestro'])
 export const isLongJob = command => LONG_COMMANDS.has(command) || /^embedded.*-build$/.test(command)
 export const validJobId = id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id)
 export const LANES = Object.freeze([...COMMANDS])
@@ -12,8 +12,7 @@ export const LANES = Object.freeze([...COMMANDS])
 const WINDOW_COMMANDS = new Set(['doctor', 'native-smoke', 'capture', 'embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build'])
 export const opensWindow = command => WINDOW_COMMANDS.has(command)
 export const usesDeskSnapshot = command => command === 'embedded-desk' || command === 'embedded-desk-build'
-export const usesBrowserSourceSnapshot = (command, expectedSource) =>
-  command === 'browser' || usesDeskSnapshot(command) || (command === 'production-build' && expectedSource !== undefined)
+export const usesBrowserSourceSnapshot = command => command === 'browser' || usesDeskSnapshot(command)
 
 // 登记在册的测试机(主人 2026-12-12 定)。homes-mac-mini 是大脑,跑着微信中枢,只当 SSH 跳板,不在这张表里。
 // windows:这台机器上能不能开真实窗口。xgz 那台有人天天在用,而且任务多半没人看着:

@@ -8,7 +8,7 @@ const headlessLab = '/Users/xgz/ci/cc-ui-lab/base-20261212'
 const XGZ = { computerName: 'xgz’s Mac Mini', homeDir: '/Users/xgz', platformName: 'darwin' }
 const HOMEBOT = { computerName: 'Homebot’s Mac mini', homeDir: '/Users/homebot', platformName: 'darwin' }
 const WINDOW_LANES = ['doctor', 'native-smoke', 'capture', 'embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build']
-const HEADLESS_LANES = ['status', 'unit', 'browser', 'production-build', 'app-status', 'app-prepare', 'app-build', 'app-maestro']
+const HEADLESS_LANES = ['status', 'unit', 'browser', 'app-status', 'app-prepare', 'app-build', 'app-maestro']
 const fixture = () => ({ bundleId: 'com.tendhearth.cc-motion-qa-20261029',
   appPath: `${lab}/native-target/debug/bundle/macos/Tendhearth CC Motion QA.app`, stateRoot: `${lab}/state/run-1` })
 
