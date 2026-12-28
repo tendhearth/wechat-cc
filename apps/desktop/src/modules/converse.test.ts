@@ -35,7 +35,7 @@ beforeEach(async () => {
   vi.resetModules()
   vi.useFakeTimers()
   dom=new Window()
-  els = Object.fromEntries(['root', 'scroll', 'latest', 'offline-note', 'input', 'send', 'delegate', 'voice-toggle', 'mic', 'cancel-recording', 'recording', 'recording-label', 'recording-time', 'recording-hint'].map(id => [`converse-${id}`, new El()]))
+  els = Object.fromEntries(['root', 'scroll', 'latest', 'offline-note', 'followup', 'input', 'send', 'delegate', 'voice-toggle', 'mic', 'cancel-recording', 'recording', 'recording-label', 'recording-time', 'recording-hint'].map(id => [`converse-${id}`, new El()]))
   vi.stubGlobal('window', {})
   vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} })
   vi.stubGlobal('document', { documentElement: dom.document.documentElement, getElementById: (id: string) => els[id], querySelectorAll: (selector:string) => els['converse-scroll']!.node.querySelectorAll(selector), querySelector: (selector:string) => els['converse-scroll']!.node.querySelector(selector) })
@@ -493,4 +493,141 @@ it('手上主入口不可用(not_own / unsupported)时禁用发送且不画叫 C
   dom.document.documentElement.removeAttribute('data-desk-home-unavailable')
   reflectConversationAvailability()
   expect(send.disabled).toBe(false)
+})
+
+// ── CC 还在答的时候接着说 ──────────────────────────────────────────────
+const said = () => invoke.mock.calls.filter(([cmd]) => cmd === 'agent_converse').map(([, args]) => args.text)
+const say = (text: string) => { els['converse-input']!.value = text; els['converse-send']!.handlers.click!() }
+/** 每次 agent_converse 都挂着,由用例逐个收尾。 */
+const holdReplies = () => {
+  const turns: { ok: (text: string) => void; fail: (message: string) => void }[] = []
+  invoke.mockImplementation(() => new Promise((resolve, reject) => { turns.push({ ok: resolve, fail: message => reject(Error(message)) }) }))
+  return turns
+}
+
+it('CC 还在答时输入框照样能写;接着说的几句答完合成一句发出去', async () => {
+  const turns = holdReplies()
+  say('帮我看看周末去哪')
+  await settle()
+  expect(els['converse-input']!.disabled).toBe(false)
+  expect(els['converse-send']!.disabled).toBe(false)
+  expect(els['converse-input']!.value).toBe('')
+  say('两个人')
+  say('别太远')
+  await settle()
+  expect(said()).toEqual(['帮我看看周末去哪'])
+  expect(els['converse-followup']!.hidden).toBe(false)
+  expect(els['converse-followup']!.innerHTML).toContain('CC 答完就发')
+  turns[0]!.ok('可以去海边')
+  await settle()
+  expect(said()).toEqual(['帮我看看周末去哪', '两个人\n\n别太远'])
+  expect(els['converse-followup']!.hidden).toBe(true)
+  turns[1]!.ok('那就近郊')
+  await settle()
+  expect(said()).toHaveLength(2)
+  expect(els['converse-scroll']!.innerHTML).toContain('那就近郊')
+})
+
+it('接着说的话没发之前能拿回来改,正在写的接在后面', async () => {
+  const turns = holdReplies()
+  say('第一句')
+  await settle()
+  say('写错了')
+  els['converse-input']!.value = '还在写'
+  els['converse-followup']!.handlers.click!({ target: { closest: () => ({}) } })
+  expect(els['converse-input']!.value).toBe('写错了\n\n还在写')
+  expect(els['converse-followup']!.hidden).toBe(true)
+  turns[0]!.ok('好')
+  await settle()
+  expect(said()).toEqual(['第一句'])
+  expect(els['converse-input']!.value).toBe('写错了\n\n还在写')
+})
+
+it('这一句没发成:它和后面接着说的都回到输入框,不自动发', async () => {
+  const turns = holdReplies()
+  say('第一句')
+  await settle()
+  say('补一句')
+  els['converse-input']!.value = '还在写'
+  turns[0]!.fail('network down')
+  await settle()
+  expect(said()).toEqual(['第一句'])
+  expect(els['converse-input']!.value).toBe('第一句\n\n补一句\n\n还在写')
+  expect(els['converse-followup']!.hidden).toBe(true)
+})
+
+it('正在组字时没发成:等这个词打完再放回去', async () => {
+  const turns = holdReplies()
+  say('第一句')
+  await settle()
+  const input = els['converse-input']!
+  input.handlers.compositionstart!()
+  input.value = 'ni'
+  const done = input.handlers.compositionend!
+  turns[0]!.fail('network down')
+  await settle()
+  expect(input.value).toBe('ni')
+  input.value = '你'
+  done(); input.handlers.compositionend!()
+  expect(input.value).toBe('第一句\n\n你')
+})
+
+it('CC 停了:收着的话回到输入框,不丢也不硬发', async () => {
+  const turns = holdReplies()
+  say('第一句')
+  await settle()
+  say('补一句')
+  vi.spyOn(document.documentElement, 'hasAttribute').mockImplementation(name => name === 'data-desk-cc-stopped')
+  turns[0]!.ok('好')
+  await settle()
+  expect(said()).toEqual(['第一句'])
+  expect(els['converse-input']!.value).toBe('补一句')
+})
+
+it('CC 正在答微信:桌面这句收着,那一轮答完就发', async () => {
+  vi.resetModules()
+  els['converse-root'] = new El()
+  let turn = 'wechat-turn', stream!: (data: unknown) => void
+  vi.doMock('./conversation-contracts.js', () => ({ mountOwnerConversation: (_root: unknown, _call: unknown, render: { stream: (data: unknown) => void }) => {
+    stream = render.stream
+    return { ready: Promise.resolve(true), read: async () => {}, refresh: async () => {}, destroy() {}, turn: () => turn, stop: async () => {} }
+  } }))
+  try {
+    const { initConversePage } = await import('./converse.js')
+    initConversePage({ invoke, invokeWorkbenchApi: async () => ({}) })
+    await settle()
+    stream({ events: [], running: { turnId: turn } })
+    invoke.mockRejectedValueOnce(Error('session_busy'))
+    say('顺便问一句')
+    await settle()
+    expect(els['converse-followup']!.innerHTML).toContain('顺便问一句')
+    expect(els['converse-scroll']!.innerHTML).not.toContain('CC 正在忙')
+    expect(said()).toHaveLength(1)
+    stream({ events: [], running: { turnId: turn } })
+    await settle()
+    expect(said()).toHaveLength(1)
+    turn = ''
+    stream({ events: [], running: null })
+    await settle()
+    expect(said()).toEqual(['顺便问一句', '顺便问一句'])
+    expect(els['converse-followup']!.hidden).toBe(true)
+  } finally { vi.doUnmock('./conversation-contracts.js') }
+})
+
+it('还没发出去就关了窗口:再打开时文字在输入框里,不自动发', async () => {
+  const stored = new Map<string, string>()
+  vi.stubGlobal('localStorage', { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { stored.set(k, v) } })
+  holdReplies()
+  say('第一句')
+  await settle()
+  say('别忘了这句')
+  vi.resetModules()
+  els['converse-root'] = new El(); els['converse-input'] = new El()
+  invoke.mockClear()
+  const { initConversePage } = await import('./converse.js')
+  initConversePage({ invoke })
+  await settle()
+  expect(els['converse-input']!.value).toBe('别忘了这句')
+  expect(said()).toEqual([])
+  expect([...stored.values()].join('')).not.toContain('别忘了这句')
 })

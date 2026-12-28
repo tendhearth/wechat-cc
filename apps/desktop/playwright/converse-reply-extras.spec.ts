@@ -105,3 +105,38 @@ test('an attachments-only turn renders the sticker as the CC line, without a bla
   await expect(cc.locator('.converse-bubble')).toHaveCount(0)
   await expect(page.locator('.converse-system-line')).toHaveCount(0)
 })
+
+test('CC 还在答时接着说:收在输入框上方,能拿回来改,答完合成一句发出去', async ({ page, shimUrl }) => {
+  await openChat(page, shimUrl)
+  const sent: string[] = []
+  let release: () => void = () => {}
+  const held = new Promise<void>(done => { release = done })
+  await page.route('**/__invoke', async route => {
+    const body = route.request().postDataJSON()
+    if (body?.command !== 'agent_converse') return route.fallback()
+    sent.push(body.args.text)
+    if (sent.length === 1) await held
+    return route.fulfill({ json: { result: { reply: sent.length === 1 ? '可以去海边走走。' : '那就去近郊的湖边。' } } })
+  })
+  const input = page.locator('#converse-input'), waiting = page.locator('#converse-followup')
+  await input.fill('周末去哪好')
+  await input.press('Enter')
+  await expect(input).toBeEnabled()
+  await expect(input).toHaveValue('')
+  await input.fill('两个人，别太远')
+  await input.press('Enter')
+  await expect(waiting).toContainText('CC 答完就发')
+  await expect(waiting).toContainText('两个人，别太远')
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, 'converse-followup-waiting.png') })
+  expect(sent).toEqual(['周末去哪好'])
+
+  await waiting.getByRole('button', { name: '拿回来改' }).click()
+  await expect(waiting).toBeHidden()
+  await expect(input).toHaveValue('两个人，别太远')
+  await input.fill('两个人，一小时内能到')
+  await input.press('Enter')
+  release()
+  await expect(page.locator('.converse-msg-cc').last()).toContainText('近郊的湖边')
+  expect(sent).toEqual(['周末去哪好', '两个人，一小时内能到'])
+  await expect(waiting).toBeHidden()
+})
