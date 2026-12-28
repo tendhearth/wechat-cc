@@ -41,7 +41,7 @@
 
 同 PR 的新运行仍取消旧运行;`ci land` 按 workflow/作业名和运行时间或 run ID 取最新检查,无 startedAt 的 cancelled 也可用 run ID 比较。`ci triage` 取同 SHA 最新运行,同一轮里有更新成功同名 job 才忽略旧 cancelled;新失败不能被旧成功掩盖。
 
-`wechat-cc ci land <最上层 PR>` 等 PR 的 CI 绿了用 `gh pr merge --auto` 排进合并队列,等到合进去;离开队列又没合 ⇒ 查队列那一轮,除了下面说的「没人接单」都停下来(退出码 1)。不要求 PR 先跟 dev 同步,等待期间 dev 被合了别的也不停 —— 组合起来对不对,队列那一轮会测。叠加分支照旧支持:下层合进去以后上层 rebase 到 dev、推上去,再用新 head 排进队列(`--auto` 会等它的新 CI)。`--direct` 不走队列、照老办法:要求跟 dev 同步、PR 上三平台绿,等待期间 dev 变了就停 —— 只在队列关掉时用。空 rollup 不算绿,默认至少 5 条非 skipped 检查;纯文档给 `--min-checks 1`。串内下层 squash 后上层仍按旧 head rebase,最终是否复用由 tree 回执决定,不同就完整跑。合并仍带 `--match-head-commit`,由指定整合者在自己的 detached worktree 串行执行。
+`wechat-cc ci land <最上层 PR>` 单独一个 PR 一上来就用 `gh pr merge --auto` 交给 GitHub,检查过了它自己排进合并队列,跑命令的电脑睡了也照样合(2026-12-28:#1318 因为合上电脑白等 55 分钟);红了或 head 变了就收回。叠起来的一串先等最上层的 CI 绿。然后等到合进去;离开队列又没合 ⇒ 查队列那一轮,除了下面说的「没人接单」都停下来(退出码 1)。不要求 PR 先跟 dev 同步,等待期间 dev 被合了别的也不停 —— 组合起来对不对,队列那一轮会测。叠加分支照旧支持:下层合进去以后上层 rebase 到 dev、推上去,再用新 head 排进队列(`--auto` 会等它的新 CI)。`--direct` 不走队列、照老办法:要求跟 dev 同步、PR 上三平台绿,等待期间 dev 变了就停 —— 只在队列关掉时用。空 rollup 不算绿,默认至少 5 条非 skipped 检查;纯文档给 `--min-checks 1`。串内下层 squash 后上层仍按旧 head rebase,最终是否复用由 tree 回执决定,不同就完整跑。合并仍带 `--match-head-commit`,由指定整合者在自己的 detached worktree 串行执行。
 
 bun 版本在 workflow 里**钉死**(`bun-version: 1.3.14`),不用 `latest` —— 上游发新版能让 CI 在没有任何提交的情况下自己变红。升 bun 该是一件有人盯着的事。
 
