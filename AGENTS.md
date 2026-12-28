@@ -22,10 +22,10 @@ Tendhearth CC 是住在用户自己电脑上的个人 AI,日常称呼为 CC。da
 
 ## 标准回路
 
-开发者在自己的分支完成修改、验证和提交,交给整合者。主线不许删,新功能要接进某条主线(`src/daemon/__e2e__/journeys.e2e.test.ts`);别的测试随便删改,也不要求补;同一改动只完整查一遍(队列那一遍),之前不另跑测试机的网页道。见 `docs/maintainer/verify.md`。整合者用 `ci land` 把 PR 排进 `dev` 的合并队列(队列绿了才进),确认部署 tree 被 CI 覆盖后部署。分工、冲突处理和运行环境隔离见[维护者手册](docs/maintainer/README.md#多-agent-协作)。
+开发者在自己的分支完成修改、验证和提交,交给整合者。主线不许删,新功能要接进某条主线(`src/daemon/__e2e__/journeys.e2e.test.ts`);别的测试随便删改,也不要求补;同一改动只完整查一遍(队列那一遍),之前不另跑测试机的网页道 —— 只有页面样子变了、要看截图时才跑。一件事一个 PR,不拆成几个各查一遍。见 `docs/maintainer/verify.md`。整合者用 `ci land` 把 PR 排进 `dev` 的合并队列(队列绿了才进),确认部署 tree 被 CI 覆盖后部署。分工、冲突处理和运行环境隔离见[维护者手册](docs/maintainer/README.md#多-agent-协作)。
 
 ```bash
-# 开发分支本地验证:只跑改动牵连到的(typecheck + depcheck + 牵连的测试 + 全部守卫);端到端在合并队列里跑,不用本机先跑
+# 开发分支本地验证:只跑改动牵连到的(typecheck + depcheck + 牵连的测试);守卫和端到端在合并队列里跑,不用本机先跑
 # 全绿才记下这份内容;git push 时 pre-push 钩子查(装一次:git config core.hooksPath scripts/git-hooks)
 bun run verify
 # 合并队列绿 = 合入门 = 部署门(只用 Linux:守卫 + 高风险单测 + 端到端);不用先跟 dev 同步(ci land 会排进队列)
@@ -38,6 +38,9 @@ wechat-cc ci triage --wait --rerun --sha <合入提交>
 wechat-cc self ship                                            # 负载 → 网络守护 → 构建 → self deploy → 两条自检(红了回滚)
 # self ship 更新的是跑命令的这台;日常主脑在另一台机器上时(2026-12-07 起是 homes-mac-mini)用 self ship-to,见 deploy.md「主脑在另一台机器上」
 wechat-cc self ship-to homes-mac-mini                          # 这台签好整包 → 传过去 → 那头验 → 换包 → 健康门(红了自动换回);先 --dry-run
+# 主人自己电脑上的桌面 app(改了界面才要):测试机编、这台签、这台装,不经 GitHub;install 之前要主人点头
+scripts/own-app.sh build                                       # 打好签好,打印 app 在哪
+scripts/own-app.sh install <app>                               # 备份 → 换包 → 查健康(起不来自动换回)
 # 部署后主动自检:selftest phone / chat / workbench + 新路由闭环
 # 4h soak 后台跑;只有改开机/关机/重启顺序才等它(--min-restarts 1)
 wechat-cc self soak

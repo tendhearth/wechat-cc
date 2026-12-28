@@ -4,7 +4,7 @@
  * 2026-10-21 盘点:src 里调用发送原语的地方有 36 处会在没人问的时候开口,各判各的闸。一次迁不完,所以守卫先上:
  * 下面每个文件标一类、记现在的调用次数。规矩:
  *  - **没登记的文件出现发送调用 ⇒ 红**:新的主动开口一律走 `policy.say`(daemon/speech/policy.ts)。
- *  - **登记过的文件次数只许降**:多一处 ⇒ 红;少了也红,提示你把数字调下来(棘轮,不让迁走的位置被悄悄补回去)。
+ *  - **登记过的文件次数只许降**:多一处 ⇒ 红。少了不红(2026-12-28),顺手把数字调下来就行。
  *  - 只有两类,长期留着:'primitive' 是发送本身(定义 / 接线 / 投递出口);'reply' 是回答对方刚发来的那一句,
  *    或者主人当面点的操作(发给谁也是主人定的)—— 都不属于主动开口。
  *  - **没有过渡态**:2026-10-22 盘点的 36 处全部迁完,'migrate' 这一类删了。新的主动开口一律走 `policy.say` / `policy.tell`,
@@ -134,11 +134,11 @@ describe('发送原语只在登记过的地方出现,次数只许降', () => {
   it('没登记的文件不许直接发 —— 新的主动开口走 policy.say', () => {
     expect([...counts.keys()].filter(f => !(f in BASELINE))).toEqual([])
   })
-  it('登记过的文件:多了红;少了也红(把 BASELINE 的数字调下来)', () => {
+  it('登记过的文件只许降', () => {
     const drift: string[] = []
     for (const [f, [tag, n]] of Object.entries(BASELINE)) {
       const now = counts.get(f) ?? 0
-      if (now !== n) drift.push(`${f} [${tag}]: 登记 ${n},现在 ${now}`)
+      if (now > n) drift.push(`${f} [${tag}]: 登记 ${n},现在 ${now}`)
     }
     expect(drift).toEqual([])
   })

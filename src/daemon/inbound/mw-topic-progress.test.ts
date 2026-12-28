@@ -59,10 +59,18 @@ describe('问话题和接着做', () => {
     expect(a.commands).toHaveLength(1)
   })
 
+  it('任务没变，只是名单上「刚有动静」的时间晚到 5 秒，照样接着做', async () => {
+    const a = scene()
+    await a.run('登录到哪了')
+    a.state.rows = [snapshot({ updatedAt: NOW - 55_000 })]
+    await a.run('好，继续')
+    expect(a.commands).toHaveLength(1)
+  })
+
   it.each(['变了', '改名', '过期', '读失败', '对话被打断', '提醒期间出现审批', '决定变动'])('%s 时不能改投新目标，也不把原句给模型猜', async what => {
     const a = scene()
     await a.run('登录到哪了')
-    if (what === '变了') a.state.rows = [snapshot({ updatedAt: NOW + 1000 })]
+    if (what === '变了') a.task.updatedAt = NOW + 1000
     if (what === '改名') a.state.rows[0]!.place.name = '别的'
     if (what === '过期') a.advance(31 * 60_000)
     if (what === '读失败') a.state.readError = true

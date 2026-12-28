@@ -1,5 +1,5 @@
 /**
- * 住在 src/ 里的仓库级守卫要标 `@repo-guard`,`bun run verify` 才会不管改了什么都跑它。
+ * 住在 src/ 里的仓库级守卫要标 `@repo-guard`,合并队列才会不管改了什么都跑它。
  *
  * 2026-10-23 #646:src/lib/read-json-file.test.ts 里「生产代码不许裸 JSON.parse(readFileSync)」那条扫的是整个 src,
  * 但它跟单测放在一个文件里、文件名不带 guard.test,verify 的 import 图又看不见它守的文件 ⇒ 本地绿、CI 红。
@@ -32,6 +32,6 @@ describe('src 里的仓库级守卫都标了 @repo-guard', () => {
     const missing = walk(join(ROOT, 'src'))
       .filter(f => { const t = readFileSync(f, 'utf8').replace(/\r\n/g, '\n'); return SCANS_DIR.test(t) && FINDS_ROOT.test(t) && !t.includes('@repo-guard') })
       .map(f => relative(ROOT, f).split('\\').join('/'))
-    expect(missing, '在文件第一行加 // @repo-guard <一句话>,verify 才会每次都跑它').toEqual([])
+    expect(missing, '在文件第一行加 // @repo-guard <一句话>,合并队列才会每次都跑它').toEqual([])
   })
 })

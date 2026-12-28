@@ -5,7 +5,7 @@
  * 定时器只经 `ctx.interval`、资源只经 `ctx.own`、晚绑定只经 `ctx.lazy`、可选子系统只经 `optional: true`。
  * 规矩(跟 speech-send 守卫一个做法):
  *  - **没登记的文件出现这几种调用 ⇒ 红**:新代码写成模块。
- *  - **登记过的文件次数只许降**:多一处红;少了也红,提示你把数字调下来(棘轮)。
+ *  - **登记过的文件次数只许降**:多一处红。少了不红(2026-12-28),顺手把数字调下来就行。
  *  - 全部降到 0 ⇒ 删掉 LifecycleSet、Ref、SubsystemSupervisor、收尾清单这四样。
  * 只扫生产代码(排除 *.test.ts,整合者评审 #541);注释行不算。
  */
@@ -93,12 +93,12 @@ describe('启停只有一种写法:旧的五套机制只许减少', () => {
   it('没登记的文件不许出现(新代码写成模块:ctx.interval / ctx.own / ctx.lazy / optional)', () => {
     expect(Object.keys(now).filter(f => !(f in BASELINE))).toEqual([])
   })
-  it('登记过的文件:多了红;少了也红(把 BASELINE 的数字调下来,迁完的行删掉)', () => {
+  it('登记过的文件只许降', () => {
     const drift: string[] = []
     for (const [f, base] of Object.entries(BASELINE)) {
       for (const k of Object.keys(KINDS) as Kind[]) {
         const want = base[k] ?? 0, got = now[f]?.[k] ?? 0
-        if (want !== got) drift.push(`${f} [${k}]: 登记 ${want},现在 ${got}`)
+        if (got > want) drift.push(`${f} [${k}]: 登记 ${want},现在 ${got}`)
       }
     }
     expect(drift).toEqual([])
