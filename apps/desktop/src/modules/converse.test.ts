@@ -587,31 +587,26 @@ it('CC 停了:收着的话回到输入框,不丢也不硬发', async () => {
 it('CC 正在答微信:桌面这句收着,那一轮答完就发', async () => {
   vi.resetModules()
   els['converse-root'] = new El()
-  let turn = 'wechat-turn', stream!: (data: unknown) => void
-  vi.doMock('./conversation-contracts.js', () => ({ mountOwnerConversation: (_root: unknown, _call: unknown, render: { stream: (data: unknown) => void }) => {
-    stream = render.stream
-    return { ready: Promise.resolve(true), read: async () => {}, refresh: async () => {}, destroy() {}, turn: () => turn, stop: async () => {} }
-  } }))
-  try {
-    const { initConversePage } = await import('./converse.js')
-    initConversePage({ invoke, invokeWorkbenchApi: async () => ({}) })
-    await settle()
-    stream({ events: [], running: { turnId: turn } })
-    invoke.mockRejectedValueOnce(Error('session_busy'))
-    say('顺便问一句')
-    await settle()
-    expect(els['converse-followup']!.innerHTML).toContain('顺便问一句')
-    expect(els['converse-scroll']!.innerHTML).not.toContain('CC 正在忙')
-    expect(said()).toHaveLength(1)
-    stream({ events: [], running: { turnId: turn } })
-    await settle()
-    expect(said()).toHaveLength(1)
-    turn = ''
-    stream({ events: [], running: null })
-    await settle()
-    expect(said()).toEqual(['顺便问一句', '顺便问一句'])
-    expect(els['converse-followup']!.hidden).toBe(true)
-  } finally { vi.doUnmock('./conversation-contracts.js') }
+  let running: { turnId: string } | null = { turnId: 'wechat-turn' }
+  const api = async (_method: string, path: string) => path.includes('/capabilities') ? { routes: 'v1', topics: 'v1' }
+    : path.includes('/events') ? { cursor: 0, events: [], running }
+    : path.includes('/work') ? { references: [], results: [], nextCursor: null }
+    : { messages: [], earlier: null, later: null }
+  const { initConversePage } = await import('./converse.js')
+  initConversePage({ invoke, invokeWorkbenchApi: api })
+  await vi.advanceTimersByTimeAsync(1_000)
+  invoke.mockRejectedValueOnce(Error('session_busy'))
+  say('顺便问一句')
+  await settle()
+  expect(els['converse-followup']!.innerHTML).toContain('顺便问一句')
+  expect(els['converse-scroll']!.innerHTML).not.toContain('CC 正在忙')
+  await vi.advanceTimersByTimeAsync(2_000)
+  expect(said()).toHaveLength(1)
+  running = null
+  await vi.advanceTimersByTimeAsync(1_000)
+  await settle()
+  expect(said()).toEqual(['顺便问一句', '顺便问一句'])
+  expect(els['converse-followup']!.hidden).toBe(true)
 })
 
 it('还没发出去就关了窗口:再打开时文字在输入框里,不自动发', async () => {
