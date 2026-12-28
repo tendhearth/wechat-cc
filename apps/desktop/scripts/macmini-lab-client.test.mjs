@@ -49,7 +49,7 @@ test('missing job after failed delivery preserves original failure', async () =>
 })
 test('reattach has a finite budget and reports the id', async () => {
   const { run, calls, log } = fake([{ code: 255 }, { code: 255 }], { CC_UI_REATTACH_MS: '6000' })
-  expect(await run('production-build')).toBe(1)
+  expect(await run('browser')).toBe(1)
   expect(log.err).toContain('重连超时')
   expect(log.err).toContain(calls[0].request.job.id)
 })
@@ -74,8 +74,8 @@ test('management commands use the bootstrap on the headless default or named tar
 
 test('only long UI commands opt into the job transport, with original bodies', () => {
   for (const command of ['status', 'doctor', 'embedded', 'embedded-desk', 'capture', 'native-smoke', 'app-status',
-    'browser', 'unit', 'production-build', 'app-prepare', 'app-build', 'app-maestro', 'embedded-build', 'embedded-desk-build']) {
-    const long = ['browser', 'unit', 'production-build', 'app-prepare', 'app-build', 'app-maestro', 'embedded-build', 'embedded-desk-build'].includes(command)
+    'browser', 'unit', 'app-prepare', 'app-build', 'app-maestro', 'embedded-build', 'embedded-desk-build']) {
+    const long = ['browser', 'unit', 'app-prepare', 'app-build', 'app-maestro', 'embedded-build', 'embedded-desk-build'].includes(command)
     const code = main(['node', 'entry', command], { CC_UI_EXPECTED_SOURCE: 'a'.repeat(40) }, (_, args, { input }) => {
       const end = 4 + input.readUInt32BE(0)
       const { request } = JSON.parse(input.subarray(4, end))

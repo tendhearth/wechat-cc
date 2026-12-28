@@ -1,6 +1,6 @@
 #!/bin/bash
 # 主人自己电脑上的桌面 app:测试机编译,这台签名,这台安装。不经 GitHub(那条留给公开发版)。
-#   scripts/own-app.sh build [homebot|xgz]   在 dev 的提交上跑;打好、签好,打印 app 在哪。什么都不装。
+#   scripts/own-app.sh build           在 dev 的提交上跑;打好、签好,打印 app 在哪。什么都不装。
 #   scripts/own-app.sh install <app>         备份 → 换包 → 重启后台 → 查健康;起不来自动换回。要主人点头才跑。
 # 为什么:2026-12-27 一次 GitHub 桌面构建从触发到拿到包 15 小时,真正在编的只有 9 分钟,其余在等批准、等空闲的 Mac。
 # 说明:docs/maintainer/deploy.md「主人自己电脑上的桌面 app」。
@@ -11,26 +11,42 @@ TEAM="9Y6JAPDP7A"
 die() { echo "✗ $*" >&2; exit 1; }
 requirement() { codesign -d -r- "$1" 2>&1 | sed -n 's/^designated => //p'; }
 
+# 测试机上跑的那一段。不走 lab 那套(快照、清单、整机锁):编译不碰屏幕,也不怕别人同时在跑,
+# 只要慢一点、低优先级就行(主人 2026-12-28 同意不排队;前一次干活 3.5 分钟,排队 2 小时 11 分钟)。
+# 源码每次整个换新、时间戳写成现在(tar -m),自己的代码一定重编;依赖的编译结果留在 target 里接着用。
+remote_build() {
+  cat <<'R'
+set -euo pipefail
+sha="$1"; lab="$HOME/ci/cc-ui-lab"; tools="$lab/cc-pet-feel-20261101"; w="$lab/own-app"
+cd "$w"; rm -rf src; mkdir -p src out home; find out -name "*.zip" -mtime +1 -delete
+tar -xzmf "in-$sha.tgz" -C src; rm "in-$sha.tgz"
+run() { env -i HOME="$w/home" TMPDIR="${TMPDIR:-/tmp}" CI=true PATH="$tools/toolchain/bin:$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+  BUN_INSTALL_CACHE_DIR="$w/bun-cache" CARGO_HOME="$w/cargo" CARGO_TARGET_DIR="$w/target" CARGO_BUILD_JOBS=2 \
+  WECHAT_CC_ATELIER_SD_CLI="$tools/public-inputs/sd-cli" WECHAT_CC_VERIFIED_BUILD_SOURCE="$sha" nice -n 15 "$@"; }
+rm -rf target/release/bundle
+cd src; run bun install --frozen-lockfile --ignore-scripts
+run bun run --cwd apps/desktop tauri build --bundles app --no-sign --config '{"bundle":{"createUpdaterArtifacts":false}}' -- --locked
+ditto -c -k --keepParent "$w/target/release/bundle/macos/Tendhearth CC.app" "$w/out/$sha.zip"
+R
+}
+
 build() {
-  local mac="${1:-homebot}" host; cd "${REPO}"
-  case "${mac}" in homebot) host=homebot-mac-mini ;; xgz) host=xgz-mac-mini ;; *) die "不认识的测试机 ${mac}" ;; esac
+  local host="${OWN_APP_HOST:-homebot-mac-mini}"; cd "${REPO}"
   git fetch -q origin dev
-  [ -z "$(git status --porcelain)" ] || die "工作树不干净"
   git merge-base --is-ancestor HEAD origin/dev || die "这个提交还没进 dev"
-  local sha short cert out line; sha="$(git rev-parse HEAD)"; short="$(git rev-parse --short HEAD)"
+  local sha short cert out; sha="$(git rev-parse HEAD)"; short="$(git rev-parse --short HEAD)"
   # 证书用 SHA-1 点名:续期那阵子新旧两张同名,按名字签会报 ambiguous
   cert="$(security find-identity -v -p codesigning | awk -v t="(${TEAM})" '/Developer ID Application/ && index($0, t) { print $2; exit }')"
   [ -n "${cert}" ] || die "这台没有 Developer ID 证书"
   out="$(mktemp -d "${TMPDIR:-/tmp}/own-app-${short}.XXXXXX")"
-  echo "送源码到 ${mac} …"; node apps/desktop/scripts/macmini-browser-snapshot.mjs after "${mac}" > "${out}/snapshot.log" 2>&1 || { tail -5 "${out}/snapshot.log" >&2; die "源码没送到(${out}/snapshot.log)"; }
-  echo "编译(机器被别的任务占着就排队)…"
-  CC_UI_EXPECTED_SOURCE="${sha}" node apps/desktop/scripts/macmini-ui.mjs production-build "${mac}" > "${out}/build.log" 2>&1 || { tail -5 "${out}/build.log" >&2; die "没编出来(${out}/build.log)"; }
-  line="$(grep '^{"ok":true' "${out}/build.log" | tail -1)" || die "读不到构建结果"
-  local archive want commit
-  IFS=$'\t' read -r archive want commit < <(python3 -I -c 'import json,sys; p=json.loads(sys.argv[1])["result"]["package"]; print(p["archive"],p["archiveSha256"],p["commit"],sep="\t")' "${line}")
-  [ "${commit}" = "${sha}" ] || die "编的是 ${commit},不是 ${sha}"
-  scp -q "${host}:${archive}" "${out}/unsigned.zip"
-  [ "$(shasum -a 256 "${out}/unsigned.zip" | cut -d' ' -f1)" = "${want}" ] || die "传回来的包对不上摘要"
+  local w="ci/cc-ui-lab/own-app"
+  echo "在 ${host} 上编 ${short} …"
+  # 编的就是这个提交,工作树里没提交的改动不带
+  git archive --format=tar.gz "${sha}" | ssh "${host}" "mkdir -p ${w} && cat > ${w}/in-${sha}.tgz"
+  # 同时只编一份自己的 app;锁随进程走,断了自己放开
+  remote_build | ssh "${host}" "cat > ${w}/build-${sha}.sh && /usr/bin/lockf -t 1800 ${w}/lock /bin/bash ${w}/build-${sha}.sh ${sha}; r=\$?; rm -f ${w}/build-${sha}.sh; exit \$r" > "${out}/build.log" 2>&1 \
+    || { tail -15 "${out}/build.log" >&2; die "没编出来(${out}/build.log)"; }
+  scp -q "${host}:${w}/out/${sha}.zip" "${out}/unsigned.zip"
   mkdir "${out}/app"; ditto -x -k "${out}/unsigned.zip" "${out}/app"; rm "${out}/unsigned.zip"
   local app="${out}/app/${APP_NAME}" file ent="${REPO}/apps/desktop/src-tauri/entitlements.plist"
   # 和 tauri 打包时同一个签法:先里面的每一个,再整个包;动态库不带 entitlements
