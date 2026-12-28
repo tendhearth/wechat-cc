@@ -678,8 +678,9 @@ describe('schema lookup tables', () => {
     // 回答地方那一行上的问题一条(POST /v1/places/answer,2026-12-21)。 话题拆开 / 挪文件夹两条。
     // 2026-12-25 随功能删掉:交给 CC 一个目标七条;回到某一轮与行评论九条;笔友、心愿、介绍十三条。
     // 报额度读数一条(POST /v1/quota/readings,2026-12-25)。
+    // 手机上把还没轮到的那句拿回来一条(POST /v1/matter/owner-chat/take-back,2026-12-28)。
     // 回到一条会话的小卡一条(GET /v1/cli/return,2026-12-26)。
-    expect(Object.keys(RESPONSE_SCHEMAS).length).toBe(311) // +2:CC 眼中的主人与更新(memory/portrait/view · update,2026-12-27)
+    expect(Object.keys(RESPONSE_SCHEMAS).length).toBe(312) // +2:CC 眼中的主人与更新(memory/portrait/view · update,2026-12-27)
     expect(Object.keys(RESPONSE_SCHEMAS).filter(key => / \/v1\/account(?:\/|$)/.test(key)).sort()).toEqual([
       'GET /v1/account', 'GET /v1/account/phone-joins', 'POST /v1/account/join', 'POST /v1/account/login',
       'POST /v1/account/login/cancel', 'POST /v1/account/logout', 'POST /v1/account/phone-joins/resolve',

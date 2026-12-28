@@ -215,6 +215,16 @@ export function mobileChatRoutes(deps: MobileChatDeps | undefined): PhoneRouteTa
       if (!deps?.transcribeStatus) return err('voice_not_wired', 503)
       try { return json({ ok: true, configured: deps.transcribeStatus().configured === true }) } catch { return err('unavailable', 503) }
     }),
+    'POST /v1/matter/owner-chat/take-back': ownsMethod(async (_url: URL, req: Request) => {
+      if (req.method !== 'POST') return err('method_not_allowed', 405)
+      if (!deps?.chat.takeBack) return err('chat_not_wired', 503)
+      let body: unknown
+      try { body = await req.json() } catch { return err('bad_json', 400) }
+      const id = body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 1 ? (body as Record<string, unknown>).requestId : undefined
+      if (typeof id !== 'string' || !UUID.test(id)) return err('invalid', 400)
+      const text = deps.chat.takeBack(id)
+      return text === null ? err('already_started', 409) : json({ ok: true, text })
+    }),
     'POST /v1/matter/owner-chat/say': ownsMethod(async (url: URL, req: Request) => {
       if (req.method !== 'POST') return err('method_not_allowed', 405)
       if (!deps) return err('chat_not_wired', 503)

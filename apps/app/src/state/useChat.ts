@@ -31,6 +31,8 @@ export function useChat(): {
   retry(requestId: string, text: string): Promise<ChatSendOutcome>
   /** 「没确认送到 · 不管它」:清掉本机回执气泡。 */
   dismiss(requestId: string): void
+  /** CC 还没说的那句拿回来改:交还原话;已经开口 / 没连上 ⇒ null(那句留在原处)。 */
+  takeBack(requestId: string): Promise<string | null>
 } {
   const { backend } = useBackendCtx()
   const submit = useSubmit()
@@ -186,7 +188,15 @@ export function useChat(): {
 
   const dismiss = drop
 
-  return { seek, canLoadLater:!!laterAfterId,loadingLater,laterAfterId,loadLater, page: latest.data, error: latest.error, loading: latest.loading, refresh, noOwner, bubbles, canLoadOlder: !!cursor, loadingOlder, loadOlder, send, retry, dismiss }
+  const takeBack = useCallback(async (requestId: string): Promise<string | null> => {
+    let text: string | null = null
+    const r = await submit('chat:take-back', async () => { text = await backend.chatTakeBack(requestId) })
+    if (r === 'ok') drop(requestId)
+    await refresh()
+    return r === 'ok' ? text : null
+  }, [backend, submit, refresh, drop])
+
+  return { seek, canLoadLater:!!laterAfterId,loadingLater,laterAfterId,loadLater, page: latest.data, error: latest.error, loading: latest.loading, refresh, noOwner, bubbles, canLoadOlder: !!cursor, loadingOlder, loadOlder, send, retry, dismiss, takeBack }
 }
 
 function windowPage(page: ChatPageT, window: import('zod').infer<typeof import('@wechat-cc/protocol').ConversationWindow>): ChatPageT {

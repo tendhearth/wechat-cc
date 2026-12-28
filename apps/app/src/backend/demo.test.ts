@@ -278,7 +278,9 @@ describe('演示后端', () => {
     vi.useFakeTimers()
     try {
       const b = makeDemoBackend({ lang: 'zh-Hans' })
-      await b.chatSay('第一句', 'r1'); await b.chatSay('第二句', 'r2')
+      await b.chatSay('第一句', 'r1'); await b.chatSay('第二句', 'r2'); await b.chatSay('说错了', 'r3')
+      expect(await b.chatTakeBack('r3')).toBe('说错了')
+      await expect(b.chatTakeBack('r1')).rejects.toMatchObject({ code: 'stale' })
       expect(ChatPage.parse(await b.chat({}))).toMatchObject({ pending: { requestId: 'r1' }, waiting: [{ requestId: 'r2', text: '第二句' }] })
       await vi.advanceTimersByTimeAsync(DEMO_CHAT_REPLY_MS)
       expect(await b.chat({})).toMatchObject({ pending: { requestId: 'r2' }, waiting: [] })

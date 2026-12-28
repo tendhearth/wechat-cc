@@ -104,6 +104,15 @@ describe('makePhoneChat', () => {
       expect(after.calls.map(c => c.text)).toEqual(['b'])
       expect(rc.rows.has(RID(2))).toBe(true)
     })
+    it('没轮到的能拿回来(交还原话,同一 requestId 改了再说也行);在答的、带图的拿不回来', async () => {
+      const r = rig({ takeImages: () => [{ mime: 'image/png', bytes: new Uint8Array([1]) }] })
+      r.chat.say(RID(1), 'a', undefined, wait); r.chat.say(RID(2), 'b', undefined, wait)
+      r.chat.say(RID(3), 'c', { draftId: RID(8), attachmentIds: [RID(9)] }, wait)
+      expect([RID(1), RID(3), RID(7)].map(id => r.chat.takeBack!(id))).toEqual([null, null, null])
+      expect(r.chat.takeBack!(RID(2))).toBe('b')
+      r.chat.say(RID(2), 'b2', undefined, wait)
+      expect(r.chat.waiting!().map(j => j.text)).toEqual(['c', 'b2'])
+    })
     it('等着的时候主人换了 ⇒ 不说给别人', async () => {
       let owner = 'c0ffee01'
       const r = rig({ ownerMatterId: () => owner })

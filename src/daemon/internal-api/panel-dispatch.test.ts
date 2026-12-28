@@ -204,7 +204,7 @@ const P3E_LINK = ['POST /v1/matter/stop']
 const P3D_DEVICE = ['GET /v1/activity', 'GET /v1/home', 'GET /v1/jobs', 'GET /v1/letters/page', 'GET /v1/letters/sent', 'GET /v1/matter/input-receipt', 'GET /v1/matter/insight', 'GET /v1/phone/art/presence', 'GET /v1/phone/state', 'POST /v1/jobs/action', 'POST /v1/phone/push/register', 'POST /v1/phone/push/test',
   // P3d-2
   'GET /v1/companion/transcribe', 'GET /v1/matter/owner-chat/page', 'GET /v1/matter/owner-chat/voice', 'GET /v1/stickers/file/',
-  'GET /v1/workbench/attachment/upload', 'GET /v1/workbench/session/continue', 'POST /v1/matter/owner-chat/say',
+  'GET /v1/workbench/attachment/upload', 'GET /v1/workbench/session/continue', 'POST /v1/matter/owner-chat/say', 'POST /v1/matter/owner-chat/take-back',
   'POST /v1/workbench/attachment/chunk', 'POST /v1/workbench/session/continue',
   // P3d-3 terminal actions now use the shared internal dispatcher.
   ]

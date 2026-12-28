@@ -9,7 +9,7 @@ import { FlatList, KeyboardAvoidingView, Platform, Pressable, View } from 'react
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { t, type Lang } from '../i18n'
 import { useLang } from '../i18n/useLang'
-import { dropDraftImages, getDraft, peekDraftImages, setDraft } from '../state/drafts'
+import { dropDraftImages, getDraft, listReceipts, peekDraftImages, setDraft } from '../state/drafts'
 import { useBackendCtx } from '../state/BackendProvider'
 import { useConnection, useQuery } from '../state/hooks'
 import { useChat, type ChatSendOutcome } from '../state/useChat'
@@ -131,6 +131,11 @@ export default function Chat() {
   }
   const send = () => { const sent = text, imgs = images; if (sent.trim() || imgs.length) void run(() => chat.send(sent, imgs), sent) }
   const canSend = online && (!!text.trim() || images.length > 0) && !sending
+  // 拿回来的放在框里已经打的字前面:它本来就先说
+  const takeBack = async (b: Bubble) => {
+    const back = await chat.takeBack(b.requestId!)
+    if (back !== null) { setText([back, textRef.current].filter(v => v.trim()).join('\n')); inputRef.current?.focus() }
+  }
   const retry = (b: Bubble) => { if (b.requestId) void run(() => chat.retry(b.requestId!, b.text), null) }
 
   // 这条对话现在用谁(2026-10-06):一眼看见,点进去换。
@@ -267,7 +272,7 @@ export default function Chat() {
             </View>
           }
           renderItem={({ item }) => (
-            <>{item.gap?<Button testID="chat-load-later" kind="secondary" label={t(lang,'minimal.more')} busy={chat.loadingLater} onPress={()=>void chat.loadLater()} />:item.card ? <View><Txt role="caption" tone="inkSoft">CC</Txt><CompanionCard card={item.card} onSeen={companion.markSeen} /></View> : item.row ? <DelegationMessage live row={item.row} historical={item.historical} synced={online && !work.mattersError} /> : item.bubble ? <ChatBubble b={item.bubble} providers={chatModel.data?.providers} lang={lang} canRetry={online && !sending} onRetry={() => retry(item.bubble!)} onDismiss={() => chat.dismiss(item.bubble?.requestId ?? '')} checking={chat.loading} checkError={chat.error} onCheck={chat.refresh} /> : null}</>
+            <>{item.gap?<Button testID="chat-load-later" kind="secondary" label={t(lang,'minimal.more')} busy={chat.loadingLater} onPress={()=>void chat.loadLater()} />:item.card ? <View><Txt role="caption" tone="inkSoft">CC</Txt><CompanionCard card={item.card} onSeen={companion.markSeen} /></View> : item.row ? <DelegationMessage live row={item.row} historical={item.historical} synced={online && !work.mattersError} /> : item.bubble ? <ChatBubble b={item.bubble} providers={chatModel.data?.providers} lang={lang} canRetry={online && !sending} onRetry={() => retry(item.bubble!)} onTakeBack={() => void takeBack(item.bubble!)} onDismiss={() => chat.dismiss(item.bubble?.requestId ?? '')} checking={chat.loading} checkError={chat.error} onCheck={chat.refresh} /> : null}</>
           )}
         />
         <View style={{ paddingHorizontal: space.xl, paddingBottom: space.m, gap: space.s }}>
@@ -315,8 +320,11 @@ export default function Chat() {
   )
 }
 
+// 带图的不给拿:图已经交到电脑上,拿回来只剩字
+const canTakeBack = (b: Bubble) => !listReceipts().find(r => r.requestId === b.requestId)?.materials
+
 // 一条的样子在 ChatMessage.tsx(桌面也用);这里只接手机自己的:审批页、附件怎么打开、没送到时怎么办。
-function ChatBubble({ b, providers, lang, canRetry, onRetry, onDismiss, checking, checkError, onCheck }: { b: Bubble; providers?: ChatModelViewT['providers']; lang: Lang; canRetry: boolean; onRetry(): void; onDismiss(): void; checking: boolean; checkError: unknown; onCheck(): Promise<void> }) {
+function ChatBubble({ b, providers, lang, canRetry, onRetry, onDismiss, onTakeBack, checking, checkError, onCheck }: { b: Bubble; providers?: ChatModelViewT['providers']; lang: Lang; canRetry: boolean; onRetry(): void; onDismiss(): void; onTakeBack(): void; checking: boolean; checkError: unknown; onCheck(): Promise<void> }) {
   const me = b.side === 'me'
   const router = useRouter()
   const approval = !me && b.speaker === 'notice' ? parseApprovalLookupReply(b.text) : null
@@ -326,6 +334,7 @@ function ChatBubble({ b, providers, lang, canRetry, onRetry, onDismiss, checking
     <ChatMessage b={b} lang={lang} providers={providers} text={approval?.text ?? b.text} caption={b.state === 'waiting' ? t(lang, 'chat.waiting') : `${from ? `${from} · ` : ''}${hhmm(b.at)}`}
       action={approval ? <Button kind="secondary" label={lang === 'zh-Hans' ? '打开审批页' : 'Open approval'} onPress={() => router.push(approval.href)} testID="chat-open-approval" /> : null}
       attachments={b.attachments?.length ? <ReplyAttachments messageId={b.key} items={b.attachments} lang={lang} /> : null}>
+      {b.state === 'waiting' && canTakeBack(b) ? <Button kind="secondary" testID="chat-take-back" label={t(lang, 'chat.takeBack')} disabled={!canRetry} onPress={onTakeBack} /> : null}
       {b.state === 'failed' && b.failedKind ? (
         <StatusHint testID={`chat-failed-${b.failedKind}`}
           label={t(lang, b.failedKind === 'maybeLost' || b.failedKind === 'notConfirmed' ? 'feedback.unconfirmed' : 'feedback.notSent')}

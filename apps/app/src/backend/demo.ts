@@ -455,6 +455,13 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
       if (chatPending) { chatWaiting.push(job); publish([CHAT_ID]) } else start(job)
       return { ...job }
     },
+    async chatTakeBack(requestId) {
+      const job = chatWaiting.find(j => j.requestId === requestId)
+      if (!job) throw new BackendError('stale')
+      chatWaiting = chatWaiting.filter(j => j !== job); chatJobs.delete(requestId)
+      publish([CHAT_ID])
+      return job.text
+    },
     async chatSearch(q) {
       const query = q.trim()
       if (!query) throw new BackendError('invalid')

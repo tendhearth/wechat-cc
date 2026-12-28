@@ -350,6 +350,7 @@ export function makeLiveBackend(d: LiveDeps): Backend {
       const body = materials?.attachmentIds.length ? { requestId, text, draftId: materials.draftId, attachmentIds: materials.attachmentIds } : { requestId, text }
       return (await api.chat.say({ body: chatCanWait ? { ...body, wait: true } : body, retry: true })).job
     },
+    async chatTakeBack(requestId) { return (await api.chat.takeBack({ body: { requestId } })).text },
     async chatSearch(q,before) {
       const query = q.trim()
       if (!query || query.length > 200) throw new BackendError('invalid')

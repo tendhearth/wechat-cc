@@ -23,6 +23,8 @@ export interface PhoneChat {
   say(requestId: string, text: string, materials?: PhoneChatMaterials, opts?: { wait?: boolean }): ChatJob
   /** 拿着、还没轮到的那几句(先来的在前)。 */
   waiting?(): ChatJob[]
+  /** 还没轮到的那句拿回来(原话交还,当它没说过);已经开口 / 不认识 / 带图(图拿不回去)⇒ null。 */
+  takeBack?(requestId: string): string | null
   state(): { pending: ChatJob | null; failed: ChatJob | null }
   receipt?(requestId: string): { requestId: string; status: 'pending' | 'replied' | 'failed'; since: number } | null
   /** 正在等回复的那件事的 matterId(给主题来源)。 */
@@ -199,6 +201,14 @@ export function makePhoneChat(d: {
       return { pending: pending ? { ...pending } : null, failed: f ? { ...f } : null }
     },
     waiting: () => waiting.map(j => ({ ...j })),
+    takeBack: requestId => {
+      const i = waiting.findIndex(j => j.requestId === requestId)
+      if (i < 0 || imagesOf.get(waiting[i]!)?.length) return null
+      const [job] = waiting.splice(i, 1)
+      jobs.delete(requestId)
+      wake(job!)
+      return job!.text
+    },
     receipt: requestId => {
       const owner = d.peekOwnerMatterId ? d.peekOwnerMatterId() : d.ownerMatterId(), job = jobs.get(requestId)
       if (job && job.matterId === owner) return { requestId, status: job.status, since: job.since }

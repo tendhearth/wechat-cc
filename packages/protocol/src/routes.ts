@@ -707,6 +707,8 @@ const ROUTE_TABLE = {
   // 跟 CC 说(spec 2026-10-01,mobile-chat.ts):主人对话一页 + 收下即回的说一句
   'GET /v1/matter/owner-chat/page': { phone: { link: 'none' } },
   'POST /v1/matter/owner-chat/say': { phone: { link: 'none' } },
+  // 还没轮到的那句拿回来改(2026-12-28):已经开口说了 ⇒ 409
+  'POST /v1/matter/owner-chat/take-back': { phone: { link: 'none' } },
   // 回复里的语音附件按需合成(2026-10-04):只念库里那一行真有的那段
   'GET /v1/matter/owner-chat/voice': { phone: { link: 'none' } },
   // 按住说话(2026-10-18):配没配语音转文字(录音转成字那一条 P3c-1 并进了 POST /v1/companion/transcribe)

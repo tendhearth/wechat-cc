@@ -2603,6 +2603,7 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   ...TOPIC_BUBBLE_RESPONSES,
   ...OWNER_CONVERSATION_RESPONSES,
   'POST /v1/cli/session-stop': z.object({ok:z.literal(true)}),
+  'POST /v1/matter/owner-chat/take-back': z.object({ ok: z.literal(true), text: z.string() }),
   // P3g:形象画只由随 daemon 更新的网页读，schema 不再从已退休的别名推。
   'GET /v1/phone/art/presence': z.object({ ok: z.literal(true), mime: z.literal('image/png'), unlit: z.string(), lit: z.string() }),
   // Phone-only and binary chunk routes retain their existing JSON response contracts.

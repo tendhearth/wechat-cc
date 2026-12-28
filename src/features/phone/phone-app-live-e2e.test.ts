@@ -527,6 +527,10 @@ describe('手机 app LiveBackend 对着进程内真 daemon', () => {
     await expect.poll(() => conversed.length, P).toBe(1)
     expect(conversed).toEqual(['你好'])
     expect(await b.chat({})).toMatchObject({ pending: { requestId: rid }, waiting: [{ requestId: rid2, text: '另一句' }] })
+    const rid3 = randomUUID()
+    await b.chatSay('说错了', rid3)
+    expect(await b.chatTakeBack(rid3)).toBe('说错了')   // 没轮到的拿回来:后面不会说出去
+    await expect(b.chatTakeBack(rid)).rejects.toThrow()  // 正在答的拿不回来
     await expect.poll(() => versions.at(-1)?.phase, P).toBe('working')
     await releaseConverse('在呢')
     await expect.poll(async () => (await b.chat({})).pending?.requestId, P).toBe(rid2)   // 答完接着说,手机什么都不用做
