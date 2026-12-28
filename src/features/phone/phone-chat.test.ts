@@ -81,6 +81,13 @@ describe('makePhoneChat', () => {
       r.calls[0]!.reject(new Error('boom')); await tick()
       expect(r.chat.state()).toMatchObject({ pending: { text: 'b' }, failed: { text: 'a' } })
     })
+    it('答完叫醒手机时下一句已经接上:看不到「没人在答」的空当', async () => {
+      const seen: Array<string | undefined> = []
+      const r = rig({ onSettled: () => { seen.push(r.chat.state().pending?.text) } })
+      r.chat.say(RID(1), 'a', undefined, wait); r.chat.say(RID(2), 'b', undefined, wait); await tick()
+      seen.length = 0; r.calls[0]!.resolve({ reply: 'x' }); await tick()
+      expect(seen).toEqual(['b'])
+    })
     it('没说 wait 或拿满了 ⇒ chat_busy', () => {
       const r = rig()
       r.chat.say(RID(1), 'a')

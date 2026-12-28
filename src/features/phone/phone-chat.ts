@@ -97,9 +97,10 @@ export function makePhoneChat(d: {
       else { job.status = 'failed'; job.error = errorOf(e); failed = job }
       // 先放开 pending 再做任何可能抛的事:主人对话不能被卡成永远 busy。
       if (pending === job) pending = null
+      // 先接上下一句再叫醒:叫醒里看到的不能是「没人在答」,也不能让别的话插到拿着的前面。
+      runNext()
       wake(job)
       if (e !== null) log(`say ${job.requestId.slice(0, 8)} failed: ${job.error}`)
-      runNext()
     }
     const dropReceipt = () => { try { d.receipts?.drop(job.requestId) } catch { log('failed receipt could not be cleared') } }
     timer = setTimeout(() => {
@@ -146,8 +147,8 @@ export function makePhoneChat(d: {
     } catch {
       next.status = 'failed'; next.error = 'unavailable'; settledAt.set(next, now()); failed = next
       log(`say ${next.requestId.slice(0, 8)} could not start after waiting`)
-      wake(next)
-      return runNext()
+      runNext()
+      return wake(next)
     }
     next.since = now()   // 从开口算:它排在 CC 上一句回复的后面
     run(next)
