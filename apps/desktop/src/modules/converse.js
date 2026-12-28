@@ -823,6 +823,9 @@ async function sendMessage(deps) {
   const waiting = sending || !!followup.held
   if (images.length + (followup.held?.images.length ?? 0) > IMAGE_MAX) { imageNote(`一次最多 ${IMAGE_MAX} 个`); return }
   deps.onSend?.()
+  // 对话里正选着字:光标先离开输入框再清空,不然浏览器会把选区收进框里,看的人就被带到最新去。
+  const scroll = document.getElementById("converse-scroll")
+  if (scroll && conversationInteractionActive(scroll)) input.blur()
   input.value = ""
   pendingImages = []
   imageNote("")
