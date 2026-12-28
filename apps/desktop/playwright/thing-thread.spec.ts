@@ -719,10 +719,12 @@ test('项目记住上次读到的版本，按小结日期定位出处，后退�
 test('小结跟着作者换字体，发话收起便条，偏好关掉后两处都收起', async ({page, shimUrl}) => {
   const cc = { text: '花园的画册排好了。还要选纸。', source: 'cc', at: now, awayFrom: Date.now() - 38 * 60_000 - 15_000 }
   const claude = { text: '备份文件已经清点。等你决定是否读取目录。', source: 'claude', at: now, awayFrom: Date.now() - 38 * 60_000 - 15_000 }
+  const photos = placeItem('照片', {updatedAt:now})
   let enabled = true
   let spoke = false
   await mockTerminal(page, {withThree:true})
-  await routePlaces(page, () => enabled ? [{...solo, ...(!spoke ? {recap:cc} : {})}, {...three, recap:claude}] : [solo, three])
+  await routePlaces(page, () => enabled
+    ? [{...solo, ...(!spoke ? {recap:cc} : {})}, {...three, recap:claude}, {...photos, recap:claude}] : [solo, three, photos])
   await page.route('**/v1/settings/recap', route => {
     if (route.request().method() === 'POST') enabled = route.request().postDataJSON().recap
     return route.fulfill({json:{ok:true, recap:enabled}})
@@ -738,7 +740,9 @@ test('小结跟着作者换字体，发话收起便条，偏好关掉后两处�
   })
   await page.goto(shimUrl)
   const ccLine = placeRow(page,'花园').locator('.place-line')
-  const claudeLine = placeRow(page,'备份').locator('.place-line')
+  const claudeLine = placeRow(page,'照片').locator('.place-line')
+  // 在等你定的那一行先写要你定的事,小结不盖住它(#1316)。
+  await expect(placeRow(page,'备份').locator('.place-line')).toHaveText(approval.summary)
   await expect(ccLine).toHaveText(cc.text)
   await expect(claudeLine).toHaveText(claude.text)
   await expect(ccLine).toHaveCSS('font-size','14.5px')
