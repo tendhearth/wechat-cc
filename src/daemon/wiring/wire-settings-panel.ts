@@ -6,14 +6,14 @@
 import { join } from 'node:path'
 import type { Db } from '../../lib/db'
 import { loadAccess } from '../../lib/access'
-import { isPhoneRemoteEnabled, loadAgentConfig, modelForProvider } from '../../lib/agent-config'
+import { isPhoneRemoteEnabled, loadAgentConfig } from '../../lib/agent-config'
 import { isKnownProviderId } from '../../lib/provider-ids'
 import type { Bootstrap } from '../bootstrap'
 import type { WechatContacts, WechatVoice } from '../../ports/wechat'
 import type { ChatPrefsStore } from '../chat-prefs'
 import type { makeMessagesStore } from '../../lib/messages-store'
 import type { MattersService } from '../../app/matters/service'
-import { memoryPhoneRoutes, type MemoryNightlyRuntime } from '../../features/memory'
+import type { MemoryNightlyRuntime } from '../../features/memory'
 import { stickerPhoneRoutes } from '../../features/stickers'
 import type { PipelineDepsOpts } from './pipeline-deps-opts'
 import { jobsView, jobsAction, mobileJobsRoutes } from '../../features/jobs'
@@ -72,7 +72,7 @@ return makeSettingsPanel({
   // 在手机上接着做电脑上的会话:预览不缓存(「正在跑」不能晚 15 秒才知道),接成一件事幂等。
   ...(opts.workbench ? { sessionContinue: { preview: (k: string) => opts.workbench!.previewNativeContinue(k), adopt: (k: string) => opts.workbench!.adoptNativeSession(k) } } : {}),
   // 分享一件事给合伙人:能看什么、令牌还有效没有,都问工作台服务。
-  ...(opts.workbench ? { shares: { create: (id: string, name: unknown, mode?: unknown) => opts.workbench!.shareCreate(id, name, mode ?? 'discuss'), say: (token: string, text: unknown) => opts.workbench!.shareSay(token, text), view: (token: string) => opts.workbench!.shareView(token), tokens: () => opts.workbench!.shareTokens(), valid: (token: string) => opts.workbench!.shareTokenValid(token) } } : {}),
+  ...(opts.workbench ? { shares: { create: (id: string, name: unknown, mode?: unknown) => opts.workbench!.shareCreate(id, name, mode ?? 'discuss'), say: (token: string, text: unknown) => opts.workbench!.shareSay(token, text), view: (token: string) => opts.workbench!.shareView(token), output: (token: string, ref: string, offset: number) => opts.workbench!.shareOutput(token, ref, offset), tokens: () => opts.workbench!.shareTokens(), valid: (token: string) => opts.workbench!.shareTokenValid(token) } } : {}),
   stateDir,
   ownerChatId,
   phoneJoinApprovals: d.phone.joinApprovals,
@@ -93,7 +93,7 @@ return makeSettingsPanel({
       summarizer: makeProgressSummarizer({ cheapEval: cheap, budgetMs, now: () => Date.now(), log: (tag, line) => log(tag, line) }),
     }) }
   })() : {}),
-  // 改动与逐文件审阅、行评论(P3e 起):/v1/matter/changes、review-*(内部 API 那一个处理器,MattersService 那一层)。
+  // 改动与逐文件审阅(P3e 起):/v1/matter/changes、review-*(内部 API 那一个处理器,MattersService 那一层)。
   ...(opts.workbench?{uploads:{
     chunk:(input:Parameters<typeof opts.workbench.uploadAttachmentChunk>[0])=>opts.workbench!.uploadAttachmentChunk(input,{ownerKey:ownerChatId()??'',surface:'phone'}),
     status:(input:{id:string;draftId:string})=>opts.workbench!.attachmentUploadStatus(input,{ownerKey:ownerChatId()??'',surface:'phone'}),
@@ -105,8 +105,6 @@ return makeSettingsPanel({
   // 信、定时、终端会话、记忆、表情的手机处理器归它们自己的功能(各自 index.ts 导出),这里只填 deps 交给面板。
   featureRoutes: [
     // 终端会话:看着它跑 / 拍板 / 接着说一句(P3d-3 从面板搬回 features/terminal)
-    // 「CC 记得你」:整理好的那份 + 逐条纠错(P3d-3 从面板搬回 features/memory)
-    memoryPhoneRoutes({ curated: () => memoryNightly.curatedView(), correct: (id, verdict) => memoryNightly.correct(id, verdict) }),
     // 表情原图(P3d-3 从面板搬回 features/stickers);面板自己的 stickers 只给首屏 state 列库用
     stickerPhoneRoutes(opts.stickers ? { list: () => opts.stickers!.list(), dir: join(stateDir, 'stickers') } : undefined),
     mobileLettersRoutes({ list: () => listLetters(stateDir, letterDeliveries(ccActsFor(db, log))), pagePath: (id: string, page: number) => letterPagePath(stateDir, letterDeliveries(ccActsFor(db, log)), id, page) }),
@@ -128,23 +126,6 @@ return makeSettingsPanel({
     speak: (text: string) => ilink.voice.synthesizeSpeech(text),
     // 按住说话(2026-10-18):这里只给「配没配」;录音转成字走 POST /v1/companion/transcribe(语音模块那一条,P3c-1)。
     ...(ilink.voice?.sttStatus ? { transcribeStatus: () => ({ configured: ilink.voice.sttStatus!().configured }) } : {}),
-    // 与微信 `/api <模型>` 同一处:Mode.solo 按对话钉,下一句生效(同后端换模型时协调器自己释放旧会话)。
-    model: {
-      ownerChatId: phoneOwner.chatId,
-      current: (chatId: string) => {
-        const mode = boot.coordinator.getMode(chatId), cfg = loadAgentConfig(stateDir)
-        const provider = mode.kind === 'solo' ? mode.provider : cfg.provider
-        return {
-          mode: mode.kind, provider,
-          model: mode.kind === 'solo' ? mode.model ?? null : null,
-          globalModel: modelForProvider(cfg, provider)
-            ?? (isKnownProviderId(provider) ? boot.currentModelFor?.(provider) : undefined)
-            ?? (provider === 'codex' ? process.env.CODEX_MODEL || null : null),
-          providers: boot.registry.list().map(id => ({ id, name: boot.registry.namesOf(id).settings })),
-        }
-      },
-      set: (chatId: string, provider: string, model: string | null) => boot.coordinator.setMode(chatId, { kind: 'solo', provider, ...(model ? { model } : {}) }),
-    },
   } } : {}),
   ...(remoteTunnel ? { remoteInfo: () => remoteTunnel } : {}),
   ...(phonePush ? { push: phonePush } : {}),

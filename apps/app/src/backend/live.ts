@@ -14,7 +14,6 @@ import {
   PhoneJoinsSnapshot, HomeTopic, ApprovalsTopic, AgentsTopic, MatterTopic, TopicsSnapshot, Matter,
   type ClientOpts, type ProtocolClient, type ProtocolSocket, type PhoneTransport,
 } from '@wechat-cc/protocol'
-import type { GoalBackend } from './types'
 import { resolvePhoneJoin } from '../account/join-approval'
 import { INITIAL_CONNECTION, reduceConnection, type ConnEvent } from '../net/connection'
 import { mapPhoneError, transportErrorCode } from '../net/errors'
@@ -23,7 +22,7 @@ import {
   type ApprovalExplanationT, type Backend, type Connection, type DeviceRowT, type EntryOptionsT,
   type MatterDetailT, type MatterT, type PhoneChangesTurnT, type ProgressSummaryT, type Unsubscribe,
   type ChatPageT, type ChatJobT, type ConnectionsT, type NativeSessionRowT, type NativeSessionPageT, type SessionContinueT,
-  type MatterSayResultT, type MatterInputT, type CliSessionRowT, type CliActivityItemT, type OverseerTodayT, type CompanionHomeT, type FeedEventT, type PresenceT, type UploadStateT, type EntryModelCatalogT, type MemoryViewT, type ChatModelViewT, type ChatSearchHitT, type LetterSummaryT, type FileChunkT, type JobsViewT, type ActivityPageT, type RewindPreviewT, type PocketT,
+  type MatterSayResultT, type MatterInputT, type CliSessionRowT, type CliActivityItemT, type OverseerTodayT, type CompanionHomeT, type FeedEventT, type PresenceT, type UploadStateT, type EntryModelCatalogT, type MemoryViewT, type ChatModelViewT, type ChatSearchHitT, type LetterSummaryT, type FileChunkT, type JobsViewT, type ActivityPageT, type PocketT,
 } from './types'
 
 type Topic = Parameters<Backend['subscribe']>[0]
@@ -222,35 +221,6 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     return phone.data
   }
   const api = makePhoneApi(send)
-  let capability: ReturnType<typeof api.places.get> | undefined
-  const places = () => capability ??= api.places.get().finally(() => { capability = undefined })
-  // Recheck before dispatch, including revalidation of old query slots on reconnect.
-  const goalOnly = async <T>(run: () => Promise<T>): Promise<T> => {
-    if (!(await places()).standingGoals) throw new BackendError('standing_goals_off')
-    return run()
-  }
-  const goals: GoalBackend = {
-    list: query => goalOnly(() => api.goals.list({query})),
-    async read(matterId) {
-      try { return await goalOnly(() => api.goals.read({query:{matterId}})) }
-      catch (error) {
-        if (error instanceof BackendError && error.code === 'not_found') return {goal:null}
-        throw error
-      }
-    },
-    draft: (original, projectId) => goalOnly(() => api.goals.draft({body:{original, projectId}, retry:false})),
-    write: attempt => goalOnly(async () => {
-      switch (attempt.kind) {
-        case 'create': return (await api.goals.create({body:attempt.body, retry:false})).goal
-        case 'update': return (await api.goals.update({body:attempt.body, retry:false})).goal
-        case 'control': return (await api.goals.control({body:attempt.body, retry:false})).goal
-        case 'decide': return (await api.goals.decide({body:attempt.body, retry:false})).goal
-      }
-    }),
-    receipt: attempt => goalOnly(async () => (await api.goals.read({query:{
-      id: attempt.kind === 'create' ? undefined : attempt.body.id, requestId: attempt.body.requestId,
-    }})).goal),
-  }
   // 已配对设备走共同路由。目前 PHONE_CALLS 还没有本子的声明。
   async function notebookResult<T>(call: WireCall, schema: { safeParse(input: unknown): { success: true; data: T } | { success: false } }): Promise<T> {
     const { json } = await requestJson(() => call)
@@ -269,7 +239,6 @@ export function makeLiveBackend(d: LiveDeps): Backend {
 
   const backend: Backend = {
     mode: 'live',
-    goals,
     connection: () => conn,
     onConnection(cb) { connLs.add(cb); cb(conn); return () => { connLs.delete(cb) } },
     subscribe<T>(topic: Topic, cb: (data: T) => void): Unsubscribe {
@@ -298,7 +267,7 @@ export function makeLiveBackend(d: LiveDeps): Backend {
       return at === gen && connection().epoch === epoch ? result : 'unavailable'
     },
     async roster(_signal) { return api.roster.get() },
-    places,
+    places: () => api.places.get(),
     async placeSeen(key) { await api.places.seen({ body: { key } }) },
     async placeAnswer(id, answer) { await api.places.answer({ body: { id, answer } }) },
     async topics(p) { return api.topics.list({ query: p }) },
@@ -349,27 +318,6 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     async reviewReturn(p) {
       if (p.comment.length > PHONE_SAY_MAX_CHARS) throw new BackendError('invalid')
       await api.matters.reviewReturn({ body: { id: p.id, artifactId: p.artifactId, paths: p.paths, comment: p.comment } })
-    },
-    // 行评论(切片 4):建按 commentId 幂等(同内容回原行);删也幂等(哪儿都没有这个 id ⇒ daemon 当已删过)⇒ 超时可自动重发。
-    // 发出不自动重发(retry:false,协议客户端超时只拒不重发):重发时草稿多半已记成已发出,会回「没有草稿」。
-    async reviewComment(p) {
-      if (p.body.length > 2000) throw new BackendError('invalid')
-      await api.matters.reviewComment({ body: { id: p.id, commentId: p.commentId, artifactId: p.artifactId, path: p.path, hunk: p.hunk, hunkSha256: p.hunkSha256, body: p.body }, retry: true })
-    },
-    async reviewCommentDelete(p) {
-      await api.matters.reviewComment({ body: { id: p.id, commentId: p.commentId, delete: true }, retry: true })
-    },
-    async reviewCommentsSend(p) {
-      if ((p.summary?.length ?? 0) > 2000) throw new BackendError('invalid')
-      const r = await api.matters.reviewCommentsSend({ body: { id: p.id, inputRequestId: p.requestId, ...(p.summary ? { summary: p.summary } : {}) }, retry: false })
-      return { sent: r.sent ?? 0, remaining: r.remaining ?? 0, skippedDiscarded: r.skippedDiscarded ?? 0 }
-    },
-    async rewindPreview(p) {
-      return (await api.matters.rewindPreview({ query: { id: p.id, artifactId: p.artifactId } })).preview
-    },
-    async rewind(p) {
-      // 不自动重发:超时 ⇒ 不确定(页面说「过一会儿看看」),重发要主人自己再点 —— 那时 token 多半已过期,会重拉预览
-      await api.matters.rewind({ body: { id: p.id, artifactId: p.artifactId, token: p.token } })
     },
     conversationEvents: since=>api.conversation.events({query:{since}}),
     stopConversation: async turnId=>{await api.conversation.stop({body:{turnId}})},
@@ -455,14 +403,15 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     async memory() {
       return strip(await api.memory.get())
     },
-    async correctMemory(id, verdict) {
-      await api.memory.correct({ body: { id, verdict } })
+    async correctMemory(id, verdict, text) {
+      const r = await api.memory.correct({ body: { id, verdict, ...(text === undefined ? {} : { text }) } })
+      return { undo: r.undo ?? null }
     },
     async memoryRetractions() {
       return (await api.memory.retractions()).items
     },
-    async restoreMemory(key) {
-      const r = await api.memory.restore({ body: { key } })
+    async restoreMemory(key, o) {
+      const r = await api.memory.restore({ body: { key, ...(o?.undo ? { undo: true as const } : {}) } })
       return { restored: r.restored, note: r.note }
     },
     async pocket() {
@@ -520,8 +469,8 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     async sticker(file) {
       return strip(await api.stickers.get({ suffix: file, query: { b64: 1 } }))
     },
-    async connections(refreshUsage) {
-      return strip(await api.connections.get(refreshUsage ? { query: { usage: 'refresh' }, retry: false } : { query: {} }))
+    async connections() {
+      return strip(await api.connections.get({ query: {} }))
     },
     async setOwnComputer(id, active) {
       if (client?.routes?.() === 'v1') {

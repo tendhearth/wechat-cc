@@ -1,9 +1,21 @@
 import type { PlacedItem } from '../domain/place-map-prompt'
 import type { PlacesResponseT, PlaceMapResponseT, PlaceMapPinRequestT, PlaceOutlineRunResponseT } from '@wechat-cc/protocol'
+/** 主人问到时才看，不经列表、短链接或模型转发。 */
+export interface TopicSnapshot {
+  place: PlacesResponseT['places'][number]
+  report?: string
+  decision?: string
+  commitment?: string
+  terminal?: { code: string; canResume: boolean }
+}
+
 /** 「地方」读写口(设计稿 2026-11-18-cc-two-sides-design.md §3):读同名单;顺序 / 收起存 places 表。 */
 export interface PlacesReader {
+  forConversation?(name: string): TopicSnapshot[]
   recapEnabled?(): boolean
   setRecapEnabled?(enabled: boolean): void
+  /** 主人打开一条会话:小结没有就当场去写(session-recap.ts open)。 */
+  openRecap?(id: string): { recap?: import('@wechat-cc/protocol').SessionRecapT; writing: boolean }
   recap?(id: string): import('@wechat-cc/protocol').SessionRecapT | undefined
   read(scope: 'operator' | 'device', frameBudget?: number): PlacesResponseT
   placeMapEnabled(): boolean

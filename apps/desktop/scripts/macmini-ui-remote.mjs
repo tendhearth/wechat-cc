@@ -1,6 +1,6 @@
 // Dedicated-mini executor. The local entry only transports a bounded JSON request.
 import { execFileSync, spawn } from 'node:child_process'
-import { lstat, mkdir, readFile, writeFile, realpath, rm } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, realpath, rm } from 'node:fs/promises'
 import { createWriteStream, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { jobLifecycle, waitForStep } from './macmini-job-lifecycle.mjs'
@@ -73,13 +73,12 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
   const legacyLabPath = resolved => join(labHome, relative(realLabHome, resolved))
   const desk = usesDeskSnapshot(request.command)
   const expectedSource = process.env.CC_UI_EXPECTED_SOURCE
-  const candidateBuild = request.command === 'production-build' && expectedSource !== undefined
-  if ((desk || candidateBuild) && (!config.browserRoot || expectedSource === undefined)) {
+  if (desk && (!config.browserRoot || expectedSource === undefined)) {
     throw Error('Desktop candidate jobs require a verified browser snapshot and an expected source')
   }
-  const usesBrowserRoot = usesBrowserSourceSnapshot(request.command, expectedSource)
+  const usesBrowserRoot = usesBrowserSourceSnapshot(request.command)
   const root = await insideLab(usesBrowserRoot ? config.browserRoot ?? config.root : config.root)
-  const nativeToolsRoot = desk || candidateBuild ? await insideLab(config.root) : root
+  const nativeToolsRoot = desk ? await insideLab(config.root) : root
   const browserSnapshot = usesBrowserRoot && config.browserRoot ? JSON.parse(await readFile(join(root, 'snapshot.json'), 'utf8')) : null
   const project = await insideLab(join(root, 'project'))
   const runtime = mini.windows ? await insideLab(config.runtime) : null
@@ -213,9 +212,9 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
     // 这里再跑一遍只是重复。留下的是会往 WECHAT_CC_DESIGN_SHOTS 写图的那些 spec —— 截图是 mini 独有的东西。
     const specs=phase==='before' ? ['design-unify-shots.spec.ts','cc-alive-shots.spec.ts'] : [
       'account-setting.spec.ts','phone-join.spec.ts','design-shots.spec.ts','design-unify-shots.spec.ts','cc-alive-shots.spec.ts','butler-checkup.spec.ts','converse-reply-extras.spec.ts',
-      'now-minimal-requests.spec.ts','t5-conversation.spec.ts','task-detail-minimal.spec.ts','workbench-layout.spec.ts','workbench-preview.spec.ts','workbench-origin.spec.ts','island.spec.ts']
+      'now-minimal-requests.spec.ts','t5-conversation.spec.ts','task-detail-minimal.spec.ts','workbench-layout.spec.ts','workbench-preview.spec.ts','workbench-origin.spec.ts','island.spec.ts','shared-memory.spec.ts','shared-thread.spec.ts','chat-model-menu.spec.ts']
     // 随各自分支才进仓库的;旧快照没有就不跑,其余缺文件仍由 Playwright 报错。
-    const optionalSpecs=new Set(['account-setting.spec.ts','phone-join.spec.ts','butler-checkup.spec.ts','design-shots.spec.ts','converse-reply-extras.spec.ts','now-minimal-requests.spec.ts','workbench-preview.spec.ts','workbench-origin.spec.ts','island.spec.ts'])
+    const optionalSpecs=new Set(['account-setting.spec.ts','phone-join.spec.ts','butler-checkup.spec.ts','design-shots.spec.ts','converse-reply-extras.spec.ts','now-minimal-requests.spec.ts','workbench-preview.spec.ts','workbench-origin.spec.ts','island.spec.ts','shared-memory.spec.ts','shared-thread.spec.ts','chat-model-menu.spec.ts'])
     const presentSpecs=specs.filter(spec=>!optionalSpecs.has(spec)||existsSync(join(project,'apps/desktop/playwright',spec)))
     const home=join(run,'home');await mkdir(home,{mode:0o700})
     // lab 自己那份公开 Chromium(chrome-headless-shell,没有界面),不用账号自己的 Playwright 缓存。
@@ -317,54 +316,6 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
       case 'embedded-desk': result = await command('embedded-desk', '/opt/homebrew/bin/node', [
         executorDir ? join(executorDir, 'macmini-embedded-ui.mjs') : 'apps/desktop/scripts/macmini-embedded-ui.mjs', '--desk',
       ], { extraEnv: { CC_UI_ARTIFACT_DIR: run, CC_UI_DESK_ROOT: root, CC_UI_DESK_SOURCE: browserSnapshot.commit } }); break
-      // Build only: never launch this production-identity application on the mini.
-      // Developer ID keys remain on the primary; updater/release signing is off.
-      case 'production-build': {
-        const tauri = join(project, 'apps/desktop/src-tauri')
-        const lockedInputs = ['Cargo.toml', 'Cargo.lock', 'generated/workbench-routes.json'].map(name => join(tauri, name))
-        const original = candidateBuild ? await Promise.all(lockedInputs.map(path => readFile(path))) : []
-        const sdCli = candidateBuild
-          ? await insideLab(join(nativeToolsRoot, 'public-inputs/sd-cli'))
-          : join(nativeToolsRoot, 'public-inputs/sd-cli')
-        result = await command('production-app-build', mini.bun, ['run', '--cwd', 'apps/desktop', 'tauri', 'build',
-          '--bundles', 'app', '--no-sign', '--config', JSON.stringify({ bundle: { createUpdaterArtifacts: false } }), '--', '--locked'], {
-          extraEnv: { CI: 'true', WECHAT_CC_ATELIER_SD_CLI: sdCli,
-            ...(candidateBuild ? { WECHAT_CC_VERIFIED_BUILD_SOURCE: browserSnapshot.commit } : {}) },
-        })
-        if (!candidateBuild) break
-        for (const [i, path] of lockedInputs.entries()) {
-          if (!(await readFile(path)).equals(original[i])) throw Error(`Desktop package build rewrote ${basename(path)}`)
-        }
-        const app = await insideLab(join(root, 'native-target/release/bundle/macos/Tendhearth CC.app'))
-        if (!isInsideLab(root, app)) throw Error('Desktop package leaves its snapshot')
-        const plist = (key) => textCommand('/usr/libexec/PlistBuddy', ['-c', `Print :${key}`, join(app, 'Contents/Info.plist')])
-        const identifier = plist('CFBundleIdentifier'), executable = plist('CFBundleExecutable'), version = plist('CFBundleShortVersionString')
-        if (identifier !== 'com.tendhearth.wechat-cc' || executable !== 'Tendhearth CC') throw Error('Unexpected production bundle identity')
-        const product = JSON.parse(await readFile(join(tauri, 'tauri.conf.json'), 'utf8'))
-        if (version !== product.version) throw Error('Desktop package version does not match the source')
-        const platform = JSON.parse(await readFile(join(tauri, 'tauri.macos.conf.json'), 'utf8'))
-        const contents = join(app, 'Contents/MacOS')
-        const hash = file => textCommand('/usr/bin/shasum', ['-a', '256', file]).split(/\s+/)[0]
-        const binaries = []
-        for (const name of [executable, ...platform.bundle.externalBin.map(path => basename(path))]) {
-          const path = join(contents, name)
-          if (!(await lstat(path)).isFile() || !isInsideLab(contents, await realpath(path))) throw Error(`Invalid bundled binary: ${name}`)
-          const architectures = textCommand('/usr/bin/lipo', ['-archs', path]).split(/\s+/)
-          if (!architectures.includes('arm64')) throw Error(`Bundled binary lacks Apple silicon: ${name}`)
-          binaries.push({ name, architectures, sha256: hash(path) })
-        }
-        const archive = join(run, 'Tendhearth-CC-unsigned.zip')
-        await command('production-app-archive', '/usr/bin/ditto', ['-c', '-k', '--keepParent', app, archive])
-        const receipt = join(run, 'production-package.json')
-        const packageProof = {
-          commit: browserSnapshot.commit, tree: browserSnapshot.sourceTree,
-          identifier, version, binaries, sdCliInputSha256: hash(sdCli),
-          archive, archiveSha256: hash(archive), developerIdSigned: false, launched: false,
-        }
-        await writeFile(receipt, JSON.stringify(packageProof, null, 2), { mode: 0o600 })
-        result = { ...result, receipt, package: packageProof }
-        break
-      }
       case 'native-smoke': case 'capture': result = await native(); break
     }
     await writeFile(join(run, 'result.json'), JSON.stringify({ ok: true, command: request.command, result }, null, 2))

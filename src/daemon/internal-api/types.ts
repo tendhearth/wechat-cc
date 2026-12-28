@@ -121,11 +121,13 @@ export interface InternalApiDeps {
   /** 「一件事」读写面(routes-matters);与工作台一样晚绑定。 */
   roster?: import('../../ports/roster').RosterReader
   places?: import('../../ports/places').PlacesReader
-  standingGoalsForDevice?(deviceId: string): boolean
   matters?: import('../../app/matters/service').MattersService
+  /** 主人那条对话用哪个服务 / 模型(routes-owner-chat-model);手机和桌面共用。没接 ⇒ 503。 */
+  ownerChatModel?: import('../../ports/owner-chat-model').OwnerChatModelPort
   /** 「CC 的连接」(spec 2026-10-01);main.ts 在 pipeline 接好后 setConnections。 */
   connections?: () => import('../connections').ConnectionsSnapshot
-  connectionUsage?: Pick<import('../../domain/subscription-usage').UsageMonitor, 'get' | 'peek'>
+  /** 订阅额度(daemon/subscription-quota):界面读合并好的那份,主人另一台电脑往里报。只读本机文件,不向供应商查。 */
+  subscriptionQuota?: Pick<import('../subscription-quota/service').SubscriptionQuota, 'connection' | 'receive'>
   /** 切换某台配对过的中继手是否为「这是我用的电脑」(POST /v1/hands/own)。 */
   setOwnComputer?: (id: string, active: boolean) => { ok: true; id: string; active: boolean; online: boolean } | { ok: false; error: string }
   /** 手侧桌面主入口代理（Step 3）：仅在 hand daemon 上注入。 */
@@ -285,14 +287,11 @@ export interface InternalApiDeps {
     baseUrl: string | null
   }
   /**
-   * 社交模块(src/features/social)交出来的窄口 —— 只给两处不标模块的读:关系视图(`GET /v1/social/relationships`,
-   * 社交关着也要能看)和桌宠的「在串门」(presence)。串门 / 心愿 / 介绍 / 笔友信箱的路由归模块自己挂。
-   * 社交没起(没开 / 降级)⇒ 缺席:关系视图里没有笔友信道,桌宠不显示串门 —— 和以前 `social` 缺席时一样。
+   * 社交模块(src/features/social)交出来的窄口 —— 只给桌宠的「在串门」(presence)读;串门的路由归模块自己挂。
+   * 社交没起(没开 / 降级)⇒ 缺席,桌宠不显示串门。
    * 只写结构:internal-api 不能 import 功能目录(功能的模块清单要引这里的类型,会成环)。
    */
   socialView?: {
-    channelStore: Pick<import('../../ports/penpal-channel').ChannelStore, 'list'>
-    letterStore: { listForChannel(channelId: string): ReadonlyArray<{ kind: string; payload: string | null; created_at: string; direction: 'in' | 'out' }> }
     activeVisit(): import('../../domain/companion-presence').ActiveVisit | null
   }
   /**
@@ -400,7 +399,8 @@ export interface InternalApiDeps {
    */
   releaseSession?: (k: { alias: string; providerId: string; chatId: string }) => Promise<void>
   modelCatalog?: (providerId: string) => Promise<import('../../ports/agent-provider').AgentModelCatalog | undefined>
-  manualModelSetting?: (providerId: string) => boolean
+  /** true = 没有目录,只能手写;'fallback' = 有目录,读不到时才手写(自定义网关)。 */
+  manualModelSetting?: (providerId: string) => boolean | 'fallback'
   ownerModelSettings?: () => { chatId: string; provider: string; mode: import('../../domain/conversation').Mode } | null
   setOwnerModel?: (chatId: string, mode: Extract<import('../../domain/conversation').Mode, {kind: 'solo'}>) => void
   changeModel?: (scope: import('../../app/session-manager').ModelChangeScope, write: import('../../app/session-manager').ModelChangeWrite) => Promise<import('../../app/session-manager').ModelChangeResult>
@@ -589,7 +589,7 @@ export interface HandProxyPort {
 export const LATE_KEYS = [
   'delegate', 'conversation', 'a2a', 'socialView', 'knowledge', 'pairing', 'incidents',
   'cliSetup', 'llmRefreshProvider', 'llmHealth', 'llmRegistered', 'llmNames', 'llmEndpoints',
-  'workbenchSuspended', 'desktopSeen', 'matters', 'roster', 'places', 'companionConverse', 'petTurn', 'settingsLink', 'connections', 'connectionUsage', 'setOwnComputer', 'handProxy',
+  'workbenchSuspended', 'desktopSeen', 'matters', 'ownerChatModel', 'roster', 'places', 'companionConverse', 'petTurn', 'settingsLink', 'connections', 'subscriptionQuota', 'setOwnComputer', 'handProxy',
   'cliUpgrade',
 ] as const satisfies readonly (keyof InternalApiDeps)[]
 export type LateKey = typeof LATE_KEYS[number]

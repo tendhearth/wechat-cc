@@ -8,7 +8,7 @@ const headlessLab = '/Users/xgz/ci/cc-ui-lab/base-20261212'
 const XGZ = { computerName: 'xgz’s Mac Mini', homeDir: '/Users/xgz', platformName: 'darwin' }
 const HOMEBOT = { computerName: 'Homebot’s Mac mini', homeDir: '/Users/homebot', platformName: 'darwin' }
 const WINDOW_LANES = ['doctor', 'native-smoke', 'capture', 'embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build']
-const HEADLESS_LANES = ['status', 'unit', 'browser', 'production-build', 'app-status', 'app-prepare', 'app-build', 'app-maestro']
+const HEADLESS_LANES = ['status', 'unit', 'browser', 'app-status', 'app-prepare', 'app-build', 'app-maestro']
 const fixture = () => ({ bundleId: 'com.tendhearth.cc-motion-qa-20261029',
   appPath: `${lab}/native-target/debug/bundle/macos/Tendhearth CC Motion QA.app`, stateRoot: `${lab}/state/run-1` })
 
@@ -60,7 +60,7 @@ test('the secondary test Mini is allowed only with its exact machine and user pa
 test('each allowed Mini has a fixed isolated lab configuration', () => {
   expect(protocol.miniConfiguration({ computerName: 'Homebot’s Mac mini', homeDir: '/Users/homebot', platformName: 'darwin' })).toMatchObject({
     labHome: '/Users/homebot/ci/cc-ui-lab', root: '/Users/homebot/ci/cc-ui-lab/cc-pet-feel-20261101',
-    sharedLock: '/Users/homebot/ci/lock',
+    sharedLock: '/Users/homebot/ci/lock', bunCache: '/Users/homebot/ci/cc-ui-lab/bun-cache',
   })
   expect(protocol.miniConfiguration(XGZ)).toMatchObject({
     labHome: '/Users/xgz/ci/cc-ui-lab', root: headlessLab, sharedLock: '/Users/xgz/ci/lock', host: 'xgz-mac-mini',
@@ -182,7 +182,7 @@ test('App commands share the strict SSH transport and reject arbitrary flows and
   expect(sshInvocation('app-status').args.at(-1)).toContain('/Users/xgz/ci/cc-ui-lab/app-run.mjs')
   expect(JSON.parse(sshInvocation('app-status').input)).toEqual({ command: 'app-status' })
   expect(JSON.parse(sshInvocation('app-build').input)).toEqual({ command: 'app-build' })
-  for (const flow of ['all', 'terminal-sessions', 'push-open', 'cc-acts', 'cc-motion', 'reply-speaker', 'account-login', 'account-empty', 'account-relogin', 'account-delete', 'account-join-waiting', 'account-welcome', 'phone-join-approval', 'computers-switch', 'computers-push', 'computers-revoke', 'computers-migrate', 'goals-create', 'goals-edit', 'goals-approve', 'goals-check']) {
+  for (const flow of ['all', 'terminal-sessions', 'push-open', 'cc-acts', 'cc-motion', 'reply-speaker', 'account-login', 'account-empty', 'account-relogin', 'account-delete', 'account-join-waiting', 'account-welcome', 'phone-join-approval', 'computers-switch', 'computers-push', 'computers-revoke', 'computers-migrate']) {
     const request = { command: 'app-maestro', flow }
     expect(JSON.parse(sshInvocation('app-maestro', 'xgz', undefined, flow).input)).toEqual(request)
     expect(protocol.validateRequest(request)).toEqual(request)

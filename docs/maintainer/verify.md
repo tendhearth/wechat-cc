@@ -16,7 +16,7 @@ wechat-cc ci triage --wait --rerun
 
 ## 主线不许删,新功能要接进主线
 
-`bun run verify` 显式排除工作区各层的 `.cc-tasks/` 和 `node_modules/.cache/cc-tasks/`，不依赖 gitignore；Vitest、TypeScript、依赖检查、守卫及测试缩水检查使用同一排除边界。正式测试搬进缓存仍算删除，不能靠缓存目录藏掉测试。
+`bun run verify` 显式排除工作区各层的 `.cc-tasks/` 和 `node_modules/.cache/cc-tasks/`，不依赖 gitignore；Vitest、TypeScript、依赖检查和守卫使用同一排除边界。
 
 测试阶段由独立进程监督：单文件从 worker 接手、尚未 import 时开始计时，默认上限 120 秒；阶段连续 300 秒无新输出也算超时。最后一个模块结束后的收尾同样有 120 秒上限，持续打印不会延长单文件或收尾期限。可用 `CC_VERIFY_FILE_TIMEOUT_MS`、`CC_VERIFY_SILENCE_TIMEOUT_MS` 设置正整数毫秒值。超时会打印阶段、正在跑或最近结束的文件及耗时，清理本次启动的进程树并非零退出；测试自身的断言及超时保持原样。POSIX 的根与后代都绑定不可覆盖的 PID + 启动时间，每次发信号前重新核验；身份缺失或变化只报告，不向该 PID 或进程组发信号。Windows 必须通过已有 `cc-jobspawn --require-job` 启动，Job Object 在 launcher 退出或监督终止时清理后代；缺 helper 就拒绝启动，不能用原根 PID 的 `taskkill /T` 冒充孤儿清理。原生 Windows 回归覆盖 launcher 先退出和超时两条路径，本机 macOS 不把它算作已运行。Node 定向复验脚本组用 `node node_modules/vitest/vitest.mjs run -c vitest.verify.config.ts`（`test:node` 的默认 include 只收 src/apps/packages）。
 
@@ -27,22 +27,12 @@ POSIX 清理会记录每次有效进程表读取（包括信号前的身份复�
 2026-12-23 主人定,换掉「测试只增不减」和「修 bug 要有红/绿」:AI 一次写对一处基本没问题,怕的是**漏接**和**改坏别处**。单测查不出这两样,走完整条路的端到端才行。
 
 - **主线**(`src/daemon/__e2e__/journeys.e2e.test.ts`):从真的桌面页面点进去,经真 daemon,再从微信、桌面、手机另一头看结果。不许删;改了行为就改对应的那一步。
-- **新功能要接进某条主线**:加一步,或者另起一条。feat 的 PR 没动 `src/daemon/__e2e__/` 的,在描述里写一节 `## 主线`:哪条主线已经走到它,或者为什么不用。
-- **合并门里跑的测试**(端到端、桌面 Playwright、守卫、`scripts/gate-tests.ts` 里的高风险单测)删了、跳过了、放松了,在描述里写 `## 删掉/放松的测试`,逐个文件给理由。
-- **别的单测随便删改,也不要求补。** 它们每晚跑一次,红了再看是修还是删。修 bug 时想证明修对了,撤掉修复看测试红、带上看测试绿,仍是最省事的办法,只是不再强制。
+- **新功能要接进某条主线**:加一步,或者另起一条。靠写的人和评审记着,CI 不查描述。
+- **别的测试随便删改,也不要求补。** 桌面网页测试也算。 它们每晚跑一次,红了再看是修还是删。修 bug 时想证明修对了,撤掉修复看测试红、带上看测试绿,仍是最省事的办法,只是不再强制。
 
-`scripts/test-shrink-check.ts` 比 PR 头和它跟 base 的 merge-base,逐个合并门里的测试文件看(判法写在 `scripts/test-shrink-lib.ts` 开头):
+CI 只看一件事:主线的条数不许变少、不许跳过(`scripts/ci-workflow.guard.test.ts` 里的 `JOURNEYS`)。真要删一条主线,改那个数,评审看得见。
 
-- 用例少了(按标题配对,**跨文件**配:搬家、拆文件、git 认出或没认出的改名都不算;只改标题的在同一文件里按顺序配上);
-- 配上的用例 expect 少了(含 `expect.soft` / `expect.poll` / `assert.*`),或精确断言(`toBe` / `toEqual` / `toHaveLength` / 快照 …)少了 —— `toBe(3)` 改成 `toBeDefined()` 就是这一条;
-- `skip` / `skipIf` / `runIf` / `todo` / `fails` 变多;任何地方新出现 `.only`;
-- `.snap` 少了条目;`vitest*.config.*` 的 `exclude` 多了项(Windows 排除清单就是这么长出来的)。
-
-报了不等于错:功能删了、测试跟着删是正常的。规矩是**说出来**:描述里写一节 `## 删掉/放松的测试`,每个被点名的文件一行(全路径或文件名)加理由,CI 才放行。只看 TS / JS 测试和快照;Rust / Swift / Kotlin 不管,`it.each` 表格少几行也看不出来 —— 这些靠评审。把断言挪进 helper 会被当成 expect 变少,写一句理由即可。
-
-本机先看一眼:`bun scripts/test-shrink-check.ts`(只报告、退出 0;`--base <ref>` 换基线)。整合者按某个 PR 判、跟 CI 同一个结论:`bun scripts/test-shrink-check.ts --pr <N>`。
-
-这两条在 `ci.yml` 的 **pr · 主线不许删 + 新功能要接进主线** 作业里查,只在 PR 上跑、只改 Markdown 时跳过。它读当前的 PR 描述:红了改完描述,重跑作业就行。自改流水线的 PR 也查:自改删了主线就停在 CI 红,交给人看。dev → master 的发版 PR 不查 —— 里面每个 PR 进 dev 时都查过;别的分支直接开进 master 照查。
+2026-12-26 以前还有一道读 PR 描述的检查(`## 主线`、`## 删掉/放松的测试` 两节,八百行判法)。主人说检查太多、拖慢迭代;12-25 一天 PR 红了 7 次,都红在这一道 ⇒ 删了。
 
 ## 跨模块的行为至少一条走真实接线(沙盒)的测试
 
@@ -50,7 +40,7 @@ POSIX 清理会记录每次有效进程表读取（包括信号前的身份复�
 接错了照样绿 —— 2026-10-26 #729 在 boot-api 里多取了一样没登记的东西,单测和 CI 全绿,真机开机三连败、自动回滚。
 
 - 真实形状沙盒:`bun run test:sandbox`(`src/daemon/__e2e__/real-shaped.ts`)起整台照主人真机配置的 daemon —— 知识库、社交、配对、手机中继、
-  网络守护都开着 —— 从开机走到收发、拍板卡、记忆导入、关机再开机。`bun run verify` 每次都跑它(本机几秒),CI 在三个平台的 build 里跑。
+  网络守护都开着 —— 从开机走到收发、拍板卡、记忆导入、关机再开机。合并队列每次都跑它,三个平台的在每晚全量里。
 - 改到跨模块的行为(开机顺序、可选子系统、两个模块之间的口子),至少一条测试走沙盒或 `__e2e__/` 的真接线。
 - 加新的可选子系统 / 配置开关:在沙盒里照真机把它开上;开不了的写进 `src/daemon/__e2e__/README.md` 的「没开的」,说清为什么。
 
@@ -58,9 +48,11 @@ POSIX 清理会记录每次有效进程表读取（包括信号前的身份复�
 的目标解析进仓库自己的模块就算一处;node 内置、npm 包、`src/adapters/**`、`src/test-support/**` 和 `BOUNDARY_FILES` 里写了理由的几个真边界放行。
 没登记的文件出现内部 mock 就红,登记过的只许降。清一处的换法三选一:用真模块;经参数 / 端口注入假实现;
 或者把要测的行为搬进沙盒 / `__e2e__/` 的场景。只验「mock 被这样调了」的测试,沙盒或 e2e 已经覆盖那个行为的,直接删。
-清完把守卫里 `BASELINE` 的数字调下来(降到 0 的行删掉)—— 少了不调,守卫也红。
+清完顺手把守卫里 `BASELINE` 的数字调下来;忘了也不红(2026-12-28 起,这类名单只在变多时红)。
 
 ## 推之前跑过 verify,由机器查
+
+2026-12-28 起 `verify` 不再跑仓库级守卫:合并队列每次都跑全部守卫,本机再跑一遍只是重复(主人说检查太费时间)。漏了一处名单,几分钟后在队列里看到。想先看一眼用 `bun run test:gate`。
 
 `bun run verify` 一开始记下它检查的那份内容(工作区原样的 git 树),全绿才记进这个 worktree 的 git 目录;`git push` 时
 `scripts/git-hooks/pre-push` 看每个要推的提交的树在不在记录里,不在就拦下(先 verify 再 commit 也认,树一样)。只改 Markdown、删分支不查。

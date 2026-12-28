@@ -1,3 +1,4 @@
+import { disabledProviders, loadAgentConfig } from '../../lib/agent-config'
 import { terminalSearchRoutes } from './routes-terminal-search'
 import { cliSetupId } from '../../lib/executor-cli-setup'
 import { cliSetupRoutes } from './routes-cli-setup'
@@ -6,6 +7,7 @@ import { replyMetadataFields } from '@wechat-cc/protocol'
 import { CONVERSE_IMAGE_LIMITS, type ConverseImage } from '../app-reply'
 import { turnRoutes } from './routes-turn'
 import { mattersRoutes } from './routes-matters'
+import { ownerChatModelRoutes } from './routes-owner-chat-model'
 import { matterActionRoutes } from './routes-matter-actions'
 import { withDesktopAliases } from './legacy-desktop-routes'
 import { connectionsRoutes } from './routes-connections'
@@ -98,6 +100,7 @@ export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRout
     ...turnRoutes(deps, (key) => table[key] ?? mounted?.[key]),
     // 工作台的 /v1/workbench/* 由 workbench 模块自己挂(src/features/workbench,路由表标 module: 'workbench')
     ...mattersRoutes(deps),
+    ...ownerChatModelRoutes(deps),
     ...rosterRoutes(deps),
     ...placesRoutes(deps),
     ...terminalSearchRoutes(deps),
@@ -274,7 +277,7 @@ export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRout
         ok: true,
         registered,
         ...(names ? { names } : {}),
-        unconfigured: unconfiguredHints(registered),
+        unconfigured: unconfiguredHints(registered, disabledProviders(loadAgentConfig(deps.stateDir))),
         ...(report ?? { checked_at: null, default_provider: null, results: [] }),
       } }
     },
@@ -615,7 +618,6 @@ export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRout
     ...knowledgeRoutes(deps),
     ...configRoutes(deps),
     ...pairRoutes(deps),
-    // 笔友信箱 /v1/penpal/* 归社交模块自己挂(src/features/social)。
     ...healthRoutes(deps),
     ...pluginRoutes(deps),
     ...licenseRoutes(deps),

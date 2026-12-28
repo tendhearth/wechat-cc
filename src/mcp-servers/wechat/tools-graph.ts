@@ -3,7 +3,7 @@
  * agent read the owner's contact/relationship graph (built in-proc by
  * graph-build.ts's rebuildGraphFromSource, Task 4) via the daemon's
  * /v1/knowledge/graph/* routes. Admin-only (see user-tier.ts ADMIN_ONLY):
- * same private-data trust class as knowledge_search/file_locate/social_seek.
+ * same private-data trust class as knowledge_search/file_locate.
  * Tool names + Chinese descriptions are reused verbatim from the retired
  * wxgraph plugin (wechat-cc-plugins/packages/wxgraph/wxgraph/server.py's
  * TOOLS table) so agents that already know wxgraph need no relearning.

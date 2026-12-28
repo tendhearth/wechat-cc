@@ -7,7 +7,6 @@ import { makeProjectLessons, type WorkbenchService } from '../../features/workbe
 import { makeClaudeMemorySource, makeMemoryImportCommand } from '../../features/memory'
 import { defaultClaudeProjectsRoot } from '../../lib/memory-synthesis'
 import type { TerminalFeature } from '../../features/terminal'
-import type { GoalFeature } from '../../features/standing-goals'
 import type { JobsFeature } from '../../features/jobs'
 import type { CalendarFeature } from '../../features/calendar'
 import { WECHAT_PORTS as W, type WechatSend } from '../../ports/wechat'
@@ -31,7 +30,7 @@ export function ownerCommandsModule(f: Foundation): DaemonModule<OwnerCommands> 
   const isOwner = isOwnerOf(stateDir)
   return {
     name: 'owner-commands',
-    needs: ['bootstrap', 'terminal', 'calendar', 'activity', 'jobs', 'standing-goals', W.send, 'internal-api', 'network-gate'],
+    needs: ['bootstrap', 'terminal', 'calendar', 'activity', 'jobs', W.send, 'internal-api', 'network-gate'],
     lazy: ['workbench', 'wired'],
     init(ctx): OwnerCommands {
       const boot = ctx.get<Bootstrap>('bootstrap')
@@ -63,7 +62,7 @@ export function ownerCommandsModule(f: Foundation): DaemonModule<OwnerCommands> 
       const cliReplyHandler = cli.command
       return {
         // 命令表的顺序就是优先级(重构第二批步 2;与原来文本命令链的顺序一致)
-        commands: [ctx.get<GoalFeature>('standing-goals').command, fromReplyHandler('jobs', jobs.command), fromReplyHandler('calendar', calendarCommand), fromReplyHandler('activity', activity.command), fromReplyHandler('lessons', lessonsCommand), fromReplyHandler('memory-import', memoryImportCommand), fromReplyHandler('cli', cliReplyHandler, { ownsSlash: (m) => /^\s*\/(?:cli|today)\s*[?？]?\s*$/i.test(m.text ?? '') })],
+        commands: [fromReplyHandler('jobs', jobs.command), fromReplyHandler('calendar', calendarCommand), fromReplyHandler('activity', activity.command), fromReplyHandler('lessons', lessonsCommand), fromReplyHandler('memory-import', memoryImportCommand), fromReplyHandler('cli', cliReplyHandler, { ownsSlash: (m) => /^\s*\/(?:cli|today)\s*[?？]?\s*$/i.test(m.text ?? '') })],
       }
     },
   } satisfies DaemonModule<OwnerCommands>

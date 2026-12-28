@@ -602,7 +602,7 @@ test('宽窗次要页面共用纸底，内容栏留在纸内', async ({ page, sh
   const paper = page.locator('.dash-main')
   await expect(paper).toHaveCSS('background-color', 'rgb(253, 251, 247)')
   for (const [name, column, max] of [
-    ['notebook', '.notebook-header', 712], ['memory', '.memory-profile-overview', 712],
+    ['notebook', '.notebook-header', 712], 
     ['recollections', 'header', 860], ['atelier', '.atelier-gallery', 860],
     ['todos', '.todos-head', 712], ['sessions', '.dialogue-page', 960],
   ] as const) {

@@ -6,11 +6,13 @@ import { CompanionConverseResponse, WorkbenchListResponse } from '@wechat-cc/pro
 import { createYiHub } from '../../app/yi-hub'
 import { createYiHand } from '../../app/yi-hand'
 import { buildResponse, parseMessage, parseReconcileInfo } from '../../domain/yi-protocol'
-import { memoryPhoneRoutes } from '../../features/memory'
+import { memoryRoutes } from '../../features/memory'
+import { portraitRoutes } from '../../features/memory/portrait-routes'
 import { makeHandEntryHome } from '../../features/phone/hand-entry'
 import { makeSettingsPanel } from '../../features/phone/settings-panel'
 import { createInternalApi, type InternalApi } from './index'
 import { createHandProxy } from './hand-proxy'
+import { openTestDb } from '../../lib/db'
 
 const OWNER = 'owner_chat@im.wechat'
 
@@ -50,6 +52,15 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
 
     const homeSay = vi.fn()
     const uploadedChunks: Array<Record<string, unknown>> = []
+    const corrected: Array<{ id: string; verdict: string }> = []
+    // 家里那份「CC 眼中的主人」
+    const homeMemory = join(homeDir, 'memory', OWNER)
+    mkdirSync(homeMemory, { recursive: true })
+    for (const n of ['a', 'b', 'c']) writeFileSync(join(homeMemory, `${n}.md`), '- 少客套\n')
+    const generateProfile = vi.fn(async () => {
+      writeFileSync(join(homeMemory, '_profile.json'), JSON.stringify({ version: 1, generatedAt: '2026-12-27T00:00:00Z', insight: '先说结论的人', summary: '' }))
+      return { written: { path: '_profile.json', bytesWritten: 1 } } as never
+    })
     let lastSayReqId = ''
 
     const homePlaces = {
@@ -64,10 +75,22 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
       updatedAt: 100,
     }
 
+    const chatModel = (provider: string, globalModel: string | null) => {
+      let pin: { provider: string; model: string | null } | null = null
+      return { ownerChatId: () => OWNER,
+        current: () => ({ mode: 'solo', provider: pin?.provider ?? provider, model: pin?.model ?? null, globalModel, providers: [{ id: 'claude', name: 'Claude' }, { id: 'openai', name: 'API' }] }),
+        set: (_chat: string, p: string, model: string | null) => { pin = { provider: p, model } } }
+    }
+    const homeModel = chatModel('openai', 'Qwen3.8'), handModel = chatModel('claude', null)
+    const homeDb = openTestDb()
+    stops.push(async () => homeDb.close())
     const homeApi = createInternalApi({
       stateDir: homeDir,
       daemonPid: 1,
-      places: { read: () => homePlaces } as never,
+      ownerChatModel: homeModel,
+      db: homeDb,
+      resolveAdminChatId: () => OWNER,
+      places: { read: () => homePlaces, openRecap: () => ({ writing: true }) } as never,
       roster: { read: () => homeRoster } as never,
       matters: {
         list: () => [{ id: 'm1', kind: 'task', title: '家里任务', status: 'open', createdAt: 10, updatedAt: 20 }],
@@ -84,10 +107,13 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     }, { responseContracts: false })
 
     homeApi.mount('terminal', {
+      'GET /v1/cli/activity': async () => ({ status: 409, body: { ok: false, error: 'cli_session_remote' } }),
+      'POST /v1/cli/session-say': async () => ({ status: 409, body: { ok: false, error: 'cli_session_remote' } }),
       'GET /v1/cli/sessions': async () => ({
         status: 200,
         body: {
-          sessions: [{ session_id: 's-shared', provider: 'claude', title: '一起写代码', updated_at: 200 }],
+          sessions: [{ session_id: 's-shared', provider: 'claude', title: '一起写代码', updated_at: 200 },
+            { session_id: 's-reopened', status: 'ended', last_event_at: 1, matter_id: 'm1' }],
           names: { claude: 'Claude' },
         },
       }),
@@ -97,6 +123,11 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
         status: 200,
         body: { version: 't1', waitMs: Number(q.get('wait_ms') ?? '0'), topics: {} },
       }),
+      ...memoryRoutes({ stateDir: homeDir, memoryLlm: () => null, memoryNightly: () => ({
+        curatedView: () => ({ updated_at: '2026-12-18T10:00:00.000Z', sections: [{ name: '偏好', items: [{ id: 'i1', text: '少客套', kind: 'pref', source: 'chat' }] }] }),
+        correct: async (id: string, verdict: string) => { corrected.push({ id, verdict }); return { text: '已改' } },
+      }) as never }),
+      ...portraitRoutes({ stateDir: homeDir, db: homeDb, memoryLlm: () => ({ generateProfile, generatePortrait: async () => ({ ok: true }) }), resolveAdminChatId: () => OWNER, log: () => {}, projectsRoot: join(homeDir, 'no-projects') }),
     })
 
     const homePanel = makeSettingsPanel({
@@ -107,12 +138,6 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
       setUserName: async () => {},
       log: () => {},
       v1: (req, caller, opts2) => homeApi.panelDispatch(req, caller, opts2),
-      featureRoutes: [
-        memoryPhoneRoutes({
-          curated: () => ({ updated_at: '2026-12-18T10:00:00.000Z', sections: [{ name: '偏好', items: [{ id: 'i1', text: '少客套', kind: 'pref', source: 'chat' }] }] }) as never,
-          correct: async () => ({ text: '已改' }),
-        }),
-      ],
       uploads: {
         chunk: (p) => { uploadedChunks.push(p as unknown as Record<string, unknown>); return { id: p.id, draftId: p.draftId, name: p.name, mime: p.mime, size: p.size, received: p.offset + Buffer.from(p.contentBase64, 'base64').byteLength, status: 'ready' } as never },
         status: ({ id, draftId }) => ({ id, draftId, name: 'shot.png', mime: 'image/png', size: 8, received: 8, status: 'ready' } as never),
@@ -198,13 +223,17 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
       ],
       places: { read: () => localPlaces } as never,
       roster: { read: () => localRoster } as never,
+      ownerChatModel: handModel,
       handProxy,
     }, { responseContracts: false })
 
     localApi.mount('terminal', {
+      'POST /v1/cli/session-say': async (_q, body) => ({ status: 200, body: { ok: true, accepted: true, here: (body as { session_id: string }).session_id } }),
+      'GET /v1/cli/activity': async (q) => q.get('session_id') === 's-local-only'
+        ? { status: 200, body: { ok: true, items: [{ kind: 'you', text: '手边说的' }] } } : { status: 404, body: { ok: false, error: 'not_found' } },
       'GET /v1/cli/sessions': async () => ({
         status: 200,
-        body: { sessions: [{ session_id: 's-local-only', provider: 'claude', title: '手边终端', updated_at: 50 }] },
+        body: { sessions: [{ session_id: 's-local-only', provider: 'claude', title: '手边终端', updated_at: 50 }, { session_id: 's-reopened', status: 'running', last_event_at: 2 }] },
       }),
     })
 
@@ -228,6 +257,9 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
       setOwnActive: (v: boolean) => { ownActive = v },
       homeSay,
       uploadedChunks,
+      corrected,
+      homeModel,
+      handModel,
     }
   }
 
@@ -261,6 +293,24 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     const memWrite = await apiFetch(env.port, env.opToken, 'POST', '/v1/memory/file/write', { path: 'curated.md', content: 'x' })
     expect(memWrite.status).toBe(403)
     expect(await memWrite.json()).toEqual({ error: 'home_only' })
+    // 新记忆页(2026-12-25):这台当手时读的、改的都是家里那份
+    const curated = await apiFetch(env.port, env.opToken, 'GET', '/v1/memory/curated')
+    expect(curated.status).toBe(200)
+    expect(await curated.json()).toMatchObject({ ok: true, sections: [{ items: [{ text: '少客套' }] }] })
+    const fix = await apiFetch(env.port, env.opToken, 'POST', '/v1/memory/correct', { id: 'aa01', verdict: 'wrong' })
+    expect(fix.status).toBe(200)
+    expect(env.corrected).toEqual([{ id: 'aa01', verdict: 'wrong' }])
+    // CC 眼中的你(2026-12-27):看的、更新的也是家里那份 —— 以前「更新画像」落在这台自己那份空的上
+    const portrait = async () => (await apiFetch(env.port, env.opToken, 'GET', '/v1/memory/portrait/view')).json()
+    expect(await portrait()).toMatchObject({ ok: true, words: null, updating: false })
+    expect((await apiFetch(env.port, env.opToken, 'POST', '/v1/memory/portrait/update')).status).toBe(200)
+    await vi.waitFor(async () => expect(await portrait()).toMatchObject({ updating: false, failed: null, words: { insight: '先说结论的人' } }), { timeout: 5_000 })
+    // 聊天框的模型菜单(2026-12-25):读的、换的都是家里那条对话的,这台自己的不动
+    const model = await apiFetch(env.port, env.opToken, 'GET', '/v1/matter/owner-chat/model')
+    expect(await model.json()).toMatchObject({ ok: true, provider: 'openai', model: null, globalModel: 'Qwen3.8' })
+    const pick = await apiFetch(env.port, env.opToken, 'POST', '/v1/matter/owner-chat/model', { provider: 'openai', model: 'KIMI' })
+    expect(await pick.json()).toMatchObject({ ok: true, model: 'KIMI' })
+    expect([env.homeModel.current().model, env.handModel.current().model]).toEqual(['KIMI', null])
 
     // 4. GET /v1/workbench bridges home /v1/matters and satisfies WorkbenchListResponse contract
     const wbRes = await apiFetch(env.port, env.opToken, 'GET', '/v1/workbench?limit=50')
@@ -291,9 +341,21 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     expect(await sessRes.json()).toMatchObject({
       sessions: [
         { session_id: 's-shared', can_focus: true, local_pid: 42 },
+        // 刚在这台接着说的:家里还没听说,以这台为准
+        { session_id: 's-reopened', status: 'running', matter_id: 'm1' },
         { session_id: 's-local-only' },
       ],
     })
+  })
+
+  it('这台自己的会话:家里说「在别的电脑上」就读这台的;两边都没有照家里说的;小卡问家里', async () => {
+    const { port, opToken } = await setupTwoDaemons()
+    const get = async (path: string) => { const r = await apiFetch(port, opToken, 'GET', path); return { status: r.status, body: await r.json() } }
+    expect(await get('/v1/cli/activity?session_id=s-local-only')).toMatchObject({ status: 200, body: { items: [{ text: '手边说的' }] } })
+    expect(await get('/v1/cli/activity?session_id=s-third')).toEqual({ status: 409, body: { ok: false, error: 'cli_session_remote' } })
+    const said = await apiFetch(port, opToken, 'POST', '/v1/cli/session-say', { session_id: 's-reopened', text: '接着做' })
+    expect({ status: said.status, body: await said.json() }).toEqual({ status: 200, body: { ok: true, accepted: true, here: 's-reopened' } })
+    expect(await get('/v1/cli/return?session_id=s-local-only')).toEqual({ status: 200, body: { ok: true, writing: true, decided: [] } })
   })
 
   it('帮手拒访(not_own)触发回调；实时撤销踢掉流；断线回退本地且不串 home ETag；旧主脑 unsupported；单机无影响', async () => {
@@ -322,6 +384,8 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     const convOff = await apiFetch(env.port, env.opToken, 'POST', '/v1/companion/converse', { text: '掉线了吗' })
     expect(convOff.status).toBe(503)
     expect(await convOff.json()).toEqual({ ok: false, error: 'home_disconnected' })
+    const modelOff = await apiFetch(env.port, env.opToken, 'GET', '/v1/matter/owner-chat/model')
+    expect([modelOff.status, await modelOff.json()]).toEqual([503, { error: 'home_disconnected' }])
 
     // 3. Hybrid places falls back to local AND rejects home: ETag with local 200 (never 304!)
     const localPlaces = await apiFetch(env.port, env.opToken, 'GET', '/v1/places', undefined, { 'if-none-match': homeTag })

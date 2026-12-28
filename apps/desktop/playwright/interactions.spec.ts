@@ -253,10 +253,8 @@ test('drawer toggle: .on class toggles on click(写入成功的开关)', async (
   await bootIntoDashboard(page, shimUrl)
   await clickRevealed(page, '#settings-open')
   await page.locator('#settings-tab-pref').click()
-  // 原先用 #memory-embryo-toggle(纯本地开关);2026-10-03 UI 评审把「实验」
-  // 整段藏起来了(无效开关),藏起来的按钮点不到。改用 autostart:shim 在
+  // 用 autostart:shim 在
   // DRY_RUN 下把 `provider set` 当成功写入,开关机制照样测得到、不会回滚。
-  await expect(page.locator('#memory-embryo-toggle')).toBeHidden()
   const toggle = page.locator('#autostart-toggle')
   const wasOn = /\bon\b/.test((await toggle.getAttribute('class')) ?? '')
   await toggle.click()

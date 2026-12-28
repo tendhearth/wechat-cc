@@ -153,7 +153,6 @@ function mRenderStatus(d) {
   if(last&&last.kind==='tool_call'&&last.activity&&last.activity.status==='running')html+='<p class="m-now"><span>正在</span> '+esc(last.activity.label||last.text)+'</p>'
   if(d.matter.kind==='task'&&quota)html+='<p class="m-task-note">'+esc(mQuotaText(quota,d.matter.agentNames))+'</p>'
   if(d.task&&d.task.error==='execution_model_unsupported')html+='<p class="m-task-note">请在电脑上为这件事选一个账号可用的模型后再继续。</p>'
-  if(d.task&&d.task.rewind&&d.task.rewind.blocked)html+='<p class="m-task-note">撤回这一轮时停住了，请到电脑上处理。</p>'
   // 停下这一轮(2026-10-06,网页留着:停是安全方向):只在有一轮排队 / 在干活时出现;点一下先变「再点一次」,3 秒内再点才停,只停这一轮(runId)。
   if(d.matter.kind==='task'&&d.runId&&d.task&&(d.task.phase==='queued'||d.task.phase==='working')){
     var armed=mStopArmed&&mStopArmed.task===d.matter.id&&mStopArmed.run===d.runId
@@ -265,7 +264,7 @@ function mDirectRender(d){
  if(d.matter.kind==='terminal'&&!mRosterTarget&&d.sessions&&d.sessions[0])mRosterTarget={agents:[],terminal:{sessionId:d.sessions[0].sessionId}}
  var item=mRosterTarget,agent=item&&item.agents.find(function(a){return a.current})||item&&item.agents[0],id=agent?agent.id:d.task&&d.task.providerId||(d.matter.agents||[])[0]||'agent',name=agent&&agent.name||mNameOf(d.matter.agentNames)(id),avatar=mAgents.agentAvatarsHtml([id],{nameOf:function(){return name}})
  document.getElementById('m-back').textContent='‹ CC';document.getElementById('m-title').textContent=ccPlain(d.matter.title)
- document.getElementById('m-agents').hidden=false;document.getElementById('m-agents').setAttribute('aria-label','在跟 '+name+' 说');document.getElementById('m-agents').innerHTML=avatar;var sub=document.getElementById('m-sub');sub.innerHTML=(item&&item.project?'<button type="button" id="m-project">'+esc(item.project)+'</button>':'')+esc(item&&item.relay?(item.project?' · ':'')+'第 '+item.relay.index+' 棒 / '+item.relay.total:'');sub.hidden=!sub.innerHTML;var project=document.getElementById('m-project');if(project)project.addEventListener('click',function(){if(typeof tShowAll!=='function')return;var topic=tRecent.concat(tAll).find(function(t){return t.title===item.project});if(topic)tOpen(topic.id);else{tShowAll();/** @type {HTMLInputElement} */ (document.getElementById('topic-query')).value=item.project;tList(true,false)}})
+ document.getElementById('m-agents').hidden=false;document.getElementById('m-agents').setAttribute('aria-label','在跟 '+name+' 说');document.getElementById('m-agents').innerHTML=avatar;var sub=document.getElementById('m-sub');sub.innerHTML=(item&&item.project?'<button type="button" id="m-project">'+esc(item.project)+'</button>':'');sub.hidden=!sub.innerHTML;var project=document.getElementById('m-project');if(project)project.addEventListener('click',function(){if(typeof tShowAll!=='function')return;var topic=tRecent.concat(tAll).find(function(t){return t.title===item.project});if(topic)tOpen(topic.id);else{tShowAll();/** @type {HTMLInputElement} */ (document.getElementById('topic-query')).value=item.project;tList(true,false)}})
  var input=/** @type {HTMLTextAreaElement} */ (document.getElementById('m-say-text'));if(input){input.placeholder='对 '+name+' 说…';document.getElementById('m-say-avatar').innerHTML=avatar}
  document.querySelectorAll('.m-elsewhere').forEach(function(el){/** @type {HTMLElement} */ (el).hidden=true});mDirectCheck()
 }

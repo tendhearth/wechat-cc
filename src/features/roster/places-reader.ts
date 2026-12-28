@@ -20,6 +20,7 @@ import { makePlaceMerges, type PlaceMerges, type PlaceMergeT } from '../../adapt
 import { makeFolderTopics, TOPIC_ROOT, topicRoot, type FolderTopics } from '../../adapters/store/folder-topics'
 import type { FolderlessTopicT } from '../../adapters/store/folderless-topics'
 import { existsSync } from 'node:fs'
+import { showTopicNotes, taskReport, topicEvidence } from './topic-evidence'
 import type { PlacesReader } from '../../ports/places'
 import { makePlaceOutlines, type PlaceOutlineDeps } from './place-outline'
 import { readOutlineInput } from './place-outline-input'
@@ -103,6 +104,10 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
     const terminals = includeEnded ? g.input.terminals.filter(t => t.status !== 'ended'
       || t.last_event_at >= now - CLI_SESSION_ENDED_RETAIN_MS) : g.input.terminals
     const items = buildRoster({ ...g.input, terminals, seen: roster.seen, now, backWindowMs: PLACES_WINDOW_MS, includeEnded })
+    // 终端登记把长时间无事件折算为 idle；没有真实的停止事件，不能声称收到了回报。
+    for (const item of items) {
+      if (item.terminal && item.status === 'replied' && g.sessions.get(item.terminal.sessionId)?.stale) item.quiet = true
+    }
     const pathOf = (item: RosterItemT): string | null => {
       if (item.kind === 'terminal') return g.sessions.get(item.id)?.project ?? null
       const m = g.matters.get(item.id)
@@ -152,6 +157,7 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
     const resolved = resolver(items)
     const placeInput = {
       items, onHead, saved,
+      taskOf: (id: string) => g.input.tasks.get(id) ?? null,
       rootOf: (item: RosterItemT) => settle(resolved(raw.get(item.key))),
       originOf: (id: string) => g.matters.get(id)?.originMessageId ?? null,
       keyOf: placeKey,
@@ -173,9 +179,19 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
       const t = folderlessByKey.get(place.key)
       if (!t) continue
       place.opensTopic = t.id
-      if (place.line == null && t.line) place.line = t.line
+      if (!deps.mapTopics && place.line == null && t.line) place.line = t.line
       place.updatedAt = Math.max(place.updatedAt ?? 0, t.activeAt)
       if (!place.matterIds.length) place.matterIds = t.matterIds
+    }
+    const owner = deps.mapTopics?.owner()
+    if (owner && deps.mapTopics && titles.size) {
+      const ids = new Map([...titles.keys()].map(r => [placeKey(r), r.slice(TOPIC_ROOT.length)]))
+      const notes = new Map<string, PlaceT>()
+      for (const place of result.places) {
+        const id = ids.get(place.key)
+        if (id && !place.progress) notes.set(id, place)
+      }
+      showTopicNotes(deps.mapTopics.db, owner, notes)
     }
     if (includeSessions) {
       type Tab = NonNullable<PlaceT['sessions']>[number] & { createdAt: number }
@@ -287,8 +303,26 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
   }
 
   return {
+    forConversation(name) {
+      // 探针只读。沿用配对设备可见范围，不触发发现、合并、补小结或已读。
+      const { places, records, waitingSources } = collect('device')
+      const owner = deps.mapTopics?.owner()
+      return places.filter(p => p.name.trim().toLowerCase() === name.trim().toLowerCase()).flatMap(place => {
+        const r = records.find(row => row.key === place.key)?.root
+        const id = r?.startsWith(TOPIC_ROOT) ? r.slice(TOPIC_ROOT.length) : null
+        const evidence = id && owner && deps.mapTopics ? topicEvidence(deps.mapTopics.db, owner, id) : null
+        if (id && evidence?.title !== place.name) return []
+        const target = place.progress?.target
+        const s = target?.kind === 'terminal' ? waitingSources.sessions.get(target.id) : undefined
+        const terminal = s ? { code: s.code, canResume: s.status === 'idle' && !s.stale && !s.origin_agent && s.source !== 'agy' } : undefined
+        const report = target?.kind === 'matter' && owner && deps.mapTopics && ['checked', 'reported', 'checkFailed'].includes(place.progress!.state)
+          ? taskReport(deps.mapTopics.db, owner, target.id) : undefined
+        return [{ place, terminal, report, decision: evidence?.decision, commitment: evidence?.commitment }]
+      })
+    },
     recapEnabled: () => deps.recaps?.enabled() ?? false,
     setRecapEnabled: deps.recaps?.setEnabled,
+    openRecap: (id: string) => deps.recaps?.open(id) ?? { writing: false },
     recap: (id: string) => deps.recaps?.enabled() ? deps.recaps.read(id) : undefined,
     read(scope, frameBudget?: number) {
       if (deps.merges) {
@@ -326,9 +360,16 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
       if (deps.asks) attachQuestions(places, deps.asks, placeKey)
       const data = { places, hidden, ...(placeMapEnabled() ? { labs: { placeMap: true as const } } : {}) }
       // Count the ETag's fixed-length body field and the phone tunnel's escaping.
-      if (frameBudget !== undefined && withOperations.length
-        && framedTooLargeFor(JSON.stringify({ ...data, version: '0'.repeat(16) }), frameBudget)) {
-        for (const { place, waiting } of withOperations) place.waiting = waiting
+      if (frameBudget !== undefined) {
+        const fits = () => !framedTooLargeFor(JSON.stringify({ ...data, version: '0'.repeat(16) }), frameBudget)
+        // 先让出次要动态的空间，尽量留下原请求全文。不能让手机改投第一件。
+        const extra = places.filter(p => p.progress?.other)
+        if ((extra.length || withOperations.length) && !fits()) {
+          for (const p of extra) delete p.progress!.other
+          if (!extra.length || (withOperations.length && !fits())) {
+            for (const { place, waiting } of withOperations) place.waiting = waiting
+          }
+        }
       }
       const version = createHash('sha256').update(JSON.stringify(data)).digest('hex').slice(0, 16)
       return { ...data, version }

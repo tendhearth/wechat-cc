@@ -61,7 +61,7 @@ export interface ModeCommandsDeps {
    * 只读的全局配置视图(/api list 显示网关地址/全局默认模型/别名,/set 显示
    * 后台评估用哪家)。缺省 ⇒ 这些行不显示。
    */
-  readConfig?: () => { openaiBaseUrl?: string; openaiModel?: string; openaiAliases?: Record<string, string>; cheapEvalProvider?: string; trusted_providers?: string[] }
+  readConfig?: () => { openaiBaseUrl?: string; openaiModel?: string; openaiAliases?: Record<string, string>; cheapEvalProvider?: string; trusted_providers?: string[]; disabled_providers?: string[] }
   /** `/api alias ds=DeepSeek` / `/api unalias ds`(model=null 删除)。缺省 ⇒ 别名子命令回「未接线」。 */
   setOpenaiAlias?: (alias: string, model: string | null) => void | Promise<void>
   /** `/set cheap <provider|auto>` 走 config-surface 的 writeConfigKey(管理员)。 */
@@ -187,6 +187,7 @@ export function makeModeCommands(deps: ModeCommandsDeps): ModeCommands {
   }
 
   function notConnected(id: ProviderId): string {
+    if (deps.readConfig?.().disabled_providers?.includes(id)) return `${displayName(id)} 在这台电脑上停用了。现在能用：${deps.registry.list().map(displayName).join('、') || '无'}。`
     const setup = (CLI_SETUP_IDS as readonly string[]).includes(id) ? '到电脑上点一下接入。' : ''
     return `还没接上 ${displayName(id)}。${setup}现在能用：${deps.registry.list().map(displayName).join('、') || '无'}。`
   }

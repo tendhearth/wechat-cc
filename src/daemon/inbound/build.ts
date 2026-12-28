@@ -67,14 +67,14 @@ export function buildInboundPipeline(d: InboundPipelineDeps): InboundPipeline {
     const missing = present.filter(([kind, on]) => on && !(kind in probes)).map(([kind]) => kind)
     if (missing.length) throw new Error(`inbound route: probe missing for ${missing.join(', ')}`)
   }
-  const route = d.route ? makeMwRoute({ ...d.route, probes, clearFocus: taskReference?.clearFocus ?? d.route.clearFocus }) : null
+  const route = d.route ? makeMwRoute({ ...d.route, probes, beginTurn: taskReference?.beginTurn ?? d.route.beginTurn, clearFocus: taskReference?.clearFocus ?? d.route.clearFocus }) : null
   // 第三步(c):消费者收成一张表(mw-consume);原链里夹在消费者中间的副作用站按意图跳过,语义不变:
   //   打字中 —— 原来在工作台命令之后,所以任务命令不发(「任务 …」现在是命令表第一条,但打字中在路由之前,仍按文字跳过);
   //   (网络守护 v2,2026-10-02:原来这里有个 guard 站,断网时连 y/n、取消、换模型都一并吞掉。
   //    现在不在入站拦 —— 命令和控制回话照常;真要调需要保护的模型时,由协调器 / provider 闸门按调用拦。)
   //   附件 / 语音转文字 —— 提到路由之前,探针才看得到转出来的文字(4b 曾让语音里的指称永远判成 chat)。
   const consume = makeMwConsume({ handlers: {
-    ...(d.commands ? { command: makeMwCommand({...d.commands,focusedTask:taskReference?.focusedTask}) } : {}),
+    ...(d.commands ? { command: makeMwCommand(d.commands) } : {}),
     ...(taskReference ? { 'task-reference': taskReference } : {}),
   } })
   // 第四步(d):App 一轮走同一张表。链尾那一站只负责记"没人吃"。

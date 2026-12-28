@@ -5,7 +5,8 @@ import { deskDate, messageDay } from './desk-page.js'
 
 /** @typedef {Omit<import('./converse.js').ConverseMsg, 'id'|'role'> & {id:number|string,role:string}} Message */
 /** @typedef {{message:Message,signature:string|null,node:Element}} Row */
-/** @typedef {{rows:Map<number|string,Row>,unread:boolean,following:boolean,owed:boolean,lastTop:number,empty:string,latest:HTMLButtonElement|null}} ReadingState */
+/** 换了画法的对话区(shared-thread.js):它自己画和量,滚动仍归这里。 @typedef {{host:HTMLElement,paint:(messages:readonly any[])=>void,rows:()=>HTMLElement[],selecting:()=>boolean}} Surface */
+/** @typedef {{surface:Surface|null,rows:Map<number|string,Row>,unread:boolean,following:boolean,owed:boolean,lastTop:number,empty:string,latest:HTMLButtonElement|null}} ReadingState */
 /** @type {WeakMap<HTMLElement,ReadingState>} */
 const states = new WeakMap()
 
@@ -18,6 +19,7 @@ export function conversationAtLatest(scroll) {
 export function conversationInteractionActive(scroll) {
   const document=scroll.ownerDocument,selection=document.getSelection?.()
   return !!(document.activeElement && scroll.contains(document.activeElement)) ||
+    !!states.get(scroll)?.surface?.selecting() ||
     !!(selection && !selection.isCollapsed && ((selection.anchorNode && scroll.contains(selection.anchorNode)) || (selection.focusNode && scroll.contains(selection.focusNode))))
 }
 
@@ -45,7 +47,10 @@ export function showConversationLatest(scroll, latest) {
 export function rememberConversationPosition(scroll) {
   const top = scroll.scrollTop
   const viewportTop = scroll.getBoundingClientRect?.().top
-  const anchor = viewportTop === undefined ? undefined : [...scroll.children].find(node =>
+  // 新画面的行在 shadow root 里,scroll.children / contains 都看不见:向它要。
+  const rows = () => states.get(scroll)?.surface?.rows() ?? [...scroll.children]
+  const holds = (/** @type {Element} */ node) => states.get(scroll)?.surface ? node.isConnected : scroll.contains(node)
+  const anchor = viewportTop === undefined ? undefined : rows().find(node =>
     node.hasAttribute('data-converse-message')
     && node.getBoundingClientRect().bottom > viewportTop
   )
@@ -54,8 +59,8 @@ export function rememberConversationPosition(scroll) {
   // 重画可能把这一条换成新节点(比如晚到的地方资料补上行首标签):按它的编号找回来,别退回旧的滚动数值。
   const id = anchor?.getAttribute('data-converse-message')
   return () => {
-    const node = anchor && scroll.contains(anchor) ? anchor
-      : id ? [...scroll.children].find(child => child.getAttribute('data-converse-message') === id) : undefined
+    const node = anchor && holds(anchor) ? anchor
+      : id ? rows().find(child => child.getAttribute('data-converse-message') === id) : undefined
     if (node) scroll.scrollTop += node.getBoundingClientRect().top - scroll.getBoundingClientRect().top - anchorTop
     else scroll.scrollTop = top
     const state = states.get(scroll)
@@ -65,11 +70,11 @@ export function rememberConversationPosition(scroll) {
 
 /** @template {Message} M @param {HTMLElement} scroll @param {M[]} messages
  * @param {(message:M)=>string} render @param {string} empty
- * @param {{update?:(node:Element,message:M)=>boolean|'defer',follow?:boolean,prepend?:boolean,preserve?:boolean,latest?:HTMLButtonElement|null,decoration?:(message:M)=>unknown}} [options] */
-export function paintConversation(scroll, messages, render, empty, {follow=false,prepend=false,preserve=false,latest=null,decoration,update}={}) {
+ * @param {{update?:(node:Element,message:M)=>boolean|'defer',follow?:boolean,prepend?:boolean,preserve?:boolean,latest?:HTMLButtonElement|null,decoration?:(message:M)=>unknown,surface?:Surface|null}} [options] */
+export function paintConversation(scroll, messages, render, empty, {follow=false,prepend=false,preserve=false,latest=null,decoration,update,surface=null}={}) {
   let state=states.get(scroll)
   if(!state){
-    const created=state={rows:new Map(),unread:false,following:true,owed:false,lastTop:scroll.scrollTop,empty:'',latest}
+    const created=state={surface,rows:new Map(),unread:false,following:true,owed:false,lastTop:scroll.scrollTop,empty:'',latest}
     states.set(scroll,created)
     // 消息比页面先到(这一栏还没显示出来、高度是 0)时没法滚到最新:等它有了高度再补上。
     if(typeof ResizeObserver==='function')new ResizeObserver(()=>{
@@ -79,6 +84,8 @@ export function paintConversation(scroll, messages, render, empty, {follow=false
     }).observe(scroll)
   }
   state.latest=latest
+  // 换了画面:旧的行都不算数,从最新的地方重新开始。
+  if(state.surface!==surface){state.surface=surface;state.rows.clear();state.empty='';state.unread=false}
   if(scroll.scrollTop<state.lastTop-1)state.following=false
   const following=follow || !state.rows.size || (state.following && conversationAtLatest(scroll) && !conversationInteractionActive(scroll))
   const top=scroll.scrollTop
@@ -107,9 +114,18 @@ export function paintConversation(scroll, messages, render, empty, {follow=false
   /** @type {Map<number|string,Row>} */
   const next=new Map()
   let cursor=lead?lead.nextElementSibling:scroll.firstElementChild,newReply=false
+  if(surface){
+    if(surface.host.parentNode!==scroll)scroll.append(surface.host)
+    surface.paint(messages)
+    for(const message of messages){
+      if(!prepend && !state.rows.has(message.id) && message.role==='cc' && !message.pending)newReply=true
+      next.set(message.id,{message,signature:null,node:surface.host})
+    }
+    cursor=null
+  }
   let previousRole = ''
   let previousDay = null
-  for(const message of messages){
+  for(const message of surface?[]:messages){
     const key = message.id
     const previous=state.rows.get(key)
     const signature=JSON.stringify([message.role,message.text,message.pending,message.speaker,message.provider,message.replyParts,message.attachments,message.attachmentSourceIndexes,message.narration,message.projection,decoration?.(message)])

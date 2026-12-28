@@ -1,10 +1,8 @@
-import { StandingGoalMatter } from '../../../ui/StandingGoalMatter'
-import { useGoalAvailability } from '../../../state/useStandingGoals'
 import { taskDetailLabel } from '../../../view/status'
 import { STATUS_TABLE } from '@wechat-cc/protocol'
 import { rememberReference } from '../../../state/conversation-references'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { useFocusEffect, Redirect, useLocalSearchParams, useRouter } from 'expo-router'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router'
 import { KeyboardAvoidingView, Platform, Modal, Pressable, ScrollView, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import type { ChatModelViewT, MatterInputT } from '../../../backend/types'
@@ -12,7 +10,7 @@ import { t } from '../../../i18n'
 import { conversationText } from '../../../i18n/minimal-conversation'
 import { useLang } from '../../../i18n/useLang'
 import { Artifacts } from '../../../ui/Artifacts'
-import { ChangeReview, CommentsSend, HunkComments } from '../../../ui/ChangeReview'
+import { ChangeReview } from '../../../ui/ChangeReview'
 import { useBackendCtx } from '../../../state/BackendProvider'
 import { useConnection, useQuery, useSubmit, useTopic } from '../../../state/hooks'
 import { getDraft, setDraft } from '../../../state/drafts'
@@ -49,11 +47,8 @@ import { inputRows } from '../../../view/matter-input'
 import { untilLine } from '../../../view/until'
 import { scriptOutcome, scriptsBlock } from '../../../view/worktree-scripts'
 import { usageLine } from '../../../view/usage'
-import { canOfferRewind, discardedLines, rewindBlockedNotice } from '../../../view/rewind'
-import { RewindSheet } from '../../../ui/RewindSheet'
 import { TerminalDetail } from '../../../ui/TerminalDetail'
 import { ActDetail } from '../../../ui/ActDetail'
-import { canComment, fileHunks, sendBlock } from '../../../view/review-comments'
 
 const NO_INPUTS: readonly MatterInputT[] = []
 
@@ -71,21 +66,6 @@ export default function Matter() {
   const id = Array.isArray(params.id) ? params.id[0] : params.id
   // 打开就拉新:有缓存也重拉详情与概括(旧缓存先摆着,拿到新的再换)。
   const detail = useQuery(`matter:${id}`, l => backend.matter(id, l), { refreshOnMount: true })
-  const capability = useGoalAvailability()
-  const isTask = detail.data?.matter.kind === 'task'
-  const goal = useQuery(`standing-goal:${id}`, () => backend.goals!.read(id), {
-    enabled:!!backend.goals && capability.enabled && capability.online && (isTask || !detail.data), refreshOnMount:true,
-  })
-  useFocusEffect(useCallback(() => {
-    if (!backend.goals || !capability.online) return
-    const refresh = () => {
-      void capability.refresh()
-      if (capability.enabled && (isTask || !detail.data)) void goal.refresh()
-    }
-    refresh()
-    const timer = setInterval(refresh, 15_000)
-    return () => clearInterval(timer)
-  }, [backend, capability.online, capability.enabled, capability.refresh, goal.refresh, isTask, !!detail.data]))
   const chatModel = useQuery('chatModel', () => backend.chatModel(), { refreshOnMount: true })
   useEffect(() => { if (detail.data?.matter.kind === 'task') rememberReference(backend, id) }, [backend, id, detail.data?.matter.kind])
   const localInputs = useMatterInputs(id, detail.data?.inputs ?? NO_INPUTS)
@@ -117,16 +97,11 @@ export default function Matter() {
   // 工作区脚本(2026-10-20):运行 / 停下之后那一句
   const [scriptBusy, setScriptBusy] = useState(false)
   const [scriptNote, setScriptNote] = useState<string | null>(null)
-  // 撤掉这一轮(回退切片 4):确认页开着没有、确认之后那一句(成了 / 不确定 / 停住)
-  const [rewindOpen, setRewindOpen] = useState(false)
-  const [rewindNote, setRewindNote] = useState<string | null>(null)
-  // 行评论(切片 4):「发出评论」之后那一句(发成后发出那一块会消失,这句留着)
-  const [commentsNote, setCommentsNote] = useState<{ text: string; ok: boolean } | null>(null)
   useEffect(() => { if (!stopArmed) return; const tm = setTimeout(() => setStopArmed(false), 3000); return () => clearTimeout(tm) }, [stopArmed])
   const handoffReq = useRef('')
   const idRef = useRef(id)
   idRef.current = id
-  useEffect(() => { setSheet(false); setFailure(null); setInputNotice(null); setOpenErrors(new Set()); setStopArmed(false); setStopNote(null); setRewindOpen(false); setRewindNote(null); setCommentsNote(null); setScriptNote(null) }, [id])
+  useEffect(() => { setSheet(false); setFailure(null); setInputNotice(null); setOpenErrors(new Set()); setStopArmed(false); setStopNote(null); setScriptNote(null) }, [id])
   const { refresh: refreshDetail } = detail
   const { refresh: refreshInsight } = insight
   const { refresh: refreshChanges } = changes
@@ -159,8 +134,6 @@ export default function Matter() {
       <View style={{ paddingHorizontal: space.xl }}><ConnectionNotice /></View>
     </>
   )
-  if (capability.enabled && goal.data?.goal) return <StandingGoalMatter key={id} detail={{...goal.data, goal:goal.data.goal}}
-    online={capability.online} fresh={goal.fresh && !goal.error} refresh={goal.refresh} />
   const ownerChatId = ownerChat.data?.matterId ?? null
   if (detail.data && isOwnerChatMatter(detail.data.matter, ownerChatId)) return <Redirect href="/chat" />
   // 终端会话的那件事(M4c):同一个详情页,按 kind 画终端那一份(最后一句 / 等批准 / 看着它跑 / 说一句,都按会话 id 走)
@@ -183,16 +156,13 @@ export default function Matter() {
   const untilRow = d.task?.until ? untilLine(d.task.until, lang) : null
   const scripts = scriptsBlock(d.task?.worktree, lang)
   const usage = usageLine(d.task?.usage, lang)
-  const rewindBlocked = rewindBlockedNotice(d.task, lang)
   const turn = changes.data ?? null
-  const gone = discardedLines(turn, lang)
   // 只审了一部分 / 记录不完整 / 放不下的文件:不能看起来和查全了的一轮一样(2026-10-20)
   const coverage = changesCoverage(turn, lang)
   const agents = matterAgents(d)
   // 出生地(2026-10-19):只画建这件事的那个表面;不知道 ⇒ 不画
   const origin = matterOrigin(d.matter.origin)
   const files = changes.data?.files ?? []
-  const sendRow = sendBlock(turn, lang)
   const conv = conversationView(d.events)
   // Events from older daemons have no run identity. This is the latest conversation,
   // never a manufactured completion summary; earlier replies stay behind their own fold.
@@ -225,8 +195,6 @@ export default function Matter() {
     const err = r === 'ok' || r === 'busy' ? null : r.error
     if (r === 'ok') setWtNote(t(lang, action === 'commit' ? 'progress.wtCommitted' : action === 'merge' ? (mergedNow ? 'progress.wtMerged' : 'progress.wtNothingToMerge') : action === 'reopen' ? 'progress.wtReopened' : 'progress.wtRemoved'))
     else if (err === 'worktree_dirty') setWtNote(t(lang, 'progress.wtDirty'))
-    else if (err === 'parallel_not_ready') setWtNote(t(lang, 'progress.parallelNotReady'))
-    else if (err === 'parallel_snapshot_changed') setWtNote(t(lang, 'progress.parallelSnapshotChanged'))
     else if (err === 'worktree_uncommitted') setWtNote(t(lang, 'progress.wtUncommitted'))
     else if (err === 'merge_manual') setWtNote(t(lang, 'progress.wtMergeManual'))
     else if (err === 'project_busy') setWtNote(t(lang, 'progress.wtProjectBusy'))
@@ -300,13 +268,6 @@ export default function Matter() {
             </Txt>
           </View>
         ) : null}
-        {rewindBlocked ? (
-          // 回退停住(needs_owner):只读一句,没有按钮 —— 拍板只在电脑上
-          <View testID="progress-rewind-blocked" style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
-            <Dot kind="warn" size={8} />
-            <Txt role="meta" tone="inkSoft" style={{ flex: 1 }}>{rewindBlocked}</Txt>
-          </View>
-        ) : null}
         {d.task?.error === 'execution_model_unsupported' ? <Txt testID="progress-model-guidance" role="meta" tone="inkSoft">{t(lang, 'progress.modelUnavailable')}</Txt> : null}
         {d.nativeStart ? (
           // 接过来、还没发第一句的电脑会话(spec D12):第一句会怎样 + 先让原来那个停下;发过第一句就没有了
@@ -326,24 +287,14 @@ export default function Matter() {
             <Icon name="chevronRight" color={c.inkSoft} />
           </Pressable>
         )) : null}
-        {d.parallelGroups?.map(group=><DetailSection key={group.position} testID={`progress-parallel-${group.position}`}
-          title={t(lang,'progress.parallel',{position:group.position,count:group.members.length})}>
-          {group.members.map(member=>{
-            const label=`${agentName(member.executor,d.matter.agentNames)} · ${t(lang,`progress.agent.${member.status}`)}${member.chosen?` · ${t(lang,'progress.parallelChosen')}`:''}`
-            const taskId=member.taskId
-            return taskId&&taskId!==id
-              ? <Pressable key={member.executor} accessibilityRole="button" onPress={()=>router.push(`/matter/${encodeURIComponent(taskId)}`)} style={{paddingVertical:space.m}}><Txt role="body">{label} ›</Txt></Pressable>
-              : <Txt key={member.executor} role="body">{label}</Txt>
-          })}
-        </DetailSection>)}
-        {(d.agentRuns?.length??0)>(d.parallelGroups?.length?0:1) ? <View testID="progress-agents" style={{ gap: space.m }}>
+        {(d.agentRuns?.length??0)>1 ? <View testID="progress-agents" style={{ gap: space.m }}>
           <Txt role="meta" tone="inkSoft">{t(lang,'progress.agents')}</Txt>
           {(d.agentRuns??[]).filter(a=>a.matterId===id).map(a=><View key={a.runId} style={{ flexDirection:'row',gap:space.m,alignItems:'flex-start' }}>
             <Txt role="meta" tone="inkSoft">{agentName(a.executor, d.matter.agentNames)}</Txt>
             <View style={{ flex:1,gap:space.xs }}><Txt role="bubble" content="user">{a.brief}</Txt><Txt role="meta" tone="inkSoft">{t(lang,`progress.agent.${a.status}`)}</Txt></View>
           </View>)}
         </View> : null}
-        {((d.agentRuns?.length??0)>1 || d.parallelGroups?.length) && d.notes?.length ? <DetailSection key={`ledger:${id}`} testID="progress-ledger" title={t(lang,'progress.records')}>
+        {(d.agentRuns?.length??0)>1 && d.notes?.length ? <DetailSection key={`ledger:${id}`} testID="progress-ledger" title={t(lang,'progress.records')}>
           {d.notes.filter(n=>n.matterId===id).map(n=><View key={n.id} style={{ gap:space.xs }}>
             <Txt role="meta" tone="inkSoft">{n.author==='cc'?'CC':n.author==='owner'?t(lang,'chat.me'):agentName(n.author, d.matter.agentNames)}</Txt>
             <Txt role="body" content="user" selectable>{n.text}</Txt>
@@ -471,19 +422,10 @@ export default function Matter() {
         {inputReceipts.length ? <InputReceipts rows={inputReceipts} onRestore={restoreInput} /> : null}
         {inputNotice ? <Txt role="meta" tone="inkSoft" accessibilityLiveRegion="polite">{inputNotice}</Txt> : null}
         <DetailSection key={`changes:${id}:${turn?.artifactId ?? ''}`} keepMounted testID="progress-changes" title={t(lang, 'progress.viewChangesN', { n: v.changedFiles })}>
-          {gone.discarded ? <Txt testID="progress-changes-discarded" role="meta" tone="inkSoft">{gone.discarded}</Txt> : null}
-          {gone.after ? <Txt testID="progress-changes-discarded-after" role="small" tone="inkSoft">{gone.after}</Txt> : null}
-          {canOfferRewind(turn, !!rewindBlocked) ? (
-            <View style={{ paddingBottom: space.s }}>
-              <Button kind="secondary" testID="progress-rewind" label={t(lang, 'rewind.button')} disabled={!online} onPress={() => { setRewindNote(null); setRewindOpen(true) }} />
-            </View>
-          ) : null}
-          {rewindNote ? <Txt testID="progress-rewind-note" role="meta" tone="inkSoft" accessibilityLiveRegion="polite">{rewindNote}</Txt> : null}
           {coverage.lines.map((line, i) => <Txt key={`cov-${i}`} testID={i === 0 ? 'progress-changes-coverage' : undefined} role={i === 0 ? 'meta' : 'caption'} tone="inkSoft">{line}</Txt>)}
           {files.length === 0 && coverage.showEmpty ? <Txt role="meta" tone="inkSoft">{t(lang, 'progress.noChanges')}</Txt> : null}
           {files.map((f, i) => (
-            // 已撤掉的那一轮灰着(没有审阅按钮)
-            <View key={i} style={{ paddingVertical: space.s, gap: space.xs, opacity: turn?.discarded ? 0.55 : 1 }}>
+            <View key={i} style={{ paddingVertical: space.s, gap: space.xs }}>
               <Txt role="code">{f.path}</Txt>
               {/* 该多看一眼的原因(B6):一个强调色的「注意 · 原因」,只是提醒,不拦操作 */}
               {f.risk?.length ? <Txt role="caption" tone="accent" testID={`review-risk-${f.path}`}>{t(lang, 'review.risk', { why: f.risk.join('、') })}</Txt> : null}
@@ -494,10 +436,6 @@ export default function Matter() {
                 </>
               ) : f.truncated ? (
                 <Txt role="small" tone="inkSoft">{t(lang, 'progress.tooBig')}</Txt>
-              ) : f.diff && turn?.artifactId && canComment(turn, f) ? (
-                // 行评论(切片 4):块对得上 ⇒ 按块显示,每块「评论这一块」;对不上 ⇒ 照旧整段
-                <HunkComments matterId={id} artifactId={turn.artifactId} file={f} pieces={fileHunks(f)!} backend={backend} lang={lang} online={online}
-                  onDone={() => { void refreshChanges() }} />
               ) : f.diff ? (
                 <ScrollView nestedScrollEnabled style={{ maxHeight: 320 }}>
                   <Txt role="code" tone="inkSoft">{f.diff}</Txt>
@@ -505,17 +443,12 @@ export default function Matter() {
               ) : f.reason ? (
                 <Txt role="small" tone="inkSoft">{f.reason}</Txt>
               ) : null}
-              {changes.data?.artifactId && !changes.data.discarded && f.kind !== 'not_reviewed' && !f.path.startsWith('…') ? (
+              {changes.data?.artifactId && f.kind !== 'not_reviewed' && !f.path.startsWith('…') ? (
                 <ChangeReview matterId={id} artifactId={changes.data.artifactId} path={f.path} {...(f.mark ? { mark: f.mark } : {})}
                   backend={backend} lang={lang} online={online} onDone={() => { void refreshChanges(); void refreshDetail() }} />
               ) : null}
             </View>
           ))}
-          {sendRow && turn ? (
-            <CommentsSend matterId={id} block={sendRow}
-              backend={backend} lang={lang} online={online} onNote={setCommentsNote} onDone={() => { void refreshChanges(); void refreshDetail() }} />
-          ) : null}
-          {commentsNote ? <Txt testID="line-comments-note" role="caption" tone={commentsNote.ok ? 'inkSoft' : 'bad'} accessibilityLiveRegion="polite">{commentsNote.text}</Txt> : null}
         </DetailSection>
 
       </ScrollView>
@@ -547,11 +480,6 @@ export default function Matter() {
 
       </KeyboardAvoidingView>
 
-      {rewindOpen && turn?.artifactId ? (
-        <RewindSheet matterId={id} artifactId={turn.artifactId} backend={backend} lang={lang} online={online} submit={submit}
-          onClose={() => setRewindOpen(false)} onStale={() => void refreshChanges()}
-          onSettled={o => { setRewindOpen(false); setRewindNote(o.text); void refreshChanges(); void refreshDetail() }} />
-      ) : null}
       <Modal visible={sheet} transparent animationType="slide" onRequestClose={() => setSheet(false)}>
         <View style={{ flex: 1 }}>
         <Pressable accessibilityLabel={t(lang, 'handoff.later')} style={{ flex: 1, backgroundColor: c.scrim }} onPress={() => setSheet(false)} />

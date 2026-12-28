@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createRequire } from 'node:module'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -12,7 +12,6 @@ import node from '../vitest.node.config'
 import e2e from '../vitest.e2e.config'
 import evaluation from '../vitest.eval-engine.config'
 import app from '../apps/app/vitest.config'
-import { collectChanges, findShrinks, isSnapFile, isTestFile, isVitestConfig } from './test-shrink-lib'
 import { scanInternalMocks } from './mock-internal-lib'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -107,48 +106,6 @@ it('a real guard walk ignores cached violations and still reports ordinary viola
 })
 
 const assertion = "it('kept', () => { expect(1).toBe(1) })\n"
-it.each(CACHE_ROOTS)('test-shrink ignores cached tests, snapshots and configs in %s', cache => {
-  for (const separator of ['/', '\\']) {
-    expect(isTestFile(`${cache}/a.test.ts`.replaceAll('/', separator))).toBe(false)
-    expect(isSnapFile(`${cache}/a.test.ts.snap`.replaceAll('/', separator))).toBe(false)
-    expect(isVitestConfig(`${cache}/vitest.config.ts`.replaceAll('/', separator))).toBe(false)
-  }
-  const repo = repository({
-    'src/real.test.ts': assertion,
-    [`${cache}/a.test.ts`]: assertion,
-    [`${cache}/a.test.ts.snap`]: 'exports[`kept 1`] = `"one"`;\n',
-    [`${cache}/vitest.config.ts`]: 'export default { test: { exclude: [] } }',
-  })
-  write(repo.dir, 'src/real.test.ts', '')
-  write(repo.dir, `${cache}/a.test.ts`, '')
-  write(repo.dir, `${cache}/a.test.ts.snap`, '')
-  write(repo.dir, `${cache}/vitest.config.ts`, "export default { test: { exclude: ['src/real.test.ts'] } }")
-  const head = repo.commit()
-  const changes = collectChanges(repo.initial, head, repo.dir)
-  expect(changes.map(change => change.headPath ?? change.basePath)).toEqual(['src/real.test.ts'])
-  expect(findShrinks(changes)).toEqual([{ file: 'src/real.test.ts', what: '删掉了用例「kept」' }])
-})
-
-it.each(CACHE_ROOTS)('moving a real test into %s still counts as deletion', cache => {
-  const repo = repository({ 'src/real.test.ts': assertion })
-  mkdirSync(join(repo.dir, cache), { recursive: true })
-  renameSync(join(repo.dir, 'src/real.test.ts'), join(repo.dir, cache, 'copied.test.ts'))
-  const head = repo.commit()
-  expect(collectChanges(repo.initial, head, repo.dir)).toEqual([{ basePath: 'src/real.test.ts', headPath: null, base: assertion, head: null }])
-  expect(findShrinks(collectChanges(repo.initial, head, repo.dir))).toEqual([
-    { file: 'src/real.test.ts', what: '删掉了整个测试文件,1 条用例没搬到别处(如「kept」)' },
-  ])
-})
-
-it.each(CACHE_ROOTS)('moving a cached test out of %s counts as an addition', cache => {
-  const repo = repository({ [`${cache}/copied.test.ts`]: assertion })
-  mkdirSync(join(repo.dir, 'src'))
-  renameSync(join(repo.dir, cache, 'copied.test.ts'), join(repo.dir, 'src/real.test.ts'))
-  const head = repo.commit()
-  const changes = collectChanges(repo.initial, head, repo.dir)
-  expect(changes).toEqual([{ basePath: null, headPath: 'src/real.test.ts', base: null, head: assertion }])
-  expect(findShrinks(changes)).toEqual([])
-})
 
 it.skipIf(process.platform === 'win32')('verify ignores forcibly tracked cache changes when only Markdown source changed', () => {
   const found = spawnSync('which', ['bun'], { encoding: 'utf8', windowsHide: true })

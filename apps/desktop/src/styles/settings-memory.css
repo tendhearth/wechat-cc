@@ -48,64 +48,22 @@
 .settings-drawer button:disabled { opacity: var(--th-button-disabled-opacity); }
 .settings-drawer button:active { opacity: var(--th-button-pressed-opacity); }
 
-/* Facts lead; inference and raw files keep separate, supporting disclosures. */
-.memory-profile-overview > * { flex-shrink: 0; }
-.memory-profile-overview { padding-inline: var(--th-space-xl); font-family: var(--th-font-sans); }
-.memory-facts { margin-bottom: var(--th-space-xl); }
-.memory-facts-head h1 { font-family: var(--th-font-sans); }
-.memory-facts-head p { font-size: var(--th-size-meta); line-height: var(--th-lh-meta); }
-.memory-facts-head button { min-height: var(--th-button-min-height); font-size: var(--th-button-role); }
-#memory-facts-search { border-radius: var(--th-text-field-search-radius); padding: var(--th-text-field-search-padding-y) var(--th-text-field-search-padding-x); min-height: var(--th-text-field-search-min-height); }
-.memory-facts-list li { min-height: var(--th-matter-row-min-height); box-sizing: border-box; padding-block: var(--th-matter-row-padding-y); border: 0; }
-.memory-profile-overview > .memory-fold { order: 1; }
-.memory-profile-overview > .memory-profile-disclosure { order: 2; margin: 0; border: 0; }
-.memory-profile-overview > .memory-library-trigger { order: 3; }
-.memory-profile-overview > .memory-sources-panel { order: 4; }
-.memory-profile-overview > .memory-fold .memory-fold-toggle,
-.memory-profile-disclosure > summary,
-.memory-profile-overview > .memory-library-trigger { min-height: var(--th-matter-row-min-height); box-sizing: border-box; padding: var(--th-matter-row-padding-y) 0; font-size: var(--th-size-body); line-height: var(--th-lh-body); border: 0; color: var(--th-ink-soft); }
-.memory-profile-overview > .memory-fold { border: 0; }
-.memory-profile-overview .memory-retraction { min-height: var(--th-matter-row-min-height); padding-block: var(--th-matter-row-padding-y); font-size: var(--th-size-body); line-height: var(--th-lh-body); flex-wrap: wrap; border: 0; }
-.memory-profile-overview .memory-retraction .meta { font-size: var(--th-size-small); }
-.memory-profile-overview .memory-retraction-text { min-width: 0; overflow-wrap: anywhere; }
-.memory-profile-overview .memory-retractions-note { font-size: var(--th-size-small); line-height: var(--th-lh-small); }
-.memory-sources-panel .memory-line-input,
-.memory-evidence-reader textarea { min-height: var(--th-text-field-chat-min-height); padding: var(--th-text-field-chat-padding-y) var(--th-text-field-chat-padding-x); border-radius: var(--th-text-field-chat-radius); }
-.memory-sources-panel .mem-doc { max-height: none; min-width: 0; }
-.memory-sources-panel .mem { align-items: start; }
-.memory-sources-panel .mem-doc .crumb { flex-wrap: wrap; gap: var(--th-space-m); }
-.memory-sources-panel :is(.memory-line-editor, .memory-editor) { margin-inline: 0; }
-.memory-sources-panel .memory-editor { width: 100%; box-sizing: border-box; font-size: var(--th-size-body); line-height: var(--th-lh-body); border-radius: var(--th-text-field-chat-radius); }
-.memory-evidence-dialog { border-radius: var(--th-radius-sheet); padding: var(--th-space-xl); color: var(--th-ink); }
-.memory-evidence-dialog::backdrop { background: var(--th-scrim); backdrop-filter: none; }
-.memory-evidence-dialog button { min-height: var(--th-button-min-height); border-radius: var(--th-button-radius); padding: var(--th-button-padding-y) var(--th-button-padding-x); font-size: var(--th-button-role); }
-.memory-evidence-dialog .memory-evidence-confirm { border: 1px solid var(--th-hair); border-radius: var(--th-radius-sheet); background: transparent; padding: var(--th-space-l); }
-.memory-evidence-dialog .memory-evidence-sources button[aria-pressed="true"] { background: transparent; border-color: var(--th-ink); }
-.memory-profile-overview :is(button, input, textarea, summary):focus-visible { outline: 2px solid var(--th-accent); outline-offset: 3px; }
-@media (max-width: 800px) {
-  .memory-sources-panel .mem-doc { padding-inline: 0; }
-  .memory-sources-panel .memory-maintenance-item { grid-template-columns: minmax(0, 1fr); }
-}
-
 /* One summary anatomy for native details and the existing scripted folds. */
-:is(.settings-drawer, [data-pane="memory"], .now-connections, .memory-evidence-dialog) .b3-disclosure {
+:is(.settings-drawer, .now-connections) .b3-disclosure {
   display: flex; align-items: center; justify-content: space-between; gap: var(--th-matter-row-gap);
   width: 100%; min-height: var(--th-matter-row-min-height); box-sizing: border-box;
   margin: 0; padding: var(--th-matter-row-padding-y) 0; border: 0; border-radius: 0;
   background: transparent; color: var(--th-ink-soft); text-align: left; list-style: none;
   font: 400 var(--th-size-body)/var(--th-lh-body) var(--th-font-sans); cursor: pointer;
 }
-:is(.settings-drawer, [data-pane="memory"], .now-connections, .memory-evidence-dialog) .b3-disclosure::-webkit-details-marker { display: none; }
-:is(.settings-drawer, [data-pane="memory"], .now-connections, .memory-evidence-dialog) .b3-disclosure::before,
-:is(.settings-drawer, [data-pane="memory"], .now-connections, .memory-evidence-dialog) .b3-disclosure::after { content: none; }
-:is(.settings-drawer, [data-pane="memory"], .now-connections, .memory-evidence-dialog) .b3-disclosure-label { min-width: 0; flex: 1; font-size: inherit; overflow-wrap: anywhere; }
-:is(.settings-drawer, [data-pane="memory"], .now-connections, .memory-evidence-dialog) .b3-disclosure-chevron { display: inline-block; flex: none; font-size: inherit; transition: transform 150ms ease-out; }
-:is(.settings-drawer, [data-pane="memory"], .now-connections, .memory-evidence-dialog) .b3-disclosure-chevron::after { content: '›'; }
-:is(.settings-drawer, [data-pane="memory"], .now-connections, .memory-evidence-dialog) :is(details[open] > .b3-disclosure, .b3-disclosure[aria-expanded="true"]) > .b3-disclosure-chevron { transform: rotate(90deg); }
-:is(.settings-drawer, [data-pane="memory"], .now-connections, .memory-evidence-dialog) .b3-disclosure:focus-visible { outline: 2px solid var(--th-accent); outline-offset: 3px; }
-.memory-profile-overview > .memory-library-trigger { align-self: stretch; }
-.memory-profile-overview .decision-row > .b3-disclosure-label { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: var(--th-matter-row-gap); }
-.memory-facts-head h1 { margin-bottom: 0; }
+:is(.settings-drawer, .now-connections) .b3-disclosure::-webkit-details-marker { display: none; }
+:is(.settings-drawer, .now-connections) .b3-disclosure::before,
+:is(.settings-drawer, .now-connections) .b3-disclosure::after { content: none; }
+:is(.settings-drawer, .now-connections) .b3-disclosure-label { min-width: 0; flex: 1; font-size: inherit; overflow-wrap: anywhere; }
+:is(.settings-drawer, .now-connections) .b3-disclosure-chevron { display: inline-block; flex: none; font-size: inherit; transition: transform 150ms ease-out; }
+:is(.settings-drawer, .now-connections) .b3-disclosure-chevron::after { content: '›'; }
+:is(.settings-drawer, .now-connections) :is(details[open] > .b3-disclosure, .b3-disclosure[aria-expanded="true"]) > .b3-disclosure-chevron { transform: rotate(90deg); }
+:is(.settings-drawer, .now-connections) .b3-disclosure:focus-visible { outline: 2px solid var(--th-accent); outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { .b3-disclosure-chevron { transition: none; } }
 
 .settings-drawer :is(.connection-options, .connection-history) { width: 100%; margin-top: 0; }
@@ -138,6 +96,9 @@
 .model-picker .model-menu button small { width: 100%; margin-left: 18px; }
 .model-setting-detail { grid-column: 1 / -1; margin: 0; text-align: right; font-size: var(--th-size-small); color: var(--th-ink-soft); }
 .model-setting-detail:empty { display: none; }
+/* 当手时这台的「对话模型」不是 CC 在答的那个,聊天框里才是。 */
+#settings-ai[data-hand] #owner-model-setting { display: none; }
+#settings-hand-model-note { padding: var(--th-space-xs) 0; text-align: left; }
 
 /* 2026-12-21 设置重排:居中面板,左栏四个区,一行一个图标 + 短名;说明只在悬停和读屏里。 */
 #settings-drawer.settings-drawer {
@@ -197,3 +158,8 @@
   #settings-drawer .settings-rail { flex: 0 0 auto; flex-direction: row; border-right: 0; border-bottom: 1px solid var(--th-hair); }
   #settings-drawer.settings-drawer .settings-rail button[role="tab"] { flex: 1; }
 }
+
+/* 记忆页(和手机同一套画面)占满整个面板,自己管滚动和留白。 */
+:is(.dashboard, [data-desk-wide] .dashboard) .dash-main > .dash-pane[data-pane="memory"] { padding: 0; overflow: hidden; }
+[data-desk-wide] .dashboard .dash-main > .dash-pane[data-pane="memory"] { padding-top: 40px; }
+.dash-main > .dash-pane[data-pane="memory"] > .memory-shared:not([hidden]) { display: block; box-sizing: border-box; width: 100%; max-width: none; height: 100%; margin: 0; padding: 0; }

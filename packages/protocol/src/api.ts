@@ -1,6 +1,5 @@
 import { permissionCwdWire, permissionDisplayWire, permissionMcpTargetWire } from './permission-display'
 import { RosterResponse } from './roster'
-import { GoalDetailSchema, GoalDraftSchema, GoalListSchema, StandingGoalSchema } from './standing-goals'
 import { PlacesResponse, PlaceWriteResponse } from './places'
 import { OptionalReplyMetadata } from './reply-attribution'
 import { OWNER_CONVERSATION_RESPONSES } from './owner-conversation'
@@ -168,8 +167,6 @@ export const MatterTaskView = z.object({
   until: z.object({ command: z.string(), maxRounds: z.number(), rounds: z.number(), status: z.enum(['active', 'passed', 'exhausted', 'stopped']), lastExit: z.number().nullable(), stopReason: z.string().nullable() }).optional(),
   // 每件事花了多少额度(v82,2026-10-20):执行者自己报的合计;某项 null = 这家不报(界面写「这家不报」,不写 0)。老 daemon 不带。
   usage: z.object({ turns: z.number(), input: z.number().nullable(), output: z.number().nullable(), cacheRead: z.number().nullable(), cacheWrite: z.number().nullable(), reasoning: z.number().nullable(), costUsd: z.number().nullable() }).optional(),
-  // 回到某一轮(切片 4,2026-10-21):回退中途出了状况、这件事停住等主人在电脑上拍板。手机只读一句,没有按钮。老 daemon 不带。
-  rewind: z.object({ blocked: z.boolean() }).optional(),
 })
 
 export const MatterEvent = z.object({
@@ -233,18 +230,10 @@ export const MatterQuotaHandoff = z.discriminatedUnion('state', [
 ])
 export type MatterQuotaHandoffT = z.infer<typeof MatterQuotaHandoff>
 export const MatterHandoffResult = z.object({ matterId: z.string(), created: z.boolean() })
-export const MatterParallelGroup=z.object({
-  position:z.number().int().min(1).max(6),
-  members:z.array(z.object({
-    executor:z.string(),taskId:z.string().nullable(),chosen:z.boolean(),
-    status:z.enum(['queued','running','waiting','completed','failed','cancelled','interrupted']),
-  })).min(2).max(3),
-})
-export type MatterParallelGroupT=z.infer<typeof MatterParallelGroup>
 export const MatterAgent = z.object({matterId:z.string(),runId:z.string(),executor:z.string(),brief:z.string(),position:z.number(),status:z.enum(['queued','running','completed','failed','cancelled','interrupted']),createdAt:z.number(),endedAt:z.number().nullable()})
 export const MatterNote = z.object({id:z.number(),matterId:z.string(),runId:z.string().nullable(),author:z.string(),kind:z.enum(['plan','note','artifact']),text:z.string(),createdAt:z.number()})
 export const MatterDetail = z.object({
-  parallelGroups:z.array(MatterParallelGroup).optional(),agentRuns:z.array(MatterAgent).optional(),notes:z.array(MatterNote).optional(),notesTotal:z.number().int().nonnegative().optional(),
+  agentRuns:z.array(MatterAgent).optional(),notes:z.array(MatterNote).optional(),notesTotal:z.number().int().nonnegative().optional(),
   matter: Matter, bindings: z.array(MatterBinding), sessions: z.array(MatterSession),
   task: MatterTaskView.nullable(), events: z.array(MatterEvent),
   runId: z.string().optional(), inputMode: z.enum(['steer', 'send', 'queue']).optional(),
@@ -347,7 +336,7 @@ const FeedSourceName = z.enum(['journal', 'thought', 'chat_day'])
 export const Presence = z.object({
   presence: z.enum(['ok', 'degraded', 'offline']),
   activity: z.object({
-    kind: z.enum(['idle', 'chatting', 'hosting_human', 'visiting', 'hosting_peer', 'foraging', 'working']),
+    kind: z.enum(['idle', 'chatting', 'hosting_human', 'visiting', 'foraging', 'working']),
     label: z.string(), since: z.string().nullable(),
   }),
   news: z.object({ unread: z.number(), latest_kind: z.string().nullable(), latest_title: z.string().nullable() }),
@@ -378,6 +367,8 @@ const CuratedItem = z.object({
   // 出处(2026-10-20):这条是从哪几句聊天里记下的;老 daemon 没有。
   // kind 'import' = 从别的助手导入的(2026-10-20);老 daemon 不带。不用 enum:以后多一类老包也照样解析
   sources: z.array(z.object({ ts: z.string(), excerpt: z.string(), kind: z.string().optional() })).optional(),
+  // 主人自己说的 / 改成的那句(2026-12-25);老 daemon 没有
+  owner: z.literal(true).optional(),
 })
 /** 手机上的一条定时(GET /m/api/jobs,2026-10-20);label 已带时区,如「每天 08:00(上海)」。 */
 export const PhoneJob = z.object({
@@ -403,6 +394,9 @@ export const MemoryRetractionsSuccess = z.object({
   items: z.array(z.object({ key: z.string(), section: z.string().nullable(), text: z.string(), day: z.string().nullable(), verdict: z.string().nullable(), note: z.string() })),
 })
 export const MemoryRestoreSuccess = z.object({ ok: z.literal(true), restored: z.array(z.string()), note: z.string() })
+
+/** undo = 这次收回的编号,给「撤销」用;老 daemon、没改字的没有。 */
+export const MemoryCorrectSuccess = z.object({ ok: z.literal(true), undo: z.string().optional() })
 
 export const MemorySuccess = z.object({
   ok: z.literal(true), updated_at: z.string().nullable(), when_label: z.string().nullable(),
@@ -477,45 +471,15 @@ export const MatterSayResult = z.union([
 /** 主人对一个文件的标记(桌面「改动」面板同一张表):没问题 / 退回 + 退回时那句意见。 */
 export const PhoneReviewMark = z.object({ mark: z.enum(['accepted', 'returned']), comment: z.string(), createdAt: z.number() })
 
-/** 行评论(切片 4):一块改动的序号 / sha / 块头(@@ … @@)。客户端按 `^(?=@@ )` 切 diff,对上块数与块头才给「评论这一块」。 */
-export const PhoneReviewHunk = z.object({ index: z.number(), sha256: z.string(), header: z.string() })
-/** 一条行评论;state 开放(draft / sent / 以后的新值),认不得的按只读显示。 */
-export const PhoneReviewComment = z.object({
-  id: z.string(), hunk: z.number(), rowStart: z.number().optional(), rowEnd: z.number().optional(),
-  body: z.string(), state: z.string(), sentAt: z.number().optional(),
-})
-
 export const PhoneChangesTurn = z.object({
   /** 这一轮快照的 id;逐文件「没问题 / 退回」要带上它(2026-10-17)。 */
   artifactId: z.string().optional(),
-  /** 撤掉这一轮(回退切片 4):这一轮能撤(有开始前的回退点)。discarded:这一轮已撤掉(灰着,没有按钮)。
-   *  discardedAfter:比这一轮新、已撤掉的轮数。老 daemon 都不带。 */
-  rewindable: z.boolean().optional(), discarded: z.boolean().optional(), discardedAfter: z.number().optional(),
   createdAt: z.number(), status: z.enum(['complete', 'partial', 'unavailable']),
-  /** 行评论(切片 4):这件事没撤掉的各轮上还没发出的评论数;老 daemon 不带。 */
-  pendingComments: z.number().optional(),
-  files: z.array(z.object({ path: z.string(), kind: z.enum(['added', 'deleted', 'modified', 'not_reviewed']), diff: z.string().optional(), reason: z.string().optional(), truncated: z.boolean(), mark: PhoneReviewMark.optional(), /** 该多看一眼的原因(B6);老 daemon 没有。 */ risk: z.array(z.string()).max(6).optional(),
-    /** 块清单(带了 diff 且路径没裁才有)与已有评论;都是 optional,老 daemon 没有。 */
-    hunks: z.array(PhoneReviewHunk).optional(), comments: z.array(PhoneReviewComment).optional() })),
+  files: z.array(z.object({ path: z.string(), kind: z.enum(['added', 'deleted', 'modified', 'not_reviewed']), diff: z.string().optional(), reason: z.string().optional(), truncated: z.boolean(), mark: PhoneReviewMark.optional(), /** 该多看一眼的原因(B6);老 daemon 没有。 */ risk: z.array(z.string()).max(6).optional() })),
   omittedFiles: z.number(),
   /** 本轮审阅的说明(为什么是 partial 等),至多 10 条、每条 ≤ 200 字。 */
   notes: z.array(z.string()),
 })
-
-const RewindPaths = z.object({ count: z.number(), paths: z.array(z.object({ status: z.string(), path: z.string() })) })
-/** 手机「撤掉这一轮」的预览(GET /m/api/matter/rewind,回退切片 4):回到最新那一轮开始之前。
- *  round = 撤掉的是第几轮;rounds = 会撤掉的轮次;files = 要撤掉的改动(至多 50 个路径,status 是 git 的 A/M/D/R…);
- *  extraChanges = 最后一轮之后又有的改动(主人手改等,一并撤掉、先备份;null = 比不了);droppedCommits.elsewhere = 别的分支 / remote 里还有;
- *  session / 状态码一律 z.string():新值不能让老 App 解析失败。 */
-export const PhoneRewindPreview = z.object({
-  token: z.string(), round: z.number(), rounds: z.array(z.number()),
-  files: RewindPaths, extraChanges: RewindPaths.nullable(),
-  droppedCommits: z.object({ count: z.number(), elsewhere: z.boolean() }),
-  rebuildHint: z.string(), session: z.string(), devServer: z.boolean(), goalWillStop: z.boolean(),
-})
-export type PhoneRewindPreviewT = z.infer<typeof PhoneRewindPreview>
-/** 回退失败的错误体多带的(回退切片 4):reason = rewind_unavailable / rewind_noop 的短码;rolledBack = rewind_failed 时恢复原样了没有。 */
-export const PhoneRewindError = z.object({ ok: z.literal(false), error: z.string(), reason: z.string().optional(), rolledBack: z.boolean().optional() })
 
 // ── 跟 CC 说(spec 2026-10-01):主人对话一页 + 收下即回的说一句 ──────────
 
@@ -573,6 +537,25 @@ export const ChatPage = z.object({ receipt: z.object({requestId:z.string(),statu
 // ── CC 的连接(spec 2026-10-01):手机拿到的是去掉 detail 的快照 ──────────
 
 export const ConnectionSource = z.object({ id: z.string(), kind: z.enum(['wechat_history', 'knowledge', 'plugin']), name: z.string(), label: z.string().optional(), state: z.enum(['ready', 'behind', 'not_loaded', 'unknown']), latestAt: z.number().nullable(), syncedAt: z.number().nullable() })
+/**
+ * 一个订阅账号的额度读数(2026-12-25):来源只有本机 AI Meter 的 state.json,CC 自己不向供应商查。
+ * 电脑之间传的、家里存的都只有这几样 —— 没有邮箱、目录、花费、项目。`id` 是账号的哈希。
+ */
+export const QuotaReading = z.object({
+  id: z.string().regex(/^[0-9a-f]{16}$/),
+  provider: z.string().regex(/^[a-z0-9_-]{1,32}$/),
+  label: z.string().max(40).nullable(),
+  active: z.boolean(),
+  readingAt: z.number(),
+  stale: z.boolean(),
+  windows: z.array(z.object({
+    id: z.string().regex(/^[a-z0-9_]{1,40}$/), label: z.string().max(24),
+    // null = 窗口已经重置,还没有新读数(显示「等更新」,不是 0%)。
+    usedPct: z.number().min(0).max(100).nullable(),
+    resetAt: z.number().nullable(), windowMs: z.number().nullable(),
+  })).max(10),
+})
+export type QuotaReadingT = z.infer<typeof QuotaReading>
 export const Connections = z.object({
   brain: z.object({ provider: z.string(), name: z.string(), model: z.string().nullable() }).optional(),
   // 手到家里电脑的连接。旧后台缺省时，手上按 unknown 画。
@@ -584,6 +567,8 @@ export const Connections = z.object({
     displayName: z.string(),
     windows: z.array(z.object({ usedPercent: z.number(), resetsAt: z.number().nullable(), durationMins: z.number().nullable() })),
   })).optional(),
+  // 上面那份只给老客户端(供应商是死枚举,多一家它就整份读不了);新客户端读这份:几个账号、Gemini、读数时间、等更新。
+  quotaAccounts: z.array(QuotaReading.extend({ displayName: z.string() })).optional(),
   generatedAt: z.number(), sources: z.array(ConnectionSource),
   // 插件快照还没出来 ⇒ daemon 真的还在启动。可选:老 daemon 不带(手机当不知道是否在启动)。
   starting: z.boolean().optional(),
@@ -713,20 +698,13 @@ const PHONE_API = {
   ]),
   'GET /m/api/state': z.union([PhoneStateSuccess, PhoneErrorResponse]),
   'GET /m/api/memory': z.union([MemorySuccess, PhoneErrorResponse]),
-  'POST /m/api/memory/correct': z.union([z.object({ ok: z.literal(true) }), PhoneErrorResponse]),
+  'POST /m/api/memory/correct': z.union([MemoryCorrectSuccess, PhoneErrorResponse]),
   'GET /m/api/memory/retractions': z.union([MemoryRetractionsSuccess, PhoneErrorResponse]),
   'POST /m/api/memory/restore': z.union([MemoryRestoreSuccess, PhoneErrorResponse]),
   'GET /m/api/home': z.union([HomeSuccess, PhoneErrorResponse]),
   'POST /m/api/seen': z.union([z.object({ ok: z.literal(true), seen_until: z.string() }), PhoneErrorResponse]),
   'GET /v1/roster': RosterResponse,
   'GET /v1/places': PlacesResponse,
-  'GET /v1/standing-goals': GoalListSchema,
-  'GET /v1/standing-goal': GoalDetailSchema,
-  'POST /v1/standing-goal/draft': GoalDraftSchema,
-  'POST /v1/standing-goal/create': z.object({ goal: StandingGoalSchema }),
-  'POST /v1/standing-goal/update': z.object({ goal: StandingGoalSchema }),
-  'POST /v1/standing-goal/control': z.object({ goal: StandingGoalSchema }),
-  'POST /v1/standing-goal/decide': z.object({ goal: StandingGoalSchema }),
   'POST /v1/places/seen': PlaceWriteResponse,
   'POST /v1/places/answer': PlaceWriteResponse,
   'GET /m/api/matters': z.union([z.object({ ok: z.literal(true), matters: z.array(Matter) }), PhoneErrorResponse]),
@@ -737,15 +715,6 @@ const PHONE_API = {
   'GET /m/api/matter/changes': z.union([z.object({ ok: z.literal(true), turn: PhoneChangesTurn.nullable() }), PhoneErrorResponse]),
   'POST /m/api/matter/review-mark': z.union([z.object({ ok: z.literal(true) }), PhoneErrorResponse]),
   'POST /m/api/matter/review-return': z.union([z.object({ ok: z.literal(true) }), PhoneErrorResponse]),
-  // 行评论(切片 4):建 / 删草稿;发出这件事的所有草稿。错误码开放(z.string()):409 review_hunk_stale / review_comment_sent /
-  // review_comment_conflict / review_comment_limit / review_round_discarded / workbench_busy / restart_confirmation_required;404 review_comment_not_found。
-  'POST /m/api/matter/review-comment': z.union([z.object({ ok: z.literal(true), commentId: z.string().optional(), deleted: z.boolean().optional() }), PhoneErrorResponse]),
-  'POST /m/api/matter/review-comments-send': z.union([z.object({ ok: z.literal(true), sent: z.number().optional(), remaining: z.number().optional(), skippedDiscarded: z.number().optional() }), PhoneErrorResponse]),
-  // 撤掉这一轮(回退切片 4):只给设备令牌。错误码:409 rewind_confirmation_required / rewind_confirmation_stale / rewind_not_latest /
-  // review_round_discarded / rewind_needs_owner / rewind_shared_folder / rewind_merged / rewind_ignored_conflict / workbench_busy;
-  // 422 rewind_unavailable(带 reason)/ rewind_noop / not_worktree;502 rewind_failed(带 rolledBack)。
-  'GET /m/api/matter/rewind': z.union([z.object({ ok: z.literal(true), preview: PhoneRewindPreview }), PhoneRewindError]),
-  'POST /m/api/matter/rewind': z.union([z.object({ ok: z.literal(true), discarded: z.array(z.string()) }), PhoneRewindError]),
   'GET /m/api/matter': z.union([z.object({ ok: z.literal(true) }).extend(MatterDetail.shape), PhoneErrorResponse]),
   'GET /m/api/matter/input-receipt': z.union([MatterInputReceiptResult, PhoneErrorResponse]),
   'POST /m/api/matter/say': z.union([z.object({ ok: z.literal(true), result: MatterSayResult }), PhoneErrorResponse]),
@@ -772,7 +741,7 @@ const PHONE_API = {
   'GET /m/api/cli/sessions': z.union([z.object({ ok: z.literal(true), sessions: z.array(CliSessionRow) }), PhoneErrorResponse]),
   // 错误码:not_found 404;cli_not_actionable(终端自己在问,没开码)/ cli_permission_stale(码已失效)409。
   'POST /m/api/cli/permission': z.union([z.object({ ok: z.literal(true), rule: z.string().optional() }), PhoneErrorResponse]),
-  // 收下即回;结果成为这条会话的下一句 last_summary。错误码:cli_session_busy(在跑 / 在等批准)/ cli_session_ended / cli_session_remote(在别的电脑上)409,not_found 404。
+  // 收下即回;结果成为这条会话的下一句 last_summary。错误码:cli_session_busy(在跑 / 在等批准)/ cli_session_ended(这个工具接不回去)/ cli_session_remote(在别的电脑上)/ cli_session_gone(结束了,原来的记录也没了)/ cli_folder_gone(结束了,原来的文件夹也没了)409,not_found 404。
   // say_id:只在送进开着的窗口时给,对上会话行的 last_say.id 才是这一句的结果
   'POST /m/api/cli/say': z.union([z.object({ ok: z.literal(true), accepted: z.literal(true), say_id: z.string().optional() }), PhoneErrorResponse]),
   // 错误码:not_found 404;cli_session_remote(记录在别的电脑上)/ no_transcript(没有可读的记录)409。

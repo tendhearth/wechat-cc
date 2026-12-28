@@ -18,7 +18,6 @@ describe('CC 下面那一行:没信号 ⇒ 不说', () => {
     expect(companionStatus({ known: true, activity: 'chatting', running: 0 })).toBe('companion.chatting')
     expect(companionStatus({ known: true, activity: 'hosting_human', running: 0 })).toBe('companion.hostingHuman')
     expect(companionStatus({ known: true, activity: 'visiting', running: 0 })).toBe('companion.visiting')
-    expect(companionStatus({ known: true, activity: 'hosting_peer', running: 0 })).toBe('companion.hostingPeer')
     expect(companionStatus({ known: true, activity: 'foraging', running: 0 })).toBe('companion.foraging')
     expect(companionStatus({ known: true, activity: 'working', running: 0 })).toBe('companion.busy')
   })

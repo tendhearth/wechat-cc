@@ -16,7 +16,6 @@
     <link rel="stylesheet" href="./cc-life.css" />
     <link rel="stylesheet" href="./styles/converse.css" />
     <link rel="stylesheet" href="./styles/places.css" />
-    <link rel="stylesheet" href="./styles/conversation-topics.css" />
     <link rel="stylesheet" href="./cc-now.css" />
     <link rel="stylesheet" href="./cc-activity.css" />
     <link rel="stylesheet" href="./styles/secondary-minimal.css" />
@@ -286,7 +285,8 @@
         <h3 class="settings-zone-title">和 CC</h3>
         <div class="settings-group">
         <details id="settings-ai" class="settings-fold">
-        <summary class="b3-disclosure"><span class="b3-disclosure-label"><span class="settings-row"><span class="settings-ic" data-hg-icon="cc-home" data-hg-size="18" aria-hidden="true"></span><span class="settings-label">AI</span><span class="settings-value" data-mirror="settings-brain-value">—</span></span></span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
+        <summary class="b3-disclosure"><span class="b3-disclosure-label"><span class="settings-row"><span class="settings-ic" data-hg-icon="cc-home" data-hg-size="18" aria-hidden="true"></span><span class="settings-label" id="settings-ai-label">AI</span><span class="settings-value" data-mirror="settings-brain-value">—</span></span></span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
+        <p id="settings-hand-model-note" class="model-setting-detail" hidden>和 CC 聊天由家里那台来答，要换模型在聊天框里换。下面这些只管家里派到这台 Mac 上的活。</p>
         <div class="drawer-row model-setting">
         <span id="settings-brain-label">默认大脑</span>
         <button id="settings-brain" class="provider-switch drawer-row-end" type="button" aria-labelledby="settings-brain-label settings-brain-value" aria-haspopup="true" aria-expanded="false" aria-controls="provider-menu" disabled>
@@ -459,16 +459,6 @@
         <div class="sub settings-hint" id="calendar-toggle-description">只读。开了以后早报会带上今天的日程，问 CC 时它也能看。第一次打开时 Mac 会问你给不给权限。</div>
         </div>
         <button class="toggle" id="calendar-toggle" type="button" aria-pressed="false" aria-label="读日历和提醒" aria-describedby="calendar-toggle-description calendar-toggle-feedback" disabled></button><span class="setting-feedback" id="calendar-toggle-feedback" role="status"></span>
-        </div>
-        </div>
-        <div class="settings-group" hidden>
-        <div class="drawer-row toggle-row settings-row">
-        <span class="settings-ic" data-hg-icon="heart-check" data-hg-size="18" aria-hidden="true"></span>
-        <div>
-        <div class="lab settings-label">记忆胚胎</div>
-        <div class="sub settings-hint">在记忆页显示胚胎状态，并允许从吸收项直接跳回来源。</div>
-        </div>
-        <button class="toggle on" id="memory-embryo-toggle" type="button" data-toggle aria-pressed="true" aria-label="记忆胚胎" aria-describedby="memory-embryo-toggle-feedback"></button><span class="setting-feedback" id="memory-embryo-toggle-feedback" role="status"></span>
         </div>
         </div>
         </section>
@@ -687,139 +677,8 @@
           </article>
 
           <article class="dash-pane" data-pane="memory" hidden>
-            <section id="memory-topics" class="memory-topics" aria-label="话题"></section>
-            <section class="memory-profile-overview" id="memory-profile-overview">
-              <section class="memory-facts" id="memory-facts" aria-labelledby="memory-facts-title">
-                <header class="memory-facts-head"><div><h1 id="memory-facts-title">记忆</h1></div><button id="memory-facts-edit" class="btn" type="button" aria-label="查看并纠正记忆" disabled>纠正</button></header>
-                <input id="memory-facts-search" type="search" aria-label="查找记忆" placeholder="查找记忆" autocomplete="off" />
-                <p id="memory-facts-source" class="memory-facts-source" hidden></p>
-                <div id="memory-facts-records" aria-live="polite"><p role="status">正在读取记下的事…</p></div>
-              </section>
-                <section class="memory-fold">
-                  <button class="memory-fold-toggle b3-disclosure" id="memory-retractions-toggle" aria-expanded="false" aria-controls="memory-retractions-body">
-                    <span class="b3-disclosure-label">收回的话</span>
-                    <span class="b3-disclosure-chevron" aria-hidden="true"></span>
-                  </button>
-                  <div class="memory-fold-body" id="memory-retractions-body" hidden>
-                    <p class="memory-fold-description">你说过不对、过时或不用记的话。恢复后，当初从笔记中删掉的行不会回来。</p>
-                    <div class="memory-retractions" id="memory-retractions">
-                      <p class="empty-state">展开后读取…</p>
-                    </div>
-                    <p class="memory-retractions-note" id="memory-retractions-note" role="status"></p>
-                  </div>
-                </section>
-
-              <details class="memory-profile-disclosure">
-                <summary class="b3-disclosure"><span class="b3-disclosure-label">CC 眼中的你 · 推测画像</span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
-                <div id="memory-profile-content">
-                  <p class="empty-state">正在整理 CC 眼中的你…</p>
-                </div>
-              </details>
-              <button class="memory-library-trigger b3-disclosure" id="memory-sources-toggle" aria-expanded="false">
-                <span class="b3-disclosure-label">记忆库 <span class="meta" id="memory-meta">—</span></span>
-                <span class="b3-disclosure-chevron" aria-hidden="true"></span>
-              </button>
-
-              <aside class="memory-sources-panel" id="memory-sources-panel" hidden>
-                <div class="memory-sources-head">
-                  <span>记忆来源</span>
-                  <span id="memory-profile-status" class="memory-profile-status" role="status">检查中</span>
-                </div>
-                <!-- Rereading and AI generation remain separate, with scope beside the action. -->
-                <div class="memory-maintenance">
-                  <div class="memory-maintenance-item">
-                    <button id="memory-refresh" class="btn" type="button" title="重新读取已有记录" aria-describedby="memory-refresh-description">
-                      <span class="ic" data-hg-icon="refresh" data-hg-size="16"></span>
-                      读取记录
-                    </button>
-                    <p id="memory-refresh-description">重新读取已有记录，不生成新内容。</p>
-                  </div>
-                  <div class="memory-maintenance-item">
-                    <button id="memory-profile-generate-btn" class="btn" type="button" title="根据长期记忆生成画像" aria-describedby="memory-profile-description memory-generation-note">
-                      <span class="ic" data-hg-icon="refresh" data-hg-size="16"></span>
-                      更新画像
-                    </button>
-                    <p id="memory-profile-description">用长期记忆重新生成画像，并尝试重画小像。</p>
-                  </div>
-                  <div class="memory-maintenance-item">
-                    <button id="memory-synthesize-btn" class="btn" type="button" title="从本机项目记忆生成项目地图" aria-describedby="memory-map-description memory-generation-note">
-                      <span class="ic" data-hg-icon="star" data-hg-size="16"></span>
-                      生成项目地图
-                    </button>
-                    <p id="memory-map-description">读取本机 Claude 项目记忆，不改每晚整理的长期记忆。</p>
-                  </div>
-                  <p class="memory-generation-note" id="memory-generation-note">生成会调用已配置的 AI，需要一些时间，可能产生费用。</p>
-                </div>
-
-                <section class="memory-fold">
-                  <button class="memory-fold-toggle b3-disclosure" id="memory-observations-toggle" aria-expanded="false">
-                    <span class="b3-disclosure-label">最近观察和里程碑</span>
-                    <span class="b3-disclosure-chevron" aria-hidden="true"></span>
-                  </button>
-                  <div class="memory-fold-body" id="memory-observations-body" hidden>
-                    <section class="memory-top-zone" id="memory-top-zone">
-                      <div class="memory-observations" id="memory-observations">
-                        <p class="empty-state">CC 还没注意到什么——这是它的安静日子。</p>
-                      </div>
-                      <div class="memory-milestones" id="memory-milestones"></div>
-                    </section>
-                  </div>
-                </section>
-
-                <section class="memory-fold">
-                  <button class="memory-fold-toggle b3-disclosure" id="memory-projects-toggle" aria-expanded="false" aria-controls="memory-projects-body">
-                    <span class="b3-disclosure-label">本机项目记忆</span>
-                    <span class="b3-disclosure-chevron" aria-hidden="true"></span>
-                  </button>
-                  <div class="memory-fold-body" id="memory-projects-body" hidden>
-                    <p class="memory-fold-description">只读 · 来自本机 Claude 项目，是项目地图的来源。</p>
-                    <div class="memory-projects" id="memory-projects">
-                      <p class="empty-state">展开后读取本机 Claude 各项目的记忆…</p>
-                    </div>
-                  </div>
-                </section>
-
-                <section class="memory-fold">
-                  <button class="memory-fold-toggle b3-disclosure" id="memory-archive-toggle" aria-expanded="false" aria-controls="memory-archive-body">
-                    <span class="b3-disclosure-label">原始记忆</span>
-                    <span class="b3-disclosure-chevron" aria-hidden="true"></span>
-                  </button>
-                  <div class="memory-fold-body" id="memory-archive-body" hidden>
-                    <p class="memory-fold-description">查看和编辑原始记忆文件。画像与项目地图由生成操作更新。</p>
-                    <div class="mem">
-                      <aside class="mem-list" id="memory-sidebar"></aside>
-                      <section class="mem-doc">
-                        <div class="crumb" id="memory-content-head" hidden>
-                          <span id="memory-content-path">—</span>
-                          <span class="mtime" id="memory-content-mtime">—</span>
-                          <span class="mem-actions">
-                            <button id="memory-edit-btn" class="btn ghost" hidden>编辑</button>
-                            <button id="memory-cancel-btn" class="btn ghost" hidden>取消</button>
-                            <button id="memory-save-btn" class="btn primary" hidden>保存</button>
-                          </span>
-                        </div>
-                        <div class="memory-rendered" id="memory-rendered">
-                          <p class="empty-state">从左边选一个文件查看。</p>
-                        </div>
-                        <textarea id="memory-editor" class="memory-editor" spellcheck="false" hidden></textarea>
-                        <div id="memory-line-editor" class="memory-line-editor" hidden></div>
-                        <div id="memory-status" class="memory-status" hidden></div>
-                      </section>
-                    </div>
-                  </div>
-                </section>
-
-                <section class="memory-decisions">
-                  <button class="memory-decisions-toggle b3-disclosure" id="memory-decisions-toggle" aria-expanded="false">
-                    <span class="b3-disclosure-label">最近的决定</span>
-                    <span class="b3-disclosure-chevron" aria-hidden="true"></span>
-                  </button>
-                  <div class="memory-decisions-body" id="memory-decisions-body" hidden>
-                    <p class="empty-state">还没记录到决策。</p>
-                  </div>
-                </section>
-              </aside>
-            </section>
+            <!-- 和手机同一套画面(modules/shared-memory.js);第一次打开时画进来 -->
+            <div id="memory-shared" class="memory-shared"></div>
           </article>
 
           <!-- ── pane: sessions ─────────────────────────────────────── -->
@@ -886,7 +745,7 @@
               <div class="fd-wrap">
                 <!-- HERO = living foraging state -->
                 <header class="fd-hero">
-                  <p class="fd-intro">CC 带回的推荐、见闻和朋友的来信。</p>
+                  <p class="fd-intro">CC 带回的推荐和见闻。</p>
                   <div class="fd-status" id="fd-hero-status">
                     <span class="fd-status-line">加载中…</span>
                   </div>
@@ -895,8 +754,7 @@
 
 
                 <!-- 架构重构 §2.4:觅食台收成两块 —— 带回来的(journal)+ 认识的人(relationships)。
-                     心愿(wishes.js)替掉了原来「派心愿 / 回声」两个折叠子块 —— 输入 → 预览 → 派,
-                     没有匿名觅食网、没有揭晓牵线仪式。信箱仍折叠留着;所有 id 不变(模块测试 + e2e 依赖)。 -->
+                     所有 id 不变(模块测试 + e2e 依赖)。 -->
 
 
                 <!-- <span class="ic" data-hg-icon="archive"></span> 带回来的 -->
@@ -909,34 +767,6 @@
                 <section class="fd-section">
                   <div class="fd-sec-head"><h2>认识的人</h2><span class="fd-count" id="fd-people-count"></span></div>
                   <div class="fd-people" id="fd-people"></div>
-                </section>
-
-                <!-- <span class="ic" data-hg-icon="mail-01"></span> 心愿：伙伴替你去问认识的人,回信在「带回来的」里 -->
-                <section class="fd-section" id="fd-wish">
-                  <div class="fd-sec-head"><h2>心愿</h2><span class="fd-count" id="fd-wish-count"></span></div>
-                  <p class="fd-section-note">让 CC 帮你打听一件事，先看确认后的措辞再派出。回信会留在「带回来的」里。</p>
-                  <label class="fd-field-label" for="fd-wish-text">想打听什么</label>
-                  <form class="wsh-compose" id="fd-wish-form">
-                    <input id="fd-wish-text" type="text" maxlength="140" placeholder="想让伙伴帮你打听什么？" autocomplete="off">
-                    <button id="fd-wish-submit" type="submit">先看看怎么问</button>
-                  </form>
-                  <div class="wsh-draft" id="fd-wish-draft" hidden></div>
-                  <div class="wsh-offers" id="fd-wish-offers" hidden></div>
-                  <div class="wsh-list" id="fd-wish-list"></div>
-                </section>
-
-                <!-- 信箱 —— 折叠(配对在下面 #fd-net 里,不在这个折叠块内) -->
-                <section class="fd-net fd-tools" id="fd-tools">
-                  <details>
-                    <summary id="fd-tools-summary">信箱<span class="fd-net-sub" id="fd-tools-sub"></span><span class="fd-chev">›</span></summary>
-                    <div class="fd-net-body">
-                      <!-- ✉️ 笔友信箱 -->
-                      <div class="fd-sub">
-                        <div class="fd-sec-head"><h2>笔友信箱</h2><span class="fd-count" id="fd-mailbox-count"></span><span class="fd-hint">只有你们俩看得到 · 中间人碰不到内容</span></div>
-                        <div class="fd-mailbox" id="fd-mailbox"></div>
-                      </div>
-                    </div>
-                  </details>
                 </section>
 
                 <!-- ③ 你的觅食网（折叠底座）— agent-management folded here -->
@@ -957,7 +787,7 @@
                       </div>
                       <div class="fd-inbound-note" id="fd-pair-note" hidden></div>
                       <div class="fd-net-row">
-                        <div class="fd-txt"><div class="fd-t">让朋友的 CC 能找到我</div><div class="fd-s">开着，别人的心愿才能传到你这、也才有来有往</div></div>
+                        <div class="fd-txt"><div class="fd-t">让朋友的 CC 能找到我</div><div class="fd-s">开着，朋友的 CC 才能连到你这台</div></div>
                         <button type="button" class="fd-toggle" id="fd-inbound-toggle" role="switch" aria-label="让朋友的 CC 能找到我" aria-checked="false"></button>
                       </div>
                       <div class="fd-inbound-note" id="fd-inbound-note" hidden></div>

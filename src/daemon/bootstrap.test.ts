@@ -7,8 +7,6 @@ import { buildBootstrap, resolveAdminChatId } from './bootstrap'
 import { writeWarmExecFixture } from '../lib/test-temp'
 import { saveAgentConfig } from '../lib/agent-config'
 import { openTestDb } from '../lib/db'
-import { makeChannelStore } from '../adapters/store/penpal-channel-store'
-import { generateKeypair, deriveSharedKey, sealLetter } from '../adapters/mailbox/penpal-crypto'
 import { TIER_PROFILES } from '../domain/user-tier'
 import { MANIFEST_FILE } from './plugins/paths'
 import type { Access } from '../lib/access'
@@ -1360,14 +1358,12 @@ describe('bootstrap', () => {
 })
 
 // ── 社交接线 ──────────────────────────────────────────────────────────────
-// onLetter is only wired into the a2a server — and bootstrap.social only
-// constructed — when BOTH social_enabled and social_disclosure_policy are
-// configured. See docs/superpowers/specs/2026-09-04-wish-postcard/ and
-// src/daemon/bootstrap.a2a.test.ts for the sibling a2a-wiring pattern this
-// mirrors (real a2a_listen on a fixed test port, agent.json capability
-// assertions).
+// bootstrap.social (去邻居家串门) is only constructed when BOTH social_enabled
+// and social_disclosure_policy are configured. See src/daemon/bootstrap.a2a.test.ts
+// for the sibling a2a-wiring pattern this mirrors (real a2a_listen on a fixed
+// test port, agent.json capability assertions).
 describe('bootstrap 社交接线', () => {
-  it('wires onLetter + boot.social {penpal, wish} when social_enabled + social_disclosure_policy are BOTH configured', async () => {
+  it('wires boot.social {startVisit, activeVisit} when social_enabled + social_disclosure_policy are BOTH configured', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'bootstrap-social-on-'))
     const port = 19901
     writeFileSync(
@@ -1393,43 +1389,21 @@ describe('bootstrap 社交接线', () => {
         lastActiveChatId: () => null,
         log: () => {},
       })
-      // The a2a server advertises `letter` only when onLetter was actually
-      // passed to createA2AServer. 心愿改写之后信封只从这一个口进来 ——
-      // intent / echo / reveal 都已退役,名片上不该再有。
+      expect(boot.social).toBeDefined()
+      expect(Object.keys(boot.social!).sort()).toEqual(['activeVisit', 'startVisit'])
+      expect(boot.social!.activeVisit()).toBe(null)
+      // 笔友来信 2026-12-25 删了:社交开着,a2a 名片上也不再宣传 letter。
       const card = await (await fetch(`http://127.0.0.1:${port}/.well-known/agent.json`)).json() as {
         capabilities: Array<{ name: string }>
       }
-      expect(card.capabilities.some(c => c.name === 'letter')).toBe(true)
-      expect(card.capabilities.some(c => c.name === 'intent')).toBe(false)
-      expect(card.capabilities.some(c => c.name === 'echo')).toBe(false)
-      expect(card.capabilities.some(c => c.name === 'reveal')).toBe(false)
-      // boot.social 三块:信道(写信 / 串门)、心愿、介绍。
-      expect(boot.social).toBeDefined()
-      expect(Object.keys(boot.social!).sort()).toEqual(['intro', 'penpal', 'wish'])
-      expect(typeof boot.social!.penpal.sendLetter).toBe('function')
-      expect(typeof boot.social!.penpal.startVisit).toBe('function')
-      expect(typeof boot.social!.wish.propose).toBe('function')
-      expect(typeof boot.social!.wish.send).toBe('function')
-      expect(typeof boot.social!.wish.cancel).toBe('function')
-      expect(typeof boot.social!.wish.resolveRef).toBe('function')
-      expect(typeof boot.social!.intro.request).toBe('function')
-      expect(typeof boot.social!.intro.accept).toBe('function')
-      expect(typeof boot.social!.intro.decline).toBe('function')
-      expect(typeof boot.social!.intro.offers).toBe('function')
-      // 退役的东西一件都不该还挂在上面(Task 8 会把 core 文件也删掉)。
-      for (const gone of ['broker', 'seekStore', 'echoStore', 'pledgeStore', 'revealer']) {
-        expect(gone in boot.social!).toBe(false)
-      }
-      // Task 11: the top-level boot.penpal (what the "回信" dispatch seam in
-      // pipeline-deps.ts actually reads) exposes sendLetter too.
-      expect(typeof boot.penpal?.sendLetter).toBe('function')
+      for (const gone of ['letter', 'intent', 'echo', 'reveal']) expect(card.capabilities.some(c => c.name === gone)).toBe(false)
     } finally {
       await boot?.a2aServer?.stop()
       rmSync(stateDir, { recursive: true, force: true })
     }
   })
 
-  it('does NOT wire onLetter and boot.social is undefined when social_enabled is absent', async () => {
+  it('boot.social is undefined when social_enabled is absent', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'bootstrap-social-off-'))
     const port = 19902
     writeFileSync(
@@ -1458,10 +1432,6 @@ describe('bootstrap 社交接线', () => {
         lastActiveChatId: () => null,
         log: () => {},
       })
-      const card = await (await fetch(`http://127.0.0.1:${port}/.well-known/agent.json`)).json() as {
-        capabilities: Array<{ name: string }>
-      }
-      expect(card.capabilities.some(c => c.name === 'letter')).toBe(false)
       expect(boot.social).toBeUndefined()
       expect(sup.degraded()).toEqual([])
     } finally {
@@ -1506,90 +1476,21 @@ describe('bootstrap 社交接线', () => {
     }
   })
 
-  it('claude-default daemon with knowledge_enabled wires the in-process grounded judge (SJ Task 3 — replaces the retired plugin-spawn grounded-judge.ts path)', async () => {
-    // The judge no longer spawns a plugin-carrying session (grounded-judge.ts,
-    // deleted) — it grounds in-process via owner-grounding.ts's makeOwnerGrounding,
-    // fed from `deps.knowledge` (the same Knowledge Kernel object wired
-    // whenever `knowledge_enabled` is on). No bundled plugin dir needed at all.
-    const base = mkdtempSync(join(tmpdir(), 'bootstrap-inproc-judge-'))
-    writeFileSync(
-      join(base, 'agent-config.json'),
-      JSON.stringify({
-        provider: 'claude',
-        dangerouslySkipPermissions: false,
-        autoStart: false,
-        closeStopsDaemon: false,
-        social_enabled: true,
-        social_disclosure_policy: '兴趣可说；住址不可',
-        knowledge_enabled: true,
-      }),
-    )
-    const logs: string[] = []
-    let boot: Awaited<ReturnType<typeof buildBootstrap>> | null = null
-    try {
-      boot = await buildBootstrap({
-        supervisor: new SubsystemSupervisor(() => {}),
-        db: openTestDb(),
-        stateDir: base,
-        ilink: makeIlinkStub() as any,
-        loadProjects: () => ({ projects: {}, current: null }),
-        lastActiveChatId: () => null,
-        log: (_tag, m) => logs.push(m),
-      })
-      expect(logs.some(m => m.includes('social: in-process grounded judge (kernel facts + search, no spawn, provider-agnostic)'))).toBe(true)
-      expect(logs.some(m => m.includes('knowledge not wired'))).toBe(false)
-    } finally {
-      boot?.knowledge?.store.close()
-      await boot?.knowledge?.embedder?.close?.()
-      await boot?.a2aServer?.stop()
-      rmSync(base, { recursive: true, force: true })
-    }
-  })
-
-  it('claude-default daemon with knowledge_enabled OFF logs the honest "not plugin-grounded" fallback (SJ Task 3)', async () => {
-    // No knowledge kernel wired ⇒ deps.knowledge is undefined ⇒ makeOwnerGrounding
-    // always resolves '' ⇒ the judge reasons from topic text alone. The boot
-    // log must say so honestly rather than silently claiming grounding.
-    const base = mkdtempSync(join(tmpdir(), 'bootstrap-noknowledge-judge-'))
-    writeFileSync(
-      join(base, 'agent-config.json'),
-      JSON.stringify({
-        provider: 'claude', dangerouslySkipPermissions: false, autoStart: false, closeStopsDaemon: false,
-        social_enabled: true, social_disclosure_policy: '兴趣可说；住址不可',
-      }),
-    )
-    const logs: string[] = []
-    let boot: Awaited<ReturnType<typeof buildBootstrap>> | null = null
-    try {
-      boot = await buildBootstrap({
-        supervisor: new SubsystemSupervisor(() => {}),
-        db: openTestDb(), stateDir: base, ilink: makeIlinkStub() as any,
-        loadProjects: () => ({ projects: {}, current: null }),
-        lastActiveChatId: () => null, log: (_tag, m) => logs.push(m),
-      })
-      expect(logs.some(m => m.includes('social: judge reasons from topic only — knowledge not wired (kernel off?). Not plugin-grounded.'))).toBe(true)
-      expect(logs.some(m => m.includes('in-process grounded judge'))).toBe(false)
-    } finally {
-      await boot?.a2aServer?.stop()
-      rmSync(base, { recursive: true, force: true })
-    }
-  })
-
-  it('POST /v1/social/wish returns 503 when the social wish service is not wired (deps.social absent)', async () => {
+  it('POST /v1/social/visit returns 503 when social is not wired', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'internal-api-social-503-'))
-    // 社交没起 ⇒ 心愿路由根本没挂(社交模块自己挂,src/features/social),subsystems 里 social 是 off ⇒ 模块门回 module_off。
+    // 社交没起 ⇒ 串门路由根本没挂(社交模块自己挂,src/features/social),subsystems 里 social 是 off ⇒ 模块门回 module_off。
     const api = createInternalApi({ stateDir, daemonPid: 1, subsystems: () => [{ name: 'social', state: 'off', sinceIso: 't' }] } as any)
     try {
       const { port } = await api.start()
-      // POST /v1/social/wish is trusted-tier (route-tiers.ts, 心愿) —
+      // POST /v1/social/visit is trusted-tier (route-tiers.ts) —
       // the daemon-wide file token is already 'trusted', but an admin-tier
       // session token meets a trusted bar too (admin > trusted), so minting
       // admin here still exercises the same 503-before-authz-matters path.
       const token = api.mintSessionToken('admin', 'test-session')
-      const resp = await fetch(`http://127.0.0.1:${port}/v1/social/wish`, {
+      const resp = await fetch(`http://127.0.0.1:${port}/v1/social/visit`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ text: 'x' }),
+        body: JSON.stringify({}),
       })
       expect(resp.status).toBe(503)
       expect(await resp.json()).toMatchObject({ error: 'module_off', module: 'social' })
@@ -1599,126 +1500,6 @@ describe('bootstrap 社交接线', () => {
     }
   })
 
-  // The inbound /a2a/letter handler only ever serves THIS daemon's own
-  // channels (correspondent.receiveLetter, via channelStore.getByMyChannelId).
-  // Anything else is dropped — the content-blind 2-hop relay leg retired with
-  // seek/echo/reveal. Both branches are driven through the real endpoint.
-  it('an inbound letter to OUR OWN open channel decrypts + notifies the owner', async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), 'bootstrap-social-letter-own-'))
-    const port = 19910
-    writeFileSync(
-      join(stateDir, 'agent-config.json'),
-      JSON.stringify({
-        provider: 'claude',
-        dangerouslySkipPermissions: false,
-        autoStart: false,
-        closeStopsDaemon: false,
-        a2a_listen: { host: '127.0.0.1', port },
-        social_enabled: true,
-        social_disclosure_policy: '兴趣可说；住址不可',
-      }),
-    )
-    const db = openTestDb()
-    const ilink = makeIlinkStub()
-    ;(ilink.sendMessage as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ msgId: 'm1' })
-    let boot: Awaited<ReturnType<typeof buildBootstrap>> | null = null
-    try {
-      boot = await buildBootstrap({
-        supervisor: new SubsystemSupervisor(() => {}),
-        db,
-        stateDir,
-        ilink: ilink as any,
-        loadProjects: () => ({ projects: {}, current: null }),
-        lastActiveChatId: () => null,
-        log: () => {},
-        // 社交通知要先问 CC 开口那道门(第三批 3a);这里给一个照常放行的门
-        speech: () => makeSpeechPolicy({ care: () => 'low', quietEndsAt: () => null, log: () => {}, outbound: { appDeliverable: () => false, canDeliver: () => true, sendOnce: async () => ({ ok: true }), open: () => ({ sendText: async () => ({ msgId: 'm' }), channel: () => 'wechat', textOnly: () => false, sendAttachment: async () => false, sendSticker: async () => false, finish: () => {} }) } }),
-      })
-      boot.conversationStore.upsertIdentity('op_chat', { userId: 'op_chat' })
-      const peerKey = 'peer-letter-own-key-abc123'
-      boot.a2aDeps!.registry.add({
-        id: 'ccb', name: '小B', url: 'http://127.0.0.1:1/a2a',
-        inbound_api_key: peerKey, outbound_api_key: 'unused',
-        capabilities: [], paused: false, transport: 'push', may_exec: false,
-      })
-      // Open a real penpal_channel on the SAME store boot.social.penpal reads
-      // (both are makeChannelStore over this one db) — a mint on our side, the
-      // peer's REAL keypair crossed in, status open. The peer's private key
-      // then lets us encrypt a valid letter FROM the peer TO us below,
-      // mirroring what the peer's own penpal-correspondent.ts would produce.
-      const channelStore = makeChannelStore(db)
-      const myKp = generateKeypair()
-      const peerKp = generateKeypair()
-      const rowId = 'ch-letter-own'
-      channelStore.create({
-        id: rowId, seekId: 'pair-letter-own', myPrivkey: myKp.privateKey, myPubkey: myKp.publicKey,
-        myChannelId: 'my-chan-own-1', degree: 1, peerAgentId: 'ccb',
-      })
-      channelStore.setPeerHandle(rowId, { pubkey: peerKp.publicKey, channel_id: 'peer-chan-own-1' })
-      channelStore.setStatus(rowId, 'open')
-      const channel = channelStore.get(rowId)!
-      expect(channel.status).toBe('open')
-
-      // Encrypt a letter AS THE PEER (its private key + our channel's public
-      // key — deriveSharedKey is symmetric), addressed to OUR OWN inbound
-      // channel_id, exactly as penpal-correspondent.ts's sendLetter would
-      // from the peer's side.
-      const key = deriveSharedKey(peerKp.privateKey, channel.my_pubkey)
-      const sealed = sealLetter(key, '下次约拍风景怎么样?')
-      const letterResp = await fetch(`http://127.0.0.1:${port}/a2a/letter`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${peerKey}` },
-        body: JSON.stringify({ agent_id: 'ccb', channel_id: channel.my_channel_id, ...sealed }),
-      })
-      expect(letterResp.status).toBe(200)
-      expect(await letterResp.json()).toEqual({ ok: true })
-
-      // Decrypted + persisted locally — the OWN-endpoint path, not relayed.
-      const letterRow = db.query('SELECT direction, plaintext FROM penpal_letter WHERE channel_id = ?')
-        .get(channel.id) as { direction: string; plaintext: string } | null
-      expect(letterRow).not.toBeNull()
-      expect(letterRow!.direction).toBe('in')
-      expect(letterRow!.plaintext).toBe('下次约拍风景怎么样?')
-
-      // The owner was notified with a decrypted preview, and the sender is
-      // named the way 心愿 / 明信片 name it (wire-social.ts's single peerLabel):
-      // a channel whose peer_agent_id is in MY OWN registry is my friend — call
-      // them by the name I gave them. 「第 N 度的某人」 is for the channels where
-      // I genuinely don't know who's on the other end (no peer_agent_id). The
-      // name never crosses the wire; it only ever renders into my own chat.
-      const sendMessage = ilink.sendMessage as unknown as ReturnType<typeof vi.fn>
-      const letterSends = sendMessage.mock.calls.filter((c: unknown[]) => String(c[1]).includes('给你写信了'))
-      expect(letterSends).toHaveLength(1)
-      expect(String(letterSends[0]?.[1])).toContain('下次约拍风景怎么样')
-      expect(String(letterSends[0]?.[1])).toContain(channel.id)
-      expect(String(letterSends[0]?.[1])).toContain('小B')
-      expect(String(letterSends[0]?.[1])).not.toContain('第 1 度的某人')
-
-      // boot.penpal.sendLetter is present and callable end to end (Task 10's
-      // dispatch seam calls exactly this). Exercise it against a channel id
-      // that isn't open to prove it's the real correspondent wired in, not a
-      // stub — the real correspondent's own not-open guard fires.
-      const badReply = await boot.penpal!.sendLetter('no-such-channel', 'hi')
-      expect(badReply).toEqual({ ok: false, error: 'channel_not_open' })
-
-      // The other branch: a letter addressed to a channel_id that is NOT one
-      // of ours is DROPPED (the 2-hop relay forward retired with seek/echo/
-      // reveal) — nothing decrypted, nothing stored, no owner notify.
-      const beforeRows = (db.query('SELECT COUNT(*) AS n FROM penpal_letter').get() as { n: number }).n
-      const strayResp = await fetch(`http://127.0.0.1:${port}/a2a/letter`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${peerKey}` },
-        body: JSON.stringify({ agent_id: 'ccb', channel_id: 'not-my-channel', ...sealLetter(key, '转给别人') }),
-      })
-      expect(strayResp.status).toBe(200)
-      expect(await strayResp.json()).toMatchObject({ ok: false, error: 'unknown_channel' })
-      expect((db.query('SELECT COUNT(*) AS n FROM penpal_letter').get() as { n: number }).n).toBe(beforeRows)
-      expect(sendMessage.mock.calls.filter((c: unknown[]) => String(c[1]).includes('给你写信了'))).toHaveLength(1)
-    } finally {
-      await boot?.a2aServer?.stop()
-      rmSync(stateDir, { recursive: true, force: true })
-    }
-  })
 })
 
 // ── social-tools socialAvailable gate (final-review Findings #2 + #5) ────
@@ -1729,10 +1510,10 @@ describe('bootstrap 社交接线', () => {
 // tools never register, even for the owner. cursor's chat provider moved to
 // ACP (2026-09-18, acp-cursor-chat.ts) — wechat/delegate MCP are injected
 // per session/new with the real tier, so cursor now tracks claude/codex here.
-// The prompt's 「替主人交朋友」 section (socialAvailable) must track that,
+// The prompt's 「替主人串门」 section (socialAvailable) must track that,
 // on top of the pre-existing socialToolsWired / tier gates.
 describe('bootstrap socialAvailable gate', () => {
-  it('替主人交朋友 appears for claude/cursor admin when social is wired, not for agy (adminMcpTools=false), and not for trusted tier', async () => {
+  it('替主人串门 appears for claude/cursor admin when social is wired, not for agy (adminMcpTools=false), and not for trusted tier', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'bootstrap-social-available-'))
     const port = 19920
     writeFileSync(
@@ -1760,22 +1541,22 @@ describe('bootstrap socialAvailable gate', () => {
       })
       expect(boot.social).toBeDefined() // sanity: social actually wired
 
-      expect(boot.buildInstructions('claude', TIER_PROFILES.admin, '_test')).toContain('替主人交朋友')
+      expect(boot.buildInstructions('claude', TIER_PROFILES.admin, '_test')).toContain('替主人串门')
       // cursor's ACP chat provider threads WECHAT_SESSION_TIER per session/new
       // now (adminMcpTools=true, acp-cursor-chat.ts) — same posture as claude.
-      expect(boot.buildInstructions('cursor', TIER_PROFILES.admin, '_test')).toContain('替主人交朋友')
+      expect(boot.buildInstructions('cursor', TIER_PROFILES.admin, '_test')).toContain('替主人串门')
       // agy still pins WECHAT_SESSION_TIER to 'trusted' in its static MCP config —
       // registerSocialTools never runs there, so the prompt must not promise it.
-      expect(boot.buildInstructions('agy', TIER_PROFILES.admin, '_test')).not.toContain('替主人交朋友')
+      expect(boot.buildInstructions('agy', TIER_PROFILES.admin, '_test')).not.toContain('替主人串门')
       // trusted tier can't reach social_act (ADMIN_ONLY) regardless of provider.
-      expect(boot.buildInstructions('claude', TIER_PROFILES.trusted, '_test')).not.toContain('替主人交朋友')
+      expect(boot.buildInstructions('claude', TIER_PROFILES.trusted, '_test')).not.toContain('替主人串门')
     } finally {
       await boot?.a2aServer?.stop()
       rmSync(stateDir, { recursive: true, force: true })
     }
   })
 
-  it('替主人交朋友 does not appear when social is not wired at all (default fixture, admin tier)', async () => {
+  it('替主人串门 does not appear when social is not wired at all (default fixture, admin tier)', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'bootstrap-social-unavailable-'))
     let boot: Awaited<ReturnType<typeof buildBootstrap>> | null = null
     try {
@@ -1789,7 +1570,7 @@ describe('bootstrap socialAvailable gate', () => {
         log: () => {},
       })
       expect(boot.social).toBeUndefined() // sanity: social not wired (no social_enabled)
-      expect(boot.buildInstructions('claude', TIER_PROFILES.admin, '_test')).not.toContain('替主人交朋友')
+      expect(boot.buildInstructions('claude', TIER_PROFILES.admin, '_test')).not.toContain('替主人串门')
     } finally {
       await boot?.a2aServer?.stop()
       rmSync(stateDir, { recursive: true, force: true })

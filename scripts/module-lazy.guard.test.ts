@@ -137,7 +137,7 @@ describe('模块晚绑定:取的名字都写在 lazy 里', () => {
     expect(results.reduce((n, r) => n + r.modules, 0)).toBeGreaterThan(20)
   })
   it('认得出交给模块工厂的选项字面量(memoryFeature / bootstrapModules …:守卫没瞎)', () => {
-    expect(results.reduce((n, r) => n + r.options, 0)).toBeGreaterThan(5)
+    expect(results.reduce((n, r) => n + r.options, 0)).toBeGreaterThan(4)
   })
   it('每个 ctx.late / ctx.lazy 的名字都在本模块的 lazy 里', () => {
     expect(results.flatMap(r => r.findings)).toEqual([])

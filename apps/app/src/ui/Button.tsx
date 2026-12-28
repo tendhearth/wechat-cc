@@ -11,10 +11,12 @@ export type ButtonProps = {
   disabled?: boolean
   busy?: boolean
   testID?: string
+  /** desktop:鼠标用的紧凑尺寸(共用画面跑在桌面里时)。 */
+  surface?: 'phone' | 'desktop'
 }
 
 // 主 = 唯一的强调色(深绿)实底;次 = 透明底 + 细线。没有阴影、没有渐变。
-export function Button({ kind, label, accessibilityLabel = label, onPress, disabled, busy, testID }: ButtonProps) {
+export function Button({ kind, label, accessibilityLabel = label, onPress, disabled, busy, testID, surface = 'phone' }: ButtonProps) {
   const { c } = useTheme()
   const inactive = !!disabled || !!busy
   const appearance = componentAppearance.button
@@ -29,9 +31,9 @@ export function Button({ kind, label, accessibilityLabel = label, onPress, disab
       disabled={inactive}
       onPress={onPress}
       style={({ pressed }) => ({
-        minHeight: appearance.minHeight.phone,
-        paddingHorizontal: appearance.paddingX.phone,
-        paddingVertical: appearance.paddingY.phone,
+        minHeight: appearance.minHeight[surface],
+        paddingHorizontal: appearance.paddingX[surface],
+        paddingVertical: appearance.paddingY[surface],
         borderRadius: appearance.radius,
         alignItems: 'center',
         justifyContent: 'center',
@@ -44,7 +46,7 @@ export function Button({ kind, label, accessibilityLabel = label, onPress, disab
       })}
     >
       {busy ? <ActivityIndicator color={c[textTone]} /> : null}
-      <Txt role={appearance.role.phone} tone={textTone}>{label}</Txt>
+      <Txt role={appearance.role[surface]} tone={textTone}>{label}</Txt>
     </Pressable>
   )
 }

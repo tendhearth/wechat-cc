@@ -1,9 +1,8 @@
-import { GoalListSchema, StandingGoalSchema } from './standing-goals'
 import { TerminalLocationSchema, terminalLocationWire } from './terminal-location'
 import { permissionCwdWire, permissionDisplayWire } from './permission-display'
 import { NotebookDeleteRequest, NotebookDeleteResponse, NotebookDeletionsResponse, NotebookChatReadRequest, NotebookChatReadResponse, NotebookJotRequest, NotebookJotResponse, NotebookPageResponse, NotebookUnseenResponse, NotebookSeenRequest, NotebookSeenResponse, NotebookPaperRequest, NotebookPaperResponse, NotebookStrikeRequest, NotebookStrikeResponse, NotebookWriteRequest, NotebookWriteResponse } from './notebook'
 import { RosterResponse } from './roster'
-import { RecapSettingsRequest, RecapSettingsResponse, SessionRecap, PlaceOutlineRequest, PlaceOutlineRunResponse, LabsRequest, LabsResponse, PlaceMapPinRequest, PlaceMapResponse, PlaceHideRequest, PlaceMoveRequest, PlaceSeenRequest, PlaceAnswerRequest, PlacesResponse, PlaceWriteResponse } from './places'
+import { RecapSettingsRequest, RecapSettingsResponse, SessionRecap, SessionReturn, PlaceOutlineRequest, PlaceOutlineRunResponse, LabsRequest, LabsResponse, PlaceMapPinRequest, PlaceMapResponse, PlaceHideRequest, PlaceMoveRequest, PlaceSeenRequest, PlaceAnswerRequest, PlacesResponse, PlaceWriteResponse } from './places'
 import { OptionalReplyMetadata } from './reply-attribution'
 import {EntryRequestId} from './entry-request-id'
 import { CliProjectMemoryRequest } from './cli-project-memory'
@@ -28,8 +27,9 @@ import z from 'zod'
 import { PhoneJoinsSnapshot, PhoneJoinResolveResponse } from './phone-join'
 import { WIRE_ROUTE_ALIASES } from './wire-compat'
 import {
-  PHONE_API_SCHEMAS, PhoneErrorResponse, CliActivityPage, CliPendingPermission, Attachment, CliSessionRow, Connections, EntryModelCatalog, EntryOptions, EntryReceipt, EntryResult, MATTER_ORIGINS, Matter, MatterArtifactChunk, MatterDetail, MatterEvent, MatterPermission, PermissionScript, PermissionScriptChunk,
-  MatterParallelGroup,MatterAgent,MatterNote,MatterHandoffResult, MatterSayResult, NativeSessionPage, NativeSessionRow, OverseerToday, PhoneChangesTurn, PhoneRewindPreview, PhoneWorktreeResult, WorkbenchExecutorCapabilities,
+  PHONE_API_SCHEMAS, PhoneErrorResponse, CliActivityPage, CliPendingPermission, Attachment, CliSessionRow, Connections, QuotaReading, EntryModelCatalog, EntryOptions, EntryReceipt, EntryResult, MATTER_ORIGINS, Matter, MatterArtifactChunk, MatterDetail, MatterEvent, MatterPermission, PermissionScript, PermissionScriptChunk,
+  MatterAgent,MatterNote,MatterHandoffResult, MatterSayResult, NativeSessionPage, NativeSessionRow, OverseerToday, PhoneChangesTurn, PhoneWorktreeResult, WorkbenchExecutorCapabilities,
+  MemoryCorrectSuccess, MemorySuccess,
 } from './api'
 
 // ── GET /v1/health ───────────────────────────────────────────────────────────
@@ -206,7 +206,16 @@ export const MemoryWriteResponse = z.union([
 const EditableMemoryPath = z.enum(['_overview.md', 'memory.md', 'owner.md'])
 export const MemoryViewRequest = z.object({ path: EditableMemoryPath })
 /** 收回的话里「恢复」一条(架构终态 G6,主人 10-26 第 3 条)。key = 那一条的编号(`c:…`)。 */
-export const MemoryRestoreRequest = z.object({ key: z.string().regex(/^c:[^\s]{1,80}$/) })
+/**
+ * 逐条纠错:多一个键就拒(手机的老规矩)。带 text(2026-12-25)= 主人把这句改成了对的,旧的收回、新的记成主人原话;
+ * 不带 = 忘掉它。id 是条目编号,或列表里主人自己那句的 `o:…`。verdict 三种留着给老 App,新画面只发 wrong(改)和 delete(忘)。
+ */
+export const MemoryCorrectRequest = z.strictObject({
+  id: z.string().regex(/^(?:[a-f0-9]{2,32}|o:[a-z0-9]{4,32})$/), verdict: z.enum(['wrong', 'outdated', 'delete']),
+  text: z.string().max(500).refine(s => s.trim().length > 0).optional(),
+})
+/** undo = 刚改完就撤销:换上去的那句新话一起拿掉。 */
+export const MemoryRestoreRequest = z.object({ key: z.string().regex(/^c:[^\s]{1,80}$/), undo: z.literal(true).optional() })
 export const MemoryEditRequest = z.object({
   path: EditableMemoryPath,
   baseHash: z.string().regex(/^[0-9a-f]{64}$/),
@@ -377,7 +386,7 @@ export const CompanionStatusResponse = z.object({
 export const PresenceResponse = z.object({
   presence: z.enum(['ok', 'degraded', 'offline']),
   activity: z.object({
-    kind: z.enum(['idle', 'chatting', 'hosting_human', 'visiting', 'hosting_peer', 'foraging', 'working']),
+    kind: z.enum(['idle', 'chatting', 'hosting_human', 'visiting', 'foraging', 'working']),
     label: z.string(),
     since: z.string().nullable(),
   }),
@@ -580,10 +589,6 @@ export const A2ASendResponse = z.union([
   z.object({ ok: z.literal(false), error: z.string(), http_status: z.number().optional(), registered: z.array(z.string()).optional() }),
 ])
 export type A2ASendRequestT = z.infer<typeof A2ASendRequest>
-
-// 心愿 (2026-09-04) has no entry here on purpose: the wish routes
-// (routes-social.ts) are inline-validated per the pair/inbound routes'
-// precedent, so they get no REQUEST_SCHEMAS entry.
 
 // ── POST /v1/a2a/test ────────────────────────────────────────────────────────
 // Server-side smoke test for the dashboard's Test button. With outbound=false
@@ -923,12 +928,6 @@ const WorkbenchNativeResumeDecision = z.object({
 const WorkbenchArtifactSelection = z.object({ taskId: z.string(), artifactId: z.string(), sha256: z.string() })
 const WorkbenchAttachmentSelection = z.object({ taskId: z.string(), attachmentId: z.string(), sha256: z.string() })
 const WorkbenchReviewQuote = z.object({ taskId: z.string(), eventId: z.number(), text: z.string() })
-/** review-comments.ts 的行评论。 */
-const WorkbenchReviewCommentShape = z.object({
-  id: z.string(), hunk: z.number(), rowStart: z.number().optional(), rowEnd: z.number().optional(),
-  side: z.enum(['old', 'new']).optional(), lineStart: z.number().optional(), lineEnd: z.number().optional(),
-  body: z.string(), state: z.enum(['sent', 'draft']), sentAt: z.number().optional(), laterTouched: z.number().optional(),
-})
 /** 记成项目经验那一下的结果(只附在打回的响应上)。 */
 const WorkbenchLessonResult = z.union([
   z.object({ ok: z.literal(true) }),
@@ -942,13 +941,6 @@ export const WorkbenchEntryOptionsResponse = EntryOptions
 // ── POST /v1/workbench/create-entry(202)/ GET /v1/workbench/entry-receipt ──
 export const WorkbenchEntryResultResponse = z.object({ receipt: EntryReceipt, task: WorkbenchDesktopTaskView })
 
-const PlanExecutor=z.string().trim().min(1).max(80)
-const PlanBrief=z.string().trim().min(1).max(20_000)
-export const MatterPlanLeg=z.union([
-  z.object({executor:PlanExecutor.optional(),brief:PlanBrief}).strict(),
-  z.object({parallel:z.array(PlanExecutor).min(2).max(3).refine(ids=>new Set(ids.map(id=>id.toLowerCase())).size===ids.length),brief:PlanBrief}).strict(),
-])
-
 /** Same project/managed target as the owner conversation's existing entry. */
 export const MatterPlanRequest=z.object({
   requestId:EntryRequestId.optional(),
@@ -961,8 +953,8 @@ export const MatterPlanRequest=z.object({
     z.object({kind:z.literal('local')}).strict(),
   ]).optional(),
   title:z.string().trim().min(1).max(120),
-  legs:z.array(MatterPlanLeg).min(1).max(6),
-}).strict().refine(input=>input.legs.length===1||input.legs.every(leg=>'parallel' in leg||leg.executor!==undefined),{path:['legs'],message:'Multiple legs each require an executor'})
+  legs:z.array(z.object({executor:z.string().trim().min(1).max(80).optional(),brief:z.string().trim().min(1).max(20_000)}).strict()).length(1),
+}).strict()
 
 // ── GET /v1/workbench(列表)──
 export const WorkbenchListResponse = z.object({
@@ -971,11 +963,6 @@ export const WorkbenchListResponse = z.object({
     id: z.string(), displayName: z.string(),
     settingsLabel: z.string().optional(), capabilities: WorkbenchExecutorCapabilities.optional(),
     quota: z.object({ kind: WorkbenchQuotaKind, since: z.number(), resetAt: z.number(), message: z.string() }).nullable().optional(),
-    usage: z.object({
-      providerId: z.enum(['claude', 'codex']), plan: z.string().nullable(),
-      windows: z.array(z.object({ name: z.string(), usedPercent: z.number(), resetsAt: z.number().nullable(), durationMins: z.number().nullable() })),
-      exhausted: z.boolean(), fetchedAt: z.number(),
-    }).nullable().optional(),
     refusal: z.object({ code: z.string(), since: z.string() }).nullable().optional(),
   })),
   defaultProvider: z.string().nullable(),
@@ -1055,7 +1042,7 @@ const WorkbenchHandoffView = z.object({
   sourceStatus: z.string(), targetStatus: z.string(),
 })
 export const WorkbenchTaskDetailResponse = z.object({
-  parallelGroups:z.array(MatterParallelGroup).optional(),agentRuns:z.array(MatterAgent).optional(),notes:z.array(MatterNote).optional(),notesTotal:z.number().int().nonnegative().optional(),
+  agentRuns:z.array(MatterAgent).optional(),notes:z.array(MatterNote).optional(),notesTotal:z.number().int().nonnegative().optional(),
   task: WorkbenchDesktopTaskView,
   events: z.array(WorkbenchTaskEvent),
   artifacts: z.array(WorkbenchTaskArtifact),
@@ -1102,10 +1089,6 @@ export const WorkbenchTaskDetailResponse = z.object({
   })),
   runId: z.string().optional(),
   inputMode: z.enum(['steer', 'send', 'queue']).optional(),
-  rewind: z.object({
-    undo: z.object({ rewindId: z.string(), createdAt: z.number() }).nullable(),
-    blocked: z.object({ rewindId: z.string(), backupRef: z.string(), reason: z.string().nullable() }).nullable(),
-  }).optional(),
   permissions: z.array(MatterPermission),
   continuation: WorkbenchContinuation,
   requiresExternalClose: z.boolean(),
@@ -1135,7 +1118,6 @@ const WorkbenchReviewFile = z.object({
     index: z.number(), sha256: z.string(), header: z.string(), oldStart: z.number(), oldCount: z.number(),
     newStart: z.number(), newCount: z.number(), rows: z.number(), reverted: z.object({ at: z.number() }).optional(),
   })).optional(),
-  comments: z.array(WorkbenchReviewCommentShape).optional(),
 })
 export const WorkbenchReviewResponse = z.object({
   reviews: z.array(z.object({
@@ -1145,8 +1127,6 @@ export const WorkbenchReviewResponse = z.object({
     headBefore: z.string().nullable(), headAfter: z.string().nullable(),
     preexistingPaths: z.array(z.string()), notes: z.array(z.string()),
     files: z.array(WorkbenchReviewFile),
-    discarded: z.literal(true).optional(),
-    rewindable: z.object({ start: z.boolean(), end: z.boolean() }),
   }).partial().shape)),
 })
 
@@ -1167,19 +1147,6 @@ export const WorkbenchReviewReturnResponse = z.union([
 // ── POST /v1/workbench/review-revert ──
 export const WorkbenchReviewRevertResponse = z.object({ reverted: z.object({ path: z.string(), restored: z.enum(['content', 'removed']) }) })
 
-// ── POST /v1/workbench/review-comment(建 / 改 ⇒ {comment};删 ⇒ {deleted})──
-export const WorkbenchReviewCommentResponse = z.union([
-  z.object({ comment: WorkbenchReviewCommentShape }),
-  z.object({ deleted: z.string() }),
-])
-
-// ── POST /v1/workbench/review-comments-send(202)──
-const WorkbenchCommentsSendCounts = { sent: z.number(), remaining: z.number(), skippedDiscarded: z.number() }
-export const WorkbenchReviewCommentsSendResponse = z.union([
-  z.object({ input: WorkbenchLiveInput, ...WorkbenchCommentsSendCounts }),
-  z.object({ task: WorkbenchDesktopTaskView, ...WorkbenchCommentsSendCounts }),
-])
-
 // ── POST /v1/workbench/review-hunk ──
 export const WorkbenchReviewHunkResponse = z.object({
   hunk: z.object({ path: z.string(), hunk: z.number(), state: z.enum(['reverted', 'restored']), unchanged: z.literal(true).optional() }),
@@ -1199,35 +1166,6 @@ export const WorkbenchWorktreeResponse = z.object({
 
 // ── POST /v1/workbench/script-approve ──
 export const WorkbenchScriptApproveResponse = z.object({ scripts: WorkbenchScriptsView.nullable() })
-
-// ── GET /v1/workbench/rewind-preview ──
-const WorkbenchRewindPathList = z.object({ count: z.number(), paths: z.array(z.object({ status: z.string(), path: z.string() })) })
-export const WorkbenchRewindPreviewResponse = z.object({
-  preview: z.object({
-    token: z.string(),
-    target: z.object({ artifactId: z.string(), to: z.enum(['start', 'end']), round: z.number() }),
-    discarded: z.array(z.object({ artifactId: z.string(), round: z.number() })),
-  }).extend(z.object({
-    files: WorkbenchRewindPathList,
-    extraChanges: WorkbenchRewindPathList.nullable(),
-    droppedCommits: z.object({ count: z.number(), elsewhere: z.boolean() }),
-    ignoredUntouched: z.literal(true),
-    rebuildHint: z.string(), refsNote: z.string(),
-    session: z.enum(['none', 'will_close']),
-    devServer: z.boolean(),
-    goal: z.object({ status: z.string(), willStop: z.boolean() }).nullable(),
-  }).partial().shape),
-})
-
-// ── POST /v1/workbench/rewind({id, undo} 撤销同形)──
-export const WorkbenchRewindResponse = z.object({
-  rewind: z.object({ rewindId: z.string(), backupRef: z.string(), head: z.string(), discarded: z.array(z.string()) }),
-})
-
-// ── POST /v1/workbench/rewind-resolve ──
-export const WorkbenchRewindResolveResponse = z.object({
-  resolved: z.object({ resolution: z.enum(['keep', 'restore_backup']), rewindId: z.string().optional() }),
-})
 
 // ── POST /v1/workbench/import(导入原生会话)──
 export const WorkbenchImportResponse = z.object({ task: WorkbenchDesktopTaskView, source: WorkbenchNativeSource, created: z.boolean() })
@@ -1322,6 +1260,10 @@ export const HandsOwnResponse = z.union([
   z.object({ ok: z.literal(false).optional(), error: z.string() }),
 ])
 export type HandsOwnResponseT = z.infer<typeof HandsOwnResponse>
+
+// ── POST /v1/quota/readings ──(手 → 家里;多出来的字段一律丢掉)
+export const QuotaReadingsRequest = z.object({ accounts: z.array(QuotaReading).max(32) })
+export const QuotaReadingsResponse = z.union([z.object({ ok: z.literal(true) }), z.object({ error: z.string() })])
 
 // ══ 连接手机(routes-phone.ts)══════════════════════════════════════════
 
@@ -2025,6 +1967,22 @@ export const OwnerMemPortraitResponse = z.union([
   z.object({ ok: z.literal(true), svg: z.string().nullable(), generated_at: z.string().nullable() }),
 ])
 
+// ── GET /v1/memory/portrait/view · POST /v1/memory/portrait/update ──
+// words:null = 还没写过;updating 为真时隔几秒再读一次;failed 是上一次更新没成的原因(没有更新过 / 成了 ⇒ null)。
+export const OwnerMemPortraitViewResponse = z.object({
+  ok: z.literal(true),
+  svg: z.string().nullable(),
+  drawn_at: z.string().nullable(),
+  words: z.object({
+    at: z.string().nullable(), stale: z.boolean(), insight: z.string(), summary: z.string(), tags: z.array(z.string()),
+    groups: z.array(z.object({ kind: z.enum(['traits', 'preferences', 'rememberedEvents']), cards: z.array(z.object({ title: z.string(), body: z.string(), sources: z.array(z.string()) })) })),
+  }).nullable(),
+  updating: z.boolean(),
+  failed: z.enum(['not_enough', 'failed']).nullable(),
+})
+export type MemoryPortraitViewT = z.infer<typeof OwnerMemPortraitViewResponse>
+export const OwnerMemPortraitUpdateResponse = z.object({ ok: z.literal(true) })
+
 // ── GET /v1/memory/source ──
 // readSource 去掉 row 之后的那一份;archived 只在 observation 上出现。
 export const OwnerMemSourceResponse = z.object({
@@ -2251,7 +2209,7 @@ export const ConfigSetResponse = z.union([
 // ── POST /v1/federation/mint ──
 export const FederationMintResponse = z.object({ token: z.string() })
 
-// ══════ 响应契约(F1):桌宠 / A2A / 社交 / 权限 / 自改 / 手帐 / 配对 / 笔友 ══════
+// ══════ 响应契约(F1):桌宠 / A2A / 社交 / 权限 / 自改 / 手帐 / 配对 ══════
 
 /** `{ok:true}` / `{ok:false, error}` —— a2a remove/pause 的 try/catch 两面。 */
 const A2AMutateOkResponse = z.union([
@@ -2344,73 +2302,6 @@ export const SocialEnableResponse = z.object({
   restart_required: z.literal(true),
 })
 
-// ── POST /v1/social/wish ── propose:只存草稿
-export const SocialWishProposeResponse = z.union([
-  z.object({ ok: z.literal(true), id: z.string(), preview: z.string() }),
-  z.object({
-    ok: z.literal(false),
-    error: z.enum(['gate_failed', 'checker_unavailable', 'empty']),
-    violations: z.array(z.string()).optional(),
-  }),
-])
-
-// ── POST /v1/social/wish/send ──
-export const SocialWishSendResponse = z.union([
-  z.object({ ok: z.literal(true), sent_to: z.number() }),
-  z.object({ ok: z.literal(false), reason: z.enum(['not_found', 'not_draft', 'too_many_open', 'no_channels']) }),
-])
-
-// ── POST /v1/social/wish/cancel ──
-export const SocialWishCancelResponse = z.union([
-  z.object({ ok: z.literal(true), status: z.enum(['closed', 'cancelled']) }),
-  z.object({ ok: z.literal(false), reason: z.enum(['not_found', 'already_done']) }),
-])
-
-// ── GET /v1/social/wishes ── 只给 redacted 文本 + 有效状态
-const SocialWishPostcardShape = z.object({
-  reply_id: z.string(),
-  via_label: z.string(),
-  preview: z.string(),
-  at: z.string(),
-  requested: z.boolean(),
-})
-const SocialWishItemShape = z.object({
-  id: z.string(),
-  text: z.string(),
-  status: z.enum(['draft', 'open', 'closed', 'cancelled', 'expired']),
-  created_at: z.string(),
-  expires_at: z.string().nullable(),
-  sent_to: z.number(),
-  replies: z.number(),
-  postcards: z.array(SocialWishPostcardShape).optional(),
-})
-export const SocialWishesResponse = z.object({ wishes: z.array(SocialWishItemShape) })
-export type SocialWishesResponseT = z.infer<typeof SocialWishesResponse>
-
-// ── POST /v1/social/intro/request ──
-export const SocialIntroRequestResponse = z.union([
-  z.object({ ok: z.literal(true), reply_id: z.string() }),
-  z.object({ ok: z.literal(false), reason: z.enum(['not_found', 'ambiguous', 'already_requested', 'send_failed']) }),
-])
-
-// ── POST /v1/social/intro/accept · POST /v1/social/intro/decline ──
-const SocialIntroDecideResponse = z.union([
-  z.object({ ok: z.literal(true), reply_id: z.string() }),
-  z.object({ ok: z.literal(false), reason: z.enum(['not_found', 'ambiguous', 'send_failed']) }),
-])
-export const SocialIntroAcceptResponse = SocialIntroDecideResponse
-export const SocialIntroDeclineResponse = SocialIntroDecideResponse
-
-// ── GET /v1/social/intro/offers ──
-export const SocialIntroOffersResponse = z.object({
-  offers: z.array(z.object({
-    reply_id: z.string(),
-    hint: z.string(),
-    via_label: z.string(),
-    at: z.string(),
-  })),
-})
-
 // ══ 设置时的系统权限(daemon/setup-permissions,设计稿 2026-12-07-hub-watchdog-and-screen-design §3)══
 // 和下面的「待批」(工具调用批准)不是一回事:这里是 macOS 给 Tendhearth CC 的权限(屏幕录制、文件夹),只在设置时请求。
 export const SETUP_PERMISSION_ITEMS = ['screen', 'documents', 'desktop', 'downloads'] as const
@@ -2489,7 +2380,7 @@ export const SocialInboundSetResponse = z.object({
 // ── GET /v1/social/relationships ── core/relationships.ts Relationship
 const SocialRelationshipShape = z.object({
   id: z.string(),
-  kind: z.enum(['peer', 'anon', 'neighbor', 'human']),
+  kind: z.enum(['peer', 'neighbor', 'human']),
   label: z.string(),
   channel: z.string().nullable(),
   familiarity: z.object({
@@ -2548,42 +2439,6 @@ export const PairAcceptResponse = z.union([
   z.object({ ok: z.literal(true), peer: z.object({ self_id: z.string(), name: z.string() }) }),
   z.object({ ok: z.literal(false), reason: z.enum(['expired_or_wrong', 'self_pair', 'id_conflict', 'relay_drop_failed']) }),
 ])
-
-// ── GET /v1/penpal/channels ── 只列 open 信道
-const PenpalChannelShape = z.object({
-  id: z.string(),
-  title: z.string(),
-  peer_label: z.string(),
-  degree: z.number(),
-  unread: z.number(),
-  last_preview: z.string().nullable(),
-  last_at: z.string().nullable(),
-})
-export const PenpalChannelsResponse = z.object({ channels: z.array(PenpalChannelShape) })
-export type PenpalChannelsResponseT = z.infer<typeof PenpalChannelsResponse>
-
-// ── GET /v1/penpal/letters ── 只给明文字段,密文不出 daemon
-const PenpalLetterShape = z.object({
-  id: z.string(),
-  direction: z.enum(['in', 'out']),
-  plaintext: z.string(),
-  created_at: z.string(),
-  read_at: z.string().nullable(),
-})
-export const PenpalLettersResponse = z.object({ letters: z.array(PenpalLetterShape) })
-export type PenpalLettersResponseT = z.infer<typeof PenpalLettersResponse>
-
-// ── POST /v1/penpal/letters · POST /v1/penpal/letters/resend ── sendLetter / resendLetter 原样
-const PenpalSendResultShape = z.object({
-  ok: z.boolean(),
-  error: z.string().optional(),
-  letter_id: z.string().optional(),
-})
-export const PenpalSendLetterResponse = PenpalSendResultShape
-export const PenpalResendLetterResponse = PenpalSendResultShape
-
-// ── POST /v1/penpal/letters/read ──
-export const PenpalMarkReadResponse = z.object({ ok: z.literal(true) })
 
 // ── Lookup tables ───────────────────────────────────────────────────────
 // REQUEST_SCHEMAS includes both POST body schemas (most routes) and GET
@@ -2646,6 +2501,7 @@ export const REQUEST_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/memory/view': MemoryViewRequest,
   'POST /v1/memory/edit': MemoryEditRequest,
   'POST /v1/memory/retractions/restore': MemoryRestoreRequest,
+  'POST /v1/memory/correct': MemoryCorrectRequest,
 
   // projects
   'POST /v1/projects/switch': ProjectsSwitchRequest,
@@ -2713,6 +2569,7 @@ export const REQUEST_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/cli/upgrade': CliUpgradeRequest,
   'POST /v1/cli/rollback': CliRollbackRequest,
   'POST /v1/hands/own': HandsOwnRequest,
+  'POST /v1/quota/readings': QuotaReadingsRequest,
 
   // reminders
   'POST /v1/reminders/schedule': ReminderScheduleRequest,
@@ -2821,14 +2678,9 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/workbench/review-mark': WorkbenchReviewMarkResponse,
   'POST /v1/workbench/review-return': WorkbenchReviewReturnResponse,
   'POST /v1/workbench/review-revert': WorkbenchReviewRevertResponse,
-  'POST /v1/workbench/review-comment': WorkbenchReviewCommentResponse,
-  'POST /v1/workbench/review-comments-send': WorkbenchReviewCommentsSendResponse,
   'POST /v1/workbench/review-hunk': WorkbenchReviewHunkResponse,
   'POST /v1/workbench/worktree': WorkbenchWorktreeResponse,
   'POST /v1/workbench/script-approve': WorkbenchScriptApproveResponse,
-  'GET /v1/workbench/rewind-preview': WorkbenchRewindPreviewResponse,
-  'POST /v1/workbench/rewind': WorkbenchRewindResponse,
-  'POST /v1/workbench/rewind-resolve': WorkbenchRewindResolveResponse,
   'POST /v1/workbench/import': WorkbenchImportResponse,
   'POST /v1/workbench/prepare-resume': WorkbenchPrepareResumeResponse,
   'POST /v1/workbench/prepare-continuation': WorkbenchPrepareContinuationResponse,
@@ -2845,13 +2697,9 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/matter/worktree': z.union([WorkbenchWorktreeResponse, PhoneWorktreeResult]),
   'POST /v1/matter/create': z.union([WorkbenchEntryResultResponse, PhoneActionOk.extend(EntryResult.shape)]),
   'GET /v1/matter/create-receipt': z.union([WorkbenchEntryResultResponse, PhoneActionOk.extend(EntryResult.shape)]),
-  'GET /v1/matter/rewind': z.union([WorkbenchRewindPreviewResponse, PhoneActionOk.extend({ preview: PhoneRewindPreview })]),
-  'POST /v1/matter/rewind': z.union([WorkbenchRewindResponse, PhoneActionOk.extend({ discarded: z.array(z.string()) })]),
   'GET /v1/matter/changes': z.union([WorkbenchReviewResponse, PhoneActionOk.extend({ turn: PhoneChangesTurn.nullable() })]),
   'POST /v1/matter/review-mark': z.union([WorkbenchReviewMarkResponse, PhoneActionOk]),
   'POST /v1/matter/review-return': z.union([WorkbenchReviewReturnResponse, PhoneActionOk]),
-  'POST /v1/matter/review-comment': z.union([WorkbenchReviewCommentResponse, PhoneActionOk.extend({ commentId: z.string().optional(), deleted: z.boolean().optional() })]),
-  'POST /v1/matter/review-comments-send': z.union([WorkbenchReviewCommentsSendResponse, PhoneActionOk.extend({ sent: z.number(), remaining: z.number(), skippedDiscarded: z.number() })]),
   // 一件事 / 连接 / 手机 / 插件 / 许可 / 终端会话 / 日历 / 信
   'GET /v1/roster': RosterResponse,
   'GET /v1/notebook': NotebookPageResponse,
@@ -2864,15 +2712,9 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/notebook/paper': NotebookPaperResponse,
   'POST /v1/notebook/chat/jot': NotebookJotResponse,
   'POST /v1/notebook/chat/read': NotebookChatReadResponse,
-  'GET /v1/standing-goals': GoalListSchema.or(z.object({goals:z.array(StandingGoalSchema),nextCursor:z.number().nullable()})),
-  'GET /v1/standing-goal': PHONE_API_SCHEMAS['GET /v1/standing-goal'],
-  'POST /v1/standing-goal/draft': PHONE_API_SCHEMAS['POST /v1/standing-goal/draft'],
-  'POST /v1/standing-goal/create': PHONE_API_SCHEMAS['POST /v1/standing-goal/create'],
-  'POST /v1/standing-goal/update': PHONE_API_SCHEMAS['POST /v1/standing-goal/update'],
-  'POST /v1/standing-goal/control': PHONE_API_SCHEMAS['POST /v1/standing-goal/control'],
-  'POST /v1/standing-goal/decide': PHONE_API_SCHEMAS['POST /v1/standing-goal/decide'],
   'GET /v1/places': PlacesResponse,
   'GET /v1/terminal/search': TerminalSearchResponse,
+  'GET /v1/cli/return': SessionReturn,
   'GET /v1/places/map': PlaceMapResponse,
   'POST /v1/labs': LabsResponse,
   'GET /v1/settings/recap': RecapSettingsResponse,
@@ -2891,6 +2733,7 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/matter/say': MatterSayResponse,
   'GET /v1/connections': ConnectionsResponse,
   'POST /v1/hands/own': HandsOwnResponse,
+  'POST /v1/quota/readings': QuotaReadingsResponse,
   'POST /v1/phone/link': PhoneLinkResponse,
   'POST /v1/phone/enable-relay': PhoneLinkResponse,
   'GET /v1/phone/devices': PhoneDevicesResponse,
@@ -2968,10 +2811,14 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/memory/profile/generate': OwnerMemProfileGenerateResponse,
   'POST /v1/memory/view': OwnerMemViewResponse,
   'POST /v1/memory/edit': OwnerMemEditResponse,
+  'GET /v1/memory/curated': MemorySuccess,
+  'POST /v1/memory/correct': MemoryCorrectSuccess,
   'GET /v1/memory/retractions': OwnerMemRetractionsResponse,
   'POST /v1/memory/retractions/restore': OwnerMemRestoreResponse,
   'POST /v1/memory/portrait/generate': OwnerMemPortraitGenerateResponse,
   'GET /v1/memory/portrait': OwnerMemPortraitResponse,
+  'GET /v1/memory/portrait/view': OwnerMemPortraitViewResponse,
+  'POST /v1/memory/portrait/update': OwnerMemPortraitUpdateResponse,
   'POST /v1/knowledge/source/put': KnowledgeSourcePutResponse,
   'POST /v1/knowledge/semantic/put': KnowledgeSemanticPutResponse,
   'GET /v1/chat/history': ChatHistoryResponse,
@@ -2994,7 +2841,7 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'GET /v1/config/surface': ConfigSurfaceResponse,
   'POST /v1/config/set': ConfigSetResponse,
   'POST /v1/federation/mint': FederationMintResponse,
-  // 桌宠 / A2A / 社交 / 权限 / 自改 / 手帐 / 配对 / 笔友
+  // 桌宠 / A2A / 社交 / 权限 / 自改 / 手帐 / 配对
   'GET /v1/companion/pet': PetTurnResponse,
   'GET /v1/subscribe/presence': PresenceTopicResponse,
   'GET /v1/subscribe/terminal': TerminalTopicResponse,
@@ -3004,14 +2851,6 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/a2a/remove': A2ARemoveResponse,
   'POST /v1/a2a/pause': A2APauseResponse,
   'POST /v1/social/enable': SocialEnableResponse,
-  'POST /v1/social/wish': SocialWishProposeResponse,
-  'POST /v1/social/wish/send': SocialWishSendResponse,
-  'POST /v1/social/wish/cancel': SocialWishCancelResponse,
-  'GET /v1/social/wishes': SocialWishesResponse,
-  'POST /v1/social/intro/request': SocialIntroRequestResponse,
-  'POST /v1/social/intro/accept': SocialIntroAcceptResponse,
-  'POST /v1/social/intro/decline': SocialIntroDeclineResponse,
-  'GET /v1/social/intro/offers': SocialIntroOffersResponse,
   'GET /v1/permissions/pending': PermissionsPendingResponse,
   'GET /v1/permissions': SetupPermissionsResponse,
   'POST /v1/permissions/request': SetupPermissionsRequestResponse,
@@ -3031,10 +2870,5 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/journal/remove': JournalRemoveResponse,
   'POST /v1/pair/start': PairStartResponse,
   'POST /v1/pair/accept': PairAcceptResponse,
-  'GET /v1/penpal/channels': PenpalChannelsResponse,
-  'GET /v1/penpal/letters': PenpalLettersResponse,
-  'POST /v1/penpal/letters': PenpalSendLetterResponse,
-  'POST /v1/penpal/letters/read': PenpalMarkReadResponse,
-  'POST /v1/penpal/letters/resend': PenpalResendLetterResponse,
   ...CHECKUP_RESPONSES,
 }

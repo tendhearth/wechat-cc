@@ -130,7 +130,7 @@ const SUBCOMMANDS = {
   'mcp-server': mcpServerCmd,
   // A2A agent management (Task 7).
   agent: agentCmd,
-  // 觅食台 social surface — wishes/enable.
+  // 觅食台 social surface — enable.
   social: socialCmd,
   // 配对码 — automatic edge-building (spec §7).
   pair: pairCmd,

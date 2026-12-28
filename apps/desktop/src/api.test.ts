@@ -73,7 +73,7 @@ describe('invokeApi', () => {
     const b = await invokeApi('POST', '/v1/social/enable', { enabled: true }).then(() => { throw new Error('should have thrown') }, (e: unknown) => e as Error & { code?: string })
     expect(b.message).toContain('再试一次')
     expect(b.code).toBe('config_busy')
-    const c = await invokeApi('GET', '/v1/social/wishes').then(() => { throw new Error('should have thrown') }, (e: unknown) => e as Error)
+    const c = await invokeApi('POST', '/v1/social/visit', {}).then(() => { throw new Error('should have thrown') }, (e: unknown) => e as Error)
     expect(c.message).toBe('module_off')
   })
 
@@ -103,7 +103,7 @@ describe('invokeApi', () => {
 
   it('does NOT replay a POST after a transport failure', async () => {
     // A transport rejection does not prove the daemon never acted, and this is
-    // shared code: replaying would send the same pen-pal letter twice, run a
+    // shared code: replaying would send the same message twice, run a
     // 60s memory synthesize twice, schedule the same reminder twice.
     const invoke = vi.fn(async () => ({ ok: true, baseUrl: 'http://127.0.0.1:54091', token: 't' }))
     root.window = { __TAURI__: { core: { invoke } } }
@@ -112,7 +112,7 @@ describe('invokeApi', () => {
 
     vi.resetModules()
     const { invokeApi } = await import('./api.js')
-    await expect(invokeApi('POST', '/v1/penpal/letters', { to: 'peer' })).rejects.toThrow(/Failed to fetch/)
+    await expect(invokeApi('POST', '/v1/pair/start', {})).rejects.toThrow(/Failed to fetch/)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 

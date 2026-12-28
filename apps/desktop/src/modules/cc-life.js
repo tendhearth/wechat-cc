@@ -16,7 +16,6 @@ export function currentActivity(p) {
     chatting:['刚刚在和你聊。','想继续的话，我在这里。','converse'],
     hosting_human:['刚刚和客人聊过。','这一会儿，家里有人来过。','a2a-agents'],
     visiting:[p.activity.label || '出门串门了。','回来后的见闻，会收进回忆。','a2a-agents'],
-    hosting_peer:[p.activity.label || '有朋友来串门。','正和朋友待一会儿。','a2a-agents'],
     foraging:['正在外面找些东西。','带回来的东西，会留在觅食里。','a2a-agents'],
     working:['在忙一件事。','等忙完了，再和你聊。','workbench'],
   }

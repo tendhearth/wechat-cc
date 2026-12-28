@@ -17,7 +17,7 @@ export function parseReviewRequest(text: string): string | null {
 
 /** 拼审稿材料;一轮能看的改动都没有 ⇒ null。 */
 export function reviewMaterial(task: { id: string; title: string; providerId: string }, turns: readonly ReviewTurn[]): string | null {
-  const live = turns.filter(t => !t.discarded && t.files.length)
+  const live = turns.filter(t => t.files.length)
   if (!live.length) return null
   const fence = randomBytes(6).toString('hex')
   const strip = (s: string) => s.replaceAll(`review-${fence}`, '')

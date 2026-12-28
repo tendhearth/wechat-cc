@@ -86,6 +86,10 @@ it('imports original native sessions with native defaults and never resets a man
   execution().accept(first.task.id,'run-native',{...native,model:'chosen-native'})
   expect(store.importSource(input).created).toBe(false)
   expect(execution().choice(first.task.id)).toEqual({...native,model:'chosen-native'})
+  expect(store.undispatchedSources([first.task.id, task().id])).toEqual(new Set([first.task.id]))
+  expect(store.undispatchedSources([])).toEqual(new Set())
+  store.markSourceDispatched(first.task.id)
+  expect(store.undispatchedSources([first.task.id])).toEqual(new Set())
 })
 
 it('returns detached choices and observations and stores the latest native reroute without rewriting intent',()=>{

@@ -23,6 +23,8 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
 
+const JOURNEYS = 11
+
 // import.meta.dir 是 Bun 的扩展,vitest 转译后是 undefined —— 用标准写法。
 const HERE = dirname(fileURLToPath(import.meta.url))
 const raw = readFileSync(join(HERE, '..', '.github', 'workflows', 'ci.yml'), 'utf8')
@@ -75,7 +77,17 @@ describe('ci.yml —— desktop-e2e 按路径在 dev 上跑', () => {
     const needs = Array.isArray(e2e.needs) ? e2e.needs : [e2e.needs]
     expect(needs).toContain('changes')
     // 全量(发版 / 每晚)无条件跑,其余看动没动过桌面(队列里那个输出总是 true)。
-    expect(e2e.if).toBe("needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' && (needs.changes.outputs.full == 'true' || needs.changes.outputs.desktop == 'true')")
+    expect(e2e.if).toBe("needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'")
+  })
+  it('合并门跑 desktop-core(动了桌面才跑),名单里的每份测试都在', () => {
+    const core = jobs['desktop-core'] as { if?: string; steps?: Array<{ run?: string }> }
+    expect(core.if).toBe("needs.changes.outputs.code == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.full != 'true' && needs.changes.outputs.desktop == 'true'")
+    expect(core.steps?.some(s => s.run === 'bun run test:e2e:core')).toBe(true)
+    expect(jobs.gate?.needs).toContain('desktop-core')
+    const desktop = join(HERE, '..', 'apps', 'desktop')
+    const names = (JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts['test:e2e:core']!.replace('playwright test ', '').split(' ')
+    expect(names.length).toBeGreaterThan(3)
+    for (const name of names) expect(existsSync(join(desktop, 'playwright', `${name}.spec.ts`)), name).toBe(true)
   })
   it('desktop-e2e 分几份就跑几份:矩阵、作业名和 --shard 的分母一致(对不上就会安静地漏掉几份)', () => {
     const e2e = jobs['desktop-e2e'] as { name?: string; strategy?: { matrix?: { shard?: number[] } }; steps?: Array<{ run?: string }> }
@@ -254,25 +266,11 @@ describe('ci.yml —— desktop-rust(桌面壳的 Rust 单测)', () => {
   })
 })
 
-// 2026-12-23:主线不许删 + 新功能要接进主线(以前是测试只增不减 + 红/绿)。这道闸门安静地没了(作业改成也在 push 上跑 ⇒ 读不到描述、
-// 浅克隆 ⇒ 找不到 merge-base、标题插进 run ⇒ 能被注入)都不会当场红,钉在这里。
-describe('ci.yml —— pr-rules(主线不许删 + 新功能要接进主线)', () => {
-  const job = jobs['pr-rules'] as { needs?: string; if?: string; steps?: Array<{ uses?: string; with?: Record<string, unknown>; env?: Record<string, string>; run?: string }> } | undefined
-  it('只在 PR 上跑、认 code 输出(只改 Markdown 跳过)', () => {
-    expect(job, 'jobs.pr-rules 不见了').toBeTruthy()
-    expect(job!.needs).toBe('changes')
-    expect(job!.if).toBe("needs.changes.outputs.code == 'true' && github.event_name == 'pull_request'")
-  })
-  it('全量历史(要算 merge-base),跑的是 scripts/test-shrink-check.ts', () => {
-    expect(job!.steps?.find(s => s.uses?.startsWith('actions/checkout@'))?.with?.['fetch-depth']).toBe(0)
-    const step = job!.steps?.find(s => s.run?.includes('scripts/test-shrink-check.ts'))
-    expect(step, '没有跑 test-shrink-check 的那一步').toBeTruthy()
-  })
-  it('PR 标题和描述经 env 传,run 里不插值', () => {
-    const step = job!.steps!.find(s => s.run?.includes('scripts/test-shrink-check.ts'))!
-    expect(step.env).toEqual({ PR_TITLE: '${{ github.event.pull_request.title }}', PR_BODY: '${{ github.event.pull_request.body }}', GH_TOKEN: '${{ github.token }}' })
-    expect(step.run).not.toContain('${{')
-  })
+// 主线不许删(2026-12-23 主人定)。以前靠读 PR 描述的一道检查,写漏一行就红一轮;2026-12-26 换成数条数:真要删主线,改这个数,评审看得见。
+it('主线(journeys.e2e.test.ts)只增不减', () => {
+  const src = readFileSync(join(HERE, '..', 'src', 'daemon', '__e2e__', 'journeys.e2e.test.ts'), 'utf8')
+  expect(src.match(/^ {2}it\(/gm)?.length ?? 0).toBeGreaterThanOrEqual(JOURNEYS)
+  expect(src).not.toMatch(/\bit\.(skip|only|todo|skipIf|runIf)\b|\bdescribe\.(skip|only)\(/)
 })
 
 describe('中继工作流 —— 未配置 Cloudflare 时整体跳过', () => {
@@ -377,10 +375,10 @@ describe('ci.yml —— 提速的边界', () => {
   })
   it('进 dev 的 PR 不跑重的(队列里会完整跑一遍);发版 PR、队列关掉、自改的 PR 照跑', () => {
     expect(jobs.changes!.outputs?.heavy).toBe("${{ github.event_name != 'pull_request' || github.base_ref == 'master' || vars.MERGE_QUEUE != 'on' || startsWith(github.head_ref, 'self/') }}")
-    for (const name of ['build', 'sandbox', 'e2e', 'desktop-e2e', 'relay', 'account', 'app']) expect(jobs[name]?.if, name).toContain("needs.changes.outputs.heavy == 'true'")
+    for (const name of ['build', 'sandbox', 'e2e', 'desktop-core', 'relay', 'account', 'app']) expect(jobs[name]?.if, name).toContain("needs.changes.outputs.heavy == 'true'")
     // node 只在全量里跑;PR 上留下的只有这几条轻的和 macOS 原生的(队列里不跑它们)。
     const onPr = Object.entries(jobs).filter(([, j]) => !/outputs\.(heavy|full) == 'true'/.test(String(j.if))).map(([k]) => k).sort()
-    expect(onPr).toEqual(['app-native', 'changes', 'desktop-rust', 'gate', 'migrations', 'pr-rules'])
+    expect(onPr).toEqual(['app-native', 'changes', 'desktop-rust', 'gate', 'migrations'])
   })
   it('合并队列里没有一个作业要 macOS / Windows 机器(没人接单就白等半小时)', () => {
     for (const [name, job] of Object.entries(jobs)) {

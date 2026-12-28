@@ -15,7 +15,6 @@ import { removeTempDir } from '../../lib/test-temp'
 import { makeSettingsPanel as makePanel, type SettingsPanel } from './settings-panel'
 import { mobileLettersRoutes } from '../letters'
 import { mobileJobsRoutes } from '../jobs'
-import { memoryPhoneRoutes } from '../memory'
 import { stickerPhoneRoutes } from '../stickers'
 
 const makeSettingsPanel=(d:PanelDepsWithFakes)=>makePanel(withPanelV1(d))
@@ -61,10 +60,10 @@ beforeEach(async () => {
     insight: { forMatter: async () => ({ explanations: {}, progress: null }) },
     activity: { sources: () => ({}), now: () => Date.UTC(2026, 10, 5) },
     push: { register: () => true, unregister: () => {}, forgetAll: () => {}, test: async () => ({ ok: false, code: 'relay_offline' }) },
+    curatedMemory: () => ({ updated_at: null, when_label: null, mood: 'first', failures: 0, changes: [], sections: [] }),
     featureRoutes: [
       // 表情原图(二进制回包)和 ?b64=1 两种都比;记忆读一份固定的;终端那三条没接 cliActions(503,两边一样)
       stickerPhoneRoutes({ list: () => [{ file: 'bear.png' }], dir: join(dir, 'stickers') }),
-      memoryPhoneRoutes({ curated: () => ({ updated_at: null, when_label: null, mood: 'first', failures: 0, changes: [], sections: [] }) }),
       mobileLettersRoutes({ list: () => [{ id: '2026-10-01-abcdef', day: '2026-10-01', sentAt: 1, requested: false, via: 'wechat', opening: '开头', pages: 0, text: '信' }], pagePath: () => null }),
       mobileJobsRoutes({ view: () => ({ ok: true, timezone: 'Asia/Shanghai', executor: 'claude', jobs: [] }), action: () => ({ ok: false, error: 'not_found' }) }),
     ],

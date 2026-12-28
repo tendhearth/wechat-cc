@@ -8,7 +8,7 @@ import { useTempStateDir } from '../../test-support/state-dir'
 // Pairing-code (spec §7) — the `dispatch.coordinator.dispatch` seam in
 // pipeline-deps.ts intercepts the owner's WeChat "配对" / "配对 <code>" reply
 // before it reaches a normal agent turn. Mirrors
-// pipeline-deps-social-dispatch.test.ts's harness (揭晓/回信): `isAdmin`
+// pipeline-deps-social-dispatch.test.ts's harness (串门): `isAdmin`
 // reads access.json.
 // access.json lives in the state dir, which is NOT one of buildPipelineDeps's
 // injectable opts; access.ts resolves it per call from WECHAT_STATE_DIR, so
@@ -63,7 +63,6 @@ describe('pipeline-deps pairing dispatch seam (配对 pairing-code)', () => {
       agentConfig: { bot_name: null } as unknown as Bootstrap['agentConfig'],
       sendAssistantText,
       social: undefined,
-      penpal: undefined,
       pairing,
       health: fakeHealth,
     } as unknown as Bootstrap

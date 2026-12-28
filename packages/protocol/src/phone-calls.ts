@@ -13,7 +13,6 @@
  * 查询串的拼法与搬家前逐字一致:按给的顺序、`undefined` 的不带;字符串 `encodeURIComponent`,数字原样。
  * 前缀路由(贴纸一族,键以 `/` 结尾)多一个 `suffix`,编码后接在路径后面。拼法和桌面(`desktop-calls.ts`)共用 `calls.ts`。
  */
-import type { GoalWrite } from './standing-goals'
 import { WIRE_ROUTE_ALIASES } from './wire-compat'
 import type { PhoneApiKey, PhoneApiOk } from './api'
 import { callRequest, callSpec, makeApi, t, type CallArgs, type CallRequest, type CallSpec, type LooseCallArgs } from './calls'
@@ -33,15 +32,6 @@ export const PHONE_CALLS = {
     get: call('GET /v1/places'),
     seen: call('POST /v1/places/seen', { body: t<{ key: string }>() }),
     answer: call('POST /v1/places/answer', { body: t<{ id: number; answer: 'yes' | 'yes_rename' | 'no' | 'later' }>() }),
-  },
-  goals: {
-    list: call('GET /v1/standing-goals', { query: t<{ cursor?: number; state?: 'decision' }>() }),
-    read: call('GET /v1/standing-goal', { query: t<{ matterId?: string; id?: number; requestId?: string }>() }),
-    draft: call('POST /v1/standing-goal/draft', { body: t<{ original: string; projectId?: string }>() }),
-    create: call('POST /v1/standing-goal/create', { body: t<Extract<GoalWrite, {kind: 'create'}>['body']>() }),
-    update: call('POST /v1/standing-goal/update', { body: t<Extract<GoalWrite, {kind: 'update'}>['body']>() }),
-    control: call('POST /v1/standing-goal/control', { body: t<Extract<GoalWrite, {kind: 'control'}>['body']>() }),
-    decide: call('POST /v1/standing-goal/decide', { body: t<Extract<GoalWrite, {kind: 'decide'}>['body']>() }),
   },
   checkup: {
     get:call('GET /v1/checkup'),
@@ -84,9 +74,9 @@ export const PHONE_CALLS = {
   todos: { set: call('POST /m/api/todo', { body: t<{ id: number; status: string }>() }) },
   memory: {
     get: call('GET /m/api/memory'),
-    correct: call('POST /m/api/memory/correct', { body: t<{ id: string; verdict: string }>() }),
+    correct: call('POST /m/api/memory/correct', { body: t<{ id: string; verdict: string; text?: string }>() }),
     retractions: call('GET /m/api/memory/retractions'),
-    restore: call('POST /m/api/memory/restore', { body: t<{ key: string }>() }),
+    restore: call('POST /m/api/memory/restore', { body: t<{ key: string; undo?: true }>() }),
   },
   matters: {
     // kind 点名才给 terminal / act(M4a / M5c);不点名 = 主人的列表
@@ -97,10 +87,6 @@ export const PHONE_CALLS = {
     changes: call('GET /m/api/matter/changes', { query: t<{ id: string }>() }),
     reviewMark: call('POST /m/api/matter/review-mark', { body: t<{ id: string; artifactId: string; path: string; mark: 'accepted' }>() }),
     reviewReturn: call('POST /m/api/matter/review-return', { body: t<{ id: string; artifactId: string; paths: string[]; comment: string }>() }),
-    reviewComment: call('POST /m/api/matter/review-comment', { body: t<{ id: string; commentId: string } & Record<string, unknown>>() }),
-    reviewCommentsSend: call('POST /m/api/matter/review-comments-send', { body: t<{ id: string; inputRequestId: string; summary?: string }>() }),
-    rewindPreview: call('GET /m/api/matter/rewind', { query: t<{ id: string; artifactId: string }>() }),
-    rewind: call('POST /m/api/matter/rewind', { body: t<{ id: string; artifactId: string; token: string }>() }),
     say: call('POST /m/api/matter/say', { body: t<{ id: string; text: string; requestId: string } & Record<string, unknown>>() }),
     create: call('POST /m/api/matter/create', { body: t<{ requestId: string; text: string } & Record<string, unknown>>() }),
     createReceipt: call('GET /m/api/matter/create-receipt', { query: t<{ requestId: string }>() }),

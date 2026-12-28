@@ -59,7 +59,7 @@ type Candidate = { project: string } & (
 )
 
 const PRIORITY_KINDS = new Set<ToolKind>([
-  'shell_destructive', 'memory_delete', 'a2a_send', 'message_other', 'social_seek',
+  'shell_destructive', 'memory_delete', 'a2a_send', 'message_other',
   'memory_read', 'observations_read', 'knowledge_search', 'federated_query', 'graph_query', 'person_query',
 ])
 

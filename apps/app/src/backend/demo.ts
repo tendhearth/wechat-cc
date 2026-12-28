@@ -1,13 +1,12 @@
-import { demoGoals } from './demo-goals'
 import { demoNotebook } from './demo-notebook'
-import { checkupEstimateSummary, permissionDisplay, permissionWaitingTitle, replyAttributionFields, type ReplyAttribution } from '@wechat-cc/protocol'
+import { checkupEstimateSummary, progressWords, permissionDisplay, permissionWaitingTitle, replyAttributionFields, type ReplyAttribution } from '@wechat-cc/protocol'
 import { demoTopics } from './demo-topics'
 import { checkupReview, PHONE_SAY_MAX_CHARS, PHONE_TRANSCRIBE_MAX_BYTES, type CheckupView, type CheckupProfile, type CheckupAttempt } from '@wechat-cc/protocol'
 import { labelJoin, type Lang } from '../i18n'
 import { DEMO_PORTRAIT_PNG, DEMO_STICKER, DEMO_STICKER_FILE, DEMO_VOICE } from './demo-media'
 import { BackendError, type Backend, type CliSessionRowT, type Connection, type MatterT, type MatterDetailT, type ApprovalExplanationT, type ChatJobT, type ChatMessageT, type SessionContinueT, type MatterSayResultT, type UploadStateT, type ChatModelViewT, type OverseerTodayT, type TodayItemT, type CompanionHomeT, type FeedEventT, type TodoStatus } from './types'
 import {
-  copy, IDS, CHAT_ID, DEMO_HUNT_URL, PERM_ID, QUESTION_ID, RUN_IDS, t, explanation, progress, changesTurn, DEMO_REWIND_TOKEN, DEMO_HUNK_SHA, entryOptions,
+  copy, IDS, CHAT_ID, DEMO_HUNT_URL, PERM_ID, QUESTION_ID, RUN_IDS, t, explanation, progress, changesTurn, entryOptions,
   demoActivity, demoConnections, demoJobs, demoLetters, demoTodos, demoSessions, demoSessionMessages, demoSessionTitleKey, DEMO_SESSION_MESSAGES, type Stage,
   demoName, demoNames, demoCcActs,
 } from './demo-data'
@@ -29,7 +28,6 @@ export const DEMO_CHAT_REPLY_MS = 5000
 
 export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof setTimeout; lang?: Lang; chatFixture?: 'reply-speaker' } = {}): Backend & { reset(): void } {
   const now = opts.now ?? (() => Date.now())
-  const goalFixture = demoGoals(now)
   const notebook = demoNotebook(now, () => lastLang)
   const topicOpened = new Map<string, string>()
   const topicTitles = new Map<string,string>(), topicDeleted = new Set<string>(), topicMerged = new Map<string,string>()
@@ -71,9 +69,10 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
   function seedCheckup() { checkupProfiles.clear(); checkupAttempts.clear(); checkupPeriodic = false; checkupActive = null; ++checkupGeneration; checkupProfiles.set(checkupTargetKey(), checkupProfile()) }
   seedCheckup()
   // 演示用的几条记忆(只在内存里;纠错会真的拿掉)
-  const demoMemory = [{ id: 'a1b2c3', text: '回复喜欢直接，先说结论' }, { id: 'd4e5f6', text: '周末不安排工作会议' }]
+  const demoMemory: Array<{ id: string; text: string; owner?: true }> = [{ id: 'a1b2c3', text: '回复喜欢直接，先说结论' }, { id: 'd4e5f6', text: '周末不安排工作会议' }]
   // 收回的话(演示):逐条纠错拿掉的那句挪到这里;恢复就放回去
-  const demoRetracted: Array<{ key: string; id: string; text: string; day: string }> = []
+  const demoRetracted: Array<{ key: string; was: (typeof demoMemory)[number]; at: number; by: string | undefined; day: string }> = []
+  let demoRetractions = 0
   let chatJobs = new Map<string, ChatJobT>()
   // 定时(演示):停 / 开 / 删只改内存里这两样,reset() 还原
   let jobPaused = new Map<string, boolean>()
@@ -290,9 +289,6 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
   const ev = (e: Entry, kind: string, key: Copy, extra?: string) => { e.evs = [...e.evs, { kind, key, extra, createdAt: now() }] }
   const evText = (e: Entry, kind: string, text: string) => { e.evs = [...e.evs, { kind, text, createdAt: now() }] }
   const reviewMarks = new Map<string, { mark: 'accepted' | 'returned'; comment: string; createdAt: number }>()
-  let rewound = false
-  // 行评论(切片 4):演示里的草稿 / 已发出,按评论 id
-  const reviewComments = new Map<string, { path: string; hunk: number; body: string; state: 'draft' | 'sent'; sentAt?: number }>()
   const get = (id: string) => { const e = entries.get(id); if (!e) throw new BackendError('not_found'); return e }
 
   /** 演示里三条会话能不能接:进行中的那条看得见在跑;另两条一条能恢复、一条只能带记录新开。 */
@@ -307,8 +303,6 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
 
   return {
     mode: 'demo',
-    goals: goalFixture.backend,
-    seedGoalsFixture: goalFixture.seed,
     connection: () => ({ ...conn, lastSyncedAt: now() }),
     onConnection: cb => { cb({ ...conn, lastSyncedAt: now() }); return () => {} },
     subscribe(topic, cb) {
@@ -324,8 +318,7 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
         key: `matter:${id}`, kind: 'matter' as const, id, title: entries.get(id)!.detail.matter.title,
         project: 'Tendhearth CC', group: (['waiting', 'working', 'working', 'back'] as const)[i]!,
         status: (['waiting', 'working', 'working', 'done'] as const)[i]!,
-        agents: i === 2 ? [{ id: 'claude', name: demoName('claude'), current: true }, { id: 'codex', name: demoName('codex'), current: false }] : [{ id: i === 1 ? 'codex' : 'claude', name: demoName(i === 1 ? 'codex' : 'claude'), current: true }],
-        ...(i === 2 ? { relay: { index: 2, total: 3 } } : {}),
+        agents: [{ id: i === 1 ? 'codex' : 'claude', name: demoName(i === 1 ? 'codex' : 'claude'), current: true }],
         quiet: false, updatedAt: now(), unseen: i === 3,
       })) }
     },
@@ -347,10 +340,13 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
             ccOpinion: lastLang === 'zh-Hans' ? '如果要处理图片，可以允许这一步。' : 'Allow if image processing is needed.',
             questionReason: lastLang === 'zh-Hans' ? '安装会给项目新增依赖。' : 'Adds a dependency.',
           } : {}), summary, count: 1 } }),
-        place('trip', [IDS.trip], {}),
-        place('notes', [IDS.report, IDS.notes], { status: 'done', moving: false, unseen: true, alsoChanged: 1, updatedAt: now() - 2 * HOUR }),
+        place('trip', [IDS.trip], { progress: { state: 'working', ...progressWords('working'), at: now() - 30_000,
+          blocked: 0, active: 1, target: { kind: 'matter', id: IDS.trip } } }),
+        place('notes', [IDS.report, IDS.notes], { status: 'failed', moving: false, unseen: true, alsoChanged: 1, updatedAt: now() - 2 * HOUR,
+          progress: { state: 'quota', ...progressWords('quota'), at: now() - 2 * HOUR, blocked: 1, active: 0,
+            target: { kind: 'matter', id: IDS.report } } }),
       ]
-      return { version: 'demo-places:1', places, ...(goalFixture.enabled() ? {standingGoals:true as const} : {}) }
+      return { version: 'demo-places:2', places }
     },
     async placeSeen() {},
     async placeAnswer() {},
@@ -403,53 +399,14 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
     },
     async changes(id) {
       get(id)
-      if (id !== IDS.portfolio || rewound) return null
+      if (id !== IDS.portfolio) return null
       const turn = changesTurn(now())
-      const pending = [...reviewComments.values()].filter(c => c.state === 'draft').length
-      return { ...turn, ...(pending ? { pendingComments: pending } : {}), files: turn.files.map(f => {
+      return { ...turn, files: turn.files.map(f => {
         const m = reviewMarks.get(f.path)
-        const notes = [...reviewComments.entries()].filter(([, c]) => c.path === f.path).map(([cid, c]) => ({ id: cid, hunk: c.hunk, body: c.body, state: c.state, ...(c.sentAt ? { sentAt: c.sentAt } : {}) }))
-        return { ...f, ...(m ? { mark: m } : {}), ...(notes.length ? { comments: notes } : {}) }
+        return { ...f, ...(m ? { mark: m } : {}) }
       }) }
     },
-    // 撤掉这一轮(回退切片 4):演示只有作品集那件有一轮可撤;撤了之后改动面板空了、时间线多一句
-    async rewindPreview({ id, artifactId }) {
-      get(id)
-      if (id !== IDS.portfolio || rewound || artifactId !== 'demo-review') throw new BackendError('rewind_stale')
-      const files = changesTurn(now()).files.map(f => ({ status: 'M', path: f.path }))
-      return { token: DEMO_REWIND_TOKEN, round: 1, rounds: [1], files: { count: files.length, paths: files }, extraChanges: null, droppedCommits: { count: 0, elsewhere: false },
-        rebuildHint: t(lastLang, 'rewindRebuild'), session: 'none', devServer: false, goalWillStop: false }
-    },
-    async rewind({ id, artifactId, token }) {
-      const e = get(id)
-      if (id !== IDS.portfolio || rewound || artifactId !== 'demo-review' || token !== DEMO_REWIND_TOKEN) throw new BackendError('rewind_stale')
-      rewound = true
-      evText(e, 'system', t(lastLang, 'rewindDone')); publish([id])
-    },
     async reviewMark({ id, path }) { get(id); reviewMarks.set(path, { mark: 'accepted', comment: '', createdAt: now() }) },
-    async reviewComment({ id, commentId, artifactId, path, hunk, hunkSha256, body }) {
-      get(id)
-      const i = changesTurn(now()).files.findIndex(f => f.path === path)
-      if (rewound || artifactId !== 'demo-review' || i < 0 || hunk !== 0 || hunkSha256 !== DEMO_HUNK_SHA[i]) throw new BackendError('hunk_stale')
-      const had = reviewComments.get(commentId)
-      if (had) { if (had.body !== body || had.path !== path) throw new BackendError('comment_conflict'); return }
-      reviewComments.set(commentId, { path, hunk, body, state: 'draft' })
-    },
-    async reviewCommentDelete({ id, commentId }) {
-      get(id)
-      const had = reviewComments.get(commentId)
-      if (!had) throw new BackendError('not_found')
-      if (had.state === 'sent') throw new BackendError('comment_sent')
-      reviewComments.delete(commentId)
-    },
-    async reviewCommentsSend({ id, summary }) {
-      const e = get(id)
-      const drafts = [...reviewComments.values()].filter(c => c.state === 'draft')
-      if (!drafts.length) throw new BackendError('not_found')
-      for (const c of drafts) { c.state = 'sent'; c.sentAt = now() }
-      evText(e, 'user', [summary, ...drafts.map(c => `${c.path}: ${c.body}`)].filter(Boolean).join('\n')); publish([id])
-      return { sent: drafts.length, remaining: 0, skippedDiscarded: 0 }
-    },
     async reviewReturn({ id, paths, comment }) {
       const e = get(id)
       for (const path of paths) reviewMarks.set(path, { mark: 'returned', comment, createdAt: now() })
@@ -727,23 +684,27 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
     ...notebook.backend,
     async memory() {
       return { updated_at: new Date(now() - 6 * 3600_000).toISOString(), when_label: lastLang === 'en' ? 'early this morning' : '今天凌晨', mood: 'steady' as const, failures: 0, changes: [],
-        sections: demoMemory.length ? [{ name: '偏好' as const, items: demoMemory.map(m => ({ id: m.id, text: m.text, display: m.text, due: null, due_label: null, person: null, changed: false })) }] : [] }
+        sections: demoMemory.length ? [{ name: '偏好' as const, items: demoMemory.map(m => ({ id: m.id, text: m.text, display: m.text, due: null, due_label: null, person: null, changed: false, ...(m.owner ? { owner: true as const } : {}) })) }] : [] }
     },
-    async correctMemory(id) {
+    async correctMemory(id, _verdict, text) {
       const i = demoMemory.findIndex(m => m.id === id)
       if (i < 0) throw new BackendError('not_found')
-      const [gone] = demoMemory.splice(i, 1)
-      demoRetracted.push({ key: `c:~${demoRetracted.length + 1}`, id: gone!.id, text: gone!.text, day: new Date(now()).toISOString().slice(0, 10) })
+      const key = `c:~${++demoRetractions}`, by = text?.trim() ? `o:demo${demoRetractions}` : undefined
+      const [gone] = demoMemory.splice(i, 1, ...(by ? [{ id: by, text: text!.trim(), owner: true as const }] : []))
+      demoRetracted.push({ key, was: gone!, at: i, by, day: new Date(now()).toISOString().slice(0, 10) })
+      return { undo: key }
     },
     async memoryRetractions() {
-      return demoRetracted.map(r => ({ key: r.key, section: '偏好', text: r.text, day: r.day, verdict: 'wrong', note: '' }))
+      return demoRetracted.map(r => ({ key: r.key, section: '偏好', text: r.was.text, day: r.day, verdict: 'wrong', note: '' }))
     },
-    async restoreMemory(key) {
+    async restoreMemory(key, o) {
       const i = demoRetracted.findIndex(r => r.key === key)
       if (i < 0) throw new BackendError('not_found')
       const [r] = demoRetracted.splice(i, 1)
-      demoMemory.push({ id: r!.id, text: r!.text })
-      return { restored: [`m:${r!.id}`], note: lastLang === 'en' ? 'It is back in my memory. Note lines that were removed along with it do not come back.' : '已经放回记忆里了。当初随这条一起从笔记里删掉的那几行不会回来。' }
+      const by = o?.undo && r!.by ? demoMemory.findIndex(m => m.id === r!.by) : -1
+      if (by >= 0) demoMemory.splice(by, 1)
+      demoMemory.splice(r!.at, 0, r!.was)
+      return { restored: [`m:${r!.was.id}`], note: lastLang === 'en' ? 'It is back in my memory. Note lines that were removed along with it do not come back.' : '已经放回记忆里了。当初随这条一起从笔记里删掉的那几行不会回来。' }
     },
     async pocket() {
       const rows = demoTodoList()
@@ -888,6 +849,6 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
     },
     setActive() {},
     dispose() {},
-    reset() { goalFixture.reset(); notebook.reset(); seedCheckup(); topicTitles.clear();topicDeleted.clear();topicMerged.clear();topicWrong=false;topicOpened.clear(); topicReceipts.clear(); topicRevision = 0; epoch++; seq = 0; cli = seedCli(); createdBy = new Map(); saidBy = new Map(); adopted = new Map(); handedBy = new Map(); jobPaused = new Map(); jobRemoved = new Set(); todoSet = new Map(); deviceLabel = ''; rewound = false; reviewMarks.clear(); reviewComments.clear(); seed(); publish([...order]) },
+    reset() { notebook.reset(); seedCheckup(); topicTitles.clear();topicDeleted.clear();topicMerged.clear();topicWrong=false;topicOpened.clear(); topicReceipts.clear(); topicRevision = 0; epoch++; seq = 0; cli = seedCli(); createdBy = new Map(); saidBy = new Map(); adopted = new Map(); handedBy = new Map(); jobPaused = new Map(); jobRemoved = new Set(); todoSet = new Map(); deviceLabel = ''; reviewMarks.clear(); seed(); publish([...order]) },
   }
 }

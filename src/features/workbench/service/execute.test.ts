@@ -49,14 +49,14 @@ function setup(over: { executionConflict?: NonNullable<ServiceCtx['deps']['execu
   const registry = createProviderRegistry()
   registry.register('claude', fakeProvider(), { displayName: 'Claude', canResume: () => true, workbench: MANAGED_NATIVE_CAPABILITIES })
   const state = makeRuntimeState()
-  const ctx: ServiceCtx = { store, stateDir, state, hub: { bumped: vi.fn(), dispose: vi.fn() }, deps: { ownerChatId: () => over.owner === undefined ? 'owner' : over.owner, registry, ...(over.executionConflict ? { executionConflict: over.executionConflict } : {}) }, ensureAccepting: () => { if (state.stopping) throw new Error('workbench_stopping') }, now: Date.now }
+  const ctx: ServiceCtx = { store, stateDir, state, hub: { bumped: vi.fn(), dispose: vi.fn() }, deps: { ownerChatId: () => over.owner === undefined ? 'owner' : over.owner, registry, ...(over.executionConflict ? { executionConflict: over.executionConflict } : {}), ...(over.ready ? { networkGate: { check: async () => { await over.ready; return { safe: true, source: 'bx' as const, detail: '' } } } } : {}) }, ensureAccepting: () => { if (state.stopping) throw new Error('workbench_stopping') }, now: Date.now }
   const attachments = makeAttachmentsDomain(ctx), quota = makeQuotaDomain(ctx), artifacts = makeArtifactsDomain(ctx), pending = makePendingInputs(ctx)
   const admission = makeAdmissionDomain(ctx, { quota }), notices = makeNoticesDomain(ctx, { quota, artifacts })
   const view = makeViewDomain(ctx, { admission, quota }), native = makeNativeCheck(ctx, { admission })
   const until = { afterTurn: () => {}, stop: () => {} }   // 这里不测「直到检查通过」
   const lifecycle = makeLifecycleDomain(ctx, { view, artifacts, notices, pending, until })
   const inputs = makeInputsDomain(ctx, { admission, attachments, view, lifecycle, pending })
-  const execute = makeExecuteDomain(ctx, { admission, attachments, quota, view, native, inputs, lifecycle, notices, artifacts, until, ...(over.ready ? { rewind: { ready: () => over.ready!, notice: () => null, markNoticed: () => {} } } : {}) })
+  const execute = makeExecuteDomain(ctx, { admission, attachments, quota, view, native, inputs, lifecycle, notices, artifacts, until })
   shutdowns.push(lifecycle.shutdown)
   const settled = async (id: string) => { await vi.waitFor(() => expect(store.get(id).status).not.toMatch(/^(queued|running|cancelling)$/), { timeout: 5000 }) }
   return { store, state, execute, view, project, settled, ctx, registry, lifecycle }
@@ -83,7 +83,7 @@ describe('makeExecuteDomain · 创建与派发', () => {
     expect(s.store.events(task.id).at(-1)?.text).toContain('restart_confirmation_required')
   })
 
-  it('deployment resumes a first request interrupted during rewind readiness before provider.spawn', async () => {
+  it('deployment resumes a first request interrupted before provider.spawn', async () => {
     let release!: () => void
     const ready = new Promise<void>(resolve => { release = resolve })
     const s = setup({ ready })

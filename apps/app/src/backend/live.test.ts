@@ -105,82 +105,6 @@ describe('LiveBackend 读', () => {
     expect(reqs.map(r => r.path)).toEqual(['/m/api/matter/review-mark', '/m/api/matter/review-return'])
     expect(reqs[0]!.body).toEqual({ id: ID, artifactId: 'a1', path: 'src/a.ts', mark: 'accepted' })
   })
-  it('行评论(切片 4):建 / 删自动重发(按 commentId 幂等)、发出不自动重发;正文恰好那几个键;发出回三个数', async () => {
-    const CID = '11111111-1111-4111-8111-111111111111', RID = '22222222-2222-4222-8222-222222222222'
-    const { b, reqs } = harness({
-      'POST /m/api/matter/review-comment': ok({ ok: true, commentId: CID }),
-      'POST /m/api/matter/review-comments-send': ok({ ok: true, sent: 2, remaining: 1, skippedDiscarded: 0 }),
-    })
-    await b.reviewComment({ id: ID, commentId: CID, artifactId: 'a1', path: 'src/a.ts', hunk: 0, hunkSha256: 'a'.repeat(64), body: '改名' })
-    await b.reviewCommentDelete({ id: ID, commentId: CID })
-    expect(await b.reviewCommentsSend({ id: ID, requestId: RID, summary: '整体还行' })).toEqual({ sent: 2, remaining: 1, skippedDiscarded: 0 })
-    expect(await b.reviewCommentsSend({ id: ID, requestId: RID })).toEqual({ sent: 2, remaining: 1, skippedDiscarded: 0 })
-    expect(reqs.map(r => [r.path, r.retry])).toEqual([['/m/api/matter/review-comment', true], ['/m/api/matter/review-comment', true], ['/m/api/matter/review-comments-send', false], ['/m/api/matter/review-comments-send', false]])
-    expect(reqs[0]!.body).toEqual({ id: ID, commentId: CID, artifactId: 'a1', path: 'src/a.ts', hunk: 0, hunkSha256: 'a'.repeat(64), body: '改名' })
-    expect(reqs[1]!.body).toEqual({ id: ID, commentId: CID, delete: true })
-    expect(reqs[2]!.body).toEqual({ id: ID, inputRequestId: RID, summary: '整体还行' })
-    expect(reqs[3]!.body).toEqual({ id: ID, inputRequestId: RID })
-    // 老 daemon / 少了字段 ⇒ 按 0
-    const thin = harness({ 'POST /m/api/matter/review-comments-send': ok({ ok: true }) })
-    expect(await thin.b.reviewCommentsSend({ id: ID, requestId: RID })).toEqual({ sent: 0, remaining: 0, skippedDiscarded: 0 })
-    await expect(b.reviewComment({ id: ID, commentId: CID, artifactId: 'a1', path: 'a', hunk: 0, hunkSha256: 'a'.repeat(64), body: 'x'.repeat(2001) })).rejects.toMatchObject({ code: 'invalid' })
-  })
-  it('行评论的错误码:块变了 / 已发出 / 冲突 / 满了 / 不在了 / 原会话接不上 / 在写;认不得的码 ⇒ unknown', async () => {
-    const cases: Array<[string, number, string]> = [
-      ['review_hunk_stale', 409, 'hunk_stale'], ['review_comment_sent', 409, 'comment_sent'], ['review_comment_conflict', 409, 'comment_conflict'], ['review_comment_limit', 409, 'comment_limit'],
-      ['review_comment_not_found', 404, 'not_found'], ['review_round_discarded', 409, 'rewind_stale'], ['restart_confirmation_required', 409, 'session_changed'], ['workbench_busy', 409, 'busy'],
-      ['review_something_new', 409, 'unknown'],
-    ]
-    for (const [error, status, code] of cases) {
-      const h = harness({ 'POST /m/api/matter/review-comment': ok({ ok: false, error }, status), 'POST /m/api/matter/review-comments-send': ok({ ok: false, error }, status) })
-      await expect(h.b.reviewComment({ id: ID, commentId: '11111111-1111-4111-8111-111111111111', artifactId: 'a1', path: 'a', hunk: 0, hunkSha256: 'a'.repeat(64), body: 'x' }), error).rejects.toMatchObject({ code })
-      await expect(h.b.reviewCommentsSend({ id: ID, requestId: '22222222-2222-4222-8222-222222222222' }), error).rejects.toMatchObject({ code })
-    }
-  })
-  it('改动里的块与评论:认不得的评论状态照样解析(不让老 App 整页读不出)', async () => {
-    const turn = { artifactId: 'a1', createdAt: 1, status: 'complete', omittedFiles: 0, notes: [], pendingComments: 1,
-      files: [{ path: 'a.ts', kind: 'modified', diff: '@@ -1 +1 @@\n-a\n+b', truncated: false, hunks: [{ index: 0, sha256: 'a'.repeat(64), header: '@@ -1 +1 @@' }],
-        comments: [{ id: 'c1', hunk: 0, body: '改', state: 'draft' }, { id: 'c2', hunk: 0, body: '以后', state: 'resolved', sentAt: 5, extra: 1 }] }] }
-    const { b } = harness({ 'GET /m/api/matter/changes': ok({ ok: true, turn }) })
-    const got = (await b.changes(ID))!
-    expect(got.pendingComments).toBe(1)
-    expect(got.files[0]!.comments!.map(c => c.state)).toEqual(['draft', 'resolved'])
-    expect(got.files[0]!.hunks).toEqual([{ index: 0, sha256: 'a'.repeat(64), header: '@@ -1 +1 @@' }])
-  })
-  it('撤掉这一轮:预览 GET 带 id + artifactId(不带 to);执行正文恰好 {id, artifactId, token};回退码各有各的', async () => {
-    const preview = { token: 'f'.repeat(64), round: 2, rounds: [2], files: { count: 1, paths: [{ status: 'M', path: 'a.ts' }] }, extraChanges: null, droppedCommits: { count: 0, elsewhere: false }, rebuildHint: 'x', session: 'none', devServer: false, goalWillStop: false }
-    const { b, reqs } = harness({
-      'GET /m/api/matter/rewind': ok({ ok: true, preview }),
-      'POST /m/api/matter/rewind': ({ body }) => body.token === 'f'.repeat(64) ? ok({ ok: true, discarded: ['a2'] }) : ok({ ok: false, error: 'rewind_confirmation_stale' }, 409),
-    })
-    expect(await b.rewindPreview({ id: ID, artifactId: 'abcdef12' })).toEqual(preview)
-    await b.rewind({ id: ID, artifactId: 'abcdef12', token: 'f'.repeat(64) })
-    await expect(b.rewind({ id: ID, artifactId: 'abcdef12', token: 'e'.repeat(64) })).rejects.toMatchObject({ code: 'rewind_stale' })
-    expect(reqs.map(r => r.path)).toEqual([`/m/api/matter/rewind?id=${ID}&artifactId=abcdef12`, '/m/api/matter/rewind', '/m/api/matter/rewind'])
-    expect(reqs[1]!.body).toEqual({ id: ID, artifactId: 'abcdef12', token: 'f'.repeat(64) })
-    expect(reqs[1]!.retry).toBeFalsy()
-    // 新电脑多给的码 / 字段:老 App 照样解析(code、reason 都是字符串)
-    const cases: Array<[unknown, number, string]> = [
-      [{ ok: false, error: 'rewind_needs_owner' }, 409, 'rewind_needs_owner'],
-      [{ ok: false, error: 'rewind_not_latest' }, 409, 'rewind_stale'],
-      [{ ok: false, error: 'rewind_unavailable', reason: 'some_new_reason' }, 422, 'rewind_unavailable'],
-      [{ ok: false, error: 'rewind_failed', rolledBack: false }, 502, 'rewind_failed'],
-      [{ ok: false, error: 'rewind_merged' }, 409, 'rewind_merged'],
-      [{ ok: false, error: 'workbench_busy' }, 409, 'busy'],
-      [{ ok: false, error: 'rewind_something_new' }, 409, 'unknown'],
-    ]
-    for (const [json, status, code] of cases) {
-      const h = harness({ 'GET /m/api/matter/rewind': ok(json, status) })
-      await expect(h.b.rewindPreview({ id: ID, artifactId: 'abcdef12' }), code).rejects.toMatchObject({ code })
-    }
-    // 新 session 值 / 新状态码不让老 App 解析失败
-    const odd = harness({ 'GET /m/api/matter/rewind': ok({ ok: true, preview: { ...preview, session: 'will_handoff', files: { count: 1, paths: [{ status: 'T', path: 'l' }] } } }) })
-    expect((await odd.b.rewindPreview({ id: ID, artifactId: 'abcdef12' })).session).toBe('will_handoff')
-  })
-  it('撤掉这一轮超时 ⇒ timeout(页面说不确定,不说成了)', async () => {
-    const { b } = harness({ 'POST /m/api/matter/rewind': new Error('timeout') })
-    await expect(b.rewind({ id: ID, artifactId: 'abcdef12', token: 'f'.repeat(64) })).rejects.toMatchObject({ code: 'timeout' })
-  })
   it('返回不合 schema ⇒ BackendError(unknown),记日志(不含令牌)', async () => {
     const { b, logs } = harness({ 'GET /m/api/matters': ok({ ok: true, matters: [{ id: 1 }] }) })
     await expect(b.matters('en')).rejects.toMatchObject({ code: 'unknown' })
@@ -630,6 +554,15 @@ describe('跟 CC 说 / 连接 / 原生会话', () => {
     expect((await b.memory()).mood).toBe('steady')
     await b.correctMemory('abc123', 'outdated')
     expect(reqs.at(-1)).toMatchObject({ body: { id: 'abc123', verdict: 'outdated' } })
+    // 2026-12-25:改成对的、撤销;老电脑不回编号 ⇒ null,不认得 text ⇒ invalid
+    const now = harness({ 'POST /m/api/memory/correct': ok({ ok: true, undo: 'c:ab12' }), 'POST /m/api/memory/restore': ok({ ok: true, restored: [], note: 'n' }) })
+    expect(await now.b.correctMemory('o:ab12', 'wrong', '新的')).toEqual({ undo: 'c:ab12' })
+    expect(now.reqs.at(-1)).toMatchObject({ body: { id: 'o:ab12', verdict: 'wrong', text: '新的' } })
+    await now.b.restoreMemory('c:ab12', { undo: true })
+    expect(now.reqs.at(-1)!.body).toEqual({ key: 'c:ab12', undo: true })
+    expect(await b.correctMemory('abc123', 'delete')).toEqual({ undo: null })
+    const old = harness({ 'POST /m/api/memory/correct': ok({ error: 'invalid_request' }, 400) })
+    await expect(old.b.correctMemory('abc123', 'wrong', 'x')).rejects.toMatchObject({ code: 'invalid' })
     const gone = harness({ 'POST /m/api/memory/correct': ok({ ok: false, error: 'not_found' }, 404) })
     await expect(gone.b.correctMemory('abc123', 'wrong')).rejects.toMatchObject({ code: 'not_found' })
   })
@@ -643,8 +576,6 @@ describe('跟 CC 说 / 连接 / 原生会话', () => {
     })
     expect((await b.connections()).sources[0]!.state).toBe('ready')
     expect(reqs.at(-1)!.path).toBe('/m/api/connections')
-    await b.connections(true)
-    expect(reqs.at(-1)!.path).toBe('/m/api/connections?usage=refresh')
     expect(await b.sessions('codex', 'c 1')).toEqual({ items: [ROW], nextCursor: 'n' })
     expect(reqs.at(-1)!.path).toBe('/m/api/sessions?provider=codex&cursor=c%201')
     await b.sessions('claude'); expect(reqs.at(-1)!.path).toBe('/m/api/sessions?provider=claude')
@@ -1134,18 +1065,3 @@ describe('phone join approval snapshots', () => {
   })
 })
 
-it('standing goals: checks the switch before any goal route, including after it turns off', async () => {
-  let enabled = false
-  const {b,reqs} = harness({
-    'GET /v1/places': () => ok({places:[],version:'fixture',...(enabled ? {standingGoals:true} : {})}),
-    'GET /v1/standing-goals': ok({goals:[],nextCursor:null}),
-  }, 'v1')
-  await expect(b.goals!.list({})).rejects.toMatchObject({code:'standing_goals_off'})
-  expect(reqs.map(r => r.key)).toEqual(['GET /v1/places'])
-  enabled = true
-  await expect(b.goals!.list({})).resolves.toEqual({goals:[],nextCursor:null})
-  enabled = false
-  await expect(b.goals!.read('matter')).rejects.toMatchObject({code:'standing_goals_off'})
-  expect(reqs.filter(r => r.key.includes('standing-goal')).map(r => r.key)).toEqual(['GET /v1/standing-goals'])
-  b.dispose()
-})

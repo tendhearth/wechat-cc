@@ -22,7 +22,7 @@ export function renderChatApprovalPrompt(provider: string, tool: string, input: 
   }
   if (/(?:^|__)matter_plan$/.test(tool) && input && typeof input === 'object') {
     const plan = input as { title?: unknown; target?: unknown; legs?: unknown }
-    if (Array.isArray(plan.legs) && plan.legs.length >= 1 && plan.legs.length <= 6) {
+    if (Array.isArray(plan.legs) && plan.legs.length === 1) {
       const fieldText = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value) ?? ''
       const previewField = (value: unknown, limit: number) => {
         const safe = redact(fieldText(value))
@@ -31,27 +31,20 @@ export function renderChatApprovalPrompt(provider: string, tool: string, input: 
         return clip(line, limit)
       }
       const legs = resolved?.legs ?? plan.legs
-      const hasParallel = legs.some(leg=>!!(leg as {parallel?:unknown})?.parallel)
-      const single = legs.length === 1 && !hasParallel
-      const briefLimit = Math.min(400, Math.floor(1300 / legs.length))
       const renderPlan = (field: typeof previewField, showPath: (path: string) => string) => {
         const workspace = resolved?.registrationPath
           ? `${field(resolved.projectName, 100)}（${showPath(resolved.registrationPath)}${resolved.projectPath === resolved.registrationPath ? '' : `，由 ${showPath(resolved.projectPath)} 指过去`}）· 还没登记，批准后登记为工作项目`
           : field(resolved ? `${resolved.projectName}（${resolved.projectPath}）` : plan.target, 320)
         const start = resolved?.target.kind === 'project' && resolved.target.isolation === 'worktree'
           ? `\n独立工作区 · 起点：${field(resolved.target.base ?? '项目默认分支', 80)}` : ''
-        const legBlocks = legs.map((leg, i) => {
-          const { executor, brief, parallel } = (leg ?? {}) as { executor?: unknown; brief?: unknown; parallel?: string[] }
-          const names=Array.isArray(parallel)?`并行 ${parallel.length} 位 · ${parallel.map(id=>field(id,64)).join('、')}`:field(executor,64)
-          const body = field(brief, briefLimit).replace(/\r\n|[\r\n\u2028\u2029]/g, '$&│ ')
-          return `第 ${i + 1} 棒 · ${names}：\n│ ${body}`
-        })
+        const { executor, brief } = (legs[0] ?? {}) as { executor?: unknown; brief?: unknown }
+        const body = field(brief, 400).replace(/\r\n|[\r\n\u2028\u2029]/g, '$&│ ')
         return [
           `${provider} · matter_plan [approval:${requestId}]`,
-          `${single ? '确认交办' : '确认拆法'}：${field(plan.title, 120)}`,
+          `确认交办：${field(plan.title, 120)}`,
           `工作区：${workspace}${start}`,
-          ...legBlocks,
-          single ? '批准后开工。' : hasParallel ? '每位在独立工作区做一版。并行组做完后请你选一版，再接下一棒。' : '批准后按此顺序接力；失败或提问就停。',
+          `第 1 棒 · ${field(executor, 64)}：\n│ ${body}`,
+          '批准后开工。',
         ].join('\n')
       }
       const wechatPrompt = renderPlan(previewField, path => {
@@ -71,7 +64,7 @@ export function renderChatApprovalPrompt(provider: string, tool: string, input: 
     const title = typeof share.title === 'string' ? clip(redact(share.title).replace(/[\s「」]+/g, ' ').trim(), 80, '') : ''
     if (name && title && typeof share.matter === 'string' && /^[a-f0-9]{8}$/.test(share.matter) &&
         (share.mode === undefined || share.mode === 'discuss' || share.mode === 'view')) {
-      const prompt = `${provider} · matter_share [approval:${requestId}]\n确认分享:把「${title}」这件事(${share.matter})开给「${name}」,${share.mode === 'view' ? '对方只能看' : '对方能看、能在里面说话'}。\n拿到链接的人看得到这件事的分工、过程记录和产出的文件名,看不到你的其他对话和别的事。链接 14 天有效,可以随时关掉。`
+      const prompt = `${provider} · matter_share [approval:${requestId}]\n确认分享:把「${title}」这件事(${share.matter})开给「${name}」,${share.mode === 'view' ? '对方只能看' : '对方能看、能在里面说话'}。\n拿到链接的人看得到这件事的分工、过程记录和做出来的文件(图片、网页、文本能直接打开看),看不到你的其他对话和别的事。链接 14 天有效,可以随时关掉。`
       return { prompt, incomplete }
     }
   }
@@ -187,7 +180,7 @@ export async function prepareChatApprovalPrompt(provider:string,tool:string,inpu
         const args=input as Record<string,unknown>
         delete args.project;delete args.isolation;delete args.base
         args.target=resolved.target
-        if(resolved.legs)args.legs=resolved.legs.map(({executor,brief,parallel})=>parallel?{parallel,brief}:{executor,brief})
+        if(resolved.legs)args.legs=resolved.legs
       }
     }catch(error){
       const code=error instanceof Error?error.message:'matter_plan_failed'

@@ -8,7 +8,7 @@ import { companionActions, introspectSteps, type TickDeps } from './tick-bodies'
 import type { TickDispatch } from '../../features/companion/tick-dispatch'
 import type { CompanionTickCtx } from '../../ports/companion-contributions'
 
-const fakeDeps = (socialWired: boolean) => ({ boot: socialWired ? { social: { penpal: {} } } : {} }) as unknown as TickDeps
+const fakeDeps = (socialWired: boolean) => ({ boot: socialWired ? { social: {} } : {} }) as unknown as TickDeps
 const fakeDispatch = {} as TickDispatch
 
 describe('陪伴候选登记表', () => {

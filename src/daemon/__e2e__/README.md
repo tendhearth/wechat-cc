@@ -90,7 +90,7 @@ S4 定时场景仍走完整 daemon 的生产调度器、路由、SpeechPolicy �
 | 主人 | `access.json` 唯一 admin、`companion/config.json` 的 `default_chat_id`、bot 的 `userId`、有 context_token | — |
 | 主动关心 / 信 / 每晚整理 / 工作室 | `companion.enabled`、`letters_enabled`、`memory_nightly_enabled`、`atelier_mode: private` | 模型 = fake-sdk |
 | 知识库 | `knowledge_enabled`,记忆夹具(`src/test-support/fixtures/memory/`)+ 由 `facts.json` 造的 `facts.db` / `graph.db` | 嵌入子进程 = stateDir 里一份假的 python 脚本(同一个 JSONL 协议,不下模型) |
-| 社交 / 笔友信箱 / 配对 | `social_enabled` + 披露策略、`mailbox_relays` | `fake-boundaries.ts` 的内存信箱中继(`/drop` `/fetch` `/ack`) |
+| 社交(邻居串门)/ 配对 | `social_enabled` + 披露策略、`mailbox_relays` | `fake-boundaries.ts` 的内存信箱中继(`/drop` `/fetch` `/ack`) |
 | A2A 服务、乙 hub | `a2a_listen`、`yi_hub_listen`(本机空端口) | — |
 | 出门也能用 | `remote_tunnel` + `relay_v2_url` | 手机中继 v2 的 daemon 侧(WebSocket:challenge → login_ok) |
 | Tendhearth 账号 | 主线显式设 `account_enabled: true`，`account_origin` 指向回环 HTTP | 电脑登录、验签加入、读取资料、退出，以及单独开机验证缺省关闭 |
@@ -102,7 +102,6 @@ S4 定时场景仍走完整 daemon 的生产调度器、路由、SpeechPolicy �
 **网络围栏**:沙盒期间 `fetch` / `WebSocket` 只放行本机地址,往外的当场失败并记下来。测试里有一张 `KNOWN_OUTBOUND`
 名单(真机本来就会打、沙盒拦下的;现在是空的),名单外的往外请求 = 红。
 
-目标场景另起完整 daemon，开启 `standing-goals.json`，接入假执行者与沙盒时钟。项目用临时 Git 克隆，走主人微信确认、桌面 operator 路由、真实迁移和 Git 工作区。
 
 ### 没开的,以及为什么
 
@@ -146,7 +145,7 @@ S4 定时场景仍走完整 daemon 的生产调度器、路由、SpeechPolicy �
 ## 已知的坑
 
 - `config.ts` 的 `STATE_DIR`、`log.ts` 的 `channel.log` 路径在 import 时定死:同一个测试文件里第二个 daemon 的日志写进第一个的目录。要读日志就用沙盒的 `log()`(从 stderr 抓的),或像 `shutdown-order` 那样一个文件只起一台。
-- 本机账号凭据是系统边界:`fake-credentials.ts`(harness 副作用 import)把 `src/adapters/executors/claude/claude-oauth-credential.ts` 换成「没有凭据」。以前开发机上有 Claude Code 登录时,工作台的订阅额度监视器会拿开发者自己的凭据真连 Anthropic 的 usage 接口(沙盒的围栏抓到的)。
+- 主人的真数据是系统边界:订阅额度只读 AI Meter 的 `state.json`,路径由 CLI 入口给(`bootDaemon({ aimeterPath })`);e2e 不传 ⇒ 不读。CC 不向任何供应商查额度,也不读登录凭据(`scripts/no-provider-quota-query.guard.test.ts`)。
 
 ## 调试
 

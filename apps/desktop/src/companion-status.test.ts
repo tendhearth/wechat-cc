@@ -26,7 +26,7 @@ describe('companion current activity text', () => {
     expect(formatCompanionStatus({ form: 'lit', behavior }, 0)).toEqual({ text, ariaLabel })
   })
 
-  it.each(['visiting', 'hosting_human', 'hosting_peer'])('describes %s as companionship without claiming a host role', kind => {
+  it.each(['visiting', 'hosting_human'])('describes %s as companionship without claiming a host role', kind => {
     const intent = presenceToPet({
       presence: 'ok',
       activity: { kind, label: 'private backend description', since: null },

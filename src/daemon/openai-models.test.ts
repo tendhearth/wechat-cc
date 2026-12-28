@@ -1,5 +1,7 @@
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { describe, it, expect, vi } from 'vitest'
-import { makeOpenaiModels, parseModelsBody } from './openai-models'
+import { makeOpenaiModels, openaiModelCatalog, parseModelsBody } from './openai-models'
 
 function fakeFetch(status: number, body: unknown) {
   return vi.fn(async () => ({ ok: status >= 200 && status < 300, status, json: async () => body })) as unknown as typeof fetch
@@ -40,5 +42,35 @@ describe('makeOpenaiModels', () => {
     expect((await makeOpenaiModels({ baseUrl: base, apiKey: () => 'k', fetchFn: fakeFetch(200, { nope: 1 }) }).list()).error).toContain('不是模型列表')
     const boom = vi.fn(async () => { throw new Error('ECONNREFUSED') }) as unknown as typeof fetch
     expect((await makeOpenaiModels({ baseUrl: base, apiKey: () => 'k', fetchFn: boom }).list()).error).toContain('ECONNREFUSED')
+  })
+})
+
+describe('openaiModelCatalog(假网关)', () => {
+  const config = () => ({ openaiModel: 'Qwen3.8', openaiAliases: { ds: 'DeepSeek-V4' } })
+  it('真发一次 GET /models:列出网关报的和配过别名的,钉不上的名字不列,key 不进结果', async () => {
+    const seen: string[] = []
+    const server = createServer((req, res) => {
+      seen.push(`${req.method} ${req.url} ${req.headers.authorization}`)
+      res.setHeader('content-type', 'application/json')
+      res.end(JSON.stringify({ data: [{ id: 'Qwen3.8' }, { id: 'KIMI' }, { id: 'has space' }] }))
+    })
+    await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+    try {
+      const { port } = server.address() as AddressInfo
+      const gateway = makeOpenaiModels({ baseUrl: () => `http://127.0.0.1:${port}/v1`, apiKey: () => 'sk-secret' })
+      const catalog = await openaiModelCatalog({ list: gateway.list, config })
+      expect(catalog).toMatchObject({ source: 'native', defaultModel: 'Qwen3.8' })
+      expect(catalog.models.map(m => [m.id, m.description])).toEqual([['DeepSeek-V4', '别名 ds'], ['KIMI', undefined], ['Qwen3.8', undefined]])
+      expect(JSON.stringify(catalog)).not.toContain('sk-secret')
+      await openaiModelCatalog({ list: gateway.list, config })
+      expect(seen).toEqual(['GET /v1/models Bearer sk-secret'])
+    } finally { await new Promise(done => server.close(done)) }
+  })
+  it('网关不通:有别名给别名,没有就报固定的码;报错里抹掉 key', async () => {
+    const boom = vi.fn(async () => { throw new Error('invalid header: Bearer sk-secret') }) as unknown as typeof fetch
+    const gateway = makeOpenaiModels({ baseUrl: () => 'http://gw.invalid/v1', apiKey: () => 'sk-secret', fetchFn: boom })
+    expect((await gateway.list()).error).not.toContain('sk-secret')
+    expect((await openaiModelCatalog({ list: gateway.list, config })).models.map(m => m.id)).toEqual(['DeepSeek-V4'])
+    await expect(openaiModelCatalog({ list: gateway.list, config: () => ({}) })).rejects.toThrow(/^model_catalog_unavailable$/)
   })
 })

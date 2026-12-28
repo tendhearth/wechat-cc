@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ConnectionsResponse } from '@wechat-cc/protocol/desktop-api'
-import { makeUsageMonitor, parseClaudeUsage, parseCodexRateLimits, type UsageSnapshot } from '../../domain/subscription-usage'
 import { connectionsRoutes } from './routes-connections'
 import { minTierFor } from './route-tiers'
 import type { InternalApiDeps } from './types'
@@ -31,52 +30,34 @@ describe('GET /v1/connections', () => {
   })
 })
 
-describe('订阅额度字段', () => {
-  const snap = { generatedAt: 1, sources: [{ id: 'wechat_history', kind: 'wechat_history', name: '微信', state: 'ready', latestAt: null, syncedAt: null, detail: { dir: '/fixture' } }], computers: [], recent: [], outputs: [] } as const
-  const refresh = new URLSearchParams('usage=refresh')
-  const base = { connections: () => snap } as unknown as InternalApiDeps
+describe('订阅额度', () => {
+  const snap = { generatedAt: 1, sources: [], computers: [], recent: [], outputs: [] }
+  const reading = { id: '0123456789abcdef', provider: 'codex', label: null, active: true, readingAt: 1, stale: false, windows: [] }
+  const quota = { connection: vi.fn(() => ({ quotaAccounts: [{ ...reading, displayName: 'Codex' }] })), receive: vi.fn() }
+  const routes = connectionsRoutes({ connections: () => snap, subscriptionQuota: quota } as unknown as InternalApiDeps)
 
-  it('设备按打开请求刷新，后续状态读取只用缓存，输出不含账号信息', async () => {
-    const claude = vi.fn(async () => parseClaudeUsage({ five_hour: { utilization: 40 } }, 1, 'max'))
-    const monitor = makeUsageMonitor({ sources: { claude }, now: () => 1 })
-    const route = connectionsRoutes({ ...base, connectionUsage: monitor })['GET /v1/connections']!
-    const device = { tier: 'admin', origin: 'device' } as const
-    const ordinary = new URLSearchParams()
-    expect((await route(ordinary, undefined, device)).body).not.toHaveProperty('subscriptionUsage')
-    expect(claude).not.toHaveBeenCalled()
-    const opened = await route(refresh, undefined, device)
-    expect(opened).toEqual({ status: 200, body: { ...snap,
-      sources: [{ id: 'wechat_history', kind: 'wechat_history', name: '微信', state: 'ready', latestAt: null, syncedAt: null }],
-      subscriptionUsage: [{ providerId: 'claude', displayName: 'Claude Code', windows: [{ usedPercent: 40, resetsAt: null, durationMins: 300 }] }],
-    } })
-    expect(await route(ordinary, undefined, device)).toEqual(opened)
-    expect(claude).toHaveBeenCalledTimes(1)
-    for (const origin of ['link', 'session'] as const) {
-      expect((await route(refresh, undefined, { tier: 'admin', origin })).body).not.toHaveProperty('subscriptionUsage')
+  it('只给主人的桌面和手机;usage=refresh 照收,回的还是存好的那份', async () => {
+    const get = routes['GET /v1/connections']!
+    for (const origin of ['operator', 'device'] as const) {
+      const plain = await get(new URLSearchParams(), undefined, { tier: 'admin', origin })
+      expect(ConnectionsResponse.parse(plain.body).quotaAccounts).toHaveLength(1)
+      expect(await get(new URLSearchParams('usage=refresh'), undefined, { tier: 'admin', origin })).toEqual(plain)
     }
-    expect((await route(refresh, undefined, { tier: 'trusted', origin: 'device' })).body).not.toHaveProperty('subscriptionUsage')
-    expect(claude).toHaveBeenCalledTimes(1)
+    for (const caller of [{ tier: 'admin', origin: 'link' }, { tier: 'admin', origin: 'session' }, { tier: 'trusted', origin: 'device' }] as const) {
+      expect((await get(new URLSearchParams('usage=refresh'), undefined, caller)).body).toEqual(snap)
+    }
   })
 
-  it('一个来源响应慢，桌面先拿到另一个来源的额度，下一次状态读取捎回缓存', async () => {
-    vi.useFakeTimers()
-    try {
-      let finish!: (value: UsageSnapshot) => void
-      const monitor = makeUsageMonitor({ sources: {
-        claude: async () => parseClaudeUsage({ five_hour: { utilization: 40 } }, 1, null),
-        codex: () => new Promise(resolve => { finish = resolve }),
-      } })
-      const route = connectionsRoutes({ ...base, connectionUsage: monitor })['GET /v1/connections']!
-      const desktop = { tier: 'admin', origin: 'operator' } as const
-      const opened = route(refresh, undefined, desktop)
-      await vi.advanceTimersByTimeAsync(2_000)
-      expect(await opened).toMatchObject({ status: 200, body: { subscriptionUsage: [{ providerId: 'claude' }] } })
-      finish(parseCodexRateLimits({ rateLimits: { primary: { usedPercent: 80 } } }, 1))
-      await monitor.get('codex')
-      expect(await route(new URLSearchParams(), undefined, desktop)).toMatchObject({
-        status: 200, body: { subscriptionUsage: [{ providerId: 'claude' }, { providerId: 'codex' }] },
-      })
-    } finally { vi.useRealTimers() }
+  it('读数只收主人的另一台电脑;多带的字段在门口就丢掉', async () => {
+    const post = routes['POST /v1/quota/readings']!
+    for (const caller of [undefined, { tier: 'admin', origin: 'operator' }, { tier: 'admin', origin: 'device', sessionKey: 'device:d1' }, { tier: 'admin', origin: 'link' }] as const) {
+      expect((await post(new URLSearchParams(), { accounts: [reading] }, caller)).status).toBe(403)
+    }
+    expect(quota.receive).not.toHaveBeenCalled()
+    const hand = { tier: 'admin', origin: 'device', sessionKey: 'hand' } as const
+    expect((await post(new URLSearchParams(), { accounts: [{ ...reading, email: 'a@example.com' }] }, hand)).status).toBe(200)
+    expect(quota.receive).toHaveBeenCalledWith([reading])
+    expect((await post(new URLSearchParams(), { accounts: 'x' }, hand)).status).toBe(400)
   })
 })
 

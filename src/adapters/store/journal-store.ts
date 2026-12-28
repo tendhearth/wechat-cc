@@ -15,7 +15,7 @@ import { parseCatch } from '../../domain/hunt-catch'
 export type CatchStatus = 'new' | 'tried' | 'using' | 'dropped'
 /**
  * 'hunt' = 打猎带回的东西;'visit' = 串门带回的见闻(v37);
- * 'postcard' = 别人回心愿的明信片(spec 2026-09-04-wish-postcard);
+ * 'postcard' = 别人回心愿的明信片(心愿 2026-12-25 删了,不再写;老条目照样列得出来);
  * 'recollection' = CC 自己判断值得记、自己写的一段记述(spec
  * 2026-09-23-delegation-report-design.md「回忆」,不问主人就写,但能删)。
  */
@@ -57,11 +57,6 @@ export interface Journal {
    * 状态对见闻没意义(没有「试过没有」),但列上有,固定 'new'。
    */
   recordVisit(args: { chatId: string; text: string; peerLabel: string; nowIso?: string; imageSvg?: string | null }): string | null
-  /**
-   * 记一张明信片(kind='postcard'):别人的伙伴回了主人的心愿。一张一条,
-   * title = `${peerLabel} 回了你的心愿`;没有链接、没有状态档意义(固定 'new')。
-   */
-  recordPostcard(args: { chatId: string; text: string; peerLabel: string; nowIso?: string }): string | null
   /**
    * 记一段回忆(kind='recollection'):CC 自己判断这件事值得记、自己写的
    * 一段记述(见 matters/recollection.ts 的 maybeRecollect,判据是故事性
@@ -118,10 +113,6 @@ export function makeJournal(db: Db): Journal {
     `INSERT INTO journal(id, ts, chat_id, title, url, note, status, kind, image_svg)
      VALUES (?, ?, ?, ?, NULL, ?, 'new', 'visit', ?)`,
   )
-  const insPostcard = db.query<unknown, [string, string, string, string, string]>(
-    `INSERT INTO journal(id, ts, chat_id, title, url, note, status, kind, image_svg)
-     VALUES (?, ?, ?, ?, NULL, ?, 'new', 'postcard', NULL)`,
-  )
   const insRecollection = db.query<unknown, [string, string, string, string, string, string]>(
     `INSERT INTO journal(id, ts, chat_id, title, url, note, status, kind, image_svg, matter_id)
      VALUES (?, ?, ?, ?, NULL, ?, 'new', 'recollection', NULL, ?)`,
@@ -168,16 +159,6 @@ export function makeJournal(db: Db): Journal {
       if (body === '') return null
       const id = `${ts}:visit:${Math.random().toString(36).slice(2, 8)}`
       insVisit.run(id, ts, chatId, peerLabel, body, imageSvg ?? null)
-      prune.run(PRUNE_KEEP)
-      hinted()
-      return id
-    },
-    recordPostcard({ chatId, text, peerLabel, nowIso }) {
-      const ts = nowIso ?? new Date().toISOString()
-      const body = text.trim()
-      if (body === '') return null
-      const id = `${ts}:postcard:${Math.random().toString(36).slice(2, 8)}`
-      insPostcard.run(id, ts, chatId, `${peerLabel} 回了你的心愿`, body)
       prune.run(PRUNE_KEEP)
       hinted()
       return id

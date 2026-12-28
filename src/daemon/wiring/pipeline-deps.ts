@@ -1,7 +1,8 @@
 import { makeLabsSettings } from '../../adapters/store/labs-settings'
 import { makeProjectTopicResolver } from '../../features/terminal'
 import { makeRecapSettings } from '../../adapters/store/recap-settings'
-import { makeSessionRecaps, type SessionRecaps, makePlacesReader, makeRosterReader, placeKey, type RosterReaderDeps } from '../../features/roster'
+import { makeSessionRecaps, type SessionRecaps, makePlacesReader, makeRosterReader, placeKey, whereDiscussed, type RosterReaderDeps } from '../../features/roster'
+import { hostname } from 'node:os'
 import { makeFirstTerminalMessageReader } from '../../adapters/store/terminal-steps'
 import { makePlacesStore } from '../../adapters/store/places-store'
 import { makePlaceMerges } from '../../adapters/store/place-merges'
@@ -309,8 +310,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     loadAccess: () => loadAccess(),
     appendAllowFrom: (c) => { appendAllowFrom(c) },
     ...(boot.sendAssistantText ? { sendAssistantText: (c, t) => boot.sendAssistantText!(c, t) } : {}),
-    ...(boot.social ? { social: { wish: boot.social.wish, penpal: { startVisit: (c) => boot.social!.penpal.startVisit(c) }, intro: boot.social.intro } } : {}),
-    ...(boot.penpal ? { penpal: boot.penpal } : {}),
+    ...(boot.social ? { social: boot.social } : {}),
     ...(boot.pairing ? { pairing: boot.pairing } : {}),
     socialState: () => socialState(opts.subsystems?.(), loadAgentConfig(stateDir), !!boot.social),
     guestRequests,
@@ -547,7 +547,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     terminals:opts.rosterTerminals??(()=>[]),
     seen:makeMatterSeen(db,opts.proposals?.desktop),
     executorName:id=>boot.registry.namesOf(id).name,
-    ...(opts.workbench?{workbench:opts.workbench,relay:opts.workbench.rosterRelay}:{}),
+    ...(opts.workbench?{workbench:opts.workbench.rosterRead ?? opts.workbench}:{}),
   } : null
   const roster = rosterDeps ? makeRosterReader(rosterDeps) : null
   const desktop = opts.proposals?.desktop
@@ -579,6 +579,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
   // 话题 T2:每一轮按话题调记忆,只在主人自己的对话里(微信入站在 mw-recall,App 那一轮在 wire-converse)。
   const topicSeen=makeMatterSeen(db,opts.proposals?.desktop),topicExecutorName=(id:string)=>boot.registry.namesOf(id).name
   const topicRecall = makeTopicRecall({
+    where: (chatId, topic) => whereDiscussed(db, chatId, hostname(), topic),
     places: places ?? undefined,
     activity: chatId => projectActivities(db, chatId, topicSeen, undefined, opts.workbench?.projectActivity, topicExecutorName),
     onAdopt: (chatId, requestId, r, messageIds) => makeTopicBubbles(db).adopt(chatId, requestId, 'recall', r.topicIds.map(id => ({ id, entryIds: r.entryIds, messageIds }))),
@@ -675,7 +676,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     // 缓存读)/ config-surface(写),和面板同一条路。
     readConfig: () => {
       const c = loadAgentConfig(stateDir)
-      return { openaiBaseUrl: c.openaiBaseUrl, openaiModel: c.openaiModel, openaiAliases: c.openaiAliases, cheapEvalProvider: c.cheapEvalProvider, trusted_providers: c.trusted_providers }
+      return { openaiBaseUrl: c.openaiBaseUrl, openaiModel: c.openaiModel, openaiAliases: c.openaiAliases, cheapEvalProvider: c.cheapEvalProvider, trusted_providers: c.trusted_providers, disabled_providers: c.disabled_providers }
     },
     setOpenaiAlias: (alias, model) => {
       const c = loadAgentConfig(stateDir)
@@ -748,7 +749,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
 
   // 命令表(重构第二批步 2 / 3b,spec §1):入站只有一站「命令」查这张表。**顺序就是优先级**(ids 就是真实顺序):
   // 任务 …(工作台)→ 管理员 → (各命令声明的 /词:/cli /today /visit,由 registry 排在兜底之前)→ mode(认任何 /词的兜底)→ 上手(没见过的用户 / 起名阶段的每一句)
-  // → 权限 y/n → 文本命令(定时 / 日历 / 做过的事 / 经验 / 导入记忆 / 终端)→ 控制命令(串门 / 回信 / 配对 / 派 / 认识 / 访客)。
+  // → 权限 y/n → 文本命令(定时 / 日历 / 做过的事 / 经验 / 导入记忆 / 终端)→ 控制命令(串门 / 配对 / 访客)。
   // group 沿用老的 consumedBy 标签,trace、welcome、milestone、activity 不用改。
   // 管家「你说的是哪一件?回数字」开到什么时候(按对话):命令表据此把数字让给它。
   const butlerChoice = new Map<string, OpenChoice>()
@@ -767,7 +768,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
       handle: async (m) => consumePermissionAnswer(m) },
     // 文本命令里有早报拍板的「回 2」:管家的「哪一件?回数字」开着时,数字让给管家(整合者评审 #659)。
     ...yieldNumbersToOpenChoice(opts.commands ?? [], (c, text) => choiceTakes(text, butlerChoice.get(c), Date.now())),
-    // 控制命令一条一行(第三批 3d,command-router.ts 的 makeControlCommands):control.social-off → visit(认 /visit)→ letter → pair → wish → intro → guest
+    // 控制命令一条一行(第三批 3d,command-router.ts 的 makeControlCommands):control.social-off → visit(认 /visit)→ pair → guest
     ...controlCommands,
   ])
 
@@ -807,6 +808,14 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
       // 时它得还在;焦点指向的任务失败了也不能凭空消失(真机 2026-09-16:Codex 额度耗尽
       // 把任务打成 failed,焦点随之静默失效,后面两句掉进了普通聊天)。项目显示名用目录名。
       candidates: taskCandidates,
+      ...(places?.forConversation ? { topics: {
+        find: places.forConversation,
+        task: (id: string) => {
+          const task = opts.workbench?.rosterRead?.candidate(id)
+          return task ? { ...task, project: pathBasename(task.path) } : null
+        },
+        say: opts.cliActions?.say,
+      } } : {}),
       // 额度止损:这家耗尽就不再往它送,问"交给另一位继续?";「是」就在同一文件夹给另一位新开一件。
       quotaExhausted:(id:string)=>opts.workbench!.quotaExhausted(id),
       fallbackExecutor:(id:string)=>opts.workbench!.fallbackExecutor(id),
@@ -920,16 +929,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     },
     dispatch: {
       coordinator: {
-        // Async foraging spine — an operator "揭晓 <id>" reply triggers the
-        // reveal flow (their action IS their consent) instead of dispatching a
-        // normal agent turn. Try the echo side first; a null lookup means the
-        // id is a pledge (I answered THEIR wish), so fall back to revealPledge.
-        // Anything that isn't a reveal command falls through to a normal turn.
-        // T9 — when BOTH lookups come back null (typo / expired / already-
-        // connected id), the operator previously got silence; now a gentle
-        // one-line "not found" reply so a mistyped id doesn't look like the
-        // bot ignored them.
-        // 管理员控制命令(揭晓/回信/配对/派/访客许可)由 command-router 处理;
+        // 管理员控制命令(串门/配对/访客许可)由 command-router 处理;
         // 命中即止,否则落到正常 agent 分发。逻辑本体见 command-router.ts。
         dispatch: async (msg) => {
           // 桌宠「起飞了」的时刻(spec §5.1)。定义:一个「回合」= 从入站分发

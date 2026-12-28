@@ -306,9 +306,9 @@ describe('makeIlinkAdapter (composed)', () => {
       askUser: a.askUser, adminFor: () => 'chat-1', log: () => {},
       resolveMatterPlan: () => ({ target: { kind: 'managed' }, projectName: 'Plan fixture', projectPath: '/tmp/plan-fixture' }),
     })({ chatId: 'chat-1', tierProfile: TIER_PROFILES.admin, permissionMode: 'strict' } as SpawnContext)
-    const legs = Array.from({ length: 4 }, (_, i) => ({ executor: 'codex', brief: '资料'.repeat(clipped && i === 0 ? 200 : 110) + (i === 0 ? whitespace : '') + `第 ${i + 1} 棒末尾` }))
-    const input = { title: '离线计划', legs }
-    const description = JSON.stringify(input)
+    const brief = '资料'.repeat(clipped ? 200 : 180) + whitespace + '要求末尾'
+    const input = { title: '离线计划', legs: [{ executor: 'codex', brief }] }
+    const description = JSON.stringify(input).padEnd(900)
     expect(description.length).toBeGreaterThan(800)
     const result = approve({ tool: 'mcp__wechat__matter_plan', input, description }, new AbortController().signal)
     try {
@@ -316,7 +316,7 @@ describe('makeIlinkAdapter (composed)', () => {
       expect(await a.handlePermissionReply('y 01', 'chat-1', undefined, undefined, 'show-plan')).toBe(true)
       expect(a.listPendingPermissions()).toHaveLength(1)
       const shown = sent[1] ?? ''
-      for (const [i, leg] of legs.entries()) expect(shown.includes(leg.brief)).toBe(!incomplete || i !== 0)
+      expect(shown.includes(brief)).toBe(!incomplete)
       expect(shown.includes('看完回「y 01」就批。')).toBe(!incomplete)
       expect(shown.includes('内容在微信里看不全')).toBe(incomplete)
       expect(await a.handlePermissionReply('y 01', 'chat-1', undefined, undefined, 'decide-plan')).toBe(true)

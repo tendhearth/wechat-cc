@@ -24,6 +24,7 @@ const LOCAL_ONLY_ROUTES: ReadonlySet<string> = new Set([
   'POST /v1/cli/attach',
   'POST /v1/cli/detach',
   'POST /v1/hands/own',
+  'POST /v1/quota/readings',
 ])
 
 const HYBRID_FALLBACK_ROUTES: ReadonlySet<string> = new Set([
@@ -260,8 +261,11 @@ export function createHandProxy(deps: {
       seen.add(raw.session_id)
       const meta = deps.focusMetadata?.(raw.session_id)
       const localRow = localById.get(raw.session_id)
+      // 这台自己的会话,这边更新的以这边为准:刚接着说的那条,家里要过一会儿才听说它又开了
+      const newer = localRow && !localRow.origin_agent && Number(localRow.last_event_at) > Number(raw.last_event_at)
       merged.push({
         ...raw,
+        ...(newer ? localRow : {}),
         ...(meta ?? {}),
         ...(localRow?.can_focus !== undefined && !meta ? { can_focus: localRow.can_focus } : {}),
       })
@@ -424,6 +428,12 @@ export function createHandProxy(deps: {
           ...(ctx.method === 'POST' ? { body: ctx.body ?? {}, headers: { 'content-type': 'application/json' } } : {}),
         })
         if (!res.ok || res.status === 404) return ctx.callLocal()
+        // 家里说「在别的电脑上」:多半就是这台自己的会话。这台也不认识,才照家里说的回
+        const said = res.status === 409 ? parseJsonSafe(res.body) : null
+        if (isObj(said) && said.error === 'cli_session_remote') {
+          const local = await ctx.callLocal()
+          if (local.status !== 404) return local
+        }
         return toProxyResult(res)
       }
 

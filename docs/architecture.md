@@ -9,7 +9,7 @@ CC 是住在主人自己电脑上的一个 daemon。微信、桌面、手机 App
 ## 一张图
 
 ```text
- 微信(ilink)   桌面(Tauri)   手机 App(Expo)   浏览器 / PWA          另一台 CC(A2A / 笔友信箱)
+ 微信(ilink)   桌面(Tauri)   手机 App(Expo)   浏览器 / PWA          另一台 CC(A2A)
      │               │               │  └── 中继(apps/relay)──┐            │
      │               └──── internal API(packages/protocol 的路由表)◄──────┘            │
      ▼                                   │                                              │

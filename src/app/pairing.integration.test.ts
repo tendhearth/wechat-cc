@@ -46,23 +46,9 @@ function memRegistry() {
     setPaused: () => {}, update: (id: string) => m.get(id) } as any
 }
 
-// A tiny fake ChannelStore + genChannel — mirrors pairing.test.ts's
-// makeFakeChannelStore (Task 4's 配对即开信道). Kept minimal here since
-// these tests assert on the a2a registry, not the penpal channel.
-function makeFakeChannelStore(): PairingDeps['channelStore'] {
-  const rows: Array<{ id: string; peer_agent_id: string | null; status: 'pending' | 'open' }> = []
-  const toRow = (r: { id: string; peer_agent_id: string | null; status: 'pending' | 'open' }) => ({ ...r, seek_id: r.id, my_privkey: '', my_pubkey: '', my_channel_id: '', peer_pubkey: null, peer_channel_id: null, peer_mailbox: null, degree: 1, relay_via: null, created_at: '' })
-  return {
-    get: (id) => { const r = rows.find(x => x.id === id); return r ? toRow(r) as never : null },
-    create: (c) => { rows.push({ id: c.id, peer_agent_id: c.peerAgentId ?? null, status: 'pending' }) },
-    setPeerHandle: () => {},
-    setStatus: (id, s) => { const r = rows.find(x => x.id === id); if (r) r.status = s },
-    list: () => rows.map(toRow) as never,
-  }
-}
 function makeGenChannel(): PairingDeps['genChannel'] {
   let n = 0
-  return () => { n++; return { channelId: `ichan-${n}`, pubkey: `IPUB${n}`, privkey: `IPRIV${n}` } }
+  return () => { n++; return { channelId: `ichan-${n}`, pubkey: `IPUB${n}` } }
 }
 
 function makeScheduler() {
@@ -83,14 +69,14 @@ describe('pairing integration (two engines, one in-process relay)', () => {
       selfId: () => 'cc-aaaa1111', name: () => 'Alice', now: () => NOW,
       mintKey: () => 'A-inbound-key-0000000000', genCode: () => '246810', genNonce: () => 'nA',
       notify: () => {}, schedule: sched.schedule,
-      channelStore: makeFakeChannelStore(), genChannel: makeGenChannel(),
+      genChannel: makeGenChannel(),
     })
     const B = makePairing({
       client, crypto: pairingCrypto, registry: regB, self: { mailbox_addr: 'B_MB', mailbox_enc_pub: 'B_EP', relays },
       selfId: () => 'cc-bbbb2222', name: () => 'Bob', now: () => NOW,
       mintKey: () => 'B-inbound-key-0000000000', genCode: () => 'unused', genNonce: () => 'nB',
       notify: () => {}, schedule: () => ({ cancel() {} }),
-      channelStore: makeFakeChannelStore(), genChannel: makeGenChannel(),
+      genChannel: makeGenChannel(),
     })
 
     const startRes = await A.start()
@@ -130,7 +116,7 @@ describe('pairing integration (two engines, one in-process relay)', () => {
       selfId: () => 'cc-aaaa1111', name: () => 'Alice', now: () => NOW,
       mintKey: () => 'A-inbound-key-0000000000', genCode: () => '135791', genNonce: () => 'nA',
       notify: () => {}, schedule: sched.schedule,
-      channelStore: makeFakeChannelStore(), genChannel: makeGenChannel(),
+      genChannel: makeGenChannel(),
     })
     const startRes = await A.start()
     expect(startRes.ok).toBe(true)
@@ -189,14 +175,14 @@ describe('pairing integration (two engines, one in-process relay)', () => {
       selfId: () => selfIdB, name: () => 'Bob', now: () => NOW,
       mintKey: () => 'B-inbound-key-0000000000', genCode: () => 'x', genNonce: () => 'nB',
       notify: () => {}, schedule: () => ({ cancel() {} }),
-      channelStore: makeFakeChannelStore(), genChannel: makeGenChannel(),
+      genChannel: makeGenChannel(),
     })
     const initiator = (id: string, code: string) => makePairing({
       client, crypto: pairingCrypto, registry: memRegistry(), self: { mailbox_addr: `${id}_MB`, mailbox_enc_pub: 'EP', relays },
       selfId: () => id, name: () => id, now: () => NOW,
       mintKey: () => `${id}-key-000000000000`, genCode: () => code, genNonce: () => `n-${id}`,
       notify: () => {}, schedule: () => ({ cancel() {} }),
-      channelStore: makeFakeChannelStore(), genChannel: makeGenChannel(),
+      genChannel: makeGenChannel(),
     })
 
     const p1 = initiator('cc-aaaa1111', '135790')

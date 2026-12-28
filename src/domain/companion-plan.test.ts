@@ -13,8 +13,7 @@ const ctx = (over: Partial<PlanContext> = {}): PlanContext => ({
   nowLocal: '2026-05-13 10:00 周三', ownerLastInboundMinutesAgo: 600,
   today: { lastHuntHoursAgo: null, lastVisitHoursAgo: null, lastInitiativeHoursAgo: null },
   candidates: [{ action: 'hunt' }, { action: 'visit' }], rejected: [{ action: 'gap', reason: 'gap_inbound_recent' }],
-  journal: { unread: 2, latest: [{ kind: 'postcard', title: '我朋友周末常去', ts: NOW }] },
-  social: { openWishes: 1, pendingOffers: 0, provenChannels: [{ id: 'pair:abc', label: '第 1 度的朋友' }] },
+  journal: { unread: 2, latest: [{ kind: 'visit', title: '去阿柚家坐了会儿', ts: NOW }] },
   observations: [{ tone: 'warm', body: '主人最近在忙搬家' }], personaExcerpt: '话不多,爱观察',
   earlierToday: [{ at: '2026-05-13T00:30:00.000Z', decision: 'none', why: '太早了' }],
   ...over,
@@ -48,9 +47,9 @@ describe('computeCandidates', () => {
 })
 
 describe('buildPlanPrompt', () => {
-  it('含候选、被拒理由、今天之前的判断、包袱与社交计数,且要求严格 JSON', () => {
+  it('含候选、被拒理由、今天之前的判断、包袱,且要求严格 JSON', () => {
     const p = buildPlanPrompt(ctx())
-    for (const s of ['"hunt"', '"visit"', 'gap_inbound_recent', '太早了', '"unread":2', '"openWishes":1', 'pair:abc', '只输出 JSON', '"none"']) expect(p).toContain(s)
+    for (const s of ['"hunt"', '"visit"', 'gap_inbound_recent', '太早了', '"unread":2', '只输出 JSON', '"none"']) expect(p).toContain(s)
   })
   it('observations / persona / 标题按上限截断', () => {
     const obs = 'o'.repeat(500)
@@ -64,8 +63,8 @@ describe('buildPlanPrompt', () => {
     expect(p).toContain('t'.repeat(PLAN_TITLE_CHARS))
     expect(p.match(/t{41,}/)).toBeNull()
   })
-  it('social / journal 为 null 时写「没接线」,不抛', () => {
-    const p = buildPlanPrompt(ctx({ social: null, journal: null }))
+  it('journal 为 null 时写「没接线」,不抛', () => {
+    const p = buildPlanPrompt(ctx({ journal: null }))
     expect(p).toContain('没接线')
   })
 })

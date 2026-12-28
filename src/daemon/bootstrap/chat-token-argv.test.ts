@@ -66,8 +66,8 @@ it('social tools report module_off when the parallel health probe says social is
   const options = await fixture.sdkOptionsForProject('p', '/offline', TIER_PROFILES.admin, 'owner', ownerSpawn.mcpEnv)
   const client = await connect(options.mcpServers!.wechat as McpSdkServerConfigWithInstance)
   try {
-    expect((await client.listTools()).tools.map(t => t.name)).toContain('wish_list')
-    const result = await client.callTool({ name: 'wish_list', arguments: {} })
+    expect((await client.listTools()).tools.map(t => t.name)).toContain('relationships')
+    const result = await client.callTool({ name: 'relationships', arguments: {} })
     expect(result.content).toEqual([{ type: 'text', text: JSON.stringify({ error: 'internal-api 503: {"error":"module_off","module":"social"}' }) }])
     expect(paths).toEqual(['/v1/health'])
   } finally { await client.close(); options.abortController?.abort(); fixture.cleanup() }
@@ -79,7 +79,7 @@ it('parallel social probing distinguishes a broken module from a disabled one an
   const options = await fixture.sdkOptionsForProject('p', '/offline', TIER_PROFILES.admin, 'owner', ownerSpawn.mcpEnv)
   const client = await connect(options.mcpServers!.wechat as McpSdkServerConfigWithInstance)
   try {
-    const result = await client.callTool({ name: 'wish_list', arguments: {} })
+    const result = await client.callTool({ name: 'relationships', arguments: {} })
     expect(result.content).toEqual([{ type: 'text', text: JSON.stringify({ error: 'internal-api 503: {"error":"module_degraded","module":"social","detail":"no cheap model"}' }) }])
   } finally { await client.close(); options.abortController?.abort(); fixture.cleanup() }
 })

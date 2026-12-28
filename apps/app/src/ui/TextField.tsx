@@ -14,6 +14,7 @@ export const TextField = forwardRef<TextInput, Omit<TextInputProps, 'role'> & { 
   const f = phoneFont(role, { content })
   const contract = componentAppearance.textField
   const shape = variant === 'plain' ? null : contract[variant]
+  // 有边框的几种,聚焦看边框变色;浏览器自己那圈蓝框(共用画面跑在桌面里时)不要
   const appearance = shape ? {
     borderRadius: shape.radius, borderWidth: shape.borderWidth,
     borderBottomWidth: variant === 'comment' ? contract.comment.borderBottomWidth : shape.borderWidth,
@@ -24,5 +25,5 @@ export const TextField = forwardRef<TextInput, Omit<TextInputProps, 'role'> & { 
   } : {}
   return <TextInput ref={ref} placeholderTextColor={c.inkSoft} {...rest}
     onFocus={event => { setFocused(true); onFocus?.(event) }} onBlur={event => { setFocused(false); onBlur?.(event) }}
-    style={[{ ...f, fontFamily: f.fontFamily === 'mono' ? monoFamily : f.fontFamily, color: c.ink }, appearance, style]} />
+    style={[{ ...f, fontFamily: f.fontFamily === 'mono' ? monoFamily : f.fontFamily, color: c.ink }, appearance, shape ? { outlineWidth: 0 } : null, style]} />
 })

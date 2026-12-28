@@ -1816,3 +1816,35 @@ it('v129 preserves existing goal rounds without giving them a pending request or
     ])
   } finally { db.close() }
 })
+
+describe('migration v137 — 找回登记被清掉的终端会话', () => {
+  const lost = () => {
+    const db = migratedTo(136)
+    let cursor = 0
+    const matter = (id: string, session: string, path: string, turns: Array<{ executor: string; policy: object }>) => {
+      db.query("INSERT INTO matters(id,kind,initiator,title,project_path,state,created_at,updated_at,origin_surface) VALUES(?,'terminal','owner',?,?,'done',1,9,'cli')").run(id, id, path)
+      db.query("INSERT INTO matter_bindings(matter_id,surface,surface_key,last_seen_at) VALUES(?,'cli',?,9)").run(id, session)
+      turns.forEach((t, i) => db.query("INSERT INTO matter_turns(id,matter_id,seq,run_id,executor,status,policy_json,started_at,cursor) VALUES(?,?,?,?,?,'completed',?,1,?)").run(`${id}-${i}`, id, i + 1, `${id}-${i}`, t.executor, JSON.stringify(t.policy), ++cursor))
+    }
+    return { db, matter }
+  }
+  const rows = (db: Db) => db.query('SELECT session_id,source,cwd,machine,origin_agent,last_event_at,created_at FROM cli_sessions ORDER BY session_id').all()
+
+  it('照那件事记着的补回来:本机的、主人另一台电脑的;说不清的不补;已经有的不动', () => {
+    const { db, matter } = lost()
+    matter('m1', 's1', '/p', [{ executor: 'claude', policy: { cwd: '/old' } }, { executor: 'codex', policy: { cwd: '/p/sub', machine: 'mac' } }])
+    matter('m2', 's2', '/.cc-computers/at/x', [{ executor: 'claude', policy: { machine: '笔记本', originAgent: 'hand' } }])
+    db.query("INSERT INTO followed_matters(matter_id,hand_id,computer) VALUES('m2','hand','笔记本')").run()
+    matter('m3', 's3', '/p', [])
+    matter('m4', 's4', '/p', [{ executor: 'claude', policy: {} }])
+    db.query("INSERT INTO cli_sessions(session_id,source,cwd,last_event_at,created_at) VALUES('s4','codex','/kept',5,5)").run()
+    matter('m5', 's5', '/p', [{ executor: 'claude', policy: {} }])
+    db.query("INSERT INTO matter_bindings(matter_id,surface,surface_key,last_seen_at) VALUES('m5','cli','s6',9)").run()
+    runMigrations(db, migrations)
+    expect(rows(db)).toEqual([
+      { session_id: 's1', source: 'codex', cwd: '/p/sub', machine: 'mac', origin_agent: null, last_event_at: 9, created_at: 1 },
+      { session_id: 's2', source: 'claude', cwd: '/.cc-computers/at/x', machine: '笔记本', origin_agent: 'hand', last_event_at: 9, created_at: 1 },
+      { session_id: 's4', source: 'codex', cwd: '/kept', machine: null, origin_agent: null, last_event_at: 5, created_at: 5 },
+    ])
+  })
+})

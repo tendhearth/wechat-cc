@@ -303,6 +303,48 @@ describe('owner.md 主人原话(记忆编辑设计稿 2026-10-23 §1)', () => {
   })
 })
 
+// 2026-12 真机:65 条没期限的承诺占满 3000 字,近况被挤到 0 条,两周里 9 晚因为超长整晚作废。
+describe('记忆写满了', () => {
+  const full = () => {
+    const log = Array.from({ length: 60 }, (_, i) => ({ kind: 'add', id: (0xc000 + i).toString(16), section: '承诺', text: 'x' }))
+    writeFileSync(join(root, MEMORY_LOG_FILE), JSON.stringify({ at: '2026-07-01T04:00:00.000Z', ops: log }) + '\n')
+    writeFileSync(join(root, 'memory.md'), '## 承诺\n' + log.map((o, i) => `- ${`第${i}件旧事`.padEnd(48, '。')} <!-- m:${o.id} · 2026-09-24 -->`).join('\n') + '\n')
+  }
+  const overflow = { add: [{ section: '近况', text: '在准备搬家,'.repeat(25) }], update: [], confirm: [], remove: [] }
+  const merged = { ...overflow, remove: Array.from({ length: 5 }, (_, i) => ({ id: (0xc000 + i).toString(16), reason: '很久没再提' })) }
+
+  it('tells the model how full it is and which commitments are old; an over-long answer is sent back once and the revised one is written', async () => {
+    full()
+    const answers = [overflow, merged]
+    const d = deps({ cheapEval: () => async (p: string) => { calls.push(p); return JSON.stringify(answers[calls.length - 1]) } })
+    expect((await runMemoryNightly(d, { force: true })).status).toBe('written')
+    expect(calls).toHaveLength(2)
+    expect(calls[0]).toContain('正文现在 2880 字,上限 3000 字')
+    expect(calls[0]).toContain('只剩 120 字')
+    expect(calls[0]).toContain('- 2026-07-01:c000、c001')
+    expect(calls[1]).toContain('照这个答案改完是 3030 字')
+    const doc = parseMemoryDoc(readFileSync(join(root, 'memory.md'), 'utf8'))
+    expect(doc.sections['承诺']).toHaveLength(55)
+    expect(doc.sections['近况']).toHaveLength(1)
+  })
+  it('still too long after the revision ⇒ writes what fits, keeps the rest in memory-expired.md, deletes no commitment', async () => {
+    full()
+    reply = JSON.stringify({ ...overflow, add: [{ section: '近况', text: '在搬家' }, ...overflow.add] })
+    expect((await runMemoryNightly(deps(), { force: true })).status).toBe('written')
+    expect(calls).toHaveLength(2)
+    const doc = parseMemoryDoc(readFileSync(join(root, 'memory.md'), 'utf8'))
+    expect(doc.sections['承诺']).toHaveLength(60)
+    expect(doc.sections['近况'].map(e => e.text)).toEqual(['在搬家'])
+    expect(readFileSync(join(stateDir, 'memory-archive', OWNER, 'memory-expired.md'), 'utf8')).toContain('(memory_full)')
+  })
+  it('with plenty of room the model is told the size only, and is called once', async () => {
+    await runMemoryNightly(deps(), { force: true })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toContain('上限 3000 字')
+    expect(calls[0]).not.toContain('快满了')
+  })
+})
+
 describe('buildNightlyPrompt granularity rules', () => {
   it('asks for one fact per entry, commitments in 承诺, and splitting via update + add', () => {
     const p = buildNightlyPrompt({ today: '2026-09-26', current: '', material: '' })

@@ -11,7 +11,6 @@
  * 返回形状桌面还没用上(`desktop-api.ts` 的 `RESPONSE_SCHEMAS` 键是 string,推不出来),`makeDesktopApi` 先回 unknown。
  * 桌面加一条调用 = 在这里加一行,跑 `bun run gen:routes`。
  */
-import type { StandingGoalDefinition, StandingGoalAction } from './standing-goals'
 import type { LabsRequestT, PlaceMapPinRequestT } from './places'
 import type { CliActivityQuery } from './api'
 import type { NotebookPageQueryT, NotebookPaperT } from './notebook'
@@ -33,13 +32,6 @@ export const DESKTOP_CALLS = {
   model: {
     get: call('GET /v1/model', { query: t<{ catalog?: '1'; scope?: 'owner'; status?: '1'; provider?: string }>() }),
     set: call('POST /v1/model', { query: t<{ settings: '1' }>(), body: t<{ provider: string; model: string | null; scope?: 'conversation' | 'owner-provider' | 'provider'; chatId?: string }>() }),
-  },
-  standingGoals: {
-    list: call('GET /v1/standing-goals', {query:t<{cursor?:number; projectId?:string; state?:string}>()}),
-    read: call('GET /v1/standing-goal', {query:t<{id:number;requestId?:string}|{matterId:string}>()}),
-    create: call('POST /v1/standing-goal/create', {body:t<{requestId:string; original:string; definition:StandingGoalDefinition; projectId:string}>()}),
-    update: call('POST /v1/standing-goal/update', {body:t<{id:number; expectedVersion:number; requestId:string; patch:Partial<StandingGoalDefinition>}>()}),
-    control: call('POST /v1/standing-goal/control', {body:t<{id:number; expectedVersion:number; requestId:string; action:StandingGoalAction; roundRequestId?:string; writerExited?:boolean; fingerprint?:string}>()}),
   },
   roster: { get: call('GET /v1/roster') },
   account: {
@@ -139,6 +131,7 @@ export const DESKTOP_CALLS = {
     detach:call('POST /v1/cli/detach',{body:t<{participationId:string}>()}),
     stop:call('POST /v1/cli/session-stop',{body:t<{session_id:string;run_id:string;confirmed:true}>()}),
     activity:call('GET /v1/cli/activity',{query:t<CliActivityQuery>()}),
+    return:call('GET /v1/cli/return',{query:t<{session_id:string}>()}),
     sessionSay:call('POST /v1/cli/session-say',body()),
     decide:call('POST /v1/cli/decide',body()),
     hooksInstall: call('POST /v1/cli/hooks/install', body()),
@@ -195,10 +188,14 @@ export const DESKTOP_CALLS = {
     seen: call('POST /v1/matter/seen', { body: t<{ id: string; surface?: 'desktop' }>() }),
     ownerChatFile: call('GET /v1/matter/owner-chat/file', { query: t<{ id:string; i:number; offset:number; sha256?:string; size?:number }>() }),
     ownerChat: call('GET /v1/matter/owner-chat'),
+    ownerChatModel: call('GET /v1/matter/owner-chat/model'),
+    setOwnerChatModel: call('POST /v1/matter/owner-chat/model', { body: t<{ provider: string; model: string | null }>() }),
     ownerChatSearch: call('GET /v1/matter/owner-chat/search', { query: t<{ q: string; limit: number }>() }),
   },
   memory: {
     edit: call('POST /v1/memory/edit', body()),
+    curated: call('GET /v1/memory/curated'),
+    correct: call('POST /v1/memory/correct', body()),
     retractions: call('GET /v1/memory/retractions'),
     restore: call('POST /v1/memory/retractions/restore', body()),
     file: call('GET /v1/memory/file', { query: t<{ user_id: string; path: string }>() }),
@@ -209,6 +206,8 @@ export const DESKTOP_CALLS = {
     projects: call('GET /v1/memory/projects'),
     view: call('POST /v1/memory/view', body()),
     portrait: call('GET /v1/memory/portrait'),
+    portraitView: call('GET /v1/memory/portrait/view'),
+    portraitUpdate: call('POST /v1/memory/portrait/update'),
     portraitGenerate: call('POST /v1/memory/portrait/generate', body()),
     profileGenerate: call('POST /v1/memory/profile/generate', body()),
     source: call('GET /v1/memory/source', { query: t<URLSearchParams>() }),
@@ -224,13 +223,6 @@ export const DESKTOP_CALLS = {
   pair: {
     accept: call('POST /v1/pair/accept', body()),
     start: call('POST /v1/pair/start'),
-  },
-  penpal: {
-    channels: call('GET /v1/penpal/channels'),
-    letters: call('GET /v1/penpal/letters', { query: t<{ channel_id: string }>() }),
-    send: call('POST /v1/penpal/letters', body()),
-    read: call('POST /v1/penpal/letters/read', body()),
-    resend: call('POST /v1/penpal/letters/resend', body()),
   },
   phone: {
     devices: call('GET /v1/phone/devices'),
@@ -254,16 +246,8 @@ export const DESKTOP_CALLS = {
     enable: call('POST /v1/social/enable', body()),
     inbound: call('GET /v1/social/inbound'),
     setInbound: call('POST /v1/social/inbound', body()),
-    introAccept: call('POST /v1/social/intro/accept', body()),
-    introDecline: call('POST /v1/social/intro/decline', body()),
-    introOffers: call('GET /v1/social/intro/offers'),
-    introRequest: call('POST /v1/social/intro/request', body()),
     relationships: call('GET /v1/social/relationships'),
     visit: call('POST /v1/social/visit', body()),
-    wish: call('POST /v1/social/wish', body()),
-    wishCancel: call('POST /v1/social/wish/cancel', body()),
-    wishSend: call('POST /v1/social/wish/send', body()),
-    wishes: call('GET /v1/social/wishes'),
   },
   // 桌宠订的 presence 主题(S5):since=<cursor>&wait_ms= 长轮询,和一起做详情同一种传输。
   // 小岛订的终端会话主题(2026-12-14):同一种传输,行是终端会话登记处桌面口径的那一份。
@@ -271,7 +255,7 @@ export const DESKTOP_CALLS = {
     presence: call('GET /v1/subscribe/presence', { query: t<{ since?: number; wait_ms?: number }>() }),
     terminal: call('GET /v1/subscribe/terminal', { query: t<{ since?: number; wait_ms?: number }>() }),
   },
-  // 一件事上的动作(停下、批准、回答、成果、交给另一位、工作区、撤掉 / 回到某一轮、改动与审阅、交办与回执)P3e-3 起调 /v1/matter/*
+  // 一件事上的动作(停下、批准、回答、成果、交给另一位、工作区、改动与审阅、交办与回执)P3e-3 起调 /v1/matter/*
   // (同一个处理器;旧的 /v1/workbench/* 是 daemon 那边的别名,给还装着上一版的 .app)。方法名不变,桌面代码不用改。
   workbench: {
     list: call('GET /v1/workbench', { query: t<URLSearchParams | { limit: number }>() }),
@@ -301,15 +285,10 @@ export const DESKTOP_CALLS = {
     project: call('POST /v1/workbench/project', body()),
     quotaHandoff: call('POST /v1/matter/handoff', body()),
     review: call('GET /v1/matter/changes', { query: t<{ id: string }>() }),
-    reviewComment: call('POST /v1/matter/review-comment', body()),
-    reviewCommentsSend: call('POST /v1/matter/review-comments-send', body()),
     reviewHunk: call('POST /v1/workbench/review-hunk', body()),
     reviewMark: call('POST /v1/matter/review-mark', body()),
     reviewReturn: call('POST /v1/matter/review-return', body()),
     reviewRevert: call('POST /v1/workbench/review-revert', body()),
-    rewind: call('POST /v1/matter/rewind', body()),
-    rewindPreview: call('GET /v1/matter/rewind', { query: t<{ id: string; artifactId: string; to: string }>() }),
-    rewindResolve: call('POST /v1/workbench/rewind-resolve', body()),
     scriptApprove: call('POST /v1/workbench/script-approve', body()),
     session: call('GET /v1/workbench/session', { query: t<URLSearchParams>() }),
     sessions: call('GET /v1/workbench/sessions', { query: t<URLSearchParams>() }),

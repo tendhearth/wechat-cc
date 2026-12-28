@@ -54,6 +54,20 @@ describe('ProviderRegistry', () => {
     expect(r.has('gemini-experimental')).toBe(true)
   })
 
+  it('停用的那家:注册被略过,后台评估直接落到下一家', async () => {
+    const lines: string[] = [], asked: string[] = []
+    const r = createProviderRegistry({ disabled: new Set(['claude']), log: l => lines.push(l) })
+    const fake = (id: string) => ({ spawn: async () => { throw new Error('unused') }, cheapEval: async () => { asked.push(id); return id } }) as never
+    const seen: string[] = []
+    r.onRegister(id => seen.push(id))
+    r.register('claude', fake('claude'), { canResume: () => false })
+    r.register('codex', fake('codex'), { canResume: () => false })
+    expect([r.has('claude'), r.list(), seen]).toEqual([false, ['codex'], ['codex']])
+    expect(await r.getCheapEval()!('hi')).toBe('codex')
+    expect(asked).toEqual(['codex'])
+    expect(lines.join()).toContain('claude: 这台停用了')
+  })
+
   describe('getCheapEval — provider-agnostic resolution (PR F)', () => {
     const stubWithCheap = (label: string): AgentProvider => ({
       spawn: async () => makeFakeSession({

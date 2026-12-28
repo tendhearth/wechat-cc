@@ -106,7 +106,6 @@ describe('pipeline-deps delegateToHand selfId (T2/T6 identity-split fix)', () =>
       agentConfig: { bot_name: null } as unknown as Bootstrap['agentConfig'],
       sendAssistantText: vi.fn(),
       social: undefined,
-      penpal: undefined,
       // The field under test: bootstrap/index.ts resolves this ONCE
       // (resolveSelfAgentId) and it's what delegateToHand must now read,
       // instead of process.env.WECHAT_A2A_SELF_ID.

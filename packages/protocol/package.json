@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./routes": "./src/routes.ts",
+    "./status-table": "./src/status-table.ts",
     "./desktop-api": "./src/desktop-api.ts"
   },
   "dependencies": {

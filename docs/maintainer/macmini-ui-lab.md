@@ -11,7 +11,7 @@
 | 机器名 + 账号 | `xgz’s Mac Mini` + `/Users/xgz` | `Homebot’s Mac mini` + `/Users/homebot` |
 | 谁在用 | 有人天天在用 | 没人用的专用账号 |
 | 能不能开真实窗口 | **不能** | 能 |
-| 不开窗口的道：`status` `browser` `unit` `production-build` `app-status` `app-prepare` `app-build` `app-maestro` | 跑，不点名机器时默认来这台 | 点名才来 |
+| 不开窗口的道：`status` `browser` `unit` `app-status` `app-prepare` `app-build` `app-maestro` | 跑，不点名机器时默认来这台 | 点名才来 |
 | 开窗口的道：`embedded` `embedded-build` `embedded-desk` `embedded-desk-build` `native-smoke` `capture` `doctor` | **拒绝** | 跑，不点名机器时默认来这台 |
 | lab 在哪 | `/Users/xgz/ci/cc-ui-lab` | `/Users/homebot/ci/cc-ui-lab`（实际在外置盘 `/Volumes/Build`） |
 
@@ -107,15 +107,15 @@ Host homebot homebot-mac-mini
 | `app-tools/ruby`、`app-tools/libyaml` | Ruby 3.3.6、libyaml 0.2.5，源码编译，各自核对过 sha256。系统自带的 Ruby 2.6 装不了现在的 CocoaPods（依赖要 ≥ 3.3）。OpenSSL 用的是那台机器 brew 里已有的 `openssl@3` |
 | `app-tools/gems` | CocoaPods 1.16.2 |
 
-还没装的：Rust（`unit` 的原生单测和 `production-build` 要用，登记的位置是 `rust/toolchains/stable-aarch64-apple-darwin`）和 `production-build` 要的 `public-inputs/sd-cli`。这两条道在这台上还没跑过。
+还没装的：Rust（`unit` 的原生单测要用，登记的位置是 `rust/toolchains/stable-aarch64-apple-darwin`）。这条道在这台上还没跑过。
 
-Rust 是有意没装的（2026-12-13 定）：`unit` 道里的原生单测跑的是 lab 的底座源码，不是当前提交（见下面「homes 那台当测试机时的环境」里讲各条道的那一段），装了也验不到你的改动。当前提交的 Rust 单测 2026-12-13 起由 CI 的 `desktop · rust tests` 跑（见 [ci-and-flakes.md](ci-and-flakes.md)）。等哪天要在这台上跑 `production-build` 再装。
+Rust 是有意没装的（2026-12-13 定）：`unit` 道里的原生单测跑的是 lab 的底座源码，不是当前提交（见下面「homes 那台当测试机时的环境」里讲各条道的那一段），装了也验不到你的改动。当前提交的 Rust 单测 2026-12-13 起由 CI 的 `desktop · rust tests` 跑（见 [ci-and-flakes.md](ci-and-flakes.md)）。
 
-**依赖变了要重新预热，这一步现在还得人来做。** 快照接收和测试都是断网的：`bun.lock` 里出现缓存没有的包，或者 Playwright 升级后要换浏览器版本，`macmini-browser-snapshot.mjs` 或 `browser` 会失败。预热的做法是在测试机的 lab 里取一份目标提交，联网跑一次 `bun install --frozen-lockfile --ignore-scripts`（`BUN_INSTALL_CACHE_DIR` 指到 `bun-cache`）和 `playwright install --only-shell chromium`（`PLAYWRIGHT_BROWSERS_PATH` 指到 `cache/browser`）。homebot 那台同理（它的依赖缓存还停在 11 月 13 日）。App 道已经有 `app-prepare` 做这件事；桌面浏览器道缺一个对应的登记入口，是欠的账。
+**依赖变了要重新预热，这一步现在还得人来做。** 快照接收和测试都是断网的：`bun.lock` 里出现缓存没有的包，或者 Playwright 升级后要换浏览器版本，`macmini-browser-snapshot.mjs` 或 `browser` 会失败。预热的做法是在测试机的 lab 里取一份目标提交，联网跑一次 `bun install --frozen-lockfile --ignore-scripts`（`BUN_INSTALL_CACHE_DIR` 指到 `bun-cache`）和 `playwright install --only-shell chromium`（`PLAYWRIGHT_BROWSERS_PATH` 指到 `cache/browser`）。两台测试机的 `BUN_INSTALL_CACHE_DIR` 都指向 `~/ci/cc-ui-lab/bun-cache`，预热时同样要拿家族锁并把临时 `HOME` 放在 lab 内。App 道已经有 `app-prepare` 做这件事；桌面浏览器道缺一个对应的登记入口，是欠的账。
 
 ### 查看和取消长任务
 
-`browser`、`unit`、`production-build`、`app-prepare`、`app-build`、`app-maestro` 和 `embedded` 系列的 `-build` 构建都脱离 SSH 运行。真实窗口验收本身仍沿用原路径。以下命令默认查 xgz，任务在 homebot 上时要在末尾加 `homebot`。
+`browser`、`unit`、`app-prepare`、`app-build`、`app-maestro` 和 `embedded` 系列的 `-build` 构建都脱离 SSH 运行。真实窗口验收本身仍沿用原路径。以下命令默认查 xgz，任务在 homebot 上时要在末尾加 `homebot`。
 
 ```bash
 node apps/desktop/scripts/macmini-ui.mjs jobs [xgz|homebot]
@@ -178,6 +178,8 @@ App 全套一共发起了七次才跑完，前六次每次撞出一个问题，�
 | 新运行器：接着跑 `compose`、`goals-edit` | 都过，每条前面各有一步 `keychain-reset-*` |
 | 新运行器跑全套（经脱离连接的任务，45 分钟） | **37 条全过**，37 步钥匙串重置，没有触发失败后的重启；结束后锁放了，自有设备关机，没有残留进程。全套上一次全过是 2026-11-06 在 homes 上（那时 16 条） |
 
+（`goals-*` 四条流程随功能在 2026-12-25 删掉了。）
+
 留意两点。**流程只在英文界面下验证过**：自有设备的系统语言是英文，钥匙串清掉以后 App 跟随系统；流程里写的中文备选（`(这一轮做完了|Done for this round)` 这类）没有被跑到过，`compose` 和 `goals-edit` 在中文界面下现在过不了。每个 App 快照有自己的设备集和设备，换快照天然是干净的；串味只发生在同一个快照的流程之间和多次运行之间。
 
 homes 上最后一次跑全套是 2026-11-06（那时只有 16 条流程，全过），之后 App 和流程都改了很多，没有人再跑过全套；CI 不跑这些流程。
@@ -186,7 +188,7 @@ homebot 这次做了的：装上启动器；修好 `status`（它的源码底座
 
 **2026-12-13 在 homebot 上跑通了**（dev `9aae7a411`）：`embedded-desk-build` 离线编译 1 分 36 秒出包，`embedded-desk` 开真实窗口验收通过。为此补了三样东西，换提交、换依赖时照这个来：
 
-- **依赖缓存**：`~/.bun/install/cache` 联网预热到 dev `9aae7a411`（1732 个包，2.7 GB）。那台 lab 里的 bun 是 1.3.12，CI 是 1.3.14，目前没出过差异。
+- **依赖缓存**：当时用 `~/.bun/install/cache` 联网预热到 dev `9aae7a411`（1732 个包，2.7 GB）。2026-12-27 起，快照和预热只用 `~/ci/cc-ui-lab/bun-cache`。那台 lab 里的 bun 是 1.3.12，CI 是 1.3.14，目前没出过差异。
 - **Cargo 缓存**：`cc-pet-feel-20261101/cargo-cache`（606 个 crate，1.0 GB）。那台连不上 crates.io 的索引（`index.crates.io` 超时），所以在这个 Cargo home 里放了 `config.toml`，把 crates.io 换成 USTC 的 sparse 镜像。包的完整性仍由 `Cargo.lock` 里的 checksum 把关，构建照旧 `--offline --locked`。预热做法：拿目标提交的 `apps/desktop/src-tauri`（`Cargo.toml`、`Cargo.lock`、`build.rs`、`src/`）到 lab 里的临时目录，`CARGO_HOME` 指到这个缓存跑一次 `cargo fetch --locked`，再 `cargo fetch --locked --offline` 确认离线能过，删掉临时目录。持家族锁做。
 - **快照要从有名字的分支上送**：`macmini-browser-snapshot.mjs` 在 detached HEAD 上会拒绝（`Check out a named branch…`）。整合者的主工作区常常是 detached 的，这时另起一个站在 `origin/dev` 上的有名分支工作区来送。
 
@@ -194,7 +196,7 @@ homebot 这次做了的：装上启动器；修好 `status`（它的源码底座
 
 ## mini 做什么、不做什么（2026-11-27 主人同意）
 
-- **断言以 CI 为准。** CI 的 `desktop-e2e` 在每个动了桌面的 PR 和合并队列那一轮跑整个 `apps/desktop/playwright`（Chromium）。mini 原来的标准 browser 道只跑其中 19 个 spec、同一个内核，通过与否是 CI 的子集，不再当验收门。
+- **断言以 CI 为准。** 合并门跑核心几页，每晚跑整个 `apps/desktop/playwright`（Chromium）。mini 原来的标准 browser 道只跑其中 19 个 spec、同一个内核，通过与否是 CI 的子集，不再当验收门。
 - **mini 的浏览器道只出截图。** 跑的是会往 `WECHAT_CC_DESIGN_SHOTS` 写图的那些 spec（`macmini-ui-entry.test.mjs` 按仓库现状核对这份清单：加了出图的 spec 就得加进来）。截图给人和模型看排版、对照前后版本；这是 CI 给不了的。
 - **mini 独有、继续是门的：** App（iOS 模拟器 + Maestro）、原生桌面（Tauri 窗口内、Appium）、截图审阅。
 - 「UI 验收必须先在 mini 通过」（AGENTS.md）指的就是这三样；单纯 Playwright 断言绿不绿看 CI。
@@ -284,7 +286,6 @@ node apps/desktop/scripts/macmini-ui.mjs unit
 node apps/desktop/scripts/macmini-ui.mjs browser
 node apps/desktop/scripts/macmini-ui.mjs embedded-build
 node apps/desktop/scripts/macmini-ui.mjs embedded
-node apps/desktop/scripts/macmini-ui.mjs production-build
 ```
 
 `unit` 检查远端执行边界、拖动控制器与真实页面接线、QA 边界、状态目录/桌面模拟接口的测试环境，以及 Rust 原生单测；`browser` 运行陪伴控制、此刻、状态和动作实验室的 26 条无界面浏览器用例。`affected`、`full`、`full-platform` 已停用，远端直接拒绝；verify 请在主 Mac 运行。入口在 mini 的 `labHome/macmini-lab-bootstrap.mjs`，数据配置在同目录 `active.json`。更换测试快照时由整合者使用对应接收入口。
@@ -293,9 +294,7 @@ node apps/desktop/scripts/macmini-ui.mjs production-build
 
 一次只允许一组测试。mini 的 `~/ci/lock/info` 记录所属进程；意外退出时按上述家族规则回收过期锁，不能抢占另一个执行者。每轮日志和结果位于 lab 下 `artifacts/<时间>-<命令>/`。
 
-`production-build` 仅在 mini 编译完整应用，不启动生产身份的程序。它关闭发布更新包与签名，只使用公开依赖和指定的公开 `sd-cli` 工具；不需要模型权重、私人插件或签名私钥。完整包回到主机后由整合者签名并核对身份，再走部署保护。
-
-从已推送的候选构建时，先用 `macmini-browser-snapshot.mjs after` 送入源码，再运行 `CC_UI_EXPECTED_SOURCE="$(git rev-parse HEAD)" node apps/desktop/scripts/macmini-ui.mjs production-build`。该命令核对源码提交、Cargo 锁和生成的路由表，检查生产包的版本、标识以及主程序和随包二进制的架构。产物目录中的 `production-package.json` 记录提交、文件摘要和待签名的 ZIP。未提供提交号的旧命令继续使用 lab 原有源码目录。
+编主人自己用的完整应用不走这里：`scripts/own-app.sh build`，不占整机锁（`deploy.md`「主人自己电脑上的桌面 app」）。原来的 `production-build` 道 2026-12-28 删了。
 
 ## 离线边界
 

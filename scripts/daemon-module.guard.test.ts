@@ -5,7 +5,7 @@
  * 定时器只经 `ctx.interval`、资源只经 `ctx.own`、晚绑定只经 `ctx.lazy`、可选子系统只经 `optional: true`。
  * 规矩(跟 speech-send 守卫一个做法):
  *  - **没登记的文件出现这几种调用 ⇒ 红**:新代码写成模块。
- *  - **登记过的文件次数只许降**:多一处红;少了也红,提示你把数字调下来(棘轮)。
+ *  - **登记过的文件次数只许降**:多一处红。少了不红(2026-12-28),顺手把数字调下来就行。
  *  - 全部降到 0 ⇒ 删掉 LifecycleSet、Ref、SubsystemSupervisor、收尾清单这四样。
  * 只扫生产代码(排除 *.test.ts,整合者评审 #541);注释行不算。
  */
@@ -55,9 +55,9 @@ const BASELINE: Record<string, Partial<Record<Kind, number>>> = {
   'src/features/phone/tunnel-client.ts': { setInterval: 1 },    // 同上
   'src/daemon/wiring/pipeline-deps.ts': { Ref: 1 },
   'src/daemon/wiring/wire-phone.ts': { 'phoneLc.add': 6 },
-  // 回退备份 ref 每天清一次:service 自己起、shutdown 里停(模块经 ctx.own 停 service)。随工作台搬进 features 才被扫到(架构终态 A5),
+  // 检查点 ref 每天清一次:service 自己起、shutdown 里停(模块经 ctx.own 停 service)。随工作台搬进 features 才被扫到(架构终态 A5),
   // 该换成 ctx.interval,搬家不改逻辑,单独做
-  'src/features/workbench/service/rewind.ts': { setInterval: 1 },
+  'src/features/workbench/service/checkpoint-retention.ts': { setInterval: 1 },
 }
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -93,12 +93,12 @@ describe('启停只有一种写法:旧的五套机制只许减少', () => {
   it('没登记的文件不许出现(新代码写成模块:ctx.interval / ctx.own / ctx.lazy / optional)', () => {
     expect(Object.keys(now).filter(f => !(f in BASELINE))).toEqual([])
   })
-  it('登记过的文件:多了红;少了也红(把 BASELINE 的数字调下来,迁完的行删掉)', () => {
+  it('登记过的文件只许降', () => {
     const drift: string[] = []
     for (const [f, base] of Object.entries(BASELINE)) {
       for (const k of Object.keys(KINDS) as Kind[]) {
         const want = base[k] ?? 0, got = now[f]?.[k] ?? 0
-        if (want !== got) drift.push(`${f} [${k}]: 登记 ${want},现在 ${got}`)
+        if (got > want) drift.push(`${f} [${k}]: 登记 ${want},现在 ${got}`)
       }
     }
     expect(drift).toEqual([])

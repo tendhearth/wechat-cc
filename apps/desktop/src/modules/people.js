@@ -2,12 +2,11 @@
 /**
  * people.js — 觅食台「👥 认识的人」:伙伴的社交圈(架构重构 §2.2 的关系视图)。
  *
- * 四种对方一张表:朋友的伙伴(peer)/ 经介绍人认识、还没揭晓的(anon)/
- * 邻居(neighbor)/ 来找过我的人(human)。数据来自 GET /v1/social/relationships,
- * 派生、不落表 —— 这里只负责让它读得出「我的伙伴认识谁、认识多深」。
+ * 三种对方一张表:朋友的伙伴(peer)/ 邻居(neighbor)/ 来找过我的人(human)。
+ * 数据来自 GET /v1/social/relationships,派生、不落表 —— 这里只负责让它读得出
+ * 「我的伙伴认识谁、认识多深」。
  *
- * 唯一的动作是「串门」:去对方家坐坐。真对端要它回过串门信才能自动去
- * (旧版对端认不出信封);这里主人手动点是允许的 —— 主人知道两边都更新了。
+ * 唯一的动作是「串门」:去邻居家坐坐(邻居随包附带,虚构的)。
  */
 import { invokeApi } from '../api.js'
 import { escapeHtml, showToast } from '../view.js'
@@ -18,7 +17,7 @@ let pageGeneration = 0
 const pendingVisits = new Set()
 
 /** @type {Record<string, string>} */
-const KIND_LABEL = { peer: '朋友的伙伴', anon: '还没揭晓', neighbor: '邻居', human: '来找过我' }
+const KIND_LABEL = { peer: '朋友的伙伴', neighbor: '邻居', human: '来找过我' }
 
 /**
  * 「去过 3 次 · 上次昨天」/「还没去过」—— 熟悉度一行读完。
@@ -34,19 +33,16 @@ export function familiarityLine(f, kind) {
 }
 
 /**
- * 能不能点「串门」:邻居永远能;有信道的真对端能(主人手动);人和没信道的不能。
+ * 能不能点「串门」:只有邻居家去得了;配对的朋友和来找过我的人不能。
  * @param {any} r
  */
 export function canVisit(r) {
-  if (r.kind === 'neighbor') return true
-  if ((r.kind === 'peer' || r.kind === 'anon') && r.channel) return true
-  return false
+  return r.kind === 'neighbor'
 }
 
-/** 串门按钮要传给后端的目标:邻居传 id 的后半段,真对端传信道。 @param {any} r */
+/** 串门按钮要传给后端的目标:邻居 id 的后半段。 @param {any} r */
 export function visitTarget(r) {
-  if (r.kind === 'neighbor') return String(r.id).slice('neighbor:'.length)
-  return r.channel ? String(r.channel) : null
+  return r.kind === 'neighbor' ? String(r.id).slice('neighbor:'.length) : null
 }
 
 /** @param {any} r */
@@ -78,7 +74,7 @@ export function renderPeople(data) {
   if (data.relationships == null) {
     if (count) count.textContent = ''
     host.innerHTML = String(data.error || '').includes('module_off')
-      ? '<div class="fd-empty" role="status"><p>朋友来往还没有开启。开启后，CC 可以和朋友的 CC 打交道。</p><button type="button" data-action="social-enable">启用社交</button></div>'
+      ? '<div class="fd-empty" role="status"><p>社交还没有开启。开启后，CC 会去邻居家串门。</p><button type="button" data-action="social-enable">启用社交</button></div>'
       : '<div class="fd-empty" role="status"><p>暂时无法读取联系人。</p><button type="button" data-pp-action="retry">重试</button></div>'
     return
   }

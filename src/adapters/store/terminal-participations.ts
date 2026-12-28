@@ -38,7 +38,7 @@ export function makeTerminalParticipations(db:Db,now=()=>Date.now(),machine=host
       const {s,source}=eligible(sessionId)
       const target=db.query<{owner:string|null;archived:number|null},[string]>('SELECT owner_chat_id AS owner,archived_at AS archived FROM matters WHERE id=?').get(matterId)
       if(!target||target.owner!==owner||target.archived!==null||source.id===matterId)throw Error('terminal_target_unavailable')
-      if(db.query("SELECT 1 FROM workbench_tasks WHERE matter_id=? AND (status IN ('queued','running','cancelling') OR error='writer_not_closed')").get(matterId)||db.query("SELECT 1 FROM matter_plans WHERE matter_id=? AND state='approved'").get(matterId))throw Error('workbench_busy')
+      if(db.query("SELECT 1 FROM workbench_tasks WHERE matter_id=? AND (status IN ('queued','running','cancelling') OR error='writer_not_closed')").get(matterId))throw Error('workbench_busy')
       if(active(matterId)||db.query('SELECT 1 FROM terminal_participations WHERE session_id=? AND detached_at IS NULL').get(sessionId))throw Error('terminal_already_attached')
       if(conflicts(s.cwd))throw Error('terminal_path_busy')
       const generation=db.query<{n:number},[string]>('SELECT COALESCE(MAX(generation),0)+1 AS n FROM terminal_participations WHERE session_id=?').get(sessionId)!.n

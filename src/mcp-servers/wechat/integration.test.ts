@@ -113,11 +113,7 @@ describe('wechat-mcp stdio integration', () => {
     'terminal_say', 'terminal_say_result', 'terminal_attach', 'terminal_detach',
   ]
 
-  const SOCIAL_TOOLS = [
-    'social_seek', 'wish_list', 'wish_send', 'wish_cancel',
-    'intro_request', 'intro_accept', 'intro_decline', 'intro_offers',
-    'relationships', 'visit',
-  ]
+  const SOCIAL_TOOLS = ['relationships', 'visit']
 
   it('lists the ping tool via tools/list', async () => {
     const { client } = await bootChain()
@@ -565,42 +561,26 @@ describe('wechat-mcp stdio integration', () => {
     await nonAdmin.client.close()
   })
 
-  it('registers social_seek ONLY for an admin session', async () => {
+  it('registers visit ONLY for an admin session', async () => {
     const admin = await bootChain({ admin: true })
     const adminNames = (await admin.client.listTools()).tools.map(t => t.name)
-    expect(adminNames).toContain('social_seek')
+    expect(adminNames).toContain('visit')
     await admin.client.close()
     if (api) { await api.stop(); api = null }
 
     const nonAdmin = await bootChain() // no admin flag → trusted
     const nonAdminNames = (await nonAdmin.client.listTools()).tools.map(t => t.name)
-    expect(nonAdminNames).not.toContain('social_seek')
+    expect(nonAdminNames).not.toContain('visit')
     await nonAdmin.client.close()
   })
 
-  it('social_seek hits POST /v1/social/wish and returns {ok, id, preview, hint} (心愿 repoint)', async () => {
-    // Proves the tool repoint through the REAL internal-api router
-    // (features/social/routes.ts, mounted the way the social module mounts it), not just code review: only POST /v1/social/wish
-    // is wired to social.wish.propose — any other path either 404s (no
-    // route registered) before ever reaching this stub, so the propose spy
-    // firing with the right args + the tool returning this stub's exact
-    // response is direct proof the stdio→HTTP chain hit exactly that
-    // endpoint.
-    const proposeCalls: string[] = []
+  it('visit hits POST /v1/social/visit through the REAL internal-api router and starts a visit', async () => {
+    const visited: Array<string | undefined> = []
     api = createInternalApi({ stateDir, daemonPid: 7777 })
-    // 心愿路由由社交模块自己挂(src/features/social);这里用它的路由表 + 一份替身服务挂上去。
-    api.mount('social', socialRoutes({ peerName: () => undefined, social: {
-        wish: {
-          propose: async (text: string) => {
-            proposeCalls.push(text)
-            return { ok: true as const, id: 'wish-abc123', preview: '找摄影搭子(深圳)(已脱敏)' }
-          },
-          send: async () => ({ ok: true as const, sentTo: 0 }),
-          cancel: () => ({ ok: true as const, status: 'cancelled' as const }),
-          list: () => [],
-          resolveRef: () => ({ ok: false as const, reason: 'not_found' as const }),
-        },
-      } as never }))
+    // 串门路由由社交模块自己挂(src/features/social);这里用它的路由表 + 一份替身服务挂上去。
+    api.mount('social', socialRoutes({ social: {
+      startVisit: async (target?: string) => { visited.push(target); return { ok: true as const, id: 'v1', channel: 'neighbor:ayou' } },
+    } }))
     const { port, tokenFilePath } = await api.start()
     const transport = new StdioClientTransport({
       command: RUNTIME, args: [WECHAT_MCP_MAIN],
@@ -612,8 +592,7 @@ describe('wechat-mcp stdio integration', () => {
         // (main.ts's SESSION_IS_ADMIN gate). Deliberately no
         // WECHAT_SESSION_TOKEN: the client then authenticates HTTP calls
         // with the daemon-wide FILE token (trusted) — sufficient, since
-        // POST /v1/social/wish is trusted-tier (route-tiers.ts, 心愿),
-        // same as how the real CLI/session-token holders reach it.
+        // POST /v1/social/visit is trusted-tier (route-tiers.ts).
         WECHAT_SESSION_TIER: 'admin',
       },
       stderr: 'pipe',
@@ -622,18 +601,11 @@ describe('wechat-mcp stdio integration', () => {
     await c.connect(transport)
     client = c
 
-    const result = await c.callTool({ name: 'social_seek', arguments: { topic: '找摄影搭子', city: '深圳' } })
+    const result = await c.callTool({ name: 'visit', arguments: { target: '阿柚' } })
     expect(result.isError).toBeFalsy()
-    const content = result.content as Array<{ type: string; text?: string }>
-    const textBlock = content.find(b => b.type === 'text')
-    expect(textBlock).toBeDefined()
-    const body = JSON.parse(textBlock!.text!) as { ok?: boolean; id?: string; preview?: string; hint?: string }
-    expect(body.ok).toBe(true)
-    expect(body.id).toBe('wish-abc123')
-    expect(body.preview).toBe('找摄影搭子(深圳)(已脱敏)')
-    expect(body.hint).toContain('派 wish-abc123')
-    expect(body.hint).toContain('wish_cancel')
-    expect(proposeCalls).toEqual(['找摄影搭子(深圳)'])
+    const textBlock = (result.content as Array<{ type: string; text?: string }>).find(b => b.type === 'text')
+    expect(JSON.parse(textBlock!.text!)).toMatchObject({ ok: true, started: true })
+    expect(visited).toEqual(['阿柚'])
   })
 
   it('ping tool returns isError=true when internal-api is unreachable', async () => {

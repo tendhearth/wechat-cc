@@ -33,8 +33,11 @@ export function fetchTimeoutError(kind: 'connect' | 'idle', ms: number, url: str
     : `流式响应停了 ${seconds}s 没有新内容:${url}`
   const err = errorWithProviderCode(message, 'network')
   err.name = 'ProviderTimeoutError'
-  return err
+  return Object.assign(err, { timeoutKind: kind })
 }
+
+/** 响应已经开始、中途停住的那种(不是连不上)。 */
+export const isStalledStreamError = (err: unknown): boolean => (err as { timeoutKind?: unknown } | null | undefined)?.timeoutKind === 'idle'
 
 const urlOf = (input: RequestInfo | URL): string => {
   try { return typeof input === 'string' ? input : input instanceof URL ? input.href : input.url } catch { return '<request>' }
@@ -104,6 +107,11 @@ const envMs = (name: string, fallback: number): number => {
   if (raw == null || raw === '') return fallback
   const n = Number(raw)
   return Number.isFinite(n) && n > 0 ? n : fallback
+}
+
+/** 对话的请求多久没回应就补发一份(见 hedged-fetch.ts)。正常首字 5–12 秒;`WECHAT_OPENAI_HEDGE_MS=0` 关掉。 */
+export function openaiHedgeMsFromEnv(): number {
+  return process.env.WECHAT_OPENAI_HEDGE_MS?.trim() === '0' ? 0 : envMs('WECHAT_OPENAI_HEDGE_MS', 15_000)
 }
 
 /**

@@ -20,16 +20,9 @@ import type { AgentEvent, AgentRuntimeSnapshot, AgentSession, AgentWorkbenchRunt
 import { makeMatterStore } from '../../adapters/store/matters-store'
 import { makeReportOutboxStore, makeReports } from '../reports'
 import { makeJournal } from '../../adapters/store/journal-store'
-import { readLocalClaudeOAuth } from '../../adapters/executors/claude/claude-oauth-credential'
-import { readCodexRateLimits } from '../../adapters/executors/codex/codex-history-rpc'
 import { classifyCall } from '../../lib/call-classifier'
 import type { Bootstrap } from '../../daemon/bootstrap/types'
 
-vi.mock('../../adapters/executors/claude/claude-oauth-credential', () => ({ readLocalClaudeOAuth: vi.fn(() => null) }))
-vi.mock('../../adapters/executors/codex/codex-history-rpc', async importOriginal => ({
-  ...await importOriginal<typeof import('../../adapters/executors/codex/codex-history-rpc')>(),
-  readCodexRateLimits: vi.fn(async () => null),
-}))
 
 // The paired owner belongs to access.admins, just as the HTTP/mobile resolver requires.
 vi.mock('../../lib/access',async importOriginal=>({...await importOriginal<typeof import('../../lib/access')>(),
@@ -230,6 +223,27 @@ it('wires boot-discovered agy into the live workbench service with unattended pe
     expect(agy!.capabilities.permissions).toBe('unattended')
     expect(list.unattendedAcknowledgedAt).toBe(999)
   } finally {
+    db.close()
+  }
+})
+
+// 2026-12-26 真机:对话模型菜单经工作台问目录,工作台自己另建的 openai 没接上 ⇒ 菜单说「列不出来」,设置里却有 24 个。
+it('自定义网关的模型目录:工作台这条路问到的就是对话侧那一份;交办活照旧不能选模型', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'wire-workbench-gateway-'))); acknowledgeDirs.push(root)
+  const stateDir = join(root, 'state')
+  saveAgentConfig(stateDir, { provider: 'openai', openaiBaseUrl: 'https://gateway.invalid/v1', openaiModel: 'Qwen', dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false })
+  vi.stubEnv('WECHAT_OPENAI_API_KEY', 'fixture')
+  const db = openDb({ path: join(stateDir, 'state.db') })
+  const catalog = { source: 'native' as const, models: [{ id: 'Kimi', displayName: 'Kimi', reasoningEfforts: [] }] }
+  const bootRegistry = createProviderRegistry()
+  bootRegistry.register('openai', { ...fakeProvider(), modelCatalog: async () => catalog }, { displayName: 'API', canResume: () => false })
+  const boot = { registry: bootRegistry, sdkOptionsForProject: (() => ({})) as unknown as Bootstrap['sdkOptionsForProject'], defaultProviderId: 'openai', holdBusy: (_label: string) => () => {} } as unknown as Bootstrap
+  try {
+    const service = wireWorkbench({ db, stateDir, boot, internalApi: { mintSessionToken: () => 'token', invalidateSession: () => {} }, askUser: async () => 'allow', log: () => {} })
+    expect(await service.modelCatalog('openai', root, { anyExecutor: true })).toEqual(catalog)
+    await expect(service.modelCatalog('openai', root)).rejects.toThrow('model_catalog_unavailable')
+  } finally {
+    vi.unstubAllEnvs()
     db.close()
   }
 })
@@ -666,35 +680,3 @@ it('pins the Claude task temp/cache in both process and settings environments',a
   }finally{removeTempDir(path)}
 })
 
-it('guards official subscription endpoints before reading credentials or starting Codex', async () => {
-  vi.mocked(readLocalClaudeOAuth).mockClear()
-  vi.mocked(readCodexRateLimits).mockClear()
-  const stateDir = mkdtempSync(join(tmpdir(), 'wire-subscription-usage-'))
-  acknowledgeDirs.push(stateDir)
-  const db = openDb({ path: join(stateDir, 'state.db') })
-  const registry = createProviderRegistry()
-  registry.register('claude', fakeProvider(), { canResume: () => true })
-  registry.register('codex', fakeProvider(), { canResume: () => true, bin: () => '/fixture/codex' })
-  const classify = vi.fn((target: Parameters<typeof classifyCall>[0]) => classifyCall(target))
-  const check = vi.fn(async () => ({ safe: false, source: 'bx' as const, detail: 'fixture' }))
-  const service = wireWorkbench({
-    db, stateDir, boot: { registry, defaultProviderId: 'claude', holdBusy: () => () => {} } as unknown as Bootstrap,
-    internalApi: { mintSessionToken: () => 'token', invalidateSession: () => {} },
-    askUser: async () => 'allow', log: () => {}, networkGate: { classify, check },
-  })
-  try {
-    expect(service.connectionsRead.list({ limit: 20 }).tasks).toEqual([])
-    expect(check).not.toHaveBeenCalled()
-    expect(await Promise.all([service.subscriptionUsage.get('claude'), service.subscriptionUsage.get('codex')])).toEqual([null, null])
-    expect(classify.mock.calls).toEqual([
-      [{ provider: 'claude', baseUrl: 'https://api.anthropic.com', purpose: 'usage', exact: true }],
-      [{ provider: 'codex', baseUrl: 'https://chatgpt.com', purpose: 'usage', exact: true }],
-    ])
-    expect(check).toHaveBeenCalledTimes(2)
-    expect(readLocalClaudeOAuth).not.toHaveBeenCalled()
-    expect(readCodexRateLimits).not.toHaveBeenCalled()
-  } finally {
-    await service.shutdown()
-    db.close()
-  }
-})

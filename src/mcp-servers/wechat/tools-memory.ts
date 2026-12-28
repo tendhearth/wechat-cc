@@ -168,7 +168,9 @@ export function registerTopicSearchTool(server: McpServer, client: InternalApiCl
     'topic_search',
     {
       title: 'Search the topics CC keeps for the owner',
-      description: '搜主人和你聊过的话题(每个话题底下一条一条记着的事实、决定、承诺、进展、做完的活的结论)。主人说到你对不上号的事(「那个问题」「上次那个」「后来怎么定的」)时,先用它搜,再回答。只读。',
+      description: '搜主人和你聊过的话题(每个话题底下一条一条记着的事实、决定、承诺、进展、做完的活的结论)。主人说到你对不上号的事(「那个问题」「上次那个」「后来怎么定的」)、或者忘了一件事在哪聊的,先用它搜,再回答。'
+        + 'sessions 是这些事当时在哪条会话里聊的(各台电脑上的 Claude Code / Codex 会话,全部原话都搜):opening 是主人开头那句,computer 是哪台电脑(null = 你住的这台),notes 是有几条记忆出自它,said 是对上的原话。'
+        + '回答「在哪聊的」直接照它说:哪台电脑、哪个项目、哪天、开头那句是什么;没有就说没找到,不要再用命令去翻文件。只读。',
       inputSchema: {
         query: z.string().describe('要找的事,用你能想到的关键词,例如「视频会议 卡顿 UDP」'),
         limit: z.number().int().min(1).max(5).optional().describe('最多几个话题,默认 3'),

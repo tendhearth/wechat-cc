@@ -2,54 +2,11 @@ import { test, expect, clickNav } from './fixtures'
 import { secondaryFixtures, owner } from './secondary-fixtures'
 import type { Page } from '@playwright/test'
 
+
 async function boot(page: Page, shimUrl: string) {
   await page.goto(shimUrl)
   await page.waitForFunction(() => document.documentElement.dataset.mode === 'dashboard')
 }
-
-for (const entry of ['review', 'archive', 'archive-navigation'] as const) test(`late ${entry} memory A cannot replace B's exact save identity or draft`, async ({ page, shimUrl, shim }) => {
-  await shim.invoke('demo.seed', { chat_id: owner })
-  await secondaryFixtures(page)
-  await boot(page, shimUrl)
-  await clickNav(page, 'memory')
-  await expect(page.locator('#memory-facts-edit')).toBeEnabled()
-  await page.route('**/v1/memory/view', r => r.fulfill({ json: { ok: false } }))
-  let lateA: import('@playwright/test').Route | undefined
-  await page.route('**/v1/memory/file?**', route => {
-    if (!lateA && new URL(route.request().url()).searchParams.get('path') === 'memory.md') lateA = route
-    else void route.fallback()
-  })
-  const writes: unknown[] = []
-  await page.route('**/v1/memory/file/write', route => {
-    writes.push(route.request().postDataJSON())
-    return route.fulfill({ json: { ok: true, bytesWritten: 26 } })
-  })
-  if (entry === 'review') await page.locator('#memory-facts-edit').click()
-  else {
-    await page.locator('#memory-sources-toggle').click()
-    await page.locator('#memory-archive-toggle').click()
-    await page.locator('.mem-file[data-path="memory.md"]').click()
-  }
-  await expect.poll(() => !!lateA).toBe(true)
-  if (entry === 'archive-navigation') {
-    await clickNav(page, 'todos')
-    await clickNav(page, 'memory')
-  }
-  await page.locator('.mem-file[data-path="notes/raw.md"]').click()
-  await expect(page.locator('#memory-content-path')).toContainText('notes/raw.md')
-  await expect(page.locator('#memory-edit-btn')).toBeVisible()
-  await page.locator('#memory-edit-btn').click()
-  const draft = 'B 的草稿 / B draft stays exact'
-  await page.locator('#memory-editor').fill(draft)
-  await lateA!.fulfill({ json: { ok: true, content: 'A 的迟到原文', path: 'memory.md' } })
-  if (entry === 'review') await expect(page.locator('#memory-facts-edit')).toBeEnabled()
-  // Let the actual response and its continuation finish before pressing Save.
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(null)))))
-  await expect(page.locator('#memory-editor')).toHaveValue(draft)
-  await page.locator('#memory-save-btn').click()
-  await expect.poll(() => writes.length).toBe(1)
-  expect(writes[0]).toEqual({ userId: owner, path: 'notes/raw.md', content: draft })
-})
 
 async function phoneFixture(page: Page, shimUrl: string, expired = false) {
   await page.route('**/review-phone.html', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body><button id="opener">连接手机</button><button id="background">背景</button></body></html>' }))
@@ -119,19 +76,10 @@ test('keyboard selecting the active service restores entry focus', async ({ page
   await expect(page.locator('#settings-brain')).toBeFocused()
 })
 
-test('memory and plugin static copy is concise Chinese while English record data is preserved', async ({ page, shimUrl, shim }) => {
+test('plugin static copy is concise Chinese while English record data is preserved', async ({ page, shimUrl, shim }) => {
   await shim.invoke('demo.seed', { chat_id: owner })
   await secondaryFixtures(page)
-  await page.route('**/v1/memory/view', route => route.fulfill({ json: { ok: true, chatId: owner, path: 'memory.md', baseHash: 'a'.repeat(64), lines: [{ text: 'My real note stays in English.', origin: 'owner', assertionId: 'o1' }] } }))
   await boot(page, shimUrl)
-  await clickNav(page, 'memory')
-  await expect(page.locator('#memory-facts-edit')).toHaveText('纠正')
-  await expect(page.locator('#memory-facts-edit')).toHaveAccessibleName('查看并纠正记忆')
-  await expect(page.locator('.memory-facts-head p')).toHaveCount(0)
-  await expect(page.locator('#memory-facts-search')).toHaveAccessibleName('查找记忆')
-  await expect(page.locator('.memory-facts-search-label')).toHaveCount(0)
-  await expect(page.locator('#memory-facts-records')).toContainText('My real note stays in English.')
-  await expect(page.locator('.memory-profile-disclosure > summary')).toHaveText('CC 眼中的你 · 推测画像')
   await clickNav(page, 'sessions')
   await page.locator('article[data-pane="sessions"] [data-backstage-pane="plugins"]').click()
   const instructions = page.locator('.plugins-install-details')

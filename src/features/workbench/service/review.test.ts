@@ -7,7 +7,7 @@ import { createProviderRegistry } from '../../../app/provider-registry'
 import { makeWorkbenchStore, type WorkbenchStore } from '../../../adapters/store/workbench/store'
 import { saveArtifactSnapshot } from '../../../adapters/workbench/artifacts'
 import { GIT_REVIEW_MIME, serializeGitReview, type GitReview, type ReviewFile } from '../git-review'
-import { derivedCommentsRequestId, derivedReturnRequestId } from '../review'
+import { derivedReturnRequestId } from '../review'
 import { createHash } from 'node:crypto'
 import { removeTempDir } from '../../../lib/test-temp'
 import { makeRuntimeState, type Active } from './state'
@@ -142,56 +142,5 @@ describe('makeReviewDomain', () => {
     }
     // 门都开着:文件不在盘上 ⇒ 之后又被改过
     expect(hunk).toThrow('review_file_changed'); expect(file).toThrow('review_file_changed')
-  })
-
-  it('sendReviewComments 走同一个 deliver:在写 ⇒ busy;答复过 ⇒ submitInput(派生 id 带 run identity);结束了 ⇒ continueTask;成功后才记已发出', async () => {
-    const { domain, task, good, store, state, actions, stub } = setup()
-    const sha256 = store.artifact(task.id, good).sha256
-    const diff = '@@ -1 +1 @@\n-老 src/a.ts\n+新 src/a.ts'
-    const hunkSha256 = createHash('sha256').update(diff, 'utf8').digest('hex')
-    const id = '22222222-2222-4222-8222-222222222222'
-    domain.reviewComment(task.id, { commentId: id, artifactId: good, path: 'src/a.ts', hunk: 0, hunkSha256, body: '改' })
-    expect(store.reviewComments.get(id)).toMatchObject({ artifactSha256: sha256, quote: '-老 src/a.ts\n+新 src/a.ts', side: 'new', lineStart: 1, lineEnd: 1 })
-    state.runsByTask.set(task.id, { identity: 'run-1' } as unknown as Active)
-    let replied = false
-    const submit = vi.fn(async () => ({ id: 'li' } as never))
-    stub({ isReplied: () => replied, submitInput: submit })
-    expect(() => domain.sendReviewComments(task.id, {})).toThrow('workbench_busy')
-    replied = true
-    submit.mockImplementationOnce(async () => { throw new Error('input_limit') })
-    await expect(domain.sendReviewComments(task.id, {})).rejects.toThrow('input_limit')
-    expect(store.reviewComments.get(id)!.state).toBe('draft')
-    const out = await domain.sendReviewComments(task.id, {})
-    expect(out).toMatchObject({ input: { id: 'li' }, sent: 1, remaining: 0, skippedDiscarded: 0 })
-    const call = submit.mock.calls[1]! as unknown[]
-    expect(call[1]).toMatchObject({ runId: 'run-1', requestId: derivedCommentsRequestId([{ id, body: '改' }], '', [], 'run-1') })
-    expect(store.reviewComments.get(id)).toMatchObject({ state: 'sent', sentRequestId: derivedCommentsRequestId([{ id, body: '改' }], '', [], 'run-1') })
-    // 结束了 ⇒ continueTask,派生 id 的 scope 是 continue;给了 inputRequestId 就用它
-    state.runsByTask.delete(task.id)
-    const id2 = '33333333-3333-4333-8333-333333333333'
-    domain.reviewComment(task.id, { commentId: id2, artifactId: good, path: 'src/a.ts', hunk: 0, hunkSha256, body: '再改' })
-    expect(domain.sendReviewComments(task.id, { summary: '总的' })).toMatchObject({ task: { id: task.id }, sent: 1 })
-    expect((actions.deref().continueTask as ReturnType<typeof vi.fn>).mock.calls[0]![2]).toEqual({ inputRequestId: derivedCommentsRequestId([{ id: id2, body: '再改' }], '总的', [], 'continue') })
-  })
-
-  it('sendReviewComments:投递途中主人改了某条草稿 ⇒ 那条不记已发出(发出去的是旧正文),别的照记', async () => {
-    const { domain, task, good, store, state, stub } = setup()
-    const diff = '@@ -1 +1 @@\n-老 src/a.ts\n+新 src/a.ts'
-    const hunkSha256 = createHash('sha256').update(diff, 'utf8').digest('hex')
-    const a = '44444444-4444-4444-8444-444444444444', b = '55555555-5555-4555-8555-555555555555'
-    for (const [commentId, body] of [[a, '旧的 a'], [b, '旧的 b']]) domain.reviewComment(task.id, { commentId: commentId!, artifactId: good, path: 'src/a.ts', hunk: 0, hunkSha256, body: body! })
-    state.runsByTask.set(task.id, { identity: 'run-1' } as unknown as Active)
-    let sent = ''
-    stub({ isReplied: () => true, submitInput: vi.fn(async (_id: string, input: { text: string }) => {
-      sent = input.text
-      await Promise.resolve()
-      domain.reviewComment(task.id, { commentId: a, body: '新的 a' })   // 投递还没回来时主人改了
-      return { id: 'li' } as never
-    }) })
-    const out = await domain.sendReviewComments(task.id, {})
-    expect(out).toMatchObject({ sent: 2 })
-    expect(sent).toContain('意见:旧的 a')
-    expect(store.reviewComments.get(a)).toMatchObject({ state: 'draft', body: '新的 a' })
-    expect(store.reviewComments.get(b)!.state).toBe('sent')
   })
 })

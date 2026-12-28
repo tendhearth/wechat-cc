@@ -48,8 +48,7 @@ function installDom(extra: Record<string, any> = {}) {
   const ids = ['fd-hero-status','fd-peers','fd-peers-count','fd-inbound-toggle',
     'fd-inbound-note','fd-social-note',
     'a2a-agents-list','a2a-server-banner',
-    'fd-pair-start','fd-pair-accept','fd-pair-code','fd-pair-panel','fd-pair-note','fd-pair-countdown',
-    'fd-mailbox','fd-mailbox-count']
+    'fd-pair-start','fd-pair-accept','fd-pair-code','fd-pair-panel','fd-pair-note','fd-pair-countdown']
   const byId: Record<string, any> = {}
   for (const id of ids) byId[id] = fakeEl()
   Object.assign(byId, extra)
@@ -89,12 +88,12 @@ describe('renderForageDesk — hero + net', () => {
     expect(el['fd-peers-count'].textContent).toContain('连着 2 位')
   })
 
-  it('明确 mailbox 未开启 → 引导说明，agent count still shows', () => {
+  it('社交关着 → 说一句并给就地启用按钮，agent count still shows', () => {
     const el = installDom()
-    renderForageDesk({ agents: [{ id: 'a', name: 'A' }], inbound: null, mailboxError: 'module_off' })
+    renderForageDesk({ agents: [{ id: 'a', name: 'A' }], inbound: null, socialOff: true })
     expect(el['fd-social-note'].hidden).toBe(false)
-    expect(el['fd-social-note'].textContent).toContain('尚未开启')
-    expect(el['fd-social-note'].textContent).toContain('你的觅食网')
+    expect(el['fd-social-note'].innerHTML).toContain('data-action="social-enable"')
+    expect(el['fd-social-note'].innerHTML).toContain('邻居家')
     expect(el['fd-hero-status'].innerHTML).toContain('1 位')
   })
 })
@@ -108,7 +107,7 @@ describe('inbound toggle', () => {
     await __onInboundToggleForTest?.()
     expect((invokeApi as any)).toHaveBeenCalledWith('POST', '/v1/social/inbound', { enabled: true })
     expect(toggle.classList.contains('fd-on')).toBe(true)
-    expect(note.textContent).toBe('已开启。重启 CC 后，就能收到别人的心愿。')
+    expect(note.textContent).toBe('已开启，重启 CC 生效。')
   })
 })
 
@@ -143,7 +142,7 @@ describe('配对面板', () => {
     ;(invokeApi as any).mockRejectedValueOnce(new Error('pairing_not_wired'))
     const { __onPairStartForTest } = await import('./a2a-agents.js')
     await __onPairStartForTest?.()
-    expect(el['fd-pair-note'].textContent).toContain('到「觅食网」区块可以启用')
+    expect(el['fd-pair-note'].textContent).toContain('先在本页启用社交')
   })
 
   it('accept 本地校验:非 6 位数字不发请求', async () => {
@@ -221,202 +220,6 @@ describe('配对面板', () => {
   })
 })
 
-describe('笔友信箱', () => {
-  const chan = { id: 'ch1', title: '找修相机师傅', peer_label: '老王的CC', degree: 1, unread: 2, last_preview: '你好呀', last_at: new Date().toISOString() }
-
-  it('信道卡渲染:标题/对端/未读角标/预览;总未读进区块头', () => {
-    const el = installDom()
-    renderForageDesk({ agents: [], inbound: null, mailbox: [chan, { ...chan, id: 'ch2', unread: 0, peer_label: '第2度笔友', title: '' }] })
-    const html = el['fd-mailbox'].innerHTML
-    expect(html).toContain('老王的CC')
-    expect(html).toContain('找修相机师傅')
-    expect(html).toContain('fd-mail-unread')
-    expect(html).toContain('第2度笔友')
-    expect(html).toContain('data-action="mail-toggle"')
-    expect(el['fd-mailbox-count'].textContent).toContain('2 封未读')
-  })
-
-  it('明确未开启 → 引导;成功空数组 → 空态文案', () => {
-    const el = installDom()
-    renderForageDesk({ agents: [], inbound: null, mailbox: null, mailboxError: 'module_off' })
-    expect(el['fd-mailbox'].innerHTML).toContain('data-action="social-enable"')
-    renderForageDesk({ agents: [], inbound: null, mailbox: [] })
-    expect(el['fd-mailbox'].innerHTML).toContain('还没有笔友')
-  })
-
-  function mailCard() {
-    const thread = { ...fakeEl(), hidden: true }
-    const badge = fakeEl()
-    const bubbles = fakeEl()
-    const input = fakeEl(); const note = fakeEl()
-    let html = ''
-    // Mirror the browser's nested bubble container when a full thread is set.
-    Object.defineProperty(thread, 'innerHTML', {
-      get: () => html,
-      set: (value: string) => {
-        html = value
-        const prefix = '<div class="fd-mail-bubbles">'
-        const end = value.indexOf('</div><div class="fd-mail-replyrow">')
-        if (value.startsWith(prefix) && end >= 0) bubbles.innerHTML = value.slice(prefix.length, end)
-      },
-    })
-    const card = { ...fakeEl(), querySelector: (sel: string) =>
-      sel === '.fd-mail-thread' ? thread : sel === '.fd-mail-unread' ? badge :
-      sel === '.fd-mail-bubbles' ? bubbles : sel === '.fd-mail-input' ? input :
-      sel === '.fd-mail-note' ? note : null }
-    return { card, thread, badge, bubbles, input, note }
-  }
-
-  async function activateCard(card: any, id: string) {
-    const head = fakeEl(); head.dataset.action = 'mail-toggle'; head.dataset.id = id
-    head.closest = (sel: string) => sel === '.fd-mail-chan' ? card : null
-    ;(invokeApi as any).mockResolvedValueOnce({ letters: [] }).mockResolvedValueOnce({ ok: true })
-    const { __onMailboxActionForTest } = await import('./a2a-agents.js')
-    await __onMailboxActionForTest({ target: head } as any)
-  }
-
-  it('展开线程:拉信渲染气泡、触发标已读、去掉角标', async () => {
-    installDom()
-    const { card, thread, badge, bubbles } = mailCard()
-    const btn = fakeEl(); btn.dataset.action = 'mail-toggle'; btn.dataset.id = 'ch1'
-    ;(btn as any).closest = (sel: string) => sel === '.fd-mail-chan' ? card : null
-    ;(invokeApi as any).mockResolvedValueOnce({ letters: [
-      { id: 'l2', direction: 'out', plaintext: '我回的', created_at: new Date().toISOString(), read_at: null },
-      { id: 'l1', direction: 'in',  plaintext: '你好呀', created_at: new Date().toISOString(), read_at: null },
-    ] })
-    ;(invokeApi as any).mockResolvedValue({ ok: true })   // read + 后续
-    const { __onMailboxActionForTest } = await import('./a2a-agents.js')
-    await __onMailboxActionForTest?.({ target: btn } as any)
-    expect((invokeApi as any)).toHaveBeenCalledWith('GET', '/v1/penpal/letters?channel_id=ch1')
-    expect((invokeApi as any)).toHaveBeenCalledWith('POST', '/v1/penpal/letters/read', { channel_id: 'ch1' })
-    expect(thread.hidden).toBe(false)
-    expect(bubbles.innerHTML).toContain('你好呀')
-    expect(bubbles.innerHTML).toContain('fd-out')          // 方向分侧
-    expect(thread.innerHTML).toContain('data-action="mail-send"')
-    expect(badge.remove).toHaveBeenCalled()
-  })
-
-  it('再点收起线程', async () => {
-    installDom()
-    const { card, thread } = mailCard(); thread.hidden = false; thread.innerHTML = 'x'
-    const btn = fakeEl(); btn.dataset.action = 'mail-toggle'; btn.dataset.id = 'ch1'
-    ;(btn as any).closest = (sel: string) => sel === '.fd-mail-chan' ? card : null
-    const { __onMailboxActionForTest } = await import('./a2a-agents.js')
-    await __onMailboxActionForTest?.({ target: btn } as any)
-    expect(thread.hidden).toBe(true)
-  })
-
-  it('回信成功:乐观追加气泡、清输入;空文本不发请求', async () => {
-    installDom()
-    const { card, bubbles, input, note } = mailCard()
-    const btn = fakeEl(); btn.dataset.action = 'mail-send'; btn.dataset.id = 'ch1'
-    ;(btn as any).closest = (sel: string) => sel === '.fd-mail-chan' ? card : null
-    await activateCard(card, btn.dataset.id)
-    input.value = '  '
-    ;(invokeApi as any).mockClear()
-    const { __onMailboxActionForTest } = await import('./a2a-agents.js')
-    await __onMailboxActionForTest?.({ target: btn } as any)
-    expect((invokeApi as any)).not.toHaveBeenCalled()
-    input.value = '这是一封回信'
-    ;(invokeApi as any).mockResolvedValueOnce({ ok: true })
-    await __onMailboxActionForTest?.({ target: btn } as any)
-    expect((invokeApi as any)).toHaveBeenCalledWith('POST', '/v1/penpal/letters', { channel_id: 'ch1', text: '这是一封回信' })
-    expect(bubbles.innerHTML).toContain('这是一封回信')
-    expect(input.value).toBe('')
-    expect(note.hidden).toBe(true)
-  })
-
-  it.each([
-    ['channel_not_open', '还没打开'],
-    ['no_route', '找不到'],
-    ['send_failed', '联系不上'],
-  ])('回信失败 %s → 人话文案,按钮恢复', async (error, copy) => {
-    installDom()
-    const { card, input, note } = mailCard(); input.value = 'x'
-    const btn = fakeEl(); btn.dataset.action = 'mail-send'; btn.dataset.id = 'ch1'
-    ;(btn as any).closest = (sel: string) => sel === '.fd-mail-chan' ? card : null
-    await activateCard(card, btn.dataset.id)
-    ;(invokeApi as any).mockResolvedValueOnce({ ok: false, error })
-    const { __onMailboxActionForTest } = await import('./a2a-agents.js')
-    await __onMailboxActionForTest?.({ target: btn } as any)
-    expect(note.textContent).toContain(copy)
-    expect(btn.disabled).toBe(false)
-  })
-
-  it('send_failed 带 letter_id → 同文本重按「寄出」走 resend 而非再封新信', async () => {
-    installDom()
-    const { card, bubbles, input, note } = mailCard()
-    const btn = fakeEl(); btn.dataset.action = 'mail-send'; btn.dataset.id = 'chR'
-    ;(btn as any).closest = (sel: string) => sel === '.fd-mail-chan' ? card : null
-    await activateCard(card, btn.dataset.id)
-    input.value = '重要的一封信'
-    ;(invokeApi as any).mockClear()
-    ;(invokeApi as any).mockResolvedValueOnce({ ok: false, error: 'send_failed', letter_id: 'lx1' })
-    const { __onMailboxActionForTest } = await import('./a2a-agents.js')
-    await __onMailboxActionForTest?.({ target: btn } as any)
-    expect(note.textContent).toContain('重试同一封')
-    expect(input.value).toBe('重要的一封信')             // 草稿保留
-    ;(invokeApi as any).mockResolvedValueOnce({ ok: true })
-    await __onMailboxActionForTest?.({ target: btn } as any)
-    const calls = (invokeApi as any).mock.calls
-    expect(calls[calls.length - 1]).toEqual(['POST', '/v1/penpal/letters/resend', { letter_id: 'lx1' }])
-    expect(bubbles.innerHTML).toContain('重要的一封信')   // 成功后才乐观追加
-    expect(input.value).toBe('')
-  })
-
-  it('失败后改了文本再寄 → 走正常 send(新信),不再 resend 旧 id', async () => {
-    installDom()
-    const { card, input } = mailCard()
-    const btn = fakeEl(); btn.dataset.action = 'mail-send'; btn.dataset.id = 'chR2'
-    ;(btn as any).closest = (sel: string) => sel === '.fd-mail-chan' ? card : null
-    await activateCard(card, btn.dataset.id)
-    input.value = '第一稿'
-    ;(invokeApi as any).mockClear()
-    ;(invokeApi as any).mockResolvedValueOnce({ ok: false, error: 'send_failed', letter_id: 'lx2' })
-    const { __onMailboxActionForTest } = await import('./a2a-agents.js')
-    await __onMailboxActionForTest?.({ target: btn } as any)
-    input.value = '改过的第二稿'
-    ;(invokeApi as any).mockResolvedValueOnce({ ok: true })
-    await __onMailboxActionForTest?.({ target: btn } as any)
-    const calls = (invokeApi as any).mock.calls
-    expect(calls[calls.length - 1]).toEqual(['POST', '/v1/penpal/letters', { channel_id: 'chR2', text: '改过的第二稿' }])
-  })
-
-  it('点击卡头内的子元素(span,无 data-action)也能展开线程 —— closest 走一级', async () => {
-    installDom()
-    const { card, thread } = mailCard()
-    const head = fakeEl(); head.dataset.action = 'mail-toggle'; head.dataset.id = 'ch1'
-    ;(head as any).closest = (sel: string) => sel === '.fd-mail-chan' ? card : null
-    const span = fakeEl()   // 真实浏览器里 e.target 是子 span:没有 dataset.action
-    ;(span as any).closest = (sel: string) => sel === '[data-action]' ? head : null
-    ;(invokeApi as any).mockResolvedValueOnce({ letters: [] })
-    ;(invokeApi as any).mockResolvedValue({ ok: true })
-    const { __onMailboxActionForTest } = await import('./a2a-agents.js')
-    await __onMailboxActionForTest?.({ target: span } as any)
-    expect(thread.hidden).toBe(false)
-    // 清场:收起,复位模块级 openMailThreadEl
-    await __onMailboxActionForTest?.({ target: head } as any)
-  })
-
-  it('线程展开期间 refresh 不重建信箱块(未寄出的草稿不被吞);收起后恢复重建', async () => {
-    const el = installDom()
-    const { card, thread } = mailCard()
-    const btn = fakeEl(); btn.dataset.action = 'mail-toggle'; btn.dataset.id = 'ch1'
-    ;(btn as any).closest = (sel: string) => sel === '.fd-mail-chan' ? card : null
-    ;(invokeApi as any).mockResolvedValueOnce({ letters: [] })
-    ;(invokeApi as any).mockResolvedValue({ ok: true })
-    const { __onMailboxActionForTest } = await import('./a2a-agents.js')
-    await __onMailboxActionForTest?.({ target: btn } as any)          // 展开
-    expect(thread.hidden).toBe(false)
-    el['fd-mailbox'].innerHTML = 'SENTINEL'
-    renderForageDesk({ agents: [], inbound: null, mailbox: [chan] })
-    expect(el['fd-mailbox'].innerHTML).toBe('SENTINEL')               // 跳过重建
-    await __onMailboxActionForTest?.({ target: btn } as any)          // 收起
-    renderForageDesk({ agents: [], inbound: null, mailbox: [chan] })
-    expect(el['fd-mailbox'].innerHTML).toContain('fd-mail-chan')      // 恢复重建
-  })
-})
-
 describe('peerReach — 伙伴卡片的可达性一行', () => {
   it('信箱对端(没有 url)显示中继而不是 "undefined"', () => {
     const line = peerReach({
@@ -441,30 +244,10 @@ describe('peerReach — 伙伴卡片的可达性一行', () => {
   })
 })
 
-describe('refresh 的级联', () => {
-  it('刷觅食台时把心愿也刷了 —— 回信是别人什么时候回就什么时候到,不刷就永远停在 0 张', async () => {
-    const win = new Window()
-    Object.assign(globalThis, { document: win.document, HTMLButtonElement: win.HTMLButtonElement })
-    win.document.body.innerHTML = '<div id="fd-wish-list"></div><div id="fd-wish-count"></div>'
-    vi.resetModules()
-    const api = (await import('../api.js')).invokeApi as any
-    api.mockResolvedValue({})
-    const wishes = await import('./wishes.js')
-    wishes.activateWishes()
-    const { refresh } = await import('./a2a-agents.js')
-    await refresh()
-    expect(api).toHaveBeenCalledWith('GET', '/v1/social/wishes')
-    wishes.deactivateWishes()
-    win.happyDOM.abort()
-  })
-})
-
-
-describe('觅食读取与信箱的页面所有权', () => {
+describe('觅食读取的页面所有权', () => {
   let win: Window
   let mod: typeof import('./a2a-agents.js')
   let call: ApiMock
-  const channels = [{ id: 'alpha', peer_label: '甲的 CC' }, { id: 'beta', peer_label: '乙的 CC' }]
   const deferred = () => {
     let resolve!: (value: any) => void
     let reject!: (reason: any) => void
@@ -472,25 +255,13 @@ describe('觅食读取与信箱的页面所有权', () => {
     return { promise, resolve, reject }
   }
   const drain = async () => { for (let i = 0; i < 12; i++) await Promise.resolve() }
-  const mail = () => win.document.getElementById('fd-mailbox')!
-  const card = (id: string) => mail().querySelector(`[data-chan-id="${id}"]`)!
-  const input = (id: string) => card(id).querySelector<TestHTMLInputElement>('.fd-mail-input')!
-  const act = async (id: string, action = 'mail-toggle') => {
-    const target = card(id).querySelector<TestHTMLElement>(`[data-action="${action}"]`)!
-    await mod.__onMailboxActionForTest({ target } as any)
-  }
-  const write = (id: string, text: string) => {
-    input(id).value = text
-    input(id).dispatchEvent(new win.Event('input', { bubbles: true }))
-  }
-  const success = (method: string, path: string) => {
+  const note = () => win.document.querySelector<TestHTMLElement>('#fd-social-note')!
+  const success = (_method: string, path: string) => {
     if (path === '/v1/a2a/list') return { agents: [{ id: 'friend', name: '朋友' }] }
     if (path === '/v1/social/inbound') return { enabled: true }
-    if (path === '/v1/penpal/channels') return { channels }
-    if (path.startsWith('/v1/penpal/letters?')) return { letters: [{ id: 'in1', direction: 'in', plaintext: '已有来信', created_at: new Date().toISOString() }] }
+    if (path === '/v1/health') return { subsystems: [{ name: 'social', state: 'ok' }] }
     if (path === '/v1/journal') return { items: [] }
     if (path === '/v1/social/relationships') return { relationships: [] }
-    if (path === '/v1/social/wishes') return { wishes: [] }
     if (path === '/v1/a2a/info') return { enabled: true }
     return { ok: true }
   }
@@ -502,13 +273,12 @@ describe('觅食读取与信箱的页面所有权', () => {
       <div id="fd-hero-status"></div><div id="fd-social-note"></div><div id="fd-peers"></div><div id="fd-peers-count"></div>
       <button id="fd-connect-btn">连接朋友</button><section id="fd-net"><details><summary>你的觅食网</summary><button id="fd-pair-start">生成配对码</button></details></section>
       <button id="fd-inbound-toggle"></button><div id="fd-inbound-note"></div><div id="a2a-server-banner"></div><ul id="a2a-agents-list"></ul>
-      <div id="fd-mailbox"></div><span id="fd-mailbox-count"></span><span id="fd-tools-sub"></span>
     </section>`
     const api = await import('../api.js')
     call = api.invokeApi as any
     call.mockReset().mockImplementation(async (method: string, path: string) => success(method, path))
     mod = await import('./a2a-agents.js')
-    mod.renderForageDesk({ agents: [{ id: 'friend', name: '朋友' }], inbound: { enabled: true }, mailbox: channels })
+    mod.renderForageDesk({ agents: [{ id: 'friend', name: '朋友' }], inbound: { enabled: true } })
   })
   afterEach(() => {
     mod.__stopPairTimersForTest()
@@ -517,172 +287,47 @@ describe('觅食读取与信箱的页面所有权', () => {
 
   it('网络读取失败显示可重试错误，不伪装为社交关闭或零位朋友', async () => {
     call.mockImplementation(async (method: string, path: string) => {
-      if (['/v1/a2a/list', '/v1/social/inbound', '/v1/penpal/channels'].includes(path)) throw new Error('network down')
+      if (['/v1/a2a/list', '/v1/social/inbound', '/v1/health'].includes(path)) throw new Error('network down')
       return success(method, path)
     })
     await mod.initA2AAgentsTab()
     const hero = win.document.getElementById('fd-hero-status')!
     expect(hero.textContent).not.toContain('0 位')
     expect(hero.textContent).toContain('暂时')
-    expect(win.document.getElementById('fd-social-note')!.textContent).not.toContain('尚未开启')
-    expect(mail().textContent).toContain('暂时')
-    expect(mail().querySelector('[data-action="social-enable"]')).toBeNull()
-    expect(mail().querySelector('[data-action="mailbox-retry"]')).not.toBeNull()
+    expect(note().hidden).toBe(true)
+    expect(note().querySelector('[data-action="social-enable"]')).toBeNull()
     call.mockImplementation(async (method: string, path: string) => success(method, path))
-    mail().querySelector<TestHTMLButtonElement>('[data-action="mailbox-retry"]')!.click()
+    hero.querySelector<TestHTMLButtonElement>('[data-action="forage-retry"]')!.click()
     await drain()
-    expect(mail().textContent).toContain('甲的 CC')
+    expect(hero.textContent).toContain('1 位')
   })
 
-  it('响应缺少 agents / channels 数组时仍是读取错误', async () => {
+  it('响应缺少 agents / subsystems 数组时仍是读取错误，不当成社交关着', async () => {
     call.mockResolvedValue({})
     await mod.refresh()
     expect(win.document.getElementById('fd-hero-status')!.textContent).not.toContain('0 位')
-    expect(mail().textContent).not.toContain('还没有笔友')
-    expect(mail().querySelector('[data-action="mailbox-retry"]')).not.toBeNull()
+    expect(win.document.getElementById('fd-hero-status')!.textContent).toContain('暂时')
+    expect(note().hidden).toBe(true)
   })
 
-  it.each(['module_off'])('仅明确 %s 才显示开启引导', async (code) => {
-    call.mockImplementation(async (method: string, path: string) => {
-      if (path === '/v1/penpal/channels') throw new Error(code)
-      return success(method, path)
-    })
+  it('社交模块是 off 才显示启用按钮；degraded（开着但没起来）不劝去开', async () => {
+    const withSocial = (state: string) => async (method: string, path: string) =>
+      path === '/v1/health' ? { subsystems: [{ name: 'social', state }] } : success(method, path)
+    call.mockImplementation(withSocial('degraded'))
     await mod.refresh()
-    expect(mail().querySelector('[data-action="social-enable"]')).not.toBeNull()
-    expect(win.document.getElementById('fd-social-note')!.textContent).toContain('尚未开启')
-  })
-
-  it('线程读取失败保留已有正文和新草稿，并可在本线程重试', async () => {
-    await act('alpha')
-    write('alpha', '未寄出的新草稿')
-    await act('alpha')
-    call.mockImplementation(async (method: string, path: string) => {
-      if (path.includes('letters?channel_id=alpha')) throw new Error('暂时断线')
-      return success(method, path)
-    })
-    await act('alpha')
-    expect(input('alpha').value).toBe('未寄出的新草稿')
-    expect(card('alpha').textContent).toContain('已有来信')
-    expect(card('alpha').querySelector('[data-action="mail-retry"]')).not.toBeNull()
-    call.mockImplementation(async (method: string, path: string) => success(method, path))
-    await act('alpha', 'mail-retry')
-    expect(input('alpha').value).toBe('未寄出的新草稿')
-    expect(card('alpha').querySelector('.fd-mail-note')!.textContent).not.toContain('看信失败')
-  })
-
-  it('缺少 letters 数组不伪装成零封信，也不标记已读', async () => {
-    call.mockImplementation(async (method: string, path: string) => path.includes('letters?') ? {} : success(method, path))
-    call.mockClear()
-    await act('alpha')
-    expect(card('alpha').textContent).toContain('看信失败')
-    expect(card('alpha').textContent).not.toContain('还没有信')
-    expect(call.mock.calls.some(c => c[1] === '/v1/penpal/letters/read')).toBe(false)
-  })
-
-  it('读取挂起后切到另一线程，旧读取不会写回或标已读', async () => {
-    const old = deferred()
-    call.mockImplementation(async (method: string, path: string) => path.includes('channel_id=alpha') ? old.promise : success(method, path))
-    const reading = act('alpha')
-    await act('beta')
-    write('beta', '乙的新草稿')
-    old.resolve({ letters: [{ id: 'late', direction: 'in', plaintext: '甲的迟到来信' }] })
-    await reading
-    expect(card('alpha').textContent).not.toContain('甲的迟到来信')
-    expect(input('beta').value).toBe('乙的新草稿')
-    expect(call.mock.calls.some(c => c[1] === '/v1/penpal/letters/read' && c[2]?.channel_id === 'alpha')).toBe(false)
-  })
-
-  it('收起、整块刷新、再打开同一线程保留草稿', async () => {
-    await act('alpha')
-    write('alpha', '保留这一稿')
-    await act('alpha')
+    expect(note().hidden).toBe(true)
+    call.mockImplementation(withSocial('off'))
     await mod.refresh()
-    await act('alpha')
-    expect(input('alpha').value).toBe('保留这一稿')
+    expect(note().hidden).toBe(false)
+    call.mockImplementation(async (method: string, path: string) =>
+      path === '/v1/social/enable' ? { enabled: true, restart_required: true } : withSocial('off')(method, path))
+    const button = note().querySelector<TestHTMLButtonElement>('[data-action="social-enable"]')!
+    await mod.__onSocialNoteClickForTest({ target: button } as any)
+    expect(call).toHaveBeenCalledWith('POST', '/v1/social/enable', { enabled: true })
+    expect(button.textContent).toBe('已启用')
   })
 
-  it('首次寄信单飞，成功只清空所提交正文，不吞途中输入的新草稿', async () => {
-    await act('alpha')
-    write('alpha', '第一封')
-    const post = deferred()
-    call.mockImplementation(async (method: string, path: string) => method === 'POST' && path === '/v1/penpal/letters' ? post.promise : success(method, path))
-    const sending = act('alpha', 'mail-send')
-    write('alpha', '写下一封')
-    const duplicate = act('alpha', 'mail-send')
-    await drain()
-    const sends = call.mock.calls.filter(c => c[1] === '/v1/penpal/letters').length
-    post.resolve({ ok: true })
-    await Promise.all([sending, duplicate])
-    expect(sends).toBe(1)
-    expect(input('alpha').value).toBe('写下一封')
-    expect(card('alpha').querySelector('.fd-mail-bubbles')!.textContent).toContain('第一封')
-    expect(card('alpha').querySelector('.fd-mail-bubbles')!.textContent).not.toContain('写下一封')
-  })
-
-  it('寄信挂起后切换并重开同一线程，迟到返回不追加、不清空新线程草稿', async () => {
-    await act('alpha')
-    write('alpha', '已提交的信')
-    const post = deferred()
-    call.mockImplementation(async (method: string, path: string) => method === 'POST' && path === '/v1/penpal/letters' ? post.promise : success(method, path))
-    const sending = act('alpha', 'mail-send')
-    await act('beta')
-    await act('alpha')
-    write('alpha', '重开后的新稿')
-    expect(card('alpha').querySelector<TestHTMLButtonElement>('[data-action="mail-send"]')!.disabled).toBe(true)
-    post.resolve({ ok: true })
-    await sending
-    expect(card('alpha').querySelector('.fd-mail-bubbles')!.textContent).not.toContain('已提交的信')
-    expect(input('alpha').value).toBe('重开后的新稿')
-    expect(card('alpha').querySelector<TestHTMLButtonElement>('[data-action="mail-send"]')!.disabled).toBe(false)
-  })
-
-  it('已知 send_failed 同 letter 重投也单飞，并保留途中新稿', async () => {
-    await act('alpha')
-    write('alpha', '重投内容')
-    call.mockImplementation(async (method: string, path: string) => path === '/v1/penpal/letters' ? { ok: false, error: 'send_failed', letter_id: 'same-letter' } : success(method, path))
-    await act('alpha', 'mail-send')
-    const post = deferred()
-    call.mockImplementation(async (method: string, path: string) => path === '/v1/penpal/letters/resend' ? post.promise : success(method, path))
-    const sending = act('alpha', 'mail-send')
-    const duplicate = act('alpha', 'mail-send')
-    write('alpha', '新的草稿')
-    await drain()
-    const sends = call.mock.calls.filter(c => c[1] === '/v1/penpal/letters/resend').length
-    post.resolve({ ok: true })
-    await Promise.all([sending, duplicate])
-    expect(sends).toBe(1)
-    expect(input('alpha').value).toBe('新的草稿')
-  })
-
-  it('信箱局部读取错误不重建当前线程或清空未读计数', async () => {
-    await act('alpha')
-    write('alpha', '继续写')
-    win.document.getElementById('fd-mailbox-count')!.textContent = '2 封未读'
-    call.mockImplementation(async (method: string, path: string) => {
-      if (path === '/v1/penpal/channels') throw new Error('network down')
-      return success(method, path)
-    })
-    await mod.refresh()
-    expect(input('alpha').value).toBe('继续写')
-    expect(card('alpha').textContent).toContain('已有来信')
-    expect(win.document.getElementById('fd-mailbox-count')!.textContent).not.toBe('')
-  })
-
-  it('离页使迟到刷新和寄信失效，返回页面后保留未提交草稿', async () => {
-    await act('alpha')
-    write('alpha', '提交正文')
-    const post = deferred()
-    call.mockImplementation(async (method: string, path: string) => method === 'POST' && path === '/v1/penpal/letters' ? post.promise : success(method, path))
-    const sending = act('alpha', 'mail-send')
-    write('alpha', '离页前的新稿')
-    mod.deactivateA2AAgentsTab()
-    post.resolve({ ok: true })
-    await sending
-    call.mockImplementation(async (method: string, path: string) => success(method, path))
-    await mod.refresh()
-    await act('alpha')
-    expect(input('alpha').value).toBe('离页前的新稿')
-    expect(card('alpha').querySelector('.fd-mail-bubbles')!.textContent).not.toContain('提交正文')
+  it('离页使迟到刷新失效', async () => {
     const read = deferred()
     call.mockImplementation(async (method: string, path: string) => path === '/v1/a2a/list' ? read.promise : success(method, path))
     const refreshing = mod.refresh()
@@ -691,83 +336,6 @@ describe('觅食读取与信箱的页面所有权', () => {
     read.resolve({ agents: [] })
     await refreshing
     expect(win.document.getElementById('fd-hero-status')!.textContent).toBe('离页状态')
-  })
-
-  it('已收起线程的旧寄信按钮不会提交另一线程之外的草稿', async () => {
-    await act('alpha')
-    write('alpha', '甲的草稿')
-    const oldButton = card('alpha').querySelector('[data-action="mail-send"]')!
-    await act('beta')
-    call.mockClear()
-    await mod.__onMailboxActionForTest({ target: oldButton } as any)
-    expect(call.mock.calls.some(c => c[1] === '/v1/penpal/letters')).toBe(false)
-    expect(input('alpha').value).toBe('甲的草稿')
-  })
-
-  it('提交正文未改就收起重开，迟到成功清理该正文而不向新线程追加', async () => {
-    await act('alpha')
-    write('alpha', '已经寄出的正文')
-    const post = deferred()
-    call.mockImplementation(async (method: string, path: string) => method === 'POST' && path === '/v1/penpal/letters' ? post.promise : success(method, path))
-    const sending = act('alpha', 'mail-send')
-    await act('alpha')
-    await act('alpha')
-    post.resolve({ ok: true })
-    await sending
-    expect(input('alpha').value).toBe('')
-    expect(card('alpha').querySelector('.fd-mail-bubbles')!.textContent).not.toContain('已经寄出的正文')
-    await act('alpha', 'mail-send')
-    expect(call.mock.calls.filter(c => c[1] === '/v1/penpal/letters')).toHaveLength(1)
-  })
-
-  it('寄信成功使更早的挂起读取失效并重读，不抹掉已寄气泡或新草稿', async () => {
-    await act('alpha')
-    await act('alpha')
-    const oldRead = deferred()
-    let reads = 0
-    call.mockImplementation(async (method: string, path: string) => {
-      if (path.includes('letters?channel_id=alpha')) return ++reads === 1 ? oldRead.promise : {
-        letters: [{ id: 'sent', direction: 'out', plaintext: '刚寄出的信', created_at: new Date().toISOString() }, { id: 'in1', direction: 'in', plaintext: '已有来信', created_at: new Date().toISOString() }],
-      }
-      return success(method, path)
-    })
-    const reading = act('alpha')
-    await drain()
-    write('alpha', '刚寄出的信')
-    const sending = act('alpha', 'mail-send')
-    write('alpha', '接着写的新稿')
-    await sending
-    await drain()
-    oldRead.resolve({ letters: [] })
-    await reading
-    expect(reads).toBe(2)
-    expect(card('alpha').querySelector('.fd-mail-bubbles')!.textContent).toContain('刚寄出的信')
-    expect(card('alpha').querySelector('.fd-mail-bubbles')!.textContent).toContain('已有来信')
-    expect(input('alpha').value).toBe('接着写的新稿')
-  })
-
-  it('首次读取挂起期间寄信成功，即使重读失败也保留已寄正文和新草稿', async () => {
-    const oldRead = deferred()
-    let reads = 0
-    call.mockImplementation(async (method: string, path: string) => {
-      if (path.includes('letters?channel_id=alpha')) {
-        if (++reads === 1) return oldRead.promise
-        throw new Error('短暂断线')
-      }
-      return success(method, path)
-    })
-    const reading = act('alpha')
-    await drain()
-    write('alpha', '已经成功寄出')
-    const sending = act('alpha', 'mail-send')
-    write('alpha', '新的未提交稿')
-    await sending
-    await drain()
-    oldRead.resolve({ letters: [] })
-    await reading
-    expect(card('alpha').querySelector('.fd-mail-bubbles')!.textContent).toContain('已经成功寄出')
-    expect(input('alpha').value).toBe('新的未提交稿')
-    expect(card('alpha').querySelector('[data-action="mail-retry"]')).not.toBeNull()
   })
 
   it('主配对入口展开觅食网并把焦点给六位码生成按钮', async () => {
@@ -1004,11 +572,9 @@ describe('觅食管理动作的页面、实体与弹层所有权', () => {
     if(path==='/v1/a2a/list')return {agents:[{id:'alpha',name:'Alpha',url:'https://a.test'},{id:'beta',name:'Beta',url:'https://b.test'}]}
     if(path==='/v1/social/inbound')return {enabled:false}
     if(path==='/v1/a2a/info')return {enabled:true,base_url:'https://home.test'}
-    if(path==='/v1/penpal/channels')return {channels:[]}
+    if(path==='/v1/health')return {subsystems:[]}
     if(path==='/v1/journal')return {items:[]}
     if(path==='/v1/social/relationships')return {relationships:[]}
-    if(path==='/v1/social/wishes')return {wishes:[]}
-    if(path==='/v1/social/intro/offers')return {offers:[]}
     return {ok:true}
   }
   beforeEach(async()=>{
@@ -1018,7 +584,7 @@ describe('觅食管理动作的页面、实体与弹层所有权', () => {
     vi.stubGlobal('confirm',()=>true)
     ;(win.HTMLDialogElement.prototype as any).showModal=function(){this.open=true}
     ;(win.HTMLDialogElement.prototype as any).close=function(){this.open=false}
-    win.document.body.innerHTML=`<article class="dash-pane" data-pane="a2a-agents"><span id="fd-hero-status"></span><span id="fd-peers-count"></span><span id="fd-peers"></span><div id="fd-social-note"></div><button id="fd-inbound-toggle"></button><div id="fd-inbound-note"></div><div id="fd-mailbox"></div><span id="fd-mailbox-count"></span><span id="fd-tools-sub"></span><div id="a2a-server-banner"></div><ul id="a2a-agents-list"></ul><button id="a2a-add-btn"></button><div id="fd-catch"></div><span id="fd-catch-count"></span><div id="fd-people"></div><span id="fd-people-count"></span></article>
+    win.document.body.innerHTML=`<article class="dash-pane" data-pane="a2a-agents"><span id="fd-hero-status"></span><span id="fd-peers-count"></span><span id="fd-peers"></span><div id="fd-social-note"></div><button id="fd-inbound-toggle"></button><div id="fd-inbound-note"></div><div id="a2a-server-banner"></div><ul id="a2a-agents-list"></ul><button id="a2a-add-btn"></button><div id="fd-catch"></div><span id="fd-catch-count"></span><div id="fd-people"></div><span id="fd-people-count"></span></article>
       <aside id="a2a-activity-drawer" hidden><h3 id="a2a-activity-title"></h3><ul id="a2a-activity-list"></ul><button id="a2a-activity-close"></button></aside>
       <dialog id="a2a-test-modal"><h3 id="a2a-test-title"></h3><input id="a2a-test-text"><div id="a2a-test-result"></div><button id="a2a-test-inbound"></button><button id="a2a-test-outbound"></button><button id="a2a-test-close"></button><button id="a2a-test-modal-close"></button></dialog>
       <dialog id="a2a-add-modal"><form id="a2a-add-form"><input name="url"><button type="submit">预览</button></form><section id="a2a-add-preview" hidden><h4 id="a2a-preview-name"></h4><p id="a2a-preview-description"></p><ul id="a2a-preview-capabilities"></ul><input name="id"><input name="outbound_key"><button id="a2a-install-confirm"></button><button id="a2a-install-cancel"></button></section><section id="a2a-add-success" hidden><pre id="a2a-add-curl"></pre><button id="a2a-add-close"></button></section><button id="a2a-add-modal-close"></button></dialog>`

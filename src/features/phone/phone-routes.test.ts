@@ -20,7 +20,6 @@ describe('phoneRouteAllowed', () => {
   it('链接令牌与设备令牌同一套(裁决 1),但终端会话的「接着说」「拍板」(评审 10-15 #3)与「CC 的信」(2026-10-18,私事;连同能读出信页的 chat/file)只给配好的设备;只允局域网的三条', () => {
     // chat/file:信的每一页也镜像进对话,链接令牌不能从这里读出信(评审 10-19 #1)
     const deviceOnly = [
-      'GET /v1/standing-goals', 'GET /v1/standing-goal', 'POST /v1/standing-goal/draft', 'POST /v1/standing-goal/create', 'POST /v1/standing-goal/update', 'POST /v1/standing-goal/control', 'POST /v1/standing-goal/decide',
       'POST /v1/phone/joins/resolve',
       // 配对手机就是主人：设备令牌可以读记录本，链接令牌不能。
       'GET /v1/matter/notes',
@@ -30,7 +29,7 @@ describe('phoneRouteAllowed', () => {
       'GET /v1/roster', 'GET /v1/places', 'POST /v1/places/seen', 'POST /v1/places/answer',
       'GET /v1/notebook', 'GET /v1/notebook/unseen', 'GET /v1/notebook/deletions', 'POST /v1/notebook/seen', 'POST /v1/notebook/write', 'POST /v1/notebook/strike', 'POST /v1/notebook/paper', 'POST /v1/notebook/delete',
       'GET /v1/memory/topics', 'GET /v1/memory/topics/detail', 'POST /v1/memory/topics/open', 'POST /v1/memory/topics/rename', 'POST /v1/memory/topics/merge', 'POST /v1/memory/topics/delete', 'POST /v1/memory/topics/entry/wrong', 'POST /v1/memory/topics/unmerge', 'POST /v1/memory/topics/folder/move', 'GET /v1/subscribe/topics',
-      'GET /m/api/letters', 'GET /m/api/letters/page', 'GET /m/api/chat/file', 'POST /m/api/cli/permission', 'POST /m/api/cli/say', 'GET /m/api/jobs', 'POST /m/api/jobs/action', 'GET /m/api/activity', 'GET /m/api/matter/rewind', 'POST /m/api/matter/rewind', 'POST /m/api/matter/review-return', 'POST /m/api/matter/review-comment', 'POST /m/api/matter/review-comments-send', 'POST /m/api/matter/say', 'POST /m/api/matter/create', 'POST /m/api/matter/permission', 'POST /m/api/matter/answer', 'POST /m/api/matter/handoff', 'POST /m/api/session/continue', 'POST /m/api/matter/worktree', 'POST /m/api/chat/say', 'POST /m/api/push/register', 'POST /m/api/push/test',
+      'GET /m/api/letters', 'GET /m/api/letters/page', 'GET /m/api/chat/file', 'POST /m/api/cli/permission', 'POST /m/api/cli/say', 'GET /m/api/jobs', 'POST /m/api/jobs/action', 'GET /m/api/activity', 'POST /m/api/matter/review-return', 'POST /m/api/matter/say', 'POST /m/api/matter/create', 'POST /m/api/matter/permission', 'POST /m/api/matter/answer', 'POST /m/api/matter/handoff', 'POST /m/api/session/continue', 'POST /m/api/matter/worktree', 'POST /m/api/chat/say', 'POST /m/api/push/register', 'POST /m/api/push/test',
       // 收敛 5b(2026-10-21):网页不再有这几页,链接令牌的读收回(#463「私事,收敛时再看」)
       'GET /m/api/chat', 'GET /m/api/chat/search', 'GET /m/api/chat/voice', 'GET /m/api/memory', 'GET /m/api/sessions', 'GET /m/api/session', 'GET /m/api/session/continue', 'GET /m/api/cli/sessions', 'GET /m/api/cli/activity',
       // 理念 2(2026-10-21):链接范围 = 链接页面扫出来的调用(scripts/link-routes-from-source.guard.test.ts);网页不再调的 22 条收回
@@ -46,6 +45,10 @@ describe('phoneRouteAllowed', () => {
       'GET /v1/cli/sessions', 'GET /v1/overseer/today', 'GET /v1/connections',
       // 第 3 步(手上的桌面就是 CC):切换某台手是否为「这是我用的电脑」只给设备令牌与本机桌面,链接令牌与手本身拒。
       'POST /v1/hands/own',
+      // 回到一条会话的小卡(2026-12-26):和 GET /v1/cli/activity 同一条会话的内容,同样只给设备
+      'GET /v1/cli/return',
+      // 主人另一台电脑报额度读数:走同一个入口,处理器只认手(手机、链接都 403)。
+      'POST /v1/quota/readings',
       // P3c-3:收回的话 / 恢复、待办改状态、看到哪了的新键 —— 别名行都是 link: none,新键同
       'GET /v1/memory/retractions', 'POST /v1/memory/retractions/restore', 'POST /v1/knowledge/facts/set_fact_status', 'POST /v1/journal/seen',
       // P3c-4:交办选项 / 模型、扔掉分块上传的材料、电脑上的原生会话的新键 —— 别名行都是 link: none,新键同
@@ -55,7 +58,7 @@ describe('phoneRouteAllowed', () => {
       'GET /v1/cli/activity', 'GET /v1/activity', 'GET /v1/jobs', 'POST /v1/jobs/action', 'GET /v1/letters/sent', 'GET /v1/letters/page',
       // P3d-2:主人对话、记忆、表情、接着做、分块上传的新键 —— 别名行都是 link: none,新键同
       'GET /v1/matter/owner-chat/page', 'POST /v1/matter/owner-chat/say', 'GET /v1/matter/owner-chat/voice', 'GET /v1/companion/transcribe',
-      'GET /v1/matter/owner-chat/model', 'POST /v1/matter/owner-chat/model', 'GET /v1/memory/curated', 'POST /v1/memory/correct', 'GET /v1/stickers/file/',
+      'GET /v1/matter/owner-chat/model', 'POST /v1/matter/owner-chat/model', 'GET /v1/memory/curated', 'POST /v1/memory/correct', 'GET /v1/memory/portrait/view', 'POST /v1/memory/portrait/update', 'GET /v1/stickers/file/',
       'GET /v1/workbench/session/continue', 'POST /v1/workbench/session/continue', 'GET /v1/workbench/attachment/upload', 'POST /v1/workbench/attachment/chunk',
       // P3d-3:终端会话拍板 / 接着说一句起的不撞名的新键 —— 同别名行只给设备(评审 10-15 #3)
       'GET /v1/protocol/capabilities','GET /v1/matter/owner-chat/window','GET /v1/matter/owner-chat/work','GET /v1/matter/owner-chat/events','POST /v1/matter/owner-chat/stop','POST /v1/cli/session-stop',
@@ -63,8 +66,8 @@ describe('phoneRouteAllowed', () => {
       // P3e-1:一件事上的动作与交办的新键(/v1/matter/*)—— 别名行都是 link: none(停下除外,见下),新键同
       'POST /v1/matter/permission', 'POST /v1/matter/answer', 'GET /v1/matter/artifact','GET /v1/matter/permission-script', 'POST /v1/matter/handoff', 'POST /v1/matter/worktree',
       'POST /v1/matter/create', 'GET /v1/matter/create-receipt',
-      // P3e-2:撤掉这一轮、改动与逐文件审阅的新键 —— 别名行都是 link: none,新键同
-      'GET /v1/matter/rewind', 'POST /v1/matter/rewind', 'GET /v1/matter/changes', 'POST /v1/matter/review-mark', 'POST /v1/matter/review-return', 'POST /v1/matter/review-comment', 'POST /v1/matter/review-comments-send']
+      // P3e-2:改动与逐文件审阅的新键 —— 别名行都是 link: none,新键同
+      'GET /v1/matter/changes', 'POST /v1/matter/review-mark', 'POST /v1/matter/review-return']
     expect([...LINK_ROUTES].sort()).toEqual([...PHONE_ROUTES].filter(r => !deviceOnly.includes(r)).sort())
     for (const r of deviceOnly) { expect(PHONE_ROUTES.has(r)).toBe(true); expect(LINK_ROUTES.has(r)).toBe(false) }
     // 链接令牌剩下的就是链接页面会调的那几条:配对、设置页、此刻、一起做的看与停
@@ -125,7 +128,7 @@ describe('链接令牌白名单(审计续,10-20):读也要显式归类,缺省只
     const reads = [...LINK_ROUTES].filter(r => !r.startsWith('POST ')).sort()
     expect(reads).toHaveLength(10)
     expect(reads.filter(r => r.startsWith('GET /v1/'))).toEqual(['GET /v1/home', 'GET /v1/matter', 'GET /v1/matters', 'GET /v1/phone/art/presence'])
-    for (const r of ['GET /v1/activity', 'GET /v1/jobs', 'GET /v1/letters/sent', 'GET /v1/letters/page', 'GET /v1/cli/activity', 'GET /v1/phone/state', 'GET /v1/matter/owner-chat/file', 'GET /v1/matter/owner-chat/search', 'GET /v1/cli/sessions', 'GET /v1/overseer/today', 'GET /v1/connections', 'GET /m/api/today', 'GET /m/api/connections', 'GET /m/api/activity', 'GET /m/api/chat/file', 'GET /m/api/jobs', 'GET /m/api/letters', 'GET /m/api/letters/page', 'GET /m/api/matter/rewind', 'GET /m/api/chat', 'GET /m/api/memory', 'GET /m/api/sessions', 'GET /m/api/cli/sessions', 'GET /m/api/cli/activity']) expect(LINK_ROUTES.has(r), r).toBe(false)
+    for (const r of ['GET /v1/activity', 'GET /v1/jobs', 'GET /v1/letters/sent', 'GET /v1/letters/page', 'GET /v1/cli/activity', 'GET /v1/phone/state', 'GET /v1/matter/owner-chat/file', 'GET /v1/matter/owner-chat/search', 'GET /v1/cli/sessions', 'GET /v1/overseer/today', 'GET /v1/connections', 'GET /m/api/today', 'GET /m/api/connections', 'GET /m/api/activity', 'GET /m/api/chat/file', 'GET /m/api/jobs', 'GET /m/api/letters', 'GET /m/api/letters/page', 'GET /m/api/chat', 'GET /m/api/memory', 'GET /m/api/sessions', 'GET /m/api/cli/sessions', 'GET /m/api/cli/activity']) expect(LINK_ROUTES.has(r), r).toBe(false)
     // /set 链接打开的那一版网页(配对前)要读的这几条必须留着
     for (const r of ['GET /m', 'GET /m/api/home', 'GET /m/api/matters', 'GET /m/api/matter', 'GET /v1/phone/art/presence']) expect(LINK_ROUTES.has(r), r).toBe(true)
   })

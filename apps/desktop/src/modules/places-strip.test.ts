@@ -754,3 +754,46 @@ it('选着一行时点没有文件夹的话题那一行 ⇒ 原来那一行不�
   expect(melu().getAttribute('aria-pressed')).toBe('false')
   expect(onSelect).toHaveBeenLastCalledWith(null)
 })
+
+it('故障不被小结冲掉，概况不报空闲，点开直达出问题的那一件', async () => {
+  const progress = { state: 'failed', blocked: 1, at: NOW - 10 * MIN, target: { kind: 'matter', id: 'check' }, summary: '没做成', next: '先排查原因' }
+  const p = place('登录', { matterIds: ['copy', 'check'], status: 'failed', line: '手机登录验证', updatedAt: NOW, progress,
+    recap: { text: '旧小结', at: NOW - MIN, source: 'cc' } })
+  const onSituation = vi.fn()
+  const { onOpen } = mount({ places: [p], version: '1' }, { onSituation })
+  await strip!.refresh()
+  const row = document.querySelector<HTMLButtonElement>('.place-row')!
+  const both = placeLine({ ...p, alsoChanged: 1, progress: { ...p.progress!, other: { line: '修改登录页文案', state: 'reported', summary: '已有回报' } } })
+  expect(both).toContain('修改登录页文案')
+  expect(both).toContain('已有回报')
+  expect(both).not.toContain('也动过')
+  expect(row.textContent).toContain('手机登录验证')
+  expect(row.textContent).toContain('先排查原因')
+  const line = '逐一检查所有手机机型在几种网络环境下登录的结果'.repeat(3)
+  expect(placeLine({ ...p, line })).toBe('没做成，先排查原因 · ' + line)
+  expect(row.textContent).toContain('10 分钟前')
+  expect(onSituation).toHaveBeenLastCalledWith('一件需要查看。', false, false)
+  row.click()
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'matter', id: 'check' })
+})
+
+it('进展指向的会话已不在话题里，不打开别的任务', async () => {
+  const p = place('登录', { progress: { state: 'quiet', at: NOW, blocked: 1, summary: '可能卡住', next: '先看最后的动静', target: { kind: 'terminal', id: 'gone' } } })
+  const { onOpen, onSelect } = mount({ places: [p], version: '1' })
+  await strip!.refresh()
+  document.querySelector<HTMLButtonElement>('.place-row')!.click()
+  expect(onOpen).not.toHaveBeenCalled()
+  expect(onSelect).not.toHaveBeenCalledWith(p)
+})
+
+it('能用的小结保留下一步，旧轮次或另一条会话的小结不能盖住本轮', () => {
+  const p = place('登录', { line: '手机登录验证', status: 'replied', sessionIds: ['s1'],
+    progress: { state: 'reported', blocked: 0, at: NOW, target: { kind: 'terminal', id: 's1' }, summary: '已有回报', next: '核对结果' } })
+  const draw = (sessionId: string, at: number) => renderPlacesHtml([{ ...p, recap: { source: 'cc', text: '填完了表单', sessionId, at, awayFrom: NOW - MIN } }],
+    { selected: null, stale: false, now: NOW })
+  expect(draw('s1', NOW)).toContain('填完了表单')
+  expect(draw('s1', NOW)).toContain('核对结果')
+  expect(draw('s1', NOW)).toContain('核对结果 · 填完了表单')
+  expect(draw('s1', NOW - MIN)).not.toContain('填完了表单')
+  expect(draw('s2', NOW)).not.toContain('填完了表单')
+})

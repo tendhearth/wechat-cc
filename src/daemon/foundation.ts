@@ -199,6 +199,8 @@ export async function openFoundation(opts: { stateDir: string; handOnly?: boolea
 export type Foundation = Awaited<ReturnType<typeof openFoundation>> & {
   dangerously: boolean
   terminalTranscriptRoots?: import('./local-import').LocalHistoryRoots
+  /** 本机 AI Meter 的 state.json;不给 ⇒ 不读(subscription-quota 模块)。 */
+  aimeterPath?: string
   /** 隔离验收可传入带观察器的真实依赖,不替换模块导出。 */
   tokenRegistry?: import('./internal-api/token-registry').TokenRegistry
   makeCheckupTurn?: typeof import('../features/checkup').makeCheckupTurn
@@ -206,10 +208,6 @@ export type Foundation = Awaited<ReturnType<typeof openFoundation>> & {
   /** 测试缝:「待说」补说那一拍的间隔(main.ts BootDaemonOpts.speechFlushIntervalMs)。 */
   speechFlushIntervalMs?: number
   /** 测试缝:定时任务 / 提醒的调度间隔(main.ts BootDaemonOpts)。 */
-  standingGoalTransport?: import('../features/standing-goals').StandingGoalTransport
-  standingGoalsIntervalMs?: number
-  standingGoalsNow?: () => number
-  standingGoalsSampleLoad?: () => { load: number; cores: number }
   scheduledJobsIntervalMs?: number
   reminderIntervalMs?: number
   /** 测试缝(S3b):本机空闲秒数的探针(缺省 lib/machine-idle)与「先只在桌面提示」之后推 App 的等待(缺省 10 分钟)。 */

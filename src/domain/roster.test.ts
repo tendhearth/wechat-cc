@@ -6,7 +6,7 @@ const MIN = 60_000
 const HOUR = 60 * MIN
 
 function input(over: Partial<RosterInput> = {}): RosterInput {
-  return { matters: [], tasks: new Map(), pending: new Map(), relays: new Map(), terminals: [], seen: () => null, now: NOW, ...over }
+  return { matters: [], tasks: new Map(), pending: new Map(), terminals: [], seen: () => null, now: NOW, ...over }
 }
 const task = (id: string, over: Partial<RosterInput['matters'][number]> = {}) => ({ id, kind: 'task', title: `事 ${id}`, state: 'working' as const, archivedAt: null, updatedAt: NOW - MIN, agents: ['codex'], ...over })
 const term = (id: string, over: Partial<RosterInput['terminals'][number]> = {}) => ({ session_id: id, code: id.slice(0, 4), source: 'claude', status: 'running' as const, project: 'bx', last_summary: '在改', last_event_at: NOW - MIN, pending: null, ...over })
@@ -65,16 +65,6 @@ describe('buildRoster', () => {
     ] }))
     expect(out.map(r => r.id)).toEqual(['cccc0002'])
     expect(ROSTER_BACK_WINDOW_MS).toBe(24 * HOUR)
-  })
-
-  it('多棒:relay 带上,只有当前棒 current', () => {
-    const [r] = buildRoster(input({
-      matters: [task('dddd0001', { agents: ['claude', 'codex'] })],
-      tasks: new Map([['dddd0001', { status: 'running', phase: 'working' }]]),
-      relays: new Map([['dddd0001', { index: 2, total: 3, currentAgent: 'codex' }]]),
-    }))
-    expect(r!.relay).toEqual({ index: 2, total: 3 })
-    expect(r!.agents).toEqual([{ id: 'claude', current: false }, { id: 'codex', current: true }])
   })
 
   it('在做却 31 分钟没动静 ⇒ quiet', () => {

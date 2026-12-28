@@ -39,6 +39,8 @@ export interface ResolveOpts {
   /** false ⇒ 只放索引行、不带细节(交给执行者的简报)。缺省带。 */
   bodies?: boolean
   placements?: (picked: readonly MatchTopic[]) => Promise<PlacedItem[]>
+  /** 这个话题是在哪条会话里聊的,一行;说不出 ⇒ null。 */
+  where?: (topic: MatchTopic) => string | null
 }
 
 async function judge(text: string, cands: MatchTopic[], reason: 'ambiguous' | 'zero-candidates', o: ResolveOpts): Promise<TopicJudgeSelection | null> {
@@ -107,6 +109,9 @@ export async function resolveTopicRecall(text: string, topics: readonly MatchTop
     rendered = [renderTopicsBlock(text, picked, live ? 600 : undefined, renderOptions),live].filter(Boolean).join('\n')
     entryIds = picked.flatMap(t => pickEntries(text, t, MAX_ENTRIES, preferredEntryIds.get(t.id)).map(e => e.id))
   }
+  // 出处跟着条目一起给:不给的话,问「在哪聊的」时 CC 会照着条目猜一个(2026-12-26 把 Codex 说成了 Claude Code)
+  const where = o.where ? picked.map(o.where).filter(Boolean) : []
+  if (where.length) rendered += '\n' + where.join('\n')
   // A readable relay title still contains executor data. Index-only recall must
   // retain its data boundary even though it omits the fenced body.
   const relayed=picked.some(t=>t.entries.some(e=>entryIds.includes(e.id)&&e.body?.startsWith(LEDGER_DATA_HEAD)))
@@ -128,6 +133,8 @@ export async function loadMatchTopics(threads: ThreadsStore, chatId: string): Pr
 }
 
 export interface TopicRecallDeps {
+  /** 见 ResolveOpts.where;读不出来当没有。 */
+  where?: (chatId: string, topic: MatchTopic) => string | null
   places?: PlaceMapPromptReader & Pick<PlacesReader, 'placeForEntries'>
   activity?: (chatId:string) => Promise<Map<string, ProjectActivity>>
   onAdopt?: (chatId: string, requestId: string, result: TopicRecallResult, messageIds: string[]) => void
@@ -164,7 +171,11 @@ export function makeTopicRecall(d: TopicRecallDeps): TopicRecall {
           return items
         } catch { return [] }
       } : undefined
-      const r = await resolveTopicRecall(text, topics, { activity, bodies:false, placements, cheapEval: d.cheapEval(), ...(d.timeoutMs !== undefined ? { timeoutMs: d.timeoutMs } : {}), log: d.log })
+      const where = (t: MatchTopic) => {
+        try { return d.where?.(chatId, t) ?? null }
+        catch (err) { d.log('TOPICS', `where failed: ${err instanceof Error ? err.message : String(err)}`); return null }
+      }
+      const r = await resolveTopicRecall(text, topics, { activity, bodies:false, placements, where, cheapEval: d.cheapEval(), ...(d.timeoutMs !== undefined ? { timeoutMs: d.timeoutMs } : {}), log: d.log })
       if (!contextAllowed()) return null
       d.log('TOPICS', `recall chat=${chatId} via=${r?.via ?? 'index-none'} elapsedMs=${Date.now() - started} topics=${r?.topicIds.join(',') ?? ''}`)
       if (r && d.onAdopt) r.adopt = (requestId, messageIds = []) => {

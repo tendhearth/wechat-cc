@@ -162,3 +162,23 @@ describe('provider (default provider) is writable', () => {
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })
+
+describe('disabled_providers (这台不用哪几家)', () => {
+  it('写进去、读回来、清掉;默认 provider 停不了,停用的也当不了默认', async () => {
+    const { mkdtempSync, rmSync, readFileSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'cfg-off-'))
+    const cfg = () => JSON.parse(readFileSync(join(dir, 'agent-config.json'), 'utf8'))
+    try {
+      writeFileSync(join(dir, 'agent-config.json'), JSON.stringify({ provider: 'codex' }))
+      expect(await writeConfigKey(dir, 'disabled_providers', 'claude')).toMatchObject({ ok: true, effect: 'daemon-restart' })
+      expect(cfg().disabled_providers).toEqual(['claude'])
+      expect(await writeConfigKey(dir, 'provider', 'claude')).toMatchObject({ ok: false, error: 'invalid_value' })
+      for (const bad of ['codex', 'claude,codex', 'all', 'bogus']) expect((await writeConfigKey(dir, 'disabled_providers', bad)).ok).toBe(false)
+      expect(cfg()).toMatchObject({ provider: 'codex', disabled_providers: ['claude'] })
+      expect((await writeConfigKey(dir, 'disabled_providers', '')).ok).toBe(true)
+      expect(cfg()).not.toHaveProperty('disabled_providers')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})

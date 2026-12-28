@@ -6,10 +6,9 @@
  * - phone:手机 /m/api/*(daemon mobile-workbench);同上。
  * - 不写某个表面 ⇒ 那个表面没声明这个码,按 FALLBACK 的前缀规则走(大多落到 500)。
  * - entry:交办被拒的码,桌面 task-entry-contract.js 另有一份(桌面 JS 引不到这里),守卫核对两份一致。
- * - rewind:回退那一组,桌面回包带上 service 挂在 Error 上的 reason / detail 等。
  * - wechat:微信回复(features/workbench/wechat-control failure());wechatWorktree:微信独立工作区四个动作被拒时那句。{id} = 任务编号。
  *
- * 桌面与 App 的文案不在这里:桌面按场景各有一张表(同一个码在撤回 / 回退 / 脚本里说法不同),App 先映射成自己的 BackendCode 再走 i18n;
+ * 桌面与 App 的文案不在这里:桌面按场景各有一张表(同一个码在撤回 / 脚本里说法不同),App 先映射成自己的 BackendCode 再走 i18n;
  * 两边都由守卫核对「认的码都在这张表里」。码只当字符串传(协议前向兼容,不做 enum)。
  */
 export type WorkbenchErrorOut = number | readonly [status: number, as: string]
@@ -19,7 +18,6 @@ export interface WorkbenchErrorSpec {
   readonly phone?: WorkbenchErrorOut
   readonly phoneJoin?: WorkbenchErrorOut
   readonly entry?: true
-  readonly rewind?: true
   readonly matter?: string
   readonly wechat?: string
   readonly wechatWorktree?: string
@@ -72,14 +70,7 @@ export const WORKBENCH_ERRORS: Readonly<Record<string, WorkbenchErrorSpec>> = Ob
   matter_project_registration_requires_approval: {desktop: 409, matter: '这个项目还没登记，请先让主人在确认卡上批准这个文件夹。'},
   matter_project_ambiguous: {desktop: 409, matter: '这个项目名有重名，无法唯一确定；请改用列表中的精确项目编号或路径。'},
   invalid_request: {desktop: 400, matter: '事项编号或交接参数不正确；请确认事项编号、执行者和具体要求后重试。'},
-  invalid_matter_plan: {desktop: 409, matter: '交办参数不正确；请提供标题和按顺序排列的 1–6 棒，每棒都要有具体要求，多棒时每棒都要填已登记的执行者。'},
-  matter_plan_stale: {desktop: 409, matter: '这份拆法的状态已变，请先查看事项进展。'},
-  matter_parallel_requires_project: {desktop: 409, matter: '并行需要一个 Git 项目，每位执行者会用独立工作区。'},
-  matter_parallel_requires_approval: {desktop: 409, matter: '请先在批准卡确认并行拆法。'},
-  matter_parallel_uncommitted: {desktop: 409, matter: '请先提交上一棒的工作区，再接着并行。'},
-  matter_parallel_not_ready: {desktop: 409, phone: 409, wechatWorktree: '等并行组结束后，再选一个有工作区的版本合回。'},
-  matter_parallel_snapshot_changed: {desktop: 409, phone: 409, wechatWorktree: '这版的提交变了，已更新对照。看过新对照后请再选一次。'},
-  matter_parallel_choice_ambiguous: {desktop: 409, wechatWorktree: '你想用哪份对照？请带上那一版的任务编号，例如「用 Codex 那版 任务 <编号>」。'},
+  invalid_matter_plan: {desktop: 409, matter: '交办参数不正确；请提供标题和一项 legs，写清具体要求；一次只交给一位已登记的执行者。'},
   matter_conversation_unavailable: {desktop: 409, matter: '无法唯一确定当前主人对话的轮次；请回到原对话重试。'},
   matter_plan_failed: {desktop: 409, matter: '创建事项时遇到错误；请检查工作区和执行者状态后重试，不要告诉主人还在等批准。'},
   matter_handoff_failed: {desktop: 409, matter: '没有接上下一棒；请检查事项编号、工作区和执行者状态后重试。'},
@@ -106,30 +97,11 @@ export const WORKBENCH_ERRORS: Readonly<Record<string, WorkbenchErrorSpec>> = Ob
   until_unattended_unsupported: {desktop: 422, phone: 422, entry: true},
   workbench_attachments_unsupported: {desktop: 422, phone: 422, entry: true, wechat: '这个执行者暂不支持工作任务附件，没有开始工作。请移除附件，或改用支持附件的执行者。'},
   workbench_execution_unsupported: {desktop: 422, phone: 422, entry: true, wechat: '这个执行者暂不支持所选执行设置，没有开始工作。请改为自动设置，或选择其他执行者。'},
-  // ── 回退(2026-10-21):rewind ⇒ 桌面回包带 reason / detail / backupRef / path(s) / rolledBack
-  review_round_discarded: {desktop: 409, phone: 409, rewind: true},
-  rewind_confirmation_required: {desktop: 409, phone: 409, rewind: true},
-  rewind_confirmation_stale: {desktop: 409, phone: 409, rewind: true},
-  rewind_failed: {desktop: 502, phone: 502, rewind: true},
-  rewind_ignored_conflict: {desktop: 409, phone: 409, rewind: true},
-  rewind_merged: {desktop: 409, phone: 409, rewind: true},
-  rewind_needs_owner: {matter: '这件事的回退需要主人处理；请先完成回退确认，再接下一棒。', desktop: 409, phone: 409, rewind: true},
-  rewind_noop: {desktop: 422, phone: 422, rewind: true},
-  rewind_not_blocked: {desktop: 409, rewind: true},
-  rewind_not_latest: {desktop: 409, phone: 409},
-  rewind_shared_folder: {desktop: 409, phone: 409, rewind: true},
-  rewind_unavailable: {desktop: 422, phone: 422, rewind: true},
-  rewind_undo_stale: {desktop: 409, rewind: true},
-  rewind_undo_unavailable: {desktop: 409, rewind: true},
-  // ── 改动审阅 / 行评论 / 按块撤回
+  // ── 改动审阅 / 按块撤回
   invalid_review_reference: {desktop: 400},
-  review_comment_conflict: {desktop: 409, phone: 409},
-  review_comment_limit: {desktop: 409, phone: 409},
-  review_comment_not_found: {desktop: 404, phone: 404},
-  review_comment_sent: {desktop: 409, phone: 409},
   review_file_changed: {desktop: 409},
   review_file_unmarkable: {desktop: 400},
-  review_hunk_stale: {desktop: 409, phone: 409},
+  review_hunk_stale: {desktop: 409},
   review_revert_unavailable: {desktop: 422},
   // ── 独立工作区(2026-10-07);wechatWorktree = 微信「任务 <编号> 提交 / 合回 / 删除工作区 / 重开工作区」被拒时那句
   not_worktree: {desktop: 422, phone: 422, wechatWorktree: '这件事不在独立工作区里，没有可提交、合回或删除的分支。'},
@@ -216,7 +188,7 @@ export const WORKBENCH_ERRORS: Readonly<Record<string, WorkbenchErrorSpec>> = Ob
   // 2026-10-21 架构复查:这里写明是有意的差异,不再只靠兜底规则。
   workbench_not_wired: {desktop: 503, phone: [503, 'unavailable']},
   // 模块门(第三批 3b,daemon internal-api 的路由层统一回,routes.ts 表里的 module 字段):主人关的 ⇒ module_off;开着却没起来 ⇒
-  // module_degraded(带 detail)。手机老 App 不认这两个码 ⇒ 同 workbench_not_wired 收成 unavailable;桌面认原码(wishes / people / a2a-agents)。
+  // module_degraded(带 detail)。手机老 App 不认这两个码 ⇒ 同 workbench_not_wired 收成 unavailable;桌面认原码(people / a2a-agents)。
   module_off: {desktop: 503, phone: [503, 'unavailable']},
   module_degraded: {desktop: 503, phone: [503, 'unavailable']},
   // 模块开着、只是处理器还没挂上来(开机途中,架构终态 A3):稍后再试,不是关了也不是坏了。

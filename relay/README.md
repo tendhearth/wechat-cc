@@ -2,6 +2,8 @@
 
 > 手机隧道在官方中继 v2(`apps/relay`,见 docs/maintainer/relay.md)。本目录原来的 `/tunnel/*` 随协议 v1 在 2026-10-25 退休(架构终态 F4),代码已删;这里只剩 mailbox。`pset.html` / `pset.src.html` 是中继 v2 也在用的公网壳页(`bun run build:mobile` 生成)。
 
+> **2026-12-25**:笔友来信删了,daemon 不再轮询信箱。这台中继现在只剩一个用途 —— 六位配对码(`wechat-cc pair`)双方在这里碰头交换名片。下面第 5、6 节里讲来信的部分是历史。
+
 > Standalone content-blind mailbox relay for wechat-cc sub-project B. NOT part of
 > the daemon. Node-builtin-only (Bun + bun:sqlite). Manually verified on the VPS
 > (outside CI). See docs/superpowers/specs/2026-07-19-penpal-mailbox-transport-B-design.md.
@@ -43,7 +45,7 @@ Add the relay to the daemon's own advertised list (edit `agent-config.json` in t
 ```json
 { "social_enabled": true, "mailbox_relays": ["https://mailbox.youdamaster.cc"] }
 ```
-Restart the daemon. On boot it generates `mailbox-key.json` (0600) in the state dir and the poller starts (log tag `SCHED mailbox scheduler started`). Advertise `{mailbox_addr, mailbox_enc_pub, relays}` to peers by registering them with `transport: "mailbox"`.
+Restart the daemon. On boot it generates `mailbox-key.json` (0600) in the state dir and 配对 (`wechat-cc pair`) becomes available (it only needs `mailbox_relays`, not `social_enabled`).
 
 ## 5. Manual end-to-end verification (two machines behind NAT)
 1. On daemon A: `cat "$STATE_DIR/mailbox-key.json" | jq .addr` → note A's mailbox address; confirm the file is `-rw-------` (0600).

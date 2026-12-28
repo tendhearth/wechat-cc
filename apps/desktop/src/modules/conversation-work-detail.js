@@ -2,7 +2,7 @@
 import {createAgentAvatars} from '../shared/agent-avatars.js'
 import {renderWorkbenchLedger} from './workbench-ledger.js'
 import { V1,v1 } from '../daemon-client.js'
-import { terminalInputReason } from './thing-thread-model.js'
+import { reopenRefusal, terminalInputReason } from './thing-thread-model.js'
 import { bindTerminalDraft } from './terminal-draft.js'
 
 /** Open the canonical kind first. Terminal/act ids never enter workbench task APIs.
@@ -14,11 +14,11 @@ export async function openConversationWork(call,id,openTask,onClose) {
   return showWorkDetail(call,detail,undefined,onClose)
 }
 
-/** @param {(method:any,path:string,body?:any)=>Promise<any>} call @param {string} sessionId @param {() => void} [onClose] @param {string} [requestId] */
-export function openConversationTerminal(call,sessionId,onClose,requestId){return showWorkDetail(call,{matter:{kind:'terminal',title:'电脑上的会话'},bindings:[{surface:'cli',surfaceKey:sessionId}]},undefined,onClose,requestId)}
+/** @param {(method:any,path:string,body?:any)=>Promise<any>} call @param {string} sessionId @param {() => void} [onClose] @param {string} [requestId] @param {(draft:{text:string})=>unknown} [onDelegate] */
+export function openConversationTerminal(call,sessionId,onClose,requestId,onDelegate){return showWorkDetail(call,{matter:{kind:'terminal',title:'电脑上的会话'},bindings:[{surface:'cli',surfaceKey:sessionId}]},undefined,onClose,requestId,onDelegate)}
 
-/** @param {(method:any,path:string,body?:any)=>Promise<any>} call @param {any} detail @param {HTMLElement} [mount] @param {() => void} [onClose] @param {string} [requestId] */
-export async function showWorkDetail(call,detail,mount,onClose,requestId){
+/** @param {(method:any,path:string,body?:any)=>Promise<any>} call @param {any} detail @param {HTMLElement} [mount] @param {() => void} [onClose] @param {string} [requestId] @param {(draft:{text:string})=>unknown} [onDelegate] */
+export async function showWorkDetail(call,detail,mount,onClose,requestId,onDelegate){
   const dialog=document.createElement(mount?'section':'dialog');dialog.className='wb-history-dialog';dialog.ariaLabel=detail.matter.title
   const title=document.createElement('h2');title.textContent=detail.matter.title
   const close=document.createElement('button');close.type='button';close.textContent='关闭';close.onclick=()=>{ if(dialog instanceof HTMLDialogElement)dialog.close();else{dispose();dialog.remove()} }
@@ -59,7 +59,8 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
   const heading=document.createElement('header');heading.className='terminal-direct-heading';heading.append(title,stop,close)
   const summary=document.createElement('p');summary.className='terminal-work-summary'
   dialog.classList.add('terminal-work-detail')
-  dialog.prepend(heading);body.append(summary);dialog.append(draftHint,composer)
+  const back=document.createElement('section');back.className='terminal-return';back.ariaLabel='上次停在哪';back.hidden=true
+  dialog.prepend(heading);body.before(back);body.append(summary);dialog.append(draftHint,composer)
   if(mount){send.ariaLabel='发送';send.textContent='↑'}
   /** @type {any} */ let session=null
   /** @type {string|undefined} */ let shownRequest
@@ -68,7 +69,7 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
   /** @type {string|undefined} */ let deciding
 
   let sessionFresh=false,remote=false,connection=0
-  const draft=bindTerminalDraft(sessionId,input,reflectComposer,()=>{note.textContent='没送成，请重试'})
+  const draft=bindTerminalDraft(sessionId,input,reflectComposer,error=>{note.textContent=reopenRefusal(error)||'没送成，请重试'})
   closeDraft=draft.dispose
   composer.before(draft.recovery)
   const stopped=()=>document.documentElement.hasAttribute('data-desk-cc-stopped')
@@ -77,16 +78,15 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
   function reflectComposer(){
     const reason=inputReason()
     if(input.value&&note.textContent==='已收下')note.textContent=''
-    composer.hidden=session?.status==='ended'
-    draft.recovery.hidden=composer.hidden||!draft.unconfirmed
-    input.disabled=composer.hidden||!session
-    input.placeholder=reason||'接着说…'
-    draftHint.hidden=composer.hidden||!input.value||!reason||!!note.textContent
+    draft.recovery.hidden=!draft.unconfirmed
+    input.disabled=!session
+    input.placeholder=reason||(session?.status==='ended'?'接着说，会重新打开这次会话…':'接着说…')
+    draftHint.hidden=!input.value||!reason||!!note.textContent
     const hint=draftHint.hidden?'':reason
     if(draftHint.textContent!==hint)draftHint.textContent=hint
     input.ariaDescription=hint||null
     send.title=reason
-    send.disabled=composer.hidden||!!reason||draft.sending||draft.unconfirmed||!input.value.trim()
+    send.disabled=!!reason||draft.sending||draft.unconfirmed||!input.value.trim()
   }
   function renderDecision(){
     const pending=session?.pending
@@ -134,7 +134,35 @@ export async function showWorkDetail(call,detail,mount,onClose,requestId){
     if(hash===requestId)card.focus()
   }
 
+  /** Where it stopped and what was settled. Older daemons and any failure simply leave the card out. */
+  let returning=true
+  const loadReturn=async()=>{
+    if(!returning)return
+    returning=false
+    try{
+      const card=await v1(call,V1.cli.return,{query:{session_id:sessionId}})
+      if(!alive)return
+      returning=card.writing===true
+      const line=(/** @type {string} */ tag,/** @type {string} */ text)=>{const node=document.createElement(tag);node.textContent=text;return node}
+      const parts=[]
+      if(card.recap?.text)parts.push(line('h3','上次停在哪'),line('p',card.recap.text))
+      else if(returning)parts.push(line('h3','上次停在哪'),line('p','正在看你们聊到哪了…'))
+      if(card.decided?.length){const list=document.createElement('ul');list.append(...card.decided.map((/** @type {string} */ text)=>line('li',text)));parts.push(line('h3','定了什么'),list)}
+      if(onDelegate&&parts.length&&!returning){
+        const fresh=document.createElement('button');fresh.type='button';fresh.className='desk-text-button';fresh.textContent='带着这些新开一条'
+        fresh.onclick=()=>{
+          const said=input.value.trim()
+          const text=['接着之前的一次会话做。',card.recap?.text&&`上次停在哪\n${card.recap.text}`,card.decided?.length&&`定了什么\n${card.decided.map((/** @type {string} */ line)=>`- ${line}`).join('\n')}`,`这次要做的\n${said}`].filter(Boolean).join('\n\n')
+          close.click()
+          onDelegate({text})
+        }
+        parts.push(fresh)
+      }
+      back.replaceChildren(...parts);back.hidden=!parts.length
+    }catch{ if(alive&&!back.querySelector('ul'))back.hidden=true }
+  }
   const refresh=async()=>{
+    void loadReturn()
     if(busy||!alive)return;busy=true
     const readConnection=connection
     let receivedSession=false

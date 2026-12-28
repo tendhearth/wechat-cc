@@ -1,6 +1,10 @@
 // @repo-guard 仓库里的话题评测样例(eval/output/examples/topic-*.json)只靠索引也要全过
 import { describe, it, expect, vi } from 'vitest'
+import { hostname } from 'node:os'
 import { openTestDb } from '../../lib/db'
+import { makeCliSessionStore } from '../../adapters/store/cli-session-store'
+import { makeMatterStore } from '../../adapters/store/matters-store'
+import { whereDiscussed } from '../../features/roster'
 import { makeThreadsStore } from '../../lib/threads-store'
 import { makeTopicRecall, resolveTopicRecall, TOPIC_JUDGE_TIMEOUT_MS } from './recall'
 import { matchTopics, pickEntries, MAX_ENTRIES, TOPIC_FALLBACK_MAX_CANDIDATES, type MatchTopic } from '../../domain/topic-match'
@@ -134,6 +138,41 @@ describe('resolveTopicRecall', () => {
 })
 
 describe('makeTopicRecall', () => {
+  // 2026-12-26 真机:条目每轮自动带上、却没说出自哪,CC 没再去搜,把 Codex 会话说成了 Claude Code
+  it('条目带着出处:哪台电脑、哪个工具、哪个项目、开头那句;没记出处就不编', async () => {
+    const db = openTestDb(), threads = makeThreadsStore(db), matters = makeMatterStore(db), cwd = '/.cc-computers/repo/github.com/me/garden'
+    const m = matters.create({ kind: 'terminal', title: '杂事', origin: 'cli', projectPath: cwd, ownerChatId: null })
+    matters.bind(m.id, 'cli', 's1')
+    makeCliSessionStore(db).touch({ session_id: 's1', source: 'codex', cwd, machine: '笔记本', origin_agent: 'laptop' }, Date.parse('2026-12-25T12:00:00'))
+    db.query('INSERT INTO followed_matters VALUES(?,?,?)').run(m.id, 'laptop', '笔记本')
+    db.query("INSERT INTO matter_items(matter_id,seq,kind,status,payload_json,created_at,updated_at,cursor) VALUES (?,1,'user_message','completed',?,1,1,1)").run(m.id, JSON.stringify({ text: '两个手机能做什么？' }))
+    for (const [title, matterId] of [['Nate Social', m.id], ['bx', null]] as const) {
+      const id = await threads.create({ chatId: 'owner', title, summary: '', facets: ['task'], tags: [], private: false, episodes: [] })
+      await threads.addEntry({ threadId: id, kind: 'progress', line: `${title} 搭好了`, source: matterId ? 'work' : 'chat', matterId })
+    }
+    const recall = makeTopicRecall({ threads, isOwner: () => true, cheapEval: () => null, log: () => {}, where: (chat, topic) => whereDiscussed(db, chat, hostname(), topic) })
+    expect((await recall('owner', 'Nate Social 忘了在哪里聊的'))!.block)
+      .toContain('「Nate Social」是在这里聊的:笔记本上的 Codex 会话(项目 garden,最近 2026-12-25,开头那句「两个手机能做什么？」,1 条出自它)')
+    expect((await recall('owner', 'bx 在哪聊的'))!.block).not.toContain('是在这里聊的')
+    const broken = makeTopicRecall({ threads, isOwner: () => true, cheapEval: () => null, log: () => {}, where: () => { throw new Error('boom') } })
+    expect((await broken('owner', 'Nate Social 在哪'))!.block).toContain('搭好了')
+  })
+  // 2026-12-26:结束 7 天就删登记,文件夹一删也认不出,主脑上 147 条真聊过的会话有 106 条再也说不出在哪
+  it('结束很久的会话照样说得出在哪;没记下是哪台的不说成这台', async () => {
+    const db = openTestDb(), threads = makeThreadsStore(db), matters = makeMatterStore(db), old = Date.now() - 60 * 24 * 3600_000
+    const store = makeCliSessionStore(db), id = await threads.create({ chatId: 'owner', title: 'garden', summary: '', facets: ['task'], tags: [], private: false, episodes: [] })
+    for (const [session, cwd] of [['s1', '/work/garden'], ['s2', '/Users/nobody-here/garden']] as const) {
+      const m = matters.create({ kind: 'terminal', title: session, origin: 'cli', projectPath: cwd, ownerChatId: null })
+      matters.bind(m.id, 'cli', session)
+      store.touch({ session_id: session, source: 'claude', cwd }, old)
+      matters.setLifecycle(m.id, 'done')
+      await threads.addEntry({ threadId: id, kind: 'progress', line: `${session} 搭好了`, source: 'work', matterId: m.id })
+    }
+    store.prune(Date.now())
+    const where = whereDiscussed(db, 'owner', hostname(), { title: 'garden', entries: (await threads.entriesByThread('owner')).get(id)! })
+    expect(where).toContain('你住的这台上的 Claude 会话')
+    expect(where).toContain('另一台电脑上的 Claude 会话')
+  })
   it('只在主人的对话里;只调还开着的话题和还算数的条目', async () => {
     const db = openTestDb()
     const threads = makeThreadsStore(db)

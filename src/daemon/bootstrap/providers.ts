@@ -1,4 +1,6 @@
 import { resolveClaudeBinary, resolveSdkClaudeBinary } from './claude-env'
+import { hostOf, isSelfHostedHost } from '../../lib/call-classifier'
+import { openaiHedgeMsFromEnv } from '../../lib/timeout-fetch'
 import { cliSetupId, type CliSetupId } from '../../lib/executor-cli-setup'
 import { acpSupportedOn } from '../../adapters/executors/acp/platform'
 import { homedir } from 'node:os'
@@ -22,7 +24,7 @@ import type { ProviderId } from '../../domain/conversation'
 import type { PermissionMode } from '../../domain/capability-matrix'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import type { ConversationStore } from '../../ports/conversation-store'
-import { makeMtimeCachedConfigReader, modelForProvider, type AgentConfig, type AgentProviderKind } from '../../lib/agent-config'
+import { disabledProviders, makeMtimeCachedConfigReader, modelForProvider, type AgentConfig, type AgentProviderKind } from '../../lib/agent-config'
 import type { Access } from '../../lib/access'
 import type { CompanionConfig } from '../../lib/companion-config'
 import { loadAccess } from '../../lib/access'
@@ -41,6 +43,7 @@ import { probeVersion, describeProbeFailure, createProbeRetrier, type VersionPro
 import { UNDER_TEST_RUNNER } from '../../lib/config'
 import { makeCheapEvalPreflight, grokNetworkPreflight } from './cheap-eval-preflight'
 import { assertCallAllowed, unresolvedTarget } from '../../lib/network-gate'
+import { makeOpenaiModels, openaiModelCatalog } from '../openai-models'
 import type { BootstrapDeps } from './types'
 import { AGY_STATIC_SESSION_KEY } from '../internal-api/token-registry'
 import appPkg from '../../../package.json' with { type: 'json' }
@@ -219,7 +222,10 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
   // RFC 03 §3.6 / C7 — auth-agnostic. We do NOT pass `apiKey` to the codex
   // provider; the user's `codex login` or OPENAI_API_KEY env are honored
   // transparently by the SDK.
+  const disabled = disabledProviders(configuredAgent, defaultProviderId)
+  if ((configuredAgent.disabled_providers ?? []).includes(defaultProviderId)) deps.log('BOOT', `disabled_providers 里有默认 provider ${defaultProviderId} — 忽略这一项,它照常用`)
   const registry = createProviderRegistry({
+    disabled,
     // getter:/set cheap / 面板改了 cheap_eval_provider,下一次后台评估就换家,
     // 不用重启(mtime 缓存的读法,一次 stat)。
     cheapEvalProvider: () => readAgentConfig().cheapEvalProvider,
@@ -673,11 +679,15 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
     // preserves narrowing for local const bindings, not object properties).
     const openaiBaseUrl = configuredAgent.openaiBaseUrl
     const defaultOpenaiModel = configuredAgent.openaiModel
+    // 自己机器 / 内网上的模型不补发:多一份只会让它更慢。
+    const openaiHost = hostOf(openaiBaseUrl)
+    const openaiHedgeMs = openaiHost && !isSelfHostedHost(openaiHost) ? openaiHedgeMsFromEnv() : 0
     try {
       const { createOpenAiAgentProvider } = await import('../../adapters/executors/openai/openai-agent-provider')
       const { createApiModel } = await import('../../adapters/executors/openai/api-model')
       const { createMcpToolBridge } = await import('../../adapters/executors/openai/openai-mcp-bridge')
       const { makeChatSessionStore, openAiConnectionHash } = await import('../../adapters/executors/openai/api-sessions')
+      const gatewayModels = makeOpenaiModels({ baseUrl: () => openaiBaseUrl, apiKey: () => openaiKey })
       const provider = createOpenAiAgentProvider({
         approval: {
           revoke: hash => { deps.ilink.resolvePermission(hash, 'deny') },
@@ -689,9 +699,11 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
         },
         // 守护(评审 #193 P1-1):和 makeChatModel 用的是同一份 base URL / 默认模型 —— 注册这一刻读的。
         endpoint: { baseUrl: openaiBaseUrl, model: defaultOpenaiModel },
+        modelCatalog: () => openaiModelCatalog({ list: gatewayModels.list, config: readAgentConfig }),
         // 后台评估单独的模型(现取:改了配置下一次评估就换,不用重启)。
         evalModel: () => readAgentConfig().openaiEvalModel,
         evalFallbackModel: () => readAgentConfig().openaiModel || defaultOpenaiModel,
+        beforeEvalFallback: model => assertCallAllowed(deps.networkGate, { provider: 'openai', baseUrl: openaiBaseUrl, model: model ?? defaultOpenaiModel, exact: true }),
         ...(deps.chatOwnerRules ? { ownerRules: deps.chatOwnerRules } : {}),
         // Built per-spawn (not once at construction) so an operator's `/api <model>` pin — re-read via the mtime-cached
         // config reader through currentModelFor → SpawnContext.model — takes effect on the NEXT session without a daemon
@@ -705,6 +717,7 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
           maxOutputTokens: limits?.maxOutputTokens ?? null,
           maxRetries: limits?.maxRetries ?? 2,
           budget: limits?.budget,
+          hedgeAfterMs: openaiHedgeMs,
           providerName: 'wechat-openai',
           log: deps.log,
           beforeRetry: () => assertCallAllowed(deps.networkGate, { provider: 'openai', baseUrl: openaiBaseUrl, model: model ?? defaultOpenaiModel, exact: true }),
@@ -906,6 +919,7 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
   const refreshInstalledProvider = (input: string): Promise<boolean> => {
     let id: CliSetupId
     try { id = cliSetupId(input) } catch { return Promise.resolve(false) }
+    if (disabled.has(id)) return Promise.resolve(false)
     if (setupInFlight.has(id)) return setupInFlight.get(id)!
     const work = async () => {
       if (registry.has(id)) return true
@@ -940,7 +954,7 @@ export async function registerProviders(deps: ProviderDeps): Promise<ProviderWir
   return {
     refreshInstalledProvider,
     registry, defaultProviderId, codexBinary, codexVersionCheck,
-    providerNotes: () => ({ claude: claudeNote(), ...(codexNote ? { codex: codexNote() } : {}), ...(grokBin ? { grok: grokHomeProblem(deps.stateDir) ?? 'CC 专属 HOME 已登录；CC 工具按会话协商。' } : {}) }),
+    providerNotes: () => ({ ...(registry.has('claude') ? { claude: claudeNote() } : {}), ...(codexNote && registry.has('codex') ? { codex: codexNote() } : {}), ...(grokBin ? { grok: grokHomeProblem(deps.stateDir) ?? 'CC 专属 HOME 已登录；CC 工具按会话协商。' } : {}) }),
     providerProbes: () => probeRetrier.status(),
     stopProviderProbes: () => probeRetrier.stop(),
     reprobeProvider: (id) => probeRetrier.reprobeNow(id),

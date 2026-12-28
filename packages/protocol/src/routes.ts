@@ -79,7 +79,7 @@ export interface PanelSurface {
  * 表里标了 `module: X` 的路由:daemon 的路由层按 X 此刻的状态判能不能走(关着 ⇒ module_off、坏了 ⇒ module_degraded、
  * 还没挂上 ⇒ module_starting);处理器由模块 X 自己挂(`internalApi.mount`),不在 internal-api 的总表里。
  */
-export const MODULE_NAMES = ['social', 'calendar', 'reminders', 'letters', 'atelier', 'stickers', 'journal', 'voice', 'terminal', 'memory', 'phone', 'workbench', 'companion', 'console', 'output-eval', 'checkup', 'notebook', 'account', 'standing-goals'] as const
+export const MODULE_NAMES = ['social', 'calendar', 'reminders', 'letters', 'atelier', 'stickers', 'journal', 'voice', 'terminal', 'memory', 'phone', 'workbench', 'companion', 'console', 'output-eval', 'checkup', 'notebook', 'account'] as const
 export type ModuleName = (typeof MODULE_NAMES)[number]
 
 /**
@@ -152,7 +152,7 @@ export interface RouteSpec {
  * 桌面「连接手机」(plan 7a):设置抽屉弹层与引导页的码、轮询「已连上」。
  *   → POST /v1/matter/share, GET /v1/matter/shares, POST /v1/matter/share/revoke, POST /v1/matter/share/mode, GET /v1/matter/talk, POST /v1/matter/talk(分享一件事:主人在桌面开 / 列 / 撤 / 换档,读和说那段对话)
  *
- *   → POST /v1/phone/link, GET /v1/phone/devices, GET /v1/workbench/models, GET /v1/workbench/sessions, GET /v1/workbench/session, GET /v1/workbench/task, POST /v1/workbench/project, POST /v1/workbench/create, POST /v1/workbench/continue, POST /v1/workbench/cancel, GET /v1/workbench/artifact, POST /v1/workbench/approve, POST /v1/workbench/permission, POST /v1/workbench/archive, POST /v1/workbench/writer-exited, POST /v1/workbench/unattended-ack, GET /v1/workbench/review, POST /v1/workbench/review-mark, POST /v1/workbench/review-return, POST /v1/workbench/review-revert, POST /v1/workbench/review-comment, POST /v1/workbench/review-comments-send, POST /v1/workbench/review-hunk, POST /v1/workbench/worktree, POST /v1/workbench/script-approve, GET /v1/workbench/rewind-preview, POST /v1/workbench/rewind, POST /v1/workbench/rewind-resolve, POST /v1/workbench/import, POST /v1/workbench/prepare-resume, POST /v1/workbench/prepare-continuation, POST /v1/workbench/quota-handoff, POST /v1/workbench/handoff-preview, POST /v1/workbench/handoff, GET /v1/workbench/handoff, GET /v1/workbench/attention, POST /v1/workbench/input, POST /v1/workbench/answer, POST /v1/workbench/withdraw-input
+ *   → POST /v1/phone/link, GET /v1/phone/devices, GET /v1/workbench/models, GET /v1/workbench/sessions, GET /v1/workbench/session, GET /v1/workbench/task, POST /v1/workbench/project, POST /v1/workbench/create, POST /v1/workbench/continue, POST /v1/workbench/cancel, GET /v1/workbench/artifact, POST /v1/workbench/approve, POST /v1/workbench/permission, POST /v1/workbench/archive, POST /v1/workbench/writer-exited, POST /v1/workbench/unattended-ack, GET /v1/workbench/review, POST /v1/workbench/review-mark, POST /v1/workbench/review-return, POST /v1/workbench/review-revert, POST /v1/workbench/review-hunk, POST /v1/workbench/worktree, POST /v1/workbench/script-approve, POST /v1/workbench/import, POST /v1/workbench/prepare-resume, POST /v1/workbench/prepare-continuation, POST /v1/workbench/quota-handoff, POST /v1/workbench/handoff-preview, POST /v1/workbench/handoff, GET /v1/workbench/handoff, GET /v1/workbench/attention, POST /v1/workbench/input, POST /v1/workbench/answer, POST /v1/workbench/withdraw-input
  *
  * 自维护三件套(spec 2026-09-18-self-maintenance §1/§2) — the
  * `wechat-cc selftest chat` CLI drives this route with the SAME
@@ -207,13 +207,6 @@ const ROUTE_TABLE = {
   // ── 内部 API(/v1/*)。注释原样搬自 route-tiers.ts 的 ROUTE_MIN_TIER ─────────────────────
   // Owner Workbench: task instructions and generated artifacts are private.
   // P3c-4(手机原 /m/api/entry/options):手机令牌也走这一条,同一份选项、按手机表面问;只给设备。
-  'GET /v1/standing-goals': { module: 'standing-goals', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
-  'GET /v1/standing-goal': { module: 'standing-goals', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
-  'POST /v1/standing-goal/create': { module: 'standing-goals', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
-  'POST /v1/standing-goal/update': { module: 'standing-goals', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
-  'POST /v1/standing-goal/control': { module: 'standing-goals', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
-  'POST /v1/standing-goal/draft': { module: 'standing-goals', desktop: { tier: 'admin' }, phone: { link: 'none' } },
-  'POST /v1/standing-goal/decide': { module: 'standing-goals', desktop: { tier: 'admin' }, phone: { link: 'none' } },
   'GET /v1/workbench/entry-options': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/workbench/create-entry': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'GET /v1/workbench/entry-receipt': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
@@ -234,6 +227,7 @@ const ROUTE_TABLE = {
   'GET /v1/places/map': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/places/map/pin': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/places/map/outline': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
+  'GET /v1/cli/return': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'GET /v1/terminal/search': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'GET /v1/places': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/places/move': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
@@ -286,20 +280,17 @@ const ROUTE_TABLE = {
   // 交办一件新事 + 回执(桌面双胞胎是 create-entry / entry-receipt)
   'POST /v1/matter/create': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'GET /v1/matter/create-receipt': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
-  // 撤掉这一轮 / 回到某一轮(回退,2026-10-21):预览 + 带 token 执行(桌面双胞胎是 rewind-preview / rewind)
-  'GET /v1/matter/rewind': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
-  'POST /v1/matter/rewind': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
-  // 看改动(手机最近一轮 / 桌面各轮;桌面双胞胎是 review)、逐文件审阅、行评论(2026-10-17 / 10-21)
+  // 看改动(手机最近一轮 / 桌面各轮;桌面双胞胎是 review)、逐文件审阅(2026-10-17)
   'GET /v1/matter/changes': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/matter/review-mark': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/matter/review-return': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
-  'POST /v1/matter/review-comment': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
-  'POST /v1/matter/review-comments-send': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   // 「CC 的连接」:带插件目录与原因,只给 admin。
   // P3c-2(手机原 /m/api/connections):手机令牌也走这一条,处理器按 caller 去掉 detail(routes-connections.ts);只给设备。
   'GET /v1/connections': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   // 主人在家里的桌面 / 已配对手机切换哪台手是「这是我用的电脑」:只给本机 operator 与配对手机设备,链接与手自己一律拒。
   'POST /v1/hands/own': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  // 主人自己的另一台电脑(手)把订阅额度读数报给家里(2026-12-25)。处理器只认 sessionKey=hand,手机、桌面、链接一律拒。
+  'POST /v1/quota/readings': { desktop: { tier: 'admin' }, phone: { link: 'none' } },
   // 桌面「连接手机」(plan 7a):铸 admin 链接令牌 / 打开远程隧道,只给 operator 凭据。
   // 桌面(原 lib.rs 注释):出码(必要时打开远程隧道)与轮询已配对设备。
   'POST /v1/phone/enable-relay': { module: 'phone', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
@@ -343,16 +334,10 @@ const ROUTE_TABLE = {
   'POST /v1/workbench/review-mark': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/workbench/review-return': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/workbench/review-revert': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
-  // 行评论 / 按块撤回(2026-10-21)
-  'POST /v1/workbench/review-comment': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
-  'POST /v1/workbench/review-comments-send': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
+  // 按块撤回(2026-10-21)
   'POST /v1/workbench/review-hunk': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/workbench/worktree': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/workbench/script-approve': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
-  // 回到某一轮(2026-10-21):预览 / 执行 + 撤销 / 停住后主人拍板
-  'GET /v1/workbench/rewind-preview': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
-  'POST /v1/workbench/rewind': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
-  'POST /v1/workbench/rewind-resolve': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/workbench/import': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/workbench/prepare-resume': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/workbench/prepare-continuation': { module: 'workbench', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
@@ -497,22 +482,6 @@ const ROUTE_TABLE = {
   // (=trusted,见 api-info),admin 会让每一次真机点击 403 —— 2026-07-22 那个
   // P0 就是这么来的。**发版评审时请连同同族 trusted 路由一起过一遍。**
   'POST /v1/social/enable': { desktop: { tier: 'trusted' } },
-  // 心愿 (spec 2026-09-04-wish-postcard §4) — same trust class as the old
-  // P4 propose/confirm/cancel it replaces: the CLI/desktop's only credential
-  // is the daemon-wide FILE token (trusted); an admin-tiered route here
-  // would 403 every CLI/desktop call. send IS the real "broadcast to
-  // strangers" step, so FLAG all four for the release security review.
-  'POST /v1/social/wish': { module: 'social', desktop: { tier: 'trusted' } },
-  'POST /v1/social/wish/send': { module: 'social', desktop: { tier: 'trusted' } },
-  'POST /v1/social/wish/cancel': { module: 'social', desktop: { tier: 'trusted' } },
-  'GET /v1/social/wishes': { module: 'social', desktop: { tier: 'trusted' } },
-  // 介绍 (spec 2026-09-04-introduction) — same trust class as the wish
-  // routes above: CLI/desktop's only credential is the daemon-wide FILE
-  // token (trusted); an admin-tiered route here would 403 every real call.
-  'POST /v1/social/intro/request': { module: 'social', desktop: { tier: 'trusted' } },
-  'POST /v1/social/intro/accept': { module: 'social', desktop: { tier: 'trusted' } },
-  'POST /v1/social/intro/decline': { module: 'social', desktop: { tier: 'trusted' } },
-  'GET /v1/social/intro/offers': { module: 'social', desktop: { tier: 'trusted' } },
   // admin — owner-only same-session power: drives a real turn on the
   // owner's own chat session and returns the reply to the caller (app
   // conversation channel, voice arc Stage 0). Same trust class as the
@@ -590,25 +559,11 @@ const ROUTE_TABLE = {
   // P3c-3(手机原 /m/api/seen):手机令牌也走这一条,正文可带 `until`(夹到 now、只往后推);只给设备。
   'POST /v1/journal/seen': { module: 'journal', desktop: { tier: 'trusted' }, phone: { link: 'none' } },
   'POST /v1/journal/remove': { module: 'journal', desktop: { tier: 'trusted' } },
-  // trusted — 配对码 (spec §7). Same trust class as a2a/send + social wish:
+  // trusted — 配对码 (spec §7). Same trust class as a2a/send:
   // internal-api is 127.0.0.1 + 0600 file token; the CLI holds the FILE token
   // (trusted). Acts on an operator-driven pairing, not a world-open broadcast.
   'POST /v1/pair/start': { desktop: { tier: 'trusted' } },
   'POST /v1/pair/accept': { desktop: { tier: 'trusted' } },
-  // 笔友信箱(spec 2026-07-22-penpal-mailbox-desktop)。读=admin(P2
-  // seeks/echoes 读路由先例:桌面 token 是 admin)。发信=trusted —
-  // ⚠️ RELEASE-REVIEW FLAG(下次 dev→master 发布时在 PR body surface):
-  // 作用于已互揭的既有信道(同 reveal / a2a/send 类),不产生新广播或
-  // 新关系;localhost-only internal-api + 0600 文件 token。顺带解锁
-  // 未来的 CLI 回信入口。
-  // (2026-07-22 same-day demotion: reads were born admin copying the P2
-  // precedent — which the live acceptance above proved wrong for the
-  // desktop's trusted file token. All four are trusted now.)
-  'GET /v1/penpal/channels': { module: 'social', desktop: { tier: 'trusted' } },
-  'GET /v1/penpal/letters': { module: 'social', desktop: { tier: 'trusted' } },
-  'POST /v1/penpal/letters': { module: 'social', desktop: { tier: 'trusted' } },
-  'POST /v1/penpal/letters/read': { module: 'social', desktop: { tier: 'trusted' } },
-  'POST /v1/penpal/letters/resend': { module: 'social', desktop: { tier: 'trusted' } },
   // LLM 记忆操作(spec 2026-07-23-daemon-owns-llm-memory-ops)。trusted:桌面/CLI
   // 唯一凭据是 0600 文件 token;localhost、动主人自己的记忆、烧一次 LLM。
   // ⚠️ RELEASE-REVIEW FLAG(下次 dev→master surface)。
@@ -624,6 +579,12 @@ const ROUTE_TABLE = {
   // P3c-3(手机原 /m/api/memory/retractions、/m/api/memory/restore):手机令牌也走这两条,同一份;只给设备。
   'GET /v1/memory/retractions': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/memory/retractions/restore': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  // 「CC 记得你」整理好的那份 + 逐条纠错(2026-10-06);2026-12-25 起桌面和手机同一套画面、同一份数据。
+  // CC 眼中的主人(小像 + 写下来的几段)和「更新画像」,2026-12-27:和上面整理好的那份同一档;不收 chat_id,主人哪台电脑上看的都是家里那份。
+  'GET /v1/memory/portrait/view': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'POST /v1/memory/portrait/update': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'GET /v1/memory/curated': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'POST /v1/memory/correct': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   // 桌面不再起 CLI(架构终态 F6):主人私事,admin + operator,经宿主代理。理由见文件头 operator 那一段。
   'GET /v1/memory/files': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'GET /v1/memory/file': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
@@ -740,9 +701,6 @@ const ROUTE_TABLE = {
   'GET /m': { phone: { link: 'read', reason: '手机页面本身(配对之前也要能打开)' } },
   'GET /v1/phone/state': { phone: { link: 'none' } },
   'GET /v1/phone/art/presence': { phone: { link: 'read', reason: 'CC 的形象画(在不在身边)' } },
-  'GET /v1/memory/curated': { phone: { link: 'none' } },
-  // 「CC 记得你」逐条纠错(2026-10-06)
-  'POST /v1/memory/correct': { phone: { link: 'none' } },
   'GET /v1/home': { phone: { link: 'read', reason: '此刻页的内容(只读)' } },
   'GET /v1/matter/input-receipt': { phone: { link: 'none' } },
   'GET /v1/matter/insight': { phone: { link: 'none' } },
@@ -761,8 +719,9 @@ const ROUTE_TABLE = {
   'POST /v1/jobs/action': { phone: { link: 'none' } },
   'GET /v1/letters/page': { phone: { link: 'none' } },
   // 主人对话用哪个后端 / 模型:读与钉(2026-10-06)
-  'GET /v1/matter/owner-chat/model': { phone: { link: 'none' } },
-  'POST /v1/matter/owner-chat/model': { phone: { link: 'none' } },
+  // 桌面聊天框的模型菜单也走这两条(2026-12-25):当手的电脑整条转给家里,主脑自己的桌面就地回。
+  'GET /v1/matter/owner-chat/model': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'POST /v1/matter/owner-chat/model': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   // 手机上拍板终端会话等批准的那一项(同微信「y/n 码」)、接着说一句(同微信「@码」)(2026-10-14)。P3d-3 起不撞名:
   // `/v1/cli/permission` 是钩子登记 / 等答案(CLI 子进程),`/v1/cli/say` 是 CC 的 terminal_say(按码、回票再等)。
   'POST /v1/cli/decide': { module: 'terminal', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },

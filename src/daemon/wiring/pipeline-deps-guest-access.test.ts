@@ -64,7 +64,6 @@ function setup(admins: string[] = ['admin_chat']) {
     agentConfig: { bot_name: null } as unknown as Bootstrap['agentConfig'],
     sendAssistantText: async () => {},
     social: undefined,
-    penpal: undefined,
     pairing: undefined,
     health: fakeHealth,
   } as unknown as Bootstrap

@@ -14,6 +14,7 @@ import {selectNativeImportMessages} from '../../adapters/workbench/native-adopti
 import {MANAGED_NATIVE_CAPABILITIES} from '../../domain/workbench/executor-capabilities'
 import {removeLink,removeTempDir} from '../../lib/test-temp'
 import {nativeImportMessages} from '../../../apps/desktop/src/modules/workbench-history.js'
+import { makeQuotaRegistry } from '../../domain/provider-quota'
 
 // spec 2026-10-01-tendhearth-continue-sessions §4.1:手机「接着做」的核心。真工作台 + 真 matters + 假原生历史读取器。
 let dir:string,db:Db,matters:MatterStore,service:WorkbenchService|undefined
@@ -27,7 +28,8 @@ function fixture(o:{provider?:NativeHistoryProvider;messages?:NativeHistoryMessa
   const providerId=o.provider??'claude'
   const project=join(dir,'proj');mkdirSync(project,{recursive:true})
   const store=makeWorkbenchStore(db),registry=createProviderRegistry()
-  let version=1,reads=0,active=false,folderBusy=false,sessionBusy=false,resumable=true,quotaOut=false
+  let version=1,reads=0,active=false,folderBusy=false,sessionBusy=false,resumable=true
+  const quotaRegistry=makeQuotaRegistry()
   const changeOn=new Set<number>()
   // gate:不放行 ⇒ 执行者一直起不来(还没派发),用来模拟「在跑的时候 daemon 重启」。
   let gate:Promise<void>|null=null
@@ -52,7 +54,7 @@ function fixture(o:{provider?:NativeHistoryProvider;messages?:NativeHistoryMessa
     ...(o.matters===false?{}:{matters}),
     // nativeId 为 null 问的是「这个文件夹有没有人在用」;带 nativeId 问的是「这个会话有没有人在用」。
     executionConflict:(path,_provider,nativeId)=>{const busy=folderBusy||path===o.busyPath;return nativeId===null?busy:(busy||sessionBusy)},
-    usage:id=>quotaOut&&id==='claude'?({providerId:'claude',plan:null,windows:[],exhausted:true,fetchedAt:Date.now()} as never):null})
+    quotaRegistry})
   service=make()
   return {store,spawn,item,project,read,tailCursor,
     holdReads:()=>{let open!:()=>void;readGate=new Promise<void>(r=>{open=r});return ()=>{readGate=null;open()}},
@@ -60,7 +62,7 @@ function fixture(o:{provider?:NativeHistoryProvider;messages?:NativeHistoryMessa
     /** 模拟 daemon 重启:同一个库上起一个新服务(构造时 recover);旧服务原样留着,不 shutdown(进程是被杀的)。 */
     restart:()=>{const old=service!;service=make(makeWorkbenchStore(db));return old},
     active:(v:boolean)=>{active=v},folderBusy:(v:boolean)=>{folderBusy=v},sessionBusy:(v:boolean)=>{sessionBusy=v},
-    resumable:(v:boolean)=>{resumable=v},quotaOut:(v:boolean)=>{quotaOut=v},changeOnRead:(...n:number[])=>{for(const x of n)changeOn.add(x)}}
+    resumable:(v:boolean)=>{resumable=v},quotaOut:(v:boolean)=>{if(v)quotaRegistry.note('claude','','quota');else quotaRegistry.clear('claude')},changeOnRead:(...n:number[])=>{for(const x of n)changeOn.add(x)}}
 }
 
 describe('selectNativeImportMessages(与桌面 nativeImportMessages 同一条规则)',()=>{

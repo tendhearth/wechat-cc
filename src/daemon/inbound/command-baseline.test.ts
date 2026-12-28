@@ -24,10 +24,7 @@ import { makeProjectLessons } from '../../features/workbench/project-lessons'
 import { makeMemoryImportCommand } from '../../features/memory/import-command'
 import { parseCliReply } from '../../features/terminal/cli-reply'
 import { parseVisitCommand } from '../../features/social/visit-command'
-import { parseLetterCommand } from '../../features/social/penpal-letter-command'
 import { parsePairCommand } from '../../domain/pair-command'
-import { parseSeekCommand } from '../../features/social/seek-command'
-import { parseIntroCommand } from '../../features/social/intro-command'
 import { parseGuestCommand } from '../../domain/guest-command'
 
 const owner = 'owner'
@@ -48,10 +45,7 @@ const MATCHERS: Array<[string, (text: string) => boolean]> = [
   ['cli-reply:memory-import(起头)', t => memoryImport.probe(t, owner)],
   ['cli-reply:cli', t => parseCliReply(t) !== null],
   ['router:visit', t => parseVisitCommand(t) !== null],
-  ['router:letter', t => parseLetterCommand(t) !== null],
   ['router:pair', t => parsePairCommand(t) !== null],
-  ['router:seek', t => parseSeekCommand(t) !== null],
-  ['router:intro', t => parseIntroCommand(t) !== null],
   ['router:guest', t => parseGuestCommand(t) !== null],
 ]
 

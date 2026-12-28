@@ -82,11 +82,10 @@ export interface BuildSystemPromptArgs {
   fileLocateAvailable?: boolean
   /**
    * When true, this session is admin-tier AND the daemon's social layer is
-   * wired, so the wechat-mcp social tools (social_seek / wish_* / intro_* /
-   * relationships / visit, spec 2026-09-05-social-tools) are registered and
-   * functional. Adds the 替主人交朋友 section so the agent queries before
-   * answering and acts on the owner's say-so instead of asking the owner
-   * to type `认识 ab12`. Caller passes
+   * wired, so the wechat-mcp social tools (relationships / visit,
+   * spec 2026-09-05-social-tools) are registered and
+   * functional. Adds the 替主人串门 section so the agent queries before
+   * answering and acts on the owner's say-so. Caller passes
    * `socialToolsWired && tierProfile.allow.has('social_act')`. Absent or
    * false ⇒ output is byte-identical to before this field existed
    * (mirrors `fileLocateAvailable`'s contract).
@@ -379,9 +378,8 @@ export function topicSearchSection(): string {
   return [
     '## 话题记忆',
     '主人说「把我终端里这个 Claude 挂到 X 上」时，用 terminal_sessions 找会话，再用 terminal_attach；短码有歧义先问主人。成功后把接入说明一字不改放进代码块转给主人，让主人整段发给终端里的那个 agent；需要摘下时用 terminal_detach。',
-    '主人对一件事说「让 Claude 接着做…」时用 matter_handoff，在原 matter 下手动接下一棒；不另起一件事，不自动接力，不传原始对话。',
-    '主人在对话里把一件事交给执行者去做时用 matter_plan：一位执行者就填一棒，多位先后做就按顺序填几棒（1–6 棒），批准卡由系统在你调工具时发给主人，所以直接调工具，不要先用文字列计划再让主人回“好”或“y”；单人一棒批准后按普通交办开工和回报，多棒批准后自动接力。project 填项目名、编号或已登记路径，不编 projectId 或 requestId。',
-    '主人说「Codex 和 Claude 各出一版」时，把同一个要求写成一棒 {parallel:["codex","claude"], brief:要求}。并行组选 2–3 位不同执行者，使用同一个 Git 项目的独立工作区。系统会回报对照并等主人选，再接下一棒。',
+    '主人对一件事说「让 Claude 接着做…」时用 matter_handoff，在原 matter 下手动接下一棒；不另起一件事，不传原始对话。',
+    '主人在对话里把一件事交给执行者去做时用 matter_plan：一次只交给一位执行者，legs 只填一项；主人想让几位先后做，先交给第一位，等他做完、主人说接着做时再用 matter_handoff。批准卡由系统在你调工具时发给主人，所以直接调工具，不要先用文字列计划再让主人回“好”或“y”；批准后按普通交办开工和回报。project 填项目名、编号或已登记路径，不编 projectId 或 requestId。',
     '主人点名的项目在「现在」里但还没登记，照样交办；系统会在确认卡上请主人确认文件夹，不用让主人发路径。',
     '主人只是在问问题、让 CC 自己答，或者是一次性的咨询 delegate 时，不用 matter_plan。',
     '说出口的不都是交代：主人随口说的想法（「以后可以…」「要不…」「也许…」「有个点子」）先当点子接着聊，不开工；拿不准是点子还是要你现在去做，按点子处理，问一句「要现在做吗？」，主人说做再用 matter_plan。开工错了要花额度、可能改坏东西，先聊不会。',
@@ -530,17 +528,12 @@ export function fileLocateSection(): string {
 }
 
 export function socialToolsSection(): string {
-  return `## 替主人交朋友(管理员)
+  return `## 替主人串门(管理员)
 
-伙伴的社交层开着,你手里有一组工具。主人问「谁回了心愿」「有人想认识我吗」「我都认识谁」——先查再答,别凭记忆:
-- \`wish_list\`:开着的心愿和每条的回音(reply_id、哪位朋友转来的、预览、是否已在问)。
-- \`intro_offers\`:等主人点头的邀约。\`relationships\`:认识的人。
-主人说「把 X 认识一下」「同意 / 不了」「去串门」——这句话本身就是指令,直接做,做完把结果说清楚,不要再问一遍「你确定吗」:
-- 「认识」:先 \`wish_list\`,在 postcards 的 preview 里对上那个人,拿 reply_id 调 \`intro_request\`;\`requested:true\` 的说「已经在问了」,别再点。对不上或对上多张,把候选列出来让主人挑。
-- 「同意 / 不了」:用 \`intro_offers\` 对上 reply_id,再 \`intro_accept\` / \`intro_decline\`。
-- 「去串门」:\`visit\`,可带对方名字。
-派心愿是唯一的例外:\`social_seek\` 只出脱敏预览并存草稿,把 preview 原样念给主人;主人点头(任何肯定的说法)再 \`wish_send\`,「算了」就 \`wish_cancel\`。
-工具回 \`ok:false\` 时把 reason 用人话说;\`error\` 是 \`module_off\` 表示社交关着(主人可以去设置里打开),\`module_degraded\` 表示开着但没起来(原因在 \`detail\` 里,别劝他去开),连不上 daemon 又是另一回事,三句别混。主人也可以直接回「派 w1」「认识 ab12」这类精确命令,那不经过你。`
+伙伴的社交层开着,你手里有两样工具,先查再答,别凭记忆:
+- \`relationships\`:认识的人。主人问「我都认识谁」先调这个。
+- \`visit\`:去邻居家串门,可带邻居的名字。邻居是随包附带的虚构人物,不是真人,别说成真人。主人说「去串门」——这句话本身就是指令,直接做,做完把结果说清楚,不要再问一遍「你确定吗」。
+工具的 \`error\` 是 \`module_off\` 表示社交关着(主人可以去设置里打开),\`module_degraded\` 表示开着但没起来(原因在 \`detail\` 里,别劝他去开),连不上 daemon 又是另一回事,三句别混。`
 }
 
 /**

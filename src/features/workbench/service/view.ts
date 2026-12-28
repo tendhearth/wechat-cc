@@ -13,10 +13,8 @@ import { isWorkbenchExecutorCapabilities, isWorkbenchProviderId } from '../../..
 import { makeProjectCatalog } from '../../../adapters/workbench/project-catalog'
 import { validateProjectRegistration } from '../../../adapters/workbench/project-registration'
 import { writerAlive } from './writer-exit'
-import { GIT_REVIEW_MIME } from '../git-review'
-import { isRewindParkNote, rewindView } from '../../../adapters/store/workbench/rewind-store'
 import { findPathBlocker } from '../../../adapters/workbench/scheduler'
-import { stepPayload, TERMINAL_TASK_STATUSES, timelineKind, type Task, type WorkbenchListQuery } from '../../../adapters/store/workbench/store'
+import { TERMINAL_TASK_STATUSES, type Task, type WorkbenchListQuery } from '../../../adapters/store/workbench/store'
 import type { AgentRuntimeSnapshot } from '../../../ports/agent-provider'
 import type { TaskWaitingFor } from '../wechat-types'
 import type { WorkbenchPhase, WorkbenchTaskView } from './types'
@@ -196,7 +194,7 @@ export function makeViewDomain(ctx:ServiceCtx, domains:ViewDomains) {
   const agentNamesOf=(ids:Iterable<string|null|undefined>):Record<string,string>=>{const out:Record<string,string>={};for(const id of ids)if(id&&!(id in out))out[id]=ctx.deps.registry.namesOf(id).name;return out}
   const withAgents=(view:WorkbenchTaskView,marks:Marks):WorkbenchTaskView=>{const a=marks.agents.get(view.id),origin=marks.origins.get(view.id);return a?.length||origin?{...view,...(a?.length?{agents:a}:{}),...(origin?{origin}:{})}:view}
   function list(query:WorkbenchListQuery={}) {
-    const providers=ctx.deps.registry.list().flatMap(id=>{const p=ctx.deps.registry.get(id);return isWorkbenchProviderId(id)&&p&&isWorkbenchExecutorCapabilities(p.opts.workbench)?[{id,displayName:ctx.deps.registry.namesOf(id).name,settingsLabel:ctx.deps.registry.namesOf(id).settings,capabilities:structuredClone(p.opts.workbench),quota:quotaExhausted(id),usage:ctx.deps.usage?.(id)??null,refusal:ctx.deps.refusal?.(id)??null}]:[]})
+    const providers=ctx.deps.registry.list().flatMap(id=>{const p=ctx.deps.registry.get(id);return isWorkbenchProviderId(id)&&p&&isWorkbenchExecutorCapabilities(p.opts.workbench)?[{id,displayName:ctx.deps.registry.namesOf(id).name,settingsLabel:ctx.deps.registry.namesOf(id).settings,capabilities:structuredClone(p.opts.workbench),quota:quotaExhausted(id),refusal:ctx.deps.refusal?.(id)??null}]:[]})
     const result=store.listPage(query)
     // 文件夹已经不在、名下也没有没归档的任务 ⇒ 不再列出(2026-10-05):这种项目点进去什么也做不了,
     // 自检 / 临时目录留下的空壳会把「其他项目」撑到几十个。行不删,文件夹回来了就又出现。
@@ -219,18 +217,37 @@ export function makeViewDomain(ctx:ServiceCtx, domains:ViewDomains) {
   // also maintain quota state and inspect scripts, neither is part of the map.
   const rosterRead = {
     attention,
+    // 话题显示 30 天，普通口语候选只有 7 天。已经确定的 id 单独按主人和归档状态核对。
+    candidate(id: string) {
+      const view = projectActivity(id)
+      if (!view || view.requestId) return null
+      const task = store.get(id), run = state.runsByTask.get(id)
+      if (run && !isReplied(run)) return null
+      const restartRequired = !run && continuation(task).mode !== 'resume'
+      const { title, path, providerId, updatedAt, error } = task
+      return { id, title, path, providerId, updatedAt, error, phase: view.phase, restartRequired }
+    },
     list(query: WorkbenchListQuery) {
       const { tasks, page } = store.listPage(query)
-      return { tasks: tasks.map(task => ({ id: task.id, status: task.status, phase: phaseOf(task, state.runsByTask.get(task.id)) })), page }
+      const ids = tasks.map(t => t.id)
+      const imported = store.undispatchedSources(ids)
+      const checks = store.goals.forRoster(ids, id => {
+        const run = state.runsByTask.get(id)
+        return run && `${run.identity}:${run.turnSeq}`
+      })
+      return { tasks: tasks.map(task => {
+        const run = state.runsByTask.get(task.id)
+        return { id: task.id, status: task.status, phase: phaseOf(task, run), check: checks.get(task.id),
+          ...(!run && TERMINAL_TASK_STATUSES.includes(task.status) && imported.has(task.id) ? { importedOnly: true } : {}),
+          ...(task.error === 'provider_quota_exhausted' ? { quota: true } : {}),
+          ...(task.error === 'writer_not_closed' ? { writerExit: 'unconfirmed' } : {}),
+          ...(run?.networkSuspended && !run.networkSuspended.pending ? { networkSuspended: { since: run.networkSuspended.since } } : {}) }
+      }), page }
     },
     detail(id: string) {
       const running = state.runsByTask.get(id)
       return { permissions: running?.permissions.pending() ?? [], questions: running?.questions.pending() ?? [] }
     },
-  }
-  function rewindOf(id:string){
-    const times=store.artifacts(id).filter(a=>a.mime===GIT_REVIEW_MIME).map(a=>a.createdAt)
-    return rewindView(store.rewinds,id,times,at=>store.steps(id).map(step=>timelineKind(step)==='system'&&step.createdAt>=at?stepPayload(step).text:null).filter((text):text is string=>text!==null&&isRewindParkNote(text)).at(-1)??null)
   }
   function detail(id:string,options:{since?:number;sinceCursor?:number}={}) {
     const detail=store.detail(id,options),running=state.runsByTask.get(id)
@@ -240,14 +257,11 @@ export function makeViewDomain(ctx:ServiceCtx, domains:ViewDomains) {
     // 工作区脚本(2026-10-20)只进详情:读 tendhearth.json 要跑 git,列表不背这个;原文给桌面的确认框。
     const view=taskView(detail.task,true),scripts=view.worktree?domains.scripts?.(id)??null:null
     const detailMarks=agentsOf([id]),quotaHandoff=domains.quotaHandoff?.(id)??null
-    const root=store.plans.root(id),groups=store.plans.groups(id)
-    const result={...detail,...(groups.length?{parallelGroups:groups}:{}),...(store.ledger.enabled(id)?{...(store.ledger.terminals.list(id).length?{terminalParticipants:store.ledger.terminals.list(id)}:{}),agentRuns:store.ledger.projectedAgents(root),...store.ledger.recent(root)}:{}),events:detail.events.map(readableExecutionEvent),wechatNotifications,quotaHandoff,...(runtime?{runtime}:{}),execution:store.execution.choice(id),lastExecution:store.execution.last(id),attachments:store.attachments.list(id),task:withAgents(scripts&&view.worktree?{...view,worktree:{...view.worktree,scripts}}:view,detailMarks),agentNames:agentNamesOf([...store.ledger.projectedAgents(root).map(a=>a.executor),...groups.flatMap(g=>g.members.map(m=>m.executor)),view.providerId,...(detailMarks.agents.get(id)??[]),...handoffIds(quotaHandoff)]),inputs:store.liveInputs.list(id),questions:running?.questions.pending()??[],
+    const result={...detail,...(store.ledger.enabled(id)?{...(store.ledger.terminals.list(id).length?{terminalParticipants:store.ledger.terminals.list(id)}:{}),agentRuns:store.ledger.agents(id),...store.ledger.recent(id)}:{}),events:detail.events.map(readableExecutionEvent),wechatNotifications,quotaHandoff,...(runtime?{runtime}:{}),execution:store.execution.choice(id),lastExecution:store.execution.last(id),attachments:store.attachments.list(id),task:withAgents(scripts&&view.worktree?{...view,worktree:{...view.worktree,scripts}}:view,detailMarks),agentNames:agentNamesOf([...store.ledger.agents(id).map(a=>a.executor),view.providerId,...(detailMarks.agents.get(id)??[]),...handoffIds(quotaHandoff)]),inputs:store.liveInputs.list(id),questions:running?.questions.pending()??[],
       // The timeline stays live through cancellation and process cleanup;
       // accepting supplemental input is a separate, narrower capability.
       ...(running?{runId:running.identity}:{}),
       ...(running&&!running.cancelled&&!running.finishing&&!running.uncertain?{inputMode:inputMode(running)}:{}),
-      // 回到某一轮(切片 3):只给独立工作区;能撤销的那一次 / 停住等拍板的那一行,都没有就不带。
-      ...(()=>{if(!view.worktree)return{};const r=rewindOf(id);return r?{rewind:r}:{}})(),
       permissions:running?.permissions.pending() ?? [],...(!running ? {continuation:continuation(store.get(id)),...(store.source(id)?.firstDispatchedAt===null?{requiresExternalClose:true}:{})} : {})}
     return result
   }

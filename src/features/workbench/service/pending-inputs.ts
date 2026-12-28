@@ -80,7 +80,6 @@ export function makePendingInputs(ctx:ServiceCtx) {
       // Keep delivery uncertainty tracked if the durable transition failed.
       running.runtimeInputs?.delete(saved.id)
       if(state.runsByTask.get(saved.taskId)===running&&!running.cancelled&&!running.finishing)running.interactionAt=Date.now()
-      return changed==='delivered'
     }catch{state.autoContinueBlocked.add(saved.taskId)}
   }
 

@@ -383,11 +383,11 @@ export function createInternalApi(deps: InternalApiDeps, options: InternalApiOpt
     })
     const turnChatId = sharedTurn?.kind === 'bound' ? sharedTurn.chatId : undefined
     // Pairing registers the stable device ID as `device:<id>` on the authenticated token.
-    const deviceId = (isNotebook || routeKey === 'GET /v1/places' || moduleFor(routeKey) === 'standing-goals') && caller.origin === 'device' && caller.sessionKey?.startsWith('device:')
+    const deviceId = isNotebook && caller.origin === 'device' && caller.sessionKey?.startsWith('device:')
       ? caller.sessionKey.slice('device:'.length)
       : undefined
     const callerInfo = {
-      tier: caller.tier, origin: caller.origin, chatId: callerChatId, ...(caller.origin === 'session' && caller.sessionKey ? { sessionKey: caller.sessionKey } : {}),
+      tier: caller.tier, origin: caller.origin, chatId: callerChatId, ...(caller.sessionKey && (caller.origin === 'session' || caller.sessionKey === 'hand') ? { sessionKey: caller.sessionKey } : {}), // 'hand' = 主人的另一台电脑(settings-panel 的 HAND_CALLER):处理器要认得出它
       ...(deviceId ? { deviceId } : {}),
       ...(routeKey === 'POST /v1/matter/plan' && caller.recordMatterPlan ? { recordMatterPlan: caller.recordMatterPlan } : {}),
       ...(sharedTurn ? { sharedTurn: sharedTurn.kind, ...(turnChatId ? { turnChatId } : {}) } : {}),
@@ -521,7 +521,7 @@ export function createInternalApi(deps: InternalApiDeps, options: InternalApiOpt
     // than IDLE_QUIET_MS would ALWAYS look idle, and restarting mid-review
     // makes the next boot reclaim it as `failed` — the owner sees "分析失败"
     // with no reason and the spent tokens gone. Marking here covers that plus
-    // plugin install/upgrade, import-local, a2a install, memory write, penpal,
+    // plugin install/upgrade, import-local, a2a install, memory write,
     // voice config — the whole class, at the one place they all pass through.
     //
     // GET is deliberately excluded: the desktop dashboard polls GETs every 5s

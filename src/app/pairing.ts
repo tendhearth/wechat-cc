@@ -8,11 +8,12 @@
  * accept() — acceptor: derive the same identity, fetch the box, find the
  *            initiator card, reject self-pair, write the peer record, drop its
  *            own card back.
- * adoptPeerCard — shared with 介绍 (wire-intro.ts): overwrite-by-self_id, bearer
- *            crossing (spec §5) — outbound_api_key = card.bearer,
- *            inbound_api_key = the key WE minted — then opens the pen-pal
- *            channel row (`pair:` here, `intro:` there). buildOwnCard mints the
- *            v2 card both paths hand to the peer.
+ * adoptPeerCard — overwrite-by-self_id, bearer crossing (spec §5) —
+ *            outbound_api_key = card.bearer, inbound_api_key = the key WE minted.
+ *            buildOwnCard mints the v2 card handed to the peer.
+ *
+ * 名片里的 channel_id / channel_pub 是笔友信道的句柄。笔友 2026-12-25 删了,这两样不再存、不再用,但名片是线上
+ * 格式:没升级的对端缺了它们就不认这张名片,所以照样现造一对填上,收到的也照样校验。
  *
  * NO ack (shared box; ack is a global delete — §4). Cards carry role + nonce so
  * each side ignores its own. Only one active initiator code at a time (a new
@@ -33,9 +34,9 @@ export interface PairCard {
   mailbox_enc_pub: string
   relays: string[]
   bearer: string
-  /** 我的收信地址 —— 配对完直接开 E2E 信道,不再靠揭晓。 */
+  /** 笔友信道的收信地址 —— 只为名片格式不变(见文件头)。 */
   channel_id: string
-  /** X25519 公钥 —— 配对完直接开 E2E 信道,不再靠揭晓。 */
+  /** 笔友信道的 X25519 公钥 —— 只为名片格式不变(见文件头)。 */
   channel_pub: string
 }
 
@@ -77,10 +78,8 @@ export interface PairingDeps {
   pollIntervalMs?: number
   ttlMs?: number
   log?: (msg: string) => void
-  /** 配对即开信道(spec 2026-09-04-wish-postcard §2)。 */
-  channelStore: Pick<import('../ports/penpal-channel').ChannelStore, 'create' | 'setPeerHandle' | 'setStatus' | 'list' | 'get'>
-  /** 生成我方信道句柄:X25519 密钥对 + 收信地址。 */
-  genChannel: () => { channelId: string; pubkey: string; privkey: string }
+  /** 名片里那对笔友信道句柄(见文件头:只填格式,不存)。 */
+  genChannel: () => { channelId: string; pubkey: string }
 }
 
 export interface PairingEngine {
@@ -100,9 +99,8 @@ interface ActiveInitiator {
   handle: PairScheduleHandle | null
 }
 
-/** 结构校验(v2 名片)。makePairing 内部的 cardProblem 和 intro.ts 的
- *  parseIntroPayload 共用这一份 —— 配对来的名片和介绍来的名片同一把尺子。 */
-export function isValidPairCard(card: unknown): card is PairCard {
+/** 结构校验(v2 名片)。 */
+function isValidPairCard(card: unknown): card is PairCard {
   if (!card || typeof card !== 'object') return false
   const c = card as Record<string, unknown>
   const s = (k: string) => typeof c[k] === 'string' && (c[k] as string).length > 0
@@ -139,14 +137,14 @@ export function isAdvertisableUrl(url: string): boolean {
   return true
 }
 
-export interface CardDeps {
+interface CardDeps {
   selfId: () => string
   name: () => string
   url?: () => string | undefined
   self: { mailbox_addr: string; mailbox_enc_pub: string; relays: string[] }
 }
 
-/** 造一张自己的名片(配对码和介绍共用)。 */
+/** 造一张自己的名片。 */
 export function buildOwnCard(deps: CardDeps, role: PairCard['role'], nonce: string, bearer: string, chan: { channelId: string; pubkey: string }): PairCard {
   // 只广播对方**真的能拨到**的地址 —— 见 isAdvertisableUrl。
   const raw = deps.url?.()
@@ -164,54 +162,22 @@ export function buildOwnCard(deps: CardDeps, role: PairCard['role'], nonce: stri
   }
 }
 
-export interface AdoptDeps {
-  registry: A2ARegistry
-  channelStore: Pick<import('../ports/penpal-channel').ChannelStore, 'create' | 'setPeerHandle' | 'setStatus' | 'list' | 'get'>
-  log?: (msg: string) => void
-}
-
 /**
- * 采纳一张对方的名片 = 写注册表(transport mailbox,bearer 交叉)+ 开/补
- * `<rowPrefix>:<nonce>` 的 open 信道。配对码和介绍共用。
+ * 采纳一张对方的名片 = 写注册表(transport mailbox,bearer 交叉)。
  *
  * spec §5/§6: outbound_api_key = card.bearer(对方给我们的钥匙),inbound_api_key
  * = 我们自己铸的那把(对方存成它的 outbound)。按 self_id 覆盖重写,但**仅当**
  * 真是重新配对(同 self_id 且同 mailbox_addr)。同 id + 不同/缺 mailbox_addr
  * 是撞在旧版共享 'wechat-cc' id 上的无关对端(祖父规则,spec §2)——覆盖会
  * 误伤它,所以拒绝写入(id_conflict)。
- *
- * `nonce` 必须是 INITIATOR 的 nonce(不是「card 那一方自己的」nonce)—— 两边
- * 各自的调用要落到*同一个* row id 上才有意义。initiator 一侧本地就知道;
- * acceptor 一侧读的是它验过的 initiator 名片的 nonce,两者恰好是同一个字符串。
- * 用 acceptor 自己那张名片的 nonce 会让两边各建一个不同 id 的行 —— 这条信道
- * 的意义就没了。
- *
- * **同一对端已经有 open 行也照建**(不因为「已有」就跳过)—— 两边是各自判断
- * 的,一侧留着旧行、另一侧没有(数据库重建过、行被删过),按「已有就跳过」
- * 会开出一条只有一头存在的信道。按 nonce 建行则两侧永远对称;「往哪投」的
- * 收敛交给 `primaryChannels`(penpal-channel-store.ts):按 peer_agent_id 取
- * 最新的一条 open。
- *
- * 开信道的三步(`create → setPeerHandle → setStatus`)不是原子的:内部
- * try/catch 包一层,失败只记日志——注册表已经写好了,信道开不开不该拖累
- * 「配对/介绍成功」这个事实。幂等:`rowId` 已存在(比如上次 `create` 成功
- * 但后面的调用抛了,行还停在 `pending`)就直接补 setPeerHandle + setStatus,
- * 不重新 create(会撞主键)。
  */
-export function adoptPeerCard(
-  deps: AdoptDeps,
+function adoptPeerCard(
+  registry: A2ARegistry,
   card: PairCard,
-  mine: { channelId: string; pubkey: string; privkey: string },
   myMintedKey: string,
-  nonce: string,
-  rowPrefix: 'pair' | 'intro',
-): { ok: true; rowId: string; channelOpened: boolean } | { ok: false; reason: 'id_conflict' } {
-  const existing = deps.registry.get(card.self_id)
+): { ok: true } | { ok: false; reason: 'id_conflict' } {
+  const existing = registry.get(card.self_id)
   if (existing && existing.mailbox_addr !== card.mailbox_addr) return { ok: false, reason: 'id_conflict' }
-  // 介绍来的名片是第三方转手的(介绍人递过来),不能用来覆盖已有朋友(2026-10-10 评审):mailbox_addr 是公开的、
-  // 每张名片都带,介绍人知道我朋友 C 的 addr,就能递一张 self_id=C、addr=C、enc_pub / bearer 却是自己的名片,
-  // 把 C 的记录换掉、之后发给 C 的信全改道给他。真重配只走配对码(那条路验过名片确实来自对端)。
-  if (existing && rowPrefix === 'intro') return { ok: false, reason: 'id_conflict' }
   const rec: A2AAgentRecord = {
     id: card.self_id,
     name: card.name,
@@ -221,30 +187,15 @@ export function adoptPeerCard(
     capabilities: [],
     paused: false,
     transport: 'mailbox',
-    // 社交层的朋友 bot —— **绝不**授权在我这台机器上跑东西。
+    // 朋友的 bot —— **绝不**授权在我这台机器上跑东西。
     may_exec: false,
     mailbox_addr: card.mailbox_addr,
     mailbox_enc_pub: card.mailbox_enc_pub,
     relays: card.relays,
   }
-  if (existing) deps.registry.remove(rec.id) // full overwrite of the true re-pair (§6)
-  deps.registry.add(rec)
-
-  const rowId = `${rowPrefix}:${nonce}`
-  let channelOpened = false
-  try {
-    const older = deps.channelStore.list().find(r => r.status === 'open' && r.peer_agent_id === card.self_id && r.id !== rowId)
-    if (older) deps.log?.(`${rowPrefix}: peer ${card.self_id} already had an open channel ${older.id}; new ${rowPrefix} channel ${rowId} created alongside`)
-    if (!deps.channelStore.get(rowId)) {
-      deps.channelStore.create({ id: rowId, seekId: rowId, myPrivkey: mine.privkey, myPubkey: mine.pubkey, myChannelId: mine.channelId, degree: 1, peerAgentId: card.self_id })
-    }
-    deps.channelStore.setPeerHandle(rowId, { pubkey: card.channel_pub, channel_id: card.channel_id, mailbox: { addr: card.mailbox_addr, enc_pub: card.mailbox_enc_pub, relays: card.relays } })
-    deps.channelStore.setStatus(rowId, 'open')
-    channelOpened = true
-  } catch (e) {
-    deps.log?.(`${rowPrefix}: registry written but channel open failed for ${card.self_id}: ${String(e)}`)
-  }
-  return { ok: true, rowId, channelOpened }
+  if (existing) registry.remove(rec.id) // full overwrite of the true re-pair (§6)
+  registry.add(rec)
+  return { ok: true }
 }
 
 export function makePairing(deps: PairingDeps): PairingEngine {
@@ -393,12 +344,9 @@ export function makePairing(deps: PairingDeps): PairingEngine {
         // self-pair reject), not just by nonce.
         const peer = cards.find(c => c.role === 'acceptor' && c.nonce !== cur.nonce && c.self_id !== deps.selfId())
         if (peer) {
-          // 注册表已经写好了 —— 信道开不开不该拖累"配对成功"这个事实,
-          // adoptPeerCard 内部已经把失败降级成 channelOpened:false + log(不要
-          // 在同一个失败上重试到 TTL,那样注册表明明写好了却告诉用户"过期了")。
-          const write = adoptPeerCard(deps, peer, mine, cur.myKey, cur.nonce, 'pair')
+          const write = adoptPeerCard(deps.registry, peer, cur.myKey)
           stop()
-          deps.notify(write.ok ? `和 ${peer.name} 的 bot 连上了 ✓ 现在可以互相觅食/写信了` : ID_CONFLICT_MSG)
+          deps.notify(write.ok ? `和 ${peer.name} 的 bot 连上了 ✓` : ID_CONFLICT_MSG)
           return
         }
         cur.handle = deps.schedule(tick, pollIntervalMs)
@@ -451,11 +399,8 @@ export function makePairing(deps: PairingDeps): PairingEngine {
     }
 
     // defensive: re-checked at write time too (adoptPeerCard does its own
-    // id_conflict check on the registry). 注册表已经写好了就算配对本身成功,
-    // 信道开不开是另一回事(可以靠重新配对补救)—— adoptPeerCard 内部把那
-    // 失败降级成 channelOpened:false + log,绝不让它变成把已经成立的配对
-    // 结果吞掉的未捕获 rejection。
-    const write = adoptPeerCard(deps, initiator, mine, myKey, initiator.nonce, 'pair')
+    // id_conflict check on the registry).
+    const write = adoptPeerCard(deps.registry, initiator, myKey)
     if (!write.ok) return { ok: false, reason: 'id_conflict' }
 
     return { ok: true, peer: { self_id: initiator.self_id, name: initiator.name } }

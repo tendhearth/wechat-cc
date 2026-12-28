@@ -9,10 +9,10 @@
  * activity 命中多个时按优先级取一个 —— 「正在跟你说话」永远比「出门了」更真。
  */
 
-export type ActivityKind = 'idle' | 'chatting' | 'hosting_human' | 'visiting' | 'hosting_peer' | 'foraging' | 'working'
+export type ActivityKind = 'idle' | 'chatting' | 'hosting_human' | 'visiting' | 'foraging' | 'working'
 export type PresenceLevel = 'ok' | 'degraded' | 'offline'
 
-export interface ActiveVisit { id: string; peerLabel: string; hosting: boolean; sinceMs: number }
+export interface ActiveVisit { id: string; peerLabel: string; sinceMs: number }
 
 export interface PresenceInputs {
   nowMs: number
@@ -40,8 +40,8 @@ export interface Presence {
 /** 最近一条入站消息多久之内算「正在聊」。 */
 export const ACTIVE_WINDOW_MS = 3 * 60_000
 
-/** 这些 label 是「出门找东西」:打猎、派心愿。 */
-const FORAGING_LABELS = new Set(['hunt', 'social-forage'])
+/** 这些 label 是「出门找东西」:打猎。 */
+const FORAGING_LABELS = new Set(['hunt'])
 
 /**
  * 不是伙伴活动的 label:`api:*` 是 internal-api 给每个非 GET 请求持的 token
@@ -74,8 +74,7 @@ export function derivePresence(i: PresenceInputs): Presence {
   let activity: Presence['activity']
   if (owner) activity = { kind: 'chatting', label: '在跟你聊', since: iso(owner.lastInboundAt) }
   else if (guest) activity = { kind: 'hosting_human', label: '家里有客人', since: iso(guest.lastInboundAt) }
-  else if (i.visit && !i.visit.hosting) activity = { kind: 'visiting', label: `去${i.visit.peerLabel}家串门了`, since: iso(i.visit.sinceMs) }
-  else if (i.visit && i.visit.hosting) activity = { kind: 'hosting_peer', label: `${i.visit.peerLabel}来串门了`, since: iso(i.visit.sinceMs) }
+  else if (i.visit) activity = { kind: 'visiting', label: `去${i.visit.peerLabel}家串门了`, since: iso(i.visit.sinceMs) }
   else if (foraging) activity = { kind: 'foraging', label: '觅食中', since: null }
   else if (work.length > 0) activity = { kind: 'working', label: '在忙一件事', since: null }
   else activity = { kind: 'idle', label: '', since: null }

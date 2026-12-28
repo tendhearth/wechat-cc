@@ -12,7 +12,7 @@ import { openTestDb } from '../../lib/db'
  *   - 面板上的 `/v1`:路由表那一行没有 `phone` 块 ⇒ 403 route_not_allowed,处理器不跑(今天表里一行都没有)。
  * 正向路径(有 phone 块的 /v1 行)今天表里没有,用 createInternalApi 的 `panelRoutes` 替身名单测。
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { request as httpRequest } from 'node:http'
 import { connect as netConnect } from 'node:net'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -34,12 +34,12 @@ let panel: SettingsPanel | null
 let localBase: string
 let fileToken: string, operatorToken: string
 let seen: Array<{ query: Record<string, string>; caller: unknown }>
-let wishPosts: number
+let writePosts: number
 
 beforeEach(() => {
   stateDir = mkdtempSync(join(tmpdir(), 'panel-dispatch-'))
   writeFileSync(join(stateDir, 'agent-config.json'), JSON.stringify({ provider: 'claude' }))
-  api = null; panel = null; seen = []; wishPosts = 0
+  api = null; panel = null; seen = []; writePosts = 0
 })
 afterEach(async () => {
   if (panel) await panel.stop()
@@ -49,13 +49,13 @@ afterEach(async () => {
 
 async function start(options: InternalApiOptions = {}, log?: (tag: string, message: string, fields?: unknown) => void, subsystems?: () => SubsystemStatus[]) {
   api = createInternalApi({ stateDir, daemonPid: 1, log, subsystems }, options)
-  // 两条替身(社交模块平时自己挂):看处理器跑没跑、拿到的查询串与 caller
-  api.mount('social', {
-    'GET /v1/social/wishes': async (query, _body, caller) => {
+  // 两条替身(手帐模块平时自己挂):看处理器跑没跑、拿到的查询串与 caller
+  api.mount('journal', {
+    'GET /v1/journal/postcards': async (query, _body, caller) => {
       seen.push({ query: Object.fromEntries(query.entries()), caller })
-      return { status: 200, body: { wishes: [] } }
+      return { status: 200, body: { items: [], total: 0 } }
     },
-    'POST /v1/social/wish/cancel': async () => { wishPosts++; return { status: 418, body: { error: 'teapot' } } },
+    'POST /v1/journal/remove': async () => { writePosts++; return { status: 418, body: { error: 'teapot' } } },
   })
   const s = await api.start()
   localBase = `http://127.0.0.1:${s.port}`
@@ -113,7 +113,7 @@ describe('两个监听各认各的令牌', () => {
     await start({ panelRoutes: { device: new Set(['GET /v1/health']), link: new Set(['GET /v1/health']) } })
     const session = api!.mintSessionToken('admin', 'claude/x/owner')
     for (const tok of [fileToken, operatorToken, session]) {
-      for (const path of ['/v1/health', '/v1/social/wishes', '/m/api/matters', '/set/api/state']) {
+      for (const path of ['/v1/health', '/v1/journal/postcards', '/m/api/matters', '/set/api/state']) {
         const r = await panel!.handleRequest(new Request(`http://127.0.0.1:1${path}?t=${tok}`))
         expect(r.status, `${path} ${tok.slice(0, 4)}`).toBe(401)
         const r2 = await panel!.handleRequest(new Request(`http://127.0.0.1:1${path}?d=${tok}`))
@@ -169,17 +169,33 @@ it('keeps all desktop account routes off the phone panel and outside guest and s
   expect((await viaLocal('/v1/account', operatorToken)).status).toBe(200)
 })
 
+// 2026-12-26 真机:分发把「这是主人的另一台电脑」丢了,家里不说自己收额度,读数一条都没到。替身测不出来,这里走真的入口。
+it('主人的另一台电脑报额度:家里说收、也真收下;手机的设备令牌两样都没有', async () => {
+  await start()
+  const receive = vi.fn()
+  api!.provide({ subscriptionQuota: { connection: () => ({}), receive } })
+  const accounts = [{ id: '0123456789abcdef', provider: 'claude', label: 'me', active: true, readingAt: 1, stale: false, windows: [] }]
+  const post = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ accounts }) }
+  const viaHand = (path: string, init: RequestInit = {}) => panel!.handleHandRequest(new Request(`http://127.0.0.1:1${path}`, init))
+  expect(await (await viaHand('/v1/protocol/capabilities')).json()).toMatchObject({ quota: 'v1' })
+  expect((await viaHand('/v1/quota/readings', post)).status).toBe(200)
+  expect(receive).toHaveBeenCalledExactlyOnceWith(accounts)
+  const phone = await pairDevice()
+  expect(await (await viaPanel('/v1/protocol/capabilities', phone)).json()).not.toHaveProperty('quota')
+  expect((await viaPanel('/v1/quota/readings', phone, post)).status).toBe(403)
+  expect(receive).toHaveBeenCalledTimes(1)
+})
+
 /** P3c-1 / P3c-2 / P3c-3 / P3c-4 起路由表里带 phone 块的 /v1 行(一份数据一个处理器,手机的旧路径是别名);链接令牌只读其中两条。 */
-const GOALS_DEVICE = ['GET /v1/standing-goals', 'GET /v1/standing-goal', 'POST /v1/standing-goal/draft', 'POST /v1/standing-goal/create', 'POST /v1/standing-goal/update', 'POST /v1/standing-goal/control', 'POST /v1/standing-goal/decide']
 const NOTEBOOK_DEVICE = ['GET /v1/notebook', 'GET /v1/notebook/unseen', 'GET /v1/notebook/deletions', 'POST /v1/notebook/seen', 'POST /v1/notebook/write', 'POST /v1/notebook/strike', 'POST /v1/notebook/paper', 'POST /v1/notebook/delete',]
 const CHECKUP_DEVICE = ['GET /v1/checkup', 'POST /v1/checkup/estimate', 'POST /v1/checkup/run', 'POST /v1/checkup/cancel', 'POST /v1/checkup/settings']
-const T4_DEVICE = ['GET /v1/protocol/capabilities','GET /v1/matter/owner-chat/window','GET /v1/matter/owner-chat/work','GET /v1/matter/owner-chat/events','POST /v1/matter/owner-chat/stop','GET /v1/cli/activity','POST /v1/cli/decide','POST /v1/cli/session-say','POST /v1/cli/session-stop','GET /v1/memory/topics', 'GET /v1/memory/topics/detail', 'POST /v1/memory/topics/open', 'POST /v1/memory/topics/rename', 'POST /v1/memory/topics/merge', 'POST /v1/memory/topics/delete', 'POST /v1/memory/topics/entry/wrong', 'POST /v1/memory/topics/unmerge', 'POST /v1/memory/topics/folder/move', 'GET /v1/subscribe/topics']
-const P3C1_DEVICE = ['GET /v1/roster', 'GET /v1/places', 'POST /v1/places/seen', 'POST /v1/places/answer', 'GET /v1/cli/sessions', 'GET /v1/connections', 'GET /v1/matter', 'GET /v1/matter/owner-chat/file', 'GET /v1/matter/owner-chat/search', 'GET /v1/matters', 'GET /v1/memory/retractions', 'GET /v1/overseer/today', 'GET /v1/workbench/entry-options', 'GET /v1/workbench/models', 'GET /v1/workbench/session', 'GET /v1/workbench/sessions', 'POST /v1/companion/transcribe', 'POST /v1/hands/own', 'POST /v1/journal/seen', 'POST /v1/knowledge/facts/set_fact_status', 'POST /v1/matter/say', 'POST /v1/memory/retractions/restore', 'POST /v1/workbench/discard-attachment']
+const T4_DEVICE = ['GET /v1/matter/owner-chat/model','POST /v1/matter/owner-chat/model','GET /v1/protocol/capabilities','GET /v1/matter/owner-chat/window','GET /v1/matter/owner-chat/work','GET /v1/matter/owner-chat/events','POST /v1/matter/owner-chat/stop','GET /v1/cli/activity','GET /v1/cli/return','POST /v1/cli/decide','POST /v1/cli/session-say','POST /v1/cli/session-stop','GET /v1/memory/topics', 'GET /v1/memory/topics/detail', 'POST /v1/memory/topics/open', 'POST /v1/memory/topics/rename', 'POST /v1/memory/topics/merge', 'POST /v1/memory/topics/delete', 'POST /v1/memory/topics/entry/wrong', 'POST /v1/memory/topics/unmerge', 'POST /v1/memory/topics/folder/move', 'GET /v1/subscribe/topics']
+const P3C1_DEVICE = ['POST /v1/quota/readings', 'GET /v1/roster', 'GET /v1/places', 'POST /v1/places/seen', 'POST /v1/places/answer', 'GET /v1/cli/sessions', 'GET /v1/connections', 'GET /v1/matter', 'GET /v1/matter/owner-chat/file', 'GET /v1/matter/owner-chat/search', 'GET /v1/matters', 'GET /v1/memory/curated', 'POST /v1/memory/correct', 'GET /v1/memory/portrait/view', 'POST /v1/memory/portrait/update', 'GET /v1/memory/retractions', 'GET /v1/overseer/today', 'GET /v1/workbench/entry-options', 'GET /v1/workbench/models', 'GET /v1/workbench/session', 'GET /v1/workbench/sessions', 'POST /v1/companion/transcribe', 'POST /v1/hands/own', 'POST /v1/journal/seen', 'POST /v1/knowledge/facts/set_fact_status', 'POST /v1/matter/say', 'POST /v1/memory/retractions/restore', 'POST /v1/workbench/discard-attachment']
 const P3C1_LINK = ['GET /v1/matter', 'GET /v1/matters']
 /** P3e 起一件事上的动作收进 /v1/matter/*(交给分发,处理器在内部 API):只有停下给链接令牌(同别名行冻结的)。 */
 const P3E_DEVICE = ['GET /v1/matter/notes', 'GET /v1/matter/artifact','GET /v1/matter/permission-script', 'GET /v1/matter/create-receipt', 'POST /v1/matter/answer', 'POST /v1/matter/create', 'POST /v1/matter/handoff', 'POST /v1/matter/permission', 'POST /v1/matter/stop', 'POST /v1/matter/worktree',
   // P3e-2
-  'GET /v1/matter/rewind', 'POST /v1/matter/rewind', 'GET /v1/matter/changes', 'POST /v1/matter/review-mark', 'POST /v1/matter/review-return', 'POST /v1/matter/review-comment', 'POST /v1/matter/review-comments-send']
+  'GET /v1/matter/changes', 'POST /v1/matter/review-mark', 'POST /v1/matter/review-return']
 const P3E_LINK = ['POST /v1/matter/stop']
 /**
  * P3d 起手机独有的 /v1 行(只有 phone 块,PanelV1Key):处理器在面板这一口,不经分发 —— 不在 PANEL_V1_ROUTES 里,
@@ -187,8 +203,8 @@ const P3E_LINK = ['POST /v1/matter/stop']
  */
 const P3D_DEVICE = ['GET /v1/activity', 'GET /v1/home', 'GET /v1/jobs', 'GET /v1/letters/page', 'GET /v1/letters/sent', 'GET /v1/matter/input-receipt', 'GET /v1/matter/insight', 'GET /v1/phone/art/presence', 'GET /v1/phone/state', 'POST /v1/jobs/action', 'POST /v1/phone/push/register', 'POST /v1/phone/push/test',
   // P3d-2
-  'GET /v1/companion/transcribe', 'GET /v1/matter/owner-chat/model', 'GET /v1/matter/owner-chat/page', 'GET /v1/matter/owner-chat/voice', 'GET /v1/memory/curated', 'GET /v1/stickers/file/',
-  'GET /v1/workbench/attachment/upload', 'GET /v1/workbench/session/continue', 'POST /v1/matter/owner-chat/model', 'POST /v1/matter/owner-chat/say', 'POST /v1/memory/correct',
+  'GET /v1/companion/transcribe', 'GET /v1/matter/owner-chat/page', 'GET /v1/matter/owner-chat/voice', 'GET /v1/stickers/file/',
+  'GET /v1/workbench/attachment/upload', 'GET /v1/workbench/session/continue', 'POST /v1/matter/owner-chat/say',
   'POST /v1/workbench/attachment/chunk', 'POST /v1/workbench/session/continue',
   // P3d-3 terminal actions now use the shared internal dispatcher.
   ]
@@ -197,9 +213,9 @@ const TUNNEL_DEVICE = ['POST /v1/phone/joins/resolve']
 
 describe('面板上的 /v1:没有 phone 块的路由,设备 / 链接令牌走不了', () => {
   it('交给分发的(带 desktop + phone 块的)/v1 行只有 P3c-1 / P3c-2 / P3c-3 / P3c-4 / P3e 并的那几条;PHONE_ROUTES / LINK_ROUTES 里的 /v1 键还包括手机面板直接处理的路由', () => {
-    expect([...PANEL_V1_ROUTES.device].sort()).toEqual([...P3C1_DEVICE, ...P3E_DEVICE, ...T4_DEVICE, ...CHECKUP_DEVICE, ...NOTEBOOK_DEVICE, ...GOALS_DEVICE].sort())
+    expect([...PANEL_V1_ROUTES.device].sort()).toEqual([...P3C1_DEVICE, ...P3E_DEVICE, ...T4_DEVICE, ...CHECKUP_DEVICE, ...NOTEBOOK_DEVICE].sort())
     expect([...PANEL_V1_ROUTES.link].sort()).toEqual([...P3C1_LINK, ...P3E_LINK].sort())
-    expect([...PHONE_ROUTES].filter(k => k.includes(' /v1/')).sort()).toEqual([...P3C1_DEVICE, ...P3D_DEVICE, ...P3E_DEVICE, ...T4_DEVICE, ...CHECKUP_DEVICE, ...NOTEBOOK_DEVICE, ...GOALS_DEVICE, ...TUNNEL_DEVICE].sort())
+    expect([...PHONE_ROUTES].filter(k => k.includes(' /v1/')).sort()).toEqual([...P3C1_DEVICE, ...P3D_DEVICE, ...P3E_DEVICE, ...T4_DEVICE, ...CHECKUP_DEVICE, ...NOTEBOOK_DEVICE, ...TUNNEL_DEVICE].sort())
     expect([...LINK_ROUTES].filter(k => k.includes(' /v1/')).sort()).toEqual([...P3C1_LINK, ...P3D_LINK, ...P3E_LINK].sort())
     // 链接令牌能写的(LINK_WRITE_OK):/m/api、/set/api 那几条,外加 P3e 的停下(同别名行 POST /m/api/matter/stop 冻结的 write)
     expect(Object.keys(LINK_WRITE_OK).length).toBeGreaterThan(0)
@@ -215,12 +231,12 @@ describe('面板上的 /v1:没有 phone 块的路由,设备 / 链接令牌走不
       for (const key of V1_KEYS) {
         const [method, path] = key.split(' ') as [string, string]
         const r = await viaPanel(path, tok, method === 'POST' ? post({}) : {})
-        const open = tok === device ? [...P3C1_DEVICE, ...P3D_DEVICE, ...P3E_DEVICE, ...T4_DEVICE, ...CHECKUP_DEVICE, ...NOTEBOOK_DEVICE, ...GOALS_DEVICE].includes(key) : [...P3C1_LINK, ...P3D_LINK, ...P3E_LINK].includes(key)
+        const open = tok === device ? [...P3C1_DEVICE, ...P3D_DEVICE, ...P3E_DEVICE, ...T4_DEVICE, ...CHECKUP_DEVICE, ...NOTEBOOK_DEVICE].includes(key) : [...P3C1_LINK, ...P3D_LINK, ...P3E_LINK].includes(key)
         // This dispatcher-only fixture intentionally does not mount checkup.
         // A paired device reaches its module gate; links still fail above it.
-        if (open && [...CHECKUP_DEVICE, ...GOALS_DEVICE].includes(key)) {
+        if (open && CHECKUP_DEVICE.includes(key)) {
           expect(r.status, key).toBe(503)
-          expect(await r.json()).toEqual({ error: 'module_starting', module: GOALS_DEVICE.includes(key) ? 'standing-goals' : 'checkup' })
+          expect(await r.json()).toEqual({ error: 'module_starting', module: 'checkup' })
           continue
         }
         if (tok === device && TUNNEL_DEVICE.includes(key)) {
@@ -234,7 +250,7 @@ describe('面板上的 /v1:没有 phone 块的路由,设备 / 链接令牌走不
       }
     }
     expect(seen).toEqual([])
-    expect(wishPosts).toBe(0)
+    expect(writePosts).toBe(0)
   })
 
   it('不在表里的 /v1 路径也是 403(不让 404 / 503 变成探测口)', async () => {
@@ -246,23 +262,23 @@ describe('面板上的 /v1:没有 phone 块的路由,设备 / 链接令牌走不
 
   it('纵深:令牌 routeAllow 里硬塞了 /v1 键,但路由表那一行没有 phone 块 ⇒ 分发那一层 403', async () => {
     await start()
-    const allow = new Set([...PHONE_ROUTES, 'GET /v1/social/wishes', 'POST /v1/social/wish/cancel', 'GET /v1/health'])
+    const allow = new Set([...PHONE_ROUTES, 'GET /v1/journal/postcards', 'POST /v1/journal/remove', 'GET /v1/health'])
     api!.panelTokens.register('d' + 'c'.repeat(32), { tier: 'admin', origin: 'device', sessionKey: 'device:forged', routeAllow: allow })
     api!.panelTokens.register('t' + 'e'.repeat(32), { tier: 'admin', origin: 'link', sessionKey: 'link-forged', routeAllow: allow })
     for (const tok of ['d' + 'c'.repeat(32), 't' + 'e'.repeat(32)]) {
-      expect((await viaPanel('/v1/social/wishes', tok)).status).toBe(403)
-      expect((await viaPanel('/v1/social/wish/cancel', tok, post({}))).status).toBe(403)
+      expect((await viaPanel('/v1/journal/postcards', tok)).status).toBe(403)
+      expect((await viaPanel('/v1/journal/remove', tok, post({}))).status).toBe(403)
       expect((await viaPanel('/v1/health', tok)).status).toBe(403)
     }
     expect(seen).toEqual([])
-    expect(wishPosts).toBe(0)
+    expect(writePosts).toBe(0)
   })
 })
 
 describe('面板上的 /v1:有 phone 块的路由(替身名单)', () => {
   const panelRoutes = {
-    device: new Set(['GET /v1/social/wishes', 'POST /v1/social/wish/cancel', 'GET /v1/model']),
-    link: new Set(['GET /v1/social/wishes']),
+    device: new Set(['GET /v1/journal/postcards', 'POST /v1/journal/remove', 'GET /v1/model']),
+    link: new Set(['GET /v1/journal/postcards']),
   }
   const allow = new Set([...PHONE_ROUTES, ...panelRoutes.device])
   const linkAllow = new Set([...LINK_ROUTES, ...panelRoutes.link])
@@ -276,21 +292,21 @@ describe('面板上的 /v1:有 phone 块的路由(替身名单)', () => {
 
   it('设备令牌能走:回包就是 /v1 的回包(不套 ok),头是 content-type + no-store、不回 CORS', async () => {
     await startWithPhoneRows()
-    const r = await viaPanel('/v1/social/wishes', DEV, { headers: { origin: 'http://evil.example' } })
+    const r = await viaPanel('/v1/journal/postcards', DEV, { headers: { origin: 'http://evil.example' } })
     expect(r.status).toBe(200)
-    expect(await r.json()).toEqual({ wishes: [] })
+    expect(await r.json()).toEqual({ items: [], total: 0 })
     expect(r.headers.get('content-type')).toBe('application/json; charset=utf-8')
     expect(r.headers.get('cache-control')).toBe('no-store')
     expect(r.headers.get('access-control-allow-origin')).toBeNull()
     // 同一条从 127.0.0.1 走,回包字节一样
-    const local = await viaLocal('/v1/social/wishes', fileToken)
-    expect(await local.json()).toEqual({ wishes: [] })
+    const local = await viaLocal('/v1/journal/postcards', fileToken)
+    expect(await local.json()).toEqual({ items: [], total: 0 })
   })
 
   it('处理器拿到的查询串没有令牌与隧道标记;caller 带 frameBudget 与出生地,127.0.0.1 进来的不带', async () => {
     await startWithPhoneRows()
-    await viaPanel('/v1/social/wishes?x=1&_via=tunnel', DEV)
-    await viaLocal('/v1/social/wishes?x=1', fileToken)
+    await viaPanel('/v1/journal/postcards?x=1&_via=tunnel', DEV)
+    await viaLocal('/v1/journal/postcards?x=1', fileToken)
     expect(seen).toEqual([
       { query: { x: '1' }, caller: { tier: 'admin', origin: 'device', chatId: undefined, frameBudget: MAX_MOBILE_DETAIL_BYTES, client: 'web' } },
       { query: { x: '1' }, caller: { tier: 'trusted', origin: 'file', chatId: undefined } },
@@ -304,26 +320,26 @@ describe('面板上的 /v1:有 phone 块的路由(替身名单)', () => {
 
   it('链接令牌:只走 link 是 read / write 的行;设备那几条(写操作)一律 403', async () => {
     await startWithPhoneRows()
-    expect((await viaPanel('/v1/social/wishes', LINK)).status).toBe(200)
-    const w = await viaPanel('/v1/social/wish/cancel', LINK, post({}))
+    expect((await viaPanel('/v1/journal/postcards', LINK)).status).toBe(200)
+    const w = await viaPanel('/v1/journal/remove', LINK, post({}))
     expect(w.status).toBe(403)
     expect(await w.json()).toEqual({ error: 'route_not_allowed' })
-    expect(wishPosts).toBe(0)
+    expect(writePosts).toBe(0)
     // 设备令牌能写
-    expect((await viaPanel('/v1/social/wish/cancel', DEV, post({}))).status).toBe(418)
-    expect(wishPosts).toBe(1)
+    expect((await viaPanel('/v1/journal/remove', DEV, post({}))).status).toBe(418)
+    expect(writePosts).toBe(1)
   })
 
   it('链接令牌哪怕 routeAllow 里硬塞了写路由,路由表那一行 link 不是 write ⇒ 分发那一层 403', async () => {
     await start({ panelRoutes })
     api!.panelTokens.register(LINK, { tier: 'admin', origin: 'link', sessionKey: 'link-p3b', routeAllow: allow })
-    expect((await viaPanel('/v1/social/wish/cancel', LINK, post({}))).status).toBe(403)
-    expect(wishPosts).toBe(0)
+    expect((await viaPanel('/v1/journal/remove', LINK, post({}))).status).toBe(403)
+    expect(writePosts).toBe(0)
   })
 
   it('模块门、正文、坏 JSON 照分发走(面板上同 127.0.0.1 的码)', async () => {
     await startWithPhoneRows()
-    const bad = await viaPanel('/v1/social/wish/cancel', DEV, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{nope' })
+    const bad = await viaPanel('/v1/journal/remove', DEV, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{nope' })
     expect(bad.status).toBe(400)
     expect(((await bad.json()) as { error: string }).error).toBe('malformed_json')
   })

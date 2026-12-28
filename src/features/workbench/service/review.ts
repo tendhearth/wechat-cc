@@ -1,5 +1,5 @@
 /**
- * review 域:逐文件标记(接受 / 打回)与「打回 = 续接要求 + 标记」;行评论与按块撤回(service/review-lines.ts)。
+ * review 域:逐文件标记(接受 / 打回)与「打回 = 续接要求 + 标记」;按块撤回(service/review-lines.ts)。
  * 从 service.ts 逐字搬来(spec 2026-09-27-workbench-service-split §3 第 1 项)。
  * 打回要「会话还开着 ⇒ 当补充投进去(inputs),收工了 ⇒ 续一轮(execute)」:review 建在两者之后,
  * 它们都不依赖 review,构造时显式传进来。
@@ -19,17 +19,14 @@ import type { ReviewMark } from '../../../adapters/store/workbench/review-marks'
 import type { ServiceCtx } from './ctx'
 import type { WorkbenchTaskView } from './types'
 import { fileRisk } from '../review-risk'
-import { checkpointRefSet } from '../rewind'
-import { commentView, hunkViews, laterTouchLookup, revertedLookup } from '../review-annotations'
-import type { ReviewComment } from '../../../adapters/store/workbench/review-comments'
+import { hunkViews, revertedLookup } from '../review-annotations'
 import { parseHunks, switchHunks, type Hunk } from '../review-hunks'
-import { assertNotRewindBlocked } from '../../../adapters/store/workbench/rewind-store'
 import type { ScriptsDomain } from './scripts'
 import type { UntilDomain } from './until'
 import type { ViewDomain } from './view'
 import type { InputsDomain } from './inputs'
 import type { ExecuteDomain } from './execute'
-import { makeReviewLines, MERGED_NOTE, type HunkActionInput, type HunkActionResult, type ReviewCommentInput, type ReviewCommentResult, type SendCommentsResult } from './review-lines'
+import { makeReviewLines, MERGED_NOTE, type HunkActionInput, type HunkActionResult } from './review-lines'
 import { atomicReplace, readCurrentText } from './review-write'
 import { LESSON_MAX_CHARS, lessonSourcePath } from '../project-lessons'
 
@@ -44,10 +41,6 @@ export interface ReviewDomain {
   returnReviewFiles(id:string,input:ReturnInput):(WorkbenchTaskView&LessonPart)|Promise<LiveInput&LessonPart>
   /** 把一个文件恢复成这一轮开始前的样子(2026-10-06,对标 Codex 的逐文件撤销)。见实现处的门。 */
   revertReviewFile(id:string,input:{artifactId:string;path:string}):{path:string;restored:'content'|'removed'}
-  /** 行评论(v83):建 / 改 / 删草稿;锚点与引用由服务端从快照算。 */
-  reviewComment(id:string,input:ReviewCommentInput):ReviewCommentResult
-  /** 把草稿一起发给执行者(投递同打回);投递成功后才记已发出。 */
-  sendReviewComments(id:string,input:{summary?:string;inputRequestId?:string;restartToken?:string}):SendCommentsResult|Promise<SendCommentsResult>
   /** 按块撤回 / 恢复一块改动(这件事有 run 就拒)。 */
   revertReviewHunk(id:string,input:HunkActionInput):HunkActionResult
 }
@@ -78,14 +71,13 @@ export function makeReviewDomain(ctx:ServiceCtx,domains:ReviewDomains):ReviewDom
   }
   /**
    * 撤回类写动作的门(整文件撤销与按块撤回共用):没确认退出 / 文件夹被占 ⇒ workbench_busy;
-   * 回退停住 ⇒ rewind_needs_owner / workbench_busy;检查命令或工作区脚本在跑 ⇒ workbench_busy;
+   * 检查命令或工作区脚本在跑 ⇒ workbench_busy;
    * 工作区已删 ⇒ review_revert_unavailable。anyRun:这件事有 run(哪怕答复过)就拒。
    */
   function writeGate(id:string,anyRun:boolean):{root:string;merged:boolean} {
     const task=store.get(id)
     if(task.error==='writer_not_closed')throw new Error('workbench_busy')
     for(const holder of [...ctx.state.reservations.values(),...ctx.state.writerOrphans.values()])if(pathsConflict(holder.path,task.path))throw new Error('workbench_busy')
-    assertNotRewindBlocked(store.rewinds,id)
     if(anyRun&&ctx.state.runsByTask.has(id))throw new Error('workbench_busy')
     if(domains.scripts.busy(id)||domains.until.checking(id))throw new Error('workbench_busy')
     const wt=store.worktrees.get(id)
@@ -93,7 +85,7 @@ export function makeReviewDomain(ctx:ServiceCtx,domains:ReviewDomains):ReviewDom
     return {root:task.path,merged:!!wt&&wt.mergedAt!==null}
   }
   /**
-   * 续接投递的分路(打回与发评论共用):在写 ⇒ workbench_busy;答复过 ⇒ submitInput(请求 id 带上 run 的 identity);
+   * 打回的续接投递分路:在写 ⇒ workbench_busy;答复过 ⇒ submitInput(请求 id 带上 run 的 identity);
    * 结束了 ⇒ continueTask(restart_confirmation_required 等原样透传)。done 只在投递成功之后调。
    */
   function deliver(id:string,text:string,ids:{given?:string;derive:(scope:string)=>string;continueId?:string;restartToken?:string},done:(requestId:string)=>void):WorkbenchTaskView|Promise<LiveInput> {
@@ -116,13 +108,11 @@ export function makeReviewDomain(ctx:ServiceCtx,domains:ReviewDomains):ReviewDom
   /** 标记的落点:成果必须属于该任务(否则 store.artifact 抛 not_found)且真是一份读得出的快照。 */
   function reviewTarget(id:string,artifactId:string) {
     const artifact=store.artifact(id,artifactId)
-    // 回退撤掉的轮:看得见,不能再标 / 打回 / 撤销(v81)
-    if(store.rewinds.discarded(id).has(artifactId))throw new Error('review_round_discarded')
     const review=readReviewSnapshot(artifact)
     if(!review)throw new Error('invalid_review_reference')
     return {artifact,review}
   }
-  function reviewComment(value:unknown,required:boolean):string {
+  function reviewNote(value:unknown,required:boolean):string {
     if(value===undefined&&!required)return ''
     if(typeof value!=='string'||value.length>2000)throw new Error('invalid_review_reference')
     const comment=value.trim()
@@ -149,43 +139,32 @@ export function makeReviewDomain(ctx:ServiceCtx,domains:ReviewDomains):ReviewDom
     }catch{return {ok:false,error:'failed'}}
   }
 
-  const lines=makeReviewLines(ctx,{reviewTarget,markableFile,readReviewSnapshot,text:reviewComment,hunksOf,writeGate,deliver})
+  const lines=makeReviewLines(ctx,{reviewTarget,markableFile,hunksOf,writeGate})
 
   return {
     reviewList(id:string):ReviewTurn[] {
-      const task=store.get(id)
-      const discarded=store.rewinds.discarded(id),wt=store.worktrees.get(id)
-      // 独立工作区才有「可回退」;checkpoint ref 一次读全(读不了 ⇒ 都不可回退)
-      const refs=wt&&wt.removedAt===null&&task.archivedAt===null?checkpointRefSet(wt.root,id):null
-      const rewindable=(r:{checkpointBefore?:string;checkpointAfter?:string}|null,gone:boolean)=>wt?{rewindable:{start:!gone&&!!refs&&!!r?.checkpointBefore&&refs.has(r.checkpointBefore),end:!gone&&!!refs&&!!r?.checkpointAfter&&refs.has(r.checkpointAfter)}}:{}
+      store.get(id)
       const marks=new Map<string,ReviewMark>()
       for(const mark of store.reviewMarks.list(id))marks.set(`${mark.artifactSha256}\0${mark.path}`,mark)
-      // v83 行评论 / 按块撤回留痕(只读暴露);表不在(老测试只建了几张表)⇒ 当没有
-      const comments=new Map<string,ReviewComment[]>()
-      let reverted=revertedLookup([],0)
-      try{
-        for(const c of store.reviewComments.list(id)){const k=`${c.artifactId}\0${c.path}`;comments.set(k,[...comments.get(k)??[],c])}
-        reverted=revertedLookup(store.reviewHunks.list(id),store.rewinds.latest(id)?.createdAt??0)
-      }catch{/* 表不在 */}
+      // v83 按块撤回留痕(只读暴露);表不在(老测试只建了几张表)⇒ 当没有
+      let reverted=revertedLookup([])
+      try{reverted=revertedLookup(store.reviewHunks.list(id))}catch{/* 表不在 */}
       const turns=store.artifacts(id).filter(a=>a.mime===GIT_REVIEW_MIME).map(a=>({a,review:readReviewSnapshot(a)}))
-      const later=laterTouchLookup([...turns].reverse().map(({a,review})=>({artifactId:a.id,discarded:discarded.has(a.id),paths:new Set(review?.files.map(f=>f.path)??[])})))
       return turns.map(({a,review})=>{
-        const gone=discarded.has(a.id)
-        const head={artifactId:a.id,sha256:a.sha256,name:a.name,createdAt:a.createdAt,...(gone?{discarded:true as const}:{})}
-        if(!review)return {...head,status:'unavailable' as const,headBefore:null,headAfter:null,preexistingPaths:[],notes:['快照无法读取或已损坏'],files:[],...rewindable(null,gone)}
-        return {...head,...rewindable(review,gone),status:review.status,headBefore:review.headBefore,headAfter:review.headAfter,preexistingPaths:review.preexistingPaths,notes:review.notes,
+        const head={artifactId:a.id,sha256:a.sha256,name:a.name,createdAt:a.createdAt}
+        if(!review)return {...head,status:'unavailable' as const,headBefore:null,headAfter:null,preexistingPaths:[],notes:['快照无法读取或已损坏'],files:[]}
+        return {...head,status:review.status,headBefore:review.headBefore,headAfter:review.headAfter,preexistingPaths:review.preexistingPaths,notes:review.notes,
           files:review.files.map(file=>{
             const mark=marks.get(`${a.sha256}\0${file.path}`)
             const risk=fileRisk(file)
             const hunks=file.kind==='not_reviewed'?undefined:hunkViews(file.diff,reverted(a.sha256,file.path),()=>hunksOf(a.sha256,file))
-            const notes=(comments.get(`${a.id}\0${file.path}`)??[]).filter(c=>c.artifactSha256===a.sha256).map(c=>commentView(c,later(a.id,file.path)))
-            return {...file,...(mark?{mark:{mark:mark.mark,comment:mark.comment,createdAt:mark.createdAt}}:{}),...(risk.length?{risk}:{}),...(hunks?{hunks}:{}),...(notes.length?{comments:notes}:{})}
+            return {...file,...(mark?{mark:{mark:mark.mark,comment:mark.comment,createdAt:mark.createdAt}}:{}),...(risk.length?{risk}:{}),...(hunks?{hunks}:{})}
           })}
       })
     },
     markReviewFile(id:string,input:{artifactId:string;path:string;mark:'accepted'|'returned';comment?:string}):ReviewMark {
       if(input.mark!=='accepted'&&input.mark!=='returned')throw new Error('invalid_request')
-      const comment=reviewComment(input.comment,false)
+      const comment=reviewNote(input.comment,false)
       const {artifact,review}=reviewTarget(id,input.artifactId)
       const file=markableFile(review,input.path)
       const mark=store.reviewMarks.set({taskId:id,artifactSha256:artifact.sha256,path:file.path,afterSha256:file.afterSha256??null,mark:input.mark,comment})
@@ -206,7 +185,7 @@ export function makeReviewDomain(ctx:ServiceCtx,domains:ReviewDomains):ReviewDom
      */
     returnReviewFiles(id:string,input:ReturnInput):(WorkbenchTaskView&LessonPart)|Promise<LiveInput&LessonPart> {
       if(!Array.isArray(input.paths)||!input.paths.length||input.paths.length>20||input.paths.some(path=>typeof path!=='string'||!path))throw new Error('invalid_review_reference')
-      const comment=reviewComment(input.comment,true)
+      const comment=reviewNote(input.comment,true)
       // 请求 id 先验,免得为一个畸形请求留下标记。
       const given=input.inputRequestId===undefined?undefined:normalizeInputRequestId(input.inputRequestId)
       const {artifact,review}=reviewTarget(id,input.artifactId)
@@ -242,7 +221,7 @@ export function makeReviewDomain(ctx:ServiceCtx,domains:ReviewDomains):ReviewDom
       const {artifact,review}=reviewTarget(id,input.artifactId)
       const file=markableFile(review,input.path)
       if(!file.diff)throw new Error('review_revert_unavailable')
-      // 门(2026-10-21 补齐):占着 / 没确认退出照旧,另加回退停住、检查 / 脚本在跑、工作区已删
+      // 门(2026-10-21 补齐):占着 / 没确认退出照旧,另加检查 / 脚本在跑、工作区已删
       const {root,merged}=writeGate(id,false)
       const parts=file.path.split('/')
       const fail='review_revert_unavailable'
@@ -281,8 +260,6 @@ export function makeReviewDomain(ctx:ServiceCtx,domains:ReviewDomains):ReviewDom
       store.addEvent(id,'system',(file.kind==='added'?`已撤销 ${file.path}：这一轮新建的文件已删除。`:`已撤销 ${file.path} 的改动，恢复成这一轮开始前的内容。`)+(merged?`${MERGED_NOTE}。`:''))
       return {path:file.path,restored:file.kind==='added'?'removed' as const:'content' as const}
     },
-    reviewComment:lines.reviewComment,
-    sendReviewComments:lines.sendReviewComments,
     revertReviewHunk:lines.revertReviewHunk,
   }
 }

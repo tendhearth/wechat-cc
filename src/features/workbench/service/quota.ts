@@ -18,7 +18,7 @@ export interface QuotaDomain {
 
 export function makeQuotaDomain(ctx:ServiceCtx):QuotaDomain {
   /** 各执行者的额度/限流状态(provider-quota.ts):从失败里认出来、记住、再避开。 */
-  const quota=makeQuotaRegistry(Date.now,ctx.deps.usage)
+  const quota=ctx.deps.quotaRegistry??makeQuotaRegistry(Date.now)
   /** 除了 exhaustedId 之外、已准入且没耗尽的原生执行者 —— "交给谁继续"的候选。 */
   function fallbackExecutor(exhaustedId:string):string|null {
     for(const id of ctx.deps.registry.list()){

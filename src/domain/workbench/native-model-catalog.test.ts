@@ -11,6 +11,12 @@ describe('native model catalog boundary',()=>{
   it('keeps Codex open effort names and native configured default',()=>{
     expect(codexModelCatalog([codex],{model:'custom-default'})).toEqual({source:'native',defaultModel:'custom-default',models:[{id:'native-b',displayName:'Native B',description:'Native description',reasoningEfforts:['deep-native'],defaultReasoningEffort:'deep-native',inputModalities:['text','image']}]})
   })
+  it('Codex 走自定义网关:配置的模型不在自带型号里 ⇒ 只列它;在里面(OpenAI 代理)或没走网关 ⇒ 照列', () => {
+    const only={id:'DeepSeek',displayName:'DeepSeek',reasoningEfforts:[]}
+    expect(codexModelCatalog([codex],{model_provider:'llmgw',model:'DeepSeek'})).toEqual({source:'native',models:[only],defaultModel:'DeepSeek'})
+    expect(codexModelCatalog([codex],{model_provider:'llmgw',model:'native-b'}).models[0]).toMatchObject({id:'native-b',displayName:codex.displayName})
+    expect(codexModelCatalog([codex],{model_provider:'openai',model:'custom-default'}).models.map(m=>m.id)).toEqual(['native-b'])
+  })
   it('uses the Codex model slug as the selectable execution key when the preset id differs',()=>{
     const catalog=codexModelCatalog([{...codex,id:'picker-preset',model:'native-execution-model'}],{})
     expect(catalog.defaultModel).toBe('native-execution-model')

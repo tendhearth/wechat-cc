@@ -52,6 +52,7 @@ export function computeProviderSetOutcome(
     return { ok: false, error: `provider must be one of ${PROVIDER_IDS.join(' | ')} (got: ${args.provider})` }
   }
   const provider: AgentProviderKind = args.provider
+  if (existing.disabled_providers?.includes(provider)) return { ok: false, error: `${provider} 在这台停用了;先运行 wechat-cc provider on ${provider}` }
   const unattended = parseBoolValue(args.unattended)
   const autoStart = parseBoolValue(args.autoStart)
   const closeStopsDaemon = parseBoolValue(args.closeStopsDaemon)
@@ -124,11 +125,35 @@ const providerSetCmd = defineCommand({
   },
 })
 
+/** `provider off|on <id>` 的纯判断(不碰磁盘)。 */
+export function computeProviderToggle(id: string, on: boolean, existing: AgentConfig): { ok: true; config: AgentConfig; message: string } | { ok: false; error: string } {
+  if (!isKnownProviderId(id)) return { ok: false, error: `provider must be one of ${PROVIDER_IDS.join(' | ')} (got: ${id})` }
+  if (!on && existing.provider === id) return { ok: false, error: `${id} 是默认 provider,停不了;先 wechat-cc provider set <别家>` }
+  const rest = (existing.disabled_providers ?? []).filter(x => x !== id)
+  const { disabled_providers: _old, ...base } = existing
+  const next = on ? rest : [...rest, id]
+  return { ok: true, config: { ...base, ...(next.length ? { disabled_providers: next } : {}) },
+    message: `${on ? `${id} 在这台可以用了` : `${id} 在这台停用了:对话、后台评估、工作台都不碰它,也不自动升级它的命令行`}。重启 CC 的后台才生效` }
+}
+
+const toggleCmd = (on: boolean) => defineCommand({
+  meta: { name: on ? 'on' : 'off', description: on ? 'Use a provider on this computer again' : 'Stop using a provider on this computer (chats, background evals, workbench, CLI upgrades)' },
+  args: { provider: { type: 'positional', required: true, description: PROVIDER_IDS.join(' | ') } },
+  run({ args }) {
+    const r = computeProviderToggle(args.provider, on, loadAgentConfig(STATE_DIR))
+    if (!r.ok) { console.error(r.error); process.exit(2) }
+    saveAgentConfig(STATE_DIR, r.config)
+    console.log(r.message)
+  },
+})
+
 export const providerCmd = defineCommand({
   meta: { name: 'provider', description: 'Agent provider config (claude / codex / cursor / openai / gemini / agy)' },
   subCommands: {
     show: providerShowCmd,
     set: providerSetCmd,
+    off: toggleCmd(false),
+    on: toggleCmd(true),
   },
 })
 

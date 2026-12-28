@@ -1,17 +1,17 @@
 // @ts-check
 import { workbenchWindowStorage } from './workbench-window-state.js'
 
-/** @typedef {{input:HTMLTextAreaElement,reflect:()=>void,failed:()=>void}} Editor */
+/** @typedef {{input:HTMLTextAreaElement,reflect:()=>void,failed:(error?:unknown)=>void}} Editor */
 /** @typedef {{text:string,unconfirmed:string,sending:boolean,editors:Set<Editor>,owner?:Editor}} Draft */
 /** @type {Map<string,Draft>} */ const drafts = new Map()
 
 // These daemon replies reject the POST before accepting the message. A transport
 // cancellation (including navigation), timeout, or broken response has no such receipt.
-const refusals = new Set(['cli_session_busy','cli_session_ended','cli_session_remote','not_found','invalid',
+const refusals = new Set(['cli_session_busy','cli_session_ended','cli_session_remote','cli_session_gone','cli_folder_gone','not_found','invalid',
   'method_not_allowed','cli_actions_not_wired','unauthorized','forbidden'])
 
 /** Multiple views of one session share its draft and its single pending POST.
- * @param {string} id @param {HTMLTextAreaElement} input @param {()=>void} reflect @param {()=>void} failed */
+ * @param {string} id @param {HTMLTextAreaElement} input @param {()=>void} reflect @param {(error?:unknown)=>void} failed */
 export function bindTerminalDraft(id, input, reflect, failed) {
   const storage = workbenchWindowStorage(), key = 'cc.terminal.draft.v1:' + id
   const pendingKey = 'cc.terminal.sending.v1:' + id
@@ -54,9 +54,9 @@ export function bindTerminalDraft(id, input, reflect, failed) {
       view.reflect()
     }
   }
-  /** @param {string} text */
-  function restore(text) {
-    for (const view of state.editors) view.failed()
+  /** @param {string} text @param {unknown} [error] */
+  function restore(text, error) {
+    for (const view of state.editors) view.failed(error)
     save(state.text ? text + '\n' + state.text : text)
   }
   function forgetPending() {
@@ -94,7 +94,7 @@ export function bindTerminalDraft(id, input, reflect, failed) {
     /** @param {string} text @param {unknown} error */
     reject(text, error) {
       const code = error instanceof Error ? error.message : String(error)
-      if (refusals.has(code) || /^HTTP (400|401|403|404|405|409)\b/.test(code)) restore(text)
+      if (refusals.has(code) || /^HTTP (400|401|403|404|405|409)\b/.test(code)) restore(text, error)
       else state.unconfirmed = text
     },
     dispose() {

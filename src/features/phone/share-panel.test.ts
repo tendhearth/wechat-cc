@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDb, type Db } from '../../lib/db'
+import { saveArtifactSnapshot } from '../../adapters/workbench/artifacts'
 import { makeWorkbenchStore } from '../../adapters/store/workbench/store'
 import { makeShareDomain } from '../workbench/service/share'
 import { SHARE_TTL_MS } from '../../domain/matters/share-scope'
@@ -19,14 +20,14 @@ let dir: string, db: Db, clock: number
 
 function setup(over: { remote?: typeof REMOTE | null } = {}) {
   const store = makeWorkbenchStore(db)
-  const ctx = { store, state: { runsByTask: new Map() }, deps: { ownerChatId: () => OWNER }, now: () => clock }
+  const ctx = { store, stateDir: dir, state: { runsByTask: new Map() }, deps: { ownerChatId: () => OWNER }, now: () => clock }
   const domain = makeShareDomain(ctx as never, { view: { phaseOf: (task: { status: string }) => task.status === 'completed' ? 'replied' : 'working' } as never })
   const tokens = makeTokenRegistry()
   const panel = makeSettingsPanel({
     stateDir: dir, ownerChatId: () => OWNER, chatPrefs: { get: () => ({}), set: (_c, p) => p }, getUserName: () => null, setUserName: async () => {}, log: () => {},
     tokens, now: () => clock, relayV2Configured: () => true, remote: { isEnabled: () => true, setEnabled: () => {}, requestRestart: () => {} },
     remoteInfo: () => over.remote === undefined ? REMOTE : over.remote,
-    shares: { create: domain.shareCreate, say: domain.shareSay, view: domain.shareView, tokens: domain.shareTokens, valid: domain.shareTokenValid },
+    shares: { create: domain.shareCreate, say: domain.shareSay, view: domain.shareView, output: domain.shareOutput, tokens: domain.shareTokens, valid: domain.shareTokenValid },
   })
   const task = store.create({ title: '登录页插图', path: '/Users/someone/work/site', providerId: 'codex', ownerChatId: OWNER })
   const get = (path: string, token: string, init?: RequestInit) => panel.handleRequest(new Request(`http://127.0.0.1${path}${path.includes('?') ? '&' : '?'}d=${token}`, init))
@@ -62,6 +63,58 @@ describe('分享一件事给合伙人', () => {
     expect((await f.get('/share', 's' + '0'.repeat(64))).status).toBe(401)
   })
 
+  it('做出来的东西打得开:图片原样、文本和网页脱过敏、大的分块;别的类型只有名字', async () => {
+    const f = setup()
+    const add = (name: string, mime: string, bytes: Buffer) => saveArtifactSnapshot(f.store, f.task.id, { name, mime, bytes }, dir)
+    const png = Buffer.alloc(300_000, 7), key = 'ghp_' + 'a'.repeat(30)
+    add('旧/hero.png', 'image/png', Buffer.from('old')); clock += 1
+    add('说明.md', 'text/markdown', Buffer.from(`改了 /Users/someone/work/site/src/a.ts,token=${key}`))
+    add('配色.html', 'text/html', Buffer.from(`<script>const opt={key: 'dark'};const n=~~n/2;// /Users/someone/work/site/x.js ${key}</script>`))
+    add('合同.pdf', 'application/pdf', Buffer.from('%PDF'))
+    add('hero.png', 'image/png', png)
+    const open = (name = '小林') => { const made = f.panel.shareLink(f.task.id, name); if (!made.ok) throw Error('expected a link'); return tokenOf(made.url) }
+    const outputs = async (token: string) => (await (await f.get('/share/state', token)).json() as { matter: { outputs: Array<{ name: string; ref?: string; as?: string }> } }).matter.outputs
+    const token = open(), list = await outputs(token), named = (name: string) => list.find(o => o.name === name)!
+    expect(list.map(o => [o.name, o.as]).sort()).toEqual([['hero.png', 'image'], ['hero.png', 'image'], ['合同.pdf', undefined], ['说明.md', 'text'], ['配色.html', 'page']].sort())
+    expect(named('合同.pdf').ref).toBeUndefined()
+    const read = async (ref: string) => {
+      const parts: Buffer[] = []
+      for (let at = 0, size = 1; at < size;) {
+        const res = await f.get(`/share/output?f=${ref}&o=${at}`, token)
+        expect(res.status).toBe(200)
+        const body = await res.json() as { next: number; size: number; contentBase64: string }
+        parts.push(Buffer.from(body.contentBase64, 'base64')); at = body.next; size = body.size
+      }
+      return { bytes: Buffer.concat(parts), chunks: parts.length }
+    }
+    const image = await read(list.find(o => o.name === 'hero.png')!.ref!)
+    expect([image.bytes.equals(png), image.chunks]).toEqual([true, 3])
+    expect((await read(named('说明.md').ref!)).bytes.toString()).toBe('改了 src/a.ts,token=[已打码]')
+    expect((await read(named('配色.html').ref!)).bytes.toString()).toBe("<script>const opt={key: 'dark'};const n=~~n/2;// x.js [已打码]</script>")
+
+    // 取件号只认这个链接自己列表里的:编号、别人链接的取件号、别的事的产出都拿不到。
+    const status = async (query: string, t = token) => (await f.get(`/share/output?${query}`, t)).status
+    const id = f.store.artifacts(f.task.id)[0]!.id, other = open('阿伟')
+    expect(JSON.stringify(list)).not.toContain(id)
+    expect(await status(`f=${id}`)).toBe(404)
+    expect(await status(`f=${named('说明.md').ref}`, other)).toBe(404)
+    for (const at of ['-1', '9999999', 'x']) expect(await status(`f=${named('说明.md').ref}&o=${at}`)).toBe(400)
+    // 换了新版,旧版就取不到了。
+    const before = named('说明.md').ref!
+    add('说明.md', 'text/markdown', Buffer.from('第二版'))
+    expect(await status(`f=${before}`)).toBe(404)
+    expect((await read((await outputs(token)).find(o => o.name === '说明.md')!.ref!)).bytes.toString()).toBe('第二版')
+    // 链接一关,正开着的那份下一块就拿不到了。
+    expect(await status(`f=${list.find(o => o.name === 'hero.png')!.ref}&o=0`)).toBe(200)
+    f.domain.shareRevoke(f.task.id, f.domain.shareList(f.task.id)[0]!.id)
+    expect(await status(`f=${list.find(o => o.name === 'hero.png')!.ref}&o=131072`)).toBe(401)
+    // 升级之前开的链接:主人当时点头的是「看得到文件名」,还是只有名字。
+    db.query('UPDATE matter_shares SET open_outputs=0 WHERE name=?').run('阿伟')
+    const old = await outputs(other)
+    expect(old.map(o => o.name).sort()).toEqual(list.map(o => o.name).sort())
+    expect(old.some(o => o.ref || o.as)).toBe(false)
+  })
+
   it('分享令牌只到得了那一个出口:别的路径、别的方法一律 401,令牌登记处里也没有它', async () => {
     const f = setup()
     const made = f.panel.shareLink(f.task.id, '小林')
@@ -74,6 +127,7 @@ describe('分享一件事给合伙人', () => {
     }
     expect((await f.get('/share/state', token, { method: 'POST', body: '{}' })).status).toBe(401)
     expect((await f.get('/share/say', token)).status).toBe(401)
+    expect((await f.get('/share/output', token, { method: 'POST', body: '{}' })).status).toBe(401)
     // 同一个请求里又带一枚设备 / 链接令牌:d 是分享令牌就只走分享出口,拿不到主人的东西。
     const link = f.panel.issueToken()
     expect((await f.panel.handleRequest(new Request(`http://127.0.0.1/set/api/state?d=${token}&t=${link}`))).status).toBe(401)

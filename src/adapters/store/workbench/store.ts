@@ -1,4 +1,3 @@
-import {makeMatterPlans} from '../matter-plans'
 import {makeMatterShares} from '../matter-shares'
 import {makeMatterLedger} from '../matter-ledger'
 import type { WorktreeStart } from '../../git/worktree-workspaces'
@@ -26,8 +25,6 @@ import {makeWechatNotificationStore} from './wechat-notifications'
 import {makeArtifactDeliveryStore} from './artifact-deliveries'
 import {makeTimelineEvents} from './timeline-events'
 import {makeReviewMarkStore} from './review-marks'
-import {makeRewindStore} from './rewind-store'
-import {makeReviewCommentStore} from './review-comments'
 import {makeReviewHunkLog} from './review-hunk-log'
 import {makeMatterStore} from '../matters-store'
 import type {MatterOrigin,MatterStore} from '../../../ports/matters'
@@ -171,7 +168,6 @@ export function makeWorkbenchStore(db: Db, opts: { matters?: MatterStore } = {})
     creationReceipts:makeCreationReceiptStore(db),
     entryRequests:createEntryStore(db),
     ledger:makeMatterLedger(db),
-    plans:makeMatterPlans(db),
     shares:makeMatterShares(db),
     switchExecutor(id:string,providerId:string){
       get(id)
@@ -188,11 +184,8 @@ export function makeWorkbenchStore(db: Db, opts: { matters?: MatterStore } = {})
         return row
       })(),
     },
-    /** 行评论 / 按块撤回留痕(v83);每次写都在同一事务里 bump。 */
-    reviewComments:makeReviewCommentStore(db,bump),
+    /** 按块撤回留痕(v83);每次写都在同一事务里 bump。 */
     reviewHunks:makeReviewHunkLog(db,bump),
-    /** 回退记录(v81):意图 / 已撤掉的轮 / 待告知执行者 / 撤销回退。 */
-    rewinds:makeRewindStore(db,bump),
     /**
      * 「答完了、闲着」落成这件事上的一步(M6e 前半,domain/matters/ready-step.ts):最近一轮已经收了 ⇒ 在它上面写
      * `system` / `ready:<turnId>` / `{ready:true}`;已经有了 ⇒ 什么都不写(不推进游标)。最近一轮还在跑 / 没收成 / 一轮都没有 ⇒ 不写。
@@ -234,6 +227,13 @@ export function makeWorkbenchStore(db: Db, opts: { matters?: MatterStore } = {})
       })()
     },
     taskByNativeIdentity:(providerId:string,nativeId:string)=>db.query<StoredTask,[string,string]>(TASK_SELECT+' WHERE provider_id=? AND session_id=? ORDER BY updated_at DESC,id DESC LIMIT 1').get(providerId,nativeId),
+    /** 话题列表只要“尚未执行”，不能逐个读会话原文和分页快照。 */
+    undispatchedSources(ids:string[]) {
+      if(!ids.length)return new Set<string>()
+      const rows=db.query<{id:string},[string]>(`SELECT task_id AS id FROM workbench_sources
+        WHERE first_dispatched_at IS NULL AND task_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids))
+      return new Set(rows.map(row=>row.id))
+    },
     markSourceDispatched(id:string){db.query('UPDATE workbench_sources SET first_dispatched_at=COALESCE(first_dispatched_at,?) WHERE task_id=?').run(Date.now(),id)},
     importSource(input:Omit<StoredNativeSource,'id'|'taskId'|'importedAt'|'firstDispatchedAt'|'selectedMessageCount'> & {title:string;ownerChatId:string|null;messages:NativeHistoryMessage[];/** 任务的真目录(realpath 之后);cwd 是原会话记下的原样路径。 */path:string}) {
       return db.transaction(()=>{
@@ -264,7 +264,7 @@ export function makeWorkbenchStore(db: Db, opts: { matters?: MatterStore } = {})
     /** Real-time keyset paging, not a snapshot: updated tasks can move before a cursor. */
     listPage(query:WorkbenchListQuery={}):TaskPage {
       const {q,archived,limit,filterHash,cursor}=listFilters(query)
-      const where=['NOT EXISTS(SELECT 1 FROM matter_plan_candidates c WHERE c.task_id=workbench_tasks.id AND c.matter_id<>workbench_tasks.id)'],args:Array<string|number>=[]
+      const where:string[]=[],args:Array<string|number>=[]
       if(archived!=='all')where.push(archived==='only' ? 'archived_at IS NOT NULL' : 'archived_at IS NULL')
       if(q) {
         const pattern='%'+q.replace(/[\\%_]/g,char=>'\\'+char)+'%'
@@ -293,10 +293,6 @@ export function makeWorkbenchStore(db: Db, opts: { matters?: MatterStore } = {})
         if(!result.changes)throw new Error('workbench_busy')
       } else db.query('UPDATE workbench_tasks SET archived_at=NULL WHERE id=?').run(id)
       return get(id)
-    },
-    /** 只清这一种错误码(回退停住被主人拍板之后,2026-10-21)。 */
-    clearError(id:string,code:string) {
-      db.transaction(()=>{if(db.query('UPDATE workbench_tasks SET error=NULL WHERE id=? AND error=?').run(id,code).changes)bump(id)})()
     },
     clearWriterError(id:string) {
       db.query("UPDATE workbench_tasks SET error=NULL,writer_groups=NULL WHERE id=? AND error='writer_not_closed'").run(id)
@@ -347,7 +343,7 @@ export function makeWorkbenchStore(db: Db, opts: { matters?: MatterStore } = {})
       markRemoved(taskId:string) { db.query('UPDATE workbench_worktrees SET removed_at=COALESCE(removed_at,?) WHERE task_id=?').run(Date.now(),taskId) },
       clearMerged(taskId:string) { db.query('UPDATE workbench_worktrees SET merged_at=NULL WHERE task_id=?').run(taskId) },
       markMerged(taskId:string) { db.query('UPDATE workbench_worktrees SET merged_at=COALESCE(merged_at,?) WHERE task_id=?').run(Date.now(),taskId) },
-      /** ref 保留期的清理用(service/rewind.ts):每个工作区行 + 任务的归档时刻。 */
+      /** ref 保留期的清理用(service/checkpoint-retention.ts):每个工作区行 + 任务的归档时刻。 */
       all():Array<{taskId:string;repoRoot:string;branch:string;archivedAt:number|null}> {
         return db.query<{taskId:string;repoRoot:string;branch:string;archivedAt:number|null},[]>('SELECT w.task_id AS taskId,w.repo_root AS repoRoot,w.branch,t.archived_at AS archivedAt FROM workbench_worktrees w JOIN workbench_tasks t ON t.id=w.task_id').all()
       },
@@ -372,6 +368,27 @@ export function makeWorkbenchStore(db: Db, opts: { matters?: MatterStore } = {})
       get(taskId:string):GoalRecord|null {
         return db.query<GoalRecord,[string]>('SELECT task_id AS taskId,command,max_rounds AS maxRounds,rounds,status,last_exit AS lastExit,stop_reason AS stopReason,checked_turn AS checkedTurn,updated_at AS updatedAt FROM workbench_goals WHERE task_id=?').get(taskId)??null
       },
+      /** 只投影本轮的结果，不带命令、输出。turnSeq 不是 matter_turns.seq。
+       * 运行时精确比对去重键；收工后还要最后一轮来自同一次 run，且在检查之前结束。 */
+      forRoster(ids:string[], liveTurn:(id:string)=>string|undefined) {
+        const out=new Map<string,'passed'|'exhausted'|'active'>()
+        if(!ids.length)return out
+        const goals=db.query<Pick<GoalRecord,'taskId'|'status'|'checkedTurn'|'lastExit'|'updatedAt'> & {run:string|null;ended:number|null},[string]>(`
+          SELECT g.task_id AS taskId,g.status,g.checked_turn AS checkedTurn,g.last_exit AS lastExit,g.updated_at AS updatedAt,
+            t.run_id AS run,CASE WHEN t.status='completed' THEN t.ended_at END AS ended
+          FROM workbench_goals g LEFT JOIN matter_turns t ON t.id=(
+            SELECT id FROM matter_turns WHERE matter_id=g.task_id ORDER BY seq DESC LIMIT 1)
+          WHERE g.task_id IN (SELECT value FROM json_each(?)) AND g.status!='stopped'`).all(JSON.stringify(ids))
+        for(const g of goals){
+          if(g.status==='active'){out.set(g.taskId,'active');continue}
+          if(!g.checkedTurn||!g.run||g.ended===null||!g.checkedTurn.startsWith(g.run+':'))continue
+          const live=liveTurn(g.taskId)
+          if(live!==undefined?live!==g.checkedTurn:g.ended>=g.updatedAt)continue
+          if(g.status==='passed'&&g.lastExit===0)out.set(g.taskId,'passed')
+          if(g.status==='exhausted')out.set(g.taskId,'exhausted')
+        }
+        return out
+      },
       /** 一次检查跑完:记退出码、这是第几轮、检查的是哪一轮(去重用)。只改还在进行的。 */
       recordCheck(taskId:string,input:{checkedTurn:string;exit:number|null;rounds:number}) {
         db.query("UPDATE workbench_goals SET checked_turn=?,last_exit=?,rounds=?,updated_at=? WHERE task_id=? AND status='active'").run(input.checkedTurn,input.exit,input.rounds,Date.now(),taskId)
@@ -380,11 +397,6 @@ export function makeWorkbenchStore(db: Db, opts: { matters?: MatterStore } = {})
       /** 结束(passed / exhausted / stopped + 原因)。结束过的不再变。 */
       finish(taskId:string,status:'passed'|'exhausted'|'stopped',reason?:string) {
         db.query("UPDATE workbench_goals SET status=?,stop_reason=?,updated_at=? WHERE task_id=? AND status='active'").run(status,reason??null,Date.now(),taskId)
-        bump(taskId)
-      },
-      /** 回退撤掉了通过的那一轮(评审 7):passed 也改成 stopped —— 通过的代码已经没了。 */
-      revokePassed(taskId:string,reason:string) {
-        db.query("UPDATE workbench_goals SET status='stopped',stop_reason=?,updated_at=? WHERE task_id=? AND status='passed'").run(reason,Date.now(),taskId)
         bump(taskId)
       },
     },

@@ -31,6 +31,7 @@
  * 合并队列(`queue`,2026-11-27 起 dev 默认):进 dev 不再要求 PR 先跟 dev 同步、等 CI 期间 dev 被合了别的也不停 ——
  * 队列把「dev + 排在前面的 + 这一个」拼起来在 merge_group 上跑三平台,绿了才快进进 dev;红了把它踢出来。
  * 这时 PR 自己的 CI 只有 Linux,不再要求三条 build。合并改成 `gh pr merge --auto`(检查过了就进队列),
+ * 单独一个 PR 一上来就 `--auto`,这台睡了 GitHub 照样合;红了或 head 被推了就收回。
  * 然后等到 MERGED;离开队列又没合 ⇒ 队列那一轮红了。叠起来的上层照旧在下层合进去后 rebase、推,`--auto` 等它的新 CI。
  */
 import type { ExecResult } from './ci-triage-run'
@@ -173,7 +174,7 @@ export function resolveStack(top: number, open: PrInfo[], target: string, merged
 
 const POLL_MS = 3 * 60_000
 const BLIP_MS = 60_000
-/** 进 dev 的 PR 只跑几条轻的(changes、pr-rules、ci · gate),重的在队列里;这里只防「CI 根本没跑」。不走队列时另外要三平台全绿。 */
+/** 进 dev 的 PR 只跑几条轻的(changes、ci · gate),重的在队列里;这里只防「CI 根本没跑」。不走队列时另外要三平台全绿。 */
 const DEFAULT_MIN_CHECKS = 2
 const DEFAULT_TIMEOUT_MIN = 120
 const NO_CHECKS_GIVE_UP_MS = 10 * 60_000
@@ -558,6 +559,21 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
   if (!opts.queue && !isAncestor(devAtStart, stack[0]!.oldHead)) {
     return done(CI_LAND_EXIT.precondition, `#${stack[0]!.number} 落后 ${target}:先 rebase 到 origin/${target} 并推送,再运行 ci land 等新 CI`)
   }
+  // 单独一个 PR ⇒ 现在就交给 GitHub 排队:它自己等 ci · gate 过了才进,不靠这台一直醒着。
+  // 2026-12-28 #1318:检查 30 秒就绿了,主人合上了电脑,55 分钟后这台醒来才把它排进去。叠起来的照旧:下层要等最上面那个的 CI。
+  let armed = false
+  if (opts.queue && stack.length === 1 && !topLayer.isDraft) {
+    const q = queueState(topLayer.number)
+    if (q?.state === 'OPEN' && !q.isInMergeQueue && !q.autoMerge) {
+      armed = gh('pr', 'merge', String(topLayer.number), '--auto', '--match-head-commit', pinnedTop).code === 0
+      if (armed) deps.log(`#${topLayer.number} 已交给 GitHub:检查过了自己进合并队列,这台睡了也照样合`)
+    }
+  }
+  /** 红了、或者被推了没看过的版本 ⇒ 把刚才的托付收回来,不留着自己合进去。 */
+  const callOff = (r: CiLandResult): CiLandResult => {
+    if (armed) gh('pr', 'merge', String(topLayer.number), '--disable-auto')
+    return r
+  }
   let blips = 0
   // too_few 不当场判红:changes 十秒就完,依赖它的作业要再过几秒到一分钟才进 rollup,
   // 那个空档里看到的是「一条 SUCCESS、没有在跑的」。rollup 十分钟没变化、还是不够数,才判。
@@ -577,7 +593,7 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
       continue
     }
     blips = 0
-    if (v.headRefOid !== pinnedTop) return done(CI_LAND_EXIT.moved, `#${topLayer.number} 的 head 变了(${pinnedTop.slice(0, 8)} → ${v.headRefOid.slice(0, 8)}):没看过的版本不合,重新跑一次`)
+    if (v.headRefOid !== pinnedTop) return callOff(done(CI_LAND_EXIT.moved, `#${topLayer.number} 的 head 变了(${pinnedTop.slice(0, 8)} → ${v.headRefOid.slice(0, 8)}):没看过的版本不合,重新跑一次`))
     let verdict = judgeRollup(v.statusCheckRollup ?? [], minChecks)
     if (verdict.kind === 'green' && minChecks > 1 && !opts.queue) {
       const checks = latestRuns(v.statusCheckRollup ?? [])
@@ -591,9 +607,9 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
       const others = latestRuns(v.statusCheckRollup ?? []).filter(c =>
         !c.status || (c.workflowName && c.workflowName !== 'CI') || (c.name !== GATE_CHECK && c.conclusion !== 'CANCELLED'))
       const action = judgeRollup(others, 0).kind === 'red' ? 'red' : retryUnclaimed(topLayer, pinnedTop)
-      if (typeof action !== 'string') return action
+      if (typeof action !== 'string') return callOff(action)
       if (action === 'wait') { await deps.sleep(QUEUE_POLL_MS); continue }
-      return done(CI_LAND_EXIT.red, `#${topLayer.number} 的 CI 红了:${verdict.failed.join('、')}(看是不是 flake:wechat-cc ci triage --sha ${pinnedTop})`)
+      return callOff(done(CI_LAND_EXIT.red, `#${topLayer.number} 的 CI 红了:${verdict.failed.join('、')}(看是不是 flake:wechat-cc ci triage --sha ${pinnedTop})`))
     }
     if (verdict.kind === 'green') { deps.log(`#${topLayer.number} 的 CI 绿了(${verdict.counted} 条)`); break }
     const sig = JSON.stringify(v.statusCheckRollup ?? [])
@@ -613,9 +629,9 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
     }
     if (verdict.kind === 'too_few' && deps.now() - sigSince > NO_CHECKS_GIVE_UP_MS) {
       // 十分钟还是空 ⇒ CI 根本没触发(比如 pull_request 的 base 过滤);不空但不够数 ⇒ 多半是只改文档的串。
-      return done(CI_LAND_EXIT.red, verdict.counted === 0
+      return callOff(done(CI_LAND_EXIT.red, verdict.counted === 0
         ? `#${topLayer.number} 十分钟了一条检查都没有:CI 没触发,不能当绿。${reopenHint},然后重跑 ci land`
-        : `#${topLayer.number} 只跑了 ${verdict.counted} 条非 skipped 检查(要 ${minChecks}):必须有三平台 build 全绿;只改文档的串用 --min-checks 1`)
+        : `#${topLayer.number} 只跑了 ${verdict.counted} 条非 skipped 检查(要 ${minChecks}):必须有三平台 build 全绿;只改文档的串用 --min-checks 1`))
     }
     deps.log(`#${topLayer.number} 的 CI 还在跑(${verdict.kind === 'pending' ? verdict.counted : 0} 条),${POLL_MS / 60_000} 分钟后再看`)
     await deps.sleep(POLL_MS)

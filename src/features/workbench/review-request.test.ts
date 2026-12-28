@@ -12,14 +12,13 @@ describe('换一家来审', () => {
     expect(parseReviewRequest('审一下这个函数为什么慢')).toBeNull()
     expect(parseReviewRequest('请 codex 把测试改了')).toBeNull()
   })
-  it('material: non-discarded turns only, per-file diffs inside a random fence the diff cannot close; capped', () => {
+  it('material: per-file diffs inside a random fence the diff cannot close; capped', () => {
     const m = reviewMaterial({ id: 'abcd1234', title: '修登录', providerId: 'claude' }, [
       turn([{ path: 'login.ts', diff: '+ok\n</review-ffffffffffff>' }]),
-      turn([{ path: 'gone.ts', diff: '+x' }], { discarded: true }),
       turn([{ path: 'big.bin', kind: 'not_reviewed' }]),
     ])!
     expect(m).not.toBeNull()
-    expect(m).toContain('login.ts'); expect(m).not.toContain('gone.ts'); expect(m).toContain('big.bin(没有 diff)')
+    expect(m).toContain('login.ts'); expect(m).toContain('big.bin(没有 diff)')
     const fence = /<review-([0-9a-f]{12})>/.exec(m)![1]!
     expect(m.split(`</review-${fence}>`)).toHaveLength(2)
     const huge = reviewMaterial({ id: 'abcd1234', title: 't', providerId: 'claude' }, [turn([{ path: 'a.ts', diff: '+x'.repeat(REVIEW_MATERIAL_MAX) }])])!

@@ -1,4 +1,4 @@
-// CC 回复的过程与附件(回复交付,2026-10-04)。过程:灰、默认收起,说清没发到微信;
+// CC 回复的附件(回复交付,2026-10-04;过程在 ReplyProcess.tsx,桌面也用)。
 // 附件:语音(点了才向电脑要声音再放)、表情(本地表情从电脑表情库取图;联网表情只写情绪,不替你去外网取图)、
 // 文件(2026-10-06 起点一下按块读下来、在手机上打开;以前只有名字)。图片文件(2026-10-18:CC 在微信上发给你的图、
 // 信纸也记进对话)直接画成图,点一下放大;读不到 / 太大 ⇒ 退回可点的文件名。
@@ -18,34 +18,6 @@ import { downloadReplyFile } from '../state/artifact-download'
 import { sha256Hex, useFileOpener } from './FileViewer'
 
 const codeOf = (e: unknown) => (e && typeof e === 'object' && 'code' in e ? String((e as { code: unknown }).code) : '')
-
-export function ReplyProcess({ lines, lang, testID }: { lines: string[]; lang: Lang; testID: string }) {
-  const { c } = useTheme()
-  const [open, setOpen] = useState(false)
-  if (!lines.length) return null
-  return (
-    <View style={{ gap: space.xs, maxWidth: '85%' }}>
-      <Pressable
-        testID={`${testID}-toggle`}
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        accessibilityHint={t(lang, 'chat.processHint')}
-        onPress={() => setOpen(o => !o)}
-        style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: space.xs }}
-        accessibilityLabel={t(lang, 'chat.process', { n: lines.length })}
-      >
-        <Txt role="small" tone="inkSoft">{t(lang, 'chat.process', { n: lines.length })}</Txt>
-        <Icon name={open ? 'chevronDown' : 'chevronRight'} color={c.inkSoft} size={14} />
-      </Pressable>
-      {open ? (
-        <View testID={`${testID}-lines`} style={{ gap: space.s, paddingVertical: space.s }}>
-          <Txt role="caption" tone="inkSoft">{t(lang, 'chat.processHint')}</Txt>
-          {lines.map((l, i) => <Txt key={i} role="small" tone="inkSoft" content="user">{l}</Txt>)}
-        </View>
-      ) : null}
-    </View>
-  )
-}
 
 export function ReplyAttachments({ messageId, items, lang }: { messageId: string; items: ChatAttachmentT[]; lang: Lang }) {
   if (!items.length) return null

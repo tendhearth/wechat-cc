@@ -50,7 +50,6 @@ function setup() {
     agentConfig: { bot_name: null } as unknown as Bootstrap['agentConfig'],
     sendAssistantText: async () => {},
     social: undefined,
-    penpal: undefined,
     health: fakeHealth,
   } as unknown as Bootstrap
 

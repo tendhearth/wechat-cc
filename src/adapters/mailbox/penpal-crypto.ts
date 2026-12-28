@@ -1,6 +1,7 @@
 /**
- * penpal-crypto.ts — the ONLY cryptography module for the anonymous pen-pal
- * channel. Node built-in `node:crypto` exclusively (no new dependency):
+ * penpal-crypto.ts — the shared X25519 / AES-GCM primitives. Written for the
+ * anonymous pen-pal channel (removed 2026-12-25); still used by the mailbox envelope
+ * (mailbox-crypto.ts) and the pairing card. Node built-in `node:crypto` exclusively (no new dependency):
  *   - per-connection X25519 keypair (unlinkable across connections)
  *   - shared secret via crypto.diffieHellman
  *   - AES-256 key via HKDF-SHA256 (crypto.hkdfSync)

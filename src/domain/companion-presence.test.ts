@@ -46,19 +46,13 @@ describe('derivePresence — activity 轴:每种一条', () => {
     expect(a.label).toBe('家里有客人')
   })
   it('我去串门 → visiting,label 带对方', () => {
-    const a = derivePresence(base({ visit: { id: 'v1', peerLabel: '邻居「阿柚」', hosting: false, sinceMs: NOW - 5000 } })).activity
+    const a = derivePresence(base({ visit: { id: 'v1', peerLabel: '邻居「阿柚」', sinceMs: NOW - 5000 } })).activity
     expect(a.kind).toBe('visiting')
     expect(a.label).toBe('去邻居「阿柚」家串门了')
     expect(a.since).toBe(new Date(NOW - 5000).toISOString())
   })
-  it('别人来串门 → hosting_peer', () => {
-    const a = derivePresence(base({ visit: { id: 'v1', peerLabel: '第 1 度的朋友', hosting: true, sinceMs: NOW } })).activity
-    expect(a.kind).toBe('hosting_peer')
-    expect(a.label).toBe('第 1 度的朋友来串门了')
-  })
-  it('busy 里有 hunt 或 social-forage → foraging', () => {
+  it('busy 里有 hunt → foraging', () => {
     expect(derivePresence(base({ busyLabels: ['hunt'] })).activity).toMatchObject({ kind: 'foraging', label: '觅食中', since: null })
-    expect(derivePresence(base({ busyLabels: ['social-forage'] })).activity.kind).toBe('foraging')
   })
   it('其它已知 / 未知 label → working', () => {
     expect(derivePresence(base({ busyLabels: ['a2a-delegate'] })).activity).toMatchObject({ kind: 'working', label: '在忙一件事' })

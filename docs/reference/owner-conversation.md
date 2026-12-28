@@ -9,6 +9,7 @@
 | `GET /v1/matter/owner-chat/work` | `cursor` / `nextCursor` 分页（默认 30、最多 50）；持久工作引用与 MatterLog 已完成轮的结果；引用按 `work:<matterId>`、结果按 `result:<turnId>` 去重。`messageId` 指向主人对话的原消息。 |
 | `GET /v1/matter/owner-chat/events` | `since` 为上次游标。每页最多 50 个持久事件；同一 `id` 的正文更新用替换合并。首次只读当前轮；`running.turnId` 是停止凭据。各端可每秒轮询，不依赖 HTTP SSE 穿过加密中继。 |
 | `POST /v1/matter/owner-chat/stop` | `{ turnId }` 必须仍是主人正在执行的那一轮；过期回 409 `input_stale`。客户端沿用两次点击确认，不自动重试。 |
+| `GET` / `POST /v1/matter/owner-chat/model` | 主人这条对话用哪个服务 / 模型;POST 只收 `{ provider, model }`,`model: null` = 跟随默认,下一句生效。手机和桌面同一个处理器(`src/daemon/internal-api/routes-owner-chat-model.ts`);当手的电脑整条转给家里,连不上回 503 `home_disconnected`,不回这台自己的。各服务有哪些模型问 `GET /v1/workbench/models?providerId=`(不带文件夹);列不出来时客户端仍可手写模型 ID。 |
 
 响应的 `scope` 隔离主人变更后的端侧缓存；工作分页游标也绑定此作用域。窗口正文最多 4000 字，工作结果与流式事件正文最多 16000 字，裁剪时带 `truncated`（完整正文仍可从事项详情读取）；附件仍保留授权元数据。
 

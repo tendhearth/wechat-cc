@@ -4,7 +4,7 @@
  * from the owner's 1:1 message history, backed by the daemon's in-proc
  * facts.db (Task 1) via the /v1/knowledge/facts/* routes. Admin-only (see
  * user-tier.ts ADMIN_ONLY): same private-data trust class as
- * knowledge_search/graph tools/file_locate/social_seek.
+ * knowledge_search/graph tools/file_locate.
  * Tool names + Chinese descriptions are reused verbatim from the retired
  * wxfacts plugin (wechat-cc-plugins/packages/wxfacts/wxfacts/server.py's
  * TOOLS table) so agents that already know wxfacts need no relearning.

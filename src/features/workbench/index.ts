@@ -1,6 +1,6 @@
 /**
  * 工作台(「一起做」)—— 一个功能一个目录(架构终态 A5)。主人在桌面 / 手机 / 微信交办的任务:起执行者、记事件、
- * 收成果、审改动、回退、交接、额度接手,做完经 CC 开口那道门告诉主人。
+ * 收成果、审改动、交接、额度接手,做完经 CC 开口那道门告诉主人。
  *
  *  - `service.ts` + `service/*`:服务本身和它的十个域(依赖图写在 service.ts 顶部);
  *  - `wire.ts`:把服务接起来(执行者登记表、额度监视、经验、放行规则那道门、回报);`workbench-api.ts`:API 执行者;
@@ -30,7 +30,6 @@ import { wireWorkbenchArtifacts } from './wire-artifacts'
 import type { WorkbenchService } from './service'
 
 export type { WorkbenchService, EntryResult } from './service'
-export type { ReviewCommentInput } from './service/review-lines'
 export { makeProjectLessons, LESSONS_MAX, LESSON_MAX_CHARS, type ProjectLessons } from './project-lessons'
 // 微信「任务 …」那一族(命令表、入站去重 / 记消息、指称解析都要认它)
 export { isWechatTaskCommand, wechatTaskMessageKey, type WechatMessageIdentity, type WechatWorkbenchReply } from './wechat-control'
@@ -54,7 +53,6 @@ export function workbenchFeature(o: {
   /** 交办入口的主人(路由里的 entry context);以前经 InternalApiDeps.resolveAdminChatId。 */
   resolveAdminChatId: () => string | null
   /** 桌面 app 开着没有 / 在电脑上看过哪件(S3b,路由记;一件事的提议读)。 */
-  standingGoalsEnabled?: () => boolean
   desktop?: import('./routes').WorkbenchRoutesDeps['desktop']
 }): DaemonModule<WorkbenchService> {
   return {
@@ -66,16 +64,15 @@ export function workbenchFeature(o: {
       const deps = o.deps(ctx)
       const service = wireWorkbench({ ...deps, internalApi })
       ctx.own('stop', () => service.shutdown())
-      ctx.interval('parallel-choice-dispatch', 60_000, service.retryPendingChoices)
       // 手机令牌读原生会话(P3c-4,以前在 wire-settings-panel.ts):单飞 + 短缓存(裁定 8),10 s 预算超了也不会堆积后台扫描。
       const phoneSessions = phoneSessionsOf(service)
       internalApi.mount('workbench', workbenchRoutes({
-        workbench: service, standingGoals: o.standingGoalsEnabled, resolveAdminChatId: o.resolveAdminChatId, planConversation:deps.planConversation, ...(o.desktop ? { desktop: o.desktop } : {}),
+        workbench: service, resolveAdminChatId: o.resolveAdminChatId, planConversation:deps.planConversation, ...(o.desktop ? { desktop: o.desktop } : {}),
         // 执行者叫什么(收敛清单 ⑥):唯一出处 registry
         phoneSessions: { sessions: phoneSessions, executorName: (id: string) => deps.boot.registry.namesOf(id).name },
       }))
       // GET /v1/matters 的「已暂停(网络未受保护)」标记:internal-api 只留这一个窄口
-      internalApi.provide({ connectionUsage: service.subscriptionUsage, workbenchSuspended: () => service.networkSuspended(), ...(o.desktop ? { desktopSeen: o.desktop.seen } : {}) })
+      internalApi.provide({ workbenchSuspended: () => service.networkSuspended(), ...(o.desktop ? { desktopSeen: o.desktop.seen } : {}) })
       return service
     },
   }

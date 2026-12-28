@@ -8,7 +8,7 @@
  */
 import type { LocalTerminalTranscript } from '../../lib/terminal-record'
 import { randomBytes } from 'node:crypto'
-import type { CliEventHub, CliSessionInfo } from '../../app/cli-events'
+import { rowInfo, type CliEventHub, type CliSessionInfo } from '../../app/cli-events'
 import type { CliSessionView } from '../../ports/cli-session'
 import type { TerminalStepPayload } from '../../ports/terminal-steps'
 import type { CliReplyCore } from './reply-handler'
@@ -26,7 +26,7 @@ const NOW_STEPS = 20
 /** 送进开着的窗口那一句的结果(10-20 真机:手机先说「已送进」,其实 relay 在后台、失败了也没人告诉它)。只记每条会话最近一句。 */
 export interface CliPhoneSayState { id: string; state: 'sending' | 'sent' | 'failed'; error?: string; at: number }
 /** say_id 只在送进开着的窗口时给(那条路是后台的,要回头看结果);resume 那条路收下就是开跑了。 */
-export type CliPhoneSayResult = { ok: true; say_id?: string } | { ok: false; error: 'not_found' | 'cli_session_busy' | 'cli_session_ended' | 'cli_session_remote' }
+export type CliPhoneSayResult = { ok: true; say_id?: string } | { ok: false; error: 'not_found' | 'cli_session_busy' | 'cli_session_ended' | 'cli_session_remote' | 'cli_session_gone' | 'cli_folder_gone' }
 
 export interface CliPhoneActions {
   activeRun?(sessionId:string):string|null
@@ -35,7 +35,7 @@ export interface CliPhoneActions {
   pendingHash(sessionId: string): string | null
   rememberRule?(hash: string): string | undefined
   permission(target: { hash?: string; session_id?: string }, decision: 'allow' | 'deny', remember?: true): CliPhonePermissionResult
-  say(sessionId: string, text: string, operator?: boolean): CliPhoneSayResult
+  say(sessionId: string, text: string): CliPhoneSayResult
   /** 这条会话最近一句送进窗口的结果;没有 ⇒ null。 */
   lastSay?(sessionId: string): CliPhoneSayState | null
   /** 最近几步(跑了什么、改了哪、说了什么)—— 从这件事的步读(M6d:第一次看时建那件事、导入一次),手机上看着它跑(2026-10-17)。 */
@@ -47,7 +47,7 @@ export interface CliPhoneActions {
 }
 
 export interface CliPhoneActionsDeps {
-  hub: { lookup(code: string): CliSessionInfo | null; list(opts?: { includeEnded?: boolean; limit?: number }): CliSessionView[] } & Partial<Pick<CliEventHub, 'observe'>>
+  hub: { lookup(code: string): CliSessionInfo | null; list(opts?: { includeEnded?: boolean; limit?: number; sessionId?: string }): CliSessionView[] } & Partial<Pick<CliEventHub, 'observe'>>
   relay: { pendingHash(sessionId: string): string | null; owns(hash: string): boolean; rememberRule?(hash: string): string | undefined }
   /** = ilink.resolvePermission(微信「y/n 码」、桌宠权限卡用的同一个)。 */
   resolve(hash: string, decision: 'allow' | 'deny' | 'allow_always'): boolean | string
@@ -60,6 +60,8 @@ export interface CliPhoneActionsDeps {
   /** 这件事的步(M4b):增量读进来再从步里拿;还没有那件事 ⇒ view 当场建、导入一次(M6d,不再直接解析记录)。 */
   steps: Pick<TerminalSteps, 'view' | 'page'> & Partial<Pick<TerminalSteps, 'storedPage'>>
   exactSession?: import('../../ports/cli-session').CliSessionStore['get']
+  /** 结束了的会话接着说之前:记录、文件夹还在不在。缺席 ⇒ 不查,直接接。 */
+  reopen?: (s: CliSessionInfo) => { ok: true; session: CliSessionInfo } | { ok: false; error: 'cli_session_gone' | 'cli_folder_gone' }
 }
 
 export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions {
@@ -69,7 +71,7 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
     if (lastSays.get(sessionId)?.id === id) lastSays.set(sessionId, { id, at: Date.now(), ...next })
   }
   const view = (sessionId: string): CliSessionView | null =>
-    deps.hub.list({ includeEnded: true }).find(v => v.session_id === sessionId) ?? null
+    deps.hub.list({ sessionId, includeEnded: true }).find(v => v.session_id === sessionId) ?? null
 
   const actions:CliPhoneActions = {
     activeRun:id=>deps.core.activeRun?.(id)??null,
@@ -94,15 +96,16 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
       deps.log('CLI_PERMISSION', `${decision} from phone hash=${hash}`)
       return { ok: true, ...(typeof receipt === 'string' ? { rule: receipt } : {}) }
     },
-    say(sessionId, text, operator) {
+    say(sessionId, text) {
       const v = view(sessionId)
       if (!v) return { ok: false, error: 'not_found' }
       // agy 的对话是读它的库记下来的,没有钩子、也接不着说
       if (v.source === 'agy') return { ok: false, error: 'cli_session_ended' }
       const source = v.source
-      if (operator && v.status === 'ended') return { ok: false, error: 'cli_session_ended' }
-      // 开在电脑的窗口里(2026-10-18):在跑也能说,它下一步就读到。
-      const s0 = deps.hub.lookup(sessionId)
+      // 结束了的不在「码」的查找里,按确切的会话号取
+      const row = v.status === 'ended' ? deps.exactSession?.(sessionId) : null
+      // 开在电脑的窗口里(2026-10-18):在跑也能说,它下一步就读到。登记说结束、窗口其实还开着的也送进窗口,不另起一份。
+      const s0 = row ? rowInfo(row) : deps.hub.lookup(sessionId)
       const local0 = !!s0 && s0.session_id === sessionId && !s0.origin_agent && !(s0.machine && deps.localMachine && s0.machine !== deps.localMachine)
       const w = local0 ? deps.core.live?.(s0!) ?? null : null
       if (w) {
@@ -125,17 +128,21 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
         })
         return { ok: true, say_id: sayId }
       }
-      if (v.status === 'ended') return { ok: false, error: 'cli_session_ended' }
       // 在跑或在等批准:终端那头这一轮还没完,再起一个 resume 会和它抢同一条会话。
       if (v.status === 'running' || v.status === 'waiting') return { ok: false, error: 'cli_session_busy' }
       // 30 分钟没事件被折算成 idle 的(stale):可能只是一步长构建 / 长工具调用还在跑,
       // 这时 resume 会和终端那一轮抢同一条会话 —— 宁可拒(评审 10-15 #2)。
       if (v.stale) return { ok: false, error: 'cli_session_busy' }
-      const s = deps.hub.lookup(sessionId)
-      if (!s || s.session_id !== sessionId) return { ok: false, error: 'not_found' }
+      let s = v.status === 'ended' ? row && rowInfo(row) : deps.hub.lookup(sessionId)
+      if (!s || s.session_id !== sessionId) return { ok: false, error: v.status === 'ended' ? 'cli_session_ended' : 'not_found' }
       // 那边(别的机器)的会话:微信「@码」转给那只手,结果回微信;手机这一口 v1 不转。
       if (s.origin_agent || (s.machine && deps.localMachine && s.machine !== deps.localMachine)) return { ok: false, error: 'cli_session_remote' }
-      deps.log('CLI_REPLY', `phone say → ${s.source}/${sessionId.slice(0, 6)}`)
+      if (v.status === 'ended' && deps.reopen) {
+        const r = deps.reopen(s)
+        if (!r.ok) return r
+        s = r.session
+      }
+      deps.log('CLI_REPLY', `phone say → ${s.source}/${sessionId.slice(0, 6)}${v.status === 'ended' ? ' (reopened)' : ''}`)
       void deps.core.resume(s, text).catch(err => deps.log('CLI_REPLY', `phone resume failed: ${err instanceof Error ? err.message : String(err)}`))
       return { ok: true }
     },
@@ -177,7 +184,7 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
       return currentStepOf(s, { localMachine: deps.localMachine, steps: deps.steps })
     },
   }
-  return {...actions,say(id,text,operator){const result=actions.say(id,text,operator);if(result.ok)deps.recordReference?.(id,text);return result}}
+  return {...actions,say(id,text){const result=actions.say(id,text);if(result.ok)deps.recordReference?.(id,text);return result}}
 }
 
 /**

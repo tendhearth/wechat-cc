@@ -41,7 +41,8 @@ describe('freePort —— 配死端口用的', () => {
     } finally { busy.stop(true) }
   })
   it('范围里一个都拿不到时说清楚,不无限转', () => {
-    expect(() => freePort(() => 0, () => { throw new Error('EADDRINUSE') })).toThrow(/freePort.*EADDRINUSE/)
+    // 随机取,别钉死一个端口:前面的用例可能正好发过它,那就一次都探不到、报的是「都是发过的」(2026-12-24 红过)
+    expect(() => freePort(Math.random, () => { throw new Error('EADDRINUSE') })).toThrow(/freePort.*EADDRINUSE/)
   })
 })
 

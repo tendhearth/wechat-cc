@@ -23,6 +23,7 @@ import { memoryFsRoutes } from './fs-routes'
 import { memoryRoutes } from './routes'
 import { memoryReviewRoutes } from './review-routes'
 import { memoryOwnerRoutes } from './owner-routes'
+import { portraitRoutes } from './portrait-routes'
 import { makeMemoryPromptReads, type MemoryPromptReads } from './prompt-reads'
 import { bubbleRoutes } from './bubble-routes'
 import { topicRoutes } from './topic-routes'
@@ -38,7 +39,6 @@ export { wireMemory, type WireMemoryDeps } from './wire'
 export { makeMemoryLlmOps, resolveCheapEval, type MemoryLlmOps } from './llm-ops'
 export { MEMORY_FILENAME, parseMemoryDoc, renderForPrompt } from './curated-doc'
 // 手机「CC 记得你」两条:组装的地方交给面板的 featureRoutes(P3d-3)
-export { memoryPhoneRoutes, type MemoryPhoneRoutesDeps } from './phone-routes'
 export { makeMemoryImportCommand } from './import-command'
 export { makeClaudeMemorySource } from './claude-memory-source'
 export { synthesisMemoryFor, memoryFactsFor, overviewForOthersFromTable } from './memory-export'
@@ -69,7 +69,7 @@ export interface MemoryFeatureDeps {
   /** LLM 记忆操作:bootstrap 起来以前是 null(路由照旧 503 memory_not_wired)。 */
   memoryLlm: () => MemoryLlmOps | null
   /** 每晚整理的运行时:wired 起来以前是 null(路由照旧 503 memory_nightly_not_wired)。 */
-  memoryNightly: () => Pick<MemoryNightlyRuntime, 'runNow' | 'view' | 'edit' | 'retractText' | 'retractions' | 'restore'> | null
+  memoryNightly: () => Pick<MemoryNightlyRuntime, 'runNow' | 'view' | 'edit' | 'retractText' | 'retractions' | 'restore' | 'curatedView' | 'correct'> | null
   /** 请求里没写 chat_id ⇒ access.json 里唯一的 admin。 */
   resolveAdminChatId: () => string | null
   log: (tag: string, line: string) => void
@@ -101,6 +101,7 @@ export function memoryFeature(o: { needs: readonly string[]; lazy?: readonly str
             if (n) void n.retractText(chatId, text, verdict, '观察').catch(err => d.log('MEMORY_NIGHTLY', `review retract failed: ${err instanceof Error ? err.message : String(err)}`))
           },
         }),
+        ...portraitRoutes({ stateDir: d.stateDir, db: d.db, memoryLlm: d.memoryLlm, resolveAdminChatId: d.resolveAdminChatId, log: d.log }),
         ...memoryOwnerRoutes({ stateDir: d.stateDir, db: d.db, resolveAdminChatId: d.resolveAdminChatId }),
         // 话题(T2 后续 ①):topic_search 工具搜主人那条对话的话题
         ...topicRoutes({ db: d.db, ownerChatId: d.resolveAdminChatId }),

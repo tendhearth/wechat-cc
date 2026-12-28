@@ -666,18 +666,20 @@ describe('schema lookup tables', () => {
     // +6:分享一件事;+2:地方挪 / 收起;+1:地方看过;+1:图上摆放;+1:按方面梳理;+1:桌面日历开关;+1:设置时请求系统权限。
     // +1:小岛订的终端会话主题(GET query,2026-12-14);+1:「这是我用的电脑」开关(POST /v1/hands/own)。
     // +1:回答地方那一行上的问题(POST /v1/places/answer,2026-12-21)。 话题拆开 / 挪文件夹两条。
-    expect(Object.keys(REQUEST_SCHEMAS).length).toBe(88)
+    // 交给 CC 一个目标那七条随功能删掉(2026-12-25)。
+    // +1:记忆逐条纠错(POST /v1/memory/correct,2026-12-25 起桌面也用)。
+    // +1:主人另一台电脑报额度读数(POST /v1/quota/readings,2026-12-25)。
+    expect(Object.keys(REQUEST_SCHEMAS).length).toBe(90)
   })
   it('RESPONSE_SCHEMAS has one entry per route', () => {
     // F1(架构终态):每一条 /v1 路由都有响应契约 —— 257 条(P3f 补齐手机专用与文件块的 29 条契约;G6 加了收回的话两条,S5 加了 presence 主题一条,P3e-1 / P3e-2 加了 /v1/matter/* 八条 + 七条),与路由表里 /v1 的条数相同。
     // 本机体检新增五条响应契约；记录本与原有响应契约完整保留。分享一件事(主人侧开 / 列 / 撤 / 换档,读和说那段对话)六条。地方看过(坐回来)一条。一件事的图(实验)读取、摆放和梳理各一条。设置时的系统权限(读状态 / 请求)两条。
     // 小岛订的终端会话主题一条(2026-12-14);「这是我用的电脑」开关一条(POST /v1/hands/own)。
     // 回答地方那一行上的问题一条(POST /v1/places/answer,2026-12-21)。 话题拆开 / 挪文件夹两条。
-    expect(Object.keys(RESPONSE_SCHEMAS).length).toBe(336)
-    expect(Object.keys(RESPONSE_SCHEMAS).filter(key => / \/v1\/standing-goals?(?:\/|$)/.test(key)).sort()).toEqual([
-      'GET /v1/standing-goal', 'GET /v1/standing-goals', 'POST /v1/standing-goal/control',
-      'POST /v1/standing-goal/create', 'POST /v1/standing-goal/decide', 'POST /v1/standing-goal/draft', 'POST /v1/standing-goal/update',
-    ])
+    // 2026-12-25 随功能删掉:交给 CC 一个目标七条;回到某一轮与行评论九条;笔友、心愿、介绍十三条。
+    // 报额度读数一条(POST /v1/quota/readings,2026-12-25)。
+    // 回到一条会话的小卡一条(GET /v1/cli/return,2026-12-26)。
+    expect(Object.keys(RESPONSE_SCHEMAS).length).toBe(311) // +2:CC 眼中的主人与更新(memory/portrait/view · update,2026-12-27)
     expect(Object.keys(RESPONSE_SCHEMAS).filter(key => / \/v1\/account(?:\/|$)/.test(key)).sort()).toEqual([
       'GET /v1/account', 'GET /v1/account/phone-joins', 'POST /v1/account/join', 'POST /v1/account/login',
       'POST /v1/account/login/cancel', 'POST /v1/account/logout', 'POST /v1/account/phone-joins/resolve',

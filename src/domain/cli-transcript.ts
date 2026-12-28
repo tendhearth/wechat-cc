@@ -56,6 +56,14 @@ export function redactSecrets(text: string): string {
   return out.replace(SECRET_ASSIGN, (_m, k: string, sep: string, q: string) => `${k}${sep}${q}[已打码]${q}`)
 }
 
+/** 只遮认得出形状的密钥,不碰 `key: value`:给要照样能跑的网页用(分享出去的产出)。sk- 要求带数字,免得撞上 CSS 类名。 */
+export function redactKnownSecrets(text: string): string {
+  let out = text.replace(/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)/g, '[已打码]')
+    .replace(/\bsk-(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{20,}/g, '[已打码]')
+  for (const re of SECRET_PATTERNS.slice(1)) out = out.replace(re, '[已打码]')
+  return out
+}
+
 /** Classification only, suitable for rejecting a file without reflecting its contents. */
 export function credentialKind(text: string): string | undefined {
   if (/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/.test(text)) return '私钥'

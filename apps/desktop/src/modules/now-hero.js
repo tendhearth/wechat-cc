@@ -121,8 +121,6 @@ export function mountNowHero({ root, button, motionQuery = typeof matchMedia ===
   const props = doc.createElement('span'); props.className = 'now-pet-props'
   stage.append(img, props); button.append(stage)
   const activity = mountCCActivity({ stage, onPhase: phase => pet?.setActivity(phase) })
-  let topicsKnown = false
-  const seenTopics = new Set()
   const isActive = () => !doc.hidden && !root.hidden && !root.closest('[hidden]') && (!root.closest('.dashboard') || doc.documentElement.dataset.mode === 'dashboard')
   let active = isActive()
   facts.setActive(active)
@@ -149,7 +147,7 @@ export function mountNowHero({ root, button, motionQuery = typeof matchMedia ===
   }
   /** @param {import('../companion-preferences.js').MotionPreferences} s */
   const applyMotion = s => {
-    if (s.quiet || s.reducedMotion) {topicsKnown = false;clearGlance()}
+    if (s.quiet || s.reducedMotion) clearGlance()
     if ((motion?.quiet && !s.quiet) || (motion?.reducedMotion && !s.reducedMotion)) for (const stream of ['presence', 'attention', 'terminal', 'converse']) reobserve.add(stream)
     motion = s; apply(facts.setMotion(s))
   }
@@ -161,7 +159,6 @@ export function mountNowHero({ root, button, motionQuery = typeof matchMedia ===
   const syncVisibility = () => {
     const next = isActive()
     if (active === next) return
-    topicsKnown = false
     if (next) for (const stream of ['presence', 'attention', 'terminal', 'converse']) reobserve.add(stream)
     if(!next)clearGlance()
     active = next
@@ -224,18 +221,6 @@ export function mountNowHero({ root, button, motionQuery = typeof matchMedia ===
     /** @param {import('../generated/cc-activity.js').CCStream|null} stream */
     setActivity(stream) { activity.observe(stream) },
     attentionToContent() { if (active && !motion.reducedMotion && !motion.quiet && stage.dataset.ccPhase === 'idle') pet?.acknowledgeAttention() },
-    /** @param {string[]} ids */
-    setTopics(ids) {
-      syncVisibility()
-      if (topicsKnown && active && !motion.reducedMotion && !motion.quiet && stage.dataset.ccPhase === 'idle') {
-        const id = ids.find(id => !seenTopics.has(id))
-        const bubble = id ? [...root.querySelectorAll('[data-topic-id]')].find(el => /** @type {HTMLElement} */ (el).dataset.topicId === id) : null
-        const b = bubble?.getBoundingClientRect(), cc = button.getBoundingClientRect()
-        const row = bubble?.closest('.conversation-topics')?.getBoundingClientRect()
-        if (b && row && b.width > 0 && b.height > 0 && cc.width > 0 && b.right > row.left && b.left < row.right && b.bottom > 0 && b.top < (view?.innerHeight ?? Infinity) && b.right > 0 && b.left < (view?.innerWidth ?? Infinity) && !bubble?.closest('[hidden]')) pet?.acknowledgeAttention(b.left + b.width / 2 < cc.left + cc.width / 2 ? 'left' : 'right')
-      }
-      ids.forEach(id => seenTopics.add(id)); topicsKnown = active && !motion.reducedMotion && !motion.quiet
-    },
     destroy() {
       clearGlance();destroyed = true; activity.destroy(); offMachine?.(); pet?.destroy(); preferences.destroy(); observer.disconnect()
       doc.removeEventListener('visibilitychange', syncVisibility); motionQuery?.removeEventListener('change', systemChanged)

@@ -1,7 +1,7 @@
 import { supportsBrowserSnapshot } from './macmini-browser-snapshot.mjs'
 import { supportsAppSnapshot } from './macmini-app-snapshot.mjs'
 import { test, expect } from 'vitest'
-import { assertPushedSource, browserHarness, sshInvocation, usesBrowserSourceSnapshot } from './macmini-ui-protocol.mjs'
+import { assertPushedSource, browserHarness, sshInvocation } from './macmini-ui-protocol.mjs'
 import { main } from './macmini-ui.mjs'
 import { baseSourceCommit, desktopQAConfig } from './macmini-ui-remote.mjs'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -14,7 +14,7 @@ const jsonBody = input => JSON.parse(input.subarray(4 + input.readUInt32BE(0)))
 
 test('fake SSH carries gate limits to both remote lanes and propagates failure', () => {
   for (const lane of ['status', 'doctor', 'native-smoke', 'capture', 'browser', 'unit', 'embedded',
-    'embedded-build', 'production-build', 'app-status', 'app-prepare', 'app-build', 'app-maestro']) {
+    'embedded-build', 'app-status', 'app-prepare', 'app-build', 'app-maestro']) {
     const calls = []
     const fakeSSH = (...args) => { calls.push(args); return { status: 124 } }
     expect(main(['node', 'entry', lane], { PATH: '/fake-ssh', CC_UI_LOCK_WAIT_MS: '20', CC_UI_LOAD_WAIT_MS: '30', CC_UI_JOB_TIMEOUT_MS: '40' }, fakeSSH)).toBe(124)
@@ -104,16 +104,6 @@ test('desktop WebKit candidate jobs require an immutable source before contactin
     expect(jsonBody(calls[0][2].input)).toEqual({ command: lane })
     expect(calls[0][1].at(-1)).toContain(`CC_UI_EXPECTED_SOURCE=${'a'.repeat(40)}`)
   }
-})
-
-test('production package requests with an expected commit must use the immutable snapshot', () => {
-  const candidate = 'c'.repeat(40)
-  expect(usesBrowserSourceSnapshot('production-build', candidate)).toBe(true)
-  expect(usesBrowserSourceSnapshot('production-build')).toBe(false)
-  expect(usesBrowserSourceSnapshot('native-smoke', candidate)).toBe(false)
-  expect(sshInvocation('production-build', 'xgz', undefined, undefined, {
-    CC_UI_EXPECTED_SOURCE: candidate,
-  }).args.at(-1)).toContain(`CC_UI_EXPECTED_SOURCE=${candidate}`)
 })
 
 test('desktop WebKit uses the product geometry with only the isolated QA application and assets', () => {

@@ -33,7 +33,7 @@ const MEMORY_FIXTURES = join(HERE, '..', '..', 'test-support', 'fixtures', 'memo
 export const SANDBOX_OWNER = 'o9fixture-owner@im.wechat'
 export const SANDBOX_GUEST = 'o9fixture-guest@im.wechat'
 
-export interface RealShapedOpts extends Pick<TestDaemonOpts, 'terminalTranscriptRoots' | 'claudeScript' | 'codexScript' | 'cursorScript' | 'moderatorScript' | 'recordSessionAuth' | 'recordClaudeSpawnOptions' | 'recordCodexSpawnOptions' | 'modes' | 'seedFiles' | 'speechFlushIntervalMs' | 'scheduledJobsIntervalMs' | 'reminderIntervalMs' | 'ilinkFailSendMessage' | 'machineIdleS' | 'escalateAfterMs' | 'standingGoalTransport' | 'standingGoalsIntervalMs' | 'standingGoalsNow' | 'standingGoalsSampleLoad'> {
+export interface RealShapedOpts extends Pick<TestDaemonOpts, 'terminalTranscriptRoots' | 'claudeScript' | 'codexScript' | 'cursorScript' | 'moderatorScript' | 'recordSessionAuth' | 'recordClaudeSpawnOptions' | 'recordCodexSpawnOptions' | 'modes' | 'seedFiles' | 'speechFlushIntervalMs' | 'scheduledJobsIntervalMs' | 'reminderIntervalMs' | 'ilinkFailSendMessage' | 'machineIdleS' | 'escalateAfterMs'> {
   /** 复用上一次的 stateDir(重启场景):不再播种记忆 / 知识库 / 对话,只把指向替身的 URL 换成这次的端口。 */
   stateDir?: string
   probeReachable?: boolean
@@ -137,7 +137,7 @@ function writeConfig(stateDir: string, fakes: { internet: FakeInternet; mailbox:
     knowledge_enabled: true,
     knowledge_embed_script: join(stateDir, 'fake-embed.py'),
     knowledge_owner: SANDBOX_OWNER,
-    // CC 之间的往来:A2A 服务、笔友信箱、配对、社交、乙 hub
+    // CC 之间的往来:A2A 服务、配对、社交、乙 hub
     a2a_listen: { host: '127.0.0.1', port: freePort() },
     mailbox_relays: [fakes.mailbox.url],
     social_enabled: true,

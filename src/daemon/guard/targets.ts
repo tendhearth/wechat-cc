@@ -17,7 +17,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { loadAgentConfig, modelForProvider, type AgentConfig } from '../../lib/agent-config'
+import { disabledProviders, loadAgentConfig, modelForProvider, type AgentConfig } from '../../lib/agent-config'
 import { classifyCall, type CallTarget } from '../../lib/call-classifier'
 import { codexCallTarget, type ResolveCodexTargetOptions } from '../../lib/codex-target'
 import { findOnPath } from '../../lib/util'
@@ -142,9 +142,9 @@ export function classifyConfiguredForCli(stateDir: string, opts: { onPath?: (bin
   if (executorMissingConfig('openai', c).length === 0) registered.push('openai')
   if (executorBinary('agy', c, onPath)) registered.push('agy')
   if (executorMissingConfig('gemini', c).length === 0) registered.push('gemini')
-  const g = loadGuardConfig(stateDir)
+  const g = loadGuardConfig(stateDir), off = cfg ? disabledProviders(cfg) : new Set<string>()
   const resolve = makeResolveTarget(() => cfg, env)
-  return configuredProviders(cfg, registered).map(p => {
+  return configuredProviders(cfg, registered.filter(id => !off.has(id))).map(p => {
     const c = classifyCall(resolve({ provider: p.id, model: p.model ?? null, purpose: 'turn' }), { protect: g.protect, trust: g.trust, protectCustomGateways: g.protect_custom_gateways })
     return { id: p.id, model: p.model ?? null, host: c.host, protected: c.protected, kind: c.kind, label: c.label, reason: c.reason }
   })

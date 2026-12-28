@@ -341,13 +341,13 @@ describe('ci land 遇到没人接单的作业', () => {
     expect(calls.filter(c => c.startsWith('gh pr merge'))).toHaveLength(1)
   })
 
-  it('PR 自己那一轮没人接单,只重跑失败作业,旧结果还挂着也不重复发,绿了才排队', async () => {
+  it('PR 自己那一轮没人接单,只重跑失败作业,旧结果还挂着也不重复发,排队也只托付一次', async () => {
     const runs = [{ databaseId: 21, headBranch: 'x', views: [cancelled] }]
     const { deps, calls } = fakeDeps({ open, views: [prRed, prRed, linuxOnly('sx')], runs })
     expect((await runCiLand(deps, opts)).exitCode).toBe(CI_LAND_EXIT.landed)
     expect(calls.find(c => c.startsWith('gh run list'))).toContain('--event pull_request --commit sx')
     expect(calls.filter(c => /^gh (run rerun|pr merge)/.test(c))).toEqual([
-      'gh run rerun 21 --failed', 'gh pr merge 7 --auto --match-head-commit sx',
+      'gh pr merge 7 --auto --match-head-commit sx', 'gh run rerun 21 --failed',
     ])
     expect(calls.filter(c => c.startsWith('gh pr view'))).toHaveLength(3)
   })
@@ -356,7 +356,9 @@ describe('ci land 遇到没人接单的作业', () => {
     const runs = [{ databaseId: 21, headBranch: 'x', views: [cancelled, { status: 'completed', attempt: 2, jobs: [failed, gate] }] }]
     const { deps, calls } = fakeDeps({ open, views: [prRed], runs })
     expect((await runCiLand(deps, opts)).exitCode).toBe(CI_LAND_EXIT.red)
-    expect(calls.filter(c => /^gh (run rerun|pr merge)/.test(c))).toEqual(['gh run rerun 21 --failed'])
+    expect(calls.filter(c => /^gh (run rerun|pr merge)/.test(c))).toEqual([
+      'gh pr merge 7 --auto --match-head-commit sx', 'gh run rerun 21 --failed', 'gh pr merge 7 --disable-auto',
+    ])
   })
 
   it('PR 重跑又没人接单,同一个 run 的新一轮才算下一次', async () => {
@@ -441,12 +443,25 @@ describe('runCiLand —— 合并队列', () => {
     const res = await runCiLand(deps, { top: 7, skipTypecheck: true, queue: true })
     expect(res.exitCode).toBe(CI_LAND_EXIT.moved)
   })
-  it('PR 自己的 CI 红了照旧不进队列', async () => {
+  it('单独一个 PR 先交给 GitHub 排队再等检查:这台中途睡了也照样合', async () => {
+    const { deps, calls } = fakeDeps({ open: one, views: [linuxOnly('sx')] })
+    await runCiLand(deps, { top: 7, skipTypecheck: true, queue: true })
+    const handedOff = calls.findIndex(c => c.startsWith('gh pr merge 7 --auto'))
+    expect(handedOff).toBeGreaterThan(-1)
+    expect(handedOff).toBeLessThan(calls.findIndex(c => c.startsWith('gh pr view 7')))
+  })
+  it('等检查时 head 被推了没看过的版本 ⇒ 收回自动合并', async () => {
+    const { deps, calls } = fakeDeps({ open: one, views: [linuxOnly('other')] })
+    const res = await runCiLand(deps, { top: 7, skipTypecheck: true, queue: true })
+    expect(res.exitCode).toBe(CI_LAND_EXIT.moved)
+    expect(calls.filter(c => c.startsWith('gh pr merge')).pop()).toBe('gh pr merge 7 --disable-auto')
+  })
+  it('PR 自己的 CI 红了 ⇒ 收回自动合并,不留着自己合进去', async () => {
     const red = linuxOnly('sx'); red.statusCheckRollup[1] = { name: 'build · ubuntu-latest', status: 'COMPLETED', conclusion: 'FAILURE' }
     const { deps, calls } = fakeDeps({ open: one, views: [red] })
     const res = await runCiLand(deps, { top: 7, skipTypecheck: true, queue: true })
     expect(res.exitCode).toBe(CI_LAND_EXIT.red)
-    expect(calls.some(c => c.startsWith('gh pr merge'))).toBe(false)
+    expect(calls.filter(c => c.startsWith('gh pr merge'))).toEqual(['gh pr merge 7 --auto --match-head-commit sx', 'gh pr merge 7 --disable-auto'])
   })
   it('叠起来的两层:下层进队列合了,上层 rebase 到 dev、先推后改 base(推失败时 base 没动,能接上),关了再开让 CI 对着 dev 跑,再用新 head 进队列', async () => {
     const stack = [pr(1, 'dev', 'a', 'sa', false), pr(2, 'a', 'b', 'sb', false)]

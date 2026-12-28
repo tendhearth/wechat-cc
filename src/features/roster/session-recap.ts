@@ -11,7 +11,7 @@ export const RECAP_INTERVAL_MS = 5 * 60_000
 const CALL_LIMIT = 8
 type Session = {
   id: string; matterId: string; source: string; path: string | null; activity: number
-  replyAt: number; prompts: number; running: number; waiting: number; position: string
+  replyAt: number; prompts: number; running: number; waiting: number; done: number; position: string
 }
 type Saved = { text: string | null; source: SessionRecapT['source']; at: number; position: string; away_from: number }
 type Settings = { enabled(): boolean; setEnabled(value: boolean): void }
@@ -43,10 +43,11 @@ export function makeSessionRecaps(deps: {
     (SELECT count(*) FROM matter_items WHERE matter_id=m.id AND kind='user_message') AS prompts,
     EXISTS(SELECT 1 FROM matter_turns WHERE matter_id=m.id AND status='running') AS running,
     EXISTS(SELECT 1 FROM matter_items WHERE matter_id=m.id AND kind='permission' AND status='started') AS waiting,
+    m.state='done' AS done,
     json_array(m.id,m.cursor,c.last_event_at,c.last_prompt_at,m.updated_at) AS position
     FROM cli_sessions c JOIN matter_bindings b ON b.surface='cli' AND b.surface_key=c.session_id
     JOIN matters m ON m.id=b.matter_id AND m.kind='terminal'
-    WHERE m.archived_at IS NULL AND m.state <> 'done'
+    WHERE m.archived_at IS NULL
       AND (SELECT count(*) FROM matter_bindings WHERE surface='cli' AND surface_key=c.session_id)=1
       AND (SELECT count(*) FROM matter_bindings WHERE surface='cli' AND matter_id=m.id)=1`
 
@@ -62,8 +63,15 @@ export function makeSessionRecaps(deps: {
   const position = (owner: string, row: Session) => JSON.stringify([owner, row.position])
   const running = (row: Session) => row.running && !row.waiting
   const eligible = (row: Session, owner: string, at: number) =>
-    row.prompts >= 3 && !running(row) && at - row.activity >= RECAP_IDLE_MS
+    !row.done && row.prompts >= 3 && !running(row) && at - row.activity >= RECAP_IDLE_MS
     && !deps.seenSince(row.matterId, at - RECAP_IDLE_MS) && saved(row.id)?.position !== position(owner, row)
+
+  /** 主人自己打开来看的:结束了的也写,也不管最近看没看过。 */
+  const wanted = (row: Session, _owner: string, at: number) =>
+    row.prompts >= 3 && !running(row) && (!!row.done || at - row.activity >= RECAP_IDLE_MS)
+  const shown = (row: Saved): SessionRecapT => ({ text: row.text!, source: row.source, at: row.at, awayFrom: row.away_from })
+  const asked = new Map<string, number>()
+  let writing: string | undefined
 
   const storedTask = makeCodexStoredTaskReader(db)
   function material(session: Session) {
@@ -115,7 +123,7 @@ export function makeSessionRecaps(deps: {
   }
 
   // saved and called use up the scan's budget; blocked means the model route is shut for now.
-  async function write(row: Session, owner: string, epoch: number, allowModel: boolean): Promise<'saved' | 'called' | 'blocked' | 'none'> {
+  async function write(row: Session, owner: string, epoch: number, allowModel: boolean, still = eligible): Promise<'saved' | 'called' | 'blocked' | 'none'> {
     const start = now()
     let source: SessionRecapT['source'] = 'claude'
     let code = 'unavailable'
@@ -124,7 +132,7 @@ export function makeSessionRecaps(deps: {
     const current = () => {
       if (stopped || generation !== epoch || !settings.enabled() || deps.owner() !== owner) return false
       const fresh = session(owner, row.id)
-      return !!fresh && fresh.position === row.position && eligible(fresh, owner, now())
+      return !!fresh && fresh.position === row.position && still(fresh, owner, now())
     }
     try {
       let text = row.source === 'claude' && row.path
@@ -181,10 +189,27 @@ export function makeSessionRecaps(deps: {
         if (!row?.text) return
         const owner = deps.owner()
         const fresh = owner && session(owner, id)
-        if (!owner || !fresh || running(fresh) || position(owner, fresh) !== row.position) return
+        if (!owner || !fresh || fresh.done || running(fresh) || position(owner, fresh) !== row.position) return
         // The start of the absence, not its length: the payload stays the same between polls.
-        return { text: row.text, source: row.source, at: row.at, awayFrom: row.away_from }
+        return shown(row)
       } catch { return undefined }
+    },
+    /** 主人打开了这条会话:有小结就给;没有就当场去写,写好之前 writing 为真,再问一次就有。 */
+    open(id: string): { recap?: SessionRecapT; writing: boolean } {
+      const owner = settings.enabled() && !stopped ? deps.owner() : null
+      const row = owner && session(owner, id)
+      if (!owner || !row || running(row)) return { writing: false }
+      const last = saved(id)
+      if (last?.text && last.position === position(owner, row)) return { recap: shown(last), writing: false }
+      if (writing === id) return { writing: true }
+      if (!wanted(row, owner, now()) || now() - (asked.get(id) ?? -Infinity) < RECAP_INTERVAL_MS) return { writing: false }
+      // 一次只写一条;正忙就让页面过会儿再问
+      if (active) return { writing: true }
+      active = true
+      writing = id
+      asked.set(id, now())
+      void write(row, owner, generation, true, wanted).finally(() => { active = false; writing = undefined })
+      return { writing: true }
     },
     async check() {
       if (active || stopped || !settings.enabled()) return
@@ -196,7 +221,7 @@ export function makeSessionRecaps(deps: {
       try {
         // Only sessions whose absence window elapsed during this daemon run can start a recap.
         const rows = db.query<Session, [number, number]>(
-          `SELECT s.* FROM (${sessionSql}) s
+          `SELECT s.* FROM (${sessionSql} AND m.state<>'done') s
            LEFT JOIN terminal_recaps r ON r.session_id=s.id
            WHERE s.activity BETWEEN ? AND ? AND s.prompts>=3 AND (NOT s.running OR s.waiting)
            ORDER BY coalesce(r.call_count,0), s.activity, s.id`,

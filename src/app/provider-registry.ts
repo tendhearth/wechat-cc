@@ -229,9 +229,7 @@ export interface ProviderRegistry {
   getCheapEvalBudgetMs(): number
 }
 
-/** 未声明 `cheapEvalBudgetMs` 的 provider 按这个算 —— 与历史上写死在
- *  a2a-disclosure 里的 GATE_TIMEOUT_MS 同值,所以纯 in-process 的部署
- *  行为一个字节都不变。 */
+/** 未声明 `cheapEvalBudgetMs` 的 provider 按这个算。 */
 export const DEFAULT_CHEAP_EVAL_BUDGET_MS = 12_000
 
 // Cheapest known to most expensive. Claude haiku ≈ $0.001/1K input tokens
@@ -277,6 +275,8 @@ export function isAuthError(err: unknown): boolean {
 
 export function createProviderRegistry(opts?: {
   now?: () => number
+  /** 这台停用的 provider(agent-config `disabled_providers`):注册时直接略过,谁来注册(开机、晚注册、点接入)都一样。 */
+  disabled?: ReadonlySet<ProviderId>
   /**
    * 显式指定 cheapEval 的 provider (agent-config `cheap_eval_provider`)。
    * 外部集成反馈 #2 (2026-08-26):openai 在偏好序第一,配置 openai-compatible
@@ -516,9 +516,11 @@ export function createProviderRegistry(opts?: {
       throw lastErr
     }
   }
+  const disabled = opts?.disabled, log = opts?.log
   const registerListeners = new Set<(id: ProviderId) => void>()
   const registry: ProviderRegistry = {
     register(id, provider, opts) {
+      if (disabled?.has(id)) { log?.(`${id}: 这台停用了(disabled_providers)— 不注册`); return }
       if (entries.has(id)) throw new Error(`provider already registered: ${id}`)
       entries.set(id, { provider: networkGate ? withNetworkGate(provider, networkGate, id) : provider, opts })
       for (const cb of [...registerListeners]) { try { cb(id) } catch { /* 回调自己记日志;登记已经成了,不因下游失败回滚 */ } }

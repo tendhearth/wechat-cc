@@ -94,16 +94,18 @@ describe('从路由表推出来的名单与改造前快照逐条一致', () => {
     // operator:一件事上的动作收进 /v1/matter/*(P3e,设计稿 2026-11-05-p3-one-route-family):operator 本来就能走它们的 /v1/workbench/* 双胞胎
     // (cancel / permission / answer / artifact / quota-handoff / worktree / create-entry / entry-receipt,还在快照里),新键是同一个处理器,够得着的不变。
     const P3E_MATTER_ACTIONS = ['POST /v1/matter/stop', 'POST /v1/matter/permission', 'POST /v1/matter/answer', 'GET /v1/matter/artifact', 'POST /v1/matter/handoff', 'POST /v1/matter/worktree', 'POST /v1/matter/create', 'GET /v1/matter/create-receipt',
-      // P3e-2(双胞胎:rewind-preview / rewind / review / review-mark / review-return / review-comment / review-comments-send)
-      'GET /v1/matter/rewind', 'POST /v1/matter/rewind', 'GET /v1/matter/changes', 'POST /v1/matter/review-mark', 'POST /v1/matter/review-return', 'POST /v1/matter/review-comment', 'POST /v1/matter/review-comments-send']
+      // P3e-2(双胞胎:review / review-mark / review-return)
+      'GET /v1/matter/changes', 'POST /v1/matter/review-mark', 'POST /v1/matter/review-return']
     // operator:分享一件事给合伙人(2026-11-14,设计稿 share-a-matter):开链接是对外的动作,只有主人在桌面上能开 / 列 / 撤;聊天会话、手机链接都不给。
     const SHARE_A_MATTER = ['POST /v1/matter/share', 'GET /v1/matter/shares', 'POST /v1/matter/share/revoke', 'POST /v1/matter/share/mode', 'GET /v1/matter/talk', 'POST /v1/matter/talk']
     const APPROVED_ADDITIONS: Record<'operator' | 'federation' | 'selftest' | 'link', string[]> = { operator: [
       // 主人 2026-11-16 授权桌面一键接入：只新增元数据/白名单计划，终端仍由原生打开；不开放 phone/link/session。
       'GET /v1/llm/setup', 'POST /v1/llm/setup',
       // 持续目标第 1 步(2026-11-30):主人可在本机桌面查看和控制；第二步加已配对 App，链接与模型会话仍无权访问。
-      'GET /v1/standing-goals', 'GET /v1/standing-goal', 'POST /v1/standing-goal/create', 'POST /v1/standing-goal/update', 'POST /v1/standing-goal/control',
       'GET /v1/roster', // 名单只给 operator 与配对设备。
+      'GET /v1/matter/owner-chat/model', 'POST /v1/matter/owner-chat/model', // 桌面聊天框换模型(2026-12-25):配对设备本来就有,加本机 operator;会话令牌与链接照旧不行。
+      'GET /v1/memory/curated', 'POST /v1/memory/correct', // 桌面用手机那一套记忆页(2026-12-25):配对设备本来就有,加本机 operator;会话令牌与链接照旧不行。
+      'GET /v1/memory/portrait/view', 'POST /v1/memory/portrait/update', // CC 眼中的主人与更新(2026-12-27):配对设备与本机 operator;会话令牌与链接不行。
       'GET /v1/settings/recap', 'POST /v1/settings/recap', // 桌面偏好。
       'GET /v1/calendar/status', 'POST /v1/calendar/enabled', // 桌面日历偏好。
       'GET /v1/permissions', 'POST /v1/permissions/request', // 设置时的系统权限(屏幕录制 / 文件夹,2026-12-08):只给本机 operator,会话令牌一律不行。
@@ -112,6 +114,7 @@ describe('从路由表推出来的名单与改造前快照逐条一致', () => {
       'GET /v1/account', 'POST /v1/account/login', 'POST /v1/account/login/cancel', 'POST /v1/account/join', 'POST /v1/account/logout',
       'POST /v1/labs', 'GET /v1/places/map', 'POST /v1/places/map/pin', 'POST /v1/places/map/outline', // 桌面导图实验。
       'GET /v1/terminal/search', // 本机终端发言搜索，仅桌面 operator。
+      'GET /v1/cli/return', // 回到一条会话的小卡(2026-12-26):桌面和主人自己的另一台电脑(经家里是 device);会话令牌与链接不行。
       'POST /v1/cli/focus', // 本机终端聚焦，仅原生宿主的 operator。
       'POST /v1/hands/own', // 切换「这是我用的电脑」:只给本机 operator 与已配对手机设备,链接与手自己一律拒。
       'GET /v1/subscribe/terminal', // 屏幕顶上的小岛订的终端会话主题(2026-12-14):行同 GET /v1/cli/sessions 桌面那一份,只给本机 operator。

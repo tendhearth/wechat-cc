@@ -2,7 +2,8 @@
 type Part = { type?: string; text?: unknown }
 type ItemMetadata = { provenance?: { type?: string } }
 
-const instructionsStart = /^# AGENTS\.md instructions for (?:\/|[A-Za-z]:[\\/]|\\\\)[^\r\n]*\r?\n(?:[\t ]*\r?\n)*<INSTRUCTIONS>[\t ]*\r?\n/
+// 2026-12 起的 Codex 这一行不再带文件夹
+const instructionsStart = /^# AGENTS\.md instructions(?: for (?:\/|[A-Za-z]:[\\/]|\\\\)[^\r\n]*)?\r?\n(?:[\t ]*\r?\n)*<INSTRUCTIONS>[\t ]*\r?\n/
 const environmentStart = /^<environment_context>[\t ]*\r?\n[\t ]*<cwd>[^\r\n]+<\/cwd>/
 
 export function codexContextStart(text: string): boolean {

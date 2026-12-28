@@ -74,6 +74,9 @@ export interface AgentConfig {
   /** 非管理员对话可以切到哪些 provider(core/provider-policy.ts)。缺省 =
    *  全部已注册。guest 对共享钥匙的 provider(agy/cursor)无论如何都拒。 */
   trusted_providers?: string[]
+  /** 这台电脑不用的 provider(主人 2026-12-24:「家里那台不用 Claude」)。开机时不注册 ⇒ 对话、后台评估、
+   *  工作台、CC 之间的转交都当它不存在,也不自动升级它的 CLI。默认 provider 关不掉。读它用 {@link disabledProviders}。 */
+  disabled_providers?: string[]
   /**
    * 外部 agent CLI 自动升级(主人 2026-10-04:默认开)。缺省 = 全开、每天本地 4 点之后查一次;
    * `per_cli.<claude|codex|cursor|agy>.enabled: false` 逐个关。只停「自动」,`wechat-cc cli upgrade` 照样能用。
@@ -145,13 +148,11 @@ export interface AgentConfig {
   hub_ha?: HubHaSettings
   /** 主权延续(2026-12-06):定期把加密封好的延续包推到目录 / S3 兼容桶(R2、MinIO、S3、B2)。见 src/features/continuity。 */
   continuity_sync?: ContinuitySyncSettings
-  // Agent-social M1: gates the intent-brokering feature (initiating broker +
-  // answering judge) off by default. Mirrors `openaiBaseUrl?`'s optional-field
-  // shape — absent/false → the feature stays inert even if a2a peers exist.
+  // 社交(去邻居家串门,src/features/social)的总开关,缺省关。Mirrors `openaiBaseUrl?`'s
+  // optional-field shape — absent/false → the feature stays inert.
   social_enabled?: boolean
-  // Free-text disclosure policy the operator writes (e.g. "兴趣可说;住址不可"),
-  // consulted by gateOutbound when brokering/answering intents. Required
-  // alongside social_enabled for bootstrap to wire the real judge/broker seams.
+  // Free-text disclosure policy the operator writes (e.g. "兴趣可说;住址不可"), put into the
+  // visit prompt. Required alongside social_enabled for bootstrap to wire the feature.
   social_disclosure_policy?: string
   // Sub-project C (中间人转发预算): per-upstream-sender token-bucket budget on
   // how many DISTINCT intents this daemon will forward as intermediary W.
@@ -426,6 +427,7 @@ const AgentConfigSchema = z.object({
   turnJudgeProvider: z.string().optional(),
   cheapEvalProvider: z.string().optional(),
   trusted_providers: z.array(z.string()).optional(),
+  disabled_providers: z.array(z.string()).optional(),
   cli_auto_upgrade: CliAutoUpgradeSettings.optional(),
   delegateOpenai: z.boolean().optional(),
   dangerouslySkipPermissions: z.boolean().default(true),
@@ -601,6 +603,7 @@ export function loadAgentConfig(stateDir: string): AgentConfig {
       ...(typeof parsed.turnJudgeProvider === 'string' ? { turnJudgeProvider: parsed.turnJudgeProvider } : {}),
       ...(typeof parsed.cheapEvalProvider === 'string' ? { cheapEvalProvider: parsed.cheapEvalProvider } : {}),
       ...(Array.isArray(parsed.trusted_providers) ? { trusted_providers: parsed.trusted_providers } : {}),
+      ...(Array.isArray(parsed.disabled_providers) ? { disabled_providers: parsed.disabled_providers } : {}),
       ...(cliAutoUpgrade ? { cli_auto_upgrade: cliAutoUpgrade } : {}),
       ...(typeof parsed.delegateOpenai === 'boolean' ? { delegateOpenai: parsed.delegateOpenai } : {}),
       dangerouslySkipPermissions,
@@ -702,7 +705,7 @@ const AGENT_CONFIG_KEY_TABLE: Record<keyof AgentConfig, true> = {
   openaiEvalModel: true,
   grokBin: true, openaiBaseUrl: true, openaiAliases: true, agyBin: true, cursorAgentBin: true, acp_agents: true,
   remote_tunnel: true, remote_relay_url: true, relay_v2_url: true, account_enabled: true, account_origin: true,
-  ask_opinion: true, turnJudgeProvider: true, cheapEvalProvider: true, trusted_providers: true, cli_auto_upgrade: true,
+  ask_opinion: true, turnJudgeProvider: true, cheapEvalProvider: true, trusted_providers: true, disabled_providers: true, cli_auto_upgrade: true,
   delegateOpenai: true, dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: true, bot_name: true,
   a2a_listen: true, a2a_agents: true, mailbox_relays: true, dialogue_lock_hash: true,
   yi_hub_listen: true, yi_hub_relay: true, yi_hands: true, yi_brain: true, yi_reconnect_grace_ms: true,
@@ -711,6 +714,11 @@ const AGENT_CONFIG_KEY_TABLE: Record<keyof AgentConfig, true> = {
   knowledge_embed_script: true, knowledge_embed_runtime: true, knowledge_owner: true, day_tz_offset_minutes: true,
   workbench_unattended_ack_at: true, workbench_retained_idle_close_ms: true, workbench_handoff_grace_ms: true,
   self_change: true, restart_notice: true,
+}
+
+/** 这台停用的 provider。默认 provider 永远不算停用(手改配置写出矛盾时,宁可能说话)。 */
+export function disabledProviders(cfg: Pick<AgentConfig, 'provider' | 'disabled_providers'>, defaultProvider: string = cfg.provider): ReadonlySet<string> {
+  return new Set((cfg.disabled_providers ?? []).filter(id => id !== defaultProvider))
 }
 
 /**

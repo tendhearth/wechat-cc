@@ -183,7 +183,7 @@ async function callApi(method, path, body, retried, opts) {
     // us whether the daemon already received and acted on the request, so
     // replaying a POST can duplicate its effect — and this is shared code, so
     // it would do that to every surface: a second 60s memory synthesize, the
-    // grounded judge run twice, the SAME pen-pal letter delivered twice, two
+    // grounded judge run twice, the SAME message delivered twice, two
     // reminders scheduled for one click. A timeout is the worst case to
     // replay, because the daemon is most likely still working on the first
     // one. The 401/403 path below stays for both methods: that is a response,

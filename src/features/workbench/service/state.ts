@@ -18,14 +18,10 @@ import type { ArtifactDeliveryReceipt } from '../../../adapters/store/workbench/
 export type AcceptedContinuation = { mode: 'new' } | { mode: 'resume'; sessionId: string } | { mode: 'restart'; preview: RestartPreview }
 export type PermissionPromptHandle = (() => void) & { replyLine?: string; marker?: string }
 export interface Active extends PathReservation {
-  /** Internal relay closes the retained writer; its terminal close must not decide twice. */
+  /** A manual handoff closes the retained writer; that close is not the owner's stop and is not reported. */
   relayClosing?:boolean
-  relayReportedTurn?:number
   ledgerOpening?:boolean
   ledgerRunId?:string
-  parallelInputFailed?:boolean
-  parallelInputStartSeq?:number
-  ownerStopped?:boolean
   execution:AgentExecutionChoice
   attachments:Attachment[]
   handoffId?:string

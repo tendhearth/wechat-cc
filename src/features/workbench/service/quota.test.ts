@@ -4,25 +4,25 @@ import { MANAGED_NATIVE_CAPABILITIES, MANAGED_API_CAPABILITIES } from '../../../
 import type { AgentProvider } from '../../../ports/agent-provider'
 import { makeRuntimeState } from './state'
 import { makeQuotaDomain } from './quota'
-import type { ServiceCtx, ServiceDeps } from './ctx'
+import type { ServiceCtx } from './ctx'
 
 const CODEX_QUOTA = "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 10:00"
 const provider: AgentProvider = { async spawn() { throw new Error('not spawned in this test') } }
 
 /** 最小 ctx:quota 域不碰 store,但 ServiceCtx 要求有;给个 never 就行。 */
-function setup(usage?: ServiceDeps['usage']) {
+function setup() {
   const registry = createProviderRegistry()
   registry.register('codex', provider, { displayName: 'Codex', canResume: () => true, workbench: MANAGED_NATIVE_CAPABILITIES })
   registry.register('claude', provider, { displayName: 'Claude', canResume: () => true, workbench: MANAGED_NATIVE_CAPABILITIES })
   registry.register('openai', provider, { displayName: 'OpenAI', canResume: () => true, workbench: MANAGED_API_CAPABILITIES })   // background:'disabled'
   registry.register('kimi', provider, { displayName: 'Kimi', canResume: () => true })                                             // 没有 workbench 能力
   const state = makeRuntimeState()
-  const ctx: ServiceCtx = { store: {} as never, stateDir: '/nowhere', state, hub: { bumped: vi.fn(), dispose: vi.fn() }, deps: { ownerChatId: () => 'owner', registry, ...(usage ? { usage } : {}) }, ensureAccepting: () => {}, now: Date.now }
+  const ctx: ServiceCtx = { store: {} as never, stateDir: '/nowhere', state, hub: { bumped: vi.fn(), dispose: vi.fn() }, deps: { ownerChatId: () => 'owner', registry }, ensureAccepting: () => {}, now: Date.now }
   return { domain: makeQuotaDomain(ctx), registry }
 }
 
 describe('makeQuotaDomain', () => {
-  it('不传 usage 也能建;一开始谁都没耗尽、快照为空', () => {
+  it('一开始谁都没耗尽、快照为空', () => {
     const { domain } = setup()
     expect(domain.providerQuota()).toEqual({})
     expect(domain.quotaExhausted('codex')).toBeNull()
@@ -42,12 +42,6 @@ describe('makeQuotaDomain', () => {
     domain.quota.clear('claude')
     expect(domain.quotaExhausted('claude')).toBeNull()
     expect(domain.fallbackExecutor('codex')).toBe('claude')
-  })
-  it('usage 快照说耗尽 ⇒ 没 note 也算耗尽', () => {
-    const { domain } = setup(id => id === 'codex' ? { providerId: 'codex', plan: null, windows: [{ name: '5h', usedPercent: 100, resetsAt: Date.now() + 3600_000 }], exhausted: true, fetchedAt: Date.now() } as never : null)
-    expect(domain.quotaExhausted('codex')).toMatchObject({ kind: 'quota' })
-    expect(domain.quotaExhausted('claude')).toBeNull()
-    expect(domain.fallbackExecutor('claude')).toBeNull()
   })
   it('providerQuota 是快照:改返回值不影响下一次', () => {
     const { domain } = setup()

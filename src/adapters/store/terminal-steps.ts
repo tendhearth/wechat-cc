@@ -2,6 +2,7 @@ import { makeCodexStoredTaskReader } from './codex-stored-input'
 import type { Db } from '../../lib/db'
 import { makeTerminalForwardReadCheck } from './terminal-read-ranges'
 import type { MatterLog } from '../../ports/matters'
+import { codexContextStart, legacyCodexTask } from '../../domain/codex-input'
 import { STEP_KEY_PREFIX, type TerminalReadState, type TerminalStepStore, type TerminalStepPayload } from '../../ports/terminal-steps'
 
 /**
@@ -35,12 +36,15 @@ export function makeFirstTerminalMessageReader(db: Db) {
     const miss = empty.get(key)
     if (miss?.cursor === binding.cursor && miss.until > Date.now()) return
     const codex = agent === 'codex' ? storedTask(matterId, sessionId) : undefined
-    let row = first.get(matterId, 0)
+    let row = first.get(matterId, 0), pasted: string | undefined
     while (row) {
       const text = codex ? codex(row.item_key, row.text, row.authored, row.at) : row.text
+      // 别的电脑送来的都记成「主人写的」,那边版本旧时会把塞在开头的说明整条送来:后面有别的话就用后面的,没有才当是主人贴的
+      if (codex && codexContextStart(text) && !legacyCodexTask(text)) { pasted ??= text; row = first.get(matterId, row.seq); continue }
       if (!generic.test(text.replace(/^[\s。.!！…]+|[\s。.!！…]+$/gu, ''))) return text
       row = first.get(matterId, row.seq)
     }
+    if (pasted) return pasted
     // Empty tabs are polled too. A new turn changes the matter cursor immediately.
     empty.set(key, { cursor: binding.cursor, until: Date.now() + 30_000 })
     if (empty.size > 500) empty.delete(empty.keys().next().value!)

@@ -21,12 +21,12 @@ export {
   Attachment, Matter, MATTER_KINDS, MATTER_STATES, MATTER_ORIGINS, MatterBinding, MatterSession, MatterTaskView, MatterEvent, MatterInput, MatterInputReceiptResult,
   ApprovalExplanation, ProgressSummary, MatterPermission, MatterQuestion, MatterArtifact, MatterDetail, MatterSayResult,
   ProjectCatalogEntry, EntryOptions, WorkbenchExecutorCapabilities, WorkbenchTaskView, EntryReceipt, EntryResult,
-  UploadState, MatterArtifactChunk, FeedEvent, Presence, HomeWork, PhoneChangesTurn, PhoneRewindPreview, PhoneRewindError,
-  ChatMessage, ChatJob, ChatPage, CHAT_PAGE_MAX, CHAT_TEXT_MAX, ChatAttachment, ChatVoice, CHAT_NARRATION_MAX, LetterSummary, PhoneJob, PhoneActivityItem, ConnectionSource, Connections,
+  UploadState, MatterArtifactChunk, FeedEvent, Presence, HomeWork, PhoneChangesTurn,
+  ChatMessage, ChatJob, ChatPage, CHAT_PAGE_MAX, CHAT_TEXT_MAX, ChatAttachment, ChatVoice, CHAT_NARRATION_MAX, LetterSummary, PhoneJob, PhoneActivityItem, ConnectionSource, Connections, QuotaReading,
   NativeSessionRow, NativeSessionMessage, NativeSessionPage, CliSessionRow, CliActivityPage, TodayItem, TodayNeed, TodayStuck, OverseerToday,
   MatterNativeStart, SESSION_CONTINUE_STATES, SessionContinue, SessionContinueResult, MatterQuotaHandoff, MatterHandoffResult, MatterActStep, MatterActTurn,
 } from './api'
-export type { MatterKindT, MatterStateT, MatterOriginT, DeviceRowT, ChatAttachmentT, LetterSummaryT, PhoneJobT, PhoneActivityItemT, ConnectionsT, NativeSessionRowT, NativeSessionPageT, CliSessionRowT, CliActivityItemT, CliActivityPageT, CliActivityQuery, TodayItemT, OverseerTodayT, SessionContinueT, MatterQuotaHandoffT, MatterInputReceiptResultT, PhoneRewindPreviewT, MatterActTurnT, MatterEventT, MatterParallelGroupT } from './api'
+export type { MatterKindT, MatterStateT, MatterOriginT, DeviceRowT, ChatAttachmentT, LetterSummaryT, PhoneJobT, PhoneActivityItemT, ConnectionsT, QuotaReadingT, NativeSessionRowT, NativeSessionPageT, CliSessionRowT, CliActivityItemT, CliActivityPageT, CliActivityQuery, TodayItemT, OverseerTodayT, SessionContinueT, MatterQuotaHandoffT, MatterInputReceiptResultT, MatterActTurnT, MatterEventT } from './api'
 export {
   base32Lower, RELAY_ID_RE, RELAY_SUBPROTOCOL, relayIdProtocol, relayIdFromPub, relayKeyPair, relayLoginMessage, isStrictEd25519PublicKey,
   signRelayLogin, signAccountJoin, verifyRelayLogin, RELAY_ERRORS, PushPlatform, pushTokenValid, PUSH_SEALED_MAX_CHARS, DaemonControl, RoomControl,
@@ -64,6 +64,7 @@ export type {CheckupInterview,CheckupQuality,CheckupRatio,CheckupReview} from '.
 export * from './checkup-review'
 export * from './roster'
 export * from './places'
+export * from './place-progress'
 export * from './notebook'
 
 export { isPermissionCommandTool, permissionDisplay, PermissionDisplaySchema, permissionCwd, permissionMcpTargetWire, boundedPermissionDisplay, toolPermissionDisplay, PERMISSION_SNAPSHOT_NOTICE, PERMISSION_DISPLAY_LIMITS, type PermissionDisplay, type PermissionMcpTarget } from './permission-display'
@@ -75,10 +76,6 @@ export { permissionWaitingTitle } from './permission-waiting-title'
 
 export * from './approval-lookup'
 
-export { usageWindowDisplay } from './subscription-usage-display.js'
+export { usageRows, usageWindowDisplay } from './subscription-usage-display.js'
 
 export * from './phone-join'
-export { GoalDraftSchema, GoalListSchema, GoalDetailSchema, StandingGoalSchema } from './standing-goals'
-export { availableGoalDeadlineOptions, formatGoalDeadline, goalDeadlineHint, goalDeadlineOptions, resolveGoalDeadline } from './goal-deadline.js'
-export type { GoalDeadlineOptionId } from './goal-deadline.js'
-export type { StandingGoalDefinition, StandingGoalState, StandingGoalAction, StandingGoalError, StandingGoal, GoalCheckProposal, GoalDraft, GoalDetail, GoalSummary, GoalWrite } from './standing-goals'

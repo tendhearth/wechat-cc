@@ -1,6 +1,6 @@
 // src/daemon/internal-api/routes-social.test.ts
 //
-// 社交关着也要能用的那几条(这里是总开关)。心愿 / 介绍的路由归社交模块,测试在 src/features/social/routes.test.ts。
+// 社交关着也要能用的那几条(这里是总开关)。串门的路由归社交模块,测试在 src/features/social/routes.test.ts。
 import { describe, it, expect } from 'vitest'
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

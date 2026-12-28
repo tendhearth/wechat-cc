@@ -359,49 +359,15 @@ export interface Bootstrap {
    */
   sendAssistantText?: SendAssistantText
   /**
-   * 社交(spec 2026-09-04-wish-postcard 之后的形状)— present only when
-   * `social_enabled` + `social_disclosure_policy` are both configured (and at
-   * least one registered provider offers a cheapEval). Undefined otherwise —
-   * the feature stays fully inert (no /a2a/letter handler, no /v1/social/*).
-   *
-   * 两块,一块信道一块心愿:`penpal` 是笔友信道本身(写信 / 串门),`wish`
-   * 是派心愿 / 收明信片,late-bound 进 internal-api by main.ts(mirrors
-   * `a2aDeps`/`setA2A`)。
+   * 社交:去邻居家串门(spec 2026-09-03-companion-presence)— present only when `social_enabled` +
+   * `social_disclosure_policy` are both configured (and at least one registered provider offers a cheapEval).
+   * Undefined otherwise — the feature stays fully inert.
    */
-  social?: {
-    penpal: {
-      sendLetter(channel: string, text: string): Promise<{ ok: boolean; error?: string; letter_id?: string }>
-      resendLetter(letterId: string): Promise<{ ok: boolean; error?: string; letter_id?: string }>
-      channelStore: import('../../ports/penpal-channel').ChannelStore
-      letterStore: import('../../features/social').LetterStore
-      startVisit(channelRowId?: string): Promise<{ ok: true; id: string; channel: string } | { ok: false; reason: string }>
-      /** 进行中的串门(spec 2026-09-03-companion-presence)。 */
-      activeVisit(): import('../../domain/companion-presence').ActiveVisit | null
-      /** 可自动串门的真信道(spec 2026-09-05-companion-plan)。 */
-      provenChannels(): Array<{ id: string; label: string }>
-    }
-    /** 派心愿 / 收明信片(spec 2026-09-04-wish-postcard)。onInbound 留在
-     *  wire-social 内部 —— 信封只从 correspondent 一个口进来。 */
-    wish: Omit<import('../../features/social').WishService, 'onInbound'>
-    /** 介绍(spec 2026-09-04-introduction)。onInbound 留在 wire-social 内部 ——
-     *  信封只从 correspondent 一个口进来。 */
-    intro: Omit<import('../../features/social').IntroService, 'onInbound'>
-  }
-  /**
-   * Anonymous pen-pal channel (Task 8/10/11) — present only once a channel
-   * has been opened via the reveal flow. Undefined otherwise, so the "回信
-   * <channel> <text>" dispatch seam in pipeline-deps.ts stays a clean no-op
-   * (falls through to a normal turn) until Task 11 wires the real
-   * correspondent in.
-   */
-  penpal?: {
-    sendLetter(channel: string, text: string): Promise<{ ok: boolean; error?: string }>
-  }
+  social?: import('../../features/social').SocialService
   /**
    * This daemon's stable-unique self slug (pairing-code design §2), resolved
    * exactly ONCE at boot via `resolveSelfAgentId` and shared by every wiring
-   * seam that self-reports an agent_id to a peer — wireSocial's outbound
-   * a2a_id, wirePairing's own-card `self_id`, and pipeline-deps'
+   * seam that self-reports an agent_id to a peer — wirePairing's own-card `self_id`, and pipeline-deps'
    * exec/hands delegate path (`delegateToHand`). A single shared value is
    * what stops a slug-minting daemon from broadcasting two different
    * identities to its peers.
@@ -412,7 +378,7 @@ export interface Bootstrap {
    * mailbox_relays is configured (the rendezvous relay is the daemon's own
    * `mailbox_relays[0]`). The WeChat 「配对」 dispatch seam (pipeline-deps)
    * and internal-api /v1/pair/* routes read this; undefined ⇒ inert (no-op /
-   * 503), same posture as `boot.social`/`boot.penpal`.
+   * 503), same posture as `boot.social`.
    */
   pairing?: import('../../app/pairing').PairingEngine
   /**

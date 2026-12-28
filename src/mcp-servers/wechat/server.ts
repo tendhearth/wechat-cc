@@ -179,11 +179,9 @@ export async function createWechatMcpServer(client: InternalApiClient, options: 
     registerTerminalParticipationTools(server, client)
     registerTerminalTools(server, client, options.participantTag)
     registerFileTools(server, client)
-    // 社交工具面(spec 2026-09-05-social-tools):social_seek + 九个读 / 动
-    // 主人社交层的工具。admin-only(user-tier.ts 的 social_seek / social_act
-    // 都在 ADMIN_ONLY);非 admin 会话根本看不到。路由层按 trusted 门拒
-    // guest;trusted 会话由注册门(SESSION_IS_ADMIN)+ classify 门
-    // (social_act ∈ ADMIN_ONLY)挡住。
+    // 社交工具面(spec 2026-09-05-social-tools):看认识谁、去邻居家串门。admin-only
+    // (user-tier.ts 的 social_act 在 ADMIN_ONLY);非 admin 会话根本看不到。路由层按 trusted 门拒
+    // guest;trusted 会话由注册门(SESSION_IS_ADMIN)+ classify 门(social_act ∈ ADMIN_ONLY)挡住。
     // Parent-process MCP construction must not delay Claude startup. Register
     // immediately; only social calls wait for the parallel, session-local probe.
     // The stdio path still probes before exposing its tool list in the child.
@@ -200,7 +198,7 @@ export async function createWechatMcpServer(client: InternalApiClient, options: 
     else logErr('social is not running — social tools not registered for this session')
     // agent-facing search (AS T4): knowledge_search runs a semantic query
     // over the owner's WeChat message history — same private-data trust
-    // class as file_locate/social_seek, so admin-only.
+    // class as file_locate, so admin-only.
     registerKnowledgeSearchTool(server, client)
     // 话题(T2 后续 ①):topic_search 搜主人那条对话的话题;私密的只在主人自己的对话里给(daemon 判)
     registerTopicSearchTool(server, client)

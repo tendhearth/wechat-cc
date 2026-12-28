@@ -44,9 +44,9 @@ describe('名单读取与路由', () => {
     expect(waiting?.summary === expected).toBe(true)
     expect(waiting).toMatchObject({ kind: 'permission', requestId: 'p', count: 1 })
   })
-  it('待批用创建时间排序，并保留 relay 和正式名字', () => {
-    const r = makeRosterReader({matters:{list:()=>[m({agents:['claude','codex']})]},terminals:()=>[],seen:()=>null,now:()=>100,executorName:id=>`name:${id}`,relay:()=>({index:2,total:3,currentAgent:'codex'}),workbench:{list:()=>({tasks:[]}),attention:()=>({tasks:[{id:'12345678'}]}),detail:()=>({permissions:[{id:'p',createdAt:20,tool:'read',description:'file'}],questions:[{id:'q',createdAt:5,questions:[{question:'which?'}]}]})} as any})
-    expect(r.read('device').items[0]).toMatchObject({waiting:{kind:'question',requestId:'q',summary:'which?',count:2},relay:{index:2,total:3},agents:[{id:'claude',name:'name:claude',current:false},{id:'codex',current:true}]})
+  it('待批用创建时间排序，并保留正式名字', () => {
+    const r = makeRosterReader({matters:{list:()=>[m({agents:['claude','codex']})]},terminals:()=>[],seen:()=>null,now:()=>100,executorName:id=>`name:${id}`,workbench:{list:()=>({tasks:[]}),attention:()=>({tasks:[{id:'12345678'}]}),detail:()=>({permissions:[{id:'p',createdAt:20,tool:'read',description:'file'}],questions:[{id:'q',createdAt:5,questions:[{question:'which?'}]}]})} as any})
+    expect(r.read('device').items[0]).toMatchObject({waiting:{kind:'question',requestId:'q',summary:'which?',count:2},agents:[{id:'claude',name:'name:claude',current:true},{id:'codex',current:true}]})
   })
 })
 

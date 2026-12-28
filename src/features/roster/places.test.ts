@@ -387,7 +387,7 @@ it('地方只返回 operator 行标题所对应会话的小结；关掉后字节
   const recap = { source: 'cc' as const, text: '画册已排完，下一步选封面。', at: NOW, awayFrom: NOW - 30 * 60_000 }
   const read = vi.fn(() => recap)
   const { reader } = setup(matters, terminals, () => NOW, {
-    recaps: { enabled: () => enabled, setEnabled: value => { enabled = value }, read, check: async () => {}, stop() {} },
+    recaps: { enabled: () => enabled, setEnabled: value => { enabled = value }, read, open: () => ({ writing: false }), check: async () => {}, stop() {} },
   })
   const baseline = setup(matters, terminals).reader
   const get = (reader: ReturnType<typeof makePlacesReader>, origin: 'operator' | 'device') => call({ places: reader }, 'GET /v1/places', null, origin)
@@ -683,6 +683,9 @@ it('Codex 旧记录从强形状项目说明后取本人任务，截断或只有�
     expect(read(prepare('empty', [{text: wrapped}]), 'empty', 'codex')).toBeUndefined()
     const pasted = prepare('pasted', [{text: wrapped, codexUserAuthored: true}])
     expect(read(pasted, 'pasted', 'codex')).toBe(wrapped)
+    // 2026-12-26 真机:笔记本送来的 66 条里 42 条名字是这段说明
+    const bare = wrapped.replace(' for /work/app', '')
+    expect(read(prepare('sent', [{text: bare, codexUserAuthored: true}, {text: '两个手机能做什么？', codexUserAuthored: true}]), 'sent', 'codex')).toBe('两个手机能做什么？')
     const discussion = header.split('\n')[0] + '\n请解释这个标题'
     expect(read(prepare('talk', [{text: discussion}]), 'talk', 'codex')).toBe(discussion)
     expect(read(prepare('other', [{text: wrapped}]), 'other', 'claude')).toBe(wrapped)
@@ -720,4 +723,51 @@ it('旧标题以本会话相同位置、时间和原文核实由主人粘贴的�
     writeFileSync(transcript, meta.replace(id, 'wrong-session') + row)
     expect(read(m.id, id, 'codex')).toBeUndefined()
   } finally { db.close(); rmSync(directory, { recursive: true, force: true }) }
+})
+
+it('工作台检查和中断进入同一份话题进展；微信设备和桌面都不带命令、路径或错误原文', () => {
+  const rows = [m('check', { state: 'done' }), m('copy', { state: 'done', updatedAt: NOW })]
+  const tasks = [
+    { id: 'check', status: 'completed', check: 'exhausted' as const, error: 'PRIVATE_LOG' },
+    { id: 'copy', status: 'completed', check: 'passed' as const, path: '/PRIVATE_PATH' },
+  ]
+  const { reader } = setup(rows, [], undefined, {
+    roster: { matters: { list: () => rows }, terminals: () => [], seen: () => null, now: () => NOW,
+      workbench: { list: () => ({ tasks }), attention: () => ({ tasks: [] }), detail: () => ({ permissions: [], questions: [] }) } },
+  })
+  for (const scope of ['device', 'operator'] as const) {
+    const out = PlacesResponse.parse(reader.read(scope))
+    expect(out.places[0]!.progress).toMatchObject({ state: 'checkFailed', target: { id: 'check' } })
+    expect(JSON.stringify(out)).not.toContain('PRIVATE')
+  }
+  tasks[0]!.status = 'interrupted'
+  expect(reader.read('device').places[0]!.progress?.state).toBe('interrupted')
+  tasks.shift()
+  rows.shift()
+  expect(reader.read('operator').places[0]!.progress?.state).toBe('checked')
+})
+
+it('没有终端事件不是收到回报，额度耗尽也能直接报明原因', () => {
+  const { reader } = setup([], [], undefined, { roster: {
+    matters: { list: () => [m('report', { state: 'failed' })] }, now: () => NOW, seen: () => null,
+    terminals: () => [{ session_id: 'a', code: 'a', source: 'claude', status: 'idle', stale: true, project: '/w/else',
+      machine: null, origin_agent: null, last_event_at: NOW - DAY, created_at: NOW - DAY, last_prompt_at: null, pending: null, cwd: '/w/else', last_summary: '启动构建' }],
+    workbench: { list: () => ({ tasks: [{ id: 'report', status: 'failed', quota: true }] }),
+      attention: () => ({ tasks: [] }), detail: () => ({ permissions: [], questions: [] }) },
+  } })
+  const ps = reader.read('device').places
+  expect(ps.find(p => p.name === 'else')?.progress).toMatchObject({ state: 'quiet', blocked: 1 })
+  expect(ps.find(p => p.name === 'rici')?.progress).toMatchObject({ state: 'quota', blocked: 1 })
+})
+
+it('手机一帧装不下两条动态时，留下原来的阻碍、下一步和打开目标', () => {
+  const { reader } = setup([m('check', { state: 'failed', title: '手机登录验证' }), m('copy', { state: 'done', title: '修改登录页文案', updatedAt: NOW })])
+  const full = reader.read('device')
+  const p = full.places[0]!
+  expect(p.progress?.other?.line).toBe('修改登录页文案')
+  const budget = Buffer.byteLength(JSON.stringify({rid:'r'.repeat(64), status:200, body:JSON.stringify(full)})) - 1
+  const short = reader.read('device', budget)
+  expect(framedTooLargeFor(JSON.stringify(short), budget)).toBe(false)
+  expect(short.places[0]!.progress).toMatchObject({ state: 'failed', next: '先排查原因', target: { kind: 'matter', id: 'check' } })
+  expect(short.version).not.toBe(full.version)
 })

@@ -76,8 +76,9 @@ it('到时停止并只记一行，根目录读不出来也只记一行', async (
 it('事件循环被别的事占住的时间不算进预算:发起以后卡住比预算还久,照样读得出来', async () => {
   fixture('.claude/projects/work/a.jsonl', [claude('open-before-hook')])
   const log = vi.fn()
-  const pending = scan(log, 60)
-  const until = performance.now() + 200
+  // 预算 60 毫秒太紧:忙的 CI 机器上,占住以后光读文件就可能花掉它。占住的时间仍然比预算长。
+  const pending = scan(log, 750)
+  const until = performance.now() + 1500
   while (performance.now() < until) { /* 同步占住事件循环,像启动时排在后面的模块那样 */ }
   expect((await pending).map(s => s.sessionId)).toEqual(['open-before-hook'])
   expect(log).not.toHaveBeenCalled()

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import { permissionDisplay, permissionWaitingTitle, type RosterResponseT } from '@wechat-cc/protocol'
+import type { PlaceTask } from '../../domain/place-progress'
 import { buildRoster, ROSTER_BACK_WINDOW_MS, type RosterInput, type RosterPending } from '../../domain/roster'
 import { phoneMayOpenMatter } from '../../domain/matters/phone-scope'
 import type { MatterStore } from '../../ports/matters'
@@ -13,7 +14,7 @@ type RosterPermission = Pick<PendingWorkbenchPermission, 'id' | 'tool' | 'descri
 export interface RosterReaderDeps {
   matters: Pick<MatterStore, 'list'> & Partial<Pick<MatterStore, 'get'>>
   workbench?: {
-    list(query: {archived:'exclude';limit:number;cursor?:string}): {tasks:Array<{id:string;status:string;phase?:string}>;page?:{nextCursor:string|null}}
+    list(query: {archived:'exclude';limit:number;cursor?:string}): {tasks:Array<PlaceTask & {id:string}>;page?:{nextCursor:string|null}}
     attention(): {tasks:Array<{id:string}>}
     detail(id:string): {
       permissions:RosterPermission[]
@@ -22,7 +23,6 @@ export interface RosterReaderDeps {
   }
   terminals: (options?: { includeEnded?: boolean }) => CliSessionView[]
   seen: MatterSeen
-  relay?: (matterId: string) => { index: number; total: number; currentAgent: string } | null
   executorName?: (id: string) => string
   now?: () => number
 }
@@ -64,7 +64,7 @@ export function gatherRoster(deps: RosterReaderDeps, scope: 'operator' | 'device
   const matters = kept.map(m => ({...m,project:m.projectPath ? basename(m.projectPath) : undefined,
       agentNames: Object.fromEntries((m.agents ?? []).map(id => [id,deps.executorName?.(id) ?? m.agentNames?.[id] ?? id]))}))
   const shown = new Set(matters.map(m => m.id))
-  const tasks = new Map<string, {status:string;phase?:string}>()
+  const tasks = new Map<string, PlaceTask>()
   const pending = new Map<string,RosterPending[]>()
   const permissions = new Map<string, RosterPermission[]>()
   if (wb) {
@@ -72,7 +72,8 @@ export function gatherRoster(deps: RosterReaderDeps, scope: 'operator' | 'device
     let cursor: string | undefined
     for (let n = 0; n < TASK_PAGES_MAX; n++) {
       const page = wb.list({archived:'exclude',limit:TASK_PAGE,...(cursor ? {cursor} : {})})
-      for (const t of page.tasks) tasks.set(t.id,{status:t.status,phase:t.phase})
+      for (const t of page.tasks) tasks.set(t.id,{status:t.status,phase:t.phase,networkSuspended:t.networkSuspended,
+        check:t.check,importedOnly:t.importedOnly,writerExit:t.writerExit,quota:t.quota})
       cursor = page.page?.nextCursor ?? undefined
       if (!cursor) break
     }
@@ -92,8 +93,6 @@ export function gatherRoster(deps: RosterReaderDeps, scope: 'operator' | 'device
       } catch { tasks.delete(id) } // 刚被清掉:这件事按 matter 自己判,其余照常。
     }
   }
-  const relays = new Map<string,NonNullable<ReturnType<NonNullable<RosterReaderDeps['relay']>>>>()
-  for (const m of matters) { const relay = deps.relay?.(m.id); if (relay) relays.set(m.id,relay) }
   // 挂在被筛掉 / 归档的事下的会话也不单列;那件事查不到(被删了)⇒ 当没挂的会话列。
   const liveSessions = sessions.filter(t => !t.matter_id || shown.has(t.matter_id) || !byId.has(t.matter_id))
   const terminals = liveSessions.map(t => ({session_id:t.session_id,code:t.code,source:t.source,status:t.status,
@@ -101,7 +100,7 @@ export function gatherRoster(deps: RosterReaderDeps, scope: 'operator' | 'device
       ...(t.matter_id?{matter_id:t.matter_id}:{}),pending:t.pending?{since:t.pending.since}:null,
       ...(deps.executorName ? {displayName:deps.executorName(t.source)} : {})}))
   return {
-    input: {matters,tasks,pending,relays,terminals},
+    input: {matters,tasks,pending,terminals},
     matters: new Map(kept.map(m => [m.id, m])),
     sessions: new Map(liveSessions.map(t => [t.session_id, t])),
     permissions,

@@ -67,6 +67,8 @@
 }
 ```
 
+`disabled_providers` 里停用的那家也不自动升级(见 [model-management.md](../reference/model-management.md#这台不用某一家))。
+
 关掉只停「自动」;手动命令照样能用。改完下一拍(一分钟内)生效,不用重启。
 
 ## 命令

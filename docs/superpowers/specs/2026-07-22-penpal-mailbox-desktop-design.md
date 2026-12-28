@@ -1,5 +1,7 @@
 # 笔友信箱(后端 penpal 路由 + 觅食台信箱区块)设计
 
+> **2026-12-25 已删**:笔友信箱的路由和觅食页那一块从 9 月初起没人用过,主人定删(只留用得上的)。代码在 git 里;`penpal_channel` / `penpal_letter` 两张表留着,不写迁移。去邻居家串门、明信片和六位码配对照旧。
+
 **日期**: 2026-07-22
 **状态**: 已批准(方案 A:4 条细路由,读 admin / 发信 trusted)
 **父级脉络**: `2026-07-18-anonymous-penpal-social-layer-design.md`(A/B 笔友栈)、`2026-07-22-forage-desk-pairing-seek-ui-design.md`(P3.5,信箱明确排除待本期)

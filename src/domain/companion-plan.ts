@@ -36,7 +36,6 @@ export const PLAN_JOURNAL_ITEMS = 3
 export const PLAN_TITLE_CHARS = 40
 export const PLAN_WHY_CHARS = 120
 export const PLAN_EARLIER_ITEMS = 5
-export const PLAN_PROVEN_MAX = 5
 
 const ACTIONS: readonly PlanAction[] = ['hunt', 'visit', 'gap', 'none']
 const FALLBACK_ORDER: ReadonlyArray<Exclude<PlanAction, 'none'>> = ['hunt', 'visit', 'gap']
@@ -96,7 +95,6 @@ export interface PlanContext {
   candidates: Candidate[]
   rejected: Rejected[]
   journal: { unread: number; latest: Array<{ kind: string; title: string; ts: string }> } | null
-  social: { openWishes: number; pendingOffers: number; provenChannels: Array<{ id: string; label: string }> } | null
   observations: Array<{ tone: string | null; body: string }>
   personaExcerpt: string
   earlierToday: Array<{ at: string; decision: PlanAction; why: string }>
@@ -108,22 +106,18 @@ export function buildPlanPrompt(ctx: PlanContext): string {
   const journal = ctx.journal
     ? { unread: ctx.journal.unread, latest: ctx.journal.latest.slice(0, PLAN_JOURNAL_ITEMS).map(x => ({ kind: x.kind, title: cut(x.title, PLAN_TITLE_CHARS), ts: x.ts })) }
     : '没接线'
-  const social = ctx.social
-    ? { openWishes: ctx.social.openWishes, pendingOffers: ctx.social.pendingOffers, provenChannels: ctx.social.provenChannels.slice(0, PLAN_PROVEN_MAX) }
-    : '没接线'
   const observations = ctx.observations.slice(-PLAN_MAX_OBSERVATIONS).map(o => ({ tone: o.tone, body: cut(o.body, PLAN_OBSERVATION_CHARS) }))
   const earlier = ctx.earlierToday.slice(-PLAN_EARLIER_ITEMS).map(e => ({ at: e.at, decision: e.decision, why: cut(e.why, PLAN_WHY_CHARS) }))
   return [
     '你是伙伴自己。下面是此刻的处境,请判断现在要不要出门做一件事。',
-    '可选的只有 candidates 里列出的动作(hunt=替主人去网上打猎、visit=去朋友的伙伴家串门、gap=主人好久没说话了问候一句);不想做就 "none"。理由一句话,写给自己看。',
+    '可选的只有 candidates 里列出的动作(hunt=替主人去网上打猎、visit=去邻居家串门、gap=主人好久没说话了问候一句);不想做就 "none"。理由一句话,写给自己看。',
     '判断时想想:主人是不是正在跟你聊(几分钟内有入站就别打扰);今天已经做过什么;包袱里是不是已经堆了主人没看的东西(堆着就别再往里塞);现在这个时间点合不合适;earlierToday 里你之前怎么想的,别每拍都翻来覆去。',
-    '只输出 JSON,不要 Markdown、解释、额外字段:{"action":"hunt"|"visit"|"gap"|"none","why":"…"};action 是 visit 时可加 "target",只能是 social.provenChannels 里某一项的 id。',
+    '只输出 JSON,不要 Markdown、解释、额外字段:{"action":"hunt"|"visit"|"gap"|"none","why":"…"}',
     '【当前】', JSON.stringify({ nowLocal: ctx.nowLocal, ownerLastInboundMinutesAgo: ctx.ownerLastInboundMinutesAgo }),
     '【今天】', JSON.stringify(ctx.today),
     '【候选】', JSON.stringify(ctx.candidates.map(c => c.action)),
     '【被拒的】', JSON.stringify(ctx.rejected),
     '【包袱】', JSON.stringify(journal),
-    '【社交】', JSON.stringify(social),
     '【最近观察】', JSON.stringify(observations),
     '【我的表达倾向】', JSON.stringify(cut(ctx.personaExcerpt, PLAN_PERSONA_CHARS)),
     '【今天之前的判断】', JSON.stringify(earlier),

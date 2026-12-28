@@ -10,7 +10,6 @@ import { commitWorktree, mergeHint, mergeWorktree, removeWorktree, reopenWorktre
 import type { ServiceCtx } from './ctx'
 import type { ScriptsDomain } from './scripts'
 import type { ViewDomain } from './view'
-import { assertNotRewindBlocked } from '../../../adapters/store/workbench/rewind-store'
 
 type Action = 'commit' | 'remove' | 'merge' | 'reopen'
 export type WorktreeActionResult = { branch: string; committed?: boolean; sha?: string; mergeHint?: string; removed?: boolean; removing?: boolean; merged?: boolean; into?: string; reopened?: boolean }
@@ -47,20 +46,16 @@ export function makeWorktreeDomain(ctx: ServiceCtx, domains: WorktreeDomains) {
     }
     return { task, wt }
   }
-  function merge(id:string,expectedSha?:string):WorktreeActionResult{
-    assertNotRewindBlocked(store.rewinds,id)
+  function merge(id:string):WorktreeActionResult{
     const {wt}=target(id,'merge')
-    const result=mergeWorktree(wt.repoRoot,wt.root,wt.branch,expectedSha)
+    const result=mergeWorktree(wt.repoRoot,wt.root,wt.branch)
     if(result.merged)store.worktrees.markMerged(id)
     store.addEvent(id,'system',result.merged?`分支 ${wt.branch} 已快进合并到项目的 ${result.into}。`:`分支 ${wt.branch} 上没有项目里还没有的提交，不用合。`)
     return {branch:wt.branch,merged:result.merged,into:result.into}
   }
   const domain = {
-    merge,
     async worktreeAction(id: string, action: Action): Promise<WorktreeActionResult> {
       if (action !== 'commit' && action !== 'remove' && action !== 'merge' && action !== 'reopen') throw new Error('invalid_request')
-      // 回退停住 / 开机还没对完账:工作区可能是半切换的,提交 / 合回 / 删都不做(评审 #433-4)
-      assertNotRewindBlocked(store.rewinds, id)
       // 重新打开(10-08):删掉的工作区从保留的分支重新检出到原位置,任务路径不变,可以接着做
       if (action === 'reopen') return trackPreparation(state, (async (): Promise<WorktreeActionResult> => {
         const task = store.get(id), wt = store.worktrees.get(id)

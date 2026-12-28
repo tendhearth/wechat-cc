@@ -14,12 +14,15 @@ describe('模块门', () => {
   let stateDir: string
   let api: InternalApi | null = null
   let subsystems: SubsystemStatus[] = []
-  let wishCalls = 0
+  let visitCalls = 0
+  type Call = (path: string, auth?: boolean) => Promise<Response>
+  let call: (method: 'GET' | 'POST') => Call
+  const post: Call = (path, auth) => call('POST')(path, auth)
 
   beforeEach(() => {
     stateDir = mkdtempSync(join(tmpdir(), 'module-gate-'))
     subsystems = []
-    wishCalls = 0
+    visitCalls = 0
   })
   afterEach(async () => {
     if (api) await api.stop()
@@ -33,25 +36,26 @@ describe('模块门', () => {
       subsystems: () => subsystems,
     })
     // 社交的路由由社交模块自己挂(src/features/social);这里挂一条替身,看处理器有没有跑。
-    api.mount('social', { 'GET /v1/social/wishes': async () => { wishCalls++; return { status: 200, body: { wishes: [] } } } })
+    api.mount('social', { 'POST /v1/social/visit': async () => { visitCalls++; return { status: 200, body: { ok: true, started: true } } } })
     const { port, tokenFilePath } = await api.start()
     const token = readFileSync(tokenFilePath, 'utf8').trim()
-    return (path: string, auth = true) => fetch(`http://127.0.0.1:${port}${path}`, auth ? { headers: { Authorization: `Bearer ${token}` } } : {})
+    call = method => (path, auth = true) => fetch(`http://127.0.0.1:${port}${path}`, { method, ...(method === 'POST' ? { body: '{}' } : {}), headers: { 'content-type': 'application/json', ...(auth ? { Authorization: `Bearer ${token}` } : {}) } })
+    return call('GET')
   }
 
   it('主人关的 ⇒ 503 module_off,处理器不跑', async () => {
     subsystems = [{ name: 'social', state: 'off', sinceIso: '2026-10-22T00:00:00.000Z' }]
     const get = await start()
-    const r = await get('/v1/social/wishes')
+    const r = await post('/v1/social/visit')
     expect(r.status).toBe(503)
     expect(await r.json()).toEqual({ error: 'module_off', module: 'social' })
-    expect(wishCalls).toBe(0)
+    expect(visitCalls).toBe(0)
   })
 
   it('开着却没起来 ⇒ 503 module_degraded 带原因(不说成关了)', async () => {
     subsystems = [{ name: 'social', state: 'degraded', error: 'no cheap model', sinceIso: '2026-10-22T00:00:00.000Z' }]
     const get = await start()
-    const r = await get('/v1/social/wishes')
+    const r = await post('/v1/social/visit')
     expect(r.status).toBe(503)
     expect(await r.json()).toEqual({ error: 'module_degraded', module: 'social', detail: 'no cheap model' })
   })
@@ -59,17 +63,17 @@ describe('模块门', () => {
   it('先鉴权:没带令牌照旧 401,拿不到 module_off(不让模块门变成探测口)', async () => {
     subsystems = [{ name: 'social', state: 'off', sinceIso: '2026-10-22T00:00:00.000Z' }]
     const get = await start()
-    const r = await get('/v1/social/wishes', false)
+    const r = await post('/v1/social/visit', false)
     expect(r.status).toBe(401)
   })
 
   it('模块 ok,或 subsystems 里没登记这个模块 ⇒ 放给处理器', async () => {
     subsystems = [{ name: 'social', state: 'ok', sinceIso: '2026-10-22T00:00:00.000Z' }]
     const get = await start()
-    expect((await get('/v1/social/wishes')).status).not.toBe(503)
+    expect((await post('/v1/social/visit')).status).not.toBe(503)
     subsystems = []
-    expect((await get('/v1/social/wishes')).status).not.toBe(503)
-    expect(wishCalls).toBe(2)
+    expect((await post('/v1/social/visit')).status).not.toBe(503)
+    expect(visitCalls).toBe(2)
   })
 
   it('工作台(架构终态 A5):还没挂上 / 没起来 / 关着 ⇒ 原样 503 { error: workbench_not_wired },和搬家前处理器里的字面量一字不差', async () => {
@@ -135,7 +139,7 @@ describe('功能模块自己挂路由(架构终态 A3:internalApi.mount)', () =>
   })
   it('只能挂表里标给自己的路由;不能重复挂;不能顶掉总表里的', async () => {
     await start()
-    expect(() => api!.mount('calendar', { 'GET /v1/social/wishes': async () => ({ status: 200, body: {} }) })).toThrow(/does not mark it/)
+    expect(() => api!.mount('calendar', { 'POST /v1/social/visit': async () => ({ status: 200, body: {} }) })).toThrow(/does not mark it/)
     api!.mount('calendar', { 'GET /v1/calendar/agenda': async () => ({ status: 200, body: {} }) })
     expect(() => api!.mount('calendar', { 'GET /v1/calendar/agenda': async () => ({ status: 200, body: {} }) })).toThrow(/already registered/)
   })

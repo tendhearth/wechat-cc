@@ -72,7 +72,8 @@ export function daemonControlRoutes(deps: InternalApiDeps): RouteTable {
       const polling = q.get('status') === '1'
       const models = settings && !polling ? await catalog(provider) : undefined
       const providers = settings && !owner && !polling ? deps.llmRegistered?.().filter(id => KNOWN_PROVIDERS.has(id)) : undefined
-      const manual = settings && !owner && deps.manualModelSetting?.(provider)
+      const manualSetting = settings && !owner && deps.manualModelSetting?.(provider)
+      const manual = manualSetting === 'fallback' ? !polling && !models : manualSetting
       const providerModel = modelForProvider(loadAgentConfig(deps.stateDir), provider) ?? null
       const envModel = provider === 'codex' ? process.env.CODEX_MODEL || undefined : undefined
       const inheritedModel = envModel ?? (settings && providerModel === null && isKnownProviderId(provider)

@@ -305,12 +305,21 @@ describe('/both、/chat 的 TurnRecord 记交付列(spec §4.10,和 solo 一样)
 })
 
 describe('按执行者类型分两种策略(2026-10-03 修订)', () => {
-  it('聊天型模型(all_segments):不挂长任务进度 —— 每段都会交付', async () => {
+  it('聊天型模型(all_segments):久了只说固定那句,不发旁白(它在结束时会交付)', async () => {
     const p = fakePort()
     const t = setup([], { port: p.port, session: slowSession(60), extra: { replyProgressAfterMs: 15, replyTextStrategyFor: () => 'all_segments' } })
     await t.c.dispatch(inbound())
-    expect(p.progress).toEqual([])
+    expect(p.progress).toEqual(['还在弄,有点久,好了告诉你'])
     expect(p.begun[0]).toMatchObject({ textStrategy: 'all_segments' })
+  })
+
+  it('没注入阈值时:聊天型 45 秒,编码型 120 秒', async () => {
+    const armed: number[] = [], real = globalThis.setTimeout
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => { if (ms === 45_000 || ms === 120_000) armed.push(ms); return real(fn, ms) }) as typeof setTimeout)
+    try {
+      for (const strategy of ['all_segments', 'last_segment'] as const) await setup([{ kind: 'text', text: '好' }, RESULT], { port: fakePort().port, extra: { replyTextStrategyFor: () => strategy } }).c.dispatch(inbound())
+    } finally { spy.mockRestore() }
+    expect(armed).toEqual([45_000, 120_000])
   })
 
   it('编码型执行者(last_segment):照旧挂进度,开轮时声明策略', async () => {

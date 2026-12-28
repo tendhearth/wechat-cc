@@ -29,13 +29,15 @@ export function makeMatterShares(db:Db,now=()=>Date.now()){
       if(list(matterId).filter(s=>s.revokedAt===null&&s.expiresAt>at).length>=SHARES_PER_MATTER_MAX||db.query<{n:number},[number]>('SELECT COUNT(*) AS n FROM matter_shares WHERE revoked_at IS NULL AND expires_at>?').get(at)!.n>=SHARES_ACTIVE_MAX)throw Error('too_many_shares')
       // 首字母 s:和手机令牌(d 设备 / t 链接)一样,页面按它认种类。
       const token='s'+randomBytes(32).toString('hex'),id=randomBytes(6).toString('hex')
-      db.query('INSERT INTO matter_shares(id,matter_id,name,mode,token,created_at,expires_at) VALUES(?,?,?,?,?,?,?)').run(id,matterId,name,mode,token,at,at+SHARE_TTL_MS)
+      db.query('INSERT INTO matter_shares(id,matter_id,name,mode,token,created_at,expires_at,open_outputs) VALUES(?,?,?,?,?,?,?,1)').run(id,matterId,name,mode,token,at,at+SHARE_TTL_MS)
       return {share:{id,matterId,name,mode,createdAt:at,expiresAt:at+SHARE_TTL_MS,revokedAt:null,lastOpenedAt:null},token}
     },
     byId(id:string):MatterShare|null{return db.query<MatterShare,[string]>(`SELECT ${COLUMNS} FROM matter_shares WHERE id=?`).get(id)??null},
     byToken(token:string):MatterShare|null{
       return SHARE_TOKEN.test(token)?db.query<MatterShare,[string]>(`SELECT ${COLUMNS} FROM matter_shares WHERE token=?`).get(token)??null:null
     },
+    /** 这个链接能不能打开产出的内容。v136 之前开的只给看名字:主人当时点头的就是名字。 */
+    opensOutputs(id:string):boolean{return db.query<{n:number},[string]>('SELECT open_outputs AS n FROM matter_shares WHERE id=?').get(id)?.n===1},
     /** 没撤销、没过期的链接的令牌:隧道握手拿它们当候选。这件事归档没有由调用方再判。 */
     active(at=now()):string[]{return db.query<{token:string},[number]>('SELECT token FROM matter_shares WHERE revoked_at IS NULL AND expires_at>?').all(at).map(r=>r.token)},
     /** 记一次打开。一分钟内不重复写,合伙人开着页面轮询时不至于每次都落盘。 */

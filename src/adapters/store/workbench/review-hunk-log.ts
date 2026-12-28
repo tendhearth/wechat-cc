@@ -2,7 +2,7 @@ import type { Db } from '../../../lib/db'
 
 /**
  * 按块撤回 / 恢复的留痕(v83):一块一行,(任务, 快照 sha, 路径, 块序号) 主键,再撤 / 再恢复就覆盖。
- * 只给界面「已撤回」小签和下一批评论里的「撤回了这几块」用 —— 写入路径从不信它(按盘上内容无状态判)。
+ * 只给界面「已撤回」小签用 —— 写入路径从不信它(按盘上内容无状态判)。
  */
 export interface ReviewHunkEntry {
   taskId: string; artifactSha256: string; path: string; hunkIndex: number; hunkSha256: string

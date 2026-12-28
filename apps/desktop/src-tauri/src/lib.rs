@@ -1508,14 +1508,10 @@ async fn workbench_call_conditional(method: String, path: String, body: Option<S
     Ok(response_body)
 }
 
-/// 工作台代理的错误串:只有回退一族(`rewind_*`)带 reason 时拼成 `code:reason`,桌面才说得出为什么;
-/// 别的码一律原样(workbench.js / workbench-execution.js / workbench-attachments.js 按整串精确比对)。
+/// 工作台代理的错误串:码一律原样(workbench.js / workbench-execution.js / workbench-attachments.js 按整串精确比对)。
 fn workbench_error_message(body: &str, status: &str) -> String {
     serde_json::from_str::<Value>(body).ok()
-        .and_then(|v| v.get("error").and_then(Value::as_str).map(|error| match v.get("reason").and_then(Value::as_str) {
-            Some(reason) if error.starts_with("rewind_") => format!("{error}:{reason}"),
-            _ => error.to_owned(),
-        }))
+        .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_owned))
         .unwrap_or_else(|| format!("HTTP {status}"))
 }
 
@@ -2079,11 +2075,9 @@ mod workbench_proxy_tests {
     use super::{workbench_error_message, workbench_request_allowed};
 
     #[test]
-    fn workbench_error_message_appends_reason_only_for_rewind_codes() {
+    fn workbench_error_message_keeps_the_code_verbatim() {
         for (body, expected) in [
-            (r#"{"error":"rewind_unavailable","reason":"no_checkpoint"}"#, "rewind_unavailable:no_checkpoint"),
-            (r#"{"error":"rewind_noop"}"#, "rewind_noop"),
-            // 非回退的码哪怕带了 reason 也原样:前端按整串比对
+            // 带了 reason 也原样:前端按整串比对
             (r#"{"error":"workbench_busy","reason":"x"}"#, "workbench_busy"),
             (r#"{"error":"unattended_ack_required","reason":"y"}"#, "unattended_ack_required"),
             (r#"{"error":"attachment_limit"}"#, "attachment_limit"),
@@ -2261,26 +2255,16 @@ mod workbench_proxy_tests {
             ("POST", "/v1/workbench/prepare-continuation/extra"),
             ("POST", "/v1/workbench/import/extra"),
             ("GET", "/v1/workbench/task/extra"),
-            ("POST", "/v1/workbench/rewind-preview"),
             // P3e-3:一件事上的动作改调 /v1/matter/*(同样只放精确的方法 + 路径)
             ("GET", "/v1/matter/create"),
             ("POST", "/v1/matter/create-receipt"),
             ("GET", "/v1/matter/stop"),
             ("POST", "/v1/matter/stop/extra"),
             ("POST", "/v1/matter/changes"),
-            ("GET", "/v1/matter/rewind/"),
-            ("DELETE", "/v1/matter/rewind"),
             ("POST", "/v1/matter/review-mark-extra"),
-            ("GET", "/v1/workbench/review-comment"),
-            ("GET", "/v1/workbench/review-comments-send"),
             ("GET", "/v1/workbench/review-hunk"),
-            ("POST", "/v1/workbench/review-comment/extra"),
-            ("POST", "/v1/workbench/review-comments"),
             ("POST", "/v1/workbench/review-hunk/"),
             ("POST", "/v1/workbench/review-hunks"),
-            ("GET", "/v1/workbench/rewind"),
-            ("GET", "/v1/workbench/rewind-resolve"),
-            ("POST", "/v1/workbench/rewind/extra"),
             ("POST", "/v1/workbench/sessions"),
             ("POST", "/v1/workbench/models"),
             ("GET", "/v1/workbench/models/extra"),

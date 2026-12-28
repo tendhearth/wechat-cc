@@ -24,7 +24,7 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 export function shareReplyPrompt(matter: SharedMatter, latest: { name: string }): string {
   const legs = matter.legs.map(leg => `${leg.position}. ${leg.executor}:${clip(leg.brief, 200) || '(没写)'} —— ${LEG[leg.status] ?? leg.status}`).join('\n') || '(还没有分工)'
   const notes = matter.notes.slice(-12).map(note => `- ${note.author}:${clip(note.text, 300)}`).join('\n') || '(还没有记录)'
-  const outputs = matter.outputs.slice(-30).map(file => file.name).join('、') || '(还没有)'
+  const outputs = matter.outputs.slice(0, 30).map(file => file.name).join('、') || '(还没有)'
   const speaker = (line: SharedMatter['talk'][number]) => (line.who === 'cc' ? 'CC' : line.who === 'owner' ? '发起人' : `来的人「${line.name}」`)
   const last = matter.talk.at(-1)
   const talk = matter.talk.slice(-21, -1).map(line => `${speaker(line)}:${clip(oneLine(line.text), 500)}`).join('\n') || '(之前没有人说话)'

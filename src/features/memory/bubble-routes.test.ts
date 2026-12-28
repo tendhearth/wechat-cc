@@ -5,6 +5,7 @@ import { makeMessagesStore } from '../../lib/messages-store'
 import { makeTopicBubbles } from '../../lib/topic-bubbles'
 import { makeMatterLog } from '../../adapters/store/matter-log'
 import { makeMatterStore } from '../../adapters/store/matters-store'
+import { makeCliSessionStore } from '../../adapters/store/cli-session-store'
 import { bubbleRoutes } from './bubble-routes'
 import { topicRoutes } from './topic-routes'
 import { topicsProjection } from './topic-projection'
@@ -235,4 +236,26 @@ it('linked acts invalidate metadata and cursor revision even without project ses
   expect(next.matters.find(m=>m.id===act.id)!.title).toBe('新名字')
   expect(next.revision).not.toBe(first.revision)
  }finally{f.db.close()}
+})
+
+// 2026-12-26 主人截图:「Nate Social」记着 19 条、写着「这个项目还没有会话」,其中 16 条就出自一条 Codex 会话
+it('话题页列出条目出自哪几条会话:主人开头那句当名字,出得多的在前;不重复、不放别人的',async()=>{
+  const {db,threads,id,call}=await fixture(),matters=makeMatterStore(db),sessions=makeCliSessionStore(db)
+  let cursor=1000
+  const session=(key:string,opening:string,ownerChatId:string|null=null)=>{
+    const m=matters.create({kind:'terminal',title:'杂事',origin:'cli',projectPath:`/projects/${key}`,ownerChatId});matters.bind(m.id,'cli',key)
+    sessions.touch({session_id:key,source:'codex',cwd:`/projects/${key}`},1000)
+    db.query("INSERT INTO matter_items(matter_id,seq,kind,status,payload_json,created_at,updated_at,cursor) VALUES (?,1,'user_message','completed',?,1,1,?)").run(m.id,JSON.stringify({text:opening}),++cursor)
+    return m.id
+  }
+  const few=session('few','顺口提到'),many=session('many','两个手机能做什么？'),theirs=session('theirs','别人的','someone')
+  for(const [matterId,line] of [[few,'一'],[many,'二'],[many,'三'],[theirs,'四']] as const)await threads.addEntry({threadId:id,kind:'progress',line,source:'work',matterId})
+  const read=async()=>TopicDetailResponse.parse((await call('GET /v1/memory/topics/detail',`id=${id}`)).body)
+  const detail=await read(),found=detail.matters.filter(m=>/出自这里/.test(m.session?.latestStep??''))
+  expect(detail.matters.filter(m=>m.id===many)).toHaveLength(1)
+  expect(detail.matters.map(m=>m.id)).not.toContain(theirs)
+  expect(found.map(m=>[m.id,m.title,m.session?.latestStep])).toEqual([[many,'两个手机能做什么？','2 条记忆出自这里'],[few,'顺口提到','1 条记忆出自这里']])
+  expect(detail.pages.matters.total).toBe(detail.matters.length)
+  await threads.addEntry({threadId:id,kind:'progress',line:'五',source:'work',matterId:many})
+  expect((await read()).matters.find(m=>m.id===many)?.session?.latestStep).toBe('3 条记忆出自这里')
 })

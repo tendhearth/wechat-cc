@@ -57,10 +57,19 @@ export function terminalInputReason(session, name, waiting, availability = {}) {
   if (waiting || session?.status === 'waiting') return session?.pending?.actionable || waiting
     ? '可先写草稿，处理上面的请求后再发' : '可先写草稿，在原程序处理请求后再发'
   if (!session) return '暂时读不到这次会话'
-  if (session.status === 'ended') return '这次会话已经结束，接着做要在原程序里重新打开'
+  if (session.status === 'ended') return ''
   if (session.stale && !session.live_window) return '它的窗口不在了，回到原程序接着说'
   if (session.stale) return ''
   if (!session.live_window && session.status !== 'idle') return `可先写草稿，等 ${name} 这一轮结束再发`
+  return ''
+}
+
+/** Why a finished session could not be picked up again; other failures keep the general wording.
+ * @param {unknown} error */
+export function reopenRefusal(error) {
+  const text = String(error)
+  if (/cli_session_gone/.test(text)) return '原来的记录已经不在了，接不回去；可以新开一条'
+  if (/cli_folder_gone/.test(text)) return '原来的文件夹已经不在了，接不回去；可以新开一条'
   return ''
 }
 
