@@ -115,7 +115,9 @@ export async function main() {
  } else {
  const phase=process.argv[2]??'after';if(!['before','after'].includes(phase))throw Error('Use before or after')
  const repo=fileURLToPath(new URL('../../..',import.meta.url)),git=(...args)=>execFileSync('/usr/bin/git',['-C',repo,...args],{maxBuffer:128*1024*1024})
- if(!supportsBrowserSnapshot(git('branch','--show-current').toString().trim()))throw Error('Check out a named branch before sending a browser snapshot')
+ // 站在 dev 的提交上(整合者的 detached 工作树)也行:assertPushedSource 照样查它推上去了
+ const onDev=()=>{try{git('merge-base','--is-ancestor','HEAD','origin/dev');return true}catch{return false}}
+ if(!supportsBrowserSnapshot(git('branch','--show-current').toString().trim())&&!onDev())throw Error('Check out a named branch before sending a browser snapshot')
  // The assigned acceptance baseline is the parent of the ledger PR (#915).
  const baseline=git('branch','--show-current').toString().trim()==='mini-ui-acceptance'?['rev-parse','9547a8c30^']:['merge-base','HEAD','origin/dev']
  const sha=git(...(phase==='before'?baseline:['rev-parse','HEAD'])).toString().trim()

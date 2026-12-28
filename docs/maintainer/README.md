@@ -32,7 +32,7 @@
 
 ```bash
 # 1. 开发者在独立分支改代码并验证;整合者合入 dev 后复验
-bun run verify                       # 只跑改动牵连到的 + 全部守卫(scripts/verify.ts 开头写了判法)
+bun run verify                       # 只跑改动牵连到的;守卫在合并队列里跑(scripts/verify.ts 开头写了判法)
 wechat-cc ci land <PR>               # PR 的 CI 绿了排进合并队列,队列里合并门绿才合入
 # 部署 tree 已被 CI 覆盖就不再 verify --full;未覆盖才补,重型测试放 mini
 cd apps/relay && bun run test        # 改了中继 / 协议包时(另有 test:e2e,见 relay.md)

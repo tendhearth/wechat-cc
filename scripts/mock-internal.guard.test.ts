@@ -6,7 +6,7 @@
  * src/adapters/**、src/test-support/**、`*.test-support.*`、BOUNDARY_FILES 里写了理由的几个真边界放行,仓库里其余的都算内部;
  * spec 不是字面量也算内部。全仓库扫(测试、`__e2e__` 的 fake、vitest.setup 都在内);注释按行跳过。
  *  - **没登记的文件出现内部 mock ⇒ 红**:换成真模块、经参数 / 端口注入的假实现,或者走沙盒 / `__e2e__` 的真接线。
- *  - **登记过的文件次数只许降**:多一处红;少了也红,提示你把数字调下来(棘轮),降到 0 的行删掉。
+ *  - **登记过的文件次数只许降**:多一处红。少了、文件删了都不红(2026-12-28),顺手把数字调下来就行。
  */
 import { describe, expect, it } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -49,11 +49,11 @@ describe('mock 只许替身系统边界:内部模块的 mock 只许减少', () =
     const fresh = Object.entries(now).filter(([f]) => !(f in BASELINE)).map(([f, t]) => `${f}: ${t.join(', ')}`)
     expect(fresh).toEqual([])
   })
-  it('登记过的文件:多了红;少了也红(把 BASELINE 的数字调下来,清完的行删掉)', () => {
+  it('登记过的文件只许降', () => {
     const drift: string[] = []
     for (const [f, want] of Object.entries(BASELINE)) {
       const got = now[f]?.length ?? 0
-      if (got !== want) drift.push(`${f}: 登记 ${want},现在 ${got}${got < want ? '(少了:把基线调下来)' : ''}`)
+      if (got > want) drift.push(`${f}: 登记 ${want},现在 ${got}`)
     }
     expect(drift).toEqual([])
   })

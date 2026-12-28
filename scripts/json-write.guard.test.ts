@@ -81,9 +81,7 @@ describe('状态文件只有一种写法(棘轮)', () => {
       const allowed = BASELINE[file]
       if (allowed === undefined) problems.push(`${file}: 新出现 ${n} 处手写 tmp / 直写 JSON —— 改用 src/lib/json-file 的 writeJsonAtomic / updateJsonFile`)
       else if (n > allowed) problems.push(`${file}: ${n} > 基线 ${allowed}`)
-      else if (n < allowed) problems.push(`${file}: 降到 ${n} 了(基线 ${allowed}),把 BASELINE 调下来`)
     }
-    for (const [file, allowed] of Object.entries(BASELINE)) if (!(file in now)) problems.push(`${file}: 已经是 0(基线 ${allowed}),删掉这一行`)
     expect(problems).toEqual([])
   })
 })

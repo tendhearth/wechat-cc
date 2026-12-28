@@ -10,11 +10,9 @@
  *   - typecheck:根项目总是跑;apps/mobile / apps/relay / apps/account / apps/app 只在它们自己或协议包动过时跑。
  *   - depcheck:总是跑(便宜)。
  *   - 测试:`vitest --changed <base>` —— 按 import 图找到牵连的测试(改了 package.json / vitest 配置 ⇒ vitest 自己
- *     改成全量,forceRerunTriggers,不是这里的 bug);外加**所有守卫**。守卫读的是文件
- *     (readFileSync / 扫目录),不 import 被守的代码,import 图看不见它们,漏了就是安静地少一道闸。
- *     守卫 = scripts/ 下的测试 + 文件名带 guard.test 的 + no-bun-globals + 首行标了 `@repo-guard` 的测试。新守卫照这个起名
- *     或者标上就会被带上。`@repo-guard` 是给住在 src/ 里、跟单测放在一起的仓库级守卫的(#646:read-json-file.test.ts 里
- *     「生产代码不许裸 JSON.parse(readFileSync)」那条没被带上,本地绿、CI 红);scripts/repo-guard-marker.guard.test.ts 查漏标。
+ *     改成全量,forceRerunTriggers,不是这里的 bug)。
+ *   - 仓库级守卫不在本机跑(2026-12-28,主人嫌检查重复):合并队列每次都跑全部守卫(scripts/gate-tests.ts),红了几分钟就知道。
+ *     想先看一眼:`bun run test:gate`。
  *   - 改了 apps/relay 或协议包 ⇒ 再跑中继自己的单测。
  *   - import 图看不见的输入(.html / .css / .json 这类被测试 readFileSync 的文件)⇒ 点名列出来,
  *     并把源码里提到这个文件名的测试一起跑;Playwright 本地不跑,改了桌面看 CI。
@@ -54,7 +52,7 @@ function finish(): never {
     process.exit(1)
   }
   stamp()
-  console.log(full ? '\n✓ 全量四条都绿。' : '\n✓ 改动牵连到的都绿。端到端交给合并队列,全量和三平台每晚跑(要本地全跑:bun run verify --full)。')
+  console.log(full ? '\n✓ 全量四条都绿。' : '\n✓ 改动牵连到的都绿。守卫和端到端交给合并队列,全量和三平台每晚跑(要本地全跑:bun run verify --full)。')
   process.exit(0)
 }
 
@@ -95,13 +93,15 @@ if (changed.every(f => f.endsWith('.md'))) {
 const touched = (...prefixes: string[]) => changed.some(f => prefixes.some(p => f.startsWith(p)))
 console.log(`相对 ${BASE}(${base.slice(0, 8)})改了 ${changed.length} 个文件。`)
 
-await step('typecheck · 根项目', 'bun', ['x', 'tsc', '--noEmit'])
-for (const app of ['apps/mobile', 'apps/relay', 'apps/account', 'apps/app']) {
-  if (touched(`${app}/`, 'packages/protocol/')) await step(`typecheck · ${app}`, 'bun', ['x', 'tsc', '--noEmit', '-p', app])
+// 类型和依赖互不相干,一起跑;根项目那次最久,别的都在它跑完之前跑完
+const smaller = async () => {
+  for (const app of ['apps/mobile', 'apps/relay', 'apps/account', 'apps/app']) {
+    if (touched(`${app}/`, 'packages/protocol/')) await step(`typecheck · ${app}`, 'bun', ['x', 'tsc', '--noEmit', '-p', app])
+  }
+  await step('depcheck', 'bun', ['run', 'depcheck'])
 }
-await step('depcheck', 'bun', ['run', 'depcheck'])
+await Promise.all([step('typecheck · 根项目', 'bun', ['x', 'tsc', '--noEmit']), smaller()])
 await step('测试 · 改动牵连到的', 'bun', ['--bun', 'vitest', 'run', '--changed', base, '--passWithNoTests'])
-if (touched('apps/app/', 'packages/protocol/')) await step('App 单测', 'bun', ['run', 'test'], 'apps/app')
 
 const CODE = /\.(ts|tsx|js|mjs|cjs|jsx)$/
 const nonImport = changed.filter(f => !CODE.test(f) && !f.endsWith('.md') && !['package.json', 'bun.lock'].includes(f))
@@ -113,8 +113,6 @@ if (nonImport.length) {
   if (tests.length) await step(`测试 · 提到这些文件名的(${tests.length})`, 'bun', ['--bun', 'vitest', 'run', ...tests])
   if (touched('apps/desktop/')) console.log('  改了桌面:Playwright 本地不跑,合并门跑核心几页,整套每晚跑。')
 }
-const marked = repositorySourcePaths(lines(git(['grep', '-l', '@repo-guard', '--', 'src/**/*.test.ts']).stdout))
-await step('测试 · 守卫', 'bun', ['--bun', 'vitest', 'run', 'scripts/', 'guard.test', 'no-bun-globals', ...marked])
 if (touched('apps/app/', 'packages/design-tokens/', 'packages/protocol/')) await step('App 单测', 'bun', ['run', 'test'], 'apps/app')
 if (touched('apps/relay/', 'packages/protocol/')) await step('中继单测', 'bun', ['run', 'test'], 'apps/relay')
 if (touched('apps/account/', 'packages/protocol/')) await step('账号服务单测', 'bun', ['run', 'test'], 'apps/account')
