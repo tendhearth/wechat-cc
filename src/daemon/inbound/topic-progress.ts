@@ -38,7 +38,10 @@ function proposal(row: TopicSnapshot, deps: TopicProgressDeps) {
   if (kind === 'matter') {
     if (!task || task.id !== id || !['failed', 'interrupted', 'replied'].includes(task.phase)) return
   } else if (!deps.say || !row.terminal?.canResume || !p.sessionIds.includes(id) || g.state !== 'reported') return
-  const revision = createHash('sha256').update(JSON.stringify([p.key, p.name, p.line, g.state, g.at, kind, id, task?.providerId, task?.updatedAt, task?.phase,
+  // 任务认它自己的时间：有新动静，工作台每条事件都会推进它。g.at 不行，matter-activity 会在收尾 5 秒后
+  // 补记一次「刚有动静」，那时什么都没变，主人的「好，继续」却会被当成过期（2026-12-28）。
+  const changedAt = task ? task.updatedAt : g.at
+  const revision = createHash('sha256').update(JSON.stringify([p.key, p.name, p.line, g.state, changedAt, kind, id, task?.providerId, task?.phase,
     row.report, row.decision, row.commitment, row.terminal?.code, g.active, g.other])).digest('hex')
   const text = `请接着原任务，${step}。沿用已确认的要求，避免重复操作。需要新的决定或权限时先停下来问我。请说明实际检查了什么、还有什么没验证。`
   return { name: p.name, revision, step, task, text, target: g.target, restartRequired: task?.restartRequired }
