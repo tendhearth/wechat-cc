@@ -162,7 +162,7 @@ export interface Backend {
   stopConversation?(turnId:string):Promise<void>
   conversationWork?(): Promise<import('zod').infer<typeof import('@wechat-cc/protocol').ConversationWork>>
   chat(p: { before?: string; limit?: number }): Promise<ChatPageT>
-  /** 收下即回;回复经 matter/<matterId> 主题唤醒后再 chat() 拉。上一句还在等 ⇒ BackendError('busy')。
+  /** 收下即回;回复经 matter/<matterId> 主题唤醒后再 chat() 拉。上一句还在答 ⇒ 电脑先拿着(回到 ChatPage.waiting);旧版电脑 / 拿满了 ⇒ BackendError('busy')。
    *  requestId:只在上次失败 / 不确定时重发同一个;已知回复过的绝不重发(daemon 的去重表 50 条 / 1 小时就过期)。 */
   chatSay(text: string, requestId: string, materials?: PhoneMaterials): Promise<ChatJobT>
   /** CC 记得你(GET /m/api/memory):每晚整理出来的那份记忆。 */

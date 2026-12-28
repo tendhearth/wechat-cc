@@ -499,6 +499,15 @@ describe('跟 CC 说 / 连接 / 原生会话', () => {
       await expect(h.b.transcribe({ mime: 'audio/mp4', audioBase64: 'QUFBQQ==' })).rejects.toMatchObject({ code })
     }
   })
+  it('电脑说会拿着(页里有 waiting)才带 wait;旧版电脑一个字都不多带', async () => {
+    const say = ok({ ok: true, matterId: 'c0ffee01', job: { requestId: SAY_REQ, text: 'hi', status: 'pending', since: 1 } }, 202)
+    const page = { ok: true, matterId: 'c0ffee01', title: 't', messages: [], hasMore: false, nextBefore: null, pending: null, failed: null }
+    for (const [extra, body] of [[{}, { requestId: SAY_REQ, text: 'hi' }], [{ waiting: [] }, { requestId: SAY_REQ, text: 'hi', wait: true }]] as const) {
+      const { b, reqs } = harness({ 'GET /m/api/chat': ok({ ...page, ...extra }), 'POST /m/api/chat/say': say })
+      await b.chat({}); await b.chatSay('hi', SAY_REQ)
+      expect(reqs.at(-1)!.body).toEqual(body)
+    }
+  })
   it('chatSay 带图(2026-10-06):draftId + attachmentIds 进正文;电脑上图不在了 ⇒ images_gone;老电脑 ⇒ images_unsupported', async () => {
     const D = '11111111-1111-4111-8111-111111111111', A = '22222222-2222-4222-8222-222222222222'
     const { b, reqs } = harness({ 'POST /m/api/chat/say': ok({ ok: true, matterId: 'c0ffee01', job: { requestId: SAY_REQ, text: '', status: 'pending', since: 1 } }, 202) })

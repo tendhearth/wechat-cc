@@ -181,7 +181,7 @@ export default function Chat() {
   const place = placeKey ? places.places.find(p => p.key === placeKey) ?? null : null
   const seenPlace = places.seen
   useEffect(() => { if (place) seenPlace(place) }, [place?.key, place?.updatedAt, seenPlace])
-  const data = items.filter(item => inPlace(item, place)).sort((a, b) => a.at - b.at).reverse()
+  const data = items.filter(item => inPlace(item, place)).sort((a, b) => Number(a.bubble?.state === 'waiting') - Number(b.bubble?.state === 'waiting') || a.at - b.at).reverse()
   if(chat.canLoadLater){const boundary=data.findIndex(i=>i.key===chat.laterAfterId);data.splice(boundary<0?0:boundary,0,{key:'conversation-gap',at:0,gap:true})}
   useEffect(() => {
     if (!message || !chat.page || located.current === `${message}:${locate ?? ''}`) return
@@ -323,7 +323,7 @@ function ChatBubble({ b, providers, lang, canRetry, onRetry, onDismiss, checking
   if (b.state === 'thinking') return <Thinking lang={lang} />
   const from = b.projection && replyProvider(b.side, b) ? null : b.projection==='result'?(lang==='zh-Hans'?'CC 的结果':'CC result'):b.projection==='stream'?'CC':t(lang, `chat.from.${b.source}`)
   return (
-    <ChatMessage b={b} lang={lang} providers={providers} text={approval?.text ?? b.text} caption={`${from ? `${from} · ` : ''}${hhmm(b.at)}`}
+    <ChatMessage b={b} lang={lang} providers={providers} text={approval?.text ?? b.text} caption={b.state === 'waiting' ? t(lang, 'chat.waiting') : `${from ? `${from} · ` : ''}${hhmm(b.at)}`}
       action={approval ? <Button kind="secondary" label={lang === 'zh-Hans' ? '打开审批页' : 'Open approval'} onPress={() => router.push(approval.href)} testID="chat-open-approval" /> : null}
       attachments={b.attachments?.length ? <ReplyAttachments messageId={b.key} items={b.attachments} lang={lang} /> : null}>
       {b.state === 'failed' && b.failedKind ? (

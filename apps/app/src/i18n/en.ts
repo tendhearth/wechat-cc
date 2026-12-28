@@ -899,6 +899,7 @@ const en = {
   'chat.retry': 'Retry',
   'chat.dismiss': 'Dismiss',
   'chat.ccBusy': 'CC is still on your last message',
+  'chat.waiting': 'Sends when CC finishes',
   'chat.olderHint': 'Scroll up for earlier',
   'chat.loadingOlder': 'Loading earlier…',
   'chat.noOwner': 'Your computer hasn’t set up your chat with CC yet',

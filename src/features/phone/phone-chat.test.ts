@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { makePhoneChat, PHONE_CHAT_JOB_TTL_MS, PHONE_CHAT_TIMEOUT_MS } from './phone-chat'
+import { makePhoneChat, PHONE_CHAT_BUSY_RETRY_MS, PHONE_CHAT_JOB_TTL_MS, PHONE_CHAT_MAX_WAITING, PHONE_CHAT_TIMEOUT_MS } from './phone-chat'
 
 const RID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 function rig(over: Partial<Parameters<typeof makePhoneChat>[0]> = {}) {
@@ -52,6 +52,79 @@ describe('makePhoneChat', () => {
     const r = rig()
     r.chat.say(RID(1), 'a')
     expect(() => r.chat.say(RID(2), 'b')).toThrow('chat_busy')
+  })
+  describe('上一句还在答时又说(wait)', () => {
+    const wait = { wait: true }
+    const receipts = () => {
+      const rows = new Map<string, any>()
+      return { rows, get: (id: string) => rows.get(id) ?? null, drop: (id: string) => void rows.delete(id), settle: (id: string) => { rows.get(id).status = 'replied' },
+        reserve: (i: any) => { const old = rows.get(i.requestId); if (old) return { fresh: false, receipt: old }; const r = { ...i, status: 'pending', createdAt: 1 }; rows.set(i.requestId, r); return { fresh: true, receipt: r } } }
+    }
+    it('先拿着,答完按顺序一句一句说;同一 requestId 再发不排两次', async () => {
+      const r = rig()
+      r.chat.say(RID(1), 'a', undefined, wait)
+      expect(r.chat.say(RID(2), 'b', undefined, wait).status).toBe('pending')
+      r.chat.say(RID(3), 'c', undefined, wait); r.chat.say(RID(2), 'b', undefined, wait)
+      expect(r.chat.waiting!().map(j => j.text)).toEqual(['b', 'c'])
+      expect(r.chat.receipt!(RID(2))!.status).toBe('pending')
+      await tick(); expect(r.calls.map(c => c.text)).toEqual(['a'])
+      r.calls[0]!.resolve({ reply: 'x' }); await tick()
+      expect(r.chat.state().pending!.text).toBe('b')
+      expect(r.calls.map(c => c.text)).toEqual(['a', 'b'])
+      r.calls[1]!.resolve({ reply: 'x' }); await tick(); r.calls[2]!.resolve({ reply: 'x' }); await tick()
+      expect(r.chat.waiting!()).toEqual([]); expect(r.chat.state().pending).toBeNull()
+      expect(r.calls.map(c => c.text)).toEqual(['a', 'b', 'c'])
+    })
+    it('前一句没成:后一句照说,没成的那句还看得到', async () => {
+      const r = rig()
+      r.chat.say(RID(1), 'a', undefined, wait); r.chat.say(RID(2), 'b', undefined, wait); await tick()
+      r.calls[0]!.reject(new Error('boom')); await tick()
+      expect(r.chat.state()).toMatchObject({ pending: { text: 'b' }, failed: { text: 'a' } })
+    })
+    it('没说 wait 或拿满了 ⇒ chat_busy', () => {
+      const r = rig()
+      r.chat.say(RID(1), 'a')
+      expect(() => r.chat.say(RID(2), 'b')).toThrow('chat_busy')
+      for (let i = 0; i < PHONE_CHAT_MAX_WAITING; i++) r.chat.say(RID(10 + i), `n${i}`, undefined, wait)
+      expect(() => r.chat.say(RID(3), 'c', undefined, wait)).toThrow('chat_busy')
+    })
+    it('拿着的句子轮到才记回执:重启后同一 requestId 能真的说出去', async () => {
+      const rc = receipts(), r = rig({ receipts: rc as never })
+      r.chat.say(RID(1), 'a', undefined, wait); r.chat.say(RID(2), 'b', undefined, wait)
+      expect([...rc.rows.keys()]).toEqual([RID(1)])
+      const after = rig({ receipts: rc as never })   // 重启
+      after.chat.say(RID(2), 'b', undefined, wait); await tick()
+      expect(after.calls.map(c => c.text)).toEqual(['b'])
+      expect(rc.rows.has(RID(2))).toBe(true)
+    })
+    it('等着的时候主人换了 ⇒ 不说给别人', async () => {
+      let owner = 'c0ffee01'
+      const r = rig({ ownerMatterId: () => owner })
+      r.chat.say(RID(1), 'a', undefined, wait); r.chat.say(RID(2), 'b', undefined, wait); await tick()
+      owner = 'other'; r.calls[0]!.resolve({ reply: 'x' }); await tick()
+      expect(r.calls).toHaveLength(1)
+      expect(r.chat.state()).toMatchObject({ pending: null, failed: { text: 'b', error: 'unavailable' } })
+    })
+    it('微信那轮在答 ⇒ 隔一会儿再试,不判失败;一直轮不到才判 busy,且能安全重试', async () => {
+      vi.useFakeTimers()
+      try {
+        const rc = receipts(); let busy = true
+        const converse = vi.fn(async () => { if (busy) throw new Error('reply_sink_busy'); return { reply: 'x' } })
+        const chat = makePhoneChat({ receipts: rc as never, converse, ownerMatterId: () => 'c0ffee01', now: () => 1000 })
+        chat.say(RID(1), 'a', undefined, wait)
+        await vi.advanceTimersByTimeAsync(PHONE_CHAT_BUSY_RETRY_MS * 2 + 10)
+        expect(converse.mock.calls.length).toBe(3)
+        expect(chat.state()).toMatchObject({ pending: { text: 'a' }, failed: null })
+        busy = false; await vi.advanceTimersByTimeAsync(PHONE_CHAT_BUSY_RETRY_MS)
+        expect(chat.state()).toEqual({ pending: null, failed: null })
+        busy = true; chat.say(RID(2), 'b', undefined, wait)
+        await vi.advanceTimersByTimeAsync(PHONE_CHAT_TIMEOUT_MS + PHONE_CHAT_BUSY_RETRY_MS)
+        expect(chat.state().failed).toMatchObject({ text: 'b', error: 'busy' })
+        expect(rc.rows.has(RID(2))).toBe(false)
+        const n = converse.mock.calls.length; await vi.advanceTimersByTimeAsync(PHONE_CHAT_BUSY_RETRY_MS * 3)
+        expect(converse.mock.calls.length).toBe(n)
+      } finally { vi.useRealTimers() }
+    })
   })
   it('微信那轮在跑(reply_sink_busy)⇒ failed busy;不自动重发;同一 requestId 再发 = 重试', async () => {
     const r = rig()

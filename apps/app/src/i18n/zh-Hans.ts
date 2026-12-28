@@ -900,6 +900,7 @@ const zh: Record<keyof typeof en, string> = {
   'chat.retry': '重试',
   'chat.dismiss': '不管它',
   'chat.ccBusy': '上一句 CC 还在想，等它回完再说',
+  'chat.waiting': 'CC 答完就发',
   'chat.olderHint': '往上滑看更早的',
   'chat.loadingOlder': '正在读更早的…',
   'chat.noOwner': '电脑上还没设好主人对话',

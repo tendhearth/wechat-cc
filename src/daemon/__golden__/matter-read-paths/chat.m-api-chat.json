@@ -82,6 +82,7 @@
     "hasMore": false,
     "nextBefore": null,
     "pending": null,
-    "failed": null
+    "failed": null,
+    "waiting": []
   }
 }

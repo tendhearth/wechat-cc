@@ -52,6 +52,7 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
   // 主人那条对话(与 daemon 一致:说一句收下即回,回复落地后经 matter/<CHAT_ID> 主题唤醒)
   let chatMsgs: ChatRec[] = []
   let chatPending: ChatJobT | null = null
+  let chatWaiting: ChatJobT[] = []
   const uploads = new Map<string, UploadStateT>()
   // 演示:主人对话的后端 / 模型
   let demoChatModel: ChatModelViewT = { mode: 'solo', provider: 'claude', model: null, globalModel: 'claude-opus-5-5', providers: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }, { id: 'openai', name: 'API' }] }
@@ -188,7 +189,7 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
       { id: 'demo-chat-3', role: 'cc', key: 'chatSeed3', at: n - 2 * HOUR, source: 'desktop', atts: [{ kind: 'file', name: 'portfolio-notes.md' }] },
       { id: 'demo-chat-4', role: 'me', key: 'chatSeed4', at: n - HOUR, source: 'phone' },
     ]
-    chatPending = null
+    chatPending = null; chatWaiting = []
     chatJobs = new Map()
   }
   // 伙伴的动态(演示):40 分钟前打猎带回来一篇;主人还没看过(水位 = null 与 daemon 一致:全算没看)
@@ -416,37 +417,42 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
       const l = lastLang
       return {
         matterId: CHAT_ID, title: t(l, 'chatTitle'), hasMore: false, nextBefore: null, failed: null,
-        pending: chatPending ? { ...chatPending } : null,
+        pending: chatPending ? { ...chatPending } : null, waiting: chatWaiting.map(j => ({ ...j })),
         messages: chatMsgs.map(m => ({ id: m.id, role: m.role, kind: 'text', text: chatText(m, l), truncated: false, at: m.at, source: m.source, ...chatExtras(m, l) })),
       }
     },
     async chatSay(text, requestId, materials) {
-      // 与 daemon 一致:同一 requestId ⇒ 回原来那张回执,不说两遍;上一句还在等 ⇒ busy。有图时文字可空。
+      // 与 daemon 一致:同一 requestId ⇒ 回原来那张回执,不说两遍;上一句还在答 ⇒ 先拿着,答完接着说。有图时文字可空。
       const seen = chatJobs.get(requestId)
       if (seen) return { ...seen }
       const images = materials?.attachmentIds.filter(id => uploads.get(id)?.status === 'ready').length ?? 0
       if ((materials?.attachmentIds.length ?? 0) !== images) throw new BackendError('invalid_attachment')
       if ((!text.trim() && !images) || text.length > PHONE_SAY_MAX_CHARS) throw new BackendError('invalid')
       if (images) text = [text.trim(), `[图片 ×${images}]`].filter(Boolean).join('\n')
-      if (chatPending) throw new BackendError('busy')
       const job: ChatJobT = { requestId, text, status: 'pending', since: now() }
-      chatJobs.set(requestId, job); chatPending = job
-      publish([CHAT_ID])
-      later(DEMO_CHAT_REPLY_MS, () => {
-        const ts = now()
-        chatMsgs.push(
-          { id: `demo-${requestId}-in`, role: 'me', text, at: ts, source: 'phone' },
-          {
-            id: `demo-${requestId}-out`, role: 'cc', key: 'chatDemoReply', at: ts + 1, source: 'phone',
-            narr: ['chatDemoNarr1', 'chatDemoNarr2'],
-            atts: [{ kind: 'voice', key: 'chatDemoVoice' }, { kind: 'sticker', label: 'chatDemoSticker', file: DEMO_STICKER_FILE }, { kind: 'sticker', label: 'chatDemoSticker2' }],
-          },
-        )
-        job.status = 'replied'; chatPending = null
-        const e = entries.get(CHAT_ID)
-        if (e) touch(e, {})
+      chatJobs.set(requestId, job)
+      const start = (job: ChatJobT) => {
+        chatPending = job
         publish([CHAT_ID])
-      })
+        later(DEMO_CHAT_REPLY_MS, () => {
+          const ts = now()
+          chatMsgs.push(
+            { id: `demo-${job.requestId}-in`, role: 'me', text: job.text, at: ts, source: 'phone' },
+            {
+              id: `demo-${job.requestId}-out`, role: 'cc', key: 'chatDemoReply', at: ts + 1, source: 'phone',
+              narr: ['chatDemoNarr1', 'chatDemoNarr2'],
+              atts: [{ kind: 'voice', key: 'chatDemoVoice' }, { kind: 'sticker', label: 'chatDemoSticker', file: DEMO_STICKER_FILE }, { kind: 'sticker', label: 'chatDemoSticker2' }],
+            },
+          )
+          job.status = 'replied'; chatPending = null
+          const e = entries.get(CHAT_ID)
+          if (e) touch(e, {})
+          publish([CHAT_ID])
+          const next = chatWaiting.shift()
+          if (next) { next.since = now() + 2; start(next) }
+        })
+      }
+      if (chatPending) { chatWaiting.push(job); publish([CHAT_ID]) } else start(job)
       return { ...job }
     },
     async chatSearch(q) {

@@ -99,7 +99,7 @@ export const PHONE_CALLS = {
   },
   chat: {
     page: call('GET /m/api/chat', { query: t<{ before?: string; limit?: number }>() }),
-    say: call('POST /m/api/chat/say', { body: t<{ requestId: string; text: string; draftId?: string; attachmentIds?: string[] }>() }),
+    say: call('POST /m/api/chat/say', { body: t<{ requestId: string; text: string; wait?: true; draftId?: string; attachmentIds?: string[] }>() }),
     search: call('GET /m/api/chat/search', { query: t<{ q: string }>() }),
     model: call('GET /m/api/chat/model'),
     setModel: call('POST /m/api/chat/model', { body: t<{ provider: string; model: string | null }>() }),

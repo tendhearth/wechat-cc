@@ -7,6 +7,9 @@ import { sayTextHash } from '../../lib/content-hash'
  *
  * `converse` 由接线方给,必须走既有的回合串行入口(和微信 / 桌面「跟 CC 说」同一条),
  * 这里不管串行,只管:一次一句、按 requestId 去重、失败不自动重发(重试 = 同一 requestId 再发)。
+ * 上一句还在答时又来一句(2026-12-28):手机说了 wait 就先替它拿着,答完按顺序接着说 —— 手机切到后台就停了,
+ * 拿在手机上等于没发。没说 wait 的(旧版 App、手桌面)照旧 chat_busy。拿着的句子轮到时才记回执:
+ * 重启丢了它,手机按「可能没送到」同一个 requestId 再发一次就能真的说出去。
  * 超时判了 failed 之后回复才到 ⇒ 翻成 replied(重试不会再跑一轮)。
  */
 export type ChatJobStatus = 'pending' | 'replied' | 'failed'
@@ -17,7 +20,9 @@ export interface PhoneChatMaterials { draftId: string; attachmentIds: string[] }
 export interface PhoneChatImage { mime: string; bytes: Uint8Array }
 export interface PhoneChat {
   /** 收下即回。抛 'no_owner_chat' | 'chat_busy' | 'input_conflict'(同一 requestId 换了正文或图)| 取图的错误(invalid_attachment 等)。 */
-  say(requestId: string, text: string, materials?: PhoneChatMaterials): ChatJob
+  say(requestId: string, text: string, materials?: PhoneChatMaterials, opts?: { wait?: boolean }): ChatJob
+  /** 拿着、还没轮到的那几句(先来的在前)。 */
+  waiting?(): ChatJob[]
   state(): { pending: ChatJob | null; failed: ChatJob | null }
   receipt?(requestId: string): { requestId: string; status: 'pending' | 'replied' | 'failed'; since: number } | null
   /** 正在等回复的那件事的 matterId(给主题来源)。 */
@@ -27,6 +32,10 @@ export const PHONE_CHAT_JOB_TTL_MS = 3_600_000
 /** converse 挂住超过这么久就判失败,免得一个卡死的回合让手机永远 chat_busy。 */
 export const PHONE_CHAT_TIMEOUT_MS = 600_000
 const MAX_JOBS = 50
+/** 最多替手机拿着几句;再多就 chat_busy。 */
+export const PHONE_CHAT_MAX_WAITING = 5
+/** 微信那轮正在答:隔这么久再试一次(只对说了 wait 的句子;reply_sink_busy 在这一句开口之前就抛,没有说过半句)。 */
+export const PHONE_CHAT_BUSY_RETRY_MS = 2_000
 
 const errorOf = (e: unknown): ChatJobError => {
   const m = e instanceof Error ? e.message : ''
@@ -57,6 +66,9 @@ export function makePhoneChat(d: {
   // 图只在内存里跟着这一句:失败后同一 requestId 重试要用同一组图(暂存已经删了,不能再取一次)。
   const imagesOf = new WeakMap<ChatJob, PhoneChatImage[]>()
   const materialKey = new WeakMap<ChatJob, string>()
+  const waiting: ChatJob[] = []
+  const hashes = new WeakMap<ChatJob, string>()
+  const patient = new WeakSet<ChatJob>()
   const keyOf = (m?: PhoneChatMaterials) => JSON.stringify(m?.attachmentIds ?? [])
   const ageFrom = (j: ChatJob) => settledAt.get(j) ?? j.since
   const sweep = () => {
@@ -70,9 +82,11 @@ export function makePhoneChat(d: {
     try { d.log?.('PHONE_CHAT', line) } catch { /* 日志坏了不影响结果 */ }
   }
   const run = (job: ChatJob) => {
-    pending = job; failed = null
+    pending = job
     try { d.onPending?.(job.matterId) } catch { /* 唤醒失败不影响结果 */ }
     let done = false
+    /** 微信那轮还没答完,这一句还没开口。 */
+    let holding = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const finish = (e: unknown | null) => {
       if (done) return
@@ -85,11 +99,16 @@ export function makePhoneChat(d: {
       if (pending === job) pending = null
       wake(job)
       if (e !== null) log(`say ${job.requestId.slice(0, 8)} failed: ${job.error}`)
+      runNext()
     }
-    timer = setTimeout(() => finish(new Error('phone_chat_timeout')), PHONE_CHAT_TIMEOUT_MS)
+    const dropReceipt = () => { try { d.receipts?.drop(job.requestId) } catch { log('failed receipt could not be cleared') } }
+    timer = setTimeout(() => {
+      if (holding) dropReceipt()   // 一直没开口 ⇒ 重试是安全的
+      finish(new Error(holding ? 'reply_sink_busy' : 'phone_chat_timeout'))
+    }, PHONE_CHAT_TIMEOUT_MS)
     ;(timer as { unref?: () => void }).unref?.()
     // Promise.resolve().then:converse 同步抛错也落成 failed,不会让 pending 卡死。
-    Promise.resolve().then(() => { const images = imagesOf.get(job); return images?.length ? d.converse(job.text, images) : d.converse(job.text) }).then(
+    const attempt = (): void => void Promise.resolve().then(() => { const images = imagesOf.get(job); return images?.length ? d.converse(job.text, images) : d.converse(job.text) }).then(
       result => {
         try { d.receipts?.settle(job.requestId, result.historyReply ?? result.reply) } catch { log('reply receipt could not be settled; keep the reservation') }
         if (!done) return finish(null)
@@ -103,29 +122,56 @@ export function makePhoneChat(d: {
         wake(job)
       },
       e => {
+        if (!done && patient.has(job) && e instanceof Error && e.message === 'reply_sink_busy') {
+          holding = true
+          const again = setTimeout(() => { if (done) return; holding = false; attempt() }, PHONE_CHAT_BUSY_RETRY_MS)
+          ;(again as { unref?: () => void }).unref?.()
+          return
+        }
         // Only a settled rejection is retryable; timeout/transport uncertainty keeps its reservation.
-        try { d.receipts?.drop(job.requestId) } catch { log('failed receipt could not be cleared') }
+        dropReceipt()
         finish(e)
       },
     )
+    attempt()
+  }
+  const hashOf = (text: string, materials?: PhoneChatMaterials) => sayTextHash(JSON.stringify([text, materials ?? null]))
+  /** 上一句落定 ⇒ 接着说拿着的下一句。别的句子的 failed 留着,免得它悄悄消失。 */
+  const runNext = (): void => {
+    const next = waiting.shift()
+    if (!next) return
+    try {
+      if ((d.peekOwnerMatterId ?? d.ownerMatterId)() !== next.matterId) throw new Error('owner_changed')
+      if (d.receipts && !d.receipts.reserve({ requestId: next.requestId, matterId: next.matterId, textHash: hashes.get(next)! }).fresh) throw new Error('already_reserved')
+    } catch {
+      next.status = 'failed'; next.error = 'unavailable'; settledAt.set(next, now()); failed = next
+      log(`say ${next.requestId.slice(0, 8)} could not start after waiting`)
+      wake(next)
+      return runNext()
+    }
+    next.since = now()   // 从开口算:它排在 CC 上一句回复的后面
+    run(next)
   }
   const visibleFailed = () => (failed && ageFrom(failed) >= now() - PHONE_CHAT_JOB_TTL_MS ? failed : null)
   return {
-    say(requestId, text, materials) {
+    say(requestId, text, materials, opts) {
       const seen = jobs.get(requestId)
       // 同一 requestId 换了正文或图 = 客户端的 bug(app 正文一改就换 id):不当成重试 / 去重,409 说清楚(与工作台补充同一个码)。
       if (seen && (seen.text !== text || materialKey.get(seen) !== keyOf(materials))) throw new Error('input_conflict')
       if (seen && seen.status !== 'failed') return { ...seen }
-      if (pending && pending.requestId !== requestId) throw new Error('chat_busy')
+      const held = !!pending && pending.requestId !== requestId
+      if (held && (!opts?.wait || waiting.length >= PHONE_CHAT_MAX_WAITING)) throw new Error('chat_busy')
       const matterId = d.ownerMatterId()
       if (!matterId) throw new Error('no_owner_chat')
       // Reserve before dispatch. A restart must never re-run an uncertain accepted turn.
+      // 拿着的那句只查不占:轮到它开口才占(runNext)。
+      const textHash = hashOf(text, materials)
       if (d.receipts) {
-        const textHash = sayTextHash(JSON.stringify([text, materials ?? null]))
-        const prior = d.receipts.reserve({ requestId, matterId, textHash })
-        if (!prior.fresh) {
-          if (prior.receipt.matterId !== matterId || prior.receipt.textHash !== textHash) throw new Error('input_conflict')
-          return { requestId, matterId, text, status: prior.receipt.status === 'replied' ? 'replied' : 'pending', since: prior.receipt.createdAt }
+        const reserved = held ? null : d.receipts.reserve({ requestId, matterId, textHash })
+        const prior = reserved ? (reserved.fresh ? null : reserved.receipt) : d.receipts.get(requestId)
+        if (prior) {
+          if (prior.matterId !== matterId || prior.textHash !== textHash) throw new Error('input_conflict')
+          return { requestId, matterId, text, status: prior.status === 'replied' ? 'replied' : 'pending', since: prior.createdAt }
         }
       }
       // 取图放在所有「不收」的判断之后:取出来就删暂存,不能取了又不收。重试沿用上一次取到的图。
@@ -136,16 +182,22 @@ export function makePhoneChat(d: {
         try { images = d.takeImages(materials) } catch (error) { d.receipts?.drop(requestId); throw error }
       }
       const job: ChatJob = { requestId, matterId, text, status: 'pending', since: now() }
-      imagesOf.set(job, images); materialKey.set(job, keyOf(materials))
+      imagesOf.set(job, images); materialKey.set(job, keyOf(materials)); hashes.set(job, textHash)
+      if (opts?.wait) patient.add(job)
       // 先删再放:重试的那条挪到队尾,不会因为第一次收下得早而被当成最旧的挤掉。
       jobs.delete(requestId); jobs.set(requestId, job); sweep()
-      run(job)
+      if (held) {
+        if (failed?.requestId === requestId) failed = null
+        waiting.push(job)
+        wake(job)
+      } else { failed = null; run(job) }
       return { ...job }
     },
     state: () => {
       const f = visibleFailed()
       return { pending: pending ? { ...pending } : null, failed: f ? { ...f } : null }
     },
+    waiting: () => waiting.map(j => ({ ...j })),
     receipt: requestId => {
       const owner = d.peekOwnerMatterId ? d.peekOwnerMatterId() : d.ownerMatterId(), job = jobs.get(requestId)
       if (job && job.matterId === owner) return { requestId, status: job.status, since: job.since }

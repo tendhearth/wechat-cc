@@ -79,6 +79,6 @@ export function inPlace(item: ConversationItem, place: PlaceT | null): boolean {
   }
   const b = item.bubble
   if (!b) return false
-  if (b.state === 'thinking') return true
+  if (b.state === 'thinking' || b.state === 'waiting') return true
   return messages.has(b.key) || (!!b.matterId && matters.has(b.matterId))
 }

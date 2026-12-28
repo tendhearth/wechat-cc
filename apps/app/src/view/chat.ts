@@ -5,7 +5,7 @@ import { composeOutcome } from './compose'
 
 export type Bubble = Partial<ReplyAttribution> & {
   projection?:'result'|'stream'
-  key: string; side: 'me' | 'cc'; text: string; at: number; source: 'wechat' | 'desktop' | 'phone'; state: 'sent' | 'thinking' | 'failed'
+  key: string; side: 'me' | 'cc'; text: string; at: number; source: 'wechat' | 'desktop' | 'phone'; state: 'sent' | 'thinking' | 'failed' | 'waiting'
   failedKind?: 'busy' | 'unavailable' | 'notConfigured' | 'maybeLost' | 'notConfirmed'; requestId?: string; truncated: boolean
   /** CC 回复里的语音 / 表情 / 文件(回复交付,2026-10-04);语音按 (key = 消息 id, 下标) 向电脑要声音。 */
   attachments?: ChatAttachmentT[]
@@ -15,7 +15,7 @@ export type Bubble = Partial<ReplyAttribution> & {
   narration?: string[]
 }
 export type Accepted = { requestId: string; text: string; at: number }
-type JobState = Pick<ChatPageT, 'pending' | 'failed'>
+type JobState = Pick<ChatPageT, 'pending' | 'failed' | 'waiting'>
 
 /** 同一台 daemon 的钟:消息 ts 与 job.since 只差取整,留 1 秒余量。 */
 const TS_SLACK_MS = 1_000
@@ -58,7 +58,7 @@ function landed(msgs: ChatMessageT[], accepted: Accepted): boolean {
  * daemon 的 failed 那句若其实已落进对话(超时后回复才到,终审 I2)⇒ 不画失败气泡,免得主人点重试。
  */
 export function chatBubbles(msgs: ChatMessageT[], page: JobState, accepted: Accepted | readonly Accepted[] | null, now: number): Bubble[] {
-  const { pending, failed } = page
+  const { pending, failed, waiting = [] } = page
   const mine: readonly Accepted[] = accepted === null ? [] : Array.isArray(accepted) ? accepted : [accepted as Accepted]
   // The persisted count suffix is not an attachment reference. Only annotate stored
   // rows, never local pending/receipt bubbles or an upload still being processed.
@@ -73,12 +73,12 @@ export function chatBubbles(msgs: ChatMessageT[], page: JobState, accepted: Acce
     ...(countOnly(m) ? { originalUnavailable: true as const } : {}),
     ...(m.role === 'cc' && m.narration?.length ? { narration: m.narration } : {}),
   }))
-  if (!pending && failed && !landed(msgs, { requestId: failed.requestId, text: failed.text, at: failed.since })) {
+  if (failed && failed.requestId !== pending?.requestId && !landed(msgs, { requestId: failed.requestId, text: failed.text, at: failed.since })) {
     const failedKind = failed.error === 'busy' ? 'busy' : failed.error === 'not_configured' ? 'notConfigured' : 'unavailable'
     out.push({ key: `f:${failed.requestId}`, side: 'me', text: failed.text, at: failed.since, source: 'phone', state: 'failed', failedKind, requestId: failed.requestId, truncated: false })
   }
   for (const a of mine) {
-    if (pending?.requestId === a.requestId || failed?.requestId === a.requestId || landed(msgs, a)) continue
+    if (pending?.requestId === a.requestId || failed?.requestId === a.requestId || waiting.some(w => w.requestId === a.requestId) || landed(msgs, a)) continue
     out.push({ key: `l:${a.requestId}`, side: 'me', text: a.text, at: a.at, source: 'phone', state: 'failed', failedKind: now - a.at > ACCEPTED_TTL_MS ? 'notConfirmed' : 'maybeLost', requestId: a.requestId, truncated: false })
   }
   out.sort((x, y) => x.at - y.at)   // Array.prototype.sort 是稳定的
@@ -86,6 +86,8 @@ export function chatBubbles(msgs: ChatMessageT[], page: JobState, accepted: Acce
     out.push({ key: `p:${pending.requestId}`, side: 'me', text: pending.text, at: pending.since, source: 'phone', state: 'sent', truncated: false })
     out.push({ key: `t:${pending.requestId}`, side: 'cc', text: '', at: pending.since, source: 'phone', state: 'thinking', truncated: false })
   }
+  // CC 拿着、还没说的:排在最后,先来的在前
+  for (const w of waiting) out.push({ key: `w:${w.requestId}`, side: 'me', text: w.text, at: w.since, source: 'phone', state: 'waiting', requestId: w.requestId, truncated: w.text.length >= CHAT_TEXT_MAX })
   return out
 }
 
@@ -119,8 +121,9 @@ export function rebaseOlder(prev: ChatPageT | undefined, next: ChatPageT, older:
  * 屏幕该不该清掉本机回执(修订 Ruling 5):只有看到落地才清。daemon 还说 pending / failed 着 ⇒ 留(那两种自己有气泡);
  * 过了 ACCEPTED_TTL_MS 也不清 —— chatBubbles 把它画成「没确认送到」,由重试(同一个 requestId)或「不管它」收尾。
  */
-export function acceptedSettled(accepted: Accepted | null, msgs: ChatMessageT[], _page: JobState): boolean {
-  return !accepted || landed(msgs, accepted)
+export function acceptedSettled(accepted: Accepted | null, msgs: ChatMessageT[], page: JobState): boolean {
+  // 还被 CC 拿着的那句没说过:前面那句字一样也不算它落了地
+  return !accepted || (!page.waiting?.some(w => w.requestId === accepted.requestId) && landed(msgs, accepted))
 }
 
 /** 提交结果 ⇒ 对话页输入框上方那一行提示的种类。 */

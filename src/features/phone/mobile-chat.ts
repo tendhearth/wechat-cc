@@ -171,6 +171,8 @@ export function mobileChatRoutes(deps: MobileChatDeps | undefined): PhoneRouteTa
         // 原始 ts 字符串,不重新格式化 —— 下一页原样当 before 传回来。
         nextBefore: hasMore && page.length ? page[0]!.ts : null,
         pending: st.pending ? wireJob(st.pending) : null, failed: st.failed ? wireJob(st.failed) : null,
+        // 有这一项 = 上一句还在答时说 wait 会被拿着(没有 ⇒ 电脑上是旧版,别带 wait)。
+        waiting: (deps.chat.waiting?.() ?? []).map(j => wireJob({ ...j, text: j.text.slice(0, CHAT_TEXT_MAX) })),
         ...(requestId ? { receipt: deps.chat.receipt?.(requestId) ?? null } : {}),
       })
       // 旧中继一帧 512 KiB(终审 M1):整页太大就从最旧那头少给几条(hasMore + nextBefore 接着翻,不留洞),绝不 413 整页。
@@ -220,15 +222,15 @@ export function mobileChatRoutes(deps: MobileChatDeps | undefined): PhoneRouteTa
       try { body = await req.json() } catch { return err('bad_json', 400) }
       if (!body || typeof body !== 'object' || Array.isArray(body)) return err('invalid', 400)
       const b = body as Record<string, unknown>
-      // 白名单:requestId、text,以及带图时的 draftId + attachmentIds(2026-10-06,最多 4 张;有图时文字可空)。
-      if (Object.keys(b).some(k => !['requestId', 'text', 'draftId', 'attachmentIds'].includes(k))) return err('invalid', 400)
+      // 白名单:requestId、text、wait(上一句还在答就先拿着),以及带图时的 draftId + attachmentIds(2026-10-06,最多 4 张;有图时文字可空)。
+      if (Object.keys(b).some(k => !['requestId', 'text', 'draftId', 'attachmentIds', 'wait'].includes(k)) || (b.wait !== undefined && b.wait !== true)) return err('invalid', 400)
       const ids = b.attachmentIds
       const hasImages = Array.isArray(ids) && ids.length > 0
       if (ids !== undefined && (!Array.isArray(ids) || ids.length > PHONE_CHAT_MAX_IMAGES || ids.some(id => typeof id !== 'string' || !UUID.test(id)) || new Set(ids).size !== ids.length)) return err('invalid_attachment', 400)
       if (hasImages !== (typeof b.draftId === 'string') || (b.draftId !== undefined && (typeof b.draftId !== 'string' || !UUID.test(b.draftId)))) return err('invalid_attachment', 400)
       if (typeof b.requestId !== 'string' || !UUID.test(b.requestId) || typeof b.text !== 'string' || (!b.text.trim() && !hasImages) || b.text.length > PHONE_SAY_MAX_CHARS) return err('invalid', 400)
       try {
-        const job = deps.chat.say(b.requestId, b.text, hasImages ? { draftId: (b.draftId as string).toLowerCase(), attachmentIds: (ids as string[]).map(id => id.toLowerCase()) } : undefined)
+        const job = deps.chat.say(b.requestId, b.text, hasImages ? { draftId: (b.draftId as string).toLowerCase(), attachmentIds: (ids as string[]).map(id => id.toLowerCase()) } : undefined, ...(b.wait ? [{ wait: true }] : []))
         return json({ ok: true, matterId: job.matterId, job: wireJob(job) })
       } catch (e) {
         const m = e instanceof Error ? e.message : ''
