@@ -27,12 +27,13 @@ export const whoLine = (w: { name: string; model: string | null }) => w.model ? 
 /** 那一行下面的一两句:为什么是它、有什么不对劲。 */
 export function whyLines(row: AssignmentRowT, lang: Lang): string[] {
   const zh = lang === 'zh-Hans', gone = row.missing
-  const lost = gone && (zh ? `${gone.name} ${gone.reason === 'off' ? '停用了' : '没接上'}` : `${gone.name} is ${gone.reason === 'off' ? 'turned off' : 'not connected'}`)
+  const lost = gone && (zh ? `${gone.name} ${{ off: '停用了', missing: '没接上', unavailable: '现在用不了', answering: '正在和你聊天' }[gone.reason]}` : `${gone.name} is ${{ off: 'turned off', missing: 'not connected', unavailable: 'unavailable right now', answering: 'the one chatting with you' }[gone.reason]}`)
   const why = row.why === 'chosen' ? (zh ? '你选的' : 'Your choice')
     : row.why === 'default' ? (zh ? '自动：默认的 AI' : 'Automatic: your default AI')
     : row.why === 'first' ? (zh ? '自动选的' : 'Chosen automatically')
     : row.why === 'multi' ? (zh ? '现在是几个 AI 一起答' : 'Several AIs are answering together')
     : row.why === 'instead' ? (zh ? `${lost}，所以由 ${row.now!.name} 来做` : `${lost}, so ${row.now!.name} does this`)
+    : lost && row.options.length ? (zh ? `${lost}，换一家就能做` : `${lost}. Pick another one`)
     : lost ? (zh ? `${lost}，也没有别家能做` : `${lost}, and nothing else can do this`)
     : row.id === 'opinion' ? (zh ? '没有别的 AI 可问' : 'There is no other AI to ask')
     : zh ? '没有能做的 AI' : 'No AI can do this'
@@ -48,3 +49,6 @@ export function whyLines(row: AssignmentRowT, lang: Lang): string[] {
 /** 展开后哪个打着勾:没选过就是「自动」(null);选的那家用不了时,勾还在它身上(选项里没有它就一个都不勾)。 */
 export const pickedId = (row: AssignmentRowT): string | null | undefined =>
   row.why === 'multi' ? undefined : row.auto ? null : row.next ? row.next.id : row.why === 'instead' ? row.missing?.id : row.now?.id
+
+/** 能选哪几家。聊天的「自动」就是默认的那家,不再把它单列一遍(点了也只会回到「自动」)。 */
+export const choices = (row: AssignmentRowT) => row.id === 'chat' ? row.options.filter(o => o.id !== row.automatic?.id) : row.options

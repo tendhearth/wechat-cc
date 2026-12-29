@@ -10,7 +10,7 @@ import { test, expect, clickRevealed } from './fixtures'
 const codex = { id: 'codex', name: 'Codex', model: 'gpt-6.3-astra' }, api = { id: 'openai', name: '自定义 AI 服务', model: 'Qwen3.8' }
 const agy = { id: 'agy', name: 'Gemini · 账号连接', model: 'gemini-4' }, off = { id: 'claude', name: 'Claude', reason: 'off' }
 const first = () => [
-  { id: 'chat', auto: false, now: api, why: 'chosen', automatic: codex, options: [codex, api, agy] },
+  { id: 'chat', auto: false, now: api, ownModel: null, why: 'chosen', automatic: codex, options: [codex, api, agy] },
   { id: 'tasks', auto: true, now: codex, why: 'default', automatic: codex, options: [codex, api] },
   { id: 'scheduled', auto: true, now: codex, why: 'instead', missing: off, automatic: codex, options: [codex] },
   { id: 'opinion', auto: true, now: codex, why: 'first', automatic: codex, options: [codex] },
@@ -25,7 +25,7 @@ async function backend(page: Page) {
       const body = r.request().postDataJSON() as { job: string; provider: string | null; model?: string }
       state.asked.push(body)
       state.rows = state.rows.map(row => row.id !== body.job ? row : {
-        ...row, auto: body.provider === null, why: body.provider === null ? 'default' : 'chosen', missing: undefined,
+        ...row, auto: body.provider === null, why: body.provider === null ? 'default' : 'chosen', missing: undefined, ownModel: body.model ?? null,
         now: { ...(row.options.find((o: { id: string }) => o.id === body.provider) ?? codex), ...(body.model ? { model: body.model } : {}) },
       })
     }
@@ -73,11 +73,12 @@ test('谁来做:每件活写清是谁和为什么,点开就能换', async ({ pag
   await shot(page, 'chat')
   await page.getByTestId('assignment-model-KIMI').click()
   await expect(job('chat')).toContainText('自定义 AI 服务 · KIMI')
+  await expect(page.getByTestId('assignment-model-KIMI')).toHaveAttribute('aria-checked', 'true')
   expect(state.asked).toEqual([{ job: 'tasks', provider: 'openai' }, { job: 'tasks', provider: null }, { job: 'chat', provider: 'openai', model: 'KIMI' }])
 
   // 换不成:说出来,勾还在原处
   state.fail = 'unavailable'
-  await page.getByTestId('assignment-chat-codex').click()
+  await page.getByTestId('assignment-chat-agy').click()
   await expect(page.getByTestId('assignments-note')).toHaveText('没换成，再试一次。')
   await expect(page.getByTestId('assignment-chat-openai')).toHaveAttribute('aria-checked', 'true')
   expect(errors).toEqual([])

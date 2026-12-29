@@ -412,6 +412,20 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
     expect(unexpectedOutbound(d.fence.blocked())).toEqual([])
   })
 
+  it('谁来做:真接线下每件活都有人;换一个,工作台没点名时就交给它,换回自动又回来', async () => {
+    type Rows = { rows: Array<{ id: string; auto: boolean; why: string; now: { id: string } | null; options: Array<{ id: string }> }> }
+    const row = (r: Rows, id: string) => r.rows.find(x => x.id === id)!
+    const first = (await desktop<Rows>('GET', '/v1/assignments')).body
+    for (const id of ['chat', 'tasks', 'scheduled', 'opinion', 'background']) expect(row(first, id), `${id} 没人做:${JSON.stringify(row(first, id))}`).toMatchObject({ now: { id: expect.any(String) } })
+    const tasks = row(first, 'tasks'), other = tasks.options.find(o => o.id !== tasks.now!.id)!
+    const assigned = async () => (await desktop<{ defaultProvider: string | null }>('GET', '/v1/workbench')).body.defaultProvider
+    expect(await assigned()).toBe(tasks.now!.id)
+    expect(row((await desktop<Rows>('POST', '/v1/assignments', { job: 'tasks', provider: other.id })).body, 'tasks')).toMatchObject({ auto: false, why: 'chosen', now: { id: other.id } })
+    expect(await assigned()).toBe(other.id)
+    expect(row((await desktop<Rows>('POST', '/v1/assignments', { job: 'tasks', provider: null })).body, 'tasks')).toEqual(tasks)
+    expect(await assigned()).toBe(tasks.now!.id)
+  })
+
   it('account: operator signs in, joins with the relay identity and signs out', async () => {
     const sessionPath = join(d.stateDir, 'account-session.json')
     expect((await desktop('GET', '/v1/account')).body).toEqual({ state: 'signed_out' })

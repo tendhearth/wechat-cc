@@ -222,6 +222,13 @@ it('wires boot-discovered agy into the live workbench service with unattended pe
     expect(agy!.settingsLabel).toBe('Gemini · 账号连接')
     expect(agy!.capabilities.permissions).toBe('unattended')
     expect(list.unattendedAcknowledgedAt).toBe(999)
+    // 「谁来做」:没点名时交给谁,每次现问;选的那家没接上就回默认
+    bootRegistry.register('cursor', fakeProvider(), { displayName: 'Cursor', canResume: () => true })
+    expect(service.planExecutors().available).toEqual(expect.arrayContaining(['agy', 'cursor']))
+    for (const [taskProvider, expected] of [[undefined, 'agy'], ['cursor', 'cursor'], ['grok', 'agy']] as const) {
+      saveAgentConfig(stateDir, { ...loadAgentConfig(stateDir), taskProvider })
+      expect(service.planExecutors().defaultProviderId).toBe(expected)
+    }
   } finally {
     db.close()
   }

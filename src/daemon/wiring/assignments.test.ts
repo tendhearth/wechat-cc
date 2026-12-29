@@ -6,7 +6,6 @@ import { AssignmentsResponse } from '../../../packages/protocol/src/desktop-api'
 import { createProviderRegistry } from '../../app/provider-registry'
 import { delegatePeerFor } from '../../domain/capability-matrix'
 import type { Mode, ProviderId } from '../../domain/conversation'
-import { MANAGED_NATIVE_CAPABILITIES } from '../../domain/workbench/executor-capabilities'
 import { loadAgentConfig } from '../../lib/agent-config'
 import type { AgentProvider } from '../../ports/agent-provider'
 import type { AssignmentJobId } from '../../ports/assignments'
@@ -17,12 +16,12 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'assignments-')) })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 /** 像家里那台:聊天走网关,默认 Codex,Claude 停用。 */
-function setup(o: { config?: Record<string, unknown>; on?: ProviderId[]; mode?: Mode } = {}) {
+function setup(o: { config?: Record<string, unknown>; on?: ProviderId[]; mode?: Mode; spent?: ProviderId } = {}) {
   writeFileSync(join(dir, 'agent-config.json'), JSON.stringify({ provider: 'codex', openaiModel: 'Qwen3.8', disabled_providers: ['claude'], ...o.config }))
   const cfg = () => loadAgentConfig(dir)
   const registry = createProviderRegistry({ cheapEvalProvider: () => cfg().cheapEvalProvider })
   const provider = (id: string) => ({ spawn: async () => { throw new Error('unused') }, cheapEval: async () => '', callTarget: () => ({ provider: id, model: `${id}-small` }) }) as unknown as AgentProvider
-  for (const id of o.on ?? ['codex', 'openai', 'agy'] as ProviderId[]) registry.register(id, provider(id), { canResume: () => false, ...(id === 'agy' ? {} : { workbench: MANAGED_NATIVE_CAPABILITIES }) } as never)
+  for (const id of o.on ?? ['codex', 'openai', 'agy'] as ProviderId[]) registry.register(id, provider(id), { canResume: () => false })
   const disabled = new Set(cfg().disabled_providers as ProviderId[])
   const pick = (chosen?: string) => Object.fromEntries((['claude', 'codex', 'openai', 'agy'] as ProviderId[]).flatMap(p => {
     const peer = delegatePeerFor(p, { usable: id => registry.has(id), disabled, ...(chosen ? { chosen } : {}) })
@@ -31,8 +30,14 @@ function setup(o: { config?: Record<string, unknown>; on?: ProviderId[]; mode?: 
   let mode: Mode = o.mode ?? { kind: 'solo', provider: 'openai' }
   const port = makeAssignments({
     stateDir: dir,
+    // 和工作台一样:选的那家没接上回默认;接着但用不了 ⇒ 没有默认,不自动换人
+    tasks: () => {
+      const works = (['codex', 'openai'] as ProviderId[]).filter(id => registry.has(id)), chosen = cfg().taskProvider as ProviderId | undefined
+      const available = works.filter(id => id !== o.spent), want = chosen && works.includes(chosen) ? chosen : cfg().provider
+      return { available, defaultProviderId: available.find(id => id === want) ?? null }
+    },
     chat: { ownerChatId: () => 'wx', current: () => { throw new Error('unused') }, set: (_c, p, model) => { mode = { kind: 'solo', provider: p as ProviderId, ...(model ? { model } : {}) } } },
-    boot: { registry, defaultProviderId: cfg().provider as ProviderId, delegatePeers: pick(cfg().delegatePeer), pickDelegatePeers: pick, delegateChoices: (['codex', 'openai'] as ProviderId[]).filter(id => registry.has(id)),
+    boot: { registry, defaultProviderId: cfg().provider as ProviderId, delegatePeers: pick(cfg().delegatePeer), pickDelegatePeers: pick, delegateChoices: (['codex', 'claude', 'openai'] as ProviderId[]).filter(id => registry.has(id)),
       coordinator: { getMode: () => mode } as never },
   })
   const row = (id: AssignmentJobId) => port.view().find(r => r.id === id)!
@@ -66,7 +71,12 @@ describe('谁来做', () => {
     expect(row('background')).toMatchObject({ auto: false, now: { id: 'agy' }, private: { id: 'openai', model: 'openai-small' } })
 
     expect(await port.set('chat', 'openai', 'DeepSeek-V4')).toBeNull()
-    expect(row('chat').now).toMatchObject({ id: 'openai', model: 'DeepSeek-V4' })
+    expect(row('chat')).toMatchObject({ now: { id: 'openai', model: 'DeepSeek-V4' }, ownModel: 'DeepSeek-V4' })
+    // 单独选的正好等于默认的那个,也算选了;默认那家挑了模型仍是「自动」那家
+    expect(await port.set('chat', 'openai', 'Qwen3.8')).toBeNull()
+    expect(row('chat').ownModel).toBe('Qwen3.8')
+    expect(await port.set('chat', 'codex', 'gpt-x')).toBeNull()
+    expect(row('chat')).toMatchObject({ auto: true, now: { id: 'codex', model: 'gpt-x' }, ownModel: 'gpt-x' })
     expect(await port.set('chat', null, null)).toBeNull()
     expect(mode()).toEqual({ kind: 'solo', provider: 'codex' })
     expect(row('chat')).toMatchObject({ auto: true, why: 'default' })
@@ -85,6 +95,7 @@ describe('谁来做', () => {
   })
 
   it('没人能做就照实说', () => {
+    expect(setup({ spent: 'codex' }).row('tasks')).toMatchObject({ now: null, why: 'none', missing: { id: 'codex', reason: 'unavailable' }, options: [{ id: 'openai' }] })
     const { row } = setup({ config: { provider: 'openai' }, on: ['openai'] })
     expect(row('scheduled')).toMatchObject({ now: null, why: 'none', options: [] })
   })
@@ -94,6 +105,14 @@ describe('谁来做', () => {
     expect(row('opinion').now).toMatchObject({ id: 'codex' })
     expect(await port.set('opinion', 'openai', null)).toBeNull()
     expect(row('opinion')).toMatchObject({ auto: false, now: { id: 'codex' }, next: { id: 'openai' } })
+  })
+
+  it('选的那家后来成了聊天的那家:说明不问自己,选择照样能清掉;一家都问不了就说没有', async () => {
+    const { port, row } = setup({ on: ['codex', 'openai', 'claude'], config: { disabled_providers: [], delegatePeer: 'codex' }, mode: { kind: 'solo', provider: 'codex' } })
+    expect(row('opinion')).toMatchObject({ auto: false, why: 'instead', missing: { id: 'codex', reason: 'answering' } })
+    expect(await port.set('opinion', null, null)).toBeNull()
+    expect(row('opinion')).toMatchObject({ auto: true })
+    expect(setup({ on: ['claude'], config: { provider: 'claude', disabled_providers: [] }, mode: { kind: 'solo', provider: 'claude' } }).row('opinion')).toMatchObject({ now: null, why: 'none', automatic: null })
   })
 
   it('几个 AI 一起答时照实说', () => {

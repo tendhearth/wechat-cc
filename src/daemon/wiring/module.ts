@@ -146,7 +146,7 @@ export function wiredModule(f: Foundation): DaemonModule<WiredDeps> {
       const ownerChatModel = makeOwnerChatModel({ stateDir, boot, ownerChatId: makePhoneChatId({
         ownerChatId: () => ownerChatIdOf(stateDir), converseChatId: () => loadCompanionConfig(stateDir).default_chat_id ?? null,
       }) })
-      internalApi.provide({ ownerChatModel, assignments: makeAssignments({ stateDir, boot, chat: ownerChatModel }) })
+      internalApi.provide({ ownerChatModel, assignments: makeAssignments({ stateDir, boot, chat: ownerChatModel, tasks: () => workbench.planExecutors() }) })
       internalApi.provide({ petTurn: wired.petTurn })
       internalApi.provide({ settingsLink: wired.settingsPanelLink })
       internalApi.provide({

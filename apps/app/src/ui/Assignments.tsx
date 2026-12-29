@@ -3,7 +3,7 @@ import { Pressable, View } from 'react-native'
 import type { AssignmentRowT } from '@wechat-cc/protocol/desktop-api'
 import { t } from '../i18n'
 import { useLang } from '../i18n/useLang'
-import { assignmentWords, pickedId, whoLine, whyLines } from '../view/assignments'
+import { assignmentWords, choices, pickedId, whoLine, whyLines } from '../view/assignments'
 import { Icon } from './Icon'
 import type { Surface } from './MemoryFacts'
 import { componentAppearance, space } from './tokens'
@@ -86,8 +86,7 @@ export function Assignments({ source, surface = 'phone', seq = 0 }: { source: As
       {rows.map((r, i) => {
         const words = assignmentWords(r.id, lang), shown = open === r.id, picked = pickedId(r)
         const list = r.id === 'chat' && models?.provider === r.now?.id ? models!.list : []
-        // 这条对话单独选的模型;没单独选 ⇒ 跟这家默认的
-        const base = r.options.find(o => o.id === r.now?.id)?.model ?? null, own = r.now && r.now.model !== base ? r.now.model : null
+        const base = r.options.find(o => o.id === r.now?.id)?.model ?? null, own = r.ownModel ?? null
         return (
           <View key={r.id} testID={`assignment-${r.id}`} style={{ borderTopWidth: i ? 1 : 0, borderTopColor: c.hair }}>
             <Pressable testID={`assignment-${r.id}-open`} accessibilityRole="button" accessibilityState={{ expanded: shown }} aria-expanded={shown} onPress={() => { setNote(null); setOpen(shown ? null : r.id) }}
@@ -103,7 +102,7 @@ export function Assignments({ source, surface = 'phone', seq = 0 }: { source: As
               <View accessibilityRole="radiogroup" accessibilityLabel={words.title} style={{ paddingBottom: space.m }}>
                 <Txt role="caption" tone="inkSoft" style={{ paddingBottom: space.s }}>{words.hint}</Txt>
                 {option(`assignment-${r.id}-auto`, zh ? '自动' : 'Automatic', r.automatic && (zh ? `现在会选 ${whoLine(r.automatic)}` : `Right now: ${whoLine(r.automatic)}`), picked === null, () => void pick(r.id, null))}
-                {r.options.map(o => option(`assignment-${r.id}-${o.id}`, o.name, o.model, picked === o.id, () => void pick(r.id, o.id)))}
+                {choices(r).map(o => option(`assignment-${r.id}-${o.id}`, o.name, o.model, picked === o.id, () => void pick(r.id, o.id)))}
                 {note ? <Txt testID="assignments-note" role="caption" tone="bad" accessibilityLiveRegion="polite">{note}</Txt> : null}
               </View>
             ) : null}

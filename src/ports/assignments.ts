@@ -12,8 +12,10 @@ export interface AssignmentRow {
   now: AssignmentWho | null
   /** chosen 主人选的;default 默认的那家;first 自动挑的第一家;instead 本来该是 missing 那家;multi 这条对话是几个 AI 一起答。 */
   why: 'chosen' | 'default' | 'first' | 'instead' | 'multi' | 'none'
-  /** 本来该由它做却做不了的那家:off = 主人停用了,missing = 没接上。 */
-  missing?: { id: string; name: string; reason: 'off' | 'missing' }
+  /** 本来该由它做却做不了的那家:off = 主人停用了,missing = 没接上,unavailable = 接着但现在用不了(额度用完等),answering = 它正在聊天,不问自己。 */
+  missing?: { id: string; name: string; reason: 'off' | 'missing' | 'unavailable' | 'answering' }
+  /** 只有聊天有:这条对话单独选的模型;null = 跟那家默认的。 */
+  ownModel?: string | null
   /** 后台整理里,私密材料只走这家。 */
   private?: AssignmentWho
   /** 改了、还没生效:CC 空下来重启之后由它来。null = 之后没人可问。 */
