@@ -71,6 +71,8 @@ export interface AgentActivity {
   output?: string
   parentId?: string
   agentIds?: string[]
+  /** 小助手用的模型(执行者报的);只有 type='agent' 的小助手本身有。 */
+  model?: string
 }
 
 export type AgentEvent =

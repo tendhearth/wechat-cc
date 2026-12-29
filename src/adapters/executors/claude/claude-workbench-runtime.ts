@@ -7,12 +7,15 @@ import { ClaudeWorkbenchEvents } from './claude-workbench-events'
 import { ownClaudeWorkbenchProcess } from './claude-workbench-process'
 import { isAuthFail } from '../../../domain/auth-fail'
 import { errorWithProviderCode } from '../../../lib/provider-error-code'
+import { redactSecrets } from '../../../domain/cli-transcript'
 import { claudeApiFailure, claudeAssistantFailure, claudeResultFailure, nativeTimelineId as id, parseToolUseToEvent, toolActivityStart, userContent, type ActivityEvent } from './claude-sdk-messages'
 
 type Value = Record<string, any>
 const object = (value: unknown): value is Value => !!value && typeof value === 'object' && !Array.isArray(value)
 const MAX_CHILD_OUTPUT = 40_000
 const CLOSE_TIMEOUT = 2_500
+/** 派活时写的那几个字,拿来当小助手的名字。派活的原文(prompt)和结果摘要(summary)不进记录。 */
+const jobOf = (value: unknown): string | undefined => typeof value === 'string' ? redactSecrets(value).replace(/\s+/g, ' ').trim().slice(0, 200) || undefined : undefined
 
 
 interface Task {
@@ -170,6 +173,9 @@ export function createClaudeWorkbenchSession(baseOptions: Options, context: Spaw
         const key = id(message.task_id)
         if (!key) { retained = true; return }
         const entry = task(key, id(message.tool_use_id), typeof message.task_type === 'string' ? message.task_type : undefined)
+        // progress 的 description 会变成当前动作,只认开头那次
+        const job = message.subtype === 'task_started' && entry.activity.type === 'agent' ? jobOf(message.description) : undefined
+        if (job && job !== entry.activity.label) { entry.activity.label = job; pushTask(entry) }
         const background = typeof message.is_backgrounded === 'boolean' ? message.is_backgrounded : entry.background !== false
         entry.background = background
         if (background) retained = true
@@ -219,6 +225,8 @@ export function createClaudeWorkbenchSession(baseOptions: Options, context: Spaw
       if (failure?.kind === 'api_error') { pendingApiError = { sdkError: failure.sdkError, text: combined }; return }
       const owner = parent ? taskByTool.get(parent) ?? task(`tool:${parent}`, parent) : undefined
       if (owner && owner.background !== false) { retained = true; if (!owner.terminal) live.add(owner.key) }
+      const model = id(message.message?.model)
+      if (owner && model && model !== '<synthetic>' && model !== owner.activity.model) { owner.activity.model = model; pushTask(owner) }
       for (const [index, block] of blocks.entries()) {
         if (!object(block)) continue
         if (block.type === 'text' && typeof block.text === 'string' && block.text) {

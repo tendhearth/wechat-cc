@@ -1022,6 +1022,7 @@ const WorkbenchTaskEvent = z.object({
     id: z.string(), type: z.enum(['search', 'command', 'read', 'edit', 'tool', 'agent']),
     status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted']), label: z.string(),
     detail: z.string().optional(), output: z.string().optional(), parentId: z.string().optional(), agentIds: z.array(z.string()).optional(),
+    model: z.string().optional(),
   }).optional(),
   attachments: z.array(Attachment).optional(),
   errorCode: z.literal('execution_model_unsupported').optional(),

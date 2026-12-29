@@ -1229,7 +1229,7 @@ describe('Codex retained workbench runtime', () => {
     return { ...started, api, events, done, ended: () => ended }
   }
   function launch(child: FakeProcess, mode = 'v1', id = 'child-1', parent = 'thread-1', turn = 'turn-1') {
-    nativeThreads[id] = { id, source: { subAgent: { thread_spawn: { parent_thread_id: parent } } }, cwd: '/project', turns: [] }
+    nativeThreads[id] = { id, source: { subAgent: { thread_spawn: { parent_thread_id: parent, agent_path: `/root/review_${id}` } } }, cwd: '/project', turns: [] }
     child.notify('item/started', { threadId: parent, turnId: turn, item: mode === 'v1'
       ? { type: 'collabAgentToolCall', id: `spawn-${id}`, tool: 'spawnAgent', status: 'inProgress', senderThreadId: parent, receiverThreadIds: [id] }
       : { type: 'subAgentActivity', id: `spawn-${id}`, kind: 'started', agentThreadId: id, agentPath: '/root/child' } })
@@ -1326,6 +1326,7 @@ describe('Codex retained workbench runtime', () => {
     run.child.notify('item/started', { threadId: 'child-1', turnId: 'child-turn-1', item: { type: 'commandExecution', id: 'child-command', command: 'work', status: 'inProgress', processId: null } })
     childEnd(run.child)
     await expect.poll(() => run.events.some(e => e.kind === 'tool_call' && e.activity?.id === 'codex-child:child-1:child-turn-1' && e.activity.status === 'completed')).toBe(true)
+    expect(run.events.findLast(e => e.kind === 'tool_call' && e.activity?.id === 'codex-child:child-1:child-turn-1')).toMatchObject({ activity: { label: 'review child-1' } })
     expect(run.api.snapshot()).toMatchObject({ foreground: 'idle', backgroundCount: 0 })
     await run.session.close(); await run.done
   })

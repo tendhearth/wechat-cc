@@ -21,6 +21,7 @@ import { executionModel, nativeModelId, readCodexModelCatalog } from '../../../d
 
 import { codexErrorEvent, codexRpcError } from './codex-execution-error'
 import { CodexChildOccurrence } from './codex-runtime'
+import { redactSecrets } from '../../../domain/cli-transcript'
 import { codexAppServerErrorCode, codexErrorCode, codexTimeoutsFromEnv, type CodexTimeouts } from './codex-errors'
 import { isAuthFail } from '../../../domain/auth-fail'
 import { APP_VERSION } from '../../../lib/app-version'
@@ -321,7 +322,7 @@ export async function spawnCodexAppServerSession(options: Options, project: Agen
       let retained = false, runtimeStarted = false, runtimeEnded = false, stopped = false
       let writerRevision = 0, backgroundObserved = false
       const pendingStarts = new Set<Turn>()
-      const rootTurns = new Map<string, Turn>(), descendants = new Map<string, string>()
+      const rootTurns = new Map<string, Turn>(), descendants = new Map<string, string>(), childJobs = new Map<string, string>()
       const childTurns = new Map<string, Turn>(), occurrences = new Map<string, Turn>()
       const candidates = new Map<string, Message[]>(), unknownBackground = new Set<string>()
       const current = (turn: Turn) => !stopped && !closing && !turn.cancelled && (turn.occurrence ? childTurns.get(turn.threadId) === turn && turn.occurrence.running : active === turn)
@@ -800,6 +801,9 @@ export async function spawnCodexAppServerSession(options: Options, project: Agen
         const id = metadata.id, parent = metadata.source?.subAgent?.thread_spawn?.parent_thread_id
         if (!codexItemId(id) || id === threadId || !codexItemId(parent) || (parent !== threadId && !descendants.has(parent)) || metadata.cwd !== project.path) return false
         if (!descendants.has(id) && !runtimeCapacity()) return false
+        // agent_path 的最后一段就是派活时起的名字(/root/review_auth)
+        const path = metadata.source.subAgent.thread_spawn.agent_path, job = typeof path === 'string' ? redactSecrets(path.split('/').at(-1)!).replaceAll('_', ' ').trim().slice(0, 200) : ''
+        if (job) childJobs.set(id, job)
         descendants.set(id, parent); retained = true; unknownBackground.delete(`child:${id}`)
         const waiting = candidates.get(id); candidates.delete(id)
         for (const message of waiting ?? []) route(message)
@@ -889,7 +893,7 @@ export async function spawnCodexAppServerSession(options: Options, project: Agen
               if (previous?.occurrence?.running) { fatal('codex_overlapping_child_turn'); return }
               if (!runtimeCapacity()) return
               const owned = makeTurn(params.threadId, params.turn.id)
-              owned.occurrence = new CodexChildOccurrence(params.threadId, params.turn.id, descendants.get(params.threadId)!)
+              owned.occurrence = new CodexChildOccurrence(params.threadId, params.turn.id, descendants.get(params.threadId)!, childJobs.get(params.threadId))
               writerRevision++; childTurns.set(params.threadId, owned); occurrences.set(key, owned)
               owned.events.push(owned.occurrence.event()); return
             }
