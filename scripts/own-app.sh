@@ -19,7 +19,7 @@ remote_build() {
 set -euo pipefail
 sha="$1"; lab="$HOME/ci/cc-ui-lab"; tools="$lab/cc-pet-feel-20261101"; w="$lab/own-app"
 cd "$w"; rm -rf src; mkdir -p src out home; find out -name "*.zip" -mtime +1 -delete
-tar -xzmf "in-$sha.tgz" -C src; rm "in-$sha.tgz"
+git --git-dir=repo.git archive "$sha" | tar -xmf - -C src
 run() { env -i HOME="$w/home" TMPDIR="${TMPDIR:-/tmp}" CI=true PATH="$tools/toolchain/bin:$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
   BUN_INSTALL_CACHE_DIR="$w/bun-cache" CARGO_HOME="$w/cargo" CARGO_TARGET_DIR="$w/target" CARGO_BUILD_JOBS=2 \
   WECHAT_CC_ATELIER_SD_CLI="$tools/public-inputs/sd-cli" WECHAT_CC_VERIFIED_BUILD_SOURCE="$sha" nice -n 15 "$@"; }
@@ -41,12 +41,17 @@ build() {
   out="$(mktemp -d "${TMPDIR:-/tmp}/own-app-${short}.XXXXXX")"
   local w="ci/cc-ui-lab/own-app"
   echo "在 ${host} 上编 ${short} …"
-  # 编的就是这个提交,工作树里没提交的改动不带
-  git archive --format=tar.gz "${sha}" | ssh "${host}" "mkdir -p ${w} && cat > ${w}/in-${sha}.tgz"
+  # 编的就是这个提交,工作树里没提交的改动不带。测试机上留一份 git 仓库,每次只送它没有的那点:
+  # 整份源码 189 MB(大半是几乎不变的美术素材),2026-12-28 慢网里传了 42 分钟。
+  # 连接断了要自己报错,不能干等;次数放宽是因为慢网里心跳会排在数据后面。
+  local alive=(-o ServerAliveInterval=15 -o ServerAliveCountMax=8)
+  ssh "${alive[@]}" "${host}" "mkdir -p ${w} && { [ -d ${w}/repo.git ] || git init -q --bare ${w}/repo.git; }"
+  # 不是发布:提交早就在 dev 上,推送前那个「验过没有」的钩子管的是 GitHub 那条
+  GIT_SSH_COMMAND="ssh ${alive[*]}" git -c core.hooksPath=/dev/null push -q "${host}:${w}/repo.git" "+${sha}:refs/heads/build"
   # 同时只编一份自己的 app;锁随进程走,断了自己放开
-  remote_build | ssh "${host}" "cat > ${w}/build-${sha}.sh && /usr/bin/lockf -t 1800 ${w}/lock /bin/bash ${w}/build-${sha}.sh ${sha}; r=\$?; rm -f ${w}/build-${sha}.sh; exit \$r" > "${out}/build.log" 2>&1 \
+  remote_build | ssh "${alive[@]}" "${host}" "cat > ${w}/build-${sha}.sh && /usr/bin/lockf -t 1800 ${w}/lock /bin/bash ${w}/build-${sha}.sh ${sha}; r=\$?; rm -f ${w}/build-${sha}.sh; exit \$r" > "${out}/build.log" 2>&1 \
     || { tail -15 "${out}/build.log" >&2; die "没编出来(${out}/build.log)"; }
-  scp -q "${host}:${w}/out/${sha}.zip" "${out}/unsigned.zip"
+  scp -q "${alive[@]}" "${host}:${w}/out/${sha}.zip" "${out}/unsigned.zip"
   mkdir "${out}/app"; ditto -x -k "${out}/unsigned.zip" "${out}/app"; rm "${out}/unsigned.zip"
   local app="${out}/app/${APP_NAME}" file ent="${REPO}/apps/desktop/src-tauri/entitlements.plist"
   # 和 tauri 打包时同一个签法:先里面的每一个,再整个包;动态库不带 entitlements
