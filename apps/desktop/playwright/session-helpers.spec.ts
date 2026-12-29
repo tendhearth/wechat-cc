@@ -44,7 +44,7 @@ test('会话派出去的小助手:一行总说,点开看各自在做什么和做
 
   await page.goto(shimUrl)
   await placeRow(page, name).locator('.place-row').click()
-  const pane = page.locator('#thing-thread'), strip = pane.locator('.thing-helpers')
+  const pane = page.locator('#thing-thread')
   await pane.locator('[data-thread-session="terminal:busy"]').click()
   const toggle = page.getByTestId('helpers-toggle')
   await expect(toggle).toContainText('3 个小助手 · 1 个在做')
@@ -60,8 +60,11 @@ test('会话派出去的小助手:一行总说,点开看各自在做什么和做
   await page.getByTestId('helper-back').click()
   await expect(page.getByTestId('helper-a1')).toBeVisible()
 
+  // 看过的会话页还留在 DOM 里(藏着),只看得见的那一页算数
+  const asked = page.waitForResponse(r => r.url().includes('/v1/cli/helpers?session_id=alone'))
   await pane.locator('[data-thread-session="terminal:alone"]').click()
-  await expect(pane.locator('textarea')).toBeVisible()
-  await expect(strip).toBeHidden()
+  await asked
+  await expect(pane.locator('textarea:visible')).toHaveCount(1)
+  await expect(pane.locator('.thing-helpers:visible')).toHaveCount(0)
   expect(errors).toEqual([])
 })
