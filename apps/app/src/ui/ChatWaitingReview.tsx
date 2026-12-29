@@ -8,7 +8,8 @@ import Chat from './ConversationScreen'
 export function ChatWaitingReview() {
   const lang = useLang()
   const backend = useMemo(() => {
-    const slow = ((fn: () => void, ms: number) => setTimeout(fn, ms === DEMO_CHAT_REPLY_MS ? 30_000 : ms)) as typeof setTimeout
+    // 测试机忙的时候点一下要五六秒:走到第二次发出去用了 30 多秒,所以留足一分钟
+    const slow = ((fn: () => void, ms: number) => setTimeout(fn, ms === DEMO_CHAT_REPLY_MS ? 60_000 : ms)) as typeof setTimeout
     const demo = makeDemoBackend({ lang, setTimeout: slow })
     void demo.chatSay('Weekend plans?', 'demo-first')
     return demo

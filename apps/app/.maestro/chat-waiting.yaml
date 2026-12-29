@@ -48,7 +48,7 @@ appId: com.tendhearth.app
 - extendedWaitUntil:
     notVisible:
       id: chat-take-back
-    timeout: 45000
+    timeout: 90000
 - assertVisible:
     id: chat-thinking
 - takeScreenshot: chat-waiting-sent
