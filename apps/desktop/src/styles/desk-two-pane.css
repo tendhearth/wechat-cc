@@ -875,6 +875,8 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 [data-desk-wide] .thing-waiting .place-ask { align-items: center; }
 [data-desk-wide] .thing-waiting-note { color: var(--th-ink-soft); font-size: var(--th-size-meta); line-height: var(--th-lh-meta); }
 [data-desk-wide] .thing-waiting-note[hidden] { display: none; }
+[data-desk-wide] .thing-helpers { flex: none; box-sizing: border-box; width: var(--desk-thread-width); margin: 0 auto; }
+[data-desk-wide] .thing-helpers[hidden] { display: none; }
 [data-desk-wide] .thing-compose-status {
   box-sizing: border-box;
   width: var(--desk-thread-width);

@@ -10,7 +10,9 @@ import { LangOverrideCtx } from '../i18n/useLang'
 import { BackendCtx, type BackendContext } from '../state/backend-context'
 import { makeStore } from '../state/store'
 import type { MemoryPortraitViewT } from '@wechat-cc/protocol/desktop-api'
+import type { CliHelperT } from '@wechat-cc/protocol/desktop-api'
 import { Assignments, type AssignmentsSource } from '../ui/Assignments'
+import { Helpers, type HelpersOpen } from '../ui/Helpers'
 import { MemoryPage, type OpenTopic } from './MemoryPage'
 import { ThreadBoundary, ThreadPage } from './ThreadPage'
 import type { DesktopThreadSource, ThreadRow } from './thread-types'
@@ -85,6 +87,15 @@ export function mountMemory(el: HTMLElement, source: DesktopMemorySource, lang: 
   let seq = 0
   quietDocument()
   return { refresh: () => store.revalidateAll(), openTopic: id => root.render(page({ id, seq: ++seq })), unmount: () => { root.unmount(); box.remove() } }
+}
+
+/** 终端会话派出去的小助手。update:每次轮询把最新那份给它。 */
+export function mountHelpers(el: HTMLElement, open: HelpersOpen, lang: Lang = 'zh-Hans'): { update(rows: readonly CliHelperT[]): void; unmount(): void } {
+  const { box } = boxIn(el, 'width:100%')
+  const page = (rows: readonly CliHelperT[]) => <LangOverrideCtx.Provider value={lang}><Helpers rows={rows} open={open} surface="desktop" /></LangOverrideCtx.Provider>
+  const root = render(page([]), box)
+  quietDocument()
+  return { update: rows => root.render(page(rows)), unmount: () => { root.unmount(); box.remove() } }
 }
 
 /** 设置里的「谁来做」。refresh:又打开这一格时重读。 */

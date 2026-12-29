@@ -37,6 +37,21 @@ export function terminalOwnerHandlers(deps: TerminalPhoneRoutesDeps): Record<str
       if(typeof b?.session_id!=='string'||!SESSION_ID_RE.test(b.session_id)||typeof b.run_id!=='string'||b.run_id.length>128||b.confirmed!==true)return json({ok:false,error:'invalid'},400)
       return deps.cliActions?.stop?.(b.session_id,b.run_id)?json({ok:true}):json({ok:false,error:'input_stale'},409)
     }),
+    // 这条会话派出去的小助手(2026-12-28):一行一个;helper=<id> 时另给它做的每一步。只读。
+    'GET /v1/cli/helpers': ownsMethod(async (url: URL, req: Request) => {
+      if (req.method !== 'GET') return json({ ok: false, error: 'method_not_allowed' }, 405)
+      const q = url.searchParams, id = q.get('session_id'), helper = q.get('helper')
+      if (!id || !SESSION_ID_RE.test(id) || (helper !== null && !/^[A-Za-z0-9_-]{1,120}$/.test(helper)) || ['session_id', 'helper'].some(key => q.getAll(key).length > 1)) return json({ ok: false, error: 'invalid' }, 400)
+      if (!deps.cliActions?.helpers) return json({ ok: false, error: 'cli_actions_not_wired' }, 503)
+      try {
+        const r = deps.cliActions.helpers(id, helper ?? undefined)
+        if (!r.ok) return json(r, r.error === 'not_found' ? 404 : 409)
+        // 同「看着它跑」:一帧放不下就把每段文字减半,不删步
+        const cut = (t: string, max: number) => (t.length > max ? t.slice(0, max - 1) + '…' : t)
+        return fitted(max => ({ ok: true, helpers: r.helpers, ...(r.items ? { items: r.items.map(({ full, codexInstructions: _i, codexUserAuthored: _a, ...item }) => ({
+          ...item, text: cut(item.text, max), ...(item.detail ? { detail: cut(item.detail, max) } : {}), ...(full && !item.notice ? { full: cut(full, max) } : {}) })) } : {}) }), ACTIVITY_FULL_MAX)
+      } catch { return json({ ok: false, error: 'unavailable' }, 503) }
+    }),
     // 看着它跑(2026-10-17):一条终端会话最近几步。手机展开那一行时每几秒拉一次;只读,和「看 码」同一份记录。
     'GET /v1/cli/activity': ownsMethod(async (url: URL, req: Request, ctx?: { operator: boolean }) => {
       if (req.method !== 'GET') return json({ ok: false, error: 'method_not_allowed' }, 405)
