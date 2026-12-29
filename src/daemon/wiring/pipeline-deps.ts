@@ -668,6 +668,7 @@ export function buildPipelineDeps(opts: PipelineDepsOpts, late: PipelineDepsLate
     coordinator: boot.coordinator,
     registry: boot.registry,
     defaultProviderId: boot.defaultProviderId,
+    delegatePeers: boot.delegatePeers,
     agentConfig: boot.agentConfig,
     sendMessage: send,
     setUserName: (cid, name) => ilink.setUserName(cid, name),

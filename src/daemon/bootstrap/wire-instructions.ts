@@ -15,7 +15,7 @@ import type { PluginsSlice } from './wire-plugins'
 export function wireInstructions(
   deps: Pick<BootstrapDeps, 'ilink' | 'personaFor' | 'stickerTagsFor' | 'careLevelFor' | 'newRelationshipFor' | 'companionOfferFor' | 'coreMemoryFor' | 'curatedMemoryFor' | 'ownerMemoryFor' | 'todayDraftFor' | 'knowledgeMemoryFor' | 'bubbleRepliesFor'>,
   parts: {
-    plugins: Pick<PluginsSlice, 'delegateStdioByProvider' | 'knowledgePluginNames'>
+    plugins: Pick<PluginsSlice, 'delegateStdioByProvider' | 'delegatePeers' | 'knowledgePluginNames'>
     defaultProviderId: ProviderId
     knowledge: Bootstrap['knowledge']
     /** 社交此刻接上了没有(social 模块在后面;每次 build 时现问,关着 / 没起 ⇒ false)。 */
@@ -26,7 +26,7 @@ export function wireInstructions(
   // SessionManager calls this once per spawn (like mcpEnv) and forwards the
   // result via SpawnContext; each provider injects it through its own
   // transport. peerProviderId + delegateAvailable derive from the provider's
-  // ProviderCapabilities.defaultPeer + whether its delegate spec was actually
+  // delegatePeers(这台此刻能问的那家)+ whether its delegate spec was actually
   // wired (no per-provider ternary — adding a provider needs no edit here).
   // daemonOpsAvailable mirrors the admin predicate the wechat MCP server gates
   // its daemon-control tools on, so the self-heal section appears iff those
@@ -86,7 +86,7 @@ export function wireInstructions(
       // 传进来;claude 的解析见下面 currentModelFor 的 claude 分支)。
       model,
       // Unused when delegateAvailable is false; fall back to the daemon default.
-      peerProviderId: capabilitiesFor(providerId).defaultPeer ?? parts.defaultProviderId,
+      peerProviderId: parts.plugins.delegatePeers[providerId] ?? parts.defaultProviderId,
       companionEnabled: deps.ilink.companion.status().enabled,
       delegateAvailable: !!parts.plugins.delegateStdioByProvider[providerId] && (actualMcp?.delegate ?? true),
       // 同 socialAvailable:agy 的 wechat MCP 钉死 trusted,diagnostic_* / today_digest / calendar_agenda 都没注册 ——

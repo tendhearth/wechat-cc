@@ -20,7 +20,7 @@ import type { TaskWaitingFor } from '../wechat-types'
 import type { WorkbenchPhase, WorkbenchTaskView } from './types'
 import type { ScriptsView } from './scripts'
 import type { Active } from './state'
-import type { ServiceCtx } from './ctx'
+import { providerWhenUnnamed, type ServiceCtx } from './ctx'
 import type { MatterOrigin } from '../../../ports/matters'
 import type { PendingWorkbenchPermission, PendingUserInput } from '../../../ports/workbench'
 import type { QuotaHandoffView } from './types'
@@ -170,7 +170,7 @@ export function makeViewDomain(ctx:ServiceCtx, domains:ViewDomains) {
     // 主人在桌面「添加项目」加的那些也算(2026-10-07):以前只有配置里登记的 + 有过任务的才进交办选项,
     // 新加的项目在第一件事之前选不到 —— 「在独立工作区里做」只对项目有效,于是也开不了。
     const added=store.projects().map(project=>({path:project.path,providerId:project.providerId,name:project.name}))
-    return makeProjectCatalog({ownerChatId,registered:ctx.deps.registeredProjects?.()??[],known:[...store.ownedProjects(ownerChatId,providers),...added],providers,defaultProvider:ctx.deps.defaultProvider,includeLookupName:forPlan})
+    return makeProjectCatalog({ownerChatId,registered:ctx.deps.registeredProjects?.()??[],known:[...store.ownedProjects(ownerChatId,providers),...added],providers,defaultProvider:providerWhenUnnamed(ctx),includeLookupName:forPlan})
   }
   function validateProject(input:{path:string;name?:string;providerId:string},expectedPath?:string) {
     const path=validateProjectRegistration(input,()=>provider(input.providerId))
@@ -203,7 +203,7 @@ export function makeViewDomain(ctx:ServiceCtx, domains:ViewDomains) {
     const projectProviders=Object.fromEntries(projects.map(project=>[project.path,store.projectProvider(project.path)??project.providerId]))
     const agents=agentsOf(result.tasks.map(task=>task.id)),historyProviders=Object.keys(ctx.deps.nativeHistory??{})
     const agentNames=agentNamesOf([...providers.map(p=>p.id),...historyProviders,...result.tasks.flatMap(task=>[task.providerId,...(agents.agents.get(task.id)??[])])])
-    return {projects,tasks:result.tasks.map(task => withAgents(taskView(task,true),agents)),page:result.page,projectProviders,providers,historyProviders,agentNames,defaultProvider:providers.find(p=>p.id===ctx.deps.defaultProvider)?.id ?? providers[0]?.id ?? null,canWechat:!!ctx.deps.ownerChatId(),unattendedAcknowledgedAt:ctx.deps.unattendedAck?.get()??null}
+    return {projects,tasks:result.tasks.map(task => withAgents(taskView(task,true),agents)),page:result.page,projectProviders,providers,historyProviders,agentNames,defaultProvider:providers.find(p=>p.id===providerWhenUnnamed(ctx))?.id ?? providers[0]?.id ?? null,canWechat:!!ctx.deps.ownerChatId(),unattendedAcknowledgedAt:ctx.deps.unattendedAck?.get()??null}
   }
   // 连接页只读事项和成果，避免 list/detail 间接刷新执行者额度。
   const connectionsRead = {

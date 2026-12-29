@@ -127,6 +127,25 @@ describe('cheap_eval_provider', () => {
   })
 })
 
+describe('「谁来做」的三样', () => {
+  it('存选的那家,auto 删掉;定时和问谁只收做得了的几家', async () => {
+    const { mkdtempSync, rmSync, readFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'cfg-who-'))
+    const saved = () => JSON.parse(readFileSync(join(dir, 'agent-config.json'), 'utf8'))
+    try {
+      for (const [key, field, no] of [['task_provider', 'taskProvider', 'bogus'], ['job_provider', 'jobProvider', 'openai'], ['delegate_peer', 'delegatePeer', 'agy']] as const) {
+        expect((await writeConfigKey(dir, key, 'codex')).ok).toBe(true)
+        expect(saved()[field]).toBe('codex')
+        expect((await writeConfigKey(dir, key, no)).ok).toBe(false)
+        expect((await writeConfigKey(dir, key, 'auto')).ok).toBe(true)
+        expect(saved()).not.toHaveProperty(field)
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
 describe('trusted_providers (list-shaped string key)', () => {
   it('comma list → string[]; all/empty clears; none → []; unknown ids rejected; reads back as a comma string', async () => {
     const { mkdtempSync, rmSync, readFileSync } = await import('node:fs')

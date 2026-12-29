@@ -1,7 +1,7 @@
 #!/bin/bash
 # 主人自己电脑上的桌面 app:测试机编译,这台签名,这台安装。不经 GitHub(那条留给公开发版)。
 #   scripts/own-app.sh build           在 dev 的提交上跑;打好、签好,打印 app 在哪。什么都不装。
-#   scripts/own-app.sh install <app>         备份 → 换包 → 重启后台 → 查健康;起不来自动换回。要主人点头才跑。
+#   scripts/own-app.sh install <app>         备份 → 换包 → 重启后台 → 查健康;起不来自动换回。不用每次问主人(2026-12-28 同意),装完告诉主人。
 # 为什么:2026-12-27 一次 GitHub 桌面构建从触发到拿到包 15 小时,真正在编的只有 9 分钟,其余在等批准、等空闲的 Mac。
 # 说明:docs/maintainer/deploy.md「主人自己电脑上的桌面 app」。
 set -euo pipefail

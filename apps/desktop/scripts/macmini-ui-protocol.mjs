@@ -23,14 +23,18 @@ const MINIS = Object.freeze({
     bun: '/Users/xgz/ci/cc-ui-lab/base-20261212/toolchain/bin/bun',
     cargo: '/Users/xgz/ci/cc-ui-lab/rust/toolchains/stable-aarch64-apple-darwin/bin/cargo',
     rustc: '/Users/xgz/ci/cc-ui-lab/rust/toolchains/stable-aarch64-apple-darwin/bin/rustc',
-    bunCache: '/Users/xgz/ci/cc-ui-lab/bun-cache', windows: false },
+    bunCache: '/Users/xgz/ci/cc-ui-lab/bun-cache', windows: false, simulators: true },
   homebot: { computerName: 'Homebot’s Mac mini', homeDir: '/Users/homebot', labHome: '/Users/homebot/ci/cc-ui-lab',
     root: '/Users/homebot/ci/cc-ui-lab/cc-pet-feel-20261101', host: 'homebot-mac-mini', sharedLock: '/Users/homebot/ci/lock',
     bun: '/Users/homebot/ci/cc-ui-lab/cc-pet-feel-20261101/toolchain/bin/bun',
     cargo: '/Users/homebot/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo',
     rustc: '/Users/homebot/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc',
-    bunCache: '/Users/homebot/ci/cc-ui-lab/bun-cache', windows: true },
+    bunCache: '/Users/homebot/ci/cc-ui-lab/bun-cache', windows: true, simulators: false },
 })
+
+// simulators:能不能跑 iOS 模拟器。homebot 的 lab 在外置盘上,macOS 不让模拟器服务写外置盘
+// (2026-12-28 实测:App 编得出来,simctl create 报 Operation not permitted)。准备和构建只为它服务,一起拒,免得白排几小时队。
+const SIMULATOR_COMMANDS = new Set(['app-prepare', 'app-build', 'app-maestro'])
 
 // 没点名机器时去哪台:不开窗口的去默认测试机,开窗口的去没人用的那台。
 export const defaultTarget = command => opensWindow(command) ? 'homebot' : 'xgz'
@@ -39,6 +43,9 @@ export const defaultTarget = command => opensWindow(command) ? 'homebot' : 'xgz'
 export function assertLaneAllowed(mini, command) {
   if (opensWindow(command) && !mini.windows) {
     throw Error(`WINDOW_BLOCKED: ${command} opens a real window; ${mini.computerName} is in daily use and runs headless lanes only. Use homebot for this lane.`)
+  }
+  if (SIMULATOR_COMMANDS.has(command) && !mini.simulators) {
+    throw Error(`SIMULATOR_BLOCKED: ${command} needs the iOS simulator; macOS refuses it on ${mini.computerName}, whose lab is on an external volume. Use xgz for this lane.`)
   }
 }
 

@@ -77,6 +77,8 @@ export interface SelfRestartDeps {
    * 抛异常时外层 catch 兜底 ⇒ 不重启(失败方向安全)。
    */
   busy: () => boolean
+  /** 主人改了一样只在开机时读的设置(现在是「要问别的 AI 时问谁」):和换了代码一样,等空下来重启一次。 */
+  settingsChanged?: () => boolean
   /** 最近一次 wechat poll 成功距今 ms;null = 从未成功/取不到 ⇒ 不重启。 */
   lastPollSuccessAgoMs: (nowMs: number) => number | null
 }
@@ -128,6 +130,13 @@ export function makeSelfRestartCheck(deps: SelfRestartDeps): () => Promise<void>
       const fresh = ago !== null && ago <= POLL_FRESH_MS
       const idle = !hasRestartWork(deps) && deps.quietFor(nowMs) >= IDLE_QUIET_MS && fresh
       if (!idle) return
+
+      if (deps.settingsChanged?.()) {
+        requested = true
+        deps.log('SELF_RESTART', 'a boot-time setting changed; idle, restarting to apply it')
+        deps.requestRestart()
+        return
+      }
 
       if (deps.loadedHead === null) {
         // 打包版:没有 git HEAD 可比,看的是盘上的可执行文件还是不是启动时那一个。

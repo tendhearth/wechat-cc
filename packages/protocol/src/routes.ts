@@ -724,12 +724,16 @@ const ROUTE_TABLE = {
   // 桌面聊天框的模型菜单也走这两条(2026-12-25):当手的电脑整条转给家里,主脑自己的桌面就地回。
   'GET /v1/matter/owner-chat/model': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/matter/owner-chat/model': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  // 「谁来做」(2026-12-28):每件活由哪个 AI 做,读和改。当手的电脑整条转给家里。
+  'GET /v1/assignments': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'POST /v1/assignments': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   // 手机上拍板终端会话等批准的那一项(同微信「y/n 码」)、接着说一句(同微信「@码」)(2026-10-14)。P3d-3 起不撞名:
   // `/v1/cli/permission` 是钩子登记 / 等答案(CLI 子进程),`/v1/cli/say` 是 CC 的 terminal_say(按码、回票再等)。
   'POST /v1/cli/decide': { module: 'terminal', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/cli/session-stop': { module: 'terminal', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/cli/session-say': { module: 'terminal', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   // 看着它跑(2026-10-17):一条终端会话最近几步(跑了什么、改了哪、说了什么),只读
+  'GET /v1/cli/helpers': { module: 'terminal', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'GET /v1/cli/activity': { module: 'terminal', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   // 在手机上接着做电脑上的会话(spec 2026-10-01-tendhearth-continue-sessions,mobile-workbench.ts):预览 + 接成一件事
   'GET /v1/workbench/session/continue': { phone: { link: 'none' } },

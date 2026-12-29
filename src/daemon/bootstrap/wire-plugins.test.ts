@@ -5,6 +5,9 @@ import { join } from 'node:path'
 import { removeTempDir } from '../../lib/test-temp'
 import { setPluginEnabled } from '../plugins/registry'
 import { resolveBundledPluginsDir, writePluginsSourcePointer } from '../plugins/paths'
+import { delegateUsable } from './delegate'
+import { wireInstructions } from './wire-instructions'
+import { TIER_PROFILES } from '../../domain/user-tier'
 import { wirePlugins } from './wire-plugins'
 
 const ctx = () => ({ stateDir: mkdtempSync(join(tmpdir(), 'wp-')), log: () => {} })
@@ -37,6 +40,17 @@ describe('wirePlugins', () => {
     expect(s.delegateStdioForClaude).toBe(s.delegateStdioByProvider.claude ?? null)
     expect(s.delegateStdioForCodex).toBe(s.delegateStdioByProvider.codex ?? null)
     for (const v of Object.values(s.pluginMcpForClaude)) expect(v.type).toBe('stdio')
+  })
+  it('claude 停用、codex 装着 ⇒ 网关聊天时工具和提示词都指向 codex(主脑的样子)', () => {
+    const s = wirePlugins(
+      { internalApi: { baseUrl: 'http://127.0.0.1:0', tokenFilePath: join(tmpdir(), 'tok') } },
+      ctx(), () => null, new Set(['claude']), delegateUsable({ claudeBin: '/x/claude', config: {} as never, findCodex: () => '/x/codex' }),
+    )
+    expect(s.delegateStdioForOpenai?.env).toMatchObject({ WECHAT_DELEGATE_PEER: 'codex' })
+    expect(s.delegateStdioForCodex).toBeNull() // 只剩它自己
+    const text = wireInstructions({ ilink: { companion: { status: () => ({ enabled: false }) } } } as never, { plugins: s, defaultProviderId: 'codex', knowledge: undefined, socialWired: () => false })('openai', TIER_PROFILES.admin, 'c')
+    expect(text).toContain('delegate_codex')
+    expect(text).not.toContain('delegate_claude')
   })
   it('handOnly=true ⇒ wechatStdioForAgy 为 null，其它执行者的 stdio spec 照常生成', () => {
     const s = wirePlugins(

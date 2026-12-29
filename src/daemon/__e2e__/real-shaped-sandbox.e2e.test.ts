@@ -412,6 +412,20 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
     expect(unexpectedOutbound(d.fence.blocked())).toEqual([])
   })
 
+  it('谁来做:真接线下每件活都有人;换一个,工作台没点名时就交给它,换回自动又回来', async () => {
+    type Rows = { rows: Array<{ id: string; auto: boolean; why: string; now: { id: string } | null; options: Array<{ id: string }> }> }
+    const row = (r: Rows, id: string) => r.rows.find(x => x.id === id)!
+    const first = (await desktop<Rows>('GET', '/v1/assignments')).body
+    for (const id of ['chat', 'tasks', 'scheduled', 'opinion', 'background']) expect(row(first, id), `${id} 没人做:${JSON.stringify(row(first, id))}`).toMatchObject({ now: { id: expect.any(String) } })
+    const tasks = row(first, 'tasks'), other = tasks.options.find(o => o.id !== tasks.now!.id)!
+    const assigned = async () => (await desktop<{ defaultProvider: string | null }>('GET', '/v1/workbench')).body.defaultProvider
+    expect(await assigned()).toBe(tasks.now!.id)
+    expect(row((await desktop<Rows>('POST', '/v1/assignments', { job: 'tasks', provider: other.id })).body, 'tasks')).toMatchObject({ auto: false, why: 'chosen', now: { id: other.id } })
+    expect(await assigned()).toBe(other.id)
+    expect(row((await desktop<Rows>('POST', '/v1/assignments', { job: 'tasks', provider: null })).body, 'tasks')).toEqual(tasks)
+    expect(await assigned()).toBe(tasks.now!.id)
+  })
+
   it('account: operator signs in, joins with the relay identity and signs out', async () => {
     const sessionPath = join(d.stateDir, 'account-session.json')
     expect((await desktop('GET', '/v1/account')).body).toEqual({ state: 'signed_out' })
@@ -918,6 +932,7 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
       '/v1/dialogue/thread': `id=${encodeURIComponent(topicId)}`,
       '/v1/dialogue/search': `chat_id=${chat}&q=${encodeURIComponent('沙盒你好')}`,
       '/v1/cli/activity': 'session_id=sandbox-missing-session',
+      '/v1/cli/helpers': 'session_id=sandbox-missing-session',
     }
     const excluded: Record<string, string> = {
       '/v1/settings/link': '会启动 LAN 设置面板并轮换单活令牌。',
@@ -1295,6 +1310,24 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
     expect(activity.body.items.filter(item => item.kind === 'said').map(item => item.text).join() === replies.join()).toBe(true)
     expect((await desktop('POST', '/v1/cli/session-say', { session_id, text: '样例' })).status).toBe(409)
     expect((await desktop('POST', '/v1/cli/decide', { session_id, decision: 'allow' })).status).toBe(404)
+  })
+
+  it('终端会话派出去的小助手:从那台电脑上的记录现读,点开看得到它说的话', async () => {
+    const dir = mkdtempSync(join(homedir(), 'sandbox-helpers-')), session_id = 'sandbox-helpers'
+    const transcript_path = join(dir, `${session_id}.jsonl`), sub = join(dir, session_id, 'subagents')
+    const row = (type: string, content: unknown) => JSON.stringify({ type, timestamp: '2026-12-28T10:00:00Z', message: { role: type, model: 'claude-opus-5-6', content } }) + '\n'
+    try {
+      mkdirSync(sub, { recursive: true })
+      writeFileSync(transcript_path, row('user', '修一下登录'))
+      writeFileSync(join(sub, 'agent-a1.jsonl'), row('user', '去查') + row('assistant', [{ type: 'text', text: '事件没接上' }]))
+      writeFileSync(join(sub, 'agent-a1.meta.json'), JSON.stringify({ description: '查登录流程', agentType: 'Explore', finished: true }))
+      for (const kind of ['prompt', 'session_end']) expect((await desktop('POST', '/v1/cli/event', { source: 'claude', kind, session_id, cwd: dir, transcript_path, machine: hostname(), idle_s: 0 }, 'trusted')).status).toBe(200)
+      type Helpers = import('@wechat-cc/protocol/desktop-api').CliHelpersResponseT
+      const list = await desktop<Helpers>('GET', `/v1/cli/helpers?session_id=${session_id}`)
+      expect(list.body.helpers).toMatchObject([{ id: 'a1', job: '查登录流程', kind: 'Explore', model: 'claude-opus-5-6', state: 'done' }])
+      expect((await desktop<Helpers>('GET', `/v1/cli/helpers?session_id=${session_id}&helper=a1`)).body.items?.map(i => i.text)).toEqual(['去查', '事件没接上'])
+      expect((await desktop('GET', `/v1/cli/helpers?session_id=${session_id}&helper=nobody`)).status).toBe(404)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
   it('桌面挪动和收起历史地方时只保存操作过的行', async () => {

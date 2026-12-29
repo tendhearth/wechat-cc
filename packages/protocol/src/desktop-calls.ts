@@ -131,6 +131,7 @@ export const DESKTOP_CALLS = {
     detach:call('POST /v1/cli/detach',{body:t<{participationId:string}>()}),
     stop:call('POST /v1/cli/session-stop',{body:t<{session_id:string;run_id:string;confirmed:true}>()}),
     activity:call('GET /v1/cli/activity',{query:t<CliActivityQuery>()}),
+    helpers:call('GET /v1/cli/helpers',{query:t<{session_id:string;helper?:string}>()}),
     return:call('GET /v1/cli/return',{query:t<{session_id:string}>()}),
     sessionSay:call('POST /v1/cli/session-say',body()),
     decide:call('POST /v1/cli/decide',body()),
@@ -181,6 +182,10 @@ export const DESKTOP_CALLS = {
     health: call('GET /v1/llm/health', { query: t<{ fresh?: number; scope?: string; provider?: string }>() }),
     setup: call('GET /v1/llm/setup'),
     keys: call('POST /v1/llm/keys', body()),
+  },
+  assignments: {
+    get: call('GET /v1/assignments'),
+    set: call('POST /v1/assignments', { body: t<{ job: string; provider: string | null; model?: string | null }>() }),
   },
   matter: {
     permissionScript:call('GET /v1/matter/permission-script',{query:t<{id:string;requestId:string;path:string;sha256:string;offset:number}>()}),

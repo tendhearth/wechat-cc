@@ -21,6 +21,7 @@
 
 import type { ReplyTextStrategy } from './turn-reply'
 import type { Mode, ProviderId } from './conversation'
+import { DELEGATE_PEER_IDS } from '../lib/provider-ids'
 import type { ProviderCapabilities, PermissionMode } from '../ports/agent-provider'
 import { ACP_GROK_CAPABILITIES, ACP_CURSOR_CAPABILITIES, AGY_CAPABILITIES, CLAUDE_CAPABILITIES, CODEX_CAPABILITIES, GEMINI_CAPABILITIES, OPENAI_CAPABILITIES } from './provider-capabilities'
 
@@ -128,6 +129,24 @@ export function replyTextStrategyFor(provider: ProviderId): ReplyTextStrategy {
  */
 export function capabilityProviderIds(): ProviderId[] {
   return Object.keys(CAPABILITIES_BY_PROVIDER) as ProviderId[]
+}
+
+const DELEGATE_PEERS: readonly ProviderId[] = DELEGATE_PEER_IDS
+
+/**
+ * 这家要问别的 AI 时问谁:先问声明的那家(defaultPeer),它在这台用不了就换一家能用的,不问自己。
+ * 一家都用不了 ⇒ 还是声明的那家(调用时会说清用不了);那家是主人停用的 ⇒ null,不给这个工具。
+ * 工具、提示词、`/mode` 都读这一个结果。
+ */
+export function delegatePeerFor(provider: ProviderId, on: { usable(peer: ProviderId): boolean; disabled: ReadonlySet<ProviderId>; chosen?: string }): ProviderId | null {
+  const preferred = capabilitiesFor(provider).defaultPeer
+  if (!preferred) return null
+  const ok = (peer: ProviderId) => peer !== provider && !on.disabled.has(peer) && on.usable(peer)
+  // 主人在「谁来做」里选过的优先;它用不了、或正好就是在答的这一家,按自动来。
+  const chosen = DELEGATE_PEERS.find(id => id === on.chosen)
+  if (chosen && ok(chosen)) return chosen
+  if (ok(preferred)) return preferred
+  return DELEGATE_PEERS.find(ok) ?? (on.disabled.has(preferred) ? null : preferred)
 }
 
 /**

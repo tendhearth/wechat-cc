@@ -108,6 +108,7 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
 
     homeApi.mount('terminal', {
       'GET /v1/cli/activity': async () => ({ status: 409, body: { ok: false, error: 'cli_session_remote' } }),
+      'GET /v1/cli/helpers': async (q) => ({ status: 200, body: { ok: true, helpers: [{ id: `home:${q.get('session_id')}` }] } }),
       'POST /v1/cli/session-say': async () => ({ status: 409, body: { ok: false, error: 'cli_session_remote' } }),
       'GET /v1/cli/sessions': async () => ({
         status: 200,
@@ -231,6 +232,8 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
       'POST /v1/cli/session-say': async (_q, body) => ({ status: 200, body: { ok: true, accepted: true, here: (body as { session_id: string }).session_id } }),
       'GET /v1/cli/activity': async (q) => q.get('session_id') === 's-local-only'
         ? { status: 200, body: { ok: true, items: [{ kind: 'you', text: '手边说的' }] } } : { status: 404, body: { ok: false, error: 'not_found' } },
+      'GET /v1/cli/helpers': async (q) => q.get('session_id') === 's-local-only'
+        ? { status: 200, body: { ok: true, helpers: [{ id: 'here' }] } } : { status: 404, body: { ok: false, error: 'not_found' } },
       'GET /v1/cli/sessions': async () => ({
         status: 200,
         body: { sessions: [{ session_id: 's-local-only', provider: 'claude', title: '手边终端', updated_at: 50 }, { session_id: 's-reopened', status: 'running', last_event_at: 2 }] },
@@ -353,6 +356,9 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     const get = async (path: string) => { const r = await apiFetch(port, opToken, 'GET', path); return { status: r.status, body: await r.json() } }
     expect(await get('/v1/cli/activity?session_id=s-local-only')).toMatchObject({ status: 200, body: { items: [{ text: '手边说的' }] } })
     expect(await get('/v1/cli/activity?session_id=s-third')).toEqual({ status: 409, body: { ok: false, error: 'cli_session_remote' } })
+    // 小助手的记录只在跑它的那台:这台有就不问家里;这台不认识才问
+    expect(await get('/v1/cli/helpers?session_id=s-local-only')).toMatchObject({ status: 200, body: { helpers: [{ id: 'here' }] } })
+    expect(await get('/v1/cli/helpers?session_id=s-home')).toMatchObject({ status: 200, body: { helpers: [{ id: 'home:s-home' }] } })
     const said = await apiFetch(port, opToken, 'POST', '/v1/cli/session-say', { session_id: 's-reopened', text: '接着做' })
     expect({ status: said.status, body: await said.json() }).toEqual({ status: 200, body: { ok: true, accepted: true, here: 's-reopened' } })
     expect(await get('/v1/cli/return?session_id=s-local-only')).toEqual({ status: 200, body: { ok: true, writing: true, decided: [] } })

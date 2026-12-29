@@ -57,6 +57,8 @@ export interface WireSelfRestartDeps {
    * that as "don't restart" (failure-direction-safe).
    */
   lastPollSuccessAgoMs: (nowMs: number) => number | null
+  /** 见 SelfRestartDeps.settingsChanged。 */
+  settingsChanged?: () => boolean
   log: (tag: string, line: string) => void
   now?: () => number
   /**
@@ -118,6 +120,7 @@ export async function wireSelfRestart(deps: WireSelfRestartDeps): Promise<WireSe
     log: deps.log,
     busy: deps.busy,
     lastPollSuccessAgoMs: deps.lastPollSuccessAgoMs,
+    ...(deps.settingsChanged ? { settingsChanged: deps.settingsChanged } : {}),
   })
   return { check, marker, loadedHead }
 }

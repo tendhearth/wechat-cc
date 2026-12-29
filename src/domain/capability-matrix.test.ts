@@ -5,6 +5,7 @@ import {
   assertMatrixComplete,
   capabilitiesFor,
   capabilityProviderIds,
+  delegatePeerFor,
   type MatrixRow,
   type PermissionMode,
 } from './capability-matrix'
@@ -17,6 +18,27 @@ describe('ProviderCapabilities.defaultPeer', () => {
     expect(capabilitiesFor('claude').defaultPeer).toBe('codex')
     expect(capabilitiesFor('codex').defaultPeer).toBe('claude')
     expect(capabilitiesFor('cursor').defaultPeer).toBe('claude')
+  })
+})
+
+describe('delegatePeerFor', () => {
+  const on = (usable: ProviderId[], disabled: ProviderId[] = []) => ({ usable: (p: ProviderId) => usable.includes(p), disabled: new Set(disabled) })
+  it.each<[string, ProviderId, ProviderId[], ProviderId[], ProviderId | null]>([
+    ['声明的那家能用 ⇒ 就是它', 'openai', ['claude', 'codex'], [], 'claude'],
+    ['网关在答、claude 停用、codex 装着(主脑)⇒ codex', 'openai', ['claude', 'codex', 'openai'], ['claude'], 'codex'],
+    ['声明的那家没装 ⇒ 换能用的', 'openai', ['codex'], [], 'codex'],
+    ['不问自己', 'codex', ['codex', 'openai'], ['claude'], 'openai'],
+    ['停用的不当替补', 'claude', ['claude', 'openai'], ['codex', 'openai'], null],
+    ['都用不了、没停用 ⇒ 照旧是声明的那家', 'claude', [], [], 'codex'],
+  ])('%s', (_name, provider, usable, disabled, expected) => {
+    expect(delegatePeerFor(provider, on(usable, disabled))).toBe(expected)
+  })
+  it('主人选过的优先;用不了、停用了、或正好是自己,就按自动来', () => {
+    const pick = (provider: ProviderId, chosen: string, disabled: ProviderId[] = []) => delegatePeerFor(provider, { ...on(['claude', 'codex', 'openai'], disabled), chosen })
+    expect(pick('claude', 'openai')).toBe('openai')
+    expect(pick('openai', 'openai')).toBe('claude')
+    expect(pick('claude', 'openai', ['openai'])).toBe('codex')
+    expect(pick('claude', 'nope')).toBe('codex')
   })
 })
 

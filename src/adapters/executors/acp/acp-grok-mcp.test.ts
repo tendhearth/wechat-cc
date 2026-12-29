@@ -22,7 +22,7 @@ afterEach(async () => { await Promise.all(bridges.splice(0).map(b => b.close()))
 const fixture = fileURLToPath(new URL('../../../test-support/fixtures/stdio-mcp-bridge.ts', import.meta.url))
 const spec = { command: process.execPath, args: [...(process.versions.bun ? [] : ['--experimental-strip-types']), fixture] }
 const project = { alias: 'offline-grok', path: process.cwd() }
-const build = wireInstructions({ ilink: { companion: { status: () => ({ enabled: false }) } } } as any, { plugins: { delegateStdioByProvider: { grok: spec }, knowledgePluginNames: [] }, defaultProviderId: 'claude', knowledge: undefined, socialWired: () => false })
+const build = wireInstructions({ ilink: { companion: { status: () => ({ enabled: false }) } } } as any, { plugins: { delegateStdioByProvider: { grok: spec }, delegatePeers: { grok: 'claude' }, knowledgePluginNames: [] }, defaultProviderId: 'claude', knowledge: undefined, socialWired: () => false })
 const context = { tierProfile: TIER_PROFILES.admin, permissionMode: 'strict' as const, chatId: 'offline', mcpEnv: { WECHAT_SESSION_TOKEN: 'offline-session', WECHAT_SESSION_TIER: 'admin' },
   appendInstructions: build('grok', TIER_PROFILES.admin, 'offline'),
   instructionsForMcp: (available: { wechat: boolean; delegate: boolean }) => build('grok', TIER_PROFILES.admin, 'offline', undefined, available) }

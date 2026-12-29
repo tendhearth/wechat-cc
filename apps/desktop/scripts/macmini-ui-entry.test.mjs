@@ -39,6 +39,11 @@ test('a lane that opens a real window is refused for the shared machine before S
   expect(() => main(['node', 'entry', 'browser', 'home'], {}, () => { throw Error('SSH called') })).toThrow(/target/)
 })
 
+test('simulator lanes are refused for the machine whose lab is on an external volume before SSH is contacted', () => {
+  for (const args of [['app-prepare', 'homebot'], ['app-build', 'homebot'], ['app-maestro', 'chat', 'homebot']])
+    expect(() => main(['node', 'entry', ...args], {}, () => { throw Error('SSH called') })).toThrow(/SIMULATOR_BLOCKED/)
+})
+
 test('the receiver refuses window lanes on the shared machine before queueing, locking or creating output', () => {
   const remote = readFileSync(new URL('./macmini-ui-remote.mjs', import.meta.url), 'utf8')
   const gate = remote.indexOf('assertLaneAllowed(mini, request.command)')

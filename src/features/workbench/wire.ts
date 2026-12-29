@@ -323,7 +323,7 @@ export function wireWorkbench(opts: {
     nativeHistory,
     store,registry,stateDir:opts.stateDir,ownerChatId,matters:opts.matters,reports,recollect,log:opts.log,
     registeredProjects:()=>listProjects(join(opts.stateDir,'projects.json')),
-    defaultProvider:opts.boot.defaultProviderId,holdBusy:opts.boot.holdBusy,
+    defaultProvider:()=>{const chosen=loadAgentConfig(opts.stateDir).taskProvider;return chosen&&registry.has(chosen as never)?chosen:opts.boot.defaultProviderId},holdBusy:opts.boot.holdBusy,
     ...(opts.onTurnError?{onTurnError:opts.onTurnError}:{}),
     ...(opts.onTurnCompleted?{onTurnCompleted:opts.onTurnCompleted}:{}),
     ...(opts.topics?{topicBrief:opts.topics.brief,onTaskTurnCompleted:opts.topics.turnCompleted}:{}),

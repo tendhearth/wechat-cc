@@ -92,6 +92,7 @@ import { createWorkbenchAttentionPoller } from "./modules/workbench-attention.js
 import { createTerminalWaitingPoller } from "./modules/terminal-waiting.js"
 import { installExternalLinks } from "./modules/external-links.js"
 import { createSharedMemory } from "./modules/shared-memory.js"
+import { createSharedAssignments } from "./modules/shared-assignments.js"
 
 const state = {
   setup: /** @type {SetupQrJson | null} */ (null),
@@ -376,6 +377,8 @@ function refreshModelOverview() {
   void nowConnections?.refresh()
   document.dispatchEvent(new Event('desk-chat-model-changed'))
 }
+const assignmentsFold = document.getElementById('settings-assignments')
+const sharedAssignments = assignmentsFold instanceof HTMLDetailsElement ? createSharedAssignments({ fold: assignmentsFold, call: invokeWorkbenchApi, changed: refreshModelOverview }) : null
 const modelSetting = globalModelHost && mountModelSetting({ host: globalModelHost, call: invokeWorkbenchApi, isOpen: isSettingsOpen,
   onLoaded: data => {
     defaultModelProvider = data.provider
@@ -1376,6 +1379,7 @@ function wireEvents() {
       const openDefault = openingModel?.scope === 'default'
       ownerModelProvider = openingModel?.scope === 'owner' ? openingModel.provider : undefined
       openingModel = undefined
+      if (assignmentsFold instanceof HTMLDetailsElement && assignmentsFold.open) void sharedAssignments?.open()
       const defaultRead = modelSetting?.refresh()
       providerModels?.refresh()
       const ownerRead = ownerModelSetting?.refresh(ownerModelProvider)

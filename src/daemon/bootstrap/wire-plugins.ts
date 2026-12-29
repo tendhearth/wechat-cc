@@ -9,7 +9,8 @@
  */
 import type { ProviderId } from '../../domain/conversation'
 import { disabledProviders, loadAgentConfig } from '../../lib/agent-config'
-import { capabilitiesFor, capabilityProviderIds } from '../../domain/capability-matrix'
+import { DELEGATE_PEER_IDS } from '../../lib/provider-ids'
+import { capabilityProviderIds, delegatePeerFor } from '../../domain/capability-matrix'
 import { wechatStdioMcpSpec, delegateStdioMcpSpec, type McpStdioSpec } from './mcp-specs'
 import { loadPlugins, pluginMcpSpecs } from '../plugins/registry'
 import { resolveBundledPlugins, type BundledPluginsResolution } from '../plugins/paths'
@@ -29,6 +30,12 @@ export interface PluginsSlice {
   wechatStdioForGemini: McpStdioSpec | null
   wechatStdioForAgy: McpStdioSpec | null
   delegateStdioByProvider: Partial<Record<ProviderId, McpStdioSpec>>
+  /** 每一家要问别的 AI 时问谁(这台此刻能用的)。没有这一项 ⇒ 没人可问,也没有那个工具。 */
+  delegatePeers: Partial<Record<ProviderId, ProviderId>>
+  /** 照这个选择(没给 = 自动)重挑一遍,不动正在用的;「谁来做」和空闲重启拿它对一对改没改。 */
+  pickDelegatePeers: (chosen?: string) => Partial<Record<ProviderId, ProviderId>>
+  /** 这台能临时请来问一句的几家。 */
+  delegateChoices: readonly ProviderId[]
   delegateStdioForClaude: McpStdioSpec | null
   delegateStdioForCodex: McpStdioSpec | null
   delegateStdioForCursor: McpStdioSpec | null
@@ -48,6 +55,8 @@ export function wirePlugins(
   resolve: (stateDir: string) => BundledPluginsResolution | null = resolveBundledPlugins,
   /** 这台停用的 provider:不给别家配转交给它的工具(提示词里那一段也跟着没有)。 */
   disabled: ReadonlySet<ProviderId> = disabledProviders(loadAgentConfig(ctx.stateDir)),
+  /** 这台能不能临时请到那一家(装着、配齐了)。缺省 ⇒ 都当能。 */
+  usable: (peer: ProviderId) => boolean = () => true,
 ): PluginsSlice {
   // RFC 03 §5 — standalone wechat-mcp stdio server. When deps.internalApi is
   // wired, both providers receive a `wechat` MCP server spec that spawns
@@ -57,17 +66,21 @@ export function wirePlugins(
 
   // RFC 03 P4 — delegate-mcp stdio server. Loaded alongside wechat-mcp so the
   // primary agent can call `delegate_<peer>(prompt)` to consult the OTHER
-  // provider once. The peer is fixed per-spawn AND sourced from each provider's
-  // ProviderCapabilities.defaultPeer — the single declaration site, so adding a
-  // provider needs no edit here (its delegate spec is built iff it declares a
-  // defaultPeer). Replaces the old per-provider literals + a 2-provider ternary.
+  // provider once. The peer is fixed at boot by delegatePeerFor: the provider's
+  // declared defaultPeer, or another one this machine can actually use when that
+  // one is turned off / not installed (主脑停用 claude、用网关聊天时曾经没人可问,2026-12-28)。
   const delegateStdioByProvider: Partial<Record<ProviderId, McpStdioSpec>> = {}
-  if (deps.internalApi) {
-    for (const p of capabilityProviderIds()) {
-      const peer = capabilitiesFor(p).defaultPeer
-      if (peer && !disabled.has(peer)) delegateStdioByProvider[p] = delegateStdioMcpSpec(deps.internalApi, peer)
+  const pickDelegatePeers = (chosen?: string): Partial<Record<ProviderId, ProviderId>> => {
+    const picked: Partial<Record<ProviderId, ProviderId>> = {}
+    if (deps.internalApi) for (const p of capabilityProviderIds()) {
+      const peer = delegatePeerFor(p, { usable, disabled, ...(chosen ? { chosen } : {}) })
+      if (peer) picked[p] = peer
     }
+    return picked
   }
+  const delegatePeers = pickDelegatePeers(loadAgentConfig(ctx.stateDir).delegatePeer)
+  if (deps.internalApi) for (const [p, peer] of Object.entries(delegatePeers)) delegateStdioByProvider[p as ProviderId] = delegateStdioMcpSpec(deps.internalApi, peer!)
+  const delegateChoices = DELEGATE_PEER_IDS.filter(id => !disabled.has(id) && usable(id))
   const wechatStdioForGrok = deps.internalApi ? wechatStdioMcpSpec(deps.internalApi, 'grok') : null
   const delegateStdioForGrok = delegateStdioByProvider.grok ?? null
   const delegateStdioForClaude: McpStdioSpec | null = delegateStdioByProvider.claude ?? null
@@ -124,7 +137,7 @@ export function wirePlugins(
 
   return {
     wechatStdioForGrok, delegateStdioForGrok, wechatStdioForClaude, wechatStdioForCodex, wechatStdioForCursor, wechatStdioForOpenai, wechatStdioForGemini, wechatStdioForAgy,
-    delegateStdioByProvider, delegateStdioForClaude, delegateStdioForCodex, delegateStdioForCursor, delegateStdioForOpenai,
+    delegateStdioByProvider, delegatePeers, pickDelegatePeers, delegateChoices, delegateStdioForClaude, delegateStdioForCodex, delegateStdioForCursor, delegateStdioForOpenai,
     loadedPlugins, pluginMcp, knowledgePluginNames, pluginMcpForClaude, pluginsHealth,
   }
 }

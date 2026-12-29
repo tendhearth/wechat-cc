@@ -58,7 +58,7 @@ describe('phoneRouteAllowed', () => {
       'GET /v1/cli/activity', 'GET /v1/activity', 'GET /v1/jobs', 'POST /v1/jobs/action', 'GET /v1/letters/sent', 'GET /v1/letters/page',
       // P3d-2:主人对话、记忆、表情、接着做、分块上传的新键 —— 别名行都是 link: none,新键同
       'GET /v1/matter/owner-chat/page', 'POST /v1/matter/owner-chat/say', 'POST /v1/matter/owner-chat/take-back', 'GET /v1/matter/owner-chat/voice', 'GET /v1/companion/transcribe',
-      'GET /v1/matter/owner-chat/model', 'POST /v1/matter/owner-chat/model', 'GET /v1/memory/curated', 'POST /v1/memory/correct', 'GET /v1/memory/portrait/view', 'POST /v1/memory/portrait/update', 'GET /v1/stickers/file/',
+      'GET /v1/matter/owner-chat/model', 'POST /v1/matter/owner-chat/model', 'GET /v1/cli/helpers', 'GET /v1/assignments', 'POST /v1/assignments', 'GET /v1/memory/curated', 'POST /v1/memory/correct', 'GET /v1/memory/portrait/view', 'POST /v1/memory/portrait/update', 'GET /v1/stickers/file/',
       'GET /v1/workbench/session/continue', 'POST /v1/workbench/session/continue', 'GET /v1/workbench/attachment/upload', 'POST /v1/workbench/attachment/chunk',
       // P3d-3:终端会话拍板 / 接着说一句起的不撞名的新键 —— 同别名行只给设备(评审 10-15 #3)
       'GET /v1/protocol/capabilities','GET /v1/matter/owner-chat/window','GET /v1/matter/owner-chat/work','GET /v1/matter/owner-chat/events','POST /v1/matter/owner-chat/stop','POST /v1/cli/session-stop',
