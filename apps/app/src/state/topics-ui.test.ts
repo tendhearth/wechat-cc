@@ -263,6 +263,42 @@ describe('话题详情里改错', () => {
     expect(ui.container.textContent).toContain('没有别的话题')
   })
 
+  // 2026-12-29:合并队列里主线那条红过一次 —— 清单读到一半页面刷新,读到的被丢掉,「并到…」里一直是空的。
+  const refreshing = () => {
+    const f=corrected(async()=>{}), base=f.backend.topicDetail, subscribe=f.backend.subscribe
+    let update:((data:unknown)=>void)|undefined, n=0
+    f.backend.topicDetail=async p=>({...await base(p),revision:`r${++n}`})
+    f.backend.subscribe=((name:string,cb:(data:unknown)=>void)=>{if(name!=='topics')return (subscribe as any)(name,cb);update=cb;return()=>{}}) as Backend['subscribe']
+    return {...f,refresh:async()=>{await act(()=>update!({revision:`s${n}`}));await flush();await flush()}}
+  }
+
+  it('清单读到一半页面刷新了 ⇒ 读到的照样列出来;没读完时不说「没有别的话题」',async()=>{
+    const f=refreshing(), topics=f.backend.topics
+    let release!:()=>void
+    f.backend.topics=async p=>{await new Promise<void>(r=>{release=r});return topics(p)}
+    const ui=await openManage(f.backend)
+    await act(()=>ui.byId('topic-merge-into').click());await flush()
+    expect(ui.container.textContent).toContain('正在读取')
+    expect(ui.container.textContent).not.toContain('没有别的话题')
+    await f.refresh()
+    await act(()=>release());await flush()
+    expect(ui.byId('topic-merge-to-demo-trip')).not.toBeNull()
+  })
+
+  it('合并还没回话时页面刷新了 ⇒ 合完照样离开这一页',async()=>{
+    const f=refreshing()
+    let done!:()=>void
+    f.backend.topicEdit=vi.fn(()=>new Promise<void>(r=>{done=r})) as Backend['topicEdit']
+    const ui=await openManage(f.backend)
+    await act(()=>ui.byId('topic-merge-into').click());await flush()
+    await act(()=>ui.byId('topic-merge-to-demo-trip').click())
+    await f.refresh()
+    expect(host.back).not.toHaveBeenCalled()
+    await act(()=>done());await flush()
+    expect(f.backend.topicEdit).toHaveBeenCalledWith('merge',{id:'demo-backup',into:'demo-trip'})
+    expect(host.back).toHaveBeenCalledTimes(1)
+  })
+
   it('同名文件夹带上上一级,分得清',async()=>{
     const f=corrected(async()=>{})
     const base=f.backend.topicDetail
