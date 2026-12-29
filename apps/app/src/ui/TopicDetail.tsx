@@ -57,32 +57,35 @@ export function TopicDetail({ id, opened: clicked, nav, header, surface = 'phone
   const enabled = conn.topics === 'v1' && conn.state === 'online'
   const matterRange=useRef({backend,id,target:0})
   if(matterRange.current.backend!==backend||matterRange.current.id!==id)matterRange.current={backend,id,target:0}
+  // 还在不在这一个话题上:换话题、离开才变。内容刷新不算 —— 读到一半来了一次刷新,读到的照样要用
+  // (2026-12-29:以前拿刷新次数当这个用,「并到…」的话题清单会被丢掉,只剩一句「没有别的话题」)。
+  const page = useRef(0)
   const query = useQuery(`topic:${id}`, () => backend.topicDetail({ id }), { enabled, refreshOnMount: true })
   useTopicsRevision(enabled, query.refresh)
   const [stored, setData] = useState<TopicDetailT>()
   const dataBackend = useRef(backend)
   const data = !revoked && conn.topics === 'v1' && query.error !== 'not_found' && stored?.topic.id === id && dataBackend.current === backend ? stored : undefined
-  useEffect(() => { const into=query.data?.topic.mergedInto; if(into && into!==id)go.current.merged(into) },[query.data?.topic.mergedInto,id])
+  useEffect(() => { const into=query.data?.topic.mergedInto; if(into && into!==id){page.current++;go.current.merged(into)} },[query.data?.topic.mergedInto,id])
   const [opened, setOpened] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const [rangeError, setRangeError] = useState(false)
-  const [editing, setEditing] = useState(false), [name, setName] = useState(''), [targets, setTargets] = useState<Array<{id:string;title:string}>>([]), [deleting, setDeleting] = useState(false)
+  const [editing, setEditing] = useState(false), [name, setName] = useState(''), [targets, setTargets] = useState<Array<{id:string;title:string}> | null>(null), [deleting, setDeleting] = useState(false)
   const edit = async (action: 'rename'|'merge'|'delete'|'wrong', input: {id:string;title?:string;into?:string}) => {
     if (!enabled || lock.current) return
-    const gen=generation.current
+    const at=page.current
     lock.current=true;setBusy(true)
-    try { await backend.topicEdit(action,input);if(gen!==generation.current)return;if(action==='delete'||action==='merge')go.current.back();else { await query.refresh();setNote(zh?'记下了。':'Updated.') } }
+    try { await backend.topicEdit(action,input);if(at!==page.current)return;if(action==='delete'||action==='merge')go.current.back();else { await query.refresh();setNote(zh?'记下了。':'Updated.') } }
     catch { setNote(zh?'结果待核对，请刷新查看。':'Check the result by refreshing.') }
     finally {lock.current=false;setBusy(false)}
   }
   /** 拆开 / 挪文件夹:和改名同一把锁;拆不开时说为什么。 */
   const correct = async (run: () => Promise<void>) => {
     if (!enabled || lock.current) return
-    const gen=generation.current
+    const at=page.current
     lock.current=true;setBusy(true)
-    try { await run();if(gen!==generation.current)return;setMoving(null);await query.refresh();void loadTargets().catch(()=>{});setNote(zh?'记下了。':'Updated.') }
+    try { await run();if(at!==page.current)return;setMoving(null);await query.refresh();void loadTargets().catch(()=>{});setNote(zh?'记下了。':'Updated.') }
     catch (e) {
-      if(gen!==generation.current)return
+      if(at!==page.current)return
       const code=e instanceof BackendError?e.code:''
       const why:Record<string,[string,string]>={topic_later_merge:['后来又合过一次，先拆开后来那次。','It was merged again later; split that one first.'],topic_gone:['这个话题已经不在了。','That topic is gone.'],topic_private:['那是私人话题，文件夹挂不上去。','That topic is private; folders can\'t go there.']}
       const said=why[code]
@@ -92,10 +95,10 @@ export function TopicDetail({ id, opened: clicked, nav, header, surface = 'phone
     finally {lock.current=false;setBusy(false)}
   }
   const [moving, setMoving] = useState<string | null>(null), [merging, setMerging] = useState(false)
-  const loadTargets = async () => { const gen=generation.current;const result:Array<{id:string;title:string}>=[];let cursor:string|undefined;do{const page=await backend.topics({view:'all',limit:50,cursor});result.push(...page.topics.filter(t=>t.id!==id));cursor=page.nextCursor??undefined}while(cursor);if(gen===generation.current&&dataBackend.current===backend)setTargets(result) }
+  const loadTargets = async () => { const at=page.current;const result:Array<{id:string;title:string}>=[];let cursor:string|undefined;do{const page=await backend.topics({view:'all',limit:50,cursor});result.push(...page.topics.filter(t=>t.id!==id));cursor=page.nextCursor??undefined}while(cursor);if(at===page.current)setTargets(result) }
   const [busy, setBusy] = useState(false)
   const generation = useRef(0), lock = useRef(false)
-  useEffect(()=>{setEditing(false);setMerging(false);setTargets([]);setDeleting(false);setName('')},[backend,id])
+  useEffect(()=>{setEditing(false);setMerging(false);setTargets(null);setDeleting(false);setName('');return()=>{page.current++}},[backend,id])
   const request = useRef({ id, requestId: uuid() })
   useEffect(() => {
     const gen=++generation.current, range=matterRange.current
@@ -204,15 +207,15 @@ export function TopicDetail({ id, opened: clicked, nav, header, surface = 'phone
           <TextField accessibilityLabel={zh?'话题名称':'Topic name'} value={name} onChangeText={setName} maxLength={120} variant={phone?'plain':'search'} />
           <Button surface={surface} kind="secondary" label={zh?'改名':'Rename'} disabled={!enabled||busy||!name.trim()} onPress={()=>void edit('rename',{id,title:name.trim()})} />
           <Pressable testID="topic-merge-into" accessibilityRole="button" accessibilityLabel={zh?'并到…':'Merge into…'} accessibilityState={{expanded:merging}} disabled={!enabled||busy} onPress={()=>setMerging(!merging)} style={{minHeight:44,justifyContent:'center'}}><Txt role="small">{zh?'并到…':'Merge into…'}</Txt></Pressable>
-          {merging&&!targets.length?<Txt role="small" tone="inkSoft">{zh?'没有别的话题':'No other topics'}</Txt>:null}
-          {merging?targets.map(t=><Button surface={surface} key={t.id} testID={`topic-merge-to-${t.id}`} kind="secondary" label={t.title} disabled={!enabled||busy} onPress={()=>void edit('merge',{id,into:t.id})} />):null}
+          {merging&&!targets?.length?<Txt role="small" tone="inkSoft">{targets?(zh?'没有别的话题':'No other topics'):(zh?'正在读取':'Loading')}</Txt>:null}
+          {merging?targets?.map(t=><Button surface={surface} key={t.id} testID={`topic-merge-to-${t.id}`} kind="secondary" label={t.title} disabled={!enabled||busy} onPress={()=>void edit('merge',{id,into:t.id})} />):null}
           {data.merges?.length?<Txt>{zh?'合并过的':'Merged in'}</Txt>:null}
           {data.merges?.map(m=><View key={m.id} testID={`topic-merge-${m.id}`} style={{gap:space.s}}><Txt role="small">{m.title} · {relAgo(m.at,Date.now(),lang)}</Txt><Button surface={surface} testID={`topic-unmerge-${m.id}`} kind="secondary" label={zh?'拆开':'Split'} disabled={!enabled||busy} onPress={()=>void correct(()=>backend.topicUnmerge(m.id))} /></View>)}
           {data.folders?.length?<Txt>{zh?'文件夹':'Folders'}</Txt>:null}
           {data.folders?.map((f,i,all)=>{const label=folderLabel(f,all);return <View key={f.root} style={{gap:space.s}}>
             <Pressable testID={`topic-folder-${i}`} accessibilityRole="button" accessibilityLabel={`${label} · ${zh?'挪到…':'Move to…'}`} accessibilityState={{expanded:moving===f.root}} disabled={!enabled||busy} onPress={()=>setMoving(moving===f.root?null:f.root)} style={{minHeight:44,justifyContent:'center'}}><Txt role="small">{label} · {zh?'挪到…':'Move to…'}</Txt></Pressable>
-            {moving===f.root&&!targets.length?<Txt role="small" tone="inkSoft">{zh?'没有别的话题':'No other topics'}</Txt>:null}
-            {moving===f.root?targets.map(t=><Button surface={surface} key={t.id} testID={`topic-move-${t.id}`} kind="secondary" label={t.title} disabled={!enabled||busy} onPress={()=>void correct(()=>backend.topicMoveFolder({id,root:f.root,to:t.id}))} />):null}
+            {moving===f.root&&!targets?.length?<Txt role="small" tone="inkSoft">{targets?(zh?'没有别的话题':'No other topics'):(zh?'正在读取':'Loading')}</Txt>:null}
+            {moving===f.root?targets?.map(t=><Button surface={surface} key={t.id} testID={`topic-move-${t.id}`} kind="secondary" label={t.title} disabled={!enabled||busy} onPress={()=>void correct(()=>backend.topicMoveFolder({id,root:f.root,to:t.id}))} />):null}
           </View>})}
           <Button surface={surface} kind="secondary" label={zh?'删话题':'Delete topic'} onPress={()=>setDeleting(!deleting)} />
           {deleting?<><Txt>{zh?'删除这个话题和记下的内容？':'Delete this topic and its memories?'}</Txt><Button surface={surface} kind="secondary" label={zh?'确认删除':'Confirm deletion'} disabled={!enabled||busy} onPress={()=>void edit('delete',{id})} /></>:null}
