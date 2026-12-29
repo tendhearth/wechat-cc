@@ -135,6 +135,18 @@ describe('threads extractor (话题 T1)', () => {
     expect((await threads.getExtractState('c1')).entriesToTs).toBeNull()
   })
 
+  it('回的读不成 JSON ⇒ 同一批当场重试一次(不等明天);日志只记形状', async () => {
+    const { messages, threads } = setup()
+    await messages.append({ id: '1', chatId: 'c1', ts: '2026-06-11T01:00:00Z', direction: 'in', kind: 'text', text: 'x', source: 'live' })
+    const answers = ['{"ops":[{"op":"create_topic","title":"秘密', '{"ops":[]}'], logs: string[] = []
+    let calls = 0
+    await runThreadsExtraction({ chatId: 'c1', messages, threads, ...quiet, log: (_t, l) => { logs.push(l) }, sdkEval: async () => answers[calls++]! })
+    expect(calls).toBe(2)
+    expect((await threads.getExtractState('c1')).entriesToTs).toBe('2026-06-11T01:00:00Z')
+    expect(logs.join()).toMatch(/unreadable \(attempt 1\) chars=\d+ closed=false/)
+    expect(logs.join()).not.toContain('秘密')
+  })
+
   it('空输出 / 想光了 ⇒ 同一批重试一次', async () => {
     const { messages, threads } = setup()
     await messages.append({ id: '1', chatId: 'c1', ts: '2026-06-11T01:00:00Z', direction: 'in', kind: 'text', text: 'x', source: 'live' })

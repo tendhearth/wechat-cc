@@ -17,6 +17,11 @@ export interface CompanionSchedulerDeps {
   /** Fraction of intervalMs used as ± jitter (e.g. 0.3 → ±30%). */
   jitterRatio: number
   /**
+   * 上一次真跑完的时刻(毫秒;没跑过 / 读不出 ⇒ null)。给了它,开机后的第一拍接着上一次算,不从开机重新等一整个间隔:
+   * 一天一次的活,到点前重启一下就会再等一天(2026-12-28 真发生过)。已经过点的归开机补跑管,这里照常等一个间隔,免得跑两遍。
+   */
+  lastRunAt?: () => number | null
+  /**
    * Combined gate: returns true if the tick should run right now. Wiring
    * implementation reads companion config once and answers both
    * "enabled?" and "not snoozed?" — avoids the prior two-call pattern
@@ -94,12 +99,18 @@ export function startCompanionScheduler(deps: CompanionSchedulerDeps): Companion
   // Cleared once the tick settles, regardless of outcome.
   let current: Promise<void> | null = null
 
-  function scheduleNext(): void {
+  function firstWait(): number {
+    const last = deps.lastRunAt?.() ?? null
+    const age = last === null ? NaN : Date.now() - last
+    return age >= 0 && age < deps.intervalMs ? deps.intervalMs - age : deps.intervalMs
+  }
+
+  function scheduleNext(base = deps.intervalMs): void {
     if (stopped) return
-    const jitter = deps.intervalMs * deps.jitterRatio
+    const jitter = base * deps.jitterRatio
     // 100 ms floor protects against pathological tiny intervals; real usage
     // sits in the minutes range so this is effectively a no-op in production.
-    const wait = Math.max(100, deps.intervalMs + (Math.random() * 2 - 1) * jitter)
+    const wait = Math.max(100, base + (Math.random() * 2 - 1) * jitter)
     timer = setTimeout(async () => {
       timer = null
       if (stopped) return
@@ -156,7 +167,7 @@ export function startCompanionScheduler(deps: CompanionSchedulerDeps): Companion
     }
   }
 
-  scheduleNext()
+  scheduleNext(firstWait())
   deps.log('SCHED', `${deps.name ?? 'companion'} scheduler started — interval ${deps.intervalMs}ms ± ${Math.round(deps.jitterRatio * 100)}%`)
 
   async function stop(): Promise<void> {

@@ -95,6 +95,25 @@ describe('startCompanionScheduler', () => {
     await scheduler.stop()
   })
 
+  it('重启后的第一拍接着上一次算;已经过点的、没跑过的照常等一个间隔', async () => {
+    const H = 3_600_000
+    for (const [ageH, firesAfterH] of [[23, 1], [30, 24], [-1, 24], [null, 24]] as const) {
+      const onTick = vi.fn(async () => {})
+      const lastRunAt = ageH === null ? null : Date.now() - ageH * H
+      const scheduler = startCompanionScheduler({ intervalMs: 24 * H, jitterRatio: 0, lastRunAt: () => lastRunAt, shouldRun: () => true, onTick, log: () => {} })
+      await vi.advanceTimersByTimeAsync(firesAfterH * H - 1000)
+      expect(onTick, `age=${ageH}`).toHaveBeenCalledTimes(0)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(onTick, `age=${ageH}`).toHaveBeenCalledTimes(1)
+      // 之后每一拍还是一整个间隔
+      await vi.advanceTimersByTimeAsync(24 * H - 5000)
+      expect(onTick, `age=${ageH}`).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(onTick, `age=${ageH}`).toHaveBeenCalledTimes(2)
+      await scheduler.stop()
+    }
+  })
+
   it('stop() halts future ticks', async () => {
     const onTick = vi.fn()
     const scheduler = startCompanionScheduler({
