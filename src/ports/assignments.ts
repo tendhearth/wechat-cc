@@ -18,6 +18,8 @@ export interface AssignmentRow {
   private?: AssignmentWho
   /** 改了、还没生效:CC 空下来重启之后由它来。null = 之后没人可问。 */
   next?: AssignmentWho | null
+  /** 选「自动」会是谁。 */
+  automatic: AssignmentWho | null
   options: AssignmentWho[]
 }
 

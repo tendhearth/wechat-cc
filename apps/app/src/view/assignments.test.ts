@@ -3,7 +3,7 @@ import type { AssignmentRowT } from '@wechat-cc/protocol/desktop-api'
 import { pickedId, whoLine, whyLines } from './assignments'
 
 const codex = { id: 'codex', name: 'Codex', model: 'gpt-6.3' }, claude = { id: 'claude', name: 'Claude', reason: 'off' as const }
-const row = (over: Partial<AssignmentRowT>): AssignmentRowT => ({ id: 'tasks', auto: true, now: codex, why: 'default', options: [codex], ...over })
+const row = (over: Partial<AssignmentRowT>): AssignmentRowT => ({ id: 'tasks', auto: true, now: codex, why: 'default', automatic: codex, options: [codex], ...over })
 const zh = (over: Partial<AssignmentRowT>) => whyLines(row(over), 'zh-Hans')
 
 describe('谁来做:每一行的话', () => {

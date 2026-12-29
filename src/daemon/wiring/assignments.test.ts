@@ -47,6 +47,7 @@ describe('谁来做', () => {
     expect(row('tasks').options.map(o => o.id)).toEqual(['codex', 'openai'])
     expect(row('scheduled')).toMatchObject({ auto: true, why: 'instead', now: { id: 'codex' }, missing: { id: 'claude', reason: 'off' } })
     expect(row('opinion')).toMatchObject({ auto: true, why: 'first', now: { id: 'codex' } })
+    expect(port.view().map(r => r.automatic?.id)).toEqual(['codex', 'codex', 'codex', 'codex', 'openai'])
     expect(row('opinion').options.map(o => o.id)).toEqual(['codex'])   // 不列正在聊天的那家
     expect(row('background')).toMatchObject({ auto: true, why: 'first', now: { id: 'openai', model: 'openai-small' } })
     AssignmentsResponse.parse({ ok: true, rows: port.view() })

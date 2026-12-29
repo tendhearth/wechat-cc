@@ -102,7 +102,7 @@ export function Assignments({ source, surface = 'phone', seq = 0 }: { source: As
             {shown ? (
               <View accessibilityRole="radiogroup" accessibilityLabel={words.title} style={{ paddingBottom: space.m }}>
                 <Txt role="caption" tone="inkSoft" style={{ paddingBottom: space.s }}>{words.hint}</Txt>
-                {option(`assignment-${r.id}-auto`, zh ? '自动' : 'Automatic', null, picked === null, () => void pick(r.id, null))}
+                {option(`assignment-${r.id}-auto`, zh ? '自动' : 'Automatic', r.automatic && (zh ? `现在会选 ${whoLine(r.automatic)}` : `Right now: ${whoLine(r.automatic)}`), picked === null, () => void pick(r.id, null))}
                 {r.options.map(o => option(`assignment-${r.id}-${o.id}`, o.name, o.model, picked === o.id, () => void pick(r.id, o.id)))}
                 {note ? <Txt testID="assignments-note" role="caption" tone="bad" accessibilityLiveRegion="polite">{note}</Txt> : null}
               </View>

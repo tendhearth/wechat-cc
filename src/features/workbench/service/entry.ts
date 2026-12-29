@@ -20,7 +20,7 @@ import { publicTask } from '../../../adapters/store/workbench/store'
 import { canonicalEntryHash, composeEntryPrompt, entryOrigin, parseEntryInput, type EntryContext, type EntryInput, type EntryOptions } from '../../../adapters/workbench/task-entry'
 import { directoryIdentity } from './directory-identity'
 import { prepareWorktreeStart, ensureWorktree, headShaAsync, planWorktree, repoRootOrFailAsync, type WorktreePlan } from '../../../adapters/git/worktree-workspaces'
-import { defaultProviderOf, type ServiceCtx } from './ctx'
+import { providerWhenUnnamed, type ServiceCtx } from './ctx'
 import type { EntryResult } from './types'
 import type { AdmissionDomain } from './admission'
 import type { ExecuteDomain } from './execute'
@@ -63,13 +63,13 @@ export function makeEntryDomain(ctx:ServiceCtx, domains:EntryDomains) {
       return[{id,displayName:ctx.deps.registry.namesOf(id).name,settingsLabel:ctx.deps.registry.namesOf(id).settings,available:!reason,...(reason?{unavailableReason:{code:reason,message:p.opts.workbench.unavailableReason??(reason==='unattended_ack_required'?'请先在电脑上确认免审执行。':executionFailureMessage(reason))}}:{}),capabilities:structuredClone(p.opts.workbench)}]
     })
   }
-  const defaultProviderFor=(providers:EntryOptions['providers'])=>providers.find(p=>p.id===defaultProviderOf(ctx)&&p.available)?.id??null
+  const defaultProviderFor=(providers:EntryOptions['providers'])=>providers.find(p=>p.id===providerWhenUnnamed(ctx)&&p.available)?.id??null
   const planExecutors=()=>{
     const providers=entryProviders()
     return {
       available:providers.filter(p=>p.available).map(p=>p.id),
       defaultProviderId:defaultProviderFor(providers),
-      defaultUnavailableReason:providers.find(p=>p.id===defaultProviderOf(ctx))?.unavailableReason,
+      defaultUnavailableReason:providers.find(p=>p.id===providerWhenUnnamed(ctx))?.unavailableReason,
     }
   }
   function entryOptions(context:EntryContext):EntryOptions {
@@ -116,7 +116,7 @@ export function makeEntryDomain(ctx:ServiceCtx, domains:EntryDomains) {
       const materialSnapshot=prepared.attachments
       const target=input.target,project=target.kind==='project'?projects().find(p=>p.id===target.projectId):null
       if(input.target.kind==='project'&&!project)throw Error('project_stale')
-      const providerId=input.providerId??project?.providerId??defaultProviderOf(ctx)
+      const providerId=input.providerId??project?.providerId??providerWhenUnnamed(ctx)
       if(!providerId)throw Error('unavailable_provider')
       const execution=normalizeExecutionChoice(input.execution,PROVIDER_EXECUTION_CHOICE)
       requireEntryInput(providerId,materialSnapshot,execution,text)

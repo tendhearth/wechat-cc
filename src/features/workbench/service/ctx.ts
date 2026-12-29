@@ -106,7 +106,7 @@ export interface ServiceCtx {
 }
 
 /** 没点名时交给谁(此刻)。 */
-export function defaultProviderOf(ctx: Pick<ServiceCtx, 'deps'>): string | undefined {
+export function providerWhenUnnamed(ctx: Pick<ServiceCtx, 'deps'>): string | undefined {
   const d = ctx.deps.defaultProvider
   return typeof d === 'function' ? d() : d
 }

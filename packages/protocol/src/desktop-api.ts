@@ -1740,6 +1740,7 @@ export const AssignmentRow = z.object({
   missing: z.object({ id: z.string(), name: z.string(), reason: z.enum(['off', 'missing']) }).optional(),
   private: AssignmentWho.optional(),
   next: AssignmentWho.nullable().optional(),
+  automatic: AssignmentWho.nullable(),
   options: z.array(AssignmentWho),
 })
 export type AssignmentRowT = z.infer<typeof AssignmentRow>

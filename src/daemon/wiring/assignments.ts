@@ -31,6 +31,7 @@ export function makeAssignments(d: {
       ?? (isKnownProviderId(id) ? boot.currentModelFor?.(id) : undefined) ?? (id === 'codex' ? process.env.CODEX_MODEL : undefined) ?? null
     const evalModel = (id: string) => providerCallTarget(registry.get(id)?.provider, id, 'cheapEval').model ?? null
     const who = (id: string, of = model): AssignmentWho => ({ id, name: name(id), model: of(id) })
+    const maybe = (id: string | null | undefined, of = model) => id ? who(id, of) : null
     const gone = (id: string) => ({ missing: { id, name: name(id), reason: off.has(id) ? 'off' as const : 'missing' as const } })
     /** 选了谁、自动会先想到谁、实际是谁 ⇒ 这一行怎么解释。 */
     const explain = (now: string | null, chosen: string | undefined, first: string | undefined, plain: 'default' | 'first') =>
@@ -47,15 +48,15 @@ export function makeAssignments(d: {
     const chatRow: AssignmentRow = {
       id: 'chat', auto: chatAuto, now: { ...who(chatOn), ...(pin && chatOn === answering ? { model: pin } : {}) },
       ...(mode.kind !== 'solo' ? { why: 'multi' as const } : explain(chatOn, chatAuto ? undefined : answering, undefined, 'default')),
-      options: registry.list().map(id => who(id)),
+      automatic: who(fallback), options: registry.list().map(id => who(id)),
     }
 
     const works = registry.list().filter(id => isWorkbenchExecutorCapabilities(registry.get(id)?.opts.workbench))
     const task = [cfg.taskProvider, fallback].find(id => id && works.includes(id)) ?? null
-    const tasks: AssignmentRow = { id: 'tasks', auto: !cfg.taskProvider, now: task ? who(task) : null, ...explain(task, cfg.taskProvider, fallback, 'default'), options: works.map(id => who(id)) }
+    const tasks: AssignmentRow = { id: 'tasks', auto: !cfg.taskProvider, now: task ? who(task) : null, ...explain(task, cfg.taskProvider, fallback, 'default'), automatic: maybe(works.find(id => id === fallback)), options: works.map(id => who(id)) }
 
     const job = pickJobExecutor(id => registry.has(id), cfg.jobProvider)
-    const scheduled: AssignmentRow = { id: 'scheduled', auto: !cfg.jobProvider, now: job ? who(job) : null, ...explain(job, cfg.jobProvider, JOB_PROVIDER_IDS[0], 'first'), options: JOB_PROVIDER_IDS.filter(id => registry.has(id)).map(id => who(id)) }
+    const scheduled: AssignmentRow = { id: 'scheduled', auto: !cfg.jobProvider, now: job ? who(job) : null, ...explain(job, cfg.jobProvider, JOB_PROVIDER_IDS[0], 'first'), automatic: maybe(pickJobExecutor(id => registry.has(id))), options: JOB_PROVIDER_IDS.filter(id => registry.has(id)).map(id => who(id)) }
 
     const peer = boot.delegatePeers[chatOn] ?? null, wanted = boot.pickDelegatePeers ? boot.pickDelegatePeers(cfg.delegatePeer)[chatOn] ?? null : peer
     const asked = (boot.delegateChoices ?? []).filter(id => id !== chatOn)
@@ -64,7 +65,7 @@ export function makeAssignments(d: {
     const opinion: AssignmentRow = {
       id: 'opinion', auto: !chosenPeer, now: peer ? who(peer) : null,
       ...(peer !== wanted ? { why: peer ? 'first' as const : 'none' as const, next: wanted ? who(wanted) : null } : explain(peer, chosenPeer, undefined, 'first')),
-      options: asked.map(id => who(id)),
+      automatic: maybe(boot.pickDelegatePeers?.()[chatOn]), options: asked.map(id => who(id)),
     }
 
     const plan = registry.cheapEvalPlan?.() ?? { order: [], private: [] }, pinned = cfg.cheapEvalProvider
@@ -72,7 +73,7 @@ export function makeAssignments(d: {
     const background: AssignmentRow = {
       id: 'background', auto: !pinned, now: evaluator ? who(evaluator, evalModel) : null, ...explain(evaluator, pinned, undefined, 'first'),
       ...(quiet && quiet !== evaluator ? { private: who(quiet, evalModel) } : {}),
-      options: plan.order.map(id => who(id, evalModel)),
+      automatic: maybe(plan.order[0], evalModel), options: plan.order.map(id => who(id, evalModel)),
     }
     return [chatRow, tasks, scheduled, opinion, background]
   }

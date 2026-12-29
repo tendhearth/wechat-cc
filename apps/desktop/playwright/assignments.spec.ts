@@ -10,11 +10,11 @@ import { test, expect, clickRevealed } from './fixtures'
 const codex = { id: 'codex', name: 'Codex', model: 'gpt-6.3-astra' }, api = { id: 'openai', name: '自定义 AI 服务', model: 'Qwen3.8' }
 const agy = { id: 'agy', name: 'Gemini · 账号连接', model: 'gemini-4' }, off = { id: 'claude', name: 'Claude', reason: 'off' }
 const first = () => [
-  { id: 'chat', auto: false, now: api, why: 'chosen', options: [codex, api, agy] },
-  { id: 'tasks', auto: true, now: codex, why: 'default', options: [codex, api] },
-  { id: 'scheduled', auto: true, now: codex, why: 'instead', missing: off, options: [codex] },
-  { id: 'opinion', auto: true, now: codex, why: 'first', options: [codex] },
-  { id: 'background', auto: false, now: agy, why: 'chosen', private: { ...api, model: 'DeepSeek-V4' }, options: [{ ...api, model: 'DeepSeek-V4' }, agy, codex] },
+  { id: 'chat', auto: false, now: api, why: 'chosen', automatic: codex, options: [codex, api, agy] },
+  { id: 'tasks', auto: true, now: codex, why: 'default', automatic: codex, options: [codex, api] },
+  { id: 'scheduled', auto: true, now: codex, why: 'instead', missing: off, automatic: codex, options: [codex] },
+  { id: 'opinion', auto: true, now: codex, why: 'first', automatic: codex, options: [codex] },
+  { id: 'background', auto: false, now: agy, why: 'chosen', private: { ...api, model: 'DeepSeek-V4' }, automatic: { ...api, model: 'DeepSeek-V4' }, options: [{ ...api, model: 'DeepSeek-V4' }, agy, codex] },
 ] as Array<Record<string, any>>
 
 async function backend(page: Page) {
