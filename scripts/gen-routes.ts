@@ -35,6 +35,9 @@ export const STATUS_TABLE_JS = join(ROOT, 'apps', 'desktop', 'src', 'generated',
 export const CC_ACTIVITY_JS = join(ROOT, 'apps', 'desktop', 'src', 'generated', 'cc-activity.js')
 export const renderCCActivity = () => '// Generated from packages/protocol/src/cc-activity.js; bun run gen:routes\n' + readFileSync(join(ROOT, 'packages/protocol/src/cc-activity.js'), 'utf8')
 
+export const TASK_HELPERS_JS = join(ROOT, 'apps', 'desktop', 'src', 'generated', 'task-helpers.js')
+export const renderTaskHelpersJs = () => '// Generated from packages/protocol/src/task-helpers.js; bun run gen:routes\n' + readFileSync(join(ROOT, 'packages/protocol/src/task-helpers.js'), 'utf8')
+
 export const SUBSCRIPTION_USAGE_DISPLAY_JS = join(ROOT, 'apps', 'desktop', 'src', 'generated', 'subscription-usage-display.js')
 export const renderSubscriptionUsageDisplay = () => '// Generated from packages/protocol/src/subscription-usage-display.js; bun run gen:routes\n'
   + readFileSync(join(ROOT, 'packages', 'protocol', 'src', 'subscription-usage-display.js'), 'utf8')
@@ -147,6 +150,8 @@ export function writeWorkbenchRoutes(path = WORKBENCH_ROUTES_JSON): boolean {
     const prevStatus = existsSync(STATUS_TABLE_JS) ? readFileSync(STATUS_TABLE_JS, 'utf8') : undefined
     const status = renderStatusTable()
     if (status !== prevStatus) { writeFileSync(STATUS_TABLE_JS, status); changed = true }
+    const helpers = renderTaskHelpersJs()
+    if (!existsSync(TASK_HELPERS_JS) || readFileSync(TASK_HELPERS_JS, 'utf8') !== helpers) { writeFileSync(TASK_HELPERS_JS, helpers); changed = true }
     const activity = renderCCActivity()
     if (!existsSync(CC_ACTIVITY_JS) || readFileSync(CC_ACTIVITY_JS, 'utf8') !== activity) { writeFileSync(CC_ACTIVITY_JS, activity); changed = true }
     const usageDisplay = renderSubscriptionUsageDisplay()
@@ -168,7 +173,7 @@ if (import.meta.main) {
     const previous = existsSync(WORKBENCH_ROUTES_JSON) ? readFileSync(WORKBENCH_ROUTES_JSON, 'utf8') : undefined
     const calls = existsSync(DAEMON_CALLS_JS) ? readFileSync(DAEMON_CALLS_JS, 'utf8') : undefined
     const status = existsSync(STATUS_TABLE_JS) ? readFileSync(STATUS_TABLE_JS, 'utf8') : undefined
-    if (renderWorkbenchRoutes(previous) !== previous || renderDaemonCalls() !== calls || renderStatusTable() !== status || !existsSync(CC_ACTIVITY_JS) || readFileSync(CC_ACTIVITY_JS, 'utf8') !== renderCCActivity()) {
+    if (renderWorkbenchRoutes(previous) !== previous || renderDaemonCalls() !== calls || renderStatusTable() !== status || !existsSync(TASK_HELPERS_JS) || readFileSync(TASK_HELPERS_JS, 'utf8') !== renderTaskHelpersJs() || !existsSync(CC_ACTIVITY_JS) || readFileSync(CC_ACTIVITY_JS, 'utf8') !== renderCCActivity()) {
       console.error(`${WORKBENCH_ROUTES_JSON} / ${DAEMON_CALLS_JS} 和路由表不一致:跑 bun run gen:routes`)
       process.exit(1)
     }

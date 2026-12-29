@@ -59,6 +59,8 @@ export { CheckupViewSchema, CheckupEstimateSchema } from './checkup'
 export { checkupEstimateSummary } from './checkup-estimate'
 export { CC_ACTIVITY, createCCActivity, successfulCCResults, CC_RESPONSE, createCCResponsePerformance } from './cc-activity.js'
 export type { CCPhase, CCStream } from './cc-activity.js'
+export { taskHelpers } from './task-helpers.js'
+export type { HelperStep, TaskHelper } from './task-helpers.js'
 
 export type {CheckupInterview,CheckupQuality,CheckupRatio,CheckupReview} from './checkup'
 export * from './checkup-review'
@@ -79,3 +81,4 @@ export * from './approval-lookup'
 export { usageRows, usageWindowDisplay } from './subscription-usage-display.js'
 
 export * from './phone-join'
+export type { MatterHelperT } from './api'

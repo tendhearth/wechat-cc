@@ -170,6 +170,12 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
     ]
     portfolio.notes=[{id:1,matterId:IDS.portfolio,runId:'demo-assets',author:'codex',kind:'note',text:lastLang==='zh-Hans'?'素材在 assets/portfolio/，沿用浅色版。':'Assets are in assets/portfolio/. Use the light version.',createdAt:n-300_000},
       {id:2,matterId:IDS.portfolio,runId:'demo-assets',author:'codex',kind:'artifact',text:'2 files · assets/portfolio/hero.webp · demo123 · ~/Projects/portfolio',createdAt:n-300_000}]
+    // 演示派出去的小助手:一个在做、一个做完了
+    const zh = lastLang === 'zh-Hans'
+    portfolio.helpers = [
+      { id: 'demo-helper-2', job: zh ? '核对图片尺寸' : 'Check image sizes', model: 'claude-sonnet-5-6', state: 'running', now: zh ? '读取文件' : 'Read a file', said: null, startedAt: n - 120_000, updatedAt: n - 20_000 },
+      { id: 'demo-helper-1', job: zh ? '找旧页面的链接' : 'Find links on the old page', model: 'claude-haiku-5-5', state: 'done', now: null, said: zh ? '一共 14 个链接，两个已经打不开。' : '14 links in total. Two no longer work.', startedAt: n - 260_000, updatedAt: n - 180_000 },
+    ]
     const notes = map.get(IDS.notes)!.detail
     notes.agentRuns = ['codex', 'claude', 'codex'].map((executor, position) => ({matterId:IDS.notes,runId:`demo-notes-${position}`,executor,brief:'',position,status:position===0?'completed':position===1?'running':'queued',createdAt:n-DAY,endedAt:position===0?n-DAY:null}))
     notes.runId = 'demo-notes-1'

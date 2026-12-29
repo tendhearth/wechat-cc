@@ -1,4 +1,4 @@
-import {replyMetadataFields} from '@wechat-cc/protocol'
+import {replyMetadataFields,taskHelpers} from '@wechat-cc/protocol'
 import type { ListMatters, Matter, MatterActStep, MatterActTurn, MatterBinding, MatterLog, MatterOrigin, MatterSession, MatterStore, MatterTurn, SayReceipts, MatterAgent, MatterNote } from '../../ports/matters'
 import {randomUUID} from '../../lib/random'
 import { legacyPermissionDescription, type PendingWorkbenchPermission, type PermissionDecision, type PendingUserInput, type Artifact, type LiveInput, type Attachment } from '../../ports/workbench'
@@ -9,7 +9,7 @@ import {lifecycleOfTaskView,wireMatter,type WireMatter} from '../../domain/matte
 import {phoneMayOpenMatter} from '../../domain/matters/phone-scope'
 import {isReadyStep} from '../../domain/matters/ready-step'
 import {latestChanges,type ReviewTurnLike} from '../../domain/matters/phone-changes'
-import type {ChatAttachmentT,MatterEventT} from '@wechat-cc/protocol'
+import type {ChatAttachmentT,HelperStep,MatterEventT,MatterHelperT} from '@wechat-cc/protocol'
 
 /**
  * matters/service.ts — 各表面共用的"一件事"读写面:列表、详情、往一件事说话。
@@ -42,12 +42,19 @@ export type MatterQuotaHandoff =
   | {state:'offer';from:string;to:string;kind:'quota'|'rate_limit';resetAt:number}
   | {state:'none';from:string;kind:'quota'|'rate_limit';resetAt:number}
   | {state:'handed';from:string;to:string;matterId:string}
-export interface MatterDetail extends MatterTaskControls {terminalParticipants?:import('../../ports/matters').TerminalParticipation[];agentRuns?:MatterAgent[];notes?:MatterNote[];notesTotal?:number;/** 线上形状:带旧 status(wire-compat.ts 第一行)。 */matter:WireMatter;bindings:MatterBinding[];sessions:MatterSession[];task:MatterTaskView|null;events:MatterDetailEvent[];nativeStart?:MatterNativeStart;quotaHandoff?:MatterQuotaHandoff;/** CC 自己做的事(M5c):最近的轮,新的在前,每轮带自己的步。只有 act 带;读不到就不带。 */actTurns?:MatterActTurn[]}
+export interface MatterDetail extends MatterTaskControls {helpers?:MatterHelperT[];terminalParticipants?:import('../../ports/matters').TerminalParticipation[];agentRuns?:MatterAgent[];notes?:MatterNote[];notesTotal?:number;/** 线上形状:带旧 status(wire-compat.ts 第一行)。 */matter:WireMatter;bindings:MatterBinding[];sessions:MatterSession[];task:MatterTaskView|null;events:MatterDetailEvent[];nativeStart?:MatterNativeStart;quotaHandoff?:MatterQuotaHandoff;/** CC 自己做的事(M5c):最近的轮,新的在前,每轮带自己的步。只有 act 带;读不到就不带。 */actTurns?:MatterActTurn[]}
 export interface MatterSayInput {requestId:string;runId?:string;draftId?:string;attachmentIds?:string[]}
 type MatterMaterials=Pick<MatterSayInput,'draftId'|'attachmentIds'>
 export interface MatterArtifactInput {artifactId:string;sha256:string;offset:number;length?:number}
 export const MATTER_ARTIFACT_CHUNK_BYTES=128*1024
 export interface MatterArtifactChunk {taskId:string;artifactId:string;name:string;mime:string;size:number;sha256:string;offset:number;nextOffset:number;contentBase64:string}
+/** 手机上看得见派出去的小助手:还在做的在前,至多 20 个,每个的话截到 1000 字(一帧放得下)。 */
+const HELPERS_MAX=20,HELPER_SAID_MAX=1000
+function helpersOf(d:{task:MatterTaskView;events:readonly unknown[];runId?:string}):MatterHelperT[] {
+  const all=taskHelpers(d.events as readonly HelperStep[],!!d.runId),working=all.filter(h=>h.state==='running').slice(-HELPERS_MAX),room=HELPERS_MAX-working.length
+  const latest=room>0?all.filter(h=>h.state!=='running').slice(-room):[]
+  return [...working,...latest].map(h=>({...h,said:h.said&&h.said.length>HELPER_SAID_MAX?h.said.slice(0,HELPER_SAID_MAX-1)+'…':h.said}))
+}
 export interface MattersServiceDeps {
   /** daemon 的目标回执，仅标识、不含正文；失败不得改变原输入路径。 */
   onSayTarget?:(target:{requestId:string;matterId:string})=>void
@@ -271,7 +278,7 @@ export function makeMattersService(deps:MattersServiceDeps):MattersService {
     async detail(id){
       const matter=require(id)
       let task:MatterTaskView|null=null,events:MatterDetailEvent[]=[]
-      let ledger:{agentRuns?:MatterAgent[];notes?:MatterNote[];notesTotal?:number}={}
+      let ledger:{agentRuns?:MatterAgent[];notes?:MatterNote[];notesTotal?:number}={},helpers:MatterHelperT[]=[]
       let controls:MatterTaskControls={permissions:[],questions:[],artifacts:[],inputs:[]}
       let nativeStart:MatterNativeStart|undefined
       let quotaHandoff:MatterQuotaHandoff|undefined
@@ -291,6 +298,7 @@ export function makeMattersService(deps:MattersServiceDeps):MattersService {
             artifacts:(d.artifacts??[]).filter(a=>a.taskId===id).map(({id,taskId,name,mime,size,sha256,createdAt,approvedAt})=>({id,taskId,name,mime,size,sha256,createdAt,approvedAt})),
             inputs:(d.inputs??[]).filter(input=>input.taskId===id).map(publicInput),
           }
+          helpers=helpersOf(d)
           if(d.requiresExternalClose)nativeStart={mode:d.continuation?.mode==='restart_required'?'fresh_context':'native_resume',providerId:d.task.providerId}
         }
         catch{/* 任务记录不在了也不让详情整个失败:matter 本身还在 */}
@@ -302,7 +310,7 @@ export function makeMattersService(deps:MattersServiceDeps):MattersService {
       const named=namesFor([...(agents??[]),...(ledger.agentRuns??[]).map(a=>a.executor),task?.providerId,nativeStart?.providerId,quotaHandoff?.from,quotaHandoff&&'to' in quotaHandoff?quotaHandoff.to:undefined])
       const act=actOf(matter,deps.actTurnLimit??20)
       const status=deps.store.legacyStatuses([matter.id]).get(matter.id)??'open'
-      return {matter:wireMatter({...(act?.matter??matter),...(agents?.length?{agents}:{}),...named},status),...(act?{actTurns:act.turns}:{}),bindings:deps.store.bindings(id),sessions:deps.store.sessions(id),task,events,...controls,...ledger,...(nativeStart?{nativeStart}:{}),...(quotaHandoff?{quotaHandoff}:{})}
+      return {matter:wireMatter({...(act?.matter??matter),...(agents?.length?{agents}:{}),...named},status),...(act?{actTurns:act.turns}:{}),bindings:deps.store.bindings(id),sessions:deps.store.sessions(id),task,events,...controls,...ledger,...(helpers.length?{helpers}:{}),...(nativeStart?{nativeStart}:{}),...(quotaHandoff?{quotaHandoff}:{})}
     },
     conversationEvents(since,limit){const owner=deps.chat?.ownerChatId();return owner?deps.chat?.events?.(owner,since,limit):null},
     stopConversation(turnId){const owner=deps.chat?.ownerChatId();return !!owner&&!!deps.chat?.stop?.(owner,turnId)},
