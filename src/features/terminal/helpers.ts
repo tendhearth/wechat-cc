@@ -7,10 +7,11 @@
  *   Codex   同一个 sessions 目录里另一份 rollout,第一行写着 parent_thread_id 和 agent_path(名字就是活)
  * 步的说法和会话正文同一套(cli-activity 的 feedActivity:同样过滤、打码)。
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import type { CliHelperT } from '@wechat-cc/protocol/desktop-api'
 import { redactSecrets } from '../../domain/cli-transcript'
+import { readJsonFile } from '../../lib/read-json-file'
 import { readTerminalBytes, TERMINAL_RECORD_BYTES } from '../../lib/terminal-record'
 import type { TerminalStepPayload } from '../../ports/terminal-steps'
 import { feedActivity } from './cli-activity'
@@ -92,7 +93,7 @@ export function makeHelpers(deps: { now?: () => number } = {}) {
       const id = /^agent-([A-Za-z0-9_-]{1,120})\.jsonl$/.exec(name)?.[1]
       if (!id) return []
       let meta: Row = {}
-      try { meta = obj(JSON.parse(readFileSync(join(dir, `agent-${id}.meta.json`), 'utf8'))) } catch { /* 老版本没有这份 */ }
+      try { meta = obj(readJsonFile(join(dir, `agent-${id}.meta.json`))) } catch { /* 老版本没有这份 */ }
       const kind = str(meta.agentType), model = str(meta.model)
       return [{ id, path: join(dir, name), job: str(meta.description) ?? '', kind: kind === 'general-purpose' ? null : kind, model: model === 'inherit' ? null : model, parent: null, finished: meta.finished === true }]
     })
