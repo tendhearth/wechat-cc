@@ -36,7 +36,7 @@ interface Options {
   quotaRegistry?: import('../../domain/provider-quota').QuotaRegistry
   /** 这家执行者现在被拒着(出口地区用不了);执行者列表照实带出去。 */
   refusal?: (providerId: string) => { code: string; since: string } | null
-  defaultProvider?: string
+  defaultProvider?: ServiceCtx['deps']['defaultProvider']
   planPlaces?:()=>readonly import('../../adapters/workbench/matter-plan-input').PlanPlace[]
   planConversation?:ServiceCtx['deps']['planConversation']
   registeredProjects?:()=>Array<{alias:string;path:string}>

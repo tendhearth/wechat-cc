@@ -3,7 +3,9 @@
  * 经 CC 开口那道门(say)开一轮;跑完 forget。
  */
 import { collectOwnerReply, ownerReplyParts } from '../../app/collect-owner-reply'
+import { loadAgentConfig } from '../../lib/agent-config'
 import { loadCompanionConfig } from '../../lib/companion-config'
+import { JOB_PROVIDER_IDS } from '../../lib/provider-ids'
 import { localParts } from '../../lib/local-time'
 import { JOB_PROFILE, REVIEW_PROFILE } from '../../domain/user-tier'
 import { replyTextStrategyFor } from '../../domain/capability-matrix'
@@ -17,11 +19,12 @@ function errMsg(err: unknown): string { return err instanceof Error ? err.messag
 /** skipped:quiet / skipped:care_off:SpeechPolicy 的判定(晨报、周报是 initiative —— 赶上免打扰当天记 skipped:quiet,别烦我 ⇒ skipped:care_off)。 */
 export type JobTurnResult = 'sent' | 'silent' | 'skipped:executor' | 'skipped:busy' | 'skipped:degraded' | 'skipped:network' | 'skipped:quiet' | 'skipped:care_off' | 'skipped:missed' | `failed:${string}`
 
-/** 定时那一轮用谁:装着 claude 就 claude,没有再 codex —— 不跟主人对话的执行者走(真机核对 10-20:对话用 openai 的主人,
- *  定时天天 skipped:executor)。只有这两家的只读档靠得住(Claude 走 profileGate,Codex 走只读沙箱)。 */
-export const JOB_PROVIDERS = ['claude', 'codex'] as const
-export function pickJobExecutor(has: (id: string) => boolean): (typeof JOB_PROVIDERS)[number] | null {
-  return JOB_PROVIDERS.find(id => { try { return has(id) } catch { return false } }) ?? null
+/** 定时那一轮用谁:主人在「谁来做」里选过就用那家,没选或那家没接上 ⇒ 装着 claude 就 claude,没有再 codex —— 不跟主人对话的
+ *  执行者走(真机核对 10-20:对话用 openai 的主人,定时天天 skipped:executor)。 */
+export const JOB_PROVIDERS = JOB_PROVIDER_IDS
+export function pickJobExecutor(has: (id: string) => boolean, chosen?: string): (typeof JOB_PROVIDERS)[number] | null {
+  const on = JOB_PROVIDERS.filter(id => { try { return has(id) } catch { return false } })
+  return on.find(id => id === chosen) ?? on[0] ?? null
 }
 /** 定时那一轮最多跑多久(比 runner 的 5 分钟兜底短):不说话超过它 ⇒ turn_timeout;一直在说也到点就 cancel。 */
 export const JOB_TURN_MAX_MS = 4 * 60_000
@@ -36,7 +39,7 @@ export function makeRunJobTurn(deps: TickDeps, dispatch: TickDispatch) {
     // provider_denied 不挡这里:定时自己挑执行者(JOB_PROVIDERS)、用 JOB_PROFILE,不用这个对话的 mode provider。
     const { proj } = gate
     const registry = deps.boot.registry as { has?: (id: string) => boolean }
-    const providerId = args.provider ? ((JOB_PROVIDERS as readonly string[]).includes(args.provider) && (registry.has?.(args.provider) ?? false) ? args.provider : null) : pickJobExecutor(id => registry.has?.(id) ?? false)
+    const providerId = args.provider ? ((JOB_PROVIDERS as readonly string[]).includes(args.provider) && (registry.has?.(args.provider) ?? false) ? args.provider : null) : pickJobExecutor(id => registry.has?.(id) ?? false, loadAgentConfig(deps.stateDir).jobProvider)
     if (!providerId) return 'skipped:executor'
     if (gate.blocked === 'session_in_flight') return 'skipped:busy'
     // 能不能开口交给 SpeechPolicy(第三批 3a):主人建的定时是 requested(免打扰 / 别烦我照发);晨报、周报是

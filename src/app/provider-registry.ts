@@ -213,6 +213,8 @@ export interface ProviderRegistry {
    * 从 11:25 起全挂,只在日志里;这里让总览看得见。
    */
   cheapEvalHealth?(): CheapEvalHealth
+  /** 后台判断按什么顺序找谁(「谁来做」照着写):order 是自动时的先后,private 是私密材料只走的那几家(钉了其中一家就只剩它)。 */
+  cheapEvalPlan?(): { order: ProviderId[]; private: ProviderId[] }
   /**
    * Resolve the STRONG one-shot eval of a SPECIFIC provider (the default
    * provider, for the /chat verdict) — unlike getCheapEval, no cross-provider
@@ -400,6 +402,12 @@ export function createProviderRegistry(opts?: {
       return out
     } catch (err) { if (!options?.signal?.aborted) noteRefusal(id, err); throw err }
   }
+  /** 有后台判断能力的,按偏好序。 */
+  const evalOrder = () => [...new Set([...CHEAP_EVAL_PREFERENCE, ...entries.keys()])].filter(id => entries.get(id)?.provider.cheapEval)
+  const privateEvalIds = () => {
+    const pinned = readPinnedId() as ProviderId | undefined, ids = evalOrder().filter(id => PRIVATE_CHEAP_EVAL_PROVIDERS.has(id))
+    return pinned && ids.includes(pinned) ? [pinned] : ids
+  }
   const readPinnedId = (): string | undefined =>
     typeof opts?.cheapEvalProvider === 'function' ? opts.cheapEvalProvider() : opts?.cheapEvalProvider
   /** 不看钉死项的解析:偏好序 → 其余;多个候选时带运行时故障转移。 */
@@ -542,12 +550,10 @@ export function createProviderRegistry(opts?: {
     cheapEvalHealth() {
       return { ...evalHealth }
     },
+    cheapEvalPlan: () => ({ order: evalOrder(), private: privateEvalIds() }),
     getCheapEval(options) {
       if (options?.private) {
-        const pinned = readPinnedId() as ProviderId | undefined
-        const candidates = [...new Set([...CHEAP_EVAL_PREFERENCE, ...entries.keys()])]
-          .filter(id => PRIVATE_CHEAP_EVAL_PROVIDERS.has(id) && entries.get(id)?.provider.cheapEval)
-        const ids = pinned && candidates.includes(pinned) ? [pinned] : candidates
+        const ids = privateEvalIds()
         if (!ids.length) return null
 
         return (prompt, requestOptions) => withoutPrivateLogging(async () => {

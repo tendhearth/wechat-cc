@@ -13,6 +13,7 @@ import { loadAccess } from '../../lib/access'
 import type { Db } from '../../lib/db'
 import type { Lifecycle } from '../../lib/lifecycle'
 import { resolveAdminChatId, type Bootstrap } from '../../daemon/bootstrap/index'
+import { loadAgentConfig } from '../../lib/agent-config'
 import { loadCompanionConfig } from '../../lib/companion-config'
 import type { WechatSend } from '../../ports/wechat'
 import type { makeJobsStore } from '../../adapters/store/scheduled-jobs-store'
@@ -73,7 +74,7 @@ export function wireJobs(d: WireJobsDeps) {
     timezone: () => loadCompanionConfig(stateDir).timezone ?? 'Asia/Shanghai',
     now: () => Date.now(),
     log: (t, l) => log(t, l),
-    jobExecutor: () => pickJobExecutor(id => boot.registry.has(id as never)),
+    jobExecutor: () => pickJobExecutor(id => boot.registry.has(id as never), loadAgentConfig(stateDir).jobProvider),
     briefPrefs,
     ...(d.quietWindow ? { quietWindow: d.quietWindow } : {}),
   })

@@ -78,7 +78,7 @@ describe('每一行', () => {
   it('每个区只有短行名,开关说明藏起来但留作悬停和读屏', async () => {
     await load()
     const labels = (z: string) => [...document.querySelectorAll(`#settings-zone-${z} .settings-label`)].filter(e => !e.closest('.settings-group[hidden]')).map(e => e.textContent!.trim())
-    expect(labels('cc')).toEqual(['AI', '谁能找 CC'])
+    expect(labels('cc')).toEqual(['谁来做', 'AI', '谁能找 CC'])
     expect(labels('conn')).toEqual(['微信', '手机', '连不上时'])
     expect(labels('pref')).toEqual(['开机启动', '自动同意', '网络守护', '小结', '日历'])
     // 「账号」那一行由 account-setting.js 在账号功能开着时画(见 account-setting.test.ts)。

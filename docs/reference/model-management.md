@@ -28,6 +28,12 @@
 
 4. **桌面设置「CC 用什么」**：「默认大脑」和「默认模型」用于日常设置，展开「各服务的默认模型」后可逐家调整已接入的服务。Claude、Codex 和 Antigravity CLI 提供可选列表，其余支持手填模型 ID。各服务的默认模型独立保存。当前对话固定的模型仍在「对话模型」里设置。
 
+## 哪件活由谁做
+
+桌面设置「谁来做」(`GET|POST /v1/assignments`,`src/daemon/wiring/assignments.ts`)一件活一行:聊天、新任务、定时任务、问别的 AI、后台整理。写的是真正在做的那家和为什么,能换成某一家或「自动」。当手的电脑显示和改的都是家里那份。
+
+选择存在 `agent-config.json`:`taskProvider`、`jobProvider`(只收 claude / codex)、`delegatePeer`、`cheapEvalProvider`;对应 config-surface 的 `task_provider`、`job_provider`、`delegate_peer`、`cheap_eval_provider`,所以也能直接跟 CC 说。前两样和后台整理下一次就生效;「问别的 AI 时问谁」写在会话的工具里,CC 空下来会自己重启一次再生效(`self-restart/wire.ts` 的 `settingsChanged`)。选的那家用不了时按自动来,选择留着。设计稿:`superpowers/specs/2026-12-28-who-does-what-design.md`。
+
 ## bot 自己能换
 
 - `model_get` / `model_set`(wechat MCP,`src/mcp-servers/wechat/tools-daemon.ts`):同家换版本 → `GET|POST /v1/model?provider=`(`routes-daemon-control.ts`),立即写入该执行者的配置，空闲时清续接并释放活会话，忙时等当前回合结束。Claude 和 Codex 的型号分别写入 `claudeModel`、`codexModel`。旧 `model` 在下次写模型或切换执行者时迁移。

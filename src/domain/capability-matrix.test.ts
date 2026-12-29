@@ -33,6 +33,13 @@ describe('delegatePeerFor', () => {
   ])('%s', (_name, provider, usable, disabled, expected) => {
     expect(delegatePeerFor(provider, on(usable, disabled))).toBe(expected)
   })
+  it('主人选过的优先;用不了、停用了、或正好是自己,就按自动来', () => {
+    const pick = (provider: ProviderId, chosen: string, disabled: ProviderId[] = []) => delegatePeerFor(provider, { ...on(['claude', 'codex', 'openai'], disabled), chosen })
+    expect(pick('claude', 'openai')).toBe('openai')
+    expect(pick('openai', 'openai')).toBe('claude')
+    expect(pick('claude', 'openai', ['openai'])).toBe('codex')
+    expect(pick('claude', 'nope')).toBe('codex')
+  })
 })
 
 describe('CAPABILITY_MATRIX', () => {
