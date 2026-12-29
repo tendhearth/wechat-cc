@@ -795,3 +795,23 @@ it('operator 精确读取已结束的存档，设备仍按旧协议，过了多�
     expect((await (await run(true, activity)).json()).items).toHaveLength(3)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
+
+describe('会话派出去的小助手:记录在哪', () => {
+  it('登记里没记路径的(老会话)按会话号找;一分钟里不重找;登记里有了路径就换过去', () => {
+    let recorded: string | undefined, looked = 0
+    const session = () => ({ session_id: 'old', source: 'claude', cwd: '/p', ...(recorded ? { transcript_path: recorded } : {}) }) as never
+    const listed: string[] = []
+    const actions = makeCliPhoneActions({
+      hub: { lookup: session, list: () => [] }, relay: { pendingHash: () => null, owns: () => false }, resolve: () => false,
+      core: { resume: async () => ({ ok: true }) } as never, log: () => {}, steps: {} as never,
+      helpers: { list: (s: { transcript_path: string }) => { listed.push(s.transcript_path); return [] }, open: () => null } as never,
+      transcriptOf: s => { looked++; return s.transcript_path ?? '/found/old.jsonl' },
+    })
+    expect(actions.helpers!('old')).toEqual({ ok: true, helpers: [] })
+    actions.helpers!('old')
+    expect([looked, listed]).toEqual([1, ['/found/old.jsonl', '/found/old.jsonl']])
+    recorded = '/recorded/old.jsonl'
+    actions.helpers!('old')
+    expect(listed.at(-1)).toBe('/recorded/old.jsonl')
+  })
+})
