@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { HELPER_STALE_MS, makeHelpers } from './helpers'
+import { HELPER_STALE_MS, HELPER_STEPS_MAX, makeHelpers } from './helpers'
 
 const dirs: string[] = []
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
@@ -45,6 +45,15 @@ describe('Claude 会话的小助手', () => {
     expect(helpers.open(s, 'a1')!.helper.state).toBe('done')
     expect(helpers.open(s, '../s1')).toBeNull()
   })
+  it('步太多只给最近的,并说明;最后一条特别长也读得到', () => {
+    const { add, s } = setup(), helpers = makeHelpers()
+    add('many', { description: '多' }, [asks('去'), ...Array.from({ length: 150 }, (_, i) => reads(`/x/${i}.ts`))])
+    expect(helpers.open(s, 'many')).toMatchObject({ cut: true, items: { length: HELPER_STEPS_MAX } })
+    add('long', { description: '长' }, [asks('x'.repeat(1000)), reads('/x/a.ts'), said('结'.repeat(200_000))])
+    const long = helpers.open(s, 'long')!
+    expect(long.items.at(-1)).toMatchObject({ kind: 'said' })
+    expect(long.helper.model).toBe('claude-opus-5-6')
+  })
   it('没派过、Cursor 的会话 ⇒ 空', () => {
     const { s } = setup()
     expect(makeHelpers().list(s)).toEqual([])
@@ -68,5 +77,10 @@ describe('Codex 会话的小助手', () => {
     expect(by.c1).toMatchObject({ job: 'review auth', model: 'gpt-6.3-astra', state: 'done', parent: null })
     expect(by.c2).toMatchObject({ job: 'check tokens', kind: 'explorer', state: 'running', parent: 'c1' })
     expect(by.c3).toMatchObject({ job: 'Bo', state: 'stopped' })
+  })
+  it('隔了很久又接着说:最近派的也找得到', () => {
+    const d = join(root(), 'sessions'), main = put(join(d, '2026', '10', '01', 'rollout-main.jsonl'), [meta('main')])
+    put(join(d, '2026', '12', '27', 'rollout-late.jsonl'), [meta('late', { parent_thread_id: 'main', agent_path: '/root/late_one' }), turn])
+    expect(makeHelpers({ now: () => Date.UTC(2026, 11, 28) }).list({ session_id: 'main', source: 'codex', transcript_path: main }).map(h => h.job)).toEqual(['late one'])
   })
 })

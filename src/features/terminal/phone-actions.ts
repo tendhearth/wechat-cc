@@ -43,7 +43,7 @@ export interface CliPhoneActions {
   /** 最近几步(跑了什么、改了哪、说了什么)—— 从这件事的步读(M6d:第一次看时建那件事、导入一次),手机上看着它跑(2026-10-17)。 */
   activity(sessionId: string, page?: { limit: number; before?: string }, operator?: boolean): CliPhoneActivityResult
   /** 这条会话派出去的小助手(helpers.ts);带 helperId 时另给它做的每一步。 */
-  helpers?(sessionId: string, helperId?: string): { ok: true; helpers: CliHelperT[]; items?: Array<TerminalStepPayload & { id: string }> } | { ok: false; error: 'not_found' | 'cli_session_remote' | 'no_transcript' }
+  helpers?(sessionId: string, helperId?: string): { ok: true; helpers: CliHelperT[]; items?: Array<TerminalStepPayload & { id: string }>; cut?: boolean } | { ok: false; error: 'not_found' | 'cli_session_remote' | 'no_transcript' }
   /** 列表一眼(2026-10-17):在跑的会话此刻在做的那一步(从步读)。读不到 / 没有步骤 ⇒ null。 */
   currentStep(sessionId: string): TerminalStepPayload | null
   /** 开在电脑窗口里的 Claude 会话 id(2026-10-18);没接 ⇒ 空。 */
@@ -191,7 +191,7 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
       const session = { session_id: s.session_id, source: s.source, transcript_path: s.transcript_path }
       if (helperId === undefined) return { ok: true, helpers: deps.helpers.list(session) }
       const one = deps.helpers.open(session, helperId)
-      return one ? { ok: true, helpers: [one.helper], items: one.items } : { ok: false, error: 'not_found' }
+      return one ? { ok: true, helpers: [one.helper], items: one.items, cut: one.cut } : { ok: false, error: 'not_found' }
     },
     currentStep(sessionId) {
       const s = deps.hub.lookup(sessionId)

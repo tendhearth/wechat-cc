@@ -8,20 +8,25 @@
 import { V1, v1 } from '../daemon-client.js'
 
 /** @typedef {{ update(rows: any[]): void, unmount(): void }} Mounted */
-/** @typedef {{ mountHelpers(el: HTMLElement, open: (id: string) => Promise<any[]>): Mounted }} SharedUi */
+/** @typedef {{ mountHelpers(el: HTMLElement, open: (id: string) => Promise<any>): Mounted }} SharedUi */
 
 /** @param {{ host: HTMLElement, call: any, id: string, load?: () => Promise<SharedUi> }} deps */
 export function createSessionHelpers({ host, call, id, load = () => /** @type {Promise<any>} */ (import('../generated/shared-ui.js')) }) {
   /** @type {Mounted | null} */ let mounted = null
-  let busy = false
-  const open = async (/** @type {string} */ helper) => /** @type {any} */ (await v1(call, V1.cli.helpers, { query: { session_id: id, helper } })).items ?? []
+  let busy = false, gone = false
+  const open = async (/** @type {string} */ helper) => {
+    const r = /** @type {any} */ (await v1(call, V1.cli.helpers, { query: { session_id: id, helper } }))
+    return { items: r.items ?? [], cut: !!r.cut }
+  }
   return {
     async refresh() {
-      if (busy) return
+      if (busy || gone) return
       busy = true
       try {
         /** @type {any[]} */ const rows = /** @type {any} */ (await v1(call, V1.cli.helpers, { query: { session_id: id } })).helpers ?? []
-        if (rows.length && !mounted) mounted = (await load()).mountHelpers(host, open)
+        const ui = rows.length && !mounted ? await load() : null
+        if (gone) return
+        if (ui) mounted = ui.mountHelpers(host, open)
         mounted?.update(rows)
         host.hidden = !rows.length
       } catch (error) {
@@ -30,5 +35,7 @@ export function createSessionHelpers({ host, call, id, load = () => /** @type {P
         if (error instanceof TypeError) console.error('session helpers failed', error)
       } finally { busy = false }
     },
+    /** 这一页收了:画面一起收,还在路上的不再画。 */
+    dispose() { gone = true; mounted?.unmount(); mounted = null },
   }
 }

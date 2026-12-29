@@ -10,9 +10,9 @@ import { componentAppearance, space } from './tokens'
 import { Txt } from './Txt'
 import { useTheme } from './useTheme'
 
-type Items = NonNullable<CliHelpersResponseT['items']>
-/** 点开一个:它做的每一步和说的话。 */
-export type HelpersOpen = (id: string) => Promise<Items>
+type Opened = Required<Pick<CliHelpersResponseT, 'items'>> & Pick<CliHelpersResponseT, 'cut'>
+/** 点开一个:它做的每一步和说的话;cut = 更早的没有列。 */
+export type HelpersOpen = (id: string) => Promise<Opened>
 
 /** 一条会话派出去的小助手:收着只有一行;点开一行一个,再点看它做了什么。没派过就什么都不画。手机和桌面同一份。 */
 export function Helpers({ rows, open, surface = 'phone' }: { rows: readonly CliHelperT[]; open: HelpersOpen; surface?: Surface }) {
@@ -20,7 +20,7 @@ export function Helpers({ rows, open, surface = 'phone' }: { rows: readonly CliH
   const lang = useLang(), zh = lang === 'zh-Hans'
   const [shown, setShown] = useState(false)
   const [id, setId] = useState<string | null>(null)
-  const [items, setItems] = useState<Items | null>(null)
+  const [items, setItems] = useState<Opened | null>(null)
   const [failed, setFailed] = useState(false)
   const turn = useRef(0)
   const one = rows.find(r => r.id === id) ?? null
@@ -56,8 +56,8 @@ export function Helpers({ rows, open, surface = 'phone' }: { rows: readonly CliH
               </View>
               {failed ? <Txt role="small" tone="inkSoft">{zh ? '暂时读不到它做了什么。' : 'Its steps can’t be read right now.'}</Txt>
                 : !items ? <Txt role="small" tone="inkSoft">{t(lang, 'progress.loading')}</Txt>
-                : items.map((item, i) => <Txt key={item.id ?? i} selectable role={item.kind === 'step' ? 'caption' : 'small'} tone={item.error ? 'bad' : item.kind === 'said' ? 'ink' : 'inkSoft'}>
-                    {item.kind === 'you' ? `${zh ? '派给它的' : 'Asked to'}${zh ? '：' : ': '}` : ''}{item.full ?? item.text}</Txt>)}
+                : <>{items.cut ? <Txt role="caption" tone="inkSoft">{zh ? '只列最近的，更早的没有列出。' : 'Only the latest steps are listed.'}</Txt> : null}{items.items.map((item, i) => <Txt key={item.id ?? i} selectable role={item.kind === 'step' ? 'caption' : 'small'} tone={item.error ? 'bad' : item.kind === 'said' ? 'ink' : 'inkSoft'}>
+                    {item.kind === 'you' ? `${zh ? '派给它的' : 'Asked to'}${zh ? '：' : ': '}` : ''}{item.full ?? item.text}</Txt>)}</>}
             </View>
           ) : helpersInOrder(rows).map(r => (
             <Pressable key={r.id} testID={`helper-${r.id}`} accessibilityRole="button" onPress={() => pick(r.id)}

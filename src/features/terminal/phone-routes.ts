@@ -48,7 +48,7 @@ export function terminalOwnerHandlers(deps: TerminalPhoneRoutesDeps): Record<str
         if (!r.ok) return json(r, r.error === 'not_found' ? 404 : 409)
         // 同「看着它跑」:一帧放不下就把每段文字减半,不删步
         const cut = (t: string, max: number) => (t.length > max ? t.slice(0, max - 1) + '…' : t)
-        return fitted(max => ({ ok: true, helpers: r.helpers, ...(r.items ? { items: r.items.map(({ full, codexInstructions: _i, codexUserAuthored: _a, ...item }) => ({
+        return fitted(max => ({ ok: true, helpers: r.helpers, ...(r.cut ? { cut: true } : {}), ...(r.items ? { items: r.items.map(({ full, codexInstructions: _i, codexUserAuthored: _a, ...item }) => ({
           ...item, text: cut(item.text, max), ...(item.detail ? { detail: cut(item.detail, max) } : {}), ...(full && !item.notice ? { full: cut(full, max) } : {}) })) } : {}) }), ACTIVITY_FULL_MAX)
       } catch { return json({ ok: false, error: 'unavailable' }, 503) }
     }),

@@ -12,20 +12,24 @@ import { basename, dirname, join } from 'node:path'
 import type { CliHelperT } from '@wechat-cc/protocol/desktop-api'
 import { redactSecrets } from '../../domain/cli-transcript'
 import { readJsonFile } from '../../lib/read-json-file'
-import { readTerminalBytes, TERMINAL_RECORD_BYTES } from '../../lib/terminal-record'
+import { readTerminalBytes, TERMINAL_JUMP_BYTES, TERMINAL_RECORD_BYTES } from '../../lib/terminal-record'
 import type { TerminalStepPayload } from '../../ports/terminal-steps'
 import { feedActivity } from './cli-activity'
 
 export const HELPERS_MAX = 100
 /** 这么久没写过记录、又没说做完 ⇒ 当它停了(和会话列表的 30 分钟同一个数)。 */
 export const HELPER_STALE_MS = 30 * 60_000
-/** Codex 的小助手按日期目录找:从会话开头那天起最多看这么多天。 */
+/** Codex 的小助手按日期目录找:会话开头那天起、和最近,各看这么多天(隔很久又接着说的会话也找得到)。 */
 const CODEX_DAYS = 14
+/** 第一行(session_meta)实测最长 20 KB。 */
+const HEAD_BYTES = 128 * 1024
+/** 点开一个最多给最近这么多步。 */
+export const HELPER_STEPS_MAX = 100
 const JOB_MAX = 200
 
 export type HelperSession = { session_id: string; source: string; transcript_path: string }
 type Row = Record<string, unknown>
-type Read = { model: string | null; items: Array<TerminalStepPayload & { id: string }>; closed: 'done' | 'stopped' | null; startedAt: number | null }
+type Read = { model: string | null; items: Array<TerminalStepPayload & { id: string }>; cut: boolean; closed: 'done' | 'stopped' | null; startedAt: number | null }
 type Found = { id: string; path: string; job: string; kind: string | null; model: string | null; parent: string | null; finished: boolean }
 
 const obj = (v: unknown): Row => v && typeof v === 'object' && !Array.isArray(v) ? v as Row : {}
@@ -46,9 +50,9 @@ export function makeHelpers(deps: { now?: () => number } = {}) {
 
   function headOf(path: string): Row {
     const known = heads.get(path)
-    if (known) return known
+    if (known) return keep(heads, path, known)
     try {
-      const text = readTerminalBytes(path, 0, Math.min(statSync(path).size, TERMINAL_RECORD_BYTES)).toString('utf8'), end = text.indexOf('\n')
+      const text = readTerminalBytes(path, 0, Math.min(statSync(path).size, HEAD_BYTES)).toString('utf8'), end = text.indexOf('\n')
       // 第一行还没写完 ⇒ 这次不算,也不记住
       return end < 0 ? {} : keep(heads, path, obj(rowOf(text.slice(0, end)).payload))
     } catch { return {} }
@@ -57,9 +61,16 @@ export function makeHelpers(deps: { now?: () => number } = {}) {
   function readOf(path: string, source: 'claude' | 'codex'): Read {
     const at = statSync(path), key = `${at.size}:${at.mtimeMs}`, known = reads.get(path)
     if (known?.key === key) return known.value
-    const from = Math.max(0, at.size - TERMINAL_RECORD_BYTES)
-    let text = readTerminalBytes(path, from, at.size).toString('utf8')
-    if (from) text = text.slice(text.indexOf('\n') + 1)
+    // 最后一条自己就比这一截还长 ⇒ 往前多读,直到至少有一整行
+    let from = at.size, text = ''
+    for (let span = TERMINAL_RECORD_BYTES; from > 0 && span <= TERMINAL_JUMP_BYTES; span *= 4) {
+      from = Math.max(0, at.size - span)
+      text = readTerminalBytes(path, from, at.size).toString('utf8')
+      if (!from) break
+      const nl = text.indexOf('\n')
+      if (nl >= 0 && nl < text.length - 1) { text = text.slice(nl + 1); break }
+      text = ''
+    }
     const items: Read['items'] = [], waiting = new Map<string, [number, boolean]>()
     feedActivity<number>(text, source, {
       last: () => items.length ? { ref: items.length - 1, item: items.at(-1)! } : null,
@@ -84,7 +95,7 @@ export function makeHelpers(deps: { now?: () => number } = {}) {
         if (row.type === 'turn_context') { model = str(obj(row.payload).model); if (model) break }
       }
     }
-    return keep(reads, path, { key, value: { model, items, closed, startedAt: at.birthtimeMs || null } }).value
+    return keep(reads, path, { key, value: { model, items: items.slice(-HELPER_STEPS_MAX), cut: from > 0 || items.length > HELPER_STEPS_MAX, closed, startedAt: at.birthtimeMs || null } }).value
   }
 
   function claude(s: HelperSession): Found[] {
@@ -101,11 +112,14 @@ export function makeHelpers(deps: { now?: () => number } = {}) {
 
   function codex(s: HelperSession): Found[] {
     // …/sessions/年/月/日/rollout-….jsonl
-    const root = dirname(dirname(dirname(dirname(s.transcript_path)))), day = /(\d{4})\/(\d{2})\/(\d{2})\/[^/]+$/.exec(s.transcript_path)
+    const root = dirname(dirname(dirname(dirname(s.transcript_path)))), day = /(\d{4})[\\/](\d{2})[\\/](\d{2})[\\/][^\\/]+$/.exec(s.transcript_path)
     if (!day) return []
     const start = Date.UTC(+day[1]!, +day[2]! - 1, +day[3]!), children = new Map<string, Found[]>()
-    for (let i = 0; i < CODEX_DAYS; i++) {
-      const [y, m, d] = new Date(start + i * 86_400_000).toISOString().slice(0, 10).split('-'), dir = join(root, y!, m!, d!)
+    const dayOf = (at: number) => new Date(at).toISOString().slice(0, 10), days = new Set<string>()
+    // 目录按当地日期起名,所以多看到明天
+    for (let i = 0; i < CODEX_DAYS; i++) { days.add(dayOf(start + i * 86_400_000)); const late = now() + (1 - i) * 86_400_000; if (late >= start) days.add(dayOf(late)) }
+    for (const date of days) {
+      const [y, m, d] = date.split('-'), dir = join(root, y!, m!, d!)
       for (const name of names(dir)) {
         if (!name.endsWith('.jsonl') || join(dir, name) === s.transcript_path) continue
         const path = join(dir, name), head = headOf(path), spawn = obj(obj(obj(head.source).subagent).thread_spawn)
@@ -121,14 +135,14 @@ export function makeHelpers(deps: { now?: () => number } = {}) {
     return out
   }
 
-  function describe(f: Found, source: 'claude' | 'codex'): { helper: CliHelperT; items: Read['items'] } | null {
+  function describe(f: Found, source: 'claude' | 'codex'): { helper: CliHelperT; items: Read['items']; cut: boolean } | null {
     try {
       const read = readOf(f.path, source), touched = statSync(f.path).mtimeMs
       const state = f.finished ? 'done' : read.closed ?? (now() - touched < HELPER_STALE_MS ? 'running' : 'stopped')
       const step = state === 'running' ? read.items.findLast(i => i.kind !== 'you' && !i.notice) : undefined
       const asked = read.items.find(i => i.kind === 'you')?.text
       return {
-        items: read.items,
+        items: read.items, cut: read.cut,
         helper: {
           id: f.id, job: clip(f.job || asked || ''), kind: f.kind, model: read.model ?? f.model, state, parent: f.parent,
           startedAt: read.startedAt, updatedAt: touched,

@@ -1739,7 +1739,9 @@ export const CliHelper = z.object({
   now: z.object({ text: z.string(), verb: z.string().optional(), target: z.string().optional() }).nullable(),
 })
 export type CliHelperT = z.infer<typeof CliHelper>
-const CliHelpersResponse = z.object({ ok: z.literal(true), helpers: z.array(CliHelper), items: CliActivityPage.shape.items.optional() })
+const CliHelpersResponse = z.object({ ok: z.literal(true), helpers: z.array(CliHelper), items: CliActivityPage.shape.items.optional(),
+  /** 更早的步没有给。 */
+  cut: z.boolean().optional() })
 export type CliHelpersResponseT = z.infer<typeof CliHelpersResponse>
 
 // ── GET / POST /v1/assignments:「谁来做」 ──

@@ -601,6 +601,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     },
     destroy() {
       alive = false
+      helpers.dispose()
       focusAction?.remove()
       draft.dispose()
       memoSize?.disconnect()

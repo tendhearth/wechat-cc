@@ -19,8 +19,16 @@ describe('会话里的小助手', () => {
     const { host, shown, load, call, helpers } = setup(path => path.includes('helper=') ? { ok: true, helpers: [], items: [{ kind: 'said', text: '结论' }] } : { ok: true, helpers: [{ id: 'a1' }] })
     await helpers.refresh(); await helpers.refresh()
     expect(host.hidden).toBe(false); expect(load).toHaveBeenCalledTimes(1); expect(shown.update).toHaveBeenCalledTimes(2)
-    expect(await shown.open('a1')).toEqual([{ kind: 'said', text: '结论' }])
+    expect(await shown.open('a1')).toEqual({ items: [{ kind: 'said', text: '结论' }], cut: false })
     expect(call.mock.calls.at(-1)[1]).toBe('/v1/cli/helpers?session_id=s1&helper=a1')
+  })
+  it('页收了:画面一起收;还在加载的回来也不再画', async () => {
+    const a = setup(() => ({ ok: true, helpers: [{ id: 'a1' }] }))
+    await a.helpers.refresh(); a.helpers.dispose()
+    expect(a.shown.unmount).toHaveBeenCalledTimes(1)
+    const b = setup(() => ({ ok: true, helpers: [{ id: 'a1' }] })), late = b.helpers.refresh()
+    b.helpers.dispose(); await late
+    expect(b.shown.update).not.toHaveBeenCalled()
   })
   it('老后台 / 断线:不出现;已经看着的不收走', async () => {
     let fail = true
