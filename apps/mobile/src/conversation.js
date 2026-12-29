@@ -1,6 +1,6 @@
 // Private UI never calls a private route under a link identity. No transcript cache on disk.
 var cOwnerMatterId=null,cPrivacyRevision=0
-var cMessages = new Map(), cBefore = null, cLoading = false, cReady = false, cPending = null, cDraftKey = null, cSending = false
+var cMessages = new Map(), cBefore = null, cLoading = false, cReady = false, cPending = null, cDraftKey = null, cSending = false, cCanWait = false
 var cAgentNames=Object.create(null),cAgentNamesRequested=false
 function cNotice(text) { document.getElementById('chat-notice').textContent = text }
 // Attribution is per reply. Settings supply names only, never the speaker or glyph.
@@ -57,7 +57,7 @@ async function cRead(older) {
     ;(b.messages||[]).forEach(function(m){cMessages.set(m.id,m)})
     if(older||!cBefore)cBefore=b.nextBefore
     if(older||cMessages.size===(b.messages||[]).length)document.getElementById('chat-older').hidden=!b.hasMore
-    if(typeof cMatterUpdates==='function')cMatterUpdates();else cRender();if(typeof cRestoreEntry==='function')cRestoreEntry();cNotice(b.pending?'CC 正在回复…':b.failed?'上一句没做成，请核对后再说。':'')
+    if(typeof cMatterUpdates==='function')cMatterUpdates();else cRender();if(typeof cRestoreEntry==='function')cRestoreEntry();cCanWait=!!b.waiting;cNotice(b.pending?'CC 正在回复…'+(b.waiting&&b.waiting.length?'还有 '+b.waiting.length+' 句等它答完就发。':''):b.failed?'上一句没做成，请核对后再说。':'')
     if(cPending&&b.receipt&&b.receipt.requestId===cPending.requestId){var recovered=/** @type {HTMLTextAreaElement} */ (document.getElementById('chat-input'));if(b.receipt.status!=='failed'&&recovered.value===cPending.text){recovered.value='';try{sessionStorage.removeItem(cDraftKey)}catch(e){}};cNotice(b.receipt.status==='pending'?'这句已收下，结果待核对。':b.receipt.status==='failed'?'这句没做成，请核对后再说。':'CC 已回复。');cPending=null;cSavePending()}
     if(cPending&&(b.pending&&b.pending.requestId===cPending.requestId||b.failed&&b.failed.requestId===cPending.requestId)){var input=/** @type {HTMLTextAreaElement} */ (document.getElementById('chat-input'));if(b.pending&&input.value===cPending.text){input.value='';try{sessionStorage.removeItem(cDraftKey)}catch(e){}};cPending=null;cSavePending()}
   } catch(e){cNotice('尚未同步 · 请检查连接后刷新。')}
@@ -72,7 +72,7 @@ async function cSend(ev) {
   if(cPending.text!==text){cNotice('上一句结果待核对，请先刷新；保留了当前输入。');return}
   cSavePending();cSending=true;var identity=T,privacy=cPrivacyRevision,sentDraft=input.value,submission={requestId:cPending.requestId,text:cPending.text};/** @type {HTMLButtonElement} */ (document.getElementById('chat-send')).disabled=true
   try{
-    var r=await /* link-scan: device-only */ mPostOnce('/v1/matter/owner-chat/say',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(submission)})
+    var r=await /* link-scan: device-only */ mPostOnce('/v1/matter/owner-chat/say',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(cCanWait?Object.assign({wait:true},submission):submission)})
     if(r.status===401){onUnauthorized(identity);return}
     var b=await r.json();if(identity!==T||privacy!==cPrivacyRevision||!isDevice)return
     if(!b.ok){if(['chat_busy','no_owner_chat','invalid','input_conflict'].includes(b.error)){cPending=null;cSavePending()};cNotice(b.error==='chat_busy'?'CC 还在回复，稍后再试。':'没发出去，请刷新核对后重试。');return}

@@ -229,6 +229,8 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     dispatch({ t: 'synced', at: now() })
     return parsed.data
   }
+  /** 电脑上的 CC 会不会先拿着(见 ChatPage.waiting);旧版收到不认识的 wait 会整句不收。 */
+  let chatCanWait = false
   function strip<T extends { ok: true }>(r: T): Omit<T, 'ok'> {
     const { ok: _ok, ...rest } = r
     return rest
@@ -339,13 +341,16 @@ export function makeLiveBackend(d: LiveDeps): Backend {
       return {references:[...workReferences.values()],results:[...workResults.values()]}
     },
     async chat(p) {
-      return strip(await api.chat.page({ query: { before: p.before || undefined, limit: p.limit } }))
+      const page = strip(await api.chat.page({ query: { before: p.before || undefined, limit: p.limit } }))
+      chatCanWait = page.waiting !== undefined
+      return page
     },
     async chatSay(text, requestId, materials) {
       if (text.length > PHONE_SAY_MAX_CHARS) throw new BackendError('invalid')
       const body = materials?.attachmentIds.length ? { requestId, text, draftId: materials.draftId, attachmentIds: materials.attachmentIds } : { requestId, text }
-      return (await api.chat.say({ body, retry: true })).job
+      return (await api.chat.say({ body: chatCanWait ? { ...body, wait: true } : body, retry: true })).job
     },
+    async chatTakeBack(requestId) { return (await api.chat.takeBack({ body: { requestId } })).text },
     async chatSearch(q,before) {
       const query = q.trim()
       if (!query || query.length > 200) throw new BackendError('invalid')

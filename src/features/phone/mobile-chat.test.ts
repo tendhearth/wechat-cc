@@ -50,6 +50,23 @@ describe('mobileChatRoutes', () => {
     expect(page.messages[1]!.replyParts![0]).toMatchObject({ provider: 'codex', attachmentIndexes: [0], truncated: true })
     expect(page.messages[1]).not.toHaveProperty('speaker')
   })
+  it('页里总有 waiting(旧版没有,手机靠它知道能不能带 wait);wait 只认 true', async () => {
+    const d = deps(), job = { requestId: RID, matterId: 'c0ffee01', text: 'x'.repeat(9000), status: 'pending' as const, since: 1 }
+    expect(ChatPage.parse((await call(d, get())).body).waiting).toEqual([])
+    d.chat.waiting = () => [job]
+    const [w] = ChatPage.parse((await call(d, get())).body).waiting!
+    expect(w).toMatchObject({ requestId: RID, status: 'pending' }); expect(w!.text.length).toBe(4000)
+    expect((await call(d, post({ requestId: RID, text: 'hi', wait: true }))).status).toBe(200)
+    expect(d.chat.say).toHaveBeenCalledWith(RID, 'hi', undefined, { wait: true })
+    expect((await call(d, post({ requestId: RID, text: 'hi', wait: 'yes' }))).status).toBe(400)
+  })
+  it('拿回来:交还原话;已经在说 ⇒ 409;只收 requestId', async () => {
+    const d = deps(); d.chat.takeBack = id => (id === RID ? '原话' : null)
+    const take = (body: unknown) => call(d, new Request('http://x/v1/matter/owner-chat/take-back', { method: 'POST', body: JSON.stringify(body) }))
+    expect(await take({ requestId: RID })).toEqual({ status: 200, body: { ok: true, text: '原话' } })
+    expect(await take({ requestId: RID.replace(/1$/, '2') })).toMatchObject({ status: 409, body: { error: 'already_started' } })
+    expect((await take({ requestId: RID, text: 'x' })).status).toBe(400)
+  })
   it('不是这两条路径 ⇒ null', async () => {
     expect(await routePhone(mobileChatRoutes(deps()), new URL('http://x/m/api/matters'), get())).toBeNull()
   })

@@ -255,7 +255,6 @@ describe('演示后端', () => {
       expect((await b.chatSay('你好', 'r1')).status).toBe('pending')
       expect(seen.at(-1)).toMatchObject({ phase: 'working' })
       await b.chatSay('你好', 'r1')
-      await expect(b.chatSay('再说一句', 'r2')).rejects.toMatchObject({ code: 'busy' })
       expect((await b.chat({})).pending?.requestId).toBe('r1')
       // 「在想…」要留得够久,模拟器上的 UI 测试(一次点击要 2 秒多)才看得到
       expect(DEMO_CHAT_REPLY_MS).toBeGreaterThanOrEqual(4000)
@@ -273,6 +272,22 @@ describe('演示后端', () => {
       expect((await b.chat({})).messages.length).toBe(before + 2)
       ChatPage.parse(after)
       expect(() => MatterTopic.parse(seen.at(-1))).not.toThrow()
+    } finally { vi.useRealTimers() }
+  })
+  it('演示聊天:还在答时又说一句 ⇒ 先拿着,答完接着说', async () => {
+    vi.useFakeTimers()
+    try {
+      const b = makeDemoBackend({ lang: 'zh-Hans' })
+      await b.chatSay('第一句', 'r1'); await b.chatSay('第二句', 'r2'); await b.chatSay('说错了', 'r3')
+      expect(await b.chatTakeBack('r3')).toBe('说错了')
+      await expect(b.chatTakeBack('r1')).rejects.toMatchObject({ code: 'stale' })
+      expect(ChatPage.parse(await b.chat({}))).toMatchObject({ pending: { requestId: 'r1' }, waiting: [{ requestId: 'r2', text: '第二句' }] })
+      await vi.advanceTimersByTimeAsync(DEMO_CHAT_REPLY_MS)
+      expect(await b.chat({})).toMatchObject({ pending: { requestId: 'r2' }, waiting: [] })
+      await vi.advanceTimersByTimeAsync(DEMO_CHAT_REPLY_MS)
+      const done = await b.chat({})
+      expect(done.pending).toBeNull()
+      expect(done.messages.filter(m => m.role === 'me').slice(-2).map(m => m.text)).toEqual(['第一句', '第二句'])
     } finally { vi.useRealTimers() }
   })
   it('演示聊天:按读的语言给种子文案;reset 回到 4 条、在等的那句作废', async () => {

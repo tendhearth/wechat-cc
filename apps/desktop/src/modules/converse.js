@@ -25,6 +25,7 @@ import { V1, v1 } from '../daemon-client.js'
 import { createSharedThread, threadRows } from './shared-thread.js'
 import { replyAttribution, replyProvider, replyAgentName, replyAvatarHtml, loadReplyAgentNames, updateReplyAvatarNames } from './reply-avatar.js'
 import { mountChatModelMenu } from './chat-model-menu.js'
+import { createFollowup, recoverFollowup } from './converse-followup.js'
 
 /**
  * @typedef {{ getUserMedia: (c: MediaStreamConstraints) => Promise<MediaStream>, makeRecorder: (s: MediaStream) => MediaRecorder }} MediaDeps
@@ -44,6 +45,11 @@ let messages = []
 let nextId = 1
 let sending = false
 let delegating = false
+/** CC 答的时候接着说的话,答完再发。 */
+const followup = createFollowup()
+/** 中文输入法正在组字:这时改输入框的内容会打断它。 */
+let composing = false
+let turnRunning = false
 /** @type {Record<string,string>} */ let replyAgentNames = {}
 /** @typedef {{key:string,name:string,messageIds:string[]}} ConversationPlace */
 /** @type {Map<string,ConversationPlace>} */ let placesByMessage = new Map()
@@ -76,13 +82,13 @@ const listeners = new Set()
 
 /** @type {ReturnType<typeof mountOwnerConversation>|null} */ let ownerReader=null
 /** @type {Promise<void>|undefined} */ let sharedHistoryReady
-let sharedSupported=false,earlierCursor='',laterCursor='',reconcileAfter=0,ownerScope=''
+let sharedSupported=false,earlierCursor='',laterCursor='',reconcileAfter=0,reconcileUntil=0,ownerScope=''
 /** @type {Map<string,any>} */const streamRows=new Map()
 /** @type {Set<string>} */const latestMessageIds=new Set()
 
 /** @param {any[]} events */
 function mergeStoredEvents(events){
-  if(reconcileAfter){messages=messages.filter(m=>m.id<reconcileAfter||m.messageId||m.matterId||m.terminalId||m.contractKey||m.role==='error'||m.role==='system');reconcileAfter=0}
+  if(reconcileAfter){messages=messages.filter(m=>m.id<reconcileAfter||m.id>=reconcileUntil||m.messageId||m.matterId||m.terminalId||m.contractKey||m.role==='error'||m.role==='system');reconcileAfter=0}
   for(const event of events){
     if(!event.messageId)continue
     const extras=storedReply(event)
@@ -126,6 +132,10 @@ function acceptStream(data){
     if(event.kind==='agent_message'&&event.text)messages.push({id:event.localId,role:'cc',text:event.text,contractKey:`stream:${id}`,projection:event.speaker==='agent'||event.speaker==='notice'?'':'CC',at:event.createdAt,...storedReply(event)})
   }
   reflectSharedControls();renderMessages()
+  // 别处(微信、手机)那一轮答完了:轮到桌面上收着的那句。
+  const ended = turnRunning && !data.running?.turnId
+  turnRunning = !!data.running?.turnId
+  if (ended && !sending && lastInitDeps) flushFollowup(lastInitDeps)
 }
 function reflectSharedControls(keepPosition = false){
   const before=/** @type {HTMLButtonElement|null} */(document.getElementById('converse-earlier')),after=/** @type {HTMLButtonElement|null} */(document.getElementById('converse-later')),stop=/** @type {HTMLButtonElement|null} */(document.getElementById('converse-stop'))
@@ -180,6 +190,7 @@ function renderSkeleton(root, deps) {
     <p id="converse-wake-error" class="desk-offline-note" role="status" hidden>没叫起来。</p>
     <div id="converse-compose" class="converse-compose">
       ${deskSpeakerHtml('user')}
+      <div id="converse-followup" class="converse-followup" role="status" hidden></div>
       <div id="converse-images" class="converse-images" aria-label="要一起发的图片" hidden></div>
       <p id="converse-image-note" class="converse-image-note" role="status" hidden></p>
       <div class="converse-draft">
@@ -447,7 +458,7 @@ function reflectMic() {
     resizeDraft(input)
   }
   const send = document.getElementById("converse-send")
-  if (send) send.toggleAttribute("disabled", busy || sending || delegating || ccChatUnavailable())
+  if (send) send.toggleAttribute("disabled", busy || delegating || ccChatUnavailable())
   const delegate = document.getElementById("converse-delegate")
   if (delegate) delegate.toggleAttribute("disabled", busy || sending || delegating || ccChatUnavailable() || !input?.value.trim())
 }
@@ -775,28 +786,65 @@ export function subscribeConverseActivity(cb) { activityListeners.add(cb); cb(cu
 
 // ── send ───────────────────────────────────────────────────────────────
 
+/** 把没发出去的放回输入框;主人正在写的接在后面,光标不动。
+ * @param {import('./converse-followup.js').Draft} draft */
+function restoreDraft(draft) {
+  const input = /** @type {HTMLTextAreaElement|null} */ (document.getElementById("converse-input"))
+  if (!input) return
+  if (composing) { input.addEventListener("compositionend", () => restoreDraft(draft), { once: true }); return }
+  const typed = input.value
+  if (draft.text) {
+    const start = input.selectionStart, end = input.selectionEnd
+    input.value = typed.trim() ? `${draft.text}\n\n${typed}` : draft.text
+    const shift = input.value.length - typed.length
+    if (typed.trim()) input.setSelectionRange?.(start + shift, end + shift)
+  }
+  if (draft.images.length) { pendingImages = [...draft.images, ...pendingImages]; renderPendingImages() }
+  reflectMic()
+}
+
+/** @param {Deps} deps @returns {boolean} 有没有发出去 */
+function flushFollowup(deps) {
+  const draft = followup.take()
+  if (!draft) return false
+  if (ccChatUnavailable()) { restoreDraft(draft); return false }
+  deliver(deps, draft).catch(err => console.error("converse follow-up failed", err))
+  return true
+}
+
 /** @param {Deps} deps */
 async function sendMessage(deps) {
-  if (ccChatUnavailable() || sending || delegating || recording || transcribing || requestingMic) return
+  if (ccChatUnavailable() || delegating || recording || transcribing || requestingMic) return
   const input = /** @type {HTMLTextAreaElement|null} */ (document.getElementById("converse-input"))
-  const sendBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById("converse-send"))
-  if (!input || !sendBtn) return
+  if (!input) return
   const text = input.value.trim()
   const images = pendingImages
   if (!text && !images.length) return
+  const waiting = sending || !!followup.held
+  if (images.length + (followup.held?.images.length ?? 0) > IMAGE_MAX) { imageNote(`一次最多 ${IMAGE_MAX} 个`); return }
   deps.onSend?.()
+  // 对话里正选着字:光标先离开输入框再清空,不然浏览器会把选区收进框里,看的人就被带到最新去。
+  const scroll = document.getElementById("converse-scroll")
+  if (scroll && conversationInteractionActive(scroll)) input.blur()
+  input.value = ""
+  pendingImages = []
+  imageNote("")
+  renderPendingImages()
+  reflectMic()
+  // CC 还在答:先收着,答完一起发。
+  if (waiting) { followup.add({ text, images }); return }
+  await deliver(deps, { text, images })
+}
 
+/** 发出一句并等 CC 答完。 @param {Deps} deps @param {import('./converse-followup.js').Draft} draft */
+async function deliver(deps, { text, images }) {
   const turnFirstId=nextId
   const pics = images.filter(i => i.mime.startsWith("image/")), docs = images.filter(i => !i.mime.startsWith("image/"))
   messages.push({ id: nextId++, role: "user", text, at: Date.now(), ...(pics.length ? { images: pics.map(i => i.url) } : {}), ...(docs.length ? { files: docs.map(i => i.name), uploadedFiles:docs.map(({name,mime,data_b64})=>({name,mime,data_b64})) } : {}) })
-  pendingImages = []
-  renderPendingImages()
   const pendingId = nextId++
   messages.push({ id: pendingId, role: "cc", text: "…", pending: true })
   sending = true
   reflectMic()
-  sendBtn.disabled = true
-  input.disabled = true
   renderMessages({ follow: true })
 
   // A turn legitimately takes 1-3 minutes when the owner session cold-starts
@@ -804,7 +852,7 @@ async function sendMessage(deps) {
   // copy over time so the wait explains itself.
   const PENDING_STAGES = [
     [8_000, "还在等待 CC 的回复…"],
-    [30_000, "还没收到回复，你可以先查看上面的内容。"],
+    [30_000, "还没收到回复，想补充可以接着说。"],
     [90_000, "这次等待较久，收到回复后会显示在这里。"],
   ]
   const pendingTimers = PENDING_STAGES.map(([delay, copy]) => setTimeout(() => {
@@ -832,16 +880,23 @@ async function sendMessage(deps) {
       // state or the compose box. Errors are handled inside speakAndPlay.
       if (voiceOut) speakAndPlay(deps, replyText).catch(() => {})
     }
-    // Only clear the compose box on success — an error leaves the typed
-    // text in place so the user doesn't lose it and can just retry.
-    input.value = ""
-    if(sharedSupported&&ownerReader){reconcileAfter=turnFirstId;try{await ownerReader.read()}catch{/* The next shared read reconciles the confirmed turn. */}}
+    if(sharedSupported&&ownerReader){reconcileAfter=turnFirstId;reconcileUntil=nextId;try{await ownerReader.read()}catch{/* The next shared read reconciles the confirmed turn. */}}
   } catch (err) {
     pendingTimers.forEach(clearTimeout)
     messages = messages.filter(m => m.id !== pendingId)
-    // 没发出去:图放回输入框上方,和文字一样不丢,直接再点发送就行。
-    if (images.length && !pendingImages.length) { pendingImages = images; renderPendingImages() }
     const raw = formatInvokeError(err)
+    // 正在答微信或手机那边:收着,那一轮答完就发(acceptStream)。看不到那一轮在跑 ⇒ 照旧放回输入框。
+    if (/session_busy/.test(raw) && ownerReader?.turn()) {
+      messages = messages.filter(m => m.id !== turnFirstId)
+      const later = followup.take()
+      followup.add({ text, images })
+      if (later) followup.add(later)
+      return
+    }
+    // 没发出去:文字和图都放回去,后面接着说的也一起,直接再点发送就行。
+    const later = followup.take()
+    if (later) restoreDraft(later)
+    restoreDraft({ text, images })
     const friendly = /session_busy/.test(raw)
       ? "CC 正在忙（可能在回微信），稍等再试"
       : /timed out/i.test(raw)
@@ -851,12 +906,13 @@ async function sendMessage(deps) {
   } finally {
     sending = false
     reflectMic()
-    input.disabled = false
     renderMessages()
+    const input = document.getElementById("converse-input")
     const scroll=document.getElementById("converse-scroll")
     const focused=document.activeElement
-    if((!focused || focused===input || focused===document.body) && (!scroll || !conversationInteractionActive(scroll)))input.focus()
+    if((!focused || focused===input || focused===document.body) && (!scroll || !conversationInteractionActive(scroll)))input?.focus()
   }
+  flushFollowup(deps)
 }
 
 // ── images (2026-10-05) ────────────────────────────────────────────────
@@ -1021,7 +1077,12 @@ function wireEvents(root, deps) {
     observer.observe(input)
     window.addEventListener('pagehide', () => observer.disconnect(), { once: true })
   }
-  let composing = false
+  root.querySelector("#converse-followup")?.addEventListener("click", ev => {
+    if (!(/** @type {HTMLElement} */ (ev.target).closest("[data-take-followup]"))) return
+    const draft = followup.take()
+    if (draft) restoreDraft(draft)
+    input?.focus()
+  })
   input?.addEventListener("compositionstart", () => { composing = true })
   input?.addEventListener("compositionend", () => { composing = false })
   input?.addEventListener("blur", () => { composing = false })
@@ -1187,6 +1248,7 @@ export function initConversePage(deps, { focus = true } = {}) {
   renderSkeleton(root, deps)
   wireEvents(root, deps)
   if (ccChatUnavailable()) reflectConversationAvailability()
+  { const text = recoverFollowup(); if (text) restoreDraft({ text, images: [] }) }
   root.querySelector('#converse-earlier')?.addEventListener('click', async () => {
     if (!ownerReader || !earlierCursor) return
     try { await ownerReader.read({before: earlierCursor}) } catch { /* Keep the cursor for retry. */ }

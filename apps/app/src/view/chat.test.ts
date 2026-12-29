@@ -58,6 +58,20 @@ describe('chat 视图', () => {
     expect(chatBubbles([], { pending: null, failed: null }, acc, 1000).at(-1)).toMatchObject({ state: 'failed', failedKind: 'maybeLost', requestId: 'r' })
     expect(chatBubbles([msg('x', 1200, 'me', '在吗', 'phone')], { pending: null, failed: null }, acc, 1200).filter(x => x.state === 'failed')).toEqual([])
   })
+  it('CC 拿着的那句 ⇒ 排最后、标成等着发;不算可能没送到,字一样的前一句也不冒充它落地', () => {
+    const w = { requestId: 'w', text: '好', status: 'pending' as const, since: 1500 }
+    const p = { pending: { requestId: 'r', text: '好', status: 'pending' as const, since: 1000 }, failed: null, waiting: [w] }
+    const acc = { requestId: 'w', text: '好', at: 1500 }
+    const landedFirst = [msg('x', 1600, 'me', '好', 'phone')]
+    const b = chatBubbles([], p, acc, 2000)
+    expect(b.map(x => [x.key, x.state])).toEqual([['p:r', 'sent'], ['t:r', 'thinking'], ['w:w', 'waiting']])
+    expect(acceptedSettled(acc, landedFirst, p)).toBe(false)
+    expect(acceptedSettled(acc, landedFirst, { ...p, waiting: [] })).toBe(true)
+  })
+  it('前一句没成、后一句已经在答 ⇒ 没成的那句仍看得见', () => {
+    const b = chatBubbles([], { pending: { requestId: 'b', text: '后', status: 'pending', since: 9 }, failed: { requestId: 'a', text: '前', status: 'failed', since: 5, error: 'unavailable' } }, null, 9)
+    expect(b.map(x => x.key)).toEqual(['f:a', 'p:b', 't:b'])
+  })
   it('回执对应的还在 pending / 已经 failed ⇒ 不另起「可能没送到」', () => {
     const acc = { requestId: 'r', text: '在吗', at: 1000 }
     expect(chatBubbles([], { pending: { requestId: 'r', text: '在吗', status: 'pending', since: 1000 }, failed: null }, acc, 1000).filter(x => x.failedKind === 'maybeLost')).toEqual([])

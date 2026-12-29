@@ -43,6 +43,19 @@ describe('chat status checking is read-only', () => {
     expect(view.bubbles.some(b => b.requestId === 'unconfirmed' && b.state === 'failed')).toBe(true)
   })
 
+  it('takes a held message back once, and leaves it in place when CC already started it', async () => {
+    let fail = false
+    await mount(async () => page(), { chatTakeBack: async () => { if (fail) throw new BackendError('stale'); return '原话' } })
+    const put = () => act(() => putReceipt({ requestId: 'w', text: '原话', at: 1, localAt: Date.now() }))
+    await put()
+    let back: string | null = null
+    await act(async () => { back = await view.takeBack('w') })
+    expect(back).toBe('原话'); expect(listReceipts()).toEqual([])
+    await put(); fail = true
+    await act(async () => { back = await view.takeBack('w') })
+    expect(back).toBeNull(); expect(listReceipts().map(r => r.requestId)).toEqual(['w'])
+  })
+
   it('keeps unresolved status when reading fails even though the query promise resolves', async () => {
     let fail = false
     const h = await mount(async () => { if (fail) throw new BackendError('offline'); return page() })

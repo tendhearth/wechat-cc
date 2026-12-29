@@ -21,6 +21,14 @@ function fixture(device=true,references=true){
 describe('device conversation',()=>{
  it('link identity never requests the private transcript or sends',async()=>{const h=fixture(false);await h.cRead();await h.cSend({preventDefault(){}});expect(h.reads).toEqual([]);expect(h.writes).toEqual([])})
  it('renders safe original messages and sends only to owner chat',async()=>{const h=fixture();await new Promise(r=>setTimeout(r,0));expect(h.w.document.querySelector('#chat-messages script')).toBeNull();expect(h.w.document.querySelector('#chat-messages')?.textContent).toContain('<script>private</script>');(h.w.document.getElementById('chat-input') as unknown as HTMLTextAreaElement).value='hello';await h.cSend({preventDefault(){}});expect(h.writes).toHaveLength(1);expect(h.writes[0]).toMatchObject({p:'/v1/matter/owner-chat/say'});expect(h.w.document.body.classList.contains('conversation-ready')).toBe(true)})
+ it('电脑说会先拿着(页里有 waiting)才带 wait，并说清还有几句等着；旧版电脑不带',async()=>{
+  const h=fixture(),box=()=>h.w.document.getElementById('chat-input') as unknown as HTMLTextAreaElement
+  const sent=()=>JSON.parse((h.writes.at(-1) as {o:{body:string}}).o.body)
+  await new Promise(r=>setTimeout(r,0));box().value='一';await h.cSend({preventDefault(){}});expect(sent()).not.toHaveProperty('wait')
+  Object.assign(h.response,{pending:{requestId:'p',text:'一'},waiting:[{requestId:'w',text:'二'}]})
+  await h.cRead();expect(h.w.document.body.textContent).toContain('还有 1 句等它答完就发')
+  box().value='三';await h.cSend({preventDefault(){}});expect(sent()).toMatchObject({text:'三',wait:true})
+ })
 })
 
 describe('reply attribution avatars',()=>{

@@ -532,7 +532,9 @@ export type LetterSummaryT = z.infer<typeof LetterSummary>
 /** 语音附件合成出来的声音(base64)。太长装不进中继一帧 ⇒ 413 too_large(手机提示去电脑上听)。 */
 export const ChatVoice = z.object({ mime: z.string(), data: z.string() })
 export const ChatJob = z.object({ requestId: z.string(), text: z.string(), status: z.enum(['pending', 'replied', 'failed']), since: z.number(), error: z.enum(['busy', 'unavailable', 'not_configured']).optional() })
-export const ChatPage = z.object({ receipt: z.object({requestId:z.string(),status:z.enum(['pending','replied','failed']),since:z.number()}).nullable().optional(), conversation: z.literal('v1').optional(), topics: z.literal('v1').optional(), matterId: z.string(), title: z.string(), messages: z.array(ChatMessage), hasMore: z.boolean(), nextBefore: z.string().nullable(), pending: ChatJob.nullable(), failed: ChatJob.nullable() })
+export const ChatPage = z.object({ receipt: z.object({requestId:z.string(),status:z.enum(['pending','replied','failed']),since:z.number()}).nullable().optional(), conversation: z.literal('v1').optional(), topics: z.literal('v1').optional(), matterId: z.string(), title: z.string(), messages: z.array(ChatMessage), hasMore: z.boolean(), nextBefore: z.string().nullable(), pending: ChatJob.nullable(), failed: ChatJob.nullable(),
+  /** 上一句还在答时又说的,CC 先拿着、答完按顺序说。没有这一项 = 电脑上是旧版:说的时候别带 wait。 */
+  waiting: z.array(ChatJob).optional() })
 
 // ── CC 的连接(spec 2026-10-01):手机拿到的是去掉 detail 的快照 ──────────
 
@@ -746,6 +748,7 @@ const PHONE_API = {
   'POST /m/api/cli/say': z.union([z.object({ ok: z.literal(true), accepted: z.literal(true), say_id: z.string().optional() }), PhoneErrorResponse]),
   // 错误码:not_found 404;cli_session_remote(记录在别的电脑上)/ no_transcript(没有可读的记录)409。
   'POST /v1/cli/session-stop': z.object({ok:z.literal(true)}),
+  'POST /v1/matter/owner-chat/take-back': z.union([z.object({ ok: z.literal(true), text: z.string() }), PhoneErrorResponse]),
   'GET /m/api/cli/activity': z.union([z.object({ ok: z.literal(true), items: z.array(CliActivityItem) }), PhoneErrorResponse]),
   'GET /m/api/today': z.union([z.object({ ok: z.literal(true), today: OverseerToday }), PhoneErrorResponse]),
   'GET /m/api/session': z.union([z.object({ ok: z.literal(true) }).extend(NativeSessionPage.shape), PhoneErrorResponse]),

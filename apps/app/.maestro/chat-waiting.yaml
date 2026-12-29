@@ -1,0 +1,54 @@
+# CC 还在答的时候接着说:先等着,能拿回来改,再发出去。对话页是真的,CC 答得慢是假的;不配对、不联网。
+appId: com.tendhearth.app
+---
+- runFlow: subflows/_start.yaml
+- tapOn:
+    id: welcome-look-first
+- openLink: "tendhearth://dev-e2e?op=chat-waiting"
+- runFlow:
+    when:
+      visible: "Open in “Tendhearth”\\?"
+    commands:
+      - tapOn: "Open"
+- extendedWaitUntil:
+    visible:
+      id: chat-thinking
+    timeout: 15000
+- tapOn:
+    id: chat-input
+- inputText: Two people
+- tapOn:
+    id: chat-send
+    waitToSettleTimeoutMs: 300
+- extendedWaitUntil:
+    visible:
+      id: chat-take-back
+    timeout: 5000
+- assertVisible: "Two people"
+- takeScreenshot: chat-waiting-held
+- tapOn:
+    id: chat-take-back
+    waitToSettleTimeoutMs: 300
+- extendedWaitUntil:
+    notVisible:
+      id: chat-take-back
+    timeout: 5000
+- assertVisible:
+    id: chat-input
+    text: "Two people"
+- takeScreenshot: chat-waiting-taken-back
+- tapOn:
+    id: chat-send
+    waitToSettleTimeoutMs: 300
+- extendedWaitUntil:
+    visible:
+      id: chat-take-back
+    timeout: 5000
+# 前一句答完,这一句自己发出去:不再能拿回来,CC 接着答。
+- extendedWaitUntil:
+    notVisible:
+      id: chat-take-back
+    timeout: 90000
+- assertVisible:
+    id: chat-thinking
+- takeScreenshot: chat-waiting-sent

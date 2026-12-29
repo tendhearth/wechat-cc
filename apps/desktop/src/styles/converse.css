@@ -98,6 +98,13 @@
   .converse-toolbar button { padding: 8px; font-size: var(--th-size-caption); }
 }
 
+/* CC 还在答时接着说的话:收在输入框上方,答完再发。 */
+.converse-followup { flex: 1 1 100%; display: flex; align-items: baseline; gap: 12px; min-width: 0; color: var(--th-ink-soft); font-size: var(--th-size-caption); }
+.converse-followup-body { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.converse-followup-label, .converse-followup-extra { flex: none; }
+.converse-followup-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--th-ink); }
+.converse-followup button { flex: none; }
+
 /* 此刻里待发的截图(2026-10-05):输入框上方一排缩略图,右上角 × 移除;拖进来时输入区描一圈强调色。 */
 .converse-images { display:flex; flex-wrap:wrap; gap:8px; padding:0 0 8px; }
 .converse-image-chip { position:relative; display:inline-flex; }

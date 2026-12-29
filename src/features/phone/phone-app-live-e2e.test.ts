@@ -522,19 +522,27 @@ describe('手机 app LiveBackend 对着进程内真 daemon', () => {
     const job = await b.chatSay('你好', rid)
     expect(job).toMatchObject({ requestId: rid, status: 'pending' })
     expect((await b.chatSay('你好', rid)).status).toBe('pending')   // 同一 requestId:同一张回执
-    await expect(b.chatSay('另一句', randomUUID())).rejects.toMatchObject({ code: 'busy' })
+    const rid2 = randomUUID()
+    expect((await b.chatSay('另一句', rid2)).status).toBe('pending')   // 还在答:电脑先拿着
     await expect.poll(() => conversed.length, P).toBe(1)
     expect(conversed).toEqual(['你好'])
-    expect((await b.chat({})).pending?.requestId).toBe(rid)
+    expect(await b.chat({})).toMatchObject({ pending: { requestId: rid }, waiting: [{ requestId: rid2, text: '另一句' }] })
+    const rid3 = randomUUID()
+    await b.chatSay('说错了', rid3)
+    expect(await b.chatTakeBack(rid3)).toBe('说错了')   // 没轮到的拿回来:后面不会说出去
+    await expect(b.chatTakeBack(rid)).rejects.toThrow()  // 正在答的拿不回来
     await expect.poll(() => versions.at(-1)?.phase, P).toBe('working')
     await releaseConverse('在呢')
-    await expect.poll(async () => (await b.chat({})).messages.at(-1)?.text, P).toBe('在呢')
+    await expect.poll(async () => (await b.chat({})).pending?.requestId, P).toBe(rid2)   // 答完接着说,手机什么都不用做
+    expect(conversed).toEqual(['你好', '另一句'])
+    await releaseConverse('也在')
+    await expect.poll(async () => (await b.chat({})).messages.at(-1)?.text, P).toBe('也在')
     const page = await b.chat({})
-    expect(page.pending).toBeNull()
-    expect(page.messages.map(m => [m.role, m.text, m.source])).toEqual([['me', '你好', 'phone'], ['cc', '在呢', 'phone']])
+    expect(page).toMatchObject({ pending: null, waiting: [] })
+    expect(page.messages.map(m => [m.role, m.text, m.source])).toEqual([['me', '你好', 'phone'], ['cc', '在呢', 'phone'], ['me', '另一句', 'phone'], ['cc', '也在', 'phone']])
     await expect.poll(() => versions.at(-1)?.phase, P).not.toBe('working')
     expect(versions.length).toBeGreaterThan(1)
-    expect(conversed).toHaveLength(1)
+    expect(conversed).toHaveLength(2)
   })
 
   // 回复交付(2026-10-04):回复行的附件与过程经真中继到手机;语音按需合成、表情从表情库取图,文件只有名字。
