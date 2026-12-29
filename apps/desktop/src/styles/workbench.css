@@ -183,6 +183,11 @@
 .wb-disclosure>summary::before,.wb-options>summary::before { content:'›'; font-size:16px; line-height:1; }
 .wb-disclosure[open]>summary::before,.wb-options[open]>summary::before { transform:rotate(90deg); }
 .wb-disclosure>summary small { margin-left:auto; color:var(--wb-muted); font-size:var(--th-size-caption); }
+.wb-helper { padding:8px 0 8px 20px; }
+.wb-helper>summary { cursor:pointer; list-style:none; }
+.wb-helper strong { display:block; color:var(--wb-text,inherit); font-weight:500; }
+.wb-helper small { color:var(--wb-muted); font-size:var(--th-size-caption); }
+.wb-helper>pre { margin:6px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; }
 .wb-operation-group { min-width:0; }
 .wb-operation-group.wb-disclosure { padding:9px 0; border-top:0; }
 .wb-operation-list { display:grid; gap:7px; }

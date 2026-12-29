@@ -250,6 +250,31 @@ test('two executor batons and their notebook render in the existing detail',asyn
 })
 
 
+test('helpers a task started show their job, model and current step; opening one shows its reply',async({page})=>{
+ await page.setViewportSize({width:900,height:700})
+ const extra=`{const at=details.A.events.at(-1),add=(id,activity)=>details.A.events.push({id,taskId:'A',runId:at.runId,kind:'tool_call',text:'',createdAt:at.createdAt+id,activity});
+  details.A.task.status='running';
+  add(9001,{id:'claude:task:1',type:'agent',status:'completed',label:'查登录流程',model:'claude-opus-5-6',output:'按钮的事件没有接上。'});
+  add(9002,{id:'claude:task:2',type:'agent',status:'running',label:'核对接口',model:'claude-sonnet-5-6'});
+  add(9003,{id:'t1',type:'read',status:'running',label:'读取文件',parentId:'claude:task:2'});}`
+ await page.route('http://127.0.0.1:4211/**',async route=>{
+  const path=new URL(route.request().url()).pathname
+  if(path==='/'){await route.fulfill({contentType:'text/html',body:fixture.replace('const controller=initWorkbenchPage',extra+'\nconst controller=initWorkbenchPage')});return}
+  try{await route.fulfill({body:await readFile(source+path),contentType:/\.m?js$/.test(path)?'text/javascript':path.endsWith('.css')?'text/css':'application/octet-stream'})}catch{await route.fulfill({status:404,body:'missing fixture asset'})}
+ })
+ await page.goto('http://127.0.0.1:4211')
+ const helpers=page.locator('#wb-helpers')
+ await expect(helpers.locator('> summary')).toHaveText('2 个小助手 · 1 个在做')
+ await helpers.locator('> summary').click()
+ await expect(helpers).toContainText('Sonnet 5.6 · 读取文件')
+ await helpers.locator('details > summary').click()
+ await expect(helpers.locator('pre')).toHaveText('按钮的事件没有接上。')
+ await helpers.scrollIntoViewIfNeeded()
+ if(process.env.WECHAT_CC_DESIGN_SHOTS){await mkdir(process.env.WECHAT_CC_DESIGN_SHOTS,{recursive:true});await page.screenshot({path:join(process.env.WECHAT_CC_DESIGN_SHOTS,'task-helpers.png')})}
+ await page.evaluate(()=>(window as any).qa.stop())
+})
+
+
 test('ordinary single-executor detail has no added executor or notebook sections',async({page},testInfo)=>{
  await page.setViewportSize({width:900,height:700})
  const ordinary=`details.A.agentRuns=[{matterId:'A',runId:'only',executor:'codex',brief:'整理访谈',position:1,status:'running'}];details.A.notes=[{id:1,matterId:'A',author:'codex',text:'单棒记录也不增加详情栏'}];`

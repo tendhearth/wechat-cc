@@ -28,6 +28,7 @@ import { WORKBENCH_CODE_REVIEW_MIME, createReviewDiffBudget, renderReviewFileDif
 import { renderReviewPanel, returnLessonText, reviewsSignature } from './workbench-review-panel.js'
 /** @typedef {import('../../../../src/features/workbench/review').ReviewTurn} ReviewTurn */
 import { createWorkbenchInteractions, captureWorkbenchQuestionDrafts, syncWorkbenchQuestionChoice, renderWorkbenchQuestions, renderWorkbenchInputs } from './workbench-interaction.js'
+import { renderTaskHelpers, touchesHelper } from './task-helpers.js'
 import { renderWorkbenchTimeline, workbenchTimelineEventId, renderWorkbenchOperation, captureWorkbenchTimelineAnchor, restoreWorkbenchTimelineAnchor } from './workbench-timeline.js'
 import { currentActivityLabel, mergeEvents, structuralSignature, patchLiveTimeline, createLongPoll, clearLiveTimelinePatches, hasLiveTimelineInteraction } from './workbench-live.js'
 import { PERMISSION_INVISIBLE_NOTICE_ZH, PERMISSION_SNAPSHOT_NOTICE, permissionActionZh, permissionCwd, resolvePermissionDisplay } from '../generated/permission-display.js'
@@ -87,7 +88,7 @@ function forkHtml(task, providers) {
 function needsConnectionCheck(task) {
   return task.archivedAt == null && (task.error === 'provider_auth_expired' || task.error === 'provider_auth_rejected')
 }
-/** @typedef {{id:string,type:'command'|'read'|'edit'|'search'|'tool'|'agent',status:'running'|'completed'|'failed'|'cancelled'|'interrupted',label:string,detail?:string,output?:string,parentId?:string,agentIds?:string[]}} WorkbenchActivity */
+/** @typedef {{id:string,type:'command'|'read'|'edit'|'search'|'tool'|'agent',status:'running'|'completed'|'failed'|'cancelled'|'interrupted',label:string,detail?:string,output?:string,parentId?:string,model?:string,agentIds?:string[]}} WorkbenchActivity */
 /** @typedef {import('./reply-avatar.js').ReplyAttribution & {id:string,taskId:string,kind:'user'|'text'|'tool_call'|'system'|'error',text:string,createdAt:number,attachments?:import('./workbench-attachments.js').Attachment[],sourceId?:string|null,runId?:string,turnId?:string,activity?:WorkbenchActivity,errorCode?:'execution_model_unsupported',diagnostic?:string}} WorkbenchEvent */
 /** @typedef {{id:string,taskId:string,name:string,mime:string,size:number,sha256:string,createdAt:number,approvedAt:number|null}} Artifact */
 /** @typedef {{id:string,taskId:string,tool:string,description:string,display?:unknown,mcp?:{server:string,tool:string},cwd?:unknown,createdAt:number,rememberRule?:string,canAllowTask?:boolean,canDenyWithReason?:boolean,showSnapshotNotice?:boolean,scripts?:Array<{path:string,content:string,error?:string,sha256?:string,truncated?:boolean,expanded?:boolean}>}} Permission */
@@ -494,6 +495,7 @@ export function renderWorkbench(state, interactions, draft, attachmentError='',e
     ${requestHtml}
     ${renderWorkbenchLedger(detail,providerNameOf(state))}
     ${currentActivity}
+    ${renderTaskHelpers(events, escapeWorkbenchHtml, ['running', 'cancelling'].includes(detail?.task.status ?? '') || !!detail?.runtime?.retained)}
     ${promoteArtifacts ? artifactHtml : ''}
     <section class="wb-dialogue" aria-live="polite">${dialogueHtml}</section>
     ${queuedGuidance}
@@ -934,6 +936,8 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
    * @param {WorkbenchEvent[]} changed @returns {boolean} */
   const patchLive = changed => {
     if (!alive || !hasPainted || !controller.state.detail) return false
+    // 小助手那一格是从整条时间线算的,补一行补不出来
+    if (touchesHelper(changed)) return false
     if (renderedScope !== scopeFor(controller.state)) return false
     const content = root.querySelector('.wb-content')
     const following = atEnd(content) && !browsingResults()
