@@ -83,7 +83,10 @@ test('the machine someone is using runs headless lanes only; lanes that open a r
     expect(protocol.opensWindow(lane)).toBe(false)
     expect(sshInvocation(lane, 'xgz').args).toContain('xgz-mac-mini')
     expect(() => protocol.assertLaneAllowed(protocol.miniConfiguration(XGZ), lane)).not.toThrow()
-    expect(() => protocol.assertLaneAllowed(protocol.miniConfiguration(HOMEBOT), lane)).not.toThrow()
+    // 模拟器那三条 homebot 跑不了(lab 在外置盘);其余不开窗口的道它都能当备选
+    const onHomebot = expect(() => protocol.assertLaneAllowed(protocol.miniConfiguration(HOMEBOT), lane))
+    if (['app-prepare', 'app-build', 'app-maestro'].includes(lane)) onHomebot.toThrow(/SIMULATOR_BLOCKED/)
+    else onHomebot.not.toThrow()
   }
 })
 
