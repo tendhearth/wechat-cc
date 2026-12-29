@@ -96,7 +96,10 @@ describe('Claude workbench retained runtime', () => {
     finishChild('A', 'failed')
     await expect.poll(() => activityEvents(run.events).findLast(activity => activity.id === child.id)?.status).toBe('failed')
     expect(run.events.some(event => event.kind === 'error')).toBe(false)
-    expect(JSON.stringify(run.events)).not.toMatch(/PRIVATE|native-output|child-model/)
+    expect(JSON.stringify(run.events)).not.toMatch(/PRIVATE|native-output/)
+    // 名字是派活时写的那几个字,模型只记在这个小助手自己身上,不当成主的
+    expect(activityEvents(run.events).findLast(activity => activity.id === child.id)).toMatchObject({ label: 'Private native task description', model: 'child-model' })
+    expect(activityEvents(run.events).filter(activity => activity.id !== child.id && activity.model)).toEqual([])
     expect(run.observations).toEqual(expect.arrayContaining([{ model: 'parent-model', sessionId: 'native-parent', source: 'native_message' }]))
     expect(JSON.stringify(run.observations)).not.toContain('child-model')
   })

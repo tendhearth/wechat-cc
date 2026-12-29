@@ -517,6 +517,7 @@ export function wireTerminal(d: WireTerminalDeps) {
       })()
     },
     exactSession: cliSessionStore.get, helpers: makeHelpers(),
+    ...(d.transcriptRoots ? { transcriptOf: s => findTranscript(s, d.transcriptRoots!) } : {}),
     reopen: s => {
       const path = d.transcriptRoots ? findTranscript(s, d.transcriptRoots) : s.transcript_path
       if (d.transcriptRoots && !path && s.source !== 'cursor') return { ok: false, error: 'cli_session_gone' }

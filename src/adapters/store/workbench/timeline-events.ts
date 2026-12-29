@@ -32,6 +32,7 @@ function publicActivity(a:AgentActivity):AgentActivity {
     ...(a.detail?{detail:a.detail.slice(0,2000)}:{}),
     ...(a.output?{output:a.output.slice(0,40_000)}:{}),
     ...(a.parentId?{parentId:a.parentId.slice(0,500)}:{}),
+    ...(a.model?{model:a.model.slice(0,200)}:{}),
     ...(a.agentIds?{agentIds:a.agentIds.slice(0,20).map(id=>id.slice(0,500))}:{}),
   }
 }
