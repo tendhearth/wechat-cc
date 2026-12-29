@@ -25,16 +25,20 @@ function modelName(id) {
  * @param {WorkbenchEvent[]} events @param {boolean} [live] */
 export function taskHelpers(events, live = true) {
   /** @type {Map<string, Activity>} */ const helpers = new Map()
-  /** @type {Map<string, Activity>} */ const doing = new Map()
+  /** 每个小助手此刻开着的几步(可以同时好几步)。 @type {Map<string, Map<string, Activity>>} */ const doing = new Map()
   for (const { activity: a } of events) {
     if (!a) continue
     // Codex 的同一个小助手每问一轮一条:只留最近那轮
     if (isHelper(a)) { const key = a.agentIds?.[0] ?? a.id; const before = helpers.get(key); helpers.delete(key); helpers.set(key, before?.id === a.id ? { ...before, ...a } : a) }
-    else if (a.parentId) { if (a.status === 'running') doing.set(a.parentId, a); else if (doing.get(a.parentId)?.id === a.id) doing.delete(a.parentId) }
+    else if (a.parentId) {
+      const open = doing.get(a.parentId) ?? new Map()
+      if (a.status === 'running') open.set(a.id, a); else open.delete(a.id)
+      doing.set(a.parentId, open)
+    }
   }
   return [...helpers.values()].map(last => {
     const a = last.status === 'running' && !live ? { ...last, status: 'interrupted' } : last
-    const now = a.status === 'running' ? doing.get(a.id) : undefined
+    const now = a.status === 'running' ? [...doing.get(a.id)?.values() ?? []].at(-1) : undefined
     const state = a.status === 'completed' ? '做完了' : a.status === 'failed' ? '没做成' : a.status === 'running' ? now?.label ?? '正在做' : '停了，没说做完'
     return { id: a.id, job: a.label, running: a.status === 'running', status: [modelName(a.model), state].filter(Boolean).join(' · '), output: a.output ?? '' }
   }).sort((a, b) => Number(b.running) - Number(a.running))
@@ -52,4 +56,18 @@ export function renderTaskHelpers(events, escape, live = true) {
     return r.output ? `<details id="${id}" class="wb-helper" data-timeline-disclosure${r.running ? ' data-running' : ''}><summary>${head}</summary><pre>${escape(r.output)}</pre></details>`
       : `<div class="wb-helper"${r.running ? ' data-running' : ''}>${head}</div>`
   }).join('')}</details>`
+}
+
+/** 只换那一格,展开着的照旧展开。第一次出现(页面上还没有)⇒ false,调用方整页重画。
+ * @param {ParentNode} root @param {string} html */
+export function patchTaskHelpers(root, html) {
+  const old = root.querySelector('#wb-helpers')
+  if (!old || !html) return !old && !html
+  const next = document.createElement('div')
+  next.innerHTML = html
+  for (const el of next.querySelectorAll('details[id]')) if (/** @type {HTMLDetailsElement|null} */ (root.querySelector(`#${CSS.escape(el.id)}`))?.open) el.setAttribute('open', '')
+  const focused = old.contains(document.activeElement) ? document.activeElement?.closest('details')?.id : undefined
+  old.replaceWith(/** @type {Element} */ (next.firstElementChild))
+  if (focused) /** @type {HTMLElement|null} */ (root.querySelector(`#${CSS.escape(focused)} > summary`))?.focus({ preventScroll: true })
+  return true
 }

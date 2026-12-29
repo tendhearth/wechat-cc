@@ -802,7 +802,7 @@ export async function spawnCodexAppServerSession(options: Options, project: Agen
         if (!codexItemId(id) || id === threadId || !codexItemId(parent) || (parent !== threadId && !descendants.has(parent)) || metadata.cwd !== project.path) return false
         if (!descendants.has(id) && !runtimeCapacity()) return false
         // agent_path 的最后一段就是派活时起的名字(/root/review_auth)
-        const path = metadata.source.subAgent.thread_spawn.agent_path, job = typeof path === 'string' ? redactSecrets(path.split('/').at(-1)!.replaceAll('_', ' ')).trim().slice(0, 200) : ''
+        const path = metadata.source.subAgent.thread_spawn.agent_path, job = typeof path === 'string' ? redactSecrets(path.split('/').at(-1)!).replaceAll('_', ' ').trim().slice(0, 200) : ''
         if (job) childJobs.set(id, job)
         descendants.set(id, parent); retained = true; unknownBackground.delete(`child:${id}`)
         const waiting = candidates.get(id); candidates.delete(id)
