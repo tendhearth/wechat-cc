@@ -60,10 +60,16 @@ export function shipTransport(spawn: SelfDeployDeps['spawnSync'], host: string, 
     version: () => read(selectCli(app) + '; "$cli" --version'),
     send(local: string, stage: Stage) {
       const dir = quote(stage.dir)
-      const command = `set -e; umask 077; mkdir -p ${quote(root)}; rm -rf ${dir}; mkdir ${dir}; COPYFILE_DISABLE=1 tar -xpf - -C ${dir}`
-      // 本地路径与 SSH 参数全走位置参数。管道任一端失败都不能继续验包。
-      const pipe = 'COPYFILE_DISABLE=1 tar -cf - -C "$1" "$2" | ssh "${@:3}"'
-      const r = spawn('/bin/bash', ['-o','pipefail','-c',pipe,'ship-to',local,APP_BUNDLE_NAME,...args,command], { timeoutMs: 600_000 })
+      const staged = quote(stage.staged)
+      // 先把那台装着的包克隆成底子，再只补不一样的：整包 240 MB，两版之间通常只差十来 MB。
+      // 2026-12-29 回家的线只有约 60 KB/s，整包传十分钟传不完，更新就断在这一步。
+      // 装着的要是个链接，克隆出来的也是链接，--delete 会顺着它改到正在用的那包：拒绝。
+      // 旧包的扩展属性（隔离标记之类）和只读目录不能带进新包：清掉、放开，权限由 rsync -p 按新包写回。
+      const base = ssh(`set -e; test ! -L ${quote(app)}; umask 077; mkdir -p ${quote(root)}; rm -rf ${dir}; mkdir ${dir}; cp -Rc ${quote(app)} ${staged} 2>/dev/null || { rm -rf ${staged}; cp -R ${quote(app)} ${staged}; }; chmod -R u+w ${staged}; xattr -crs ${staged}`)
+      if (base.status !== 0) throw Error('备底包失败：' + base.stderr)
+      // --checksum：不凭时间和大小猜一样不一样；--delete：旧包多出来的文件不能留下。传完照旧由远端逐个文件对清单。
+      const r = spawn('/usr/bin/rsync', ['-rlptz', '--checksum', '--delete', '--timeout=60', '--rsync-path=/usr/bin/rsync',
+        '-e', ['ssh', ...sshOptions].join(' '), posix.join(local, APP_BUNDLE_NAME) + '/', `${host}:${quote(stage.staged + '/')}`], { timeoutMs: 1_800_000 })
       if (r.status !== 0) throw Error('传包失败：' + r.stderr)
     },
     clean: (stage: Stage) => read('rm -rf ' + quote(stage.dir)),
