@@ -30,7 +30,7 @@ import { makeSessionStore } from '../../adapters/store/session-store'
 import { loadAgentConfig } from '../../lib/agent-config'
 import { setSessionInvalidator } from '../../lib/access'
 import { configuredOwnerChatId, resolveAdminChatId } from '../companion/resolve-admin'
-import { buildDelegateDispatch } from './delegate'
+import { buildDelegateDispatch, delegateUsable } from './delegate'
 import { registerProviders } from './providers'
 import { wirePlugins } from './wire-plugins'
 import { knowledgeModule } from './wire-knowledge'
@@ -87,13 +87,13 @@ function bootBase(deps: BootstrapDeps) {
   const claudeBin = resolveClaudeBinary()
   if (!claudeBin) deps.log('BOOT', 'WARNING: no Claude Code binary found — install Claude Code (`claude`) or set CLAUDE_CODE_EXECUTABLE')
   else deps.log('BOOT', `claude binary: ${claudeBin}`)
-  // MCP specs + plugin lane — ./wire-plugins.ts。
-  const plugins = wirePlugins(deps, ctxBase)
   // Pin a Claude model from agent-config.json (or fall back to a stable full ID). Without this, the
   // spawned Claude Code subprocess inherits whatever `~/.claude/.claude.json` says — 2026-05-08 incident:
   // fast-mode `opus[1m]` mis-parsed under SDK mode → 404 on every inbound. `configuredAgent` is the boot
   // snapshot used for codex/cursor construction + startup logging, and every optional module's switch.
   const configuredAgent = loadAgentConfig(deps.stateDir)
+  // MCP specs + plugin lane — ./wire-plugins.ts。
+  const plugins = wirePlugins(deps, ctxBase, undefined, undefined, delegateUsable({ claudeBin, config: configuredAgent }))
   // spec §2 (pairing-code design) — one stable-unique slug per daemon, resolved EXACTLY ONCE here and
   // threaded into every seam that self-reports an agent_id to a peer (social, pairing, pipeline-deps'
   // delegate path). resolveSelfAgentId persists on its generate/grandfather branch — never call it twice.
@@ -148,7 +148,7 @@ async function bootCore(b: BootBase, parts: { knowledge: Bootstrap['knowledge'];
     agyGeminiConfigDir: deps.agyGeminiConfigDir,
   })
   // 系统提示组装 — ./wire-instructions.ts。社交在不在:每次起会话时现问(social 模块在后面)。
-  const buildInstructions = wireInstructions(deps, { plugins: { delegateStdioByProvider: b.delegateStdioByProvider, knowledgePluginNames: b.knowledgePluginNames }, defaultProviderId, knowledge: parts.knowledge, socialWired: parts.socialWired })
+  const buildInstructions = wireInstructions(deps, { plugins: { delegateStdioByProvider: b.delegateStdioByProvider, delegatePeers: b.delegatePeers, knowledgePluginNames: b.knowledgePluginNames }, defaultProviderId, knowledge: parts.knowledge, socialWired: parts.socialWired })
   const contextRotation: import('../../app/context-rotation').ContextRotation | undefined = deps.makeContextRotation?.({resolve:b.resolve,registry, getMode:chatId=>b.conversationStore.get(chatId)?.mode??{kind:'solo',provider:defaultProviderId}, holdBusy:b.busyRegistry.hold, effectiveTarget:(key,model)=>sessionManager.effectiveTarget(key,model)})
   const sessionManager: SessionManager = new SessionManager({
     contextRotation,
@@ -359,7 +359,7 @@ function assemble(b: BootBase, c: BootCore, opt: {
     sdkOptionsForProject: c.sdkOptionsForProject,
     buildInstructions: c.buildInstructions,
     currentModelFor: c.currentModelFor,
-    defaultProviderId: c.defaultProviderId, pluginsHealth: b.pluginsHealth, providerProbes: c.providerProbes, stopProviderProbes: c.stopProviderProbes, reprobeProvider: c.reprobeProvider, refreshInstalledProvider: c.refreshInstalledProvider,
+    defaultProviderId: c.defaultProviderId, delegatePeers: b.delegatePeers, pluginsHealth: b.pluginsHealth, providerProbes: c.providerProbes, stopProviderProbes: c.stopProviderProbes, reprobeProvider: c.reprobeProvider, refreshInstalledProvider: c.refreshInstalledProvider,
     codeHead: opt.selfRestart?.loadedHead ?? null,
     providerNotes: () => {
       const out: Partial<Record<ProviderId, string>> = { ...c.baseProviderNotes() }

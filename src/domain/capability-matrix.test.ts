@@ -5,6 +5,7 @@ import {
   assertMatrixComplete,
   capabilitiesFor,
   capabilityProviderIds,
+  delegatePeerFor,
   type MatrixRow,
   type PermissionMode,
 } from './capability-matrix'
@@ -17,6 +18,20 @@ describe('ProviderCapabilities.defaultPeer', () => {
     expect(capabilitiesFor('claude').defaultPeer).toBe('codex')
     expect(capabilitiesFor('codex').defaultPeer).toBe('claude')
     expect(capabilitiesFor('cursor').defaultPeer).toBe('claude')
+  })
+})
+
+describe('delegatePeerFor', () => {
+  const on = (usable: ProviderId[], disabled: ProviderId[] = []) => ({ usable: (p: ProviderId) => usable.includes(p), disabled: new Set(disabled) })
+  it.each<[string, ProviderId, ProviderId[], ProviderId[], ProviderId | null]>([
+    ['声明的那家能用 ⇒ 就是它', 'openai', ['claude', 'codex'], [], 'claude'],
+    ['网关在答、claude 停用、codex 装着(主脑)⇒ codex', 'openai', ['claude', 'codex', 'openai'], ['claude'], 'codex'],
+    ['声明的那家没装 ⇒ 换能用的', 'openai', ['codex'], [], 'codex'],
+    ['不问自己', 'codex', ['codex', 'openai'], ['claude'], 'openai'],
+    ['停用的不当替补', 'claude', ['claude', 'openai'], ['codex', 'openai'], null],
+    ['都用不了、没停用 ⇒ 照旧是声明的那家', 'claude', [], [], 'codex'],
+  ])('%s', (_name, provider, usable, disabled, expected) => {
+    expect(delegatePeerFor(provider, on(usable, disabled))).toBe(expected)
   })
 })
 
