@@ -43,9 +43,11 @@ interface ConfigKeySpec {
    *  field removed (回缺省), same as nullable. */
   toStored?: (v: string) => unknown
   fromStored?: (v: unknown) => string
+  /** enum 键:写 auto = 不钉(删掉字段,回到自动挑),不是存一个叫 auto 的 provider。 */
+  autoClears?: boolean
 }
 
-import { PROVIDER_IDS } from '../lib/provider-ids'
+import { DELEGATE_PEER_IDS, JOB_PROVIDER_IDS, PROVIDER_IDS } from '../lib/provider-ids'
 const parseProviderList = (v: string): string[] => v.split(/[,\s，、]+/).map(x => x.trim().toLowerCase()).filter(Boolean)
 
 export const CONFIG_SURFACE: readonly ConfigKeySpec[] = [
@@ -90,8 +92,17 @@ export const CONFIG_SURFACE: readonly ConfigKeySpec[] = [
     values: ['auto', 'index', ...PROVIDER_IDS], writable: true, effect: 'immediate',
     description: '回合内快判;auto = OpenAI 兼容 API,没有则只用索引;index = 只用索引' },
   { key: 'cheap_eval_provider', store: 'agent', field: 'cheapEvalProvider', type: 'enum',
-    values: ['auto', ...PROVIDER_IDS], writable: true, effect: 'immediate',
+    values: ['auto', ...PROVIDER_IDS], autoClears: true, writable: true, effect: 'immediate',
     description: '后台评估(记忆整理/辩论主持/introspect)用哪家;auto = 偏好序' },
+  { key: 'task_provider', store: 'agent', field: 'taskProvider', type: 'enum',
+    values: ['auto', ...PROVIDER_IDS], autoClears: true, writable: true, effect: 'immediate',
+    description: '新任务没点名时交给谁;auto = 默认 provider' },
+  { key: 'job_provider', store: 'agent', field: 'jobProvider', type: 'enum',
+    values: ['auto', ...JOB_PROVIDER_IDS], autoClears: true, writable: true, effect: 'immediate',
+    description: '定时任务由谁来跑(只有这两家的只读档靠得住);auto = Claude,没有就 Codex' },
+  { key: 'delegate_peer', store: 'agent', field: 'delegatePeer', type: 'enum',
+    values: ['auto', ...DELEGATE_PEER_IDS], autoClears: true, writable: true, effect: 'daemon-restart',
+    description: '要问别的 AI 时问谁;auto = 自动挑一家用得上的。CC 空下来会自己重启,之后生效' },
   { key: 'day_tz_offset_minutes', store: 'agent', field: 'day_tz_offset_minutes', type: 'number', writable: true,
     nullable: true, effect: 'daemon-restart',
     description: '「连续 N 天」的时区偏移(相对 UTC 的分钟,东为正:UTC+8=480,PDT=-420)。留空 = 跟随系统时区(默认,推荐)',
@@ -198,9 +209,7 @@ export async function writeConfigKey(
     if (!spec.values!.includes(rawStr)) {
       return { ok: false, error: 'invalid_value', detail: `可选值: ${spec.values!.join(' | ')}` }
     }
-    // cheap_eval_provider 的 auto = 不钉(清字段回到偏好序),不是存个 'auto'
-    // 让注册表去找一个叫 auto 的 provider。
-    coerced = spec.key === 'cheap_eval_provider' && rawStr === 'auto' ? null : rawStr
+    coerced = spec.autoClears && rawStr === 'auto' ? null : rawStr
   } else if (spec.toStored) {
     // list-shaped string keys: empty / all ⇒ 回缺省(删字段)
     if (spec.key === 'disabled_providers' && rawStr.toLowerCase() === 'all') return { ok: false, error: 'invalid_value', detail: '不能全停:至少要留默认 provider' }

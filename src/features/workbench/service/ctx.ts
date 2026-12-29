@@ -44,7 +44,8 @@ export interface ServiceDeps {
   planPlaces?:()=>readonly import('../../../adapters/workbench/matter-plan-input').PlanPlace[]
   planConversation?: (caller:import('../../../adapters/workbench/matter-plan-input').PlanCaller)=>import('../../../adapters/workbench/matter-plan-input').PlanConversation|null
   registeredProjects?: () => Array<{alias:string;path:string}>
-  defaultProvider?: string
+  /** 没点名时交给谁。给函数 ⇒ 每次现问(主人在「谁来做」里改了,下一件就生效)。 */
+  defaultProvider?: string | (() => string | undefined)
   /** 外部(终端里的 claude/codex)是否正占着这个文件夹/会话;不传 ⇒ 不查。 */
   executionConflict?: (path:string,providerId:string,nativeId:string|null) => boolean
   /** 每轮答复的回报投递;可选,不传就整条功能不存在(降级路径)。 */
@@ -102,4 +103,10 @@ export interface ServiceCtx {
   ensureAccepting: () => void
   log?: (tag:string,line:string)=>void
   now: () => number
+}
+
+/** 没点名时交给谁(此刻)。 */
+export function defaultProviderOf(ctx: Pick<ServiceCtx, 'deps'>): string | undefined {
+  const d = ctx.deps.defaultProvider
+  return typeof d === 'function' ? d() : d
 }

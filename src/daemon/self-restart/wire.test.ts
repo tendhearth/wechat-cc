@@ -41,6 +41,20 @@ describe('makeSelfRestartCheck', () => {
     expect(restarts).toHaveLength(1)
   })
 
+  it('改了开机才读的设置:空下来重启一次(代码没变、打包版也一样);忙着就等', async () => {
+    for (const over of [{ readHead: async () => 'aaa111' }, { loadedHead: null, packaged: true }]) {
+      const { restarts, check } = setup({ ...over, settingsChanged: () => true })
+      await check(); await check()
+      expect(restarts).toHaveLength(1)
+    }
+    const busy = setup({ settingsChanged: () => true, busy: () => true })
+    await busy.check()
+    expect(busy.restarts).toEqual([])
+    const same = setup({ readHead: async () => 'aaa111', settingsChanged: () => false })
+    await same.check()
+    expect(same.restarts).toEqual([])
+  })
+
   it('有在途轮次 ⇒ 不重启', async () => {
     const { restarts, check } = setup({ anyInFlight: () => true })
     await check()

@@ -112,7 +112,7 @@ return makeSettingsPanel({
     mobileJobsRoutes((() => {
       const store = makeJobsStore(stateDir)
       return {
-        view: () => jobsView({ store, timezone: loadCompanionConfig(stateDir).timezone ?? 'Asia/Shanghai', executor: pickJobExecutor(id => boot.registry.has(id as never)) }),
+        view: () => jobsView({ store, timezone: loadCompanionConfig(stateDir).timezone ?? 'Asia/Shanghai', executor: pickJobExecutor(id => boot.registry.has(id as never), loadAgentConfig(stateDir).jobProvider) }),
         action: (id: string, action: import('../../features/jobs').JobsActionKind) => jobsAction(store, id, action),
       }
     })()),

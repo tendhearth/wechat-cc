@@ -11,6 +11,11 @@
 export const PROVIDER_IDS = ['claude', 'codex', 'cursor', 'openai', 'gemini', 'agy', 'grok'] as const
 export type KnownProviderId = (typeof PROVIDER_IDS)[number]
 
+/** 能跑定时任务的两家,按自动挑的顺序:只有它们的只读档靠得住(Claude 走 profileGate,Codex 走只读沙箱)。 */
+export const JOB_PROVIDER_IDS = ['claude', 'codex'] as const
+/** 能被临时请来问一句的几家(bootstrap/delegate.ts 只会建这三家),按找替补的顺序。自己接的网关排最后:它常常就是正在答的那家。 */
+export const DELEGATE_PEER_IDS = ['codex', 'claude', 'openai'] as const
+
 export function isKnownProviderId(x: unknown): x is KnownProviderId {
   return typeof x === 'string' && (PROVIDER_IDS as readonly string[]).includes(x)
 }

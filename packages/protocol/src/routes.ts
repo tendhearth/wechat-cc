@@ -722,6 +722,9 @@ const ROUTE_TABLE = {
   // 桌面聊天框的模型菜单也走这两条(2026-12-25):当手的电脑整条转给家里,主脑自己的桌面就地回。
   'GET /v1/matter/owner-chat/model': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/matter/owner-chat/model': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  // 「谁来做」(2026-12-28):每件活由哪个 AI 做,读和改。当手的电脑整条转给家里。
+  'GET /v1/assignments': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'POST /v1/assignments': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   // 手机上拍板终端会话等批准的那一项(同微信「y/n 码」)、接着说一句(同微信「@码」)(2026-10-14)。P3d-3 起不撞名:
   // `/v1/cli/permission` 是钩子登记 / 等答案(CLI 子进程),`/v1/cli/say` 是 CC 的 terminal_say(按码、回票再等)。
   'POST /v1/cli/decide': { module: 'terminal', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },

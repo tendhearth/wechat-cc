@@ -182,6 +182,10 @@ export const DESKTOP_CALLS = {
     setup: call('GET /v1/llm/setup'),
     keys: call('POST /v1/llm/keys', body()),
   },
+  assignments: {
+    get: call('GET /v1/assignments'),
+    set: call('POST /v1/assignments', { body: t<{ job: string; provider: string | null; model?: string | null }>() }),
+  },
   matter: {
     permissionScript:call('GET /v1/matter/permission-script',{query:t<{id:string;requestId:string;path:string;sha256:string;offset:number}>()}),
     get:call('GET /v1/matter',{query:t<{id:string}>()}),

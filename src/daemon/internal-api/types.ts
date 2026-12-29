@@ -124,6 +124,8 @@ export interface InternalApiDeps {
   matters?: import('../../app/matters/service').MattersService
   /** 主人那条对话用哪个服务 / 模型(routes-owner-chat-model);手机和桌面共用。没接 ⇒ 503。 */
   ownerChatModel?: import('../../ports/owner-chat-model').OwnerChatModelPort
+  /** 「谁来做」(routes-assignments);手机和桌面共用。没接 ⇒ 503。 */
+  assignments?: import('../../ports/assignments').AssignmentsPort
   /** 「CC 的连接」(spec 2026-10-01);main.ts 在 pipeline 接好后 setConnections。 */
   connections?: () => import('../connections').ConnectionsSnapshot
   /** 订阅额度(daemon/subscription-quota):界面读合并好的那份,主人另一台电脑往里报。只读本机文件,不向供应商查。 */
@@ -589,7 +591,7 @@ export interface HandProxyPort {
 export const LATE_KEYS = [
   'delegate', 'conversation', 'a2a', 'socialView', 'knowledge', 'pairing', 'incidents',
   'cliSetup', 'llmRefreshProvider', 'llmHealth', 'llmRegistered', 'llmNames', 'llmEndpoints',
-  'workbenchSuspended', 'desktopSeen', 'matters', 'ownerChatModel', 'roster', 'places', 'companionConverse', 'petTurn', 'settingsLink', 'connections', 'subscriptionQuota', 'setOwnComputer', 'handProxy',
+  'workbenchSuspended', 'desktopSeen', 'matters', 'ownerChatModel', 'assignments', 'roster', 'places', 'companionConverse', 'petTurn', 'settingsLink', 'connections', 'subscriptionQuota', 'setOwnComputer', 'handProxy',
   'cliUpgrade',
 ] as const satisfies readonly (keyof InternalApiDeps)[]
 export type LateKey = typeof LATE_KEYS[number]

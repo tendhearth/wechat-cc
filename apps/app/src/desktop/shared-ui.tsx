@@ -1,5 +1,5 @@
 // 桌面 App 里那份手机画面的入口(设计稿 docs/superpowers/specs/2026-12-25-one-interface-memory-first-design.md)。
-// scripts/build-desktop-ui.ts 把它打成 apps/desktop/src/generated/shared-ui.js;桌面的 modules/shared-memory.js、shared-thread.js 用到时才加载。
+// scripts/build-desktop-ui.ts 把它打成 apps/desktop/src/generated/shared-ui.js;桌面的 modules/shared-memory.js、shared-thread.js、shared-assignments.js 用到时才加载。
 // 桌面只交进来几个取数的函数,这里不认识路由、令牌,也不知道后台在哪台电脑上。
 import { flushSync } from 'react-dom'
 import { Linking } from 'react-native'
@@ -10,6 +10,7 @@ import { LangOverrideCtx } from '../i18n/useLang'
 import { BackendCtx, type BackendContext } from '../state/backend-context'
 import { makeStore } from '../state/store'
 import type { MemoryPortraitViewT } from '@wechat-cc/protocol/desktop-api'
+import { Assignments, type AssignmentsSource } from '../ui/Assignments'
 import { MemoryPage, type OpenTopic } from './MemoryPage'
 import { ThreadBoundary, ThreadPage } from './ThreadPage'
 import type { DesktopThreadSource, ThreadRow } from './thread-types'
@@ -84,6 +85,16 @@ export function mountMemory(el: HTMLElement, source: DesktopMemorySource, lang: 
   let seq = 0
   quietDocument()
   return { refresh: () => store.revalidateAll(), openTopic: id => root.render(page({ id, seq: ++seq })), unmount: () => { root.unmount(); box.remove() } }
+}
+
+/** 设置里的「谁来做」。refresh:又打开这一格时重读。 */
+export function mountAssignments(el: HTMLElement, source: AssignmentsSource, lang: Lang = 'zh-Hans'): { refresh(): void; unmount(): void } {
+  const { box } = boxIn(el, 'width:100%')
+  let seq = 0
+  const page = () => <LangOverrideCtx.Provider value={lang}><Assignments source={source} surface="desktop" seq={seq} /></LangOverrideCtx.Provider>
+  const root = render(page(), box)
+  quietDocument()
+  return { refresh: () => { seq++; root.render(page()) }, unmount: () => { root.unmount(); box.remove() } }
 }
 
 /**

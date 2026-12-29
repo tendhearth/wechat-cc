@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { UNDER_TEST_RUNNER } from '../../lib/config'
 /**
  * bootstrap —— 把 daemon 的核心分发图拼起来(架构终态 A2:**一组模块**,进 main 的同一个容器)。
@@ -249,6 +250,7 @@ export function bootstrapModules(outer: { needs?: readonly string[]; lazy?: read
             return at === null ? null : nowMs - at
           } catch { return null }
         },
+        settingsChanged: () => !isDeepStrictEqual(b.pickDelegatePeers(c.readAgentConfig().delegatePeer), b.delegatePeers),
         log: b.deps.log,
       })
     }),
@@ -359,7 +361,7 @@ function assemble(b: BootBase, c: BootCore, opt: {
     sdkOptionsForProject: c.sdkOptionsForProject,
     buildInstructions: c.buildInstructions,
     currentModelFor: c.currentModelFor,
-    defaultProviderId: c.defaultProviderId, delegatePeers: b.delegatePeers, pluginsHealth: b.pluginsHealth, providerProbes: c.providerProbes, stopProviderProbes: c.stopProviderProbes, reprobeProvider: c.reprobeProvider, refreshInstalledProvider: c.refreshInstalledProvider,
+    defaultProviderId: c.defaultProviderId, delegatePeers: b.delegatePeers, pickDelegatePeers: b.pickDelegatePeers, delegateChoices: b.delegateChoices, pluginsHealth: b.pluginsHealth, providerProbes: c.providerProbes, stopProviderProbes: c.stopProviderProbes, reprobeProvider: c.reprobeProvider, refreshInstalledProvider: c.refreshInstalledProvider,
     codeHead: opt.selfRestart?.loadedHead ?? null,
     providerNotes: () => {
       const out: Partial<Record<ProviderId, string>> = { ...c.baseProviderNotes() }

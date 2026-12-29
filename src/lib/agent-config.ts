@@ -71,6 +71,10 @@ export interface AgentConfig {
    *  该 provider,openai 注册不再静默劫持。 */
   turnJudgeProvider?: string
   cheapEvalProvider?: string
+  /** 「谁来做」里主人选的(没写 = 自动):新任务 / 定时任务 / 要问别的 AI 时问谁。选的那家用不了就按自动来。 */
+  taskProvider?: string
+  jobProvider?: string
+  delegatePeer?: string
   /** 非管理员对话可以切到哪些 provider(core/provider-policy.ts)。缺省 =
    *  全部已注册。guest 对共享钥匙的 provider(agy/cursor)无论如何都拒。 */
   trusted_providers?: string[]
@@ -426,6 +430,9 @@ const AgentConfigSchema = z.object({
   ask_opinion: AskOpinionSettings.optional(),
   turnJudgeProvider: z.string().optional(),
   cheapEvalProvider: z.string().optional(),
+  taskProvider: z.string().optional(),
+  jobProvider: z.string().optional(),
+  delegatePeer: z.string().optional(),
   trusted_providers: z.array(z.string()).optional(),
   disabled_providers: z.array(z.string()).optional(),
   cli_auto_upgrade: CliAutoUpgradeSettings.optional(),
@@ -602,6 +609,9 @@ export function loadAgentConfig(stateDir: string): AgentConfig {
       ...(askOpinion ? { ask_opinion: askOpinion } : {}),
       ...(typeof parsed.turnJudgeProvider === 'string' ? { turnJudgeProvider: parsed.turnJudgeProvider } : {}),
       ...(typeof parsed.cheapEvalProvider === 'string' ? { cheapEvalProvider: parsed.cheapEvalProvider } : {}),
+      ...(typeof parsed.taskProvider === 'string' ? { taskProvider: parsed.taskProvider } : {}),
+      ...(typeof parsed.jobProvider === 'string' ? { jobProvider: parsed.jobProvider } : {}),
+      ...(typeof parsed.delegatePeer === 'string' ? { delegatePeer: parsed.delegatePeer } : {}),
       ...(Array.isArray(parsed.trusted_providers) ? { trusted_providers: parsed.trusted_providers } : {}),
       ...(Array.isArray(parsed.disabled_providers) ? { disabled_providers: parsed.disabled_providers } : {}),
       ...(cliAutoUpgrade ? { cli_auto_upgrade: cliAutoUpgrade } : {}),
@@ -705,7 +715,7 @@ const AGENT_CONFIG_KEY_TABLE: Record<keyof AgentConfig, true> = {
   openaiEvalModel: true,
   grokBin: true, openaiBaseUrl: true, openaiAliases: true, agyBin: true, cursorAgentBin: true, acp_agents: true,
   remote_tunnel: true, remote_relay_url: true, relay_v2_url: true, account_enabled: true, account_origin: true,
-  ask_opinion: true, turnJudgeProvider: true, cheapEvalProvider: true, trusted_providers: true, disabled_providers: true, cli_auto_upgrade: true,
+  ask_opinion: true, turnJudgeProvider: true, cheapEvalProvider: true, taskProvider: true, jobProvider: true, delegatePeer: true, trusted_providers: true, disabled_providers: true, cli_auto_upgrade: true,
   delegateOpenai: true, dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: true, bot_name: true,
   a2a_listen: true, a2a_agents: true, mailbox_relays: true, dialogue_lock_hash: true,
   yi_hub_listen: true, yi_hub_relay: true, yi_hands: true, yi_brain: true, yi_reconnect_grace_ms: true,

@@ -9,6 +9,7 @@
  */
 import type { ProviderId } from '../../domain/conversation'
 import { disabledProviders, loadAgentConfig } from '../../lib/agent-config'
+import { DELEGATE_PEER_IDS } from '../../lib/provider-ids'
 import { capabilityProviderIds, delegatePeerFor } from '../../domain/capability-matrix'
 import { wechatStdioMcpSpec, delegateStdioMcpSpec, type McpStdioSpec } from './mcp-specs'
 import { loadPlugins, pluginMcpSpecs } from '../plugins/registry'
@@ -31,6 +32,10 @@ export interface PluginsSlice {
   delegateStdioByProvider: Partial<Record<ProviderId, McpStdioSpec>>
   /** 每一家要问别的 AI 时问谁(这台此刻能用的)。没有这一项 ⇒ 没人可问,也没有那个工具。 */
   delegatePeers: Partial<Record<ProviderId, ProviderId>>
+  /** 照这个选择(没给 = 自动)重挑一遍,不动正在用的;「谁来做」和空闲重启拿它对一对改没改。 */
+  pickDelegatePeers: (chosen?: string) => Partial<Record<ProviderId, ProviderId>>
+  /** 这台能临时请来问一句的几家。 */
+  delegateChoices: readonly ProviderId[]
   delegateStdioForClaude: McpStdioSpec | null
   delegateStdioForCodex: McpStdioSpec | null
   delegateStdioForCursor: McpStdioSpec | null
@@ -65,15 +70,17 @@ export function wirePlugins(
   // declared defaultPeer, or another one this machine can actually use when that
   // one is turned off / not installed (主脑停用 claude、用网关聊天时曾经没人可问,2026-12-28)。
   const delegateStdioByProvider: Partial<Record<ProviderId, McpStdioSpec>> = {}
-  const delegatePeers: Partial<Record<ProviderId, ProviderId>> = {}
-  if (deps.internalApi) {
-    for (const p of capabilityProviderIds()) {
-      const peer = delegatePeerFor(p, { usable, disabled })
-      if (!peer) continue
-      delegatePeers[p] = peer
-      delegateStdioByProvider[p] = delegateStdioMcpSpec(deps.internalApi, peer)
+  const pickDelegatePeers = (chosen?: string): Partial<Record<ProviderId, ProviderId>> => {
+    const picked: Partial<Record<ProviderId, ProviderId>> = {}
+    if (deps.internalApi) for (const p of capabilityProviderIds()) {
+      const peer = delegatePeerFor(p, { usable, disabled, ...(chosen ? { chosen } : {}) })
+      if (peer) picked[p] = peer
     }
+    return picked
   }
+  const delegatePeers = pickDelegatePeers(loadAgentConfig(ctx.stateDir).delegatePeer)
+  if (deps.internalApi) for (const [p, peer] of Object.entries(delegatePeers)) delegateStdioByProvider[p as ProviderId] = delegateStdioMcpSpec(deps.internalApi, peer!)
+  const delegateChoices = DELEGATE_PEER_IDS.filter(id => !disabled.has(id) && usable(id))
   const wechatStdioForGrok = deps.internalApi ? wechatStdioMcpSpec(deps.internalApi, 'grok') : null
   const delegateStdioForGrok = delegateStdioByProvider.grok ?? null
   const delegateStdioForClaude: McpStdioSpec | null = delegateStdioByProvider.claude ?? null
@@ -130,7 +137,7 @@ export function wirePlugins(
 
   return {
     wechatStdioForGrok, delegateStdioForGrok, wechatStdioForClaude, wechatStdioForCodex, wechatStdioForCursor, wechatStdioForOpenai, wechatStdioForGemini, wechatStdioForAgy,
-    delegateStdioByProvider, delegatePeers, delegateStdioForClaude, delegateStdioForCodex, delegateStdioForCursor, delegateStdioForOpenai,
+    delegateStdioByProvider, delegatePeers, pickDelegatePeers, delegateChoices, delegateStdioForClaude, delegateStdioForCodex, delegateStdioForCursor, delegateStdioForOpenai,
     loadedPlugins, pluginMcp, knowledgePluginNames, pluginMcpForClaude, pluginsHealth,
   }
 }

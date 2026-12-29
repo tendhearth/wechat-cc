@@ -1730,6 +1730,21 @@ export const DaemonModelGetResponse = z.object({
   change: z.union([z.object({ pending: z.literal(true) }), z.object({ error: z.literal('model_resume_clear_failed') })]).optional(),
 })
 
+// ── GET / POST /v1/assignments:「谁来做」 ──
+const AssignmentWho = z.object({ id: z.string(), name: z.string(), model: z.string().nullable() })
+export const AssignmentRow = z.object({
+  id: z.enum(['chat', 'tasks', 'scheduled', 'opinion', 'background']),
+  auto: z.boolean(),
+  now: AssignmentWho.nullable(),
+  why: z.enum(['chosen', 'default', 'first', 'instead', 'multi', 'none']),
+  missing: z.object({ id: z.string(), name: z.string(), reason: z.enum(['off', 'missing']) }).optional(),
+  private: AssignmentWho.optional(),
+  next: AssignmentWho.nullable().optional(),
+  options: z.array(AssignmentWho),
+})
+export type AssignmentRowT = z.infer<typeof AssignmentRow>
+export const AssignmentsResponse = z.object({ ok: z.literal(true), rows: z.array(AssignmentRow) })
+
 // ── POST /v1/model ──
 export const DaemonModelSetResponse = z.object({
   ok: z.literal(true),
@@ -2790,6 +2805,8 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/companion/transcribe': CompanionTranscribeResponse,
   'GET /v1/turns': DaemonTurnsResponse,
   'GET /v1/sessions': DaemonSessionsResponse,
+  'GET /v1/assignments': AssignmentsResponse,
+  'POST /v1/assignments': AssignmentsResponse,
   'GET /v1/model': DaemonModelGetResponse,
   'POST /v1/sessions/release': DaemonSessionsReleaseResponse,
   'POST /v1/model': DaemonModelSetResponse,
