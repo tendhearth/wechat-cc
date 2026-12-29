@@ -38,7 +38,7 @@ wechat-cc ci triage --wait --rerun --sha <合入提交>
 wechat-cc self ship                                            # 负载 → 网络守护 → 构建 → self deploy → 两条自检(红了回滚)
 # self ship 更新的是跑命令的这台;日常主脑在另一台机器上时(2026-12-07 起是 homes-mac-mini)用 self ship-to,见 deploy.md「主脑在另一台机器上」
 wechat-cc self ship-to homes-mac-mini                          # 这台签好整包 → 传过去 → 那头验 → 换包 → 健康门(红了自动换回);先 --dry-run
-# 主人自己电脑上的桌面 app(改了界面才要):测试机编、这台签、这台装,不经 GitHub;install 之前要主人点头
+# 主人自己电脑上的桌面 app(改了界面才要):测试机编、这台签、这台装,不经 GitHub;install 不用每次问主人(2026-12-28 同意):完整测试过了、CC 空闲才装,装完告诉主人
 scripts/own-app.sh build                                       # 打好签好,打印 app 在哪
 scripts/own-app.sh install <app>                               # 备份 → 换包 → 查健康(起不来自动换回)
 # 部署后主动自检:selftest phone / chat / workbench + 新路由闭环
