@@ -4,7 +4,7 @@ import { wireInstructions } from './wire-instructions'
 
 const deps = () => ({ ilink: { companion: { status: () => ({ enabled: false }) } } as any })
 const parts = (socialWired: () => boolean) => ({
-  plugins: { delegateStdioByProvider: {}, knowledgePluginNames: [] as string[] },
+  plugins: { delegateStdioByProvider: {}, delegatePeers: {}, knowledgePluginNames: [] as string[] },
   defaultProviderId: 'claude' as const,
   knowledge: undefined,
   socialWired,

@@ -21,7 +21,8 @@ import { collectTurn, type AgentEvent, type AgentProvider } from '../../ports/ag
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import { executorCredential, executorMissingConfig } from '../../lib/executor-detect'
 import type { ProviderId } from '../../domain/conversation'
-import { disabledProviders, loadAgentConfig, modelForProvider } from '../../lib/agent-config'
+import { disabledProviders, loadAgentConfig, modelForProvider, type AgentConfig } from '../../lib/agent-config'
+import { findCodexBinary } from '../../lib/find-codex-binary'
 import { TIER_PROFILES, type TierProfile } from '../../domain/user-tier'
 import { QUIET_SUBPROCESS_ENV } from '../../lib/macos-quiet'
 
@@ -200,6 +201,21 @@ export type DelegateDispatch = (
     | { ok: false; reason: string }
   >
 
+/** 自己接的网关能不能临时请来问一句:密钥、地址、模型都有,而且主人没关(delegateOpenai:false)。 */
+function delegateEndpoint(config: AgentConfig): { key: string; baseURL: string; model: string } | null {
+  const key = executorCredential('openai', process.env)
+  if (config.delegateOpenai === false || !key || executorMissingConfig('openai', config).length > 0 || !config.openaiBaseUrl || !config.openaiModel) return null
+  return { key, baseURL: config.openaiBaseUrl, model: config.openaiModel }
+}
+
+/** 这台能临时请到哪几家(开机挑「问谁」用):和下面真去建的条件一致,只是不等 codex 的版本探测。停用的由调用方另管。 */
+export function delegateUsable(on: { claudeBin: string | null | undefined; config: AgentConfig; findCodex?: () => string | null }): (peer: ProviderId) => boolean {
+  return peer => peer === 'claude' ? !!on.claudeBin
+    : peer === 'codex' ? !!(on.findCodex ?? findCodexBinary)()
+    : peer === 'openai' ? delegateEndpoint(on.config) !== null
+    : false
+}
+
 export function buildDelegateDispatch(deps: DelegateBuildDeps): DelegateDispatch {
   const configuredAgent = loadAgentConfig(deps.stateDir)
 
@@ -257,12 +273,11 @@ export function buildDelegateDispatch(deps: DelegateBuildDeps): DelegateDispatch
   // 外部集成反馈 #3 (2026-08-26):配齐即全会话可 delegate 相当于给所有
   // 会话开了一条通往该端点的路;delegateOpenai:false 可关(默认 true 保持
   // 向后兼容 —— "端点只服务某一个会话"的场景显式关掉)。
-  const openaiKey = executorCredential('openai', process.env)
+  const endpoint = delegateEndpoint(configuredAgent)
   const delegateOpenai: AgentProvider | null =
-    configuredAgent.delegateOpenai !== false && openaiKey && executorMissingConfig('openai', configuredAgent).length === 0 && configuredAgent.openaiBaseUrl && configuredAgent.openaiModel
+    endpoint
       ? (() => {
-          const baseURL = configuredAgent.openaiBaseUrl
-          const defaultModel = configuredAgent.openaiModel
+          const { key: openaiKey, baseURL, model: defaultModel } = endpoint
           return createOpenAiAgentProvider({
             endpoint: { baseUrl: baseURL, model: defaultModel },
             // 和对话侧同一种会话(B2):首个输出前有界重试;不给 sessions ⇒ 内存,不续接(委派每次都是新的)。

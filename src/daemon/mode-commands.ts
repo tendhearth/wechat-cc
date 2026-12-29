@@ -50,6 +50,8 @@ export interface ModeCommandsDeps {
   registry: Pick<ProviderRegistry, 'has' | 'get' | 'list'>
   /** Default provider id, surfaced by /mode + /solo for status messages. */
   defaultProviderId: ProviderId
+  /** 每一家要问别的 AI 时问谁(开机定的,和那个工具是同一份)。没有 ⇒ 没人可问。 */
+  delegatePeers: Partial<Record<ProviderId, ProviderId>>
   /** Agent config — used to resolve the bot's self-name (override or fallback). */
   agentConfig: AgentConfig
   sendMessage(chatId: string, text: string): Promise<{ msgId: string; error?: string }>
@@ -168,12 +170,8 @@ export function makeModeCommands(deps: ModeCommandsDeps): ModeCommands {
   // We surface that asymmetry up-front rather than silently substituting the
   // wired peer behind the operator's back.
   function defaultDelegatePeer(primary: ProviderId): ProviderId | null {
-    // Single source of truth per [[architecture-conventions]]: the peer comes
-    // from the provider's ProviderCapabilities.defaultPeer, not a hardcoded
-    // ternary — so a new provider (openai → claude, …) is covered without
-    // editing this function. Values match the prior hardcoded ones
-    // (claude→codex, codex→claude, cursor→claude, gemini→claude).
-    return capabilitiesFor(primary).defaultPeer ?? null
+    // 开机时真接上的那一家(wire-plugins 的 delegatePeers),不是声明的那家:声明的可能停用了、没装。
+    return deps.delegatePeers[primary] ?? null
   }
 
 
@@ -418,7 +416,11 @@ export function makeModeCommands(deps: ModeCommandsDeps): ModeCommands {
           return true
         }
         const wiredPeer = defaultDelegatePeer(providerId)
-        if (wiredPeer && peerProviderId !== wiredPeer) {
+        if (!wiredPeer) {
+          await reply(msg.chatId, `这台电脑上现在没有别家能给 ${displayName(providerId)} 帮忙，这个对话照旧。`)
+          return true
+        }
+        if (peerProviderId !== wiredPeer) {
           const wiredSlash = wiredPeer === 'claude' ? 'cc' : wiredPeer
           await reply(
             msg.chatId,

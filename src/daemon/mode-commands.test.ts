@@ -25,6 +25,7 @@ function setup(opts: {
   cancel?: () => boolean
   initiativeJobTimes?: Array<{ label: string; at: string }>
   requestRestart?: (reason: string) => void
+  delegatePeers?: Partial<Record<string, string>>
   socialState?: 'ok' | 'off' | 'degraded' | 'pending'
 } = {}) {
   const registered = opts.registered ?? ['claude', 'codex']
@@ -74,6 +75,7 @@ function setup(opts: {
       list: () => registered,
     },
     defaultProviderId: opts.defaultProviderId ?? 'claude',
+    delegatePeers: opts.delegatePeers ?? { claude: 'codex', codex: 'claude', cursor: 'claude', openai: 'claude' },
     agentConfig: { provider: 'claude' as const, dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false },
     sendMessage: sendMessage as unknown as Parameters<typeof makeModeCommands>[0]['sendMessage'],
     setUserName: vi.fn(async (chat: string, name: string) => { storedName = { chat, name } }),
@@ -326,6 +328,7 @@ describe('makeModeCommands', () => {
         list: () => ['claude', 'codex'],
       },
       defaultProviderId: 'claude',
+      delegatePeers: { claude: 'codex', codex: 'claude' },
       agentConfig: { provider: 'claude' as const, dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false },
       sendMessage: sendMessage as unknown as Parameters<typeof makeModeCommands>[0]['sendMessage'],
       setUserName: async () => {},
@@ -357,6 +360,7 @@ describe('makeModeCommands', () => {
         list: () => ['claude', 'codex'],
       },
       defaultProviderId: 'claude',
+      delegatePeers: { claude: 'codex', codex: 'claude' },
       agentConfig: { provider: 'claude' as const, dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false },
       sendMessage: sendMessage as unknown as Parameters<typeof makeModeCommands>[0]['sendMessage'],
       setUserName: async () => {},
@@ -408,6 +412,16 @@ describe('makeModeCommands', () => {
     expect(set).toHaveBeenLastCalledWith('chat-1', { kind: 'primary_tool', primary: 'claude' })
   })
 
+  it('声明的那家停用了、换了替补 ⇒ 照真接上的那家说;一家都没有 ⇒ 不答应', async () => {
+    const swapped = setup({ registered: ['openai', 'codex'], delegatePeers: { openai: 'codex' } })
+    await swapped.cmds.handle(inbound('/api + codex'))
+    expect(swapped.set).toHaveBeenCalledWith(expect.any(String), { kind: 'primary_tool', primary: 'openai' })
+    const alone = setup({ registered: ['openai', 'codex'], delegatePeers: {} })
+    await alone.cmds.handle(inbound('/api + codex'))
+    expect(alone.set).not.toHaveBeenCalled()
+    expect(alone.sentMessages[0]![1]).toContain('没有别家能给')
+  })
+
   it('/cc + cc rejects same-provider self-delegation', async () => {
     const { cmds, set, sentMessages } = setup({ registered: ['claude', 'codex'] })
     await cmds.handle(inbound('/cc + cc'))
@@ -439,6 +453,7 @@ describe('makeModeCommands', () => {
         list: () => ['claude'],
       },
       defaultProviderId: 'claude',
+      delegatePeers: { claude: 'codex', codex: 'claude' },
       agentConfig: { provider: 'claude' as const, dangerouslySkipPermissions: true, autoStart: true, closeStopsDaemon: false },
       sendMessage: sendMessage as unknown as Parameters<typeof makeModeCommands>[0]['sendMessage'],
       setUserName: async () => {},
