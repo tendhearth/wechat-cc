@@ -53,7 +53,7 @@ node apps/desktop/scripts/macmini-ui.mjs browser                # xgz
 node apps/desktop/scripts/macmini-ui.mjs app-maestro chat       # xgz
 node apps/desktop/scripts/macmini-ui.mjs embedded-desk          # homebot（开窗口）
 node apps/desktop/scripts/macmini-ui.mjs browser homebot        # 点名：xgz 连不上时
-node apps/desktop/scripts/macmini-ui.mjs app-maestro chat homebot
+# app-prepare / app-build / app-maestro 只能在 xgz:homebot 的 lab 在外置盘,macOS 不让模拟器服务写,点名也会被拒
 node apps/desktop/scripts/macmini-browser-snapshot.mjs after            # 快照送到 xgz
 node apps/desktop/scripts/macmini-browser-snapshot.mjs after homebot    # embedded-desk 要用的快照得送到 homebot
 ```
@@ -362,7 +362,7 @@ App 的新客户端与快照发送器共用启动器，并与桌面共享 `activ
 ```sh
 # 在主机调用；只传源码，接收器在 mini 持锁创建新目录并原子更新 appRoot。
 node apps/desktop/scripts/macmini-app-snapshot.mjs app-maestro-build3
-# 也可选择 origin/dev；不写机器名去 xgz，可选第三参数 homebot，绝不自动切换。
+# 也可选择 origin/dev；不写机器名去 xgz。App 的准备、构建和流程只能在 xgz，别把快照送去 homebot。
 node apps/desktop/scripts/macmini-ui.mjs app-status
 node apps/desktop/scripts/macmini-ui.mjs app-prepare  # 只准备公开依赖，允许下载
 node apps/desktop/scripts/macmini-ui.mjs app-build
@@ -375,7 +375,7 @@ node apps/desktop/scripts/macmini-ui.mjs app-maestro cc-acts
 node apps/desktop/scripts/macmini-ui.mjs app-maestro all
 ```
 
-`app-maestro [flow|all] [xgz|homebot]` 只接受协议中登记的流程名称，不接受文件路径、选项或任意命令。`all` 枚举快照中所有顶层 YAML，遇到未登记流程拒绝运行；子流程不单独作为套件。每条流程独立保存结果，全套中某条失败不吞掉其余结果。退出非零时看 `app-results.json` 与每步日志；构建失败时流程尚未执行，不能记成断言失败。
+`app-maestro [flow|all] [xgz]`（只有 xgz 能跑）只接受协议中登记的流程名称，不接受文件路径、选项或任意命令。`all` 枚举快照中所有顶层 YAML，遇到未登记流程拒绝运行；子流程不单独作为套件。每条流程独立保存结果，全套中某条失败不吞掉其余结果。退出非零时看 `app-results.json` 与每步日志；构建失败时流程尚未执行，不能记成断言失败。
 
 首次准备由整合者在测试机的 lab 内下载公开工具（xgz 那台 2026-12-12 装的版本和校验值见上面「xgz-mini 的环境」）：`app-tools/maestro/bin/maestro`、`app-tools/java/Contents/Home`（Java 21 runtime）及 `app-tools/gems/bin/pod`（需要时将 Ruby 与 libyaml 同样装在 app-tools 内）。不要运行会修改全局 shell 配置的安装器，不用 sudo。`app-status` 只读，不启动模拟器。工具、Expo/Bun 和 Pods 的公开依赖下载是准备阶段；先用 `app-prepare` 在 App 快照中安装锁定的 JS 依赖并缓存 CocoaPods 所需公开资源，prebuild 与 Pods 均在此显式准备阶段完成（Hermes 的 podspec 即便已有缓存也会查询远端元数据）。准备回执记录快照与 Podfile.lock 摘要；之后 `app-build` 的 Release 构建与 Maestro 子进程沿用拒绝外连、允许回环的 `offline-tests.sb`。缺缓存时明确失败，不在测试命令中隐式联网。
 
