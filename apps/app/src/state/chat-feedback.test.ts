@@ -57,6 +57,22 @@ beforeEach(() => { scrollHost.offset.mockClear(); route.params = {}; route.push.
 afterEach(async () => { await act(() => root.unmount()); container.remove() })
 
 describe('native chat feedback', () => {
+  it('chat-waiting 验收页:接着说的先等着,拿回来就回到输入框,不碰配对', async () => {
+    route.params = { op: 'chat-waiting' }
+    vi.stubGlobal('__DEV__', false)
+    try {
+      await act(() => root.render(withLang('en', createElement(DevE2E)))); await flush()
+      expect(byId('chat-thinking')).not.toBeNull()
+      const input = byId('chat-input') as HTMLTextAreaElement
+      await act(() => { input.value = 'Two people'; input.dispatchEvent(new Event('input', { bubbles: true })) })
+      await click('chat-send')
+      expect(byId('chat-take-back')).not.toBeNull()
+      await click('chat-take-back')
+      expect(byId('chat-take-back')).toBeNull()
+      expect((byId('chat-input') as HTMLTextAreaElement).value).toBe('Two people')
+      expect(route.keychainRead).not.toHaveBeenCalled()
+    } finally { vi.unstubAllGlobals() }
+  })
   it('opens the reply-speaker E2E conversation without reading or changing pairing in a Release UI-test build', async () => {
     route.params = { op: 'reply-speaker' }
     vi.stubGlobal('__DEV__', false)
