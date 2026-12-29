@@ -10,6 +10,7 @@ import { t } from '../../../i18n'
 import { conversationText } from '../../../i18n/minimal-conversation'
 import { useLang } from '../../../i18n/useLang'
 import { Artifacts } from '../../../ui/Artifacts'
+import { MatterHelpers } from '../../../ui/MatterHelpers'
 import { ChangeReview } from '../../../ui/ChangeReview'
 import { useBackendCtx } from '../../../state/BackendProvider'
 import { useConnection, useQuery, useSubmit, useTopic } from '../../../state/hooks'
@@ -300,6 +301,7 @@ export default function Matter() {
             <Txt role="body" content="user" selectable>{n.text}</Txt>
           </View>)}
         </DetailSection> : null}
+        <MatterHelpers key={`helpers:${id}`} helpers={d.helpers} />
         <View testID="progress-latest-conversation" style={{ gap: space.l }}>
           {recent.filter(e => e.kind === 'me' || e.kind === 'cc').map((e, i) => <ConversationMessage key={i} event={e} providers={chatModel.data?.providers} />)}
         </View>

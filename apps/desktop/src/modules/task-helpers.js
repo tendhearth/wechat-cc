@@ -4,14 +4,10 @@
  * 操作记录里照旧有它们;这一格只是不让人去一长串操作里找。说法和终端会话那一格(apps/app/src/view/helpers.ts)一致。
  * 设计稿 docs/superpowers/specs/2026-12-28-session-helpers-design.md。
  */
+import { taskHelpers as helpersOf, touchesHelper } from '../generated/task-helpers.js'
+
+export { touchesHelper }
 /** @typedef {import('./workbench.js').WorkbenchEvent} WorkbenchEvent */
-/** @typedef {NonNullable<WorkbenchEvent['activity']>} Activity */
-
-/** 小助手本身(不是「派一个 / 等一等」那次操作)。 @param {Activity|undefined} a */
-const isHelper = a => a?.type === 'agent' && /^(?:claude:task:|codex-child:)/.test(a.id)
-
-/** 这几条更新会不会改到小助手那一格。 @param {WorkbenchEvent[]} events */
-export const touchesHelper = events => events.some(e => isHelper(e.activity) || /^(?:claude:task:|codex-child:)/.test(e.activity?.parentId ?? ''))
 
 /** claude-opus-5-6 ⇒ Opus 5.6;认不出的照原样。 @param {string|undefined} id */
 function modelName(id) {
@@ -21,28 +17,11 @@ function modelName(id) {
   return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${major}${minor ? `.${minor}` : ''}`
 }
 
-/** live:这件任务此刻还有东西在跑;没有了 ⇒ 记录里还写着「在做」的(CC 中途断过)也算停了。
- * @param {WorkbenchEvent[]} events @param {boolean} [live] */
-export function taskHelpers(events, live = true) {
-  /** @type {Map<string, Activity>} */ const helpers = new Map()
-  /** 每个小助手此刻开着的几步(可以同时好几步)。 @type {Map<string, Map<string, Activity>>} */ const doing = new Map()
-  for (const { activity: a } of events) {
-    if (!a) continue
-    // Codex 的同一个小助手每问一轮一条:只留最近那轮
-    if (isHelper(a)) { const key = a.agentIds?.[0] ?? a.id; const before = helpers.get(key); helpers.delete(key); helpers.set(key, before?.id === a.id ? { ...before, ...a } : a) }
-    else if (a.parentId) {
-      const open = doing.get(a.parentId) ?? new Map()
-      if (a.status === 'running') open.set(a.id, a); else open.delete(a.id)
-      doing.set(a.parentId, open)
-    }
-  }
-  return [...helpers.values()].map(last => {
-    const a = last.status === 'running' && !live ? { ...last, status: 'interrupted' } : last
-    const now = a.status === 'running' ? [...doing.get(a.id)?.values() ?? []].at(-1) : undefined
-    const state = a.status === 'completed' ? '做完了' : a.status === 'failed' ? '没做成' : a.status === 'running' ? now?.label ?? '正在做' : '停了，没说做完'
-    return { id: a.id, job: a.label, running: a.status === 'running', status: [modelName(a.model), state].filter(Boolean).join(' · '), output: a.output ?? '' }
-  }).sort((a, b) => Number(b.running) - Number(a.running))
-}
+/** @param {WorkbenchEvent[]} events @param {boolean} [live] */
+export const taskHelpers = (events, live = true) => helpersOf(events, live).map(h => ({
+  id: h.id, job: h.job, running: h.state === 'running', output: h.said ?? '',
+  status: [modelName(h.model ?? undefined), h.state === 'done' ? '做完了' : h.state === 'failed' ? '没做成' : h.state === 'stopped' ? '停了，没说做完' : h.now ?? '正在做'].filter(Boolean).join(' · '),
+}))
 
 /** @param {WorkbenchEvent[]} events @param {(value:unknown)=>string} escape @param {boolean} [live] */
 export function renderTaskHelpers(events, escape, live = true) {

@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { renderTaskHelpersJs } from '../../../../scripts/gen-routes'
 import { patchTaskHelpers, renderTaskHelpers, taskHelpers, touchesHelper } from './task-helpers.js'
 
 type Event = Parameters<typeof taskHelpers>[0][number]
@@ -9,6 +11,9 @@ const helper = (id: string, over: object = {}) => event({ id, type: 'agent', sta
 const escape = (v: unknown) => String(v).replaceAll('<', '&lt;')
 
 describe('任务里的小助手', () => {
+  it('桌面用的和后台给手机算的是同一份', () => {
+    expect(readFileSync(`${__dirname}/../generated/task-helpers.js`, 'utf8')).toBe(renderTaskHelpersJs())
+  })
   it('写清活、模型、此刻在做什么;做完就说做完;在做的排前面', () => {
     const events = [
       helper('claude:task:1', { model: 'claude-opus-5-6' }), helper('claude:task:1', { model: 'claude-opus-5-6', status: 'completed', output: '结论' }),

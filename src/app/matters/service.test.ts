@@ -4,6 +4,7 @@ import { makeMatterStore } from '../../adapters/store/matters-store'
 import type { MatterStore } from '../../ports/matters'
 import {makeMattersService} from './service'
 import {PHONE_API_SCHEMAS} from '@wechat-cc/protocol'
+import {linkMatterStatus} from '../../domain/matters/phone-scope'
 
 let db:Db,store:MatterStore
 beforeEach(()=>{db=openDb({path:':memory:'});store=makeMatterStore(db,()=>1_000)})
@@ -183,4 +184,33 @@ it('phone task details preserve the starting branch and SHA without exposing the
   const wt=(await service.detail('deadbeef')).task?.worktree
   expect(wt).toEqual({branch:'cc/task',base:'origin/dev',baseSha:'a'.repeat(40),removed:false})
   expect(JSON.stringify(wt)).not.toContain('/Users/private')
+})
+
+describe('任务里派出去的小助手到手机(2026-12-29)',()=>{
+  const helper=(n:number,over:object={})=>({kind:'tool_call',text:'',createdAt:n,activity:{id:`claude:task:${n}`,type:'agent',status:'completed',label:`活 ${n}`,...over}})
+  const detailOf=async(events:object[],runId?:string)=>{
+    store.create({id:'deadbeef',kind:'task',title:'任务',projectPath:'/work'})
+    const workbench={detail:vi.fn(()=>({task:TASK,events,...(runId?{runId}:{})})),continueTask:vi.fn()}
+    const detail=await makeMattersService({store,workbench} as never).detail('deadbeef')
+    PHONE_API_SCHEMAS['GET /m/api/matter']!.parse({ok:true,...detail})
+    return detail
+  }
+  it('写清活、模型、此刻那一步和它回的话;它跑的命令与输出不带',async()=>{
+    const step={kind:'tool_call',text:'',createdAt:9,activity:{id:'t',type:'command',status:'running',label:'运行命令',detail:'cat /secret',output:'TOKEN=abc',parentId:'claude:task:2'}}
+    const detail=await detailOf([helper(1,{model:'claude-opus-5-6',output:'结'.repeat(5000)}),helper(2,{status:'running'}),step],'run')
+    expect(detail.helpers).toMatchObject([{id:'claude:task:2',job:'活 2',state:'running',now:'运行命令',said:null,startedAt:2,updatedAt:9},{job:'活 1',model:'claude-opus-5-6',state:'done',now:null}])
+    expect(detail.helpers![1]!.said).toHaveLength(1000)
+    expect(JSON.stringify(detail)).not.toMatch(/TOKEN|secret/)
+  })
+  it('任务不在跑了,就不说还在做;至多 20 个,留新的;没派过不带这一块',async()=>{
+    const detail=await detailOf(Array.from({length:30},(_,i)=>helper(i+1,i===29?{status:'running'}:{})))
+    expect(detail.helpers).toHaveLength(20)
+    expect(detail.helpers!.at(-1)).toMatchObject({job:'活 30',state:'stopped'})
+    expect(detail.helpers![0]!.job).toBe('活 11')
+    db.close();db=openDb({path:':memory:'});store=makeMatterStore(db,()=>1_000)
+    expect(await detailOf([{kind:'text',text:'在',createdAt:1}])).not.toHaveProperty('helpers')
+  })
+  it('链接令牌只看状态:没有小助手那一块',async()=>{
+    expect(linkMatterStatus(await detailOf([helper(1,{output:'结论'})]))).not.toHaveProperty('helpers')
+  })
 })

@@ -232,7 +232,15 @@ export type MatterQuotaHandoffT = z.infer<typeof MatterQuotaHandoff>
 export const MatterHandoffResult = z.object({ matterId: z.string(), created: z.boolean() })
 export const MatterAgent = z.object({matterId:z.string(),runId:z.string(),executor:z.string(),brief:z.string(),position:z.number(),status:z.enum(['queued','running','completed','failed','cancelled','interrupted']),createdAt:z.number(),endedAt:z.number().nullable()})
 export const MatterNote = z.object({id:z.number(),matterId:z.string(),runId:z.string().nullable(),author:z.string(),kind:z.enum(['plan','note','artifact']),text:z.string(),createdAt:z.number()})
+/** 任务里派出去的一个小助手(2026-12-29,task-helpers.js 算):job = 派的什么活;now = 此刻那一步;said = 它最后回的话(截过)。 */
+export const MatterHelper = z.object({
+  id: z.string(), job: z.string(), model: z.string().nullable(), state: z.enum(['running', 'done', 'failed', 'stopped']),
+  now: z.string().nullable(), said: z.string().nullable(), startedAt: z.number(), updatedAt: z.number(),
+})
+export type MatterHelperT = z.infer<typeof MatterHelper>
 export const MatterDetail = z.object({
+  /** 派出去的小助手;没派过、老 daemon ⇒ 不带。 */
+  helpers: z.array(MatterHelper).optional().catch(undefined),
   agentRuns:z.array(MatterAgent).optional(),notes:z.array(MatterNote).optional(),notesTotal:z.number().int().nonnegative().optional(),
   matter: Matter, bindings: z.array(MatterBinding), sessions: z.array(MatterSession),
   task: MatterTaskView.nullable(), events: z.array(MatterEvent),

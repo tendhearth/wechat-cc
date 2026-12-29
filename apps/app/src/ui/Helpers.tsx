@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, ScrollView, View } from 'react-native'
-import type { CliHelperT, CliHelpersResponseT } from '@wechat-cc/protocol/desktop-api'
+import type { CliHelpersResponseT } from '@wechat-cc/protocol/desktop-api'
 import { t } from '../i18n'
 import { useLang } from '../i18n/useLang'
-import { helperJob, helpersInOrder, helpersLine, helperStatus } from '../view/helpers'
+import { helperJob, helpersInOrder, helpersLine, helperStatus, type HelperRow } from '../view/helpers'
 import { Icon } from './Icon'
 import type { Surface } from './MemoryFacts'
 import { componentAppearance, space } from './tokens'
@@ -15,7 +15,7 @@ type Opened = Required<Pick<CliHelpersResponseT, 'items'>> & Pick<CliHelpersResp
 export type HelpersOpen = (id: string) => Promise<Opened>
 
 /** 一条会话派出去的小助手:收着只有一行;点开一行一个,再点看它做了什么。没派过就什么都不画。手机和桌面同一份。 */
-export function Helpers({ rows, open, surface = 'phone' }: { rows: readonly CliHelperT[]; open: HelpersOpen; surface?: Surface }) {
+export function Helpers({ rows, open, surface = 'phone' }: { rows: readonly HelperRow[]; open: HelpersOpen; surface?: Surface }) {
   const { c } = useTheme()
   const lang = useLang(), zh = lang === 'zh-Hans'
   const [shown, setShown] = useState(false)
@@ -56,7 +56,7 @@ export function Helpers({ rows, open, surface = 'phone' }: { rows: readonly CliH
               </View>
               {failed ? <Txt role="small" tone="inkSoft">{zh ? '暂时读不到它做了什么。' : 'Its steps can’t be read right now.'}</Txt>
                 : !items ? <Txt role="small" tone="inkSoft">{t(lang, 'progress.loading')}</Txt>
-                : <>{items.cut ? <Txt role="caption" tone="inkSoft">{zh ? '只列最近的，更早的没有列出。' : 'Only the latest steps are listed.'}</Txt> : null}{items.items.map((item, i) => <Txt key={item.id ?? i} selectable role={item.kind === 'step' ? 'caption' : 'small'} tone={item.error ? 'bad' : item.kind === 'said' ? 'ink' : 'inkSoft'}>
+                : <>{!items.items.length ? <Txt role="small" tone="inkSoft">{zh ? '它还没有回话。' : 'It hasn’t replied yet.'}</Txt> : null}{items.cut ? <Txt role="caption" tone="inkSoft">{zh ? '只列最近的，更早的没有列出。' : 'Only the latest steps are listed.'}</Txt> : null}{items.items.map((item, i) => <Txt key={item.id ?? i} selectable role={item.kind === 'step' ? 'caption' : 'small'} tone={item.error ? 'bad' : item.kind === 'said' ? 'ink' : 'inkSoft'}>
                     {item.kind === 'you' ? `${zh ? '派给它的' : 'Asked to'}${zh ? '：' : ': '}` : ''}{item.full ?? item.text}</Txt>)}</>}
             </View>
           ) : helpersInOrder(rows).map(r => (

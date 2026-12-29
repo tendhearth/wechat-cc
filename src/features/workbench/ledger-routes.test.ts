@@ -11,7 +11,7 @@ it('notebook sources are owner/operator/device only; other admins, visitors and 
   const routes=ledgerRoutes({workbench:service,resolveAdminChatId:()=>'owner'})
   for(const caller of [undefined,{tier:'admin',origin:'session',chatId:'other'}, {tier:'guest',origin:'session',chatId:'owner'}, {tier:'admin',origin:'federation'}, {tier:'admin',origin:'file'}, {tier:'admin',origin:'session',sharedTurn:'ambiguous',turnChatId:'owner'}]){
     expect(await routes['GET /v1/matter/notes']!(new URLSearchParams('matter=12345678'),null,caller as never)).toMatchObject({status:403})
-    expect(scopeMatterLedger(secret,false)).toEqual({})
+    expect(scopeMatterLedger({...secret,helpers:[{said:'HELPER_CANARY'}]},false)).toEqual({})
     expect(await routes['POST /v1/matter/relay']!(new URLSearchParams(),{matter:'12345678',executor:'claude',brief:'接着做'},caller as never)).toMatchObject({status:403})
   }
   for(const caller of [owner,{tier:'admin',origin:'session',sharedTurn:'bound',turnChatId:'owner'},operator,{tier:'admin',origin:'device'}] as const){

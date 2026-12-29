@@ -136,6 +136,20 @@ appId: com.tendhearth.app
     id: progress-agents
 - scrollUntilVisible:
     element:
+      id: helpers-toggle
+    direction: DOWN
+- tapOn:
+    id: helpers-toggle
+- assertVisible: ".*Sonnet 5.6.*"
+- takeScreenshot: p-task-helpers
+- tapOn:
+    id: helper-demo-helper-1
+- assertVisible: ".*14.*"
+- takeScreenshot: p-task-helper-one
+- tapOn:
+    id: helpers-toggle
+- scrollUntilVisible:
+    element:
       id: progress-ledger
     direction: DOWN
 - tapOn:
