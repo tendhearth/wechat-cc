@@ -11,7 +11,7 @@ function fixture() {
   const calls: string[] = [], commands: string[][] = []
   let time = 0
   const replies: Record<string, ReturnType<typeof ok>> = {
-    'uname': ok('arm64'), 'test -d': ok(), 'plutil': ok(app + '/Contents/MacOS/CC'),
+    'cp -Rc': ok(), 'uname': ok('arm64'), 'test -d': ok(), 'plutil': ok(app + '/Contents/MacOS/CC'),
     'codesign -dv': ok('TeamIdentifier=TEAM123456'), 'stat -f': ok('1\n1'), 'df -k': ok('1048576'),
     'sysctl': ok('{ 2.00 1.00 0.00 }\n2'), '--version': ok('1'), '--verify-only': ok(JSON.stringify(result)),
     'nohup': ok(), 'cat ': ok(JSON.stringify(result)), 'rm -rf': ok(),
@@ -33,7 +33,7 @@ function fixture() {
         calls.push(args.includes('--verify') ? '验签' : args.includes('--identifier') ? '签名' : args.includes('--timestamp') ? '库' : '封包')
         return ok()
       }
-      if (cmd === '/bin/bash') { calls.push('传'); commands.push(args); return ok() }
+      if (cmd === '/usr/bin/rsync') { calls.push('传'); commands.push(args.flatMap(a => a.split(' '))); return ok() }
       if (cmd !== 'ssh') { calls.push('探测'); return ok(version) }
       commands.push(args)
       const script = args.at(-1)!
@@ -106,6 +106,13 @@ it.each([true,false])('演练为 %s，演练成功或清单失败都清暂存', 
   expect(calls).not.toContain('构建')
   expect(calls).not.toContain('nohup')
 })
+it('那头备不出底包就不传，也清暂存', async () => {
+  const { deps, replies, calls } = fixture()
+  replies['cp -Rc'] = bad
+  expect((await runShipTo(deps, opts)).ok).toBe(false)
+  expect(calls).not.toContain('传')
+  expect(calls.slice(-2)).toEqual(['cp -Rc','rm -rf'])
+})
 // 2026-12-15:底包换成公证过的发行版以后,包里钉着的票据说的是改动前的代码。
 it.each([true,false])('重封之前摘掉钉在底包上的公证票据(底包有票据=%s)', async stapled => {
   const { deps, calls } = fixture()
@@ -127,11 +134,11 @@ it('顺序、严格 SSH、引用路径、脱离会话、断线重读', async () 
   }
   const r = await runShipTo(deps,opts)
   expect(r).toMatchObject({ ok: true, oldVersion: '1', newVersion: version })
-  expect(calls.slice(9)).toEqual(['构建','复制','库','库','签名','探测','封包','验签','清单','传','--verify-only','nohup','cat ','cat ','cat ','rm -rf'])
+  expect(calls.slice(9)).toEqual(['构建','复制','库','库','签名','探测','封包','验签','清单','cp -Rc','传','--verify-only','nohup','cat ','cat ','cat ','rm -rf'])
   for (const command of commands) expect(command).toEqual(expect.arrayContaining(['BatchMode=yes','StrictHostKeyChecking=yes','ConnectTimeout=10','ServerAliveInterval=15','ServerAliveCountMax=3']))
   const scripts = commands.flat().join(' ')
   expect(scripts).toContain(String.raw`'/远 端/CC'\''s.app'`)
-  expect(scripts).toContain('COPYFILE_DISABLE=1')
+  expect(scripts).toContain('--checksum --delete')
   expect(scripts).toContain('2.0 (abcdef123)-aaaaaaaaaaaa/Tendhearth CC.app')
   expect(scripts).toContain('</dev/null')
   expect(deps.remove).toHaveBeenCalledWith('/临时')
