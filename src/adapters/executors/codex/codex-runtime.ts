@@ -5,7 +5,7 @@ export class CodexChildOccurrence {
   readonly id: string
   private status: AgentActivity['status'] = 'running'
   private replies = new Map<string, string>()
-  constructor(readonly threadId: string, readonly turnId: string, readonly parentId: string, readonly job?: string) {
+  constructor(readonly threadId: string, readonly turnId: string, readonly parentId: string, readonly job?: string, readonly model?: string) {
     this.id = `codex-child:${threadId}:${turnId}`
   }
   get running() { return this.status === 'running' }
@@ -26,7 +26,7 @@ export class CodexChildOccurrence {
     return { kind: 'tool_call', tool: 'subagent', activity: {
       id: this.id, type: 'agent', status: this.status,
       label: this.job ?? (this.running ? '子助手执行中' : this.status === 'completed' ? '子助手已完成' : this.status === 'failed' ? '子助手执行失败' : '子助手已停止'),
-      parentId: this.parentId, agentIds: [this.threadId], ...(output ? { output } : {}),
+      parentId: this.parentId, agentIds: [this.threadId], ...(this.model ? { model: this.model } : {}), ...(output ? { output } : {}),
     } }
   }
 }
