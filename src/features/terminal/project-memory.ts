@@ -153,7 +153,9 @@ async function withPlacedMemory(
  * never to a terminal's later cwd. Name collisions between independent common dirs abstain. */
 export function makeProjectTopicResolver(db: Db, owner: string, topics: readonly MatchTopic[], identify = projectIdentity, knownPaths: readonly string[] = [], options: { includeDoneHistory?: boolean; allowDelegate?: boolean } = {}) {
   const context={...localTopicContext(owner),allowDelegate:options.allowDelegate}
-  const rows = db.query<{topicId:string; seedId:string; kind:string; projectPath:string|null; cwd:string|null; turnPaths:string; currentCwd:string|null; project:string|null; repo:string|null; root:string|null},[string]>(`
+  // 分两步查:先认哪条记忆出自哪件事,再给每件事查一次去过的文件夹。合成一条查的话,每件事所有轮次的文件夹
+  // 会在它的每条记忆上重复一遍 —— 2026-12-29 主脑上一次 14 MB、430 毫秒,查完就超时了,整个后台也跟着停这么久。
+  const evidence = db.query<{topicId:string; seedId:string; matterId:string},[string]>(`
     WITH RECURSIVE valid_entry(seedId,id,thread_id) AS (
       SELECT id,id,thread_id FROM topic_entries WHERE status IN ('live','done')
       UNION
@@ -162,20 +164,26 @@ export function makeProjectTopicResolver(db: Db, owner: string, topics: readonly
       UNION
       SELECT v.seedId,s.source_id,v.thread_id FROM valid_entry v JOIN topic_entry_sources s ON s.entry_id=v.id
     )
-    SELECT DISTINCT v.thread_id AS topicId,v.seedId,m.kind,m.project_path AS projectPath,
-      (SELECT json_extract(policy_json,'$.cwd') FROM matter_turns WHERE matter_id=m.id ORDER BY seq LIMIT 1) AS cwd,
-      (SELECT json_group_array(json_extract(policy_json,'$.cwd')) FROM matter_turns WHERE matter_id=m.id AND json_type(policy_json,'$.cwd')='text') AS turnPaths,c.cwd AS currentCwd,
-      wt.project_path AS project,wt.repo_root AS repo,wt.root
+    SELECT DISTINCT v.thread_id AS topicId,v.seedId,e.matter_id AS matterId
     FROM topic_entries e JOIN valid_entry v ON v.id=e.id JOIN threads t ON t.id=v.thread_id
-    JOIN matters m ON m.id=e.matter_id
+    WHERE t.chat_id=? AND t.private=0 ${options.includeDoneHistory ? '' : "AND t.status!='done'"} AND e.source='work' AND e.matter_id IS NOT NULL
+  `).all(owner)
+  type Folders = {matterId:string; kind:string; projectPath:string|null; cwd:string|null; turnPaths:string; currentCwd:string|null; project:string|null; repo:string|null; root:string|null}
+  const foldersOf = new Map<string,Folders[]>()
+  for (const f of db.query<Folders,[string,string]>(`
+    SELECT DISTINCT m.id AS matterId,m.kind,m.project_path AS projectPath,
+      (SELECT json_extract(policy_json,'$.cwd') FROM matter_turns WHERE matter_id=m.id ORDER BY seq LIMIT 1) AS cwd,
+      (SELECT json_group_array(DISTINCT json_extract(policy_json,'$.cwd')) FROM matter_turns WHERE matter_id=m.id AND json_type(policy_json,'$.cwd')='text') AS turnPaths,c.cwd AS currentCwd,
+      wt.project_path AS project,wt.repo_root AS repo,wt.root
+    FROM matters m
     LEFT JOIN matter_bindings b ON b.matter_id=m.id AND b.surface='cli'
     LEFT JOIN cli_sessions c ON c.session_id=b.surface_key
     LEFT JOIN workbench_worktrees wt ON wt.task_id=m.id
-    WHERE t.chat_id=? AND t.private=0 ${options.includeDoneHistory ? '' : "AND t.status!='done'"} AND e.source='work'
-      AND ((m.kind='task' AND m.owner_chat_id=t.chat_id) OR (m.kind='terminal'
-        AND (m.owner_chat_id IS NULL OR m.owner_chat_id=t.chat_id) AND b.matter_id IS NOT NULL
+    WHERE m.id IN (SELECT value FROM json_each(?1)) AND ((m.kind='task' AND m.owner_chat_id=?2) OR (m.kind='terminal'
+        AND (m.owner_chat_id IS NULL OR m.owner_chat_id=?2) AND b.matter_id IS NOT NULL
         AND (c.session_id IS NOT NULL OR EXISTS(SELECT 1 FROM matter_turns mt WHERE mt.matter_id=m.id AND json_type(mt.policy_json,'$.cwd')='text'))))
-  `).all(owner)
+  `).all(JSON.stringify([...new Set(evidence.map(e=>e.matterId))]),owner)) foldersOf.set(f.matterId,[...foldersOf.get(f.matterId)??[],f])
+  const rows = evidence.flatMap(e=>(foldersOf.get(e.matterId)??[]).map(f=>({...f,...e})))
   const identities = new Map<string,Promise<ProjectIdentity|null>>()
   const canonical = new Map<string,Promise<string>>()
   const identityOf = (p:string) => {
@@ -249,9 +257,10 @@ export function makeProjectTopicResolver(db: Db, owner: string, topics: readonly
 
 export function makeProjectMemory(d: { db: Db; config(): { enabled: boolean; owner: string | null }; identity?: typeof projectIdentity; timeoutMs?: number; places?: () => (PlaceMapPromptReader & Pick<PlacesReader, 'placeForPath'>) | null; log(line: string): void }) {
   const threads = makeThreadsStore(d.db, { filterSources: true })
-  return async (request: ProjectMemoryRequest): Promise<{ context: string; reason: string }> => {
-    const timeoutMs = Math.min(d.timeoutMs ?? 400, 400)
-    const deadline = performance.now() + timeoutMs
+  /** budgetMs:开会话的钩子就在这台等着 ⇒ 至多 400 毫秒;替别的电脑查的,那头自己只等一小会儿,晚到的存着下次用 ⇒ 可以更久。 */
+  return async (request: ProjectMemoryRequest, budgetMs = 400): Promise<{ context: string; reason: string }> => {
+    const timeoutMs = Math.min(d.timeoutMs ?? budgetMs, budgetMs)
+    const started = performance.now(), deadline = started + timeoutMs
     const compute = async () => {
       let placement: { topic: MatchTopic | null; allowed: () => boolean } | undefined
       let context = '', reason = 'error', topicId: string | null = null
@@ -296,7 +305,7 @@ export function makeProjectMemory(d: { db: Db; config(): { enabled: boolean; own
         const context = await withPlacedMemory(places, request, result.placement.topic, deadline, result.placement.allowed, d.log)
         if (context) result.context = context
       }
-      d.log(`session=${JSON.stringify(request.session_id)} source=${request.source} topic=${result.topicId ?? '-'} chars=${[...result.context].length} reason=${result.reason}`)
+      d.log(`session=${JSON.stringify(request.session_id)} source=${request.source} topic=${result.topicId ?? '-'} chars=${[...result.context].length} reason=${result.reason} ms=${Math.round(performance.now() - started)}`)
       return { context: result.context, reason: result.reason }
     } finally { if (timer !== undefined) clearTimeout(timer) }
   }

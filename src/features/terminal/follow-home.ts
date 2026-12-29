@@ -21,6 +21,9 @@ const KIND: Record<CliSyncSessionT['steps'][number]['who'], MatterItemKind> = { 
 const CARD_MS = 10 * 60_000
 type Incoming = { session_id: string; source: CliSyncSessionT['source']; cwd: string; machine?: string | undefined; origin_agent?: string | undefined; transcript_path?: string | undefined }
 
+/** 替另一台电脑查项目近况给多久:那头的请求等 10 秒,钩子不等这个。 */
+const REMOTE_MEMORY_BUDGET_MS = 3000
+
 export function makeFollowHome(deps: {
   db: Db
   own: OwnComputers
@@ -30,7 +33,7 @@ export function makeFollowHome(deps: {
   /** 这个名字还是不是一台接着的电脑(不论走哪条路接的)。已经撤掉的那台的会话,可以由主人自己的电脑接过去。 */
   known: (id: string) => boolean
   /** 家里本机同一套项目近况查询(只读);缺省 ⇒ 返回 unavailable。 */
-  projectMemory?: (req: ProjectMemoryRequest) => Promise<{ context: string; reason: string }>
+  projectMemory?: (req: ProjectMemoryRequest, budgetMs?: number) => Promise<{ context: string; reason: string }>
   now?: () => number
 }) {
   const { db, own, sessions } = deps
@@ -189,10 +192,12 @@ export function makeFollowHome(deps: {
       if (!deps.projectMemory) return { ok: false, error: 'unavailable' }
       const cwd = virtualProjectPath(parsed.data.project, handId)
       noteProjectFingerprint(db, cwd, parsed.data.project.folderId, handId, now())
-      const res = await deps.projectMemory({ source: 'claude', session_id: `follow:${handId}`, cwd })
+      const res = await deps.projectMemory({ source: 'claude', session_id: `follow:${handId}`, cwd }, REMOTE_MEMORY_BUDGET_MS)
       // await 期间主人可能已撤销这台电脑:返回前再验一次,绝不把近况发给已撤销的手。
       const after = deps.credential(handId)
       if (!after || !own.active(handId, after.token)) return { ok: false, error: 'not_own' }
+      // 没查完、出错不是「没有近况」:照实说这次没有,别让那头拿一份空的盖掉存着的好的。
+      if (res.reason === 'timeout' || res.reason === 'error') return { ok: false, error: 'unavailable' }
       const checked = CliProjectContextResponse.safeParse({ ok: true, context: res.context, reason: res.reason })
       return checked.success ? checked.data : { ok: false, error: 'failed' }
     },

@@ -95,6 +95,37 @@ describe('follow-home.projectMemory (家里端)', () => {
 })
 
 describe('makeHandProjectMemory (手端缓存与预算)', () => {
+  // 2026-12-27 起家里那台每次都查超时,把「超时」当成一份空近况发过来,这头 23 个项目存着的都被盖掉。
+  it('家里没查完 / 出错 ⇒ 不算「没有近况」,这头存着的好的那份还在用', async () => {
+    const db = openTestDb(), homeDb = openTestDb()
+    cleanups.push(() => { db.close(); homeDb.close() })
+    const repo = makeGitRepo(makeDir(), 'garden', 'git@github.com:me/garden.git')
+    const own = makeOwnComputers(homeDb)
+    own.add('laptop', 'tok-laptop')
+    let found = { context: '近况:先种番茄', reason: 'name' }
+    const asked: Array<number | undefined> = []
+    const home = makeFollowHome({
+      db: homeDb, own, sessions: makeCliSessionStore(homeDb),
+      projectMemory: async (_request, budgetMs) => { asked.push(budgetMs); return found },
+      credential: () => ({ token: 'tok-laptop', name: '笔记本' }), known: () => true,
+    })
+    const look = makeLookAt(), kept = makeKeptLocal(db)
+    const handMem = makeHandProjectMemory({
+      db, client: { ready: () => true, projectMemory: input => home.projectMemory('laptop', input) },
+      config: () => ({ enabled: true }), holdOf: makeHoldOf(kept, look), look, hasKeptLocal: () => !kept.empty(), log: () => {},
+    })
+    expect(await handMem.read({ source: 'claude', session_id: 's1', cwd: repo })).toEqual({ context: '近况:先种番茄', reason: 'name' })
+    for (const reason of ['timeout', 'error']) {
+      found = { context: '', reason }
+      expect(await handMem.read({ source: 'claude', session_id: 's2', cwd: repo })).toEqual({ context: '近况:先种番茄', reason: 'cache' })
+    }
+    // 真的没有了(话题删了)⇒ 照样换成空的
+    found = { context: '', reason: 'no_match' }
+    expect(await handMem.read({ source: 'claude', session_id: 's3', cwd: repo })).toEqual({ context: '', reason: 'no_match' })
+    // 替别的电脑查,不受开会话那 400 毫秒的限制;但要在那头 10 秒的请求之内
+    for (const ms of asked) { expect(ms).toBeGreaterThan(400); expect(ms).toBeLessThan(10_000) }
+  })
+
   it('在线首次拉取与微信更新即时可见;离线读缓存;超过 7 天拒用', async () => {
     const db = openTestDb()
     cleanups.push(() => db.close())
