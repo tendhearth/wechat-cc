@@ -149,6 +149,8 @@ function captureApprovalFollowUp(text: string): void {
 let codexDecision: unknown
 let lastCodexEnvelope = ''
 let topicJudgeAttempts=0,topicRoundDispatches=0
+/** 快判一直不答,直到测试放它走:「没等它」看的是先后,不看跑了几秒(CI 机器慢的时候秒数不作数)。 */
+let releaseTopicJudge:(()=>void)|undefined
 const claudeApprovalTitle = '沙盒 Claude 命令附加参数'
 const claudeApprovalDescription = 'sandboxapprovaldescriptionfixture'
 let claudeApprovalDispatched = false
@@ -213,7 +215,8 @@ const boot = (more: Pick<RealShapedOpts, 'terminalTranscriptRoots' | 'stateDir' 
   moderatorScript: { onEval: async (prompt) => {
     if (prompt.startsWith('主人对 CC 说了一句话。判断') && prompt.includes('快判沙盒配色')) {
       topicJudgeAttempts++
-      await new Promise(r => setTimeout(r, 5_500))
+      await new Promise<void>(r => { releaseTopicJudge = r })
+      releaseTopicJudge = undefined
     }
     return JSON.stringify({ add: [], update: [], confirm: [], remove: [] })
   } },
@@ -624,15 +627,17 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
         const id=await threads.create({chatId:d.owner,title,summary:'快判沙盒配色',facets:[],tags:[],private:true,episodes:[]});ids.push(id)
         await threads.addEntry({threadId:id,kind:'fact',line:'快判沙盒配色方案'})
       }
-      const before=topicRoundDispatches, attempts=topicJudgeAttempts, start=Date.now()
+      const before=topicRoundDispatches, attempts=topicJudgeAttempts
       d.sendText(d.owner,'快判沙盒配色')
-      await expect.poll(()=>topicRoundDispatches,{timeout:6000}).toBeGreaterThan(before)
+      await expect.poll(()=>topicRoundDispatches,{timeout:15_000}).toBeGreaterThan(before)
       expect(topicJudgeAttempts).toBe(attempts+1)
-      expect(Date.now()-start).toBeLessThan(3400)
+      // 回合已经往下走了,快判这时还没答
+      expect(releaseTopicJudge).toBeDefined()
+      releaseTopicJudge!()
       expect(d.query('SELECT * FROM topic_recall_refs WHERE thread_id=?',ids[0]!)).toHaveLength(0)
       d.sendText(d.owner,'快判甲后来怎么样了')
       await expect.poll(()=>d.query('SELECT * FROM topic_recall_refs WHERE thread_id=?',ids[0]!).length,{timeout:6000}).toBe(1)
-    } finally {writeFileSync(configPath,config);for(const id of ids)db.query('DELETE FROM threads WHERE id=?').run(id);db.close()}
+    } finally {releaseTopicJudge?.();writeFileSync(configPath,config);for(const id of ids)db.query('DELETE FROM threads WHERE id=?').run(id);db.close()}
   })
 
   it('checkup: explicit owner trigger scores visible synthetic speech and preserves isolation', async () => {
