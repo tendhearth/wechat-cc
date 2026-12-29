@@ -73,6 +73,27 @@ it('real terminal provenance survives session pruning and consolidation; marked-
   } finally { db.close() }
 })
 
+it('一件事记了很多条、聊了很多轮 ⇒ 去过的文件夹只查一遍,不在每条记忆上重复', async () => {
+  const db = openTestDb(), threads = makeThreadsStore(db), matters = makeMatterStore(db)
+  try {
+    const turns = makeTerminalTurnLog({ db, matters, log: makeMatterLog(db) })
+    for (let i = 0; i < 60; i++) turns.event({ source: 'claude', kind: 'prompt', session_id: 'long', cwd: repo.roots[i % 2]! }, 1000 + i)
+    const matterId = matters.findBySurface('cli', 'long')!.id
+    const id = await threads.create({ chatId: 'owner', title: 'CC 开发', aliases: [], summary: '', private: false, facets: [], tags: [], episodes: [] })
+    for (let i = 0; i < 60; i++) await threads.addEntry({ threadId: id, kind: 'progress', line: `第 ${i} 条`, source: 'work', matterId })
+    let read = 0
+    const counting = new Proxy(db, { get(target, key) {
+      const value = Reflect.get(target, key)
+      if (key !== 'query') return typeof value === 'function' ? value.bind(target) : value
+      return (sql: string) => { const q = target.query(sql); return { get: q.get.bind(q), run: q.run.bind(q), all: (...args: never[]) => { const rows = q.all(...args); if (sql.includes('turnPaths')) read += JSON.stringify(rows).length; return rows } } }
+    } })
+    const resolve = makeProjectTopicResolver(counting, 'owner', [topic(id, 'CC 开发', [])], async () => repo)
+    expect(await resolve(repo.roots[1]! + '/src')).toEqual({ topicId: id, reason: 'history' })
+    expect(read).toBeGreaterThan(0)
+    expect(read).toBeLessThan(2_000)
+  } finally { db.close() }
+})
+
 it('history from an independent nested git repository does not map its parent repository', async () => {
   const d = temp(), outer = join(d, 'outer'), nested = join(outer, 'nested')
   mkdirSync(join(outer, '.git'), { recursive: true }); mkdirSync(join(nested, '.git'), { recursive: true })
