@@ -74,6 +74,7 @@ import { onWriteHint } from '../../lib/write-hints'
 import type { CliSessionIdentity } from '../../ports/cli-session'
 import { discoverPresessions } from './presession'
 import { findTranscript } from './transcript-file'
+import { makeHelpers } from './helpers'
 import type { LocalHistoryRoots } from '../../daemon/local-import'
 
 const MISSED_HINT = '这几条当时微信发不出去,手机 App 也没连上,所以没送到你那儿。在 App 里重新连一下,以后就能及时收到。'
@@ -515,7 +516,7 @@ export function wireTerminal(d: WireTerminalDeps) {
         db.query('INSERT INTO conversation_work_references VALUES(?,?,?)').run(owner,matter.id,id)
       })()
     },
-    exactSession: cliSessionStore.get,
+    exactSession: cliSessionStore.get, helpers: makeHelpers(),
     reopen: s => {
       const path = d.transcriptRoots ? findTranscript(s, d.transcriptRoots) : s.transcript_path
       if (d.transcriptRoots && !path && s.source !== 'cursor') return { ok: false, error: 'cli_session_gone' }

@@ -12,7 +12,9 @@ import { rowInfo, type CliEventHub, type CliSessionInfo } from '../../app/cli-ev
 import type { CliSessionView } from '../../ports/cli-session'
 import type { TerminalStepPayload } from '../../ports/terminal-steps'
 import type { CliReplyCore } from './reply-handler'
+import type { CliHelperT } from '@wechat-cc/protocol/desktop-api'
 import { ACTIVITY_MAX_ITEMS } from './cli-activity'
+import type { makeHelpers } from './helpers'
 import type { TerminalSteps } from './terminal-steps'
 
 /** 手机上说一句最多这么长(终端那头是一句 prompt,不是贴文件)。 */
@@ -40,6 +42,8 @@ export interface CliPhoneActions {
   lastSay?(sessionId: string): CliPhoneSayState | null
   /** 最近几步(跑了什么、改了哪、说了什么)—— 从这件事的步读(M6d:第一次看时建那件事、导入一次),手机上看着它跑(2026-10-17)。 */
   activity(sessionId: string, page?: { limit: number; before?: string }, operator?: boolean): CliPhoneActivityResult
+  /** 这条会话派出去的小助手(helpers.ts);带 helperId 时另给它做的每一步。 */
+  helpers?(sessionId: string, helperId?: string): { ok: true; helpers: CliHelperT[]; items?: Array<TerminalStepPayload & { id: string }>; cut?: boolean } | { ok: false; error: 'not_found' | 'cli_session_remote' | 'no_transcript' }
   /** 列表一眼(2026-10-17):在跑的会话此刻在做的那一步(从步读)。读不到 / 没有步骤 ⇒ null。 */
   currentStep(sessionId: string): TerminalStepPayload | null
   /** 开在电脑窗口里的 Claude 会话 id(2026-10-18);没接 ⇒ 空。 */
@@ -60,6 +64,7 @@ export interface CliPhoneActionsDeps {
   /** 这件事的步(M4b):增量读进来再从步里拿;还没有那件事 ⇒ view 当场建、导入一次(M6d,不再直接解析记录)。 */
   steps: Pick<TerminalSteps, 'view' | 'page'> & Partial<Pick<TerminalSteps, 'storedPage'>>
   exactSession?: import('../../ports/cli-session').CliSessionStore['get']
+  helpers?: ReturnType<typeof makeHelpers>
   /** 结束了的会话接着说之前:记录、文件夹还在不在。缺席 ⇒ 不查,直接接。 */
   reopen?: (s: CliSessionInfo) => { ok: true; session: CliSessionInfo } | { ok: false; error: 'cli_session_gone' | 'cli_folder_gone' }
 }
@@ -177,6 +182,16 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
         if (row && (code === 'ENOENT' || code === 'ENOTDIR')) return stored()
         return { ok: false, error: 'no_transcript' }
       }
+    },
+    helpers(sessionId, helperId) {
+      const s = deps.exactSession?.(sessionId) ?? deps.hub.lookup(sessionId)
+      if (!deps.helpers || !s || s.session_id !== sessionId) return { ok: false, error: 'not_found' }
+      if (s.origin_agent || (s.machine && deps.localMachine && s.machine !== deps.localMachine)) return { ok: false, error: 'cli_session_remote' }
+      if (!s.transcript_path) return { ok: false, error: 'no_transcript' }
+      const session = { session_id: s.session_id, source: s.source, transcript_path: s.transcript_path }
+      if (helperId === undefined) return { ok: true, helpers: deps.helpers.list(session) }
+      const one = deps.helpers.open(session, helperId)
+      return one ? { ok: true, helpers: [one.helper], items: one.items, cut: one.cut } : { ok: false, error: 'not_found' }
     },
     currentStep(sessionId) {
       const s = deps.hub.lookup(sessionId)

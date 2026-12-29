@@ -61,6 +61,7 @@
 | 每晚整理记忆 / 记忆视图 | [reference/architecture-companion-2026-07.md §2.4](reference/architecture-companion-2026-07.md) | `superpowers/specs/2026-09-25-memory-nightly-design.md` + `2026-09-26-memory-view-design.md` |
 | 记忆一个源(主库事实表、一种收回、知识库进迁移框架;架构终态 G,**设计稿**) | [架构终态](architecture-end-state-2026-10-25.md) 第 7 条 | `superpowers/specs/2026-10-25-memory-single-source-design.md`(上承 `2026-10-23-memory-{source-vs-derived,edits-stick}-design.md`) |
 | 一套界面:桌面用手机 App 的画面,先做记忆页(2026-12-25 起试用) | [加一页](maintainer/add-a-page.md#桌面用手机的画面试用中) | [2026-12-25-one-interface-memory-first-design.md](superpowers/specs/2026-12-25-one-interface-memory-first-design.md) |
+| 一条会话派出去的小助手各在做什么(2026-12-28 起) | [设计稿](superpowers/specs/2026-12-28-session-helpers-design.md) | [2026-12-28-session-helpers-design.md](superpowers/specs/2026-12-28-session-helpers-design.md) |
 | 哪件活由哪个 AI 做、怎么改(2026-12-28 起) | [模型与后端](reference/model-management.md#哪件活由谁做) | [2026-12-28-who-does-what-design.md](superpowers/specs/2026-12-28-who-does-what-design.md) |
 | 找得回、接得上:忘了在哪聊的,CC 说得出是哪条会话(2026-12-26 起) | — | [2026-12-26-find-and-return-design.md](superpowers/specs/2026-12-26-find-and-return-design.md) |
 | 网页设计统一(手机 `tokens.css` 唯一色板) | [../apps/mobile/README.md](../apps/mobile/README.md) | `superpowers/specs/2026-09-26-web-design-unify.md` |

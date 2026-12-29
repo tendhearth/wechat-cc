@@ -32,6 +32,7 @@ const HYBRID_FALLBACK_ROUTES: ReadonlySet<string> = new Set([
   'GET /v1/roster',
   'GET /v1/cli/sessions',
   'GET /v1/cli/activity',
+  'GET /v1/cli/helpers',
   'POST /v1/cli/decide',
   'POST /v1/cli/session-say',
   'POST /v1/cli/session-stop',
@@ -420,6 +421,13 @@ export function createHandProxy(deps: {
       }
       if (routeKey === 'GET /v1/cli/sessions') {
         return handleCliSessions(ctx)
+      }
+      if (routeKey === 'GET /v1/cli/helpers') {
+        // 小助手的记录只在跑它的那台,也不送回家:先问这台;这台不认识、或说在别的电脑上,才问家里
+        const local = await ctx.callLocal()
+        if ((local.status !== 404 && local.status !== 409) || !hand.deskReady() || homeEntry === 'not_own') return local
+        const res = await forwardHttp('GET', `${ctx.url.pathname}${ctx.url.search}`)
+        return res.ok ? toProxyResult(res) : local
       }
       if (routeKey === 'GET /v1/cli/activity' || routeKey === 'POST /v1/cli/decide' || routeKey === 'POST /v1/cli/session-say' || routeKey === 'POST /v1/cli/session-stop') {
         if (!hand.deskReady() || homeEntry === 'not_own') return ctx.callLocal()

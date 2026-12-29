@@ -1730,6 +1730,20 @@ export const DaemonModelGetResponse = z.object({
   change: z.union([z.object({ pending: z.literal(true) }), z.object({ error: z.literal('model_resume_clear_failed') })]).optional(),
 })
 
+// ── GET /v1/cli/helpers:一条终端会话派出去的小助手;带 helper 时另给它做的每一步 ──
+export const CliHelper = z.object({
+  /** job = 派给它的活(几个字);kind = 哪种(general-purpose 不报);parent = 是另一个小助手派的。 */
+  id: z.string(), job: z.string(), kind: z.string().nullable(), model: z.string().nullable(), parent: z.string().nullable(),
+  /** done = 它自己说做完了;stopped = 被停了,或 30 分钟没动静。 */
+  state: z.enum(['running', 'done', 'stopped']), startedAt: z.number().nullable(), updatedAt: z.number(),
+  now: z.object({ text: z.string(), verb: z.string().optional(), target: z.string().optional() }).nullable(),
+})
+export type CliHelperT = z.infer<typeof CliHelper>
+const CliHelpersResponse = z.object({ ok: z.literal(true), helpers: z.array(CliHelper), items: CliActivityPage.shape.items.optional(),
+  /** 更早的步没有给。 */
+  cut: z.boolean().optional() })
+export type CliHelpersResponseT = z.infer<typeof CliHelpersResponse>
+
 // ── GET / POST /v1/assignments:「谁来做」 ──
 const AssignmentWho = z.object({ id: z.string(), name: z.string(), model: z.string().nullable() })
 export const AssignmentRow = z.object({
@@ -2807,6 +2821,7 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/companion/transcribe': CompanionTranscribeResponse,
   'GET /v1/turns': DaemonTurnsResponse,
   'GET /v1/sessions': DaemonSessionsResponse,
+  'GET /v1/cli/helpers': z.union([CliHelpersResponse, PhoneErrorResponse]),
   'GET /v1/assignments': AssignmentsResponse,
   'POST /v1/assignments': AssignmentsResponse,
   'GET /v1/model': DaemonModelGetResponse,

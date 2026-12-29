@@ -7,6 +7,7 @@ import { deskSpeakerHtml, waitingOfflineNoteHtml } from './desk-page.js'
 import { paintConversation, rememberConversationPosition, showConversationLatest, syncConversationLatest } from './converse-reading.js'
 import { escapeWorkbenchHtml as esc, renderWorkbenchMarkdown, renderWorkbenchUserText, captureUserSources, restoreUserSources } from './workbench-markdown.js'
 import { recapMemoHtml, sketchRecap } from './recap-memo.js'
+import { createSessionHelpers } from './shared-helpers.js'
 import { terminalHandoffText } from './terminal-handoff.js'
 import { groupActivity, mergeActivity, reopenRefusal, terminalInputReason } from './thing-thread-model.js'
 import { permissionActionZh, permissionToolAction } from '../generated/permission-display.js'
@@ -100,6 +101,7 @@ function updateSteps(row, message, selection = null) {
 export function mountTerminalThread({host, call, id, focusEnabled = false, agent, place, ended, onDelegate, onStatus, onWaiting}) {
   host.innerHTML = `<div class="converse-scroll thing-scroll"><button type="button" class="converse-earlier" data-converse-lead hidden>更早的</button></div>
     <button type="button" class="converse-latest" hidden>有新回复 · 回到最新</button>
+    <div class="thing-helpers" hidden></div>
     <div class="desk-waiting thing-waiting" hidden><div class="desk-waiting-row">${deskSpeakerHtml('cc')}<div class="desk-waiting-card">
       <div class="thing-waiting-body">
         <div class="desk-waiting-label">这件要你定</div><div class="desk-waiting-question"></div>
@@ -115,6 +117,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       <textarea rows="1" maxlength="4000" data-terminal-input disabled></textarea><button type="submit" aria-label="发送" disabled>↑</button></form>`
   /** @template {Element} T @param {string} selector @returns {T} */
   const find = selector => /** @type {T} */ (host.querySelector(selector))
+  const helpers = createSessionHelpers({ host: /** @type {HTMLElement} */ (find('.thing-helpers')), call, id })
   // Each cached transcript owns its button and feedback, even while a focus request is in flight.
   const focusAction = focusEnabled ? document.createElement('span') : null
   if (focusAction) {
@@ -392,6 +395,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   async function refresh() {
     if (!alive || polling || !isVisible()) return
     polling = true
+    void helpers.refresh()
     const version = recapVersion, readConnection = connection
     // A cached ended status can lock the composer, but only the place list stops status polling.
     const archived = archivedInPlaces()
@@ -597,6 +601,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     },
     destroy() {
       alive = false
+      helpers.dispose()
       focusAction?.remove()
       draft.dispose()
       memoSize?.disconnect()
