@@ -125,13 +125,17 @@ export function registerIngest(deps: CompanionIngestDeps): IngestLifecycle {
   }
 }
 
-export interface CompanionIntrospectDeps extends CompanionPushDeps {}
+export interface CompanionIntrospectDeps extends CompanionPushDeps {
+  /** 上一次反思的时刻:重启后接着它算下一次(scheduler.ts 的 lastRunAt)。 */
+  lastRunAt?: () => number | null
+}
 
 export function registerCompanionIntrospect(deps: CompanionIntrospectDeps): Lifecycle {
   const scheduler = startCompanionScheduler({
     name: 'introspect',
     intervalMs: deps.intervalMs ?? INTROSPECT_INTERVAL_MS,
     jitterRatio: JITTER,
+    ...(deps.lastRunAt ? { lastRunAt: deps.lastRunAt } : {}),
     shouldRun: deps.shouldRun,
     log: deps.log,
     onTick: deps.onTick,

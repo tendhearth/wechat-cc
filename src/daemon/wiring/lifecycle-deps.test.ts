@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { buildLifecycleDeps } from './lifecycle-deps'
 import { defaultCompanionConfig, saveCompanionConfig } from '../../lib/companion-config'
 import { startCompanionScheduler } from '../companion/scheduler'
+import { registerCompanionIntrospect } from '../../features/companion/lifecycle'
 import { openTestDb } from '../../lib/db'
 import type { Bootstrap } from '../bootstrap'
 import type { LifecycleDepsOpts } from './lifecycle-deps'
@@ -69,6 +70,22 @@ describe('buildLifecycleDeps — holdBusy forwarding', () => {
       expect(tick).toHaveBeenCalledTimes(1)
     } finally {
       await scheduler.stop()
+      cleanup()
+    }
+  })
+
+  it('每天一次的反思:到点前重启,接着上一次算,不再等一整天', async () => {
+    const { deps, stateDir, cleanup } = makeFixture()
+    vi.useFakeTimers()
+    try {
+      await saveCompanionConfig(stateDir, { ...defaultCompanionConfig(), enabled: true, last_introspect_at: new Date(Date.now() - 23.6 * 3_600_000).toISOString() })
+      const onTick = vi.fn(async () => {})
+      const life = registerCompanionIntrospect({ ...deps.companionIntrospectDeps, onTick })
+      await vi.advanceTimersByTimeAsync(3_600_000)
+      expect(onTick).toHaveBeenCalledTimes(1)
+      await life.stop()
+    } finally {
+      vi.useRealTimers()
       cleanup()
     }
   })

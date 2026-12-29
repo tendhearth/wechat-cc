@@ -139,7 +139,8 @@ export function buildLifecycleDeps(opts: LifecycleDepsOpts, ticks: TickBodies, s
     // in bootstrap/index.ts), forwarded to all three companion schedulers
     // so a running tick can't be misjudged as idle.
     companionPushDeps: { shouldRun, log, onTick: notebookTick ? onPushTick : pushTick, intervalMs: opts.schedulerIntervalMs, holdBusy: boot.holdBusy },
-    companionIntrospectDeps: { shouldRun, log, onTick: gated('companion.introspect', () => ticks.introspectTick()), intervalMs: opts.schedulerIntervalMs, holdBusy: boot.holdBusy },
+    companionIntrospectDeps: { shouldRun, log, onTick: gated('companion.introspect', () => ticks.introspectTick()), intervalMs: opts.schedulerIntervalMs, holdBusy: boot.holdBusy,
+      lastRunAt: () => { const at = Date.parse(loadCompanionConfig(stateDir).last_introspect_at ?? ''); return Number.isFinite(at) ? at : null } },
     companionIngestDeps: { shouldRun: shouldRunIngest, log, onTick: gated('companion.ingest', () => ticks.ingestTick()), intervalMs: opts.schedulerIntervalMs, holdBusy: boot.holdBusy },
     guardDeps: {
       pollMs: 30_000,

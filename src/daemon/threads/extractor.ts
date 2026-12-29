@@ -39,20 +39,22 @@ export interface ExtractorDeps {
   work?: (afterCursor: number) => { results: WorkResult[]; nextCursor: number }
 }
 
-/** 空输出 / 想光了 ⇒ 重试一次;别的错照抛(网络守护拒了之类,交给调用方记)。 */
-async function evalWithRetry(sdkEval: (p: string) => Promise<string>, prompt: string, log: (t: string, l: string) => void, allowed: () => boolean): Promise<string> {
+/** 空输出 / 想光了 / 回的不是能读的 JSON ⇒ 重试一次(这一批失败要等到明天那一拍);两次都不行 ⇒ null。别的错照抛(网络守护拒了之类,交给调用方记)。 */
+async function evalWithRetry(sdkEval: (p: string) => Promise<string>, prompt: string, log: (t: string, l: string) => void, allowed: () => boolean): Promise<ReturnType<typeof parseExtractResponse>> {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      if (!allowed()) return ''
+      if (!allowed()) return null
       const out = await sdkEval(prompt)
-      if (out && out.trim()) return out
-      log('THREADS', `extract eval returned empty output (attempt ${attempt + 1})`)
+      const parsed = parseExtractResponse(out)
+      if (parsed) return parsed
+      // 只记形状,不记内容:断在半路(没有收尾的括号)和格式不对,修法不一样
+      log('THREADS', out?.trim() ? `extract reply unreadable (attempt ${attempt + 1}) chars=${out.length} closed=${/\}\s*(```)?\s*$/.test(out)}` : `extract eval returned empty output (attempt ${attempt + 1})`)
     } catch (err) {
       if (!(err instanceof Error && (err.name === 'EvalOutputExhaustedError' || err.message.startsWith('eval_output_exhausted')))) throw err
       log('THREADS', `extract eval exhausted its output budget (attempt ${attempt + 1})`)
     }
   }
-  return ''
+  return null
 }
 
 /** 按字数取一批:至少一条;同一 ts 的几条不拆开(水位是 ts > since)。 */
@@ -173,8 +175,7 @@ async function extract(deps: ExtractorDeps): Promise<{ applied: number; skipped:
       ...(work.length > 0 ? { workResults: work.map(w => ({ matterId: w.matterId, title: w.title, project: w.project, ...(w.computer ? { computer: w.computer } : {}), state: w.state, ask: w.ask, result: w.result, at: w.at })) } : {}),
     })
     rounds++
-    const raw = await evalWithRetry(deps.sdkEval, prompt, deps.log, () => work.every(w => !!deps.workAllowed?.(w.matterId)) && contextAllowed())
-    const parsed = parseExtractResponse(raw)
+    const parsed = await evalWithRetry(deps.sdkEval, prompt, deps.log, () => work.every(w => !!deps.workAllowed?.(w.matterId)) && contextAllowed())
     if (parsed === null) {
       deps.log('THREADS', `extract parse failed for ${deps.chatId}; watermark held at ${since} / work ${state.workCursor}`)
       break
