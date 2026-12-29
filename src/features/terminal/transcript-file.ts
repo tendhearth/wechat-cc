@@ -8,7 +8,7 @@ const names = (dir: string): string[] => { try { return readdirSync(dir) } catch
  * 这条会话的记录还在不在,在哪。原程序靠它才接得回去。登记里没记路径的(v137 补回来的)按会话号找;
  * Codex 会把旧记录压成 .zst,接着说时它自己解开、写回原来的名字,所以交出去的总是没压的那个名字。
  */
-export function findTranscript(s: { source: string; session_id: string; transcript_path?: string }, roots: LocalHistoryRoots): string | null {
+export function findTranscript(s: { source: string; session_id: string; transcript_path?: string | null | undefined }, roots: LocalHistoryRoots): string | null {
   const there = (path: string) => existsSync(path) || existsSync(path + '.zst')
   if (s.transcript_path && there(s.transcript_path)) return s.transcript_path
   if (s.source === 'claude') {

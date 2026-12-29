@@ -24,6 +24,8 @@ export type CliPhonePermissionResult = { ok: true; rule?: string } | { ok: false
 export type CliPhoneActivityResult = { ok: true; items: Array<TerminalStepPayload & { id?: string }>; earlier?: string | null; source?: 'live' | 'archive' } | { ok: false; error: 'not_found' | 'cli_session_remote' | 'no_transcript' | 'invalid' }
 /** 列表里「此刻那一步」看最近这么多步。 */
 const NOW_STEPS = 20
+const WHEREABOUTS_MS = 60_000
+type SessionFile = { session_id: string; source: string; transcript_path?: string | null | undefined }
 
 /** 送进开着的窗口那一句的结果(10-20 真机:手机先说「已送进」,其实 relay 在后台、失败了也没人告诉它)。只记每条会话最近一句。 */
 export interface CliPhoneSayState { id: string; state: 'sending' | 'sent' | 'failed'; error?: string; at: number }
@@ -65,12 +67,26 @@ export interface CliPhoneActionsDeps {
   steps: Pick<TerminalSteps, 'view' | 'page'> & Partial<Pick<TerminalSteps, 'storedPage'>>
   exactSession?: import('../../ports/cli-session').CliSessionStore['get']
   helpers?: ReturnType<typeof makeHelpers>
+  /** 这条会话的记录在哪(transcript-file.ts):登记里没记路径、或文件挪过的按会话号找。缺席 ⇒ 照登记的。 */
+  transcriptOf?: (s: SessionFile) => string | null
   /** 结束了的会话接着说之前:记录、文件夹还在不在。缺席 ⇒ 不查,直接接。 */
   reopen?: (s: CliSessionInfo) => { ok: true; session: CliSessionInfo } | { ok: false; error: 'cli_session_gone' | 'cli_folder_gone' }
 }
 
 export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions {
   const lastSays = new Map<string, CliPhoneSayState>()
+  const whereabouts = new Map<string, { recorded: string | null | undefined; path: string | null; at: number }>()
+  /** 找一遍可能要翻整个记录目录,会话页又每几秒来问一次:找到没找到都记一分钟;登记里的路径变了就重找。 */
+  const locate = (s: SessionFile): string | null => {
+    const recorded = s.transcript_path
+    if (!deps.transcriptOf) return recorded ?? null
+    const known = whereabouts.get(s.session_id)
+    if (known && known.recorded === recorded && Date.now() - known.at < WHEREABOUTS_MS) return known.path
+    const path = deps.transcriptOf(s)
+    whereabouts.delete(s.session_id); whereabouts.set(s.session_id, { recorded, path, at: Date.now() })
+    if (whereabouts.size > 200) whereabouts.delete(whereabouts.keys().next().value!)
+    return path
+  }
   const settleSay = (sessionId: string, id: string, next: Omit<CliPhoneSayState, 'id' | 'at'>) => {
     // 同一条会话又说了一句:旧的那句的结果不覆盖新的
     if (lastSays.get(sessionId)?.id === id) lastSays.set(sessionId, { id, at: Date.now(), ...next })
@@ -187,8 +203,9 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
       const s = deps.exactSession?.(sessionId) ?? deps.hub.lookup(sessionId)
       if (!deps.helpers || !s || s.session_id !== sessionId) return { ok: false, error: 'not_found' }
       if (s.origin_agent || (s.machine && deps.localMachine && s.machine !== deps.localMachine)) return { ok: false, error: 'cli_session_remote' }
-      if (!s.transcript_path) return { ok: false, error: 'no_transcript' }
-      const session = { session_id: s.session_id, source: s.source, transcript_path: s.transcript_path }
+      const path = locate(s)
+      if (!path) return { ok: false, error: 'no_transcript' }
+      const session = { session_id: s.session_id, source: s.source, transcript_path: path }
       if (helperId === undefined) return { ok: true, helpers: deps.helpers.list(session) }
       const one = deps.helpers.open(session, helperId)
       return one ? { ok: true, helpers: [one.helper], items: one.items, cut: one.cut } : { ok: false, error: 'not_found' }
