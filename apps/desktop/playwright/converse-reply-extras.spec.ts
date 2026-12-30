@@ -61,8 +61,10 @@ test('一条回复:语音 / 表情 / 文件在正文下面,过程收着能展开
   expect((await bubble.boundingBox())!.y).toBe(body!.y)
   await page.locator('#converse-input').hover()
   await expect(foot).toHaveCSS('opacity', '0')
-  await page.locator('#converse-input').focus()
+  // 真的用键盘走过去:脚本直接 focus() 不算「键盘走到」
   await speak.focus()
+  await page.keyboard.press('Shift+Tab')
+  await expect(cc.getByTestId('thread-copy')).toBeFocused()
   await expect(foot).toHaveCSS('opacity', '1')
 
   // 附件:语音一行、本地表情是图(在 CSP 下用 data: 显示得出来)、联网表情只写情绪、文件名 + 在访达中显示

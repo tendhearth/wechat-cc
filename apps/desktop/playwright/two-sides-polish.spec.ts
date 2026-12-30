@@ -146,8 +146,9 @@ test('输入框随内容增长再收回，语音键留可访问名称，回复�
   await reply.hover()
   await expect(foot).toHaveCSS('opacity', '1')
   await input.hover()
-  await input.focus()
   await replay.focus()
+  await page.keyboard.press('Shift+Tab')
+  await expect(reply.getByTestId('thread-copy')).toBeFocused()
   await expect(foot).toHaveCSS('opacity', '1')
 })
 
