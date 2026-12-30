@@ -804,7 +804,7 @@ describe('会话派出去的小助手:记录在哪', () => {
     const actions = makeCliPhoneActions({
       hub: { lookup: session, list: () => [] }, relay: { pendingHash: () => null, owns: () => false }, resolve: () => false,
       core: { resume: async () => ({ ok: true }) } as never, log: () => {}, steps: {} as never,
-      helpers: { list: (s: { transcript_path: string }) => { listed.push(s.transcript_path); return [] }, open: () => null } as never,
+      helpers: { list: (s: { transcript_path: string }) => { listed.push(s.transcript_path); return [] }, open: () => null, running: () => 2 } as never,
       transcriptOf: s => { looked++; return s.transcript_path ?? '/found/old.jsonl' },
     })
     expect(actions.helpers!('old')).toEqual({ ok: true, helpers: [] })
@@ -813,5 +813,6 @@ describe('会话派出去的小助手:记录在哪', () => {
     recorded = '/recorded/old.jsonl'
     actions.helpers!('old')
     expect(listed.at(-1)).toBe('/recorded/old.jsonl')
+    expect([actions.helpersRunning!('old'), actions.helpersRunning!('别的')]).toEqual([2, 0])
   })
 })

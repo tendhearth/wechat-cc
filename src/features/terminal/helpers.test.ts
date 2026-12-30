@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { HELPER_STALE_MS, HELPER_STEPS_MAX, makeHelpers } from './helpers'
+import { HELPER_COUNT_MS, HELPER_STALE_MS, HELPER_STEPS_MAX, makeHelpers } from './helpers'
 
 const dirs: string[] = []
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
@@ -54,6 +54,20 @@ describe('Claude 会话的小助手', () => {
     expect(long.items.at(-1)).toMatchObject({ kind: 'said' })
     expect(long.helper.model).toBe('claude-opus-5-6')
   })
+  it('数还在做的:做完的、很久没动静的不算;几秒内不重数', () => {
+    const { sub, add, s } = setup()
+    let at = Date.now()
+    const helpers = makeHelpers({ now: () => at })
+    expect(helpers.running(s)).toBe(0)
+    add('a1', { description: '查', finished: true }, [asks('去查')])
+    add('a2', { description: '写' }, [asks('去写')])
+    add('a3', { description: '旧' }, [asks('去')])
+    const old = (at - HELPER_STALE_MS - 1000) / 1000
+    utimesSync(join(sub, 'agent-a3.jsonl'), old, old)
+    expect(helpers.running(s)).toBe(0)
+    at += HELPER_COUNT_MS
+    expect(helpers.running(s)).toBe(1)
+  })
   it('没派过、Cursor 的会话 ⇒ 空', () => {
     const { s } = setup()
     expect(makeHelpers().list(s)).toEqual([])
@@ -77,6 +91,7 @@ describe('Codex 会话的小助手', () => {
     expect(by.c1).toMatchObject({ job: 'review auth', model: 'gpt-6.3-astra', state: 'done', parent: null })
     expect(by.c2).toMatchObject({ job: 'check tokens', kind: 'explorer', state: 'running', parent: 'c1' })
     expect(by.c3).toMatchObject({ job: 'Bo', state: 'stopped' })
+    expect(makeHelpers().running({ session_id: 'main', source: 'codex', transcript_path: main })).toBe(1)
   })
   it('隔了很久又接着说:最近派的也找得到', () => {
     const d = join(root(), 'sessions'), main = put(join(d, '2026', '10', '01', 'rollout-main.jsonl'), [meta('main')])

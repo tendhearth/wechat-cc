@@ -17,13 +17,13 @@ import { terminalBundle } from '@wechat-cc/protocol'
 import type { TerminalTopicRowT } from '@wechat-cc/protocol/desktop-api'
 
 /**
- * 小岛的一行 = 登记处的一行 + 能不能跳回终端 + 这条会话在哪个 app 里(terminal_app,包名)。
+ * 小岛的一行 = 登记处的一行 + 能不能跳回终端 + 这条会话在哪个 app 里(terminal_app,包名)+ 还有几个小助手在做(没有就不带)。
  * 小岛拿包名和「此刻最前面的 app」比:会话所在的终端被切到前面待了一会儿,那一问就算主人去看过了(设计稿 §3)。
  * 包名怎么认只有 protocol 的 terminalBundle 一处,页面那边不再抄一份对照表。
  */
-export function islandRow<Row extends object>(row: Row, focus: Pick<TerminalTopicRowT, 'terminal' | 'can_focus' | 'host'>) {
+export function islandRow<Row extends object>(row: Row, focus: Pick<TerminalTopicRowT, 'terminal' | 'can_focus' | 'host'>, helpers = 0) {
   const app = focus.terminal ? terminalBundle(focus.terminal) : undefined
-  return { ...row, ...focus, ...(app ? { terminal_app: app } : {}) }
+  return { ...row, ...focus, ...(app ? { terminal_app: app } : {}), ...(helpers > 0 ? { helpers } : {}) }
 }
 
 export interface SessionTopicPayload<Row> {

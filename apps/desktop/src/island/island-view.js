@@ -34,8 +34,9 @@ export function barLabel(view) {
 
 /** 这一行中间写什么。 @param {IslandSession} row @param {'waiting' | 'running' | 'done'} group */
 function whatText(row, group) {
-  if (group === 'running') return '在做'
-  if (group === 'done') return row.last_summary || '做完了'
+  if (group === 'running') return row.helpers ? `在做 · ${row.helpers} 个小助手` : '在做'
+  // 自己这一轮说完了,派出去的还在做:别只说做完了
+  if (group === 'done') return row.helpers ? `还有 ${row.helpers} 个小助手在做` : row.last_summary || '做完了'
   if (!row.pending) return '在等你'
   const op = terminalPendingOperation({ pending: /** @type {any} */ (row.pending), project: row.project, cwd: row.cwd })
   return terminalTitle(op.tool, op.titleSummary, row.displayName ?? row.source, op.display)
