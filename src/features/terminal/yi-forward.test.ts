@@ -255,6 +255,18 @@ describe('工位和主脑共用一条加密流', () => {
     for (const t of [brain, desk]) expect(t.cliSessionViews()[0]?.pending).toBeNull()
   })
 
+  it('码还没回来那一轮就做完了 ⇒ 两台都不留卡', async () => {
+    const { desk, brain } = await setup()
+    const opening = desk.routes.cliPermissions.open(longReq())
+    await desk.routes.cliEvents.ingest({ ...session, kind: 'stop', idle_s: 3 })
+    const opened = await opening
+    if (opened.status !== 'pending') throw Error('没有开出待批码')
+    expect(await desk.routes.cliPermissions.wait(opened.hash, 1000)).toBe('timeout')
+    await vi.advanceTimersByTimeAsync(0)
+    for (const t of [brain, desk]) expect(t.cliSessionViews()[0]?.pending ?? null).toBeNull()
+    expect(brain.cliPermissions.status(opened.hash)).toBe('timeout')
+  })
+
   it('hook 被杀，没人来问了 ⇒ 两台都收掉', async () => {
     const { desk, brain } = await setup()
     const opened = await desk.routes.cliPermissions.open(longReq())

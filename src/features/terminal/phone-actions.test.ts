@@ -44,8 +44,8 @@ beforeEach(() => {
     ask: (_p, hash) => new Promise(r => { waiting.set(hash, r) }),
     presence: async () => presence,
     projectName: (c) => c, onRelayed: () => {}, log: () => {},
-    onAsked: (req) => hub.permissionAsked(req),
-    onSettled: (s, st) => hub.permissionSettled(s, st),
+    onAsked: (req, hash) => hub.permissionAsked({ ...req, hash }),
+    onSettled: (s, st, _o, hash) => hub.permissionSettled(s, st, undefined, hash),
   })
 })
 afterEach(() => { relay.dispose(); hub.dispose(); db.close() })
@@ -89,14 +89,16 @@ const status = (id: string) => hub.list({ includeEnded: true }).find(v => v.sess
 const flush = () => new Promise(r => setTimeout(r, 0))
 
 describe('手机拍板终端会话的待批(同微信 y/n)', () => {
-  it('主人不在 ⇒ 中继开了码:按会话 id 拍 ⇒ 回 running;再拍 ⇒ stale', async () => {
+  it('主人不在 ⇒ 中继开了码:按卡片上的码拍 ⇒ 回 running;再拍 ⇒ stale', async () => {
     hub.ingest({ source: 'claude', kind: 'prompt', session_id: 'S1', cwd: '/w/proj' })
     await ask('S1')
     expect(status('S1')).toBe('waiting')
     const a = actions()
     const hash = a.pendingHash('S1')
     expect(hash).toMatch(/^[a-z0-9]{5}$/)
-    expect(a.permission({ session_id: 'S1' }, 'allow')).toEqual({ ok: true })
+    // 只说会话、不说是哪一条 ⇒ 不猜
+    expect(a.permission({ session_id: 'S1' }, 'allow')).toEqual({ ok: false, error: 'cli_permission_stale' })
+    expect(a.permission({ session_id: 'S1', hash: hash! }, 'allow')).toEqual({ ok: true })
     await flush()
     expect(status('S1')).toBe('running')
     expect(a.permission({ hash: hash! }, 'deny')).toEqual({ ok: false, error: 'cli_permission_stale' })
@@ -357,7 +359,7 @@ describe('POST /m/api/cli/permission、/m/api/cli/say 与列表里的码', () =>
     await ask('P1')
     const a = actions()
     const s = PHONE_API_SCHEMAS['POST /m/api/cli/permission']!
-    const ok = await post(a, '/m/api/cli/permission', { session_id: 'P1', decision: 'allow' })
+    const ok = await post(a, '/m/api/cli/permission', { session_id: 'P1', hash: a.pendingHash('P1'), decision: 'allow' })
     expect(ok).toEqual({ status: 200, body: { ok: true } }); s.parse(ok.body)
     const stale = await post(a, '/m/api/cli/permission', { hash: 'abcde', decision: 'allow' })
     expect(stale.status).toBe(409); s.parse(stale.body)

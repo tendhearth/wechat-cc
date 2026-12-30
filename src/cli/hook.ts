@@ -361,7 +361,7 @@ export interface RelayPermissionOpts {
   now?: () => number
   /** 会话退出了 ⇒ 告诉 daemon 收掉卡。 */
   signal?: AbortSignal
-  /** 这台电脑空闲了几秒。开卡时没人、等着等着有人动了 ⇒ 主人回来了,在终端里答(多半已经答了):收卡,同「人在电脑前就在电脑上问」。 */
+  /** 这台电脑空闲了几秒。等着等着有人动了 ⇒ 主人回来了,在终端里答(多半已经答了):收卡,同「人在电脑前就在电脑上问」。 */
   idle?: () => Promise<number | null>
   sleep?: (ms: number) => Promise<void>
 }
@@ -380,7 +380,7 @@ export const relayTotalMs = (source: HookSource): number => source === 'claude' 
  */
 export function terminalStillAsks(status: string, source: HookSource, elapsedMs: number): boolean {
   if (status === 'cancelled') return false
-  return status !== 'timeout' || elapsedMs >= relayTotalMs(source) - 5000
+  return status !== 'timeout' || elapsedMs >= relayTotalMs(source)
 }
 
 /**
@@ -417,11 +417,11 @@ export async function relayPermission(stateDir: string, req: CliPermissionReques
     catch { /* The server also expires its own copy by the original deadline. */ }
     return { decision: null, status }
   }
-  let failures = 0
+  let failures = 0, back = false
   while (now() < deadline) {
     if (opts.signal?.aborted) return abandon('cancelled')
     const budget = Math.max(1, deadline - now())
-    const waitMs = Math.min(pollMs, budget)
+    const waitMs = back ? 0 : Math.min(pollMs, budget)
     let status: CliPermissionStatus
     try {
       const res = await f(`${url}&wait_ms=${waitMs}`, {
@@ -441,10 +441,12 @@ export async function relayPermission(stateDir: string, req: CliPermissionReques
     if (status === 'allow' || status === 'deny') return { decision: status, status }
     if (status === 'timeout' || status === 'undelivered') return { decision: null, status }
     if (status !== 'pending') return abandon(status)
-    if (opts.idle && (req.idle_s ?? 0) >= PRESENT_IDLE_S) {
-      const idle = await opts.idle().catch(() => null)
-      if (idle !== null && idle < PRESENT_IDLE_S) return abandon('owner_present')
-    }
+    const idle = opts.idle ? await opts.idle().catch(() => null) : null
+    if (idle !== null && idle < PRESENT_IDLE_S) {
+      // 探的这一会儿里可能已经有了结果(主人刚在手机上批了 / 那一轮做完了):再问一次,以它为准。
+      if (back) return abandon('owner_present')
+      back = true
+    } else back = false
   }
   return abandon('deadline')
 }

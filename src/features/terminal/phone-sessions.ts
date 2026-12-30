@@ -23,11 +23,11 @@ export const PHONE_CLI_NOW_MAX = 8
  * 手机口径的一条终端会话:项目只给目录名,不给完整路径。其余字段同 GET /v1/cli/sessions(状态已折算 stale、等你批准的在前)。
  * 字段是一个一个挑的(不是 `...v`):登记处以后多了字段,手机不会跟着多看见。
  */
-export function phoneCliSession(v: CliSessionView & { source: Exclude<CliSessionView['source'], 'agy'> }, pendingHash?: (sessionId: string) => string | null, ruleOf?: (hash: string) => string | undefined) {
+export function phoneCliSession(v: CliSessionView & { source: Exclude<CliSessionView['source'], 'agy'> }, pendingHash?: (sessionId: string, ask: string | null) => string | null, ruleOf?: (hash: string) => string | undefined) {
   // 等批准的那一项带上码:只有中继真开了码(主人不在、问到了微信)才能在手机上拍;
   // 主人在场时留给终端自己问,没有码 ⇒ actionable:false,手机只显示「在终端里等你」。
   let hash: string | null = null
-  if (v.pending && pendingHash) { try { hash = pendingHash(v.session_id) } catch { hash = null } }
+  if (v.pending && pendingHash) { try { hash = pendingHash(v.session_id, v.pending.ask ?? null) } catch { hash = null } }
   const rememberRule = hash ? ruleOf?.(hash) : undefined
   return {
     session_id: v.session_id, code: v.code, source: v.source, status: v.status, stale: v.stale,
@@ -56,7 +56,7 @@ export interface PhoneCliSessionsDeps {
 /** 手机那一份列表(抛 ⇒ 由路由回 503 unavailable)。 */
 export function phoneCliSessionRows(deps: PhoneCliSessionsDeps): CliSessionRowT[] {
   const actions = deps.actions
-  const ph = actions ? (id: string) => actions.pendingHash(id) : undefined
+  const ph = actions ? (id: string, ask: string | null) => actions.pendingHash(id, ask) : undefined
   // 在跑的会话带上此刻那一步(列表一眼看到谁在做什么);最多前 PHONE_CLI_NOW_MAX 条,读不到就不带。
   let budget = PHONE_CLI_NOW_MAX
   // 开在电脑窗口里的 Claude 会话(2026-10-18):手机上在跑时也能接着说(话送进那个窗口)。

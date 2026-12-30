@@ -497,23 +497,23 @@ describe('等很久(2026-12-30:两周 13 条里 11 条在两分钟时作废)', (
     expect(urls.at(-1)).toContain('hash=abc12&abandon=1')
   })
 
-  it('等着等着有人动了那台电脑 ⇒ 主人回来了,收卡交还终端;开卡时就说不清在不在的、探不到的,接着等', async () => {
+  it('等着等着有人动了那台电脑 ⇒ 主人回来了,收卡交还终端;探不到的接着等;刚好已经有了结果 ⇒ 以结果为准', async () => {
     api()
-    const run = async (idle_s: number | undefined, probes: (number | null)[]) => {
-      const answers = ['pending', 'pending', 'allow']
+    const run = async (answers: string[], probes: (number | null)[]) => {
       const urls: string[] = []
       const f = async (url: string, init: RequestInit) => {
         urls.push(url)
         if (init.method === 'POST') return Response.json({ status: 'pending', hash: 'abc12' })
         return Response.json({ status: url.includes('abandon=1') ? 'timeout' : answers.shift() })
       }
-      const r = await relayPermission(dir, { ...ask('claude'), ...(idle_s === undefined ? {} : { idle_s }) }, { fetchImpl: as(f), idle: async () => probes.shift() ?? null })
-      return { ...r, withdrawn: urls.some(u => u.includes('abandon=1')) }
+      const r = await relayPermission(dir, ask('claude'), { fetchImpl: as(f), idle: async () => probes.length ? probes.shift()! : 900 })
+      return { status: r.status, withdrawn: urls.some(u => u.includes('abandon=1')) }
     }
-    expect(await run(900, [920, 3])).toEqual({ decision: null, status: 'owner_present', withdrawn: true })
-    expect(await run(900, [920, 940])).toEqual({ decision: 'allow', status: 'allow', withdrawn: false })
-    expect(await run(900, [null, null])).toEqual({ decision: 'allow', status: 'allow', withdrawn: false })
-    expect(await run(undefined, [3, 3])).toEqual({ decision: 'allow', status: 'allow', withdrawn: false })
+    const waiting = Array<string>(4).fill('pending')
+    expect(await run([...waiting], [920, 3, 4])).toEqual({ status: 'owner_present', withdrawn: true })
+    expect(await run([...waiting, 'allow'], [null, 900, null, 900])).toEqual({ status: 'allow', withdrawn: false })
+    expect(await run(['pending', 'allow'], [3])).toEqual({ status: 'allow', withdrawn: false })
+    expect(await run(['pending', 'timeout'], [3])).toEqual({ status: 'timeout', withdrawn: false })
   })
 
   it('没拿到决定:终端还在问的才补「等你批准」;没到点就收掉的(会话往前走了)不补', () => {

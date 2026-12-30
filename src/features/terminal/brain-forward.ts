@@ -50,6 +50,8 @@ export interface BrainForwarder {
   permissionWait(hash: string, waitMs: number): Promise<CliPermissionStatus>
   /** 这个 hash 是不是在脑那边开的(轮询要去脑那儿问)。 */
   ownsHash(hash: string): boolean
+  /** 这个码还在等主人(没收、没答)。 */
+  waiting(hash: string): boolean
   expire(hash: string): void
   expireSession(sessionId: string): void
   dispose(): void
@@ -101,6 +103,8 @@ export function makeBrainForwarder(deps: BrainForwarderDeps): BrainForwarder {
   /** done:有了结果还留一会儿 —— 回给 hook 的那一下丢了,它再来问还答得上。 */
   interface Remote { sessionId: string; timer: ReturnType<typeof setTimeout>; absent?: ReturnType<typeof setTimeout>; polling: number; lostAt?: number; done?: CliPermissionStatus }
   const remoteHashes = new Map<string, Remote>()
+  /** 正在向家里登记、还没拿到码的。 */
+  const opening = new Set<{ sessionId: string; moved: boolean }>()
   function finish(hash: string, status: CliPermissionStatus) {
     const entry = remoteHashes.get(hash)
     if (!entry || entry.done) return
@@ -160,7 +164,9 @@ export function makeBrainForwarder(deps: BrainForwarderDeps): BrainForwarder {
       // 钩子只给登记五秒，留一秒给本机接手。
       const ms = Math.min(4000, (req.deadline_at ?? Infinity) - Date.now())
       if (ms <= 0) return null
-      const result = CliPermissionOpenResponse.safeParse(await transport.permission(req, ms))
+      const mine = { sessionId: req.session_id, moved: false }
+      opening.add(mine)
+      const result = CliPermissionOpenResponse.safeParse(await transport.permission(req, ms).finally(() => { opening.delete(mine) }))
       if (!result.success) return null
       if (result.data.status === 'pending') {
         // 钩子可能在下一次轮询之前退出，工位的待批项也要按原定期限收掉。
@@ -171,6 +177,7 @@ export function makeBrainForwarder(deps: BrainForwarderDeps): BrainForwarder {
         const entry: Remote = { sessionId: req.session_id, timer, polling: 0 }
         remoteHashes.set(hash, entry)
         watchAbsence(hash, entry)
+        if (mine.moved) withdraw(hash)   // 码还没回来,会话已经往前走了:马上收,hook 来问时知道是收掉的
       }
       return result.data
     },
@@ -195,9 +202,11 @@ export function makeBrainForwarder(deps: BrainForwarderDeps): BrainForwarder {
       if (status !== 'pending') finish(hash, status)
       return status
     },
+    waiting(hash) { const e = remoteHashes.get(hash); return !!e && !e.done },
     ownsHash(hash) { return remoteHashes.has(hash) },
     expire: withdraw,
     expireSession(sessionId) {
+      for (const o of opening) if (o.sessionId === sessionId) o.moved = true
       for (const [hash, entry] of remoteHashes) if (entry.sessionId === sessionId) withdraw(hash)
     },
     dispose() {

@@ -436,6 +436,16 @@ describe('等多久', () => {
     expect(asked.map(a => a.timeoutMs)).toEqual([CLI_PERMISSION_WAIT_MS, 3 * 3600_000, CLI_PERMISSION_MAX_WAIT_MS, CLI_PERMISSION_WAIT_MS])
   })
 
+  it('画给主人看的只认卡片自己记的那条:别的会话的、不是这里开的(转给了家里的)、没记的,一律没有码', async () => {
+    const { relay } = harness(never)
+    const { hash: a } = await relay.open(req()) as { hash: string }
+    const { hash: b } = await relay.open(req()) as { hash: string }
+    const { hash: other } = await relay.open(req({ session_id: 'other' })) as { hash: string }
+    expect([a, b, other, 'home1', null].map(ask => relay.pendingHash(req().session_id, ask))).toEqual([a, b, null, null, null])
+    relay.expire(a)
+    expect(relay.pendingHash(req().session_id, a)).toBeNull()
+  })
+
   it('有人一直来问 ⇒ 卡一直在;没人来问了(被杀 / 电脑关了)⇒ 过几分钟收掉', async () => {
     const { relay } = harness(never)
     const { hash } = await relay.open(req({ deadline_at: Date.now() + 8 * 3600_000 }), { ownerHook: true }) as { hash: string }

@@ -211,7 +211,7 @@ describe('权限中继:先推手机,微信拒了码也不作废', () => {
     await tick(); await tick()
     expect(relay.status(r.hash)).toBe('pending')
     expect(fp.pushed).toHaveLength(1)
-    expect(phone().permission({ session_id: 'S1' }, 'allow')).toEqual({ ok: true })
+    expect(phone().permission({ session_id: 'S1', hash: r.hash }, 'allow')).toEqual({ ok: true })
     await tick()
     expect(relay.status(r.hash)).toBe('allow')
   })

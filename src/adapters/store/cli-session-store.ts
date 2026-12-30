@@ -50,7 +50,7 @@ const PRUNE_EVERY = 50
 const UNHOOKED = -1
 const IS_UNHOOKED = `last_prompt_at IS ${UNHOOKED}`
 
-const COLS = 'session_id,source,cwd,machine,terminal_json,transcript_path,origin_agent,status,last_event_at,last_prompt_at,last_summary,pending_tool,pending_summary,pending_at,pending_display_json,pending_cwd,pending_truncated,pending_until,created_at,unhooked'
+const COLS = 'session_id,source,cwd,machine,terminal_json,transcript_path,origin_agent,status,last_event_at,last_prompt_at,last_summary,pending_tool,pending_summary,pending_at,pending_display_json,pending_cwd,pending_truncated,pending_until,pending_hash,created_at,unhooked'
 
 /** 那件事里开着的权限卡 / 最后一句。最近一次发问照旧读列:一轮里可能发问好几次,轮的开始时间不是最近那一次(Codex 评审)。 */
 const CARD = "SELECT %s FROM matter_items i WHERE i.matter_id = b.matter_id AND i.kind = 'permission' AND i.status = 'started' ORDER BY i.seq DESC LIMIT 1"
@@ -70,6 +70,7 @@ const DERIVED = `SELECT c.session_id, c.source, c.cwd, c.machine, c.terminal_jso
     CASE WHEN c.${IS_UNHOOKED} OR m.id IS NULL THEN NULL ELSE (${CARD.replace('%s', "json_extract(i.payload_json, '$.cwd')")}) END AS pending_cwd,
     CASE WHEN c.${IS_UNHOOKED} OR m.id IS NULL THEN NULL ELSE (${CARD.replace('%s', "json_extract(i.payload_json, '$.truncated')")}) END AS pending_truncated,
     CASE WHEN c.${IS_UNHOOKED} OR m.id IS NULL THEN NULL ELSE (${CARD.replace('%s', "json_extract(i.payload_json, '$.until')")}) END AS pending_until,
+    CASE WHEN c.${IS_UNHOOKED} OR m.id IS NULL THEN NULL ELSE (${CARD.replace('%s', "json_extract(i.payload_json, '$.hash')")}) END AS pending_hash,
     CASE WHEN c.${IS_UNHOOKED} OR m.id IS NULL THEN NULL ELSE (${CARD.replace('%s', 'i.created_at')}) END AS pending_at
   FROM cli_sessions c
   LEFT JOIN matter_bindings b ON b.surface = 'cli' AND b.surface_key = c.session_id

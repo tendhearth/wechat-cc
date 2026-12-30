@@ -21,6 +21,7 @@ function pendingPermission(row: CliSessionRow): CliSessionView['pending'] {
   const cwd = permissionCwd(row.pending_cwd)
   return { tool: row.pending_tool, summary: summary.text || null, since: row.pending_at ?? row.last_event_at,
     ...(display ? { display } : {}), ...(cwd ? { cwd } : {}), ...(truncated !== undefined ? { truncated } : {}),
+    ...(row.pending_hash ? { ask: row.pending_hash } : {}),
   }
 }
 

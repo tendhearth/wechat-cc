@@ -316,7 +316,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   // 登记处列表 + 等批准那一项在微信里怎么回(中继开的 5 位码与卡片上的两位数码)。微信「终端」、
   // GET /v1/cli/sessions(桌面「此刻」、CC 的只读工具 terminal_sessions)都读这一份。
   const cliSessionViews = (opts?: import('../../ports/cli-session').CliSessionListOptions) =>
-    withReplyRefs(actionableSessions(cliEvents.list(opts)), (id) => cliPermissions.pendingHash(id), (h) => ilink.pendingPermissionCodeOf(h))
+    withReplyRefs(actionableSessions(cliEvents.list(opts)), (id, ask) => cliPermissions.pendingHash(id, ask), (h) => ilink.pendingPermissionCodeOf(h))
   // CC 代主人对终端会话说一句、等它回话(terminal_say,2026-10-24):送话用下面「@码」同一个 replyCore,
   // 回话是这条会话 hooks 报来的下一个 Stop(ingest 那一口转给它)。晚绑定:replyCore 在下面才建。
   const cliEventsRoute: TerminalRoutesDeps['cliEvents'] = {
@@ -365,7 +365,7 @@ export function wireTerminal(d: WireTerminalDeps) {
       const fwd = await forwarder.permissionOpen(req)
       if (!fwd) return cliPermissions.open(req, opts)
       // 只有脑那边真开了码才记 waiting;主人在场(owner_present)就留给终端,不挂「等你批准」(评审 10-15 #1)。
-      if (fwd.status === 'pending') cliEvents.permissionAsked({ ...req, hash: fwd.hash })
+      if (fwd.status === 'pending' && forwarder.waiting(fwd.hash)) cliEvents.permissionAsked({ ...req, hash: fwd.hash })
       return fwd
     },
     status: (h) => cliPermissions.status(h),

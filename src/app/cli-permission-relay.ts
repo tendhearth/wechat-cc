@@ -102,10 +102,12 @@ export interface CliPermissionRelay {
   /** 等到状态离开 pending 或 maxMs 到点;返回当时的状态。 */
   wait(hash: string, maxMs: number, owner?: string): Promise<CliPermissionStatus>
   /**
+   * ask 是卡片上记的那条请求的码(没记 ⇒ null):还挂着、又确是这条会话的才回它。画给主人看的都要传 ——
+   * 不传只回答「这条会话有没有在等的」(最近开的那条),不能拿去拍板。
    * 这条会话现在挂着的、由本中继开出去的待批码(还在 pending)。没有 ⇒ null —— 主人在场时
    * 留给终端自己问(owner_present)、或这只手把请求转给了脑,都没有码,手机上也就拍不了。
    */
-  pendingHash(sessionId: string): string | null
+  pendingHash(sessionId: string, ask?: string | null): string | null
   /** 这个码是不是本中继开的、且还在等。手机拍板只认这些,不让它顺手批掉别的待批(自改、工作台)。 */
   owns(hash: string): boolean
   rememberRule(hash: string): string | undefined
@@ -272,7 +274,8 @@ export function makeCliPermissionRelay(deps: CliPermissionRelayDeps): CliPermiss
         e.waiters.push(finish)
       })
     },
-    pendingHash(sessionId) {
+    pendingHash(sessionId, ask) {
+      if (ask !== undefined) { const e = ask ? entries.get(ask) : undefined; return ask && e?.sessionId === sessionId && e.status === 'pending' ? ask : null }
       let found: string | null = null
       // Map 按插入序:同一会话有多条时取最新开的那条。
       for (const [h, e] of entries) if (e.sessionId === sessionId && e.status === 'pending') found = h
