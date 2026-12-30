@@ -16,6 +16,7 @@ import { devPushToken, fallbackPushToken } from './dev-token'
 import { bannerKey, makeSeenOnce, notificationTimeMs, tapKey } from './open'
 import { pushOpenHref } from './route'
 import { targetFromNotification } from './target'
+import { useClearSeen } from './useClearSeen'
 
 /**
  * iOS:点通知(冷启动 / 后台 / 前台)⇒ 中转页;app 在前台收到通知 ⇒ 自己的横幅。
@@ -27,6 +28,7 @@ import { targetFromNotification } from './target'
  */
 export function PushRouter() {
   const router = useRouter()
+  useClearSeen()
   const lang = useLang()
   const { pairing, computers, multiComputer, pairingEpoch, isCurrent } = useSession()
   const last = Notifications.useLastNotificationResponse()
