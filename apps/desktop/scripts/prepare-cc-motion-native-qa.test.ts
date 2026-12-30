@@ -29,8 +29,9 @@ it('answers only the local synthetic model write and fails the first options rea
     await expect(invoke('daemon_request', { method: 'GET', path: '/v1/workbench/entry-options' })).resolves.toMatchObject({ defaultProviderId: 'codex' })
     await expect(invoke('daemon_request', { method: 'POST', path: '/v1/matter/create', body: '{}' })).rejects.toThrow('unavailable')
     await expect(invoke('daemon_request', { method: 'GET', path: 'https://example.invalid/v1/model' })).rejects.toThrow('origin')
-    await expect(invoke('daemon_request', { method: 'POST', path: '/v1/model?settings=1', body: '{"provider":"agy","model":"gemini-4-hydrogen-medium"}' })).resolves.toMatchObject({ ok: true })
-    await expect(invoke('daemon_request', { method: 'GET', path: '/v1/model?catalog=1' })).resolves.toMatchObject({ model: 'gemini-4-hydrogen-medium' })
+    await expect(invoke('daemon_request', { method: 'POST', path: '/v1/assignments', body: '{"job":"tasks","provider":"agy"}' })).rejects.toThrow('unavailable')
+    await expect(invoke('daemon_request', { method: 'POST', path: '/v1/assignments', body: '{"job":"chat","provider":"agy","model":"gemini-4-hydrogen-medium"}' })).resolves.toMatchObject({ ok: true })
+    await expect(invoke('daemon_request', { method: 'GET', path: '/v1/assignments' })).resolves.toMatchObject({ rows: [{ id: 'chat', ownModel: 'gemini-4-hydrogen-medium' }] })
   } finally { vi.unstubAllGlobals() }
 })
 

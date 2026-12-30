@@ -245,3 +245,18 @@ test('attention UI evidence uses the locked browser lane and a test-only baselin
  expect(remote).toContain("selected.appRoot !== config.appRoot")
  expect(remote.indexOf('assertExpectedSource(process.env.CC_UI_EXPECTED_SOURCE, actual)')).toBeLessThan(remote.indexOf('await mkdir(run'))
 })
+
+// 2026-12-29:「谁来做」换掉旧的模型设置以后,真窗口那条道找不到 #settings-model,一直红着没人知道(它要人去跑,CI 不跑)。
+test('真窗口那条道点的东西,桌面和共用画面的源码里都还在', () => {
+  const lane = readFileSync(new URL('./macmini-embedded-ui.mjs', import.meta.url), 'utf8')
+  const desk = lane.slice(lane.indexOf('  if (desk) {\n    await until('), lane.indexOf("await ready('main')"))
+  const read = (dir, keep) => readdirSync(new URL(dir, import.meta.url), { recursive: true })
+    .filter(f => keep.test(f) && !/\.test\.|generated/.test(f)).map(f => readFileSync(new URL(dir + f.replaceAll('\\', '/'), import.meta.url), 'utf8')).join('\n')
+  const page = read('../src/', /\.(js|html)$/), shared = read('../../app/src/ui/', /\.tsx$/)
+  const ids = [...new Set([...desk.matchAll(/['" ]#([a-z][a-z-]+)/g)].map(m => m[1]))]
+  const classes = [...new Set([...desk.matchAll(/['" ]\.([a-z]+-[a-z-]+)/g)].map(m => m[1]))]
+  const testIds = [...new Set([...desk.matchAll(/data-testid="([a-z]+)-/g)].map(m => m[1]))]
+  expect(ids).toContain('settings-assignments'); expect(classes).toContain('conversation-add'); expect(testIds).toEqual(['assignment'])
+  expect([...ids, ...classes].filter(name => !page.includes(name))).toEqual([])
+  expect(testIds.filter(name => !shared.includes('testID={`' + name + '-'))).toEqual([])
+})

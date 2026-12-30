@@ -135,20 +135,27 @@ async function run() {
     assert.match(daemonRefused.error, /Daemon requests are disabled/)
     await click('.topbar-more > summary')
     await click('#settings-open')
-    await until('Stored Agy model displayed', () => execute(`
+    await until('Settings drawer settled', () => execute(`
       const drawer = document.querySelector('#settings-drawer.is-open');
-      const model = drawer?.querySelector('#settings-model');
-      if (!model?.textContent.includes('Carbon')) return false;
+      if (!drawer) return false;
       // A locked console can pause WebKit's compositor clock mid-transition.
       getComputedStyle(drawer).transform;
       for (const animation of drawer.getAnimations()) animation.finish();
-      model.scrollIntoView({block:'nearest'});
-      const rect = model.getBoundingClientRect();
-      return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+      return true;
     `))
-    await click('#settings-model')
-    await click('#model-menu [data-model="gemini-4-hydrogen-medium"]')
-    await until('New default confirmed', () => execute('return document.querySelector("#settings-model")?.textContent.includes("Hydrogen")'))
+    await click('#settings-assignments > summary')
+    const chat = '[data-testid="assignment-chat"]', choice = '[data-testid="assignment-model-gemini-4-hydrogen-medium"]'
+    await until('Stored Agy model displayed', () => execute('return document.querySelector(arguments[0])?.textContent.includes("carbon")', [chat]))
+    await click('[data-testid="assignment-chat-open"]')
+    await until('Model choices listed', () => execute('return Boolean(document.querySelector(arguments[0]))', [choice]))
+    await click(choice)
+    await until('New model confirmed', () => execute(`
+      const picked = document.querySelector(arguments[1]);
+      if (picked?.getAttribute('aria-checked') !== 'true' || !document.querySelector(arguments[0]).textContent.includes('hydrogen')) return false;
+      picked.scrollIntoView({block:'nearest'});
+      const rect = picked.getBoundingClientRect();
+      return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+    `, [chat, choice]))
     await screenshot('desktop-model')
     await click('#settings-close')
 
@@ -289,9 +296,9 @@ async function run() {
     }
     report.checks.push('historic context opened inline and recap reached the source session in native WebKit')
     report.desk = await execute('return window.__ccDeskQAReceipt()')
-    assert.deepEqual(report.desk, { modelChanges: [{ provider: 'agy', model: 'gemini-4-hydrogen-medium' }], entryReads: 2,
+    assert.deepEqual(report.desk, { modelChanges: [{ job: 'chat', provider: 'agy', model: 'gemini-4-hydrogen-medium' }], entryReads: 2,
       sayAttempts: [{session_id:'qa-review-40',text:'请再核对外测状态'}] })
-    report.checks.push('native CLI and daemon requests blocked', 'model changed through the real settings', 'options recovered with draft and Codex retained')
+    report.checks.push('native CLI and daemon requests blocked', 'model changed on the real assignments page', 'options recovered with draft and Codex retained')
     // 屏幕顶上的小岛:真窗口里开、读原生事实、展开、点一行、关;最后带着它退出。细节和没验到的写在 macmini-embedded-island.mjs。
     const locked = /"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(execFileSync('/usr/sbin/ioreg', ['-n','Root','-d1'], {encoding:'utf8'}))
     const islandDriver = { command, execute, invoke, click, switchWindow, until, screenshot, consoleLocked: locked }
