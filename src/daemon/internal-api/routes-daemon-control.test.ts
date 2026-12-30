@@ -466,7 +466,7 @@ it.each([false, true])('saves immediately but finishes at the approval and resul
   const get = () => routes['GET /v1/model']!(new URLSearchParams('catalog=1&status=1'), undefined, operator)
   const post = () => routes['POST /v1/model']!(new URLSearchParams('settings=1'), { provider: 'claude', model: 'new-2' }, operator)
   let received = ''
-  const first = manager.runModelTurn(['claude'], key.chatId, async () => {
+  const first = manager.runModelTurn(['claude'], async () => {
     for await (const event of (await acquire()).dispatch('hello')) {
       if (event.kind === 'text') received += event.text
     }
@@ -483,7 +483,7 @@ it.each([false, true])('saves immediately but finishes at the approval and resul
     expect(close).not.toHaveBeenCalled()
     expect(forget).not.toHaveBeenCalled()
     const next = vi.fn(acquire)
-    const queued = manager.runModelTurn(['claude'], key.chatId, next)
+    const queued = manager.runModelTurn(['claude'], next)
     expect(next).not.toHaveBeenCalled()
     approval.resolve()
     await first
@@ -510,39 +510,6 @@ it.each([false, true])('saves immediately but finishes at the approval and resul
     db.close()
     rmSync(stateDir, { recursive: true, force: true })
   }
-})
-
-it('edits and clears the owner Codex pin separately from the default Claude and other Codex conversations', async () => {
-  const stateDir = stateDirWith({ provider: 'claude', model: 'claude-1', codexModel: 'codex-2' })
-  const { db, store, changeModel } = modelManager(stateDir)
-  let mode: Mode = { kind: 'solo', provider: 'codex', model: 'owner-3' }
-  let chatId = 'owner'
-  const modelCatalog = vi.fn(async () => ({ source: 'native', models: ['owner-4', 'claude-5'].map(id => ({ id, displayName: id, reasoningEfforts: [] })) }))
-  const routes = routesWith({ stateDir, changeModel, modelCatalog,
-    ownerModelSettings: () => ({ provider: 'codex', chatId, mode }),
-    setOwnerModel: (_chat: string, updated: Mode) => { mode = updated },
-  })
-  const operator = { origin: 'operator', tier: 'admin' } as const
-  const settings = new URLSearchParams('settings=1')
-  const body = { provider: 'codex', chatId, scope: 'conversation' }
-  const post = routes['POST /v1/model']!
-  try {
-    store.set({ alias: 'p', provider: 'codex', chatId: 'owner', sessionId: 'owner-old' })
-    store.set({ alias: 'p', provider: 'codex', chatId: 'other', sessionId: 'other-old' })
-    const owner = await routes['GET /v1/model']!(new URLSearchParams('catalog=1&scope=owner'), undefined, operator)
-    expect(owner.body).toMatchObject({ provider: 'codex', scope: 'conversation', model: 'owner-3', providerModel: 'codex-2' })
-    expect(modelCatalog).toHaveBeenCalledExactlyOnceWith('codex')
-    expect((await post(settings, { provider: 'claude', model: 'claude-5' }, operator)).status).toBe(200)
-    expect(mode).toMatchObject({ model: 'owner-3' })
-    expect((await post(settings, { ...body, model: 'owner-4' }, operator)).body).toMatchObject({ ok: true, forgotten: 1 })
-    expect(mode).toMatchObject({ model: 'owner-4' })
-    expect(store.get({ alias: 'p', provider: 'codex', chatId: 'other' })?.session_id).toBe('other-old')
-    expect((await post(settings, { ...body, model: null }, operator)).status).toBe(200)
-    expect(mode).toEqual({ kind: 'solo', provider: 'codex' })
-    expect(loadAgentConfig(stateDir)).toMatchObject({ codexModel: 'codex-2', claudeModel: 'claude-5' })
-    chatId = 'changed'
-    expect((await post(settings, { ...body, model: 'owner-4' }, operator)).status).toBe(409)
-  } finally { db.close(); rmSync(stateDir, { recursive: true, force: true }) }
 })
 
 it('rechecks every new desktop pin in the native catalog, including versioned IDs', async () => {

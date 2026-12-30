@@ -1726,8 +1726,6 @@ export const DaemonModelGetResponse = z.object({
   provider: z.string(), model: z.string().nullable(),
   catalog: EntryModelCatalog.optional(), cliLabel: z.string().optional(), canClear: z.literal(false).optional(),
   providers: z.array(z.string()).optional(), manual: z.literal(true).optional(),
-  scope: z.enum(['conversation', 'owner-provider']).optional(), chatId: z.string().optional(),
-  providerModel: z.string().nullable().optional(),
   defaultSource: z.literal('CODEX_MODEL').optional(), defaultModel: z.string().optional(),
   change: z.union([z.object({ pending: z.literal(true) }), z.object({ error: z.literal('model_resume_clear_failed') })]).optional(),
 })

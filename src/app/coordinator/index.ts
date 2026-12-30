@@ -187,7 +187,7 @@ export function createConversationCoordinator(deps: ConversationCoordinatorDeps)
     // 回落 / 退成单模型的那句日志在派发这一刻记(和以前同一个位置)。
     if ('notes' in p) for (const line of p.notes) deps.log('COORDINATOR', line)
     const runModelTurn = <T>(ids: ProviderId[], run: () => Promise<T>) =>
-      deps.manager.runModelTurn?.(ids, msg.chatId, run) ?? run()
+      deps.manager.runModelTurn?.(ids, run) ?? run()
     switch (p.kind) {
       case 'paused': return
       case 'refused': return solo.refuse(msg, p)

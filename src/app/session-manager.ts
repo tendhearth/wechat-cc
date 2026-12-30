@@ -166,11 +166,6 @@ function sessionKey(k: { alias: string; providerId: ProviderId; chatId: string }
   return `${k.providerId}|${k.alias}|${k.chatId}`
 }
 
-export interface ModelChangeScope {
-  providerId: ProviderId
-  chatId?: string
-}
-
 export interface ModelChangeWrite {
   save(): void
   rollback(): void
@@ -222,61 +217,55 @@ export class SessionManager {
     this.opts = opts
   }
 
-  private readonly modelTurns = new Set<{ providerIds: readonly ProviderId[]; chatId: string; done: Promise<void> }>()
-  private readonly modelChanges = new Map<ProviderId, { chatId?: string; done: Promise<unknown> }>()
+  private readonly modelTurns = new Set<{ providerIds: readonly ProviderId[]; done: Promise<void> }>()
+  private readonly modelChanges = new Map<ProviderId, Promise<unknown>>()
   // If storage refused both the archive clear and the rollback, a retry must
   // succeed before a new turn can load that archive under the changed pin.
-  private readonly blockedModelTurns = new Map<ProviderId, ModelChangeScope>()
+  private readonly blockedModelTurns = new Set<ProviderId>()
 
-  private holdModelTurn(providerIds: readonly ProviderId[], chatId: string): () => void {
+  private holdModelTurn(providerIds: readonly ProviderId[]): () => void {
     let finish!: () => void
     const done = new Promise<void>(resolve => { finish = resolve })
-    const turn = { providerIds, chatId, done }
+    const turn = { providerIds, done }
     this.modelTurns.add(turn)
     return () => { this.modelTurns.delete(turn); finish() }
   }
 
   /** Register before acquire and keep the lease through approvals and reply delivery. */
-  async runModelTurn<T>(providerIds: readonly ProviderId[], chatId: string, run: () => Promise<T>): Promise<T> {
+  async runModelTurn<T>(providerIds: readonly ProviderId[], run: () => Promise<T>): Promise<T> {
     while (true) {
       const changes = providerIds.flatMap(id => {
         const change = this.modelChanges.get(id)
-        return change && (change.chatId === undefined || change.chatId === chatId) ? [change.done] : []
+        return change ? [change] : []
       })
       if (!changes.length) break
       await Promise.allSettled(changes)
     }
-    if (providerIds.some(id => {
-      const scope = this.blockedModelTurns.get(id)
-      return scope && (scope.chatId === undefined || scope.chatId === chatId)
-    })) throw new Error('model_resume_clear_failed')
-    const finish = this.holdModelTurn(providerIds, chatId)
+    if (providerIds.some(id => this.blockedModelTurns.has(id))) throw new Error('model_resume_clear_failed')
+    const finish = this.holdModelTurn(providerIds)
     try { return await run() }
     finally { finish() }
   }
 
-  async changeModel({ providerId, chatId }: ModelChangeScope, write: ModelChangeWrite): Promise<ModelChangeResult> {
+  async changeModel(providerId: ProviderId, write: ModelChangeWrite): Promise<ModelChangeResult> {
     if (this.modelChanges.has(providerId)) throw new Error('model_change_pending')
-    const blocked = this.blockedModelTurns.get(providerId)
-    if (blocked && chatId !== undefined && blocked.chatId !== chatId) throw new Error('model_resume_clear_failed')
-    const matchesChat = (id: string) => chatId === undefined || id === chatId
-    const busy = [...this.modelTurns].filter(turn => turn.providerIds.includes(providerId) && matchesChat(turn.chatId))
+    const busy = [...this.modelTurns].filter(turn => turn.providerIds.includes(providerId))
     write.save()
     const apply = async () => {
       let forgotten: number
       try {
         const store = this.opts.sessionStore
-        forgotten = (chatId === undefined ? store?.deleteProvider(providerId) : store?.deleteProviderChat(providerId, chatId)) ?? 0
+        forgotten = store?.deleteProvider(providerId) ?? 0
       } catch {
         try { write.rollback() }
-        catch { this.blockedModelTurns.set(providerId, { providerId, chatId }) }
+        catch { this.blockedModelTurns.add(providerId) }
         write.onFinish('model_resume_clear_failed')
         throw new Error('model_resume_clear_failed')
       }
       for (const { req, controller } of this.preparations.values()) {
-        if (req.providerId === providerId && matchesChat(req.chatId)) controller.abort()
+        if (req.providerId === providerId) controller.abort()
       }
-      const sessions = this.list().filter(s => s.providerId === providerId && matchesChat(s.chatId))
+      const sessions = this.list().filter(s => s.providerId === providerId)
       await Promise.all(sessions.map(s => this.release(s)))
       this.blockedModelTurns.delete(providerId)
       write.onFinish()
@@ -284,7 +273,7 @@ export class SessionManager {
     }
     const done = (busy.length ? Promise.all(busy.map(turn => turn.done)).then(apply) : apply())
       .finally(() => this.modelChanges.delete(providerId))
-    this.modelChanges.set(providerId, { chatId, done })
+    this.modelChanges.set(providerId, done)
     if (!busy.length) return done
     // An MCP tool may request this change from inside the turn being drained.
     void done.catch(() => {})
@@ -428,7 +417,7 @@ export class SessionManager {
     }
     const effectiveTarget = (): CallTarget => typeof session.callTarget === 'function' ? sessionCallTarget(session, req.providerId) : spawnTarget
     const isCurrent = () => this.sessions.get(k)?.handle === handle
-    const holdModelTurn = () => this.holdModelTurn([req.providerId], req.chatId)
+    const holdModelTurn = () => this.holdModelTurn([req.providerId])
     const handle: SessionHandle = {
       alias: req.alias,
       path: req.path,
