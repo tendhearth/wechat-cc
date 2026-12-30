@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-vi.mock('../generated/shared-ui.js', () => ({ mountThread: () => ({ update() {}, rows: () => [], selecting: () => false, unmount() {} }) }))
 const input = () => document.querySelector<HTMLTextAreaElement>('#converse-input')!
 const type = (text: string) => { input().value = text; input().dispatchEvent(new Event('input', { bubbles: true })) }
 /** 装新版 / 死机再开:页面和模块都是新的,只有本机存的还在。 */
