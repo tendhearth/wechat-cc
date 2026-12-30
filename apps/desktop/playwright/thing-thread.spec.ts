@@ -610,7 +610,7 @@ test('发送先显示在路上，读回后只有原话；失败恢复草稿',asy
   await expect(panel.locator('[data-sending]')).toHaveText(text)
   expect(sent).toEqual([{session_id:'solo',text}])
   model.activities=[...model.activities,step('received','you',text,{at:Date.now()})]
-  await expect(panel.locator('[data-converse-message="received"]')).toHaveText(text,{timeout:6000})
+  await expect(panel.locator('[data-converse-message="received"] .converse-bubble')).toHaveText(text,{timeout:6000})
   await expect(panel.locator('[data-sending]')).toHaveCount(0)
   reject=true
   await input.fill('送不进去的原话')
