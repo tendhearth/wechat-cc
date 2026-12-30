@@ -443,9 +443,10 @@ export function parsePermissionReply(text: string): { decision: 'allow' | 'deny'
  */
 export function howToReplyLine(code: string | null, hash: string, timeoutMs: number): string {
   const seconds = Math.round(timeoutMs / 1000)
+  const valid = seconds >= 3600 ? `${Math.round(seconds / 3600)} 小时内有效` : `${seconds} 秒内有效`
   return code
-    ? `回「y」放行、「n」拒绝;同时有几条待批时带码:「y ${code}」。${seconds} 秒内有效。`
-    : `回「y ${hash}」放行、「n ${hash}」拒绝;${seconds} 秒内有效。`
+    ? `回「y」放行、「n」拒绝;同时有几条待批时带码:「y ${code}」。${valid}。`
+    : `回「y ${hash}」放行、「n ${hash}」拒绝;${valid}。`
 }
 
 /** Legacy tool, hook and self-change cards share the reply copy and wire size limit. */

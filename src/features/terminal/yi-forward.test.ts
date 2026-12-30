@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createYiHand } from '../../app/yi-hand'
 import { createYiHub, type YiHub } from '../../app/yi-hub'
-import { RELAY_POLL_MS } from '../../cli/hook'
+import { HOOK_ABSENT_MS } from '../../app/cli-permission-relay'
+import { CLAUDE_RELAY_TOTAL_MS, RELAY_POLL_MS } from '../../cli/hook'
 import type { Bootstrap } from '../../daemon/bootstrap'
 import { PendingPermissions } from '../../daemon/pending-permissions'
 import { attachYiHandStream, connectYiHandTransport } from '../../daemon/yi-stream-transport'
@@ -17,6 +18,8 @@ import { wireTerminal } from './wire'
 
 const session = { source: 'claude' as const, session_id: 'abc123', cwd: '/work', machine: '工位', idle_s: 900 }
 const req = { ...session, tool_name: 'Bash', command: 'pwd', summary: 'pwd' }
+/** Claude Code 的 hook：说自己等 12 小时。 */
+const longReq = () => ({ ...req, deadline_at: Date.now() + CLAUDE_RELAY_TOTAL_MS })
 const stops: Array<() => unknown> = []
 
 beforeEach(() => {
@@ -70,7 +73,7 @@ async function setup() {
     agentConfig: { yi_brain: { handId: 'home' } } as Bootstrap['agentConfig'],
     yiCli: hand.cli,
   })
-  return { hub, brain, desk, stream, conn }
+  return { hub, brain, desk: { ...desk, hand }, stream, conn }
 }
 
 describe('工位和主脑共用一条加密流', () => {
@@ -167,21 +170,74 @@ describe('工位和主脑共用一条加密流', () => {
     })
   })
 
-  it('断线时在等的请求交还终端，重连后旧决定不会答到新请求上', async () => {
+  it('等的时候断一下：重连后主人照样批得了，只答原来那条，不会答到新请求上', async () => {
     const { hub, desk, brain, conn } = await setup()
-    const opened = await desk.routes.cliPermissions.open(req)
+    const opened = await desk.routes.cliPermissions.open(longReq())
     if (opened.status !== 'pending') throw Error('没有开出待批码')
     const poll = desk.routes.cliPermissions.wait(opened.hash, RELAY_POLL_MS)
     await vi.advanceTimersByTimeAsync(0)
     conn.close()
-    expect(await poll).toBe('unknown')
-    expect(desk.cliSessionViews()[0]?.pending).toBeNull()
-    const next = await connect(hub, 'home')
-    const replies: string[] = []
-    next.stream.onMessage(raw => replies.push(raw))
-    brain.pending.consume(opened.hash, 'allow')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(await poll).toBe('pending')
+    expect(desk.cliSessionViews()[0]?.pending).toMatchObject({ tool: 'Bash' })
+    // 同一台电脑重新连上（真机上是同一个 hand，换一条流）
+    const [b, h] = streamPair()
+    attachYiHandStream(hub, 'home', b)
+    stops.push((await connectYiHandTransport({ hand: desk.hand, openRelay: async () => h })).close)
     await vi.advanceTimersByTimeAsync(0)
-    expect(replies).toHaveLength(0)
+    const next = await desk.routes.cliPermissions.open({ ...longReq(), session_id: 'def456', tool_name: 'Read' })
+    if (next.status !== 'pending') throw Error('没有开出待批码')
+    expect(brain.pending.consume(opened.hash, 'allow')).toBe(true)
+    expect(await desk.routes.cliPermissions.wait(opened.hash, 1000)).toBe('allow')
+    expect(brain.cliPermissions.status(next.hash)).toBe('pending')
+  })
+
+  it('断线一直连不回来 ⇒ 两头都收掉，交还终端', async () => {
+    const { desk, brain, conn } = await setup()
+    const opened = await desk.routes.cliPermissions.open(longReq())
+    if (opened.status !== 'pending') throw Error('没有开出待批码')
+    conn.close()
+    let status = 'pending'
+    const t0 = Date.now()
+    while (status === 'pending' && Date.now() - t0 < 2 * HOOK_ABSENT_MS) {
+      const poll = desk.routes.cliPermissions.wait(opened.hash, RELAY_POLL_MS)
+      await vi.advanceTimersByTimeAsync(3000)
+      status = await poll
+    }
+    expect(status).toBe('unknown')
+    expect(desk.cliSessionViews()[0]?.pending).toBeNull()
+    expect(brain.pending.consume(opened.hash, 'allow')).toBe(false)
+    expect(brain.cliSessionViews()[0]?.pending).toBeNull()
+  })
+
+  it('三小时后主人才看手机：卡还在、会话还显示等你，批了就放行', async () => {
+    const { desk, brain } = await setup()
+    const opened = await desk.routes.cliPermissions.open(longReq(), { ownerHook: true })
+    if (opened.status !== 'pending') throw Error('没有开出待批码')
+    for (let i = 0; i < 540; i++) {
+      const poll = desk.routes.cliPermissions.wait(opened.hash, RELAY_POLL_MS)
+      await vi.advanceTimersByTimeAsync(RELAY_POLL_MS)
+      expect(await poll).toBe('pending')
+    }
+    for (const t of [brain, desk]) expect(t.cliSessionViews()[0]).toMatchObject({ status: 'waiting', stale: false, pending: { tool: 'Bash' } })
+    expect(brain.pending.consume(opened.hash, 'allow')).toBe(true)
+    expect(await desk.routes.cliPermissions.wait(opened.hash, 1000)).toBe('allow')
+  })
+
+  it.each(['回到那台电脑前', '人在那台前，一轮做完了'])('%s ⇒ 家里的卡马上收掉；别的电脑收不掉它', async how => {
+    const { hub, desk, brain } = await setup()
+    const other = await connect(hub, 'office')
+    const opened = await desk.routes.cliPermissions.open(longReq())
+    if (opened.status !== 'pending') throw Error('没有开出待批码')
+    await other.hand.cli.permission({ hash: opened.hash, wait_ms: 0, abandon: '1' }, 1000)
+    expect(brain.cliPermissions.status(opened.hash)).toBe('pending')
+    if (how === '回到那台电脑前') desk.routes.cliPermissions.expire(opened.hash)
+    else await desk.routes.cliEvents.ingest({ ...session, kind: 'stop', idle_s: 3 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(brain.cliPermissions.status(opened.hash)).toBe('timeout')
+    expect(brain.pending.list()).toHaveLength(0)
+    expect(brain.cliSessionViews()[0]?.pending).toBeNull()
+    expect(brain.pending.consume(opened.hash, 'allow')).toBe(false)
   })
 
   it('另一只手即使知道码也不能查、不能替主人拍板，决定只回原来的手', async () => {

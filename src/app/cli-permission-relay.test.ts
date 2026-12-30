@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { makeCliPermissionRelay, formatCliPermissionPrompt, CLI_PERMISSION_WAIT_MS, type CliPermissionRequest } from './cli-permission-relay'
+import { makeCliPermissionRelay, formatCliPermissionPrompt, CLI_PERMISSION_MAX_WAIT_MS, CLI_PERMISSION_WAIT_MS, HOOK_ABSENT_MS, type CliPermissionRequest } from './cli-permission-relay'
 
 const req = (over: Partial<CliPermissionRequest> = {}): CliPermissionRequest => ({
   source: 'claude', session_id: 'abc123-xyz', cwd: '/w/wechat-cc', tool_name: 'Bash', summary: 'rm -rf ./tmp', ...over,
@@ -420,4 +420,33 @@ it('remembers a rule only while the hook is still waiting on the card; otherwise
     expect(ask.mock.calls[1]![3].onDecision?.('allow_always')).toBe('remembered')
     expect(save).toHaveBeenCalledTimes(1)
   } finally { vi.useRealTimers() }
+})
+
+describe('等多久', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+  const never = { answerAfterMs: 1e9 }
+
+  it('没说等到几点 ⇒ 两分钟;hook 说了 ⇒ 听它的,最多 12 小时', async () => {
+    const { relay, asked } = harness(never)
+    await relay.open(req())
+    await relay.open(req({ deadline_at: Date.now() + 3 * 3600_000 }), { ownerHook: true })
+    await relay.open(req({ deadline_at: Date.now() + 99 * 3600_000 }), { forwarded: true })
+    await relay.open(req({ deadline_at: Date.now() + 99 * 3600_000 }))
+    expect(asked.map(a => a.timeoutMs)).toEqual([CLI_PERMISSION_WAIT_MS, 3 * 3600_000, CLI_PERMISSION_MAX_WAIT_MS, CLI_PERMISSION_WAIT_MS])
+  })
+
+  it('有人一直来问 ⇒ 卡一直在;没人来问了(被杀 / 电脑关了)⇒ 过几分钟收掉', async () => {
+    const { relay } = harness(never)
+    const { hash } = await relay.open(req({ deadline_at: Date.now() + 8 * 3600_000 }), { ownerHook: true }) as { hash: string }
+    for (let i = 0; i < 30; i++) {
+      const poll = relay.wait(hash, 20_000)
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(await poll).toBe('pending')
+    }
+    await vi.advanceTimersByTimeAsync(HOOK_ABSENT_MS - 1000)
+    expect(relay.status(hash)).toBe('pending')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(relay.status(hash)).toBe('timeout')
+  })
 })

@@ -27,8 +27,9 @@ function pendingPermission(row: CliSessionRow): CliSessionView['pending'] {
 /** running / waiting 多久没事件就当 idle(读时判定,不跑定时器)。 */
 export const CLI_SESSION_STALE_MS = 30 * 60_000
 
-/** 读时折算:running / waiting 超过 STALE_MS 没事件 ⇒ idle。 */
-export function effectiveStatus(row: Pick<CliSessionRow, 'status' | 'last_event_at'>, now: number): { status: CliSessionStatus; stale: boolean } {
+/** 读时折算:running / waiting 超过 STALE_MS 没事件 ⇒ idle。手机上的卡还在等的不算 —— 它落定时自己会收。 */
+export function effectiveStatus(row: Pick<CliSessionRow, 'status' | 'last_event_at' | 'pending_until'>, now: number): { status: CliSessionStatus; stale: boolean } {
+  if (row.status === 'waiting' && (row.pending_until ?? 0) > now) return { status: 'waiting', stale: false }
   if ((row.status === 'running' || row.status === 'waiting') && now - row.last_event_at > CLI_SESSION_STALE_MS) return { status: 'idle', stale: true }
   return { status: row.status, stale: false }
 }

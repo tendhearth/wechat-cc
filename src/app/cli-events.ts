@@ -148,6 +148,8 @@ export interface CliPermissionAsk extends CliSessionIdentity {
   display?: PermissionDisplay | undefined
   execution_cwd?: string | undefined
   truncated?: boolean | undefined
+  /** hook 等到几点:手机上的卡挂到那时,登记处到那时都算「等你」。 */
+  deadline_at?: number | undefined
 }
 
 export interface CliEventHub {

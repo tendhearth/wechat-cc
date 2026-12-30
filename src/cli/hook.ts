@@ -30,6 +30,7 @@ import { dirname, join, resolve } from 'node:path'
 import { hostname } from 'node:os'
 import { readJsonFile } from '../lib/read-json-file'
 import { machineIdleSeconds } from '../lib/machine-idle'
+import { PRESENT_IDLE_S } from '../lib/owner-presence'
 import type { CliEvent, CliSource } from '../app/cli-events'
 import { lastAssistantText } from '../domain/cli-transcript'
 import type { CliPermissionRequest, CliPermissionStatus } from '../app/cli-permission-relay'
@@ -340,8 +341,16 @@ export async function postCliEvent(stateDir: string, ev: CliEvent, opts: PostCli
 
 // ── 2b. 权限中继(§6.3):登记 + 轮询,总时限 hook 自己掐 ───────────────────────
 
-/** hook 这头的总时限:比 daemon 侧 CLI_PERMISSION_WAIT_MS(120s)多一点,好把「过期」也轮到。 */
+/** Codex / Cursor 的 hook 等多久。Codex 改时限要主人重新确认一次;Cursor 等 hook 时自己不问。都不加长。 */
 export const RELAY_TOTAL_MS = 125_000
+/**
+ * Claude Code 等多久(同 daemon 侧上限 CLI_PERMISSION_MAX_WAIT_MS)。能等这么久是因为它不挡终端:选择框一直在、随时能答
+ * (2026-12-30 用 2.1.358 实测)。但主人在终端里答了,它**不会**告诉 hook(会话退出时才发 SIGTERM),所以靠 opts.idle 看人回来没有。
+ */
+export const CLAUDE_RELAY_TOTAL_MS = 12 * 3600_000
+/** 问结果时本机 daemon 没回话,隔一会儿再试,连着这么多次才算了。 */
+const RELAY_RETRIES = 3
+const RELAY_RETRY_MS = 2000
 /** 一次 GET 最多挂多久(daemon 封顶 25s)。 */
 export const RELAY_POLL_MS = 20_000
 
@@ -350,11 +359,16 @@ export interface RelayPermissionOpts {
   totalMs?: number
   pollMs?: number
   now?: () => number
+  /** 会话退出了 ⇒ 告诉 daemon 收掉卡。 */
+  signal?: AbortSignal
+  /** 这台电脑空闲了几秒。开卡时没人、等着等着有人动了 ⇒ 主人回来了,在终端里答(多半已经答了):收卡,同「人在电脑前就在电脑上问」。 */
+  idle?: () => Promise<number | null>
+  sleep?: (ms: number) => Promise<void>
 }
 
 export interface RelayPermissionResult {
   decision: 'allow' | 'deny' | null
-  /** 为什么没拿到决定:owner_present / timeout / undelivered / daemon_not_running / http_xxx / deadline … */
+  /** 为什么没拿到决定:owner_present / timeout / undelivered / cancelled / daemon_not_running / http_xxx / deadline … */
   status: string
 }
 
@@ -367,7 +381,9 @@ export async function relayPermission(stateDir: string, req: CliPermissionReques
   if ('reason' in api) return { decision: null, status: api.reason }
   const f = opts.fetchImpl ?? fetch
   const now = opts.now ?? (() => Date.now())
-  const totalMs = opts.totalMs ?? RELAY_TOTAL_MS
+  const totalMs = opts.totalMs ?? (req.source === 'claude' ? CLAUDE_RELAY_TOTAL_MS : RELAY_TOTAL_MS)
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => { setTimeout(r, ms) }))
+  const within = (ms: number) => opts.signal ? AbortSignal.any([AbortSignal.timeout(ms), opts.signal]) : AbortSignal.timeout(ms)
   const pollMs = opts.pollMs ?? RELAY_POLL_MS
   const headers = { 'authorization': `Bearer ${api.token}`, 'content-type': 'application/json' }
   const deadline = now() + totalMs
@@ -390,23 +406,34 @@ export async function relayPermission(stateDir: string, req: CliPermissionReques
     catch { /* The server also expires its own copy by the original deadline. */ }
     return { decision: null, status }
   }
+  let failures = 0
   while (now() < deadline) {
+    if (opts.signal?.aborted) return abandon('cancelled')
     const budget = Math.max(1, deadline - now())
     const waitMs = Math.min(pollMs, budget)
     let status: CliPermissionStatus
     try {
       const res = await f(`${url}&wait_ms=${waitMs}`, {
-        method: 'GET', headers, signal: AbortSignal.timeout(Math.min(budget, waitMs + 5000)),
+        method: 'GET', headers, signal: within(Math.min(budget, waitMs + 5000)),
       })
       if (!res.ok) return abandon(`http_${res.status}`)
       status = (await res.json() as { status?: CliPermissionStatus }).status ?? 'unknown'
+      failures = 0
     } catch (err) {
-      return abandon(now() >= deadline ? 'deadline' : err instanceof Error ? err.message : String(err))
+      if (opts.signal?.aborted) return abandon('cancelled')
+      if (now() >= deadline) return abandon('deadline')
+      if (++failures >= RELAY_RETRIES) return abandon(err instanceof Error ? err.message : String(err))
+      await sleep(RELAY_RETRY_MS)
+      continue
     }
     if (now() >= deadline) break
     if (status === 'allow' || status === 'deny') return { decision: status, status }
     if (status === 'timeout' || status === 'undelivered') return { decision: null, status }
     if (status !== 'pending') return abandon(status)
+    if (opts.idle && (req.idle_s ?? 0) >= PRESENT_IDLE_S) {
+      const idle = await opts.idle().catch(() => null)
+      if (idle !== null && idle < PRESENT_IDLE_S) return abandon('owner_present')
+    }
   }
   return abandon('deadline')
 }
@@ -459,8 +486,9 @@ export interface HookHandler { type: string; command?: string; statusMessage?: s
 interface MatcherGroup { matcher?: string; hooks: HookHandler[]; [k: string]: unknown }
 interface HooksFile { hooks?: Record<string, MatcherGroup[]>; [k: string]: unknown }
 
-/** PermissionRequest 要等答复,所以是同步的;时限要盖过 RELAY_TOTAL_MS。 */
+/** PermissionRequest 要等答复,所以是同步的;时限要盖过 RELAY_TOTAL_MS / CLAUDE_RELAY_TOTAL_MS。 */
 const PERMISSION_HOOK_TIMEOUT_SEC = 150
+const CLAUDE_PERMISSION_HOOK_TIMEOUT_SEC = CLAUDE_RELAY_TOTAL_MS / 1000 + 30
 
 /**
  * 两家要挂的事件一样:三个事件 fire-and-forget(async),PermissionRequest 同步等微信。
@@ -556,7 +584,7 @@ export function installHooks(file: string, source: HookSource, command: string):
   cfg.hooks ??= {}
   for (const { event, matcher, sync } of EVENTS[source]) {
     const handler: HookHandler = source === 'codex' ? codexHandler(command, event, !!sync) : sync
-      ? { type: 'command', command, timeout: event === 'SessionStart' ? 1 : PERMISSION_HOOK_TIMEOUT_SEC, async: false, statusMessage: HOOK_STATUS_MESSAGE }
+      ? { type: 'command', command, timeout: event === 'SessionStart' ? 1 : CLAUDE_PERMISSION_HOOK_TIMEOUT_SEC, async: false, statusMessage: HOOK_STATUS_MESSAGE }
       : { type: 'command', command, timeout: HOOK_TIMEOUT_SEC, async: true, statusMessage: HOOK_STATUS_MESSAGE }
     const group: MatcherGroup = matcher ? { matcher, hooks: [handler] } : { hooks: [handler] }
     ;(cfg.hooks[event] ??= []).push(group)
@@ -565,6 +593,23 @@ export function installHooks(file: string, source: HookSource, command: string):
   if (after === before) return { changed: false }
   writeHooksFile(file, cfg)
   return { changed: true, ...(source === 'codex' && oldDefinitions.length > 0 ? { reconfirmationRequired: true } : {}) }
+}
+
+/**
+ * 早先接上的 Claude Code,权限那一条还写着 150 秒:它到点就把 hook 掐了,等不了更久。只改自家那一条的这个数,
+ * 而且只改我们自己写下的旧值;主人改过的、别人的、没装的都不动。返回改没改。
+ */
+export function extendClaudePermissionTimeout(file: string, dryRun = false): boolean {
+  if (!existsSync(file)) return false
+  const cfg = readHooksFile(file)
+  let changed = false
+  for (const group of cfg.hooks?.['PermissionRequest'] ?? []) for (const h of Array.isArray(group?.hooks) ? group.hooks : []) {
+    if (!isOurs(h, 'claude') || h['timeout'] !== PERMISSION_HOOK_TIMEOUT_SEC) continue
+    h['timeout'] = CLAUDE_PERMISSION_HOOK_TIMEOUT_SEC
+    changed = true
+  }
+  if (changed && !dryRun) writeHooksFile(file, cfg)
+  return changed
 }
 
 /** Trust contract: keep these bytes independent of Claude timeouts, branding and CC version. */

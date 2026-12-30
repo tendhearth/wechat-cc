@@ -23,7 +23,7 @@ export interface TerminalTurnLog {
   /** 钩子事件:prompt 开一轮(harness 自己塞的不开)、stop 收一轮、permission 等你、session_end 收尾。 */
   event(ev: TerminalEventIn, at: number): void
   /** 同步的权限请求(cli-permission-relay):等你那一步。同一件事已经有一张开着的卡 ⇒ 不再加。 */
-  permissionAsked(req: { source: string; session_id: string; cwd: string; tool_name: string; summary?: string | null | undefined; machine?: string | undefined; display?: PermissionDisplay | undefined; execution_cwd?: string | undefined; truncated?: boolean | undefined }, at: number): void
+  permissionAsked(req: { source: string; session_id: string; cwd: string; tool_name: string; summary?: string | null | undefined; machine?: string | undefined; display?: PermissionDisplay | undefined; execution_cwd?: string | undefined; truncated?: boolean | undefined; deadline_at?: number | undefined }, at: number): void
   /** 那张卡落定:allow ⇒ 做完;其余(deny / timeout / undelivered / unknown)⇒ failed。 */
   permissionSettled(sessionId: string, status: string, ownerPermission?: import('../domain/permission-rules/types').RememberHistory): boolean | void
   /**

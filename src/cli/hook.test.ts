@@ -7,6 +7,7 @@ import {
   installHooks, uninstallHooks, hookStatus, claudeSettingsPath, codexHooksPath, summarizeToolInput,
   parsePermissionRequest, relayPermission, permissionDecisionOutput, isAutomatedPrompt, withMachineContext,
   cursorHooksPath, cursorPermissionOutput, cursorEventOutput, withCursorStopText,
+  CLAUDE_RELAY_TOTAL_MS, RELAY_TOTAL_MS, extendClaudePermissionTimeout,
 } from './hook'
 import { hostname } from 'node:os'
 import { CliEventRequest, CliPermissionRequest } from '@wechat-cc/protocol/desktop-api'
@@ -229,13 +230,13 @@ describe('hookCommandLine', () => {
 
 describe('installHooks / uninstallHooks / hookStatus', () => {
   const cmd = '"/opt/bun" "/r/cli.ts" hook claude'
-  it('claude:文件不存在 → 建;五个事件各一组;PermissionRequest 同步 + 150s,SessionStart 同步 + 1s,其余 async + 5s', () => {
+  it('claude:文件不存在 → 建;五个事件各一组;PermissionRequest 同步 + 12 小时多一点,SessionStart 同步 + 1s,其余 async + 5s', () => {
     const file = join(dir, 'settings.json')
     expect(installHooks(file, 'claude', cmd)).toEqual({ changed: true })
     const cfg = JSON.parse(readFileSync(file, 'utf8'))
     expect(Object.keys(cfg.hooks).sort()).toEqual(['PermissionRequest', 'SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit'])
     expect(cfg.hooks.SessionStart[0].hooks[0]).toMatchObject({ type: 'command', command: cmd, async: false, timeout: 1 })
-    expect(cfg.hooks.PermissionRequest[0].hooks[0]).toMatchObject({ type: 'command', command: cmd, async: false, timeout: 150 })
+    expect(cfg.hooks.PermissionRequest[0].hooks[0]).toMatchObject({ type: 'command', command: cmd, async: false, timeout: CLAUDE_RELAY_TOTAL_MS / 1000 + 30 })
     expect(cfg.hooks.Stop[0].matcher).toBeUndefined()
     expect(cfg.hooks.Stop[0].hooks[0]).toMatchObject({ type: 'command', command: cmd, async: true, timeout: 5 })
     expect(hookStatus(file, 'claude')).toEqual({ installed: true, command: cmd })
@@ -459,4 +460,94 @@ it('passes the total deadline to the daemon and abandons a late poll result', as
   })).toEqual({ decision: null, status: 'deadline' })
   expect(JSON.parse(String(fetchImpl.mock.calls[0]![1].body))).toMatchObject({ deadline_at: 1125 })
   expect(fetchImpl.mock.calls.at(-1)?.[0]).toContain('hash=abc12&abandon=1')
+})
+
+describe('等很久(2026-12-30:两周 13 条里 11 条在两分钟时作废)', () => {
+  const api = () => {
+    const tokenFile = join(dir, 'tok')
+    writeFileSync(tokenFile, 'test')
+    writeFileSync(join(dir, 'internal-api-info.json'), JSON.stringify({ baseUrl: 'http://127.0.0.1:1', tokenFilePath: tokenFile }))
+  }
+  const ask = (source: 'claude' | 'codex') => ({ source, session_id: 's', cwd: '/fixture', tool_name: 'Bash' })
+  const as = (f: unknown) => f as typeof fetch
+
+  it('Claude Code 等 12 小时;Codex 改时限要主人重新确认,仍是两分钟', async () => {
+    api()
+    for (const [source, ms] of [['claude', CLAUDE_RELAY_TOTAL_MS], ['codex', RELAY_TOTAL_MS]] as const) {
+      const f = vi.fn(async (_u: string, _i: RequestInit) => Response.json({ status: 'owner_present' }))
+      await relayPermission(dir, ask(source), { fetchImpl: as(f), now: () => 1000 })
+      expect(JSON.parse(String(f.mock.calls[0]![1].body)).deadline_at).toBe(1000 + ms)
+    }
+  })
+
+  it('会话退出(SIGTERM)⇒ 立刻不等,告诉 daemon 收卡', async () => {
+    api()
+    const quit = new AbortController()
+    const urls: string[] = []
+    const f = async (url: string, init: RequestInit) => {
+      urls.push(url)
+      if (init.method === 'POST') return Response.json({ status: 'pending', hash: 'abc12' })
+      if (url.includes('abandon=1')) return Response.json({ status: 'timeout' })
+      return new Promise<Response>((_, reject) => {
+        init.signal!.addEventListener('abort', () => reject(new Error('aborted')))
+        queueMicrotask(() => quit.abort())
+      })
+    }
+    expect(await relayPermission(dir, ask('claude'), { fetchImpl: as(f), signal: quit.signal })).toEqual({ decision: null, status: 'cancelled' })
+    expect(urls.at(-1)).toContain('hash=abc12&abandon=1')
+  })
+
+  it('等着等着有人动了那台电脑 ⇒ 主人回来了,收卡交还终端;开卡时就说不清在不在的、探不到的,接着等', async () => {
+    api()
+    const run = async (idle_s: number | undefined, probes: (number | null)[]) => {
+      const answers = ['pending', 'pending', 'allow']
+      const urls: string[] = []
+      const f = async (url: string, init: RequestInit) => {
+        urls.push(url)
+        if (init.method === 'POST') return Response.json({ status: 'pending', hash: 'abc12' })
+        return Response.json({ status: url.includes('abandon=1') ? 'timeout' : answers.shift() })
+      }
+      const r = await relayPermission(dir, { ...ask('claude'), ...(idle_s === undefined ? {} : { idle_s }) }, { fetchImpl: as(f), idle: async () => probes.shift() ?? null })
+      return { ...r, withdrawn: urls.some(u => u.includes('abandon=1')) }
+    }
+    expect(await run(900, [920, 3])).toEqual({ decision: null, status: 'owner_present', withdrawn: true })
+    expect(await run(900, [920, 940])).toEqual({ decision: 'allow', status: 'allow', withdrawn: false })
+    expect(await run(900, [null, null])).toEqual({ decision: 'allow', status: 'allow', withdrawn: false })
+    expect(await run(undefined, [3, 3])).toEqual({ decision: 'allow', status: 'allow', withdrawn: false })
+  })
+
+  it('问结果时偶尔没回话 ⇒ 接着等;连着三次 ⇒ 算了', async () => {
+    api()
+    const script = (steps: string[]) => async (url: string, init: RequestInit) => {
+      if (init.method === 'POST') return Response.json({ status: 'pending', hash: 'abc12' })
+      if (url.includes('abandon=1')) return Response.json({ status: 'timeout' })
+      const step = steps.shift()!
+      if (step === 'down') throw new Error('down')
+      return Response.json({ status: step })
+    }
+    const sleep = async () => {}
+    expect(await relayPermission(dir, ask('claude'), { fetchImpl: as(script(['down', 'down', 'pending', 'down', 'allow'])), sleep })).toEqual({ decision: 'allow', status: 'allow' })
+    expect(await relayPermission(dir, ask('claude'), { fetchImpl: as(script(['down', 'down', 'down', 'allow'])), sleep })).toEqual({ decision: null, status: 'down' })
+  })
+
+  it('早先接上的:只把自家权限那一条的旧 150 秒加长;主人改过的、别人的、Codex 的不动', () => {
+    const file = join(dir, 'settings.json')
+    installHooks(file, 'claude', '"/x/cli" hook claude')
+    const read = () => JSON.parse(readFileSync(file, 'utf8'))
+    const fresh = read()
+    const old = structuredClone(fresh)
+    old.hooks.PermissionRequest[0].hooks[0].timeout = 150
+    old.hooks.PermissionRequest.unshift({ hooks: [{ type: 'command', command: './mine.sh', timeout: 150 }] })
+    writeFileSync(file, JSON.stringify(old))
+    expect(extendClaudePermissionTimeout(file, true)).toBe(true)
+    expect(read()).toEqual(old)
+    expect(extendClaudePermissionTimeout(file)).toBe(true)
+    fresh.hooks.PermissionRequest.unshift(old.hooks.PermissionRequest[0])
+    expect(read()).toEqual(fresh)
+    expect(extendClaudePermissionTimeout(file)).toBe(false)
+    old.hooks.PermissionRequest[1].hooks[0].timeout = 60
+    writeFileSync(file, JSON.stringify(old))
+    expect(extendClaudePermissionTimeout(file)).toBe(false)
+    expect(extendClaudePermissionTimeout(join(dir, 'none.json'))).toBe(false)
+  })
 })

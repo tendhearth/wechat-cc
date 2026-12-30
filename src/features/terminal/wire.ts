@@ -31,7 +31,7 @@ import { notifyDesktop } from '../../lib/desktop-notify'
 import { formatMissedCliItem, makeCliEventHub, makeProjectNamer, type CliEvent, type CliSessionInfo } from '../../app/cli-events'
 import { makeCliSessionStore } from '../../adapters/store/cli-session-store'
 import { makeAgyFollow } from './agy-follow'
-import { CLI_PERMISSION_WAIT_MS, makeCliPermissionRelay, type CliPermissionRequest as CliPermissionRequestT } from '../../app/cli-permission-relay'
+import { CLI_PERMISSION_MAX_WAIT_MS, makeCliPermissionRelay, type CliPermissionRequest as CliPermissionRequestT } from '../../app/cli-permission-relay'
 import { actionableSessions, withReplyRefs } from '../../domain/cli-session-digest'
 import { makeExecutionClaims } from '../../adapters/workbench/execution-claims'
 import type { TodayJobs } from '../../domain/overseer-today'
@@ -360,7 +360,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   const cliPermissionsRoute: TerminalRoutesDeps['cliPermissions'] = {
     open: async (req, opts) => {
       rememberLocation(req)
-      if (opts?.ownerHook) req = { ...req, deadline_at: Math.min(req.deadline_at ?? Infinity, Date.now() + CLI_PERMISSION_WAIT_MS) }
+      if (opts?.ownerHook) req = { ...req, deadline_at: Math.min(req.deadline_at ?? Infinity, Date.now() + CLI_PERMISSION_MAX_WAIT_MS) }
       if (!forwarder?.ready()) return cliPermissions.open(req, opts)
       const fwd = await forwarder.permissionOpen(req)
       if (!fwd) return cliPermissions.open(req, opts)
@@ -452,8 +452,11 @@ export function wireTerminal(d: WireTerminalDeps) {
       cliSessionStore.touch(shown, Date.now())
       return cliPermissions.open(req, { forwarded: true, owner: `${via}:${agent.id}` })
     },
-    onPermissionWait: async (agent: Origin, hash: string, waitMs: number) =>
-      ({ hash, status: await cliPermissions.wait(hash, waitMs, `${via}:${agent.id}`) }),
+    onPermissionWait: async (agent: Origin, hash: string, waitMs: number, abandon = false) => {
+      // 那头不等了(多半是主人回到那台电脑前了)⇒ 手机和微信上的卡马上收掉。只能收自己开的那张,也只能收、不能拍板。
+      if (abandon) cliPermissions.expire(hash, `${via}:${agent.id}`)
+      return { hash, status: await cliPermissions.wait(hash, waitMs, `${via}:${agent.id}`) }
+    },
   })
   boot.a2aServer?.setCliHandlers({
     ...incoming('a2a'),
@@ -469,8 +472,8 @@ export function wireTerminal(d: WireTerminalDeps) {
       if (!raw || typeof raw !== 'object' || !('hash' in raw)) return fromHand.onPermissionOpen(origin(id), raw)
       const poll = CliPermissionPoll.safeParse(raw)
       if (!poll.success) return { error: 'invalid_body' }
-      const { hash, wait_ms = 0 } = poll.data
-      const { status } = await fromHand.onPermissionWait(origin(id), hash, Math.min(wait_ms, CLI_PERMISSION_POLL_CAP_MS))
+      const { hash, wait_ms = 0, abandon } = poll.data
+      const { status } = await fromHand.onPermissionWait(origin(id), hash, Math.min(wait_ms, CLI_PERMISSION_POLL_CAP_MS), abandon === '1')
       return { hash, status: status === 'timeout' || status === 'undelivered' ? 'unknown' : status }
     },
   })

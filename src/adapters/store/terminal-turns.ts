@@ -34,7 +34,7 @@ export function makeTerminalTurnLog(deps: { db: Db; log: MatterLog; matters: Pic
     for (const r of db.query<{ item_key: string }, [string]>("SELECT item_key FROM matter_items WHERE matter_id=? AND kind='permission' AND status='started' AND item_key IS NOT NULL ORDER BY seq").all(matterId))
       log.writeItem({ matterId, kind: 'permission', status, key: r.item_key, payload: { ...(log.item(matterId, r.item_key)?.payload ?? {}), outcome } })
   }
-  const ask = (matterId: string, req: Pick<Parameters<TerminalTurnLog['permissionAsked']>[0], 'tool_name' | 'summary' | 'display' | 'execution_cwd' | 'truncated'>, at: number) => {
+  const ask = (matterId: string, req: Pick<Parameters<TerminalTurnLog['permissionAsked']>[0], 'tool_name' | 'summary' | 'display' | 'execution_cwd' | 'truncated' | 'deadline_at'>, at: number) => {
     if (openCard(matterId)) return
     const turnId = runningTurn(matterId)
     const { tool_name: tool, summary, display, execution_cwd: cwd } = req
@@ -42,6 +42,7 @@ export function makeTerminalTurnLog(deps: { db: Db; log: MatterLog; matters: Pic
     log.writeItem({ matterId, ...(turnId ? { turnId } : {}), kind: 'permission', status: 'started', key: `perm:${at}`, payload: {
       tool, ...(summary ? { summary: summary.slice(0, SUMMARY_MAX) } : {}),
       ...(display ? { display } : {}), ...(cwd ? { cwd } : {}), ...(truncated !== undefined ? { truncated } : {}),
+      ...(req.deadline_at ? { until: req.deadline_at } : {}),
     } })
   }
   return {

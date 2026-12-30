@@ -29,6 +29,8 @@ export interface CliSessionRow {
   pending_display_json?: string | null
   pending_cwd?: string | null
   pending_truncated?: number | null
+  /** 手机上那张卡等到几点;没有 ⇒ 没有卡在等(终端自己在问)。 */
+  pending_until?: number | null
   created_at: number
   unhooked?: 1 | null
 }
