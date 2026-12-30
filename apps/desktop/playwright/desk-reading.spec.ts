@@ -119,14 +119,14 @@ test('全部对话往上加一页而阅读锚点不跳，收栏后按钮仍居�
   await expectCentered(earlier(page), scroll)
   const anchor = await scroll.evaluate(node => {
     const y = node.getBoundingClientRect().top
-    const message = Array.from(node.querySelectorAll('[data-converse-message]')).find(child => child.getBoundingClientRect().bottom > y)!
+    const message = Array.from(node.querySelector('#converse-thread')!.shadowRoot!.querySelectorAll('[data-converse-message]')).find(child => child.getBoundingClientRect().bottom > y)!
     return { id: message.getAttribute('data-converse-message'), y: message.getBoundingClientRect().top }
   })
   await earlier(page).click()
   await expect(visibleRows.first()).toContainText(old.text)
   await expect(earlier(page)).toBeHidden()
   const y = await scroll.evaluate((node, id) =>
-    node.querySelector(`[data-converse-message="${id}"]`)!.getBoundingClientRect().top, anchor.id)
+    node.querySelector('#converse-thread')!.shadowRoot!.querySelector(`[data-converse-message="${id}"]`)!.getBoundingClientRect().top, anchor.id)
   expect(Math.abs(y - anchor.y)).toBeLessThanOrEqual(2)
   await expect(page.locator('#converse-latest')).toBeHidden()
 })
