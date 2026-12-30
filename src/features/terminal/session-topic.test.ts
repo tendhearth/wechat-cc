@@ -143,6 +143,8 @@ describe('小岛的一行:登记处的一行 + 能不能跳回终端 + 在哪个
   })
   it('没报过位置、或者认不出是哪个 app ⇒ 不带 terminal_app(小岛就不会拿它算「去看过」)', () => {
     expect(islandRow({ session_id: 'a' }, {})).toEqual({ session_id: 'a' })
+    expect(islandRow({ session_id: 'a' }, {}, 0)).toEqual({ session_id: 'a' })
+    expect(islandRow({ session_id: 'a' }, {}, 2)).toEqual({ session_id: 'a', helpers: 2 })
     expect(islandRow({ session_id: 'b' }, { terminal: { tty: '/dev/ttys003' } })).toEqual({ session_id: 'b', terminal: { tty: '/dev/ttys003' } })
   })
 })

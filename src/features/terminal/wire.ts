@@ -562,7 +562,9 @@ export function wireTerminal(d: WireTerminalDeps) {
   }
   // 小岛订的主题:行就是桌面读登记处那一份(带能不能跳回终端)。登记处的行、终端那件事的轮和步有写入就戳一下。
   const sessionTopic = makeSessionTopic<object>({
-    list: () => cliEventsRoute.list({ limit: ISLAND_SESSION_LIMIT }).map(row => islandRow(row, terminalFocus.metadata(row.session_id))),
+    list: () => cliEventsRoute.list({ limit: ISLAND_SESSION_LIMIT }).map(row =>
+      // 放久了的不数:小岛不画它们
+      islandRow(row, terminalFocus.metadata(row.session_id), row.stale || row.status === 'ended' ? 0 : phoneActions.helpersRunning?.(row.session_id))),
   })
   const topicOffs = [
     onWriteHint(db, hint => { if (hint.kind === 'cli' || hint.kind === 'matter') sessionTopic.poke() }),

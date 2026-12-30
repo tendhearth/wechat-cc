@@ -122,6 +122,13 @@ describe('小岛', () => {
     expect(t.$('#island-panel').textContent).toBe('')
   })
 
+  it('派出去的小助手还在做:写上几个;自己说完了、它们没完的不写做完了', async () => {
+    const t = setup(); await vi.advanceTimersByTimeAsync(0)
+    t.pointer(true)
+    t.emit([row({ session_id: 'r', helpers: 3 }), row({ session_id: 'd', status: 'idle', last_summary: '好了', helpers: 2 })])
+    expect([...t.root.querySelectorAll('.island-row-what')].map(e => e.textContent)).toEqual(['在做 · 3 个小助手', '还有 2 个小助手在做'])
+  })
+
   it('点一行:跳回那条会话,这一问不再计数,小岛收起;鼠标离开过一次才会再展开', async () => {
     const t = setup(); await vi.advanceTimersByTimeAsync(0)
     t.emit([asking('a'), asking('b', { project: 'aimeter' })])

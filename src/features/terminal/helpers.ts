@@ -19,6 +19,8 @@ import { feedActivity } from './cli-activity'
 export const HELPERS_MAX = 100
 /** 这么久没写过记录、又没说做完 ⇒ 当它停了(和会话列表的 30 分钟同一个数)。 */
 export const HELPER_STALE_MS = 30 * 60_000
+/** 「几个在做」这么久才重数一次。 */
+export const HELPER_COUNT_MS = 3_000
 /** Codex 的小助手按日期目录找:会话开头那天起、和最近,各看这么多天(隔很久又接着说的会话也找得到)。 */
 const CODEX_DAYS = 14
 /** 第一行(session_meta)实测最长 20 KB。 */
@@ -152,8 +154,20 @@ export function makeHelpers(deps: { now?: () => number } = {}) {
     } catch { return null }
   }
 
+  /** 还在做的有几个(小岛的行上写它):只读最近写过的那几份,几秒内再问给同一个数 —— 登记处一有写入小岛就重算一遍。 */
+  const counts = new Map<string, { at: number; n: number }>()
+  function running(s: HelperSession): number {
+    const known = counts.get(s.session_id)
+    if (known && now() - known.at < HELPER_COUNT_MS) return known.n
+    const n = found(s).filter(f => {
+      try { return !f.finished && now() - statSync(f.path).mtimeMs < HELPER_STALE_MS && !readOf(f.path, s.source as 'claude' | 'codex').closed } catch { return false }
+    }).length
+    return keep(counts, s.session_id, { at: now(), n }).n
+  }
+
   const found = (s: HelperSession) => s.source === 'claude' ? claude(s) : s.source === 'codex' ? codex(s) : []
   return {
+    running,
     /** 先派的在前;多了只留最近的。 */
     list(s: HelperSession): CliHelperT[] {
       return found(s).flatMap(f => describe(f, s.source as 'claude' | 'codex')?.helper ?? [])
