@@ -35,6 +35,7 @@ test('这台当手:菜单写的、换的都是家里那条对话;两种画面都
   const claude = { id: 'claude', name: 'Claude', model: 'claude-opus-5-5' }
   await page.route('**/v1/assignments?here=1', route => route.fulfill({ json: { ok: true, base: { now: claude, options: [claude], models: [{ ...claude, own: null, canClear: true }] },
     rows: [{ id: 'chat', auto: true, now: claude, ownModel: null, why: 'default', automatic: claude, options: [claude] }] } }))
+  await page.route('**/v1/model?*', route => route.fulfill({ json: { provider: 'claude', model: null, catalog: { source: 'native', models: [{ id: 'claude-sonnet-5-6', displayName: 'Sonnet 5.6', reasoningEfforts: [] }] } } }))
   try {
     await page.goto(shimUrl)
     await expect(page.locator('html')).toHaveAttribute('data-mode', 'dashboard')
@@ -87,6 +88,10 @@ test('这台当手:菜单写的、换的都是家里那条对话;两种画面都
     await expect(here.getByTestId('assignment-chat')).toHaveCount(0)
     await here.getByTestId('assignment-default-open').click()
     await expect(here.getByTestId('assignment-default')).toContainText('家里派到这台、没点名的活交给它')
+    // 模型列表也问这台:聊天那条列表要有主人的对话才答,当手的这台没有
+    await here.getByTestId('assignment-models-open').click()
+    await here.getByTestId('assignment-service-claude-open').click()
+    await expect(here.getByTestId('assignment-service-claude-claude-sonnet-5-6')).toBeVisible()
     if (SHOTS) await page.screenshot({ path: join(SHOTS, 'chat-model-hand-settings.png') })
     await page.locator('#settings-close').click()
 

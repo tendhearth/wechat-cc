@@ -28,7 +28,7 @@ const LOCAL_ONLY_ROUTES: ReadonlySet<string> = new Set([
 ])
 
 /** 「谁来做」默认看的、改的是家里;带 here=1 就是问这台自己(家里派来的活由哪个 AI 做)。 */
-const HERE_ROUTES: ReadonlySet<string> = new Set(['GET /v1/assignments', 'POST /v1/assignments', 'GET /v1/workbench/models'])
+const HERE_ROUTES: ReadonlySet<string> = new Set(['GET /v1/assignments', 'POST /v1/assignments'])
 
 const HYBRID_FALLBACK_ROUTES: ReadonlySet<string> = new Set([
   'GET /v1/places',
