@@ -427,6 +427,16 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
     expect(await assigned()).toBe(other.id)
     expect(row((await desktop<Rows>('POST', '/v1/assignments', { job: 'tasks', provider: null })).body, 'tasks')).toEqual(tasks)
     expect(await assigned()).toBe(tasks.now!.id)
+    // 各家用的模型也从这里改,和 GET /v1/model 说的是同一个;默认换成自己等于没改,不会等重启
+    type Base = { base: { now: { id: string }; next?: unknown; models: Array<{ id: string; own: string | null; canClear: boolean }> } }
+    const { base } = (await desktop<Base>('GET', '/v1/assignments')).body
+    expect(base.models.map(m => m.id)).toContain(base.now.id)
+    expect((await desktop<{ provider: string }>('GET', '/v1/model')).body.provider).toBe(base.now.id)
+    const same = await desktop<Base>('POST', '/v1/assignments', { job: 'default', provider: base.now.id })
+    expect(same.status).toBe(200)
+    expect(same.body.base).not.toHaveProperty('next')
+    const one = base.models.find(m => m.own)
+    if (one) expect((await desktop<Base>('POST', '/v1/assignments', { job: 'model', provider: one.id, model: one.own })).body.base.models).toEqual(base.models)
   })
 
   it('account: operator signs in, joins with the relay identity and signs out', async () => {

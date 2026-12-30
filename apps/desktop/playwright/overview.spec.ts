@@ -129,7 +129,7 @@ test('daemon dead + account bound → recovering: restart shown, stop hidden', a
 
 // ── Current-user card ───────────────────────────────────────────────────
 
-test('the people group shows the owner and the brain group shows the provider', async ({ page, shimUrl, shim }) => {
+test('the people group shows the owner', async ({ page, shimUrl, shim }) => {
   await shim.invoke('demo.seed', { chat_id: 'test_chat' })
   const report = REPORTS.allGreen
   const owner = report.checks.accounts.items[0]!.userId
@@ -145,7 +145,6 @@ test('the people group shows the owner and the brain group shows the provider', 
   // Friendly name comes from userNames[userId] in the doctor response.
   await expect(current).toContainText(/Test User/, { timeout: 10_000 })
   await expect(current.locator('.role-pill')).toHaveText('主人')
-  await expect(page.locator('#settings-ai #settings-brain')).toContainText('Claude')
 })
 
 // ── Sub-user grid ───────────────────────────────────────────────────────

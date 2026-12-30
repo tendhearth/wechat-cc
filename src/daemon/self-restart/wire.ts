@@ -128,15 +128,16 @@ export function makeSelfRestartCheck(deps: SelfRestartDeps): () => Promise<void>
       if (nowMs - deps.bootAtMs < BOOT_GRACE_MS) return
       const ago = deps.lastPollSuccessAgoMs(nowMs)
       const fresh = ago !== null && ago <= POLL_FRESH_MS
-      const idle = !hasRestartWork(deps) && deps.quietFor(nowMs) >= IDLE_QUIET_MS && fresh
-      if (!idle) return
+      if (hasRestartWork(deps) || deps.quietFor(nowMs) < IDLE_QUIET_MS) return
 
-      if (deps.settingsChanged?.()) {
+      // 改设置不要求微信刚通过:当手的电脑从不连微信(ago 一直是 null),不然改了永远不生效。连过又断了的照旧先等。
+      if ((fresh || ago === null) && deps.settingsChanged?.()) {
         requested = true
         deps.log('SELF_RESTART', 'a boot-time setting changed; idle, restarting to apply it')
         deps.requestRestart()
         return
       }
+      if (!fresh) return
 
       if (deps.loadedHead === null) {
         // 打包版:没有 git HEAD 可比,看的是盘上的可执行文件还是不是启动时那一个。
@@ -161,7 +162,7 @@ export function makeSelfRestartCheck(deps: SelfRestartDeps): () => Promise<void>
       if (!shouldSelfRestart({
         loadedHead: deps.loadedHead,
         currentHead,
-        idle,
+        idle: true,
         nowMs,
         bootAtMs: deps.bootAtMs,
         lastRestartAtMs: null,

@@ -47,7 +47,7 @@ import { mountPhoneConnect, mountOnboardPhone } from "./modules/phone-connect.js
 import { mountOnboardTerminal } from "./modules/terminal-hooks.js"
 import { mountOnboardPermissions } from "./modules/onboard-permissions.js"
 import { serviceAction, forceKillDaemon } from "./modules/service.js"
-import { renderDashboard, renderRestartButton, setPending, setLastProbe, restartDaemon, stopDaemon, handleAccountRowClick, toggleProviderMenu, toggleUserProviderMenu, closeProviderMenu, checkIncidentsOnPoll, checkFsAccessOnPoll, checkGuardOnPoll, checkBrainHealthOnPoll, loadBrainHealth, runTroubleshoot, runBrainDial, closeTroubleshoot, renderNoBrain, openBrainSetup, saveBrainKey } from "./modules/dashboard.js"
+import { renderDashboard, renderRestartButton, setPending, setLastProbe, restartDaemon, stopDaemon, handleAccountRowClick, toggleUserProviderMenu, closeProviderMenu, checkIncidentsOnPoll, checkFsAccessOnPoll, checkGuardOnPoll, checkBrainHealthOnPoll, loadBrainHealth, runTroubleshoot, runBrainDial, closeTroubleshoot, renderNoBrain, openBrainSetup, saveBrainKey } from "./modules/dashboard.js"
 import { executorName, haveExecutorNames, loadExecutorNames } from "./modules/executor-names.js"
 import { renderConversations } from "./modules/conversations.js"
 import { rerenderLogs, loadLogsPane, startLogsAutoRefresh, stopLogsAutoRefresh } from "./modules/logs.js"
@@ -62,8 +62,6 @@ import { mountConversationTools } from './modules/conversation-tools.js'
 import { mountHistoryDialog } from './modules/workbench-history.js'
 import { updateConversationMatters, updateConversationAttention } from './modules/conversation-matters.js'
 import { mountNowHero } from "./modules/now-hero.js"
-import { mountModelSetting } from "./modules/model-setting.js"
-import { mountProviderModelSettings } from "./modules/provider-model-settings.js"
 import { connectionTitle, mountNowConnections } from "./modules/now-connections.js"
 import { nowStatusLine, renderHandBanner } from "./modules/now-home.js"
 import { initA2AAgentsTab, refresh as refreshA2AAgents, deactivateA2AAgentsTab } from "./modules/a2a-agents.js"
@@ -336,15 +334,13 @@ function reflectDeskConnection(hand = !!(doctorPoller.current && isInstalledHand
     syncNotebookMail()
   }
 }
-/** 当手时,设置里的大脑 / 模型只管家里派到这台的活,不是 CC 聊天用的 —— 写清楚,别让人当成在答话的那个。 @param {boolean} hand */
+/** 当手时,「谁来做」说的是家里;这台自己接活用哪个 AI 另放一格。 @param {boolean} hand */
 function reflectHandModelSettings(hand) {
-  const note = document.getElementById('settings-hand-model-note')
-  if (!note || note.hidden === !hand) return
-  note.hidden = !hand
-  document.getElementById('settings-ai')?.toggleAttribute('data-hand', hand)
-  const label = document.getElementById('settings-ai-label'), brain = document.getElementById('settings-brain-label')
-  if (label) label.textContent = hand ? '这台接活用的 AI' : 'AI'
-  if (brain) brain.textContent = hand ? '这台的默认大脑' : '默认大脑'
+  const here = document.getElementById('settings-ai-here')
+  if (!here || here.hidden === !hand) return
+  here.hidden = !hand
+  const label = document.getElementById('settings-ai-label')
+  if (label) label.textContent = hand ? '这台接活用的 AI' : '连接 AI'
 }
 function renderRail() {
   const line = nowStatusLine(lastDaemon, lastPresence, lastSituation, connectionIssues)
@@ -367,11 +363,7 @@ function renderRail() {
 // Two controls share the same connection panel and refresh cycle.
 const connectionDetails = document.querySelector('details.cc-home-details')
 const statusButton = document.getElementById('desk-cc-status')
-const globalModelHost = document.getElementById('model-setting')
-const ownerModelHost = document.getElementById('owner-model-setting')
-const providerModelsHost = document.getElementById('provider-model-settings')
 const isSettingsOpen = () => !!document.getElementById('settings-drawer')?.classList.contains('is-open')
-/** @type {string|undefined} */ let defaultModelProvider
 function refreshModelOverview() {
   if (doctorPoller.current && isInstalledHand(doctorPoller.current)) void doctorPoller.refresh()
   void nowConnections?.refresh()
@@ -379,28 +371,8 @@ function refreshModelOverview() {
 }
 const assignmentsFold = document.getElementById('settings-assignments')
 const sharedAssignments = assignmentsFold instanceof HTMLDetailsElement ? createSharedAssignments({ fold: assignmentsFold, call: invokeWorkbenchApi, changed: refreshModelOverview }) : null
-const modelSetting = globalModelHost && mountModelSetting({ host: globalModelHost, call: invokeWorkbenchApi, isOpen: isSettingsOpen,
-  onLoaded: data => {
-    defaultModelProvider = data.provider
-    providerModels?.update(data.providers ?? [])
-  },
-  onSaved: provider => {
-    providerModels?.refresh(provider)
-    refreshModelOverview()
-    void ownerModelSetting?.refresh(ownerModelProvider)
-  } })
-const ownerModelSetting = ownerModelHost && mountModelSetting({ host: ownerModelHost, call: invokeWorkbenchApi, owner: true, isOpen: isSettingsOpen,
-  onSaved: () => { refreshModelOverview() } })
-const providerModels = providerModelsHost instanceof HTMLDetailsElement ? mountProviderModelSettings({
-  host: providerModelsHost, call: invokeWorkbenchApi, isOpen: isSettingsOpen,
-  onSaved: provider => {
-    if (provider === defaultModelProvider) void modelSetting?.refresh()
-    refreshModelOverview()
-    void ownerModelSetting?.refresh(ownerModelProvider)
-  },
-}) : null
-/** @type {string|undefined} */ let ownerModelProvider
-/** @type {{provider:string,scope:'default'|'owner'}|undefined} */ let openingModel
+const hereFold = document.getElementById('settings-ai')
+const hereAssignments = hereFold instanceof HTMLDetailsElement ? createSharedAssignments({ fold: hereFold, call: invokeWorkbenchApi, changed: refreshModelOverview, here: true }) : null
 /** @type {HTMLElement|null} */ let connectionsOpener = null
 const nowConnectionsHost = document.getElementById('now-connections')
 const nowConnections = nowConnectionsHost ? mountNowConnections({
@@ -413,14 +385,10 @@ const nowConnections = nowConnectionsHost ? mountNowConnections({
   },
   openUrl: url => { if (!mock) void Promise.resolve(invoke('open_url', { url })).catch(err => showToast(`打不开：${formatInvokeError(err)}`)) },
   openPlace: openCapabilityPlace,
-  openModel: (provider, scope) => {
+  openModel: scope => {
     if (connectionDetails instanceof HTMLDetailsElement) connectionDetails.open = false
-    openingModel = { provider, scope }
-    openSettingsAt('model')
-  },
-  modelName: (provider, id) => {
-    const ownerName = ownerModelSetting?.modelName(provider, id)
-    return ownerName && ownerName !== id ? ownerName : modelSetting?.modelName(provider, id) ?? id
+    openSettingsAt(scope === 'here' ? 'provider' : 'assignments')
+    void (scope === 'here' ? hereAssignments?.open('default') : sharedAssignments?.open('chat'))
   },
 }) : null
 presencePoller.subscribe(p => { lastPresence = p; renderRail() })
@@ -1364,33 +1332,9 @@ function wireEvents() {
     openUrl: url => invoke('open_url', { url }),
     writeClipboard: text => navigator.clipboard.writeText(text),
   })
-  let settingsProvider = doctorPoller.current?.checks?.provider?.provider
-  doctorPoller.subscribe(report => {
-    const current = report.checks.provider?.provider
-    if (current === settingsProvider) return
-    settingsProvider = current
-    if (isSettingsOpen()) {
-      void modelSetting?.refresh()
-      void ownerModelSetting?.refresh(ownerModelProvider)
-    }
-  })
   wireSettingsDrawer({
     onOpen: () => {
-      const openDefault = openingModel?.scope === 'default'
-      ownerModelProvider = openingModel?.scope === 'owner' ? openingModel.provider : undefined
-      openingModel = undefined
       if (assignmentsFold instanceof HTMLDetailsElement && assignmentsFold.open) void sharedAssignments?.open()
-      const defaultRead = modelSetting?.refresh()
-      providerModels?.refresh()
-      const ownerRead = ownerModelSetting?.refresh(ownerModelProvider)
-      const target = openDefault ? globalModelHost : ownerModelProvider ? ownerModelHost : null
-      if (target) {
-        target.scrollIntoView({ block: 'nearest' })
-        target.focus()
-        void (openDefault ? defaultRead : ownerRead)?.then(ready => {
-          if (ready && document.activeElement === target) void (openDefault ? modelSetting : ownerModelSetting)?.open()
-        })
-      }
       void deps.healthVersion().then(v => {
         const el = document.getElementById('settings-version')
         const version = v?.expected ?? v?.running?.cli
@@ -1516,9 +1460,10 @@ function wireEvents() {
     showStep("wechat")
   })
 
-  document.getElementById("settings-brain")?.addEventListener("click", ev => {
-    ev.stopPropagation()
-    toggleProviderMenu(deps, doctorPoller.current)
+  document.getElementById("settings-connect-ai")?.addEventListener("click", () => renderNoBrain(deps, true))
+  // 家里那台的这一格只有「连接 AI」一件事:展开就是,不用再点一下。
+  hereFold?.addEventListener("toggle", () => {
+    if (hereFold instanceof HTMLDetailsElement && hereFold.open && document.getElementById('settings-ai-here')?.hidden && document.getElementById('brain-health')?.hidden) renderNoBrain(deps, true)
   })
 
   document.querySelectorAll("[data-action='open-wizard']").forEach(btn =>

@@ -45,18 +45,16 @@ export function openSettingsDrawer(zone) {
   if (onDrawerOpen) onDrawerOpen()
 }
 
-/** @type {Record<'model'|'provider'|'access'|'guard', SettingsZone>} */
-const TARGET_ZONE = { model: "cc", provider: "cc", access: "conn", guard: "pref" }
+/** @type {Record<'assignments'|'provider'|'access'|'guard', SettingsZone>} */
+const TARGET_ZONE = { assignments: "cc", provider: "cc", access: "conn", guard: "pref" }
 
 /**
- * 从别处带到设置里的某件事:停在它所在的区;要换模型 / 找不到 AI 时先把「AI」那一行展开(onOpen 里的聚焦要找得到里面的控件)。
- * @param {'model'|'provider'|'access'|'guard'} target
+ * 从别处带到设置里的某件事:停在它所在的区;换谁来做 / 找不到 AI 时先把那一行展开。
+ * @param {'assignments'|'provider'|'access'|'guard'} target
  */
 export function openSettingsAt(target) {
-  if (target === "model" || target === "provider") {
-    const ai = document.getElementById("settings-ai")
-    if (ai && "open" in ai) /** @type {HTMLDetailsElement} */ (ai).open = true
-  }
+  const fold = document.getElementById(target === "assignments" ? "settings-assignments" : target === "provider" ? "settings-ai" : "")
+  if (fold && "open" in fold) /** @type {HTMLDetailsElement} */ (fold).open = true
   openSettingsDrawer(TARGET_ZONE[target])
 }
 

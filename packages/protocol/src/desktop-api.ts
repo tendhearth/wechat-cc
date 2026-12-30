@@ -1760,7 +1760,13 @@ export const AssignmentRow = z.object({
   options: z.array(AssignmentWho),
 })
 export type AssignmentRowT = z.infer<typeof AssignmentRow>
-export const AssignmentsResponse = z.object({ ok: z.literal(true), rows: z.array(AssignmentRow) })
+/** 默认的那家 + 各家平时用的模型。可选:老后台不带。 */
+export const AssignmentBase = z.object({
+  now: AssignmentWho, next: AssignmentWho.optional(), options: z.array(AssignmentWho),
+  models: z.array(AssignmentWho.extend({ own: z.string().nullable(), canClear: z.boolean() })),
+})
+export type AssignmentBaseT = z.infer<typeof AssignmentBase>
+export const AssignmentsResponse = z.object({ ok: z.literal(true), rows: z.array(AssignmentRow), base: AssignmentBase.optional() })
 
 // ── POST /v1/model ──
 export const DaemonModelSetResponse = z.object({

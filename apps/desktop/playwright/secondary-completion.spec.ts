@@ -1,4 +1,5 @@
 import { test, expect, reveal } from './fixtures'
+import { REPORTS } from './reports'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 async function shot(page: import('@playwright/test').Page, name: string) {
@@ -9,7 +10,14 @@ async function shot(page: import('@playwright/test').Page, name: string) {
 const ready = () => ({ ok: true, state: 'ready', url: `https://relay.tendhearth.com/pset/#id=r${'a'.repeat(26)}&t=t${'0'.repeat(32)}&p=%2Fset`, expires_at: Date.now() + 600_000, check_code: 'USZ-YAY' })
 // Rust render_qr_svg dimensions; the dry shim's 77px placeholder hides overflow.
 const nativeQr = '<svg xmlns="http://www.w3.org/2000/svg" width="220" height="220" viewBox="0 0 220 220"><rect width="220" height="220" fill="white"/><path d="M20 20H80V80H20Z M140 20H200V80H140Z M20 140H80V200H20Z" fill="black"/></svg>'
-const serviceSwitch = '#settings-brain'
+// 别的使用者卡片上那颗「选择大脑」:主人自己的在「谁来做」里换。
+const serviceSwitch = '#accounts-body .card-menu'
+async function twoUsers(shim: { invoke: (cmd: string, args?: any) => Promise<unknown> }) {
+  await shim.invoke('demo.seed', { chat_id: 'secondary_completion' })
+  const report = structuredClone(REPORTS.allGreen), first = report.checks.accounts.items[0]!
+  report.checks.accounts.items.push({ ...first, id: `${first.id}-2`, userId: `${first.userId}-2` })
+  await shim.invoke('mock.doctor', { report: { ...report, checks: { ...report.checks, access: { ...report.checks.access, admins: [first.userId] } } } })
+}
 async function boot(page: import('@playwright/test').Page, shimUrl: string) {
   await page.goto(shimUrl)
   await page.waitForFunction(() => !!document.documentElement.dataset.mode && document.documentElement.dataset.mode !== 'loading')
@@ -58,7 +66,7 @@ test('real 220px phone QR scrolls at 900×280 with close/copy reachable and moda
 
 for (const viewport of [{ width: 1400, height: 850 }, { width: 900, height: 280 }]) {
   test(`AI service menu fits ${viewport.width}×${viewport.height} and keyboard reaches every option`, async ({ page, shimUrl, shim }) => {
-    await shim.invoke('demo.seed', { chat_id: 'secondary_completion' })
+    await twoUsers(shim)
     await page.setViewportSize({ ...viewport, height: Math.max(820, viewport.height) })
     await boot(page, shimUrl)
     await reveal(page, serviceSwitch)
@@ -83,7 +91,7 @@ for (const viewport of [{ width: 1400, height: 850 }, { width: 900, height: 280 
 }
 
 test('service menu survives the real background refresh and returns keyboard focus to its entry', async ({ page, shimUrl, shim }) => {
-  await shim.invoke('demo.seed', { chat_id: 'secondary_completion' })
+  await twoUsers(shim)
   await boot(page, shimUrl)
   await reveal(page, serviceSwitch)
   await page.locator(serviceSwitch).click()

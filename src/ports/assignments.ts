@@ -25,10 +25,23 @@ export interface AssignmentRow {
   options: AssignmentWho[]
 }
 
+/** 上面那些「自动」和「默认」靠的两样底:默认的那家,和各家平时用哪个模型。 */
+export interface AssignmentBase {
+  now: AssignmentWho
+  /** 换了默认、CC 还没重启。 */
+  next?: AssignmentWho
+  options: AssignmentWho[]
+  /** own = 主人给这家定的模型(null = 跟这家自己的默认);canClear = 能不能不定。 */
+  models: Array<AssignmentWho & { own: string | null; canClear: boolean }>
+}
+
 export type AssignmentSetError = 'unknown_provider' | 'no_owner_chat' | 'write_failed'
 
 export interface AssignmentsPort {
   view(): AssignmentRow[]
+  base(): AssignmentBase
+  /** 换默认的那家:写配置,CC 空下来自己重启一次才生效。 */
+  setDefault(provider: string): Promise<AssignmentSetError | null>
   /** provider null = 自动;model 只有聊天认(null = 用那家默认的)。 */
   set(job: AssignmentJobId, provider: string | null, model: string | null): Promise<AssignmentSetError | null>
 }

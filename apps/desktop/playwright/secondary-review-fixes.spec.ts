@@ -48,18 +48,18 @@ test('phone renew focus is rehomed during replacement without moving a still-val
 })
 
 async function menuFixture(page: Page, shimUrl: string) {
-  await page.route('**/review-menu.html', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body><button id="previous">Previous</button><button id="settings-brain" class="provider-switch">AI 服务</button><button id="next">Next</button><div id="provider-menu" hidden></div><button id="last">Last</button></body></html>' }))
+  await page.route('**/review-menu.html', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body><button id="previous">Previous</button><span class="sub-user-card" data-current-provider="claude" data-chat-id="c"><button id="card-menu">AI 服务</button></span><button id="next">Next</button><div id="provider-menu" hidden></div><button id="last">Last</button></body></html>' }))
   await page.goto(new URL('/review-menu.html', shimUrl).href)
   await page.evaluate(async () => {
-    const { toggleProviderMenu } = await import('/modules/dashboard.js')
-    document.getElementById('settings-brain')!.addEventListener('click', () => {
-      void toggleProviderMenu({ invokeApi: async () => ({ ok: true, registered: ['claude', 'codex'] }) }, { checks: { provider: { provider: 'claude' } } })
+    const { toggleUserProviderMenu } = await import('/modules/dashboard.js')
+    document.getElementById('card-menu')!.addEventListener('click', () => {
+      void toggleUserProviderMenu({ invokeApi: async () => ({ ok: true, registered: ['claude', 'codex'] }) }, document.getElementById('card-menu'))
     })
   })
 }
 for (const key of ['Tab', 'Shift+Tab']) test(`portalled service menu ${key} follows the opener's document order`, async ({ page, shimUrl }) => {
   await menuFixture(page, shimUrl)
-  await page.locator('#settings-brain').focus()
+  await page.locator('#card-menu').focus()
   await page.keyboard.press('Enter')
   await expect(page.locator('#provider-menu button').first()).toBeFocused()
   await page.keyboard.press(key)
@@ -68,12 +68,12 @@ for (const key of ['Tab', 'Shift+Tab']) test(`portalled service menu ${key} foll
 })
 test('keyboard selecting the active service restores entry focus', async ({ page, shimUrl }) => {
   await menuFixture(page, shimUrl)
-  await page.locator('#settings-brain').focus()
+  await page.locator('#card-menu').focus()
   await page.keyboard.press('Enter')
   await expect(page.locator('#provider-menu [data-provider="claude"]')).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.locator('#provider-menu')).toBeHidden()
-  await expect(page.locator('#settings-brain')).toBeFocused()
+  await expect(page.locator('#card-menu')).toBeFocused()
 })
 
 test('plugin static copy is concise Chinese while English record data is preserved', async ({ page, shimUrl, shim }) => {

@@ -818,6 +818,9 @@ export function withActiveModel(config: AgentConfig, model: string | undefined):
   return withModelForProvider(config, config.provider, model)
 }
 
+/** These providers omit the model on the next spawn when their CC pin is removed. */
+export const canFollowCliDefault = (provider: string) => provider === 'claude' || provider === 'codex'
+
 export function modelForProvider(config: AgentConfig, providerId: string): string | undefined {
   if (!isKnownProviderId(providerId)) return undefined
   const pin = config[EXECUTOR_FACTS[providerId].modelField]

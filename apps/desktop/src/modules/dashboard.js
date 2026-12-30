@@ -44,8 +44,6 @@ function renderHeroHeadline(element, headline) {
   if (element) element.textContent = headline
 }
 
-/** 顶上那颗「现在用的 AI 服务」:名字由 daemon 定(设置里的写法);没连 ⇒「未连接」。 @param {string|null|undefined} id */
-const providerChip = id => id ? executorSettingsLabel(id) : "未连接"
 
 /** @param {DoctorReport} report */
 export function renderDashboard(report) {
@@ -87,8 +85,6 @@ export function renderDashboard(report) {
   const tbody = /** @type {HTMLElement} */ (document.getElementById("accounts-body"))
   const current = document.getElementById("accounts-current")
   const subhead = document.getElementById("accounts-subhead")
-  const brain = /** @type {HTMLButtonElement | null} */ (document.getElementById("settings-brain"))
-  const brainValue = document.getElementById("settings-brain-value")
 
   // Skip re-render if user has an inline confirm open (poll race — the 5s
   // tick would clobber the half-filled "确定删除?" UI otherwise).
@@ -97,10 +93,6 @@ export function renderDashboard(report) {
   // row if no admin is in the bound accounts (e.g. access.json admins[] is
   // empty, or admin hasn't re-bound after a fresh install).
   const currentRow = rows.find((/** @type {any} */ r) => r.isAdmin) || rows[0]
-  if (!hasOpenConfirm && !_providerMenuOpen) {
-    if (brain) brain.disabled = !currentRow
-    if (brainValue) brainValue.textContent = providerChip(report.checks.provider.provider)
-  }
   if (!hasOpenConfirm && !_providerMenuOpen && current) {
     if (!currentRow) {
       current.innerHTML = '<span class="user-name">还没有使用者</span>'
@@ -660,80 +652,6 @@ function openProviderMenu(menu, anchor) {
     focus(actions[next])
   }
   document.addEventListener('keydown', _providerMenuKeyHandler, true)
-}
-
-// Toggle the provider-switch dropdown.
-// deps: the standard deps bag ({ invoke, doctorPoller, ... })
-// report: the current doctor report (used to read the active provider)
-/** @param {DashboardDeps} deps @param {DoctorReport} report */
-export async function toggleProviderMenu(deps, report) {
-  if (_providerMenuOpen) {
-    closeProviderMenu()
-    return
-  }
-
-  const menu = document.getElementById("provider-menu")
-  if (!menu) return
-
-  const anchor = document.getElementById("settings-brain")
-  if (!anchor) return
-
-  const currentProvider = report?.checks?.provider?.provider || "codex"
-
-  await refreshServiceChoices(deps)
-  menu.innerHTML = serviceChoicesMarkup(currentProvider)
-  menu.querySelector?.('[data-action="connect-ai"]')?.addEventListener('click', () => {
-    closeProviderMenu()
-    openSettingsAt('provider')
-    renderNoBrain(deps, true)
-    document.getElementById("brain-health")?.scrollIntoView?.({ block: "nearest" })
-  })
-
-  // Position: fixed, anchored below the .provider-switch button.
-  // Using getBoundingClientRect so it works regardless of scroll position.
-  openProviderMenu(menu, /** @type {HTMLElement} */ (anchor))
-
-  // Wire button clicks inside the menu
-  ;/** @type {NodeListOf<HTMLButtonElement>} */ (menu.querySelectorAll("button[data-provider]")).forEach(btn => {
-    btn.addEventListener("click", async (ev) => {
-      ev.stopPropagation()
-      if (_providerSwitchInflight) return
-      const name = btn.dataset.provider
-      if (!name) return
-      if (name === currentProvider) {
-        closeProviderMenu(true)
-        return
-      }
-      // Disable further clicks while switching
-      _providerSwitchInflight = true
-      menu.querySelectorAll("button").forEach(b => { b.disabled = true })
-      try {
-        // provider set doesn't emit JSON — use wechat_cli_text (same as
-        // the wizard's commitProvider path in main.js).
-        await deps.invoke("wechat_cli_text", { args: ["provider", "set", name] })
-      } catch {
-        setPending(`切换 AI 服务失败`)
-        setTimeout(() => setPending(""), 3000)
-        _providerSwitchInflight = false
-        closeProviderMenu()
-        return
-      }
-      closeProviderMenu()
-      await runRestartSequence(deps)
-      setPending(`已切换到 ${executorSettingsLabel(name)}`)
-      setTimeout(() => setPending(""), 2500)
-      _providerSwitchInflight = false
-    })
-  })
-
-  // Outside-click: close menu when clicking anywhere outside it
-  _providerMenuOutsideHandler = (ev) => {
-    if (!menu.contains(/** @type {Node | null} */ (ev.target)) && !(anchor.contains && anchor.contains(/** @type {Node | null} */ (ev.target)))) {
-      closeProviderMenu()
-    }
-  }
-  document.addEventListener("click", _providerMenuOutsideHandler, true)
-
 }
 
 /** @param {DashboardDeps} deps @param {any} anchor  测试里是假的元素 @param {DoctorReport} [_report] */

@@ -47,6 +47,15 @@ describe('makeSelfRestartCheck', () => {
       await check(); await check()
       expect(restarts).toHaveLength(1)
     }
+    // 当手的电脑从不连微信:设置照样生效;换代码的老规矩不变。连过又断了的先等
+    const hand = setup({ settingsChanged: () => true, lastPollSuccessAgoMs: () => null })
+    await hand.check()
+    expect(hand.restarts).toHaveLength(1)
+    for (const over of [{ settingsChanged: () => true, lastPollSuccessAgoMs: () => 600_000 }, { lastPollSuccessAgoMs: () => null }]) {
+      const waits = setup(over)
+      await waits.check()
+      expect(waits.restarts).toEqual([])
+    }
     const busy = setup({ settingsChanged: () => true, busy: () => true })
     await busy.check()
     expect(busy.restarts).toEqual([])

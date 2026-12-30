@@ -1,3 +1,4 @@
+import type { AssignmentsPort } from '../../ports/assignments'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -15,6 +16,8 @@ import { createHandProxy } from './hand-proxy'
 import { openTestDb } from '../../lib/db'
 
 const OWNER = 'owner_chat@im.wechat'
+
+const whose = (id: string): AssignmentsPort => ({ view: () => [], base: () => ({ now: { id, name: id, model: null }, options: [], models: [] }), set: async () => null, setDefault: async () => null })
 
 describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
   const dirs: string[] = []
@@ -106,6 +109,7 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
       } as never,
     }, { responseContracts: false })
 
+    homeApi.provide({ assignments: whose('home') })
     homeApi.mount('terminal', {
       'GET /v1/cli/activity': async () => ({ status: 409, body: { ok: false, error: 'cli_session_remote' } }),
       'GET /v1/cli/helpers': async (q) => ({ status: 200, body: { ok: true, helpers: [{ id: `home:${q.get('session_id')}` }] } }),
@@ -228,6 +232,7 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
       handProxy,
     }, { responseContracts: false })
 
+    localApi.provide({ assignments: whose('here') })
     localApi.mount('terminal', {
       'POST /v1/cli/session-say': async (_q, body) => ({ status: 200, body: { ok: true, accepted: true, here: (body as { session_id: string }).session_id } }),
       'GET /v1/cli/activity': async (q) => q.get('session_id') === 's-local-only'
@@ -362,6 +367,13 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     const said = await apiFetch(port, opToken, 'POST', '/v1/cli/session-say', { session_id: 's-reopened', text: '接着做' })
     expect({ status: said.status, body: await said.json() }).toEqual({ status: 200, body: { ok: true, accepted: true, here: 's-reopened' } })
     expect(await get('/v1/cli/return?session_id=s-local-only')).toEqual({ status: 200, body: { ok: true, writing: true, decided: [] } })
+  })
+
+  it('谁来做:问的是家里;带 here=1 问这台自己,家里没连上也答得出', async () => {
+    const { port, opToken } = await setupTwoDaemons()
+    const now = async (path: string) => (await (await apiFetch(port, opToken, 'GET', path)).json()).base.now.id
+    expect(await now('/v1/assignments')).toBe('home')
+    expect(await now('/v1/assignments?here=1')).toBe('here')
   })
 
   it('帮手拒访(not_own)触发回调；实时撤销踢掉流；断线回退本地且不串 home ETag；旧主脑 unsupported；单机无影响', async () => {

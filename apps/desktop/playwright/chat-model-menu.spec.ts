@@ -32,6 +32,9 @@ test('这台当手:菜单写的、换的都是家里那条对话;两种画面都
       ? route.fulfill({ status: 503, json: { error: 'model_catalog_unavailable' } })
       : route.fulfill({ json: { catalog: { source: 'native', defaultModel: 'Qwen3.8', models: ['DeepSeek-V4', 'KIMI', 'Qwen3.8'].map(id => ({ id, displayName: id, reasoningEfforts: [], ...(id === 'KIMI' ? { description: '别名 k' } : {}) })) } } })
   })
+  const claude = { id: 'claude', name: 'Claude', model: 'claude-opus-5-5' }
+  await page.route('**/v1/assignments?here=1', route => route.fulfill({ json: { ok: true, base: { now: claude, options: [claude], models: [{ ...claude, own: null, canClear: true }] },
+    rows: [{ id: 'chat', auto: true, now: claude, ownModel: null, why: 'default', automatic: claude, options: [claude] }] } }))
   try {
     await page.goto(shimUrl)
     await expect(page.locator('html')).toHaveAttribute('data-mode', 'dashboard')
@@ -77,7 +80,13 @@ test('这台当手:菜单写的、换的都是家里那条对话;两种画面都
     await clickRevealed(page, '#settings-open')
     await expect(page.locator('#settings-ai-label')).toHaveText('这台接活用的 AI')
     await page.locator('#settings-ai > summary').click()
-    await expect(page.locator('#settings-hand-model-note')).toContainText('和 CC 聊天由家里那台来答')
+    await expect(page.locator('#settings-ai-here')).toContainText('和 CC 聊天由家里那台来答')
+    // 问的是这台自己(here=1),只有默认的那家和各家用的模型,没有家里那几件活
+    const here = page.locator('#assignments-here')
+    await expect(here.getByTestId('assignment-default')).toContainText('Claude · claude-opus-5-5')
+    await expect(here.getByTestId('assignment-chat')).toHaveCount(0)
+    await here.getByTestId('assignment-default-open').click()
+    await expect(here.getByTestId('assignment-default')).toContainText('家里派到这台、没点名的活交给它')
     if (SHOTS) await page.screenshot({ path: join(SHOTS, 'chat-model-hand-settings.png') })
     await page.locator('#settings-close').click()
 

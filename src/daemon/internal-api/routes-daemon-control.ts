@@ -6,13 +6,11 @@
  * route-tiers.ts.
  */
 import { type InternalApiDeps, type RouteTable } from './types'
-import { loadAgentConfig, saveAgentConfig, modelForProvider, withModelForProvider } from '../../lib/agent-config'
+import { canFollowCliDefault, loadAgentConfig, saveAgentConfig, modelForProvider, withModelForProvider } from '../../lib/agent-config'
 import { isKnownProviderId, PROVIDER_IDS } from '../../lib/provider-ids'
 import { CLI_SPECS, isCliId } from '../../domain/cli-upgrade/specs'
 
 const KNOWN_PROVIDERS: ReadonlySet<string> = new Set(PROVIDER_IDS)
-/** These providers omit the model on the next spawn when their CC pin is removed. */
-const canFollowCliDefault = (provider: string) => provider === 'claude' || provider === 'codex'
 
 /** POST /v1/selftest/converse's providerId — deliberately looser than
  *  KNOWN_PROVIDERS above (that list is /v1/model's closed provider-ids

@@ -75,30 +75,7 @@
 #account-setting p { margin: 0; overflow-wrap: anywhere; }
 #account-setting .setting-feedback:empty { display: none; }
 
-.settings-drawer .model-setting { grid-template-columns: minmax(0, 1fr) minmax(0, 64%); }
-#provider-model-settings { padding-top: var(--th-space-xs); }
-.model-manual, .model-feedback { grid-column: 1 / -1; }
-.model-feedback { display: flex; align-items: center; justify-content: flex-end; gap: var(--th-space-xs); }
-.model-feedback:not(:has([role="status"]:not(:empty), button:not([hidden]))) { display: none; }
-.model-feedback [role="status"] { font-size: var(--th-size-small); color: var(--th-ink-soft); text-align: right; }
-.model-manual:not([hidden]) { display: flex; justify-content: flex-end; gap: 8px; }
-.model-manual input { min-width: 0; padding: 5px 8px; }
-.model-manual button { flex: none; }
-.model-picker { position: relative; min-width: 0; }
-.model-picker .provider-switch { max-width: 100%; }
-.model-setting .provider-chip { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.model-setting .provider-chevron { display: block; flex: none; }
-.model-picker .model-menu {
-  position: absolute; top: 100%; right: 0; box-sizing: border-box;
-  width: min(250px, calc(100vw - 32px)); max-height: 42vh; overflow-y: auto;
-}
-.model-picker .model-menu button { min-height: 40px; flex-wrap: wrap; overflow-wrap: anywhere; }
-.model-picker .model-menu button small { width: 100%; margin-left: 18px; }
-.model-setting-detail { grid-column: 1 / -1; margin: 0; text-align: right; font-size: var(--th-size-small); color: var(--th-ink-soft); }
-.model-setting-detail:empty { display: none; }
-/* 当手时这台的「对话模型」不是 CC 在答的那个,聊天框里才是。 */
-#settings-ai[data-hand] #owner-model-setting { display: none; }
-#settings-hand-model-note { padding: var(--th-space-xs) 0; text-align: left; }
+.settings-ai-note { margin: 0; padding: var(--th-space-xs) 0; font-size: var(--th-size-small); color: var(--th-ink-soft); }
 
 /* 2026-12-21 设置重排:居中面板,左栏四个区,一行一个图标 + 短名;说明只在悬停和读屏里。 */
 #settings-drawer.settings-drawer {
