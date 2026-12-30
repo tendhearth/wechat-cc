@@ -924,6 +924,7 @@ const zh: Record<keyof typeof en, string> = {
   'chat.file': '文件：{name}',
   'chat.fileOnComputer': '在电脑上',
   'chat.me': '我',
+  'chat.notice': '通知',
   // 按住说话(2026-10-18)
   'talk.button': '按住说话',
   'talk.release': '松开 {t}',

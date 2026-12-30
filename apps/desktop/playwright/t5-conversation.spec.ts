@@ -28,8 +28,7 @@ test('one conversation and memory topics preserve drafts when a wide place opens
  await expect(page.locator('#converse-scroll')).toContainText('那台机器后来怎么样了？')
  await expect(page.locator('#topbar-cc .topbar-figure')).toHaveCSS('width','46px')
  await expect(page.locator('.converse-avatar')).toHaveCount(0)
- await expect(page.locator('.converse-msg-cc').first()).toHaveAttribute('role','group')
- await expect(page.locator('.converse-msg-cc').first()).toHaveAttribute('aria-label','CC')
+ await expect(page.locator('#converse-scroll').getByRole('group',{name:'CC'}).first()).toContainText('正在核对备份。')
  await expect(page.locator('.converse-compose')).toHaveCSS('border-bottom-width','0px')
  await expect(page.locator('.converse-compose')).toHaveCSS('border-radius','20px')
  await expect(page.locator('.converse-compose')).not.toHaveCSS('box-shadow','none')
@@ -343,17 +342,16 @@ test('reply attribution keeps one named shared avatar per reply at expanded and 
   await page.route('**/v1/matter/owner-chat/window**',r=>r.fulfill({json:{messages,earlier:null,later:null,anchor:null}}))
   await page.route('**/v1/matter/owner-chat/model',r=>r.fulfill({json:{ok:true,provider:currentProvider,model:null,providers:[{id:'claude',name:'Claude'},{id:'codex',name:'Codex'},{id:'openai',name:'我的网关'}]}}))
   await page.route('**/v1/workbench/task?*',r=>r.fulfill({json:{task,events:messages.map((m,i)=>({...m,id:i+1,taskId:task.id})),artifacts:[],permissions:[],questions:[]}}))
-  const row=(text:string)=>page.locator('#converse-scroll .converse-msg').filter({hasText:text})
+  const row=(text:string)=>page.locator('#converse-scroll [data-message]').filter({hasText:text})
   const checkSources=async()=>{
     for(const [text,id,name] of [['Claude 直接答','claude','Claude'],['Codex 接着答','codex','Codex'],['网关直接答','service','我的网关']]){
-      const reply=row(text!),avatar=reply.locator('.th-agents[role="img"]')
-      await expect(reply.locator('.th-agent')).toHaveCount(1)
-      await expect(avatar).toHaveAttribute('aria-label',name!);await expect(avatar).toHaveAttribute('title',name!)
-      await expect(avatar.locator('.th-agent')).toHaveAttribute('data-agent',id!)
+      const reply=row(text!),avatar=reply.getByTestId(/^reply-speaker-/)
+      await expect(avatar).toHaveCount(1)
+      await expect(avatar).toHaveAttribute('data-testid',`reply-speaker-${id==='service'?'openai':id}`)
+      await expect(avatar).toHaveAttribute('aria-label',name!)
       await expect(reply).toHaveAttribute('aria-label',name!)
     }
-    await expect(row('网关直接答').locator('.th-agent svg')).toHaveCount(0)
-    for(const text of ['CC 自己组织的回复','这一轮的通知','没有来源的旧消息'])await expect(row(text).locator('.th-agent')).toHaveCount(0)
+    for(const text of ['CC 自己组织的回复','这一轮的通知','没有来源的旧消息'])await expect(row(text).getByTestId(/^reply-speaker-/)).toHaveCount(0)
     await expect(row('CC 自己组织的回复')).toHaveAttribute('aria-label','CC')
   }
   for(const width of [1280,760]){
@@ -361,23 +359,13 @@ test('reply attribution keeps one named shared avatar per reply at expanded and 
     await checkSources()
     const notice = row('这一轮的通知')
     await expect(notice).toHaveAttribute('aria-label', '通知')
-    if (width === 1280) {
-      await expect(notice.locator('.converse-bubble')).toHaveCSS('font-size', '12px')
-      await expect(notice.locator('.converse-bubble')).toHaveCSS('text-align', 'center')
-      await expect(notice.locator('.voice-replay-btn')).toBeHidden()
-      const reply = row('Claude 直接答')
-      const mark = reply.locator('.th-agent')
-      const body = reply.locator('.converse-bubble')
-      await expect(mark).toHaveCSS('width', '14px')
-      await expect(mark).toHaveCSS('height', '14px')
-      const [avatarBox, bodyBox] = await Promise.all([mark.boundingBox(), body.boundingBox()])
-      expect(avatarBox!.x + avatarBox!.width).toBeLessThan(bodyBox!.x)
-      expect(avatarBox!.y - bodyBox!.y).toBeGreaterThanOrEqual(0)
-      expect(avatarBox!.y + avatarBox!.height - bodyBox!.y).toBeLessThan(26.25)
-    }
+    // 通知写明是通知,不像 CC 在说话,也不给朗读
+    await expect(notice.getByText('通知', { exact: true })).toBeVisible()
+    await expect(notice.getByTestId('thread-speak')).toHaveCount(0)
+    await expect(notice.getByText('这一轮的通知')).not.toHaveCSS('font-family', /THPenHand/)
     expect(await page.locator('#converse-scroll').evaluate(root=>{
       const bounds=root.getBoundingClientRect()
-      return [...root.querySelectorAll('.converse-msg')].every(row=>{const box=row.getBoundingClientRect();return box.left>=bounds.left-1&&box.right<=bounds.right+1&&row.scrollWidth<=row.clientWidth+1})
+      return [...root.querySelector('#converse-thread')!.shadowRoot!.querySelectorAll('[data-message]')].every(row=>{const box=row.getBoundingClientRect();return box.left>=bounds.left-1&&box.right<=bounds.right+1&&row.scrollWidth<=row.clientWidth+1})
     })).toBe(true)
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
     await page.screenshot({path:join(info.outputDir,`reply-avatars-${width}.png`)})

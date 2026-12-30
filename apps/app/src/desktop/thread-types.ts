@@ -25,6 +25,8 @@ export type ThreadActions = {
   playVoice(id: number, index: number): void
   reveal(ref: string): void
   speak(id: number, part?: number): void
+  /** 复制原文(Markdown 照旧);没复制成 ⇒ false。 */
+  copy(id: number, part?: number): Promise<boolean>
 }
 
 /** mountThread 要桌面给的全部。 */

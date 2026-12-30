@@ -45,7 +45,11 @@ describe.skipIf(process.platform === 'win32')('打好的记忆页', () => {
   it('读出来、点开、让它忘掉、列到收回的话里', async () => {
     const src = source(), ui = await mount(src)
     expect(ui.byId('memory-facts').textContent).toContain('周末不安排会议')
+    // 手机写的 accessibilityState 在桌面要变成 aria-*,不然读屏听不到
+    expect(ui.byId('memory-tab-facts').getAttribute('aria-selected')).toBe('true')
+    expect(ui.byId('memory-item-aa01').getAttribute('aria-expanded')).toBe('false')
     await ui.click('memory-item-aa01')
+    expect(ui.byId('memory-item-aa01').getAttribute('aria-expanded')).toBe('true')
     expect(ui.byId('memory-fix').textContent).toContain('改一改')
     expect(ui.byId('memory-source').textContent).toBe('从 备忘录 导入')
     await ui.click('memory-forget')
@@ -131,6 +135,7 @@ describe('打好的对话画面', () => {
     const el = document.createElement('div')
     document.body.append(el)
     const on = Object.fromEntries(['openPlace', 'openImage', 'openLocalFile', 'openAttachment', 'playVoice', 'reveal', 'speak', 'openLink', 'failed'].map(name => [name, vi.fn()]))
+    on.copy = vi.fn(async () => true)
     const ui = mountThread(el, on)
     page = ui
     return { el, on, ui, byId: id => el.shadowRoot.querySelector(`[data-testid="${id}"]`) }
@@ -140,20 +145,36 @@ describe('打好的对话画面', () => {
     ui.update(threadRows(messages))
     const [mine, reply] = ui.rows()
     expect(mine.textContent).toContain('明天有空吗')
-    expect(mine.textContent).toContain('我') // 系统是英文也一样:桌面只有中文
+    // 是谁说的不写出来,读屏听得到;系统是英文也一样:桌面只有中文
+    expect(ui.rows().map(row => row.querySelector('[data-message]').getAttribute('aria-label'))).toEqual(['我', 'CC'])
+    expect(mine.textContent).not.toContain('我')
     expect(reply.querySelector('[data-testid="chat-bubble-cc"]').textContent).toContain('都空着')
     ui.update(threadRows([...messages, { id: 3, role: 'cc', text: '…', pending: true }]))
     expect(ui.rows()).toHaveLength(3)
     expect(ui.rows()[1]).toBe(reply)
   })
-  it('点语音、打开、访达、朗读 ⇒ 交给桌面', () => {
+  it('点语音、打开、访达、朗读、复制 ⇒ 交给桌面;复制好了在原处说一声', async () => {
     const { ui, on, byId } = thread()
     ui.update(threadRows(messages))
-    for (const id of ['thread-voice', 'thread-open', 'thread-reveal', 'thread-speak']) byId(id).click()
+    for (const id of ['thread-voice', 'thread-open', 'thread-reveal', 'thread-speak', 'thread-copy']) byId(id).click()
     expect(on.playVoice).toHaveBeenCalledWith(2, 0)
     expect(on.openAttachment).toHaveBeenCalledWith(2, 1)
     expect(on.reveal).toHaveBeenCalledWith('r1')
     expect(on.speak).toHaveBeenCalledWith(2, undefined)
+    expect(on.copy).toHaveBeenCalledWith(1, undefined)
+    await vi.waitFor(() => expect(byId('thread-copy').textContent).toBe('已复制'))
+  })
+  // 桌面是先装好、画的时候才放进文档的:那时 <style> 没有 sheet,2026-12-30 差点让时间和朗读一直显着。
+  it('还没进文档就装上,平时不显时间和朗读的那几条样式也在;过程展开没展开读屏听得到', () => {
+    const el = document.createElement('div')
+    const ui = page = mountThread(el, {})
+    expect([...el.shadowRoot.adoptedStyleSheets[0].cssRules].map(rule => rule.cssText).join(' ')).toMatch(/data-message-foot.*opacity: ?0/)
+    document.body.append(el)
+    ui.update(threadRows(messages))
+    const steps = el.shadowRoot.querySelector('[data-testid="chat-process-toggle"]')
+    expect(steps.getAttribute('aria-expanded')).toBe('false')
+    steps.click()
+    return vi.waitFor(() => expect(steps.getAttribute('aria-expanded')).toBe('true'))
   })
   it('画崩了 ⇒ 告诉桌面', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})

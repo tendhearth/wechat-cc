@@ -94,6 +94,8 @@ const wechatGets = async (part: string) => {
   const msgs = await d.waitForOutbound(m => texts(m).some(t => t.includes(part)), 30_000)
   return texts(msgs).find(t => t.includes(part))!
 }
+/** 桌面对话里的每一条。画面在共用那一层(shadow root)里,外面那格的 innerText 读不到,要直接找到消息。 */
+const CHAT = '#converse-thread [data-message]'
 /** 桌面上看得见这几个字(等它出现)。 */
 const desktopShows = (selector: string, part: string, timeout = 30_000) =>
   expect.poll(() => desk.page.locator(selector).allInnerTexts().then(all => all.join('\n')), { timeout, interval: 250 }).toContain(part)
@@ -132,17 +134,17 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
   it('微信里说一句 ⇒ 微信收到回复,桌面上看得到这一来一回', async () => {
     d.sendText(d.owner, '微信说的第一句')
     await wechatGets('微信这句我收到了。')
-    await desktopShows('#converse-root', '微信说的第一句')
-    await desktopShows('#converse-root', '微信这句我收到了。')
+    await desktopShows(CHAT, '微信说的第一句')
+    await desktopShows(CHAT, '微信这句我收到了。')
   }, 90_000)
 
   it('桌面上说一句 ⇒ 桌面上有回复,重新打开还在', async () => {
     await desk.page.locator('#converse-input').fill('桌面说的第一句')
     await desk.page.locator('#converse-send').click()
-    await desktopShows('#converse-root .converse-msg-cc', '桌面这句我收到了。')
+    await desktopShows(CHAT, '桌面这句我收到了。')
     await desk.reload()
-    await desktopShows('#converse-root', '桌面说的第一句')
-    await desktopShows('#converse-root', '桌面这句我收到了。')
+    await desktopShows(CHAT, '桌面说的第一句')
+    await desktopShows(CHAT, '桌面这句我收到了。')
   }, 90_000)
 
   it('桌面出码 ⇒ 手机连上 ⇒ 桌面说已连上;手机看得到之前的对话,手机说的桌面也看得到', async () => {
@@ -173,8 +175,8 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
     const said = await phone.request({ method: 'POST', path: '/v1/matter/owner-chat/say', body: JSON.stringify({ requestId: crypto.randomUUID(), text: '手机说的第一句' }) })
     expect(said.status).toBe(200)
     await expect.poll(phoneReads, { timeout: 30_000, interval: 250 }).toContain('手机这句我收到了。')
-    await desktopShows('#converse-root', '手机说的第一句')
-    await desktopShows('#converse-root', '手机这句我收到了。')
+    await desktopShows(CHAT, '手机说的第一句')
+    await desktopShows(CHAT, '手机这句我收到了。')
   }, 120_000)
 
   it('微信里派活 ⇒ 执行者做完,文件真的写了,桌面和手机都看得到结果', async () => {
@@ -187,7 +189,7 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
     await expect.poll(detail, { timeout: 30_000, interval: 250 }).toContain('写好了 NOTE.md。')
     delete codexScript.codexUserAgent
     expect(readFileSync(join(project, 'NOTE.md'), 'utf8')).toBe('第一行\n第二行\n')
-    await desktopShows('body', '写好了 NOTE.md。')
+    await desktopShows(CHAT, '写好了 NOTE.md。')
     // 桌面显示的进展、手机箭头和微信「好，继续」都要落到刚才那一件。
     const topic = async () => (await phone!.request({ method: 'GET', path: '/v1/places' }))
       .json<PlacesResponseT>().places.find(p => p.progress?.target.id === id)
@@ -326,7 +328,7 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
     await d.stop({ keepState: true })
     d = await boot(stateDir)
     desk = await openDesktop(stateDir)
-    await desktopShows('#converse-root', '手机这句我收到了。')
+    await desktopShows(CHAT, '手机这句我收到了。')
     await nav('memory')
     await desk.page.locator('[data-testid^="memory-item-"]', { hasText: KEEP }).waitFor()
     expect(await desk.page.locator('[data-testid^="memory-item-"]', { hasText: FORGET }).count()).toBe(0)

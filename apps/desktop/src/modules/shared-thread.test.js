@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createSharedThread, threadRows } from './shared-thread.js'
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
@@ -35,33 +35,29 @@ function setup(over = {}) {
   return { ...deps, ui, thread }
 }
 
-describe('换画面', () => {
-  beforeEach(() => localStorage.clear())
-  it('缺省是原来的,那个包不加载;点了换新的并记住,再点换回来也记住', async () => {
-    const s = setup(); await flush()
-    expect(s.load).not.toHaveBeenCalled(); expect(s.thread.surface()).toBeNull()
-    s.button.click(); await flush()
-    expect(s.thread.surface()).not.toBeNull(); expect(s.repaint).toHaveBeenCalledTimes(1)
-    const again = setup(); await flush()
-    expect(again.thread.surface()).not.toBeNull()
-    again.button.click()
-    expect(again.thread.surface()).toBeNull()
-    const last = setup(); await flush()
-    expect(last.load).not.toHaveBeenCalled()
+describe('打开和备用', () => {
+  it('一开始就加载;没加载好之前先不画,免得先闪一下备用的画法', async () => {
+    const s = setup()
+    expect(s.thread.loading()).toBe(true); expect(s.thread.surface()).toBeNull(); expect(s.repaint).not.toHaveBeenCalled()
+    await flush()
+    expect(s.thread.loading()).toBe(false); expect(s.thread.surface()).not.toBeNull()
+    expect(s.repaint).toHaveBeenCalledTimes(1); expect(s.button.hidden).toBe(true)
   })
-  it('打不开、画崩了 ⇒ 回原来的并重画,选的不改', async () => {
+  it('打不开、画崩了 ⇒ 用备用的画法并重画;再试一次能换回来', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    localStorage.setItem('cc.chatView', 'new')
-    const s = setup({ load: vi.fn(async () => { throw new Error('boom') }) }); await flush()
-    expect(s.thread.surface()).toBeNull(); expect(s.repaint).toHaveBeenCalled(); expect(s.button.textContent).toContain('再试一次')
-    const t = setup(); await flush()
-    t.ui.source.failed(new Error('render')); await flush()
-    expect(t.thread.surface()).toBeNull(); expect(t.ui.unmount).toHaveBeenCalled(); expect(t.repaint).toHaveBeenCalledTimes(2)
-    expect(localStorage.getItem('cc.chatView')).toBe('new')
+    let broken = true
+    const ui = { update: vi.fn(), rows: () => [], selecting: () => false, unmount: vi.fn() }
+    let source
+    const s = setup({ load: vi.fn(async () => { if (broken) throw new Error('boom'); return { mountThread: (_el, given) => { source = given; return ui } } }) }); await flush()
+    expect(s.thread.surface()).toBeNull(); expect(s.thread.loading()).toBe(false); expect(s.repaint).toHaveBeenCalledTimes(1)
+    expect(s.button.hidden).toBe(false); expect(s.button.textContent).toContain('再试一次')
+    broken = false; s.button.click(); await flush()
+    expect(s.thread.surface()).not.toBeNull(); expect(s.button.hidden).toBe(true); expect(s.repaint).toHaveBeenCalledTimes(2)
+    source.failed(new Error('render')); await flush()
+    expect(s.thread.surface()).toBeNull(); expect(ui.unmount).toHaveBeenCalled(); expect(s.button.hidden).toBe(false); expect(s.repaint).toHaveBeenCalledTimes(3)
     error.mockRestore()
   })
   it('交办的事留在外面那层、没变就是同一个节点:别处按 data-matter-id 改它的状态', async () => {
-    localStorage.setItem('cc.chatView', 'new')
     const s = setup(); await flush()
     const surface = s.thread.surface(), matter = { id: 5, role: 'cc', text: '整理照片', matterId: 'm1' }
     document.body.append(surface.host)

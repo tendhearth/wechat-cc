@@ -1,13 +1,15 @@
 // @vitest-environment happy-dom
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 
+// 这份测的是备用画法(converse.js 的 messageHtml):对话画面打不开时才用它。
 const settle=async()=>{for(let i=0;i<60;i++)await Promise.resolve()}
 beforeEach(()=>{
-  vi.resetModules();vi.useFakeTimers();localStorage.clear()
+  vi.resetModules();vi.useFakeTimers();localStorage.clear();vi.spyOn(console,'error').mockImplementation(()=>{})
+  vi.spyOn(Element.prototype,'attachShadow').mockImplementation(()=>{throw Error('打不开')})
   document.body.innerHTML='<div id="converse-root"></div>'
   vi.stubGlobal('requestAnimationFrame',(fn:FrameRequestCallback)=>{fn(0);return 1})
 })
-afterEach(()=>{window.dispatchEvent(new Event('pagehide'));vi.clearAllTimers();vi.useRealTimers();vi.unstubAllGlobals();document.body.innerHTML=''})
+afterEach(()=>{window.dispatchEvent(new Event('pagehide'));vi.clearAllTimers();vi.useRealTimers();vi.unstubAllGlobals();vi.restoreAllMocks();document.body.innerHTML=''})
 const stored=(id:string,text:string,meta:Record<string,unknown>={})=>({messageId:id,kind:'text',text,createdAt:1,source:'desktop',...meta})
 const row=(text:string)=>[...document.querySelectorAll('.converse-msg')].find(n=>n.textContent?.includes(text))!
 // Frontend boundary mocks; native passthrough is separately covered by Rust unit tests.
@@ -23,7 +25,7 @@ async function mount(options:{messages?:any[],results?:any[],events?:any[],names
     throw Error(path)
   })
   const invoke=vi.fn(async()=>({reply:'即时代答',speaker:'agent',provider:'codex',matterId:'attribution-only'}))
-  const module=await import('./converse.js');module.initConversePage({invoke,invokeWorkbenchApi:call})
+  await import('../generated/shared-ui.js');const module=await import('./converse.js');module.initConversePage({invoke,invokeWorkbenchApi:call})
   await settle();return {call,invoke,module}
 }
 

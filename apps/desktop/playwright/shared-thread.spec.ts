@@ -1,6 +1,6 @@
 /**
- * 对话区的新画面(和手机同一套,试用):换过去、说一轮、附件和朗读还接在桌面上、选着的字不被重画冲掉、
- * 往上读着的时候来新回复不跳、重开还记得、再换回来。缺省仍是原来的画面。
+ * 对话区(和手机同一套画面):说一轮、附件和朗读还接在桌面上、选着的字不被重画冲掉、
+ * 往上读着的时候来新回复不跳;打不开时有备用的画法,再试一次能换回来。
  *
  * 截图:设 WECHAT_CC_DESIGN_SHOTS=<dir>(与 design-shots.spec.ts 同一个开关)。
  */
@@ -22,7 +22,7 @@ async function openChat(page: import('@playwright/test').Page, shimUrl: string) 
   await expect(page.locator('#converse-scroll')).toBeVisible()
 }
 
-test('新的对话画面:能换过去、照常说话和打开东西、记得住、能换回来', async ({ page, shimUrl, shim }) => {
+test('对话画面:照常说话和打开东西,读着的时候不跳', async ({ page, shimUrl, shim }) => {
   const errors: string[] = []
   page.on('pageerror', e => errors.push(String(e)))
   await shim.invoke('demo.unseed')
@@ -35,10 +35,9 @@ test('新的对话画面:能换过去、照常说话和打开东西、记得住�
   }
   const top = () => page.locator('#converse-scroll').evaluate(el => ({ top: el.scrollTop, left: el.scrollHeight - el.clientHeight - el.scrollTop }))
 
-  await expect(page.getByTestId('thread')).toHaveCount(0)
-  await page.locator('#converse-view-switch').click()
+  await expect(page.locator('#converse-view-retry')).toBeHidden()
   await say('明天上午有空吗')
-  await expect(page.getByTestId('chat-bubble-me').last()).toHaveText('我明天上午有空吗')
+  await expect(page.getByTestId('chat-bubble-me').last()).toHaveText('明天上午有空吗')
   await expect(page.locator('#converse-scroll .converse-bubble')).toHaveCount(0)
   // CC 的话用它的手写字,而且那份字体真的载进来了(不是退回系统字)
   await expect(page.getByTestId('chat-bubble-cc').last().getByText('明天上午有空吗')).toHaveCSS('font-family', /THPenHand-Regular/)
@@ -48,6 +47,14 @@ test('新的对话画面:能换过去、照常说话和打开东西、记得住�
   if (SHOTS) await page.screenshot({ path: join(SHOTS, 'shared-thread.png') })
   await page.getByTestId('thread-reveal').click()
   await expect.poll(async () => ((await shim.invoke('mock.converse-calls')) as { result: { reveal: string[] } }).result.reveal).toContain('rf1')
+
+  // 复制:拿到的是原文,在原处说一声
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  const mine = page.getByRole('group', { name: '我' }).last()
+  await mine.hover()
+  await mine.getByTestId('thread-copy').click()
+  await expect(mine.getByTestId('thread-copy')).toHaveText('已复制')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('明天上午有空吗')
 
   // 说到一屏装不下:自己说的跟到最新
   for (const text of ['第二句', '第三句', '第四句']) await say(text)
@@ -66,18 +73,29 @@ test('新的对话画面:能换过去、照常说话和打开东西、记得住�
   await page.locator('#converse-latest').click()
   await expect.poll(async () => (await top()).left).toBeLessThanOrEqual(2)
 
-  await openChat(page, shimUrl)
-  await expect(page.locator('#converse-view-switch')).toHaveText('用原来的画面')
-  await say('重开以后')
-  await page.locator('#converse-view-switch').click()
-  await expect(page.locator('#converse-scroll .converse-bubble').last()).toContainText('重开以后')
-  await expect(page.getByTestId('thread')).toHaveCount(0)
   expect(errors).toEqual([])
+})
+
+test('对话画面打不开:用备用的画法照常说话,再试一次换回来,说过的都在', async ({ page, shimUrl, shim }) => {
+  await shim.invoke('demo.unseed')
+  await shim.invoke('demo.seed', { chat_id: 'test_chat' })
+  await page.route('**/generated/shared-ui.js*', r => r.abort())
+  await openChat(page, shimUrl)
+  const retry = page.locator('#converse-view-retry')
+  await expect(retry).toBeVisible()
+  await page.locator('#converse-input').fill('还能说话吗')
+  await page.locator('#converse-send').click()
+  await expect(page.locator('#converse-scroll .converse-msg-cc .converse-bubble').last()).toContainText('还能说话吗')
+  await page.unroute('**/generated/shared-ui.js*')
+  await retry.click()
+  await expect(page.getByTestId('chat-bubble-cc').last()).toContainText('还能说话吗')
+  await expect(page.locator('#converse-scroll .converse-bubble')).toHaveCount(0)
+  await expect(retry).toBeHidden()
 })
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 
-test('新的对话画面:往前翻不跳、搜到能定位、交办和终端打得开、发出去的图和文件打得开、分段回复各带各的附件', async ({ page, shimUrl, shim }) => {
+test('对话画面:往前翻不跳、搜到能定位、交办和终端打得开、发出去的图和文件打得开、分段回复各带各的附件', async ({ page, shimUrl, shim }) => {
   await page.setViewportSize({ width: 1280, height: 820 })
   const errors: string[] = []
   page.on('pageerror', e => errors.push(String(e)))
@@ -99,7 +117,6 @@ test('新的对话画面:往前翻不跳、搜到能定位、交办和终端打�
   const far = row('far', '去海边那次的清单。', at - 9 * 86_400_000)
   const notes = Buffer.from('# 记下的事')
 
-  await page.addInitScript(() => localStorage.setItem('cc.chatView', 'new'))
   await shim.invoke('demo.unseed')
   await shim.invoke('demo.seed', { daemonAlive: true, cliSessions: [{ session_id: 'garden', source: 'codex', displayName: 'Codex', status: 'running', project: '花园终端', last_summary: '正在核对文件', last_event_at: at, pending: null }] })
   await routePlaces(page, [placeItem('花园', { sessionIds: ['garden'] }), placeItem('备份', { matterIds: [task.id] })])

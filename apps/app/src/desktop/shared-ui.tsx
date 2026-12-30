@@ -14,7 +14,7 @@ import type { CliHelperT } from '@wechat-cc/protocol/desktop-api'
 import { Assignments, type AssignmentsFocus, type AssignmentsSource } from '../ui/Assignments'
 import { Helpers, type HelpersOpen } from '../ui/Helpers'
 import { MemoryPage, type OpenTopic } from './MemoryPage'
-import { ThreadBoundary, ThreadPage } from './ThreadPage'
+import { THREAD_CSS, ThreadBoundary, ThreadPage } from './ThreadPage'
 import type { DesktopThreadSource, ThreadRow } from './thread-types'
 
 export type DesktopMemorySource = {
@@ -116,6 +116,13 @@ export function mountThread(el: HTMLElement, source: DesktopThreadSource, lang: 
   update(rows: readonly ThreadRow[]): void; rows(): HTMLElement[]; selecting(): boolean; unmount(): void
 } {
   const { shadow, box } = boxIn(el, 'width:100%')
+  // 指针悬停只有样式表写得出。用现造的样式表:桌面的 CSP 不许内联样式文本;<style> 在 el 还没进文档时没有 sheet(桌面就是先装好再放进去)。
+  // 老系统的 WebKit 没有这个 ⇒ 时间和朗读一直显着,别的照常。
+  if ('adoptedStyleSheets' in shadow) {
+    const sheet = new CSSStyleSheet()
+    THREAD_CSS.forEach((rule, i) => sheet.insertRule(rule, i))
+    shadow.adoptedStyleSheets = [sheet]
+  }
   Linking.openURL = async url => { source.openLink(url) }
   const page = (rows: readonly ThreadRow[]) => <ThreadBoundary onFail={source.failed}><ThreadPage rows={rows} lang={lang} on={source} /></ThreadBoundary>
   let root: ReturnType<typeof render>

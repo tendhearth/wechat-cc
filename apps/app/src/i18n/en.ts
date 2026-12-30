@@ -923,6 +923,7 @@ const en = {
   'chat.file': 'File: {name}',
   'chat.fileOnComputer': 'on your computer',
   'chat.me': 'You',
+  'chat.notice': 'Notice',
   // Hold to talk (2026-10-18)
   'talk.button': 'Hold to talk',
   'talk.release': 'Release {t}',

@@ -56,7 +56,6 @@ test('这台当手:菜单写的、换的都是家里那条对话;两种画面都
     await expect(trigger).toBeFocused()
 
     // 列不出模型的服务:照样能手写
-    await page.locator('#converse-view-switch').click()
     await trigger.click()
     await panel.getByRole('button', { name: 'Codex' }).click()
     await expect(panel.getByRole('status')).toContainText('可以直接写模型 ID')

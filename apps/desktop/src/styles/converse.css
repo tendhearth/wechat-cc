@@ -293,10 +293,10 @@
 #roster-dock .terminal-direct-heading h2 { font-size:var(--th-size-item); font-weight:400; }
 .topbar-more > summary:focus-visible, .roster-direct-tools > summary:focus-visible { outline:2px solid var(--th-accent); outline-offset:3px; }
 
-/* 新的对话画面(和手机同一份,modules/shared-thread.js)。换画面的那颗钮自己占右上角一行,不压在消息上。 */
+/* 对话画面(和手机同一份,modules/shared-thread.js)。没打开时右上角一颗「再试一次」,自己占一行,不压在消息上。 */
 #converse-thread { display: block; flex-shrink: 0; width: 100%; }
-.converse-view-switch { flex-shrink: 0; align-self: flex-end; min-height: 28px; margin: 0 12px; padding: 0 6px; border: 0; background: none; color: var(--th-ink-soft); font: inherit; font-size: var(--th-size-small); cursor: pointer; }
-.converse-view-switch:hover { color: var(--th-ink); }
+.converse-view-retry:not([hidden]) { flex-shrink: 0; align-self: flex-end; min-height: 28px; margin: 0 12px; padding: 0 6px; border: 0; background: none; color: var(--th-ink-soft); font: inherit; font-size: var(--th-size-small); cursor: pointer; }
+.converse-view-retry:hover { color: var(--th-ink); }
 
 /* 聊天框里的模型菜单(chat-model-menu.js):往上弹,不挡正在写的字。 */
 .chat-model { position: relative; flex: none; min-width: 0; }

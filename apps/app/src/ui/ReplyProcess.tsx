@@ -3,11 +3,11 @@ import { useState } from 'react'
 import { Pressable, View } from 'react-native'
 import { t, type Lang } from '../i18n'
 import { Icon } from './Icon'
-import { space } from './tokens'
+import { componentAppearance, space } from './tokens'
 import { Txt } from './Txt'
 import { useTheme } from './useTheme'
 
-export function ReplyProcess({ lines, lang, testID }: { lines: string[]; lang: Lang; testID: string }) {
+export function ReplyProcess({ lines, lang, testID, surface = 'phone' }: { lines: string[]; lang: Lang; testID: string; surface?: 'phone' | 'desktop' }) {
   const { c } = useTheme()
   const [open, setOpen] = useState(false)
   if (!lines.length) return null
@@ -19,7 +19,7 @@ export function ReplyProcess({ lines, lang, testID }: { lines: string[]; lang: L
         accessibilityState={{ expanded: open }}
         accessibilityHint={t(lang, 'chat.processHint')}
         onPress={() => setOpen(o => !o)}
-        style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: space.xs }}
+        style={{ minHeight: surface === 'desktop' ? componentAppearance.button.compactHeight : 44, flexDirection: 'row', alignItems: 'center', gap: space.xs }}
         accessibilityLabel={t(lang, 'chat.process', { n: lines.length })}
       >
         <Txt role="small" tone="inkSoft">{t(lang, 'chat.process', { n: lines.length })}</Txt>

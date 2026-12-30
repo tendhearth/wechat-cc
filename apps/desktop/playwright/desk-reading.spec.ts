@@ -54,8 +54,8 @@ test('地方名、首日日期和正文各在自己的位置', async ({ page, sh
   const scroll = reading(page)
   // 流最上面是「更早的对话」(翻到头才看得见),紧接着就是第一天的日期。
   await expect(scroll.locator(':scope > :first-child')).toHaveAttribute('id', 'converse-earlier')
-  const first = scroll.locator(':scope > :nth-child(2)')
-  await expect(first).toHaveClass('desk-message-date')
+  const first = scroll.getByTestId('thread-day').first()
+  expect((await first.boundingBox())!.y).toBeLessThan((await scroll.locator('[data-converse-message]').first().boundingBox())!.y)
   // 打开时停在最新一条;翻到头才看得见第一天的日期。
   await expect(scroll.locator('[data-converse-message]').last()).toBeInViewport()
   await scroll.evaluate(node => { node.scrollTop = 0 })
@@ -64,11 +64,11 @@ test('地方名、首日日期和正文各在自己的位置', async ({ page, sh
   await expect(page.locator('#desk-today')).toHaveCount(0)
   const title = page.locator('.desk-date-line')
   await expect(title).toHaveCount(0)
-  const bubble = scroll.locator('.converse-bubble').first()
+  const bubble = scroll.getByTestId('chat-bubble-cc').first()
   const bodyOffset = async () => (await bubble.boundingBox())!.x - (await scroll.boundingBox())!.x
   const inset = await scroll.evaluate(el => Math.max(36, (el.clientWidth - 712) / 2))
   expect(Math.abs(await bodyOffset() - inset)).toBeLessThanOrEqual(1)
-  await expect(scroll.locator('.desk-speaker:visible')).toHaveCount(0)
+  await expect(scroll.getByText('CC', { exact: true })).toHaveCount(0)
   await select(page, 'rici')
   await expect(placeRow(page, 'melu')).toHaveCSS('opacity', '1')
   const heading = page.locator('#thing-name')
@@ -119,14 +119,14 @@ test('全部对话往上加一页而阅读锚点不跳，收栏后按钮仍居�
   await expectCentered(earlier(page), scroll)
   const anchor = await scroll.evaluate(node => {
     const y = node.getBoundingClientRect().top
-    const message = Array.from(node.querySelectorAll('[data-converse-message]')).find(child => child.getBoundingClientRect().bottom > y)!
+    const message = Array.from(node.querySelector('#converse-thread')!.shadowRoot!.querySelectorAll('[data-converse-message]')).find(child => child.getBoundingClientRect().bottom > y)!
     return { id: message.getAttribute('data-converse-message'), y: message.getBoundingClientRect().top }
   })
   await earlier(page).click()
   await expect(visibleRows.first()).toContainText(old.text)
   await expect(earlier(page)).toBeHidden()
   const y = await scroll.evaluate((node, id) =>
-    node.querySelector(`[data-converse-message="${id}"]`)!.getBoundingClientRect().top, anchor.id)
+    node.querySelector('#converse-thread')!.shadowRoot!.querySelector(`[data-converse-message="${id}"]`)!.getBoundingClientRect().top, anchor.id)
   expect(Math.abs(y - anchor.y)).toBeLessThanOrEqual(2)
   await expect(page.locator('#converse-latest')).toBeHidden()
 })

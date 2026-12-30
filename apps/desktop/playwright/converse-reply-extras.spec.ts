@@ -26,84 +26,71 @@ test.beforeEach(async ({ shim }) => {
   await shim.invoke('demo.seed', { chat_id: 'test_chat' })
 })
 
-test('reply object: collapsed 过程 above the reply, voice / sticker / file below; voice plays, file reveals by ref', async ({ page, shimUrl, shim }) => {
+test('一条回复:语音 / 表情 / 文件在正文下面,过程收着能展开;朗读平时不显,指着或键盘走到才显', async ({ page, shimUrl, shim }) => {
   await openChat(page, shimUrl)
   await page.locator('#converse-input').fill('明天上午有空吗')
   await page.locator('#converse-send').click()
 
-  const cc = page.locator('.converse-msg-cc').last()
-  await expect(cc.locator('.converse-bubble')).toContainText('明天上午十点前都空着')
+  const cc = page.locator('[data-converse-message]').last()
+  const bubble = cc.getByTestId('chat-bubble-cc')
+  await expect(bubble).toContainText('明天上午十点前都空着')
 
-  // 过程:默认收起,说清没发到微信;展开看得到两段
-  const process = cc.locator('details.converse-process')
-  await expect(process).not.toHaveAttribute('open')
-  await expect(process.locator('summary')).toHaveText(/过程 · 2 段/)
-  await expect(process.locator('summary')).toHaveAttribute('title', /没有发到微信/)
-  await expect(process.locator('.converse-process-lines li').first()).toBeHidden()
+  // 过程:默认收起;展开看得到两段,说清没发到微信
+  const process = cc.getByTestId('chat-process-toggle'), lines = cc.getByTestId('chat-process-lines')
+  await expect(process).toHaveText(/过程 · 2 段/)
+  await expect(process).toHaveAttribute('aria-expanded', 'false')
+  await expect(lines).toHaveCount(0)
   if (SHOTS) await page.screenshot({ path: join(SHOTS, 'converse-reply-extras-collapsed.png') })
-  await process.locator('summary').click()
-  await expect(process).toHaveAttribute('open', '')
-  await expect(process.locator('.converse-process-lines li')).toHaveText(['我先看一下明天的日程。', '再对一下已经设好的提醒,免得撞上。'])
+  await process.click()
+  await expect(process).toHaveAttribute('aria-expanded', 'true')
+  await expect(lines).toContainText('没有发到微信')
+  await expect(lines).toContainText('我先看一下明天的日程。')
+  await expect(lines).toContainText('再对一下已经设好的提醒,免得撞上。')
 
-  // 过程在回复之上,附件在回复之下
-  const order = await cc.evaluate(el => {
-    const p = el.querySelector('.converse-process')!, b = el.querySelector('.converse-bubble')!, a = el.querySelector('.converse-attachments')!
-    return [!!(p.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING), !!(b.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING)]
-  })
-  expect(order).toEqual([true, true])
+  // 从上到下:正文、附件、过程
+  const [body, files, steps] = await Promise.all([bubble, cc.getByTestId('thread-attachments'), process].map(l => l.boundingBox()))
+  expect(body!.y + body!.height).toBeLessThanOrEqual(files!.y)
+  expect(files!.y + files!.height).toBeLessThanOrEqual(steps!.y)
 
-  // 朗读按钮贴着正文最后一行:在正文那一行里、在附件块之上,底边与正文底边对齐
-  const replay = cc.locator('.converse-cc-line > .voice-replay-btn')
-  await expect(replay).toHaveCount(1)
-  await expect(cc.locator('.voice-replay-btn')).toHaveCount(1)
-  const [rb, bb, ab] = await Promise.all([replay.boundingBox(), cc.locator('.converse-bubble').boundingBox(), cc.locator('.converse-attachments').boundingBox()])
-  expect(Math.abs((rb!.y + rb!.height) - (bb!.y + bb!.height))).toBeLessThanOrEqual(8)
-  expect(rb!.y + rb!.height).toBeLessThanOrEqual(ab!.y)
-  const summary = process.locator('summary')
-  if (await page.locator('html').getAttribute('data-desk-wide') !== null) {
-    await expect(summary).toHaveCSS('font-size', '12.5px')
-    await expect(process.locator('.converse-process-lines')).toHaveCSS('border-radius', '10px')
-    const arrowAngle = () => summary.evaluate(el => {
-      const matrix = new DOMMatrixReadOnly(getComputedStyle(el, '::after').transform)
-      return Math.round(Math.atan2(matrix.b, matrix.a) * 180 / Math.PI)
-    })
-    expect(await arrowAngle()).toBe(135)
-    await summary.click()
-    expect(await arrowAngle()).toBe(45)
-    await summary.click()
-  } else {
-    const marker = await summary.evaluate(el => {
-      const style = getComputedStyle(el, '::before')
-      return { w: parseFloat(style.borderLeftWidth), h: parseFloat(style.borderTopWidth) * 2 }
-    })
-    expect(marker.w).toBeGreaterThanOrEqual(6)
-    expect(marker.h).toBeGreaterThanOrEqual(8)
-  }
+  // 时间和朗读平时不显,显出来也不挤动正文
+  const speak = cc.getByTestId('thread-speak'), foot = cc.locator('[data-message-foot]')
+  await page.locator('#converse-input').hover()
+  await expect(foot).toHaveCSS('opacity', '0')
+  await bubble.hover()
+  await expect(foot).toHaveCSS('opacity', '1')
+  expect((await bubble.boundingBox())!.y).toBe(body!.y)
+  await page.locator('#converse-input').hover()
+  await expect(foot).toHaveCSS('opacity', '0')
+  // 真的用键盘走过去:脚本直接 focus() 不算「键盘走到」
+  await speak.focus()
+  await page.keyboard.press('Shift+Tab')
+  await expect(cc.getByTestId('thread-copy')).toBeFocused()
+  await expect(foot).toHaveCSS('opacity', '1')
 
   // 附件:语音一行、本地表情是图(在 CSP 下用 data: 显示得出来)、联网表情只写情绪、文件名 + 在访达中显示
-  await expect(cc.locator('.converse-att-voice')).toContainText('明天上午十点前都空着。')
-  const sticker = cc.locator('img.converse-att-sticker')
+  await expect(cc.getByTestId('thread-voice')).toContainText('明天上午十点前都空着。')
+  const sticker = cc.getByTestId('thread-sticker').first()
   await expect(sticker).toBeVisible()
-  expect(await sticker.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true)
-  await expect(cc.locator('.converse-att-sticker-label')).toHaveText(/表情 · 加油/)
-  await expect(cc.locator('.converse-att-file .converse-att-name')).toHaveText('明天的安排.md')
+  await expect.poll(() => sticker.locator('img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true)
+  await expect(cc.getByTestId('thread-attachments')).toContainText('表情 · 加油')
+  await expect(cc.getByTestId('thread-file')).toContainText('明天的安排.md')
   if (SHOTS) await page.screenshot({ path: join(SHOTS, 'converse-reply-extras-open.png') })
 
-  await cc.locator('.converse-att-play').click()
-  await cc.locator('.converse-att-reveal').click()
+  await cc.getByTestId('thread-voice').click()
+  await cc.getByTestId('thread-reveal').click()
   await expect.poll(async () => ((await shim.invoke('mock.converse-calls')) as { result: { reveal: string[] } }).result.reveal).toEqual(['rf1'])
   // 播放失败 / 读不了都不该冒出错误行
-  await expect(page.locator('.converse-error-line')).toHaveCount(0)
+  await expect(page.getByTestId('thread-line-error')).toHaveCount(0)
 })
 
-test('an attachments-only turn renders the sticker as the CC line, without a blank bubble or a "no text" note', async ({ page, shimUrl }) => {
+test('只有附件的一轮:表情就是 CC 那一行,没有空气泡,也没有「没有用文字回复」', async ({ page, shimUrl }) => {
   await openChat(page, shimUrl)
   await page.locator('#converse-input').fill('只要表情')
   await page.locator('#converse-send').click()
-  const cc = page.locator('.converse-msg-cc').last()
-  await expect(cc.locator('img.converse-att-sticker')).toBeVisible()
-  await expect(cc.locator('.converse-bubble')).toHaveCount(0)
-  await expect(page.locator('.converse-system-line')).toHaveCount(0)
+  const cc = page.locator('[data-converse-message]').last()
+  await expect(cc.getByTestId('thread-sticker').first()).toBeVisible()
+  await expect(cc.getByTestId('chat-bubble-cc')).toHaveCount(0)
+  await expect(page.getByTestId('thread-line-system')).toHaveCount(0)
 })
 
 test('CC 还在答时接着说:收在输入框上方,能拿回来改,答完合成一句发出去', async ({ page, shimUrl }) => {
@@ -136,7 +123,7 @@ test('CC 还在答时接着说:收在输入框上方,能拿回来改,答完合�
   await input.fill('两个人，一小时内能到')
   await input.press('Enter')
   release()
-  await expect(page.locator('.converse-msg-cc').last()).toContainText('近郊的湖边')
+  await expect(page.getByTestId('chat-bubble-cc').last()).toContainText('近郊的湖边')
   expect(sent).toEqual(['周末去哪好', '两个人，一小时内能到'])
   await expect(waiting).toBeHidden()
 })
