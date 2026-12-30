@@ -23,7 +23,8 @@ it('uses per-event avatars and names in the shared full/incremental matter rende
   for(const id of ['cc','notice','old','me']){
     const message=[...document.querySelectorAll('article')].find(n=>n.querySelector('.wb-message-body')?.textContent?.trim()===id)!
     expect(message.querySelector('.th-agent')).toBeNull()
-    if(id==='cc')expect(message.querySelector('header')?.textContent).toContain('CC')
+    // 你说的、这件事自己的执行者不写名字(读屏听得到);CC 和通知写明
+    expect([id,message.querySelector('header')?.textContent,message.getAttribute('aria-label')]).toEqual([id,({cc:'CC',notice:'通知'} as Record<string,string>)[id],({cc:'CC',notice:'通知',old:'Codex',me:'你'} as Record<string,string>)[id]])
   }
   expect(document.querySelector('[data-reply-provider="openai"] .th-agent-mono')?.textContent).toBe('A')
   expect(paint(event('patch','text',{speaker:'agent',provider:'claude'}) as any)).toContain('data-agent="claude"')
@@ -43,6 +44,7 @@ it('updates late matter reply names in place without causing a later poll to rep
   expect(paint).toHaveBeenCalledTimes(1)
   expect(document.querySelector('article')).toBe(message);expect(message.querySelector('.wb-message-body')).toBe(body)
   expect(message.querySelector('.th-agents')?.getAttribute('aria-label')).toBe('Claude <迟到>')
+  expect(message.getAttribute('aria-label')).toBe('Claude <迟到>')
   expect(message.querySelector('迟到')).toBeNull()
   controller.destroy()
 })

@@ -38,7 +38,7 @@ import {captureTimelineReading,restoreTimelineReading} from './workbench-reading
 import { saveFile } from './save-file.js'
 import { armConfirm, showToast } from '../view.js'
 import { createAgentAvatars } from '../shared/agent-avatars.js'
-import { replyAvatarHtml, loadReplyAgentNames, updateReplyAvatarNames } from './reply-avatar.js'
+import { replyAgentName, replyAvatarHtml, replyProvider, loadReplyAgentNames, updateReplyAvatarNames } from './reply-avatar.js'
 import { V1, v1, v1Request } from '../daemon-client.js'
 import { readPermissionScript, presentPermissionScript } from './permission-script.js'
 
@@ -333,13 +333,17 @@ export function renderMessageFor({ detail, helper, replyAgentNames, handoffs, ac
     const text=handoff?.request??event.text
     const body=event.kind==='user'?renderWorkbenchUserText(text,`task:${event.taskId}:${event.id}`):event.kind==='text'?renderWorkbenchMarkdown(text):escapeWorkbenchHtml(text)
     const avatar = event.kind === 'text' ? replyAvatarHtml(event,replyAgentNames) : ''
-    const author = event.kind === 'user' ? '你' : avatar || `<span class="wb-provider-badge">${escapeWorkbenchHtml(event.speaker === 'cc' ? 'CC' : event.speaker === 'notice' ? '通知' : helper)}</span>`
-    return `<article class="wb-message" id="${workbenchTimelineEventId(event)}" data-timeline-anchor data-kind="${escapeWorkbenchHtml(event.kind)}">
-    <header><span>${author}</span><time>${escapeWorkbenchHtml((event.sourceId?'原会话记录':time(event.createdAt)))}</time></header>
+    // 和「和 CC 的对话」同一条规矩:你说的看右边的浅底,这件事的执行者就是下面输入框写着的那位,都不每条写名字;读屏每条都听得到。
+    const other = event.speaker === 'cc' ? 'CC' : event.speaker === 'notice' ? '通知' : ''
+    const who = event.kind === 'user' ? '你' : other || (replyProvider(event) ? replyAgentName(replyAgentNames, replyProvider(event)) : helper)
+    const author = event.kind === 'user' ? '' : avatar || (other ? `<span class="wb-provider-badge">${other}</span>` : '')
+    return `<article class="wb-message" id="${workbenchTimelineEventId(event)}" data-timeline-anchor data-kind="${escapeWorkbenchHtml(event.kind)}" role="group" aria-label="${escapeWorkbenchHtml(who)}">
+    ${author?`<header>${author}</header>`:''}
     <div class="wb-message-body${event.kind==='text'?' cc-readable-markdown wb-markdown':''}">${body}${handoff?`<button class="wb-new" data-action="handoff-record" data-handoff-id="${escapeWorkbenchHtml(handoff.id)}">查看随附的交接内容</button>`:''}</div>
     ${renderMessageAttachments(detail?.task.id??'',event.attachments)}
     ${event.kind==='text'&&detail?renderImageArtifacts(detail.task.id,(detail.artifacts??[]).filter(a=>detail.events.filter(message=>message.kind==='text'&&message.createdAt<=a.createdAt).at(-1)?.id===event.id)):''}
     ${actionable&&event.kind==='text'&&(origin||(event===lastReply&&otherProvider))?`<button type="button" class="wb-new wb-handoff-action" data-action="${origin?'handoff-revision':'handoff-review'}" data-event-id="${event.id}">${origin?'选择意见，交回原任务':`交给 ${escapeWorkbenchHtml(otherProvider?.displayName)} 检查`}</button>`:''}
+    <footer class="wb-message-foot"><time>${escapeWorkbenchHtml((event.sourceId?'原会话记录':time(event.createdAt)))}</time>${text.trim()?`<button type="button" data-action="copy-message" data-event-id="${escapeWorkbenchHtml(event.id)}">复制</button>`:''}</footer>
   </article>`
   }
 }
@@ -1660,6 +1664,15 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
         showToast(rule ? `好，${rule}。` : action === 'deny-permission' ? '已选择先不做'
           : action === 'allow-task-permission' ? '已允许这项任务中的同类命令' : '已允许这一步')
       })
+    }
+    if (action === 'copy-message') {
+      const event = controller.state.detail?.events.find(e => String(e.id) === target.dataset.eventId)
+      if (!event) return
+      const text = controller.state.detail?.handoffs?.find(h => h.requestEventId === Number(event.id))?.request ?? event.text
+      try { await navigator.clipboard.writeText(text) } catch { fail(new Error('复制不了，请手动选中这段文字。')); return }
+      target.textContent = '已复制'
+      setTimeout(() => { if (target.isConnected) target.textContent = '复制' }, 1600)
+      return
     }
     if (action === 'copy-wechat-command' && controller.state.selectedId) { try { await navigator.clipboard.writeText(`任务 ${controller.state.selectedId}`) } catch { fail(new Error('复制不了，请手动选中任务编号。')) } return }
     const artifact = controller.state.detail?.artifacts?.find(a => a.id === controller.state.selectedArtifactId)

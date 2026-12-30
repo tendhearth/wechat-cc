@@ -618,6 +618,9 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   width: min(360px, calc(100% - var(--desk-rail-space)));
 }
 [data-desk-wide] .dashboard #roster-aside[data-open]:not([data-docked]) #roster-list { display: block; }
+/* 这一屏的底字是宋体(给 CC 写的话用);任务页是界面,和左栏、对话用同一套字。 */
+[data-desk-wide] .dashboard .workbench-pane { font-family: var(--th-font-desk-ui); }
+[data-desk-wide] .dashboard .workbench-pane .wb-message[data-kind=text] .wb-message-body { font-family: inherit; }
 [data-desk-wide] .dashboard .dash-main > .workbench-pane { width: min(720px, calc(100% - var(--desk-rail-space) - 32px)); }
 [data-desk-wide] body:has(#settings-drawer.is-open) :is(:where(#settings-open), .topbar-more summary) { color: var(--th-ink); }
 
@@ -923,7 +926,8 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   box-shadow: none;
   z-index: auto;
 }
-[data-desk-wide] .thing-detail .workbench-shell { --wb-gutter: 0px; }
+/* 从左栏点进来的任务就画在这一页纸上:里面的纸色跟着这页走,不留一竖条别的底色。 */
+[data-desk-wide] .thing-detail .workbench-shell { --wb-gutter: 0px; --th-paper: var(--th-desk-sheet); }
 [data-desk-wide] .thing-detail .workbench-shell.has-preview { grid-template-columns: minmax(0, 1fr); }
 [data-desk-wide] .dashboard .thing-detail > .workbench-pane > .cc-life-topline,
 [data-desk-wide] .thing-detail .wb-task-head :is(h2, .wb-task-context),

@@ -156,12 +156,19 @@
 .wb-content { flex:1; min-height:0; min-width:0; overflow:auto; overscroll-behavior:contain; padding:0 var(--wb-gutter) 24px; scroll-padding-block:20px; }
 .wb-content>* { width:min(780px,100%); margin-right:auto; margin-left:auto; }
 .wb-dialogue { display:grid; gap:24px; padding:30px 0 24px; }
-.wb-message { max-width:100%; min-width:0; }
+.wb-message { position:relative; max-width:100%; min-width:0; }
 .wb-message[data-kind=user] { justify-self:end; width:fit-content; max-width:88%; border-radius:var(--th-message-radius); padding:var(--th-message-padding-y) var(--th-message-padding-x); background:var(--th-message-user-background); }
-.wb-message header { display:flex; align-items:center; justify-content:space-between; gap:12px; color:var(--wb-muted); font-size:var(--th-size-small); }
-.wb-message time { color:var(--th-ink-soft); font-size:var(--th-size-caption); }
+.wb-message header { display:flex; align-items:center; margin-bottom:7px; color:var(--wb-muted); font-size:var(--th-size-small); }
+/* 时间和复制放在两条之间的空当里,指着或键盘走到才显,不挤动正文;和对话画面(ThreadPage.tsx)一致。 */
+.wb-message-foot { position:absolute; top:100%; left:0; display:flex; align-items:center; gap:12px; height:24px; color:var(--th-ink-soft); font-size:var(--th-size-caption); white-space:nowrap; opacity:0; transition:opacity .12s; }
+.wb-message[data-kind=user]>.wb-message-foot { right:0; left:auto; }
+.wb-message-foot button { border:0; padding:4px 0; background:transparent; color:inherit; font:inherit; cursor:pointer; }
+.wb-message-foot button:hover { color:var(--wb-text); }
+.wb-message:hover>.wb-message-foot { opacity:1; }
+.wb-message:has(:focus-visible)>.wb-message-foot { opacity:1; }
+@media (hover:none) { .wb-message-foot { opacity:1; } }
 .wb-provider-badge { color:var(--wb-secondary); font-weight:500; }
-.wb-message-body { margin:7px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--wb-text); font-size:var(--th-size-body); line-height:1.8; }
+.wb-message-body { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--wb-text); font-size:var(--th-size-body); line-height:1.8; }
 .wb-message[data-kind=text] .wb-message-body { font-family:var(--th-font-reading); }
 .wb-markdown { white-space:normal; }
 .wb-markdown>:first-child { margin-top:0; }
@@ -231,6 +238,12 @@
 .wb-controls:has(.wb-permissions)>.wb-controls-inner { display:flex; flex:1; flex-direction:column; min-height:0; }
 .wb-controls-inner:has(.wb-permissions)>* { flex:none; }
 .wb-controls-inner:has(.wb-permissions)>.wb-questions { flex:0 1 auto; min-height:0; max-height:min(34vh,360px,30%); }
+/* 窗口够高:要你决定的那格有多少写多少,剩下的地方还给对话;请求太长才在格子里滚。 */
+@media (height >= 700px) {
+  .wb-main:has(.wb-permissions)>.wb-content { flex:1 0 clamp(24px,calc(24vh - 88px),120px); }
+  .wb-controls:has(.wb-permissions),.wb-controls:has(.wb-permissions)>.wb-controls-inner { flex:0 1 auto; }
+  .wb-controls:has(.wb-permissions)>.wb-controls-inner>.wb-permissions { flex:0 1 auto; min-height:64px; }
+}
 .wb-controls-inner>.wb-permissions {
   --wb-permission-inset:14px;
   flex:1 0 64px;
