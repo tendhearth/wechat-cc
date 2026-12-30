@@ -24,7 +24,7 @@ interface A2aDeps {
 }
 
 interface LocalDeps {
-  onSettled?: (sessionId: string, status: CliPermissionStatus) => void
+  onSettled?: (sessionId: string, status: CliPermissionStatus, hash: string) => void
   notifyDesktop?: (title: string, body: string) => Promise<boolean>
   projectName: (cwd: string) => string
   /** 主人说「只留在这台」的项目:停下的通知和权限请求也不出这台电脑。查不出来 ⇒ 当是。没有这种项目时当场回 false。 */
@@ -94,20 +94,35 @@ function a2aTransport(deps: A2aDeps & LocalDeps) {
 
 /** 连不上家里时,隔这么久再试一次。 */
 const RETRY_MS = 3000
+/** 有了结果再留多久(同中继那头 RETAIN_MS)。 */
+const DONE_KEEP_MS = 5 * 60_000
 
 export function makeBrainForwarder(deps: BrainForwarderDeps): BrainForwarder {
-  const remoteHashes = new Map<string, { sessionId: string; timer: ReturnType<typeof setTimeout>; lostAt?: number }>()
+  /** done:有了结果还留一会儿 —— 回给 hook 的那一下丢了,它再来问还答得上。 */
+  interface Remote { sessionId: string; timer: ReturnType<typeof setTimeout>; absent?: ReturnType<typeof setTimeout>; polling: number; lostAt?: number; done?: CliPermissionStatus }
+  const remoteHashes = new Map<string, Remote>()
   function finish(hash: string, status: CliPermissionStatus) {
     const entry = remoteHashes.get(hash)
-    if (!entry) return
+    if (!entry || entry.done) return
+    entry.done = status
     clearTimeout(entry.timer)
-    remoteHashes.delete(hash)
-    deps.onSettled?.(entry.sessionId, status)
+    clearTimeout(entry.absent)
+    entry.timer = setTimeout(() => { remoteHashes.delete(hash) }, DONE_KEEP_MS)
+    entry.timer.unref?.()
+    deps.onSettled?.(entry.sessionId, status, hash)
+  }
+  /** hook 被杀了不会说一声:没人来问满这么久,这台也收卡(家里那头按同样久收)。 */
+  function watchAbsence(hash: string, entry: Remote): void {
+    clearTimeout(entry.absent)
+    if (entry.done || entry.polling > 0 || remoteHashes.get(hash) !== entry) return
+    entry.absent = setTimeout(() => withdraw(hash), HOOK_ABSENT_MS)
+    entry.absent.unref?.()
   }
   /** 不等了,也告诉家里收卡:人在这台前时,「做完了」只在这台说、不送回家,家里没别的办法知道。 */
   function withdraw(hash: string): void {
-    if (!remoteHashes.has(hash)) return
-    finish(hash, 'unknown')
+    const entry = remoteHashes.get(hash)
+    if (!entry || entry.done) return
+    finish(hash, 'timeout')
     if (transport?.ready()) void transport.permission({ hash, wait_ms: 0, abandon: '1' }, 4000).catch(() => { /* 没送到 ⇒ 家里没人来问,自己会收 */ })
   }
   const stays = (cwd: string): boolean | Promise<boolean> => {
@@ -153,21 +168,27 @@ export function makeBrainForwarder(deps: BrainForwarderDeps): BrainForwarder {
         const remaining = Math.min(CLI_PERMISSION_MAX_WAIT_MS, (req.deadline_at ?? Infinity) - Date.now())
         const timer = setTimeout(() => finish(hash, 'unknown'), Math.max(0, remaining))
         timer.unref?.()
-        remoteHashes.set(hash, { sessionId: req.session_id, timer })
+        const entry: Remote = { sessionId: req.session_id, timer, polling: 0 }
+        remoteHashes.set(hash, entry)
+        watchAbsence(hash, entry)
       }
       return result.data
     },
     async permissionWait(hash, waitMs) {
       // 主脑等满一轮才回 pending，给往返留一秒，仍在钩子留的五秒内。
-      const reply = transport?.ready() ? await transport.permission({ hash, wait_ms: waitMs }, waitMs + 1000) : null
-      const result = CliPermissionStatusResponse.safeParse(reply)
       const entry = remoteHashes.get(hash)
+      if (entry?.done) return entry.done
+      if (entry) { clearTimeout(entry.absent); entry.polling++ }
+      const reply = transport?.ready() ? await transport.permission({ hash, wait_ms: waitMs }, waitMs + 1000).catch(() => null) : null
+      if (entry) { entry.polling--; watchAbsence(hash, entry) }
+      const result = CliPermissionStatusResponse.safeParse(reply)
+      if (entry?.done) return entry.done
       if (reply === null && entry) {
         // 连不上家里 ≠ 主人没答:中继断一下很常见。先当还在等,连不上太久才算了 —— 家里那头也按同样久收卡。
         entry.lostAt ??= Date.now()
         if (Date.now() - entry.lostAt < HOOK_ABSENT_MS) {
           await new Promise<void>(r => { setTimeout(r, Math.min(waitMs, RETRY_MS)) })
-          return remoteHashes.has(hash) ? 'pending' : 'unknown'
+          return entry.done ?? 'pending'
         }
       } else if (entry) delete entry.lostAt
       const status = result.success && result.data.hash === hash ? result.data.status : 'unknown'
@@ -180,7 +201,7 @@ export function makeBrainForwarder(deps: BrainForwarderDeps): BrainForwarder {
       for (const [hash, entry] of remoteHashes) if (entry.sessionId === sessionId) withdraw(hash)
     },
     dispose() {
-      for (const entry of remoteHashes.values()) clearTimeout(entry.timer)
+      for (const entry of remoteHashes.values()) { clearTimeout(entry.timer); clearTimeout(entry.absent) }
       remoteHashes.clear()
     },
   }

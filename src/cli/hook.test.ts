@@ -7,7 +7,7 @@ import {
   installHooks, uninstallHooks, hookStatus, claudeSettingsPath, codexHooksPath, summarizeToolInput,
   parsePermissionRequest, relayPermission, permissionDecisionOutput, isAutomatedPrompt, withMachineContext,
   cursorHooksPath, cursorPermissionOutput, cursorEventOutput, withCursorStopText,
-  CLAUDE_RELAY_TOTAL_MS, RELAY_TOTAL_MS, extendClaudePermissionTimeout,
+  CLAUDE_RELAY_TOTAL_MS, RELAY_TOTAL_MS, extendClaudePermissionTimeout, terminalStillAsks,
 } from './hook'
 import { hostname } from 'node:os'
 import { CliEventRequest, CliPermissionRequest } from '@wechat-cc/protocol/desktop-api'
@@ -514,6 +514,14 @@ describe('等很久(2026-12-30:两周 13 条里 11 条在两分钟时作废)', (
     expect(await run(900, [920, 940])).toEqual({ decision: 'allow', status: 'allow', withdrawn: false })
     expect(await run(900, [null, null])).toEqual({ decision: 'allow', status: 'allow', withdrawn: false })
     expect(await run(undefined, [3, 3])).toEqual({ decision: 'allow', status: 'allow', withdrawn: false })
+  })
+
+  it('没拿到决定:终端还在问的才补「等你批准」;没到点就收掉的(会话往前走了)不补', () => {
+    expect(terminalStillAsks('owner_present', 'claude', 0)).toBe(true)
+    expect(terminalStillAsks('undelivered', 'codex', 0)).toBe(true)
+    expect(terminalStillAsks('timeout', 'codex', RELAY_TOTAL_MS)).toBe(true)
+    expect(terminalStillAsks('timeout', 'claude', RELAY_TOTAL_MS)).toBe(false)
+    expect(terminalStillAsks('cancelled', 'claude', 0)).toBe(false)
   })
 
   it('问结果时偶尔没回话 ⇒ 接着等;连着三次 ⇒ 算了', async () => {

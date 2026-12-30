@@ -80,9 +80,9 @@ export interface CliPermissionRelayDeps {
   onRelayed: (sessionId: string) => void
   log: (tag: string, line: string) => void
   /** 请求一来(在场判断之前)就报一声 —— 终端会话登记处据此记 waiting(v76)。 */
-  onAsked?: (req: CliPermissionRequest) => void
+  onAsked?: (req: CliPermissionRequest, hash: string) => void
   /** 有了结果(allow / deny / timeout / undelivered)—— 登记处据此把 waiting 放回 running。 */
-  onSettled?: (sessionId: string, status: CliPermissionStatus, ownerPermission?: RememberHistory) => boolean | void
+  onSettled?: (sessionId: string, status: CliPermissionStatus, ownerPermission?: RememberHistory, hash?: string) => boolean | void
   onRuleAdded?: (sessionId: string, line: string) => void
   onExpired?: () => void
   remember?: (req: CliPermissionRequest) => Promise<RememberApproval | undefined>
@@ -148,7 +148,7 @@ export function makeCliPermissionRelay(deps: CliPermissionRelayDeps): CliPermiss
     clearTimeout(e.timer)
     clearTimeout(e.absent)
     let audited = false
-    try { audited = deps.onSettled ? deps.onSettled(e.sessionId, status, ownerPermission) !== false : false }
+    try { audited = deps.onSettled ? deps.onSettled(e.sessionId, status, ownerPermission, hash) !== false : false }
     catch { /* 登记处出错不影响本次拍板。 */ }
     for (const w of e.waiters) w()
     e.waiters = []
@@ -166,7 +166,7 @@ export function makeCliPermissionRelay(deps: CliPermissionRelayDeps): CliPermiss
   /** 从现在起没人来问,就数着;有人来问 ⇒ wait() 清掉。 */
   function watchAbsence(hash: string, e: Entry): void {
     clearTimeout(e.absent)
-    if (e.status !== 'pending' || e.polling > 0) return
+    if (e.status !== 'pending' || e.polling > 0 || entries.get(hash) !== e) return
     e.absent = setTimeout(() => {
       if (e.status !== 'pending' || e.polling > 0) return
       deps.log('CLI_PERMISSION', `nobody waiting any more hash=${hash}`)
@@ -188,11 +188,11 @@ export function makeCliPermissionRelay(deps: CliPermissionRelayDeps): CliPermiss
       }
       // 只在真开了码(主人不在、手机 / 微信能拍)时才记 waiting:主人在终端前自己答的那种,
       // 不会再有事件告诉我们答完了,记了就会一直挂着「等你批准」(评审 10-15 #1)。
-      try { deps.onAsked?.(req) } catch { /* 登记处出错不影响中继 */ }
       let hash = newPermissionHash()
       while (entries.has(hash)) hash = newPermissionHash()
       const entry: Entry = { sessionId: req.session_id, owner: opts?.owner, status: 'pending', waiters: [], polling: 0, lastPollAt: received }
       entries.set(hash, entry)
+      try { deps.onAsked?.(req, hash) } catch { /* 登记处出错不影响中继 */ }
       entry.timer = setTimeout(() => expire(hash), Math.max(0, expiresAt - Date.now()))
       entry.timer.unref?.()
       watchAbsence(hash, entry)
@@ -266,7 +266,7 @@ export function makeCliPermissionRelay(deps: CliPermissionRelayDeps): CliPermiss
       e.lastPollAt = Date.now()
       return new Promise((resolve) => {
         let done = false
-        const finish = () => { if (done) return; done = true; clearTimeout(t); e.polling--; e.lastPollAt = Date.now(); watchAbsence(hash, e); resolve(entries.get(hash)?.status ?? 'unknown') }
+        const finish = () => { if (done) return; done = true; clearTimeout(t); e.waiters = e.waiters.filter(w => w !== finish); e.polling--; e.lastPollAt = Date.now(); watchAbsence(hash, e); resolve(entries.get(hash)?.status ?? 'unknown') }
         const t = setTimeout(finish, maxMs)
         ;(t as { unref?: () => void }).unref?.()
         e.waiters.push(finish)
@@ -289,8 +289,9 @@ export function makeCliPermissionRelay(deps: CliPermissionRelayDeps): CliPermiss
       for (const [h, e] of entries) if (e.sessionId === sessionId && e.owner === owner && e.status === 'pending') expire(h)
     },
     dispose() {
-      for (const e of entries.values()) { clearTimeout(e.timer); clearTimeout(e.absent); if (e.retain) clearTimeout(e.retain); for (const w of e.waiters) w() }
+      const all = [...entries.values()]
       entries.clear()
+      for (const e of all) { clearTimeout(e.timer); clearTimeout(e.absent); if (e.retain) clearTimeout(e.retain); for (const w of e.waiters) w() }
     },
   }
 }

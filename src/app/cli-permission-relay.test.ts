@@ -322,7 +322,7 @@ it('records only explicit local-owner decisions and rejects saving a stale card'
     expect(relay.status(active.hash)).toBe('allow')
     expect(onSettled).toHaveBeenLastCalledWith(req().session_id, 'allow', {
       key: 'class', verdict: 'allow',
-    })
+    }, expect.any(String))
     expect(onRuleAdded).toHaveBeenCalledExactlyOnceWith(req().session_id, '你加了一条规则：remembered')
     expect(onSettled.mock.invocationCallOrder.at(-1)!).toBeLessThan(save.mock.invocationCallOrder[0]!)
     expect(ctx.onDecision?.('allow_always')).toBe(false)
@@ -388,7 +388,7 @@ it.each(['audit', 'save', 'streak'])('grants once with a terminal receipt when %
     await Promise.resolve()
     expect(ask.mock.calls[0]![3].onDecision?.('allow_always')).toContain('没记住')
     expect(relay.status(hash)).toBe('allow')
-    expect(onSettled).toHaveBeenCalledWith(req().session_id, 'allow', { key: 'class', verdict: 'allow' })
+    expect(onSettled).toHaveBeenCalledWith(req().session_id, 'allow', { key: 'class', verdict: 'allow' }, expect.any(String))
     expect(save).toHaveBeenCalledTimes(failure === 'save' ? 1 : 0)
   } finally { relay.dispose() }
 })

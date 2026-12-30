@@ -381,6 +381,7 @@ export function makeIlinkAdapter(opts: {
       // Using setTimeout so fake-timer tests can advance past the timeout.
       const t = setTimeout(() => { pending.sweep() }, timeoutMs + 1)
       if (typeof t.unref === 'function') t.unref()
+      void resultPromise.then(() => clearTimeout(t))
       // Deliver the approval prompt. CRITICAL (2026-08-27 用户反馈:没给权限
       // 就整轮卡死):if the prompt can't reach the approver — most often the
       // admin's proactive-push window is closed (errcode=-2), since the

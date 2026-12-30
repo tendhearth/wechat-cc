@@ -150,6 +150,8 @@ export interface CliPermissionAsk extends CliSessionIdentity {
   truncated?: boolean | undefined
   /** hook 等到几点:手机上的卡挂到那时,登记处到那时都算「等你」。 */
   deadline_at?: number | undefined
+  /** 开出去的码:一个码一张卡。 */
+  hash?: string | undefined
 }
 
 export interface CliEventHub {
@@ -169,7 +171,7 @@ export interface CliEventHub {
   /** 权限请求来了(中继 open 时,在场判断之前):登记处记 waiting + 等批准的那一项。 */
   permissionAsked(req: CliPermissionAsk): void
   /** 中继有了结果:allow / deny ⇒ 回到 running;过期 / 没送到 ⇒ 终端自己会问,仍是 waiting。 */
-  permissionSettled(sessionId: string, status: string, ownerPermission?: import('../domain/permission-rules/types').RememberHistory): boolean
+  permissionSettled(sessionId: string, status: string, ownerPermission?: import('../domain/permission-rules/types').RememberHistory, hash?: string): boolean
   /** 登记处的列表(内部 API / 手机):等你批准的在前,其余按最近事件倒序;stale 已折算。 */
   list(opts?: CliSessionListOptions): CliSessionView[]
   pending(): { session_id: string; kind: CliEventKind }[]
@@ -431,13 +433,13 @@ export function makeCliEventHub(deps: CliEventHubDeps): CliEventHub {
       })
       turnsDo(`turn permission ${short(req.session_id)}`, (turns) => turns.permissionAsked(req, t))
     },
-    permissionSettled(sessionId, status, ownerPermission) {
+    permissionSettled(sessionId, status, ownerPermission, hash) {
       // 任何结果都收掉那张卡(那件事里,turns.permissionSettled):timeout / undelivered 之后终端自己问,主人在终端前答,
       // 不会再有事件,留着就会一直挂「等你批准」(评审 10-15 #1)。还在等的那一刻算一次动静(同以前 waiting → running)。
       persist(`permission settled ${short(sessionId)}`, (store) => {
         if (store.get(sessionId)?.status === 'waiting') store.seen(sessionId, now())
       })
-      return turnsDo(`turn permission settled ${short(sessionId)}`, (turns) => turns.permissionSettled(sessionId, status, ownerPermission))
+      return turnsDo(`turn permission settled ${short(sessionId)}`, (turns) => turns.permissionSettled(sessionId, status, ownerPermission, hash))
     },
     list(opts) {
       const t = now()

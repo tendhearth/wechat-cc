@@ -372,6 +372,17 @@ export interface RelayPermissionResult {
   status: string
 }
 
+export const relayTotalMs = (source: HookSource): number => source === 'claude' ? CLAUDE_RELAY_TOTAL_MS : RELAY_TOTAL_MS
+
+/**
+ * 没拿到决定,终端是不是还在问主人 —— 是才补一条「等你批准」。没到点卡就收了,是因为那条会话已经往前走了
+ * (又说了话 / 做完了 / 退出了),再补一条会把它重新挂成「等你」。
+ */
+export function terminalStillAsks(status: string, source: HookSource, elapsedMs: number): boolean {
+  if (status === 'cancelled') return false
+  return status !== 'timeout' || elapsedMs >= relayTotalMs(source) - 5000
+}
+
 /**
  * 把一条 PermissionRequest 送去微信问主人。拿到 allow / deny 才算有决定;其他一律
  * decision:null,让终端自己弹提示(hook 什么都不输出)。永远不抛。
@@ -381,7 +392,7 @@ export async function relayPermission(stateDir: string, req: CliPermissionReques
   if ('reason' in api) return { decision: null, status: api.reason }
   const f = opts.fetchImpl ?? fetch
   const now = opts.now ?? (() => Date.now())
-  const totalMs = opts.totalMs ?? (req.source === 'claude' ? CLAUDE_RELAY_TOTAL_MS : RELAY_TOTAL_MS)
+  const totalMs = opts.totalMs ?? relayTotalMs(req.source)
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => { setTimeout(r, ms) }))
   const within = (ms: number) => opts.signal ? AbortSignal.any([AbortSignal.timeout(ms), opts.signal]) : AbortSignal.timeout(ms)
   const pollMs = opts.pollMs ?? RELAY_POLL_MS

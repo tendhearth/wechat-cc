@@ -156,6 +156,7 @@ export function makeCliPermissionAsk(deps: CliPermissionAskDeps): (prompt: strin
     const result = ctx.deadline || ctx.onDecision ? deps.registerPending(hash, timeoutMs, meta, { deadline: ctx.deadline, onDecision: ctx.onDecision }) : deps.registerPending(hash, timeoutMs, meta)
     const t = setTimeout(() => { deps.sweepPending() }, timeoutMs + 1)
     ;(t as { unref?: () => void }).unref?.()
+    void result.then(() => clearTimeout(t), () => clearTimeout(t))
     return result
   }
 }

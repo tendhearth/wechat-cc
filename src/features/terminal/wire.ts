@@ -245,13 +245,13 @@ export function wireTerminal(d: WireTerminalDeps) {
     projectName: makeProjectNamer(() => d.projects.list()),
     onRelayed: (s) => cliEvents.notePermissionRelay(s),
     // 卡片和放行规则照用那台电脑报来的路径;落进登记处和那件事的换成家里的说法
-    onAsked: (req) => { const shown = follow.relabel(req); if (shown) cliEvents.permissionAsked(shown) },
+    onAsked: (req, hash) => { const shown = follow.relabel(req); if (shown) cliEvents.permissionAsked({ ...shown, hash }) },
     onExpired: () => ilink.sweepPendingPermissions(),
     onRuleAdded: (sessionId, line) => {
       const matter = matterStore.findBySurface('cli', sessionId)
       if (matter) matterLog.writeItem({ matterId: matter.id, kind: 'system', status: 'completed', payload: { text: line, ownerPermission: { ruleAdded: line } } })
     },
-    onSettled: (s, status, ownerPermission) => ownerPermission ? cliEvents.permissionSettled(s, status, ownerPermission) : cliEvents.permissionSettled(s, status),
+    onSettled: (s, status, ownerPermission, hash) => cliEvents.permissionSettled(s, status, ownerPermission, hash),
     remember: async req => {
       const initial = await terminalAskAsync(req)
       let first = true
@@ -275,7 +275,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   const forwarder = transport ? makeBrainForwarder({
     ...transport,
     keepsLocal: (cwd) => { const hold = holdOf(cwd); return hold instanceof Promise ? hold.then(h => !!h?.active) : !!hold?.active },
-    onSettled: (id, status) => cliEvents.permissionSettled(id, status),
+    onSettled: (id, status, hash) => cliEvents.permissionSettled(id, status, undefined, hash),
     notifyDesktop: (t, b) => notifyDesktop(t, b),
     projectName: makeProjectNamer(() => d.projects.list()),
     log: (t, l) => log(t, l),
@@ -365,7 +365,7 @@ export function wireTerminal(d: WireTerminalDeps) {
       const fwd = await forwarder.permissionOpen(req)
       if (!fwd) return cliPermissions.open(req, opts)
       // 只有脑那边真开了码才记 waiting;主人在场(owner_present)就留给终端,不挂「等你批准」(评审 10-15 #1)。
-      if (fwd.status === 'pending') cliEvents.permissionAsked(req)
+      if (fwd.status === 'pending') cliEvents.permissionAsked({ ...req, hash: fwd.hash })
       return fwd
     },
     status: (h) => cliPermissions.status(h),

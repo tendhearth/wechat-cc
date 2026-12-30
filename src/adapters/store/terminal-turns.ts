@@ -26,23 +26,28 @@ export function makeTerminalTurnLog(deps: { db: Db; log: MatterLog; matters: Pic
   }
   const runningTurn = (matterId: string) => db.query<{ id: string }, [string]>("SELECT id FROM matter_turns WHERE matter_id=? AND status='running' ORDER BY seq DESC LIMIT 1").get(matterId)?.id ?? null
   const openCard = (matterId: string) => db.query<{ item_key: string }, [string]>("SELECT item_key FROM matter_items WHERE matter_id=? AND kind='permission' AND status='started' AND item_key IS NOT NULL ORDER BY seq DESC LIMIT 1").get(matterId)?.item_key ?? null
+  const openCards = (matterId: string) => db.query<{ item_key: string; payload_json: string }, [string]>("SELECT item_key, payload_json FROM matter_items WHERE matter_id=? AND kind='permission' AND status='started' AND item_key IS NOT NULL ORDER BY seq").all(matterId)
+  const closeCard = (matterId: string, key: string, status: 'completed' | 'failed', outcome: string) =>
+    log.writeItem({ matterId, kind: 'permission', status, key, payload: { ...(log.item(matterId, key)?.payload ?? {}), outcome } })
   /**
    * 收掉这件事里所有还开着的卡(不论挂没挂在轮上)。没挂在轮上的那种(重启后先来的权限请求)在终端里答了就没有
    * 落定回调,不收就一直挂「等你」(Codex 评审)。发问 / 答完 ⇒ 已经答过了(completed,结果不知道);结束 / 开机 ⇒ failed。
    */
   const closeCards = (matterId: string, status: 'completed' | 'failed', outcome: string) => {
-    for (const r of db.query<{ item_key: string }, [string]>("SELECT item_key FROM matter_items WHERE matter_id=? AND kind='permission' AND status='started' AND item_key IS NOT NULL ORDER BY seq").all(matterId))
-      log.writeItem({ matterId, kind: 'permission', status, key: r.item_key, payload: { ...(log.item(matterId, r.item_key)?.payload ?? {}), outcome } })
+    for (const r of openCards(matterId)) closeCard(matterId, r.item_key, status, outcome)
   }
-  const ask = (matterId: string, req: Pick<Parameters<TerminalTurnLog['permissionAsked']>[0], 'tool_name' | 'summary' | 'display' | 'execution_cwd' | 'truncated' | 'deadline_at'>, at: number) => {
-    if (openCard(matterId)) return
+  const ask = (matterId: string, req: Pick<Parameters<TerminalTurnLog['permissionAsked']>[0], 'tool_name' | 'summary' | 'display' | 'execution_cwd' | 'truncated' | 'deadline_at' | 'hash'>, at: number) => {
+    // 一条会话能同时问好几件事(并行的步、助手)。有码的一条一张卡:手机按最新那张显示、按最新的码放行,合成一张就会
+    // 「看着 A、放行了 B」(2026-12-30 Codex 评审)。没码的是终端自己在问,又来一条新的 ⇒ 它多半已经答过了。
+    if (!req.hash) { if (openCard(matterId)) return }
+    else for (const r of openCards(matterId)) if (!JSON.parse(r.payload_json).hash) closeCard(matterId, r.item_key, 'completed', 'answered_in_terminal')
     const turnId = runningTurn(matterId)
     const { tool_name: tool, summary, display, execution_cwd: cwd } = req
     const truncated = (summary?.length ?? 0) > SUMMARY_MAX ? true : req.truncated
-    log.writeItem({ matterId, ...(turnId ? { turnId } : {}), kind: 'permission', status: 'started', key: `perm:${at}`, payload: {
+    log.writeItem({ matterId, ...(turnId ? { turnId } : {}), kind: 'permission', status: 'started', key: `perm:${req.hash ?? at}`, payload: {
       tool, ...(summary ? { summary: summary.slice(0, SUMMARY_MAX) } : {}),
       ...(display ? { display } : {}), ...(cwd ? { cwd } : {}), ...(truncated !== undefined ? { truncated } : {}),
-      ...(req.deadline_at ? { until: req.deadline_at } : {}),
+      ...(req.deadline_at ? { until: req.deadline_at } : {}), ...(req.hash ? { hash: req.hash } : {}),
     } })
   }
   return {
@@ -84,10 +89,10 @@ export function makeTerminalTurnLog(deps: { db: Db; log: MatterLog; matters: Pic
     permissionAsked(req, at) {
       ask(matterOf(req), req, at)
     },
-    permissionSettled(sessionId, status, ownerPermission) {
+    permissionSettled(sessionId, status, ownerPermission, hash) {
       const m = matters.findBySurface('cli', sessionId)
       if (!m) return false
-      const key = openCard(m.id)
+      const key = hash ? openCards(m.id).find(r => r.item_key === `perm:${hash}`)?.item_key : openCard(m.id)
       if (!key && !ownerPermission) return false
       log.writeItem({ matterId: m.id, kind: 'permission', status: status === 'allow' ? 'completed' : 'failed',
         ...(key ? { key } : {}), payload: { ...(key ? log.item(m.id, key)?.payload : {}), outcome: status, ...(ownerPermission ? { ownerPermission } : {}) } })
