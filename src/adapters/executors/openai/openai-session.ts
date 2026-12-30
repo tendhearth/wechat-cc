@@ -41,6 +41,8 @@ export interface FailureReport{events:AgentEvent[];state:ApiSessionState;finish:
 
 export interface OpenAiPurpose{
   readonly maxSteps:number
+  /** 对话:步数用完时再问最后一次,带上这句(只在这次请求里,不进历史),让它把查到的和没做完的说出来。不给 ⇒ 步数用完就算失败。 */
+  readonly wrapUp?:string
   /** 工作台:finishReason 必须是 stop / tool-calls、最后一步要有字、响应形状逐项核,否则不算完成。对话:照收(半截也是回复)。 */
   readonly strict:boolean
   /** Isolated evaluations distinguish empty reasoning exhaustion from invalid answers. */
@@ -196,6 +198,25 @@ export function openOpenAiSession(args:{model:APIModel;history:SessionHistory;pu
         }
         check(signal)
         if(followUps.length)history.save([...history.messages(),...followUps])
+      }
+      if(purpose.wrapUp){
+        check(signal);purpose.check?.()
+        // 工具照样带着:历史里有工具调用时,有的网关不收没有 tools 的请求。它还要调就不算答复,照旧按步数用完收尾。
+        const turn=model.stream(structuredClone([...history.messages(),userMessage(purpose.wrapUp)]),purpose.tools(),signal,true)
+        lastRequest=turn
+        void turn.finished.catch(()=>undefined)
+        let answer=''
+        const result=await(async()=>{for await(const delta of turn.deltas)if(delta.kind==='text')answer+=delta.text;return turn.finished})().catch(()=>null)
+        check(signal)
+        if(result){
+          if(result.usage)usage=sumTurnUsage(usage,result.usage)
+          if(answer.trim()&&!result.toolCalls.length){
+            steps++
+            history.save([...history.messages(),...result.messages.filter(m=>m.role==='assistant')],'ready')
+            push({kind:'text',text:answer})
+            push({kind:'result',sessionId:history.id,numTurns:steps,durationMs:Date.now()-started,...(usage?{usage}:{})});return
+          }
+        }
       }
       fail('api_task_step_limit')
     }catch(error){
