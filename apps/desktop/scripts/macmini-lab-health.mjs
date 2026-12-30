@@ -31,7 +31,7 @@ export async function labHealth({ labHome, lockPath, fs = nativeFs, now = () => 
   try {
     const real = await fs.realpath(labHome)
     health.labRealPath = real
-    // launchd agents (Appium, CoreSimulator) get "Operation not permitted" on
+    // launchd agents (such as CoreSimulator) get "Operation not permitted" on
     // /Volumes/* until someone grants access at the mini's own screen.
     if (real.startsWith('/Volumes/')) warnings.push(`lab_on_external_volume: ${real} — launchd agents cannot read it without a privacy grant`)
   } catch (error) { health.labRealPath = null; warnings.push(`lab_unreadable: ${error.code ?? error.message}`) }

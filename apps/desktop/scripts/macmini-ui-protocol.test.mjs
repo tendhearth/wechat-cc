@@ -1,13 +1,13 @@
 import { posix, win32 } from 'node:path'
 import { test, expect } from 'vitest'
-import { assertMiniIdentity, assertLoopbackEndpoint, assertEmbeddedEndpoint, createOfflineSession, sshInvocation } from './macmini-ui-protocol.mjs'
+import { assertMiniIdentity, assertEmbeddedEndpoint, offlineEnvironment, sshInvocation } from './macmini-ui-protocol.mjs'
 import * as protocol from './macmini-ui-protocol.mjs'
 
 const lab = '/Users/homebot/ci/cc-ui-lab/cc-pet-feel-20261101'
 const headlessLab = '/Users/xgz/ci/cc-ui-lab/base-20261212'
 const XGZ = { computerName: 'xgz’s Mac Mini', homeDir: '/Users/xgz', platformName: 'darwin' }
 const HOMEBOT = { computerName: 'Homebot’s Mac mini', homeDir: '/Users/homebot', platformName: 'darwin' }
-const WINDOW_LANES = ['doctor', 'native-smoke', 'capture', 'embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build']
+const WINDOW_LANES = ['embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build']
 const HEADLESS_LANES = ['status', 'unit', 'browser', 'app-status', 'app-prepare', 'app-build', 'app-maestro']
 const fixture = () => ({ bundleId: 'com.tendhearth.cc-motion-qa-20261029',
   appPath: `${lab}/native-target/debug/bundle/macos/Tendhearth CC Motion QA.app`, stateRoot: `${lab}/state/run-1` })
@@ -109,14 +109,14 @@ test('every lane the protocol accepts is classified as headless or window, so a 
 test('secondary sessions remain inside their own QA lab without crossing machine roots', () => {
   const secondary = '/Users/homebot/ci/cc-ui-lab/cc-pet-feel-20261101'
   const input = { ...fixture(), appPath: `${secondary}/QA.app`, stateRoot: `${secondary}/artifacts/test/state` }
-  expect(createOfflineSession(input).capabilities.alwaysMatch['appium:environment'].WECHAT_STATE_DIR).toBe(`${input.stateRoot}/daemon`)
+  expect(offlineEnvironment(input).WECHAT_STATE_DIR).toBe(`${input.stateRoot}/daemon`)
   for (const invalid of [
     { ...input, stateRoot: `${headlessLab}/state` },
     { ...input, appPath: `${headlessLab}/QA.app`, stateRoot: `${headlessLab}/artifacts/test/state` },
     { ...input, appPath: '/Users/home/cc-ui-lab/cc-motion-drag-20261030/QA.app', stateRoot: '/Users/home/cc-ui-lab/cc-motion-drag-20261030/state' },
     { ...input, appPath: '/Users/homebot/ci/other/QA.app' },
     { ...input, stateRoot: `${secondary}/../../outside` },
-  ]) expect(() => createOfflineSession(invalid)).toThrow(/QA|lab/)
+  ]) expect(() => offlineEnvironment(invalid)).toThrow(/QA|lab/)
 })
 
 test('secondary SSH execution requires an explicit known target and never falls back locally', () => {
@@ -128,44 +128,24 @@ test('secondary SSH execution requires an explicit known target and never falls 
   for (const target of ['localhost', 'primary', 'unknown', 'home', 'homes-mac-mini', 'homebot; touch /tmp/unsafe']) expect(() => sshInvocation('embedded', target)).toThrow(/target/)
 })
 
-test('the UI API cannot be redirected to a LAN/public host, credentials or another endpoint', () => {
-  expect(assertLoopbackEndpoint('http://127.0.0.1:4723')).toBe('http://127.0.0.1:4723')
-  for (const endpoint of ['http://0.0.0.0:4723', 'http://example.com:4723', 'http://127.0.0.1:8080',
-    'http://user:secret@127.0.0.1:4723', 'http://127.0.0.1:4723/other', 'http://127.0.0.1:4723?token=secret']) {
-    expect(() => assertLoopbackEndpoint(endpoint)).toThrow(/loopback/)
-  }
+test('the QA application starts with only isolated empty-state paths', () => {
+  expect(offlineEnvironment(fixture())).toEqual({ WECHAT_STATE_DIR: `${lab}/state/run-1/daemon`,
+    WECHAT_CC_WORKBENCH_STATE_DIR: `${lab}/state/run-1/workbench`, WECHAT_CC_NO_BUNDLE_MIGRATE: '1' })
 })
 
-test('the native session is explicitly bound to QA and isolated empty-state paths', () => {
-  const caps = createOfflineSession(fixture()).capabilities.alwaysMatch
-  expect(caps).toMatchObject({ platformName: 'mac', 'appium:automationName': 'mac2',
-    'appium:bundleId': fixture().bundleId, 'appium:systemHost': '127.0.0.1', 'appium:systemPort': 10100,
-    'appium:noReset': false, 'appium:environment': {
-      WECHAT_STATE_DIR: `${lab}/state/run-1/daemon`,
-      WECHAT_CC_WORKBENCH_STATE_DIR: `${lab}/state/run-1/workbench`, WECHAT_CC_NO_BUNDLE_MIGRATE: '1',
-    } })
-  expect(Object.keys(caps['appium:environment']).sort()).toEqual(['WECHAT_CC_NO_BUNDLE_MIGRATE', 'WECHAT_CC_WORKBENCH_STATE_DIR', 'WECHAT_STATE_DIR'])
-  expect(caps).not.toHaveProperty('appium:prerun')
-  expect(caps).not.toHaveProperty('appium:postrun')
-})
-
-test('production apps and paths outside the lab fail before any UI session is created', () => {
+test('production apps and paths outside the lab fail before the QA application starts', () => {
   for (const input of [
     { ...fixture(), bundleId: 'com.tendhearth.wechat-cc' },
     { ...fixture(), bundleId: 'com.apple.finder' },
+    { ...fixture(), bundleId: 'com.tendhearth.cc-native-control-20261030' },
     { ...fixture(), appPath: '/Applications/Tendhearth CC.app' },
     { ...fixture(), appPath: `${lab}/../../Applications/QA.app` },
     { ...fixture(), stateRoot: '/Users/home/.claude/channels/wechat' },
-  ]) expect(() => createOfflineSession(input)).toThrow(/QA|lab/)
-})
-
-test('even the native input control remains an isolated test app', () => {
-  const caps = createOfflineSession({ ...fixture(), bundleId: 'com.tendhearth.cc-native-control-20261030', appPath: `${lab}/Native Input Control.app` }).capabilities.alwaysMatch
-  expect(caps['appium:bundleId']).toBe('com.tendhearth.cc-native-control-20261030')
+  ]) expect(() => offlineEnvironment(input)).toThrow(/QA|lab/)
 })
 
 test('the local entry transports a bounded request through strict SSH, with no desktop fallback', () => {
-  const request = sshInvocation('native-smoke')
+  const request = sshInvocation('embedded-build')
   expect(request.file).toBe('ssh')
   expect(request.args).toContain('homebot-mac-mini')
   expect(request.args).toContain('BatchMode=yes')
@@ -175,8 +155,8 @@ test('the local entry transports a bounded request through strict SSH, with no d
   expect(request.args).toContain('PermitLocalCommand=no')
   expect(request.args).toContain('ClearAllForwardings=yes')
   expect(request.args.at(-1)).toContain('/Users/homebot/ci/cc-ui-lab/run.mjs')
-  expect(JSON.parse(request.input)).toEqual({ command: 'native-smoke' })
-  for (const command of ['osascript', 'native-smoke; touch /tmp/unsafe', 'shell', '']) {
+  expect(JSON.parse(request.input)).toEqual({ command: 'embedded-build' })
+  for (const command of ['osascript', 'embedded; touch /tmp/unsafe', 'shell', '', 'doctor', 'native-smoke', 'capture']) {
     expect(() => sshInvocation(command)).toThrow(/command/)
   }
 })

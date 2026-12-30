@@ -85,7 +85,7 @@ async function until(check) {
 
 real('short and legacy requests call runRemote directly without creating jobs', async () => {
   const { start, jobs } = fixture()
-  for (const command of ['status', 'doctor', 'embedded', 'unit']) {
+  for (const command of ['status', 'embedded', 'unit']) {
     const request = command === 'unit' ? { kind: 'ui' } : undefined
     expect(await start(request, command).done).toEqual({ out: 'direct ' + JSON.stringify({ command }) + '\n', err: '', code: 3 })
     expect(existsSync(jobs)).toBe(false)

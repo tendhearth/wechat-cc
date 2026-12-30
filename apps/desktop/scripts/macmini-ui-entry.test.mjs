@@ -13,7 +13,7 @@ import { readJsonFile } from '../../../src/lib/read-json-file'
 const jsonBody = input => JSON.parse(input.subarray(4 + input.readUInt32BE(0)))
 
 test('fake SSH carries gate limits to both remote lanes and propagates failure', () => {
-  for (const lane of ['status', 'doctor', 'native-smoke', 'capture', 'browser', 'unit', 'embedded',
+  for (const lane of ['status', 'browser', 'unit', 'embedded',
     'embedded-build', 'app-status', 'app-prepare', 'app-build', 'app-maestro']) {
     const calls = []
     const fakeSSH = (...args) => { calls.push(args); return { status: 124 } }
@@ -26,14 +26,14 @@ test('fake SSH carries gate limits to both remote lanes and propagates failure',
     expect(jsonBody(options.input).command).toBe(lane)
     expect(options.env.PATH).toBe('/fake-ssh')
     // 没点名机器时:不开窗口的去默认测试机,要开窗口的去没人用的那台;哪条道都不再去大脑那台。
-    const windowLane = ['doctor', 'native-smoke', 'capture', 'embedded', 'embedded-build'].includes(lane)
+    const windowLane = ['embedded', 'embedded-build'].includes(lane)
     expect(args).toContain(windowLane ? 'homebot-mac-mini' : 'xgz-mac-mini')
     expect(args).not.toContain('homes-mac-mini')
   }
 })
 
 test('a lane that opens a real window is refused for the shared machine before SSH is contacted', () => {
-  for (const lane of ['doctor', 'native-smoke', 'capture', 'embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build']) {
+  for (const lane of ['embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build']) {
     expect(() => main(['node', 'entry', lane, 'xgz'], { CC_UI_EXPECTED_SOURCE: 'a'.repeat(40) }, () => { throw Error('SSH called') })).toThrow(/WINDOW_BLOCKED/)
   }
   expect(() => main(['node', 'entry', 'browser', 'home'], {}, () => { throw Error('SSH called') })).toThrow(/target/)
@@ -49,7 +49,7 @@ test('the receiver refuses window lanes on the shared machine before queueing, l
   const gate = remote.indexOf('assertLaneAllowed(mini, request.command)')
   expect(gate).toBeGreaterThan(remote.indexOf('validateRequest(request)'))
   for (const later of ['readFile(configPath', 'await acquireMachineLock', 'await mkdir(run', "request.command === 'status'"]) expect(gate).toBeLessThan(remote.indexOf(later))
-  // 与 NATIVE_BLOCKED / APP_BLOCKED 一样退出 2:是「这台机器不做这件事」,不是测试失败。
+  // 与 APP_BLOCKED 一样退出 2:是「这台机器不做这件事」,不是测试失败。
   expect(remote).toContain('try { assertLaneAllowed(mini, request.command) } catch (error) { console.error(error.message); return 2 }')
   // 驱动真实窗口的脚本自己也查一遍:就算有人绕开执行器直接跑它,也开不出窗口。
   const embedded = readFileSync(new URL('./macmini-embedded-ui.mjs', import.meta.url), 'utf8')
@@ -83,13 +83,6 @@ test('the base source commit comes from the lab base receipt, and from git only 
   } finally { rmSync(root, { recursive: true, force: true }) }
   const remote = readFileSync(new URL('./macmini-ui-remote.mjs', import.meta.url), 'utf8')
   expect(remote.match(/rev-parse/g)).toHaveLength(1)
-})
-
-test('status on the shared machine never contacts a UI driver and does not need one to be healthy', () => {
-  const remote = readFileSync(new URL('./macmini-ui-remote.mjs', import.meta.url), 'utf8')
-  expect(remote).toContain("const endpoint = mini.windows ? assertLoopbackEndpoint(config.endpoint) : null")
-  expect(remote).toContain("if (!mini.windows) controller = { ready: false, message: 'headless-only machine: no UI driver is installed or contacted here' }")
-  expect(remote).toContain('return controller.ready || !mini.windows ? 0 : 1')
 })
 
 test('invalid limits fail before fake SSH executes', () => {
@@ -252,19 +245,3 @@ test('attention UI evidence uses the locked browser lane and a test-only baselin
  expect(remote).toContain("selected.appRoot !== config.appRoot")
  expect(remote.indexOf('assertExpectedSource(process.env.CC_UI_EXPECTED_SOURCE, actual)')).toBeLessThan(remote.indexOf('await mkdir(run'))
 })
-
-
-
-
-
-
-test('unified acceptance uses the bounded suite',()=>{
- const calls=[]
- main(['node','entry','browser','homebot'],{CC_UI_BROWSER_SUITE:'mini-ui-acceptance'},(...args)=>{calls.push(args);return{status:0}})
- expect(calls[0][1].at(-1)).toContain('CC_UI_BROWSER_SUITE=mini-ui-acceptance')
- expect(()=>main(['node','entry','browser'],{CC_UI_BROWSER_SUITE:'arbitrary.spec.ts'},()=>{throw Error('SSH called')})).toThrow('Invalid browser suite')
- const remote=readFileSync(new URL('./macmini-ui-remote.mjs',import.meta.url),'utf8')
- expect(remote).toContain("'butler-checkup.spec.ts'")
- expect(remote).toContain("['task-detail-minimal.spec.ts','--grep','ordinary single-executor']")
-})
-

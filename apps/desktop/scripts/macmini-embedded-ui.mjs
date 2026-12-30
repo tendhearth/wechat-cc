@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile, realpath } from 'node:fs/promises'
 import { createWriteStream } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
-import { assertExpectedSource, assertLaneAllowed, isInsideLab, miniConfiguration, assertEmbeddedEndpoint, createOfflineSession } from './macmini-ui-protocol.mjs'
+import { assertExpectedSource, assertLaneAllowed, isInsideLab, miniConfiguration, assertEmbeddedEndpoint, offlineEnvironment } from './macmini-ui-protocol.mjs'
 import { islandAcceptance, islandLogLines, islandQuit, resetIslandSetting, watchCrashReports } from './macmini-embedded-island.mjs'
 
 const mini = miniConfiguration({ computerName: execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8' }).trim(),
@@ -39,11 +39,11 @@ if (desk) {
   assert.equal(receipt.binaryHash, binaryHash)
 }
 const stateRoot = join(output, 'app-state')
-const environment = { ...process.env, ...createOfflineSession({
+const environment = { ...process.env, ...offlineEnvironment({
   bundleId: info('CFBundleIdentifier'),
   appPath: join(mini.labHome, relative(lab, app)),
   stateRoot: join(mini.labHome, relative(lab, stateRoot)),
-}).capabilities.alwaysMatch['appium:environment'] }
+}) }
 for (const folder of ['daemon', 'workbench']) await mkdir(join(stateRoot, folder), { recursive: true, mode: 0o700 })
 
 async function api(path, body, method = body ? 'POST' : 'GET') {

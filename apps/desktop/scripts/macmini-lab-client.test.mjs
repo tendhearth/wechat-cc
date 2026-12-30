@@ -73,7 +73,7 @@ test('management commands use the bootstrap on the headless default or named tar
 })
 
 test('only long UI commands opt into the job transport, with original bodies', () => {
-  for (const command of ['status', 'doctor', 'embedded', 'embedded-desk', 'capture', 'native-smoke', 'app-status',
+  for (const command of ['status', 'embedded', 'embedded-desk', 'app-status',
     'browser', 'unit', 'app-prepare', 'app-build', 'app-maestro', 'embedded-build', 'embedded-desk-build']) {
     const long = ['browser', 'unit', 'app-prepare', 'app-build', 'app-maestro', 'embedded-build', 'embedded-desk-build'].includes(command)
     const code = main(['node', 'entry', command], { CC_UI_EXPECTED_SOURCE: 'a'.repeat(40) }, (_, args, { input }) => {

@@ -12,7 +12,7 @@
 | 谁在用 | 有人天天在用 | 没人用的专用账号 |
 | 能不能开真实窗口 | **不能** | 能 |
 | 不开窗口的道：`status` `browser` `unit` `app-status` `app-prepare` `app-build` `app-maestro` | 跑，不点名机器时默认来这台 | 点名才来 |
-| 开窗口的道：`embedded` `embedded-build` `embedded-desk` `embedded-desk-build` `native-smoke` `capture` `doctor` | **拒绝** | 跑，不点名机器时默认来这台 |
+| 开窗口的道：`embedded` `embedded-build` `embedded-desk` `embedded-desk-build` | **拒绝** | 跑，不点名机器时默认来这台 |
 | lab 在哪 | `/Users/xgz/ci/cc-ui-lab` | `/Users/homebot/ci/cc-ui-lab`（实际在外置盘 `/Volumes/Build`） |
 
 **homes-mac-mini 不再跑任何测试。** 它是大脑，跑着微信中枢和 brain 会话，只当 SSH 跳板。入口的机器名单（`apps/desktop/scripts/macmini-ui-protocol.mjs` 的 `MINIS`）里已经没有它，`home` 这个名字会被当成未知机器拒绝。
@@ -28,7 +28,7 @@
 所以会开出真实窗口的道在这台上跑不起来，四处各拦一次：
 
 1. 本机入口发 SSH 之前就报 `WINDOW_BLOCKED`，不连机器。
-2. 测试机收到请求后，在读配置、排队、拿锁、建目录之前再查一遍，退出 2（和 `NATIVE_BLOCKED`、`APP_BLOCKED` 一样，意思是「这台机器不做这件事」，不是测试失败）。
+2. 测试机收到请求后，在读配置、排队、拿锁、建目录之前再查一遍，退出 2（和 `APP_BLOCKED` 一样，意思是「这台机器不做这件事」，不是测试失败）。
 3. 驱动 QA 窗口的 `macmini-embedded-ui.mjs` 自己开头再查一遍，绕开执行器直接跑它也没用。
 4. QA 窗口包本身只认 homebot 那一对机器名和账号，在别的机器上启动就退出。
 
@@ -78,7 +78,7 @@ Host homebot homebot-mac-mini
 
 **Ctrl-C 会停任务，合盖不会。** 发起长任务的那条命令收到 SIGINT / SIGTERM 时，客户端会请求取消一次，分别以 130 / 143 退出。断网时取消可能送不到，恢复连接后用 `jobs` 核对，必要时再发 `cancel`。手动 `attach` 不一样：在那里按 Ctrl-C 只是不看了，任务照跑，要停它得明说 `cancel`。
 
-**短任务和快照还是老样子。** `status`、`doctor`、开真实窗口的验收本身、三种快照接收仍随发起它的那条连接运行：连接一断，测试机上的进程下一次输出时发现客户端没了，按挂断处理，整组结束、关自有模拟器、放锁再退出（退出码 129）。
+**短任务和快照还是老样子。** `status`、开真实窗口的验收本身、三种快照接收仍随发起它的那条连接运行：连接一断，测试机上的进程下一次输出时发现客户端没了，按挂断处理，整组结束、关自有模拟器、放锁再退出（退出码 129）。
 
 **以前不是这样（2026-12-13 以前）。** 所有任务的寿命都绑在发起它的那条 SSH 连接上，结果只经这条连接回来，连接一断这一趟就白跑。四十分钟的 App 全套从笔记本上发起，12-13 一晚上断了两次：00:40 笔记本合盖，当时测试机上的任务当场崩溃，一个死进程占着家族锁两个小时（#1205 修成干净收尾：掐线后 30 秒内放锁）；03:12 线路真断了一次，任务按挂断收了尾，但那一趟还是白跑。所以才把长任务改成脱离连接运行。
 
@@ -95,7 +95,7 @@ Host homebot homebot-mac-mini
 
 | 路径 | 是什么 |
 |---|---|
-| `active.json` | `root`、`browserSourceRoot`、`browserRuntimeRoot` 都指向 `base-20261212`；接收快照后多出 `browserRoot`、`appRoot`。这台不装 UI 驱动，所以没有 `endpoint` 和 `runtime` |
+| `active.json` | `root`、`browserSourceRoot`、`browserRuntimeRoot` 都指向 `base-20261212`；接收快照后多出 `browserRoot`、`appRoot`。 |
 | `macmini-lab-bootstrap.mjs` | 启动器，`lab-install` 装的，版本 1 |
 | `base-20261212/project` + `snapshot.json` | 公开源码缓存，`486f6547` 的单提交浅克隆，直接从 GitHub 取 |
 | `base-20261212/toolchain/bin/bun` | Bun 1.3.14（与 CI 同版本），核对过官方 SHASUMS256 |
@@ -109,7 +109,7 @@ Host homebot homebot-mac-mini
 
 还没装的：Rust（`unit` 的原生单测要用，登记的位置是 `rust/toolchains/stable-aarch64-apple-darwin`）。这条道在这台上还没跑过。
 
-Rust 是有意没装的（2026-12-13 定）：`unit` 道里的原生单测跑的是 lab 的底座源码，不是当前提交（见下面「homes 那台当测试机时的环境」里讲各条道的那一段），装了也验不到你的改动。当前提交的 Rust 单测 2026-12-13 起由 CI 的 `desktop · rust tests` 跑（见 [ci-and-flakes.md](ci-and-flakes.md)）。
+Rust 是有意没装的（2026-12-13 定）：`unit` 道里的原生单测跑的是 lab 的底座源码，不是当前提交（见下面「`unit` 跑的是什么」），装了也验不到你的改动。当前提交的 Rust 单测 2026-12-13 起由 CI 的 `desktop · rust tests` 跑（见 [ci-and-flakes.md](ci-and-flakes.md)）。
 
 **依赖变了要重新预热，这一步现在还得人来做。** 快照接收和测试都是断网的：`bun.lock` 里出现缓存没有的包，或者 Playwright 升级后要换浏览器版本，`macmini-browser-snapshot.mjs` 或 `browser` 会失败。预热的做法是在测试机的 lab 里取一份目标提交，联网跑一次 `bun install --frozen-lockfile --ignore-scripts`（`BUN_INSTALL_CACHE_DIR` 指到 `bun-cache`）和 `playwright install --only-shell chromium`（`PLAYWRIGHT_BROWSERS_PATH` 指到 `cache/browser`）。两台测试机的 `BUN_INSTALL_CACHE_DIR` 都指向 `~/ci/cc-ui-lab/bun-cache`，预热时同样要拿家族锁并把临时 `HOME` 放在 lab 内。App 道已经有 `app-prepare` 做这件事；桌面浏览器道缺一个对应的登记入口，是欠的账。
 
@@ -127,83 +127,29 @@ node apps/desktop/scripts/macmini-ui.mjs cancel <id> [xgz|homebot]
 
 任务目录是测试机上的 `~/ci/cc-ui-lab/jobs/<id>/`（0700）。里面有原始请求 `body`、进程信息 `state.json`、`out.log`、`err.log` 和退出回执 `result.json`。每次新建任务时删除已结束超过 7 天的目录。运行中或缺回执的目录保留。进程消失但没有回执时，`jobs` 显示 `lost`，`attach` 报错并退出 1。任务自己的退出码恰好是 255 时，回执里照实记 255，跟随和 `attach` 按 1 报告：255 是 SSH 报「连接没了」的码，原样交回去客户端会把一个已经结束的任务当成断线，一直重连。
 
-### 2026-12-12 在 xgz-mini 上实际跑过的
+### 写 App 流程时留意
 
-都经仓库入口、拿家族锁，源码是本分支已推送的提交 `3b0f50f8f`：
+- **iOS 上 `hideKeyboard` 是从屏幕正中划一小下，正中要是个按钮就会被当成点击。** 单行输入框按回车就失焦，用回车收键盘。
+- **先滚到再点。** 就地展开的选项可能在屏幕外。
+- **流程只在英文界面下验证过。** 自有设备的系统语言是英文；流程里写的中文备选没有被跑到过。
+- **流程之间会经钥匙串串味。** App 把选的语言存在钥匙串里，`launchApp: clearState` 清不到，所以运行器在每条流程开始前执行 `simctl keychain <自有设备> reset`；重置失败就把这一条记成失败。
+- 流程失败可能在模拟手机上留下系统框，结束 App 它也不走，所以失败以后运行器先重启自有模拟器。
+- 从笔记本发起长任务时用 `caffeinate -s` 包一层（只在接电源时保持唤醒）。
 
-| 道 | 结果 |
-|---|---|
-| `lab-install` | 装上启动器（排在别的家族检查后面等到锁才装） |
-| `status` | 退出 0；`windows: false`，不连 UI 驱动 |
-| `macmini-browser-snapshot.mjs after` | 通过：增量源码核对、断网安装 1732 个包 |
-| `browser` | 第一次 30 条失败，全是 `spawn bun ENOENT`：夹具从 PATH 起 bun，而 PATH 里只有账号主目录的 `~/.bun/bin`，这台账号下没装。把登记的那份 Bun 放进 PATH 后 **90 条全过**，出了 96 张截图 |
-| `macmini-app-snapshot.mjs` | 通过（核验过的增量） |
-| `app-status` | 工具齐：Bun 1.3.14、Expo 57.0.26、Xcode 27.2、Java 21、Maestro 2.12.1、CocoaPods 1.16.2。第一次跑完那个账号主目录里多出 `~/.maestro`（JVM 的主目录不看 `$HOME`），已改成落在 lab 里并删掉了那个目录 |
-| `app-prepare` | 通过 |
-| `app-build` | 通过：断网沙盒内 Release 构建 `BUILD SUCCEEDED`，约 4 分钟 |
-| `app-maestro chat` | 通过。模拟器全程没有窗口：系统登记表里多出的只有 CoreSimulator 自己的渲染服务（`SimMetalHost`、`SimRenderServer`），前台应用没变，结束后自有设备关机 |
-| `app-maestro all` | 37 条里 **35 条通过**，约 42 分钟。没过的两条是流程自己的问题，见下。这一趟跑的时候那台机器上正有人在用（前台是别人的应用），132 次采样前台应用一次没变，登记表里多出的只有类型为 `BackgroundOnly` 的 CoreSimulator 渲染服务，残留进程数一直是 0。**2026-12-13 两条流程和钥匙串串味都修好以后重跑：37 条全过**（见下） |
+### homebot 换提交、换依赖时
 
-App 全套一共发起了七次才跑完，前六次每次撞出一个问题，都修在这次的改动里：
-
-| 第几次 | 停在哪 | 原因 | 怎么修的 |
-|---|---|---|---|
-| 1 | 第 30 条 `pair-link`，等了 13 分钟手动停的 | 测试驱动没起来，Maestro 每 120 秒重等一轮，没有尽头；另外每条流程都留下一个孤儿 `simctl`，攒了 30 个 | 单条流程限时 10 分钟；圈设备集的那层 `xcrun` 改成 `exec`；每一步结束把同组的后台进程收掉 |
-| 2 | 同一条，10 分钟整被结束，下一条接着卡 | `pair-invalid` 失败时在模拟手机上留下相机授权框，挡住后面每一条的测试驱动（`Failed to background test runner within 30.0s`） | 先试了「下一条开始前结束 App」，见第 6 次 |
-| 3 | 第 14 条 | 发起测试的笔记本合盖。测试机上的任务当场崩溃，死进程占着家族锁两个小时 | 客户端没了按挂断处理：收尾、放锁再退出 |
-| 4 | 第 21 条 | 直连线路超时 45 秒 | 没什么可修的；测试机这次自己收了尾 |
-| 5 | 第 5 条 | 笔记本电池供电下空闲睡眠 | 从笔记本发起长任务时用 `caffeinate -s` 包一层（只在接电源时保持唤醒） |
-| 6 | 第 30 条 | 「结束 App」没用：框是系统的，App 没了它还在主屏上（截图确认） | 换成流程失败后重启自有模拟器 |
-| 7 | 跑完 | — | `pair-invalid` 失败 → 重启 → `pair-link` 17 步全过 |
-
-**两条流程本身是红的，和换机器无关。2026-12-13 另开一条改动修好了，两条都是流程自己的问题，产品代码没动：**
-
-- `demo-walkthrough`：语言选项在开关下方就地展开，开关贴着屏幕下沿时选项在屏幕外，找不到 `settings-language-en`。改成点开关之后先滚到选项再点。
-- `pair-invalid`：iOS 上 Maestro 的 `hideKeyboard` 是从屏幕正中划一小下。出了错误提示以后页面往下挪了三行，扫码按钮正好在屏幕正中，这一划被当成点击，弹出相机授权框，键盘收不掉。（当时以为是第二次点输入框时误触的，读了 Maestro 驱动才知道是收键盘那一下。）单行输入框按回车就失焦，改用回车收键盘。扫码按钮和输入框在同一个滚动区里，人能滚过去改，所以不是产品问题。
-
-修好以后在 xgz-mini 上两条各跑两遍，四次都过。**写流程时留意：iOS 上 `hideKeyboard` 那一下从屏幕正中出发、只划很短一段，正中要是个按钮就会被当成点击。**
-
-**流程之间经钥匙串串味（2026-12-13 发现，同日修在运行器里）。** 上面两条修好以后第一次跑全套，37 条里 `compose` 和 `goals-edit` 红了，单独重跑也红。问题不在这两条：
-
-- App 把「设置里选的语言」存在钥匙串里，流程开头的 `launchApp: clearState` 清不到钥匙串。
-- `demo-walkthrough` 修好以后会真的把语言切成英文、再切成中文，然后留在中文（修之前它走不到切语言那一步，所以一直没露出来）。之后同一台自有设备上的每一条流程、每一次运行都在中文界面下跑。
-- 这两条的断言和手势是按英文界面写的。事项行的无障碍标签在中文下用全角逗号（`Maestro demo task，这一轮做完了，09:45`），`compose` 的正则写的是半角；`goals-edit` 里 `hideKeyboard` 那一划在中文版面下收不掉键盘。
-- 证据：同一个快照上更早的六次运行，`compose` 看到的标签都是 `Maestro demo task, Done for this round, …`；`demo-walkthrough` 第一次通过之后变成中文。手工把设备的钥匙串重置一次，两条立刻恢复通过。
-
-修法：运行器在每条流程开始前执行 `simctl keychain <自有设备> reset`（0.2 秒），排在失败后的重启之后、Maestro 之前。上一条过没过都做，因为带东西过来的可以是一条通过的流程，也可以是上一次运行；重置失败就把这一条记成失败，不在带着残留的设备上跑。
-
-| 在 xgz-mini 上验的 | 结果 |
-|---|---|
-| 旧运行器：先跑 `demo-walkthrough`，再跑 `compose` | `demo-walkthrough` 过，`compose` 红（修复前的样子） |
-| 新运行器：接着跑 `compose`、`goals-edit` | 都过，每条前面各有一步 `keychain-reset-*` |
-| 新运行器跑全套（经脱离连接的任务，45 分钟） | **37 条全过**，37 步钥匙串重置，没有触发失败后的重启；结束后锁放了，自有设备关机，没有残留进程。全套上一次全过是 2026-11-06 在 homes 上（那时 16 条） |
-
-（`goals-*` 四条流程随功能在 2026-12-25 删掉了。）
-
-留意两点。**流程只在英文界面下验证过**：自有设备的系统语言是英文，钥匙串清掉以后 App 跟随系统；流程里写的中文备选（`(这一轮做完了|Done for this round)` 这类）没有被跑到过，`compose` 和 `goals-edit` 在中文界面下现在过不了。每个 App 快照有自己的设备集和设备，换快照天然是干净的；串味只发生在同一个快照的流程之间和多次运行之间。
-
-homes 上最后一次跑全套是 2026-11-06（那时只有 16 条流程，全过），之后 App 和流程都改了很多，没有人再跑过全套；CI 不跑这些流程。
-
-homebot 这次做了的：装上启动器；修好 `status`（它的源码底座是归档不是 git 克隆，原来一问提交号就崩）。`status homebot` 现在出报告，退出码仍是 1，因为那台没装 Appium，`native-smoke`、`capture`、`doctor` 本来就跑不了（见下面「外部桌面控制仍缺系统授权」）。**开窗口的 `embedded*` 当时没有在 homebot 上重跑**（文档里写的「上一次跑通是 2026-11-01」其实是 homes 那台的证据，homebot 这条道此前没跑通过）。
-
-**2026-12-13 在 homebot 上跑通了**（dev `9aae7a411`）：`embedded-desk-build` 离线编译 1 分 36 秒出包，`embedded-desk` 开真实窗口验收通过。为此补了三样东西，换提交、换依赖时照这个来：
-
-- **依赖缓存**：当时用 `~/.bun/install/cache` 联网预热到 dev `9aae7a411`（1732 个包，2.7 GB）。2026-12-27 起，快照和预热只用 `~/ci/cc-ui-lab/bun-cache`。那台 lab 里的 bun 是 1.3.12，CI 是 1.3.14，目前没出过差异。
-- **Cargo 缓存**：`cc-pet-feel-20261101/cargo-cache`（606 个 crate，1.0 GB）。那台连不上 crates.io 的索引（`index.crates.io` 超时），所以在这个 Cargo home 里放了 `config.toml`，把 crates.io 换成 USTC 的 sparse 镜像。包的完整性仍由 `Cargo.lock` 里的 checksum 把关，构建照旧 `--offline --locked`。预热做法：拿目标提交的 `apps/desktop/src-tauri`（`Cargo.toml`、`Cargo.lock`、`build.rs`、`src/`）到 lab 里的临时目录，`CARGO_HOME` 指到这个缓存跑一次 `cargo fetch --locked`，再 `cargo fetch --locked --offline` 确认离线能过，删掉临时目录。持家族锁做。
-- **快照要从有名字的分支上送**：`macmini-browser-snapshot.mjs` 在 detached HEAD 上会拒绝（`Check out a named branch…`）。整合者的主工作区常常是 detached 的，这时另起一个站在 `origin/dev` 上的有名分支工作区来送。
-
-没补的：那台仍没装 Appium，`native-smoke`、`capture`、`doctor` 还是跑不了。
+- **JS 依赖缓存**：`~/ci/cc-ui-lab/bun-cache`，联网预热到目标提交。
+- **Cargo 缓存**：`cc-pet-feel-20261101/cargo-cache`。那台连不上 crates.io 的索引，所以这个 Cargo home 里的 `config.toml` 把 crates.io 换成 USTC 的 sparse 镜像；完整性仍由 `Cargo.lock` 的 checksum 把关，构建照旧 `--offline --locked`。预热：拿目标提交的 `apps/desktop/src-tauri` 到 lab 里的临时目录，用这个 `CARGO_HOME` 联网跑一次 `cargo fetch --locked`，再加 `--offline` 确认离线能过，删掉临时目录。持家族锁做。
+- **快照要从有名字的分支上送**：`macmini-browser-snapshot.mjs` 在 detached HEAD 上会拒绝。
 
 ## mini 做什么、不做什么（2026-11-27 主人同意）
 
 - **断言以 CI 为准。** 合并门跑核心几页，每晚跑整个 `apps/desktop/playwright`（Chromium）。mini 原来的标准 browser 道只跑其中 19 个 spec、同一个内核，通过与否是 CI 的子集，不再当验收门。
 - **mini 的浏览器道只出截图。** 跑的是会往 `WECHAT_CC_DESIGN_SHOTS` 写图的那些 spec（`macmini-ui-entry.test.mjs` 按仓库现状核对这份清单：加了出图的 spec 就得加进来）。截图给人和模型看排版、对照前后版本；这是 CI 给不了的。
-- **mini 独有、继续是门的：** App（iOS 模拟器 + Maestro）、原生桌面（Tauri 窗口内、Appium）、截图审阅。
+- **mini 独有、继续是门的：** App（iOS 模拟器 + Maestro）、原生桌面（Tauri 窗口内）、截图审阅。
 - 「UI 验收必须先在 mini 通过」（AGENTS.md）指的就是这三样；单纯 Playwright 断言绿不绿看 CI。
 
 ## 所有 job 共用机器锁（2026-11-06）
-
-`cc-alive-2` 的第二批动作验收使用同一受控快照入口：桌面 browser 对 before/after 都运行 `cc-alive-shots.spec.ts`，只覆盖同一份测试 harness，不覆盖产品代码；App 用已登记的 `app-maestro cc-motion`，进入现有 `dev-e2e?op=cc-motion` 离线检查页。截图均为合成信号，不能作为真实模型、配对或音频证据。App 使用核验过的增量源码传输，避免重复完整 archive。
 
 并行任务可设置 `CC_UI_EXPECTED_SOURCE=<40位提交>` 固定本轮期望源码；本地严格校验并经 SSH 传递，远端持锁后、创建输出/运行任何测试前核对。App 与 browser 都拒绝排队期间换掉的快照，避免把另一任务的界面误记为本轮验收。
 
@@ -213,7 +159,7 @@ homebot 这次做了的：装上启动器；修好 `status`（它的源码底座
 
 新版回收者用 `~/ci/lock.reclaim.sqlite` 串行复核过期的 `info`，原子移走目录后再次核对，只清理移走的目录。旧 runner 仍用原来的方式持锁。刚建立且尚无 PID 的目录先留两秒给旧 runner 写入预留信息。旧 runner 自身的过期回收流程仍按其现有协议运行。
 
-本地入口可设置 `CC_UI_LOCK_WAIT_MS`（默认 4 小时）、`CC_UI_LOAD_WAIT_MS`（默认 30 分钟）、`CC_UI_JOB_TIMEOUT_MS`（默认 4 小时）。只接受正整数毫秒，经 SSH 传给远端。任务预算从远端启动器开始接收请求时计算，包含请求头、交付排队和导入，执行器只拿剩余预算。超时停止自有进程组，不停止其他家族任务。任务收尾可持锁删除自己建立且未被 `active.json` 引用的临时任务目录。App 和 browser 快照由接收器按下述规则自动保留和清理。以下旧验收记录属于历史证据，其中 mini verify 做法已被本节替代。
+本地入口可设置 `CC_UI_LOCK_WAIT_MS`（默认 4 小时）、`CC_UI_LOAD_WAIT_MS`（默认 30 分钟）、`CC_UI_JOB_TIMEOUT_MS`（默认 4 小时）。只接受正整数毫秒，经 SSH 传给远端。任务预算从远端启动器开始接收请求时计算，包含请求头、交付排队和导入，执行器只拿剩余预算。超时停止自有进程组，不停止其他家族任务。任务收尾可持锁删除自己建立且未被 `active.json` 引用的临时任务目录。App 和 browser 快照由接收器按下述规则自动保留和清理。
 
 ## 执行器随请求交付
 
@@ -233,17 +179,7 @@ homebot 这次做了的：装上启动器；修好 `status`（它的源码底座
 
 ## lab 放外置盘
 
-> homebot 的 lab 现在就在外置盘上（`~/ci` 整个在 `/Volumes/Build`），`status homebot` 会报 `lab_on_external_volume`。它不装 Appium、不跑模拟器，经 SSH 起的进程读外置盘不受限制，所以能用。下面是 homes 那台当测试机时的记录，那台 2026-12-12 起不再跑测试。
-
-**2026-11-27 实测：Home’s mini 上暂时不能搬。** macOS 不让图形会话里的 launchd 任务读外置盘（`/Volumes/*` 报 `Operation not permitted`），Appium 的 LaunchAgent 和模拟器服务都属于这类；经 SSH 跑的命令不受影响，所以复制、核对都正常，换成链接后 Appium 却起不来（`spawn failed`，退出码 78）。要搬，得先有人在 mini 自己的屏幕上到「系统设置 › 隐私与安全性」给 node 和模拟器服务开外置盘访问，再用临时 LaunchAgent 读一下外置盘确认。没开之前 lab 留在内置盘，靠下面的自动清理控制占用。`status` 的 `health` 在 lab 真实路径落在 `/Volumes/` 下时会报 `lab_on_external_volume`。
-
-lab 可放在内置盘或已挂载的外置盘。Home’s mini 迁移时，由维护者等当前 job 完成，持 `~/ci/lock` 暂停 Appium LaunchAgent，把整个 `/Users/home/cc-ui-lab` 迁到 `/Volumes/Build/cc-ui-lab`。确认旧路径已腾空、外置盘上的 lab 可读写后，在原位置建立符号链接。
-
-```sh
-ln -s /Volumes/Build/cc-ui-lab /Users/home/cc-ui-lab
-```
-
-`active.json` 中用旧入口写的绝对路径仍可经链接访问。Appium 的 `com.tendhearth.cc-ui-lab.appium` LaunchAgent 继续使用原路径（包括 `/Users/home/cc-ui-lab/runtime-20261030`）。确认卷已挂载且链接可用后再恢复 Appium 和 job。执行器以 lab 和候选路径的 `realpath` 做包含检查，拒绝经链接跳出 lab 的路径。
+homebot 的 lab 在外置盘上（`~/ci` 整个在 `/Volumes/Build`），`status homebot` 会报 `lab_on_external_volume`。经 SSH 起的进程读外置盘不受限制；图形会话里的 launchd 任务（模拟器服务就是）读写会报 `Operation not permitted`，所以那台不跑模拟器。执行器以 lab 和候选路径的 `realpath` 做包含检查，拒绝经链接跳出 lab 的路径。
 
 App（完整归档或校验增量）和 browser 快照在原子更新 `active.json` 后，持同一把机器锁清理旧快照。保留 `active.json` 任意字段引用的快照，即使字段指向快照内的文件或子目录。另按目录名末尾的时间戳分别保留最新两份未引用的 App 快照和 browser 快照。清理范围是 lab 真实目录的直接子目录，且目录名须匹配 `^(app|browser)-[0-9a-f]{40}-[0-9]+$`。符号链接、runtime、executor 和工具目录均跳过。每次删除失败只记一行日志，本次快照仍算激活成功。
 
@@ -267,40 +203,21 @@ node apps/desktop/scripts/macmini-ui.mjs embedded homebot
 
 QA identifier、debug/production 编译限制与回环 4199 驱动不因换机器而放宽；QA 窗口包现在只认 homebot 这一对身份。具体新环境的安装、离线探针和验收状态以每批回执为准，入口存在本身不代表原生验收通过。
 
-## homes 那台当测试机时的环境（历史，2026-10-30 至 2026-12-12）
+## `unit` 跑的是什么
 
-> 这一节往下到文末，凡是写着 Home’s mini、`/Users/home/cc-ui-lab` 的，都是那台机器当测试机时的做法和证据，留着备查。命令本身还在用：不带机器名时，现在不开窗口的去 xgz、开窗口的去 homebot。
+**`unit` 跑的是 lab 里的底座源码，不是你当前的提交**（两台上的底座都是 2026-11-06 的 `486f654`）。它和 `browser`、`embedded*`、App 那几条道不一样，不走快照。所以它通过只说明测试机这套环境还能用，不能当成对当前改动的验收：当前提交的 JS 单测看 CI 的 `build`，桌面壳的 Rust 单测看 CI 的 `desktop · rust tests`。
 
-- 测试源码：`/Users/home/cc-ui-lab/cc-motion-drag-20261030/project`。起点为 `a4b8b254` 的单提交浅克隆，没有原仓库历史、忽略文件或账号目录。
-- 工具：Bun 1.3.13、Node 26.0.0、Xcode 27.1；专用 Appium 3.9.0 与 Mac2 4.5.1 安装于 `/Users/home/cc-ui-lab/runtime-20261030`。编译器、Cargo registry 和 Chromium 1228 都是公开工具缓存，没有复制签名私钥或 Cargo 凭据。
-- Appium 由 mini 自己的 `com.tendhearth.cc-ui-lab.appium` LaunchAgent 启动，只监听 `127.0.0.1:4723`。XCTest 端口同样指定为 `127.0.0.1:10100`。禁用 Mac2 AppleScript 扩展，不使用 relaxed security 或公开监听。
-- 原生候选包使用 `com.tendhearth.cc-motion-qa-20261029`，输入对照包使用 `com.tendhearth.cc-native-control-20261030`。执行器拒绝生产 CC、Finder 和 lab 外的应用路径。
-- 测试子进程只继承基本系统环境，daemon/workbench 状态使用 lab 内独立目录；不启动真实 CC daemon，不调用模型或微信，不读取日常插件或私人数据库。
+`affected`、`full`、`full-platform` 已停用，两端直接拒绝；verify 在主 Mac 运行。每轮日志和结果位于快照（或底座）下 `artifacts/<时间>-<命令>/`。
 
-从主机运行下面的入口只发送 SSH 请求。身份、回环端点和允许命令在两端检查；没有本机桌面回退，也不转发 SSH agent 或 X11：
-
-```sh
-node apps/desktop/scripts/macmini-ui.mjs status
-node apps/desktop/scripts/macmini-ui.mjs doctor
-node apps/desktop/scripts/macmini-ui.mjs unit
-node apps/desktop/scripts/macmini-ui.mjs browser
-node apps/desktop/scripts/macmini-ui.mjs embedded-build
-node apps/desktop/scripts/macmini-ui.mjs embedded
-```
-
-`unit` 检查远端执行边界、拖动控制器与真实页面接线、QA 边界、状态目录/桌面模拟接口的测试环境，以及 Rust 原生单测；`browser` 运行陪伴控制、此刻、状态和动作实验室的 26 条无界面浏览器用例。`affected`、`full`、`full-platform` 已停用，远端直接拒绝；verify 请在主 Mac 运行。入口在 mini 的 `labHome/macmini-lab-bootstrap.mjs`，数据配置在同目录 `active.json`。更换测试快照时由整合者使用对应接收入口。
-
-**`unit` 跑的是 lab 里的底座源码，不是你当前的提交**（2026-12-13 核对：两台上的底座都是 2026-11-06 的 `486f654`）。它和 `browser`、`embedded*`、App 那几条道不一样，不走快照。所以它通过只说明测试机这套环境还能用，不能当成对当前改动的验收：当前提交的 JS 单测看 CI 的 `build`，桌面壳的 Rust 单测看 CI 的 `desktop · rust tests`（2026-12-13 起；在那之前这一百来条 Rust 单测没有任何地方在当前提交上跑）。
-
-一次只允许一组测试。mini 的 `~/ci/lock/info` 记录所属进程；意外退出时按上述家族规则回收过期锁，不能抢占另一个执行者。每轮日志和结果位于 lab 下 `artifacts/<时间>-<命令>/`。
-
-编主人自己用的完整应用不走这里：`scripts/own-app.sh build`，不占整机锁（`deploy.md`「主人自己电脑上的桌面 app」）。原来的 `production-build` 道 2026-12-28 删了。
+编主人自己用的完整应用不走这里：`scripts/own-app.sh build`，不占整机锁（`deploy.md`「主人自己电脑上的桌面 app」）。
 
 ## 离线边界
 
-`embedded-build`、`embedded`、无界面浏览器、Rust 通过 mini 的 `offline-tests.sb` 运行，允许回环请求并拒绝外连。实际探针确认 `127.0.0.1` 可用，向保留的外部地址建立连接被系统以 EPERM 拒绝。依赖安装阶段只下载公开开发工具，测试阶段 Cargo 使用 `--offline --locked`。
+`embedded-build`、`embedded`、无界面浏览器、Rust 通过 lab 里的 `offline-tests.sb` 运行，允许回环请求并拒绝外连。实际探针确认 `127.0.0.1` 可用，向保留的外部地址建立连接被系统以 EPERM 拒绝。依赖安装阶段只下载公开开发工具，测试阶段 Cargo 使用 `--offline --locked`。
 
-原生 QA 页面使用现有的合成 API/受限 IPC 包装与独立空状态目录；Appium 不是 CC daemon，不需要模型账号。上述进程网络限制的实测范围是无界面测试子进程，不能据此宣称 Appium 冷启动的任意 GUI 程序都处于同一个网络限制中。原生入口只允许两个已知 QA 包。
+原生 QA 页面使用现有的合成 API、受限 IPC 包装与独立空状态目录，入口只允许 `com.tendhearth.cc-motion-qa-20261029` 这一个包。
+
+**硬件鼠标和键盘输入没有覆盖。** 以前想用 Appium 补（`native-smoke`、`capture`、`doctor`），macOS 要人在那台机器上点授权，两台测试机又都没装，没有跑通过，2026-12-29 删了。
 
 ## Tauri 应用内测试已跑通
 
@@ -325,33 +242,6 @@ CC_UI_EXPECTED_SOURCE="$(git rev-parse HEAD)" node apps/desktop/scripts/macmini-
 `embedded-desk` 的最后一段验屏幕顶上的小岛（`macmini-embedded-island.mjs`，2026-12-14 在 homebot 上跑通）。它用主窗口那个开关背后的同一条命令 `island_set_enabled` 打开小岛；小岛页面的数据来自合成 IPC 里两条假的后台路由（`GET /v1/subscribe/terminal` 回两条写死的会话，其中一条在等；`POST /v1/cli/focus` 只记下被问了什么）。原生事实经 `qa_webdriver_native` 读 AppKit（只读）：类链里有 `CCIslandPanel` 和 `NSPanel`、样式带「不激活」、不能成为键盘窗口和主窗口、层级高于主菜单、显示着、无边框且底色全透明、贴着屏幕顶边居中、大小等于页面要的大小；展开和点一行收起以后再各读一遍。然后关掉（窗口没了、app 里没有多出来的窗口、主窗口还能开关设置），再打开并带着它退出（QA 包里一条只认固定口令的事件，走的是菜单「退出」那条路），看退出码是 0、系统没有给 QA 包写崩溃报告。回执在 `embedded-report.json` 的 `island` 一段，失败时还带 QA 包输出里和小岛有关的行。
 
 这一段同样不发系统级输入：展开是往页面发一条宿主 → 页面的 `island://pointer` 事件，点一行是 `HTMLElement.click()`。所以系统的鼠标跟踪、「真点一下不激活 app」、刘海屏、切桌面空间和多块屏都没验到，回执的 `notExercised` 逐条列着。锁屏时 app 不在最前面、没有键盘窗口，「键盘窗口没变」验到的是开之前、开之后都没有。QA 包的小岛开关记在它自己的数据目录里（`ui/island-v1.json`），每趟起包之前和收尾时都写回「关」。
-
-## 外部桌面控制仍缺系统授权
-
-2026-10-30：Appium 服务与 WDA 构建成功，但实际 XCTest 会话被 macOS 的 **Enable UI Automation** 系统身份确认阻止；系统同时报告 mini 的图形会话锁定。开机、SSH 在线、屏幕共享服务在线，都不能证明桌面已解锁或输入自动化已获准。主人目前不会远程桌面过去或手动确认，因此真实鼠标测试仍受阻。
-
-`status` 仅读取状态，不创建 UI 会话。`native-smoke` 和 `capture` 在锁屏时退出 2，不发送输入，不切换到主机。桌面可用后，首次 XCTest 连接仍可能出现系统身份确认；不能用 SSH 代替，也不运行免认证自动化命令、不改 TCC、SIP 或系统开发者授权。
-
-```sh
-node apps/desktop/scripts/macmini-ui.mjs native-smoke
-node apps/desktop/scripts/macmini-ui.mjs capture
-```
-
-授权可用后，`native-smoke` 先使用独立 AppKit 对照窗口，检查实际位移、尺寸与原生 down/dragged/up 事件；截图仅取所属 QA 窗口。它只证明输入对照，不证明 CC 已能拖动。它用于补充硬件输入覆盖。当前按主人指定的应用内测试路线，通过真实原生窗口的独立观察验收应用链路；不把模拟 DOM 事件写成硬件输入验收。
-
-应用内拖动回归、独立评审通过后，整合者才合入 dev，在 mini 验证并构建，回到主机进行签名和受保护的整包部署。旧的完整签名 app 保留用于回滚；不在主机补做鼠标验收。
-
-## 2026-10-30 的已取得证据
-
-- QA 原生包完全离线构建成功，未启动真实后台。
-- 无界面浏览器原有 26/26 通过；增加拖动回归后原生库单测 85/85、执行边界 8/8、拖动/页面接线/QA 边界 25/25 通过。
-- 入口的环境回归 14/14 通过：临时状态属于每轮测试目录，CSP 仅给浏览器回归启用，不污染模拟接口的独立单测。
-- 原生库最初 77/78：平台的特权 `ps` 在离线限制中无法启动。断言改用 `waitid(WNOWAIT)` 观察状态，保留“后台已回收子进程”的要求；新增用例区分运行、退出但未回收和已回收，未放宽网络限制。
-- SSH `status` 实际返回 mini 的身份、Appium 3.9.0 ready 及桌面 locked；这不是原生交互成功的回执。
-
-整仓 `verify --full` 已实际运行：类型检查、依赖检查和真实形状沙盒 12/12 通过；Bun 8 条、Node 7 条失败，其中状态目录/CSP 的两处入口设置已修复并通过上述 14 条定向复验，其余涉及 `process-tree-freeze.test.ts`、`live-window.test.ts`、`claude-workbench-process.test.ts`、工作台 `service/scripts.test.ts` 的真实系统进程查询。最小对照确认，连仅有 `allow default` 的 Seatbelt profile 也会禁止启动平台特权 `ps`；不是网络拒绝规则导致。没有为这些用例修改生产进程管理、跳过断言或移除离线限制。该严格限制下的全量结果仍记录为失败，不生成全绿凭证。标准仓库回归另设 `full-platform`，不改这些断言、不跳过用例，也不放宽任何 UI 测试的断网限制；其结果单独记录。另检查未遗留这些失败用例的孤儿、停止或僵尸进程，无需清理。
-
-后续结果必须带实际命令、提交与日志；不要把原生包能构建、浏览器拖动样式变化或 IPC 返回成功写成原生拖动通过。
 
 ## App / Maestro lane
 
@@ -387,86 +277,16 @@ node apps/desktop/scripts/macmini-ui.mjs app-maestro all
 
 Expo SDK 57 的 JSI 依赖在编译时嵌套调用 SwiftPM；macOS 不允许在外层 Seatbelt 中再次套沙盒。`app-prepare` 会先解析其本地 Package.swift、缓存清单元数据，并仅修改已知依赖脚本的 `env -i` 环境转发：固定 PATH、TMPDIR 与 CFFIXED_USER_HOME 到 lab，并显式设置两阶段共用的 `packageCachePath`。脚本其它内容和 SwiftPM 沙盒/插件校验选项不变，未知脚本形状直接拒绝；准备回执包含修改后的脚本摘要。正式编译仍受原有外层断网规则限制，缓存失效时失败并要求重新准备。
 
-### 2026-11-05 App lane 实测边界
-
-已在 Home’s mini 装好 lab 内 Maestro 2.12.1、Java runtime 21.0.13、Ruby 3.3.6 / libyaml 0.2.5 与 CocoaPods 1.16.2。PR #857 的 `d9458ef3` 快照已通过公开依赖准备，协议/回执/拒绝边界测试 25/25 通过。
-
-严格离线编译已通过 ExpoModulesJSI 阶段，但主包在 ExpoUI 的 Swift 宏处失败：`SwiftUIMacros.StateMacro` 找不到实现，`swift-plugin-server` 返回 malformed response。日志在该快照 `artifacts/2026-11-06T01-43-09.281Z-app-build/1-app-build.log`。尚未做解除沙盒的对照，不能仅凭此错误确定根因；没有为此关闭宏沙盒或放开外连。
-
-`terminal-sessions`、`push-open`、`cc-acts` 均实际经 `app-maestro` 入口调用，因没有成功构建回执而返回 **APP_BLOCKED / 退出码 2**，尚未执行 UI 断言，也未启动模拟器。自有设备保持 Shutdown。**App 原生验收尚未通过**；需要先解决该构建错误，再由整合者重新运行这三条及所需全套，不能把命令入口或纯测试通过当成 Maestro 通过。
-
-### 同日续跑：沙盒对照与三条流程
-
-整合者批准一次无外层 Seatbelt 的控制构建；相同 d9458ef3 快照、相同环境与共享锁下 **BUILD SUCCEEDED**，ExpoUI 宏通过。日志为 `artifacts/2026-11-06T01-53-13.542Z-app-build/1-app-build.log`。仅有的 `/Applications/Xcode-27.1.app` 实际内容是 Xcode **27.2 / 27B52**（Info.plist 与 xcodebuild 一致），开发目录与编译器路径一致；没有全局切换 Xcode。
-
-宏错误确认为外层沙盒引起，但只增加 exec/read/temp/IPC 权限不能修复：现有 profile 已经 `allow default`，仅限制网络。最小内层 sandbox-exec 在该离线 profile 中退出 71；显式增加 process-exec、file-read*、ipc*、mach* 仍然 sandbox_apply EPERM。证据在控制目录的 `sandbox-diagnostics.json`。没有放开外网，也没有关闭内层宏沙盒。随后正式离线 `app-build` 在 `2026-11-06T01-54-45.072Z-app-build` 通过，但使用控制构建的缓存，**不证明干净宏编译已修复**。
-
-Maestro 首轮因固定 runner 22087 与 CLI 随机端口不一致而失败；修复后 mini 执行器测试 26/26，新增端口测试在旧实现红、修复后绿（控制目录 `runner-unit-red.log` / `runner-unit-green.log`）。三条独立流程通过，回执均在上述 appRoot 的 artifacts 下：
-
-| 流程 | 结果 | 目录 |
-| --- | --- | --- |
-| terminal-sessions | PASS | `2026-11-06T01-58-29.829Z-app-maestro` |
-| cc-acts | PASS | `2026-11-06T02-03-03.512Z-app-maestro` |
-| push-open | PASS | `2026-11-06T02-04-46.127Z-app-maestro` |
-
-push-open 首轮在 `2026-11-06T02-00-27.575Z-app-maestro` 失败：已回此刻，但保留离开前的滚动位置，等待组标题在屏幕外。流程在连续通知返回的两处先向上滚动到同一标题，再执行原有断言；没有删断言或改 App。快照 YAML 保留 d9458ef3 自有的额外通知用例，仅加入这两个滚动步骤。二进制仍是原快照的 Release 内嵌 JS 包。每轮有 app-results.json、逐步日志、层级与截图，并关闭自有设备。
-
-`app-maestro all` 已执行全部 16 条：首轮 **14 PASS / 2 FAIL**，回执 `2026-11-06T02-07-56.684Z-app-maestro/app-results.json`。continue-session 的旧流程漏点补充回执页的「查看进展」；worktree 的旧流程未考虑 fork 自动打开调整页。仅补上操作步骤、保留原断言后，两条定向复验均 **PASS**：`2026-11-06T02-28-57.623Z-app-maestro`（continue-session）与 `2026-11-06T02-30-50.961Z-app-maestro`（worktree）。因此 16 条流程各自均有通过回执，但不把首次 all 的失败回执改写为全绿；未再次跑完整 all。没有 App 源码变更。
-
-本分支源码另以 Git archive 放入 mini 独立验证目录，空 HOME、共享锁、外层离线 profile 下 `bun run verify --base HEAD` 通过：根与 App typecheck、depcheck、受影响测试 13/13、守卫 646 通过（17 条既有跳过）、真实形状沙盒 18/18。日志 `/Users/home/cc-ui-lab/app-executor/verification/artifacts/2026-11-06T02-35-07.001Z-affected/1-verify-affected.log`。首次验证误用指向 App 快照的 node_modules 链接，导致 workspace 路径/缺模块失败；改为从公开缓存离线安装锁定依赖后通过，没有改产品或断言。
-
 ### Lab 专用宏插件沙盒例外（整合者批准）
 
 `app-build` 仅在 lab 的 xcodebuild 命令行传入 `OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox`，关闭 Swift 宏插件的内层沙盒。原因是现有外层 Seatbelt 中再次调用 `sandbox_apply` 会返回 EPERM；允许 exec/read/temp/IPC 不能解决嵌套沙盒限制。外层 `offline-tests.sb` 及其网络拒绝保持原样，构建仍拒绝外连。此参数不写入 iOS 工程、EAS、Xcode 默认值或正式发布配置，也不应用于准备与 Maestro 通道。干净构建必须删除此前控制构建的 derived data 和成功回执后重跑，不能以缓存命中代替宏编译证据。
 
-本次先在共享执行锁内删除 active appRoot 的 `build/` 与 `build-receipt.json`，清理记录为 `clean-receipt.json`。随后标准 `app-build` 在原外层 profile 中干净构建成功：`artifacts/2026-11-06T02-38-29.842Z-app-build/1-app-build.log`（BUILD SUCCEEDED），没有无沙盒控制构建。主包和 ExpoUI 的 Swift 编译重新执行，未沿用控制构建的 DerivedData。既有公开依赖、Pods 与准备阶段 SwiftPM 缓存保留。
+### 桌面浏览器快照
 
-同一新包的 `app-maestro all` 一次退出 0，**16 PASS / 0 FAIL**：`artifacts/2026-11-06T02-42-55.968Z-app-maestro/app-results.json`。本轮没有流程或 App 改动，也没有删减断言；仍使用上一轮已记录的三份 YAML 导航修正。以下所有结果属于这一轮完整 all：
+`browser` 与其他通道共用启动器，使用独立的 `active.json.browserRoot`，不影响原生桌面和 App 的快照选择。可在持锁维护时以 `browserRuntimeRoot` 固定已核验的公开浏览器及 profile 根，以 `browserSourceRoot` 固定 486f6547 源码缓存。两者的真实路径均须在 lab 内，接收器仍核验 commit 与 blob。
 
-| 流程 | 结果 | 步骤日志 |
-| --- | --- | --- |
-| agent-avatars | PASS | `7-maestro-agent-avatars.log` |
-| approve | PASS | `9-maestro-approve.log` |
-| cc-acts | PASS | `11-maestro-cc-acts.log` |
-| chat | PASS | `13-maestro-chat.log` |
-| chat-extras | PASS | `15-maestro-chat-extras.log` |
-| compose | PASS | `17-maestro-compose.log` |
-| connections | PASS | `19-maestro-connections.log` |
-| continue-session | PASS | `21-maestro-continue-session.log` |
-| demo-walkthrough | PASS | `23-maestro-demo-walkthrough.log` |
-| design-shots | PASS | `25-maestro-design-shots.log` |
-| pair-invalid | PASS | `27-maestro-pair-invalid.log` |
-| pair-link | PASS | `29-maestro-pair-link.log` |
-| push-open | PASS | `31-maestro-push-open.log` |
-| quota-handoff | PASS | `33-maestro-quota-handoff.log` |
-| terminal-sessions | PASS | `35-maestro-terminal-sessions.log` |
-| worktree | PASS | `37-maestro-worktree.log` |
+`macmini-browser-snapshot.mjs before|after`：`before` 取 HEAD 与 `origin/dev` 的共同基线，`after` 取已推送的 HEAD，用来出改动前后的对照截图。只传 Git archive 差异包与完整目标 tree 清单。接收器拿家族锁后创建空的 `browser-<sha>-<time>/project`，没变的文件从公共源码缓存复制并逐个核对 Git blob，变化的文件来自差异包。清单重建的 tree、commit 对象、每个 blob 与可执行 mode 都必须匹配目标，不匹配即失败；拒绝路径逃逸、链接与额外路径。之后离线安装这份快照自己的依赖，核对 workspace 包仍解析到该快照。不复制 node_modules、原生生成物、账号或其他忽略文件。App 的 `--receive-verified` 走同一套核验，只更新 `appRoot`。
 
-执行结束关闭自有设备 `8963040A-943E-4A1B-9593-CF9B28B15F6E`，释放执行锁。构建和流程都只在 mini，未触碰主工作 Mac 的模拟器、浏览器、后台、状态或已安装 App。
+before / after 覆盖请求包中同一份截图 harness，不覆盖产品代码；摘要记在 `snapshot.json`。`before` 只跑 `design-unify-shots` 和 `cc-alive-shots` 两份对照。
 
-本轮 mini 验证：`bun run verify --base HEAD` 退出 0（`app-executor/verification/macro-verify.log`）；执行器/协议 26/26 通过（`macro-green.log`）。新增 flag 断言在撤掉本次修复时失败（`macro-red.log`），恢复后全绿。外层 profile SHA256 仍为 `3a89b1451ca096f59b53abd7d5e0e8b6d9c183cd469af7d6cb882188c71bdcdc`。没有推送、发布或主机部署。
-
-### 2026-11-08 桌面浏览器独立快照
-
-`browser` 与其他通道共用启动器，使用独立的 `active.json.browserRoot`，保留原生桌面和 App 的快照选择。可在持锁维护时以 `browserRuntimeRoot` 固定已核验的公开浏览器及 profile 根，以 `browserSourceRoot` 固定下述 486f6547 源码缓存。两者的真实路径均须在 lab 内，接收器仍核验 commit 与 blob。旧版 browser 包装器与 `browser-executor/` 在过渡期按原路径保留。
-
-本批 `macmini-browser-snapshot.mjs before|after` 仅在 `design-unify-b1` / `design-unify-b1-fixes` 工作区使用：before取HEAD与origin/dev共同基线，after取已验证提交HEAD；传Git archive差异包与完整目标tree清单。接收器拿家族锁后创建空的 `browser-<sha>-<time>/project`；本批仅复用active App快照486f6547中的公共tracked源码，逐文件核对Git blob哈希后复制普通文件，变化文件来自差异archive。完整清单重建的Git tree、commit对象、最终每个blob与可执行mode都必须匹配目标，缺失/不匹配即失败；拒绝路径逃逸、链接与额外archive路径。记录源码commit/tree、manifest、差异archive/lockfile/profile摘要。只读公共源码缓存不运行任何App通道，不复制node_modules、原生生成物、账号或其他忽略文件。之后离线安装该快照自己的依赖，核对workspace包仍解析到该快照；公开Bun/Chromium缓存可复用，不链接其他快照的node_modules。
-
-before/after 覆盖请求包中同一份合成截图 harness。允许覆盖的测试文件由 `macmini-browser-snapshot.mjs` 登记，摘要单独记在 snapshot.json。before只产四页对照，不拿旧外观去跑新合同断言；after再跑T5、详情、工作台布局、行审阅及原陪伴浏览器回归。配置使用仓库的playwright.config.ts，经校验的Home缓存浏览器固定为原root下browser-1228，不下载/升级浏览器；每轮结果和 `design-shots/desktop-<page>-before|after.png` 在该快照artifacts下。主页行取当前唯一对话主页中的待决事项引用行。
-
-2026-11-11：`phone-connect-relay` 也使用受控 browser 快照入口，browser 验证包含 `phone-connect.spec.ts`。
-
-2026-11-17：`one-click-cli-setup` 允许使用受控 browser 快照入口；普通 after 验证包含 `cli-setup.spec.ts`，覆盖账号选项、安装 IPC/POST、自动检测、QA 拒绝与 390px 宽度。用例只使用假 daemon 路由与假原生桥接，不打开终端或执行安装。登记与用例存在不代表 mini 验收通过；实际运行由整合者经标准 browser 入口完成。
-
-2026-11-09：主人指定的 `codex-hook-trust-ux`、`topics-waiting-honest` 也允许这两个源码入口。这两条分支的 App 快照通过固定 `--receive-verified` 入口复用上述差异 archive 与完整 Git manifest 校验，避免不稳定 SSH 中传输约 208 MiB 的完整 archive。App target 由接收入口固定传入，不能由 manifest 选择；仅接受 after，只更新 appRoot，不覆盖浏览器 harness。仍固定 486f… 公共源码缓存，核验 commit/tree、每个 blob/mode、差异包摘要、路径和容量边界，离线安装自己的 JS 依赖并核对 workspace 解析；不复制 node_modules、Pods、构建物、账号或凭据。这些模块随当前工作树的请求一起交付。其它既有 App 分支继续保留原完整 Git archive 入口。
-
-入口拿锁后核对快照未在排队期间切换，预检4198空闲（占用即失败，不杀未知进程），测试HOME、TMP、daemon/workbench状态与输出均在本轮目录。用 `node apps/desktop/scripts/macmini-ui.mjs browser` 执行；全程headless与拒绝外连，不启动Xcode/模拟器或真实daemon。快照保留按「lab 放外置盘」一节的规则执行。
-
-
-### 2026-11-13 统一界面验收
-
-主人指定 `mini-ui-acceptance` 分支可使用 browser / verified App 快照入口。该分支的 browser `before` 固定取记录本 PR #915 的父提交（`9547a8c30^`），`after` 仍取已提交 HEAD；两端使用同一份 `task-detail-minimal.spec.ts` 测试夹具覆盖，摘要记录在 snapshot.json，产品源码仍按 Git manifest 核验。
-
-设置 `CC_UI_BROWSER_SUITE=mini-ui-acceptance` 后，标准 `browser` 入口仅运行详情与体检两份用例；before 只运行普通单执行者详情对照。此开关只接受该固定值，不接受路径或自定义命令。App 的 `butler-checkup` 流程也已登记。Homebot 若缺少 `app-tools`，须记录标准入口的实际阻塞，不能借用个人工具、默认设备或主机补跑。
-
-2026-11-17：主人指定的 `claude/butler-web` 已登记 browser 快照白名单。网页名单条 / 直通的宽窄屏用例在 `apps/mobile/playwright/conversation.e2e.test.ts`，旧结构回归同步更新 `minimal.e2e.test.ts`。本分支仅编写用例、未连接 mini 或运行浏览器；整合者须在 mini 的独立离线网页测试环境运行这两份用例，取得通过回执后再集成验收。白名单登记本身不表示网页用例已被标准 desktop browser suite 执行。
+入口拿锁后核对快照未在排队期间切换，预检 4198 空闲（占用即失败，不杀未知进程），测试 HOME、TMP、状态与输出均在本轮目录。全程 headless、拒绝外连，不启动 Xcode、模拟器或真实 daemon。截图在该快照 `artifacts` 的 `design-shots/` 下。快照保留按「lab 放外置盘」一节的规则执行。

@@ -4,25 +4,16 @@
 
 测试配置、页面和生成目录都位于 art 下，正式前端入口与正式打包配置不变。暂未登记或仍在制作的帧不进入测试包，私有设计板也不进入。构建前先完成需要验收的素材登记。
 
-从仓库根目录构建自己的低优先级测试包：
+构建和运行都经测试机入口，只在 homebot 上开窗口，不在主人的 Mac 上跑：
 
 ```sh
-CARGO_TARGET_DIR="$PWD/.superpowers/cc-motion-native-target" \
-CARGO_BUILD_JOBS=2 nice -n 20 \
-  bun run --cwd apps/desktop tauri build --debug --bundles app --no-sign \
-  --config art/cc-v1/native-motion-qa/tauri.qa.json
+node apps/desktop/scripts/macmini-ui.mjs embedded-build
+node apps/desktop/scripts/macmini-ui.mjs embedded
 ```
 
-通过专用启动器运行刚构建的包：
+入口先核对专属 identifier 与包内执行文件，再给一对空的状态目录并关闭包迁移；不安装、签名、部署或启动后台。
 
-```sh
-node apps/desktop/scripts/launch-cc-motion-native-qa.mjs \
-  "$PWD/.superpowers/cc-motion-native-target/debug/bundle/macos/Tendhearth CC Motion QA.app"
-```
-
-启动器先核对专属 identifier 与包内执行文件，再创建权限为 0700 的空目录，替换两个 daemon 凭据目录并关闭包迁移。它保留 HOME，不安装、签名、部署或启动后台。必须用完整的测试包路径启动；系统可能把执行文件显示为 Tendhearth CC。
-
-前端 API 仅返回合成的连接、工作和权限事实；额外后台请求被拒绝。IPC 包装只转发本测试应用的窗口命令，权限按钮仅清除演示卡。这个包装不是原生命令 ACL：测试时的后台凭据隔离由启动器的空目录提供。动作偏好在测试浮窗内只保存在内存，位置偏好写在专属 QA identifier 的 app-data 下。
+前端 API 仅返回合成的连接、工作和权限事实；额外后台请求被拒绝。IPC 包装只转发本测试应用的窗口命令，权限按钮仅清除演示卡。这个包装不是原生命令 ACL：测试时的后台凭据隔离由入口给的空目录提供。动作偏好在测试浮窗内只保存在内存，位置偏好写在专属 QA identifier 的 app-data 下。
 
 主窗口可读出实际尺寸、坐标和缩放。复验顺序：
 
