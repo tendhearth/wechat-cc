@@ -1,6 +1,7 @@
 // @ts-check
 import {parseExecutionChoice} from './workbench-execution.js'
 import {parseDraftAttachments} from './workbench-attachments.js'
+import {keepDrafts} from './kept-drafts.js'
 /** @typedef {{path:string,text:string,title:string,providerId:string,followup:string,execution?:import('./workbench-execution.js').ExecutionChoice,draftId?:string,attachments?:import('./workbench-attachments.js').DraftAttachment[]}} Draft */
 /** @typedef {{q:string,archived:'exclude'|'only'|'all'}} Query */
 /** @typedef {{scope:string|null,query:Query,search:string}} View */
@@ -72,5 +73,13 @@ function parseView(value) {
 export function loadWorkbenchView(storage) { return parseView(read(storage,'view')) ?? emptyView() }
 /** @param {StorageLike|null} storage @param {View} view */
 export function saveWorkbenchView(storage,view) { const valid=parseView(view); if(valid)write(storage,'view',valid) }
-/** Access can itself throw in a restricted webview. */
-export function workbenchWindowStorage() { try { return typeof window === 'undefined' ? null : window.sessionStorage ?? null } catch { return null } }
+/** This window's storage; unsent text also survives closing it (kept-drafts.js).
+ * Access can itself throw in a restricted webview. @returns {StorageLike|null} */
+export function workbenchWindowStorage() {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null
+    /** @type {Storage|null} */ let local = null
+    try { local = window.localStorage } catch { /* This window only. */ }
+    return keepDrafts(window.sessionStorage, local)
+  } catch { return null }
+}

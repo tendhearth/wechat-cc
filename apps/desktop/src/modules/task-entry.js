@@ -1,7 +1,7 @@
 // @ts-check
 import {createWorkbenchAttachments, renderAttachmentComposer, attachmentSignature} from './workbench-attachments.js'
 import {terminalHandoffProject} from './terminal-handoff.js'
-import {createWorkbenchDraftStore} from './workbench-window-state.js'
+import {createWorkbenchDraftStore,workbenchWindowStorage} from './workbench-window-state.js'
 import {createExecutionCatalogs, renderExecutionControls, executionErrorMessage} from './workbench-execution.js'
 import {createWorkbenchThumbnails} from './workbench-thumbnails.js'
 import {ENTRY_LIMITS,entryContentError,entryFailureKind} from '../shared/task-entry-contract.js'
@@ -34,7 +34,7 @@ function receipt(value,requestId){
  * @param {Deps} deps */
 export function createTaskEntry(deps){
   let storage=deps.storage
-  if(storage===undefined){try{storage=window.sessionStorage}catch{storage=null}}
+  if(storage===undefined)storage=workbenchWindowStorage()
   const drafts=createWorkbenchDraftStore(storage)
   // A private conversation and each terminal have independent drafts and submission receipts.
   /** @type {Map<string,EntryDraft>} */const retained=new Map()
