@@ -488,12 +488,13 @@ export function makeIlinkAdapter(opts: {
       // 裸回复仍按这个 chat 名下的待批条数处理。
       const mine = pending.list().filter(p => p.chatId === fromChatId)
       if (mine.length === 0) return false
-      if (mine.length === 1) return decide(mine[0]!.hash)
+      const lapsed = parsed.decision !== 'deny' && fromChatId !== undefined && pending.hasLapsed(fromChatId)
+      if (mine.length === 1 && !lapsed) return decide(mine[0]!.hash)
       const lines = mine.map(p => `${p.code || p.hash}:${(p.prompt.split('\n')[0] ?? '').slice(0, 40)}`)
       const first = mine[0]!
       const example = pending.wechatReplyCard(first.hash)?.complete === false ? 'n' : 'y'
       log('PERMISSION', `bare reply with ${mine.length} pending for chat=${fromChatId}: asked for a code`)
-      return permissionFeedback(fromChatId ?? first.chatId, `有 ${mine.length} 条在等你,带上码回:\n${lines.join('\n')}\n例如「${example} ${first.code || first.hash}」`)
+      return permissionFeedback(fromChatId ?? first.chatId, `${lapsed && mine.length === 1 ? '前面有一张卡已经作废了,现在等你的是这一条' : `有 ${mine.length} 条在等你`},带上码回:\n${lines.join('\n')}\n例如「${example} ${first.code || first.hash}」`)
     },
 
     listPendingPermissions() { return pending.list() },

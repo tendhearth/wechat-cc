@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createYiHand } from '../../app/yi-hand'
 import { createYiHub, type YiHub } from '../../app/yi-hub'
 import { HOOK_ABSENT_MS } from '../../app/cli-permission-relay'
-import { CLAUDE_RELAY_TOTAL_MS, RELAY_POLL_MS, terminalStillAsks } from '../../cli/hook'
+import { CLAUDE_RELAY_TOTAL_MS, RELAY_POLL_MS, relayPermission, terminalStillAsks } from '../../cli/hook'
 import type { Bootstrap } from '../../daemon/bootstrap'
 import { PendingPermissions } from '../../daemon/pending-permissions'
 import { attachYiHandStream, connectYiHandTransport } from '../../daemon/yi-stream-transport'
@@ -14,6 +14,7 @@ import { openTestDb } from '../../lib/db'
 import { OPEN_NETWORK_GATE } from '../../lib/network-gate'
 import { removeTempDir } from '../../lib/test-temp'
 import { streamPair } from '../../test-support/yi-stream'
+import { terminalRoutes } from './routes'
 import { wireTerminal } from './wire'
 
 const session = { source: 'claude' as const, session_id: 'abc123', cwd: '/work', machine: '工位', idle_s: 900 }
@@ -253,6 +254,27 @@ describe('工位和主脑共用一条加密流', () => {
       expect(await poll).toBe('deny')
     }
     for (const t of [brain, desk]) expect(t.cliSessionViews()[0]?.pending).toBeNull()
+  })
+
+  it.each([[true, 'allow'], [false, 'owner_present']] as const)('主人刚在手机上批了（%s）就回到电脑前 ⇒ 以批的为准：%s', async (approved, status) => {
+    const { desk, brain } = await setup()
+    vi.useRealTimers()
+    const routes = terminalRoutes(desk.routes)
+    const file = { origin: 'file', tier: 'trusted' } as never
+    const fetchImpl = async (url: string, init: RequestInit) => {
+      const u = new URL(url)
+      const r = await routes[`${init.method} ${u.pathname}`]!(u.searchParams, init.body ? JSON.parse(String(init.body)) : undefined, file)
+      return Response.json(r.body)
+    }
+    const dir = process.env['WECHAT_STATE_DIR']!
+    writeFileSync(join(dir, 'tok'), 'test')
+    writeFileSync(join(dir, 'internal-api-info.json'), JSON.stringify({ baseUrl: 'http://127.0.0.1:1', tokenFilePath: join(dir, 'tok') }))
+    const idle = async () => {
+      if (approved) brain.pending.consume(brain.pending.list()[0]!.hash, 'allow')
+      return 3
+    }
+    expect((await relayPermission(dir, req, { fetchImpl: fetchImpl as unknown as typeof fetch, pollMs: 20, idle })).status).toBe(status)
+    expect(brain.pending.list()).toHaveLength(0)
   })
 
   it('码还没回来那一轮就做完了 ⇒ 两台都不留卡', async () => {

@@ -421,7 +421,8 @@ export async function relayPermission(stateDir: string, req: CliPermissionReques
   while (now() < deadline) {
     if (opts.signal?.aborted) return abandon('cancelled')
     const budget = Math.max(1, deadline - now())
-    const waitMs = back ? 0 : Math.min(pollMs, budget)
+    // 1 而不是 0:0 只看这台自己的登记,转给家里的那条要真的去问一声
+    const waitMs = back ? 1 : Math.min(pollMs, budget)
     let status: CliPermissionStatus
     try {
       const res = await f(`${url}&wait_ms=${waitMs}`, {
