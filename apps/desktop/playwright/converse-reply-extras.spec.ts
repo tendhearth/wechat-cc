@@ -127,3 +127,11 @@ test('CC 还在答时接着说:收在输入框上方,能拿回来改,答完合�
   expect(sent).toEqual(['周末去哪好', '两个人，一小时内能到'])
   await expect(waiting).toBeHidden()
 })
+
+test('写到一半重开:输入框里的话还在,也不自动发', async ({ page, shimUrl }) => {
+  await openChat(page, shimUrl)
+  await page.locator('#converse-input').fill('周末想去海边,先')
+  await openChat(page, shimUrl)
+  await expect(page.locator('#converse-input')).toHaveValue('周末想去海边,先')
+  await expect(page.getByTestId('chat-bubble-me')).toHaveCount(0)
+})

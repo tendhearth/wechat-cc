@@ -25,7 +25,7 @@ import { V1, v1 } from '../daemon-client.js'
 import { createSharedThread, threadRows } from './shared-thread.js'
 import { replyAttribution, replyProvider, replyAgentName, replyAvatarHtml, loadReplyAgentNames, updateReplyAvatarNames } from './reply-avatar.js'
 import { mountChatModelMenu } from './chat-model-menu.js'
-import { createFollowup, recoverFollowup } from './converse-followup.js'
+import { createFollowup, recoverUnsent, rememberTyping } from './converse-followup.js'
 
 /**
  * @typedef {{ getUserMedia: (c: MediaStreamConstraints) => Promise<MediaStream>, makeRecorder: (s: MediaStream) => MediaRecorder }} MediaDeps
@@ -456,6 +456,7 @@ function reflectMic() {
     input.parentElement?.toggleAttribute('hidden', busy)
     input.hidden = busy
     resizeDraft(input)
+    rememberTyping(input.value)
   }
   const send = document.getElementById("converse-send")
   if (send) send.toggleAttribute("disabled", busy || delegating || ccChatUnavailable())
@@ -1251,10 +1252,11 @@ export function initConversePage(deps, { focus = true } = {}) {
   }
   root.dataset.ready = "true"
   lastInitDeps = deps
+  const unsent = recoverUnsent()
   renderSkeleton(root, deps)
   wireEvents(root, deps)
   if (ccChatUnavailable()) reflectConversationAvailability()
-  { const text = recoverFollowup(); if (text) restoreDraft({ text, images: [] }) }
+  if (unsent) restoreDraft({ text: unsent, images: [] })
   root.querySelector('#converse-earlier')?.addEventListener('click', async () => {
     if (!ownerReader || !earlierCursor) return
     try { await ownerReader.read({before: earlierCursor}) } catch { /* Keep the cursor for retry. */ }
