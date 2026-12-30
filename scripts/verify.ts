@@ -114,6 +114,8 @@ if (nonImport.length) {
   if (touched('apps/desktop/')) console.log('  改了桌面:Playwright 本地不跑,合并门跑核心几页,整套每晚跑。')
 }
 if (touched('apps/app/', 'packages/design-tokens/', 'packages/protocol/')) await step('App 单测', 'bun', ['run', 'test'], 'apps/app')
+// 手机的画面和文案有一份打进桌面:忘了重打,以前要到合并队列里才红(#1363),几秒的事在这里就拦下
+if (touched('apps/app/src/', 'packages/design-tokens/', 'packages/protocol/')) await step('桌面共用的画面包没过期', 'bun', ['--bun', 'vitest', 'run', 'scripts/desktop-ui.guard.test.ts'])
 if (touched('apps/relay/', 'packages/protocol/')) await step('中继单测', 'bun', ['run', 'test'], 'apps/relay')
 if (touched('apps/account/', 'packages/protocol/')) await step('账号服务单测', 'bun', ['run', 'test'], 'apps/account')
 finish()
