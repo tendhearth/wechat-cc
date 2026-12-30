@@ -252,14 +252,10 @@ CI:`app · native push vectors`(`.github/workflows/ci.yml`,仅 `apps/app/native/
 - **iPhone staging 已有真机记录**：2026-10-01 / 10-02 的 `bun run e2e:device` 通过配对(经深链，不经相机)、同码重用被拒、聊天、后台扩展解密后的 APNs 横幅与点开批准、撤销、收尾；当时 staging 已配 APNs、本机 daemon 已设 `relay_v2_url`。该记录对应当时的验收构建，后续补充持久恢复、附件和普通发布包需各自验收，不能据此宣称主人真手机已经更新。
 - **仍需人手的 iOS 验收**：系统相机扫码 / 通用链接、锁屏解密后的文字、进程被杀后点通知冷启动、系统设置拒绝再打开通知权限、撤销后再触发只显示中性占位、加密备份恢复，以及下节聊天 / 会话续接清单。物理 iPhone 的补充日志跨进程恢复仍未实测。
 - **TestFlight 发布条件**：按[中继手册](../../docs/maintainer/relay.md#8-上线前后必读--go-live-notes)经 `relay-production` 环境批准部署 production Worker，配置生产 APNs 并核对健康，在桌面点「连接手机」开通连接，打开 `RELAY_WATCH`；维护者测试配置见中继手册（不对外）。staging 的成功不代替生产验收。EAS 仍需 `eas init` 提交 projectId，再 `eas build --profile production --platform ios` 与 `eas submit`；App Store Connect 记录和商店提交另办。
-- **TestFlight 本机出包(2026-10-17 实走,不用 EAS)**:App Store Connect 记录 `Tendhearth CC · Personal AI`(app id 6824007352,API 建不了,网页建);
-  1. `TENDHEARTH_APNS_ENV=production bunx expo prebuild --platform ios --clean --no-install`,之后 `git checkout -- package.json`(prebuild 会改);
-  2. `cd ios && pod install`;
-  3. `xcodebuild archive -workspace Tendhearth.xcworkspace -scheme Tendhearth -configuration Release -destination generic/platform=iOS -allowProvisioningUpdates` + 团队 API key 三参数;
-  4. `xcodebuild -exportArchive`(ExportOptions:method `app-store-connect`、team 9Y6JAPDP7A、automatic);
-  5. `xcrun altool --upload-app --type ios -f <ipa> --apiKey … --apiIssuer …`。
+- **上 TestFlight**(App Store Connect 里是 `Tendhearth CC · Personal AI`,app id 6824007352):`app.json` 的 `buildNumber` 加 1 并提交,然后 `scripts/testflight.sh build` → `status` → `upload`。homebot 编译,不签名,那台没有钥匙;主 Mac 签名、逐项核对权限、上传。`upload --check` 只核对不上传。传上去先进内部测试组;加进外部测试组要主人先点头。
+  - **签名前要先临时签一遍**:没签过的归档直接导出,推送、苹果登录、分享、链接的权限会全部丢掉,而且不报错(脚本里 `presign`)。
   - **Xcode 升级后报 `cannot find type '__ObjC::expo'` / SDK built with Swift 6.3.1**:expo-modules-jsi 的 `apple/Products/ExpoModulesJSI.xcframework` 是本机按源码 hash 缓存的,换编译器不会重建 —— 跑它的 `apple/scripts/clear-caches.sh` 并删 DerivedData 再 archive。
-  - 下次上传先把 build number 加 1。导出合规已答(10-17):只用标准算法(@noble 的 X25519/Ed25519、HKDF-SHA256、AES-256-GCM)+ iOS 自带 TLS,无自研密码,暂不上法区 ⇒ 无需文件,`app.json` 的 `ios.config.usesNonExemptEncryption: false`。上法国区前要重答并交法国申报。
+  - 导出合规已答(10-17):只用标准算法(@noble 的 X25519/Ed25519、HKDF-SHA256、AES-256-GCM)+ iOS 自带 TLS,无自研密码,暂不上法区 ⇒ 无需文件,`app.json` 的 `ios.config.usesNonExemptEncryption: false`。上法国区前要重答并交法国申报。
 - **安卓 / 商店后置**：安卓需要 Firebase 项目、`google-services.json` / `FCM_SERVICE_ACCOUNT`、App Links 签名指纹、SDK / 设备与实际 APK 验收；Google Play 账号与生产构建另办。凭据步骤见[中继手册](../../docs/maintainer/relay.md)。
 - **旧欠账已关闭**：#165 配对码只配一台，成功配对即作废，重复码已有真机自动化断言；微信聊天那件事的说一句已按 `requestId` 去重(2026-10-01，`matter_say_receipts`，同 id 同文返回原回执，异文返回 `input_conflict`)。相机权限 en / zh-Hans 文案已由 #158 补齐。
 
@@ -275,7 +271,7 @@ CI:`app · native push vectors`(`.github/workflows/ci.yml`,仅 `apps/app/native/
 
 **原生**:用 `expo-share-intent`(**钉死 8.0.1**,peer expo ^57),参数与 EAS 扩展登记在 `plugins/share-intent.js`,`plugins/share-intent.test.ts` 钉住参数、插件在我们配置上的产出(App Links 那条 intent-filter 原样留着、钥匙串组与关联域名不动)和我们依赖的它的实现细节(链接格式、`AppGroupIdentifier`、安卓 `contentUri`)。它与自己的插件共存:扩展 target `TendhearthCC`(显示名 Tendhearth CC,bundle id `com.tendhearth.app.share`)与通知扩展 `TendhearthNotify` 并列;主 app 多一个 `com.apple.security.application-groups = group.com.tendhearth.app`。安卓 `MainActivity` 多两条 intent-filter:`SEND`(`text/*`、`image/*`)与 `SEND_MULTIPLE`(`image/*`)。
 
-**签名 / App Group(下一次 TestFlight 要注意)**:App Group 是新的能力,开发者账号里要有 `group.com.tendhearth.app`,主 app 的 App ID 与新 App ID `com.tendhearth.app.share` 都要勾上它,两份描述文件都要重新生成。上面「TestFlight 本机出包」那条 `xcodebuild archive … -allowProvisioningUpdates` 走自动签名,**按理会**自动登记扩展的 App ID、App Group 并更新描述文件 —— **还没实际验证过**(没上传过带分享扩展的包);若报错,到 developer.apple.com 手动建 App Group 与 `com.tendhearth.app.share` 的 App ID 再重跑。EAS 走 `extra.eas.build.experimental.ios.appExtensions` 里的第二条。
+**签名 / App Group(下一次 TestFlight 要注意)**:App Group 是新的能力,开发者账号里要有 `group.com.tendhearth.app`,主 app 的 App ID 与新 App ID `com.tendhearth.app.share` 都要勾上它,两份描述文件都要重新生成。上面「上 TestFlight」导出时(`-allowProvisioningUpdates`)走自动签名,**按理会**自动登记扩展的 App ID、App Group 并更新描述文件 —— **还没实际验证过**(没上传过带分享扩展的包);若报错,到 developer.apple.com 手动建 App Group 与 `com.tendhearth.app.share` 的 App ID 再重跑。EAS 走 `extra.eas.build.experimental.ios.appExtensions` 里的第二条。
 
 **验过什么(2026-10-18,自建模拟器 iOS 27.0,development build)**:`expo prebuild --platform ios --clean` 产出 `TendhearthCC` 与 `TendhearthNotify` 两个扩展 target,构建出的 app 与扩展都带 App Group(模拟器 simulated entitlements);安卓 prebuild 的 manifest 里 App Links 与两条 SEND 并存。没有点系统分享面板本身:用 `simctl spawn defaults write <App Group>/Library/Preferences/group.com.tendhearth.app tendhearthShareKey …` 写入扩展会写的内容,再 `simctl openurl tendhearth://dataUrl=tendhearthShareKey?nonce=…#text|#media` 模拟扩展跳回 —— 文字:没配对 ⇒ 配对提示 →「先看看示例」→「跟 CC 说」⇒ 输入框里是那段字、没发;HEIC 图:转成 JPEG 显示在分享页 →「交给 CC 做一件事」⇒ 交办页带着那张图。**未验**:真的从 Safari / 照片点分享(扩展本身跑起来、跳回 app)、安卓真机、真机签名。交办页照旧要有字才能交(只有图时先写一句)。
 
