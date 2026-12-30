@@ -373,7 +373,7 @@ wechat-cc hand mine <id> --off    # 撤回:新的不收,已经记下的留着;�
 
 ```bash
 scripts/own-app.sh build            # 站在 dev 的提交上:源码送到 homebot 编(不带任何私钥),传回来在这台签,打印 app 在哪
-scripts/own-app.sh install <app>    # 不用每次问(见下):备份包和库 → 换包 → 重启后台 → 查健康;起不来自动换回
+scripts/own-app.sh install <app>    # 不用每次问(见下):备份包和库 → 换包 → 重启后台 → 查健康 → 核对接线(service repair);起不来自动换回
 ```
 
 - 签法和 tauri 打包时一样,指定要求和装着的逐字相同才放行,所以系统权限不用重新点。没有公证:只装在自己电脑上、不从网上下载,系统不查这个。**这个包不要发给别人。**

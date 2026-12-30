@@ -95,6 +95,14 @@ while time.time()<end:
 print('没好:',last); sys.exit(1)
 PY
 }
+# 桌面窗口打开时会自己做这一步(bundle_migrate.rs),这里只重启后台、不开窗口,所以要替它做:
+# 转发脚本、钩子路径、以前写短了的批准时限。2026-12-30 漏过:新版装好了,Claude Code 的批准时限还是 150 秒。
+repair() {
+  WECHAT_STATE_DIR="${STATE}" "${INSTALLED}/Contents/MacOS/tendhearth-cc-cli" service repair --json \
+    | python3 -I -c 'import json,sys
+d=json.load(sys.stdin); print("✓ 接线核对过" + (",Claude Code 的批准时限已加长" if d.get("permissionWaitExtended") else "")); sys.exit(not d["ok"])' \
+    || echo "⚠️ 新版在跑,但接线没核对成:手动跑一次 service repair" >&2
+}
 head_of() { "$1/Contents/MacOS/tendhearth-cc-cli" --version | sed -n 's/.*(\([0-9a-f]*\)).*/\1/p' | cut -c1-7; }
 
 install() {
@@ -121,6 +129,7 @@ PY
   mv "${INSTALLED}" "${backup}" && mv "${staged}" "${INSTALLED}" || { [ -e "${INSTALLED}" ] || mv "${backup}" "${INSTALLED}"; die "换不进去,旧的还在"; }
   if launchctl kickstart -k "${label}" && health "${newhead}" "${start}"; then
     echo "✓ 装好了 ${newhead};旧的在 ${backup}"
+    repair
     if pgrep -f "Contents/MacOS/Tendhearth CC$" >/dev/null; then echo "桌面窗口还开着旧的那份:退出再打开才是新的"; fi
   else
     mv "${INSTALLED}" "${backups}/${APP_NAME}.${newhead}-failed-${start}"; mv "${backup}" "${INSTALLED}"
