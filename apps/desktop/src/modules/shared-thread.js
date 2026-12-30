@@ -7,6 +7,7 @@
  * 只换「画」:消息、流式、往前往后翻、发送、搜索、地方都还是 converse.js;滚动和「有新回复」还是 converse-reading.js。
  * 2026-12-30 起就用它,不再给人选。打不开或画崩了 ⇒ 先用原来的画法顶着(converse.js 的 messageHtml),右上角给一颗「再试一次」。
  */
+import { footKeepsNoFocus } from './message-foot.js'
 import { deskDate, messageDay } from './desk-page.js'
 import { replyAgentName, replyAttribution, replyProvider } from './reply-avatar.js'
 
@@ -107,6 +108,7 @@ function openLink(url) {
 export function createSharedThread({ button, actions, referenceHtml, rowsOf, repaint, load = again => /** @type {Promise<any>} */ (again ? import(`../generated/shared-ui.js?again=${again}`) : import('../generated/shared-ui.js')) }) {
   const host = document.createElement('div')
   host.id = 'converse-thread'
+  footKeepsNoFocus(host)
   /** @type {Mounted | null} */ let mounted = null
   /** @type {Promise<void> | null} */ let mounting = null
   let failed = false, tries = 0

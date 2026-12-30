@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import type { PermissionDisplay } from '../../../packages/protocol/src/permission-display'
 import { test, expect } from './fixtures'
@@ -84,6 +85,18 @@ test('一次会话直接读原话；重复点击不取消，回 CC 草稿还在�
   await expect(line.locator('.desk-speaker:visible')).toHaveCount(0)
   await expect(line.locator('.converse-msg-user .converse-bubble')).toHaveCSS('border-radius', '18px 18px 6px')
   await expect(line.locator('.converse-msg-cc .converse-bubble')).toHaveCSS('line-height', '26.25px')
+  // 时间和复制平时不显,指着才出来,不挤动正文
+  const said = line.locator('.converse-msg-cc').last(), foot = said.locator('.message-foot')
+  await expect(foot).toHaveCSS('opacity', '0')
+  const height = await line.locator('.thing-scroll').evaluate(el => el.scrollHeight)
+  await said.hover()
+  await expect(foot).toHaveCSS('opacity', '1')
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await foot.getByRole('button', { name: '复制', exact: true }).click()
+  await expect(foot.getByRole('button')).toHaveText('已复制')
+  expect(await line.locator('.thing-scroll').evaluate(el => el.scrollHeight)).toBe(height)
+  expect(await page.evaluate(() => document.activeElement?.closest('.thing-scroll'))).toBeNull()
+  if (process.env.WECHAT_CC_DESIGN_SHOTS) await page.screenshot({ path: join(process.env.WECHAT_CC_DESIGN_SHOTS, 'session-message-hover.png') })
   await expect(line.locator('.thing-compose')).toHaveCSS('border-radius', '20px')
   await expect(line.getByRole('button', {name:'发送', exact:true})).toHaveCSS('background-color', 'rgb(243, 238, 230)')
   await expect(thread(page).locator('.thing-sessions')).toBeHidden()
@@ -597,7 +610,7 @@ test('发送先显示在路上，读回后只有原话；失败恢复草稿',asy
   await expect(panel.locator('[data-sending]')).toHaveText(text)
   expect(sent).toEqual([{session_id:'solo',text}])
   model.activities=[...model.activities,step('received','you',text,{at:Date.now()})]
-  await expect(panel.locator('[data-converse-message="received"]')).toHaveText(text,{timeout:6000})
+  await expect(panel.locator('[data-converse-message="received"] .converse-bubble')).toHaveText(text,{timeout:6000})
   await expect(panel.locator('[data-sending]')).toHaveCount(0)
   reject=true
   await input.fill('送不进去的原话')

@@ -3,7 +3,8 @@ import { executorName } from './executor-names.js'
 import { V1, v1 } from '../daemon-client.js'
 import { createAgentAvatars } from '../shared/agent-avatars.js'
 import { bindTerminalDraft } from './terminal-draft.js'
-import { deskSpeakerHtml, waitingOfflineNoteHtml } from './desk-page.js'
+import { deskSpeakerHtml, messageDay, waitingOfflineNoteHtml } from './desk-page.js'
+import { copyMessage, footKeepsNoFocus, messageFootHtml } from './message-foot.js'
 import { paintConversation, rememberConversationPosition, showConversationLatest, syncConversationLatest } from './converse-reading.js'
 import { escapeWorkbenchHtml as esc, renderWorkbenchMarkdown, renderWorkbenchUserText, captureUserSources, restoreUserSources } from './workbench-markdown.js'
 import { recapMemoHtml, sketchRecap } from './recap-memo.js'
@@ -21,6 +22,12 @@ const workingInk = '<span class="thing-working-ink">正在做</span>'
 /** @typedef {import('./thing-thread-model.js').Place} Place */
 /** @typedef {Omit<import('./converse.js').ConverseMsg,'id'|'role'> & {id:string,role:string} & {steps?:Activity[],running?:boolean,contextLabel?:string,recap?:import('@wechat-cc/protocol').SessionRecapT}} ThreadRow */
 /** @typedef {(method:any,path:string,body?:any)=>Promise<any>} Call */
+
+/** 日子写在上面那条分隔里,这里只说几点。 @param {number|undefined} at */
+function clock(at) {
+  const day = messageDay(at)
+  return day ? `${String(day.getHours()).padStart(2, '0')}:${String(day.getMinutes()).padStart(2, '0')}` : ''
+}
 
 /** @param {Element} element @param {string} value */
 function setText(element, value) {
@@ -127,6 +134,13 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   const focusButton = focusAction?.querySelector('button')
   focusButton?.addEventListener('click', () => void focusTerminalFromButton(focusButton, call))
   const scroll = /** @type {HTMLElement} */ (find('.thing-scroll'))
+  footKeepsNoFocus(scroll)
+  scroll.addEventListener('click', event => {
+    const button = event.target instanceof Element ? /** @type {HTMLElement|null} */ (event.target.closest('[data-copy-said]')) : null
+    const id = button?.closest('[data-converse-message]')?.getAttribute('data-converse-message')
+    const item = id ? items.find(said => said.id === id) : undefined
+    if (button && item) void copyMessage(button, item.full ?? item.text)
+  })
   const earlier = /** @type {HTMLButtonElement} */ (find('[data-converse-lead]'))
   const latest = /** @type {HTMLButtonElement} */ (find('.converse-latest'))
   const card = /** @type {HTMLElement} */ (find('.thing-waiting'))
@@ -320,7 +334,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         if (row.contextLabel) return row.contextLabel
         if (row.recap) return row.recap
         const {steps, running} = /** @type {ThreadRow} */ (row)
-        return steps ? [steps, running] : session?.source || agent
+        return steps ? [steps, running] : [session?.source || agent, name()]
       },
       update: (node,row) => {
         if (row.recap) return false
@@ -341,6 +355,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         const horizontal = [...node.querySelectorAll('pre')].map(pre => pre.scrollLeft)
         const openSources = captureUserSources(node)
         node.innerHTML = speechHtml(row)
+        node.setAttribute('aria-label', speaker(row))
         restoreUserSources(node,openSources)
         node.querySelectorAll('pre').forEach((pre,index)=>{pre.scrollLeft = horizontal[index] ?? 0})
         return true
@@ -367,9 +382,11 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       updateSteps(shell, row)
       return shell.outerHTML
     }
-    const who = row.role === 'user' ? 'user' : 'cc'
-    return `<div class="converse-msg converse-msg-${who}"${row.pending ? ' data-sending' : ''}>${speechHtml(row)}</div>`
+    return `<div class="converse-msg converse-msg-${row.role === 'user' ? 'user' : 'cc'}" role="group" aria-label="${esc(speaker(row))}"${row.pending ? ' data-sending' : ''}>${speechHtml(row)}</div>`
   }
+
+  /** 名字不写在画面上,读屏每条都听得到。 @param {ThreadRow} row */
+  const speaker = row => row.role === 'user' ? '你' : name()
 
   /** @param {ThreadRow} row */
   function speechHtml(row) {
@@ -377,7 +394,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     const avatar = you ? deskSpeakerHtml('user') : `<span class="desk-speaker">${agentAvatarsHtml([session?.source || agent])}</span>`
     const body = you ? renderWorkbenchUserText(row.text, String(row.id)) : renderWorkbenchMarkdown(row.text)
     return `<span class="converse-speaker">${avatar}</span><div class="converse-cc-body">
-      <div class="converse-bubble${you ? '' : ' cc-readable-markdown wb-markdown'}">${body}</div></div>`
+      <div class="converse-bubble${you ? '' : ' cc-readable-markdown wb-markdown'}">${body}</div></div>${row.pending ? '' : messageFootHtml(clock(row.at), row.text.trim() ? 'data-copy-said' : '')}`
   }
 
   /** @param {string} [cursor] */

@@ -51,10 +51,14 @@ test('对话画面:照常说话和打开东西,读着的时候不跳', async ({ 
   // 复制:拿到的是原文,在原处说一声
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   const mine = page.getByRole('group', { name: '我' }).last()
+  await page.locator('#converse-input').focus()
   await mine.hover()
   await mine.getByTestId('thread-copy').click()
   await expect(mine.getByTestId('thread-copy')).toHaveText('已复制')
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('明天上午有空吗')
+
+  // 点过复制,焦点还在输入框:跑到消息里的话,来了新消息不会再跟到最新
+  await expect(page.locator('#converse-input')).toBeFocused()
 
   // 说到一屏装不下:自己说的跟到最新
   for (const text of ['第二句', '第三句', '第四句']) await say(text)

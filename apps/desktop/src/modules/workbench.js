@@ -37,6 +37,7 @@ import {permissionControlId,capturePermissionFocus,restorePermissionFocus} from 
 import {captureTimelineReading,restoreTimelineReading} from './workbench-reading-dom.js'
 import { saveFile } from './save-file.js'
 import { armConfirm, showToast } from '../view.js'
+import { copyMessage, messageFootHtml } from './message-foot.js'
 import { createAgentAvatars } from '../shared/agent-avatars.js'
 import { replyAgentName, replyAvatarHtml, replyProvider, loadReplyAgentNames, updateReplyAvatarNames } from './reply-avatar.js'
 import { V1, v1, v1Request } from '../daemon-client.js'
@@ -343,7 +344,7 @@ export function renderMessageFor({ detail, helper, replyAgentNames, handoffs, ac
     ${renderMessageAttachments(detail?.task.id??'',event.attachments)}
     ${event.kind==='text'&&detail?renderImageArtifacts(detail.task.id,(detail.artifacts??[]).filter(a=>detail.events.filter(message=>message.kind==='text'&&message.createdAt<=a.createdAt).at(-1)?.id===event.id)):''}
     ${actionable&&event.kind==='text'&&(origin||(event===lastReply&&otherProvider))?`<button type="button" class="wb-new wb-handoff-action" data-action="${origin?'handoff-revision':'handoff-review'}" data-event-id="${event.id}">${origin?'选择意见，交回原任务':`交给 ${escapeWorkbenchHtml(otherProvider?.displayName)} 检查`}</button>`:''}
-    <footer class="wb-message-foot"><time>${escapeWorkbenchHtml((event.sourceId?'原会话记录':time(event.createdAt)))}</time>${text.trim()?`<button type="button" data-action="copy-message" data-event-id="${escapeWorkbenchHtml(event.id)}">复制</button>`:''}</footer>
+    ${messageFootHtml(event.sourceId?'原会话记录':time(event.createdAt),text.trim()?`data-action="copy-message" data-event-id="${escapeWorkbenchHtml(event.id)}"`:'')}
   </article>`
   }
 }
@@ -1668,11 +1669,7 @@ export function initWorkbenchPage(deps, {focusSearch = false} = {}) {
     if (action === 'copy-message') {
       const event = controller.state.detail?.events.find(e => String(e.id) === target.dataset.eventId)
       if (!event) return
-      const text = controller.state.detail?.handoffs?.find(h => h.requestEventId === Number(event.id))?.request ?? event.text
-      try { await navigator.clipboard.writeText(text) } catch { fail(new Error('复制不了，请手动选中这段文字。')); return }
-      target.textContent = '已复制'
-      setTimeout(() => { if (target.isConnected) target.textContent = '复制' }, 1600)
-      return
+      return copyMessage(target, controller.state.detail?.handoffs?.find(h => h.requestEventId === Number(event.id))?.request ?? event.text)
     }
     if (action === 'copy-wechat-command' && controller.state.selectedId) { try { await navigator.clipboard.writeText(`任务 ${controller.state.selectedId}`) } catch { fail(new Error('复制不了，请手动选中任务编号。')) } return }
     const artifact = controller.state.detail?.artifacts?.find(a => a.id === controller.state.selectedArtifactId)
