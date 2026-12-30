@@ -67,6 +67,33 @@ it('旧的混合记录展开项目说明后仍能阅读和引用原任务', asyn
   } finally { thread.destroy(); host.remove() }
 })
 
+it('每条消息带几点和复制:拿到完整原文,正在发的那条没有', async () => {
+  const host = document.createElement('section')
+  document.body.replaceChildren(host)
+  const at = new Date(2026, 11, 30, 9, 5).getTime(), written: string[] = []
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { written.push(text) } } })
+  const thread = mountTerminalThread({
+    host, id: 'copy', agent: 'codex', ended: () => true, onWaiting() {}, onStatus() {},
+    place: () => ({
+      key: 'p:0000000000000000', name: '菜单', line: null, status: null, waiting: null, unseen: false,
+      moving: false, updatedAt: 1, matterIds: [], messageIds: [], sessionIds: ['copy'],
+    }),
+    call: async () => ({ source: 'archive', items: [{ id: 'ask', kind: 'you', text: '核对菜单', at },
+      { id: 'step', kind: 'step', text: '读 menu.md', at }, { id: 'said', kind: 'said', text: '**对过了**', full: '**对过了**,三处要改', at }] }),
+  })
+  try {
+    const row = (id: string) => host.querySelector<HTMLElement>(`[data-converse-message="${id}"]`)!
+    await expect.poll(() => row('said')?.querySelector('time')?.textContent).toBe('09:05')
+    expect(row('ask').getAttribute('aria-label')).toBe('你')
+    expect(row('said').getAttribute('aria-label')).toMatch(/^codex$/i)
+    expect(row('step').querySelector('.message-foot')).toBeNull()
+    const button = row('said').querySelector<HTMLButtonElement>('.message-foot button')!
+    button.click()
+    await expect.poll(() => button.textContent).toBe('已复制')
+    expect(written).toEqual(['**对过了**,三处要改'])
+  } finally { thread.destroy(); host.remove() }
+})
+
 it('终端会话卡在请求补全后把允许这一步放回先不做右边', async () => {
   const host = document.createElement('section')
   document.body.replaceChildren(host)

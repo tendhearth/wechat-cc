@@ -312,7 +312,7 @@ test('ordinary single-executor detail has no added executor or notebook sections
  await expect(page.locator('.wb-content')).not.toContainText('执行者')
  await expect(page.locator('.wb-message')).toHaveCount(18)
  // 消息和「和 CC 的对话」同一条规矩:不每条写名字;时间和复制指着或键盘走到才显,在两条之间,不挤动正文
- const last=page.locator('.wb-message').last(),foot=last.locator('.wb-message-foot'),copy=foot.getByRole('button')
+ const last=page.locator('.wb-message').last(),foot=last.locator('.message-foot'),copy=foot.getByRole('button')
  await expect(last).toHaveAccessibleName('Codex');await expect(last.locator('header')).toHaveCount(0)
  await expect(foot).toHaveCSS('opacity','0')
  const height=await last.evaluate(el=>el.getBoundingClientRect().height)

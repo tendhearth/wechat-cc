@@ -56,6 +56,9 @@ test('对话画面:照常说话和打开东西,读着的时候不跳', async ({ 
   await expect(mine.getByTestId('thread-copy')).toHaveText('已复制')
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('明天上午有空吗')
 
+  // 点过复制,焦点不留在消息里:留着的话,来了新消息不会再跟到最新
+  expect(await page.evaluate(() => document.activeElement?.closest('#converse-scroll'))).toBeNull()
+
   // 说到一屏装不下:自己说的跟到最新
   for (const text of ['第二句', '第三句', '第四句']) await say(text)
   await expect.poll(async () => (await top()).left).toBeLessThanOrEqual(2)

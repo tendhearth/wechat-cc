@@ -160,13 +160,13 @@
 .wb-message[data-kind=user] { justify-self:end; width:fit-content; max-width:88%; border-radius:var(--th-message-radius); padding:var(--th-message-padding-y) var(--th-message-padding-x); background:var(--th-message-user-background); }
 .wb-message header { display:flex; align-items:center; margin-bottom:7px; color:var(--wb-muted); font-size:var(--th-size-small); }
 /* 时间和复制放在两条之间的空当里,指着或键盘走到才显,不挤动正文;和对话画面(ThreadPage.tsx)一致。 */
-.wb-message-foot { position:absolute; top:100%; left:0; display:flex; align-items:center; gap:12px; height:24px; color:var(--th-ink-soft); font-size:var(--th-size-caption); white-space:nowrap; opacity:0; transition:opacity .12s; }
-.wb-message[data-kind=user]>.wb-message-foot { right:0; left:auto; }
-.wb-message-foot button { border:0; padding:4px 0; background:transparent; color:inherit; font:inherit; cursor:pointer; }
-.wb-message-foot button:hover { color:var(--wb-text); }
-.wb-message:hover>.wb-message-foot { opacity:1; }
-.wb-message:has(:focus-visible)>.wb-message-foot { opacity:1; }
-@media (hover:none) { .wb-message-foot { opacity:1; } }
+.message-foot { position:absolute; top:100%; left:0; display:flex; align-items:center; gap:12px; height:24px; color:var(--th-ink-soft); font-size:var(--th-size-caption); white-space:nowrap; opacity:0; transition:opacity .12s; }
+:is(.wb-message[data-kind=user],.converse-msg-user)>.message-foot { right:0; left:auto; }
+.message-foot button { border:0; padding:4px 0; background:transparent; color:inherit; font:inherit; cursor:pointer; }
+.message-foot button:hover { color:var(--th-ink); }
+:is(.wb-message,.converse-msg):hover>.message-foot { opacity:1; }
+:is(.wb-message,.converse-msg):has(:focus-visible)>.message-foot { opacity:1; }
+@media (hover:none) { .message-foot { opacity:1; } }
 .wb-provider-badge { color:var(--wb-secondary); font-weight:500; }
 .wb-message-body { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--wb-text); font-size:var(--th-size-body); line-height:1.8; }
 .wb-message[data-kind=text] .wb-message-body { font-family:var(--th-font-reading); }

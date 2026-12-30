@@ -822,6 +822,7 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   min-height: 0;
 }
 [data-desk-wide] .thing-scroll { overflow-anchor: none; }
+[data-desk-wide] .thing-scroll .converse-msg { position: relative; }
 [data-desk-wide] .thing-scroll .converse-bubble { overflow-wrap: anywhere; }
 [data-desk-wide] .thing-scroll .converse-bubble pre { max-width: 100%; overflow: auto; }
 [data-desk-wide] .thing-scroll [data-sending] { opacity: var(--th-button-disabled-opacity); }
