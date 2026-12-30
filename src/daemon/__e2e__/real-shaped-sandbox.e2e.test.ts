@@ -2614,16 +2614,13 @@ it('desktop and paired App name the same inherited Agy model when the owner has 
     await expect.poll(async () => daemon.phoneRelay.logins()).toBeGreaterThan(0)
     const api = readApiInfo(daemon.stateDir)!
     const get = (path: string) => fetch(api.baseUrl + path, { headers: { authorization: 'Bearer ' + api.operatorToken } })
-    const owner = await get('/v1/model?catalog=1&scope=owner&status=1')
     const service = await get('/v1/model?catalog=1&provider=agy&status=1')
     const inherited = DEFAULT_AGY_MODEL
-    expect(owner.status).toBe(200)
     expect(service.status).toBe(200)
-    expect.soft(await owner.json()).toMatchObject({ provider: 'agy', model: null, providerModel: inherited })
     expect.soft(await service.json()).toMatchObject({ provider: 'agy', model: null, defaultModel: inherited })
     expect.soft(await phone.chatModel()).toMatchObject({ provider: 'agy', model: null, globalModel: inherited })
     expect(await phone.setChatModel('codex', 'sandbox-model-1')).toMatchObject({ provider: 'codex', model: 'sandbox-model-1' })
-    expect(await (await get('/v1/model?catalog=1&scope=owner&status=1')).json()).toMatchObject({ provider: 'codex', model: 'sandbox-model-1' })
+    expect(await phone.chatModel()).toMatchObject({ provider: 'codex', model: 'sandbox-model-1' })
   } finally {
     phone.dispose()
     await daemon.stop()

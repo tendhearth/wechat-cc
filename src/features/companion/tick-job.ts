@@ -105,7 +105,7 @@ export function makeRunJobTurn(deps: TickDeps, dispatch: TickDispatch) {
           clearTimeout(deadline)
         }
       }
-      await deps.boot.coordinator.runExclusive(chatId, () => sm.runModelTurn?.([providerId], chatId, run) ?? run())
+      await deps.boot.coordinator.runExclusive(chatId, () => sm.runModelTurn?.([providerId], run) ?? run())
       })
       if ('drop' in said) result = said.reason === 'skipped:quiet' ? 'skipped:quiet' : said.reason === 'care_off' ? 'skipped:care_off' : `failed:${said.reason}`
       else if ('defer' in said) result = said.reason === 'expired' ? 'skipped:missed' : ['revalidation', 'occupied', 'duplicate'].includes(said.reason) ? 'skipped:busy' : said.reason === 'undeliverable' ? 'skipped:degraded' : `failed:${said.reason}`

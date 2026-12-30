@@ -193,7 +193,7 @@ export function makeTickDispatch(deps: TickDeps) {
         if(isolated)await deps.boot.sessionManager.forget?.(tickKey)
       }
     }
-    await deps.boot.coordinator.runExclusive(chatId, () => deps.boot.sessionManager.runModelTurn?.([providerId], chatId, run) ?? run())
+    await deps.boot.coordinator.runExclusive(chatId, () => deps.boot.sessionManager.runModelTurn?.([providerId], run) ?? run())
     }
     const said = args.outbound ? (await produce(args.outbound), { allow: true as const }) : await deps.speech.propose({ source: args.source ?? 'agenda', summary: args.summary ?? args.source ?? 'agenda', ref: args.ref, payloadRef: args.payloadRef, kind: 'companion', chatId, ...(Number.isFinite(nowMs) ? { nowMs } : {}), validate: async at => { const live = resolveDispatch(chatId); return live.blocked === null && live.providerId === providerId && live.tier === tier && live.proj.alias === proj.alias && live.proj.path === proj.path && (!args.validate || await args.validate(at)) } }, produce)
     if (!('allow' in said)) { deps.log('CARE', `skip chat=${chatId} kind=companion reason=${'reason' in said ? said.reason : 'deferred'}`); return false }

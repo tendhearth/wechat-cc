@@ -403,9 +403,7 @@ export interface InternalApiDeps {
   modelCatalog?: (providerId: string) => Promise<import('../../ports/agent-provider').AgentModelCatalog | undefined>
   /** true = 没有目录,只能手写;'fallback' = 有目录,读不到时才手写(自定义网关)。 */
   manualModelSetting?: (providerId: string) => boolean | 'fallback'
-  ownerModelSettings?: () => { chatId: string; provider: string; mode: import('../../domain/conversation').Mode } | null
-  setOwnerModel?: (chatId: string, mode: Extract<import('../../domain/conversation').Mode, {kind: 'solo'}>) => void
-  changeModel?: (scope: import('../../app/session-manager').ModelChangeScope, write: import('../../app/session-manager').ModelChangeWrite) => Promise<import('../../app/session-manager').ModelChangeResult>
+  changeModel?: (providerId: string, write: import('../../app/session-manager').ModelChangeWrite) => Promise<import('../../app/session-manager').ModelChangeResult>
   /**
    * Optional restart trigger — backs POST /v1/daemon/restart. main.ts schedules
    * a graceful shutdown + process.exit shortly after (so the HTTP response

@@ -21,7 +21,6 @@ const SELFTEST_PROVIDER_ID_RE = /^[a-z][a-z0-9._-]{0,63}$/
 export function daemonControlRoutes(deps: InternalApiDeps): RouteTable {
   type SwitchState = { pending: true } | { error: 'model_resume_clear_failed' }
   const changes = new Map<string, SwitchState>()
-  const changeKey = (provider: string, chatId?: string) => JSON.stringify([provider, chatId])
   async function catalog(provider: string) {
     try {
       const result = await deps.modelCatalog?.(provider)
@@ -63,35 +62,31 @@ export function daemonControlRoutes(deps: InternalApiDeps): RouteTable {
       const requested = q.get('provider')
       if (requested && !KNOWN_PROVIDERS.has(requested)) return { status: 400, body: { error: 'unknown_provider' } }
       const settings = q.get('catalog') === '1' && caller?.origin === 'operator'
-      const owner = settings && q.get('scope') === 'owner' ? deps.ownerModelSettings?.() : null
-      if (settings && q.get('scope') === 'owner' && !owner) return { status: 404, body: { error: 'owner_conversation_unavailable' } }
-      const provider = owner?.provider ?? (requested || cfg.provider)
-      const solo = owner?.mode.kind === 'solo' ? owner.mode : null
+      const provider = requested || cfg.provider
       const polling = q.get('status') === '1'
       const models = settings && !polling ? await catalog(provider) : undefined
-      const providers = settings && !owner && !polling ? deps.llmRegistered?.().filter(id => KNOWN_PROVIDERS.has(id)) : undefined
-      const manualSetting = settings && !owner && deps.manualModelSetting?.(provider)
+      const providers = settings && !polling ? deps.llmRegistered?.().filter(id => KNOWN_PROVIDERS.has(id)) : undefined
+      const manualSetting = settings && deps.manualModelSetting?.(provider)
       const manual = manualSetting === 'fallback' ? !polling && !models : manualSetting
       const providerModel = modelForProvider(loadAgentConfig(deps.stateDir), provider) ?? null
       const envModel = provider === 'codex' ? process.env.CODEX_MODEL || undefined : undefined
       const inheritedModel = envModel ?? (settings && providerModel === null && isKnownProviderId(provider)
         ? deps.currentModelFor?.(provider) : undefined)
-      const state = settings ? changes.get(changeKey(provider, solo ? owner?.chatId : undefined)) : undefined
+      const state = settings ? changes.get(provider) : undefined
       return { status: 200, body: {
-        provider, model: solo ? solo.model ?? null : providerModel,
-        ...(owner ? { scope: solo ? 'conversation' : 'owner-provider', chatId: owner.chatId, providerModel: providerModel ?? inheritedModel ?? null } : {}),
+        provider, model: providerModel,
         ...(models ? { catalog: models } : {}),
         ...(providers ? { providers } : {}),
         ...(manual ? { manual: true } : {}),
         ...(settings && isCliId(provider) ? { cliLabel: CLI_SPECS[provider].label } : {}),
         ...(settings && inheritedModel ? { defaultModel: inheritedModel, ...(envModel ? { defaultSource: 'CODEX_MODEL' } : {}) } : {}),
-        ...(settings && !solo && !canFollowCliDefault(provider) ? { canClear: false } : {}),
+        ...(settings && !canFollowCliDefault(provider) ? { canClear: false } : {}),
         ...(state ? { change: state } : {}),
       } }
     },
 
     'POST /v1/model': async (q, body, caller) => {
-      const b = (body ?? {}) as { model?: unknown; provider?: unknown; scope?: unknown; chatId?: unknown }
+      const b = (body ?? {}) as { model?: unknown; provider?: unknown; scope?: unknown }
       const desktop = caller?.origin === 'operator' && q.get('settings') === '1'
       const clear = desktop && b.model === null
       if (!clear && (typeof b.model !== 'string' || b.model.trim() === '')) {
@@ -100,38 +95,26 @@ export function daemonControlRoutes(deps: InternalApiDeps): RouteTable {
       const model = typeof b.model === 'string' ? b.model.trim() : undefined
       const provider = typeof b.provider === 'string' && b.provider.trim() ? b.provider.trim() : loadAgentConfig(deps.stateDir).provider
       const scope = desktop ? b.scope : undefined
-      if (scope !== undefined && scope !== 'conversation' && scope !== 'owner-provider' && scope !== 'provider') {
+      if (scope !== undefined && scope !== 'provider') {
         return { status: 400, body: { error: 'invalid_model_scope' } }
       }
-      if (!KNOWN_PROVIDERS.has(provider) && scope !== 'conversation') {
+      if (!KNOWN_PROVIDERS.has(provider)) {
         return { status: 400, body: { error: `unknown provider '${provider}'` } }
       }
-      // Recheck the owner, provider and saved value after waiting for the native catalog.
+      // Recheck the provider and saved value after waiting for the native catalog.
       const readTarget = () => {
         const cfg = loadAgentConfig(deps.stateDir)
-        const ownerScoped = scope === 'conversation' || scope === 'owner-provider'
-        const owner = ownerScoped ? deps.ownerModelSettings?.() : null
         if (scope === 'provider') {
           if (b.provider !== provider || !deps.llmRegistered?.().includes(provider)) return null
-        } else if (ownerScoped) {
-          if (!owner || owner.chatId !== b.chatId || owner.provider !== provider || (owner.mode.kind === 'solo') !== (scope === 'conversation')) return null
-          if (owner.mode.kind === 'solo') {
-            const { chatId, mode } = owner
-            if (!deps.setOwnerModel) return null
-            return {
-              model: mode.model, chatId,
-              set: (pin: string | undefined) => deps.setOwnerModel!(chatId, { kind: 'solo', provider, ...(pin === undefined ? {} : { model: pin }) }),
-            }
-          }
         } else if (desktop && provider !== cfg.provider) return null
         return {
-          model: modelForProvider(cfg, provider), chatId: undefined,
+          model: modelForProvider(cfg, provider),
           set: (pin: string | undefined) => saveAgentConfig(deps.stateDir, withModelForProvider(loadAgentConfig(deps.stateDir), provider, pin)),
         }
       }
       let target = readTarget()
       if (!target) return { status: 409, body: { error: 'provider_changed' } }
-      if (clear && scope !== 'conversation' && !canFollowCliDefault(provider)) return { status: 400, body: { error: 'model_required_by_provider' } }
+      if (clear && !canFollowCliDefault(provider)) return { status: 400, body: { error: 'model_required_by_provider' } }
       if (desktop && model !== undefined && model !== target.model) {
         const models = await catalog(provider)
         target = readTarget()
@@ -148,30 +131,25 @@ export function daemonControlRoutes(deps: InternalApiDeps): RouteTable {
       if (model && (/\s/.test(model) || (!desktop && provider !== 'openai' && !/[0-9]/.test(model)))) {
         return { status: 400, body: { error: `invalid model id '${model}' — use a full versioned id (e.g. 'claude-opus-4-8'), not a bare alias` } }
       }
-      const { chatId, model: oldPin, set } = target
-      const key = changeKey(provider, chatId)
+      const { model: oldPin, set } = target
       const reply = { ok: true, provider, model: model ?? null }
-      const existing = changes.get(key)
+      const existing = changes.get(provider)
       if (existing && 'pending' in existing) return { status: 409, body: { error: 'model_change_pending' } }
       if (desktop && model === oldPin && !existing) return { status: 200, body: { ...reply, released: 0, forgotten: 0 } }
 
       const write = {
-        save() { set(model); changes.set(key, { pending: true }) },
+        save() { set(model); changes.set(provider, { pending: true }) },
         rollback() {
-          // The owner may have changed modes or another process may have edited the pin.
-          // Restore only the value written by this request.
-          if (chatId !== undefined) {
-            const current = deps.ownerModelSettings?.()
-            if (current?.chatId === chatId && current.mode.kind === 'solo' && current.mode.provider === provider && current.mode.model === model) set(oldPin)
-          } else if (modelForProvider(loadAgentConfig(deps.stateDir), provider) === model) set(oldPin)
+          // Another process may have edited the pin. Restore only the value written by this request.
+          if (modelForProvider(loadAgentConfig(deps.stateDir), provider) === model) set(oldPin)
         },
         onFinish(error?: 'model_resume_clear_failed') {
-          if (error) changes.set(key, { error })
-          else changes.delete(key)
+          if (error) changes.set(provider, { error })
+          else changes.delete(provider)
         },
       }
       const result = deps.changeModel
-        ? await deps.changeModel({ providerId: provider, chatId }, write).catch((error: unknown) => {
+        ? await deps.changeModel(provider, write).catch((error: unknown) => {
           const code = error instanceof Error ? error.message : ''
           if (code === 'model_change_pending' || code === 'model_resume_clear_failed' || code === 'model_switch_unavailable') return { error: code }
           throw error
