@@ -557,6 +557,18 @@ describe('跟 CC 说 / 连接 / 原生会话', () => {
     await b.setChatModel('claude', null)
     expect(reqs.at(-1)!.body).toEqual({ provider: 'claude', model: null })
   })
+  it('「谁来做」:读和改走 /v1/assignments,三样都带上;家里的电脑太旧 ⇒ not_found,不说成读不到', async () => {
+    const who = { id: 'codex', name: 'Codex', model: null }
+    const VIEW = { ok: true, rows: [{ id: 'tasks', auto: true, now: who, why: 'default', automatic: who, options: [who] }], base: { now: who, options: [who], models: [{ ...who, own: null, canClear: true }] } }
+    const { b, reqs } = harness({ 'GET /v1/assignments': ok(VIEW), 'POST /v1/assignments': ok(VIEW) })
+    expect(await b.assignments()).toEqual({ rows: VIEW.rows, base: VIEW.base })
+    await b.setAssignment('tasks', null, null)
+    expect(reqs.at(-1)).toMatchObject({ path: '/v1/assignments', body: { job: 'tasks', provider: null, model: null } })
+    for (const old of [ok({ error: 'route_not_allowed' }, 403), ok({ error: 'not_found' }, 404)]) {
+      await expect(harness({ 'GET /v1/assignments': old }).b.assignments()).rejects.toMatchObject({ code: 'not_found' })
+    }
+    await expect(harness({ 'GET /v1/assignments': ok({ ok: false, error: 'forbidden' }, 403) }).b.assignments()).rejects.not.toMatchObject({ code: 'not_found' })
+  })
   it('CC 记得你(2026-10-06):读记忆、逐条纠错走对应路由;不在了 ⇒ not_found', async () => {
     const VIEW = { ok: true, updated_at: null, when_label: null, mood: 'steady', failures: 0, changes: [], sections: [] }
     const { b, reqs } = harness({ 'GET /m/api/memory': ok(VIEW), 'POST /m/api/memory/correct': ok({ ok: true }) })

@@ -1,3 +1,4 @@
+import type { AssignmentsViewT as ProtocolAssignmentsViewT } from '@wechat-cc/protocol'
 import type { NotebookEntryT, NotebookPageQueryT, NotebookPageResponseT, NotebookPaperT } from '@wechat-cc/protocol'
 import type { TopicsListResponse, TopicDetailResponse, TopicOpenResponse, CheckupView, CheckupEstimate } from '@wechat-cc/protocol'
 import type { z } from 'zod'
@@ -32,6 +33,7 @@ export type MemoryViewT = Omit<z.infer<typeof MemorySuccess>, 'ok'>
 export type MemoryRetractionT = z.infer<typeof MemoryRetractionsSuccess>['items'][number]
 /** 主人对话用哪个后端 / 模型(2026-10-06);model=null ⇒ 用这个后端的全局设置 globalModel。 */
 export type ChatModelViewT = Omit<z.infer<typeof ChatModelView>, 'ok'>
+export type AssignmentsViewT = ProtocolAssignmentsViewT
 export type MemoryVerdict = 'wrong' | 'outdated' | 'delete'
 /** 一条定时;recap = 周报(PR 431 的 daemon 才给,协议包还没有这个字段 ⇒ App 这边先按可选认,老 daemon 不带)。 */
 export type PhoneJobT = ProtocolPhoneJobT & { recap?: boolean }
@@ -202,6 +204,10 @@ export interface Backend {
   chatModel(): Promise<ChatModelViewT>
   /** 钉这条对话的后端 / 模型(只影响主人这条对话,下一句生效);model=null ⇒ 用全局设置。 */
   setChatModel(provider: string, model: string | null): Promise<ChatModelViewT>
+  /** 「谁来做」(GET /v1/assignments):每件活现在是谁、为什么、能换成谁。家里的电脑太旧、没有这条 ⇒ 'not_found'。 */
+  assignments(): Promise<AssignmentsViewT>
+  /** 换一件活交给谁(POST /v1/assignments);回改完的整份。 */
+  setAssignment(job: string, provider: string | null, model: string | null): Promise<AssignmentsViewT>
   chatFileChunk(p: { messageId: string; index: number; offset: number }): Promise<FileChunkT>
   /** 定时(GET /m/api/jobs,2026-10-20):只看与停 / 开 / 删,新建仍在微信「定时」里说。只给配过对的手机。 */
   jobs(): Promise<JobsViewT>

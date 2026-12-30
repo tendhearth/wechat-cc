@@ -188,6 +188,8 @@ export function makeLiveBackend(d: LiveDeps): Backend {
         return { key, json: null }
       }
     }
+    // 家里的电脑还没有「谁来做」:旧的面板在找路由之前就拦(403),别说成「暂时读不到」
+    if (key.endsWith(' /v1/assignments') && (res.status === 404 || (res.status === 403 && (json as { error?: unknown } | null)?.error === 'route_not_allowed'))) throw new BackendError('not_found')
     const mapped = key === 'POST /v1/knowledge/facts/set_fact_status' && res.status < 400 ? null : mapPhoneError(res.status, json)
     if (mapped) {
       if (mapped === 'revoked') revoke()
@@ -440,6 +442,8 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     },
     async chatModel() { return strip(await api.chat.model()) },
     async setChatModel(provider, model) { return strip(await api.chat.setModel({ body: { provider, model } })) },
+    async assignments() { return strip(await api.assignments.get()) },
+    async setAssignment(job, provider, model) { return strip(await api.assignments.set({ body: { job, provider, model } })) },
     async chatFileChunk(p) {
       return strip(await api.chat.file({ query: { id: p.messageId, i: p.index, offset: p.offset } }))
     },

@@ -30,9 +30,9 @@ describe('一个主页', () => {
     expect(readFileSync(join(__dirname, '../app/all.tsx'), 'utf8')).toContain('/chat-search?scope=work')
     expect(existsSync(join(__dirname, 'HomeScreen.tsx'))).toBe(false)
   })
-  it('settings opens the shared conversation model route', () => {
+  it('settings opens 「谁来做」, which holds the chat model too', () => {
     const settings = readFileSync(join(__dirname, '../app/settings.tsx'), 'utf8')
-    expect(settings).toMatch(/<LinkRow [^\n]*testID="settings-chat-model"[^\n]*router\.push\('\/chat-model'\)/)
+    expect(settings).toMatch(/<LinkRow [^\n]*testID="settings-assignments"[^\n]*router\.push\('\/assignments'\)/)
   })
   it('cold private browsing routes retain the welcome/identity gate', () => {
     for (const route of ['all', 'together', 'chat-search', 'topic', 'topics', 'cc-activity']) {

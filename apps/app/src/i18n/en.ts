@@ -401,7 +401,7 @@ const en = {
   'account.tryLater': 'Please wait a moment before trying again.',
 
   'settings.title': 'Settings',
-  'settings.chatModel': 'Chat model',
+  'settings.assignments': 'Who does what',
   'settings.language': 'Language',
   'settings.languageSystem': 'Follow system',
   'settings.demo': 'Explore the design preview',

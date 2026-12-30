@@ -12,18 +12,28 @@ appId: com.tendhearth.app
     id: topbar-settings
 - extendedWaitUntil:
     visible:
-      id: settings-chat-model
+      id: settings-assignments
     timeout: 5000
 - tapOn:
-    id: settings-chat-model
+    id: settings-assignments
 - extendedWaitUntil:
     visible:
-      id: chat-model-default
+      id: assignment-chat-open
     timeout: 5000
+- takeScreenshot: assignments-list
+- tapOn:
+    id: assignment-tasks-open
+- tapOn:
+    id: assignment-tasks-codex
+- extendedWaitUntil:
+    visible:
+      text: '.*(Your choice|你选的).*'
+    timeout: 5000
+- takeScreenshot: assignments-picked
 - tapOn:
     id: topbar-back
 - assertVisible:
-    id: settings-chat-model
+    id: settings-assignments
 - tapOn:
     id: topbar-back
 - extendedWaitUntil:
