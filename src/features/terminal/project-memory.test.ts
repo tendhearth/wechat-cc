@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openTestDb } from '../../lib/db'
 import { makeThreadsStore } from '../../lib/threads-store'
-import { makeProjectMemory, makeProjectTopicResolver, projectIdentity, resolveProjectTopic, renderProjectMemory, type ProjectIdentity } from './project-memory'
+import { makeProjectMemory, makeProjectTopicResolver, projectIdentity, resolveProjectTopic, renderProjectMemory, pickHere, type ProjectIdentity } from './project-memory'
 import type { MatchTopic } from '../../domain/topic-match'
 import { makeMatterStore } from '../../adapters/store/matters-store'
 import { makeTerminalTurnLog } from '../../adapters/store/terminal-turns'
@@ -92,6 +92,42 @@ it('一件事记了很多条、聊了很多轮 ⇒ 去过的文件夹只查一�
     expect(read).toBeGreaterThan(0)
     expect(read).toBeLessThan(2_000)
   } finally { db.close() }
+})
+
+it('几个话题都沾这个项目 ⇒ 只带出处全在这里的;跨项目的、说不清出处的、别的项目的都不带', async () => {
+  const other: ProjectIdentity = { key: '/other/.git', roots: ['/other'], names: ['other'] }
+  const db = openTestDb(), threads = makeThreadsStore(db), matters = makeMatterStore(db), logs: string[] = []
+  try {
+    const turns = makeTerminalTurnLog({ db, matters, log: makeMatterLog(db) })
+    const matter = (session: string, cwd: string) => { turns.event({ source: 'claude', kind: 'prompt', session_id: session, cwd }, 1000); return matters.findBySurface('cli', session)!.id }
+    const here = matter('here', repo.roots[0]!), there = matter('there', '/other')
+    const thread = (title: string) => threads.create({ chatId: 'owner', title, private: false, summary: '', facets: [], tags: [], episodes: [] })
+    const a = await thread('审批'), b = await thread('手机'), work = (threadId: string, line: string, matterId: string) => threads.addEntry({ threadId, kind: 'decision', line, source: 'work', matterId })
+    for (const id of [a, b]) for (const n of [1, 2]) await work(id, `这里的决定${n}`, here)
+    await work(a, '别的项目的决定', there)
+    await threads.addEntry({ threadId: a, kind: 'decision', line: '聊天里说的,不知道是哪个项目' })
+    const mixed = await threads.addEntry({ threadId: b, kind: 'decision', line: '两个项目合出来的' })
+    for (const m of [here, there]) await threads.updateEntry(await work(b, `合并前 ${m}`, m), { status: 'superseded', supersededBy: mixed })
+    const get = makeProjectMemory({ db, config: () => ({ enabled: true, owner: 'owner' }), identity: async p => p.startsWith('/other') ? other : repo, log: l => logs.push(l) })
+    const r = await get({ source: 'claude', session_id: 'new', cwd: repo.roots[1]! + '/src' })
+    expect(r.reason).toBe('here')
+    expect(r.context.match(/这里的决定/g)).toHaveLength(4)
+    expect(r.context).toContain('话题「审批」'); expect(r.context).toContain('话题「手机」')
+    expect(r.context).not.toMatch(/别的项目|不知道是哪个|合出来|合并前/)
+    expect([...r.context].length).toBeLessThanOrEqual(1200)
+    expect(logs[0]).toContain('reason=here')
+    // 标成不对的 ⇒ 不再带
+    db.query("UPDATE topic_entries SET status='superseded' WHERE line LIKE '这里的决定%'").run()
+    expect((await get({ source: 'claude', session_id: 'again', cwd: repo.roots[0]! })).context).not.toContain('这里的决定')
+  } finally { db.close() }
+})
+
+it('旧的不带;没有一个话题占到四成的杂事文件夹,什么都不带', () => {
+  const now = Date.parse('2026-12-29T00:00:00Z')
+  const t = (id: string, n: number, updatedTs = '2026-12-25T00:00:00Z') => ({ ...topic(id, id, []), entries: Array.from({ length: n }, (_, i) => ({ id: `${id}${i}`, kind: 'decision' as const, line: `${id} ${i}`, body: '', due: null, updatedTs })) })
+  expect(pickHere([t('a', 6), t('b', 5), t('c', 1)], now).map(x => [x.id, x.entries.length])).toEqual([['a', 4], ['b', 4]])
+  expect(pickHere([t('a', 7), t('b', 4), t('c', 3), t('d', 3), t('e', 3), t('f', 1)], now)).toEqual([])
+  expect(pickHere([t('a', 9, '2026-12-01T00:00:00Z'), t('b', 1)], now)).toEqual([])
 })
 
 it('history from an independent nested git repository does not map its parent repository', async () => {

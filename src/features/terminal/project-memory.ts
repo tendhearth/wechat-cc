@@ -7,7 +7,7 @@ import { open, readFile, realpath, stat, readdir } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { Db } from '../../lib/db'
 import { makeThreadsStore } from '../../lib/threads-store'
-import { renderTopicsBlock, type MatchTopic } from '../../domain/topic-match'
+import { pickEntries, renderTopicsBlock, renderTopicsWithinBudget, type MatchTopic } from '../../domain/topic-match'
 import { toMatchTopic } from '../../daemon/threads/recall'
 import { normalizeRemote, originUrl, parseVirtualProject } from '../../domain/remote-project'
 
@@ -111,15 +111,31 @@ export function resolveProjectTopic(cwd: string, identity: ProjectIdentity | nul
 const memoryHeader = 'CC 记下的这个项目的近况,可能过时,以仓库为准。\n'
 const memoryMax = 1200
 
-export function renderProjectMemory(topic: MatchTopic, suffix = ''): string {
+const HERE_DAYS = 14, HERE_SHARE = 0.4, HERE_PER_TOPIC = 4
+
+/**
+ * 几个话题都沾这个项目时用(entries 已经只剩出处就在这个项目的)。带错不如不带(主人 2026-12-26):
+ * 只看最近两周动过的;一个话题要占到其中四成以上才算这个项目的事 —— 什么都干的杂事文件夹没有哪个话题占得到,就什么都不带。
+ */
+export function pickHere(topics: readonly MatchTopic[], now = Date.now()): MatchTopic[] {
+  const recent = topics.map(t => ({ ...t, entries: t.entries.filter(e => now - Date.parse(e.updatedTs) <= HERE_DAYS * 86_400_000) }))
+  const total = recent.reduce((n, t) => n + t.entries.length, 0)
+  return recent.filter(t => t.entries.length >= Math.max(2, total * HERE_SHARE))
+    .sort((a, b) => b.entries.length - a.entries.length)
+    .map(t => ({ ...t, entries: pickEntries('', t, HERE_PER_TOPIC, undefined, true) }))
+}
+
+export function renderProjectMemory(topic: MatchTopic | readonly MatchTopic[], suffix = ''): string {
   const max = memoryMax - [...memoryHeader].length - 1 - (suffix ? [...suffix].length + 2 : 0)
-  const block = renderTopicsBlock('', [{ ...topic, summary: '' }], max, { bodies: false, ongoingFirst: true })
+  const list = (Array.isArray(topic) ? topic as readonly MatchTopic[] : [topic as MatchTopic]).map(t => ({ ...t, summary: '' }))
+  const block = list.length === 1 ? renderTopicsBlock('', list, max, { bodies: false, ongoingFirst: true })
+    : renderTopicsWithinBudget('', list, max, { bodies: false, ongoingFirst: true }).block
   return memoryHeader + block + (suffix ? '\n\n' + suffix : '')
 }
 
 async function withPlacedMemory(
   places: PlaceMapPromptReader & Pick<PlacesReader, 'placeForPath'>,
-  request: ProjectMemoryRequest, topic: MatchTopic | null, deadline: number,
+  request: ProjectMemoryRequest, topics: readonly MatchTopic[], deadline: number,
   allowed: () => boolean, log: (line: string) => void,
 ): Promise<string | null> {
   const started = performance.now()
@@ -136,8 +152,8 @@ async function withPlacedMemory(
         const suffix = renderPlacedItems(items)
         if (!suffix) return null
         const hidden = placedPastEntryIds(items)
-        const entries = topic?.entries.filter(entry => !hidden.has(entry.id))
-        const context = topic && entries?.length ? renderProjectMemory({ ...topic, entries }, suffix) : memoryHeader + suffix
+        const rest = topics.map(t => ({ ...t, entries: t.entries.filter(entry => !hidden.has(entry.id)) })).filter(t => t.entries.length)
+        const context = rest.length ? renderProjectMemory(rest, suffix) : memoryHeader + suffix
         const finished = performance.now()
         if (finished >= deadline) return null
         log(`place=${key} count=${items.length} elapsedMs=${Math.round(finished - started)}`)
@@ -211,6 +227,10 @@ export function makeProjectTopicResolver(db: Db, owner: string, topics: readonly
   type Evidence=History&{seedId:string}
   const byIdentity = new Map<string,Evidence[]>(), exact = new Map<string,Evidence[]>()
   const initialAllowed=allowedTopicEntryIds(db,context,rows.map(r=>r.seedId))
+  // 一条记忆的出处都在哪些项目;认不出文件夹的、一件事跨了两个仓库的,记成 null:说不清就不算「只在这里」。
+  const placesOf = new Map<string,Set<string|null>>()
+  const from = (seed:string,key:string|null) => { const set=placesOf.get(seed)??new Set<string|null>();set.add(key);placesOf.set(seed,set) }
+  for(const e of evidence)if(!foldersOf.has(e.matterId))from(e.seedId,null)
   const ready = (async()=>{
     await Promise.all([...new Set([...known,...rows.flatMap(pathsOf)])].map(async path=>{
       const identity=await identityOf(path)
@@ -219,10 +239,12 @@ export function makeProjectTopicResolver(db: Db, owner: string, topics: readonly
     await Promise.all(rows.filter(r=>initialAllowed.has(r.seedId)).map(async r=>{
       const paths=pathsOf(r), ids=await Promise.all(paths.map(identityOf))
       // Worktree evidence from different repositories must never bridge them.
-      if(new Set(ids.filter(i=>!!i).map(i=>i!.key)).size>1 || (r.kind==='terminal'&&paths.length>1&&ids.some(i=>!i)))return
+      if(new Set(ids.filter(i=>!!i).map(i=>i!.key)).size>1 || (r.kind==='terminal'&&paths.length>1&&ids.some(i=>!i))){from(r.seedId,null);return}
+      if(!paths.length)from(r.seedId,null)
       for(let i=0;i<paths.length;i++){
         const h={topicId:r.topicId,seedId:r.seedId,cwd:await pathOf(paths[i]!)},key=ids[i]?.key
         const map=key?byIdentity:exact,bucket=key??h.cwd
+        from(r.seedId,bucket)
         const list=map.get(bucket)??[];list.push(h);map.set(bucket,list)
       }
     }))
@@ -246,13 +268,20 @@ export function makeProjectTopicResolver(db: Db, owner: string, topics: readonly
     })
     return resolveProjectTopic(path,safeIdentity,visible,history.filter(h=>allowed.has(h.seedId)))
   }
+  /** 出处全在这个项目里的记忆(话题分不清是哪一个时用)。问过一次 cwd 之后才有。 */
+  const onlyHere=(cwd:string):Set<string>=>{
+    const input=resolvedInputs.get(cwd)
+    if(!input)return new Set()
+    const here=input.identity?sameProject(input.identity):new Set([input.path])
+    return allowedTopicEntryIds(db,context,[...placesOf].filter(([,keys])=>[...keys].every(key=>key!==null&&here.has(key))).map(([seed])=>seed))
+  }
   return Object.assign(async(cwd:string)=>{
     await ready
     const identity=await identityOf(cwd),path=await pathOf(cwd)
     if(identity)register(identity)
     resolvedInputs.set(cwd,{path,identity})
     return current(cwd)!
-  },{current})
+  },{current,onlyHere})
 }
 
 export function makeProjectMemory(d: { db: Db; config(): { enabled: boolean; owner: string | null }; identity?: typeof projectIdentity; timeoutMs?: number; places?: () => (PlaceMapPromptReader & Pick<PlacesReader, 'placeForPath'>) | null; log(line: string): void }) {
@@ -262,7 +291,7 @@ export function makeProjectMemory(d: { db: Db; config(): { enabled: boolean; own
     const timeoutMs = Math.min(d.timeoutMs ?? budgetMs, budgetMs)
     const started = performance.now(), deadline = started + timeoutMs
     const compute = async () => {
-      let placement: { topic: MatchTopic | null; allowed: () => boolean } | undefined
+      let placement: { topics: readonly MatchTopic[]; allowed: () => boolean } | undefined
       let context = '', reason = 'error', topicId: string | null = null
       try {
         const cfg = d.config()
@@ -282,11 +311,20 @@ export function makeProjectMemory(d: { db: Db; config(): { enabled: boolean; own
           else if (topic?.entries.length) context = renderProjectMemory(topic)
           else if (topic) reason = 'no_live_entries'
           const owner = cfg.owner
-          placement = { topic: topicId ? topic : null, allowed: () => {
+          let shown: readonly MatchTopic[] = topicId && topic ? [topic] : []
+          const allowed = () => {
             const current = d.config()
             return current.enabled && current.owner === owner
-              && (!topic || threads.contextAllowed?.(owner, [topic], topic.entries.map(e => e.id)) !== false)
-          } }
+              && (!shown.length || threads.contextAllowed?.(owner, [...shown], shown.flatMap(t => t.entries.map(e => e.id))) !== false)
+          }
+          // 几个话题都沾这个项目、挑不出一个:不猜话题,只带出处就在这个项目的那几条。
+          if (reason === 'ambiguous') {
+            const here = resolver.onlyHere(request.cwd)
+            shown = pickHere(topics.map(t => ({ ...t, entries: t.entries.filter(e => here.has(e.id)) })))
+            if (shown.length && allowed()) { context = renderProjectMemory(shown); reason = 'here' }
+            else shown = []
+          }
+          placement = { topics: shown, allowed }
         }
       } catch { reason = 'error' }
       return { context, reason, topicId, placement }
@@ -302,7 +340,7 @@ export function makeProjectMemory(d: { db: Db; config(): { enabled: boolean; own
       clearTimeout(timer)
       const places = result.placement && d.places?.()
       if (places && result.placement) {
-        const context = await withPlacedMemory(places, request, result.placement.topic, deadline, result.placement.allowed, d.log)
+        const context = await withPlacedMemory(places, request, result.placement.topics, deadline, result.placement.allowed, d.log)
         if (context) result.context = context
       }
       d.log(`session=${JSON.stringify(request.session_id)} source=${request.source} topic=${result.topicId ?? '-'} chars=${[...result.context].length} reason=${result.reason} ms=${Math.round(performance.now() - started)}`)
