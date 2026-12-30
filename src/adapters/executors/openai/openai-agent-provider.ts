@@ -143,6 +143,9 @@ async function runEval(model: APIModel, prompt: string, log: (tag: string, line:
   return text
 }
 
+/** 步数用完时的最后一问:查了半天不能只回一句「没弄完」。 */
+export const WRAP_UP_NOTE = '[系统] 这一轮能用的步数到头了,不要再调用任何工具。现在直接回答对方:查到了什么、做到哪一步、还差什么。没核实的照实说没核实,没做完的不要说成做完了。要接着做,请对方回一句「继续」。用对方说话的语言。'
+
 /** 对话这一份用途。 */
 function chatPurpose(args: {
   ctx: SpawnContext
@@ -158,6 +161,7 @@ function chatPurpose(args: {
   const toolSpecs: ToolSpec[] = [...bridge.tools, ...args.builtins.map(b => b.spec)]
   return {
     maxSteps,
+    wrapUp: WRAP_UP_NOTE,
     strict: false,
     textEvents: 'per-step',
     singleDispatch: false,

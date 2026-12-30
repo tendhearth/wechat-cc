@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, existsSync } from 'node:fs'
 import { removeTempDir } from '../../../lib/test-temp'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { OPENAI_CAPABILITIES, createOpenAiAgentProvider } from './openai-agent-provider'
+import { OPENAI_CAPABILITIES, createOpenAiAgentProvider, WRAP_UP_NOTE } from './openai-agent-provider'
 import { collectTurn } from '../../../ports/agent-provider'
 import type { AgentEvent } from '../../../ports/agent-provider'
 import { TIER_PROFILES } from '../../../domain/user-tier'
@@ -163,6 +163,49 @@ describe('openai provider loop(对话这一份用途)', () => {
     expect(resultEvents[0]).toMatchObject({ numTurns: 25 })
     expect(events.indexOf(errorEvents[0]!)).toBeLessThan(events.indexOf(resultEvents[0]!))
     expect(tools.calls.length).toBe(25)
+    await session.close()
+  })
+
+  it('步数用完:再问最后一次,把查到的说出来;那句提示不进历史,下一句「继续」接得上', async () => {
+    const tools = replyBridge()
+    const m = scriptedOpenAiModel((_msgs, n) => n <= 25 ? { calls: [{ name: 'reply', input: { text: 'hi' } }] } : { text: n === 26 ? '查到两处,还差一处' : '接着做' })
+    const provider = createOpenAiAgentProvider({ makeChatModel: () => m.model, makeMcpBridge: async () => tools.bridge })
+    const session = await provider.spawn({ alias: 'a', path: '/tmp' }, guestSpawn as any)
+    const events = await drain(session.dispatch('go'))
+    expect(events.filter(e => e.kind === 'error')).toEqual([])
+    expect(events.filter(e => e.kind === 'text')).toEqual([{ kind: 'text', text: '查到两处,还差一处' }])
+    expect(events.at(-1)).toMatchObject({ kind: 'result', numTurns: 26 })
+    expect(tools.calls).toHaveLength(25)
+    expect(m.seen[25]!.at(-1)).toEqual({ role: 'user', content: WRAP_UP_NOTE })
+    await drain(session.dispatch('继续'))
+    expect(JSON.stringify(m.seen[26])).not.toContain('这一轮能用的步数到头了')
+    expect(m.seen[26]!.slice(-2)).toMatchObject([{ role: 'assistant' }, { role: 'user', content: '继续' }])
+    expect(JSON.stringify(m.seen[26]!.at(-2))).toContain('查到两处,还差一处')
+    await session.close()
+  })
+
+  it.each([['请求失败', { fail: new Error('boom') }], ['一个字没有', { text: '' }]] as const)('最后一问%s ⇒ 照旧按步数用完收尾', async (_name, last) => {
+    const m = scriptedOpenAiModel((_msgs, n) => n <= 25 ? { calls: [{ name: 'reply', input: { text: 'hi' } }] } : last)
+    const provider = createOpenAiAgentProvider({ makeChatModel: () => m.model, makeMcpBridge: async () => replyBridge().bridge })
+    const session = await provider.spawn({ alias: 'a', path: '/tmp' }, guestSpawn as any)
+    const events = await drain(session.dispatch('go'))
+    expect(events.filter(e => e.kind === 'error')).toEqual([expect.objectContaining({ code: 'step_budget' })])
+    expect(events.filter(e => e.kind === 'result')).toHaveLength(1)
+    await session.close()
+  })
+
+  it('最后一问期间 /stop ⇒ 停下,不交付', async () => {
+    let session: any
+    const m = scriptedOpenAiModel((_msgs, n) => {
+      if (n <= 25) return { calls: [{ name: 'reply', input: { text: 'hi' } }] }
+      queueMicrotask(() => { void session.cancel() })
+      return { hang: true }
+    })
+    const provider = createOpenAiAgentProvider({ makeChatModel: () => m.model, makeMcpBridge: async () => replyBridge().bridge })
+    session = await provider.spawn({ alias: 'a', path: '/tmp' }, guestSpawn as any)
+    const events = await drain(session.dispatch('go'))
+    expect(events.filter(e => e.kind === 'error')).toEqual([expect.objectContaining({ code: 'cancelled' })])
+    expect(events.filter(e => e.kind === 'text')).toEqual([])
     await session.close()
   })
 
