@@ -54,7 +54,7 @@ let turnRunning = false
 /** @typedef {{key:string,name:string,messageIds:string[]}} ConversationPlace */
 /** @type {Map<string,ConversationPlace>} */ let placesByMessage = new Map()
 /** @type {{selectKey:(key:string)=>void}|null} */ let placeNavigation = null
-/** 对话区的新画面(和手机同一份,试用)。 @type {ReturnType<typeof createSharedThread>|null} */ let sharedThread = null
+/** 对话区怎么画(和手机同一份)。 @type {ReturnType<typeof createSharedThread>|null} */ let sharedThread = null
 // 此刻里拖进 / 粘进来、还没发出去的图(2026-10-05)。url 是本页的 blob 预览,发出去时只带 mime + base64。
 // 2026-10-06 起也收文档(PDF / 文本 / Markdown / CSV / JSON / Word / Excel / PPT):图显示缩略图,文档显示名字。
 /** @type {{ id: number, mime: string, data_b64: string, url: string, name: string }[]} */
@@ -181,7 +181,7 @@ function renderSkeleton(root, deps) {
         <button id="converse-search-close" type="button">关闭</button>
       </form>
     </div>
-    <button id="converse-view-switch" class="converse-view-switch" type="button"></button>
+    <button id="converse-view-retry" class="converse-view-retry" type="button" hidden></button>
     <div id="converse-search-results" class="converse-search-results" role="region" aria-label="搜索结果" aria-live="polite" hidden></div>
     <div class="converse-page-actions"><button id="converse-later" class="desk-text-button" type="button" hidden>后面的对话</button><button id="converse-stop" class="desk-text-button" type="button" hidden>停止这一轮</button></div>
     <div id="converse-scroll" class="converse-scroll"><button id="converse-earlier" class="desk-text-button" type="button" data-converse-lead hidden>更早的对话</button></div>
@@ -758,7 +758,7 @@ function renderReading({ follow = false, prepend = false, preserve = false } = {
         else offlineNote.innerHTML = 'CC 没在运行，现在说的话送不出去。 <button class="desk-text-button" type="button" data-wake-cc>叫它起来</button>'
       }
     }
-    paintConversation(scroll,messages,messageHtml,emptyStateHtml(),{
+    if (!sharedThread?.loading()) paintConversation(scroll,messages,messageHtml,emptyStateHtml(),{
       follow, prepend, preserve, decoration:placeLabelHtml, surface:sharedThread?.surface() ?? null,
       latest:/** @type {HTMLButtonElement|null} */(document.getElementById("converse-latest"))
     })
@@ -1168,9 +1168,9 @@ function wireEvents(root, deps) {
     const btn = target.closest(".voice-replay-btn")
     if (btn instanceof HTMLElement) act.speak(Number(btn.dataset.msgId), btn.dataset.replyPart === undefined ? undefined : Number(btn.dataset.replyPart))
   })
-  const viewSwitch = /** @type {HTMLButtonElement|null} */ (root.querySelector('#converse-view-switch'))
-  if (viewSwitch) sharedThread = createSharedThread({
-    button: viewSwitch, actions: act, referenceHtml: m => messageHtml(m),
+  const retry = /** @type {HTMLButtonElement|null} */ (root.querySelector('#converse-view-retry'))
+  if (retry) sharedThread = createSharedThread({
+    button: retry, actions: act, referenceHtml: m => messageHtml(m),
     rowsOf: list => threadRows(list, { names: replyAgentNames, placeOf }),
     repaint: () => renderReading({ follow: true }),
   })

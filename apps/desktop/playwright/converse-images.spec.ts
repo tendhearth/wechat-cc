@@ -57,7 +57,7 @@ test('drop and paste screenshots into 此刻, remove one, send the rest with the
 
   await page.locator('#converse-input').fill('帮我看看这张截图')
   await page.locator('#converse-send').click()
-  await expect(page.locator('.converse-msg-user .converse-user-images img')).toHaveCount(1)
+  await expect(page.getByTestId('thread-sent-image')).toHaveCount(1)
   await expect(page.locator('#converse-images')).toBeHidden()
   await expect.poll(() => sent.length).toBeGreaterThan(0)
   const args = (sent.at(-1) as { args?: { text?: string; images?: Array<{ mime: string; data_b64: string }> } }).args
@@ -69,7 +69,7 @@ test('an image alone (no text) can be sent', async ({ page, shimUrl }) => {
   await openNow(page, shimUrl)
   await dispatchFiles(page, '#converse-input', 'paste', [{ name: 'only.png', type: 'image/png', b64: PNG }])
   await page.locator('#converse-send').click()
-  await expect(page.locator('.converse-msg-user .converse-user-images img')).toHaveCount(1)
+  await expect(page.getByTestId('thread-sent-image')).toHaveCount(1)
 })
 
 test('documents can be dropped too: a PDF shows as a named chip and is sent with its name (2026-10-06)', async ({ page, shimUrl }) => {
@@ -80,7 +80,7 @@ test('documents can be dropped too: a PDF shows as a named chip and is sent with
   await expect(page.locator('#converse-images .converse-file-chip')).toHaveCount(2)
   await expect(page.locator('#converse-images')).toContainText('季度报告.pdf')
   await page.locator('#converse-send').click()
-  await expect(page.locator('.converse-msg-user .converse-file-chip')).toHaveCount(2)
+  await expect(page.getByTestId('thread-sent-file')).toHaveCount(2)
   await expect.poll(() => sent.length).toBeGreaterThan(0)
   const args = (sent.at(-1) as { args?: { images?: Array<{ mime: string; name: string }> } }).args
   expect(args?.images?.map(i => [i.mime, i.name])).toEqual([['application/pdf', '季度报告.pdf'], ['text/markdown', 'notes.md']])

@@ -14,7 +14,7 @@ import type { CliHelperT } from '@wechat-cc/protocol/desktop-api'
 import { Assignments, type AssignmentsFocus, type AssignmentsSource } from '../ui/Assignments'
 import { Helpers, type HelpersOpen } from '../ui/Helpers'
 import { MemoryPage, type OpenTopic } from './MemoryPage'
-import { ThreadBoundary, ThreadPage } from './ThreadPage'
+import { THREAD_CSS, ThreadBoundary, ThreadPage } from './ThreadPage'
 import type { DesktopThreadSource, ThreadRow } from './thread-types'
 
 export type DesktopMemorySource = {
@@ -116,6 +116,10 @@ export function mountThread(el: HTMLElement, source: DesktopThreadSource, lang: 
   update(rows: readonly ThreadRow[]): void; rows(): HTMLElement[]; selecting(): boolean; unmount(): void
 } {
   const { shadow, box } = boxIn(el, 'width:100%')
+  // 指针悬停只有样式表写得出;逐条插入,不靠内联样式文本(桌面的 CSP)。
+  const style = document.createElement('style')
+  shadow.append(style)
+  THREAD_CSS.forEach((rule, i) => style.sheet?.insertRule(rule, i))
   Linking.openURL = async url => { source.openLink(url) }
   const page = (rows: readonly ThreadRow[]) => <ThreadBoundary onFail={source.failed}><ThreadPage rows={rows} lang={lang} on={source} /></ThreadBoundary>
   let root: ReturnType<typeof render>
@@ -125,7 +129,7 @@ export function mountThread(el: HTMLElement, source: DesktopThreadSource, lang: 
     update: rows => flushSync(() => root.render(page(rows))),
     rows: () => [...box.querySelectorAll<HTMLElement>('[data-converse-message]')],
     selecting: () => selectingIn(shadow),
-    unmount: () => { root.unmount(); box.remove() },
+    unmount: () => { root.unmount(); box.remove(); style.remove() },
   }
 }
 

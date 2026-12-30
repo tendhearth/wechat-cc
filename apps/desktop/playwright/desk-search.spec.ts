@@ -236,7 +236,7 @@ test('旧后台只按消息编号定位，缺失时提示留在点中的那行�
   await expect(search(page)).toBeVisible()
   await expect(search(page)).toHaveValue('好的')
   await row(page, 'chat').filter({ hasText: 'CC 说的' }).click()
-  await expect(page.locator('#converse-scroll [data-converse-message].converse-msg-cc:focus')).toContainText('好的')
+  await expect(page.locator('#converse-scroll [data-converse-message]:focus').getByRole('group', { name: 'CC' })).toContainText('好的')
 })
 
 for (const kind of ['projects', 'terminals', 'chat', 'tasks'] as const) {

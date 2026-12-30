@@ -258,12 +258,12 @@ test('在 760 到 900px 间调整窗口保留草稿、阅读锚点和选中的�
   await input.fill('这句话还没发')
   await expect(messages).toHaveCount(history.length)
   await scroll.evaluate(el => {
-    const anchor = el.querySelectorAll('[data-converse-message]')[8]!.getBoundingClientRect()
+    const anchor = el.querySelector('#converse-thread')!.shadowRoot!.querySelectorAll('[data-converse-message]')[8]!.getBoundingClientRect()
     el.scrollTop += anchor.top + anchor.height / 2 - el.getBoundingClientRect().top
   })
   const anchor = () => scroll.evaluate(el => {
     const top = el.getBoundingClientRect().top
-    return [...el.querySelectorAll('[data-converse-message]')]
+    return [...el.querySelector('#converse-thread')!.shadowRoot!.querySelectorAll('[data-converse-message]')]
       .find(message => message.getBoundingClientRect().bottom > top)?.getAttribute('data-converse-message')
   })
   const before = await anchor()

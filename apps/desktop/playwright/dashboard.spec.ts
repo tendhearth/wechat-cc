@@ -578,7 +578,7 @@ test('原话只在对话出现,小 CC 聚焦输入,草稿和完整回复保留',
   await page.locator('#converse-input').fill('保留这句草稿')
   await page.locator('#topbar-cc').click()
   await expect(page.locator('#converse-scroll')).toContainText('备选安排如下：')
-  await expect(page.locator('#converse-scroll ol li')).toHaveText(['周五去上海，周日回来。','也可以把行程往后挪一周。'])
+  await expect(page.locator('#converse-scroll')).toContainText(/1\.\s*周五去上海，周日回来。\s*2\.\s*也可以把行程往后挪一周。/)
   await expect(page.locator('#converse-scroll')).toContainText('任务完成：已修改 3 个文件')
   await expect(page.locator('#converse-input')).toHaveValue('保留这句草稿')
   await expect(page.locator('#converse-input')).toBeFocused()

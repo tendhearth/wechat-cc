@@ -10,7 +10,7 @@ import { componentAppearance, radius, space } from '../ui/tokens'
 import { Txt } from '../ui/Txt'
 import type { ThreadActions, ThreadAttachment, ThreadRow } from './thread-types'
 
-const MIN = componentAppearance.button.minHeight.desktop
+const MIN = componentAppearance.button.compactHeight
 
 function Tap({ id, label, onPress, children }: { id: string; label: string; onPress(): void; children?: ReactNode }) {
   return <Pressable testID={id} accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
@@ -51,13 +51,20 @@ function Sent({ row, lang, on }: { row: Extract<ThreadRow, { kind: 'message' }>;
   </View>
 }
 
+/** 时间、来源、朗读平时不显(放在两条之间的空当里,两条之间的间距 = 它的高度);指着这一条、键盘走到它、或者没有指针时才显。 */
+export const THREAD_CSS = [
+  '[data-message-foot]{opacity:0;transition:opacity .12s}',
+  '[data-message]:is(:hover,:focus-within)>[data-message-foot]{opacity:1}',
+  '@media (hover:none){[data-message-foot]{opacity:1}}',
+]
+
 function Row({ row, lang, on }: { row: ThreadRow; lang: Lang; on: ThreadActions }) {
   if (row.kind === 'slot') return createElement('slot', { name: `row-${row.id}` })
   if (row.kind === 'line') return <Txt testID={`thread-line-${row.tone}`} role="small" tone={row.tone === 'error' ? 'bad' : 'inkSoft'} selectable accessibilityLiveRegion="polite" style={row.tone === 'pending' ? undefined : { textAlign: 'center' }}>{row.text}</Txt>
   const sent = row.images.length || row.files.length ? <Sent row={row} lang={lang} on={on} /> : null
-  return <View style={{ gap: space.m }}>
+  return <View style={{ gap: row.parts.length > 1 ? space.xl : space.s }}>
     {sent ? <View style={{ alignItems: 'flex-end' }}>{sent}</View> : null}
-    {row.parts.map((p, i) => <ChatMessage key={i} b={p.bubble} caption={p.caption} providers={row.providers} lang={lang}
+    {row.parts.map((p, i) => <ChatMessage key={i} surface="desktop" b={p.bubble} caption={p.caption} providers={row.providers} lang={lang}
       above={p.place ? <Tap id="thread-place" label={p.place.name} onPress={() => on.openPlace(p.place!.key)} /> : null}
       attachments={p.attachments.length ? <Attachments id={row.id} items={p.attachments} lang={lang} on={on} /> : null}
       tools={p.speak ? <Tap id="thread-speak" label={lang === 'zh-Hans' ? '朗读' : 'Read aloud'} onPress={() => on.speak(row.id, p.part)} /> : null} />)}
@@ -67,7 +74,7 @@ function Row({ row, lang, on }: { row: ThreadRow; lang: Lang; on: ThreadActions 
 /** 没变的那一条不重画:选着的字、展开的过程、键盘焦点都留着(后台每秒会送一次)。 */
 const Item = memo(function Item({ row, lang, on }: { row: ThreadRow; sig: string; lang: Lang; on: ThreadActions }) {
   const mark = { dataSet: { converseMessage: String(row.id) } } as unknown as ViewProps
-  return <View style={{ gap: space.l }}>
+  return <View style={{ gap: space.xl }}>
     {row.day ? <Txt testID="thread-day" role="caption" tone="inkSoft" style={{ textAlign: 'center' }}>{row.day}</Txt> : null}
     <View {...mark}><Row row={row} lang={lang} on={on} /></View>
   </View>
@@ -83,7 +90,7 @@ export class ThreadBoundary extends Component<{ onFail(error: unknown): void; ch
 
 export function ThreadPage({ rows, lang, on }: { rows: readonly ThreadRow[]; lang: Lang; on: ThreadActions }) {
   // 里面共用的小件自己问语言;桌面只有中文,不跟系统走。
-  return <LangOverrideCtx.Provider value={lang}><View testID="thread" style={{ width: '100%', gap: space.l }}>
+  return <LangOverrideCtx.Provider value={lang}><View testID="thread" style={{ width: '100%', gap: space.xl }}>
     {rows.map(row => <Item key={row.id} row={row} sig={JSON.stringify(row)} lang={lang} on={on} />)}
   </View></LangOverrideCtx.Provider>
 }

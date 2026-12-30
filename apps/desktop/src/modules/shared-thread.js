@@ -1,16 +1,15 @@
 // @ts-check
 /// <reference lib="dom" />
 /**
- * 对话区的新画面(试用):一条消息的样子和手机 App 同一份(apps/app/src/desktop/ThreadPage.tsx 打成 ../generated/shared-ui.js)。
+ * 对话区:一条消息的样子和手机 App 同一份(apps/app/src/desktop/ThreadPage.tsx 打成 ../generated/shared-ui.js)。
  * 设计稿 docs/superpowers/specs/2026-12-25-one-interface-memory-first-design.md「聊天,第一步」。
  *
  * 只换「画」:消息、流式、往前往后翻、发送、搜索、地方都还是 converse.js;滚动和「有新回复」还是 converse-reading.js。
- * 缺省是原来的画面;选了新的就记在这台电脑上。新画面打不开或画崩了 ⇒ 回原来的,不改主人选的。
+ * 2026-12-30 起就用它,不再给人选。打不开或画崩了 ⇒ 先用原来的画法顶着(converse.js 的 messageHtml),右上角给一颗「再试一次」。
  */
 import { deskDate, messageDay } from './desk-page.js'
 import { replyAgentName, replyAttribution, replyProvider } from './reply-avatar.js'
 
-const VIEW_KEY = 'cc.chatView'
 const SOURCES = /** @type {Record<string, string>} */ ({ wechat: '微信', desktop: '电脑', phone: '手机' })
 
 /** @typedef {import('./converse.js').ConverseMsg} ConverseMsg */
@@ -73,7 +72,7 @@ function messageParts(m, date, place) {
         : a.kind === 'sticker' ? { index, kind: a.kind, label: a.label, ...(a.image ? { image: a.image } : {}), canOpen: !!(m.messageId && a.file) }
           : { index, kind: a.kind, name: a.name, canOpen: !!m.messageId, ...(a.ref ? { ref: a.ref } : {}) }]
     }),
-    speak: side === 'cc' && !!text.trim(),
+    speak: side === 'cc' && who.speaker !== 'notice' && !!text.trim(),
     ...(part === undefined ? {} : { part }), ...(at ? { place: at } : {}),
   })
   const from = m.projection || (replyProvider(m) ? '' : SOURCES[m.source ?? 'desktop'] ?? '')
@@ -98,51 +97,41 @@ function openLink(url) {
   document.body.append(a); a.click(); a.remove()
 }
 
-/** @returns {boolean} */
-function prefersNew() {
-  try { return localStorage.getItem(VIEW_KEY) === 'new' } catch { return false }
-}
-
 /**
  * @param {{ button: HTMLButtonElement, actions: Omit<ThreadSource, 'openLink' | 'failed'>, referenceHtml: (m: ConverseMsg) => string,
- *   rowsOf: (messages: readonly ConverseMsg[]) => ThreadRow[], repaint: () => void, load?: () => Promise<SharedUi> }} deps
+ *   rowsOf: (messages: readonly ConverseMsg[]) => ThreadRow[], repaint: () => void, load?: (again: number) => Promise<SharedUi> }} deps
  *   referenceHtml:交办的事 / 终端会话那两种行,照旧由桌面画(状态会从别处改它们),放进新画面的空位里
  *   repaint:换了画面以后重画
+ *   load:again = 第几次重试;没加载成的模块浏览器会记住失败,换个地址才会真的再读一次
  */
-export function createSharedThread({ button, actions, referenceHtml, rowsOf, repaint, load = () => /** @type {Promise<any>} */ (import('../generated/shared-ui.js')) }) {
+export function createSharedThread({ button, actions, referenceHtml, rowsOf, repaint, load = again => /** @type {Promise<any>} */ (again ? import(`../generated/shared-ui.js?again=${again}`) : import('../generated/shared-ui.js')) }) {
   const host = document.createElement('div')
   host.id = 'converse-thread'
   /** @type {Mounted | null} */ let mounted = null
   /** @type {Promise<void> | null} */ let mounting = null
-  let on = false
+  let failed = false, tries = 0
   /** @type {Map<number, { sig: string, node: Element }>} */ const references = new Map()
 
-  function reflect(note = '') {
-    button.textContent = note || (on ? '用原来的画面' : '试试新的对话画面')
-  }
   /** @param {unknown} error */
   function fail(error) {
     console.error('shared chat view failed', error)
     const broken = mounted
-    mounted = null; on = false
-    reflect('新画面没打开，再试一次')
+    mounted = null; failed = true
+    button.hidden = false
     // 可能正画到一半:等这一次画完再换
     queueMicrotask(() => { try { broken?.unmount() } catch { /* 已经坏了 */ } references.clear(); host.replaceChildren(); repaint() })
   }
   async function open() {
-    on = true; reflect()
     try {
-      const wait = mounting ??= load().then(ui => { mounted ??= ui.mountThread(host, { ...actions, openLink, failed: fail }) }).finally(() => { mounting = null })
-      await wait
+      await (mounting ??= load(tries++).then(ui => { mounted ??= ui.mountThread(host, { ...actions, openLink, failed: fail }) }).finally(() => { mounting = null }))
     } catch (error) { fail(error); return }
-    if (on) repaint()
+    if (!mounted) return
+    failed = false; button.hidden = true
+    repaint()
   }
-  button.addEventListener('click', () => {
-    const next = !on
-    try { localStorage.setItem(VIEW_KEY, next ? 'new' : 'old') } catch { /* 记不住就只管这一次 */ }
-    if (next) { void open(); return }
-    on = false; reflect(); repaint()
-  })
+  button.textContent = '对话画面没打开，再试一次'
+  button.hidden = true
+  button.addEventListener('click', () => { void open() })
 
   /** @param {readonly ConverseMsg[]} messages */
   function paintReferences(messages) {
@@ -174,13 +163,13 @@ export function createSharedThread({ button, actions, referenceHtml, rowsOf, rep
     rows: () => mounted?.rows() ?? [],
     selecting: () => mounted?.selecting() ?? false,
   }
-  reflect()
   return {
-    /** 上次选了新的 ⇒ 打开。 */
-    start() { if (prefersNew()) void open() },
-    /** 现在用新画面 ⇒ 给出来;还没加载好 / 用原来的 ⇒ null。 */
-    surface: () => on && mounted ? surface : null,
+    start() { void open() },
+    /** 第一次还没加载好:先别拿原来的画法画,免得闪一下。 */
+    loading: () => !mounted && !failed,
+    /** 加载好了 ⇒ 给出来;没打开 ⇒ null(用原来的画法)。 */
+    surface: () => mounted ? surface : null,
     /** 某一条消息的元素。 @param {number} id */
-    row: id => on ? surface.rows().find(node => node.dataset.converseMessage === String(id)) : undefined,
+    row: id => mounted ? surface.rows().find(node => node.dataset.converseMessage === String(id)) : undefined,
   }
 }
