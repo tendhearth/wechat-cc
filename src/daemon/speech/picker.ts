@@ -162,7 +162,8 @@ export function makeSpeechPicker(d: {
         } finally { if (timer !== undefined) clearTimeout(timer) }
       } else { fallback = true; why ||= 'no_evaluator' }
       if (fallback) {
-        chosen = fallbackProposal(candidates)
+        // 有模型但这次没答上来 ⇒ 不替它挑,安静,隔 90 分钟再问;只有根本没配模型时才按到期先后挑一条。
+        chosen = evaluate ? undefined : fallbackProposal(candidates)
         d.log('PLAN', `fallback chat=${recipient} reason=${why} → ${chosen?.source ?? 'none'}`)
         why = `fallback:${why}`
         backoffAfter = true

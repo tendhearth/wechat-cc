@@ -1628,19 +1628,24 @@ describe('日程判断(spec 2026-09-05-companion-plan)', () => {
     expect(s.logs.some(l => l.includes('reason=backoff'))).toBe(true)
   })
 
-  it('模型抛错 / 回非 JSON → 回退旧顺序:先打猎', async () => {
+  it('模型抛错 / 回非 JSON → 这次什么都不做,隔 90 分钟再问', async () => {
     for (const bad of [new Error('boom'), 'not json']) {
       const s = setupDeps({ defaultChatId: 'chat-1', inFlight: false })
       cleanup.push(s.stateDir)
       const startVisit = withVisit(s)
-      await buildTickBodies({ ...s.deps, planEval: planEvalOf(bad) }).pushTick({ nowIso: NOW })
-      expect(s.dispatch).toHaveBeenCalledOnce()                     // 打猎
+      const planEval = planEvalOf(bad)
+      const ticks = buildTickBodies({ ...s.deps, planEval })
+      await ticks.pushTick({ nowIso: NOW })
+      expect(s.dispatch).not.toHaveBeenCalled()
       expect(startVisit).not.toHaveBeenCalled()
-      expect(s.logs.some(l => l.includes('PLAN|fallback'))).toBe(true)
+      expect(s.logs.some(l => l.includes('PLAN|fallback') && l.includes('→ none'))).toBe(true)
+      expect(readPlanLog(s.stateDir, formatLocal(NOW).slice(0, 10))[0]).toMatchObject({ decision: 'none', source: 'fallback', backoff: true })
+      await ticks.pushTick({ nowIso: '2026-05-13T10:10:00.000Z' })
+      expect(planEval).toHaveBeenCalledOnce()                       // 第二拍没问
     }
   })
 
-  it('模型超时 → 回退旧顺序', async () => {
+  it('模型超时 → 这次什么都不做', async () => {
     vi.useFakeTimers()
     try {
       const s = setupDeps({ defaultChatId: 'chat-1', inFlight: false })
@@ -1649,8 +1654,8 @@ describe('日程判断(spec 2026-09-05-companion-plan)', () => {
       const p = buildTickBodies({ ...s.deps, planEval }).pushTick({ nowIso: NOW })
       await vi.advanceTimersByTimeAsync(PLAN_EVAL_TIMEOUT_MS + 1)
       await p
-      expect(s.dispatch).toHaveBeenCalledOnce()
-      expect(s.logs.some(l => l.includes('reason=timeout'))).toBe(true)
+      expect(s.dispatch).not.toHaveBeenCalled()
+      expect(s.logs.some(l => l.includes('reason=timeout → none'))).toBe(true)
     } finally { vi.useRealTimers() }
   })
 
