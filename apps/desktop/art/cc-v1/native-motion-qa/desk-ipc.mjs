@@ -52,7 +52,7 @@ function islandFocus(body) {
 const doctor = {
   ready: true, runtime: 'source', wslDetected: false, stateDir: '/qa/synthetic',
   checks: {
-    bun: { ok: true }, git: { ok: true }, provider: { ok: true, provider: 'agy' },
+    bun: { ok: true }, git: { ok: true }, claude: { ok: false }, codex: { ok: true }, provider: { ok: true, provider: 'agy' },
     accounts: { ok: true, count: 1, items: [{ id, botId: id, userId: id }] },
     access: { ok: true, dmPolicy: 'allowlist', allowFromCount: 1 },
     daemon: { alive: true, pid: 12345 }, service: { installed: true, kind: 'launchagent' },

@@ -127,6 +127,14 @@ async function run() {
     await until('Desktop running in native WebKit', () => execute(
       'return document.documentElement.dataset.mode==="dashboard" && Boolean(window.__ccDeskQAReceipt) && Boolean(window.__TAURI__)',
     ))
+    await execute(`
+      const errors = window.__ccDeskQAErrors = [], original = console.error
+      const keep = value => { if (errors.length < 20) errors.push(String(value?.stack ?? value).slice(0, 500)) }
+      console.error = (...args) => { args.forEach(keep); original(...args) }
+      addEventListener('error', event => keep(event.error ?? event.message))
+      addEventListener('unhandledrejection', event => keep(event.reason))
+      return true
+    `)
     const refused = await invoke('wechat_cli_json', { args: ['status'] })
     assert.equal(refused.ok, false)
     assert.match(refused.error, /CLI and daemon execution are disabled/)
@@ -144,14 +152,16 @@ async function run() {
       return true;
     `))
     await click('#settings-assignments > summary')
+    // 共用画面画在 shadow root 里,从 document 找不到;驱动的元素查找也进不去,所以在里面找、在里面点。
+    const shared = (body, args = []) => execute(`const root = document.querySelector('#settings-assignments [data-assignments]')?.shadowRoot; if (!root) return false; ${body}`, args)
+    const press = selector => until(`Press ${selector}`, () => shared('const el = root.querySelector(arguments[0]); el?.click(); return Boolean(el)', [selector]))
     const chat = '[data-testid="assignment-chat"]', choice = '[data-testid="assignment-model-gemini-4-hydrogen-medium"]'
-    await until('Stored Agy model displayed', () => execute('return document.querySelector(arguments[0])?.textContent.includes("carbon")', [chat]))
-    await click('[data-testid="assignment-chat-open"]')
-    await until('Model choices listed', () => execute('return Boolean(document.querySelector(arguments[0]))', [choice]))
-    await click(choice)
-    await until('New model confirmed', () => execute(`
-      const picked = document.querySelector(arguments[1]);
-      if (picked?.getAttribute('aria-checked') !== 'true' || !document.querySelector(arguments[0]).textContent.includes('hydrogen')) return false;
+    await until('Stored Agy model displayed', () => shared('return root.querySelector(arguments[0])?.textContent.includes("carbon")', [chat]))
+    await press('[data-testid="assignment-chat-open"]')
+    await press(choice)
+    await until('New model confirmed', () => shared(`
+      const picked = root.querySelector(arguments[1]);
+      if (picked?.getAttribute('aria-checked') !== 'true' || !root.querySelector(arguments[0]).textContent.includes('hydrogen')) return false;
       picked.scrollIntoView({block:'nearest'});
       const rect = picked.getBoundingClientRect();
       return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
@@ -952,6 +962,15 @@ try {
   await run()
 } catch (error) {
   report.ok = false; report.error = error.stack
+  // 停在哪、当时页面上是什么:只有一句「timed out」查不出原因。取不到就算了,不盖住原来的错。
+  if (session && !exit) {
+    try {
+      const run = (script, args = []) => api(`/session/${session}/execute/sync`, { script, args })
+      report.failure = await run('return {shared:[...document.querySelectorAll("#settings-drawer.is-open *")].map(el => el.shadowRoot?.textContent).filter(Boolean).join(" | ").slice(0,2000),text:(document.querySelector("#settings-drawer.is-open") ?? document.body).innerText.slice(0,2000),errors:window.__ccDeskQAErrors ?? null}')
+      await writeFile(join(output, 'failure.png'), Buffer.from(await api(`/session/${session}/screenshot`), 'base64'))
+    } catch (failure) { report.failure ??= String(failure) }
+    console.error(JSON.stringify(report.failure))
+  }
   throw error
 } finally {
   await writeFile(join(output, 'embedded-report.json'), JSON.stringify(report, null, 2))
