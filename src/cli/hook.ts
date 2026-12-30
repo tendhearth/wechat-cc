@@ -43,6 +43,10 @@ export { readApiInfo, shouldSkipHook, DAEMON_CHILD_ENV } from './hook-api'
 export const HOOK_STATUS_MESSAGE = 'wechat-cc → 微信'
 const HOOK_TIMEOUT_SEC = 5
 const TOOL_SUMMARY_MAX = 200
+/** daemon 收得下的长度(CliPermissionRequest.summary / CliEventRequest.text)。超了整条会被拒:主人收不到请求,做完了也没人说。 */
+const COMMAND_SUMMARY_MAX = 2000
+const EVENT_TEXT_MAX = 4000
+const clip = (s: string, max: number) => s.length > max ? s.slice(0, max - 1) + '…' : s
 
 // ── 1. payload 归一化 ─────────────────────────────────────────────────────────
 
@@ -71,13 +75,13 @@ function toolSummary(input: unknown): { summary: string; truncated: boolean } {
   if (input === null || input === undefined) return { summary: '', truncated: false }
   if (typeof input === 'object') {
     const cmd = (input as Raw)['command']
-    if (typeof cmd === 'string') return { summary: cmd, truncated: false }
-    if (Array.isArray(cmd)) return { summary: cmd.map(String).join(' '), truncated: false }
+    const command = typeof cmd === 'string' ? cmd : Array.isArray(cmd) ? cmd.map(String).join(' ') : undefined
+    if (command !== undefined) return { summary: clip(command, COMMAND_SUMMARY_MAX), truncated: command.length > COMMAND_SUMMARY_MAX }
   }
   let s: string
   try { s = typeof input === 'string' ? input : JSON.stringify(input) } catch { s = String(input) }
   const truncated = s.length > TOOL_SUMMARY_MAX
-  return { summary: truncated ? s.slice(0, TOOL_SUMMARY_MAX - 1) + '…' : s, truncated }
+  return { summary: clip(s, TOOL_SUMMARY_MAX), truncated }
 }
 
 export function summarizeToolInput(input: unknown): string {
@@ -139,7 +143,7 @@ export function parsePermissionRequest(source: HookSource, raw: unknown): CliPer
   const req: CliPermissionRequest = { source, session_id, cwd, tool_name, truncated,
     ...(summary ? { summary } : {}), ...(display ? { display } : {}), ...(executionCwd ? { execution_cwd: executionCwd } : {}),
   }
-  // 放行规则(2026-10-19)要原文:命令不压缩(截 2000),文件路径单列。拿不到就不给,daemon 那头不猜。
+  // 放行规则(2026-10-19)要原文:命令不压缩(超过 2000 字不给),文件路径单列。拿不到就不给,daemon 那头不猜。
   const facts = toolInputFacts(r['tool_input'])
   if (facts.command) req.command = facts.command
   if (facts.paths.length) req.paths = facts.paths
@@ -322,7 +326,7 @@ export async function postCliEvent(stateDir: string, ev: CliEvent, opts: PostCli
     const res = await f(`${api.baseUrl}/v1/cli/event`, {
       method: 'POST',
       headers: { 'authorization': `Bearer ${api.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify(ev),
+      body: JSON.stringify(ev.text ? { ...ev, text: clip(ev.text, EVENT_TEXT_MAX) } : ev),
       signal: AbortSignal.timeout(opts.timeoutMs ?? 3000),
     })
     if (!res.ok) return { ok: false, reason: `http_${res.status}` }

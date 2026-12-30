@@ -9,6 +9,7 @@ import {
   cursorHooksPath, cursorPermissionOutput, cursorEventOutput, withCursorStopText,
 } from './hook'
 import { hostname } from 'node:os'
+import { CliEventRequest, CliPermissionRequest } from '@wechat-cc/protocol/desktop-api'
 
 const tmpDirs: string[] = []
 let dir: string
@@ -105,9 +106,25 @@ describe('parsePermissionRequest', () => {
       expect(shell?.truncated).toBe(n > 200)
     }
   })
-  it('放行规则要的原文:命令(数组拼空格,截 2000)与文件路径', () => {
+  it('很长的命令:摘要截到收得下,标上不完整,画面那份照样完整;规则要的原文不给(不凭半截放行)', () => {
+    const command = `git commit -m "${'说'.repeat(2500)}"`
+    for (const [source, tool_input] of [['claude', { command }], ['codex', { command: ['git', 'commit', '-m', '说'.repeat(5000)] }]] as const) {
+      const req = parsePermissionRequest(source, { ...common, hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input })!
+      expect(CliPermissionRequest.safeParse(req).success).toBe(true)
+      expect(req.summary).toHaveLength(2000)
+      expect(req.summary!.endsWith('…')).toBe(true)
+      expect(req.truncated).toBe(true)
+      expect(req.command).toBeUndefined()
+    }
+    const req = parsePermissionRequest('claude', { ...common, hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command } })!
+    expect(req.display).toEqual({ body: { kind: 'command', command } })
+    const fits = 'x'.repeat(2000)
+    expect(parsePermissionRequest('claude', { ...common, hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: fits } }))
+      .toMatchObject({ summary: fits, command: fits, truncated: false })
+  })
+  it('放行规则要的原文:命令(数组拼空格,超过 2000 字不给)与文件路径', () => {
     const p = (tool_name: string, tool_input: unknown) => parsePermissionRequest('claude', { ...common, hook_event_name: 'PermissionRequest', tool_name, tool_input })
-    expect(p('Bash', { command: 'x'.repeat(5000) })!.command!.length).toBe(2000)
+    expect(p('Bash', { command: 'x'.repeat(5000) })!.command).toBeUndefined()
     expect(parsePermissionRequest('codex', { ...common, hook_event_name: 'PermissionRequest', tool_name: 'shell', tool_input: { command: ['git', 'status'] } })!.command).toBe('git status')
     expect(p('Edit', { file_path: '/w/p/a.ts', old_string: 'a', new_string: 'b' })).toMatchObject({ paths: ['/w/p/a.ts'] })
     expect(p('Edit', { file_path: '/w/p/a.ts' })!.command).toBeUndefined()
@@ -189,6 +206,11 @@ describe('postCliEvent', () => {
     expect(calls[0]!.url).toBe('http://127.0.0.1:1/v1/cli/event')
     expect((calls[0]!.init.headers as Record<string, string>)['authorization']).toBe('Bearer secret')
     expect(JSON.parse(calls[0]!.init.body as string)).toEqual(ev)
+
+    // 最后一段话很长:截到收得下,不然整条被拒,「做完了」就没人说了
+    await postCliEvent(dir, { ...ev, text: '完'.repeat(6000) }, { fetchImpl: fetchOk as unknown as typeof fetch })
+    const long = CliEventRequest.parse(JSON.parse(calls[1]!.init.body as string))
+    expect(long.text).toHaveLength(4000)
 
     const fetch503 = vi.fn(async () => new Response('{"error":"cli_events_not_wired"}', { status: 503 }))
     expect(await postCliEvent(dir, ev, { fetchImpl: fetch503 as unknown as typeof fetch })).toEqual({ ok: false, reason: 'http_503' })

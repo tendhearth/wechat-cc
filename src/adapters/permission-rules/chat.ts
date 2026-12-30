@@ -62,7 +62,7 @@ export function chatAsk(call: ChatToolCall, platform: Platform = process.platfor
     surface: 'chat', provider: call.provider, tool: call.tool,
     cwd: null, project: null, isolatedWorktree: false, tier: 'admin', scope: `chat:${call.chatId}`,
   }
-  // 和终端 hook、一起做同一份取法(命令原文截 2000、file_path / notebook_path / path)。
+  // 和终端 hook、一起做同一份取法(命令原文(超过 2000 字不给)、file_path / notebook_path / path)。
   const facts = toolInputFacts(call.input)
   if (facts.command) ask.command = facts.command
   if (facts.paths.length && facts.paths.every(p => isAbsolutePath(p, platform))) ask.paths = facts.paths
