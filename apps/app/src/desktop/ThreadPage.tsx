@@ -64,7 +64,9 @@ function Sent({ row, lang, on }: { row: Extract<ThreadRow, { kind: 'message' }>;
 /** 时间、来源、朗读平时不显(放在两条之间的空当里,两条之间的间距 = 它的高度);指着这一条、键盘走到它、或者没有指针时才显。 */
 export const THREAD_CSS = [
   '[data-message-foot]{opacity:0;transition:opacity .12s}',
-  '[data-message]:is(:hover,:focus-within)>[data-message-foot]{opacity:1}',
+  '[data-message]:hover>[data-message-foot]{opacity:1}',
+  // 只认键盘走到的:用鼠标点过一次「过程」,焦点还在那儿,不该一直显着。单独一条:不认 :has 的老系统只丢这一条。
+  '[data-message]:has(:focus-visible)>[data-message-foot]{opacity:1}',
   '@media (hover:none){[data-message-foot]{opacity:1}}',
 ]
 

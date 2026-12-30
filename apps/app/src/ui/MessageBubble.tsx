@@ -12,7 +12,7 @@ export function MessageBubble({ children, testID, mine, failed = false, wide = f
   const appearance = componentAppearance.message
   return <View testID={testID} style={{
     alignSelf: mine ? 'flex-end' : 'flex-start',
-    maxWidth: wide ? '100%' : '88%', paddingVertical: appearance.paddingY, paddingHorizontal: mine ? appearance.paddingX : 0,
+    maxWidth: wide ? '100%' : '88%', paddingVertical: wide ? space.xs : appearance.paddingY, paddingHorizontal: mine ? appearance.paddingX : 0,
     gap: space.s, borderRadius: appearance.radius,
     backgroundColor: mine ? c[appearance.userBackground] : appearance.replyBackground,
     opacity: failed ? 0.8 : 1,

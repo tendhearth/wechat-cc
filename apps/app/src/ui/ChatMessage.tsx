@@ -44,7 +44,7 @@ export function ChatMessage({ b, caption, providers, lang, text = b.text, above,
   const quiet = { dataSet: { messageFoot: '' } } as unknown as ViewProps
   // 只有附件的回复不画空文字区;过程仍可展开查看。
   return (
-    <View testID={`chat-message-${b.key}`} {...group} style={{ alignItems: me ? 'flex-end' : 'flex-start', gap: space.xs }}>
+    <View testID={`chat-message-${b.key}`} {...group} style={{ alignItems: me ? 'flex-end' : 'flex-start', gap: desktop ? space.s : space.xs }}>
       {hasBubbleText(b) ? <MessageBubble testID={me ? 'chat-bubble-me' : 'chat-bubble-cc'} mine={me} wide={desktop && !me} failed={b.state === 'failed'}>
         <ReplySpeaker role={b.side} reply={b} providers={providers} showFallback={!desktop} />
         {desktop && notice ? <Txt role="caption" tone="inkSoft">{who}</Txt> : null}
