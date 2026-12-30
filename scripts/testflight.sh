@@ -67,7 +67,7 @@ upload() {
   expect "$(plutil -extract keychain-access-groups.1 raw ent.plist)" "$TEAM.com.tendhearth.app.shared" 钥匙串
   [ "${1:-}" = --check ] && { echo "核对通过,没上传(--check)"; return; }
   xcrun altool --upload-app --type ios -f export/Tendhearth.ipa --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" --p8-file-path "$key" > upload.log 2>&1 || { grep -i error upload.log | head; fail "上传失败"; }
-  ssh "$HOST" "rm -rf $R"; echo "传上去了:build $N。苹果处理完会出现在内部测试组"
+  ssh "$HOST" "rm -rf $R"; echo "传上去了:build ${N}。苹果处理完会出现在内部测试组"
 }
 
 case "${1:-}" in build) build ;; status) status ;; upload) upload "${2:-}" ;; *) sed -n 2,6p "$0"; exit 2 ;; esac
