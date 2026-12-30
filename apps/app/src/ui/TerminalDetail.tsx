@@ -114,14 +114,19 @@ export function TerminalDetail({ sessionId, projectPath }: { sessionId: string; 
   const scrollRef = useRef<ScrollView>(null)
   // 往下翻着看过程时,上面那张等批准的卡片可能整张翻出去了:底下给一句,点了带回去。看得见就不给。
   const [askPassed, setAskPassed] = useState(false)
-  const at = useRef({ y: 0, askEnd: Infinity })
-  const measureAsk = (next: Partial<{ y: number; askEnd: number }>) => { Object.assign(at.current, next); setAskPassed(at.current.y >= at.current.askEnd) }
+  const at = useRef({ y: 0, askEnd: Infinity, view: 0, content: Infinity })
+  const measureAsk = (next: Partial<typeof at.current>) => {
+    const now = Object.assign(at.current, next)
+    // 内容变短(展开的步骤合上了)时页面自己退回去,系统不再报滚动位置:按能滚到的最远处算
+    now.y = Math.min(now.y, Math.max(0, now.content - now.view))
+    setAskPassed(now.y >= now.askEnd)
+  }
   return (
     <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: c.paper }}>
       {direct?<DirectHeader view={direct} onMore={()=>scrollRef.current?.scrollToEnd({animated:true})} onProject={()=>router.push('/topics')} />:<TopBar title={t(lang,'terminal.title')} onBack={()=>router.canGoBack()?router.back():router.replace('/')} />}
       <View style={{ paddingHorizontal: space.xl }}><ConnectionNotice />{s?.run_id&&backend.cliStop?<Button testID="terminal-stop" kind="secondary" label={t(lang,stopRun===s.run_id?'progress.stopConfirm':'progress.stop')} onPress={()=>void stop()} />:null}</View>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView ref={scrollRef} scrollEventThrottle={100} onScroll={e => measureAsk({ y: e.nativeEvent.contentOffset.y })} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xl, gap: space.l }}>
+        <ScrollView ref={scrollRef} scrollEventThrottle={100} onScroll={e => measureAsk({ y: e.nativeEvent.contentOffset.y })} onLayout={e => measureAsk({ view: e.nativeEvent.layout.height })} onContentSizeChange={(_, content) => measureAsk({ content })} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.xl, gap: space.l }}>
           {!row ? (
             <Txt testID="terminal-missing" role="bubble" tone="inkSoft" style={{ paddingTop: space.xl }}>
               {terminal.loaded ? t(lang, 'terminal.gone') : t(lang, 'sessions.loading')}

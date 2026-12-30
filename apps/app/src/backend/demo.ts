@@ -48,6 +48,7 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
   let order: string[] = []
   let epoch = 0 // reset() 之后让旧定时器失效
   let seq = 0
+  let activityFrom: number | null = null
   let createdBy = new Map<string, string>()
   let saidBy = new Map<string, MatterSayResultT>()
   let deviceLabel = ''
@@ -881,7 +882,8 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
     },
     async cliActivity(sessionId) {
       const r = cliGet(sessionId)
-      const n = now(), at = (s: number) => n - s * 1000
+      // 每一步的时间定下来就不变(和真的一样):展开的那一步按时间认,每次刷新都变就自己合上了
+      const n = activityFrom ??= now(), at = (s: number) => n - s * 1000
       if (r.session_id === 'demo-cli-blog') return ([['you', 'cliBlogYou', 600], ['step', 'cliBlogRead', 580], ['said', 'cliBlogPlan', 540], ['step', 'cliBlogEdit', 420], ['step', 'cliBlogTest', 200], ['said', 'cliBlogLast', 95]] as const)
         .map(([kind, key, ago]) => ({ kind, text: t(lastLang, key), at: at(ago), ...(key in BLOG_DETAIL ? { detail: BLOG_DETAIL[key as keyof typeof BLOG_DETAIL] } : {}) }))
       if (r.session_id !== 'demo-cli-docs') return []
@@ -909,6 +911,6 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
     },
     setActive() {},
     dispose() {},
-    reset() { notebook.reset(); seedCheckup(); topicTitles.clear();topicDeleted.clear();topicMerged.clear();topicWrong=false;topicOpened.clear(); topicReceipts.clear(); topicRevision = 0; epoch++; seq = 0; cli = seedCli(); createdBy = new Map(); saidBy = new Map(); adopted = new Map(); handedBy = new Map(); jobPaused = new Map(); jobRemoved = new Set(); todoSet = new Map(); deviceLabel = ''; reviewMarks.clear(); seed(); publish([...order]) },
+    reset() { notebook.reset(); seedCheckup(); topicTitles.clear();topicDeleted.clear();topicMerged.clear();topicWrong=false;topicOpened.clear(); topicReceipts.clear(); topicRevision = 0; epoch++; seq = 0; activityFrom = null; cli = seedCli(); createdBy = new Map(); saidBy = new Map(); adopted = new Map(); handedBy = new Map(); jobPaused = new Map(); jobRemoved = new Set(); todoSet = new Map(); deviceLabel = ''; reviewMarks.clear(); seed(); publish([...order]) },
   }
 }

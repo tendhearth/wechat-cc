@@ -135,6 +135,14 @@ describe('演示后端', () => {
       expect((await b.matter(matterId, 'en')).task?.phase).toBe('replied')
     } finally { vi.useRealTimers() }
   })
+  it('终端会话每一步的时间不随刷新变:展开的那一步不会自己合上', async () => {
+    let now = 1_000_000_000
+    const b = makeDemoBackend({ now: () => now })
+    const first = await b.cliActivity!('demo-cli-blog')
+    now += 5000
+    expect(await b.cliActivity!('demo-cli-blog')).toEqual(first)
+  })
+
   it('改动:两个文件;reset 恢复初始', async () => {
     const b = makeDemoBackend()
     expect((await b.changes('a1b2c3d4'))?.files.length).toBe(2)
