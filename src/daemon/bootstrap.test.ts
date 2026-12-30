@@ -652,6 +652,8 @@ describe('bootstrap', () => {
   })
 
   it('buildInstructions is the prompt-builder output (mentions delegate_codex for claude sessions)', async () => {
+    // 问谁看这台装了什么(#1325):要的是「claude 在」这一种,别靠跑测试的机器上真装了它。
+    vi.stubEnv('CLAUDE_CODE_EXECUTABLE', process.execPath)
     const b = await buildBootstrap({
       supervisor: new SubsystemSupervisor(() => {}),
       db: openTestDb(),
