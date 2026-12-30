@@ -47,11 +47,11 @@ describe('设置里的「谁来做」', () => {
     ])
     expect(changed).toHaveBeenCalledTimes(2)
   })
-  it('看这台自己的:每一条都带 here=1', async () => {
+  it('看这台自己的:带 here=1,模型列表问只在本机答的那条', async () => {
     const call = vi.fn(async () => ({ ok: true, rows: [] })), source = assignmentsSource({ call, here: true })
     await source.load(); await source.set('default', 'codex', null); await source.models('codex')
     expect(call.mock.calls.map(c => c.slice(0, 3))).toEqual([
-      ['GET', '/v1/assignments?here=1'], ['POST', '/v1/assignments?here=1', { job: 'default', provider: 'codex' }], ['GET', '/v1/workbench/models?providerId=codex&here=1'],
+      ['GET', '/v1/assignments?here=1'], ['POST', '/v1/assignments?here=1', { job: 'default', provider: 'codex' }], ['GET', '/v1/model?catalog=1&provider=codex'],
     ])
   })
   it('从别处带过来先展开那一行;藏着的那一格不去读', async () => {

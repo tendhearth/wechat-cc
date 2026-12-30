@@ -23,8 +23,10 @@ export function assignmentsSource({ call, changed, here = false }) {
       changed?.()
       return next
     },
-    models: async (/** @type {string} */ provider) =>
-      /** @type {any} */ (await v1(call, V1.workbench.models, { query: new URLSearchParams({ providerId: provider, ...(here ? { here: '1' } : {}) }) })).catalog?.models ?? [],
+    // 当手的电脑没有主人那条对话,聊天那条列表答不了它(invalid_entry_owner);/v1/model 只问本机,不转给家里
+    models: async (/** @type {string} */ provider) => /** @type {any} */ (await (here
+      ? v1(call, V1.model.get, { query: { catalog: '1', provider } })
+      : v1(call, V1.workbench.models, { query: new URLSearchParams({ providerId: provider }) }))).catalog?.models ?? [],
     codeOf: (/** @type {unknown} */ error) => String(/** @type {any} */ (error)?.message ?? error),
   }
 }
