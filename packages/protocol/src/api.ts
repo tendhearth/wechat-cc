@@ -5,6 +5,7 @@ import { OptionalReplyMetadata } from './reply-attribution'
 import { OWNER_CONVERSATION_RESPONSES } from './owner-conversation'
 import { CHECKUP_RESPONSES } from './checkup'
 import { TOPIC_BUBBLE_RESPONSES } from './topic-bubbles'
+import { AssignmentsResponse } from './assignments'
 /**
  * api.ts — `/m/api/*` 与 `/set/api/*` 每条真实路由的返回形状(zod v4)。
  *
@@ -698,6 +699,8 @@ export const PhoneWorktreeResult = z.object({ ok: z.literal(true), branch: z.str
 const PHONE_API = {
   ...TOPIC_BUBBLE_RESPONSES,
   ...OWNER_CONVERSATION_RESPONSES,
+  'GET /v1/assignments': z.union([AssignmentsResponse, PhoneErrorResponse]),
+  'POST /v1/assignments': z.union([AssignmentsResponse, PhoneErrorResponse]),
   'GET /set/api/state': z.union([SetStateSuccess, PhoneErrorResponse]),
   'POST /set/api/apply': z.object({ ok: z.boolean(), error: z.string().optional(), restart: z.enum(['requested', 'required']).optional() }),
   'POST /set/api/pair': z.union([

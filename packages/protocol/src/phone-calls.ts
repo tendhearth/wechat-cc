@@ -109,6 +109,10 @@ export const PHONE_CALLS = {
     transcribeStatus: call('GET /m/api/chat/transcribe'),
     transcribe: call('POST /m/api/chat/transcribe', { body: t<{ mime: string; audioBase64: string }>() }),
   },
+  assignments: {
+    get: call('GET /v1/assignments'),
+    set: call('POST /v1/assignments', { body: t<{ job: string; provider: string | null; model: string | null }>() }),
+  },
   attachments: {
     chunk: call('POST /m/api/attachment/chunk', { body: t<Record<string, unknown>>() }),
     upload: call('GET /m/api/attachment/upload', { query: t<{ id: string; draftId: string }>() }),

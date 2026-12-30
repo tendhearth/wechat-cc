@@ -4,7 +4,7 @@ import { demoTopics } from './demo-topics'
 import { checkupReview, PHONE_SAY_MAX_CHARS, PHONE_TRANSCRIBE_MAX_BYTES, type CheckupView, type CheckupProfile, type CheckupAttempt } from '@wechat-cc/protocol'
 import { labelJoin, type Lang } from '../i18n'
 import { DEMO_PORTRAIT_PNG, DEMO_STICKER, DEMO_STICKER_FILE, DEMO_VOICE } from './demo-media'
-import { BackendError, type Backend, type CliSessionRowT, type Connection, type MatterT, type MatterDetailT, type ApprovalExplanationT, type ChatJobT, type ChatMessageT, type SessionContinueT, type MatterSayResultT, type UploadStateT, type ChatModelViewT, type OverseerTodayT, type TodayItemT, type CompanionHomeT, type FeedEventT, type TodoStatus } from './types'
+import { BackendError, type AssignmentsViewT, type Backend, type CliSessionRowT, type Connection, type MatterT, type MatterDetailT, type ApprovalExplanationT, type ChatJobT, type ChatMessageT, type SessionContinueT, type MatterSayResultT, type UploadStateT, type ChatModelViewT, type OverseerTodayT, type TodayItemT, type CompanionHomeT, type FeedEventT, type TodoStatus } from './types'
 import {
   copy, IDS, CHAT_ID, DEMO_HUNT_URL, PERM_ID, QUESTION_ID, RUN_IDS, t, explanation, progress, changesTurn, entryOptions,
   demoActivity, demoConnections, demoJobs, demoLetters, demoTodos, demoSessions, demoSessionMessages, demoSessionTitleKey, DEMO_SESSION_MESSAGES, type Stage,
@@ -56,6 +56,29 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
   const uploads = new Map<string, UploadStateT>()
   // 演示:主人对话的后端 / 模型
   let demoChatModel: ChatModelViewT = { mode: 'solo', provider: 'claude', model: null, globalModel: 'claude-opus-5-5', providers: [{ id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex' }, { id: 'openai', name: 'API' }] }
+  // 演示:「谁来做」。聊天那一行就是上面那份;其余几件只记主人选了谁(没选 = 自动)
+  let demoDefault = 'claude'
+  const demoPicked = new Map<string, string>(), demoOwnModels = new Map<string, string>()
+  demoOwnModels.set('openai', 'DeepSeek')
+  const demoWho = (id: string) => ({ id, name: demoChatModel.providers.find(p => p.id === id)!.name, model: demoOwnModels.get(id) ?? (id === 'claude' ? 'claude-opus-5-5' : null) })
+  const demoAssignments = (): AssignmentsViewT => {
+    const all = demoChatModel.providers.map(p => demoWho(p.id)), other = demoWho(demoChatModel.provider === 'codex' ? 'claude' : 'codex')
+    const row = (id: 'tasks' | 'scheduled' | 'opinion' | 'background', automatic: ReturnType<typeof demoWho>, options = all) => {
+      const own = demoPicked.get(id)
+      return { id, auto: !own, now: own ? demoWho(own) : automatic, why: own ? 'chosen' as const : automatic.id === demoDefault ? 'default' as const : 'first' as const, automatic, options }
+    }
+    const chat = demoWho(demoChatModel.provider)
+    return {
+      rows: [
+        { id: 'chat', auto: chat.id === demoDefault && !demoChatModel.model, now: { ...chat, model: demoChatModel.model ?? chat.model }, ownModel: demoChatModel.model, why: chat.id === demoDefault && !demoChatModel.model ? 'default' : 'chosen', automatic: demoWho(demoDefault), options: all },
+        row('tasks', demoWho(demoDefault)),
+        row('scheduled', demoWho(demoDefault === 'codex' ? 'codex' : 'claude'), all.filter(p => p.id !== 'openai')),
+        row('opinion', other, all.filter(p => p.id !== demoChatModel.provider)),
+        row('background', demoWho('openai')),
+      ],
+      base: { now: demoWho(demoDefault), options: all, models: all.map(p => ({ ...p, own: demoOwnModels.get(p.id) ?? null, canClear: p.id !== 'openai' })) },
+    }
+  }
   // Checkup demo: synthetic records only, with no model calls or persistence.
   const checkupProfiles = new Map<string, CheckupProfile>(), checkupAttempts = new Map<string, CheckupAttempt>()
   let checkupPeriodic = false, checkupGeneration = 0
@@ -480,6 +503,16 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
       if (!demoChatModel.providers.some(p => p.id === provider)) throw new BackendError('unknown_provider')
       demoChatModel = { ...demoChatModel, provider, model, globalModel: provider === 'claude' ? 'claude-opus-5-5' : null }
       return { ...demoChatModel }
+    },
+    async assignments() { return demoAssignments() },
+    async setAssignment(job, provider, model) {
+      if (provider !== null && !demoChatModel.providers.some(p => p.id === provider)) throw new BackendError('unknown_provider')
+      if (job === 'chat') demoChatModel = { ...demoChatModel, provider: provider ?? demoDefault, model, globalModel: demoWho(provider ?? demoDefault).model }
+      else if (job === 'default' && provider) demoDefault = provider
+      else if (job === 'model' && provider) { if (model) demoOwnModels.set(provider, model); else demoOwnModels.delete(provider) }
+      else if (provider) demoPicked.set(job, provider)
+      else demoPicked.delete(job)
+      return demoAssignments()
     },
     async chatFileChunk() {
       // 演示里的文件只是一个名字(放在电脑上的那份不存在)

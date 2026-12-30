@@ -30,7 +30,7 @@
 
 ## 哪件活由谁做
 
-桌面设置「谁来做」(`GET|POST /v1/assignments`,`src/daemon/wiring/assignments.ts`)一件活一行:聊天、新任务、定时任务、问别的 AI、后台整理。写的是真正在做的那家和为什么,能换成某一家或「自动」。当手的电脑显示和改的都是家里那份。
+桌面设置「谁来做」(`GET|POST /v1/assignments`,`src/daemon/wiring/assignments.ts`)一件活一行:聊天、新任务、定时任务、问别的 AI、后台整理。写的是真正在做的那家和为什么,能换成某一家或「自动」。当手的电脑显示和改的都是家里那份。手机 App 的设置里也有这一格,是同一份画面(`apps/app/src/ui/Assignments.tsx`);家里的电脑太旧没有这条时会说要先更新。
 
 最下面两行是「自动」靠的底:**默认的 AI**(`job: 'default'`,写 `provider`,CC 空下来重启一次才换,在那之前写明还是谁)和**各家用的模型**(`job: 'model'`,检查和切换全走 `POST /v1/model` 那一份,下一次就生效;列不出模型的那家手写)。
 
