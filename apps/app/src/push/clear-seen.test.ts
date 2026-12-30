@@ -12,9 +12,10 @@ describe('看过的就从通知中心撤掉', () => {
     expect(threadsFor('/matter/abcd1234', on)).toEqual(['abcd1234', 'home:abcd1234:abcd1234'])
     expect(threadsFor('/matter/abcd1234/decide', null)).toEqual(['abcd1234'])
     expect(threadsFor('/chat', null)).toEqual(['companion'])
+    expect(threadsFor('/', null)).toEqual(['companion']) // 首页就是对话
   })
-  it('首页、列表、设置和坏地址一条都不撤', () => {
-    for (const p of ['/', '/all', '/settings', '/terminal', '/matter', '/terminal/%E0%A4%A']) expect(threadsFor(p, on)).toEqual([])
+  it('列表、设置和坏地址一条都不撤', () => {
+    for (const p of ['/all', '/settings', '/terminal', '/matter', '/terminal/%E0%A4%A']) expect(threadsFor(p, on)).toEqual([])
   })
   it('只撤这一条自己的;别的会话、别的电脑、没解开的占位都留着', () => {
     const shown = [n('1', 'cli:a'), n('2', 'home:abcd1234:cli:a'), n('3', 'other:abcd1234:cli:a'), n('4', 'cli:ab'), n('5', null), n('6', '')]

@@ -11,7 +11,7 @@ export function threadsFor(pathname: string, on: SeenOn): string[] {
   try { id = raw ? decodeURIComponent(raw) : '' } catch { return [] }
   const thread = page === 'terminal' && id ? `cli:${id}`
     : page === 'matter' && id ? id
-    : page === 'chat' ? 'companion'
+    : !page || page === 'chat' ? 'companion' // 首页就是和 CC 的对话
     : null
   if (!thread) return []
   return on ? [thread, `${on.daemonId}:${on.deviceId}:${thread}`] : [thread]
