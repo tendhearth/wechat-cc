@@ -189,7 +189,7 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
     await expect.poll(detail, { timeout: 30_000, interval: 250 }).toContain('写好了 NOTE.md。')
     delete codexScript.codexUserAgent
     expect(readFileSync(join(project, 'NOTE.md'), 'utf8')).toBe('第一行\n第二行\n')
-    await desktopShows('body', '写好了 NOTE.md。')
+    await desktopShows(CHAT, '写好了 NOTE.md。')
     // 桌面显示的进展、手机箭头和微信「好，继续」都要落到刚才那一件。
     const topic = async () => (await phone!.request({ method: 'GET', path: '/v1/places' }))
       .json<PlacesResponseT>().places.find(p => p.progress?.target.id === id)

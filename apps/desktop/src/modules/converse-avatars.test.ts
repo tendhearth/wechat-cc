@@ -2,10 +2,10 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 
 // 这份测的是备用画法(converse.js 的 messageHtml):对话画面打不开时才用它。
-vi.mock('../generated/shared-ui.js',()=>({mountThread(){throw Error('打不开')}}))
 const settle=async()=>{for(let i=0;i<60;i++)await Promise.resolve()}
 beforeEach(()=>{
   vi.resetModules();vi.useFakeTimers();localStorage.clear();vi.spyOn(console,'error').mockImplementation(()=>{})
+  vi.spyOn(Element.prototype,'attachShadow').mockImplementation(()=>{throw Error('打不开')})
   document.body.innerHTML='<div id="converse-root"></div>'
   vi.stubGlobal('requestAnimationFrame',(fn:FrameRequestCallback)=>{fn(0);return 1})
 })
