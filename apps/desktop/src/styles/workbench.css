@@ -238,6 +238,12 @@
 .wb-controls:has(.wb-permissions)>.wb-controls-inner { display:flex; flex:1; flex-direction:column; min-height:0; }
 .wb-controls-inner:has(.wb-permissions)>* { flex:none; }
 .wb-controls-inner:has(.wb-permissions)>.wb-questions { flex:0 1 auto; min-height:0; max-height:min(34vh,360px,30%); }
+/* 窗口够高:要你决定的那格有多少写多少,剩下的地方还给对话;请求太长才在格子里滚。 */
+@media (height >= 700px) {
+  .wb-main:has(.wb-permissions)>.wb-content { flex:1 0 clamp(24px,calc(24vh - 88px),120px); }
+  .wb-controls:has(.wb-permissions),.wb-controls:has(.wb-permissions)>.wb-controls-inner { flex:0 1 auto; }
+  .wb-controls:has(.wb-permissions)>.wb-controls-inner>.wb-permissions { flex:0 1 auto; min-height:64px; }
+}
 .wb-controls-inner>.wb-permissions {
   --wb-permission-inset:14px;
   flex:1 0 64px;

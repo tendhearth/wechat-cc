@@ -926,7 +926,8 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   box-shadow: none;
   z-index: auto;
 }
-[data-desk-wide] .thing-detail .workbench-shell { --wb-gutter: 0px; }
+/* 从左栏点进来的任务就画在这一页纸上:里面的纸色跟着这页走,不留一竖条别的底色。 */
+[data-desk-wide] .thing-detail .workbench-shell { --wb-gutter: 0px; --th-paper: var(--th-desk-sheet); }
 [data-desk-wide] .thing-detail .workbench-shell.has-preview { grid-template-columns: minmax(0, 1fr); }
 [data-desk-wide] .dashboard .thing-detail > .workbench-pane > .cc-life-topline,
 [data-desk-wide] .thing-detail .wb-task-head :is(h2, .wb-task-context),
