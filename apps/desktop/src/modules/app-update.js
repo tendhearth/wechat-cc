@@ -48,7 +48,7 @@ function showBanner(update) {
     <button class="au-btn au-primary" type="button" data-au="install">现在更新</button>
     <button class="au-btn" type="button" data-au="later">稍后</button>`
   el.addEventListener("click", async (ev) => {
-    const t = ev.target instanceof HTMLElement ? ev.target.closest("[data-au]") : null
+    const t = ev.target instanceof Element ? ev.target.closest("[data-au]") : null
     if (!(t instanceof HTMLElement)) return
     if (t.dataset.au === "later") { el.remove(); return }
     if (t.dataset.au === "install") {

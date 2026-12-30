@@ -169,7 +169,7 @@ export function wireSettingsDrawer(opts) {
     const path = e.composedPath()
     if (path.includes(drawer)) return
     if (path.some(node => node instanceof HTMLElement && node.id === 'phone-settings-modal')) return
-    const target = /** @type {HTMLElement | null} */ (e.target instanceof HTMLElement ? e.target : null)
+    const target = e.target instanceof Element ? e.target : null   // 图标是 SVG,不是 HTMLElement
     if (!target) return
     if (drawer.contains(target)) return
     if (target.closest("#settings-open, #provider-menu, #phone-settings-modal")) return

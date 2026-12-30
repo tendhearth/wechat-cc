@@ -1158,7 +1158,7 @@ function wireEvents() {
     runTroubleshoot(deps).catch(err => console.warn("[brain] selfcheck failed:", err))
   })
   document.getElementById("brain-health")?.addEventListener("click", (ev) => {
-    const t = ev.target instanceof HTMLElement ? ev.target : null
+    const t = ev.target instanceof Element ? ev.target : null
     if (!t) return
     if (t.closest('[data-action="brain-recheck"]') || t.closest('[data-action="brain-troubleshoot"]')) {
       runTroubleshoot(deps).catch(err => console.warn("[brain] troubleshoot failed:", err))
@@ -1240,7 +1240,7 @@ function wireEvents() {
   // doctor row fix-hints (`复制` button next to npm install commands).
   // Delegated so newly-rendered rows stay live without re-binding.
   document.addEventListener("click", async (ev) => {
-    const t = ev.target instanceof HTMLElement ? ev.target.closest("[data-copy]") : null
+    const t = ev.target instanceof Element ? ev.target.closest("[data-copy]") : null
     if (!t) return
     try {
       await navigator.clipboard.writeText(t.getAttribute("data-copy") || "")
@@ -1448,14 +1448,14 @@ function wireEvents() {
 
   document.getElementById("accounts-body")?.addEventListener("click", ev => handleAccountRowClick(deps, ev))
   document.getElementById("accounts-body")?.addEventListener("click", ev => {
-    const btn = ev.target instanceof HTMLElement ? ev.target.closest(".card-menu") : null
+    const btn = ev.target instanceof Element ? ev.target.closest(".card-menu") : null
     if (!btn) return
     ev.stopPropagation()
     toggleUserProviderMenu(deps, btn, doctorPoller.current)
   })
 
   document.getElementById("accounts-body")?.addEventListener("click", ev => {
-    if (!(ev.target instanceof HTMLElement) || !ev.target.closest("[data-action='add-sub-user']")) return
+    if (!(ev.target instanceof Element) || !ev.target.closest("[data-action='add-sub-user']")) return
     setMode("wizard")
     showStep("wechat")
   })
@@ -1513,20 +1513,20 @@ function wireEvents() {
 
   // ─── Lightbox for chat-bubble image / file attachments ─
   document.body.addEventListener("click", (ev) => {
-    const img = /** @type {HTMLImageElement | null} */ (ev.target instanceof HTMLElement ? ev.target.closest(".wechat-image") : null)
+    const img = /** @type {HTMLImageElement | null} */ (ev.target instanceof Element ? ev.target.closest(".wechat-image") : null)
     if (img) {
       ev.preventDefault()
       openImageLightbox(img.src)
       return
     }
-    const fileCard = /** @type {HTMLElement | null} */ (ev.target instanceof HTMLElement ? ev.target.closest(".wechat-file-card") : null)
+    const fileCard = /** @type {HTMLElement | null} */ (ev.target instanceof Element ? ev.target.closest(".wechat-file-card") : null)
     if (fileCard) {
       ev.preventDefault()
       openFileLightbox(fileCard.dataset.path, fileCard.dataset.name, fileCard.dataset.ext)
       return
     }
-    const lightbox = ev.target instanceof HTMLElement ? ev.target.closest("#lightbox") : null
-    if (lightbox && !(ev.target instanceof HTMLElement ? ev.target.closest(".lightbox-body") : null)) {
+    const lightbox = ev.target instanceof Element ? ev.target.closest("#lightbox") : null
+    if (lightbox && !(ev.target instanceof Element ? ev.target.closest(".lightbox-body") : null)) {
       closeLightbox()
     }
   })
