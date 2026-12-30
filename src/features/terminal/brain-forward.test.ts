@@ -15,15 +15,16 @@ const rec = (over: Partial<A2AAgentRecord> = {}): A2AAgentRecord => ({
 function harness(records: A2AAgentRecord[], responses: Record<string, unknown> = {}) {
   const calls: { url: string; bearer: string; body: unknown }[] = []
   const desktop: string[] = []
+  const logs: string[] = []
   const fwd = makeBrainForwarder({
     registry: { list: () => records },
     client: { send: async (req) => { calls.push(req); const r = responses[req.url.replace(/^.*\/a2a/, '/a2a')]; return r === 'fail' ? { ok: false, error: 'ECONNREFUSED' } : { ok: true, response: r ?? {} } } },
     selfId: 'win-test',
     notifyDesktop: async (t) => { desktop.push(t); return true },
     projectName: (c) => c,
-    log: () => {},
+    log: (tag, line) => { logs.push(`[${tag}] ${line}`) },
   })
-  return { fwd, calls, desktop }
+  return { fwd, calls, desktop, logs }
 }
 
 const ev = { source: 'claude' as const, kind: 'stop' as const, session_id: 'abc123', cwd: '/w', text: 'done', idle_s: 900, machine: 'win-test' }
@@ -140,6 +141,7 @@ describe('brain forwarder(手侧)', () => {
     expect(h.calls).toEqual([])
     expect(h.desktop[0]).toContain('Claude 完成了')
     expect(await h.fwd.permissionOpen({ source: 'claude', session_id: 'abc123', cwd: '/w', tool_name: 'Bash', idle_s: 3 })).toEqual({ status: 'owner_present' })
+    expect(h.logs.at(-1)).toBe('[CLI_PERMISSION] owner present for abc123: leave it to the terminal (claude Bash, idle 3s)')
   })
 
   it('权限:登记 → 记住 hash;轮询 → 同路径带 hash;脑不通 → null / unknown', async () => {
