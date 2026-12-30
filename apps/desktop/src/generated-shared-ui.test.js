@@ -45,7 +45,11 @@ describe.skipIf(process.platform === 'win32')('打好的记忆页', () => {
   it('读出来、点开、让它忘掉、列到收回的话里', async () => {
     const src = source(), ui = await mount(src)
     expect(ui.byId('memory-facts').textContent).toContain('周末不安排会议')
+    // 手机写的 accessibilityState 在桌面要变成 aria-*,不然读屏听不到
+    expect(ui.byId('memory-tab-facts').getAttribute('aria-selected')).toBe('true')
+    expect(ui.byId('memory-item-aa01').getAttribute('aria-expanded')).toBe('false')
     await ui.click('memory-item-aa01')
+    expect(ui.byId('memory-item-aa01').getAttribute('aria-expanded')).toBe('true')
     expect(ui.byId('memory-fix').textContent).toContain('改一改')
     expect(ui.byId('memory-source').textContent).toBe('从 备忘录 导入')
     await ui.click('memory-forget')
@@ -159,6 +163,18 @@ describe('打好的对话画面', () => {
     expect(on.speak).toHaveBeenCalledWith(2, undefined)
     expect(on.copy).toHaveBeenCalledWith(1, undefined)
     await vi.waitFor(() => expect(byId('thread-copy').textContent).toBe('已复制'))
+  })
+  // 桌面是先装好、画的时候才放进文档的:那时 <style> 没有 sheet,2026-12-30 差点让时间和朗读一直显着。
+  it('还没进文档就装上,平时不显时间和朗读的那几条样式也在;过程展开没展开读屏听得到', () => {
+    const el = document.createElement('div')
+    const ui = page = mountThread(el, {})
+    expect([...el.shadowRoot.adoptedStyleSheets[0].cssRules].map(rule => rule.cssText).join(' ')).toMatch(/data-message-foot.*opacity: ?0/)
+    document.body.append(el)
+    ui.update(threadRows(messages))
+    const steps = el.shadowRoot.querySelector('[data-testid="chat-process-toggle"]')
+    expect(steps.getAttribute('aria-expanded')).toBe('false')
+    steps.click()
+    return vi.waitFor(() => expect(steps.getAttribute('aria-expanded')).toBe('true'))
   })
   it('画崩了 ⇒ 告诉桌面', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})

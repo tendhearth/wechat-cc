@@ -116,10 +116,13 @@ export function mountThread(el: HTMLElement, source: DesktopThreadSource, lang: 
   update(rows: readonly ThreadRow[]): void; rows(): HTMLElement[]; selecting(): boolean; unmount(): void
 } {
   const { shadow, box } = boxIn(el, 'width:100%')
-  // 指针悬停只有样式表写得出;逐条插入,不靠内联样式文本(桌面的 CSP)。
-  const style = document.createElement('style')
-  shadow.append(style)
-  THREAD_CSS.forEach((rule, i) => style.sheet?.insertRule(rule, i))
+  // 指针悬停只有样式表写得出。用现造的样式表:桌面的 CSP 不许内联样式文本;<style> 在 el 还没进文档时没有 sheet(桌面就是先装好再放进去)。
+  // 老系统的 WebKit 没有这个 ⇒ 时间和朗读一直显着,别的照常。
+  if ('adoptedStyleSheets' in shadow) {
+    const sheet = new CSSStyleSheet()
+    THREAD_CSS.forEach((rule, i) => sheet.insertRule(rule, i))
+    shadow.adoptedStyleSheets = [sheet]
+  }
   Linking.openURL = async url => { source.openLink(url) }
   const page = (rows: readonly ThreadRow[]) => <ThreadBoundary onFail={source.failed}><ThreadPage rows={rows} lang={lang} on={source} /></ThreadBoundary>
   let root: ReturnType<typeof render>
@@ -129,7 +132,7 @@ export function mountThread(el: HTMLElement, source: DesktopThreadSource, lang: 
     update: rows => flushSync(() => root.render(page(rows))),
     rows: () => [...box.querySelectorAll<HTMLElement>('[data-converse-message]')],
     selecting: () => selectingIn(shadow),
-    unmount: () => { root.unmount(); box.remove(); style.remove() },
+    unmount: () => { root.unmount(); box.remove() },
   }
 }
 

@@ -13,8 +13,8 @@ const APP = fileURLToPath(new URL('..', import.meta.url))
 /** 原生的东西一律不许进桌面的包:这里没列的 expo / react-native-* 被引到就当场失败,而不是打进一个跑不起来的空壳。 */
 const WEB = Bun.resolveSync('react-native-web/dist/index.js', APP) // ESM 那一份:没用到的组件不进包
 const SWAP: Record<string, string> = {
-  'react-native': WEB,
-  'react-native-web': WEB, // 两个名字必须落到同一个文件:分开解析时 Bun 会悄悄丢掉 render 和整个 React(12-25 实测),包能打出来、一开就崩
+  'react-native': fileURLToPath(new URL('../src/desktop/react-native.ts', import.meta.url)), // react-native-web 外面薄薄一层:把无障碍状态翻成 aria-*
+  'react-native-web': WEB, // 只许这一份:分开解析到两个文件时 Bun 会悄悄丢掉 render 和整个 React(12-25 实测),包能打出来、一开就崩
   'expo-localization': fileURLToPath(new URL('../src/desktop/expo-localization.ts', import.meta.url)),
 }
 
