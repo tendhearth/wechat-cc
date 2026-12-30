@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // 真的把打好的那个包(generated/shared-ui.js)开起来用一遍:包能打出来不等于能跑 ——
 // 2026-12-25 打包器悄悄丢掉过整个 React,大小守卫照样绿。样子和真浏览器里的事归 playwright/shared-{memory,thread}.spec.ts。
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mountMemory, mountThread } from './generated/shared-ui.js'
 import { threadRows } from './modules/shared-thread.js'
@@ -161,4 +162,13 @@ describe('打好的对话画面', () => {
     expect(on.failed).toHaveBeenCalledTimes(1)
     error.mockRestore()
   })
+})
+
+// 2026-12-25 起新的对话画面里 CC 的话一直不是它的手写字:手机叫 THPenHand-Regular,桌面只登记了 TH Pen Hand。
+it('手机那套画面点到的字体,桌面都登记过', () => {
+  const read = name => readFileSync(new URL(name, import.meta.url), 'utf8')
+  const wanted = [...new Set(read('./generated/shared-ui.js').match(/\bTH(?:Pen|Serif)[A-Za-z0-9]*-[A-Z][a-z]+/g))]
+  const known = [...read('./fonts.css').matchAll(/font-family: "([^"]+)"/g)].map(m => m[1])
+  expect(wanted).toContain('THPenHand-Regular')
+  expect(wanted.filter(name => !known.includes(name))).toEqual([])
 })

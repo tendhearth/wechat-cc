@@ -19,5 +19,11 @@
 @font-face { font-family: "TH Pen Kai"; font-weight: 400; src: url("./fonts/th-pen-kai.woff2") format("woff2"); }
 @font-face { font-family: "TH Pen Hand"; font-weight: 400; src: url("./fonts/th-pen-hand.woff2") format("woff2"); }
 @font-face { font-family: "TH Pen Fangsong"; font-weight: 400; src: url("./fonts/th-pen-fangsong.woff2") format("woff2"); }
+/* 和手机同一套的画面(generated/shared-ui.js)按手机登记的名字点字体:同一份文件,再登记一次。少登记一个,那种字就悄悄退回系统字。 */
+@font-face { font-family: "THPenHand-Regular"; src: url("./fonts/th-pen-hand.woff2") format("woff2"); }
+@font-face { font-family: "THSerif4-Regular"; font-display: swap; src: url("./fonts/th-serif-4-400.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2190-21FF, U+2212, U+2215; }
+@font-face { font-family: "THSerif4-Medium"; font-display: swap; src: url("./fonts/th-serif-4-500.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2190-21FF, U+2212, U+2215; }
 b, strong { font-weight: 500; }
 h1, h2, h3, h4, h5, h6, th { font-weight: 500; }
