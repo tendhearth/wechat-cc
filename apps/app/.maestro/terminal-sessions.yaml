@@ -48,21 +48,41 @@ appId: com.tendhearth.app
 - assertVisible: 它在等你决定，先拍板再说下一句。|It’s waiting for your approval. Decide first,
     then send the next message.
 - takeScreenshot: t01c-terminal-waiting
-# 往下翻到看不见那张卡片,点「看它在问什么」回去
-- swipe:
-    from:
-      id: terminal-activity
-    direction: UP
-- swipe:
-    direction: UP
+# 卡片看得见时不给「看它在问什么」;翻到看不见了才给,点了回去
 - assertNotVisible:
-    id: terminal-detail-pending-actor
+    id: terminal-to-pending
+- scrollUntilVisible:
+    element:
+      id: terminal-step-3
+    direction: DOWN
+    centerElement: true
+- tapOn:
+    id: terminal-step-3
+- assertVisible:
+    id: terminal-step-detail-3
+- scrollUntilVisible:
+    element:
+      id: terminal-step-4
+    direction: DOWN
+- tapOn:
+    id: terminal-step-4
+- scrollUntilVisible:
+    element:
+      id: terminal-to-pending
+    direction: DOWN
+    timeout: 20000
+- assertNotVisible:
+    id: terminal-detail-allow
 - takeScreenshot: t01d-scrolled-past
 - tapOn:
     id: terminal-to-pending
 - extendedWaitUntil:
     visible:
-      id: terminal-detail-pending-actor
+      id: terminal-detail-allow
+    timeout: 5000
+- extendedWaitUntil:
+    notVisible:
+      id: terminal-to-pending
     timeout: 5000
 - takeScreenshot: t01e-back-to-ask
 - tapOn:

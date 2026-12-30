@@ -26,6 +26,12 @@ type DemoAtt = { kind: 'voice'; key: Copy } | { kind: 'sticker'; label: Copy; fi
 /** 演示里 CC 回一句要多久:「在想…」留得够久,主人看得见,模拟器 UI 测试(一次点击 2 秒多)也看得见。 */
 export const DEMO_CHAT_REPLY_MS = 5000
 
+// 演示:blog 那条会话两步点开看到的东西(改了什么、测试输出)
+const BLOG_DETAIL = {
+  cliBlogEdit: ['- const posts = await allPosts()', '+ const PAGE = 10', '+ const page = Number(query.page ?? 1)', '+ const posts = await postsOf(page, PAGE)', '+ const total = await countPosts()', '- <PostList posts={posts} />', '+ <PostList posts={posts} />', '+ <Pager page={page}', '+   pages={Math.ceil(total / PAGE)} />'].join('\n'),
+  cliBlogTest: ['✓ first page shows ten posts', '✓ last page shows the rest', '✓ old links still open', '✓ page 0 goes to page 1', '', 'Tests  4 passed (4)'].join('\n'),
+}
+
 export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof setTimeout; lang?: Lang; chatFixture?: 'reply-speaker' } = {}): Backend & { reset(): void } {
   const now = opts.now ?? (() => Date.now())
   const notebook = demoNotebook(now, () => lastLang)
@@ -875,8 +881,10 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
     },
     async cliActivity(sessionId) {
       const r = cliGet(sessionId)
-      if (r.session_id !== 'demo-cli-docs') return []
       const n = now(), at = (s: number) => n - s * 1000
+      if (r.session_id === 'demo-cli-blog') return ([['you', 'cliBlogYou', 600], ['step', 'cliBlogRead', 580], ['said', 'cliBlogPlan', 540], ['step', 'cliBlogEdit', 420], ['step', 'cliBlogTest', 200], ['said', 'cliBlogLast', 95]] as const)
+        .map(([kind, key, ago]) => ({ kind, text: t(lastLang, key), at: at(ago), ...(key in BLOG_DETAIL ? { detail: BLOG_DETAIL[key as keyof typeof BLOG_DETAIL] } : {}) }))
+      if (r.session_id !== 'demo-cli-docs') return []
       return ([['you', 'cliActYou', 300], ['step', 'cliActRead', 280], ['said', 'cliActSaid', 250], ['step', 'cliActEdit', 120], ['step', 'cliActRun', 40]] as const)
         .map(([kind, key, ago]) => ({ kind, text: t(lastLang, key), at: at(ago),
           ...(key === 'cliActEdit' ? { detail: '- ## 安装(七步)\n+ ## 安装(三步)' } : key === 'cliActRun' ? { detail: 'docs ok · 0 broken links' } : {}) }))

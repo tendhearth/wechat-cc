@@ -90,6 +90,11 @@ export const copy = {
   cliApiLast: ['测试全过了，改动在 src/api.ts。', 'All tests pass; the change is in src/api.ts.'],
   cliDocsLast: ['在把 README 的安装步骤改成三步。', 'Rewriting the README install steps into three.'],
   // 看着它跑(演示):docs 那条在跑
+  cliBlogYou: ['文章太多了，列表分个页', 'Too many posts now. Add paging to the list'],
+  cliBlogRead: ['读 src/pages/index.tsx', 'Read src/pages/index.tsx'],
+  cliBlogPlan: ['现在一次读出全部文章。改成一页十篇，旧链接照样能打开。', 'It loads every post at once. I’ll show ten per page and keep old links working.'],
+  cliBlogEdit: ['改 src/pages/index.tsx', 'Edit src/pages/index.tsx'],
+  cliBlogTest: ['运行 npm test', 'Run npm test'],
   cliActYou: ['README 的安装太长了，改成三步', 'The README install section is too long, make it three steps'],
   cliActRead: ['读 README.md', 'Read README.md'],
   cliActSaid: ['现在是七步，其中三步可以合并。', 'It is seven steps now; three can be merged.'],
