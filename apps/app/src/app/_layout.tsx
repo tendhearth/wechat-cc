@@ -13,6 +13,7 @@ import { t } from '../i18n'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { computerPairings, credentials } from '../net/secure-store'
 import { inputJournal } from '../net/input-journal-native'
+import { keepDraftsOnThisPhone } from '../net/draft-file-native'
 import { pushForget, retryRetiredPush } from '../push/native'
 import { PushProvider } from '../push/PushProvider'
 import { PushRouter } from '../push/PushRouter'
@@ -26,6 +27,8 @@ import { fontGate } from '../ui/type'
 
 // 根布局:语言 = 设置覆盖 ?? 系统(SessionProvider + useLang);页面永远同一张暖纸(spec 2026-10-01 §1.8),不跟系统深浅;本地衬线字体加载完(或出错退回系统字)才画页面;
 // 有配对 ⇒ 真后端,否则演示后端,包住全部页面;推送登记(PushProvider)跟着后端走;点通知 / 前台横幅(PushRouter)叠在页面之上;钥匙串读完之前只画底色。首次打开跳 /welcome 的判断在主页 index.tsx 里做。
+keepDraftsOnThisPhone()
+
 const removeComputerData = async (scope: string) => {
   forgetNotebookDrafts(scope)
   await removeComputerNotebook(scope)
