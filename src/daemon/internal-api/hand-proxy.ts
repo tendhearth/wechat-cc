@@ -43,9 +43,6 @@ const HYBRID_FALLBACK_ROUTES: ReadonlySet<string> = new Set([
 
 const BRIDGED_HOME_ONLY_ROUTES: ReadonlySet<string> = new Set([
   'POST /v1/companion/converse',
-  'GET /v1/memory/files',
-  'GET /v1/memory/file',
-  'POST /v1/memory/file/write',
   'GET /v1/workbench',
 ])
 
@@ -79,27 +76,6 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<boolean> {
     const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(true) }, ms)
     signal?.addEventListener('abort', onAbort, { once: true })
   })
-}
-
-function formatCuratedMarkdown(curated: Record<string, unknown>): { markdown: string; mtime: string } {
-  const updatedAt = typeof curated.updated_at === 'string' && curated.updated_at ? curated.updated_at : new Date().toISOString()
-  const sections = Array.isArray(curated.sections) ? curated.sections : []
-  const lines: string[] = ['<!-- 家里的长期记忆（只读同步） -->', '']
-  for (const sec of sections) {
-    if (!isObj(sec) || typeof sec.name !== 'string') continue
-    const items = Array.isArray(sec.items) ? sec.items : []
-    lines.push(`## ${sec.name}`)
-    if (!items.length) lines.push('- （暂无）')
-    else {
-      for (const item of items) {
-        if (!isObj(item)) continue
-        const text = typeof item.text === 'string' ? item.text : typeof item.display === 'string' ? item.display : ''
-        if (text) lines.push(`- ${text}`)
-      }
-    }
-    lines.push('')
-  }
-  return { markdown: lines.join('\n').trim() + '\n', mtime: updatedAt }
 }
 
 function mapHomeMatterToTask(m: unknown): Record<string, unknown> | null {
@@ -379,20 +355,6 @@ export function createHandProxy(deps: {
     return { status: 504, body: { ok: false, error: 'timeout' } }
   }
 
-  async function handleMemoryBridge(routeKey: string): Promise<HandProxyResult> {
-    if (routeKey === 'POST /v1/memory/file/write') return { status: 403, body: { error: 'home_only' } }
-    const res = await forwardHttp('GET', '/v1/memory/curated')
-    if (!res.ok) return errorForHandFailure(res.error)
-    const parsed = parseJsonSafe(res.body)
-    if (res.status >= 400 || !isObj(parsed)) return { status: res.status, body: parsed }
-    const { markdown, mtime } = formatCuratedMarkdown(parsed)
-    if (routeKey === 'GET /v1/memory/files') {
-      const size = Buffer.byteLength(markdown, 'utf8')
-      return { status: 200, body: [{ userId: 'home', fileCount: 1, totalBytes: size, files: [{ name: 'MEMORY.md', path: 'curated.md', size, mtime }] }] }
-    }
-    return { status: 200, body: { ok: true, userId: 'home', path: 'curated.md', content: markdown } }
-  }
-
   async function handleWorkbenchBridge(ctx: HandProxyContext): Promise<HandProxyResult> {
     const rawLimit = Number(ctx.url.searchParams.get('limit') ?? '100')
     const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(200, Math.trunc(rawLimit)) : 100
@@ -449,9 +411,6 @@ export function createHandProxy(deps: {
       }
 
       if (routeKey === 'POST /v1/companion/converse') return handleConverse(ctx)
-      if (routeKey === 'GET /v1/memory/files' || routeKey === 'GET /v1/memory/file' || routeKey === 'POST /v1/memory/file/write') {
-        return handleMemoryBridge(routeKey)
-      }
       if (routeKey === 'GET /v1/workbench') return handleWorkbenchBridge(ctx)
 
       if (!isPassThroughPhoneRoute(routeKey)) return null

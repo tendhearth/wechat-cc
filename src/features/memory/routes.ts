@@ -9,13 +9,9 @@
  * when the request body omits it, mirroring the WeChat `整理记忆` admin
  * command's own adminChatId resolution.
  */
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import type { RouteTable } from '../../daemon/internal-api/types'
 import type { MemoryEditRequestT, MemoryViewRequestT } from '../../daemon/internal-api/schema'
 import { workbenchErrorHttp } from '@wechat-cc/protocol'
-import { safeSvg } from '../../lib/svg-sanitize'
-import { readJsonFile } from '../../lib/read-json-file'
 import type { MemoryLlmOps } from './llm-ops'
 import type { MemoryNightlyRuntime, MemoryVerdict } from './nightly-runtime'
 
@@ -113,29 +109,6 @@ export function memoryRoutes(deps: MemoryRoutesDeps): RouteTable {
       const res = await nightly.restore((body as { key: string }).key, { undo: (body as { undo?: true }).undo === true })
       if (!res) return { status: workbenchErrorHttp('memory_retraction_not_found', 'desktop').status, body: { ok: false, code: 'memory_retraction_not_found' } }
       return { status: 200, body: { ok: true, restored: res.restored, note: RESTORE_NOTE } }
-    },
-    // CC 手绘小像 (2026-08-25) — draw the owner from profile material.
-    'POST /v1/memory/portrait/generate': async (_q, body) => {
-      const llm = deps.memoryLlm()
-      if (!llm) return { status: 503, body: { error: 'memory_not_wired' } }
-      const chatId = resolveChat(body)
-      if (!chatId) return { status: 400, body: { error: 'no_admin_chat_id' } }
-      const r = await llm.generatePortrait(chatId)
-      return { status: 200, body: r }
-    },
-    'GET /v1/memory/portrait': async (q) => {
-      const chatId = q.get('chat_id') || deps.resolveAdminChatId?.() || null
-      if (!chatId) return { status: 400, body: { error: 'no_admin_chat_id' } }
-      if (chatId.includes('..') || chatId.includes('/') || chatId.includes('\\')) return { status: 400, body: { error: 'bad_chat_id' } }
-      const dir = join(deps.stateDir, 'memory', chatId)
-      const svgPath = join(dir, 'portrait.svg')
-      if (!existsSync(svgPath)) return { status: 200, body: { ok: true, svg: null } }
-      // Re-sanitize on read (defense in depth vs a hand-edited file) — a
-      // failing file behaves exactly like no portrait.
-      const svg = safeSvg(readFileSync(svgPath, 'utf8'))
-      let generated_at: string | null = null
-      try { generated_at = (readJsonFile(join(dir, 'portrait.json')) as { generated_at?: string }).generated_at ?? null } catch { /* meta optional */ }
-      return { status: 200, body: { ok: true, svg, generated_at } }
     },
   }
 }

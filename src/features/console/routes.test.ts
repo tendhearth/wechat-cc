@@ -6,7 +6,6 @@ import { openTestDb, type Db } from '../../lib/db'
 import { ROUTES } from '@wechat-cc/protocol/routes'
 import { makeConversationStore } from '../../adapters/store/conversation-store'
 import { makeSessionStore } from '../../adapters/store/session-store'
-import { makeObservationsStore } from '../../daemon/observations/store'
 import type { RouteTable } from '../../daemon/internal-api/types'
 import { consoleRoutes } from './routes'
 
@@ -40,29 +39,13 @@ describe('console routes(桌面以前起 CLI 读写的那些,形状照 CLI)', ()
     expect(r.body).toEqual({ ok: true, conversations: [{ chat_id: 'c1@im.wechat', user_id: null, account_id: null, user_name: null, mode: { kind: 'solo', provider: 'codex' } }] })
   })
 
-  it('observations list / archive = `observations list|archive`', async () => {
-    const store = makeObservationsStore(db, 'c1')
-    const id = await store.append({ body: '想早点睡', tone: 'concern' })
-    const listed = await get('GET /v1/observations/list', { chat_id: 'c1' })
-    expect(listed.body).toMatchObject({ ok: true, observations: [{ id, body: '想早点睡', tone: 'concern', archived: false }] })
-    expect((await post('POST /v1/observations/archive', { chat_id: 'c1', id })).body).toEqual({ ok: true, archived: id })
-    expect((await get('GET /v1/observations/list', { chat_id: 'c1' })).body).toEqual({ ok: true, observations: [] })
-    expect((await get('GET /v1/milestones/list', { chat_id: 'c1' })).body).toEqual({ ok: true, milestones: [] })
-    expect((await get('GET /v1/events/list', { chat_id: 'c1', limit: '30' })).body).toEqual({ ok: true, events: [] })
-  })
-
-  it('sessions projects / chats / delete = `sessions list-projects|list-chats|delete`', async () => {
+  it('sessions chats = `sessions list-chats`', async () => {
     const sessions = makeSessionStore(db)
     sessions.set({ alias: 'proj', provider: 'claude', chatId: 'c1', sessionId: 's1' })
     sessions.set({alias:'companion:uuid',provider:'claude',chatId:'c1',sessionId:'internal'})
     await sessions.flush()
-    const projects = await get('GET /v1/sessions/projects')
-    expect(projects.body).toMatchObject({ ok: true, projects: [{ alias: 'proj', session_id: 's1', summary: null, summary_updated_at: null }] })
-    expect(JSON.stringify(projects.body)).not.toContain('companion:')
     const chats = await get('GET /v1/sessions/chats')
     expect(chats.body).toMatchObject({ ok: true, chats: [{ chat_id: 'c1', session_count: 1 }] })
-    expect((await post('POST /v1/sessions/delete', { alias: 'proj' })).body).toEqual({ ok: true, deleted: 'proj' })
-    expect((await get('GET /v1/sessions/projects')).body).toEqual({ ok: true, projects: [] })
   })
 
   it('avatar info / set / remove = `avatar info|set|remove`;设置失败回 4xx(CLI 是非 0 退出)', async () => {

@@ -1972,20 +1972,6 @@ export const MemoryRetractionShape = z.object({
 export const OwnerMemRetractionsResponse = z.object({ ok: z.literal(true), items: z.array(MemoryRetractionShape) })
 export const OwnerMemRestoreResponse = z.object({ ok: z.literal(true), restored: z.array(z.string()), note: z.string() })
 
-// ── POST /v1/memory/portrait/generate ──
-// generatePortrait 原样回:成功带 path,失败 ok:false + error(bad_chat_id / no_profile / source_changed / unsafe_svg)。
-export const OwnerMemPortraitGenerateResponse = z.union([
-  z.object({ ok: z.literal(true), path: z.string() }),
-  z.object({ ok: z.literal(false), error: z.string() }),
-])
-
-// ── GET /v1/memory/portrait ──
-// 没画过 ⇒ svg:null(没有 generated_at);safeSvg 不过 ⇒ svg 也是 null。
-export const OwnerMemPortraitResponse = z.union([
-  z.object({ ok: z.literal(true), svg: z.null() }),
-  z.object({ ok: z.literal(true), svg: z.string().nullable(), generated_at: z.string().nullable() }),
-])
-
 // ── GET /v1/memory/portrait/view · POST /v1/memory/portrait/update ──
 // words:null = 还没写过;updating 为真时隔几秒再读一次;failed 是上一次更新没成的原因(没有更新过 / 成了 ⇒ null)。
 export const OwnerMemPortraitViewResponse = z.object({
@@ -2001,27 +1987,6 @@ export const OwnerMemPortraitViewResponse = z.object({
 })
 export type MemoryPortraitViewT = z.infer<typeof OwnerMemPortraitViewResponse>
 export const OwnerMemPortraitUpdateResponse = z.object({ ok: z.literal(true) })
-
-// ── GET /v1/memory/source ──
-// readSource 去掉 row 之后的那一份;archived 只在 observation 上出现。
-export const OwnerMemSourceResponse = z.object({
-  ok: z.literal(true),
-  content: z.string(),
-  revision: z.string(),
-  editable: z.boolean(),
-  canMarkOutdated: z.boolean(),
-  needsRefresh: z.boolean(),
-  archived: z.boolean().optional(),
-})
-
-// ── POST /v1/memory/source/review ──
-// memory 文件:{ok, needsRefresh, revision};observation:再加 id(更正后的新 id 或原 id)。
-export const OwnerMemSourceReviewResponse = z.object({
-  ok: z.literal(true),
-  needsRefresh: z.literal(true),
-  revision: z.string(),
-  id: z.string().optional(),
-})
 
 // ════ 知识库:摄入 / 查询 ════════════════════════════════════════════════════
 
@@ -2829,8 +2794,6 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   // 记忆 / 知识库 / 配置 / 联邦
   'POST /v1/memory/synthesize': OwnerMemSynthesizeResponse,
   'POST /v1/memory/nightly/run': OwnerMemNightlyRunResponse,
-  'GET /v1/memory/source': OwnerMemSourceResponse,
-  'POST /v1/memory/source/review': OwnerMemSourceReviewResponse,
   'POST /v1/memory/profile/generate': OwnerMemProfileGenerateResponse,
   'POST /v1/memory/view': OwnerMemViewResponse,
   'POST /v1/memory/edit': OwnerMemEditResponse,
@@ -2838,8 +2801,6 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/memory/correct': MemoryCorrectSuccess,
   'GET /v1/memory/retractions': OwnerMemRetractionsResponse,
   'POST /v1/memory/retractions/restore': OwnerMemRestoreResponse,
-  'POST /v1/memory/portrait/generate': OwnerMemPortraitGenerateResponse,
-  'GET /v1/memory/portrait': OwnerMemPortraitResponse,
   'GET /v1/memory/portrait/view': OwnerMemPortraitViewResponse,
   'POST /v1/memory/portrait/update': OwnerMemPortraitUpdateResponse,
   'POST /v1/knowledge/source/put': KnowledgeSourcePutResponse,

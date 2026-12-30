@@ -1,10 +1,9 @@
 /**
  * 记忆 —— 一个功能一个目录(架构终态 A5)。CC 对每个对话记下的东西:画像 / 笔记(MCP 的 memory_* 工具读写)、
- * 每晚整理的长期记忆 memory.md、主人原话与更正、今天的草稿、证据审阅、LLM 合成的概览 / 画像 / 小像。
+ * 每晚整理的长期记忆 memory.md、主人原话与更正、今天的草稿、LLM 合成的概览 / 画像 / 小像。
  *
  *  - `fs-routes.ts`:`/v1/memory/{read,write,list,delete}`(MCP 记忆工具走这四条;会话只能碰自己那个对话);
- *  - `routes.ts`:LLM 记忆操作与每晚整理(立即运行 / 看 / 改);`review-routes.ts`:证据审阅;
- *  - `owner-routes.ts`:桌面记忆页看 / 改的原样文件、画像、本机项目记忆(F6 起桌面不再起 CLI 读这些);
+ *  - `routes.ts`:LLM 记忆操作与每晚整理(立即运行 / 看 / 改);
  *  - `nightly*` / `curated-doc` / `memory-text` / `sources` / `today-draft`:每晚整理和它的文件格式;
  *  - `llm-ops.ts`:概览 / 画像 / 小像;`gardener.ts`:伙伴反省时理笔记;`recall` / `snapshot`:回忆与快照;
  *  - `prompt-reads.ts`:每次起会话现读的记忆素材(bootstrap `needs: ['memory']` 拿);
@@ -21,8 +20,6 @@ import { lifecycleModule } from '../../daemon/modules/lifecycle-module'
 import type { InternalApiLifecycle } from '../../daemon/internal-api/lifecycle'
 import { memoryFsRoutes } from './fs-routes'
 import { memoryRoutes } from './routes'
-import { memoryReviewRoutes } from './review-routes'
-import { memoryOwnerRoutes } from './owner-routes'
 import { portraitRoutes } from './portrait-routes'
 import { makeMemoryPromptReads, type MemoryPromptReads } from './prompt-reads'
 import { bubbleRoutes } from './bubble-routes'
@@ -94,15 +91,7 @@ export function memoryFeature(o: { needs: readonly string[]; lazy?: readonly str
       ctx.get<InternalApiLifecycle>('internal-api').mount('memory', {
         ...memoryFsRoutes({ memory: d.memory, db: d.db, facts: memoryFactsFor(d.db, d.stateDir), log: d.log }),
         ...memoryRoutes({ stateDir: d.stateDir, memoryLlm: d.memoryLlm, memoryNightly: d.memoryNightly, resolveAdminChatId: d.resolveAdminChatId }),
-        ...memoryReviewRoutes({
-          stateDir: d.stateDir, db: d.db, resolveAdminChatId: d.resolveAdminChatId, fences: makeMemoryFactsStore(d.db).fence,
-          retract: (chatId, text, verdict) => {
-            const n = d.memoryNightly()
-            if (n) void n.retractText(chatId, text, verdict, '观察').catch(err => d.log('MEMORY_NIGHTLY', `review retract failed: ${err instanceof Error ? err.message : String(err)}`))
-          },
-        }),
         ...portraitRoutes({ stateDir: d.stateDir, db: d.db, memoryLlm: d.memoryLlm, resolveAdminChatId: d.resolveAdminChatId, log: d.log }),
-        ...memoryOwnerRoutes({ stateDir: d.stateDir, db: d.db, resolveAdminChatId: d.resolveAdminChatId }),
         // 话题(T2 后续 ①):topic_search 工具搜主人那条对话的话题
         ...topicRoutes({ db: d.db, ownerChatId: d.resolveAdminChatId }),
         ...projectsActivityRoutes({ db:d.db, ownerChatId:d.resolveAdminChatId, seen:d.seen, taskActivity:d.taskActivity, executorName:d.executorName }),

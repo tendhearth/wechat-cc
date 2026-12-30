@@ -5,17 +5,11 @@ import { ownerTopicCaller } from '../../lib/topic-provenance'
  * 桌面那一侧形状一个字没变。CLI 命令本身照旧在(终端里的人、脚本还用)。
  *
  *   GET  /v1/conversations/list         = conversations list --json
- *   GET  /v1/observations/list?chat_id  = observations list <chat> --json
- *   POST /v1/observations/archive       = observations archive <chat> <id> --json      { chat_id, id }
- *   GET  /v1/milestones/list?chat_id    = milestones list <chat> --json
- *   GET  /v1/events/list?chat_id&limit  = events list <chat> --limit N --json
  *   GET  /v1/access/list                = access list --json
  *   GET  /v1/avatar/info?key            = avatar info <key> --json
  *   POST /v1/avatar/set                 = avatar set <key> --base64 … --json           { key, base64 }
  *   POST /v1/avatar/remove              = avatar remove <key> --json                   { key }
- *   GET  /v1/sessions/projects?chat     = sessions list-projects [--chat C] --json
  *   GET  /v1/sessions/chats             = sessions list-chats --json
- *   POST /v1/sessions/delete            = sessions delete <alias> [--chat C] --json    { alias, chat? }
  *   GET  /v1/dialogue/timeline?chat_id&limit&before   = dialogue timeline …
  *   GET  /v1/dialogue/threads?chat_id&facet&include_private=1 = dialogue threads …
  *   GET  /v1/dialogue/thread?id         = dialogue thread-detail <id>
@@ -33,14 +27,8 @@ import { loadAccess } from '../../lib/access'
 import { dialogueSearch, dialogueThreadDetail, dialogueThreads, dialogueTimeline, dialogueUnlock } from '../../lib/dialogue'
 import { avatarInfo, removeAvatar, setAvatar } from '../../adapters/store/avatar-store'
 import { makeSessionStore } from '../../adapters/store/session-store'
-import { makeObservationsStore } from '../../daemon/observations/store'
-import { makeMilestonesStore } from '../../daemon/milestones/store'
-import { makeEventsStore } from '../../daemon/events/store'
-import { chatsToDelete, filterProjectsByChat, groupChats } from '../../cli/sessions-helpers'
-import {
-  AvatarInfoOutput, AvatarRemoveOutput, AvatarSetOutput, ConversationsListOutput, EventsListOutput, MilestonesListOutput,
-  ObservationsArchiveOutput, ObservationsListOutput, SessionsDeleteOutput, SessionsListChatsOutput, SessionsListProjectsOutput,
-} from '../../cli/schema'
+import { groupChats } from '../../cli/sessions-helpers'
+import { AvatarInfoOutput, AvatarRemoveOutput, AvatarSetOutput, ConversationsListOutput, SessionsListChatsOutput } from '../../cli/schema'
 
 export interface ConsoleRoutesDeps {
   stateDir: string
@@ -60,7 +48,6 @@ function intOr(raw: string | null, fallback: number, positive: boolean): number 
 }
 
 export function consoleRoutes(deps: ConsoleRoutesDeps): RouteTable {
-  const memoryRoot = join(deps.stateDir, 'memory')
   const sessions = () => makeSessionStore(deps.db, { migrateFromFile: join(deps.stateDir, 'sessions.json') })
   const chatParam = (q: URLSearchParams) => q.get('chat_id') ?? ''
   return {
@@ -71,31 +58,6 @@ export function consoleRoutes(deps: ConsoleRoutesDeps): RouteTable {
         return { chat_id, user_id: id?.user_id ?? null, account_id: id?.account_id ?? null, user_name: id?.last_user_name ?? null, mode: rec.mode }
       })
       return { status: 200, body: ConversationsListOutput.parse({ ok: true, conversations }) }
-    },
-
-    'GET /v1/observations/list': async (q) => {
-      const chatId = chatParam(q)
-      const store = makeObservationsStore(deps.db, chatId, { migrateFromFile: join(memoryRoot, chatId, 'observations.jsonl') })
-      const list = q.get('include_archived') === '1' ? await store.listArchived() : await store.listActive()
-      return { status: 200, body: ObservationsListOutput.parse({ ok: true, observations: list }) }
-    },
-    'POST /v1/observations/archive': async (_q, body) => {
-      const b = (body ?? {}) as Record<string, unknown>
-      const chatId = str(b.chat_id), id = str(b.id)
-      const store = makeObservationsStore(deps.db, chatId, { migrateFromFile: join(memoryRoot, chatId, 'observations.jsonl') })
-      await store.archive(id)
-      return { status: 200, body: ObservationsArchiveOutput.parse({ ok: true, archived: id }) }
-    },
-    'GET /v1/milestones/list': async (q) => {
-      const chatId = chatParam(q)
-      const store = makeMilestonesStore(deps.db, chatId, { migrateFromFile: join(memoryRoot, chatId, 'milestones.jsonl') })
-      return { status: 200, body: MilestonesListOutput.parse({ ok: true, milestones: await store.list() }) }
-    },
-    'GET /v1/events/list': async (q) => {
-      const chatId = chatParam(q)
-      const store = makeEventsStore(deps.db, chatId, { migrateFromFile: join(memoryRoot, chatId, 'events.jsonl') })
-      const list = await store.list({ limit: intOr(q.get('limit'), 50, false) })
-      return { status: 200, body: EventsListOutput.parse({ ok: true, events: list }) }
     },
 
     'GET /v1/access/list': () => {
@@ -114,40 +76,12 @@ export function consoleRoutes(deps: ConsoleRoutesDeps): RouteTable {
       return { status: 200, body: AvatarRemoveOutput.parse(removeAvatar(deps.stateDir, str(b.key))) }
     },
 
-    'GET /v1/sessions/projects': (q) => {
-      const records = Object.values(sessions().all()).filter(r=>!r.alias.startsWith('companion:'))
-      const chat = q.get('chat')
-      let projects
-      if (chat) projects = filterProjectsByChat(records, chat)
-      else {
-        // 和 CLI 一样:不带 --chat ⇒ 每个别名一行(跨对话取最近用过的那条)。
-        const byAlias: Record<string, typeof records[number]> = {}
-        for (const rec of records) {
-          const prev = byAlias[rec.alias]
-          if (!prev || Date.parse(rec.last_used_at) > Date.parse(prev.last_used_at)) byAlias[rec.alias] = rec
-        }
-        projects = Object.values(byAlias).map(rec => ({
-          alias: rec.alias, session_id: rec.session_id, last_used_at: rec.last_used_at,
-          summary: rec.summary ?? null, summary_updated_at: rec.summary_updated_at ?? null,
-        }))
-      }
-      return { status: 200, body: SessionsListProjectsOutput.parse({ ok: true, projects }) }
-    },
     'GET /v1/sessions/chats': () => {
       const records = Object.values(sessions().all()).filter(r=>!r.alias.startsWith('companion:'))
       const convs = deps.conversationStore
       const chats = groupChats(records, id => convs.getIdentity(id)?.last_user_name ?? null, id => convs.getIdentity(id)?.account_id ?? null)
       return { status: 200, body: SessionsListChatsOutput.parse({ ok: true, chats }) }
     },
-    'POST /v1/sessions/delete': async (_q, body) => {
-      const b = (body ?? {}) as Record<string, unknown>
-      const alias = str(b.alias)
-      const store = sessions()
-      for (const chatId of chatsToDelete(Object.values(store.all()), alias, typeof b.chat === 'string' && b.chat ? b.chat : undefined)) store.delete({ alias, chatId })
-      await store.flush()
-      return { status: 200, body: SessionsDeleteOutput.parse({ ok: true, deleted: alias }) }
-    },
-
     'GET /v1/dialogue/timeline': async (q) => {
       const before = q.get('before')
       return { status: 200, body: await dialogueTimeline(deps.db, chatParam(q), { limit: intOr(q.get('limit'), 100, true), ...(before ? { beforeTs: before } : {}) }) }

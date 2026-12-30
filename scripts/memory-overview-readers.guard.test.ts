@@ -27,7 +27,6 @@ const READERS: Record<string, { kind: 'owner' | 'outward'; why: string }> = {
   'src/features/memory/llm-ops.ts': { kind: 'owner', why: '画像 / 小像的素材,给主人看' },
   'src/daemon/wiring/introspect-steps.ts': { kind: 'owner', why: '小像自动刷新看主人档案新不新(introspect 那一拍的一步)' },
   'src/daemon/wiring/pipeline-deps.ts': { kind: 'owner', why: '主人自己在微信里「看记忆」' },
-  'src/features/memory/review-routes.ts': { kind: 'owner', why: '桌面证据审阅(trusted 档,桌面 / CLI)' },
   'src/cli/commands/memory.ts': { kind: 'owner', why: 'CLI 本机读写(主人自己)' },
   'src/daemon/config-surface.ts': { kind: 'owner', why: '只是设置项的说明文字,不读文件' },
 }
