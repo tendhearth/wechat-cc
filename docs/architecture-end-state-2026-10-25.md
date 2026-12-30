@@ -207,7 +207,7 @@ DeliveryPort                      吃 TurnOutcome;旧的 / shadow 交付路删�
 | F3 | 生成类型化客户端 + 可换传输;App 的 `live.ts` 先换(它已经用协议包) | App 里没有手写 `/m/api` 字符串 |
 | F4 | 网页切 v2 传输,v1 退休 | 中继只剩 v2 |
 | F5 | 桌面:`@ts-check` 全覆盖 → `api.js` 换生成的客户端 → Tauri 两个代理合成 `daemon_request` + `DaemonInfo` → 逐页 TS | 桌面没有手写 `/v1` 字符串;`lib.rs` 不再复制路径表 |
-| F6 | 桌面里 daemon 已经提供的东西不再起 CLI | `wechat_cli_json` 只剩装服务 / 起停 / doctor |
+| F6 | 桌面里 daemon 已经提供的东西不再起 CLI | `wechat_cli_json` 只剩装服务 / 起停 / doctor **2026-12-29**:旧记忆页删掉以后没有调用方的 16 条已删(记忆文件整份读写、画像、本机项目记忆、旧小像、来源改正、观察 / 里程碑 / 事件名单、会话项目名单与删除);对应的 CLI 命令照旧在。 |
 
 ### 阶段 G:记忆一个源(最后,先出设计稿)
 

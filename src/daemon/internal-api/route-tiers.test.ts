@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
 import { tierMeets, minTierFor, moduleFor, ROUTE_MIN_TIER } from './route-tiers'
-import { memoryReviewRoutes } from '../../features/memory/review-routes'
 import { makeRoutes } from './routes'
 import type { InternalApiDeps } from './types'
 
@@ -92,15 +91,6 @@ describe('route-tiers', () => {
     expect(minTierFor('POST /v1/memory/edit')).toBe('admin')
     expect(minTierFor('POST /v1/memory/view')).toBe('admin')
     expect(minTierFor('POST /v1/memory/profile/generate')).toBe('trusted')
-  })
-
-  it('reviewed memory sources require trusted and are mounted by the memory module (src/features/memory)', () => {
-    const routes = memoryReviewRoutes({ stateDir: '/tmp', fences: () => { throw new Error('not used') } })
-    for (const route of ['GET /v1/memory/source', 'POST /v1/memory/source/review']) {
-      expect(minTierFor(route)).toBe('trusted')
-      expect(moduleFor(route)).toBe('memory')
-      expect(routes[route]).toBeTypeOf('function')
-    }
   })
 
   it('reminder routes are guest-reachable (scope enforced in-handler)', () => {

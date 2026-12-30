@@ -546,9 +546,7 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
         expect(unpair.json()).toMatchObject({ ok: true })
         await expect(regular.request(status)).rejects.toThrow('auth_failed')
         expect(readJsonFile<Record<string, object>>(devices)).not.toHaveProperty(offer.deviceToken)
-        const audit = await desktop('GET', '/v1/events/list?chat_id=' + encodeURIComponent(d.owner))
-        expect(audit.status).toBe(200)
-        expect(audit.body.events).toContainEqual(expect.objectContaining({ kind: 'config_changed', trigger: 'settings_panel' }))
+        expect(d.query('SELECT kind, trigger FROM events WHERE chat_id = ?', d.owner)).toContainEqual({ kind: 'config_changed', trigger: 'settings_panel' })
       } finally { regular.close() }
 
       const waiting = await begin(undefined, '等待手机')
@@ -938,10 +936,6 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
       '/v1/memory/topics/detail': `id=${encodeURIComponent(topicId)}`,
       '/v1/subscribe/topics': 'wait_ms=0',
       '/v1/self-change/decision': 'hash=' + '0'.repeat(64),
-      '/v1/memory/file': `user_id=${chat}&path=memory.md`,
-      '/v1/observations/list': `chat_id=${chat}`,
-      '/v1/milestones/list': `chat_id=${chat}`,
-      '/v1/events/list': `chat_id=${chat}`,
       '/v1/dialogue/timeline': `chat_id=${chat}`,
       '/v1/dialogue/threads': `chat_id=${chat}`,
       '/v1/dialogue/thread': `id=${encodeURIComponent(topicId)}`,

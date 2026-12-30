@@ -38,7 +38,6 @@ import { makeAtelierStore } from '../../src/features/atelier'
 import { executorNames } from '../../src/domain/provider-display-names'
 import { PROVIDER_IDS } from '../../src/lib/provider-ids'
 import { consoleRoutes } from '../../src/features/console/routes'
-import { memoryOwnerRoutes } from '../../src/features/memory/owner-routes'
 import { openWechatDb, type Db } from '../../src/lib/db'
 import { makeConversationStore } from '../../src/adapters/store/conversation-store'
 
@@ -70,8 +69,7 @@ const workbenchProxy = createWorkbenchProxy({
 // Shared mutable bag for test-controlled data. Playwright tests seed this via
 // POST /__invoke { command: "demo.seed" } before navigating to page features.
 // Real-mode (dryRun=false) still hits the CLI — state is only consulted when
-// DRY_RUN=1 AND the relevant field is non-empty (observations, milestones,
-// sessions) or set (qrScanComplete, qrScanFails, envCheck).
+// DRY_RUN=1 AND the relevant field is non-empty (sessions) or set (qrScanComplete, qrScanFails, envCheck).
 type DaemonMode = { kind: string; provider?: string; primary?: string; secondary?: string; providers?: string[] }
 type DaemonConversation = {
   chat_id: string
@@ -130,12 +128,6 @@ type DialogueThread = {
 
 const __mockState: {
   chats: Array<{ id: string; name: string; last_active: number; mode?: { kind: string; provider?: string } }>
-  // Mirrors src/cli/schema.ts::ObservationEntry / MilestoneEntry so the
-  // dashboard renderer (observations.js) sees the same shape it would from
-  // the real CLI. Earlier ad-hoc fields (triggered_at / label) silently
-  // rendered nothing.
-  observations: Array<{ id: string; ts: string; body: string; tone?: string; archived: boolean }>
-  milestones: Array<{ id: string; ts: string; body: string; event_id?: string }>
   // Doctor-derived state — controllable via demo.seed args. Defaults
   // mirror the "everything healthy" path; tests that need to drive the
   // hero into "暂时失去连接" tone pass daemonAlive: false explicitly.
@@ -214,7 +206,7 @@ const __mockState: {
   /** 「跟 CC 说」演示:说过的话与「在访达中显示」交出去的 ref(mock.converse-calls 读)。 */
   converseCalls: string[]
   revealCalls: string[]
-} = { converseCalls: [], revealCalls: [], chats: [], observations: [], milestones: [], sessions: [], daemonAlive: true, installProgress: null, installSimulationStep: 0, conversations: null, presence: { presence: 'ok', activity: { kind: 'idle', label: '', since: null }, news: { unread: 0, latest_kind: null, latest_title: null } }, a2aAgents: [], a2aEvents: [], doctorOverride: null, doctorErrorOnce: false, serviceInvokes: [], healthProbeResult: true, logCalls: [], providerInvokes: [], dialogueMessages: [], dialogueThreads: [], dialoguePassphrase: '1234', dialogueUnlocked: false, connectionProbeState: 'taken_over', phoneCalls: [], hookCalls: [], permissionResolves: [] }
+} = { converseCalls: [], revealCalls: [], chats: [], sessions: [], daemonAlive: true, installProgress: null, installSimulationStep: 0, conversations: null, presence: { presence: 'ok', activity: { kind: 'idle', label: '', since: null }, news: { unread: 0, latest_kind: null, latest_title: null } }, a2aAgents: [], a2aEvents: [], doctorOverride: null, doctorErrorOnce: false, serviceInvokes: [], healthProbeResult: true, logCalls: [], providerInvokes: [], dialogueMessages: [], dialogueThreads: [], dialoguePassphrase: '1234', dialogueUnlocked: false, connectionProbeState: 'taken_over', phoneCalls: [], hookCalls: [], permissionResolves: [] }
 
 // presence 主题(S5)的演示 cursor:内容变了才加一。
 let presenceTopicCursor = 1, presenceTopicKey = ''
@@ -363,13 +355,11 @@ function ownerRoutesInProcess() {
   _ownerDb = openWechatDb(STATE_DIR)
   _ownerRoutes = {
     ...consoleRoutes({ stateDir: STATE_DIR, db: _ownerDb, conversationStore: makeConversationStore(_ownerDb) }),
-    ...memoryOwnerRoutes({ stateDir: STATE_DIR, db: _ownerDb }),
   } as unknown as Record<string, (q: URLSearchParams, body: unknown) => unknown>
   return _ownerRoutes
 }
 const OWNER_ROUTE_KEYS: ReadonlySet<string> = new Set([
   ...Object.keys(consoleRoutes({ stateDir: '', db: null as unknown as Db, conversationStore: null as never })),
-  ...Object.keys(memoryOwnerRoutes({ stateDir: '', db: null as unknown as Db })),
 ])
 async function inProcessOwnerRoute(key: string, url: URL, body: unknown): Promise<Response> {
   if (!key.startsWith('GET ') && !allowMutations) {
@@ -407,38 +397,6 @@ async function dryRunOwnerRoute(req: Request, url: URL): Promise<Response | null
         } catch { __mockState.conversations = [] }
       }
       return Response.json({ ok: true, conversations: __mockState.conversations })
-    }
-    case 'GET /v1/observations/list':
-      if (__mockState.observations.length === 0) break
-      return Response.json({ observations: __mockState.observations.filter(o => !o.archived) })
-    case 'POST /v1/observations/archive': {
-      if (__mockState.observations.length === 0) break
-      const obsId = typeof body.id === 'string' ? body.id : ''
-      if (obsId) __mockState.observations = __mockState.observations.map(o => o.id === obsId ? { ...o, archived: true } : o)
-      return Response.json({ ok: true })
-    }
-    case 'GET /v1/milestones/list':
-      if (__mockState.milestones.length === 0) break
-      return Response.json({ milestones: __mockState.milestones })
-    case 'GET /v1/memory/files': {
-      // 无条件答:掉到本机会读到开发机真实的记忆目录(「没有对话」的断言看到真用户 GSR 那次)。
-      if (__mockState.chats.length === 0) return Response.json([])
-      const chat = __mockState.chats[0]!
-      return Response.json([{ userId: chat.id, fileCount: 1, files: [{ path: 'profile.md', size: 128, mtime: new Date().toISOString() }] }])
-    }
-    case 'GET /v1/sessions/projects': {
-      // 无条件答:掉到本机会读开发机的 ~/.claude/projects,真项目名漏进测试。
-      const chatFilter = q.get('chat')
-      const projects = __mockState.sessions
-        .filter(s => !chatFilter || (s.chat_id || '_legacy') === chatFilter)
-        .map(s => ({ alias: s.project, session_id: `sess-${s.id}`, last_used_at: new Date(s.created_at).toISOString(), summary: null, summary_updated_at: null }))
-      return Response.json({ projects })
-    }
-    case 'POST /v1/sessions/delete': {
-      const alias = typeof body.alias === 'string' ? body.alias : ''
-      const before = __mockState.sessions.length
-      __mockState.sessions = __mockState.sessions.filter(s => s.project !== alias)
-      return Response.json({ ok: true, deleted: before - __mockState.sessions.length })
     }
     case 'GET /v1/sessions/chats': {
       const names: Record<string, string> = { 'chatA@im.wechat': '小白', 'chatB@im.wechat': '小明' }
@@ -684,12 +642,10 @@ Bun.serve({
           // Reset all mock state to "fresh install" — used by playwright
           // tests that need to assert the empty-state UI. Without an
           // explicit unseed the shim is worker-scoped, so any test that
-          // ran `demo.seed` earlier in the worker leaves chats / obs /
-          // milestones populated for subsequent tests (cross-test leak).
+          // ran `demo.seed` earlier in the worker leaves chats
+          // populated for subsequent tests (cross-test leak).
           __mockState.chats = []
           __mockState.cliSessions = undefined
-          __mockState.observations = []
-          __mockState.milestones = []
           __mockState.sessions = []
           __mockState.converseCalls = []
           __mockState.revealCalls = []
@@ -830,29 +786,6 @@ Bun.serve({
           // test's boot — restore the dialogue lock defaults here.
           __mockState.dialoguePassphrase = '1234'
           __mockState.dialogueUnlocked = false
-          // Shape matches src/cli/schema.ts::ObservationEntry — { id, ts,
-          // body, tone?, archived }. Earlier shim used `triggered_at` /
-          // `label` on milestones which didn't match the CLI schema or
-          // the dashboard renderer (observationRow / milestoneCard read
-          // .body + .ts); empty content rendered silently. Real schema
-          // tested at the playwright level prevents that regression.
-          const nowIso = new Date().toISOString()
-          const yesterdayIso = new Date(Date.now() - 86_400_000).toISOString()
-          const twoDaysAgoIso = new Date(Date.now() - 2 * 86_400_000).toISOString()
-          const threeDaysAgoIso = new Date(Date.now() - 3 * 86_400_000).toISOString()
-          __mockState.observations = [
-            { id: 'obs_demo_1', ts: nowIso, body: 'demo observation 1', tone: 'playful', archived: false },
-            { id: 'obs_demo_2', ts: nowIso, body: 'demo observation 2', tone: 'reflective', archived: false },
-            { id: 'obs_demo_3', ts: nowIso, body: 'demo observation 3', tone: 'playful', archived: false },
-            { id: 'obs_demo_4', ts: nowIso, body: 'demo observation 4', tone: 'reflective', archived: false },
-            { id: 'obs_demo_5', ts: nowIso, body: 'demo observation 5', tone: 'playful', archived: false },
-          ]
-          // Shape matches src/cli/schema.ts::MilestoneEntry — { id, ts, body, event_id? }.
-          __mockState.milestones = [
-            { id: 'ms_demo_1', ts: yesterdayIso,    body: '100 messages' },
-            { id: 'ms_demo_2', ts: twoDaysAgoIso,   body: '7-day streak' },
-            { id: 'ms_demo_3', ts: threeDaysAgoIso, body: 'first push reply' },
-          ]
           // Sessions are opt-in so playwright can exercise the empty-state
           // path while still having accounts bound (state.mode must reach
           // 'dashboard', which requires accounts).

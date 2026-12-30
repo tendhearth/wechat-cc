@@ -196,12 +196,12 @@ export interface RouteSpec {
  * `wechat-cc memory view|edit` 与桌面(经宿主)用 operator 凭据。
  *   → POST /v1/memory/view, POST /v1/memory/edit
  *
- * 桌面不再起 CLI(架构终态 F6,主人 2026-10-26 拍板):桌面以前 `wechat_cli_json` 读写的主人私事(记忆文件整份读写、画像、
- * 本机项目记忆、对话页、会话名单、观察 / 里程碑 / 决策、头像、allowlist 里的 admins、对话模式快照)改走这些路由,
+ * 桌面不再起 CLI(架构终态 F6,主人 2026-10-26 拍板):桌面以前 `wechat_cli_json` 读写的主人私事(对话页、会话名单、头像、
+ * allowlist 里的 admins、对话模式快照)改走这些路由,
  * 经宿主代理(daemon_request)用 operator 凭据。不能是 trusted:trusted 那把 file token 别人对话的会话手里也有,
- * 这些都是别人的聊天记录 / 主人的记忆。处理器在 src/features/console 与 src/features/memory/owner-routes.ts,
+ * 这些都是别人的聊天记录 / 主人的记忆。处理器在 src/features/console,
  * 每条调的是原来那条 CLI 命令调的同一个函数、回同一个形状。
- *   → GET /v1/memory/files, GET /v1/memory/file, POST /v1/memory/file/write, GET /v1/memory/profile, GET /v1/memory/profile/status, GET /v1/memory/projects, GET /v1/conversations/list, GET /v1/observations/list, POST /v1/observations/archive, GET /v1/milestones/list, GET /v1/events/list, GET /v1/access/list, GET /v1/avatar/info, POST /v1/avatar/set, POST /v1/avatar/remove, GET /v1/sessions/projects, GET /v1/sessions/chats, POST /v1/sessions/delete, GET /v1/dialogue/timeline, GET /v1/dialogue/threads, GET /v1/dialogue/thread, GET /v1/dialogue/search, POST /v1/dialogue/unlock
+ *   → GET /v1/conversations/list, GET /v1/access/list, GET /v1/avatar/info, POST /v1/avatar/set, POST /v1/avatar/remove, GET /v1/sessions/chats, GET /v1/dialogue/timeline, GET /v1/dialogue/threads, GET /v1/dialogue/thread, GET /v1/dialogue/search, POST /v1/dialogue/unlock
  */
 const ROUTE_TABLE = {
   // ── 内部 API(/v1/*)。注释原样搬自 route-tiers.ts 的 ROUTE_MIN_TIER ─────────────────────
@@ -569,8 +569,6 @@ const ROUTE_TABLE = {
   // ⚠️ RELEASE-REVIEW FLAG(下次 dev→master surface)。
   'POST /v1/memory/synthesize': { module: 'memory', desktop: { tier: 'trusted' } },
   'POST /v1/memory/nightly/run': { module: 'memory', desktop: { tier: 'trusted' } },
-  'GET /v1/memory/source': { module: 'memory', desktop: { tier: 'trusted' } },
-  'POST /v1/memory/source/review': { module: 'memory', desktop: { tier: 'trusted' } },
   'POST /v1/memory/profile/generate': { module: 'memory', desktop: { tier: 'trusted' } },
   // 桌面经宿主调(F6 起,以前桌面起 `wechat-cc memory view|edit`):打 tauri / devProxy。
   'POST /v1/memory/view': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
@@ -586,24 +584,12 @@ const ROUTE_TABLE = {
   'GET /v1/memory/curated': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/memory/correct': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   // 桌面不再起 CLI(架构终态 F6):主人私事,admin + operator,经宿主代理。理由见文件头 operator 那一段。
-  'GET /v1/memory/files': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
-  'GET /v1/memory/file': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
-  'POST /v1/memory/file/write': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
-  'GET /v1/memory/profile': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
-  'GET /v1/memory/profile/status': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
-  'GET /v1/memory/projects': { module: 'memory', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'GET /v1/conversations/list': { module: 'console', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
-  'GET /v1/observations/list': { module: 'console', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
-  'POST /v1/observations/archive': { module: 'console', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
-  'GET /v1/milestones/list': { module: 'console', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
-  'GET /v1/events/list': { module: 'console', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'GET /v1/access/list': { module: 'console', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'GET /v1/avatar/info': { module: 'console', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/avatar/set': { module: 'console', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/avatar/remove': { module: 'console', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
-  'GET /v1/sessions/projects': { module: 'console', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'GET /v1/sessions/chats': { module: 'console', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
-  'POST /v1/sessions/delete': { module: 'console', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'GET /v1/dialogue/timeline': { module: 'console', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'GET /v1/dialogue/threads': { module: 'console', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'GET /v1/dialogue/thread': { module: 'console', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
@@ -618,8 +604,6 @@ const ROUTE_TABLE = {
   // 铸的是 admin 档链接令牌(手机拿去配对),trusted 的普通聊天会话不能够着(spec 2026-10-01-tendhearth-pairing-ux §11.7,
   // plan 7a 修)。调用方:selftest phone 用 operator 凭据;微信 /set 走进程内 settingsPanelLink(),不经 HTTP。
   'GET /v1/settings/link': { desktop: { tier: 'admin', tokens: ['operator'] } },
-  'POST /v1/memory/portrait/generate': { module: 'memory', desktop: { tier: 'trusted' } },
-  'GET /v1/memory/portrait': { module: 'memory', desktop: { tier: 'trusted' } },
   // 桌面读故障记录以显示"上次故障"横幅。trusted:桌面/CLI 的唯一凭据是
   // 0600 文件 token;内容只有时间戳与分类,不含聊天数据。
   'GET /v1/health/incidents': { desktop: { tier: 'trusted' } },

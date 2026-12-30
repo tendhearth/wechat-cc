@@ -291,17 +291,7 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     expect(env.uploadedChunks).toHaveLength(1)
     expect(env.homeSay).toHaveBeenCalledWith(OWNER, '帮我看看这张图', expect.any(String), [expect.any(String)])
 
-    // 3. memory read bridges curated memory; memory write refused home_only
-    const memFiles = await apiFetch(env.port, env.opToken, 'GET', '/v1/memory/files')
-    expect(memFiles.status).toBe(200)
-    expect(await memFiles.json()).toMatchObject([{ userId: 'home', files: [{ path: 'curated.md' }] }])
-    const memFile = await apiFetch(env.port, env.opToken, 'GET', '/v1/memory/file?path=curated.md')
-    expect(memFile.status).toBe(200)
-    expect((await memFile.json() as { content: string }).content).toContain('少客套')
-    const memWrite = await apiFetch(env.port, env.opToken, 'POST', '/v1/memory/file/write', { path: 'curated.md', content: 'x' })
-    expect(memWrite.status).toBe(403)
-    expect(await memWrite.json()).toEqual({ error: 'home_only' })
-    // 新记忆页(2026-12-25):这台当手时读的、改的都是家里那份
+    // 3. 新记忆页(2026-12-25):这台当手时读的、改的都是家里那份
     const curated = await apiFetch(env.port, env.opToken, 'GET', '/v1/memory/curated')
     expect(curated.status).toBe(200)
     expect(await curated.json()).toMatchObject({ ok: true, sections: [{ items: [{ text: '少客套' }] }] })
