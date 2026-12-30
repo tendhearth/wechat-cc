@@ -213,6 +213,11 @@ const boot = (more: Pick<RealShapedOpts, 'terminalTranscriptRoots' | 'stateDir' 
   claudeScript, codexScript,
   // 只替身模型边界:让手动睡眠走正常成功路径,不发真实模型请求。
   moderatorScript: { onEval: async (prompt) => {
+    // 主动开口的挑选:替身照真模型的样子回一条(没答上来会安静,不会替它挑)。
+    if (prompt.startsWith('Choose at most one CC initiative.')) {
+      const { candidates } = JSON.parse(prompt.slice(prompt.indexOf('\n') + 1)) as { candidates: { id: string; source: string }[] }
+      return JSON.stringify({ id: (candidates.find(c => c.source === 'sticker') ?? candidates[0])!.id, why: 'sandbox' })
+    }
     if (prompt.startsWith('主人对 CC 说了一句话。判断') && prompt.includes('快判沙盒配色')) {
       topicJudgeAttempts++
       await new Promise<void>(r => { releaseTopicJudge = r })
