@@ -197,6 +197,10 @@ export function TerminalDetail({ sessionId, projectPath }: { sessionId: string; 
           <View style={{ paddingHorizontal: space.xl, paddingTop: space.m, paddingBottom: space.m, gap: space.s }}>
             {row.live ? <Txt testID="terminal-say-live" role="meta" tone="inkSoft">{t(lang, 'terminal.liveWindow')}</Txt> : null}
             {!canSayTo(row.status, row.live) ? <Txt testID="terminal-say-busy" role="meta" tone="inkSoft">{t(lang, row.status === 'waiting' ? 'terminal.sayWaiting' : 'terminal.sayBusy')}</Txt> : null}
+            {/* 往下翻着看过程时,上面那张等批准的卡片看不见:这里带回去 */}
+            {pending ? <Pressable testID="terminal-to-pending" accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }} onPress={() => scrollRef.current?.scrollTo({ y: 0, animated: true })}>
+              <Txt role="small" style={{ textDecorationLine: 'underline' }}>{t(lang, 'terminal.toPending')}</Txt>
+            </Pressable> : null}
             {direct?<DirectComposer variant="chat" maxLength={SAY_MAX} testID="terminal-say" view={direct} text={text} onChangeText={setText} onSend={()=>void send()} disabled={!sayOpen||!text.trim()} busy={sending}/>:null}
           </View>
         ) : null}
