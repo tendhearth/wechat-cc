@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Pressable, TextInput, View } from 'react-native'
+import { Pressable, View } from 'react-native'
 import type { AssignmentBaseT, AssignmentRowT } from '@wechat-cc/protocol/desktop-api'
 import { t } from '../i18n'
 import { useLang } from '../i18n/useLang'
@@ -7,6 +7,7 @@ import { assignmentWords, baseWords, choices, pickedId, whoLine, whyLines } from
 import { Icon } from './Icon'
 import type { Surface } from './MemoryFacts'
 import { componentAppearance, space } from './tokens'
+import { TextField } from './TextField'
 import { Txt } from './Txt'
 import { useTheme } from './useTheme'
 
@@ -169,9 +170,8 @@ export function Assignments({ source, surface = 'phone', seq = 0, here = false, 
                     {list === null ? <Txt role="caption" tone="inkSoft">{t(lang, 'progress.loading')}</Txt> : <>
                       {s.canClear ? option(`assignment-service-${s.id}-default`, words.own, null, s.own === null, () => void pick('model', s.id)) : null}
                       {[...extra, ...list].map((m: { id: string; displayName?: string }) => option(`assignment-service-${s.id}-${m.id}`, m.displayName || m.id, null, s.own === m.id, () => void pick('model', s.id, m.id)))}
-                      {list.length ? null : <TextInput testID={`assignment-service-${s.id}-typed`} accessibilityLabel={words.typed} placeholder={words.typed} placeholderTextColor={c.inkSoft} value={typed} onChangeText={setTyped}
-                        autoCapitalize="none" autoCorrect={false} spellCheck={false} maxLength={120} editable={!busy} onSubmitEditing={() => { const id = typed.trim(); if (id) void pick('model', s.id, id) }}
-                        style={{ minHeight, color: c.ink, borderBottomWidth: 1, borderBottomColor: c.hair }} />}
+                      {list.length ? null : <TextField variant="search" testID={`assignment-service-${s.id}-typed`} accessibilityLabel={words.typed} placeholder={words.typed} value={typed} onChangeText={setTyped}
+                        autoCapitalize="none" autoCorrect={false} spellCheck={false} maxLength={120} editable={!busy} onSubmitEditing={() => { const id = typed.trim(); if (id) void pick('model', s.id, id) }} />}
                     </>}
                     {trouble}
                   </View>
