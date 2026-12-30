@@ -311,6 +311,18 @@ test('ordinary single-executor detail has no added executor or notebook sections
  await expect(page.locator('#wb-ledger-notes')).toHaveCount(0)
  await expect(page.locator('.wb-content')).not.toContainText('执行者')
  await expect(page.locator('.wb-message')).toHaveCount(18)
+ // 消息和「和 CC 的对话」同一条规矩:不每条写名字;时间和复制指着或键盘走到才显,在两条之间,不挤动正文
+ const last=page.locator('.wb-message').last(),foot=last.locator('.wb-message-foot'),copy=foot.getByRole('button')
+ await expect(last).toHaveAccessibleName('Codex');await expect(last.locator('header')).toHaveCount(0)
+ await expect(foot).toHaveCSS('opacity','0')
+ const height=await last.evaluate(el=>el.getBoundingClientRect().height)
+ await last.locator('p').first().hover();await expect(foot).toHaveCSS('opacity','1')
+ expect(await last.evaluate(el=>el.getBoundingClientRect().height)).toBe(height)
+ await page.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async(t:string)=>{(window as any).copied=t}}})})
+ await copy.click();await expect(copy).toHaveText('已复制')
+ expect(await page.evaluate(()=>(window as any).copied)).toContain('第 17 段访谈的整理记录')
+ await page.mouse.move(0,0);await expect(foot).toHaveCSS('opacity','0')
+ if(process.env.WECHAT_CC_DESIGN_SHOTS){await last.locator('p').first().hover();await expect(foot).toHaveCSS('opacity','1');await page.screenshot({path:join(process.env.WECHAT_CC_DESIGN_SHOTS,'desktop-task-message-hover.png')});await page.mouse.move(0,0)}
  await page.screenshot({path:testInfo.outputPath('ordinary-task.png')})
  if(process.env.WECHAT_CC_DESIGN_SHOTS){await mkdir(process.env.WECHAT_CC_DESIGN_SHOTS,{recursive:true});await page.screenshot({path:join(process.env.WECHAT_CC_DESIGN_SHOTS,`desktop-ordinary-task-${process.env.CC_UI_CAPTURE_PHASE??'after'}.png`)})}
  await page.evaluate(()=>(window as any).qa.stop())

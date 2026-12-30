@@ -35,7 +35,7 @@ export function updateReplyAvatarNames(root, names) {
     const provider = avatar.getAttribute('data-reply-provider') ?? ''
     const name = replyAgentName(names,provider)
     avatar.setAttribute('aria-label', name); avatar.setAttribute('title', name)
-    avatar.closest('.converse-msg')?.setAttribute('aria-label', name)
+    avatar.closest('.converse-msg, .wb-message')?.setAttribute('aria-label', name)
   }
 }
 /** Display names are optional; never infer historical identity from the selected model.
