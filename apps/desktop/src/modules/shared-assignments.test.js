@@ -60,6 +60,11 @@ describe('设置里的「谁来做」', () => {
     expect(s.mountAssignments.mock.calls[0][2]).toMatchObject({ focus: 'chat' })
     await s.shared.open('default')
     expect(s.page.refresh).toHaveBeenLastCalledWith('default')
+    // 还没加载完就又来一次(打开设置 + 指定那一行):指定的那行不能丢
+    const racing = setup()
+    await Promise.all([racing.shared.open(), racing.shared.open('chat')])
+    expect(racing.mountAssignments).toHaveBeenCalledTimes(1)
+    expect(racing.mountAssignments.mock.calls[0][2]).toMatchObject({ focus: 'chat' })
     const hidden = setup()
     hidden.host.hidden = true
     hidden.fold.open = true; hidden.fold.dispatchEvent(new Event('toggle')); await flush()

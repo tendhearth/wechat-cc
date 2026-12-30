@@ -30,8 +30,8 @@ export type AssignmentsFocus = AssignmentRowT['id'] | 'default' | 'models'
 export function Assignments({ source, surface = 'phone', seq = 0, here = false, focus }: { source: AssignmentsSource; surface?: Surface; seq?: number
   /** 当手的电脑看它自己:只有「没点名时交给谁」和各家用的模型。 */
   here?: boolean
-  /** 从别处带过来:先展开这一行。 */
-  focus?: AssignmentsFocus | undefined }) {
+  /** 从别处带过来:先展开这一行。每带一次是一个新对象,所以只展开一次,之后重读不会再把它掀开。 */
+  focus?: { row: AssignmentsFocus } | undefined }) {
   const { c } = useTheme()
   const lang = useLang(), zh = lang === 'zh-Hans'
   const [view, setView] = useState<AssignmentsView | null>(null)
@@ -52,7 +52,7 @@ export function Assignments({ source, surface = 'phone', seq = 0, here = false, 
     catch (e) { if (mine === turn.current) setFailed(source.codeOf(e)) }
   }, [source])
   useEffect(() => { void load() }, [load, seq])
-  useEffect(() => { if (focus) setOpen(focus) }, [focus, seq])
+  useEffect(() => { if (focus) setOpen(focus.row) }, [focus])
 
   const rows = here && view ? [] : view?.rows, base = view?.base
   const answering = rows?.find(r => r.id === 'chat')?.now?.id

@@ -36,11 +36,15 @@ export function createSharedAssignments({ fold, call, changed, here = false, loa
   let mounted = null
   /** @type {Promise<void> | null} */
   let mounting = null
+  // 打开设置和「展开哪一行」是前后脚两次 open:还在加载时后来的那次也要算数
+  /** @type {Focus | undefined} */
+  let wanted
   /** @param {Focus} [focus] */
   async function open(focus) {
+    if (focus) wanted = focus
     if (mounted) { mounted.refresh(focus); return }
     mounting ??= load()
-      .then(ui => { host.replaceChildren(); mounted = ui.mountAssignments(host, assignmentsSource({ call, here, ...(changed ? { changed } : {}) }), { here, ...(focus ? { focus } : {}) }) })
+      .then(ui => { host.replaceChildren(); mounted = ui.mountAssignments(host, assignmentsSource({ call, here, ...(changed ? { changed } : {}) }), { here, ...(wanted ? { focus: wanted } : {}) }) })
       .finally(() => { mounting = null })
     try { await mounting } catch (error) {
       console.error('shared assignments failed', error)
