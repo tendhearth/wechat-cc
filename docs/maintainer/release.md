@@ -22,6 +22,27 @@
 
 2026-09-27 主人定:批准可以由主人机器上的助手(Claude Code / Codex)用主人自己的 gh 凭据经 API 通过(`POST /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments`,`environment_ids` 取 `release-signing` 的 id,`state: approved`),Publish 也可由助手 `gh release edit <tag> --draft=false`。安全属性没变 —— 仍然要主人的凭据,别人往分支推的 workflow 拿不到 —— 只是主人不必亲手点。前提:助手在做之前把「要发什么、产物齐不齐」报给主人一次。
 
+## 签名证书(要主人每年换一次)
+
+现在这张 `Developer ID Application`(Nate Gu & Co LLC)**2027-02-01 22:12 GMT 到期**:签发它的苹果旧机构那一刻整个停用。之后没有新证书就签不了新的 Mac 版本:公开发版、`self ship-to`、`own-app.sh` 都停。已经装着的不受影响,前提是签名时带了安全时间戳(2026-12-30 查过,家里那台和 MacBook 上的整包和主程序都带)。我们不发 `.pkg`,苹果说的「旧安装包装不上」和我们无关。TestFlight 用的不是这张证书。
+
+以后每年都要换:新机构 G2 发的证书只有一年。`own-app.sh build` 在到期前 45 天开始提醒。
+
+只有开发者账号的 Account Holder 能做:
+
+1. 在签名的那台 Mac 上开「钥匙串访问」→ 证书助理 → 从证书颁发机构请求证书 → 存到磁盘(私钥留在这台的登录钥匙串里)。
+2. [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/certificates/list) → ＋ → Software 下的 **Developer ID Application**。问签发机构时选 **G2 Sub-CA (Xcode 11.4.1 or later)**,选别的可能又拿到一张 2027-02-01 到期的。
+3. 上传刚才的请求,下载证书,双击装进登录钥匙串。
+
+其余助手能接着做:
+
+4. 核对新证书:`security find-certificate -a -c "Developer ID Application" -p` 拆开看,新的那张签发者带 `OU=G2`、到期约在一年后,而且在 `security find-identity -v -p codesigning` 里(说明私钥也在)。
+5. 本机脚本挑的是列出来的第一张有效证书,新旧同名并存时可能还在用旧的。两张都有效时先照常用;要提前切过去,就用新的那张的 SHA-1 签一份,跟装着的比 `codesign -d -r-`:一字不差才装(比的是「标识 + 团队」,换机构不该变,不变系统权限就不掉)。
+6. CI 用的是 GitHub `release-signing` 环境里的 `APPLE_CERTIFICATE`(`.p12` 的 base64)和 `APPLE_CERTIFICATE_PASSWORD`:从钥匙串导出新的那张,要主人在场(会弹钥匙串密码),再用 `gh secret set --env release-signing` 更新。名字没变,`APPLE_SIGNING_IDENTITY` 不用动。GitHub 的 macOS 机器上已经装了 G2 的中间证书。
+7. 旧证书不用吊销,让它自己到期。
+
+出处:苹果 [换证书](https://developer.apple.com/help/account/certificates/replace-developer-id-certificates)、[旧机构到期通知](https://developer.apple.com/news?id=w4atic4c)(2026-12-30 读的)。
+
 ## 已知坑
 
 - `wechat-cc update` **不读** `v*` tag,它比的是 `origin/<branch>`(`src/cli/update.ts`);`v*` tag 唯一的作用是被镜像成 `desktop-v*`。

@@ -9,6 +9,13 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="Tendhearth CC.app"; INSTALLED="/Applications/${APP_NAME}"
 TEAM="9Y6JAPDP7A"
 die() { echo "✗ $*" >&2; exit 1; }
+# 证书快到期就提醒,不拦;换法见 docs/maintainer/release.md「签名证书」
+warn_expiry() { # <证书 SHA-1>
+  local pem; pem="$(security find-certificate -a -c "Developer ID Application" -Z -p | awk -v h="$1" '/^SHA-1 hash:/ { on = ($3 == h) } on && /BEGIN CERT/ { p = 1 } p { print } /END CERT/ { p = 0 }')"
+  if [ -z "${pem}" ]; then echo "⚠️ 没读出签名证书的到期日" >&2; return 0; fi
+  openssl x509 -noout -checkend $((45 * 86400)) <<<"${pem}" > /dev/null \
+    || echo "⚠️ 签名证书快到期了:$(openssl x509 -noout -enddate <<<"${pem}" | cut -d= -f2)。请主人换一张,步骤在 docs/maintainer/release.md「签名证书」" >&2
+}
 requirement() { codesign -d -r- "$1" 2>&1 | sed -n 's/^designated => //p'; }
 
 # 测试机上跑的那一段。不走 lab 那套(快照、清单、整机锁):编译不碰屏幕,也不怕别人同时在跑,
@@ -38,6 +45,7 @@ build() {
   # 证书用 SHA-1 点名:续期那阵子新旧两张同名,按名字签会报 ambiguous
   cert="$(security find-identity -v -p codesigning | awk -v t="(${TEAM})" '/Developer ID Application/ && index($0, t) { print $2; exit }')"
   [ -n "${cert}" ] || die "这台没有 Developer ID 证书"
+  warn_expiry "${cert}"
   out="$(mktemp -d "${TMPDIR:-/tmp}/own-app-${short}.XXXXXX")"
   local w="ci/cc-ui-lab/own-app"
   echo "在 ${host} 上编 ${short} …"
