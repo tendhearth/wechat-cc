@@ -25,7 +25,7 @@ export interface CliPermissionRequest {
   display?: PermissionDisplay | undefined
   execution_cwd?: string | undefined
   truncated?: boolean | undefined
-  /** 命令原文(截 2000)与涉及的文件 —— 放行规则只认这两样,不从 summary 猜(2026-10-19)。 */
+  /** 命令原文(超过 2000 字不带)与涉及的文件 —— 放行规则只认这两样,不从 summary 猜(2026-10-19)。 */
   command?: string
   paths?: string[]
   /** hook 那头探到的本机空闲秒数(在场判断的主信号)。 */

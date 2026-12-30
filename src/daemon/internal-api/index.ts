@@ -355,7 +355,9 @@ export function createInternalApi(deps: InternalApiDeps, options: InternalApiOpt
       const parsed = reqSchema.safeParse(input)
       if (!parsed.success) {
         if (isNotebook) return { status: 400, body: { error: 'notebook_invalid' } }
-        deps.log?.('INTERNAL_API', `400 ${routeKey} schema mismatch`, {
+        // 只写哪个字段、哪种不合格,不写值:日志里那行看得出原因,又不带内容。
+        const which = parsed.error.issues.slice(0, 5).map(i => `${i.path.map(k => /^\w{1,40}$/.test(String(k)) ? String(k) : '…').join('.') || '(body)'} ${i.code}`).join(', ')
+        deps.log?.('INTERNAL_API', `400 ${routeKey} schema mismatch: ${which}`, {
           path: routeKey,
           issues: parsed.error.issues,
         })
