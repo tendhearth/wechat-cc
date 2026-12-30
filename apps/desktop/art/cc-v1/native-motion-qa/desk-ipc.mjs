@@ -52,7 +52,7 @@ function islandFocus(body) {
 const doctor = {
   ready: true, runtime: 'source', wslDetected: false, stateDir: '/qa/synthetic',
   checks: {
-    bun: { ok: true }, git: { ok: true }, provider: { ok: true, provider: 'agy' },
+    bun: { ok: true }, git: { ok: true }, claude: { ok: false }, codex: { ok: true }, provider: { ok: true, provider: 'agy' },
     accounts: { ok: true, count: 1, items: [{ id, botId: id, userId: id }] },
     access: { ok: true, dmPolicy: 'allowlist', allowFromCount: 1 },
     daemon: { alive: true, pid: 12345 }, service: { installed: true, kind: 'launchagent' },
@@ -60,16 +60,24 @@ const doctor = {
   userNames: { [id]: 'QA owner' }, nextActions: [], expiredBots: [],
 }
 
+const catalog = [
+  { id: initialModel, displayName: 'Gemini 4 Carbon (Medium)', reasoningEfforts: [] },
+  { id: allowedModel, displayName: 'Gemini 4 Hydrogen (Medium)', reasoningEfforts: [] },
+]
+// 设置里的「谁来做」:一件活、一家 AI,够走一遍「展开、换模型、看到换好了」。
+function assignments() {
+  const agy = { id: 'agy', name: 'Gemini', model }
+  return { ok: true,
+    rows: [{ id: 'chat', auto: false, now: agy, ownModel: model, why: 'chosen', automatic: agy, options: [agy] }],
+    base: { now: agy, options: [agy], models: [{ ...agy, own: null, canClear: false }] } }
+}
+
 function read(url) {
   switch (url.pathname) {
-    case '/v1/model':
-      return {
-        provider: 'agy', model, canClear: false, providers: ['agy'],
-        catalog: { models: [
-          { id: initialModel, displayName: 'Gemini 4 Carbon (Medium)' },
-          { id: allowedModel, displayName: 'Gemini 4 Hydrogen (Medium)' },
-        ] },
-      }
+    case '/v1/assignments':
+      return assignments()
+    case '/v1/workbench/models':
+      return { catalog: { source: 'native', models: catalog } }
     case '/v1/workbench/entry-options':
       if (++entryReads === 1) throw Error('Synthetic entry options outage')
       return {
@@ -138,12 +146,12 @@ export async function invoke(command, args = {}) {
   const url = new URL(args.path, 'http://127.0.0.1')
   if (url.origin !== 'http://127.0.0.1') throw Error('Unexpected desktop QA route origin')
   if (args.method === 'GET') return read(url)
-  if (args.method === 'POST' && url.pathname === '/v1/model' && url.searchParams.get('settings') === '1') {
+  if (args.method === 'POST' && url.pathname === '/v1/assignments' && url.search === '') {
     const choice = JSON.parse(args.body)
-    if (choice.provider === 'agy' && choice.model === allowedModel && (choice.scope === undefined || choice.scope === 'provider')) {
+    if (choice.job === 'chat' && choice.provider === 'agy' && choice.model === allowedModel) {
       model = choice.model
-      modelChanges.push({ provider: choice.provider, model })
-      return { ok: true, provider: 'agy', model }
+      modelChanges.push({ job: choice.job, provider: choice.provider, model })
+      return assignments()
     }
   }
   if (args.method === 'POST' && url.pathname === '/v1/cli/focus' && url.search === '') return islandFocus(args.body)

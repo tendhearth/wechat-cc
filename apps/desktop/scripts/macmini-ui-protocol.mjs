@@ -1,15 +1,15 @@
 // Pure boundaries for the dedicated, offline Mac mini UI executor.
 import path, { posix } from 'node:path'
 
-const QA_APPS = new Set(['com.tendhearth.cc-motion-qa-20261029', 'com.tendhearth.cc-native-control-20261030'])
-const COMMANDS = new Set(['status', 'doctor', 'native-smoke', 'browser', 'unit', 'full', 'full-platform', 'capture', 'embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build', 'affected', 'app-status', 'app-prepare', 'app-build', 'app-maestro'])
+const QA_APP = 'com.tendhearth.cc-motion-qa-20261029'
+const COMMANDS = new Set(['status', 'browser', 'unit', 'full', 'full-platform', 'embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build', 'affected', 'app-status', 'app-prepare', 'app-build', 'app-maestro'])
 const LONG_COMMANDS = new Set(['browser', 'unit', 'app-prepare', 'app-build', 'app-maestro'])
 export const isLongJob = command => LONG_COMMANDS.has(command) || /^embedded.*-build$/.test(command)
 export const validJobId = id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id)
 export const LANES = Object.freeze([...COMMANDS])
-// 会在屏幕上开出真实窗口的道(QA 的 Tauri 窗口、Appium 控制的原生窗口),以及只为它们存在的构建和自检。
+// 会在屏幕上开出真实窗口的道(QA 的 Tauri 窗口),以及只为它们存在的构建。
 // 新加的道默认算「不开窗口」会被 macmini-ui-protocol.test.mjs 的分类测试拦下:先在这里归好类。
-const WINDOW_COMMANDS = new Set(['doctor', 'native-smoke', 'capture', 'embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build'])
+const WINDOW_COMMANDS = new Set(['embedded', 'embedded-build', 'embedded-desk', 'embedded-desk-build'])
 export const opensWindow = command => WINDOW_COMMANDS.has(command)
 export const usesDeskSnapshot = command => command === 'embedded-desk' || command === 'embedded-desk-build'
 export const usesBrowserSourceSnapshot = command => command === 'browser' || usesDeskSnapshot(command)
@@ -57,21 +57,13 @@ export function miniConfiguration({ computerName, homeDir, platformName }) {
 
 export function assertMiniIdentity(identity) { miniConfiguration(identity) }
 
-export function assertLoopbackEndpoint(value) {
-  return loopbackEndpoint(value, 4723)
-}
-
-function loopbackEndpoint(value, port) {
+export function assertEmbeddedEndpoint(value) {
   let url
   try { url = new URL(value) } catch { throw Error('UI API must use the dedicated loopback endpoint') }
-  if (url.origin !== `http://127.0.0.1:${port}` || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+  if (url.origin !== 'http://127.0.0.1:4199' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
     throw Error('UI API must use the dedicated loopback endpoint')
   }
   return url.origin
-}
-
-export function assertEmbeddedEndpoint(value) {
-  return loopbackEndpoint(value, 4199)
 }
 
 function labPath(value) {
@@ -82,19 +74,13 @@ function labPath(value) {
   return mini.labHome
 }
 
-export function createOfflineSession({ bundleId, appPath, stateRoot }) {
-  if (!QA_APPS.has(bundleId)) throw Error('Only isolated QA applications may be controlled')
+/** QA 窗口包只认空的、在 lab 里的状态目录。 */
+export function offlineEnvironment({ bundleId, appPath, stateRoot }) {
+  if (bundleId !== QA_APP) throw Error('Only isolated QA applications may be controlled')
   if (labPath(appPath) !== labPath(stateRoot)) throw Error('QA app and state must use the same Mini lab')
   if (!appPath.endsWith('.app')) throw Error('QA application path must name an app bundle')
-  return { capabilities: { alwaysMatch: {
-    platformName: 'mac', 'appium:automationName': 'mac2', 'appium:bundleId': bundleId, 'appium:appPath': appPath,
-    'appium:environment': {
-      WECHAT_STATE_DIR: posix.join(stateRoot, 'daemon'),
-      WECHAT_CC_WORKBENCH_STATE_DIR: posix.join(stateRoot, 'workbench'), WECHAT_CC_NO_BUNDLE_MIGRATE: '1',
-    },
-    'appium:systemHost': '127.0.0.1', 'appium:systemPort': 10100, 'appium:noReset': false,
-    'appium:showServerLogs': true, 'appium:serverStartupTimeout': 120000, 'appium:newCommandTimeout': 180,
-  } } }
+  return { WECHAT_STATE_DIR: posix.join(stateRoot, 'daemon'),
+    WECHAT_CC_WORKBENCH_STATE_DIR: posix.join(stateRoot, 'workbench'), WECHAT_CC_NO_BUNDLE_MIGRATE: '1' }
 }
 
 export const browserHarness = [
@@ -129,10 +115,6 @@ export function sshInvocation(command, target = defaultTarget(command), sshConfi
   if (sshConfig !== undefined && (typeof sshConfig !== 'string' || !posix.isAbsolute(sshConfig) || sshConfig.includes('\0'))) throw Error('SSH config must be an absolute local path')
   if (usesDeskSnapshot(command) && gateEnv.CC_UI_EXPECTED_SOURCE === undefined) throw Error('Desktop WebKit acceptance requires CC_UI_EXPECTED_SOURCE')
   const settings = bootstrapMode === 'job' ? ['CC_UI_JOB_TRANSPORT=1'] : []
-  if (gateEnv.CC_UI_BROWSER_SUITE !== undefined) {
-    if (gateEnv.CC_UI_BROWSER_SUITE !== 'mini-ui-acceptance') throw Error('Invalid browser suite')
-    settings.push('CC_UI_BROWSER_SUITE=mini-ui-acceptance')
-  }
   if (gateEnv.CC_UI_EXPECTED_SOURCE !== undefined) {
     assertExpectedSource(gateEnv.CC_UI_EXPECTED_SOURCE, gateEnv.CC_UI_EXPECTED_SOURCE)
     settings.push(`CC_UI_EXPECTED_SOURCE=${gateEnv.CC_UI_EXPECTED_SOURCE}`)

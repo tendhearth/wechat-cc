@@ -7,9 +7,9 @@ import { jobLifecycle, waitForStep } from './macmini-job-lifecycle.mjs'
 import { acquireMachineLock, machineGateOptions } from './macmini-machine-lock.mjs'
 import { labHealth } from './macmini-lab-health.mjs'
 import { createServer } from 'node:net'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { isInsideLab, miniConfiguration, assertLaneAllowed, assertLoopbackEndpoint, createOfflineSession, validateRequest, assertExpectedSource, usesDeskSnapshot, usesBrowserSourceSnapshot } from './macmini-ui-protocol.mjs'
+import { isInsideLab, miniConfiguration, assertLaneAllowed, validateRequest, assertExpectedSource, usesDeskSnapshot, usesBrowserSourceSnapshot } from './macmini-ui-protocol.mjs'
 
 const textCommand = (file, args) => execFileSync(file, args, { encoding: 'utf8' }).trim()
 
@@ -60,8 +60,6 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
   // 有人在用的那台机器不开窗口:在读配置、排队、拿锁、建目录之前就拒绝,和 NATIVE_BLOCKED 一样退出 2。
   try { assertLaneAllowed(mini, request.command) } catch (error) { console.error(error.message); return 2 }
   const config = JSON.parse(await readFile(configPath, 'utf8'))
-  // 不开窗口的机器上没有、也不去连 UI 驱动(Appium):它的 active.json 不需要 endpoint 和 runtime。
-  const endpoint = mini.windows ? assertLoopbackEndpoint(config.endpoint) : null
   const realLabHome = await realpath(labHome)
 
   async function insideLab(path) {
@@ -69,8 +67,6 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
     if (!isInsideLab(realLabHome, resolved)) throw Error('Configured path leaves the dedicated UI lab')
     return resolved
   }
-  // Appium identifies the lab by its configured prefix.
-  const legacyLabPath = resolved => join(labHome, relative(realLabHome, resolved))
   const desk = usesDeskSnapshot(request.command)
   const expectedSource = process.env.CC_UI_EXPECTED_SOURCE
   if (desk && (!config.browserRoot || expectedSource === undefined)) {
@@ -81,7 +77,6 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
   const nativeToolsRoot = desk ? await insideLab(config.root) : root
   const browserSnapshot = usesBrowserRoot && config.browserRoot ? JSON.parse(await readFile(join(root, 'snapshot.json'), 'utf8')) : null
   const project = await insideLab(join(root, 'project'))
-  const runtime = mini.windows ? await insideLab(config.runtime) : null
   const environment = {}
   for (const name of ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'SHELL', 'LANG', 'LC_ALL']) {
     if (process.env[name]) environment[name] = process.env[name]
@@ -90,21 +85,11 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
   // 账号下没装也能跑 —— xgz 那台就没装,第一次真跑 30 条 `spawn bun ENOENT`。
   Object.assign(environment, {
     PATH: `${nativeToolsRoot}/toolchain/bin:${dirname(mini.bun)}:${dirname(mini.cargo)}:${mini.homeDir}/.cargo/bin:${mini.homeDir}/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
-    ...(runtime ? { APPIUM_HOME: join(runtime, 'extensions') } : {}), CARGO_HOME: join(nativeToolsRoot, 'cargo-cache'),
+    CARGO_HOME: join(nativeToolsRoot, 'cargo-cache'),
     CARGO_TARGET_DIR: join(root, 'native-target'), CARGO_BUILD_JOBS: '2', CARGO_NET_OFFLINE: 'true',
     WECHAT_CC_NO_BUNDLE_MIGRATE: '1', PLAYWRIGHT_SHIM_PORT: '4198', CI: '1',
     PLAYWRIGHT_BROWSERS_PATH: join(root, 'cache/browser'), RUSTC: mini.rustc,
   })
-
-  async function api(path, body, method = body ? 'POST' : 'GET') {
-    const response = await fetch(endpoint + path, {
-      method, ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(150000), redirect: 'error',
-    })
-    const result = await response.json()
-    if (!response.ok || result.value?.error) throw Error(result.value?.message ?? `UI API returned ${response.status}`)
-    return result.value
-  }
 
   function consoleState() {
     const output = textCommand('/usr/sbin/ioreg', ['-n', 'Root', '-d1'])
@@ -121,18 +106,15 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
   }
 
   if (request.command === 'status') {
-    let controller
-    if (!mini.windows) controller = { ready: false, message: 'headless-only machine: no UI driver is installed or contacted here' }
-    else try { controller = await api('/status') } catch (error) { controller = { ready: false, message: error.message } }
     console.log(JSON.stringify({ identity, root, sourceCommit: browserSnapshot?.commit ?? await baseSourceCommit(root),
-      console: consoleState(), endpoint, controller,
+      console: consoleState(),
       health: await labHealth({ labHome, lockPath: join(mini.homeDir, 'ci/lock') }),
       windows: mini.windows,
       nativeAcceptance: mini.windows
-        ? 'requires an unlocked mini and its system UI Automation authorization; status does not prove either'
+        ? 'embedded lanes drive the QA window from inside; hardware mouse and keyboard input is not covered'
         : 'never on this machine: it is in daily use and runs headless lanes only (window lanes go to homebot)',
       productionAccess: false, localDesktopFallback: false }, null, 2))
-    return controller.ready || !mini.windows ? 0 : 1
+    return 0
   }
 
   const executionRoot = request.command.startsWith('app-')
@@ -219,57 +201,11 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
     const home=join(run,'home');await mkdir(home,{mode:0o700})
     // lab 自己那份公开 Chromium(chrome-headless-shell,没有界面),不用账号自己的 Playwright 缓存。
     const browsers=await insideLab(join(config.browserRuntimeRoot??config.root,'cache/browser'))
-    const acceptance=process.env.CC_UI_BROWSER_SUITE==='mini-ui-acceptance'
-    const selectedSpecs=acceptance?(phase==='before'?['task-detail-minimal.spec.ts','--grep','ordinary single-executor']:['task-detail-minimal.spec.ts','butler-checkup.spec.ts']):presentSpecs
-    const result=await command('browser',mini.bun,['x','--no-install','playwright','test','-c','playwright.config.ts',...selectedSpecs],{
+    const result=await command('browser',mini.bun,['x','--no-install','playwright','test','-c','playwright.config.ts',...presentSpecs],{
       cwd:join(project,'apps/desktop'),extraEnv:{HOME:home,WECHAT_CC_INJECT_CSP:'1',WECHAT_CC_DESIGN_SHOTS:join(run,'design-shots'),CC_UI_CAPTURE_PHASE:phase,
         PLAYWRIGHT_BROWSERS_PATH:browsers},
     })
     return {...result,snapshot:browserSnapshot,browsers}
-  }
-
-  async function native() {
-    const state = consoleState()
-    if (state.locked !== false || state.consoleUser !== mini.homeDir.split('/').at(-1)) {
-      throw Error('NATIVE_BLOCKED: the mini desktop is locked or unavailable. No session or input was sent; SSH cannot replace system authentication.')
-    }
-    const appPath = await insideLab(join(root, 'Native Input Control.app'))
-    const bundleId = textCommand('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', join(appPath, 'Contents/Info.plist')])
-    const legacyRun = legacyLabPath(await insideLab(run))
-    const caps = createOfflineSession({ bundleId, appPath: legacyLabPath(appPath),
-      stateRoot: join(legacyRun, 'state') })
-    for (const folder of ['daemon', 'workbench']) await mkdir(join(run, 'state', folder), { recursive: true, mode: 0o700 })
-    caps.capabilities.alwaysMatch['appium:environment'].CC_UI_CONTROL_LOG = join(legacyRun, 'native-events.jsonl')
-    let session
-    try {
-      const created = await api('/session', caps)
-      session = created.sessionId
-      if (!session) throw Error('UI driver returned no session identifier')
-      const execute = (script, args = {}) => api(`/session/${session}/execute/sync`, { script, args: [args] })
-      const windows = await execute('macos: listWindows')
-      const before = windows.find(window => window.title === 'CC Native Input Control')
-      if (!before?.windowId || !before.rect) throw Error('Owned native control window was not found')
-      const png = await api(`/session/${session}/element/${before.windowId}/screenshot`)
-      await writeFile(join(run, 'control-before.png'), Buffer.from(png, 'base64'))
-      if (request.command !== 'capture') {
-        const { x, y, width, height } = before.rect
-        const startX = x + width * .75, startY = y + height * .5
-        await execute('macos: clickAndDragAndHold', { startX, startY, endX: startX + 90, endY: startY + 60,
-          duration: .8, holdDuration: .2, velocity: 200 })
-        const after = (await execute('macos: listWindows')).find(window => window.windowId === before.windowId)
-        if (!after || Math.abs(after.rect.x - x - 90) > 6 || Math.abs(after.rect.y - y - 60) > 6
-          || after.rect.width !== width || after.rect.height !== height) throw Error('Native control did not follow the input by the expected displacement')
-        const events = (await readFile(join(run, 'native-events.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
-        if (!events.some(event => event.event === 'down') || !events.some(event => event.event === 'dragged') || !events.some(event => event.event === 'up')) {
-          throw Error('Native control did not receive a complete native input sequence')
-        }
-        await writeFile(join(run, 'frames.json'), JSON.stringify({ before, after }, null, 2))
-      }
-      return { nativeControl: request.command === 'capture' ? 'not tested; capture only' : 'passed',
-        productDrag: 'not tested by this control', artifacts: run }
-    } finally {
-      if (session) await api(`/session/${session}`, undefined, 'DELETE')
-    }
   }
 
   try {
@@ -279,7 +215,6 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
         const { runApp } = await import('./macmini-ui-app.mjs')
         result = await runApp({ request, config, insideLab, labHome, run, command, environment, bun: mini.bun, onStop: lifecycle.onStop }); break
       }
-      case 'doctor': result = await command('doctor', '/opt/homebrew/bin/node', [join(runtime, 'node_modules/appium/build/lib/main.js'), 'driver', 'doctor', 'mac2'], { offline: false }); break
       case 'unit': result = await unit(); break
       case 'browser': result = await browser(); break
       case 'embedded': result = await command('embedded-webkit', '/opt/homebrew/bin/node', [executorDir ? join(executorDir, 'macmini-embedded-ui.mjs') : 'apps/desktop/scripts/macmini-embedded-ui.mjs'], {
@@ -316,14 +251,13 @@ async function executeRemote(inputStream, executorDir, lifecycle) {
       case 'embedded-desk': result = await command('embedded-desk', '/opt/homebrew/bin/node', [
         executorDir ? join(executorDir, 'macmini-embedded-ui.mjs') : 'apps/desktop/scripts/macmini-embedded-ui.mjs', '--desk',
       ], { extraEnv: { CC_UI_ARTIFACT_DIR: run, CC_UI_DESK_ROOT: root, CC_UI_DESK_SOURCE: browserSnapshot.commit } }); break
-      case 'native-smoke': case 'capture': result = await native(); break
     }
     await writeFile(join(run, 'result.json'), JSON.stringify({ ok: true, command: request.command, result }, null, 2))
     console.log(JSON.stringify({ ok: true, artifacts: run, result }))
   } catch (error) {
     await writeFile(join(run, 'result.json'), JSON.stringify({ ok: false, command: request.command, error: error.message }, null, 2))
     console.error(error.message)
-    return /^(NATIVE|APP)_BLOCKED:/.test(error.message) ? 2 : 1
+    return /^APP_BLOCKED:/.test(error.message) ? 2 : 1
   }
 }
 

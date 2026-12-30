@@ -10,28 +10,9 @@ windows load the real `createPet` runtime and the committed manifest through
 `tauri://localhost`. Each has two 48 / 96 / 128 / 256 CSS-pixel sprites. A fifth
 window controls the test and receives real image-load and state reports.
 
-## Packaging isolation
-
-The three `cc-native-qa.*` source files live here, outside production `src/`.
-`tauri.qa.json` runs `scripts/prepare-cc-native-qa.mjs`, which stages this page,
-the real pet runtime, assets and font into the ignored `native-qa/dist/` folder.
-Only the QA build uses that frontend. Production still uses `src/`; pet-lab is unchanged.
-Private design boards are explicitly excluded even if locally restored.
-
-## Reproduce
-
-From `apps/desktop`:
-
-```sh
-bun run tauri build --debug --bundles app --no-sign --config art/cc-v1/native-qa/tauri.qa.json
-```
-
-Open `src-tauri/target/debug/bundle/macos/CC Native QA.app` (or the equivalent
-location under your `CARGO_TARGET_DIR`). This run reused the original worktree's
-Rust build cache, while all sources came from the isolated CC worktree. The
-configuration excludes sidecars/resources/updater artifacts and grants only
-QA event and window-focus permissions; it does not contact a daemon or change
-user state. No placeholder builder was run.
+The page, its Tauri config and the staging script were removed on 2026-12-29: the
+`embedded` lane (`docs/maintainer/macmini-ui-lab.md`) checks the pet in a real window now.
+This folder keeps the captures and what they showed.
 
 Use the Window menu → CC Native QA to reach the controls from a sprite window.
 The size buttons focus each native window for inspection. Automatic idle moves
