@@ -624,5 +624,6 @@ it('还没发出去就关了窗口:再打开时文字在输入框里,不自动�
   await settle()
   expect(els['converse-input']!.value).toBe('别忘了这句')
   expect(said()).toEqual([])
-  expect([...stored.values()].join('')).not.toContain('别忘了这句')
+  // 只存一份:从「等着发」挪成「正在写」,下次打开不会出现两遍
+  expect([...stored.values()].filter(Boolean)).toEqual(['别忘了这句'])
 })
