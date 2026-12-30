@@ -108,7 +108,7 @@ describe('mountNowConnections:电脑那几行', () => {
     expect(h.querySelector('.nc-brain button')).toBe(change)
     expect(call).toHaveBeenCalledTimes(1)
     change.click()
-    expect(openModel).toHaveBeenCalledWith('codex', 'default')
+    expect(openModel).toHaveBeenCalledExactlyOnceWith('here')
   })
 
   it('手上默认模型更新时保留焦点，读不到模型时移到体检', async () => {

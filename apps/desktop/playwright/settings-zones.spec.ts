@@ -24,7 +24,7 @@ test('设置是居中面板,四个区,点哪区只显示哪区', async ({ page, 
   await expect(drawer.getByRole('tab')).toHaveText(['和 CC', '连接', '偏好', '账号'])
   await drawer.getByRole('tab', { name: '偏好' }).click()
   await expect(page.locator('#autostart-toggle')).toBeVisible()
-  await expect(page.locator('#settings-brain')).toBeHidden()
+  await expect(page.locator('#settings-assignments')).toBeHidden()
   await expect(drawer).toHaveClass(/is-open/)
 })
 

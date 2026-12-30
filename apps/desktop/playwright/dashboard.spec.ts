@@ -152,8 +152,8 @@ test('页头 has the connections card + 浮到桌面; no aquarium anywhere; sett
   await expect(people.locator('#accounts-current')).toBeAttached()
   await expect(people.locator('#accounts-body')).toBeAttached()
   const brain = drawer.locator('#settings-ai')
-  await expect(brain.locator('#settings-brain')).toBeAttached()
-  await expect(brain.locator('#settings-model')).toBeAttached()
+  await expect(brain.locator('#brain-health')).toBeAttached()
+  await expect(drawer.locator('#settings-assignments #assignments-shared')).toBeAttached()
   const phone = drawer.locator('#settings-zone-conn')
   await expect(phone.locator('#open-phone-settings')).toBeAttached()
   await expect(conn.locator('#dash-restart')).toBeAttached()
@@ -460,64 +460,16 @@ test.describe('single-surface reconnect flow', () => {
   })
 })
 
-// ── Provider-switch dropdown ─────────────────────────────────────────────────
+// ── 连接 AI(换默认的那家在 assignments.spec.ts) ─────────────────────────────────────────────────
 
-test.describe('provider-switch dropdown', () => {
+test.describe('连接 AI', () => {
   test('connecting another AI service keeps its settings form visible',async({page,shimUrl,shim})=>{
     await shim.invoke('demo.seed',{chat_id:'test_chat'})
     await bootIntoDashboard(page,shimUrl)
     await clickRevealed(page, '#settings-open')
     await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
-    await clickRevealed(page, '#settings-brain')
-    await page.locator('#provider-menu [data-action="connect-ai"]').click()
-    await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
+    await page.locator('#settings-ai > summary').click()
     await expect(page.locator('#brain-health')).toBeVisible()
-  })
-  test('click .provider-switch shows menu with 3 options; clicking codex records provider-set + restart chain', async ({ page, shimUrl, shim }) => {
-    // Seed with claude as the active provider (default in shim doctor output)
-    await shim.invoke('demo.seed', { chat_id: 'test_chat' })
-    await bootIntoDashboard(page, shimUrl)
-
-    await shim.invoke('mock.reset-service-invokes')
-
-    // The first doctor report enables the brain picker.
-    await expect(page.locator('#settings-brain')).toBeEnabled({ timeout: 8000 })
-
-    // Click the provider-switch button to open the dropdown
-    await clickRevealed(page, '#settings-brain')
-
-    // Menu should now be visible with 3 option buttons
-    await expect(page.locator('#provider-menu')).toBeVisible({ timeout: 3000 })
-    await expect(page.locator('#provider-menu button[data-provider="claude"]')).toBeAttached()
-    await expect(page.locator('#provider-menu button[data-provider="codex"]')).toBeAttached()
-    await expect(page.locator('#provider-menu button[data-provider="cursor"]')).toBeAttached()
-
-    // claude should be marked active (has .provider-menu-active class)
-    await expect(page.locator('#provider-menu button.provider-menu-active[data-provider="claude"]')).toBeAttached()
-
-    // Click "codex" to trigger the switch
-    await page.locator('#provider-menu button[data-provider="codex"]').click()
-
-    // Assert provider set was recorded
-    await expect.poll(
-      async () => {
-        const r = await shim.invoke('mock.get-provider-invokes') as { result: { invokes: Array<{ provider: string }> } }
-        return r.result.invokes.map(i => i.provider)
-      },
-      { timeout: 5000 },
-    ).toContain('codex')
-
-    // Assert service stop + start were called (restart chain)
-    await expect.poll(
-      async () => {
-        const r = await shim.invoke('mock.get-service-invokes') as { result: { invokes: string[] } }
-        return r.result.invokes
-      },
-      { timeout: 8000 },
-    ).toEqual(expect.arrayContaining(['service stop', 'service start']))
-
-    // Menu should be closed after the switch
-    await expect(page.locator('#provider-menu')).toBeHidden({ timeout: 3000 })
   })
 })
 
@@ -662,113 +614,6 @@ test('CC is lit and shows it is home when presence answers', async ({ page, shim
   // 动画就绪后静态 PNG 让位给 now-pet-stage(cc-now.css),亮着看 stage 的 data-form。
   await expect(page.locator('#topbar-cc .now-pet-stage')).toHaveAttribute('data-form', 'lit')
   await expect(page.locator('#desk-cc-presence')).toHaveText('CC 在家')
-})
-
-test('connection shortcut opens the conversation model; settings list other defaults by service', async ({ page, shimUrl, shim }) => {
-  let model: string | null = 'owner-1'
-  const changes: unknown[] = []
-  let agyModel = 'gemini-4-carbon-medium'
-  const agyQueries: string[] = []
-  const fixture = disconnectedTerminalConnections()
-  await shim.invoke('demo.seed', { chat_id: 'test_chat', connections: {
-    ...fixture, brain: { provider: 'codex', name: 'Codex', model: 'reported-2' },
-  } })
-  await page.route(/\/v1\/model\?/, async route => {
-    if (route.request().method() === 'GET') {
-      const query = new URL(route.request().url()).searchParams
-      const providers = ['claude', 'codex', 'agy']
-      if (query.get('provider') === 'agy') {
-        agyQueries.push(query.get('status') ?? 'catalog')
-        if (!query.has('status') && agyQueries.filter(value => value === 'catalog').length === 1) {
-          return route.fulfill({ status: 503, json: { error: 'unavailable' } })
-        }
-        return route.fulfill({ json: {
-          provider: 'agy', model: agyModel, providers, canClear: false,
-          ...(query.has('status') ? {} : { catalog: { source: 'native', models: [
-            { id: 'gemini-4-hydrogen-medium', displayName: 'Gemini 4 Hydrogen (Medium)', reasoningEfforts: [] },
-          ] } }),
-        } })
-      }
-      if (query.get('scope') !== 'owner') {
-        return route.fulfill({ json: { provider: query.get('provider') ?? 'claude', model: query.get('provider') === 'codex' ? 'codex-1' : 'claude-1', cliLabel: 'Claude Code', providers } })
-      }
-      return route.fulfill({ json: { provider: 'codex', scope: 'conversation', chatId: 'test_chat', model, providerModel: 'codex-1',
-        cliLabel: 'Codex', catalog: { source: 'native', models: [
-          { id: 'native-3', displayName: 'CLI model name', description: 'CLI model description', reasoningEfforts: [] },
-        ] } } })
-    }
-    const change = route.request().postDataJSON()
-    changes.push(change)
-    if (change.scope === 'provider') {
-      agyModel = change.model
-      return route.fulfill({ json: { ok: true, provider: 'agy', model: agyModel, released: 0, forgotten: 0 } })
-    }
-    model = change.model
-    return route.fulfill({ json: { ok: true, provider: 'codex', model, released: 1, forgotten: 1 } })
-  })
-  await bootIntoDashboard(page, shimUrl)
-  await page.locator('#dash-global-rail .cc-home-details > summary').click()
-  const brain = page.locator('#now-connections .nc-brain')
-  await expect(brain).toContainText('Codex · reported-2')
-  await brain.getByRole('button', { name: '换模型' }).click()
-  await expect(page.getByRole('region', { name: 'CC 的连接' })).toBeHidden()
-  await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
-  const menu = page.locator('#owner-model-menu')
-  await expect(menu.getByRole('menuitemradio', { name: 'owner-1' })).toBeFocused()
-  await page.keyboard.press('Escape')
-  await expect(page.locator('#settings-owner-model')).toBeFocused()
-  const global = page.locator('#settings-model')
-  await expect(global).toContainText('claude-1')
-  await global.click()
-  await expect(page.locator('#model-menu').getByRole('menuitemradio', { name: '默认（跟随 Claude Code）' })).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(global).toBeFocused()
-  const trigger = page.locator('#settings-owner-model')
-  await expect(trigger).toContainText('owner-1')
-  const defaults = page.locator('#provider-model-settings')
-  await expect(defaults).not.toHaveAttribute('open', '')
-  const columns = await page.locator('#settings-ai').evaluate(group =>
-    [...group.querySelectorAll(':scope > .model-setting button.provider-switch')].map(button => {
-      const label = group.querySelector(`#${button.getAttribute('aria-labelledby')!.split(' ')[0]}`)!
-      return [label.getBoundingClientRect().left, button.getBoundingClientRect().right]
-    }))
-  expect(columns).toEqual([columns[0], columns[0], columns[0]])
-  await expect(page.locator('#settings-owner-model-description')).toHaveText('这段对话固定用 owner-1')
-  await trigger.click()
-  await expect(menu.getByRole('menuitemradio', { name: /跟随大脑的默认模型/ })).toContainText('当前默认是 codex-1')
-  await expect(menu.getByRole('menuitemradio', { name: 'owner-1' })).toHaveAttribute('aria-checked', 'true')
-  const native = menu.getByRole('menuitemradio', { name: /CLI model name/ })
-  await expect(native.locator('small')).toHaveText('CLI model description')
-  await native.click()
-  await expect(trigger).toContainText('CLI model name')
-  await trigger.click()
-  await expect(native).toHaveAttribute('aria-checked', 'true')
-  await menu.getByRole('menuitemradio', { name: /跟随大脑的默认模型/ }).click()
-  await expect(page.locator('#settings-owner-model-status')).toContainText('已保存')
-  await expect(page.locator('#settings-model')).toContainText('claude-1')
-  expect(agyQueries).toEqual([])
-  await defaults.getByText('各服务的默认模型').click()
-  const agy = defaults.locator('button[aria-controls="provider-model-agy-menu"]')
-  await expect(agy).toContainText('Gemini 4 Carbon · Medium')
-  expect(agyQueries).toEqual(['1'])
-  await agy.click()
-  const retry = defaults.getByRole('button', { name: '重试', exact: true })
-  await expect(retry).toBeVisible()
-  await expect(agy).toContainText('Gemini 4 Carbon · Medium')
-  await expect(agy).toBeEnabled()
-  await retry.focus()
-  await page.keyboard.press('Enter')
-  await expect(defaults.getByRole('menuitemradio', { name: 'Gemini 4 Carbon · Medium' })).toBeFocused()
-  await defaults.getByRole('menuitemradio', { name: 'Gemini 4 Hydrogen · Medium' }).click()
-  await expect(agy).toContainText('Gemini 4 Hydrogen · Medium')
-  expect(agyQueries).toEqual(['1', 'catalog', 'catalog'])
-  await expect(global).toContainText('claude-1')
-  await expect(trigger).toContainText('跟随大脑的默认模型')
-  expect(changes).toEqual([
-    { provider: 'codex', scope: 'conversation', chatId: 'test_chat', model: 'native-3' },
-    { provider: 'codex', scope: 'conversation', chatId: 'test_chat', model: null },
-    { provider: 'agy', scope: 'provider', model: 'gemini-4-hydrogen-medium' },
-  ])
 })
 
 test('the wide connection panel fits short home names, ellipsizes long ones, and keeps keyboard focus on refresh', async ({ page, shimUrl, shim }) => {

@@ -21,6 +21,17 @@ const EN: Record<Job, Words> = {
 
 export const assignmentWords = (job: Job, lang: Lang): Words => (lang === 'zh-Hans' ? ZH : EN)[job]
 
+/** 最下面两行:上面的「自动」先想到谁,和各家平时用哪个模型。 */
+export const baseWords = (lang: Lang, here = false) => lang === 'zh-Hans' ? {
+  defaultTitle: '默认的 AI', defaultHint: `${here ? '家里派到这台、没点名的活交给它' : '上面选「自动」的活先想到它'}。换了以后，CC 空下来会重启一下。`,
+  waiting: (now: string) => `CC 空下来会重启一下，在那之前还是 ${now}`,
+  modelsTitle: '各家用的模型', modelsHint: '没单独挑模型的活都用这里的。', own: '跟随它自己的默认', typed: '列不出模型，写下模型名，按回车保存',
+} : {
+  defaultTitle: 'Default AI', defaultHint: `${here ? 'Work sent here from home goes to this one unless it names another' : 'Jobs set to Automatic try this one first'}. CC restarts once it’s idle to switch.`,
+  waiting: (now: string) => `CC restarts once it’s idle. Until then it’s still ${now}`,
+  modelsTitle: 'Model for each AI', modelsHint: 'Used by every job that doesn’t pick its own model.', own: 'Its own default', typed: 'Can’t list models. Type a model name and press return',
+}
+
 /** 「Codex · gpt-6.3」;没有模型名就只写是谁。 */
 export const whoLine = (w: { name: string; model: string | null }) => w.model ? `${w.name} · ${w.model}` : w.name
 

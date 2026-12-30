@@ -118,7 +118,8 @@ export function workbenchRoutes(deps: WorkbenchRoutesDeps): RouteTable {
       }
       const providerId=query.get('providerId'),path=query.get('path')
       // 桌面聊天框换模型:没有文件夹可给,跟手机问同一份(当手的电脑转到家里时,家里看到的就是手机那一支)。
-      if(query.size===1&&isWorkbenchProviderId(providerId)){
+      // here=1:手上问这台自己的,不转给家里(hand-proxy 看这个参数)。
+      if((query.size===1||(query.size===2&&query.get('here')==='1'))&&isWorkbenchProviderId(providerId)){
         try{return{status:200,body:{catalog:await deps.workbench.entryModels({providerId},entryContext())}}}catch(error){return mappedError(error)}
       }
       if(query.getAll('providerId').length!==1||query.getAll('path').length!==1||!isWorkbenchProviderId(providerId)||!path||path.length>4096||path.includes('\0')||!isAbsolute(path))return invalid()

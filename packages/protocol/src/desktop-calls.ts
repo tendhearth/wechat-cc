@@ -184,8 +184,9 @@ export const DESKTOP_CALLS = {
     keys: call('POST /v1/llm/keys', body()),
   },
   assignments: {
-    get: call('GET /v1/assignments'),
-    set: call('POST /v1/assignments', { body: t<{ job: string; provider: string | null; model?: string | null }>() }),
+    /** here:手上问这台自己的,不转给家里。 */
+    get: call('GET /v1/assignments', { query: t<{ here?: '1' }>() }),
+    set: call('POST /v1/assignments', { query: t<{ here?: '1' }>(), body: t<{ job: string; provider: string | null; model?: string | null }>() }),
   },
   matter: {
     permissionScript:call('GET /v1/matter/permission-script',{query:t<{id:string;requestId:string;path:string;sha256:string;offset:number}>()}),

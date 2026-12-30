@@ -4,10 +4,10 @@
  */
 import { providerCallTarget } from '../../app/provider-registry'
 import { pickJobExecutor } from '../../features/companion'
-import { disabledProviders, loadAgentConfig, modelForProvider } from '../../lib/agent-config'
+import { canFollowCliDefault, disabledProviders, loadAgentConfig, modelForProvider, type AgentConfig } from '../../lib/agent-config'
 import { isKnownProviderId, JOB_PROVIDER_IDS } from '../../lib/provider-ids'
 import type { ProviderId } from '../../domain/conversation'
-import type { AssignmentRow, AssignmentsPort, AssignmentWho } from '../../ports/assignments'
+import type { AssignmentBase, AssignmentRow, AssignmentsPort, AssignmentWho } from '../../ports/assignments'
 import type { OwnerChatModelPort } from '../../ports/owner-chat-model'
 import type { Bootstrap } from '../bootstrap'
 import { writeConfigKey } from '../config-surface'
@@ -25,11 +25,23 @@ export function makeAssignments(d: {
   const { stateDir, chat, boot } = d
   const { registry } = boot
 
+  const name = (id: string) => registry.namesOf(id).settings
+  const modelIn = (cfg: AgentConfig) => (id: string) => modelForProvider(cfg, id)
+    ?? (isKnownProviderId(id) ? boot.currentModelFor?.(id) : undefined) ?? (id === 'codex' ? process.env.CODEX_MODEL : undefined) ?? null
+
+  function base(): AssignmentBase {
+    const cfg = loadAgentConfig(stateDir), model = modelIn(cfg), off = disabledProviders(cfg)
+    const who = (id: string): AssignmentWho => ({ id, name: name(id), model: model(id) })
+    const on = registry.list().filter(id => !off.has(id)), now = boot.defaultProviderId
+    return {
+      now: who(now), ...(cfg.provider !== now && registry.has(cfg.provider) ? { next: who(cfg.provider) } : {}), options: on.map(who),
+      models: on.filter(isKnownProviderId).map(id => ({ ...who(id), own: modelForProvider(cfg, id) ?? null, canClear: canFollowCliDefault(id) })),
+    }
+  }
+
   function view(): AssignmentRow[] {
     const cfg = loadAgentConfig(stateDir), off = disabledProviders(cfg), fallback = boot.defaultProviderId
-    const name = (id: string) => registry.namesOf(id).settings
-    const model = (id: string) => modelForProvider(cfg, id)
-      ?? (isKnownProviderId(id) ? boot.currentModelFor?.(id) : undefined) ?? (id === 'codex' ? process.env.CODEX_MODEL : undefined) ?? null
+    const model = modelIn(cfg)
     const evalModel = (id: string) => providerCallTarget(registry.get(id)?.provider, id, 'cheapEval').model ?? null
     const who = (id: string, of = model): AssignmentWho => ({ id, name: name(id), model: of(id) })
     const maybe = (id: string | null | undefined, of = model) => id ? who(id, of) : null
@@ -81,7 +93,11 @@ export function makeAssignments(d: {
   }
 
   return {
-    view,
+    view, base,
+    async setDefault(provider) {
+      if (!base().options.some(o => o.id === provider)) return 'unknown_provider'
+      return (await writeConfigKey(stateDir, 'provider', provider)).ok ? null : 'write_failed'
+    },
     async set(job, provider, model) {
       if (provider !== null && !view().find(r => r.id === job)!.options.some(o => o.id === provider)) return 'unknown_provider'
       if (job === 'chat') {

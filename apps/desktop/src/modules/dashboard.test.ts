@@ -17,7 +17,7 @@ beforeEach(() => {
 })
 
 // Import AFTER document stub so setPending's getElementById doesn't crash
-const { renderDashboard, renderRestartButton, restartDaemon, runRestartSequence, stopDaemon, __resetDashboardState, toggleProviderMenu, toggleUserProviderMenu, closeProviderMenu, loadLastIncident, checkIncidentsOnPoll, saveBrainKey } = await import('./dashboard.js')
+const { renderDashboard, renderRestartButton, restartDaemon, runRestartSequence, stopDaemon, __resetDashboardState, toggleUserProviderMenu, closeProviderMenu, loadLastIncident, checkIncidentsOnPoll, saveBrainKey } = await import('./dashboard.js')
 
 // Map-backed getElementById so saveBrainKey can read form input values.
 function stubBrainForm(fields: Record<string, string>) {
@@ -109,8 +109,6 @@ function installDashboardDom() {
     accountsBody: fakeEl(),
     accountsCurrent: fakeEl(),
     accountsMeta: fakeEl(),
-    brain: { ...fakeEl(), disabled: true },
-    brainValue: fakeEl(),
     dashHealthBanner: { ...fakeEl(), hidden: true },
     dashHealthHistory: { ...fakeEl(), hidden: true, open: false },
     dashHealthHistoryDetail: fakeEl(),
@@ -127,8 +125,6 @@ function installDashboardDom() {
     'accounts-body': els.accountsBody,
     'accounts-current': els.accountsCurrent,
     'accounts-meta': els.accountsMeta,
-    'settings-brain': els.brain,
-    'settings-brain-value': els.brainValue,
     'dash-health-banner': els.dashHealthBanner,
     'dash-health-history': els.dashHealthHistory,
     'dash-health-history-detail': els.dashHealthHistoryDetail,
@@ -150,12 +146,12 @@ function installDashboardDom() {
 }
 
 // Extends installDashboardDom with the provider-menu element and a fake
-// .provider-switch anchor so toggleProviderMenu can position and populate
+// .provider-switch anchor so toggleUserProviderMenu can position and populate
 // the menu in tests. Returns the extended element bag.
 function installProviderMenuDom() {
   const base = installDashboardDom()
 
-  // Buttons added to the menu on each toggleProviderMenu call.
+  // Buttons added to the menu on each toggleUserProviderMenu call.
   const menuButtons: Array<{ dataset: { provider: string }; disabled: boolean; className: string; _clickHandlers: Array<(ev: any) => void> }> = []
 
   const providerMenu = {
@@ -201,7 +197,7 @@ function installProviderMenuDom() {
     get() { return '' },
   })
 
-  // Track document-level event listeners added by toggleProviderMenu
+  // Track document-level event listeners added by toggleUserProviderMenu
   const docListeners: Array<{ type: string; fn: EventListenerOrEventListenerObject; capture?: boolean }> = []
 
   // Snapshot the base document BEFORE replacing globalThis.document
@@ -212,7 +208,6 @@ function installProviderMenuDom() {
     ...baseDoc,
     getElementById: (id: string) => {
       if (id === 'provider-menu') return providerMenu
-      if (id === 'settings-brain') return providerSwitch
       return baseDoc.getElementById(id)
     },
     querySelector: () => null,
@@ -435,8 +430,6 @@ describe('renderDashboard admin row selection', () => {
     expect(els.accountsCurrent.innerHTML).toContain('顾时瑞')
     expect(els.accountsCurrent.innerHTML).toContain('主人')
     expect(els.accountsCurrent.innerHTML).not.toContain('provider-switch')
-    expect(els.brain.disabled).toBe(false)
-    expect(els.brainValue.textContent).toMatch(/^claude$/i)
     // 旺仔 (non-admin, at items[0]) must be in the sub-users table
     expect(els.accountsBody.innerHTML).toContain('旺仔')
     expect(els.accountsBody.innerHTML).not.toContain('主人')
@@ -1153,7 +1146,7 @@ describe('restartDaemon RECONNECT_DIAGNOSE telemetry', () => {
   })
 })
 
-// ── toggleProviderMenu / closeProviderMenu ────────────────────────────────
+// ── toggleUserProviderMenu / closeProviderMenu ────────────────────────────────
 // Tests use the extended installProviderMenuDom() harness which adds a
 // fake #provider-menu element and .provider-switch anchor stub.
 
@@ -1172,113 +1165,25 @@ function makeProviderReport(provider = 'claude') {
 }
 
 describe('provider menu', () => {
-  it('toggleProviderMenu populates menu with claude, codex, cursor buttons', async () => {
-    const { menuButtons } = installProviderMenuDom()
-    await toggleProviderMenu(
-      { invoke: vi.fn(async () => ({ ok: true })), invokeApi: vi.fn(async () => ({ok:true,registered:['claude','codex','cursor']})), doctorPoller: { current: null } },
-      makeProviderReport('claude'),
-    )
-    const providers = menuButtons.map(b => b.dataset.provider)
-    expect(providers).toContain('claude')
-    expect(providers).toContain('codex')
-    expect(providers).toContain('cursor')
-    expect(providers).toHaveLength(3)
-  })
-
-  it('active provider button has provider-menu-active class', async () => {
-    const { menuButtons } = installProviderMenuDom()
-    await toggleProviderMenu(
-      { invoke: vi.fn(async () => ({ ok: true })), invokeApi: vi.fn(async () => ({ok:true,registered:['claude','codex','cursor']})), doctorPoller: { current: null } },
-      makeProviderReport('codex'),
-    )
-    const activeBtn = menuButtons.find(b => b.className === 'provider-menu-active')
-    expect(activeBtn?.dataset.provider).toBe('codex')
-  })
-
-  it('clicking a different provider invokes CLI and calls runRestartSequence', async () => {
+  it('点现在这家:收起菜单,什么都不改', async () => {
     const { menuButtons, providerMenu } = installProviderMenuDom()
-    const invokeCalls: Array<[string, string[]]> = []
-    const invoke = vi.fn(async (name: string, args?: any) => {
-      invokeCalls.push([name, args?.args ?? []])
-      return { ok: true }
-    })
-    const doctorPoller = {
-      refresh: vi.fn(async () => makeProviderReport('codex')),
-      current: makeProviderReport('claude'),
-      waitForCondition: vi.fn(async (pred: (r: any) => boolean) => makeProviderReport('codex')),
-      lastError: null,
-    }
-    await toggleProviderMenu({ invoke, invokeApi: vi.fn(async () => ({ok:true,registered:["claude","codex","cursor"]})), doctorPoller }, makeProviderReport('claude'))
-    // providerMenu is open — click 'codex' button
-    const codexBtn = menuButtons.find(b => b.dataset.provider === 'codex')
-    expect(codexBtn).toBeDefined()
-    // Fire the click handler (simulated)
-    for (const handler of codexBtn!._clickHandlers) {
-      await handler({ stopPropagation: () => {} })
-    }
-    // provider set should have been called via wechat_cli_text
-    const providerSetCall = invokeCalls.find(([_cmd, a]) => a[0] === 'provider' && a[1] === 'set')
-    expect(providerSetCall).toBeDefined()
-    expect(providerSetCall![1][2]).toBe('codex')
-    // service stop + start should have been called (from runRestartSequence)
-    const serviceStopCall = invokeCalls.find(([_cmd, a]) => a[0] === 'service' && a[1] === 'stop')
-    expect(serviceStopCall).toBeDefined()
-  })
-
-  it('clicking the same provider closes menu without invoking CLI', async () => {
-    const { menuButtons, providerMenu } = installProviderMenuDom()
-    const invoke = vi.fn(async () => ({ ok: true }))
-    await toggleProviderMenu({ invoke, invokeApi: vi.fn(async () => ({ok:true,registered:['claude','codex','cursor']})), doctorPoller: { current: null } }, makeProviderReport('claude'))
-    const claudeBtn = menuButtons.find(b => b.dataset.provider === 'claude')
-    expect(claudeBtn).toBeDefined()
-    for (const handler of claudeBtn!._clickHandlers) {
-      await handler({ stopPropagation: () => {} })
-    }
-    // No provider set call should have been made
-    const providerSetCall = invoke.mock.calls.find(c => {
-      const a = (c as any[])[1] as any
-      return a?.args?.[0] === 'provider' && a?.args?.[1] === 'set'
-    })
-    expect(providerSetCall).toBeUndefined()
-    // Menu should be hidden after same-provider click
+    const row = { dataset: { chatId: 'chat-1', currentProvider: 'codex' } }
+    const anchor = { ...fakeEl(), closest: () => row, getBoundingClientRect: () => ({ bottom: 120, left: 280, top: 100, right: 340, width: 24, height: 24 }), contains: () => false }
+    const invokeApi = vi.fn(async () => ({ ok: true, registered: ['claude', 'codex', 'cursor'] }))
+    await toggleUserProviderMenu({ invoke: vi.fn(), invokeApi, doctorPoller: { current: null } }, anchor, makeProviderReport('claude'))
+    const active = menuButtons.find(b => b.className === 'provider-menu-active')!
+    expect(active.dataset.provider).toBe('codex')
+    expect(providerMenu.hidden).toBe(false)
+    for (const handler of active._clickHandlers) await handler({ stopPropagation: () => {} })
     expect(providerMenu.hidden).toBe(true)
+    expect(invokeApi).toHaveBeenCalledTimes(1)
   })
 
   it('closeProviderMenu hides the menu', async () => {
     const { providerMenu } = installProviderMenuDom()
-    await toggleProviderMenu(
-      { invoke: vi.fn(async () => ({ ok: true })), invokeApi: vi.fn(async () => ({ok:true,registered:['claude','codex','cursor']})), doctorPoller: { current: null } },
-      makeProviderReport('claude'),
-    )
-    expect(providerMenu.hidden).toBe(false)
+    providerMenu.hidden = false
     closeProviderMenu()
     expect(providerMenu.hidden).toBe(true)
-  })
-
-  it('provider set failure shows error toast and does NOT trigger restart', async () => {
-    const els = installProviderMenuDom()
-    const { menuButtons } = els
-    const invoke = vi.fn(async (name: string, args?: any) => {
-      const a = args?.args ?? []
-      // provider set uses wechat_cli_text
-      if (name === 'wechat_cli_text' && a[0] === 'provider' && a[1] === 'set') {
-        throw new Error('provider set failed')
-      }
-      return { ok: true }
-    })
-    await toggleProviderMenu({ invoke, invokeApi: vi.fn(async () => ({ok:true,registered:['claude','codex','cursor']})), doctorPoller: { current: null } }, makeProviderReport('claude'))
-    const codexBtn = menuButtons.find(b => b.dataset.provider === 'codex')
-    for (const handler of codexBtn!._clickHandlers) {
-      await handler({ stopPropagation: () => {} })
-    }
-    // service stop should NOT have been called
-    const serviceStopCall = invoke.mock.calls.find(c => {
-      const a = (c as any[])[1] as any
-      return a?.args?.[0] === 'service' && a?.args?.[1] === 'stop'
-    })
-    expect(serviceStopCall).toBeUndefined()
-    // Error toast should be visible
-    expect(els.dashPending.textContent).toBe('切换 AI 服务失败')
   })
 
   it('toggleUserProviderMenu populates card menu from the registered-provider fallback', async () => {

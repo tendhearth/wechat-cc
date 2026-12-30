@@ -16,7 +16,7 @@
  * through it the owner — when the change actually lands: models hot-reload
  * per spawn (mtime-cached readers), knowledge/social wiring happens at boot.
  */
-import { loadAgentConfig, saveAgentConfig, type AgentConfig } from '../lib/agent-config'
+import { loadAgentConfig, migrateLegacyModel, saveAgentConfig, type AgentConfig } from '../lib/agent-config'
 import { loadCompanionConfig, saveCompanionConfig, type CompanionConfig } from '../lib/companion-config'
 import { NICKNAME_RE } from './nickname'
 
@@ -54,7 +54,7 @@ export const CONFIG_SURFACE: readonly ConfigKeySpec[] = [
   // 默认 provider(没 /cc /api 过的对话、主动关心等主人会话用谁)。改了要
   // 重启才生效(bootstrap 开机捕获);面板 / /set provider 写完会自己触发重启。
   { key: 'provider', store: 'agent', field: 'provider', type: 'enum', values: PROVIDER_IDS, writable: true,
-    effect: 'daemon-restart', description: '默认 provider(单个对话临时切换用 /cc /api /agy;这里改的是全局默认,改完需重启)' },
+    effect: 'daemon-restart', description: '默认 provider(单个对话临时切换用 /cc /api /agy;这里改的是全局默认。CC 空下来会自己重启,之后生效)' },
   { key: 'bot_name', store: 'agent', field: 'bot_name', type: 'string', writable: true,
     effect: 'immediate', description: '我的名字（1-24 字符，中英文/数字/空格/_-）',
     validate: (v) => v.length <= 24 && NICKNAME_RE.test(v) },
@@ -239,7 +239,7 @@ export async function writeConfigKey(
     const previous = (cfg as unknown as Record<string, unknown>)[spec.field as string]
     // null = 清回缺省:删掉字段而不是写 null(zod 里多数字段是 optional 不是
     // nullable,写 null 下次 load 会被丢掉,但 JSON 里留个 null 只会误导人)。
-    const next = { ...cfg } as Record<string, unknown>
+    const next = { ...(spec.key === 'provider' ? migrateLegacyModel(cfg) : cfg) } as Record<string, unknown>
     if (coerced === null) delete next[spec.field as string]
     else next[spec.field as string] = coerced
     saveAgentConfig(stateDir, next as unknown as AgentConfig)

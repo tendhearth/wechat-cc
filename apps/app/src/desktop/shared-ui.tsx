@@ -11,7 +11,7 @@ import { BackendCtx, type BackendContext } from '../state/backend-context'
 import { makeStore } from '../state/store'
 import type { MemoryPortraitViewT } from '@wechat-cc/protocol/desktop-api'
 import type { CliHelperT } from '@wechat-cc/protocol/desktop-api'
-import { Assignments, type AssignmentsSource } from '../ui/Assignments'
+import { Assignments, type AssignmentsFocus, type AssignmentsSource } from '../ui/Assignments'
 import { Helpers, type HelpersOpen } from '../ui/Helpers'
 import { MemoryPage, type OpenTopic } from './MemoryPage'
 import { ThreadBoundary, ThreadPage } from './ThreadPage'
@@ -98,14 +98,14 @@ export function mountHelpers(el: HTMLElement, open: HelpersOpen, lang: Lang = 'z
   return { update: rows => root.render(page(rows)), unmount: () => { root.unmount(); box.remove() } }
 }
 
-/** 设置里的「谁来做」。refresh:又打开这一格时重读。 */
-export function mountAssignments(el: HTMLElement, source: AssignmentsSource, lang: Lang = 'zh-Hans'): { refresh(): void; unmount(): void } {
+/** 设置里的「谁来做」。refresh:又打开这一格时重读,可带上先展开哪一行。here:手上看这台自己。 */
+export function mountAssignments(el: HTMLElement, source: AssignmentsSource, o: { lang?: Lang; here?: boolean; focus?: AssignmentsFocus } = {}): { refresh(focus?: AssignmentsFocus): void; unmount(): void } {
   const { box } = boxIn(el, 'width:100%')
-  let seq = 0
-  const page = () => <LangOverrideCtx.Provider value={lang}><Assignments source={source} surface="desktop" seq={seq} /></LangOverrideCtx.Provider>
+  let seq = 0, focus = o.focus ? { row: o.focus } : undefined
+  const page = () => <LangOverrideCtx.Provider value={o.lang ?? 'zh-Hans'}><Assignments source={source} surface="desktop" seq={seq} here={o.here ?? false} focus={focus} /></LangOverrideCtx.Provider>
   const root = render(page(), box)
   quietDocument()
-  return { refresh: () => { seq++; root.render(page()) }, unmount: () => { root.unmount(); box.remove() } }
+  return { refresh: next => { seq++; if (next) focus = { row: next }; root.render(page()) }, unmount: () => { root.unmount(); box.remove() } }
 }
 
 /**

@@ -26,29 +26,29 @@ it('onboarding uses account and service-key language',()=>{
  try{renderNoBrain({});expect(el.innerHTML).toContain('连接 AI 服务');expect(el.innerHTML).toContain('登录已有账号');expect(el.innerHTML).not.toContain('API Key');expect(el.innerHTML).not.toContain('🔑')}finally{vi.unstubAllGlobals()}
 })
 it('does not invent selectable services when the registry cannot be read',async()=>{
- const {toggleProviderMenu,__resetDashboardState}=await import('./dashboard.js')
+ const {toggleUserProviderMenu,__resetDashboardState}=await import('./dashboard.js')
  __resetDashboardState()
  const menu={innerHTML:'',style:{},hidden:true,querySelectorAll:()=>[]}
- const anchor={getBoundingClientRect:()=>({bottom:10,left:10})}
- vi.stubGlobal('document',{getElementById:(id:string)=>id==='settings-brain'?anchor:menu,addEventListener:()=>{}})
+ const anchor={closest:()=>({dataset:{currentProvider:'claude',chatId:'c'}}),getBoundingClientRect:()=>({bottom:10,left:10})}
+ vi.stubGlobal('document',{getElementById:(id:string)=>id==='provider-menu'?menu:null,addEventListener:()=>{}})
  try{
- await toggleProviderMenu({invokeApi:vi.fn().mockRejectedValue(new Error('offline'))},{checks:{provider:{provider:'claude'}}})
+ await toggleUserProviderMenu({invokeApi:vi.fn().mockRejectedValue(new Error('offline'))},anchor)
  expect(menu.innerHTML).not.toContain('data-provider=')
  expect(menu.innerHTML).toContain('连接其他 AI 服务')
  }finally{__resetDashboardState();vi.unstubAllGlobals()}
 })
 it('menu connection action opens a form that survives health polling',async()=>{
- const {toggleProviderMenu,loadBrainHealth,__resetDashboardState}=await import('./dashboard.js')
+ const {toggleUserProviderMenu,loadBrainHealth,__resetDashboardState}=await import('./dashboard.js')
  __resetDashboardState()
  let add:any
  const panel={innerHTML:'',hidden:true}
  const menu={innerHTML:'',style:{},hidden:true,querySelector:()=>({addEventListener:(_n:string,f:any)=>{add=f}}),querySelectorAll:()=>[]}
- const anchor={getBoundingClientRect:()=>({bottom:10,left:10})}
- const elements: Record<string, unknown>={'settings-brain':anchor,'provider-menu':menu,'brain-health':panel}
+ const anchor={closest:()=>({dataset:{currentProvider:'claude',chatId:'c'}}),getBoundingClientRect:()=>({bottom:10,left:10})}
+ const elements: Record<string, unknown>={'provider-menu':menu,'brain-health':panel}
  vi.stubGlobal('document',{getElementById:(id:string)=>elements[id]??null,addEventListener:()=>{},removeEventListener:()=>{}})
  try{
  const deps={invokeApi:vi.fn(async()=>({ok:true,registered:['claude'],default_provider:'claude',results:[]}))}
- await toggleProviderMenu(deps,{checks:{provider:{provider:'claude'}}})
+ await toggleUserProviderMenu(deps,anchor)
  add()
  expect(panel.innerHTML).toContain('连接 AI 服务')
  expect(menu.hidden).toBe(true)

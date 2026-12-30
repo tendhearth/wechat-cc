@@ -102,7 +102,7 @@ export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRout
     // 工作台的 /v1/workbench/* 由 workbench 模块自己挂(src/features/workbench,路由表标 module: 'workbench')
     ...mattersRoutes(deps),
     ...ownerChatModelRoutes(deps),
-    ...assignmentsRoutes(deps),
+    ...assignmentsRoutes(deps, (q, body, caller) => table['POST /v1/model']!(q, body, caller)),
     ...rosterRoutes(deps),
     ...placesRoutes(deps),
     ...terminalSearchRoutes(deps),

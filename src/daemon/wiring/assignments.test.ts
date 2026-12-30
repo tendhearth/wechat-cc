@@ -115,6 +115,22 @@ describe('谁来做', () => {
     expect(setup({ on: ['claude'], config: { provider: 'claude', disabled_providers: [] }, mode: { kind: 'solo', provider: 'claude' } }).row('opinion')).toMatchObject({ now: null, why: 'none', automatic: null })
   })
 
+  it('默认的那家:换了先写下来,重启之前现在还是原来那家;停用的、没接上的不收', async () => {
+    const { port } = setup({ config: { model: 'gpt-old' } })
+    expect(port.base()).toMatchObject({ now: { id: 'codex', model: 'gpt-old' }, options: [{ id: 'codex' }, { id: 'openai' }, { id: 'agy' }] })
+    expect(port.base()).not.toHaveProperty('next')
+    for (const id of ['claude', 'cursor']) expect(await port.setDefault(id)).toBe('unknown_provider')
+    expect(await port.setDefault('openai')).toBeNull()
+    expect(port.base()).toMatchObject({ now: { id: 'codex' }, next: { id: 'openai', model: 'Qwen3.8' } })
+    // 老配置里没写是哪家的 model 跟着原来那家走,不会算到新的那家头上
+    expect(port.base().models).toEqual([
+      { id: 'codex', name: expect.any(String), model: 'gpt-old', own: 'gpt-old', canClear: true },
+      { id: 'openai', name: expect.any(String), model: 'Qwen3.8', own: 'Qwen3.8', canClear: false },
+      { id: 'agy', name: expect.any(String), model: null, own: null, canClear: false },
+    ])
+    AssignmentsResponse.parse({ ok: true, rows: port.view(), base: port.base() })
+  })
+
   it('几个 AI 一起答时照实说', () => {
     expect(setup({ mode: { kind: 'parallel', participants: ['codex', 'openai'] } as Mode }).row('chat')).toMatchObject({ auto: false, why: 'multi' })
   })

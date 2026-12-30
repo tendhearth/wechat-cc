@@ -250,7 +250,8 @@ export function bootstrapModules(outer: { needs?: readonly string[]; lazy?: read
             return at === null ? null : nowMs - at
           } catch { return null }
         },
-        settingsChanged: () => !isDeepStrictEqual(b.pickDelegatePeers(c.readAgentConfig().delegatePeer), b.delegatePeers),
+        // 和开机时配置里写的比,不和真用上的那家比:写的那家没接上时两者一直不一样,会没完没了地重启
+        settingsChanged: () => c.readAgentConfig().provider !== b.configuredAgent.provider || !isDeepStrictEqual(b.pickDelegatePeers(c.readAgentConfig().delegatePeer), b.delegatePeers),
         log: b.deps.log,
       })
     }),

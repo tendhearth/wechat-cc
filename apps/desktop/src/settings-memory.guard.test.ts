@@ -51,26 +51,12 @@ describe('B3 setting and memory contract', () => {
     expect(css).toContain('rotate(90deg)')
     expect(css).toContain('list-style: none')
   })
-  it('uses the executor dropdown structure for both model menus', () => {
-    const template = document.createElement('template')
-    template.innerHTML = html
-    const menus = [...template.content.querySelectorAll('#settings-drawer .model-setting button[aria-haspopup="menu"]')]
-    expect(menus.map(button => button.id)).toEqual(['settings-model', 'settings-owner-model'])
-    for (const trigger of menus) {
-      expect(trigger.classList.contains('provider-switch')).toBe(true)
-      expect(trigger.getAttribute('aria-expanded')).toBe('false')
-      const menu = template.content.getElementById(trigger.getAttribute('aria-controls')!)
-      expect(menu?.getAttribute('role')).toBe('menu')
-      expect(menu?.classList.contains('executor-choice-menu')).toBe(true)
-      expect(menu?.hasAttribute('hidden')).toBe(true)
-    }
-  })
   it('keeps headings simple and the controls with their settings groups', () => {
     const template = document.createElement('template')
     template.innerHTML = html
     const group = (id: string) => template.content.getElementById(id)!
     expect(group('settings-people').querySelector('#accounts-current + #accounts-subhead + #accounts-body')).not.toBeNull()
-    expect(group('settings-ai').querySelectorAll('.drawer-row .provider-switch')).toHaveLength(3)
+    expect(group('settings-ai').querySelector('#settings-ai-here[hidden] + #brain-health')).not.toBeNull()
     expect(group('settings-zone-conn').querySelector('.drawer-row #open-phone-settings')).not.toBeNull()
     expect(group('settings-connection-checks').querySelector('#dash-connection-options')).not.toBeNull()
   })

@@ -213,10 +213,10 @@ function usageRow(usage) {
 }
 
 /**
- * @param {{host:HTMLElement,call:(method:'GET'|'POST', path:string, body?:Record<string, unknown>)=>Promise<unknown>, now?:()=>number, onSummary?:(needsYou:number, homeConnection:HomeConnection, homeEntry?:HomeEntry)=>void, openUrl?:(url:string)=>void, openPlace?:(capabilityId:string, where:string)=>boolean, openModel?:(provider:string,scope:'default'|'owner')=>void, modelName?:(provider:string, model:string)=>string}} o
+ * @param {{host:HTMLElement,call:(method:'GET'|'POST', path:string, body?:Record<string, unknown>)=>Promise<unknown>, now?:()=>number, onSummary?:(needsYou:number, homeConnection:HomeConnection, homeEntry?:HomeEntry)=>void, openUrl?:(url:string)=>void, openPlace?:(capabilityId:string, where:string)=>boolean, openModel?:(which:'chat'|'here')=>void}} o
  *   openPlace:能把人带到那个地方 ⇒ 带过去并返回 true;认不出 ⇒ false(这一行照旧只写提示)。
  */
-export function mountNowConnections({ host, call, now = () => Date.now(), onSummary, openUrl, openPlace, openModel, modelName }) {
+export function mountNowConnections({ host, call, now = () => Date.now(), onSummary, openUrl, openPlace, openModel }) {
   // 「接上」/「修复」的确认状态放在浮层外面，定时刷新也不会把「确认中」冲掉。
   const hooks = makeHooksAction({ call, rerender: () => render(), onDone: () => { void refresh() } })
   const butlerHost = el('section')
@@ -309,13 +309,13 @@ export function mountNowConnections({ host, call, now = () => Date.now(), onSumm
         ...localProvider, name: owner?.provider === localProvider.provider ? owner.name : executorName(localProvider.provider),
       } : owner
       if (brain) {
-        const model = stale ? '上次所知' : brain.model ? modelName?.(brain.provider, brain.model) ?? brain.model
+        const model = stale ? '上次所知' : brain.model ? brain.model
           : brain.provider === 'claude' ? `${brain.name} 默认模型` : '型号待确认'
         const change = el('button', 'nc-link', '换')
         change.setAttribute('type', 'button')
         change.setAttribute('aria-label', '换模型')
         change.dataset.connectionFocus = 'model'
-        change.addEventListener('click', ev => { ev.stopPropagation(); openModel?.(brain.provider, hand ? 'default' : 'owner') })
+        change.addEventListener('click', ev => { ev.stopPropagation(); openModel?.(hand ? 'here' : 'chat') })
         parts.push(overviewRow('nc-brain', hand ? '这台接活时用' : '大脑', agentAvatarHtml(brain.provider, () => brain.name),
           brain.model || brain.provider !== 'claude' || stale ? `${brain.name} · ${model}` : model, openModel ? change : undefined))
       }

@@ -287,73 +287,16 @@
         <!-- 和手机同一套画面(modules/shared-assignments.js);第一次展开时画进来 -->
         <details id="settings-assignments" class="settings-fold">
         <summary class="b3-disclosure"><span class="b3-disclosure-label"><span class="settings-row"><span class="settings-ic" data-hg-icon="cc-hand" data-hg-size="18" aria-hidden="true"></span><span class="settings-label">谁来做</span></span></span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
-        <div id="assignments-shared"></div>
+        <div id="assignments-shared" data-assignments></div>
         </details>
+        <!-- 家里那台:接上别的 AI。当手的这台:另外还有它自己接活时用哪个 AI(同一套画面,问的是这台)。 -->
         <details id="settings-ai" class="settings-fold">
-        <summary class="b3-disclosure"><span class="b3-disclosure-label"><span class="settings-row"><span class="settings-ic" data-hg-icon="cc-home" data-hg-size="18" aria-hidden="true"></span><span class="settings-label" id="settings-ai-label">AI</span><span class="settings-value" data-mirror="settings-brain-value">—</span></span></span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
-        <p id="settings-hand-model-note" class="model-setting-detail" hidden>和 CC 聊天由家里那台来答，要换模型在聊天框里换。下面这些只管家里派到这台 Mac 上的活。</p>
-        <div class="drawer-row model-setting">
-        <span id="settings-brain-label">默认大脑</span>
-        <button id="settings-brain" class="provider-switch drawer-row-end" type="button" aria-labelledby="settings-brain-label settings-brain-value" aria-haspopup="true" aria-expanded="false" aria-controls="provider-menu" disabled>
-        <span id="settings-brain-value" class="provider-chip">—</span><span class="provider-chevron" aria-hidden="true">⌄</span>
-        </button>
+        <summary class="b3-disclosure"><span class="b3-disclosure-label"><span class="settings-row"><span class="settings-ic" data-hg-icon="cc-home" data-hg-size="18" aria-hidden="true"></span><span class="settings-label" id="settings-ai-label">连接 AI</span></span></span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
+        <div id="settings-ai-here" hidden>
+        <p class="settings-ai-note">和 CC 聊天由家里那台来答，在「谁来做」里换。下面只管家里派到这台 Mac 上的活。</p>
+        <div id="assignments-here" data-assignments></div>
+        <button id="settings-connect-ai" class="btn ghost" type="button">＋ 连接其他 AI 服务</button>
         </div>
-        <div class="model-setting drawer-row" id="model-setting" tabindex="-1" role="group" aria-label="默认模型">
-        <span id="model-label" data-model-label>默认模型</span>
-        <div class="model-picker drawer-row-end">
-        <button id="settings-model" class="provider-switch" type="button" aria-labelledby="model-label model-value" aria-describedby="settings-model-description settings-model-status" aria-haspopup="menu" aria-expanded="false" aria-controls="model-menu" disabled>
-        <span id="model-value" class="provider-chip">—</span><span class="provider-chevron" aria-hidden="true">⌄</span>
-        </button>
-        <div id="model-menu" class="executor-choice-menu model-menu" role="menu" aria-labelledby="model-label" hidden></div>
-        </div>
-        <form id="settings-model-manual" class="model-manual" data-model-manual hidden>
-        <input id="settings-model-id" aria-label="模型 ID" placeholder="模型 ID" required maxlength="200" spellcheck="false" autocomplete="off">
-        <button class="btn ghost" type="submit">保存</button>
-        </form>
-        <p id="settings-model-description" class="model-setting-detail" data-model-description hidden></p>
-        <div class="model-feedback">
-        <span id="settings-model-status" role="status"></span>
-        <button class="btn ghost" data-model-retry type="button" hidden>重试</button>
-        </div>
-        </div>
-        <div class="model-setting drawer-row" id="owner-model-setting" tabindex="-1" role="group" aria-label="对话模型" hidden>
-        <span id="owner-model-label" data-model-label>对话模型</span>
-        <div class="model-picker drawer-row-end">
-        <button id="settings-owner-model" class="provider-switch" type="button" aria-labelledby="owner-model-label owner-model-value" aria-describedby="settings-owner-model-description settings-owner-model-status" aria-haspopup="menu" aria-expanded="false" aria-controls="owner-model-menu" disabled>
-        <span id="owner-model-value" class="provider-chip">—</span><span class="provider-chevron" aria-hidden="true">⌄</span>
-        </button>
-        <div id="owner-model-menu" class="executor-choice-menu model-menu" role="menu" aria-labelledby="owner-model-label" hidden></div>
-        </div>
-        <p id="settings-owner-model-description" class="model-setting-detail" data-model-description hidden></p>
-        <div class="model-feedback">
-        <span id="settings-owner-model-status" role="status"></span>
-        <button class="btn ghost" data-model-retry type="button" hidden>重试</button>
-        </div>
-        </div>
-        <details id="provider-model-settings" hidden>
-        <summary class="b3-disclosure"><span class="b3-disclosure-label">各服务的默认模型</span><span class="b3-disclosure-chevron" aria-hidden="true"></span></summary>
-        <div data-provider-model-rows></div>
-        <template>
-        <div class="model-setting drawer-row" tabindex="-1">
-        <span data-model-label></span>
-        <div class="model-picker drawer-row-end">
-        <button class="provider-switch" type="button" aria-haspopup="menu" aria-expanded="false" disabled>
-        <span class="provider-chip">—</span><span class="provider-chevron" aria-hidden="true">⌄</span>
-        </button>
-        <div class="executor-choice-menu model-menu" role="menu" hidden></div>
-        </div>
-        <form class="model-manual" data-model-manual hidden>
-        <input aria-label="模型 ID" placeholder="模型 ID" required maxlength="200" spellcheck="false" autocomplete="off">
-        <button class="btn ghost" type="submit">保存</button>
-        </form>
-        <p class="model-setting-detail" data-model-description hidden></p>
-        <div class="model-feedback">
-        <span role="status"></span>
-        <button class="btn ghost" data-model-retry type="button" hidden>重试</button>
-        </div>
-        </div>
-        </template>
-        </details>
         <div id="brain-health" class="brain-health" hidden></div>
         </details>
         <details id="settings-people" class="settings-fold">

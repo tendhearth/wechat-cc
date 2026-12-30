@@ -213,7 +213,7 @@ it('shows the native session report, falls back to Claude default, and links to 
   await ui.refresh()
   expect(host.querySelector('.nc-brain .nc-value')?.textContent).toBe('Claude · sdk-reported-model')
   host.querySelector<HTMLButtonElement>('.nc-brain button')!.click()
-  expect(openModel).toHaveBeenCalledWith('claude', 'owner')
+  expect(openModel).toHaveBeenCalledExactlyOnceWith('chat')
 })
 
 it('puts only owner actions under the attention count and keeps healthy sources in connection details', async () => {

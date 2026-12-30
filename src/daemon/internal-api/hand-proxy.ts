@@ -27,6 +27,9 @@ const LOCAL_ONLY_ROUTES: ReadonlySet<string> = new Set([
   'POST /v1/quota/readings',
 ])
 
+/** 「谁来做」默认看的、改的是家里;带 here=1 就是问这台自己(家里派来的活由哪个 AI 做)。 */
+const HERE_ROUTES: ReadonlySet<string> = new Set(['GET /v1/assignments', 'POST /v1/assignments', 'GET /v1/workbench/models'])
+
 const HYBRID_FALLBACK_ROUTES: ReadonlySet<string> = new Set([
   'GET /v1/places',
   'GET /v1/roster',
@@ -414,7 +417,7 @@ export function createHandProxy(deps: {
         await Promise.race([probing, abortableSleep(500, ctx.signal)])
       }
       const routeKey = `${ctx.method} ${ctx.url.pathname}`
-      if (LOCAL_ONLY_ROUTES.has(routeKey)) return null
+      if (LOCAL_ONLY_ROUTES.has(routeKey) || (HERE_ROUTES.has(routeKey) && ctx.url.searchParams.get('here') === '1')) return null
 
       if (routeKey === 'GET /v1/places' || routeKey === 'GET /v1/roster') {
         return handleEtagHybrid(ctx)

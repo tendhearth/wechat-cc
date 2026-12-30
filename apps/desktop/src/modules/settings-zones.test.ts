@@ -78,7 +78,7 @@ describe('每一行', () => {
   it('每个区只有短行名,开关说明藏起来但留作悬停和读屏', async () => {
     await load()
     const labels = (z: string) => [...document.querySelectorAll(`#settings-zone-${z} .settings-label`)].filter(e => !e.closest('.settings-group[hidden]')).map(e => e.textContent!.trim())
-    expect(labels('cc')).toEqual(['谁来做', 'AI', '谁能找 CC'])
+    expect(labels('cc')).toEqual(['谁来做', '连接 AI', '谁能找 CC'])
     expect(labels('conn')).toEqual(['微信', '手机', '连不上时'])
     expect(labels('pref')).toEqual(['开机启动', '自动同意', '网络守护', '小结', '日历'])
     // 「账号」那一行由 account-setting.js 在账号功能开着时画(见 account-setting.test.ts)。
@@ -93,7 +93,7 @@ describe('每一行', () => {
   })
 
   it('一个能做的事都没少', () => {
-    for (const id of ['dash-restart', 'dash-rebind', 'dash-test-conn', 'brain-selfcheck', 'dash-stop', 'settings-brain', 'settings-model', 'settings-owner-model', 'provider-model-settings', 'accounts-body', 'open-phone-settings', 'account-setting', 'license-key-input', 'license-activate-btn', 'license-upgrade-link', 'license-deactivate-btn', 'autostart-toggle', 'unattended-toggle', 'guard-toggle', 'recap-toggle', 'calendar-toggle', 'settings-version'])
+    for (const id of ['dash-restart', 'dash-rebind', 'dash-test-conn', 'brain-selfcheck', 'dash-stop', 'assignments-shared', 'assignments-here', 'settings-connect-ai', 'brain-health', 'accounts-body', 'open-phone-settings', 'account-setting', 'license-key-input', 'license-activate-btn', 'license-upgrade-link', 'license-deactivate-btn', 'autostart-toggle', 'unattended-toggle', 'guard-toggle', 'recap-toggle', 'calendar-toggle', 'settings-version'])
       expect(document.querySelector(`#settings-drawer #${id}`), id).not.toBeNull()
     expect(document.getElementById('settings-drawer')!.textContent).not.toContain('插件给 CC 加能力')
   })
@@ -112,13 +112,13 @@ describe('每一行', () => {
 })
 
 describe('从别处带到设置', () => {
-  it('换模型 / 找不到 AI 停在「和 CC」并展开 AI;文件访问到「连接」;网络守护到「偏好」', async () => {
+  it('换谁来做 / 找不到 AI 停在「和 CC」并展开那一行;文件访问到「连接」;网络守护到「偏好」', async () => {
     const m = await load()
     m.openSettingsDrawer('acct'); m.closeSettingsDrawer()
-    m.openSettingsAt('model')
+    m.openSettingsAt('assignments')
     expect(visibleZones()).toEqual(['settings-zone-cc'])
-    expect((document.getElementById('settings-ai') as HTMLDetailsElement).open).toBe(true)
-    ;(document.getElementById('settings-ai') as HTMLDetailsElement).open = false
+    expect((document.getElementById('settings-assignments') as HTMLDetailsElement).open).toBe(true)
+    expect((document.getElementById('settings-ai') as HTMLDetailsElement).open).toBe(false)
     m.openSettingsAt('provider')
     expect(visibleZones()).toEqual(['settings-zone-cc'])
     expect((document.getElementById('settings-ai') as HTMLDetailsElement).open).toBe(true)
@@ -142,7 +142,7 @@ describe('评审修正(2026-12-21)', () => {
   it('I2 使用者菜单里「接入另一家 AI」也经 openSettingsAt(provider) 展开 AI', () => {
     const src = readFileSync('apps/desktop/src/modules/dashboard.js', 'utf8')
     const handlers = [...src.matchAll(/\[data-action="connect-ai"\]'\)\?\.addEventListener\('click', \(\) => \{([\s\S]*?)\}\)/g)].map(h => h[1]!)
-    expect(handlers.length).toBeGreaterThanOrEqual(2)
+    expect(handlers.length).toBeGreaterThanOrEqual(1)
     for (const body of handlers) expect(body).toContain("openSettingsAt('provider')")
   })
 
