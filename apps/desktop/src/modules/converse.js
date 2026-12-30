@@ -1179,6 +1179,10 @@ function wireEvents(root, deps) {
 /** 点开一条消息里的东西:两种画面走同一份。 @param {Deps} deps */
 function messageActions(deps) {
   const find = (/** @type {number} */ id) => messages.find(m => m.id === id)
+  const wordsOf = (/** @type {number} */ id, /** @type {number|undefined} */ part) => {
+    const m = find(id)
+    return (part === undefined ? m?.text : m?.replyParts?.[part]?.text) ?? ''
+  }
   return {
     openPlace(/** @type {string} */ key) {
       placeNavigation?.selectKey(key)
@@ -1208,8 +1212,10 @@ function messageActions(deps) {
       })
     },
     speak(/** @type {number} */ id, /** @type {number|undefined} */ part) {
-      const m = find(id)
-      if (m) speakAndPlay(deps, part === undefined ? m.text : m.replyParts?.[part]?.text ?? '').catch(() => {})
+      if (find(id)) speakAndPlay(deps, wordsOf(id, part)).catch(() => {})
+    },
+    async copy(/** @type {number} */ id, /** @type {number|undefined} */ part) {
+      try { await navigator.clipboard.writeText(wordsOf(id, part)); return true } catch { return false }
     },
   }
 }

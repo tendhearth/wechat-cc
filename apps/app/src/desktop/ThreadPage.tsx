@@ -1,6 +1,6 @@
 // 桌面对话区的新画面:一条的样子和手机同一份(ui/ChatMessage.tsx)。
 // 这里只画;消息从哪来、滚到哪、点开以后做什么都归桌面(apps/desktop/src/modules/{converse,converse-reading,shared-thread}.js)。
-import { Component, createElement, memo, type ReactNode } from 'react'
+import { Component, createElement, memo, useState, type ReactNode } from 'react'
 import { Image, Pressable, View, type ViewProps } from 'react-native'
 import { t, type Lang } from '../i18n'
 import { LangOverrideCtx } from '../i18n/useLang'
@@ -38,6 +38,16 @@ function Attachments({ id, items, lang, on }: { id: number; items: ThreadAttachm
   </View>
 }
 
+/** 复制好了就在原处说一声,指针离开再来又是「复制」。 */
+function Copy({ lang, run }: { lang: Lang; run(): Promise<boolean> }) {
+  const zh = lang === 'zh-Hans'
+  const [done, setDone] = useState(false)
+  const label = done ? (zh ? '已复制' : 'Copied') : (zh ? '复制' : 'Copy')
+  return <View {...{ onMouseLeave: () => setDone(false) } as unknown as ViewProps}>
+    <Tap id="thread-copy" label={label} onPress={() => { void run().then(setDone) }} />
+  </View>
+}
+
 /** 自己这次发的图和文件(只有这次打开期间有原件)。 */
 function Sent({ row, lang, on }: { row: Extract<ThreadRow, { kind: 'message' }>; lang: Lang; on: ThreadActions }) {
   const zh = lang === 'zh-Hans'
@@ -67,7 +77,10 @@ function Row({ row, lang, on }: { row: ThreadRow; lang: Lang; on: ThreadActions 
     {row.parts.map((p, i) => <ChatMessage key={i} surface="desktop" b={p.bubble} caption={p.caption} providers={row.providers} lang={lang}
       above={p.place ? <Tap id="thread-place" label={p.place.name} onPress={() => on.openPlace(p.place!.key)} /> : null}
       attachments={p.attachments.length ? <Attachments id={row.id} items={p.attachments} lang={lang} on={on} /> : null}
-      tools={p.speak ? <Tap id="thread-speak" label={lang === 'zh-Hans' ? '朗读' : 'Read aloud'} onPress={() => on.speak(row.id, p.part)} /> : null} />)}
+      tools={p.bubble.text.trim() ? <>
+        <Copy lang={lang} run={() => on.copy(row.id, p.part)} />
+        {p.speak ? <Tap id="thread-speak" label={lang === 'zh-Hans' ? '朗读' : 'Read aloud'} onPress={() => on.speak(row.id, p.part)} /> : null}
+      </> : null} />)}
   </View>
 }
 

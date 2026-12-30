@@ -61,7 +61,7 @@
 - 错误码在 `src/net/errors.ts` 映射成 `BackendCode`,再走 i18n(`src/i18n/zh-Hans.ts` + `en.ts` 两份都要加)。
 - 页面在 `src/app/`(expo-router),纯展示逻辑放进 `src/view/*.ts` 并配测试。真机 / 模拟器验收见 [`apps/app/README.md`](../../apps/app/README.md) 的 Maestro 一节(`.maestro/*.yaml`)。
 
-### 桌面用手机的画面(试用中)
+### 桌面用手机的画面
 
 记忆页、对话区各有一份是 App 的画面直接跑在桌面里([设计稿](../superpowers/specs/2026-12-25-one-interface-memory-first-design.md))。
 

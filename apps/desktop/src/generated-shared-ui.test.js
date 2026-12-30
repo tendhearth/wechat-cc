@@ -131,6 +131,7 @@ describe('打好的对话画面', () => {
     const el = document.createElement('div')
     document.body.append(el)
     const on = Object.fromEntries(['openPlace', 'openImage', 'openLocalFile', 'openAttachment', 'playVoice', 'reveal', 'speak', 'openLink', 'failed'].map(name => [name, vi.fn()]))
+    on.copy = vi.fn(async () => true)
     const ui = mountThread(el, on)
     page = ui
     return { el, on, ui, byId: id => el.shadowRoot.querySelector(`[data-testid="${id}"]`) }
@@ -148,14 +149,16 @@ describe('打好的对话画面', () => {
     expect(ui.rows()).toHaveLength(3)
     expect(ui.rows()[1]).toBe(reply)
   })
-  it('点语音、打开、访达、朗读 ⇒ 交给桌面', () => {
+  it('点语音、打开、访达、朗读、复制 ⇒ 交给桌面;复制好了在原处说一声', async () => {
     const { ui, on, byId } = thread()
     ui.update(threadRows(messages))
-    for (const id of ['thread-voice', 'thread-open', 'thread-reveal', 'thread-speak']) byId(id).click()
+    for (const id of ['thread-voice', 'thread-open', 'thread-reveal', 'thread-speak', 'thread-copy']) byId(id).click()
     expect(on.playVoice).toHaveBeenCalledWith(2, 0)
     expect(on.openAttachment).toHaveBeenCalledWith(2, 1)
     expect(on.reveal).toHaveBeenCalledWith('r1')
     expect(on.speak).toHaveBeenCalledWith(2, undefined)
+    expect(on.copy).toHaveBeenCalledWith(1, undefined)
+    await vi.waitFor(() => expect(byId('thread-copy').textContent).toBe('已复制'))
   })
   it('画崩了 ⇒ 告诉桌面', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
