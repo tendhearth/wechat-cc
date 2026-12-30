@@ -158,7 +158,11 @@ export function makeBrainForwarder(deps: BrainForwarderDeps): BrainForwarder {
     },
     async permissionOpen(req) {
       if (!transport?.ready()) return null
-      if (typeof req.idle_s === 'number' && req.idle_s < PRESENT_IDLE_S) return { status: 'owner_present' }
+      if (typeof req.idle_s === 'number' && req.idle_s < PRESENT_IDLE_S) {
+        // 和脑那边同一句。人刚走开的也算「在」,手机就不会被问:这种有多少,靠这行和会话记录对着看(2026-12-30)。
+        deps.log('CLI_PERMISSION', `owner present for ${req.session_id.slice(0, 6)}: leave it to the terminal (${req.source} ${req.tool_name}, idle ${Math.round(req.idle_s)}s)`)
+        return { status: 'owner_present' }
+      }
       const kept = stays(req.cwd)
       if (kept && await kept) return null
       // 钩子只给登记五秒，留一秒给本机接手。
