@@ -107,6 +107,8 @@ export class PendingPermissions {
   // 两位数码滚动分配:01 → 99 → 01。不是「最小未用」—— 那样刚过期的 01 马上被下一条复用,
   // 主人对着旧卡片回「y 01」就批错了。滚动 99 条才回头,手机上也只用数字键盘。
   private nextCode = 1
+  /** 哪些微信 chat 里有主人没答就作废了的卡:他接着回一个光秃秃的「y」,可能是在答那张,不能算到后来的这张头上。答成一次就清。 */
+  private readonly lapsed = new Set<string>()
 
   /**
    * journal:开卡 / 了结各记一笔(pending-cards.ts,v91)—— 登记处只在内存里,重启后靠它告诉主人「重启前那张卡作废了」。
@@ -121,6 +123,10 @@ export class PendingPermissions {
   private settle(hash: string, entry: Entry, decision: PermissionDecision): void {
     this.entries.delete(hash)
     this.journal?.settled(hash)
+    const chatId = entry.meta?.chatId
+    const answered = decision !== 'timeout' && decision !== 'undelivered'
+    if (chatId && answered) this.lapsed.delete(chatId)
+    else if (chatId && (entry.wechatDelivery?.size ?? 0) > 0) this.lapsed.add(chatId)
     entry.resolve(decision)
     this.changed()
   }
@@ -175,6 +181,9 @@ export class PendingPermissions {
   }
 
   /** 这条的两位数码(给卡片文案用)。 */
+  /** 这个 chat 里有卡没答就作废了,之后主人还没答过别的。 */
+  hasLapsed(chatId: string): boolean { return this.lapsed.has(chatId) }
+
   codeOf(hash: string): string | null {
     return this.entries.get(hash)?.code ?? null
   }
@@ -443,9 +452,10 @@ export function parsePermissionReply(text: string): { decision: 'allow' | 'deny'
  */
 export function howToReplyLine(code: string | null, hash: string, timeoutMs: number): string {
   const seconds = Math.round(timeoutMs / 1000)
+  const valid = seconds >= 3600 ? `${Math.round(seconds / 3600)} 小时内有效` : `${seconds} 秒内有效`
   return code
-    ? `回「y」放行、「n」拒绝;同时有几条待批时带码:「y ${code}」。${seconds} 秒内有效。`
-    : `回「y ${hash}」放行、「n ${hash}」拒绝;${seconds} 秒内有效。`
+    ? `回「y」放行、「n」拒绝;同时有几条待批时带码:「y ${code}」。${valid}。`
+    : `回「y ${hash}」放行、「n ${hash}」拒绝;${valid}。`
 }
 
 /** Legacy tool, hook and self-change cards share the reply copy and wire size limit. */

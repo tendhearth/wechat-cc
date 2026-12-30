@@ -82,14 +82,14 @@ describe('地方:读', () => {
 
   it('preserves the active terminal request identity for desktop navigation', () => {
     const term = { session_id: 'sess-1', code: 'sess', source: 'codex', status: 'waiting', project: '/w/backup',
-      last_event_at: NOW, pending: { tool: 'Read', summary: '读备份目录？', since: NOW } }
+      last_event_at: NOW, pending: { tool: 'Read', summary: '读备份目录？', since: NOW, ask: 'card1' } }
     let hash: string | null = 'active1'
     const terminalRequestId = vi.fn(id => id === 'sess-1' ? hash : null)
     const { reader } = setup([], [term], () => NOW, { terminalRequestId })
     const before = reader.read('operator')
     expect(before.places[0]?.waiting).toMatchObject({ sessionId: 'sess-1', requestId: 'active1' })
     expect(reader.read('device').places[0]?.waiting?.requestId).toBeUndefined()
-    expect(terminalRequestId).toHaveBeenCalledExactlyOnceWith('sess-1')
+    expect(terminalRequestId).toHaveBeenCalledExactlyOnceWith('sess-1', 'card1')
     hash = 'active2'
     const after = reader.read('operator')
     expect(after.places[0]?.waiting?.requestId).toBe('active2')

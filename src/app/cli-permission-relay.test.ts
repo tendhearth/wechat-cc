@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { makeCliPermissionRelay, formatCliPermissionPrompt, CLI_PERMISSION_WAIT_MS, type CliPermissionRequest } from './cli-permission-relay'
+import { makeCliPermissionRelay, formatCliPermissionPrompt, CLI_PERMISSION_MAX_WAIT_MS, CLI_PERMISSION_WAIT_MS, HOOK_ABSENT_MS, type CliPermissionRequest } from './cli-permission-relay'
 
 const req = (over: Partial<CliPermissionRequest> = {}): CliPermissionRequest => ({
   source: 'claude', session_id: 'abc123-xyz', cwd: '/w/wechat-cc', tool_name: 'Bash', summary: 'rm -rf ./tmp', ...over,
@@ -322,7 +322,7 @@ it('records only explicit local-owner decisions and rejects saving a stale card'
     expect(relay.status(active.hash)).toBe('allow')
     expect(onSettled).toHaveBeenLastCalledWith(req().session_id, 'allow', {
       key: 'class', verdict: 'allow',
-    })
+    }, expect.any(String))
     expect(onRuleAdded).toHaveBeenCalledExactlyOnceWith(req().session_id, '你加了一条规则：remembered')
     expect(onSettled.mock.invocationCallOrder.at(-1)!).toBeLessThan(save.mock.invocationCallOrder[0]!)
     expect(ctx.onDecision?.('allow_always')).toBe(false)
@@ -388,7 +388,7 @@ it.each(['audit', 'save', 'streak'])('grants once with a terminal receipt when %
     await Promise.resolve()
     expect(ask.mock.calls[0]![3].onDecision?.('allow_always')).toContain('没记住')
     expect(relay.status(hash)).toBe('allow')
-    expect(onSettled).toHaveBeenCalledWith(req().session_id, 'allow', { key: 'class', verdict: 'allow' })
+    expect(onSettled).toHaveBeenCalledWith(req().session_id, 'allow', { key: 'class', verdict: 'allow' }, expect.any(String))
     expect(save).toHaveBeenCalledTimes(failure === 'save' ? 1 : 0)
   } finally { relay.dispose() }
 })
@@ -420,4 +420,43 @@ it('remembers a rule only while the hook is still waiting on the card; otherwise
     expect(ask.mock.calls[1]![3].onDecision?.('allow_always')).toBe('remembered')
     expect(save).toHaveBeenCalledTimes(1)
   } finally { vi.useRealTimers() }
+})
+
+describe('等多久', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+  const never = { answerAfterMs: 1e9 }
+
+  it('没说等到几点 ⇒ 两分钟;hook 说了 ⇒ 听它的,最多 12 小时', async () => {
+    const { relay, asked } = harness(never)
+    await relay.open(req())
+    await relay.open(req({ deadline_at: Date.now() + 3 * 3600_000 }), { ownerHook: true })
+    await relay.open(req({ deadline_at: Date.now() + 99 * 3600_000 }), { forwarded: true })
+    await relay.open(req({ deadline_at: Date.now() + 99 * 3600_000 }))
+    expect(asked.map(a => a.timeoutMs)).toEqual([CLI_PERMISSION_WAIT_MS, 3 * 3600_000, CLI_PERMISSION_MAX_WAIT_MS, CLI_PERMISSION_WAIT_MS])
+  })
+
+  it('画给主人看的只认卡片自己记的那条:别的会话的、不是这里开的(转给了家里的)、没记的,一律没有码', async () => {
+    const { relay } = harness(never)
+    const { hash: a } = await relay.open(req()) as { hash: string }
+    const { hash: b } = await relay.open(req()) as { hash: string }
+    const { hash: other } = await relay.open(req({ session_id: 'other' })) as { hash: string }
+    expect([a, b, other, 'home1', null].map(ask => relay.pendingHash(req().session_id, ask))).toEqual([a, b, null, null, null])
+    relay.expire(a)
+    expect(relay.pendingHash(req().session_id, a)).toBeNull()
+  })
+
+  it('有人一直来问 ⇒ 卡一直在;没人来问了(被杀 / 电脑关了)⇒ 过几分钟收掉', async () => {
+    const { relay } = harness(never)
+    const { hash } = await relay.open(req({ deadline_at: Date.now() + 8 * 3600_000 }), { ownerHook: true }) as { hash: string }
+    for (let i = 0; i < 30; i++) {
+      const poll = relay.wait(hash, 20_000)
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(await poll).toBe('pending')
+    }
+    await vi.advanceTimersByTimeAsync(HOOK_ABSENT_MS - 1000)
+    expect(relay.status(hash)).toBe('pending')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(relay.status(hash)).toBe('timeout')
+  })
 })

@@ -15,7 +15,7 @@ import { plistStateDir, printServiceStateHint, readServicePlist, serviceStateHin
 import { parseBoolValue } from '../flags'
 import { ServiceStatusOutput, ServiceInstallOutput, ServiceStartOutput, ServiceStopOutput, ServiceUninstallOutput, ServiceRepairOutput } from '../schema'
 import { runServiceRepair } from '../service-repair'
-import { claudeSettingsPath, codexHooksPath, cursorHooksPath, hookCommandLine, hookStatus, installHooks } from '../hook'
+import { claudeSettingsPath, codexHooksPath, cursorHooksPath, hookCommandLine, hookStatus, installHooks, extendClaudePermissionTimeout } from '../hook'
 
 // 重装会先卸载旧服务。趁文件还在，分别保留目录和只当手的约束，别把后台装回旧主脑。
 function installOptions(dir: string | undefined, handOnly: boolean) {
@@ -151,6 +151,7 @@ export const serviceCmd = defineCommand({
         writeFileAtomic: (p, content, mode) => { atomicWrite(p, content, mode !== undefined ? { mode } : {}) },
         hookStatus,
         installHook: (file, source, sidecar) => { installHooks(file, source, hookCommandLine({ execPath: sidecar, compiled: true, cliEntry: '', source })) },
+        extendPermissionWait: extendClaudePermissionTimeout,
         reloadLaunchAgent: () => {
           // launchctl 的 gui/<uid> 域只有一个:HOME 被改过(测试 / 临时目录演练)时,bootout 照样会
           // 打到这个用户**真的** com.wechat-cc.daemon 上 —— 2026-10-04 写这段时就这样把主人的 daemon
@@ -167,6 +168,7 @@ export const serviceCmd = defineCommand({
       else {
         const la = result.launchAgent
         console.log(la.action === 'rewrite' ? `LaunchAgent: ${la.from} → ${la.to}${la.reloaded ? ' (reloaded)' : ''}${la.reloadError ? ` (reload failed: ${la.reloadError})` : ''}` : `LaunchAgent: ${la.reason}`)
+        if (result.permissionWaitExtended) console.log('hook claude: 等你批准的时限加长到 12 小时')
         for (const h of result.hooks) console.log(`hook ${h.source}: ${h.from} → ${h.to}`)
         console.log(`forwarder ${result.forwarder.path}: ${result.forwarder.action}`)
       }

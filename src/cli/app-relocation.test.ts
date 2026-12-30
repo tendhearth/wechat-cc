@@ -182,6 +182,16 @@ describe('runServiceRepair —— 三样东西一次改完,输出过 schema', ()
     expect(ServiceRepairOutput.safeParse({ ok: true, action: 'repair', dryRun: false, ...r }).success).toBe(true)
   })
 
+  it('每次启动顺手把 Claude Code 那条旧时限加长;设置文件读不懂时别的照修', () => {
+    const seen: Array<[string, boolean]> = []
+    const r = runServiceRepair(harness({ extendPermissionWait: (f, dry) => { seen.push([f, dry]); return true } }).deps)
+    expect(seen).toEqual([['/Users/u/.claude/settings.json', false]])
+    expect(ServiceRepairOutput.parse({ ok: true, action: 'repair', dryRun: false, ...r })).toMatchObject({ permissionWaitExtended: true })
+    const broken = runServiceRepair(harness({ extendPermissionWait: () => { throw new Error('cannot parse') } }).deps)
+    expect(broken).not.toHaveProperty('permissionWaitExtended')
+    expect(broken.forwarder.action).toBe('write')
+  })
+
   it('正常启动(plist 已经指着自己)⇒ 不写 plist、不重载 daemon', () => {
     const h = harness({}, {
       '/Users/u/Library/LaunchAgents/com.wechat-cc.daemon.plist': plist([SELF.mainBinary, '--daemon', 'run'], `${NEW_APP}/Contents/MacOS`),

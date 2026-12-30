@@ -41,7 +41,7 @@ export interface PlacesReaderDeps {
   noteDesktopSeen?: (id: string) => void
   mapTopics?: { db: Db; owner: () => string | null; makeResolver: MapTopicResolver }
   opinion?: (requestId: string) => PlaceOpinionT | undefined
-  terminalRequestId?: (sessionId: string) => string | null
+  terminalRequestId?: (sessionId: string, ask: string | null) => string | null
   root?: (path: string | null | undefined) => string | null
   repoOf?: (root: string) => string | null
   /** 旧大脑留下的「地方」并进手送来的那一行(v132);每次读之前先合能确定的。 */
@@ -346,7 +346,7 @@ export function makePlacesReader(deps: PlacesReaderDeps) {
         if (!waiting) continue
         const pending = waiting.kind === 'terminal' && waiting.sessionId ? waitingSources.sessions.get(waiting.sessionId)?.pending : undefined
         const terminalRequestId = scope === 'operator' && pending && waiting.sessionId
-          ? deps.terminalRequestId?.(waiting.sessionId) : null
+          ? deps.terminalRequestId?.(waiting.sessionId, pending.ask ?? null) : null
         if (terminalRequestId) waiting.requestId = terminalRequestId
         if (typeof pending?.tool === 'string' && permissionToolAction(pending.tool, 'zh-Hans')) {
           place.line = waiting.summary = permissionWaitingTitle(PermissionDisplaySchema.safeParse(pending.display).data, pending.tool, pending.summary, 'zh-Hans')

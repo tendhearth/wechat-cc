@@ -82,6 +82,9 @@ describe('终端会话登记处:状态从已有 hook 事件推导(v76;M4d 起经
     expect(effectiveStatus({ ...base, status: 'running' }, CLI_SESSION_STALE_MS)).toEqual({ status: 'running', stale: false })
     expect(effectiveStatus({ ...base, status: 'running' }, CLI_SESSION_STALE_MS + 1)).toEqual({ status: 'idle', stale: true })
     expect(effectiveStatus({ ...base, status: 'waiting' }, CLI_SESSION_STALE_MS + 1)).toEqual({ status: 'idle', stale: true })
+    const until = CLI_SESSION_STALE_MS * 10
+    expect(effectiveStatus({ ...base, status: 'waiting', pending_until: until }, until - 1)).toEqual({ status: 'waiting', stale: false })
+    expect(effectiveStatus({ ...base, status: 'waiting', pending_until: until }, until)).toEqual({ status: 'idle', stale: true })
     expect(effectiveStatus({ ...base, status: 'ended' }, CLI_SESSION_STALE_MS * 10)).toEqual({ status: 'ended', stale: false })
 
     const h = hub()

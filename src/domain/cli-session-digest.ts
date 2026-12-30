@@ -32,13 +32,13 @@ export type CliDigestView = CliSessionView & {
  */
 export function withReplyRefs(
   views: readonly CliSessionView[],
-  pendingHash: (sessionId: string) => string | null,
+  pendingHash: (sessionId: string, ask: string | null) => string | null,
   codeOf: (hash: string) => string | null,
 ): CliDigestView[] {
   return views.map((v) => {
     if (!v.pending) return v
     let hash: string | null = null, code: string | null = null
-    try { hash = pendingHash(v.session_id); code = hash ? codeOf(hash) : null } catch { hash = null; code = null }
+    try { hash = pendingHash(v.session_id, v.pending.ask ?? null); code = hash ? codeOf(hash) : null } catch { hash = null; code = null }
     return { ...v, pending: { ...v.pending, hash, reply_code: code } }
   })
 }

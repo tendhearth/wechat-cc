@@ -31,7 +31,7 @@ import { notifyDesktop } from '../../lib/desktop-notify'
 import { formatMissedCliItem, makeCliEventHub, makeProjectNamer, type CliEvent, type CliSessionInfo } from '../../app/cli-events'
 import { makeCliSessionStore } from '../../adapters/store/cli-session-store'
 import { makeAgyFollow } from './agy-follow'
-import { CLI_PERMISSION_WAIT_MS, makeCliPermissionRelay, type CliPermissionRequest as CliPermissionRequestT } from '../../app/cli-permission-relay'
+import { CLI_PERMISSION_MAX_WAIT_MS, makeCliPermissionRelay, type CliPermissionRequest as CliPermissionRequestT } from '../../app/cli-permission-relay'
 import { actionableSessions, withReplyRefs } from '../../domain/cli-session-digest'
 import { makeExecutionClaims } from '../../adapters/workbench/execution-claims'
 import type { TodayJobs } from '../../domain/overseer-today'
@@ -245,13 +245,13 @@ export function wireTerminal(d: WireTerminalDeps) {
     projectName: makeProjectNamer(() => d.projects.list()),
     onRelayed: (s) => cliEvents.notePermissionRelay(s),
     // 卡片和放行规则照用那台电脑报来的路径;落进登记处和那件事的换成家里的说法
-    onAsked: (req) => { const shown = follow.relabel(req); if (shown) cliEvents.permissionAsked(shown) },
+    onAsked: (req, hash) => { const shown = follow.relabel(req); if (shown) cliEvents.permissionAsked({ ...shown, hash }) },
     onExpired: () => ilink.sweepPendingPermissions(),
     onRuleAdded: (sessionId, line) => {
       const matter = matterStore.findBySurface('cli', sessionId)
       if (matter) matterLog.writeItem({ matterId: matter.id, kind: 'system', status: 'completed', payload: { text: line, ownerPermission: { ruleAdded: line } } })
     },
-    onSettled: (s, status, ownerPermission) => ownerPermission ? cliEvents.permissionSettled(s, status, ownerPermission) : cliEvents.permissionSettled(s, status),
+    onSettled: (s, status, ownerPermission, hash) => cliEvents.permissionSettled(s, status, ownerPermission, hash),
     remember: async req => {
       const initial = await terminalAskAsync(req)
       let first = true
@@ -275,7 +275,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   const forwarder = transport ? makeBrainForwarder({
     ...transport,
     keepsLocal: (cwd) => { const hold = holdOf(cwd); return hold instanceof Promise ? hold.then(h => !!h?.active) : !!hold?.active },
-    onSettled: (id, status) => cliEvents.permissionSettled(id, status),
+    onSettled: (id, status, hash) => cliEvents.permissionSettled(id, status, undefined, hash),
     notifyDesktop: (t, b) => notifyDesktop(t, b),
     projectName: makeProjectNamer(() => d.projects.list()),
     log: (t, l) => log(t, l),
@@ -316,7 +316,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   // 登记处列表 + 等批准那一项在微信里怎么回(中继开的 5 位码与卡片上的两位数码)。微信「终端」、
   // GET /v1/cli/sessions(桌面「此刻」、CC 的只读工具 terminal_sessions)都读这一份。
   const cliSessionViews = (opts?: import('../../ports/cli-session').CliSessionListOptions) =>
-    withReplyRefs(actionableSessions(cliEvents.list(opts)), (id) => cliPermissions.pendingHash(id), (h) => ilink.pendingPermissionCodeOf(h))
+    withReplyRefs(actionableSessions(cliEvents.list(opts)), (id, ask) => cliPermissions.pendingHash(id, ask), (h) => ilink.pendingPermissionCodeOf(h))
   // CC 代主人对终端会话说一句、等它回话(terminal_say,2026-10-24):送话用下面「@码」同一个 replyCore,
   // 回话是这条会话 hooks 报来的下一个 Stop(ingest 那一口转给它)。晚绑定:replyCore 在下面才建。
   const cliEventsRoute: TerminalRoutesDeps['cliEvents'] = {
@@ -360,12 +360,12 @@ export function wireTerminal(d: WireTerminalDeps) {
   const cliPermissionsRoute: TerminalRoutesDeps['cliPermissions'] = {
     open: async (req, opts) => {
       rememberLocation(req)
-      if (opts?.ownerHook) req = { ...req, deadline_at: Math.min(req.deadline_at ?? Infinity, Date.now() + CLI_PERMISSION_WAIT_MS) }
+      if (opts?.ownerHook) req = { ...req, deadline_at: Math.min(req.deadline_at ?? Infinity, Date.now() + CLI_PERMISSION_MAX_WAIT_MS) }
       if (!forwarder?.ready()) return cliPermissions.open(req, opts)
       const fwd = await forwarder.permissionOpen(req)
       if (!fwd) return cliPermissions.open(req, opts)
       // 只有脑那边真开了码才记 waiting;主人在场(owner_present)就留给终端,不挂「等你批准」(评审 10-15 #1)。
-      if (fwd.status === 'pending') cliEvents.permissionAsked(req)
+      if (fwd.status === 'pending' && forwarder.waiting(fwd.hash)) cliEvents.permissionAsked({ ...req, hash: fwd.hash })
       return fwd
     },
     status: (h) => cliPermissions.status(h),
@@ -452,8 +452,11 @@ export function wireTerminal(d: WireTerminalDeps) {
       cliSessionStore.touch(shown, Date.now())
       return cliPermissions.open(req, { forwarded: true, owner: `${via}:${agent.id}` })
     },
-    onPermissionWait: async (agent: Origin, hash: string, waitMs: number) =>
-      ({ hash, status: await cliPermissions.wait(hash, waitMs, `${via}:${agent.id}`) }),
+    onPermissionWait: async (agent: Origin, hash: string, waitMs: number, abandon = false) => {
+      // 那头不等了(多半是主人回到那台电脑前了)⇒ 手机和微信上的卡马上收掉。只能收自己开的那张,也只能收、不能拍板。
+      if (abandon) cliPermissions.expire(hash, `${via}:${agent.id}`)
+      return { hash, status: await cliPermissions.wait(hash, waitMs, `${via}:${agent.id}`) }
+    },
   })
   boot.a2aServer?.setCliHandlers({
     ...incoming('a2a'),
@@ -469,8 +472,8 @@ export function wireTerminal(d: WireTerminalDeps) {
       if (!raw || typeof raw !== 'object' || !('hash' in raw)) return fromHand.onPermissionOpen(origin(id), raw)
       const poll = CliPermissionPoll.safeParse(raw)
       if (!poll.success) return { error: 'invalid_body' }
-      const { hash, wait_ms = 0 } = poll.data
-      const { status } = await fromHand.onPermissionWait(origin(id), hash, Math.min(wait_ms, CLI_PERMISSION_POLL_CAP_MS))
+      const { hash, wait_ms = 0, abandon } = poll.data
+      const { status } = await fromHand.onPermissionWait(origin(id), hash, Math.min(wait_ms, CLI_PERMISSION_POLL_CAP_MS), abandon === '1')
       return { hash, status: status === 'timeout' || status === 'undelivered' ? 'unknown' : status }
     },
   })

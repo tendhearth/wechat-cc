@@ -81,7 +81,7 @@ export interface A2ACliHandlers {
   /** 脑侧:收手转来的事件。origin 是**已验证**的手 id(不信 body 里的)。 */
   onEvent?: (agent: A2AAgentRecord, ev: Record<string, unknown>) => Promise<unknown>
   onPermissionOpen?: (agent: A2AAgentRecord, req: Record<string, unknown>) => Promise<unknown>
-  onPermissionWait?: (agent: A2AAgentRecord, hash: string, waitMs: number) => Promise<unknown>
+  onPermissionWait?: (agent: A2AAgentRecord, hash: string, waitMs: number, abandon?: boolean) => Promise<unknown>
   /** 手侧:脑要看 / 说某条本机会话。只有 may_exec 的脑能调。 */
   onReply?: (agent: A2AAgentRecord, req: { kind: 'view' | 'say'; session_id: string; text?: string }) => Promise<unknown>
 }
@@ -338,7 +338,7 @@ export function createA2AServer(opts: A2AServerOpts): A2AServer {
           const hash = typeof body['hash'] === 'string' ? body['hash'] : ''
           const waitRaw = Number(body['wait_ms'] ?? '0')
           const waitMs = Math.max(0, Math.min(Number.isFinite(waitRaw) ? waitRaw : 0, 25_000))
-          return json(200, await cli.onPermissionWait(agent, hash, waitMs))
+          return json(200, await cli.onPermissionWait(agent, hash, waitMs, body['abandon'] === '1'))
         }
         // /a2a/cli/reply:在这台机上看 / 接着跑某条会话 —— 只有我授权过的脑能调(与 exec 同一道门)。
         if (!agent.may_exec) { emitAuthFailed({ agent_id_claimed: claimedId, reason: 'exec_not_authorized' }); return json(403, { error: 'exec_not_authorized' }) }

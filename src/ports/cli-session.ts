@@ -29,6 +29,10 @@ export interface CliSessionRow {
   pending_display_json?: string | null
   pending_cwd?: string | null
   pending_truncated?: number | null
+  /** 手机上那张卡等到几点;没有 ⇒ 没有卡在等(终端自己在问)。 */
+  pending_until?: number | null
+  /** 那张卡是哪一条请求的码。 */
+  pending_hash?: string | null
   created_at: number
   unhooked?: 1 | null
 }
@@ -52,7 +56,7 @@ export interface CliSessionView {
   created_at: number
   unhooked?: true
   /** 等批准的那一项;只在 status='waiting' 时有。 */
-  pending: { tool: string; summary: string | null; since: number; display?: PermissionDisplay; cwd?: string; truncated?: boolean } | null
+  pending: { tool: string; summary: string | null; since: number; display?: PermissionDisplay; cwd?: string; truncated?: boolean; /** 这张卡是哪一条请求:能不能拍、拍的是哪条,只认它,别按会话去猜(同一条会话能同时问好几件事)。 */ ask?: string } | null
   /** 这条会话的那件事(kind='terminal',M4a 起);还没有 ⇒ 不带。App 的终端行点进 /matter/<id>(M4c)。 */
   matter_id?: string
 }

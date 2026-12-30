@@ -36,7 +36,7 @@ export interface CliPhoneActions {
   activeRun?(sessionId:string):string|null
   stop?(sessionId:string,runId:string):boolean
   /** 这条会话挂着的、手机能拍的码(中继开出去的那个);没有 ⇒ null。 */
-  pendingHash(sessionId: string): string | null
+  pendingHash(sessionId: string, ask?: string | null): string | null
   rememberRule?(hash: string): string | undefined
   permission(target: { hash?: string; session_id?: string }, decision: 'allow' | 'deny', remember?: true): CliPhonePermissionResult
   say(sessionId: string, text: string): CliPhoneSayResult
@@ -56,7 +56,7 @@ export interface CliPhoneActions {
 
 export interface CliPhoneActionsDeps {
   hub: { lookup(code: string): CliSessionInfo | null; list(opts?: { includeEnded?: boolean; limit?: number; sessionId?: string }): CliSessionView[] } & Partial<Pick<CliEventHub, 'observe'>>
-  relay: { pendingHash(sessionId: string): string | null; owns(hash: string): boolean; rememberRule?(hash: string): string | undefined }
+  relay: { pendingHash(sessionId: string, ask?: string | null): string | null; owns(hash: string): boolean; rememberRule?(hash: string): string | undefined }
   /** = ilink.resolvePermission(微信「y/n 码」、桌宠权限卡用的同一个)。 */
   resolve(hash: string, decision: 'allow' | 'deny' | 'allow_always'): boolean | string
   recordReference?(sessionId:string,text:string):void
@@ -99,19 +99,21 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
   const actions:CliPhoneActions = {
     activeRun:id=>deps.core.activeRun?.(id)??null,
     stop:(id,runId)=>deps.core.stop?.(id,runId)??false,
-    pendingHash: (sessionId) => deps.relay.pendingHash(sessionId),
+    pendingHash: (sessionId, ask) => deps.relay.pendingHash(sessionId, ask),
     liveWindows() { try { return deps.liveIds?.() ?? new Set() } catch { return new Set() } },
     rememberRule: hash => deps.relay.rememberRule?.(hash),
     permission(target, decision, remember) {
-      const hash = target.hash ?? (target.session_id ? deps.relay.pendingHash(target.session_id) : null)
+      const hash = target.hash
       if (!hash) {
+        // 只说了会话、没说是哪一条:主人看的那条和现在挂着的可能不是同一条,不猜。
+        if (target.session_id && deps.relay.pendingHash(target.session_id)) return { ok: false, error: 'cli_permission_stale' }
         // 会话在等批准、可这台 daemon 没开码(主人在场,终端自己问;或转给了脑)⇒ 手机拍不了。
         const v = target.session_id ? view(target.session_id) : null
         return { ok: false, error: v?.status === 'waiting' ? 'cli_not_actionable' : 'not_found' }
       }
       // 只认终端中继开的码:手机这一口不能顺手批掉自改流水线 / 工作台的待批。
       if (!deps.relay.owns(hash)) return { ok: false, error: 'cli_permission_stale' }
-      if (target.session_id && deps.relay.pendingHash(target.session_id) !== hash) return { ok: false, error: 'cli_permission_stale' }
+      if (target.session_id && deps.relay.pendingHash(target.session_id, hash) !== hash) return { ok: false, error: 'cli_permission_stale' }
       if (remember && (!target.hash || !target.session_id || decision !== 'allow' || !deps.relay.rememberRule?.(hash)))
         return { ok: false, error: 'cli_permission_stale' }
       const receipt = deps.resolve(hash, remember ? 'allow_always' : decision)

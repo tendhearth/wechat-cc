@@ -41,8 +41,16 @@ export interface CliPermissionRequest {
 export type CliPermissionStatus = 'pending' | 'allow' | 'deny' | 'timeout' | 'undelivered' | 'unknown'
 export type CliPermissionOpen = { status: 'pending'; hash: string } | { status: 'owner_present' }
 
-/** 微信里等主人回 y/n 的时限。hook 那头的总时限要比这个长一点。 */
+/** 没说自己等多久的请求,等主人这么久。 */
 export const CLI_PERMISSION_WAIT_MS = 120_000
+/**
+ * 说了自己等到几点(deadline_at)的请求,最多等这么久。2026-12-30 真机:两周 13 条里 11 条在两分钟时作废 ——
+ * 人不在电脑前,两分钟内本来就答不上。12 小时 = 睡一觉起来还能批。等得久不会替主人放行,也不挡终端:
+ * Claude Code 问着 hook 的同时,自己的选择框一直能答;主人回到那台电脑前,hook 就收卡(cli/hook.ts)。
+ */
+export const CLI_PERMISSION_MAX_WAIT_MS = 12 * 3600_000
+/** 这么久没有 hook 来问结果 ⇒ 那头已经没人在等(被杀 / 电脑关了),收掉卡。中继断一下常要一分钟多才连回来,所以留得宽。 */
+export const HOOK_ABSENT_MS = 3 * 60_000
 /** 已决条目再留多久供 hook 轮询到结果。 */
 const RETAIN_MS = 5 * 60_000
 /**
@@ -72,9 +80,9 @@ export interface CliPermissionRelayDeps {
   onRelayed: (sessionId: string) => void
   log: (tag: string, line: string) => void
   /** 请求一来(在场判断之前)就报一声 —— 终端会话登记处据此记 waiting(v76)。 */
-  onAsked?: (req: CliPermissionRequest) => void
+  onAsked?: (req: CliPermissionRequest, hash: string) => void
   /** 有了结果(allow / deny / timeout / undelivered)—— 登记处据此把 waiting 放回 running。 */
-  onSettled?: (sessionId: string, status: CliPermissionStatus, ownerPermission?: RememberHistory) => boolean | void
+  onSettled?: (sessionId: string, status: CliPermissionStatus, ownerPermission?: RememberHistory, hash?: string) => boolean | void
   onRuleAdded?: (sessionId: string, line: string) => void
   onExpired?: () => void
   remember?: (req: CliPermissionRequest) => Promise<RememberApproval | undefined>
@@ -94,21 +102,23 @@ export interface CliPermissionRelay {
   /** 等到状态离开 pending 或 maxMs 到点;返回当时的状态。 */
   wait(hash: string, maxMs: number, owner?: string): Promise<CliPermissionStatus>
   /**
+   * ask 是卡片上记的那条请求的码(没记 ⇒ null):还挂着、又确是这条会话的才回它。画给主人看的都要传 ——
+   * 不传只回答「这条会话有没有在等的」(最近开的那条),不能拿去拍板。
    * 这条会话现在挂着的、由本中继开出去的待批码(还在 pending)。没有 ⇒ null —— 主人在场时
    * 留给终端自己问(owner_present)、或这只手把请求转给了脑,都没有码,手机上也就拍不了。
    */
-  pendingHash(sessionId: string): string | null
+  pendingHash(sessionId: string, ask?: string | null): string | null
   /** 这个码是不是本中继开的、且还在等。手机拍板只认这些,不让它顺手批掉别的待批(自改、工作台)。 */
   owns(hash: string): boolean
   rememberRule(hash: string): string | undefined
-  /** Hook 已经退出这次请求。 */
-  expire(hash: string): void
+  /** Hook 已经退出这次请求。owner 同 wait():别的电脑只收得掉自己开的。 */
+  expire(hash: string, owner?: string): void
   /** 这条会话还挂着的码全部以 timeout 落定(会话又有了事件 ⇒ 终端已经自己答过)。 */
   expireSession(sessionId: string, owner?: string): void
   dispose(): void
 }
 
-interface Entry { sessionId: string; owner?: string; status: CliPermissionStatus; rememberRule?: string; waiters: (() => void)[]; polling: number; lastPollAt: number; timer?: ReturnType<typeof setTimeout>; retain?: ReturnType<typeof setTimeout> }
+interface Entry { sessionId: string; owner?: string; status: CliPermissionStatus; rememberRule?: string; waiters: (() => void)[]; polling: number; lastPollAt: number; timer?: ReturnType<typeof setTimeout>; absent?: ReturnType<typeof setTimeout>; retain?: ReturnType<typeof setTimeout> }
 
 /** 5 位小写字母数字 —— PERMISSION_REPLY_RE 只认恰好 5 位。 */
 export function newPermissionHash(): string {
@@ -138,8 +148,9 @@ export function makeCliPermissionRelay(deps: CliPermissionRelayDeps): CliPermiss
     if (!e || e.status !== 'pending') return false
     e.status = status
     clearTimeout(e.timer)
+    clearTimeout(e.absent)
     let audited = false
-    try { audited = deps.onSettled ? deps.onSettled(e.sessionId, status, ownerPermission) !== false : false }
+    try { audited = deps.onSettled ? deps.onSettled(e.sessionId, status, ownerPermission, hash) !== false : false }
     catch { /* 登记处出错不影响本次拍板。 */ }
     for (const w of e.waiters) w()
     e.waiters = []
@@ -154,12 +165,24 @@ export function makeCliPermissionRelay(deps: CliPermissionRelayDeps): CliPermiss
     deps.onExpired?.()
   }
 
+  /** 从现在起没人来问,就数着;有人来问 ⇒ wait() 清掉。 */
+  function watchAbsence(hash: string, e: Entry): void {
+    clearTimeout(e.absent)
+    if (e.status !== 'pending' || e.polling > 0 || entries.get(hash) !== e) return
+    e.absent = setTimeout(() => {
+      if (e.status !== 'pending' || e.polling > 0) return
+      deps.log('CLI_PERMISSION', `nobody waiting any more hash=${hash}`)
+      expire(hash)
+    }, HOOK_ABSENT_MS)
+    e.absent.unref?.()
+  }
+
   return {
     async open(req, opts) {
       const received = Date.now()
       const local = !req.machine || !deps.localMachine || req.machine === deps.localMachine
       const hookDeadline = opts?.ownerHook || opts?.forwarded ? req.deadline_at : undefined
-      const expiresAt = Math.min(received + waitMs, hookDeadline ?? Infinity)
+      const expiresAt = hookDeadline === undefined ? received + waitMs : Math.min(received + CLI_PERMISSION_MAX_WAIT_MS, hookDeadline)
       const present = await deps.presence(req.session_id, req.idle_s) === 'present'
       if (present) {
         deps.log('CLI_PERMISSION', `owner present for ${req.session_id.slice(0, 6)}: leave it to the terminal`)
@@ -167,13 +190,14 @@ export function makeCliPermissionRelay(deps: CliPermissionRelayDeps): CliPermiss
       }
       // 只在真开了码(主人不在、手机 / 微信能拍)时才记 waiting:主人在终端前自己答的那种,
       // 不会再有事件告诉我们答完了,记了就会一直挂着「等你批准」(评审 10-15 #1)。
-      try { deps.onAsked?.(req) } catch { /* 登记处出错不影响中继 */ }
       let hash = newPermissionHash()
       while (entries.has(hash)) hash = newPermissionHash()
       const entry: Entry = { sessionId: req.session_id, owner: opts?.owner, status: 'pending', waiters: [], polling: 0, lastPollAt: received }
       entries.set(hash, entry)
+      try { deps.onAsked?.(req, hash) } catch { /* 登记处出错不影响中继 */ }
       entry.timer = setTimeout(() => expire(hash), Math.max(0, expiresAt - Date.now()))
       entry.timer.unref?.()
+      watchAbsence(hash, entry)
       const active = () => {
         if (entry.status !== 'pending' || entries.get(hash) !== entry) return false
         if (Date.now() < expiresAt) return true
@@ -239,17 +263,19 @@ export function makeCliPermissionRelay(deps: CliPermissionRelayDeps): CliPermiss
       const e = entries.get(hash)
       if (!e || e.owner !== owner) return Promise.resolve('unknown')
       if (e.status !== 'pending') return Promise.resolve(e.status)
+      clearTimeout(e.absent)
       e.polling++
       e.lastPollAt = Date.now()
       return new Promise((resolve) => {
         let done = false
-        const finish = () => { if (done) return; done = true; clearTimeout(t); e.polling--; e.lastPollAt = Date.now(); resolve(entries.get(hash)?.status ?? 'unknown') }
+        const finish = () => { if (done) return; done = true; clearTimeout(t); e.waiters = e.waiters.filter(w => w !== finish); e.polling--; e.lastPollAt = Date.now(); watchAbsence(hash, e); resolve(entries.get(hash)?.status ?? 'unknown') }
         const t = setTimeout(finish, maxMs)
         ;(t as { unref?: () => void }).unref?.()
         e.waiters.push(finish)
       })
     },
-    pendingHash(sessionId) {
+    pendingHash(sessionId, ask) {
+      if (ask !== undefined) { const e = ask ? entries.get(ask) : undefined; return ask && e?.sessionId === sessionId && e.status === 'pending' ? ask : null }
       let found: string | null = null
       // Map 按插入序:同一会话有多条时取最新开的那条。
       for (const [h, e] of entries) if (e.sessionId === sessionId && e.status === 'pending') found = h
@@ -259,15 +285,16 @@ export function makeCliPermissionRelay(deps: CliPermissionRelayDeps): CliPermiss
       return entries.get(hash)?.status === 'pending'
     },
     rememberRule(hash) { const e = entries.get(hash); return e?.status === 'pending' ? e.rememberRule : undefined },
-    expire,
+    expire(hash, owner) { if (entries.get(hash)?.owner === owner) expire(hash) },
     expireSession(sessionId, owner) {
       // 这条会话又有了动静(Stop / 新 prompt / 结束):终端那头已经自己答过了,
       // 还挂着的码作废 —— 否则手机点「允许」会回 ok,其实没人在等(评审 10-15 #5)。
       for (const [h, e] of entries) if (e.sessionId === sessionId && e.owner === owner && e.status === 'pending') expire(h)
     },
     dispose() {
-      for (const e of entries.values()) { clearTimeout(e.timer); if (e.retain) clearTimeout(e.retain); for (const w of e.waiters) w() }
+      const all = [...entries.values()]
       entries.clear()
+      for (const e of all) { clearTimeout(e.timer); clearTimeout(e.absent); if (e.retain) clearTimeout(e.retain); for (const w of e.waiters) w() }
     },
   }
 }

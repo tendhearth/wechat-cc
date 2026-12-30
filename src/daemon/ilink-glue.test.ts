@@ -588,6 +588,30 @@ describe('微信拍板的省事路径(2026-09-10:手机上「y og0ez」太难打
     expect(await p1).toBe('allow')
     await a.flush()
   })
+  it('前一张没答就作废了,又来一张:光回「y」不算到新的头上,带码才批;答过一次就恢复', async () => {
+    const a = makeIlinkAdapter({ stateDir: newStateDir(), accounts: [acct], ...newAdapterDeps() })
+    const sent: string[] = []
+    const wire = fakeApprovalWire(a, 'chat-1', sent)
+    let until = Date.now() + 60_000
+    const p1 = a.askUser('chat-1', 'Bash: ls', 'h0001', 60_000, { deadline: () => until })
+    await Promise.all(wire.mock.results.map(result => result.value))
+    until = 0                      // 主人回到电脑前,中继收卡
+    a.sweepPendingPermissions()
+    expect(await p1).toBe('timeout')
+    const p2 = a.askUser('chat-1', 'Bash: rm -rf dist', 'h0002', 60_000)
+    await Promise.all(wire.mock.results.map(result => result.value))
+    expect(await a.handlePermissionReply('y', 'chat-1')).toBe(true)
+    expect(sent.at(-1)).toContain('已经作废了')
+    expect(sent.at(-1)).toContain('02:Bash: rm -rf dist')
+    expect(a.listPendingPermissions()).toHaveLength(1)
+    expect(a.handlePermissionReply('y 02', 'chat-1')).toBe(true)
+    expect(await p2).toBe('allow')
+    const p3 = a.askUser('chat-1', 'Bash: pwd', 'h0003', 60_000)
+    await Promise.all(wire.mock.results.map(result => result.value))
+    expect(a.handlePermissionReply('y', 'chat-1')).toBe(true)
+    expect(await p3).toBe('allow')
+    await a.flush()
+  })
   it('未知的码不认', () => {
     const a = makeIlinkAdapter({ stateDir: newStateDir(), accounts: [acct], ...newAdapterDeps() })
     expect(a.handlePermissionReply('y 42', 'chat-1')).toBe(false)
