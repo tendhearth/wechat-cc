@@ -8,9 +8,8 @@
  */
 import type { CliSessionInfo } from '../../app/cli-events'
 import type { YiHub } from '../../app/yi-hub'
-import { PHONE_CLI_SAY_MAX, type CliPhoneActions, type CliPhoneSayResult, type CliPhoneSayState } from './phone-actions'
+import { PHONE_CLI_SAY_MAX, type AwaySay, type CliPhoneActions, type CliPhoneSayError as SayError } from './phone-actions'
 
-type SayError = Extract<CliPhoneSayResult, { ok: false }>['error']
 /** 那台只会回这几种;别的(版本不同)一律当接不上。 */
 const ERRORS: ReadonlySet<string> = new Set<SayError>(['not_found', 'cli_session_busy', 'cli_session_ended', 'cli_session_gone', 'cli_folder_gone'])
 
@@ -21,13 +20,6 @@ export const AWAY_SETTLE_MS = 100_000
 const SETTLE_POLL_MS = 500
 const ID = /^[A-Za-z0-9._:-]{1,200}$/
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
-
-export type AwaySayOutcome = { state: 'accepted'; say_id?: string } | { state: 'refused'; error: SayError } | { state: 'silent' }
-export interface AwaySay {
-  say(s: CliSessionInfo, text: string): Promise<AwaySayOutcome>
-  /** 送进窗口那一句后来怎样了;连接断了 / 等不到 ⇒ null。 */
-  settled(s: CliSessionInfo, sayId: string): Promise<Pick<CliPhoneSayState, 'state' | 'error'> | null>
-}
 
 /** 家里这一头。 */
 export function makeAwaySay(deps: { hub: Pick<YiHub, 'cliSay'>; mine(handId: string): boolean }): AwaySay {

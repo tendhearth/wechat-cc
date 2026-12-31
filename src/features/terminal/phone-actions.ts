@@ -11,7 +11,6 @@ import { randomBytes } from 'node:crypto'
 import { rowInfo, type CliEventHub, type CliSessionInfo } from '../../app/cli-events'
 import type { CliSessionView } from '../../ports/cli-session'
 import type { TerminalStepPayload } from '../../ports/terminal-steps'
-import type { AwaySay } from './away-say'
 import type { CliReplyCore } from './reply-handler'
 import type { CliHelperT } from '@wechat-cc/protocol/desktop-api'
 import { ACTIVITY_MAX_ITEMS } from './cli-activity'
@@ -33,6 +32,15 @@ type SessionFile = { session_id: string; source: string; transcript_path?: strin
 export interface CliPhoneSayState { id: string; state: 'sending' | 'sent' | 'failed'; error?: string; at: number }
 /** say_id 只在送进开着的窗口时给(那条路是后台的,要回头看结果);resume 那条路收下就是开跑了。 */
 export type CliPhoneSayResult = { ok: true; say_id?: string } | { ok: false; error: 'not_found' | 'cli_session_busy' | 'cli_session_ended' | 'cli_session_remote' | 'cli_computer_offline' | 'cli_session_gone' | 'cli_folder_gone' }
+
+export type CliPhoneSayError = Extract<CliPhoneSayResult, { ok: false }>['error']
+/** 交给另一台电脑去说(away-say.ts)。silent = 送出去了,没等到回音。 */
+export type AwaySayOutcome = { state: 'accepted'; say_id?: string } | { state: 'refused'; error: CliPhoneSayError } | { state: 'silent' }
+export interface AwaySay {
+  say(s: CliSessionInfo, text: string): Promise<AwaySayOutcome>
+  /** 送进窗口那一句后来怎样了;连接断了 / 等不到 ⇒ null。 */
+  settled(s: CliSessionInfo, sayId: string): Promise<Pick<CliPhoneSayState, 'state' | 'error'> | null>
+}
 
 export interface CliPhoneActions {
   activeRun?(sessionId:string):string|null

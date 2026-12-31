@@ -628,7 +628,7 @@ describe('主人另一台电脑上的会话:手机看跟到这里存着的那份
   })
 
   it('说一句:交给那台;进了窗口的等它回结果;没回音说不确定;被拒的照实回', async () => {
-    const outcomes: import('./away-say').AwaySayOutcome[] = [{ state: 'accepted' }, { state: 'accepted', say_id: 'w1' }, { state: 'silent' }, { state: 'refused', error: 'cli_computer_offline' }]
+    const outcomes: import('./phone-actions').AwaySayOutcome[] = [{ state: 'accepted' }, { state: 'accepted', say_id: 'w1' }, { state: 'silent' }, { state: 'refused', error: 'cli_computer_offline' }]
     const sent: string[] = [], noted: string[] = []
     let settle: (o: { state: 'sent' }) => void = () => {}
     const a = actions({
