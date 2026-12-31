@@ -26,9 +26,10 @@ for(const size of [{width:1400,height:900},{width:760,height:700},{width:390,hei
    if(p==='/fixture-file'){reads++;const result=failRead?{status:404,body:{error:'not_found'}}:await handler(u.searchParams,null);await route.fulfill({status:result.status,json:result.body});return}
    try{await route.fulfill({contentType:p==='/'?'text/html':/\.m?js$/.test(p)?'text/javascript':p.endsWith('.css')?'text/css':'application/octet-stream',body:p==='/'?shell(events):await readFile(source+p)})}catch{await route.fulfill({status:404,body:''})}})
   const mine=page.getByRole('group',{name:'我'}).getByTestId('thread-open'),theirs=page.getByRole('group',{name:'CC'}).getByTestId('thread-open')
-  await page.goto('http://127.0.0.1:4271');await expect(page.getByTestId('thread-open')).toHaveCount(4);expect(reads).toBe(0)
+  // 图快滚到就自己去取(这里取不到 ⇒ 退回名字和「打开」);文件照旧点开才取
+  await page.goto('http://127.0.0.1:4271');await expect(page.getByTestId('thread-open')).toHaveCount(4);expect(reads).toBe(2)
   await expect(page.getByTestId('chat-original-unavailable')).toHaveCount(1);await expect(page.getByTestId('thread-voice')).toContainText('已经完成');await expect(page.getByTestId('thread-sticker')).toContainText('开心')
-  await page.reload();await expect(page.getByTestId('thread-open')).toHaveCount(4);expect(reads).toBe(0)
+  await page.reload();await expect(page.getByTestId('thread-open')).toHaveCount(4);expect(reads).toBe(4)
   await mine.click();failRead=false;await page.getByRole('button',{name:'重试',exact:true}).click();await expect(page.locator('dialog img')).toBeVisible();await page.keyboard.press('Escape');failRead=true
   await page.locator('#converse-input').fill('保留正在写的内容');await theirs.first().click();await expect(page.locator('dialog [role=status]')).toContainText('无法读取');failRead=false;await page.getByRole('button',{name:'重试',exact:true}).click()
   await expect(page.locator('dialog h6')).toHaveText('小标题');await page.locator('dialog details summary').click();expect(await page.locator('dialog details pre').textContent()).toBe(documentText)
@@ -38,6 +39,12 @@ for(const size of [{width:1400,height:900},{width:760,height:700},{width:390,hei
   await theirs.nth(2).click();await expect(page.locator('dialog h1')).toHaveCount(0);await expect(page.locator('dialog pre')).toHaveText(documentText);await page.keyboard.press('Escape')
   await page.evaluate(({text,png})=>{const dt=new DataTransfer();dt.items.add(new File([text],'live.md',{type:'text/markdown'}));dt.items.add(new File([Uint8Array.from(atob(png),c=>c.charCodeAt(0))],'live.png',{type:'image/png'}));document.querySelector('#converse-root')!.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}))},{text:documentText,png})
   await expect(page.locator('#converse-images .converse-image-chip')).toHaveCount(2);await page.locator('#converse-send').click();await page.getByTestId('thread-sent-file').click();await expect(page.locator('dialog h6')).toHaveText('小标题');await page.keyboard.press('Escape');await page.getByTestId('thread-sent-image').click();await expect(page.locator('dialog img')).toBeVisible();await page.keyboard.press('Escape')
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  // 取得到 ⇒ 图直接画在对话里,点一下放大,不再取一遍;停在最新那一条
+  await page.reload();const pictures=page.getByTestId('thread-picture');await expect(pictures).toHaveCount(2);await expect(page.getByTestId('thread-open')).toHaveCount(2)
+  await expect.poll(()=>pictures.last().locator('img').evaluate((img:HTMLImageElement)=>[img.naturalWidth,img.naturalHeight])).toEqual([240,120]);expect(await pictures.last().boundingBox()).toMatchObject({width:240,height:120})
+  await expect.poll(()=>page.locator('#converse-scroll').evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeLessThan(2);await page.screenshot({path:info.outputPath('inline-pictures.png')})
+  const before=reads;await pictures.last().click();await expect(page.locator('dialog img')).toBeVisible();expect(reads).toBe(before);await page.keyboard.press('Escape');await expect(pictures.last()).toBeFocused()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
  }finally{await rm(dir,{recursive:true,force:true})}
 })

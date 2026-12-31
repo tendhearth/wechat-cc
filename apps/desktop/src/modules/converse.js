@@ -12,7 +12,8 @@ import { mountOwnerConversation } from './conversation-contracts.js'
 // a recent owner-history projection plus a current-session message list and a
 // compose row. Same vanilla-JS module shape as dialogue-page.js / logs.js.
 
-import {openOwnerChatFile,openConversationImage,openLocalConversationFile} from "./converse-media.js"
+import {openOwnerChatFile,openConversationImage,openLocalConversationFile,readOwnerChatFile} from "./converse-media.js"
+import {createChatPictures,isPictureName} from "./chat-pictures.js"
 import { terminalReferenceHtml, paintTerminalReferences, setTerminalActionsSupported } from './conversation-sessions.js'
 import { matterReferenceHtml, updateConversationMatters, mountMatterReferences } from './conversation-matters.js'
 import { deskSpeakerHtml } from './desk-page.js'
@@ -55,6 +56,7 @@ let turnRunning = false
 /** @type {Map<string,ConversationPlace>} */ let placesByMessage = new Map()
 /** @type {{selectKey:(key:string)=>void}|null} */ let placeNavigation = null
 /** 对话区怎么画(和手机同一份)。 @type {ReturnType<typeof createSharedThread>|null} */ let sharedThread = null
+/** 对话里直接画出来的图。 @type {ReturnType<typeof createChatPictures>|null} */ let pictures = null
 // 此刻里拖进 / 粘进来、还没发出去的图(2026-10-05)。url 是本页的 blob 预览,发出去时只带 mime + base64。
 // 2026-10-06 起也收文档(PDF / 文本 / Markdown / CSV / JSON / Word / Excel / PPT):图显示缩略图,文档显示名字。
 /** @type {{ id: number, mime: string, data_b64: string, url: string, name: string }[]} */
@@ -1169,13 +1171,27 @@ function wireEvents(root, deps) {
     const btn = target.closest(".voice-replay-btn")
     if (btn instanceof HTMLElement) act.speak(Number(btn.dataset.msgId), btn.dataset.replyPart === undefined ? undefined : Number(btn.dataset.replyPart))
   })
+  const invokeApi = deps.invokeWorkbenchApi
+  pictures = invokeApi ? createChatPictures({
+    read: (messageId, index, maxBytes) => readOwnerChatFile(invokeApi, messageId, index, maxBytes),
+    changed: () => renderReading(),
+    inUse: () => new Set(messages.flatMap(m => m.messageId ? [m.messageId] : [])),
+  }) : null
   const retry = /** @type {HTMLButtonElement|null} */ (root.querySelector('#converse-view-retry'))
   if (retry) sharedThread = createSharedThread({
     button: retry, actions: act, referenceHtml: m => messageHtml(m),
-    rowsOf: list => threadRows(list, { names: replyAgentNames, placeOf }),
+    rowsOf: list => threadRows(list, { names: replyAgentNames, placeOf, pictureOf: (m, index) => {
+      const a = m.attachments?.[index]
+      if (!pictures || !m.messageId || !a || !(a.kind === 'sticker' ? a.file : a.kind === 'file' && isPictureName(a.name))) return undefined
+      return pictures.get(m.messageId, sourceIndex(m, index))
+    } }),
     repaint: () => renderReading({ follow: true }),
+    wantPicture: (id, index) => { const m = messages.find(one => one.id === id); if (m?.messageId) pictures?.want(m.messageId, sourceIndex(m, index)) },
   })
 }
+
+/** 画面上第几个附件 → 存着的第几个(读不懂的那几个没画)。 @param {ConverseMsg} m @param {number} index */
+function sourceIndex(m, index) { return m.attachmentSourceIndexes?.[index] ?? index }
 
 /** 点开一条消息里的东西:两种画面走同一份。 @param {Deps} deps */
 function messageActions(deps) {
@@ -1199,7 +1215,7 @@ function messageActions(deps) {
     },
     openAttachment(/** @type {number} */ id, /** @type {number} */ index) {
       const m = find(id), a = m?.attachments?.[index]
-      if (m?.messageId && a && (a.kind === 'file' || a.kind === 'sticker')) openOwnerChatFile(deps, m.messageId, m.attachmentSourceIndexes?.[index] ?? index, a.kind === 'file' ? a.name : a.label)
+      if (m?.messageId && a && (a.kind === 'file' || a.kind === 'sticker')) openOwnerChatFile(deps, m.messageId, sourceIndex(m, index), a.kind === 'file' ? a.name : a.label, pictures?.file(m.messageId, sourceIndex(m, index)))
     },
     playVoice(/** @type {number} */ id, /** @type {number} */ index) {
       const a = find(id)?.attachments?.[index]

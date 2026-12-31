@@ -14,6 +14,7 @@ import { replyAgentName, replyAttribution, replyProvider } from './reply-avatar.
 const SOURCES = /** @type {Record<string, string>} */ ({ wechat: '微信', desktop: '电脑', phone: '手机' })
 
 /** @typedef {import('./converse.js').ConverseMsg} ConverseMsg */
+/** @typedef {import('./chat-pictures.js').Picture} Picture */
 /** @typedef {import('../../../app/src/desktop/thread-types').ThreadRow} ThreadRow */
 /** @typedef {import('../../../app/src/desktop/thread-types').ThreadPart} ThreadPart */
 /** @typedef {import('../../../app/src/desktop/thread-types').DesktopThreadSource} ThreadSource */
@@ -25,10 +26,12 @@ const pad = (/** @type {number} */ n) => String(n).padStart(2, '0')
 /**
  * 桌面的消息 → 新画面要画的一行行。纯函数。
  * @param {readonly ConverseMsg[]} messages
- * @param {{ names?: Record<string, string>, placeOf?: (m: ConverseMsg) => { key: string, name: string } | null | undefined }} [with_]
+ * @param {{ names?: Record<string, string>, placeOf?: (m: ConverseMsg) => { key: string, name: string } | null | undefined,
+ *   pictureOf?: (m: ConverseMsg, index: number) => Picture | undefined }} [with_]
+ *   pictureOf:这个附件是图 ⇒ 取到了没有;不是图 ⇒ undefined
  * @returns {ThreadRow[]}
  */
-export function threadRows(messages, { names = {}, placeOf } = {}) {
+export function threadRows(messages, { names = {}, placeOf, pictureOf } = {}) {
   let day = ''
   return messages.map(m => {
     const date = messageDay(m.at)
@@ -38,7 +41,7 @@ export function threadRows(messages, { names = {}, placeOf } = {}) {
     if (m.matterId || m.terminalId) return { ...head, kind: 'slot' }
     if (m.role === 'error' || m.role === 'system') return { ...head, kind: 'line', tone: m.role, text: m.text }
     if (m.pending) return { ...head, kind: 'line', tone: 'pending', text: m.text }
-    const parts = messageParts(m, date, placeOf?.(m) ?? undefined)
+    const parts = messageParts(m, date, placeOf?.(m) ?? undefined, index => pictureOf?.(m, index))
     const providers = [...new Set(parts.map(p => replyProvider(p.bubble)).filter(Boolean))]
     return {
       ...head, kind: 'message', parts,
@@ -49,8 +52,8 @@ export function threadRows(messages, { names = {}, placeOf } = {}) {
   })
 }
 
-/** @param {ConverseMsg} m @param {Date | null} date @param {{ key: string, name: string } | undefined} place @returns {ThreadPart[]} */
-function messageParts(m, date, place) {
+/** @param {ConverseMsg} m @param {Date | null} date @param {{ key: string, name: string } | undefined} place @param {(index: number) => Picture | undefined} pictureOf @returns {ThreadPart[]} */
+function messageParts(m, date, place, pictureOf) {
   const side = m.role === 'user' ? /** @type {const} */ ('me') : /** @type {const} */ ('cc')
   const all = m.attachments ?? [], narration = m.narration ?? []
   /**
@@ -69,9 +72,11 @@ function messageParts(m, date, place) {
     attachments: files.flatMap(index => {
       const a = all[index]
       if (!a) return []
+      const picture = a.kind === 'voice' || (a.kind === 'sticker' && a.image) ? undefined : pictureOf(index)
+      const drawn = picture ? { picture } : {}
       return [a.kind === 'voice' ? { index, kind: a.kind, text: a.text }
-        : a.kind === 'sticker' ? { index, kind: a.kind, label: a.label, ...(a.image ? { image: a.image } : {}), canOpen: !!(m.messageId && a.file) }
-          : { index, kind: a.kind, name: a.name, canOpen: !!m.messageId, ...(a.ref ? { ref: a.ref } : {}) }]
+        : a.kind === 'sticker' ? { index, kind: a.kind, label: a.label, ...(a.image ? { image: a.image } : {}), canOpen: !!(m.messageId && a.file), ...drawn }
+          : { index, kind: a.kind, name: a.name, canOpen: !!m.messageId, ...(a.ref ? { ref: a.ref } : {}), ...drawn }]
     }),
     speak: side === 'cc' && who.speaker !== 'notice' && !!text.trim(),
     ...(part === undefined ? {} : { part }), ...(at ? { place: at } : {}),
@@ -100,12 +105,13 @@ function openLink(url) {
 
 /**
  * @param {{ button: HTMLButtonElement, actions: Omit<ThreadSource, 'openLink' | 'failed'>, referenceHtml: (m: ConverseMsg) => string,
- *   rowsOf: (messages: readonly ConverseMsg[]) => ThreadRow[], repaint: () => void, load?: (again: number) => Promise<SharedUi> }} deps
+ *   rowsOf: (messages: readonly ConverseMsg[]) => ThreadRow[], repaint: () => void, wantPicture?: (id: number, index: number) => void, load?: (again: number) => Promise<SharedUi> }} deps
  *   referenceHtml:交办的事 / 终端会话那两种行,照旧由桌面画(状态会从别处改它们),放进新画面的空位里
  *   repaint:换了画面以后重画
+ *   wantPicture:这张图快滚到了,可以去取了
  *   load:again = 第几次重试;没加载成的模块浏览器会记住失败,换个地址才会真的再读一次
  */
-export function createSharedThread({ button, actions, referenceHtml, rowsOf, repaint, load = again => /** @type {Promise<any>} */ (again ? import(`../generated/shared-ui.js?again=${again}`) : import('../generated/shared-ui.js')) }) {
+export function createSharedThread({ button, actions, referenceHtml, rowsOf, repaint, wantPicture = () => {}, load = again => /** @type {Promise<any>} */ (again ? import(`../generated/shared-ui.js?again=${again}`) : import('../generated/shared-ui.js')) }) {
   const host = document.createElement('div')
   host.id = 'converse-thread'
   footKeepsNoFocus(host)
@@ -155,12 +161,29 @@ export function createSharedThread({ button, actions, referenceHtml, rowsOf, rep
     for (const [id, { node }] of references) if (!live.has(id)) { node.remove(); references.delete(id) }
   }
 
+  /** @type {IntersectionObserver | null} */ let watcher = null
+  const want = (/** @type {Element} */ node) => {
+    const row = /** @type {HTMLElement | null} */ (node.closest('[data-converse-message]'))
+    if (row) wantPicture(Number(row.dataset.converseMessage), Number(/** @type {HTMLElement} */ (node).dataset.pictureWanted))
+  }
+  /** 还没取的图:离看得见的地方不到一屏才去取。 */
+  function watchPictures() {
+    watcher?.disconnect(); watcher = null
+    const waiting = [...host.shadowRoot?.querySelectorAll('[data-picture-wanted]') ?? []]
+    if (!waiting.length) return
+    if (typeof IntersectionObserver !== 'function') { waiting.forEach(want); return }
+    const seen = watcher = new IntersectionObserver(entries => {
+      for (const e of entries) if (e.isIntersecting) { seen.unobserve(e.target); want(e.target) }
+    }, { root: host.parentElement, rootMargin: '600px 0px' })
+    for (const node of waiting) seen.observe(node)
+  }
+
   /** converse-reading.js 拿它画和量;同一个对象,换画面才换。 */
   const surface = {
     host,
     /** @param {readonly any[]} messages */
     paint(messages) {
-      try { paintReferences(messages); mounted?.update(rowsOf(messages)) } catch (error) { fail(error) }
+      try { paintReferences(messages); mounted?.update(rowsOf(messages)); watchPictures() } catch (error) { fail(error) }
     },
     rows: () => mounted?.rows() ?? [],
     selecting: () => mounted?.selecting() ?? false,

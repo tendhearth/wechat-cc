@@ -19,6 +19,28 @@ function Tap({ id, label, onPress, children }: { id: string; label: string; onPr
   </Pressable>
 }
 
+const STICKER = 120, PICTURE = { width: 360, height: 420, narrow: 160 }
+/** 画多大:小图不放大;又长又窄的(整页截图)留够宽,只露最上面一段,点开看全。full:整张图有多高。 */
+export function pictureBox(w: number, h: number): { width: number; height: number; full: number } {
+  const scale = Math.min(1, PICTURE.width / w, PICTURE.height / h)
+  const width = Math.round(w * scale < Math.min(w, PICTURE.narrow) ? Math.min(w, PICTURE.narrow * 1.5) : w * scale)
+  const full = Math.max(1, Math.round(h * width / w))
+  return { width, height: Math.min(full, PICTURE.height), full }
+}
+
+/** 图直接画出来,点一下放大;还没取到时占着位置。 */
+function Picture({ a, name, lang, onOpen }: { a: ThreadAttachment & { picture: Exclude<NonNullable<ThreadAttachment['picture']>, 'missing'> }; name: string; lang: Lang; onOpen(): void }) {
+  const zh = lang === 'zh-Hans', sticker = a.kind === 'sticker', p = a.picture
+  const label = `${zh ? '打开图片' : 'Open image'} ${name}`
+  if (p === 'wanted') return <View testID="thread-picture-wait" {...{ dataSet: { pictureWanted: String(a.index) } } as unknown as ViewProps}
+    style={{ minHeight: sticker ? STICKER : MIN, minWidth: STICKER, justifyContent: 'center' }}><Txt role="small" tone="inkSoft" content="user">{name}</Txt></View>
+  const box = sticker ? { width: STICKER, height: STICKER, full: STICKER } : pictureBox(p.width, p.height)
+  return <Pressable testID="thread-picture" accessibilityRole="imagebutton" accessibilityLabel={label} onPress={onOpen}
+    style={({ pressed }) => ({ width: box.width, height: box.height, maxWidth: '100%', overflow: 'hidden', ...(sticker ? {} : { borderRadius: radius.nav }), opacity: pressed ? 0.85 : 1 })}>
+    <Image source={{ uri: p.src }} style={{ width: '100%', height: box.full }} resizeMode="contain" />
+  </Pressable>
+}
+
 function Attachments({ id, items, lang, on }: { id: number; items: ThreadAttachment[]; lang: Lang; on: ThreadActions }) {
   const zh = lang === 'zh-Hans'
   return <View testID="thread-attachments" style={{ gap: space.xs, maxWidth: '88%' }}>
@@ -29,6 +51,11 @@ function Attachments({ id, items, lang, on }: { id: number; items: ThreadAttachm
         </Tap>
       : a.kind === 'sticker' && a.image
         ? <Image key={a.index} testID="thread-sticker" accessibilityLabel={t(lang, 'chat.sticker', { label: a.label })} source={{ uri: a.image }} style={{ width: 120, height: 120 }} resizeMode="contain" />
+        : a.picture && a.picture !== 'missing'
+        ? <View key={a.index} style={{ alignItems: 'flex-start' }}>
+            <Picture a={{ ...a, picture: a.picture }} name={a.kind === 'file' ? a.name : a.label} lang={lang} onOpen={() => on.openAttachment(id, a.index)} />
+            {a.kind === 'file' && a.ref ? <Tap id="thread-reveal" label={zh ? '在访达中显示' : 'Show in Finder'} onPress={() => on.reveal(a.ref!)} /> : null}
+          </View>
         : <View key={a.index} testID={`thread-${a.kind}`} style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.m }}>
             {a.kind === 'file' ? <><Icon name="file" /><Txt role="small" content="user" selectable style={{ flexShrink: 1 }}>{a.name}</Txt></>
               : <Txt role="small" tone="inkSoft">{t(lang, 'chat.stickerOnline', { label: a.label })}</Txt>}
