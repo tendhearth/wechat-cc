@@ -12,7 +12,7 @@ test('Codex confirmation and changed definitions update automatically in connect
   await page.goto(shimUrl, { waitUntil: 'domcontentloaded' })
   await page.waitForFunction(() => document.documentElement.dataset.mode && document.documentElement.dataset.mode !== 'loading')
   await page.evaluate(() => { document.documentElement.dataset.mode = 'dashboard' })
-  await page.locator('#dash-global-rail .cc-home-details > summary').click()
+  await page.locator('#desk-cc-status').click()
   const disclosure = page.locator('#now-connections .nc-needs-you')
   await expect(disclosure.locator('summary').first()).toContainText('1 个连接问题')
   await disclosure.locator(':scope > summary').click()

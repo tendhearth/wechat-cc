@@ -110,14 +110,13 @@ test('宽窗两栏、地方两层、同一列说话和输入，记忆留在右�
   await expect(rail.locator('#now-connections')).toBeVisible()
   await statusButton.click()
   await expect(rail.locator('#now-connections')).toBeHidden()
-  await statusButton.focus()
-  await page.keyboard.press('Tab')
-  const connections = rail.locator('.cc-home-details > summary')
-  await expect(connections).toBeFocused()
-  await page.keyboard.press('Enter')
-  await expect(rail.locator('#now-connections')).toBeVisible()
+  await statusButton.click()
   await expect(rail.locator('#companion-desktop-start')).toBeVisible()
-  await page.keyboard.press('Enter')
+  // 点左栏的别处也收起。
+  const box = (await rail.boundingBox())!
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 120) // 列表和「更多」之间的空处
+  await expect(rail.locator('#now-connections')).toBeHidden()
+  await statusButton.focus()
   const nav = rail.getByRole('navigation', { name: '主导航' })
   for (const name of ['搜索', '本子', '记忆', '回忆']) {
     const entry = nav.getByRole('button', { name })
@@ -344,6 +343,8 @@ test('CC 用新鲜数据说现状，状态点和选中行跟随列表', async ({
   await expect(moving).toHaveCSS('opacity', '1')
   places = []
   await expect(situation).toHaveText('都安静，没有要你管的。', { timeout: 10_000 })
+  // 最常见的一句,要看得全。
+  expect(await situation.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   places = {status:503}
   await expect(situation).toBeHidden({ timeout: 10_000 })
   await expect(page.locator('#desk-cc-presence')).toHaveText('暂时读不到任务列表')

@@ -145,7 +145,7 @@ test('连接面板里点「换」:带到设置,聊天那一行已经展开', asy
   } })
   await page.goto(shimUrl)
   await expect(page.locator('main.dashboard')).toBeVisible({ timeout: 10_000 })
-  await page.locator('#dash-global-rail .cc-home-details > summary').click()
+  await page.locator('#desk-cc-status').click()
   await page.locator('#now-connections .nc-brain').getByRole('button', { name: '换模型' }).click()
   await expect(page.locator('#settings-drawer')).toHaveClass(/is-open/)
   await expect(page.getByTestId('assignment-chat-open')).toHaveAttribute('aria-expanded', 'true')

@@ -32,6 +32,45 @@ export const HEX_BUDGET: Record<string, number> = {
 /** Task 10 加 cc-life.css、cc-now.css;Task 12 加工作台三份(styles/workbench*.css、styles/task-entry.css);converse.css 新建即零。 */
 const ZERO_HEX: string[] = ['cc-life.css', 'cc-now.css', 'styles/workbench.css', 'styles/task-entry.css', 'styles/converse.css', 'styles/desk-two-pane.css']
 
+/** 写死的字号 / 圆角 / 间距有几处(注释不算;间距里 0、1px、2px 的细调不算)。规范见 docs/reference/desktop-ui-style.md。 */
+export function hardcodedSizes(css: string): { size: number; radius: number; space: number } {
+  const out = { size: 0, radius: 0, space: 0 }
+  const source = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  for (const [, prop, value] of source.matchAll(/(?<![\w-])(font|font-size|border(?:-[a-z]+)*-radius|(?:padding|margin)(?:-[a-z]+)*|(?:row-|column-)?gap)\s*:\s*([^;{}]+)/g)) {
+    const px = [...value!.matchAll(/(?<![\w.])(\d*\.?\d+)px/g)].map(m => Number(m[1]))
+    if (prop === 'font' || prop === 'font-size') out.size += px.length
+    else if (prop!.endsWith('radius')) out.radius += px.filter(n => n > 0).length
+    else out.space += px.filter(n => n > 2).length
+  }
+  return out
+}
+/** 2026-12-30 实测基线,[字号, 圆角, 间距]。只许往下改;没列出来的文件(新文件)是零。 */
+const SIZE_BUDGET: Record<string, readonly [number, number, number]> = {
+  'animation-lab.css': [10, 16, 21],
+  'cc-life.css': [6, 3, 47],
+  'cc-now.css': [0, 0, 22],
+  'cc-page-art.css': [0, 0, 1],
+  'cc-surfaces.css': [8, 6, 24],
+  'companion-window.css': [16, 14, 36],
+  'island/island.css': [8, 9, 18],
+  'postcard-album.css': [0, 0, 12],
+  'shared/agent-avatars.css': [0, 0, 1],
+  'styles.css': [257, 129, 596],
+  'styles/converse.css': [6, 8, 127],
+  'styles/desk-two-pane.css': [75, 31, 207],
+  'styles/forage.css': [0, 1, 2],
+  'styles/lab-map.css': [11, 9, 23],
+  'styles/notebook.css': [10, 2, 11],
+  'styles/pdf-reader.css': [0, 0, 12],
+  'styles/places.css': [2, 0, 3],
+  'styles/record-reader.css': [0, 0, 30],
+  'styles/secondary-minimal.css': [0, 0, 34],
+  'styles/settings-memory.css': [0, 0, 1],
+  'styles/task-entry.css': [12, 3, 31],
+  'styles/todos.css': [0, 0, 4],
+  'styles/workbench.css': [129, 25, 385],
+}
+
 function mixedIdSelectorLists(css: string): string[] {
   const violations: string[] = []
   const candidates: string[] = []
@@ -186,6 +225,27 @@ describe('desktop design style', () => {
       if (budget === undefined) continue
       expect(hexCount(readFileSync(f, 'utf8')), r).toBeLessThanOrEqual(budget)
     }
+  })
+  it('literal font sizes, radii and spacing: ratchet', () => {
+    const over = CSS.flatMap(f => {
+      const r = rel(f).replaceAll('\\', '/')
+      const found = hardcodedSizes(readFileSync(f, 'utf8'))
+      const [size, radius, space] = SIZE_BUDGET[r] ?? [0, 0, 0]
+      return [
+        ...(found.size > size ? [`${r}: 字号 ${found.size} 处,上限 ${size}`] : []),
+        ...(found.radius > radius ? [`${r}: 圆角 ${found.radius} 处,上限 ${radius}`] : []),
+        ...(found.space > space ? [`${r}: 间距 ${found.space} 处,上限 ${space}`] : []),
+      ]
+    })
+    expect(over, '多写了写死的数值。换成 var(--th-size-* / --th-radius-* / --th-space-*),见 docs/reference/desktop-ui-style.md').toEqual([])
+  })
+  it('counts literal sizes in shorthands and skips tokens, comments and hairline nudges', () => {
+    expect(hardcodedSizes(`
+      /* font-size: 99px */
+      .a { font: 500 12.5px/1.4 var(--th-font-sans); border-radius: 8px 8px 0 0; padding: 0 10px 2px; margin-left: -6px }
+      .b { font-size: var(--th-size-small); border-radius: var(--th-radius-nav); gap: var(--th-space-s); width: 320px; line-height: 20px }
+      .c { --gap: 20px; border-top-left-radius: 6px; row-gap: 1px; margin: calc(100% + 3px) auto }
+    `)).toEqual({ size: 1, radius: 3, space: 3 })
   })
 })
 

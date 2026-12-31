@@ -122,14 +122,14 @@ test('B3 captures settings, connections, and the way they fold',async({page,shim
   await expect(page.locator('#autostart-toggle').locator('..')).toHaveCSS('min-height','64px')
  }
  await page.locator('#settings-close').click()
- await page.locator('#dash-global-rail .cc-home-details > summary').click()
+ await page.locator('#desk-cc-status').click()
  await page.locator('#now-connections .nc-needs-you > summary').click()
  await page.locator('#now-connections .nc-diagnostics > summary').click()
  await expect(page.locator('.nc-capability:visible')).toHaveCount(4)
  await expect(page.locator('.nc-needs-you .nc-capability')).toHaveCount(1)
  await expect(page.locator('.nc-diagnostics .nc-source')).toContainText('知识库')
  await page.screenshot({path:join(out!,`desktop-connections-${phase}.png`)})
- await page.locator('#dash-global-rail .cc-home-details > summary').click()
+ await page.locator('#desk-cc-status').click()
 })
 
 

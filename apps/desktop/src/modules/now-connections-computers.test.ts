@@ -43,19 +43,19 @@ describe('computerRows', () => {
 })
 
 describe('mountNowConnections:电脑那几行', () => {
-  it('单台用身体亮的图标，没有点、没有 data-computer-id', async () => {
+  it('单台没有点、没有 data-computer-id', async () => {
     const h = document.createElement('div')
     await mountNowConnections({ host: h, call: vi.fn().mockResolvedValue(snap([home])), now: () => NOW }).refresh()
     const rows = h.querySelectorAll('.nc-computer')
     expect(rows).toHaveLength(1)
     expect(rows[0]!.textContent).toBe('家里的电脑Mac在线')
-    expect(rows[0]!.querySelector('svg.cc-home[aria-hidden=true]')).not.toBeNull()
+    expect(rows[0]!.querySelector('svg')).toBeNull()
     expect(rows[0]!.querySelector('.dot')).toBeNull()
     expect(rows[0]!.hasAttribute('data-computer-id')).toBe(false)
     expect(h.querySelector('.nc-computer-remote')).toBeNull()
   })
 
-  it('家里每只手一行，图标在名字前，名字只当文字', async () => {
+  it('家里每只手一行，名字只当文字', async () => {
     const h = document.createElement('div')
     const evil = { id: 'hand:x', label: '<img src=x onerror=alert(1)>', online: true, since: null, version: null }
     await mountNowConnections({ host: h, call: vi.fn().mockResolvedValue(snap([studio, home, unnamed, evil])), now: () => NOW }).refresh()
@@ -64,11 +64,10 @@ describe('mountNowConnections:电脑那几行', () => {
       '家里的电脑Mac在线', '手书房台式机在线', '手2不在线', '手<img src=x onerror=alert(1)>在线',
     ])
     expect(rows.map(r => r.dataset.computerId)).toEqual(['home', 'hand:1', 'hand:2', 'hand:x'])
-    expect(rows.map(r => r.querySelector('svg')?.getAttribute('class'))).toEqual(['hg-icon cc-home', 'hg-icon cc-hand', 'hg-icon cc-hand', 'hg-icon cc-hand'])
     expect(h.querySelectorAll('.nc-computer-remote')).toHaveLength(3)
     expect(h.querySelector('.nc-computer img')).toBeNull()
     expect(rows[1]!.querySelector('.nc-value')!.getAttribute('title')).toBe('书房台式机')
-    expect([...rows[2]!.children].map(c => c.className)).toEqual(['nc-overview-label', 'nc-icon', 'nc-value', 'dot bad', 'nc-detail'])
+    expect([...rows[2]!.children].map(c => c.className)).toEqual(['nc-overview-label', 'nc-value', 'dot bad', 'nc-detail'])
     expect(h.querySelectorAll('.nc-computer .dot.ok + .nc-detail')).toHaveLength(3)
   })
 
@@ -83,7 +82,6 @@ describe('mountNowConnections:电脑那几行', () => {
     expect(rows.map(r => r.querySelector('.nc-detail')!.textContent)).toEqual(['上次所知', '上次所知'])
     expect(h.querySelectorAll('.nc-computer .dot.ok')).toHaveLength(0)
     expect(h.querySelectorAll('.nc-computer .dot.unknown + .nc-detail')).toHaveLength(2)
-    expect(h.querySelectorAll('.nc-computer .nc-icon')).toHaveLength(2)
   })
 
   it('手上只把本机名写在「这台」，显示本机默认模型，任务变化不等下次连接刷新', async () => {
@@ -92,19 +90,16 @@ describe('mountNowConnections:电脑那几行', () => {
     const call = vi.fn().mockResolvedValue({ ...snap([home, studio]), brain: { provider: 'codex', name: 'Codex', model: 'chat' } })
     const ui = mountNowConnections({ host: h, call, openModel })
     const provider = { provider: 'codex', model: 'local', ok: true }
-    ui.setStatus({ hand: true, text: deskSituation(0, 0), provider })
+    ui.setStatus({ hand: true, provider })
     await ui.open()
-    expect(h.querySelector('.nc-title')?.textContent).toBe('这台是 CC 的手')
-    expect(h.querySelector('.nc-header svg.cc-hand[width="20"][aria-hidden=true]')).not.toBeNull()
-    expect([...h.querySelectorAll('.nc-overview-row')].map(row => row.textContent)).toEqual(['这台Mac', '家里的电脑', '这台接活时用Codex · local换'])
-    expect(h.querySelector('.nc-computer .cc-hand')).not.toBeNull()
-    expect(h.querySelector('.nc-computer-remote .cc-home')).not.toBeNull()
+    expect([...h.querySelectorAll('.nc-overview-row')].map(row => row.textContent)).toEqual(['这台Mac', '家里的电脑', '这台接活时用Codex · local更换'])
+    // 没有名字的那一行不留空提示。
+    expect(h.querySelector('.nc-computer-remote .nc-value')?.hasAttribute('title')).toBe(false)
     expect(h.querySelector('.nc-computer .dot')).toBeNull()
     expect(h.querySelector('.nc-computer .nc-detail')).toBeNull()
     expect(h.querySelector('.nc-needs-you')).toBeNull()
     const change = h.querySelector<HTMLButtonElement>('.nc-brain button')!
-    ui.setStatus({ hand: true, text: deskSituation(0, 1), provider: { ...provider } })
-    expect(h.querySelector('.nc-status')?.textContent).toBe('一件在做。')
+    ui.setStatus({ hand: true, provider: { ...provider } })
     expect(h.querySelector('.nc-brain button')).toBe(change)
     expect(call).toHaveBeenCalledTimes(1)
     change.click()
@@ -116,7 +111,7 @@ describe('mountNowConnections:电脑那几行', () => {
     document.body.append(h)
     const data = { ...snap([home]), brain: { provider: 'claude', name: 'Claude', model: null } }
     const ui = mountNowConnections({ host: h, call: vi.fn().mockResolvedValue(data), openModel: vi.fn() })
-    const state = { hand: true, text: deskSituation(0, 1) }
+    const state = { hand: true }
     const provider = { provider: 'claude', ok: true }
     try {
       ui.setStatus({ ...state, provider })
@@ -132,24 +127,25 @@ describe('mountNowConnections:电脑那几行', () => {
     } finally { ui.destroy(); h.remove() }
   })
 
-  it('手上空闲但有连接问题，问题紧跟头部，不能让人以为没有事要管', async () => {
+  it('手上空闲但有连接问题，问题排第一，不能让人以为没有事要管', async () => {
     const h = document.createElement('div')
     const data = { ...snap([home]), capabilities: [{ id: 'terminal', name: '终端', state: 'needs_you', reason: '需要确认' }] }
     const call = vi.fn().mockResolvedValueOnce(data).mockRejectedValueOnce(new Error('down'))
     const situation = { text: deskSituation(0, 0), stale: false, idle: true }
+    let button = ''
     const ui = mountNowConnections({ host: h, call, onSummary: needsYou => {
       const line = nowStatusLine({ alive: true }, { presence: 'ok' }, situation, needsYou)
-      ui.setStatus({ hand: true, text: line.panelText ?? line.text })
+      button = line.text
     } })
-    ui.setStatus({ hand: true, text: situation.text })
+    ui.setStatus({ hand: true })
     await ui.refresh()
-    expect(h.querySelector('.nc-status')?.textContent).toBe('')
+    expect(button).toBe('有 1 个连接问题。')
     expect(h.textContent).not.toContain('没有要你管的')
-    expect(h.querySelector('.nc-header + .nc-facts > .nc-needs-you:first-child > summary')?.textContent).toBe('1 个连接问题')
+    expect(h.querySelector('.nc-facts:first-child > .nc-needs-you:first-child > summary')?.textContent).toBe('1 个连接问题')
     expect(h.querySelector('.nc-needs-you + .nc-computer')?.textContent).toBe('这台Mac')
     expect(h.querySelector('.nc-actions .nc-diagnostics')?.textContent).not.toContain('需要确认')
     await ui.refresh()
-    expect(h.querySelector('.nc-status')?.textContent).toBe('都安静，没有要你管的。')
+    expect(button).toBe('都安静，没有要你管的。')
     expect(h.querySelector('.nc-needs-you')).toBeNull()
   })
 
@@ -166,11 +162,10 @@ describe('mountNowConnections:电脑那几行', () => {
       .mockResolvedValueOnce({ ...snap([home]), homeConnection: 'unknown' })
       .mockResolvedValueOnce(snap([home]))
     const ui = mountNowConnections({ host, call, onSummary, now: () => t })
-    ui.setStatus({ hand: true, text: '一件在做。' })
+    ui.setStatus({ hand: true })
     const remote = () => host.querySelector('.nc-computer-remote')!
     await ui.refresh()
     expect(onSummary).toHaveBeenLastCalledWith(2, 'connected')
-    expect(host.querySelector('.nc-status')?.textContent).toBe('一件在做。')
     expect(host.querySelector('.nc-needs-you summary')?.textContent).toBe('2 个连接问题')
     expect(host.querySelector('.nc-computer:first-of-type .dot')).toBeNull()
     expect(remote().querySelector('.dot.ok + .nc-detail')?.textContent).toBe('连着')
@@ -185,7 +180,6 @@ describe('mountNowConnections:电脑那几行', () => {
     for (const expected of ['unknown', 'unknown', undefined]) {
       await ui.refresh()
       expect(onSummary).toHaveBeenLastCalledWith(0, expected)
-      expect(remote().querySelector('svg.cc-home')).not.toBeNull()
       expect(remote().querySelector('.dot, .nc-detail')).toBeNull()
       expect(remote().textContent).toBe('家里的电脑')
     }
@@ -203,7 +197,7 @@ describe('mountNowConnections:电脑那几行', () => {
       ui.start()
       await vi.advanceTimersByTimeAsync(0)
       expect(onSummary).toHaveBeenLastCalledWith(1, undefined)
-      ui.setStatus({ hand: true, text: '一件在做。' })
+      ui.setStatus({ hand: true })
       await vi.advanceTimersByTimeAsync(15_000)
       expect(onSummary).toHaveBeenLastCalledWith(0, undefined)
       ui.stop()
@@ -222,7 +216,7 @@ describe('mountNowConnections:电脑那几行', () => {
       .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     const ui = mountNowConnections({ host, call, onSummary })
     try {
-      ui.setStatus({ hand: true, text: '一件在做。' })
+      ui.setStatus({ hand: true })
       ui.start()
       await vi.advanceTimersByTimeAsync(14_000)
       expect(onSummary).toHaveBeenLastCalledWith(1, 'connected')
@@ -243,14 +237,12 @@ describe('mountNowConnections:电脑那几行', () => {
       ...snap([{ ...home, label: '' }]), brain: { provider: 'claude', name: 'Claude', model: null },
     })
     const ui = mountNowConnections({ host: h, call })
-    ui.setStatus({ hand: true, text: '正在连接…' })
+    ui.setStatus({ hand: true })
     await ui.open()
     expect(h.querySelector('.nc-headline')?.textContent).toBe('暂时不知道连接情况')
     expect(h.querySelector('.nc-overview-row')?.textContent).toBe('家里的电脑')
     await ui.refresh()
-    expect(h.querySelector('.nc-title')?.textContent).toBe('这台是 CC 的手')
     expect([...h.querySelectorAll('.nc-overview-row')].map(row => row.textContent)).toEqual(['家里的电脑'])
-    expect(h.querySelector('.nc-computer .cc-home')).not.toBeNull()
     expect(h.querySelector('.nc-computer .dot')).toBeNull()
     expect(h.textContent).not.toMatch(/在线|连不上|连着|默认模型/)
   })
@@ -287,7 +279,7 @@ describe('mountNowConnections:电脑那几行', () => {
       }),
       onSummary,
     })
-    handUi.setStatus({ hand: true, text: '等待连接' })
+    handUi.setStatus({ hand: true })
     await handUi.refresh()
     expect(onSummary).toHaveBeenLastCalledWith(0, 'connected', 'not_own')
   })

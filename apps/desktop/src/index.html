@@ -472,12 +472,13 @@
               </button>
               <button id="desk-cc-status" type="button" class="desk-cc-copy" aria-controls="cc-connections-panel" aria-expanded="false">
                 <strong id="desk-cc-presence">正在连接…</strong><small id="desk-cc-situation" hidden></small>
+                <svg class="desk-cc-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg>
               </button>
               <button id="desk-notebook-envelope" type="button" aria-label="本子上有 CC 的回信" title="本子上有 CC 的回信" hidden>
                 <img src="./assets/pet/props/envelope.png" alt="" width="22" />
               </button>
               <details class="cc-home-details">
-                <summary aria-controls="cc-connections-panel"><span class="now-sr">CC 的连接</span><span class="desk-cc-connections" aria-hidden="true">⋯</span></summary>
+                <summary hidden>CC 的连接</summary><!-- 由 #desk-cc-status 开关 -->
                 <div id="cc-connections-panel" class="now-panel" role="region" aria-label="CC 的连接">
                   <div id="now-connections" class="now-connections">
                     <button id="companion-desktop-start" class="now-float" type="button" title="在桌面打开可拖动的 CC">浮到桌面</button>

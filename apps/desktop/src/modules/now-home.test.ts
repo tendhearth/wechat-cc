@@ -14,14 +14,14 @@ describe('nowStatusLine', () => {
   it('任务优先，只有空闲时才在头像旁报连接问题，面板不重复', () => {
     const situation = { text: deskSituation(0, 0), stale: false, idle: true }
     expect(nowStatusLine({ alive: true }, p('ok'), situation, 0)).toEqual({ cls: 'ok', text: '都安静，没有要你管的。' })
-    expect(nowStatusLine({ alive: true }, p('ok'), situation, 2)).toEqual({ cls: 'ok', text: '有 2 个连接问题。', panelText: '' })
+    expect(nowStatusLine({ alive: true }, p('ok'), situation, 2)).toEqual({ cls: 'ok', text: '有 2 个连接问题。' })
     expect(nowStatusLine({ alive: true }, p('degraded'), situation, 2)).toEqual({
-      cls: 'warn', text: '有功能没起来', railText: '有 2 个连接问题。', panelText: '',
+      cls: 'warn', text: '有功能没起来', railText: '有 2 个连接问题。',
     })
     for (const text of [deskSituation(1, 0), deskSituation(0, 1), deskSituation(2, 1)]) {
       expect(nowStatusLine({ alive: true }, p('ok'), { text, stale: false, idle: false }, 2)).toEqual({ cls: 'ok', text })
       expect(nowStatusLine({ alive: true }, p('offline'), { text, stale: false }, 2)).toEqual({
-        cls: 'warn', text: '微信发不出去', railText: text, panelText: text,
+        cls: 'warn', text: '微信发不出去', railText: text,
       })
     }
     expect(nowStatusLine({ alive: true }, p('ok'), { ...situation, stale: true }, 2).text).toBe('暂时读不到任务列表')

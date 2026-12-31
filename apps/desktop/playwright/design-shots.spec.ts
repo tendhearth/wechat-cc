@@ -49,9 +49,8 @@ for (const scene of ['home', 'hand', 'hand-issue', 'hand-disconnected'] as const
       }
       await page.locator('#desk-cc-status').click()
       const panel = page.locator('#now-connections')
-      await expect(panel.locator('.nc-title')).toHaveText(hand ? '这台是 CC 的手' : 'CC 在家')
-      if (issue) await expect(panel.locator('.nc-status')).toBeHidden()
-      else await expect(panel.locator('.nc-status')).toHaveText(await status.innerText())
+      await expect(page.locator('#desk-cc-presence')).toHaveText(hand ? '这台是 CC 的手' : 'CC 在家')
+      await expect(panel).not.toContainText(await status.innerText())
       await expect(panel.locator('.nc-computer')).toHaveText(hand
         ? ['这台笔记本', issue ? '家里的电脑' : disconnected ? '家里的电脑连不上' : '家里的电脑连着']
         : ['家里的电脑台式机在线', '手笔记本在线'])
@@ -115,7 +114,7 @@ for (const [label, size] of [['wide', { width: 1440, height: 900 }], ['narrow', 
     await settle(page)
     await page.screenshot({ path: join(OUT!, `d09-settings-${label}.png`) })
     await page.locator('#settings-close').click()
-    await page.locator('#dash-global-rail .cc-home-details > summary').click()
+    await page.locator('#desk-cc-status').click()
     await page.locator('#now-connections').getByRole('button', { name: '换模型' }).click()
     await expect(page.locator('#settings-assignments')).toHaveAttribute('open', '')
   })

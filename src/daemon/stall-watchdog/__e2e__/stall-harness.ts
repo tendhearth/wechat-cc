@@ -6,13 +6,16 @@ const [stateDir, outbox, events, fifo] = process.argv.slice(2) as [string, strin
 const w = createStallWatchdog({
   stateDir, outboxPath: outbox, machineName: 'test-mac', stallMs: 800, tickMs: 100,
   log: () => {},
-  onEvent: (e) => appendFileSync(events, JSON.stringify(e) + '\n'),
+  onEvent: (e) => {
+    appendFileSync(events, JSON.stringify(e) + '\n')
+    if (e.type === 'ready') setTimeout(block, 500) // 等看门狗报到再卡:机器慢时它可能要半秒以上才起来
+  },
 })!
 setInterval(w.beat, 100) // daemon 里是 stall-watchdog 模块经 ctx.interval 每秒一次
 w.start()
-setTimeout(() => {
+function block() {
   appendFileSync(events, JSON.stringify({ type: 'blocking' }) + '\n')
   openSync(fifo, 'r') // 同步阻塞主线程,直到测试打开写端
   appendFileSync(events, JSON.stringify({ type: 'unblocked' }) + '\n')
   setTimeout(() => process.exit(0), 1_500)
-}, 500)
+}
