@@ -97,6 +97,7 @@ it('会话里贴的图直接显示,点一下放大;老记录照「[Image #1]」�
     await expect.poll(() => row('b').querySelector('.thing-pictures')).toBeNull()
     expect(row('b').textContent).toContain('为什么')
     expect(row('c').textContent).not.toContain('[图片]')
+    expect(row('b').textContent).toContain('[Image #4]') // 取不到图时原话照旧
     row('a').querySelector<HTMLButtonElement>('.thing-picture')!.click()
     await expect.poll(() => document.querySelector('dialog img')?.getAttribute('src')).toMatch(/^blob:/)
     expect(reads).toHaveLength(3)

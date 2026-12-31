@@ -958,6 +958,9 @@ test('会话里贴的图直接显示,快滚到才取,点一下放大;读着旧�
   await expect(scroll.locator('[data-converse-message="gone"] .thing-pictures')).toHaveCount(0)
   await expect(scroll.locator('[data-converse-message="gone"]')).toContainText('这张找不到了')
   await expect(scroll.locator('[data-converse-message="only"]')).not.toContainText('[图片]')
+  const caption = scroll.locator('[data-converse-message="new"] .converse-bubble')
+  await expect(caption).toHaveText('照这两张改')
+  expect((await caption.boundingBox())!.width).toBeLessThan(200)
   await expect.poll(()=>scroll.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeLessThanOrEqual(2)
   if (process.env.WECHAT_CC_DESIGN_SHOTS) await page.screenshot({path:join(process.env.WECHAT_CC_DESIGN_SHOTS,'session-pictures.png')})
 

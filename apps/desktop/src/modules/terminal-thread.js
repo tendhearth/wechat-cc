@@ -409,7 +409,9 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       const picture = pictures.get(row.id, i)
       if (picture === 'missing') return ''
       if (picture === 'wanted') return `<span class="thing-picture-wait" data-picture-wanted="${i}"></span>`
-      return `<button type="button" class="thing-picture" data-said-picture="${i}" aria-label="打开图片 ${i + 1}"><img src="${esc(picture.src)}" width="${picture.width}" height="${picture.height}" alt=""></button>`
+      // 尺寸一次给定:等图解码才撑开的话,正在读的那一行会被顶走。
+      const scale = Math.min(1, 360 / picture.width, 320 / picture.height)
+      return `<button type="button" class="thing-picture" data-said-picture="${i}" aria-label="打开图片 ${i + 1}"><img src="${esc(picture.src)}" width="${Math.round(picture.width * scale)}" height="${Math.round(picture.height * scale)}" alt=""></button>`
     }).join('')
     return all && `<div class="thing-pictures">${all}</div>`
   }
@@ -424,9 +426,11 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   function speechHtml(row) {
     const you = row.role === 'user', pictured = picturesHtml(row)
     const avatar = you ? deskSpeakerHtml('user') : `<span class="desk-speaker">${agentAvatarsHtml([session?.source || agent])}</span>`
-    const body = you ? renderWorkbenchUserText(row.text, String(row.id)) : renderWorkbenchMarkdown(row.text)
+    // 图就在上面,句首的「[Image #1]」不用再写一遍;句子中间提到的留着。
+    const text = pictured ? row.text.replace(/^(\s*\[Image #\d+\])+\s*/, '').replace(/^\[图片\]$/, '') : row.text
+    const body = you ? renderWorkbenchUserText(text, String(row.id)) : renderWorkbenchMarkdown(row.text)
     return `<span class="converse-speaker">${avatar}</span><div class="converse-cc-body">
-      ${pictured}${pictured && row.text === '[图片]' ? '' : `<div class="converse-bubble${you ? '' : ' cc-readable-markdown wb-markdown'}">${body}</div>`}</div>${row.pending ? '' : messageFootHtml(clock(row.at), row.text.trim() ? 'data-copy-said' : '')}`
+      ${pictured}${pictured && !text ? '' : `<div class="converse-bubble${you ? '' : ' cc-readable-markdown wb-markdown'}">${body}</div>`}</div>${row.pending ? '' : messageFootHtml(clock(row.at), row.text.trim() ? 'data-copy-said' : '')}`
   }
 
   /** @param {string} [cursor] */
