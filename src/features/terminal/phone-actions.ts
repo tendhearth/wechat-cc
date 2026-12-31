@@ -16,6 +16,7 @@ import type { CliHelperT } from '@wechat-cc/protocol/desktop-api'
 import { ACTIVITY_MAX_ITEMS } from './cli-activity'
 import type { makeHelpers } from './helpers'
 import type { TerminalSteps } from './terminal-steps'
+import type { SessionImage } from './session-pictures'
 
 /** 手机上说一句最多这么长(终端那头是一句 prompt,不是贴文件)。 */
 export const PHONE_CLI_SAY_MAX = 4000
@@ -44,6 +45,8 @@ export interface CliPhoneActions {
   lastSay?(sessionId: string): CliPhoneSayState | null
   /** 最近几步(跑了什么、改了哪、说了什么)—— 从这件事的步读(M6d:第一次看时建那件事、导入一次),手机上看着它跑(2026-10-17)。 */
   activity(sessionId: string, page?: { limit: number; before?: string }, operator?: boolean): CliPhoneActivityResult
+  /** 主人在这条会话的这一步贴的第几张图;记录不在这台上 ⇒ cli_session_remote。 */
+  image?(sessionId: string, stepId: string, index: number): { ok: true; image: SessionImage } | { ok: false; error: 'not_found' | 'cli_session_remote' | 'too_large' }
   /** 这台上的这条会话,还有几个小助手在做;别的电脑上的、读不出来的 ⇒ 0。 */
   helpersRunning?(sessionId: string): number
   /** 这条会话派出去的小助手(helpers.ts);带 helperId 时另给它做的每一步。 */
@@ -66,7 +69,7 @@ export interface CliPhoneActionsDeps {
   /** 开着窗口的会话 id(live-window.ts liveSessionIds);缺席 ⇒ 空。 */
   liveIds?: () => Set<string>
   /** 这件事的步(M4b):增量读进来再从步里拿;还没有那件事 ⇒ view 当场建、导入一次(M6d,不再直接解析记录)。 */
-  steps: Pick<TerminalSteps, 'view' | 'page'> & Partial<Pick<TerminalSteps, 'storedPage'>>
+  steps: Pick<TerminalSteps, 'view' | 'page'> & Partial<Pick<TerminalSteps, 'storedPage' | 'image'>>
   exactSession?: import('../../ports/cli-session').CliSessionStore['get']
   helpers?: ReturnType<typeof makeHelpers>
   /** 这条会话的记录在哪(transcript-file.ts):登记里没记路径、或文件挪过的按会话号找。缺席 ⇒ 照登记的。 */
@@ -202,6 +205,14 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
         if (row && (code === 'ENOENT' || code === 'ENOTDIR')) return stored()
         return { ok: false, error: 'no_transcript' }
       }
+    },
+    image(sessionId, stepId, index) {
+      const s = deps.exactSession?.(sessionId) ?? deps.hub.lookup(sessionId)
+      if (!s || s.session_id !== sessionId) return { ok: false, error: 'not_found' }
+      if (s.origin_agent || (s.machine && deps.localMachine && s.machine !== deps.localMachine)) return { ok: false, error: 'cli_session_remote' }
+      if (!s.transcript_path || (s.source !== 'claude' && s.source !== 'codex')) return { ok: false, error: 'not_found' }
+      const image = deps.steps.image?.(sessionId, stepId, index, { source: s.source, path: s.transcript_path })
+      return image === 'too_large' ? { ok: false, error: 'too_large' } : image ? { ok: true, image } : { ok: false, error: 'not_found' }
     },
     helpers(sessionId, helperId) {
       const s = deps.exactSession?.(sessionId) ?? deps.hub.lookup(sessionId)

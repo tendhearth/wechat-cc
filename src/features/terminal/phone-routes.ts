@@ -1,6 +1,7 @@
 import { PHONE_FRAME_BUDGET_BYTES, framedTooLargeFor } from '../../domain/matters/phone-scope'
 import { ownsMethod, type PhoneHandler } from '../../lib/phone-route-table'
 import { ACTIVITY_FULL_MAX, ACTIVITY_MAX_ITEMS, ACTIVITY_TEXT_MAX, DETAIL_MAX } from './cli-activity'
+import { SESSION_IMAGE_CHUNK_BYTES } from './session-pictures'
 import { PHONE_CLI_SAY_MAX, type CliPhoneActions } from './phone-actions'
 
 /**
@@ -86,6 +87,21 @@ export function terminalOwnerHandlers(deps: TerminalPhoneRoutesDeps): Record<str
           ...(ctx?.operator && r.source ? { source: r.source } : {}),
         }), full === '1' ? ACTIVITY_FULL_MAX : ACTIVITY_TEXT_MAX)
       } catch { return json({ ok: false, error: 'unavailable' }, 503) }
+    }),
+    // 主人在会话里贴的图(2026-12-30):id = 「看着它跑」给的那一步,i = 第几张。按块给,形状同 owner-chat/file。
+    'GET /v1/cli/session-image': ownsMethod(async (url: URL, req: Request) => {
+      if (req.method !== 'GET') return json({ ok: false, error: 'method_not_allowed' }, 405)
+      const q = url.searchParams, id = q.get('session_id'), step = q.get('id'), i = q.get('i'), offset = Number(q.get('offset') ?? '0')
+      if (!id || !SESSION_ID_RE.test(id) || !step || !/^[0-9a-z]{1,11}$/.test(step) || !i || !/^\d{1,2}$/.test(i) || !/^\d{1,9}$/.test(q.get('offset') ?? '0')) return json({ ok: false, error: 'invalid' }, 400)
+      if (!deps.cliActions?.image) return json({ ok: false, error: 'cli_actions_not_wired' }, 503)
+      try {
+        const r = deps.cliActions.image(id, step, Number(i))
+        if (!r.ok) return json(r, r.error === 'not_found' ? 404 : r.error === 'too_large' ? 413 : 409)
+        const { bytes, mime, sha256 } = r.image
+        if (offset > bytes.length) return json({ ok: false, error: 'invalid' }, 400)
+        const nextOffset = Math.min(bytes.length, offset + SESSION_IMAGE_CHUNK_BYTES)
+        return json({ ok: true, name: `图片 ${Number(i) + 1}.${mime.slice(6).replace('jpeg', 'jpg')}`, mime, size: bytes.length, sha256, offset, nextOffset, contentBase64: bytes.subarray(offset, nextOffset).toString('base64') })
+      } catch { return json({ ok: false, error: 'not_found' }, 404) }
     }),
     // 拍板终端会话等批准的那一项 —— 与微信「y/n 码」同一条路(features/terminal/phone-actions.ts)。
     'POST /v1/cli/decide': ownsMethod(async (url: URL, req: Request) => {

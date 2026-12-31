@@ -101,6 +101,12 @@ export function makeTerminalStepStore(deps: { db: Db; log: MatterLog; matters: {
       if (!key.startsWith(STEP_KEY_PREFIX)) return null
       return log.item(matterId, key)?.payload ?? null
     },
+    step(matterId, id) {
+      const seq = /^[0-9a-z]{1,11}$/.test(id) ? parseInt(id, 36) : NaN
+      if (!Number.isSafeInteger(seq)) return null
+      const r = db.query<{ item_key: string; payload_json: string }, [string, string, number]>('SELECT item_key, payload_json FROM matter_items WHERE matter_id=? AND item_key LIKE ? AND seq=?').get(matterId, like, seq)
+      return r ? { key: r.item_key, payload: JSON.parse(r.payload_json) as Record<string, unknown> } : null
+    },
     last(matterId) {
       const r = db.query<{ item_key: string; payload_json: string }, [string, string]>('SELECT item_key, payload_json FROM matter_items WHERE matter_id=? AND item_key LIKE ? ORDER BY seq DESC LIMIT 1').get(matterId, like)
       return r ? { key: r.item_key, payload: JSON.parse(r.payload_json) as Record<string, unknown> } : null

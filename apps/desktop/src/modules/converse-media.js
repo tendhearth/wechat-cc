@@ -7,11 +7,19 @@ const MAX_BYTES=20*1024*1024
 /** 真正有焦点的那个:新的对话画面在 shadow root 里,document.activeElement 只看得到外壳。 */
 const focused=()=>{let at=document.activeElement;while(at?.shadowRoot?.activeElement)at=at.shadowRoot.activeElement;return at}
 /** @param {(method:'GET'|'POST',path:string,body?:Record<string,unknown>)=>Promise<unknown>} invoke @param {string} id @param {number} i @param {number} [maxBytes] */
-export async function readOwnerChatFile(invoke,id,i,maxBytes=MAX_BYTES) {
+export function readOwnerChatFile(invoke,id,i,maxBytes=MAX_BYTES) {
+  return readChunks(at=>v1(invoke,V1.matter.ownerChatFile,{query:{id,i,...at}}),maxBytes)
+}
+/** 主人在终端会话里贴的图。 @param {(method:any,path:string,body?:any)=>Promise<any>} call @param {string} sessionId @param {string} stepId @param {number} i @param {number} [maxBytes] */
+export function readSessionImage(call,sessionId,stepId,i,maxBytes=MAX_BYTES) {
+  return readChunks(({offset})=>v1(call,V1.cli.image,{query:{session_id:sessionId,id:stepId,i,offset}}),maxBytes)
+}
+/** 按块拼起来,核对大小和 sha256。 @param {(at:{offset:number,sha256?:string,size?:number})=>Promise<unknown>} get @param {number} maxBytes */
+async function readChunks(get,maxBytes) {
   let offset=0,size=0,sha256='',name='',mime=''
   /** @type {Uint8Array[]} */ const chunks=[]
   do {
-    const result=/** @type {{name:string,mime:string,size:number,sha256:string,offset:number,nextOffset:number,contentBase64:string}} */(await v1(invoke,V1.matter.ownerChatFile,{query:{id,i,offset,...(sha256?{sha256,size}:{})}}))
+    const result=/** @type {{name:string,mime:string,size:number,sha256:string,offset:number,nextOffset:number,contentBase64:string}} */(await get({offset,...(sha256?{sha256,size}:{})}))
     if(!Number.isSafeInteger(result.size)||result.size<0||result.size>MAX_BYTES||!Number.isSafeInteger(result.nextOffset)||result.offset!==offset||result.nextOffset>result.size||result.nextOffset<offset||(!result.nextOffset&&result.size)||!/^[a-f0-9]{64}$/.test(result.sha256)||typeof result.name!=='string'||typeof result.mime!=='string')throw Error('invalid_file')
     if(result.size>maxBytes)throw Error('too_large')
     if(sha256&&(result.sha256!==sha256||result.size!==size||result.name!==name||result.mime!==mime))throw Error('file_changed')
@@ -36,9 +44,9 @@ export function openOwnerChatFile(deps,id,index,name,have) {
 export function openLocalConversationFile(deps,file) {
   return openConversationFile(deps,file.name,async()=>({name:file.name,mime:file.mime,bytes:Uint8Array.from(atob(file.data_b64),c=>c.charCodeAt(0))}))
 }
-/** @param {{invoke:(cmd:string,args:Record<string,unknown>)=>Promise<unknown>}} deps
+/** 大图 / 文件窗口。 @param {{invoke:(cmd:string,args:Record<string,unknown>)=>Promise<unknown>}} deps
  * @param {string} name @param {()=>Promise<{name:string,mime:string,bytes:Uint8Array<ArrayBuffer>}>} read */
-function openConversationFile(deps,name,read) {
+export function openConversationFile(deps,name,read) {
   const opener=focused(),dialog=document.createElement('dialog');dialog.className='wb-history-dialog wb-input-preview';dialog.setAttribute('aria-label',name)
   dialog.innerHTML=`<header><h2>${escape(name)}</h2><button type="button" class="wb-new" data-close>关闭</button></header><div class="wb-input-preview-body" role="region" aria-label="文件内容"></div><footer><button type="button" class="wb-btn" data-retry hidden>重试</button><button type="button" class="wb-btn" data-zoom hidden>放大图片</button><button type="button" class="wb-btn" data-save disabled>下载</button><span role="status" aria-live="polite"></span></footer>`
   document.body.append(dialog);dialog.showModal()

@@ -7,6 +7,7 @@
  * 只换「画」:消息、流式、往前往后翻、发送、搜索、地方都还是 converse.js;滚动和「有新回复」还是 converse-reading.js。
  * 2026-12-30 起就用它,不再给人选。打不开或画崩了 ⇒ 先用原来的画法顶着(converse.js 的 messageHtml),右上角给一颗「再试一次」。
  */
+import { watchPictures } from './chat-pictures.js'
 import { footKeepsNoFocus } from './message-foot.js'
 import { deskDate, messageDay } from './desk-page.js'
 import { replyAgentName, replyAttribution, replyProvider } from './reply-avatar.js'
@@ -161,29 +162,17 @@ export function createSharedThread({ button, actions, referenceHtml, rowsOf, rep
     for (const [id, { node }] of references) if (!live.has(id)) { node.remove(); references.delete(id) }
   }
 
-  /** @type {IntersectionObserver | null} */ let watcher = null
-  const want = (/** @type {Element} */ node) => {
+  const lookForPictures = watchPictures(() => ({ root: host.parentElement, waiting: [...host.shadowRoot?.querySelectorAll('[data-picture-wanted]') ?? []] }), node => {
     const row = /** @type {HTMLElement | null} */ (node.closest('[data-converse-message]'))
-    if (row) wantPicture(Number(row.dataset.converseMessage), Number(/** @type {HTMLElement} */ (node).dataset.pictureWanted))
-  }
-  /** 还没取的图:离看得见的地方不到一屏才去取。 */
-  function watchPictures() {
-    watcher?.disconnect(); watcher = null
-    const waiting = [...host.shadowRoot?.querySelectorAll('[data-picture-wanted]') ?? []]
-    if (!waiting.length) return
-    if (typeof IntersectionObserver !== 'function') { waiting.forEach(want); return }
-    const seen = watcher = new IntersectionObserver(entries => {
-      for (const e of entries) if (e.isIntersecting) { seen.unobserve(e.target); want(e.target) }
-    }, { root: host.parentElement, rootMargin: '600px 0px' })
-    for (const node of waiting) seen.observe(node)
-  }
+    if (row) wantPicture(Number(row.dataset.converseMessage), Number(node.dataset.pictureWanted))
+  })
 
   /** converse-reading.js 拿它画和量;同一个对象,换画面才换。 */
   const surface = {
     host,
     /** @param {readonly any[]} messages */
     paint(messages) {
-      try { paintReferences(messages); mounted?.update(rowsOf(messages)); watchPictures() } catch (error) { fail(error) }
+      try { paintReferences(messages); mounted?.update(rowsOf(messages)); lookForPictures() } catch (error) { fail(error) }
     },
     rows: () => mounted?.rows() ?? [],
     selecting: () => mounted?.selecting() ?? false,

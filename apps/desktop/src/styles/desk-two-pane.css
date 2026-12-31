@@ -824,6 +824,11 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 [data-desk-wide] .thing-scroll { overflow-anchor: none; }
 [data-desk-wide] .thing-scroll .converse-msg { position: relative; }
 [data-desk-wide] .thing-scroll .converse-bubble { overflow-wrap: anywhere; }
+[data-desk-wide] .thing-pictures { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 var(--th-space-s); }
+[data-desk-wide] .thing-pictures + .converse-bubble { width: fit-content; margin-left: auto; }
+[data-desk-wide] .thing-picture { max-width: 100%; margin-bottom: var(--th-space-s); padding: 0; border: 0; background: none; cursor: zoom-in; }
+[data-desk-wide] .thing-picture img { display: block; max-width: 100%; height: auto; border-radius: var(--th-radius-nav); }
+[data-desk-wide] .thing-picture-wait { width: 0; height: 0; } /* 不占地方:取不到时页面不会变矮 */
 [data-desk-wide] .thing-scroll .converse-bubble pre { max-width: 100%; overflow: auto; }
 [data-desk-wide] .thing-scroll [data-sending] { opacity: var(--th-button-disabled-opacity); }
 [data-desk-wide] .thing-steps li { position: relative; }

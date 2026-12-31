@@ -130,6 +130,7 @@ export const DESKTOP_CALLS = {
     detach:call('POST /v1/cli/detach',{body:t<{participationId:string}>()}),
     stop:call('POST /v1/cli/session-stop',{body:t<{session_id:string;run_id:string;confirmed:true}>()}),
     activity:call('GET /v1/cli/activity',{query:t<CliActivityQuery>()}),
+    image:call('GET /v1/cli/session-image',{query:t<{session_id:string;id:string;i:number;offset:number}>()}),
     helpers:call('GET /v1/cli/helpers',{query:t<{session_id:string;helper?:string}>()}),
     return:call('GET /v1/cli/return',{query:t<{session_id:string}>()}),
     sessionSay:call('POST /v1/cli/session-say',body()),
