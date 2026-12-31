@@ -395,7 +395,15 @@ export function createHandProxy(deps: {
         const res = await forwardHttp('GET', `${ctx.url.pathname}${ctx.url.search}`)
         return res.ok ? toProxyResult(res) : local
       }
-      if (routeKey === 'GET /v1/cli/activity' || routeKey === 'GET /v1/cli/session-image' || routeKey === 'POST /v1/cli/decide' || routeKey === 'POST /v1/cli/session-say' || routeKey === 'POST /v1/cli/session-stop') {
+      if (routeKey === 'POST /v1/cli/session-say') {
+        // 先问这台:家里会把话转回会话所在的电脑,先问家里、等不到回音再落回这台,同一句就可能送两遍。
+        // 这台不认识、或说在别的电脑上(都是一个字没送)才交给家里
+        const local = await ctx.callLocal()
+        const elsewhere = local.status === 404 || (local.status === 409 && isObj(local.body) && local.body.error === 'cli_session_remote')
+        if (!elsewhere || !hand.deskReady() || homeEntry === 'not_own') return local
+        return toProxyResult(await forwardHttp('POST', ctx.url.pathname, { body: ctx.body ?? {}, headers: { 'content-type': 'application/json' } }))
+      }
+      if (routeKey === 'GET /v1/cli/activity' || routeKey === 'GET /v1/cli/session-image' || routeKey === 'POST /v1/cli/decide' || routeKey === 'POST /v1/cli/session-stop') {
         if (!hand.deskReady() || homeEntry === 'not_own') return ctx.callLocal()
         const path = `${ctx.url.pathname}${ctx.url.search}`
         const res = await forwardHttp(ctx.method === 'POST' ? 'POST' : 'GET', path, {

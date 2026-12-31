@@ -626,6 +626,33 @@ describe('主人另一台电脑上的会话:手机看跟到这里存着的那份
     expect(a.activity('L1', { limit: 40 }, true)).toEqual({ ok: false, error: 'cli_session_remote' })
     expect(a.say('L1', 'x')).toMatchObject({ ok: false })
   })
+
+  it('说一句:交给那台;进了窗口的等它回结果;没回音说不确定;被拒的照实回', async () => {
+    const outcomes: import('./phone-actions').AwaySayOutcome[] = [{ state: 'accepted' }, { state: 'accepted', say_id: 'w1' }, { state: 'silent' }, { state: 'refused', error: 'cli_computer_offline' }]
+    const sent: string[] = [], noted: string[] = []
+    let settle: (o: { state: 'sent' }) => void = () => {}
+    const a = actions({
+      exactSession: makeCliSessionStore(db).get, recordReference: (_id, text) => { noted.push(text) },
+      away: { say: async (s, text) => { sent.push(`${s.session_id}:${text}`); return outcomes.shift()! }, settled: () => new Promise(r => { settle = r }) },
+    })
+    // 家里以为它还在跑也照样交过去:在跑没在跑、窗口开没开着,那台才知道
+    hub.ingest({ source: 'claude', kind: 'prompt', session_id: 'L2', cwd: '/w/proj', machine: 'pc', origin_agent: 'pc-hand' })
+    expect(await a.say('L2', '一')).toEqual({ ok: true })
+    expect(a.lastSay!('L2')).toBeNull()
+    expect(await a.say('L2', '二')).toEqual({ ok: true, say_id: 'w1' })
+    expect(a.lastSay!('L2')).toMatchObject({ id: 'w1', state: 'sending' })
+    settle({ state: 'sent' }); await flush()
+    expect(a.lastSay!('L2')).toMatchObject({ id: 'w1', state: 'sent' })
+    const silent = await a.say('L2', '三') as { say_id: string }
+    expect(a.lastSay!('L2')).toMatchObject({ id: silent.say_id, state: 'failed', error: expect.stringContaining('不确定送到没有') })
+    expect(await a.say('L2', '四')).toEqual({ ok: false, error: 'cli_computer_offline' })
+    expect(sent).toEqual(['L2:一', 'L2:二', 'L2:三', 'L2:四'])
+    expect(noted).toEqual(['一', '二', '三'])
+    expect(runs).toHaveLength(0)
+    // 这台上的会话不走这条路
+    hub.ingest({ source: 'claude', kind: 'prompt', session_id: 'L3', cwd: '/w/proj', machine: 'mac' })
+    expect(a.say('L3', 'x')).toEqual({ ok: false, error: 'cli_session_busy' })
+  })
 })
 
 describe('列表一眼:在跑的会话带此刻那一步', () => {

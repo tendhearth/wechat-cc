@@ -107,6 +107,7 @@ export function terminalErrorKey(code: string): MessageKey {
     case 'busy': return 'terminal.sayBusy'
     case 'cli_ended': return 'terminal.sayEnded'
     case 'cli_remote': return 'terminal.remote'
+    case 'cli_offline': return 'terminal.computerOffline'
     case 'not_found': return 'terminal.gone'
     case 'uncertain': return 'terminal.uncertain'
     default: return 'terminal.failed'

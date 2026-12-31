@@ -34,6 +34,12 @@ export function buildCliProjectMemory(id: number, handId: string, params: CliPro
   return buildRequest(id, 'cli/project-memory', { ...CliProjectContextRequest.parse(params), agent_id: handId })
 }
 
+/** 家 → 手:说一句(text),或问送进窗口的那一句后来怎样了(say_id)。 */
+export type YiCliSay = { session_id: string; text: string } | { session_id: string; say_id: string }
+export function buildCliSay(id: number, params: YiCliSay): string {
+  return buildRequest(id, 'cli/say', params)
+}
+
 export type YiParsed =
   | { kind: 'request'; id: number; method: string; params: unknown }
   | { kind: 'response'; id: number; result: unknown }
@@ -130,6 +136,8 @@ export interface YiReconcileInfo {
   completedOutbox?: YiOutboxItem[]
   /** Finished on the hand but not carried in this frame (frame-size cap) — delivered next via `outbox/flush`. */
   pendingOutboxTaskIds?: string[]
+  /** 这只手接得住 `cli/say`(主人在手机上对它那里的会话说一句)。老版本会默默丢掉不认识的请求,所以握手时就得说。 */
+  cliSay?: boolean
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -266,6 +274,7 @@ export function parseReconcileInfo(v: unknown): YiReconcileInfo {
     ...(inFlightTaskIds ? { inFlightTaskIds } : {}),
     ...(completedOutbox ? { completedOutbox } : {}),
     ...(pendingOutboxTaskIds ? { pendingOutboxTaskIds } : {}),
+    ...(v.cliSay === true ? { cliSay: true } : {}),
   }
 }
 

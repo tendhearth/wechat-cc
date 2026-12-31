@@ -256,7 +256,7 @@ export function makeMwTaskReference(deps: TaskReferenceMwDeps): TaskReferenceMw 
       takeover.delete(msg.chatId)
       waitOffer.delete(msg.chatId)
       deps.noteChoice?.(msg.chatId, null)
-      const reply = d.kind === 'topic-status' ? d.message : topics.resumeTerminal(ctx, d.action)
+      const reply = d.kind === 'topic-status' ? d.message : await topics.resumeTerminal(ctx, d.action)
       await replyToOwner(reply)
       if (d.kind === 'topic-status') topics.published(ctx, d.offer)
       return

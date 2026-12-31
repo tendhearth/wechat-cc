@@ -50,6 +50,7 @@ import { findLiveWindow, liveSessionIds, relayToWindow, transcriptStartCwd, type
 import { makeTerminalSay } from './terminal-say'
 import { currentStepOf, makeCliPhoneActions } from './phone-actions'
 import { phoneCliSessionRows } from './phone-sessions'
+import { makeAwaySay, makeAwaySayHandler } from './away-say'
 import { makeRemoteReply } from './remote-reply'
 import { CLI_PERMISSION_POLL_CAP_MS, type TerminalRoutesDeps } from './routes'
 import { scopedSend } from '../../daemon/inbound/reply-scope'
@@ -389,7 +390,19 @@ export function wireTerminal(d: WireTerminalDeps) {
     relay: (w: LiveWindow, text: string, o?: { header?: string; noBypass?: boolean }) => relayToWindow(w, text, { run: defaultRunner, cwd: stateDir, dangerously, ...(o?.noBypass ? { noBypass: true } : {}), ...(claudeCli ? { bin: claudeCli } : {}), ...(o?.header !== undefined ? { header: o.header } : {}) }),
   }
   const startCwd = (s: CliSessionInfo) => s.transcript_path ? transcriptStartCwd(readHead(s.transcript_path, 64 * 1024)) : null
-  const replyCore = makeCliReplyCore({ executionConflict,reserveExecution,hub: cliEvents, holdBusy: (l) => boot.holdBusy(l), log: (t, l) => log(t, l), dangerously, ...(claudeCli ? { claudeBin: claudeCli } : {}), networkGate: d.networkGate, liveWindow, startCwd, steps: terminalSteps })
+  // 手机经家里对这台的会话说的那一句:没开窗口时是另起一轮接着跑,它的钩子是静默的 ⇒ 开跑 / 跑完由这里替它告诉家里
+  const saidFromHome = new Set<string>()
+  const observeReply = (ev: CliEvent) => {
+    cliEvents.observe(ev)
+    if (!saidFromHome.has(ev.session_id)) return
+    if (ev.kind === 'stop') saidFromHome.delete(ev.session_id)
+    if (!forwarder?.ready()) return
+    // 人就在这台前 ⇒ 停下来那一声不推到手机(同钩子);开跑的不用问,立刻报,免得落在跑完后面
+    void (ev.kind === 'stop' ? machineIdleSeconds().catch(() => null) : Promise.resolve(null))
+      .then(idle => forwarder.event({ ...ev, ...(ev.text ? { text: ev.text.slice(0, 4000) } : {}), ...(typeof idle === 'number' ? { idle_s: idle } : {}) }))
+      .catch(err => log('CLI_FORWARD', `reply event failed: ${err instanceof Error ? err.message : String(err)}`))
+  }
+  const replyCore = makeCliReplyCore({ executionConflict,reserveExecution,hub: { lookup: cliEvents.lookup, sessions: cliEvents.sessions, observe: observeReply }, holdBusy: (l) => boot.holdBusy(l), log: (t, l) => log(t, l), dangerously, ...(claudeCli ? { claudeBin: claudeCli } : {}), networkGate: d.networkGate, liveWindow, startCwd, steps: terminalSteps })
   terminalSay = makeTerminalSay({
     hub: cliEvents, core: replyCore, holdBusy: (l) => boot.holdBusy(l), localMachine: osHostname(), log: (t, l) => log(t, l),
     // 没人领的终局(CC 那一轮早结束了,比如 resume 跑了好几分钟):经 CC 开口那道门告诉主人,同终端完成推送(cli_session,report)。
@@ -531,7 +544,13 @@ export function wireTerminal(d: WireTerminalDeps) {
     },
     hub: cliEvents, relay: cliPermissions, core: replyCore, localMachine: osHostname(), log: (t, l) => log(t, l), liveIds: () => liveSessionIds(), steps: terminalSteps,
     resolve: (h, dec) => d.resolvePermission(h, dec),
+    ...(boot.yiHub ? { away: makeAwaySay({ hub: boot.yiHub, mine: follow.mine }) } : {}),
   })
+  if (boot.agentConfig?.yi_brain) boot.yiCli?.onSay?.(makeAwaySayHandler({
+    actions: phoneActions,
+    // 上一句还在跑、这一句被拒了:别把上一句的收尾也撤掉
+    starting: id => { if (saidFromHome.has(id)) return () => {}; saidFromHome.add(id); return () => { saidFromHome.delete(id) } },
+  }))
   /** 这条终端会话的那件事(M4c:列表行带上,App 点进 /matter/<id>);还没有 ⇒ null。 */
   const terminalMatterOf = (sessionId: string): string | null => { try { return matterStore.findBySurface('cli', sessionId)?.id ?? null } catch { return null } }
   // 手机令牌读 GET /v1/cli/sessions 的那一份(P3c-2,原 /m/api/cli/sessions 的处理器;接线原在 daemon/wiring/module.ts):

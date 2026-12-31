@@ -129,7 +129,7 @@ export function terminalOwnerHandlers(deps: TerminalPhoneRoutesDeps): Record<str
       const sessionId = b?.['session_id'], text = typeof b?.['text'] === 'string' ? (b['text'] as string).trim() : ''
       if (!b || typeof sessionId !== 'string' || !SESSION_ID_RE.test(sessionId) || !text || text.length > PHONE_CLI_SAY_MAX || text.includes('\0')) return json({ ok: false, error: 'invalid' }, 400)
       try {
-        const r = deps.cliActions.say(sessionId, text)
+        const r = await deps.cliActions.say(sessionId, text)
         if (r.ok) return json({ ok: true, accepted: true, ...(r.say_id ? { say_id: r.say_id } : {}) })
         return json({ ok: false, error: r.error }, r.error === 'not_found' ? 404 : 409)
       } catch { return json({ ok: false, error: 'unavailable' }, 503) }

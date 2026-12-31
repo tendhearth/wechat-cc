@@ -1080,6 +1080,7 @@ const zh: Record<keyof typeof en, string> = {
   'terminal.denied': '好，先不做。',
   'terminal.review': '看清楚',
   'terminal.stale': '已在别处处理，或者已经过期了。',
+  'terminal.computerOffline': '那台电脑现在没连上，这句没送出。',
   'terminal.remote': '这个会话在另一台电脑上，暂时请在微信里回它。',
   'terminal.failed': '没送到电脑上，请稍后再试。',
   'terminal.uncertain': '不确定送到没有，稍后再看一眼。',

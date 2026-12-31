@@ -137,11 +137,12 @@ export function makeTopicProgress(deps: TopicProgressDeps, now: () => number) {
     turn.offer = offer
     turn.guard = !offer
   }
-  function resumeTerminal(ctx: InboundCtx, action: Proposal) {
+  async function resumeTerminal(ctx: InboundCtx, action: Proposal) {
     if (!valid(ctx, action) || !deps.say || action.target.kind !== 'terminal') return AGAIN
-    const result = deps.say(action.target.id, action.text)
+    const result = await deps.say(action.target.id, action.text)
     if (result.ok) return result.say_id ? '正在发送到原会话。' : '已提交给原会话，等它回报。'
     if (result.error === 'cli_session_busy') return '原会话还在忙，这句没送出。'
+    if (result.error === 'cli_computer_offline') return '原会话在另一台电脑上，那台现在没连上，这句没送出。'
     if (result.error === 'cli_session_remote') return '原会话在另一台电脑上，这句没送出。请打开原会话继续。'
     return '这句没送出，请打开原会话确认它还能接着做。'
   }

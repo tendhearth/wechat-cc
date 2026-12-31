@@ -85,7 +85,7 @@ export type BackendCode = 'stale' | 'busy' | 'offline' | 'revoked' | 'timeout' |
   | 'input_stale' | 'input_conflict'
   | 'too_large' | 'no_voice'
   | 'images_gone' | 'images_unsupported'
-  | 'cli_not_actionable' | 'cli_ended' | 'cli_remote'
+  | 'cli_not_actionable' | 'cli_ended' | 'cli_remote' | 'cli_offline'
   | 'stt_not_configured' | 'stt_blocked' | 'stt_failed' | 'no_speech'
   | 'until_invalid' | 'until_requires_worktree' | 'until_unattended'
   // 工作区脚本(2026-10-20):这份脚本还没在电脑上确认 / 已经在运行 / setup 在跑、跑完接着运行 / 没有 run 脚本

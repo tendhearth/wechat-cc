@@ -25,8 +25,8 @@
  *    (last YI_HUB_PROGRESS_BUFFER_SIZE = 50 entries across all hands) read via `recentProgress` — newest first.
  */
 import {
-  buildNotification, buildRequest, buildResponse, buildError, isYiErrorKind, parseDeskHttpRequest, parseMessage, parseProgressEvent, parseReconcileInfo,
-  type DeskHttpRequest, type DeskHttpResponse, type YiErrorKind, type YiHandDescriptor, type YiOutboxItem, type YiProgressEvent, type YiReconcileInfo,
+  buildCliSay, buildNotification, buildRequest, buildResponse, buildError, isYiErrorKind, parseDeskHttpRequest, parseMessage, parseProgressEvent, parseReconcileInfo,
+  type DeskHttpRequest, type DeskHttpResponse, type YiCliSay, type YiErrorKind, type YiHandDescriptor, type YiOutboxItem, type YiProgressEvent, type YiReconcileInfo,
 } from '../domain/yi-protocol'
 import {
   isSeatFailoverReason, selectHandAndSeat, type YiHandCandidate, type YiRouteRequest,
@@ -78,6 +78,9 @@ export interface YiCliHandlers {
 
 export type DeskHttpHandler = (handId: string, req: DeskHttpRequest) => Promise<DeskHttpResponse>
 
+/** sent=false ⇒ 一个字都没送出去;sent 而 result=null ⇒ 送出去了,没等到回音。 */
+export type YiCliSayResult = { sent: false; why: 'offline' | 'unsupported' } | { sent: true; result: unknown }
+
 export interface YiHub {
   attach(handId: string, send: (raw: string) => void, close?: () => void): void
   detach(handId: string, send?: (raw: string) => void): void
@@ -87,6 +90,8 @@ export interface YiHub {
   setCliHandlers(handlers: YiCliHandlers): void
   setDeskHttpHandler(handler: DeskHttpHandler | null): void
   dispatchTask(handId: string, task: YiDispatch, timeoutMs: number): Promise<ExecResult>
+  /** 对那台电脑上的会话说一句。只在这次连接上等,断线不重发。 */
+  cliSay(handId: string, params: YiCliSay, timeoutMs: number): Promise<YiCliSayResult>
   /** After (re)attach: record what the hand reports in `initialize` and reconcile in-flight tasks. */
   reconcileHand(handId: string, info: YiReconcileInfo): void
   onProgress(cb: (handId: string, ev: YiProgressEvent) => void): () => void
@@ -125,6 +130,8 @@ interface HandState {
   close?: () => void
   descriptor: YiHandDescriptor
   gen: number
+  /** 这次连接的握手里说了接得住 `cli/say`。 */
+  cliSay?: boolean
   reconnecting: boolean
   graceTimer?: ReturnType<typeof setTimeout>
 }
@@ -144,6 +151,8 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
   const now = opts.now ?? (() => Date.now())
   const hands = new Map<string, HandState>()
   const pending = new Map<number, Pending>()
+  /** 等着手回话的 `cli/say`;和交办共用编号,不共用规矩(断线就算没回音,不等它回来)。 */
+  const says = new Map<number, { handId: string; finish: (result: unknown) => void }>()
   const cooldowns = new Map<string, number>()
   const progressListeners = new Set<(handId: string, ev: YiProgressEvent) => void>()
   /** Chronological (oldest first); capped at YI_HUB_PROGRESS_BUFFER_SIZE. */
@@ -252,6 +261,10 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
     cooldowns.set(seatId, now() + Math.max(0, ms ?? configuredCooldownMs))
   }
 
+  function dropSays(handId: string): void {
+    for (const w of [...says.values()]) if (w.handId === handId) w.finish(null)
+  }
+
   function detachInternal(handId: string, send?: (raw: string) => void): boolean {
     const state = hands.get(handId)
     // If a specific send fn is provided, only evict the slot if the caller
@@ -260,6 +273,8 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
     if (send !== undefined && state.send !== send) return false
     state.send = undefined
     state.close = undefined
+    state.cliSay = false
+    dropSays(handId)
     if (graceMs <= 0 || disposed) {
       // v2: settle all in-flight tasks for this hand immediately as hand_offline.
       state.reconnecting = false
@@ -282,6 +297,8 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
       let state = hands.get(handId)
       if (!state) { state = { descriptor: { handId, capabilities: [] }, gen: 0, reconnecting: false }; hands.set(handId, state) }
       clearGrace(state)
+      dropSays(handId)
+      state.cliSay = false
       state.send = send
       state.close = close
       state.gen++
@@ -305,6 +322,7 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
       if (!state) return
       clearGrace(state)
       state.reconnecting = false
+      state.cliSay = info.cliSay === true
       state.descriptor = {
         handId,
         capabilities: info.capabilities ? [...info.capabilities] : state.descriptor.capabilities,
@@ -365,6 +383,13 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
       // small global monotonic counter, so without this check a buggy/malicious
       // hand could settle (hijack) another hand's in-flight task by replaying
       // its id. ownsPending gates both the response and error paths.
+      if (msg.kind === 'response' || msg.kind === 'error') {
+        const w = typeof msg.id === 'number' ? says.get(msg.id) : undefined
+        if (w) {
+          if (w.handId === handId && (!relaySend || hands.get(handId)?.send === relaySend)) w.finish(msg.kind === 'response' ? msg.result : null)
+          return
+        }
+      }
       const ownsPending = (id: unknown): id is number =>
         typeof id === 'number' && pending.get(id)?.handId === handId
       if (msg.kind === 'response') {
@@ -395,6 +420,19 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
         const done = settleFromOutbox(handId, parseReconcileInfo(msg.params).completedOutbox ?? [])
         ack(handId, [...done])
       }
+    },
+    async cliSay(handId, params, timeoutMs) {
+      const state = hands.get(handId), send = state?.send
+      if (!state || !send) return { sent: false, why: 'offline' }
+      if (!state.cliSay) return { sent: false, why: 'unsupported' }
+      const id = nextId++
+      return new Promise<YiCliSayResult>(resolve => {
+        const finish = (result: unknown) => { clearTimeout(timer); says.delete(id); resolve({ sent: true, result: result ?? null }) }
+        const timer = setTimeout(() => finish(null), clampDelay(timeoutMs))
+        says.set(id, { handId, finish })
+        // 写到一半失败也说不准那头收没收到
+        try { send(buildCliSay(id, params)) } catch { finish(null) }
+      })
     },
     async dispatchTask(handId, task, timeoutMs) {
       return toExec(await dispatchInternal(handId, task, timeoutMs))
