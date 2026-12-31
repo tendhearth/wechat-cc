@@ -69,6 +69,7 @@ export function terminalInputReason(session, name, waiting, availability = {}) {
 export function reopenRefusal(error) {
   const text = String(error)
   if (/cli_session_gone/.test(text)) return '原来的记录已经不在了，接不回去；可以新开一条'
+  if (/cli_computer_offline/.test(text)) return '那台电脑现在没连上，这句没送出'
   if (/cli_folder_gone/.test(text)) return '原来的文件夹已经不在了，接不回去；可以新开一条'
   return ''
 }

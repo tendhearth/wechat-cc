@@ -14,6 +14,7 @@ import { openTestDb } from '../../lib/db'
 import { OPEN_NETWORK_GATE } from '../../lib/network-gate'
 import { removeTempDir } from '../../lib/test-temp'
 import { streamPair } from '../../test-support/yi-stream'
+import { AWAY_SAY_MS, makeAwaySay, makeAwaySayHandler } from './away-say'
 import { terminalRoutes } from './routes'
 import { wireTerminal } from './wire'
 
@@ -333,5 +334,69 @@ describe('工位和主脑共用一条加密流', () => {
     expect(brain.pending.consume(hash, 'deny')).toBe(true)
     expect(await poll).toBe('deny')
     expect(await other.hand.cli.permission({ hash, wait_ms: 0 }, 1000)).toEqual({ hash, status: 'unknown' })
+  })
+})
+
+describe('手机对另一台电脑上的会话说一句', () => {
+  /** 家里认识这条会话、开关开着;工位那台按自己的规矩收。 */
+  async function away(on: (raw: unknown) => Promise<unknown>, mine = true) {
+    const { hub, desk, conn } = await setup()
+    desk.hand.cli.onSay!(on)
+    const say = makeAwaySay({ hub, mine: () => mine })
+    return { hub, conn, say, s: { source: 'claude' as const, session_id: 'abc123', cwd: '/v', origin_agent: 'home', lastSeenAt: 0 } }
+  }
+
+  it('原话到那台、收下才回;那台说忙就说忙;不是主人自己的电脑一个字不送', async () => {
+    const got: unknown[] = []
+    const a = await away(async raw => { got.push(raw); return got.length === 1 ? { ok: true } : { ok: false, error: 'cli_session_busy' } })
+    expect(await a.say.say(a.s, '接着做')).toEqual({ state: 'accepted' })
+    expect(await a.say.say(a.s, '再来')).toEqual({ state: 'refused', error: 'cli_session_busy' })
+    expect(got).toEqual([{ session_id: 'abc123', text: '接着做' }, { session_id: 'abc123', text: '再来' }])
+    const b = await away(async raw => { got.push(raw); return { ok: true } }, false)
+    expect(await b.say.say(b.s, 'x')).toEqual({ state: 'refused', error: 'cli_session_remote' })
+    expect(got).toHaveLength(2)
+  })
+
+  it('没连上 ⇒ 说没送出;送出去后断了 / 没回音 ⇒ 说不准,重连也不再送一遍', async () => {
+    let calls = 0
+    const a = await away(() => { calls++; return new Promise(() => {}) })
+    const waiting = a.say.say(a.s, 'x')
+    await vi.advanceTimersByTimeAsync(0)
+    a.conn.close()
+    expect(await waiting).toEqual({ state: 'silent' })
+    expect(await a.say.say(a.s, 'y')).toEqual({ state: 'refused', error: 'cli_computer_offline' })
+    await connect(a.hub, 'home')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(calls).toBe(1)
+    const b = await away(() => new Promise(() => {}))
+    const slow = b.say.say(b.s, 'x')
+    await vi.advanceTimersByTimeAsync(AWAY_SAY_MS)
+    expect(await slow).toEqual({ state: 'silent' })
+  })
+
+  it('老版本的手没说自己接得住 ⇒ 不送,照旧说在别的电脑上', async () => {
+    const hub = createYiHub(), sent: string[] = []
+    stops.push(() => hub.dispose())
+    hub.attach('home', raw => { sent.push(raw) })
+    hub.reconcileHand('home', { capabilities: ['exec'] })
+    const say = makeAwaySay({ hub, mine: () => true })
+    expect(await say.say({ source: 'claude', session_id: 'abc123', cwd: '/v', origin_agent: 'home', lastSeenAt: 0 }, 'x')).toEqual({ state: 'refused', error: 'cli_session_remote' })
+    expect(sent.some(f => f.includes('cli/say'))).toBe(false)
+  })
+
+  it('送进窗口的那句:等那台有了结果再说送到没有', async () => {
+    let last: { id: string; state: 'sending' | 'sent'; at: number } = { id: 'w1', state: 'sending', at: 0 }
+    const cancelled: string[] = []
+    const a = await away(makeAwaySayHandler({
+      actions: { say: () => ({ ok: true, say_id: 'w1' }), lastSay: () => last }, starting: id => () => { cancelled.push(id) },
+    }))
+    expect(await a.say.say(a.s, 'x')).toEqual({ state: 'accepted', say_id: 'w1' })
+    expect(cancelled).toEqual(['abc123'])
+    const settled = a.say.settled(a.s, 'w1')
+    await vi.advanceTimersByTimeAsync(2_000)
+    last = { ...last, state: 'sent' }
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(await settled).toEqual({ state: 'sent' })
+    expect(await a.say.settled(a.s, '别的一句')).toBeNull()
   })
 })

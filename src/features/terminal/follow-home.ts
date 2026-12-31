@@ -201,6 +201,10 @@ export function makeFollowHome(deps: {
       const checked = CliProjectContextResponse.safeParse({ ok: true, context: res.context, reason: res.reason })
       return checked.success ? checked.data : { ok: false, error: 'failed' }
     },
+    /** 是不是主人自己的电脑(凭据还对得上、开关开着)。 */
+    mine(handId: string): boolean {
+      return own.active(handId, deps.credential(handId)?.token) !== null
+    },
     /** 登记清掉了、事还在的老会话:只有一直是那只手送来的才能接着写。 */
     ownsUnregistered(handId: string, sessionId: string): boolean {
       const bound = matters.findBySurface('cli', sessionId)

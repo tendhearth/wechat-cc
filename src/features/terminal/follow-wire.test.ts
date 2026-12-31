@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { makeFollowedProjectMemory } from '../../adapters/store/followed-project-memory'
@@ -40,7 +40,7 @@ function terminal(boot: Partial<Bootstrap>) {
   stops.push(() => db.close())
   const push = vi.fn(() => ({ sent: 1, online: 0 }))
   const t = wireTerminal({
-    stateDir, dangerously: false, db, boot: boot as Bootstrap, networkGate: OPEN_NETWORK_GATE,
+    stateDir, dangerously: false, db, boot: { holdBusy: () => () => {}, ...boot } as Bootstrap, networkGate: OPEN_NETWORK_GATE,
     projects: { list: () => [] }, own: (_name, stop) => { stops.push(stop) },
     isOwner: () => true, resolvePermission: (hash, decision) => pending.consume(hash, decision),
     speech: () => null, workbench: () => null, jobsSince: () => ({ ran: 0, spoke: 0, paused: [] }),
@@ -172,3 +172,34 @@ it('我的电脑项目近况回流:微信定下的事,笔记本开 Claude 和 Co
   expect(r4).toEqual({ context: '', reason: 'not_own' })
   expect(makeFollowedProjectMemory(helper.desk.db).listRecent(10)).toEqual([])
 })
+
+// 替身是个 sh 脚本
+it.skipIf(process.platform === 'win32')('手机对笔记本上的会话说一句:笔记本接着跑,家里看得到它在跑、跑完了;在跑时照笔记本说的拒', async () => {
+  const bin = dir(tmpdir()), args = join(bin, 'args'), go = join(bin, 'go'), stub = join(bin, 'claude')
+  writeFileSync(stub, `#!/bin/sh\nprintf '%s\\n' "$@" >> '${args}'\nwhile [ ! -e '${go}' ]; do sleep 0.05; done\necho 浇好了\n`, { mode: 0o755 })
+  vi.stubEnv('CLAUDE_CODE_EXECUTABLE', stub)
+  const { brain, desk, session } = await pair(true)
+  await tick(61_000)
+  await desk.routes.cliEvents.ingest({ ...session, kind: 'prompt' })
+  await tick(0)
+  // 笔记本上这一轮还没完
+  expect(await brain.phoneActions.say('s1', '先等等')).toEqual({ ok: false, error: 'cli_session_busy' })
+  expect(existsSync(args)).toBe(false)
+  await desk.routes.cliEvents.ingest({ ...session, kind: 'stop', text: '定了:先种番茄', idle_s: 900 })
+  await tick(1_000)
+  const status = () => brain.cliSessionViews()[0]?.status
+  expect(status()).toBe('idle')
+
+  expect(await brain.phoneActions.say('s1', '浇点水')).toEqual({ ok: true })
+  await until(() => existsSync(args) && readFileSync(args, 'utf8').includes('浇点水'))
+  expect(readFileSync(args, 'utf8').trim().split('\n')).toEqual(['-p', '--resume', 's1', '--', '浇点水'])
+  await until(() => status() === 'running')
+  expect(status()).toBe('running')
+  expect(await brain.phoneActions.say('s1', '再来一句')).toEqual({ ok: false, error: 'cli_session_busy' })
+  writeFileSync(go, '')
+  await until(() => desk.cliSessionViews()[0]?.status === 'idle')
+  // 这台机器此刻有没有人在用,测试管不着:有人 ⇒ 停下那一声不送,靠跟到家里的那份收尾
+  for (let i = 0; i < 20 && status() !== 'idle'; i++) { await tick(30_000); await new Promise(r => setImmediate(r)) }
+  expect(status()).toBe('idle')
+  expect(readFileSync(args, 'utf8').split('--resume')).toHaveLength(2)
+}, 30_000)

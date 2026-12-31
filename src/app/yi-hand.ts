@@ -113,6 +113,8 @@ export interface YiCliClient {
   sync(params: CliSyncRequestT, timeoutMs: number): Promise<unknown>
   /** 向家里要这个项目的近况。老主脑不认这个请求,不回话 ⇒ 到时回 null,别的终端消息照转。 */
   projectMemory?(params: CliProjectContextRequestT, timeoutMs: number): Promise<unknown>
+  /** 家里送来的「对这台上的会话说一句」交给谁。没接 ⇒ 回 unavailable。 */
+  onSay?(handler: (params: unknown) => Promise<unknown>): void
 }
 
 export type DeskEntryState = 'off' | 'handshake' | 'ready' | 'unsupported'
@@ -165,6 +167,7 @@ export function createYiHand(deps: YiHandDeps): YiHand {
   // 终端请求只活在本次加密连接里，断线就交还终端，不进交办任务的发件箱。
   let cliState: 'off' | 'handshake' | 'ready' = 'off'
   let warned = false
+  let onSay: ((params: unknown) => Promise<unknown>) | null = null
   let deskState: DeskEntryState = 'off'
   const deskWaiting = new Map<number, (result: DeskHttpHandResult) => void>()
   const deskListeners = new Set<(state: DeskEntryState) => void>()
@@ -199,6 +202,7 @@ export function createYiHand(deps: YiHandDeps): YiHand {
     permission: (params, timeoutMs) => ask(id => buildCliPermission(id, deps.handId, params), timeoutMs),
     sync: (params, timeoutMs) => ask(id => buildCliSync(id, deps.handId, params), timeoutMs),
     projectMemory: (params, timeoutMs) => ask(id => buildCliProjectMemory(id, deps.handId, params), timeoutMs),
+    onSay(handler) { onSay = handler },
   }
   async function ask(build: (id: number) => string, timeoutMs: number): Promise<unknown> {
     const send = outbound
@@ -310,6 +314,8 @@ export function createYiHand(deps: YiHandDeps): YiHand {
         handId: deps.handId, clientName: 'wechat-cc', capabilities: deps.capabilities, authToken: deps.authToken,
         ...(deps.seats ? { seats: deps.seats } : {}),
         ...(deps.platform ? { platform: deps.platform } : {}),
+        // 和别的终端消息一样只走加密流:直连时不说接得住,家里就不会送
+        ...(cliState !== 'off' ? { cliSay: true } : {}),
         inFlightTaskIds: [...inFlight.keys()],
         completedOutbox,
         ...(pendingOutboxTaskIds.length ? { pendingOutboxTaskIds } : {}),
@@ -367,6 +373,10 @@ export function createYiHand(deps: YiHandDeps): YiHand {
         // push the next frame-sized batch; the brain's ack for it pulls the one after.
         const emptyFlushBytes = utf8ByteLength(buildNotification('outbox/flush', { completedOutbox: [] }))
         return [buildNotification('outbox/flush', { completedOutbox: takeBatch(emptyFlushBytes) })]
+      }
+      if (msg.kind === 'request' && msg.method === 'cli/say') {
+        if (!onSay || !cli.ready()) return [buildResponse(msg.id, { ok: false, error: 'unavailable' })]
+        try { return [buildResponse(msg.id, await onSay(msg.params))] } catch { return [buildResponse(msg.id, { ok: false, error: 'failed' })] }
       }
       if (msg.kind !== 'request' || msg.method !== 'task/dispatch') return []
       const p = (msg.params ?? {}) as { taskId?: unknown; peer?: unknown; prompt: string; cwd?: string; seatId?: unknown; provider?: unknown }
