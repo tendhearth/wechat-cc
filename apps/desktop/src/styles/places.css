@@ -20,8 +20,8 @@
 .place-dot { width:8px; height:8px; border-radius:50%; }
 .place[data-waiting="true"] .place-dot { background:var(--th-accent); }
 .place-name, .place-line { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.place-name { font-size:15px; font-weight:var(--th-weight-desk-emphasis); color:var(--th-ink); }
-.place-line { color:var(--th-ink-soft); font-size:13.5px; font-weight:400; }
+.place-name { font-size:var(--th-size-bubble); font-weight:var(--th-weight-desk-emphasis); color:var(--th-ink); }
+.place-line { color:var(--th-ink-soft); font-size:var(--th-size-caption); font-weight:400; }
 /* 等你、在做、还没看过时，那一句用墨色。 */
 .place:is([data-moving="true"],[data-working],[data-waiting="true"],[data-unseen="true"]) .place-line { color:var(--th-ink); }
 .place-time { color:var(--th-ink-soft); font-size:var(--th-size-small); white-space:nowrap; }

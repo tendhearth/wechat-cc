@@ -115,7 +115,7 @@ test('读取失败可以恢复，空态和错误态在窄窗口都能读',async(
  const status=page.locator('#todos-list').getByRole('status')
  const heading=status.getByRole('heading',{name:/^暂时没能读取待办/})
  await expect(heading).toBeInViewport({ratio:1})
- await expect(heading).toHaveCSS('font-size','13.5px')
+ await expect(heading).toHaveCSS('font-size','13px')
  await expect(status.locator('p')).toBeHidden()
  await saveShot(page,'todos-error-900.png')
  state.mode='loaded';state.active=[];await page.locator('.cc-page-status button').click();await expect(page.locator('.todos-empty')).toContainText('还没有待办');await saveShot(page,'todos-empty-900.png')
