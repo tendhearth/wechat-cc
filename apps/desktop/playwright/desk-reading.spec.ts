@@ -49,8 +49,8 @@ test('地方名、首日日期和正文各在自己的位置', async ({ page, sh
   await expect(placeRow(page, 'rici')).toHaveAttribute('data-unseen', 'true')
   await expect(name).toHaveCSS('font-weight', '600')
   await expect(line).toHaveCSS('font-weight', '400')
-  await expect(name).toHaveCSS('font-size', '13.5px')
-  await expect(line).toHaveCSS('font-size', '12.5px')
+  await expect(name).toHaveCSS('font-size', '13px')
+  await expect(line).toHaveCSS('font-size', '12px')
   const scroll = reading(page)
   // 流最上面是「更早的对话」(翻到头才看得见),紧接着就是第一天的日期。
   await expect(scroll.locator(':scope > :first-child')).toHaveAttribute('id', 'converse-earlier')
