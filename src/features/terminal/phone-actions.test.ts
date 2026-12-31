@@ -56,7 +56,7 @@ let relayResult: { ok: true } | { ok: false; error: string }
 let busy: string[]
 beforeEach(() => { windows = new Map(); relayed = []; relayResult = { ok: true }; busy = [] })
 
-function actions(extra: Partial<Omit<Parameters<typeof makeCliPhoneActions>[0], 'steps'>> & { steps?: Pick<ReturnType<typeof makeTerminalSteps>, 'view'> } = {}) {
+function actions(extra: Partial<Omit<Parameters<typeof makeCliPhoneActions>[0], 'steps'>> & { steps?: Pick<ReturnType<typeof makeTerminalSteps>, 'view'> & Partial<Pick<ReturnType<typeof makeTerminalSteps>, 'storedPage'>> } = {}) {
   const core = makeCliReplyCore({
     hub, log: () => {}, dangerously: false,
     holdBusy: (l) => { busy.push(`+${l}`); return () => busy.push(`-${l}`) },
@@ -599,6 +599,32 @@ describe('看着它跑只从这件事的步读(M6d)', () => {
     expect(a.currentStep('P1')).toBeNull()
     expect(a.activity('P2')).toEqual({ ok: false, error: 'cli_session_remote' })
     expect(view).not.toHaveBeenCalled()
+  })
+})
+
+describe('主人另一台电脑上的会话:手机看跟到这里存着的那份', () => {
+  const T = Date.parse('2026-12-30T10:00:00Z')
+  /** 跟到家里的步就是这样落库的:没有记录路径,步按 t: 键写进那件事。 */
+  const follow = (sessionId: string, kinds: Array<['you' | 'said' | 'step', string]>) => {
+    const matters = makeMatterStore(db), store = makeTerminalStepStore({ db, log: makeMatterLog(db), matters })
+    const id = matters.findBySurface('cli', sessionId)?.id ?? matters.create({ kind: 'terminal', title: 'proj', origin: 'cli' }).id
+    if (!matters.findBySurface('cli', sessionId)) matters.bind(id, 'cli', sessionId)
+    store.apply(id, kinds.map(([kind, text], i) => ({ key: `t:0:${i}:0`, kind: kind === 'you' ? 'user_message' as const : kind === 'said' ? 'agent_message' as const : 'tool_call' as const, status: 'completed' as const, payload: { kind, text, at: T + i } })),
+      { path: 'x', offset: 1, gen: 0, pending: {} })
+  }
+  const real = () => { const matters = makeMatterStore(db), log = makeMatterLog(db); return makeTerminalSteps({ store: makeTerminalStepStore({ db, log, matters }), turns: makeTerminalTurnLog({ db, log, matters }) }) }
+
+  it('在跑的给经过和此刻那一步;要整页的(桌面)照旧 remote,好让那台读自己的;没跟过来的照旧 remote', () => {
+    const a = actions({ steps: real(), exactSession: makeCliSessionStore(db).get })
+    hub.ingest({ source: 'claude', kind: 'prompt', session_id: 'L1', cwd: '/w/proj', machine: 'pc' })
+    expect(a.activity('L1')).toEqual({ ok: false, error: 'cli_session_remote' })
+    expect(a.currentStep('L1')).toBeNull()
+    follow('L1', [['you', '修好它'], ['said', '先看看'], ['step', '改 a.ts']])
+    expect(a.activity('L1')).toEqual({ ok: true, items: [{ kind: 'you', text: '修好它', at: T }, { kind: 'said', text: '先看看', at: T + 1 }, { kind: 'step', text: '改 a.ts', at: T + 2 }] })
+    expect(a.currentStep('L1')).toEqual({ kind: 'step', text: '改 a.ts', at: T + 2 })
+    expect(a.activity('L1', { limit: 40 })).toEqual({ ok: false, error: 'cli_session_remote' })
+    expect(a.activity('L1', { limit: 40 }, true)).toEqual({ ok: false, error: 'cli_session_remote' })
+    expect(a.say('L1', 'x')).toMatchObject({ ok: false })
   })
 })
 
