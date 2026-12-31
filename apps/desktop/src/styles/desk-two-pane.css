@@ -18,7 +18,7 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   --desk-thread-width: min(var(--desk-thread-max), calc(100% - 2 * var(--desk-thread-gutter)));
   grid-template-columns: var(--desk-rail-space) minmax(0, 1fr) auto;
   grid-template-rows: var(--desk-titlebar-height) minmax(0, 1fr);
-  font-family: var(--th-font-serif);
+  font-family: var(--th-font-desk-ui);
   background: var(--th-ground);
 }
 [data-desk-wide] #dash-global-rail {
@@ -980,7 +980,7 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 [data-desk-wide] .thing-recap[data-recap-source="cc"] p { font: 400 var(--th-size-item)/1.65 var(--th-font-cc-hand); }
 
 /* Secondary pages, search and CC availability on the wide paper. */
-[data-desk-wide] .dashboard .dash-main > :is([data-pane="notebook"], [data-pane="memory"], .cc-recollections, .atelier-pane, [data-pane="todos"], [data-pane="sessions"], [data-pane="plugins"], [data-pane="logs"]) {
+[data-desk-wide] .dashboard .dash-main > :is([data-pane="notebook"], [data-pane="memory"], .cc-recollections, .atelier-pane, [data-pane="todos"], [data-pane="sessions"], [data-pane="plugins"], [data-pane="logs"], [data-pane="a2a-agents"]) {
   --desk-secondary-max: 712px;
   box-sizing: border-box;
   margin-top: 0;
@@ -999,7 +999,7 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   padding-inline: 0;
   font-family: var(--th-font-desk-ui);
 }
-[data-desk-wide] .dash-main > :is([data-pane="memory"], .cc-recollections, .atelier-pane, [data-pane="sessions"], [data-pane="plugins"], [data-pane="logs"]) > :not(dialog),
+[data-desk-wide] .dash-main > :is([data-pane="memory"], .cc-recollections, .atelier-pane, [data-pane="sessions"], [data-pane="plugins"], [data-pane="logs"], [data-pane="a2a-agents"]) > :not(dialog),
 [data-desk-wide] .dash-main > [data-pane="todos"] :is(.todos-head, .todos-list) {
   box-sizing: border-box;
   width: 100%;
@@ -1019,7 +1019,7 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   margin-block: 0;
 }
 [data-desk-wide] .dash-main :is(.cc-recollections, .atelier-pane, [data-pane="memory"], [data-pane="todos"]) h1,
-[data-desk-wide] .dash-main :is(.desk-backstage-title, [data-pane="logs"] > .topbar .crumb) {
+[data-desk-wide] .dash-main :is(.desk-backstage-title, :is([data-pane="logs"], [data-pane="a2a-agents"]) > .topbar .crumb) {
   margin: 0;
   font: var(--th-weight-desk-emphasis) var(--th-size-title)/1.3 var(--th-font-desk-ui);
 }
@@ -1035,7 +1035,7 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 
 [data-desk-wide] .dash-main > [data-pane="sessions"]::before { display: none; }
 [data-desk-wide] .dash-main .desk-backstage-title[hidden] { display: block !important; }
-[data-desk-wide] .dash-main > :is([data-pane="plugins"], [data-pane="logs"]) > .topbar {
+[data-desk-wide] .dash-main > :is([data-pane="plugins"], [data-pane="logs"], [data-pane="a2a-agents"]) > .topbar {
   order: -1;
   padding: 0;
   border: 0;
@@ -1043,6 +1043,8 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 }
 [data-desk-wide] .dash-main > [data-pane="plugins"] > .a2a-agents-body,
 [data-desk-wide] .dash-main > [data-pane="logs"] > .logs-body { padding-inline: 0; }
+[data-desk-wide] .dash-main > [data-pane="a2a-agents"] > .fd-body { overflow: visible; background: transparent; }
+[data-desk-wide] .dash-main .fd-wrap { max-width: none; padding-inline: 0; }
 [data-desk-wide] .dash-main > [data-pane="sessions"] > .dialogue-page {
   grid-template-columns: minmax(145px, 28%) minmax(0, 1fr);
   flex: 1 0 380px;
@@ -1435,10 +1437,6 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   color: var(--th-ink);
 }
 [data-desk-wide] #settings-drawer .drawer-head h2 { font-family: var(--th-font-desk-ui); }
-[data-desk-wide] #settings-drawer .drawer-section h3 {
-  color: var(--th-desk-faint);
-  font: 400 var(--th-size-caption)/1.55 var(--th-font-desk-ui);
-}
 [data-desk-wide] #settings-drawer .b3-disclosure {
   color: var(--th-ink);
   font-family: var(--th-font-desk-ui);

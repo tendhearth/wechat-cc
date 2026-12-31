@@ -9,9 +9,6 @@
 .settings-drawer .drawer-head h2 { font: 400 var(--th-size-title)/var(--th-lh-title) var(--th-font-sans); }
 .settings-drawer .drawer-close { width: var(--th-icon-button-size); height: var(--th-icon-button-size); border-radius: var(--th-icon-button-radius); }
 .settings-drawer .drawer-body { padding: var(--th-space-l) var(--th-space-xl) var(--th-space-xxl); }
-.settings-drawer .drawer-section { margin: 0; }
-.settings-drawer .drawer-section ~ .drawer-section { margin-top: var(--th-space-xl); }
-.settings-drawer .drawer-section h3 { display: block; margin: 0 0 var(--th-space-s); font-size: var(--th-size-meta); line-height: var(--th-lh-meta); font-weight: 400; letter-spacing: var(--th-tracking-meta); }
 .settings-drawer :is(.toggle-row, .current-user-card, .sub-user-card, .conn-verdict) { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .settings-drawer .drawer-row {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
@@ -71,7 +68,7 @@
 
 .account-setting-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--th-space-s); }
 .account-setting-code { font-size: var(--th-size-title); user-select: text; }
-#account-setting .drawer-row { grid-template-columns: minmax(0, 1fr) minmax(0, 50%); }
+#account-setting .drawer-row { grid-template-columns: minmax(0, 1fr) fit-content(50%); }
 #account-setting p { margin: 0; overflow-wrap: anywhere; }
 #account-setting .setting-feedback:empty { display: none; }
 
@@ -128,7 +125,8 @@
 .settings-backdrop { position: fixed; inset: 0; z-index: 1140; background: var(--th-scrim); }
 #settings-drawer .settings-fold-actions { display: flex; flex-wrap: wrap; gap: var(--th-space-s); padding-block: var(--th-space-s); }
 #settings-drawer h3.settings-row { display: flex; margin: 0; font: inherit; }
-#settings-drawer .settings-account > :not(h3) { margin-inline-start: calc(var(--th-icon-button-size) + var(--th-space-m)); }
+#settings-drawer .settings-account > :not([data-account-content]),
+#settings-drawer .settings-account > [data-account-content] > :not(h3) { margin-inline-start: calc(var(--th-icon-button-size) + var(--th-space-m)); }
 @media (max-width: 719px) {
   #settings-drawer.settings-drawer { width: calc(100vw - 24px); height: calc(100vh - 24px); }
   #settings-drawer .settings-layout { flex-direction: column; }

@@ -90,6 +90,9 @@ async function capture(account: Locator, state: string, lang: 'zh' | 'en', width
   await expect(account).toBeInViewport({ ratio: 1 })
   const fits = await account.evaluate(el => el.scrollWidth <= el.clientWidth + 1)
   expect(fits).toBe(true)
+  // 「账号」和下面「会员」的图标同一条左边线。
+  const left = (at: Locator) => at.evaluate(el => Math.round(el.getBoundingClientRect().left))
+  expect(await left(account.locator('h3 .settings-ic'))).toBe(await left(account.page().locator('#settings-license .settings-ic').first()))
   const out = process.env.WECHAT_CC_DESIGN_SHOTS
   if (out) await account.page().screenshot({
     animations: 'disabled',

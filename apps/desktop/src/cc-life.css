@@ -1,18 +1,6 @@
-/* 侧栏(2026-10-01):只放导航。字标 + 三个主入口 + 生活与工具 + 设置;无图标、无标语、无版本号。 */
-.cc-life-nav-more{position:relative;color:var(--th-ink-soft);font-size:var(--th-size-meta);line-height:var(--th-lh-meta)}
-.cc-life-nav-more summary{white-space:nowrap;cursor:pointer;padding:9px 12px;list-style:none;border-radius:var(--th-radius-nav)}
-.cc-life-nav-more summary::-webkit-details-marker{display:none}
-.cc-life-nav-more summary:hover,.cc-life-nav-more[open] summary{color:var(--th-ink)}
-.cc-life-nav-more>div{position:absolute;z-index:60;background:var(--th-paper);border:1px solid var(--th-hair);border-radius:var(--th-radius-nav);padding:8px;box-shadow:0 12px 30px color-mix(in srgb,var(--th-ink) 12%,transparent)}
-.cc-life-nav-more .dash-nav-link{width:100%;margin:2px 0}
-.dashboard .dash-nav{width:100%}
 .dashboard .dash-nav-link:hover{background:var(--th-ground)}
 .dashboard .dash-nav-link.active{background:var(--th-paper)}
-.dashboard .cc-life-nav-more{margin-top:auto}
-.dashboard .cc-life-nav-more>div{left:calc(100% + 8px);bottom:0;width:190px}
-.dashboard .dash-utilities{margin-top:0}
-.cc-recollections button,.cc-life-redirect button{font:inherit;cursor:pointer;color:var(--th-accent);background:var(--th-paper);border:1px solid var(--th-hair);border-radius:12px;padding:10px 16px}
-.cc-life-kicker{font-size:var(--th-size-meta);letter-spacing:.12em;color:var(--th-ink-soft)}
+.cc-recollections button {font:inherit;cursor:pointer;color:var(--th-accent);background:var(--th-paper);border:1px solid var(--th-hair);border-radius:12px;padding:10px 16px}
 .cc-recollections{padding:40px clamp(22px,6vw,100px);color:var(--th-ink)}
 .cc-recollections header h1{font-size:var(--th-size-title);line-height:var(--th-lh-title);font-weight:var(--th-weight-title);margin:var(--th-space-m) 0 var(--th-space-s)}
 .cc-recollections header p{margin:0;font-size:var(--th-size-body);color:var(--th-ink-soft);line-height:var(--th-lh-body)}
@@ -33,14 +21,12 @@
 .cc-life-empty{padding:46px 12px;color:var(--th-ink-soft);line-height:2}
 .cc-life-empty button{display:block;margin-top:18px}
 .cc-recollections [hidden]{display:none!important}
-.cc-life-redirect{color:var(--th-ink-soft);font-size:14px}
-.cc-life-redirect button{margin-left:15px}
 @media(max-width:760px){.cc-memory-entry{grid-template-columns:1fr;gap:12px}.cc-memory-entry img{width:100%;max-width:280px}}
 
 .cc-thought-day{border-top:1px solid var(--th-hair);padding:26px 0}
 .cc-thought-day>summary{display:flex;gap:32px;cursor:pointer;list-style:none}
 .cc-thought-day time{width:100px;flex-shrink:0;font-size:var(--th-size-meta);color:var(--th-ink-soft)}
-.cc-thought-day h2{font-size:18px;margin:0 0 12px}
+.cc-thought-day h2{font-size:var(--th-size-item);margin:0 0 12px}
 .cc-thought-day summary p{font-size:var(--th-size-body);color:var(--th-ink-soft);line-height:1.8;max-width:620px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .cc-thought-day small{font-size:var(--th-size-meta);color:var(--th-ink-soft)}
 .cc-thought-notes{margin:22px 0 0 132px;border-left:2px solid var(--th-hair);padding:0 24px}
@@ -55,8 +41,8 @@
 /* Mounted while working so closing and rapid reversals retain their exit frames. */
 .workbench-topline-start{display:inline-flex;align-items:center;gap:12px}
 [data-platform=macos] .workbench-pane>.cc-life-topline{padding-left:84px}
-.cc-life-topline{flex:none;height:67px;display:flex;align-items:center;justify-content:space-between;padding:0 32px;font-size:12px;color:var(--th-ink)}
-.cc-life-topline>span:last-child{font-size:10px;color:var(--th-ink-soft)}
+.cc-life-topline{flex:none;height:67px;display:flex;align-items:center;justify-content:space-between;padding:0 32px;font-size:var(--th-size-caption);color:var(--th-ink)}
+.cc-life-topline>span:last-child{font-size:var(--th-size-caption);color:var(--th-ink-soft)}
 .converse-delegate-btn{border:1px solid var(--th-hair)!important;background:transparent!important;color:var(--th-ink)!important;border-radius:var(--th-radius-control);font:inherit;white-space:nowrap;cursor:pointer}
 .converse-delegate-btn:disabled{opacity:.5;cursor:default}
 .wb-entry-dialog .wb-entry-form{display:flex;flex-direction:column;gap:14px}
@@ -85,10 +71,6 @@
 
 /* 设置抽屉的微信连接状态与恢复操作。 */
 .conn-verdict p{margin:0}
-#hero-headline{font-size:16px;line-height:1.5;color:var(--th-ink)}
-#hero-meta{font-size:13px;line-height:1.5;color:var(--th-ink-soft)}
+#hero-headline{font-size:var(--th-size-body);line-height:1.5;color:var(--th-ink)}
+#hero-meta{font-size:var(--th-size-small);line-height:1.5;color:var(--th-ink-soft)}
 .conn-verdict.warn #hero-headline{color:var(--th-bad)}
-.drawer-connection .moment-actions{width:auto;display:flex;flex-wrap:wrap;align-items:center;margin:0}
-.drawer-connection .moment-actions .pending{flex-basis:100%;min-height:0;margin:0}
-.drawer-connection .moment-actions .pending:empty{display:none}
-.drawer-connection .moment-connect-btn{width:auto}

@@ -59,7 +59,6 @@
 
 /* Settings and setup retain all consequences beside their action. */
 .settings-drawer :is(.drawer-section-help, .plugins-note, .toggle-feedback) { line-height: var(--th-lh-meta); overflow-wrap: anywhere; }
-.settings-drawer .drawer-section { min-width: 0; }
 .settings-drawer :is(.user-copy, .brain-label) { min-width: 0; overflow-wrap: anywhere; }
 .settings-drawer :is(.license-actions, .brain-actions, .hooks-buttons, .service-plan-actions) { flex-wrap: wrap; }
 #screen-service > .card { border: 0; border-radius: 0; box-shadow: none; background: transparent; }

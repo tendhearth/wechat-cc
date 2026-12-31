@@ -1,12 +1,5 @@
 /* Foraging: read the contents first, act in their detail or conversation. */
 [data-pane="a2a-agents"] {
-  --fd-ground: var(--th-paper); --fd-ground-2: var(--th-rail); --fd-card: var(--th-paper);
-  --fd-ink: var(--th-ink); --fd-ink-soft: var(--th-ink-soft); --fd-ink-faint: var(--th-ink-soft);
-  --fd-line: var(--th-hair); --fd-line-soft: var(--th-hair);
-  --fd-amber: var(--th-accent); --fd-amber-deep: var(--th-accent); --fd-amber-wash: transparent;
-  --fd-sage: var(--th-accent); --fd-sage-wash: transparent;
-  --fd-clay: var(--th-hair); --fd-clay-deep: var(--th-ink-soft); --fd-clay-wash: transparent;
-  --fd-shadow: none; --fd-radius: var(--th-radius-sheet);
   font-family: var(--th-font-sans);
 }
 [data-pane="a2a-agents"]>.topbar { flex-wrap:wrap; gap:var(--th-space-l); }
@@ -17,7 +10,6 @@
 .fd-intro { margin:0 0 var(--th-space-m); color:var(--th-ink-soft); }
 .fd-status,.fd-status-line { display:flex; align-items:center; gap:var(--th-space-m); flex-wrap:wrap; font-size:var(--th-size-meta); line-height:var(--th-lh-meta); color:var(--th-ink-soft); }
 .fd-status b { font-weight:400; }
-.fd-dot-sep { width:3px; height:3px; border-radius:50%; background:var(--th-ink-soft); }
 .fd-social-note { margin:var(--th-space-m) 0 0; color:var(--th-ink-soft); font-size:var(--th-size-body); }
 .fd-wrap :is(button,input,textarea,select),.fd-wrap .btn { font:inherit; font-size:var(--th-size-body); }
 .fd-wrap :is(button,.btn) { min-height:40px; height:auto; padding:var(--th-space-s) var(--th-space-l); border:1px solid var(--th-hair); border-radius:var(--th-radius-nav); color:var(--th-ink); background:transparent; box-shadow:none; cursor:pointer; }
