@@ -26,8 +26,7 @@ export const HEX_BUDGET: Record<string, number> = {
   // 屏幕顶上的小岛(2026-12-14):纯黑一处,和刘海是同一块黑;别的颜色都从色板来。
   'island/island.css': 1,
   'postcard-album.css': 0,
-  // styles.css 剩下的全是「复刻微信聊天」那一段(iPhone 框、绿气泡)的内容色,见该段上方注释。
-  'styles.css': 36,
+  'styles.css': 5,
 }
 /** Task 10 加 cc-life.css、cc-now.css;Task 12 加工作台三份(styles/workbench*.css、styles/task-entry.css);converse.css 新建即零。 */
 const ZERO_HEX: string[] = ['cc-life.css', 'cc-now.css', 'styles/workbench.css', 'styles/task-entry.css', 'styles/converse.css', 'styles/desk-two-pane.css']
@@ -47,16 +46,16 @@ export function hardcodedSizes(css: string): { size: number; radius: number; spa
 /** 2026-12-30 实测基线,[字号, 圆角, 间距]。只许往下改;没列出来的文件(新文件)是零。 */
 const SIZE_BUDGET: Record<string, readonly [number, number, number]> = {
   'animation-lab.css': [10, 16, 21],
-  'cc-life.css': [6, 3, 47],
+  'cc-life.css': [0, 3, 43],
   'cc-now.css': [0, 0, 22],
   'cc-page-art.css': [0, 0, 1],
-  'cc-surfaces.css': [8, 6, 24],
+  'cc-surfaces.css': [0, 6, 23],
   'companion-window.css': [16, 14, 36],
   'island/island.css': [8, 9, 18],
   'postcard-album.css': [0, 0, 12],
   'shared/agent-avatars.css': [0, 0, 1],
-  'styles.css': [257, 129, 596],
-  'styles/converse.css': [0, 8, 127],
+  'styles.css': [15, 107, 466],
+  'styles/converse.css': [0, 8, 125],
   'styles/desk-two-pane.css': [1, 31, 207],
   'styles/forage.css': [0, 1, 2],
   'styles/lab-map.css': [0, 9, 23],
@@ -68,7 +67,7 @@ const SIZE_BUDGET: Record<string, readonly [number, number, number]> = {
   'styles/settings-memory.css': [0, 0, 1],
   'styles/task-entry.css': [0, 3, 31],
   'styles/todos.css': [0, 0, 4],
-  'styles/workbench.css': [4, 25, 385],
+  'styles/workbench.css': [4, 25, 382],
 }
 
 function mixedIdSelectorLists(css: string): string[] {
@@ -247,6 +246,12 @@ describe('desktop design style', () => {
       .c { --gap: 20px; border-top-left-radius: 6px; row-gap: 1px; margin: calc(100% + 3px) auto }
     `)).toEqual({ size: 1, radius: 3, space: 3 })
   })
+})
+
+it('桌面的缺省字体是系统字体,忘了写字体的地方不会变成衬线', () => {
+  const css = readFileSync(join(ROOT, 'styles/desk-two-pane.css'), 'utf8')
+  const root = css.slice(css.indexOf('--desk-rail-space: var(--desk-rail-width)')).split('}')[0]
+  expect(root).toMatch(/font-family: var\(--th-font-desk-ui\)/)
 })
 
 it('source discovery excludes both task cache trees', () => {
