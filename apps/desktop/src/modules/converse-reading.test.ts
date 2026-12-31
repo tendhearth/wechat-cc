@@ -220,19 +220,3 @@ it('换了画法(新的对话画面)⇒ 滚动照旧:在读旧的就不动、给
  paint([h.first],{surface:null})
  expect(h.scroll.textContent).toBe('旧');expect(h.latest.hidden).toBe(true)
 })
-
-it('画完以后图到了、字体到了、输入框长高了 ⇒ 停在最新的继续停在最新;往上读着、点着里面东西的不动',()=>{
- const h=fixture();h.scroll.replaceChildren()
- const resized:Function[]=[];vi.stubGlobal('ResizeObserver',class{constructor(private readonly changed:Function){}observe(){resized.push(this.changed)}})
- const scroll=h.document.createElement('div'),link=h.document.createElement('button');h.document.body.append(scroll)
- let top=0,content=1000
- Object.defineProperties(scroll,{scrollHeight:{get:()=>content},clientHeight:{value:300},scrollTop:{get:()=>top,set:(v:number)=>{top=Math.max(0,Math.min(v,content-300))}}})
- const grow=(by:number)=>{content+=by;for(const changed of resized)changed()}
- paintConversation(scroll as any,[h.first,h.reply],()=>'<p>话</p>','',{latest:h.latest as any})
- expect(top).toBe(700)
- grow(26);expect(top).toBe(726)
- grow(300);expect(top).toBe(1026)
- scroll.append(link);link.focus();grow(50);expect(top).toBe(1026);link.blur()
- scroll.scrollTop=1000;syncConversationLatest(scroll as any,h.latest as any)
- grow(120);expect(top).toBe(1000)
-})

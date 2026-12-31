@@ -43,7 +43,7 @@ function Picture({ a, name, lang, onOpen }: { a: ThreadAttachment & { picture: E
 
 function Attachments({ id, items, lang, on }: { id: number; items: ThreadAttachment[]; lang: Lang; on: ThreadActions }) {
   const zh = lang === 'zh-Hans'
-  return <View testID="thread-attachments" style={{ gap: space.xs, maxWidth: '88%' }}>
+  return <View testID="thread-attachments" style={{ gap: space.s, maxWidth: '88%' }}>
     {items.map(a => a.kind === 'voice'
       ? <Tap key={a.index} id="thread-voice" label={t(lang, 'chat.voicePlay', { text: a.text })} onPress={() => on.playVoice(id, a.index)}>
           <Txt role="small" tone="accent">▶</Txt><Txt role="small">{t(lang, 'chat.voice')}</Txt>

@@ -6,7 +6,7 @@ import { deskDate, messageDay } from './desk-page.js'
 /** @typedef {Omit<import('./converse.js').ConverseMsg, 'id'|'role'> & {id:number|string,role:string}} Message */
 /** @typedef {{message:Message,signature:string|null,node:Element}} Row */
 /** 换了画法的对话区(shared-thread.js):它自己画和量,滚动仍归这里。 @typedef {{host:HTMLElement,paint:(messages:readonly any[])=>void,rows:()=>HTMLElement[],selecting:()=>boolean}} Surface */
-/** @typedef {{surface:Surface|null,rows:Map<number|string,Row>,sized:ResizeObserver|null,unread:boolean,following:boolean,owed:boolean,lastTop:number,empty:string,latest:HTMLButtonElement|null}} ReadingState */
+/** @typedef {{surface:Surface|null,rows:Map<number|string,Row>,unread:boolean,following:boolean,owed:boolean,lastTop:number,empty:string,latest:HTMLButtonElement|null}} ReadingState */
 /** @type {WeakMap<HTMLElement,ReadingState>} */
 const states = new WeakMap()
 
@@ -74,16 +74,14 @@ export function rememberConversationPosition(scroll) {
 export function paintConversation(scroll, messages, render, empty, {follow=false,prepend=false,preserve=false,latest=null,decoration,update,surface=null}={}) {
   let state=states.get(scroll)
   if(!state){
-    /** @type {ReadingState} */ const created=state={surface,rows:new Map(),sized:null,unread:false,following:true,owed:false,lastTop:scroll.scrollTop,empty:'',latest}
+    const created=state={surface,rows:new Map(),unread:false,following:true,owed:false,lastTop:scroll.scrollTop,empty:'',latest}
     states.set(scroll,created)
     // 消息比页面先到(这一栏还没显示出来、高度是 0)时没法滚到最新:等它有了高度再补上。
-    // 画完以后还会变高变矮:图到了、字体到了、输入框长高了。正停在最新那条的,跟着停在最新;往上读着、点着里面东西的不动。
-    if(typeof ResizeObserver==='function')(created.sized=new ResizeObserver(()=>{
-      if(!created.rows.size || !scroll.clientHeight)return
-      if(!created.owed && (!created.following || scroll.scrollTop<created.lastTop-1 || conversationInteractionActive(scroll)))return
+    if(typeof ResizeObserver==='function')new ResizeObserver(()=>{
+      if(!created.owed || !created.rows.size || !scroll.clientHeight)return
       created.owed=false
       showConversationLatest(scroll,created.latest)
-    })).observe(scroll)
+    }).observe(scroll)
   }
   state.latest=latest
   // 换了画面:旧的行都不算数,从最新的地方重新开始。
@@ -117,7 +115,7 @@ export function paintConversation(scroll, messages, render, empty, {follow=false
   const next=new Map()
   let cursor=lead?lead.nextElementSibling:scroll.firstElementChild,newReply=false
   if(surface){
-    if(surface.host.parentNode!==scroll){scroll.append(surface.host);state.sized?.observe(surface.host)}
+    if(surface.host.parentNode!==scroll)scroll.append(surface.host)
     surface.paint(messages)
     for(const message of messages){
       if(!prepend && !state.rows.has(message.id) && message.role==='cc' && !message.pending)newReply=true
@@ -180,8 +178,6 @@ export function paintConversation(scroll, messages, render, empty, {follow=false
     if (restorePosition) restorePosition()
     else scroll.scrollTop = top
     state.lastTop = scroll.scrollTop
-    // 翻到、搜到旧的那一段:停在这里,之后图到了也不拉回最新。
-    if (!conversationAtLatest(scroll)) state.following = false
   } else if(following || owed){
     state.unread=false
     state.owed=true

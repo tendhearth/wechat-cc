@@ -40,10 +40,10 @@ for(const size of [{width:1400,height:900},{width:760,height:700},{width:390,hei
   await page.evaluate(({text,png})=>{const dt=new DataTransfer();dt.items.add(new File([text],'live.md',{type:'text/markdown'}));dt.items.add(new File([Uint8Array.from(atob(png),c=>c.charCodeAt(0))],'live.png',{type:'image/png'}));document.querySelector('#converse-root')!.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}))},{text:documentText,png})
   await expect(page.locator('#converse-images .converse-image-chip')).toHaveCount(2);await page.locator('#converse-send').click();await page.getByTestId('thread-sent-file').click();await expect(page.locator('dialog h6')).toHaveText('小标题');await page.keyboard.press('Escape');await page.getByTestId('thread-sent-image').click();await expect(page.locator('dialog img')).toBeVisible();await page.keyboard.press('Escape')
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
-  // 取得到 ⇒ 图直接画在对话里,点一下放大,不再取一遍;停在最新那一条
+  // 取得到 ⇒ 图直接画在对话里,点一下放大,不再取一遍(停在最新、读着旧话不跳在 shared-thread.spec.ts:这一页没有对话区的样式,滚不动)
   await page.reload();const pictures=page.getByTestId('thread-picture');await expect(pictures).toHaveCount(2);await expect(page.getByTestId('thread-open')).toHaveCount(2)
   await expect.poll(()=>pictures.last().locator('img').evaluate((img:HTMLImageElement)=>[img.naturalWidth,img.naturalHeight])).toEqual([240,120]);expect(await pictures.last().boundingBox()).toMatchObject({width:240,height:120})
-  await expect.poll(()=>page.locator('#converse-scroll').evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeLessThan(2);await page.screenshot({path:info.outputPath('inline-pictures.png')})
+  await page.screenshot({path:info.outputPath('inline-pictures.png')})
   const before=reads;await pictures.last().click();await expect(page.locator('dialog img')).toBeVisible();expect(reads).toBe(before);await page.keyboard.press('Escape');await expect(pictures.last()).toBeFocused()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
  }finally{await rm(dir,{recursive:true,force:true})}
