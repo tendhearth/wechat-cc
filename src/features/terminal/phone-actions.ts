@@ -193,8 +193,12 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
         return stored(page && local && row.transcript_path && (row.source === 'claude' || row.source === 'codex')
           ? { source: row.source, path: row.transcript_path } : undefined)
       }
-      // 那边的会话:记录在那台机器上,这里读不到(微信「看 码」会转过去;手机 v1 不转)。
-      if (s.origin_agent || (s.machine && deps.localMachine && s.machine !== deps.localMachine)) return { ok: false, error: 'cli_session_remote' }
+      // 主人另一台电脑上的会话:原始记录在那台,说过的话和每一步已经跟到这里存着(#1245)⇒ 手机看这一份。
+      // 要整页的是桌面:当手的那台听到 remote 就读自己的原始记录(更全,带图),照旧。没跟过来的也照旧。
+      if (s.origin_agent || (s.machine && deps.localMachine && s.machine !== deps.localMachine)) {
+        const kept = page ? null : stored()
+        return kept?.ok && kept.items.length ? kept : { ok: false, error: 'cli_session_remote' }
+      }
       if (!s.transcript_path) return row ? stored() : { ok: false, error: 'no_transcript' }
       try {
         if (!page) return { ok: true, items: deps.steps.view(s, ACTIVITY_MAX_ITEMS) }
@@ -242,13 +246,14 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
 
 /**
  * 这条会话此刻在做的那一步(从这件事最近的步读)。手机列表与 CC 的 terminal_sessions(2026-10-24)共用这一份判法。
- * 那边的会话 / 没报记录路径 / 读不到 / 主人刚说完还没动手 ⇒ null。
+ * 没跟到这里的那边的会话 / 没报记录路径 / 读不到 / 主人刚说完还没动手 ⇒ null。
  */
-export function currentStepOf(s: CliSessionInfo, opts: { localMachine?: string | undefined; steps: Pick<TerminalSteps, 'view'> }): TerminalStepPayload | null {
-  if (!s.transcript_path) return null
-  if (s.origin_agent || (s.machine && opts.localMachine && s.machine !== opts.localMachine)) return null
+export function currentStepOf(s: CliSessionInfo, opts: { localMachine?: string | undefined; steps: Pick<TerminalSteps, 'view'> & Partial<Pick<TerminalSteps, 'storedPage'>> }): TerminalStepPayload | null {
+  // 另一台电脑上的:看跟到这里存着的那份
+  const away = !!s.origin_agent || !!(s.machine && opts.localMachine && s.machine !== opts.localMachine)
+  if (!away && !s.transcript_path) return null
   try {
-    const items = opts.steps.view(s, NOW_STEPS)
+    const items = away ? (opts.steps.storedPage?.(s.session_id, NOW_STEPS)?.items ?? []).filter(i => !i.notice).map(({ id: _id, ...i }) => i) : opts.steps.view(s, NOW_STEPS)
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i]!
       if (it.kind === 'you') return null   // 主人刚说完、还没动手
