@@ -25,6 +25,22 @@ function measureImage(src) {
   })
 }
 
+/** 还没取的图(带 data-picture-wanted):离看得见的地方不到一屏才去取。回来的函数每次重画后调一次。
+ * @param {() => { root: Element | null, waiting: Element[] }} find @param {(node: HTMLElement) => void} want */
+export function watchPictures(find, want) {
+  /** @type {IntersectionObserver | null} */ let watcher = null
+  return () => {
+    watcher?.disconnect(); watcher = null
+    const { root, waiting } = find()
+    if (!waiting.length) return
+    if (typeof IntersectionObserver !== 'function') { for (const node of waiting) want(/** @type {HTMLElement} */ (node)); return }
+    const seen = watcher = new IntersectionObserver(entries => {
+      for (const e of entries) if (e.isIntersecting) { seen.unobserve(e.target); want(/** @type {HTMLElement} */ (e.target)) }
+    }, { root, rootMargin: '600px 0px' })
+    for (const node of waiting) seen.observe(node)
+  }
+}
+
 /**
  * @param {{ read: (messageId: string, index: number, maxBytes: number) => Promise<PictureFile>, changed: () => void,
  *   inUse?: () => Set<string>, measure?: typeof measureImage }} deps
@@ -35,7 +51,7 @@ export function createChatPictures({ read, changed, inUse = () => new Set(), mea
   /** 后要的先取:主人眼前的总是最后要的。 @type {{ key: string, messageId: string, index: number }[]} */ const queue = []
   /** @type {Set<string>} */ const asked = new Set()
   /** @type {Map<string, number>} */ const tries = new Map()
-  let running = 0
+  let running = 0, over = false
   const keyOf = (/** @type {string} */ messageId, /** @type {number} */ index) => messageId + ':' + index
 
   function makeRoom() {
@@ -53,7 +69,7 @@ export function createChatPictures({ read, changed, inUse = () => new Set(), mea
     }
   }
   async function next() {
-    if (running >= AT_ONCE) return
+    if (over || running >= AT_ONCE) return
     const one = queue.pop()
     if (!one) return
     running++
@@ -65,11 +81,12 @@ export function createChatPictures({ read, changed, inUse = () => new Set(), mea
       const blob = new Blob([file.bytes], { type: file.mime })
       src = URL.createObjectURL(blob)
       const size = await measure(src)
-      if (!size.width || !size.height) throw Error('invalid_image')
+      if (over || !size.width || !size.height) throw Error('invalid_image')
       kept.set(key, { messageId, picture: { src, ...size }, file: { blob, name: file.name, mime: file.mime } })
       makeRoom(); changed()
     } catch (error) {
       if (src) URL.revokeObjectURL(src)
+      if (over) return
       const tried = tries.get(key) ?? 0, wait = RETRY_MS[tried]
       // 说得清的(没了、太大、不是图)不再试
       const settled = wait === undefined || /not_found|too_large|invalid|HTTP 4/.test(String(error))
@@ -90,6 +107,12 @@ export function createChatPictures({ read, changed, inUse = () => new Set(), mea
       const key = keyOf(messageId, index)
       if (asked.has(key)) return
       asked.add(key); queue.push({ key, messageId, index }); void next()
+    },
+    /** 这一页关了。 */
+    dispose() {
+      over = true; queue.length = 0
+      for (const { picture } of kept.values()) if (typeof picture === 'object') URL.revokeObjectURL(picture.src)
+      kept.clear()
     },
   }
 }

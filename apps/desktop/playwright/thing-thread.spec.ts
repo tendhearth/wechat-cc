@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import type { PermissionDisplay } from '../../../packages/protocol/src/permission-display'
@@ -924,4 +926,54 @@ test('名单恢复活会话后，选中的会话恢复输入和审批', async ({
     await expect(button).toBeVisible({timeout:9000})
     await expect(button).toBeEnabled()
   }
+})
+
+test('会话里贴的图直接显示,快滚到才取,点一下放大;读着旧话时图到了不跳',async({page,shimUrl})=>{
+  const errors:string[] = []
+  page.on('pageerror',e=>errors.push(String(e)))
+  const model = await mockTerminal(page)
+  const picture = (path:string) => readFileSync(new URL(`../../../${path}`,import.meta.url))
+  const phone = picture('docs/screenshots/chat-detail.png'), small = picture('assets/starter-stickers/cc-ink-v1-happy-light.png')
+  model.activities = [step('old','you','上次的样子',{images:1}),...Array.from({length:40},(_,i)=>step('talk'+i,'said',`第 ${i} 条回复。`)),
+    step('new','you','[Image #1] [Image #2] 照这两张改',{images:2}),step('only','you','[图片]',{images:1}),step('gone','you','这张找不到了',{images:1}),step('end','said','改好了。')]
+  const reads:string[] = []
+  let letOld = () => {}
+  const oldReady = new Promise<void>(resolve=>{ letOld = resolve })
+  await page.route('**/v1/cli/session-image**',async route=>{
+    const q = new URL(route.request().url()).searchParams, id = q.get('id')!, offset = Number(q.get('offset'))
+    if (!offset) reads.push(`${id}:${q.get('i')}`)
+    if (id==='gone') return route.fulfill({status:404,json:{ok:false,error:'not_found'}})
+    if (id==='old') await oldReady
+    const bytes = q.get('i')==='1' ? small : phone, end = Math.min(bytes.length,offset+128*1024)
+    await route.fulfill({json:{ok:true,name:'图片.png',mime:'image/png',size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex'),offset,nextOffset:end,contentBase64:bytes.subarray(offset,end).toString('base64')}})
+  })
+  await page.goto(shimUrl)
+  await select(page,'花园')
+  const scroll = terminal(page).locator('.thing-scroll'), pictures = scroll.locator('.thing-picture')
+  await expect(pictures).toHaveCount(3)
+  for (const i of [0,1,2]) await expect.poll(()=>pictures.nth(i).locator('img').evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBe(true)
+  for (const i of [0,1,2]) { const box = (await pictures.nth(i).locator('img').boundingBox())!; expect(box.height).toBeLessThanOrEqual(321); expect(box.width).toBeLessThanOrEqual(361) }
+  // 还没滚到的不取;取不到的只留那句话;只贴图的那句不再写「[图片]」
+  expect(reads).not.toContain('old:0')
+  await expect(scroll.locator('[data-converse-message="gone"] .thing-pictures')).toHaveCount(0)
+  await expect(scroll.locator('[data-converse-message="gone"]')).toContainText('这张找不到了')
+  await expect(scroll.locator('[data-converse-message="only"]')).not.toContainText('[图片]')
+  await expect.poll(()=>scroll.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeLessThanOrEqual(2)
+  if (process.env.WECHAT_CC_DESIGN_SHOTS) await page.screenshot({path:join(process.env.WECHAT_CC_DESIGN_SHOTS,'session-pictures.png')})
+
+  await pictures.first().click()
+  await expect(page.locator('dialog img')).toBeVisible()
+  if (process.env.WECHAT_CC_DESIGN_SHOTS) await page.screenshot({path:join(process.env.WECHAT_CC_DESIGN_SHOTS,'session-picture-open.png')})
+  await page.keyboard.press('Escape')
+  await expect(page.locator('dialog img')).toHaveCount(0)
+
+  const reading = scroll.locator('[data-converse-message="talk3"]')
+  await reading.evaluate(el=>{ const box = el.closest('.thing-scroll')!; box.scrollTop += el.getBoundingClientRect().top-box.getBoundingClientRect().top-4 })
+  await expect.poll(()=>reads).toContain('old:0')
+  await page.waitForTimeout(300)
+  const y = (await reading.boundingBox())!.y
+  letOld()
+  await expect(pictures).toHaveCount(4)
+  expect(Math.abs((await reading.boundingBox())!.y-y)).toBeLessThanOrEqual(1)
+  expect(errors).toEqual([])
 })

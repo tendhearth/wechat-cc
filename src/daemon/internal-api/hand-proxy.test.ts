@@ -353,6 +353,7 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     const { port, opToken } = await setupTwoDaemons()
     const get = async (path: string) => { const r = await apiFetch(port, opToken, 'GET', path); return { status: r.status, body: await r.json() } }
     expect(await get('/v1/cli/activity?session_id=s-local-only')).toMatchObject({ status: 200, body: { items: [{ text: '手边说的' }] } })
+    expect(await get('/v1/cli/session-image?session_id=s-local-only&id=1&i=0')).toMatchObject({ status: 200, body: { name: '图片 1.png' } })
     expect(await get('/v1/cli/activity?session_id=s-third')).toEqual({ status: 409, body: { ok: false, error: 'cli_session_remote' } })
     // 小助手的记录只在跑它的那台:这台有就不问家里;这台不认识才问
     expect(await get('/v1/cli/helpers?session_id=s-local-only')).toMatchObject({ status: 200, body: { helpers: [{ id: 'here' }] } })

@@ -2774,7 +2774,7 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/companion/transcribe': CompanionTranscribeResponse,
   'GET /v1/turns': DaemonTurnsResponse,
   'GET /v1/sessions': DaemonSessionsResponse,
-  'GET /v1/cli/session-image': PHONE_API_SCHEMAS['GET /m/api/chat/file'],
+  'GET /v1/cli/session-image': z.union([z.object({ ok: z.literal(true), name: z.string(), mime: z.string(), size: z.number(), sha256: z.string(), offset: z.number(), nextOffset: z.number(), contentBase64: z.string() }), PhoneErrorResponse]),
   'GET /v1/cli/helpers': z.union([CliHelpersResponse, PhoneErrorResponse]),
   'GET /v1/assignments': AssignmentsResponse,
   'POST /v1/assignments': AssignmentsResponse,

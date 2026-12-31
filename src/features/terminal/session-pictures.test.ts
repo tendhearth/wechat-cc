@@ -53,6 +53,16 @@ describe('主人在终端会话里贴的图', () => {
       return makeTerminalSteps({ store: makeTerminalStepStore({ db, log, matters }), turns: makeTerminalTurnLog({ db, log, matters }), size: () => 0, read: (_p, from, to) => file.subarray(from, to) })
     }
   })
+  it('一句话贴的图加起来好几 MB,也不当成「落下太多」:那句话、前后的话和图都在', () => {
+    file = Buffer.from(said('先看这个'))
+    const { steps, session, local } = setup()
+    steps.page(session, 10)
+    const huge = Buffer.alloc(4_200_000, 9)
+    file = Buffer.concat([file, Buffer.from(said('再看这个') + said([{ type: 'text', text: '两张大图' }, claudeImage(huge), claudeImage(small)]) + said('看完了'))])
+    const items = steps.page(session, 10)!.items
+    expect(items.map(i => i.text)).toEqual(['先看这个', '再看这个', '两张大图', '看完了'])
+    expect(steps.image('S1', items[2]!.id, 0, local)).toMatchObject({ bytes: huge })
+  })
   it('Codex:贴的图在 input_image 里;外网地址、别的类型、它自己说的都不算', () => {
     const message = (role: string, content: unknown[]) => ({ type: 'response_item', timestamp: T, payload: { type: 'message', role, content } })
     const png = `data:image/png;base64,${small.toString('base64')}`

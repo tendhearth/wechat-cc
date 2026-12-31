@@ -17,7 +17,9 @@ import { makeSessionPictures } from './session-pictures'
 import { ACTIVITY_FULL_MAX, ACTIVITY_TEXT_MAX, claudeCompaction, codexBrowserActivity, codexInstructionActivity, feedActivity } from './cli-activity'
 
 export const STEPS_FIRST_READ = TERMINAL_RECORD_BYTES
-export const STEPS_JUMP = TERMINAL_JUMP_BYTES
+export const STEPS_JUMP = 4 * TERMINAL_JUMP_BYTES
+// ↑ 一行自己就能有近 10 MB(一句话贴几张大图、Codex 压缩上下文):界线比一行还短的话,那句话会整句丢掉。
+//   认老位置那条证明(terminal-read-ranges.ts)仍按原来的 4 MB:跳得比 16 MB 远的,也一定比 4 MB 远。
 
 export interface TerminalSteps {
   /** 读新增的那一段进这件事。这个会话还没有那件事(钩子没来过)⇒ false。读不了文件 ⇒ 抛。 */

@@ -824,6 +824,10 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 [data-desk-wide] .thing-scroll { overflow-anchor: none; }
 [data-desk-wide] .thing-scroll .converse-msg { position: relative; }
 [data-desk-wide] .thing-scroll .converse-bubble { overflow-wrap: anywhere; }
+[data-desk-wide] .thing-pictures { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--th-space-s); margin-bottom: var(--th-space-s); }
+[data-desk-wide] .thing-picture { max-width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+[data-desk-wide] .thing-picture img { display: block; width: auto; height: auto; max-width: min(360px, 100%); max-height: 320px; border-radius: var(--th-radius-nav); }
+[data-desk-wide] .thing-picture-wait { width: 120px; height: 44px; }
 [data-desk-wide] .thing-scroll .converse-bubble pre { max-width: 100%; overflow: auto; }
 [data-desk-wide] .thing-scroll [data-sending] { opacity: var(--th-button-disabled-opacity); }
 [data-desk-wide] .thing-steps li { position: relative; }

@@ -4,6 +4,8 @@ import { V1, v1 } from '../daemon-client.js'
 import { createAgentAvatars } from '../shared/agent-avatars.js'
 import { bindTerminalDraft } from './terminal-draft.js'
 import { deskSpeakerHtml, messageDay, waitingOfflineNoteHtml } from './desk-page.js'
+import { createChatPictures, watchPictures } from './chat-pictures.js'
+import { openConversationFile, readSessionImage } from './converse-media.js'
 import { copyMessage, footKeepsNoFocus, messageFootHtml } from './message-foot.js'
 import { paintConversation, rememberConversationPosition, showConversationLatest, syncConversationLatest } from './converse-reading.js'
 import { escapeWorkbenchHtml as esc, renderWorkbenchMarkdown, renderWorkbenchUserText, captureUserSources, restoreUserSources } from './workbench-markdown.js'
@@ -20,13 +22,18 @@ const workingInk = '<span class="thing-working-ink">正在做</span>'
 /** @typedef {import('./thing-thread-model.js').Activity} Activity */
 /** @typedef {import('./thing-thread-model.js').Session & {terminal?:object,can_focus?:true,host?:import('./terminal-waiting.js').SessionHost}} Session */
 /** @typedef {import('./thing-thread-model.js').Place} Place */
-/** @typedef {Omit<import('./converse.js').ConverseMsg,'id'|'role'> & {id:string,role:string} & {steps?:Activity[],running?:boolean,contextLabel?:string,recap?:import('@wechat-cc/protocol').SessionRecapT}} ThreadRow */
+/** @typedef {Omit<import('./converse.js').ConverseMsg,'id'|'role'> & {id:string,role:string} & {steps?:Activity[],pictures?:number,running?:boolean,contextLabel?:string,recap?:import('@wechat-cc/protocol').SessionRecapT}} ThreadRow */
 /** @typedef {(method:any,path:string,body?:any)=>Promise<any>} Call */
 
 /** 日子写在上面那条分隔里,这里只说几点。 @param {number|undefined} at */
 function clock(at) {
   const day = messageDay(at)
   return day ? `${String(day.getHours()).padStart(2, '0')}:${String(day.getMinutes()).padStart(2, '0')}` : ''
+}
+
+/** 这句贴了几张图。老记录没记数:Claude 会在字里留「[Image #1]」,照它数。 @param {Activity} item */
+export function saidPictures(item) {
+  return item.kind !== 'you' ? 0 : item.images ?? new Set((item.full ?? item.text).match(/\[Image #\d+\]/g)).size
 }
 
 /** @param {Element} element @param {string} value */
@@ -312,7 +319,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         const running = working && activitySource !== 'archive' && index === groups.length - 1
         return { id:key, role:'step', text:running ? `· ${steps.length} 步` : `做了 ${steps.length} 步`, steps, running, at:item.at ?? steps.find(step => step.at != null)?.at ?? undefined }
       }
-      const speech = { id:item.id, role:item.kind === 'you' ? 'user' : 'cc', text:item.full ?? item.text, at:item.at ?? undefined }
+      /** @type {ThreadRow} */ const speech = { id:item.id, role:item.kind === 'you' ? 'user' : 'cc', text:item.full ?? item.text, at:item.at ?? undefined, pictures:saidPictures(item) }
       if (item.kind === 'you' && item.codexInstructions) {
         // Older transcripts stored project context and the owner's task under one paging cursor.
         return [{ id:'context:' + item.id, role:'context', contextLabel:'Codex 加载了项目说明',
@@ -334,7 +341,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
         if (row.contextLabel) return row.contextLabel
         if (row.recap) return row.recap
         const {steps, running} = /** @type {ThreadRow} */ (row)
-        return steps ? [steps, running] : [session?.source || agent, name()]
+        return steps ? [steps, running] : [session?.source || agent, name(), picturesHtml(row)]
       },
       update: (node,row) => {
         if (row.recap) return false
@@ -368,6 +375,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       if (memo) { redrawFrame(); memoSize?.observe(memo) }
     }
     if (restore) restore()
+    lookForPictures()
   }
 
   /** @param {ThreadRow} row */
@@ -388,13 +396,37 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   /** 名字不写在画面上,读屏每条都听得到。 @param {ThreadRow} row */
   const speaker = row => row.role === 'user' ? '你' : name()
 
+  // 贴的图还在 Claude / Codex 自己的记录里:快滚到了才去取,点一下放大。
+  const pictures = createChatPictures({ read: (stepId, i, max) => readSessionImage(call, id, stepId, i, max), changed: () => { if (alive) draw() },
+    inUse: () => new Set(items.map(item => item.id)) })
+  const lookForPictures = watchPictures(() => ({ root: scroll, waiting: [...scroll.querySelectorAll('[data-picture-wanted]')] }), node => {
+    const row = node.closest('[data-converse-message]')?.getAttribute('data-converse-message')
+    if (row) pictures.want(row, Number(node.dataset.pictureWanted))
+  })
+  /** @param {ThreadRow} row */
+  function picturesHtml(row) {
+    const all = Array.from({ length: row.pictures ?? 0 }, (_, i) => {
+      const picture = pictures.get(row.id, i)
+      if (picture === 'missing') return ''
+      if (picture === 'wanted') return `<span class="thing-picture-wait" data-picture-wanted="${i}"></span>`
+      return `<button type="button" class="thing-picture" data-said-picture="${i}" aria-label="打开图片 ${i + 1}"><img src="${esc(picture.src)}" width="${picture.width}" height="${picture.height}" alt=""></button>`
+    }).join('')
+    return all && `<div class="thing-pictures">${all}</div>`
+  }
+  scroll.addEventListener('click', event => {
+    const button = event.target instanceof Element ? /** @type {HTMLElement|null} */ (event.target.closest('[data-said-picture]')) : null
+    const row = button?.closest('[data-converse-message]')?.getAttribute('data-converse-message')
+    const file = button && row ? pictures.file(row, Number(button.dataset.saidPicture)) : undefined
+    if (file) openConversationFile({ invoke: (cmd, args) => /** @type {any} */ (window).__TAURI__.core.invoke(cmd, args) }, `你贴的图 ${Number(button?.dataset.saidPicture) + 1}`, file)
+  })
+
   /** @param {ThreadRow} row */
   function speechHtml(row) {
-    const you = row.role === 'user'
+    const you = row.role === 'user', pictured = picturesHtml(row)
     const avatar = you ? deskSpeakerHtml('user') : `<span class="desk-speaker">${agentAvatarsHtml([session?.source || agent])}</span>`
     const body = you ? renderWorkbenchUserText(row.text, String(row.id)) : renderWorkbenchMarkdown(row.text)
     return `<span class="converse-speaker">${avatar}</span><div class="converse-cc-body">
-      <div class="converse-bubble${you ? '' : ' cc-readable-markdown wb-markdown'}">${body}</div></div>${row.pending ? '' : messageFootHtml(clock(row.at), row.text.trim() ? 'data-copy-said' : '')}`
+      ${pictured}${pictured && row.text === '[图片]' ? '' : `<div class="converse-bubble${you ? '' : ' cc-readable-markdown wb-markdown'}">${body}</div>`}</div>${row.pending ? '' : messageFootHtml(clock(row.at), row.text.trim() ? 'data-copy-said' : '')}`
   }
 
   /** @param {string} [cursor] */
@@ -618,6 +650,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     },
     destroy() {
       alive = false
+      pictures.dispose()
       helpers.dispose()
       focusAction?.remove()
       draft.dispose()

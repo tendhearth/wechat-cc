@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
-import { expect, it } from 'vitest'
+import { createHash } from 'node:crypto'
+import { afterEach, expect, it, vi } from 'vitest'
 import { mountTerminalThread } from './terminal-thread.js'
 import { mountThingThread } from './thing-thread.js'
 import type { Place } from './thing-thread-model.js'
+
+afterEach(() => { vi.unstubAllGlobals() })
 
 it.each([
   ['claude', 'claude_compaction', 'Claude 恢复了上下文', '<system-reminder>本文 <img src=x></system-reminder>'],
@@ -65,6 +68,39 @@ it('旧的混合记录展开项目说明后仍能阅读和引用原任务', asyn
     expect(user.previousElementSibling).toBe(note)
     expect(note.open).toBe(true)
   } finally { thread.destroy(); host.remove() }
+})
+
+it('会话里贴的图直接显示,点一下放大;老记录照「[Image #1]」数;取不到就只留那句话', async () => {
+  const host = document.createElement('section')
+  document.body.replaceChildren(host)
+  const bytes = new TextEncoder().encode('picture'), sha256 = createHash('sha256').update(bytes).digest('hex')
+  vi.stubGlobal('IntersectionObserver', undefined)
+  vi.stubGlobal('Image', class { naturalWidth = 300; naturalHeight = 200; onload?: () => void; set src(_: string) { queueMicrotask(() => this.onload?.()) } })
+  const reads: string[] = []
+  const thread = mountTerminalThread({
+    host, id:'pasted', agent:'claude', ended:() => true, onWaiting() {}, onStatus() {},
+    place:() => ({ key:'p:0000000000000000', name:'图', line:null, status:null, waiting:null, unseen:false, moving:false, updatedAt:1, matterIds:[], messageIds:[], sessionIds:['pasted'] }),
+    call:async (_method, path) => {
+      if (!path.includes('session-image')) return {source:'archive', items:[{id:'a',kind:'you',text:'看这里',images:1},{id:'b',kind:'you',text:'[Image #4] 为什么'},{id:'c',kind:'you',text:'[图片]',images:1},{id:'d',kind:'said',text:'[Image #1] 是说明'}]}
+      const q = new URL(path, 'http://x').searchParams
+      reads.push(`${q.get('session_id')}:${q.get('id')}:${q.get('i')}`)
+      if (q.get('id') === 'b') throw Error('not_found')
+      return {name:'图片 1.png',mime:'image/png',size:bytes.length,sha256,offset:0,nextOffset:bytes.length,contentBase64:btoa('picture')}
+    },
+  })
+  const row = (id: string) => host.querySelector(`[data-converse-message="${id}"]`)!
+  try {
+    await expect.poll(() => host.querySelectorAll('.thing-picture img').length).toBe(2)
+    expect(reads.sort()).toEqual(['pasted:a:0','pasted:b:0','pasted:c:0'])
+    expect(row('a').querySelector('img')).toMatchObject({width:300,height:200})
+    expect(row('a').textContent).toContain('看这里')
+    await expect.poll(() => row('b').querySelector('.thing-pictures')).toBeNull()
+    expect(row('b').textContent).toContain('为什么')
+    expect(row('c').textContent).not.toContain('[图片]')
+    row('a').querySelector<HTMLButtonElement>('.thing-picture')!.click()
+    await expect.poll(() => document.querySelector('dialog img')?.getAttribute('src')).toMatch(/^blob:/)
+    expect(reads).toHaveLength(3)
+  } finally { thread.destroy(); host.remove(); document.querySelector('dialog')?.remove() }
 })
 
 it('每条消息带几点和复制:拿到完整原文,正在发的那条没有', async () => {
