@@ -18,6 +18,7 @@
 //   - interactive flows (click, type) — those need Playwright/happy-dom and
 //     belong to a heavier test suite. Tier 1 scope is structural smoke.
 
+import { createServer, type AddressInfo } from 'node:net'
 import { describe, expect, it, beforeAll, afterAll } from 'vitest'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -35,10 +36,18 @@ const originUrl = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: __dir
 const gitNoNetwork: Record<string, string> = originUrl
   ? { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${join(tmpdir(), 'wechat-cc-shim-no-such-remote')}.insteadOf`, GIT_CONFIG_VALUE_0: originUrl }
   : {}
-const PORT = 4179  // dedicated port to avoid collision with `bun run shim` (4174)
-const BASE = `http://localhost:${PORT}`
+let BASE = ''
+/** 现找一个空端口:写死的端口会撞上这台机器上别的程序。 */
+const freePort = () => new Promise<number>((resolve, reject) => {
+  const probe = createServer().once('error', reject).listen(0, '127.0.0.1', () => {
+    const { port } = probe.address() as AddressInfo
+    probe.close(() => resolve(port))
+  })
+})
 
 beforeAll(async () => {
+  const port = await freePort()
+  BASE = `http://localhost:${port}`
   shim = spawn(
     'bun',
     [join(__dirname, 'test-shim.ts')],
@@ -46,7 +55,7 @@ beforeAll(async () => {
       env: {
         ...process.env,
         WECHAT_CC_DRY_RUN: '1',
-        WECHAT_CC_SHIM_PORT: String(PORT),
+        WECHAT_CC_SHIM_PORT: String(port),
         ...gitNoNetwork,
         // NOTE: the valve stays ON here. An earlier version set
         // WECHAT_CC_DEV_ALLOW_MUTATIONS=1 so one case could exercise `memory

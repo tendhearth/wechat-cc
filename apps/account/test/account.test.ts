@@ -278,6 +278,9 @@ describe('邮箱登录', () => {
   })
 
   it('限制同一 IP 的登录请求，并在用量前拦截跨站表单', async () => {
+    // 本地限流按墙上时钟每 10 秒换一个窗口;跨过整点,第四次就又放行了。剩得不多就等下一个。
+    const left = 10_000 - Date.now() % 10_000
+    if (left < 3_000) await new Promise(resolve => setTimeout(resolve, left + 50))
     for (const expected of [200, 200, 200, 429]) {
       const res = await SELF.fetch(ORIGIN + '/login', { headers: { 'cf-connecting-ip': '192.0.2.10' } })
       expect(res.status).toBe(expected)

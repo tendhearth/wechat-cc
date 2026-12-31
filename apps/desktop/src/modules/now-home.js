@@ -18,11 +18,9 @@ export function nowStatusLine(daemon, presence, situation, needsYou = 0) {
   const warning = presence.presence === 'offline' ? '微信发不出去' : presence.presence === 'degraded' ? '有功能没起来' : ''
   if (warning && (!situation?.text || situation.stale)) return { cls: /** @type {'warn'} */ ('warn'), text: warning }
   if (situation?.stale) return { cls: /** @type {'unknown'} */ ('unknown'), text: '暂时读不到任务列表' }
-  // 面板标题下面紧跟着连接问题的入口，不重复报数。
-  const issuesOnly = situation?.idle && needsYou > 0
-  const text = issuesOnly ? `有 ${needsYou} 个连接问题。` : situation?.text || '运行中'
-  if (warning) return { cls: /** @type {'warn'} */ ('warn'), text: warning, railText: text, panelText: issuesOnly ? '' : text }
-  return { cls: /** @type {'ok'} */ ('ok'), text, ...(issuesOnly ? { panelText: '' } : {}) }
+  const text = situation?.idle && needsYou > 0 ? `有 ${needsYou} 个连接问题。` : situation?.text || '运行中'
+  if (warning) return { cls: /** @type {'warn'} */ ('warn'), text: warning, railText: text }
+  return { cls: /** @type {'ok'} */ ('ok'), text }
 }
 
 /** @param {HTMLElement} banner @param {boolean} hand @param {import('@wechat-cc/protocol').ConnectionsT['homeConnection']} connection @param {import('@wechat-cc/protocol').ConnectionsT['homeEntry']} [homeEntry] */

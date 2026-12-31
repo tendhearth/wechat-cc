@@ -15,11 +15,7 @@ import { HOOKS_RUN, makeHooksAction } from './terminal-hooks.js'
 import { V1, v1 } from '../daemon-client.js'
 import { usageRows } from '../generated/subscription-usage-display.js'
 import { mountButlerStatus } from './butler-status.js'
-import { icon } from './icons.js'
-import { createAgentAvatars } from '../shared/agent-avatars.js'
 import { executorName } from './executor-names.js'
-
-const { agentAvatarHtml } = createAgentAvatars()
 
 /** @typedef {'ok'|'warn'|'bad'|'unknown'} Dot */
 /** @typedef {'ready'|'behind'|'not_loaded'|'unknown'} State */
@@ -173,20 +169,15 @@ function disclosure(cls, label) {
 /** @param {boolean} hand */
 export const connectionTitle = hand => hand ? '这台是 CC 的手' : 'CC 在家'
 
-/** @param {boolean} hand @param {number} size */
-function computerIcon(hand, size) {
-  const name = hand ? 'cc-hand' : 'cc-home'
-  return icon(name, { size, className: name })
-}
-
-/** @param {string} cls @param {string} label @param {string} glyph @param {string} text @param {HTMLElement} [action] */
-function overviewRow(cls, label, glyph, text, action) {
+/**
+ * 一行事实:左边是什么,右边是多少。名字和状态已经写在打开它的按钮上,这里不再重复,也不再画图标。
+ * @param {string} cls @param {string} label @param {string} text @param {HTMLElement} [action]
+ */
+function overviewRow(cls, label, text, action) {
   const n = el('div', `nc-overview-row ${cls}`)
-  const mark = el('span', 'nc-icon')
-  mark.innerHTML = glyph
   const value = el('span', 'nc-value', text)
-  value.title = text
-  n.append(el('span', 'nc-overview-label', label), mark, value)
+  if (text) value.title = text
+  n.append(el('span', 'nc-overview-label', label), value)
   if (action) n.append(action)
   return n
 }
@@ -230,17 +221,12 @@ export function mountNowConnections({ host, call, now = () => Date.now(), onSumm
   const diagnostics = disclosure('nc-diagnostics', '连接详情')
   const diagnosticsBody = el('div', 'nc-diagnostics-body')
   diagnostics.append(diagnosticsBody)
-  const header = el('div', 'nc-header')
-  const mark = el('span', 'nc-icon')
-  const title = el('h2', 'nc-title')
-  const status = el('p', 'nc-status')
-  header.append(mark, title, status)
   const facts = el('div', 'nc-facts')
   const actions = el('div', 'nc-actions')
   actions.append(checkup, diagnostics)
   const float = host.querySelector('#companion-desktop-start')
   if (float) actions.append(float)
-  host.replaceChildren(header, facts, actions)
+  host.replaceChildren(facts, actions)
   let hand = false
   /** @type {{provider:string,model?:string}|undefined} */ let localProvider
   /** @type {Connections|null} */ let data = null
@@ -255,10 +241,9 @@ export function mountNowConnections({ host, call, now = () => Date.now(), onSumm
   /** @type {ReturnType<typeof setTimeout>|undefined} */ let timer
   /** @type {ReturnType<typeof setTimeout>|undefined} */ let expiry
 
-  // 左栏收到任务更新就同步这句话。只有角色或本机默认模型变了才需要重画事实。
-  /** @param {{hand:boolean,text:string,provider?:{provider:string,model?:string,ok:boolean}}} next */
+  // 只有角色或本机默认模型变了才需要重画事实。
+  /** @param {{hand:boolean,provider?:{provider:string,model?:string,ok:boolean}}} next */
   function setStatus(next) {
-    if (status.textContent !== next.text) status.textContent = next.text
     const provider = next.hand && next.provider?.ok ? next.provider : undefined
     if (hand === next.hand && localProvider?.provider === provider?.provider && localProvider?.model === provider?.model) return
     hand = next.hand
@@ -276,8 +261,6 @@ export function mountNowConnections({ host, call, now = () => Date.now(), onSumm
     const v = data ? connectionsView(data, { stale }) : null
     const head = el('p', 'nc-headline')
     head.append(dot(v ? v.headline.dot : 'unknown'), el('span', 'nc-headline-text', v ? v.headline.text : '暂时不知道连接情况'))
-    mark.innerHTML = computerIcon(hand, 20)
-    title.textContent = connectionTitle(hand)
     /** @type {HTMLElement[]} */
     const parts = []
     diagnostics.hidden = !v
@@ -295,7 +278,7 @@ export function mountNowConnections({ host, call, now = () => Date.now(), onSumm
     const computers = computerRows(v?.computers ?? [], { stale, hand, homeConnection: v?.homeConnection, homeEntry: v?.homeEntry })
     for (const computer of computers) {
       const line = overviewRow(computer.remote ? 'nc-computer nc-computer-remote' : 'nc-computer',
-        computer.kind, computerIcon(hand ? !computer.remote : computer.remote, 16), computer.name)
+        computer.kind, computer.name)
       if (computer.dot) line.append(dot(computer.dot))
       if (computer.state) line.append(el('span', 'nc-detail', computer.state))
       if (computers.length > 1) line.dataset.computerId = computer.id
@@ -311,12 +294,12 @@ export function mountNowConnections({ host, call, now = () => Date.now(), onSumm
       if (brain) {
         const model = stale ? '上次所知' : brain.model ? brain.model
           : brain.provider === 'claude' ? `${brain.name} 默认模型` : '型号待确认'
-        const change = el('button', 'nc-link', '换')
+        const change = el('button', 'nc-link', '更换')
         change.setAttribute('type', 'button')
         change.setAttribute('aria-label', '换模型')
         change.dataset.connectionFocus = 'model'
         change.addEventListener('click', ev => { ev.stopPropagation(); openModel?.(hand ? 'here' : 'chat') })
-        parts.push(overviewRow('nc-brain', hand ? '这台接活时用' : '大脑', agentAvatarHtml(brain.provider, () => brain.name),
+        parts.push(overviewRow('nc-brain', hand ? '这台接活时用' : '大脑',
           brain.model || brain.provider !== 'claude' || stale ? `${brain.name} · ${model}` : model, openModel ? change : undefined))
       }
       const diagnosticParts = needsYou ? [] : [head]

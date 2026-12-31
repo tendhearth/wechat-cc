@@ -356,11 +356,12 @@ function renderRail() {
   if (situation) {
     situation.textContent = line.cls === 'ok' ? line.text : line.railText ?? ''
     situation.hidden = !situation.textContent
+    situation.title = situation.textContent ?? ''
   }
-  nowConnections?.setStatus({ hand, text: line.panelText ?? line.text, provider: doctorPoller.lastError ? undefined : report?.checks.provider })
+  nowConnections?.setStatus({ hand, provider: doctorPoller.lastError ? undefined : report?.checks.provider })
   const cc = document.getElementById('topbar-cc'); if (cc) cc.dataset.cc = lastPresence?.presence === 'down' || !lastPresence ? 'away' : 'here'
 }
-// Two controls share the same connection panel and refresh cycle.
+// 名字和状态那一块就是连接浮层的唯一开关(2026-12-30 起不再另放「⋯」)。
 const connectionDetails = document.querySelector('details.cc-home-details')
 const statusButton = document.getElementById('desk-cc-status')
 const isSettingsOpen = () => !!document.getElementById('settings-drawer')?.classList.contains('is-open')
@@ -373,7 +374,6 @@ const assignmentsFold = document.getElementById('settings-assignments')
 const sharedAssignments = assignmentsFold instanceof HTMLDetailsElement ? createSharedAssignments({ fold: assignmentsFold, call: invokeWorkbenchApi, changed: refreshModelOverview }) : null
 const hereFold = document.getElementById('settings-ai')
 const hereAssignments = hereFold instanceof HTMLDetailsElement ? createSharedAssignments({ fold: hereFold, call: invokeWorkbenchApi, changed: refreshModelOverview, here: true }) : null
-/** @type {HTMLElement|null} */ let connectionsOpener = null
 const nowConnectionsHost = document.getElementById('now-connections')
 const nowConnections = nowConnectionsHost ? mountNowConnections({
   host: nowConnectionsHost, call: invokeWorkbenchApi,
@@ -393,12 +393,7 @@ const nowConnections = nowConnectionsHost ? mountNowConnections({
 }) : null
 presencePoller.subscribe(p => { lastPresence = p; renderRail() })
 if (connectionDetails instanceof HTMLDetailsElement) {
-  const summary = connectionDetails.querySelector('summary')
-  statusButton?.addEventListener('click', () => {
-    connectionsOpener = statusButton
-    connectionDetails.open = !connectionDetails.open
-  })
-  summary?.addEventListener('click', () => { connectionsOpener = summary })
+  statusButton?.addEventListener('click', () => { connectionDetails.open = !connectionDetails.open })
   connectionDetails.addEventListener('toggle', () => {
     statusButton?.setAttribute('aria-expanded', String(connectionDetails.open))
     if (connectionDetails.open) void nowConnections?.open()
@@ -1107,19 +1102,18 @@ function activateDialogueWorkspace() {
 // ─── DOM event wiring ────────────────────────────────────────────────
 
 function wireEvents() {
-  // 连接浮层:点此刻页的空白处或按 Esc 收起(浮层外的别处不管,免得误关从浮层里打开的对话框)。
+  // 连接浮层:点此刻页或左栏的别处、按 Esc 收起(别的地方不管,免得误关从浮层里打开的对话框)。
   document.addEventListener("click", ev => {
     const details = document.querySelector(".cc-home-details[open]")
     const target = ev.target instanceof Element ? ev.target : null
-    if (details && target && !details.contains(target) && !statusButton?.contains(target) && target.closest(".cc-now-pane")) details.removeAttribute("open")
+    if (details && target && !details.contains(target) && !statusButton?.contains(target) && target.closest(".cc-now-pane, #dash-global-rail")) details.removeAttribute("open")
   })
   document.addEventListener("keydown", ev => {
     if (ev.key !== "Escape") return
     const details = document.querySelector(".cc-home-details[open]")
     if (!details || document.querySelector("dialog[open]")) return
-    const summary = /** @type {HTMLElement|null} */ (details.querySelector("summary"))
     details.removeAttribute("open")
-    ;(connectionsOpener ?? summary)?.focus()
+    statusButton?.focus()
   })
   document.addEventListener("click", ev => {
     const target = ev.target instanceof Element ? ev.target : null

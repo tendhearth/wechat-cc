@@ -163,8 +163,9 @@ it('B3 names the connection overview and reads computer, capabilities, sources, 
   const h = document.getElementById('b3')!
   const data = snap([src('wechat', 'ready')], { capabilities: [{ id: 'brain', name: '大脑', state: 'off', code: 'off', reason: '没有开启' }], recent: [{ matterId: 'r', title: '检查备份', phase: 'running', at: NOW }], outputs: [{ matterId: 'r', name: '备份记录', mime: 'text/plain', at: NOW }] })
   await mountNowConnections({ host: h, call: vi.fn().mockResolvedValue(data), now: () => NOW }).refresh()
-  expect(h.querySelector('h2')!.textContent).toBe('CC 在家')
-  expect(h.querySelector('.nc-header svg.cc-home[width="20"][aria-hidden=true]')).not.toBeNull()
+  // 名字和状态写在打开它的按钮上,浮层里不再重复,也没有图标。
+  expect(h.querySelector('h2, .nc-overview-row svg')).toBeNull()
+  expect(h.textContent).not.toContain('CC 在家')
   expect(h.querySelector('.nc-computer')?.textContent).toBe('家里的电脑Mac在线')
   expect([...h.querySelectorAll('details > summary')].map(node => node.textContent)).toEqual(['体检', '连接详情'])
   expect([...h.querySelectorAll('h3')].map(node => node.textContent)).toEqual(['CC 现在怎么样', '来源', '最近在做', '成果'])
@@ -201,12 +202,11 @@ it('shows the native session report, falls back to Claude default, and links to 
   const ui = mountNowConnections({ host, openModel,
     call: vi.fn().mockImplementation(async () => snap([], { brain })),
   })
-  ui.setStatus({ hand: false, text: '两件在做。' })
+  ui.setStatus({ hand: false })
   await ui.refresh()
-  expect(host.querySelector('.nc-title')?.textContent).toBe('CC 在家')
-  expect(host.querySelector('.nc-status')?.textContent).toBe('两件在做。')
+  expect(host.firstElementChild?.className).toBe('nc-facts')
   expect(host.querySelector('.nc-facts + .nc-actions > .nc-checkup + .nc-diagnostics + button')).toBe(float)
-  expect(host.querySelector('.nc-brain .nc-icon svg')).not.toBeNull()
+  expect(host.querySelector('.nc-brain')?.textContent).toBe('大脑Claude 默认模型更换')
   expect(host.querySelector('.nc-brain .nc-value')?.textContent).toBe('Claude 默认模型')
   expect(host.querySelector('.nc-checkup')?.hasAttribute('open')).toBe(false)
   brain.model = 'sdk-reported-model'
@@ -254,7 +254,7 @@ it('restores focus to the model, checkup checkbox and connection actions after r
   } finally { ui.destroy(); host.remove() }
 })
 
-it('gives the wide desktop panel 320 pixels and lets only overlong computer names ellipsize', async () => {
+it('keeps the panel as wide as the rail row that opens it and lets only overlong computer names ellipsize', async () => {
   const host = document.createElement('div')
   const label = '家里的 Mac mini'
   const data = snap([], { computers: [{ id: 'home', label, online: true, since: null, version: null }] })
@@ -264,7 +264,7 @@ it('gives the wide desktop panel 320 pixels and lets only overlong computer name
   expect(computer.getAttribute('title')).toBe(label)
   const panelCss = readFileSync('apps/desktop/src/styles/desk-two-pane.css', 'utf8')
   const rowsCss = readFileSync('apps/desktop/src/cc-now.css', 'utf8')
-  expect(panelCss).toMatch(/\.cc-home-details \.now-panel \{[^}]*width: 320px/)
-  expect(rowsCss).toMatch(/\.nc-overview-label \{ flex: 0 0 5em; font-size: var\(--th-size-caption\)/)
-  expect(rowsCss).toMatch(/\.nc-value \{[^}]*min-width: 0;[^}]*text-overflow: ellipsis/)
+  expect(panelCss).toMatch(/\.cc-home-details \.now-panel \{[^}]*inset: calc\(100% \+ var\(--th-space-xs\)\) 0 auto;/)
+  expect(rowsCss).toMatch(/\.nc-overview-label \{ flex: none;/)
+  expect(rowsCss).toMatch(/\.nc-value \{[^}]*min-width: 0;[^}]*text-align: right;[^}]*text-overflow: ellipsis/)
 })
