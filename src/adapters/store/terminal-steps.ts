@@ -2,7 +2,7 @@ import { makeCodexStoredTaskReader } from './codex-stored-input'
 import type { Db } from '../../lib/db'
 import { makeTerminalForwardReadCheck } from './terminal-read-ranges'
 import type { MatterLog } from '../../ports/matters'
-import { codexContextStart, legacyCodexTask } from '../../domain/codex-input'
+import { codexContextStart, codexSpokenWords, legacyCodexTask } from '../../domain/codex-input'
 import { STEP_KEY_PREFIX, type TerminalReadState, type TerminalStepStore, type TerminalStepPayload } from '../../ports/terminal-steps'
 
 /**
@@ -41,7 +41,7 @@ export function makeFirstTerminalMessageReader(db: Db) {
       const text = codex ? codex(row.item_key, row.text, row.authored, row.at) : row.text
       // 别的电脑送来的都记成「主人写的」,那边版本旧时会把塞在开头的说明整条送来:后面有别的话就用后面的,没有才当是主人贴的
       if (codex && codexContextStart(text) && !legacyCodexTask(text)) { pasted ??= text; row = first.get(matterId, row.seq); continue }
-      if (!generic.test(text.replace(/^[\s。.!！…]+|[\s。.!！…]+$/gu, ''))) return text
+      if (!generic.test(text.replace(/^[\s。.!！…]+|[\s。.!！…]+$/gu, ''))) return codexSpokenWords(text)
       row = first.get(matterId, row.seq)
     }
     if (pasted) return pasted

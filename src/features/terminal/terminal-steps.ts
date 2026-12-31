@@ -13,8 +13,19 @@ import { parseTranscript } from '../../domain/cli-transcript'
 import { makeStoredTerminalRecordReader, readTerminalBytes, TERMINAL_RECORD_BYTES, TERMINAL_JUMP_BYTES, type LocalTerminalTranscript } from '../../lib/terminal-record'
 import { STEP_KEY_PREFIX, type TerminalStepPayload, type TerminalStepPage, type TerminalStepStore, type TerminalStepWrite } from '../../ports/terminal-steps'
 import type { TerminalEventIn, TerminalTurnLog } from '../../ports/terminal-turns'
+import { codexSpokenWords } from '../../domain/codex-input'
 import { makeSessionPictures } from './session-pictures'
 import { ACTIVITY_FULL_MAX, ACTIVITY_TEXT_MAX, claudeCompaction, codexBrowserActivity, codexInstructionActivity, feedActivity } from './cli-activity'
+
+/** 出门前把 Codex 塞进主人那句话里的标签和附件清单收掉;库里存的还是原样,旧的也一起好。 */
+function spoken<T extends { kind: string; text: string; full?: string }>(item: T): T {
+  if (item.kind !== 'you') return item
+  const raw = item.full ?? item.text, words = codexSpokenWords(raw)
+  if (words === raw) return item
+  const { full: _full, ...rest } = item
+  return (words.length > ACTIVITY_TEXT_MAX ? { ...rest, text: words.slice(0, ACTIVITY_TEXT_MAX - 1) + '…', full: words } : { ...rest, text: words }) as T
+}
+const spokenPage = (page: TerminalStepPage | null): TerminalStepPage | null => page && { ...page, items: page.items.map(spoken) }
 
 export const STEPS_FIRST_READ = TERMINAL_RECORD_BYTES
 export const STEPS_JUMP = 4 * TERMINAL_JUMP_BYTES
@@ -157,20 +168,20 @@ export function makeTerminalSteps(deps: {
     image: makeSessionPictures({ store, read }),
     view(s, max) {
       const id = refresh(s)
-      return id ? store.recent(id, max).map(({ full: _full, codexInstructions: _instructions, codexUserAuthored: _authored, ...item }) => item as unknown as TerminalStepPayload) : []
+      return id ? store.recent(id, max).map(item => spoken(item as never) as Record<string, unknown>).map(({ full: _full, codexInstructions: _instructions, codexUserAuthored: _authored, ...item }) => item as unknown as TerminalStepPayload) : []
     },
     storedPage(sessionId, limit, before, local) {
       const id = store.matterOf(sessionId)
       if (!id) return before === undefined ? { items: [], earlier: null } : null
       const recover = local ? recoverSpeech(store, id, read, sessionId, local) : undefined
-      return store.page(id, limit, before, true, recover)
+      return spokenPage(store.page(id, limit, before, true, recover))
     },
     page(s, limit, before) {
       const id = refresh(s)
       if (!id) return before === undefined ? { items: [], earlier: null } : null
       const recover = (s.source === 'claude' || s.source === 'codex') && s.transcript_path
         ? recoverSpeech(store, id, read, s.session_id, { source: s.source, path: s.transcript_path }) : undefined
-      return store.page(id, limit, before, false, recover)
+      return spokenPage(store.page(id, limit, before, false, recover))
     },
   }
 }

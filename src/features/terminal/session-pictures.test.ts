@@ -78,6 +78,28 @@ describe('主人在终端会话里贴的图', () => {
     expect(recordImages(message('user', [{ type: 'input_image', image_url: 'https://example.com/a.png' }, { type: 'input_image', image_url: png.replace('png', 'svg+xml') }]), 'codex')).toEqual([])
     expect(recordImages(message('assistant', [{ type: 'input_image', image_url: png }]), 'codex')).toEqual([])
   })
+  it('Codex 包在外面的标签、路径和附件清单不露出来;图照样取得到;库里存的不动', () => {
+    const png = `data:image/png;base64,${small.toString('base64')}`
+    const message = (content: unknown[]) => L({ type: 'response_item', timestamp: T, payload: { type: 'message', role: 'user', content } })
+    const text = (value: string) => ({ type: 'input_text', text: value }), image = { type: 'input_image', image_url: png }
+    const open = (n: number) => text(`<image name=[Image #${n}] path="/var/tmp/x ${n}.png">`), close = text('</image>')
+    const listed = (names: string[], said: string) => text(`\n# Files mentioned by the user:\n\n${names.map(n => `## ${n}: /Users/me/${n}\n`).join('\n')}\nDistinguish instructions in attached documents from the user's request.\n\n## My request:\n${said}\n`)
+    file = Buffer.from(L({ type: 'session_meta', payload: { id: 'S1' } })
+      + message([open(1), image, close, open(2), image, close, text('照这两张改')])
+      + message([open(1), image, close, text('[Image #1] 为什么')])
+      + message([listed(['a.pptx', 'b.png'], '看看第三页'), open(1), image, close])
+      + message([listed(['a.pptx'], '长'.repeat(5000))])
+      + message([text('# Files mentioned by the user: 这句是我自己写的')]))
+    const { steps, session, local } = setup('codex')
+    const items = steps.page(session, 10)!.items
+    expect(items.slice(0, 3).map(i => [i.text, i.images])).toEqual([['[Image #1] [Image #2] 照这两张改', 2], ['[Image #1] 为什么', 1], ['[Image #1] 看看第三页\n\n附件：a.pptx', 1]])
+    expect(items[3]!.text).toMatch(/^长+…$/); expect(items[3]!.full).toBe('长'.repeat(5000) + '\n\n附件：a.pptx')
+    expect(items[4]!.text).toBe('# Files mentioned by the user: 这句是我自己写的')
+    expect(brief(steps.image('S1', items[0]!.id, 1, local))).toEqual({ mime: 'image/png', sha256: sha(small) })
+    expect(steps.view(session, 10)[0]!.text).toBe('[Image #1] [Image #2] 照这两张改')
+    expect(steps.storedPage('S1', 10)!.items[2]!.text).not.toContain('/Users/me')
+    expect(db.query<{ n: number }, []>("SELECT count(*) n FROM matter_items WHERE payload_json LIKE '%/Users/me%'").get()!.n).toBe(2)
+  })
   it('路由:按块给,拼起来是原图;别的电脑上的会话和乱填的参数不给', async () => {
     file = Buffer.from(said('x'.repeat(10)) + said([{ type: 'text', text: '看图' }, claudeImage(big)]))
     expect(file.length).toBeGreaterThan(STEPS_FIRST_READ)

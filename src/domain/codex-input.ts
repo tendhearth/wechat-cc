@@ -48,3 +48,20 @@ export function legacyCodexTask(text: string): string {
   }
   return rest
 }
+
+const FILES_HEAD = /^\s*# Files mentioned by the user:[^\n]*\n([\s\S]*?)\n## My request[^\n]*\n([\s\S]*)$/
+const IMAGE_TAG = /<image name=(\[Image #\d+\])[^>]*>\s*<\/image>/g
+/**
+ * 给人看的那句话。Codex 把贴的图写成 `<image name=[Image #1] path=…></image>`,把附件写成一段英文清单(文件路径、给模型的提醒),
+ * 都塞在主人那句话里。这里只留主人写的话:图留「[Image #1]」,别的附件在最后写一行文件名。不是这两种样子的原样返回。
+ */
+export function codexSpokenWords(text: string): string {
+  const listed = FILES_HEAD.exec(text)
+  const marks = [...text.matchAll(IMAGE_TAG)].map(m => m[1]!)
+  if (!listed && !marks.length) return text
+  const said = (listed ? listed[2]! : text).replace(IMAGE_TAG, '').trim()
+  const files = [...(listed?.[1] ?? '').matchAll(/^## (.+?): (?:[/~]|[A-Za-z]:\\)/gm)].map(m => m[1]!)
+    .filter(name => !marks.length || !/\.(?:png|jpe?g|gif|webp)$/i.test(name))
+  const lead = [...new Set(marks)].filter(mark => !said.includes(mark)).join(' ')
+  return [[lead, said].filter(Boolean).join(' '), files.length ? `附件：${files.join('、')}` : ''].filter(Boolean).join('\n\n')
+}
