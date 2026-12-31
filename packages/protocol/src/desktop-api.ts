@@ -2774,6 +2774,7 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/companion/transcribe': CompanionTranscribeResponse,
   'GET /v1/turns': DaemonTurnsResponse,
   'GET /v1/sessions': DaemonSessionsResponse,
+  'GET /v1/cli/session-image': PHONE_API_SCHEMAS['GET /m/api/chat/file'],
   'GET /v1/cli/helpers': z.union([CliHelpersResponse, PhoneErrorResponse]),
   'GET /v1/assignments': AssignmentsResponse,
   'POST /v1/assignments': AssignmentsResponse,

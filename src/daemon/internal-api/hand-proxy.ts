@@ -35,6 +35,7 @@ const HYBRID_FALLBACK_ROUTES: ReadonlySet<string> = new Set([
   'GET /v1/roster',
   'GET /v1/cli/sessions',
   'GET /v1/cli/activity',
+  'GET /v1/cli/session-image',
   'GET /v1/cli/helpers',
   'POST /v1/cli/decide',
   'POST /v1/cli/session-say',
@@ -394,7 +395,7 @@ export function createHandProxy(deps: {
         const res = await forwardHttp('GET', `${ctx.url.pathname}${ctx.url.search}`)
         return res.ok ? toProxyResult(res) : local
       }
-      if (routeKey === 'GET /v1/cli/activity' || routeKey === 'POST /v1/cli/decide' || routeKey === 'POST /v1/cli/session-say' || routeKey === 'POST /v1/cli/session-stop') {
+      if (routeKey === 'GET /v1/cli/activity' || routeKey === 'GET /v1/cli/session-image' || routeKey === 'POST /v1/cli/decide' || routeKey === 'POST /v1/cli/session-say' || routeKey === 'POST /v1/cli/session-stop') {
         if (!hand.deskReady() || homeEntry === 'not_own') return ctx.callLocal()
         const path = `${ctx.url.pathname}${ctx.url.search}`
         const res = await forwardHttp(ctx.method === 'POST' ? 'POST' : 'GET', path, {

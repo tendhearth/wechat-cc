@@ -13,6 +13,7 @@ import { parseTranscript } from '../../domain/cli-transcript'
 import { makeStoredTerminalRecordReader, readTerminalBytes, TERMINAL_RECORD_BYTES, TERMINAL_JUMP_BYTES, type LocalTerminalTranscript } from '../../lib/terminal-record'
 import { STEP_KEY_PREFIX, type TerminalStepPayload, type TerminalStepPage, type TerminalStepStore, type TerminalStepWrite } from '../../ports/terminal-steps'
 import type { TerminalEventIn, TerminalTurnLog } from '../../ports/terminal-turns'
+import { makeSessionPictures } from './session-pictures'
 import { ACTIVITY_FULL_MAX, ACTIVITY_TEXT_MAX, claudeCompaction, codexBrowserActivity, codexInstructionActivity, feedActivity } from './cli-activity'
 
 export const STEPS_FIRST_READ = TERMINAL_RECORD_BYTES
@@ -30,6 +31,8 @@ export interface TerminalSteps {
   view(s: TerminalSessionRef, max: number): TerminalStepPayload[]
   page(s: TerminalSessionRef, limit: number, before?: string): TerminalStepPage | null
   storedPage(sessionId: string, limit: number, before?: string, local?: LocalTerminalTranscript): TerminalStepPage | null
+  /** 主人在这一步贴的第几张图(session-pictures.ts)。 */
+  image: ReturnType<typeof makeSessionPictures>
 }
 
 /** 看的时候要的那几样(登记处的 CliSessionInfo 都有):建那件事要 source / cwd / 机器。 */
@@ -149,6 +152,7 @@ export function makeTerminalSteps(deps: {
   }
   return {
     ingest,
+    image: makeSessionPictures({ store, read }),
     view(s, max) {
       const id = refresh(s)
       return id ? store.recent(id, max).map(({ full: _full, codexInstructions: _instructions, codexUserAuthored: _authored, ...item }) => item as unknown as TerminalStepPayload) : []

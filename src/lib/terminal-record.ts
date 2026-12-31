@@ -22,7 +22,8 @@ export function readTerminalBytes(path: string, from: number, to: number): Buffe
 /** A saved position only identifies a row in the same session. An older Codex position additionally needs evidence of uninterrupted forward jumps. */
 export function makeStoredTerminalRecordReader(sessionId: string, local: LocalTerminalTranscript,
   state: () => { path: string; gen: number; offset: number } | null, read = readTerminalBytes,
-  forwardRead?: (older: number, current: number) => boolean) {
+  forwardRead?: (older: number, current: number) => boolean,
+  /** 一行最多读这么长;带图的行有好几 MB,要图的那条路放宽。 */ recordMax = TERMINAL_RECORD_BYTES) {
   let window: { start: number; bytes: Buffer } | undefined
   let codexSession: boolean | undefined
   const generations = new Map<string, boolean>()
@@ -31,7 +32,11 @@ export function makeStoredTerminalRecordReader(sessionId: string, local: LocalTe
     const skip = offset - start
     let bytes = window && start >= window.start ? window.bytes.subarray(start - window.start) : undefined
     if (!bytes?.length || (bytes.indexOf(10, skip) < 0 && start + bytes.length < end)) {
-      bytes = read(local.path, start, Math.min(start + TERMINAL_RECORD_BYTES, end))
+      // 先读平常那么长,不够一整行再加倍:贴图的行才会走到后面
+      for (let size = TERMINAL_RECORD_BYTES; ; size = Math.min(size * 4, recordMax)) {
+        bytes = read(local.path, start, Math.min(start + size, end))
+        if (bytes.indexOf(10, skip) >= 0 || start + bytes.length >= end || size >= recordMax) break
+      }
       window = { start, bytes }
     }
     if (skip && bytes[0] !== 10) return

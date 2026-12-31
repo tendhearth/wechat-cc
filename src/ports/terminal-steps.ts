@@ -13,9 +13,10 @@ export type TerminalStepVerb = 'run' | 'edit' | 'write' | 'delete' | 'read' | 's
  * 步的 payload(读进来的那一步,matter_items.payload_json 存的就是它;M6d 起是 src 里唯一的这一份)。
  * full:发言超出短句时另存的原文；上下文恢复通知存其正文。只有 /v1/cli/activity?full=1 可返回。
  * detail(只在 step 上):点开这一步能看的 —— 改文件是 diff(`- 旧` / `+ 新`),跑命令是输出尾巴。
+ * images(只在 you 上):这句贴了几张图;图不另存,要看时按位置回记录里取(features/terminal/session-pictures.ts)。
  * error:这一步的工具报错了(命令非零退出 / 工具 is_error)。
  */
-export interface TerminalStepPayload { kind: TerminalStepKind; text: string; at: number | null; detail?: string; error?: boolean; verb?: TerminalStepVerb; target?: string; full?: string; notice?: 'claude_compaction' | 'codex_instructions'; codexInstructions?: string; codexUserAuthored?: true }
+export interface TerminalStepPayload { kind: TerminalStepKind; text: string; at: number | null; detail?: string; error?: boolean; verb?: TerminalStepVerb; target?: string; full?: string; notice?: 'claude_compaction' | 'codex_instructions'; codexInstructions?: string; codexUserAuthored?: true; images?: number }
 export interface TerminalStepPage {
   items: Array<TerminalStepPayload & { id: string }>
   earlier: string | null
@@ -42,6 +43,8 @@ export interface TerminalStepStore {
   forwardRead?(matterId: string, older: number, current: number): boolean
   /** 读进来的那一步(key 以 STEP_KEY_PREFIX 开头的);没有 ⇒ null。 */
   item(matterId: string, key: string): Record<string, unknown> | null
+  /** 页里给出去的 id 对应的那一步(只认读进来的);没有 ⇒ null。 */
+  step(matterId: string, id: string): { key: string; payload: Record<string, unknown> } | null
   /** 最后读进来的那一步。 */
   last(matterId: string): { key: string; payload: Record<string, unknown> } | null
   /** 一个事务:写这些步(新的接在后面、旧的就地改;新的挂在跑着的那一轮上)并记下读到哪了。 */

@@ -623,7 +623,8 @@ export type CliActivityItemT = z.infer<typeof CliActivityItem>
 export type CliActivityQuery = { session_id: string; full?: '1' | 1; before?: string; limit?: number }
 export const CliActivityPage = z.object({
   ok: z.literal(true),
-  items: z.array(CliActivityItem.extend({ full: z.string().optional(), notice: z.enum(['claude_compaction', 'codex_instructions']).optional(), codexInstructions: z.string().optional(), id: z.string().optional() })),
+  items: z.array(CliActivityItem.extend({ full: z.string().optional(), notice: z.enum(['claude_compaction', 'codex_instructions']).optional(), codexInstructions: z.string().optional(), id: z.string().optional(),
+    /** 这句贴了几张图(GET /v1/cli/session-image 取)。 */ images: z.number().optional() })),
   earlier: z.string().nullable().optional(),
 })
 export type CliActivityPageT = z.infer<typeof CliActivityPage>

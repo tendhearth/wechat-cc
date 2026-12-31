@@ -112,6 +112,7 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
     homeApi.provide({ assignments: whose('home') })
     homeApi.mount('terminal', {
       'GET /v1/cli/activity': async () => ({ status: 409, body: { ok: false, error: 'cli_session_remote' } }),
+      'GET /v1/cli/session-image': async () => ({ status: 409, body: { ok: false, error: 'cli_session_remote' } }),
       'GET /v1/cli/helpers': async (q) => ({ status: 200, body: { ok: true, helpers: [{ id: `home:${q.get('session_id')}` }] } }),
       'POST /v1/cli/session-say': async () => ({ status: 409, body: { ok: false, error: 'cli_session_remote' } }),
       'GET /v1/cli/sessions': async () => ({
@@ -237,6 +238,8 @@ describe('hand-proxy two-daemon E2E (手桌面主入口)', () => {
       'POST /v1/cli/session-say': async (_q, body) => ({ status: 200, body: { ok: true, accepted: true, here: (body as { session_id: string }).session_id } }),
       'GET /v1/cli/activity': async (q) => q.get('session_id') === 's-local-only'
         ? { status: 200, body: { ok: true, items: [{ kind: 'you', text: '手边说的' }] } } : { status: 404, body: { ok: false, error: 'not_found' } },
+      'GET /v1/cli/session-image': async (q) => q.get('session_id') === 's-local-only'
+        ? { status: 200, body: { ok: true, name: '图片 1.png' } } : { status: 404, body: { ok: false, error: 'not_found' } },
       'GET /v1/cli/helpers': async (q) => q.get('session_id') === 's-local-only'
         ? { status: 200, body: { ok: true, helpers: [{ id: 'here' }] } } : { status: 404, body: { ok: false, error: 'not_found' } },
       'GET /v1/cli/sessions': async () => ({

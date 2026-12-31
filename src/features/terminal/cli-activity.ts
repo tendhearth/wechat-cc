@@ -16,6 +16,7 @@ import type { CliSource } from '../../app/cli-events'
 import { codexContextStart, codexInput } from '../../domain/codex-input'
 import { claudeCompactText, codexBrowserCompletion, parseTranscript, redactSecrets } from '../../domain/cli-transcript'
 import type { TerminalStepPayload, TerminalStepVerb } from '../../ports/terminal-steps'
+import { recordImages } from './session-pictures'
 
 /** free:这一句是模型自己写的(Claude 给命令写的说明),不是我们拼的固定说法 ⇒ 不拆 verb/target。 */
 interface Step { text: string; detail?: string; callId?: string; keepOutput?: boolean; free?: boolean }
@@ -356,6 +357,7 @@ export function feedActivity<R>(jsonl: string, source: CliSource, sink: Activity
     }
     const at = tsOf(d)
     let index = 0
+    const images = recordImages(d, source).length, pictures = images ? { images } : {}
     if (source === 'claude' && d.isCompactSummary === true && d.type === 'user') {
       const notice = claudeCompaction(d)
       if (notice) sink.push(notice, { line: here, index: 0 })
@@ -364,15 +366,17 @@ export function feedActivity<R>(jsonl: string, source: CliSource, sink: Activity
     if (source === 'codex') {
       const input = codexInstructionActivity(d)
       if (input) {
-        for (const item of input) sink.push(item, { line: here, index: index++ })
+        for (const item of input) sink.push(item.kind === 'you' ? { ...item, ...pictures } : item, { line: here, index: index++ })
         continue
       }
     }
     // 文字:复用 parseTranscript 的一行口径(它会过滤 harness、打码)。
     for (const t of parseTranscript(line, source, ACTIVITY_FULL_MAX, { ownerActivity: true })) {
       const text = clip(t.text, ACTIVITY_TEXT_MAX)
-      sink.push({ kind: t.role === 'user' ? 'you' : 'said', text, at, ...(t.text.length > text.length ? { full: t.text } : {}) }, { line: here, index: index++ })
+      sink.push({ kind: t.role === 'user' ? 'you' : 'said', text, at, ...(t.text.length > text.length ? { full: t.text } : {}), ...(t.role === 'user' ? pictures : {}) }, { line: here, index: index++ })
     }
+    // 只贴了图、一个字没写
+    if (images && !index) sink.push({ kind: 'you', text: '[图片]', at, images }, { line: here, index: index++ })
     for (const s of stepsOf(d, source)) {
       const text = clip(redactSecrets(s.text), STEP_MAX)
       const detail = s.detail ? headLines(redactSecrets(s.detail)) : undefined
