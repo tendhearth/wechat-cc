@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { openDb, type Db } from '../../lib/db'
 import { makeMatterStore } from '../../adapters/store/matters-store'
@@ -12,6 +13,9 @@ import { makeCliPhoneActions } from './phone-actions'
 
 const L = (o: object) => JSON.stringify(o) + '\n'
 const T = '2026-12-30T10:00:00.000Z'
+const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex')
+/** 比指纹,不逐字节比:几百万个字节逐个比,慢机器上要二十秒。 */
+const brief = (got: unknown) => { const { mime, bytes } = got as { mime: string; bytes: Buffer }; return { mime, sha256: sha(bytes) } }
 const big = Buffer.alloc(700_000, 7), small = Buffer.from('small picture')
 const claudeImage = (b: Buffer, media_type = 'image/png') => ({ type: 'image', source: { type: 'base64', media_type, data: b.toString('base64') } })
 const said = (content: unknown, more = {}) => L({ type: 'user', sessionId: 'S1', timestamp: T, message: { content }, ...more })
@@ -40,9 +44,9 @@ describe('主人在终端会话里贴的图', () => {
       + said([claudeImage(small)]))])
     const items = steps.page(session, 10)!.items
     expect(items.map(i => [i.kind, i.text, i.images])).toEqual([['you', '先看这个', undefined], ['you', '[Image #1] [Image #2] 为什么这样', 2], ['said', '我看看', undefined], ['you', '[图片]', 1]])
-    expect(steps.image('S1', items[1]!.id, 0, local)).toMatchObject({ mime: 'image/png', bytes: big })
-    expect(steps.image('S1', items[1]!.id, 1, local)).toMatchObject({ mime: 'image/jpeg', bytes: small })
-    expect(steps.image('S1', items[3]!.id, 0, local)).toMatchObject({ bytes: small })
+    expect(brief(steps.image('S1', items[1]!.id, 0, local))).toEqual({ mime: 'image/png', sha256: sha(big) })
+    expect(brief(steps.image('S1', items[1]!.id, 1, local))).toEqual({ mime: 'image/jpeg', sha256: sha(small) })
+    expect(brief(steps.image('S1', items[3]!.id, 0, local))).toEqual({ mime: 'image/png', sha256: sha(small) })
     // 没有这一张、不是你说的那步、别的会话、换了文件
     for (const got of [steps.image('S1', items[1]!.id, 2, local), steps.image('S1', items[2]!.id, 0, local), steps.image('S2', items[1]!.id, 0, local), steps.image('S1', items[1]!.id, 0, { ...local, path: '/t/other.jsonl' })]) expect(got).toBeNull()
     expect(db.query<{ n: number }, []>('SELECT max(length(payload_json)) n FROM matter_items').get()!.n).toBeLessThan(1000)
@@ -61,7 +65,7 @@ describe('主人在终端会话里贴的图', () => {
     file = Buffer.concat([file, Buffer.from(said('再看这个') + said([{ type: 'text', text: '两张大图' }, claudeImage(huge), claudeImage(small)]) + said('看完了'))])
     const items = steps.page(session, 10)!.items
     expect(items.map(i => i.text)).toEqual(['先看这个', '再看这个', '两张大图', '看完了'])
-    expect(steps.image('S1', items[2]!.id, 0, local)).toMatchObject({ bytes: huge })
+    expect(brief(steps.image('S1', items[2]!.id, 0, local))).toEqual({ mime: 'image/png', sha256: sha(huge) })
   })
   it('Codex:贴的图在 input_image 里;外网地址、别的类型、它自己说的都不算', () => {
     const message = (role: string, content: unknown[]) => ({ type: 'response_item', timestamp: T, payload: { type: 'message', role, content } })
@@ -70,7 +74,7 @@ describe('主人在终端会话里贴的图', () => {
     const { steps, session, local } = setup('codex')
     const item = steps.page(session, 10)!.items.at(-1)!
     expect(item).toMatchObject({ kind: 'you', text: '照这个改', images: 1 })
-    expect(steps.image('S1', item.id, 0, local)).toMatchObject({ mime: 'image/png', bytes: small })
+    expect(brief(steps.image('S1', item.id, 0, local))).toEqual({ mime: 'image/png', sha256: sha(small) })
     expect(recordImages(message('user', [{ type: 'input_image', image_url: 'https://example.com/a.png' }, { type: 'input_image', image_url: png.replace('png', 'svg+xml') }]), 'codex')).toEqual([])
     expect(recordImages(message('assistant', [{ type: 'input_image', image_url: png }]), 'codex')).toEqual([])
   })
