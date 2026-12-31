@@ -947,6 +947,7 @@ describe('real-shaped sandbox: the full daemon, configured like the owner\'s mac
       '/v1/dialogue/search': `chat_id=${chat}&q=${encodeURIComponent('沙盒你好')}`,
       '/v1/cli/activity': 'session_id=sandbox-missing-session',
       '/v1/cli/helpers': 'session_id=sandbox-missing-session',
+      '/v1/cli/session-image': 'session_id=sandbox-missing-session&id=1&i=0',
     }
     const excluded: Record<string, string> = {
       '/v1/settings/link': '会启动 LAN 设置面板并轮换单活令牌。',
