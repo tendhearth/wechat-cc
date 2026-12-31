@@ -237,11 +237,11 @@ test('对话画面:图片和表情直接显示,快滚到才取;读着旧话时�
   const at = new Date(2026, 10, 18, 12).getTime()
   const picture = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url))
   const phone = picture('docs/screenshots/chat-detail.png'), sticker = picture('assets/starter-stickers/cc-ink-v1-happy-light.png')
-  const talk = (from: number) => Array.from({ length: 12 }, (_, i) => ({ kind: 'text', messageId: `said-${from + i}`, text: `第 ${from + i} 条回复。`, createdAt: at + from + i }))
+  const talk = (from: number) => Array.from({ length: 40 }, (_, i) => ({ kind: 'text', messageId: `said-${from + i}`, text: `第 ${from + i} 条回复。`, createdAt: at + from + i }))
   const messages = [
     { kind: 'text', messageId: 'old', text: '上次的样子。', createdAt: at, attachments: [{ kind: 'file', name: 'old.png' }] },
     ...talk(1),
-    { kind: 'text', messageId: 'new', text: '第一页画好了。', createdAt: at + 50, attachments: [{ kind: 'file', name: 'page-1.png' }, { kind: 'file', name: '说明.md' }, { kind: 'sticker', label: '放空', file: 'calm.png' }] },
+    { kind: 'text', messageId: 'new', text: '第一页画好了。', createdAt: at + 90, attachments: [{ kind: 'file', name: 'page-1.png' }, { kind: 'file', name: '说明.md' }, { kind: 'sticker', label: '放空', file: 'calm.png' }] },
   ]
   const reads: string[] = []
   let letOld = () => {}

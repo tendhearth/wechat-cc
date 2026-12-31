@@ -48,13 +48,13 @@ describe('对话里直接画出来的图', () => {
     await vi.advanceTimersByTimeAsync(30_000)
     expect(p.it.get('m', 0)).toMatchObject({ width: 30 })
   })
-  it('一张一张取,最后要的先取', async () => {
+  it('一次至多三张,一张卡住不耽误别的;最后要的先取', async () => {
     const waiting = []
     const p = pictures(vi.fn(() => new Promise(done => waiting.push(() => done(file())))))
-    for (const id of ['a', 'b', 'c']) p.it.want(id, 0)
-    expect(p.read).toHaveBeenCalledTimes(1)
-    waiting[0](); await settle()
-    expect(p.read.mock.calls.map(c => c[0])).toEqual(['a', 'c'])
+    for (const id of ['a', 'b', 'c', 'd', 'e']) p.it.want(id, 0)
+    expect(p.read).toHaveBeenCalledTimes(3)
+    waiting[1](); await settle()
+    expect(p.read.mock.calls.map(c => c[0])).toEqual(['a', 'b', 'c', 'e'])
   })
   it('留得太多 ⇒ 放掉画面上已经没有的,还在的不动', async () => {
     const p = pictures(vi.fn(async () => file()), { inUse: () => new Set(['m0']) })

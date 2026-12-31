@@ -1,7 +1,7 @@
 // @ts-check
 /// <reference lib="dom" />
 // 对话里的图和表情直接画出来(手机一直这样,桌面原来只给「打开图片」)。
-// 原件在家里的电脑上,这里按消息号和第几个附件去取:快滚到了才取,一张一张取,取过的留着;点开放大用同一份,不再取一遍。
+// 原件在家里的电脑上,这里按消息号和第几个附件去取:快滚到了才取,一次至多三张(一张卡住不耽误别的),取过的留着;点开放大用同一份,不再取一遍。
 // 尺寸量好了才交出去画:旁边的字只让一次位置,正在读的那条由 converse-reading.js 稳住。
 
 /** @typedef {{ bytes: Uint8Array<ArrayBuffer>, name: string, mime: string }} PictureFile */
@@ -9,7 +9,7 @@
 
 /** 直接画出来的至多这么大,和手机同一个数;更大的点开再看。 */
 export const INLINE_PICTURE_MAX_BYTES = 4 * 1024 * 1024
-const KEEP = 60, KEEP_BYTES = 64 * 1024 * 1024
+const AT_ONCE = 3, KEEP = 60, KEEP_BYTES = 64 * 1024 * 1024
 /** 说不清的失败多半是连线断了:隔这么久再试,都不成才算取不到。 */
 const RETRY_MS = [5_000, 30_000, 120_000]
 export const isPictureName = (/** @type {string} */ name) => /\.(png|jpe?g|gif|webp)$/i.test(name)
@@ -35,7 +35,7 @@ export function createChatPictures({ read, changed, inUse = () => new Set(), mea
   /** 后要的先取:主人眼前的总是最后要的。 @type {{ key: string, messageId: string, index: number }[]} */ const queue = []
   /** @type {Set<string>} */ const asked = new Set()
   /** @type {Map<string, number>} */ const tries = new Map()
-  let busy = false
+  let running = 0
   const keyOf = (/** @type {string} */ messageId, /** @type {number} */ index) => messageId + ':' + index
 
   function makeRoom() {
@@ -53,10 +53,10 @@ export function createChatPictures({ read, changed, inUse = () => new Set(), mea
     }
   }
   async function next() {
-    if (busy) return
+    if (running >= AT_ONCE) return
     const one = queue.pop()
     if (!one) return
-    busy = true
+    running++
     const { key, messageId, index } = one
     let src = ''
     try {
@@ -75,7 +75,7 @@ export function createChatPictures({ read, changed, inUse = () => new Set(), mea
       const settled = wait === undefined || /not_found|too_large|invalid|HTTP 4/.test(String(error))
       if (settled || tried > 0) { kept.set(key, { messageId, picture: 'missing' }); changed() }
       if (!settled) { tries.set(key, tried + 1); setTimeout(() => { queue.push(one); void next() }, wait) }
-    } finally { busy = false; void next() }
+    } finally { running--; void next() }
   }
   return {
     /** @param {string} messageId @param {number} index @returns {Picture} */
