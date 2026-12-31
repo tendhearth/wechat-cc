@@ -164,6 +164,24 @@ describe('打好的对话画面', () => {
     expect(on.copy).toHaveBeenCalledWith(1, undefined)
     await vi.waitFor(() => expect(byId('thread-copy').textContent).toBe('已复制'))
   })
+  it('图直接画出来,点一下放大;还没取到先占位置,取不到才给名字和「打开」', () => {
+    const { ui, on, el, byId } = thread()
+    const all = id => [...el.shadowRoot.querySelectorAll(`[data-testid="${id}"]`)]
+    const message = { id: 5, role: 'cc', text: '拍好了', messageId: 'x5', attachments: [{ kind: 'file', name: 'page-1.png' }, { kind: 'sticker', label: '放空', file: 's' }, { kind: 'file', name: 'long.png' }, { kind: 'file', name: 'gone.png' }, { kind: 'file', name: '说明.md' }] }
+    let have = ['wanted', 'wanted', 'wanted', 'wanted']
+    const draw = () => ui.update(threadRows([message], { pictureOf: (_, i) => have[i] }))
+    draw()
+    expect(all('thread-picture-wait').map(node => node.dataset.pictureWanted)).toEqual(['0', '1', '2', '3'])
+    expect(all('thread-open')).toHaveLength(1)
+    have = [{ src: 'blob:a', width: 720, height: 360 }, { src: 'blob:b', width: 500, height: 500 }, { src: 'blob:c', width: 1000, height: 9000 }, 'missing']
+    draw()
+    expect(all('thread-picture').map(node => [node.style.width, node.style.height])).toEqual([['360px', '180px'], ['120px', '120px'], ['240px', '420px']])
+    expect(all('thread-picture')[0].getAttribute('aria-label')).toBe('打开图片 page-1.png')
+    expect(all('thread-open')).toHaveLength(2)
+    expect(byId('thread-file').textContent).toContain('gone.png')
+    all('thread-picture')[1].click()
+    expect(on.openAttachment).toHaveBeenCalledWith(5, 1)
+  })
   // 桌面是先装好、画的时候才放进文档的:那时 <style> 没有 sheet,2026-12-30 差点让时间和朗读一直显着。
   it('还没进文档就装上,平时不显时间和朗读的那几条样式也在;过程展开没展开读屏听得到', () => {
     const el = document.createElement('div')

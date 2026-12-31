@@ -32,6 +32,8 @@ export async function buildDesktopUi(): Promise<string> {
         b.onResolve({ filter: /^(inline-style-prefixer|css-in-js-utils)\/lib\// }, args => ({ path: Bun.resolveSync(args.path.replace('/lib/', '/es/'), args.resolveDir) }))
         // 会动的两样换成桌面自己的:手机那份带着 expo-router 和整个 Animated
         b.onResolve({ filter: /^\.\/(motion|Expansion)$/ }, args => ({ path: fileURLToPath(new URL(`../src/desktop/${args.path.slice(2)}.tsx`, import.meta.url)) }))
+        // 桌面只有中文:整份英文词表(六十几 KB)从来用不到,换成中文那份
+        b.onResolve({ filter: /^\.\/en$/ }, args => /[\\/]i18n[\\/]index\.ts$/.test(args.importer) ? { path: fileURLToPath(new URL('../src/i18n/zh-Hans.ts', import.meta.url)) } : undefined)
         b.onResolve({ filter: /^(react-native|expo|@expo)([-/].*)?$/ }, args => {
           const to = SWAP[args.path]
           if (to) return { path: to }

@@ -6,13 +6,14 @@ import {renderPdfReader,mountPdfReader} from './pdf-reader.js'
 const MAX_BYTES=20*1024*1024
 /** 真正有焦点的那个:新的对话画面在 shadow root 里,document.activeElement 只看得到外壳。 */
 const focused=()=>{let at=document.activeElement;while(at?.shadowRoot?.activeElement)at=at.shadowRoot.activeElement;return at}
-/** @param {(method:'GET'|'POST',path:string,body?:Record<string,unknown>)=>Promise<unknown>} invoke @param {string} id @param {number} i */
-export async function readOwnerChatFile(invoke,id,i) {
+/** @param {(method:'GET'|'POST',path:string,body?:Record<string,unknown>)=>Promise<unknown>} invoke @param {string} id @param {number} i @param {number} [maxBytes] */
+export async function readOwnerChatFile(invoke,id,i,maxBytes=MAX_BYTES) {
   let offset=0,size=0,sha256='',name='',mime=''
   /** @type {Uint8Array[]} */ const chunks=[]
   do {
     const result=/** @type {{name:string,mime:string,size:number,sha256:string,offset:number,nextOffset:number,contentBase64:string}} */(await v1(invoke,V1.matter.ownerChatFile,{query:{id,i,offset,...(sha256?{sha256,size}:{})}}))
     if(!Number.isSafeInteger(result.size)||result.size<0||result.size>MAX_BYTES||!Number.isSafeInteger(result.nextOffset)||result.offset!==offset||result.nextOffset>result.size||result.nextOffset<offset||(!result.nextOffset&&result.size)||!/^[a-f0-9]{64}$/.test(result.sha256)||typeof result.name!=='string'||typeof result.mime!=='string')throw Error('invalid_file')
+    if(result.size>maxBytes)throw Error('too_large')
     if(sha256&&(result.sha256!==sha256||result.size!==size||result.name!==name||result.mime!==mime))throw Error('file_changed')
     const bytes=Uint8Array.from(atob(result.contentBase64),c=>c.charCodeAt(0))
     if(bytes.length>128*1024||bytes.length!==result.nextOffset-offset||(result.nextOffset===offset&&offset<result.size))throw Error('invalid_file')
@@ -25,9 +26,9 @@ export async function readOwnerChatFile(invoke,id,i) {
 }
 /** Opens only a stored attachment by identity; local paths never enter the page.
  * @param {{invoke:(cmd:string,args:Record<string,unknown>)=>Promise<unknown>,invokeWorkbenchApi?:(method:'GET'|'POST',path:string,body?:Record<string,unknown>)=>Promise<unknown>}} deps
- * @param {string} id @param {number} index @param {string} name */
-export function openOwnerChatFile(deps,id,index,name) {
-  return openConversationFile(deps,name,()=>deps.invokeWorkbenchApi?readOwnerChatFile(deps.invokeWorkbenchApi,id,index):Promise.reject(Error('unavailable')))
+ * @param {string} id @param {number} index @param {string} name @param {(()=>ReturnType<typeof readOwnerChatFile>)} [have] 已经取过的那份 */
+export function openOwnerChatFile(deps,id,index,name,have) {
+  return openConversationFile(deps,name,()=>have?have():deps.invokeWorkbenchApi?readOwnerChatFile(deps.invokeWorkbenchApi,id,index):Promise.reject(Error('unavailable')))
 }
 /** Current-session uploads reuse the bytes already explicitly chosen by the user.
  * @param {{invoke:(cmd:string,args:Record<string,unknown>)=>Promise<unknown>}} deps

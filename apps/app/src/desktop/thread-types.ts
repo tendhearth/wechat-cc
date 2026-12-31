@@ -2,7 +2,9 @@
 import type { Bubble } from '../view/chat'
 
 /** index:在这条消息的附件里排第几(同一条分成几段时,各段只带自己那几个)。 */
-export type ThreadAttachment = { index: number } & (
+/** 图:取到了 ⇒ 直接画;wanted ⇒ 先占着位置,快滚到时桌面去取;missing ⇒ 取不到,照旧给名字和「打开」。 */
+export type ThreadPicture = { src: string; width: number; height: number } | 'wanted' | 'missing'
+export type ThreadAttachment = { index: number; picture?: ThreadPicture } & (
   | { kind: 'voice'; text: string }
   | { kind: 'sticker'; label: string; image?: string; canOpen: boolean }
   | { kind: 'file'; name: string; canOpen: boolean; ref?: string })
