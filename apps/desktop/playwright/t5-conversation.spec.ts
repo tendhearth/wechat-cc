@@ -30,7 +30,7 @@ test('one conversation and memory topics preserve drafts when a wide place opens
  await expect(page.locator('.converse-avatar')).toHaveCount(0)
  await expect(page.locator('#converse-scroll').getByRole('group',{name:'CC'}).first()).toContainText('正在核对备份。')
  await expect(page.locator('.converse-compose')).toHaveCSS('border-bottom-width','0px')
- await expect(page.locator('.converse-compose')).toHaveCSS('border-radius','20px')
+ await expect(page.locator('.converse-compose')).toHaveCSS('border-radius','14px')
  await expect(page.locator('.converse-compose')).not.toHaveCSS('box-shadow','none')
  await expect(page.locator('.converse-compose')).toHaveCSS('border-top-width','0px')
  await page.locator('#converse-input').fill('还没发出的草稿')
@@ -58,7 +58,7 @@ test('one conversation and memory topics preserve drafts when a wide place opens
  await page.getByTestId('topic-message-source2').click()
  await expect(page.locator('#converse-input')).toBeVisible()
  await expect(page.locator('#converse-scroll')).toContainText('正在核对备份。')
- await expect(page.locator('.converse-compose')).toHaveCSS('border-radius','20px')
+ await expect(page.locator('.converse-compose')).toHaveCSS('border-radius','14px')
  await expect(page.locator('#converse-input')).toHaveValue('还没发出的草稿')
 })
 test('confirming an input method candidate keeps the unsent CC draft', async ({ page, shimUrl }) => {

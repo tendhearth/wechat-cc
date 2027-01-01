@@ -123,7 +123,7 @@ test('宽窗口收起左边后正文铺满窗口，悬停浮出的左栏贴边�
   const main = page.locator('.dashboard .dash-main')
   const toggle = page.locator('#desk-rail-toggle')
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  await expect(main).toHaveCSS('border-top-left-radius', '12px')
+  await expect(main).toHaveCSS('border-top-left-radius', '14px')
   await toggle.click()
   await expect(page.locator('html[data-desk-collapsed]')).toHaveCount(1)
   await expect(main).toHaveCSS('margin-left', '0px')

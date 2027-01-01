@@ -10,7 +10,7 @@
   box-sizing: border-box;
   width: 100%;
   margin-inline: auto;
-  padding-inline: max(24px, calc((100% - 780px) / 2));
+  padding-inline: max(var(--th-space-xl), calc((100% - 780px) / 2));
 }
 
 [data-desk-wide] .notebook-column {
@@ -23,8 +23,8 @@
   flex: none;
   align-items: center;
   flex-wrap: wrap;
-  column-gap: 12px;
-  padding-block: 8px;
+  column-gap: var(--th-space-m);
+  padding-block: var(--th-space-s);
   font-size: 14px;
 }
 
@@ -35,7 +35,7 @@
 }
 
 #notebook-date { min-width: 96px; }
-#notebook-paper { display: flex; gap: 4px; margin-inline-start: auto; }
+#notebook-paper { display: flex; gap: var(--th-space-xs); margin-inline-start: auto; }
 
 .notebook-hint {
   margin-block: 0;
@@ -58,7 +58,7 @@
   place-items: center;
   width: 32px;
   height: 32px;
-  border-radius: 6px;
+  border-radius: var(--th-radius-nav);
   color: var(--th-ink-soft);
   line-height: 1;
 }
@@ -109,7 +109,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--th-space-m);
 }
 
 .notebook-text {
@@ -137,7 +137,7 @@
 #notebook-pane .notebook-actions {
   display: flex;
   flex: none;
-  gap: 12px;
+  gap: var(--th-space-m);
 }
 
 #notebook-pane .notebook-actions button {
@@ -150,8 +150,8 @@
 
 #notebook-delete-confirm {
   border: 1px solid var(--th-hair);
-  border-radius: 12px;
-  padding: 20px 24px;
+  border-radius: var(--th-radius-sheet);
+  padding: var(--th-space-l) var(--th-space-xl);
   max-width: min(320px, 85vw);
   background: var(--th-paper);
   color: var(--th-ink);
@@ -164,7 +164,7 @@
   color: var(--th-bad);
   font-weight: 500;
 }
-#notebook-delete-confirm form { display: flex; justify-content: flex-end; gap: 16px; }
+#notebook-delete-confirm form { display: flex; justify-content: flex-end; gap: var(--th-space-l); }
 
 #notebook-write {
   display: block;

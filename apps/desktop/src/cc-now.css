@@ -1,5 +1,5 @@
 /* 左栏 CC、连接浮层与总对话的基础样式。 */
-.dashboard .cc-now-pane { display: flex; flex-direction: column; gap: var(--th-space-xxl); padding: 22px 48px 32px; min-height: 100%; position: relative; background: var(--th-paper); color: var(--th-ink); }
+.dashboard .cc-now-pane { display: flex; flex-direction: column; gap: var(--th-space-xxl); padding: var(--th-space-xl) 48px 32px; min-height: 100%; position: relative; background: var(--th-paper); color: var(--th-ink); }
 /* 浮层:「CC 的连接」。一行一件事:32 高、左右各缩 8、字号 13;标签靠左,值靠右。能点的行悬停有底色,
    「更换」用强调色(docs/reference/desktop-ui-style.md)。位置在 styles/desk-two-pane.css。 */
 .now-panel { font: var(--th-size-small)/var(--th-lh-small) var(--th-font-sans); color: var(--th-ink); }
@@ -42,24 +42,24 @@
 .now-connections .nc-capability { grid-template-columns: auto minmax(0, 1fr); align-items: start; row-gap: 2px; }
 .now-connections .nc-capability .nc-detail { grid-column: 2; text-align: left; }
 .now-connections .nc-capability .nc-action,
-.now-connections .nc-capability .nc-action-hint { grid-column: 2; justify-self: start; margin-top: 4px; font-size: var(--th-size-small); }
-.now-connections .nc-action { padding: 3px 10px; border: 1px solid var(--th-hair); border-radius: var(--th-radius-control); background: transparent; color: var(--th-ink); cursor: pointer; }
+.now-connections .nc-capability .nc-action-hint { grid-column: 2; justify-self: start; margin-top: var(--th-space-xs); font-size: var(--th-size-small); }
+.now-connections .nc-action { padding: var(--th-space-xs) var(--th-space-m); border: 1px solid var(--th-hair); border-radius: var(--th-radius-control); background: transparent; color: var(--th-ink); cursor: pointer; }
 .now-connections .nc-action-hint { color: var(--th-ink-soft); }
 /* 接上终端里的 Claude Code / Codex(2026-10-14):按钮 → 一句确认 + 确定 / 取消 */
-.now-connections .nc-capability .hooks-action { grid-column: 2; margin-top: 4px; font-size: var(--th-size-small); }
-.hooks-action .hooks-confirm, .hooks-action .hooks-status, .hooks-action .hooks-error { margin: 0 0 6px; font-size: var(--th-size-small); line-height: 1.5; color: var(--th-ink-soft); }
+.now-connections .nc-capability .hooks-action { grid-column: 2; margin-top: var(--th-space-xs); font-size: var(--th-size-small); }
+.hooks-action .hooks-confirm, .hooks-action .hooks-status, .hooks-action .hooks-error { margin: 0 0 var(--th-space-s); font-size: var(--th-size-small); line-height: 1.5; color: var(--th-ink-soft); }
 .hooks-action .hooks-error { color: var(--th-bad); }
-.hooks-action .hooks-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
-.hooks-action .hooks-detail { margin: 0 0 8px; font-size: var(--th-size-small); color: var(--th-ink-soft); }
+.hooks-action .hooks-buttons { display: flex; gap: var(--th-space-s); flex-wrap: wrap; }
+.hooks-action .hooks-detail { margin: 0 0 var(--th-space-s); font-size: var(--th-size-small); color: var(--th-ink-soft); }
 .onboard-terminal .hooks-detail > summary { cursor: pointer; width: fit-content; }
 .onboard-terminal .hooks-detail > summary:hover { color: var(--th-ink); }
-.hooks-action .hooks-detail > p { margin: 4px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
-.hooks-action .nc-action { padding: 3px 10px; border: 1px solid var(--th-hair); border-radius: var(--th-radius-control); background: transparent; color: var(--th-ink); cursor: pointer; font-size: var(--th-size-small); }
+.hooks-action .hooks-detail > p { margin: var(--th-space-xs) 0 0; line-height: 1.5; overflow-wrap: anywhere; }
+.hooks-action .nc-action { padding: var(--th-space-xs) var(--th-space-m); border: 1px solid var(--th-hair); border-radius: var(--th-radius-control); background: transparent; color: var(--th-ink); cursor: pointer; font-size: var(--th-size-small); }
 .now-connections .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--th-unknown); align-self: center; }
 .now-connections .dot.ok { background: var(--th-ok); }
 .now-connections .dot.warn { background: var(--th-warn); }
 .now-connections .dot.bad { background: var(--th-bad); }
-.now-row { appearance: none; font: inherit; color: var(--th-ink); background: transparent; border: 0; width: 100%; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: var(--th-matter-row-gap); min-height:var(--th-matter-row-min-height); align-items: center; padding: var(--th-matter-row-padding-y) 4px; text-align: left; }
+.now-row { appearance: none; font: inherit; color: var(--th-ink); background: transparent; border: 0; width: 100%; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: var(--th-matter-row-gap); min-height:var(--th-matter-row-min-height); align-items: center; padding: var(--th-matter-row-padding-y) var(--th-space-xs); text-align: left; }
 button.now-row { cursor: pointer; }
 .now-row-status { display: inline-flex; color: var(--th-ink-soft); }
 /* 色调照状态表:只有「等你」上强调色(phone-wording.md);状态词本身不上。 */
@@ -79,11 +79,11 @@ button.now-row:focus-visible { outline: 2px solid var(--th-accent); outline-offs
 .cc-now-pane .converse-compose { width: auto; margin: 0; }
 
 .cc-now-pane[data-pane="overview"] #converse-root { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.cc-now-pane[data-pane="overview"] .converse-scroll { flex: 1; min-height: 0; overflow: auto; padding: 8px 0 16px; }
+.cc-now-pane[data-pane="overview"] .converse-scroll { flex: 1; min-height: 0; overflow: auto; padding: var(--th-space-s) 0 var(--th-space-l); }
 .cc-now-pane[data-pane="overview"] { gap: var(--th-space-l); }
 
 @media (max-width: 760px) {
-  .dashboard .cc-now-pane { padding: 8px 18px 20px; gap: 28px; }
+  .dashboard .cc-now-pane { padding: var(--th-space-s) var(--th-space-l) var(--th-space-l); gap: var(--th-space-xl); }
   .converse-compose .converse-toolbar { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-end; }
 }
 .now-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -107,7 +107,7 @@ button.now-row:focus-visible { outline: 2px solid var(--th-accent); outline-offs
 #topbar-cc .pet-prop.pet-prop-motion { transition: opacity 160ms ease; }
 #topbar-cc .pet-motion-reduced .pet-prop, #topbar-cc .pet-paused .pet-prop { transition: none; }
 @media (prefers-reduced-motion: reduce) { #topbar-cc .pet-prop.pet-prop-motion { transition: none; } }
-#topbar-cc .pet-badge { position: absolute; right: 4%; top: 4%; min-width: 18px; padding: 0 5px; border-radius: var(--th-radius-control); background: var(--th-accent); color: var(--th-paper); font-size: var(--th-size-small); line-height: 18px; text-align: center; }
+#topbar-cc .pet-badge { position: absolute; right: 4%; top: 4%; min-width: 18px; padding: 0 var(--th-space-xs); border-radius: var(--th-radius-control); background: var(--th-accent); color: var(--th-paper); font-size: var(--th-size-small); line-height: 18px; text-align: center; }
 @media (prefers-reduced-motion: no-preference) {
   #topbar-cc .pet-breathing .pet-sprite:not(.pet-ghost) { animation: now-pet-breathe 6s ease-in-out infinite; }
   #topbar-cc .pet-breathing .pet-ghost-out-a { animation: now-pet-breathe 6s ease-in-out infinite, now-pet-ghost-a 160ms ease-out forwards; }
@@ -121,7 +121,7 @@ button.now-row:focus-visible { outline: 2px solid var(--th-accent); outline-offs
   #topbar-cc .pet-ghost { opacity: 0; }
 }
 
-.dashboard .cc-now-pane[data-pane="overview"] { padding-top: 20px; }
+.dashboard .cc-now-pane[data-pane="overview"] { padding-top: var(--th-space-l); }
 
 /* scripts/component-appearance.guard.test.ts 的独立身份尺寸夹具。 */
 .cc-now-pane[data-conversation="single"] .now-hero { height: var(--th-identity-header-target); }

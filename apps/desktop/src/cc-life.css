@@ -1,37 +1,37 @@
 .dashboard .dash-nav-link:hover{background:var(--th-ground)}
 .dashboard .dash-nav-link.active{background:var(--th-paper)}
-.cc-recollections button {font:inherit;cursor:pointer;color:var(--th-accent);background:var(--th-paper);border:1px solid var(--th-hair);border-radius:12px;padding:10px 16px}
+.cc-recollections button {font:inherit;cursor:pointer;color:var(--th-accent);background:var(--th-paper);border:1px solid var(--th-hair);border-radius:var(--th-radius-sheet);padding:var(--th-space-s) var(--th-space-l)}
 .cc-recollections{padding:40px clamp(22px,6vw,100px);color:var(--th-ink)}
 .cc-recollections header h1{font-size:var(--th-size-title);line-height:var(--th-lh-title);font-weight:var(--th-weight-title);margin:var(--th-space-m) 0 var(--th-space-s)}
 .cc-recollections header p{margin:0;font-size:var(--th-size-body);color:var(--th-ink-soft);line-height:var(--th-lh-body)}
 .cc-life-note{font-size:var(--th-size-body);color:var(--th-ink-soft);line-height:1.8}
-.cc-memory-tabs{display:flex;flex-wrap:wrap;gap:10px;margin:30px 0}
+.cc-memory-tabs{display:flex;flex-wrap:wrap;gap:var(--th-space-s);margin:30px 0}
 /* 回忆里的两排选择(分类标签 + 明信片筛选)只用一种选中样子:墨色字 + rail 底;没选中 = 浅墨字、无框无底(终审 R3,与侧栏、工作台历史筛选同一套) */
 .cc-memory-tabs button,.cc-recollections .pc-toolbar button{background:transparent;border-color:transparent;color:var(--th-ink-soft)}
 .cc-memory-tabs button[aria-pressed=true],.cc-recollections .pc-toolbar button[aria-pressed=true]{background:var(--th-rail);border-color:transparent;color:var(--th-ink)}
 .cc-memory-tabs button:hover,.cc-recollections .pc-toolbar button:hover{color:var(--th-ink)}
-.cc-memory-entry{display:grid;grid-template-columns:100px 1fr 160px;gap:26px;padding:30px 0;border-top:1px solid var(--th-hair)}
+.cc-memory-entry{display:grid;grid-template-columns:100px 1fr 160px;gap:var(--th-space-xl);padding:30px 0;border-top:1px solid var(--th-hair)}
 .cc-memory-entry time,.cc-memory-entry small{font-size:var(--th-size-meta);color:var(--th-ink-soft)}
-.cc-memory-entry h2{font-size:var(--th-size-item);font-weight:400;margin:0 0 14px}
+.cc-memory-entry h2{font-size:var(--th-size-item);font-weight:400;margin:0 0 var(--th-space-m)}
 .cc-memory-entry p{font-size:var(--th-size-body);line-height:1.9;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--th-ink)}
-.cc-memory-entry img{width:160px;max-height:200px;object-fit:contain;border-radius:8px}
+.cc-memory-entry img{width:160px;max-height:200px;object-fit:contain;border-radius:var(--th-radius-nav)}
 .cc-memory-entry details{font-size:var(--th-size-meta);color:var(--th-ink-soft)}
-.cc-recollections>footer{border-top:1px solid var(--th-hair);padding-top:24px;margin-top:30px;display:flex;gap:15px}
+.cc-recollections>footer{border-top:1px solid var(--th-hair);padding-top:var(--th-space-xl);margin-top:30px;display:flex;gap:var(--th-space-l)}
 .cc-recollections>footer button{border:0;background:transparent}
-.cc-life-empty{padding:46px 12px;color:var(--th-ink-soft);line-height:2}
-.cc-life-empty button{display:block;margin-top:18px}
+.cc-life-empty{padding:46px var(--th-space-m);color:var(--th-ink-soft);line-height:2}
+.cc-life-empty button{display:block;margin-top:var(--th-space-l)}
 .cc-recollections [hidden]{display:none!important}
-@media(max-width:760px){.cc-memory-entry{grid-template-columns:1fr;gap:12px}.cc-memory-entry img{width:100%;max-width:280px}}
+@media(max-width:760px){.cc-memory-entry{grid-template-columns:1fr;gap:var(--th-space-m)}.cc-memory-entry img{width:100%;max-width:280px}}
 
-.cc-thought-day{border-top:1px solid var(--th-hair);padding:26px 0}
+.cc-thought-day{border-top:1px solid var(--th-hair);padding:var(--th-space-xl) 0}
 .cc-thought-day>summary{display:flex;gap:32px;cursor:pointer;list-style:none}
 .cc-thought-day time{width:100px;flex-shrink:0;font-size:var(--th-size-meta);color:var(--th-ink-soft)}
-.cc-thought-day h2{font-size:var(--th-size-item);margin:0 0 12px}
+.cc-thought-day h2{font-size:var(--th-size-item);margin:0 0 var(--th-space-m)}
 .cc-thought-day summary p{font-size:var(--th-size-body);color:var(--th-ink-soft);line-height:1.8;max-width:620px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .cc-thought-day small{font-size:var(--th-size-meta);color:var(--th-ink-soft)}
-.cc-thought-notes{margin:22px 0 0 132px;border-left:2px solid var(--th-hair);padding:0 24px}
-.cc-thought-notes article{margin-bottom:24px}.cc-thought-notes h3{font-size:var(--th-size-item)}.cc-thought-notes p{white-space:pre-wrap;font-size:var(--th-size-body);line-height:1.9;color:var(--th-ink-soft)}
-@media(max-width:760px){.cc-thought-day>summary{flex-direction:column;gap:14px}.cc-thought-notes{margin-left:0}}
+.cc-thought-notes{margin:var(--th-space-xl) 0 0 132px;border-left:2px solid var(--th-hair);padding:0 var(--th-space-xl)}
+.cc-thought-notes article{margin-bottom:var(--th-space-xl)}.cc-thought-notes h3{font-size:var(--th-size-item)}.cc-thought-notes p{white-space:pre-wrap;font-size:var(--th-size-body);line-height:1.9;color:var(--th-ink-soft)}
+@media(max-width:760px){.cc-thought-day>summary{flex-direction:column;gap:var(--th-space-m)}.cc-thought-notes{margin-left:0}}
 
 /* Production shell follows art/cc-presence-entry: a home, work, and recollections. */
 .dashboard{--app-bg:var(--th-paper);--paper:var(--th-paper);--ink:var(--th-ink);--hair:var(--th-hair);--hair-2:var(--th-hair)}
@@ -39,35 +39,35 @@
 .dashboard .dash-main{grid-column:1;grid-row:2;overflow:hidden;background:var(--th-paper)}
 .dashboard .dash-pane{background:var(--th-paper);overflow:auto}
 /* Mounted while working so closing and rapid reversals retain their exit frames. */
-.workbench-topline-start{display:inline-flex;align-items:center;gap:12px}
+.workbench-topline-start{display:inline-flex;align-items:center;gap:var(--th-space-m)}
 [data-platform=macos] .workbench-pane>.cc-life-topline{padding-left:84px}
 .cc-life-topline{flex:none;height:67px;display:flex;align-items:center;justify-content:space-between;padding:0 32px;font-size:var(--th-size-caption);color:var(--th-ink)}
 .cc-life-topline>span:last-child{font-size:var(--th-size-caption);color:var(--th-ink-soft)}
 .converse-delegate-btn{border:1px solid var(--th-hair)!important;background:transparent!important;color:var(--th-ink)!important;border-radius:var(--th-radius-control);font:inherit;white-space:nowrap;cursor:pointer}
 .converse-delegate-btn:disabled{opacity:.5;cursor:default}
-.wb-entry-dialog .wb-entry-form{display:flex;flex-direction:column;gap:14px}
-.wb-entry-dialog .wb-history-head{padding:20px 26px 0}
-.wb-entry-dialog select{width:100%;font:inherit;padding:12px;border:1px solid var(--th-hair);border-radius:10px;background:var(--th-paper);color:var(--th-ink)}
-.dashboard .cc-recollections{padding:45px clamp(24px,5vw,72px);overflow:auto}
+.wb-entry-dialog .wb-entry-form{display:flex;flex-direction:column;gap:var(--th-space-m)}
+.wb-entry-dialog .wb-history-head{padding:var(--th-space-l) var(--th-space-xl) 0}
+.wb-entry-dialog select{width:100%;font:inherit;padding:var(--th-space-m);border:1px solid var(--th-hair);border-radius:var(--th-radius-nav);background:var(--th-paper);color:var(--th-ink)}
+.dashboard .cc-recollections{padding:45px clamp(var(--th-space-xl),5vw,72px);overflow:auto}
 .cc-recollections>header,.cc-memory-tabs,#cc-memory-postcards,#cc-memory-records,.cc-recollections>footer{width:100%;max-width:1010px;margin-left:auto;margin-right:auto}
 .dashboard button:focus-visible,.dashboard summary:focus-visible{outline:2px solid var(--th-accent);outline-offset:3px}
 
 /* Dates, readable excerpts, and a picture: the whole keepsake opens for reading. */
 .cc-recollections .sr-only{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 .cc-recollections .pc-grid{display:flex;flex-direction:column;gap:0}
-.cc-recollections .pc-card{display:grid;grid-template-columns:105px minmax(0,1fr) 160px;gap:12px 26px;padding:28px 0;border:0;border-top:1px solid var(--th-hair);border-radius:0;background:transparent;overflow:visible}
+.cc-recollections .pc-card{display:grid;grid-template-columns:105px minmax(0,1fr) 160px;gap:var(--th-space-m) var(--th-space-xl);padding:var(--th-space-xl) 0;border:0;border-top:1px solid var(--th-hair);border-radius:0;background:transparent;overflow:visible}
 .cc-recollections .pc-card-body{display:contents}
 .cc-recollections .pc-card time{grid-column:1;grid-row:1/4;font-size:var(--th-size-meta);color:var(--th-ink-soft);line-height:var(--th-lh-meta)}
 .cc-recollections .pc-read{grid-column:2;grid-row:1;min-width:0;align-self:start;padding:0;border:0;border-radius:0;background:transparent;text-align:left;color:var(--th-ink)}
 .cc-recollections .pc-cover{grid-column:3;grid-row:1/4;padding:0;border:0;border-radius:0;background:transparent;align-self:start}
 .cc-recollections .pc-cover img{height:120px;object-fit:contain}
 .cc-recollections .pc-favorite-indicator{grid-column:2;grid-row:2;font-size:var(--th-size-meta);color:var(--th-ink-soft)}
-.cc-recollections .pc-toolbar button{font-size:var(--th-size-meta);padding:8px 12px}
-.cc-recollections .cc-painting-read{display:block;padding:0;border:0;border-radius:0;background:transparent;color:var(--th-ink);text-align:left;font-size:var(--th-size-item);line-height:var(--th-lh-item);margin:0 0 12px}
+.cc-recollections .pc-toolbar button{font-size:var(--th-size-meta);padding:var(--th-space-s) var(--th-space-m)}
+.cc-recollections .cc-painting-read{display:block;padding:0;border:0;border-radius:0;background:transparent;color:var(--th-ink);text-align:left;font-size:var(--th-size-item);line-height:var(--th-lh-item);margin:0 0 var(--th-space-m)}
 .cc-recollections .cc-painting-cover{padding:0;border:0;border-radius:0;background:transparent;align-self:start}
 .cc-memory-entry>div{min-width:0}
 .cc-painting-read span{overflow-wrap:anywhere}
-@media(max-width:740px){.cc-recollections .pc-card{grid-template-columns:minmax(0,1fr) 105px;gap:12px 16px}.cc-recollections .pc-card time{grid-column:1;grid-row:1}.cc-recollections .pc-read{grid-column:1;grid-row:2}.cc-recollections .pc-cover{grid-column:2;grid-row:2/4}.cc-recollections .pc-cover img{height:90px}.cc-recollections .pc-favorite-indicator{grid-column:1;grid-row:3}.cc-recollections>footer{flex-wrap:wrap}}
+@media(max-width:740px){.cc-recollections .pc-card{grid-template-columns:minmax(0,1fr) 105px;gap:var(--th-space-m) var(--th-space-l)}.cc-recollections .pc-card time{grid-column:1;grid-row:1}.cc-recollections .pc-read{grid-column:1;grid-row:2}.cc-recollections .pc-cover{grid-column:2;grid-row:2/4}.cc-recollections .pc-cover img{height:90px}.cc-recollections .pc-favorite-indicator{grid-column:1;grid-row:3}.cc-recollections>footer{flex-wrap:wrap}}
 
 /* 设置抽屉的微信连接状态与恢复操作。 */
 .conn-verdict p{margin:0}
