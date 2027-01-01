@@ -27,7 +27,7 @@ export const typeScale: Record<TypeRole, { desktop: number; phone: number; lineH
 }
 export const fontFamily = { serifLatin: 'TH Serif 4', serifCJK: 'Noto Serif SC', mono: 'Geist Mono' } as const
 export const fontWeight = { regular: 400, medium: 500 } as const
-export const radius = { nav: 8, bubble: 14, sheet: 14, control: 28 } as const
+export const radius = { inline: 4, nav: 8, bubble: 14, sheet: 14, control: 28 } as const
 export const space = { xs: 4, s: 8, m: 12, l: 16, xl: 24, xxl: 36 } as const
 
 /** 2026-11-08 组件外观合同。CSS / RN 各自渲染，值与语义只在这里定义。

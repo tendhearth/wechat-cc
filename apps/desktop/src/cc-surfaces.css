@@ -19,9 +19,9 @@
   --ink-4: var(--th-ink-soft);
 }
 .atelier-empty {
-  padding: 28px 20px;
+  padding: var(--th-space-xl) var(--th-space-xl);
   border: 1px solid var(--cc-line);
-  border-radius: 12px;
+  border-radius: var(--th-radius-sheet);
   background: var(--cc-surface);
   color: var(--cc-muted);
 }
@@ -39,7 +39,7 @@
 .dialogue-workspace-tab { color: var(--cc-muted); min-height: 32px; }
 .dialogue-workspace-tab.is-active { background: var(--cc-surface-soft); color: var(--ink); }
 .fd-wrap { font-family: var(--sans); }
-.fd-empty { border-radius: 12px; color: var(--cc-muted); }
+.fd-empty { border-radius: var(--th-radius-sheet); color: var(--cc-muted); }
 /* Keep focus explicit on controls whose older styles removed outlines. */
 :is(.settings-drawer, .fd-wrap, .atelier-gallery-panel, .dialogue-workspace-tabs) :is(button, input, textarea, select, summary):focus-visible {
   outline: 2px solid var(--cc-focus);
@@ -48,19 +48,19 @@
 
 /* Shared controls aligned with the CC chat sample. */
 .dash-nav-link:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 3px; }
-:is(.settings-drawer, .fd-wrap, .atelier-gallery-panel) :is(input:not([type=checkbox]):not([type=radio]), textarea, select) { border: 1px solid var(--cc-line); border-radius: 10px; background: var(--cc-surface); color: var(--th-ink-soft); }
-.atelier-empty, .cc-page-status { border: 1px solid var(--cc-line); border-radius: 14px; padding: 28px; background: var(--cc-surface); color: var(--cc-muted); }
-.cc-page-status h2 { margin: 0 0 10px; color: var(--th-ink-soft); font-size: var(--th-size-item); line-height: 1.4; }
-.cc-page-status p { margin: 0 0 16px; font-size: var(--th-size-small); line-height: 1.65; }
-.cc-page-status button { padding: 9px 14px; min-height: 40px; border: 1px solid var(--cc-line-strong); border-radius: 10px; color: var(--th-ink-soft); background: var(--cc-surface); cursor: pointer; }
+:is(.settings-drawer, .fd-wrap, .atelier-gallery-panel) :is(input:not([type=checkbox]):not([type=radio]), textarea, select) { border: 1px solid var(--cc-line); border-radius: var(--th-radius-nav); background: var(--cc-surface); color: var(--th-ink-soft); }
+.atelier-empty, .cc-page-status { border: 1px solid var(--cc-line); border-radius: var(--th-radius-sheet); padding: var(--th-space-xl); background: var(--cc-surface); color: var(--cc-muted); }
+.cc-page-status h2 { margin: 0 0 var(--th-space-s); color: var(--th-ink-soft); font-size: var(--th-size-item); line-height: 1.4; }
+.cc-page-status p { margin: 0 0 var(--th-space-l); font-size: var(--th-size-small); line-height: 1.65; }
+.cc-page-status button { padding: var(--th-space-s) var(--th-space-l); min-height: 40px; border: 1px solid var(--cc-line-strong); border-radius: var(--th-radius-nav); color: var(--th-ink-soft); background: var(--cc-surface); cursor: pointer; }
 .cc-page-status button:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 3px; }
-.fd-sec-head h2 { display: inline-flex; align-items: center; gap: 8px; }
+.fd-sec-head h2 { display: inline-flex; align-items: center; gap: var(--th-space-s); }
 .fd-sec-head .ic svg { width: 19px; height: 19px; vertical-align: middle; }
 
 /* Deep-link dialogs use the same paper and controls as the main pages. */
 .a2a-modal, .privacy-card, #phone-settings-modal .qr-card {
   box-sizing: border-box;
-  padding: 28px;
+  padding: var(--th-space-xl);
   border: 1px solid var(--cc-line);
   border-radius: var(--cc-dialog-radius);
   background: var(--cc-surface);
@@ -69,12 +69,12 @@
   font-family: var(--sans);
 }
 .a2a-modal { width: min(520px, calc(100vw - 32px)); max-width: 520px; max-height: calc(100dvh - 32px); overflow-y: auto; }
-.a2a-modal h3 { padding-right: 28px; font-size: var(--th-size-item); line-height: 1.4; }
+.a2a-modal h3 { padding-right: var(--th-space-xl); font-size: var(--th-size-item); line-height: 1.4; }
 .a2a-modal label { font-size: var(--th-size-small); line-height: 1.6; }
-.a2a-form-actions { flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.a2a-form-actions { flex-wrap: wrap; gap: var(--th-space-s); margin-top: var(--th-space-l); }
 :is(.a2a-modal, .privacy-card) input {
   min-height: 42px;
-  padding: 9px 12px;
+  padding: var(--th-space-s) var(--th-space-m);
   border: 1px solid var(--cc-line);
   border-radius: var(--cc-control-radius);
   background: var(--cc-surface);
@@ -90,7 +90,7 @@
 .a2a-modal .btn, .privacy-submit {
   height: auto;
   min-height: 40px;
-  padding: 9px 16px;
+  padding: var(--th-space-s) var(--th-space-l);
   border: 1px solid var(--cc-line);
   border-radius: var(--cc-control-radius);
   background: var(--cc-surface);
@@ -103,7 +103,7 @@
 .a2a-modal .btn.primary:hover:not(:disabled), .privacy-submit:hover:not(:disabled) { background: var(--th-accent); border-color: var(--th-hair); }
 :is(.a2a-modal, .privacy-card) button:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 3px; }
 :is(.a2a-modal, .privacy-card, .cc-page-status) button:disabled { opacity: .55; cursor: wait; }
-.a2a-modal-x, .privacy-close { width: 32px; height: 32px; border-radius: 8px; color: var(--cc-muted); }
+.a2a-modal-x, .privacy-close { width: 32px; height: 32px; border-radius: var(--th-radius-nav); color: var(--cc-muted); }
 .a2a-modal-x:hover, .privacy-close:hover { background: var(--cc-surface-soft); color: var(--ink); }
 .privacy-dialog { background: color-mix(in srgb, var(--th-accent) 24%, transparent); }
 .privacy-card p { color: var(--cc-muted); }
@@ -112,18 +112,18 @@
 /* A page-level status occupies the gallery, not one painting slot. */
 .atelier-gallery > .cc-page-status { grid-column: 1 / -1; }
 .cc-page-status { min-width: 0; overflow-wrap: anywhere; }
-.dialogue-groups .cc-page-status { padding: 18px 14px; }
+.dialogue-groups .cc-page-status { padding: var(--th-space-l) var(--th-space-l); }
 .dialogue-groups .cc-page-status h2 { font-size: var(--th-size-bubble); }
 .dialogue-groups .cc-page-status p { font-size: var(--th-size-small); }
-.plugin-status-icon { display: inline-block; flex-shrink: 0; margin-right: 5px; vertical-align: -.2em; }
+.plugin-status-icon { display: inline-block; flex-shrink: 0; margin-right: var(--th-space-xs); vertical-align: -.2em; }
 :is(.decision-row, .observation, .milestone-card) .glyph > .hg-icon { display: block; }
 .status-success { color: var(--green); }
 .status-error { color: var(--red, var(--th-ink-soft)); }
 .a2a-modal p.status-success { color: var(--green); }
 
 @media (max-width: 600px) {
-  .a2a-modal, .privacy-card, #phone-settings-modal .qr-card { padding: 24px 20px; }
-  .cc-page-status { padding: 22px 18px; }
+  .a2a-modal, .privacy-card, #phone-settings-modal .qr-card { padding: var(--th-space-xl) var(--th-space-xl); }
+  .cc-page-status { padding: var(--th-space-xl) var(--th-space-l); }
 }
 @media (pointer: coarse) {
   .a2a-modal .btn, .privacy-submit, .cc-page-status button { min-height: 44px; }

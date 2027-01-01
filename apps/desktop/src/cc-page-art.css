@@ -5,7 +5,7 @@
 .cc-page-light { mask: url('./assets/pet/cc-v1/masks/front.png') center / contain no-repeat; -webkit-mask: url('./assets/pet/cc-v1/masks/front.png') center / contain no-repeat; }
 .cc-page-ground { position: absolute; left: 12.2%; top: 79.8%; width: 25.6%; height: 5.4%; background: radial-gradient(ellipse,color-mix(in srgb, var(--th-ink-soft) 20%, transparent),color-mix(in srgb, var(--th-ink-soft) 12%, transparent) 45%,transparent 72%); }
 .cc-page-art > .cc-page-prop { position: absolute; width: 22%; height: auto; left: 65%; top: 54%; }
-.cc-page-art-chat { width: min(230px,55vw); margin: 0 auto 10px; }
+.cc-page-art-chat { width: min(230px,55vw); margin: 0 auto var(--th-space-s); }
 .cc-page-art-chat > .cc-page-character { width: 64%; left: 12%; top: -6.125%; }
 .cc-page-art-chat > .cc-page-ground { left: 23.5%; top: 78%; width: 41%; height: 8%; }
 /* The approved aquarium has a 4:3 canvas and a pixel-470 ground anchor. */

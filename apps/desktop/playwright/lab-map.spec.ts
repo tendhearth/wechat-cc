@@ -133,7 +133,7 @@ test('默认不加载，开启后可看出处、跳回线，可拖放并记住�
   await expect(diagram(page).locator('.lab-map-hint')).toHaveText('点一条看它的出处；拖到另一支上就是挪过去')
   await expect(view(page,'回到中间')).toHaveAttribute('aria-label','回到中间')
   await expect(view(page,'回到中间')).toHaveText('')
-  await expect(leaf(page,'在做的')).toHaveCSS('padding','6px 10px')
+  await expect(leaf(page,'在做的')).toHaveCSS('padding','4px 12px')
   await expect(diagram(page).locator('svg.lines path').first()).toHaveCSS('stroke-width','1.75px')
   await expect(diagram(page).locator('svg.subLines path').first()).toHaveCSS('stroke-width','1.25px')
   const decision = leaf(page,'先整理去年的记录')

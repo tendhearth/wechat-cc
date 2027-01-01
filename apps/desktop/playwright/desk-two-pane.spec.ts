@@ -73,7 +73,7 @@ test('宽窗两栏、地方两层、同一列说话和输入，记忆留在右�
   expect(right!.y - dashboard!.y).toBe(8)
   expect(dashboard!.x + dashboard!.width - right!.x - right!.width).toBe(8)
   expect(dashboard!.y + dashboard!.height - right!.y - right!.height).toBe(8)
-  await expect(main).toHaveCSS('border-radius', '12px')
+  await expect(main).toHaveCSS('border-radius', '14px')
   await expect(main).toHaveCSS('background-color', 'rgb(253, 251, 247)')
   await expect(rail).toHaveCSS('border-right-width', '0px')
   expect(input!.width).toBe(712)
@@ -82,7 +82,7 @@ test('宽窗两栏、地方两层、同一列说话和输入，记忆留在右�
   expect(input!.x + input!.width).toBeLessThanOrEqual(right!.x + right!.width)
   expect(input!.height).toBeGreaterThanOrEqual(48)
   expect(status!.y).toBeGreaterThanOrEqual(name!.y + name!.height)
-  expect(status!.x - name!.x).toBe(10)
+  expect(status!.x - name!.x).toBe(0) // 名字和说明从同一条线开始
   const time = row.locator('.place-time')
   await expect(time).toHaveCSS('opacity', '0')
   await row.hover()
@@ -377,7 +377,7 @@ test('地方名与正文同起一行，跨天有日期，输入工具留在线�
 
   const compose = page.locator('.converse-compose')
   for (const edge of ['top', 'right', 'bottom', 'left']) await expect(compose).toHaveCSS(`border-${edge}-width`, '0px')
-  await expect(compose).toHaveCSS('border-radius', '20px')
+  await expect(compose).toHaveCSS('border-radius', '14px')
   await expect(compose).not.toHaveCSS('box-shadow', 'none')
   // 功能按钮一个不少、也没多:更多(交办 / 项目 / 会话 / 搜索)、语音、朗读、发送
   for (const id of ['converse-mic', 'converse-voice-toggle', 'converse-send']) {
