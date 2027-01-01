@@ -666,7 +666,7 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
 [data-desk-wide] #places-root .places-hidden-list li { min-height: 32px; font-size: var(--th-size-small); }
 [data-desk-wide] #places-root [data-place-restore] { min-height: 28px; color: var(--th-accent); }
 
-[data-desk-wide] .dashboard .thing-thread { overflow: hidden; font-family: var(--th-font-serif); }
+[data-desk-wide] .dashboard .thing-thread { overflow: hidden; }
 [data-desk-wide] .thing-heading:not([hidden]) {
   width: 100%;
   align-items: center;

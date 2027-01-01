@@ -246,6 +246,12 @@ it('桌面的缺省字体是系统字体,忘了写字体的地方不会变成衬
   expect(root).toMatch(/font-family: var\(--th-font-desk-ui\)/)
 })
 
+it('衬线只留给本子和招牌字,别处一律系统字体', () => {
+  const serif = CSS.filter(f => !f.endsWith('fonts.css')).flatMap(f => readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').split('}')
+    .filter(rule => /var\(--th-font-(?:serif|reading)\)/.test(rule)).map(rule => `${rel(f)} ${rule.split('{').at(-2)!.trim()}`))
+  expect(serif.filter(r => !r.startsWith('styles/notebook.css ') && !/^styles\.css \.(?:wz|dash)-wordmark$/.test(r))).toEqual([])
+})
+
 it('source discovery excludes both task cache trees', () => {
   const root = mkdtempSync(join(tmpdir(), 'desktop-source-guard-'))
   try {

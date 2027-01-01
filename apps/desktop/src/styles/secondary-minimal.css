@@ -21,9 +21,6 @@
 }
 
 /* Let retained content lead. Navigation, refresh and diagnostics share one scale. */
-:is(.cc-recollections, .atelier-pane, .todos-page) :is(h1, h2),
-[data-pane="plugins"] > .topbar > .crumb,
-[data-pane="logs"] > .topbar > .crumb { font-family: var(--th-font-serif); font-weight: 400; }
 :is(.cc-recollections, .atelier-pane) > :is(header, .atelier-pane-head) p { max-width: 44em; }
 :is(.cc-recollections, .atelier-pane, .todos-page, .fd-wrap) { min-width: 0; }
 :is(.cc-recollections, .atelier-pane, .todos-page, .fd-wrap) :is(button, summary, input, select, textarea):focus-visible {
@@ -62,7 +59,7 @@
 .settings-drawer :is(.user-copy, .brain-label) { min-width: 0; overflow-wrap: anywhere; }
 .settings-drawer :is(.license-actions, .brain-actions, .hooks-buttons, .service-plan-actions) { flex-wrap: wrap; }
 #screen-service > .card { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
-#screen-service .card-h { padding-inline: 0; font-family: var(--th-font-serif); font-size: var(--th-size-title); font-weight: 400; }
+#screen-service .card-h { padding-inline: 0; font-size: var(--th-size-title); font-weight: 500; }
 #screen-service :is(.bg-body, .bg-actions) { min-width: 0; }
 #screen-service .bg-actions { flex-wrap: wrap; }
 #screen-service :is(pre, code, .details-body) { max-width: 100%; overflow-x: auto; }

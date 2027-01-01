@@ -175,6 +175,8 @@
 
 ## 10. 桌面字体修订(2026-10-04 主人确认)
 
+> **字体这一条已被取代。** 主人 2026-11-22 定「只有 CC 的字不一样」:界面、agent 的话、长回复一律系统无衬线([设计稿](2026-11-22-clean-desk-design.md))。老页面里剩下的 Anthropic Sans / Serif 引用已删,现行规矩见[桌面样式规范](../../reference/desktop-ui-style.md#字体)。
+
 主人对照 Claude 桌面截图认为 CC 字体过大、阅读不舒服,确认缩小界面字号、中文改为无衬线,并追加「英文也对齐」及统一样式。随后实看本机 Claude 2.19675.0:界面用 Anthropic Sans,聊天字体设置为 Anthropic Serif,已有 Cowork 对话也使用英文衬线。桌面依用途分配字体,此条覆盖本 spec 的桌面全局衬线要求;原生手机字体方案保留。
 
 - 界面英文与用户消息引用本机 Anthropic Sans;助手回复与历史阅读的英文引用本机 Anthropic Serif。normal / italic 只声明实际使用的 400–500 可变字重,延续克制的字重规则。macOS 中文使用苹方(PingFang SC);缺少本机字体时,界面回退系统无衬线,英文阅读回退已打包的 TH Serif 4,中文仍走系统 CJK 无衬线。两个角色的字体栈均从 design-tokens 生成,仓库与安装包不包含或下载 Claude 字体。
