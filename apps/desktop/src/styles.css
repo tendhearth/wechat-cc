@@ -1608,13 +1608,13 @@ body:has(.dev-banner:not([hidden])) .wizard-window { min-height: calc(100vh - 32
 .dialogue-turn ol { margin: 0 0 var(--th-space-m); padding-left: var(--th-space-xl); color: var(--th-ink); }
 .dialogue-turn li { margin-bottom: var(--th-space-xs); font-size: var(--th-size-body); line-height: var(--th-lh-body); }
 .dialogue-turn strong { color: var(--th-ink); font-weight: 500; }
-.dialogue-message-text { min-width:0; max-width:70ch; font-family:var(--th-font-reading); font-size:var(--th-size-body); line-height:var(--th-lh-body); overflow-wrap:anywhere; }
+.dialogue-message-text { min-width:0; max-width:70ch; font-size:var(--th-size-body); line-height:var(--th-lh-body); overflow-wrap:anywhere; }
 .dialogue-message-plain,.dialogue-cmd { white-space:pre-wrap; }
 
 /* Full assistant replies and discussion excerpts share one reading layout. */
 .cc-readable-markdown.wb-markdown {
   --wb-line:var(--th-hair); --wb-secondary:var(--th-ink-soft); --wb-muted:var(--th-ink-soft);
-  min-width:0; max-width:70ch; color:var(--th-ink); font-family:var(--th-font-reading); font-size:var(--th-size-body); line-height:var(--th-lh-body);
+  min-width:0; max-width:70ch; color:var(--th-ink); font-size:var(--th-size-body); line-height:var(--th-lh-body);
   white-space:normal; overflow-wrap:anywhere;
 }
 .cc-readable-markdown.wb-markdown :is(p,ul,ol,blockquote,pre,table) { margin:.85em 0; }

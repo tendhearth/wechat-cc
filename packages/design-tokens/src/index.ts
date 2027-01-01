@@ -101,10 +101,8 @@ export function renderTokensCss(): string {
   for (const [k, v] of Object.entries(space)) lines.push(`  --th-space-${k}: ${v}px;`)
   lines.push(...appearanceCss())
   lines.push(
-    // 桌面英文优先引用本机 Anthropic Sans;缺失时回退系统,中文保留本地 CJK 回退。
-    '  --th-font-sans: "CC Anthropic Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", "Helvetica Neue", Arial, sans-serif;',
-    // 阅读正文的英文衬线与中文无衬线分工;本机缺少 Claude Serif 时用已打包的拉丁衬线。
-    `  --th-font-reading: "CC Anthropic Serif", "${fontFamily.serifLatin}", var(--th-font-sans);`,
+    // 界面只有这一套无衬线:系统字体(主人 2026-11-22 定「只有 CC 的字不一样」,取代 10-04 的 Anthropic Sans / Serif)。
+    '  --th-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", "Helvetica Neue", Arial, sans-serif;',
     // 打包的 Noto Serif SC 只有常用字(spec §9-5);子集外的字由浏览器逐字落到后面的系统衬线:macOS 宋体、Linux / 装了 Noto 的 Windows 思源宋体、Windows 宋体。
     `  --th-font-serif: "${fontFamily.serifLatin}", "${fontFamily.serifCJK}", "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", Georgia, serif;`,
     `  --th-font-mono: "${fontFamily.mono}", ui-monospace, "SF Mono", Menlo, monospace;`,
@@ -130,7 +128,7 @@ export function renderDesktopTokensCss(): string {
   --th-desk-shadow-sheet: 0 0 0 .5px var(--th-desk-hair), 0 1px 2px rgba(42, 38, 34, .04), 0 10px 30px rgba(42, 38, 34, .05);
   --th-desk-shadow-raised: 0 0 0 .5px var(--th-desk-edge), 0 12px 32px rgba(42, 38, 34, .14);
   --th-desk-shadow-selection: 0 0 0 .5px var(--th-desk-hair), 0 1px 2px rgba(42, 38, 34, .04);
-  --th-font-desk-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", "Segoe UI", "Noto Sans SC", sans-serif;
+  --th-font-desk-ui: var(--th-font-sans);
   --th-font-cc-hand: "TH Pen Hand", "TH Pen Kai", "Kaiti SC", "STKaiti", "KaiTi", serif;
 }
 .lab-map {

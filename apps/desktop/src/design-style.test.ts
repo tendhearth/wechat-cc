@@ -12,7 +12,8 @@ const walk = (d: string, out: string[] = []): string[] => {
 }
 const STYLESHEETS = walk(ROOT).filter(f => f.endsWith('.css'))
 const CSS = STYLESHEETS.filter(f => !f.endsWith('tokens.css'))
-const rel = (f: string) => relative(ROOT, f)
+// 统一成正斜杠:Windows 上 relative() 给的是反斜杠,下面的检查都按正斜杠比
+const rel = (f: string) => relative(ROOT, f).replaceAll('\\', '/')
 const hexCount = (s: string) => (s.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(\s*\d/g) ?? []).length
 /** 三块主界面零字面色值;其余按棘轮。Task 12 / 13 只许把数字往下改。 */
 export const HEX_BUDGET: Record<string, number> = {
@@ -219,7 +220,7 @@ describe('desktop design style', () => {
   })
   it('literal font sizes, radii and spacing: ratchet', () => {
     const over = CSS.flatMap(f => {
-      const r = rel(f).replaceAll('\\', '/')
+      const r = rel(f)
       const found = hardcodedSizes(readFileSync(f, 'utf8'))
       const [size, radius, space] = SIZE_BUDGET[r] ?? [0, 0, 0]
       return [
@@ -244,6 +245,12 @@ it('桌面的缺省字体是系统字体,忘了写字体的地方不会变成衬
   const css = readFileSync(join(ROOT, 'styles/desk-two-pane.css'), 'utf8')
   const root = css.slice(css.indexOf('--desk-rail-space: var(--desk-rail-width)')).split('}')[0]
   expect(root).toMatch(/font-family: var\(--th-font-desk-ui\)/)
+})
+
+it('衬线只留给本子和招牌字,别处一律系统字体', () => {
+  const serif = CSS.filter(f => !f.endsWith('fonts.css')).flatMap(f => readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').split('}')
+    .filter(rule => /var\(--th-font-(?:serif|reading)\)/.test(rule)).map(rule => `${rel(f)} ${rule.split('{').at(-2)!.trim()}`))
+  expect(serif.filter(r => !r.startsWith('styles/notebook.css ') && !/^styles\.css \.(?:wz|dash)-wordmark$/.test(r))).toEqual([])
 })
 
 it('source discovery excludes both task cache trees', () => {
