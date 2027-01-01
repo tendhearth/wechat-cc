@@ -14,3 +14,27 @@ env:
 - tapOn:
     id: paired-computer-0
 - assertVisible: Home Mac
+# 写到一半被系统清掉:重开还在,而且只在这一台(真的小文件,真的杀进程)。
+- tapOn:
+    id: chat-input
+- inputText: remind me tonight
+- assertVisible:
+    id: chat-input
+    text: remind me tonight
+- pressKey: home
+- runFlow: subflows/_computers-setup.yaml
+- assertVisible: Home Mac
+- extendedWaitUntil:
+    visible:
+      id: chat-input
+      text: remind me tonight
+    timeout: 10000
+- takeScreenshot: draft-kept-after-kill
+- tapOn:
+    id: computer-switcher
+- tapOn:
+    id: paired-computer-1
+- assertVisible: Studio Mac
+- assertVisible:
+    id: chat-input
+- assertNotVisible: remind me tonight
