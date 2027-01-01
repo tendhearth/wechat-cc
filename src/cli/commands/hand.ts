@@ -217,7 +217,7 @@ export function createHandRelayJoinCmd(quietDeps?: MacosQuietDeps, guardFrom: st
         // --quiet:配置里的 yi_brain.quiet 已经写好;macOS 上再把崩溃对话框关掉(别的平台 apply 本身就是 no-op)。
         // 失败不让配对失败 —— 配对已经成了,只是少一层保护,说清楚怎么补。
         const quietMacos = args.quiet ? (await import('../../lib/macos-quiet.ts')).applyMacosQuietDefaults(quietDeps) : undefined
-        const { carryGuardConfig, loadGuardConfig } = await import('../../daemon/guard/store')
+        const { carryGuardConfig, loadGuardConfig } = await import('../../lib/guard-config')
         const guardCarried = carryGuardConfig(STATE_DIR, guardFrom)
         const guardOn = loadGuardConfig(STATE_DIR).enabled
         if (args.json) { console.log(JSON.stringify({ ok: true, ...r, guard: { enabled: guardOn, carried: guardCarried }, ...(quietMacos ? { quiet: true, quietMacos } : {}) })); return }

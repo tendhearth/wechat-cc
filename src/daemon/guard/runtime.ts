@@ -16,7 +16,7 @@ import { BX_READING_MAX_AGE_MS, createNetworkGate } from './gate'
 import type { GuardLifecycle } from './lifecycle'
 import { probeReachable } from './probe'
 import { DEFAULT_PROBE_TTL_MS } from './scheduler'
-import { loadGuardConfig, type GuardConfig } from './store'
+import { loadGuardConfig, type GuardConfig } from '../../lib/guard-config'
 import { makeResolveTarget, type ProviderInUse } from './targets'
 import type { GuardHealth } from '../internal-api/types'
 

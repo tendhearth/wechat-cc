@@ -5,8 +5,8 @@
  */
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { readJsonFile } from '../../lib/read-json-file'
-import { writeFileAtomic } from '../../lib/json-file'
+import { readJsonFile } from './read-json-file'
+import { writeFileAtomic } from './json-file'
 
 export interface GuardConfig {
   enabled: boolean

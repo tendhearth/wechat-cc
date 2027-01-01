@@ -14,7 +14,7 @@ import { acceptRelayHandInvite, addHand, collectFlagValues, listPairings, mintRe
 import { decodeYiHandUri } from '../../lib/yi-hand-uri'
 import { loadAgentConfig } from '../../lib/agent-config'
 import { openWechatDb } from '../../lib/db'
-import { defaultGuardConfig, loadGuardConfig, saveGuardConfig, type GuardConfig } from '../../daemon/guard/store'
+import { defaultGuardConfig, loadGuardConfig, saveGuardConfig, type GuardConfig } from '../../lib/guard-config'
 import { makeKeptLocal } from '../../adapters/store/kept-local'
 import { makeOwnComputers } from '../../adapters/store/own-computers'
 

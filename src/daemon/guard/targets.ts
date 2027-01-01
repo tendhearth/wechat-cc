@@ -22,7 +22,7 @@ import { classifyCall, type CallTarget } from '../../lib/call-classifier'
 import { codexCallTarget, type ResolveCodexTargetOptions } from '../../lib/codex-target'
 import { findOnPath } from '../../lib/util'
 import { cursorSdkFallback, executorBinary, executorMissingConfig } from '../../lib/executor-detect'
-import { loadGuardConfig } from './store'
+import { loadGuardConfig } from '../../lib/guard-config'
 
 export interface ProviderInUse {
   id: string
