@@ -49,6 +49,17 @@ it('follows updates near the bottom, but protects a reader interacting there',()
  link.blur();h.scroll.scrollTop=900;syncConversationLatest(h.scroll as any,h.latest as any)
  expect(h.latest.hidden).toBe(true)
 })
+it('does not count the height the "new reply" button itself takes as distance from the latest',()=>{
+ const h=fixture(),link=h.scroll.querySelector('a')!
+ link.focus();h.paint([h.first,h.reply,{id:3,role:'cc',text:'收到回复'}]);link.blur()
+ expect(h.latest.hidden).toBe(false)
+ Object.defineProperty(h.latest,'offsetHeight',{value:37})
+ h.scroll.scrollTop=800;syncConversationLatest(h.scroll as any,h.latest as any)
+ expect(h.latest.hidden).toBe(false)
+ // 离底 49,其中 37 是按钮自己占的
+ h.scroll.scrollTop=851;syncConversationLatest(h.scroll as any,h.latest as any)
+ expect(h.latest.hidden).toBe(true)
+})
 it('does not yank a reader who scrolls between DOM update and the following animation frame',()=>{
  const h=fixture();h.scroll.scrollTop=700
  let frame:Function|undefined;vi.stubGlobal('requestAnimationFrame',(f:Function)=>{frame=f})
