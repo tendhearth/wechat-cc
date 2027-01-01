@@ -5,8 +5,8 @@
  */
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { readJsonFile } from '../../lib/read-json-file'
-import { writeFileAtomic } from '../../lib/json-file'
+import { readJsonFile } from './read-json-file'
+import { writeFileAtomic } from './json-file'
 
 export interface GuardConfig {
   enabled: boolean
@@ -72,6 +72,16 @@ export function loadGuardConfig(stateDir: string): GuardConfig {
   } catch {
     return defaultGuardConfig()
   }
+}
+
+/**
+ * 网络守护护的是这台电脑,设置却跟着状态目录走:换一个新目录接成手,缺省是关的,没人会发现。
+ * 新目录里还没有设置、老目录里有 ⇒ 原样带过来。带了回 true。
+ */
+export function carryGuardConfig(stateDir: string, fromDir: string): boolean {
+  if (existsSync(configPath(stateDir)) || !existsSync(configPath(fromDir))) return false
+  saveGuardConfig(stateDir, loadGuardConfig(fromDir))
+  return true
 }
 
 export function saveGuardConfig(stateDir: string, cfg: GuardConfig): void {

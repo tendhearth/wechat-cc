@@ -14,6 +14,7 @@ import { acceptRelayHandInvite, addHand, collectFlagValues, listPairings, mintRe
 import { decodeYiHandUri } from '../../lib/yi-hand-uri'
 import { loadAgentConfig } from '../../lib/agent-config'
 import { openWechatDb } from '../../lib/db'
+import { defaultGuardConfig, loadGuardConfig, saveGuardConfig, type GuardConfig } from '../../lib/guard-config'
 import { makeKeptLocal } from '../../adapters/store/kept-local'
 import { makeOwnComputers } from '../../adapters/store/own-computers'
 
@@ -231,7 +232,7 @@ describe('hand CLI end-to-end (relay-invite → relay-join → list → revoke)'
     expect(loadAgentConfig(STATE_DIR).yi_hands).toEqual([{ handId: 'home', name: '家里', authToken: decodeYiHandUri(inv.uri).token }])
 
     await runCommand(handCmd, { rawArgs: ['relay-join', inv.uri, '--capabilities', 'exec, gpu,exec', '--seat', 'a:claude', '--seat', 'b:codex:home-ip', '--json'] })
-    expect(lastJson()).toEqual({ ok: true, handId: 'home', hubId: inv.hubId, relayUrl: 'wss://relay.example' })
+    expect(lastJson()).toEqual({ ok: true, handId: 'home', hubId: inv.hubId, relayUrl: 'wss://relay.example', guard: { enabled: false, carried: false } })
     expect(loadAgentConfig(STATE_DIR).yi_brain).toMatchObject({
       relay: { relayUrl: 'wss://relay.example', hubDaemonId: inv.hubId },
       capabilities: ['exec', 'gpu'],
@@ -277,6 +278,34 @@ describe('hand CLI end-to-end (relay-invite → relay-join → list → revoke)'
   })
 })
 
+// 2026-12-31:有台 Mac 换了新目录接成手,守护悄悄变回「关」,半个月没人发现。
+describe('hand CLI: 网络守护跟着这台电脑走', () => {
+  const old = (cfg: Partial<GuardConfig>) => { const d = tmp('old-state-'); saveGuardConfig(d, { ...defaultGuardConfig(), ...cfg }); return d }
+  const join = async (from: string, ...flags: string[]) => {
+    const inv = mintRelayHandInvite(tmp(), { id: 'home' })
+    await runCommand(createHandRelayJoinCmd(quietDeps, from), { rawArgs: [inv.uri, ...flags] })
+  }
+
+  it('新目录没有设置:把原来目录的整份带过来,并说一声', async () => {
+    await join(old({ enabled: true, signal_source: 'probe', trust: ['example.com'] }))
+    expect(loadGuardConfig(STATE_DIR)).toEqual({ ...defaultGuardConfig(), enabled: true, signal_source: 'probe', trust: ['example.com'] })
+    expect(logs.join('\n')).toContain('网络守护开着(沿用这台原来的设置)')
+  })
+
+  it('新目录已经有自己的设置:不覆盖', async () => {
+    saveGuardConfig(STATE_DIR, { ...defaultGuardConfig(), enabled: false })
+    await join(old({ enabled: true }), '--json')
+    expect(lastJson()).toMatchObject({ ok: true, guard: { enabled: false, carried: false } })
+  })
+
+  it('哪边都没有:照旧是关的,但说清楚怎么开', async () => {
+    await join(tmp('old-state-'))
+    expect(loadGuardConfig(STATE_DIR).enabled).toBe(false)
+    expect(logs.join('\n')).toContain('网络守护没开')
+    expect(logs.join('\n')).toContain('wechat-cc guard enable')
+  })
+})
+
 describe('hand CLI: quiet mode (relay-join --quiet, quiet-macos)', () => {
   it('relay-join --quiet saves yi_brain.quiet and turns the crash dialog off (fake runner)', async () => {
     const inv = mintRelayHandInvite(tmp(), { id: 'home' })
@@ -292,7 +321,7 @@ describe('hand CLI: quiet mode (relay-join --quiet, quiet-macos)', () => {
   it('relay-join without --quiet touches neither the quiet flag nor defaults', async () => {
     const inv = mintRelayHandInvite(tmp(), { id: 'home' })
     await runCommand(relayJoinCmd, { rawArgs: [inv.uri, '--json'] })
-    expect(lastJson()).toEqual({ ok: true, handId: 'home', hubId: inv.hubId, relayUrl: inv.relayUrl })
+    expect(lastJson()).toEqual({ ok: true, handId: 'home', hubId: inv.hubId, relayUrl: inv.relayUrl, guard: { enabled: false, carried: false } })
     expect('quiet' in loadAgentConfig(STATE_DIR).yi_brain!).toBe(false)
     expect(quietFake.calls).toEqual([])
   })

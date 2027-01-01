@@ -23,7 +23,7 @@ const guardStatusCmd = defineCommand({
     // scheduler). Useful for both the dashboard status row and
     // operator debugging — `wechat-cc guard status --json` from
     // any terminal returns the current external IP + reachability.
-    const { loadGuardConfig } = await import('../../daemon/guard/store')
+    const { loadGuardConfig } = await import('../../lib/guard-config')
     const { fetchPublicIp, probeReachable, findBx, readBxStatus, classifyConfiguredForCli } = await import('../../daemon/guard/probe')
     const cfg = loadGuardConfig(STATE_DIR)
     const ipRes = await fetchPublicIp({ url: cfg.ipify_url })
@@ -93,7 +93,7 @@ const guardStatusCmd = defineCommand({
 })
 
 async function setGuardEnabled(enabled: boolean, json: boolean): Promise<void> {
-  const { loadGuardConfig, saveGuardConfig } = await import('../../daemon/guard/store')
+  const { loadGuardConfig, saveGuardConfig } = await import('../../lib/guard-config')
   const cfg = loadGuardConfig(STATE_DIR)
   cfg.enabled = enabled
   saveGuardConfig(STATE_DIR, cfg)

@@ -16,7 +16,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { makeGuardRuntime } from './runtime'
 import { initialState, type GuardState } from './scheduler'
 import type { GuardLifecycle } from './lifecycle'
-import { defaultGuardConfig, type GuardConfig } from './store'
+import { defaultGuardConfig, type GuardConfig } from '../../lib/guard-config'
 import { decideCall, type CallTarget } from '../../lib/network-gate'
 import type { BxVerdict } from './bx'
 

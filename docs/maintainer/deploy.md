@@ -293,7 +293,9 @@ wechat-cc hook status             # 分来源看装没装,再看 Codex 的信任
    WECHAT_STATE_DIR="$hand" wechat-cc hand relay-join "<链接>"
    ```
 
-   `relay-join` 成功后再用同一个目录安装服务。这次安装前,新目录里只有 `agent-config.json`。想先看计划,在下面的安装命令前加 `WECHAT_CC_DRY_RUN=1`,就能看到要写的 plist 和要跑的 `launchctl` 命令,什么都不改。
+   网络守护的设置跟着状态目录走。`relay-join` 会把这台原来目录(`~/.claude/channels/wechat`)里的设置带到新目录,并说现在是开还是关;新目录已经有设置就不动。是关的而这台要走 VPN 才能用 Claude,就在同一个目录跑 `wechat-cc guard enable`。
+
+   `relay-join` 成功后再用同一个目录安装服务。安装前,新目录里只有 `agent-config.json`,原来设过网络守护的话还有 `guard.json`。想先看计划,在下面的安装命令前加 `WECHAT_CC_DRY_RUN=1`,就能看到要写的 plist 和要跑的 `launchctl` 命令,什么都不改。
 
    ```bash
    WECHAT_STATE_DIR="$hand" wechat-cc service install --state-dir "$hand" --hand-only --unattended false --no-permissions --json

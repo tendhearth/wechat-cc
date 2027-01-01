@@ -1,6 +1,6 @@
 // 从 cli.ts 逐字搬出(2026-09-27 cli 拆分,spec 2026-09-27-cli-split-design);行为、参数、文案不变。
 import { defineCommand } from 'citty'
-import { STATE_DIR } from '../../lib/config'
+import { DEFAULT_STATE_DIR, STATE_DIR } from '../../lib/config'
 import { restartDaemonAndWait } from '../daemon-restart'
 import type { MacosQuietDeps } from '../../lib/macos-quiet'
 const handAddCmd = defineCommand({
@@ -189,8 +189,8 @@ const handRelayInviteCmd = defineCommand({
   },
 })
 
-/** `quietDeps` 是测试接缝(假的 `defaults` 执行器 / 平台);生产不传 ⇒ 真的 `defaults`、真的 process.platform。 */
-export function createHandRelayJoinCmd(quietDeps?: MacosQuietDeps) {
+/** 两个参数都是测试接缝:`quietDeps` 是假的 `defaults` 执行器 / 平台,`guardFrom` 是这台原来的状态目录;生产不传。 */
+export function createHandRelayJoinCmd(quietDeps?: MacosQuietDeps, guardFrom: string = DEFAULT_STATE_DIR) {
   return defineCommand({
     meta: { name: 'relay-join', description: '零 VPN:用 wcc-hand:// 邀请链接把这台接到大脑(经中继出站连接;在 HAND 跑)' },
     args: {
@@ -217,7 +217,10 @@ export function createHandRelayJoinCmd(quietDeps?: MacosQuietDeps) {
         // --quiet:配置里的 yi_brain.quiet 已经写好;macOS 上再把崩溃对话框关掉(别的平台 apply 本身就是 no-op)。
         // 失败不让配对失败 —— 配对已经成了,只是少一层保护,说清楚怎么补。
         const quietMacos = args.quiet ? (await import('../../lib/macos-quiet.ts')).applyMacosQuietDefaults(quietDeps) : undefined
-        if (args.json) { console.log(JSON.stringify({ ok: true, ...r, ...(quietMacos ? { quiet: true, quietMacos } : {}) })); return }
+        const { carryGuardConfig, loadGuardConfig } = await import('../../lib/guard-config')
+        const guardCarried = carryGuardConfig(STATE_DIR, guardFrom)
+        const guardOn = loadGuardConfig(STATE_DIR).enabled
+        if (args.json) { console.log(JSON.stringify({ ok: true, ...r, guard: { enabled: guardOn, carried: guardCarried }, ...(quietMacos ? { quiet: true, quietMacos } : {}) })); return }
         console.log(`✅ 这台已作为手「${r.handId}」接到大脑 ${r.hubId}(中继 ${r.relayUrl}${r.directUrl ? `,先试直连 ${r.directUrl}` : ''})`)
         if (quietMacos) {
           console.log('· 静音后台手已开(yi_brain.quiet: true):daemon 后台 QoS,委派子进程不弹凭据窗口')
@@ -225,6 +228,9 @@ export function createHandRelayJoinCmd(quietDeps?: MacosQuietDeps) {
           else if (quietMacos.ok) console.log('· 已关掉 macOS 崩溃对话框(CrashReporter DialogType=none)')
           else console.log(`· ⚠ 没能关掉 macOS 崩溃对话框:${quietMacos.error ?? '未知错误'} —— 稍后再跑 wechat-cc hand quiet-macos --apply`)
         }
+        console.log(guardOn
+          ? `· 网络守护开着${guardCarried ? '(沿用这台原来的设置)' : ''}`
+          : '· 网络守护没开。这台要走 VPN 才能用 Claude 等服务的话,在同一个目录跑 wechat-cc guard enable')
         console.log('重启 daemon 生效:wechat-cc service stop && wechat-cc service start')
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
