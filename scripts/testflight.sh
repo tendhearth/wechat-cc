@@ -21,13 +21,17 @@ build() {
   ssh "$HOST" "cat > $R/build.sh; nohup nice -n 15 bash $R/build.sh $R > $R/build.out 2>&1 < /dev/null &" <<'REMOTE'
 set -euo pipefail
 R=$1; T=$HOME/ci/cc-ui-lab/app-tools; L=$T/ruby/lib/ruby; A=$(ls -d "$L"/3.3.0/arm64-darwin*)
+LAB=$HOME/ci/cc-ui-lab
 export HOME=$R/home CFFIXED_USER_HOME=$R/home TMPDIR=$R/tmp/; mkdir -p "$HOME" "$TMPDIR" "$R/logs"
 export RUBYLIB=$L/3.3.0:$A:$L/site_ruby/3.3.0 GEM_HOME=$T/gems GEM_PATH=$T/gems DYLD_LIBRARY_PATH=$T/libyaml/lib
 export PATH=$T/ruby/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 COCOAPODS_DISABLE_STATS=true EXPO_NO_TELEMETRY=1
-export CP_HOME_DIR=$R/cache/cocoapods BUN_INSTALL_CACHE_DIR=$R/cache/bun NODE_BINARY=/opt/homebrew/bin/node TENDHEARTH_APNS_ENV=production TENDHEARTH_ACCOUNT_ENABLED=1
+export CP_HOME_DIR=$R/cache/cocoapods BUN_INSTALL_CACHE_DIR=$LAB/own-app/bun-cache NODE_BINARY=/opt/homebrew/bin/node TENDHEARTH_APNS_ENV=production TENDHEARTH_ACCOUNT_ENABLED=1
 step() { echo "$(date +%T) $1" >> "$R/status"; }
 trap 'step "FAILED: $(tail -1 "$R/status")"' ERR
-cd "$R/project"; step "bun install"; bun install --frozen-lockfile > "$R/logs/bun.log" 2>&1
+# 包缓存和 own-app.sh 共用。下载的包传坏时 bun 报完错不退出,会一直挂着(build 13 挂了 28 分钟):限时,再来
+cd "$R/project"; step "bun install"; ok=
+for try in 1 2 3; do timeout -k 10 600 bun install --frozen-lockfile >> "$R/logs/bun.log" 2>&1 && { ok=1; break; }; step "bun install 没成,第 $try 次"; done
+[ -n "$ok" ]
 cd apps/app; step prebuild; node node_modules/expo/bin/cli prebuild --platform ios --clean --no-install > "$R/logs/prebuild.log" 2>&1
 step "pod install"; (cd ios && ruby "$T/gems/bin/pod" install > "$R/logs/pod.log" 2>&1)
 step archive; xcodebuild archive -workspace ios/Tendhearth.xcworkspace -scheme Tendhearth -configuration Release -destination generic/platform=iOS \
