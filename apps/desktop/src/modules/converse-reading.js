@@ -12,7 +12,11 @@ const states = new WeakMap()
 
 /** @param {HTMLElement} scroll */
 export function conversationAtLatest(scroll) {
-  return scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 48
+  // 「有新回复」排在阅读区下面,一出现就把阅读区挤矮一截。它占的高度不算离底的距离:
+  // 否则人明明停在最新处,它自己把距离撑过线,收不收得掉全看时机。
+  const latest = states.get(scroll)?.latest
+  const taken = latest && !latest.hidden ? latest.offsetHeight : 0
+  return scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop - taken <= 48
 }
 
 /** @param {HTMLElement} scroll */
