@@ -1079,7 +1079,7 @@ const en = {
   'terminal.review': 'Review',
   'terminal.stale': 'Already handled elsewhere, or expired.',
   'terminal.computerOffline': 'That computer isn’t connected right now, so this wasn’t sent.',
-  'terminal.remote': 'This session is on another computer; reply to it from WeChat for now.',
+  'terminal.remote': 'This session is on another computer, so this wasn’t sent. Please continue it there.',
   'terminal.failed': 'This didn’t reach your computer. Please try again in a moment.',
   'terminal.uncertain': 'Not sure it arrived. Check again in a moment.',
   'terminal.gone': 'This session is no longer on your computer’s list.',

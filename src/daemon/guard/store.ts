@@ -74,6 +74,16 @@ export function loadGuardConfig(stateDir: string): GuardConfig {
   }
 }
 
+/**
+ * 网络守护护的是这台电脑,设置却跟着状态目录走:换一个新目录接成手,缺省是关的,没人会发现。
+ * 新目录里还没有设置、老目录里有 ⇒ 原样带过来。带了回 true。
+ */
+export function carryGuardConfig(stateDir: string, fromDir: string): boolean {
+  if (existsSync(configPath(stateDir)) || !existsSync(configPath(fromDir))) return false
+  saveGuardConfig(stateDir, loadGuardConfig(fromDir))
+  return true
+}
+
 export function saveGuardConfig(stateDir: string, cfg: GuardConfig): void {
   const p = configPath(stateDir)
   mkdirSync(dirname(p), { recursive: true })

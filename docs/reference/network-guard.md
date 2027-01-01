@@ -115,7 +115,7 @@ codex 只按自己的配置连:`model_provider`(缺省 `openai`)→ 自定义 id
 
 ## guard.json
 
-`~/.claude/channels/wechat/guard.json`。所有新字段可省;只有老三项的文件照常读(新字段取缺省);CLI `guard enable/disable` 写回时保留全部字段。
+`~/.claude/channels/wechat/guard.json`(手用它自己的状态目录;`hand relay-join` 会把这台原来的设置带过去)。所有新字段可省;只有老三项的文件照常读(新字段取缺省);CLI `guard enable/disable` 写回时保留全部字段。
 
 ```jsonc
 {

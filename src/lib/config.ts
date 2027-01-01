@@ -38,10 +38,10 @@ export const UNDER_TEST_RUNNER = process.env.VITEST != null || process.env.NODE_
  * dir with a spawned daemon), and production resolution is unchanged.
  * Contract pinned by config.test.ts.
  */
-export const STATE_DIR = process.env.WECHAT_STATE_DIR
-  ?? (UNDER_TEST_RUNNER
-    ? join(tmpdir(), `wechat-cc-test-state-${process.pid}`)
-    : join(homedir(), '.claude', 'channels', 'wechat'))
+export const DEFAULT_STATE_DIR = UNDER_TEST_RUNNER
+  ? join(tmpdir(), `wechat-cc-test-state-${process.pid}`)
+  : join(homedir(), '.claude', 'channels', 'wechat')
+export const STATE_DIR = process.env.WECHAT_STATE_DIR ?? DEFAULT_STATE_DIR
 
 /** ilink API base URL (shared by server + setup). */
 export const ILINK_BASE_URL = 'https://ilinkai.weixin.qq.com'
