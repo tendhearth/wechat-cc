@@ -651,7 +651,7 @@
   grid-area:2 / 1 / 3 / -1;
 }
 .wb-permissions~.wb-followup:not(#roster-dock *)>textarea:not(:focus) {
-  height:calc(1.6em + 6px);
+  height:calc(1.6em + 2 * var(--th-space-xs)); /* 一行字加上下内边距 */
   min-height:0;
   resize:none;
 }

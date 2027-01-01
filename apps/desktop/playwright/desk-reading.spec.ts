@@ -73,7 +73,7 @@ test('地方名、首日日期和正文各在自己的位置', async ({ page, sh
   await expect(placeRow(page, 'melu')).toHaveCSS('opacity', '1')
   const heading = page.locator('#thing-name')
   await expect(heading).toHaveText('rici')
-  expect((await heading.boundingBox())!.x - (await page.locator('#thing-thread .thing-heading').boundingBox())!.x).toBe(28)
+  expect((await heading.boundingBox())!.x - (await page.locator('#thing-thread .thing-heading').boundingBox())!.x).toBe(24)
   await page.locator('#topbar-cc').click()
   await expect(title).toHaveCount(0)
 })

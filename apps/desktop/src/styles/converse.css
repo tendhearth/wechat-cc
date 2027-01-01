@@ -65,7 +65,7 @@
 .converse-compose:focus-within { border-color: var(--th-text-field-focus-border); }
 .converse-compose [hidden] { display: none !important; }
 .converse-draft { display:flex; align-items:flex-start; gap:var(--th-space-s); min-width:0; flex:1 1 220px; }
-.converse-textarea { flex:1; min-width: 0; min-height: 40px; max-height:180px; max-height:calc(8lh + 16px); padding: var(--th-space-s) 0; border: 0; border-radius: 0; background: transparent; color: var(--th-ink); font: inherit; font-size: var(--th-size-body); line-height: var(--th-lh-body); resize:none; box-sizing: border-box; }
+.converse-textarea { flex:1; min-width: 0; min-height: 40px; max-height:180px; max-height:calc(8lh + 2 * var(--th-space-s)); padding: var(--th-space-s) 0; border: 0; border-radius: 0; background: transparent; color: var(--th-ink); font: inherit; font-size: var(--th-size-body); line-height: var(--th-lh-body); resize:none; box-sizing: border-box; }
 .converse-textarea::placeholder { color: var(--th-ink-soft); }
 .converse-textarea:focus, .converse-textarea:focus-visible { border: 0; outline: none; }
 .converse-textarea:disabled { opacity: var(--th-text-field-disabled-opacity); }

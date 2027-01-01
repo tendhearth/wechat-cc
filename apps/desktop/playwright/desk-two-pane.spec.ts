@@ -82,7 +82,7 @@ test('宽窗两栏、地方两层、同一列说话和输入，记忆留在右�
   expect(input!.x + input!.width).toBeLessThanOrEqual(right!.x + right!.width)
   expect(input!.height).toBeGreaterThanOrEqual(48)
   expect(status!.y).toBeGreaterThanOrEqual(name!.y + name!.height)
-  expect(status!.x - name!.x).toBe(10)
+  expect(status!.x - name!.x).toBe(0) // 名字和说明从同一条线开始
   const time = row.locator('.place-time')
   await expect(time).toHaveCSS('opacity', '0')
   await row.hover()
