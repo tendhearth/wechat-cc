@@ -58,12 +58,19 @@ describe('从目录取一个插件', () => {
     await put('1.0.0', publish('1.0.0')); setPluginEnabled(state, 'bad', true)
     mkdirSync(join(state, 'plugin-previous', 'bad'), { recursive: true }); mkdirSync(join(state, 'plugin-previous', 'weather')); writeFileSync(join(state, 'plugin-previous', 'weather', 'old'), '')
     chmodSync(join(state, 'plugin-previous', 'bad'), 0o555)   // 改不动的目录挪不走
-    try { recoverPlugins(state, () => {}) } finally { chmodSync(join(state, 'plugin-previous', 'bad'), 0o755) }
+    try { expect(recoverPlugins(state, () => {})).toEqual(['bad']) } finally { chmodSync(join(state, 'plugin-previous', 'bad'), 0o755) }
     expect(readdirSync(dir())).toEqual(['old']); expect(readEnabledMap(state)).toMatchObject({ bad: false })
+    // 整个目录都读不了:也不拦开机
+    chmodSync(join(state, 'plugin-previous'), 0o000); try { expect(recoverPlugins(state, () => {})).toEqual([]) } finally { chmodSync(join(state, 'plugin-previous'), 0o755) }
   })
   it('准备跑完却还是没好、后来东西又丢了 ⇒ 再点启用会再准备一遍', async () => {
     await put('1.0.0', publish('1.0.0')); await runPluginSetup(load()[0]!, state); expect(needsSetup(load()[0]!)).toBe(false)
     removeTempDir(join(state, 'plugin-data')); expect(needsSetup(load()[0]!)).toBe(true)
+  })
+  it('每一步都在隔离目录里跑:不读 daemon 所在仓库的 git 设置', async () => {
+    const calls: string[][] = []
+    await installPlugin(entry('1.0.0', publish('1.0.0')), state, { git: a => { calls.push(a); return local(a) } })
+    expect(calls.slice(1).every(a => a[0] === '-C' && a[1]!.startsWith(join(state, 'plugin-incoming-')))).toBe(true); expect(calls.some(a => a.includes('ls-remote'))).toBe(true)
   })
   it('新装的没准备好:留着、关着', async () => {
     expect(await put('1.0.0', publish('1.0.0'), async () => 'plugin_setup')).toEqual({ ok: false, error: 'plugin_setup' }); expect(load()).toMatchObject([{ enabled: false }])

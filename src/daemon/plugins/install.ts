@@ -48,14 +48,17 @@ function discard(stateDir: string, dir: string): void {
   renameSync(dir, join(at, 'x')); rmSync(at, { recursive: true, force: true })
 }
 
-/** 开机时、接插件之前:上次更新到一半断了的换回旧的,没取完的清掉。换不回来的那个先关着,不接一份没准备好的。 */
-export function recoverPlugins(stateDir: string, log: (line: string) => void): void {
-  const each = (root: string, run: (name: string) => void) => { if (existsSync(root)) for (const f of readdirSync(root)) try { run(f) } catch (e) { log(`recover "${f}": ${e instanceof Error ? e.message : String(e)}`) } }
-  each(stateDir, f => { if (f.startsWith(INCOMING)) rmSync(join(stateDir, f), { recursive: true, force: true }) })
-  each(previousDir(stateDir), name => {
+/** 开机时、接插件之前:上次更新到一半断了的换回旧的,没取完的清掉。回换不回来的那些名字:这次开机别接,那一份没准备好。
+ *  这里怎么坏都不拦开机。 */
+export function recoverPlugins(stateDir: string, log: (line: string) => void): string[] {
+  const attempt = (what: string, run: () => void): boolean => { try { run(); return true } catch (e) { log(`recover ${what}: ${e instanceof Error ? e.message : String(e)}`); return false } }
+  const list = (root: string) => { let names: string[] = []; if (existsSync(root)) attempt(root, () => { names = readdirSync(root) }); return names }
+  for (const f of list(stateDir)) if (f.startsWith(INCOMING)) attempt(f, () => rmSync(join(stateDir, f), { recursive: true, force: true }))
+  return list(previousDir(stateDir)).filter(name => {
     const dir = join(userPluginsDir(stateDir), name)
-    try { discard(stateDir, dir); renameSync(join(previousDir(stateDir), name), dir) } catch (e) { setPluginEnabled(stateDir, name, false); throw e }
-    log(`plugin "${name}": last update was interrupted — put the previous version back`)
+    if (attempt(name, () => { discard(stateDir, dir); renameSync(join(previousDir(stateDir), name), dir) })) { log(`plugin "${name}": last update was interrupted — put the previous version back`); return false }
+    attempt(name, () => setPluginEnabled(stateDir, name, false))
+    return true
   })
 }
 
@@ -72,7 +75,7 @@ export async function installPlugin(entry: CatalogEntry, stateDir: string, o: { 
     await git(['init', '-q', '--template=', at], o.signal)
     await git(['-C', at, 'fetch', '-q', '--depth', '1', '--no-tags', '--no-recurse-submodules', '--', url, commit], o.signal)
     // 写着这个仓库,提交也得是它自己发过的版本:GitHub 上从别人的分叉里也取得到同一个地址的提交
-    const tags = await git(['ls-remote', '--tags', '--', url], o.signal)
+    const tags = await git(['-C', at, 'ls-remote', '--tags', '--', url], o.signal)   // 也在隔离目录里:别读到 daemon 所在仓库的 git 设置
     if (!tags.split('\n').some(l => l.startsWith(`${commit}\t`))) return { ok: false, error: 'plugin_mismatch' }
     const m = parseManifest(JSON.parse(await git(['-C', at, 'show', `${commit}:${MANIFEST_FILE}`], o.signal)))
     if (!m.ok || m.manifest.name !== entry.name || m.manifest.version !== entry.version || m.manifest.hidden || RETIRED_PLUGINS.has(entry.name)) return { ok: false, error: 'plugin_mismatch' }

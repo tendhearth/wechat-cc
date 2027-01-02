@@ -229,7 +229,7 @@ async function refreshMarket() {
   for (const p of plugins) {
     const li = document.createElement('li')
     li.className = 'a2a-agent-card'
-    const btn = `<button class="btn" data-action="${p.upgrade ? 'upgrade' : 'install'}" data-name="${escapeHtml(p.name)}" data-version="${escapeHtml(p.version)}" data-commit="${escapeHtml(p.commit)}">${p.upgrade ? `更新 → v${escapeHtml(p.version)}` : '安装'}</button>`
+    const btn = `<button class="btn" data-action="${p.upgrade ? 'upgrade' : 'install'}" data-name="${escapeHtml(p.name)}" data-version="${escapeHtml(p.version)}" data-commit="${escapeHtml(p.commit)}" data-own="${p.own === true}">${p.upgrade ? `更新 → v${escapeHtml(p.version)}` : '安装'}</button>`
     li.innerHTML = `
       <header class="a2a-card-head">
         <strong>${escapeHtml(String(p.title ?? p.name))}</strong>
@@ -256,7 +256,7 @@ async function onMarketAction(e) {
   target.textContent = `${verb}中…`
   try {
     await v1(invokeApi, V1.plugins.add, { body: { name, version: target.dataset.version, commit: target.dataset.commit } })
-    const failed = await jobEnd(name, `正在${verb} ${name}…`, p => p?.version === target.dataset.version)
+    const failed = await jobEnd(name, `正在${verb} ${name}…`, p => p?.version === target.dataset.version && (target.dataset.own !== 'true' || p.on))
     if (failed) showNote(`${name} ${verb}失败：${failed}`, 'error')
     else showNote(`${name} ${verb}好了。开着的插件等 CC 空下来自己重启就生效。`, 'success')
     await refresh()

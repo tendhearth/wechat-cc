@@ -12,7 +12,7 @@ import { disabledProviders, loadAgentConfig } from '../../lib/agent-config'
 import { DELEGATE_PEER_IDS } from '../../lib/provider-ids'
 import { capabilityProviderIds, delegatePeerFor } from '../../domain/capability-matrix'
 import { wechatStdioMcpSpec, delegateStdioMcpSpec, type McpStdioSpec } from './mcp-specs'
-import { loadPlugins, pluginMcpSpecs, pluginsStale } from '../plugins/registry'
+import { loadPlugins, pluginMcpSpecs, pluginsStale, type LoadedPlugin } from '../plugins/registry'
 import { recoverPlugins } from '../plugins/install'
 import { resolveBundledPlugins, type BundledPluginsResolution } from '../plugins/paths'
 import { buildPluginsHealth, pluginsHealthWarning, type PluginsHealth } from '../plugins/health'
@@ -110,14 +110,16 @@ export function wirePlugins(
   ctx.log('BOOT', bundled
     ? `plugin: bundled plugins dir ${bundled.dir} (via ${bundled.via})`
     : 'plugin: no bundled plugins dir found (env / `wechat-cc plugin source` pointer / app resources / repo all empty)')
-  recoverPlugins(ctx.stateDir, m => ctx.log('BOOT', m))
-  const loadedPlugins = loadPlugins({
+  const broken = new Set(recoverPlugins(ctx.stateDir, m => ctx.log('BOOT', m)))
+  // 没换回来的那几个:这次开机当作关着(连记都记不下来时也一样)
+  const sound = (l: LoadedPlugin[]) => l.map(p => broken.has(p.name) ? { ...p, enabled: false } : p)
+  const loadedPlugins = sound(loadPlugins({
     stateDir: ctx.stateDir,
     bundledDir: bundled?.dir ?? null,
     hostVersion: selfPkg.version,
     log: (m) => ctx.log('BOOT', `plugin: ${m}`),
-  })
-  const pluginsChanged = () => { try { return pluginsStale(loadedPlugins, loadPlugins({ stateDir: ctx.stateDir, bundledDir: resolve(ctx.stateDir)?.dir ?? null, hostVersion: selfPkg.version })) } catch { return false } }
+  }))
+  const pluginsChanged = () => { try { return pluginsStale(loadedPlugins, sound(loadPlugins({ stateDir: ctx.stateDir, bundledDir: resolve(ctx.stateDir)?.dir ?? null, hostVersion: selfPkg.version }))) } catch { return false } }
   const pluginsHealth = buildPluginsHealth({ stateDir: ctx.stateDir, resolution: bundled, loaded: loadedPlugins })
   const pluginsWarning = pluginsHealthWarning(pluginsHealth)
   if (pluginsWarning) ctx.log('BOOT', `plugin: ${pluginsWarning}`)

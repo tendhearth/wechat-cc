@@ -35,6 +35,7 @@ const pluginEnableCmd = defineCommand({
   meta: { name: 'enable', description: 'Enable a plugin (agent gets its tools after a daemon restart)' },
   args: { name: { type: 'positional', required: true, description: 'Plugin name', valueHint: 'name' } },
   async run({ args }) {
+    if (await switchLive(args.name, true)) return
     const { setPluginEnabled, loadPlugins, bundledPluginsDir, needsSetup } = await import('../../daemon/plugins')
     const p = loadPlugins({ stateDir: STATE_DIR, bundledDir: bundledPluginsDir(STATE_DIR), hostVersion: selfPkg.version }).find(x => x.name === args.name)
     if (p?.source === 'user' && needsSetup(p)) { console.error(`"${args.name}" isn't set up yet — run \`wechat-cc plugin setup ${args.name}\` first`); process.exit(1) }
@@ -47,6 +48,7 @@ const pluginDisableCmd = defineCommand({
   meta: { name: 'disable', description: 'Disable a plugin' },
   args: { name: { type: 'positional', required: true, description: 'Plugin name', valueHint: 'name' } },
   async run({ args }) {
+    if (await switchLive(args.name, false)) return
     const { setPluginEnabled } = await import('../../daemon/plugins')
     setPluginEnabled(STATE_DIR, args.name, false)
     console.log(`disabled "${args.name}" — a running CC drops it by itself once it is idle`)
@@ -56,14 +58,33 @@ const pluginDisableCmd = defineCommand({
 type Market = import('@wechat-cc/protocol').PluginMarketT
 /** 装和更新都在跑着的 CC 里做(一次一件、装坏了换回旧的都在那边):这里只发请求、看着它做完。 */
 async function market(path = '', body?: object): Promise<Market> {
+  const m = await ask(path, body)
+  if (!m) { console.error('CC is not running — start it first'); process.exit(1) }
+  return m
+}
+/** null = CC 没在跑。 */
+async function ask(path: string, body?: object): Promise<Market | null> {
   const { readApiInfo } = await import('../../lib/api-info')
   const api = readApiInfo(STATE_DIR)
-  if (!api) { console.error('CC is not running — start it first'); process.exit(1) }
+  if (!api) return null
   const res = await fetch(`${api.baseUrl}/v1/plugins/market${path}`, { headers: { authorization: `Bearer ${api.operatorToken}`, 'content-type': 'application/json' }, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) })
-    .catch(() => { console.error('CC is not answering — start it first'); process.exit(1) })
+    .catch(() => null)
+  if (!res) return null
   const r = await res.json() as Market & { error?: string }
   if (!res.ok) { console.error(`failed: ${r.error ?? res.status}`); process.exit(1) }
   return r
+}
+/** CC 跑着就让它来开关:它可能正在装 / 更新这一个,两边各写各的会互相盖掉。回 false ⇒ CC 没在跑,或是它不列的(后台用的),照旧直接写。 */
+async function switchLive(name: string, on: boolean): Promise<boolean> {
+  const m = await ask('')
+  if (!m?.installed.some(p => p.name === name)) return false
+  await market('/switch', { name, on })
+  for (;;) {
+    const now = await market()
+    if (now.job?.name === name && now.job.state === 'setting_up') { await new Promise(r => setTimeout(r, 1000)); continue }
+    if (now.installed.find(p => p.name === name)?.on === on) { console.log(`${on ? 'enabled' : 'disabled'} "${name}" — takes effect once CC is idle`); return true }
+    console.error(`✗ ${name}: ${now.job?.name === name ? now.job.error ?? 'failed' : 'failed'}`); process.exit(1)
+  }
 }
 async function addAndWait(p: { name: string; version: string; commit: string }): Promise<boolean> {
   await market('/add', { name: p.name, version: p.version, commit: p.commit })
