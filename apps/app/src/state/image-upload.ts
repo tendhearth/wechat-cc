@@ -9,6 +9,15 @@ export const IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'
 /** 选好、还没发出去的一张图。id 在选的那一刻定下(就是材料 id),重发 / 续传都用它。 */
 export type PickedImage = { id: string; name: string; mime: string; size: number; sha256: string; bytes: Uint8Array; uri: string }
 
+/** 按内容认格式,认不出 ⇒ null。iPhone 选图给的内容一律重编成 JPEG,却照原图说是 image/png(截图都是),电脑核对内容就整张拒收。 */
+export function imageMimeOf(b: Uint8Array): (typeof IMAGE_MIMES)[number] | null {
+  const at = (from: number, text: string) => [...text].every((c, i) => b[from + i] === c.charCodeAt(0))
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg'
+  if (b[0] === 0x89 && at(1, 'PNG')) return 'image/png'
+  if (at(0, 'GIF8')) return 'image/gif'
+  return at(0, 'RIFF') && at(8, 'WEBP') ? 'image/webp' : null
+}
+
 export type ImageCheck = 'ok' | 'too_large' | 'unsupported'
 export function checkImage(p: { mime: string; size: number }): ImageCheck {
   if (!(IMAGE_MIMES as readonly string[]).includes(p.mime)) return 'unsupported'

@@ -1,6 +1,6 @@
 import * as Crypto from 'expo-crypto'
 import * as ImagePicker from 'expo-image-picker'
-import { base64ToBytes, checkImage, type ImageCheck, type PickedImage } from '../state/image-upload'
+import { base64ToBytes, checkImage, imageMimeOf, type ImageCheck, type PickedImage } from '../state/image-upload'
 import { uuid } from './uuid'
 
 /**
@@ -28,11 +28,11 @@ export async function pickImages(max: number): Promise<{ images: PickedImage[]; 
 
 /** 读到手的一张图 ⇒ PickedImage(相册选图与分享进来的共用):过同一道 5MB / 格式检查,id 在这一刻定下,算好 sha256。 */
 export async function toPickedImage(p: { bytes: Uint8Array; mime: string; name?: string | null; uri: string }): Promise<PickedImage | Exclude<ImageCheck, 'ok'>> {
-  const { bytes, mime, uri } = p
+  const { bytes, uri } = p, mime = imageMimeOf(bytes) ?? p.mime
   const check = checkImage({ mime, size: bytes.length })
   if (check !== 'ok') return check
   const digest = await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, bytes as Uint8Array<ArrayBuffer>)
   const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
   const ext = mime === 'image/png' ? 'png' : mime === 'image/gif' ? 'gif' : mime === 'image/webp' ? 'webp' : 'jpg'
-  return { id: uuid(), name: p.name?.replace(/[\\/\u0000-\u001f]/g, '').slice(0, 120) || `photo.${ext}`, mime, size: bytes.length, sha256, bytes, uri }
+  return { id: uuid(), name: `${p.name?.replace(/[\\/\u0000-\u001f]/g, '').replace(/\.[a-z0-9]{1,5}$/i, '').slice(0, 110) || 'photo'}.${ext}`, mime, size: bytes.length, sha256, bytes, uri }
 }
