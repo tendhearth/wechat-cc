@@ -41,7 +41,7 @@
 
 同 PR 的新运行仍取消旧运行;`ci land` 按 workflow/作业名和运行时间或 run ID 取最新检查,无 startedAt 的 cancelled 也可用 run ID 比较。`ci triage` 取同 SHA 最新运行,同一轮里有更新成功同名 job 才忽略旧 cancelled;新失败不能被旧成功掩盖。
 
-`wechat-cc ci land <最上层 PR>` 单独一个 PR 一上来就用 `gh pr merge --auto` 交给 GitHub,检查过了它自己排进合并队列,跑命令的电脑睡了也照样合(2026-12-28:#1318 因为合上电脑白等 55 分钟);红了或 head 变了就收回。叠起来的一串先等最上层的 CI 绿。然后等到合进去;离开队列又没合 ⇒ 查队列那一轮,除了下面说的「没人接单」都停下来(退出码 1)。不要求 PR 先跟 dev 同步,等待期间 dev 被合了别的也不停 —— 组合起来对不对,队列那一轮会测。叠加分支照旧支持:下层合进去以后上层 rebase 到 dev、推上去,再用新 head 排进队列(`--auto` 会等它的新 CI)。`--direct` 不走队列、照老办法:要求跟 dev 同步、PR 上三平台绿,等待期间 dev 变了就停 —— 只在队列关掉时用。空 rollup 不算绿,默认至少 5 条非 skipped 检查;纯文档给 `--min-checks 1`。串内下层 squash 后上层仍按旧 head rebase,最终是否复用由 tree 回执决定,不同就完整跑。合并仍带 `--match-head-commit`,由指定整合者在自己的 detached worktree 串行执行。
+`wechat-cc ci land <最上层 PR>` 单独一个 PR 一上来就用 `gh pr merge --auto` 交给 GitHub,检查过了它自己排进合并队列,跑命令的电脑睡了也照样合(2026-12-28:#1318 因为合上电脑白等 55 分钟);红了或 head 变了就收回。叠起来的一串先等最上层的 CI 绿。然后等到合进去;离开队列又没合 ⇒ 查队列那一轮,除了下面说的「没人接单」都停下来(退出码 1)。不要求 PR 先跟 dev 同步,等待期间 dev 被合了别的也不停 —— 组合起来对不对,队列那一轮会测。叠加分支照旧支持:下层合进去以后上层 rebase 到 dev、推上去,再用新 head 排进队列(`--auto` 会等它的新 CI)。`--direct` 不走队列:要求跟 dev 同步,等待期间 dev 变了就停 —— 队列关掉时(现在)用。看哪几条按目标分:进 `dev` 要 `build · ubuntu-latest` 和 `ci · gate` 都绿(只改文档时构建整条跳过,`ci · gate` 绿就够);别的目标照旧要三平台 build 全绿(`platformsProven`,2027-01-02)。空 rollup 不算绿,默认至少 2 条非 skipped 检查;别用 `--min-checks 1`,它会连构建那道核对一起跳过。串内下层 squash 后上层仍按旧 head rebase,最终是否复用由 tree 回执决定,不同就完整跑。合并仍带 `--match-head-commit`,由指定整合者在自己的 detached worktree 串行执行。
 
 bun 版本在 workflow 里**钉死**(`bun-version: 1.3.14`),不用 `latest` —— 上游发新版能让 CI 在没有任何提交的情况下自己变红。升 bun 该是一件有人盯着的事。
 
@@ -51,14 +51,20 @@ GitHub 的机器不够时,作业排了约 15 分钟还没人接单就会被取�
 
 PR 自己那一轮只重跑失败作业(`gh run rerun <id> --failed`),合并队列那一轮就把这一层重新排队。一次 `ci land` 缺省总共最多重试 3 次,叠起来的各层也共用这 3 次。`--requeue-unclaimed N` 改上限,给 0 关闭。用完还没人接单会说清楚次数,退出码 1。
 
-## 合并队列的开关(2026-11-27)
+## `dev` 的保护规则(2027-01-02)
+
+规则集 `dev: no force-push, no delete`(仓库 Settings › Rules):只禁强推和删除 `dev`,不拦正常的快进直推。**没有任何人能绕过,管理员也不行** —— 各个 agent 推送用的都是管理员的凭据,留了豁免等于没拦。真要回退历史:优先 `git revert`;非改历史不可,由主人在网页上临时停用,改完马上开回来。
+
+## 合并队列的开关(2026-11-27,2027-01-02 起停用)
+
+下面是队列开着时的样子,留着给以后要重开的人看。`ci.yml` 已经不认 `MERGE_QUEUE` 了:进 dev 的 PR 一律只跑 Linux。
 
 两样东西一起开、一起关:
 
 - **规则集** `dev: merge queue + ci · gate`(仓库 Settings › Rules):合并队列(squash、ALLGREEN、一组最多 5 个、等 1 分钟凑组、检查最多等 90 分钟)+ 必过检查只有 `ci · gate`(来源 GitHub Actions)。仓库管理员可以绕过,发版的簿记合并要直推 dev。
 - **仓库变量** `MERGE_QUEUE=on`(Settings › Variables):有它,进 dev 的 PR 才只跑几条轻的;没有它,PR 跑全量。
 
-开的顺序:先建规则集,再设变量 —— 反过来,中间那段 PR 只有 Linux、却还能不经队列合进来。关的顺序反过来:先删变量(PR 回到三平台),再停规则集,之后用 `ci land --direct`。删变量不会让开着的 PR 重跑 —— 它们手里只有 Linux 那一轮,`--direct` 等不到三平台;每个要合的 PR 先关了再开一次(或推一次)重跑 CI。自改不用改:它合之前查 base 的有效规则,有队列走队列,没有就走老办法。`ci land`(队列模式)开始前会查 dev 的有效规则里有没有合并队列,没有就停下来让你用 `--direct`,不会走成普通的自动合并。
+队列关掉以后用 `ci land --direct`。自改不用改:它合之前查 base 的有效规则,有队列走队列,没有就走老办法。`ci land`(队列模式)开始前会查 dev 的有效规则里有没有合并队列,没有就停下来让你用 `--direct`,不会走成普通的自动合并。
 
 管理员直推 dev(簿记合并)绕过了队列:簿记合并的树和上一个 dev 一样,所以 dev 推送照样能用上一轮的 tree 回执;树不一样的直推就是一轮完整 CI,部署前照样要看它绿。
 

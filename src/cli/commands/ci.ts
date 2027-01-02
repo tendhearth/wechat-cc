@@ -68,7 +68,7 @@ const ciLandCmd = defineCommand({
     'dry-run': { type: 'boolean', description: '只认出这一串、打印计划,不动任何东西' },
     'skip-typecheck': { type: 'boolean', description: '每层 rebase 后不跑 tsc(缺省会跑)' },
     'parent-old': { type: 'string', description: '接着上一次、最下面那层叠在已合 PR 上且自动找不到时:它当初叠在下层的哪个提交上' },
-    direct: { type: 'boolean', description: '不走合并队列,照老办法直接 squash 合(要求跟 dev 同步、PR 上三平台绿;队列关掉时用)' },
+    direct: { type: 'boolean', description: '不走合并队列,直接 squash 合(要求跟 dev 同步、PR 上 Linux build 和 ci · gate 绿;队列关掉时用)' },
   },
   async run({ args }) {
     const { runCiLand, CI_LAND_EXIT } = await import('../ci-land.ts')

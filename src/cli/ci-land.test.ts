@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { classifyRunJobs, judgeRollup, judgeQueue, hasMergeQueueRule, resolveStack, runCiLand, isNetworkError, CI_LAND_EXIT, type PrInfo, type CiLandDeps } from './ci-land'
+import { classifyRunJobs, judgeRollup, judgeQueue, hasMergeQueueRule, platformsProven, resolveStack, runCiLand, isNetworkError, CI_LAND_EXIT, type PrInfo, type CiLandDeps } from './ci-land'
 import type { ExecResult } from './ci-triage-run'
 
 const pr = (number: number, base: string, head: string, sha: string, isDraft = true): PrInfo =>
@@ -251,7 +251,7 @@ function fakeDeps(script: {
   return { deps, calls }
 }
 
-const green = (sha: string) => ({ headRefOid: sha, statusCheckRollup: [ok('build · ubuntu-latest'), ok('build · macos-latest'), ok('build · windows-latest'), ok('d'), ok('e'), skip('f')] })
+const green = (sha: string) => ({ headRefOid: sha, statusCheckRollup: [ok('build · ubuntu-latest'), ok('build · macos-latest'), ok('build · windows-latest'), ok('ci · gate'), ok('e'), skip('f')] })
 
 describe('judgeQueue', () => {
   const q = { state: 'OPEN', headRefOid: 'h', isInMergeQueue: true, autoMerge: false }
@@ -534,11 +534,27 @@ describe('runCiLand —— 合并队列', () => {
     expect(res.mergeSha).toBe('d0+7')
     expect(res.viaQueue).toBe(true)
   })
-  it('不走队列(--direct)照旧要求三平台', async () => {
+  // 2027-01-02 停了 dev 的队列:进 dev 的 PR 只跑 Linux 那一档,再要三平台就永远等不到(自改合不进去)。
+  it('不走队列进 dev:Linux 构建和汇总都绿就合', async () => {
     const { deps, calls } = fakeDeps({ open: one, views: [linuxOnly('sx')] })
     const res = await runCiLand(deps, { top: 7, skipTypecheck: true })
-    expect(res.exitCode).toBe(CI_LAND_EXIT.red)
-    expect(calls.some(c => c.startsWith('gh pr merge'))).toBe(false)
+    expect(res.exitCode).toBe(CI_LAND_EXIT.landed)
+    expect(calls.some(c => c.startsWith('gh pr merge 7'))).toBe(true)
+  })
+  it('不走队列进 dev:缺汇总或缺 Linux 构建都不合,检查再多也不行', async () => {
+    for (const missing of ['ci · gate', 'build · ubuntu-latest']) {
+      const v = linuxOnly('sx')
+      v.statusCheckRollup = v.statusCheckRollup.filter(c => c.name !== missing)
+      const { deps, calls } = fakeDeps({ open: one, views: [v] })
+      const res = await runCiLand(deps, { top: 7, skipTypecheck: true })
+      expect(res.exitCode, missing).toBe(CI_LAND_EXIT.red)
+      expect(calls.some(c => c.startsWith('gh pr merge')), missing).toBe(false)
+    }
+  })
+  it('进 dev 只改文档:构建整条跳过(名字没展开)、汇总绿 ⇒ 合', async () => {
+    const docs = { headRefOid: 'sx', statusCheckRollup: [ok('changes · paths'), ok('ci · gate'), skip('build · ${{ matrix.os }}')] }
+    const { deps } = fakeDeps({ open: one, views: [docs] })
+    expect((await runCiLand(deps, { top: 7, skipTypecheck: true })).exitCode).toBe(CI_LAND_EXIT.landed)
   })
 })
 
@@ -559,14 +575,14 @@ describe('runCiLand', () => {
     expect(res.message).toContain('同步分支')
     expect(calls.some(c => c.startsWith('gh pr merge'))).toBe(false)
   })
-  it('旧两平台 CI 即使检查数够也不放行', async () => {
-    const old = green('sc')
-    old.statusCheckRollup = old.statusCheckRollup.filter(c => c.name !== 'build · windows-latest')
-    old.statusCheckRollup.push(ok('other'))
-    const { deps, calls } = fakeDeps({ open, views: [old] })
-    const res = await runCiLand(deps, { top: 3, skipTypecheck: true })
-    expect(res.exitCode).toBe(CI_LAND_EXIT.red)
-    expect(calls.some(c => c.startsWith('gh pr merge'))).toBe(false)
+  it('进 master 照旧三平台都要绿:少一个、或只有 Linux、或构建跳过,都不放行', () => {
+    const all = green('sc').statusCheckRollup
+    expect(platformsProven(all, 'master')).toBe(true)
+    expect(platformsProven(all.filter(c => c.name !== 'build · windows-latest'), 'master')).toBe(false)
+    expect(platformsProven(linuxOnly('sc').statusCheckRollup, 'master')).toBe(false)
+    expect(platformsProven([ok('ci · gate'), skip('build · ${{ matrix.os }}')], 'master')).toBe(false)
+    // 不认识的目标按严的来
+    expect(platformsProven(linuxOnly('sc').statusCheckRollup, 'release')).toBe(false)
   })
   it('等最上面那个绿 ⇒ 从下往上:第一层直接合,上层 rebase --onto 下层旧 head、带租约推、改 base、合', async () => {
     const { deps, calls } = fakeDeps({ open, views: [{ headRefOid: 'sc', statusCheckRollup: [] }, green('sc')] })
@@ -653,11 +669,11 @@ describe('runCiLand', () => {
     expect(calls.indexOf('bun x tsc --noEmit')).toBeGreaterThan(i)
   })
 
-  it('跑完但非 skipped 一直不够数 ⇒ 十分钟后红,提示 --min-checks', async () => {
+  it('跑完但非 skipped 一直不够数 ⇒ 十分钟后红,说清楚进 dev 缺哪两条', async () => {
     const { deps } = fakeDeps({ open, views: [{ headRefOid: 'sc', statusCheckRollup: [ok('changes'), skip('b')] }] })
     const res = await runCiLand(deps, { top: 3 })
     expect(res.exitCode).toBe(CI_LAND_EXIT.red)
-    expect(res.message).toMatch(/--min-checks 1/)
+    expect(res.message).toContain('Linux build 和 ci · gate')
   })
 
   it('gh 没回东西 ⇒ 等一会儿再问,不当 head 变了', async () => {

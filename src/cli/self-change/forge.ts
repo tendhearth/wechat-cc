@@ -60,7 +60,7 @@ export function ghForge(makeDeps: (cwd: string) => CiLandDeps): Forge {
       const rules = deps.exec('gh', ['api', `repos/{owner}/{repo}/rules/branches/${o.base}`], { cwd: o.cwd, timeoutMs: 60_000 })
       if (rules.code !== 0) return { exitCode: CI_LAND_EXIT.precondition, message: `查 ${o.base} 的规则失败:${rules.stderr.trim().slice(0, 200)}` }
       const queue = hasMergeQueueRule(rules.stdout)
-      // 不走队列时用缺省的检查数:只有那样 ci land 才要求 PR 上三平台全绿(minChecks 1 会把它跳过,#1119 复审)。
+      // 不走队列时用缺省的检查数:只有那样 ci land 才核对构建和汇总真的绿了(platformsProven;minChecks 1 会把它跳过,#1119 复审)。
       const r = await runCiLand(deps, { top: o.pr, target: o.base, timeoutMin: queue ? 90 : 60, queue, ...(queue ? { minChecks: 1 } : {}) })
       return { exitCode: r.exitCode, message: r.message, ...(r.mergeSha ? { mergeSha: r.mergeSha } : {}), ...(r.viaQueue ? { viaQueue: true } : {}) }
     },

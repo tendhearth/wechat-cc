@@ -6,11 +6,15 @@
  *
  * 安全铁律:
  *  - 永不碰主检出与当前 cwd 所在 worktree;
- *  - 永不碰任何 dirty(未提交 / 未跟踪)worktree;
+ *  - 永不碰任何 dirty(未提交 / 未跟踪)worktree,git 查不出来也当 dirty;
+ *  - 永不碰 24 小时内动过的:别的 agent 刚从 dev 建好、还没提交的,HEAD 就在 dev 上,看着和「已合入」一样;
  *  - 只清理 HEAD 是 origin/dev 祖先,或 HEAD 精确等于已 MERGED PR headRefOid 的 worktree。
  */
 import { spawnSync } from 'node:child_process'
-import { resolve } from 'node:path'
+import { statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+
+const RECENT_MS = 24 * 60 * 60_000
 
 export interface WorktreeEntry {
   path: string
@@ -46,14 +50,27 @@ export interface PruneInspectors {
   mainPath: string
   cwdPath: string
   isDirty: (path: string) => boolean
+  /** 离最近一次动它过了多久(worktreeIdleMs)。 */
+  idleMs: (path: string) => number
   isAncestorOfDev: (head: string) => boolean
   mergedPrByBranch: ReadonlyMap<string, { number: number; headRefOid: string }>
+}
+
+/** 看这个 worktree 自己的 git 目录:建立、切换、提交、暂存各动一个文件,取最近的。一个都读不到 ⇒ 0(当刚动过,不删)。 */
+export function worktreeIdleMs(gitDir: string | null, now = Date.now()): number {
+  if (!gitDir) return 0
+  const times = ['gitdir', 'HEAD', 'index', 'logs/HEAD'].flatMap(f => {
+    try { return [statSync(join(gitDir, f)).mtimeMs] } catch { return [] }
+  })
+  return times.length ? Math.max(0, now - Math.max(...times)) : 0
 }
 
 export function classifyWorktree(entry: WorktreeEntry, ins: PruneInspectors): PruneDecision {
   const p = resolve(entry.path)
   if (p === resolve(ins.mainPath)) return { entry, action: 'skip', reason: '主检出' }
   if (p === resolve(ins.cwdPath)) return { entry, action: 'skip', reason: '当前工作区' }
+  // 先看闲了多久再跑 git status:status 可能顺手重写 index。
+  if (ins.idleMs(p) < RECENT_MS) return { entry, action: 'skip', reason: '24 小时内动过' }
   if (ins.isDirty(p)) return { entry, action: 'skip', reason: '有未提交改动' }
   if (ins.isAncestorOfDev(entry.head)) return { entry, action: 'prune', reason: 'HEAD 已在 origin/dev 历史内' }
   if (entry.branch) {
@@ -95,7 +112,14 @@ if (import.meta.main) {
   const decisions = entries.map(entry => classifyWorktree(entry, {
     mainPath,
     cwdPath: cwd,
-    isDirty: (p) => run('git', ['-C', p, 'status', '--porcelain'], cwd).stdout.trim().length > 0,
+    isDirty: (p) => {
+      const r = run('git', ['-C', p, 'status', '--porcelain'], cwd)
+      return r.status !== 0 || r.stdout.trim().length > 0
+    },
+    idleMs: (p) => {
+      const r = run('git', ['-C', p, 'rev-parse', '--absolute-git-dir'], cwd)
+      return worktreeIdleMs(r.status === 0 ? r.stdout.trim() : null)
+    },
     isAncestorOfDev: (head) => run('git', ['merge-base', '--is-ancestor', head, 'origin/dev'], cwd).status === 0,
     mergedPrByBranch,
   }))

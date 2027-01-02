@@ -54,7 +54,7 @@ export interface CiLandOpts {
   target?: string
   /** 接着上一次、自动找不到下层的旧 head 时手给(这一层当初叠在下层的哪个提交上)。 */
   parentOld?: string
-  /** target 开着合并队列:进队列、等合,不要求跟 target 同步、不要求 PR 上三平台(见文件头)。 */
+  /** target 开着合并队列:进队列、等合,不要求跟 target 同步、不看 platformsProven(见文件头)。 */
   queue?: boolean
   /** PR 重跑失败作业和合并队列重排共用,整串缺省最多 3 次,0 关闭。 */
   requeueUnclaimed?: number
@@ -174,7 +174,7 @@ export function resolveStack(top: number, open: PrInfo[], target: string, merged
 
 const POLL_MS = 3 * 60_000
 const BLIP_MS = 60_000
-/** 进 dev 的 PR 只跑几条轻的(changes、ci · gate),重的在队列里;这里只防「CI 根本没跑」。不走队列时另外要三平台全绿。 */
+/** 进 dev 的 PR 只跑几条轻的(changes、ci · gate),重的在队列里;这里只防「CI 根本没跑」。不走队列时另外要过 platformsProven。 */
 const DEFAULT_MIN_CHECKS = 2
 const DEFAULT_TIMEOUT_MIN = 120
 const NO_CHECKS_GIVE_UP_MS = 10 * 60_000
@@ -183,6 +183,19 @@ const NO_CHECKS_HINT_MS = 3 * 60_000
 const MAX_BLIPS = 10
 /** dev 规则集唯一要求的检查(ci.yml 的汇总作业)。 */
 const GATE_CHECK = 'ci · gate'
+
+/**
+ * 不走队列时,这一轮检查够不够格合进 target。
+ * 进 dev(2027-01-02 停了队列,PR 只跑 Linux 那一档):汇总绿 + Linux 构建绿;只改文档时构建整条跳过
+ * (矩阵没展开,只报一条 SKIPPED),汇总绿就够。别的目标(master 发版)照旧三平台都要绿。
+ */
+export function platformsProven(checks: readonly RollupItem[], target: string): boolean {
+  const passed = (name: string) => checks.some(c => c.name === name && c.conclusion === 'SUCCESS')
+  if (target !== 'dev') return ['ubuntu-latest', 'macos-latest', 'windows-latest'].every(os => passed(`build · ${os}`))
+  const builds = checks.filter(c => c.name?.startsWith('build · '))
+  const skipped = builds.length > 0 && builds.every(c => c.conclusion === 'SKIPPED')
+  return passed(GATE_CHECK) && (passed('build · ubuntu-latest') || skipped)
+}
 /** 进队列之后多久还没看见「在队列里 / 开了自动合并」就算没进去(GitHub 偶尔要几十秒才反映出来)。 */
 const QUEUE_ENTER_GRACE_MS = 3 * 60_000
 const QUEUE_POLL_MS = 60_000
@@ -385,7 +398,7 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
     // 放在任何远端写(接着来的 rebase / 推 / 改 base)之前。
     const rules = await net(() => gh('api', `repos/{owner}/{repo}/rules/branches/${target}`))
     if (rules.code !== 0) return done(CI_LAND_EXIT.precondition, `查 ${target} 的规则失败:${lastLine(rules)}`)
-    if (!hasMergeQueueRule(rules.stdout)) return done(CI_LAND_EXIT.precondition, `${target} 没开合并队列:用 --direct 照老办法合(那时 PR 要三平台:仓库变量 MERGE_QUEUE 也要关掉)`)
+    if (!hasMergeQueueRule(rules.stdout)) return done(CI_LAND_EXIT.precondition, `${target} 没开合并队列:用 --direct 直接合(进 dev 看 Linux build 和 ci · gate)`)
   }
 
   // ── 接着上一次:最下层叠在已合 PR 上 ⇒ 先把整串从下往上重新放好、推上去,再等最上面那个的**新** CI ──────────
@@ -596,11 +609,7 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
     if (v.headRefOid !== pinnedTop) return callOff(done(CI_LAND_EXIT.moved, `#${topLayer.number} 的 head 变了(${pinnedTop.slice(0, 8)} → ${v.headRefOid.slice(0, 8)}):没看过的版本不合,重新跑一次`))
     let verdict = judgeRollup(v.statusCheckRollup ?? [], minChecks)
     if (verdict.kind === 'green' && minChecks > 1 && !opts.queue) {
-      const checks = latestRuns(v.statusCheckRollup ?? [])
-      const platforms = ['ubuntu-latest', 'macos-latest', 'windows-latest']
-      if (!platforms.every(os => checks.some(c => c.name === `build · ${os}` && c.conclusion === 'SUCCESS'))) {
-        verdict = { kind: 'too_few', counted: verdict.counted }
-      }
+      if (!platformsProven(latestRuns(v.statusCheckRollup ?? []), target)) verdict = { kind: 'too_few', counted: verdict.counted }
     }
     if (verdict.kind === 'red') {
       // rollup 里还有别的工作流。哪怕 CI 没人接单,也不能带着别的红重跑。
@@ -631,7 +640,7 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
       // 十分钟还是空 ⇒ CI 根本没触发(比如 pull_request 的 base 过滤);不空但不够数 ⇒ 多半是只改文档的串。
       return callOff(done(CI_LAND_EXIT.red, verdict.counted === 0
         ? `#${topLayer.number} 十分钟了一条检查都没有:CI 没触发,不能当绿。${reopenHint},然后重跑 ci land`
-        : `#${topLayer.number} 只跑了 ${verdict.counted} 条非 skipped 检查(要 ${minChecks}):必须有三平台 build 全绿;只改文档的串用 --min-checks 1`))
+        : `#${topLayer.number} 只跑了 ${verdict.counted} 条非 skipped 检查(要 ${minChecks}):${target === 'dev' ? '必须有 Linux build 和 ci · gate 都绿' : '必须有三平台 build 全绿'}`))
     }
     deps.log(`#${topLayer.number} 的 CI 还在跑(${verdict.kind === 'pending' ? verdict.counted : 0} 条),${POLL_MS / 60_000} 分钟后再看`)
     await deps.sleep(POLL_MS)
