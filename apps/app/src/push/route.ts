@@ -9,6 +9,8 @@ export type PushRoute =
   | { kind: 'matter'; id: string }
   /** 终端会话(daemon 的 features/terminal/app-push.ts):id 空 ⇒ 「全部」。那页自己拍板、自己处理会话已不在。 */
   | { kind: 'terminal'; id: string }
+  /** 检查没过的 PR:去列表,那页自己拉最新的。 */
+  | { kind: 'pulls' }
   /** CC 主动找你(companion,微信不通时落到 App 的那一句):去对话页,那页自己拉最新历史。 */
   | { kind: 'chat' }
 
@@ -22,6 +24,7 @@ export async function resolvePushRoute(t: PushTarget | null, fetchDetail: (id: s
   if (!t || !t.taskId) return { kind: 'home' }
   const id = t.taskId
   if (id.startsWith('cli:')) return { kind: 'terminal', id: id.slice(4) }
+  if (id.startsWith('pr:')) return { kind: 'pulls' }
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     await Promise.race([
@@ -41,6 +44,7 @@ export function hrefFor(r: PushRoute): string {
   if (r.kind === 'approval') return `/matter/${encodeURIComponent(r.id)}/decide${r.request ? `?request=${encodeURIComponent(r.request)}` : ''}`
   if (r.kind === 'matter') return `/matter/${encodeURIComponent(r.id)}`
   if (r.kind === 'terminal') return r.id ? `/terminal/${encodeURIComponent(r.id)}` : '/all'
+  if (r.kind === 'pulls') return '/pulls'
   if (r.kind === 'phoneJoins') return '/phone-joins'
   if (r.kind === 'chat') return '/chat'
   return '/'

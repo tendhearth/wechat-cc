@@ -386,6 +386,17 @@ export const PhoneJob = z.object({
 })
 export type PhoneJobT = z.infer<typeof PhoneJob>
 
+/** 主人自己开着的一条 PR(GET /v1/pulls,2027-01-02)。head 是手机看到的那一份:交回去修、合并都要原样带回来。 */
+export const PhonePull = z.object({
+  repo: z.string(), number: z.number(), title: z.string(), url: z.string(), head: z.string(), branch: z.string(), base: z.string(), draft: z.boolean(), updated_at: z.number(),
+  ci: z.enum(['pass', 'fail', 'running', 'none']), failing: z.array(z.string()),
+  /** ready ⇒ 现在就能合;blocked ⇒ GitHub 的规则还没过。 */
+  merge: z.enum(['ready', 'blocked', 'conflict', 'unknown']),
+  /** 开它的那条会话;认不出 ⇒ 不带。 */
+  session: z.object({ id: z.string(), project: z.string(), source: z.string() }).optional(),
+})
+export type PhonePullT = z.infer<typeof PhonePull>
+
 /** 「CC 做过的事」(B9,2026-10-20):一行一句,新的在前;ref 指向能点开的那件事。 */
 export const PhoneActivityItem = z.object({
   id: z.string(),
@@ -765,6 +776,9 @@ const PHONE_API = {
   'POST /v1/cli/session-stop': z.object({ok:z.literal(true)}),
   'POST /v1/matter/owner-chat/take-back': z.union([z.object({ ok: z.literal(true), text: z.string() }), PhoneErrorResponse]),
   // 会话里贴的图(步里带 images 的才有),按块。错误码:not_found 404;too_large 413;cli_session_remote(那台还没更新)/ cli_computer_offline(那台没连上)409。
+  'GET /v1/pulls': z.union([z.object({ ok: z.literal(true), pulls: z.array(PhonePull), at: z.number(), problem: z.string().optional() }), PhoneErrorResponse]),
+  'POST /v1/pulls/fix': z.union([z.object({ ok: z.literal(true), session_id: z.string() }), PhoneErrorResponse]),
+  'POST /v1/pulls/merge': z.union([z.object({ ok: z.literal(true), queued: z.literal(true).optional() }), PhoneErrorResponse]),
   'GET /v1/cli/session-image': z.union([z.object({ ok: z.literal(true), name: z.string(), mime: z.string(), size: z.number(), sha256: z.string(), offset: z.number(), nextOffset: z.number(), contentBase64: z.string() }), PhoneErrorResponse]),
   'GET /m/api/cli/activity': z.union([z.object({ ok: z.literal(true), items: z.array(CliActivityItem) }), PhoneErrorResponse]),
   'GET /m/api/today': z.union([z.object({ ok: z.literal(true), today: OverseerToday }), PhoneErrorResponse]),

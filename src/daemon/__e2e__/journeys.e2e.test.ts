@@ -8,16 +8,18 @@
 //   - 这些 it 是一条时间线,共用一台 daemon,按顺序跑。
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { makeProtocolClient, type PlacesResponseT, type ProtocolClient } from '@wechat-cc/protocol'
+import { makeProtocolClient, type PhonePullT, type PlacesResponseT, type ProtocolClient } from '@wechat-cc/protocol'
 import type { OutboundMsg } from './fake-ilink-server'
 import type { FakeSdkScript } from './fake-sdk'
+import { fakeGithub } from './fake-github'
 import { openDesktop, type JourneyDesktop } from './journey-desktop'
 import { openGuest } from './journey-guest'
 import { startRealShapedDaemon, type RealShapedDaemon } from './real-shaped'
 import type { Db } from '../../lib/db'
+import { readJsonFile } from '../../lib/read-json-file'
 import { openSqlite } from '../../lib/runtime/sqlite'
 import { makeThreadsStore } from '../../lib/threads-store'
 
@@ -79,8 +81,10 @@ const codexScript: FakeSdkScript = { async onDispatch(text) {
   return { toolCalls: [], finalText: 'Codex 在。' }
 } }
 
+const PR = { repo: 'owner/journey', number: 42, title: '主线里的一条 PR', head: 'c'.repeat(40) }
+const github = fakeGithub(PR)
 const boot = (stateDir?: string) => startRealShapedDaemon({
-  claudeScript, codexScript,
+  claudeScript, codexScript, gh: github.exec,
   ...(stateDir ? { stateDir } : { seedFiles: { 'projects.json': PROJECTS } }),
 })
 
@@ -318,6 +322,29 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
     const onPhone = await phone!.request({ method: 'GET', path: '/v1/memory/topics?view=all&limit=50' })
     expect(onPhone.json<{ topics: Array<{ title: string }> }>().topics.map(t => t.title)).toEqual(expect.arrayContaining(['阳台种菜', '番茄怎么种']))
   }, 120_000)
+
+  it('终端会话开的 PR 检查没过 ⇒ 手机看得到、认得出是哪条会话,交回去说给它;检查过了 ⇒ 手机点合并,合的就是看到的那一份', async () => {
+    const info = readJsonFile<{ baseUrl: string; tokenFilePath: string }>(join(d.stateDir, 'internal-api-info.json'))
+    const event = async (kind: 'prompt' | 'stop', text: string) => expect((await fetch(`${info.baseUrl}/v1/cli/event`, {
+      method: 'POST', headers: { authorization: `Bearer ${readFileSync(info.tokenFilePath, 'utf8').trim()}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'claude', kind, session_id: 'journey-pr-session', cwd: project, machine: hostname(), idle_s: 0, text }),
+    })).status).toBe(200)
+    await event('prompt', '把它做成一条 PR')
+    await event('stop', `开好了:https://github.com/${PR.repo}/pull/${PR.number}`)
+    await event('prompt', '再看一眼说明')
+    const pulls = async () => (await phone!.request({ method: 'GET', path: '/v1/pulls' })).json<{ pulls: PhonePullT[] }>().pulls
+    const act = (what: 'fix' | 'merge') => phone!.request({ method: 'POST', path: `/v1/pulls/${what}`, body: JSON.stringify({ repo: PR.repo, number: PR.number, head: PR.head }) })
+    const [red] = await pulls()
+    expect(red).toMatchObject({ title: PR.title, ci: 'fail', failing: ['unit'], merge: 'blocked', session: { id: 'journey-pr-session', source: 'claude' } })
+    // 那条会话正忙:话到了它那道门,门说等它停下(不去起真的 claude)
+    expect((await act('fix')).json()).toMatchObject({ ok: false, error: 'cli_session_busy' })
+    expect((await act('merge')).json()).toMatchObject({ ok: false, error: 'pull_not_ready' })
+    expect(github.merges).toEqual([])
+    github.ci = 'SUCCESS'
+    expect((await act('merge')).json()).toEqual({ ok: true })
+    expect(github.merges).toEqual([['pr', 'merge', '42', '-R', PR.repo, '--squash', '--match-head-commit', PR.head]])
+    expect(await pulls()).toEqual([])
+  }, 60_000)
 
   it('关机再开机 ⇒ 对话还在,删掉的记忆没回来,手机不用重新配,还能接着说', async () => {
     expect(desk.errors).toEqual([])

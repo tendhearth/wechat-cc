@@ -28,7 +28,7 @@ import z from 'zod'
 import { PhoneJoinsSnapshot, PhoneJoinResolveResponse } from './phone-join'
 import { WIRE_ROUTE_ALIASES } from './wire-compat'
 import {
-  PHONE_API_SCHEMAS, PhoneErrorResponse, CliActivityPage, CliPendingPermission, Attachment, CliSessionRow, Connections, QuotaReading, EntryModelCatalog, EntryOptions, EntryReceipt, EntryResult, MATTER_ORIGINS, Matter, MatterArtifactChunk, MatterDetail, MatterEvent, MatterPermission, PermissionScript, PermissionScriptChunk,
+  PHONE_API_SCHEMAS, PhoneErrorResponse, PhonePull, CliActivityPage, CliPendingPermission, Attachment, CliSessionRow, Connections, QuotaReading, EntryModelCatalog, EntryOptions, EntryReceipt, EntryResult, MATTER_ORIGINS, Matter, MatterArtifactChunk, MatterDetail, MatterEvent, MatterPermission, PermissionScript, PermissionScriptChunk,
   MatterAgent,MatterNote,MatterHandoffResult, MatterSayResult, NativeSessionPage, NativeSessionRow, OverseerToday, PhoneChangesTurn, PhoneWorktreeResult, WorkbenchExecutorCapabilities,
   MemoryCorrectSuccess, MemorySuccess,
 } from './api'
@@ -2774,6 +2774,9 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/companion/transcribe': CompanionTranscribeResponse,
   'GET /v1/turns': DaemonTurnsResponse,
   'GET /v1/sessions': DaemonSessionsResponse,
+  'GET /v1/pulls': z.union([z.object({ ok: z.literal(true), pulls: z.array(PhonePull), at: z.number(), problem: z.string().optional() }), PhoneErrorResponse]),
+  'POST /v1/pulls/fix': z.union([z.object({ ok: z.literal(true), session_id: z.string() }), PhoneErrorResponse]),
+  'POST /v1/pulls/merge': z.union([z.object({ ok: z.literal(true), queued: z.literal(true).optional() }), PhoneErrorResponse]),
   'GET /v1/cli/session-image': z.union([z.object({ ok: z.literal(true), name: z.string(), mime: z.string(), size: z.number(), sha256: z.string(), offset: z.number(), nextOffset: z.number(), contentBase64: z.string() }), PhoneErrorResponse]),
   'GET /v1/cli/helpers': z.union([CliHelpersResponse, PhoneErrorResponse]),
   'GET /v1/assignments': AssignmentsResponse,

@@ -681,7 +681,7 @@ describe('schema lookup tables', () => {
     // 手机上把还没轮到的那句拿回来一条(POST /v1/matter/owner-chat/take-back,2026-12-28)。
     // 回到一条会话的小卡一条(GET /v1/cli/return,2026-12-26)。
     // 「谁来做」读和改两条(/v1/assignments,2026-12-28)。
-    expect(Object.keys(RESPONSE_SCHEMAS).length).toBe(312) // +1:会话里贴的图(cli/session-image,2026-12-30); -4:没有调用方的记忆来源、旧小像(2026-12-29); +1:终端会话的小助手(cli/helpers,2026-12-28); +2:CC 眼中的主人与更新(memory/portrait/view · update,2026-12-27)
+    expect(Object.keys(RESPONSE_SCHEMAS).length).toBe(315) // +3:主人开着的 PR(pulls,2027-01-02); +1:会话里贴的图(cli/session-image,2026-12-30); -4:没有调用方的记忆来源、旧小像(2026-12-29); +1:终端会话的小助手(cli/helpers,2026-12-28); +2:CC 眼中的主人与更新(memory/portrait/view · update,2026-12-27)
     expect(Object.keys(RESPONSE_SCHEMAS).filter(key => / \/v1\/account(?:\/|$)/.test(key)).sort()).toEqual([
       'GET /v1/account', 'GET /v1/account/phone-joins', 'POST /v1/account/join', 'POST /v1/account/login',
       'POST /v1/account/login/cancel', 'POST /v1/account/logout', 'POST /v1/account/phone-joins/resolve',

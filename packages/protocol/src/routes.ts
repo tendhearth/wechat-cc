@@ -79,7 +79,7 @@ export interface PanelSurface {
  * 表里标了 `module: X` 的路由:daemon 的路由层按 X 此刻的状态判能不能走(关着 ⇒ module_off、坏了 ⇒ module_degraded、
  * 还没挂上 ⇒ module_starting);处理器由模块 X 自己挂(`internalApi.mount`),不在 internal-api 的总表里。
  */
-export const MODULE_NAMES = ['social', 'calendar', 'reminders', 'letters', 'atelier', 'stickers', 'journal', 'voice', 'terminal', 'memory', 'phone', 'workbench', 'companion', 'console', 'output-eval', 'checkup', 'notebook', 'account'] as const
+export const MODULE_NAMES = ['social', 'calendar', 'reminders', 'letters', 'atelier', 'stickers', 'journal', 'voice', 'terminal', 'memory', 'phone', 'workbench', 'companion', 'console', 'output-eval', 'checkup', 'notebook', 'account', 'pulls'] as const
 export type ModuleName = (typeof MODULE_NAMES)[number]
 
 /**
@@ -704,6 +704,10 @@ const ROUTE_TABLE = {
   'GET /v1/jobs': { phone: { link: 'none' } },
   'POST /v1/jobs/action': { phone: { link: 'none' } },
   'GET /v1/letters/page': { phone: { link: 'none' } },
+  // 主人自己开着的 PR(2027-01-02):看、把没过的检查交回原会话、合并。只给主人:配过对的手机和桌面
+  'GET /v1/pulls': { module: 'pulls', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'POST /v1/pulls/fix': { module: 'pulls', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'POST /v1/pulls/merge': { module: 'pulls', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   // 主人对话用哪个后端 / 模型:读与钉(2026-10-06)
   // 桌面聊天框的模型菜单也走这两条(2026-12-25):当手的电脑整条转给家里,主脑自己的桌面就地回。
   'GET /v1/matter/owner-chat/model': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },

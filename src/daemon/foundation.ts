@@ -199,6 +199,8 @@ export async function openFoundation(opts: { stateDir: string; handOnly?: boolea
 export type Foundation = Awaited<ReturnType<typeof openFoundation>> & {
   dangerously: boolean
   terminalTranscriptRoots?: import('./local-import').LocalHistoryRoots
+  /** 本机的 gh;不给 ⇒ 当没装(pulls 模块)。 */
+  gh?: import('../features/pulls').GhExec
   /** 本机 AI Meter 的 state.json;不给 ⇒ 不读(subscription-quota 模块)。 */
   aimeterPath?: string
   /** 隔离验收可传入带观察器的真实依赖,不替换模块导出。 */

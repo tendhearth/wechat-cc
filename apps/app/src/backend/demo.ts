@@ -8,7 +8,7 @@ import { base64ToBytes } from '../state/image-upload'
 import { BackendError, type AssignmentsViewT, type Backend, type CliSessionRowT, type Connection, type MatterT, type MatterDetailT, type ApprovalExplanationT, type ChatJobT, type ChatMessageT, type SessionContinueT, type MatterSayResultT, type UploadStateT, type ChatModelViewT, type OverseerTodayT, type TodayItemT, type CompanionHomeT, type FeedEventT, type TodoStatus } from './types'
 import {
   copy, IDS, CHAT_ID, DEMO_HUNT_URL, PERM_ID, QUESTION_ID, RUN_IDS, t, explanation, progress, changesTurn, entryOptions,
-  demoActivity, demoConnections, demoJobs, demoLetters, demoTodos, demoSessions, demoSessionMessages, demoSessionTitleKey, DEMO_SESSION_MESSAGES, type Stage,
+  demoActivity, demoConnections, demoJobs, demoPulls, demoLetters, demoTodos, demoSessions, demoSessionMessages, demoSessionTitleKey, DEMO_SESSION_MESSAGES, type Stage,
   demoName, demoNames, demoCcActs,
 } from './demo-data'
 
@@ -109,6 +109,7 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
   // 定时(演示):停 / 开 / 删只改内存里这两样,reset() 还原
   let jobPaused = new Map<string, boolean>()
   let jobRemoved = new Set<string>()
+  const pullGone = new Set<number>()
   const demoJobList = () => demoJobs(lastLang, now()).filter(j => !jobRemoved.has(j.id)).map(j => ({ ...j, paused: jobPaused.get(j.id) ?? j.paused }))
   // 待办(演示):完成 / 捞回只记在内存里(id → 改成什么、什么时候改的),reset() 还原
   let todoSet = new Map<number, { status: TodoStatus; at: number }>()
@@ -526,6 +527,13 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
       // 演示里的文件只是一个名字(放在电脑上的那份不存在)
       throw new BackendError('not_found')
     },
+    async pulls() { return { pulls: demoPulls(lastLang, now()).filter(p => !pullGone.has(p.number)), at: now() } },
+    async pullFix({ number }) {
+      const p = demoPulls(lastLang, now()).find(x => x.number === number)
+      if (!p?.session) throw new BackendError('pull_no_session')
+      return p.session.id
+    },
+    async pullMerge({ number }) { pullGone.add(number); return { queued: false } },
     async jobs() { return { timezone: 'Asia/Shanghai', executor: 'claude', jobs: demoJobList() } },
     async jobsAction(id, action) {
       if (!demoJobList().some(j => j.id === id)) throw new BackendError('not_found')
@@ -918,6 +926,6 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
     },
     setActive() {},
     dispose() {},
-    reset() { notebook.reset(); seedCheckup(); topicTitles.clear();topicDeleted.clear();topicMerged.clear();topicWrong=false;topicOpened.clear(); topicReceipts.clear(); topicRevision = 0; epoch++; seq = 0; activityFrom = null; cli = seedCli(); createdBy = new Map(); saidBy = new Map(); adopted = new Map(); handedBy = new Map(); jobPaused = new Map(); jobRemoved = new Set(); todoSet = new Map(); deviceLabel = ''; reviewMarks.clear(); seed(); publish([...order]) },
+    reset() { notebook.reset(); seedCheckup(); topicTitles.clear();topicDeleted.clear();topicMerged.clear();topicWrong=false;topicOpened.clear(); topicReceipts.clear(); topicRevision = 0; epoch++; seq = 0; activityFrom = null; cli = seedCli(); createdBy = new Map(); saidBy = new Map(); adopted = new Map(); handedBy = new Map(); jobPaused = new Map(); jobRemoved = new Set(); pullGone.clear(); todoSet = new Map(); deviceLabel = ''; reviewMarks.clear(); seed(); publish([...order]) },
   }
 }

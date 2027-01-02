@@ -37,6 +37,7 @@ import { healthWatchModule } from './health-watch/module'
 import { terminalModule } from '../features/terminal/module'
 import { accountModule } from '../features/account/module'
 import { calendarModule } from '../features/calendar/module'
+import { pullsModule } from '../features/pulls/module'
 import { jobsModule, scheduledJobsModule } from '../features/jobs/module'
 import { reportOutboxModule, reportsModule } from '../features/reports/module'
 import { workbenchModule, workbenchNotificationsModule, workbenchArtifactsModule } from '../features/workbench/module'
@@ -109,6 +110,7 @@ export function daemonModules(f: Foundation): DaemonModule[] {
     lettersModule(f),
     cliUpgradeModule(f),
     remindersModule(f),
+    pullsModule(f),                  // 主人开着的 PR:检查红了响手机、交回原会话、点合并
     scheduledJobsModule(),
     reportsModule(),
     screensModule(f),                // 截图只留 24 小时:开机扫一次,之后每小时一次

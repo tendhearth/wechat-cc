@@ -1,4 +1,5 @@
 import type { Lang } from '../i18n'
+import type { PhonePullT } from '@wechat-cc/protocol'
 import type { ApprovalExplanationT, ProgressSummaryT, PhoneChangesTurnT, EntryOptionsT, ConnectionsT, NativeSessionRowT, NativeSessionPageT, LetterSummaryT, PhoneJobT, ActivityItemT, TodoRowT, MatterDetailT } from './types'
 
 /** 演示情境的文案(中英两份,照设计样稿 tendhearth-phone.html 的 tr('中','英'))。 */
@@ -257,6 +258,15 @@ const JOBS: ReadonlyArray<{ id: string; label: Pair; text: Pair; brief: boolean;
   { id: 'j4', label: ['每周日 20:00(上海)', 'Sundays 20:00 (Shanghai)'], text: ['周报', 'Weekly recap'], brief: false, recap: true, paused: false, last: { ago: 2 * DAY, status: 'sent', label: ['说了', 'Sent'] } },
   { id: 'j3', label: ['工作日 09:30(上海)', 'Weekdays 09:30 (Shanghai)'], text: ['看一眼 GitHub 上有没有新的 issue', 'Check GitHub for new issues'], brief: false, paused: true, last: null },
 ]
+
+export function demoPulls(lang: Lang, now: number): PhonePullT[] {
+  const zh = lang === 'zh-Hans', head = 'a'.repeat(40), row = { draft: false, failing: [], head, base: 'main' }
+  return [
+    { ...row, repo: 'you/docs', number: 24, title: zh ? '登录页在小屏上不再被键盘挡住' : 'Keep the sign-in page clear of the keyboard', url: 'https://github.com/you/docs/pull/24', branch: 'fix/sign-in', updated_at: now - 12 * 60_000, ci: 'fail', failing: ['unit tests', 'lint'], merge: 'blocked', session: { id: 'demo-cli-docs', project: 'docs', source: 'claude' } },
+    { ...row, repo: 'you/docs', number: 23, title: zh ? '照片按拍的时间排' : 'Sort photos by when they were taken', url: 'https://github.com/you/docs/pull/23', branch: 'feat/photo-order', updated_at: now - 3 * 3_600_000, ci: 'pass', merge: 'ready', session: { id: 'demo-cli-docs', project: 'docs', source: 'claude' } },
+    { ...row, repo: 'you/notes', number: 8, title: zh ? '导出成一个文件' : 'Export as one file', url: 'https://github.com/you/notes/pull/8', branch: 'feat/export', updated_at: now - 26 * 3_600_000, ci: 'running', merge: 'blocked' },
+  ]
+}
 
 export function demoJobs(lang: Lang, now: number): PhoneJobT[] {
   return JOBS.map(j => ({
