@@ -15,7 +15,7 @@ const EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', '
 const MIME = Object.fromEntries(Object.entries(EXT).map(([mime, ext]) => [ext, mime]))
 const SET = /^[0-9a-f-]{36}$/
 const LINE = String.raw`[^\n]*[\\/]${DIR}[\\/][0-9a-f-]{36}[\\/][0-9a-f-]{36}\.(?:png|jpg|gif|webp)`
-const BLOCK = new RegExp(String.raw`\n*\[图片 ×(\d)\] 主人从手机发来的图[^\n]*((?:\n${LINE}(?=[\s<]|$))+)`)
+const BLOCK = new RegExp(String.raw`\n*\[图片 ×(\d)\] 主人从手机发来的图[^\n]*((?:\n${LINE}(?=[\s<]|$))+)`, 'g')
 /** 真的是个文件夹,不是指到别处的链接。 */
 const realDir = (path: string): boolean => lstatSync(path).isDirectory()
 
@@ -52,9 +52,9 @@ export function withPicturePaths(text: string, paths: readonly string[] = []): s
   return paths.length ? `${text}\n\n[图片 ×${paths.length}] 主人从手机发来的图,先打开看再答:\n${paths.join('\n')}` : text
 }
 
-/** 那一段里的图。 */
+/** 那一段里的图。话里引用了上一句的,认最后那一段:这句的总是加在末尾。 */
 export function saidPicturePaths(text: string): Array<{ mime: string; path: string }> {
-  return (BLOCK.exec(text)?.[2] ?? '').split('\n').filter(Boolean).map(path => ({ mime: MIME[path.slice(path.lastIndexOf('.') + 1)]!, path }))
+  return ([...text.matchAll(BLOCK)].at(-1)?.[2] ?? '').split('\n').filter(Boolean).map(path => ({ mime: MIME[path.slice(path.lastIndexOf('.') + 1)]!, path }))
 }
 /** 给人看的那句话:不带那一段。图看不回来的(Cursor 的记录读不出图)留一句有几张。 */
 export const saidWords = (text: string, shown = true): string => text.replace(BLOCK, (_all, n: string) => (shown ? '' : `\n[图片 ×${n}]`))

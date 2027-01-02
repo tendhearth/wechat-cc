@@ -70,7 +70,7 @@ build() {
   # 不是发布:提交早就在 dev 上,推送前那个「验过没有」的钩子管的是 GitHub 那条
   GIT_SSH_COMMAND="ssh ${alive[*]}" git -c core.hooksPath=/dev/null push -q "${host}:${w}/repo.git" "+${sha}:refs/heads/build"
   # 同一个提交编好过就不再编(下载断了重来时用得上);同时只编一份自己的 app;锁随进程走,断了自己放开
-  if ! ssh "${alive[@]}" "${host}" "touch ${w}/out/${sha} 2>/dev/null && test -d ${w}/out/${sha}"; then
+  if ! ssh "${alive[@]}" "${host}" "touch -c ${w}/out/${sha}; test -d ${w}/out/${sha}"; then
     remote_build | ssh "${alive[@]}" "${host}" "cat > ${w}/build-${sha}-$$.sh && /usr/bin/lockf -t 1800 ${w}/lock /bin/bash ${w}/build-${sha}-$$.sh ${sha}; r=\$?; rm -f ${w}/build-${sha}-$$.sh; exit \$r" > "${out}/build.log" 2>&1 \
       || { tail -15 "${out}/build.log" >&2; die "没编出来(${out}/build.log)"; }
   fi

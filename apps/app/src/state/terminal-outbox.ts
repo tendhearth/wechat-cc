@@ -6,7 +6,7 @@ import { pairingGen } from './drafts'
 import { bytesToBase64, uploadImages, type PickedImage } from './image-upload'
 
 /**
- * 带图说的一句(2027-01-02):点了发送就从输入框搬到这里,每条终端会话最多一条,直到送到、或主人说不要了。
+ * 带图说的一句(2027-01-02):点了发送就从输入框搬到这里,每条终端会话最多一条,直到确实送到、或主人说不要了。
  * 放模块里不放页面里:传图要好一会儿,人多半会走开;搬走以后输入框是空的,回来也不会把同一句再发一遍,没送到的图也不会混进下一句。
  * 换电脑 / 解除配对(配对代变了)就不认;App 被系统清掉不留(同草稿里的图)。
  */
@@ -58,8 +58,10 @@ export async function sendOutgoing(backend: Say, sessionId: string, say: { text:
 /** 照会话行上的「最近一句」往前走一步。 */
 export function advanceOutgoing(sessionId: string, last: CliSessionRowT['last_say'] | undefined, now: number): void {
   const o = all.get(sessionId)
-  if (!o || o.gen !== pairingGen() || o.sayId === null) return
-  const view = nextSayView(o.view, o, last, now)
+  if (!o || o.gen !== pairingGen()) return
+  const next = o.sayId === null ? o.view : nextSayView(o.view, o, last, now)
+  // 别处又说了一句、盖掉了这句的结果:送没送到看不到。不当成送到了收走,图和字留着,等主人看过自己收
+  const view: SayView = next.kind === 'superseded' ? { kind: 'unconfirmed' } : next
   if (view.kind !== o.view.kind) put(sessionId, { ...o, view })
 }
 

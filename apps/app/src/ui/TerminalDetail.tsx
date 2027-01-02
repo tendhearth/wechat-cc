@@ -237,6 +237,7 @@ export function TerminalDetail({ sessionId, projectPath }: { sessionId: string; 
             </>
           )}
         </ScrollView>
+        {row?.status === 'ended' && out ? <View style={{ paddingHorizontal: space.xl, paddingVertical: space.m }}><SayOutgoing out={out} lang={lang} canRetry={false} onRetry={() => {}} onDrop={() => dropOutgoing(id)} /></View> : null}
         {row && row.status !== 'ended' ? (
           <View style={{ paddingHorizontal: space.xl, paddingTop: space.m, paddingBottom: space.m, gap: space.s }}>
             {row.live ? <Txt testID="terminal-say-live" role="meta" tone="inkSoft">{t(lang, 'terminal.liveWindow')}</Txt> : null}
@@ -244,7 +245,7 @@ export function TerminalDetail({ sessionId, projectPath }: { sessionId: string; 
             {pending && askPassed ? <Pressable testID="terminal-to-pending" accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }} onPress={() => scrollRef.current?.scrollTo({ y: 0, animated: true })}>
               <Txt role="small" style={{ textDecorationLine: 'underline' }}>{t(lang, 'terminal.toPending')}</Txt>
             </Pressable> : null}
-            {out ? <SayOutgoing out={out} lang={lang} canRetry={sayOpen && row.images} onRetry={() => sayPictures(out.text, out.images)} onDrop={() => dropOutgoing(id)} /> : null}
+            {out ? <SayOutgoing out={out} lang={lang} canRetry={sayOpen && row.images && !sending} onRetry={() => sayPictures(out.text, out.images)} onDrop={() => dropOutgoing(id)} /> : null}
             {images.length && !row.images ? <Txt testID="terminal-say-no-images" role="meta" tone="inkSoft">{t(lang, 'terminal.sayNoImages')}</Txt> : null}
             {images.length ? <ImageTray testID="terminal-say-images" images={images} lang={lang} onRemove={gone => setImages(cur => cur.filter(i => i.id !== gone))} /> : null}
             {direct?<DirectComposer variant="chat" {...(row.images && images.length < SAY_IMAGES_MAX && !sending ? { onAdd: () => void addImages() } : {})} maxLength={SAY_MAX} testID="terminal-say" view={direct} text={text} onChangeText={setText} onSend={()=>void send()} disabled={!canSend} busy={sending}/>:null}

@@ -188,6 +188,16 @@ describe('连图一起说(2027-01-02)', () => {
     await click('terminal-outgoing-drop')
     expect(has('terminal-outgoing')).toBe(false)
   })
+  it('别处又说了一句、或者会话结束了:这句的图和字不会悄悄没了', async () => {
+    const h = pictures(); picker.pick.mockResolvedValueOnce(photo); await show(h.backend)
+    await addPhoto(); await type('看看这张'); await send()
+    h.backend.cliSessions = async () => [{ ...session('terminal-a'), say_images: true, last_say: { id: 'someone-else', state: 'sent', at: 1 } }]
+    await act(() => h.reply.resolve({ sayId: 'x' })); await flush(); await flush()
+    expect(state()).toContain('Not confirmed')
+    h.backend.cliSessions = async () => [{ ...session('terminal-a'), status: 'ended', last_say: { id: 'x', state: 'failed', error: '没送到那台', at: 2 } }]
+    await act(() => root.unmount()); root = createRoot(container); await show(h.backend); await flush()
+    expect(state()).toBe('没送到那台')
+  })
   it('换了电脑:在传的那句不再说出去', async () => {
     const h = pictures(), up = gate<void>(); picker.pick.mockResolvedValueOnce(photo); await show(h.backend)
     h.backend.uploadChunk = (async (p: { id: string; draftId: string }) => { await up.promise; return { id: p.id, draftId: p.draftId, size: 3, nextOffset: 3, status: 'ready' } }) as never
