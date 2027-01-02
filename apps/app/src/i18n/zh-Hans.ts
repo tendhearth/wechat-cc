@@ -565,6 +565,8 @@ const zh: Record<keyof typeof en, string> = {
   'settings.languageZh': '简体中文',
   'settings.demoBody': '你正在体验设计样稿。这里的一切都是示例，退出后回到起点。',
   'settings.version': '版本',
+  'update.ready': '界面有新版。',
+  'update.switch': '换上',
   'compose.uncertain': "不确定是否已发出。重试前先看看列表。",
   'compose.busy': "上一条还在发送，稍等一下。",
   'common.computerOfflineShort': '离线',

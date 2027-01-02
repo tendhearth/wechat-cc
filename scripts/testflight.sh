@@ -12,6 +12,7 @@ fail() { echo "$1" >&2; exit 1; }
 
 build() {
   git -C "$ROOT" diff --quiet HEAD || fail "有没提交的改动:编的是 HEAD,先提交"
+  bun "$ROOT/scripts/app-update.ts" native || fail "原生部分变了:bun scripts/app-update.ts native --write,提交后再编"
   ssh "$HOST" "test ! -e $R" || fail "homebot 上已经有 testflight-$N:先 status,或把 buildNumber 加 1"
   ssh "$HOST" "mkdir -p $R/project && df -g $R | awk 'NR==2 && \$4<20 {exit 1}'" || fail "homebot 剩不到 20 GB"
   # 和 own-app.sh 用同一份 git 仓库:只送它没有的那点,不送整份源码
@@ -23,9 +24,11 @@ set -euo pipefail
 R=$1; T=$HOME/ci/cc-ui-lab/app-tools; L=$T/ruby/lib/ruby; A=$(ls -d "$L"/3.3.0/arm64-darwin*)
 LAB=$HOME/ci/cc-ui-lab
 export HOME=$R/home CFFIXED_USER_HOME=$R/home TMPDIR=$R/tmp/; mkdir -p "$HOME" "$TMPDIR" "$R/logs"
+# 原生依赖下一遍要十几分钟:React Native 的预编译包(放在 ~/Library/Caches)和 CocoaPods 的都各次共用
+mkdir -p "$HOME/Library/Caches" "$LAB/testflight-cache/ReactNative"; ln -s "$LAB/testflight-cache/ReactNative" "$HOME/Library/Caches/ReactNative"
 export RUBYLIB=$L/3.3.0:$A:$L/site_ruby/3.3.0 GEM_HOME=$T/gems GEM_PATH=$T/gems DYLD_LIBRARY_PATH=$T/libyaml/lib
 export PATH=$T/ruby/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 COCOAPODS_DISABLE_STATS=true EXPO_NO_TELEMETRY=1
-export CP_HOME_DIR=$R/cache/cocoapods BUN_INSTALL_CACHE_DIR=$LAB/own-app/bun-cache NODE_BINARY=/opt/homebrew/bin/node TENDHEARTH_APNS_ENV=production TENDHEARTH_ACCOUNT_ENABLED=1
+export CP_HOME_DIR=$R/cache/cocoapods CP_CACHE_DIR=$LAB/testflight-cache/pods BUN_INSTALL_CACHE_DIR=$LAB/own-app/bun-cache NODE_BINARY=/opt/homebrew/bin/node TENDHEARTH_APNS_ENV=production TENDHEARTH_ACCOUNT_ENABLED=1 TENDHEARTH_LIVE_UPDATE=ios
 step() { echo "$(date +%T) $1" >> "$R/status"; }
 trap 'step "FAILED: $(tail -1 "$R/status")"' ERR
 # 包缓存和 own-app.sh 共用。下载的包传坏时 bun 报完错不退出,会一直挂着(build 13 挂了 28 分钟):限时,再来
@@ -73,6 +76,7 @@ upload() {
   expect "$(plutil -extract 'com\.apple\.security\.application-groups.0' raw ent.plist)" group.com.tendhearth.app 分享
   expect "$(plutil -extract 'com\.apple\.developer\.associated-domains.0' raw ent.plist)" applinks:relay.tendhearth.com 链接
   expect "$(plutil -extract keychain-access-groups.1 raw ent.plist)" "$TEAM.com.tendhearth.app.shared" 钥匙串
+  expect "$(plutil -extract EXUpdatesRuntimeVersion raw "$ipa/Expo.plist")" "$(plutil -extract runtime raw "$ROOT/apps/app/native.json")" 热更新
   [ "${1:-}" = --check ] && { echo "核对通过,没上传(--check)"; return; }
   xcrun altool --upload-app --type ios -f export/Tendhearth.ipa --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" --p8-file-path "$key" > upload.log 2>&1 || { grep -i error upload.log | head; fail "上传失败"; }
   rm -f "$tgz"; ssh "$HOST" "rm -rf $R"; echo "传上去了:build ${N}。苹果处理完会出现在内部测试组"

@@ -1,0 +1,31 @@
+diff --git a/android/src/main/java/expo/modules/updates/manifest/ResponseHeaderData.kt b/android/src/main/java/expo/modules/updates/manifest/ResponseHeaderData.kt
+index df75ec49b351b7ce873ec4c4faa8766812c93033..dc7900f77ea36ad445cbd0c7e6852a5b5313c335 100644
+--- a/android/src/main/java/expo/modules/updates/manifest/ResponseHeaderData.kt
++++ b/android/src/main/java/expo/modules/updates/manifest/ResponseHeaderData.kt
+@@ -31,7 +31,8 @@ data class ResponseHeaderData(
+    */
+   private val manifestFiltersRaw: String? = null
+ ) {
+-  val protocolVersion = protocolVersionRaw?.let { Integer.valueOf(it) }
++  // tendhearth: static hosting cannot send the header. Missing = 1; the signature check is unchanged.
++  val protocolVersion: Int? = Integer.valueOf(protocolVersionRaw ?: "1")
+ 
+   val serverDefinedHeaders: JSONObject? by lazy {
+     serverDefinedHeadersRaw?.let { headerDictionaryToJSONObject(it) }
+diff --git a/ios/EXUpdates/AppLoader/ResponseHeaderData.swift b/ios/EXUpdates/AppLoader/ResponseHeaderData.swift
+index 57922eb953b18055512e9eba1abe05fd88bf8ddb..f87c51f44e86fdc73fd3bfac0fadfe172e1ec159 100644
+--- a/ios/EXUpdates/AppLoader/ResponseHeaderData.swift
++++ b/ios/EXUpdates/AppLoader/ResponseHeaderData.swift
+@@ -33,10 +33,9 @@ public final class ResponseHeaderData {
+     self.manifestFiltersRaw = manifestFiltersRaw
+   }
+ 
++  // tendhearth: updates are plain files on static hosting, which cannot send expo-protocol-version. Missing = 1; the signature check is unchanged.
+   lazy var protocolVersion: Int? = {
+-    self.protocolVersionRaw.let { it in
+-      Int(it)
+-    }
++    Int(self.protocolVersionRaw ?? "1")
+   }()
+ 
+   lazy var serverDefinedHeaders: [String: Any]? = {

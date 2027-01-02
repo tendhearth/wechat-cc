@@ -563,6 +563,8 @@ const en = {
   'settings.languageZh': "简体中文",
   'settings.demoBody': "You’re in the design preview. Everything here is an example; leaving takes you back to the start.",
   'settings.version': "Version",
+  'update.ready': 'A new version is ready.',
+  'update.switch': 'Switch now',
   'compose.uncertain': "Not sure this was sent. Check the list before trying again.",
   'compose.busy': "Still sending the last one. Hold on a moment.",
   'common.computerOfflineShort': "offline",

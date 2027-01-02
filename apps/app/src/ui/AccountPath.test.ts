@@ -27,6 +27,7 @@ vi.mock('expo-router', async () => ({
   ...await (await import('./native-motion.test-support')).routerBoundary(),
   useRouter: () => route, useLocalSearchParams: () => route.params, useIsFocused: () => host.focused,
 }))
+vi.mock('expo-updates', () => ({ isEnabled: false, useUpdates: () => ({ isUpdatePending: false, currentlyRunning: { isEmbeddedLaunch: true } }) }))
 vi.mock('expo-constants', () => ({ default: { expoConfig: { extra: { accountEnabled: true, e2eBuild: true } } } }))
 vi.mock('expo-secure-store', () => ({ AFTER_FIRST_UNLOCK: 'after-first-unlock' }))
 vi.mock('expo-notifications', () => ({ setNotificationHandler: () => {} }))

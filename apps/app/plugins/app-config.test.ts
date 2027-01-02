@@ -12,7 +12,7 @@ const plugin = require('./with-ios-notify.js') as {
   mainKeychainGroups(bundleId: string): string[]; extensionKeychainGroups(): string[]
   entitlementsPlist(deliveryGroup?: string): string; infoPlist(v: { version: string; build: string; deliveryGroup?: string }): string
 }
-const accountEnvKeys = ['TENDHEARTH_ACCOUNT_ENABLED', 'TENDHEARTH_ACCOUNT_ORIGIN', 'TENDHEARTH_UITESTS'] as const
+const accountEnvKeys = ['TENDHEARTH_ACCOUNT_ENABLED', 'TENDHEARTH_ACCOUNT_ORIGIN', 'TENDHEARTH_UITESTS', 'TENDHEARTH_LIVE_UPDATE'] as const
 const envKeys = ['TENDHEARTH_APNS_ENV', 'APPLE_TEAM_ID', 'GOOGLE_SERVICES_JSON', ...accountEnvKeys] as const
 const saved = Object.fromEntries(envKeys.map(k => [k, process.env[k]]))
 
@@ -63,6 +63,17 @@ describe('app.config.js', () => {
     expect(c.android.googleServicesFile).toBe('/tmp/gs.json')
     expect(c.plugins).toContainEqual(['./plugins/with-app-links', { dev: false }])
     expect(c.android.intentFilters).toEqual(require('./with-app-links.js').androidIntentFilters(false))
+  })
+  it('热更新:平常的包不开;TestFlight 那条线才开,而且一定带着证书;别的地址只给模拟器验收', () => {
+    expect(load()({ config: base.expo }).updates).toEqual({ enabled: false })
+    process.env.TENDHEARTH_APNS_ENV = 'production'
+    process.env.TENDHEARTH_LIVE_UPDATE = 'ios'
+    const c = load()({ config: base.expo })
+    expect(c.updates).toEqual({ url: `https://dl.tendhearth.com/app/ios/${c.runtimeVersion}/manifest`, codeSigningCertificate: './certs/app-update.pem', codeSigningMetadata: { keyid: 'main', alg: 'rsa-v1_5-sha256' } })
+    process.env.TENDHEARTH_LIVE_UPDATE = 'http://127.0.0.1:9000/manifest'
+    expect(() => load()({ config: base.expo })).toThrow('TENDHEARTH_LIVE_UPDATE')
+    process.env.TENDHEARTH_UITESTS = '1'
+    expect(load()({ config: base.expo }).updates.url).toBe('http://127.0.0.1:9000/manifest')
   })
   it.each(['https://account-staging.tendhearth.com', 'http://127.0.0.1:9000'])('发布构建拒绝非生产账号源 %s', origin => {
     process.env.TENDHEARTH_APNS_ENV = 'production'

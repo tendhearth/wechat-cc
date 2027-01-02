@@ -65,5 +65,9 @@ export function advanceOutgoing(sessionId: string, last: CliSessionRowT['last_sa
   if (view.kind !== o.view.kind) put(sessionId, { ...o, view })
 }
 
+const listen = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
 export const useOutgoing = (sessionId: string): Outgoing | null =>
-  useSyncExternalStore(l => { listeners.add(l); return () => { listeners.delete(l) } }, () => outgoing(sessionId), () => outgoing(sessionId))
+  useSyncExternalStore(listen, () => outgoing(sessionId), () => outgoing(sessionId))
+const anyLeft = (): boolean => [...all.keys()].some(id => outgoing(id) !== null)
+/** 还有没收掉的图文:它们只在内存里,这时重载界面就没了。 */
+export const useOutgoingLeft = (): boolean => useSyncExternalStore(listen, anyLeft, anyLeft)
