@@ -145,9 +145,11 @@ appId: com.tendhearth.app
 - assertVisible:
     id: terminal-activity-you-0
     text: "(你：|You:).*"
+# 按钮里面的图 iOS 不单独露出来;取到了按钮才点得动
 - extendedWaitUntil:
     visible:
-      id: terminal-picture-content
+      id: terminal-picture-0
+      enabled: true
     timeout: 5000
 - takeScreenshot: t03-terminal-running
 - tapOn:
