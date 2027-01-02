@@ -1,0 +1,51 @@
+name: tmp sim live update
+on: { push: { branches: [tmp/sim-live-update] } }
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env: { TENDHEARTH_UITESTS: '1', TENDHEARTH_LIVE_UPDATE: 'http://127.0.0.1:8099/app/ios/16/manifest', EXPO_NO_TELEMETRY: '1', COCOAPODS_DISABLE_STATS: 'true', LANG: en_US.UTF-8, LC_ALL: en_US.UTF-8, MAESTRO_CLI_NO_ANALYTICS: 'true' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: xcodebuild -version; sysctl -n hw.ncpu; bun install --frozen-lockfile
+      - name: throwaway signing pair, new native generation
+        run: |
+          git config user.email t@example.com; git config user.name t
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout $RUNNER_TEMP/key.pem -out apps/app/certs/app-update.pem -subj "/CN=sim" -days 30 -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning"
+          sed -i '' 's/"buildNumber": "15"/"buildNumber": "16"/' apps/app/app.json
+          bun scripts/app-update.ts native && exit 1 || true
+          bun scripts/app-update.ts native --write; git add -A; git add -f apps/app/certs; git commit -qm base
+          TENDHEARTH_APP_UPDATE_KEY=$RUNNER_TEMP/key.pem bun scripts/app-update.ts publish --check
+      - run: cd apps/app && node node_modules/expo/bin/cli prebuild --platform ios --no-install && cd ios && pod install | tail -3 && plutil -p Tendhearth/Supporting/Expo.plist
+      - name: build
+        run: cd apps/app && set -o pipefail && xcodebuild -workspace ios/Tendhearth.xcworkspace -scheme Tendhearth -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath $RUNNER_TEMP/dd ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build > $RUNNER_TEMP/build.log 2>&1 || { grep -E "error:" $RUNNER_TEMP/build.log | sort -u | head -20; tail -5 $RUNNER_TEMP/build.log; exit 1; }
+      - name: updates two (good), three (good), four (crashes at start)
+        env: { TENDHEARTH_APP_UPDATE_KEY: '' }
+        run: |
+          export TENDHEARTH_APP_UPDATE_KEY=$RUNNER_TEMP/key.pem
+          one() { git commit -qam "$1"; bun scripts/app-update.ts publish --to $RUNNER_TEMP/$1 --origin http://127.0.0.1:8099; }
+          T="'welcome.lookFirst': '"; git status --short | head; git check-ignore apps/app/ios
+          git checkout -q -- .
+          sed -i '' "s/${T}.*',/${T}LIVE TWO',/" apps/app/src/i18n/en.ts; one two
+          sed -i '' "s/${T}.*',/${T}LIVE THREE',/" apps/app/src/i18n/en.ts; one three
+          echo "throw new Error('broken update')" > apps/app/src/net/install-build.ts; one four
+      - run: cd $RUNNER_TEMP && tar czf built.tgz one two three four dd/Build/Products/Release-iphonesimulator/Tendhearth.app 2>/dev/null || tar czf built.tgz two three four dd/Build/Products/Release-iphonesimulator/Tendhearth.app
+      - uses: actions/upload-artifact@v4
+        with: { name: built, path: '${{ runner.temp }}/built.tgz', compression-level: 0 }
+  sim:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { part: [tap, safe] } }
+    env: { LANG: en_US.UTF-8, LC_ALL: en_US.UTF-8, MAESTRO_CLI_NO_ANALYTICS: 'true' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/download-artifact@v4
+        with: { name: built, path: '${{ runner.temp }}' }
+      - run: tar xzf $RUNNER_TEMP/built.tgz -C $RUNNER_TEMP; curl -fsSL https://get.maestro.mobile.dev | bash; echo "$HOME/.maestro/bin" >> $GITHUB_PATH
+      - run: bash tmp-sim/run.sh ${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'shots-${{ matrix.part }}', path: '${{ runner.temp }}/shots' }
