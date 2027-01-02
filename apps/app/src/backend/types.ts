@@ -252,6 +252,8 @@ export interface Backend {
   cliSay(sessionId: string, text: string): Promise<{ sayId: string | null }>
   /** 看着它跑(GET /m/api/cli/activity,2026-10-17):最近几步,旧 → 新。在别的电脑上 ⇒ 'cli_session_remote';没有记录 ⇒ 'no_transcript';老电脑 ⇒ 'not_found' 之类。 */
   cliActivity(sessionId: string): Promise<CliActivityItemT[]>
+  /** 那一步贴的第 index 张图,按块(GET /v1/cli/session-image)。stepId = 步里的 id(带图的才有)。那台没连上 ⇒ 'cli_offline';那台还没更新 ⇒ 'cli_remote'。 */
+  cliImageChunk(p: { sessionId: string; stepId: string; index: number; offset: number }): Promise<FileChunkT>
   /** 「今天」(GET /m/api/today,2026-10-14):终端 + 一起做,过去 24 小时 —— 等你 / 做完 / 在跑 / 可能卡住。与微信「日报」同一份。 */
   today(): Promise<OverseerTodayT>
   /** 随身 CC 首屏(GET /m/api/home?limit=20):CC 此刻在干什么 + 最近的动态 + 看到哪了。lang 只给演示用。 */

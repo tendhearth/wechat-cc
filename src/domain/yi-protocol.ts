@@ -39,6 +39,11 @@ export type YiCliSay = { session_id: string; text: string } | { session_id: stri
 export function buildCliSay(id: number, params: YiCliSay): string {
   return buildRequest(id, 'cli/say', params)
 }
+/** 家 → 手:主人在那台的会话里贴的图,取一块。key = 那一步的键(跟到家里的步带着它),i = 第几张。 */
+export type YiCliImage = { session_id: string; key: string; i: number; offset: number }
+export function buildCliImage(id: number, params: YiCliImage): string {
+  return buildRequest(id, 'cli/image', params)
+}
 
 export type YiParsed =
   | { kind: 'request'; id: number; method: string; params: unknown }
@@ -138,6 +143,8 @@ export interface YiReconcileInfo {
   pendingOutboxTaskIds?: string[]
   /** 这只手接得住 `cli/say`(主人在手机上对它那里的会话说一句)。老版本会默默丢掉不认识的请求,所以握手时就得说。 */
   cliSay?: boolean
+  /** 接得住 `cli/image`(主人在手机上看那里的会话里贴的图)。同上。 */
+  cliImage?: boolean
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -275,6 +282,7 @@ export function parseReconcileInfo(v: unknown): YiReconcileInfo {
     ...(completedOutbox ? { completedOutbox } : {}),
     ...(pendingOutboxTaskIds ? { pendingOutboxTaskIds } : {}),
     ...(v.cliSay === true ? { cliSay: true } : {}),
+    ...(v.cliImage === true ? { cliImage: true } : {}),
   }
 }
 

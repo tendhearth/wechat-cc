@@ -115,6 +115,8 @@ export interface YiCliClient {
   projectMemory?(params: CliProjectContextRequestT, timeoutMs: number): Promise<unknown>
   /** 家里送来的「对这台上的会话说一句」交给谁。没接 ⇒ 回 unavailable。 */
   onSay?(handler: (params: unknown) => Promise<unknown>): void
+  /** 家里来取这台上的会话里贴的图。没接 ⇒ 回 unavailable。 */
+  onImage?(handler: (params: unknown) => Promise<unknown>): void
 }
 
 export type DeskEntryState = 'off' | 'handshake' | 'ready' | 'unsupported'
@@ -168,6 +170,7 @@ export function createYiHand(deps: YiHandDeps): YiHand {
   let cliState: 'off' | 'handshake' | 'ready' = 'off'
   let warned = false
   let onSay: ((params: unknown) => Promise<unknown>) | null = null
+  let onImage: ((params: unknown) => Promise<unknown>) | null = null
   let deskState: DeskEntryState = 'off'
   const deskWaiting = new Map<number, (result: DeskHttpHandResult) => void>()
   const deskListeners = new Set<(state: DeskEntryState) => void>()
@@ -203,6 +206,7 @@ export function createYiHand(deps: YiHandDeps): YiHand {
     sync: (params, timeoutMs) => ask(id => buildCliSync(id, deps.handId, params), timeoutMs),
     projectMemory: (params, timeoutMs) => ask(id => buildCliProjectMemory(id, deps.handId, params), timeoutMs),
     onSay(handler) { onSay = handler },
+    onImage(handler) { onImage = handler },
   }
   async function ask(build: (id: number) => string, timeoutMs: number): Promise<unknown> {
     const send = outbound
@@ -315,7 +319,7 @@ export function createYiHand(deps: YiHandDeps): YiHand {
         ...(deps.seats ? { seats: deps.seats } : {}),
         ...(deps.platform ? { platform: deps.platform } : {}),
         // 和别的终端消息一样只走加密流:直连时不说接得住,家里就不会送
-        ...(cliState !== 'off' ? { cliSay: true } : {}),
+        ...(cliState !== 'off' ? { cliSay: true, cliImage: true } : {}),
         inFlightTaskIds: [...inFlight.keys()],
         completedOutbox,
         ...(pendingOutboxTaskIds.length ? { pendingOutboxTaskIds } : {}),
@@ -374,9 +378,15 @@ export function createYiHand(deps: YiHandDeps): YiHand {
         const emptyFlushBytes = utf8ByteLength(buildNotification('outbox/flush', { completedOutbox: [] }))
         return [buildNotification('outbox/flush', { completedOutbox: takeBatch(emptyFlushBytes) })]
       }
-      if (msg.kind === 'request' && msg.method === 'cli/say') {
-        if (!onSay || !cli.ready()) return [buildResponse(msg.id, { ok: false, error: 'unavailable' })]
-        try { return [buildResponse(msg.id, await onSay(msg.params))] } catch { return [buildResponse(msg.id, { ok: false, error: 'failed' })] }
+      if (msg.kind === 'request' && (msg.method === 'cli/say' || msg.method === 'cli/image')) {
+        const answer = msg.method === 'cli/say' ? onSay : onImage
+        if (!answer || !cli.ready()) return [buildResponse(msg.id, { ok: false, error: 'unavailable' })]
+        // 图只回给来要的那条连接:等的时候断线重连过(可能换成了直连),就不发了
+        const asked = outbound
+        try {
+          const result = await answer(msg.params)
+          return msg.method === 'cli/image' && outbound !== asked ? [] : [buildResponse(msg.id, result)]
+        } catch { return [buildResponse(msg.id, { ok: false, error: 'failed' })] }
       }
       if (msg.kind !== 'request' || msg.method !== 'task/dispatch') return []
       const p = (msg.params ?? {}) as { taskId?: unknown; peer?: unknown; prompt: string; cwd?: string; seatId?: unknown; provider?: unknown }

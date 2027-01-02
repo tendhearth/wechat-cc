@@ -617,14 +617,15 @@ export type NativeSessionRowT = z.infer<typeof NativeSessionRow>
 // detail / error(2026-10-17):step 点开能看的 —— 改文件是 diff(`- 旧` / `+ 新` 行),跑命令是输出尾巴;error = 这一步的工具报错。老 daemon 不带。
 export const CliActivityItem = z.object({ kind: z.enum(['you', 'said', 'step']), text: z.string(), at: z.number().nullable(), detail: z.string().optional(), error: z.boolean().optional(),
   // verb + target(2026-10-17):text 是中文成句;按语言显示的端(App)用这两个自己拼。free 文本(模型自己写的说明)没有。
-  verb: z.string().optional(), target: z.string().optional() })
+  verb: z.string().optional(), target: z.string().optional(),
+  // images(2027-01-02):这句贴了几张图;带图的才给 id,拿去 GET /v1/cli/session-image 取。id 只是个记号,别解析。老 daemon 不带。
+  id: z.string().optional(), images: z.number().optional() })
 export type CliActivityItemT = z.infer<typeof CliActivityItem>
 /** /v1/cli/activity 的扩展。旧别名和名单行仍用 CliActivityItem。 */
 export type CliActivityQuery = { session_id: string; full?: '1' | 1; before?: string; limit?: number }
 export const CliActivityPage = z.object({
   ok: z.literal(true),
-  items: z.array(CliActivityItem.extend({ full: z.string().optional(), notice: z.enum(['claude_compaction', 'codex_instructions']).optional(), codexInstructions: z.string().optional(), id: z.string().optional(),
-    /** 这句贴了几张图(GET /v1/cli/session-image 取)。 */ images: z.number().optional() })),
+  items: z.array(CliActivityItem.extend({ full: z.string().optional(), notice: z.enum(['claude_compaction', 'codex_instructions']).optional(), codexInstructions: z.string().optional() })),
   earlier: z.string().nullable().optional(),
 })
 export type CliActivityPageT = z.infer<typeof CliActivityPage>
@@ -761,6 +762,8 @@ const PHONE_API = {
   // 错误码:not_found 404;cli_session_remote(记录在别的电脑上)/ no_transcript(没有可读的记录)409。
   'POST /v1/cli/session-stop': z.object({ok:z.literal(true)}),
   'POST /v1/matter/owner-chat/take-back': z.union([z.object({ ok: z.literal(true), text: z.string() }), PhoneErrorResponse]),
+  // 会话里贴的图(步里带 images 的才有),按块。错误码:not_found 404;too_large 413;cli_session_remote(那台还没更新)/ cli_computer_offline(那台没连上)409。
+  'GET /v1/cli/session-image': z.union([z.object({ ok: z.literal(true), name: z.string(), mime: z.string(), size: z.number(), sha256: z.string(), offset: z.number(), nextOffset: z.number(), contentBase64: z.string() }), PhoneErrorResponse]),
   'GET /m/api/cli/activity': z.union([z.object({ ok: z.literal(true), items: z.array(CliActivityItem) }), PhoneErrorResponse]),
   'GET /m/api/today': z.union([z.object({ ok: z.literal(true), today: OverseerToday }), PhoneErrorResponse]),
   'GET /m/api/session': z.union([z.object({ ok: z.literal(true) }).extend(NativeSessionPage.shape), PhoneErrorResponse]),

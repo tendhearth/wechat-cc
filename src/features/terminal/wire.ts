@@ -51,6 +51,7 @@ import { makeTerminalSay } from './terminal-say'
 import { currentStepOf, makeCliPhoneActions } from './phone-actions'
 import { phoneCliSessionRows } from './phone-sessions'
 import { makeAwaySay, makeAwaySayHandler } from './away-say'
+import { makeAwayImage, makeAwayImageHandler } from './away-picture'
 import { makeRemoteReply } from './remote-reply'
 import { CLI_PERMISSION_POLL_CAP_MS, type TerminalRoutesDeps } from './routes'
 import { scopedSend } from '../../daemon/inbound/reply-scope'
@@ -63,7 +64,7 @@ import type { NetworkGate } from '../../lib/network-gate'
 import { makeProjectMemory, type ProjectMemoryRequest } from './project-memory'
 import { makeTerminalFocus } from './focus'
 import { makeFollowHome } from './follow-home'
-import { makeFollowHand } from './follow-hand'
+import { makeFollowHand, sendsStep } from './follow-hand'
 import { makeHandProjectMemory } from './follow-memory'
 import { makeHoldOf, makeLookAt } from './keeps-local'
 import { makeKeptLocal } from '../../adapters/store/kept-local'
@@ -284,6 +285,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   if (forwarder) own('cli-forward', () => forwarder.dispose())
   // 主人自己的电脑:会话跟到家里(①),项目近况从家里回流到本机只读缓存(②)。家里没点头就一条不送、一份不给。
   let followSweep: (() => Promise<void>) | null = null
+  let followsHome = () => false
   const handProjectMemory = boot.agentConfig?.yi_brain
     ? makeHandProjectMemory({
       db,
@@ -313,6 +315,7 @@ export function wireTerminal(d: WireTerminalDeps) {
     })
     own('follow-hand', () => followHand.dispose())
     followSweep = followHand.flush
+    followsHome = followHand.sending
   }
   // 登记处列表 + 等批准那一项在微信里怎么回(中继开的 5 位码与卡片上的两位数码)。微信「终端」、
   // GET /v1/cli/sessions(桌面「此刻」、CC 的只读工具 terminal_sessions)都读这一份。
@@ -544,12 +547,17 @@ export function wireTerminal(d: WireTerminalDeps) {
     },
     hub: cliEvents, relay: cliPermissions, core: replyCore, localMachine: osHostname(), log: (t, l) => log(t, l), liveIds: () => liveSessionIds(), steps: terminalSteps,
     resolve: (h, dec) => d.resolvePermission(h, dec),
-    ...(boot.yiHub ? { away: makeAwaySay({ hub: boot.yiHub, mine: follow.mine }) } : {}),
+    ...(boot.yiHub ? { away: makeAwaySay({ hub: boot.yiHub, mine: follow.mine }), awayImage: makeAwayImage({ hub: boot.yiHub, mine: follow.mine }) } : {}),
   })
   if (boot.agentConfig?.yi_brain) boot.yiCli?.onSay?.(makeAwaySayHandler({
     actions: phoneActions,
     // 上一句还在跑、这一句被拒了:别把上一句的收尾也撤掉
     starting: id => { if (saidFromHome.has(id)) return () => {}; saidFromHome.add(id); return () => { saidFromHome.delete(id) } },
+  }))
+  if (boot.agentConfig?.yi_brain) boot.yiCli?.onImage?.(makeAwayImageHandler({
+    image: phoneActions.image!,
+    ready: () => { const yes = followsHome(); if (!yes) void followSweep?.(); return yes },
+    allowed: (id, key) => sendsStep(db, id, key, { machine: osHostname(), holdOf, look }),
   }))
   /** 这条终端会话的那件事(M4c:列表行带上,App 点进 /matter/<id>);还没有 ⇒ null。 */
   const terminalMatterOf = (sessionId: string): string | null => { try { return matterStore.findBySurface('cli', sessionId)?.id ?? null } catch { return null } }

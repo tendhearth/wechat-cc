@@ -1,8 +1,8 @@
 import { PHONE_FRAME_BUDGET_BYTES, framedTooLargeFor } from '../../domain/matters/phone-scope'
 import { ownsMethod, type PhoneHandler } from '../../lib/phone-route-table'
 import { ACTIVITY_FULL_MAX, ACTIVITY_MAX_ITEMS, ACTIVITY_TEXT_MAX, DETAIL_MAX } from './cli-activity'
-import { SESSION_IMAGE_CHUNK_BYTES } from './session-pictures'
-import { PHONE_CLI_SAY_MAX, type CliPhoneActions } from './phone-actions'
+import { imageChunk } from './session-pictures'
+import { KEPT_STEP, PHONE_CLI_SAY_MAX, type CliPhoneActions } from './phone-actions'
 
 /**
  * 主人终端操作的共享 HTTP 处理器，由 terminal/routes.ts 接到同一条 /v1 路由。
@@ -78,7 +78,7 @@ export function terminalOwnerHandlers(deps: TerminalPhoneRoutesDeps): Record<str
             return {
               ...i, text,
               ...(ctx?.operator && full === '1' && codexInstructions ? { codexInstructions: cut(codexInstructions, max) } : {}),
-              ...(paged ? { id: itemId } : {}),
+              ...(paged || i.images ? { id: itemId } : {}),
               ...(i.detail ? { detail: cut(i.detail, full === '1' ? Math.min(DETAIL_MAX, max * 3) : max * 3) } : {}),
               ...(expanded && (i.notice || expanded.length > text.length) ? { full: expanded } : {}),
             }
@@ -89,18 +89,19 @@ export function terminalOwnerHandlers(deps: TerminalPhoneRoutesDeps): Record<str
       } catch { return json({ ok: false, error: 'unavailable' }, 503) }
     }),
     // 主人在会话里贴的图(2026-12-30):id = 「看着它跑」给的那一步,i = 第几张。按块给,形状同 owner-chat/file。
+    // 编号带 KEPT_STEP 的是主人另一台电脑上的会话:去那台取,这里不存。
     'GET /v1/cli/session-image': ownsMethod(async (url: URL, req: Request) => {
       if (req.method !== 'GET') return json({ ok: false, error: 'method_not_allowed' }, 405)
       const q = url.searchParams, id = q.get('session_id'), step = q.get('id'), i = q.get('i'), offset = Number(q.get('offset') ?? '0')
-      if (!id || !SESSION_ID_RE.test(id) || !step || !/^[0-9a-z]{1,11}$/.test(step) || !i || !/^\d{1,2}$/.test(i) || !/^\d{1,9}$/.test(q.get('offset') ?? '0')) return json({ ok: false, error: 'invalid' }, 400)
+      if (!id || !SESSION_ID_RE.test(id) || !step || !/^(?:h\.)?[0-9a-z]{1,11}$/.test(step) || !i || !/^\d{1,2}$/.test(i) || !/^\d{1,9}$/.test(q.get('offset') ?? '0')) return json({ ok: false, error: 'invalid' }, 400)
       if (!deps.cliActions?.image) return json({ ok: false, error: 'cli_actions_not_wired' }, 503)
       try {
-        const r = deps.cliActions.image(id, step, Number(i))
+        const away = step.startsWith(KEPT_STEP)
+        const r = !away ? deps.cliActions.image(id, step, Number(i)) : await deps.cliActions.awayImage?.(id, step, Number(i), offset) ?? { ok: false as const, error: 'not_found' as const }
         if (!r.ok) return json(r, r.error === 'not_found' ? 404 : r.error === 'too_large' ? 413 : 409)
-        const { bytes, mime, sha256 } = r.image
-        if (offset > bytes.length) return json({ ok: false, error: 'invalid' }, 400)
-        const nextOffset = Math.min(bytes.length, offset + SESSION_IMAGE_CHUNK_BYTES)
-        return json({ ok: true, name: `图片 ${Number(i) + 1}.${mime.slice(6).replace('jpeg', 'jpg')}`, mime, size: bytes.length, sha256, offset, nextOffset, contentBase64: bytes.subarray(offset, nextOffset).toString('base64') })
+        const chunk = 'chunk' in r ? r.chunk : imageChunk(r.image, offset)
+        if (!chunk) return json({ ok: false, error: 'invalid' }, 400)
+        return json({ ok: true, name: `图片 ${Number(i) + 1}.${chunk.mime.slice(6).replace('jpeg', 'jpg')}`, ...chunk })
       } catch { return json({ ok: false, error: 'not_found' }, 404) }
     }),
     // 拍板终端会话等批准的那一项 —— 与微信「y/n 码」同一条路(features/terminal/phone-actions.ts)。

@@ -3,7 +3,8 @@ import { checkupEstimateSummary, progressWords, permissionDisplay, permissionWai
 import { demoTopics } from './demo-topics'
 import { checkupReview, PHONE_SAY_MAX_CHARS, PHONE_TRANSCRIBE_MAX_BYTES, type CheckupView, type CheckupProfile, type CheckupAttempt } from '@wechat-cc/protocol'
 import { labelJoin, type Lang } from '../i18n'
-import { DEMO_PORTRAIT_PNG, DEMO_STICKER, DEMO_STICKER_FILE, DEMO_VOICE } from './demo-media'
+import { DEMO_PORTRAIT_PNG, DEMO_STICKER, DEMO_STICKER_FILE, DEMO_STICKER_SHA256, DEMO_VOICE } from './demo-media'
+import { base64ToBytes } from '../state/image-upload'
 import { BackendError, type AssignmentsViewT, type Backend, type CliSessionRowT, type Connection, type MatterT, type MatterDetailT, type ApprovalExplanationT, type ChatJobT, type ChatMessageT, type SessionContinueT, type MatterSayResultT, type UploadStateT, type ChatModelViewT, type OverseerTodayT, type TodayItemT, type CompanionHomeT, type FeedEventT, type TodoStatus } from './types'
 import {
   copy, IDS, CHAT_ID, DEMO_HUNT_URL, PERM_ID, QUESTION_ID, RUN_IDS, t, explanation, progress, changesTurn, entryOptions,
@@ -889,7 +890,13 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
       if (r.session_id !== 'demo-cli-docs') return []
       return ([['you', 'cliActYou', 300], ['step', 'cliActRead', 280], ['said', 'cliActSaid', 250], ['step', 'cliActEdit', 120], ['step', 'cliActRun', 40]] as const)
         .map(([kind, key, ago]) => ({ kind, text: t(lastLang, key), at: at(ago),
+          ...(key === 'cliActYou' ? { id: 'demo1', images: 1 } : {}),
           ...(key === 'cliActEdit' ? { detail: '- ## 安装(七步)\n+ ## 安装(三步)' } : key === 'cliActRun' ? { detail: 'docs ok · 0 broken links' } : {}) }))
+    },
+    async cliImageChunk(p) {
+      if (p.sessionId !== 'demo-cli-docs' || p.stepId !== 'demo1' || p.index !== 0 || p.offset !== 0) throw new BackendError('not_found')
+      const size = base64ToBytes(DEMO_STICKER.data).length
+      return { name: 'picture.png', mime: DEMO_STICKER.mime, size, sha256: DEMO_STICKER_SHA256, offset: 0, nextOffset: size, contentBase64: DEMO_STICKER.data }
     },
     async cliSay(sessionId, text) {
       const r = cliGet(sessionId)

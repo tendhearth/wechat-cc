@@ -19,6 +19,7 @@ import { DirectComposer } from './DirectComposer'
 import { directHeaderView } from '../view/direct-header'
 import { useMatterSay } from '../state/matter-say'
 import { DiffLine } from './DiffLine'
+import { SessionImages } from './SessionImages'
 import { Txt } from '../ui/Txt'
 import { TerminalPermission } from './TerminalPermission'
 import { useTheme } from '../ui/useTheme'
@@ -169,7 +170,11 @@ export function TerminalDetail({ sessionId, projectPath }: { sessionId: string; 
                     {activity.items.map((it, i) => {
                       const now = row.status === 'running' && (!row.stale || fresher) && i === activity.items.length - 1 && it.kind === 'step'
                       const when = it.at === null ? '' : ` · ${relAgo(it.at, Date.now(), lang)}`
-                      if (it.kind !== 'step') return <Txt key={i} testID={it.kind === 'you' ? `terminal-activity-you-${i}` : undefined} role="bubble" content="user">{it.kind === 'you' ? t(lang, 'terminal.activityYou', { text: it.text }) : it.text}</Txt>
+                      const images = it.kind === 'you' && it.id ? it.images ?? 0 : 0
+                      const said = <Txt key={i} testID={it.kind === 'you' ? `terminal-activity-you-${i}` : undefined} role="bubble" content="user">{it.kind === 'you' ? t(lang, 'terminal.activityYou', { text: it.text }) : it.text}</Txt>
+                      // 有图的按步的编号认:新的步进来、这一步往上挪,不重取
+                      if (images > 0) return <View key={`p:${id}:${it.id}`} style={{ gap: space.s }}>{said}<SessionImages sessionId={id} stepId={it.id!} count={images} lang={lang} /></View>
+                      if (it.kind !== 'step') return said
                       const label = `${now ? `${t(lang, 'terminal.activityNow')} · ` : ''}${it.error ? `${t(lang, 'terminal.activityFailed')} · ` : ''}${stepLabel(it, lang)}${when}`
                       const line = <Txt testID={now ? 'terminal-activity-now' : undefined} role="small" content="user" tone={it.error ? 'bad' : now ? 'ink' : 'inkSoft'}>{it.detail ? `${label}  ${open[`${it.at}|${it.text}`] ? '⌄' : '›'}` : label}</Txt>
                       if (!it.detail) return <View key={i}>{line}</View>

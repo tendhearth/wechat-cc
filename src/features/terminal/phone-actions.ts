@@ -16,7 +16,7 @@ import type { CliHelperT } from '@wechat-cc/protocol/desktop-api'
 import { ACTIVITY_MAX_ITEMS } from './cli-activity'
 import type { makeHelpers } from './helpers'
 import type { TerminalSteps } from './terminal-steps'
-import type { SessionImage } from './session-pictures'
+import type { PictureStep, SessionImage, SessionImageChunk } from './session-pictures'
 
 /** 手机上说一句最多这么长(终端那头是一句 prompt,不是贴文件)。 */
 export const PHONE_CLI_SAY_MAX = 4000
@@ -42,6 +42,16 @@ export interface AwaySay {
   settled(s: CliSessionInfo, sayId: string): Promise<Pick<CliPhoneSayState, 'state' | 'error'> | null>
 }
 
+export type CliPhoneImageError = 'not_found' | 'cli_session_remote' | 'cli_computer_offline' | 'too_large'
+export type CliPhoneImageChunk = { ok: true; chunk: SessionImageChunk } | { ok: false; error: CliPhoneImageError }
+/** 去会话所在的那台取一块图(away-picture.ts)。 */
+export type AwayImage = (s: Pick<CliSessionInfo, 'session_id'> & { origin_agent?: string | null | undefined }, key: string, index: number, offset: number) => Promise<CliPhoneImageChunk>
+/**
+ * 跟到这里存着的步,编号前面带这个记号。同一步在两台电脑上编号不同:那台的桌面问图时先问家里、再读自己的,
+ * 不带记号就可能拿着家里的编号在自己那份里取到另一张图。
+ */
+export const KEPT_STEP = 'h.'
+
 export interface CliPhoneActions {
   activeRun?(sessionId:string):string|null
   stop?(sessionId:string,runId:string):boolean
@@ -56,7 +66,9 @@ export interface CliPhoneActions {
   /** 最近几步(跑了什么、改了哪、说了什么)—— 从这件事的步读(M6d:第一次看时建那件事、导入一次),手机上看着它跑(2026-10-17)。 */
   activity(sessionId: string, page?: { limit: number; before?: string }, operator?: boolean): CliPhoneActivityResult
   /** 主人在这条会话的这一步贴的第几张图;记录不在这台上 ⇒ cli_session_remote。 */
-  image?(sessionId: string, stepId: string, index: number): { ok: true; image: SessionImage } | { ok: false; error: 'not_found' | 'cli_session_remote' | 'too_large' }
+  image?(sessionId: string, at: PictureStep, index: number): { ok: true; image: SessionImage } | { ok: false; error: 'not_found' | 'cli_session_remote' | 'too_large' }
+  /** 会话在主人另一台电脑上:去那台取一块。stepId 是这里给出去的、带 KEPT_STEP 的编号。 */
+  awayImage?(sessionId: string, stepId: string, index: number, offset: number): Promise<CliPhoneImageChunk>
   /** 这台上的这条会话,还有几个小助手在做;别的电脑上的、读不出来的 ⇒ 0。 */
   helpersRunning?(sessionId: string): number
   /** 这条会话派出去的小助手(helpers.ts);带 helperId 时另给它做的每一步。 */
@@ -76,12 +88,14 @@ export interface CliPhoneActionsDeps {
   core: Pick<CliReplyCore, 'resume'> & Partial<Pick<CliReplyCore, 'live'|'activeRun'|'stop'>>
   /** 会话在主人另一台电脑上时交给那台去说(away-say.ts)。缺席 ⇒ 照旧 cli_session_remote。 */
   away?: AwaySay
+  /** 同上,取那台会话里贴的图。缺席 ⇒ cli_session_remote。 */
+  awayImage?: AwayImage
   localMachine?: string
   log: (tag: string, line: string) => void
   /** 开着窗口的会话 id(live-window.ts liveSessionIds);缺席 ⇒ 空。 */
   liveIds?: () => Set<string>
   /** 这件事的步(M4b):增量读进来再从步里拿;还没有那件事 ⇒ view 当场建、导入一次(M6d,不再直接解析记录)。 */
-  steps: Pick<TerminalSteps, 'view' | 'page'> & Partial<Pick<TerminalSteps, 'storedPage' | 'image'>>
+  steps: Pick<TerminalSteps, 'view' | 'page'> & Partial<Pick<TerminalSteps, 'storedPage' | 'image' | 'pictureKey'>>
   exactSession?: import('../../ports/cli-session').CliSessionStore['get']
   helpers?: ReturnType<typeof makeHelpers>
   /** 这条会话的记录在哪(transcript-file.ts):登记里没记路径、或文件挪过的按会话号找。缺席 ⇒ 照登记的。 */
@@ -104,6 +118,7 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
     if (whereabouts.size > 200) whereabouts.delete(whereabouts.keys().next().value!)
     return path
   }
+  const elsewhere = (s: { origin_agent?: string | null | undefined; machine?: string | null | undefined }): boolean => !!s.origin_agent || !!(s.machine && deps.localMachine && s.machine !== deps.localMachine)
   const settleSay = (sessionId: string, id: string, next: Omit<CliPhoneSayState, 'id' | 'at'>) => {
     // 同一条会话又说了一句:旧的那句的结果不覆盖新的
     if (lastSays.get(sessionId)?.id === id) lastSays.set(sessionId, { id, at: Date.now(), ...next })
@@ -212,10 +227,11 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
         : deps.hub.lookup(sessionId)
       if (!s || s.session_id !== sessionId) return { ok: false, error: 'not_found' }
       const stored = (local?: LocalTerminalTranscript): CliPhoneActivityResult => {
-        const result = deps.steps.storedPage?.(sessionId, page?.limit ?? ACTIVITY_MAX_ITEMS, page?.before, local)
-        if (!result) return { ok: false, error: 'invalid' }
+        const kept = deps.steps.storedPage?.(sessionId, page?.limit ?? ACTIVITY_MAX_ITEMS, page?.before, local)
+        if (!kept) return { ok: false, error: 'invalid' }
+        const result = elsewhere(s) ? { ...kept, items: kept.items.map(item => item.images ? { ...item, id: KEPT_STEP + item.id } : item) } : kept
         return page ? { ok: true, ...result, source: 'archive' }
-          : { ok: true, items: result.items.filter(item => !item.notice).map(({ id: _id, full: _full, codexInstructions: _instructions, codexUserAuthored: _authored, ...item }) => item) }
+          : { ok: true, items: result.items.filter(item => !item.notice).map(({ id, full: _full, codexInstructions: _instructions, codexUserAuthored: _authored, ...item }) => item.images ? { ...item, id } : item) }
       }
       if (row?.status === 'ended') {
         // Archived rows stay read-only. Only the exact local registration can supply a transcript to corroborate them.
@@ -240,13 +256,21 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
         return { ok: false, error: 'no_transcript' }
       }
     },
-    image(sessionId, stepId, index) {
+    image(sessionId, at, index) {
       const s = deps.exactSession?.(sessionId) ?? deps.hub.lookup(sessionId)
       if (!s || s.session_id !== sessionId) return { ok: false, error: 'not_found' }
       if (s.origin_agent || (s.machine && deps.localMachine && s.machine !== deps.localMachine)) return { ok: false, error: 'cli_session_remote' }
       if (!s.transcript_path || (s.source !== 'claude' && s.source !== 'codex')) return { ok: false, error: 'not_found' }
-      const image = deps.steps.image?.(sessionId, stepId, index, { source: s.source, path: s.transcript_path })
+      const image = deps.steps.image?.(sessionId, at, index, { source: s.source, path: s.transcript_path })
       return image === 'too_large' ? { ok: false, error: 'too_large' } : image ? { ok: true, image } : { ok: false, error: 'not_found' }
+    },
+    async awayImage(sessionId, stepId, index, offset) {
+      const s = deps.exactSession?.(sessionId) ?? deps.hub.lookup(sessionId)
+      // 这台自己的会话不带记号:带着记号来问的不是这里给出去的
+      if (!s || s.session_id !== sessionId || !elsewhere(s) || !stepId.startsWith(KEPT_STEP)) return { ok: false, error: 'not_found' }
+      const key = deps.steps.pictureKey?.(sessionId, stepId.slice(KEPT_STEP.length), index)
+      if (!key) return { ok: false, error: 'not_found' }
+      return deps.awayImage ? deps.awayImage(s, key, index, offset) : { ok: false, error: 'cli_session_remote' }
     },
     helpers(sessionId, helperId) {
       const s = deps.exactSession?.(sessionId) ?? deps.hub.lookup(sessionId)

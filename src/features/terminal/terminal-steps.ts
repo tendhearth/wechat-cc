@@ -46,6 +46,8 @@ export interface TerminalSteps {
   storedPage(sessionId: string, limit: number, before?: string, local?: LocalTerminalTranscript): TerminalStepPage | null
   /** 主人在这一步贴的第几张图(session-pictures.ts)。 */
   image: ReturnType<typeof makeSessionPictures>
+  /** 这一步有第几张图 ⇒ 那一步的键;没有 ⇒ null。图在别的电脑上时拿键去取。 */
+  pictureKey(sessionId: string, stepId: string, index: number): string | null
 }
 
 /** 看的时候要的那几样(登记处的 CliSessionInfo 都有):建那件事要 source / cwd / 机器。 */
@@ -166,6 +168,10 @@ export function makeTerminalSteps(deps: {
   return {
     ingest,
     image: makeSessionPictures({ store, read }),
+    pictureKey(sessionId, stepId, index) {
+      const id = store.matterOf(sessionId), row = id ? store.step(id, stepId) : null
+      return row?.payload.kind === 'you' && index < Number(row.payload.images ?? 0) ? row.key : null
+    },
     view(s, max) {
       const id = refresh(s)
       return id ? store.recent(id, max).map(item => spoken(item as never) as Record<string, unknown>).map(({ full: _full, codexInstructions: _instructions, codexUserAuthored: _authored, ...item }) => item as unknown as TerminalStepPayload) : []

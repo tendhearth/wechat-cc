@@ -556,6 +556,9 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     async cliActivity(sessionId) {
       return (await api.cli.activity({ query: { session_id: sessionId } })).items
     },
+    async cliImageChunk(p) {
+      return strip(await api.cli.image({ query: { session_id: p.sessionId, id: p.stepId, i: p.index, offset: p.offset } }))
+    },
     async today() {
       return (await api.today.get()).today
     },
