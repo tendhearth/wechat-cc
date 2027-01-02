@@ -16,6 +16,8 @@ import { space } from '../ui/tokens'
 import { TopBar } from './TopBar'
 import { DirectHeader } from './DirectHeader'
 import { DirectComposer } from './DirectComposer'
+import { ImageTray } from './ImageTray'
+import type { PickedImage } from '../state/image-upload'
 import { directHeaderView } from '../view/direct-header'
 import { useMatterSay } from '../state/matter-say'
 import { DiffLine } from './DiffLine'
@@ -29,6 +31,8 @@ import { nextSayView, sayNote, SAY_FAST_POLL_MS, type SayTrack, type SayView } f
 
 /** 手机上说一句最多这么长(同 daemon 的 PHONE_CLI_SAY_MAX)。 */
 const SAY_MAX = 4000
+/** 一句最多带这么多张图(同 daemon 的 SAY_PICTURES_MAX)。 */
+const SAY_IMAGES_MAX = 4
 
 // 一条终端会话的详情(M4c 起是一件 kind='terminal' 的事的详情页:/matter/<id> 按 kind 画这个;/terminal/<会话> 只剩跳转)。
 // 一条终端会话(2026-10-14):最后一句、等批准的那一项(能拍就拍),和「接着说一句」。
@@ -55,6 +59,16 @@ export function TerminalDetail({ sessionId, projectPath }: { sessionId: string; 
   const setText = (value: string) => { draftRevision.current++; setTextState(value) }
   const [stopRun,setStopRun]=useState<string|null>(null)
   const [note, setNote] = useState<string | null>(null)
+  // 要一起发的图:只在这一屏里;收下了就清,没发出去留着
+  const [images, setImages] = useState<PickedImage[]>([])
+  useEffect(() => { setImages([]) }, [id, backend])
+  const addImages = async () => {
+    const { pickImages } = await import('../net/image-pick')
+    const owner = view.current, r = await pickImages(SAY_IMAGES_MAX - images.length)
+    if (!r || !alive.current || view.current !== owner) return
+    setImages(cur => [...cur, ...r.images].slice(0, SAY_IMAGES_MAX))
+    setNote(r.skipped === 'too_large' ? t(lang, 'images.tooLarge') : r.skipped === 'unsupported' ? t(lang, 'images.unsupported') : null)
+  }
   // 刚说的那一句:发出时记下,之后随列表与时钟往前走(定下就不再改)
   const [track, setTrack] = useState<SayTrack | null>(null)
   const [said, setSaid] = useState<SayView | null>(null)
@@ -96,17 +110,19 @@ export function TerminalDetail({ sessionId, projectPath }: { sessionId: string; 
   }
   const send = async () => {
     const body = text.trim()
-    if (!body || body.length > SAY_MAX || !sayOpen || sending) return
+    const sent = row?.images ? images : []
+    if ((!body && !sent.length) || body.length > SAY_MAX || !sayOpen || sending) return
     const owner = view.current, atGen = pairingGen(), revision = draftRevision.current
     setNote(null); setTrack(null); setSaid(null)
     const prevId = s?.last_say?.id ?? null
     const live = !!row?.live
     const sentAt = Date.now()
-    const { error: err, sayId } = await say.sendTerminal(id, body)
+    const { error: err, sayId } = await say.sendTerminal(id, body, sent)
     void terminal.refresh()
     if (!alive.current || view.current !== owner || pairingGen() !== atGen) return
     if (err === null) {
       if (draftRevision.current === revision) setText('')
+      if (sent.length) setImages(cur => cur.filter(i => !sent.includes(i)))
       setTrack({ sayId, live, sentAt, prevId })
     } else if (err !== 'busy') setNote(t(lang, terminalErrorKey(err)))
   }
@@ -214,7 +230,8 @@ export function TerminalDetail({ sessionId, projectPath }: { sessionId: string; 
             {pending && askPassed ? <Pressable testID="terminal-to-pending" accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }} onPress={() => scrollRef.current?.scrollTo({ y: 0, animated: true })}>
               <Txt role="small" style={{ textDecorationLine: 'underline' }}>{t(lang, 'terminal.toPending')}</Txt>
             </Pressable> : null}
-            {direct?<DirectComposer variant="chat" maxLength={SAY_MAX} testID="terminal-say" view={direct} text={text} onChangeText={setText} onSend={()=>void send()} disabled={!sayOpen||!text.trim()} busy={sending}/>:null}
+            {row.images ? <ImageTray testID="terminal-say-images" images={images} lang={lang} onRemove={gone => setImages(cur => cur.filter(i => i.id !== gone))} /> : null}
+            {direct?<DirectComposer variant="chat" {...(row.images && images.length < SAY_IMAGES_MAX && !sending ? { onAdd: () => void addImages() } : {})} maxLength={SAY_MAX} testID="terminal-say" view={direct} text={text} onChangeText={setText} onSend={()=>void send()} disabled={!sayOpen||(!text.trim()&&!(row.images&&images.length))} busy={sending}/>:null}
           </View>
         ) : null}
       </KeyboardAvoidingView>

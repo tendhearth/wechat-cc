@@ -649,6 +649,8 @@ export const CliSessionRow = z.object({
   now: CliActivityItem.optional(),
   // live_window(2026-10-18):这条 Claude 会话开在电脑的终端窗口里 ⇒ 说一句会送进那个窗口,在跑时也能说。老 daemon 不带。
   live_window: z.boolean().optional(),
+  // say_images(2027-01-02):说一句时能带图。老 daemon、会话所在的那台还没更新 / 没连上 ⇒ 不带,手机就不给加图。
+  say_images: z.literal(true).optional(),
   // last_say(2026-10-20):最近一句送进窗口的结果 —— 送进窗口是后台的,手机发出后看这里改说法(sending → sent / failed)。老 daemon 不带。
   last_say: z.object({ id: z.string(), state: z.enum(['sending', 'sent', 'failed']), error: z.string().optional(), at: z.number() }).optional(),
   // matter_id(M4c,2026-11-04):这条会话的那件事(kind='terminal');App 的终端行点进 /matter/<id>。老 daemon / 还没有那件事 不带。

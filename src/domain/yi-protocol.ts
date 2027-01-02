@@ -35,7 +35,7 @@ export function buildCliProjectMemory(id: number, handId: string, params: CliPro
 }
 
 /** 家 → 手:说一句(text),或问送进窗口的那一句后来怎样了(say_id)。 */
-export type YiCliSay = { session_id: string; text: string } | { session_id: string; say_id: string }
+export type YiCliSay = { session_id: string; text: string; /** 先用 cli/file 送过去的图。 */ files?: string[] } | { session_id: string; say_id: string }
 export function buildCliSay(id: number, params: YiCliSay): string {
   return buildRequest(id, 'cli/say', params)
 }
@@ -43,6 +43,11 @@ export function buildCliSay(id: number, params: YiCliSay): string {
 export type YiCliImage = { session_id: string; key: string; i: number; offset: number }
 export function buildCliImage(id: number, params: YiCliImage): string {
   return buildRequest(id, 'cli/image', params)
+}
+/** 家 → 手:主人要发进那台会话里的图,送一块。整张齐了才算有,cli/say 再按 id 带上。 */
+export type YiCliFile = { id: string; mime: string; size: number; sha256: string; offset: number; contentBase64: string }
+export function buildCliFile(id: number, params: YiCliFile): string {
+  return buildRequest(id, 'cli/file', params)
 }
 
 export type YiParsed =
@@ -145,6 +150,8 @@ export interface YiReconcileInfo {
   cliSay?: boolean
   /** 接得住 `cli/image`(主人在手机上看那里的会话里贴的图)。同上。 */
   cliImage?: boolean
+  /** 接得住 `cli/file`(主人从手机往那里的会话发图)。同上。 */
+  cliFile?: boolean
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -283,6 +290,7 @@ export function parseReconcileInfo(v: unknown): YiReconcileInfo {
     ...(pendingOutboxTaskIds ? { pendingOutboxTaskIds } : {}),
     ...(v.cliSay === true ? { cliSay: true } : {}),
     ...(v.cliImage === true ? { cliImage: true } : {}),
+    ...(v.cliFile === true ? { cliFile: true } : {}),
   }
 }
 

@@ -3,6 +3,8 @@ import { useFocusEffect } from 'expo-router'
 import type { CliActivityItemT, CliSessionRowT } from '../backend/types'
 import { useBackendCtx } from './BackendProvider'
 import { useConnection, useQuery } from './hooks'
+import { materialDraftId } from './drafts'
+import { bytesToBase64, uploadImages, type PickedImage } from './image-upload'
 
 /**
  * 终端里的会话没有推送主题(它们的事件只经 hooks 进 daemon),所以看得见的页面自己拉:
@@ -78,9 +80,13 @@ export function useTerminalActions() {
       return { error, rule: receipt.rule }
     },
     /** 说一句:error 同上;sayId 只在送进开着的窗口时有(对上会话行的 last_say 才知道送没送到)。 */
-    say: async (sessionId: string, text: string): Promise<{ error: string | null; sayId: string | null }> => {
+    say: async (sessionId: string, text: string, images: readonly PickedImage[] = []): Promise<{ error: string | null; sayId: string | null }> => {
       let sayId: string | null = null
-      const error = await run(`cli:say:${sessionId}`, async () => { sayId = (await backend.cliSay(sessionId, text)).sayId })
+      const error = await run(`cli:say:${sessionId}`, async () => {
+        const draftId = materialDraftId(`terminal:${sessionId}`)
+        if (images.length) await uploadImages(backend, draftId, images, bytesToBase64)
+        sayId = (await backend.cliSay(sessionId, text, ...(images.length ? [{ draftId, attachmentIds: images.map(i => i.id) }] : []))).sayId
+      })
       return { error, sayId: error === null ? sayId : null }
     },
   }

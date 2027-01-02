@@ -25,8 +25,8 @@
  *    (last YI_HUB_PROGRESS_BUFFER_SIZE = 50 entries across all hands) read via `recentProgress` — newest first.
  */
 import {
-  buildCliImage, buildCliSay, buildNotification, buildRequest, buildResponse, buildError, isYiErrorKind, parseDeskHttpRequest, parseMessage, parseProgressEvent, parseReconcileInfo,
-  type DeskHttpRequest, type DeskHttpResponse, type YiCliImage, type YiCliSay, type YiErrorKind, type YiHandDescriptor, type YiOutboxItem, type YiProgressEvent, type YiReconcileInfo,
+  buildCliImage, buildCliFile, buildCliSay, buildNotification, buildRequest, buildResponse, buildError, isYiErrorKind, parseDeskHttpRequest, parseMessage, parseProgressEvent, parseReconcileInfo,
+  type DeskHttpRequest, type DeskHttpResponse, type YiCliImage, type YiCliFile, type YiCliSay, type YiErrorKind, type YiHandDescriptor, type YiOutboxItem, type YiProgressEvent, type YiReconcileInfo,
 } from '../domain/yi-protocol'
 import {
   isSeatFailoverReason, selectHandAndSeat, type YiHandCandidate, type YiRouteRequest,
@@ -94,6 +94,10 @@ export interface YiHub {
   cliSay(handId: string, params: YiCliSay, timeoutMs: number): Promise<YiCliSayResult>
   /** 取那台电脑上的会话里贴的图,一次一块。 */
   cliImage(handId: string, params: YiCliImage, timeoutMs: number): Promise<YiCliSayResult>
+  /** 往那台送一张图,一次一块。 */
+  cliFile(handId: string, params: YiCliFile, timeoutMs: number): Promise<YiCliSayResult>
+  /** 那台连着,而且收得了图。 */
+  takesFiles(handId: string): boolean
   /** After (re)attach: record what the hand reports in `initialize` and reconcile in-flight tasks. */
   reconcileHand(handId: string, info: YiReconcileInfo): void
   onProgress(cb: (handId: string, ev: YiProgressEvent) => void): () => void
@@ -135,6 +139,7 @@ interface HandState {
   /** 这次连接的握手里说了接得住 `cli/say`。 */
   cliSay?: boolean
   cliImage?: boolean
+  cliFile?: boolean
   reconnecting: boolean
   graceTimer?: ReturnType<typeof setTimeout>
 }
@@ -264,7 +269,7 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
     cooldowns.set(seatId, now() + Math.max(0, ms ?? configuredCooldownMs))
   }
 
-  async function askHand(handId: string, can: 'cliSay' | 'cliImage', build: (id: number) => string, timeoutMs: number): Promise<YiCliSayResult> {
+  async function askHand(handId: string, can: 'cliSay' | 'cliImage' | 'cliFile', build: (id: number) => string, timeoutMs: number): Promise<YiCliSayResult> {
     const state = hands.get(handId), send = state?.send
     if (!state || !send) return { sent: false, why: 'offline' }
     if (!state[can]) return { sent: false, why: 'unsupported' }
@@ -290,7 +295,7 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
     if (send !== undefined && state.send !== send) return false
     state.send = undefined
     state.close = undefined
-    state.cliSay = state.cliImage = false
+    state.cliSay = state.cliImage = state.cliFile = false
     dropSays(handId)
     if (graceMs <= 0 || disposed) {
       // v2: settle all in-flight tasks for this hand immediately as hand_offline.
@@ -315,7 +320,7 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
       if (!state) { state = { descriptor: { handId, capabilities: [] }, gen: 0, reconnecting: false }; hands.set(handId, state) }
       clearGrace(state)
       dropSays(handId)
-      state.cliSay = state.cliImage = false
+      state.cliSay = state.cliImage = state.cliFile = false
       state.send = send
       state.close = close
       state.gen++
@@ -341,6 +346,7 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
       state.reconnecting = false
       state.cliSay = info.cliSay === true
       state.cliImage = info.cliImage === true
+      state.cliFile = info.cliFile === true
       state.descriptor = {
         handId,
         capabilities: info.capabilities ? [...info.capabilities] : state.descriptor.capabilities,
@@ -441,6 +447,8 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
     },
     cliSay: (handId, params, timeoutMs) => askHand(handId, 'cliSay', id => buildCliSay(id, params), timeoutMs),
     cliImage: (handId, params, timeoutMs) => askHand(handId, 'cliImage', id => buildCliImage(id, params), timeoutMs),
+    cliFile: (handId, params, timeoutMs) => askHand(handId, 'cliFile', id => buildCliFile(id, params), timeoutMs),
+    takesFiles: handId => { const s = hands.get(handId); return !!s?.send && s.cliFile === true },
     async dispatchTask(handId, task, timeoutMs) {
       return toExec(await dispatchInternal(handId, task, timeoutMs))
     },

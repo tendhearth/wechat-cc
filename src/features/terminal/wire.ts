@@ -50,7 +50,8 @@ import { findLiveWindow, liveSessionIds, relayToWindow, transcriptStartCwd, type
 import { makeTerminalSay } from './terminal-say'
 import { currentStepOf, makeCliPhoneActions } from './phone-actions'
 import { phoneCliSessionRows } from './phone-sessions'
-import { makeAwaySay, makeAwaySayHandler } from './away-say'
+import { makeAwayFiles, makeAwaySay, makeAwaySayHandler } from './away-say'
+import { keepSaidPicture } from './said-pictures'
 import { makeAwayImage, makeAwayImageHandler } from './away-picture'
 import { makeRemoteReply } from './remote-reply'
 import { CLI_PERMISSION_POLL_CAP_MS, type TerminalRoutesDeps } from './routes'
@@ -82,7 +83,7 @@ import type { LocalHistoryRoots } from '../../daemon/local-import'
 const MISSED_HINT = '这几条当时微信发不出去,手机 App 也没连上,所以没送到你那儿。在 App 里重新连一下,以后就能及时收到。'
 
 /** 工作台里这一块用到的两样:有没有跟外部会话撞文件夹、「今天」里那一节。 */
-export type CliSessionsWorkbench = TodayWorkbench & {matterApprovalStatus?(tool:string,input:unknown,caller:import('../../adapters/workbench/matter-plan-input').PlanCaller):boolean;matterApprovalConsume?(tool:string,input:unknown,caller:import('../../adapters/workbench/matter-plan-input').PlanCaller):void} & { conflictsExternal(cwd: string, source: string, sessionId: string): boolean }
+export type CliSessionsWorkbench = TodayWorkbench & {matterApprovalStatus?(tool:string,input:unknown,caller:import('../../adapters/workbench/matter-plan-input').PlanCaller):boolean;matterApprovalConsume?(tool:string,input:unknown,caller:import('../../adapters/workbench/matter-plan-input').PlanCaller):void} & { conflictsExternal(cwd: string, source: string, sessionId: string): boolean; takeChatImages?(staged: { draftId: string; attachmentIds: string[] }, context: { ownerKey: string; surface: 'phone' }): Array<{ mime: string; bytes: Uint8Array }> }
 
 export interface WireTerminalDeps {
   places?: () => import('../../ports/places').PlacesReader | null
@@ -547,10 +548,17 @@ export function wireTerminal(d: WireTerminalDeps) {
     },
     hub: cliEvents, relay: cliPermissions, core: replyCore, localMachine: osHostname(), log: (t, l) => log(t, l), liveIds: () => liveSessionIds(), steps: terminalSteps,
     resolve: (h, dec) => d.resolvePermission(h, dec),
+    pictures: staged => () => {
+      const bench = d.workbench(), ownerKey = resolveAdminChatId(loadAccess(), loadCompanionConfig(stateDir), null)
+      if (!bench?.takeChatImages || !ownerKey) throw new Error('invalid_attachment')
+      return bench.takeChatImages(staged, { ownerKey, surface: 'phone' }).map(i => keepSaidPicture(stateDir, i.mime, i.bytes))
+    },
     ...(boot.yiHub ? { away: makeAwaySay({ hub: boot.yiHub, mine: follow.mine }), awayImage: makeAwayImage({ hub: boot.yiHub, mine: follow.mine }) } : {}),
   })
+  const awayFiles = makeAwayFiles((mime, bytes) => keepSaidPicture(stateDir, mime, bytes))
+  if (boot.agentConfig?.yi_brain) boot.yiCli?.onFile?.(awayFiles.receive)
   if (boot.agentConfig?.yi_brain) boot.yiCli?.onSay?.(makeAwaySayHandler({
-    actions: phoneActions,
+    actions: phoneActions, files: awayFiles,
     // 上一句还在跑、这一句被拒了:别把上一句的收尾也撤掉
     starting: id => { if (saidFromHome.has(id)) return () => {}; saidFromHome.add(id); return () => { saidFromHome.delete(id) } },
   }))

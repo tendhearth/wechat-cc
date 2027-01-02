@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import type { CliSource } from '../../app/cli-events'
 import { makeStoredTerminalRecordReader, readTerminalBytes, type LocalTerminalTranscript } from '../../lib/terminal-record'
 import type { TerminalStepStore } from '../../ports/terminal-steps'
+import { readSaidPicture, saidPicturePaths } from './said-pictures'
 
 /** 一张图最多这么大(同对话里的文件);一行记录可能带好几张,base64 又大三分之一。 */
 export const SESSION_IMAGE_MAX_BYTES = 20 * 1024 * 1024
@@ -16,14 +17,18 @@ export const SESSION_IMAGE_CHUNK_BYTES = 128 * 1024
 const CACHE_MS = 60_000
 
 const MIME = /^image\/(png|jpeg|gif|webp)$/
-type Part = { type?: unknown; source?: { type?: unknown; media_type?: unknown; data?: unknown } | null; image_url?: unknown }
+type Part = { type?: unknown; text?: unknown; source?: { type?: unknown; media_type?: unknown; data?: unknown } | null; image_url?: unknown }
 
 /** 这一行记录里主人贴的图(工具读出来的图在 tool_result 里面,不算)。 */
-export function recordImages(record: Record<string, unknown>, source: CliSource): Array<{ mime: string; base64: string }> {
+export function recordImages(record: Record<string, unknown>, source: CliSource): Array<{ mime: string; base64: string } | { mime: string; path: string }> {
   const parts = (content: unknown): Part[] => (Array.isArray(content) ? content.filter((p): p is Part => !!p && typeof p === 'object') : [])
   if (source === 'claude') {
     if (record.type !== 'user' || record.isMeta || record.isCompactSummary === true) return []
-    return parts((record.message as { content?: unknown } | null | undefined)?.content).flatMap(p => {
+    const content = (record.message as { content?: unknown } | null | undefined)?.content
+    if (typeof content === 'string') return saidPicturePaths(content)
+    return parts(content).flatMap((p): ReturnType<typeof recordImages> => {
+      // 从手机发来的图:话里写着它在这台的哪个文件(said-pictures.ts)
+      if (p.type === 'text' && typeof p.text === 'string') return saidPicturePaths(p.text)
       const s = p.type === 'image' ? p.source : undefined
       return s?.type === 'base64' && typeof s.media_type === 'string' && MIME.test(s.media_type) && typeof s.data === 'string' ? [{ mime: s.media_type, base64: s.data }] : []
     })
@@ -69,9 +74,9 @@ export function makeSessionPictures(deps: { store: TerminalStepStore; read?: typ
     const record = recordOf(row.key.replace(/:\d+$/, ':0'))
     const one = record && recordImages(record, local.source)[index]
     if (!one) return null
-    if (one.base64.length * 0.75 > SESSION_IMAGE_MAX_BYTES) return 'too_large'
-    const bytes = Buffer.from(one.base64, 'base64')
-    if (!bytes.length) return null
+    const bytes = 'path' in one ? readSaidPicture(one.path, SESSION_IMAGE_MAX_BYTES)
+      : one.base64.length * 0.75 > SESSION_IMAGE_MAX_BYTES ? 'too_large' : Buffer.from(one.base64, 'base64')
+    if (bytes === 'too_large' || !bytes?.length) return bytes === 'too_large' ? bytes : null
     const image = { mime: one.mime, bytes, sha256: createHash('sha256').update(bytes).digest('hex') }
     last = { key: cacheKey, at: now(), image }
     return image

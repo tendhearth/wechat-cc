@@ -1,8 +1,9 @@
 import { PHONE_FRAME_BUDGET_BYTES, framedTooLargeFor } from '../../domain/matters/phone-scope'
+import z from 'zod'
 import { ownsMethod, type PhoneHandler } from '../../lib/phone-route-table'
 import { ACTIVITY_FULL_MAX, ACTIVITY_MAX_ITEMS, ACTIVITY_TEXT_MAX, DETAIL_MAX } from './cli-activity'
 import { imageChunk } from './session-pictures'
-import { KEPT_STEP, PHONE_CLI_SAY_MAX, type CliPhoneActions } from './phone-actions'
+import { KEPT_STEP, PHONE_CLI_SAY_MAX, SAY_PICTURES_MAX, type CliPhoneActions } from './phone-actions'
 
 /**
  * 主人终端操作的共享 HTTP 处理器，由 terminal/routes.ts 接到同一条 /v1 路由。
@@ -29,6 +30,9 @@ function fitted(build: (max: number) => object, max: number): Response {
   while (max > 64 && framedTooLargeFor(body, PHONE_FRAME_BUDGET_BYTES)) { max = Math.floor(max / 2); body = JSON.stringify(build(max)) }
   return new Response(body, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } })
 }
+
+/** 先传到这台暂存的图(同跟 CC 说的那一套)。 */
+const SayPicturesBody = z.object({ draftId: z.string().uuid().toLowerCase(), attachmentIds: z.array(z.string().uuid().toLowerCase()).min(1).max(SAY_PICTURES_MAX).refine(ids => new Set(ids).size === ids.length) })
 
 export function terminalOwnerHandlers(deps: TerminalPhoneRoutesDeps): Record<string,PhoneHandler<{ operator: boolean } | undefined>> {
   return {
@@ -127,10 +131,15 @@ export function terminalOwnerHandlers(deps: TerminalPhoneRoutesDeps): Record<str
       if (req.method !== 'POST') return json({ ok: false, error: 'method_not_allowed' }, 405)
       if (!deps.cliActions) return json({ ok: false, error: 'cli_actions_not_wired' }, 503)
       const b = await bodyOf(req)
-      const sessionId = b?.['session_id'], text = typeof b?.['text'] === 'string' ? (b['text'] as string).trim() : ''
+      const staged = b?.['attachmentIds'] === undefined && b?.['draftId'] === undefined ? undefined : SayPicturesBody.safeParse(b)
+      if (staged && !staged.success) return json({ ok: false, error: 'invalid' }, 400)
+      const sessionId = b?.['session_id'], said = typeof b?.['text'] === 'string' ? (b['text'] as string).trim() : ''
+      // 只发图、一个字没写:和在电脑上只贴图一个写法
+      const text = said || (staged ? '[图片]' : '')
       if (!b || typeof sessionId !== 'string' || !SESSION_ID_RE.test(sessionId) || !text || text.length > PHONE_CLI_SAY_MAX || text.includes('\0')) return json({ ok: false, error: 'invalid' }, 400)
       try {
-        const r = await deps.cliActions.say(sessionId, text)
+        if (staged && !deps.cliActions.pictures) return json({ ok: false, error: 'images_not_wired' }, 503)
+        const r = await deps.cliActions.say(sessionId, text, ...(staged ? [deps.cliActions.pictures!(staged.data)] : []))
         if (r.ok) return json({ ok: true, accepted: true, ...(r.say_id ? { say_id: r.say_id } : {}) })
         return json({ ok: false, error: r.error }, r.error === 'not_found' ? 404 : 409)
       } catch { return json({ ok: false, error: 'unavailable' }, 503) }

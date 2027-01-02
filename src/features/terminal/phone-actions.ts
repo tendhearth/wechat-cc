@@ -8,6 +8,7 @@
  */
 import type { LocalTerminalTranscript } from '../../lib/terminal-record'
 import { randomBytes } from 'node:crypto'
+import { rmSync } from 'node:fs'
 import { rowInfo, type CliEventHub, type CliSessionInfo } from '../../app/cli-events'
 import type { CliSessionView } from '../../ports/cli-session'
 import type { TerminalStepPayload } from '../../ports/terminal-steps'
@@ -20,6 +21,9 @@ import type { PictureStep, SessionImage, SessionImageChunk } from './session-pic
 
 /** 手机上说一句最多这么长(终端那头是一句 prompt,不是贴文件)。 */
 export const PHONE_CLI_SAY_MAX = 4000
+/** 一句最多带这么多张、一张最多这么大(同跟 CC 说)。 */
+export const SAY_PICTURES_MAX = 4
+export const SAY_PICTURE_MAX_BYTES = 5 * 1024 * 1024
 
 export type CliPhonePermissionResult = { ok: true; rule?: string } | { ok: false; error: 'not_found' | 'cli_not_actionable' | 'cli_permission_stale' }
 export type CliPhoneActivityResult = { ok: true; items: Array<TerminalStepPayload & { id?: string }>; earlier?: string | null; source?: 'live' | 'archive' } | { ok: false; error: 'not_found' | 'cli_session_remote' | 'no_transcript' | 'invalid' }
@@ -31,13 +35,18 @@ type SessionFile = { session_id: string; source: string; transcript_path?: strin
 /** 送进开着的窗口那一句的结果(10-20 真机:手机先说「已送进」,其实 relay 在后台、失败了也没人告诉它)。只记每条会话最近一句。 */
 export interface CliPhoneSayState { id: string; state: 'sending' | 'sent' | 'failed'; error?: string; at: number }
 /** say_id 只在送进开着的窗口时给(那条路是后台的,要回头看结果);resume 那条路收下就是开跑了。 */
-export type CliPhoneSayResult = { ok: true; say_id?: string } | { ok: false; error: 'not_found' | 'cli_session_busy' | 'cli_session_ended' | 'cli_session_remote' | 'cli_computer_offline' | 'cli_session_gone' | 'cli_folder_gone' }
+export type CliPhoneSayResult = { ok: true; say_id?: string } | { ok: false; error: 'not_found' | 'cli_session_busy' | 'cli_session_ended' | 'cli_session_remote' | 'cli_computer_offline' | 'cli_session_gone' | 'cli_folder_gone' | 'invalid_attachment' }
+/** 这句要带的图:定了能说才去取,取来的是这台上的文件。 */
+export type SayPictures = () => string[]
 
 export type CliPhoneSayError = Extract<CliPhoneSayResult, { ok: false }>['error']
 /** 交给另一台电脑去说(away-say.ts)。silent = 送出去了,没等到回音。 */
 export type AwaySayOutcome = { state: 'accepted'; say_id?: string } | { state: 'refused'; error: CliPhoneSayError } | { state: 'silent' }
 export interface AwaySay {
-  say(s: CliSessionInfo, text: string): Promise<AwaySayOutcome>
+  /** images:这台上的图文件,先送到那台再说。 */
+  say(s: CliSessionInfo, text: string, images?: readonly string[]): Promise<AwaySayOutcome>
+  /** 那台现在收不收得了图。 */
+  takesPictures?(handId: string): boolean
   /** 送进窗口那一句后来怎样了;连接断了 / 等不到 ⇒ null。 */
   settled(s: CliSessionInfo, sayId: string): Promise<Pick<CliPhoneSayState, 'state' | 'error'> | null>
 }
@@ -60,7 +69,11 @@ export interface CliPhoneActions {
   rememberRule?(hash: string): string | undefined
   permission(target: { hash?: string; session_id?: string }, decision: 'allow' | 'deny', remember?: true): CliPhonePermissionResult
   /** 会话在另一台电脑上 ⇒ 经那台收下才回,所以是 Promise;这台上的当场回。 */
-  say(sessionId: string, text: string): CliPhoneSayResult | Promise<CliPhoneSayResult>
+  say(sessionId: string, text: string, pictures?: SayPictures): CliPhoneSayResult | Promise<CliPhoneSayResult>
+  /** 手机传到这台暂存的图 ⇒ 落成这台上的文件。没接(没有工作台)⇒ 缺席。 */
+  pictures?(staged: { draftId: string; attachmentIds: string[] }): SayPictures
+  /** 这条会话现在能不能连图一起说。 */
+  takesPictures?(s: { source: string; origin_agent?: string | null | undefined; machine?: string | null | undefined }): boolean
   /** 这条会话最近一句送进窗口的结果;没有 ⇒ null。 */
   lastSay?(sessionId: string): CliPhoneSayState | null
   /** 最近几步(跑了什么、改了哪、说了什么)—— 从这件事的步读(M6d:第一次看时建那件事、导入一次),手机上看着它跑(2026-10-17)。 */
@@ -92,6 +105,7 @@ export interface CliPhoneActionsDeps {
   awayImage?: AwayImage
   localMachine?: string
   log: (tag: string, line: string) => void
+  pictures?: CliPhoneActions['pictures']
   /** 开着窗口的会话 id(live-window.ts liveSessionIds);缺席 ⇒ 空。 */
   liveIds?: () => Set<string>
   /** 这件事的步(M4b):增量读进来再从步里拿;还没有那件事 ⇒ view 当场建、导入一次(M6d,不再直接解析记录)。 */
@@ -103,6 +117,15 @@ export interface CliPhoneActionsDeps {
   /** 结束了的会话接着说之前:记录、文件夹还在不在。缺席 ⇒ 不查,直接接。 */
   reopen?: (s: CliSessionInfo) => { ok: true; session: CliSessionInfo } | { ok: false; error: 'cli_session_gone' | 'cli_folder_gone' }
 }
+
+const UNSURE = '这句发过去了，但那台电脑没回话，不确定送到没有。先看看会话里有没有，再决定要不要重发。'
+/** 带图的是先收下再送,被拒了手机只看得到这一句。 */
+const PICTURE_SAY_FAILED: Partial<Record<CliPhoneSayError, string>> = {
+  cli_computer_offline: '那台电脑没连上，没送到。', cli_session_busy: '它还在跑，没送进去。这一轮做完再发。',
+  cli_session_ended: '这个会话接不回去了，没送到。', cli_session_gone: '那台电脑上已经没有这个会话的记录了，没送到。', cli_folder_gone: '会话的文件夹不在了，没送到。',
+}
+/** 没带图 ⇒ 空;带了却取不到 ⇒ null(不只发文字)。 */
+const take = (pictures: SayPictures | undefined): string[] | null => { try { return pictures ? pictures() : [] } catch { return null } }
 
 export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions {
   const lastSays = new Map<string, CliPhoneSayState>()
@@ -127,6 +150,22 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
     lastSays.set(sessionId, { id, state: 'sending', at: Date.now() })
     if (lastSays.size > 200) lastSays.delete(lastSays.keys().next().value!)
   }
+  /** 带图的:传过去可能要好一会儿,手机不干等 —— 先收下,送到没有走「最近一句」那条路说。 */
+  function sayAwayWithPictures(away: AwaySay, s: CliSessionInfo, text: string, images: readonly string[]): CliPhoneSayResult {
+    const id = s.session_id, sayId = randomBytes(6).toString('hex')
+    noteSay(id, sayId)
+    void (async () => {
+      const r = await away.say(s, text, images)
+      deps.log('CLI_REPLY', `phone say +${images.length} picture(s) → ${s.source}/${id.slice(0, 6)} on ${s.origin_agent}: ${r.state === 'refused' ? r.error : r.state}`)
+      if (r.state === 'refused') return settleSay(id, sayId, { state: 'failed', error: PICTURE_SAY_FAILED[r.error] ?? '没送到那台电脑，请再发一次。' })
+      if (r.state === 'silent') return settleSay(id, sayId, { state: 'failed', error: UNSURE })
+      const o = r.say_id ? await away.settled(s, r.say_id) : { state: 'sent' as const }
+      if (o) settleSay(id, sayId, o)
+    })().catch(() => settleSay(id, sayId, { state: 'failed', error: '没送到那台电脑，请再发一次。' }))
+      // 会话在那台,图那台自己留着;这里的只是过路
+      .finally(() => { for (const p of images) rmSync(p, { force: true }) })
+    return { ok: true, say_id: sayId }
+  }
   async function sayAway(away: AwaySay, s: CliSessionInfo, text: string): Promise<CliPhoneSayResult> {
     const id = s.session_id, r = await away.say(s, text)
     deps.log('CLI_REPLY', `phone say → ${s.source}/${id.slice(0, 6)} on ${s.origin_agent}: ${r.state === 'refused' ? r.error : r.state}`)
@@ -135,7 +174,7 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
     const sayId = r.state === 'accepted' ? r.say_id! : randomBytes(6).toString('hex')
     noteSay(id, sayId)
     // 送出去了没回音:可能已经送到。说「没送到」主人会重发,就成了两遍
-    if (r.state === 'silent') settleSay(id, sayId, { state: 'failed', error: '这句发过去了，但那台电脑没回话，不确定送到没有。先看看会话里有没有，再决定要不要重发。' })
+    if (r.state === 'silent') settleSay(id, sayId, { state: 'failed', error: UNSURE })
     // 等不到结果就一直是「在送」,手机自己会说还没确认
     else void away.settled(s, sayId).then(o => { if (o) settleSay(id, sayId, o) }, () => {})
     return { ok: true, say_id: sayId }
@@ -168,7 +207,9 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
       deps.log('CLI_PERMISSION', `${decision} from phone hash=${hash}`)
       return { ok: true, ...(typeof receipt === 'string' ? { rule: receipt } : {}) }
     },
-    say(sessionId, text) {
+    ...(deps.pictures ? { pictures: deps.pictures } : {}),
+    takesPictures: s => !!deps.pictures && s.source !== 'agy' && (!elsewhere(s) || !!s.origin_agent && deps.away?.takesPictures?.(s.origin_agent) === true),
+    say(sessionId, text, pictures) {
       const v = view(sessionId)
       if (!v) return { ok: false, error: 'not_found' }
       // agy 的对话是读它的库记下来的,没有钩子、也接不着说
@@ -180,15 +221,20 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
       const s0 = row ? rowInfo(row) : deps.hub.lookup(sessionId)
       const local0 = !!s0 && s0.session_id === sessionId && !s0.origin_agent && !(s0.machine && deps.localMachine && s0.machine !== deps.localMachine)
       // 在跑没在跑、窗口开没开着,只有那台知道:交给它按同一套规矩定
-      if (deps.away && s0 && s0.session_id === sessionId && !local0) return sayAway(deps.away, s0, text)
+      if (deps.away && s0 && s0.session_id === sessionId && !local0) {
+        const images = take(pictures)
+        return !images ? { ok: false, error: 'invalid_attachment' } : images.length ? sayAwayWithPictures(deps.away, s0, text, images) : sayAway(deps.away, s0, text)
+      }
       const w = local0 ? deps.core.live?.(s0!) ?? null : null
       if (w) {
+        const images = take(pictures)
+        if (!images) return { ok: false, error: 'invalid_attachment' }
         deps.log('CLI_REPLY', `phone say → live window ${w.name} for ${s0!.source}/${sessionId.slice(0, 6)}`)
         const sayId = randomBytes(6).toString('hex')
         noteSay(sessionId, sayId)
         // 已经回了「收下」:没送进去(网络闸门 / 超时 / 窗口名失效)不能只进日志 —— 会话歇着就记成这条会话的下一句,
         // 手机列表上看得见(同非窗口那条路的「没跑起来」);在跑 / 在等批准就不记,免得把它说成歇着(评审 10-19 #3)。
-        void deps.core.resume(s0!, text).then(r => {
+        void deps.core.resume(s0!, text, ...(images.length ? [{ images }] : [])).then(r => {
           if (r.kind !== 'failed') { settleSay(sessionId, sayId, { state: 'sent' }); return }
           settleSay(sessionId, sayId, { state: 'failed', error: r.text })
           deps.log('CLI_REPLY', `phone relay failed for ${s0!.source}/${sessionId.slice(0, 6)}: ${r.text}`)
@@ -215,8 +261,10 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
         if (!r.ok) return r
         s = r.session
       }
+      const images = take(pictures)
+      if (!images) return { ok: false, error: 'invalid_attachment' }
       deps.log('CLI_REPLY', `phone say → ${s.source}/${sessionId.slice(0, 6)}${v.status === 'ended' ? ' (reopened)' : ''}`)
-      void deps.core.resume(s, text).catch(err => deps.log('CLI_REPLY', `phone resume failed: ${err instanceof Error ? err.message : String(err)}`))
+      void deps.core.resume(s, text, ...(images.length ? [{ images }] : [])).catch(err => deps.log('CLI_REPLY', `phone resume failed: ${err instanceof Error ? err.message : String(err)}`))
       return { ok: true }
     },
     lastSay(sessionId) { return lastSays.get(sessionId) ?? null },
@@ -295,9 +343,9 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
       return currentStepOf(s, { localMachine: deps.localMachine, steps: deps.steps })
     },
   }
-  return {...actions,say(id,text){
+  return {...actions,say(id,text,pictures){
     const noted=(result:CliPhoneSayResult)=>{if(result.ok)deps.recordReference?.(id,text);return result}
-    const result=actions.say(id,text)
+    const result=actions.say(id,text,pictures)
     return result instanceof Promise?result.then(noted):noted(result)
   }}
 }

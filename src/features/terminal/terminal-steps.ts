@@ -15,12 +15,13 @@ import { STEP_KEY_PREFIX, type TerminalStepPayload, type TerminalStepPage, type 
 import type { TerminalEventIn, TerminalTurnLog } from '../../ports/terminal-turns'
 import { codexSpokenWords } from '../../domain/codex-input'
 import { makeSessionPictures } from './session-pictures'
+import { saidWords } from './said-pictures'
 import { ACTIVITY_FULL_MAX, ACTIVITY_TEXT_MAX, claudeCompaction, codexBrowserActivity, codexInstructionActivity, feedActivity } from './cli-activity'
 
 /** 出门前把 Codex 塞进主人那句话里的标签和附件清单收掉;库里存的还是原样,旧的也一起好。 */
 function spoken<T extends { kind: string; text: string; full?: string }>(item: T): T {
   if (item.kind !== 'you') return item
-  const raw = item.full ?? item.text, words = codexSpokenWords(raw)
+  const raw = item.full ?? item.text, words = saidWords(codexSpokenWords(raw))
   if (words === raw) return item
   const { full: _full, ...rest } = item
   return (words.length > ACTIVITY_TEXT_MAX ? { ...rest, text: words.slice(0, ACTIVITY_TEXT_MAX - 1) + '…', full: words } : { ...rest, text: words }) as T

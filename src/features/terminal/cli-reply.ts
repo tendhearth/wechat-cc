@@ -6,6 +6,8 @@
  *
  * 纯逻辑:解析 + 组命令行。跑与回都在 features/terminal/reply-handler.ts。
  */
+import { dirname } from 'node:path'
+import { withPicturePaths } from './said-pictures'
 import type { CliSource } from '../../app/cli-events'
 
 export type CliReply =
@@ -58,12 +60,12 @@ export function parseCliReply(text: string): CliReply | null {
  * 自己开过这条会话的文件夹;dangerously 对应 `--force`(命令除非明确拒绝一律放行)。
  */
 /** bins:daemon 启动时解析出的可执行文件(launchd 起的 daemon PATH 里没有 ~/.local/bin,裸名字起不来)。 */
-export function resumeCommand(source: CliSource, sessionId: string, text: string, dangerously: boolean, bins: { claude?: string } = {}): { cmd: string; args: string[] } {
+export function resumeCommand(source: CliSource, sessionId: string, text: string, dangerously: boolean, bins: { claude?: string } = {}, images: readonly string[] = []): { cmd: string; args: string[] } {
   if (source === 'claude') {
-    return { cmd: bins.claude ?? 'claude', args: ['-p', '--resume', sessionId, ...(dangerously ? ['--dangerously-skip-permissions'] : []), '--', text] }
+    return { cmd: bins.claude ?? 'claude', args: ['-p', '--resume', sessionId, ...(dangerously ? ['--dangerously-skip-permissions'] : []), ...(images.length ? ['--add-dir', dirname(images[0]!)] : []), '--', withPicturePaths(text, images)] }
   }
   if (source === 'cursor') {
-    return { cmd: 'cursor-agent', args: [`--resume=${sessionId}`, '-p', '--trust', ...(dangerously ? ['--force'] : []), '--', text] }
+    return { cmd: 'cursor-agent', args: [`--resume=${sessionId}`, '-p', '--trust', ...(dangerously ? ['--force'] : []), '--', withPicturePaths(text, images)] }
   }
-  return { cmd: 'codex', args: ['exec', '--skip-git-repo-check', ...(dangerously ? ['--dangerously-bypass-approvals-and-sandbox'] : []), 'resume', '--', sessionId, text] }
+  return { cmd: 'codex', args: ['exec', '--skip-git-repo-check', ...(dangerously ? ['--dangerously-bypass-approvals-and-sandbox'] : []), 'resume', ...images.flatMap(p => ['-i', p]), '--', sessionId, text] }
 }

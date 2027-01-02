@@ -249,7 +249,7 @@ export interface Backend {
   /** 对终端会话接着说一句(同微信「@码」):收下即回,结果成为这条会话的下一句。在跑 ⇒ 'busy';已结束 ⇒ 'cli_ended';在别的电脑上 ⇒ 'cli_remote'。 
    *  sayId:送进开着的窗口时 daemon 给的,对上会话行 last_say.id 才知道送没送到;不开窗口的那条路 / 老 daemon ⇒ null。 */
   cliStop?(sessionId:string,runId:string):Promise<void>
-  cliSay(sessionId: string, text: string): Promise<{ sayId: string | null }>
+  cliSay(sessionId: string, text: string, images?: { draftId: string; attachmentIds: string[] }): Promise<{ sayId: string | null }>
   /** 看着它跑(GET /m/api/cli/activity,2026-10-17):最近几步,旧 → 新。在别的电脑上 ⇒ 'cli_session_remote';没有记录 ⇒ 'no_transcript';老电脑 ⇒ 'not_found' 之类。 */
   cliActivity(sessionId: string): Promise<CliActivityItemT[]>
   /** 那一步贴的第 index 张图,按块(GET /v1/cli/session-image)。stepId = 步里的 id(带图的才有)。那台没连上 ⇒ 'cli_offline';那台还没更新 ⇒ 'cli_remote'。 */

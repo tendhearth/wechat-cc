@@ -10,6 +10,9 @@ import { clearDrafts, setPairingScope } from './drafts'
 import { withProviders } from './providers.test-support'
 
 const host = vi.hoisted(() => ({ id: 'terminal-a' }))
+const picker = vi.hoisted(() => ({ pick: vi.fn() }))
+vi.mock('expo-image-picker', () => ({ launchImageLibraryAsync: picker.pick, UIImagePickerPreferredAssetRepresentationMode: { Compatible: 'compatible' } }))
+vi.mock('expo-crypto', () => ({ CryptoDigestAlgorithm: { SHA256: 'SHA-256' }, digest: async () => new ArrayBuffer(32), randomUUID: () => crypto.randomUUID(), getRandomBytes: (n: number) => crypto.getRandomValues(new Uint8Array(n)) }))
 const createRoot = createRequire(import.meta.url)('react-dom/client').createRoot as (container: Element) => { render(node: ReactNode): void; unmount(): void }
 
 vi.mock('react-native', async () => {
@@ -118,6 +121,37 @@ describe('terminal async send draft ownership', () => {
     await act(() => h.reply.resolve({ sayId: null })); await flush()
     expect(input().value).toBe('new pairing draft')
     expect(container.querySelector('[data-testid="terminal-detail-note"]')).toBeNull()
+  })
+})
+
+describe('连图一起说(2027-01-02)', () => {
+  const click = async (id: string) => { await act(async () => { container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!.click() }); await flush(); await flush() }
+  const has = (id: string) => container.querySelector(`[data-testid="${id}"]`) !== null
+  const photo = { canceled: false, assets: [{ base64: 'AQID', mimeType: 'image/png', fileName: 'a.png', uri: 'file:///a.png' }] }
+  function pictures() {
+    const h = delayedBackend(), uploadChunk = vi.fn(async (p: { id: string; draftId: string }) => ({ id: p.id, draftId: p.draftId, size: 3, nextOffset: 3, status: 'ready' as const }))
+    h.backend.cliSessions = async () => [{ ...session('terminal-a'), say_images: true }]
+    h.backend.uploadStatus = async () => { throw new BackendError('not_found') }
+    h.backend.uploadChunk = uploadChunk as never
+    return { ...h, uploadChunk }
+  }
+  it('电脑说收得了图才有加图;只有图也能发:先传完再说,收下了就清', async () => {
+    const plain = delayedBackend(); await show(plain.backend)
+    expect(has('terminal-say-add')).toBe(false)
+    const h = pictures(); picker.pick.mockResolvedValueOnce(photo); await show(h.backend)
+    await click('terminal-say-add')
+    expect(has('terminal-say-images')).toBe(true)
+    await send()
+    expect(h.uploadChunk).toHaveBeenCalledOnce()
+    expect(h.say).toHaveBeenCalledExactlyOnceWith('terminal-a', '', { draftId: h.uploadChunk.mock.calls[0]![0].draftId, attachmentIds: [h.uploadChunk.mock.calls[0]![0].id] })
+    await act(() => h.reply.resolve({ sayId: 'x' })); await flush()
+    expect(has('terminal-say-images')).toBe(false)
+  })
+  it('没发出去:图和字都留着', async () => {
+    const h = pictures(); picker.pick.mockResolvedValueOnce(photo); await show(h.backend)
+    await click('terminal-say-add'); await type('看看这张'); await send()
+    await act(() => h.reply.reject(new BackendError('busy'))); await flush()
+    expect([has('terminal-say-images'), input().value]).toEqual([true, '看看这张'])
   })
 })
 

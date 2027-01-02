@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process'
 import { wrapForProcessTree } from '../../lib/jobspawn'
 import { readFileSync, statSync, openSync, readSync, closeSync } from 'node:fs'
 import { parseCliReply, resumeCommand } from './cli-reply'
+import { withPicturePaths } from './said-pictures'
 import { renderTranscriptTail } from '../../domain/cli-transcript'
 import { renderTurnSteps, VIEW_STEPS_READ } from './cli-activity'
 import type { TerminalSteps } from './terminal-steps'
@@ -145,7 +146,7 @@ export interface CliReplyCore {
    * --dangerously-skip-permissions / --force / bypass-approvals 去跑。窗口那条路:窗口本身有主人给它的权限,不变;
    * 往窗口里送话的发信小进程也不带免审(交给 liveWindow.relay 的 noBypass)。
    */
-  resume(s: CliSessionInfo, text: string, opts?: { header?: string; noBypass?: boolean }): Promise<ResumeOutcome>
+  resume(s: CliSessionInfo, text: string, opts?: { header?: string; noBypass?: boolean; /** 一起给的图,这台上的文件。 */ images?: readonly string[] }): Promise<ResumeOutcome>
   /** 这条会话开在电脑的窗口里(话会送进窗口,所以它在跑也能说)。 */
   live(s: CliSessionInfo): LiveWindow | null
 }
@@ -178,7 +179,7 @@ export function makeCliReplyCore(deps: CliReplyCoreDeps): CliReplyCore {
       // agy 的对话是读它的库记下来的:接不着说
       if (s.source === 'agy') return { kind: 'failed', text: AGY_NOT_RESUMABLE }
       const w = live(s)
-      if (w) return relayInner(s, w, text, opts?.header === undefined && !opts?.noBypass ? undefined : { ...(opts?.header !== undefined ? { header: opts.header } : {}), ...(opts?.noBypass ? { noBypass: true } : {}) })
+      if (w) return relayInner(s, w, withPicturePaths(text, opts?.images), opts?.header === undefined && !opts?.noBypass ? undefined : { ...(opts?.header !== undefined ? { header: opts.header } : {}), ...(opts?.noBypass ? { noBypass: true } : {}) })
       if (opts?.header) text = `${opts.header}\n${text}`
       const ident = { source: s.source, session_id: s.session_id, cwd: s.cwd, ...(s.machine ? { machine: s.machine } : {}), ...(s.transcript_path ? { transcript_path: s.transcript_path } : {}), ...(s.origin_agent ? { origin_agent: s.origin_agent } : {}) }
       const note = (ev: { kind: 'prompt' } | { kind: 'stop'; text: string }) => { try { deps.hub.observe?.({ ...ident, ...ev }) } catch { /* 登记处出错不影响接着跑 */ } }
@@ -186,7 +187,7 @@ export function makeCliReplyCore(deps: CliReplyCoreDeps): CliReplyCore {
       if(activeRuns.has(s.session_id))return {kind:'failed',text:'cli_session_busy'}
       const current={id:randomUUID(),controller:new AbortController()};activeRuns.set(s.session_id,current)
       let r:ResumeOutcome
-      try{r=await resumeInner(s,text,opts?.noBypass===true,current.controller.signal)}finally{if(activeRuns.get(s.session_id)===current)activeRuns.delete(s.session_id)}
+      try{r=await resumeInner(s,text,opts?.noBypass===true,current.controller.signal,opts?.images)}finally{if(activeRuns.get(s.session_id)===current)activeRuns.delete(s.session_id)}
       note({ kind: 'stop', text: r.kind === 'ok' ? r.text : r.kind === 'timeout' ? `跑了 ${Math.round(RESUME_TIMEOUT_MS / 60_000)} 分钟还没完,先停了。${r.text ? ` ${r.text}` : ''}` : `没跑起来：${r.text}` })
       return r
     },
@@ -213,7 +214,7 @@ export function makeCliReplyCore(deps: CliReplyCoreDeps): CliReplyCore {
     if (!r.ok) { deps.log('CLI_REPLY', `relay ${s.session_id.slice(0, 6)} failed: ${r.error}`); return { kind: 'failed', text: `没送进电脑上开着的窗口(${r.error})` } }
     return { kind: 'relayed', text: w.name }
   }
-  async function resumeInner(s: CliSessionInfo, text: string, noBypass = false,signal?:AbortSignal): Promise<ResumeOutcome> {
+  async function resumeInner(s: CliSessionInfo, text: string, noBypass = false,signal?:AbortSignal,images?:readonly string[]): Promise<ResumeOutcome> {
     if (s.source === 'agy') return { kind: 'failed', text: AGY_NOT_RESUMABLE }
     // 守护 v2:按这条终端会话的来源分类(claude 看 ANTHROPIC_BASE_URL;codex 看它自己的配置层 ——
     // CODEX_HOME/config.toml + 这个目录的项目层,codex 不认 OPENAI_BASE_URL);需要保护且网络不安全才不起 CLI。
@@ -231,7 +232,7 @@ export function makeCliReplyCore(deps: CliReplyCoreDeps): CliReplyCore {
     if(deps.executionConflict?.(s))return{kind:'failed',text:'这条会话或文件夹正在「一起做」里，请在那里继续。'}
     let settle:((closed:boolean)=>void)|undefined,closed=false
     try{settle=deps.reserveExecution?.(s)}catch{return{kind:'failed',text:'这个文件夹有另一项任务正在执行，请稍后再试。'}}
-    const { cmd, args } = resumeCommand(s.source, s.session_id, text, deps.dangerously && !noBypass, deps.claudeBin ? { claude: deps.claudeBin } : {})
+    const { cmd, args } = resumeCommand(s.source, s.session_id, text, deps.dangerously && !noBypass, deps.claudeBin ? { claude: deps.claudeBin } : {}, images)
     const release = deps.holdBusy?.(`cli-resume:${s.session_id.slice(0, 6)}`) ?? (() => {})
     let cwd = s.cwd
     if (s.source === 'claude' && deps.startCwd) { try { cwd = deps.startCwd(s) ?? s.cwd } catch { cwd = s.cwd } }

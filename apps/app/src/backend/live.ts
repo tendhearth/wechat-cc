@@ -549,8 +549,8 @@ export function makeLiveBackend(d: LiveDeps): Backend {
       return (await api.cli.permission({ body: { session_id: p.sessionId, ...(p.hash ? { hash: p.hash } : {}), decision: p.decision, ...(p.remember ? { remember: true } : {}) } })).rule
     },
     cliStop:async(sessionId,runId)=>{await api.cli.stop({body:{session_id:sessionId,run_id:runId,confirmed:true}})},
-    async cliSay(sessionId, text) {
-      const r = await api.cli.say({ body: { session_id: sessionId, text } })
+    async cliSay(sessionId, text, images) {
+      const r = await api.cli.say({ body: { session_id: sessionId, text, ...images } })
       return { sayId: r.say_id ?? null }
     },
     async cliActivity(sessionId) {

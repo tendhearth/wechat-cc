@@ -32,6 +32,8 @@ export type TerminalRow = {
   nowText: string | null
   /** 开在电脑的终端窗口里:说的话直接送进那个窗口,在跑时也能说。 */
   live: boolean
+  /** 说一句时能带图(say_images)。 */
+  images: boolean
 }
 
 /** 一步的说法:daemon 给了 verb + target 就按界面语言拼;认不出的 verb(更新的电脑)/ 没有 verb(模型自己写的说明)⇒ 用 daemon 的 text。 */
@@ -64,6 +66,7 @@ export function terminalRow(s: CliSessionRowT, now: number, lang: Lang): Termina
     hash: p?.hash ?? null,
     nowText: s.status === 'running' && s.now ? stepLabel(s.now, lang) : null,
     live: s.live_window === true,
+    images: s.say_images === true,
   }
 }
 
@@ -110,6 +113,7 @@ export function terminalErrorKey(code: string): MessageKey {
     case 'cli_offline': return 'terminal.computerOffline'
     case 'not_found': return 'terminal.gone'
     case 'uncertain': return 'terminal.uncertain'
+    case 'images_gone': return 'chat.imagesGone'
     default: return 'terminal.failed'
   }
 }

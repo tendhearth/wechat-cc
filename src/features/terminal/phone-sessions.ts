@@ -64,7 +64,8 @@ export function phoneCliSessionRows(deps: PhoneCliSessionsDeps): CliSessionRowT[
   // agy 的对话接不着、拍不了,装着的手机也只认三种来源:不放进这个列表(它在「地方」里)
   const rows = actionableSessions(deps.list()).slice(0, PHONE_CLI_SESSIONS_MAX).map(v => {
     const plain = phoneCliSession(v, ph, actions?.rememberRule)
-    const named = deps.executorName ? { ...plain, displayName: deps.executorName(v.source) } : plain
+    const titled = deps.executorName ? { ...plain, displayName: deps.executorName(v.source) } : plain
+    const named = actions?.takesPictures?.(v) ? { ...titled, say_images: true as const } : titled
     if (v.unhooked) return named
     const runId = actions?.activeRun?.(v.session_id)
     const base = runId ? { ...named, run_id: runId } : named

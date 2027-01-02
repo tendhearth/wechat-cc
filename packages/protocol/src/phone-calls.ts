@@ -143,7 +143,7 @@ export const PHONE_CALLS = {
     stop:call('POST /v1/cli/session-stop',{body:t<{session_id:string;run_id:string;confirmed:true}>()}),
     sessions: call('GET /m/api/cli/sessions', { query: t<{ session_id?: string; unhooked?: '1' }>() }),
     permission: call('POST /m/api/cli/permission', { body: t<{ session_id: string; hash?: string; decision: string; remember?: true }>() }),
-    say: call('POST /m/api/cli/say', { body: t<{ session_id: string; text: string }>() }),
+    say: call('POST /m/api/cli/say', { body: t<{ session_id: string; text: string; draftId?: string; attachmentIds?: string[] }>() }),
     activity: call('GET /m/api/cli/activity', { query: t<{ session_id: string }>() }),
     image: call('GET /v1/cli/session-image', { query: t<{ session_id: string; id: string; i: number; offset: number }>() }),
   },
