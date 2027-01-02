@@ -1,8 +1,7 @@
 // src/daemon/internal-api/routes-plugins.test.ts
 //
-// GET /v1/plugins/list (dashboard) and GET /v1/plugins/registry (marketplace)
-// are the two user-facing discovery routes hidden (infrastructure) plugins
-// must be excluded from — see docs/superpowers/specs/2026-07-11-hidden-plugins-design.md.
+// GET /v1/plugins/list is a user-facing discovery route; hidden (infrastructure)
+// plugins must be excluded from it — see docs/superpowers/specs/2026-07-11-hidden-plugins-design.md.
 // Loading/toggle/execution are untouched by this feature and stay covered by
 // plugins/registry.test.ts.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
@@ -88,29 +87,6 @@ describe('plugin discovery routes (hidden filtering)', () => {
         state: 'success', running: false,
         last_success_at: '2026-07-17T12:00:00+08:00', error: null,
       })
-    })
-  })
-
-  describe('GET /v1/plugins/registry', () => {
-    it('excludes a hidden entry from the catalog; a non-hidden one is present', async () => {
-      writePlugin(bundledDir, 'visible', good('visible'))
-      writePlugin(bundledDir, 'secret', good('secret', { hidden: true }))
-      const catalogPath = join(base, 'catalog.json')
-      writeFileSync(catalogPath, JSON.stringify({
-        plugins: [
-          { name: 'visible', version: '1.0.0', source: { type: 'git', url: 'https://example.com/visible.git' } },
-          { name: 'secret', version: '1.0.0', source: { type: 'git', url: 'https://example.com/secret.git' } },
-        ],
-      }))
-      process.env.WECHAT_CC_PLUGIN_REGISTRY = catalogPath
-
-      const res = await pluginRoutes(deps)['GET /v1/plugins/registry']!(new URLSearchParams(), undefined)
-      expect(res.status).toBe(200)
-      const body = res.body as { plugins: Array<{ name: string }>; error?: string }
-      expect(body.error).toBeUndefined()
-      const names = body.plugins.map(p => p.name)
-      expect(names).toContain('visible')
-      expect(names).not.toContain('secret')
     })
   })
 })

@@ -15,6 +15,7 @@ describe('插件页', () => {
     expect(pluginJob(base, 'zh-Hans')).toBeNull()
     expect([say('downloading'), say('setting_up'), say('done')]).toEqual(['正在下载「天气」…', '正在准备「天气」…', '「天气」弄好了。'])
     expect(say('failed', 'plugin_setup')).toContain('先关着'); expect(say('failed', 'plugin_mismatch')).toContain('没有装'); expect(say('failed', '没见过的')).toContain('没弄成')
+    expect(pluginJob({ ...base, job: { name: 'weather', state: 'failed', error: 'plugin_setup', update: true } }, 'zh-Hans')).toContain('还是原来那一版')
     expect([pluginBusy({}), pluginBusy({ job: { name: 'x', state: 'setting_up' } }), pluginBusy({ job: { name: 'x', state: 'done' } })]).toEqual([false, true, false])
   })
   it('电脑回的每种错各有一句', () => { expect(['plugin_moved', 'plugin_taken', 'busy', 'plugin_catalog', 'x'].map(pluginNote)).toEqual(['plugins.moved', 'plugins.taken', 'plugins.busy', 'plugins.stale', 'plugins.notDone']) })

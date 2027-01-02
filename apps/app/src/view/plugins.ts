@@ -9,7 +9,7 @@ export function pluginJob(d: PluginsT, lang: Lang): string | null {
   const j = d.job
   if (!j) return null
   const name = [...d.installed, ...d.available].find(p => p.name === j.name)?.title ?? j.name
-  return t(lang, j.state === 'downloading' ? 'plugins.downloading' : j.state === 'setting_up' ? 'plugins.settingUp' : j.state === 'done' ? 'plugins.done' : ENDED[j.error ?? ''] ?? 'plugins.failed', { name })
+  return t(lang, j.state === 'downloading' ? 'plugins.downloading' : j.state === 'setting_up' ? 'plugins.settingUp' : j.state === 'done' ? 'plugins.done' : j.update ? 'plugins.failedUpdate' : ENDED[j.error ?? ''] ?? 'plugins.failed', { name })
 }
 export const installedLine = (p: PluginsT['installed'][number], lang: Lang) =>
   [t(lang, !p.on ? 'plugins.off' : p.ready ? 'plugins.on' : 'plugins.notReady'), p.version, p.update ? t(lang, 'plugins.update', { version: p.update.version }) : ''].filter(Boolean).join(' · ')

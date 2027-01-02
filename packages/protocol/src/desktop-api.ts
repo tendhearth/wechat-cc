@@ -565,12 +565,6 @@ export const A2AInstallResponse = z.union([
 export const A2ARemoveRequest = z.object({ id: z.string() })
 export const A2APauseRequest = z.object({ id: z.string(), paused: z.boolean() })
 
-// ── POST /v1/plugins/toggle ──────────────────────────────────────────────────
-export const PluginToggleRequest = z.object({ name: z.string(), enabled: z.boolean() })
-export type PluginToggleRequestT = z.infer<typeof PluginToggleRequest>
-export const PluginInstallRequest = z.object({ name: z.string() })
-export type PluginInstallRequestT = z.infer<typeof PluginInstallRequest>
-// POST /v1/plugins/upgrade reuses the same { name } shape.
 export const LicenseActivateRequest = z.object({ key: z.string() })
 export type LicenseActivateRequestT = z.infer<typeof LicenseActivateRequest>
 
@@ -1303,39 +1297,6 @@ const PluginsListEntryShape = z.object({
   sync_status: PluginsListSyncStatusShape.nullable(),
 })
 export const PluginsListResponse = z.object({ host_version: z.string(), plugins: z.array(PluginsListEntryShape) })
-
-// ── POST /v1/plugins/toggle ──
-export const PluginToggleResponse = z.object({ ok: z.literal(true), name: z.string(), enabled: z.boolean(), note: z.string() })
-
-// ── GET /v1/plugins/registry ──
-// 市场目录取不到 ⇒ 200 + error + 空 plugins(没有 host_version)。
-const PluginsRegistryEntryShape = z.object({
-  name: z.string(),
-  version: z.string(),
-  display_name: z.string(),
-  description: z.string().nullable(),
-  author: z.string().nullable(),
-  homepage: z.string().nullable(),
-  installed: z.boolean(),
-  installed_version: z.string().nullable(),
-  update_available: z.boolean(),
-})
-export const PluginsRegistryResponse = z.union([
-  z.object({ host_version: z.string(), plugins: z.array(PluginsRegistryEntryShape) }),
-  z.object({ error: z.string(), plugins: z.array(z.never()) }),
-])
-
-// ── POST /v1/plugins/install ──
-export const PluginInstallResponse = z.union([
-  z.object({ ok: z.literal(true), name: z.string(), version: z.string(), note: z.string() }),
-  D2SoftError,
-])
-
-// ── POST /v1/plugins/upgrade ──
-export const PluginUpgradeResponse = z.union([
-  z.object({ ok: z.literal(true), name: z.string(), upgraded: z.boolean(), from: z.string().nullable(), to: z.string(), note: z.string() }),
-  D2SoftError,
-])
 
 // ══ 许可(routes-license.ts)════════════════════════════════════════════
 
@@ -2545,9 +2506,6 @@ export const REQUEST_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/a2a/install': A2AInstallRequest,
   'POST /v1/a2a/remove': A2ARemoveRequest,
   'POST /v1/a2a/pause': A2APauseRequest,
-  'POST /v1/plugins/toggle': PluginToggleRequest,
-  'POST /v1/plugins/install': PluginInstallRequest,
-  'POST /v1/plugins/upgrade': PluginInstallRequest,
   'POST /v1/license/activate': LicenseActivateRequest,
   'POST /v1/cli/upgrade': CliUpgradeRequest,
   'POST /v1/cli/rollback': CliRollbackRequest,
@@ -2722,10 +2680,6 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/phone/enable-relay': PhoneLinkResponse,
   'GET /v1/phone/devices': PhoneDevicesResponse,
   'GET /v1/plugins/list': PluginsListResponse,
-  'POST /v1/plugins/toggle': PluginToggleResponse,
-  'GET /v1/plugins/registry': PluginsRegistryResponse,
-  'POST /v1/plugins/install': PluginInstallResponse,
-  'POST /v1/plugins/upgrade': PluginUpgradeResponse,
   'GET /v1/license/status': LicenseStatusResponse,
   'POST /v1/license/activate': LicenseActivateResponse,
   'POST /v1/license/deactivate': LicenseDeactivateResponse,

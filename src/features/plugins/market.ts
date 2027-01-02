@@ -5,7 +5,7 @@
  */
 import type { PluginMarketT, PluginJobT } from '@wechat-cc/protocol'
 import type { CatalogEntry } from '../../daemon/plugins/catalog'
-import type { FetchProblem } from '../../daemon/plugins/fetch-plugin'
+import { cleanSource } from '../../daemon/plugins/install'
 import { cmpVersion, RETIRED_PLUGINS, type LoadedPlugin } from '../../daemon/plugins/registry'
 
 const CATALOG_MS = 10 * 60_000
@@ -14,7 +14,11 @@ const OWN = 'https://github.com/tendhearth/'
 export interface MarketDeps {
   load(): LoadedPlugin[]
   catalog(): Promise<CatalogEntry[]>
-  fetch(e: CatalogEntry): Promise<{ ok: true } | { ok: false; error: FetchProblem }>
+  /** after 在换上以后跑;它回错误 ⇒ 更新的换回旧版。 */
+  install(e: CatalogEntry, after: (() => Promise<string | null>) | undefined): Promise<{ ok: true } | { ok: false; error: string }>
+  /** 从目录装的:装的时候的来源;不是 ⇒ null。 */
+  origin(p: LoadedPlugin): string | null
+  needsSetup(p: LoadedPlugin): boolean
   setup(p: LoadedPlugin): Promise<boolean>
   enable(name: string, on: boolean): void
   /** 和开机时接上的不一样了。 */
@@ -34,7 +38,7 @@ export function makeMarket(d: MarketDeps) {
   const catalog = async (fresh = false) => {
     if (fresh || !at || now() - at > CATALOG_MS) try {
       // 没写死提交号的不给一键装:说不准装进来的是哪一份
-      got = (await d.catalog()).filter(e => e.source.commit && e.source.url.startsWith('https://')); at = now(); failed = false
+      got = (await d.catalog()).filter(e => e.source.commit && cleanSource(e.source.url)); at = now(); failed = false
     } catch (e) { failed = true; d.log(`catalog: ${e instanceof Error ? e.message : String(e)}`) }
     return got
   }
@@ -42,7 +46,7 @@ export function makeMarket(d: MarketDeps) {
   const turnOn = async (name: string, step: (s: PluginJobT['state']) => void): Promise<string | null> => {
     let p = d.load().find(x => x.name === name)
     if (!p) return 'not_found'
-    if (p.manifest.setup && !p.ready) {
+    if (d.needsSetup(p)) {
       step('setting_up')
       if (!await d.setup(p)) return 'plugin_setup'
       p = d.load().find(x => x.name === name)
@@ -51,9 +55,9 @@ export function makeMarket(d: MarketDeps) {
     d.enable(name, true)
     return null
   }
-  const start = (name: string, first: PluginJobT['state'], run: (step: (s: PluginJobT['state']) => void) => Promise<string | null>): MarketAct => {
+  const start = (name: string, first: PluginJobT['state'], update: boolean, run: (step: (s: PluginJobT['state']) => void) => Promise<string | null>): MarketAct => {
     if (job && job.state !== 'done' && job.state !== 'failed') return { ok: false, error: 'plugin_busy' }
-    const mine: PluginJobT = job = { name, state: first }, release = d.holdBusy('plugin')
+    const mine: PluginJobT = job = { name, state: first, ...(update ? { update: true as const } : {}) }, release = d.holdBusy('plugin')
     void (async () => {
       let error: string | null
       try { error = await run(s => { mine.state = s }) } catch (e) { d.log(`${name}: ${e instanceof Error ? e.message : String(e)}`); error = 'plugin_failed' }
@@ -67,7 +71,7 @@ export function makeMarket(d: MarketDeps) {
   return {
     async view(): Promise<PluginMarketT> {
       const list = await catalog(), installed = shown(), names = new Set(d.load().map(p => p.name)), by = new Map(list.map(e => [e.name, e]))
-      const newer = (p: LoadedPlugin) => { const e = p.source === 'user' ? by.get(p.name) : undefined; return e && cmpVersion(e.version, p.manifest.version ?? '0') === 1 ? e : undefined }
+      const newer = (p: LoadedPlugin) => { const e = by.get(p.name); return e && p.source === 'user' && d.origin(p) === e.source.url && cmpVersion(e.version, p.manifest.version ?? '0') === 1 ? e : undefined }
       const pick = (e: CatalogEntry) => ({ version: e.version, commit: e.source.commit! })
       return {
         ok: true, waiting: d.waiting(), ...(job ? { job } : {}), ...(failed ? { stale: true as const } : {}),
@@ -86,12 +90,12 @@ export function makeMarket(d: MarketDeps) {
       if (!e) return { ok: false, error: 'not_found' }
       if (e.version !== seen.version || e.source.commit !== seen.commit) return { ok: false, error: 'plugin_moved' }
       const was = d.load().find(p => p.name === e.name)
-      if (was?.source === 'bundled') return { ok: false, error: 'plugin_taken' }
-      return start(e.name, 'downloading', async step => {
-        const r = await d.fetch(e)
-        if (!r.ok) return r.error
-        // 已经装着的更新:原来开着就还开着(先把新版的准备做完),关着就还关着
-        return was ? (was.enabled ? turnOn(e.name, step) : null) : own(e) ? turnOn(e.name, step) : null
+      // 同名的是自带的、手放的、从别处装的:不覆盖,信任不跟着名字走
+      if (was && (was.source === 'bundled' || d.origin(was) !== e.source.url)) return { ok: false, error: 'plugin_taken' }
+      return start(e.name, 'downloading', !!was, async step => {
+        // 更新:原来开着就先把新版准备好再算数,关着就还关着。新装:自己的接着准备、打开
+        const r = await d.install(e, (was ? was.enabled : own(e)) ? () => turnOn(e.name, step) : undefined)
+        return r.ok ? null : r.error
       })
     },
     switch(name: string, on: boolean): MarketAct {
@@ -99,8 +103,9 @@ export function makeMarket(d: MarketDeps) {
       if (!p) return { ok: false, error: 'not_found' }
       if (job?.name === name && job.state !== 'done' && job.state !== 'failed') return { ok: false, error: 'plugin_busy' }
       // 自带的那些:准备步骤可能要动微信,不替主人跑,只拨开关
-      if (on && p.source === 'user') return start(name, 'setting_up', step => turnOn(name, step))
+      if (on && p.source === 'user') return start(name, 'setting_up', false, step => turnOn(name, step))
       d.enable(name, on)
+      if (job?.name === name) job = undefined
       return { ok: true }
     },
   }

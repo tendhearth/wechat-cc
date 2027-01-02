@@ -27,7 +27,7 @@ export async function secondaryFixtures(page: Page, mode: FixtureMode = 'normal'
     '/v1/access/list': { ok: true, admins: [owner] },
     '/v1/memory/retractions': { items: empty ? [] : [{ key: 'old', text: '喜欢美式咖啡', section: '偏好', day: '2026-10-28' }] },
     '/v1/plugins/list': { plugins: empty ? [] : [{ name: 'garden-notes', display_name: '花园笔记 / Garden notes', version: '1.0.0', description: longText, enabled: true, ready: true, source: 'user', tools: ['garden_read', 'garden_save'], has_sync: false }, { name: 'archive', display_name: '本机归档', version: '1.0.0', description: '读取你主动交来的本机资料。', enabled: true, ready: false, not_ready_reason: '尚未完成认证', source: 'user', tools: [], has_setup: true }] },
-    '/v1/plugins/registry': { plugins: empty ? [] : [{ name: 'weather', display_name: '天气', version: '1.0.0', description: '查看天气预报。', author: 'Nate Gu & Co.', installed: false }] },
+    '/v1/plugins/market': { ok: true, waiting: false, installed: [], available: empty ? [] : [{ name: 'weather', title: '天气', about: '查看天气预报。', author: 'Nate Gu & Co.', from: 'https://github.com/someone/weather', own: false, version: '1.0.0', commit: '1'.repeat(40) }] },
   }
   await page.route(url => Object.hasOwn(routes, url.pathname), route => {
     const path = new URL(route.request().url()).pathname

@@ -5,11 +5,12 @@ import { join } from 'node:path'
 import { startModules } from '../modules/container'
 import { knowledgeModule } from './wire-knowledge'
 import { openTestDb } from '../../lib/db'
+import type { LoadedPlugin } from '../plugins/registry'
 import type { Bootstrap } from './types'
 
 const base = () => ({ log: () => {}, stateDir: mkdtempSync(join(tmpdir(), 'wk-')), db: openTestDb() })
-async function run(ctx: ReturnType<typeof base> & { configuredAgent: never }) {
-  const mods = await startModules([knowledgeModule(ctx, [])], { log: () => {} })
+async function run(ctx: ReturnType<typeof base> & { configuredAgent: never }, plugins: LoadedPlugin[] = []) {
+  const mods = await startModules([knowledgeModule(ctx, plugins)], { log: () => {} })
   return { k: mods.provided<Bootstrap['knowledge']>('knowledge'), state: mods.status()[0]!.state, mods }
 }
 
@@ -36,6 +37,13 @@ describe('knowledgeModule', () => {
       await r.mods.stopAll(); await r.mods.stopAll()
       expect(closes).toBe(1)
     } catch (err) { k?.store.close(); throw err }
+  })
+  it('主人自己装的 wxsearch 关着 ⇒ 不拿它目录里的程序来用;自带的关着也照用', async () => {
+    const has = async (source: 'user' | 'bundled', enabled: boolean) => {
+      const r = await run({ ...base(), configuredAgent: { knowledge_enabled: true } as never }, [{ name: 'wxsearch', dir: '/nowhere', source, enabled } as LoadedPlugin])
+      await r.mods.stopAll(); return r.k?.embedder !== undefined
+    }
+    expect([await has('user', false), await has('user', true), await has('bundled', false)]).toEqual([false, true, true])
   })
   it('store 打不开 ⇒ degraded,不外抛', async () => {
     const ctx = base()

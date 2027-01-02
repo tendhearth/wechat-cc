@@ -400,7 +400,7 @@ export const PhonePull = z.object({
 export type PhonePullT = z.infer<typeof PhonePull>
 
 /** 正在装 / 准备的那一件(一次只做一件);done / failed 留到下一件开始。 */
-export const PluginJob = z.object({ name: z.string(), state: z.enum(['downloading', 'setting_up', 'done', 'failed']), error: z.string().optional() })
+export const PluginJob = z.object({ name: z.string(), state: z.enum(['downloading', 'setting_up', 'done', 'failed']), error: z.string().optional(), /** 是更新 ⇒ 没成时还是原来那一版。 */ update: z.literal(true).optional() })
 export type PluginJobT = z.infer<typeof PluginJob>
 /** 插件市场(GET /v1/plugins/market,2027-01-02)。version + commit 是主人看到的那一版,装的时候原样带回来。 */
 export const PluginMarket = z.object({

@@ -25,6 +25,13 @@ describe('route-tiers', () => {
     expect(minTierFor('GET /v1/settings/link')).toBe('admin')
   })
 
+  it('settings/link:会话哪怕是 admin 档也拿不到(能换成手机的令牌)', async () => {
+    let made = 0
+    const link = makeRoutes({ deps: { settingsLink: async () => { made++; return 'x' } }, getDelegate: () => null, maybePrefix: () => '', mounted: [] } as never)['GET /v1/settings/link']!
+    expect((await link(new URLSearchParams(), undefined, { tier: 'admin', origin: 'session' } as never)).status).toBe(403); expect(made).toBe(0)
+    expect((await link(new URLSearchParams(), undefined, { tier: 'admin', origin: 'operator' } as never)).status).toBe(200)
+  })
+
   it('selftest converse requires admin (2026-09-18-self-maintenance §1)', () => {
     expect(minTierFor('POST /v1/selftest/converse')).toBe('admin')
   })

@@ -820,6 +820,7 @@ const zh: Record<keyof typeof en, string> = {
   'plugins.done': '「{name}」弄好了。',
   'plugins.failedDownload': '「{name}」没下载成，再试一次。',
   'plugins.failedSetup': '「{name}」装上了，但准备没做完，先关着。点启用可以再试。',
+  'plugins.failedUpdate': '「{name}」没更新成，还是原来那一版。',
   'plugins.failedMatch': '「{name}」和目录写的对不上，没有装。',
   'plugins.failed': '「{name}」没弄成，再试一次。',
   'plugins.moved': '目录刚变过，下面是最新的。',

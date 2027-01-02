@@ -80,13 +80,14 @@ export function knowledgeModule(
       // wxsearch's own manifest spawns itself (`${pluginDir}/wxsearch/
       // embed_subprocess.py` via `${pluginDir}/.venv/bin/python`, see
       // packages/wxsearch/wechat-cc.plugin.json's `spawn`). This works whether
-      // or not wxsearch is enabled/ready as an MCP server — the indexer runs
+      // or not the BUNDLED wxsearch is enabled/ready as an MCP server (one the
+      // owner installed must be turned on first: its code never runs before that) — the indexer runs
       // the script directly, in-process orchestration only, never through MCP.
       // `knowledge_embed_script` is an escape hatch for a non-standard install
       // (e.g. wxsearch vendored somewhere else); when set without a resolvable
       // wxsearch plugin dir, the interpreter falls back to `python3` on PATH
       // (the override is for advanced/manual setups, not the common path).
-      const wxsearchPlugin = loadedPlugins.find(p => p.name === 'wxsearch')
+      const wxsearchPlugin = loadedPlugins.find(p => p.name === 'wxsearch' && (p.source === 'bundled' || p.enabled))
       const knowledgeEmbedModelId = ctx.configuredAgent.knowledge_embed_model ?? 'bge-small-zh-v1.5'
       const embedScriptPath = ctx.configuredAgent.knowledge_embed_script
         ?? (wxsearchPlugin ? join(wxsearchPlugin.dir, 'wxsearch', 'embed_subprocess.py') : undefined)

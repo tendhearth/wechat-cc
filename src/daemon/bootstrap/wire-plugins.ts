@@ -12,7 +12,8 @@ import { disabledProviders, loadAgentConfig } from '../../lib/agent-config'
 import { DELEGATE_PEER_IDS } from '../../lib/provider-ids'
 import { capabilityProviderIds, delegatePeerFor } from '../../domain/capability-matrix'
 import { wechatStdioMcpSpec, delegateStdioMcpSpec, type McpStdioSpec } from './mcp-specs'
-import { loadPlugins, pluginMcpSpecs, pluginsPrint } from '../plugins/registry'
+import { loadPlugins, pluginMcpSpecs, pluginsStale } from '../plugins/registry'
+import { recoverPlugins } from '../plugins/install'
 import { resolveBundledPlugins, type BundledPluginsResolution } from '../plugins/paths'
 import { buildPluginsHealth, pluginsHealthWarning, type PluginsHealth } from '../plugins/health'
 // JSON import — version field is read at module init. resolveJsonModule is
@@ -109,14 +110,14 @@ export function wirePlugins(
   ctx.log('BOOT', bundled
     ? `plugin: bundled plugins dir ${bundled.dir} (via ${bundled.via})`
     : 'plugin: no bundled plugins dir found (env / `wechat-cc plugin source` pointer / app resources / repo all empty)')
+  recoverPlugins(ctx.stateDir, m => ctx.log('BOOT', m))
   const loadedPlugins = loadPlugins({
     stateDir: ctx.stateDir,
     bundledDir: bundled?.dir ?? null,
     hostVersion: selfPkg.version,
     log: (m) => ctx.log('BOOT', `plugin: ${m}`),
   })
-  const booted = pluginsPrint(loadedPlugins)
-  const pluginsChanged = () => { try { return pluginsPrint(loadPlugins({ stateDir: ctx.stateDir, bundledDir: resolve(ctx.stateDir)?.dir ?? null, hostVersion: selfPkg.version })) !== booted } catch { return false } }
+  const pluginsChanged = () => { try { return pluginsStale(loadedPlugins, loadPlugins({ stateDir: ctx.stateDir, bundledDir: resolve(ctx.stateDir)?.dir ?? null, hostVersion: selfPkg.version })) } catch { return false } }
   const pluginsHealth = buildPluginsHealth({ stateDir: ctx.stateDir, resolution: bundled, loaded: loadedPlugins })
   const pluginsWarning = pluginsHealthWarning(pluginsHealth)
   if (pluginsWarning) ctx.log('BOOT', `plugin: ${pluginsWarning}`)

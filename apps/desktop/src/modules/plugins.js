@@ -121,8 +121,10 @@ async function onCardAction(e) {
   const enable = target.dataset.enabled !== 'true'   // flip current state
   target.disabled = true
   try {
-    await v1(invokeApi, V1.plugins.toggle, { body: { name, enabled: enable } })
-    showNote(`已${enable ? '启用' : '停用'} ${name}，CC 空下来会自己重启生效`)
+    await v1(invokeApi, V1.plugins.switch, { body: { name, on: enable } })
+    const failed = await jobEnd(name, `正在准备 ${name}…`)
+    if (failed) showNote(`${name} 没能启用：${failed}`, 'error')
+    else showNote(`已${enable ? '启用' : '停用'} ${name}，CC 空下来会自己重启生效`)
     await refresh()
   } catch (err) {
     target.disabled = false
@@ -206,40 +208,36 @@ async function refreshMarket() {
   const note = document.getElementById('plugins-market-note')
   if (!list) return
   list.innerHTML = '<li class="empty">加载市场中…</li>'
-  const resp = /** @type {{ plugins?: Array<any>, error?: string }} */ (
-    await v1(invokeApi, V1.plugins.registry).catch(err => ({ error: String(err?.message ?? err) }))
+  const resp = /** @type {{ installed?: Array<any>, available?: Array<any>, error?: string, stale?: boolean }} */ (
+    await v1(invokeApi, V1.plugins.market).catch(err => ({ error: String(err?.message ?? err) }))
   )
   if (note) {
-    if (resp?.error) {
-      note.hidden = false
-      // 有默认的市场地址；打不开多半是网络或对方一时不在，叫主人改环境变量是错的建议（命令行 `plugin search` 那边照旧给开发者提示）。
-      note.innerHTML = `市场暂时打不开，过一会儿点「刷新」再试；也可以用上面的「手动添加插件」。<br><small>原因：${escapeHtml(resp.error)}</small>`
-    } else { note.hidden = true }
+    const bad = resp?.error || resp?.stale
+    note.hidden = !bad
+    // 有默认的市场地址；打不开多半是网络或对方一时不在，叫主人改环境变量是错的建议（命令行 `plugin search` 那边照旧给开发者提示）。
+    if (bad) note.innerHTML = `市场暂时打不开，过一会儿点「刷新」再试；也可以用上面的「手动添加插件」。${resp.error ? `<br><small>原因：${escapeHtml(resp.error)}</small>` : ''}`
   }
-  const plugins = resp?.plugins ?? []
+  const plugins = [
+    ...(resp?.installed ?? []).filter(p => p.update).map(p => ({ ...p, ...p.update, upgrade: true })),
+    ...(resp?.available ?? []),
+  ]
   list.innerHTML = ''
   if (plugins.length === 0) {
-    if (!resp?.error) list.innerHTML = '<li class="empty">市场里还没有插件。</li>'
+    if (!resp?.error && !resp?.stale) list.innerHTML = '<li class="empty">现在没有别的可以装。</li>'
     return
   }
   for (const p of plugins) {
     const li = document.createElement('li')
     li.className = 'a2a-agent-card'
-    let btn
-    if (p.update_available) {
-      btn = `<button class="btn" data-action="upgrade" data-name="${escapeHtml(p.name)}">更新 → v${escapeHtml(String(p.version))}</button>`
-    } else if (p.installed) {
-      btn = `<button class="btn ghost" disabled>已安装</button>`
-    } else {
-      btn = `<button class="btn" data-action="install" data-name="${escapeHtml(p.name)}">安装</button>`
-    }
+    const btn = `<button class="btn" data-action="${p.upgrade ? 'upgrade' : 'install'}" data-name="${escapeHtml(p.name)}" data-version="${escapeHtml(p.version)}" data-commit="${escapeHtml(p.commit)}">${p.upgrade ? `更新 → v${escapeHtml(p.version)}` : '安装'}</button>`
     li.innerHTML = `
       <header class="a2a-card-head">
-        <strong>${escapeHtml(String(p.display_name ?? p.name))}</strong>
+        <strong>${escapeHtml(String(p.title ?? p.name))}</strong>
         <span class="plugin-ver">v${escapeHtml(String(p.version))}</span>
         ${p.author ? `<span class="plugin-source">${escapeHtml(String(p.author))}</span>` : ''}
       </header>
-      ${p.description ? `<div class="a2a-card-url">${escapeHtml(String(p.description))}</div>` : ''}
+      ${p.about ? `<div class="a2a-card-url">${escapeHtml(String(p.about))}</div>` : ''}
+      ${!p.upgrade && !p.own ? '<div class="plugin-tools">这是别人写的。安装时不会运行它，装好后由你自己启用。</div>' : ''}
       <div class="a2a-card-actions">${btn}</div>
     `
     list.appendChild(li)
@@ -257,18 +255,25 @@ async function onMarketAction(e) {
   target.disabled = true
   target.textContent = `${verb}中…`
   try {
-    const r = /** @type {Record<string, any>} */ (await v1(invokeApi, action === 'upgrade' ? V1.plugins.upgrade : V1.plugins.install, { body: { name } }))
-    if (r?.ok) {
-      showNote(action === 'upgrade'
-        ? `已更新 ${name} ${r.from ?? ''}→${r.to ?? ''}，CC 空下来会自己重启生效`
-        : `已安装 ${name} v${r.version ?? ''}，默认停用。点上方的「启用」，CC 空下来会自己重启生效。`)
-    } else {
-      showToast(`${verb}失败：${r?.error ?? 'unknown'}`)
-    }
+    await v1(invokeApi, V1.plugins.add, { body: { name, version: target.dataset.version, commit: target.dataset.commit } })
+    const failed = await jobEnd(name, `正在${verb} ${name}…`)
+    if (failed) showNote(`${name} ${verb}失败：${failed}`, 'error')
+    else showNote(`${name} ${verb}好了。开着的插件等 CC 空下来自己重启就生效。`, 'success')
     await refresh()
   } catch (err) {
     showToast(`${verb}失败：${err instanceof Error ? err.message : String(err)}`)
     await refresh()
+  }
+}
+
+/** 装、更新、启用都要一会儿：看着它做完。回失败原因，做成了回 null。 @param {string} name @param {string} doing */
+async function jobEnd(name, doing) {
+  for (;;) {
+    const { job } = /** @type {{ job?: { name: string, state: string, error?: string } }} */ (await v1(invokeApi, V1.plugins.market))
+    if (job?.name !== name || job.state === 'done') return null
+    if (job.state === 'failed') return job.error ?? 'unknown'
+    showNote(doing)
+    await new Promise(r => setTimeout(r, 1000))
   }
 }
 

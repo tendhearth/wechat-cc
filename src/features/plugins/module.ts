@@ -3,10 +3,10 @@ import type { Bootstrap } from '../../daemon/bootstrap'
 import type { Foundation } from '../../daemon/foundation'
 import type { DaemonModule } from '../../daemon/modules/container'
 import { fetchCatalog } from '../../daemon/plugins/catalog'
-import { fetchPlugin } from '../../daemon/plugins/fetch-plugin'
+import { installPlugin, pluginNote } from '../../daemon/plugins/install'
 import { bundledPluginsDir } from '../../daemon/plugins/paths'
 import { loadPlugins, setPluginEnabled } from '../../daemon/plugins/registry'
-import { runPluginSetup } from '../../daemon/plugins/setup'
+import { needsSetup, runPluginSetup } from '../../daemon/plugins/setup'
 import { log } from '../../lib/log'
 import selfPkg from '../../../package.json' with { type: 'json' }
 import { pluginsFeature } from './index'
@@ -20,7 +20,9 @@ export function pluginsModule({ stateDir }: Foundation): DaemonModule<void> {
       return {
         load: () => loadPlugins({ stateDir, bundledDir: bundledPluginsDir(stateDir), hostVersion: selfPkg.version }),
         catalog: async () => (await fetchCatalog()).plugins,
-        fetch: e => fetchPlugin(e, stateDir, { signal, log: say }),
+        install: (e, after) => installPlugin(e, stateDir, { signal, log: say, ...(after ? { after } : {}) }),
+        origin: p => pluginNote(p.dir)?.url ?? null,
+        needsSetup,
         setup: p => runPluginSetup(p, stateDir, { signal, log: say }),
         enable: (name, on) => setPluginEnabled(stateDir, name, on),
         waiting: () => boot.pluginsChanged?.() ?? false,

@@ -211,7 +211,7 @@ export function loadPlugins(deps: LoadPluginsDeps): LoadedPlugin[] {
   const loaded: LoadedPlugin[] = []
   for (const p of byName.values()) {
     const def = p.source === 'bundled'          // default enable-state by trust
-    const enabled = p.name in enabledMap ? enabledMap[p.name]! : def
+    const enabled = Object.hasOwn(enabledMap, p.name) ? enabledMap[p.name]! : def
     const dataDir = pluginDataDir(deps.stateDir, p.name)
     // An enabled plugin's ${dataDir} is its own writable area — ensure it exists
     // BEFORE the healthcheck. Manifests reference it (e.g. `${dataDir}/../wxvault/...`
@@ -243,9 +243,12 @@ export function loadPlugins(deps: LoadPluginsDeps): LoadedPlugin[] {
 /** 功能已经并进 daemon、只留着当库用的老插件:照旧加载(别的插件引它们的代码),但不再当插件给人看。 */
 export const RETIRED_PLUGINS: ReadonlySet<string> = new Set(['wxperson', 'wxfacts', 'wxgraph'])
 
-/** 开着哪些、各是哪一版。插件只在开机时接上,这个和开机时不同 ⇒ 要重启一次才生效。不看 ready:它会自己来回变,不能拿来触发重启。 */
-export const pluginsPrint = (loaded: LoadedPlugin[]): string =>
-  loaded.filter(p => p.enabled && !RETIRED_PLUGINS.has(p.name)).map(p => `${p.name}@${p.manifest.version ?? ''}:${p.source}`).sort().join('\n')
+/** 插件只在开机时接上。开着哪些、各是哪一版和开机时不同,或者那时没准备好的现在好了 ⇒ 要重启一次。原来好好的又坏了不算:重启也没用。 */
+export function pluginsStale(booted: LoadedPlugin[], now: LoadedPlugin[]): boolean {
+  const on = (l: LoadedPlugin[]) => l.filter(p => p.enabled && !RETIRED_PLUGINS.has(p.name))
+  const key = (p: LoadedPlugin) => `${p.name}@${p.manifest.version ?? ''}:${p.source}`, was = new Map(on(booted).map(p => [key(p), p.ready])), is = on(now)
+  return is.length !== was.size || is.some(p => !was.has(key(p)) || p.ready && !was.get(key(p)))
+}
 
 /** MCP specs for plugins that are enabled AND ready — safe to hand the agent. */
 export function pluginMcpSpecs(loaded: LoadedPlugin[]): Record<string, McpStdioSpec> {

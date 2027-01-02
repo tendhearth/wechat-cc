@@ -215,7 +215,9 @@ export function makeRoutes({ deps, getDelegate, maybePrefix, mounted }: MakeRout
     // ── user name (RFC 03 P1.B B3) ──────────────────────────────────────
     // 设置面板链接 (2026-08-25) — 此刻页「手机上改设置」二维码的数据源。
     // 每次调用都换新令牌(单活 10 分钟),与 /set 的链接同一套机制。
-    'GET /v1/settings/link': async () => {
+    'GET /v1/settings/link': async (_q, _b, caller) => {
+      // 这条链接能换成一台手机的令牌:会话(哪怕是 admin 档)不能替主人配手机
+      if (caller?.origin === 'session') return { status: 403, body: { error: 'forbidden' } }
       if (!deps.settingsLink) return { status: 503, body: { error: 'settings_link_not_wired' } }
       const url = await deps.settingsLink()
       if (!url) return { status: 200, body: { ok: false, error: 'no_lan_or_owner' } }

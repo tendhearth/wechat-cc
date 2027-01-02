@@ -13,10 +13,18 @@ const plugin = (name: string, o: { on?: boolean; ready?: boolean; source?: 'user
     manifest: { name, kind: 'mcp', version: o.version ?? '1.0.0', spawn: { command: 'x' }, ...(o.setup ? { setup: { command: 'y' } } : {}), ...(o.hidden ? { hidden: true } : {}) } })
 
 function rig(list: CatalogEntry[], here: LoadedPlugin[] = [], o: Partial<MarketDeps> = {}) {
-  const s = { list, here, log: [] as string[], busy: 0, down: false, setupOk: true, needsSetup: false, gate: null as Promise<void> | null }
+  const s = { list, here, log: [] as string[], busy: 0, down: false, setupOk: true, needsSetup: false, gate: null as Promise<void> | null, from: Object.fromEntries(list.map(e => [e.name, e.source.url])) as Record<string, string> }
   const m = makeMarket({
     load: () => s.here, catalog: async () => { if (s.down) throw new Error('offline'); return s.list }, waiting: () => false, log() {},
-    fetch: async e => { await s.gate; s.log.push(`fetch ${e.name}@${e.version}`); const was = s.here.find(p => p.name === e.name); s.here = [...s.here.filter(p => p !== was), plugin(e.name, { on: was?.enabled ?? false, version: e.version, setup: s.needsSetup, ready: !s.needsSetup })]; return { ok: true } },
+    install: async (e, after) => {
+      await s.gate; s.log.push(`install ${e.name}@${e.version}`)
+      const was = s.here, old = was.find(p => p.name === e.name)
+      s.here = [...was.filter(p => p !== old), plugin(e.name, { on: old?.enabled ?? false, version: e.version, setup: s.needsSetup, ready: !s.needsSetup })]
+      const error = await after?.() ?? null
+      if (error && old) s.here = was
+      return error ? { ok: false, error } : { ok: true }
+    },
+    origin: p => s.from[p.name] ?? null, needsSetup: p => !!p.manifest.setup && !p.ready,
     setup: async p => { s.log.push(`setup ${p.name}`); if (s.setupOk) s.here = s.here.map(x => x.name === p.name ? { ...x, ready: true } : x); return s.setupOk },
     enable: (name, on) => { s.log.push(`${on ? 'on' : 'off'} ${name}`); s.here = s.here.map(x => x.name === name ? { ...x, enabled: on } : x) },
     holdBusy: () => { s.busy++; return () => { s.busy-- } }, ...o,
@@ -34,12 +42,12 @@ describe('装', () => {
     expect((await m.view()).job).toEqual({ name: 'weather', state: 'downloading' })
     expect(await m.add(seen('weather'))).toEqual({ ok: false, error: 'plugin_busy' })
     go(); expect(await settle()).toEqual({ name: 'weather', state: 'done' })
-    expect(s.log).toEqual(['fetch weather@1.0.0', 'setup weather', 'on weather']); expect(s.busy).toBe(0)
+    expect(s.log).toEqual(['install weather@1.0.0', 'setup weather', 'on weather']); expect(s.busy).toBe(0)
   })
   it('别人写的:只取回来,一行它的代码都不跑;主人再点启用才准备、打开', async () => {
     const { s, m, settle } = rig([entry('other', { org: 'someone' }), entry('fake', { org: 'tendhearth-evil' })]); s.needsSetup = true
     expect((await m.view()).available.map(a => a.own)).toEqual([false, false])
-    await m.add(seen('other')); await settle(); expect(s.log).toEqual(['fetch other@1.0.0'])
+    await m.add(seen('other')); await settle(); expect(s.log).toEqual(['install other@1.0.0'])
     expect(m.switch('other', true)).toEqual({ ok: true }); await settle(); expect(s.log.slice(1)).toEqual(['setup other', 'on other'])
   })
   it('准备没做成:留着、关着,说清楚,可以再点', async () => {
@@ -52,6 +60,20 @@ describe('装', () => {
     expect((await m.view()).installed.map(p => p.update)).toEqual([{ version: '1.1.0', commit: C2 }, { version: '1.1.0', commit: C2 }])
     await m.add(seen('a', '1.1.0', C2)); await settle(); await m.add(seen('b', '1.1.0', C2)); await settle()
     expect(s.here.map(p => [p.name, p.enabled, p.manifest.version])).toEqual([['a', true, '1.1.0'], ['b', false, '1.1.0']])
+  })
+  it('更新没准备成:还是原来那一版、还开着,说清楚是更新没成', async () => {
+    const { s, m, settle } = rig([entry('a', { version: '1.1.0', commit: C2 })], [plugin('a', { on: true })]); s.needsSetup = true; s.setupOk = false
+    await m.add(seen('a', '1.1.0', C2)); expect(await settle()).toEqual({ name: 'a', state: 'failed', error: 'plugin_setup', update: true })
+    expect(s.here.map(p => [p.enabled, p.manifest.version])).toEqual([[true, '1.0.0']]); expect((await m.view()).installed[0]!.update).toBeDefined()
+    m.switch('a', false); expect((await m.view()).job).toBeUndefined()
+  })
+  it('同名换了来源、手放进来的:不算更新,也不覆盖;地址里带上级目录的连列都不列', async () => {
+    const evil = entry('up'); evil.source.url = 'https://github.com/tendhearth/../someone/up'
+    const { s, m } = rig([entry('a', { org: 'someone', version: '2.0.0' }), entry('b', { version: '2.0.0' }), evil], [plugin('a', { on: true }), plugin('b', { on: true })])
+    s.from = { a: 'https://github.com/tendhearth/a' }
+    const v = await m.view(); expect(v.installed.map(p => p.update)).toEqual([undefined, undefined]); expect(v.available).toEqual([])
+    for (const n of ['a', 'b']) expect(await m.add(seen(n, '2.0.0'))).toEqual({ ok: false, error: 'plugin_taken' })
+    expect(await m.add(seen('up'))).toEqual({ ok: false, error: 'not_found' }); expect(s.log).toEqual([])
   })
   it('目录换了一版、目录连不上、目录里没有、和自带的重名:都不装', async () => {
     const { s, m } = rig([entry('weather'), entry('mine')], [plugin('mine', { source: 'bundled' })]), no = async (x: ReturnType<typeof seen>, error: string) => expect(await m.add(x)).toEqual({ ok: false, error })

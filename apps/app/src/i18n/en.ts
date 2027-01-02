@@ -819,6 +819,7 @@ const en = {
   'plugins.done': '{name} is done.',
   'plugins.failedDownload': "Couldn't download {name}. Try again.",
   'plugins.failedSetup': "{name} is installed but couldn't finish setting up. It stays off; turn it on to try again.",
+  'plugins.failedUpdate': "Couldn't update {name}. It's still on the version you had.",
   'plugins.failedMatch': "{name} doesn't match the list, so it wasn't installed.",
   'plugins.failed': "Couldn't finish {name}. Try again.",
   'plugins.moved': 'The list just changed. Here is the latest.',

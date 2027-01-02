@@ -1,8 +1,14 @@
 /** 跑一个插件自己写的准备步骤(装依赖之类)。跑的是它的代码:只在主人点了启用之后。 */
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
+import { pluginNote, writePluginNote } from './install'
 import { pluginDataDir } from './paths'
 import type { LoadedPlugin } from './registry'
+
+/** 从目录装的:这一版的准备跑成过才算数(启动命令在、旧产物在都不算)。手放进来的照旧看它自己的健康检查。 */
+export const needsSetup = (p: Pick<LoadedPlugin, 'dir' | 'manifest' | 'ready'>): boolean => !!p.manifest.setup && !(pluginNote(p.dir)?.prepared ?? p.ready)
+
+export function markPrepared(dir: string): void { const n = pluginNote(dir); if (n) writePluginNote(dir, { ...n, prepared: true }) }
 
 export function runPluginSetup(p: Pick<LoadedPlugin, 'name' | 'dir' | 'manifest'>, stateDir: string, o: { signal?: AbortSignal; log?: (line: string) => void; timeoutMs?: number } = {}): Promise<boolean> {
   const setup = p.manifest.setup
@@ -18,6 +24,7 @@ export function runPluginSetup(p: Pick<LoadedPlugin, 'name' | 'dir' | 'manifest'
     let tail = ''
     child.stderr.on('data', (c: Buffer) => { tail = (tail + c.toString()).slice(-400) })
     child.on('error', e => { o.log?.(`${p.name} setup: ${e.message}`); resolve(false) })
-    child.on('close', code => { if (code !== 0) o.log?.(`${p.name} setup exit ${code}: ${tail.trim()}`); resolve(code === 0) })
+    child.on('close', code => { if (code !== 0) o.log?.(`${p.name} setup exit ${code}: ${tail.trim()}`); if (code === 0) markPrepared(p.dir)
+      resolve(code === 0) })
   })
 }

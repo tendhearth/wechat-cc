@@ -220,10 +220,9 @@ export const DESKTOP_CALLS = {
   },
   plugins: {
     list: call('GET /v1/plugins/list'),
-    registry: call('GET /v1/plugins/registry'),
-    toggle: call('POST /v1/plugins/toggle', body()),
-    install: call('POST /v1/plugins/install', body()),
-    upgrade: call('POST /v1/plugins/upgrade', body()),
+    market: call('GET /v1/plugins/market'),
+    add: call('POST /v1/plugins/market/add', body()),
+    switch: call('POST /v1/plugins/market/switch', body()),
   },
   sessions: {
     chats: call('GET /v1/sessions/chats'),

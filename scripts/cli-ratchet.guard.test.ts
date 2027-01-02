@@ -18,8 +18,9 @@ const src = readFileSync(join(ROOT, 'cli.ts'), 'utf8') + readFileSync(join(ROOT,
 // 量的是症状。留下的是结构上的数:链接 daemon 的次数。新命令照旧去 src/cli/<group>.ts,cli.ts 只登记。
 // 38 → 37(A5 · 陪伴,2026-10-25):`sessions` 认默认对话改读 lib/companion-config,不再链 daemon/companion/introspect-runtime。
 // 37 → 35(2026-12-31):网络守护的设置(guard.json)读写搬进 lib/guard-config,`guard` / `hand relay-join` 不再链 daemon/guard/store。
+// 35 → 28(2027-01-02):`plugin` 各条命令从 daemon/plugins 一个入口拿,不再各链四五个文件。
 // @debt CLI 链接 daemon 的次数(CLI 应 spawn / 调接口,不链接它;共享的读法进 src/lib)
-const MAX_DAEMON_IMPORTS = 35
+const MAX_DAEMON_IMPORTS = 28
 
 describe('cli.ts 只许变小', () => {
   it(`整个 CLI(cli.ts + src/cli/main.ts + src/cli/commands/**)链接 src/daemon 的次数 ≤ ${MAX_DAEMON_IMPORTS}(cli 应 spawn daemon,不链接它)`, () => {

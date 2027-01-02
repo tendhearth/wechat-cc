@@ -9,8 +9,7 @@ const pluginListCmd = defineCommand({
   meta: { name: 'list', description: 'List discovered plugins and their enable/ready state' },
   args: { json: { type: 'boolean', description: 'JSON output' } },
   async run({ args }) {
-    const { loadPlugins } = await import('../../daemon/plugins/registry')
-    const { bundledPluginsDir } = await import('../../daemon/plugins/paths')
+    const { loadPlugins, bundledPluginsDir } = await import('../../daemon/plugins')
     const loaded = loadPlugins({ stateDir: STATE_DIR, bundledDir: bundledPluginsDir(STATE_DIR), hostVersion: selfPkg.version })
     if (args.json) {
       console.log(JSON.stringify(loaded.map(p => ({
@@ -36,7 +35,7 @@ const pluginEnableCmd = defineCommand({
   meta: { name: 'enable', description: 'Enable a plugin (agent gets its tools after a daemon restart)' },
   args: { name: { type: 'positional', required: true, description: 'Plugin name', valueHint: 'name' } },
   async run({ args }) {
-    const { setPluginEnabled } = await import('../../daemon/plugins/registry')
+    const { setPluginEnabled } = await import('../../daemon/plugins')
     setPluginEnabled(STATE_DIR, args.name, true)
     console.log(`enabled "${args.name}" — restart the daemon to load it`)
   },
@@ -46,7 +45,7 @@ const pluginDisableCmd = defineCommand({
   meta: { name: 'disable', description: 'Disable a plugin' },
   args: { name: { type: 'positional', required: true, description: 'Plugin name', valueHint: 'name' } },
   async run({ args }) {
-    const { setPluginEnabled } = await import('../../daemon/plugins/registry')
+    const { setPluginEnabled } = await import('../../daemon/plugins')
     setPluginEnabled(STATE_DIR, args.name, false)
     console.log(`disabled "${args.name}" — restart the daemon to unload it`)
   },
@@ -59,9 +58,7 @@ const pluginSearchCmd = defineCommand({
     json: { type: 'boolean', description: 'JSON output' },
   },
   async run({ args }) {
-    const { fetchCatalog, updateAvailable } = await import('../../daemon/plugins/catalog')
-    const { loadPlugins } = await import('../../daemon/plugins/registry')
-    const { bundledPluginsDir } = await import('../../daemon/plugins/paths')
+    const { fetchCatalog, updateAvailable, loadPlugins, bundledPluginsDir } = await import('../../daemon/plugins')
     const installed = new Map(loadPlugins({ stateDir: STATE_DIR, bundledDir: bundledPluginsDir(STATE_DIR) }).map(p => [p.name, p.manifest.version]))
     let catalog
     try { catalog = await fetchCatalog() } catch (err) {
@@ -86,16 +83,16 @@ const pluginInstallCmd = defineCommand({
   meta: { name: 'install', description: 'Install a plugin from the registry (git clone; stays disabled until you enable it)' },
   args: { name: { type: 'positional', required: true, description: 'Plugin name from `plugin search`', valueHint: 'name' } },
   async run({ args }) {
-    const { fetchCatalog, installPlugin } = await import('../../daemon/plugins/catalog')
+    const { fetchCatalog, installPlugin } = await import('../../daemon/plugins')
     const catalog = await fetchCatalog().catch(err => {
       console.error(`registry unavailable: ${err instanceof Error ? err.message : String(err)}`); process.exit(1)
     })
     const entry = catalog.plugins.find(p => p.name === args.name)
     if (!entry) { console.error(`"${args.name}" not in registry — try \`plugin search\``); process.exit(1) }
     console.log(`installing ${entry.name} v${entry.version} from ${entry.source.url}${entry.source.ref ? '#' + entry.source.ref : ''} …`)
-    const r = installPlugin(entry, STATE_DIR)
-    if (!r.ok) { console.error(`install failed: ${r.reason}`); process.exit(1) }
-    console.log(`installed to ${r.dir} (disabled). Next:\n  wechat-cc plugin enable ${entry.name}\n  # then finish any plugin-specific setup and restart the daemon`)
+    const r = await installPlugin(entry, STATE_DIR, { log: m => console.error(m) })
+    if (!r.ok) { console.error(`install failed: ${r.error}`); process.exit(1) }
+    console.log(`installed (disabled). Next:\n  wechat-cc plugin setup ${entry.name}   # if it has one\n  wechat-cc plugin enable ${entry.name}`)
   },
 })
 
@@ -106,14 +103,12 @@ const pluginUpgradeCmd = defineCommand({
     all: { type: 'boolean', description: 'Upgrade every installed plugin that has an update' },
   },
   async run({ args }) {
-    const { fetchCatalog, upgradePlugin, updateAvailable } = await import('../../daemon/plugins/catalog')
-    const { loadPlugins } = await import('../../daemon/plugins/registry')
-    const { bundledPluginsDir } = await import('../../daemon/plugins/paths')
+    const { fetchCatalog, updateAvailable, installPlugin, needsSetup, runPluginSetup, loadPlugins, bundledPluginsDir } = await import('../../daemon/plugins')
     const catalog = await fetchCatalog().catch(err => {
       console.error(`registry unavailable: ${err instanceof Error ? err.message : String(err)}`); process.exit(1)
     })
     const byName = new Map(catalog.plugins.map(p => [p.name, p]))
-    let targets: import('../../daemon/plugins/catalog').CatalogEntry[] = []
+    let targets: import('../../daemon/plugins').CatalogEntry[] = []
     if (args.all) {
       const installed = loadPlugins({ stateDir: STATE_DIR, bundledDir: bundledPluginsDir(STATE_DIR) })
       for (const p of installed) {
@@ -129,12 +124,14 @@ const pluginUpgradeCmd = defineCommand({
     if (targets.length === 0) { console.log('everything is up to date'); return }
     let failed = false
     for (const e of targets) {
-      const r = upgradePlugin(e, STATE_DIR)
-      if (!r.ok) { console.error(`✗ ${e.name}: ${r.reason}`); failed = true }
-      else if (!r.upgraded) console.log(`= ${e.name} already at ${r.to}`)
-      else console.log(`⬆ ${e.name} ${r.from ?? '?'} → ${r.to}`)
+      const now = () => loadPlugins({ stateDir: STATE_DIR, bundledDir: bundledPluginsDir(STATE_DIR) }).find(p => p.name === e.name)
+      const was = now()
+      if (!was || !updateAvailable(was.manifest.version, e)) { console.log(was ? `= ${e.name} already at ${was.manifest.version ?? '?'}` : `✗ ${e.name}: not installed`); failed ||= !was; continue }
+      const r = await installPlugin(e, STATE_DIR, { log: m => console.error(m), ...(was.enabled ? { after: async () => { const p = now(); return p && needsSetup(p) && !await runPluginSetup(p, STATE_DIR, { log: m => console.error(m) }) ? 'plugin_setup' : null } } : {}) })
+      if (!r.ok) { console.error(`✗ ${e.name}: ${r.error} (still on ${was.manifest.version ?? '?'})`); failed = true }
+      else console.log(`⬆ ${e.name} ${was.manifest.version ?? '?'} → ${e.version}`)
     }
-    console.log('restart the daemon to load upgraded plugins')
+    console.log('a running CC picks this up by itself once it is idle')
     if (failed) process.exit(1)
   },
 })
@@ -143,8 +140,7 @@ const pluginSetupCmd = defineCommand({
   meta: { name: 'setup', description: "Run a plugin's one-time setup, streaming progress (desktop 「连接微信」 calls this)" },
   args: { name: { type: 'positional', required: true, description: 'Plugin name', valueHint: 'name' } },
   async run({ args }) {
-    const { loadPlugins } = await import('../../daemon/plugins/registry')
-    const { bundledPluginsDir, pluginDataDir } = await import('../../daemon/plugins/paths')
+    const { loadPlugins, bundledPluginsDir, pluginDataDir, markPrepared } = await import('../../daemon/plugins')
     const { spawn } = await import('node:child_process')
     const { writeFileSync, mkdirSync } = await import('node:fs')
     const { join } = await import('node:path')
@@ -187,6 +183,7 @@ const pluginSetupCmd = defineCommand({
       })
       child.on('close', (c) => resolve(c ?? 1))
     })
+    if (code === 0) markPrepared(p.dir)
     writeProgress({ running: false, done: true, ok: code === 0, ...(code !== 0 ? { error: `exit ${code}` } : {}) })
     process.exit(code)
   },
@@ -208,8 +205,7 @@ const pluginSyncCmd = defineCommand({
   meta: { name: 'sync', description: "Run a plugin's repeatable local refresh action" },
   args: { name: { type: 'positional', required: true, description: 'Plugin name', valueHint: 'name' } },
   async run({ args }) {
-    const { loadPlugins } = await import('../../daemon/plugins/registry')
-    const { bundledPluginsDir, pluginDataDir } = await import('../../daemon/plugins/paths')
+    const { loadPlugins, bundledPluginsDir, pluginDataDir } = await import('../../daemon/plugins')
     const { spawn } = await import('node:child_process')
     const { mkdirSync } = await import('node:fs')
     const p = loadPlugins({ stateDir: STATE_DIR, bundledDir: bundledPluginsDir(STATE_DIR) }).find(x => x.name === args.name)
