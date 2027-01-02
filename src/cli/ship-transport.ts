@@ -5,7 +5,11 @@ import type { BundleResult } from './adopt-staged'
 
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'"
 const sshOptions = ['BatchMode=yes', 'StrictHostKeyChecking=yes', 'ConnectTimeout=10',
-  'ServerAliveInterval=15', 'ServerAliveCountMax=3'].flatMap(value => ['-o', value])
+  // 慢网里心跳排在数据后面，放宽到两分钟才算断
+  'ServerAliveInterval=15', 'ServerAliveCountMax=8'].flatMap(value => ['-o', value])
+
+/** 慢网上新建连接常常要试几次（2027-01-02 实测一半会失败）。 */
+const TRIES = 4
 
 // 老包仍可能沿用旧文件名，选择顺序与 planSelfDeploy 一致。
 function selectCli(app: string) {
@@ -21,8 +25,14 @@ export function shipTransport(spawn: SelfDeployDeps['spawnSync'], host: string, 
   const latest = posix.join(root, 'latest.json')
   const args = [...sshOptions, '--', host]
   const ssh = (script: string, timeoutMs = 120_000) => spawn('ssh', [...args, script], { timeoutMs })
+  /** 255 = 连接没建起来或中途断了。只给重做一遍也一样的命令用；真正动手换包的 start 不走这里。 */
+  function again(script: string) {
+    let r = ssh(script)
+    for (let n = 1; r.status === 255 && n < TRIES; n++) r = ssh(script)
+    return r
+  }
   function read(script: string) {
-    const r = ssh(script)
+    const r = again(script)
     if (r.status !== 0) throw Error(r.stderr || '远端命令失败')
     return r.stdout.trim()
   }
@@ -65,11 +75,14 @@ export function shipTransport(spawn: SelfDeployDeps['spawnSync'], host: string, 
       // 2026-12-29 回家的线只有约 60 KB/s，整包传十分钟传不完，更新就断在这一步。
       // 装着的要是个链接，克隆出来的也是链接，--delete 会顺着它改到正在用的那包：拒绝。
       // 旧包的扩展属性（隔离标记之类）和只读目录不能带进新包：清掉、放开，权限由 rsync -p 按新包写回。
-      const base = ssh(`set -e; test ! -L ${quote(app)}; umask 077; mkdir -p ${quote(root)}; rm -rf ${dir}; mkdir ${dir}; cp -Rc ${quote(app)} ${staged} 2>/dev/null || { rm -rf ${staged}; cp -R ${quote(app)} ${staged}; }; chmod -R u+w ${staged}; xattr -crs ${staged}`)
+      const base = again(`set -e; test ! -L ${quote(app)}; umask 077; mkdir -p ${quote(root)}; rm -rf ${dir}; mkdir ${dir}; cp -Rc ${quote(app)} ${staged} 2>/dev/null || { rm -rf ${staged}; cp -R ${quote(app)} ${staged}; }; chmod -R u+w ${staged}; xattr -crs ${staged}`)
       if (base.status !== 0) throw Error('备底包失败：' + base.stderr)
       // --checksum：不凭时间和大小猜一样不一样；--delete：旧包多出来的文件不能留下。传完照旧由远端逐个文件对清单。
-      const r = spawn('/usr/bin/rsync', ['-rlptz', '--checksum', '--delete', '--timeout=60', '--rsync-path=/usr/bin/rsync',
+      // 2027-01-02 只有约 40 KB/s，停顿一分钟就被判超时、整趟作废：放宽到五分钟；断了接着传，传完的文件不重来。
+      const push = () => spawn('/usr/bin/rsync', ['-rlptz', '--checksum', '--delete', '--timeout=300', '--rsync-path=/usr/bin/rsync',
         '-e', ['ssh', ...sshOptions].join(' '), posix.join(local, APP_BUNDLE_NAME) + '/', `${host}:${quote(stage.staged + '/')}`], { timeoutMs: 1_800_000 })
+      let r = push()
+      for (let n = 1; r.status !== 0 && n < TRIES; n++) r = push()
       if (r.status !== 0) throw Error('传包失败：' + r.stderr)
     },
     clean: (stage: Stage) => read('rm -rf ' + quote(stage.dir)),

@@ -80,3 +80,22 @@ it.skipIf(process.platform !== 'darwin')('装着的是个链接就停手：不�
   expect(sent).toEqual([])
   expect(readFileSync(join(real, 'keep'), 'utf8')).toBe('在用')
 })
+
+it('网断断续续：读和传断了再来，换包那一下绝不重复', () => {
+  const calls: string[] = [], down = new Map([['uname', 3], ['rsync', 2], ['nohup', 99]])
+  const spawn = (cmd: string, args: string[]) => {
+    const what = cmd.endsWith('rsync') ? 'rsync' : ['uname', 'nohup', 'cp -Rc'].find(w => args.at(-1)!.includes(w)) ?? 'other'
+    calls.push(what)
+    const left = down.get(what) ?? 0
+    down.set(what, left - 1)
+    return left > 0 ? { status: what === 'rsync' ? 30 : 255, stdout: '', stderr: '断了' } : { status: 0, stdout: 'arm64\n', stderr: '' }
+  }
+  const remote = shipTransport(spawn as never, 'brain', '/Applications/Tendhearth CC.app'), stage = remote.staging('1', 'a'.repeat(64))
+  expect(remote.arch()).toBe('arm64')
+  remote.send('/local', stage)
+  remote.start('id', stage)
+  expect(calls).toEqual(['uname', 'uname', 'uname', 'uname', 'cp -Rc', 'rsync', 'rsync', 'rsync', 'nohup'])
+  down.set('uname', 99); down.set('rsync', 99)
+  expect(() => remote.arch()).toThrow('断了')
+  expect(() => remote.send('/local', stage)).toThrow('传包失败')
+})
