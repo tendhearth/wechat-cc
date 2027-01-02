@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { runShipTo, type ShipToDeps } from './self-ship-to'
+import { checkCommitCiRuns, runShipTo, type ShipToDeps } from './self-ship-to'
 import { selfCmd } from './commands/self'
 
 const host = 'mini', app = "/远 端/CC's.app", opts = { host, remoteApp: app }
@@ -232,4 +232,27 @@ it('验包进程退出零但确认了另一个版本也不能换包', async () =
   expect((await runShipTo(deps,opts)).ok).toBe(false)
   expect(calls.at(-1)).toBe('rm -rf')
   expect(calls).not.toContain('nohup')
+})
+
+it('主脑出口 CI 门:后台 CI 未绿拒装,--skip-ci / --dry-run 放行', async () => {
+  expect(checkCommitCiRuns([]).ok).toBe(false)
+  expect(checkCommitCiRuns([{ status: 'completed', conclusion: 'success', displayTitle: '[desktop] dev' }]).ok).toBe(false)
+  expect(checkCommitCiRuns([{ status: 'in_progress', conclusion: null, displayTitle: 'dev' }]).ok).toBe(false)
+  expect(checkCommitCiRuns([{ status: 'completed', conclusion: 'failure', displayTitle: 'dev' }]).ok).toBe(false)
+  expect(checkCommitCiRuns([{ status: 'completed', conclusion: 'success', displayTitle: 'dev' }])).toEqual({ ok: true, detail: 'green' })
+
+  const f1 = fixture()
+  f1.deps.ciGreen = () => ({ ok: false, detail: '后台 CI 还在跑(in_progress)' })
+  const blocked = await runShipTo(f1.deps, opts)
+  expect(blocked.ok).toBe(false)
+  expect(blocked.exitCode).toBe(6)
+  expect(f1.calls).toEqual([])
+
+  const f2 = fixture()
+  f2.deps.ciGreen = () => ({ ok: false, detail: '红了' })
+  expect((await runShipTo(f2.deps, { ...opts, skipCi: true })).ok).toBe(true)
+
+  const f3 = fixture()
+  f3.deps.ciGreen = () => ({ ok: true, detail: 'green' })
+  expect((await runShipTo(f3.deps, opts)).ok).toBe(true)
 })

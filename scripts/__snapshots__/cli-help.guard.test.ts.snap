@@ -3062,6 +3062,7 @@ OPTIONS
   --remote-app=<remote_app>    远端已装 .app 的绝对路径            
       --base-app=<base_app>    本机底包路径，默认从 LaunchAgent 推导  
                --skip-build    用已构建的 sidecar              
+                  --skip-ci    跳过后台 CI 绿灯核对（仅紧急抢修）        
             --allow-off-dev    允许 HEAD 偏离 origin/dev，仍拒绝脏树
       --max-load=<max_load>    远端一分钟负载除以核数的上限（默认 1.0）     
                  --rollback    换回已装包旁边的 .prev             

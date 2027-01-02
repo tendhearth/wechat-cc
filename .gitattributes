@@ -42,7 +42,6 @@ packages/protocol/src/cc-activity.js text eol=lf
 apps/desktop/src/generated/cc-activity.js text eol=lf
 packages/protocol/src/task-helpers.js text eol=lf
 apps/desktop/src/generated/task-helpers.js text eol=lf
-apps/desktop/src/generated/shared-ui.js text eol=lf linguist-generated -diff
 
 # 桌面随包字体许可:三份笔的上游许可按原字节校验,包含原来的行尾空格。
 apps/desktop/src/fonts/OFL.txt -text whitespace=-blank-at-eol

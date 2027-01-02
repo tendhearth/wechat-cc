@@ -54,7 +54,7 @@ CI 只看一件事:主线的条数不许变少、不许跳过(`scripts/ci-workfl
 
 2026-12-28 起 `verify` 不再跑仓库级守卫:合并队列每次都跑全部守卫,本机再跑一遍只是重复(主人说检查太费时间)。漏了一处名单,几分钟后在队列里看到。想先看一眼用 `bun run test:gate`。内循环只要几秒自测用 `bun run verify --quick`(跳过全仓 `tsc` 与 `depcheck`,只跑改动牵连单测,不记完整 `verify` 印章)。
 
-`bun run verify` 一开始记下它检查的那份内容(工作区原样的 git 树),全绿才记进仓库共用的 `<git-common-dir>/wechat-cc-verified-trees`(同一仓库各 worktree 共享)。2027-01-01 起,`scripts/git-hooks/pre-push` **默认只拦截直推 `refs/heads/dev` 与 `refs/heads/master`**;普通开发/改版分支(`feat/*`、`overhaul/*` 等)直接放行,仅在未验证时打一行提示,方便高频推送进度或跨机截图,等整块做完合 `dev` 前统一跑一次 `bun run verify` 即可(设 `WECHAT_CC_PRE_PUSH_STRICT=1` 恢复全分支拦截)。只改 Markdown、删分支不查。
+`bun run verify` 一开始记下它检查的那份内容(工作区原样的 git 树),全绿才记进仓库共用的 `<git-common-dir>/wechat-cc-verified-trees`(同一仓库各 worktree 共享)。2027-01-02 起(`dev` 改为 Trunk-Based 直推),`scripts/git-hooks/pre-push` **默认只拦截直推 `refs/heads/master`**;推 `dev` 与开发分支直接放行,仅在未验证时打一行提示(设 `WECHAT_CC_PRE_PUSH_STRICT=1` 恢复全分支拦截)。只改 Markdown、删分支不查。
 判法和测试:`scripts/verify-stamp.ts`。装一次就行(主仓库的配置,所有 worktree 共用):`git config core.hooksPath scripts/git-hooks`。
 直推保护分支真要绕过:`git push --no-verify`,并在 PR 里写为什么。
 

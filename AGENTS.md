@@ -16,46 +16,40 @@ Tendhearth CC 是住在用户自己电脑上的个人 AI,日常称呼为 CC。da
 
 ## 三条硬规矩
 
-1. 功能开发和修复从 `dev` 起独立分支,在各自独立的 worktree 中完成;`dev` 用于集成与验收。同一批任务指定一名整合者,串行负责合入 `dev`、部署和推送。**没人被指定时,开 PR 的那个会话就是整合者**,自己把 mini 验收、合入、部署做完。要说「等整合者」之前,先核实确实有另一个人在整合:`git log origin/dev` 里最近有别人在合,或者 `gh pr list --base dev` 里有别人的 PR。核实不了就别等。2026-11 有过五个 PR 一直挂着,等的是一个并不存在的整合者。
-2. 进 `master` 只走 PR,而且只用 squash merge。
-3. 只修改分配给自己的工作区和分支。其他工作区只读,不得替别人切分支、清理、暂存或覆盖未提交修改;不得让两个执行者同时写同一工作区。
+1. 多人/多 Agent 并行时各自在独立 worktree 中改文件,不得同时写同一工作区;单任务改完直接合入 `dev` 推送,不再强制走 PR 与合并队列。
+2. 进 `master`（公开发版）只走 PR,而且只用 squash merge,跑满三平台全量 CI。
+3. 只修改分配给自己的工作区和分支。其他工作区只读,不得替别人切分支、清理、暂存或覆盖未提交修改。
 
-## 标准回路（大改版快速迭代与交付分流，2027-01-01 定）
+## 标准回路（Trunk-Based 直推 `dev` + 出口把关，2027-01-02 定）
 
-开发分为**本地内循环**与**合入交付**两条节奏,不要为了看一眼界面或调一个小点就走一遍 PR + 合并队列 + 部署:
+**写代码与发车彻底分家**:日常开发追求秒级反馈、零等待 CI;严防死守只放在两个真出口——**更新 `homes-mac-mini` 主脑**与**发版进 `master`**。
 
-- **本地秒级看效果**:改桌面或手机共用画面时跑 `bun run dev:desktop`(或 `dev:desktop:mock`),监听 `apps/desktop/src` 与 `apps/app/src` 保存自动重打 `shared-ui.js` 并热刷新浏览器;需要看真实 macOS 原生窗口时跑 `scripts/own-app.sh build --allow-branch` 直接打开预览包,**不用先合进 `dev`**。远端查桌面整套 Playwright 用 `gh workflow run ci.yml --ref <分支> -f scope=desktop`(约 3 分钟),只查合并门用 `-f scope=gate`(约 4 分钟),**不要默认触发 25 分钟全量 CI**。
-- **攒批合入 / 战役分支**:同一方向的连续改版在同一分支连推,或多执行者先快进汇合到一条战役分支(如 `overhaul/<主题>`),分支日常 `git push` 零拦截(`pre-push` 只拦直推 `dev` / `master`)。内循环自测用 `bun run verify --quick`(只跑牵连单测,几秒);等整块做完看顺眼了,合 `dev` 前只跑 **1 次** `bun run verify`、开 **1 个** PR 走 `wechat-cc ci land`。主线不许删,新功能要接进某条主线(`src/daemon/__e2e__/journeys.e2e.test.ts`);别的测试随便删改,也不要求补;同一改动只在队列里完整查一遍,只有页面样子变了、要看截图时才跑测试机网页道。见 `docs/maintainer/verify.md`。
-- **部署分流与主脑班车制**:纯前端 / 桌面 / 手机 App 画面改动(没改后台 daemon 和宿主路由白名单)合进 `dev` 即收工(自用桌面要换包时走 `own-app.sh`),**不跑 `self ship-to homes-mac-mini`,也不跑 `selftest`**。后台非紧急改动在大改版期按天或攒批走「班车制」更新 `homes-mac-mini`,不逐 PR 传包重启主脑。跨模型独立评审(Codex)仅限动了**开机/关机顺序、数据库迁移、权限判定**三条红线的 PR。分工、冲突处理和运行环境隔离见[维护者手册](docs/maintainer/README.md#多-agent-协作)。
+- **日常直推 `dev`（0 秒等 CI、不开 PR、不排合并队列）**:
+  - 改完代码跑本地增量 `bun run verify`（`tsconfig.json` 已开增量,几秒跑完）或 `bun run verify --quick`,本机确认无误直接合入并 `git push origin dev`,立刻开始下一件事。
+  - `dev` 推送后的 GitHub Actions（~3.5 分钟 Linux 雷达）和每晚三平台全量（`nightly.yml`）是**后台异步雷达**,人跟 Agent 不停下来干等,红了异步修。
+  - `pre-push` 钩子默认只拦直推 `master`,推 `dev` 与开发分支零拦截。主线不许删,新功能接进主线(`src/daemon/__e2e__/journeys.e2e.test.ts`)。
+- **桌面开发免重编 `.app`（Native Dev Shell）**:
+  - 运行一次 `bun run dev:shell on` + `bun run dev:desktop`（或 `dev:desktop:mock`）:已签名的原生 `Tendhearth CC.app` 直接热加载 `127.0.0.1:4174` 实时画面（自动监听 `apps/desktop/src`、`apps/app/src`、`packages/protocol/src/routes.ts`）,并透传新增 `/v1/*` 路由给本机 daemon 鉴权;没起 `dev:desktop` 时自动回退包内画面。**只要没改 `src-tauri/*.rs`,整个大改版期无需跑 `tauri build` / `own-app.sh`。**
+  - `apps/desktop/src/generated/shared-ui.js` 已移出 Git（构建/开发/测试自动生成）,零合并冲突。老桌面原生 DOM/CSS 冻结翻修,用 `apps/app` 共用画面迁完一页直接删一页。
+- **出口把关与主脑班车制**:
+  - **纯前端 / 桌面 / 手机 App 画面改动**合入 `dev` 即收工,**不跑 `self ship-to homes-mac-mini`,也不跑 `selftest`**。
+  - **后台改动**按天或按需走「班车制」更新主脑:`wechat-cc self ship-to homes-mac-mini` 会自动核对目标提交在 GitHub 上的后台 CI 已绿（紧急抢修可加 `--skip-ci`）,红了自动换回。
+  - 跨模型独立评审（Codex）仅限动了**开机/关机顺序、数据库迁移、权限判定**三条红线的改动。清理已合入旧 worktree 用 `bun run worktree:prune --apply`。分工与隔离见[维护者手册](docs/maintainer/README.md#多-agent-协作)。
 
 ```bash
-# 0. 内循环(本地热预览 + 秒级单测,分支 git push 零拦截)
-bun run dev:desktop                                            # 桌面 + apps/app 共用画面自动重打热刷新(mock 模式用 dev:desktop:mock)
-scripts/own-app.sh build --allow-branch                        # 还没进 dev 也能编原生预览包直接 open 看窗口(install 默认拒绝装进 /Applications)
-bun run verify --quick                                         # 跳过 tsc / depcheck,只跑改动牵连单测(几秒,不记 verify 印章)
+# 0. 桌面免重编热开发(一次开启 dev:shell,真原生窗口实时热刷新 + 透传新路由)
+bun run dev:shell on                                           # 开关本机开发壳(off 关 / status 查)
+bun run dev:desktop                                            # 自动重打 shared-ui.js、自动 gen:routes、热刷新
 
-# 1. 攒成一整块准备合 dev 时:只跑一次完整 verify + 开一个 PR 排进合并队列
-bun run verify                                                 # typecheck + depcheck + 牵连单测;全绿记进 git-common-dir(跨 worktree 共享)
-# 合并队列绿 = 合入门 = 部署门(只用 Linux:守卫 + 高风险单测 + 端到端);不用先跟 dev 同步(ci land 会排进队列)
-# 三平台全部单测每晚跑一次,红了开 issue;发版 PR 也全跑
-wechat-cc ci land <PR>
-wechat-cc ci triage --wait --rerun --sha <合入提交>
+# 1. 日常开发直推 dev(0 秒等 CI / 无 PR / 无合并队列)
+bun run verify                                                 # 增量 tsc + 牵连单测(几秒);只跑单测用 verify --quick
+git push origin HEAD:refs/heads/dev                            # 后台异步跑 Linux 雷达,不等它;想单点查桌面整套用 gh workflow run ci.yml -f scope=desktop
 
-# 2. 按改动分流部署(纯前端 / 界面改动跳过主脑部署与 selftest;后台非紧急改动按天班车更新主脑)
-wechat-cc self ship                                            # 负载 → 网络守护 → 构建 → self deploy → 两条自检(红了回滚)
-# self ship 更新的是跑命令的这台;日常主脑在另一台机器上时(2026-12-07 起是 homes-mac-mini)用 self ship-to,见 deploy.md「主脑在另一台机器上」
-wechat-cc self ship-to homes-mac-mini                          # 这台签好整包 → 传过去 → 那头验 → 换包 → 健康门(红了自动换回);先 --dry-run
-# 主人自己电脑上的桌面 app(改了界面才要):测试机编、这台签、这台装,不经 GitHub;install 不用每次问主人(2026-12-28 同意):完整测试过了、CC 空闲才装,装完告诉主人
-scripts/own-app.sh build                                       # 打好签好,打印 app 在哪
-scripts/own-app.sh install <app>                               # 备份 → 换包 → 查健康(起不来自动换回)
-# 只有部署了后台 daemon 时才跑主动自检:selftest phone / chat / workbench + 新路由闭环
-# 4h soak 后台跑;只有改开机/关机/重启顺序才等它(--min-restarts 1)
-wechat-cc self soak
-
-# dev push 的 tree 等于已绿 PR merge-ref tree ⇒ 轻量覆盖轮;否则完整 CI,master 不变
-
-# 自动自改也要纳入同一整合安排,不要与人工部署/推送同时运行
-wechat-cc self change "<需求>"                                  # 让 CC 自己走完上面整套(五道闸门 + 主人微信拍板)
+# 2. 出口发车(仅后台改动按天/按需更新主脑;纯前端改动跳过)
+wechat-cc self ship-to homes-mac-mini                          # 自动核对目标提交后台 CI 已绿 → 签好整包 → 传过去 → 验 → 换包 → 健康门(红了自动换回)
+scripts/own-app.sh build && scripts/own-app.sh install <app>   # 仅改了 Rust 壳或要固化新版自用包时(不经 GitHub)
+wechat-cc self soak                                            # 改开机/关机/重启顺序时加 --min-restarts 1
+bun run worktree:prune --apply                                 # 安全清理已合入且干净的陈旧 worktree
 ```
 
 细节:部署见 `docs/maintainer/deploy.md`,验证见 `verify.md`,CI 与 flake 见 `ci-and-flakes.md`,迁移见 `migrations.md`,自改见 `self-change.md`,真机规矩见 `rules-from-real-machines.md`。

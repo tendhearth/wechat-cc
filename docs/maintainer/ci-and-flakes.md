@@ -13,16 +13,15 @@
 - **desktop-e2e (n/8)**(Playwright)整套四百多条,只在全量里跑,分 8 份并行(单 worker 要 18 分钟)。CI 上偶发红会重试一次,报告里标 flaky。大改桌面想先看整套:`gh workflow run ci.yml --ref <分支>`。
 - **desktop · rust tests**(2026-12-13 加)—— 桌面壳 `apps/desktop/src-tauri` 的 Rust 单测(`cargo test --locked --lib`,一百来条:导航守卫、整包迁移、daemon 模式、工作台代理的路由表),`macos-latest`。PR 和推送里只在壳的 Rust 源码或 `ci.yml` 动过时跑,全量每次都跑,合并队列里不跑(不等 macOS 机器;PR 那一轮不绿进不了队列,`app · native push vectors` 同理)。在这之前没有任何自动的地方跑它们:发版的 `desktop.yml` 只编不测,测试机的 `unit` 道跑的是 lab 里那份旧底座源码,不是当前提交。用生产配置,只用 `TAURI_CONFIG` 把 `externalBin` 清掉(sidecar 二进制这里没编);`cargo test` 是 dev 构建,不嵌前端资源。本地复现:`cd apps/desktop/src-tauri && TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo test --locked --lib`(要编 Rust,按「测试放哪台机器」别在主 Mac 上跑,放测试机)。
 
-## 两档:合并门和全量
+## 两档:后台异步雷达和全量（2027-01-02 停用 `dev` 合并队列）
 
-2026-12-23 主人定(以前队列里三平台、每轮两万多条单测全跑):
+`dev` 的合并队列规则集已停用,日常改完直接 `git push origin dev`,CI 从「事前收费站」改为「后台异步雷达」;严门只守在**往 `homes-mac-mini` 主脑更新**（`self ship-to` 自动查后台 CI 已绿）和**进 `master` 发版 PR** 两个出口:
 
 | | 什么时候 | 跑什么 |
 |---|---|---|
-| **PR** | 进 `dev` 的 PR | 只有一条轻的:迁移冻结;动了原生代码才加 macOS 那两条。同一份东西队列会完整跑,PR 上不先跑一遍。自改(`self/…`)没人看着、靠这一轮改到绿,照跑合并门 |
-| **合并门** | 合并队列、没有回执的 `dev` 推送 | 只用 Linux:类型检查、守卫 + 高风险单测、沙盒、e2e、桌面核心几页、账号 / 中继 / App |
-| **全量** | 每晚一次(`nightly.yml`)、进 `master` 的发版 PR、`master` 推送、手动 `gh workflow run ci.yml --ref <分支> -f scope=full`(缺省) | 三平台全部单测、Node 那一遍、macOS 原生的、桌面 Playwright 整套(8 份并行),加上合并门的全部 |
-| **手动单点** | `gh workflow run ci.yml --ref <分支> -f scope=desktop` 或 `-f scope=gate`(2027-01-01 加) | `desktop`:只跑 8 分片桌面 Playwright(约 3 分钟);`gate`:只跑 Linux 合并门(约 4 分钟,不占 macOS 机器)。标题带 `[desktop]` / `[gate]` 前缀,不会顶掉当晚全量 |
+| **后台雷达** | `dev` 推送、进 `dev` 的可选 PR | 只用 Linux（~3.5 分钟）:类型检查、守卫 + 高风险单测、沙盒、e2e、按路径挑桌面核心几页 / 账号 / 中继 / App;改了原生代码才跑 macOS 原生单测 |
+| **全量** | 每晚一次(`nightly.yml`)、进 `master` 的发版 PR、`master` 推送、手动 `gh workflow run ci.yml --ref <分支> -f scope=full`(缺省) | 三平台全部单测、Node 那一遍、macOS 原生的、桌面 Playwright 整套(8 份并行),加上后台雷达的全部 |
+| **手动单点** | `gh workflow run ci.yml --ref <分支> -f scope=desktop` 或 `-f scope=gate` | `desktop`:只跑 8 分片桌面 Playwright(约 3 分钟);`gate`:只跑 Linux 雷达(约 4 分钟,不占 macOS 机器)。标题带 `[desktop]` / `[gate]` 前缀,不会顶掉当晚全量 |
 
 为什么:2026-12-14 ~ 24 队列跑了 75 轮,41 绿;24 轮红在 macOS 机器没人接单(#1268 为此排了 14 次、拖了 7 个半小时);剩下 10 轮是测试自己不稳,重排或只改测试就绿,**没有一轮红在产品问题上**。同一段时间 PR 上 8 次真问题,6 次是端到端抓的、1 次是守卫、1 次是 Rust 单测。普通单测的回归由 `bun run verify`(推送前必跑)按改动牵连挡在本机。
 

@@ -13,7 +13,7 @@ const sh = (cwd: string, ...args: string[]) => {
 
 describe('推之前跑过 verify(scripts/verify-stamp.ts)', () => {
   let dir: string
-  const pushTo = (sha: string, remoteRef = 'refs/heads/dev', opts?: { strict?: boolean }) =>
+  const pushTo = (sha: string, remoteRef = 'refs/heads/master', opts?: { strict?: boolean }) =>
     prePushProblems(dir, `refs/heads/x ${sha} ${remoteRef} 0000000000000000000000000000000000000000\n`, 'base', opts)
   const commit = (msg: string) => { sh(dir, 'add', '-A'); sh(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', msg); return sh(dir, 'rev-parse', 'HEAD') }
   beforeEach(() => {
@@ -25,16 +25,15 @@ describe('推之前跑过 verify(scripts/verify-stamp.ts)', () => {
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-  it('改了代码、没跑 verify 直推 dev / master ⇒ 拦下', () => {
+  it('改了代码、没跑 verify 直推 master ⇒ 拦下', () => {
     writeFileSync(join(dir, 'a.ts'), 'export const a = 2\n')
     const sha = commit('change')
-    expect(pushTo(sha, 'refs/heads/dev')).toHaveLength(1)
     expect(pushTo(sha, 'refs/heads/master')).toHaveLength(1)
   })
-  it('改了代码、没跑 verify 推开发/改版分支 ⇒ 默认放行并记提示;strict 模式拦下', () => {
+  it('改了代码、没跑 verify 推 dev 或开发分支 ⇒ 默认放行并记提示;strict 模式拦下', () => {
     writeFileSync(join(dir, 'a.ts'), 'export const a = 2\n')
     const sha = commit('change')
-    for (const ref of ['refs/heads/feat/ui', 'refs/heads/overhaul/desk']) {
+    for (const ref of ['refs/heads/dev', 'refs/heads/feat/ui', 'refs/heads/overhaul/desk']) {
       const r = inspectPrePush(dir, `refs/heads/x ${sha} ${ref} 0000000000000000000000000000000000000000\n`, 'base')
       expect(r.blocked).toEqual([])
       expect(r.notices).toHaveLength(1)

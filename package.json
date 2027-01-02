@@ -43,6 +43,8 @@
     "build:desktop-ui": "bun apps/app/scripts/build-desktop-ui.ts",
     "dev:desktop": "bun run build:desktop-ui && bun apps/desktop/test-shim.ts",
     "dev:desktop:mock": "bun run build:desktop-ui && WECHAT_CC_DRY_RUN=1 bun apps/desktop/test-shim.ts",
+    "dev:shell": "bun scripts/dev-shell.ts",
+    "worktree:prune": "bun scripts/prune-merged-worktrees.ts",
     "build:markdown": "bun packages/markdown/build.ts",
     "e2e:device": "bun scripts/device-e2e.ts",
     "verify": "bun scripts/verify.ts",

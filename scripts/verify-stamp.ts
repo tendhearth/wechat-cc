@@ -16,7 +16,7 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 
 const KEEP = 200
-const PROTECTED_REMOTE_REFS = new Set(['refs/heads/dev', 'refs/heads/master'])
+const PROTECTED_REMOTE_REFS = new Set(['refs/heads/master'])
 
 function git(args: string[], cwd: string, env?: Record<string, string>) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: env ? { ...process.env, ...env } : process.env, maxBuffer: 64 * 1024 * 1024 })
@@ -118,6 +118,6 @@ if (import.meta.main) {
     process.exit(1)
   }
   if (notices.length) {
-    console.error(`ℹ️ 分支直推放行(${notices.join('、')} 尚未跑本机 bun run verify;合入 dev 前跑一次即可)`)
+    console.error(`ℹ️ 直推放行(${notices.join('、')} 尚未跑本机 bun run verify;后台 CI 会在远端异步复核)`)
   }
 }

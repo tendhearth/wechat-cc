@@ -32,6 +32,7 @@ import WORKBENCH_ROUTES from './src-tauri/generated/workbench-routes.json'
 import { invokeErrorMessage } from './shim-invoke-error.js'
 import { createHtmlPreviewHost, htmlPreviewParentCsp } from './html-preview'
 import { join, resolve, relative, isAbsolute } from 'node:path'
+import { existsSync, mkdirSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { guardCliInvoke } from './dev-guard'
 import { makeLiveReload, injectReloadScript } from './dev-reload'
 import { watchSharedDesktopUi, type SharedDesktopUiWatcher } from './dev-shared-ui'
@@ -64,6 +65,7 @@ const OWNER_WORKSPACE_ROUTES: ReadonlySet<string> = new Set(WORKBENCH_ROUTES.own
 const workbenchProxy = createWorkbenchProxy({
   stateDir: process.env.WECHAT_CC_WORKBENCH_STATE_DIR ?? STATE_DIR,
   dryRun, allowWrites: allowMutations || workbenchWrites,
+  devPassthrough: process.env.CI !== 'true' && process.env.CI !== '1' && !dryRun,
 })
 
 // ─── Playwright mock state ────────────────────────────────────────────────────
@@ -486,6 +488,18 @@ const CONTENT_TYPES: Record<string, string> = {
 }
 
 const liveReload = makeLiveReload({ root: SRC, log: (l) => console.error(`[dev] ${l}`) })
+
+// shared-ui.js 不再进 Git(2027-01-02):启动前缺就现打一份(~100ms),保证 Playwright CI 与新克隆开箱即跑。
+const sharedUiOut = join(SRC, 'generated/shared-ui.js')
+if (!existsSync(sharedUiOut)) {
+  try {
+    const { buildDesktopUi } = await import('../app/scripts/build-desktop-ui')
+    mkdirSync(join(SRC, 'generated'), { recursive: true })
+    writeFileSync(sharedUiOut, await buildDesktopUi())
+  } catch (err) {
+    console.error(`[dev] initial shared-ui build failed: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
 
 Bun.serve({
   hostname: '127.0.0.1',
@@ -1584,20 +1598,33 @@ Bun.serve({
 
 liveReload.watch()
 let sharedUiWatch: SharedDesktopUiWatcher | null = null
+let routesWatch: FSWatcher | null = null
 if (process.env.CI !== 'true' && process.env.CI !== '1' && process.env.WECHAT_CC_NO_SHARED_UI_WATCH !== '1') {
   void import('../app/scripts/build-desktop-ui').then(({ buildDesktopUi }) => {
     sharedUiWatch = watchSharedDesktopUi({
       roots: [join(ROOT, 'apps/app/src'), join(ROOT, 'packages/design-tokens/src')],
-      outPath: join(SRC, 'generated/shared-ui.js'),
+      outPath: sharedUiOut,
       build: buildDesktopUi,
       log: (l) => console.error(`[dev] ${l}`),
     })
   }).catch((err) => {
     console.error(`[dev] shared-ui watch disabled: ${err instanceof Error ? err.message : String(err)}`)
   })
+  const routesFile = join(ROOT, 'packages/protocol/src/routes.ts')
+  if (existsSync(routesFile)) {
+    let routesTimer: ReturnType<typeof setTimeout> | null = null
+    routesWatch = watch(routesFile, () => {
+      if (routesTimer) clearTimeout(routesTimer)
+      routesTimer = setTimeout(() => {
+        void import('../../scripts/gen-routes').then(({ writeWorkbenchRoutes }) => {
+          if (writeWorkbenchRoutes()) console.error('[dev] workbench-routes.json updated')
+        }).catch((err) => console.error(`[dev] gen:routes failed: ${err instanceof Error ? err.message : String(err)}`))
+      }, 80)
+    })
+  }
 }
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-  process.on(sig, () => { sharedUiWatch?.close(); liveReload.close(); process.exit(0) })
+  process.on(sig, () => { routesWatch?.close(); sharedUiWatch?.close(); liveReload.close(); process.exit(0) })
 }
 
 console.log(`shim: http://localhost:${PORT}  root=${ROOT}  mode=${dryRun ? 'mock' : 'live'}  mutations=${allowMutations ? 'ALLOWED' : 'blocked'}`)

@@ -8,7 +8,7 @@ import { acquireDeploymentLockAt, deploymentLockPath, deploymentTransactions } f
 import { defaultSelfDeployDeps } from './self-deploy'
 import { makeGit, nodeGitSpawnSync } from './self-change/git'
 import { buildShipSidecar, readShipTree } from './self-ship-runtime'
-import type { ShipToDeps } from './self-ship-to'
+import { checkCommitCiRuns, type CiRunRow, type ShipToDeps } from './self-ship-to'
 import { readManifest } from './ship-manifest'
 
 function bundleDeps(stateDir: string, repoRoot: string): BundleDeps {
@@ -63,6 +63,16 @@ export function shipToDeps(stateDir: string, repoRoot: string): ShipToDeps {
       return { ...tree, short: short.code === 0 ? short.stdout.trim() : '' }
     },
     build: () => buildShipSidecar(repoRoot),
+    ciGreen(sha: string) {
+      const r = deps.spawnSync('gh', ['run', 'list', '--workflow', 'ci.yml', '--commit', sha, '--limit', '10', '--json', 'status,conclusion,displayTitle'], { timeoutMs: 20_000 })
+      if (r.status !== 0) return { ok: false, detail: r.stderr.trim() || 'gh 查询失败' }
+      try {
+        const rows = JSON.parse(r.stdout || '[]') as CiRunRow[]
+        return checkCommitCiRuns(Array.isArray(rows) ? rows : [])
+      } catch {
+        return { ok: false, detail: 'gh 返回的不是有效 JSON' }
+      }
+    },
     temporary: () => mkdtempSync(join(tmpdir(), 'cc-ship-')),
     copy(source, destination) {
       const r = deps.spawnSync('/bin/cp', ['-RpP', resolve(source), destination], { timeoutMs: 120_000 })

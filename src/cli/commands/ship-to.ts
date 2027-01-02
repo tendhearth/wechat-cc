@@ -30,6 +30,7 @@ export const shipToCmd = defineCommand({
     'remote-app': { type: 'string', description: '远端已装 .app 的绝对路径' },
     'base-app': { type: 'string', description: '本机底包路径，默认从 LaunchAgent 推导' },
     'skip-build': { type: 'boolean', description: '用已构建的 sidecar' },
+    'skip-ci': { type: 'boolean', description: '跳过后台 CI 绿灯核对（仅紧急抢修）' },
     'allow-off-dev': { type: 'boolean', description: '允许 HEAD 偏离 origin/dev，仍拒绝脏树' },
     'max-load': { type: 'string', description: '远端一分钟负载除以核数的上限（默认 1.0）' },
     ...common,
@@ -38,7 +39,7 @@ export const shipToCmd = defineCommand({
     print(await runShipTo(shipToDeps(STATE_DIR, SOURCE_REPO_ROOT), {
       host: args['ssh-host'], remoteApp: args['remote-app'], baseApp: args['base-app'],
       dryRun: args['dry-run'], status: args.status, rollback: args.rollback,
-      skipBuild: args['skip-build'], allowOffDev: args['allow-off-dev'],
+      skipBuild: args['skip-build'], skipCi: args['skip-ci'], allowOffDev: args['allow-off-dev'],
       maxLoad: args['max-load'] === undefined ? undefined : Number(args['max-load']),
     }), !!args.json)
   },

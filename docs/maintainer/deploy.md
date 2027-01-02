@@ -379,7 +379,7 @@ scripts/own-app.sh build --allow-branch     # 未合 dev 的开发分支也能�
 scripts/own-app.sh install <app>            # 不用每次问(见下):备份包和库 → 换包 → 重启后台 → 查健康 → 核对接线(service repair);起不来自动换回
 ```
 
-- **大改版期分流(2027-01-01 起)**:调桌面或手机共用画面优先本地 `bun run dev:desktop`(秒级热更新);要看真实原生窗口用 `scripts/own-app.sh build --allow-branch` 直接打开预览包,不用为了看效果先合 `dev`。纯前端/界面改动合进 `dev` 后**不需要 `self ship-to homes-mac-mini`**;后台非紧急改动按天或攒批走班车制更新主脑。
+- **桌面免重编热开发(Native Dev Shell,2027-01-02 起)**:装好一版带 `dev_shell` 的 `Tendhearth CC.app` 后,跑 `bun run dev:shell on` + `bun run dev:desktop`,真原生窗口直接加载 `127.0.0.1:4174` 实时画面并透传新增 `/v1/*` 路由(没起 `dev:desktop` 时自动回退包内画面),改 UI 和加路由整个大改版期都不用重编 `.app`。纯前端/界面改动合进 `dev` 后**不需要 `self ship-to homes-mac-mini`**;后台改动按天或按需班车更新主脑,`self ship-to` 会自动核对目标提交在 GitHub 上的后台 CI 已绿(紧急抢修加 `--skip-ci`)。
 
 - 签法和 tauri 打包时一样,指定要求和装着的逐字相同才放行,所以系统权限不用重新点。没有公证:只装在自己电脑上、不从网上下载,系统不查这个。**这个包不要发给别人。**
 - 不等 `homebot` 的整机锁(主人 2026-12-28 同意):低优先级、两个核,和别人的任务同时跑。那把锁是给要屏幕、要独占的测试用的,编译两样都不要;前一次走锁,干活 3.5 分钟、排队 2 小时 11 分钟。自己的两次构建之间仍然一个一个来。

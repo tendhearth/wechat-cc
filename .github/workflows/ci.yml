@@ -64,12 +64,12 @@ jobs:
     name: changes · paths
     runs-on: ubuntu-latest
     outputs:
-      # 这一轮是不是全量(见文件头)。MERGE_QUEUE 不是 on(队列关掉、用 ci land --direct)时,PR 是唯一的门,也跑全量。
-      full: ${{ (github.event_name == 'workflow_dispatch' && (inputs.scope == '' || inputs.scope == 'full')) || github.base_ref == 'master' || github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && vars.MERGE_QUEUE != 'on') }}
-      # 重的作业跑不跑:进 dev 的 PR 不跑,留给队列那一遍;手动 scope=desktop 只看桌面整套 Playwright,也不跑。自改(self/…)照跑。
-      heavy: ${{ (github.event_name == 'workflow_dispatch' && inputs.scope != 'desktop') || (github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || github.base_ref == 'master' || (github.event_name == 'pull_request' && (vars.MERGE_QUEUE != 'on' || startsWith(github.head_ref, 'self/'))) }}
+      # 全量三平台只跑在:每晚 / 手动 full、进 master 的发版 PR、master 推送。
+      full: ${{ (github.event_name == 'workflow_dispatch' && (inputs.scope == '' || inputs.scope == 'full')) || github.base_ref == 'master' || github.ref == 'refs/heads/master' }}
+      # 日常 dev 推送与 PR 均异步跑快速 Linux 雷达(~3.5m);仅手动 scope=desktop 跳过重的只跑 8 分片桌面 Playwright。
+      heavy: ${{ (github.event_name == 'workflow_dispatch' && inputs.scope != 'desktop') || github.event_name != 'workflow_dispatch' }}
       # 桌面整套 8 分片 Playwright:全量跑,或者手动单点 scope=desktop 跑(约 3 分钟,不陪跑三平台两万条单测)。
-      desktop_full: ${{ (github.event_name == 'workflow_dispatch' && (inputs.scope == '' || inputs.scope == 'full' || inputs.scope == 'desktop')) || github.base_ref == 'master' || github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && vars.MERGE_QUEUE != 'on') }}
+      desktop_full: ${{ (github.event_name == 'workflow_dispatch' && (inputs.scope == '' || inputs.scope == 'full' || inputs.scope == 'desktop')) || github.base_ref == 'master' || github.ref == 'refs/heads/master' }}
       desktop: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.desktop }}
       relay: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.relay }}
       account: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.account }}
@@ -298,6 +298,7 @@ jobs:
         with:
           node-version: 24
       - run: bun install --frozen-lockfile
+      - run: bun run build:desktop-ui
       - name: Unit tests under Node (whole src, minus the ws server)
         # 走 npm script 而不是直接敲 node_modules/.bin/vitest:npm 会把 node_modules/.bin 加进 PATH,
         # bootstrap 的 codex 探测(find-codex-binary)靠它找到 SDK 自带的 codex —— bun run 也是这么做的。

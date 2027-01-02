@@ -86,3 +86,6 @@ apps/desktop/art/cc-v1/native-motion-qa/dist/
 # Per-task workspaces and dependency caches are runtime copies, never repository inputs.
 .cc-tasks/
 node_modules/.cache/cc-tasks/
+
+# Desktop shared-ui bundle is built on demand (build-sidecar / dev:desktop / test globalSetup)
+apps/desktop/src/generated/shared-ui.js

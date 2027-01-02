@@ -14,17 +14,36 @@ export interface ShipToDeps extends BundleDeps {
   temporary(): string
   copy(source: string, destination: string): void
   id(): string
+  /** 出口闸门:核对目标提交在 GitHub 上的后台 CI 已绿(Trunk-Based 直推 dev 时守住主脑)。 */
+  ciGreen?: (sha: string) => { ok: boolean; detail: string }
 }
 interface Options {
   host: string
   remoteApp?: string
   baseApp?: string
   skipBuild?: boolean
+  skipCi?: boolean
   allowOffDev?: boolean
   maxLoad?: number
   dryRun?: boolean
   status?: boolean
   rollback?: boolean
+}
+
+export interface CiRunRow {
+  status?: string
+  conclusion?: string | null
+  displayTitle?: string
+}
+
+/** 根据 `gh run list --workflow ci.yml --commit <sha>` 结果判定该提交后台 CI 是否已绿。 */
+export function checkCommitCiRuns(rows: readonly CiRunRow[]): { ok: boolean; detail: string } {
+  const relevant = rows.filter(r => !/^\[desktop\](?:\s|$)/.test(r.displayTitle ?? ''))
+  if (relevant.length === 0) return { ok: false, detail: '没查到该提交的 CI 运行记录' }
+  const latest = relevant[0]!
+  if (latest.status !== 'completed') return { ok: false, detail: `后台 CI 还在跑(${latest.status ?? 'in_progress'})` }
+  if (latest.conclusion === 'success') return { ok: true, detail: 'green' }
+  return { ok: false, detail: `后台 CI 未通过(${latest.conclusion ?? 'unknown'})` }
 }
 const DEFAULT_APP_PATH = '/Applications/' + APP_BUNDLE_NAME
 
@@ -72,6 +91,13 @@ export async function runShipTo(deps: ShipToDeps, opts: Options): Promise<Bundle
       if (rejected) throw Error(rejected.message)
       if (!tree.short || !tree.head.startsWith(tree.short)) throw Error('取不到 HEAD 短提交号')
       pass(tree.head)
+      if (!opts.dryRun && !opts.skipCi && !opts.allowOffDev && deps.ciGreen) {
+        name = '后台 CI'
+        result.exitCode = SHIP_EXIT.tree_unfit
+        const ci = deps.ciGreen(tree.head)
+        if (!ci.ok) throw Error(`目标提交 ${tree.short} 的后台 CI 尚未通过(${ci.detail});主脑只装已绿提交(紧急抢修加 --skip-ci)`)
+        pass(ci.detail)
+      }
       result.exitCode = SHIP_EXIT.deploy_failed
       name = '签名身份'
       const signing = resolveSigningInputs({ repoRoot: deps.input.repoRoot, disabled: false, spawnSync: deps.spawnSync, exists: deps.fs.exists })

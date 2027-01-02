@@ -5,9 +5,11 @@
 // 与其逐处补 rm,在运行开始时把 TMPDIR / TEMP / TMP 指到本次运行的根目录——之后建的 worker 继承这个环境,
 // os.tmpdir() 在调用时读环境变量(Node 与 Bun 都是),所以以后新写的测试也自动落在里面;运行结束整棵删掉。
 // 上一次崩溃 / 被杀留下的根目录(名字里的 pid 已不在)在下一次运行开始时清掉。
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 export const TEST_TMP_PREFIX = 'wcc-vitest-run-'
 const VARS = ['TMPDIR', 'TEMP', 'TMP'] as const
@@ -31,6 +33,13 @@ export function removeStaleRoots(base: string, isAlive: (pid: number) => boolean
 }
 
 export default function setup() {
+  // shared-ui.js 不进 Git:新克隆或干净 CI 跑单测前缺就同步现打一份(~120ms),保持 setup() 同步签名兼容单测。
+  const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const sharedUi = join(repoRoot, 'apps/desktop/src/generated/shared-ui.js')
+  if (!existsSync(sharedUi)) {
+    const r = spawnSync('bun', [join(repoRoot, 'apps/app/scripts/build-desktop-ui.ts')], { cwd: repoRoot, stdio: 'inherit' })
+    if (r.status !== 0) throw new Error(`build-desktop-ui failed with status ${r.status}`)
+  }
   const base = tmpdir()
   removeStaleRoots(base)
   const root = mkdtempSync(join(base, `${TEST_TMP_PREFIX}${process.pid}-`))

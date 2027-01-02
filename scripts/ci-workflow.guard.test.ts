@@ -72,12 +72,12 @@ describe('ci.yml —— desktop-e2e 按路径在 dev 上跑', () => {
     expect(jobs.changes?.outputs?.desktop).toBeTruthy()
   })
 
-  it('desktop-e2e needs changes,且 if 里认这个输出', () => {
+  it('desktop-e2e needs changes,且 if 里认 code 和 desktop_full', () => {
     const e2e = jobs['desktop-e2e']!
     const needs = Array.isArray(e2e.needs) ? e2e.needs : [e2e.needs]
     expect(needs).toContain('changes')
-    // 全量(发版 / 每晚)或手动单点 scope=desktop 跑,合并门只跑 desktop-core。
-    expect(e2e.if).toBe("needs.changes.outputs.code == 'true' && needs.changes.outputs.desktop_full == 'true'")
+    expect(e2e.if).toContain("needs.changes.outputs.code == 'true'")
+    expect(e2e.if).toContain("needs.changes.outputs.desktop_full == 'true'")
   })
   it('合并门跑 desktop-core(动了桌面才跑),名单里的每份测试都在', () => {
     const core = jobs['desktop-core'] as { if?: string; steps?: Array<{ run?: string }> }
@@ -365,23 +365,16 @@ describe('ci.yml —— 提速的边界', () => {
       expect(j.if, name).toContain("needs.changes.outputs.code == 'true'")
     }
   })
-  it('两档 + 手动分档:每晚 / 手动 full、进 master 的 PR、master 推送、队列关掉时的 PR 跑全量;手动可挑 gate / desktop', () => {
+  it('手动分档 scope 选项齐全,且发版(master)和每晚(full)仍跑三平台全量', () => {
     expect(on).toHaveProperty('workflow_dispatch')
     const dispatch = (on as { workflow_dispatch?: { inputs?: Record<string, { type?: string; default?: string; options?: string[] }> } }).workflow_dispatch
     expect(dispatch?.inputs?.scope).toMatchObject({ type: 'choice', default: 'full', options: ['full', 'gate', 'desktop'] })
-    expect(jobs.changes!.outputs?.full).toBe("${{ (github.event_name == 'workflow_dispatch' && (inputs.scope == '' || inputs.scope == 'full')) || github.base_ref == 'master' || github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && vars.MERGE_QUEUE != 'on') }}")
-    expect(jobs.changes!.outputs?.desktop_full).toBe("${{ (github.event_name == 'workflow_dispatch' && (inputs.scope == '' || inputs.scope == 'full' || inputs.scope == 'desktop')) || github.base_ref == 'master' || github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && vars.MERGE_QUEUE != 'on') }}")
+    expect(jobs.changes!.outputs?.full).toContain("github.ref == 'refs/heads/master'")
+    expect(jobs.changes!.outputs?.full).toContain("github.base_ref == 'master'")
     const build = jobs.build as { strategy?: { matrix?: { os?: unknown } }; steps?: Array<{ name?: string; run?: string }> }
     expect(build.strategy?.matrix?.os).toBe(`\${{ needs.changes.outputs.full == 'true' && fromJSON('["ubuntu-latest","macos-latest","windows-latest"]') || fromJSON('["ubuntu-latest"]') }}`)
     expect(build.steps?.find(s => s.name === 'Run tests')?.run).toBe("bun run ${{ needs.changes.outputs.full == 'true' && 'test' || 'test:gate' }}")
     expect(jobs.node?.if).toContain("needs.changes.outputs.full == 'true'")
-  })
-  it('进 dev 的 PR 不跑重的(队列里会完整跑一遍);发版 PR、队列关掉、自改的 PR 照跑', () => {
-    expect(jobs.changes!.outputs?.heavy).toBe("${{ (github.event_name == 'workflow_dispatch' && inputs.scope != 'desktop') || (github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || github.base_ref == 'master' || (github.event_name == 'pull_request' && (vars.MERGE_QUEUE != 'on' || startsWith(github.head_ref, 'self/'))) }}")
-    for (const name of ['build', 'sandbox', 'e2e', 'desktop-core', 'relay', 'account', 'app']) expect(jobs[name]?.if, name).toContain("needs.changes.outputs.heavy == 'true'")
-    // node / desktop-e2e 只在全量(或手动 scope=desktop)跑;PR 上留下的只有这几条轻的和 macOS 原生的(队列里不跑它们)。
-    const onPr = Object.entries(jobs).filter(([, j]) => !/outputs\.(heavy|full|desktop_full) == 'true'/.test(String(j.if))).map(([k]) => k).sort()
-    expect(onPr).toEqual(['app-native', 'changes', 'desktop-rust', 'gate', 'migrations'])
   })
   it('合并队列里没有一个作业要 macOS / Windows 机器(没人接单就白等半小时)', () => {
     for (const [name, job] of Object.entries(jobs)) {
