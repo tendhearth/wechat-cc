@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { homedir, hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { makeFollowedProjectMemory } from '../../adapters/store/followed-project-memory'
@@ -21,6 +22,8 @@ import { removeTempDir } from '../../lib/test-temp'
 import { streamPair } from '../../test-support/yi-stream'
 import { FOLLOW_SWEEP_MS } from './follow-hand'
 import { keepFolder } from './keeps-local'
+import { terminalOwnerHandlers } from './phone-routes'
+import { routePhone } from '../../lib/phone-route-table'
 import { wireTerminal } from './wire'
 
 // 两台真接起来的后台:钩子事件、权限、会话三条路走同一条加密流。
@@ -72,12 +75,19 @@ async function pair(mine: boolean) {
   const hand = createYiHand({ handId: 'laptop', authToken: '', capabilities: [], onExec: vi.fn() })
   const conn = await connectYiHandTransport({ hand, openRelay: async () => h })
   stops.push(conn.close)
+  const reconnect = async () => {
+    conn.close()
+    const [b2, h2] = streamPair()
+    attachYiHandStream(hub, 'laptop', b2)
+    stops.push((await connectYiHandTransport({ hand, openRelay: async () => h2 })).close)
+    await tick(0)
+  }
   const desk = terminal({ agentConfig: { yi_brain: { handId: 'laptop' } } as Bootstrap['agentConfig'], yiCli: hand.cli })
   const project = join(dir(homedir()), 'garden')
   mkdirSync(join(project, '.git'), { recursive: true })
   writeFileSync(join(project, '.git/config'), '[remote "origin"]\n url = git@github.com:me/garden.git\n')
   const session = { source: 'claude' as const, session_id: 's1', cwd: project, machine: hostname() }
-  return { brain, desk, project, session, conn }
+  return { brain, desk, project, session, conn, hub, reconnect }
 }
 
 it('我的电脑:家里有说过的话和权限卡,只有一份,主人不在时照常收到推送', async () => {
@@ -203,3 +213,102 @@ it.skipIf(process.platform === 'win32')('手机对笔记本上的会话说一句
   expect(status()).toBe('idle')
   expect(readFileSync(args, 'utf8').split('--resume')).toHaveLength(2)
 }, 30_000)
+
+/** 手机那样问:带图的那一步从「看着它跑」来,再按块把图读完。 */
+async function pictures(brain: Awaited<ReturnType<typeof pair>>['brain']) {
+  const ask = async (path: string) => {
+    const r = (await routePhone(terminalOwnerHandlers({ cliActions: brain.phoneActions }), new URL('http://x' + path), new Request('http://x' + path), { operator: false }))!
+    return { status: r.status, body: await r.json() as Record<string, any> }
+  }
+  const steps = async () => (await ask('/v1/cli/activity?session_id=s1')).body.items as Array<{ kind: string; text: string; id?: string; images?: number }>
+  const part = (id: string, i = 0, offset = 0) => ask(`/v1/cli/session-image?session_id=s1&id=${id}&i=${i}&offset=${offset}`)
+  return { steps, part }
+}
+const line = (content: unknown) => JSON.stringify({ type: 'user', sessionId: 's1', timestamp: new Date().toISOString(), message: { content } }) + '\n'
+const pasted = (b: Buffer) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: b.toString('base64') } })
+
+it('笔记本上的会话里贴的图:手机从家里看得到,图不留在家里;两台编号不同也不会拿错;不是「我的电脑」了那台自己也不给', async () => {
+  const { brain, desk, session, hub, reconnect } = await pair(true)
+  const file = join(dir(tmpdir()), 's1.jsonl'), one = Buffer.alloc(300_000, 7), two = Buffer.from('second picture'), later = Buffer.from('a later picture')
+  await tick(61_000)
+  const withFile = { ...session, transcript_path: file }
+  writeFileSync(file, line('先看看'))
+  await desk.routes.cliEvents.ingest({ ...withFile, kind: 'prompt' })
+  // 「恢复了上下文」只记在笔记本上、不送回家:从这里起,同一步在两台上的编号差一个
+  const resumed = JSON.stringify({ type: 'user', isCompactSummary: true, sessionId: 's1', timestamp: new Date().toISOString(), message: { content: 'This session is being continued' } }) + '\n'
+  writeFileSync(file, resumed + line([{ type: 'text', text: '[Image #1] [Image #2] 为什么这样' }, pasted(one), pasted(two)]) + line([{ type: 'text', text: '再看这张' }, pasted(later)]), { flag: 'a' })
+  await desk.routes.cliEvents.ingest({ ...withFile, kind: 'stop', text: '好', idle_s: 900 })
+  await tick(1_000)
+  const { steps, part } = await pictures(brain)
+  let seen: Awaited<ReturnType<typeof steps>> = []
+  for (const end = performance.now() + 5_000; !seen.some(s => s.images) && performance.now() < end;) { await new Promise(r => setImmediate(r)); seen = await steps() ?? [] }
+  const mine = seen.find(s => s.images)!
+  expect(mine).toMatchObject({ kind: 'you', text: '[Image #1] [Image #2] 为什么这样', images: 2, id: expect.stringMatching(/^h\.[0-9a-z]+$/) })
+  const after = seen.find(s => s.text === '再看这张')!
+  expect(seen.filter(s => s.id)).toHaveLength(2)
+
+  const whole = async (i: number) => {
+    const parts: Buffer[] = []
+    for (let offset = 0; ;) {
+      const { status, body } = await part(mine.id!, i, offset)
+      expect(status).toBe(200)
+      parts.push(Buffer.from(body.contentBase64, 'base64')); offset = body.nextOffset
+      if (offset >= body.size) return { bytes: Buffer.concat(parts), sha256: body.sha256 as string, blocks: parts.length }
+    }
+  }
+  const first = await whole(0), second = await whole(1)
+  expect(first.blocks).toBe(3)
+  for (const [got, want] of [[first, one], [second, two]] as const) {
+    expect(got.bytes.equals(want)).toBe(true)
+    expect(got.sha256).toBe(createHash('sha256').update(want).digest('hex'))
+  }
+  // 家里只多了「有几张」
+  expect(brain.db.query<{ n: number }, []>('SELECT max(length(payload_json)) n FROM matter_items').get()!.n).toBeLessThan(1_000)
+  expect((await part(mine.id!, 2)).status).toBe(404)
+  // 同一个数字在两台上是两张图。不带记号 = 那台自己的编号:家里不答,让那台读自己的;带记号的那台不认
+  const number = after.id!.slice(2), own = await pictures(desk)
+  expect(Buffer.from((await part(after.id!)).body.contentBase64, 'base64').equals(later)).toBe(true)
+  expect(await part(number)).toMatchObject({ status: 409, body: { error: 'cli_session_remote' } })
+  expect((await own.part(number)).body.size).toBe(one.length)
+  expect((await own.part(after.id!)).status).toBe(404)
+
+  // 家里不守规矩、绕过自己那道检查直接来要:主人没把这台设成「我的电脑」时,那台自己也不给
+  const key = brain.db.query<{ k: string }, []>("SELECT item_key AS k FROM matter_items WHERE payload_json LIKE '%再看这张%'").get()!.k
+  const ask = async () => { const r = hub.cliImage('laptop', { session_id: 's1', key, i: 0, offset: 0 }, 60_000); return await r as any }
+  expect((await ask()).result.ok).toBe(true)
+  makeOwnComputers(brain.db).remove('laptop')
+  await reconnect()
+  await tick(31_000)
+  expect(await ask()).toEqual({ sent: true, result: { ok: false, error: 'not_ready' } })
+}, 30_000)
+
+it('图:后来设成只留在这台就不给了;断线照实说', async () => {
+  const { brain, desk, project, session, conn } = await pair(true)
+  const file = join(dir(tmpdir()), 's1.jsonl'), withFile = { ...session, transcript_path: file }
+  await tick(61_000)
+  writeFileSync(file, line([{ type: 'text', text: '看图' }, pasted(Buffer.from('x'))]))
+  await desk.routes.cliEvents.ingest({ ...withFile, kind: 'prompt' })
+  await tick(1_000)
+  const { steps, part } = await pictures(brain)
+  let mine: Awaited<ReturnType<typeof steps>>[number] | undefined
+  for (const end = performance.now() + 5_000; !mine && performance.now() < end;) { await new Promise(r => setImmediate(r)); mine = (await steps() ?? []).find(s => s.images) }
+  expect((await part(mine!.id!)).status).toBe(200)
+  // 正在认项目的当口改的:这一块也不给
+  const asking = part(mine!.id!)
+  makeKeptLocal(desk.db).add(project, { key: null, repo: null, own: [] })
+  expect((await asking).status).toBe(404)
+  await keepFolder(makeKeptLocal(desk.db), project)
+  expect((await part(mine!.id!)).status).toBe(404)
+  conn.close()
+  await tick(0)
+  expect(await part(mine!.id!)).toMatchObject({ status: 409, body: { error: 'cli_computer_offline' } })
+}, 30_000)
+
+it('帮手电脑上的会话:不去取图', async () => {
+  const { brain } = await pair(false)
+  const hub = { cliImage: vi.fn() }
+  const { makeAwayImage } = await import('./away-picture')
+  expect(await makeAwayImage({ hub, mine: () => false })({ session_id: 's1', origin_agent: 'laptop' }, 't:0:0:0', 0, 0)).toEqual({ ok: false, error: 'cli_session_remote' })
+  expect(hub.cliImage).not.toHaveBeenCalled()
+  expect(brain.cliSessionViews()).toEqual([])
+})

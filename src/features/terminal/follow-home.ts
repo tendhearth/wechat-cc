@@ -144,6 +144,7 @@ export function makeFollowHome(deps: {
         ...(step.who === 'step' && step.verb && step.target ? { verb: step.verb, target: step.target } : {}),
         ...(step.who === 'you' && s.source === 'codex' ? { codexUserAuthored: true } : {}),
         ...(step.error ? { error: true } : {}),
+        ...(step.who === 'you' && step.images ? { images: step.images } : {}),
       }
       const status = step.error ? 'failed' as const : 'completed' as const
       const before = log.item(id, step.key)

@@ -691,6 +691,19 @@ describe('终端里的会话(2026-10-14)', () => {
     await expect(b.cliSay('sess-1', 'x')).rejects.toMatchObject({ code: 'cli_ended' })
     await expect(b.cliSay('sess-1', 'x')).rejects.toMatchObject({ code: 'cli_remote' })
   })
+  it('会话里贴的图:步里的编号和张数留着,拿去按块取;那台没连上 / 没更新 ⇒ 各有各的码', async () => {
+    const part = { name: '图片 1.png', mime: 'image/png', size: 3, sha256: 'a'.repeat(64), offset: 0, nextOffset: 3, contentBase64: 'YWJj' }
+    const replies: Reply[] = [ok({ ok: true, ...part }), ok({ ok: false, error: 'cli_computer_offline' }, 409), ok({ ok: false, error: 'cli_session_remote' }, 409), ok({ ok: false, error: 'not_found' }, 404)]
+    const { b, reqs } = harness({
+      'GET /m/api/cli/activity': ok({ ok: true, items: [{ kind: 'you', text: '看图', at: 1, id: 'h.2f', images: 1 }] }),
+      'GET /v1/cli/session-image': () => replies.shift()!,
+    })
+    expect(await b.cliActivity('sess-1')).toEqual([{ kind: 'you', text: '看图', at: 1, id: 'h.2f', images: 1 }])
+    const at = { sessionId: 'sess-1', stepId: 'h.2f', index: 0, offset: 0 }
+    expect(await b.cliImageChunk(at)).toEqual(part)
+    for (const code of ['cli_offline', 'cli_remote', 'not_found']) await expect(b.cliImageChunk(at)).rejects.toMatchObject({ code })
+    expect(reqs.at(-1)!.key).toBe('GET /v1/cli/session-image')
+  })
   it('送进窗口(2026-10-20):say_id 与会话行的 last_say 过 schema 后还在;老 daemon 不带 ⇒ sayId null、没有 last_say', async () => {
     const LAST = { id: 'a1b2c3d4e5f6', state: 'failed', error: '没送进电脑上开着的窗口(x)', at: 9 }
     const replies: Reply[] = [ok({ ok: true, accepted: true, say_id: 'a1b2c3d4e5f6' }), ok({ ok: true, accepted: true })]

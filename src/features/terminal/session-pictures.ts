@@ -41,15 +41,25 @@ export function recordImages(record: Record<string, unknown>, source: CliSource)
 }
 
 export interface SessionImage { mime: string; bytes: Buffer; sha256: string }
+export interface SessionImageChunk { mime: string; size: number; sha256: string; offset: number; nextOffset: number; contentBase64: string }
+/** 从 offset 起的一块;offset 超出整张 ⇒ null。 */
+export function imageChunk({ bytes, mime, sha256 }: SessionImage, offset: number): SessionImageChunk | null {
+  if (offset > bytes.length) return null
+  const nextOffset = Math.min(bytes.length, offset + SESSION_IMAGE_CHUNK_BYTES)
+  return { mime, size: bytes.length, sha256, offset, nextOffset, contentBase64: bytes.subarray(offset, nextOffset).toString('base64') }
+}
+/** 哪一步:这台给出去的编号,或那一步的键(家里来取时用 —— 同一步在两台上编号不同,键一样)。 */
+export type PictureStep = string | { key: string }
 
-/** 取一张:sessionId 的 stepId 那一步的第 index 张。取不到 ⇒ null;太大 ⇒ 'too_large'。桌面分块来要,最近取过的一张留一分钟。 */
+/** 取一张:sessionId 的 at 那一步的第 index 张。取不到 ⇒ null;太大 ⇒ 'too_large'。桌面分块来要,最近取过的一张留一分钟。 */
 export function makeSessionPictures(deps: { store: TerminalStepStore; read?: typeof readTerminalBytes; now?: () => number }) {
   const now = deps.now ?? Date.now
   let last: { key: string; at: number; image: SessionImage } | null = null
-  return (sessionId: string, stepId: string, index: number, local: LocalTerminalTranscript): SessionImage | 'too_large' | null => {
+  return (sessionId: string, at: PictureStep, index: number, local: LocalTerminalTranscript): SessionImage | 'too_large' | null => {
     const { store } = deps
     const matterId = store.matterOf(sessionId)
-    const row = matterId ? store.step(matterId, stepId) : null
+    const payload = matterId && typeof at !== 'string' ? store.item(matterId, at.key) : null
+    const row = !matterId ? null : typeof at === 'string' ? store.step(matterId, at) : payload && { key: at.key, payload }
     if (!matterId || row?.payload.kind !== 'you') return null
     const cacheKey = JSON.stringify([matterId, row.key, index, local.path])
     if (last && last.key === cacheKey && now() - last.at < CACHE_MS) { last.at = now(); return last.image }

@@ -2,6 +2,7 @@ import z from 'zod'
 
 // 手 → 家里:主人自己另一台电脑上的终端会话(设计稿 2026-12-17-one-cc-many-computers-design.md ①)。
 // 只有说过的话、步骤类型和文件名;没有命令、参数、diff、输出,也没有那台电脑上的路径。
+// 贴的图只说有几张;图留在那台,主人点开看时家里才去取(乙流的 cli/image),家里不存。
 const at = z.number().int().nonnegative()
 const id = z.string().min(1).max(200)
 
@@ -14,6 +15,8 @@ const SyncStep = z.object({
   verb: z.string().max(40).optional(),
   target: z.string().max(200).optional(),
   error: z.boolean().optional(),
+  /** 这句贴了几张图(只在 you 上)。老的家里不认,当没有。 */
+  images: z.number().int().min(1).max(100).optional(),
 })
 const SyncProject = z.object({ repo: z.string().max(400).optional(), folder: z.string().max(200), folderId: z.string().max(64).optional() })
 const SyncTurn = z.object({

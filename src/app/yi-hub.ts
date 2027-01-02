@@ -25,8 +25,8 @@
  *    (last YI_HUB_PROGRESS_BUFFER_SIZE = 50 entries across all hands) read via `recentProgress` — newest first.
  */
 import {
-  buildCliSay, buildNotification, buildRequest, buildResponse, buildError, isYiErrorKind, parseDeskHttpRequest, parseMessage, parseProgressEvent, parseReconcileInfo,
-  type DeskHttpRequest, type DeskHttpResponse, type YiCliSay, type YiErrorKind, type YiHandDescriptor, type YiOutboxItem, type YiProgressEvent, type YiReconcileInfo,
+  buildCliImage, buildCliSay, buildNotification, buildRequest, buildResponse, buildError, isYiErrorKind, parseDeskHttpRequest, parseMessage, parseProgressEvent, parseReconcileInfo,
+  type DeskHttpRequest, type DeskHttpResponse, type YiCliImage, type YiCliSay, type YiErrorKind, type YiHandDescriptor, type YiOutboxItem, type YiProgressEvent, type YiReconcileInfo,
 } from '../domain/yi-protocol'
 import {
   isSeatFailoverReason, selectHandAndSeat, type YiHandCandidate, type YiRouteRequest,
@@ -92,6 +92,8 @@ export interface YiHub {
   dispatchTask(handId: string, task: YiDispatch, timeoutMs: number): Promise<ExecResult>
   /** 对那台电脑上的会话说一句。只在这次连接上等,断线不重发。 */
   cliSay(handId: string, params: YiCliSay, timeoutMs: number): Promise<YiCliSayResult>
+  /** 取那台电脑上的会话里贴的图,一次一块。 */
+  cliImage(handId: string, params: YiCliImage, timeoutMs: number): Promise<YiCliSayResult>
   /** After (re)attach: record what the hand reports in `initialize` and reconcile in-flight tasks. */
   reconcileHand(handId: string, info: YiReconcileInfo): void
   onProgress(cb: (handId: string, ev: YiProgressEvent) => void): () => void
@@ -132,6 +134,7 @@ interface HandState {
   gen: number
   /** 这次连接的握手里说了接得住 `cli/say`。 */
   cliSay?: boolean
+  cliImage?: boolean
   reconnecting: boolean
   graceTimer?: ReturnType<typeof setTimeout>
 }
@@ -151,7 +154,7 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
   const now = opts.now ?? (() => Date.now())
   const hands = new Map<string, HandState>()
   const pending = new Map<number, Pending>()
-  /** 等着手回话的 `cli/say`;和交办共用编号,不共用规矩(断线就算没回音,不等它回来)。 */
+  /** 等着手回话的 `cli/say` / `cli/image`;和交办共用编号,不共用规矩(断线就算没回音,不等它回来)。 */
   const says = new Map<number, { handId: string; finish: (result: unknown) => void }>()
   const cooldowns = new Map<string, number>()
   const progressListeners = new Set<(handId: string, ev: YiProgressEvent) => void>()
@@ -261,6 +264,20 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
     cooldowns.set(seatId, now() + Math.max(0, ms ?? configuredCooldownMs))
   }
 
+  async function askHand(handId: string, can: 'cliSay' | 'cliImage', build: (id: number) => string, timeoutMs: number): Promise<YiCliSayResult> {
+    const state = hands.get(handId), send = state?.send
+    if (!state || !send) return { sent: false, why: 'offline' }
+    if (!state[can]) return { sent: false, why: 'unsupported' }
+    const id = nextId++
+    return new Promise<YiCliSayResult>(resolve => {
+      const finish = (result: unknown) => { clearTimeout(timer); says.delete(id); resolve({ sent: true, result: result ?? null }) }
+      const timer = setTimeout(() => finish(null), clampDelay(timeoutMs))
+      says.set(id, { handId, finish })
+      // 写到一半失败也说不准那头收没收到
+      try { send(build(id)) } catch { finish(null) }
+    })
+  }
+
   function dropSays(handId: string): void {
     for (const w of [...says.values()]) if (w.handId === handId) w.finish(null)
   }
@@ -273,7 +290,7 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
     if (send !== undefined && state.send !== send) return false
     state.send = undefined
     state.close = undefined
-    state.cliSay = false
+    state.cliSay = state.cliImage = false
     dropSays(handId)
     if (graceMs <= 0 || disposed) {
       // v2: settle all in-flight tasks for this hand immediately as hand_offline.
@@ -298,7 +315,7 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
       if (!state) { state = { descriptor: { handId, capabilities: [] }, gen: 0, reconnecting: false }; hands.set(handId, state) }
       clearGrace(state)
       dropSays(handId)
-      state.cliSay = false
+      state.cliSay = state.cliImage = false
       state.send = send
       state.close = close
       state.gen++
@@ -323,6 +340,7 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
       clearGrace(state)
       state.reconnecting = false
       state.cliSay = info.cliSay === true
+      state.cliImage = info.cliImage === true
       state.descriptor = {
         handId,
         capabilities: info.capabilities ? [...info.capabilities] : state.descriptor.capabilities,
@@ -421,19 +439,8 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
         ack(handId, [...done])
       }
     },
-    async cliSay(handId, params, timeoutMs) {
-      const state = hands.get(handId), send = state?.send
-      if (!state || !send) return { sent: false, why: 'offline' }
-      if (!state.cliSay) return { sent: false, why: 'unsupported' }
-      const id = nextId++
-      return new Promise<YiCliSayResult>(resolve => {
-        const finish = (result: unknown) => { clearTimeout(timer); says.delete(id); resolve({ sent: true, result: result ?? null }) }
-        const timer = setTimeout(() => finish(null), clampDelay(timeoutMs))
-        says.set(id, { handId, finish })
-        // 写到一半失败也说不准那头收没收到
-        try { send(buildCliSay(id, params)) } catch { finish(null) }
-      })
-    },
+    cliSay: (handId, params, timeoutMs) => askHand(handId, 'cliSay', id => buildCliSay(id, params), timeoutMs),
+    cliImage: (handId, params, timeoutMs) => askHand(handId, 'cliImage', id => buildCliImage(id, params), timeoutMs),
     async dispatchTask(handId, task, timeoutMs) {
       return toExec(await dispatchInternal(handId, task, timeoutMs))
     },

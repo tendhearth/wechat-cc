@@ -113,3 +113,14 @@ export function terminalErrorKey(code: string): MessageKey {
     default: return 'terminal.failed'
   }
 }
+
+/** 会话里贴的图没显示出来,说哪一句。too_large 是没自动取,点了照样能看。 */
+export function sessionPictureKey(code: string): MessageKey {
+  switch (code) {
+    case 'too_large': return 'terminal.pictureBig'
+    case 'cli_offline': return 'terminal.pictureOffline'
+    case 'cli_remote': return 'terminal.pictureOld'
+    case 'not_found': return 'terminal.pictureGone'
+    default: return 'terminal.pictureFailed'
+  }
+}

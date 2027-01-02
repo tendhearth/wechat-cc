@@ -77,3 +77,25 @@ export function downloadLetterPage(
 ): Promise<Uint8Array> {
   return downloadChunks(offset => backend.letterPageChunk({ id, page, offset }), sha256Hex)
 }
+
+export interface SessionPicture { mime: string; bytes: Uint8Array }
+/** 终端会话里贴的一张图(GET /v1/cli/session-image,2027-01-02);图在别的电脑上时家里现去取。 */
+export async function downloadSessionImage(
+  backend: Pick<Backend, 'cliImageChunk'>, at: { sessionId: string; stepId: string; index: number }, sha256Hex: (bytes: Uint8Array) => Promise<string>, maxBytes?: number, wanted: () => boolean = () => true,
+): Promise<SessionPicture> {
+  let mime = ''
+  const bytes = await downloadChunks(async offset => {
+    // 页面走了:剩下的块不取了,别占着后面排队的
+    if (!wanted()) throw new BackendError('unknown')
+    const c = await backend.cliImageChunk({ ...at, offset }); mime = c.mime; return c
+  }, sha256Hex, maxBytes)
+  return { mime, bytes }
+}
+
+let queue: Promise<unknown> = Promise.resolve()
+/** 一个做完再做下一个;轮到时已经不要了(页面走了)⇒ 不做,回 null。 */
+export function oneAtATime<T>(run: () => Promise<T>, wanted: () => boolean): Promise<T | null> {
+  const next = queue.then(() => (wanted() ? run() : null))
+  queue = next.catch(() => {})
+  return next
+}

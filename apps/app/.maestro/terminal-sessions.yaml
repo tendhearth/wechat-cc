@@ -145,7 +145,24 @@ appId: com.tendhearth.app
 - assertVisible:
     id: terminal-activity-you-0
     text: "(你：|You:).*"
+- extendedWaitUntil:
+    visible:
+      id: terminal-picture-content
+    timeout: 5000
 - takeScreenshot: t03-terminal-running
+- tapOn:
+    id: terminal-picture-0
+- extendedWaitUntil:
+    visible:
+      id: artifact-image
+    timeout: 5000
+- takeScreenshot: t03b-session-picture
+- tapOn:
+    id: artifact-close
+- extendedWaitUntil:
+    visible:
+      id: terminal-activity
+    timeout: 5000
 - tapOn:
     id: topbar-back
 - tapOn:

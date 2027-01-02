@@ -2,6 +2,7 @@
  * follow-hand.ts —— 手这头:把这台电脑上的终端会话送回家(设计稿 2026-12-17-one-cc-many-computers-design.md ①)。
  * 这台的库就是待送队列:按全库游标往后读,从家里说的那一号接着送。这里不存进度。
  * 只送双方说的话、步骤类型和文件名;命令、参数、diff、输出、路径都不送。送之前过一遍 redactSecrets。
+ * 贴的图只送「有几张」;家里要看时另外来取(away-picture.ts),取之前用 sendsStep 再问一遍这句现在还送不送。
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { basename, dirname } from 'node:path'
@@ -50,15 +51,18 @@ export async function readFollowBatch(db: Db, from: number, opts: {
   look: LookAt
   /** 家里还显示在做的会话。 */
   open?: ReadonlySet<string>
+  /** 最多看几行。 */
+  rows?: number
 }): Promise<CliSyncBatchT & { kept: string[]; bad: string[] }> {
+  const rows = opts.rows ?? ROWS
   // 先同步读完这一批要的行,再去问文件系统
   const top = db.query<{ value: number }, []>('SELECT value FROM matter_log_cursor WHERE id=1').get()?.value ?? 0
   const changed = db.query<{ cursor: number; matter: string; turn: string | null; item: number | null }, [number, number]>(`
     SELECT x.cursor, x.matter, x.turn, x.item FROM (
       SELECT cursor, matter_id AS matter, id AS turn, NULL AS item FROM matter_turns WHERE cursor>?1
       UNION ALL SELECT cursor, matter_id, NULL, id FROM matter_items WHERE cursor>?1 AND kind IN ('user_message','agent_message','tool_call')
-    ) x JOIN matters m ON m.id=x.matter AND m.kind='terminal' ORDER BY x.cursor LIMIT ?2`).all(from, ROWS)
-  let through = changed.length < ROWS ? Math.max(top, from) : changed.at(-1)!.cursor
+    ) x JOIN matters m ON m.id=x.matter AND m.kind='terminal' ORDER BY x.cursor LIMIT ?2`).all(from, rows)
+  let through = changed.length < rows ? Math.max(top, from) : changed.at(-1)!.cursor
   const ids = JSON.stringify([...new Set(changed.map(c => c.matter))])
   const matters = new Map(db.query<MatterRow, [string]>(`SELECT m.id,m.title,m.state,m.project_path AS path,m.created_at,m.updated_at,b.surface_key AS session,
       (SELECT count(*) FROM matter_bindings WHERE surface='cli' AND matter_id=m.id) AS bindings,
@@ -107,7 +111,7 @@ export async function readFollowBatch(db: Db, from: number, opts: {
 
   const storedTask = makeCodexStoredTaskReader(db), cleaners = new Map<string, ReturnType<typeof storedTask>>()
   const stepOf = (row: StepRow, m: MatterRow, source: string): CliSyncSessionT['steps'][number] | null => {
-    const p = JSON.parse(row.payload_json) as { text?: unknown; full?: unknown; at?: unknown; verb?: unknown; target?: unknown; error?: unknown; codexUserAuthored?: unknown }
+    const p = JSON.parse(row.payload_json) as { text?: unknown; full?: unknown; at?: unknown; verb?: unknown; target?: unknown; error?: unknown; codexUserAuthored?: unknown; images?: unknown }
     const keyed = row.item_key?.startsWith(STEP_KEY_PREFIX)
     // 没读到记录时钩子补的那一句:记录读上了就不送,免得两份
     if (!keyed && (row.item_key || m.speech || row.kind === 'tool_call')) return null
@@ -125,7 +129,10 @@ export async function readFollowBatch(db: Db, from: number, opts: {
       text = cleaners.get(m.id)!(row.item_key, text, p.codexUserAuthored ? 1 : 0, typeof p.at === 'number' ? p.at : null)
     }
     text = truncateForRelay(redactSecrets(text), TEXT_MAX, STEP_BYTES).trim()
-    return text ? { ...base, who: row.kind === 'user_message' ? 'you' : 'said', text } : null
+    if (!text) return null
+    if (row.kind !== 'user_message') return { ...base, who: 'said', text }
+    const images = keyed && Number.isInteger(p.images) ? Math.min(p.images as number, 100) : 0
+    return { ...base, who: 'you', text, ...(images > 0 ? { images } : {}) }
   }
 
   const spokeAgain = (turnId: string, after: number) => db.query<{ at: number | null }, [string, number]>(
@@ -147,6 +154,8 @@ export async function readFollowBatch(db: Db, from: number, opts: {
         if (c.item !== null || turn?.status === 'running' || !opts.open?.has(m.session)) turn = undefined
       }
       if (step && !turn) delete step.turn
+      // 关过又打开的项目,说不清什么时候贴的图不送(上面只能按入库的时间算)
+      if (step?.images && hold && typeof (JSON.parse(row!.payload_json) as { at?: unknown }).at !== 'number') delete step.images
       const cost = (step ? utf8ByteLength(JSON.stringify(step)) + 1 : 0) + (turn && !sentTurns.has(turn.id) ? 300 : 0) + (used.has(m.id) ? 0 : 1_200)
       if (used.size && bytes + cost > BATCH_BYTES) { through = last; break }
       if (step || turn) { used.add(m.id); bytes += cost }
@@ -165,11 +174,22 @@ export async function readFollowBatch(db: Db, from: number, opts: {
   return { from, through, sessions: ready, kept, bad }
 }
 
+/** 这条会话的这一步现在还送不送回家、带没带图。和上面同一套判法:设成只留在这台、关着期间说的都不算。 */
+export async function sendsStep(db: Db, sessionId: string, key: string, opts: { machine: string; holdOf: HoldOf; look: LookAt; /** 「只留在这台」的名单此刻的样子。 */ kept: () => string }): Promise<boolean> {
+  const kept = opts.kept()
+  const row = db.query<{ cursor: number }, [string, string]>("SELECT i.cursor FROM matter_bindings b JOIN matter_items i ON i.matter_id=b.matter_id AND i.item_key=?2 WHERE b.surface='cli' AND b.surface_key=?1").get(sessionId, key)
+  if (!row) return false
+  const { sessions } = await readFollowBatch(db, row.cursor - 1, { ...opts, rows: 1 })
+  // 认项目要读磁盘:这当口主人改了「只留在这台」,这一次就不给,下一次按新的判
+  return opts.kept() === kept && sessions.some(s => s.session_id === sessionId && s.steps.some(step => step.key === key && !!step.images))
+}
+
 const REPLY_MS = 20_000
 /** 家里说这台不是主人的电脑 / 没回话:过一会儿再问。升级以后不用重连也接得上。 */
 const ASK_AGAIN_MS = 5 * 60_000, RETRY_MS = 30_000, SETTLE_MS = 1_000
 /** 没有新动静也隔一会儿看一眼(刚连上、刚点头、上次没送成);由模块的 ctx.interval 来拍。 */
 export const FOLLOW_SWEEP_MS = 60_000
+const CONFIRM_MS = 30_000
 
 export function makeFollowHand(deps: {
   db: Db
@@ -190,6 +210,7 @@ export function makeFollowHand(deps: {
   /** 家里还显示在做的会话;家里最后收下的那一批的记号。 */
   let open = new Set<string>(), mark: string | null = null
   let busy: Promise<void> | null = null
+  let confirmedAt = -Infinity
   let timer: ReturnType<typeof setTimeout> | undefined
 
   const top = () => db.query<{ value: number }, []>('SELECT value FROM matter_log_cursor WHERE id=1').get()?.value ?? 0
@@ -204,6 +225,7 @@ export function makeFollowHand(deps: {
   const pause = (ms: number) => { acked = null; pausedUntil = now() + ms }
   async function ask(batch?: CliSyncBatchT) {
     const reply = CliSyncResponse.safeParse(await client.sync({ source: source(), ...(batch ? { batch } : {}) }, REPLY_MS))
+    if (reply.success) confirmedAt = reply.data.ok ? now() : -Infinity
     return reply.success ? reply.data : null
   }
   /** 回 false ⇒ 这一趟到此为止。 */
@@ -248,6 +270,8 @@ export function makeFollowHand(deps: {
     return false
   }
   async function run() {
+    // 断过线:主人可能已经不认这台了,先问过家里再送
+    if (!client.ready()) { acked = null; return }
     // 上限只防来回打转;没送完的下一次接着送
     for (let i = 0; i < 1000 && !stopped && client.ready() && now() >= pausedUntil; i++) if (!await step()) return
   }
@@ -258,5 +282,13 @@ export function makeFollowHand(deps: {
     timer.unref?.()
   }
   const off = matterFeed(db).onChange(poke)
-  return { flush, dispose() { stopped = true; off(); clearTimeout(timer) } }
+  /** 家里现在还认这台是「我的电脑」吗。问过的管 CONFIRM_MS:断线重连、撤销都不会让旧的点头一直算数。 */
+  async function confirm(): Promise<boolean> {
+    if (stopped || !client.ready()) return false
+    if (now() - confirmedAt < CONFIRM_MS) return true
+    const r = await ask()
+    if (r && !r.ok && r.error === 'not_own') deps.onNotOwn?.()
+    return !!r?.ok
+  }
+  return { flush, confirm, dispose() { stopped = true; off(); clearTimeout(timer) } }
 }

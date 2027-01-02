@@ -131,8 +131,8 @@ export function makeTerminalStepStore(deps: { db: Db; log: MatterLog; matters: {
       }), earlier }
     },
     recent(matterId, max) {
-      return db.query<{ payload_json: string }, [string, string, number]>("SELECT payload_json FROM matter_items WHERE matter_id=? AND item_key LIKE ? AND kind!='system' ORDER BY seq DESC LIMIT ?").all(matterId, like, max)
-        .reverse().map(r => JSON.parse(r.payload_json) as Record<string, unknown>)
+      return db.query<{ seq: number; payload_json: string }, [string, string, number]>("SELECT seq, payload_json FROM matter_items WHERE matter_id=? AND item_key LIKE ? AND kind!='system' ORDER BY seq DESC LIMIT ?").all(matterId, like, max)
+        .reverse().map(r => { const p = JSON.parse(r.payload_json) as Record<string, unknown>; return p.images ? { ...p, id: r.seq.toString(36) } : p })
     },
   }
 }

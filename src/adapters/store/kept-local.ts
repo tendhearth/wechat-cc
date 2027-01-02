@@ -34,6 +34,8 @@ export function makeKeptLocal(db: Db, now: () => number = () => Date.now()) {
   return {
     /** 现在设着的。 */
     list: (): string[] => rows().filter(r => r.until === null).map(r => r.root),
+    /** 名单此刻的样子(认文件夹的那几样都在内);变没变过拿它比。 */
+    stamp: (): string => JSON.stringify(rows()),
     /** 一条记录都没有(设过又取消的也算有)。 */
     empty: (): boolean => !db.query('SELECT 1 FROM kept_local LIMIT 1').get(),
     add(root: string, f: Pick<FolderFacts, 'key' | 'repo' | 'own'>): void {

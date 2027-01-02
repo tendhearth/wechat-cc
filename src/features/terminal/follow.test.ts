@@ -14,7 +14,7 @@ import { readWorkResults } from '../../daemon/threads/work-results'
 import { openTestDb, type Db } from '../../lib/db'
 import { removeTempDir } from '../../lib/test-temp'
 import { localTopicContext, topicMatterAccess } from '../../lib/topic-provenance'
-import { makeFollowHand, readFollowBatch } from './follow-hand'
+import { makeFollowHand, readFollowBatch, sendsStep } from './follow-hand'
 import { makeFollowHome } from './follow-home'
 import { makePlacesStore } from '../../adapters/store/places-store'
 import { makePlaceMerges } from '../../adapters/store/place-merges'
@@ -428,6 +428,24 @@ describe('评审找出来的(2026-12-17)', () => {
     expect(house.said('s1')).toEqual(['以后', '照常'])
   })
 
+  it('贴的图:没设过的、取消以后才贴的给取;关着期间贴的、说不清什么时候贴的不给', async () => {
+    const hand = laptop(), you = (id: string, more: object) => hand.talk(id, '/w/app', [['user_message', { kind: 'you', text: '看图', images: 1, ...more }]])
+    const ask = (id: string, hold: { active: boolean; cursor: number; at: number } | null, key?: string) => {
+      const k = key ?? hand.db.query<{ k: string }, [string]>('SELECT item_key AS k FROM matter_items WHERE matter_id=? ORDER BY seq LIMIT 1').get(hand.matters.findBySurface('cli', id)!.id)!.k
+      return sendsStep(hand.db, id, k, { machine: hostname(), holdOf: () => hold, look, kept: () => '' })
+    }
+    you('dated', {}); you('undated', { at: null }); you('plain', { images: undefined })
+    const top = hand.db.query<{ value: number }, []>('SELECT value FROM matter_log_cursor').get()!.value
+    expect(await Promise.all([ask('dated', null), ask('undated', null), ask('plain', null), ask('dated', null, 't:9:9:0')])).toEqual([true, true, false, false])
+    const before = { active: false, cursor: 0, at: OLD - 1 }, after = { active: false, cursor: top, at: OLD + 3_600_000 }
+    expect(await Promise.all([ask('dated', before), ask('undated', before), ask('dated', after), ask('dated', HELD)])).toEqual([true, false, false, false])
+    // 名单已经看过、还在认项目的时候,主人把它设成只留在这台
+    let list = '', known = () => {}
+    const slow = new Promise<void>(r => { known = r }), key = hand.db.query<{ k: string }, [string]>('SELECT item_key AS k FROM matter_items WHERE matter_id=? ORDER BY seq LIMIT 1').get(hand.matters.findBySurface('cli', 'dated')!.id)!.k
+    const asking = sendsStep(hand.db, 'dated', key, { machine: hostname(), holdOf: free, look: async p => { await slow; return look(p) }, kept: () => list })
+    await new Promise(r => setImmediate(r)); list = '/w/app'; known()
+    expect(await asking).toBe(false)
+  })
   it('只取消点名的那一个:在里面的子文件夹取消不了上级,也放不开旁边的', async () => {
     const dir = real(), kept = makeKeptLocal(open())
     mkdirSync(join(dir, 'blog/.git'), { recursive: true }); mkdirSync(join(dir, 'diary'))
