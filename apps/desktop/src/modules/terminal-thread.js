@@ -188,13 +188,13 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   handoff.title = '带上这次会话的摘录，选择执行者'
   const draft = bindTerminalDraft(id, input, reflectComposer, error => setText(note, reopenRefusal(error) || '没送成，请重试'))
   form.before(draft.recovery)
-  // 网页上点的那几处:和草稿一样留在这条会话里,发出去才清掉
+  // 网页上点的那几处:发出去才清掉;后来知道没送到,和话一起放回来
   const webPick = createWebPick({ form, input, before: send, call, id, takesImages: () => session?.say_images === true, usable: () => alive && !host.closest('[hidden], [inert]'), note: text => setText(note, text) })
   /** @type {Activity[]} */ let items = []
   /** @type {Session|null} */ let session = null
   /** @type {string|null|undefined} */ let before
   /** @type {Map<string,string>} */ let stepKeys = new Map()
-  /** @type {{text:string,typed:string,sentAt:number,after:Set<string>,receipt?:string}|null} */ let outgoing = null
+  /** @type {{text:string,typed:string,sentAt:number,after:Set<string>,receipt?:string,back?:()=>void}|null} */ let outgoing = null
   let connection = 0
   let composing = false, remote = false
   let handingOff = false
@@ -446,9 +446,10 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
 
   function returnDraft() {
     if (!outgoing) return
-    const {typed} = outgoing
+    const {typed, back} = outgoing
     outgoing = null
     draft.restore(typed)
+    back?.()
   }
 
   async function refresh() {
@@ -595,7 +596,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       const result = await v1(call,V1.cli.sessionSay,{body:{session_id:id,text:message.text,...picked?.body}})
       picked?.sent()
       dismissedAt = Date.now()
-      if (outgoing === message) Object.assign(outgoing,{receipt:result.say_id})
+      if (outgoing === message) Object.assign(outgoing,{receipt:result.say_id, back:picked?.back})
     } catch (error) {
       if (outgoing === message) {
         outgoing = null

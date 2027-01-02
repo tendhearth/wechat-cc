@@ -163,7 +163,7 @@ export function createWebPick({ form, input, before, call, id, takesImages, usab
         try { await v1(call, V1.workbench.uploadAttachment, { body: { id: attachment, draftId, name: `网页点选-${i + 1}.jpg`, mime: 'image/jpeg', base64: p.image } }) } catch { throw Error('pick_upload') }
         attachmentIds.push(attachment)
       }
-      return { text: sent.map(describePick).join('\n\n'), body: attachmentIds.length ? { draftId, attachmentIds } : {}, sent: () => { picks = picks.filter(p => !sent.includes(p)); if (alive) draw() } }
+      return { text: sent.map(describePick).join('\n\n'), body: attachmentIds.length ? { draftId, attachmentIds } : {}, sent: () => { picks = picks.filter(p => !sent.includes(p)); if (alive) draw() }, back: () => { picks = [...sent, ...picks].slice(-MAX); if (alive) draw() } }
     },
     dispose() { alive = false; stop() },
   }
