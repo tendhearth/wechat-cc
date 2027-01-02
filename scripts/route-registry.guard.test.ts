@@ -173,6 +173,7 @@ const FORMER_OWNER_WORKSPACE = {
   shimGet: ['/v1/companion/thoughts'],
 }
 const NOTEBOOK_OWNER_ROUTES = ['GET /v1/notebook', 'GET /v1/notebook/unseen', 'GET /v1/notebook/deletions', 'POST /v1/notebook/seen', 'POST /v1/notebook/write', 'POST /v1/notebook/strike', 'POST /v1/notebook/paper', 'POST /v1/notebook/delete']
+const PLUGIN_OWNER_ROUTES = ['GET /v1/plugins/market', 'POST /v1/plugins/market/add', 'POST /v1/plugins/market/switch']
 const pathOf = (key: string) => key.slice(key.indexOf(' ') + 1)
 
 describe('主人工作区名单(desktop.ownerWorkspace)只在路由表里声明一次', () => {
@@ -193,9 +194,9 @@ describe('主人工作区名单(desktop.ownerWorkspace)只在路由表里声明�
   it('主人工作区名单包含改造前已登记的路由与本子路由', () => {
     const paths = generated.ownerWorkspace.map(pathOf)
     expect(new Set(paths).size).toBe(paths.length)
-    expect([...paths].sort()).toEqual([...FORMER_OWNER_WORKSPACE.paths, ...NOTEBOOK_OWNER_ROUTES.map(pathOf)].sort())
-    expect(generated.ownerWorkspace.filter(k => k.startsWith('POST ')).map(pathOf).sort()).toEqual([...FORMER_OWNER_WORKSPACE.shimPost, ...NOTEBOOK_OWNER_ROUTES.filter(k => k.startsWith('POST ')).map(pathOf)].sort())
-    expect(generated.ownerWorkspace.filter(k => k.startsWith('GET ')).map(pathOf).sort()).toEqual([...FORMER_OWNER_WORKSPACE.shimGet, ...NOTEBOOK_OWNER_ROUTES.filter(k => k.startsWith('GET ')).map(pathOf)].sort())
+    expect([...paths].sort()).toEqual([...FORMER_OWNER_WORKSPACE.paths, ...[...NOTEBOOK_OWNER_ROUTES, ...PLUGIN_OWNER_ROUTES].map(pathOf)].sort())
+    expect(generated.ownerWorkspace.filter(k => k.startsWith('POST ')).map(pathOf).sort()).toEqual([...FORMER_OWNER_WORKSPACE.shimPost, ...[...NOTEBOOK_OWNER_ROUTES, ...PLUGIN_OWNER_ROUTES].filter(k => k.startsWith('POST ')).map(pathOf)].sort())
+    expect(generated.ownerWorkspace.filter(k => k.startsWith('GET ')).map(pathOf).sort()).toEqual([...FORMER_OWNER_WORKSPACE.shimGet, ...[...NOTEBOOK_OWNER_ROUTES, ...PLUGIN_OWNER_ROUTES].filter(k => k.startsWith('GET ')).map(pathOf)].sort())
   })
   it('表内约束:有 operator(宿主拿的是 operator 凭据)、不同时 tauri(一条路由只走一个宿主命令)、方法只有 GET / POST', () => {
     expect(owner.length).toBeGreaterThanOrEqual(1)

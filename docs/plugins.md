@@ -159,7 +159,7 @@ versioned by tags. Format in `docs/registry.example.json`:
   "name": "example-plugin", "version": "1.0.0",
   "minWechatCcVersion": "0.6.4",
   "description": "…", "author": "you", "homepage": "…",
-  "source": { "type": "git", "url": "https://github.com/you/example-plugin", "ref": "v1.0.0" }
+  "source": { "type": "git", "url": "https://github.com/you/example-plugin", "ref": "v1.0.0", "commit": "<full hash of that tag>" }
 }]}
 ```
 
@@ -168,15 +168,12 @@ or a local path; read at call time). Then:
 
 ```sh
 wechat-cc plugin search [query]       # browse; marks ✓ installed / ⬆ update
-wechat-cc plugin install <name>       # git clone into the plugins dir (DISABLED)
-wechat-cc plugin enable <name>        # then finish setup + restart the daemon
+wechat-cc plugin install <name>       # asks the running CC to install it (same rules as the phone)
+wechat-cc plugin enable <name>        # someone else's plugin: run `plugin setup <name>` first if it has one
 ```
 
-The dashboard「插件」pane shows the same market below the installed list, with
-安装 / 更新 / 已安装 buttons. Install = `git clone` the entry's tagged release
-into the user plugins dir; it lands **disabled** (trust gate unchanged), and
-`update_available` is a strict version-greater check against the installed
-manifest. Registry-unavailable degrades to a message, never a hard failure.
+The desktop「插件」pane, the phone and the CLI all send the same request to the running CC; the rules are below.
+Registry-unavailable degrades to a message, never a hard failure.
 
 ### One tap from the phone (2027-01-02)
 
@@ -185,6 +182,7 @@ thing without a command line. Rules that live in code, not in the index:
 
 - An entry needs `source.commit` (full hash) to be installable this way. CC fetches exactly that commit, checks the manifest's name and
   version against the index, and only then puts it in the plugins dir. Moving a tag changes nothing.
+- That commit must also be a published tag of that repo: GitHub serves commits from other people's forks under the same address.
 - There is one installer for everyone (`src/daemon/plugins/install.ts`; phone, desktop and CLI). Fetching uses none of the owner's git
   config or logins and follows no redirects.
 - An update replaces the plugin's whole folder. If the new version can't be set up, or the power goes out midway, the old version comes

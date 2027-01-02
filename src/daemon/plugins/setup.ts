@@ -6,7 +6,7 @@ import { pluginDataDir } from './paths'
 import type { LoadedPlugin } from './registry'
 
 /** 从目录装的:这一版的准备跑成过才算数(启动命令在、旧产物在都不算)。手放进来的照旧看它自己的健康检查。 */
-export const needsSetup = (p: Pick<LoadedPlugin, 'dir' | 'manifest' | 'ready'>): boolean => !!p.manifest.setup && !(pluginNote(p.dir)?.prepared ?? p.ready)
+export const needsSetup = (p: Pick<LoadedPlugin, 'dir' | 'manifest' | 'ready'>): boolean => !!p.manifest.setup && !(p.ready && (pluginNote(p.dir)?.prepared ?? true))
 
 export function markPrepared(dir: string): void { const n = pluginNote(dir); if (n) writePluginNote(dir, { ...n, prepared: true }) }
 
@@ -24,7 +24,7 @@ export function runPluginSetup(p: Pick<LoadedPlugin, 'name' | 'dir' | 'manifest'
     let tail = ''
     child.stderr.on('data', (c: Buffer) => { tail = (tail + c.toString()).slice(-400) })
     child.on('error', e => { o.log?.(`${p.name} setup: ${e.message}`); resolve(false) })
-    child.on('close', code => { if (code !== 0) o.log?.(`${p.name} setup exit ${code}: ${tail.trim()}`); if (code === 0) markPrepared(p.dir)
+    child.on('close', code => { if (code !== 0) o.log?.(`${p.name} setup exit ${code}: ${tail.trim()}`); try { if (code === 0) markPrepared(p.dir) } catch (e) { o.log?.(`${p.name} setup: ${e instanceof Error ? e.message : String(e)}`); return resolve(false) }
       resolve(code === 0) })
   })
 }

@@ -95,7 +95,7 @@ async function refreshInstalled() {
       ${warn}
       ${sync}
       <div class="a2a-card-actions">
-        ${(p.has_setup && !p.ready)
+        ${(p.has_setup && !p.ready && p.source === 'bundled')
           ? `<button class="btn" data-action="setup" data-name="${escapeHtml(p.name)}">连接微信并解密</button>` : ''}
         ${(p.has_sync && p.enabled && p.ready)
           ? `<button class="btn" data-action="sync" data-name="${escapeHtml(p.name)}">同步最新微信数据</button>` : ''}
@@ -122,7 +122,7 @@ async function onCardAction(e) {
   target.disabled = true
   try {
     await v1(invokeApi, V1.plugins.switch, { body: { name, on: enable } })
-    const failed = await jobEnd(name, `正在准备 ${name}…`)
+    const failed = await jobEnd(name, `正在准备 ${name}…`, p => p?.on === enable)
     if (failed) showNote(`${name} 没能启用：${failed}`, 'error')
     else showNote(`已${enable ? '启用' : '停用'} ${name}，CC 空下来会自己重启生效`)
     await refresh()
@@ -256,7 +256,7 @@ async function onMarketAction(e) {
   target.textContent = `${verb}中…`
   try {
     await v1(invokeApi, V1.plugins.add, { body: { name, version: target.dataset.version, commit: target.dataset.commit } })
-    const failed = await jobEnd(name, `正在${verb} ${name}…`)
+    const failed = await jobEnd(name, `正在${verb} ${name}…`, p => p?.version === target.dataset.version)
     if (failed) showNote(`${name} ${verb}失败：${failed}`, 'error')
     else showNote(`${name} ${verb}好了。开着的插件等 CC 空下来自己重启就生效。`, 'success')
     await refresh()
@@ -266,15 +266,19 @@ async function onMarketAction(e) {
   }
 }
 
-/** 装、更新、启用都要一会儿：看着它做完。回失败原因，做成了回 null。 @param {string} name @param {string} doing */
-async function jobEnd(name, doing) {
-  for (;;) {
-    const { job } = /** @type {{ job?: { name: string, state: string, error?: string } }} */ (await v1(invokeApi, V1.plugins.market))
-    if (job?.name !== name || job.state === 'done') return null
-    if (job.state === 'failed') return job.error ?? 'unknown'
+/** 装、更新、启用都要一会儿：看着它做完，再看列表里是不是真的成了。回没成的原因，做成了回 null。
+ * @param {string} name @param {string} doing @param {(p: any) => boolean} made */
+async function jobEnd(name, doing, made) {
+  const until = Date.now() + 30 * 60_000
+  while (Date.now() < until) {
+    const { job, installed } = /** @type {{ job?: { name: string, state: string, error?: string }, installed: Array<any> }} */ (await v1(invokeApi, V1.plugins.market))
+    const mine = job?.name === name ? job : undefined
+    if (mine?.state === 'failed') return mine.error ?? 'unknown'
+    if (!mine || mine.state === 'done') return made(installed.find(p => p.name === name)) ? null : '没看到结果，点「刷新」看一眼'
     showNote(doing)
     await new Promise(r => setTimeout(r, 1000))
   }
+  return '等太久了，过会儿点「刷新」看一眼'
 }
 
 /** @param {string} msg @param {'info' | 'success' | 'error'} [state] */

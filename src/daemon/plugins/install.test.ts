@@ -1,21 +1,21 @@
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { removeTempDir } from '../../lib/test-temp'
 import type { CatalogEntry } from './catalog'
 import { cleanSource, installPlugin, plainGit, pluginNote, recoverPlugins, type Git } from './install'
-import { loadPlugins, pluginsStale, setPluginEnabled } from './registry'
+import { loadPlugins, pluginsStale, readEnabledMap, setPluginEnabled } from './registry'
 import { needsSetup, runPluginSetup } from './setup'
 
 const URL = 'https://example.invalid/weather'
 describe('从目录取一个插件', () => {
   let base: string, repo: string, state: string
   const sh = (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim()
-  const publish = (version: string, name = 'weather') => {
+  const publish = (version: string, name = 'weather', tag = true) => {
     writeFileSync(join(repo, 'wechat-cc.plugin.json'), JSON.stringify({ name, kind: 'mcp', version, spawn: { command: process.execPath }, setup: { command: process.execPath, args: ['-e', 'require("fs").writeFileSync(process.argv[1], "ok")', '${dataDir}/ready'] }, healthcheck: { requiresPaths: ['${dataDir}/ready'] } }))
-    sh('add', '-A'); sh('commit', '-qm', version); return sh('rev-parse', 'HEAD')
+    sh('add', '-A'); sh('commit', '-qm', version); if (tag) sh('tag', '-am', version, `${name}-v${version}`); return sh('rev-parse', 'HEAD')
   }
   // 真的 git,只把网址换成本机那个仓库
   const local: Git = args => new Promise((ok, no) => { try { ok(execFileSync('git', args.map(a => a === URL ? repo : a), { encoding: 'utf8', stdio: 'pipe' })) } catch (e) { no(e) } })
@@ -50,6 +50,20 @@ describe('从目录取一个插件', () => {
     // 断电:新的已经换上、还在准备
     await put('1.1.0', two, async () => { cpSync(state, join(base, 'cut'), { recursive: true }); return null }); expect(version()).toBe('1.1.0')
     state = join(base, 'cut'); mkdirSync(join(state, 'plugin-incoming-x')); expect(version()).toBe('1.1.0'); recoverPlugins(state, () => {}); expect(version()).toBe('1.0.0'); expect(left()).toEqual([])
+  })
+  it('提交不是这个仓库发过的版本(分叉里的也取得到):不收', async () => {
+    expect(await put('1.0.0', publish('1.0.0', 'weather', false))).toEqual({ ok: false, error: 'plugin_mismatch' }); expect(existsSync(dir())).toBe(false)
+  })
+  it.skipIf(process.platform === 'win32')('一个换不回来,别的照样换回来;换不回来的那个先关着', async () => {
+    await put('1.0.0', publish('1.0.0')); setPluginEnabled(state, 'bad', true)
+    mkdirSync(join(state, 'plugin-previous', 'bad'), { recursive: true }); mkdirSync(join(state, 'plugin-previous', 'weather')); writeFileSync(join(state, 'plugin-previous', 'weather', 'old'), '')
+    chmodSync(join(state, 'plugin-previous', 'bad'), 0o555)   // 改不动的目录挪不走
+    try { recoverPlugins(state, () => {}) } finally { chmodSync(join(state, 'plugin-previous', 'bad'), 0o755) }
+    expect(readdirSync(dir())).toEqual(['old']); expect(readEnabledMap(state)).toMatchObject({ bad: false })
+  })
+  it('准备跑完却还是没好、后来东西又丢了 ⇒ 再点启用会再准备一遍', async () => {
+    await put('1.0.0', publish('1.0.0')); await runPluginSetup(load()[0]!, state); expect(needsSetup(load()[0]!)).toBe(false)
+    removeTempDir(join(state, 'plugin-data')); expect(needsSetup(load()[0]!)).toBe(true)
   })
   it('新装的没准备好:留着、关着', async () => {
     expect(await put('1.0.0', publish('1.0.0'), async () => 'plugin_setup')).toEqual({ ok: false, error: 'plugin_setup' }); expect(load()).toMatchObject([{ enabled: false }])

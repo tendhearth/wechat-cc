@@ -2309,13 +2309,13 @@ ARGUMENTS
 `;
 
 exports[`cli.ts --help 快照(逐字节) > plugin --help > plugin install --help 1`] = `
-"Install a plugin from the registry (git clone; stays disabled until you enable it) (plugin install)
+"Install a plugin from the registry (our own are set up and turned on; anyone else's stay off until you enable them) (plugin install)
 
 USAGE plugin install [OPTIONS] <NAME>
 
 ARGUMENTS
 
-  NAME=<name>    Plugin name from \`plugin search\` (Required)
+  NAME=<name>    Plugin name in the registry (Required)
 
 
 "
@@ -2427,16 +2427,16 @@ USAGE wechat-cc plugin list|search|install|upgrade|setup|sync|setup-status|enabl
 
 COMMANDS
 
-          list    List discovered plugins and their enable/ready state                              
-        search    Browse the plugin registry (the market)                                           
-       install    Install a plugin from the registry (git clone; stays disabled until you enable it)
-       upgrade    Upgrade an installed plugin to the registry version (preserves plugin data)       
-         setup    Run a plugin's one-time setup, streaming progress (desktop 「连接微信」 calls this)     
-          sync    Run a plugin's repeatable local refresh action                                    
-  setup-status    Emit the last plugin-setup progress (JSON) — polled by the desktop wizard         
-        enable    Enable a plugin (agent gets its tools after a daemon restart)                     
-       disable    Disable a plugin                                                                  
-        source    Show or set where the daemon loads first-party (bundled) plugins from             
+          list    List discovered plugins and their enable/ready state                                                               
+        search    Browse the plugin registry (the market)                                                                            
+       install    Install a plugin from the registry (our own are set up and turned on; anyone else's stay off until you enable them)
+       upgrade    Upgrade an installed plugin to the registry version (preserves plugin data)                                        
+         setup    Run a plugin's one-time setup, streaming progress (desktop 「连接微信」 calls this)                                      
+          sync    Run a plugin's repeatable local refresh action                                                                     
+  setup-status    Emit the last plugin-setup progress (JSON) — polled by the desktop wizard                                          
+        enable    Enable a plugin (agent gets its tools after a daemon restart)                                                      
+       disable    Disable a plugin                                                                                                   
+        source    Show or set where the daemon loads first-party (bundled) plugins from                                              
 
 Use wechat-cc plugin <command> --help for more information about a command.
 

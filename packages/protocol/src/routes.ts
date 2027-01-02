@@ -705,9 +705,9 @@ const ROUTE_TABLE = {
   'POST /v1/pulls/fix': { module: 'pulls', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   'POST /v1/pulls/merge': { module: 'pulls', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
   // 插件市场(2027-01-02):装着哪些、能装哪些、点一下装好、开关。会在这台电脑上跑程序 ⇒ 只给主人配过对的手机和桌面
-  'GET /v1/plugins/market': { module: 'plugins', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
-  'POST /v1/plugins/market/add': { module: 'plugins', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
-  'POST /v1/plugins/market/switch': { module: 'plugins', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },
+  'GET /v1/plugins/market': { module: 'plugins', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
+  'POST /v1/plugins/market/add': { module: 'plugins', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
+  'POST /v1/plugins/market/switch': { module: 'plugins', desktop: { tier: 'admin', tokens: ['operator'], ownerWorkspace: true }, phone: { link: 'none' } },
   // 主人对话用哪个后端 / 模型:读与钉(2026-10-06)
   // 桌面聊天框的模型菜单也走这两条(2026-12-25):当手的电脑整条转给家里,主脑自己的桌面就地回。
   'GET /v1/matter/owner-chat/model': { desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true }, phone: { link: 'none' } },

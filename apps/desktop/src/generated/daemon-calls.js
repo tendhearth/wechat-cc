@@ -285,5 +285,8 @@ export const OWNER_WORKSPACE_PATHS = /** @type {const} */ ([
   "/v1/notebook/strike",
   "/v1/notebook/unseen",
   "/v1/notebook/write",
+  "/v1/plugins/market",
+  "/v1/plugins/market/add",
+  "/v1/plugins/market/switch",
   "/v1/reminders/schedule"
 ])

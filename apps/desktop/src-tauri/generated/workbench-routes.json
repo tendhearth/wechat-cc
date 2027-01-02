@@ -1,6 +1,6 @@
 {
   "_comment": "生成物,别手改:改 packages/protocol/src/routes.ts 后跑 bun run gen:routes",
-  "version": 52,
+  "version": 53,
   "tauri": [
     "GET /v1/access/list",
     "GET /v1/account",
@@ -45,7 +45,6 @@
     "GET /v1/phone/devices",
     "GET /v1/places",
     "GET /v1/places/map",
-    "GET /v1/plugins/market",
     "GET /v1/protocol/capabilities",
     "GET /v1/pulls",
     "GET /v1/roster",
@@ -123,8 +122,6 @@
     "POST /v1/places/map/pin",
     "POST /v1/places/move",
     "POST /v1/places/seen",
-    "POST /v1/plugins/market/add",
-    "POST /v1/plugins/market/switch",
     "POST /v1/pulls/fix",
     "POST /v1/pulls/merge",
     "POST /v1/settings/recap",
@@ -195,7 +192,6 @@
     "GET /v1/phone/devices",
     "GET /v1/places",
     "GET /v1/places/map",
-    "GET /v1/plugins/market",
     "GET /v1/protocol/capabilities",
     "GET /v1/pulls",
     "GET /v1/roster",
@@ -270,8 +266,6 @@
     "POST /v1/places/map/pin",
     "POST /v1/places/move",
     "POST /v1/places/seen",
-    "POST /v1/plugins/market/add",
-    "POST /v1/plugins/market/switch",
     "POST /v1/pulls/fix",
     "POST /v1/pulls/merge",
     "POST /v1/settings/recap",
@@ -308,6 +302,7 @@
     "GET /v1/notebook",
     "GET /v1/notebook/deletions",
     "GET /v1/notebook/unseen",
+    "GET /v1/plugins/market",
     "POST /v1/knowledge/facts/find_facts",
     "POST /v1/knowledge/facts/set_fact_status",
     "POST /v1/knowledge/graph/top_contacts",
@@ -317,6 +312,8 @@
     "POST /v1/notebook/seen",
     "POST /v1/notebook/strike",
     "POST /v1/notebook/write",
+    "POST /v1/plugins/market/add",
+    "POST /v1/plugins/market/switch",
     "POST /v1/reminders/schedule"
   ]
 }

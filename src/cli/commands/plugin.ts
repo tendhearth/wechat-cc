@@ -35,9 +35,11 @@ const pluginEnableCmd = defineCommand({
   meta: { name: 'enable', description: 'Enable a plugin (agent gets its tools after a daemon restart)' },
   args: { name: { type: 'positional', required: true, description: 'Plugin name', valueHint: 'name' } },
   async run({ args }) {
-    const { setPluginEnabled } = await import('../../daemon/plugins')
+    const { setPluginEnabled, loadPlugins, bundledPluginsDir, needsSetup } = await import('../../daemon/plugins')
+    const p = loadPlugins({ stateDir: STATE_DIR, bundledDir: bundledPluginsDir(STATE_DIR), hostVersion: selfPkg.version }).find(x => x.name === args.name)
+    if (p?.source === 'user' && needsSetup(p)) { console.error(`"${args.name}" isn't set up yet — run \`wechat-cc plugin setup ${args.name}\` first`); process.exit(1) }
     setPluginEnabled(STATE_DIR, args.name, true)
-    console.log(`enabled "${args.name}" — restart the daemon to load it`)
+    console.log(`enabled "${args.name}" — a running CC picks it up by itself once it is idle`)
   },
 })
 
@@ -47,9 +49,34 @@ const pluginDisableCmd = defineCommand({
   async run({ args }) {
     const { setPluginEnabled } = await import('../../daemon/plugins')
     setPluginEnabled(STATE_DIR, args.name, false)
-    console.log(`disabled "${args.name}" — restart the daemon to unload it`)
+    console.log(`disabled "${args.name}" — a running CC drops it by itself once it is idle`)
   },
 })
+
+type Market = import('@wechat-cc/protocol').PluginMarketT
+/** 装和更新都在跑着的 CC 里做(一次一件、装坏了换回旧的都在那边):这里只发请求、看着它做完。 */
+async function market(path = '', body?: object): Promise<Market> {
+  const { readApiInfo } = await import('../../lib/api-info')
+  const api = readApiInfo(STATE_DIR)
+  if (!api) { console.error('CC is not running — start it first'); process.exit(1) }
+  const res = await fetch(`${api.baseUrl}/v1/plugins/market${path}`, { headers: { authorization: `Bearer ${api.operatorToken}`, 'content-type': 'application/json' }, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) })
+    .catch(() => { console.error('CC is not answering — start it first'); process.exit(1) })
+  const r = await res.json() as Market & { error?: string }
+  if (!res.ok) { console.error(`failed: ${r.error ?? res.status}`); process.exit(1) }
+  return r
+}
+async function addAndWait(p: { name: string; version: string; commit: string }): Promise<boolean> {
+  await market('/add', { name: p.name, version: p.version, commit: p.commit })
+  for (;;) {
+    const m = await market(), running = m.job?.name === p.name && (m.job.state === 'downloading' || m.job.state === 'setting_up')
+    if (running) { await new Promise(r => setTimeout(r, 1000)); continue }
+    const now = m.installed.find(x => x.name === p.name), ok = now?.version === p.version
+    if (ok) console.log(`✓ ${p.name} ${p.version} (${now.on ? 'on' : `off — turn it on: wechat-cc plugin enable ${p.name}`})`)
+    if (m.job?.name === p.name && m.job.state === 'failed') console.error(`✗ ${p.name}: ${m.job.error}${ok || !now ? '' : ` (still on ${now.version})`}`)
+    else if (!ok) console.error(`✗ ${p.name}: not installed`)
+    return ok && m.job?.state !== 'failed'
+  }
+}
 
 const pluginSearchCmd = defineCommand({
   meta: { name: 'search', description: 'Browse the plugin registry (the market)' },
@@ -80,19 +107,14 @@ const pluginSearchCmd = defineCommand({
 })
 
 const pluginInstallCmd = defineCommand({
-  meta: { name: 'install', description: 'Install a plugin from the registry (git clone; stays disabled until you enable it)' },
-  args: { name: { type: 'positional', required: true, description: 'Plugin name from `plugin search`', valueHint: 'name' } },
+  meta: { name: 'install', description: "Install a plugin from the registry (our own are set up and turned on; anyone else's stay off until you enable them)" },
+  args: { name: { type: 'positional', required: true, description: 'Plugin name in the registry', valueHint: 'name' } },
   async run({ args }) {
-    const { fetchCatalog, installPlugin } = await import('../../daemon/plugins')
-    const catalog = await fetchCatalog().catch(err => {
-      console.error(`registry unavailable: ${err instanceof Error ? err.message : String(err)}`); process.exit(1)
-    })
-    const entry = catalog.plugins.find(p => p.name === args.name)
-    if (!entry) { console.error(`"${args.name}" not in registry — try \`plugin search\``); process.exit(1) }
-    console.log(`installing ${entry.name} v${entry.version} from ${entry.source.url}${entry.source.ref ? '#' + entry.source.ref : ''} …`)
-    const r = await installPlugin(entry, STATE_DIR, { log: m => console.error(m) })
-    if (!r.ok) { console.error(`install failed: ${r.error}`); process.exit(1) }
-    console.log(`installed (disabled). Next:\n  wechat-cc plugin setup ${entry.name}   # if it has one\n  wechat-cc plugin enable ${entry.name}`)
+    const m = await market(), p = m.available.find(x => x.name === args.name)
+    if (!p && m.stale) { console.error('the registry is unreachable right now — try again later'); process.exit(1) }
+    if (!p) { console.error(`"${args.name}" is not in the registry, or is already installed — try \`plugin search\``); process.exit(1) }
+    console.log(`installing ${p.name} v${p.version} from ${p.from} …`)
+    if (!await addAndWait(p)) process.exit(1)
   },
 })
 
@@ -103,35 +125,11 @@ const pluginUpgradeCmd = defineCommand({
     all: { type: 'boolean', description: 'Upgrade every installed plugin that has an update' },
   },
   async run({ args }) {
-    const { fetchCatalog, updateAvailable, installPlugin, needsSetup, runPluginSetup, loadPlugins, bundledPluginsDir } = await import('../../daemon/plugins')
-    const catalog = await fetchCatalog().catch(err => {
-      console.error(`registry unavailable: ${err instanceof Error ? err.message : String(err)}`); process.exit(1)
-    })
-    const byName = new Map(catalog.plugins.map(p => [p.name, p]))
-    let targets: import('../../daemon/plugins').CatalogEntry[] = []
-    if (args.all) {
-      const installed = loadPlugins({ stateDir: STATE_DIR, bundledDir: bundledPluginsDir(STATE_DIR) })
-      for (const p of installed) {
-        const e = byName.get(p.name)
-        if (e && updateAvailable(p.manifest.version, e)) targets.push(e)
-      }
-    } else {
-      if (!args.name) { console.error('pass a plugin name or --all'); process.exit(1) }
-      const e = byName.get(args.name)
-      if (!e) { console.error(`"${args.name}" not in registry`); process.exit(1) }
-      targets = [e]
-    }
-    if (targets.length === 0) { console.log('everything is up to date'); return }
+    if (!args.all && !args.name) { console.error('pass a plugin name or --all'); process.exit(1) }
+    const todo = (await market()).installed.filter(p => p.update && (args.all || p.name === args.name))
+    if (todo.length === 0) { console.log('everything is up to date'); return }
     let failed = false
-    for (const e of targets) {
-      const now = () => loadPlugins({ stateDir: STATE_DIR, bundledDir: bundledPluginsDir(STATE_DIR) }).find(p => p.name === e.name)
-      const was = now()
-      if (!was || !updateAvailable(was.manifest.version, e)) { console.log(was ? `= ${e.name} already at ${was.manifest.version ?? '?'}` : `✗ ${e.name}: not installed`); failed ||= !was; continue }
-      const r = await installPlugin(e, STATE_DIR, { log: m => console.error(m), ...(was.enabled ? { after: async () => { const p = now(); return p && needsSetup(p) && !await runPluginSetup(p, STATE_DIR, { log: m => console.error(m) }) ? 'plugin_setup' : null } } : {}) })
-      if (!r.ok) { console.error(`✗ ${e.name}: ${r.error} (still on ${was.manifest.version ?? '?'})`); failed = true }
-      else console.log(`⬆ ${e.name} ${was.manifest.version ?? '?'} → ${e.version}`)
-    }
-    console.log('a running CC picks this up by itself once it is idle')
+    for (const p of todo) if (!await addAndWait({ name: p.name, ...p.update! })) failed = true
     if (failed) process.exit(1)
   },
 })
