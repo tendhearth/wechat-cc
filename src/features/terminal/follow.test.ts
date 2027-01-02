@@ -16,6 +16,7 @@ import { removeTempDir } from '../../lib/test-temp'
 import { localTopicContext, topicMatterAccess } from '../../lib/topic-provenance'
 import { makeFollowHand, readFollowBatch, sendsStep } from './follow-hand'
 import { makeFollowHome } from './follow-home'
+import { withPicturePaths } from './said-pictures'
 import { makePlacesStore } from '../../adapters/store/places-store'
 import { makePlaceMerges } from '../../adapters/store/place-merges'
 import { placeKey } from '../roster'
@@ -228,6 +229,15 @@ describe('会话跟到家里', () => {
     for (const secret of [key, 'CANARY', '/w/app', 'secret-path', 'src/deep', hostname()]) expect(wire).not.toContain(secret)
     expect(house.said('s1').slice(1)).toEqual(['运行命令', '运行命令', '搜代码', '改 a.ts'])
     expect(house.db.query('SELECT transcript_path AS p FROM cli_sessions').get()).toEqual({ p: null })
+  })
+
+  it('从手机发来的图:话照样到家,图在笔记本哪个文件夹不说', async () => {
+    const hand = laptop(), house = home(), line = link(hand, house)
+    const path = '/Users/me/.claude/channels/wechat/session-pictures/0b0b0b0b-0000-4000-8000-000000000000/0a0a0a0a-0000-4000-8000-000000000000.png'
+    hand.talk('s1', '/w/app', [['user_message', { kind: 'you', text: withPicturePaths('看看哪里不对', [path]), images: 1 }], ['user_message', { kind: 'you', text: withPicturePaths('再看这张', [path]) }]])
+    await line.flush()
+    expect(house.said('s1')).toEqual(['看看哪里不对', '再看这张\n[图片 ×1]'])
+    expect(JSON.stringify(line.sent)).not.toContain('session-pictures')
   })
 
   it('agy 的对话也跟到家里(source agy,主人说的那一句)', async () => {

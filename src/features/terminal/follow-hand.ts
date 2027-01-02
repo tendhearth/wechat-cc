@@ -4,6 +4,7 @@
  * 只送双方说的话、步骤类型和文件名;命令、参数、diff、输出、路径都不送。送之前过一遍 redactSecrets。
  * 贴的图只送「有几张」;家里要看时另外来取(away-picture.ts),取之前用 sendsStep 再问一遍这句现在还送不送。
  */
+import { saidWords } from './said-pictures'
 import { createHash, randomBytes } from 'node:crypto'
 import { basename, dirname } from 'node:path'
 import { CliSyncResponse, CliSyncSession, type CliSyncBatchT, type CliSyncSessionT } from '@wechat-cc/protocol/desktop-api'
@@ -128,10 +129,12 @@ export async function readFollowBatch(db: Db, from: number, opts: {
       if (!cleaners.has(m.id)) cleaners.set(m.id, storedTask(m.id, m.session))
       text = cleaners.get(m.id)!(row.item_key, text, p.codexUserAuthored ? 1 : 0, typeof p.at === 'number' ? p.at : null)
     }
+    const images = row.kind === 'user_message' && keyed && Number.isInteger(p.images) ? Math.min(p.images as number, 100) : 0
+    // 话里写着图在这台的哪个文件夹:那是给这台的 AI 看的,不送回家
+    if (row.kind === 'user_message') text = saidWords(text, images > 0)
     text = truncateForRelay(redactSecrets(text), TEXT_MAX, STEP_BYTES).trim()
     if (!text) return null
     if (row.kind !== 'user_message') return { ...base, who: 'said', text }
-    const images = keyed && Number.isInteger(p.images) ? Math.min(p.images as number, 100) : 0
     return { ...base, who: 'you', text, ...(images > 0 ? { images } : {}) }
   }
 

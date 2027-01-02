@@ -6,7 +6,10 @@ import '../ui/native-motion.test-support'
 import { makeDemoBackend } from '../backend/demo'
 import { BackendError, type Backend, type CliSessionRowT } from '../backend/types'
 import TerminalSession from '../app/terminal/[id]'
-import { clearDrafts, getDraft, setPairingScope } from './drafts'
+import { mapPhoneError } from '../net/errors'
+import { clearOutgoing } from './terminal-outbox'
+import { TERMINAL_POLL_MS } from './useTerminal'
+import { clearDrafts, setPairingScope } from './drafts'
 import { withProviders } from './providers.test-support'
 
 const host = vi.hoisted(() => ({ id: 'terminal-a' }))
@@ -62,7 +65,7 @@ async function type(value: string) {
 async function send() { await act(() => sendButton().click()); await flush() }
 
 beforeEach(() => {
-  clearDrafts(); host.id = 'terminal-a'
+  clearDrafts(); clearOutgoing(); host.id = 'terminal-a'
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container)
 })
 afterEach(async () => { await act(() => root.unmount()); container.remove(); clearDrafts() })
@@ -133,7 +136,7 @@ describe('连图一起说(2027-01-02)', () => {
   function pictures() {
     const h = delayedBackend(), uploadChunk = vi.fn(async (p: { id: string; draftId: string }) => ({ id: p.id, draftId: p.draftId, size: 3, nextOffset: 3, status: 'ready' as const }))
     h.backend.cliSessions = async () => [{ ...session('terminal-a'), say_images: true }]
-    h.backend.uploadStatus = async () => { throw new BackendError('not_found') }
+    h.backend.uploadStatus = async () => { throw new BackendError(mapPhoneError(404, { ok: false, error: 'upload_not_found' })!) }
     h.backend.uploadChunk = uploadChunk as never
     return { ...h, uploadChunk }
   }
@@ -149,37 +152,48 @@ describe('连图一起说(2027-01-02)', () => {
     await act(() => h.reply.resolve({ sayId: 'x' })); await flush()
     expect(has('terminal-say-images')).toBe(false)
   })
+  const state = () => container.querySelector('[data-testid="terminal-outgoing-state"]')?.textContent
   it('选好图以后电脑收不了图了:图还在、说明白,不会只把字发出去', async () => {
+    const every = vi.spyOn(globalThis, 'setInterval')
     const h = pictures(); picker.pick.mockResolvedValueOnce(photo); await show(h.backend)
+    const reload = every.mock.calls.filter(c => c[1] === TERMINAL_POLL_MS).map(c => c[0] as () => void); every.mockRestore()
     await addPhoto(); await type('看看这张')
-    const off = pictures(); off.backend.cliSessions = async () => [session('terminal-a')]
-    h.backend.cliSessions = off.backend.cliSessions
-    await send(); await act(() => h.reply.reject(new BackendError('cli_offline'))); await flush(); await flush()
-    expect([has('terminal-say-images'), has('terminal-say-no-images'), sendButton().disabled]).toEqual([true, true, true])
-  })
-  it('收下了却没送到:图和字还回来,换了号能再传', async () => {
-    const h = pictures(); picker.pick.mockResolvedValueOnce(photo); await show(h.backend)
-    await addPhoto(); await type('看看这张')
-    h.backend.cliSessions = async () => [{ ...session('terminal-a'), say_images: true, last_say: { id: 'x', state: 'failed', error: '没送到', at: 1 } }]
-    await send(); await act(() => h.reply.resolve({ sayId: 'x' })); await flush(); await flush()
-    expect([has('terminal-say-images'), input().value]).toEqual([true, '看看这张'])
+    expect(sendButton().disabled).toBe(false)
+    h.backend.cliSessions = async () => [session('terminal-a')]
+    await act(async () => { for (const r of reload) r() }); await flush()
+    expect([has('terminal-say-images'), has('terminal-say-no-images'), has('terminal-say-add'), sendButton().disabled]).toEqual([true, true, false, true])
     await send()
-    const ids = h.uploadChunk.mock.calls.map(c => c[0].id)
-    expect(new Set(ids).size).toBe(2)
+    expect(h.say).not.toHaveBeenCalled()
   })
-  it('传图时离开了这一页:说出去以后草稿不留,回来不会再发一遍', async () => {
+  it('没发出去:图和字原样留在那一条里,不混进后写的字;再发一次换了号从头传', async () => {
     const h = pictures(); picker.pick.mockResolvedValueOnce(photo); await show(h.backend)
     await addPhoto(); await type('看看这张'); await send()
-    await act(() => root.unmount())
+    expect([input().value, has('terminal-say-images'), has('terminal-outgoing'), sendButton().disabled]).toEqual(['', false, true, true])
+    await type('后一句')
+    expect(sendButton().disabled).toBe(true)
+    await act(() => h.reply.reject(new BackendError('cli_offline'))); await flush()
+    expect([input().value, has('terminal-say-images'), state()]).toEqual(['后一句', false, expect.stringContaining('isn’t connected')])
+    await click('terminal-outgoing-retry')
+    expect(h.say.mock.calls.map(c => c[1])).toEqual(['看看这张', '看看这张'])
+    expect(new Set(h.uploadChunk.mock.calls.map(c => c[0].id)).size).toBe(2)
+  })
+  it('离开再回来:还在送的看得见、草稿是空的;那台没收下也说得出来', async () => {
+    const h = pictures(); picker.pick.mockResolvedValueOnce(photo); await show(h.backend)
+    await addPhoto(); await type('看看这张'); await send()
+    await act(() => root.unmount()); root = createRoot(container)
     await act(() => h.reply.resolve({ sayId: 'x' })); await flush()
-    expect(getDraft('terminal:terminal-a')).toBe('')
-    root = createRoot(container)
+    h.backend.cliSessions = async () => [{ ...session('terminal-a'), say_images: true, last_say: { id: 'x', state: 'failed', error: '没送到那台', at: 1 } }]
+    await show(h.backend); await flush()
+    expect([input().value, state()]).toEqual(['', '没送到那台'])
+    await click('terminal-outgoing-drop')
+    expect(has('terminal-outgoing')).toBe(false)
   })
-  it('没发出去:图和字都留着', async () => {
-    const h = pictures(); picker.pick.mockResolvedValueOnce(photo); await show(h.backend)
-    await addPhoto(); await type('看看这张'); await send()
-    await act(() => h.reply.reject(new BackendError('busy'))); await flush()
-    expect([has('terminal-say-images'), input().value]).toEqual([true, '看看这张'])
+  it('换了电脑:在传的那句不再说出去', async () => {
+    const h = pictures(), up = gate<void>(); picker.pick.mockResolvedValueOnce(photo); await show(h.backend)
+    h.backend.uploadChunk = (async (p: { id: string; draftId: string }) => { await up.promise; return { id: p.id, draftId: p.draftId, size: 3, nextOffset: 3, status: 'ready' } }) as never
+    await addPhoto(); await send(); setPairingScope('yet-another-computer')
+    await act(() => up.resolve()); await flush()
+    expect(h.say).not.toHaveBeenCalled()
   })
 })
 

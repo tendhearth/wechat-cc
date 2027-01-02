@@ -6,7 +6,7 @@ import { Txt } from './Txt'
 import { useTheme } from './useTheme'
 
 /** 输入框上方一排待发的图(2026-10-06):缩略图 + 右上角 ×;一张都没有就不占地方。 */
-export function ImageTray({ images, lang, onRemove, testID }: { images: readonly PickedImage[]; lang: Lang; onRemove(id: string): void; testID: string }) {
+export function ImageTray({ images, lang, onRemove, testID }: { images: readonly PickedImage[]; lang: Lang; /** 不给 ⇒ 只看,没有 ×。 */ onRemove?(id: string): void; testID: string }) {
   const { c } = useTheme()
   if (!images.length) return null
   return (
@@ -14,7 +14,7 @@ export function ImageTray({ images, lang, onRemove, testID }: { images: readonly
       {images.map((img, i) => (
         <View key={img.id} testID={`${testID}-item`} style={{ width: 64, height: 64 }}>
           <Image source={{ uri: img.uri }} accessibilityLabel={t(lang, 'images.picked')} style={{ width: 64, height: 64, borderRadius: radius.control, borderWidth: 1, borderColor: c.hair, backgroundColor: c.paper }} />
-          <Pressable
+          {onRemove ? <Pressable
             testID={`${testID}-remove-${i}`}
             accessibilityRole="button"
             accessibilityLabel={t(lang, 'images.remove')}
@@ -23,7 +23,7 @@ export function ImageTray({ images, lang, onRemove, testID }: { images: readonly
             style={{ position: 'absolute', top: -6, right: -6, width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: c.paper, borderWidth: 1, borderColor: c.hair }}
           >
             <Txt role="caption">×</Txt>
-          </Pressable>
+          </Pressable> : null}
         </View>
       ))}
     </View>

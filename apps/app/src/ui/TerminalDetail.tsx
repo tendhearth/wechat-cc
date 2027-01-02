@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { t } from '../i18n'
 import { useLang } from '../i18n/useLang'
 import { useBackendCtx } from '../state/BackendProvider'
-import { getDraft, pairingGen, setDraft } from '../state/drafts'
+import { pairingGen } from '../state/drafts'
 import { useTerminalActions, useTerminalActivity, useTerminalSessions } from '../state/useTerminal'
 import { Button } from '../ui/Button'
 import { ConnectionNotice } from '../ui/ConnectionNotice'
@@ -18,7 +18,8 @@ import { DirectHeader } from './DirectHeader'
 import { DirectComposer } from './DirectComposer'
 import { ImageTray } from './ImageTray'
 import type { PickedImage } from '../state/image-upload'
-import { uuid } from '../net/uuid'
+import { advanceOutgoing, dropOutgoing, onTheWay, sendOutgoing, useOutgoing } from '../state/terminal-outbox'
+import { SayOutgoing } from './SayOutgoing'
 import { directHeaderView } from '../view/direct-header'
 import { useMatterSay } from '../state/matter-say'
 import { DiffLine } from './DiffLine'
@@ -34,7 +35,6 @@ import { nextSayView, sayNote, SAY_FAST_POLL_MS, type SayTrack, type SayView } f
 const SAY_MAX = 4000
 /** 一句最多带这么多张图(同 daemon 的 SAY_PICTURES_MAX)。 */
 const SAY_IMAGES_MAX = 4
-const renumber = (images: PickedImage[]): PickedImage[] => images.map(i => ({ ...i, id: uuid() }))
 
 // 一条终端会话的详情(M4c 起是一件 kind='terminal' 的事的详情页:/matter/<id> 按 kind 画这个;/terminal/<会话> 只剩跳转)。
 // 一条终端会话(2026-10-14):最后一句、等批准的那一项(能拍就拍),和「接着说一句」。
@@ -61,9 +61,9 @@ export function TerminalDetail({ sessionId, projectPath }: { sessionId: string; 
   const setText = (value: string) => { draftRevision.current++; setTextState(value) }
   const [stopRun,setStopRun]=useState<string|null>(null)
   const [note, setNote] = useState<string | null>(null)
-  // 要一起发的图:只在这一屏里;收下了就清,没发出去留着
+  // 要一起发的图:只在这一屏里;点了发送就连字一起搬到「在送的那一句」(terminal-outbox.ts)
   const [images, setImages] = useState<PickedImage[]>([])
-  useEffect(() => { setImages([]); unsure.current = null }, [id, backend])
+  useEffect(() => { setImages([]) }, [id, backend])
   const addImages = async () => {
     const { pickImages } = await import('../net/image-pick')
     const owner = view.current, r = await pickImages(SAY_IMAGES_MAX - images.length)
@@ -76,16 +76,8 @@ export function TerminalDetail({ sessionId, projectPath }: { sessionId: string; 
   const [said, setSaid] = useState<SayView | null>(null)
   const [tick, setTick] = useState(0)
   const sendingLive = said?.kind === 'sending'
-  const unsure = useRef<{ text: string; images: PickedImage[] } | null>(null)
-  useEffect(() => {
-    const back = unsure.current
-    if (!back || !said || said.kind === 'sending' || said.kind === 'unconfirmed') return
-    unsure.current = null
-    if (said.kind !== 'failed') return
-    if (!getDraft(`terminal:${id}`)) setText(back.text)
-    setImages(cur => cur.length ? cur : renumber(back.images))
-  }, [said])
-  const terminal = useTerminalSessions({ sessionId: id, ...(sendingLive ? { fastMs: SAY_FAST_POLL_MS } : {}) })
+  const out = useOutgoing(id)
+  const terminal = useTerminalSessions({ sessionId: id, ...(sendingLive || onTheWay(out) ? { fastMs: SAY_FAST_POLL_MS } : {}) })
   // 点开的那几步(按「时间|这一步」记,4 秒刷新不收起)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const s = terminal.sessions.find(x => x.session_id === id)
@@ -101,12 +93,19 @@ export function TerminalDetail({ sessionId, projectPath }: { sessionId: string; 
   useEffect(() => {
     if (track) setSaid(v => nextSayView(v, track, last, Date.now()))
   }, [track, last?.id, last?.state, last?.error, tick])
+  useEffect(() => {
+    advanceOutgoing(id, last, Date.now())
+    const done = out && out.view.kind !== 'sending' && out.view.kind !== 'unconfirmed' && out.view.kind !== 'failed' ? out.view : null
+    // 定下来了:那一条收掉,结果说在老地方
+    if (done) { dropOutgoing(id); setNote(null); setTrack(null); setSaid(done) }
+  }, [id, out, last?.id, last?.state, last?.error, tick])
+  const ticking = sendingLive || onTheWay(out)
   // 在送时自己也走钟:列表不变也要按时改说「还没确认」
   useEffect(() => {
-    if (!sendingLive) return
+    if (!ticking) return
     const h = setInterval(() => setTick(x => x + 1), SAY_FAST_POLL_MS)
     return () => clearInterval(h)
-  }, [sendingLive])
+  }, [ticking])
   const deciding = actions.pending === `cli:decide:${id}`
 
   const stop=async()=>{const run=s?.run_id;if(!run||!backend.cliStop)return;if(stopRun!==run){setStopRun(run);return}try{await backend.cliStop(id,run);setStopRun(null);await terminal.refresh()}catch{setNote(t(lang,'progress.stopFailed'))}}
@@ -119,31 +118,27 @@ export function TerminalDetail({ sessionId, projectPath }: { sessionId: string; 
     void terminal.refresh()
     setNote(err === null ? rule ? t(lang, 'approval.remembered', {rule}) : t(lang, d === 'allow' ? 'terminal.decided' : 'terminal.denied') : err === 'busy' ? null : t(lang, terminalErrorKey(err)))
   }
+  const sayPictures = (words: string, pictures: readonly PickedImage[]) => {
+    setNote(null); setTrack(null); setSaid(null)
+    void sendOutgoing(backend, id, { text: words, images: pictures, live: !!row?.live, prevId: s?.last_say?.id ?? null }).finally(() => { void terminal.refresh() })
+  }
+  const canSend = sayOpen && !sending && !onTheWay(out) && (images.length ? !!row?.images && !out : !!text.trim())
   const send = async () => {
     const body = text.trim()
-    const sent = images
-    if ((!body && !sent.length) || (sent.length && !row?.images) || body.length > SAY_MAX || !sayOpen || sending) return
+    if (!canSend || body.length > SAY_MAX) return
+    if (images.length) { sayPictures(body, images); setText(''); setImages([]); return }
     const owner = view.current, atGen = pairingGen(), revision = draftRevision.current
     setNote(null); setTrack(null); setSaid(null)
     const prevId = s?.last_say?.id ?? null
     const live = !!row?.live
     const sentAt = Date.now()
-    const { error: err, sayId } = await say.sendTerminal(id, body, sent)
+    const { error: err, sayId } = await say.sendTerminal(id, body)
     void terminal.refresh()
-    // 传图那阵子人可能已经离开这一页:说出去的那句草稿照样清掉,回来别再发一遍
-    if (err === null && !alive.current && view.current === owner && pairingGen() === atGen && getDraft(`terminal:${id}`) === text) setDraft(`terminal:${id}`, '')
     if (!alive.current || view.current !== owner || pairingGen() !== atGen) return
     if (err === null) {
-      // 收下了还要送到那台 / 那个窗口;没送到就把图和字还回来
-      unsure.current = sent.length && sayId ? { text, images: sent } : null
       if (draftRevision.current === revision) setText('')
-      if (sent.length) setImages(cur => cur.filter(i => !sent.includes(i)))
       setTrack({ sayId, live, sentAt, prevId })
-    } else if (err !== 'busy') {
-      // 电脑上那份已经用掉了:换个号,再点一次就重新传
-      if (err === 'images_gone') setImages(renumber)
-      setNote(t(lang, terminalErrorKey(err)))
-    }
+    } else if (err !== 'busy') setNote(t(lang, terminalErrorKey(err)))
   }
 
   const direct = s ? directHeaderView(s,lang) : null
@@ -249,9 +244,10 @@ export function TerminalDetail({ sessionId, projectPath }: { sessionId: string; 
             {pending && askPassed ? <Pressable testID="terminal-to-pending" accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }} onPress={() => scrollRef.current?.scrollTo({ y: 0, animated: true })}>
               <Txt role="small" style={{ textDecorationLine: 'underline' }}>{t(lang, 'terminal.toPending')}</Txt>
             </Pressable> : null}
+            {out ? <SayOutgoing out={out} lang={lang} canRetry={sayOpen && row.images} onRetry={() => sayPictures(out.text, out.images)} onDrop={() => dropOutgoing(id)} /> : null}
             {images.length && !row.images ? <Txt testID="terminal-say-no-images" role="meta" tone="inkSoft">{t(lang, 'terminal.sayNoImages')}</Txt> : null}
             {images.length ? <ImageTray testID="terminal-say-images" images={images} lang={lang} onRemove={gone => setImages(cur => cur.filter(i => i.id !== gone))} /> : null}
-            {direct?<DirectComposer variant="chat" {...(row.images && images.length < SAY_IMAGES_MAX && !sending ? { onAdd: () => void addImages() } : {})} maxLength={SAY_MAX} testID="terminal-say" view={direct} text={text} onChangeText={setText} onSend={()=>void send()} disabled={!sayOpen||(images.length?!row.images:!text.trim())} busy={sending}/>:null}
+            {direct?<DirectComposer variant="chat" {...(row.images && images.length < SAY_IMAGES_MAX && !sending ? { onAdd: () => void addImages() } : {})} maxLength={SAY_MAX} testID="terminal-say" view={direct} text={text} onChangeText={setText} onSend={()=>void send()} disabled={!canSend} busy={sending}/>:null}
           </View>
         ) : null}
       </KeyboardAvoidingView>
