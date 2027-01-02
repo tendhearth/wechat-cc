@@ -6,7 +6,7 @@ import '../ui/native-motion.test-support'
 import { makeDemoBackend } from '../backend/demo'
 import { BackendError, type Backend, type CliSessionRowT } from '../backend/types'
 import TerminalSession from '../app/terminal/[id]'
-import { clearDrafts, setPairingScope } from './drafts'
+import { clearDrafts, getDraft, setPairingScope } from './drafts'
 import { withProviders } from './providers.test-support'
 
 const host = vi.hoisted(() => ({ id: 'terminal-a' }))
@@ -126,6 +126,8 @@ describe('terminal async send draft ownership', () => {
 
 describe('连图一起说(2027-01-02)', () => {
   const click = async (id: string) => { await act(async () => { container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!.click() }); await flush(); await flush() }
+  /** 选图模块第一次用到才加载,机器忙时不止两拍:等图真的出来。 */
+  const addPhoto = async () => { await click('terminal-say-add'); await vi.waitFor(async () => { await flush(); expect(has('terminal-say-images')).toBe(true) }, 10_000) }
   const has = (id: string) => container.querySelector(`[data-testid="${id}"]`) !== null
   const photo = { canceled: false, assets: [{ base64: 'AQID', mimeType: 'image/png', fileName: 'a.png', uri: 'file:///a.png' }] }
   function pictures() {
@@ -139,7 +141,7 @@ describe('连图一起说(2027-01-02)', () => {
     const plain = delayedBackend(); await show(plain.backend)
     expect(has('terminal-say-add')).toBe(false)
     const h = pictures(); picker.pick.mockResolvedValueOnce(photo); await show(h.backend)
-    await click('terminal-say-add')
+    await addPhoto()
     expect(has('terminal-say-images')).toBe(true)
     await send()
     expect(h.uploadChunk).toHaveBeenCalledOnce()
@@ -147,9 +149,35 @@ describe('连图一起说(2027-01-02)', () => {
     await act(() => h.reply.resolve({ sayId: 'x' })); await flush()
     expect(has('terminal-say-images')).toBe(false)
   })
+  it('选好图以后电脑收不了图了:图还在、说明白,不会只把字发出去', async () => {
+    const h = pictures(); picker.pick.mockResolvedValueOnce(photo); await show(h.backend)
+    await addPhoto(); await type('看看这张')
+    const off = pictures(); off.backend.cliSessions = async () => [session('terminal-a')]
+    h.backend.cliSessions = off.backend.cliSessions
+    await send(); await act(() => h.reply.reject(new BackendError('cli_offline'))); await flush(); await flush()
+    expect([has('terminal-say-images'), has('terminal-say-no-images'), sendButton().disabled]).toEqual([true, true, true])
+  })
+  it('收下了却没送到:图和字还回来,换了号能再传', async () => {
+    const h = pictures(); picker.pick.mockResolvedValueOnce(photo); await show(h.backend)
+    await addPhoto(); await type('看看这张')
+    h.backend.cliSessions = async () => [{ ...session('terminal-a'), say_images: true, last_say: { id: 'x', state: 'failed', error: '没送到', at: 1 } }]
+    await send(); await act(() => h.reply.resolve({ sayId: 'x' })); await flush(); await flush()
+    expect([has('terminal-say-images'), input().value]).toEqual([true, '看看这张'])
+    await send()
+    const ids = h.uploadChunk.mock.calls.map(c => c[0].id)
+    expect(new Set(ids).size).toBe(2)
+  })
+  it('传图时离开了这一页:说出去以后草稿不留,回来不会再发一遍', async () => {
+    const h = pictures(); picker.pick.mockResolvedValueOnce(photo); await show(h.backend)
+    await addPhoto(); await type('看看这张'); await send()
+    await act(() => root.unmount())
+    await act(() => h.reply.resolve({ sayId: 'x' })); await flush()
+    expect(getDraft('terminal:terminal-a')).toBe('')
+    root = createRoot(container)
+  })
   it('没发出去:图和字都留着', async () => {
     const h = pictures(); picker.pick.mockResolvedValueOnce(photo); await show(h.backend)
-    await click('terminal-say-add'); await type('看看这张'); await send()
+    await addPhoto(); await type('看看这张'); await send()
     await act(() => h.reply.reject(new BackendError('busy'))); await flush()
     expect([has('terminal-say-images'), input().value]).toEqual([true, '看看这张'])
   })

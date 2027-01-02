@@ -51,7 +51,7 @@ import { makeTerminalSay } from './terminal-say'
 import { currentStepOf, makeCliPhoneActions } from './phone-actions'
 import { phoneCliSessionRows } from './phone-sessions'
 import { makeAwayFiles, makeAwaySay, makeAwaySayHandler } from './away-say'
-import { keepSaidPicture } from './said-pictures'
+import { keepSaidPictures, saidPicturesRoot } from './said-pictures'
 import { makeAwayImage, makeAwayImageHandler } from './away-picture'
 import { makeRemoteReply } from './remote-reply'
 import { CLI_PERMISSION_POLL_CAP_MS, type TerminalRoutesDeps } from './routes'
@@ -134,7 +134,7 @@ export function wireTerminal(d: WireTerminalDeps) {
   try { terminalTurns.interruptAll() } catch (err) { log('CLI_TURNS', `interruptAll failed: ${err instanceof Error ? err.message : String(err)}`) }
   // 记录增量读进这件事的步(M4b):钩子事件来了读新增的那一段;手机「看着它跑」、列表那一步、微信「看 码」只从这里拿(M6d)。
   // 钩子没来过的老会话:第一次有人来看时当场建那件事、导入一次(turns.ensure + ingest,只在看的这条路上)。
-  const terminalSteps = makeTerminalSteps({ store: makeTerminalStepStore({ db, log: matterLog, matters: matterStore }), turns: terminalTurns })
+  const terminalSteps = makeTerminalSteps({ store: makeTerminalStepStore({ db, log: matterLog, matters: matterStore }), turns: terminalTurns, pictures: saidPicturesRoot(stateDir) })
   let lookupSession: (id: string) => CliSessionInfo | null = () => null
   const turnsWithSteps = withTranscriptSteps({ turns: terminalTurns, steps: terminalSteps, localMachine: osHostname(), lookup: (id) => lookupSession(id), log: (l) => log('CLI_TURNS', l) })
   const localProjectMemory = makeProjectMemory({ db, places: d.places, config: () => {
@@ -551,11 +551,11 @@ export function wireTerminal(d: WireTerminalDeps) {
     pictures: staged => () => {
       const bench = d.workbench(), ownerKey = resolveAdminChatId(loadAccess(), loadCompanionConfig(stateDir), null)
       if (!bench?.takeChatImages || !ownerKey) throw new Error('invalid_attachment')
-      return bench.takeChatImages(staged, { ownerKey, surface: 'phone' }).map(i => keepSaidPicture(stateDir, i.mime, i.bytes))
+      return keepSaidPictures(stateDir, bench.takeChatImages(staged, { ownerKey, surface: 'phone' }))
     },
     ...(boot.yiHub ? { away: makeAwaySay({ hub: boot.yiHub, mine: follow.mine }), awayImage: makeAwayImage({ hub: boot.yiHub, mine: follow.mine }) } : {}),
   })
-  const awayFiles = makeAwayFiles((mime, bytes) => keepSaidPicture(stateDir, mime, bytes))
+  const awayFiles = makeAwayFiles(images => keepSaidPictures(stateDir, images))
   if (boot.agentConfig?.yi_brain) boot.yiCli?.onFile?.(awayFiles.receive)
   if (boot.agentConfig?.yi_brain) boot.yiCli?.onSay?.(makeAwaySayHandler({
     actions: phoneActions, files: awayFiles,

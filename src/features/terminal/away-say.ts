@@ -33,10 +33,12 @@ const FileChunk = z.object({
 const Files = z.array(z.string().uuid()).min(1).max(SAY_PICTURES_MAX).optional()
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
-async function sendPicture(hub: Pick<YiHub, 'cliFile'>, handId: string, path: string): Promise<string | null> {
+async function sendPicture(hub: Pick<YiHub, 'cliFile'>, handId: string, path: string, allowed: () => boolean): Promise<string | null> {
   const bytes = readFileSync(path), id = randomUUID(), sha256 = createHash('sha256').update(bytes).digest('hex')
   const mime = `image/${path.slice(path.lastIndexOf('.') + 1).replace('jpg', 'jpeg')}`
   for (let offset = 0; offset < bytes.length; offset += SESSION_IMAGE_CHUNK_BYTES) {
+    // 送到一半主人可能就不认这台了
+    if (!allowed()) return null
     const part = bytes.subarray(offset, offset + SESSION_IMAGE_CHUNK_BYTES)
     const r = await hub.cliFile(handId, { id, mime, size: bytes.length, sha256, offset, contentBase64: part.toString('base64') }, AWAY_FILE_MS)
     if (!r.sent || !isObj(r.result) || r.result.ok !== true) return null
@@ -44,9 +46,9 @@ async function sendPicture(hub: Pick<YiHub, 'cliFile'>, handId: string, path: st
   return id
 }
 
-/** 会话所在的那台:一块一块收,齐了、对得上才落成文件。只认刚送来的那几张,用一次就忘。 */
-export function makeAwayFiles(keep: (mime: string, bytes: Uint8Array) => string) {
-  const coming = new Map<string, { mime: string; size: number; sha256: string; parts: Buffer[]; got: number; path?: string }>()
+/** 会话所在的那台:一块一块收,齐了、对得上才算;要说的那一刻才落成文件,用一次就忘。 */
+export function makeAwayFiles(keep: (images: Array<{ mime: string; bytes: Uint8Array }>) => string[]) {
+  const coming = new Map<string, { mime: string; size: number; sha256: string; parts: Buffer[]; got: number; whole?: Buffer }>()
   return {
     receive: async (raw: unknown): Promise<unknown> => {
       const ask = FileChunk.safeParse(raw)
@@ -55,22 +57,21 @@ export function makeAwayFiles(keep: (mime: string, bytes: Uint8Array) => string)
       if (!offset) { coming.delete(id); coming.set(id, { mime, size, sha256, parts: [], got: 0 }) }
       if (coming.size > MAX_COMING) coming.delete(coming.keys().next().value!)
       const f = coming.get(id)
-      if (!f || f.path || f.mime !== mime || f.size !== size || f.sha256 !== sha256 || f.got !== offset || !bytes.length || offset + bytes.length > size) return { ok: false, error: 'invalid' }
+      if (!f || f.whole || f.mime !== mime || f.size !== size || f.sha256 !== sha256 || f.got !== offset || !bytes.length || offset + bytes.length > size) return { ok: false, error: 'invalid' }
       f.parts.push(bytes); f.got += bytes.length
       if (f.got === size) {
         const whole = Buffer.concat(f.parts)
         f.parts = []
         if (createHash('sha256').update(whole).digest('hex') !== sha256) { coming.delete(id); return { ok: false, error: 'invalid' } }
-        f.path = keep(mime, whole)
+        f.whole = whole
       }
       return { ok: true }
     },
     /** 缺一张 ⇒ 抛。 */
     take(ids: readonly string[]): string[] {
-      const paths = ids.map(id => coming.get(id)?.path)
-      if (paths.some(p => !p)) throw new Error('invalid_attachment')
+      const images = ids.map(id => { const f = coming.get(id); if (!f?.whole) throw new Error('invalid_attachment'); return { mime: f.mime, bytes: f.whole } })
       for (const id of ids) coming.delete(id)
-      return paths as string[]
+      return keep(images)
     },
   }
 }
@@ -84,8 +85,8 @@ export function makeAwaySay(deps: { hub: Pick<YiHub, 'cliSay' | 'cliFile' | 'tak
       const files: string[] = []
       for (const path of images) {
         // 图没送全,这句就不说:一个字都还没送出去,重发不会成两遍
-        const id = await sendPicture(deps.hub, s.origin_agent, path)
-        if (!id) return { state: 'refused', error: 'cli_computer_offline' }
+        const id = await sendPicture(deps.hub, s.origin_agent, path, () => deps.mine(s.origin_agent!))
+        if (!id) return { state: 'refused', error: deps.mine(s.origin_agent) ? 'cli_computer_offline' : 'cli_session_remote' }
         files.push(id)
       }
       if (!deps.mine(s.origin_agent)) return { state: 'refused', error: 'cli_session_remote' }

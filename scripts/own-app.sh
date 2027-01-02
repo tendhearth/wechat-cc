@@ -25,6 +25,8 @@ remote_build() {
   cat <<'R'
 set -euo pipefail
 sha="$1"; lab="$HOME/ci/cc-ui-lab"; tools="$lab/cc-pet-feel-20261101"; w="$lab/own-app"
+# 等锁的时候别人可能已经编好了同一个提交
+[ ! -d "$w/out/$sha" ] || exit 0
 cd "$w"; rm -rf src; mkdir -p src out home; find out -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf {} +
 git --git-dir=repo.git archive "$sha" | tar -xmf - -C src
 run() { env -i HOME="$w/home" TMPDIR="${TMPDIR:-/tmp}" CI=true PATH="$tools/toolchain/bin:$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
@@ -69,14 +71,16 @@ build() {
   GIT_SSH_COMMAND="ssh ${alive[*]}" git -c core.hooksPath=/dev/null push -q "${host}:${w}/repo.git" "+${sha}:refs/heads/build"
   # 同一个提交编好过就不再编(下载断了重来时用得上);同时只编一份自己的 app;锁随进程走,断了自己放开
   if ! ssh "${alive[@]}" "${host}" "test -d ${w}/out/${sha}"; then
-    remote_build | ssh "${alive[@]}" "${host}" "cat > ${w}/build-${sha}.sh && /usr/bin/lockf -t 1800 ${w}/lock /bin/bash ${w}/build-${sha}.sh ${sha}; r=\$?; rm -f ${w}/build-${sha}.sh; exit \$r" > "${out}/build.log" 2>&1 \
+    remote_build | ssh "${alive[@]}" "${host}" "cat > ${w}/build-${sha}-$$.sh && /usr/bin/lockf -t 1800 ${w}/lock /bin/bash ${w}/build-${sha}-$$.sh ${sha}; r=\$?; rm -f ${w}/build-${sha}-$$.sh; exit \$r" > "${out}/build.log" 2>&1 \
       || { tail -15 "${out}/build.log" >&2; die "没编出来(${out}/build.log)"; }
   fi
   # 拿装着的那份打底,只下变了的:整包 127 MB,2027-01-02 慢网里 26 分钟才下了 22 MB。下完逐个文件对过才算数。
   mkdir "${out}/app"; [ ! -d "${INSTALLED}" ] || cp -Rc "${INSTALLED}" "${out}/app/"
   rsync -rlptcz --delete -e "ssh ${alive[*]}" "${host}:${w}/out/${sha}/" "${out}/app/"
-  local sums='find . \( -type f -o -type l \) -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256'
-  [ "$(cd "${out}/app" && eval "${sums}")" = "$(ssh "${alive[@]}" "${host}" "cd ${w}/out/${sha} && ${sums}")" ] || die "下载的和测试机上编的对不上"
+  local here there sums='set -o pipefail; { find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 && find . -type l -exec /usr/bin/stat -f "%N -> %Y" {} + | LC_ALL=C sort; } | shasum -a 256'
+  here="$(cd "${out}/app" && bash -c "${sums}")" || die "算不出下载的那份的校验值"
+  there="$(ssh "${alive[@]}" "${host}" "cd ${w}/out/${sha} && ${sums}")" || die "算不出测试机上那份的校验值"
+  [ "${here}" = "${there}" ] || die "下载的和测试机上编的对不上"
   local app="${out}/app/${APP_NAME}" file ent="${REPO}/apps/desktop/src-tauri/entitlements.plist"
   # 必须在 codesign 之前写入预览标记,否则破坏 bundle 封条会导致 --verify --deep --strict 失败
   if [ "${off_dev}" = "1" ]; then

@@ -445,7 +445,7 @@ export function createYiHub(opts: YiHubOpts = {}): YiHub {
         ack(handId, [...done])
       }
     },
-    cliSay: (handId, params, timeoutMs) => askHand(handId, 'cliSay', id => buildCliSay(id, params), timeoutMs),
+    cliSay: (handId, params, timeoutMs) => askHand(handId, 'files' in params && params.files ? 'cliFile' : 'cliSay', id => buildCliSay(id, params), timeoutMs),
     cliImage: (handId, params, timeoutMs) => askHand(handId, 'cliImage', id => buildCliImage(id, params), timeoutMs),
     cliFile: (handId, params, timeoutMs) => askHand(handId, 'cliFile', id => buildCliFile(id, params), timeoutMs),
     takesFiles: handId => { const s = hands.get(handId); return !!s?.send && s.cliFile === true },

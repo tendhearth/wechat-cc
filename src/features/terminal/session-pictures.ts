@@ -57,7 +57,7 @@ export function imageChunk({ bytes, mime, sha256 }: SessionImage, offset: number
 export type PictureStep = string | { key: string }
 
 /** 取一张:sessionId 的 at 那一步的第 index 张。取不到 ⇒ null;太大 ⇒ 'too_large'。桌面分块来要,最近取过的一张留一分钟。 */
-export function makeSessionPictures(deps: { store: TerminalStepStore; read?: typeof readTerminalBytes; now?: () => number }) {
+export function makeSessionPictures(deps: { store: TerminalStepStore; read?: typeof readTerminalBytes; now?: () => number; /** 主人从手机发来的图放在哪(said-pictures.ts)。 */ pictures?: string | undefined }) {
   const now = deps.now ?? Date.now
   let last: { key: string; at: number; image: SessionImage } | null = null
   return (sessionId: string, at: PictureStep, index: number, local: LocalTerminalTranscript): SessionImage | 'too_large' | null => {
@@ -74,7 +74,7 @@ export function makeSessionPictures(deps: { store: TerminalStepStore; read?: typ
     const record = recordOf(row.key.replace(/:\d+$/, ':0'))
     const one = record && recordImages(record, local.source)[index]
     if (!one) return null
-    const bytes = 'path' in one ? readSaidPicture(one.path, SESSION_IMAGE_MAX_BYTES)
+    const bytes = 'path' in one ? readSaidPicture(deps.pictures, one.path, SESSION_IMAGE_MAX_BYTES)
       : one.base64.length * 0.75 > SESSION_IMAGE_MAX_BYTES ? 'too_large' : Buffer.from(one.base64, 'base64')
     if (bytes === 'too_large' || !bytes?.length) return bytes === 'too_large' ? bytes : null
     const image = { mime: one.mime, bytes, sha256: createHash('sha256').update(bytes).digest('hex') }

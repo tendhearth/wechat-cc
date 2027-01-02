@@ -1074,6 +1074,7 @@ const zh: Record<keyof typeof en, string> = {
   'terminal.sayBusy': '它还在跑，这一轮做完再说下一句。',
   'terminal.sayWaiting': '它在等你决定，先拍板再说下一句。',
   'terminal.toPending': '看它在问什么',
+  'terminal.sayNoImages': '那台电脑现在收不了图。先把图移掉，就能只发文字。',
   'terminal.sayEnded': '这个会话已经结束了。',
   'terminal.sent': '收到，它接着跑了，回复会出现在这里。',
   'terminal.liveWindow': '它开在电脑的终端窗口里，你说的话会直接送进那个窗口。',

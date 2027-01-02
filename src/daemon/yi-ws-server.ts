@@ -80,7 +80,8 @@ export function createYiWsServer(opts: YiWsServerOpts): YiWsServer {
                   // v3: capabilities / seats / platform + replay of results the
                   // hand finished while disconnected (absent fields from a v2 hand
                   // are simply absent).
-                  opts.hub.reconcileHand(p.handId, parseReconcileInfo(msg.params))
+                  // 会话里的话和图只走加密流:这条直连说自己接得住也不算
+                  opts.hub.reconcileHand(p.handId, { ...parseReconcileInfo(msg.params), cliSay: false, cliImage: false, cliFile: false })
                 } else {
                   ws.send(buildError(msg.kind === 'request' ? msg.id : null, -32600, 'unauthorized'))
                   ws.close()

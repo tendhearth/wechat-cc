@@ -1072,6 +1072,7 @@ const en = {
   'terminal.sayBusy': 'It’s still working. You can send the next message when this round finishes.',
   'terminal.sayWaiting': 'It’s waiting for your approval. Decide first, then send the next message.',
   'terminal.toPending': 'See what it’s asking',
+  'terminal.sayNoImages': 'That computer can’t take photos right now. Remove them to send just the text.',
   'terminal.sayEnded': 'This session has ended.',
   'terminal.sent': 'Sent. Its reply will show up here.',
   'terminal.liveWindow': 'This session is open in a terminal window on your computer — what you say goes straight into that window.',

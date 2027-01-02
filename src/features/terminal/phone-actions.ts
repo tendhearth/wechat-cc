@@ -8,7 +8,6 @@
  */
 import type { LocalTerminalTranscript } from '../../lib/terminal-record'
 import { randomBytes } from 'node:crypto'
-import { rmSync } from 'node:fs'
 import { rowInfo, type CliEventHub, type CliSessionInfo } from '../../app/cli-events'
 import type { CliSessionView } from '../../ports/cli-session'
 import type { TerminalStepPayload } from '../../ports/terminal-steps'
@@ -16,6 +15,7 @@ import type { CliReplyCore } from './reply-handler'
 import type { CliHelperT } from '@wechat-cc/protocol/desktop-api'
 import { ACTIVITY_MAX_ITEMS } from './cli-activity'
 import type { makeHelpers } from './helpers'
+import { dropSaidPictures } from './said-pictures'
 import type { TerminalSteps } from './terminal-steps'
 import type { PictureStep, SessionImage, SessionImageChunk } from './session-pictures'
 
@@ -129,6 +129,8 @@ const take = (pictures: SayPictures | undefined): string[] | null => { try { ret
 
 export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions {
   const lastSays = new Map<string, CliPhoneSayState>()
+  /** 图还在往那台送的会话:后说的一句不许抢到前面去。 */
+  const carrying = new Set<string>()
   const whereabouts = new Map<string, { recorded: string | null | undefined; path: string | null; at: number }>()
   /** 找一遍可能要翻整个记录目录,会话页又每几秒来问一次:找到没找到都记一分钟;登记里的路径变了就重找。 */
   const locate = (s: SessionFile): string | null => {
@@ -153,7 +155,7 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
   /** 带图的:传过去可能要好一会儿,手机不干等 —— 先收下,送到没有走「最近一句」那条路说。 */
   function sayAwayWithPictures(away: AwaySay, s: CliSessionInfo, text: string, images: readonly string[]): CliPhoneSayResult {
     const id = s.session_id, sayId = randomBytes(6).toString('hex')
-    noteSay(id, sayId)
+    noteSay(id, sayId); carrying.add(id)
     void (async () => {
       const r = await away.say(s, text, images)
       deps.log('CLI_REPLY', `phone say +${images.length} picture(s) → ${s.source}/${id.slice(0, 6)} on ${s.origin_agent}: ${r.state === 'refused' ? r.error : r.state}`)
@@ -163,7 +165,7 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
       if (o) settleSay(id, sayId, o)
     })().catch(() => settleSay(id, sayId, { state: 'failed', error: '没送到那台电脑，请再发一次。' }))
       // 会话在那台,图那台自己留着;这里的只是过路
-      .finally(() => { for (const p of images) rmSync(p, { force: true }) })
+      .finally(() => { carrying.delete(id); dropSaidPictures(images) })
     return { ok: true, say_id: sayId }
   }
   async function sayAway(away: AwaySay, s: CliSessionInfo, text: string): Promise<CliPhoneSayResult> {
@@ -222,6 +224,9 @@ export function makeCliPhoneActions(deps: CliPhoneActionsDeps): CliPhoneActions 
       const local0 = !!s0 && s0.session_id === sessionId && !s0.origin_agent && !(s0.machine && deps.localMachine && s0.machine !== deps.localMachine)
       // 在跑没在跑、窗口开没开着,只有那台知道:交给它按同一套规矩定
       if (deps.away && s0 && s0.session_id === sessionId && !local0) {
+        if (carrying.has(sessionId)) return { ok: false, error: 'cli_session_busy' }
+        // 先看那台收不收得了,再动手机传来的图:没连上就当场说,图还在、能再发
+        if (pictures && !actions.takesPictures!(s0)) return { ok: false, error: 'cli_computer_offline' }
         const images = take(pictures)
         return !images ? { ok: false, error: 'invalid_attachment' } : images.length ? sayAwayWithPictures(deps.away, s0, text, images) : sayAway(deps.away, s0, text)
       }

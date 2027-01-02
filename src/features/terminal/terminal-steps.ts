@@ -19,9 +19,9 @@ import { saidWords } from './said-pictures'
 import { ACTIVITY_FULL_MAX, ACTIVITY_TEXT_MAX, claudeCompaction, codexBrowserActivity, codexInstructionActivity, feedActivity } from './cli-activity'
 
 /** 出门前把 Codex 塞进主人那句话里的标签和附件清单收掉;库里存的还是原样,旧的也一起好。 */
-function spoken<T extends { kind: string; text: string; full?: string }>(item: T): T {
+function spoken<T extends { kind: string; text: string; full?: string; images?: number }>(item: T): T {
   if (item.kind !== 'you') return item
-  const raw = item.full ?? item.text, words = saidWords(codexSpokenWords(raw))
+  const raw = item.full ?? item.text, words = saidWords(codexSpokenWords(raw), !!item.images)
   if (words === raw) return item
   const { full: _full, ...rest } = item
   return (words.length > ACTIVITY_TEXT_MAX ? { ...rest, text: words.slice(0, ACTIVITY_TEXT_MAX - 1) + '…', full: words } : { ...rest, text: words }) as T
@@ -106,6 +106,8 @@ export function makeTerminalSteps(deps: {
   turns: Pick<TerminalTurnLog, 'ensure'>
   size?: (path: string) => number
   read?: (path: string, from: number, to: number) => Buffer
+  /** 主人从手机发来的图放在哪。 */
+  pictures?: string
 }): TerminalSteps {
   const { store, turns } = deps
   const sizeOf = deps.size ?? ((p: string) => statSync(p).size)
@@ -168,7 +170,7 @@ export function makeTerminalSteps(deps: {
   }
   return {
     ingest,
-    image: makeSessionPictures({ store, read }),
+    image: makeSessionPictures({ pictures: deps.pictures, store, read }),
     pictureKey(sessionId, stepId, index) {
       const id = store.matterOf(sessionId), row = id ? store.step(id, stepId) : null
       return row?.payload.kind === 'you' && index < Number(row.payload.images ?? 0) ? row.key : null
