@@ -448,8 +448,8 @@ export function makeLiveBackend(d: LiveDeps): Backend {
       return strip(await api.chat.file({ query: { id: p.messageId, i: p.index, offset: p.offset } }))
     },
     async pulls() { return strip(await api.pulls.list()) },
-    async pullFix({ repo, number, head }) { return (await api.pulls.fix({ body: { repo, number, head } })).session_id },
-    async pullMerge({ repo, number, head }) { return { queued: (await api.pulls.merge({ body: { repo, number, head } })).queued === true } },
+    async pullFix({ repo, number, head, base }, session_id) { return (await api.pulls.fix({ body: { repo, number, head, base, session_id } })).session_id },
+    async pullMerge({ repo, number, head, base }) { return { queued: (await api.pulls.merge({ body: { repo, number, head, base } })).queued === true } },
     async jobs() {
       return strip(await api.jobs.list())
     },

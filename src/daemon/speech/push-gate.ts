@@ -35,7 +35,8 @@ export function pushSpeechKind(kind: PushPayload['kind']): SpeechKind | null {
   return null
 }
 
-type PushResult = { sent: number; online: number } | null
+/** held:替主人压着,到点自己放 —— 调用方不用再推。 */
+type PushResult = { sent: number; online: number; held?: true } | null
 
 export interface PushGate {
   /**
@@ -161,7 +162,7 @@ export function makePushGate(d: {
       }
       d.log('PUSH', `${p.kind} push held by speech policy until ${new Date(r.until).toISOString()}`)
       arm()
-      return { sent: 0, online: 0 }
+      return { sent: 0, online: 0, held: true }
     },
     later(p, o) {
       if (stopped) return

@@ -56,7 +56,7 @@ describe('App 原生推送也问 CC 开口那道门', () => {
   it('免打扰 ⇒ 批准照推;做完了先压着,时段结束再推一次', () => {
     const s = setup({ quiet: true })
     expect(s.gate.push(perm)).toEqual({ sent: 1, online: 0 })
-    expect(s.gate.push(done)).toEqual({ sent: 0, online: 0 })
+    expect(s.gate.push(done)).toEqual({ sent: 0, online: 0, held: true })
     expect(s.pushed.map(p => p.kind)).toEqual(['permission'])
     expect(s.timers).toHaveLength(1)
     expect(s.timers[0]!.ms).toBe(QUIET_END - T0)

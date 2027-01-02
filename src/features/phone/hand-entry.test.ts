@@ -95,6 +95,10 @@ describe('makeHandEntryHome (家里侧的手桌面主入口)', () => {
     })
     expect(ownRouteRes).toMatchObject({ ok: true, status: 403 })
 
+    for (const [method, path] of [['GET', '/v1/pulls'], ['POST', '/v1/pulls/fix'], ['POST', '/v1/pulls/merge']] as const) {
+      expect(await handler('mbp', { method, path, ...(method === 'POST' ? { body: '{}' } : {}) })).toMatchObject({ ok: true, status: 403 })
+    }
+
     const pairRes = await handler('mbp', { method: 'POST', path: '/set/api/pair', body: '{}' })
     expect(pairRes).toMatchObject({ ok: true, status: 403 })
 

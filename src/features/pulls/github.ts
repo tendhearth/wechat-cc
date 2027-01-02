@@ -25,50 +25,56 @@ export function makeGh(exists: (p: string) => boolean = existsSync): GhExec {
   })
 }
 
-/** GitHub 那边的一条,比给手机的多两样:几时开的(认会话用)、没过的检查各是哪个作业(取日志用)。 */
-export type Pull = Omit<PhonePullT, 'session'> & { created_at: number; failed: Array<{ name: string; job: string | null }> }
+/** GitHub 那边的一条,比给手机的多两样:几时开的(认会话用)、没过的是哪几个作业(交给会话自己去看日志)。 */
+export type Pull = Omit<PhonePullT, 'session' | 'fix'> & { created_at: number; jobs: string[] }
 
 const PULL = `number title url isDraft createdAt updatedAt headRefOid headRefName baseRefName mergeable mergeStateStatus repository{nameWithOwner isArchived}
- commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt} ... on StatusContext{context state createdAt}}}}}}}`
+ commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state createdAt}}}}}}}`
 const LIST = `query{viewer{pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${PULL}}}}}`
-const ONE = `query($o:String!,$r:String!,$n:Int!){viewer{login} repository(owner:$o,name:$r){pullRequest(number:$n){author{login} state ${PULL}}}}`
+const ONE = `query($o:String!,$r:String!,$n:Int!){viewer{login} repository(owner:$o,name:$r){pullRequest(number:$n){author{login} state isInMergeQueue autoMergeRequest{enabledAt} ${PULL}}}}`
 
-interface Node { __typename?: string; name?: string; status?: string; conclusion?: string | null; detailsUrl?: string | null; startedAt?: string | null; context?: string; state?: string; createdAt?: string }
+interface Node { __typename?: string; name?: string; status?: string; conclusion?: string | null; detailsUrl?: string | null; startedAt?: string | null; context?: string; state?: string; createdAt?: string; checkSuite?: { workflowRun: { workflow: { name: string } } | null } | null }
 interface Raw {
   number: number; title: string; url: string; isDraft: boolean; createdAt: string; updatedAt: string; headRefOid: string; headRefName: string; baseRefName: string
-  mergeable: string; mergeStateStatus: string; repository: { nameWithOwner: string; isArchived: boolean }; state?: string; author?: { login: string } | null
+  mergeable: string; mergeStateStatus: string; repository: { nameWithOwner: string; isArchived: boolean }; state?: string; author?: { login: string } | null; isInMergeQueue?: boolean; autoMergeRequest?: object | null
   commits: { nodes: Array<{ commit: { statusCheckRollup: { contexts: { pageInfo: { hasNextPage: boolean }; nodes: Node[] } } | null } }> }
 }
-const RED = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED', 'ERROR'])
+const OK = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
+/** 没跑完就停掉的:不算红(不响),也绝不算过。 */
+const STOPPED = new Set(['CANCELLED', 'STALE'])
+/** 刚推上去、检查还没登记的那一会儿也是「没有检查」:等过了这么久才当真没有。 */
+const SETTLE_MS = 3 * 60_000
 
-export function pullOf(r: Raw): Pull {
+export function pullOf(r: Raw, now = Date.now()): Pull {
   const ctx = r.commits.nodes[0]?.commit.statusCheckRollup?.contexts
-  // 重跑过的检查同名出现两次:只认最后开始的那次
+  // 重跑过的检查出现两次:只认最后开始的那次。不同流程里同名的各算各的
   const latest = new Map<string, Node>()
   for (const n of ctx?.nodes ?? []) {
-    const key = `${n.__typename}:${n.name ?? n.context ?? ''}`, was = latest.get(key)
+    const key = JSON.stringify([n.__typename, n.checkSuite?.workflowRun?.workflow.name, n.name ?? n.context]), was = latest.get(key)
     if (!was || Date.parse(n.startedAt ?? n.createdAt ?? '') >= Date.parse(was.startedAt ?? was.createdAt ?? '')) latest.set(key, n)
   }
-  const nodes = [...latest.values()]
-  const failed = nodes.filter(n => RED.has(n.conclusion ?? n.state ?? '')).map(n => ({ name: n.name ?? n.context ?? '', job: /\/actions\/runs\/\d+\/job\/(\d+)/.exec(n.detailsUrl ?? '')?.[1] ?? null }))
-  const running = nodes.some(n => n.__typename === 'CheckRun' ? n.status !== 'COMPLETED' : n.state === 'PENDING' || n.state === 'EXPECTED')
-  const ci = failed.length ? 'fail' : running ? 'running' : nodes.length ? 'pass' : 'none'
+  const nodes = [...latest.values()], end = (n: Node) => n.__typename === 'CheckRun' ? n.status === 'COMPLETED' ? n.conclusion ?? '' : null : n.state === 'PENDING' || n.state === 'EXPECTED' ? null : n.state ?? ''
+  const running = nodes.some(n => end(n) === null), stopped = nodes.some(n => STOPPED.has(end(n) ?? ''))
+  const failed = nodes.filter(n => { const e = end(n); return e !== null && !OK.has(e) && !STOPPED.has(e) })
+  const ci = failed.length ? 'fail' : running ? 'running' : stopped ? 'stopped' : nodes.length ? 'pass' : 'none'
+  const passed = ci === 'pass' || ci === 'none' && now - Date.parse(r.updatedAt) > SETTLE_MS
   return {
     repo: r.repository.nameWithOwner, number: r.number, title: r.title, url: r.url, head: r.headRefOid, branch: r.headRefName, base: r.baseRefName, draft: r.isDraft,
-    created_at: Date.parse(r.createdAt), updated_at: Date.parse(r.updatedAt), ci, failing: failed.map(f => f.name).slice(0, 20), failed,
+    created_at: Date.parse(r.createdAt), updated_at: Date.parse(r.updatedAt), ci, failing: failed.map(n => n.name ?? n.context ?? '').slice(0, 20),
+    jobs: failed.flatMap(n => /\/actions\/runs\/\d+\/job\/(\d+)/.exec(n.detailsUrl ?? '')?.[1] ?? []).slice(0, 5),
     // 一页装不下的检查数不清 ⇒ 不敢说全绿,不给合
     merge: r.mergeable === 'CONFLICTING' ? 'conflict' : r.mergeable === 'UNKNOWN' || r.mergeStateStatus === 'UNKNOWN' ? 'unknown'
-      : !r.isDraft && (ci === 'pass' || ci === 'none') && !ctx?.pageInfo.hasNextPage && (r.mergeStateStatus === 'CLEAN' || r.mergeStateStatus === 'HAS_HOOKS') ? 'ready' : 'blocked',
+      : !r.isDraft && passed && !ctx?.pageInfo.hasNextPage && (r.mergeStateStatus === 'CLEAN' || r.mergeStateStatus === 'HAS_HOOKS') ? 'ready' : 'blocked',
   }
 }
 
+/** merged / queued 只在 GitHub 明说时才回;refused ⇒ 还开着、没排上;unsure ⇒ 问不到,不下结论。 */
+export type MergeResult = 'merged' | 'queued' | 'refused' | 'unsure'
 export interface Github {
   mine(): Promise<Pull[]>
   /** 现在的样子;不是主人自己开的、已经关了 ⇒ null。 */
   one(repo: string, n: number): Promise<Pull | null>
-  /** 没过的那个作业最后几行;取不到 ⇒ 空。 */
-  failedLog(repo: string, job: string): Promise<string>
-  merge(repo: string, n: number, head: string): Promise<{ ok: true; queued: boolean } | { ok: false }>
+  merge(repo: string, n: number, head: string): Promise<MergeResult>
 }
 
 export const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/
@@ -80,30 +86,26 @@ export function makeGithub(gh: GhExec): Github {
     if (!data) throw new GhError('gh_offline', 'graphql 没有给 data')
     return data
   }
-  const one: Github['one'] = async (repo, n) => {
+  const raw = async (repo: string, n: number) => {
     const [o, r] = repo.split('/') as [string, string]
     const d = await query<{ viewer: { login: string }; repository: { pullRequest: Raw | null } | null }>(ONE, ['-f', `o=${o}`, '-f', `r=${r}`, '-F', `n=${n}`])
     const p = d.repository?.pullRequest
-    return p && p.state === 'OPEN' && p.author?.login === d.viewer.login ? pullOf(p) : null
+    return p && p.author?.login === d.viewer.login ? p : null
   }
   return {
-    one,
+    async one(repo, n) { const p = await raw(repo, n); return p?.state === 'OPEN' ? pullOf(p) : null },
     async mine() {
       const d = await query<{ viewer: { pullRequests: { nodes: Raw[] } } }>(LIST)
-      return d.viewer.pullRequests.nodes.filter(r => !r.repository.isArchived).map(pullOf)
-    },
-    async failedLog(repo, job) {
-      try { return await gh(['run', 'view', '--job', job, '--log-failed', '-R', repo]) } catch { return '' }
+      return d.viewer.pullRequests.nodes.filter(r => !r.repository.isArchived).map(r => pullOf(r))
     },
     async merge(repo, n, head) {
-      try { await gh(['pr', 'merge', String(n), '-R', repo, '--squash', '--match-head-commit', head]) }
-      catch (e) {
-        // 回应丢了不等于没合:问一遍再下结论
-        const now = await one(repo, n).catch(() => undefined)
-        if (now === undefined) throw e
-        if (now) return { ok: false }
-      }
-      return { ok: true, queued: (await one(repo, n).catch(() => null)) !== null }
+      let failed = false
+      try { await gh(['pr', 'merge', String(n), '-R', repo, '--squash', '--match-head-commit', head]) } catch { failed = true }
+      // 命令的回应不作数(会丢,也可能只是排了队):看它现在到底怎样
+      const now = await raw(repo, n).catch(() => null)
+      if (now?.state === 'MERGED') return 'merged'
+      if (now?.state === 'OPEN' && (now.isInMergeQueue || now.autoMergeRequest)) return 'queued'
+      return now && (failed || now.state === 'CLOSED') ? 'refused' : 'unsure'
     },
   }
 }

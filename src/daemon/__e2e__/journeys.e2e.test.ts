@@ -333,7 +333,7 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
     await event('stop', `开好了:https://github.com/${PR.repo}/pull/${PR.number}`)
     await event('prompt', '再看一眼说明')
     const pulls = async () => (await phone!.request({ method: 'GET', path: '/v1/pulls' })).json<{ pulls: PhonePullT[] }>().pulls
-    const act = (what: 'fix' | 'merge') => phone!.request({ method: 'POST', path: `/v1/pulls/${what}`, body: JSON.stringify({ repo: PR.repo, number: PR.number, head: PR.head }) })
+    const act = (what: 'fix' | 'merge') => phone!.request({ method: 'POST', path: `/v1/pulls/${what}`, body: JSON.stringify({ repo: PR.repo, number: PR.number, head: PR.head, base: 'dev', ...(what === 'fix' ? { session_id: 'journey-pr-session' } : {}) }) })
     const [red] = await pulls()
     expect(red).toMatchObject({ title: PR.title, ci: 'fail', failing: ['unit'], merge: 'blocked', session: { id: 'journey-pr-session', source: 'claude' } })
     // 那条会话正忙:话到了它那道门,门说等它停下(不去起真的 claude)

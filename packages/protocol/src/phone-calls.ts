@@ -124,8 +124,8 @@ export const PHONE_CALLS = {
   },
   pulls: {
     list: call('GET /v1/pulls'),
-    fix: call('POST /v1/pulls/fix', { body: t<{ repo: string; number: number; head: string }>() }),
-    merge: call('POST /v1/pulls/merge', { body: t<{ repo: string; number: number; head: string }>() }),
+    fix: call('POST /v1/pulls/fix', { body: t<{ repo: string; number: number; head: string; base: string; session_id: string }>() }),
+    merge: call('POST /v1/pulls/merge', { body: t<{ repo: string; number: number; head: string; base: string }>() }),
   },
   jobs: {
     list: call('GET /m/api/jobs'),

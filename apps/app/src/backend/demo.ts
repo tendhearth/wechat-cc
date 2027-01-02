@@ -109,7 +109,7 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
   // 定时(演示):停 / 开 / 删只改内存里这两样,reset() 还原
   let jobPaused = new Map<string, boolean>()
   let jobRemoved = new Set<string>()
-  const pullGone = new Set<number>()
+  const pullGone = new Set<number>(), pullFixed = new Set<number>()
   const demoJobList = () => demoJobs(lastLang, now()).filter(j => !jobRemoved.has(j.id)).map(j => ({ ...j, paused: jobPaused.get(j.id) ?? j.paused }))
   // 待办(演示):完成 / 捞回只记在内存里(id → 改成什么、什么时候改的),reset() 还原
   let todoSet = new Map<number, { status: TodoStatus; at: number }>()
@@ -527,10 +527,11 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
       // 演示里的文件只是一个名字(放在电脑上的那份不存在)
       throw new BackendError('not_found')
     },
-    async pulls() { return { pulls: demoPulls(lastLang, now()).filter(p => !pullGone.has(p.number)), at: now() } },
+    async pulls() { return { pulls: demoPulls(lastLang, now()).filter(p => !pullGone.has(p.number)).map(p => pullFixed.has(p.number) ? { ...p, fix: 'sent' as const } : p), at: now() } },
     async pullFix({ number }) {
       const p = demoPulls(lastLang, now()).find(x => x.number === number)
       if (!p?.session) throw new BackendError('pull_no_session')
+      pullFixed.add(number)
       return p.session.id
     },
     async pullMerge({ number }) { pullGone.add(number); return { queued: false } },
@@ -926,6 +927,6 @@ export function makeDemoBackend(opts: { now?: () => number; setTimeout?: typeof 
     },
     setActive() {},
     dispose() {},
-    reset() { notebook.reset(); seedCheckup(); topicTitles.clear();topicDeleted.clear();topicMerged.clear();topicWrong=false;topicOpened.clear(); topicReceipts.clear(); topicRevision = 0; epoch++; seq = 0; activityFrom = null; cli = seedCli(); createdBy = new Map(); saidBy = new Map(); adopted = new Map(); handedBy = new Map(); jobPaused = new Map(); jobRemoved = new Set(); pullGone.clear(); todoSet = new Map(); deviceLabel = ''; reviewMarks.clear(); seed(); publish([...order]) },
+    reset() { notebook.reset(); seedCheckup(); topicTitles.clear();topicDeleted.clear();topicMerged.clear();topicWrong=false;topicOpened.clear(); topicReceipts.clear(); topicRevision = 0; epoch++; seq = 0; activityFrom = null; cli = seedCli(); createdBy = new Map(); saidBy = new Map(); adopted = new Map(); handedBy = new Map(); jobPaused = new Map(); jobRemoved = new Set(); pullGone.clear(); pullFixed.clear(); todoSet = new Map(); deviceLabel = ''; reviewMarks.clear(); seed(); publish([...order]) },
   }
 }

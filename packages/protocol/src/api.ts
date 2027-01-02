@@ -389,11 +389,13 @@ export type PhoneJobT = z.infer<typeof PhoneJob>
 /** 主人自己开着的一条 PR(GET /v1/pulls,2027-01-02)。head 是手机看到的那一份:交回去修、合并都要原样带回来。 */
 export const PhonePull = z.object({
   repo: z.string(), number: z.number(), title: z.string(), url: z.string(), head: z.string(), branch: z.string(), base: z.string(), draft: z.boolean(), updated_at: z.number(),
-  ci: z.enum(['pass', 'fail', 'running', 'none']), failing: z.array(z.string()),
+  ci: z.enum(['pass', 'fail', 'running', 'stopped', 'none']), failing: z.array(z.string()),
   /** ready ⇒ 现在就能合;blocked ⇒ GitHub 的规则还没过。 */
   merge: z.enum(['ready', 'blocked', 'conflict', 'unknown']),
   /** 开它的那条会话;认不出 ⇒ 不带。 */
   session: z.object({ id: z.string(), project: z.string(), source: z.string() }).optional(),
+  /** 这个提交交回去修了没有;failed ⇒ 没送进那条会话,可以再交。 */
+  fix: z.enum(['sending', 'sent', 'failed']).optional(),
 })
 export type PhonePullT = z.infer<typeof PhonePull>
 

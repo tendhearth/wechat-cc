@@ -42,7 +42,7 @@ export type ActivityItemT = PhoneActivityItemT
 /** 一页时间线:next = 再早一点的游标;degraded = 这次读不到的来源名(其余照出)。 */
 export type ActivityPageT = { items: ActivityItemT[]; next: string | null; degraded: string[] }
 export type PullsT = { pulls: PhonePullT[]; at: number; problem?: string }
-export type PullRefT = Pick<PhonePullT, 'repo' | 'number' | 'head'>
+export type PullRefT = Pick<PhonePullT, 'repo' | 'number' | 'head' | 'base'>
 /** 定时列表(GET /m/api/jobs,2026-10-20):executor=null ⇒ 这台电脑上没有能跑定时的执行者。 */
 export type JobsViewT = { timezone: string; executor: string | null; jobs: PhoneJobT[] }
 export type JobsAction = 'pause' | 'resume' | 'remove'
@@ -92,7 +92,7 @@ export type BackendCode = 'stale' | 'busy' | 'offline' | 'revoked' | 'timeout' |
   | 'until_invalid' | 'until_requires_worktree' | 'until_unattended'
   // 工作区脚本(2026-10-20):这份脚本还没在电脑上确认 / 已经在运行 / setup 在跑、跑完接着运行 / 没有 run 脚本
   // 开着的 PR(2027-01-02)
-  | 'pull_moved' | 'pull_not_ready' | 'pull_no_session' | 'gh_missing' | 'gh_auth' | 'gh_offline'
+  | 'pull_moved' | 'pull_not_ready' | 'pull_no_session' | 'pull_unsure' | 'gh_missing' | 'gh_auth' | 'gh_offline'
   | 'scripts_unapproved' | 'script_running' | 'script_queued' | 'no_scripts'
 export type Unsubscribe = () => void
 
@@ -216,7 +216,7 @@ export interface Backend {
   /** 主人自己开着的 PR(GET /v1/pulls,2027-01-02)。problem ⇒ 这次没问到 GitHub,给的是上一次的。 */
   pulls(): Promise<PullsT>
   /** 把没过的检查交回开它的那条会话;回那条会话的 id。 */
-  pullFix(p: PullRefT): Promise<string>
+  pullFix(p: PullRefT, session: string): Promise<string>
   /** 合并主人看到的那一份;queued ⇒ 进了合并队列,还没合。 */
   pullMerge(p: PullRefT): Promise<{ queued: boolean }>
   /** 定时(GET /m/api/jobs,2026-10-20):只看与停 / 开 / 删,新建仍在微信「定时」里说。只给配过对的手机。 */

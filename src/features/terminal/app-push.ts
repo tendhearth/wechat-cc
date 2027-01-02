@@ -33,7 +33,7 @@ const SESSION_ID_RE = /^[A-Za-z0-9_.:-]{1,56}$/
 const BODY_MAX = 280
 
 /** 推一条;回交给中继的台数与因在线跳过的台数。没接推送(没开中继 v2)⇒ null。 */
-export type AppPushOutlet = (p: PushPayload) => { sent: number; online: number } | null
+export type AppPushOutlet = (p: PushPayload) => { sent: number; online: number; held?: true } | null
 
 export function cliPushTaskId(sessionId?: string): string {
   return sessionId && SESSION_ID_RE.test(sessionId) ? `${CLI_PUSH_TASK_PREFIX}${sessionId}` : CLI_PUSH_TASK_PREFIX

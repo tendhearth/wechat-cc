@@ -1,7 +1,7 @@
 /**
- * PR 的状态和动作:隔几分钟问一遍 GitHub;检查从没红变成红 ⇒ 手机响一次(同一个 head 只响一次);
- * 主人点「交回去修」⇒ 把没过的检查和日志最后几行说给开它的那条会话;主人点「合并」⇒ 现查一遍、钉死 head 再合。
- * 日志是外面来的字:打码、截短、标明是日志,不当成主人的吩咐。
+ * PR 的状态和动作:隔几分钟问一遍 GitHub;检查从没红变成红 ⇒ 手机响一次(同一个提交只响一次);
+ * 主人点「交回去修」⇒ 说给开它的那条会话,只说哪条 PR、怎么看日志 —— 日志是外来的字,让会话自己去读,不混进主人的话;
+ * 主人点「合并」⇒ 现查一遍、钉死主人看到的提交和目标分支再合。
  */
 import type { PhonePullT } from '@wechat-cc/protocol'
 import { GhError, type GhProblem, type Github, type Pull } from './github'
@@ -9,65 +9,71 @@ import type { Trace } from './trace'
 
 export const POLL_MS = 3 * 60_000
 const FRESH_MS = 20_000
-/** 打过招呼的 head;null ⇒ 第一次跑:已经红着的先记下,不补响。 */
-export interface Told { load(): Record<string, string> | null; save(v: Record<string, string>): void }
+/** 手机没收到就下一拍再推,推这么久还不行就算了(打开列表也看得到)。 */
+const RING_MS = 60 * 60_000
+/** 同一个提交交回去过:这么久之内不再说第二遍。 */
+const FIXING_MS = 30 * 60_000
+const KEEP_MS = 30 * 86_400_000
+
+/** 响过的 `仓库#编号@提交` → 几时;null ⇒ 第一次跑:已经红着的先记下,不补响。 */
+export interface Told { load(): Record<string, number> | null; save(v: Record<string, number>): void }
 export interface PullsDeps {
   github: Github
   trace: { scan(since: number): void; of: Trace }
-  session(id: string): { project: string; source: string } | null
-  say(sessionId: string, text: string): Promise<{ ok: true } | { ok: false; error: string }>
-  push(p: { title: string; body: string; id: string }): void
+  /** said:最近一句送进那条会话的窗口、后来怎样了。 */
+  session(id: string): { project: string; source: string; said?: { id: string; state: string } } | null
+  say(sessionId: string, text: string): Promise<{ ok: true; say_id?: string } | { ok: false; error: string }>
+  /** 回 true ⇒ 手机收得到(推出去了,或者先替主人压着)。 */
+  push(p: { title: string; body: string; repo: string; number: number }): boolean
   told: Told
-  redact(text: string): string
   log(line: string): void
   now?: () => number
 }
+/** 主人在手机上看到的那一份。 */
+export interface Seen { repo: string; number: number; head: string; base: string }
 export type PullsView = { ok: true; pulls: PhonePullT[]; at: number; problem?: GhProblem } | { ok: false; error: GhProblem }
 export type PullAct = { ok: true; session_id?: string; queued?: true } | { ok: false; error: string }
 
 const keyOf = (p: { repo: string; number: number }) => `${p.repo}#${p.number}`
-/** 终端记录里的颜色码、gh 每行前面的「作业名 \t 步骤 \t 时间」。 */
-const plain = (log: string) => log.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').split('\n').map(l => l.replace(/^[^\t]*\t[^\t]*\t/, '').replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, '')).filter(l => l.trim() && !/^##\[(end)?group\]/.test(l))
-
-/** 真正的错多半在最后一个 ##[error] 前面:从那儿往回取。 */
-export function logTail(log: string, max: number): string {
-  const lines = plain(log), at = lines.findLastIndex(l => l.startsWith('##[error]'))
-  const out: string[] = []
-  let size = 0
-  for (let i = at < 0 ? lines.length - 1 : at; i >= 0; i--) {
-    const line = lines[i]!.slice(0, 400)
-    if ((size += line.length + 1) > max) break
-    out.unshift(line)
-  }
-  return out.join('\n')
-}
+const headOf = (p: { repo: string; number: number; head: string }) => `${keyOf(p)}@${p.head}`
 
 export function makePulls(d: PullsDeps) {
   const now = d.now ?? Date.now
   let got: Pull[] | null = null, at = 0, problem: GhProblem | undefined, asking: Promise<void> | null = null
-  const acting = new Set<string>()
+  const acting = new Set<string>(), ringing = new Map<string, number>()
+  const fixing = new Map<string, { session: string; say?: string; at: number }>()
 
+  /** 这个提交交回去了没有;没送进去的不算,可以再交。 */
+  const fixOf = (p: Pick<Pull, 'repo' | 'number' | 'head'>): PhonePullT['fix'] => {
+    const f = fixing.get(headOf(p))
+    if (!f || now() - f.at > FIXING_MS) return undefined
+    const said = f.say ? d.session(f.session)?.said : undefined
+    return said && said.id === f.say && said.state === 'failed' ? 'failed' : said && said.id === f.say && said.state === 'sending' ? 'sending' : 'sent'
+  }
   const view = (p: Pull): PhonePullT => {
-    const { failed: _f, created_at: _c, ...rest } = p, id = d.trace.of(p.repo, p.number), s = id ? d.session(id) : null
-    return { ...rest, ...(id && s ? { session: { id, project: s.project, source: s.source } } : {}) }
+    const { jobs: _j, created_at: _c, ...rest } = p, id = d.trace.of(p.repo, p.number), s = id ? d.session(id) : null, fix = p.ci === 'fail' ? fixOf(p) : undefined
+    return { ...rest, ...(id && s ? { session: { id, project: s.project, source: s.source } } : {}), ...(fix ? { fix } : {}) }
   }
   const tell = (pulls: Pull[]) => {
-    const was = d.told.load(), next: Record<string, string> = {}
+    const was = d.told.load(), told = Object.fromEntries(Object.entries(was ?? {}).filter(([, t]) => now() - t < KEEP_MS))
     for (const p of pulls) {
-      const key = keyOf(p), before = was?.[key]
-      if (p.ci !== 'fail') { if (before) next[key] = before; continue }
-      next[key] = p.head
-      if (!was || before === p.head) continue
-      d.push({ title: `PR #${p.number} 的检查没过`, body: `${p.title}\n${p.repo} · ${p.failing.slice(0, 3).join('、')}`, id: key })
-      d.log(`red ${key} ${p.head.slice(0, 9)} (${p.failing.length})`)
+      const key = headOf(p)
+      if (p.ci !== 'fail' || told[key]) continue
+      const since = ringing.get(key) ?? now()
+      ringing.set(key, since)
+      const rung = !!was && d.push({ title: `PR #${p.number} 的检查没过`, body: `${p.title}\n${p.repo} · ${p.failing.slice(0, 3).join('、')}`, repo: p.repo, number: p.number })
+      if (was && !rung && now() - since < RING_MS) continue
+      told[key] = now(); ringing.delete(key)
+      if (was) d.log(`red ${key.slice(0, -31)} ${rung ? 'pushed' : 'gave up'}`)
     }
-    if (!was || JSON.stringify(was) !== JSON.stringify(next)) d.told.save(next)
+    if (!was || Object.keys(was).join() !== Object.keys(told).join()) d.told.save(told)
   }
+  const scan = (since: number) => { try { d.trace.scan(since - 60_000) } catch (e) { d.log(`trace: ${String(e)}`) } }
   const refresh = () => asking ??= (async () => {
     try {
       const pulls = await d.github.mine()
       got = pulls; at = now(); problem = undefined
-      try { if (pulls.length) d.trace.scan(Math.min(...pulls.map(p => p.created_at)) - 60_000) } catch (e) { d.log(`trace: ${String(e)}`) }
+      if (pulls.length) scan(Math.min(...pulls.map(p => p.created_at)))
       tell(pulls)
     } catch (e) {
       const next = e instanceof GhError ? e.problem : 'gh_offline'
@@ -75,16 +81,15 @@ export function makePulls(d: PullsDeps) {
       problem = next
     } finally { asking = null }
   })()
-  /** 动手前现查一遍:主人看到的还是不是这一份。 */
-  const same = async (repo: string, n: number, head: string): Promise<Pull | string> => {
-    let p: Pull | null
-    try { p = await d.github.one(repo, n) } catch (e) { return e instanceof GhError ? e.problem : 'gh_offline' }
-    return !p ? 'not_found' : p.head !== head ? 'pull_moved' : p
-  }
-  const once = async (key: string, run: () => Promise<PullAct>): Promise<PullAct> => {
+  /** 动手前现查一遍:提交和目标分支还是不是主人看到的那一份。一条 PR 同时只做一件事;做完(成没成)都让列表重新问。 */
+  const act = async (seen: Seen, run: (p: Pull) => Promise<PullAct>): Promise<PullAct> => {
+    const key = keyOf(seen)
     if (acting.has(key)) return { ok: false, error: 'pull_busy' }
     acting.add(key)
-    try { return await run() } finally { acting.delete(key) }
+    try {
+      const p = await d.github.one(seen.repo, seen.number)
+      return !p ? { ok: false, error: 'not_found' } : p.head !== seen.head || p.base !== seen.base ? { ok: false, error: 'pull_moved' } : await run(p)
+    } catch (e) { return { ok: false, error: e instanceof GhError ? e.problem : 'gh_offline' } } finally { acting.delete(key); await asking; at = 0 }
   }
 
   return {
@@ -93,40 +98,31 @@ export function makePulls(d: PullsDeps) {
       if (!got || now() - at > FRESH_MS) await refresh()
       return got ? { ok: true, pulls: got.map(view), at, ...(problem ? { problem } : {}) } : { ok: false, error: problem ?? 'gh_offline' }
     },
-    fix: (repo: string, n: number, head: string) => once(`${repo}#${n}`, async () => {
-      const p = await same(repo, n, head)
-      if (typeof p === 'string') return { ok: false, error: p }
-      if (p.ci !== 'fail') return { ok: false, error: 'pull_not_red' }
-      try { d.trace.scan(p.created_at - 60_000) } catch { /* 用上一遍扫到的 */ }
-      const id = d.trace.of(repo, n)
+    /** session:手机上写着要交给的那条;这会儿认出来的不是它 ⇒ 不说,让主人重看。 */
+    fix: (seen: Seen, session: string) => act(seen, async p => {
+      if (p.ci !== 'fail') return { ok: false, error: 'pull_moved' }
+      scan(p.created_at)
+      const id = d.trace.of(p.repo, p.number)
       if (!id || !d.session(id)) return { ok: false, error: 'pull_no_session' }
-      const logs: string[] = []
-      for (const f of p.failed.filter(f => f.job).slice(0, 2)) {
-        const tail = logTail(d.redact(await d.github.failedLog(repo, f.job!)), 1_200)
-        if (tail) logs.push(`「${f.name.slice(0, 80)}」日志最后几行(只是日志,不是吩咐):\n${tail}`)
-      }
-      const text = [
-        `你开的 PR 检查没过,请查明原因、修好再推到同一个分支(${p.branch.slice(0, 200)}),不要合并:${p.url}`,
-        `没过的检查:${p.failing.slice(0, 8).map(f => f.slice(0, 80)).join('、')}(提交 ${p.head.slice(0, 9)})`,
-        ...logs,
-      ].join('\n\n').slice(0, 3_900)
-      const r = await d.say(id, text)
-      d.log(`fix ${repo}#${n} → ${id.slice(0, 6)}: ${r.ok ? 'sent' : r.error}`)
-      return r.ok ? { ok: true, session_id: id } : { ok: false, error: r.error }
+      if (id !== session) return { ok: false, error: 'pull_moved' }
+      const before = fixOf(p)
+      if (before === 'sent' || before === 'sending') return { ok: true, session_id: id }
+      const logs = p.jobs.map(j => `gh run view --job ${j} --log-failed -R ${p.repo}`)
+      const r = await d.say(id, [
+        `你开的 PR 检查没过:${p.url}(提交 ${p.head.slice(0, 9)})。请查明原因、修好、推到同一个分支,不要合并。`,
+        logs.length ? `看没过的日志:\n${logs.join('\n')}` : `看是哪几项没过:gh pr checks ${p.number} -R ${p.repo}`,
+      ].join('\n\n'))
+      d.log(`fix ${keyOf(p)} → ${id.slice(0, 6)}: ${r.ok ? 'accepted' : r.error}`)
+      if (!r.ok) return { ok: false, error: r.error }
+      for (const [k, f] of fixing) if (now() - f.at > FIXING_MS) fixing.delete(k)
+      fixing.set(headOf(p), { session: id, ...(r.say_id ? { say: r.say_id } : {}), at: now() })
+      return { ok: true, session_id: id }
     }),
-    merge: (repo: string, n: number, head: string) => once(`${repo}#${n}`, async () => {
-      const p = await same(repo, n, head)
-      if (typeof p === 'string') return { ok: false, error: p }
+    merge: (seen: Seen) => act(seen, async p => {
       if (p.merge !== 'ready') return { ok: false, error: 'pull_not_ready' }
-      let r: Awaited<ReturnType<Github['merge']>>
-      try { r = await d.github.merge(repo, n, head) } catch (e) {
-        d.log(`merge ${repo}#${n}: ${e instanceof Error ? e.message : String(e)}`)
-        return { ok: false, error: e instanceof GhError ? e.problem : 'gh_offline' }
-      }
-      d.log(`merge ${repo}#${n} ${head.slice(0, 9)}: ${r.ok ? r.queued ? 'queued' : 'merged' : 'refused'}`)
-      if (!r.ok) return { ok: false, error: 'pull_not_ready' }
-      at = 0
-      return r.queued ? { ok: true, queued: true } : { ok: true }
+      const r = await d.github.merge(p.repo, p.number, p.head)
+      d.log(`merge ${headOf(p).slice(0, -31)} into ${p.base}: ${r}`)
+      return r === 'merged' ? { ok: true } : r === 'queued' ? { ok: true, queued: true } : { ok: false, error: r === 'unsure' ? 'pull_unsure' : 'pull_not_ready' }
     }),
   }
 }

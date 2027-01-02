@@ -16,7 +16,7 @@ import { TopBar } from '../ui/TopBar'
 import { Txt } from '../ui/Txt'
 import { useTheme } from '../ui/useTheme'
 import { canSubmit, formatSynced } from '../view/connection'
-import { pullKey, pullNote, pullRows } from '../view/pulls'
+import { pullKey, pullNote, pullRows, pullSeen } from '../view/pulls'
 
 // 「开着的 PR」(2027-01-02):看检查、把没过的交回开它的会话、合并。合并点两下(3 秒内);不在这里看代码。
 export default function Pulls() {
@@ -24,7 +24,7 @@ export default function Pulls() {
   const { backend } = useBackendCtx(), online = canSubmit(useConnection()), submit = useSubmit()
   const q = useQuery('pulls', () => backend.pulls(), { refreshOnMount: true })
   const [open, setOpen] = useState<string | null>(null), [armed, setArmed] = useState<string | null>(null), [busy, setBusy] = useState<string | null>(null)
-  const [note, setNote] = useState<{ key: string; text: string; session?: string } | null>(null)
+  const [note, setNote] = useState<{ key: string; text: string } | null>(null)
   const inFlight = useRef(false)
   useEffect(() => { if (!armed) return; const tm = setTimeout(() => setArmed(null), 3000); return () => clearTimeout(tm) }, [armed])
   const rows = q.data ? pullRows(q.data.pulls, lang) : [], byKey = new Map((q.data?.pulls ?? []).map(p => [pullKey(p), p]))
@@ -33,26 +33,23 @@ export default function Pulls() {
   const refresh = q.refresh
   useEffect(() => { if (!online) return; const tm = setInterval(() => void refresh().catch(() => {}), 30_000); return () => clearInterval(tm) }, [online, refresh])
 
-  const act = async (p: PhonePullT, run: () => Promise<{ text: string; session?: string }>) => {
+  const act = async (p: PhonePullT, run: () => Promise<string | null>) => {
     if (inFlight.current || !online) return
     const key = pullKey(p)
     inFlight.current = true; setArmed(null); setBusy(key); setNote(null)
     try {
-      const r = await submit(`pulls:${key}`, async () => { const done = await run(); setNote({ key, ...done }) })
+      const r = await submit(`pulls:${key}`, async () => { const text = await run(); if (text) setNote({ key, text }) })
       if (r !== 'ok' && r !== 'busy') setNote({ key, text: t(lang, pullNote(r.error), { base: p.base }) })
       await q.refresh().catch(() => {})
     } finally { inFlight.current = false; setBusy(null) }
   }
-  const fix = (p: PhonePullT) => void act(p, async () => ({ text: t(lang, 'pulls.fixed'), session: await backend.pullFix(p) }))
+  const fix = (p: PhonePullT) => void act(p, async () => { await backend.pullFix(p, p.session!.id); return null })
   const merge = (p: PhonePullT) => {
-    if (armed !== pullKey(p)) { setArmed(pullKey(p)); setNote(null); return }
-    void act(p, async () => ({ text: t(lang, (await backend.pullMerge(p)).queued ? 'pulls.queued' : 'pulls.merged', { base: p.base }) }))
+    if (armed !== pullSeen(p)) { setArmed(pullSeen(p)); setNote(null); return }
+    void act(p, async () => t(lang, (await backend.pullMerge(p)).queued ? 'pulls.queued' : 'pulls.merged', { base: p.base }))
   }
   const problem = q.data?.problem === 'gh_auth' ? t(lang, 'pulls.ghAuth') : q.data?.problem === 'gh_missing' ? t(lang, 'pulls.ghMissing') : q.data?.problem || q.error ? t(lang, 'pulls.ghOffline', { time: formatSynced(q.data?.at ?? 0, Date.now(), lang) }) : null
-  const said = (key: string) => note?.key === key ? <View style={{ gap: space.xs }}>
-    <Txt testID="pulls-note" role="meta" tone="inkSoft" accessibilityLiveRegion="polite">{note.text}</Txt>
-    {note.session ? <Button kind="secondary" testID="pulls-open-session" label={t(lang, 'pulls.openSession')} onPress={() => router.push(`/terminal/${encodeURIComponent(note.session!)}`)} /> : null}
-  </View> : null
+  const said = (key: string) => note?.key === key ? <Txt testID="pulls-note" role="meta" tone="inkSoft" accessibilityLiveRegion="polite">{note.text}</Txt> : null
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: c.paper }}>
@@ -81,8 +78,10 @@ export default function Pulls() {
               {shown ? <View style={{ gap: space.m, paddingTop: space.s, paddingBottom: space.m }}>
                 {r.failing ? <Txt role="meta" tone="inkSoft">{r.failing}</Txt> : null}
                 {r.noSession ? <Txt role="meta" tone="inkSoft">{t(lang, 'pulls.noSession')}</Txt> : null}
+                {r.sent ? <Txt testID={`pulls-sent-${id}`} role="meta" tone="inkSoft" accessibilityLiveRegion="polite">{r.sent}</Txt> : null}
                 {r.fix ? <Button kind="primary" testID={`pulls-fix-${id}`} label={r.fix} disabled={off} busy={busy === r.key} onPress={() => fix(p)} /> : null}
-                {r.merge ? <Button kind="primary" testID={`pulls-merge-${id}`} label={t(lang, armed === r.key ? 'pulls.mergeConfirm' : 'pulls.merge', { base: p.base })} disabled={off} busy={busy === r.key} onPress={() => merge(p)} /> : null}
+                {r.merge ? <Button kind="primary" testID={`pulls-merge-${id}`} label={t(lang, armed === pullSeen(p) ? 'pulls.mergeConfirm' : 'pulls.merge', { base: p.base })} disabled={off} busy={busy === r.key} onPress={() => merge(p)} /> : null}
+                {p.session ? <Button kind="secondary" testID={`pulls-session-${id}`} label={t(lang, 'pulls.openSession')} onPress={() => router.push(`/terminal/${encodeURIComponent(p.session!.id)}`)} /> : null}
                 <Button kind="secondary" testID={`pulls-github-${id}`} label={t(lang, 'pulls.github')} onPress={() => void Linking.openURL(p.url).catch(() => {})} />
               </View> : null}
               {said(r.key)}

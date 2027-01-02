@@ -671,6 +671,8 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
 
   const HAND_FORBIDDEN_ROUTES: ReadonlySet<string> = new Set([
     'POST /v1/hands/own',
+    // PR 用的是家里的 GitHub 登录,合并要主人在手机上点两下:别的电脑不转
+    'GET /v1/pulls', 'POST /v1/pulls/fix', 'POST /v1/pulls/merge',
     'GET /set',
     'GET /m',
     'POST /set/api/pair',
