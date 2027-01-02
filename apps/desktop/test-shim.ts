@@ -1626,9 +1626,9 @@ if (process.env.CI !== 'true' && process.env.CI !== '1' && process.env.WECHAT_CC
     routesWatch = watch(routesFile, () => {
       if (routesTimer) clearTimeout(routesTimer)
       routesTimer = setTimeout(() => {
-        void import('../../scripts/gen-routes').then(({ writeWorkbenchRoutes }) => {
-          if (writeWorkbenchRoutes()) console.error('[dev] workbench-routes.json updated')
-        }).catch((err) => console.error(`[dev] gen:routes failed: ${err instanceof Error ? err.message : String(err)}`))
+        // 另起一个进程:import 有缓存,同一个进程里第二次改 routes.ts 还会生成旧名单。
+        const gen = Bun.spawn([process.execPath, join(ROOT, 'scripts/gen-routes.ts')], { cwd: ROOT, stdout: 'ignore', stderr: 'inherit' })
+        void gen.exited.then((code) => console.error(code === 0 ? '[dev] workbench-routes.json regenerated' : `[dev] gen:routes failed (${code})`))
       }, 80)
     })
   }

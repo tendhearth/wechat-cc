@@ -15,6 +15,7 @@ use std::borrow::Cow;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::utils::assets::{AssetKey, AssetsIter, CspHash};
@@ -189,6 +190,9 @@ fn refresh() -> bool {
     changed
 }
 
+/// 资源来源这次启动换上了没有。watch 只看它,不再自己看一次开关:两次之间开关变了会一个装了一个没装。
+static INSTALLED: AtomicBool = AtomicBool::new(false);
+
 /// 启动时开关开着才换资源来源;没开的机器(所有公开发行版)这一层不存在,LIVE 也永远是 None。
 pub fn install<R: Runtime>(context: &mut tauri::Context<R>) {
     if active().is_none() {
@@ -197,45 +201,57 @@ pub fn install<R: Runtime>(context: &mut tauri::Context<R>) {
     refresh();
     let embedded = context.set_assets(Box::new(DevAssets { inner: None, source: Box::new(|| None) }));
     context.set_assets(Box::new(DevAssets { inner: Some(embedded), source: Box::new(live) }));
+    INSTALLED.store(true, Ordering::SeqCst);
 }
 
-/// 听 dev server 的重载信号(`/__dev_reload`,SSE),每来一个叫一次 `reload`。连接断了、或 30 秒没动静就返回,
-/// 让外面重新看一眼开关和服务还在不在。
-fn follow_reloads(port: u16, mut reload: impl FnMut()) -> std::io::Result<()> {
+/// 听 dev server 的重载信号(`/__dev_reload`,SSE),每来一个叫一次 `reload`,它回 false 就不听了。连接断了、
+/// 或 30 秒没动静也返回,让外面重新看一眼开关和服务还在不在。
+fn follow_reloads(port: u16, mut reload: impl FnMut() -> bool) -> std::io::Result<()> {
     let mut stream = connect(port, Duration::from_secs(30))?;
     request(&mut stream, port, "/__dev_reload")?;
     for line in BufReader::new(stream).lines() {
-        if line?.trim_end() == "event: reload" {
-            reload();
+        if line?.trim_end() == "event: reload" && !reload() {
+            break;
         }
     }
     Ok(())
 }
 
-/// 开关在启动时就开着才起这条后台线程:源码一改重载主窗口;dev server 起来或停掉就换来源、所有窗口一起重载。
+/// 资源来源换上了才起这条后台线程:源码一改重载主窗口;dev server 起来或停掉就换来源、所有窗口一起重载。
 pub fn watch<R: Runtime>(app: tauri::AppHandle<R>) {
     use tauri::Manager;
-    if active().is_none() {
+    if !INSTALLED.load(Ordering::SeqCst) {
         return;
     }
+    // 来源换了 ⇒ 所有窗口一起重载,返回 true。
+    let switched = move |app: &tauri::AppHandle<R>| {
+        let changed = refresh();
+        if changed {
+            for window in app.webview_windows().values() {
+                let _ = window.reload();
+            }
+        }
+        changed
+    };
     std::thread::spawn(move || loop {
         let port = active().and_then(|cfg| cfg.url?.port());
         // 只跟认过的那个 dev server;没认出来就一秒看一次。
         if let (Some(port), Some(_)) = (port, live()) {
             let _ = follow_reloads(port, || {
+                // 每次都重新认一遍:一直在改文件时连接不会闲下来,关掉开关也得马上生效。
+                if switched(&app) {
+                    return false;
+                }
                 if let Some(main) = app.get_webview_window("main") {
                     let _ = main.reload();
                 }
+                true
             });
             std::thread::sleep(Duration::from_millis(100));
         } else {
             std::thread::sleep(Duration::from_millis(1000));
         }
-        if refresh() {
-            for window in app.webview_windows().values() {
-                let _ = window.reload();
-            }
-        }
+        switched(&app);
     });
 }
 
@@ -400,10 +416,14 @@ mod tests {
 
     #[test]
     fn follows_reload_events_until_the_server_goes_away() {
-        let (port, server) = answer_once("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n: connected\n\nevent: reload\ndata: 1\n\nevent: reload\ndata: 2\n\n".into());
-        let mut reloads = 0;
-        follow_reloads(port, || reloads += 1).unwrap();
-        assert_eq!(reloads, 2);
-        assert!(server.join().unwrap().starts_with("GET /__dev_reload HTTP/1.1\r\n"));
+        let events = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n: connected\n\nevent: reload\ndata: 1\n\nevent: reload\ndata: 2\n\n";
+        // 叫停(开关关了)⇒ 第一个之后就不再听
+        for (keep, want) in [(true, 2), (false, 1)] {
+            let (port, server) = answer_once(events.into());
+            let mut reloads = 0;
+            follow_reloads(port, || { reloads += 1; keep }).unwrap();
+            assert_eq!(reloads, want);
+            assert!(server.join().unwrap().starts_with("GET /__dev_reload HTTP/1.1\r\n"));
+        }
     }
 }
