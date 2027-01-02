@@ -2,7 +2,7 @@
 # iPhone 包上 TestFlight:homebot 编译(不签名,那台没有钥匙),这台签名、上传。先把 apps/app/app.json 的 buildNumber 加 1 并提交。
 #   scripts/testflight.sh build    把 HEAD 送到 homebot,后台开编(5 分钟上下)
 #   scripts/testflight.sh status   编到哪了
-#   scripts/testflight.sh upload   取回、签名、核对、上传,再把 homebot 上那份删掉
+#   scripts/testflight.sh upload   取回、签名、核对、上传,再把 homebot 上那份删掉(--fetch 只取回,--check 做到核对为止)
 # 上传只到内部测试组;加进外部测试组要主人先点头。
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd); HOST=homebot-mac-mini; TEAM=9Y6JAPDP7A
@@ -47,7 +47,11 @@ status() { ssh "$HOST" "cat $R/status; case \$(tail -1 $R/status) in *FAILED*) g
 # 自动签名只重签,不会凭空补权限:没带权限的归档导出来推送、登录、分享全没有。先按各自的 entitlements 临时签一遍,导出时换成正式的。
 upload() {
   case $(ssh "$HOST" "tail -1 $R/status") in *DONE*) ;; *) fail "还没编完:scripts/testflight.sh status";; esac
-  W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; cd "$W"; ssh "$HOST" "cat $R/out.tgz" | tar xz
+  # 70 MB,慢的时候只有几十 KB/s:断了接着取,取过的不重来
+  local tgz="${TMPDIR:-/tmp}/testflight-$N.tgz" try=0
+  until rsync -a --partial --timeout=300 "$HOST:$R/out.tgz" "$tgz"; do try=$((try + 1)); [ $try -lt 6 ] || fail "取不回编好的包,再跑一次会接着取"; sleep 5; done
+  [ "${1:-}" = --fetch ] && { echo "取回来了:$tgz"; return; }
+  W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; cd "$W"; tar xzf "$tgz"
   local app=Tendhearth.xcarchive/Products/Applications/Tendhearth.app e f
   for e in *.entitlements; do sed -i '' "s/\$(AppIdentifierPrefix)/$TEAM./g" "$e"; done
   find "$app/Frameworks" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0 | while IFS= read -r -d '' f; do codesign -f -s - --timestamp=none "$f"; done
@@ -71,7 +75,7 @@ upload() {
   expect "$(plutil -extract keychain-access-groups.1 raw ent.plist)" "$TEAM.com.tendhearth.app.shared" 钥匙串
   [ "${1:-}" = --check ] && { echo "核对通过,没上传(--check)"; return; }
   xcrun altool --upload-app --type ios -f export/Tendhearth.ipa --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" --p8-file-path "$key" > upload.log 2>&1 || { grep -i error upload.log | head; fail "上传失败"; }
-  ssh "$HOST" "rm -rf $R"; echo "传上去了:build ${N}。苹果处理完会出现在内部测试组"
+  rm -f "$tgz"; ssh "$HOST" "rm -rf $R"; echo "传上去了:build ${N}。苹果处理完会出现在内部测试组"
 }
 
 case "${1:-}" in build) build ;; status) status ;; upload) upload "${2:-}" ;; *) sed -n 2,6p "$0"; exit 2 ;; esac
