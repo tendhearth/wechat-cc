@@ -1,7 +1,7 @@
 #!/bin/bash
 # 主人自己电脑上的桌面 app:测试机编译,这台签名,这台安装。不经 GitHub(那条留给公开发版)。
-#   scripts/own-app.sh build           在 dev 的提交上跑;打好、签好,打印 app 在哪。什么都不装。
-#   scripts/own-app.sh install <app>         备份 → 换包 → 重启后台 → 查健康;起不来自动换回。不用每次问主人(2026-12-28 同意),装完告诉主人。
+#   scripts/own-app.sh build [--allow-branch]  在 dev 的提交上跑(加 --allow-branch 允许未合 dev 的分支打本机预览包);打好、签好,打印 app 在哪。什么都不装。
+#   scripts/own-app.sh install [--allow-branch] <app>  备份 → 换包 → 重启后台 → 查健康;起不来自动换回。不用每次问主人(2026-12-28 同意),装完告诉主人。预览包默认拒绝装入 /Applications。
 # 为什么:2026-12-27 一次 GitHub 桌面构建从触发到拿到包 15 小时,真正在编的只有 9 分钟,其余在等批准、等空闲的 Mac。
 # 说明:docs/maintainer/deploy.md「主人自己电脑上的桌面 app」。
 set -euo pipefail
@@ -38,9 +38,20 @@ R
 }
 
 build() {
+  local allow_branch=0 off_dev=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --allow-branch) allow_branch=1; shift ;;
+      *) die "未知参数:$1(用法:own-app.sh build [--allow-branch])" ;;
+    esac
+  done
   local host="${OWN_APP_HOST:-homebot-mac-mini}"; cd "${REPO}"
   git fetch -q origin dev
-  git merge-base --is-ancestor HEAD origin/dev || die "这个提交还没进 dev"
+  if ! git merge-base --is-ancestor HEAD origin/dev; then
+    [ "${allow_branch}" = "1" ] || die "这个提交还没进 dev(本机打预览包看原生窗口可加 --allow-branch)"
+    off_dev=1
+    echo "ℹ️ 分支预览包(尚未进 origin/dev):打好后可直接 open 预览窗口,默认禁止 install 进 /Applications" >&2
+  fi
   local sha short cert out; sha="$(git rev-parse HEAD)"; short="$(git rev-parse --short HEAD)"
   # 证书用 SHA-1 点名:续期那阵子新旧两张同名,按名字签会报 ambiguous
   cert="$(security find-identity -v -p codesigning | awk -v t="(${TEAM})" '/Developer ID Application/ && index($0, t) { print $2; exit }')"
@@ -62,6 +73,11 @@ build() {
   scp -q "${alive[@]}" "${host}:${w}/out/${sha}.zip" "${out}/unsigned.zip"
   mkdir "${out}/app"; ditto -x -k "${out}/unsigned.zip" "${out}/app"; rm "${out}/unsigned.zip"
   local app="${out}/app/${APP_NAME}" file ent="${REPO}/apps/desktop/src-tauri/entitlements.plist"
+  # 必须在 codesign 之前写入预览标记,否则破坏 bundle 封条会导致 --verify --deep --strict 失败
+  if [ "${off_dev}" = "1" ]; then
+    mkdir -p "${app}/Contents/Resources"
+    printf '%s\n' "${sha}" > "${app}/Contents/Resources/.own-app-off-dev"
+  fi
   # 和 tauri 打包时同一个签法:先里面的每一个,再整个包;动态库不带 entitlements
   for file in "${app}/Contents/MacOS/"*; do
     case "${file}" in
@@ -106,7 +122,19 @@ d=json.load(sys.stdin); print("✓ 接线核对过" + (",Claude Code 的批准�
 head_of() { "$1/Contents/MacOS/tendhearth-cc-cli" --version | sed -n 's/.*(\([0-9a-f]*\)).*/\1/p' | cut -c1-7; }
 
 install() {
-  local new="${1:?用法:own-app.sh install <app>}" plist="${HOME}/Library/LaunchAgents/com.wechat-cc.daemon.plist"
+  local allow_branch=0 new=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --allow-branch) allow_branch=1; shift ;;
+      -*) die "未知参数:$1(用法:own-app.sh install [--allow-branch] <app>)" ;;
+      *) [ -z "${new}" ] || die "多余参数:$1"; new="$1"; shift ;;
+    esac
+  done
+  [ -n "${new}" ] || die "用法:own-app.sh install [--allow-branch] <app>"
+  local plist="${HOME}/Library/LaunchAgents/com.wechat-cc.daemon.plist"
+  if [ -e "${new}/Contents/Resources/.own-app-off-dev" ] && [ "${allow_branch}" != "1" ]; then
+    die "这是分支预览包(还没进 dev),默认不装进 /Applications;直接 open 预览,或合进 dev 后重打(真要装加 --allow-branch)"
+  fi
   codesign --verify --deep --strict "${new}" || die "新包的签名验不过,什么都没动"
   [ "$(requirement "${new}")" = "$(requirement "${INSTALLED}")" ] || die "签名身份不一样,什么都没动"
   local newhead oldhead label backups stamp backup staged start

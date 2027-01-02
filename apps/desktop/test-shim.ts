@@ -34,6 +34,7 @@ import { createHtmlPreviewHost, htmlPreviewParentCsp } from './html-preview'
 import { join, resolve, relative, isAbsolute } from 'node:path'
 import { guardCliInvoke } from './dev-guard'
 import { makeLiveReload, injectReloadScript } from './dev-reload'
+import { watchSharedDesktopUi, type SharedDesktopUiWatcher } from './dev-shared-ui'
 import { makeAtelierStore } from '../../src/features/atelier'
 import { executorNames } from '../../src/domain/provider-display-names'
 import { PROVIDER_IDS } from '../../src/lib/provider-ids'
@@ -1582,8 +1583,21 @@ Bun.serve({
 })
 
 liveReload.watch()
+let sharedUiWatch: SharedDesktopUiWatcher | null = null
+if (process.env.CI !== 'true' && process.env.CI !== '1' && process.env.WECHAT_CC_NO_SHARED_UI_WATCH !== '1') {
+  void import('../app/scripts/build-desktop-ui').then(({ buildDesktopUi }) => {
+    sharedUiWatch = watchSharedDesktopUi({
+      roots: [join(ROOT, 'apps/app/src'), join(ROOT, 'packages/design-tokens/src')],
+      outPath: join(SRC, 'generated/shared-ui.js'),
+      build: buildDesktopUi,
+      log: (l) => console.error(`[dev] ${l}`),
+    })
+  }).catch((err) => {
+    console.error(`[dev] shared-ui watch disabled: ${err instanceof Error ? err.message : String(err)}`)
+  })
+}
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-  process.on(sig, () => { liveReload.close(); process.exit(0) })
+  process.on(sig, () => { sharedUiWatch?.close(); liveReload.close(); process.exit(0) })
 }
 
 console.log(`shim: http://localhost:${PORT}  root=${ROOT}  mode=${dryRun ? 'mock' : 'live'}  mutations=${allowMutations ? 'ALLOWED' : 'blocked'}`)

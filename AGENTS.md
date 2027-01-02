@@ -20,28 +20,35 @@ Tendhearth CC 是住在用户自己电脑上的个人 AI,日常称呼为 CC。da
 2. 进 `master` 只走 PR,而且只用 squash merge。
 3. 只修改分配给自己的工作区和分支。其他工作区只读,不得替别人切分支、清理、暂存或覆盖未提交修改;不得让两个执行者同时写同一工作区。
 
-## 标准回路
+## 标准回路（大改版快速迭代与交付分流，2027-01-01 定）
 
-开发者在自己的分支完成修改、验证和提交,交给整合者。主线不许删,新功能要接进某条主线(`src/daemon/__e2e__/journeys.e2e.test.ts`);别的测试随便删改,也不要求补;同一改动只完整查一遍(队列那一遍),之前不另跑测试机的网页道 —— 只有页面样子变了、要看截图时才跑。一件事一个 PR,不拆成几个各查一遍。见 `docs/maintainer/verify.md`。整合者用 `ci land` 把 PR 排进 `dev` 的合并队列(队列绿了才进),确认部署 tree 被 CI 覆盖后部署。分工、冲突处理和运行环境隔离见[维护者手册](docs/maintainer/README.md#多-agent-协作)。
+开发分为**本地内循环**与**合入交付**两条节奏,不要为了看一眼界面或调一个小点就走一遍 PR + 合并队列 + 部署:
+
+- **本地秒级看效果**:改桌面或手机共用画面时跑 `bun run dev:desktop`(或 `dev:desktop:mock`),监听 `apps/desktop/src` 与 `apps/app/src` 保存自动重打 `shared-ui.js` 并热刷新浏览器;需要看真实 macOS 原生窗口时跑 `scripts/own-app.sh build --allow-branch` 直接打开预览包,**不用先合进 `dev`**。远端查桌面整套 Playwright 用 `gh workflow run ci.yml --ref <分支> -f scope=desktop`(约 3 分钟),只查合并门用 `-f scope=gate`(约 4 分钟),**不要默认触发 25 分钟全量 CI**。
+- **攒批合入 / 战役分支**:同一方向的连续改版在同一分支连推,或多执行者先快进汇合到一条战役分支(如 `overhaul/<主题>`),分支日常 `git push` 零拦截(`pre-push` 只拦直推 `dev` / `master`)。内循环自测用 `bun run verify --quick`(只跑牵连单测,几秒);等整块做完看顺眼了,合 `dev` 前只跑 **1 次** `bun run verify`、开 **1 个** PR 走 `wechat-cc ci land`。主线不许删,新功能要接进某条主线(`src/daemon/__e2e__/journeys.e2e.test.ts`);别的测试随便删改,也不要求补;同一改动只在队列里完整查一遍,只有页面样子变了、要看截图时才跑测试机网页道。见 `docs/maintainer/verify.md`。
+- **部署分流与主脑班车制**:纯前端 / 桌面 / 手机 App 画面改动(没改后台 daemon 和宿主路由白名单)合进 `dev` 即收工(自用桌面要换包时走 `own-app.sh`),**不跑 `self ship-to homes-mac-mini`,也不跑 `selftest`**。后台非紧急改动在大改版期按天或攒批走「班车制」更新 `homes-mac-mini`,不逐 PR 传包重启主脑。跨模型独立评审(Codex)仅限动了**开机/关机顺序、数据库迁移、权限判定**三条红线的 PR。分工、冲突处理和运行环境隔离见[维护者手册](docs/maintainer/README.md#多-agent-协作)。
 
 ```bash
-# 开发分支本地验证:只跑改动牵连到的(typecheck + depcheck + 牵连的测试);守卫和端到端在合并队列里跑,不用本机先跑
-# 全绿才记下这份内容;git push 时 pre-push 钩子查(装一次:git config core.hooksPath scripts/git-hooks)
-bun run verify
+# 0. 内循环(本地热预览 + 秒级单测,分支 git push 零拦截)
+bun run dev:desktop                                            # 桌面 + apps/app 共用画面自动重打热刷新(mock 模式用 dev:desktop:mock)
+scripts/own-app.sh build --allow-branch                        # 还没进 dev 也能编原生预览包直接 open 看窗口(install 默认拒绝装进 /Applications)
+bun run verify --quick                                         # 跳过 tsc / depcheck,只跑改动牵连单测(几秒,不记 verify 印章)
+
+# 1. 攒成一整块准备合 dev 时:只跑一次完整 verify + 开一个 PR 排进合并队列
+bun run verify                                                 # typecheck + depcheck + 牵连单测;全绿记进 git-common-dir(跨 worktree 共享)
 # 合并队列绿 = 合入门 = 部署门(只用 Linux:守卫 + 高风险单测 + 端到端);不用先跟 dev 同步(ci land 会排进队列)
 # 三平台全部单测每晚跑一次,红了开 issue;发版 PR 也全跑
-# 部署 tree 已被 CI 覆盖,不再本机 verify --full;未覆盖才补(重型测试在 mini)
 wechat-cc ci land <PR>
 wechat-cc ci triage --wait --rerun --sha <合入提交>
 
-# 以下由整合者在已验证的 dev 版本上串行执行
+# 2. 按改动分流部署(纯前端 / 界面改动跳过主脑部署与 selftest;后台非紧急改动按天班车更新主脑)
 wechat-cc self ship                                            # 负载 → 网络守护 → 构建 → self deploy → 两条自检(红了回滚)
 # self ship 更新的是跑命令的这台;日常主脑在另一台机器上时(2026-12-07 起是 homes-mac-mini)用 self ship-to,见 deploy.md「主脑在另一台机器上」
 wechat-cc self ship-to homes-mac-mini                          # 这台签好整包 → 传过去 → 那头验 → 换包 → 健康门(红了自动换回);先 --dry-run
 # 主人自己电脑上的桌面 app(改了界面才要):测试机编、这台签、这台装,不经 GitHub;install 不用每次问主人(2026-12-28 同意):完整测试过了、CC 空闲才装,装完告诉主人
 scripts/own-app.sh build                                       # 打好签好,打印 app 在哪
 scripts/own-app.sh install <app>                               # 备份 → 换包 → 查健康(起不来自动换回)
-# 部署后主动自检:selftest phone / chat / workbench + 新路由闭环
+# 只有部署了后台 daemon 时才跑主动自检:selftest phone / chat / workbench + 新路由闭环
 # 4h soak 后台跑;只有改开机/关机/重启顺序才等它(--min-restarts 1)
 wechat-cc self soak
 

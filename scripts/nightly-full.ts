@@ -11,6 +11,10 @@ import { spawnSync } from 'node:child_process'
 import { classifyRunJobs } from '../src/cli/ci-land'
 
 export const ISSUE_TITLE = '每晚全量 CI 红了'
+/** 手动触发的非全量分档(ci.yml run-name 带 [gate] / [desktop] 前缀)不算当晚全量。 */
+export function isScopedDispatchTitle(title: string): boolean {
+  return /^\[(gate|desktop)\](?:\s|$)/.test(title)
+}
 const POLL_MS = 60_000
 const UNCLAIMED_RERUNS = 3
 const RED_RERUNS = 1
@@ -52,7 +56,7 @@ async function runAndWait({ exec, sleep, now, log, tag }: NightlyDeps, gh: Gh): 
   const runs = () => JSON.parse(gh('run', 'list', '--workflow', 'ci.yml', '--event', 'workflow_dispatch', '--limit', '20',
     '--json', 'databaseId,conclusion,url,displayTitle,headSha')) as Run[]
 
-  const already = runs().find(r => r.headSha === sha && r.conclusion === 'success')
+  const already = runs().find(r => r.headSha === sha && r.conclusion === 'success' && !isScopedDispatchTitle(r.displayTitle))
   if (already) return { ok: true, note: `${sha.slice(0, 8)} 已经有一轮绿的全量:${already.url}` }
 
   gh('workflow', 'run', 'ci.yml', '--ref', 'dev', '-f', `tag=${tag}`)

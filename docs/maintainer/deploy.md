@@ -374,9 +374,12 @@ wechat-cc hand mine <id> --off    # 撤回:新的不收,已经记下的留着;�
 改了桌面界面才要换整个 app。以前走 GitHub 的桌面构建,2026-12-27 那次从触发到拿到包 15 小时,真正在编的 9 分钟;其余在等主人批准、等 GitHub 有空闲的 Mac。主人定了自己用的不走那条,**公开发版照旧走 GitHub 和 `release-signing` 批准**。
 
 ```bash
-scripts/own-app.sh build            # 站在 dev 的提交上:源码送到 homebot 编(不带任何私钥),传回来在这台签,打印 app 在哪
-scripts/own-app.sh install <app>    # 不用每次问(见下):备份包和库 → 换包 → 重启后台 → 查健康 → 核对接线(service repair);起不来自动换回
+scripts/own-app.sh build                    # 站在 dev 的提交上:源码送到 homebot 编(不带任何私钥),传回来在这台签,打印 app 在哪
+scripts/own-app.sh build --allow-branch     # 未合 dev 的开发分支也能编原生预览包(直接 open 看窗口,带标记、install 默认拒绝)
+scripts/own-app.sh install <app>            # 不用每次问(见下):备份包和库 → 换包 → 重启后台 → 查健康 → 核对接线(service repair);起不来自动换回
 ```
+
+- **大改版期分流(2027-01-01 起)**:调桌面或手机共用画面优先本地 `bun run dev:desktop`(秒级热更新);要看真实原生窗口用 `scripts/own-app.sh build --allow-branch` 直接打开预览包,不用为了看效果先合 `dev`。纯前端/界面改动合进 `dev` 后**不需要 `self ship-to homes-mac-mini`**;后台非紧急改动按天或攒批走班车制更新主脑。
 
 - 签法和 tauri 打包时一样,指定要求和装着的逐字相同才放行,所以系统权限不用重新点。没有公证:只装在自己电脑上、不从网上下载,系统不查这个。**这个包不要发给别人。**
 - 不等 `homebot` 的整机锁(主人 2026-12-28 同意):低优先级、两个核,和别人的任务同时跑。那把锁是给要屏幕、要独占的测试用的,编译两样都不要;前一次走锁,干活 3.5 分钟、排队 2 小时 11 分钟。自己的两次构建之间仍然一个一个来。

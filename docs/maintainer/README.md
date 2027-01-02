@@ -31,17 +31,21 @@
 ## 最短路径
 
 ```bash
-# 1. 开发者在独立分支改代码并验证;整合者合入 dev 后复验
+# 0. 内循环:桌面/共用画面热预览 + 秒级单测(开发分支 git push 不拦截)
+bun run dev:desktop                  # 改 apps/desktop/src 与 apps/app/src 自动重打 shared-ui.js 并热刷新
+bun run verify --quick               # 跳过 tsc / depcheck,只跑改动牵连单测(几秒)
+
+# 1. 同一方向攒批完成后在独立分支(或战役分支)合 dev:只跑一次 verify + 一个 PR
 bun run verify                       # 只跑改动牵连到的;守卫在合并队列里跑(scripts/verify.ts 开头写了判法)
 wechat-cc ci land <PR>               # PR 的 CI 绿了排进合并队列,队列里合并门绿才合入
 # 部署 tree 已被 CI 覆盖就不再 verify --full;未覆盖才补,重型测试放 mini
 cd apps/relay && bun run test        # 改了中继 / 协议包时(另有 test:e2e,见 relay.md)
 
-# 2+3. 以下由整合者串行执行(macOS):一道部署门走完 —— 负载 → 网络守护 → 构建 sidecar → self deploy → 工作台 + 对话两条自检,红了回滚(deploy.md「一条命令走完」)
+# 2+3. 仅改了后台 daemon 时由整合者串行部署(纯前端/桌面界面改动不 ship 主脑、不跑 selftest;大改版期主脑按天班车更新)
 wechat-cc self ship                  # 机器忙退 3、守护不安全退 5,都是什么都没动;--wait-min N 等机器闲
 #   分步跑也行:build-sidecar → self deploy → selftest workbench --image --resume / selftest chat --resume(加 --keep 保留 scratch)
 wechat-cc selftest phone                # 手机协议 v2 真机闭环(需开「出门也能用」),ship 不含它
-# 部署后主动 selftest phone/chat/workbench + 新路由;4h soak 后台跑
+# 部署后台后主动 selftest phone/chat/workbench + 新路由;4h soak 后台跑
 # 只有改开机/关机/重启顺序才等 soak(--min-restarts 1)
 
 # 4. 确认合入后的 tree 覆盖;无回执才等完整 CI
