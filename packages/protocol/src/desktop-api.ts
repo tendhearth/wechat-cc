@@ -792,6 +792,10 @@ export const CliFocusResponse = z.object({
   reason: z.enum(['other_machine', 'not_found', 'automation_denied', 'app_unavailable', 'no_location']).optional(),
 })
 export type CliFocusResult = z.infer<typeof CliFocusResponse>
+export const CliPagesQuery = z.object({ session_id: z.string().min(1).max(200).optional() })
+/** here=false ⇒ 会话不在这台电脑上(或不认识)。 */
+export const CliPagesResponse = z.object({ ok: z.literal(true), here: z.boolean(), pages: z.array(z.object({ url: z.string(), title: z.string().optional() })) })
+export type CliPagesResponseT = z.infer<typeof CliPagesResponse>
 export const CliSessionsQuery = z.object({
   owner:z.coerce.number().int().min(1).max(1).optional(),session_id:z.string().min(1).max(200).optional(),
   unhooked: z.enum(['1']).optional(),
@@ -2483,6 +2487,7 @@ export const REQUEST_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/cli/project-memory': CliProjectMemoryRequest,
   'POST /v1/cli/permission': CliPermissionRequest,
   'GET /v1/cli/permission': CliPermissionQuery,
+  'GET /v1/cli/pages': CliPagesQuery,
   'GET /v1/cli/sessions': CliSessionsQuery,
   'POST /v1/cli/focus': CliFocusRequest,
   'POST /v1/cli/say': CliSayRequest,
@@ -2688,6 +2693,7 @@ export const RESPONSE_SCHEMAS: Record<string, z.ZodTypeAny | undefined> = {
   'POST /v1/cli/permission': CliPermissionOpenResponse,
   'GET /v1/cli/permission': CliPermissionStatusResponse,
   'GET /v1/cli/sessions': CliSessionsResponse,
+  'GET /v1/cli/pages': CliPagesResponse,
   'POST /v1/cli/focus': CliFocusResponse,
   'POST /v1/cli/say': CliSayStartResponse,
   'GET /v1/cli/say': CliSayWaitResponse,

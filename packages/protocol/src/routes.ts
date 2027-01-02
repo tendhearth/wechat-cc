@@ -463,6 +463,8 @@ const ROUTE_TABLE = {
   'POST /v1/calendar/enabled': { module: 'calendar', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   // 接上 / 撤掉终端里的 Claude Code / Codex(2026-10-14):改主人 ~/.claude/settings.json 与 $CODEX_HOME/hooks.json,admin。
   // 桌面(原 lib.rs 注释):「CC 现在怎么样」与引导页的「接上」/「修复」,主人点了确认才调。
+  // 网页点选(2027-01-02):这条会话的项目在这台电脑上开着哪些网页。只问这台,不转给家里。
+  'GET /v1/cli/pages': { module: 'terminal', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/cli/focus': { module: 'terminal', desktop: { tier: 'admin', tokens: ['operator'], tauri: true } },
   'POST /v1/cli/hooks/install': { module: 'terminal', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },
   'POST /v1/cli/hooks/uninstall': { module: 'terminal', desktop: { tier: 'admin', tokens: ['operator'], tauri: true, devProxy: true } },

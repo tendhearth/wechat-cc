@@ -64,6 +64,7 @@ import type { Bootstrap } from '../../daemon/bootstrap/index'
 import type { NetworkGate } from '../../lib/network-gate'
 import { makeProjectMemory, type ProjectMemoryRequest } from './project-memory'
 import { makeTerminalFocus } from './focus'
+import { makeSessionPages } from './session-pages'
 import { makeFollowHome } from './follow-home'
 import { makeFollowHand, sendsStep } from './follow-hand'
 import { makeHandProjectMemory } from './follow-memory'
@@ -155,6 +156,7 @@ export function wireTerminal(d: WireTerminalDeps) {
     >('SELECT machine, cwd, terminal_json, origin_agent FROM cli_sessions WHERE session_id = ?').get(id),
     onHostName: () => sessionTopic.poke(),
   })
+  const sessionPages = makeSessionPages({ lookup: id => db.query<{ machine: string | null; cwd: string; origin_agent: string | null }, [string]>('SELECT machine, cwd, origin_agent FROM cli_sessions WHERE session_id = ?').get(id) })
   const rememberLocation = (event: CliSessionIdentity) => {
     if (!event.terminal) return
     try { cliSessionStore.touch(event, Date.now()) }
@@ -617,7 +619,7 @@ export function wireTerminal(d: WireTerminalDeps) {
     try { const r = agyFollow.run(); if (r.recorded) log('AGY_FOLLOW', `recorded ${r.recorded}`) }
     catch (err) { log('AGY_FOLLOW', `failed: ${err instanceof Error ? err.message : String(err)}`) }
   })
-  const routes: TerminalRoutesDeps = { sessionTopic, scanPresessions, projectMemory: sessionStart, terminalFocus, cliEvents: cliEventsRoute, cliPermissions: cliPermissionsRoute, terminalSay: terminalSayRoute, cliHooks: terminalHooks, overseerToday, phoneSessions, ownerActions:phoneActions, recap: id => d.places?.()?.recap?.(id) }
+  const routes: TerminalRoutesDeps = { sessionTopic, scanPresessions, projectMemory: sessionStart, terminalFocus, sessionPages, cliEvents: cliEventsRoute, cliPermissions: cliPermissionsRoute, terminalSay: terminalSayRoute, cliHooks: terminalHooks, overseerToday, phoneSessions, ownerActions:phoneActions, recap: id => d.places?.()?.recap?.(id) }
   return {
     followSweep,
     agySweep,

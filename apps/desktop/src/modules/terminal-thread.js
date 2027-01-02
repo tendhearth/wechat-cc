@@ -11,6 +11,7 @@ import { paintConversation, rememberConversationPosition, showConversationLatest
 import { escapeWorkbenchHtml as esc, renderWorkbenchMarkdown, renderWorkbenchUserText, captureUserSources, restoreUserSources } from './workbench-markdown.js'
 import { recapMemoHtml, sketchRecap } from './recap-memo.js'
 import { createSessionHelpers } from './shared-helpers.js'
+import { createWebPick } from './web-pick.js'
 import { terminalHandoffText } from './terminal-handoff.js'
 import { groupActivity, mergeActivity, reopenRefusal, terminalInputReason } from './thing-thread-model.js'
 import { permissionActionZh, permissionToolAction } from '../generated/permission-display.js'
@@ -111,6 +112,9 @@ function updateSteps(row, message, selection = null) {
   return keepSummary || keepPeek ? 'defer' : true
 }
 
+/** 记录里的那一句是不是刚发的这一句:带图时执行者会在前后补上图的编号。 @param {string} said @param {string} sent */
+const sameWords = (said, sent) => { const flat = (/** @type {string} */ v) => v.replace(/\[Image #\d+\]/g, '').replace(/\s+/g, ' ').trim(); return flat(said) === flat(sent) }
+
 /** @param {{host:HTMLElement,call:Call,id:string,focusEnabled?:boolean,agent:string,place:()=>Place,ended:()=>boolean,onDelegate?:import('./thing-thread.js').Delegate,onStatus:(name:string,status:string)=>void,onWaiting:(request:string|null)=>void}} options */
 export function mountTerminalThread({host, call, id, focusEnabled = false, agent, place, ended, onDelegate, onStatus, onWaiting}) {
   host.innerHTML = `<div class="converse-scroll thing-scroll"><button type="button" class="converse-earlier" data-converse-lead hidden>更早的</button></div>
@@ -184,11 +188,13 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
   handoff.title = '带上这次会话的摘录，选择执行者'
   const draft = bindTerminalDraft(id, input, reflectComposer, error => setText(note, reopenRefusal(error) || '没送成，请重试'))
   form.before(draft.recovery)
+  // 网页上点的那几处:和草稿一样留在这条会话里,发出去才清掉
+  const webPick = createWebPick({ form, input, before: send, call, id, takesImages: () => session?.say_images === true, usable: () => alive && !host.closest('[hidden], [inert]'), note: text => setText(note, text) })
   /** @type {Activity[]} */ let items = []
   /** @type {Session|null} */ let session = null
   /** @type {string|null|undefined} */ let before
   /** @type {Map<string,string>} */ let stepKeys = new Map()
-  /** @type {{text:string,sentAt:number,after:Set<string>,receipt?:string}|null} */ let outgoing = null
+  /** @type {{text:string,typed:string,sentAt:number,after:Set<string>,receipt?:string}|null} */ let outgoing = null
   let connection = 0
   let composing = false, remote = false
   let handingOff = false
@@ -440,9 +446,9 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
 
   function returnDraft() {
     if (!outgoing) return
-    const {text} = outgoing
+    const {typed} = outgoing
     outgoing = null
-    draft.restore(text)
+    draft.restore(typed)
   }
 
   async function refresh() {
@@ -496,7 +502,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
           const {after, text, sentAt} = outgoing
           const newestKnown = fresh.findLastIndex(step => after.has(step.id))
           if (fresh.slice(newestKnown + 1).some(step => step.kind === 'you' && !after.has(step.id)
-            && (step.at == null || step.at >= sentAt - 1000) && (step.full ?? step.text).trim() === text)) outgoing = null
+            && (step.at == null || step.at >= sentAt - 1000) && sameWords(step.full ?? step.text, text))) outgoing = null
         }
         items = mergeActivity(items, fresh, 'latest')
         empty = '这次会话还没有内容。'
@@ -576,14 +582,18 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
     event.preventDefault()
     const text = input.value.trim()
     if (!alive || !isVisible() || !text || composing || send.disabled || inputReason() || !draft.begin(text)) return
-    const message = {text, sentAt:Date.now(), after:new Set(items.map(item => item.id))}
+    const message = {text, typed:text, sentAt:Date.now(), after:new Set(items.map(item => item.id))}
     outgoing = message
     sending = true
     setText(note, '')
     reflect()
     draw()
     try {
-      const result = await v1(call,V1.cli.sessionSay,{body:{session_id:id,text}})
+      const picked = await webPick.stage()
+      if (picked) message.text = `${text}\n\n${picked.text}`
+      if (picked && message.text.length > 4000) throw Error('pick_too_long')
+      const result = await v1(call,V1.cli.sessionSay,{body:{session_id:id,text:message.text,...picked?.body}})
+      picked?.sent()
       dismissedAt = Date.now()
       if (outgoing === message) Object.assign(outgoing,{receipt:result.say_id})
     } catch (error) {
@@ -656,6 +666,7 @@ export function mountTerminalThread({host, call, id, focusEnabled = false, agent
       alive = false
       pictures.dispose()
       helpers.dispose()
+      webPick.dispose()
       focusAction?.remove()
       draft.dispose()
       memoSize?.disconnect()

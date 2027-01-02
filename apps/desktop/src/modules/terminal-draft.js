@@ -8,7 +8,7 @@ import { workbenchWindowStorage } from './workbench-window-state.js'
 // These daemon replies reject the POST before accepting the message. A transport
 // cancellation (including navigation), timeout, or broken response has no such receipt.
 const refusals = new Set(['cli_session_busy','cli_session_ended','cli_session_remote','cli_computer_offline','cli_session_gone','cli_folder_gone','not_found','invalid',
-  'method_not_allowed','cli_actions_not_wired','unauthorized','forbidden'])
+  'method_not_allowed','cli_actions_not_wired','unauthorized','forbidden','pick_upload','pick_too_long','invalid_attachment','images_not_wired'])
 
 /** Multiple views of one session share its draft and its single pending POST.
  * @param {string} id @param {HTMLTextAreaElement} input @param {()=>void} reflect @param {(error?:unknown)=>void} failed */

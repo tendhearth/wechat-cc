@@ -109,6 +109,7 @@ describe('token-registry', () => {
       'POST /v1/cli/upgrade',
       'POST /v1/cli/rollback',
       'GET /v1/cli/sessions',
+      'GET /v1/cli/pages',
       'POST /v1/cli/focus',
       'GET /v1/overseer/today',
       'POST /v1/cli/attach',

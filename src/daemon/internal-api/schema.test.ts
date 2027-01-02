@@ -669,7 +669,7 @@ describe('schema lookup tables', () => {
     // 交给 CC 一个目标那七条随功能删掉(2026-12-25)。
     // +1:记忆逐条纠错(POST /v1/memory/correct,2026-12-25 起桌面也用)。
     // +1:主人另一台电脑报额度读数(POST /v1/quota/readings,2026-12-25)。
-    expect(Object.keys(REQUEST_SCHEMAS).length).toBe(87)
+    expect(Object.keys(REQUEST_SCHEMAS).length).toBe(88)
   })
   it('RESPONSE_SCHEMAS has one entry per route', () => {
     // F1(架构终态):每一条 /v1 路由都有响应契约 —— 257 条(P3f 补齐手机专用与文件块的 29 条契约;G6 加了收回的话两条,S5 加了 presence 主题一条,P3e-1 / P3e-2 加了 /v1/matter/* 八条 + 七条),与路由表里 /v1 的条数相同。
@@ -681,7 +681,7 @@ describe('schema lookup tables', () => {
     // 手机上把还没轮到的那句拿回来一条(POST /v1/matter/owner-chat/take-back,2026-12-28)。
     // 回到一条会话的小卡一条(GET /v1/cli/return,2026-12-26)。
     // 「谁来做」读和改两条(/v1/assignments,2026-12-28)。
-    expect(Object.keys(RESPONSE_SCHEMAS).length).toBe(314) // -4:旧的插件安装接口;+3:插件市场(plugins/market,2027-01-02); +3:主人开着的 PR(pulls,2027-01-02); +1:会话里贴的图(cli/session-image,2026-12-30); -4:没有调用方的记忆来源、旧小像(2026-12-29); +1:终端会话的小助手(cli/helpers,2026-12-28); +2:CC 眼中的主人与更新(memory/portrait/view · update,2026-12-27)
+    expect(Object.keys(RESPONSE_SCHEMAS).length).toBe(315) // +1:会话的项目开着哪些网页(cli/pages,2027-01-02);-4:旧的插件安装接口;+3:插件市场(plugins/market,2027-01-02); +3:主人开着的 PR(pulls,2027-01-02); +1:会话里贴的图(cli/session-image,2026-12-30); -4:没有调用方的记忆来源、旧小像(2026-12-29); +1:终端会话的小助手(cli/helpers,2026-12-28); +2:CC 眼中的主人与更新(memory/portrait/view · update,2026-12-27)
     expect(Object.keys(RESPONSE_SCHEMAS).filter(key => / \/v1\/account(?:\/|$)/.test(key)).sort()).toEqual([
       'GET /v1/account', 'GET /v1/account/phone-joins', 'POST /v1/account/join', 'POST /v1/account/login',
       'POST /v1/account/login/cancel', 'POST /v1/account/logout', 'POST /v1/account/phone-joins/resolve',
