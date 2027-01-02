@@ -424,10 +424,9 @@ async fn show_main_window(
     }
     let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned()
         .ok_or_else(|| "no main window in tauri.conf.json".to_string())?;
-    let window = WebviewWindowBuilder::from_config(&app, &config)
+    WebviewWindowBuilder::from_config(&app, &config)
         .map_err(|err| format!("main window config: {err}"))?.build()
         .map_err(|err| format!("create main window: {err}"))?;
-    maybe_navigate_dev_shell(&window);
     Ok(())
 }
 
@@ -1440,19 +1439,13 @@ fn owner_workspace_request_check(method: &str, path: &str) -> Result<(), String>
     Ok(())
 }
 
-fn maybe_navigate_dev_shell(window: &WebviewWindow) {
-    if let Some(url) = dev_shell::reachable_dev_url() {
-        let _ = window.navigate(url);
-    }
-}
-
 fn workbench_request_allowed(method: &str, path: &str) -> bool {
     let route = path.split('?').next().unwrap_or("");
     if route.contains("..") {
         return false;
     }
     workbench_routes().contains(&(method.to_owned(), route.to_owned()))
-        || dev_shell::workbench_route_allowed(method, route)
+        || (!owner_workspace_routes().contains(route) && dev_shell::workbench_route_allowed(method, route))
 }
 
 // Workbench owns admin-only folder tasks and artifact snapshots. Keep its
@@ -1891,7 +1884,8 @@ fn app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 }
 
 pub fn run() {
-    let context = tauri::generate_context!();
+    let mut context = tauri::generate_context!();
+    dev_shell::install(&mut context);
     #[cfg(feature = "qa-webdriver")]
     qa_webdriver::validate_process(&context.config().identifier).expect("embedded UI QA gate refused launch");
     let builder = tauri::Builder::default();
@@ -1981,9 +1975,7 @@ pub fn run() {
             }
             // 这台电脑上开着小岛就建出来(默认关;开关在主窗口「更多 › 实验」)。
             island::start(app.handle());
-            if let Some(main) = app.get_webview_window("main") {
-                maybe_navigate_dev_shell(&main);
-            }
+            dev_shell::watch(app.handle().clone());
             Ok(())
         })
         .build(context)

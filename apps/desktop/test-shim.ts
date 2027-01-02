@@ -29,10 +29,11 @@ import { thoughtRoutes } from '../../src/features/companion/routes-thoughts'
 import { spawn } from 'bun'
 import { calendarProxyTimeoutMs, createWorkbenchProxy } from './workbench-proxy'
 import WORKBENCH_ROUTES from './src-tauri/generated/workbench-routes.json'
+import { readJsonFile } from '../../src/lib/read-json-file'
 import { invokeErrorMessage } from './shim-invoke-error.js'
 import { createHtmlPreviewHost, htmlPreviewParentCsp } from './html-preview'
 import { join, resolve, relative, isAbsolute } from 'node:path'
-import { existsSync, mkdirSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { guardCliInvoke } from './dev-guard'
 import { makeLiveReload, injectReloadScript } from './dev-reload'
 import { watchSharedDesktopUi, type SharedDesktopUiWatcher } from './dev-shared-ui'
@@ -62,10 +63,17 @@ const allowMutations = process.env.WECHAT_CC_DEV_ALLOW_MUTATIONS === '1'
 const workbenchWrites = process.env.WECHAT_CC_DEV_WORKBENCH_WRITES === '1'
 /** 主人工作区代理按生成名单核对方法与路径。 */
 const OWNER_WORKSPACE_ROUTES: ReadonlySet<string> = new Set(WORKBENCH_ROUTES.ownerWorkspace)
+/** 下面的 routesWatch 会重写这份 JSON;正在写、坏了就用启动时那份。 */
+function liveDevProxyRoutes(): ReadonlySet<string> {
+  try {
+    const file = readJsonFile<{ devProxy: string[] }>(join(import.meta.dir, 'src-tauri/generated/workbench-routes.json'))
+    return new Set(file.devProxy)
+  } catch { return new Set(WORKBENCH_ROUTES.devProxy) }
+}
 const workbenchProxy = createWorkbenchProxy({
   stateDir: process.env.WECHAT_CC_WORKBENCH_STATE_DIR ?? STATE_DIR,
   dryRun, allowWrites: allowMutations || workbenchWrites,
-  devPassthrough: process.env.CI !== 'true' && process.env.CI !== '1' && !dryRun,
+  ...(process.env.CI !== 'true' && process.env.CI !== '1' && !dryRun ? { liveRoutes: liveDevProxyRoutes } : {}),
 })
 
 // ─── Playwright mock state ────────────────────────────────────────────────────
@@ -513,6 +521,9 @@ Bun.serve({
     const previewResponse = htmlPreviews.handle(req)
     if (previewResponse) return previewResponse
 
+    // 原生开发壳(dev_shell.rs)靠这个认出「就是这份源码的、连真后台的 dev server」;演示模式不算,免得在演示画面里改了真东西。
+    if (url.pathname === '/__dev_shell') return Response.json({ src: realpathSync(SRC), mode: dryRun ? 'mock' : 'live' })
+    if (url.pathname === '/__dev_reload') server.timeout(req, 0)
     const reloadRes = liveReload.handle(url.pathname)
     if (reloadRes) return reloadRes
 
@@ -1616,9 +1627,9 @@ if (process.env.CI !== 'true' && process.env.CI !== '1' && process.env.WECHAT_CC
     routesWatch = watch(routesFile, () => {
       if (routesTimer) clearTimeout(routesTimer)
       routesTimer = setTimeout(() => {
-        void import('../../scripts/gen-routes').then(({ writeWorkbenchRoutes }) => {
-          if (writeWorkbenchRoutes()) console.error('[dev] workbench-routes.json updated')
-        }).catch((err) => console.error(`[dev] gen:routes failed: ${err instanceof Error ? err.message : String(err)}`))
+        // 另起一个进程:import 有缓存,同一个进程里第二次改 routes.ts 还会生成旧名单。
+        const gen = Bun.spawn([process.execPath, join(ROOT, 'scripts/gen-routes.ts')], { cwd: ROOT, stdout: 'ignore', stderr: 'inherit' })
+        void gen.exited.then((code) => console.error(code === 0 ? '[dev] workbench-routes.json regenerated' : `[dev] gen:routes failed (${code})`))
       }, 80)
     })
   }

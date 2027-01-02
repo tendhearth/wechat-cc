@@ -20,7 +20,7 @@ describe('dev-shell(本机开发壳开关)', () => {
   it('on / read / off 闭环生效', () => {
     expect(readDevShell(dir)).toBeNull()
     const cfg = enableDevShell(dir, { repoRoot: dir })
-    expect(cfg).toMatchObject({ enabled: true, url: 'http://127.0.0.1:4174', repoRoot: dir, passthroughRoutes: true })
+    expect(cfg).toMatchObject({ enabled: true, url: 'http://127.0.0.1:4174', repoRoot: dir })
     expect(readDevShell(dir)).toEqual(cfg)
     expect(disableDevShell(dir)).toBe(true)
     expect(readDevShell(dir)).toBeNull()

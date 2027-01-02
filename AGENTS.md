@@ -29,7 +29,7 @@ Tendhearth CC 是住在用户自己电脑上的个人 AI,日常称呼为 CC。da
   - `dev` 推送后的 GitHub Actions（~3.5 分钟 Linux 雷达）和每晚三平台全量（`nightly.yml`）是**后台异步雷达**,人跟 Agent 不停下来干等,红了异步修。
   - `pre-push` 钩子默认只拦直推 `master`,推 `dev` 与开发分支零拦截。主线不许删,新功能接进主线(`src/daemon/__e2e__/journeys.e2e.test.ts`)。
 - **桌面开发免重编 `.app`（Native Dev Shell）**:
-  - 运行一次 `bun run dev:shell on` + `bun run dev:desktop`（或 `dev:desktop:mock`）:已签名的原生 `Tendhearth CC.app` 直接热加载 `127.0.0.1:4174` 实时画面（自动监听 `apps/desktop/src`、`apps/app/src`、`packages/protocol/src/routes.ts`）,并透传新增 `/v1/*` 路由给本机 daemon 鉴权;没起 `dev:desktop` 时自动回退包内画面。**只要没改 `src-tauri/*.rs`,整个大改版期无需跑 `tauri build` / `own-app.sh`。**
+  - 运行一次 `bun run dev:shell on` + `bun run dev:desktop`（演示模式 `dev:desktop:mock` 只在浏览器里看，原生窗口不接）:已签名的原生 `Tendhearth CC.app` 直接从这份源码读画面、改了自动重载(开关开好后要重开一次 app)（自动监听 `apps/desktop/src`、`apps/app/src`、`packages/protocol/src/routes.ts`）,并按源码里最新生成的名单放行新增 `/v1/*` 路由给本机 daemon 鉴权;没起 `dev:desktop` 时自动回退包内画面。**只要没改 `src-tauri/*.rs`,整个大改版期无需跑 `tauri build` / `own-app.sh`。**
   - `apps/desktop/src/generated/shared-ui.js` 已移出 Git（构建/开发/测试自动生成）,零合并冲突。老桌面原生 DOM/CSS 冻结翻修,用 `apps/app` 共用画面迁完一页直接删一页。
 - **出口把关与主脑班车制**:
   - **纯前端 / 桌面 / 手机 App 画面改动**合入 `dev` 即收工,**不跑 `self ship-to homes-mac-mini`,也不跑 `selftest`**。
@@ -37,7 +37,7 @@ Tendhearth CC 是住在用户自己电脑上的个人 AI,日常称呼为 CC。da
   - 跨模型独立评审（Codex）仅限动了**开机/关机顺序、数据库迁移、权限判定**三条红线的改动。清理已合入旧 worktree 用 `bun run worktree:prune --apply`。分工与隔离见[维护者手册](docs/maintainer/README.md#多-agent-协作)。
 
 ```bash
-# 0. 桌面免重编热开发(一次开启 dev:shell,真原生窗口实时热刷新 + 透传新路由)
+# 0. 桌面免重编热开发(一次开启 dev:shell,真原生窗口实时热刷新 + 认最新路由名单)
 bun run dev:shell on                                           # 开关本机开发壳(off 关 / status 查)
 bun run dev:desktop                                            # 自动重打 shared-ui.js、自动 gen:routes、热刷新
 

@@ -199,3 +199,13 @@ it('名单条件读取保留 ETag 与空的 304 响应',async()=>{
  expect(await response!.text()).toBe('')
  expect(new Headers(upstream.mock.calls[0]?.[1]?.headers).get('if-none-match')).toBe('"one"')
 })
+it('live route list admits newly generated routes but never the rest of what operator can reach',async()=>{
+ const upstream=vi.fn(async(_url:string,_init?:RequestInit)=>Response.json({ok:true}))
+ const live=new Set(['GET /v1/brand-new'])
+ const proxy=createWorkbenchProxy({stateDir:dir,dryRun:false,allowWrites:true,fetch:upstream,liveRoutes:()=>live})
+ expect((await proxy(req('/v1/brand-new')))?.status).toBe(200)
+ // 签发配对链接、批准请求、主人工作区:不在 devProxy 名单里 ⇒ 不归这个代理管
+ for(const [path,method] of [['/v1/settings/link','GET'],['/v1/permissions/resolve','POST'],['/v1/notebook','GET'],['/v1/notebook/write','POST']] as const)expect(await proxy(req(path,method)),path).toBeNull()
+ live.add('GET /v1/later');expect((await proxy(req('/v1/later')))?.status).toBe(200)
+ expect(upstream).toHaveBeenCalledTimes(2)
+})

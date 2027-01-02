@@ -9,6 +9,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { createConnection } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { plistStateDir, readServicePlist } from '../src/cli/service-state'
+import { STATE_DIR } from '../src/lib/config'
 
 export const DEV_SHELL_FILE = 'desktop-dev-shell.json'
 export const DEFAULT_DEV_SHELL_URL = 'http://127.0.0.1:4174'
@@ -17,7 +19,6 @@ export interface DevShellConfig {
   enabled: boolean
   url: string
   repoRoot: string
-  passthroughRoutes: boolean
 }
 
 export function validateDevShellUrl(raw: string): string {
@@ -33,13 +34,12 @@ export function configPathFor(stateDir: string): string {
   return join(stateDir, DEV_SHELL_FILE)
 }
 
-export function enableDevShell(stateDir: string, opts: { repoRoot: string; url?: string; passthroughRoutes?: boolean }): DevShellConfig {
+export function enableDevShell(stateDir: string, opts: { repoRoot: string; url?: string }): DevShellConfig {
   const url = validateDevShellUrl(opts.url ?? DEFAULT_DEV_SHELL_URL)
   const cfg: DevShellConfig = {
     enabled: true,
     url,
     repoRoot: resolve(opts.repoRoot),
-    passthroughRoutes: opts.passthroughRoutes ?? true,
   }
   const target = configPathFor(stateDir)
   mkdirSync(dirname(target), { recursive: true })
@@ -62,7 +62,6 @@ export function readDevShell(stateDir: string): DevShellConfig | null {
       enabled: true,
       url: validateDevShellUrl(raw.url),
       repoRoot: raw.repoRoot,
-      passthroughRoutes: raw.passthroughRoutes !== false,
     }
   } catch {
     return null
@@ -83,17 +82,16 @@ function probePort(url: string): Promise<boolean> {
 
 if (import.meta.main) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-  const stateDir = process.env.WECHAT_STATE_DIR
-    ?? process.env.WECHAT_CC_STATE_DIR
-    ?? join(process.env.HOME ?? '', '.claude', 'channels', 'wechat')
+  // 和桌面 app 同一个找法(daemon_info.rs):环境变量 → 后台服务定义里写的目录 → 默认。这台当「手」时后台用的是 wechat-hand。
+  const stateDir = process.env.WECHAT_STATE_DIR || plistStateDir(readServicePlist()) || STATE_DIR
   const [cmd, ...rest] = process.argv.slice(2)
   if (cmd === 'on') {
     const urlIdx = rest.indexOf('--url')
     const url = urlIdx >= 0 ? rest[urlIdx + 1] : undefined
     const cfg = enableDevShell(stateDir, { repoRoot: root, url })
     console.log(`✓ 已开启本机开发壳(${configPathFor(stateDir)})`)
-    console.log(`  url=${cfg.url}  repoRoot=${cfg.repoRoot}  passthroughRoutes=${cfg.passthroughRoutes}`)
-    console.log('  跑 bun run dev:desktop 后打开 Tendhearth CC.app 即热加载本地画面;没起 dev:desktop 时自动回退包内画面。')
+    console.log(`  url=${cfg.url}  repoRoot=${cfg.repoRoot}`)
+    console.log('  跑 bun run dev:desktop 后重开一次 Tendhearth CC.app,画面就从这份源码读、改了自动重载;没起 dev:desktop 时自动回退包内画面。')
   } else if (cmd === 'off') {
     const removed = disableDevShell(stateDir)
     console.log(removed ? `✓ 已关闭本机开发壳(${configPathFor(stateDir)} 已删除)` : '本来就是关的。')

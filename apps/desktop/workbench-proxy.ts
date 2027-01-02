@@ -18,8 +18,9 @@ export function calendarProxyTimeoutMs(method: string, path: string): number | u
 }
 interface Options {
   stateDir:string; dryRun:boolean; allowWrites:boolean
-  /** 本地开发模式(非 CI / 非 dryRun):放行新增 /v1/* 路由直通本机 daemon,免重启 dev server。 */
-  devPassthrough?:boolean
+  /** 本地开发时每次请求现读一遍生成的 devProxy 名单,新加的路由不用重启 dev server。只认名单,不整片放行:
+   *  operator 能碰的 GET 里有带副作用的(如 /v1/settings/link 会签发配对链接、作废旧的)。缺省 = 启动时那份。 */
+  liveRoutes?:()=>ReadonlySet<string>
   fetch?:(url:string,init?:RequestInit)=>Promise<Response>
 }
 /** Enforce byte limits while reading, before any concatenation or upstream request. */
@@ -42,20 +43,18 @@ async function boundedBody(req:Request,maxBytes:number):Promise<string> {
 /** Development counterpart of the native host proxy; never expose its token to JS. */
 export function createWorkbenchProxy(opts:Options) {
   return async (req:Request):Promise<Response|null> => {
-    const url=new URL(req.url)
+    const url=new URL(req.url), routes=opts.liveRoutes?.()??ROUTES
     // /v1/connections(此刻的连接浮层)、/v1/phone/*(连接手机)、/v1/cli/sessions(此刻里的终端会话)也走这里;mock 模式下交给 test-shim 的演示路由。
     // 架构终态 F6 起,桌面不再起 CLI 读的那些主人私事(记忆页、对话页、会话名单 ……)也是:名单里有、又不是工作台的,一律按这一类。
     const isWorkbench=url.pathname==='/v1/workbench'||url.pathname.startsWith('/v1/workbench/')||MATTER_ACTION_PATHS.some(p=>url.pathname.startsWith(p))
-    const isShimLocal=url.pathname==='/v1/atelier/works'||url.pathname==='/v1/companion/thoughts'||url.pathname.startsWith('/v1/a2a/')
-    const devPass=Boolean(opts.devPassthrough&&!opts.dryRun&&!isShimLocal&&url.pathname.startsWith('/v1/')&&!url.pathname.includes('..')&&(req.method==='GET'||req.method==='POST'))
     const ownerSurface=url.pathname==='/v1/connections'||url.pathname.startsWith('/v1/phone/')||url.pathname==='/v1/cli/sessions'||url.pathname.startsWith('/v1/cli/hooks/')
-      ||(!isWorkbench&&(ROUTES.has(`${req.method} ${url.pathname}`)||devPass))
+      ||(!isWorkbench&&routes.has(`${req.method} ${url.pathname}`))
     if(!ownerSurface&&!isWorkbench)return null
     if(ownerSurface&&opts.dryRun)return null
     if(!['127.0.0.1','localhost','[::1]'].includes(url.hostname))return Response.json({error:'forbidden'},{status:403})
     const origin=req.headers.get('origin'), site=req.headers.get('sec-fetch-site')
     if((origin&&origin!==url.origin)||(site&&!['same-origin','none'].includes(site)))return Response.json({error:'forbidden'},{status:403})
-    if(!devPass&&!ROUTES.has(`${req.method} ${url.pathname}`))return Response.json({error:'method_not_allowed'},{status:405})
+    if(!routes.has(`${req.method} ${url.pathname}`))return Response.json({error:'method_not_allowed'},{status:405})
     if(opts.dryRun)return Response.json({error:'workbench_not_wired_in_mock'},{status:503})
     if(req.method!=='GET'&&!opts.allowWrites)return Response.json({error:'workbench_read_only_preview'},{status:403})
     try {
