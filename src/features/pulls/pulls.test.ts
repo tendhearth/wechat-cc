@@ -16,7 +16,7 @@ function rig(first: Pull[], o: Partial<PullsDeps> = {}) {
     now: T0, down: null as GhError | null, merge: 'merged' as MergeResult, opener: 'sess-7' as string | null, state: undefined as { id: string; state: string } | undefined, asked: 0,
   }
   const pulls = makePulls({
-    github: { mine: async () => { s.asked++; if (s.down) throw s.down; return s.mine }, one: async () => { if (s.down) throw s.down; return s.one }, merge: async (r, n, h) => { s.merged.push(`${r}#${n}@${h}`); return s.merge } },
+    github: { mine: async () => { s.asked++; if (s.down) throw s.down; return s.mine }, one: async () => { if (s.down) throw s.down; return s.one }, merge: async p => { s.merged.push(`${p.repo}#${p.number}@${p.head}`); return s.merge } },
     trace: { scan() {}, of: (_r, n) => n === 7 ? s.opener : null },
     session: id => ({ project: 'app', source: id === 'sess-7' ? 'claude' : 'codex', ...(s.state ? { said: s.state } : {}) }),
     say: async (id, text) => { s.said.push([id, text]); return { ok: true, say_id: `say-${s.said.length}` } },
@@ -62,7 +62,7 @@ describe('交回去修', () => {
     expect((await Promise.all([pulls.fix(seen, 'sess-7'), pulls.fix(seen, 'sess-7')]))[1]).toEqual({ ok: false, error: 'pull_busy' })
     s.state = { id: 'say-1', state: 'sending' }; expect(await state()).toBe('sending')
     s.state = { id: 'say-1', state: 'sent' }; expect(await state()).toBe('sent'); await pulls.fix(seen, 'sess-7'); expect(s.said).toHaveLength(1)
-    s.state = { id: 'say-1', state: 'failed' }; expect(await state()).toBe('failed'); await pulls.fix(seen, 'sess-7'); expect(s.said).toHaveLength(2)
+    s.state = { id: 'say-1', state: 'failed' }; expect(await state()).toBe('failed'); s.state = { id: 'another', state: 'sent' }; expect(await state()).toBe('failed'); await pulls.fix(seen, 'sess-7'); expect(s.said).toHaveLength(2)
   })
   it('手机上写的会话和现在认出来的不是同一条、认不出、已经不红、推过新的、改了目标、不在了:都不说话', async () => {
     const { s, pulls } = rig([pull()]), no = async (error: string, at = seen) => expect(await pulls.fix(at, 'sess-7')).toEqual({ ok: false, error })
@@ -89,8 +89,8 @@ describe('合并', () => {
       calls.push(args)
       if (args[0] === 'pr') { if (fails) throw new GhError('gh_offline'); return '' }
       if (!pr) throw new GhError('gh_offline')
-      return JSON.stringify({ data: { viewer: { login: 'me' }, repository: { pullRequest: { author: { login: 'me' }, ...pr } } } })
-    }).merge('me/app', 7, A)
+      return JSON.stringify({ data: { viewer: { login: 'me' }, repository: { pullRequest: { author: { login: 'me' }, headRefOid: A, baseRefName: 'dev', ...pr } } } })
+    }).merge(seen)
     return [r, calls[0]]
   }
   it('合没合成只听 GitHub 的:明说合了才算合,关掉的、问不到的都不算', async () => {
@@ -102,6 +102,7 @@ describe('合并', () => {
     expect((await after({ state: 'OPEN', autoMergeRequest: { enabledAt: 'x' } }))[0]).toBe('queued')
     expect((await after({ state: 'OPEN' }))[0]).toBe('unsure')
     expect((await after(null))[0]).toBe('unsure')
+    for (const other of [{ headRefOid: B }, { baseRefName: 'master' }]) for (const st of [{ state: 'MERGED' }, { state: 'OPEN', autoMergeRequest: {} }]) expect((await after({ ...st, ...other }, true))[0]).toBe('unsure')
   })
 })
 
@@ -126,7 +127,7 @@ describe('GitHub 的一条 → 手机的一条', () => {
     mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', repository: { nameWithOwner: 'me/app', isArchived: false },
     commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: { hasNextPage: false }, nodes: nodes as never } } } }] }, ...o,
   }, now)
-  const run = (name: string, conclusion: string | null, startedAt = at, flow = 'ci') => ({ __typename: 'CheckRun', name, status: conclusion ? 'COMPLETED' : 'IN_PROGRESS', conclusion, startedAt, detailsUrl: 'https://github.com/me/app/actions/runs/1/job/42', checkSuite: { workflowRun: { workflow: { name: flow } } } })
+  const run = (name: string, conclusion: string | null, startedAt = at, flow = 'ci', event = 'push') => ({ __typename: 'CheckRun', name, status: conclusion ? 'COMPLETED' : 'IN_PROGRESS', conclusion, startedAt, detailsUrl: 'https://github.com/me/app/actions/runs/1/job/42', checkSuite: { workflowRun: { event, workflow: { id: flow } } } })
   it('红、在跑、绿', () => {
     expect(raw([run('a', 'FAILURE'), run('b', null)])).toMatchObject({ ci: 'fail', failing: ['a'], jobs: ['42'], merge: 'blocked' })
     expect(raw([run('a', 'SUCCESS'), run('b', null)])).toMatchObject({ ci: 'running', merge: 'blocked' })
@@ -140,8 +141,10 @@ describe('GitHub 的一条 → 手机的一条', () => {
     const last = '2027-01-01T02:00:00Z'
     expect(raw([run('a', 'SUCCESS', last), run('a', 'FAILURE')]).ci).toBe('pass')
     expect(raw([run('a', 'SUCCESS', last, 'nightly'), run('a', 'FAILURE')]).ci).toBe('fail')
+    expect(raw([run('a', 'SUCCESS', last, 'ci', 'pull_request'), run('a', 'FAILURE')]).ci).toBe('fail')
   })
-  it('刚推上去、检查还没登记:不当成没有检查', () => {
+  it('刚推上去、检查还没登记全:不当成没有检查,也不当成都过了', () => {
+    expect(raw([run('a', 'SUCCESS')], {}, Date.parse(at) + 60_000)).toMatchObject({ ci: 'pass', merge: 'blocked' })
     expect(raw([], {}, Date.parse(at) + 60_000).merge).toBe('blocked'); expect(raw([]).merge).toBe('ready')
   })
   it('草稿、规则没过、有冲突、检查一页装不下:都不给合', () => {

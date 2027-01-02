@@ -40,7 +40,8 @@ export default function Pulls() {
     try {
       const r = await submit(`pulls:${key}`, async () => { const text = await run(); if (text) setNote({ key, text }) })
       if (r !== 'ok' && r !== 'busy') setNote({ key, text: t(lang, pullNote(r.error), { base: p.base }) })
-      await q.refresh().catch(() => {})
+      // 带着读法去刷:前面那次还没回来的不算,要的是动手之后的样子
+      await q.refresh(() => backend.pulls()).catch(() => {})
     } finally { inFlight.current = false; setBusy(null) }
   }
   const fix = (p: PhonePullT) => void act(p, async () => { await backend.pullFix(p, p.session!.id); return null })

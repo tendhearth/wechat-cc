@@ -814,7 +814,7 @@ const zh: Record<keyof typeof en, string> = {
   'pulls.merge': '合进 {base}',
   'pulls.mergeConfirm': '再点一次，合进 {base}',
   'pulls.merged': '合进 {base} 了。',
-  'pulls.queued': '进了合并队列，那边检查过了就合。',
+  'pulls.queued': 'GitHub 收下了，那边检查过了会自己合。',
   'pulls.github': '在 GitHub 打开',
   'pulls.moved': '它刚变过，下面是最新的。',
   'pulls.notReady': '现在不能合了，下面是最新的。',

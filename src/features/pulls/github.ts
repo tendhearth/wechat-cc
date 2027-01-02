@@ -29,11 +29,11 @@ export function makeGh(exists: (p: string) => boolean = existsSync): GhExec {
 export type Pull = Omit<PhonePullT, 'session' | 'fix'> & { created_at: number; jobs: string[] }
 
 const PULL = `number title url isDraft createdAt updatedAt headRefOid headRefName baseRefName mergeable mergeStateStatus repository{nameWithOwner isArchived}
- commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state createdAt}}}}}}}`
+ commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt checkSuite{app{id} workflowRun{event workflow{id}}}} ... on StatusContext{context state createdAt}}}}}}}`
 const LIST = `query{viewer{pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${PULL}}}}}`
 const ONE = `query($o:String!,$r:String!,$n:Int!){viewer{login} repository(owner:$o,name:$r){pullRequest(number:$n){author{login} state isInMergeQueue autoMergeRequest{enabledAt} ${PULL}}}}`
 
-interface Node { __typename?: string; name?: string; status?: string; conclusion?: string | null; detailsUrl?: string | null; startedAt?: string | null; context?: string; state?: string; createdAt?: string; checkSuite?: { workflowRun: { workflow: { name: string } } | null } | null }
+interface Node { __typename?: string; name?: string; status?: string; conclusion?: string | null; detailsUrl?: string | null; startedAt?: string | null; context?: string; state?: string; createdAt?: string; checkSuite?: { app?: { id: string } | null; workflowRun: { event: string; workflow: { id: string } } | null } | null }
 interface Raw {
   number: number; title: string; url: string; isDraft: boolean; createdAt: string; updatedAt: string; headRefOid: string; headRefName: string; baseRefName: string
   mergeable: string; mergeStateStatus: string; repository: { nameWithOwner: string; isArchived: boolean }; state?: string; author?: { login: string } | null; isInMergeQueue?: boolean; autoMergeRequest?: object | null
@@ -42,22 +42,23 @@ interface Raw {
 const OK = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
 /** 没跑完就停掉的:不算红(不响),也绝不算过。 */
 const STOPPED = new Set(['CANCELLED', 'STALE'])
-/** 刚推上去、检查还没登记的那一会儿也是「没有检查」:等过了这么久才当真没有。 */
+/** 刚推上去检查还没登记全:一项都没有时从上次更新算,有的从最早那项开始算,过了这么久才当真就这些。 */
 const SETTLE_MS = 3 * 60_000
 
 export function pullOf(r: Raw, now = Date.now()): Pull {
   const ctx = r.commits.nodes[0]?.commit.statusCheckRollup?.contexts
-  // 重跑过的检查出现两次:只认最后开始的那次。不同流程里同名的各算各的
+  // 重跑过的检查出现两次:只认最后开始的那次。不同流程、不同触发里同名的各算各的
   const latest = new Map<string, Node>()
   for (const n of ctx?.nodes ?? []) {
-    const key = JSON.stringify([n.__typename, n.checkSuite?.workflowRun?.workflow.name, n.name ?? n.context]), was = latest.get(key)
+    const key = JSON.stringify([n.__typename, n.checkSuite?.app?.id, n.checkSuite?.workflowRun?.workflow.id, n.checkSuite?.workflowRun?.event, n.name ?? n.context]), was = latest.get(key)
     if (!was || Date.parse(n.startedAt ?? n.createdAt ?? '') >= Date.parse(was.startedAt ?? was.createdAt ?? '')) latest.set(key, n)
   }
   const nodes = [...latest.values()], end = (n: Node) => n.__typename === 'CheckRun' ? n.status === 'COMPLETED' ? n.conclusion ?? '' : null : n.state === 'PENDING' || n.state === 'EXPECTED' ? null : n.state ?? ''
   const running = nodes.some(n => end(n) === null), stopped = nodes.some(n => STOPPED.has(end(n) ?? ''))
   const failed = nodes.filter(n => { const e = end(n); return e !== null && !OK.has(e) && !STOPPED.has(e) })
   const ci = failed.length ? 'fail' : running ? 'running' : stopped ? 'stopped' : nodes.length ? 'pass' : 'none'
-  const passed = ci === 'pass' || ci === 'none' && now - Date.parse(r.updatedAt) > SETTLE_MS
+  const starts = (ctx?.nodes ?? []).map(n => Date.parse(n.startedAt ?? n.createdAt ?? '')).filter(Number.isFinite)
+  const passed = (ci === 'pass' || ci === 'none') && now - (starts.length ? Math.min(...starts) : Date.parse(r.updatedAt)) > SETTLE_MS
   return {
     repo: r.repository.nameWithOwner, number: r.number, title: r.title, url: r.url, head: r.headRefOid, branch: r.headRefName, base: r.baseRefName, draft: r.isDraft,
     created_at: Date.parse(r.createdAt), updated_at: Date.parse(r.updatedAt), ci, failing: failed.map(n => n.name ?? n.context ?? '').slice(0, 20),
@@ -74,7 +75,7 @@ export interface Github {
   mine(): Promise<Pull[]>
   /** 现在的样子;不是主人自己开的、已经关了 ⇒ null。 */
   one(repo: string, n: number): Promise<Pull | null>
-  merge(repo: string, n: number, head: string): Promise<MergeResult>
+  merge(p: Pick<Pull, 'repo' | 'number' | 'head' | 'base'>): Promise<MergeResult>
 }
 
 export const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/
@@ -98,13 +99,15 @@ export function makeGithub(gh: GhExec): Github {
       const d = await query<{ viewer: { pullRequests: { nodes: Raw[] } } }>(LIST)
       return d.viewer.pullRequests.nodes.filter(r => !r.repository.isArchived).map(r => pullOf(r))
     },
-    async merge(repo, n, head) {
+    async merge({ repo, number: n, head, base }) {
       let failed = false
       try { await gh(['pr', 'merge', String(n), '-R', repo, '--squash', '--match-head-commit', head]) } catch { failed = true }
       // 命令的回应不作数(会丢,也可能只是排了队):看它现在到底怎样
       const now = await raw(repo, n).catch(() => null)
-      if (now?.state === 'MERGED') return 'merged'
-      if (now?.state === 'OPEN' && (now.isInMergeQueue || now.autoMergeRequest)) return 'queued'
+      // 合掉的、排上的得是主人看到的那一份:别人推了新的、改了目标,就不替它报喜
+      const same = now?.headRefOid === head && now.baseRefName === base
+      if (now?.state === 'MERGED') return same ? 'merged' : 'unsure'
+      if (now?.state === 'OPEN' && (now.isInMergeQueue || now.autoMergeRequest)) return same ? 'queued' : 'unsure'
       return now && (failed || now.state === 'CLOSED') ? 'refused' : 'unsure'
     },
   }

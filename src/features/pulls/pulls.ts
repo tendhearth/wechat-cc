@@ -19,7 +19,7 @@ const KEEP_MS = 30 * 86_400_000
 export interface Told { load(): Record<string, number> | null; save(v: Record<string, number>): void }
 export interface PullsDeps {
   github: Github
-  trace: { scan(since: number): void; of: Trace }
+  trace: { scan(created: number): void; of: Trace }
   /** said:最近一句送进那条会话的窗口、后来怎样了。 */
   session(id: string): { project: string; source: string; said?: { id: string; state: string } } | null
   say(sessionId: string, text: string): Promise<{ ok: true; say_id?: string } | { ok: false; error: string }>
@@ -41,21 +41,23 @@ export function makePulls(d: PullsDeps) {
   const now = d.now ?? Date.now
   let got: Pull[] | null = null, at = 0, problem: GhProblem | undefined, asking: Promise<void> | null = null
   const acting = new Set<string>(), ringing = new Map<string, number>()
-  const fixing = new Map<string, { session: string; say?: string; at: number }>()
+  const fixing = new Map<string, { session: string; say?: string; state?: string; at: number }>()
 
   /** 这个提交交回去了没有;没送进去的不算,可以再交。 */
   const fixOf = (p: Pick<Pull, 'repo' | 'number' | 'head'>): PhonePullT['fix'] => {
     const f = fixing.get(headOf(p))
     if (!f || now() - f.at > FIXING_MS) return undefined
+    // 会话行上只留最近一句的结果:看到过就记下,后来说了别的也不忘
     const said = f.say ? d.session(f.session)?.said : undefined
-    return said && said.id === f.say && said.state === 'failed' ? 'failed' : said && said.id === f.say && said.state === 'sending' ? 'sending' : 'sent'
+    if (said && said.id === f.say) f.state = said.state
+    return f.state === 'failed' || f.state === 'sending' ? f.state : 'sent'
   }
   const view = (p: Pull): PhonePullT => {
-    const { jobs: _j, created_at: _c, ...rest } = p, id = d.trace.of(p.repo, p.number), s = id ? d.session(id) : null, fix = p.ci === 'fail' ? fixOf(p) : undefined
+    const { jobs: _j, created_at: _c, ...rest } = p, id = d.trace.of(p.repo, p.number, p.created_at), s = id ? d.session(id) : null, fix = p.ci === 'fail' ? fixOf(p) : undefined
     return { ...rest, ...(id && s ? { session: { id, project: s.project, source: s.source } } : {}), ...(fix ? { fix } : {}) }
   }
   const tell = (pulls: Pull[]) => {
-    const was = d.told.load(), told = Object.fromEntries(Object.entries(was ?? {}).filter(([, t]) => now() - t < KEEP_MS))
+    const was = d.told.load(), told = Object.fromEntries(Object.entries(was ?? {}).filter(([k, t]) => now() - t < KEEP_MS || pulls.some(p => headOf(p) === k)))
     for (const p of pulls) {
       const key = headOf(p)
       if (p.ci !== 'fail' || told[key]) continue
@@ -68,7 +70,7 @@ export function makePulls(d: PullsDeps) {
     }
     if (!was || Object.keys(was).join() !== Object.keys(told).join()) d.told.save(told)
   }
-  const scan = (since: number) => { try { d.trace.scan(since - 60_000) } catch (e) { d.log(`trace: ${String(e)}`) } }
+  const scan = (since: number) => { try { d.trace.scan(since) } catch (e) { d.log(`trace: ${String(e)}`) } }
   const refresh = () => asking ??= (async () => {
     try {
       const pulls = await d.github.mine()
@@ -102,7 +104,7 @@ export function makePulls(d: PullsDeps) {
     fix: (seen: Seen, session: string) => act(seen, async p => {
       if (p.ci !== 'fail') return { ok: false, error: 'pull_moved' }
       scan(p.created_at)
-      const id = d.trace.of(p.repo, p.number)
+      const id = d.trace.of(p.repo, p.number, p.created_at)
       if (!id || !d.session(id)) return { ok: false, error: 'pull_no_session' }
       if (id !== session) return { ok: false, error: 'pull_moved' }
       const before = fixOf(p)
@@ -120,7 +122,7 @@ export function makePulls(d: PullsDeps) {
     }),
     merge: (seen: Seen) => act(seen, async p => {
       if (p.merge !== 'ready') return { ok: false, error: 'pull_not_ready' }
-      const r = await d.github.merge(p.repo, p.number, p.head)
+      const r = await d.github.merge(p)
       d.log(`merge ${headOf(p).slice(0, -31)} into ${p.base}: ${r}`)
       return r === 'merged' ? { ok: true } : r === 'queued' ? { ok: true, queued: true } : { ok: false, error: r === 'unsure' ? 'pull_unsure' : 'pull_not_ready' }
     }),

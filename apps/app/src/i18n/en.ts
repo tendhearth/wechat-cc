@@ -813,7 +813,7 @@ const en = {
   'pulls.merge': 'Merge into {base}',
   'pulls.mergeConfirm': 'Tap again to merge into {base}',
   'pulls.merged': 'Merged into {base}.',
-  'pulls.queued': 'In the merge queue. It merges once the checks there pass.',
+  'pulls.queued': 'GitHub has it. It merges on its own once its checks pass.',
   'pulls.github': 'Open in GitHub',
   'pulls.moved': 'It changed since you opened this. Here is the latest.',
   'pulls.notReady': 'It can no longer be merged. Here is the latest.',
