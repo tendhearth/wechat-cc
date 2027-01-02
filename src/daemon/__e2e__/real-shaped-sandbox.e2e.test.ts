@@ -35,6 +35,7 @@ import { encodeNativeHistoryKey } from '../../adapters/workbench/native-history'
 import { DEFAULT_AGY_MODEL } from '../../adapters/executors/agy/agy-agent-provider'
 import { removeTempDir } from '../../lib/test-temp'
 import { deviceIdOf } from '../../features/phone/device-store'
+import { fakeGithub } from './fake-github'
 import { SANDBOX_OWNER, startRealShapedDaemon, type RealShapedDaemon, type RealShapedOpts } from './real-shaped'
 import { makeThreadsStore } from '../../lib/threads-store'
 import { makeMatterStore } from '../../adapters/store/matters-store'
@@ -210,7 +211,7 @@ const codexScript: FakeSdkScript = {
 const boot = (more: Pick<RealShapedOpts, 'terminalTranscriptRoots' | 'stateDir' | 'agentConfigPatch' | 'speechFlushIntervalMs' | 'scheduledJobsIntervalMs' | 'reminderIntervalMs' | 'machineIdleS' | 'escalateAfterMs' | 'recordSessionAuth'> = {}) => startRealShapedDaemon({
   ...more,
   agentConfigPatch: { account_enabled: true, ...more.agentConfigPatch },
-  claudeScript, codexScript,
+  claudeScript, codexScript, gh: fakeGithub({ repo: 'owner/sandbox', number: 7, title: '沙盒里的一条 PR', head: 'd'.repeat(40) }).exec,
   // 只替身模型边界:让手动睡眠走正常成功路径,不发真实模型请求。
   moderatorScript: { onEval: async (prompt) => {
     // 主动开口的挑选:替身照真模型的样子回一条(没答上来会安静,不会替它挑)。
