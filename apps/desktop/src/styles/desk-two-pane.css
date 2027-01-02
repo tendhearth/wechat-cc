@@ -906,6 +906,49 @@ html[data-desk-wide][data-mode="dashboard"] .window-drag-titlebar { display: non
   font-size: var(--th-size-small);
 }
 [data-desk-wide] .thing-compose-status button { margin-inline-start: auto; }
+[data-desk-wide] .thing-pick { order: 2; font: 400 var(--th-size-small)/1.6 var(--th-font-desk-ui); }
+[data-desk-wide] .thing-pick[aria-pressed="true"] { color: var(--th-accent); }
+[data-desk-wide] :is(.thing-picks, .thing-pick-panel) {
+  flex: none;
+  box-sizing: border-box;
+  width: var(--desk-thread-width);
+  margin: 0 auto;
+  padding-bottom: var(--th-space-s);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--th-space-s);
+  color: var(--th-ink-soft);
+  font: 400 var(--th-size-small)/1.6 var(--th-font-desk-ui);
+}
+[data-desk-wide] :is(.thing-picks, .thing-pick-panel)[hidden] { display: none; }
+[data-desk-wide] .thing-pick-panel p { flex: 1 0 100%; margin: 0; }
+[data-desk-wide] .thing-pick-own { display: flex; gap: var(--th-space-s); }
+[data-desk-wide] .thing-pick-own input {
+  width: 15em;
+  padding: var(--th-space-xs) var(--th-space-s);
+  border: 1px solid var(--th-rail);
+  border-radius: var(--th-radius-nav);
+  background: transparent;
+  color: var(--th-ink);
+  font: inherit;
+}
+[data-desk-wide] :is(.thing-pick-page, .thing-pick-own button, .thing-pick-chip) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--th-space-s);
+  max-width: 100%;
+  padding: var(--th-space-xs) var(--th-space-s);
+  border: 0;
+  border-radius: var(--th-radius-nav);
+  background: var(--th-rail);
+  color: var(--th-ink);
+  font: inherit;
+}
+[data-desk-wide] :is(.thing-pick-page, .thing-pick-own button) { cursor: pointer; }
+[data-desk-wide] .thing-pick-chip > span { overflow: hidden; max-width: 18em; white-space: nowrap; text-overflow: ellipsis; }
+[data-desk-wide] .thing-pick-chip img { width: 48px; height: 32px; border-radius: var(--th-radius-nav); object-fit: cover; }
+[data-desk-wide] .thing-pick-chip button { padding: 0 var(--th-space-xs); border: 0; background: transparent; color: var(--th-ink-soft); font: inherit; cursor: pointer; }
 [data-desk-wide] .thing-handoff {
   order: 2;
   margin-inline-start: var(--th-space-s);

@@ -21,6 +21,7 @@ mod html_preview;
 mod nav_guard;
 mod main_navigation;
 mod island;
+mod web_pick;
 mod island_geometry;
 mod island_quota;
 #[cfg(any(test, feature = "qa-webdriver"))]
@@ -606,6 +607,18 @@ fn island_set_size(window: WebviewWindow, width: f64, height: f64) -> Result<(),
 fn island_quota(window: WebviewWindow) -> Result<island_quota::Reply, String> {
     island::only_from(window.label(), island::LABEL)?;
     Ok(island_quota::reply(window.app_handle()))
+}
+
+// 网页点选(src/web_pick.rs):只有主窗口能开、能问。
+#[tauri::command]
+async fn web_pick_open(window: WebviewWindow, url: String) -> Result<(), String> {
+    island::only_from(window.label(), "main")?;
+    web_pick::open(window.app_handle(), &url).await
+}
+#[tauri::command]
+async fn web_pick_poll(window: WebviewWindow, armed: bool) -> Result<web_pick::Reply, String> {
+    island::only_from(window.label(), "main")?;
+    Ok(web_pick::poll(window.app_handle(), armed).await)
 }
 
 // Spawn the bundled sidecar and collect its stdout. Stderr is forwarded as
@@ -1947,6 +1960,8 @@ pub fn run() {
             island_layout,
             island_set_size,
             island_quota,
+            web_pick_open,
+            web_pick_poll,
             show_main_window,
             take_pending_navigate,
             wechat_daemon_pid,

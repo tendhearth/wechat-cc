@@ -6,6 +6,7 @@ import { createWriteStream } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
 import { assertExpectedSource, assertLaneAllowed, isInsideLab, miniConfiguration, assertEmbeddedEndpoint, offlineEnvironment } from './macmini-ui-protocol.mjs'
+import { webPickAcceptance } from './macmini-embedded-web-pick.mjs'
 import { islandAcceptance, islandLogLines, islandQuit, resetIslandSetting, watchCrashReports } from './macmini-embedded-island.mjs'
 
 const mini = miniConfiguration({ computerName: execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8' }).trim(),
@@ -309,6 +310,10 @@ async function run() {
     assert.deepEqual(report.desk, { modelChanges: [{ job: 'chat', provider: 'agy', model: 'gemini-4-hydrogen-medium' }], entryReads: 2,
       sayAttempts: [{session_id:'qa-review-40',text:'请再核对外测状态'}] })
     report.checks.push('native CLI and daemon requests blocked', 'model changed on the real assignments page', 'options recovered with draft and Codex retained')
+    // 网页点选:单独的窗口、网页碰不到 app、截图。
+    report.webPick = {}
+    await webPickAcceptance({ invoke, command, switchWindow, until }, report.webPick, output)
+    report.checks.push('the web picker opened only a page on this computer, that page could not call the app or leave, and its screenshot came back')
     // 屏幕顶上的小岛:真窗口里开、读原生事实、展开、点一行、关;最后带着它退出。细节和没验到的写在 macmini-embedded-island.mjs。
     const locked = /"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(execFileSync('/usr/sbin/ioreg', ['-n','Root','-d1'], {encoding:'utf8'}))
     const islandDriver = { command, execute, invoke, click, switchWindow, until, screenshot, consoleLocked: locked }

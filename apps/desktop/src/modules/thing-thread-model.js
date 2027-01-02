@@ -70,6 +70,8 @@ export function reopenRefusal(error) {
   const text = String(error)
   if (/cli_session_gone/.test(text)) return '原来的记录已经不在了，接不回去；可以新开一条'
   if (/cli_computer_offline/.test(text)) return '那台电脑现在没连上，这句没送出'
+  if (/pick_upload|invalid_attachment|images_not_wired/.test(text)) return '网页截图没传上去，这句没发出去；可以移除截图再发'
+  if (/pick_too_long/.test(text)) return '话和点选的位置加起来太长，这句没发出去'
   if (/cli_folder_gone/.test(text)) return '原来的文件夹已经不在了，接不回去；可以新开一条'
   return ''
 }

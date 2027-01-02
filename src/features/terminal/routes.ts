@@ -22,6 +22,7 @@ import { workbenchErrorHttp } from '@wechat-cc/protocol'
 import { TERMINAL_SAY_POLL_CAP_MS, type TerminalSay } from './terminal-say'
 import type { TerminalHooksService } from './hooks'
 import type { makeTerminalFocus } from './focus'
+import type { makeSessionPages } from './session-pages'
 import type { ProjectMemoryRequest } from './project-memory'
 import type { SessionTopic } from './session-topic'
 
@@ -29,6 +30,8 @@ import type { SessionTopic } from './session-topic'
 export interface TerminalRoutesDeps {
   participation?:ParticipationRoutesDeps
   terminalFocus?: ReturnType<typeof makeTerminalFocus>
+  /** 这条会话的项目在本机开着哪些网页(session-pages.ts)。 */
+  sessionPages?: ReturnType<typeof makeSessionPages>
   scanPresessions?: () => Promise<void>
   projectMemory(request: ProjectMemoryRequest): Promise<{ context: string; reason: string }>
   /** 终端 claude / codex 会话的 hook 事件入口 + 登记处(v76)。 */
@@ -141,6 +144,10 @@ export function terminalRoutes(deps: TerminalRoutesDeps): RouteTable {
       if (caller?.origin !== 'operator' || caller.tier !== 'admin') return { status: 403, body: { error: 'forbidden' } }
       const sessionId = (body as { session_id: string }).session_id
       return { status: 200, body: await deps.terminalFocus?.focus(sessionId) ?? { ok: false, method: 'none', reason: 'no_location' } }
+    },
+    'GET /v1/cli/pages': async (q, _body, caller) => {
+      if (caller?.origin !== 'operator' || caller.tier !== 'admin') return { status: 403, body: { error: 'forbidden' } }
+      return { status: 200, body: await deps.sessionPages?.(q.get('session_id') ?? '') ?? { ok: true, here: false, pages: [] } }
     },
     'GET /v1/cli/sessions': async (q, _body, caller) => {
       const includeUnhooked = q.get('unhooked') === '1' && (caller?.origin === 'device' || caller?.origin === 'operator')
