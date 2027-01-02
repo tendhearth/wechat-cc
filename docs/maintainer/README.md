@@ -87,6 +87,7 @@ wechat-cc self change "<需求>"       # --no-deploy 只合 dev;--list / --resum
 | [mobile-presence.md](mobile-presence.md) | 手机此刻、待处理入口、成果与回忆,断线提交和冻结资产的接线边界 |
 | [ci-and-flakes.md](ci-and-flakes.md) | 合并门和每晚全量两档、Windows 排除清单的规矩、`ci triage` 与 flake 登记表、PR 与合并纪律 |
 | [self-change.md](self-change.md) | 让 CC 自己改自己:五道闸门、修复轮上限、退出码、停机与 `--unhalt`、微信不通时怎么拍板(`--approve` / 桌面卡)、禁改清单、费用、微信「自改」 |
+| [app-live-update.md](app-live-update.md) | 手机界面热更新:`scripts/app-update.ts publish`、退回、原生变了怎么办、签名钥匙在哪 |
 | [cli-auto-upgrade.md](cli-auto-upgrade.md) | 外部 agent CLI(claude / codex / cursor-agent / agy)自动升级:官方升级器、只在空闲时、升级后自检 + 协议烟测、自动退回与坏版本、`wechat-cc cli status\|upgrade\|rollback` |
 | [reply-delivery.md](reply-delivery.md) | 回复交付只剩一条路(D3 删了 legacy / shadow 与 `reply_delivery` 回滚)、排查看哪几行日志 |
 | [speech-audit.md](speech-audit.md) | S4 历史送达证据回填、只读对账与七天影子观察口径 |

@@ -35,6 +35,7 @@ import type { ChatModelViewT } from '../backend/types'
 import { space } from '../ui/tokens'
 import { PhoneJoinEntry } from './PhoneJoinCards'
 import { TopBar } from '../ui/TopBar'
+import { UpdateNotice } from '../ui/UpdateNotice'
 import { Txt } from '../ui/Txt'
 import { useTheme } from '../ui/useTheme'
 import { textAfterSend, type Bubble } from '../view/chat'
@@ -230,7 +231,7 @@ export default function Chat() {
         <PhoneJoinEntry />
       </View> : null}
       <PlacesStrip places={places.places} stale={places.stale} selected={place?.key ?? null} onSelect={p => setPlaceKey(p?.key ?? null)} onOpen={(href, p) => { places.seen(p); router.push(href as never) }} onAnswer={places.answer} answering={places.answering} />
-      <View style={{ paddingHorizontal: space.xl }}><ConnectionNotice />{backend.mode === 'demo' ? <DemoBanner /> : null}</View>
+      <View style={{ paddingHorizontal: space.xl }}><ConnectionNotice />{backend.mode === 'demo' ? <DemoBanner /> : null}<UpdateNotice busy={!!text.trim() || images.length > 0 || sending} /></View>
       {stream?.running&&backend.stopConversation?<Button testID="conversation-stop" kind="secondary" label={t(lang,stopTurn===stream.running.turnId?'progress.stopConfirm':'progress.stop')} onPress={()=>void stopConversation()} />:null}
       {stopError?<Txt role="meta" tone="inkSoft">{t(lang,'progress.stopFailed')}</Txt>:null}
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>

@@ -8,6 +8,7 @@ import { makeDemoBackend } from '../backend/demo'
 import { BackendError, type Backend, type ChatPageT } from '../backend/types'
 import { clearDrafts, getDraft, putReceipt, setDraft } from './drafts'
 import { withLang, withProviders } from './providers.test-support'
+import { dropOutgoing, sendOutgoing } from './terminal-outbox'
 import Chat from '../ui/ConversationScreen'
 import DevE2E from '../app/dev-e2e'
 const scrollHost = vi.hoisted(() => ({ offset: vi.fn() }))
@@ -34,6 +35,9 @@ vi.mock('react-native', async () => {
 })
 // 设备边界:系统语言、录音 / 播放、文件系统(真页面、真 Provider、真 TopBar / Markdown / ReplyExtras 都照常渲染)。
 vi.mock('expo-localization', () => ({ getLocales: () => [] }))
+const updates = vi.hoisted(() => ({ pending: false, reload: vi.fn(async () => {}) }))
+vi.mock('expo-notifications', () => ({ clearLastNotificationResponse() {} }))
+vi.mock('expo-updates', () => ({ isEnabled: false, useUpdates: () => ({ isUpdatePending: updates.pending }), reloadAsync: updates.reload }))
 vi.mock('expo-constants', () => ({ default: { expoConfig: { extra: { e2eBuild: true } } } }))
 vi.mock('expo-secure-store', () => ({ AFTER_FIRST_UNLOCK: 'after-first-unlock', getItemAsync: route.keychainRead, setItemAsync: route.keychainWrite, deleteItemAsync: route.keychainDelete }))
 vi.mock('expo-audio', () => ({ createAudioPlayer: () => ({}), setAudioModeAsync: async () => {} }))
@@ -57,6 +61,20 @@ beforeEach(() => { scrollHost.offset.mockClear(); route.params = {}; route.push.
 afterEach(async () => { await act(() => root.unmount()); container.remove() })
 
 describe('native chat feedback', () => {
+  it('新界面下好了:首页一行,点了才换;话写到一半时不出来', async () => {
+    updates.pending = true
+    try {
+      await mount(empty())
+      const input = byId('chat-input') as HTMLTextAreaElement, type = (v: string) => act(() => { input.value = v; input.dispatchEvent(new Event('input', { bubbles: true })) })
+      expect(byId('update-ready').textContent).toContain('界面有新版')
+      await type('写到一半'); expect(byId('update-ready')).toBeNull()
+      await type('')
+      await act(() => sendOutgoing({ cliSay: async () => { throw new BackendError('offline') } } as never, 's', { text: '', images: [], live: false, prevId: null }))
+      expect(byId('update-ready')).toBeNull()
+      await act(() => dropOutgoing('s')); expect(byId('update-ready')).not.toBeNull(); expect(updates.reload).not.toHaveBeenCalled()
+      await click('update-ready'); expect(updates.reload).toHaveBeenCalledOnce()
+    } finally { updates.pending = false }
+  })
   it('chat-waiting 验收页:接着说的先等着,拿回来就回到输入框,不碰配对', async () => {
     route.params = { op: 'chat-waiting' }
     vi.stubGlobal('__DEV__', false)

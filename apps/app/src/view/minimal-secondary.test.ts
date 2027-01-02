@@ -37,6 +37,7 @@ vi.mock('react-native', async () => {
 vi.mock('react-native-safe-area-context', async () => ({ SafeAreaView: (await import('../ui/native-motion.test-support')).View }))
 vi.mock('expo-router', async () => ({ ...await (await import('../ui/native-motion.test-support')).routerBoundary(), useRouter: () => route, useIsFocused: () => true, useLocalSearchParams: () => route.params }))
 vi.mock('expo-localization', () => ({ getLocales: () => [] }))
+vi.mock('expo-updates', () => ({ isEnabled: false, useUpdates: () => ({ isUpdatePending: false, currentlyRunning: { isEmbeddedLaunch: true } }) }))
 vi.mock('expo-constants', () => ({ default: { expoConfig: { version: '1.0.0' } } }))
 vi.mock('expo-secure-store', () => ({ AFTER_FIRST_UNLOCK: 'after-first-unlock', getItemAsync: async () => null, deleteItemAsync: async () => {}, setItemAsync: async () => {} }))
 vi.mock('expo-notifications', () => ({

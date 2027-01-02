@@ -9,6 +9,8 @@ import type { Lang } from '../i18n'
 import { t } from '../i18n'
 import { useLang } from '../i18n/useLang'
 import { secondaryText as st } from '../i18n/minimal-secondary'
+import { useUpdates } from 'expo-updates'
+import { versionLine } from '../net/live-update'
 import { usePush } from '../push/PushProvider'
 import { useBackendCtx } from '../state/BackendProvider'
 import { useConnection } from '../state/hooks'
@@ -34,6 +36,7 @@ export default function Settings() {
   const refreshControl = useAccountRefreshControl(panel === 'account')
   const [unpairing, setUnpairing] = useState(false)
   const push = usePush()
+  const { currentlyRunning } = useUpdates()
   const [testing, setTesting] = useState(false)
   const testingRef = useRef(false)
   const unpairingRef = useRef(false)
@@ -144,7 +147,7 @@ export default function Settings() {
         {disclosure('about', st(lang, 'about'), 'info')}
         {panel === 'about' ? <View testID="settings-about" style={{ gap: space.m, paddingVertical: space.s }}>
           <LinkRow style={rowStyle} testID="settings-font-licences" label={st(lang, 'licences')} onPress={() => router.push('/licences')} />
-          <Txt role="small" tone="inkSoft">{t(lang, 'settings.version')} {Constants.expoConfig?.version ?? '—'} · {t(lang, 'settings.copyright')}</Txt>
+          <Txt role="small" tone="inkSoft">{t(lang, 'settings.version')} {versionLine(Constants.expoConfig?.version, Constants.nativeBuildVersion, currentlyRunning)} · {t(lang, 'settings.copyright')}</Txt>
         </View> : null}
         </View>
         {!demo ? <View style={{ marginTop: space.xl }}>
