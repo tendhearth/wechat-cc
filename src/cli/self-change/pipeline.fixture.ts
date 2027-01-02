@@ -100,7 +100,7 @@ export interface FakeOpts {
   ask?: () => { hash: string; code: string | null; delivered?: boolean } | null
   health?: boolean
   resolve?: boolean
-  ciTriage?: (opts: { sha: string; branch: string }) => TriageReport
+  ciTriage?: (opts: { sha: string; branch: string; pushBranch?: string }) => TriageReport
   /** 缺省:开出 #77、合成功。 */
   forge?: Partial<Forge>
   deploy?: SelfDeployResult
@@ -165,7 +165,7 @@ export function makeFakeDeps(opts: FakeOpts = {}): { deps: PipelineDeps; rec: Re
     ciTriage: async o => ({ report: opts.ciTriage ? opts.ciTriage(o) : greenTriage(o.sha), exitCode: 0 }),
     forge: {
       ensurePr: async o => { rec.forge.push(['ensurePr', o.branch, o.base, o.title]); return opts.forge?.ensurePr ? opts.forge.ensurePr(o) : { number: 77, url: 'https://github.com/x/y/pull/77' } },
-      land: async o => { rec.forge.push(['land', String(o.pr), o.base]); return opts.forge?.land ? opts.forge.land(o) : { exitCode: 0, message: '合完 1 层' } },
+      land: async o => { rec.forge.push(['land', String(o.pr), o.base]); return opts.forge?.land ? opts.forge.land(o) : { exitCode: 0, message: '合完 1 层', mergeSha: 'a'.repeat(40) } },
       close: async o => { rec.forge.push(['close', String(o.pr)]); if (opts.forge?.close) await opts.forge.close(o) },
     },
     deploy: async root => { rec.deployed.push(root); return opts.deploy ?? okDeploy() },

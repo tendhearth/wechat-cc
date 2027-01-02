@@ -23,7 +23,7 @@ import type { SelftestReport } from '../selftest'
 import { fixPrompt, implementBrief, parseReviewVerdict, reviewPrompt, revertPrompt } from './brief'
 import type { SelfChangeConfig } from './config'
 import { writeSelfChangeConfigPatch } from './config'
-import type { Git } from './git'
+import { identityArgs, type Git } from './git'
 import { FORBIDDEN_EXCEPTIONS, FORBIDDEN_GLOBS, SELF_CHANGE_DEFAULTS, forbiddenPaths } from './policy'
 import type { ImplementRunner, ReviewerChoice } from './runner'
 import { providerDisplayName } from '../../domain/provider-display-names'
@@ -62,7 +62,8 @@ export interface PipelineDeps {
    * (daemon 的凭据不能进测试 / 构建子进程),并且带 `windowsHide: true`。
    */
   exec: (cmd: string, args: string[], opts: { cwd: string; timeoutMs: number }) => Promise<{ code: number | null; stdout: string; stderr: string }>
-  ciTriage: (opts: { sha: string; branch: string }) => Promise<{ report: TriageReport; exitCode: number }>
+  /** pushBranch:只认这条分支推送触发的那一轮(同一个提交上 PR 的绿灯不算)。 */
+  ciTriage: (opts: { sha: string; branch: string; pushBranch?: string }) => Promise<{ report: TriageReport; exitCode: number }>
   /** 开 PR / 等 CI 合 / 关 PR(forge.ts)。 */
   forge: Forge
   recordDeployFailure?: (sha: string, stage: 'deploy' | 'selftest') => void
@@ -181,20 +182,10 @@ export function isDirty(d: PipelineDeps, cwd: string): boolean {
 /**
  * 执行者忘了提交不算失败(它常常改完就交差)。这里替它提交,
  * 提交信息说清楚是谁提交的,人回头看 log 时不会以为是执行者干的。
- *
- * 身份:全局配置里有就用主人的;没有(打包机、CI 容器)就临时给一个,
- * 否则 `git commit` 会以 "Please tell me who you are" 整条失败。
  */
 export function commitAll(d: PipelineDeps, cwd: string, message: string): void {
   git(d, cwd, ['add', '-A'])
-  // 两个都要有:只配了 user.email(或只配了 name)的机器上,git 照样拒绝提交。
-  const has = (key: string): boolean => {
-    const r = d.git.run(['config', '--get', key], { cwd })
-    return r.code === 0 && r.stdout.trim().length > 0
-  }
-  const identity = has('user.email') && has('user.name')
-    ? []
-    : ['-c', 'user.name=wechat-cc self-change', '-c', 'user.email=self-change@wechat-cc.local']
+  const identity = identityArgs(args => d.git.run(args, { cwd }))
   git(d, cwd, [...identity, 'commit', '-m', message])
 }
 
@@ -799,9 +790,9 @@ async function approval(s: SelfChangeState, d: PipelineDeps): Promise<StepOutcom
  * 交给 `ci land` 合那个 PR(squash),再把工作树放到合进去的那条提交上,deploy 的断言照旧认 `merge.sha`。
  *
  * 以前是 rebase + 不带 `--force` 的快进推 dev:一条改动在 GitHub 上没有记录,dev 上是执行者的一串零碎提交。
- * 现在跟人走同一条路(设计稿 2026-10-23-cc-runs-development §6 第 3 步)。dev 在这中间前进了也不在本地 rebase:
- * 冲突时 GitHub 拒合(⇒ merge_conflict,分支和 PR 都留着),不冲突就 squash 在最新的 dev 上 —— 那时合入的树
- * CI 没跑过,记 `rebased`,报告里说清楚(spec 的取舍不变:不让主人为此再等一轮 CI,正式闸门是推 dev 那一次)。
+ * 现在跟人走同一条路(设计稿 2026-10-23-cc-runs-development §6 第 3 步)。dev 在这中间前进了(2027-01-02 起没有
+ * 合并队列、大家直推):land 把最新的 dev 合进分支、重等一轮 CI 再合,不用主人重新拍板;冲突就停(⇒ merge_conflict,
+ * 分支和 PR 都留着)。万一合的那一瞬间 dev 又动了、合入的树跟 CI 跑过的不一样:记 `rebased`,deploy 那一步等推 dev 那一轮 CI 绿了才动手。
  *
  * ci land 要在 detached、干净的树里跑(它是给整合者写的,会 checkout / rebase;单层 PR 其实不会)。
  */
@@ -816,7 +807,7 @@ async function merge(s: SelfChangeState, d: PipelineDeps): Promise<StepOutcome> 
       return { ok: false, fail: 'merge_failed', detail: `开不了进 ${d.config.branch} 的 PR:${errText(err)}` }
     }
     git(d, dir, ['checkout', '-q', '--detach'])
-    const landed = await d.forge.land({ cwd: dir, pr: pr.number, base: d.config.branch })
+    const landed = await d.forge.land({ cwd: dir, pr: pr.number, base: d.config.branch, branch: s.branch, approved: s.ci.sha })
     if (landed.exitCode !== CI_LAND_EXIT.landed) {
       // 合不进去(冲突)、dev / head 被人动过 ⇒ 远端和这条改动对不齐,要重来一轮;别的(CI 红了、超时、gh 出错)⇒ 人看。
       const conflict = landed.exitCode === CI_LAND_EXIT.conflict || landed.exitCode === CI_LAND_EXIT.moved
@@ -824,30 +815,36 @@ async function merge(s: SelfChangeState, d: PipelineDeps): Promise<StepOutcome> 
     }
 
     // 树放到合进去的那条上,merge.sha 读的是树自己的 HEAD —— deploy 断言的就是这两者一致。
-    // 经合并队列合的:放到**这个 PR 的合入提交**上(队列同批可能还快进了别人的,顶端不是这一个),先核它确实在 base 上。
+    // 放到**这个 PR 的合入提交**上(队列同批、或者别人紧跟着直推,顶端都可能不是这一个),先核它确实在 base 上。
     git(d, dir, ['fetch', 'origin', d.config.branch], { timeoutMs: NETWORK_TIMEOUT_MS })
-    if (landed.viaQueue && !landed.mergeSha) {
-      return { ok: false, fail: 'merge_failed', detail: `PR #${pr.number} 经合并队列合进 ${d.config.branch} 了,但拿不到它的合入提交(队列同批可能还有别人的):不部署,人看一眼` }
+    if (!landed.mergeSha) {
+      return { ok: false, fail: 'merge_failed', detail: `PR #${pr.number} 合进 ${d.config.branch} 了,但拿不到它的合入提交(顶端可能是别人的):不部署;wechat-cc self change --resume ${s.id} 接着来` }
     }
     // 核不到(不在 base 上、git 出错)⇒ 停下来不部署:代码已经在 base 上了,但部署哪一条不能猜(#1119 复审)。
-    if (landed.mergeSha && d.git.run(['merge-base', '--is-ancestor', landed.mergeSha, `origin/${d.config.branch}`], { cwd: dir }).code !== 0) {
+    if (d.git.run(['merge-base', '--is-ancestor', landed.mergeSha, `origin/${d.config.branch}`], { cwd: dir }).code !== 0) {
       return { ok: false, fail: 'merge_failed', detail: `PR #${pr.number} 已合进 ${d.config.branch},但核不到合入提交 ${landed.mergeSha.slice(0, 8)} 在 origin/${d.config.branch} 上:不部署,人看一眼` }
     }
-    git(d, dir, ['checkout', '-q', '--detach', landed.mergeSha ?? `origin/${d.config.branch}`])
+    git(d, dir, ['checkout', '-q', '--detach', landed.mergeSha])
     const head = git(d, dir, ['rev-parse', 'HEAD']).trim()
     s.merge.sha = head
-    // 合入的树和 CI 跑的树一样吗?不一样 = 等拍板期间 dev 上多了别人的提交。
+    // 合之前同步过 base ⇒ CI 真跑过的是同步后的那条,不是拍板前的那条。
+    const tested = landed.testedHead ?? s.ci.sha
+    const synced = !!s.ci.sha && tested !== s.ci.sha
+    // 合入的树和 CI 跑的树一样吗?不一样 = 合的那一瞬间 dev 上又多了别人的提交(或者上一次停在合完之后,接着来的)。
     // 经合并队列合的:合进去的组合就是队列那一轮测过的,不算「合入的树 CI 没跑过」。
-    s.merge.rebased = !landed.viaQueue && !!s.ci.sha && d.git.run(['diff', '--quiet', s.ci.sha, head], { cwd: dir }).code !== 0
+    s.merge.rebased = !landed.viaQueue && !!tested && d.git.run(['diff', '--quiet', tested, head], { cwd: dir }).code !== 0
     // dev 多出来的提交可能改过依赖。
     const install = await d.exec('bun', ['install', '--frozen-lockfile'], { cwd: dir, timeoutMs: SELF_CHANGE_DEFAULTS.tests_timeout_ms })
     if (install.code !== 0) d.log(`[self-change] 合入后 bun install 失败(构建会再报):${tail(install.stderr || install.stdout, 5)}`)
 
     // 删远端分支失败只记一笔:代码已经在 dev 上了,一个残留分支不值得把整条判失败。
-    const del = d.git.run(['push', 'origin', '--delete', s.branch], { cwd: dir, timeoutMs: NETWORK_TIMEOUT_MS })
+    // 带租约:合完以后别人又往这条分支推了东西,就留着不删。
+    const mergedHead = landed.mergedHead ?? tested
+    const lease = mergedHead ? [`--force-with-lease=refs/heads/${s.branch}:${mergedHead}`] : []
+    const del = d.git.run(['push', ...lease, 'origin', '--delete', s.branch], { cwd: dir, timeoutMs: NETWORK_TIMEOUT_MS })
     if (del.code !== 0) d.log(`[self-change] 删远端分支 ${s.branch} 失败(不影响结果):${del.stderr.trim()}`)
 
-    await notify(s, d, `自改 #${s.id} 已合入 ${d.config.branch}(PR #${pr.number},${s.merge.sha.slice(0, 8)})${s.noDeploy ? ',按 --no-deploy 不部署' : ',开始部署'}`)
+    await notify(s, d, `自改 #${s.id} 已合入 ${d.config.branch}(PR #${pr.number},${s.merge.sha.slice(0, 8)})${synced ? `;等拍板时 ${d.config.branch} 动过,已同步并重跑 CI` : ''}${s.noDeploy ? ',按 --no-deploy 不部署' : ',开始部署'}`)
     return { ok: true, next: s.noDeploy ? 'report' : 'deploy' }
   })
 }
@@ -912,6 +909,15 @@ async function deploy(s: SelfChangeState, d: PipelineDeps): Promise<StepOutcome>
   // 装错东西不算「机器坏了」,是「不知道该装什么」—— 不加 fail_streak、不停机,
   // 要的是人来看一眼(把 `<workdir>/runs/<id>` 删掉,`--resume` 会按批准的提交重开)。
   if (mismatch) return mismatch
+
+  // 合出来的这一版 PR 上没测过(合的那一瞬间 dev 又动了)⇒ 等它推进 dev 那一轮绿了才部署。放在这里而不是 merge:
+  // `--resume` 直接从 deploy 起步也绕不过去,`--no-deploy` 又用不着等。机器没坏,不推 fail_streak。
+  if (s.merge.rebased && s.merge.sha) {
+    const { report, exitCode } = await d.ciTriage({ sha: s.merge.sha, branch: d.config.branch, pushBranch: d.config.branch })
+    if (report.verdict !== 'green') {
+      return { ok: false, fail: 'ci_unavailable', detail: `已合进 ${d.config.branch}(${s.merge.sha.slice(0, 8)}),但合的时候 ${d.config.branch} 又动了,合出来的这一版没看到绿的 CI(ci triage 退 ${exitCode})。没部署;wechat-cc self change --resume ${s.id} 接着来\n${formatTriage(report)}` }
+    }
+  }
 
   // 部署门(跟 `self ship` 同一道,设计稿 2026-10-23-cc-runs-development §6 第 4 步):什么都还没动的时候先问能不能动。
   // 两种都停在 deploy、不推 fail_streak(机器没坏,是现在不合适),`--resume` 从这里接着来。
@@ -1052,7 +1058,7 @@ async function report(s: SelfChangeState, d: PipelineDeps): Promise<StepOutcome>
     ...flakeLine(s),
   ]
   if (s.merge.rebased && s.ci.sha) {
-    lines.push(`注意:等拍板期间 ${d.config.branch} 上多了别人的提交,合入的树 CI 没跑过(CI 跑的是 ${s.ci.sha.slice(0, 8)});看推 ${d.config.branch} 那一次`)
+    lines.push(`注意:合的时候 ${d.config.branch} 上又多了别人的提交,合入的那一版跟 PR 上测的不一样;${s.noDeploy ? `没部署,看推 ${d.config.branch} 那一轮 CI` : `部署前已等推 ${d.config.branch} 那一轮 CI 绿了`}`)
   }
   await notify(s, d, lines.join('\n'))
   return { ok: true, next: 'done' }

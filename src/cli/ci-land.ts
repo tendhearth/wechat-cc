@@ -56,6 +56,8 @@ export interface CiLandOpts {
   parentOld?: string
   /** target 开着合并队列:进队列、等合,不要求跟 target 同步、不看 platformsProven(见文件头)。 */
   queue?: boolean
+  /** 只合这一个 PR、只合这个 head:叠着别的层(base 被改过)、head 不是它 ⇒ 一步不做就停。自改用(ci-land-sync.ts)。 */
+  expectHead?: string
   /** PR 重跑失败作业和合并队列重排共用,整串缺省最多 3 次,0 关闭。 */
   requeueUnclaimed?: number
 }
@@ -249,7 +251,11 @@ export function isNetworkError(stderr: string): boolean {
   return /SSL_ERROR|SSL_connect|Could not resolve|timed? ?out|Connection (reset|refused|closed)|unexpected disconnect|early EOF|HTTP (5\d\d)|\b50[234]\b|Bad Gateway|Service Unavailable|TLS handshake/i.test(stderr)
 }
 
-export interface CiLandResult { exitCode: number; merged: number[]; message: string; /** 队列模式:最后合进去的那一层在 target 上的合入提交。 */ mergeSha?: string; /** 经合并队列合的(这时没有 mergeSha 就不知道该部署哪一条)。 */ viaQueue?: boolean }
+export interface CiLandResult { exitCode: number; merged: number[]; message: string; /** 队列模式:最后合进去的那一层在 target 上的合入提交。 */ mergeSha?: string; /** 经合并队列合的(这时没有 mergeSha 就不知道该部署哪一条)。 */ viaQueue?: boolean
+  /** 不走队列、单独一个 PR 合进去时:CI 真跑过的那个 head。 */ testedHead?: string
+  /** 合进去的那个 head,核过是批准的那条(ci-land-sync.ts);不代表 CI 跑过。 */ mergedHead?: string
+  /** 一层都没合,只因为 target 走在这个 PR 前面(单独一个 PR 才给):同步分支、等新 CI 就能接着来(ci-land-sync.ts)。 */
+  behind?: { branch: string; head: string } }
 
 export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiLandResult> {
   const target = opts.target ?? 'dev'
@@ -291,14 +297,22 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
    * 要的那一个,后面 `origin/dev^ == devBefore` 那道照样查)。
    */
   const mergeLayer = async (n: number, head: string): Promise<ExecResult> => {
+    // --match-head-commit 只锁 head 不锁 base:等 CI 时 base 被改掉,会合进别的分支。自改每次发合并请求之前再看一眼。
+    const merge = (): ExecResult => {
+      if (opts.expectHead) {
+        const v = ghJson<{ baseRefName: string }>('pr', 'view', String(n), '--json', 'baseRefName')
+        if (v?.baseRefName !== target) return { code: 1, stdout: '', stderr: v ? `base 被改成了 ${v.baseRefName},应当是 ${target}` : '合之前核不到 PR 的 base' }
+      }
+      return gh('pr', 'merge', String(n), '--squash', '--match-head-commit', head)
+    }
     const isMerged = () => ghJson<{ state: string }>('pr', 'view', String(n), '--json', 'state')?.state === 'MERGED'
-    let r = gh('pr', 'merge', String(n), '--squash', '--match-head-commit', head)
+    let r = merge()
     for (let i = 0; r.code !== 0; i++) {
       if (isMerged()) { deps.log(`#${n} 回应丢了,但其实已经合了`); return { code: 0, stdout: '', stderr: '' } }
       if (i >= NET_RETRIES || !isNetworkError(r.stderr)) break
       deps.log(`网络抖了(${lastLine(r)}),${NET_BACKOFF_MS[i]! / 1000}s 后重试`)
       await deps.sleep(NET_BACKOFF_MS[i]!)
-      r = gh('pr', 'merge', String(n), '--squash', '--match-head-commit', head)
+      r = merge()
     }
     return r
   }
@@ -325,7 +339,10 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
   try { mergedPrs = JSON.parse(mergedList.stdout || '[]') as MergedPr[] } catch { return done(CI_LAND_EXIT.precondition, 'gh pr list --state merged 回的不是 JSON') }
   // 上一次排进队列、在两次 ci land 之间已经被合掉的:照实报合了(带合入提交),不说「不是开着的 PR」。
   if (!open.some(p => p.number === opts.top) && mergedPrs.some(p => p.number === opts.top)) {
-    const m = ghJson<{ baseRefName: string; mergeCommit: { oid: string } | null }>('pr', 'view', String(opts.top), '--json', 'baseRefName,mergeCommit')
+    const view = () => ghJson<{ baseRefName: string; mergeCommit: { oid: string } | null }>('pr', 'view', String(opts.top), '--json', 'baseRefName,mergeCommit')
+    let m = view()
+    // 刚合完那一会儿 GitHub 可能还没给出合入提交;自改要靠它认部署哪条,多问几次。
+    for (let n = 0; n < 4 && opts.expectHead && !m?.mergeCommit; n++) { await deps.sleep(BLIP_MS / 6); m = view() }
     if (m?.baseRefName === target) {
       merged.push(opts.top)
       const r = done(CI_LAND_EXIT.landed, `#${opts.top} 已经合进 ${target} 了(之前那次排的队)${m.mergeCommit ? `,合入 ${m.mergeCommit.oid.slice(0, 8)}` : ''}`)
@@ -335,6 +352,9 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
   let stack: Layer[]
   try { stack = resolveStack(opts.top, open, target, mergedPrs) } catch (e) { return done(CI_LAND_EXIT.precondition, (e as Error).message) }
   const topLayer = stack[stack.length - 1]!
+  if (opts.expectHead && (stack.length !== 1 || topLayer.landedParent || topLayer.oldHead !== opts.expectHead)) {
+    return done(CI_LAND_EXIT.moved, `#${opts.top} 跟要合的那一版对不上(应当直接进 ${target}、head ${opts.expectHead.slice(0, 8)};现在是 ${stack.map(l => `#${l.number}@${l.oldHead.slice(0, 8)}`).join(' → ')}):没合`)
+  }
   deps.log(`这一串(从下到上):${stack.map(l => `#${l.number} ${l.headRefName}@${l.oldHead.slice(0, 8)}`).join(' → ')}`)
   const above = open.filter(p => p.baseRefName === topLayer.headRefName)
   if (above.length) deps.log(`#${topLayer.number} 上面还叠着 ${above.map(p => `#${p.number}`).join('、')}:这次只合到 #${topLayer.number};它们以后 ci land 接着来`)
@@ -569,8 +589,10 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
   const deadline = deps.now() + (opts.timeoutMin ?? DEFAULT_TIMEOUT_MIN) * 60_000
   if (git('fetch', 'origin', target).code !== 0) return done(CI_LAND_EXIT.precondition, `git fetch origin ${target} 失败`)
   const devAtStart = git('rev-parse', `origin/${target}`).stdout.trim()
+  const behind = (): Pick<CiLandResult, 'behind'> =>
+    stack.length === 1 && !topLayer.landedParent ? { behind: { branch: topLayer.headRefName, head: pinnedTop } } : {}
   if (!opts.queue && !isAncestor(devAtStart, stack[0]!.oldHead)) {
-    return done(CI_LAND_EXIT.precondition, `#${stack[0]!.number} 落后 ${target}:先 rebase 到 origin/${target} 并推送,再运行 ci land 等新 CI`)
+    return { ...done(CI_LAND_EXIT.precondition, `#${stack[0]!.number} 落后 ${target}:先 rebase 到 origin/${target} 并推送,再运行 ci land 等新 CI`), ...behind() }
   }
   // 单独一个 PR ⇒ 现在就交给 GitHub 排队:它自己等 ci · gate 过了才进,不靠这台一直醒着。
   // 2026-12-28 #1318:检查 30 秒就绿了,主人合上了电脑,55 分钟后这台醒来才把它排进去。叠起来的照旧:下层要等最上面那个的 CI。
@@ -652,7 +674,7 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
   if (git('fetch', 'origin', target).code !== 0) return done(CI_LAND_EXIT.precondition, `git fetch origin ${target} 失败`)
   let devBefore = git('rev-parse', `origin/${target}`).stdout.trim()
   if (devBefore !== devAtStart) {
-    return done(CI_LAND_EXIT.moved, `${target} 在等待 CI 期间变了:先同步分支并等待新 PR CI,再合入`)
+    return { ...done(CI_LAND_EXIT.moved, `${target} 在等待 CI 期间变了:先同步分支并等待新 PR CI,再合入`), ...behind() }
   }
   for (let i = 0; i < stack.length; i++) {
     const layer = stack[i]!
@@ -673,10 +695,22 @@ export async function runCiLand(deps: CiLandDeps, opts: CiLandOpts): Promise<CiL
     if (git('fetch', 'origin', target).code !== 0) return done(CI_LAND_EXIT.precondition, `git fetch origin ${target} 失败(已合 ${merged.map(n => `#${n}`).join('、')})`)
     const devNow = git('rev-parse', `origin/${target}`).stdout.trim()
     const parentOfNew = git('rev-parse', `origin/${target}^`).stdout.trim()
+    if (parentOfNew !== devBefore && opts.expectHead) {
+      // 合的前后别人也直推了:顶端不是我们那条。问 GitHub 哪条是,合出来的组合 CI 跑没跑过,由调用方拿 testedHead 比树。
+      let oid: string | undefined
+      for (let n = 0; n < 5 && !oid; n++) {
+        if (n) await deps.sleep(BLIP_MS / 6)
+        oid = ghJson<{ mergeCommit: { oid: string } | null }>('pr', 'view', String(layer.number), '--json', 'mergeCommit')?.mergeCommit?.oid
+      }
+      if (!oid) return done(CI_LAND_EXIT.precondition, `#${layer.number} 已合进 ${target},但拿不到它的合入提交:重跑接着来`)
+      return { ...done(CI_LAND_EXIT.landed, `#${layer.number} 已合(${oid.slice(0, 8)}),同时别人也推了 ${target}`), mergeSha: oid, testedHead: pinnedTop }
+    }
     if (parentOfNew !== devBefore) {
       return done(CI_LAND_EXIT.moved, `${target} 在这期间被别人动过(不止我们合的那一个):剩下几层不再是 CI 验过的那一份,各自走 CI。已合 ${merged.map(n => `#${n}`).join('、')}`)
     }
     devBefore = devNow
   }
-  return done(CI_LAND_EXIT.landed, `合完 ${merged.length} 层:${merged.map(n => `#${n}`).join(' → ')}。接着确认 ${target} 推送的 tree 覆盖(未覆盖才完整 CI):wechat-cc ci triage --wait --rerun --sha ${devBefore}`)
+  // 上面刚核过 devBefore 的上一条就是合之前的 dev ⇒ 它正是最后这一层的合入提交,不是别人后来推的。
+  const landed = { mergeSha: devBefore, ...(stack.length === 1 ? { testedHead: pinnedTop } : {}) }
+  return { ...landed, ...done(CI_LAND_EXIT.landed, `合完 ${merged.length} 层:${merged.map(n => `#${n}`).join(' → ')}。接着确认 ${target} 推送的 tree 覆盖(未覆盖才完整 CI):wechat-cc ci triage --wait --rerun --sha ${devBefore}`) }
 }

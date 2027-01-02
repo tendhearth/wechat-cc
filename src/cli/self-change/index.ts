@@ -237,6 +237,7 @@ export function defaultPipelineDeps(stateDir: string, config: SelfChangeConfig, 
       return await runCiTriage(defaultCiTriageDeps(cwd), {
         sha: o.sha,
         branch: o.branch,
+        ...(o.pushBranch ? { pushBranch: o.pushBranch } : {}),
         wait: true,
         rerun: true,
         timeoutMin: CI_TRIAGE_TIMEOUT_MIN,

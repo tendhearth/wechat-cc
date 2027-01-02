@@ -61,7 +61,7 @@ function localForge(): Forge {
       if (sq.status !== 0) { git(o.cwd, ['reset', '-q', '--hard']); return { exitCode: 4, message: 'conflict' } }
       git(o.cwd, ['commit', '-q', '-m', `squash #${o.pr}`])
       git(o.cwd, ['push', '-q', 'origin', `HEAD:refs/heads/${o.base}`])
-      return { exitCode: 0, message: '合完 1 层' }
+      return { exitCode: 0, message: '合完 1 层', mergeSha: git(o.cwd, ['rev-parse', 'HEAD']).trim() }
     },
     close: async () => {},
   }

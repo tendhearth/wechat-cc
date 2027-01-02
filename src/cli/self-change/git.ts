@@ -95,3 +95,16 @@ export function makeGit(spawn: GitSpawnSync, cwd: string, env: NodeJS.ProcessEnv
 
 /** 生产用的注入件。 */
 export const nodeGitSpawnSync: GitSpawnSync = spawnSync as unknown as GitSpawnSync
+
+/**
+ * 提交用的身份参数:全局配置里有就用主人的(空数组);没有(打包机、CI 容器)就临时给一个,
+ * 否则 `git commit` / `commit-tree` 会以 "Please tell me who you are" 整条失败。
+ */
+export function identityArgs(run: (args: string[]) => { code: number | null; stdout: string }): string[] {
+  // 两个都要有:只配了 user.email(或只配了 name)的机器上,git 照样拒绝提交。
+  const has = (key: string): boolean => {
+    const r = run(['config', '--get', key])
+    return r.code === 0 && r.stdout.trim().length > 0
+  }
+  return has('user.email') && has('user.name') ? [] : ['-c', 'user.name=wechat-cc self-change', '-c', 'user.email=self-change@wechat-cc.local']
+}

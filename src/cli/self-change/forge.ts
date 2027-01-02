@@ -4,13 +4,14 @@
  * 为什么自改要走 PR(设计稿 2026-10-23-cc-runs-development §6 第 3 步):以前它 rebase 完直接把 HEAD 快进推上 dev,
  * 一条改动在 GitHub 上没有任何记录 —— 人类的改动都走 PR、squash 合,只有 CC 自己的绕过去了。现在两条路是同一条:
  * 推 `self/<id>` 时开一个进 dev 的 PR(CI 只跑 PR 这一份,不再推送、PR 各跑一遍),拍板放行之后交给
- * `ci land`(src/cli/ci-land.ts)合:钉死 head、空 rollup 不算绿、网络抖退避、回应丢了先问状态、dev 被人动过就停。
- * 那些坑整合者一条条踩过,这里不再抄一份。
+ * `ci land`(src/cli/ci-land.ts)合:钉死 head、空 rollup 不算绿、网络抖退避、回应丢了先问状态、dev 被人动过就同步、
+ * 重等 CI(ci-land-sync.ts;有合并队列时由队列管)。那些坑整合者一条条踩过,这里不再抄一份。
  *
  * 接口单独拎出来是为了 run.integration.test.ts:它的远端是本地裸仓库,没有 GitHub,塞一个「本地 squash」的假件,
  * 照样验 worktree / 分支 / 两条运行互不影响那些 git 上的事。
  */
 import { CI_LAND_EXIT, hasMergeQueueRule, runCiLand, type CiLandDeps } from '../ci-land'
+import { runCiLandSynced } from '../ci-land-sync'
 
 export interface PrRef { number: number; url: string }
 
@@ -18,8 +19,9 @@ export interface Forge {
   /** 这条分支上开着的 PR;没有就开一个(重跑 / `--resume` 不重复开)。 */
   ensurePr(o: { cwd: string; branch: string; base: string; title: string; body: string }): Promise<PrRef>
   /** 按 ci land 的判法看 CI、squash 合进 base。退出码就是 CI_LAND_EXIT。 */
-  /** mergeSha:经合并队列合进去时这个 PR 在 base 上的合入提交(队列可能同批多快进几个,别拿 base 顶端当它)。 */
-  land(o: { cwd: string; pr: number; base: string }): Promise<{ exitCode: number; message: string; mergeSha?: string; viaQueue?: boolean }>
+  /** mergeSha:这个 PR 在 base 上的合入提交(队列同批、或者别人紧跟着直推,base 顶端都可能不是它)。testedHead:不走队列时 CI 真跑过的 head。mergedHead:核过的、合进去的那个 head(可能是别人手合的,不代表 CI 跑过)。 */
+  /** approved:主人批准的那条提交(CI 绿、发卡时的 head)。PR 上除了它和自动同步的 base,多一条别的都不合。 */
+  land(o: { cwd: string; pr: number; base: string; branch: string; approved: string | null }): Promise<{ exitCode: number; message: string; mergeSha?: string; viaQueue?: boolean; testedHead?: string; mergedHead?: string }>
   /** 作废时关掉,免得整合者的 PR 列表里躺着一条永远不会合的。失败只记一笔。 */
   close(o: { cwd: string; pr: number; comment: string }): Promise<void>
 }
@@ -56,13 +58,17 @@ export function ghForge(makeDeps: (cwd: string) => CiLandDeps): Forge {
     async land(o) {
       // 走不走队列看 base 的有效规则,不看分支名:队列关掉时自改照旧能用老办法合(#1119 复审)。
       // 开着队列:PR 的 Linux CI + 队列里三平台那一轮,60 分钟不够宽裕。
+      if (!o.approved) return { exitCode: CI_LAND_EXIT.precondition, message: '存盘里没有记下批准的是哪条提交(ci.sha 为空),不合' }
       const deps = makeDeps(o.cwd)
       const rules = deps.exec('gh', ['api', `repos/{owner}/{repo}/rules/branches/${o.base}`], { cwd: o.cwd, timeoutMs: 60_000 })
       if (rules.code !== 0) return { exitCode: CI_LAND_EXIT.precondition, message: `查 ${o.base} 的规则失败:${rules.stderr.trim().slice(0, 200)}` }
       const queue = hasMergeQueueRule(rules.stdout)
       // 不走队列时用缺省的检查数:只有那样 ci land 才核对构建和汇总真的绿了(platformsProven;minChecks 1 会把它跳过,#1119 复审)。
-      const r = await runCiLand(deps, { top: o.pr, target: o.base, timeoutMin: queue ? 90 : 60, queue, ...(queue ? { minChecks: 1 } : {}) })
-      return { exitCode: r.exitCode, message: r.message, ...(r.mergeSha ? { mergeSha: r.mergeSha } : {}), ...(r.viaQueue ? { viaQueue: true } : {}) }
+      // 等拍板的几小时里 base 多半动过:不走队列就自己同步、重跑 CI 再合(每一轮各等 60 分钟)。
+      const r = queue
+        ? await runCiLand(deps, { top: o.pr, target: o.base, timeoutMin: 90, queue, minChecks: 1, expectHead: o.approved })
+        : await runCiLandSynced(deps, { top: o.pr, target: o.base, timeoutMin: 60, branch: o.branch, approved: o.approved })
+      return { exitCode: r.exitCode, message: r.message, ...(r.mergeSha ? { mergeSha: r.mergeSha } : {}), ...(r.viaQueue ? { viaQueue: true } : {}), ...(r.testedHead ? { testedHead: r.testedHead } : {}), ...(r.mergedHead ? { mergedHead: r.mergedHead } : {}) }
     },
     async close(o) {
       const deps = makeDeps(o.cwd)

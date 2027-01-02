@@ -715,14 +715,14 @@ describe('approval', () => {
 })
 
 describe('merge', () => {
-  it('顺序:detach → ci land 合 PR → fetch → 树放到 dev 上 → 装依赖 → 删远端分支', async () => {
+  it('顺序:detach → ci land 合 PR → fetch → 树放到合入提交上 → 装依赖 → 删远端分支', async () => {
     const s = fakeState({ ci: { runId: 1, url: null, verdict: 'green', sha: HEAD_SHA }, pr: { number: 77, url: 'u' } })
     const { deps, rec } = makeFakeDeps({ git: gitReply({ 'rev-parse HEAD': HEAD_SHA }) })
     expect(await steps.merge(s, deps)).toEqual({ ok: true, next: 'deploy' })
     // ci land 要 detached 的树;它合完,树才放到 dev 上(deploy 断言 HEAD == merge.sha)。
     expect(rec.git.map(a => a.join(' '))).toEqual([
-      'checkout -q --detach', 'fetch origin dev', 'checkout -q --detach origin/dev', 'rev-parse HEAD',
-      `diff --quiet ${HEAD_SHA} ${HEAD_SHA}`, 'push origin --delete self/ab12cd34',
+      'checkout -q --detach', 'fetch origin dev', `merge-base --is-ancestor ${HEAD_SHA} origin/dev`, `checkout -q --detach ${HEAD_SHA}`, 'rev-parse HEAD',
+      `diff --quiet ${HEAD_SHA} ${HEAD_SHA}`, `push --force-with-lease=refs/heads/self/ab12cd34:${HEAD_SHA} origin --delete self/ab12cd34`,
     ])
     expect(rec.forge).toEqual([['land', '77', 'dev']])
     // 全在这条运行自己的工作树里跑。
@@ -746,11 +746,13 @@ describe('merge', () => {
     expect(s.merge.sha).toBe(MERGE)
   })
 
-  it('经合并队列合了但拿不到合入提交 ⇒ merge_failed、不部署(不拿 dev 顶端顶替)', async () => {
-    const { deps, rec } = makeFakeDeps({ forge: { land: async () => ({ exitCode: 0, message: 'x', viaQueue: true }) } })
-    const out = await steps.merge(fakeState({ pr: { number: 77, url: 'u' } }), deps)
-    expect(out).toMatchObject({ ok: false, fail: 'merge_failed' })
-    expect(rec.git.map(a => a.join(' '))).not.toContain('checkout -q --detach origin/dev')
+  it('合了但拿不到合入提交(走不走队列都一样)⇒ merge_failed、不部署(不拿 dev 顶端顶替)', async () => {
+    for (const viaQueue of [true, false]) {
+      const { deps, rec } = makeFakeDeps({ forge: { land: async () => ({ exitCode: 0, message: 'x', viaQueue }) } })
+      const out = await steps.merge(fakeState({ pr: { number: 77, url: 'u' } }), deps)
+      expect(out).toMatchObject({ ok: false, fail: 'merge_failed' })
+      expect(rec.git.map(a => a.join(' ')).some(l => l.startsWith('checkout -q --detach '))).toBe(false)
+    }
   })
 
   it('经合并队列合的:合入的树跟 PR 那一轮不一样也不记 rebased(组合是队列那一轮测过的)', async () => {
@@ -759,6 +761,23 @@ describe('merge', () => {
     const { deps } = makeFakeDeps({ git: gitReply({ 'rev-parse HEAD': MERGE, 'diff --quiet': { code: 1 } }), forge: { land: async () => ({ exitCode: 0, message: 'x', mergeSha: MERGE, viaQueue: true }) } })
     await steps.merge(s, deps)
     expect(s.merge.rebased).toBe(false)
+  })
+
+  it('合之前同步过 dev ⇒ 按同步后那条(CI 跑过的)比,不报「CI 没跑过」,告诉主人同步过', async () => {
+    const MERGE = 'm'.repeat(40)
+    const SYNCED = 'e'.repeat(40)
+    const s = fakeState({ ci: { runId: 1, url: null, verdict: 'green', sha: HEAD_SHA }, pr: { number: 77, url: 'u' } })
+    const { deps, rec } = makeFakeDeps({
+      git: gitReply({ 'rev-parse HEAD': MERGE, [`diff --quiet ${HEAD_SHA}`]: { code: 1 } }),
+      forge: { land: async () => ({ exitCode: 0, message: 'x', mergeSha: MERGE, testedHead: SYNCED }) },
+    })
+    expect(await steps.merge(s, deps)).toEqual({ ok: true, next: 'deploy' })
+    expect(rec.git.map(a => a.join(' '))).toContain(`diff --quiet ${SYNCED} ${MERGE}`)
+    expect(rec.git.map(a => a.join(' '))).toContain(`push --force-with-lease=refs/heads/self/ab12cd34:${SYNCED} origin --delete self/ab12cd34`)
+    // 主人批准的是哪条照旧记着,不被同步出来的那条盖掉。
+    expect(s.ci.sha).toBe(HEAD_SHA)
+    expect(s.merge).toEqual({ sha: MERGE, rebased: false })
+    expect(rec.notices[0]).toContain('已同步并重跑 CI')
   })
 
   it('合入提交核不到在 dev 上 ⇒ merge_failed、不部署,也不退回 dev 顶端', async () => {
@@ -807,7 +826,7 @@ describe('merge', () => {
   it('合入的树跟 CI 跑的不一样(等拍板期间 dev 动了)⇒ 记 rebased', async () => {
     const s = fakeState({ ci: { runId: 1, url: null, verdict: 'green', sha: 'd'.repeat(40) }, pr: { number: 77, url: 'u' } })
     const { deps } = makeFakeDeps({ git: gitReply({ 'rev-parse HEAD': HEAD_SHA, 'diff --quiet': { code: 1 } }) })
-    await steps.merge(s, deps)
+    expect(await steps.merge(s, deps)).toEqual({ ok: true, next: 'deploy' })
     expect(s.merge.rebased).toBe(true)
   })
 
@@ -831,6 +850,27 @@ describe('deploy', () => {
   /** 工作树还在盘上(不走重建那条路)。 */
   const here = (over: FakeOpts = {}): ReturnType<typeof makeFakeDeps> =>
     makeFakeDeps({ exists: () => true, git: gitReply(ON_APPROVED), ...over })
+
+  it('合出来的这一版 PR 上没测过 ⇒ 等它推进 dev 那一轮 CI;绿了才部署(--resume 直接从这一步起也一样)', async () => {
+    const asked: unknown[] = []
+    const { deps, rec } = here()
+    deps.ciTriage = async o => { asked.push(o); return { report: greenTriage(o.sha), exitCode: 0 } }
+    const s = fakeState({ merge: { sha: HEAD_SHA, rebased: true } })
+    expect(await steps.deploy(s, deps)).toMatchObject({ ok: true })
+    // pushBranch:同一个提交上 PR 的绿灯不算。
+    expect(asked).toEqual([{ sha: HEAD_SHA, branch: 'dev', pushBranch: 'dev' }])
+    expect(rec.deployed).toHaveLength(1)
+  })
+
+  it('合出来的这一版 CI 没绿 ⇒ 不构建、不部署、不推 fail_streak', async () => {
+    const { deps, rec } = here({ ciTriage: o => greenTriage(o.sha, 'real') })
+    const out = await steps.deploy(fakeState({ merge: { sha: HEAD_SHA, rebased: true } }), deps)
+    expect(out).toMatchObject({ ok: false, fail: 'ci_unavailable' })
+    expect(out.detail).toContain('--resume ab12cd34')
+    expect(rec.exec).toEqual([])
+    expect(rec.deployed).toEqual([])
+    expect(rec.patches).toEqual([])
+  })
 
   it('部署门:机器忙了一个小时 ⇒ machine_busy,不构建、不推 fail_streak', async () => {
     let t = 0
@@ -1105,10 +1145,10 @@ describe('report', () => {
     expect(rec.notices[0]).toContain('测试抖动重跑:bun run test')
   })
 
-  it('合入的树 CI 没跑过时要说出来', async () => {
+  it('合入的那一版跟 PR 上测的不一样时要说出来', async () => {
     const s = fakeState({ ci: { runId: 1, url: null, verdict: 'green', sha: 'd'.repeat(40) }, merge: { sha: HEAD_SHA, rebased: true } })
     const { deps, rec } = makeFakeDeps()
     await steps.report(s, deps)
-    expect(rec.notices[0]).toContain('合入的树 CI 没跑过')
+    expect(rec.notices[0]).toContain('跟 PR 上测的不一样')
   })
 })
