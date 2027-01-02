@@ -32,7 +32,7 @@ import WORKBENCH_ROUTES from './src-tauri/generated/workbench-routes.json'
 import { invokeErrorMessage } from './shim-invoke-error.js'
 import { createHtmlPreviewHost, htmlPreviewParentCsp } from './html-preview'
 import { join, resolve, relative, isAbsolute } from 'node:path'
-import { existsSync, mkdirSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { guardCliInvoke } from './dev-guard'
 import { makeLiveReload, injectReloadScript } from './dev-reload'
 import { watchSharedDesktopUi, type SharedDesktopUiWatcher } from './dev-shared-ui'
@@ -62,10 +62,17 @@ const allowMutations = process.env.WECHAT_CC_DEV_ALLOW_MUTATIONS === '1'
 const workbenchWrites = process.env.WECHAT_CC_DEV_WORKBENCH_WRITES === '1'
 /** 主人工作区代理按生成名单核对方法与路径。 */
 const OWNER_WORKSPACE_ROUTES: ReadonlySet<string> = new Set(WORKBENCH_ROUTES.ownerWorkspace)
+/** 下面的 routesWatch 会重写这份 JSON;正在写、坏了就用启动时那份。 */
+function liveDevProxyRoutes(): ReadonlySet<string> {
+  try {
+    const file = JSON.parse(readFileSync(join(import.meta.dir, 'src-tauri/generated/workbench-routes.json'), 'utf8')) as { devProxy: string[] }
+    return new Set(file.devProxy)
+  } catch { return new Set(WORKBENCH_ROUTES.devProxy) }
+}
 const workbenchProxy = createWorkbenchProxy({
   stateDir: process.env.WECHAT_CC_WORKBENCH_STATE_DIR ?? STATE_DIR,
   dryRun, allowWrites: allowMutations || workbenchWrites,
-  devPassthrough: process.env.CI !== 'true' && process.env.CI !== '1' && !dryRun,
+  ...(process.env.CI !== 'true' && process.env.CI !== '1' && !dryRun ? { liveRoutes: liveDevProxyRoutes } : {}),
 })
 
 // ─── Playwright mock state ────────────────────────────────────────────────────
@@ -513,6 +520,9 @@ Bun.serve({
     const previewResponse = htmlPreviews.handle(req)
     if (previewResponse) return previewResponse
 
+    // 原生开发壳(dev_shell.rs)靠这个认出「就是这份源码的、连真后台的 dev server」;演示模式不算,免得在演示画面里改了真东西。
+    if (url.pathname === '/__dev_shell') return Response.json({ src: realpathSync(SRC), mode: dryRun ? 'mock' : 'live' })
+    if (url.pathname === '/__dev_reload') server.timeout(req, 0)
     const reloadRes = liveReload.handle(url.pathname)
     if (reloadRes) return reloadRes
 
