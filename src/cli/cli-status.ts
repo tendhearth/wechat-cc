@@ -1,9 +1,8 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { homedir } from 'node:os'
+import { STATE_DIR } from '../lib/config'
 import { readJsonFile } from '../lib/read-json-file'
 
-const STATE_DIR = join(homedir(), '.claude', 'channels', 'wechat')
 const ACCOUNTS_DIR = join(STATE_DIR, 'accounts')
 const PID_PATH = join(STATE_DIR, 'server.pid')
 

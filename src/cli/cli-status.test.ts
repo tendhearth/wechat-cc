@@ -100,3 +100,25 @@ it('status displays owner context estimate, budget, last rotation time and reaso
   expect(out.join('\n')).toContain('nightly')
   expect(out.join('\n')).toContain('2026-11-12T20:00:00Z')
 })
+
+// 2027-01-02:这台电脑当「手」时状态目录是 wechat-hand(WECHAT_STATE_DIR),status / list 却写死看旧目录,
+// 后台明明在跑也报 no daemon running,账号也是旧目录那一份。
+describe('状态目录跟着 WECHAT_STATE_DIR 走', () => {
+  const HAND = '/tmp/wechat-hand-status-test'
+  beforeEach(() => { vi.resetAllMocks(); vi.resetModules(); vi.stubEnv('WECHAT_STATE_DIR', HAND) })
+  afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); vi.restoreAllMocks() })
+
+  it('pid 和账号都只从那个目录读', async () => {
+    const seen: string[] = []
+    vi.mocked(fs.existsSync).mockImplementation((p) => { seen.push(String(p)); return String(p).startsWith(`${HAND}/`) })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    vi.mocked(fs.readFileSync).mockImplementation((p: any) => String(p) === `${HAND}/server.pid` ? String(process.pid) : '[]')
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    vi.mocked(fs.readdirSync).mockReturnValue([] as any)
+    const { runStatus: run } = await import('./cli-status.ts')
+    const out = await captureLog(() => run('status', { providerProbes: async () => null, ownerContext: async () => null }))
+    expect(out.some(l => l.includes(`running (pid=${process.pid})`))).toBe(true)
+    expect(seen).toContain(`${HAND}/server.pid`)
+    expect(seen).toContain(`${HAND}/accounts`)
+  })
+})

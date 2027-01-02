@@ -93,7 +93,7 @@ if (import.meta.main) {
     const cfg = enableDevShell(stateDir, { repoRoot: root, url })
     console.log(`✓ 已开启本机开发壳(${configPathFor(stateDir)})`)
     console.log(`  url=${cfg.url}  repoRoot=${cfg.repoRoot}  passthroughRoutes=${cfg.passthroughRoutes}`)
-    console.log('  跑 bun run dev:desktop 后打开 Tendhearth CC.app 即热加载本地画面;没起 dev:desktop 时自动回退包内画面。')
+    console.log('  跑 bun run dev:desktop 后重开一次 Tendhearth CC.app,画面就从这份源码读、改了自动重载;没起 dev:desktop 时自动回退包内画面。')
   } else if (cmd === 'off') {
     const removed = disableDevShell(stateDir)
     console.log(removed ? `✓ 已关闭本机开发壳(${configPathFor(stateDir)} 已删除)` : '本来就是关的。')
