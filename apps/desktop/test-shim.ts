@@ -29,10 +29,11 @@ import { thoughtRoutes } from '../../src/features/companion/routes-thoughts'
 import { spawn } from 'bun'
 import { calendarProxyTimeoutMs, createWorkbenchProxy } from './workbench-proxy'
 import WORKBENCH_ROUTES from './src-tauri/generated/workbench-routes.json'
+import { readJsonFile } from '../../src/lib/read-json-file'
 import { invokeErrorMessage } from './shim-invoke-error.js'
 import { createHtmlPreviewHost, htmlPreviewParentCsp } from './html-preview'
 import { join, resolve, relative, isAbsolute } from 'node:path'
-import { existsSync, mkdirSync, readFileSync, realpathSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { guardCliInvoke } from './dev-guard'
 import { makeLiveReload, injectReloadScript } from './dev-reload'
 import { watchSharedDesktopUi, type SharedDesktopUiWatcher } from './dev-shared-ui'
@@ -65,7 +66,7 @@ const OWNER_WORKSPACE_ROUTES: ReadonlySet<string> = new Set(WORKBENCH_ROUTES.own
 /** 下面的 routesWatch 会重写这份 JSON;正在写、坏了就用启动时那份。 */
 function liveDevProxyRoutes(): ReadonlySet<string> {
   try {
-    const file = JSON.parse(readFileSync(join(import.meta.dir, 'src-tauri/generated/workbench-routes.json'), 'utf8')) as { devProxy: string[] }
+    const file = readJsonFile<{ devProxy: string[] }>(join(import.meta.dir, 'src-tauri/generated/workbench-routes.json'))
     return new Set(file.devProxy)
   } catch { return new Set(WORKBENCH_ROUTES.devProxy) }
 }
