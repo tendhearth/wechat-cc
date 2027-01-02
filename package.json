@@ -41,6 +41,8 @@
     "smoke:atelier-sidecar": "bun scripts/atelier-sidecar-smoke.ts",
     "build:mobile": "bun apps/mobile/build.ts",
     "build:desktop-ui": "bun apps/app/scripts/build-desktop-ui.ts",
+    "dev:desktop": "bun run build:desktop-ui && bun apps/desktop/test-shim.ts",
+    "dev:desktop:mock": "bun run build:desktop-ui && WECHAT_CC_DRY_RUN=1 bun apps/desktop/test-shim.ts",
     "build:markdown": "bun packages/markdown/build.ts",
     "e2e:device": "bun scripts/device-e2e.ts",
     "verify": "bun scripts/verify.ts",

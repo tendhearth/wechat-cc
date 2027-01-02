@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ISSUE_TITLE, runNightly } from './nightly-full'
+import { ISSUE_TITLE, isScopedDispatchTitle, runNightly } from './nightly-full'
 
 const HEAD = 'a'.repeat(40)
 const ok = { name: 'e2e', conclusion: 'success', steps: [{}] }
@@ -8,7 +8,7 @@ const win = { name: 'build · windows-latest', conclusion: 'failure', steps: [{}
 const gate = { name: 'ci · gate', conclusion: 'failure', steps: [{}] }
 
 /** rounds:每次跑完(含重跑)那一轮的作业。 */
-async function nightly(rounds: unknown[][], o: { issue?: boolean; already?: boolean; stuck?: boolean } = {}) {
+async function nightly(rounds: unknown[][], o: { issue?: boolean; already?: boolean; alreadyTitle?: string; stuck?: boolean } = {}) {
   const calls: string[] = []
   let started = false
   let round = 0
@@ -21,7 +21,7 @@ async function nightly(rounds: unknown[][], o: { issue?: boolean; already?: bool
       if (cmd === 'git') return `${HEAD}\n`
       if (line.startsWith('gh run list')) return JSON.stringify([
         // 别人同时手动触发的一轮,同一个提交:不能认错。
-        { databaseId: 1, conclusion: o.already ? 'success' : '', url: 'u1', displayTitle: 'CI', headSha: HEAD },
+        { databaseId: 1, conclusion: o.already ? 'success' : '', url: 'u1', displayTitle: o.alreadyTitle ?? 'CI', headSha: HEAD },
         // 触发时 dev 刚好又动了:自己那一轮挂在新提交上。
         ...(started ? [{ databaseId: 2, conclusion: '', url: 'u2', displayTitle: '每晚全量 T', headSha: 'b'.repeat(40) }] : []),
       ])
@@ -43,6 +43,16 @@ describe('每晚全量', () => {
     const r = await nightly([], { already: true, issue: true })
     expect(r.verdict).toBe('green')
     expect(r.calls).toEqual([expect.stringContaining('gh issue close 9')])
+  })
+  it('dev 顶端只跑过手动分档([desktop] / [gate]) ⇒ 不算全量,照常触发全量', async () => {
+    expect(isScopedDispatchTitle('[desktop] feat/ui')).toBe(true)
+    expect(isScopedDispatchTitle('[gate] dev')).toBe(true)
+    expect(isScopedDispatchTitle('每晚全量 T')).toBe(false)
+    for (const title of ['[desktop] dev', '[gate] dev']) {
+      const r = await nightly([[ok]], { already: true, alreadyTitle: title })
+      expect(r.verdict).toBe('green')
+      expect(r.calls).toEqual([expect.stringContaining('gh workflow run ci.yml')])
+    }
   })
   it('没人接单 ⇒ 重跑到绿,关掉开着的 issue', async () => {
     const r = await nightly([[ok, mac, gate], [ok, mac, gate], [ok]], { issue: true })

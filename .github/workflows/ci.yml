@@ -6,17 +6,27 @@ name: CI
 #   全量   —— 每晚一次(nightly.yml 用 workflow_dispatch 触发)、进 master 的发版 PR、master 推送:
 #             三平台全部单测、Node 那一遍、macOS 原生的都跑。
 # 分档只看 changes 作业的 `heavy`(要不要跑重的)和 `full`(是不是全量)两个输出。
-# 每晚那一轮带上自己的标记,nightly-full.ts 按标题认它;别的触发留空 = GitHub 的缺省标题。
-run-name: ${{ inputs.tag }}
+# 每晚那一轮带上自己的标记,nightly-full.ts 按标题认它;非 full 的手动触发加 [scope] 前缀(避免被每晚全量误认成「已跑过全量」)。
+run-name: ${{ (inputs.scope && inputs.scope != 'full') && format('[{0}] {1}', inputs.scope, inputs.tag || github.ref_name) || inputs.tag }}
 
 on:
-  # 手动 / 每晚触发 ⇒ 全量。
+  # 手动 / 每晚触发:缺省 full(三平台全量,nightly.yml 不传 scope 就是它);
+  # 调界面或快速复核可传 scope=desktop(只跑 8 分片桌面 Playwright,约 3 分钟)或 scope=gate(只跑 Linux 合并门,约 4 分钟)。
   workflow_dispatch:
     inputs:
       tag:
         description: 这一轮的标题(每晚的脚本用它认出自己触发的那一轮)
         required: false
         type: string
+      scope:
+        description: 范围(full=三平台全量 / gate=Linux 合并门 / desktop=只跑桌面整套 Playwright)
+        required: false
+        default: full
+        type: choice
+        options:
+          - full
+          - gate
+          - desktop
   push:
     # dev 仅在 tree 有成功的队列回执时复用,否则重跑合并门。master 不复用。
     # 没有 `self/**`(2026-10-23):自改流水线推 self/<id> 时开一个进 dev 的 PR,CI 认的是 PR 那一份
@@ -55,17 +65,19 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       # 这一轮是不是全量(见文件头)。MERGE_QUEUE 不是 on(队列关掉、用 ci land --direct)时,PR 是唯一的门,也跑全量。
-      full: ${{ github.event_name == 'workflow_dispatch' || github.base_ref == 'master' || github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && vars.MERGE_QUEUE != 'on') }}
-      # 重的作业跑不跑:进 dev 的 PR 不跑,留给队列那一遍。自改(self/…)没人看着,它靠 PR 这一轮的结果改到绿,照跑。
-      heavy: ${{ github.event_name != 'pull_request' || github.base_ref == 'master' || vars.MERGE_QUEUE != 'on' || startsWith(github.head_ref, 'self/') }}
+      full: ${{ (github.event_name == 'workflow_dispatch' && (inputs.scope == '' || inputs.scope == 'full')) || github.base_ref == 'master' || github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && vars.MERGE_QUEUE != 'on') }}
+      # 重的作业跑不跑:进 dev 的 PR 不跑,留给队列那一遍;手动 scope=desktop 只看桌面整套 Playwright,也不跑。自改(self/…)照跑。
+      heavy: ${{ (github.event_name == 'workflow_dispatch' && inputs.scope != 'desktop') || (github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || github.base_ref == 'master' || (github.event_name == 'pull_request' && (vars.MERGE_QUEUE != 'on' || startsWith(github.head_ref, 'self/'))) }}
+      # 桌面整套 8 分片 Playwright:全量跑,或者手动单点 scope=desktop 跑(约 3 分钟,不陪跑三平台两万条单测)。
+      desktop_full: ${{ (github.event_name == 'workflow_dispatch' && (inputs.scope == '' || inputs.scope == 'full' || inputs.scope == 'desktop')) || github.base_ref == 'master' || github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && vars.MERGE_QUEUE != 'on') }}
       desktop: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.desktop }}
       relay: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.relay }}
       account: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.account }}
       app: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.app }}
-      app_native: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.app_native }}
+      app_native: ${{ steps.stack.outputs.native || steps.queue.outputs.all || steps.filter.outputs.app_native }}
       migrations: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.migrations }}
-      desktop_native: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.filter.outputs.desktop_native }}
-      code: ${{ steps.stack.outputs.all || steps.queue.outputs.all || steps.code.outputs.code }}
+      desktop_native: ${{ steps.stack.outputs.native || steps.queue.outputs.all || steps.filter.outputs.desktop_native }}
+      code: ${{ steps.stack.outputs.all || steps.stack.outputs.code || steps.queue.outputs.all || steps.code.outputs.code }}
     steps:
       - uses: actions/checkout@v4
       - id: coverage
@@ -84,10 +96,21 @@ jobs:
           retention-days: 30
           overwrite: true
       # 叠在别的分支上的 PR:paths-filter 只看得见这一层相对下层的改动,下层动过的桌面 / 代码它看不见。
-      # 这一层的 CI 是整串的闸门,所以全当「都动过」,每个作业都跑。全量(每晚 / 手动、发版 PR、master 推送)也一样:不按路径挑。
+      # 这一层的 CI 是整串的闸门,所以全当「都动过」,每个作业都跑。全量(每晚 / 手动 full、发版 PR、master 推送)也一样;
+      # 手动 scope=gate 只开 Linux 合并门(不占 macOS 原生作业),scope=desktop 只开 code(只跑 8 分片 desktop-e2e)。
       - id: stack
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && github.base_ref != 'dev')
-        run: echo "all=true" >> "$GITHUB_OUTPUT"
+        env:
+          EVENT: ${{ github.event_name }}
+          SCOPE: ${{ inputs.scope }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$SCOPE" = "desktop" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = "workflow_dispatch" ] && [ "$SCOPE" = "gate" ]; then
+            echo "all=true" >> "$GITHUB_OUTPUT"
+          else
+            printf 'all=true\nnative=true\n' >> "$GITHUB_OUTPUT"
+          fi
       # 队列里:这是进 dev 之前的最后一道,不按路径挑作业,能跑的都跑;只有整组只改了 Markdown 才全跳过。
       # 桌面 Playwright 也不挑:它的 test-shim 直接 import src/ 里的路由、数据库和存储,只动 src/ 也能弄坏它。
       # base_sha 经 env 传(事件内容不在 run 里插值)。
@@ -469,7 +492,7 @@ jobs:
     # 分 8 份并行:整套单 worker 要 18 分钟(每份一台机器、各自起 shim,端口不会撞)。
     name: desktop-e2e (${{ matrix.shard }}/8)
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.desktop_full == 'true'
     strategy:
       fail-fast: false
       matrix:

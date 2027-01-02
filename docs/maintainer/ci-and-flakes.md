@@ -21,7 +21,8 @@
 |---|---|---|
 | **PR** | 进 `dev` 的 PR | 只有一条轻的:迁移冻结;动了原生代码才加 macOS 那两条。同一份东西队列会完整跑,PR 上不先跑一遍。自改(`self/…`)没人看着、靠这一轮改到绿,照跑合并门 |
 | **合并门** | 合并队列、没有回执的 `dev` 推送 | 只用 Linux:类型检查、守卫 + 高风险单测、沙盒、e2e、桌面核心几页、账号 / 中继 / App |
-| **全量** | 每晚一次(`nightly.yml`)、进 `master` 的发版 PR、`master` 推送、手动 `gh workflow run ci.yml --ref dev` | 三平台全部单测、Node 那一遍、macOS 原生的、桌面 Playwright 整套(8 份并行),加上合并门的全部 |
+| **全量** | 每晚一次(`nightly.yml`)、进 `master` 的发版 PR、`master` 推送、手动 `gh workflow run ci.yml --ref <分支> -f scope=full`(缺省) | 三平台全部单测、Node 那一遍、macOS 原生的、桌面 Playwright 整套(8 份并行),加上合并门的全部 |
+| **手动单点** | `gh workflow run ci.yml --ref <分支> -f scope=desktop` 或 `-f scope=gate`(2027-01-01 加) | `desktop`:只跑 8 分片桌面 Playwright(约 3 分钟);`gate`:只跑 Linux 合并门(约 4 分钟,不占 macOS 机器)。标题带 `[desktop]` / `[gate]` 前缀,不会顶掉当晚全量 |
 
 为什么:2026-12-14 ~ 24 队列跑了 75 轮,41 绿;24 轮红在 macOS 机器没人接单(#1268 为此排了 14 次、拖了 7 个半小时);剩下 10 轮是测试自己不稳,重排或只改测试就绿,**没有一轮红在产品问题上**。同一段时间 PR 上 8 次真问题,6 次是端到端抓的、1 次是守卫、1 次是 Rust 单测。普通单测的回归由 `bun run verify`(推送前必跑)按改动牵连挡在本机。
 

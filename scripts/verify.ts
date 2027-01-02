@@ -1,5 +1,5 @@
 /**
- * 本地验证一条命令:`bun run verify`(只跑改动牵连到的)/ `bun run verify --full`(跟 CI 一样四条全跑)。
+ * 本地验证一条命令:`bun run verify`(只跑改动牵连到的)/ `bun run verify --quick`(内循环几秒自测:跳过 tsc / depcheck,不记 verify 印章)/ `bun run verify --full`(跟 CI 一样四条全跑)。
  *
  * 为什么:以前每次改完要敲四条(test / test:node / typecheck / depcheck),全量 5000 多条测试;主人在用机器时
  * 跑全量会把机器压满(docs/maintainer/ci-and-flakes.md),而 CI 反正会把全量、node、三平台再跑一遍。
@@ -27,13 +27,18 @@ import { recordVerified, workingTree } from './verify-stamp'
 
 const argv = process.argv.slice(2)
 const full = argv.includes('--full')
+const quick = argv.includes('--quick') || argv.includes('-q')
+if (full && quick) {
+  console.error('✗ --full 和 --quick 不能同时传。')
+  process.exit(2)
+}
 const baseArg = argv.indexOf('--base')
 const BASE = baseArg >= 0 ? argv[baseArg + 1]! : 'origin/dev'
 
 const git = (args: string[]) => spawnSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
 const failed: string[] = []
 // 开始时就记下检查的是哪份内容(跑的过程中又改了文件,记的仍是开始那份);全绿才记,pre-push 认它(scripts/verify-stamp.ts)
-const verifiedTree = (() => { try { return workingTree(process.cwd()) } catch { return null } })()
+const verifiedTree = quick ? null : (() => { try { return workingTree(process.cwd()) } catch { return null } })()
 const stamp = () => { if (verifiedTree) try { recordVerified(process.cwd(), verifiedTree) } catch { /* 记不下只是推的时候要重跑 */ } }
 
 async function step(label: string, cmd: string, args: string[], cwd?: string): Promise<void> {
@@ -52,7 +57,11 @@ function finish(): never {
     process.exit(1)
   }
   stamp()
-  console.log(full ? '\n✓ 全量四条都绿。' : '\n✓ 改动牵连到的都绿。守卫和端到端交给合并队列,全量和三平台每晚跑(要本地全跑:bun run verify --full)。')
+  console.log(full
+    ? '\n✓ 全量四条都绿。'
+    : quick
+      ? '\n✓ 快速自测绿(跳过了 typecheck / depcheck,未记 verify 印章;合 dev 前跑一次 bun run verify)。'
+      : '\n✓ 改动牵连到的都绿。守卫和端到端交给合并队列,全量和三平台每晚跑(要本地全跑:bun run verify --full)。')
   process.exit(0)
 }
 
@@ -93,14 +102,16 @@ if (changed.every(f => f.endsWith('.md'))) {
 const touched = (...prefixes: string[]) => changed.some(f => prefixes.some(p => f.startsWith(p)))
 console.log(`相对 ${BASE}(${base.slice(0, 8)})改了 ${changed.length} 个文件。`)
 
-// 类型和依赖互不相干,一起跑;根项目那次最久,别的都在它跑完之前跑完
-const smaller = async () => {
-  for (const app of ['apps/mobile', 'apps/relay', 'apps/account', 'apps/app']) {
-    if (touched(`${app}/`, 'packages/protocol/')) await step(`typecheck · ${app}`, 'bun', ['x', 'tsc', '--noEmit', '-p', app])
+if (!quick) {
+  // 类型和依赖互不相干,一起跑;根项目那次最久,别的都在它跑完之前跑完
+  const smaller = async () => {
+    for (const app of ['apps/mobile', 'apps/relay', 'apps/account', 'apps/app']) {
+      if (touched(`${app}/`, 'packages/protocol/')) await step(`typecheck · ${app}`, 'bun', ['x', 'tsc', '--noEmit', '-p', app])
+    }
+    await step('depcheck', 'bun', ['run', 'depcheck'])
   }
-  await step('depcheck', 'bun', ['run', 'depcheck'])
+  await Promise.all([step('typecheck · 根项目', 'bun', ['x', 'tsc', '--noEmit']), smaller()])
 }
-await Promise.all([step('typecheck · 根项目', 'bun', ['x', 'tsc', '--noEmit']), smaller()])
 await step('测试 · 改动牵连到的', 'bun', ['--bun', 'vitest', 'run', '--changed', base, '--passWithNoTests'])
 
 const CODE = /\.(ts|tsx|js|mjs|cjs|jsx)$/
