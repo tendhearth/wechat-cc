@@ -11,7 +11,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { crc32, deflateSync } from 'node:zlib'
 import { makeProtocolClient, WIRE_ROUTE_ALIASES, type ProtocolSocket } from '@wechat-cc/protocol'
 import { openDb, type Db } from '../../lib/db'
 import { removeTempDir } from '../../lib/test-temp'
@@ -40,6 +41,7 @@ import { makeLiveBackend } from '../../../apps/app/src/backend/live'
 import type { Backend, ConnState } from '../../../apps/app/src/backend/types'
 import { parsePairLink, type ParsedLink } from '../../../apps/app/src/net/link'
 import { pairWithLink } from '../../../apps/app/src/net/pairing'
+import { bytesToBase64, uploadImages } from '../../../apps/app/src/state/image-upload'
 import { makeCredentialStore, type CredentialStore } from '../../../apps/app/src/net/credentials'
 
 const DAEMON = 'r' + 'a'.repeat(26)   // 中继 v2 id 的形状,好让 parsePairLink 认;内存中继只拿它当键
@@ -134,6 +136,10 @@ beforeEach(async () => {
     remote: { isEnabled: () => true, setEnabled: () => {}, requestRestart: () => {} },
     insight: { forMatter: async (_id, lang) => ({ explanations: {}, progress: { summary: `summary-${lang}`, steps: [], source: 'raw' as const } }) },
     changes: () => [],
+    uploads: {
+      chunk: input => workbench.uploadAttachmentChunk(input, { ownerKey: 'owner', surface: 'phone' }),
+      status: input => workbench.attachmentUploadStatus(input, { ownerKey: 'owner', surface: 'phone' }),
+    },
     matters: { ...service, say: (id, text, input) => service.say(id, text, 'phone', input), seenOnPhone: id => { matters.bind(id, 'phone', 'pwa') } },
     sessionContinue: { preview: k => workbench.previewNativeContinue(k), adopt: k => workbench.adoptNativeSession(k) },
     chat: {
@@ -280,6 +286,18 @@ function parse(raw: string): ParsedLink {
   return p.link
 }
 
+/** 一张真能解开的 PNG;每个点都是随机的,压不小 ⇒ 要分好几块传。 */
+function noisyPng(side: number): Uint8Array {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]), out = Buffer.alloc(body.length + 8)
+    out.writeUInt32BE(data.length, 0); body.copy(out, 4); out.writeUInt32BE(crc32(body), body.length + 4)
+    return out
+  }
+  const head = Buffer.alloc(13); head.writeUInt32BE(side, 0); head.writeUInt32BE(side, 4); head.set([8, 2], 8)
+  const rows = Buffer.concat(Array.from({ length: side }, () => Buffer.concat([Buffer.from([0]), randomBytes(side * 3)])))
+  return new Uint8Array(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]))
+}
+
 describe('手机 app LiveBackend 对着进程内真 daemon', () => {
   it('读:列表 / 详情 / 说明(lang 传到 daemon)/ 改动都过 schema;连上后 online、有同步时间', async () => {
     const b = live()
@@ -294,6 +312,16 @@ describe('手机 app LiveBackend 对着进程内真 daemon', () => {
     expect(await b.changes(task.id)).toBeNull()
     expect(b.connection().lastSyncedAt).not.toBeNull()
     await release(task)
+  })
+
+  it('发图:电脑上还没有的图从头传、分块传完,内容一字节不差;再传一次接着认', async () => {
+    const b = live(), draftId = randomUUID(), id = randomUUID()
+    const bytes = noisyPng(320)
+    const image = { id, name: 'a.png', mime: 'image/png', size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), bytes, uri: 'file:///a.png' }
+    expect(await uploadImages(b, draftId, [image], bytesToBase64)).toEqual([id])
+    expect(await uploadImages(b, draftId, [image], bytesToBase64)).toEqual([id])
+    const [kept] = workbench.takeChatImages({ draftId, attachmentIds: [id] }, { ownerKey: 'owner', surface: 'phone' })
+    expect(createHash('sha256').update(kept!.bytes).digest('hex')).toBe(image.sha256)
   })
 
   it('此刻页的伙伴:真 /m/api/home 过 LiveBackend 的 schema(没接 presence ⇒ null,不编);home 主题订得到;没接水位 ⇒ markSeen 抛', async () => {

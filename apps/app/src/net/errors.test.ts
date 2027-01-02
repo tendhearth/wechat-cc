@@ -115,7 +115,7 @@ const GENERIC = new Set([
   'invalid_entry_owner', 'invalid_managed_workspace', 'invalid_attachment_size',
   // 附件 / 分块上传
   'attachment_conflict', 'attachment_in_use', 'attachment_limit', 'attachment_scope', 'attachment_storage_limit',
-  'upload_changed', 'upload_conflict', 'upload_discarded', 'upload_expired', 'upload_invalid_content', 'upload_limit', 'upload_not_found', 'upload_offset', 'upload_unfinished_limit',
+  'upload_changed', 'upload_conflict', 'upload_discarded', 'upload_expired', 'upload_invalid_content', 'upload_limit', 'upload_offset', 'upload_unfinished_limit',
   // 独立工作区
   'worktree_branch_exists', 'worktree_conflict', 'worktree_git_failed', 'issue_unattended_unsupported', 'worktree_open', 'not_worktree', 'worktree_project_missing', 'worktree_removed',
   // 其余
