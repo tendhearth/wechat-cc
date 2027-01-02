@@ -447,6 +447,9 @@ export function makeLiveBackend(d: LiveDeps): Backend {
     async chatFileChunk(p) {
       return strip(await api.chat.file({ query: { id: p.messageId, i: p.index, offset: p.offset } }))
     },
+    async plugins() { return strip(await api.plugins.market()) },
+    async pluginAdd({ name, version, commit }) { await api.plugins.add({ body: { name, version, commit } }) },
+    async pluginSwitch(name, on) { await api.plugins.switch({ body: { name, on } }) },
     async pulls() { return strip(await api.pulls.list()) },
     async pullFix({ repo, number, head, base }, session_id) { return (await api.pulls.fix({ body: { repo, number, head, base, session_id } })).session_id },
     async pullMerge({ repo, number, head, base }) { return { queued: (await api.pulls.merge({ body: { repo, number, head, base } })).queued === true } },

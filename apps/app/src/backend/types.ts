@@ -5,7 +5,7 @@ import type { z } from 'zod'
 import type {
   Matter, MatterDetail, ApprovalExplanation, ProgressSummary, PhoneChangesTurn, EntryOptions, DeviceRowT, PushPlatformT,
   FeedEvent, Presence,
-  ChatPage, ChatJob, ChatMessage, ChatAttachment, LetterSummary, EntryModelCatalog, ChatModelView, MemorySuccess, MemoryRetractionsSuccess, ChatSearchHit, PhoneJobT as ProtocolPhoneJobT, PhonePullT, PhoneActivityItemT, Connections, NativeSessionRow, NativeSessionPage, SessionContinueT, MatterSayResult, CliSessionRowT, CliActivityItemT, OverseerTodayT, TodayItemT,
+  ChatPage, ChatJob, ChatMessage, ChatAttachment, LetterSummary, EntryModelCatalog, ChatModelView, MemorySuccess, MemoryRetractionsSuccess, ChatSearchHit, PhoneJobT as ProtocolPhoneJobT, PhonePullT, PluginMarketT, PhoneActivityItemT, Connections, NativeSessionRow, NativeSessionPage, SessionContinueT, MatterSayResult, CliSessionRowT, CliActivityItemT, OverseerTodayT, TodayItemT,
 } from '@wechat-cc/protocol'
 import type { Lang } from '../i18n'
 
@@ -42,6 +42,8 @@ export type ActivityItemT = PhoneActivityItemT
 /** 一页时间线:next = 再早一点的游标;degraded = 这次读不到的来源名(其余照出)。 */
 export type ActivityPageT = { items: ActivityItemT[]; next: string | null; degraded: string[] }
 export type PullsT = { pulls: PhonePullT[]; at: number; problem?: string }
+export type PluginsT = Omit<PluginMarketT, 'ok'>
+export type PluginRefT = { name: string; version: string; commit: string }
 export type PullRefT = Pick<PhonePullT, 'repo' | 'number' | 'head' | 'base'>
 /** 定时列表(GET /m/api/jobs,2026-10-20):executor=null ⇒ 这台电脑上没有能跑定时的执行者。 */
 export type JobsViewT = { timezone: string; executor: string | null; jobs: PhoneJobT[] }
@@ -92,6 +94,8 @@ export type BackendCode = 'stale' | 'busy' | 'offline' | 'revoked' | 'timeout' |
   | 'until_invalid' | 'until_requires_worktree' | 'until_unattended'
   // 工作区脚本(2026-10-20):这份脚本还没在电脑上确认 / 已经在运行 / setup 在跑、跑完接着运行 / 没有 run 脚本
   // 开着的 PR(2027-01-02)
+  // 插件(2027-01-02)
+  | 'plugin_moved' | 'plugin_taken' | 'plugin_catalog'
   | 'pull_moved' | 'pull_not_ready' | 'pull_no_session' | 'pull_unsure' | 'gh_missing' | 'gh_auth' | 'gh_offline'
   | 'scripts_unapproved' | 'script_running' | 'script_queued' | 'no_scripts'
 export type Unsubscribe = () => void
@@ -213,6 +217,11 @@ export interface Backend {
   /** 换一件活交给谁(POST /v1/assignments);回改完的整份。 */
   setAssignment(job: string, provider: string | null, model: string | null): Promise<AssignmentsViewT>
   chatFileChunk(p: { messageId: string; index: number; offset: number }): Promise<FileChunkT>
+  /** 插件:装着哪些、能装哪些、正在装的那一件(GET /v1/plugins/market,2027-01-02)。 */
+  plugins(): Promise<PluginsT>
+  /** 装 / 更新主人看到的那一版;收下就回,进度在列表里。 */
+  pluginAdd(p: PluginRefT): Promise<void>
+  pluginSwitch(name: string, on: boolean): Promise<void>
   /** 主人自己开着的 PR(GET /v1/pulls,2027-01-02)。problem ⇒ 这次没问到 GitHub,给的是上一次的。 */
   pulls(): Promise<PullsT>
   /** 把没过的检查交回开它的那条会话;回那条会话的 id。 */

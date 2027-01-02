@@ -122,6 +122,11 @@ export const PHONE_CALLS = {
     models: call('GET /m/api/entry/models', { query: t<{ providerId: string; projectId?: string }>() }),
     options: call('GET /m/api/entry/options'),
   },
+  plugins: {
+    market: call('GET /v1/plugins/market'),
+    add: call('POST /v1/plugins/market/add', { body: t<{ name: string; version: string; commit: string }>() }),
+    switch: call('POST /v1/plugins/market/switch', { body: t<{ name: string; on: boolean }>() }),
+  },
   pulls: {
     list: call('GET /v1/pulls'),
     fix: call('POST /v1/pulls/fix', { body: t<{ repo: string; number: number; head: string; base: string; session_id: string }>() }),

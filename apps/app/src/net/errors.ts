@@ -17,6 +17,7 @@ const SPECIFIC: ReadonlyMap<string, BackendCode> = new Map<string, BackendCode>(
   ['matter_ledger_forbidden','unavailable'],['matter_session_ended','cli_ended'],['matter_note_limit','unavailable'],
   ['notebook_invalid', 'invalid'], ['notebook_not_found', 'not_found'],
   ['notebook_not_owner', 'unavailable'], ['notebook_page_too_large', 'too_large'], ['notebook_unavailable', 'unavailable'],
+  ['plugin_moved', 'plugin_moved'], ['plugin_taken', 'plugin_taken'], ['plugin_catalog', 'plugin_catalog'], ['plugin_busy', 'busy'],
   ['pull_moved', 'pull_moved'], ['pull_unsure', 'pull_unsure'], ['pull_not_ready', 'pull_not_ready'], ['pull_no_session', 'pull_no_session'], ['pull_busy', 'busy'],
   ['gh_missing', 'gh_missing'], ['gh_auth', 'gh_auth'], ['gh_offline', 'gh_offline'],
   ['checkup_invalid_request', 'checkup_invalid'],

@@ -18,7 +18,7 @@ import { readJsonFile } from '../../lib/read-json-file'
 export interface CatalogEntry {
   name: string
   version: string
-  source: { type: 'git'; url: string; ref?: string }
+  source: { type: 'git'; url: string; ref?: string; commit?: string }
   displayName?: string
   description?: string
   author?: string
@@ -67,9 +67,10 @@ export function parseCatalog(raw: unknown): { ok: true; catalog: Catalog; skippe
     if (typeof version !== 'string' || !version) return drop('version required')
     if (!isObject(source) || source.type !== 'git' || typeof source.url !== 'string') return drop('source must be { type:"git", url }')
     if (source.ref !== undefined && typeof source.ref !== 'string') return drop('source.ref must be a string')
+    if (source.commit !== undefined && (typeof source.commit !== 'string' || !/^[0-9a-f]{40}$/.test(source.commit))) return drop('source.commit must be a full commit hash')
     plugins.push({
       name, version,
-      source: { type: 'git', url: source.url, ...(source.ref ? { ref: source.ref } : {}) },
+      source: { type: 'git', url: source.url, ...(source.ref ? { ref: source.ref } : {}), ...(source.commit ? { commit: source.commit } : {}) },
       ...(typeof e.displayName === 'string' ? { displayName: e.displayName } : {}),
       ...(typeof e.description === 'string' ? { description: e.description } : {}),
       ...(typeof e.author === 'string' ? { author: e.author } : {}),

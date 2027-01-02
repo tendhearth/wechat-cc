@@ -14,6 +14,8 @@ const pluginTestRoot = mkdtempSync(join(tmpdir(), 'wcc-test-plugin-source-'))
 const inheritedBundledEnv = process.env.WECHAT_CC_BUNDLED_PLUGINS_DIR
 // Do not inherit a real install. Tests may set/restore their own fixture env.
 process.env.WECHAT_CC_BUNDLED_PLUGINS_DIR = pluginTestRoot
+// 插件目录默认在网上:测试里当作取不到,要目录的那条自己指一份本机的
+process.env.WECHAT_CC_PLUGIN_REGISTRY = join(pluginTestRoot, 'no-registry.json')
 
 vi.mock('./src/lib/plugins-source', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./src/lib/plugins-source')>()

@@ -8,19 +8,13 @@
  * shared card / .btn / .dot styling, and invokeApi for daemon calls.
  *
  * Toggling persists to plugins.json but only takes effect on the next daemon
- * spawn (MCP servers are wired at boot), so a toggle surfaces a "restart to
- * apply" note rather than pretending it's live.
+ * spawn (MCP servers are wired at boot); CC restarts itself once it is idle.
  */
 
 import { showToast } from '../view.js'
 import { invokeApi } from '../api.js'
 import { icon } from './icons.js'
 import { V1, v1 } from '../daemon-client.js'
-
-// Packages whose MCP tools were retired when their logic moved into the
-// daemon's in-process Knowledge Kernel — kept on disk as library modules
-// only. Keep in sync with src/domain/knowledge/* + src/adapters/knowledge/* inlining.
-const RETIRED_INPROC = new Set(['wxperson', 'wxfacts', 'wxgraph'])
 
 /** CLI bridge (invoke("wechat_cli_text"/"wechat_cli_json", {args})) — set in init.
  * Needed to run a plugin's setup via the CLI (`plugin setup <name>`), which
@@ -78,11 +72,6 @@ async function refreshInstalled() {
     const li = document.createElement('li')
     li.className = 'a2a-agent-card' + (live ? '' : ' paused')
     li.dataset.name = p.name
-    // These packages were inlined into the daemon's in-process Knowledge
-    // Kernel (src/domain/knowledge/* + src/adapters/knowledge/*) — the MCP tools are retired and the
-    // enable/disable toggle is meaningless (it neither turns the kernel on
-    // nor off). Show them as built-in facts, not switchable plugins.
-    const retiredInproc = RETIRED_INPROC.has(p.name)
     const tools = Array.isArray(p.tools) && p.tools.length
       ? `<div class="plugin-tools">工具：${p.tools.map(/** @param {string} t */ t => escapeHtml(t)).join(' · ')}</div>`
       : ''
@@ -95,17 +84,17 @@ async function refreshInstalled() {
     const sync = p.has_sync ? syncStatusHtml(p.sync_status) : ''
     li.innerHTML = `
       <header class="a2a-card-head">
-        <span class="dot ${retiredInproc ? 'off' : live ? 'on' : 'off'}"></span>
+        <span class="dot ${live ? 'on' : 'off'}"></span>
         <strong>${escapeHtml(String(p.display_name ?? p.name))}</strong>
         <span class="plugin-name">${escapeHtml(p.name)}</span>
         ${p.version ? `<span class="plugin-ver">v${escapeHtml(String(p.version))}</span>` : ''}
-        <span class="plugin-source">${retiredInproc ? '已内置到 CC' : p.source === 'bundled' ? '内置' : '用户'}</span>
+        <span class="plugin-source">${p.source === 'bundled' ? '内置' : '用户'}</span>
       </header>
       ${desc}
       ${tools}
-      ${retiredInproc ? '' : warn}
+      ${warn}
       ${sync}
-      ${retiredInproc ? '' : `<div class="a2a-card-actions">
+      <div class="a2a-card-actions">
         ${(p.has_setup && !p.ready)
           ? `<button class="btn" data-action="setup" data-name="${escapeHtml(p.name)}">连接微信并解密</button>` : ''}
         ${(p.has_sync && p.enabled && p.ready)
@@ -114,7 +103,7 @@ async function refreshInstalled() {
                 data-name="${escapeHtml(p.name)}" data-enabled="${p.enabled}">
           ${p.enabled ? '停用' : '启用'}
         </button>
-      </div>`}
+      </div>
     `
     list.appendChild(li)
   }
@@ -133,7 +122,7 @@ async function onCardAction(e) {
   target.disabled = true
   try {
     await v1(invokeApi, V1.plugins.toggle, { body: { name, enabled: enable } })
-    showNote(`已${enable ? '启用' : '停用'} ${name}，重启 CC 生效`)
+    showNote(`已${enable ? '启用' : '停用'} ${name}，CC 空下来会自己重启生效`)
     await refresh()
   } catch (err) {
     target.disabled = false
@@ -200,7 +189,7 @@ async function runSetup(name, btn) {
     await invoke('wechat_cli_text', { args: ['plugin', 'setup', name] })
     const s = await invoke('wechat_cli_json', { args: ['plugin', 'setup-status'] }).catch(() => null)
     showNote(s?.ok
-      ? `${name} 解密完成。启用后重启 CC 生效。`
+      ? `${name} 解密完成。启用后等 CC 空下来自己重启就生效。`
       : `连接失败：${String(s?.error ?? '见日志')}（微信是否已登录？）`, s?.ok ? 'success' : 'error')
   } catch (err) {
     showNote(`连接失败：${err instanceof Error ? err.message : String(err)}`, 'error')
@@ -271,8 +260,8 @@ async function onMarketAction(e) {
     const r = /** @type {Record<string, any>} */ (await v1(invokeApi, action === 'upgrade' ? V1.plugins.upgrade : V1.plugins.install, { body: { name } }))
     if (r?.ok) {
       showNote(action === 'upgrade'
-        ? `已更新 ${name} ${r.from ?? ''}→${r.to ?? ''}，重启 CC 生效`
-        : `已安装 ${name} v${r.version ?? ''}，默认停用。点上方的「启用」，完成设置后重启 CC。`)
+        ? `已更新 ${name} ${r.from ?? ''}→${r.to ?? ''}，CC 空下来会自己重启生效`
+        : `已安装 ${name} v${r.version ?? ''}，默认停用。点上方的「启用」，CC 空下来会自己重启生效。`)
     } else {
       showToast(`${verb}失败：${r?.error ?? 'unknown'}`)
     }

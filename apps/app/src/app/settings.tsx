@@ -121,6 +121,7 @@ export default function Settings() {
           <LinkRow style={rowStyle} icon="mail" testID="settings-letters" label={t(lang, 'letters.title')} onPress={() => router.push('/letters')} />
           <LinkRow style={rowStyle} icon="calendar" testID="settings-jobs" label={st(lang, 'jobs')} onPress={() => router.push('/jobs')} />
           <LinkRow style={rowStyle} icon="check" testID="settings-pulls" label={t(lang, 'pulls.title')} onPress={() => router.push('/pulls')} />
+          <LinkRow style={rowStyle} icon="plus" testID="settings-plugins" label={t(lang, 'plugins.title')} onPress={() => router.push('/plugins')} />
           <LinkRow style={rowStyle} icon="clock" testID="settings-activity" label={st(lang, 'activity')} onPress={() => router.push('/activity')} />
           {heading(st(lang, 'computer'))}
           <LinkRow style={rowStyle} icon="monitor" testID="settings-connections" label={t(lang, 'links.title')} onPress={() => router.push('/connections')} />

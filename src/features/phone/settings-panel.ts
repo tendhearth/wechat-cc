@@ -673,6 +673,8 @@ export function makeSettingsPanel(deps: SettingsPanelDeps): SettingsPanel {
     'POST /v1/hands/own',
     // PR 用的是家里的 GitHub 登录,合并要主人在手机上点两下:别的电脑不转
     'GET /v1/pulls', 'POST /v1/pulls/fix', 'POST /v1/pulls/merge',
+    // 装插件、开关插件是在主脑上跑程序:别的电脑不转
+    'GET /v1/plugins/market', 'POST /v1/plugins/market/add', 'POST /v1/plugins/market/switch',
     'GET /set',
     'GET /m',
     'POST /set/api/pair',

@@ -178,6 +178,19 @@ into the user plugins dir; it lands **disabled** (trust gate unchanged), and
 `update_available` is a strict version-greater check against the installed
 manifest. Registry-unavailable degrades to a message, never a hard failure.
 
+### One tap from the phone (2027-01-02)
+
+Phone「设置 → 插件」(`GET /v1/plugins/market`, `POST …/market/add`, `POST …/market/switch`; `src/features/plugins/`) does the whole
+thing without a command line. Rules that live in code, not in the index:
+
+- An entry needs `source.commit` (full hash) to be installable this way. CC fetches exactly that commit, checks the manifest's name and
+  version against the index, and only then puts it in the plugins dir. Moving a tag changes nothing.
+- `https://github.com/tendhearth/…` counts as our own: download → `setup` → enabled. Anything else is downloaded and stays **off**;
+  none of its code (including `setup`) runs until the owner turns it on.
+- Changing what's enabled, or a version, makes CC restart once it is idle (`pluginsPrint` in `registry.ts`). An install in progress holds
+  the busy token, so the restart waits for it.
+- Only the owner's paired phone and this computer's desktop may call it: no link tokens, sessions, or other computers.
+
 ## How it wires in (for maintainers)
 
 `buildBootstrap()` calls `loadPlugins()` → `pluginMcpSpecs()` once, then spreads

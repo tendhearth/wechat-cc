@@ -1,5 +1,5 @@
 import type { Lang } from '../i18n'
-import type { PhonePullT } from '@wechat-cc/protocol'
+import type { PhonePullT, PluginMarketT } from '@wechat-cc/protocol'
 import type { ApprovalExplanationT, ProgressSummaryT, PhoneChangesTurnT, EntryOptionsT, ConnectionsT, NativeSessionRowT, NativeSessionPageT, LetterSummaryT, PhoneJobT, ActivityItemT, TodoRowT, MatterDetailT } from './types'
 
 /** 演示情境的文案(中英两份,照设计样稿 tendhearth-phone.html 的 tr('中','英'))。 */
@@ -258,6 +258,20 @@ const JOBS: ReadonlyArray<{ id: string; label: Pair; text: Pair; brief: boolean;
   { id: 'j4', label: ['每周日 20:00(上海)', 'Sundays 20:00 (Shanghai)'], text: ['周报', 'Weekly recap'], brief: false, recap: true, paused: false, last: { ago: 2 * DAY, status: 'sent', label: ['说了', 'Sent'] } },
   { id: 'j3', label: ['工作日 09:30(上海)', 'Weekdays 09:30 (Shanghai)'], text: ['看一眼 GitHub 上有没有新的 issue', 'Check GitHub for new issues'], brief: false, paused: true, last: null },
 ]
+
+export function demoPlugins(lang: Lang): { installed: PluginMarketT['installed']; available: PluginMarketT['available'] } {
+  const zh = lang === 'zh-Hans', commit = 'a'.repeat(40)
+  return {
+    installed: [
+      { name: 'voice', title: zh ? '语音转文字' : 'Voice to text', about: zh ? '把语音消息在本机转成文字。' : 'Turns voice messages into text on your computer.', version: '0.1.0', on: true, ready: true },
+      { name: 'weather', title: zh ? '天气' : 'Weather', about: zh ? '查一个地方这几天的天气。' : 'Looks up the next few days of weather.', version: '1.0.0', on: true, ready: true, update: { version: '1.1.0', commit } },
+    ],
+    available: [
+      { name: 'recipes', title: zh ? '菜谱' : 'Recipes', about: zh ? '按家里有的东西找菜谱。' : 'Finds recipes for what you have at home.', author: 'Tendhearth', from: 'https://github.com/tendhearth/recipes', own: true, version: '1.0.0', commit },
+      { name: 'trains', title: zh ? '火车时刻' : 'Train times', about: zh ? '查车次和晚点。' : 'Looks up trains and delays.', author: 'someone', from: 'https://github.com/someone/trains', own: false, version: '0.3.0', commit },
+    ],
+  }
+}
 
 export function demoPulls(lang: Lang, now: number): PhonePullT[] {
   const zh = lang === 'zh-Hans', head = 'a'.repeat(40), row = { draft: false, failing: [], head, base: 'main' }

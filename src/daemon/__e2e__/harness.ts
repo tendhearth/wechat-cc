@@ -310,6 +310,9 @@ export async function startTestDaemon(opts: TestDaemonOpts = {}): Promise<Daemon
   const origWechatStateDir = process.env.WECHAT_STATE_DIR
   process.env.WECHAT_CC_STATE_DIR = stateDir
   process.env.WECHAT_STATE_DIR = stateDir
+  // 插件目录默认在网上:测试的后台只看自己状态目录里的(没有 ⇒ 当作取不到)
+  const origRegistry = process.env.WECHAT_CC_PLUGIN_REGISTRY
+  process.env.WECHAT_CC_PLUGIN_REGISTRY = join(stateDir, 'plugin-registry.json')
   let argvAdded = false
   if (opts.dangerously && !process.argv.includes('--dangerously')) {
     process.argv.push('--dangerously')
@@ -392,6 +395,8 @@ export async function startTestDaemon(opts: TestDaemonOpts = {}): Promise<Daemon
       cleanups.forEach(fn => fn())
       if (origStateDir === undefined) delete process.env.WECHAT_CC_STATE_DIR
       else process.env.WECHAT_CC_STATE_DIR = origStateDir
+      if (origRegistry === undefined) delete process.env.WECHAT_CC_PLUGIN_REGISTRY
+      else process.env.WECHAT_CC_PLUGIN_REGISTRY = origRegistry
       if (origWechatStateDir === undefined) delete process.env.WECHAT_STATE_DIR
       else process.env.WECHAT_STATE_DIR = origWechatStateDir
       if (argvAdded) {

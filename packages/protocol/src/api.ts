@@ -399,6 +399,26 @@ export const PhonePull = z.object({
 })
 export type PhonePullT = z.infer<typeof PhonePull>
 
+/** 正在装 / 准备的那一件(一次只做一件);done / failed 留到下一件开始。 */
+export const PluginJob = z.object({ name: z.string(), state: z.enum(['downloading', 'setting_up', 'done', 'failed']), error: z.string().optional() })
+export type PluginJobT = z.infer<typeof PluginJob>
+/** 插件市场(GET /v1/plugins/market,2027-01-02)。version + commit 是主人看到的那一版,装的时候原样带回来。 */
+export const PluginMarket = z.object({
+  ok: z.literal(true),
+  /** 有改动还没接上:等 CC 空下来它自己会重启一次。 */
+  waiting: z.boolean(),
+  job: PluginJob.optional(),
+  /** 目录这次没取到:能装的是上一次的(或者空的)。 */
+  stale: z.literal(true).optional(),
+  installed: z.array(z.object({
+    name: z.string(), title: z.string(), about: z.string(), version: z.string(), on: z.boolean(), ready: z.boolean(), why: z.string().optional(),
+    update: z.object({ version: z.string(), commit: z.string() }).optional(),
+  })),
+  /** own ⇒ Tendhearth 自己的,装好就开着;别人的装好是关着的。 */
+  available: z.array(z.object({ name: z.string(), title: z.string(), about: z.string(), author: z.string(), from: z.string(), own: z.boolean(), version: z.string(), commit: z.string() })),
+})
+export type PluginMarketT = z.infer<typeof PluginMarket>
+
 /** 「CC 做过的事」(B9,2026-10-20):一行一句,新的在前;ref 指向能点开的那件事。 */
 export const PhoneActivityItem = z.object({
   id: z.string(),
@@ -781,6 +801,9 @@ const PHONE_API = {
   'GET /v1/pulls': z.union([z.object({ ok: z.literal(true), pulls: z.array(PhonePull), at: z.number(), problem: z.string().optional() }), PhoneErrorResponse]),
   'POST /v1/pulls/fix': z.union([z.object({ ok: z.literal(true), session_id: z.string() }), PhoneErrorResponse]),
   'POST /v1/pulls/merge': z.union([z.object({ ok: z.literal(true), queued: z.literal(true).optional() }), PhoneErrorResponse]),
+  'GET /v1/plugins/market': z.union([PluginMarket, PhoneErrorResponse]),
+  'POST /v1/plugins/market/add': z.union([z.object({ ok: z.literal(true) }), PhoneErrorResponse]),
+  'POST /v1/plugins/market/switch': z.union([z.object({ ok: z.literal(true) }), PhoneErrorResponse]),
   'GET /v1/cli/session-image': z.union([z.object({ ok: z.literal(true), name: z.string(), mime: z.string(), size: z.number(), sha256: z.string(), offset: z.number(), nextOffset: z.number(), contentBase64: z.string() }), PhoneErrorResponse]),
   'GET /m/api/cli/activity': z.union([z.object({ ok: z.literal(true), items: z.array(CliActivityItem) }), PhoneErrorResponse]),
   'GET /m/api/today': z.union([z.object({ ok: z.literal(true), today: OverseerToday }), PhoneErrorResponse]),

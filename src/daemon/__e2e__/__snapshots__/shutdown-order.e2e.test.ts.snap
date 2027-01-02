@@ -11,6 +11,7 @@ exports[`daemon shutdown order (snapshot) > stops every subsystem in the recorde
   "module screens/retention",
   "module reports/stop",
   "module scheduled-jobs/stop",
+  "module plugins/jobs",
   "module pulls/poll",
   "module reminders/stop",
   "module cli-upgrade/stop",

@@ -8,7 +8,7 @@
  */
 import { type InternalApiDeps, type RouteTable } from './types'
 import type { PluginToggleRequestT, PluginInstallRequestT } from './schema'
-import { loadPlugins, setPluginEnabled } from '../plugins/registry'
+import { loadPlugins, RETIRED_PLUGINS, setPluginEnabled } from '../plugins/registry'
 import { bundledPluginsDir, pluginDataDir } from '../plugins/paths'
 import { fetchCatalog, installPlugin, upgradePlugin, updateAvailable } from '../plugins/catalog'
 import selfPkg from '../../../package.json' with { type: 'json' }
@@ -40,7 +40,7 @@ export function pluginRoutes(deps: InternalApiDeps): RouteTable {
       // from this discovery surface. See hidden-plugins-design.md.
       return { status: 200, body: {
         host_version: selfPkg.version,
-        plugins: loaded.filter(p => !p.manifest.hidden).map(p => ({
+        plugins: loaded.filter(p => !p.manifest.hidden && !RETIRED_PLUGINS.has(p.name)).map(p => ({
           name: p.name,
           source: p.source,
           version: p.manifest.version ?? null,
@@ -63,7 +63,7 @@ export function pluginRoutes(deps: InternalApiDeps): RouteTable {
       setPluginEnabled(deps.stateDir, name, enabled)
       return { status: 200, body: {
         ok: true, name, enabled,
-        note: 'restart the daemon to apply (MCP servers are wired at spawn)',
+        note: 'applies after CC restarts itself once it is idle',
       } }
     },
 

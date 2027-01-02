@@ -240,6 +240,13 @@ export function loadPlugins(deps: LoadPluginsDeps): LoadedPlugin[] {
   return loaded
 }
 
+/** 功能已经并进 daemon、只留着当库用的老插件:照旧加载(别的插件引它们的代码),但不再当插件给人看。 */
+export const RETIRED_PLUGINS: ReadonlySet<string> = new Set(['wxperson', 'wxfacts', 'wxgraph'])
+
+/** 开着哪些、各是哪一版。插件只在开机时接上,这个和开机时不同 ⇒ 要重启一次才生效。不看 ready:它会自己来回变,不能拿来触发重启。 */
+export const pluginsPrint = (loaded: LoadedPlugin[]): string =>
+  loaded.filter(p => p.enabled && !RETIRED_PLUGINS.has(p.name)).map(p => `${p.name}@${p.manifest.version ?? ''}:${p.source}`).sort().join('\n')
+
 /** MCP specs for plugins that are enabled AND ready — safe to hand the agent. */
 export function pluginMcpSpecs(loaded: LoadedPlugin[]): Record<string, McpStdioSpec> {
   const out: Record<string, McpStdioSpec> = {}

@@ -251,7 +251,7 @@ export function bootstrapModules(outer: { needs?: readonly string[]; lazy?: read
           } catch { return null }
         },
         // 和开机时配置里写的比,不和真用上的那家比:写的那家没接上时两者一直不一样,会没完没了地重启
-        settingsChanged: () => c.readAgentConfig().provider !== b.configuredAgent.provider || !isDeepStrictEqual(b.pickDelegatePeers(c.readAgentConfig().delegatePeer), b.delegatePeers),
+        settingsChanged: () => c.readAgentConfig().provider !== b.configuredAgent.provider || !isDeepStrictEqual(b.pickDelegatePeers(c.readAgentConfig().delegatePeer), b.delegatePeers) || b.pluginsChanged(),
         log: b.deps.log,
       })
     }),
@@ -362,7 +362,7 @@ function assemble(b: BootBase, c: BootCore, opt: {
     sdkOptionsForProject: c.sdkOptionsForProject,
     buildInstructions: c.buildInstructions,
     currentModelFor: c.currentModelFor,
-    defaultProviderId: c.defaultProviderId, delegatePeers: b.delegatePeers, pickDelegatePeers: b.pickDelegatePeers, delegateChoices: b.delegateChoices, pluginsHealth: b.pluginsHealth, providerProbes: c.providerProbes, stopProviderProbes: c.stopProviderProbes, reprobeProvider: c.reprobeProvider, refreshInstalledProvider: c.refreshInstalledProvider,
+    defaultProviderId: c.defaultProviderId, delegatePeers: b.delegatePeers, pickDelegatePeers: b.pickDelegatePeers, pluginsChanged: b.pluginsChanged, delegateChoices: b.delegateChoices, pluginsHealth: b.pluginsHealth, providerProbes: c.providerProbes, stopProviderProbes: c.stopProviderProbes, reprobeProvider: c.reprobeProvider, refreshInstalledProvider: c.refreshInstalledProvider,
     codeHead: opt.selfRestart?.loadedHead ?? null,
     providerNotes: () => {
       const out: Partial<Record<ProviderId, string>> = { ...c.baseProviderNotes() }

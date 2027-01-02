@@ -126,7 +126,7 @@ describe('token-registry', () => {
       // 架构终态 F6:桌面不再起 CLI 读写的主人私事,经宿主代理(路由表文件头 operator 那一段)
       // T4:主人批准的话题展示接口,不开放给file/session/link。
       'GET /v1/matter/owner-chat/model','POST /v1/matter/owner-chat/model',
-      'GET /v1/pulls', 'POST /v1/pulls/fix', 'POST /v1/pulls/merge', 
+      'GET /v1/plugins/market', 'POST /v1/plugins/market/add', 'POST /v1/plugins/market/switch', 'GET /v1/pulls', 'POST /v1/pulls/fix', 'POST /v1/pulls/merge', 
       'GET /v1/cli/session-image', 'GET /v1/cli/helpers', 'GET /v1/assignments','POST /v1/assignments',
       'GET /v1/protocol/capabilities','GET /v1/matter/owner-chat/window','GET /v1/matter/owner-chat/work','GET /v1/matter/owner-chat/events','POST /v1/matter/owner-chat/stop','GET /v1/cli/activity','POST /v1/cli/decide','POST /v1/cli/session-say','POST /v1/cli/session-stop',
       'GET /v1/memory/topics', 'GET /v1/memory/topics/detail', 'POST /v1/memory/topics/open', 'POST /v1/memory/topics/rename', 'POST /v1/memory/topics/merge', 'POST /v1/memory/topics/delete', 'POST /v1/memory/topics/entry/wrong', 'POST /v1/memory/topics/unmerge', 'POST /v1/memory/topics/folder/move', 'GET /v1/subscribe/topics',

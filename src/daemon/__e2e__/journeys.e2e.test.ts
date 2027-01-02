@@ -7,11 +7,11 @@
 //   - 断言写主人看得见的东西:桌面上的字、微信里收到的话、手机上读到的内容、磁盘上的文件。
 //   - 这些 it 是一条时间线,共用一台 daemon,按顺序跑。
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { makeProtocolClient, type PhonePullT, type PlacesResponseT, type ProtocolClient } from '@wechat-cc/protocol'
+import { makeProtocolClient, type PhonePullT, type PlacesResponseT, type PluginMarketT, type ProtocolClient } from '@wechat-cc/protocol'
 import type { OutboundMsg } from './fake-ilink-server'
 import type { FakeSdkScript } from './fake-sdk'
 import { fakeGithub } from './fake-github'
@@ -346,6 +346,20 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
     expect(await pulls()).toEqual([])
   }, 60_000)
 
+  it('手机上启用一个装着的插件 ⇒ 先跑它的准备、再打开,等重启;还没点之前一行它的代码都没跑过', async () => {
+    const dir = join(d.stateDir, 'plugins', 'journey-plugin'), ready = join(d.stateDir, 'plugin-data', 'journey-plugin', 'ready')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'wechat-cc.plugin.json'), JSON.stringify({ name: 'journey-plugin', kind: 'mcp', version: '1.0.0', displayName: '主线插件', spawn: { command: process.execPath, args: ['-e', '0'] },
+      setup: { command: process.execPath, args: ['-e', 'require("fs").writeFileSync(process.env.READY, "ok")'], env: { READY: '${dataDir}/ready' } }, healthcheck: { requiresPaths: ['${dataDir}/ready'] } }))
+    const market = async () => (await phone!.request({ method: 'GET', path: '/v1/plugins/market' })).json<PluginMarketT>()
+    const before = await market()
+    expect(before.installed.find(p => p.name === 'journey-plugin')).toMatchObject({ title: '主线插件', on: false, ready: false })
+    expect([before.waiting, existsSync(ready)]).toEqual([false, false])
+    expect((await phone!.request({ method: 'POST', path: '/v1/plugins/market/switch', body: JSON.stringify({ name: 'journey-plugin', on: true }) })).json()).toEqual({ ok: true })
+    await expect.poll(async () => (await market()).job, { timeout: 20_000 }).toEqual({ name: 'journey-plugin', state: 'done' })
+    expect(await market()).toMatchObject({ waiting: true }); expect(existsSync(ready)).toBe(true)
+  }, 60_000)
+
   it('关机再开机 ⇒ 对话还在,删掉的记忆没回来,手机不用重新配,还能接着说', async () => {
     expect(desk.errors).toEqual([])
     expect(await d.moduleProblems()).toEqual([])
@@ -364,6 +378,9 @@ describe.skipIf(process.platform === 'win32')('主线', () => {
     await wechatGets('重启以后我还在。')
     phone = makeProtocolClient({ open: d.phoneRelay.openPhone, token: phoneToken })
     await expect.poll(phoneReads, { timeout: 30_000 }).toContain('重启以后我还在。')
+    // 重启前启用的插件接上了,不再等重启
+    const market = (await phone.request({ method: 'GET', path: '/v1/plugins/market' })).json<PluginMarketT>()
+    expect([market.waiting, market.installed.find(p => p.name === 'journey-plugin')]).toMatchObject([false, { on: true, ready: true }])
   }, 120_000)
 
   it('重启以后也一样:页面没有抛过错,后台没有模块坏掉', async () => {

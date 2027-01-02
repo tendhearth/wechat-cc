@@ -12,7 +12,7 @@ import { disabledProviders, loadAgentConfig } from '../../lib/agent-config'
 import { DELEGATE_PEER_IDS } from '../../lib/provider-ids'
 import { capabilityProviderIds, delegatePeerFor } from '../../domain/capability-matrix'
 import { wechatStdioMcpSpec, delegateStdioMcpSpec, type McpStdioSpec } from './mcp-specs'
-import { loadPlugins, pluginMcpSpecs } from '../plugins/registry'
+import { loadPlugins, pluginMcpSpecs, pluginsPrint } from '../plugins/registry'
 import { resolveBundledPlugins, type BundledPluginsResolution } from '../plugins/paths'
 import { buildPluginsHealth, pluginsHealthWarning, type PluginsHealth } from '../plugins/health'
 // JSON import — version field is read at module init. resolveJsonModule is
@@ -41,6 +41,8 @@ export interface PluginsSlice {
   delegateStdioForCursor: McpStdioSpec | null
   delegateStdioForOpenai: McpStdioSpec | null
   loadedPlugins: ReturnType<typeof loadPlugins>
+  /** 装了、开关了、换了版本,和开机时接上的不一样了。 */
+  pluginsChanged: () => boolean
   pluginMcp: ReturnType<typeof pluginMcpSpecs>
   knowledgePluginNames: string[]
   pluginMcpForClaude: Record<string, { type: 'stdio' } & McpStdioSpec>
@@ -113,6 +115,8 @@ export function wirePlugins(
     hostVersion: selfPkg.version,
     log: (m) => ctx.log('BOOT', `plugin: ${m}`),
   })
+  const booted = pluginsPrint(loadedPlugins)
+  const pluginsChanged = () => { try { return pluginsPrint(loadPlugins({ stateDir: ctx.stateDir, bundledDir: resolve(ctx.stateDir)?.dir ?? null, hostVersion: selfPkg.version })) !== booted } catch { return false } }
   const pluginsHealth = buildPluginsHealth({ stateDir: ctx.stateDir, resolution: bundled, loaded: loadedPlugins })
   const pluginsWarning = pluginsHealthWarning(pluginsHealth)
   if (pluginsWarning) ctx.log('BOOT', `plugin: ${pluginsWarning}`)
@@ -138,6 +142,6 @@ export function wirePlugins(
   return {
     wechatStdioForGrok, delegateStdioForGrok, wechatStdioForClaude, wechatStdioForCodex, wechatStdioForCursor, wechatStdioForOpenai, wechatStdioForGemini, wechatStdioForAgy,
     delegateStdioByProvider, delegatePeers, pickDelegatePeers, delegateChoices, delegateStdioForClaude, delegateStdioForCodex, delegateStdioForCursor, delegateStdioForOpenai,
-    loadedPlugins, pluginMcp, knowledgePluginNames, pluginMcpForClaude, pluginsHealth,
+    loadedPlugins, pluginsChanged, pluginMcp, knowledgePluginNames, pluginMcpForClaude, pluginsHealth,
   }
 }

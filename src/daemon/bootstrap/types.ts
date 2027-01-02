@@ -289,6 +289,8 @@ export interface Bootstrap {
   /** 每一家要问别的 AI 时问谁(wire-plugins 开机定的)。 */
   delegatePeers: Partial<Record<ProviderId, ProviderId>>
   /** 照现在的选择重挑一遍(wire-plugins);和 delegatePeers 不一样 ⇒ 等重启。可选:测试里的假 boot 没有它们。 */
+  /** 插件和开机时接上的不一样了(等空下来会自己重启一次)。 */
+  pluginsChanged?: () => boolean
   pickDelegatePeers?: (chosen?: string) => Partial<Record<ProviderId, ProviderId>>
   delegateChoices?: readonly ProviderId[]
   buildInstructions: (providerId: ProviderId, tierProfile: TierProfile, chatId: string, model?: string, actualMcp?: { wechat: boolean; delegate: boolean }) => string
